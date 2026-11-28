@@ -9,6 +9,9 @@ const PROD_BASE = {
   BFF_ALLOWED_ORIGINS: 'https://tooday.app',
   DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
   BFF_EMAIL_HASH_SECRET: 'prod-email-hash-secret-at-least-32-bytes',
+  // T052 B 프로덕션 필수값
+  BFF_TRUSTED_PROXY_HOPS: '1',
+  REDIS_URL: 'rediss://r.internal:6380',
 };
 
 describe('JWT 키 회전 설정 (T051 D)', () => {

@@ -51,6 +51,14 @@ export interface BffConfig {
   // --- JWT 키 회전 (T051 D) ---
   /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null/생략. */
   jwtSecretPrevious?: string | null;
+
+  // --- 쿠키 접두사 전환 (T052 B) ---
+  /**
+   * 전환기 옛 액세스·리프레시 쿠키 이름(접두사 없는 이름). 읽기 폴백과 제거에만 쓰고 새로 쓰지 않는다.
+   * 개발(이름 그대로)이나 테스트 설정에서는 null/생략.
+   */
+  legacyAccessCookieName?: string | null;
+  legacyRefreshCookieName?: string | null;
 }
 
 export interface PgTimeoutsConfig {
@@ -144,12 +152,53 @@ export function readPositiveNumber(env: Record<string, string | undefined>, name
   return value;
 }
 
-/** 프로덕션 기동 전 검증 — 약한 시크릿, 평문/와일드카드 origin을 거부한다. */
+/**
+ * 불리언 env — 비어 있으면 false, 'true'/'false'만 허용한다.
+ * 'yes'·'1' 같은 오타가 조용히 false로 읽혀 방어가 꺼진 채 뜨지 않게 기동을 실패시킨다.
+ */
+export function readBooleanFlag(env: Record<string, string | undefined>, name: string): boolean {
+  const raw = env[name]?.trim().toLowerCase();
+  if (raw === undefined || raw === '' || raw === 'false') return false;
+  if (raw === 'true') return true;
+  throw new ConfigError(`${name}는 true 또는 false여야 한다.`);
+}
+
+/** 비어 있지 않은 env 값 — 공백만 있으면 미설정으로 본다. */
+function nonEmpty(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+// ── 전송 암호화 (T052 B) ──
+const DATABASE_TLS_SSLMODES = new Set(['require', 'verify-ca', 'verify-full']);
+
+/** `DATABASE_URL`이 TLS를 강제하는지 — `sslmode=require|verify-ca|verify-full`만 인정한다(prefer·allow는 평문 폴백). */
+export function databaseUrlRequiresTls(url: string): boolean {
+  try {
+    const sslmode = new URL(url).searchParams.get('sslmode');
+    return sslmode !== null && DATABASE_TLS_SSLMODES.has(sslmode.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** `REDIS_URL`이 TLS(`rediss://`)인지. */
+export function redisUrlUsesTls(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'rediss:';
+  } catch {
+    return false;
+  }
+}
+
+/** 프로덕션 기동 전 검증 — 약한 시크릿, 평문/와일드카드 origin, 다중 인스턴스에서 깨지는 배포 설정을 거부한다. */
 function assertProductionConfig({
+  env,
   jwtSecret,
   allowedOrigins,
   databaseUrl,
 }: {
+  env: Record<string, string | undefined>;
   jwtSecret: string;
   allowedOrigins: string[];
   databaseUrl: string | undefined;
@@ -157,6 +206,27 @@ function assertProductionConfig({
   if (!databaseUrl) {
     // 미설정이면 임베디드 PGlite(로컬 디스크)로 조용히 떠서 인스턴스마다 데이터가 갈라진다
     throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 임베디드 PGlite로 뜨는 것을 막는다).');
+  }
+  // T052 B: 프록시 홉 미설정을 0으로 넘겨짚으면 LB 뒤에서 모든 사용자가 LB IP 하나로 묶여
+  // IP 한도를 나눠 쓴다(한 사람이 전체 로그인을 막을 수 있다). 직접 노출 배포는 0을 명시한다.
+  if (nonEmpty(env.BFF_TRUSTED_PROXY_HOPS) === null) {
+    throw new ConfigError('BFF_TRUSTED_PROXY_HOPS는 프로덕션에서 필수다 (프록시·LB 뒤면 그 단 수, 직접 노출이면 0을 명시한다).');
+  }
+  // T052 B: Redis 없이 여러 인스턴스가 뜨면 모든 한도가 인스턴스 수만큼 늘어난다.
+  const redisUrl = nonEmpty(env.REDIS_URL);
+  if (redisUrl === null && !readBooleanFlag(env, 'BFF_SINGLE_INSTANCE')) {
+    throw new ConfigError(
+      'REDIS_URL은 프로덕션에서 필수다 (인스턴스 간 레이트 리밋·세션 공유). 단일 인스턴스 배포만 BFF_SINGLE_INSTANCE=true로 예외를 명시한다.',
+    );
+  }
+  // T052 B: 전송 암호화 — 기본은 경고(사설망 배포 허용), BFF_REQUIRE_TLS_BACKENDS=true면 기동 실패.
+  if (readBooleanFlag(env, 'BFF_REQUIRE_TLS_BACKENDS')) {
+    if (!databaseUrlRequiresTls(databaseUrl)) {
+      throw new ConfigError('BFF_REQUIRE_TLS_BACKENDS=true인데 DATABASE_URL에 sslmode=require|verify-ca|verify-full이 없다.');
+    }
+    if (redisUrl !== null && !redisUrlUsesTls(redisUrl)) {
+      throw new ConfigError('BFF_REQUIRE_TLS_BACKENDS=true인데 REDIS_URL이 rediss://가 아니다.');
+    }
   }
   if (!jwtSecret) {
     throw new ConfigError('BFF_JWT_SECRET는 프로덕션에서 필수다 (액세스 토큰 서명 키).');
@@ -190,13 +260,13 @@ function isBareOrigin(value: string): boolean {
 }
 
 export interface ConfigWarning {
-  code: 'TRUSTED_PROXY_HOPS_ZERO' | 'RATE_LIMIT_IN_MEMORY';
+  code: 'TRUSTED_PROXY_HOPS_ZERO' | 'RATE_LIMIT_IN_MEMORY' | 'DATABASE_TLS_DISABLED' | 'REDIS_TLS_DISABLED';
   message: string;
 }
 
 /**
- * 프로덕션 배포 실수를 기동 로그로 알린다 — 기동은 막지 않는다(단일 인스턴스·직접 노출 배포도 있을 수 있어서).
- * `BFF_TRUSTED_PROXY_HOPS` 필드 자체는 A(레이트 리밋)가 config에 추가하므로 여기서는 env만 읽는다.
+ * 프로덕션 배포 실수를 기동 로그(`config_warning`)로 알린다 — 여기 걸리는 설정은 기동은 한다.
+ * 기동을 막아야 하는 설정(프록시 홉·Redis 미설정, TLS 강제 위반)은 loadConfig가 먼저 ConfigError로 거부한다.
  */
 export function productionConfigWarnings(env: Record<string, string | undefined> = process.env): ConfigWarning[] {
   if (env.NODE_ENV !== 'production') return [];
@@ -208,14 +278,72 @@ export function productionConfigWarnings(env: Record<string, string | undefined>
         'BFF_TRUSTED_PROXY_HOPS=0 — 클라이언트 IP를 소켓 주소로 판단한다. 로드밸런서·리버스 프록시 뒤라면 모든 사용자가 같은 IP(프록시 IP)로 묶여 IP 기준 레이트 리밋(로그인·가입·리프레시·익명)에 함께 걸린다. 프록시 단 수만큼 설정할 것.',
     });
   }
-  if (!env.REDIS_URL) {
+  const redisUrl = nonEmpty(env.REDIS_URL);
+  if (redisUrl === null) {
     warnings.push({
       code: 'RATE_LIMIT_IN_MEMORY',
       message:
-        'REDIS_URL 미설정 — 레이트 리밋을 인스턴스 메모리에서 따로 센다. 인스턴스가 N개면 실효 한도가 N배가 되고 재시작하면 카운트가 초기화된다. 다중 인스턴스 배포에서는 REDIS_URL을 설정할 것.',
+        'REDIS_URL 미설정(BFF_SINGLE_INSTANCE=true) — 레이트 리밋을 인스턴스 메모리에서 센다. 인스턴스를 2개 이상으로 늘리면 실효 한도가 N배가 되므로 그 전에 REDIS_URL을 설정할 것.',
+    });
+  } else if (!redisUrlUsesTls(redisUrl)) {
+    warnings.push({
+      code: 'REDIS_TLS_DISABLED',
+      message:
+        'REDIS_URL이 rediss://가 아니다 — 리프레시 세션·레이트 리밋 데이터가 평문으로 오간다. 사설망이 아니면 TLS를 켜고, 강제하려면 BFF_REQUIRE_TLS_BACKENDS=true.',
+    });
+  }
+  const databaseUrl = nonEmpty(env.DATABASE_URL);
+  if (databaseUrl !== null && !databaseUrlRequiresTls(databaseUrl)) {
+    warnings.push({
+      code: 'DATABASE_TLS_DISABLED',
+      message:
+        'DATABASE_URL에 sslmode=require|verify-ca|verify-full이 없다 — DB 연결이 평문일 수 있다. 사설망이 아니면 TLS를 켜고, 강제하려면 BFF_REQUIRE_TLS_BACKENDS=true.',
     });
   }
   return warnings;
+}
+
+// ── 인증 쿠키 이름 (T052 B) ──
+const HOST_COOKIE_PREFIX = '__Host-';
+/** 프로덕션 기본값 — `__Host-`는 Secure·Path=/·Domain 없음을 브라우저가 강제해 하위 도메인의 쿠키 덮어쓰기(cookie tossing)를 막는다. */
+export const PRODUCTION_ACCESS_COOKIE = '__Host-tooday_at';
+export const PRODUCTION_REFRESH_COOKIE = '__Host-tooday_rt';
+/** 개발(http) 이름이자 T051까지의 프로덕션 이름 — 전환기에는 읽기 폴백·제거 대상으로만 남는다. */
+export const LEGACY_ACCESS_COOKIE = 'tooday_access';
+export const LEGACY_REFRESH_COOKIE = 'tooday_refresh';
+
+interface CookieNames {
+  accessCookieName: string;
+  refreshCookieName: string;
+  legacyAccessCookieName: string | null;
+  legacyRefreshCookieName: string | null;
+}
+
+function loadCookieNames(env: Record<string, string | undefined>, isProduction: boolean): CookieNames {
+  const access = nonEmpty(env.BFF_ACCESS_COOKIE) ?? (isProduction ? PRODUCTION_ACCESS_COOKIE : LEGACY_ACCESS_COOKIE);
+  const refresh = nonEmpty(env.BFF_REFRESH_COOKIE) ?? (isProduction ? PRODUCTION_REFRESH_COOKIE : LEGACY_REFRESH_COOKIE);
+  for (const [envName, name] of [
+    ['BFF_ACCESS_COOKIE', access],
+    ['BFF_REFRESH_COOKIE', refresh],
+  ] as const) {
+    const prefixed = name.startsWith(HOST_COOKIE_PREFIX);
+    if (isProduction && !prefixed) {
+      throw new ConfigError(`${envName}는 프로덕션에서 ${HOST_COOKIE_PREFIX} 접두사로 시작해야 한다.`);
+    }
+    if (!isProduction && (prefixed || name.startsWith('__Secure-'))) {
+      // 접두사 쿠키는 Secure여야 저장된다 — 개발(http)에서는 브라우저가 조용히 버린다
+      throw new ConfigError(`${envName}의 __Host-/__Secure- 접두사는 Secure 쿠키가 필요해 프로덕션에서만 쓸 수 있다.`);
+    }
+  }
+  if (access === refresh) {
+    throw new ConfigError('BFF_ACCESS_COOKIE와 BFF_REFRESH_COOKIE는 서로 달라야 한다.');
+  }
+  return {
+    accessCookieName: access,
+    refreshCookieName: refresh,
+    legacyAccessCookieName: isProduction ? LEGACY_ACCESS_COOKIE : null,
+    legacyRefreshCookieName: isProduction ? LEGACY_REFRESH_COOKIE : null,
+  };
 }
 
 /** 개발용 이메일 HMAC 기본값 — 프로덕션에서는 거부한다. */
@@ -246,13 +374,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     .map((origin) => origin.trim())
     .filter(Boolean);
   if (isProduction) {
-    assertProductionConfig({ jwtSecret, allowedOrigins, databaseUrl: env.DATABASE_URL });
+    assertProductionConfig({ env, jwtSecret, allowedOrigins, databaseUrl: env.DATABASE_URL });
   }
   return {
     port: readNonNegativeNumber(env, 'BFF_PORT', 3002),
     allowedOrigins,
-    accessCookieName: env.BFF_ACCESS_COOKIE ?? 'tooday_access',
-    refreshCookieName: env.BFF_REFRESH_COOKIE ?? 'tooday_refresh',
+    ...loadCookieNames(env, isProduction),
     // ── T051-A ──
     trustedProxyHops: readNonNegativeNumber(env, 'BFF_TRUSTED_PROXY_HOPS', 0),
     rateLimits: loadRateLimits(env),
