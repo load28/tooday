@@ -33,6 +33,7 @@ export const ko = defineMessages<MessageSchema>()({
     label: '주요 메뉴',
     today: '오늘',
     projects: '프로젝트',
+    insights: '인사이트',
   },
   today: {
     title: '오늘',

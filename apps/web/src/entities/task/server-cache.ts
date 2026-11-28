@@ -19,6 +19,7 @@ import {
 } from '@tooday/shared';
 import * as v from 'valibot';
 import { createTaskCommands } from '@/entities/task/commands';
+import { createTaskInsights } from '@/entities/task/insights';
 import type { TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
@@ -54,6 +55,12 @@ export function createTaskServerCache(
   const db = new DbClient();
   const abort = new AbortController();
   const summaries = createProjectSummaries(db, userId, transport, abort.signal, gcTime, options.initial?.summaries);
+  // 패턴 인사이트도 서버가 계산한 집계다. 입력(today, days)별로 캐시하고 SSR에는 싣지 않는다.
+  const insights = createTaskInsights(userId, transport, abort.signal, gcTime);
+  const invalidateAggregates = () => {
+    summaries.invalidate();
+    insights.invalidate();
+  };
   const scopes = new Map<string, ScopeEntry>();
   const acquisitions = new WeakMap<LoadSubsetOptions, ScopeEntry>();
   const versions = new Map<string, number>();
@@ -190,7 +197,7 @@ export function createTaskServerCache(
         }
         // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
         cursor = delta.cursor;
-        if (delta.tasks.length || delta.projects.length) summaries.invalidate();
+        if (delta.tasks.length || delta.projects.length) invalidateAggregates();
       } while (pullPending && !abort.signal.aborted && sourceCount > 0);
       syncError.set(() => null);
     }).finally(() => {
@@ -393,7 +400,7 @@ export function createTaskServerCache(
     projects,
     transport,
     signal: abort.signal,
-    invalidateSummaries: summaries.invalidate,
+    invalidateAggregates,
     async retain() {
       assertActive();
       // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
@@ -430,6 +437,7 @@ export function createTaskServerCache(
     taskView,
     projectView,
     summaryView: summaries.view,
+    insights,
     preloadSummaries: summaries.preload,
     preload,
     pull,
@@ -451,6 +459,7 @@ export function createTaskServerCache(
       for (const entry of scopes.values()) clearTimeout(entry.timer);
       await db.cleanup();
       summaries.clear();
+      insights.clear();
     },
   };
 }

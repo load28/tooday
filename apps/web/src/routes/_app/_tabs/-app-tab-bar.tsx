@@ -1,11 +1,12 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { CalendarDays, LayoutGrid } from 'lucide-react';
+import { CalendarDays, ChartColumn, LayoutGrid } from 'lucide-react';
 import { useT } from '@/shared/i18n';
 import { TabBar } from '@/shared/ui';
 
 const TAB_PATH = {
   today: '/today',
   projects: '/projects',
+  insights: '/insights',
 } as const;
 
 type AppTab = keyof typeof TAB_PATH;
@@ -13,7 +14,7 @@ type AppTab = keyof typeof TAB_PATH;
 const TABS = Object.keys(TAB_PATH) as AppTab[];
 
 /**
- * today/projects 하단 내비 프리셋 — feature 간 내비게이션 조립이므로 배선 층(routes)이
+ * today/projects/insights 하단 내비 프리셋 — feature 간 내비게이션 조립이므로 배선 층(routes)이
  * 소유하고, `_tabs` 레이아웃이 푸터에 한 번만 렌더한다 (`-` 접두사라 라우트로
  * 생성되지 않는다).
  *
@@ -36,6 +37,7 @@ export function AppTabBar() {
       items={[
         { key: 'today', label: t.nav.today, icon: <CalendarDays size={22} /> },
         { key: 'projects', label: t.nav.projects, icon: <LayoutGrid size={22} /> },
+        { key: 'insights', label: t.nav.insights, icon: <ChartColumn size={22} /> },
       ]}
       activeKey={active}
       onSelect={(tab) => {

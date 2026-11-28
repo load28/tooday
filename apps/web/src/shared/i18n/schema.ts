@@ -32,6 +32,7 @@ export interface MessageSchema {
     label: Msg;
     today: Msg;
     projects: Msg;
+    insights: Msg;
   };
   today: {
     title: Msg;

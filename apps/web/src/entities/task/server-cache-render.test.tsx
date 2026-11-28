@@ -7,6 +7,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider, useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
 import { TodayDateNavigationStoreProvider, useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
 
@@ -47,6 +48,7 @@ describe('페이지 상태와 초기 렌더링', () => {
         createProject: unexpected,
         subscribe: () => () => {},
         summaries: async () => ({ projects: [] }),
+        insights: async () => EMPTY_INSIGHTS,
       },
       { realtime: false, initial },
     );
@@ -190,6 +192,7 @@ it('업무 액션이 DB 명령으로 저장하고 조회는 서버 확정값을 
       update,
       subscribe: () => () => {},
       summaries: async () => ({ projects: [] }),
+      insights: async () => EMPTY_INSIGHTS,
     },
     { realtime: false, initial },
   );
@@ -254,6 +257,7 @@ it('업무 액션이 실패하면 DB의 낙관적 변경을 되돌리고 mutatio
       update,
       subscribe: () => () => {},
       summaries: async () => ({ projects: [] }),
+      insights: async () => EMPTY_INSIGHTS,
     },
     { realtime: false, initial },
   );
