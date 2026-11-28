@@ -1,6 +1,8 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
+import { QueryObserver } from '@tanstack/react-query';
 import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope } from '@/entities/task/scope';
@@ -58,6 +60,7 @@ function server() {
     }),
     subscribe: vi.fn(() => close),
     summaries: vi.fn(async () => ({ projects: [] })),
+    insights: vi.fn(async () => EMPTY_INSIGHTS),
   };
   return {
     transport,
@@ -330,4 +333,85 @@ it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다', 
   } finally {
     subscription.unsubscribe();
   }
+});
+
+describe('패턴 인사이트 집계', () => {
+  const overdue: Task = { ...task, id: 'old', title: '밀린 일', date: '2026-08-01', version: 1 };
+  const input = { today: '2026-09-16', days: 28 } as const;
+
+  const unsubscribes: Array<() => void> = [];
+  afterEach(() => {
+    for (const unsubscribe of unsubscribes.splice(0)) unsubscribe();
+  });
+
+  /** 보고 있는 화면처럼 인사이트를 구독한다. 비활성 Query는 무효화돼도 다시 불러오지 않는다. */
+  function watch(data: TaskServerCache) {
+    const observer = new QueryObserver(data.insights.client, data.insights.options(input));
+    const unsubscribe = observer.subscribe(() => {});
+    unsubscribes.push(unsubscribe);
+    return observer;
+  }
+
+  it('입력(today, days)을 그대로 서버에 보내고 입력별로 캐시한다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    const fresh = (request: typeof input | { today: string; days: 7 }) => ({
+      ...data.insights.options(request),
+      staleTime: 60_000, // 훅은 staleTime 0이지만 여기서는 캐시 키 분리만 본다
+    });
+    await data.insights.client.fetchQuery(fresh(input));
+    await data.insights.client.fetchQuery(fresh(input));
+    await data.insights.client.fetchQuery(fresh({ ...input, days: 7 }));
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+    expect(remote.transport.insights).toHaveBeenNthCalledWith(1, input, expect.any(AbortSignal));
+    expect(remote.transport.insights).toHaveBeenNthCalledWith(2, { ...input, days: 7 }, expect.any(AbortSignal));
+  });
+
+  it('업무 액션이 끝나면 보고 있는 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('다른 기기의 변경(델타)이 반영되면 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.pull(); // 변경 없음 — 다시 불러오지 않는다
+    expect(remote.transport.insights).toHaveBeenCalledTimes(1);
+    remote.change({ status: 'done' });
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('화면 범위 밖의 밀린 일도 서버가 준 행으로 오늘로 옮기고, 끝나면 범위 밖 행은 정리한다', async () => {
+    const remote = server();
+    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    expect(data.tasks.has('old')).toBe(false);
+
+    await data.commands.moveTaskToDate({ taskId: 'old', date: '2026-09-16', task: overdue });
+    expect(remote.transport.update).toHaveBeenCalledWith({ id: 'old', patch: { date: '2026-09-16' } }, expect.any(AbortSignal));
+    expect(data.tasks.get('old')).toMatchObject({ date: '2026-09-16', version: 2 }); // 이번 주 범위로 들어왔으니 유지
+
+    await data.commands.setTaskStatus({ taskId: 'old', status: 'done', task: { ...overdue, date: '2026-09-16', version: 2 } });
+    expect(remote.rows.get('old')?.status).toBe('done');
+  });
+
+  it('범위 밖 행으로 완료 처리하면 서버에 반영하고 로컬에는 남기지 않는다', async () => {
+    const remote = server();
+    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    await data.commands.setTaskStatus({ taskId: 'old', status: 'done', task: overdue });
+    expect(remote.rows.get('old')?.status).toBe('done');
+    await vi.waitFor(() => expect(data.tasks.has('old')).toBe(false));
+  });
 });

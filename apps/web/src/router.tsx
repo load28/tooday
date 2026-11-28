@@ -35,6 +35,7 @@ export function getRouter() {
           void endSession().then(() => router.navigate({ to: '/login', replace: true }));
         }),
       summaries: (signal) => rpc.task.projects.query(undefined, { signal }),
+      insights: (input, signal) => rpc.task.insights.query(input, { signal }),
     },
     typeof window !== 'undefined',
   );
