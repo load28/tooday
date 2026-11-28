@@ -21,6 +21,7 @@
 ## 보안
 
 - 부작용(쓰기·삭제·외부 호출 등 상태 변경)은 tRPC mutation으로만 둔다. query(GET)는 CSRF 검사 대상이 아니므로 부작용을 넣지 않는다.
+- 웹과 BFF는 같은 origin으로 배포하지 않는다. `X-Client: native` 본문 토큰 차단은 CORS preflight에 기대므로, 같은 origin이면 XSS 스크립트가 이 헤더로 토큰을 꺼낼 수 있다.
 
 ## 컨벤션 (docs/conventions/)
 
