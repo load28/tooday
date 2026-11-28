@@ -2,8 +2,11 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   ListChangesInput,
+  ListOverdueInput,
   ListTasksByProjectInput,
+  ListTasksForInsightsInput,
   ListTasksRangeInput,
+  OverdueTasks,
   ProjectStore,
   ProjectTaskCounts,
   TaskRefInput,
@@ -149,6 +152,18 @@ export class InMemoryTaskStore implements TaskStore {
       counts.set(record.projectId, entry);
     }
     return [...counts.values()];
+  }
+
+  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
+    return this.listRange({ userId, from, to });
+  }
+
+  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+    const overdue = [...this.byId.values()]
+      .filter((record) => record.userId === userId && !record.deleted && record.date < before && record.status !== 'done')
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt) || a.id.localeCompare(b.id))
+      .map(toTask);
+    return { tasks: overdue.slice(0, limit), count: overdue.length };
   }
 
   async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
