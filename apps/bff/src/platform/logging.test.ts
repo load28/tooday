@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { buildLogRecord, createRequestLogger, type Logger, REQUEST_ID_HEADER, resolveRequestId } from '@bff/platform/logging';
+import {
+  buildLogRecord,
+  createRequestLogger,
+  type Logger,
+  REQUEST_ID_HEADER,
+  renderPrettyLine,
+  resolveRequestId,
+} from '@bff/platform/logging';
 import { Hono } from 'hono';
 
 describe('resolveRequestId', () => {
@@ -48,5 +55,13 @@ describe('buildLogRecord', () => {
     expect(record.field_message).toBe('forged');
     expect(record.field_time).toBe('x');
     expect(record.ok).toBe(1);
+  });
+});
+
+describe('renderPrettyLine', () => {
+  it('값·메시지의 CR/LF를 이스케이프해 한 줄을 지킨다', () => {
+    const line = renderPrettyLine('info', 'login\nfake', { email: 'a@b.c\r\n[error] forged', n: 1 });
+    expect(line).not.toMatch(/[\r\n]/);
+    expect(line).toBe('[info] login\\nfake email=a@b.c\\r\\n[error] forged n=1');
   });
 });

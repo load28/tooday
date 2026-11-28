@@ -18,6 +18,10 @@
 하나의 태스크 = 하나의 파일, 해당 대화를 원문으로 기록, 완료 시 상태·커밋을
 기입하고 인덱스 표를 갱신한다.
 
+## 보안
+
+- 부작용(쓰기·삭제·외부 호출 등 상태 변경)은 tRPC mutation으로만 둔다. query(GET)는 CSRF 검사 대상이 아니므로 부작용을 넣지 않는다.
+
 ## 컨벤션 (docs/conventions/)
 
 - [ui-styling.md](docs/conventions/ui-styling.md) — shared/ui가 관리하는 속성은

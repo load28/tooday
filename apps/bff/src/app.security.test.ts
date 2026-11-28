@@ -14,6 +14,7 @@ import type { BffConfig } from '@bff/platform/config';
 import type { Logger } from '@bff/platform/logging';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '@bff/trpc/error-formatter';
+import { type AppRouterDeps, createAppRouter } from '@bff/trpc/router';
 import { authResponseSchema, TRPC_ENDPOINT } from '@tooday/shared';
 import * as v from 'valibot';
 
@@ -200,6 +201,40 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
     expect(res.status).toBe(200);
   });
 
+  it('로그인 CSRF — 쿠키가 없어도 Origin이 허용 목록 밖이면 login·signup은 403', async () => {
+    const { app } = setup();
+    for (const procedure of ['auth.login', 'auth.signup']) {
+      const res = await app.request(trpcPath(procedure), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: EVIL_ORIGIN },
+        body: JSON.stringify({ email: 'victim@example.com', password: 'password-1234' }),
+      });
+      expect(res.status).toBe(403);
+      expect(await errorCode(res)).toBe('FORBIDDEN_ORIGIN');
+    }
+  });
+
+  it('Origin: null(샌드박스 iframe)인 쿠키 없는 POST도 403', async () => {
+    const { app } = setup();
+    const res = await app.request(trpcPath('auth.login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'null' },
+      body: JSON.stringify({ email: 'victim@example.com', password: 'password-1234' }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it('Origin 없는 쿠키 없는 POST(네이티브 로그인)는 지금처럼 통과한다', async () => {
+    const { app } = setup();
+    await signup(app);
+    const res = await app.request(trpcPath('auth.login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'victim@example.com', password: 'password-1234' }),
+    });
+    expect(res.status).not.toBe(403);
+  });
+
   it('GET은 검사하지 않는다(상태 변경 없음)', async () => {
     const { app } = setup();
     const { accessToken } = await signup(app);
@@ -207,6 +242,25 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
       headers: { Cookie: `tooday_access=${accessToken}`, Origin: EVIL_ORIGIN },
     });
     expect(res.status).toBe(200);
+  });
+});
+
+describe('GET 부작용 금지', () => {
+  it('모든 mutation 프로시저는 GET으로 부르면 거부된다(405)', async () => {
+    const { app } = setup();
+    // 의존성은 프로시저 정의를 나열하는 데만 쓰므로 비워 둔다
+    const procedures = createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<
+      string,
+      { _def: { type: string } }
+    >;
+    const mutations = Object.entries(procedures)
+      .filter(([, procedure]) => procedure._def.type === 'mutation')
+      .map(([path]) => path);
+    expect(mutations.length).toBeGreaterThan(0);
+    for (const path of mutations) {
+      const res = await app.request(`${trpcPath(path)}?input=${encodeURIComponent('{}')}`);
+      expect({ path, status: res.status }).toEqual({ path, status: 405 });
+    }
   });
 });
 

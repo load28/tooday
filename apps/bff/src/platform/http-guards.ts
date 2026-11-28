@@ -43,9 +43,12 @@ function originOf(value: string | undefined): string | null {
 }
 
 /**
- * CSRF 방어 — 상태를 바꾸는(안전하지 않은 메서드) 요청에 인증 쿠키가 실려 있으면
- * Origin(없으면 Referer의 origin)이 허용 목록에 있어야 한다. 쿠키 없이 Bearer만 쓰는
- * 네이티브 요청은 브라우저가 자동으로 실어 보내는 자격증명이 아니므로 면제한다.
+ * CSRF 방어 — 상태를 바꾸는(안전하지 않은) 요청에 두 겹으로 건다.
+ * 1) `Origin` 헤더가 실린 요청(브라우저)은 쿠키 유무와 관계없이 허용 목록 밖이면 403 —
+ *    쿠키 없는 login/signup을 남의 사이트가 대신 보내는 로그인 CSRF까지 막는다.
+ *    `Origin: null`(샌드박스 iframe 등)도 허용 목록 밖으로 본다.
+ * 2) `Origin`이 없는 요청은 인증 쿠키가 실려 있을 때만 Referer의 origin을 요구한다.
+ *    쿠키 없이 Bearer만 쓰는 네이티브 요청은 브라우저가 자동으로 싣는 자격증명이 아니므로 면제.
  */
 export function cookieOriginGuard(
   config: Pick<BffConfig, 'allowedOrigins' | 'accessCookieName' | 'refreshCookieName'>,
@@ -54,10 +57,16 @@ export function cookieOriginGuard(
   const allowed = new Set(config.allowedOrigins);
   return createMiddleware<{ Variables: RequestIdVariables }>(async (c, next) => {
     if (SAFE_METHODS.has(c.req.method)) return next();
-    const hasAuthCookie =
-      getCookie(c, config.accessCookieName) !== undefined || getCookie(c, config.refreshCookieName) !== undefined;
-    if (!hasAuthCookie) return next();
-    const origin = originOf(c.req.header('Origin')) ?? originOf(c.req.header('Referer'));
+    const originHeader = c.req.header('Origin');
+    let origin: string | null;
+    if (originHeader !== undefined && originHeader !== '') {
+      origin = originOf(originHeader);
+    } else {
+      const hasAuthCookie =
+        getCookie(c, config.accessCookieName) !== undefined || getCookie(c, config.refreshCookieName) !== undefined;
+      if (!hasAuthCookie) return next();
+      origin = originOf(c.req.header('Referer'));
+    }
     if (!origin || !allowed.has(origin)) {
       // origin은 URL 파싱을 거친 값만 남긴다(원문 헤더·쿠키는 로그 금지)
       logSecurityEvent(log, 'forbidden_origin', {

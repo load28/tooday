@@ -28,6 +28,22 @@ export function buildLogRecord(
   return { level, time, message, ...safe };
 }
 
+/** CR·LF를 이스케이프해 한 로그 = 한 줄을 지킨다(값에 섞인 개행으로 가짜 로그 줄을 만들지 못하게). */
+function escapeLineBreaks(value: string): string {
+  return value.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+/** pretty 포맷 한 줄 — 메시지·키·값 모두 개행을 이스케이프한다. */
+export function renderPrettyLine(level: LogLevel, message: string, fields: Record<string, unknown>): string {
+  const rendered = Object.entries(fields)
+    .map(
+      ([key, value]) =>
+        `${escapeLineBreaks(key)}=${escapeLineBreaks(typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)))}`,
+    )
+    .join(' ');
+  return `[${level}] ${escapeLineBreaks(message)}${rendered ? ` ${rendered}` : ''}`;
+}
+
 export function createLogger(format: LogFormat): Logger {
   const write = (level: LogLevel, message: string, fields: Record<string, unknown> = {}) => {
     const emit = level === 'error' ? console.error : console.log;
@@ -35,10 +51,7 @@ export function createLogger(format: LogFormat): Logger {
       emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString())));
       return;
     }
-    const rendered = Object.entries(fields)
-      .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
-      .join(' ');
-    emit(`[${level}] ${message}${rendered ? ` ${rendered}` : ''}`);
+    emit(renderPrettyLine(level, message, fields));
   };
 
   return {
