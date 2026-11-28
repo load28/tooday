@@ -160,4 +160,114 @@ export const ko = defineMessages<MessageSchema>()({
       error: '로그아웃에 실패했어요. 잠시 후 다시 시도해 주세요.',
     },
   },
+  insights: {
+    title: '인사이트',
+    period: {
+      label: '분석 기간',
+      day7: '7일',
+      day28: '28일',
+    },
+    error: {
+      title: '인사이트를 불러오지 못했어요',
+      retry: '다시 시도',
+    },
+    summary: {
+      label: '완료율',
+      rate: ({ rate }) => msg`${rate}%`,
+      rateEmpty: '—',
+      range: ({ days }) => msg`최근 ${days}일 · 오늘 제외`,
+      deltaUp: ({ delta }) => msg`직전 기간보다 ▲ ${delta}%p`,
+      deltaDown: ({ delta }) => msg`직전 기간보다 ▼ ${delta}%p`,
+      deltaFlat: '직전 기간과 같아요',
+      deltaNone: '직전 기간과 비교하기엔 데이터가 적어요',
+      counts: ({ planned, done, time }) => msg`계획 ${planned}개 · 완료 ${done}개 · 완료 시간 ${time}`,
+    },
+    diagnosis: {
+      title: '진단',
+      kind: {
+        overdue: {
+          title: ({ count }) => msg`지난 일정 ${count}개가 끝나지 않았어요`,
+          action: '아래 목록에서 오늘로 옮기거나 완료 처리하세요',
+        },
+        overload: {
+          title: ({ hours, rate }) => msg`하루 ${hours}시간 넘게 잡은 날은 완료율이 ${rate}%로 떨어져요`,
+          action: ({ hours }) => msg`하루 계획을 ${hours}시간 이하로 줄여보세요`,
+          detail: ({ hours, days, rate }) => msg`하루 ${hours}시간을 넘긴 ${days}일 · 나머지 날 완료율 ${rate}%`,
+        },
+        weakTime: {
+          title: ({ bucket, rate }) => msg`${bucket} 일정 완료율이 ${rate}%예요`,
+          action: ({ bestBucket }) => msg`중요한 일은 완료율이 가장 높은 시간대(${bestBucket})로 옮겨보세요`,
+          actionFallback: '중요한 일은 완료율이 더 높은 시간대로 옮겨보세요',
+          detail: ({ rate }) => msg`전체 완료율 ${rate}%`,
+        },
+        weakWeekday: {
+          title: ({ weekday, rate }) => msg`${weekday} 완료율이 ${rate}%예요`,
+          action: '그날은 일정을 가볍게 잡아보세요',
+          detail: ({ rate }) => msg`전체 완료율 ${rate}%`,
+        },
+        longTask: {
+          title: ({ minutes, rate }) => msg`${minutes}분 이상 일정은 완료율이 ${rate}%예요`,
+          action: '60분 이하로 쪼개보세요',
+          detail: ({ minutes, rate }) => msg`${minutes}분 미만 일정 완료율 ${rate}%`,
+        },
+        stalledProject: {
+          title: ({ name, rate }) => msg`'${name}' 진행이 멈춰 있어요(${rate}%)`,
+          action: '다음 할 일 하나만 오늘에 넣어보세요',
+        },
+        improving: {
+          title: ({ delta }) => msg`지난 기간보다 완료율이 ${delta}%p 올랐어요`,
+          action: '지금 패턴을 유지하세요',
+        },
+        declining: {
+          title: ({ delta }) => msg`지난 기간보다 완료율이 ${delta}%p 떨어졌어요`,
+          action: '위 진단부터 확인해 보세요',
+        },
+      },
+      none: {
+        title: '특별한 문제 패턴이 없어요',
+        description: '지금 계획 방식을 그대로 이어가 보세요',
+      },
+    },
+    insufficient: {
+      title: '일정이 10개 이상 쌓이면 패턴을 분석해 드려요',
+      description: ({ days, count }) => msg`최근 ${days}일 동안 일정이 ${count}개예요`,
+    },
+    overdue: {
+      title: '밀린 일',
+      count: ({ count }) => msg`${count}개`,
+      more: ({ count }) => msg`외 ${count}개`,
+      empty: '밀린 일이 없어요',
+      date: ({ date }) => msg`원래 일정 ${date}`,
+      moveToToday: '오늘로',
+      moveToTodayLabel: ({ title }) => msg`${title} 오늘로 옮기기`,
+      completeLabel: ({ title }) => msg`${title} 완료 처리`,
+    },
+    charts: {
+      title: '근거',
+      rate: ({ rate }) => msg`${rate}%`,
+      rateEmpty: '—',
+      counts: ({ done, planned }) => msg`${done}/${planned}`,
+      daily: {
+        title: '일별 완료',
+        planned: '계획',
+        done: '완료',
+        barLabel: ({ date, planned, done }) => msg`${date} 계획 ${planned}개 중 ${done}개 완료`,
+      },
+      timeBucket: { title: '시간대별 완료율' },
+      weekday: { title: '요일별 완료율' },
+      project: { title: '프로젝트별 완료율' },
+      barLabel: ({ label, rate, done, planned }) => msg`${label} 완료율 ${rate}%, ${planned}개 중 ${done}개 완료`,
+      barLabelEmpty: ({ label }) => msg`${label} 일정 없음`,
+    },
+    timeBucket: {
+      dawn: '새벽',
+      morning: '오전',
+      afternoon: '오후',
+      evening: '저녁',
+    },
+    weekday: {
+      short: { mon: '월', tue: '화', wed: '수', thu: '목', fri: '금', sat: '토', sun: '일' },
+      long: { mon: '월요일', tue: '화요일', wed: '수요일', thu: '목요일', fri: '금요일', sat: '토요일', sun: '일요일' },
+    },
+  },
 });

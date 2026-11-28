@@ -163,4 +163,86 @@ export interface MessageSchema {
       error: Msg;
     };
   };
+  // 인사이트(패턴 분석) 화면 — 진단 문구는 서버가 kind + params만 주고 여기서 조립한다.
+  // 퍼센트 인자는 호출부가 정수로 반올림해 넘긴다.
+  insights: {
+    title: Msg;
+    period: {
+      label: Msg;
+      day7: Msg;
+      day28: Msg;
+    };
+    error: {
+      title: Msg;
+      retry: Msg;
+    };
+    summary: {
+      label: Msg;
+      rate: Msg<'rate'>;
+      rateEmpty: Msg;
+      range: Msg<'days'>;
+      deltaUp: Msg<'delta'>;
+      deltaDown: Msg<'delta'>;
+      deltaFlat: Msg;
+      deltaNone: Msg;
+      counts: Msg<'planned' | 'done' | 'time'>;
+    };
+    diagnosis: {
+      title: Msg;
+      kind: {
+        overdue: { title: Msg<'count'>; action: Msg };
+        overload: { title: Msg<'hours' | 'rate'>; action: Msg<'hours'>; detail: Msg<'hours' | 'days' | 'rate'> };
+        // bestBucket을 모르면 actionFallback을 쓴다
+        weakTime: { title: Msg<'bucket' | 'rate'>; action: Msg<'bestBucket'>; actionFallback: Msg; detail: Msg<'rate'> };
+        weakWeekday: { title: Msg<'weekday' | 'rate'>; action: Msg; detail: Msg<'rate'> };
+        longTask: { title: Msg<'minutes' | 'rate'>; action: Msg; detail: Msg<'minutes' | 'rate'> };
+        stalledProject: { title: Msg<'name' | 'rate'>; action: Msg };
+        improving: { title: Msg<'delta'>; action: Msg };
+        declining: { title: Msg<'delta'>; action: Msg };
+      };
+      none: { title: Msg; description: Msg };
+    };
+    insufficient: {
+      title: Msg;
+      description: Msg<'days' | 'count'>;
+    };
+    overdue: {
+      title: Msg;
+      count: Msg<'count'>;
+      more: Msg<'count'>;
+      empty: Msg;
+      date: Msg<'date'>;
+      moveToToday: Msg;
+      moveToTodayLabel: Msg<'title'>;
+      completeLabel: Msg<'title'>;
+    };
+    charts: {
+      title: Msg;
+      rate: Msg<'rate'>;
+      rateEmpty: Msg;
+      counts: Msg<'done' | 'planned'>;
+      daily: {
+        title: Msg;
+        planned: Msg;
+        done: Msg;
+        barLabel: Msg<'date' | 'planned' | 'done'>;
+      };
+      timeBucket: { title: Msg };
+      weekday: { title: Msg };
+      project: { title: Msg };
+      barLabel: Msg<'label' | 'rate' | 'done' | 'planned'>;
+      barLabelEmpty: Msg<'label'>;
+    };
+    timeBucket: {
+      dawn: Msg;
+      morning: Msg;
+      afternoon: Msg;
+      evening: Msg;
+    };
+    // 0=월 … 6=일 (계약의 weekday 순서)
+    weekday: {
+      short: { mon: Msg; tue: Msg; wed: Msg; thu: Msg; fri: Msg; sat: Msg; sun: Msg };
+      long: { mon: Msg; tue: Msg; wed: Msg; thu: Msg; fri: Msg; sat: Msg; sun: Msg };
+    };
+  };
 }
