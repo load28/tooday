@@ -240,18 +240,16 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
       }
     }
 
-    // weakTime — 표본 충분한 시간대 중 최저가 전체보다 20%p 이상 낮고, 최고와도 20%p를 초과해 벌어질 때만.
-    // 최고·최저를 표본 ≥5 그룹에서 고르지만 전체 완료율에는 표본 부족 시간대도 들어가므로,
-    // 최고가 최저와 비슷하면(또는 같으면) 약한 시간대를 권하게 된다. bucket !== bestBucket도 함께 보장한다.
+    // weakTime — 표본 충분한 시간대 중 최저가 전체보다 20%p 이상 낮고, 최고와도 20%p 이상 벌어질 때만.
+    // 최고·최저를 표본 ≥5 그룹에서 고르지만 전체 완료율에는 표본 부족 시간대도 들어간다.
+    // 경계는 전부 '이상'(isWeakerBy). bucket !== bestBucket도 함께 보장한다.
     const eligibleBuckets = byTimeBucket.filter((row) => row.plannedCount >= MIN_GROUP_SAMPLE);
     if (eligibleBuckets.length >= 2) {
       const worst = minBy(eligibleBuckets, (row) => row.completionRate as number);
       const best = maxBy(eligibleBuckets, (row) => row.completionRate as number);
       const rate = worst.completionRate as number;
       const bestRate = best.completionRate as number;
-      // 최고-최저는 경계(정확히 20%p)를 발동에서 제외한다 — morning 1/5 vs afternoon 2/5처럼
-      // 전체 대비로는 약해도, 40%인 시간대를 권하지 않기 위함이다. 전체 대비 기존 조건은 isWeakerBy(≥) 그대로다.
-      if (worst.bucket !== best.bucket && isWeakerBy(rate, overallRate) && pointsBetween(bestRate, rate) > GAP_POINTS) {
+      if (worst.bucket !== best.bucket && isWeakerBy(rate, overallRate) && isWeakerBy(rate, bestRate)) {
         insights.push({
           kind: 'weakTime',
           severity: 'warning',

@@ -275,9 +275,8 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       expect(kinds(analyze({ tasks }))).toEqual([]);
     });
 
-    it('최고-최저가 20%p 이하면 미발동 — morning 1/5, afternoon 2/5, 표본 부족 시간대가 전체를 끌어올림', () => {
-      // morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4 → overall ≈ 61%, 최고-최저 정확히 20%p.
-      // 기존 룰은 전체 대비로 발동하며 오후(40%)를 권했다.
+    it('발동 — morning 1/5, afternoon 2/5, 표본 부족 시간대가 전체를 끌어올려도 최고-최저 20%p면 권한다', () => {
+      // morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4 → overall 11/18, 최고-최저 정확히 20%p.
       const tasks = [
         ...spread(5, 1, { startAt: '09:00' }),
         ...spread(5, 2, { startAt: '13:00' }, '2026-07-06'),
@@ -285,7 +284,26 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
         ...spread(4, 4, { startAt: '19:00' }, '2026-07-15'),
       ];
       const result = analyze({ tasks });
-      expect(result.summary.completionRate).toBeCloseTo(11 / 18);
+      expect(result.summary.completionRate).toBe(11 / 18);
+      expect(result.insights).toEqual([
+        {
+          kind: 'weakTime',
+          severity: 'warning',
+          params: { bucket: 'morning', rate: 0.2, overallRate: 11 / 18, bestBucket: 'afternoon' },
+        },
+      ]);
+    });
+
+    it('최고-최저 격차가 경계 바로 아래(17.5%p)면 미발동 — 전체 대비 조건은 만족', () => {
+      // morning 1/5(20%), afternoon 3/8(37.5%), dawn 4/4, evening 4/4 → overall 12/21, 전체 대비 37.1%p
+      const tasks = [
+        ...spread(5, 1, { startAt: '09:00' }),
+        ...spread(8, 3, { startAt: '13:00' }, '2026-07-06'),
+        ...spread(4, 4, { startAt: '03:00' }, '2026-07-14'),
+        ...spread(4, 4, { startAt: '19:00' }, '2026-07-18'),
+      ];
+      const result = analyze({ tasks });
+      expect(result.summary.completionRate).toBe(12 / 21);
       expect(kinds(result)).toEqual([]);
     });
 
