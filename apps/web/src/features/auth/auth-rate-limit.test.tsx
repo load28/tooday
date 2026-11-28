@@ -58,14 +58,21 @@ describe('로그인·가입 폼의 429 처리 (T051-A)', () => {
     await waitFor(() => expect(screen.getByText(t.auth.rateLimited)).toBeTruthy());
   });
 
-  it('로그인 비밀번호가 128자를 넘으면 상한 문구를 보여 주고 요청하지 않는다', async () => {
+  it('로그인 비밀번호 129자는 가입 상한을 넘어도 요청을 보내고, 1025자는 상한 문구를 보여 요청하지 않는다', async () => {
+    mocks.mutateAsync.mockRejectedValue(new Error('network'));
     const { container } = renderWithI18n(<LoginScreen />);
-    fireEvent.change(container.querySelector('input[name="email"]') as HTMLInputElement, { target: { value: 'a@b.co' } });
-    fireEvent.change(container.querySelector('input[name="password"]') as HTMLInputElement, {
-      target: { value: 'a'.repeat(129) },
-    });
-    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
-    await waitFor(() => expect(screen.getByText(t.auth.password.tooLong({ max: 128 }))).toBeTruthy());
+    const email = container.querySelector('input[name="email"]') as HTMLInputElement;
+    const password = container.querySelector('input[name="password"]') as HTMLInputElement;
+    const form = container.querySelector('form') as HTMLFormElement;
+    fireEvent.change(email, { target: { value: 'a@b.co' } });
+    fireEvent.change(password, { target: { value: 'a'.repeat(129) } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1));
+
+    mocks.mutateAsync.mockClear();
+    fireEvent.change(password, { target: { value: 'a'.repeat(1025) } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByText(t.auth.password.tooLong({ max: 1024 }))).toBeTruthy());
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
   });
 });

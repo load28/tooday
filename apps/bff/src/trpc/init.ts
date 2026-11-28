@@ -1,3 +1,4 @@
+import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import type { DomainErrorCode } from '@bff/platform/errors';
 import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '@bff/platform/errors';
 import { isExemptFromAnonymousLimit } from '@bff/platform/rate-limit/rules';
@@ -41,7 +42,7 @@ const globalRateLimit = t.middleware(async ({ ctx, path, next }) => {
   if (ctx.userId) {
     await ctx.rateLimit('trpcUser', ctx.userId, path);
   } else if (!isExemptFromAnonymousLimit(path)) {
-    await ctx.rateLimit('trpcAnon', ctx.clientIp, path);
+    await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
   }
   return next();
 });

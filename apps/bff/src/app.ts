@@ -71,6 +71,19 @@ export function createApp(deps: AppDeps) {
     return errorResponse({ c, status: 500, code: 'INTERNAL_ERROR', message: '서버 오류가 발생했습니다.' });
   });
 
+  // T051-A v1.4: 옛 웹이 auth.logout을 body 없이 호출해도 tRPC JSON 파서가 EOF로 400을 내지 않게,
+  // 빈 body를 `{}`로 채운다. `{}`와 `{ refreshToken }`은 그대로 통과한다.
+  app.use(`${TRPC_ENDPOINT}/auth.logout`, async (c, next) => {
+    if (c.req.method === 'POST') {
+      const text = await c.req.raw.clone().text();
+      if (text.trim() === '') {
+        // Hono 런타임은 bodyCache.text에 Promise<string>을 담지만, 공개 타입은 Body 메서드라 단언이 필요하다
+        (c.req.bodyCache as { text?: Promise<string> }).text = Promise.resolve('{}');
+      }
+    }
+    await next();
+  });
+
   app.use(
     `${TRPC_ENDPOINT}/*`,
     trpcServer({

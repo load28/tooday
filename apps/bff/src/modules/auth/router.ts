@@ -1,5 +1,6 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { authEntryProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
 import type { AuthResponse, CurrentUserResponse, RefreshResponse, TokenPair, User } from '@tooday/shared';
@@ -45,7 +46,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     // T051-A: 가입·로그인·리프레시는 전역 한도 대신 규칙별 한도를 건다(authEntryProcedure).
     // 한도 검사는 argon2 해시·DB 조회보다 먼저 — 남용 요청이 비싼 작업에 닿지 않게 한다.
     signup: authEntryProcedure.input(signupRequestSchema).mutation(async ({ ctx, input }): Promise<AuthResponse> => {
-      await ctx.rateLimit('signupIp', ctx.clientIp, 'auth.signup');
+      await ctx.rateLimit('signupIp', rateLimitIpSubject(ctx.clientIp), 'auth.signup');
       const user = await users.create(input);
       ctx.securityEvent('auth_signup', { userId: user.id, emailHash: hashEmail(input.email) });
       const tokens = await issueTokens(user.id);
@@ -56,7 +57,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     // IP당 20/분 + 이메일(HMAC)당 10/15분 — 둘 중 하나라도 넘으면 429.
     login: authEntryProcedure.input(loginRequestSchema).mutation(async ({ ctx, input }): Promise<AuthResponse> => {
       const emailHash = hashEmail(input.email);
-      await ctx.rateLimit('loginIp', ctx.clientIp, 'auth.login');
+      await ctx.rateLimit('loginIp', rateLimitIpSubject(ctx.clientIp), 'auth.login');
       await ctx.rateLimit('loginEmail', emailHash, 'auth.login');
       const user = await users.verifyCredentials(input);
       if (!user) {
@@ -73,7 +74,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     // 웹은 리프레시 쿠키로, 네이티브 브릿지는 body로 토큰을 넘긴다.
     // T051 v1.2: 토큰은 `X-Client: native` 요청에만 본문으로 돌려주고, 웹은 쿠키만 받는다.
     refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
-      await ctx.rateLimit('refreshIp', ctx.clientIp, 'auth.refresh');
+      await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
       const presented = input.refreshToken ?? ctx.refreshToken;
       const rotated = presented
         ? await refreshTokens.rotate(presented, {
@@ -95,7 +96,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     // T051-A: 액세스가 만료돼도 로그아웃은 돼야 하므로 publicProcedure. 웹은 리프레시 쿠키,
     // 네이티브(Bearer)는 body의 refreshToken으로 서버 세션을 폐기한다. 폐기할 토큰이 없으면 쿠키만 지운다.
     logout: publicProcedure.input(logoutRequestSchema).mutation(async ({ ctx, input }) => {
-      const presented = ctx.refreshToken ?? input.refreshToken;
+      const presented = ctx.refreshToken ?? input?.refreshToken;
       if (presented) {
         await refreshTokens.revoke(presented);
       }

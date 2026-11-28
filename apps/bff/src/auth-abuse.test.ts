@@ -165,6 +165,20 @@ describe('auth.login 레이트 리밋', () => {
     expect((await login(app, { password: PASSWORD })).status).toBe(429);
   });
 
+  it('IPv6는 /64 단위로 묶여, 같은 프리픽스의 다른 주소가 한도를 공유한다', async () => {
+    const { app } = setup({ rateLimits: { loginIp: { limit: 2, windowMs: 60_000 } } });
+    expect((await login(app, { ip: '2001:db8:aaaa:bbbb::1', email: 'a@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '2001:db8:aaaa:bbbb:cccc::2', email: 'b@tooday.app' })).status).toBe(401);
+    const third = await login(app, { ip: '2001:db8:aaaa:bbbb::ffff', email: 'c@tooday.app' });
+    expect(third.status).toBe(429);
+    // 다른 /64는 영향 없음
+    expect((await login(app, { ip: '2001:db8:aaaa:cccc::1', email: 'd@tooday.app' })).status).toBe(401);
+    // IPv4-mapped는 IPv4 키와 같다
+    expect((await login(app, { ip: '::ffff:198.51.100.1', email: 'e@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '198.51.100.1', email: 'f@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '::ffff:c633:6401', email: 'g@tooday.app' })).status).toBe(429);
+  });
+
   it('이메일 한도 키는 원문 이메일이 아니라 HMAC 해시로 저장된다', async () => {
     const { app, limiter } = setup();
     await login(app);
@@ -274,7 +288,7 @@ describe('토큰 응답 분기 (스펙 v1.2)', () => {
 });
 
 describe('입력 상한 (auth.ts)', () => {
-  it('비밀번호 128자는 통과, 129자는 400 — 가입·로그인 모두', async () => {
+  it('가입 비밀번호는 128자까지, 129자는 400', async () => {
     const { app } = setup();
     const ok = await app.request(path('auth.signup'), post({ email: 'len@tooday.app', password: 'a'.repeat(128), name: 'n' }));
     expect(ok.status).toBe(200);
@@ -283,8 +297,21 @@ describe('입력 상한 (auth.ts)', () => {
       post({ email: 'len2@tooday.app', password: 'a'.repeat(129), name: 'n' }),
     );
     expect(tooLong.status).toBe(400);
-    const loginTooLong = await app.request(path('auth.login'), post({ email: 'len@tooday.app', password: 'a'.repeat(129) }));
-    expect(loginTooLong.status).toBe(400);
+  });
+
+  it('로그인은 1024자까지 받아 기존 장문 비밀번호 사용자를 잠그지 않고, 1025자는 400', async () => {
+    const { app } = setup();
+    await nativeSignup(app, { email: 'len-login@tooday.app' });
+    // 129자는 가입 상한을 넘지만 로그인 스키마는 통과한다 — 사용자를 못 찾거나 비밀번호가 틀려 401
+    const longExisting = await app.request(
+      path('auth.login'),
+      post({ email: 'len-login@tooday.app', password: 'a'.repeat(129) }),
+    );
+    expect(longExisting.status).toBe(401);
+    const atLimit = await app.request(path('auth.login'), post({ email: 'len-login@tooday.app', password: 'a'.repeat(1024) }));
+    expect(atLimit.status).toBe(401);
+    const over = await app.request(path('auth.login'), post({ email: 'len-login@tooday.app', password: 'a'.repeat(1025) }));
+    expect(over.status).toBe(400);
   });
 
   it('이메일 254자 초과·이름 50자 초과는 400', async () => {
@@ -323,6 +350,26 @@ describe('auth.logout — Bearer(네이티브) 폐기', () => {
     expect(res.status).toBe(200);
     expect(await data(res)).toEqual({ ok: true });
     expect(res.headers.getSetCookie().length).toBeGreaterThan(0);
+  });
+
+  it('body를 생략해도, 빈 객체({})여도 200 — 캐시된 옛 웹 화면도 400이 나지 않는다', async () => {
+    const { app, config } = setup();
+    const { refreshToken } = await nativeSignup(app);
+    const omitted = await app.request(path('auth.logout'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+    });
+    expect(omitted.status).toBe(200);
+    expect(await data(omitted)).toEqual({ ok: true });
+
+    // 쿠키로 세션을 폐기하는 경로도 {} 로 동작한다
+    const empty = await app.request(
+      path('auth.logout'),
+      post({}, { headers: { Cookie: `${config.refreshCookieName}=${refreshToken}` } }),
+    );
+    expect(empty.status).toBe(200);
+    expect(await data(empty)).toEqual({ ok: true });
+    expect((await app.request(path('auth.refresh'), post({ refreshToken }, { headers: NATIVE }))).status).toBe(401);
   });
 });
 

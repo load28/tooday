@@ -2,8 +2,10 @@ import * as v from 'valibot';
 import { userSchema } from './user';
 
 export const MIN_PASSWORD_LENGTH = 8;
-/** 비밀번호 상한 — argon2 해시 CPU DoS 방지(T051). */
+/** 비밀번호 상한 — 가입·비밀번호 변경에만 적용. argon2 해시 CPU DoS 방지(T051). */
 export const MAX_PASSWORD_LENGTH = 128;
+/** 로그인 입력 상한(T051 v1.4). 가입 상한(128)보다 커서, 이미 긴 비밀번호로 가입한 사용자가 잠기지 않는다. */
+export const MAX_LOGIN_PASSWORD_LENGTH = 1024;
 /** 이메일 상한 — RFC 5321 경로 길이(T051). */
 export const MAX_EMAIL_LENGTH = 254;
 /** 이름 상한(T051). */
@@ -19,7 +21,7 @@ export const signupRequestSchema = v.object({
 
 export const loginRequestSchema = v.object({
   email: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_EMAIL_LENGTH)),
-  password: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_PASSWORD_LENGTH)),
+  password: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_LOGIN_PASSWORD_LENGTH)),
 });
 
 /**
@@ -58,12 +60,15 @@ export const refreshRequestSchema = v.object({
 });
 
 /**
- * 로그아웃 요청(T051). 웹은 body를 비우고(`{}`) 리프레시 쿠키로 폐기하고, 네이티브(Bearer)
- * 브릿지는 쿠키가 없으니 refreshToken을 body로 넘겨 서버 세션을 폐기한다 — refresh와 같은 모양.
+ * 로그아웃 요청(T051 v1.4). 웹은 리프레시 쿠키로 폐기하고, 네이티브(Bearer)는 body의
+ * refreshToken으로 서버 세션을 폐기한다. 입력 자체는 생략 가능해서, 배포 직후 캐시된 옛 화면이
+ * body 없이(`undefined`) 호출해도 400이 나지 않는다. `{}`도 같다.
  */
-export const logoutRequestSchema = v.object({
-  refreshToken: v.optional(v.string()),
-});
+export const logoutRequestSchema = v.optional(
+  v.object({
+    refreshToken: v.optional(v.string()),
+  }),
+);
 
 /** 리프레시 회전 결과 — 웹은 성공 여부만(새 토큰은 쿠키), 네이티브는 새 토큰 쌍도 본문으로 받는다. */
 export const refreshResponseSchema = v.object({

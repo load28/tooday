@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { revalidateLogic, useForm } from '@tanstack/react-form';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { type LoginRequest, loginRequestSchema, MAX_EMAIL_LENGTH, MAX_PASSWORD_LENGTH } from '@tooday/shared';
+import { type LoginRequest, loginRequestSchema, MAX_EMAIL_LENGTH, MAX_LOGIN_PASSWORD_LENGTH } from '@tooday/shared';
 import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
 import { styles } from '@/features/auth/login-screen.styles';
@@ -28,7 +28,7 @@ export function LoginScreen() {
     email: { min_length: t.auth.login.emailRequired, max_length: t.auth.email.tooLong({ max: MAX_EMAIL_LENGTH }) },
     password: {
       min_length: t.auth.login.passwordRequired,
-      max_length: t.auth.password.tooLong({ max: MAX_PASSWORD_LENGTH }),
+      max_length: t.auth.password.tooLong({ max: MAX_LOGIN_PASSWORD_LENGTH }),
     },
   }));
 
