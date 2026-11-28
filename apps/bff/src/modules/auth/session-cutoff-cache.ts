@@ -1,4 +1,5 @@
 import type { CreateUserInput, UserStore } from '@bff/modules/auth/ports';
+import type { Logger } from '@bff/platform/logging';
 import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 
@@ -16,6 +17,7 @@ export interface SessionCutoff {
  *   되돌리지 않고, 삭제 표시('x')는 끝까지 유지한다(재시도·동시 쓰기의 순서가 뒤바뀌어도 안전).
  */
 export interface SessionCutoffCache {
+  readonly backend: 'redis' | 'memory';
   get(userId: string): Promise<SessionCutoff | undefined>;
   fill(userId: string, value: SessionCutoff): Promise<void>;
   set(userId: string, value: SessionCutoff): Promise<void>;
@@ -25,6 +27,14 @@ export interface SessionCutoffCache {
 export const SESSION_CUTOFF_KEY_PREFIX = 'svs:';
 /** Redis가 없을 때 인스턴스 LRU 최대 항목 수 */
 export const SESSION_CUTOFF_LRU_MAX_ENTRIES = 50_000;
+/** Redis 명령 응답 대기 상한 — 넘기면 DB로 폴백한다(T052 v1.3, T051 레이트 리밋과 같은 250ms) */
+export const DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS = 250;
+/**
+ * 캐시 쓰기 실패 시 재시도 간격 — 합계 약 25.4초로 Redis TTL(30초 이하) 안에 끝난다 (T052 v1.3).
+ * 재시도는 DB의 최신 값을 다시 읽어 쓰므로, 늦게 도착해도 단조 규칙이 더 새 값을 되돌리지 않는다.
+ */
+export const SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS = [200, 400, 800, 1_600, 3_200, 6_400, 12_800] as const;
+const CACHE_ERROR_LOG_INTERVAL_MS = 60_000;
 
 /** 'x' = 사용자 없음(삭제 표시), 'n' = cutoff 없음, 숫자 = unix 초 */
 export function encodeSessionCutoff({ exists, validAfterSeconds }: SessionCutoff): string {
@@ -81,27 +91,49 @@ return 1
 
 /** Redis 구현 — 모든 인스턴스가 같은 값을 본다. 다른 인스턴스의 변경도 단조 SET 즉시 반영된다. */
 export class RedisSessionCutoffCache implements SessionCutoffCache {
+  readonly backend = 'redis' as const;
+  private readonly timeoutMs: number;
+
   constructor(
-    private readonly redis: RedisClient,
+    private readonly redis: Pick<RedisClient, 'send'>,
     private readonly ttlMs: number,
-  ) {}
+    timeoutMs = DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS,
+  ) {
+    this.timeoutMs = timeoutMs;
+  }
 
   async get(userId: string): Promise<SessionCutoff | undefined> {
-    const raw = await this.redis.get(this.key(userId));
-    return decodeSessionCutoff(raw);
+    const raw = await this.withTimeout(this.redis.send('GET', [this.key(userId)]));
+    return decodeSessionCutoff(typeof raw === 'string' ? raw : null);
   }
 
   async fill(userId: string, value: SessionCutoff): Promise<void> {
-    await this.redis.send('SET', [this.key(userId), encodeSessionCutoff(value), 'PX', String(this.ttlMs), 'NX']);
+    await this.withTimeout(
+      this.redis.send('SET', [this.key(userId), encodeSessionCutoff(value), 'PX', String(this.ttlMs), 'NX']),
+    );
   }
 
   async set(userId: string, value: SessionCutoff): Promise<void> {
     assertWritableCutoff(value);
-    await this.redis.send('EVAL', [WRITE_SCRIPT, '1', this.key(userId), encodeSessionCutoff(value), String(this.ttlMs)]);
+    await this.withTimeout(
+      this.redis.send('EVAL', [WRITE_SCRIPT, '1', this.key(userId), encodeSessionCutoff(value), String(this.ttlMs)]),
+    );
   }
 
   private key(userId: string): string {
     return `${SESSION_CUTOFF_KEY_PREFIX}${userId}`;
+  }
+
+  private async withTimeout<T>(promise: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`session cutoff redis timeout (${this.timeoutMs}ms)`)), this.timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -112,6 +144,7 @@ interface LruEntry {
 
 /** Redis가 없을 때의 인스턴스 로컬 LRU — 같은 인스턴스 변경은 즉시, 다른 인스턴스는 TTL 이내로 반영된다. */
 export class LruSessionCutoffCache implements SessionCutoffCache {
+  readonly backend = 'memory' as const;
   private readonly entries = new Map<string, LruEntry>();
   private readonly ttlMs: number;
   private readonly maxEntries: number;
@@ -176,18 +209,37 @@ export class LruSessionCutoffCache implements SessionCutoffCache {
   }
 }
 
+export interface CachedSessionCutoffUserStoreOptions {
+  logger?: Pick<Logger, 'warn' | 'error'>;
+  /** 테스트에서 재시도 간격을 줄이기 위한 주입점 */
+  writeRetryDelaysMs?: readonly number[];
+}
+
+const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: () => {} };
+
 /**
  * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(setSessionsValidAfter,
- * deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다.
+ * deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
  *
- * 캐시 조회·쓰기 실패는 DB로 폴백한다 — DB 조회가 실패하면 기존처럼 예외가 올라가 인증이 거부된다(fail-closed).
+ * - 읽기: 캐시 → 미스면 DB 후 fill(NX). 캐시 조회가 실패·타임아웃이면 DB로 폴백한다.
+ *   DB까지 실패하면 그대로 던져 verifyLiveSession이 401로 거부한다(fail-closed).
+ * - 변경: DB 쓰기는 반드시 성공하고, 캐시 쓰기가 실패해도 요청은 성공한다. 실패는 error 로그를 남기고
+ *   DB의 최신 값으로 백오프 재시도한다(단조 쓰기라 늦게 도착해도 더 새 값을 되돌리지 않는다).
  */
 export class CachedSessionCutoffUserStore implements UserStore {
-  constructor(
-    private readonly inner: UserStore,
-    private readonly cache: SessionCutoffCache,
-    private readonly onCacheError: (error: unknown) => void = () => {},
-  ) {}
+  private readonly inner: UserStore;
+  private readonly cache: SessionCutoffCache;
+  private readonly logger: Pick<Logger, 'warn' | 'error'>;
+  private readonly retryDelays: readonly number[];
+  private lastErrorLogAt = Number.NEGATIVE_INFINITY;
+  private suppressedErrors = 0;
+
+  constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions = {}) {
+    this.inner = inner;
+    this.cache = cache;
+    this.logger = options.logger ?? silentLogger;
+    this.retryDelays = options.writeRetryDelaysMs ?? SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS;
+  }
 
   create(input: CreateUserInput): Promise<User> {
     return this.inner.create(input);
@@ -207,29 +259,78 @@ export class CachedSessionCutoffUserStore implements UserStore {
 
   async deleteById(userId: string): Promise<boolean> {
     const deleted = await this.inner.deleteById(userId);
-    await this.safely(() => this.cache.set(userId, { exists: false, validAfterSeconds: null }));
+    await this.writeThrough(userId, { exists: false, validAfterSeconds: null });
     return deleted;
   }
 
   async getSessionCutoff(userId: string): Promise<SessionCutoff> {
-    const cached = await this.safely(() => this.cache.get(userId));
-    if (cached) return cached;
+    try {
+      const cached = await this.cache.get(userId);
+      if (cached) return cached;
+    } catch (error) {
+      this.logCacheError('read', error);
+    }
     const fresh = await this.inner.getSessionCutoff(userId);
-    await this.safely(() => this.cache.fill(userId, fresh));
+    try {
+      await this.cache.fill(userId, fresh);
+    } catch (error) {
+      this.logCacheError('fill', error);
+    }
     return fresh;
   }
 
   async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
     await this.inner.setSessionsValidAfter(userId, validAfterSeconds);
-    await this.safely(() => this.cache.set(userId, { exists: true, validAfterSeconds }));
+    await this.writeThrough(userId, { exists: true, validAfterSeconds });
   }
 
-  private async safely<T>(operation: () => Promise<T>): Promise<T | undefined> {
+  private async writeThrough(userId: string, cutoff: SessionCutoff): Promise<void> {
     try {
-      return await operation();
+      await this.cache.set(userId, cutoff);
     } catch (error) {
-      this.onCacheError(error);
-      return undefined;
+      // 캐시에 옛 값이 남으면 다른 인스턴스가 TTL 동안 옛 토큰을 받아 줄 수 있다 — 요청은 성공시키고 재시도한다
+      this.logger.error('session_cutoff_cache_write_failed', {
+        userId,
+        backend: this.cache.backend,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      this.scheduleRetry(userId, 0);
     }
+  }
+
+  private scheduleRetry(userId: string, attempt: number): void {
+    const delay = this.retryDelays[attempt];
+    if (delay === undefined) {
+      this.logger.error('session_cutoff_cache_write_gave_up', { userId, attempts: attempt });
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const latest = await this.inner.getSessionCutoff(userId);
+        // 덮을 cutoff도 삭제 표시도 없으면(가입 직후) 쓰지 않는다
+        if (latest.exists && latest.validAfterSeconds === null) return;
+        await this.cache.set(userId, latest);
+      } catch {
+        this.scheduleRetry(userId, attempt + 1);
+      }
+    }, delay);
+    timer.unref?.();
+  }
+
+  private logCacheError(op: 'read' | 'fill', error: unknown): void {
+    const now = Date.now();
+    if (now - this.lastErrorLogAt < CACHE_ERROR_LOG_INTERVAL_MS) {
+      this.suppressedErrors += 1;
+      return;
+    }
+    this.lastErrorLogAt = now;
+    this.logger.warn('session_cutoff_cache_error', {
+      op,
+      backend: this.cache.backend,
+      fallback: 'database',
+      suppressed: this.suppressedErrors,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    this.suppressedErrors = 0;
   }
 }

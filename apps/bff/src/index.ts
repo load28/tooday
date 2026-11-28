@@ -63,9 +63,7 @@ const passwordHasher = createBoundedPasswordHasher({
 const sessionCutoffCache = config.redisUrl
   ? new RedisSessionCutoffCache(new RedisClient(config.redisUrl), config.sessionCutoffCacheTtlMs)
   : new LruSessionCutoffCache({ ttlMs: config.sessionCutoffCacheTtlMs });
-const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, (error) =>
-  logger.warn('session_cutoff_cache_error', { message: error instanceof Error ? error.message : String(error) }),
-);
+const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
 logger.info('session_cutoff_cache_ready', { backend: config.redisUrl ? 'redis' : 'memory' });
 const accessTokens = createAccessTokenService({
   secret: config.jwtSecret,

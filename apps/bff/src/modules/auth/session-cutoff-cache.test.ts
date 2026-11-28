@@ -4,6 +4,7 @@ import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/
 import type { UserStore } from '@bff/modules/auth/ports';
 import {
   CachedSessionCutoffUserStore,
+  DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS,
   decodeSessionCutoff,
   encodeSessionCutoff,
   LruSessionCutoffCache,
@@ -14,6 +15,7 @@ import {
   shouldReplaceCutoff,
 } from '@bff/modules/auth/session-cutoff-cache';
 import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
+import type { Logger } from '@bff/platform/logging';
 import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
@@ -21,6 +23,22 @@ const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
 const at = (validAfterSeconds: number): SessionCutoff => ({ exists: true, validAfterSeconds });
+
+interface LogLine {
+  level: string;
+  message: string;
+  fields?: Record<string, unknown>;
+}
+
+function recordingLogger() {
+  const lines: LogLine[] = [];
+  const logger: Logger = {
+    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+  };
+  return { lines, logger };
+}
 
 /** LRU·Redis 공통 계약 — 늦은 fill이 새 값을 되돌리지 않고, set은 단조(이른 값·삭제 표시 유지)다 */
 function cacheContract(name: string, make: () => Promise<SessionCutoffCache>, { skip = false } = {}) {
@@ -170,23 +188,64 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     expect(await onB()).toBeNull();
   });
 
-  it('캐시가 실패하면 DB로 폴백하고, DB도 실패하면 예외가 올라간다(fail-closed)', async () => {
+  it('캐시 조회가 실패하면 DB로 폴백하고, 경고는 1분에 한 번만 남긴다', async () => {
     const { db, user } = await seedUser();
     const broken: SessionCutoffCache = {
-      get: () => Promise.reject(new Error('cache down')),
-      fill: () => Promise.reject(new Error('cache down')),
-      set: () => Promise.reject(new Error('cache down')),
+      backend: 'redis',
+      get: () => Promise.reject(new Error('redis timeout')),
+      fill: () => Promise.reject(new Error('redis timeout')),
+      set: async () => {},
     };
-    const errors: unknown[] = [];
-    const users = new CachedSessionCutoffUserStore(db, broken, (error) => errors.push(error));
-    await users.setSessionsValidAfter(user.id, 77);
-    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 77 });
-    expect(errors.length).toBeGreaterThan(0);
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, broken, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    const warnings = lines.filter((line) => line.message === 'session_cutoff_cache_error');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.fields).toMatchObject({ fallback: 'database', backend: 'redis', op: 'read' });
+  });
 
+  it('캐시도 DB도 실패하면 던진다 — verifyLiveSession이 401로 거부(fail-closed)', async () => {
+    const { db, user } = await seedUser();
+    const broken: SessionCutoffCache = {
+      backend: 'redis',
+      get: () => Promise.reject(new Error('redis down')),
+      fill: async () => {},
+      set: async () => {},
+    };
     const failingDb = countingStore(db).store;
     failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
-    const users2 = new CachedSessionCutoffUserStore(failingDb, broken);
-    await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
+    const users = new CachedSessionCutoffUserStore(failingDb, broken);
+    await expect(users.getSessionCutoff(user.id)).rejects.toThrow('db down');
+  });
+
+  it('캐시 쓰기가 실패해도 요청은 성공하고, error 로그 뒤 DB 최신 값으로 재시도한다', async () => {
+    const { db, user } = await seedUser();
+    const memory = new LruSessionCutoffCache({ ttlMs: TTL_MS });
+    let failures = 2;
+    const flaky: SessionCutoffCache = {
+      backend: 'redis',
+      get: (id) => memory.get(id),
+      fill: (id, value) => memory.fill(id, value),
+      set: async (id, value) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error('redis down');
+        }
+        await memory.set(id, value);
+      },
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, flaky, { logger, writeRetryDelaysMs: [5, 5, 5] });
+    await users.getSessionCutoff(user.id); // 옛 값(cutoff 없음)으로 데워 둔다
+    await users.setSessionsValidAfter(user.id, 1_700_000_500); // DB 쓰기는 성공, 캐시 쓰기 실패
+    expect(lines.some((line) => line.level === 'error' && line.message === 'session_cutoff_cache_write_failed')).toBe(true);
+    // 재시도 전에도 요청은 이미 성공했고, DB 값은 새 cutoff다
+    // 캐시는 아직 옛 값일 수 있으므로 DB를 직접 확인
+    expect(await db.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
+    await Bun.sleep(40);
+    expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
+    expect(failures).toBe(0);
   });
 });
 
@@ -237,6 +296,31 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     expect(await cache.get('u')).toEqual(at(200));
     await cache.set('gone', DELETED);
     expect(await cache.get('gone')).toEqual(DELETED);
+  });
+});
+
+describe('RedisSessionCutoffCache 타임아웃 (T052 v1.3)', () => {
+  it('응답이 상한(기본 250ms)을 넘으면 던져 호출자가 DB로 폴백하게 한다', async () => {
+    expect(DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS).toBe(250);
+    const hanging = { send: () => new Promise<never>(() => {}) };
+    const cache = new RedisSessionCutoffCache(hanging, TTL_MS, 30);
+    await expect(cache.get('u1')).rejects.toThrow('timeout');
+    await expect(cache.fill('u1', NONE)).rejects.toThrow('timeout');
+    await expect(cache.set('u1', at(1))).rejects.toThrow('timeout');
+  });
+
+  it('타임아웃난 읽기는 DB로 폴백하고, DB도 실패하면 예외가 올라간다', async () => {
+    const { db, user } = await seedUser();
+    const hanging = new RedisSessionCutoffCache({ send: () => new Promise<never>(() => {}) }, TTL_MS, 20);
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, hanging, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    expect(lines.some((line) => line.message === 'session_cutoff_cache_error')).toBe(true);
+
+    const failingDb = countingStore(db).store;
+    failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging);
+    await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
   });
 });
 
