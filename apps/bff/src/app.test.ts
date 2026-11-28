@@ -974,13 +974,17 @@ describe('계정 보호 (T051 D)', () => {
       for (let i = 0; i < 5; i += 1) {
         expect((await change('wrong-password')).status).toBe(403);
       }
-      expect((await change(SIGNUP_BODY.password)).status).toBe(429);
+      const sixth = await change(SIGNUP_BODY.password);
+      expect(sixth.status).toBe(429);
+      const retryAfter = Number(sixth.headers.get('retry-after'));
+      expect(retryAfter).toBeGreaterThan(0);
       // 계정 삭제도 같은 버킷 — 대입 우회 불가
       const del = await app.request(
         trpcPath('auth.deleteAccount'),
         postJson({ input: { password: SIGNUP_BODY.password }, headers: bearer(token) }),
       );
       expect(del.status).toBe(429);
+      expect(Number(del.headers.get('retry-after'))).toBeGreaterThan(0);
     });
 
     it('인증 없이는 401', async () => {

@@ -1,12 +1,5 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import {
-  createMemoryReauthLimiter,
-  REAUTH_LIMIT,
-  REAUTH_WINDOW_MS,
-  type ReauthRateLimiter,
-  reauthKey,
-} from '@bff/modules/auth/reauth-limiter';
 import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
@@ -38,8 +31,6 @@ export interface AuthRouterDeps {
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
   hashEmail(email: string): string;
-  /** 비밀번호 재확인 한도(T051 D) — 미주입 시 인스턴스 메모리 리미터. 후속으로 A의 리미터를 주입한다 */
-  reauthLimiter?: ReauthRateLimiter;
   /**
    * 사용자의 세션을 전부 폐기한 직후 호출되는 훅(changePassword·logoutAll·deleteAccount).
    * TODO(T051 D, v1.6): A(PR #58)의 SSE 연결 레지스트리가 통합되면 여기에 그 사용자의 열린 SSE 연결을
@@ -55,7 +46,6 @@ export function createAuthRouter({
   refreshTokens,
   accessTokens,
   hashEmail,
-  reauthLimiter = createMemoryReauthLimiter(),
   onUserSessionsRevoked = () => {},
 }: AuthRouterDeps) {
   // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
@@ -69,12 +59,14 @@ export function createAuthRouter({
 
   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
-  const reauthenticate = async (userId: string, password: string): Promise<void> => {
-    const { allowed } = await reauthLimiter.hit(reauthKey(userId), REAUTH_LIMIT, REAUTH_WINDOW_MS);
-    if (!allowed) {
-      throw new DomainError(DOMAIN_ERROR_CODES.RATE_LIMITED);
-    }
-    if (!(await users.verifyPasswordById({ userId, password }))) {
+  const reauthenticate = async (
+    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
+    password: string,
+    path: string,
+  ): Promise<void> => {
+    // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
+    await ctx.rateLimit('reauthUser', ctx.userId, path);
+    if (!(await users.verifyPasswordById({ userId: ctx.userId, password }))) {
       throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
     }
   };
@@ -175,7 +167,7 @@ export function createAuthRouter({
     changePassword: protectedProcedure
       .input(changePasswordRequestSchema)
       .mutation(async ({ ctx, input }): Promise<ChangePasswordResponse> => {
-        await reauthenticate(ctx.userId, input.currentPassword);
+        await reauthenticate(ctx, input.currentPassword, 'auth.changePassword');
         if (input.newPassword === input.currentPassword) {
           throw new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED);
         }
@@ -205,7 +197,7 @@ export function createAuthRouter({
      * 세션을 먼저 폐기해 삭제 도중 실패해도 탈취 세션이 남지 않게 한다. 남은 액세스 토큰은 라이브니스로 401.
      */
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
-      await reauthenticate(ctx.userId, input.password);
+      await reauthenticate(ctx, input.password, 'auth.deleteAccount');
       await refreshTokens.revokeAllForUser(ctx.userId);
       onUserSessionsRevoked(ctx.userId);
       await users.deleteById(ctx.userId);
