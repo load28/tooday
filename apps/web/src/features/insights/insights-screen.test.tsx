@@ -4,10 +4,10 @@ import type { Project, Task, TaskInsightsResponse } from '@tooday/shared';
 import { Suspense } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider } from '@/entities/task/context';
-import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { emptyInsights } from '@/entities/task/insights.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
 import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
-import { InsightsScreen } from '@/features/insights/insights-screen';
+import { ACTION_ERROR_NOTICE_MS, InsightsScreen } from '@/features/insights/insights-screen';
 import { InsightsScreenStoreProvider } from '@/features/insights/insights-screen-store';
 import type { InsightsViewProps } from '@/features/insights/insights-view';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
@@ -37,13 +37,16 @@ const overdue: Task = {
   version: 1,
 };
 
-function withOverdue(tasks: Task[]): TaskInsightsResponse {
-  return { ...EMPTY_INSIGHTS, overdue: { count: tasks.length, tasks } };
+const TODAY = '2026-09-16';
+const emptyForScreen = (days: 7 | 28 = 28) => emptyInsights({ today: TODAY, days });
+
+function withOverdue(tasks: Task[], days: 7 | 28 = 28): TaskInsightsResponse {
+  return { ...emptyForScreen(days), overdue: { count: tasks.length, tasks } };
 }
 
 const caches: TaskServerCache[] = [];
-function setup(options: { insights?: TaskTransport['insights'] } = {}) {
-  let rows: Task[] = [overdue];
+function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[] } = {}) {
+  let rows: Task[] = options.overdue ?? [overdue];
   const transport: TaskTransport = {
     snapshot: vi.fn(async () => ({ tasks: [], projects: [project], cursor: 1 })),
     changes: vi.fn(async () => ({ tasks: [], projects: [], cursor: 1 })),
@@ -61,8 +64,7 @@ function setup(options: { insights?: TaskTransport['insights'] } = {}) {
     summaries: vi.fn(async () => ({ projects: [] })),
     // 서버처럼 오늘 이전의 미완료만 밀린 일로 돌려준다
     insights:
-      options.insights ??
-      vi.fn(async () => withOverdue(rows.filter((task) => task.status !== 'done' && task.date < '2026-09-16'))),
+      options.insights ?? vi.fn(async () => withOverdue(rows.filter((task) => task.status !== 'done' && task.date < TODAY))),
   };
   const cache = createTaskServerCache('u1', transport, { realtime: false });
   caches.push(cache);
@@ -117,18 +119,18 @@ describe('인사이트 컨테이너', () => {
     const insights = vi
       .fn<TaskTransport['insights']>()
       .mockRejectedValueOnce(new Error('네트워크'))
-      .mockResolvedValue(EMPTY_INSIGHTS);
+      .mockResolvedValue(emptyForScreen());
     const { ui } = setup({ insights });
     render(ui);
     await waitFor(() => expect(view()?.status).toBe('error'));
     expect(view().data).toBeUndefined();
     act(() => view().onRetry());
     await waitFor(() => expect(view().status).toBe('success'));
-    expect(view().data).toEqual(EMPTY_INSIGHTS);
+    expect(view().data).toEqual(emptyForScreen());
   });
 
   it('표본 부족(빈 데이터)도 success로 그대로 넘긴다 — 안내 분기는 View 몫이다', async () => {
-    const { ui } = setup({ insights: async () => EMPTY_INSIGHTS });
+    const { ui } = setup({ insights: async () => emptyForScreen() });
     render(ui);
     await waitFor(() => expect(view()?.status).toBe('success'));
     expect(view().data?.insufficient).toBe(true);
@@ -175,5 +177,65 @@ describe('인사이트 컨테이너', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
     await waitFor(() => expect(view().pendingTaskIds.size).toBe(0));
     expect(view().data?.overdue.count).toBe(1);
+  });
+
+  it('새 액션이 시작되면 이전 실패 알림을 바로 지운다', async () => {
+    const other: Task = { ...overdue, id: 'other', title: '다른 일' };
+    const { transport, ui } = setup({ overdue: [overdue, other] });
+    transport.update = vi.fn(async ({ id, patch }) => {
+      if (id === 'old') throw new Error('저장 실패');
+      const row = other;
+      const updated = { ...row, ...patch, version: row.version + 1 };
+      return { task: updated };
+    });
+    const screen = render(ui);
+    await waitFor(() => expect(view()?.data?.overdue.count).toBe(2));
+    act(() => view().onMoveToToday('old'));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+    act(() => view().onComplete('other'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('실패 알림은 몇 초 뒤 자동으로 사라진다', async () => {
+    const { transport, ui } = setup();
+    transport.update = vi.fn(async () => {
+      throw new Error('저장 실패');
+    });
+    const screen = render(ui);
+    await waitFor(() => expect(view()?.data?.overdue.count).toBe(1));
+    // 조회에 쓰는 타이머는 그대로 두고, 실패 알림 타이머만 가로채 즉시 실행한다.
+    const queued = new Map<number, () => void>();
+    let nextId = 0;
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const realClearTimeout = globalThis.clearTimeout.bind(globalThis);
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (delay === ACTION_ERROR_NOTICE_MS && typeof fn === 'function') {
+        const id = ++nextId;
+        queued.set(id, () => {
+          queued.delete(id);
+          (fn as (...rest: unknown[]) => void)(...args);
+        });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(fn as never, delay as never, ...args);
+    }) as unknown as typeof setTimeout);
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation((id) => {
+      if (typeof id === 'number' && queued.has(id)) {
+        queued.delete(id);
+        return;
+      }
+      realClearTimeout(id);
+    });
+    try {
+      act(() => view().onMoveToToday('old'));
+      await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+      await waitFor(() => expect(queued.size).toBe(1));
+      act(() => {
+        for (const run of [...queued.values()]) run();
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
