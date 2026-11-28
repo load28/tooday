@@ -7,7 +7,7 @@ const PROD_BASE = {
   BFF_JWT_SECRET: STRONG_SECRET,
   BFF_ALLOWED_ORIGINS: 'https://tooday.app,https://www.tooday.app',
   DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
-  BFF_EMAIL_HASH_SECRET: 'prod-email-hash-secret-at-least-32-bytes',
+  BFF_EMAIL_HASH_SECRET: 'test-only-not-a-secret-email-hash-32b',
 };
 
 function loadError(env: Record<string, string | undefined>): Error {

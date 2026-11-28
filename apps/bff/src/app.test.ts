@@ -113,7 +113,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
 
 type TestApp = ReturnType<typeof setup>['app'];
 
-const SIGNUP_BODY = { email: 'test@tooday.app', password: 'password123', name: '테스터' };
+const SIGNUP_BODY = { email: 'test@tooday.app', password: 'tooday-pass-123', name: '테스터' };
 
 function trpcPath(procedure: string): string {
   return `${TRPC_ENDPOINT}/${procedure}`;
@@ -370,7 +370,10 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   async function signupOther(app: TestApp) {
     const res = await app.request(
       trpcPath('auth.signup'),
-      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' }, headers: NATIVE_CLIENT_HEADERS }),
+      postJson({
+        input: { email: 'other@tooday.app', password: 'tooday-pass-123', name: '아더' },
+        headers: NATIVE_CLIENT_HEADERS,
+      }),
     );
     const data = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     return { ...data, token: data.accessToken };
@@ -1042,7 +1045,7 @@ describe('계정 보호 (T051 D)', () => {
       const otherRes = await app.request(
         trpcPath('auth.signup'),
         postJson({
-          input: { email: 'other@tooday.app', password: 'password123', name: '아더' },
+          input: { email: 'other@tooday.app', password: 'tooday-pass-123', name: '아더' },
           headers: NATIVE_CLIENT_HEADERS,
         }),
       );

@@ -105,7 +105,7 @@ async function signup(app: TestApp) {
   const res = await app.request(trpcPath('auth.signup'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND },
-    body: JSON.stringify({ email: 'edge@tooday.app', password: 'password123', name: '경계' }),
+    body: JSON.stringify({ email: 'edge@tooday.app', password: 'tooday-pass-123', name: '경계' }),
   });
   expect(res.status).toBe(200);
   const envelope = v.parse(v.object({ result: v.object({ data: authResponseSchema }) }), await res.json());
@@ -293,7 +293,7 @@ describe('tRPC POST Content-Type', () => {
       const res = await app.request(trpcPath('auth.login'), {
         method: 'POST',
         headers: { 'Content-Type': contentType, Origin: WEB_ORIGIN },
-        body: JSON.stringify({ email: 'a@b.c', password: 'password123' }),
+        body: JSON.stringify({ email: 'a@b.c', password: 'tooday-pass-123' }),
       });
       expect(res.status).toBe(415);
       expect(await errorCode(res)).toBe('UNSUPPORTED_MEDIA_TYPE');
@@ -307,7 +307,7 @@ describe('tRPC POST Content-Type', () => {
     const withCharset = await app.request(trpcPath('auth.signup'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ email: 'charset@tooday.app', password: 'password123', name: '문자셋' }),
+      body: JSON.stringify({ email: 'charset@tooday.app', password: 'tooday-pass-123', name: '문자셋' }),
     });
     expect(withCharset.status).toBe(200);
   });

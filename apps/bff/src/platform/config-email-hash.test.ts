@@ -3,7 +3,7 @@ import { DEV_EMAIL_HASH_SECRET, loadConfig, MIN_EMAIL_HASH_SECRET_BYTES } from '
 
 const PROD = {
   NODE_ENV: 'production',
-  BFF_JWT_SECRET: 'prod-jwt-secret-at-least-32-bytes-long',
+  BFF_JWT_SECRET: 'test-only-not-a-secret-jwt-secret-32-bytes',
   BFF_ALLOWED_ORIGINS: 'https://tooday.app',
   DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
 } as const;
