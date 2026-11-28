@@ -278,6 +278,38 @@ const migration0007SessionsValidAfter: Migration = {
   },
 };
 
+/**
+ * 0008 — tombstone 정리 (T052 C).
+ *
+ * 삭제 후 30일 지난 tombstone을 배치로 하드 삭제한다. 지운 tombstone의 최대 sync_seq를
+ * users.sync_pruned_seq에 남겨, 그보다 이른 커서(0 제외)의 델타 요청은 SYNC_CURSOR_EXPIRED(412)로
+ * 스냅샷 재동기화를 요구한다 — 지워진 삭제 사실을 델타로는 더 전할 수 없어서.
+ * 정리 배치가 tombstone만 훑도록 deleted_at 부분 인덱스를 둔다.
+ */
+const migration0008TombstonePrune: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema
+      .alterTable('users')
+      .addColumn('sync_pruned_seq', 'integer', (col) => col.notNull().defaultTo(0))
+      .execute();
+    for (const table of ['tasks', 'projects']) {
+      await db.schema
+        .createIndex(`${table}_deleted_at`)
+        .on(table)
+        .column('deleted_at')
+        .where(sql.ref('deleted_at'), 'is not', null)
+        .execute();
+    }
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    for (const table of ['tasks', 'projects']) {
+      await db.schema.dropIndex(`${table}_deleted_at`).execute();
+    }
+    await db.schema.alterTable('users').dropColumn('sync_pruned_seq').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, Migration> = {
   '0001_init': migration0001Init,
@@ -287,6 +319,7 @@ const MIGRATIONS: Record<string, Migration> = {
   '0005_reuse_detection': migration0005ReuseDetection,
   '0006_session_id': migration0006SessionId,
   '0007_sessions_valid_after': migration0007SessionsValidAfter,
+  '0008_tombstone_prune': migration0008TombstonePrune,
 };
 
 export class StaticMigrationProvider implements MigrationProvider {

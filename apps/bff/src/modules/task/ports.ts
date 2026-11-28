@@ -34,7 +34,10 @@ export interface UpdateTaskInput {
   patch: TaskPatch;
 }
 
-/** 델타 동기화 — cursor(마지막으로 본 sync seq) 이후의 변경 */
+/**
+ * 델타 동기화 — cursor(마지막으로 본 sync seq) 이후의 변경.
+ * cursor가 정리된 tombstone의 seq보다 이르면(0 제외) SYNC_CURSOR_EXPIRED를 던진다 (T052 C).
+ */
 export interface ListChangesInput {
   userId: string;
   cursor: number;
@@ -114,4 +117,25 @@ export interface TaskSyncReader {
   snapshot(input: { userId: string; scope: TaskScope }): Promise<TaskRangeResponse>;
   range(input: ListTasksRangeInput): Promise<TaskRangeResponse>;
   changes(input: ListChangesInput): Promise<SyncChangesResponse>;
+}
+
+/** tombstone 정리 한 배치 (T052 C) */
+export interface PruneTombstonesInput {
+  /** 이 시각보다 먼저 삭제된 tombstone만 */
+  deletedBefore: Date;
+  /** 테이블별 이번 배치 최대 행 수 */
+  limit: number;
+}
+
+export interface PruneTombstonesResult {
+  tasks: number;
+  projects: number;
+}
+
+/**
+ * 오래된 tombstone(태스크·프로젝트)을 하드 삭제하고, 사용자별로 지운 최대 seq를
+ * sync_pruned_seq에 올린다. 삭제와 seq 갱신은 원자적이다 — 델타 읽기가 둘 중 하나만 보지 않게.
+ */
+export interface TombstonePruner {
+  pruneTombstones(input: PruneTombstonesInput): Promise<PruneTombstonesResult>;
 }

@@ -9,12 +9,16 @@ import type {
   OverdueTasks,
   ProjectStore,
   ProjectTaskCounts,
+  PruneTombstonesInput,
+  PruneTombstonesResult,
   TaskRefInput,
   TaskStore,
   TaskSyncReader,
+  TombstonePruner,
   UpdateTaskInput,
 } from '@bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
+import { isSyncCursorExpired } from '@bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import { orderKeyAfter } from '@bff/platform/ordering';
@@ -33,6 +37,17 @@ export class InMemorySyncCounter {
   current(userId: string): number {
     return this.seqs.get(userId) ?? 0;
   }
+
+  // --- tombstone 정리 (T052 C) — SQL의 users.sync_pruned_seq에 대응 ---
+  private readonly pruned = new Map<string, number>();
+
+  markPruned(userId: string, seq: number): void {
+    this.pruned.set(userId, Math.max(this.pruned.get(userId) ?? 0, seq));
+  }
+
+  prunedSeq(userId: string): number {
+    return this.pruned.get(userId) ?? 0;
+  }
 }
 
 interface ProjectRecord extends Project {
@@ -40,6 +55,8 @@ interface ProjectRecord extends Project {
   position: string;
   syncSeq: number;
   deleted: boolean;
+  /** 삭제 시각(ms) — tombstone 정리 기준 (T052 C) */
+  deletedAt?: number;
 }
 
 interface TaskRecord extends Task {
@@ -47,13 +64,27 @@ interface TaskRecord extends Task {
   position: string;
   syncSeq: number;
   deleted: boolean;
+  /** 삭제 시각(ms) — tombstone 정리 기준 (T052 C) */
+  deletedAt?: number;
+}
+
+/** 정리 대상 tombstone을 삭제 시각 순으로 최대 limit개 고른다 */
+function pickTombstones<T extends { deleted: boolean; deletedAt?: number }>(
+  records: Iterable<T>,
+  { deletedBefore, limit }: PruneTombstonesInput,
+): T[] {
+  const cutoff = deletedBefore.getTime();
+  return [...records]
+    .filter((record) => record.deleted && record.deletedAt !== undefined && record.deletedAt < cutoff)
+    .sort((a, b) => (a.deletedAt ?? 0) - (b.deletedAt ?? 0))
+    .slice(0, limit);
 }
 
 function toProject({ id, name, color }: ProjectRecord): Project {
   return { id, name, color };
 }
 
-function toTask({ userId: _u, position: _p, syncSeq: _s, deleted: _d, ...task }: TaskRecord): Task {
+function toTask({ userId: _u, position: _p, syncSeq: _s, deleted: _d, deletedAt: _da, ...task }: TaskRecord): Task {
   return task;
 }
 
@@ -124,6 +155,16 @@ export class InMemoryProjectStore implements ProjectStore {
       .filter((record) => record.userId === userId && record.syncSeq > cursor)
       .sort(bySyncSeq)
       .map((record) => ({ ...toProject(record), syncSeq: record.syncSeq, deleted: record.deleted }));
+  }
+
+  /** SQL과 같은 규칙 — referenced(살아 있는 태스크가 참조)인 프로젝트는 남긴다 */
+  pruneTombstones(input: PruneTombstonesInput, referenced: (projectId: string) => boolean): number {
+    const victims = pickTombstones(this.byId.values(), input).filter((record) => !referenced(record.id));
+    for (const record of victims) {
+      this.byId.delete(record.id);
+      this.counter.markPruned(record.userId, record.syncSeq);
+    }
+    return victims.length;
   }
 }
 
@@ -224,6 +265,7 @@ export class InMemoryTaskStore implements TaskStore {
     const record = this.byId.get(id);
     if (!record || record.userId !== userId || record.deleted) return false;
     record.deleted = true;
+    record.deletedAt = Date.now();
     record.version += 1;
     record.syncSeq = this.counter.next(userId);
     return true;
@@ -238,6 +280,46 @@ export class InMemoryTaskStore implements TaskStore {
 
   async syncCursor(userId: string): Promise<number> {
     return this.counter.current(userId);
+  }
+
+  pruneTombstones(input: PruneTombstonesInput): number {
+    const victims = pickTombstones(this.byId.values(), input);
+    for (const record of victims) {
+      this.byId.delete(record.id);
+      this.counter.markPruned(record.userId, record.syncSeq);
+    }
+    return victims.length;
+  }
+
+  prunedSeq(userId: string): number {
+    return this.counter.prunedSeq(userId);
+  }
+
+  hasLiveTaskInProject(projectId: string): boolean {
+    for (const record of this.byId.values()) {
+      if (!record.deleted && record.projectId === projectId) return true;
+    }
+    return false;
+  }
+
+  /** 테스트 전용 — 삭제 시각을 과거로 옮겨 30일 경계를 재현한다 */
+  backdateDeletion(id: string, deletedAt: number): void {
+    const record = this.byId.get(id);
+    if (record?.deleted) record.deletedAt = deletedAt;
+  }
+}
+
+/** 메모리 tombstone 정리 — SqlTombstonePruner와 같은 규칙 (T052 C) */
+export class InMemoryTombstonePruner implements TombstonePruner {
+  constructor(
+    private readonly tasks: InMemoryTaskStore,
+    private readonly projects: InMemoryProjectStore,
+  ) {}
+
+  async pruneTombstones(input: PruneTombstonesInput): Promise<PruneTombstonesResult> {
+    const tasks = this.tasks.pruneTombstones(input);
+    const projects = this.projects.pruneTombstones(input, (projectId) => this.tasks.hasLiveTaskInProject(projectId));
+    return { tasks, projects };
   }
 }
 
@@ -276,6 +358,9 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
   }
 
   async changes(input: ListChangesInput) {
+    if (isSyncCursorExpired(input.cursor, this.tasks.prunedSeq(input.userId))) {
+      throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+    }
     const [tasks, projects, cursor] = await Promise.all([
       this.tasks.changesSince(input),
       this.projects.changesSince(input),

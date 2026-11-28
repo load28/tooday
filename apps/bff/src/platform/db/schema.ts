@@ -8,6 +8,8 @@ export interface UsersTable {
   password_hash: string;
   /** changePassword·logoutAll 이후 이 시각(초 단위)보다 이른 세션·액세스를 거부 (T051 D v1.7) */
   sessions_valid_after: Date | null;
+  /** 정리(하드 삭제)한 tombstone의 최대 sync_seq — 이보다 이른 커서는 SYNC_CURSOR_EXPIRED (T052 C) */
+  sync_pruned_seq: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }

@@ -9,19 +9,23 @@ import type {
   OverdueTasks,
   ProjectStore,
   ProjectTaskCounts,
+  PruneTombstonesInput,
+  PruneTombstonesResult,
   TaskRefInput,
   TaskStore,
   TaskSyncReader,
+  TombstonePruner,
   UpdateTaskInput,
 } from '@bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { currentSyncSeq, withUserSyncSeq } from '@bff/platform/db/sync';
+import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, withUserSyncSeq } from '@bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import { orderKeyAfter } from '@bff/platform/ordering';
 import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
 import type { Kysely, Transaction } from 'kysely';
+import { sql } from 'kysely';
 
 /**
  * 사용자별 쿼터 검사(T051 C). withUserSyncSeq의 유저 advisory lock 안에서 호출되므로
@@ -361,10 +365,73 @@ export class SqlTaskSyncReader implements TaskSyncReader {
       .transaction()
       .setIsolationLevel('repeatable read')
       .execute(async (trx) => {
+        // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
+        if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
+          throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+        }
         const tasks = await new SqlTaskStore(trx).changesSince(input);
         const projects = await new SqlProjectStore(trx).changesSince(input);
         const cursor = await currentSyncSeq(trx, input.userId);
         return { tasks, projects, cursor };
       });
+  }
+}
+
+/**
+ * tombstone 정리 (T052 C). 테이블별 한 트랜잭션에서
+ * 1) deletedBefore 이전 tombstone을 최대 limit개 고르고(SKIP LOCKED — 여러 인스턴스가 같이 돌아도 겹치지 않음)
+ * 2) 하드 삭제하고 3) 사용자별 최대 seq로 users.sync_pruned_seq를 올린다(GREATEST — 뒤로 가지 않음).
+ *
+ * 프로젝트는 살아 있는 태스크가 참조하지 않는 것만 지운다 — FK(on delete set null)가 seq 증가 없이
+ * 태스크의 project_id를 바꾸면 델타에 실리지 않는 변경이 생기기 때문이다.
+ */
+export class SqlTombstonePruner implements TombstonePruner {
+  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+
+  async pruneTombstones({ deletedBefore, limit }: PruneTombstonesInput): Promise<PruneTombstonesResult> {
+    const tasks = await this.db.transaction().execute(async (trx) => {
+      const { rows } = await sql<{ count: number }>`
+        with victims as (
+          select id from tasks
+          where deleted_at is not null and deleted_at < ${deletedBefore}
+          order by deleted_at
+          limit ${limit}
+          for update skip locked
+        ), removed as (
+          delete from tasks t using victims v where t.id = v.id
+          returning t.user_id, t.sync_seq
+        ), bumped as (
+          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
+          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
+          where u.id = m.user_id
+          returning u.id
+        )
+        select count(*)::int as count from removed
+      `.execute(trx);
+      return rows[0]?.count ?? 0;
+    });
+    const projects = await this.db.transaction().execute(async (trx) => {
+      const { rows } = await sql<{ count: number }>`
+        with victims as (
+          select p.id from projects p
+          where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
+            and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
+          order by p.deleted_at
+          limit ${limit}
+          for update of p skip locked
+        ), removed as (
+          delete from projects p using victims v where p.id = v.id
+          returning p.user_id, p.sync_seq
+        ), bumped as (
+          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
+          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
+          where u.id = m.user_id
+          returning u.id
+        )
+        select count(*)::int as count from removed
+      `.execute(trx);
+      return rows[0]?.count ?? 0;
+    });
+    return { tasks, projects };
   }
 }

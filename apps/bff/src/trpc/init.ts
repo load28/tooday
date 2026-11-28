@@ -20,6 +20,11 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
   // T051 D — 재확인 비밀번호 불일치는 403(세션은 유지되므로 401이 아님)
   [DOMAIN_ERROR_CODES.INVALID_PASSWORD]: 'FORBIDDEN',
   [DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED]: 'UNPROCESSABLE_CONTENT',
+  // T052 C — argon2 대기열 초과는 503(Retry-After는 trpc/response-meta가 싣는다)
+  [DOMAIN_ERROR_CODES.SERVER_BUSY]: 'SERVICE_UNAVAILABLE',
+  [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
+  // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
+  [DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED]: 'PRECONDITION_FAILED',
 } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
 
 /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */

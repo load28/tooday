@@ -12,10 +12,12 @@ import {
 import type { UserReader } from '@bff/modules/user/ports';
 import {
   type BffConfig,
+  DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '@bff/platform/config';
 import type { Logger } from '@bff/platform/logging';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
@@ -66,6 +68,8 @@ function setup({
     bodyLimitBytes: 100 * 1024,
     pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     quotas: DEFAULT_USER_QUOTAS,
+    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
     ...overrides,
   };
   const users = new InMemoryUserStore();
@@ -389,6 +393,7 @@ describe('에러 노출 차단', () => {
     expect(body).toContain(INTERNAL_ERROR_PUBLIC_MESSAGE);
     expect(body).not.toContain('10.0.0.5');
     expect(body).not.toContain('"stack"');
+    expect(body).not.toContain('appCode');
   });
 
   it('프로덕션에서도 DomainError 메시지는 유지한다', async () => {
@@ -401,7 +406,10 @@ describe('에러 노출 차단', () => {
       body: JSON.stringify({ email: 'edge@tooday.app', password: 'wrong-password' }),
     });
     expect(res.status).toBe(401);
-    expect(JSON.stringify(await res.json())).toContain('이메일 또는 비밀번호가 올바르지 않습니다.');
+    const json = (await res.json()) as { error?: { message?: string; data?: { appCode?: string; stack?: string } } };
+    expect(json.error?.message).toBe('이메일 또는 비밀번호가 올바르지 않습니다.');
+    expect(json.error?.data?.appCode).toBe('INVALID_CREDENTIALS');
+    expect(json.error?.data).not.toHaveProperty('stack');
   });
 
   it('개발에서는 디버깅을 위해 원래 메시지를 보여 준다', async () => {

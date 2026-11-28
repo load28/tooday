@@ -125,3 +125,4 @@ jq -r 'select(.message == "auth_login_failed") | .ip' bff.log | sort | uniq -c |
 - 한 사용자에게 `auth_refresh_reuse_detected`가 나왔다 → 2.1로 그 사용자 세션을 모두 폐기하고, 비밀번호 변경을 안내한다.
 - 여러 사용자에게 동시에 나왔다 → 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
 - 한 IP에서 `auth_login_failed`가 몰린다 → 크리덴셜 스터핑이다. 레이트 리밋이 막는지(`rate_limited`) 확인하고, 필요하면 인프라(WAF)에서 차단한다.
+- `session_cutoff_cache_error`(warn, 분당 1회로 제한)가 5분 넘게 이어진다 → Redis가 느리거나 멈춘 상태다. 인증 요청마다 최대 250ms가 더해지고 `sessions_valid_after` DB 조회가 늘어난다. Redis 상태와 DB 부하를 확인하고, 복구가 늦어지면 Redis를 재시작하거나 교체한다. `session_cutoff_cache_write_gave_up`(error)이 나왔다면 그 사용자의 옛 토큰이 최대 30초 남을 수 있으니, 필요하면 2.1로 세션을 다시 폐기한다.
