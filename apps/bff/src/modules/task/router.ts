@@ -1,14 +1,23 @@
+import { analyzeTaskPatterns, insightWindows, OVERDUE_LIMIT } from '@bff/modules/task/insights';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import type { SyncBroker } from '@bff/platform/sync-broker';
 import { protectedProcedure, router } from '@bff/trpc/init';
-import type { ProjectDetailResponse, ProjectListResponse, SyncChangesResponse, Task, TaskRangeResponse } from '@tooday/shared';
+import type {
+  ProjectDetailResponse,
+  ProjectListResponse,
+  SyncChangesResponse,
+  Task,
+  TaskInsightsResponse,
+  TaskRangeResponse,
+} from '@tooday/shared';
 import {
   createProjectRequestSchema,
   createTaskRequestSchema,
   projectDetailRequestSchema,
   syncChangesRequestSchema,
   taskIdRequestSchema,
+  taskInsightsRequestSchema,
   taskRangeRequestSchema,
   taskScopeSchema,
   updateTaskRequestSchema,
@@ -102,6 +111,29 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
           return { ...project, totalCount: count?.total ?? 0, doneCount: count?.done ?? 0 };
         }),
       };
+    }),
+
+    /**
+     * 인사이트 탭 — 지표 창 [today-N, today-1](오늘 제외)과 직전 동일 기간을 한 번에 읽고,
+     * 밀린 일(date < today, 미완료)과 함께 순수 함수로 집계한다. 서버 집계 Query라 동기화 커서는 없다.
+     */
+    insights: protectedProcedure.input(taskInsightsRequestSchema).query(async ({ ctx, input }): Promise<TaskInsightsResponse> => {
+      const { today, days } = input;
+      const { current, previous } = insightWindows(today, days);
+      const [rangeTasks, overdue, projectList] = await Promise.all([
+        tasks.listForInsights({ userId: ctx.userId, from: previous.from, to: current.to }),
+        tasks.listOverdue({ userId: ctx.userId, before: today, limit: OVERDUE_LIMIT }),
+        projects.listByUser(ctx.userId),
+      ]);
+      return analyzeTaskPatterns({
+        tasks: rangeTasks.filter((task) => task.date >= current.from),
+        prevTasks: rangeTasks.filter((task) => task.date < current.from),
+        overdue: overdue.tasks,
+        overdueCount: overdue.count,
+        projects: projectList,
+        today,
+        days,
+      });
     }),
 
     /** 프로젝트 상세(보드) — 프로젝트 라벨과 그 프로젝트의 태스크 전부 */
