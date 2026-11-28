@@ -56,6 +56,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
     allowedOrigins: ['http://localhost:3000'],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
+    legacyCookieFallback: false,
     cookieSecure: false,
     trustedProxyHops: 0,
     rateLimits: DEFAULT_RATE_LIMITS,

@@ -21,6 +21,8 @@ const PROD_BASE = {
   // T052 B: 프로덕션 필수 — 프록시 홉 명시, Redis(다중 인스턴스)
   BFF_TRUSTED_PROXY_HOPS: '1',
   REDIS_URL: 'rediss://r.internal:6380',
+  // 경고 목록 단언용 — 전환이 끝난 설정. 기본값(미설정=true)은 아래에서 따로 검증한다.
+  BFF_LEGACY_COOKIE_FALLBACK: 'false',
 };
 
 function loadError(env: Record<string, string | undefined>): Error {
@@ -302,7 +304,7 @@ describe('전송 암호화 검증 (T052 B)', () => {
 });
 
 describe('인증 쿠키 이름 (T052 B)', () => {
-  it('프로덕션 기본값은 __Host- 이름이고, 옛 이름을 전환기 폴백으로 둔다', () => {
+  it('프로덕션 기본값은 __Host- 이름이고, 옛 이름 제거 대상은 플래그와 무관하게 남는다', () => {
     const config = loadConfig(PROD_BASE);
     expect(config.accessCookieName).toBe(PRODUCTION_ACCESS_COOKIE);
     expect(config.refreshCookieName).toBe(PRODUCTION_REFRESH_COOKIE);
@@ -310,6 +312,7 @@ describe('인증 쿠키 이름 (T052 B)', () => {
     expect(PRODUCTION_REFRESH_COOKIE).toBe('__Host-tooday_rt');
     expect(config.legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
     expect(config.legacyRefreshCookieName).toBe(LEGACY_REFRESH_COOKIE);
+    expect(config.legacyCookieFallback).toBe(false);
     expect(config.cookieSecure).toBe(true);
   });
 
@@ -329,12 +332,13 @@ describe('인증 쿠키 이름 (T052 B)', () => {
     expect(error.message).toContain(name);
   });
 
-  it('개발은 http라 기존 이름을 그대로 쓰고 옛 이름 폴백이 없다', () => {
+  it('개발은 http라 기존 이름을 그대로 쓰고 옛 이름 제거 대상이 없다', () => {
     const config = loadConfig({ NODE_ENV: 'development' });
     expect(config.accessCookieName).toBe('tooday_access');
     expect(config.refreshCookieName).toBe('tooday_refresh');
     expect(config.legacyAccessCookieName).toBeNull();
     expect(config.legacyRefreshCookieName).toBeNull();
+    expect(config.legacyCookieFallback).toBe(true);
   });
 
   it('개발에서 __Host-/__Secure- 이름은 브라우저가 버리므로 기동 실패', () => {
@@ -344,5 +348,46 @@ describe('인증 쿠키 이름 (T052 B)', () => {
 
   it('액세스와 리프레시 이름이 같으면 기동 실패', () => {
     expect(loadError({ BFF_ACCESS_COOKIE: 'same', BFF_REFRESH_COOKIE: 'same' })).toBeInstanceOf(ConfigError);
+  });
+});
+
+describe('BFF_LEGACY_COOKIE_FALLBACK (T052 B)', () => {
+  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
+  const unset = { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: undefined };
+
+  it('미설정(기본 true)과 true는 기동하되 LEGACY_COOKIE_FALLBACK_ENABLED 경고', () => {
+    for (const env of [
+      unset,
+      { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: 'true' },
+      { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: 'TRUE' },
+    ]) {
+      expect(() => loadConfig(env)).not.toThrow();
+      expect(loadConfig(env).legacyCookieFallback).toBe(true);
+      // 플래그를 꺼도 제거·CSRF용 옛 이름은 남는다
+      expect(loadConfig(env).legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
+      const warnings = productionConfigWarnings(env);
+      expect(warnings.map((w) => w.code)).toEqual(['LEGACY_COOKIE_FALLBACK_ENABLED']);
+      expect(warnings[0]?.message).toContain('BFF_LEGACY_COOKIE_FALLBACK=false');
+    }
+  });
+
+  it('false면 경고 없이 기동하고 인증 폴백만 끈다(옛 이름 제거 대상은 유지)', () => {
+    const config = loadConfig(PROD_BASE);
+    expect(config.legacyCookieFallback).toBe(false);
+    expect(config.legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
+    expect(config.legacyRefreshCookieName).toBe(LEGACY_REFRESH_COOKIE);
+    expect(codes(PROD_BASE)).toEqual([]);
+  });
+
+  it("true/false 외의 값('yes', '1')은 기동 실패", () => {
+    for (const flag of ['yes', '1']) {
+      const error = loadError({ ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: flag });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('BFF_LEGACY_COOKIE_FALLBACK');
+    }
+  });
+
+  it('개발에서는 기본이 켜져 있어도 경고하지 않는다', () => {
+    expect(codes({ NODE_ENV: 'development' })).toEqual([]);
   });
 });

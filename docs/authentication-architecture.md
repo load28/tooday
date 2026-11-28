@@ -56,8 +56,10 @@
   `Authorization: Bearer`로 싣는다.
 - **쿠키 이름 접두사**(T052): 프로덕션 쿠키 이름은 `__Host-tooday_at`/`__Host-tooday_rt`다(Secure, Path=/,
   Domain 없음을 브라우저가 강제 → 하위 도메인의 쿠키 덮어쓰기 차단). 프로덕션에서 접두사 없는 이름을 설정하면
-  기동 실패. 전환기에는 옛 이름(`tooday_access`/`tooday_refresh`)도 읽고(새 이름 우선), 토큰을 새로 쓸 때와
-  로그아웃 때 옛 이름을 같은 속성으로 지운다. 개발(http)은 기존 이름을 그대로 쓴다.
+  기동 실패. `BFF_LEGACY_COOKIE_FALLBACK`(기본 true, 프로덕션에서는 `config_warning`)가 켜져 있으면
+  옛 이름(`tooday_access`/`tooday_refresh`)도 읽고(새 이름 우선), 꺼져 있으면 인증·SSE에는 쓰지 않는다.
+  플래그와 무관하게 토큰을 새로 쓸 때와 로그아웃 때 옛 이름을 같은 속성으로 지우고, CSRF 판별에도 옛 이름을 본다.
+  리프레시 절대 수명(기본 90일)이 지나면 `BFF_LEGACY_COOKIE_FALLBACK=false`로 끈다. 개발(http)은 기존 이름을 그대로 쓴다.
 - **토큰 본문 응답은 네이티브만**(T051): `auth.login`/`signup`/`refresh`는 요청 헤더 `X-Client: native`가
   있을 때만 본문에 `accessToken`/`refreshToken`을 싣는다. 웹(브라우저) 응답은 쿠키 + `user`(refresh는 `{ ok: true }`)뿐이라
   토큰이 JS에 닿지 않는다. `X-Client`는 BFF CORS `allowHeaders`에 넣지 않는다 — 교차 출처 브라우저 JS(XSS 포함)는

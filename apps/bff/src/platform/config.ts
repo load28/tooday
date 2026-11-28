@@ -59,6 +59,11 @@ export interface BffConfig {
    */
   legacyAccessCookieName?: string | null;
   legacyRefreshCookieName?: string | null;
+  /**
+   * 옛 이름 쿠키를 인증(컨텍스트·SSE)에 읽을지 (T052 B). 기본 true.
+   * false여도 로그아웃·회전 때 옛 이름 제거와 CSRF 쿠키 존재 판별에는 옛 이름을 쓴다.
+   */
+  legacyCookieFallback: boolean;
 }
 
 export interface PgTimeoutsConfig {
@@ -156,9 +161,10 @@ export function readPositiveNumber(env: Record<string, string | undefined>, name
  * 불리언 env — 비어 있으면 false, 'true'/'false'만 허용한다.
  * 'yes'·'1' 같은 오타가 조용히 false로 읽혀 방어가 꺼진 채 뜨지 않게 기동을 실패시킨다.
  */
-export function readBooleanFlag(env: Record<string, string | undefined>, name: string): boolean {
+export function readBooleanFlag(env: Record<string, string | undefined>, name: string, fallback = false): boolean {
   const raw = env[name]?.trim().toLowerCase();
-  if (raw === undefined || raw === '' || raw === 'false') return false;
+  if (raw === undefined || raw === '') return fallback;
+  if (raw === 'false') return false;
   if (raw === 'true') return true;
   throw new ConfigError(`${name}는 true 또는 false여야 한다.`);
 }
@@ -260,7 +266,12 @@ function isBareOrigin(value: string): boolean {
 }
 
 export interface ConfigWarning {
-  code: 'TRUSTED_PROXY_HOPS_ZERO' | 'RATE_LIMIT_IN_MEMORY' | 'DATABASE_TLS_DISABLED' | 'REDIS_TLS_DISABLED';
+  code:
+    | 'TRUSTED_PROXY_HOPS_ZERO'
+    | 'RATE_LIMIT_IN_MEMORY'
+    | 'DATABASE_TLS_DISABLED'
+    | 'REDIS_TLS_DISABLED'
+    | 'LEGACY_COOKIE_FALLBACK_ENABLED';
   message: string;
 }
 
@@ -300,6 +311,14 @@ export function productionConfigWarnings(env: Record<string, string | undefined>
         'DATABASE_URL에 sslmode=require|verify-ca|verify-full이 없다 — DB 연결이 평문일 수 있다. 사설망이 아니면 TLS를 켜고, 강제하려면 BFF_REQUIRE_TLS_BACKENDS=true.',
     });
   }
+  // 기본 true — 전환기 기존 세션을 유지한다. 리프레시 절대 수명(기본 90일)이 지나면 false로 끈다.
+  if (readBooleanFlag(env, 'BFF_LEGACY_COOKIE_FALLBACK', true)) {
+    warnings.push({
+      code: 'LEGACY_COOKIE_FALLBACK_ENABLED',
+      message:
+        'BFF_LEGACY_COOKIE_FALLBACK이 켜져 있다 — 접두사 없는 옛 이름 쿠키(tooday_access/tooday_refresh)를 인증에 읽는다. 하위 도메인이 심은 옛 이름 쿠키로 세션이 고정될 수 있으니, 리프레시 토큰 수명(기본 90일)이 지난 뒤 BFF_LEGACY_COOKIE_FALLBACK=false로 끈다.',
+    });
+  }
   return warnings;
 }
 
@@ -317,6 +336,7 @@ interface CookieNames {
   refreshCookieName: string;
   legacyAccessCookieName: string | null;
   legacyRefreshCookieName: string | null;
+  legacyCookieFallback: boolean;
 }
 
 function loadCookieNames(env: Record<string, string | undefined>, isProduction: boolean): CookieNames {
@@ -341,8 +361,10 @@ function loadCookieNames(env: Record<string, string | undefined>, isProduction: 
   return {
     accessCookieName: access,
     refreshCookieName: refresh,
+    // 제거·CSRF 판별용 이름은 플래그와 무관하게 프로덕션에 남긴다
     legacyAccessCookieName: isProduction ? LEGACY_ACCESS_COOKIE : null,
     legacyRefreshCookieName: isProduction ? LEGACY_REFRESH_COOKIE : null,
+    legacyCookieFallback: readBooleanFlag(env, 'BFF_LEGACY_COOKIE_FALLBACK', true),
   };
 }
 

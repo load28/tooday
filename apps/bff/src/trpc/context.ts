@@ -76,13 +76,13 @@ export function createContextFactory({
     const accessToken = extractAccessToken({
       c,
       cookieName: config.accessCookieName,
-      legacyCookieName: config.legacyAccessCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyAccessCookieName : null,
     });
     const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens, users });
     const refreshToken = readAuthCookie({
       c,
       cookieName: config.refreshCookieName,
-      legacyCookieName: config.legacyRefreshCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyRefreshCookieName : null,
     });
     // 전환기(T052 B): 옛 이름 쿠키가 실려 왔으면 새 쿠키를 쓸 때 같은 속성으로 지운다
     const hasLegacyCookie = legacyAuthCookieNames(config).some((name) => getCookie(c, name) !== undefined);

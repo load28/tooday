@@ -46,6 +46,7 @@ function setup({
     allowedOrigins: [WEB_ORIGIN],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
+    legacyCookieFallback: false,
     cookieSecure: false,
     trustedProxyHops: 0,
     rateLimits: DEFAULT_RATE_LIMITS,

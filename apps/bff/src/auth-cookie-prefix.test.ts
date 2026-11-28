@@ -32,7 +32,7 @@ const WEB_ORIGIN = 'https://tooday.app';
 const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 /** 프로덕션과 같은 쿠키 설정(Secure + `__Host-` + 옛 이름 폴백). HSTS 등 나머지는 테스트 기본값. */
-function setup() {
+function setup({ legacyCookieFallback = true }: { legacyCookieFallback?: boolean } = {}) {
   const config: BffConfig = {
     port: 0,
     allowedOrigins: [WEB_ORIGIN],
@@ -40,6 +40,7 @@ function setup() {
     refreshCookieName: PRODUCTION_REFRESH_COOKIE,
     legacyAccessCookieName: LEGACY_ACCESS_COOKIE,
     legacyRefreshCookieName: LEGACY_REFRESH_COOKIE,
+    legacyCookieFallback,
     cookieSecure: true,
     trustedProxyHops: 0,
     rateLimits: DEFAULT_RATE_LIMITS,
@@ -227,5 +228,72 @@ describe('__Host- 인증 쿠키 (T052 B)', () => {
     await legacy.body?.cancel();
     const none = await app.request(SYNC_EVENTS_PATH, { headers: { Cookie: `tooday_at=${accessToken}` } });
     expect(none.status).toBe(401);
+  });
+
+  describe('BFF_LEGACY_COOKIE_FALLBACK=false', () => {
+    it('옛 이름 액세스 쿠키는 인증에 쓰지 않는다(자격증명 없음과 같다)', async () => {
+      const { app } = setup({ legacyCookieFallback: false });
+      const { accessToken } = await signup(app, 'off-at@tooday.app');
+      expect(await currentEmail(app, `${LEGACY_ACCESS_COOKIE}=${accessToken}`)).toEqual({ status: 200, email: null });
+      expect(await currentEmail(app, `${PRODUCTION_ACCESS_COOKIE}=${accessToken}`)).toEqual({
+        status: 200,
+        email: 'off-at@tooday.app',
+      });
+    });
+
+    it('옛 이름 리프레시 쿠키만 있으면 회전하지 않는다(세션 고정 경로 차단)', async () => {
+      const { app } = setup({ legacyCookieFallback: false });
+      const { refreshToken } = await signup(app, 'off-rt@tooday.app');
+      const res = await app.request(trpcPath('auth.refresh'), post({}, { Cookie: `${LEGACY_REFRESH_COOKIE}=${refreshToken}` }));
+      expect(res.status).toBe(401);
+    });
+
+    it('꺼져 있어도 로그아웃은 옛 이름 쿠키를 지우고, CSRF는 옛 이름 쿠키를 자격증명으로 본다', async () => {
+      const { app, config } = setup({ legacyCookieFallback: false });
+      const { accessToken, refreshToken } = await signup(app, 'off-clear@tooday.app');
+      const logout = await app.request(
+        trpcPath('auth.logout'),
+        post({}, { Cookie: `${PRODUCTION_ACCESS_COOKIE}=${accessToken}; ${PRODUCTION_REFRESH_COOKIE}=${refreshToken}` }),
+      );
+      expect(logout.status).toBe(200);
+      expect(serializeAuthCookieRemovals(config)).toHaveLength(4);
+      for (const removal of serializeAuthCookieRemovals(config)) {
+        expect(logout.headers.getSetCookie()).toContain(removal);
+      }
+
+      const csrf = await app.request(trpcPath('auth.refresh'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `${LEGACY_REFRESH_COOKIE}=${refreshToken}` },
+        body: '{}',
+      });
+      expect(csrf.status).toBe(403);
+    });
+
+    it('꺼져 있어도 새 이름으로 회전할 때 요청에 실린 옛 쿠키는 지운다', async () => {
+      const { app } = setup({ legacyCookieFallback: false });
+      const { refreshToken } = await signup(app, 'off-rotate@tooday.app');
+      const res = await app.request(
+        trpcPath('auth.refresh'),
+        post(
+          {},
+          {
+            Cookie: `${PRODUCTION_REFRESH_COOKIE}=${refreshToken}; ${LEGACY_REFRESH_COOKIE}=stale`,
+          },
+        ),
+      );
+      expect(res.status).toBe(200);
+      const setCookies = res.headers.getSetCookie();
+      expect(cookieNamed(setCookies, PRODUCTION_REFRESH_COOKIE)).toContain('Max-Age=120');
+      expect(cookieNamed(setCookies, LEGACY_REFRESH_COOKIE)).toBe(
+        `${LEGACY_REFRESH_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`,
+      );
+    });
+
+    it('SSE도 옛 이름 액세스 쿠키를 읽지 않는다', async () => {
+      const { app } = setup({ legacyCookieFallback: false });
+      const { accessToken } = await signup(app, 'off-sse@tooday.app');
+      const legacy = await app.request(SYNC_EVENTS_PATH, { headers: { Cookie: `${LEGACY_ACCESS_COOKIE}=${accessToken}` } });
+      expect(legacy.status).toBe(401);
+    });
   });
 });

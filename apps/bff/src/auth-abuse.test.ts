@@ -54,6 +54,7 @@ function setup({
     allowedOrigins: ['http://localhost:3000'],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
+    legacyCookieFallback: false,
     cookieSecure: false,
     jwtSecret: JWT_SECRET,
     emailHashSecret: EMAIL_HASH_SECRET,
