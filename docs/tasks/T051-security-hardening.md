@@ -110,6 +110,14 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - IPv6 클라이언트는 /64 프리픽스 단위로 IP 한도 키를 묶음 (A, 테스트 포함).
 - SSE 동시 연결 수 인스턴스별 집계: 위협 목록 "완화"(인스턴스당 5, 15분 수명) + Redis SyncBroker와 함께 "후속".
 
+### v1.5 추가 결정 (리뷰-1 A 리뷰)
+- IPv6 /64 묶기는 이번 A 범위(v1.4 재확인). `::ffff:` IPv4 매핑 주소는 IPv4로 정규화. 로그 `ip`는 원래 주소.
+- 이메일 HMAC 키는 JWT 시크릿과 분리: `BFF_EMAIL_HASH_SECRET`, 프로덕션 32바이트 이상·개발 기본값 금지 (A, 검증 규칙은 B와 동일 함수 사용).
+- `refreshToken` 입력 maxLength 256 (refresh·logout) (A).
+- 이메일 한도로 피해자 잠금 방지: 이메일 키 한도를 (emailHash, ip) 쌍 10회/15분으로 바꾸고, 이메일 단독 한도는 100회/15분으로 둠 (A).
+- 배포 규칙: 웹과 BFF는 같은 origin으로 배포하지 않음(`X-Client` 보호 전제). 통합 PR 배포 메모와 CLAUDE.md 보안 절에 명시 (개발-1).
+- CGNAT 공유 IP로 인한 오탐: 위협 목록 "완화".
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -145,6 +153,7 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.5 — 이메일 HMAC 키 분리, refreshToken 길이 상한, (이메일,IP) 쌍 한도, 동일 origin 배포 금지.
 - 2026-11-28: v1.4 — HMAC 이메일 키, login 비밀번호 1024 허용, logout 입력 생략 가능, IPv6 /64 묶음.
 - 2026-11-28: v1.3 — 로그 위조 방지, 마이그레이션 타임아웃 분리, 로그인 CSRF, Retry-After 노출, GET 부작용 금지 테스트 추가.
 - 2026-11-28: v1.2 — 웹 응답 토큰 제거, 프로덕션 DATABASE_URL 필수, SSE 최대 수명 15분, SSR 한도 처리 확정.
