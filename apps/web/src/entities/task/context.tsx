@@ -1,10 +1,11 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useSelector } from '@tanstack/react-store';
+import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
 import { createContext, type PropsWithChildren, useContext, useMemo } from 'react';
 import type { TaskServerCache } from '@/entities/task/server-cache';
 import { type CommandMutation, useCommandMutation } from '@/shared/command-mutation';
 
-type TaskServerQueries = Pick<TaskServerCache, 'taskView' | 'projectView' | 'summaryView' | 'syncError'>;
+type TaskServerQueries = Pick<TaskServerCache, 'taskView' | 'projectView' | 'summaryView' | 'insights' | 'syncError'>;
 type TaskCommands = TaskServerCache['commands'];
 type TaskActions = { commands: TaskCommands; client: QueryClient };
 const QueriesContext = createContext<TaskServerQueries | null>(null);
@@ -17,6 +18,7 @@ export function TaskServerCacheProvider({ cache, children }: PropsWithChildren<{
       taskView: cache.taskView,
       projectView: cache.projectView,
       summaryView: cache.summaryView,
+      insights: cache.insights,
       syncError: cache.syncError,
     }),
     [cache],
@@ -46,4 +48,14 @@ export function useTaskAction<K extends keyof TaskCommands>(name: K): CommandMut
 /** 첫 로드 이후 실시간 동기화가 실패해 재시도 중이면 그 오류를 반환한다. 복구되면 null이다. */
 export function useTaskSyncError(): unknown {
   return useSelector(useTaskServerQueries().syncError);
+}
+
+/**
+ * 서버가 계산한 패턴 인사이트(`task.insights`)를 읽는다. today는 클라이언트 로컬 날짜다.
+ * 같은 입력의 캐시가 있으면 재진입에도 바로 보여 주고, 업무 액션·원격 변경 후 자동으로 다시 불러온다.
+ * 화면은 status('pending' | 'error' | 'success')와 data로 상태를 나눈다.
+ */
+export function useTaskInsights(input: TaskInsightsRequest): UseQueryResult<TaskInsightsResponse, Error> {
+  const { insights } = useTaskServerQueries();
+  return useQuery(insights.options(input), insights.client);
 }

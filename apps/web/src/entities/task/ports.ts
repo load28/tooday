@@ -5,6 +5,8 @@ import type {
   ProjectListResponse,
   SyncChangesResponse,
   Task,
+  TaskInsightsRequest,
+  TaskInsightsResponse,
   TaskRangeResponse,
   TaskScope,
   UpdateTaskRequest,
@@ -22,4 +24,6 @@ export interface TaskTransport {
   subscribe(listener: () => void): () => void;
   /** 서버가 계산한 전체 프로젝트 집계. */
   summaries(signal: AbortSignal): Promise<ProjectListResponse>;
+  /** 서버가 계산한 패턴 인사이트. 입력의 today는 클라이언트 로컬 날짜다. */
+  insights(input: TaskInsightsRequest, signal: AbortSignal): Promise<TaskInsightsResponse>;
 }

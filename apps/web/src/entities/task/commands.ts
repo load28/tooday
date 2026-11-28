@@ -8,7 +8,8 @@ type TaskCommandDependencies = {
   projects: Collection<Project, string>;
   transport: TaskTransport;
   signal: AbortSignal;
-  invalidateSummaries(): void;
+  /** 서버 집계(프로젝트 진행률·패턴 인사이트)를 다시 불러오게 한다. */
+  invalidateAggregates(): void;
   retain(): Promise<() => void>;
   applyTask(task: Task): Promise<void>;
   removeTask(id: string): Promise<void>;
@@ -38,16 +39,22 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
     return result;
   }
 
-  async function update(id: string, patch: TaskPatch): Promise<void> {
+  /**
+   * `known`은 화면 범위 밖에서 집계 Query로 얻은 태스크(예: 인사이트의 밀린 일)다. 컬렉션에 행이 없으면
+   * 낙관적 변경을 걸 수 없으므로 서버가 준 행을 먼저 원본에 넣는다. 액션이 끝나면 범위 밖 행은 prune이 정리한다.
+   */
+  async function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
     const release = await deps.retain();
     try {
+      check();
+      if (known && !tasks.has(id)) await deps.applyTask(known);
       check();
       const transaction = db.createTransaction({
         mutationFn: async () => {
           const { task } = await send(id, () => transport.update({ id, patch }, signal));
           check();
           await deps.applyTask(task);
-          deps.invalidateSummaries();
+          deps.invalidateAggregates();
         },
       });
       try {
@@ -71,7 +78,10 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
 
   return {
     renameTask: ({ taskId, title }: { taskId: string; title: string }) => update(taskId, { title: title.trim() }),
-    setTaskStatus: ({ taskId, status }: { taskId: string; status: TaskStatus }) => update(taskId, { status }),
+    setTaskStatus: ({ taskId, status, task }: { taskId: string; status: TaskStatus; task?: Task }) =>
+      update(taskId, { status }, task),
+    /** 날짜만 옮긴다(시각·기간 유지). 인사이트의 '오늘로'처럼 시각을 건드리지 않는 이동에 쓴다. */
+    moveTaskToDate: ({ taskId, date, task }: { taskId: string; date: string; task?: Task }) => update(taskId, { date }, task),
     moveTaskToProject: ({ taskId, projectId }: { taskId: string; projectId: string | null }) => update(taskId, { projectId }),
     rescheduleTask: ({
       taskId,
@@ -91,7 +101,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         const { task } = await transport.create(input, signal);
         check();
         await deps.applyTask(task);
-        deps.invalidateSummaries();
+        deps.invalidateAggregates();
         return task;
       } finally {
         release();
@@ -104,7 +114,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         const { project } = await transport.createProject(input, signal);
         check();
         await deps.applyProject(project);
-        deps.invalidateSummaries();
+        deps.invalidateAggregates();
         return project;
       } finally {
         release();
@@ -118,7 +128,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         await send(taskId, () => transport.remove(taskId, signal));
         check();
         await deps.removeTask(taskId);
-        deps.invalidateSummaries();
+        deps.invalidateAggregates();
       } finally {
         release();
       }
