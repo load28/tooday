@@ -15,9 +15,14 @@ import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheCo
 import {
   authResponseSchema,
   currentUserResponseSchema,
+  ID_MAX_LENGTH,
+  PROJECT_NAME_MAX_LENGTH,
   projectSchema,
+  SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
   syncChangesResponseSchema,
+  TASK_DURATION_MAX_MIN,
+  TASK_TITLE_MAX_LENGTH,
   TRPC_ENDPOINT,
   taskInsightsResponseSchema,
   taskRangeResponseSchema,
@@ -401,6 +406,68 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
     const res = await updateTask(app, token, { id: task.id, patch: {} });
     expect(res.status).toBe(400);
+  });
+
+  describe('입력 상한 (T051 C) — tRPC 경계에서 400으로 거부한다', () => {
+    it('제목 200자는 생성되고 201자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const ok = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH) });
+      expect(ok.status).toBe(200);
+      const tooLong = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH + 1) });
+      expect(tooLong.status).toBe(400);
+    });
+
+    it('프로젝트 이름 50자는 생성되고 51자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const create = (name: string) =>
+        app.request(trpcPath('task.createProject'), postJson({ input: { name, color: 'blue' }, headers: authHeader(token) }));
+
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH))).status).toBe(200);
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH + 1))).status).toBe(400);
+    });
+
+    it('id 64자는 통과(404)하고 65자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const atLimit = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH), patch: { status: 'done' } });
+      expect(atLimit.status).toBe(404);
+      const over = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH + 1), patch: { status: 'done' } });
+      expect(over.status).toBe(400);
+    });
+
+    it('durationMin 1440은 생성되고 1441은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN })).status).toBe(200);
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN + 1 })).status).toBe(400);
+    });
+
+    it('조회 기간 62일은 200이고 63일·역순은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (input: { from: string; to: string }) => app.request(rangePath(input), { headers: authHeader(token) });
+
+      expect((await get({ from: '2026-01-01', to: '2026-03-04' })).status).toBe(200);
+      expect((await get({ from: '2026-01-01', to: '2026-03-05' })).status).toBe(400);
+      expect((await get({ from: '2026-01-02', to: '2026-01-01' })).status).toBe(400);
+    });
+
+    it('동기화 커서 MAX_SAFE_INTEGER는 200이고 그 다음 값은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (cursor: number) =>
+        app.request(`${trpcPath('task.changes')}?input=${encodeURIComponent(JSON.stringify({ cursor }))}`, {
+          headers: authHeader(token),
+        });
+
+      expect((await get(SYNC_CURSOR_MAX)).status).toBe(200);
+      expect((await get(SYNC_CURSOR_MAX + 1)).status).toBe(400);
+    });
   });
 
   it('다른 유저의 데이터는 보이지 않고, 수정은 404를 반환한다', async () => {
