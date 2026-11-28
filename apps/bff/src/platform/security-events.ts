@@ -1,0 +1,58 @@
+import type { Logger } from '@bff/platform/logging';
+import { REQUEST_ID_HEADER } from '@bff/platform/logging';
+import type { Context } from 'hono';
+
+/**
+ * 보안 이벤트 구조화 로그(T051 v1.1). 이벤트 이름이 곧 로그 message이고 `category: 'security'`로
+ * 일반 로그와 구분한다. 원문 이메일·비밀번호·토큰·쿠키는 절대 필드로 넘기지 않는다.
+ *
+ * B는 `forbidden_origin`을, A는 `auth_*`·`rate_limited`를 쓴다. 이메일은 `emailHash`(createEmailHasher)로만.
+ */
+export type SecurityEventName =
+  | 'forbidden_origin'
+  | 'auth_login_failed'
+  | 'auth_login_succeeded'
+  | 'auth_signup'
+  | 'auth_refresh_reuse_detected'
+  | 'rate_limited';
+
+export interface SecurityEventFields {
+  requestId?: string;
+  ip?: string;
+  userId?: string;
+  emailHash?: string;
+  [extra: string]: string | number | boolean | null | undefined;
+}
+
+export function logSecurityEvent(log: Logger, name: SecurityEventName, fields: SecurityEventFields = {}): void {
+  // 값이 없는(undefined) 필드는 버린다 — pretty 로그에 `userId=undefined`가 찍히지 않게
+  const present = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+  log.warn(name, { category: 'security', ...present });
+}
+
+// ── T051-A ──
+
+const EMAIL_HASH_DOMAIN = 'tooday:email:v1:';
+
+/**
+ * 이메일 식별자 해시 — HMAC-SHA256(서버 시크릿, 정규화 이메일). 평문 sha256과 달리 시크릿 없이는
+ * 이메일 사전 대입으로 되돌릴 수 없다. 보안 이벤트의 emailHash와 로그인 이메일 레이트 리밋 키가
+ * 같은 값을 써서 서로 대조할 수 있다.
+ */
+export function createEmailHasher(secret: string): (email: string) => string {
+  return (email) =>
+    new Bun.CryptoHasher('sha256', secret).update(`${EMAIL_HASH_DOMAIN}${email.trim().toLowerCase()}`).digest('hex');
+}
+
+const VALID_REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
+
+/**
+ * 로그 상관용 요청 ID. 요청 로거가 `c.set('requestId', …)`로 확정한 값을 우선 쓰고,
+ * 없으면(요청 로거를 끈 테스트 등) 형식이 맞는 `X-Request-Id` 헤더만 받는다(로그 주입 방지).
+ */
+export function requestIdOf(c: Context): string | undefined {
+  const fromContext: unknown = c.get('requestId' as never);
+  if (typeof fromContext === 'string' && fromContext) return fromContext;
+  const header = c.req.header(REQUEST_ID_HEADER);
+  return header && VALID_REQUEST_ID.test(header) ? header : undefined;
+}

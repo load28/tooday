@@ -27,6 +27,11 @@ export interface RefreshToken {
   absoluteExpiresAt: number;
 }
 
+/** 회전 중 관찰 지점 — 저장소는 요청 문맥(IP·요청 ID)을 모르므로 호출자가 로그를 남기게 알린다. */
+export interface RotateHooks {
+  onReuseDetected?: (session: { userId: string; sessionId: string }) => void;
+}
+
 export interface RefreshTokenStore {
   /** 로그인/회원가입 — 새 세션의 리프레시 토큰. absolute 캡을 지금부터 건다. */
   issue(userId: string): Promise<RefreshToken>;
@@ -35,9 +40,9 @@ export interface RefreshTokenStore {
    * (idle 슬라이딩, absolute 유지). 없거나 idle/absolute 만료면 null.
    *
    * 재사용 탐지: 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
-   * 세션 전체를 무효화한 뒤 null을 돌려준다.
+   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 hooks.onReuseDetected로 알린다(보안 이벤트 로그, T051).
    */
-  rotate(token: string): Promise<RefreshToken | null>;
+  rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null>;
   /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
   revoke(token: string): Promise<void>;
   /**

@@ -87,8 +87,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const t2 = await refreshTokens.rotate(t1.token); // t1 supersede, t2 활성
       if (!t2) throw new Error('회전이 실패했다');
 
-      // 옛 토큰(t1) 재제시 = 탈취 신호 → 세션 전체 무효화
-      expect(await refreshTokens.rotate(t1.token)).toBeNull();
+      // 옛 토큰(t1) 재제시 = 탈취 신호 → 세션 전체 무효화 + onReuseDetected 알림(T051 보안 이벤트)
+      const detected: Array<{ userId: string; sessionId: string }> = [];
+      expect(await refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) })).toBeNull();
+      expect(detected).toEqual([{ userId: user.id, sessionId: t1.sessionId }]);
       // 활성이던 t2도 함께 죽는다
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });

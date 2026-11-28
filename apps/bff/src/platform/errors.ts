@@ -1,4 +1,5 @@
 export const DOMAIN_ERROR_CODES = {
+  RATE_LIMITED: 'RATE_LIMITED', // T051 A — 레이트 리밋(429)
   EMAIL_TAKEN: 'EMAIL_TAKEN',
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   UNAUTHENTICATED: 'UNAUTHENTICATED',
@@ -9,6 +10,7 @@ export const DOMAIN_ERROR_CODES = {
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[keyof typeof DOMAIN_ERROR_CODES];
 
 const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
+  RATE_LIMITED: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
   EMAIL_TAKEN: '이미 가입된 이메일입니다.',
   INVALID_CREDENTIALS: '이메일 또는 비밀번호가 올바르지 않습니다.',
   UNAUTHENTICATED: '인증이 필요합니다.',

@@ -2,18 +2,24 @@ import * as v from 'valibot';
 import { userSchema } from './user';
 
 export const MIN_PASSWORD_LENGTH = 8;
+/** 비밀번호 상한 — argon2 해시 CPU DoS 방지(T051). */
+export const MAX_PASSWORD_LENGTH = 128;
+/** 이메일 상한 — RFC 5321 경로 길이(T051). */
+export const MAX_EMAIL_LENGTH = 254;
+/** 이름 상한(T051). */
+export const MAX_NAME_LENGTH = 50;
 
 // 스키마는 검증 규칙(계약)만 정의한다. 사용자향 문구는 각 화면이 발생 가능한
 // issue 타입(v.InferIssue)으로 매핑해 소유한다 — docs/research/2026-07-04-validation-message-separation.md
 export const signupRequestSchema = v.object({
-  email: v.pipe(v.string(), v.trim(), v.email()),
-  password: v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH)),
-  name: v.pipe(v.string(), v.trim(), v.minLength(1)),
+  email: v.pipe(v.string(), v.trim(), v.email(), v.maxLength(MAX_EMAIL_LENGTH)),
+  password: v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH), v.maxLength(MAX_PASSWORD_LENGTH)),
+  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_NAME_LENGTH)),
 });
 
 export const loginRequestSchema = v.object({
-  email: v.pipe(v.string(), v.trim(), v.minLength(1)),
-  password: v.pipe(v.string(), v.minLength(1)),
+  email: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(MAX_EMAIL_LENGTH)),
+  password: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_PASSWORD_LENGTH)),
 });
 
 /**
@@ -27,9 +33,20 @@ export const tokenPairSchema = v.object({
   refreshToken: v.string(),
 });
 
+/**
+ * 네이티브 클라이언트 표시 헤더(T051 v1.2). 이 헤더가 있는 요청에만 login/signup/refresh가
+ * 본문에 토큰을 싣는다. 웹(브라우저)은 쿠키만 받는다 — 토큰이 JS에 닿지 않게.
+ * BFF CORS allowHeaders에 이 헤더를 넣지 않는다: 브라우저 JS(XSS 포함)는 교차 출처로 이 헤더를
+ * 붙일 수 없고, CORS를 타지 않는 네이티브 HTTP 클라이언트만 붙일 수 있다.
+ */
+export const CLIENT_KIND_HEADER = 'X-Client';
+export const NATIVE_CLIENT_KIND = 'native';
+
+/** 네이티브(`X-Client: native`)에만 토큰이 실린다. 웹 응답은 user만. */
 export const authResponseSchema = v.object({
   user: userSchema,
-  ...tokenPairSchema.entries,
+  accessToken: v.optional(v.string()),
+  refreshToken: v.optional(v.string()),
 });
 
 /**
@@ -40,12 +57,25 @@ export const refreshRequestSchema = v.object({
   refreshToken: v.optional(v.string()),
 });
 
-/** 리프레시 회전 결과 — 새 토큰 쌍만 돌려준다(웹은 쿠키로도 함께 받음) */
-export const refreshResponseSchema = tokenPairSchema;
+/**
+ * 로그아웃 요청(T051). 웹은 body를 비우고(`{}`) 리프레시 쿠키로 폐기하고, 네이티브(Bearer)
+ * 브릿지는 쿠키가 없으니 refreshToken을 body로 넘겨 서버 세션을 폐기한다 — refresh와 같은 모양.
+ */
+export const logoutRequestSchema = v.object({
+  refreshToken: v.optional(v.string()),
+});
+
+/** 리프레시 회전 결과 — 웹은 성공 여부만(새 토큰은 쿠키), 네이티브는 새 토큰 쌍도 본문으로 받는다. */
+export const refreshResponseSchema = v.object({
+  ok: v.literal(true),
+  accessToken: v.optional(v.string()),
+  refreshToken: v.optional(v.string()),
+});
 
 export type SignupRequest = v.InferOutput<typeof signupRequestSchema>;
 export type LoginRequest = v.InferOutput<typeof loginRequestSchema>;
 export type RefreshRequest = v.InferOutput<typeof refreshRequestSchema>;
+export type LogoutRequest = v.InferOutput<typeof logoutRequestSchema>;
 export type TokenPair = v.InferOutput<typeof tokenPairSchema>;
 export type AuthResponse = v.InferOutput<typeof authResponseSchema>;
 export type RefreshResponse = v.InferOutput<typeof refreshResponseSchema>;

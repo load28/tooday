@@ -19,6 +19,15 @@ export interface BffConfig {
   /** PGlite 데이터 디렉토리 — 'memory://'는 인메모리 */
   pgliteDataDir: string;
   pgPoolSize: number;
+  // ── T051-A 인증·남용 방지 ──
+  /** 클라이언트 IP 판별에 믿을 프록시 홉 수. 0이면 소켓 주소, N>0이면 X-Forwarded-For 오른쪽에서 N번째 값. */
+  trustedProxyHops: number;
+  /** 레이트 리밋 규칙별 한도(고정 윈도). */
+  rateLimits: RateLimitsConfig;
+  /** SSE(/sync/events) 사용자당 동시 연결 상한 — 인스턴스 로컬 카운트. */
+  sseMaxConnectionsPerUser: number;
+  /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
+  sseMaxLifetimeMs: number;
   /** Redis 연결 문자열. 설정 시 리프레시 토큰 저장소로 Redis를 쓴다(미설정이면 DB 테이블). */
   redisUrl: string | null;
   logFormat: LogFormat;
@@ -44,6 +53,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       .filter(Boolean),
     accessCookieName: env.BFF_ACCESS_COOKIE ?? 'tooday_access',
     refreshCookieName: env.BFF_REFRESH_COOKIE ?? 'tooday_refresh',
+    // ── T051-A ──
+    trustedProxyHops: Number(env.BFF_TRUSTED_PROXY_HOPS ?? 0),
+    rateLimits: loadRateLimits(env),
+    sseMaxConnectionsPerUser: Number(env.BFF_SSE_MAX_CONNECTIONS_PER_USER ?? DEFAULT_SSE_MAX_CONNECTIONS_PER_USER),
+    sseMaxLifetimeMs: Number(env.BFF_SSE_MAX_LIFETIME_MS ?? DEFAULT_SSE_MAX_LIFETIME_MS),
     cookieSecure: isProduction,
     jwtSecret: jwtSecret || DEV_JWT_SECRET,
     accessTtlMs: Number(env.BFF_ACCESS_TTL_MS ?? 15 * MINUTE_MS),
@@ -57,4 +71,47 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty' ? env.BFF_LOG_FORMAT : isProduction ? 'json' : 'pretty',
     logRequests: env.NODE_ENV !== 'test',
   };
+}
+
+// ── T051-A 레이트 리밋 설정 ──
+export interface RateLimitRule {
+  /** 윈도 안에서 허용하는 최대 횟수 */
+  limit: number;
+  /** 고정 윈도 길이(ms) */
+  windowMs: number;
+}
+
+export const RATE_LIMIT_RULE_NAMES = ['loginIp', 'loginEmail', 'signupIp', 'refreshIp', 'trpcUser', 'trpcAnon'] as const;
+export type RateLimitRuleName = (typeof RATE_LIMIT_RULE_NAMES)[number];
+export type RateLimitsConfig = Record<RateLimitRuleName, RateLimitRule>;
+
+/** T051 스펙 기본값 */
+export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
+  loginIp: { limit: 20, windowMs: 60 * 1000 },
+  loginEmail: { limit: 10, windowMs: 15 * 60 * 1000 },
+  signupIp: { limit: 5, windowMs: 60 * 60 * 1000 },
+  refreshIp: { limit: 60, windowMs: 60 * 1000 },
+  trpcUser: { limit: 600, windowMs: 60 * 1000 },
+  trpcAnon: { limit: 300, windowMs: 60 * 1000 },
+};
+
+export const DEFAULT_SSE_MAX_CONNECTIONS_PER_USER = 5;
+export const DEFAULT_SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
+
+/** 규칙 이름 → env 접두사 (예: loginIp → BFF_RATE_LIMIT_LOGIN_IP / BFF_RATE_LIMIT_LOGIN_IP_WINDOW_MS) */
+function rateLimitEnvPrefix(name: RateLimitRuleName): string {
+  return `BFF_RATE_LIMIT_${name.replace(/[A-Z]/g, (ch) => `_${ch}`).toUpperCase()}`;
+}
+
+function loadRateLimits(env: Record<string, string | undefined>): RateLimitsConfig {
+  const entries = RATE_LIMIT_RULE_NAMES.map((name) => {
+    const prefix = rateLimitEnvPrefix(name);
+    const fallback = DEFAULT_RATE_LIMITS[name];
+    const rule: RateLimitRule = {
+      limit: Number(env[prefix] ?? fallback.limit),
+      windowMs: Number(env[`${prefix}_WINDOW_MS`] ?? fallback.windowMs),
+    };
+    return [name, rule] as const;
+  });
+  return Object.fromEntries(entries) as RateLimitsConfig;
 }
