@@ -17,6 +17,8 @@ interface StoredToken {
 
 const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
+/** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
+const USER_SESSIONS_PREFIX = 'user-sessions:';
 
 /**
  * RefreshTokenStore의 Redis 어댑터.
@@ -46,6 +48,10 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   private sessionKey(sessionId: string): string {
     return `${SESSION_PREFIX}${sessionId}`;
+  }
+
+  private userSessionsKey(userId: string): string {
+    return `${USER_SESSIONS_PREFIX}${userId}`;
   }
 
   async issue(userId: string): Promise<RefreshToken> {
@@ -89,6 +95,15 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     await this.revokeSession(sessionId);
   }
 
+  async revokeAllForUser(userId: string): Promise<void> {
+    const key = this.userSessionsKey(userId);
+    const sessionIds = await this.redis.smembers(key);
+    for (const sessionId of sessionIds) {
+      await this.revokeSession(sessionId);
+    }
+    await this.redis.del(key);
+  }
+
   async isSessionLive(sessionId: string): Promise<boolean> {
     // 세션 SET은 TTL=absolute라 폐기(del) 또는 absolute 만료 시 사라진다 → EXISTS 한 번으로 판정.
     return this.redis.exists(this.sessionKey(sessionId));
@@ -122,6 +137,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     // 세션 SET에 등록하고, SET이 absolute까지는 살아있도록 TTL을 남은 absolute로 맞춘다.
     await this.redis.sadd(this.sessionKey(sessionId), hash);
     await this.redis.pexpire(this.sessionKey(sessionId), Math.max(1, absoluteExpiresAt - now));
+    // 사용자 인덱스에 세션을 등록한다. 인덱스 TTL은 늘리기만 한다(더 긴 세션이 있으면 줄이지 않음) —
+    // 폐기된 세션 id가 남아도 revokeSession은 멱등이라 무해하다.
+    const userKey = this.userSessionsKey(userId);
+    await this.redis.sadd(userKey, sessionId);
+    const remaining = await this.redis.pttl(userKey);
+    const wantMs = Math.max(1, absoluteExpiresAt - now);
+    if (remaining < wantMs) await this.redis.pexpire(userKey, wantMs);
     return { token, userId, sessionId, expiresAt: now + pxMs, absoluteExpiresAt };
   }
 }

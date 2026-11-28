@@ -34,6 +34,26 @@ export class SqlUserStore implements UserStore {
     const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null);
     return valid && row ? { id: row.id, email: row.email, name: row.name } : null;
   }
+
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
+    const row = await this.db.selectFrom('users').select('password_hash').where('id', '=', userId).executeTakeFirst();
+    if (!row) return false;
+    return Bun.password.verify(password, row.password_hash);
+  }
+
+  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
+    await this.db
+      .updateTable('users')
+      .set({ password_hash: await Bun.password.hash(newPassword) })
+      .where('id', '=', userId)
+      .execute();
+  }
+
+  async deleteById(userId: string): Promise<boolean> {
+    // tasks·projects·sync_counters·refresh_tokens는 users FK on delete cascade로 함께 지워진다.
+    const rows = await this.db.deleteFrom('users').where('id', '=', userId).returning('id').execute();
+    return rows.length > 0;
+  }
 }
 
 export class SqlRefreshTokenStore implements RefreshTokenStore {
@@ -109,6 +129,11 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       .where('token_hash', '=', hashRefreshToken(token))
       .executeTakeFirst();
     if (row) await this.revokeSession(row.session_id);
+  }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    // refresh_tokens_user_id 인덱스(옛 sessions_user_id)를 탄다.
+    await this.db.deleteFrom('refresh_tokens').where('user_id', '=', userId).execute();
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {

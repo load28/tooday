@@ -74,4 +74,21 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     await store.revoke(issued.token);
     expect(await store.isSessionLive(issued.sessionId)).toBe(false);
   });
+
+  it('revokeAllForUser는 사용자 인덱스로 모든 세션을 폐기하고 다른 사용자는 남긴다 (T051 D)', async () => {
+    const store = make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const OTHER = '00000000-0000-0000-0000-000000000002';
+    const a = await store.issue(USER_ID);
+    const b = await store.issue(USER_ID);
+    const b2 = await store.rotate(b.token);
+    const other = await store.issue(OTHER);
+
+    await store.revokeAllForUser(USER_ID);
+
+    expect(await store.isSessionLive(a.sessionId)).toBe(false);
+    expect(await store.isSessionLive(b.sessionId)).toBe(false);
+    expect(await store.rotate(b2?.token ?? '')).toBeNull();
+    expect(await store.isSessionLive(other.sessionId)).toBe(true);
+    expect(await redis.exists(`user-sessions:${USER_ID}`)).toBe(false);
+  });
 });

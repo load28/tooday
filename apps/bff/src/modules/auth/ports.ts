@@ -13,6 +13,13 @@ export interface CreateUserInput {
 export interface UserStore {
   create(input: CreateUserInput): Promise<User>;
   verifyCredentials(input: { email: string; password: string }): Promise<User | null>;
+  // --- 계정 보호 (T051 D) ---
+  /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 false */
+  verifyPasswordById(input: { userId: string; password: string }): Promise<boolean>;
+  /** 새 비밀번호 해시로 교체 */
+  updatePassword(input: { userId: string; newPassword: string }): Promise<void>;
+  /** users 행 삭제 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade. 없으면 false */
+  deleteById(userId: string): Promise<boolean>;
 }
 
 export interface RefreshToken {
@@ -45,6 +52,8 @@ export interface RefreshTokenStore {
   rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null>;
   /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
   revoke(token: string): Promise<void>;
+  /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */
+  revokeAllForUser(userId: string): Promise<void>;
   /**
    * 세션 라이브니스 체크 — 매 요청 액세스 JWT 검증 뒤 `sid`로 호출한다.
    * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)

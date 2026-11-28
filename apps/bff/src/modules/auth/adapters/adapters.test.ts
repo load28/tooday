@@ -166,5 +166,51 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
       expect(await refreshTokens.rotate(issued.token)).toBeNull();
     });
+
+    describe('계정 보호 (T051 D)', () => {
+      it('revokeAllForUser는 그 사용자의 모든 세션을 폐기하고 다른 사용자는 건드리지 않는다', async () => {
+        const { users, refreshTokens } = await make(LONG);
+        const me = await users.create(INPUT);
+        const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
+        const deviceA = await refreshTokens.issue(me.id);
+        const deviceB = await refreshTokens.issue(me.id);
+        const rotatedB = await refreshTokens.rotate(deviceB.token);
+        const others = await refreshTokens.issue(other.id);
+
+        await refreshTokens.revokeAllForUser(me.id);
+
+        expect(await refreshTokens.isSessionLive(deviceA.sessionId)).toBe(false);
+        expect(await refreshTokens.isSessionLive(deviceB.sessionId)).toBe(false);
+        expect(await refreshTokens.rotate(deviceA.token)).toBeNull();
+        expect(await refreshTokens.rotate(rotatedB?.token ?? '')).toBeNull();
+        expect(await refreshTokens.isSessionLive(others.sessionId)).toBe(true);
+        // 폐기 후 새 로그인은 정상 발급
+        const fresh = await refreshTokens.issue(me.id);
+        expect(await refreshTokens.isSessionLive(fresh.sessionId)).toBe(true);
+      });
+
+      it('verifyPasswordById·updatePassword — 새 비밀번호만 통과한다', async () => {
+        const { users } = await make(LONG);
+        const user = await users.create(INPUT);
+        expect(await users.verifyPasswordById({ userId: user.id, password: INPUT.password })).toBe(true);
+        expect(await users.verifyPasswordById({ userId: user.id, password: 'wrong-password' })).toBe(false);
+        expect(await users.verifyPasswordById({ userId: '00000000-0000-7000-8000-0000000000ff', password: INPUT.password })).toBe(
+          false,
+        );
+
+        await users.updatePassword({ userId: user.id, newPassword: 'new-password-1' });
+        expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBe(true);
+        expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
+      });
+
+      it('deleteById는 사용자를 지우고 같은 이메일로 다시 가입할 수 있다', async () => {
+        const { users } = await make(LONG);
+        const user = await users.create(INPUT);
+        expect(await users.deleteById(user.id)).toBe(true);
+        expect(await users.deleteById(user.id)).toBe(false);
+        expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
+        expect((await users.create(INPUT)).email).toBe(INPUT.email);
+      });
+    });
   });
 }

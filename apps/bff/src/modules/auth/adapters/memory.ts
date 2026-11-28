@@ -41,6 +41,25 @@ export class InMemoryUserStore implements UserStore {
     return valid && record ? toUser(record) : null;
   }
 
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
+    const record = this.byId.get(userId);
+    if (!record) return false;
+    return Bun.password.verify(password, record.passwordHash);
+  }
+
+  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
+    const record = this.byId.get(userId);
+    if (record) record.passwordHash = await Bun.password.hash(newPassword);
+  }
+
+  async deleteById(userId: string): Promise<boolean> {
+    const record = this.byId.get(userId);
+    if (!record) return false;
+    this.byId.delete(userId);
+    this.idByEmail.delete(record.email);
+    return true;
+  }
+
   /**
    * UserStore 포트 밖 메서드 — 인메모리 세계의 users 테이블 읽기.
    * 테스트 조립 루트가 이 인스턴스를 user 모듈의 UserReader로도 물린다(구조적 타이핑,
@@ -111,6 +130,12 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   async revoke(token: string): Promise<void> {
     const current = this.tokens.get(token);
     if (current) this.revokeSession(current.sessionId);
+  }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    for (const [token, record] of this.tokens) {
+      if (record.userId === userId) this.tokens.delete(token);
+    }
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {
