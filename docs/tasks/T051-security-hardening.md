@@ -127,6 +127,13 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - changePassword·logoutAll·deleteAccount 시 해당 사용자의 열린 SSE 연결을 그 인스턴스에서 즉시 종료 (D, A의 연결 레지스트리 사용; 통합 후 반영). 다른 인스턴스는 15분 수명으로 "완화".
 - D 배포 이전 발급·미회전 리프레시 토큰이 Redis 사용자 인덱스에 없는 문제: 위협 목록 "완화"(idle 14일 만료 + 런북 전체 폐기 절차).
 
+### v1.7 추가 결정 (리뷰-1 C·D 리뷰)
+- `sessions_valid_after` 채택 (D): `users.sessions_valid_after timestamptz null` 마이그레이션. changePassword·logoutAll 시 `now()`(초 단위 절삭)로 갱신한 뒤 새 토큰 쌍 발급. 리프레시 회전·검증에서 세션(패밀리) 생성 시각이 이 값보다 이르면 거부, 액세스 토큰은 `iat`가 이 값보다 이르면 세션 생존 확인에서 401. 이로써 D 배포 전 세션 누락과 Redis 인덱스 경합이 "해결".
+- Redis `revokeAllForUser`도 읽은 멤버만 `SREM`(또는 Lua)으로 고침 (D, 방어 중첩).
+- 새 비밀번호가 현재 비밀번호와 같으면 거부 (D, 422 계열 기존 검증 에러 코드 사용).
+- 통합 체크리스트(개발-1): 재확인 한도에 A의 Redis 리미터 주입, D의 SSE 레지스트리 연결, `ip` 필드 채움.
+- 쿼터 tombstone 누적: 위협 목록 "완화"(사용자 레이트 리밋) + tombstone 정리 "후속".
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -162,6 +169,7 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.7 — sessions_valid_after 채택, Redis 폐기 경합 수정, 동일 비밀번호 거부, 통합 체크리스트.
 - 2026-11-28: v1.6 — D 확인 사항 결정, 계정 이벤트 로그, 이전 키 동일 금지, 세션 폐기 시 SSE 종료.
 - 2026-11-28: v1.5 — 이메일 HMAC 키 분리, refreshToken 길이 상한, (이메일,IP) 쌍 한도, 동일 origin 배포 금지.
 - 2026-11-28: v1.4 — HMAC 이메일 키, login 비밀번호 1024 허용, logout 입력 생략 가능, IPv6 /64 묶음.
