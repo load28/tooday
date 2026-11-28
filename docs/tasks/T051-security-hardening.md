@@ -94,6 +94,14 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - SSE 최대 수명 15분: 서버가 연결을 닫고 클라이언트는 기존 재연결 로직으로 다시 붙음. 재연결 시 인증을 다시 확인하므로 폐기된 세션의 연결이 정리됨 (A).
 - 가입의 `EMAIL_TAKEN` 노출: 위협 목록에 "완화"(가입 한도)로 기재. 계정 관리 부재는 v1.1 단위 D로 해결.
 
+### v1.3 추가 결정 (개발-1 B 구현 중 발견)
+- 로그 위조 방지 (B): 로거는 `level`/`time`/`message` 예약 키를 사용자 필드가 덮어쓰지 못하게 하고(예약 키를 마지막에 씀), pretty 포맷은 값의 CR/LF를 이스케이프. 테스트로 고정.
+- 마이그레이션 (B): `statement_timeout`이 걸리지 않는 별도 커넥션(또는 세션에서 `SET statement_timeout = 0`)으로 실행.
+- 로그인 CSRF (B): `Origin` 헤더가 있는 모든 non-GET 요청은 쿠키 유무와 관계없이 allowlist 밖이면 403 `FORBIDDEN_ORIGIN`. `Origin` 없는 요청(네이티브)은 기존 규칙대로 쿠키가 있을 때만 Origin/Referer 요구.
+- CORS `exposeHeaders`에 `Retry-After` 추가 (B).
+- GET 부작용 금지 (B): 모든 mutation 프로시저가 GET으로 호출되면 거부되는지 테스트로 고정. 부작용 있는 로직은 mutation으로만 둔다는 규칙을 CLAUDE.md 보안 절에 한 줄 추가.
+- CSP report-only의 `report-uri`: 수집 엔드포인트는 만들지 않음(새 공개 표면·비용). 스크립트 CSP를 nonce 기반 enforce로 전환하는 것은 위협 목록 "후속".
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -129,6 +137,7 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.3 — 로그 위조 방지, 마이그레이션 타임아웃 분리, 로그인 CSRF, Retry-After 노출, GET 부작용 금지 테스트 추가.
 - 2026-11-28: v1.2 — 웹 응답 토큰 제거, 프로덕션 DATABASE_URL 필수, SSE 최대 수명 15분, SSR 한도 처리 확정.
 - 2026-11-28: v1.1 — 리뷰-1 질문 결정(Redis 폴백, XFF, 설정 경고, SSR 한도 예외), 보안 이벤트 로그·DB 가드·쿼터·action SHA 고정 추가, 단위 D(계정 보호·침해 대응) 신설.
 - 2026-11-28: v1.0 — 점검(main `46f40d1`, `bun audit`), 스펙과 병렬 단위 A/B/C 확정.
