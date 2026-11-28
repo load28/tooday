@@ -73,6 +73,44 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 3. **CI 보안 워크플로** `.github/workflows/security.yml`: PR과 주 1회 cron. `bun install --frozen-lockfile` → `bun audit --prod --audit-level=high` → gitleaks 시크릿 스캔. 권한은 `contents: read`만.
 4. **Dependabot** `.github/dependabot.yml`: `bun`(루트)·`github-actions` 주 1회, 마이너·패치 그룹화.
 
+### v1.1 추가 결정 (리뷰-1 질문 · 재점검 결과)
+
+**결정**
+- Redis 장애: login/signup/refresh 한도는 인스턴스 메모리 한도로 폴백, 그 외 한도는 통과(fail-open) + 경고 로그 1분 1회 (A).
+- `getClientIp`: XFF 항목이 `BFF_TRUSTED_PROXY_HOPS`(N)보다 적으면 소켓 주소, 충분하면 오른쪽에서 N번째. 맨 왼쪽 값은 절대 쓰지 않음 (A).
+- 프로덕션에서 `BFF_TRUSTED_PROXY_HOPS=0` 또는 `REDIS_URL` 미설정이면 기동은 하되 `config_warning` 경고 로그 (B). 통합 PR 본문 "배포 메모"에 두 값 명시 (개발-1).
+- 익명 IP 일반 한도(300/분)는 `pub.*`와 `auth.getCurrentUser` 쿼리에는 적용하지 않음 — 웹 SSR이 서버 IP 하나로 BFF를 부르므로 전체가 함께 막히는 것을 막기 위함. 인증 엔드포인트 한도는 그대로 (A).
+
+**추가 항목**
+- A — 보안 이벤트 로그: `auth_login_failed`, `auth_login_succeeded`, `auth_signup`, `auth_refresh_reuse_detected`, `rate_limited` 를 구조화 로그로 남김. 필드는 `requestId`, `ip`, `userId`(알 때), `emailHash`(서버 시크릿 HMAC). 원문 이메일·비밀번호·토큰은 절대 로그 금지 — 테스트로 검증.
+- B — DB 가드: `pg.Pool`에 `statement_timeout` 10s, `idle_in_transaction_session_timeout` 10s, `connectionTimeoutMillis` 5s (env로 조정 가능). `forbidden_origin` 이벤트 로그도 B.
+- C — 사용자별 쿼터: 삭제되지 않은 태스크 ≤ 10,000, 프로젝트 ≤ 200. 초과 시 새 도메인 에러 `QUOTA_EXCEEDED` → tRPC `UNPROCESSABLE_CONTENT`(422). `init.ts` 매핑은 C 블록 한 줄.
+- C — 공급망/설정: 모든 workflow의 서드파티 action을 커밋 SHA로 고정(주석에 태그), dependabot이 갱신. `docker-compose.yml` 포트를 `127.0.0.1:`로 바인딩(개발용 기본 비밀번호 외부 노출 방지).
+
+### v1.2 추가 결정 (리뷰-1 2차 점검)
+- SSR IP 묶임: v1.1의 결정(익명 IP 한도에서 `pub.*`, `auth.getCurrentUser` 제외)으로 해결. 시크릿 헤더로 클라이언트 IP를 전달하는 방식은 도입하지 않음. 인증 mutation은 브라우저가 BFF를 직접 부르므로 IP 한도 유지 (A).
+- 웹 응답에서 토큰 제거: `login`/`signup`/`refresh`는 요청 헤더 `X-Client: native`가 있을 때만 본문에 `accessToken`/`refreshToken`을 싣고, 그 외(웹)에는 쿠키만 설정하고 본문에는 `user`(refresh는 성공 여부)만. 응답 스키마는 토큰 필드를 optional로 (A, 웹 타입 영향은 A가 함께 수정).
+- 프로덕션 `DATABASE_URL` 필수: 없으면 기동 실패 (B). `REDIS_URL`, `BFF_TRUSTED_PROXY_HOPS`는 경고 유지.
+- SSE 최대 수명 15분: 서버가 연결을 닫고 클라이언트는 기존 재연결 로직으로 다시 붙음. 재연결 시 인증을 다시 확인하므로 폐기된 세션의 연결이 정리됨 (A).
+- 가입의 `EMAIL_TAKEN` 노출: 위협 목록에 "완화"(가입 한도)로 기재. 계정 관리 부재는 v1.1 단위 D로 해결.
+
+### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
+C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
+- `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
+- `auth.changePassword {currentPassword, newPassword}`: 현재 비밀번호 확인, 새 비밀번호 정책은 A와 동일(8–128). 성공 시 해당 사용자 리프레시 토큰 전부 폐기 후 새 토큰 쌍 발급. 사용자당 5회/15분 한도(A 모듈 사용).
+- `auth.logoutAll`: 해당 사용자 리프레시 토큰 전부 폐기 + 쿠키 제거.
+- `auth.deleteAccount {password}`: 비밀번호 재확인 → 리프레시 토큰 전부 폐기 → `users` 행 삭제(태스크·프로젝트는 FK cascade) → 쿠키 제거. 이후 기존 access token은 세션 생존 확인으로 401.
+- JWT 키 회전: `BFF_JWT_SECRET_PREVIOUS`(선택) — 검증에만 쓰고 서명은 현재 키. 프로덕션 검증 규칙은 B와 동일(32바이트 이상).
+- 웹 설정 화면: 비밀번호 변경, 모든 기기에서 로그아웃, 계정 삭제(확인 단계 포함).
+- 문서 `docs/security/incident-response.md`: 시크릿 회전, 사용자 단위/전체 세션 폐기 절차, 의존성 긴급 패치, 로그에서 이벤트 찾는 법.
+- 테스트: 비밀번호 변경·logoutAll 후 기존 리프레시 401, 계정 삭제 후 데이터 0건과 access token 401, 이전 키로 서명한 토큰 검증 통과·폐기 후 실패.
+
+### 후속(이번 범위 밖, 최종 보고 위협 목록에 "후속"으로 기재)
+- 이메일 인증·비밀번호 재설정(메일 인프라 없음), MFA, 유출 비밀번호 대조.
+- 가입 응답으로 이메일 존재 여부 노출 — 가입 한도(5/시간/IP)로 완화, 이메일 인증 도입 시 해결.
+- 다중 인스턴스용 Redis SyncBroker(현재 인메모리, 기능 이슈).
+- WAF/CDN, 백업 암호화·보존 정책은 인프라 영역.
+
 ### 의존 관계
 - A·B·C는 서로 기다리지 않고 시작한다. 겹치는 파일: `platform/config.ts`(A는 레이트 리밋 필드 추가, B는 검증 로직 — 서로 다른 블록), `trpc/init.ts`(A는 `RATE_LIMITED` 매핑, B는 `errorFormatter`), `bun.lock`(C만 의존성 변경; A·B는 새 패키지 추가 금지 — Redis 클라이언트는 기존 refresh 어댑터가 쓰는 것을 재사용).
 - `getClientIp`는 A가 만들고 B는 쓰지 않는다.
@@ -91,4 +129,6 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 
 ## 작업 로그
 
+- 2026-11-28: v1.2 — 웹 응답 토큰 제거, 프로덕션 DATABASE_URL 필수, SSE 최대 수명 15분, SSR 한도 처리 확정.
+- 2026-11-28: v1.1 — 리뷰-1 질문 결정(Redis 폴백, XFF, 설정 경고, SSR 한도 예외), 보안 이벤트 로그·DB 가드·쿼터·action SHA 고정 추가, 단위 D(계정 보호·침해 대응) 신설.
 - 2026-11-28: v1.0 — 점검(main `46f40d1`, `bun audit`), 스펙과 병렬 단위 A/B/C 확정.
