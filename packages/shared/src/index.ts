@@ -1,3 +1,12 @@
+export type { ChangePasswordRequest, ChangePasswordResponse, DeleteAccountRequest, OkResponse } from './account';
+export {
+  ACCOUNT_PASSWORD_MAX_LENGTH,
+  CURRENT_PASSWORD_MAX_LENGTH,
+  changePasswordRequestSchema,
+  changePasswordResponseSchema,
+  deleteAccountRequestSchema,
+  okResponseSchema,
+} from './account';
 export type { ApiError } from './api';
 export { TRPC_ENDPOINT } from './api';
 export type {

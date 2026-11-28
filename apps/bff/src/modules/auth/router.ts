@@ -1,11 +1,33 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import {
+  createMemoryReauthLimiter,
+  REAUTH_LIMIT,
+  REAUTH_WINDOW_MS,
+  type ReauthRateLimiter,
+  reauthKey,
+} from '@bff/modules/auth/reauth-limiter';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { loginEmailIpSubject } from '@bff/platform/rate-limit/rules';
-import { authEntryProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
-import type { AuthResponse, CurrentUserResponse, RefreshResponse, TokenPair, User } from '@tooday/shared';
-import { loginRequestSchema, logoutRequestSchema, refreshRequestSchema, signupRequestSchema } from '@tooday/shared';
+import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
+import type {
+  AuthResponse,
+  ChangePasswordResponse,
+  CurrentUserResponse,
+  OkResponse,
+  RefreshResponse,
+  TokenPair,
+  User,
+} from '@tooday/shared';
+import {
+  changePasswordRequestSchema,
+  deleteAccountRequestSchema,
+  loginRequestSchema,
+  logoutRequestSchema,
+  refreshRequestSchema,
+  signupRequestSchema,
+} from '@tooday/shared';
 
 export interface AuthRouterDeps {
   users: UserStore;
@@ -15,9 +37,18 @@ export interface AuthRouterDeps {
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
   hashEmail(email: string): string;
+  /** 비밀번호 재확인 한도(T051 D) — 미주입 시 인스턴스 메모리 리미터. 후속으로 A의 리미터를 주입한다 */
+  reauthLimiter?: ReauthRateLimiter;
 }
 
-export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
+export function createAuthRouter({
+  users,
+  findUserById,
+  refreshTokens,
+  accessTokens,
+  hashEmail,
+  reauthLimiter = createMemoryReauthLimiter(),
+}: AuthRouterDeps) {
   // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
   const issueTokens = async (userId: string): Promise<TokenPair> => {
     const refresh = await refreshTokens.issue(userId);
@@ -25,6 +56,18 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       accessToken: await accessTokens.sign({ userId, sessionId: refresh.sessionId }),
       refreshToken: refresh.token,
     };
+  };
+
+  // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
+  // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
+  const reauthenticate = async (userId: string, password: string): Promise<void> => {
+    const { allowed } = await reauthLimiter.hit(reauthKey(userId), REAUTH_LIMIT, REAUTH_WINDOW_MS);
+    if (!allowed) {
+      throw new DomainError(DOMAIN_ERROR_CODES.RATE_LIMITED);
+    }
+    if (!(await users.verifyPasswordById({ userId, password }))) {
+      throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+    }
   };
 
   return router({
@@ -103,6 +146,42 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       if (presented) {
         await refreshTokens.revoke(presented);
       }
+      ctx.clearAuthCookies();
+      return { ok: true };
+    }),
+
+    // ── 계정 보호 (T051 D) ──────────────────────────────────────────────
+
+    /**
+     * 비밀번호 변경 — 현재 비밀번호 재확인 → 교체 → 이 사용자의 모든 세션 폐기 → 이 기기에 새 토큰 쌍.
+     * 탈취된 다른 기기의 리프레시·액세스는 세션 라이브니스로 즉시 401이 된다.
+     */
+    changePassword: protectedProcedure
+      .input(changePasswordRequestSchema)
+      .mutation(async ({ ctx, input }): Promise<ChangePasswordResponse> => {
+        await reauthenticate(ctx.userId, input.currentPassword);
+        await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
+        await refreshTokens.revokeAllForUser(ctx.userId);
+        const tokens = await issueTokens(ctx.userId);
+        ctx.setAuthCookies(tokens);
+        return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
+      }),
+
+    /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
+    logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
+      await refreshTokens.revokeAllForUser(ctx.userId);
+      ctx.clearAuthCookies();
+      return { ok: true };
+    }),
+
+    /**
+     * 계정 삭제 — 비밀번호 재확인 → 세션 전부 폐기 → users 행 삭제(태스크·프로젝트 cascade) → 쿠키 제거.
+     * 세션을 먼저 폐기해 삭제 도중 실패해도 탈취 세션이 남지 않게 한다. 남은 액세스 토큰은 라이브니스로 401.
+     */
+    deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
+      await reauthenticate(ctx.userId, input.password);
+      await refreshTokens.revokeAllForUser(ctx.userId);
+      await users.deleteById(ctx.userId);
       ctx.clearAuthCookies();
       return { ok: true };
     }),
