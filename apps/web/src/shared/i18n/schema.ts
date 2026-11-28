@@ -179,6 +179,7 @@ export interface MessageSchema {
       error: {
         invalidPassword: Msg;
         rateLimited: Msg;
+        passwordUnchanged: Msg;
         unexpected: Msg;
       };
       changePassword: {

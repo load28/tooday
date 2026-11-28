@@ -4,6 +4,8 @@ export interface AccessTokenClaims {
   userId: string;
   /** 세션 식별자(OIDC `sid` 클레임) — 매 요청 세션 라이브니스 체크의 키 */
   sessionId: string;
+  /** 발급 시각(unix 초). sessions_valid_after 비교에 쓴다. 배포 전 토큰은 없을 수 있다 */
+  iat?: number;
 }
 
 /**
@@ -36,7 +38,8 @@ export function createAccessTokenService({
   const verificationKeys = previousSecret && previousSecret !== secret ? [secret, previousSecret] : [secret];
   return {
     async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
-      return sign({ sub: userId, sid: sessionId, exp: Math.floor((Date.now() + ttlMs) / 1000) }, secret, ALG);
+      const iat = Math.floor(Date.now() / 1000);
+      return sign({ sub: userId, sid: sessionId, iat, exp: Math.floor((Date.now() + ttlMs) / 1000) }, secret, ALG);
     },
     async verify(token: string): Promise<AccessTokenClaims | null> {
       for (const key of verificationKeys) {
@@ -44,7 +47,11 @@ export function createAccessTokenService({
           // hono/jwt가 서명·alg·exp를 검증하고, 만료/변조 시 던진다.
           const payload = await verify(token, key, ALG);
           if (typeof payload.sub === 'string' && typeof payload.sid === 'string') {
-            return { userId: payload.sub, sessionId: payload.sid };
+            return {
+              userId: payload.sub,
+              sessionId: payload.sid,
+              iat: typeof payload.iat === 'number' ? payload.iat : undefined,
+            };
           }
           return null;
         } catch {

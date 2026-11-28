@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@bff/app';
 import { createAccessTokenService } from '@bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import { RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore, SqlUserStore } from '@bff/modules/auth/adapters/sql';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
+import type { RefreshTokenStore } from '@bff/modules/auth/ports';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
@@ -22,6 +24,7 @@ import {
 import { testDatabase } from '@bff/platform/db/testing';
 import type { Logger } from '@bff/platform/logging';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
+import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
 import {
@@ -44,9 +47,10 @@ import {
   taskSchema,
   tokenPairSchema,
 } from '@tooday/shared';
+import type { RedisClient } from 'bun';
 import * as v from 'valibot';
 
-function setup(overrides: Partial<BffConfig> = {}, logger?: Logger) {
+function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore) {
   const config: BffConfig = {
     port: 0,
     allowedOrigins: ['http://localhost:3000'],
@@ -75,6 +79,12 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger) {
     ...overrides,
   };
   const users = new InMemoryUserStore();
+  const refreshTokenStore =
+    refreshTokens ??
+    new InMemoryRefreshTokenStore({
+      idleTtlMs: config.refreshIdleTtlMs,
+      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+    });
   const counter = new InMemorySyncCounter();
   const sync = new InMemorySyncBroker();
   const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
@@ -85,10 +95,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger) {
     users,
     // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
     userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
+    refreshTokens: refreshTokenStore,
     accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
     tasks,
     projects,
@@ -97,7 +104,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger) {
     rateLimiters: { memory: limiter, open: limiter },
     logger,
   });
-  return { app, config, sync };
+  return { app, config, sync, users };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];
@@ -984,6 +991,19 @@ describe('계정 보호 (T051 D)', () => {
       );
       expect(res.status).toBe(401);
     });
+
+    it('새 비밀번호가 현재와 같으면 422 PASSWORD_UNCHANGED 이고 세션은 유지된다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: SIGNUP_BODY.password, newPassword: SIGNUP_BODY.password }, headers: bearer(token) }),
+      );
+      expect(res.status).toBe(422);
+      const json = (await res.json()) as { error?: { data?: { code?: string } } };
+      expect(json.error?.data?.code).toBe('UNPROCESSABLE_CONTENT');
+      expect((await me(app, token)).status).toBe(200);
+    });
   });
 
   describe('auth.logoutAll', () => {
@@ -1093,6 +1113,67 @@ describe('계정 보호 (T051 D)', () => {
         postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password } }),
       );
       expect(relogin.status).toBe(401);
+    });
+  });
+
+  describe('sessions_valid_after (T051 D v1.7)', () => {
+    it('비밀번호 변경 직후 같은 초에 발급한 새 토큰 쌍은 통과한다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: { ...bearer(token), 'X-Client': 'native' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect((await me(app, body.tokens?.accessToken ?? '')).status).toBe(200);
+    });
+  });
+
+  describe.skipIf(!redisTestUrl)('인덱스에 없는 Redis 세션도 컷오프로 끊긴다 (T051 D v1.7)', () => {
+    let redis: RedisClient;
+    beforeEach(async () => {
+      redis = await testRedis();
+    });
+
+    it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
+      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+      const { app, config } = setup({}, undefined, refreshTokens);
+      const device = await signup(app);
+      const profile = await unwrapTrpcData({
+        res: await me(app, device.token),
+        schema: currentUserResponseSchema,
+      });
+      const userId = profile.user?.id;
+      expect(userId).toBeTruthy();
+      const indexKey = `user-sessions:${userId}`;
+      const sessionIds = await redis.smembers(indexKey);
+      expect(sessionIds.length).toBeGreaterThan(0);
+      await redis.srem(indexKey, ...sessionIds);
+      // 같은 초 절삭이면 iat === cutoff 라 옛 토큰이 살아남는다. 배포 전 세션은 최소 1초 이전이다.
+      await Bun.sleep(1100);
+
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: {
+            ...bearer(device.token),
+            Cookie: refreshCookieHeader({ config, token: device.refreshToken }),
+            'X-Client': 'native',
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+      // 인덱스에 없어 revokeAll이 놓친 기존 리프레시·액세스도 컷오프로 401
+      expect((await refreshWith(app, config, device.refreshToken)).status).toBe(401);
+      expect((await me(app, device.token)).status).toBe(401);
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect((await me(app, body.tokens?.accessToken ?? '')).status).toBe(200);
+      expect((await refreshWith(app, config, body.tokens?.refreshToken ?? '')).status).toBe(200);
     });
   });
 

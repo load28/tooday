@@ -43,6 +43,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 ## 2. 세션 폐기
 
 세션 = 리프레시 토큰 계열(`sessionId`)이다. 액세스 토큰은 요청마다 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
+비밀번호 변경·모든 기기 로그아웃은 `users.sessions_valid_after`를 초 단위로 갱신해, 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 같은 기준으로 거부한다.
 
 > 주의: 이미 열려 있는 SSE(`/events`) 연결은 연결 수명 상한(A)까지 유지될 수 있다.
 
@@ -58,7 +59,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
     ```
   - **Redis** (`REDIS_URL` 설정 시)
     - 사용자 인덱스 `user-sessions:<USER_ID>`에 그 사용자의 세션 ID가 들어 있다.
-    - 이 인덱스는 T051 D를 배포한 뒤 발급·회전된 세션만 담는다. 배포 전에 발급되어 아직 한 번도 회전되지 않은 토큰은 인덱스에 없고, idle TTL이 지나면 자연히 만료된다. 확실히 끊어야 하면 2.2의 전체 폐기를 쓴다.
+    - 이 인덱스는 T051 D를 배포한 뒤 발급·회전된 세션만 담는다. 배포 전에 발급되어 인덱스에 없는 토큰, 또는 폐기 중 경합으로 인덱스에서 빠진 토큰은 `users.sessions_valid_after`가 끊는다. changePassword·logoutAll이 이 시각(초 단위)을 찍으면, 그보다 이른 세션·액세스 토큰은 401이 된다. 그래도 전부 끊어야 하면 2.2의 전체 폐기를 쓴다.
     - 앱의 `revokeAllForUser`와 같은 순서로 지운다 (`redis-cli`):
       1. `SMEMBERS user-sessions:<USER_ID>` → 세션 ID 목록
       2. 세션 ID마다 `SMEMBERS session:<SESSION_ID>` → 토큰 해시 목록, 해시마다 `DEL refresh:<HASH>`, 그다음 `DEL session:<SESSION_ID>`

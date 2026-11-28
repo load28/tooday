@@ -119,6 +119,7 @@ export function createApp(deps: AppDeps) {
     requireAuth({
       accessTokens: deps.accessTokens,
       refreshTokens: deps.refreshTokens,
+      users: deps.users,
       cookieName: deps.config.accessCookieName,
     }),
     (c) => {

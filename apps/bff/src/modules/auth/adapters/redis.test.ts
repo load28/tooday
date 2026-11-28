@@ -91,4 +91,30 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.isSessionLive(other.sessionId)).toBe(true);
     expect(await redis.exists(`user-sessions:${USER_ID}`)).toBe(false);
   });
+
+  it('읽기와 제거 사이에 발급된 세션은 인덱스에 남아 다음 logoutAll로 폐기된다', async () => {
+    const a = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+    let concurrent: Awaited<ReturnType<RedisRefreshTokenStore['issue']>> | undefined;
+    const store = new RedisRefreshTokenStore({
+      redis,
+      idleTtlMs: 60_000,
+      absoluteTtlMs: 120_000,
+      onAfterReadUserSessions: async () => {
+        concurrent = await new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+      },
+    });
+
+    await store.revokeAllForUser(USER_ID);
+
+    expect(await store.isSessionLive(a.sessionId)).toBe(false);
+    if (!concurrent) throw new Error('경합 세션이 발급되지 않았다');
+    expect(await store.isSessionLive(concurrent.sessionId)).toBe(true);
+    const remaining = await redis.smembers(`user-sessions:${USER_ID}`);
+    expect(remaining.includes(concurrent.sessionId)).toBe(true);
+
+    // 다음 logoutAll(훅 없는 일반 경로)이 인덱스에 남은 세션을 폐기한다 (DEL이었다면 고아가 되어 놓친다)
+    await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).revokeAllForUser(USER_ID);
+    expect(await store.isSessionLive(concurrent.sessionId)).toBe(false);
+    expect(await store.rotate(concurrent.token)).toBeNull();
+  });
 });

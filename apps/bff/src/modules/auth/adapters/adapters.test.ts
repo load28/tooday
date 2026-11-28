@@ -211,6 +211,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
         expect((await users.create(INPUT)).email).toBe(INPUT.email);
       });
+
+      it('sessions_valid_after를 초 단위로 저장·조회하고, 회전해도 sessionCreatedAt은 유지된다 (v1.7)', async () => {
+        const { users, refreshTokens } = await make(LONG);
+        const user = await users.create(INPUT);
+        expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
+        expect(await users.getSessionCutoff('00000000-0000-7000-8000-0000000000ff')).toEqual({
+          exists: false,
+          validAfterSeconds: null,
+        });
+        await users.setSessionsValidAfter(user.id, 1_700_000_000);
+        expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
+
+        const issued = await refreshTokens.issue(user.id);
+        const rotated = await refreshTokens.rotate(issued.token);
+        expect(rotated?.sessionCreatedAt).toBe(issued.sessionCreatedAt);
+      });
     });
   });
 }

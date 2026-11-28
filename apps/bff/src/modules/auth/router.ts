@@ -7,6 +7,7 @@ import {
   type ReauthRateLimiter,
   reauthKey,
 } from '@bff/modules/auth/reauth-limiter';
+import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { loginEmailIpSubject } from '@bff/platform/rate-limit/rules';
@@ -139,6 +140,13 @@ export function createAuthRouter({
         ctx.clearAuthCookies();
         throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
       }
+      // 세션 패밀리 생성 시각이 sessions_valid_after보다 이르면 거부 (인덱스에 없어 폐기되지 않은 토큰 포함)
+      const cutoff = await users.getSessionCutoff(rotated.userId);
+      if (!cutoff.exists || isIssuedBeforeCutoff(Math.floor(rotated.sessionCreatedAt / 1000), cutoff.validAfterSeconds)) {
+        await refreshTokens.revoke(rotated.token);
+        ctx.clearAuthCookies();
+        throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+      }
       const tokens: TokenPair = {
         accessToken: await accessTokens.sign({ userId: rotated.userId, sessionId: rotated.sessionId }),
         refreshToken: rotated.token,
@@ -168,7 +176,12 @@ export function createAuthRouter({
       .input(changePasswordRequestSchema)
       .mutation(async ({ ctx, input }): Promise<ChangePasswordResponse> => {
         await reauthenticate(ctx.userId, input.currentPassword);
+        if (input.newPassword === input.currentPassword) {
+          throw new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED);
+        }
         await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
+        // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
+        await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
         await refreshTokens.revokeAllForUser(ctx.userId);
         onUserSessionsRevoked(ctx.userId);
         const tokens = await issueTokens(ctx.userId);
@@ -179,6 +192,7 @@ export function createAuthRouter({
 
     /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
+      await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
       await refreshTokens.revokeAllForUser(ctx.userId);
       onUserSessionsRevoked(ctx.userId);
       ctx.clearAuthCookies();

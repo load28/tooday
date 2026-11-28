@@ -20,6 +20,13 @@ export interface UserStore {
   updatePassword(input: { userId: string; newPassword: string }): Promise<void>;
   /** users 행 삭제 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade. 없으면 false */
   deleteById(userId: string): Promise<boolean>;
+  /**
+   * 세션 전역 무효화 시각(unix 초). 사용자가 없으면 exists: false.
+   * changePassword·logoutAll이 찍은 값보다 이른 세션·액세스는 거부한다 (T051 D v1.7).
+   */
+  getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }>;
+  /** 초 단위로 절삭한 시각을 저장한다 — 이후 발급분은 이 시각 이상이라 유효하다 */
+  setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void>;
 }
 
 export interface RefreshToken {
@@ -32,6 +39,8 @@ export interface RefreshToken {
   expiresAt: number;
   /** 절대 만료(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
   absoluteExpiresAt: number;
+  /** 세션(패밀리) 최초 발급 시각(ms). 회전해도 유지. sessions_valid_after 비교에 쓴다 */
+  sessionCreatedAt: number;
 }
 
 /** 회전 중 관찰 지점 — 저장소는 요청 문맥(IP·요청 ID)을 모르므로 호출자가 로그를 남기게 알린다. */

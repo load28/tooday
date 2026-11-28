@@ -174,6 +174,7 @@ export const ko = defineMessages<MessageSchema>()({
       error: {
         invalidPassword: '비밀번호가 올바르지 않아요.',
         rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
+        passwordUnchanged: '새 비밀번호가 현재 비밀번호와 같아요.',
         unexpected: '문제가 발생했어요. 잠시 후 다시 시도해 주세요.',
       },
       changePassword: {

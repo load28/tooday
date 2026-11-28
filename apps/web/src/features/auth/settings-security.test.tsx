@@ -59,9 +59,10 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 afterEach(cleanup);
 
 describe('accountErrorMessage', () => {
-  it('FORBIDDEN → 비밀번호 오류, TOO_MANY_REQUESTS → 시도 과다, 그 외 → 일반 문구', () => {
+  it('FORBIDDEN → 비밀번호 오류, TOO_MANY_REQUESTS → 시도 과다, UNPROCESSABLE_CONTENT → 동일한 비밀번호, 그 외 → 일반 문구', () => {
     expect(accountErrorMessage(trpcError('FORBIDDEN'), t)).toBe(t.settings.security.error.invalidPassword);
     expect(accountErrorMessage(trpcError('TOO_MANY_REQUESTS'), t)).toBe(t.settings.security.error.rateLimited);
+    expect(accountErrorMessage(trpcError('UNPROCESSABLE_CONTENT'), t)).toBe(t.settings.security.error.passwordUnchanged);
     expect(accountErrorMessage(new Error('offline'), t)).toBe(t.settings.security.error.unexpected);
   });
 });

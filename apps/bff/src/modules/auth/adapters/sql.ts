@@ -19,7 +19,7 @@ export class SqlUserStore implements UserStore {
     const user: User = { id: newId(), email: normalizedEmail, name };
     await this.db
       .insertInto('users')
-      .values({ ...user, password_hash: await Bun.password.hash(password) })
+      .values({ ...user, password_hash: await Bun.password.hash(password), sessions_valid_after: null })
       .execute();
     return user;
   }
@@ -54,6 +54,21 @@ export class SqlUserStore implements UserStore {
     const rows = await this.db.deleteFrom('users').where('id', '=', userId).returning('id').execute();
     return rows.length > 0;
   }
+
+  async getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }> {
+    const row = await this.db.selectFrom('users').select('sessions_valid_after').where('id', '=', userId).executeTakeFirst();
+    if (!row) return { exists: false, validAfterSeconds: null };
+    const at = row.sessions_valid_after;
+    return { exists: true, validAfterSeconds: at ? Math.floor(at.getTime() / 1000) : null };
+  }
+
+  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
+    await this.db
+      .updateTable('users')
+      .set({ sessions_valid_after: new Date(validAfterSeconds * 1000) })
+      .where('id', '=', userId)
+      .execute();
+  }
 }
 
 export class SqlRefreshTokenStore implements RefreshTokenStore {
@@ -75,6 +90,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       sessionId: newId(),
       expiresAt: now + this.idleTtlMs,
       absoluteExpiresAt: now + this.absoluteTtlMs,
+      sessionCreatedAt: now,
     };
     await this.db.insertInto('refresh_tokens').values(this.toRow(token)).execute();
     return token;
@@ -84,7 +100,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     const now = Date.now();
     const row = await this.db
       .selectFrom('refresh_tokens')
-      .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at'])
+      .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at', 'session_created_at'])
       .where('token_hash', '=', hashRefreshToken(token))
       .executeTakeFirst();
     if (!row) return null;
@@ -108,6 +124,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       sessionId: row.session_id,
       expiresAt: Math.min(now + this.idleTtlMs, row.absolute_expires_at.getTime()),
       absoluteExpiresAt: row.absolute_expires_at.getTime(),
+      sessionCreatedAt: row.session_created_at.getTime(),
     };
     // 옛 토큰 supersede 마킹 + 새 토큰 발급을 한 트랜잭션으로 — 회전은 원자적이어야 한다.
     // (옛 토큰은 지우지 않고 남겨 재사용 탐지에 쓰고, 만료 시 스윕이 청소한다.)
@@ -170,6 +187,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       expires_at: new Date(token.expiresAt),
       absolute_expires_at: new Date(token.absoluteExpiresAt),
       superseded_at: null,
+      session_created_at: new Date(token.sessionCreatedAt),
     };
   }
 }
