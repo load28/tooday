@@ -54,6 +54,23 @@ describe('ConnectionLimiter', () => {
     b1?.release();
   });
 
+  it('tryAcquire와 onClose 사이에 closeAllForUser가 해제하면, 늦게 온 onClose가 즉시 abort한다', () => {
+    const limiter = new ConnectionLimiter(5);
+    const lease = limiter.tryAcquire('u1');
+    expect(lease).not.toBeNull();
+    expect(limiter.closeAllForUser('u1')).toBe(1);
+    expect(limiter.count('u1')).toBe(0);
+
+    let aborted = false;
+    lease?.onClose(() => {
+      aborted = true;
+    });
+    expect(aborted).toBe(true);
+    // 이미 해제된 lease의 abort가 카운트를 다시 건드리지 않는다
+    expect(limiter.count('u1')).toBe(0);
+    expect(limiter.tryAcquire('u1')).not.toBeNull();
+  });
+
   it('abort가 등록되지 않은 연결도 closeAllForUser가 카운트만은 되돌린다', () => {
     const limiter = new ConnectionLimiter(2);
     limiter.tryAcquire('u1');

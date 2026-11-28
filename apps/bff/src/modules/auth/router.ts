@@ -31,23 +31,9 @@ export interface AuthRouterDeps {
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
   hashEmail(email: string): string;
-  /**
-   * 사용자의 세션을 전부 폐기한 직후 호출되는 훅(changePassword·logoutAll·deleteAccount).
-   * TODO(T051 D, v1.6): A(PR #58)의 SSE 연결 레지스트리가 통합되면 여기에 그 사용자의 열린 SSE 연결을
-   * 이 인스턴스에서 즉시 종료하는 호출을 연결한다. 레지스트리를 D에서 중복 구현하지 않으려고 훅만 둔다.
-   * 다른 인스턴스의 연결은 A의 15분 수명으로 "완화".
-   */
-  onUserSessionsRevoked?: (userId: string) => void;
 }
 
-export function createAuthRouter({
-  users,
-  findUserById,
-  refreshTokens,
-  accessTokens,
-  hashEmail,
-  onUserSessionsRevoked = () => {},
-}: AuthRouterDeps) {
+export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
   // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
   const issueTokens = async (userId: string): Promise<TokenPair> => {
     const refresh = await refreshTokens.issue(userId);
@@ -175,7 +161,7 @@ export function createAuthRouter({
         // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
         await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
         await refreshTokens.revokeAllForUser(ctx.userId);
-        onUserSessionsRevoked(ctx.userId);
+        ctx.sseConnections.closeAllForUser(ctx.userId);
         const tokens = await issueTokens(ctx.userId);
         ctx.setAuthCookies(tokens);
         ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
@@ -186,7 +172,7 @@ export function createAuthRouter({
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
       await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
       await refreshTokens.revokeAllForUser(ctx.userId);
-      onUserSessionsRevoked(ctx.userId);
+      ctx.sseConnections.closeAllForUser(ctx.userId);
       ctx.clearAuthCookies();
       ctx.securityEvent('auth_logout_all', { userId: ctx.userId });
       return { ok: true };
@@ -199,7 +185,7 @@ export function createAuthRouter({
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
       await reauthenticate(ctx, input.password, 'auth.deleteAccount');
       await refreshTokens.revokeAllForUser(ctx.userId);
-      onUserSessionsRevoked(ctx.userId);
+      ctx.sseConnections.closeAllForUser(ctx.userId);
       await users.deleteById(ctx.userId);
       ctx.clearAuthCookies();
       // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
