@@ -48,6 +48,8 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - **tombstone 예외 (C):** 살아 있는 태스크가 아직 참조하는 삭제된 프로젝트는 정리하지 않는다. 참조가 사라지면 다음 주기에 정리된다.
 - **v1.3 캐시 단일화:** cutoff 캐시는 C(#71) 구현 하나만 쓴다. A(#72)는 캐시를 빼고 C 위에 rebase한다. 대신 C는 A의 경합 방지를 들여온다. 미스 때 채우기는 `SET NX`이고, 변경은 더 이른 cutoff로 되돌리지 않는 Lua 덮어쓰기다. Redis TTL도 30초 이하로 둔다(10분 금지). 캐시 쓰기가 실패해도 요청은 성공시키고, error 로그와 함께 재시도한다(잔여 지연은 TTL로 30초 안에 끝남). deleteAccount는 캐시에 삭제 표시를 쓴다. 폐기 브로드캐스트와 `closeAllForUser` 래핑은 A에 둔다.
 - **v1.3 담당 재확인:** gitleaks(`.gitleaksignore` 3건과 fixture 교체)와 흔한 비밀번호 차단은 A 몫이다.
+- **v1.4 CSP 전체 enforce (B):** 스크립트만 막고 나머지 지시어를 비우지 않는다. enforce 정책은 `default-src 'self'; script-src 'self' 'nonce-…' 'strict-dynamic'; connect-src 'self' <BFF origin>; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`이다. BFF origin은 웹 빌드·런타임 설정에서 받는다. style의 `'unsafe-inline'`만 허용하고 script에는 금지한다. 같은 headless 확인(하이드레이션, 위반 0건, 주입 차단)을 다시 기록한다.
+- **v1.4 B 판단 승인:** CI는 `PG_TEST_URL`·`REDIS_TEST_URL`로 주입한다. 옛 쿠키 폴백은 T051 기본 이름만 읽는다. 프록시 hop을 `0`으로 명시해도 경고는 남긴다.
 
 ## 작업 내용
 
@@ -95,3 +97,4 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - 2026-11-29: v1.1 — 담당 재배치, gitleaks를 이력 fingerprint 3건으로 한정, 캐시 TTL 30초 이하, 프로덕션에서 프록시 hop·Redis 필수, 재설정 요구사항 기록.
 - 2026-11-29: v1.2 — 에러 `appCode`(C), 참조 중인 삭제 프로젝트는 정리하지 않음.
 - 2026-11-29: v1.3 — cutoff 캐시를 C로 단일화(A의 SET NX와 단조 Lua 반영, TTL 30초 이하), gitleaks와 흔한 비밀번호는 A.
+- 2026-11-29: v1.4 — 웹 CSP 전체 지시어 enforce, B 판단 4건 중 3건 승인. skip 0 기록: test.yml run 46196474954, bun 1.3.13 / PostgreSQL 16.16 / Redis 7.4.12, bff 424 pass / 0 skip / 0 fail, exit 0(#73 `e067796`).
