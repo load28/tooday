@@ -14,6 +14,8 @@ import type {
   TaskSyncReader,
   UpdateTaskInput,
 } from '@bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
+import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import { orderKeyAfter } from '@bff/platform/ordering';
 import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
@@ -63,10 +65,24 @@ function bySyncSeq(a: { syncSeq: number }, b: { syncSeq: number }): number {
   return a.syncSeq - b.syncSeq;
 }
 
+/** 사용자별 쿼터 검사(T051 C) — SQL 어댑터와 같은 규칙: 삭제되지 않은 행 수가 quota 이상이면 거부 */
+function assertBelowQuota(records: Iterable<{ userId: string; deleted: boolean }>, userId: string, quota: number): void {
+  let active = 0;
+  for (const record of records) {
+    if (record.userId === userId && !record.deleted) active += 1;
+  }
+  if (active >= quota) {
+    throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
+  }
+}
+
 export class InMemoryProjectStore implements ProjectStore {
   private readonly byId = new Map<string, ProjectRecord>();
 
-  constructor(private readonly counter: InMemorySyncCounter) {}
+  constructor(
+    private readonly counter: InMemorySyncCounter,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
+  ) {}
 
   private lastPosition(userId: string): string | null {
     let last: string | null = null;
@@ -89,6 +105,7 @@ export class InMemoryProjectStore implements ProjectStore {
   }
 
   async create({ userId, name, color }: CreateProjectInput): Promise<Project> {
+    assertBelowQuota(this.byId.values(), userId, this.quota);
     const record: ProjectRecord = {
       id: newId(),
       userId,
@@ -113,7 +130,10 @@ export class InMemoryProjectStore implements ProjectStore {
 export class InMemoryTaskStore implements TaskStore {
   private readonly byId = new Map<string, TaskRecord>();
 
-  constructor(private readonly counter: InMemorySyncCounter) {}
+  constructor(
+    private readonly counter: InMemorySyncCounter,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
+  ) {}
 
   private lastPosition(userId: string): string | null {
     let last: string | null = null;
@@ -167,6 +187,7 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+    assertBelowQuota(this.byId.values(), userId, this.quota);
     const record: TaskRecord = {
       id: newId(),
       userId,

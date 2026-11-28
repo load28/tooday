@@ -24,6 +24,28 @@ export interface BffConfig {
   logFormat: LogFormat;
   /** 요청 로거를 붙일지 — 테스트에서는 로그 소음을 없애려 끈다. */
   logRequests: boolean;
+
+  // --- 사용자별 쿼터 (T051 C) ---
+  /** 삭제되지 않은 태스크·프로젝트 최대 개수. 넘는 생성은 QUOTA_EXCEEDED(422). */
+  quotas: UserQuotas;
+}
+
+export interface UserQuotas {
+  tasksPerUser: number;
+  projectsPerUser: number;
+}
+
+export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsPerUser: 200 };
+
+/** 쿼터 env — 양의 정수가 아니면 기동 실패(값은 메시지에 넣지 않는다). */
+function readQuota(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${name}는 1 이상의 정수여야 한다.`);
+  }
+  return value;
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -56,5 +78,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     logFormat:
       env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty' ? env.BFF_LOG_FORMAT : isProduction ? 'json' : 'pretty',
     logRequests: env.NODE_ENV !== 'test',
+    quotas: {
+      tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),
+      projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
+    },
   };
 }

@@ -4,6 +4,7 @@ export const DOMAIN_ERROR_CODES = {
   UNAUTHENTICATED: 'UNAUTHENTICATED',
   PROJECT_NOT_FOUND: 'PROJECT_NOT_FOUND',
   TASK_NOT_FOUND: 'TASK_NOT_FOUND',
+  QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',
 } as const;
 
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[keyof typeof DOMAIN_ERROR_CODES];
@@ -14,6 +15,7 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
   UNAUTHENTICATED: '인증이 필요합니다.',
   PROJECT_NOT_FOUND: '프로젝트를 찾을 수 없습니다.',
   TASK_NOT_FOUND: '작업을 찾을 수 없습니다.',
+  QUOTA_EXCEEDED: '저장할 수 있는 개수를 넘었습니다.',
 };
 
 /** 도메인 에러 코드의 표준 사용자 메시지. 메시지 테이블을 노출하지 않고 코드로만 조회하게 한다. */
