@@ -24,7 +24,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.5",
-    "dependency-cruiser": "^17.3.10",
+    "dependency-cruiser": "^18.9.0",
     "lefthook": "^2.1.6",
     "turbo": "^2.9.7",
     "typescript": "^6.0.2"
