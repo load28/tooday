@@ -5,20 +5,29 @@ import { createRefreshTokenStore } from '@bff/modules/auth/refresh-token-store';
 import { startRefreshTokenSweep } from '@bff/modules/auth/refresh-token-sweeper';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
-import { loadConfig } from '@bff/platform/config';
+import { loadConfig, productionConfigWarnings } from '@bff/platform/config';
 import { migrateToLatest } from '@bff/platform/db/migrate';
 import { createPgliteDatabase } from '@bff/platform/db/pglite';
-import { createPostgresDatabase } from '@bff/platform/db/postgres';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { createLogger } from '@bff/platform/logging';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 
 const config = loadConfig();
 const logger = createLogger(config.logFormat);
+for (const warning of productionConfigWarnings()) {
+  logger.warn('config_warning', { code: warning.code, detail: warning.message });
+}
 
 const db = config.databaseUrl
-  ? createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize })
+  ? createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize, timeouts: config.pgTimeouts })
   : await createPgliteDatabase(config.pgliteDataDir);
-const { applied } = await migrateToLatest(db);
+// Postgres 마이그레이션은 statement_timeout 없는 별도 연결로 돌린다(요청 풀 타임아웃 10초에 DDL이 끊기지 않게).
+const migrationDb = config.databaseUrl
+  ? createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts })
+  : db;
+const { applied } = await migrateToLatest(migrationDb).finally(async () => {
+  if (migrationDb !== db) await migrationDb.destroy();
+});
 logger.info('database_ready', {
   engine: config.databaseUrl ? 'postgres' : 'pglite',
   migrationsApplied: applied,

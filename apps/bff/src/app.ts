@@ -5,6 +5,7 @@ import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/
 import type { UserReader } from '@bff/modules/user/ports';
 import type { BffConfig } from '@bff/platform/config';
 import { errorResponse } from '@bff/platform/http';
+import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '@bff/platform/http-guards';
 import type { Logger } from '@bff/platform/logging';
 import { createLogger, createRequestLogger } from '@bff/platform/logging';
 import type { SyncBroker } from '@bff/platform/sync-broker';
@@ -38,6 +39,9 @@ export function createApp(deps: AppDeps) {
     app.use('*', createRequestLogger(log));
   }
 
+  // 보안 헤더는 404·413·에러 응답까지 모든 응답에 붙도록 가장 먼저 건다
+  app.use('*', bffSecureHeaders(deps.config));
+
   // 쿠키 인증에는 credentials CORS가 필수
   app.use(
     '*',
@@ -45,8 +49,15 @@ export function createApp(deps: AppDeps) {
       origin: deps.config.allowedOrigins,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization'],
+      // 429 응답의 남은 대기 시간을 웹이 읽을 수 있게 노출
+      exposeHeaders: ['Retry-After'],
     }),
   );
+
+  // 경계 방어: 바디 상한 → 쿠키 요청 Origin 검사(CSRF) → tRPC POST는 JSON만
+  app.use('*', requestBodyLimit(deps.config));
+  app.use('*', cookieOriginGuard(deps.config, log));
+  app.use(`${TRPC_ENDPOINT}/*`, jsonOnlyPost());
 
   app.notFound((c) => errorResponse({ c, status: 404, code: 'NOT_FOUND', message: '요청한 리소스를 찾을 수 없습니다.' }));
   app.onError((error, c) => {
@@ -65,6 +76,11 @@ export function createApp(deps: AppDeps) {
       router: createAppRouter(deps),
       createContext: createContextFactory(deps),
       responseMeta: trpcResponseMeta,
+      // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
+      onError: ({ error, path }) => {
+        if (error.code !== 'INTERNAL_SERVER_ERROR') return;
+        log.error('trpc_internal_error', { path, message: error.message, stack: error.stack });
+      },
     }),
   );
 

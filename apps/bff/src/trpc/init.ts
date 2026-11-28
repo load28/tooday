@@ -1,9 +1,10 @@
 import type { DomainErrorCode } from '@bff/platform/errors';
 import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '@bff/platform/errors';
 import type { TrpcContext } from '@bff/trpc/context';
+import { formatTrpcError, isProductionEnv } from '@bff/trpc/error-formatter';
 import { initTRPC, TRPCError } from '@trpc/server';
 
-const t = initTRPC.context<TrpcContext>().create();
+const t = initTRPC.context<TrpcContext>().create({ isDev: !isProductionEnv(), errorFormatter: formatTrpcError });
 
 const TRPC_CODE_BY_DOMAIN_CODE = {
   [DOMAIN_ERROR_CODES.EMAIL_TAKEN]: 'CONFLICT',

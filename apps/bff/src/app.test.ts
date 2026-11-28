@@ -48,6 +48,9 @@ function setup(overrides: Partial<BffConfig> = {}) {
     redisUrl: null,
     logFormat: 'pretty',
     logRequests: false,
+    isProduction: false,
+    bodyLimitBytes: 100 * 1024,
+    pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     quotas: DEFAULT_USER_QUOTAS,
     ...overrides,
   };
@@ -85,7 +88,8 @@ function trpcPath(procedure: string): string {
 function postJson({ input, headers = {} }: { input?: unknown; headers?: Record<string, string> } = {}): RequestInit {
   return {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    // 브라우저는 POST에 Origin을 싣는다 — 쿠키 요청의 CSRF Origin 검사를 통과하는 기본값
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000', ...headers },
     body: input === undefined ? undefined : JSON.stringify(input),
   };
 }
