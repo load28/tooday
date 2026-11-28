@@ -40,3 +40,17 @@ export async function currentSyncSeq(db: Kysely<DatabaseSchema>, userId: string)
   const row = await db.selectFrom('sync_counters').select('seq').where('user_id', '=', userId).executeTakeFirst();
   return row?.seq ?? 0;
 }
+
+/**
+ * 델타 커서 유효성 (T052 C) — 정리된 tombstone의 최대 seq보다 이른 커서는 지워진 삭제를 놓친다.
+ * 0은 "아무것도 없음"에서 시작하는 첫 동기화라 놓칠 삭제가 없으므로 허용한다.
+ */
+export function isSyncCursorExpired(cursor: number, prunedSeq: number): boolean {
+  return cursor > 0 && cursor < prunedSeq;
+}
+
+/** 유저의 정리 seq — 사용자 행이 없으면 0 */
+export async function prunedSyncSeq(db: Kysely<DatabaseSchema>, userId: string): Promise<number> {
+  const row = await db.selectFrom('users').select('sync_pruned_seq').where('id', '=', userId).executeTakeFirst();
+  return row?.sync_pruned_seq ?? 0;
+}
