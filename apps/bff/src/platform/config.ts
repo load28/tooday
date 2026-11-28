@@ -69,6 +69,18 @@ export function readNonNegativeNumber(env: Record<string, string | undefined>, n
   return value;
 }
 
+/**
+ * 0이 방어를 끄거나 서비스를 깨는 숫자 env 파싱 — 비어 있으면 기본값, 1 미만·NaN·Infinity면 기동 실패.
+ * (예: Postgres `statement_timeout=0`은 타임아웃 해제, 바디 상한·TTL·풀 크기 0은 모든 요청 실패)
+ */
+export function readPositiveNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const value = readNonNegativeNumber(env, name, fallback);
+  if (value < 1) {
+    throw new ConfigError(`${name}는 1 이상의 유한한 숫자여야 한다.`);
+  }
+  return value;
+}
+
 /** 프로덕션 기동 전 검증 — 약한 시크릿, 평문/와일드카드 origin을 거부한다. */
 function assertProductionConfig({
   jwtSecret,
@@ -160,22 +172,22 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     refreshCookieName: env.BFF_REFRESH_COOKIE ?? 'tooday_refresh',
     cookieSecure: isProduction,
     jwtSecret: jwtSecret || DEV_JWT_SECRET,
-    accessTtlMs: readNonNegativeNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
-    refreshIdleTtlMs: readNonNegativeNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
-    refreshAbsoluteTtlMs: readNonNegativeNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
+    accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
+    refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
+    refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
     databaseUrl: env.DATABASE_URL ?? null,
     pgliteDataDir: env.BFF_PGLITE_DIR ?? '.data/pglite',
-    pgPoolSize: readNonNegativeNumber(env, 'BFF_PG_POOL_SIZE', 10),
+    pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl: env.REDIS_URL ?? null,
     logFormat:
       env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty' ? env.BFF_LOG_FORMAT : isProduction ? 'json' : 'pretty',
     logRequests: env.NODE_ENV !== 'test',
     isProduction,
-    bodyLimitBytes: readNonNegativeNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
+    bodyLimitBytes: readPositiveNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
     pgTimeouts: {
-      statementTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS),
-      idleInTransactionTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
-      connectTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
+      statementTimeoutMs: readPositiveNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS),
+      idleInTransactionTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
+      connectTimeoutMs: readPositiveNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
     },
   };
 }

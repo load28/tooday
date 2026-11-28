@@ -92,6 +92,29 @@ describe('loadConfig — 숫자 env', () => {
     }
   });
 
+  it.each([
+    'BFF_ACCESS_TTL_MS',
+    'BFF_REFRESH_IDLE_TTL_MS',
+    'BFF_REFRESH_ABSOLUTE_TTL_MS',
+    'BFF_PG_POOL_SIZE',
+    'BFF_BODY_LIMIT_BYTES',
+    'BFF_PG_STATEMENT_TIMEOUT_MS',
+    'BFF_PG_IDLE_IN_TX_TIMEOUT_MS',
+    'BFF_PG_CONNECT_TIMEOUT_MS',
+  ])('%s가 0이면 기동 실패(0이 방어를 끄거나 서비스를 깨는 값)', (name) => {
+    for (const bad of ['0', '0.5']) {
+      const error = loadError({ [name]: bad });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain(name);
+    }
+    expect(() => loadConfig({ [name]: '1' })).not.toThrow();
+  });
+
+  it('BFF_TRUSTED_PROXY_HOPS·BFF_PORT는 0을 허용한다(0이 의미 있는 값)', () => {
+    expect(() => loadConfig({ BFF_TRUSTED_PROXY_HOPS: '0' })).not.toThrow();
+    expect(loadConfig({ BFF_PORT: '0' }).port).toBe(0);
+  });
+
   it('비어 있으면 기본값, 0과 양수는 그대로', () => {
     expect(loadConfig({ BFF_PORT: '' }).port).toBe(3002);
     expect(loadConfig({ BFF_PORT: '0' }).port).toBe(0);
