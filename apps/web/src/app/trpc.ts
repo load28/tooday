@@ -35,6 +35,14 @@ function isAuthEndpoint(input: RequestInfo | URL): boolean {
   return NON_REFRESHABLE.some((procedure) => url.includes(`auth.${procedure}`));
 }
 
+/** 리프레시가 레이트 리밋(429)에 걸림 — 세션은 살아 있을 수 있으니 로그아웃 처리하지 않는다. */
+export class RefreshThrottledError extends Error {
+  constructor() {
+    super('refresh throttled');
+    this.name = 'RefreshThrottledError';
+  }
+}
+
 // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
 let inflightRefresh: Promise<boolean> | null = null;
 /**
@@ -48,8 +56,15 @@ export function refreshSession(): Promise<boolean> {
     body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
     credentials: 'include',
   })
-    .then((res) => res.ok)
-    .catch(() => false)
+    .then((res) => {
+      // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
+      if (res.status === 429) throw new RefreshThrottledError();
+      return res.ok;
+    })
+    .catch((error: unknown) => {
+      if (error instanceof RefreshThrottledError) throw error;
+      return false;
+    })
     .finally(() => {
       inflightRefresh = null;
     });
@@ -71,7 +86,14 @@ async function fetchWithRefresh(
   if (res.status !== 401 || typeof window === 'undefined' || isAuthEndpoint(input)) {
     return res;
   }
-  const refreshed = await refreshSession();
+  let refreshed: boolean;
+  try {
+    refreshed = await refreshSession();
+  } catch (error) {
+    // 리프레시 한도(429): 세션 상실이 아니므로 게이트를 비우지 않고 원래 401을 돌려준다
+    if (error instanceof RefreshThrottledError) return res;
+    throw error;
+  }
   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');
   if (!refreshed) {
     // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가

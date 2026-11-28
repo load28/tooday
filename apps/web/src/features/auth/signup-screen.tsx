@@ -1,7 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { revalidateLogic, useForm } from '@tanstack/react-form';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { MIN_PASSWORD_LENGTH, type SignupRequest, signupRequestSchema } from '@tooday/shared';
+import {
+  MAX_EMAIL_LENGTH,
+  MAX_NAME_LENGTH,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  type SignupRequest,
+  signupRequestSchema,
+} from '@tooday/shared';
 import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
 import { styles } from '@/features/auth/signup-screen.styles';
@@ -25,9 +32,12 @@ export function SignupScreen() {
   const t = useT();
 
   const messages = useFormMessages(signupFormSchema, (t) => ({
-    name: { min_length: t.auth.signup.nameRequired },
-    email: { email: t.auth.signup.emailInvalid },
-    password: { min_length: t.auth.signup.passwordTooShort({ min: MIN_PASSWORD_LENGTH }) },
+    name: { min_length: t.auth.signup.nameRequired, max_length: t.auth.name.tooLong({ max: MAX_NAME_LENGTH }) },
+    email: { email: t.auth.signup.emailInvalid, max_length: t.auth.email.tooLong({ max: MAX_EMAIL_LENGTH }) },
+    password: {
+      min_length: t.auth.signup.passwordTooShort({ min: MIN_PASSWORD_LENGTH }),
+      max_length: t.auth.password.tooLong({ max: MAX_PASSWORD_LENGTH }),
+    },
   }));
 
   const form = useForm({
@@ -42,6 +52,9 @@ export function SignupScreen() {
         } catch (error) {
           if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.conflict)) {
             return fieldErrors(signupFormSchema, { email: t.auth.signup.emailTaken });
+          }
+          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
+            return formError(t.auth.rateLimited);
           }
           return formError(t.common.error.unexpected);
         }
@@ -80,6 +93,7 @@ export function SignupScreen() {
                 type="text"
                 name="name"
                 autoComplete="name"
+                maxLength={MAX_NAME_LENGTH}
                 placeholder={t.auth.name.placeholder}
                 value={field.state.value}
                 onBlur={field.handleBlur}
@@ -97,6 +111,7 @@ export function SignupScreen() {
                 name="email"
                 inputMode="email"
                 autoComplete="email"
+                maxLength={MAX_EMAIL_LENGTH}
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder={t.auth.email.placeholder}
