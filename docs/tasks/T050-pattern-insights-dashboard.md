@@ -143,13 +143,13 @@ export const taskInsightsResponseSchema = v.object({
 
 ### 7. 병렬 작업 단위 (v1.1, 2026-11-28 추가)
 
-브랜치: 통합 브랜치 `feat/T050-insights`(main에서 분기). 각 단위는 `feat/T050-insights-<unit>` 브랜치 → 통합 브랜치로 PR. 최종 PR은 통합 브랜치 → main (통합 담당). 커밋은 모두 `(T050)`.
+브랜치: 통합 브랜치 `feat/t050-insights`(main에서 분기). 각 단위는 `feat/t050-<unit>` 브랜치 → 통합 브랜치로 PR. 최종 PR은 통합 브랜치 → main (통합 담당). 커밋은 모두 `(T050)`.
 
 **0단계 (선행, 통합 담당, 30분 이내)**: 2절 계약을 `packages/shared/src/task.ts`에 그대로 추가 + 타입 export(`TaskInsightsRequest`, `TaskInsightsResponse`, `Insight`, `InsightKind`, `InsightPeriod`, `TimeBucket`)만 커밋해 통합 브랜치에 push. 이후 계약 변경은 기획 승인 + 통합 담당만 한다.
 
 | 단위 | 담당 범위 | 산출 인터페이스 | 의존 |
 | --- | --- | --- | --- |
-| **A. 데이터/분석 (BFF)** | 3·4절 전부: 포트 `listForInsights`/`listOverdue`/`countOverdue`, memory·sql 어댑터 + 테스트, `modules/task/insights.ts` `analyzeTaskPatterns` + 룰 단위 테스트, 라우터 `task.insights` | tRPC `task.insights(TaskInsightsRequest) → TaskInsightsResponse` | 0단계 계약만 |
+| **A. 데이터/분석 (BFF)** | 3·4절 전부: 포트 `listForInsights`/`listOverdue`(개수 함께 반환, `countOverdue` 불필요), memory·sql 어댑터 + 테스트, `modules/task/insights.ts` `analyzeTaskPatterns` + 룰 단위 테스트, 라우터 `task.insights` | tRPC `task.insights(TaskInsightsRequest) → TaskInsightsResponse` | 0단계 계약만 |
 | **B. 웹 연동** | `entities/task/insights.ts`(서버 집계 Query, `summaries.ts` 패턴, invalidate를 액션·delta 경로에 연결), `features/insights/insights-screen.tsx`(컨테이너: 기간 Store + 쿼리 + 오늘로/완료 액션 → `InsightsView`에 props 전달), 라우트 `_tabs/insights/route.tsx`, 탭바 3번째 탭, `nav.insights` i18n 키 | `useTaskInsights({ today, days })` 훅, 컨테이너 | 0단계 계약, C의 `InsightsView` props 타입(아래 고정), A는 실제 연결 테스트 때만 |
 | **C. 모바일 UI** | `features/insights/insights-view.tsx` + 하위 섹션 컴포넌트 + `*.styles.ts`, `insights.*` i18n 문구(진단 kind별 제목·행동 문구 포함), 5·6절 화면/모바일 기준, 픽스처 `insights.fixtures.ts`(충분/부족/진단없음/밀린일 21개 4종) | `InsightsView` (순수 표현 컴포넌트, 데이터 fetch·액션 import 금지) | 0단계 계약만 |
 
@@ -172,7 +172,7 @@ export interface InsightsViewProps {
 - 내비게이션은 C가 직접 하지 않고 콜백으로 받는다(B가 라우터 연결). `overdue` 카드 → 밀린 일 섹션 스크롤은 View 내부 처리.
 - i18n: C가 `insights.*`, B가 `nav.insights`만 추가 — `ko.ts` 충돌 시 통합 담당이 병합.
 - 머지 순서: 0 → (A, B, C 병렬) → C → B → A 순으로 통합 브랜치에 머지, 통합 담당이 실제 BFF 연결 상태에서 360px 스크린샷 + lint:deps/typecheck/test 확인 후 main PR.
-- 역할 (v1.3 최종): **투데이-개발 = 0단계 + B + 통합**, **투데이-개발-데이터 = A**, C는 추가 봇. 브랜치(최종): 통합 `feat/T050-insights`, A `feat/T050-insights-data`, B `feat/T050-insights-web`, C `feat/T050-insights-ui`.
+- 역할 (v1.4 최종): **개발-1 = 0단계 + B + 통합**, **개발-2 = A**, **개발-3 = C**. 브랜치(최종, 관리자 확정): 통합 `feat/t050-insights`, A `feat/t050-data`(개발-2), B `feat/t050-web`(개발-1), C `feat/t050-ui`(개발-3).
 
 ## 완료 기준
 
@@ -200,6 +200,7 @@ export interface InsightsViewProps {
 ## 작업 로그
 
 - 2026-11-28: 스펙 v1 작성 (투데이-기획).
+- 2026-11-28: v1.4 — 브랜치 소문자 최종(관리자), 봇 이름 번호식 반영, `listOverdue`가 개수 반환. 0단계 계약 `246ef59`.
 - 2026-11-28: v1.3 — 관리자가 A 전담 봇(투데이-개발-데이터)을 추가해 v1.1 배분으로 되돌림. 브랜치 소문자 통일.
 - 2026-11-28: v1.2 — 투데이-개발이 A(데이터/분석)+통합, B·C는 추가 봇. 계약은 2절 고정본을 0단계로 먼저 push.
 - 2026-11-28: v1.1 — 관리자 요청으로 병렬 작업 단위(A/B/C)·인터페이스·머지 순서 추가 (7절).
