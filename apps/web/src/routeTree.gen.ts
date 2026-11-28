@@ -16,6 +16,7 @@ import { Route as AppTabsRouteRouteImport } from './routes/_app/_tabs/route'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
 import { Route as PublicLoginRouteRouteImport } from './routes/_public/login/route'
 import { Route as PublicSignupRouteRouteImport } from './routes/_public/signup/route'
+import { Route as AppTabsInsightsRouteRouteImport } from './routes/_app/_tabs/insights/route'
 import { Route as AppTabsTodayRouteRouteImport } from './routes/_app/_tabs/today/route'
 import { Route as AppTasksTaskIdRouteRouteImport } from './routes/_app/tasks/$taskId/route'
 import { Route as AppTasksNewRouteRouteImport } from './routes/_app/tasks/new/route'
@@ -54,6 +55,11 @@ const PublicSignupRouteRoute = PublicSignupRouteRouteImport.update({
   path: '/signup',
   getParentRoute: () => PublicRouteRoute,
 } as any)
+const AppTabsInsightsRouteRoute = AppTabsInsightsRouteRouteImport.update({
+  id: '/insights',
+  path: '/insights',
+  getParentRoute: () => AppTabsRouteRoute,
+} as any)
 const AppTabsTodayRouteRoute = AppTabsTodayRouteRouteImport.update({
   id: '/today',
   path: '/today',
@@ -86,6 +92,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteRoute
   '/login': typeof PublicLoginRouteRoute
   '/signup': typeof PublicSignupRouteRoute
+  '/insights': typeof AppTabsInsightsRouteRoute
   '/today': typeof AppTabsTodayRouteRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRouteRoute
   '/tasks/new': typeof AppTasksNewRouteRoute
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRouteRoute
   '/login': typeof PublicLoginRouteRoute
   '/signup': typeof PublicSignupRouteRoute
+  '/insights': typeof AppTabsInsightsRouteRoute
   '/today': typeof AppTabsTodayRouteRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRouteRoute
   '/tasks/new': typeof AppTasksNewRouteRoute
@@ -112,6 +120,7 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRouteRoute
   '/_public/login': typeof PublicLoginRouteRoute
   '/_public/signup': typeof PublicSignupRouteRoute
+  '/_app/_tabs/insights': typeof AppTabsInsightsRouteRoute
   '/_app/_tabs/today': typeof AppTabsTodayRouteRoute
   '/_app/tasks/$taskId': typeof AppTasksTaskIdRouteRoute
   '/_app/tasks/new': typeof AppTasksNewRouteRoute
@@ -125,6 +134,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/login'
     | '/signup'
+    | '/insights'
     | '/today'
     | '/tasks/$taskId'
     | '/tasks/new'
@@ -136,6 +146,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/login'
     | '/signup'
+    | '/insights'
     | '/today'
     | '/tasks/$taskId'
     | '/tasks/new'
@@ -150,6 +161,7 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_public/login'
     | '/_public/signup'
+    | '/_app/_tabs/insights'
     | '/_app/_tabs/today'
     | '/_app/tasks/$taskId'
     | '/_app/tasks/new'
@@ -214,6 +226,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PublicSignupRouteRouteImport
       parentRoute: typeof PublicRouteRoute
     }
+    '/_app/_tabs/insights': {
+      id: '/_app/_tabs/insights'
+      path: '/insights'
+      fullPath: '/insights'
+      preLoaderRoute: typeof AppTabsInsightsRouteRouteImport
+      parentRoute: typeof AppTabsRouteRoute
+    }
     '/_app/_tabs/today': {
       id: '/_app/_tabs/today'
       path: '/today'
@@ -253,12 +272,14 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppTabsRouteRouteChildren {
+  AppTabsInsightsRouteRoute: typeof AppTabsInsightsRouteRoute
   AppTabsTodayRouteRoute: typeof AppTabsTodayRouteRoute
   AppTabsProjectsProjectIdRouteRoute: typeof AppTabsProjectsProjectIdRouteRoute
   AppTabsProjectsIndexRoute: typeof AppTabsProjectsIndexRoute
 }
 
 const AppTabsRouteRouteChildren: AppTabsRouteRouteChildren = {
+  AppTabsInsightsRouteRoute: AppTabsInsightsRouteRoute,
   AppTabsTodayRouteRoute: AppTabsTodayRouteRoute,
   AppTabsProjectsProjectIdRouteRoute: AppTabsProjectsProjectIdRouteRoute,
   AppTabsProjectsIndexRoute: AppTabsProjectsIndexRoute,

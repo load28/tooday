@@ -6,7 +6,8 @@ import { text } from '@/styles/text.styles';
 import { anim, color, radii, size as sizeVars, space } from '@/styles/tokens.stylex';
 
 const styles = stylex.create({
-  nav: { paddingBottom: space.md },
+  // 홈 인디케이터가 있는 기기에서 탭이 가려지지 않도록 하단 safe-area만큼 더 띄운다(viewport-fit=cover).
+  nav: { paddingBottom: `calc(${space.md} + env(safe-area-inset-bottom, 0px))` },
   inner: {
     display: 'grid',
     gridAutoFlow: 'column',
