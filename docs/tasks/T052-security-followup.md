@@ -33,6 +33,18 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 5. **CI에 Postgres·Redis 테스트 없음 (P1):** skip 0 실행 기록이 남지 않음. 사람 손 실행 대신 CI로 고정.
 6. **gitleaks 오탐으로 security.yml 실패 (P0):** 실패가 상시화되면 진짜 유출 경보도 무시됨.
 
+## v1.1 결정 (팀 의견 반영, 2026-11-29)
+
+이 절이 아래 작업 내용과 다르면 이 절이 우선한다.
+
+- **담당 재배치:** gitleaks는 파일 작성자인 개발-2(A)가 맡는다. `sessions_valid_after` 캐시는 D 작성자인 개발-3(C)이 맡는다. 흔한 비밀번호 차단은 A로 옮긴다. skip 0 로컬 실행과 `test.yml`은 개발-1(B)이 맡고, 개발-3이 교차 확인한다.
+- **gitleaks:** `security.yml`은 전체 이력을 스캔하므로 값만 바꿔서는 오탐이 남는다. 이미 커밋된 3건(커밋 `1d3ab1b`, `fa6f5f5`, `8f09647`의 `config-email-hash.test.ts:generic-api-key:6`)만 full fingerprint로 `.gitleaksignore`에 넣는다. 경로·규칙 단위 allowlist는 금지한다. 현재 값과 다른 테스트의 비슷한 리터럴은 `test-only-not-a-secret-...`로 바꾼다. 가짜 시크릿을 하나 심은 브랜치에서 여전히 탐지되는지 확인해 PR에 붙인다.
+- **캐시 TTL:** Redis와 인스턴스 LRU 모두 TTL은 30초 이하다(`BFF_SESSION_CUTOFF_CACHE_TTL_MS`, 기본 30000, 상한 30000이고 넘으면 `ConfigError`). 변경 시 같은 인스턴스 캐시는 즉시 갱신하고, Redis는 SET으로 덮어쓴다. 다른 인스턴스의 잔여 지연은 30초 이하이고 완화로 표기한다.
+- **프록시 hop 필수:** 프로덕션에서 `BFF_TRUSTED_PROXY_HOPS`를 설정하지 않으면 `ConfigError`로 기동에 실패한다. 직접 노출 배포는 `0`을 명시해야 한다(B).
+- **Redis 필수:** 프로덕션에서 `REDIS_URL`이 없으면 `ConfigError`로 기동에 실패한다. 단일 인스턴스 배포만 `BFF_SINGLE_INSTANCE=true`를 명시하면 예외로 허용하고 경고를 남긴다(B).
+- **skip 0 기록:** 로컬 실행의 명령, bun·Redis·Postgres 버전, pass/skip/fail 수, exit code를 main PR 본문과 이 문서 작업 로그에 남긴다. 같은 내용을 `test.yml`의 녹색 run 링크로도 남긴다. PGlite에서 skip되는 쿼터 경합 테스트는 Postgres(`DATABASE_URL`)에서 도는 테스트로 바꾼다.
+- **비밀번호 재설정:** 메일 인프라가 없어 후속으로 유지한다. 재설정을 구현할 때 지켜야 할 요구사항은 토큰 일회성(해시 저장), 만료 15분 이하, 사용자별·IP별 한도, 계정 존재 여부와 무관한 동일 응답, 재설정 후 `sessions_valid_after` 갱신과 리프레시 전체 폐기다.
+
 ## 작업 내용
 
 ### 공통 규칙
@@ -76,3 +88,4 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 
 ## 작업 로그
 - 2026-11-29: v1.0 — #60 후속 재분류, 새 위험 6건, 단위 A/B/C 확정.
+- 2026-11-29: v1.1 — 담당 재배치, gitleaks를 이력 fingerprint 3건으로 한정, 캐시 TTL 30초 이하, 프로덕션에서 프록시 hop·Redis 필수, 재설정 요구사항 기록.
