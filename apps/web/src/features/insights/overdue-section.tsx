@@ -97,12 +97,16 @@ function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete
   const t = useT();
   const locale = useLocale();
   const dateLabel = formatDateLabel(locale, parseIsoDate(task.date), 'short');
+  // 완료 버튼 이름은 '완료로 표시'로 두고, 어떤 업무인지는 행 제목으로 설명한다.
+  const titleId = useId();
 
   return (
     <>
       <BaseButton onClick={() => onOpenTask(task.id)} sx={styles.open}>
         <div {...stylex.props(styles.title)}>
-          <Text variant="bodyLgStrong">{task.title}</Text>
+          <Text id={titleId} variant="bodyLgStrong">
+            {task.title}
+          </Text>
         </div>
         <div {...stylex.props(styles.meta)}>
           {showDot ? (
@@ -138,6 +142,7 @@ function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete
         disabled={pending}
         data-pending={pending || undefined}
         aria-label={t.insights.overdue.complete}
+        aria-describedby={titleId}
         onClick={() => onComplete(task.id)}
         sx={styles.checkHit}
       >

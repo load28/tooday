@@ -223,6 +223,23 @@ describe('InsightsView', () => {
     expect(within(missingRow).queryByText('업무')).toBeNull();
   });
 
+  it('완료 버튼은 이름을 완료로 표시로 두고 aria-describedby로 자기 행의 제목을 가리킨다', () => {
+    renderView();
+
+    const section = screen.getByRole('region', { name: '밀린 일' });
+    const buttons = within(section).getAllByRole('button', { name: '완료로 표시' });
+    expect(buttons).toHaveLength(sufficientFixture.overdue.tasks.length);
+    const ids = buttons.map((button, index) => {
+      const task = sufficientFixture.overdue.tasks[index];
+      if (!task) throw new Error('픽스처에 밀린 일이 없다');
+      const describedBy = button.getAttribute('aria-describedby');
+      expect(describedBy).toBeTruthy();
+      expect(document.getElementById(describedBy ?? '')?.textContent).toBe(task.title);
+      return describedBy;
+    });
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it('완료 버튼은 평소 빈 원이고 처리 중일 때만 체크가 보이며 aria-label은 완료로 표시다', () => {
     const first = sufficientFixture.overdue.tasks[0];
     if (!first) throw new Error('픽스처에 밀린 일이 없다');
