@@ -9,15 +9,20 @@ import {
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
 } from '@bff/modules/task/adapters/memory';
-import type { BffConfig } from '@bff/platform/config';
+import { type BffConfig, DEFAULT_USER_QUOTAS } from '@bff/platform/config';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
 import {
   authResponseSchema,
   currentUserResponseSchema,
+  ID_MAX_LENGTH,
+  PROJECT_NAME_MAX_LENGTH,
   projectSchema,
+  SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
   syncChangesResponseSchema,
+  TASK_DURATION_MAX_MIN,
+  TASK_TITLE_MAX_LENGTH,
   TRPC_ENDPOINT,
   taskInsightsResponseSchema,
   taskRangeResponseSchema,
@@ -43,13 +48,14 @@ function setup(overrides: Partial<BffConfig> = {}) {
     redisUrl: null,
     logFormat: 'pretty',
     logRequests: false,
+    quotas: DEFAULT_USER_QUOTAS,
     ...overrides,
   };
   const users = new InMemoryUserStore();
   const counter = new InMemorySyncCounter();
   const sync = new InMemorySyncBroker();
-  const tasks = new InMemoryTaskStore(counter);
-  const projects = new InMemoryProjectStore(counter);
+  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
   const app = createApp({
     config,
     users,
@@ -401,6 +407,116 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
     const res = await updateTask(app, token, { id: task.id, patch: {} });
     expect(res.status).toBe(400);
+  });
+
+  describe('입력 상한 (T051 C) — tRPC 경계에서 400으로 거부한다', () => {
+    it('제목 200자는 생성되고 201자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const ok = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH) });
+      expect(ok.status).toBe(200);
+      const tooLong = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH + 1) });
+      expect(tooLong.status).toBe(400);
+    });
+
+    it('프로젝트 이름 50자는 생성되고 51자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const create = (name: string) =>
+        app.request(trpcPath('task.createProject'), postJson({ input: { name, color: 'blue' }, headers: authHeader(token) }));
+
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH))).status).toBe(200);
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH + 1))).status).toBe(400);
+    });
+
+    it('id 64자는 통과(404)하고 65자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const atLimit = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH), patch: { status: 'done' } });
+      expect(atLimit.status).toBe(404);
+      const over = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH + 1), patch: { status: 'done' } });
+      expect(over.status).toBe(400);
+    });
+
+    it('durationMin 1440은 생성되고 1441은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN })).status).toBe(200);
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN + 1 })).status).toBe(400);
+    });
+
+    it('조회 기간 62일은 200이고 63일·역순은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (input: { from: string; to: string }) => app.request(rangePath(input), { headers: authHeader(token) });
+
+      expect((await get({ from: '2026-01-01', to: '2026-03-04' })).status).toBe(200);
+      expect((await get({ from: '2026-01-01', to: '2026-03-05' })).status).toBe(400);
+      expect((await get({ from: '2026-01-02', to: '2026-01-01' })).status).toBe(400);
+    });
+
+    it('동기화 커서 MAX_SAFE_INTEGER는 200이고 그 다음 값은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (cursor: number) =>
+        app.request(`${trpcPath('task.changes')}?input=${encodeURIComponent(JSON.stringify({ cursor }))}`, {
+          headers: authHeader(token),
+        });
+
+      expect((await get(SYNC_CURSOR_MAX)).status).toBe(200);
+      expect((await get(SYNC_CURSOR_MAX + 1)).status).toBe(400);
+    });
+  });
+
+  describe('사용자별 쿼터 (T051 C) — 초과 생성은 422 QUOTA_EXCEEDED', () => {
+    it('태스크: 쿼터까지는 생성되고 그다음은 422, 삭제하면 다시 생성된다', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 3, projectsPerUser: 200 } });
+      const { token } = await signup(app);
+
+      const created = [];
+      for (let i = 0; i < 3; i += 1) {
+        const res = await createTask(app, token, TASK_INPUT);
+        expect(res.status).toBe(200);
+        created.push((await unwrapTrpcData({ res, schema: v.object({ task: taskSchema }) })).task);
+      }
+      const over = await createTask(app, token, TASK_INPUT);
+      expect(over.status).toBe(422);
+      expect(await over.json()).toMatchObject({ error: { data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422 } } });
+
+      const removed = await app.request(
+        trpcPath('task.delete'),
+        postJson({ input: { id: created[0]?.id }, headers: authHeader(token) }),
+      );
+      expect(removed.status).toBe(200);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(200);
+    });
+
+    it('프로젝트: 쿼터까지는 생성되고 그다음은 422', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 10_000, projectsPerUser: 2 } });
+      const { token } = await signup(app);
+      const create = () =>
+        app.request(
+          trpcPath('task.createProject'),
+          postJson({ input: { name: 'p', color: 'blue' }, headers: authHeader(token) }),
+        );
+
+      expect((await create()).status).toBe(200);
+      expect((await create()).status).toBe(200);
+      expect((await create()).status).toBe(422);
+    });
+
+    it('쿼터는 사용자별이다 — 다른 사용자는 영향받지 않는다', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 1, projectsPerUser: 200 } });
+      const { token } = await signup(app);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(200);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(422);
+
+      const other = await signupOther(app);
+      expect((await createTask(app, other.token, TASK_INPUT)).status).toBe(200);
+    });
   });
 
   it('다른 유저의 데이터는 보이지 않고, 수정은 404를 반환한다', async () => {

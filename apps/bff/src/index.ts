@@ -47,9 +47,9 @@ const app = createApp({
   userReader: new SqlUserReader(db),
   refreshTokens,
   accessTokens,
-  tasks: new SqlTaskStore(db),
+  tasks: new SqlTaskStore(db, config.quotas.tasksPerUser),
   taskSync: new SqlTaskSyncReader(db),
-  projects: new SqlProjectStore(db),
+  projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
   sync: new InMemorySyncBroker(),
   logger,
 });

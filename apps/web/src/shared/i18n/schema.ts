@@ -81,6 +81,7 @@ export interface MessageSchema {
     };
     create: Msg;
     nameRequired: Msg;
+    nameTooLong: Msg<'max'>;
   };
   projectDetail: {
     badge: Msg;
@@ -96,6 +97,7 @@ export interface MessageSchema {
     selectProject: Msg;
     createProject: Msg;
     titleRequired: Msg;
+    titleTooLong: Msg<'max'>;
   };
   taskDetail: {
     title: Msg;
