@@ -119,6 +119,9 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
     login: async () => user,
     signup: async () => user,
     logout: async () => {},
+    changePassword: async () => {},
+    logoutAll: async () => {},
+    deleteAccount: async () => {},
     clearUserData: async () => {},
   });
   auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });

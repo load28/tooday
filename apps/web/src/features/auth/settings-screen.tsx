@@ -3,8 +3,15 @@ import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import { ChevronLeft } from 'lucide-react';
+import { useState } from 'react';
 import { useAuthAction, useAuthServerQueries } from '@/entities/auth/context';
 import { styles } from '@/features/auth/settings-screen.styles';
+import {
+  ChangePasswordSheet,
+  DeleteAccountSheet,
+  LogoutAllConfirmationSheet,
+  SecuritySection,
+} from '@/features/auth/settings-security';
 import { useSettingsStore } from '@/features/auth/settings-store';
 import { useT } from '@/shared/i18n';
 import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
@@ -18,6 +25,8 @@ export function SettingsScreen() {
   const { data: sessions } = useLiveSuspenseQuery(auth.sessionView());
   const { logoutConfirmationOpenAtom } = useSettingsStore();
   const [, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+  const [notice, setNotice] = useState<string | null>(null);
+  const navigateToLogin = () => navigate({ to: '/login' });
 
   return (
     <>
@@ -40,6 +49,12 @@ export function SettingsScreen() {
             </Text>
             <Text variant="body">{sessions[0]?.user?.email}</Text>
           </Stack>
+          <SecuritySection />
+          {notice ? (
+            <Text variant="bodySm" tone="secondary" role="status">
+              {notice}
+            </Text>
+          ) : null}
           <div {...stylex.props(styles.logoutSlot)}>
             <Button tone="danger" size="xl" fullWidth onClick={() => setConfirmOpen(true)}>
               {t.settings.logout.action}
@@ -48,7 +63,10 @@ export function SettingsScreen() {
         </div>
       </Screen>
 
-      <LogoutConfirmationSheet navigateToLogin={() => navigate({ to: '/login' })} />
+      <LogoutConfirmationSheet navigateToLogin={navigateToLogin} />
+      <ChangePasswordSheet onDone={setNotice} />
+      <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
+      <DeleteAccountSheet navigateToLogin={navigateToLogin} />
     </>
   );
 }

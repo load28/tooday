@@ -54,6 +54,15 @@ export function getRouter() {
       // 웹은 리프레시 쿠키로 폐기한다 — body는 비운다(네이티브만 refreshToken을 싣는다)
       await rpc.auth.logout.mutate({}, { signal });
     },
+    changePassword: async (input, signal) => {
+      await rpc.auth.changePassword.mutate(input, { signal });
+    },
+    logoutAll: async (signal) => {
+      await rpc.auth.logoutAll.mutate(undefined, { signal });
+    },
+    deleteAccount: async (input, signal) => {
+      await rpc.auth.deleteAccount.mutate(input, { signal });
+    },
     clearUserData: () => taskCacheSession.clear(),
   });
   async function endSession() {

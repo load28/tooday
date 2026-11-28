@@ -10,6 +10,9 @@ function setup(overrides: Partial<AuthTransport> = {}) {
     login: vi.fn(async () => user),
     signup: vi.fn(async () => user),
     logout: vi.fn(async () => {}),
+    changePassword: vi.fn(async () => {}),
+    logoutAll: vi.fn(async () => {}),
+    deleteAccount: vi.fn(async () => {}),
     clearUserData: vi.fn(async () => {}),
     ...overrides,
   };
@@ -96,5 +99,46 @@ describe('인증 DB와 업무 액션', () => {
       },
     });
     await expect(data.resolveUser()).rejects.toThrow('offline');
+  });
+});
+
+describe('계정 보호 명령 (T051 D)', () => {
+  it('비밀번호 변경은 세션과 사용자 데이터를 유지한다', async () => {
+    const { data, transport } = setup({ getCurrentUser: async () => ({ user }) });
+    await data.resolveUser();
+    vi.mocked(transport.clearUserData).mockClear();
+    await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
+    expect(transport.changePassword).toHaveBeenCalledWith(
+      { currentPassword: 'old-password', newPassword: 'new-password' },
+      expect.any(AbortSignal),
+    );
+    expect(await data.resolveUser()).toEqual(user);
+    expect(transport.clearUserData).not.toHaveBeenCalled();
+  });
+  it('모든 기기 로그아웃·계정 삭제는 성공 시 세션과 사용자 데이터를 비운다', async () => {
+    for (const run of [
+      (data: AuthServerCache) => data.commands.logoutAll(),
+      (data: AuthServerCache) => data.commands.deleteAccount({ password: 'password' }),
+    ]) {
+      const { data, transport } = setup({ getCurrentUser: async () => ({ user }) });
+      await data.resolveUser();
+      vi.mocked(transport.clearUserData).mockClear();
+      await run(data);
+      expect(await data.resolveUser()).toBeNull();
+      expect(transport.clearUserData).toHaveBeenCalled();
+    }
+  });
+  it('계정 삭제가 실패하면(비밀번호 오류) 세션을 지우지 않는다', async () => {
+    const { data, transport } = setup({
+      getCurrentUser: async () => ({ user }),
+      deleteAccount: async () => {
+        throw new Error('forbidden');
+      },
+    });
+    await data.resolveUser();
+    vi.mocked(transport.clearUserData).mockClear();
+    await expect(data.commands.deleteAccount({ password: 'wrong' })).rejects.toThrow('forbidden');
+    expect(await data.resolveUser()).toEqual(user);
+    expect(transport.clearUserData).not.toHaveBeenCalled();
   });
 });
