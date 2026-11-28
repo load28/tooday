@@ -1,15 +1,13 @@
 /**
  * 웹(SSR 문서·정적 자산) 보안 헤더.
  * - T051 B: 공통 헤더(nosniff·Referrer·Permissions·HSTS)는 vite.config의 nitro `routeRules`와 start.ts 미들웨어가 건다.
- * - T052 B: 스크립트 CSP를 report-only에서 enforce로 바꾼다. SSR 문서는 요청마다 새 nonce로
- *   `script-src 'self' 'nonce-…' 'strict-dynamic'`을 걸고(start.ts), TanStack Router의 `ssr.nonce`가
- *   하이드레이션 인라인 스크립트·모듈 스크립트에 같은 nonce를 싣는다(router.tsx). `'unsafe-inline'`은 쓰지 않는다.
+ * - T052 B (v1.4): SSR 문서는 요청마다 새 nonce로 스크립트·리소스 출처 정책을 함께 강제한다(start.ts).
+ *   TanStack Router의 `ssr.nonce`가 하이드레이션 인라인·모듈 스크립트에 같은 nonce를 싣는다(router.tsx).
+ *   `'unsafe-inline'`은 style에만 허용하고 script에는 쓰지 않는다.
  */
 export interface WebSecurityHeaderOptions {
   isProduction: boolean;
 }
-
-const BASE_CSP_DIRECTIVES = "object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 /**
  * 요청마다 공통인 헤더 — 문서·정적 자산·리다이렉트 모두.
@@ -41,12 +39,42 @@ export function isValidCspNonce(nonce: string): boolean {
 }
 
 /**
- * SSR 문서용 강제 CSP. `'strict-dynamic'`이라 nonce 붙은 스크립트가 불러오는 청크(동적 import)는 허용되고,
+ * BFF 절대 URL에서 CSP `connect-src`에 넣을 origin만 꺼낸다(경로·질의 제거).
+ * 파싱 실패·`null` origin·헤더를 깨는 문자가 있으면 넣지 않는다(기본 `'self'`만 남긴다).
+ */
+export function originOfBffUrl(bffUrl: string): string | null {
+  try {
+    const origin = new URL(bffUrl).origin;
+    if (origin === 'null') return null;
+    // origin은 스킴+호스트(+포트)만 — 세미콜론·따옴표·공백이 있으면 지시어 주입으로 본다
+    if (/[;'"\\\s]/.test(origin)) return null;
+    return origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * SSR 문서용 강제 CSP (T052 v1.4).
+ * `'strict-dynamic'`이라 nonce 붙은 스크립트가 불러오는 청크는 허용되고,
  * 공격자가 주입한 인라인·외부 스크립트는 nonce가 없어 막힌다. `'self'`는 strict-dynamic 미지원 브라우저용 폴백.
  */
-export function buildDocumentCsp(nonce: string): string {
+export function buildDocumentCsp(nonce: string, bffUrl: string): string {
   if (!isValidCspNonce(nonce)) {
     throw new Error('CSP nonce 형식이 올바르지 않다');
   }
-  return `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'; ${BASE_CSP_DIRECTIVES}`;
+  const bffOrigin = originOfBffUrl(bffUrl);
+  const connectSrc = ["'self'", ...(bffOrigin ? [bffOrigin] : [])].join(' ');
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    `connect-src ${connectSrc}`,
+    "img-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
 }
