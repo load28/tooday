@@ -92,3 +92,4 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - 2026-11-29: v1.0 — #60 후속 재분류, 새 위험 6건, 단위 A/B/C 확정.
 - 2026-11-29: v1.1 — 담당 재배치, gitleaks를 이력 fingerprint 3건으로 한정, 캐시 TTL 30초 이하, 프로덕션에서 프록시 hop·Redis 필수, 재설정 요구사항 기록.
 - 2026-11-29: v1.2 — 에러 `appCode`(C), 참조 중인 삭제 프로젝트는 정리하지 않음.
+- 2026-11-29: B skip 0 로컬 실행 — `PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/tooday_test_b REDIS_TEST_URL=redis://127.0.0.1:6390 scripts/ci/bff-test-no-skip.sh`(bun 1.4.4, PostgreSQL 17.12, Redis 8.0.2) → bff 424 pass / 0 skip / 0 todo / 0 fail, exit 0. PGlite 쿼터 경합 테스트는 실제 PostgreSQL 풀에서 돈다.
