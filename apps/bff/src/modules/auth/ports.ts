@@ -13,6 +13,20 @@ export interface CreateUserInput {
 export interface UserStore {
   create(input: CreateUserInput): Promise<User>;
   verifyCredentials(input: { email: string; password: string }): Promise<User | null>;
+  // --- 계정 보호 (T051 D) ---
+  /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 false */
+  verifyPasswordById(input: { userId: string; password: string }): Promise<boolean>;
+  /** 새 비밀번호 해시로 교체 */
+  updatePassword(input: { userId: string; newPassword: string }): Promise<void>;
+  /** users 행 삭제 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade. 없으면 false */
+  deleteById(userId: string): Promise<boolean>;
+  /**
+   * 세션 전역 무효화 시각(unix 초). 사용자가 없으면 exists: false.
+   * changePassword·logoutAll이 찍은 값보다 이른 세션·액세스는 거부한다 (T051 D v1.7).
+   */
+  getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }>;
+  /** 초 단위로 절삭한 시각을 저장한다 — 이후 발급분은 이 시각 이상이라 유효하다 */
+  setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void>;
 }
 
 export interface RefreshToken {
@@ -25,6 +39,13 @@ export interface RefreshToken {
   expiresAt: number;
   /** 절대 만료(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
   absoluteExpiresAt: number;
+  /** 세션(패밀리) 최초 발급 시각(ms). 회전해도 유지. sessions_valid_after 비교에 쓴다 */
+  sessionCreatedAt: number;
+}
+
+/** 회전 중 관찰 지점 — 저장소는 요청 문맥(IP·요청 ID)을 모르므로 호출자가 로그를 남기게 알린다. */
+export interface RotateHooks {
+  onReuseDetected?: (session: { userId: string; sessionId: string }) => void;
 }
 
 export interface RefreshTokenStore {
@@ -35,11 +56,13 @@ export interface RefreshTokenStore {
    * (idle 슬라이딩, absolute 유지). 없거나 idle/absolute 만료면 null.
    *
    * 재사용 탐지: 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
-   * 세션 전체를 무효화한 뒤 null을 돌려준다.
+   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 hooks.onReuseDetected로 알린다(보안 이벤트 로그, T051).
    */
-  rotate(token: string): Promise<RefreshToken | null>;
+  rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null>;
   /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
   revoke(token: string): Promise<void>;
+  /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */
+  revokeAllForUser(userId: string): Promise<void>;
   /**
    * 세션 라이브니스 체크 — 매 요청 액세스 JWT 검증 뒤 `sid`로 호출한다.
    * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)

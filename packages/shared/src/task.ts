@@ -11,6 +11,24 @@ const isoDateSchema = v.pipe(v.string(), v.isoDate());
 /** 'HH:mm' */
 const isoTimeSchema = v.pipe(v.string(), v.isoTime());
 
+// ── 입력 상한 (T051) — 저장소·CPU 남용을 막는 요청 스키마 경계값. 응답 스키마에는 걸지 않는다 ──
+export const TASK_TITLE_MAX_LENGTH = 200;
+export const PROJECT_NAME_MAX_LENGTH = 50;
+/** 요청에 실리는 모든 id·projectId 문자열의 최대 길이 */
+export const ID_MAX_LENGTH = 64;
+/** 태스크 소요 시간 상한(분) — 하루 24시간 */
+export const TASK_DURATION_MAX_MIN = 1440;
+/** 날짜 범위 조회 상한 — `to - from`이 이 일수 이하여야 한다 */
+export const TASK_RANGE_MAX_DAYS = 62;
+/** 동기화 커서 상한 — JS 안전 정수 범위 밖 값은 DB bigint 비교에서 정밀도를 잃는다 */
+export const SYNC_CURSOR_MAX = Number.MAX_SAFE_INTEGER;
+
+const idRequestSchema = v.pipe(v.string(), v.maxLength(ID_MAX_LENGTH));
+const taskTitleRequestSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
+const durationMinRequestSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(TASK_DURATION_MAX_MIN));
+
+const MS_PER_DAY = 86_400_000;
+
 export const projectSchema = v.object({
   id: v.string(),
   name: v.string(),
@@ -33,10 +51,20 @@ export const taskSchema = v.object({
   version: v.pipe(v.number(), v.integer(), v.minValue(1)),
 });
 
-export const taskRangeRequestSchema = v.object({
+const taskRangeEntries = {
   from: isoDateSchema,
   to: isoDateSchema,
-});
+};
+
+/** `from ≤ to`이고 `to - from ≤ TASK_RANGE_MAX_DAYS`일 */
+function checkTaskRange<T extends { from: string; to: string }>() {
+  return v.check<T, string>(({ from, to }) => {
+    const days = (Date.parse(to) - Date.parse(from)) / MS_PER_DAY;
+    return days >= 0 && days <= TASK_RANGE_MAX_DAYS;
+  }, `조회 기간은 from ≤ to이고 ${TASK_RANGE_MAX_DAYS}일 이하여야 합니다`);
+}
+
+export const taskRangeRequestSchema = v.pipe(v.object(taskRangeEntries), checkTaskRange());
 
 /**
  * 메인(오늘) 화면 한 번의 조회로 주간 창의 태스크·프로젝트 라벨과
@@ -49,11 +77,11 @@ export const taskRangeResponseSchema = v.object({
 });
 
 export const createTaskRequestSchema = v.object({
-  title: v.pipe(v.string(), v.trim(), v.minLength(1)),
-  projectId: v.optional(v.nullable(v.string()), null),
+  title: taskTitleRequestSchema,
+  projectId: v.optional(v.nullable(idRequestSchema), null),
   date: isoDateSchema,
   startAt: isoTimeSchema,
-  durationMin: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  durationMin: durationMinRequestSchema,
 });
 
 /**
@@ -62,16 +90,16 @@ export const createTaskRequestSchema = v.object({
  * 같은 필드를 두 기기가 고치면 나중 의도가 이긴다. 409는 발생하지 않는다.
  */
 export const taskPatchSchema = v.object({
-  title: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1))),
-  projectId: v.optional(v.nullable(v.string())),
+  title: v.optional(taskTitleRequestSchema),
+  projectId: v.optional(v.nullable(idRequestSchema)),
   date: v.optional(isoDateSchema),
   startAt: v.optional(isoTimeSchema),
-  durationMin: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
+  durationMin: v.optional(durationMinRequestSchema),
   status: v.optional(taskStatusSchema),
 });
 
 export const updateTaskRequestSchema = v.object({
-  id: v.string(),
+  id: idRequestSchema,
   patch: v.pipe(
     taskPatchSchema,
     v.check((patch) => Object.values(patch).some((value) => value !== undefined), 'patch에 바꿀 필드가 최소 하나 필요합니다'),
@@ -80,7 +108,7 @@ export const updateTaskRequestSchema = v.object({
 
 /** 델타 동기화 — 커서(마지막으로 본 sync seq) 이후 바뀐 행을 전부 내려준다. tombstone 포함 */
 export const syncChangesRequestSchema = v.object({
-  cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  cursor: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(SYNC_CURSOR_MAX)),
 });
 
 export const taskChangeSchema = v.object({
@@ -107,17 +135,17 @@ export const SYNC_EVENTS_PATH = '/sync/events';
 
 /** 단건 조회·삭제 요청 — 태스크 id만 */
 export const taskIdRequestSchema = v.object({
-  id: v.string(),
+  id: idRequestSchema,
 });
 
 export const createProjectRequestSchema = v.object({
-  name: v.pipe(v.string(), v.trim(), v.minLength(1)),
+  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
   color: projectColorSchema,
 });
 
 /** 프로젝트 상세(보드) 요청 — 프로젝트 id */
 export const projectDetailRequestSchema = v.object({
-  projectId: v.string(),
+  projectId: idRequestSchema,
 });
 
 /**
@@ -162,7 +190,7 @@ export type ProjectDetailResponse = v.InferOutput<typeof projectDetailResponseSc
 
 /** 컬렉션 로딩 범위. 화면 이름 대신 서버 데이터의 조회 조건을 계약으로 둔다. */
 export const taskScopeSchema = v.variant('kind', [
-  v.object({ kind: v.literal('range'), ...taskRangeRequestSchema.entries }),
+  v.pipe(v.object({ kind: v.literal('range'), ...taskRangeEntries }), checkTaskRange()),
   v.object({ kind: v.literal('task'), ...taskIdRequestSchema.entries }),
   v.object({ kind: v.literal('project'), ...projectDetailRequestSchema.entries }),
   v.object({ kind: v.literal('projects') }),

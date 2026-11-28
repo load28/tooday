@@ -54,6 +54,13 @@
 - **두 토큰 모두 httpOnly 쿠키**(`tooday_access`, `tooday_refresh`)로 내려 SSR 인증이 쿠키
   포워딩으로 그대로 동작한다. 네이티브/웹뷰 브릿지는 쿠키를 못 쓰므로 body의 토큰을
   `Authorization: Bearer`로 싣는다.
+- **토큰 본문 응답은 네이티브만**(T051): `auth.login`/`signup`/`refresh`는 요청 헤더 `X-Client: native`가
+  있을 때만 본문에 `accessToken`/`refreshToken`을 싣는다. 웹(브라우저) 응답은 쿠키 + `user`(refresh는 `{ ok: true }`)뿐이라
+  토큰이 JS에 닿지 않는다. `X-Client`는 BFF CORS `allowHeaders`에 넣지 않는다 — 교차 출처 브라우저 JS(XSS 포함)는
+  이 헤더를 붙일 수 없고, CORS를 타지 않는 RN 네이티브 HTTP(`fetch`)만 붙일 수 있다. 따라서 네이티브 브릿지의 인증
+  호출은 WebView 안의 JS가 아니라 RN 네이티브 레이어에서 해야 한다.
+- **로그아웃 폐기**(T051): `auth.logout { refreshToken? }`은 액세스가 만료돼도 동작한다(publicProcedure).
+  웹은 리프레시 쿠키로, 네이티브는 body의 `refreshToken`으로 서버 세션을 폐기한다.
 
 ### 만료 두 축 — 슬라이딩 idle + absolute 하드캡
 
@@ -183,7 +190,7 @@ SSR에서 인증 행과 갱신 시각을 전달해 브라우저가 추가 조회
 ### 이중 인증 (쿠키 + 헤더)
 
 - BFF는 **액세스 토큰**을 두 경로로 받는다: `Authorization: Bearer <jwt>` 헤더(우선), httpOnly 액세스 쿠키(폴백)
-- 로그인/회원가입 응답은 Set-Cookie(웹용)와 body의 `accessToken`/`refreshToken`(네이티브/웹뷰 브릿지용)을 함께 내려준다
+- 로그인/회원가입 응답은 Set-Cookie(웹용)를 내려주고, `X-Client: native` 요청에만 body의 `accessToken`/`refreshToken`(네이티브 브릿지용)을 함께 싣는다(T051)
 - tRPC 컨텍스트가 요청마다 액세스 JWT를 검증하고 세션 라이브니스(`sid`)를 확인해 `ctx.userId`를 채운다 — 유저 프로필 조회는 안 탄다
 
 ### 노배치가 기본

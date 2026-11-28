@@ -1,39 +1,68 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { createApp } from '@bff/app';
 import { createAccessTokenService } from '@bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import { RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore, SqlUserStore } from '@bff/modules/auth/adapters/sql';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
+import type { RefreshTokenStore } from '@bff/modules/auth/ports';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
 } from '@bff/modules/task/adapters/memory';
-import type { BffConfig } from '@bff/platform/config';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
+import { SqlUserReader } from '@bff/modules/user/adapters/sql';
+import {
+  type BffConfig,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+} from '@bff/platform/config';
+import { testDatabase } from '@bff/platform/db/testing';
+import type { Logger } from '@bff/platform/logging';
+import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
+import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
 import {
   authResponseSchema,
+  CLIENT_KIND_HEADER,
+  changePasswordResponseSchema,
   currentUserResponseSchema,
+  ID_MAX_LENGTH,
+  NATIVE_CLIENT_KIND,
+  PROJECT_NAME_MAX_LENGTH,
   projectSchema,
+  SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
   syncChangesResponseSchema,
+  TASK_DURATION_MAX_MIN,
+  TASK_TITLE_MAX_LENGTH,
   TRPC_ENDPOINT,
   taskInsightsResponseSchema,
   taskRangeResponseSchema,
   taskSchema,
   tokenPairSchema,
 } from '@tooday/shared';
+import type { RedisClient } from 'bun';
 import * as v from 'valibot';
 
-function setup(overrides: Partial<BffConfig> = {}) {
+function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore) {
   const config: BffConfig = {
     port: 0,
     allowedOrigins: ['http://localhost:3000'],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
     cookieSecure: false,
+    trustedProxyHops: 0,
+    rateLimits: DEFAULT_RATE_LIMITS,
+    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
     jwtSecret: 'test-secret',
+    emailHashSecret: 'test-email-hash-secret',
     accessTtlMs: 60_000,
     refreshIdleTtlMs: 60_000,
     refreshAbsoluteTtlMs: 120_000,
@@ -43,29 +72,39 @@ function setup(overrides: Partial<BffConfig> = {}) {
     redisUrl: null,
     logFormat: 'pretty',
     logRequests: false,
+    isProduction: false,
+    bodyLimitBytes: 100 * 1024,
+    pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    quotas: DEFAULT_USER_QUOTAS,
     ...overrides,
   };
   const users = new InMemoryUserStore();
+  const refreshTokenStore =
+    refreshTokens ??
+    new InMemoryRefreshTokenStore({
+      idleTtlMs: config.refreshIdleTtlMs,
+      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+    });
   const counter = new InMemorySyncCounter();
   const sync = new InMemorySyncBroker();
-  const tasks = new InMemoryTaskStore(counter);
-  const projects = new InMemoryProjectStore(counter);
+  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const limiter = new MemoryRateLimiter();
   const app = createApp({
     config,
     users,
     // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
     userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
+    refreshTokens: refreshTokenStore,
     accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
     tasks,
     projects,
     taskSync: new InMemoryTaskSyncReader(tasks, projects),
     sync,
+    rateLimiters: { memory: limiter, open: limiter },
+    logger,
   });
-  return { app, config, sync };
+  return { app, config, sync, users };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];
@@ -76,10 +115,22 @@ function trpcPath(procedure: string): string {
   return `${TRPC_ENDPOINT}/${procedure}`;
 }
 
+// T051-A(v1.2): 토큰은 `X-Client: native` 요청에만 본문으로 온다. 토큰을 받아 Bearer로 쓰는 테스트는
+// 이 헤더를 싣는다(네이티브 경로). 웹(쿠키만) 경로는 auth-abuse.test.ts가 검증한다.
+const NATIVE_CLIENT_HEADERS = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
+
+/** 네이티브 응답 — 토큰이 반드시 실린다 */
+const nativeAuthResponseSchema = v.object({
+  ...authResponseSchema.entries,
+  accessToken: v.string(),
+  refreshToken: v.string(),
+});
+
 function postJson({ input, headers = {} }: { input?: unknown; headers?: Record<string, string> } = {}): RequestInit {
   return {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    // 브라우저는 POST에 Origin을 싣는다 — 쿠키 요청의 CSRF Origin 검사를 통과하는 기본값
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000', ...headers },
     body: input === undefined ? undefined : JSON.stringify(input),
   };
 }
@@ -106,8 +157,8 @@ async function unwrapTrpcData<TSchema extends v.BaseSchema<unknown, unknown, v.B
 }
 
 async function signup(app: TestApp) {
-  const res = await app.request(trpcPath('auth.signup'), postJson({ input: SIGNUP_BODY }));
-  const { user, accessToken, refreshToken } = await unwrapTrpcData({ res, schema: authResponseSchema });
+  const res = await app.request(trpcPath('auth.signup'), postJson({ input: SIGNUP_BODY, headers: NATIVE_CLIENT_HEADERS }));
+  const { user, accessToken, refreshToken } = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
   // token = 액세스 JWT(Bearer 인증용). refreshToken = 회전용 불투명 토큰.
   return { res, user, token: accessToken, refreshToken, setCookies: res.headers.getSetCookie() };
 }
@@ -156,10 +207,10 @@ describe('auth.login', () => {
 
     const res = await app.request(
       trpcPath('auth.login'),
-      postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password } }),
+      postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password }, headers: NATIVE_CLIENT_HEADERS }),
     );
     expect(res.status).toBe(200);
-    const { accessToken, refreshToken } = await unwrapTrpcData({ res, schema: authResponseSchema });
+    const { accessToken, refreshToken } = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     const setCookies = res.headers.getSetCookie();
     expect(setCookies).toContain(serializeAccessCookie({ config, token: accessToken }));
     expect(setCookies).toContain(serializeRefreshCookie({ config, token: refreshToken }));
@@ -315,9 +366,9 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   async function signupOther(app: TestApp) {
     const res = await app.request(
       trpcPath('auth.signup'),
-      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' } }),
+      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' }, headers: NATIVE_CLIENT_HEADERS }),
     );
-    const data = await unwrapTrpcData({ res, schema: authResponseSchema });
+    const data = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     return { ...data, token: data.accessToken };
   }
 
@@ -401,6 +452,116 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
     const res = await updateTask(app, token, { id: task.id, patch: {} });
     expect(res.status).toBe(400);
+  });
+
+  describe('입력 상한 (T051 C) — tRPC 경계에서 400으로 거부한다', () => {
+    it('제목 200자는 생성되고 201자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const ok = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH) });
+      expect(ok.status).toBe(200);
+      const tooLong = await createTask(app, token, { ...TASK_INPUT, title: 'a'.repeat(TASK_TITLE_MAX_LENGTH + 1) });
+      expect(tooLong.status).toBe(400);
+    });
+
+    it('프로젝트 이름 50자는 생성되고 51자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const create = (name: string) =>
+        app.request(trpcPath('task.createProject'), postJson({ input: { name, color: 'blue' }, headers: authHeader(token) }));
+
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH))).status).toBe(200);
+      expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH + 1))).status).toBe(400);
+    });
+
+    it('id 64자는 통과(404)하고 65자는 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      const atLimit = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH), patch: { status: 'done' } });
+      expect(atLimit.status).toBe(404);
+      const over = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH + 1), patch: { status: 'done' } });
+      expect(over.status).toBe(400);
+    });
+
+    it('durationMin 1440은 생성되고 1441은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN })).status).toBe(200);
+      expect((await createTask(app, token, { ...TASK_INPUT, durationMin: TASK_DURATION_MAX_MIN + 1 })).status).toBe(400);
+    });
+
+    it('조회 기간 62일은 200이고 63일·역순은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (input: { from: string; to: string }) => app.request(rangePath(input), { headers: authHeader(token) });
+
+      expect((await get({ from: '2026-01-01', to: '2026-03-04' })).status).toBe(200);
+      expect((await get({ from: '2026-01-01', to: '2026-03-05' })).status).toBe(400);
+      expect((await get({ from: '2026-01-02', to: '2026-01-01' })).status).toBe(400);
+    });
+
+    it('동기화 커서 MAX_SAFE_INTEGER는 200이고 그 다음 값은 400이다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const get = (cursor: number) =>
+        app.request(`${trpcPath('task.changes')}?input=${encodeURIComponent(JSON.stringify({ cursor }))}`, {
+          headers: authHeader(token),
+        });
+
+      expect((await get(SYNC_CURSOR_MAX)).status).toBe(200);
+      expect((await get(SYNC_CURSOR_MAX + 1)).status).toBe(400);
+    });
+  });
+
+  describe('사용자별 쿼터 (T051 C) — 초과 생성은 422 QUOTA_EXCEEDED', () => {
+    it('태스크: 쿼터까지는 생성되고 그다음은 422, 삭제하면 다시 생성된다', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 3, projectsPerUser: 200 } });
+      const { token } = await signup(app);
+
+      const created = [];
+      for (let i = 0; i < 3; i += 1) {
+        const res = await createTask(app, token, TASK_INPUT);
+        expect(res.status).toBe(200);
+        created.push((await unwrapTrpcData({ res, schema: v.object({ task: taskSchema }) })).task);
+      }
+      const over = await createTask(app, token, TASK_INPUT);
+      expect(over.status).toBe(422);
+      expect(await over.json()).toMatchObject({ error: { data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422 } } });
+
+      const removed = await app.request(
+        trpcPath('task.delete'),
+        postJson({ input: { id: created[0]?.id }, headers: authHeader(token) }),
+      );
+      expect(removed.status).toBe(200);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(200);
+    });
+
+    it('프로젝트: 쿼터까지는 생성되고 그다음은 422', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 10_000, projectsPerUser: 2 } });
+      const { token } = await signup(app);
+      const create = () =>
+        app.request(
+          trpcPath('task.createProject'),
+          postJson({ input: { name: 'p', color: 'blue' }, headers: authHeader(token) }),
+        );
+
+      expect((await create()).status).toBe(200);
+      expect((await create()).status).toBe(200);
+      expect((await create()).status).toBe(422);
+    });
+
+    it('쿼터는 사용자별이다 — 다른 사용자는 영향받지 않는다', async () => {
+      const { app } = setup({ quotas: { tasksPerUser: 1, projectsPerUser: 200 } });
+      const { token } = await signup(app);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(200);
+      expect((await createTask(app, token, TASK_INPUT)).status).toBe(422);
+
+      const other = await signupOther(app);
+      expect((await createTask(app, other.token, TASK_INPUT)).status).toBe(200);
+    });
   });
 
   it('다른 유저의 데이터는 보이지 않고, 수정은 404를 반환한다', async () => {
@@ -596,7 +757,10 @@ describe('auth.refresh', () => {
 
     const res = await app.request(
       trpcPath('auth.refresh'),
-      postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      postJson({
+        input: {},
+        headers: { ...NATIVE_CLIENT_HEADERS, Cookie: refreshCookieHeader({ config, token: refreshToken }) },
+      }),
     );
     expect(res.status).toBe(200);
     const { accessToken, refreshToken: rotated } = await unwrapTrpcData({ res, schema: tokenPairSchema });
@@ -645,6 +809,7 @@ describe('auth.logout', () => {
     const logoutRes = await app.request(
       trpcPath('auth.logout'),
       postJson({
+        input: {},
         headers: {
           Cookie: [accessCookieHeader({ config, token }), refreshCookieHeader({ config, token: refreshToken })].join('; '),
         },
@@ -675,7 +840,10 @@ describe('auth.logout', () => {
     // 1) 정상 회전 → 새 액세스/리프레시
     const rotate1 = await app.request(
       trpcPath('auth.refresh'),
-      postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      postJson({
+        input: {},
+        headers: { ...NATIVE_CLIENT_HEADERS, Cookie: refreshCookieHeader({ config, token: refreshToken }) },
+      }),
     );
     const { accessToken } = await unwrapTrpcData({ res: rotate1, schema: tokenPairSchema });
     const meOk = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -690,5 +858,442 @@ describe('auth.logout', () => {
     // 3) 방금까지 멀쩡하던 액세스도 세션 라이브니스 체크로 즉시 401
     const meRes = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${accessToken}` } });
     expect(meRes.status).toBe(401);
+  });
+});
+
+// ── 계정 보호 (T051 D) ─────────────────────────────────────────────────
+describe('계정 보호 (T051 D)', () => {
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  async function login(app: TestApp, password = SIGNUP_BODY.password) {
+    return app.request(
+      trpcPath('auth.login'),
+      postJson({ input: { email: SIGNUP_BODY.email, password }, headers: NATIVE_CLIENT_HEADERS }),
+    );
+  }
+
+  async function refreshWith(app: TestApp, config: BffConfig, token: string) {
+    return app.request(
+      trpcPath('auth.refresh'),
+      postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token }) } }),
+    );
+  }
+
+  async function me(app: TestApp, token: string) {
+    return app.request(trpcPath('auth.getCurrentUser'), { headers: bearer(token) });
+  }
+
+  describe('auth.changePassword', () => {
+    it('현재 비밀번호가 틀리면 403(INVALID_PASSWORD)이고 세션은 그대로다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: 'wrong-password', newPassword: 'new-password-1' }, headers: bearer(token) }),
+      );
+      expect(res.status).toBe(403);
+      expect((await me(app, token)).status).toBe(200);
+    });
+
+    it('성공하면 모든 기존 세션(리프레시·액세스)이 401이 되고, 이 기기는 새 쿠키로 계속 쓴다', async () => {
+      const { app, config } = setup();
+      const deviceA = await signup(app);
+      const loginB = await login(app);
+      const deviceB = await unwrapTrpcData({ res: loginB, schema: nativeAuthResponseSchema });
+
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'new-password-1' },
+          headers: { ...bearer(deviceA.token), Cookie: refreshCookieHeader({ config, token: deviceA.refreshToken }) },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect(body).toEqual({ ok: true }); // 웹(쿠키)에는 본문 토큰 없음
+
+      // 기존 리프레시는 두 기기 모두 401
+      expect((await refreshWith(app, config, deviceA.refreshToken)).status).toBe(401);
+      expect((await refreshWith(app, config, deviceB.refreshToken)).status).toBe(401);
+      // 기존 액세스도 즉시 401 (세션 라이브니스)
+      expect((await me(app, deviceA.token)).status).toBe(401);
+      expect((await me(app, deviceB.accessToken)).status).toBe(401);
+
+      // 이 기기는 새 쿠키를 받는다
+      const cookies = res.headers.getSetCookie();
+      const newAccess = cookies
+        .find((cookie) => cookie.startsWith(`${config.accessCookieName}=`))
+        ?.split(';')[0]
+        ?.split('=')[1];
+      expect(newAccess).toBeTruthy();
+      expect((await me(app, newAccess ?? '')).status).toBe(200);
+
+      // 옛 비밀번호는 거부, 새 비밀번호로 로그인
+      expect((await login(app)).status).toBe(401);
+      expect((await login(app, 'new-password-1')).status).toBe(200);
+    });
+
+    it('네이티브(X-Client: native)는 본문으로 새 토큰 쌍을 받는다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'new-password-1' },
+          headers: { ...bearer(token), 'X-Client': 'native' },
+        }),
+      );
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect(body.tokens?.accessToken).toBeTruthy();
+      expect((await me(app, body.tokens?.accessToken ?? '')).status).toBe(200);
+    });
+
+    it('비밀번호 상한: 새 비밀번호 7자·129자는 400, 현재 비밀번호 1025자는 400·1024자는 검증까지 감, 새 128자는 통과', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const change = (currentPassword: string, newPassword: string) =>
+        app.request(
+          trpcPath('auth.changePassword'),
+          postJson({ input: { currentPassword, newPassword }, headers: bearer(token) }),
+        );
+
+      expect((await change(SIGNUP_BODY.password, 'a'.repeat(7))).status).toBe(400);
+      expect((await change(SIGNUP_BODY.password, 'a'.repeat(129))).status).toBe(400);
+      // 현재 비밀번호는 login과 같은 1024자 상한(스펙 v1.4) — 1024자는 스키마 통과 후 비밀번호 불일치 403
+      expect((await change('a'.repeat(1025), 'a'.repeat(8))).status).toBe(400);
+      expect((await change('a'.repeat(1024), 'a'.repeat(8))).status).toBe(403);
+      expect((await change(SIGNUP_BODY.password, 'a'.repeat(128))).status).toBe(200);
+    });
+
+    it('재확인은 사용자당 5회/15분 — 6번째 시도는 맞는 비밀번호여도 429', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const change = (currentPassword: string) =>
+        app.request(
+          trpcPath('auth.changePassword'),
+          postJson({ input: { currentPassword, newPassword: 'new-password-1' }, headers: bearer(token) }),
+        );
+      for (let i = 0; i < 5; i += 1) {
+        expect((await change('wrong-password')).status).toBe(403);
+      }
+      const sixth = await change(SIGNUP_BODY.password);
+      expect(sixth.status).toBe(429);
+      const retryAfter = Number(sixth.headers.get('retry-after'));
+      expect(retryAfter).toBeGreaterThan(0);
+      // 계정 삭제도 같은 버킷 — 대입 우회 불가
+      const del = await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: SIGNUP_BODY.password }, headers: bearer(token) }),
+      );
+      expect(del.status).toBe(429);
+      expect(Number(del.headers.get('retry-after'))).toBeGreaterThan(0);
+    });
+
+    it('인증 없이는 401', async () => {
+      const { app } = setup();
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: 'x', newPassword: 'new-password-1' } }),
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it('새 비밀번호가 현재와 같으면 422 PASSWORD_UNCHANGED 이고 세션은 유지된다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: SIGNUP_BODY.password, newPassword: SIGNUP_BODY.password }, headers: bearer(token) }),
+      );
+      expect(res.status).toBe(422);
+      const json = (await res.json()) as { error?: { data?: { code?: string } } };
+      expect(json.error?.data?.code).toBe('UNPROCESSABLE_CONTENT');
+      expect((await me(app, token)).status).toBe(200);
+    });
+  });
+
+  describe('auth.logoutAll', () => {
+    it('모든 기기의 리프레시·액세스가 401이 되고 쿠키가 지워진다', async () => {
+      const { app, config } = setup();
+      const deviceA = await signup(app);
+      const deviceB = await unwrapTrpcData({ res: await login(app), schema: nativeAuthResponseSchema });
+
+      const res = await app.request(trpcPath('auth.logoutAll'), postJson({ headers: bearer(deviceA.token) }));
+      expect(res.status).toBe(200);
+      for (const removal of serializeAuthCookieRemovals(config)) {
+        expect(res.headers.getSetCookie()).toContain(removal);
+      }
+      expect((await refreshWith(app, config, deviceA.refreshToken)).status).toBe(401);
+      expect((await refreshWith(app, config, deviceB.refreshToken)).status).toBe(401);
+      expect((await me(app, deviceA.token)).status).toBe(401);
+      expect((await me(app, deviceB.accessToken)).status).toBe(401);
+      // 다시 로그인은 된다
+      expect((await login(app)).status).toBe(200);
+    });
+
+    it('다른 사용자의 세션은 건드리지 않는다', async () => {
+      const { app } = setup();
+      const mine = await signup(app);
+      const otherRes = await app.request(
+        trpcPath('auth.signup'),
+        postJson({
+          input: { email: 'other@tooday.app', password: 'password123', name: '아더' },
+          headers: NATIVE_CLIENT_HEADERS,
+        }),
+      );
+      const other = await unwrapTrpcData({ res: otherRes, schema: nativeAuthResponseSchema });
+
+      await app.request(trpcPath('auth.logoutAll'), postJson({ headers: bearer(mine.token) }));
+      expect((await me(app, other.accessToken)).status).toBe(200);
+    });
+  });
+
+  describe('auth.deleteAccount', () => {
+    it('비밀번호가 틀리면 403이고 계정은 남는다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: 'wrong-password' }, headers: bearer(token) }),
+      );
+      expect(res.status).toBe(403);
+      expect((await me(app, token)).status).toBe(200);
+    });
+
+    it('삭제 후 데이터 0건(SQL cascade), 기존 액세스 401, 같은 계정으로 로그인 불가', async () => {
+      const { config } = setup();
+      const db = await testDatabase();
+      const sync = new InMemorySyncBroker();
+      const users = new SqlUserStore(db);
+      const limiter = new MemoryRateLimiter();
+      const app = createApp({
+        config,
+        users,
+        userReader: new SqlUserReader(db),
+        refreshTokens: new SqlRefreshTokenStore({
+          db,
+          idleTtlMs: config.refreshIdleTtlMs,
+          absoluteTtlMs: config.refreshAbsoluteTtlMs,
+        }),
+        accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+        tasks: new SqlTaskStore(db),
+        projects: new SqlProjectStore(db),
+        taskSync: new SqlTaskSyncReader(db),
+        sync,
+        rateLimiters: { memory: limiter, open: limiter },
+      });
+      const { token, user } = await signup(app);
+      const project = await app.request(
+        trpcPath('task.createProject'),
+        postJson({ input: { name: '삭제될 프로젝트', color: 'blue' }, headers: bearer(token) }),
+      );
+      expect(project.status).toBe(200);
+      const task = await app.request(
+        trpcPath('task.create'),
+        postJson({
+          input: { title: '삭제될 태스크', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 },
+          headers: bearer(token),
+        }),
+      );
+      expect(task.status).toBe(200);
+
+      const res = await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: SIGNUP_BODY.password }, headers: bearer(token) }),
+      );
+      expect(res.status).toBe(200);
+      for (const removal of serializeAuthCookieRemovals(config)) {
+        expect(res.headers.getSetCookie()).toContain(removal);
+      }
+
+      const count = async (table: 'users' | 'tasks' | 'projects' | 'refresh_tokens' | 'sync_counters') => {
+        const column = table === 'users' ? 'id' : 'user_id';
+        const row = await db
+          .selectFrom(table)
+          .select((eb) => eb.fn.countAll().as('n'))
+          .where(column, '=', user.id)
+          .executeTakeFirstOrThrow();
+        return Number(row.n);
+      };
+      for (const table of ['users', 'tasks', 'projects', 'refresh_tokens', 'sync_counters'] as const) {
+        expect(await count(table)).toBe(0);
+      }
+      expect((await me(app, token)).status).toBe(401);
+      const relogin = await app.request(
+        trpcPath('auth.login'),
+        postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password } }),
+      );
+      expect(relogin.status).toBe(401);
+    });
+  });
+
+  describe('sessions_valid_after (T051 D v1.7)', () => {
+    it('비밀번호 변경 직후 같은 초에 발급한 새 토큰 쌍은 통과한다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: { ...bearer(token), 'X-Client': 'native' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect((await me(app, body.tokens?.accessToken ?? '')).status).toBe(200);
+    });
+  });
+
+  describe.skipIf(!redisTestUrl)('인덱스에 없는 Redis 세션도 컷오프로 끊긴다 (T051 D v1.7)', () => {
+    let redis: RedisClient;
+    beforeEach(async () => {
+      redis = await testRedis();
+    });
+
+    it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
+      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+      const { app, config } = setup({}, undefined, refreshTokens);
+      const device = await signup(app);
+      const profile = await unwrapTrpcData({
+        res: await me(app, device.token),
+        schema: currentUserResponseSchema,
+      });
+      const userId = profile.user?.id;
+      expect(userId).toBeTruthy();
+      const indexKey = `user-sessions:${userId}`;
+      const sessionIds = await redis.smembers(indexKey);
+      expect(sessionIds.length).toBeGreaterThan(0);
+      await redis.srem(indexKey, ...sessionIds);
+      // 같은 초 절삭이면 iat === cutoff 라 옛 토큰이 살아남는다. 배포 전 세션은 최소 1초 이전이다.
+      await Bun.sleep(1100);
+
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: {
+            ...bearer(device.token),
+            Cookie: refreshCookieHeader({ config, token: device.refreshToken }),
+            'X-Client': 'native',
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+      // 인덱스에 없어 revokeAll이 놓친 기존 리프레시·액세스도 컷오프로 401
+      expect((await refreshWith(app, config, device.refreshToken)).status).toBe(401);
+      expect((await me(app, device.token)).status).toBe(401);
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      expect((await me(app, body.tokens?.accessToken ?? '')).status).toBe(200);
+      expect((await refreshWith(app, config, body.tokens?.refreshToken ?? '')).status).toBe(200);
+    });
+  });
+
+  describe('보안 이벤트 로그 (T051 D, v1.6)', () => {
+    type Entry = { level: string; message: string; fields: Record<string, unknown> };
+    const capture = () => {
+      const entries: Entry[] = [];
+      const push =
+        (level: string) =>
+        (message: string, fields: Record<string, unknown> = {}) =>
+          void entries.push({ level, message, fields });
+      const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+      return { entries, logger, security: () => entries.filter((e) => e.fields.category === 'security') };
+    };
+    const REQUEST_ID = 'req-d-0001-abcdef';
+
+    it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
+      const { token } = await signup(app);
+      const clientIp = '203.0.113.50';
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Client': 'native', 'X-Forwarded-For': clientIp },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_password_changed');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+      expect(typeof events[0]?.fields.userId).toBe('string');
+      expect(events[0]?.fields.ip).toBe(clientIp);
+
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      const dump = JSON.stringify(entries);
+      for (const secret of [
+        SIGNUP_BODY.password,
+        'brand-new-password-9',
+        token,
+        body.tokens?.accessToken ?? 'x-none',
+        body.tokens?.refreshToken ?? 'x-none',
+      ]) {
+        expect(dump).not.toContain(secret);
+      }
+      expect(dump).not.toContain(SIGNUP_BODY.email);
+    });
+
+    it('재확인 실패(403)에는 성공 이벤트가 남지 않는다', async () => {
+      const { logger, security } = capture();
+      const { app } = setup({}, logger);
+      const { token } = await signup(app);
+      await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: 'wrong-password', newPassword: 'new-password-1' }, headers: bearer(token) }),
+      );
+      await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: 'wrong-password' }, headers: bearer(token) }),
+      );
+      // signup의 auth_signup은 남을 수 있다 — 재확인 실패로 계정 보호 성공 이벤트가 생기면 안 된다
+      const names = security().map((e) => e.message);
+      expect(names).not.toContain('auth_password_changed');
+      expect(names).not.toContain('auth_logout_all');
+      expect(names).not.toContain('auth_account_deleted');
+    });
+
+    it('logoutAll → auth_logout_all', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
+      const { token } = await signup(app);
+      const clientIp = '203.0.113.51';
+      const res = await app.request(
+        trpcPath('auth.logoutAll'),
+        postJson({
+          input: undefined,
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Forwarded-For': clientIp },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_logout_all');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+      expect(events[0]?.fields.ip).toBe(clientIp);
+      expect(JSON.stringify(entries)).not.toContain(token);
+    });
+
+    it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
+      const { token } = await signup(app);
+      const clientIp = '203.0.113.52';
+      const res = await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({
+          input: { password: SIGNUP_BODY.password },
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Forwarded-For': clientIp },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_account_deleted');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID, ip: clientIp });
+      expect(typeof events[0]?.fields.userId).toBe('string');
+      const dump = JSON.stringify(entries);
+      expect(dump).not.toContain(SIGNUP_BODY.password);
+      expect(dump).not.toContain(SIGNUP_BODY.email);
+      expect(dump).not.toContain(token);
+    });
   });
 });

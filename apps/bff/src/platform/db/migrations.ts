@@ -251,6 +251,33 @@ const migration0006SessionId: Migration = {
   },
 };
 
+/**
+ * 0007 — 세션 전역 무효화 시각(T051 D, v1.7).
+ *
+ * changePassword·logoutAll이 users.sessions_valid_after를 초 단위로 찍으면,
+ * 그 시각보다 먼저 만들어진 세션(패밀리)과 iat가 이른 액세스 토큰을 거부한다.
+ * Redis 사용자 인덱스에 없는(D 배포 전·경합) 토큰도 끊긴다.
+ * session_created_at은 회전 후에도 패밀리 최초 발급 시각을 유지한다.
+ */
+const migration0007SessionsValidAfter: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('users').addColumn('sessions_valid_after', 'timestamptz').execute();
+    await db.schema.alterTable('refresh_tokens').addColumn('session_created_at', 'timestamptz').execute();
+    await sql`
+      update refresh_tokens as r
+      set session_created_at = s.first
+      from (select session_id, min(created_at) as first from refresh_tokens group by session_id) as s
+      where r.session_id = s.session_id
+    `.execute(db);
+    await sql`alter table refresh_tokens alter column session_created_at set not null`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('refresh_tokens').dropColumn('session_created_at').execute();
+    await db.schema.alterTable('users').dropColumn('sessions_valid_after').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, Migration> = {
   '0001_init': migration0001Init,
@@ -259,6 +286,7 @@ const MIGRATIONS: Record<string, Migration> = {
   '0004_refresh_tokens': migration0004RefreshTokens,
   '0005_reuse_detection': migration0005ReuseDetection,
   '0006_session_id': migration0006SessionId,
+  '0007_sessions_valid_after': migration0007SessionsValidAfter,
 };
 
 export class StaticMigrationProvider implements MigrationProvider {

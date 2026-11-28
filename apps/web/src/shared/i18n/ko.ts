@@ -78,6 +78,7 @@ export const ko = defineMessages<MessageSchema>()({
     },
     create: '만들기',
     nameRequired: '이름을 입력해 주세요.',
+    nameTooLong: ({ max }) => msg`이름은 ${max}자 이하로 입력해 주세요.`,
   },
   projectDetail: {
     badge: '프로젝트',
@@ -93,6 +94,7 @@ export const ko = defineMessages<MessageSchema>()({
     selectProject: '프로젝트 선택',
     createProject: '새 프로젝트 만들기',
     titleRequired: '제목을 입력해 주세요.',
+    titleTooLong: ({ max }) => msg`제목은 ${max}자 이하로 입력해 주세요.`,
   },
   taskDetail: {
     title: '태스크',
@@ -114,14 +116,18 @@ export const ko = defineMessages<MessageSchema>()({
     name: {
       label: '이름',
       placeholder: '이름',
+      tooLong: ({ max }) => msg`이름은 ${max}자 이하로 입력해 주세요.`,
     },
     email: {
       label: '이메일',
       placeholder: 'you@example.com',
+      tooLong: ({ max }) => msg`이메일은 ${max}자 이하로 입력해 주세요.`,
     },
     password: {
       label: '비밀번호',
+      tooLong: ({ max }) => msg`비밀번호는 ${max}자 이하로 입력해 주세요.`,
     },
+    rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
     login: {
       title: '로그인',
       subtitle: '이메일과 비밀번호를 입력해 주세요.',
@@ -159,6 +165,44 @@ export const ko = defineMessages<MessageSchema>()({
       confirm: '로그아웃',
       cancel: '취소',
       error: '로그아웃에 실패했어요. 잠시 후 다시 시도해 주세요.',
+    },
+    security: {
+      label: '보안',
+      currentPassword: '현재 비밀번호',
+      newPassword: '새 비밀번호',
+      cancel: '취소',
+      error: {
+        invalidPassword: '비밀번호가 올바르지 않아요.',
+        rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
+        passwordUnchanged: '새 비밀번호가 현재 비밀번호와 같아요.',
+        unexpected: '문제가 발생했어요. 잠시 후 다시 시도해 주세요.',
+      },
+      changePassword: {
+        action: '비밀번호 변경',
+        title: '비밀번호 변경',
+        description: '변경하면 이 기기를 뺀 모든 기기에서 로그아웃돼요.',
+        submit: '변경하기',
+        currentRequired: '현재 비밀번호를 입력해 주세요.',
+        newTooShort: ({ min }) => msg`새 비밀번호는 ${min}자 이상 입력해 주세요.`,
+        newTooLong: ({ max }) => msg`새 비밀번호는 ${max}자 이하로 입력해 주세요.`,
+        done: '비밀번호를 바꿨어요. 다른 기기는 모두 로그아웃됐어요.',
+      },
+      logoutAll: {
+        action: '모든 기기에서 로그아웃',
+        confirmTitle: '모든 기기에서 로그아웃할까요?',
+        confirmDescription: '이 기기를 포함해 로그인된 모든 기기에서 로그아웃돼요. 잃어버린 기기가 있을 때 써 주세요.',
+        confirm: '모두 로그아웃',
+      },
+      deleteAccount: {
+        action: '계정 삭제',
+        warningTitle: '계정을 삭제할까요?',
+        warningDescription: '모든 태스크와 프로젝트가 함께 삭제되고 되돌릴 수 없어요.',
+        continue: '계속',
+        confirmTitle: '비밀번호를 한 번 더 입력해 주세요',
+        confirmDescription: '확인되면 계정과 모든 데이터가 바로 삭제돼요.',
+        passwordRequired: '비밀번호를 입력해 주세요.',
+        confirm: '영구 삭제',
+      },
     },
   },
   insights: {

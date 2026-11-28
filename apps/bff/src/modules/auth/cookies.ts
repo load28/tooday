@@ -35,11 +35,12 @@ export function serializeRefreshCookie({ config, token }: { config: BffConfig; t
   return serializeAuthCookie({ name: config.refreshCookieName, value: token, config, maxAgeMs: config.refreshAbsoluteTtlMs });
 }
 
-function serializeRemoval(name: string): string {
-  return serialize(name, '', { path: BASE_ATTRIBUTES.path, maxAge: 0 });
+/** 삭제 쿠키도 설정 때와 같은 속성(httpOnly·Secure·SameSite·Path)으로 내려야 브라우저가 같은 쿠키로 보고 지운다. */
+function serializeRemoval(name: string, config: BffConfig): string {
+  return serialize(name, '', { ...BASE_ATTRIBUTES, secure: config.cookieSecure, maxAge: 0 });
 }
 
 /** 로그아웃 — 액세스·리프레시 쿠키를 함께 지운다. */
 export function serializeAuthCookieRemovals(config: BffConfig): string[] {
-  return [serializeRemoval(config.accessCookieName), serializeRemoval(config.refreshCookieName)];
+  return [serializeRemoval(config.accessCookieName, config), serializeRemoval(config.refreshCookieName, config)];
 }

@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  buildLogRecord,
+  createRequestLogger,
+  type Logger,
+  REQUEST_ID_HEADER,
+  renderPrettyLine,
+  resolveRequestId,
+} from '@bff/platform/logging';
+import { Hono } from 'hono';
+
+describe('resolveRequestId', () => {
+  it.each(['abcdefgh', 'req-123_ABC.xyz', 'a'.repeat(64), crypto.randomUUID()])('안전한 형식(%s)은 이어받는다', (id) => {
+    expect(resolveRequestId(id)).toBe(id);
+  });
+
+  it.each([
+    ['짧음(7자)', 'abcdefg'],
+    ['김(65자)', 'a'.repeat(65)],
+    ['개행 주입', 'abcdefgh\nlevel=error'],
+    ['공백', 'abcd efgh'],
+    ['JSON 깨기', 'abcdefgh"}'],
+    ['빈 값', ''],
+  ])('%s은 버리고 새로 만든다', (_label, id) => {
+    const resolved = resolveRequestId(id);
+    expect(resolved).not.toBe(id);
+    expect(resolved).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('헤더가 없으면 새로 만든다', () => {
+    expect(resolveRequestId(undefined)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('createRequestLogger', () => {
+  it('잘못된 X-Request-Id는 로그·응답 모두 새 id로 대체한다', async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log: Logger = { info: (_m, fields = {}) => logged.push(fields), warn: () => {}, error: () => {} };
+    const app = new Hono().use('*', createRequestLogger(log)).get('/', (c) => c.text('ok'));
+    const forged = 'x\r\nlevel=error forged';
+    const res = await app.request('/', { headers: { [REQUEST_ID_HEADER]: encodeURIComponent(forged) } });
+    const echoed = res.headers.get(REQUEST_ID_HEADER);
+    expect(echoed).toMatch(/^[0-9a-f-]{36}$/);
+    expect(logged[0]?.requestId).toBe(echoed);
+  });
+});
+
+describe('buildLogRecord', () => {
+  it('호출자 필드가 level·time·message를 덮어쓰지 못한다', () => {
+    const record = buildLogRecord('info', 'login_failed', { level: 'error', message: 'forged', time: 'x', ok: 1 }, 'T');
+    expect(record.level).toBe('info');
+    expect(record.message).toBe('login_failed');
+    expect(record.time).toBe('T');
+    expect(record.field_level).toBe('error');
+    expect(record.field_message).toBe('forged');
+    expect(record.field_time).toBe('x');
+    expect(record.ok).toBe(1);
+  });
+});
+
+describe('renderPrettyLine', () => {
+  it('값·메시지의 CR/LF를 이스케이프해 한 줄을 지킨다', () => {
+    const line = renderPrettyLine('info', 'login\nfake', { email: 'a@b.c\r\n[error] forged', n: 1 });
+    expect(line).not.toMatch(/[\r\n]/);
+    expect(line).toBe('[info] login\\nfake email=a@b.c\\r\\n[error] forged n=1');
+  });
+});

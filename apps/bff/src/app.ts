@@ -3,10 +3,16 @@ import { requireAuth } from '@bff/modules/auth/middleware';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
 import type { UserReader } from '@bff/modules/user/ports';
+import { getClientIp } from '@bff/platform/client-ip';
 import type { BffConfig } from '@bff/platform/config';
+import { ConnectionLimiter } from '@bff/platform/connection-limiter';
+import { DOMAIN_ERROR_CODES, domainErrorMessage } from '@bff/platform/errors';
 import { errorResponse } from '@bff/platform/http';
+import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '@bff/platform/http-guards';
 import type { Logger } from '@bff/platform/logging';
 import { createLogger, createRequestLogger } from '@bff/platform/logging';
+import type { RateLimiters } from '@bff/platform/rate-limit/ports';
+import { createEmailHasher, logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
 import type { SyncBroker } from '@bff/platform/sync-broker';
 import { trpcResponseMeta } from '@bff/trpc/cache';
 import { createContextFactory } from '@bff/trpc/context';
@@ -28,15 +34,28 @@ export interface AppDeps {
   sync: SyncBroker;
   taskSync: TaskSyncReader;
   logger?: Logger;
+  /** T051-A: 레이트 리미터(장애 모드별). index.ts가 Redis/메모리 중에서 골라 넣는다. */
+  rateLimiters: RateLimiters;
+  /** T051-A: SSE 연결 레지스트리. 미지정이면 createApp이 만든다. D는 closeAllForUser를 쓴다. */
+  sseConnections?: ConnectionLimiter;
 }
+
+/** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
+export const SSE_LIMIT_RETRY_AFTER_SECONDS = 30;
+const SSE_PING_INTERVAL_MS = 25_000;
 
 export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
+  const hashEmail = createEmailHasher(deps.config.emailHashSecret);
+  const sseConnections = deps.sseConnections ?? new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
   const app = new Hono();
 
   if (deps.config.logRequests) {
     app.use('*', createRequestLogger(log));
   }
+
+  // 보안 헤더는 404·413·에러 응답까지 모든 응답에 붙도록 가장 먼저 건다
+  app.use('*', bffSecureHeaders(deps.config));
 
   // 쿠키 인증에는 credentials CORS가 필수
   app.use(
@@ -45,8 +64,15 @@ export function createApp(deps: AppDeps) {
       origin: deps.config.allowedOrigins,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization'],
+      // 429 응답의 남은 대기 시간을 웹이 읽을 수 있게 노출
+      exposeHeaders: ['Retry-After'],
     }),
   );
+
+  // 경계 방어: 바디 상한 → 쿠키 요청 Origin 검사(CSRF) → tRPC POST는 JSON만
+  app.use('*', requestBodyLimit(deps.config));
+  app.use('*', cookieOriginGuard(deps.config, log));
+  app.use(`${TRPC_ENDPOINT}/*`, jsonOnlyPost());
 
   app.notFound((c) => errorResponse({ c, status: 404, code: 'NOT_FOUND', message: '요청한 리소스를 찾을 수 없습니다.' }));
   app.onError((error, c) => {
@@ -58,13 +84,31 @@ export function createApp(deps: AppDeps) {
     return errorResponse({ c, status: 500, code: 'INTERNAL_ERROR', message: '서버 오류가 발생했습니다.' });
   });
 
+  // T051-A v1.4: 옛 웹이 auth.logout을 body 없이 호출해도 tRPC JSON 파서가 EOF로 400을 내지 않게,
+  // 빈 body를 `{}`로 채운다. `{}`와 `{ refreshToken }`은 그대로 통과한다.
+  app.use(`${TRPC_ENDPOINT}/auth.logout`, async (c, next) => {
+    if (c.req.method === 'POST') {
+      const text = await c.req.raw.clone().text();
+      if (text.trim() === '') {
+        // Hono 런타임은 bodyCache.text에 Promise<string>을 담지만, 공개 타입은 Body 메서드라 단언이 필요하다
+        (c.req.bodyCache as { text?: Promise<string> }).text = Promise.resolve('{}');
+      }
+    }
+    await next();
+  });
+
   app.use(
     `${TRPC_ENDPOINT}/*`,
     trpcServer({
       endpoint: TRPC_ENDPOINT,
-      router: createAppRouter(deps),
-      createContext: createContextFactory(deps),
+      router: createAppRouter({ ...deps, hashEmail }),
+      createContext: createContextFactory({ ...deps, logger: log, sseConnections }),
       responseMeta: trpcResponseMeta,
+      // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
+      onError: ({ error, path }) => {
+        if (error.code !== 'INTERNAL_SERVER_ERROR') return;
+        log.error('trpc_internal_error', { path, message: error.message, stack: error.stack });
+      },
     }),
   );
 
@@ -75,20 +119,65 @@ export function createApp(deps: AppDeps) {
     requireAuth({
       accessTokens: deps.accessTokens,
       refreshTokens: deps.refreshTokens,
+      users: deps.users,
       cookieName: deps.config.accessCookieName,
     }),
     (c) => {
       const userId = c.get('auth').userId;
-      return streamSSE(c, async (stream) => {
-        const unsubscribe = deps.sync.subscribe(userId, () => {
-          void stream.writeSSE({ event: 'change', data: '' });
+      // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 넘으면 429.
+      const lease = sseConnections.tryAcquire(userId);
+      if (!lease) {
+        logSecurityEvent(log, 'rate_limited', {
+          ip: getClientIp(c, deps.config),
+          requestId: requestIdOf(c),
+          userId,
+          rule: 'sseConnections',
+          path: SYNC_EVENTS_PATH,
         });
-        stream.onAbort(() => unsubscribe());
-        // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
-        await stream.writeSSE({ event: 'change', data: '' });
-        while (!stream.aborted) {
-          await stream.sleep(25_000);
-          await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
+        c.header('Retry-After', String(SSE_LIMIT_RETRY_AFTER_SECONDS));
+        return errorResponse({
+          c,
+          status: 429,
+          code: DOMAIN_ERROR_CODES.RATE_LIMITED,
+          message: domainErrorMessage(DOMAIN_ERROR_CODES.RATE_LIMITED),
+        });
+      }
+      // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 폐기된 세션의
+      // 스트림이 계속 열려 있지 않게. 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
+      const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
+      return streamSSE(c, async (stream) => {
+        lease.onClose(() => stream.abort());
+        let stopListening: (() => void) | null = null;
+        // 구독 해제도 한 번만 — 두 번 부르면 같은 사용자의 새 구독 집합을 지울 수 있다.
+        const unsubscribe = () => {
+          stopListening?.();
+          stopListening = null;
+        };
+        // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 카운트를 정확히 한 번 반환한다.
+        stream.onAbort(() => {
+          unsubscribe();
+          lease.release();
+        });
+        try {
+          stopListening = deps.sync.subscribe(userId, () => {
+            void stream.writeSSE({ event: 'change', data: '' });
+          });
+          const closeAt = Date.now() + maxLifetimeMs;
+          // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
+          await stream.writeSSE({ event: 'change', data: '' });
+          while (!stream.aborted) {
+            const remaining = closeAt - Date.now();
+            if (remaining <= 0) break;
+            await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
+            if (stream.aborted || Date.now() >= closeAt) break;
+            await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
+          }
+        } catch (error) {
+          // 내부 메시지를 스트림(클라이언트)으로 흘리지 않고 서버 로그에만 남긴다
+          log.error('sse_stream_error', { message: error instanceof Error ? error.message : String(error) });
+        } finally {
+          unsubscribe();
+          lease.release();
         }
       });
     },

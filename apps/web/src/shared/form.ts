@@ -7,6 +7,8 @@ import { type Messages, useT } from '@/shared/i18n';
 export const TRPC_ERROR_CODES = {
   conflict: 'CONFLICT',
   unauthorized: 'UNAUTHORIZED',
+  /** T051-A: 레이트 리밋(429) */
+  tooManyRequests: 'TOO_MANY_REQUESTS',
 } as const;
 
 export type TrpcErrorCode = (typeof TRPC_ERROR_CODES)[keyof typeof TRPC_ERROR_CODES];

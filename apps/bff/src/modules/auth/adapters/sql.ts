@@ -1,4 +1,5 @@
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import { verifyPasswordUniformly } from '@bff/modules/auth/password';
+import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
@@ -18,7 +19,7 @@ export class SqlUserStore implements UserStore {
     const user: User = { id: newId(), email: normalizedEmail, name };
     await this.db
       .insertInto('users')
-      .values({ ...user, password_hash: await Bun.password.hash(password) })
+      .values({ ...user, password_hash: await Bun.password.hash(password), sessions_valid_after: null })
       .execute();
     return user;
   }
@@ -29,9 +30,44 @@ export class SqlUserStore implements UserStore {
       .select(['id', 'email', 'name', 'password_hash'])
       .where('email', '=', email.trim().toLowerCase())
       .executeTakeFirst();
-    if (!row) return null;
-    const valid = await Bun.password.verify(password, row.password_hash);
-    return valid ? { id: row.id, email: row.email, name: row.name } : null;
+    // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
+    const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null);
+    return valid && row ? { id: row.id, email: row.email, name: row.name } : null;
+  }
+
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
+    const row = await this.db.selectFrom('users').select('password_hash').where('id', '=', userId).executeTakeFirst();
+    if (!row) return false;
+    return Bun.password.verify(password, row.password_hash);
+  }
+
+  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
+    await this.db
+      .updateTable('users')
+      .set({ password_hash: await Bun.password.hash(newPassword) })
+      .where('id', '=', userId)
+      .execute();
+  }
+
+  async deleteById(userId: string): Promise<boolean> {
+    // tasks·projects·sync_counters·refresh_tokens는 users FK on delete cascade로 함께 지워진다.
+    const rows = await this.db.deleteFrom('users').where('id', '=', userId).returning('id').execute();
+    return rows.length > 0;
+  }
+
+  async getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }> {
+    const row = await this.db.selectFrom('users').select('sessions_valid_after').where('id', '=', userId).executeTakeFirst();
+    if (!row) return { exists: false, validAfterSeconds: null };
+    const at = row.sessions_valid_after;
+    return { exists: true, validAfterSeconds: at ? Math.floor(at.getTime() / 1000) : null };
+  }
+
+  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
+    await this.db
+      .updateTable('users')
+      .set({ sessions_valid_after: new Date(validAfterSeconds * 1000) })
+      .where('id', '=', userId)
+      .execute();
   }
 }
 
@@ -54,16 +90,17 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       sessionId: newId(),
       expiresAt: now + this.idleTtlMs,
       absoluteExpiresAt: now + this.absoluteTtlMs,
+      sessionCreatedAt: now,
     };
     await this.db.insertInto('refresh_tokens').values(this.toRow(token)).execute();
     return token;
   }
 
-  async rotate(token: string): Promise<RefreshToken | null> {
+  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const row = await this.db
       .selectFrom('refresh_tokens')
-      .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at'])
+      .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at', 'session_created_at'])
       .where('token_hash', '=', hashRefreshToken(token))
       .executeTakeFirst();
     if (!row) return null;
@@ -71,6 +108,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
     if (row.superseded_at !== null) {
       await this.revokeSession(row.session_id);
+      hooks?.onReuseDetected?.({ userId: row.user_id, sessionId: row.session_id });
       return null;
     }
 
@@ -86,6 +124,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       sessionId: row.session_id,
       expiresAt: Math.min(now + this.idleTtlMs, row.absolute_expires_at.getTime()),
       absoluteExpiresAt: row.absolute_expires_at.getTime(),
+      sessionCreatedAt: row.session_created_at.getTime(),
     };
     // 옛 토큰 supersede 마킹 + 새 토큰 발급을 한 트랜잭션으로 — 회전은 원자적이어야 한다.
     // (옛 토큰은 지우지 않고 남겨 재사용 탐지에 쓰고, 만료 시 스윕이 청소한다.)
@@ -107,6 +146,11 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       .where('token_hash', '=', hashRefreshToken(token))
       .executeTakeFirst();
     if (row) await this.revokeSession(row.session_id);
+  }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    // refresh_tokens_user_id 인덱스(옛 sessions_user_id)를 탄다.
+    await this.db.deleteFrom('refresh_tokens').where('user_id', '=', userId).execute();
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {
@@ -143,6 +187,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       expires_at: new Date(token.expiresAt),
       absolute_expires_at: new Date(token.absoluteExpiresAt),
       superseded_at: null,
+      session_created_at: new Date(token.sessionCreatedAt),
     };
   }
 }

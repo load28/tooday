@@ -1,5 +1,11 @@
 import { revalidateLogic, useForm } from '@tanstack/react-form';
-import { type CreateProjectRequest, createProjectRequestSchema, PROJECT_COLORS, type Project } from '@tooday/shared';
+import {
+  type CreateProjectRequest,
+  createProjectRequestSchema,
+  PROJECT_COLORS,
+  PROJECT_NAME_MAX_LENGTH,
+  type Project,
+} from '@tooday/shared';
 import { Check } from 'lucide-react';
 import * as v from 'valibot';
 import { useTaskAction } from '@/entities/task/context';
@@ -46,7 +52,10 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
   const t = useT();
 
   const messages = useFormMessages(projectFormSchema, (t) => ({
-    name: { min_length: t.projectNew.nameRequired },
+    name: {
+      min_length: t.projectNew.nameRequired,
+      max_length: t.projectNew.nameTooLong({ max: PROJECT_NAME_MAX_LENGTH }),
+    },
   }));
 
   const form = useForm({
@@ -80,6 +89,7 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
               autoFocus
               label={t.projectNew.nameLabel}
               name="name"
+              maxLength={PROJECT_NAME_MAX_LENGTH}
               placeholder={t.projectNew.namePlaceholder}
               value={field.state.value}
               onBlur={field.handleBlur}

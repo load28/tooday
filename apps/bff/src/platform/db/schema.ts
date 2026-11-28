@@ -6,6 +6,8 @@ export interface UsersTable {
   email: string;
   name: string;
   password_hash: string;
+  /** changePassword·logoutAll 이후 이 시각(초 단위)보다 이른 세션·액세스를 거부 (T051 D v1.7) */
+  sessions_valid_after: Date | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -22,6 +24,8 @@ export interface RefreshTokensTable {
   absolute_expires_at: Date;
   /** 회전으로 폐기된 시각. NULL이면 활성 토큰. 재사용 탐지를 위해 만료까지 보존한다 */
   superseded_at: Date | null;
+  /** 세션(패밀리) 최초 발급 시각 — 회전해도 바뀌지 않는다. sessions_valid_after 비교에 쓴다 */
+  session_created_at: Date;
   created_at: Generated<Date>;
 }
 

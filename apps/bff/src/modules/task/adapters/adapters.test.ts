@@ -7,7 +7,9 @@ import {
 } from '@bff/modules/task/adapters/memory';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS, type UserQuotas } from '@bff/platform/config';
 import { testDatabase } from '@bff/platform/db/testing';
+import { DomainError } from '@bff/platform/errors';
 
 interface Stores {
   projects: ProjectStore;
@@ -19,16 +21,16 @@ interface Stores {
 
 interface Implementation {
   name: string;
-  make: () => Promise<Stores>;
+  make: (quotas?: UserQuotas) => Promise<Stores>;
 }
 
 const IMPLEMENTATIONS: Implementation[] = [
   {
     name: 'memory',
-    make: async () => {
+    make: async (quotas = DEFAULT_USER_QUOTAS) => {
       const counter = new InMemorySyncCounter();
-      const tasks = new InMemoryTaskStore(counter);
-      const projects = new InMemoryProjectStore(counter);
+      const tasks = new InMemoryTaskStore(counter, quotas.tasksPerUser);
+      const projects = new InMemoryProjectStore(counter, quotas.projectsPerUser);
       return {
         projects,
         tasks,
@@ -39,11 +41,11 @@ const IMPLEMENTATIONS: Implementation[] = [
   },
   {
     name: 'sql(pglite)',
-    make: async () => {
+    make: async (quotas = DEFAULT_USER_QUOTAS) => {
       const db = await testDatabase();
       return {
-        projects: new SqlProjectStore(db),
-        tasks: new SqlTaskStore(db),
+        projects: new SqlProjectStore(db, quotas.projectsPerUser),
+        tasks: new SqlTaskStore(db, quotas.tasksPerUser),
         taskSync: new SqlTaskSyncReader(db),
         seedUser: async (id) => {
           await db
@@ -70,8 +72,8 @@ const TASK_INPUT = {
 
 for (const { name, make } of IMPLEMENTATIONS) {
   describe(`task 스토어 포트 계약 — ${name}`, () => {
-    async function setup(): Promise<Stores> {
-      const stores = await make();
+    async function setup(quotas?: UserQuotas): Promise<Stores> {
+      const stores = await make(quotas);
       await stores.seedUser(USER_A);
       await stores.seedUser(USER_B);
       return stores;
@@ -283,6 +285,39 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const task = await stores.tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
         await stores.tasks.update({ userId: USER_A, id: task.id, patch: { status: 'doing' } });
         expect((await stores.tasks.listOverdue({ userId: USER_A, before: '2026-07-02', limit: 20 })).count).toBe(1);
+      });
+    });
+
+    describe('사용자별 쿼터 (T051 C)', () => {
+      const isQuotaExceeded = (error: unknown) => error instanceof DomainError && error.code === 'QUOTA_EXCEEDED';
+
+      it('삭제되지 않은 태스크가 쿼터만큼 있으면 생성은 QUOTA_EXCEEDED, 삭제하면 다시 가능하다', async () => {
+        const { tasks } = await setup({ tasksPerUser: 2, projectsPerUser: 200 });
+        const first = await tasks.create(TASK_INPUT);
+        await tasks.create(TASK_INPUT);
+        expect(await tasks.create(TASK_INPUT).catch(isQuotaExceeded)).toBe(true);
+
+        expect(await tasks.remove({ userId: USER_A, id: first.id })).toBe(true);
+        expect((await tasks.create(TASK_INPUT)).title).toBe(TASK_INPUT.title);
+        // 다른 사용자는 별도 카운트
+        expect((await tasks.create({ ...TASK_INPUT, userId: USER_B })).title).toBe(TASK_INPUT.title);
+      });
+
+      it('프로젝트가 쿼터만큼 있으면 생성은 QUOTA_EXCEEDED', async () => {
+        const { projects } = await setup({ tasksPerUser: 10_000, projectsPerUser: 2 });
+        await projects.create({ userId: USER_A, name: 'a', color: 'blue' });
+        await projects.create({ userId: USER_A, name: 'b', color: 'blue' });
+        expect(await projects.create({ userId: USER_A, name: 'c', color: 'blue' }).catch(isQuotaExceeded)).toBe(true);
+        expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).name).toBe('c');
+      });
+
+      // PGlite는 연결이 하나라 동시 트랜잭션이 한 세션에 섞여 유저 advisory lock이 직렬화하지 못한다
+      // (PostgreSQL 풀에서는 withUserSyncSeq의 잠금이 검사·삽입을 직렬화한다). 그래서 경합 검증은 메모리만.
+      it.skipIf(name !== 'memory')('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
+        const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
+        const results = await Promise.allSettled(Array.from({ length: 8 }, () => tasks.create(TASK_INPUT)));
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3);
+        expect(results.filter((result) => result.status === 'rejected' && isQuotaExceeded(result.reason))).toHaveLength(5);
       });
     });
   });

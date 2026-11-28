@@ -17,6 +17,8 @@ export interface AppRouterDeps {
   projects: ProjectStore;
   sync: SyncBroker;
   taskSync: TaskSyncReader;
+  /** T051-A: 이메일 식별자 HMAC */
+  hashEmail(email: string): string;
 }
 
 export function createAppRouter(deps: AppRouterDeps) {

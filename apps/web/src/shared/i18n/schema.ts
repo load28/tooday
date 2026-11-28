@@ -81,6 +81,7 @@ export interface MessageSchema {
     };
     create: Msg;
     nameRequired: Msg;
+    nameTooLong: Msg<'max'>;
   };
   projectDetail: {
     badge: Msg;
@@ -96,6 +97,7 @@ export interface MessageSchema {
     selectProject: Msg;
     createProject: Msg;
     titleRequired: Msg;
+    titleTooLong: Msg<'max'>;
   };
   taskDetail: {
     title: Msg;
@@ -117,14 +119,19 @@ export interface MessageSchema {
     name: {
       label: Msg;
       placeholder: Msg;
+      tooLong: Msg<'max'>;
     };
     email: {
       label: Msg;
       placeholder: Msg;
+      tooLong: Msg<'max'>;
     };
     password: {
       label: Msg;
+      tooLong: Msg<'max'>;
     };
+    /** T051-A: 로그인·가입 429 */
+    rateLimited: Msg;
     login: {
       title: Msg;
       subtitle: Msg;
@@ -162,6 +169,45 @@ export interface MessageSchema {
       confirm: Msg;
       cancel: Msg;
       error: Msg;
+    };
+    // 계정 보호 (T051 D)
+    security: {
+      label: Msg;
+      currentPassword: Msg;
+      newPassword: Msg;
+      cancel: Msg;
+      error: {
+        invalidPassword: Msg;
+        rateLimited: Msg;
+        passwordUnchanged: Msg;
+        unexpected: Msg;
+      };
+      changePassword: {
+        action: Msg;
+        title: Msg;
+        description: Msg;
+        submit: Msg;
+        currentRequired: Msg;
+        newTooShort: Msg<'min'>;
+        newTooLong: Msg<'max'>;
+        done: Msg;
+      };
+      logoutAll: {
+        action: Msg;
+        confirmTitle: Msg;
+        confirmDescription: Msg;
+        confirm: Msg;
+      };
+      deleteAccount: {
+        action: Msg;
+        warningTitle: Msg;
+        warningDescription: Msg;
+        continue: Msg;
+        confirmTitle: Msg;
+        confirmDescription: Msg;
+        passwordRequired: Msg;
+        confirm: Msg;
+      };
     };
   };
   // 인사이트(패턴 분석) 화면 — 진단 문구는 서버가 kind + params만 주고 여기서 조립한다.

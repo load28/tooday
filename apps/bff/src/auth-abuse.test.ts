@@ -1,0 +1,569 @@
+/**
+ * T051-A 인증·남용 방지 통합 테스트 — 실제 Hono 앱(createApp)에 요청을 보내 검증한다.
+ * 레이트 리밋(로그인·가입·리프레시·전역), 429 + Retry-After, 웹/네이티브 토큰 응답 분기,
+ * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
+ */
+import { describe, expect, it } from 'bun:test';
+import { createApp } from '@bff/app';
+import { createAccessTokenService } from '@bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import {
+  InMemoryProjectStore,
+  InMemorySyncCounter,
+  InMemoryTaskStore,
+  InMemoryTaskSyncReader,
+} from '@bff/modules/task/adapters/memory';
+import {
+  type BffConfig,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+  type RateLimitsConfig,
+} from '@bff/platform/config';
+import { ConnectionLimiter } from '@bff/platform/connection-limiter';
+import type { Logger } from '@bff/platform/logging';
+import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
+import { createEmailHasher } from '@bff/platform/security-events';
+import type { SyncBroker } from '@bff/platform/sync-broker';
+import { InMemorySyncBroker } from '@bff/platform/sync-broker';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+
+const JWT_SECRET = 'test-secret';
+const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
+const EMAIL = 'abuse-test@tooday.app';
+const PASSWORD = 'correct-horse-battery';
+
+interface LogLine {
+  level: string;
+  message: string;
+  fields?: Record<string, unknown>;
+}
+
+function setup({
+  rateLimits = {},
+  overrides = {},
+  sync,
+}: {
+  rateLimits?: Partial<RateLimitsConfig>;
+  overrides?: Partial<BffConfig>;
+  sync?: SyncBroker;
+} = {}) {
+  const config: BffConfig = {
+    port: 0,
+    allowedOrigins: ['http://localhost:3000'],
+    accessCookieName: 'tooday_access',
+    refreshCookieName: 'tooday_refresh',
+    cookieSecure: false,
+    jwtSecret: JWT_SECRET,
+    emailHashSecret: EMAIL_HASH_SECRET,
+    accessTtlMs: 60_000,
+    refreshIdleTtlMs: 60_000,
+    refreshAbsoluteTtlMs: 120_000,
+    databaseUrl: null,
+    pgliteDataDir: 'memory://',
+    pgPoolSize: 1,
+    redisUrl: null,
+    logFormat: 'json',
+    logRequests: false,
+    // XFF 오른쪽 1번째를 클라이언트 IP로 — 테스트가 요청마다 IP를 고를 수 있게
+    trustedProxyHops: 1,
+    rateLimits: { ...DEFAULT_RATE_LIMITS, ...rateLimits },
+    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
+    isProduction: false,
+    bodyLimitBytes: 100 * 1024,
+    pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    quotas: DEFAULT_USER_QUOTAS,
+    ...overrides,
+  };
+  const lines: LogLine[] = [];
+  const logger: Logger = {
+    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+  };
+  const users = new InMemoryUserStore();
+  const counter = new InMemorySyncCounter();
+  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const limiter = new MemoryRateLimiter();
+  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+  const app = createApp({
+    config,
+    users,
+    userReader: users,
+    refreshTokens: new InMemoryRefreshTokenStore({
+      idleTtlMs: config.refreshIdleTtlMs,
+      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+    }),
+    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+    tasks,
+    projects,
+    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+    sync: sync ?? new InMemorySyncBroker(),
+    logger,
+    rateLimiters: { memory: limiter, open: limiter },
+    sseConnections,
+  });
+  return { app, config, lines, limiter, sseConnections };
+}
+
+type TestApp = ReturnType<typeof setup>['app'];
+
+const path = (procedure: string) => `${TRPC_ENDPOINT}/${procedure}`;
+const NATIVE = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
+
+function post(input: unknown, { ip = '1.1.1.1', headers = {} }: { ip?: string; headers?: Record<string, string> } = {}) {
+  return {
+    method: 'POST',
+    // 브라우저처럼 Origin을 싣는다 — 쿠키 요청 CSRF 검사(B)를 통과하는 기본값
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000', 'X-Forwarded-For': ip, ...headers },
+    body: JSON.stringify(input),
+  };
+}
+
+async function data(res: Response): Promise<Record<string, unknown>> {
+  const body = (await res.json()) as { result: { data: Record<string, unknown> } };
+  return body.result.data;
+}
+
+async function nativeSignup(app: TestApp, { email = EMAIL, ip = '9.9.9.9' } = {}) {
+  const res = await app.request(
+    path('auth.signup'),
+    post({ email, password: PASSWORD, name: '테스터' }, { ip, headers: NATIVE }),
+  );
+  expect(res.status).toBe(200);
+  const body = await data(res);
+  return { accessToken: String(body.accessToken), refreshToken: String(body.refreshToken), user: body.user as { id: string } };
+}
+
+function login(app: TestApp, { ip = '1.1.1.1', email = EMAIL, password = 'wrong-password' } = {}) {
+  return app.request(path('auth.login'), post({ email, password }, { ip }));
+}
+
+describe('auth.login 레이트 리밋', () => {
+  it('IP당 20회/분: 21번째 시도는 429 + Retry-After(초)', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 20; i++) {
+      // 이메일 한도(10)에 먼저 걸리지 않게 이메일을 바꿔 가며 시도
+      const res = await login(app, { email: `user${i}@tooday.app` });
+      expect(res.status).toBe(401);
+    }
+    const res = await login(app, { email: 'user-x@tooday.app' });
+    expect(res.status).toBe(429);
+    const retryAfter = Number(res.headers.get('retry-after'));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    const body = (await res.json()) as { error: { data: { code: string } } };
+    expect(body.error.data.code).toBe('TOO_MANY_REQUESTS');
+    // 다른 IP는 영향 없음
+    expect((await login(app, { ip: '2.2.2.2', email: 'user-y@tooday.app' })).status).toBe(401);
+  });
+
+  it('(이메일, IP) 쌍 10회/15분: 같은 IP의 11번째는 429, 다른 IP의 피해자는 잠기지 않는다', async () => {
+    const { app } = setup();
+    await nativeSignup(app, { email: EMAIL, ip: '9.9.9.9' });
+    for (let i = 0; i < 10; i++) {
+      expect((await login(app, { ip: '1.1.1.1' })).status).toBe(401);
+    }
+    const blocked = await login(app, { ip: '1.1.1.1', email: `  ${EMAIL.toUpperCase()} ` });
+    expect(blocked.status).toBe(429);
+    const retryAfter = Number(blocked.headers.get('retry-after'));
+    expect(retryAfter).toBeGreaterThan(60);
+    expect(retryAfter).toBeLessThanOrEqual(15 * 60);
+    // 공격자가 10번을 써도 피해자 본인 IP에서는 통과한다
+    const victim = await login(app, { ip: '2.2.2.2', password: PASSWORD });
+    expect(victim.status).toBe(200);
+  });
+
+  it('이메일 단독 한도(100/15분): 여러 IP로 나눠도 전체를 합쳐 넘으면 429', async () => {
+    const { app } = setup({
+      rateLimits: {
+        loginEmailIp: { limit: 1000, windowMs: 15 * 60 * 1000 },
+        loginEmail: { limit: 5, windowMs: 15 * 60 * 1000 },
+        loginIp: { limit: 1000, windowMs: 60 * 1000 },
+      },
+    });
+    for (let i = 0; i < 5; i++) {
+      expect((await login(app, { ip: `10.0.0.${i}` })).status).toBe(401);
+    }
+    const res = await login(app, { ip: '10.0.0.99' });
+    expect(res.status).toBe(429);
+  });
+
+  it('한도에 걸린 시도는 비밀번호가 맞아도 429 — 검증(argon2)에 닿기 전에 막는다', async () => {
+    const { app } = setup({ rateLimits: { loginEmailIp: { limit: 1, windowMs: 60_000 } } });
+    await nativeSignup(app);
+    expect((await login(app)).status).toBe(401);
+    expect((await login(app, { password: PASSWORD })).status).toBe(429);
+  });
+
+  it('IPv6는 /64 단위로 묶여, 같은 프리픽스의 다른 주소가 한도를 공유한다', async () => {
+    const { app } = setup({ rateLimits: { loginIp: { limit: 2, windowMs: 60_000 } } });
+    expect((await login(app, { ip: '2001:db8:aaaa:bbbb::1', email: 'a@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '2001:db8:aaaa:bbbb:cccc::2', email: 'b@tooday.app' })).status).toBe(401);
+    const third = await login(app, { ip: '2001:db8:aaaa:bbbb::ffff', email: 'c@tooday.app' });
+    expect(third.status).toBe(429);
+    // 다른 /64는 영향 없음
+    expect((await login(app, { ip: '2001:db8:aaaa:cccc::1', email: 'd@tooday.app' })).status).toBe(401);
+    // IPv4-mapped는 IPv4 키와 같다
+    expect((await login(app, { ip: '::ffff:198.51.100.1', email: 'e@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '198.51.100.1', email: 'f@tooday.app' })).status).toBe(401);
+    expect((await login(app, { ip: '::ffff:c633:6401', email: 'g@tooday.app' })).status).toBe(429);
+  });
+
+  it('이메일 한도 키는 원문 이메일이 아니라 HMAC 해시로 저장되고, 쌍 키는 /64 IP를 쓴다', async () => {
+    const { app, limiter } = setup();
+    await login(app, { ip: '2001:db8:aaaa:bbbb::1' });
+    const keys = limiter.keys();
+    expect(keys.some((key) => key.includes(EMAIL) || key.toLowerCase().includes('abuse-test'))).toBe(false);
+    const emailHash = createEmailHasher(EMAIL_HASH_SECRET)(EMAIL);
+    expect(emailHash).not.toBe(createEmailHasher(JWT_SECRET)(EMAIL));
+    expect(keys).toContain(`loginEmail:${emailHash}`);
+    expect(keys).toContain(`loginEmailIp:${emailHash}:2001:db8:aaaa:bbbb::/64`);
+  });
+
+  it('보안 로그의 ip는 /64로 묶지 않은 원래 주소다', async () => {
+    const { app, lines } = setup();
+    const rawIp = '2001:db8:aaaa:bbbb::1';
+    await login(app, { ip: rawIp });
+    const failed = lines.find((l) => l.message === 'auth_login_failed');
+    expect(failed?.fields).toMatchObject({ ip: rawIp });
+    expect(JSON.stringify(failed)).not.toContain('2001:db8:aaaa:bbbb::/64');
+  });
+});
+
+describe('auth.signup·refresh 레이트 리밋', () => {
+  it('가입은 IP당 5회/시간: 6번째는 429 + Retry-After', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 5; i++) {
+      const res = await app.request(path('auth.signup'), post({ email: `s${i}@tooday.app`, password: PASSWORD, name: 'n' }));
+      expect(res.status).toBe(200);
+    }
+    const res = await app.request(path('auth.signup'), post({ email: 's6@tooday.app', password: PASSWORD, name: 'n' }));
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(60);
+  });
+
+  it('리프레시는 IP당 60회/분: 61번째는 429', async () => {
+    const { app } = setup();
+    for (let i = 0; i < 60; i++) {
+      expect((await app.request(path('auth.refresh'), post({}))).status).toBe(401);
+    }
+    const res = await app.request(path('auth.refresh'), post({}));
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).not.toBeNull();
+  });
+});
+
+describe('그 외 tRPC 전역 한도', () => {
+  it('익명은 IP당 한도(기본 300/분)를 넘으면 429', async () => {
+    const { app } = setup({ rateLimits: { trpcAnon: { limit: 3, windowMs: 60_000 } } });
+    for (let i = 0; i < 3; i++) {
+      expect((await app.request(path('task.snapshot'), { headers: { 'X-Forwarded-For': '3.3.3.3' } })).status).toBe(401);
+    }
+    const res = await app.request(path('task.snapshot'), { headers: { 'X-Forwarded-For': '3.3.3.3' } });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).not.toBeNull();
+  });
+
+  it('익명 IP 한도는 pub.*·auth.getCurrentUser에 걸지 않는다 (SSR이 서버 IP 하나로 부름)', async () => {
+    const { app } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
+    for (let i = 0; i < 5; i++) {
+      const headers = { 'X-Forwarded-For': '4.4.4.4' };
+      expect((await app.request(path('auth.getCurrentUser'), { headers })).status).toBe(200);
+      expect((await app.request(path('pub.appConfig'), { headers })).status).toBe(200);
+    }
+  });
+
+  it('인증 사용자는 userId당 한도(기본 600/분) — IP를 바꿔도 같이 센다', async () => {
+    const { app } = setup({ rateLimits: { trpcUser: { limit: 2, windowMs: 60_000 } } });
+    const { accessToken } = await nativeSignup(app);
+    const auth = (ip: string) => ({ headers: { Authorization: `Bearer ${accessToken}`, 'X-Forwarded-For': ip } });
+    expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.1'))).status).toBe(200);
+    expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.2'))).status).toBe(200);
+    expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.3'))).status).toBe(429);
+  });
+});
+
+describe('토큰 응답 분기 (스펙 v1.2)', () => {
+  it('웹(헤더 없음) login·signup은 본문에 user만, 토큰은 쿠키로만', async () => {
+    const { app } = setup();
+    const signup = await app.request(path('auth.signup'), post({ email: EMAIL, password: PASSWORD, name: '웹' }));
+    const signupBody = await data(signup);
+    expect(Object.keys(signupBody)).toEqual(['user']);
+    expect(signup.headers.getSetCookie().join('\n')).toContain('tooday_refresh=');
+
+    const res = await login(app, { password: PASSWORD });
+    const body = await data(res);
+    expect(Object.keys(body)).toEqual(['user']);
+    const cookies = res.headers.getSetCookie().join('\n');
+    expect(cookies).toContain('tooday_access=');
+    expect(cookies).toContain('tooday_refresh=');
+  });
+
+  it('네이티브(X-Client: native)는 본문에도 토큰 쌍을 받는다', async () => {
+    const { app } = setup();
+    const { accessToken, refreshToken } = await nativeSignup(app);
+    expect(accessToken.split('.')).toHaveLength(3);
+    expect(refreshToken.length).toBeGreaterThan(20);
+    const res = await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE }));
+    expect(Object.keys(await data(res)).sort()).toEqual(['accessToken', 'refreshToken', 'user']);
+  });
+
+  it('웹 refresh는 { ok: true }만, 네이티브 refresh는 새 토큰 쌍도', async () => {
+    const { app, config } = setup();
+    const { refreshToken } = await nativeSignup(app);
+    const web = await app.request(
+      path('auth.refresh'),
+      post({}, { headers: { Cookie: `${config.refreshCookieName}=${refreshToken}` } }),
+    );
+    expect(web.status).toBe(200);
+    expect(await data(web)).toEqual({ ok: true });
+    const rotatedCookie = web.headers.getSetCookie().find((c) => c.startsWith(`${config.refreshCookieName}=`)) ?? '';
+    const rotated = rotatedCookie.split(';')[0]?.split('=')[1] ?? '';
+
+    const native = await app.request(path('auth.refresh'), post({ refreshToken: rotated }, { headers: NATIVE }));
+    expect(native.status).toBe(200);
+    const nativeBody = await data(native);
+    expect(nativeBody.ok).toBe(true);
+    expect(typeof nativeBody.accessToken).toBe('string');
+    expect(typeof nativeBody.refreshToken).toBe('string');
+  });
+});
+
+describe('입력 상한 (auth.ts)', () => {
+  it('가입 비밀번호는 128자까지, 129자는 400', async () => {
+    const { app } = setup();
+    const ok = await app.request(path('auth.signup'), post({ email: 'len@tooday.app', password: 'a'.repeat(128), name: 'n' }));
+    expect(ok.status).toBe(200);
+    const tooLong = await app.request(
+      path('auth.signup'),
+      post({ email: 'len2@tooday.app', password: 'a'.repeat(129), name: 'n' }),
+    );
+    expect(tooLong.status).toBe(400);
+  });
+
+  it('로그인은 1024자까지 받아 기존 장문 비밀번호 사용자를 잠그지 않고, 1025자는 400', async () => {
+    const { app } = setup();
+    await nativeSignup(app, { email: 'len-login@tooday.app' });
+    // 129자는 가입 상한을 넘지만 로그인 스키마는 통과한다 — 사용자를 못 찾거나 비밀번호가 틀려 401
+    const longExisting = await app.request(
+      path('auth.login'),
+      post({ email: 'len-login@tooday.app', password: 'a'.repeat(129) }),
+    );
+    expect(longExisting.status).toBe(401);
+    const atLimit = await app.request(path('auth.login'), post({ email: 'len-login@tooday.app', password: 'a'.repeat(1024) }));
+    expect(atLimit.status).toBe(401);
+    const over = await app.request(path('auth.login'), post({ email: 'len-login@tooday.app', password: 'a'.repeat(1025) }));
+    expect(over.status).toBe(400);
+  });
+
+  it('refresh·logout의 refreshToken은 256자까지, 257자는 400', async () => {
+    const { app } = setup();
+    const { refreshToken } = await nativeSignup(app);
+    expect((await app.request(path('auth.refresh'), post({ refreshToken: 'r'.repeat(256) }, { headers: NATIVE }))).status).toBe(
+      401,
+    );
+    expect((await app.request(path('auth.refresh'), post({ refreshToken: 'r'.repeat(257) }, { headers: NATIVE }))).status).toBe(
+      400,
+    );
+    expect((await app.request(path('auth.logout'), post({ refreshToken: 'r'.repeat(256) }))).status).toBe(200);
+    expect((await app.request(path('auth.logout'), post({ refreshToken: 'r'.repeat(257) }))).status).toBe(400);
+    expect((await app.request(path('auth.logout'), post({ refreshToken }))).status).toBe(200);
+  });
+
+  it('이메일 254자 초과·이름 50자 초과는 400', async () => {
+    const { app } = setup();
+    const longEmail = `${'a'.repeat(64)}@${'b'.repeat(186)}.app`; // 255자
+    expect(longEmail.length).toBe(255);
+    expect((await app.request(path('auth.signup'), post({ email: longEmail, password: PASSWORD, name: 'n' }))).status).toBe(400);
+    expect(
+      (await app.request(path('auth.signup'), post({ email: 'name@tooday.app', password: PASSWORD, name: 'ㄱ'.repeat(51) })))
+        .status,
+    ).toBe(400);
+    expect(
+      (await app.request(path('auth.signup'), post({ email: 'name@tooday.app', password: PASSWORD, name: 'ㄱ'.repeat(50) })))
+        .status,
+    ).toBe(200);
+  });
+});
+
+describe('auth.logout — Bearer(네이티브) 폐기', () => {
+  it('쿠키 없이 body의 refreshToken으로 서버 세션을 폐기한다 — 액세스 토큰 없이도', async () => {
+    const { app } = setup();
+    const { accessToken, refreshToken } = await nativeSignup(app);
+    const res = await app.request(path('auth.logout'), post({ refreshToken }, { headers: NATIVE }));
+    expect(res.status).toBe(200);
+    expect(await data(res)).toEqual({ ok: true });
+    // 리프레시 회전 불가 + 기존 액세스도 세션 라이브니스로 즉시 401
+    expect((await app.request(path('auth.refresh'), post({ refreshToken }, { headers: NATIVE }))).status).toBe(401);
+    expect((await app.request(path('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${accessToken}` } })).status).toBe(
+      401,
+    );
+  });
+
+  it('폐기할 토큰이 없으면 쿠키만 지우고 ok: true', async () => {
+    const { app } = setup();
+    const res = await app.request(path('auth.logout'), post({}));
+    expect(res.status).toBe(200);
+    expect(await data(res)).toEqual({ ok: true });
+    expect(res.headers.getSetCookie().length).toBeGreaterThan(0);
+  });
+
+  it('body를 생략해도, 빈 객체({})여도 200 — 캐시된 옛 웹 화면도 400이 나지 않는다', async () => {
+    const { app, config } = setup();
+    const { refreshToken } = await nativeSignup(app);
+    const omitted = await app.request(path('auth.logout'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+    });
+    expect(omitted.status).toBe(200);
+    expect(await data(omitted)).toEqual({ ok: true });
+
+    // 쿠키로 세션을 폐기하는 경로도 {} 로 동작한다
+    const empty = await app.request(
+      path('auth.logout'),
+      post({}, { headers: { Cookie: `${config.refreshCookieName}=${refreshToken}` } }),
+    );
+    expect(empty.status).toBe(200);
+    expect(await data(empty)).toEqual({ ok: true });
+    expect((await app.request(path('auth.refresh'), post({ refreshToken }, { headers: NATIVE }))).status).toBe(401);
+  });
+});
+
+describe('SSE 동시 연결 상한·최대 수명', () => {
+  const sse = (app: TestApp, token: string) =>
+    app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
+
+  it('사용자당 5개까지, 6번째는 429 + Retry-After. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
+    const { app } = setup();
+    const { accessToken } = await nativeSignup(app);
+    const open: Response[] = [];
+    for (let i = 0; i < 5; i++) {
+      const res = await sse(app, accessToken);
+      expect(res.status).toBe(200);
+      open.push(res);
+    }
+    const sixth = await sse(app, accessToken);
+    expect(sixth.status).toBe(429);
+    expect(sixth.headers.get('retry-after')).not.toBeNull();
+
+    await open[0]?.body?.cancel(); // 클라이언트 끊김
+    await Bun.sleep(10);
+    const again = await sse(app, accessToken);
+    expect(again.status).toBe(200);
+    open.push(again);
+    for (const res of open.slice(1)) await res.body?.cancel();
+  });
+
+  it('스트림 내부 에러로 끝나도 카운트가 반환된다', async () => {
+    const throwingBroker: SyncBroker = {
+      subscribe: () => {
+        throw new Error('broker down');
+      },
+      notify: () => {},
+    };
+    const { app, lines } = setup({ sync: throwingBroker });
+    const { accessToken } = await nativeSignup(app);
+    // 상한(5)보다 많이 열어도 매번 200 — 에러로 끝난 연결의 카운트가 새지 않는다
+    for (let i = 0; i < 10; i++) {
+      const res = await sse(app, accessToken);
+      expect(res.status).toBe(200);
+      expect(await res.text()).not.toContain('broker down'); // 내부 메시지는 클라이언트로 안 나간다
+    }
+    expect(lines.filter((l) => l.message === 'sse_stream_error')).toHaveLength(10);
+  });
+
+  it('최대 수명이 지나면 서버가 닫고, 카운트가 반환된다', async () => {
+    const { app } = setup({ overrides: { sseMaxLifetimeMs: 30, sseMaxConnectionsPerUser: 1 } });
+    const { accessToken } = await nativeSignup(app);
+    const first = await sse(app, accessToken);
+    expect(first.status).toBe(200);
+    expect(await first.text()).toContain('event: change'); // 30ms 뒤 서버가 스트림을 끝낸다
+    const second = await sse(app, accessToken);
+    expect(second.status).toBe(200);
+    await second.text();
+  });
+
+  it('closeAllForUser는 이 인스턴스의 열린 SSE를 끊고 카운트를 되돌려 다시 붙을 수 있게 한다', async () => {
+    const { app, sseConnections } = setup({ overrides: { sseMaxConnectionsPerUser: 2 } });
+    const { accessToken, user } = await nativeSignup(app);
+    const first = await sse(app, accessToken);
+    const second = await sse(app, accessToken);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect((await sse(app, accessToken)).status).toBe(429);
+    expect(sseConnections.count(user.id)).toBe(2);
+
+    expect(sseConnections.closeAllForUser(user.id)).toBe(2);
+    expect(sseConnections.count(user.id)).toBe(0);
+    // abort가 스트림을 깨운 뒤 본문이 끝나길 기다리되, 멈추면 클라이언트가 직접 취소한다
+    await Bun.sleep(20);
+    await first.body?.cancel();
+    await second.body?.cancel();
+
+    const again = await sse(app, accessToken);
+    expect(again.status).toBe(200);
+    await again.body?.cancel();
+  });
+});
+
+describe('보안 이벤트 로그', () => {
+  it('로그인 실패·성공·가입·리프레시 재사용·429를 남기고, 원문 이메일·비밀번호·토큰은 남기지 않는다', async () => {
+    const { app, lines } = setup({ rateLimits: { loginIp: { limit: 3, windowMs: 60_000 } } });
+    const { refreshToken, accessToken } = await nativeSignup(app, { ip: '8.8.8.8' });
+    await login(app, { ip: '8.8.8.8' }); // 실패
+    const ok = await app.request(
+      path('auth.login'),
+      post({ email: EMAIL, password: PASSWORD }, { ip: '8.8.8.8', headers: NATIVE }),
+    );
+    const okBody = await data(ok);
+    // 회전 후 옛 토큰 재사용 → 탐지
+    await app.request(path('auth.refresh'), post({ refreshToken }, { ip: '8.8.8.8', headers: NATIVE }));
+    await app.request(path('auth.refresh'), post({ refreshToken }, { ip: '8.8.8.8', headers: NATIVE }));
+    // 429
+    await login(app, { ip: '8.8.8.8' });
+    await login(app, { ip: '8.8.8.8' });
+
+    const securityLines = lines.filter((l) => l.fields?.category === 'security');
+    const names = securityLines.map((l) => l.message);
+    const events = securityLines.map((l) => ({ event: l.message, ...l.fields }));
+    expect(names).toContain('auth_signup');
+    expect(names).toContain('auth_login_failed');
+    expect(names).toContain('auth_login_succeeded');
+    expect(names).toContain('auth_refresh_reuse_detected');
+    expect(names).toContain('rate_limited');
+
+    const emailHash = createEmailHasher(EMAIL_HASH_SECRET)(EMAIL);
+    const failed = events.find((e) => e.event === 'auth_login_failed');
+    expect(failed).toMatchObject({ ip: '8.8.8.8', emailHash });
+    expect(events.find((e) => e.event === 'rate_limited')).toMatchObject({ rule: 'loginIp', path: 'auth.login', ip: '8.8.8.8' });
+
+    const serialized = JSON.stringify(lines);
+    const secrets = [
+      EMAIL,
+      PASSWORD,
+      'wrong-password',
+      refreshToken,
+      accessToken,
+      String(okBody.accessToken),
+      String(okBody.refreshToken),
+    ];
+    for (const secret of secrets) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('SSE 상한 초과도 rate_limited로 남긴다', async () => {
+    const { app, lines } = setup({ overrides: { sseMaxConnectionsPerUser: 1 } });
+    const { accessToken } = await nativeSignup(app);
+    const first = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
+    await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
+    await first.body?.cancel();
+    const event = lines.find((l) => l.message === 'rate_limited');
+    expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH });
+    expect(JSON.stringify(lines)).not.toContain(accessToken);
+  });
+});

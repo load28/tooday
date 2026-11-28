@@ -9,17 +9,49 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+const RESERVED_LOG_KEYS = new Set(['level', 'time', 'message']);
+
+/**
+ * JSON 로그 레코드. 호출자 필드가 예약 키(level·time·message)를 덮어써
+ * 로그 레벨·이벤트명을 위조하지 못하게, 충돌 키는 `field_` 접두사로 보존한다.
+ */
+export function buildLogRecord(
+  level: LogLevel,
+  message: string,
+  fields: Record<string, unknown>,
+  time: string,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    safe[RESERVED_LOG_KEYS.has(key) ? `field_${key}` : key] = value;
+  }
+  return { level, time, message, ...safe };
+}
+
+/** CR·LF를 이스케이프해 한 로그 = 한 줄을 지킨다(값에 섞인 개행으로 가짜 로그 줄을 만들지 못하게). */
+function escapeLineBreaks(value: string): string {
+  return value.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+/** pretty 포맷 한 줄 — 메시지·키·값 모두 개행을 이스케이프한다. */
+export function renderPrettyLine(level: LogLevel, message: string, fields: Record<string, unknown>): string {
+  const rendered = Object.entries(fields)
+    .map(
+      ([key, value]) =>
+        `${escapeLineBreaks(key)}=${escapeLineBreaks(typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)))}`,
+    )
+    .join(' ');
+  return `[${level}] ${escapeLineBreaks(message)}${rendered ? ` ${rendered}` : ''}`;
+}
+
 export function createLogger(format: LogFormat): Logger {
   const write = (level: LogLevel, message: string, fields: Record<string, unknown> = {}) => {
     const emit = level === 'error' ? console.error : console.log;
     if (format === 'json') {
-      emit(JSON.stringify({ level, time: new Date().toISOString(), message, ...fields }));
+      emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString())));
       return;
     }
-    const rendered = Object.entries(fields)
-      .map(([key, value]) => `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`)
-      .join(' ');
-    emit(`[${level}] ${message}${rendered ? ` ${rendered}` : ''}`);
+    emit(renderPrettyLine(level, message, fields));
   };
 
   return {
@@ -31,10 +63,20 @@ export function createLogger(format: LogFormat): Logger {
 
 export const REQUEST_ID_HEADER = 'X-Request-Id';
 
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+
+/** 클라이언트가 보낸 request id는 안전한 형식일 때만 이어받는다 — 로그 위조·주입·과대 헤더 방지. */
+export function resolveRequestId(incoming: string | undefined): string {
+  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : crypto.randomUUID();
+}
+
 /** 요청마다 request id를 부여(전파)하고 완료 시 구조화 로그를 남긴다 */
+export type RequestIdVariables = { requestId?: string };
+
 export function createRequestLogger(log: Logger) {
-  return createMiddleware(async (c, next) => {
-    const requestId = c.req.header(REQUEST_ID_HEADER) ?? crypto.randomUUID();
+  return createMiddleware<{ Variables: RequestIdVariables }>(async (c, next) => {
+    const requestId = resolveRequestId(c.req.header(REQUEST_ID_HEADER));
+    c.set('requestId', requestId); // 보안 이벤트 등 하위 로그가 같은 id로 묶이게
     const startedAt = performance.now();
     await next();
     c.res.headers.set(REQUEST_ID_HEADER, requestId);

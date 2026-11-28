@@ -14,12 +14,35 @@ import type {
   TaskSyncReader,
   UpdateTaskInput,
 } from '@bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { currentSyncSeq, withUserSyncSeq } from '@bff/platform/db/sync';
+import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import { orderKeyAfter } from '@bff/platform/ordering';
 import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
+
+/**
+ * 사용자별 쿼터 검사(T051 C). withUserSyncSeq의 유저 advisory lock 안에서 호출되므로
+ * 같은 유저의 동시 생성이 검사와 삽입 사이에 끼어들 수 없다 — 경합으로 상한을 넘지 않는다.
+ */
+async function assertBelowQuota(
+  trx: Transaction<DatabaseSchema>,
+  table: 'tasks' | 'projects',
+  userId: string,
+  quota: number,
+): Promise<void> {
+  const { count } = await trx
+    .selectFrom(table)
+    .select((eb) => eb.fn.countAll().as('count'))
+    .where('user_id', '=', userId)
+    .where('deleted_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  if (Number(count) >= quota) {
+    throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
+  }
+}
 
 const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
 const TASK_CHANGE_COLUMNS = [...TASK_COLUMNS, 'sync_seq', 'deleted_at'] as const;
@@ -53,7 +76,11 @@ function toTaskChange(row: TaskRow & { sync_seq: number; deleted_at: Date | null
 }
 
 export class SqlProjectStore implements ProjectStore {
-  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C). 기본값은 스펙 값 */
+  constructor(
+    private readonly db: Kysely<DatabaseSchema>,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
+  ) {}
 
   async listByUser(userId: string): Promise<Project[]> {
     return this.db
@@ -79,6 +106,7 @@ export class SqlProjectStore implements ProjectStore {
 
   async create({ userId, name, color }: CreateProjectInput): Promise<Project> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+      await assertBelowQuota(trx, 'projects', userId, this.quota);
       const last = await trx
         .selectFrom('projects')
         .select('position')
@@ -120,7 +148,11 @@ export class SqlProjectStore implements ProjectStore {
 }
 
 export class SqlTaskStore implements TaskStore {
-  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C). 기본값은 스펙 값 */
+  constructor(
+    private readonly db: Kysely<DatabaseSchema>,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
+  ) {}
 
   async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
     const rows = await this.db
@@ -203,6 +235,7 @@ export class SqlTaskStore implements TaskStore {
 
   async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+      await assertBelowQuota(trx, 'tasks', userId, this.quota);
       const last = await trx
         .selectFrom('tasks')
         .select('position')

@@ -3,7 +3,7 @@ import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
-import { type CreateTaskRequest, createTaskRequestSchema, type Project } from '@tooday/shared';
+import { type CreateTaskRequest, createTaskRequestSchema, type Project, TASK_TITLE_MAX_LENGTH } from '@tooday/shared';
 import { ChevronLeft } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import * as v from 'valibot';
@@ -66,7 +66,10 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
   const [openSheet, setOpenSheet] = useAtom(openSheetAtom);
 
   const messages = useFormMessages(taskFormSchema, (t) => ({
-    title: { min_length: t.taskNew.titleRequired },
+    title: {
+      min_length: t.taskNew.titleRequired,
+      max_length: t.taskNew.titleTooLong({ max: TASK_TITLE_MAX_LENGTH }),
+    },
   }));
 
   const form = useForm({
@@ -131,6 +134,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
                   // 새 태스크 진입 시 바로 제목을 입력하게 한다
                   autoFocus
                   name="title"
+                  maxLength={TASK_TITLE_MAX_LENGTH}
                   value={field.state.value}
                   onBlur={field.handleBlur}
                   onChange={(event) => field.handleChange(event.currentTarget.value)}
