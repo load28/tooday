@@ -46,6 +46,8 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - **비밀번호 재설정:** 메일 인프라가 없어 후속으로 유지한다. 재설정을 구현할 때 지켜야 할 요구사항은 토큰 일회성(해시 저장), 만료 15분 이하, 사용자별·IP별 한도, 계정 존재 여부와 무관한 동일 응답, 재설정 후 `sessions_valid_after` 갱신과 리프레시 전체 폐기다.
 - **에러 도메인 코드 (C):** tRPC `errorFormatter`가 `data.appCode`에 도메인 코드(`PASSWORD_TOO_COMMON`, `PASSWORD_UNCHANGED`, `SERVER_BUSY`, `SYNC_CURSOR_EXPIRED`, `QUOTA_EXCEEDED` 등)를 싣는다. 코드 목록은 `packages/shared`의 union 타입으로 둔다. 웹은 HTTP 상태가 아니라 `appCode`로 문구를 고른다. 프로덕션 500에는 싣지 않는다.
 - **tombstone 예외 (C):** 살아 있는 태스크가 아직 참조하는 삭제된 프로젝트는 정리하지 않는다. 참조가 사라지면 다음 주기에 정리된다.
+- **v1.3 캐시 단일화:** cutoff 캐시는 C(#71) 구현 하나만 쓴다. A(#72)는 캐시를 빼고 C 위에 rebase한다. 대신 C는 A의 경합 방지를 들여온다. 미스 때 채우기는 `SET NX`이고, 변경은 더 이른 cutoff로 되돌리지 않는 Lua 덮어쓰기다. Redis TTL도 30초 이하로 둔다(10분 금지). 캐시 쓰기가 실패해도 요청은 성공시키고, error 로그와 함께 재시도한다(잔여 지연은 TTL로 30초 안에 끝남). deleteAccount는 캐시에 삭제 표시를 쓴다. 폐기 브로드캐스트와 `closeAllForUser` 래핑은 A에 둔다.
+- **v1.3 담당 재확인:** gitleaks(`.gitleaksignore` 3건과 fixture 교체)와 흔한 비밀번호 차단은 A 몫이다.
 
 ## 작업 내용
 
@@ -92,4 +94,5 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - 2026-11-29: v1.0 — #60 후속 재분류, 새 위험 6건, 단위 A/B/C 확정.
 - 2026-11-29: v1.1 — 담당 재배치, gitleaks를 이력 fingerprint 3건으로 한정, 캐시 TTL 30초 이하, 프로덕션에서 프록시 hop·Redis 필수, 재설정 요구사항 기록.
 - 2026-11-29: v1.2 — 에러 `appCode`(C), 참조 중인 삭제 프로젝트는 정리하지 않음.
+- 2026-11-29: v1.3 — cutoff 캐시를 C로 단일화(A의 SET NX와 단조 Lua 반영, TTL 30초 이하), gitleaks와 흔한 비밀번호는 A.
 - 2026-11-29: B skip 0 로컬 실행 — `PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/tooday_test_b REDIS_TEST_URL=redis://127.0.0.1:6390 scripts/ci/bff-test-no-skip.sh`(bun 1.4.4, PostgreSQL 17.12, Redis 8.0.2) → bff 424 pass / 0 skip / 0 todo / 0 fail, exit 0. PGlite 쿼터 경합 테스트는 실제 PostgreSQL 풀에서 돈다.
