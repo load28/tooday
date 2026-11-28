@@ -47,6 +47,10 @@ export interface BffConfig {
   // --- 사용자별 쿼터 (T051 C) ---
   /** 삭제되지 않은 태스크·프로젝트 최대 개수. 넘는 생성은 QUOTA_EXCEEDED(422). */
   quotas: UserQuotas;
+
+  // --- JWT 키 회전 (T051 D) ---
+  /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null/생략. */
+  jwtSecretPrevious?: string | null;
 }
 
 export interface PgTimeoutsConfig {
@@ -81,6 +85,32 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEV_JWT_SECRET = 'tooday-dev-insecure-jwt-secret-change-me';
 const MIN_JWT_SECRET_BYTES = 32;
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
+
+/**
+ * BFF_JWT_SECRET_PREVIOUS 읽기 — 프로덕션 규칙은 현재 키와 같다(32바이트 이상, dev 기본값 금지).
+ * 값은 메시지에 넣지 않는다. 현재 키와 같으면 기동 실패(v1.6).
+ */
+function readPreviousJwtSecret(
+  env: Record<string, string | undefined>,
+  isProduction: boolean,
+  currentSecret: string,
+): string | null {
+  const previous = env.BFF_JWT_SECRET_PREVIOUS?.trim();
+  if (!previous) return null;
+  if (previous === currentSecret) {
+    throw new ConfigError('BFF_JWT_SECRET_PREVIOUS가 BFF_JWT_SECRET와 같다. 회전하려면 서로 다른 키여야 한다.');
+  }
+  if (isProduction) {
+    if (previous === DEV_JWT_SECRET) {
+      throw new ConfigError('BFF_JWT_SECRET_PREVIOUS에 개발용 기본값을 쓸 수 없다.');
+    }
+    if (new TextEncoder().encode(previous).byteLength < MIN_JWT_SECRET_BYTES) {
+      throw new ConfigError(`BFF_JWT_SECRET_PREVIOUS는 ${MIN_JWT_SECRET_BYTES}바이트 이상이어야 한다.`);
+    }
+  }
+  return previous;
+}
+
 const SECOND_MS = 1000;
 
 /** 설정 오류 — 어떤 env가 문제인지만 알리고 값은 절대 메시지에 넣지 않는다. */
@@ -252,6 +282,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),
       projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
     },
+    jwtSecretPrevious: readPreviousJwtSecret(env, isProduction, jwtSecret || DEV_JWT_SECRET),
   };
 }
 
@@ -269,6 +300,7 @@ export const RATE_LIMIT_RULE_NAMES = [
   'loginEmail',
   'signupIp',
   'refreshIp',
+  'reauthUser',
   'trpcUser',
   'trpcAnon',
 ] as const;
@@ -284,6 +316,8 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
   loginEmail: { limit: 100, windowMs: 15 * 60 * 1000 },
   signupIp: { limit: 5, windowMs: 60 * 60 * 1000 },
   refreshIp: { limit: 60, windowMs: 60 * 1000 },
+  /** 비밀번호 재확인(changePassword·deleteAccount) — 사용자당 5회/15분, 공용 버킷 (T051 D) */
+  reauthUser: { limit: 5, windowMs: 15 * 60 * 1000 },
   trpcUser: { limit: 600, windowMs: 60 * 1000 },
   trpcAnon: { limit: 300, windowMs: 60 * 1000 },
 };

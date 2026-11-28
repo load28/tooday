@@ -7,6 +7,7 @@ import type { Context } from 'hono';
  * 일반 로그와 구분한다. 원문 이메일·비밀번호·토큰·쿠키는 절대 필드로 넘기지 않는다.
  *
  * B는 `forbidden_origin`을, A는 `auth_*`·`rate_limited`를 쓴다. 이메일은 `emailHash`(createEmailHasher)로만.
+ * D는 계정 보호 이벤트 `auth_password_changed`·`auth_logout_all`·`auth_account_deleted`를 더한다.
  */
 export type SecurityEventName =
   | 'forbidden_origin'
@@ -14,7 +15,11 @@ export type SecurityEventName =
   | 'auth_login_succeeded'
   | 'auth_signup'
   | 'auth_refresh_reuse_detected'
-  | 'rate_limited';
+  | 'rate_limited'
+  // T051 D — 계정 보호
+  | 'auth_password_changed'
+  | 'auth_logout_all'
+  | 'auth_account_deleted';
 
 export interface SecurityEventFields {
   requestId?: string;

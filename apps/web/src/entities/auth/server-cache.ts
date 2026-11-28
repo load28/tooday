@@ -1,7 +1,15 @@
 import { queryCollectionOptions } from '@tanstack/query-db-collection';
 import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
 import { QueryClient } from '@tanstack/react-query';
-import { type CurrentUserResponse, type LoginRequest, type SignupRequest, type User, userSchema } from '@tooday/shared';
+import {
+  type ChangePasswordRequest,
+  type CurrentUserResponse,
+  type DeleteAccountRequest,
+  type LoginRequest,
+  type SignupRequest,
+  type User,
+  userSchema,
+} from '@tooday/shared';
 import * as v from 'valibot';
 
 const sessionRowSchema = v.object({ id: v.literal('current'), user: v.nullable(userSchema) });
@@ -13,6 +21,10 @@ export interface AuthTransport {
   login(input: LoginRequest, signal: AbortSignal): Promise<User>;
   signup(input: SignupRequest, signal: AbortSignal): Promise<User>;
   logout(signal: AbortSignal): Promise<void>;
+  // 계정 보호 (T051 D)
+  changePassword(input: ChangePasswordRequest, signal: AbortSignal): Promise<void>;
+  logoutAll(signal: AbortSignal): Promise<void>;
+  deleteAccount(input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
   clearUserData(): Promise<void>;
 }
 
@@ -97,6 +109,20 @@ export function createAuthServerCache(transport: AuthTransport) {
       signup: (input: SignupRequest) => authenticate((signal) => transport.signup(input, signal)),
       async logout() {
         await transport.logout(abort.signal);
+        await clear();
+      },
+      /** 비밀번호 변경 — 같은 사용자로 남는다(서버가 이 기기 쿠키를 새로 심음). 다른 기기 세션만 끊긴다 */
+      async changePassword(input: ChangePasswordRequest) {
+        await transport.changePassword(input, abort.signal);
+      },
+      /** 모든 기기에서 로그아웃 — 이 기기도 로그아웃되므로 세션·사용자 데이터를 비운다 */
+      async logoutAll() {
+        await transport.logoutAll(abort.signal);
+        await clear();
+      },
+      /** 계정 삭제 — 성공하면 세션·사용자 데이터를 비운다. 실패(비밀번호 오류 등)면 그대로 둔다 */
+      async deleteAccount(input: DeleteAccountRequest) {
+        await transport.deleteAccount(input, abort.signal);
         await clear();
       },
     },

@@ -7,6 +7,8 @@ import type { User } from '@tooday/shared';
 
 interface UserRecord extends User {
   passwordHash: string;
+  /** unix 초. null이면 전역 무효화 없음 */
+  sessionsValidAfter: number | null;
 }
 
 function toUser({ id, email, name }: UserRecord): User {
@@ -27,6 +29,7 @@ export class InMemoryUserStore implements UserStore {
       email: normalizedEmail,
       name,
       passwordHash: await Bun.password.hash(password),
+      sessionsValidAfter: null,
     };
     this.byId.set(record.id, record);
     this.idByEmail.set(normalizedEmail, record.id);
@@ -39,6 +42,36 @@ export class InMemoryUserStore implements UserStore {
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
     const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null);
     return valid && record ? toUser(record) : null;
+  }
+
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
+    const record = this.byId.get(userId);
+    if (!record) return false;
+    return Bun.password.verify(password, record.passwordHash);
+  }
+
+  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
+    const record = this.byId.get(userId);
+    if (record) record.passwordHash = await Bun.password.hash(newPassword);
+  }
+
+  async deleteById(userId: string): Promise<boolean> {
+    const record = this.byId.get(userId);
+    if (!record) return false;
+    this.byId.delete(userId);
+    this.idByEmail.delete(record.email);
+    return true;
+  }
+
+  async getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }> {
+    const record = this.byId.get(userId);
+    if (!record) return { exists: false, validAfterSeconds: null };
+    return { exists: true, validAfterSeconds: record.sessionsValidAfter };
+  }
+
+  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
+    const record = this.byId.get(userId);
+    if (record) record.sessionsValidAfter = validAfterSeconds;
   }
 
   /**
@@ -74,6 +107,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       sessionId: newId(),
       expiresAt: now + this.idleTtlMs,
       absoluteExpiresAt: now + this.absoluteTtlMs,
+      sessionCreatedAt: now,
     };
     this.tokens.set(token.token, { ...token, supersededAt: null });
     return token;
@@ -103,6 +137,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       sessionId: current.sessionId,
       expiresAt: Math.min(now + this.idleTtlMs, current.absoluteExpiresAt),
       absoluteExpiresAt: current.absoluteExpiresAt,
+      sessionCreatedAt: current.sessionCreatedAt,
     };
     this.tokens.set(next.token, { ...next, supersededAt: null });
     return next;
@@ -111,6 +146,12 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   async revoke(token: string): Promise<void> {
     const current = this.tokens.get(token);
     if (current) this.revokeSession(current.sessionId);
+  }
+
+  async revokeAllForUser(userId: string): Promise<void> {
+    for (const [token, record] of this.tokens) {
+      if (record.userId === userId) this.tokens.delete(token);
+    }
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {

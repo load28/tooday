@@ -1,11 +1,27 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { loginEmailIpSubject } from '@bff/platform/rate-limit/rules';
-import { authEntryProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
-import type { AuthResponse, CurrentUserResponse, RefreshResponse, TokenPair, User } from '@tooday/shared';
-import { loginRequestSchema, logoutRequestSchema, refreshRequestSchema, signupRequestSchema } from '@tooday/shared';
+import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
+import type {
+  AuthResponse,
+  ChangePasswordResponse,
+  CurrentUserResponse,
+  OkResponse,
+  RefreshResponse,
+  TokenPair,
+  User,
+} from '@tooday/shared';
+import {
+  changePasswordRequestSchema,
+  deleteAccountRequestSchema,
+  loginRequestSchema,
+  logoutRequestSchema,
+  refreshRequestSchema,
+  signupRequestSchema,
+} from '@tooday/shared';
 
 export interface AuthRouterDeps {
   users: UserStore;
@@ -25,6 +41,20 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       accessToken: await accessTokens.sign({ userId, sessionId: refresh.sessionId }),
       refreshToken: refresh.token,
     };
+  };
+
+  // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
+  // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
+  const reauthenticate = async (
+    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
+    password: string,
+    path: string,
+  ): Promise<void> => {
+    // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
+    await ctx.rateLimit('reauthUser', ctx.userId, path);
+    if (!(await users.verifyPasswordById({ userId: ctx.userId, password }))) {
+      throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+    }
   };
 
   return router({
@@ -88,6 +118,13 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         ctx.clearAuthCookies();
         throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
       }
+      // 세션 패밀리 생성 시각이 sessions_valid_after보다 이르면 거부 (인덱스에 없어 폐기되지 않은 토큰 포함)
+      const cutoff = await users.getSessionCutoff(rotated.userId);
+      if (!cutoff.exists || isIssuedBeforeCutoff(Math.floor(rotated.sessionCreatedAt / 1000), cutoff.validAfterSeconds)) {
+        await refreshTokens.revoke(rotated.token);
+        ctx.clearAuthCookies();
+        throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+      }
       const tokens: TokenPair = {
         accessToken: await accessTokens.sign({ userId: rotated.userId, sessionId: rotated.sessionId }),
         refreshToken: rotated.token,
@@ -104,6 +141,55 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         await refreshTokens.revoke(presented);
       }
       ctx.clearAuthCookies();
+      return { ok: true };
+    }),
+
+    // ── 계정 보호 (T051 D) ──────────────────────────────────────────────
+
+    /**
+     * 비밀번호 변경 — 현재 비밀번호 재확인 → 교체 → 이 사용자의 모든 세션 폐기 → 이 기기에 새 토큰 쌍.
+     * 탈취된 다른 기기의 리프레시·액세스는 세션 라이브니스로 즉시 401이 된다.
+     */
+    changePassword: protectedProcedure
+      .input(changePasswordRequestSchema)
+      .mutation(async ({ ctx, input }): Promise<ChangePasswordResponse> => {
+        await reauthenticate(ctx, input.currentPassword, 'auth.changePassword');
+        if (input.newPassword === input.currentPassword) {
+          throw new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED);
+        }
+        await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
+        // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
+        await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
+        await refreshTokens.revokeAllForUser(ctx.userId);
+        ctx.sseConnections.closeAllForUser(ctx.userId);
+        const tokens = await issueTokens(ctx.userId);
+        ctx.setAuthCookies(tokens);
+        ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
+        return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
+      }),
+
+    /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
+    logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
+      await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
+      await refreshTokens.revokeAllForUser(ctx.userId);
+      ctx.sseConnections.closeAllForUser(ctx.userId);
+      ctx.clearAuthCookies();
+      ctx.securityEvent('auth_logout_all', { userId: ctx.userId });
+      return { ok: true };
+    }),
+
+    /**
+     * 계정 삭제 — 비밀번호 재확인 → 세션 전부 폐기 → users 행 삭제(태스크·프로젝트 cascade) → 쿠키 제거.
+     * 세션을 먼저 폐기해 삭제 도중 실패해도 탈취 세션이 남지 않게 한다. 남은 액세스 토큰은 라이브니스로 401.
+     */
+    deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
+      await reauthenticate(ctx, input.password, 'auth.deleteAccount');
+      await refreshTokens.revokeAllForUser(ctx.userId);
+      ctx.sseConnections.closeAllForUser(ctx.userId);
+      await users.deleteById(ctx.userId);
+      ctx.clearAuthCookies();
+      // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
+      ctx.securityEvent('auth_account_deleted', { userId: ctx.userId });
       return { ok: true };
     }),
   });

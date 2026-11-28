@@ -53,6 +53,11 @@ export class ConnectionLimiter implements SseConnectionRegistry {
     return {
       release,
       onClose: (abort) => {
+        // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했으면, 등록이 늦어도 즉시 중단한다
+        if (released) {
+          abort();
+          return;
+        }
         state.abort = abort;
       },
     };

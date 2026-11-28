@@ -1,6 +1,6 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
-import type { RefreshTokenStore } from '@bff/modules/auth/ports';
+import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
 import { extractAccessToken } from '@bff/modules/auth/token';
 import { getClientIp } from '@bff/platform/client-ip';
@@ -49,6 +49,7 @@ export interface TrpcContextDeps {
   config: BffConfig;
   accessTokens: AccessTokenService;
   refreshTokens: RefreshTokenStore;
+  users: Pick<UserStore, 'getSessionCutoff'>;
   rateLimiters: RateLimiters;
   /** T051-A: 보안 이벤트를 남길 로거 */
   logger: Logger;
@@ -59,6 +60,7 @@ export function createContextFactory({
   config,
   accessTokens,
   refreshTokens,
+  users,
   rateLimiters,
   logger,
   sseConnections,
@@ -66,7 +68,7 @@ export function createContextFactory({
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
-    const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens });
+    const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens, users });
     const refreshToken = getCookie(c, config.refreshCookieName) ?? null;
     const clientIp = getClientIp(c, config);
     const requestId = requestIdOf(c);
