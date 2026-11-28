@@ -39,6 +39,13 @@ export interface AuthRouterDeps {
   hashEmail(email: string): string;
   /** 비밀번호 재확인 한도(T051 D) — 미주입 시 인스턴스 메모리 리미터. 후속으로 A의 리미터를 주입한다 */
   reauthLimiter?: ReauthRateLimiter;
+  /**
+   * 사용자의 세션을 전부 폐기한 직후 호출되는 훅(changePassword·logoutAll·deleteAccount).
+   * TODO(T051 D, v1.6): A(PR #58)의 SSE 연결 레지스트리가 통합되면 여기에 그 사용자의 열린 SSE 연결을
+   * 이 인스턴스에서 즉시 종료하는 호출을 연결한다. 레지스트리를 D에서 중복 구현하지 않으려고 훅만 둔다.
+   * 다른 인스턴스의 연결은 A의 15분 수명으로 "완화".
+   */
+  onUserSessionsRevoked?: (userId: string) => void;
 }
 
 export function createAuthRouter({
@@ -48,6 +55,7 @@ export function createAuthRouter({
   accessTokens,
   hashEmail,
   reauthLimiter = createMemoryReauthLimiter(),
+  onUserSessionsRevoked = () => {},
 }: AuthRouterDeps) {
   // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
   const issueTokens = async (userId: string): Promise<TokenPair> => {
@@ -162,15 +170,19 @@ export function createAuthRouter({
         await reauthenticate(ctx.userId, input.currentPassword);
         await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
         await refreshTokens.revokeAllForUser(ctx.userId);
+        onUserSessionsRevoked(ctx.userId);
         const tokens = await issueTokens(ctx.userId);
         ctx.setAuthCookies(tokens);
+        ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
         return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
       }),
 
     /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
       await refreshTokens.revokeAllForUser(ctx.userId);
+      onUserSessionsRevoked(ctx.userId);
       ctx.clearAuthCookies();
+      ctx.securityEvent('auth_logout_all', { userId: ctx.userId });
       return { ok: true };
     }),
 
@@ -181,8 +193,11 @@ export function createAuthRouter({
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
       await reauthenticate(ctx.userId, input.password);
       await refreshTokens.revokeAllForUser(ctx.userId);
+      onUserSessionsRevoked(ctx.userId);
       await users.deleteById(ctx.userId);
       ctx.clearAuthCookies();
+      // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
+      ctx.securityEvent('auth_account_deleted', { userId: ctx.userId });
       return { ok: true };
     }),
   });

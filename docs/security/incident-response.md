@@ -16,7 +16,7 @@
 
 **계획된 회전 (유출 의심 없음, 무중단)**
 
-1. 새 키를 만든다. 예: `openssl rand -base64 48`. 프로덕션에서는 32바이트 이상이어야 하고 개발용 기본값은 쓸 수 없다. 어기면 기동이 실패한다.
+1. 새 키를 만든다. 예: `openssl rand -base64 48`. 프로덕션에서는 32바이트 이상이어야 하고 개발용 기본값은 쓸 수 없다. `BFF_JWT_SECRET_PREVIOUS`가 현재 키와 같아도 기동이 실패한다. 어기면 모두 기동 실패다.
 2. 배포 환경 변수를 이렇게 바꾼다.
    - `BFF_JWT_SECRET_PREVIOUS` = 지금의 `BFF_JWT_SECRET` 값
    - `BFF_JWT_SECRET` = 새 키
@@ -97,6 +97,9 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 | `auth_signup` | 가입 | `ip`, `userId` |
 | `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다 | `ip`, `userId` |
 | `rate_limited` | 레이트 리밋 초과(429) | `ip`, `rule`, `userId` |
+| `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
+| `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
+| `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403) | `ip`, `requestId` |
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.

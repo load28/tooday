@@ -37,4 +37,20 @@ describe('JWT 키 회전 설정 (T051 D)', () => {
       }),
     ).toThrow('BFF_JWT_SECRET_PREVIOUS');
   });
+
+  it('현재 키와 같으면 기동 실패하고 값은 메시지에 넣지 않는다 (v1.6)', () => {
+    const same = 'same-secret-value-0123456789-abcdefghij';
+    for (const env of [
+      { BFF_JWT_SECRET: same, BFF_JWT_SECRET_PREVIOUS: same },
+      { NODE_ENV: 'production', BFF_JWT_SECRET: same, BFF_JWT_SECRET_PREVIOUS: same },
+      { BFF_JWT_SECRET_PREVIOUS: 'tooday-dev-insecure-jwt-secret-change-me' }, // 개발 기본값 키와 동일
+    ]) {
+      expect(() => loadConfig(env)).toThrow('BFF_JWT_SECRET_PREVIOUS');
+      try {
+        loadConfig(env);
+      } catch (error) {
+        expect(String(error)).not.toContain(same);
+      }
+    }
+  });
 });

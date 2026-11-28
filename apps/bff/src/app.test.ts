@@ -20,6 +20,7 @@ import {
   DEFAULT_USER_QUOTAS,
 } from '@bff/platform/config';
 import { testDatabase } from '@bff/platform/db/testing';
+import type { Logger } from '@bff/platform/logging';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
@@ -45,7 +46,7 @@ import {
 } from '@tooday/shared';
 import * as v from 'valibot';
 
-function setup(overrides: Partial<BffConfig> = {}) {
+function setup(overrides: Partial<BffConfig> = {}, logger?: Logger) {
   const config: BffConfig = {
     port: 0,
     allowedOrigins: ['http://localhost:3000'],
@@ -94,6 +95,7 @@ function setup(overrides: Partial<BffConfig> = {}) {
     taskSync: new InMemoryTaskSyncReader(tasks, projects),
     sync,
     rateLimiters: { memory: limiter, open: limiter },
+    logger,
   });
   return { app, config, sync };
 }
@@ -1091,6 +1093,100 @@ describe('계정 보호 (T051 D)', () => {
         postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password } }),
       );
       expect(relogin.status).toBe(401);
+    });
+  });
+
+  describe('보안 이벤트 로그 (T051 D, v1.6)', () => {
+    type Entry = { level: string; message: string; fields: Record<string, unknown> };
+    const capture = () => {
+      const entries: Entry[] = [];
+      const push =
+        (level: string) =>
+        (message: string, fields: Record<string, unknown> = {}) =>
+          void entries.push({ level, message, fields });
+      const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+      return { entries, logger, security: () => entries.filter((e) => e.fields.category === 'security') };
+    };
+    const REQUEST_ID = 'req-d-0001-abcdef';
+
+    it('changePassword → auth_password_changed (requestId·userId), 비밀번호·토큰은 로그에 없다', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({}, logger);
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({
+          input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Client': 'native' },
+        }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_password_changed');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+      expect(typeof events[0]?.fields.userId).toBe('string');
+
+      const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+      const dump = JSON.stringify(entries);
+      for (const secret of [
+        SIGNUP_BODY.password,
+        'brand-new-password-9',
+        token,
+        body.tokens?.accessToken ?? 'x-none',
+        body.tokens?.refreshToken ?? 'x-none',
+      ]) {
+        expect(dump).not.toContain(secret);
+      }
+      expect(dump).not.toContain(SIGNUP_BODY.email);
+    });
+
+    it('재확인 실패(403)에는 성공 이벤트가 남지 않는다', async () => {
+      const { logger, security } = capture();
+      const { app } = setup({}, logger);
+      const { token } = await signup(app);
+      await app.request(
+        trpcPath('auth.changePassword'),
+        postJson({ input: { currentPassword: 'wrong-password', newPassword: 'new-password-1' }, headers: bearer(token) }),
+      );
+      await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: 'wrong-password' }, headers: bearer(token) }),
+      );
+      expect(security()).toHaveLength(0);
+    });
+
+    it('logoutAll → auth_logout_all', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({}, logger);
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.logoutAll'),
+        postJson({ input: undefined, headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID } }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_logout_all');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+      expect(JSON.stringify(entries)).not.toContain(token);
+    });
+
+    it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
+      const { entries, logger, security } = capture();
+      const { app } = setup({}, logger);
+      const { token } = await signup(app);
+      const res = await app.request(
+        trpcPath('auth.deleteAccount'),
+        postJson({ input: { password: SIGNUP_BODY.password }, headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID } }),
+      );
+      expect(res.status).toBe(200);
+      const events = security().filter((e) => e.message === 'auth_account_deleted');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID });
+      expect(typeof events[0]?.fields.userId).toBe('string');
+      const dump = JSON.stringify(entries);
+      expect(dump).not.toContain(SIGNUP_BODY.password);
+      expect(dump).not.toContain(SIGNUP_BODY.email);
+      expect(dump).not.toContain(token);
     });
   });
 });
