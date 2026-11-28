@@ -87,6 +87,13 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - C — 사용자별 쿼터: 삭제되지 않은 태스크 ≤ 10,000, 프로젝트 ≤ 200. 초과 시 새 도메인 에러 `QUOTA_EXCEEDED` → tRPC `UNPROCESSABLE_CONTENT`(422). `init.ts` 매핑은 C 블록 한 줄.
 - C — 공급망/설정: 모든 workflow의 서드파티 action을 커밋 SHA로 고정(주석에 태그), dependabot이 갱신. `docker-compose.yml` 포트를 `127.0.0.1:`로 바인딩(개발용 기본 비밀번호 외부 노출 방지).
 
+### v1.2 추가 결정 (리뷰-1 2차 점검)
+- SSR IP 묶임: v1.1의 결정(익명 IP 한도에서 `pub.*`, `auth.getCurrentUser` 제외)으로 해결. 시크릿 헤더로 클라이언트 IP를 전달하는 방식은 도입하지 않음. 인증 mutation은 브라우저가 BFF를 직접 부르므로 IP 한도 유지 (A).
+- 웹 응답에서 토큰 제거: `login`/`signup`/`refresh`는 요청 헤더 `X-Client: native`가 있을 때만 본문에 `accessToken`/`refreshToken`을 싣고, 그 외(웹)에는 쿠키만 설정하고 본문에는 `user`(refresh는 성공 여부)만. 응답 스키마는 토큰 필드를 optional로 (A, 웹 타입 영향은 A가 함께 수정).
+- 프로덕션 `DATABASE_URL` 필수: 없으면 기동 실패 (B). `REDIS_URL`, `BFF_TRUSTED_PROXY_HOPS`는 경고 유지.
+- SSE 최대 수명 15분: 서버가 연결을 닫고 클라이언트는 기존 재연결 로직으로 다시 붙음. 재연결 시 인증을 다시 확인하므로 폐기된 세션의 연결이 정리됨 (A).
+- 가입의 `EMAIL_TAKEN` 노출: 위협 목록에 "완화"(가입 한도)로 기재. 계정 관리 부재는 v1.1 단위 D로 해결.
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -122,5 +129,6 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.2 — 웹 응답 토큰 제거, 프로덕션 DATABASE_URL 필수, SSE 최대 수명 15분, SSR 한도 처리 확정.
 - 2026-11-28: v1.1 — 리뷰-1 질문 결정(Redis 폴백, XFF, 설정 경고, SSR 한도 예외), 보안 이벤트 로그·DB 가드·쿼터·action SHA 고정 추가, 단위 D(계정 보호·침해 대응) 신설.
 - 2026-11-28: v1.0 — 점검(main `46f40d1`, `bun audit`), 스펙과 병렬 단위 A/B/C 확정.
