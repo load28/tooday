@@ -96,6 +96,11 @@ function isWeakerBy(groupRate: number, baseRate: number): boolean {
   return pointsBetween(baseRate, groupRate) >= GAP_POINTS;
 }
 
+/** 그룹 비율이 기준 이상인가 — 차이(퍼센트포인트)를 소수 1자리로 반올림해 부동소수 오차를 줄인다 */
+function isAtLeast(rate: number, baseRate: number): boolean {
+  return pointsBetween(rate, baseRate) >= 0;
+}
+
 const SEVERITY_ORDER = { critical: 0, warning: 1, positive: 2 } as const;
 const KIND_ORDER = [
   'overdue',
@@ -240,16 +245,21 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
       }
     }
 
-    // weakTime — 표본 충분한 시간대 중 최저가 전체보다 20%p 이상 낮고, 최고와도 20%p 이상 벌어질 때만.
-    // 최고·최저를 표본 ≥5 그룹에서 고르지만 전체 완료율에는 표본 부족 시간대도 들어간다.
-    // 경계는 전부 '이상'(isWeakerBy). bucket !== bestBucket도 함께 보장한다.
+    // weakTime — 표본 ≥5인 시간대가 2개 이상일 때, 네 조건을 모두 충족해야 발동한다:
+    // (1) 최저가 전체보다 ≥20%p 낮음 (2) 최고-최저 ≥20%p (3) bucket !== bestBucket (4) 최고 ≥ 전체.
+    // (4)는 표본 부족 시간대가 전체를 끌어올려 약한 시간대를 권하는 것을 막는다. 경계는 전부 '이상'.
     const eligibleBuckets = byTimeBucket.filter((row) => row.plannedCount >= MIN_GROUP_SAMPLE);
     if (eligibleBuckets.length >= 2) {
       const worst = minBy(eligibleBuckets, (row) => row.completionRate as number);
       const best = maxBy(eligibleBuckets, (row) => row.completionRate as number);
       const rate = worst.completionRate as number;
       const bestRate = best.completionRate as number;
-      if (worst.bucket !== best.bucket && isWeakerBy(rate, overallRate) && isWeakerBy(rate, bestRate)) {
+      if (
+        isWeakerBy(rate, overallRate) &&
+        isWeakerBy(rate, bestRate) &&
+        worst.bucket !== best.bucket &&
+        isAtLeast(bestRate, overallRate)
+      ) {
         insights.push({
           kind: 'weakTime',
           severity: 'warning',

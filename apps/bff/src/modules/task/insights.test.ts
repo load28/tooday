@@ -275,8 +275,8 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       expect(kinds(analyze({ tasks }))).toEqual([]);
     });
 
-    it('발동 — morning 1/5, afternoon 2/5, 표본 부족 시간대가 전체를 끌어올려도 최고-최저 20%p면 권한다', () => {
-      // morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4 → overall 11/18, 최고-최저 정확히 20%p.
+    it('최고가 전체보다 낮으면 미발동 — morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4', () => {
+      // afternoon 40% < overall 11/18(≈61%). (1)(2)(3)은 충족하지만 (4) best ≥ overall 이 아니다.
       const tasks = [
         ...spread(5, 1, { startAt: '09:00' }),
         ...spread(5, 2, { startAt: '13:00' }, '2026-07-06'),
@@ -285,17 +285,31 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       ];
       const result = analyze({ tasks });
       expect(result.summary.completionRate).toBe(11 / 18);
+      expect(kinds(result)).toEqual([]);
+    });
+
+    it('발동 — 최고가 전체와 정확히 같을 때(경계), 나머지 조건도 충족', () => {
+      // morning 1/5(20%), afternoon 3/5(60%), dawn 4/4, evening 1/1 → overall 9/15=60%. 최고-최저 40%p.
+      const tasks = [
+        ...spread(5, 1, { startAt: '09:00' }),
+        ...spread(5, 3, { startAt: '13:00' }, '2026-07-06'),
+        ...spread(4, 4, { startAt: '03:00' }, '2026-07-11'),
+        ...spread(1, 1, { startAt: '19:00' }, '2026-07-15'),
+      ];
+      const result = analyze({ tasks });
+      expect(result.summary.completionRate).toBe(0.6);
       expect(result.insights).toEqual([
         {
           kind: 'weakTime',
           severity: 'warning',
-          params: { bucket: 'morning', rate: 0.2, overallRate: 11 / 18, bestBucket: 'afternoon' },
+          params: { bucket: 'morning', rate: 0.2, overallRate: 0.6, bestBucket: 'afternoon' },
         },
       ]);
     });
 
     it('최고-최저 격차가 경계 바로 아래(17.5%p)면 미발동 — 전체 대비 조건은 만족', () => {
-      // morning 1/5(20%), afternoon 3/8(37.5%), dawn 4/4, evening 4/4 → overall 12/21, 전체 대비 37.1%p
+      // morning 1/5(20%), afternoon 3/8(37.5%), dawn 4/4, evening 4/4 → overall 12/21, 전체 대비 37.1%p.
+      // (1)은 충족하지만 (2) 최고-최저 17.5%p < 20%p. (최고 37.5% < 전체라 (4)도 미충족)
       const tasks = [
         ...spread(5, 1, { startAt: '09:00' }),
         ...spread(8, 3, { startAt: '13:00' }, '2026-07-06'),
@@ -308,7 +322,8 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
     });
 
     it('표본 충분 시간대 완료율이 모두 같으면 bucket === bestBucket가 되어 미발동', () => {
-      // morning 1/5, afternoon 1/5, dawn 4/4, evening 4/4 → 최고·최저가 둘 다 20%
+      // morning 1/5, afternoon 1/5, dawn 4/4, evening 4/4 → 최고·최저가 둘 다 20%, overall 10/18.
+      // (2) 격차 0, (3) bucket === bestBucket. (전체 55.6%라 (1)은 충족, (4)는 미충족)
       const tasks = [
         ...spread(5, 1, { startAt: '09:00' }),
         ...spread(5, 1, { startAt: '13:00' }, '2026-07-06'),
