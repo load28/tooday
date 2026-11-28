@@ -2,6 +2,7 @@ import type { AccessTokenService } from '@bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
+import { loginEmailIpSubject } from '@bff/platform/rate-limit/rules';
 import { authEntryProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
 import type { AuthResponse, CurrentUserResponse, RefreshResponse, TokenPair, User } from '@tooday/shared';
 import { loginRequestSchema, logoutRequestSchema, refreshRequestSchema, signupRequestSchema } from '@tooday/shared';
@@ -54,10 +55,12 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       return ctx.isNativeClient ? { user, ...tokens } : { user };
     }),
 
-    // IP당 20/분 + 이메일(HMAC)당 10/15분 — 둘 중 하나라도 넘으면 429.
+    // IP당 20/분 + (이메일,IP) 쌍 10/15분 + 이메일 단독 100/15분 — 하나라도 넘으면 429 (스펙 v1.5).
     login: authEntryProcedure.input(loginRequestSchema).mutation(async ({ ctx, input }): Promise<AuthResponse> => {
       const emailHash = hashEmail(input.email);
-      await ctx.rateLimit('loginIp', rateLimitIpSubject(ctx.clientIp), 'auth.login');
+      const ipSubject = rateLimitIpSubject(ctx.clientIp);
+      await ctx.rateLimit('loginIp', ipSubject, 'auth.login');
+      await ctx.rateLimit('loginEmailIp', loginEmailIpSubject(emailHash, ctx.clientIp), 'auth.login');
       await ctx.rateLimit('loginEmail', emailHash, 'auth.login');
       const user = await users.verifyCredentials(input);
       if (!user) {

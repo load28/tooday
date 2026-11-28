@@ -5,6 +5,7 @@ import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
 import { extractAccessToken } from '@bff/modules/auth/token';
 import { getClientIp } from '@bff/platform/client-ip';
 import type { BffConfig, RateLimitRuleName } from '@bff/platform/config';
+import type { SseConnectionRegistry } from '@bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import type { Logger } from '@bff/platform/logging';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
@@ -31,6 +32,8 @@ export type TrpcContext = {
   clearAuthCookies: () => void;
   /** T051-A(v1.2): `X-Client: native` 요청 — 이때만 인증 응답 본문에 토큰을 싣는다. */
   isNativeClient: boolean;
+  /** T051-A: 이 인스턴스의 SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다. */
+  sseConnections: SseConnectionRegistry;
   /** T051-A: 레이트 리밋 키에 쓰는 클라이언트 IP (`BFF_TRUSTED_PROXY_HOPS` 기준) */
   clientIp: string;
   /**
@@ -49,9 +52,17 @@ export interface TrpcContextDeps {
   rateLimiters: RateLimiters;
   /** T051-A: 보안 이벤트를 남길 로거 */
   logger: Logger;
+  sseConnections: SseConnectionRegistry;
 }
 
-export function createContextFactory({ config, accessTokens, refreshTokens, rateLimiters, logger }: TrpcContextDeps) {
+export function createContextFactory({
+  config,
+  accessTokens,
+  refreshTokens,
+  rateLimiters,
+  logger,
+  sseConnections,
+}: TrpcContextDeps) {
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
@@ -76,6 +87,7 @@ export function createContextFactory({ config, accessTokens, refreshTokens, rate
         }
       },
       isNativeClient: c.req.header(CLIENT_KIND_HEADER) === NATIVE_CLIENT_KIND,
+      sseConnections,
       clientIp,
       securityEvent,
       rateLimit: async (rule, subject, path) => {

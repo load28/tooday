@@ -10,6 +10,8 @@ export const MAX_LOGIN_PASSWORD_LENGTH = 1024;
 export const MAX_EMAIL_LENGTH = 254;
 /** 이름 상한(T051). */
 export const MAX_NAME_LENGTH = 50;
+/** refresh/logout 요청 body의 refreshToken 상한(T051 v1.5). */
+export const MAX_REFRESH_TOKEN_LENGTH = 256;
 
 // 스키마는 검증 규칙(계약)만 정의한다. 사용자향 문구는 각 화면이 발생 가능한
 // issue 타입(v.InferIssue)으로 매핑해 소유한다 — docs/research/2026-07-04-validation-message-separation.md
@@ -56,7 +58,7 @@ export const authResponseSchema = v.object({
  * 브릿지는 쿠키를 못 쓰므로 refreshToken을 body로 넘긴다 — 둘 다 지원하도록 optional.
  */
 export const refreshRequestSchema = v.object({
-  refreshToken: v.optional(v.string()),
+  refreshToken: v.optional(v.pipe(v.string(), v.maxLength(MAX_REFRESH_TOKEN_LENGTH))),
 });
 
 /**
@@ -66,7 +68,7 @@ export const refreshRequestSchema = v.object({
  */
 export const logoutRequestSchema = v.optional(
   v.object({
-    refreshToken: v.optional(v.string()),
+    refreshToken: v.optional(v.pipe(v.string(), v.maxLength(MAX_REFRESH_TOKEN_LENGTH))),
   }),
 );
 

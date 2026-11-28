@@ -42,6 +42,7 @@ function setup(overrides: Partial<BffConfig> = {}) {
     sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
     sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
     jwtSecret: 'test-secret',
+    emailHashSecret: 'test-email-hash-secret',
     accessTtlMs: 60_000,
     refreshIdleTtlMs: 60_000,
     refreshAbsoluteTtlMs: 120_000,

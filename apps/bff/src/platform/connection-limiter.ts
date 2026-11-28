@@ -1,25 +1,76 @@
 /**
- * 키(사용자)별 동시 연결 수 상한 — 인스턴스 로컬 카운트.
- * tryAcquire가 성공하면 release 함수를 돌려준다. release는 여러 번 불려도 한 번만 반영된다
- * (abort·에러·정상 종료가 겹쳐도 카운트가 음수로 새거나 두 번 빠지지 않게).
+ * 키(사용자)별 동시 연결 레지스트리 — 인스턴스 로컬 카운트.
+ * tryAcquire가 성공하면 lease를 돌려준다. release는 여러 번 불려도 한 번만 반영된다
+ * (abort·에러·정상 종료·closeAllForUser가 겹쳐도 카운트가 음수로 새거나 두 번 빠지지 않게).
+ *
+ * D 단위(비밀번호 변경·logoutAll·계정 삭제)는 `closeAllForUser(userId)`로
+ * 이 인스턴스에서 해당 사용자의 열린 SSE 스트림을 즉시 종료한다.
  */
-export class ConnectionLimiter {
+export interface ConnectionLease {
+  release: () => void;
+  /** 강제 종료 시 호출할 함수(예: stream.abort). closeAllForUser가 쓴다. */
+  onClose: (abort: () => void) => void;
+}
+
+/** D가 쓰는 좁은 포트 — 이 인스턴스의 열린 SSE를 사용자 단위로 종료한다. */
+export interface SseConnectionRegistry {
+  closeAllForUser(userId: string): number;
+}
+
+interface LeaseState {
+  release: () => void;
+  abort: (() => void) | null;
+}
+
+export class ConnectionLimiter implements SseConnectionRegistry {
   private readonly counts = new Map<string, number>();
+  private readonly leases = new Map<string, Set<LeaseState>>();
 
   constructor(private readonly maxPerKey: number) {}
 
-  tryAcquire(key: string): (() => void) | null {
+  tryAcquire(key: string): ConnectionLease | null {
     const current = this.counts.get(key) ?? 0;
     if (current >= this.maxPerKey) return null;
     this.counts.set(key, current + 1);
+
+    const set = this.leases.get(key) ?? new Set<LeaseState>();
+    this.leases.set(key, set);
+
+    const state: LeaseState = { release: () => {}, abort: null };
     let released = false;
-    return () => {
+    const release = () => {
       if (released) return;
       released = true;
+      set.delete(state);
+      if (set.size === 0) this.leases.delete(key);
       const next = (this.counts.get(key) ?? 1) - 1;
       if (next <= 0) this.counts.delete(key);
       else this.counts.set(key, next);
     };
+    state.release = release;
+    set.add(state);
+
+    return {
+      release,
+      onClose: (abort) => {
+        state.abort = abort;
+      },
+    };
+  }
+
+  /**
+   * 이 인스턴스에서 해당 사용자의 열린 연결을 모두 중단하고 카운트를 정확히 한 번씩 되돌린다.
+   * abort가 다시 release를 불러도 no-op이다. 열린 연결이 없으면 0.
+   */
+  closeAllForUser(userId: string): number {
+    const set = this.leases.get(userId);
+    if (!set || set.size === 0) return 0;
+    const list = [...set];
+    for (const state of list) {
+      state.abort?.();
+      state.release();
+    }
+    return list.length;
   }
 
   count(key: string): number {

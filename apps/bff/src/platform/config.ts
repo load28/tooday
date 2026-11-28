@@ -28,6 +28,8 @@ export interface BffConfig {
   sseMaxConnectionsPerUser: number;
   /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
   sseMaxLifetimeMs: number;
+  /** 이메일 HMAC 시크릿(로그인 한도 키·보안 로그 emailHash). JWT 시크릿과 분리(스펙 v1.5). */
+  emailHashSecret: string;
   /** Redis 연결 문자열. 설정 시 리프레시 토큰 저장소로 Redis를 쓴다(미설정이면 DB 테이블). */
   redisUrl: string | null;
   logFormat: LogFormat;
@@ -38,6 +40,25 @@ export interface BffConfig {
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEV_JWT_SECRET = 'tooday-dev-insecure-jwt-secret-change-me';
+/** 개발용 이메일 HMAC 기본값 — 프로덕션에서는 거부한다. */
+export const DEV_EMAIL_HASH_SECRET = 'tooday-dev-insecure-email-hash-secret-change-me';
+/** B와 같은 32바이트 하한. 통합 전에는 A 블록에서만 쓴다. */
+export const MIN_EMAIL_HASH_SECRET_BYTES = 32;
+
+function loadEmailHashSecret(env: Record<string, string | undefined>, isProduction: boolean): string {
+  const raw = env.BFF_EMAIL_HASH_SECRET ?? '';
+  if (!isProduction) return raw || DEV_EMAIL_HASH_SECRET;
+  if (!raw) {
+    throw new Error('BFF_EMAIL_HASH_SECRET는 프로덕션에서 필수다.');
+  }
+  if (raw === DEV_EMAIL_HASH_SECRET) {
+    throw new Error('BFF_EMAIL_HASH_SECRET에 개발용 기본값을 쓸 수 없다.');
+  }
+  if (new TextEncoder().encode(raw).byteLength < MIN_EMAIL_HASH_SECRET_BYTES) {
+    throw new Error(`BFF_EMAIL_HASH_SECRET는 ${MIN_EMAIL_HASH_SECRET_BYTES}바이트 이상이어야 한다.`);
+  }
+  return raw;
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
   const isProduction = env.NODE_ENV === 'production';
@@ -58,6 +79,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     rateLimits: loadRateLimits(env),
     sseMaxConnectionsPerUser: Number(env.BFF_SSE_MAX_CONNECTIONS_PER_USER ?? DEFAULT_SSE_MAX_CONNECTIONS_PER_USER),
     sseMaxLifetimeMs: Number(env.BFF_SSE_MAX_LIFETIME_MS ?? DEFAULT_SSE_MAX_LIFETIME_MS),
+    emailHashSecret: loadEmailHashSecret(env, isProduction),
     cookieSecure: isProduction,
     jwtSecret: jwtSecret || DEV_JWT_SECRET,
     accessTtlMs: Number(env.BFF_ACCESS_TTL_MS ?? 15 * MINUTE_MS),
@@ -81,14 +103,25 @@ export interface RateLimitRule {
   windowMs: number;
 }
 
-export const RATE_LIMIT_RULE_NAMES = ['loginIp', 'loginEmail', 'signupIp', 'refreshIp', 'trpcUser', 'trpcAnon'] as const;
+export const RATE_LIMIT_RULE_NAMES = [
+  'loginIp',
+  'loginEmailIp',
+  'loginEmail',
+  'signupIp',
+  'refreshIp',
+  'trpcUser',
+  'trpcAnon',
+] as const;
 export type RateLimitRuleName = (typeof RATE_LIMIT_RULE_NAMES)[number];
 export type RateLimitsConfig = Record<RateLimitRuleName, RateLimitRule>;
 
 /** T051 스펙 기본값 */
 export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
   loginIp: { limit: 20, windowMs: 60 * 1000 },
-  loginEmail: { limit: 10, windowMs: 15 * 60 * 1000 },
+  /** (이메일, IP) 쌍 — 다른 IP의 공격이 피해자를 잠그지 않게 (스펙 v1.5) */
+  loginEmailIp: { limit: 10, windowMs: 15 * 60 * 1000 },
+  /** 이메일 단독 — 여러 IP로 분산된 무차별 대입 상한 */
+  loginEmail: { limit: 100, windowMs: 15 * 60 * 1000 },
   signupIp: { limit: 5, windowMs: 60 * 60 * 1000 },
   refreshIp: { limit: 60, windowMs: 60 * 1000 },
   trpcUser: { limit: 600, windowMs: 60 * 1000 },

@@ -35,6 +35,8 @@ export interface AppDeps {
   logger?: Logger;
   /** T051-A: 레이트 리미터(장애 모드별). index.ts가 Redis/메모리 중에서 골라 넣는다. */
   rateLimiters: RateLimiters;
+  /** T051-A: SSE 연결 레지스트리. 미지정이면 createApp이 만든다. D는 closeAllForUser를 쓴다. */
+  sseConnections?: ConnectionLimiter;
 }
 
 /** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
@@ -43,8 +45,8 @@ const SSE_PING_INTERVAL_MS = 25_000;
 
 export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
-  const hashEmail = createEmailHasher(deps.config.jwtSecret);
-  const sseConnections = new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
+  const hashEmail = createEmailHasher(deps.config.emailHashSecret);
+  const sseConnections = deps.sseConnections ?? new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
   const app = new Hono();
 
   if (deps.config.logRequests) {
@@ -89,7 +91,7 @@ export function createApp(deps: AppDeps) {
     trpcServer({
       endpoint: TRPC_ENDPOINT,
       router: createAppRouter({ ...deps, hashEmail }),
-      createContext: createContextFactory({ ...deps, logger: log }),
+      createContext: createContextFactory({ ...deps, logger: log, sseConnections }),
       responseMeta: trpcResponseMeta,
     }),
   );
@@ -106,8 +108,8 @@ export function createApp(deps: AppDeps) {
     (c) => {
       const userId = c.get('auth').userId;
       // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 넘으면 429.
-      const release = sseConnections.tryAcquire(userId);
-      if (!release) {
+      const lease = sseConnections.tryAcquire(userId);
+      if (!lease) {
         logSecurityEvent(log, 'rate_limited', {
           ip: getClientIp(c, deps.config),
           requestId: requestIdOf(c),
@@ -127,6 +129,7 @@ export function createApp(deps: AppDeps) {
       // 스트림이 계속 열려 있지 않게. 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
       const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
       return streamSSE(c, async (stream) => {
+        lease.onClose(() => stream.abort());
         let stopListening: (() => void) | null = null;
         // 구독 해제도 한 번만 — 두 번 부르면 같은 사용자의 새 구독 집합을 지울 수 있다.
         const unsubscribe = () => {
@@ -136,7 +139,7 @@ export function createApp(deps: AppDeps) {
         // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 카운트를 정확히 한 번 반환한다.
         stream.onAbort(() => {
           unsubscribe();
-          release();
+          lease.release();
         });
         try {
           stopListening = deps.sync.subscribe(userId, () => {
@@ -157,7 +160,7 @@ export function createApp(deps: AppDeps) {
           log.error('sse_stream_error', { message: error instanceof Error ? error.message : String(error) });
         } finally {
           unsubscribe();
-          release();
+          lease.release();
         }
       });
     },

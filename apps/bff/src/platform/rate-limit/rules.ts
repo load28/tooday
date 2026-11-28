@@ -1,3 +1,4 @@
+import { rateLimitIpSubject } from '@bff/platform/client-ip';
 import type { RateLimitRuleName } from '@bff/platform/config';
 import type { RateLimitFailureMode } from '@bff/platform/rate-limit/ports';
 
@@ -7,6 +8,7 @@ import type { RateLimitFailureMode } from '@bff/platform/rate-limit/ports';
  */
 export const RATE_LIMIT_FAILURE_MODES = {
   loginIp: 'memory',
+  loginEmailIp: 'memory',
   loginEmail: 'memory',
   signupIp: 'memory',
   refreshIp: 'memory',
@@ -25,4 +27,9 @@ export function rateLimitKey(rule: RateLimitRuleName, subject: string): string {
  */
 export function isExemptFromAnonymousLimit(path: string): boolean {
   return path.startsWith('pub.') || path === 'auth.getCurrentUser';
+}
+
+/** (이메일 HMAC, /64 정규화 IP) 쌍 키 — 원문 이메일은 넣지 않는다. */
+export function loginEmailIpSubject(emailHash: string, ip: string): string {
+  return `${emailHash}:${rateLimitIpSubject(ip)}`;
 }
