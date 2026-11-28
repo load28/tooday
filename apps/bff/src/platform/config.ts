@@ -51,6 +51,34 @@ export interface BffConfig {
   // --- JWT 키 회전 (T051 D) ---
   /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null/생략. */
   jwtSecretPrevious?: string | null;
+
+  // --- 자원 보호 (T052 C) ---
+  /** argon2 해시·검증 동시성 제한(인스턴스 로컬). 대기열이 차면 SERVER_BUSY(503). */
+  passwordHash: PasswordHashLimits;
+  /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
+  sessionCutoffCacheTtlMs: number;
+}
+
+export interface PasswordHashLimits {
+  /** 동시에 돌 수 있는 해시·검증 수 (BFF_PASSWORD_HASH_CONCURRENCY) */
+  concurrency: number;
+  /** 기다릴 수 있는 해시·검증 수 (BFF_PASSWORD_HASH_QUEUE) — 넘으면 즉시 503 */
+  queueLimit: number;
+}
+
+export const DEFAULT_PASSWORD_HASH_LIMITS: PasswordHashLimits = { concurrency: 4, queueLimit: 64 };
+/** 캐시 TTL 기본값이자 상한 — 다른 인스턴스가 옛 cutoff를 읽을 수 있는 최대 시간 (T052 v1.1) */
+export const MAX_SESSION_CUTOFF_CACHE_TTL_MS = 30_000;
+
+function readSessionCutoffCacheTtl(env: Record<string, string | undefined>): number {
+  const name = 'BFF_SESSION_CUTOFF_CACHE_TTL_MS';
+  const value = readPositiveNumber(env, name, MAX_SESSION_CUTOFF_CACHE_TTL_MS);
+  if (value > MAX_SESSION_CUTOFF_CACHE_TTL_MS) {
+    throw new ConfigError(
+      `${name}는 ${MAX_SESSION_CUTOFF_CACHE_TTL_MS} 이하여야 한다 (비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간).`,
+    );
+  }
+  return value;
 }
 
 export interface PgTimeoutsConfig {
@@ -283,6 +311,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
     },
     jwtSecretPrevious: readPreviousJwtSecret(env, isProduction, jwtSecret || DEV_JWT_SECRET),
+    // ── T052 C ──
+    passwordHash: {
+      concurrency: readPositiveNumber(env, 'BFF_PASSWORD_HASH_CONCURRENCY', DEFAULT_PASSWORD_HASH_LIMITS.concurrency),
+      queueLimit: readPositiveNumber(env, 'BFF_PASSWORD_HASH_QUEUE', DEFAULT_PASSWORD_HASH_LIMITS.queueLimit),
+    },
+    sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
   };
 }
 

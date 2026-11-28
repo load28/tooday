@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'bun:test';
+import { createAccessTokenService } from '@bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import type { UserStore } from '@bff/modules/auth/ports';
+import {
+  CachedSessionCutoffUserStore,
+  LruSessionCutoffCache,
+  RedisSessionCutoffCache,
+  SESSION_CUTOFF_KEY_PREFIX,
+  type SessionCutoffCache,
+} from '@bff/modules/auth/session-cutoff-cache';
+import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
+import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
+
+const SECRET = 'test-only-not-a-secret-cutoff-cache';
+const TTL_MS = 30_000;
+
+/** getSessionCutoff 호출 수를 세는 UserStore(= DB 조회 수) */
+function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () => number } {
+  let reads = 0;
+  const store: UserStore = {
+    create: (input) => inner.create(input),
+    verifyCredentials: (input) => inner.verifyCredentials(input),
+    verifyPasswordById: (input) => inner.verifyPasswordById(input),
+    updatePassword: (input) => inner.updatePassword(input),
+    deleteById: (userId) => inner.deleteById(userId),
+    getSessionCutoff: (userId) => {
+      reads += 1;
+      return inner.getSessionCutoff(userId);
+    },
+    setSessionsValidAfter: (userId, seconds) => inner.setSessionsValidAfter(userId, seconds),
+  };
+  return { store, reads: () => reads };
+}
+
+async function seedUser() {
+  const db = new InMemoryUserStore();
+  const user = await db.create({ email: 'cache@tooday.app', password: 'correct-horse-battery', name: '캐시' });
+  return { db, user };
+}
+
+describe('LruSessionCutoffCache (T052 C)', () => {
+  it('TTL이 지나면 미스, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
+    let now = 0;
+    const cache = new LruSessionCutoffCache({ ttlMs: 100, maxEntries: 2, now: () => now });
+    const value = { exists: true, validAfterSeconds: null };
+    await cache.set('a', value);
+    await cache.set('b', value);
+    await cache.get('a'); // a를 최근 사용으로
+    await cache.set('c', value); // b가 밀려난다
+    expect(await cache.get('b')).toBeUndefined();
+    expect(await cache.get('a')).toEqual(value);
+    expect(cache.size).toBe(2);
+    now = 100;
+    expect(await cache.get('a')).toBeUndefined();
+  });
+
+  it('fill은 살아 있는 값을 덮지 않고(NX), set은 항상 덮는다', async () => {
+    const cache = new LruSessionCutoffCache({ ttlMs: 1_000 });
+    await cache.set('u', { exists: true, validAfterSeconds: 200 });
+    await cache.fill('u', { exists: true, validAfterSeconds: 100 }); // 느린 읽기가 옛 값을 늦게 채우려 함
+    expect(await cache.get('u')).toEqual({ exists: true, validAfterSeconds: 200 });
+    await cache.set('u', { exists: true, validAfterSeconds: 300 });
+    expect(await cache.get('u')).toEqual({ exists: true, validAfterSeconds: 300 });
+  });
+});
+
+describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+  it('캐시 적중이면 DB 조회 0회, 같은 인스턴스 변경은 즉시 반영된다', async () => {
+    const { db, user } = await seedUser();
+    const { store, reads } = countingStore(db);
+    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
+    expect(reads()).toBe(1);
+    for (let i = 0; i < 5; i += 1) await users.getSessionCutoff(user.id);
+    expect(reads()).toBe(1); // 적중 — DB 조회 0회 추가
+
+    await users.setSessionsValidAfter(user.id, 1234);
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1234 });
+    expect(reads()).toBe(1);
+
+    await users.deleteById(user.id);
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: false, validAfterSeconds: null });
+    expect(reads()).toBe(1);
+  });
+
+  it('다른 인스턴스(별도 LRU)는 TTL 안에서만 옛 값을 쓴다 — TTL이 지나면 옛 토큰 401', async () => {
+    const { db, user } = await seedUser();
+    let now = 0;
+    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+    const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const issued = await refreshTokens.issue(user.id);
+    const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+
+    expect(await onB()).toBe(user.id); // B 캐시에 cutoff 없음이 채워진다
+    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    now = TTL_MS - 1;
+    expect(await onB()).toBe(user.id); // 잔여 지연(완화) — TTL 이내
+    now = TTL_MS;
+    expect(await onB()).toBeNull();
+  });
+
+  it('캐시가 실패하면 DB로 폴백하고, DB도 실패하면 예외가 올라간다(fail-closed)', async () => {
+    const { db, user } = await seedUser();
+    const broken: SessionCutoffCache = {
+      get: () => Promise.reject(new Error('cache down')),
+      fill: () => Promise.reject(new Error('cache down')),
+      set: () => Promise.reject(new Error('cache down')),
+    };
+    const errors: unknown[] = [];
+    const users = new CachedSessionCutoffUserStore(db, broken, (error) => errors.push(error));
+    await users.setSessionsValidAfter(user.id, 77);
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 77 });
+    expect(errors.length).toBeGreaterThan(0);
+
+    const failingDb = countingStore(db).store;
+    failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+    const users2 = new CachedSessionCutoffUserStore(failingDb, broken);
+    await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
+  });
+});
+
+describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 — Redis 필요)', () => {
+  it('캐시 적중이면 DB 조회 0회, 키는 svs:{userId}이고 TTL은 설정값 이하', async () => {
+    const redis = await testRedis();
+    const { db, user } = await seedUser();
+    const { store, reads } = countingStore(db);
+    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS));
+
+    await users.getSessionCutoff(user.id);
+    await users.getSessionCutoff(user.id);
+    await users.getSessionCutoff(user.id);
+    expect(reads()).toBe(1);
+    const ttl = Number(await redis.send('PTTL', [`${SESSION_CUTOFF_KEY_PREFIX}${user.id}`]));
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(TTL_MS);
+  });
+
+  it('한 인스턴스의 변경 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
+    const redis = await testRedis();
+    const { db, user } = await seedUser();
+    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
+    const { store: dbOfB, reads: readsOfB } = countingStore(db);
+    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
+    const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const issued = await refreshTokens.issue(user.id);
+    const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+
+    expect(await onB()).toBe(user.id);
+    expect(await onB()).toBe(user.id);
+    expect(readsOfB()).toBe(1);
+
+    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    expect(await onB()).toBeNull();
+    expect(readsOfB()).toBe(1); // DB가 아니라 Redis에서 새 값을 읽었다
+  });
+
+  it('fill은 NX라 방금 SET한 새 값을 옛 값으로 되돌리지 않는다', async () => {
+    const redis = await testRedis();
+    const cache = new RedisSessionCutoffCache(redis, TTL_MS);
+    await cache.set('u', { exists: true, validAfterSeconds: 200 });
+    await cache.fill('u', { exists: true, validAfterSeconds: 100 });
+    expect(await cache.get('u')).toEqual({ exists: true, validAfterSeconds: 200 });
+    await cache.set('gone', { exists: false, validAfterSeconds: null });
+    expect(await cache.get('gone')).toEqual({ exists: false, validAfterSeconds: null });
+    await cache.set('none', { exists: true, validAfterSeconds: null });
+    expect(await cache.get('none')).toEqual({ exists: true, validAfterSeconds: null });
+  });
+});

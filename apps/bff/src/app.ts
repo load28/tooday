@@ -14,8 +14,8 @@ import { createLogger, createRequestLogger } from '@bff/platform/logging';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
 import type { SyncBroker } from '@bff/platform/sync-broker';
-import { trpcResponseMeta } from '@bff/trpc/cache';
 import { createContextFactory } from '@bff/trpc/context';
+import { bffResponseMeta } from '@bff/trpc/response-meta';
 import { createAppRouter } from '@bff/trpc/router';
 import { trpcServer } from '@hono/trpc-server';
 import { SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
@@ -103,7 +103,7 @@ export function createApp(deps: AppDeps) {
       endpoint: TRPC_ENDPOINT,
       router: createAppRouter({ ...deps, hashEmail }),
       createContext: createContextFactory({ ...deps, logger: log, sseConnections }),
-      responseMeta: trpcResponseMeta,
+      responseMeta: bffResponseMeta,
       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
       onError: ({ error, path }) => {
         if (error.code !== 'INTERNAL_SERVER_ERROR') return;

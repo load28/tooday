@@ -11,6 +11,13 @@ export const DOMAIN_ERROR_CODES = {
   INVALID_PASSWORD: 'INVALID_PASSWORD',
   /** 새 비밀번호가 현재와 같음 — 변경이 아니므로 422 */
   PASSWORD_UNCHANGED: 'PASSWORD_UNCHANGED',
+  // --- 자원 고갈·비밀번호 (T052) ---
+  /** argon2 해시·검증 대기열이 가득 찼거나 대기가 너무 길다 — 503 + Retry-After */
+  SERVER_BUSY: 'SERVER_BUSY',
+  /** 흔한 비밀번호 목록에 있거나 이메일 로컬파트와 같다 — 422 (정책 적용은 T052 A) */
+  PASSWORD_TOO_COMMON: 'PASSWORD_TOO_COMMON',
+  /** 동기화 커서가 정리된 tombstone보다 이르다 — 412, 클라이언트는 스냅샷부터 다시 받는다 */
+  SYNC_CURSOR_EXPIRED: 'SYNC_CURSOR_EXPIRED',
 } as const;
 
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[keyof typeof DOMAIN_ERROR_CODES];
@@ -25,6 +32,9 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
   QUOTA_EXCEEDED: '저장할 수 있는 개수를 넘었습니다.',
   INVALID_PASSWORD: '비밀번호가 올바르지 않습니다.',
   PASSWORD_UNCHANGED: '새 비밀번호가 현재 비밀번호와 같습니다.',
+  SERVER_BUSY: '요청이 몰려 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+  PASSWORD_TOO_COMMON: '너무 흔하거나 추측하기 쉬운 비밀번호입니다.',
+  SYNC_CURSOR_EXPIRED: '동기화 기준이 만료되었습니다. 전체 데이터를 다시 받아 주세요.',
 };
 
 /** 도메인 에러 코드의 표준 사용자 메시지. 메시지 테이블을 노출하지 않고 코드로만 조회하게 한다. */

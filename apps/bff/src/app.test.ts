@@ -16,10 +16,12 @@ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/t
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
 import {
   type BffConfig,
+  DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '@bff/platform/config';
 import { testDatabase } from '@bff/platform/db/testing';
 import type { Logger } from '@bff/platform/logging';
@@ -76,6 +78,8 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
     bodyLimitBytes: 100 * 1024,
     pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     quotas: DEFAULT_USER_QUOTAS,
+    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
     ...overrides,
   };
   const users = new InMemoryUserStore();
