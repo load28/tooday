@@ -8,7 +8,7 @@ const PROD_BASE = {
   BFF_JWT_SECRET: STRONG,
   BFF_ALLOWED_ORIGINS: 'https://tooday.app',
   DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
-  BFF_EMAIL_HASH_SECRET: 'prod-email-hash-secret-at-least-32-bytes',
+  BFF_EMAIL_HASH_SECRET: 'test-only-not-a-secret-email-hash-32b',
 };
 
 describe('JWT 키 회전 설정 (T051 D)', () => {
@@ -45,7 +45,7 @@ describe('JWT 키 회전 설정 (T051 D)', () => {
   });
 
   it('현재 키와 같으면 기동 실패하고 값은 메시지에 넣지 않는다 (v1.6)', () => {
-    const same = 'same-secret-value-0123456789-abcdefghij';
+    const same = 'test-only-not-a-secret-same-0123456789';
     for (const env of [
       { BFF_JWT_SECRET: same, BFF_JWT_SECRET_PREVIOUS: same },
       { ...PROD_BASE, BFF_JWT_SECRET: same, BFF_JWT_SECRET_PREVIOUS: same },

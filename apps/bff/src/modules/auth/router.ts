@@ -1,4 +1,5 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
+import { assertPasswordAllowed } from '@bff/modules/auth/password-policy';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '@bff/platform/client-ip';
@@ -78,6 +79,8 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     // 한도 검사는 argon2 해시·DB 조회보다 먼저 — 남용 요청이 비싼 작업에 닿지 않게 한다.
     signup: authEntryProcedure.input(signupRequestSchema).mutation(async ({ ctx, input }): Promise<AuthResponse> => {
       await ctx.rateLimit('signupIp', rateLimitIpSubject(ctx.clientIp), 'auth.signup');
+      // 흔한 비밀번호·이메일 로컬파트와 같은 비밀번호는 해시 전에 거른다(T052 A)
+      assertPasswordAllowed({ password: input.password, email: input.email });
       const user = await users.create(input);
       ctx.securityEvent('auth_signup', { userId: user.id, emailHash: hashEmail(input.email) });
       const tokens = await issueTokens(user.id);
@@ -157,6 +160,9 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         if (input.newPassword === input.currentPassword) {
           throw new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED);
         }
+        // T052 A: 새 비밀번호도 가입과 같은 정책 — 이메일은 현재 사용자 프로필에서 읽는다
+        const current = await findUserById(ctx.userId);
+        assertPasswordAllowed({ password: input.newPassword, email: current?.email ?? null });
         await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
         // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
         await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());

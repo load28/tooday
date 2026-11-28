@@ -5,7 +5,7 @@ import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/
 import type { UserReader } from '@bff/modules/user/ports';
 import { getClientIp } from '@bff/platform/client-ip';
 import type { BffConfig } from '@bff/platform/config';
-import { ConnectionLimiter } from '@bff/platform/connection-limiter';
+import { ConnectionLimiter, type SseConnectionRegistry } from '@bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, domainErrorMessage } from '@bff/platform/errors';
 import { errorResponse } from '@bff/platform/http';
 import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '@bff/platform/http-guards';
@@ -13,7 +13,7 @@ import type { Logger } from '@bff/platform/logging';
 import { createLogger, createRequestLogger } from '@bff/platform/logging';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
-import type { SyncBroker } from '@bff/platform/sync-broker';
+import type { SessionRevocationBus, SyncBroker } from '@bff/platform/sync-broker';
 import { createContextFactory } from '@bff/trpc/context';
 import { bffResponseMeta } from '@bff/trpc/response-meta';
 import { createAppRouter } from '@bff/trpc/router';
@@ -38,6 +38,11 @@ export interface AppDeps {
   rateLimiters: RateLimiters;
   /** T051-A: SSE 연결 레지스트리. 미지정이면 createApp이 만든다. D는 closeAllForUser를 쓴다. */
   sseConnections?: ConnectionLimiter;
+  /**
+   * T052-A: 세션 폐기 브로드캐스트. 주면 changePassword·logoutAll·deleteAccount가 모든 인스턴스의
+   * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다). 없으면 이 인스턴스만 끊는다.
+   */
+  revocations?: SessionRevocationBus;
 }
 
 /** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
@@ -48,6 +53,7 @@ export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
   const hashEmail = createEmailHasher(deps.config.emailHashSecret);
   const sseConnections = deps.sseConnections ?? new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
+  const sessionRevocations = withRevocationBroadcast(sseConnections, deps.revocations);
   const app = new Hono();
 
   if (deps.config.logRequests) {
@@ -102,7 +108,7 @@ export function createApp(deps: AppDeps) {
     trpcServer({
       endpoint: TRPC_ENDPOINT,
       router: createAppRouter({ ...deps, hashEmail }),
-      createContext: createContextFactory({ ...deps, logger: log, sseConnections }),
+      createContext: createContextFactory({ ...deps, logger: log, sseConnections: sessionRevocations }),
       responseMeta: bffResponseMeta,
       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
       onError: ({ error, path }) => {
@@ -184,6 +190,28 @@ export function createApp(deps: AppDeps) {
   );
 
   return app.get('/health', (c) => c.json({ status: 'ok' }));
+}
+
+/**
+ * T052-A: 라우터가 부르는 `ctx.sseConnections.closeAllForUser(userId)`를 "모든 인스턴스에서 끊기"로 넓힌다.
+ * 이 인스턴스는 그 자리에서 동기로 끊고(응답 전에), 다른 인스턴스에는 `revoked` 메시지를 발행한다.
+ * 모든 인스턴스는 받은 `revoked`로 자기 레지스트리의 연결을 끊는다. 라우터는 바꾸지 않는다.
+ */
+export function withRevocationBroadcast(
+  local: SseConnectionRegistry,
+  revocations: SessionRevocationBus | undefined,
+): SseConnectionRegistry {
+  if (!revocations) return local;
+  revocations.onSessionsRevoked((userId) => {
+    local.closeAllForUser(userId);
+  });
+  return {
+    closeAllForUser: (userId) => {
+      const closed = local.closeAllForUser(userId);
+      revocations.publishSessionsRevoked(userId);
+      return closed;
+    },
+  };
 }
 
 export type AppType = ReturnType<typeof createApp>;

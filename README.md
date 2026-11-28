@@ -31,6 +31,8 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
   재사용 탐지(세션 무효화)를 건다. 로그아웃·재사용 탐지가 세션을 폐기하면 액세스도 즉시 무효.
   `REDIS_URL` 설정 시 Redis(라이브니스=EXISTS, 네이티브 TTL로 스윕 불필요), 미설정이면 DB
   테이블 — `DATABASE_URL`과 같은 opt-in이라 개발·테스트는 외부 의존성 0.
+  다중 인스턴스(T052): `REDIS_URL`이 있으면 동기화 신호·세션 폐기 알림을 Redis pub/sub(채널 `sync`)으로
+  모든 인스턴스에 보낸다. 없으면 인메모리 브로커 — 단일 인스턴스 전용.
   자세한 설계는 [docs/authentication-architecture.md](docs/authentication-architecture.md).
 - **apps/design-guide** — Toss 스타일 미니멀 디자인 가이드 / 화면 프로토타입.
   시간 뷰 (`/`), 프로젝트 보드 (`/projects`, `/projects/$id`), 태스크 상세

@@ -18,7 +18,7 @@ import { createPgliteDatabase } from '@bff/platform/db/pglite';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { createLogger } from '@bff/platform/logging';
 import { createRateLimiters } from '@bff/platform/rate-limit/create';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
+import { createSyncBroker } from '@bff/platform/redis-sync-broker';
 import { RedisClient } from 'bun';
 
 const config = loadConfig();
@@ -91,6 +91,10 @@ startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger });
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({ redisUrl: config.redisUrl, logger });
 logger.info('rate_limiter_ready', { backend: rateLimitBackend });
 
+// T052-A: 동기화 신호·세션 폐기 브로드캐스트(Redis 있으면 pub/sub 채널 `sync`, 없으면 인메모리)
+const { broker: sync, backend: syncBackend } = await createSyncBroker({ redisUrl: config.redisUrl, logger });
+logger.info('sync_broker_ready', { backend: syncBackend });
+
 const app = createApp({
   config,
   users,
@@ -100,7 +104,8 @@ const app = createApp({
   tasks: new SqlTaskStore(db, config.quotas.tasksPerUser),
   taskSync: new SqlTaskSyncReader(db),
   projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
-  sync: new InMemorySyncBroker(),
+  sync,
+  revocations: sync,
   logger,
   rateLimiters,
 });

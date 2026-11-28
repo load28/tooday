@@ -32,7 +32,10 @@ export type TrpcContext = {
   clearAuthCookies: () => void;
   /** T051-A(v1.2): `X-Client: native` 요청 — 이때만 인증 응답 본문에 토큰을 싣는다. */
   isNativeClient: boolean;
-  /** T051-A: 이 인스턴스의 SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다. */
+  /**
+   * T051-A: SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다.
+   * T052-A: 폐기 브로드캐스트가 있으면 이 인스턴스는 즉시, 다른 인스턴스는 `revoked` 메시지로 끊는다.
+   */
   sseConnections: SseConnectionRegistry;
   /** T051-A: 레이트 리밋 키에 쓰는 클라이언트 IP (`BFF_TRUSTED_PROXY_HOPS` 기준) */
   clientIp: string;
