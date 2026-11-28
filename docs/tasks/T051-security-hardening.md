@@ -118,6 +118,15 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - 배포 규칙: 웹과 BFF는 같은 origin으로 배포하지 않음(`X-Client` 보호 전제). 통합 PR 배포 메모와 CLAUDE.md 보안 절에 명시 (개발-1).
 - CGNAT 공유 IP로 인한 오탐: 위협 목록 "완화".
 
+### v1.6 추가 결정 (개발-3 D PR #59 확인 사항)
+- 재확인 실패는 403 `INVALID_PASSWORD`(401은 웹이 세션 만료로 처리하므로 쓰지 않음).
+- 재확인 한도는 성공·실패 모두 집계, changePassword·deleteAccount 공용 버킷 유지.
+- 보안 이벤트 추가: `auth_password_changed`, `auth_logout_all`, `auth_account_deleted` (필드 `requestId`, `ip`, `userId`; 계정 삭제 후에도 userId만 남김).
+- 계정 삭제는 즉시 하드 삭제 유지.
+- `BFF_JWT_SECRET_PREVIOUS`가 현재 키와 같으면 기동 실패(설정 실수 방지).
+- changePassword·logoutAll·deleteAccount 시 해당 사용자의 열린 SSE 연결을 그 인스턴스에서 즉시 종료 (D, A의 연결 레지스트리 사용; 통합 후 반영). 다른 인스턴스는 15분 수명으로 "완화".
+- D 배포 이전 발급·미회전 리프레시 토큰이 Redis 사용자 인덱스에 없는 문제: 위협 목록 "완화"(idle 14일 만료 + 런북 전체 폐기 절차).
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -153,6 +162,7 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.6 — D 확인 사항 결정, 계정 이벤트 로그, 이전 키 동일 금지, 세션 폐기 시 SSE 종료.
 - 2026-11-28: v1.5 — 이메일 HMAC 키 분리, refreshToken 길이 상한, (이메일,IP) 쌍 한도, 동일 origin 배포 금지.
 - 2026-11-28: v1.4 — HMAC 이메일 키, login 비밀번호 1024 허용, logout 입력 생략 가능, IPv6 /64 묶음.
 - 2026-11-28: v1.3 — 로그 위조 방지, 마이그레이션 타임아웃 분리, 로그인 CSRF, Retry-After 노출, GET 부작용 금지 테스트 추가.
