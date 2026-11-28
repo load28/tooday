@@ -9,6 +9,7 @@ export const ko = defineMessages<MessageSchema>()({
     error: {
       unexpected: '문제가 발생했습니다. 잠시 후 다시 시도해 주세요.',
       syncFailed: '최신 내용을 불러오지 못했어요. 다시 연결하는 중이에요.',
+      quotaExceeded: '저장할 수 있는 개수를 넘었어요. 일부 항목을 정리한 뒤 다시 시도해 주세요.',
     },
     duration: {
       minutes: ({ min }) => msg`${min}분`,
@@ -129,6 +130,7 @@ export const ko = defineMessages<MessageSchema>()({
     },
     rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
     serverBusy: '지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.',
+    passwordTooCommon: '너무 흔하거나 추측하기 쉬운 비밀번호입니다. 다른 비밀번호를 사용해 주세요.',
     login: {
       title: '로그인',
       subtitle: '이메일과 비밀번호를 입력해 주세요.',
@@ -177,6 +179,7 @@ export const ko = defineMessages<MessageSchema>()({
         rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
         passwordUnchanged: '새 비밀번호가 현재 비밀번호와 같아요.',
         serverBusy: '지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.',
+        passwordTooCommon: '너무 흔하거나 추측하기 쉬운 비밀번호입니다. 다른 비밀번호를 사용해 주세요.',
         unexpected: '문제가 발생했어요. 잠시 후 다시 시도해 주세요.',
       },
       changePassword: {

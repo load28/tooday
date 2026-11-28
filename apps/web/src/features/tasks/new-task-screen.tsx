@@ -3,7 +3,13 @@ import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
-import { type CreateTaskRequest, createTaskRequestSchema, type Project, TASK_TITLE_MAX_LENGTH } from '@tooday/shared';
+import {
+  APP_ERROR_CODES,
+  type CreateTaskRequest,
+  createTaskRequestSchema,
+  type Project,
+  TASK_TITLE_MAX_LENGTH,
+} from '@tooday/shared';
 import { ChevronLeft } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import * as v from 'valibot';
@@ -20,7 +26,7 @@ import {
   ScheduleValue,
   useProjectOptions,
 } from '@/features/tasks/task-fields';
-import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+import { fieldErrorMessage, formError, hasAppErrorCode, useFormMessages } from '@/shared/form';
 import { useT } from '@/shared/i18n';
 import { toIsoDate } from '@/shared/time';
 import { AppBar, Button, Input, Screen, Stack, Text } from '@/shared/ui';
@@ -87,7 +93,8 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
         try {
           await createTask.mutateAsync(toCreateTaskRequest(value));
           await navigate({ to: '/today' });
-        } catch {
+        } catch (error) {
+          if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
           return formError(t.common.error.unexpected);
         }
       },

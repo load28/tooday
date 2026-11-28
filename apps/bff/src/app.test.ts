@@ -1010,8 +1010,9 @@ describe('계정 보호 (T051 D)', () => {
         postJson({ input: { currentPassword: SIGNUP_BODY.password, newPassword: SIGNUP_BODY.password }, headers: bearer(token) }),
       );
       expect(res.status).toBe(422);
-      const json = (await res.json()) as { error?: { data?: { code?: string } } };
+      const json = (await res.json()) as { error?: { data?: { code?: string; appCode?: string } } };
       expect(json.error?.data?.code).toBe('UNPROCESSABLE_CONTENT');
+      expect(json.error?.data?.appCode).toBe('PASSWORD_UNCHANGED');
       expect((await me(app, token)).status).toBe(200);
     });
   });

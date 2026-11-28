@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { revalidateLogic, useForm } from '@tanstack/react-form';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
+  APP_ERROR_CODES,
   MAX_EMAIL_LENGTH,
   MAX_NAME_LENGTH,
   MAX_PASSWORD_LENGTH,
@@ -12,7 +13,15 @@ import {
 import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
 import { styles } from '@/features/auth/signup-screen.styles';
-import { fieldErrorMessage, fieldErrors, formError, hasTrpcErrorCode, TRPC_ERROR_CODES, useFormMessages } from '@/shared/form';
+import {
+  fieldErrorMessage,
+  fieldErrors,
+  formError,
+  hasAppErrorCode,
+  hasTrpcErrorCode,
+  TRPC_ERROR_CODES,
+  useFormMessages,
+} from '@/shared/form';
 import { useT } from '@/shared/i18n';
 import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
 
@@ -50,13 +59,19 @@ export function SignupScreen() {
           await signup.mutateAsync(toSignupRequest(value));
           await navigate({ to: '/today' });
         } catch (error) {
-          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.conflict)) {
+          if (hasAppErrorCode(error, APP_ERROR_CODES.EMAIL_TAKEN) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.conflict)) {
             return fieldErrors(signupFormSchema, { email: t.auth.signup.emailTaken });
           }
-          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
+          if (hasAppErrorCode(error, APP_ERROR_CODES.PASSWORD_TOO_COMMON)) {
+            return fieldErrors(signupFormSchema, { password: t.auth.passwordTooCommon });
+          }
+          if (hasAppErrorCode(error, APP_ERROR_CODES.RATE_LIMITED) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
             return formError(t.auth.rateLimited);
           }
-          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)) {
+          if (
+            hasAppErrorCode(error, APP_ERROR_CODES.SERVER_BUSY) ||
+            hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)
+          ) {
             return formError(t.auth.serverBusy);
           }
           return formError(t.common.error.unexpected);

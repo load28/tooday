@@ -19,10 +19,14 @@ vi.mock('@/entities/auth/context', () => ({
 
 const t = getDictionary('ko');
 
-/** BFF의 SERVER_BUSY(argon2 대기열 초과) → tRPC SERVICE_UNAVAILABLE(503) */
+/** BFF의 SERVER_BUSY(argon2 대기열 초과) → tRPC SERVICE_UNAVAILABLE(503) + data.appCode */
 function serverBusy() {
   return TRPCClientError.from({
-    error: { code: -32_603, message: '요청이 몰려 있습니다.', data: { code: 'SERVICE_UNAVAILABLE', httpStatus: 503 } },
+    error: {
+      code: -32_603,
+      message: '요청이 몰려 있습니다.',
+      data: { code: 'SERVICE_UNAVAILABLE', httpStatus: 503, appCode: 'SERVER_BUSY' },
+    },
   } as never);
 }
 
@@ -61,5 +65,25 @@ describe('서버 혼잡(503) 처리 (T052 C)', () => {
 
   it('비밀번호 변경·계정 삭제의 SERVICE_UNAVAILABLE은 혼잡 문구', () => {
     expect(accountErrorMessage(serverBusy(), t)).toBe(t.settings.security.error.serverBusy);
+  });
+});
+
+describe('가입 흔한 비밀번호 (T052 v1.2 appCode)', () => {
+  it('PASSWORD_TOO_COMMON이면 비밀번호 필드에 흔한 비밀번호 문구를 보여 준다', async () => {
+    mocks.mutateAsync.mockRejectedValue(
+      TRPCClientError.from({
+        error: {
+          code: -32_022,
+          message: '너무 흔하거나 추측하기 쉬운 비밀번호입니다.',
+          data: { code: 'UNPROCESSABLE_CONTENT', httpStatus: 422, appCode: 'PASSWORD_TOO_COMMON' },
+        },
+      } as never),
+    );
+    const { container } = renderWithI18n(<SignupScreen />);
+    fill(container, 'name', '이름');
+    fill(container, 'email', 'a@b.co');
+    fill(container, 'password', 'password123');
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(screen.getByText(t.auth.passwordTooCommon)).toBeTruthy());
   });
 });

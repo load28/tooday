@@ -1,4 +1,5 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router';
+import { APP_ERROR_CODES } from '@tooday/shared';
 import * as v from 'valibot';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
@@ -7,7 +8,7 @@ import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { SyncCursorExpiredError } from '@/entities/task/ports';
 import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
-import { hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
+import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
 import { useT } from '@/shared/i18n';
 
 function NotFound() {
@@ -30,8 +31,13 @@ export function getRouter() {
         try {
           return await rpc.task.changes.query({ cursor }, { signal });
         } catch (error) {
-          // T052 C: 412 SYNC_CURSOR_EXPIRED → 캐시가 스냅샷부터 다시 받는다
-          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.preconditionFailed)) throw new SyncCursorExpiredError({ cause: error });
+          // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
+          if (
+            hasAppErrorCode(error, APP_ERROR_CODES.SYNC_CURSOR_EXPIRED) ||
+            hasTrpcErrorCode(error, TRPC_ERROR_CODES.preconditionFailed)
+          ) {
+            throw new SyncCursorExpiredError({ cause: error });
+          }
           throw error;
         }
       },

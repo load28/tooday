@@ -8,6 +8,8 @@ export interface MessageSchema {
     error: {
       unexpected: Msg;
       syncFailed: Msg;
+      /** T052 v1.2: 프로젝트·작업 쿼터 초과(422, QUOTA_EXCEEDED) */
+      quotaExceeded: Msg;
     };
     duration: {
       minutes: Msg<'min'>;
@@ -134,6 +136,8 @@ export interface MessageSchema {
     rateLimited: Msg;
     /** T052 C: 로그인·가입 503(서버 혼잡) */
     serverBusy: Msg;
+    /** T052 C: 가입 시 너무 흔한 비밀번호(422, PASSWORD_TOO_COMMON). 정책은 A가 구현. */
+    passwordTooCommon: Msg;
     login: {
       title: Msg;
       subtitle: Msg;
@@ -184,6 +188,8 @@ export interface MessageSchema {
         passwordUnchanged: Msg;
         /** T052 C: 503(서버 혼잡) */
         serverBusy: Msg;
+        /** T052 v1.2: 너무 흔한 비밀번호(422). PASSWORD_UNCHANGED와 appCode로 구분 */
+        passwordTooCommon: Msg;
         unexpected: Msg;
       };
       changePassword: {
