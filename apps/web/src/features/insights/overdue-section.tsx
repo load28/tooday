@@ -24,9 +24,10 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
   const t = useT();
   const titleId = useId();
   const { overdue, byProject } = data;
-  // 응답엔 프로젝트 목록이 없어 byProject(지표 창 기준)에서 이름·색을 찾는다 — 못 찾으면 회색 점만 보인다.
+  // 응답엔 프로젝트 목록이 없어 지표 창의 byProject에서 이름·색을 찾는다.
+  // projectId가 없는데(null) 회색 점, 찾으면 그 색, id는 있는데 창에 없으면 점을 그리지 않는다.
   const projects = useMemo(
-    () => new Map<string | null, ProjectLabel>(byProject.map((p) => [p.projectId, { name: p.name, color: p.color }])),
+    () => new Map<string | null, ProjectLabel>((byProject ?? []).map((p) => [p.projectId, { name: p.name, color: p.color }])),
     [byProject],
   );
   const hiddenCount = Math.max(0, overdue.count - overdue.tasks.length);
@@ -54,11 +55,12 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
       ) : (
         <Card radius="2xl">
           <ul {...stylex.props(styles.list)}>
-            {overdue.tasks.map((task) => (
+            {(overdue.tasks ?? []).map((task) => (
               <li key={task.id} {...stylex.props(styles.row)}>
                 <OverdueRow
                   task={task}
                   project={task.projectId === null ? { name: t.common.noProject, color: null } : projects.get(task.projectId)}
+                  showDot={task.projectId === null || projects.has(task.projectId)}
                   pending={pendingTaskIds.has(task.id)}
                   onMoveToToday={onMoveToToday}
                   onComplete={onComplete}
@@ -83,13 +85,15 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
 type OverdueRowProps = {
   task: Task;
   project: ProjectLabel | undefined;
+  /** projectId가 null이거나 byProject에서 찾았을 때만 점을 그린다 */
+  showDot: boolean;
   pending: boolean;
   onMoveToToday(taskId: string): void;
   onComplete(taskId: string): void;
   onOpenTask(taskId: string): void;
 };
 
-function OverdueRow({ task, project, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
+function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
   const t = useT();
   const locale = useLocale();
   const dateLabel = formatDateLabel(locale, parseIsoDate(task.date), 'short');
@@ -101,7 +105,13 @@ function OverdueRow({ task, project, pending, onMoveToToday, onComplete, onOpenT
           <Text variant="bodyLgStrong">{task.title}</Text>
         </div>
         <div {...stylex.props(styles.meta)}>
-          <Dot size="sm" tone={project?.color ?? 'gray'} />
+          {showDot ? (
+            <Dot
+              size="sm"
+              tone={project?.color ?? 'gray'}
+              aria-label={task.projectId === null ? t.common.noProject : (project?.name ?? undefined)}
+            />
+          ) : null}
           <div {...stylex.props(styles.metaCol)}>
             {project?.name ? (
               <Text variant="caption" tone="secondary" truncate>
@@ -126,12 +136,15 @@ function OverdueRow({ task, project, pending, onMoveToToday, onComplete, onOpenT
       </Button>
       <BaseButton
         disabled={pending}
-        aria-label={t.insights.overdue.completeLabel({ title: task.title })}
+        data-pending={pending || undefined}
+        aria-label={t.insights.overdue.complete}
         onClick={() => onComplete(task.id)}
         sx={styles.checkHit}
       >
         <span {...stylex.props(styles.checkBox)}>
-          <Check size={14} strokeWidth={3} aria-hidden />
+          <span {...stylex.props(styles.checkIcon)}>
+            <Check size={14} strokeWidth={3} aria-hidden />
+          </span>
         </span>
       </BaseButton>
     </>

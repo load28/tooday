@@ -214,7 +214,7 @@ export interface MessageSchema {
       date: Msg<'date'>;
       moveToToday: Msg;
       moveToTodayLabel: Msg<'title'>;
-      completeLabel: Msg<'title'>;
+      complete: Msg;
     };
     charts: {
       title: Msg;

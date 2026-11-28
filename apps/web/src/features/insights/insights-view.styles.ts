@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { color, size as sizeVars, space, tracking } from '@/styles/tokens.stylex';
+import { color, size as sizeVars, space } from '@/styles/tokens.stylex';
 
 /** 화면 공용 레이아웃 — 섹션은 페이지 좌우 여백 안에서 세로로 쌓는다. */
 export const styles = stylex.create({
@@ -51,16 +51,6 @@ export const segment = stylex.create({
 export const summary = stylex.create({
   top: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: space.xl, flexWrap: 'wrap' },
   stack: { display: 'flex', flexDirection: 'column', gap: space.md, minWidth: 0 },
-  // 요약 큰 숫자 — 토큰에 이 크기의 text 스타일이 없어 이 한 곳에서만 키운다
-  heroNumber: {
-    fontSize: '40px',
-    lineHeight: '44px',
-    fontWeight: 700,
-    letterSpacing: tracking.tightest,
-    fontFeatureSettings: '"tnum" 1',
-    color: color.text,
-    margin: 0,
-  },
 });
 
 export const diagnosis = stylex.create({

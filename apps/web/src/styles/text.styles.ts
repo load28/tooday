@@ -4,6 +4,7 @@ import * as stylex from '@stylexjs/stylex';
 // stylex.create 안에서는 객체 스프레드가 금지되므로, 사용처에서 `stylex.props(text.body, ...)`로 합친다.
 // (.stylex.ts는 defineVars 전용이므로 create는 일반 모듈에 둔다.)
 export const text = stylex.create({
+  hero: { fontSize: '40px', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: '48px', fontFeatureSettings: '"tnum" 1' },
   display: { fontSize: '24px', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: '30px' },
   title: { fontSize: '18px', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: '24px' },
   subtitle: { fontSize: '17px', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: '22px' },

@@ -1,7 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
-import { color, radii, size as sizeVars, space } from '@/styles/tokens.stylex';
+import { overdueCheck } from '@/features/insights/overdue-section.stylex';
+import { anim, color, radii, size as sizeVars, space } from '@/styles/tokens.stylex';
 
 const FOCUS_VISIBLE = ':is(:focus-visible, [data-focus-visible])';
+const HOVER = '@media (hover: hover)';
+const REDUCED_MOTION = '@media (prefers-reduced-motion: reduce)';
 
 export const styles = stylex.create({
   list: { display: 'flex', flexDirection: 'column', margin: 0, padding: 0, listStyleType: 'none' },
@@ -39,7 +42,7 @@ export const styles = stylex.create({
   },
   metaCol: { display: 'flex', flexDirection: 'column', minWidth: 0 },
   meta: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  // 완료 체크 — 시각 박스는 24px, 눌리는 영역은 48×48
+  // 완료 체크 — 시각 박스는 24px, 눌리는 영역은 48×48. 아이콘은 hover/active/focus-visible/pending에만 보인다.
   checkHit: {
     width: sizeVars.tapLg,
     height: sizeVars.tapLg,
@@ -47,6 +50,13 @@ export const styles = stylex.create({
     flexShrink: 0,
     flexBasis: 'auto',
     justifyContent: 'center',
+    [overdueCheck.iconOpacity]: {
+      default: '0',
+      ':hover': { default: null, [HOVER]: '1' },
+      ':active': '1',
+      [FOCUS_VISIBLE]: '1',
+      ':is([data-pending="true"])': '1',
+    },
   },
   checkBox: {
     display: 'flex',
@@ -60,6 +70,13 @@ export const styles = stylex.create({
     borderColor: color.borderStrong,
     backgroundColor: color.surface,
     color: color.textTertiary,
+  },
+  checkIcon: {
+    display: 'flex',
+    opacity: overdueCheck.iconOpacity,
+    transitionProperty: 'opacity',
+    transitionDuration: { default: anim.durationBase, [REDUCED_MOTION]: '0ms' },
+    transitionTimingFunction: anim.easingStandard,
   },
   more: {
     paddingInline: space['2xl'],

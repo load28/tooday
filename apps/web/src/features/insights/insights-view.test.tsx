@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { TaskInsightsResponse } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   insufficientFixture,
@@ -76,7 +77,9 @@ describe('InsightsView', () => {
     fireEvent.click(screen.getByRole('button', { name: `${first.title} 오늘로 옮기기` }));
     expect(props.onMoveToToday).toHaveBeenCalledWith(first.id);
 
-    fireEvent.click(screen.getByRole('button', { name: `${first.title} 완료 처리` }));
+    const firstRow = screen.getByText(first.title).closest('li');
+    if (!firstRow) throw new Error('밀린 일 행을 찾지 못했다');
+    fireEvent.click(within(firstRow).getByRole('button', { name: '완료로 표시' }));
     expect(props.onComplete).toHaveBeenCalledWith(first.id);
   });
 
@@ -85,16 +88,23 @@ describe('InsightsView', () => {
     if (!first) throw new Error('픽스처에 밀린 일이 없다');
     const props = renderView({ pendingTaskIds: new Set([first.id]) });
 
-    const move = screen.getByRole<HTMLButtonElement>('button', { name: `${first.title} 오늘로 옮기기` });
-    const complete = screen.getByRole<HTMLButtonElement>('button', { name: `${first.title} 완료 처리` });
+    const firstRow = screen.getByText(first.title).closest('li');
+    if (!firstRow) throw new Error('밀린 일 행을 찾지 못했다');
+    const move = within(firstRow).getByRole<HTMLButtonElement>('button', { name: `${first.title} 오늘로 옮기기` });
+    const complete = within(firstRow).getByRole<HTMLButtonElement>('button', { name: '완료로 표시' });
     expect(move.disabled).toBe(true);
     expect(complete.disabled).toBe(true);
+    expect(complete.getAttribute('data-pending')).toBe('true');
     fireEvent.click(move);
     expect(props.onMoveToToday).not.toHaveBeenCalled();
 
     const other = sufficientFixture.overdue.tasks[1];
     if (!other) throw new Error('픽스처에 밀린 일이 둘 미만이다');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${other.title} 완료 처리` }).disabled).toBe(false);
+    const otherRow = screen.getByText(other.title).closest('li');
+    if (!otherRow) throw new Error('다른 밀린 일 행을 찾지 못했다');
+    const otherComplete = within(otherRow).getByRole<HTMLButtonElement>('button', { name: '완료로 표시' });
+    expect(otherComplete.disabled).toBe(false);
+    expect(otherComplete.getAttribute('data-pending')).toBeNull();
   });
 
   it('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, stalledProject 카드는 프로젝트를 연다', () => {
@@ -166,5 +176,67 @@ describe('InsightsView', () => {
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(pending.onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('daily·요일·시간대·프로젝트가 빈 배열이어도 화면이 깨지지 않는다', () => {
+    const emptySeries: TaskInsightsResponse = {
+      ...noIssuesFixture,
+      daily: [],
+      byWeekday: [],
+      byTimeBucket: [],
+      byProject: [],
+    };
+    renderView({ data: emptySeries });
+
+    expect(screen.getByText('특별한 문제 패턴이 없어요')).toBeTruthy();
+    expect(screen.getByText('근거')).toBeTruthy();
+    expect(screen.getByText('일별 완료')).toBeTruthy();
+    expect(screen.getByText('시간대별 완료율')).toBeTruthy();
+    expect(screen.getByText('요일별 완료율')).toBeTruthy();
+    expect(screen.queryByText('프로젝트별 완료율')).toBeNull();
+    expect(screen.getByText('밀린 일이 없어요')).toBeTruthy();
+  });
+
+  it('밀린 일 프로젝트 점은 null이면 회색, 찾으면 그 색, 창에 없으면 그리지 않는다', () => {
+    const named = sufficientFixture.overdue.tasks.find((task) => task.projectId === 'p-work');
+    const unassigned = sufficientFixture.overdue.tasks.find((task) => task.projectId === null);
+    if (!named || !unassigned) throw new Error('픽스처에 프로젝트 있는/없는 밀린 일이 없다');
+    const orphan = { ...named, id: 'overdue-orphan', title: '창 밖의 프로젝트 일정', projectId: 'p-missing' };
+    renderView({
+      data: {
+        ...sufficientFixture,
+        overdue: { count: 3, tasks: [named, unassigned, orphan] },
+      },
+    });
+
+    const section = screen.getByRole('region', { name: '밀린 일' });
+    const foundRow = within(section).getByText(named.title).closest('li');
+    const noneRow = within(section).getByText(unassigned.title).closest('li');
+    const missingRow = within(section).getByText(orphan.title).closest('li');
+    if (!foundRow || !noneRow || !missingRow) throw new Error('밀린 일 행을 찾지 못했다');
+
+    expect(within(foundRow).getByLabelText('업무')).toBeTruthy();
+    expect(within(noneRow).getByLabelText('프로젝트 없음')).toBeTruthy();
+    expect(within(missingRow).queryByLabelText('프로젝트 없음')).toBeNull();
+    expect(within(missingRow).queryByLabelText('업무')).toBeNull();
+    // 점을 그리지 않으면 프로젝트 이름도 없다
+    expect(within(missingRow).queryByText('업무')).toBeNull();
+  });
+
+  it('완료 버튼은 평소 빈 원이고 처리 중일 때만 체크가 보이며 aria-label은 완료로 표시다', () => {
+    const first = sufficientFixture.overdue.tasks[0];
+    if (!first) throw new Error('픽스처에 밀린 일이 없다');
+    renderView({ pendingTaskIds: new Set([first.id]) });
+
+    const section = screen.getByRole('region', { name: '밀린 일' });
+    const buttons = within(section).getAllByRole('button', { name: '완료로 표시' });
+    expect(buttons.length).toBeGreaterThan(1);
+    const pending = buttons[0];
+    const idle = buttons[1];
+    if (!pending || !idle) throw new Error('완료 버튼을 찾지 못했다');
+    expect(pending.getAttribute('data-pending')).toBe('true');
+    expect(idle.getAttribute('data-pending')).toBeNull();
+    expect(pending.querySelector('svg')).toBeTruthy();
+    expect(idle.querySelector('svg')).toBeTruthy();
   });
 });

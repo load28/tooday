@@ -5,7 +5,6 @@ import { summary } from '@/features/insights/insights-view.styles';
 import { useT } from '@/shared/i18n';
 import { formatDuration } from '@/shared/time';
 import { Card, Text } from '@/shared/ui';
-import { text } from '@/styles/text.styles';
 
 type SummaryCardProps = {
   data: TaskInsightsResponse;
@@ -31,7 +30,9 @@ export function SummaryCard({ data }: SummaryCardProps) {
             {t.insights.summary.range({ days: period.days })}
           </Text>
         </div>
-        <p {...stylex.props(text.display, summary.heroNumber)}>{rate}</p>
+        <Text as="p" variant="hero">
+          {rate}
+        </Text>
         <Delta delta={stats.completionRateDelta} />
         <Text variant="bodySm" tone="tertiary">
           {t.insights.summary.counts({

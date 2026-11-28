@@ -240,7 +240,7 @@ export const ko = defineMessages<MessageSchema>()({
       date: ({ date }) => msg`원래 일정 ${date}`,
       moveToToday: '오늘로',
       moveToTodayLabel: ({ title }) => msg`${title} 오늘로 옮기기`,
-      completeLabel: ({ title }) => msg`${title} 완료 처리`,
+      complete: '완료로 표시',
     },
     charts: {
       title: '근거',

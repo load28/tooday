@@ -52,8 +52,9 @@ function ChartCard({ title, trailing, children }: { title: string; trailing?: Re
 function DailyChart({ data }: EvidenceChartsProps) {
   const t = useT();
   const locale = useLocale();
-  const { daily, period } = data;
-  const maxPlanned = Math.max(1, ...daily.map((day) => day.plannedCount));
+  const daily = data.daily ?? [];
+  const { period } = data;
+  const maxPlanned = daily.length === 0 ? 1 : Math.max(1, ...daily.map((day) => day.plannedCount));
   const label = (date: string) => formatDateLabel(locale, parseIsoDate(date), 'short');
 
   return (
@@ -154,8 +155,8 @@ function rateLabel(t: Messages, row: { label: string; rate: number | null; doneC
 /** ② 시간대별 */
 function TimeBucketChart({ data }: EvidenceChartsProps) {
   const t = useT();
-  const weakBucket = data.insights.find((insight) => insight.kind === 'weakTime')?.params.bucket;
-  const rows = data.byTimeBucket.map((row) => ({
+  const weakBucket = (data.insights ?? []).find((insight) => insight.kind === 'weakTime')?.params.bucket;
+  const rows = (data.byTimeBucket ?? []).map((row) => ({
     key: row.bucket,
     label: timeBucketLabel(t, row.bucket),
     rate: row.completionRate,
@@ -169,9 +170,9 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
 /** ③ 요일별 */
 function WeekdayChart({ data }: EvidenceChartsProps) {
   const t = useT();
-  const weakParam = data.insights.find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
+  const weakParam = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
   const weakWeekday = weakParam === undefined ? null : Number(weakParam);
-  const rows = data.byWeekday.map((row) => ({
+  const rows = (data.byWeekday ?? []).map((row) => ({
     key: String(row.weekday),
     label: t.insights.weekday.short[weekdayKey(row.weekday)],
     rate: row.completionRate,
@@ -185,7 +186,7 @@ function WeekdayChart({ data }: EvidenceChartsProps) {
 /** ④ 프로젝트별 — 계획 수 상위 5개 */
 function ProjectChart({ data }: EvidenceChartsProps) {
   const t = useT();
-  const rows = data.byProject.slice(0, PROJECT_LIMIT);
+  const rows = (data.byProject ?? []).slice(0, PROJECT_LIMIT);
   if (rows.length === 0) return null;
   return (
     <ChartCard title={t.insights.charts.project.title}>

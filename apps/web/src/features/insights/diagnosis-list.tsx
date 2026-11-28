@@ -18,7 +18,8 @@ type DiagnosisListProps = {
 /** 진단 카드 목록 — 진단(제목) → 권장 행동(1–2줄)이 한 카드에서 이어진다. */
 export function DiagnosisList({ data, onGoToOverdue, onOpenProject }: DiagnosisListProps) {
   const t = useT();
-  const { insights, insufficient } = data;
+  const insights = data.insights ?? [];
+  const { insufficient } = data;
 
   // 표본이 충분한데 진단이 하나도 없으면 긍정 상태. 표본 부족일 땐 안내가 따로 나온다.
   if (insights.length === 0) {
