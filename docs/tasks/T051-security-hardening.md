@@ -102,6 +102,14 @@ BFF는 여러 인스턴스로 뜬다고 가정하고, 공유 상태가 필요한
 - GET 부작용 금지 (B): 모든 mutation 프로시저가 GET으로 호출되면 거부되는지 테스트로 고정. 부작용 있는 로직은 mutation으로만 둔다는 규칙을 CLAUDE.md 보안 절에 한 줄 추가.
 - CSP report-only의 `report-uri`: 수집 엔드포인트는 만들지 않음(새 공개 표면·비용). 스크립트 CSP를 nonce 기반 enforce로 전환하는 것은 위협 목록 "후속".
 
+### v1.4 추가 결정 (개발-2 A PR #58 확인 사항)
+- 이메일 키: sha256 대신 서버 시크릿 HMAC 채택(레이트 리밋 키와 로그 `emailHash` 동일 값).
+- `X-Client`는 CORS 허용 헤더에 넣지 않음(브라우저 문맥에서 본문 토큰 금지). 네이티브는 RN 네이티브 fetch.
+- 비밀번호 상한 128은 signup·changePassword에만. login 스키마는 1024자까지 허용해 기존 장문 비밀번호 사용자가 잠기지 않게 함 (A).
+- logout 입력은 생략 가능(`undefined`/빈 body 허용)으로 해서 배포 직후 옛 화면에서도 400이 나지 않게 함 (A).
+- IPv6 클라이언트는 /64 프리픽스 단위로 IP 한도 키를 묶음 (A, 테스트 포함).
+- SSE 동시 연결 수 인스턴스별 집계: 위협 목록 "완화"(인스턴스당 5, 15분 수명) + Redis SyncBroker와 함께 "후속".
+
 ### D — 계정 보호·침해 대응 (개발-3, `feat/t051-account`) — v1.1 신규
 C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를 따고, A가 통합되면 리베이스. 통합 순서는 C → B → A → D.
 - `RefreshTokenStore.revokeAllForUser(userId)`: memory/sql/redis 어댑터 모두. Redis는 사용자별 토큰 인덱스 set 유지.
@@ -137,6 +145,7 @@ C PR을 올린 뒤 시작. 그 시점의 `feat/t051-security`에서 브랜치를
 
 ## 작업 로그
 
+- 2026-11-28: v1.4 — HMAC 이메일 키, login 비밀번호 1024 허용, logout 입력 생략 가능, IPv6 /64 묶음.
 - 2026-11-28: v1.3 — 로그 위조 방지, 마이그레이션 타임아웃 분리, 로그인 CSRF, Retry-After 노출, GET 부작용 금지 테스트 추가.
 - 2026-11-28: v1.2 — 웹 응답 토큰 제거, 프로덕션 DATABASE_URL 필수, SSE 최대 수명 15분, SSR 한도 처리 확정.
 - 2026-11-28: v1.1 — 리뷰-1 질문 결정(Redis 폴백, XFF, 설정 경고, SSR 한도 예외), 보안 이벤트 로그·DB 가드·쿼터·action SHA 고정 추가, 단위 D(계정 보호·침해 대응) 신설.
