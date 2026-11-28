@@ -1,8 +1,8 @@
 # T050 — 패턴 분석 대시보드 (인사이트 탭)
 
-- 상태: 진행중
+- 상태: 완료
 - 생성: 2026-11-28
-- 완료: -
+- 완료: 2026-11-28
 - 작성: 투데이-기획 (스펙 확정본 v1)
 
 ## 배경
@@ -102,7 +102,7 @@ export const taskInsightsResponseSchema = v.object({
 | --- | --- | --- | --- | --- |
 | `overdue` | overdueCount ≥ 1 | ≥5개면 critical, 아니면 warning | `count` | "지난 일정 N개가 끝나지 않았어요 → 아래 목록에서 오늘로 옮기거나 완료 처리하세요" |
 | `overload` | 계획 분 합 > **480분(8h)** 인 날이 ≥2일, 그 날들의 완료율이 나머지 날보다 ≥20%p 낮음 | warning | `thresholdHours`, `overloadRate`, `normalRate`, `days` | "하루 8시간 넘게 잡은 날은 완료율이 X%로 떨어져요 → 하루 계획을 8시간 이하로 줄여보세요" |
-| `weakTime` | 가장 낮은 시간대 완료율이 전체보다 ≥20%p 낮음 | warning | `bucket`, `rate`, `overallRate` | "저녁 일정 완료율이 X%예요 → 중요한 일은 완료율이 가장 높은 {bestBucket}로 옮겨보세요" (`bestBucket`도 params) |
+| `weakTime` | 표본 5개 이상인 시간대가 2개 이상일 때만 평가. 아래 네 조건을 모두 만족: 최저 ≤ 전체 − 20%p, 최고 − 최저 ≥ 20%p, 최저 ≠ 최고 시간대, 최고 ≥ 전체 | warning | `bucket`, `rate`, `overallRate` | "저녁 일정 완료율이 X%예요 → 중요한 일은 완료율이 가장 높은 {bestBucket}로 옮겨보세요" (`bestBucket`도 params) |
 | `weakWeekday` | 가장 낮은 요일 완료율이 전체보다 ≥20%p 낮음 | warning | `weekday`, `rate`, `overallRate` | "금요일 완료율이 X%예요 → 그날은 일정을 가볍게 잡아보세요" |
 | `longTask` | `duration_min ≥ 90` 그룹 완료율이 `< 90` 그룹보다 ≥20%p 낮음 | warning | `minutes`(90), `longRate`, `shortRate` | "90분 이상 일정은 완료율이 X%예요 → 60분 이하로 쪼개보세요" |
 | `stalledProject` | 프로젝트별 planned ≥5 && 완료율 < 40% (가장 낮은 1개만) | warning | `projectId`, `name`, `rate` | "'{name}' 진행이 멈춰 있어요(X%) → 다음 할 일 하나만 오늘에 넣어보세요" (탭 시 `/projects/$projectId`) |
@@ -176,14 +176,14 @@ export interface InsightsViewProps {
 
 ## 완료 기준
 
-- [ ] `task.insights` 계약·라우터·어댑터(memory/sql) 구현, 프라이빗 no-store
-- [ ] `analyzeTaskPatterns` 단위 테스트: 각 룰 발동/미발동 경계(5개 표본, 20%p, 480분, 90분, 40%, ±10%p), insufficient, 빈 날 포함 daily, 오늘 제외, 삭제 태스크 제외, 타 유저 격리
-- [ ] 인사이트 탭 + 화면 섹션 1–7 구현, 문구 i18n
-- [ ] '밀린 일'에서 오늘로/완료 → 목록·지표가 갱신(invalidate)됨
-- [ ] 다른 기기 변경(delta) 후 인사이트 갱신
-- [ ] 360px 뷰포트 스크린샷으로 레이아웃 확인(가로 스크롤 없음, 44px 타깃)
-- [ ] `bun run lint:deps` / typecheck / test 통과, 기존 테스트 깨짐 없음
-- [ ] 커밋 제목 끝 `(T050)`, 태스크 문서·인덱스 갱신 (git-commits.md)
+- [x] `task.insights` 계약·라우터·어댑터(memory/sql) 구현, 프라이빗 no-store
+- [x] `analyzeTaskPatterns` 단위 테스트: 각 룰 발동/미발동 경계(5개 표본, 20%p, 480분, 90분, 40%, ±10%p), insufficient, 빈 날 포함 daily, 오늘 제외, 삭제 태스크 제외, 타 유저 격리
+- [x] 인사이트 탭 + 화면 섹션 1–7 구현, 문구 i18n
+- [x] '밀린 일'에서 오늘로/완료 → 목록·지표가 갱신(invalidate)됨
+- [x] 다른 기기 변경(delta) 후 인사이트 갱신
+- [x] 360px 뷰포트 스크린샷으로 레이아웃 확인(가로 스크롤 없음, 44px 타깃)
+- [x] `bun run lint:deps` / typecheck / test 통과, 기존 테스트 깨짐 없음
+- [x] 커밋 제목 끝 `(T050)`, 태스크 문서·인덱스 갱신 (git-commits.md)
 
 ## 범위 밖 (후속)
 
@@ -200,7 +200,9 @@ export interface InsightsViewProps {
 ## 작업 로그
 
 - 2026-11-28: 스펙 v1 작성 (투데이-기획).
+- 2026-11-28: v1.5 — 경계값은 전부 '이상'(%p는 소수 1자리 반올림 후 비교). weakTime에 최고-최저 ≥20%p, 최저≠최고, 최고 ≥ 전체 조건 추가(전체보다 낮은 시간대를 권하던 버그 방지). 밀린 일 점: projectId null이면 회색, byProject에 있으면 그 색, 없으면 점 없음. 타이포 토큰 `hero`(40px/700/-0.03em/48px) 추가. 완료 버튼은 평소 빈 원.
 - 2026-11-28: v1.4 — 브랜치 소문자 최종(관리자), 봇 이름 번호식 반영, `listOverdue`가 개수 반환. 0단계 계약 `246ef59`.
 - 2026-11-28: v1.3 — 관리자가 A 전담 봇(투데이-개발-데이터)을 추가해 v1.1 배분으로 되돌림. 브랜치 소문자 통일.
 - 2026-11-28: v1.2 — 투데이-개발이 A(데이터/분석)+통합, B·C는 추가 봇. 계약은 2절 고정본을 0단계로 먼저 push.
 - 2026-11-28: v1.1 — 관리자 요청으로 병렬 작업 단위(A/B/C)·인터페이스·머지 순서 추가 (7절).
+- 2026-11-28: 통합(개발-1) — `feat/t050-insights`에 C(#54) → B(#53) → A(#52) 순 스쿼시 머지. B는 C 스텁 커밋을 빼고 리베이스해 C의 `insights-view.tsx`를 유지. `router.tsx`의 임시 타입 단언을 지우고 `rpc.task.insights`로 직접 호출, 밀린 일 완료 버튼에 행 제목 `aria-describedby` 연결(+테스트), 스펙 v1.5 반영. 검증: typecheck(전 패키지)·biome·lint:deps·web vitest·bff bun test·build 통과. 실제 BFF(PGlite)+web 프로덕션 빌드를 360px 헤드리스 브라우저로 확인 — 28일/7일/빈 상태/표본 부족/오늘로 후 재조회/탭바 모두 `scrollWidth ≤ 360`, 44px 미만 인터랙티브 요소 없음. 외부 변경(SSE→delta) 후 인사이트 재조회 확인.
