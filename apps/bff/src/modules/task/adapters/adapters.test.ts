@@ -229,5 +229,61 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await tasks.syncCursor(USER_B)).toBe(0);
       expect(await tasks.changesSince({ userId: USER_B, cursor: 0 })).toEqual([]);
     });
+    describe('인사이트 조회 (T050)', () => {
+      async function seed(stores: Stores) {
+        const make = (title: string, date: string, startAt = '09:00', userId: string = USER_A) =>
+          stores.tasks.create({ ...TASK_INPUT, userId, title, date, startAt });
+        const beforeWindow = await make('창 이전', '2026-06-30');
+        const first = await make('창 시작', '2026-07-01', '10:00');
+        const firstEarly = await make('창 시작 이른', '2026-07-01', '08:00');
+        const doneInWindow = await make('창 안 완료', '2026-07-03');
+        const deleted = await make('삭제됨', '2026-07-03');
+        const last = await make('창 끝', '2026-07-05');
+        const afterWindow = await make('오늘', '2026-07-06');
+        const otherUser = await make('남의 것', '2026-07-02', '09:00', USER_B);
+        await stores.tasks.update({ userId: USER_A, id: doneInWindow.id, patch: { status: 'done' } });
+        await stores.tasks.remove({ userId: USER_A, id: deleted.id });
+        return { beforeWindow, first, firstEarly, doneInWindow, deleted, last, afterWindow, otherUser };
+      }
+
+      it('listForInsights는 [from, to] 경계를 포함하고 삭제·타 유저를 제외하며 상태 무관, 날짜·시작시각 순이다', async () => {
+        const stores = await setup();
+        await seed(stores);
+
+        const tasks = await stores.tasks.listForInsights({ userId: USER_A, from: '2026-07-01', to: '2026-07-05' });
+        expect(tasks.map((task) => task.title)).toEqual(['창 시작 이른', '창 시작', '창 안 완료', '창 끝']);
+        expect(tasks.find((task) => task.title === '창 안 완료')?.status).toBe('done');
+
+        expect(await stores.tasks.listForInsights({ userId: USER_B, from: '2026-07-01', to: '2026-07-05' })).toHaveLength(1);
+      });
+
+      it('listOverdue는 before 미만·미완료만 date·시작시각 오름차순으로 limit개, count는 limit 무관 전체 개수다', async () => {
+        const stores = await setup();
+        await seed(stores);
+        const input = { userId: USER_A, before: '2026-07-06' };
+
+        const all = await stores.tasks.listOverdue({ ...input, limit: 20 });
+        // 완료·삭제·오늘(before 당일)·타 유저 제외
+        expect(all.tasks.map((task) => task.title)).toEqual(['창 이전', '창 시작 이른', '창 시작', '창 끝']);
+        expect(all.count).toBe(4);
+
+        const limited = await stores.tasks.listOverdue({ ...input, limit: 2 });
+        expect(limited.tasks.map((task) => task.title)).toEqual(['창 이전', '창 시작 이른']);
+        expect(limited.count).toBe(4);
+
+        expect((await stores.tasks.listOverdue({ userId: USER_B, before: '2026-07-06', limit: 20 })).count).toBe(1);
+        expect(await stores.tasks.listOverdue({ userId: USER_A, before: '2026-06-30', limit: 20 })).toEqual({
+          tasks: [],
+          count: 0,
+        });
+      });
+
+      it('doing 상태도 밀린 일에 포함된다', async () => {
+        const stores = await setup();
+        const task = await stores.tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
+        await stores.tasks.update({ userId: USER_A, id: task.id, patch: { status: 'doing' } });
+        expect((await stores.tasks.listOverdue({ userId: USER_A, before: '2026-07-02', limit: 20 })).count).toBe(1);
+      });
+    });
   });
 }
