@@ -1246,7 +1246,11 @@ describe('계정 보호 (T051 D)', () => {
         trpcPath('auth.deleteAccount'),
         postJson({ input: { password: 'wrong-password' }, headers: bearer(token) }),
       );
-      expect(security()).toHaveLength(0);
+      // signup의 auth_signup은 남을 수 있다 — 재확인 실패로 계정 보호 성공 이벤트가 생기면 안 된다
+      const names = security().map((e) => e.message);
+      expect(names).not.toContain('auth_password_changed');
+      expect(names).not.toContain('auth_logout_all');
+      expect(names).not.toContain('auth_account_deleted');
     });
 
     it('logoutAll → auth_logout_all', async () => {
