@@ -1,5 +1,4 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router';
-import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
 import * as v from 'valibot';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
@@ -20,16 +19,6 @@ function NotFound() {
   );
 }
 
-/**
- * TODO(T050 통합): `task.insights`는 A 단위(feat/t050-data)가 BFF 라우터에 추가한다. 그 전에는 AppRouter 타입에
- * 프로시저가 없어 `rpc.task.insights`가 컴파일되지 않으므로, 공유 계약 타입으로 좁힌 호출만 이 한 곳에 둔다.
- * A가 통합 브랜치에 머지되면 이 타입 단언을 지우고 `rpc.task.insights.query(input, { signal })`로 바꾼다.
- */
-type InsightsProcedure = {
-  query(input: TaskInsightsRequest, options: { signal: AbortSignal }): Promise<TaskInsightsResponse>;
-};
-const insightsProcedure = (rpc: { task: object }) => (rpc.task as unknown as { insights: InsightsProcedure }).insights;
-
 export function getRouter() {
   const transport = createTrpc();
   const { rpc } = transport;
@@ -46,7 +35,7 @@ export function getRouter() {
           void endSession().then(() => router.navigate({ to: '/login', replace: true }));
         }),
       summaries: (signal) => rpc.task.projects.query(undefined, { signal }),
-      insights: (input, signal) => insightsProcedure(rpc).query(input, { signal }),
+      insights: (input, signal) => rpc.task.insights.query(input, { signal }),
     },
     typeof window !== 'undefined',
   );
