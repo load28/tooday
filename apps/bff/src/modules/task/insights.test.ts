@@ -274,6 +274,31 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       const tasks = [...spread(5, 3, { startAt: '09:00' }), ...spread(5, 2, { startAt: '19:00' }, '2026-07-10')];
       expect(kinds(analyze({ tasks }))).toEqual([]);
     });
+
+    it('최고-최저가 20%p 이하면 미발동 — morning 1/5, afternoon 2/5, 표본 부족 시간대가 전체를 끌어올림', () => {
+      // morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4 → overall ≈ 61%, 최고-최저 정확히 20%p.
+      // 기존 룰은 전체 대비로 발동하며 오후(40%)를 권했다.
+      const tasks = [
+        ...spread(5, 1, { startAt: '09:00' }),
+        ...spread(5, 2, { startAt: '13:00' }, '2026-07-06'),
+        ...spread(4, 4, { startAt: '03:00' }, '2026-07-11'),
+        ...spread(4, 4, { startAt: '19:00' }, '2026-07-15'),
+      ];
+      const result = analyze({ tasks });
+      expect(result.summary.completionRate).toBeCloseTo(11 / 18);
+      expect(kinds(result)).toEqual([]);
+    });
+
+    it('표본 충분 시간대 완료율이 모두 같으면 bucket === bestBucket가 되어 미발동', () => {
+      // morning 1/5, afternoon 1/5, dawn 4/4, evening 4/4 → 최고·최저가 둘 다 20%
+      const tasks = [
+        ...spread(5, 1, { startAt: '09:00' }),
+        ...spread(5, 1, { startAt: '13:00' }, '2026-07-06'),
+        ...spread(4, 4, { startAt: '03:00' }, '2026-07-11'),
+        ...spread(4, 4, { startAt: '19:00' }, '2026-07-15'),
+      ];
+      expect(kinds(analyze({ tasks }))).toEqual([]);
+    });
   });
 
   describe('weakWeekday — 표본 ≥ 5인 최저 요일이 전체보다 20%p 이상 낮음', () => {
