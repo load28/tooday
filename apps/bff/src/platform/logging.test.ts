@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'bun:test';
+import { createRequestLogger, type Logger, REQUEST_ID_HEADER, resolveRequestId } from '@bff/platform/logging';
+import { Hono } from 'hono';
+
+describe('resolveRequestId', () => {
+  it.each(['abcdefgh', 'req-123_ABC.xyz', 'a'.repeat(64), crypto.randomUUID()])('안전한 형식(%s)은 이어받는다', (id) => {
+    expect(resolveRequestId(id)).toBe(id);
+  });
+
+  it.each([
+    ['짧음(7자)', 'abcdefg'],
+    ['김(65자)', 'a'.repeat(65)],
+    ['개행 주입', 'abcdefgh\nlevel=error'],
+    ['공백', 'abcd efgh'],
+    ['JSON 깨기', 'abcdefgh"}'],
+    ['빈 값', ''],
+  ])('%s은 버리고 새로 만든다', (_label, id) => {
+    const resolved = resolveRequestId(id);
+    expect(resolved).not.toBe(id);
+    expect(resolved).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('헤더가 없으면 새로 만든다', () => {
+    expect(resolveRequestId(undefined)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('createRequestLogger', () => {
+  it('잘못된 X-Request-Id는 로그·응답 모두 새 id로 대체한다', async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log: Logger = { info: (_m, fields = {}) => logged.push(fields), warn: () => {}, error: () => {} };
+    const app = new Hono().use('*', createRequestLogger(log)).get('/', (c) => c.text('ok'));
+    const forged = 'x\r\nlevel=error forged';
+    const res = await app.request('/', { headers: { [REQUEST_ID_HEADER]: encodeURIComponent(forged) } });
+    const echoed = res.headers.get(REQUEST_ID_HEADER);
+    expect(echoed).toMatch(/^[0-9a-f-]{36}$/);
+    expect(logged[0]?.requestId).toBe(echoed);
+  });
+});

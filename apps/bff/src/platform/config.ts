@@ -24,37 +24,158 @@ export interface BffConfig {
   logFormat: LogFormat;
   /** 요청 로거를 붙일지 — 테스트에서는 로그 소음을 없애려 끈다. */
   logRequests: boolean;
+
+  // --- HTTP 경계 (T051 B) ---
+  /** NODE_ENV === 'production'. HSTS 등 프로덕션 전용 방어를 켠다. */
+  isProduction: boolean;
+  /** 요청 바디 상한(바이트). 넘으면 413. */
+  bodyLimitBytes: number;
+  /** PostgreSQL 풀 가드 — 느린 쿼리·열린 트랜잭션·연결 대기가 풀을 고갈시키지 않게. */
+  pgTimeouts: PgTimeoutsConfig;
+}
+
+export interface PgTimeoutsConfig {
+  /** 문장 하나의 최대 실행 시간(ms) — 서버 `statement_timeout` */
+  statementTimeoutMs: number;
+  /** 트랜잭션 안에서 놀고 있는 세션 상한(ms) — 서버 `idle_in_transaction_session_timeout` */
+  idleInTransactionTimeoutMs: number;
+  /** 풀에서 연결을 얻기까지 기다리는 상한(ms) — pg `connectionTimeoutMillis` */
+  connectTimeoutMs: number;
 }
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEV_JWT_SECRET = 'tooday-dev-insecure-jwt-secret-change-me';
+const MIN_JWT_SECRET_BYTES = 32;
+const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
+const SECOND_MS = 1000;
+
+/** 설정 오류 — 어떤 env가 문제인지만 알리고 값은 절대 메시지에 넣지 않는다. */
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigError';
+  }
+}
+
+/** 숫자 env 파싱 — 비어 있으면 기본값, NaN·Infinity·음수면 기동 실패. */
+export function readNonNegativeNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new ConfigError(`${name}는 0 이상의 유한한 숫자여야 한다.`);
+  }
+  return value;
+}
+
+/** 프로덕션 기동 전 검증 — 약한 시크릿, 평문/와일드카드 origin을 거부한다. */
+function assertProductionConfig({
+  jwtSecret,
+  allowedOrigins,
+  databaseUrl,
+}: {
+  jwtSecret: string;
+  allowedOrigins: string[];
+  databaseUrl: string | undefined;
+}): void {
+  if (!databaseUrl) {
+    // 미설정이면 임베디드 PGlite(로컬 디스크)로 조용히 떠서 인스턴스마다 데이터가 갈라진다
+    throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 임베디드 PGlite로 뜨는 것을 막는다).');
+  }
+  if (!jwtSecret) {
+    throw new ConfigError('BFF_JWT_SECRET는 프로덕션에서 필수다 (액세스 토큰 서명 키).');
+  }
+  if (jwtSecret === DEV_JWT_SECRET) {
+    throw new ConfigError('BFF_JWT_SECRET에 개발용 기본값을 쓸 수 없다.');
+  }
+  if (new TextEncoder().encode(jwtSecret).byteLength < MIN_JWT_SECRET_BYTES) {
+    throw new ConfigError(`BFF_JWT_SECRET는 ${MIN_JWT_SECRET_BYTES}바이트 이상이어야 한다.`);
+  }
+  if (allowedOrigins.length === 0) {
+    throw new ConfigError('BFF_ALLOWED_ORIGINS는 프로덕션에서 비어 있을 수 없다.');
+  }
+  for (const origin of allowedOrigins) {
+    if (origin.includes('*')) {
+      throw new ConfigError('BFF_ALLOWED_ORIGINS에 와일드카드(*)를 쓸 수 없다.');
+    }
+    if (!origin.startsWith('https://') || !isBareOrigin(origin)) {
+      throw new ConfigError('BFF_ALLOWED_ORIGINS의 모든 항목은 경로 없는 https:// origin이어야 한다.');
+    }
+  }
+}
+
+/** `https://app.example.com`처럼 스킴+호스트(+포트)만 있는지 — CORS·Origin 비교는 정확한 문자열 일치라서. */
+function isBareOrigin(value: string): boolean {
+  try {
+    return new URL(value).origin === value;
+  } catch {
+    return false;
+  }
+}
+
+export interface ConfigWarning {
+  code: 'TRUSTED_PROXY_HOPS_ZERO' | 'RATE_LIMIT_IN_MEMORY';
+  message: string;
+}
+
+/**
+ * 프로덕션 배포 실수를 기동 로그로 알린다 — 기동은 막지 않는다(단일 인스턴스·직접 노출 배포도 있을 수 있어서).
+ * `BFF_TRUSTED_PROXY_HOPS` 필드 자체는 A(레이트 리밋)가 config에 추가하므로 여기서는 env만 읽는다.
+ */
+export function productionConfigWarnings(env: Record<string, string | undefined> = process.env): ConfigWarning[] {
+  if (env.NODE_ENV !== 'production') return [];
+  const warnings: ConfigWarning[] = [];
+  if (readNonNegativeNumber(env, 'BFF_TRUSTED_PROXY_HOPS', 0) === 0) {
+    warnings.push({
+      code: 'TRUSTED_PROXY_HOPS_ZERO',
+      message:
+        'BFF_TRUSTED_PROXY_HOPS=0 — 클라이언트 IP를 소켓 주소로 판단한다. 로드밸런서·리버스 프록시 뒤라면 모든 사용자가 같은 IP(프록시 IP)로 묶여 IP 기준 레이트 리밋(로그인·가입·리프레시·익명)에 함께 걸린다. 프록시 단 수만큼 설정할 것.',
+    });
+  }
+  if (!env.REDIS_URL) {
+    warnings.push({
+      code: 'RATE_LIMIT_IN_MEMORY',
+      message:
+        'REDIS_URL 미설정 — 레이트 리밋을 인스턴스 메모리에서 따로 센다. 인스턴스가 N개면 실효 한도가 N배가 되고 재시작하면 카운트가 초기화된다. 다중 인스턴스 배포에서는 REDIS_URL을 설정할 것.',
+    });
+  }
+  return warnings;
+}
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
   const isProduction = env.NODE_ENV === 'production';
   const jwtSecret = env.BFF_JWT_SECRET ?? '';
-  if (isProduction && !jwtSecret) {
-    throw new Error('BFF_JWT_SECRET는 프로덕션에서 필수다 (액세스 토큰 서명 키).');
+  const allowedOrigins = (env.BFF_ALLOWED_ORIGINS ?? 'http://localhost:3000')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (isProduction) {
+    assertProductionConfig({ jwtSecret, allowedOrigins, databaseUrl: env.DATABASE_URL });
   }
   return {
-    port: Number(env.BFF_PORT ?? 3002),
-    allowedOrigins: (env.BFF_ALLOWED_ORIGINS ?? 'http://localhost:3000')
-      .split(',')
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    port: readNonNegativeNumber(env, 'BFF_PORT', 3002),
+    allowedOrigins,
     accessCookieName: env.BFF_ACCESS_COOKIE ?? 'tooday_access',
     refreshCookieName: env.BFF_REFRESH_COOKIE ?? 'tooday_refresh',
     cookieSecure: isProduction,
     jwtSecret: jwtSecret || DEV_JWT_SECRET,
-    accessTtlMs: Number(env.BFF_ACCESS_TTL_MS ?? 15 * MINUTE_MS),
-    refreshIdleTtlMs: Number(env.BFF_REFRESH_IDLE_TTL_MS ?? 14 * DAY_MS),
-    refreshAbsoluteTtlMs: Number(env.BFF_REFRESH_ABSOLUTE_TTL_MS ?? 90 * DAY_MS),
+    accessTtlMs: readNonNegativeNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
+    refreshIdleTtlMs: readNonNegativeNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
+    refreshAbsoluteTtlMs: readNonNegativeNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
     databaseUrl: env.DATABASE_URL ?? null,
     pgliteDataDir: env.BFF_PGLITE_DIR ?? '.data/pglite',
-    pgPoolSize: Number(env.BFF_PG_POOL_SIZE ?? 10),
+    pgPoolSize: readNonNegativeNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl: env.REDIS_URL ?? null,
     logFormat:
       env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty' ? env.BFF_LOG_FORMAT : isProduction ? 'json' : 'pretty',
     logRequests: env.NODE_ENV !== 'test',
+    isProduction,
+    bodyLimitBytes: readNonNegativeNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
+    pgTimeouts: {
+      statementTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS),
+      idleInTransactionTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
+      connectTimeoutMs: readNonNegativeNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
+    },
   };
 }

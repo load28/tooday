@@ -5,7 +5,7 @@ import { createRefreshTokenStore } from '@bff/modules/auth/refresh-token-store';
 import { startRefreshTokenSweep } from '@bff/modules/auth/refresh-token-sweeper';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
-import { loadConfig } from '@bff/platform/config';
+import { loadConfig, productionConfigWarnings } from '@bff/platform/config';
 import { migrateToLatest } from '@bff/platform/db/migrate';
 import { createPgliteDatabase } from '@bff/platform/db/pglite';
 import { createPostgresDatabase } from '@bff/platform/db/postgres';
@@ -14,9 +14,12 @@ import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 
 const config = loadConfig();
 const logger = createLogger(config.logFormat);
+for (const warning of productionConfigWarnings()) {
+  logger.warn('config_warning', { code: warning.code, detail: warning.message });
+}
 
 const db = config.databaseUrl
-  ? createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize })
+  ? createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize, timeouts: config.pgTimeouts })
   : await createPgliteDatabase(config.pgliteDataDir);
 const { applied } = await migrateToLatest(db);
 logger.info('database_ready', {

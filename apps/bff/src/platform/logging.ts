@@ -31,10 +31,20 @@ export function createLogger(format: LogFormat): Logger {
 
 export const REQUEST_ID_HEADER = 'X-Request-Id';
 
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+
+/** 클라이언트가 보낸 request id는 안전한 형식일 때만 이어받는다 — 로그 위조·주입·과대 헤더 방지. */
+export function resolveRequestId(incoming: string | undefined): string {
+  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : crypto.randomUUID();
+}
+
 /** 요청마다 request id를 부여(전파)하고 완료 시 구조화 로그를 남긴다 */
+export type RequestIdVariables = { requestId?: string };
+
 export function createRequestLogger(log: Logger) {
-  return createMiddleware(async (c, next) => {
-    const requestId = c.req.header(REQUEST_ID_HEADER) ?? crypto.randomUUID();
+  return createMiddleware<{ Variables: RequestIdVariables }>(async (c, next) => {
+    const requestId = resolveRequestId(c.req.header(REQUEST_ID_HEADER));
+    c.set('requestId', requestId); // 보안 이벤트 등 하위 로그가 같은 id로 묶이게
     const startedAt = performance.now();
     await next();
     c.res.headers.set(REQUEST_ID_HEADER, requestId);
