@@ -51,6 +51,28 @@ export interface ListTasksByProjectInput {
   projectId: string;
 }
 
+/** 인사이트 집계용 기간 조회 — 'YYYY-MM-DD' 양 끝 포함, 삭제 제외 */
+export interface ListTasksForInsightsInput {
+  userId: string;
+  from: string;
+  to: string;
+}
+
+/** 밀린 일 — before 이전 날짜의 미완료 태스크 (기간 무관) */
+export interface ListOverdueInput {
+  userId: string;
+  /** 'YYYY-MM-DD' exclusive — 보통 클라이언트 로컬 오늘 */
+  before: string;
+  limit: number;
+}
+
+export interface OverdueTasks {
+  /** date asc, startAt asc로 최대 limit개 */
+  tasks: Task[];
+  /** limit과 무관한 전체 개수 */
+  count: number;
+}
+
 /** 프로젝트별 태스크 집계 — 목록 화면의 진행률(완료/전체)에 쓴다 (삭제 제외) */
 export interface ProjectTaskCounts {
   projectId: string;
@@ -73,6 +95,10 @@ export interface TaskStore {
   listByProject(input: ListTasksByProjectInput): Promise<Task[]>;
   /** 프로젝트별 완료/전체 태스크 수 — 프로젝트 없는(project_id null) 태스크는 제외 */
   countsByProject(userId: string): Promise<ProjectTaskCounts[]>;
+  /** 인사이트 집계 원본 — 삭제되지 않은 태스크 중 date BETWEEN from AND to (상태 무관) */
+  listForInsights(input: ListTasksForInsightsInput): Promise<Task[]>;
+  /** 밀린 일 — 삭제되지 않았고 date < before && status != 'done'. 목록은 limit개, count는 전체 */
+  listOverdue(input: ListOverdueInput): Promise<OverdueTasks>;
   create(input: CreateTaskInput): Promise<Task>;
   /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 null */
   update(input: UpdateTaskInput): Promise<Task | null>;

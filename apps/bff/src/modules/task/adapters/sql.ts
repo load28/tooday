@@ -2,8 +2,11 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   ListChangesInput,
+  ListOverdueInput,
   ListTasksByProjectInput,
+  ListTasksForInsightsInput,
   ListTasksRangeInput,
+  OverdueTasks,
   ProjectStore,
   ProjectTaskCounts,
   TaskRefInput,
@@ -177,6 +180,25 @@ export class SqlTaskStore implements TaskStore {
       total: Number(row.total),
       done: Number(row.done),
     }));
+  }
+
+  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
+    return this.listRange({ userId, from, to });
+  }
+
+  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+    const overdue = this.db
+      .selectFrom('tasks')
+      .where('user_id', '=', userId)
+      .where('deleted_at', 'is', null)
+      .where('date', '<', before)
+      .where('status', '!=', 'done');
+    const [rows, total] = await Promise.all([
+      overdue.select(TASK_COLUMNS).orderBy('date').orderBy('start_at').orderBy('id').limit(limit).execute(),
+      overdue.select((eb) => eb.fn.countAll().as('count')).executeTakeFirstOrThrow(),
+    ]);
+    // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
+    return { tasks: rows.map(toTask), count: Number(total.count) };
   }
 
   async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
