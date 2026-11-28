@@ -9,6 +9,10 @@ export const TRPC_ERROR_CODES = {
   unauthorized: 'UNAUTHORIZED',
   /** T051-A: 레이트 리밋(429) */
   tooManyRequests: 'TOO_MANY_REQUESTS',
+  /** T052 C: 동기화 커서 만료(412) — 스냅샷 재동기화 */
+  preconditionFailed: 'PRECONDITION_FAILED',
+  /** T052 C: 서버 혼잡(argon2 대기열 초과, 503) */
+  serviceUnavailable: 'SERVICE_UNAVAILABLE',
 } as const;
 
 export type TrpcErrorCode = (typeof TRPC_ERROR_CODES)[keyof typeof TRPC_ERROR_CODES];

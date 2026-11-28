@@ -128,6 +128,7 @@ export const ko = defineMessages<MessageSchema>()({
       tooLong: ({ max }) => msg`비밀번호는 ${max}자 이하로 입력해 주세요.`,
     },
     rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
+    serverBusy: '지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.',
     login: {
       title: '로그인',
       subtitle: '이메일과 비밀번호를 입력해 주세요.',
@@ -175,6 +176,7 @@ export const ko = defineMessages<MessageSchema>()({
         invalidPassword: '비밀번호가 올바르지 않아요.',
         rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
         passwordUnchanged: '새 비밀번호가 현재 비밀번호와 같아요.',
+        serverBusy: '지금 요청이 몰려 있어요. 잠시 후 다시 시도해 주세요.',
         unexpected: '문제가 발생했어요. 잠시 후 다시 시도해 주세요.',
       },
       changePassword: {

@@ -48,6 +48,9 @@ export function LoginScreen() {
           if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
             return formError(t.auth.rateLimited);
           }
+          if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)) {
+            return formError(t.auth.serverBusy);
+          }
           return formError(t.common.error.unexpected);
         }
       },

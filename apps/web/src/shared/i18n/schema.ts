@@ -132,6 +132,8 @@ export interface MessageSchema {
     };
     /** T051-A: 로그인·가입 429 */
     rateLimited: Msg;
+    /** T052 C: 로그인·가입 503(서버 혼잡) */
+    serverBusy: Msg;
     login: {
       title: Msg;
       subtitle: Msg;
@@ -180,6 +182,8 @@ export interface MessageSchema {
         invalidPassword: Msg;
         rateLimited: Msg;
         passwordUnchanged: Msg;
+        /** T052 C: 503(서버 혼잡) */
+        serverBusy: Msg;
         unexpected: Msg;
       };
       changePassword: {

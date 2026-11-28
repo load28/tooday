@@ -12,9 +12,21 @@ import type {
   UpdateTaskRequest,
 } from '@tooday/shared';
 
+/**
+ * 델타 커서가 서버의 tombstone 정리 범위보다 이르다(T052 C, 서버 412 SYNC_CURSOR_EXPIRED).
+ * 지워진 삭제를 델타로 받을 수 없으므로 캐시는 스냅샷부터 다시 받는다. 전송 구현이 이 에러로 바꿔 던진다.
+ */
+export class SyncCursorExpiredError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('동기화 커서가 만료되었습니다.', options);
+    this.name = 'SyncCursorExpiredError';
+  }
+}
+
 /** 인증·URL·tRPC는 조립 층이 제공한다. 도메인 계층은 전송 구현을 모른다. */
 export interface TaskTransport {
   snapshot(scope: TaskScope, signal: AbortSignal): Promise<TaskRangeResponse>;
+  /** 커서가 만료됐으면 SyncCursorExpiredError를 던진다 */
   changes(cursor: number, signal: AbortSignal): Promise<SyncChangesResponse>;
   update(input: UpdateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;
   create(input: CreateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;

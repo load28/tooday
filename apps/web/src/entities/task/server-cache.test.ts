@@ -3,7 +3,7 @@ import { QueryObserver } from '@tanstack/react-query';
 import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
-import type { TaskTransport } from '@/entities/task/ports';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope } from '@/entities/task/scope';
 import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
@@ -413,5 +413,66 @@ describe('패턴 인사이트 집계', () => {
     await data.commands.setTaskStatus({ taskId: 'old', status: 'done', task: overdue });
     expect(remote.rows.get('old')?.status).toBe('done');
     await vi.waitFor(() => expect(data.tasks.has('old')).toBe(false));
+  });
+});
+
+describe('동기화 커서 만료 (T052 C)', () => {
+  it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    expect(data.tasks.has(task.id)).toBe(true);
+
+    // 다른 기기가 t1을 지우고, 30일 뒤 서버가 tombstone을 정리했다 — 델타로는 삭제를 받을 수 없다
+    remote.rows.delete(task.id);
+    remote.rows.set('t2', { ...task, id: 't2', title: '새 일', syncSeq: 9, deleted: false });
+    const latest = 9;
+    remote.transport.snapshot = vi.fn(async (scope) => ({
+      tasks: [...remote.rows.values()]
+        .filter((row) => !row.deleted && matchesScope(row, scope))
+        .map(({ syncSeq: _s, deleted: _d, ...row }) => row),
+      projects: [],
+      cursor: latest,
+    }));
+    vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
+      if (since < latest) throw new SyncCursorExpiredError();
+      return { tasks: [], projects: [], cursor: latest };
+    });
+
+    await data.pull();
+    expect(data.tasks.has(task.id)).toBe(false);
+    expect(data.tasks.get('t2')?.title).toBe('새 일');
+    expect(data.projects.has(project.id)).toBe(false);
+    expect(remote.transport.snapshot).toHaveBeenCalledWith({ kind: 'projects' }, expect.any(AbortSignal));
+    expect(remote.transport.snapshot).toHaveBeenCalledWith(week, expect.any(AbortSignal));
+    expect(remote.transport.changes).toHaveBeenLastCalledWith(latest, expect.any(AbortSignal));
+    expect(data.syncError.get()).toBeNull();
+  });
+
+  it('스냅샷에 없는 행이라도 받아 둔 범위 밖이면 건드리지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload({ kind: 'task', id: task.id });
+    remote.transport.snapshot = vi.fn(async () => ({ tasks: [], projects: [project], cursor: 5 }));
+    vi.mocked(remote.transport.changes)
+      .mockRejectedValueOnce(new SyncCursorExpiredError())
+      .mockResolvedValue({ tasks: [], projects: [], cursor: 5 });
+
+    await data.pull();
+    // 단건 범위를 다시 받았는데 없으니 지운다
+    expect(data.tasks.has(task.id)).toBe(false);
+    expect(data.projects.has(project.id)).toBe(true);
+  });
+
+  it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const failure = new Error('network');
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(failure);
+    vi.mocked(remote.transport.snapshot).mockClear();
+    await expect(data.pull()).rejects.toBe(failure);
+    expect(remote.transport.snapshot).not.toHaveBeenCalled();
+    expect(data.tasks.has(task.id)).toBe(true);
   });
 });
