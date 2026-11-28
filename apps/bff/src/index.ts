@@ -35,7 +35,11 @@ logger.info('database_ready', {
 });
 
 const users = new SqlUserStore(db);
-const accessTokens = createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs });
+const accessTokens = createAccessTokenService({
+  secret: config.jwtSecret,
+  previousSecret: config.jwtSecretPrevious,
+  ttlMs: config.accessTtlMs,
+});
 const {
   store: refreshTokens,
   backend,

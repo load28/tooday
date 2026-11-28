@@ -26,4 +26,32 @@ describe('createAccessTokenService', () => {
     const service = createAccessTokenService({ secret: 'secret', ttlMs: 60_000 });
     expect(await service.verify('not-a-jwt')).toBeNull();
   });
+
+  describe('키 회전 (T051 D) — 이전 키는 검증에만', () => {
+    it('이전 키로 서명된 토큰은 회전 중 검증 통과, 이전 키를 빼면 실패', async () => {
+      const oldService = createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 });
+      const tokenFromOldKey = await oldService.sign(CLAIMS);
+
+      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+      expect(await rotating.verify(tokenFromOldKey)).toEqual(CLAIMS);
+
+      const afterRotation = createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 });
+      expect(await afterRotation.verify(tokenFromOldKey)).toBeNull();
+    });
+
+    it('서명은 항상 현재 키 — 이전 키만 아는 검증기는 새 토큰을 거부한다', async () => {
+      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+      const fresh = await rotating.sign(CLAIMS);
+      expect(await createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 }).verify(fresh)).toEqual(CLAIMS);
+      expect(await createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 }).verify(fresh)).toBeNull();
+    });
+
+    it('이전 키로도 만료 토큰은 거부, 어느 키와도 안 맞으면 거부', async () => {
+      const expiredOld = await createAccessTokenService({ secret: 'old-secret', ttlMs: -60_000 }).sign(CLAIMS);
+      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+      expect(await rotating.verify(expiredOld)).toBeNull();
+      const foreign = await createAccessTokenService({ secret: 'other-secret', ttlMs: 60_000 }).sign(CLAIMS);
+      expect(await rotating.verify(foreign)).toBeNull();
+    });
+  });
 });

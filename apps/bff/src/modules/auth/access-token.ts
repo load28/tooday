@@ -19,22 +19,39 @@ export interface AccessTokenService {
 
 const ALG = 'HS256';
 
-export function createAccessTokenService({ secret, ttlMs }: { secret: string; ttlMs: number }): AccessTokenService {
+/**
+ * - secret: 현재 서명 키. 발급은 항상 이 키로 한다.
+ * - previousSecret: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
+ *   지나면 이전 키로 서명된 토큰은 모두 만료되므로 그때 env에서 지운다.
+ */
+export function createAccessTokenService({
+  secret,
+  previousSecret = null,
+  ttlMs,
+}: {
+  secret: string;
+  previousSecret?: string | null;
+  ttlMs: number;
+}): AccessTokenService {
+  const verificationKeys = previousSecret && previousSecret !== secret ? [secret, previousSecret] : [secret];
   return {
     async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
       return sign({ sub: userId, sid: sessionId, exp: Math.floor((Date.now() + ttlMs) / 1000) }, secret, ALG);
     },
     async verify(token: string): Promise<AccessTokenClaims | null> {
-      try {
-        // hono/jwt가 서명·alg·exp를 검증하고, 만료/변조 시 던진다.
-        const payload = await verify(token, secret, ALG);
-        if (typeof payload.sub === 'string' && typeof payload.sid === 'string') {
-          return { userId: payload.sub, sessionId: payload.sid };
+      for (const key of verificationKeys) {
+        try {
+          // hono/jwt가 서명·alg·exp를 검증하고, 만료/변조 시 던진다.
+          const payload = await verify(token, key, ALG);
+          if (typeof payload.sub === 'string' && typeof payload.sid === 'string') {
+            return { userId: payload.sub, sessionId: payload.sid };
+          }
+          return null;
+        } catch {
+          // 다음 키(이전 키)로 재시도 — 둘 다 실패하면 null
         }
-        return null;
-      } catch {
-        return null;
       }
+      return null;
     },
   };
 }
