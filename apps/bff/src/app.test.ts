@@ -866,8 +866,10 @@ describe('계정 보호 (T051 D)', () => {
   const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
   async function login(app: TestApp, password = SIGNUP_BODY.password) {
-    const res = await app.request(trpcPath('auth.login'), postJson({ input: { email: SIGNUP_BODY.email, password } }));
-    return res;
+    return app.request(
+      trpcPath('auth.login'),
+      postJson({ input: { email: SIGNUP_BODY.email, password }, headers: NATIVE_CLIENT_HEADERS }),
+    );
   }
 
   async function refreshWith(app: TestApp, config: BffConfig, token: string) {
@@ -897,7 +899,7 @@ describe('계정 보호 (T051 D)', () => {
       const { app, config } = setup();
       const deviceA = await signup(app);
       const loginB = await login(app);
-      const deviceB = await unwrapTrpcData({ res: loginB, schema: authResponseSchema });
+      const deviceB = await unwrapTrpcData({ res: loginB, schema: nativeAuthResponseSchema });
 
       const res = await app.request(
         trpcPath('auth.changePassword'),
@@ -1014,7 +1016,7 @@ describe('계정 보호 (T051 D)', () => {
     it('모든 기기의 리프레시·액세스가 401이 되고 쿠키가 지워진다', async () => {
       const { app, config } = setup();
       const deviceA = await signup(app);
-      const deviceB = await unwrapTrpcData({ res: await login(app), schema: authResponseSchema });
+      const deviceB = await unwrapTrpcData({ res: await login(app), schema: nativeAuthResponseSchema });
 
       const res = await app.request(trpcPath('auth.logoutAll'), postJson({ headers: bearer(deviceA.token) }));
       expect(res.status).toBe(200);
@@ -1034,9 +1036,12 @@ describe('계정 보호 (T051 D)', () => {
       const mine = await signup(app);
       const otherRes = await app.request(
         trpcPath('auth.signup'),
-        postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' } }),
+        postJson({
+          input: { email: 'other@tooday.app', password: 'password123', name: '아더' },
+          headers: NATIVE_CLIENT_HEADERS,
+        }),
       );
-      const other = await unwrapTrpcData({ res: otherRes, schema: authResponseSchema });
+      const other = await unwrapTrpcData({ res: otherRes, schema: nativeAuthResponseSchema });
 
       await app.request(trpcPath('auth.logoutAll'), postJson({ headers: bearer(mine.token) }));
       expect((await me(app, other.accessToken)).status).toBe(200);
@@ -1060,6 +1065,7 @@ describe('계정 보호 (T051 D)', () => {
       const db = await testDatabase();
       const sync = new InMemorySyncBroker();
       const users = new SqlUserStore(db);
+      const limiter = new MemoryRateLimiter();
       const app = createApp({
         config,
         users,
@@ -1074,6 +1080,7 @@ describe('계정 보호 (T051 D)', () => {
         projects: new SqlProjectStore(db),
         taskSync: new SqlTaskSyncReader(db),
         sync,
+        rateLimiters: { memory: limiter, open: limiter },
       });
       const { token, user } = await signup(app);
       const project = await app.request(
