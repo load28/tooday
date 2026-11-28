@@ -98,3 +98,4 @@ T051 머지 뒤 남은 일과 #60 위협 목록의 "후속" 항목을 10만 사�
 - 2026-11-29: v1.2 — 에러 `appCode`(C), 참조 중인 삭제 프로젝트는 정리하지 않음.
 - 2026-11-29: v1.3 — cutoff 캐시를 C로 단일화(A의 SET NX와 단조 Lua 반영, TTL 30초 이하), gitleaks와 흔한 비밀번호는 A.
 - 2026-11-29: v1.4 — 웹 CSP 전체 지시어 enforce, B 판단 4건 중 3건 승인. skip 0 기록: test.yml run 46196474954, bun 1.3.13 / PostgreSQL 16.16 / Redis 7.4.12, bff 424 pass / 0 skip / 0 fail, exit 0(#73 `e067796`).
+- 2026-11-29: B skip 0 로컬 실행 — `PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:5432/tooday_test_b REDIS_TEST_URL=redis://127.0.0.1:6390 scripts/ci/bff-test-no-skip.sh`(bun 1.4.4, PostgreSQL 17.12, Redis 8.0.2) → bff 424 pass / 0 skip / 0 todo / 0 fail, exit 0. PGlite 쿼터 경합 테스트는 실제 PostgreSQL 풀에서 돈다.

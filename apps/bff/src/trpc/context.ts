@@ -1,8 +1,14 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
+import {
+  legacyAuthCookieNames,
+  serializeAccessCookie,
+  serializeAuthCookieRemovals,
+  serializeLegacyAuthCookieRemovals,
+  serializeRefreshCookie,
+} from '@bff/modules/auth/cookies';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
-import { extractAccessToken } from '@bff/modules/auth/token';
+import { extractAccessToken, readAuthCookie } from '@bff/modules/auth/token';
 import { getClientIp } from '@bff/platform/client-ip';
 import type { BffConfig, RateLimitRuleName } from '@bff/platform/config';
 import type { SseConnectionRegistry } from '@bff/platform/connection-limiter';
@@ -70,9 +76,19 @@ export function createContextFactory({
 }: TrpcContextDeps) {
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
-    const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
+    const accessToken = extractAccessToken({
+      c,
+      cookieName: config.accessCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyAccessCookieName : null,
+    });
     const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens, users });
-    const refreshToken = getCookie(c, config.refreshCookieName) ?? null;
+    const refreshToken = readAuthCookie({
+      c,
+      cookieName: config.refreshCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyRefreshCookieName : null,
+    });
+    // 전환기(T052 B): 옛 이름 쿠키가 실려 왔으면 새 쿠키를 쓸 때 같은 속성으로 지운다
+    const hasLegacyCookie = legacyAuthCookieNames(config).some((name) => getCookie(c, name) !== undefined);
     const clientIp = getClientIp(c, config);
     const requestId = requestIdOf(c);
     const securityEvent: TrpcContext['securityEvent'] = (event, fields = {}) =>
@@ -85,6 +101,11 @@ export function createContextFactory({
       setAuthCookies: (tokens) => {
         opts.resHeaders.append('set-cookie', serializeAccessCookie({ config, token: tokens.accessToken }));
         opts.resHeaders.append('set-cookie', serializeRefreshCookie({ config, token: tokens.refreshToken }));
+        if (hasLegacyCookie) {
+          for (const removal of serializeLegacyAuthCookieRemovals(config)) {
+            opts.resHeaders.append('set-cookie', removal);
+          }
+        }
       },
       clearAuthCookies: () => {
         for (const removal of serializeAuthCookieRemovals(config)) {

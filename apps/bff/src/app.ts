@@ -127,6 +127,7 @@ export function createApp(deps: AppDeps) {
       refreshTokens: deps.refreshTokens,
       users: deps.users,
       cookieName: deps.config.accessCookieName,
+      legacyCookieName: deps.config.legacyCookieFallback ? deps.config.legacyAccessCookieName : null,
     }),
     (c) => {
       const userId = c.get('auth').userId;

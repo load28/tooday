@@ -40,7 +40,26 @@ function serializeRemoval(name: string, config: BffConfig): string {
   return serialize(name, '', { ...BASE_ATTRIBUTES, secure: config.cookieSecure, maxAge: 0 });
 }
 
-/** 로그아웃 — 액세스·리프레시 쿠키를 함께 지운다. */
+/** 전환기 옛 이름(T052 B) — 개발·테스트 설정처럼 없으면 빈 배열. */
+export function legacyAuthCookieNames(config: Pick<BffConfig, 'legacyAccessCookieName' | 'legacyRefreshCookieName'>): string[] {
+  return [config.legacyAccessCookieName, config.legacyRefreshCookieName].filter(
+    (name): name is string => typeof name === 'string' && name !== '',
+  );
+}
+
+/**
+ * 옛 이름 쿠키 제거 — 옛 쿠키도 같은 속성(httpOnly·Secure·SameSite=Lax·Path=/)으로 내려갔으므로
+ * 같은 속성으로 Max-Age=0을 내려야 브라우저가 지운다.
+ */
+export function serializeLegacyAuthCookieRemovals(config: BffConfig): string[] {
+  return legacyAuthCookieNames(config).map((name) => serializeRemoval(name, config));
+}
+
+/** 로그아웃 — 액세스·리프레시 쿠키를 함께 지운다. 전환기 옛 이름 쿠키도 같이 지운다. */
 export function serializeAuthCookieRemovals(config: BffConfig): string[] {
-  return [serializeRemoval(config.accessCookieName, config), serializeRemoval(config.refreshCookieName, config)];
+  return [
+    serializeRemoval(config.accessCookieName, config),
+    serializeRemoval(config.refreshCookieName, config),
+    ...serializeLegacyAuthCookieRemovals(config),
+  ];
 }

@@ -55,6 +55,7 @@ const config: BffConfig = {
   bodyLimitBytes: 100 * 1024,
   pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
   quotas: DEFAULT_USER_QUOTAS,
+  legacyCookieFallback: false,
   passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
   sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 };

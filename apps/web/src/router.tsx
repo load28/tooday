@@ -1,6 +1,7 @@
 import { createRouter as createTanStackRouter } from '@tanstack/react-router';
 import { APP_ERROR_CODES } from '@tooday/shared';
 import * as v from 'valibot';
+import { getCspNonce } from '@/app/csp-nonce';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
@@ -97,6 +98,8 @@ export function getRouter() {
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
     defaultNotFoundComponent: NotFound,
+    // T052 B: 요청별 CSP nonce — 하이드레이션 인라인 스크립트와 모듈 스크립트에 실린다(start.ts가 헤더를 건다)
+    ssr: { nonce: getCspNonce() },
   });
 
   transport.onSessionLost(() => {

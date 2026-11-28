@@ -8,7 +8,7 @@ import {
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '@bff/platform/config';
-import { testDatabase } from '@bff/platform/db/testing';
+import { pgTestUrl, testDatabase, testPostgresDatabase } from '@bff/platform/db/testing';
 import { DomainError } from '@bff/platform/errors';
 
 interface Stores {
@@ -22,27 +22,16 @@ interface Stores {
 interface Implementation {
   name: string;
   make: (quotas?: UserQuotas) => Promise<Stores>;
+  /** 동시 요청이 별도 세션에서 실행되는가 — PGlite는 연결이 하나라 아니다 */
+  concurrent: boolean;
 }
 
-const IMPLEMENTATIONS: Implementation[] = [
-  {
-    name: 'memory',
+function sqlImplementation(name: string, open: () => ReturnType<typeof testDatabase>, concurrent: boolean): Implementation {
+  return {
+    name,
+    concurrent,
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
-      const counter = new InMemorySyncCounter();
-      const tasks = new InMemoryTaskStore(counter, quotas.tasksPerUser);
-      const projects = new InMemoryProjectStore(counter, quotas.projectsPerUser);
-      return {
-        projects,
-        tasks,
-        taskSync: new InMemoryTaskSyncReader(tasks, projects),
-        seedUser: async () => {},
-      };
-    },
-  },
-  {
-    name: 'sql(pglite)',
-    make: async (quotas = DEFAULT_USER_QUOTAS) => {
-      const db = await testDatabase();
+      const db = await open();
       return {
         projects: new SqlProjectStore(db, quotas.projectsPerUser),
         tasks: new SqlTaskStore(db, quotas.tasksPerUser),
@@ -55,7 +44,28 @@ const IMPLEMENTATIONS: Implementation[] = [
         },
       };
     },
+  };
+}
+
+const IMPLEMENTATIONS: Implementation[] = [
+  {
+    name: 'memory',
+    concurrent: true,
+    make: async (quotas = DEFAULT_USER_QUOTAS) => {
+      const counter = new InMemorySyncCounter();
+      const tasks = new InMemoryTaskStore(counter, quotas.tasksPerUser);
+      const projects = new InMemoryProjectStore(counter, quotas.projectsPerUser);
+      return {
+        projects,
+        tasks,
+        taskSync: new InMemoryTaskSyncReader(tasks, projects),
+        seedUser: async () => {},
+      };
+    },
   },
+  sqlImplementation('sql(pglite)', testDatabase, false),
+  // 실제 PostgreSQL(PG_TEST_URL)이 있으면 같은 계약을 풀 위에서도 돌린다
+  ...(pgTestUrl ? [sqlImplementation('sql(postgres)', testPostgresDatabase, true)] : []),
 ];
 
 const USER_A = '00000000-0000-7000-8000-00000000000a';
@@ -70,7 +80,7 @@ const TASK_INPUT = {
   durationMin: 120,
 } as const;
 
-for (const { name, make } of IMPLEMENTATIONS) {
+for (const { name, make, concurrent } of IMPLEMENTATIONS) {
   describe(`task 스토어 포트 계약 — ${name}`, () => {
     async function setup(quotas?: UserQuotas): Promise<Stores> {
       const stores = await make(quotas);
@@ -311,14 +321,16 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).name).toBe('c');
       });
 
-      // PGlite는 연결이 하나라 동시 트랜잭션이 한 세션에 섞여 유저 advisory lock이 직렬화하지 못한다
-      // (PostgreSQL 풀에서는 withUserSyncSeq의 잠금이 검사·삽입을 직렬화한다). 그래서 경합 검증은 메모리만.
-      it.skipIf(name !== 'memory')('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
-        const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
-        const results = await Promise.allSettled(Array.from({ length: 8 }, () => tasks.create(TASK_INPUT)));
-        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3);
-        expect(results.filter((result) => result.status === 'rejected' && isQuotaExceeded(result.reason))).toHaveLength(5);
-      });
+      // PGlite는 연결이 하나라 동시 트랜잭션이 한 세션에 섞여 유저 advisory lock이 직렬화하지 못한다.
+      // 그래서 경합 계약은 동시 실행이 진짜인 구현(메모리, 실제 PostgreSQL 풀)에만 등록한다.
+      // PostgreSQL 풀에서는 withUserSyncSeq의 잠금이 검사·삽입을 직렬화하는지 여기서 검증된다.
+      if (concurrent)
+        it('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
+          const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
+          const results = await Promise.allSettled(Array.from({ length: 8 }, () => tasks.create(TASK_INPUT)));
+          expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3);
+          expect(results.filter((result) => result.status === 'rejected' && isQuotaExceeded(result.reason))).toHaveLength(5);
+        });
     });
   });
 }

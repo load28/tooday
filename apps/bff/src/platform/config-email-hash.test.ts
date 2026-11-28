@@ -6,6 +6,9 @@ const PROD = {
   BFF_JWT_SECRET: 'test-only-not-a-secret-jwt-secret-32-bytes',
   BFF_ALLOWED_ORIGINS: 'https://tooday.app',
   DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
+  // T052 B 프로덕션 필수값
+  BFF_TRUSTED_PROXY_HOPS: '1',
+  REDIS_URL: 'rediss://r.internal:6380',
 } as const;
 
 describe('BFF_EMAIL_HASH_SECRET (T051 v1.5)', () => {
