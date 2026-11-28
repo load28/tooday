@@ -9,11 +9,30 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+const RESERVED_LOG_KEYS = new Set(['level', 'time', 'message']);
+
+/**
+ * JSON 로그 레코드. 호출자 필드가 예약 키(level·time·message)를 덮어써
+ * 로그 레벨·이벤트명을 위조하지 못하게, 충돌 키는 `field_` 접두사로 보존한다.
+ */
+export function buildLogRecord(
+  level: LogLevel,
+  message: string,
+  fields: Record<string, unknown>,
+  time: string,
+): Record<string, unknown> {
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    safe[RESERVED_LOG_KEYS.has(key) ? `field_${key}` : key] = value;
+  }
+  return { level, time, message, ...safe };
+}
+
 export function createLogger(format: LogFormat): Logger {
   const write = (level: LogLevel, message: string, fields: Record<string, unknown> = {}) => {
     const emit = level === 'error' ? console.error : console.log;
     if (format === 'json') {
-      emit(JSON.stringify({ level, time: new Date().toISOString(), message, ...fields }));
+      emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString())));
       return;
     }
     const rendered = Object.entries(fields)

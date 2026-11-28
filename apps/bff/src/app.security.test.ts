@@ -117,6 +117,14 @@ describe('보안 헤더 (BFF)', () => {
   });
 });
 
+describe('CORS 노출 헤더', () => {
+  it('웹이 429의 Retry-After를 읽을 수 있게 노출한다', async () => {
+    const { app } = setup();
+    const res = await app.request('/health', { headers: { Origin: WEB_ORIGIN } });
+    expect(res.headers.get('access-control-expose-headers')).toContain('Retry-After');
+  });
+});
+
 describe('CSRF — 쿠키 요청의 Origin 검사', () => {
   const logout = (headers: Record<string, string>) => ({
     method: 'POST',

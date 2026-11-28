@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { loadConfig } from '@bff/platform/config';
-import { buildPoolConfig, createPostgresDatabase } from '@bff/platform/db/postgres';
+import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { sql } from 'kysely';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
@@ -30,6 +30,19 @@ describe.skipIf(!pgTestUrl)('createPostgresDatabase (통합 — PostgreSQL 필�
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
       expect(shown.rows[0]?.statement_timeout).toBe('200ms');
       expect(sql`select pg_sleep(1)`.execute(db)).rejects.toThrow(/statement timeout/);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  it('마이그레이션 전용 연결은 statement_timeout이 0(무제한)이다', async () => {
+    const db = createPostgresMigrationDatabase({
+      url: pgTestUrl ?? '',
+      timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    });
+    try {
+      const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
+      expect(shown.rows[0]?.statement_timeout).toBe('0');
     } finally {
       await db.destroy();
     }

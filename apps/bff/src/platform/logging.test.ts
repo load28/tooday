@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createRequestLogger, type Logger, REQUEST_ID_HEADER, resolveRequestId } from '@bff/platform/logging';
+import { buildLogRecord, createRequestLogger, type Logger, REQUEST_ID_HEADER, resolveRequestId } from '@bff/platform/logging';
 import { Hono } from 'hono';
 
 describe('resolveRequestId', () => {
@@ -35,5 +35,18 @@ describe('createRequestLogger', () => {
     const echoed = res.headers.get(REQUEST_ID_HEADER);
     expect(echoed).toMatch(/^[0-9a-f-]{36}$/);
     expect(logged[0]?.requestId).toBe(echoed);
+  });
+});
+
+describe('buildLogRecord', () => {
+  it('호출자 필드가 level·time·message를 덮어쓰지 못한다', () => {
+    const record = buildLogRecord('info', 'login_failed', { level: 'error', message: 'forged', time: 'x', ok: 1 }, 'T');
+    expect(record.level).toBe('info');
+    expect(record.message).toBe('login_failed');
+    expect(record.time).toBe('T');
+    expect(record.field_level).toBe('error');
+    expect(record.field_message).toBe('forged');
+    expect(record.field_time).toBe('x');
+    expect(record.ok).toBe(1);
   });
 });

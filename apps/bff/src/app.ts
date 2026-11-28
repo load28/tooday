@@ -49,6 +49,8 @@ export function createApp(deps: AppDeps) {
       origin: deps.config.allowedOrigins,
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization'],
+      // 429 응답의 남은 대기 시간을 웹이 읽을 수 있게 노출
+      exposeHeaders: ['Retry-After'],
     }),
   );
 
