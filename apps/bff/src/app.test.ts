@@ -1194,15 +1194,16 @@ describe('계정 보호 (T051 D)', () => {
     };
     const REQUEST_ID = 'req-d-0001-abcdef';
 
-    it('changePassword → auth_password_changed (requestId·userId), 비밀번호·토큰은 로그에 없다', async () => {
+    it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({}, logger);
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
       const { token } = await signup(app);
+      const clientIp = '203.0.113.50';
       const res = await app.request(
         trpcPath('auth.changePassword'),
         postJson({
           input: { currentPassword: SIGNUP_BODY.password, newPassword: 'brand-new-password-9' },
-          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Client': 'native' },
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Client': 'native', 'X-Forwarded-For': clientIp },
         }),
       );
       expect(res.status).toBe(200);
@@ -1210,6 +1211,7 @@ describe('계정 보호 (T051 D)', () => {
       expect(events).toHaveLength(1);
       expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
       expect(typeof events[0]?.fields.userId).toBe('string');
+      expect(events[0]?.fields.ip).toBe(clientIp);
 
       const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
       const dump = JSON.stringify(entries);
@@ -1242,31 +1244,40 @@ describe('계정 보호 (T051 D)', () => {
 
     it('logoutAll → auth_logout_all', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({}, logger);
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
       const { token } = await signup(app);
+      const clientIp = '203.0.113.51';
       const res = await app.request(
         trpcPath('auth.logoutAll'),
-        postJson({ input: undefined, headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID } }),
+        postJson({
+          input: undefined,
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Forwarded-For': clientIp },
+        }),
       );
       expect(res.status).toBe(200);
       const events = security().filter((e) => e.message === 'auth_logout_all');
       expect(events).toHaveLength(1);
       expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+      expect(events[0]?.fields.ip).toBe(clientIp);
       expect(JSON.stringify(entries)).not.toContain(token);
     });
 
     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({}, logger);
+      const { app } = setup({ trustedProxyHops: 1 }, logger);
       const { token } = await signup(app);
+      const clientIp = '203.0.113.52';
       const res = await app.request(
         trpcPath('auth.deleteAccount'),
-        postJson({ input: { password: SIGNUP_BODY.password }, headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID } }),
+        postJson({
+          input: { password: SIGNUP_BODY.password },
+          headers: { ...bearer(token), 'X-Request-Id': REQUEST_ID, 'X-Forwarded-For': clientIp },
+        }),
       );
       expect(res.status).toBe(200);
       const events = security().filter((e) => e.message === 'auth_account_deleted');
       expect(events).toHaveLength(1);
-      expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID });
+      expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID, ip: clientIp });
       expect(typeof events[0]?.fields.userId).toBe('string');
       const dump = JSON.stringify(entries);
       expect(dump).not.toContain(SIGNUP_BODY.password);
