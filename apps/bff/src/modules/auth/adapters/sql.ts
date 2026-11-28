@@ -1,4 +1,5 @@
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import { verifyPasswordUniformly } from '@bff/modules/auth/password';
+import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
@@ -29,9 +30,9 @@ export class SqlUserStore implements UserStore {
       .select(['id', 'email', 'name', 'password_hash'])
       .where('email', '=', email.trim().toLowerCase())
       .executeTakeFirst();
-    if (!row) return null;
-    const valid = await Bun.password.verify(password, row.password_hash);
-    return valid ? { id: row.id, email: row.email, name: row.name } : null;
+    // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
+    const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null);
+    return valid && row ? { id: row.id, email: row.email, name: row.name } : null;
   }
 }
 
@@ -59,7 +60,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
-  async rotate(token: string): Promise<RefreshToken | null> {
+  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const row = await this.db
       .selectFrom('refresh_tokens')
@@ -71,6 +72,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
     if (row.superseded_at !== null) {
       await this.revokeSession(row.session_id);
+      hooks?.onReuseDetected?.({ userId: row.user_id, sessionId: row.session_id });
       return null;
     }
 

@@ -19,6 +19,17 @@ export interface BffConfig {
   /** PGlite 데이터 디렉토리 — 'memory://'는 인메모리 */
   pgliteDataDir: string;
   pgPoolSize: number;
+  // ── T051-A 인증·남용 방지 ──
+  /** 클라이언트 IP 판별에 믿을 프록시 홉 수. 0이면 소켓 주소, N>0이면 X-Forwarded-For 오른쪽에서 N번째 값. */
+  trustedProxyHops: number;
+  /** 레이트 리밋 규칙별 한도(고정 윈도). */
+  rateLimits: RateLimitsConfig;
+  /** SSE(/sync/events) 사용자당 동시 연결 상한 — 인스턴스 로컬 카운트. */
+  sseMaxConnectionsPerUser: number;
+  /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
+  sseMaxLifetimeMs: number;
+  /** 이메일 HMAC 시크릿(로그인 한도 키·보안 로그 emailHash). JWT 시크릿과 분리(스펙 v1.5). */
+  emailHashSecret: string;
   /** Redis 연결 문자열. 설정 시 리프레시 토큰 저장소로 Redis를 쓴다(미설정이면 DB 테이블). */
   redisUrl: string | null;
   logFormat: LogFormat;
@@ -177,6 +188,26 @@ export function productionConfigWarnings(env: Record<string, string | undefined>
   return warnings;
 }
 
+/** 개발용 이메일 HMAC 기본값 — 프로덕션에서는 거부한다. */
+export const DEV_EMAIL_HASH_SECRET = 'tooday-dev-insecure-email-hash-secret-change-me';
+/** B의 JWT 시크릿과 같은 32바이트 하한. */
+export const MIN_EMAIL_HASH_SECRET_BYTES = 32;
+
+function loadEmailHashSecret(env: Record<string, string | undefined>, isProduction: boolean): string {
+  const raw = env.BFF_EMAIL_HASH_SECRET ?? '';
+  if (!isProduction) return raw || DEV_EMAIL_HASH_SECRET;
+  if (!raw) {
+    throw new ConfigError('BFF_EMAIL_HASH_SECRET는 프로덕션에서 필수다.');
+  }
+  if (raw === DEV_EMAIL_HASH_SECRET) {
+    throw new ConfigError('BFF_EMAIL_HASH_SECRET에 개발용 기본값을 쓸 수 없다.');
+  }
+  if (new TextEncoder().encode(raw).byteLength < MIN_EMAIL_HASH_SECRET_BYTES) {
+    throw new ConfigError(`BFF_EMAIL_HASH_SECRET는 ${MIN_EMAIL_HASH_SECRET_BYTES}바이트 이상이어야 한다.`);
+  }
+  return raw;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
   const isProduction = env.NODE_ENV === 'production';
   const jwtSecret = env.BFF_JWT_SECRET ?? '';
@@ -192,6 +223,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     allowedOrigins,
     accessCookieName: env.BFF_ACCESS_COOKIE ?? 'tooday_access',
     refreshCookieName: env.BFF_REFRESH_COOKIE ?? 'tooday_refresh',
+    // ── T051-A ──
+    trustedProxyHops: readNonNegativeNumber(env, 'BFF_TRUSTED_PROXY_HOPS', 0),
+    rateLimits: loadRateLimits(env),
+    sseMaxConnectionsPerUser: readPositiveNumber(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', DEFAULT_SSE_MAX_CONNECTIONS_PER_USER),
+    sseMaxLifetimeMs: readPositiveNumber(env, 'BFF_SSE_MAX_LIFETIME_MS', DEFAULT_SSE_MAX_LIFETIME_MS),
+    emailHashSecret: loadEmailHashSecret(env, isProduction),
     cookieSecure: isProduction,
     jwtSecret: jwtSecret || DEV_JWT_SECRET,
     accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
@@ -216,4 +253,58 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
     },
   };
+}
+
+// ── T051-A 레이트 리밋 설정 ──
+export interface RateLimitRule {
+  /** 윈도 안에서 허용하는 최대 횟수 */
+  limit: number;
+  /** 고정 윈도 길이(ms) */
+  windowMs: number;
+}
+
+export const RATE_LIMIT_RULE_NAMES = [
+  'loginIp',
+  'loginEmailIp',
+  'loginEmail',
+  'signupIp',
+  'refreshIp',
+  'trpcUser',
+  'trpcAnon',
+] as const;
+export type RateLimitRuleName = (typeof RATE_LIMIT_RULE_NAMES)[number];
+export type RateLimitsConfig = Record<RateLimitRuleName, RateLimitRule>;
+
+/** T051 스펙 기본값 */
+export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
+  loginIp: { limit: 20, windowMs: 60 * 1000 },
+  /** (이메일, IP) 쌍 — 다른 IP의 공격이 피해자를 잠그지 않게 (스펙 v1.5) */
+  loginEmailIp: { limit: 10, windowMs: 15 * 60 * 1000 },
+  /** 이메일 단독 — 여러 IP로 분산된 무차별 대입 상한 */
+  loginEmail: { limit: 100, windowMs: 15 * 60 * 1000 },
+  signupIp: { limit: 5, windowMs: 60 * 60 * 1000 },
+  refreshIp: { limit: 60, windowMs: 60 * 1000 },
+  trpcUser: { limit: 600, windowMs: 60 * 1000 },
+  trpcAnon: { limit: 300, windowMs: 60 * 1000 },
+};
+
+export const DEFAULT_SSE_MAX_CONNECTIONS_PER_USER = 5;
+export const DEFAULT_SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
+
+/** 규칙 이름 → env 접두사 (예: loginIp → BFF_RATE_LIMIT_LOGIN_IP / BFF_RATE_LIMIT_LOGIN_IP_WINDOW_MS) */
+function rateLimitEnvPrefix(name: RateLimitRuleName): string {
+  return `BFF_RATE_LIMIT_${name.replace(/[A-Z]/g, (ch) => `_${ch}`).toUpperCase()}`;
+}
+
+function loadRateLimits(env: Record<string, string | undefined>): RateLimitsConfig {
+  const entries = RATE_LIMIT_RULE_NAMES.map((name) => {
+    const prefix = rateLimitEnvPrefix(name);
+    const fallback = DEFAULT_RATE_LIMITS[name];
+    const rule: RateLimitRule = {
+      limit: readPositiveNumber(env, prefix, fallback.limit),
+      windowMs: readPositiveNumber(env, `${prefix}_WINDOW_MS`, fallback.windowMs),
+    };
+    return [name, rule] as const;
+  });
+  return Object.fromEntries(entries) as RateLimitsConfig;
 }

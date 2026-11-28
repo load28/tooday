@@ -1,4 +1,4 @@
-import type { RefreshToken, RefreshTokenStore } from '@bff/modules/auth/ports';
+import type { RefreshToken, RefreshTokenStore, RotateHooks } from '@bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
 import { newId } from '@bff/platform/ids';
 import type { RedisClient } from 'bun';
@@ -53,7 +53,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return this.write({ userId, sessionId: newId(), absoluteExpiresAt: now + this.absoluteTtlMs, now });
   }
 
-  async rotate(token: string): Promise<RefreshToken | null> {
+  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const raw = await this.redis.get(this.tokenKey(token));
     // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨.
@@ -63,6 +63,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
     if (stored.superseded) {
       await this.revokeSession(stored.sessionId);
+      hooks?.onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
       return null;
     }
     if (stored.absoluteExpiresAt <= now) {

@@ -43,7 +43,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     if (!t2) throw new Error('회전이 실패했다');
     expect(t2.sessionId).toBe(t1.sessionId);
 
-    expect(await store.rotate(t1.token)).toBeNull(); // 옛 토큰 재사용 → 탈취 신호
+    const detected: Array<{ userId: string; sessionId: string }> = [];
+    expect(await store.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) })).toBeNull(); // 옛 토큰 재사용 → 탈취 신호
+    expect(detected).toEqual([{ userId: USER_ID, sessionId: t1.sessionId }]);
     expect(await store.rotate(t2.token)).toBeNull(); // 활성이던 t2도 함께 죽음
   });
 

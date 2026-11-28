@@ -116,14 +116,18 @@ export const ko = defineMessages<MessageSchema>()({
     name: {
       label: '이름',
       placeholder: '이름',
+      tooLong: ({ max }) => msg`이름은 ${max}자 이하로 입력해 주세요.`,
     },
     email: {
       label: '이메일',
       placeholder: 'you@example.com',
+      tooLong: ({ max }) => msg`이메일은 ${max}자 이하로 입력해 주세요.`,
     },
     password: {
       label: '비밀번호',
+      tooLong: ({ max }) => msg`비밀번호는 ${max}자 이하로 입력해 주세요.`,
     },
+    rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
     login: {
       title: '로그인',
       subtitle: '이메일과 비밀번호를 입력해 주세요.',

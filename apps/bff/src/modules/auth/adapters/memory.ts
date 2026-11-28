@@ -1,4 +1,5 @@
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
+import { verifyPasswordUniformly } from '@bff/modules/auth/password';
+import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
 import { generateRefreshToken } from '@bff/modules/auth/refresh-token';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
@@ -35,9 +36,9 @@ export class InMemoryUserStore implements UserStore {
   async verifyCredentials({ email, password }: { email: string; password: string }): Promise<User | null> {
     const id = this.idByEmail.get(email.trim().toLowerCase());
     const record = id ? this.byId.get(id) : undefined;
-    if (!record) return null;
-    const valid = await Bun.password.verify(password, record.passwordHash);
-    return valid ? toUser(record) : null;
+    // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
+    const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null);
+    return valid && record ? toUser(record) : null;
   }
 
   /**
@@ -78,7 +79,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
-  async rotate(token: string): Promise<RefreshToken | null> {
+  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const current = this.tokens.get(token);
     if (!current) return null;
@@ -86,6 +87,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
     if (current.supersededAt !== null) {
       this.revokeSession(current.sessionId);
+      hooks?.onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;
     }
     if (current.expiresAt <= now || current.absoluteExpiresAt <= now) {

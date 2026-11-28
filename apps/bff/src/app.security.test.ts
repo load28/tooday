@@ -10,12 +10,19 @@ import {
   InMemoryTaskSyncReader,
 } from '@bff/modules/task/adapters/memory';
 import type { UserReader } from '@bff/modules/user/ports';
-import { type BffConfig, DEFAULT_USER_QUOTAS } from '@bff/platform/config';
+import {
+  type BffConfig,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+} from '@bff/platform/config';
 import type { Logger } from '@bff/platform/logging';
+import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '@bff/trpc/error-formatter';
 import { type AppRouterDeps, createAppRouter } from '@bff/trpc/router';
-import { authResponseSchema, TRPC_ENDPOINT } from '@tooday/shared';
+import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import * as v from 'valibot';
 
 // T051 B — HTTP 경계 방어가 실제 요청에서 막히는지 재현한다.
@@ -40,7 +47,12 @@ function setup({
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
     cookieSecure: false,
+    trustedProxyHops: 0,
+    rateLimits: DEFAULT_RATE_LIMITS,
+    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
     jwtSecret: 'test-secret',
+    emailHashSecret: 'test-email-hash-secret',
     accessTtlMs: 60_000,
     refreshIdleTtlMs: 60_000,
     refreshAbsoluteTtlMs: 120_000,
@@ -60,6 +72,7 @@ function setup({
   const counter = new InMemorySyncCounter();
   const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
   const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const limiter = new MemoryRateLimiter();
   const app = createApp({
     config,
     users,
@@ -73,6 +86,7 @@ function setup({
     projects,
     taskSync: new InMemoryTaskSyncReader(tasks, projects),
     sync: new InMemorySyncBroker(),
+    rateLimiters: { memory: limiter, open: limiter },
     logger,
   });
   return { app, config };
@@ -82,15 +96,18 @@ type TestApp = ReturnType<typeof setup>['app'];
 
 const trpcPath = (procedure: string) => `${TRPC_ENDPOINT}/${procedure}`;
 
+/** 네이티브 가입(`X-Client: native`, Origin 없음) — 토큰을 본문으로 받아 쿠키·Bearer 시나리오에 쓴다. */
 async function signup(app: TestApp) {
   const res = await app.request(trpcPath('auth.signup'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: WEB_ORIGIN },
+    headers: { 'Content-Type': 'application/json', [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND },
     body: JSON.stringify({ email: 'edge@tooday.app', password: 'password123', name: '경계' }),
   });
   expect(res.status).toBe(200);
   const envelope = v.parse(v.object({ result: v.object({ data: authResponseSchema }) }), await res.json());
-  return envelope.result.data;
+  const { user, accessToken, refreshToken } = envelope.result.data;
+  if (!accessToken || !refreshToken) throw new Error('네이티브 가입 응답에 토큰이 없다');
+  return { user, accessToken, refreshToken };
 }
 
 async function errorCode(res: Response): Promise<string> {
@@ -154,7 +171,7 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
       trpcPath('auth.logout'),
       logout({ Cookie: `tooday_access=${accessToken}`, Origin: EVIL_ORIGIN, 'X-Request-Id': 'req-evil-0001' }),
     );
-    expect(warnings).toEqual([
+    expect(warnings.filter((w) => w.message === 'forbidden_origin')).toEqual([
       {
         message: 'forbidden_origin',
         fields: {

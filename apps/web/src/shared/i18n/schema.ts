@@ -119,14 +119,19 @@ export interface MessageSchema {
     name: {
       label: Msg;
       placeholder: Msg;
+      tooLong: Msg<'max'>;
     };
     email: {
       label: Msg;
       placeholder: Msg;
+      tooLong: Msg<'max'>;
     };
     password: {
       label: Msg;
+      tooLong: Msg<'max'>;
     };
+    /** T051-A: 로그인·가입 429 */
+    rateLimited: Msg;
     login: {
       title: Msg;
       subtitle: Msg;

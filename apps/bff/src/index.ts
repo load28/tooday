@@ -10,6 +10,7 @@ import { migrateToLatest } from '@bff/platform/db/migrate';
 import { createPgliteDatabase } from '@bff/platform/db/pglite';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { createLogger } from '@bff/platform/logging';
+import { createRateLimiters } from '@bff/platform/rate-limit/create';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 
 const config = loadConfig();
@@ -50,6 +51,9 @@ if (needsExpirySweep) {
   await startRefreshTokenSweep({ store: refreshTokens, logger });
 }
 
+const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({ redisUrl: config.redisUrl, logger });
+logger.info('rate_limiter_ready', { backend: rateLimitBackend });
+
 const app = createApp({
   config,
   users,
@@ -61,6 +65,7 @@ const app = createApp({
   projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
   sync: new InMemorySyncBroker(),
   logger,
+  rateLimiters,
 });
 
 export type { AppType } from '@bff/app';

@@ -9,13 +9,22 @@ import {
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
 } from '@bff/modules/task/adapters/memory';
-import { type BffConfig, DEFAULT_USER_QUOTAS } from '@bff/platform/config';
+import {
+  type BffConfig,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+} from '@bff/platform/config';
+import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
 import {
   authResponseSchema,
+  CLIENT_KIND_HEADER,
   currentUserResponseSchema,
   ID_MAX_LENGTH,
+  NATIVE_CLIENT_KIND,
   PROJECT_NAME_MAX_LENGTH,
   projectSchema,
   SYNC_CURSOR_MAX,
@@ -38,7 +47,12 @@ function setup(overrides: Partial<BffConfig> = {}) {
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
     cookieSecure: false,
+    trustedProxyHops: 0,
+    rateLimits: DEFAULT_RATE_LIMITS,
+    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
     jwtSecret: 'test-secret',
+    emailHashSecret: 'test-email-hash-secret',
     accessTtlMs: 60_000,
     refreshIdleTtlMs: 60_000,
     refreshAbsoluteTtlMs: 120_000,
@@ -59,6 +73,7 @@ function setup(overrides: Partial<BffConfig> = {}) {
   const sync = new InMemorySyncBroker();
   const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
   const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const limiter = new MemoryRateLimiter();
   const app = createApp({
     config,
     users,
@@ -73,6 +88,7 @@ function setup(overrides: Partial<BffConfig> = {}) {
     projects,
     taskSync: new InMemoryTaskSyncReader(tasks, projects),
     sync,
+    rateLimiters: { memory: limiter, open: limiter },
   });
   return { app, config, sync };
 }
@@ -84,6 +100,17 @@ const SIGNUP_BODY = { email: 'test@tooday.app', password: 'password123', name: '
 function trpcPath(procedure: string): string {
   return `${TRPC_ENDPOINT}/${procedure}`;
 }
+
+// T051-A(v1.2): 토큰은 `X-Client: native` 요청에만 본문으로 온다. 토큰을 받아 Bearer로 쓰는 테스트는
+// 이 헤더를 싣는다(네이티브 경로). 웹(쿠키만) 경로는 auth-abuse.test.ts가 검증한다.
+const NATIVE_CLIENT_HEADERS = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
+
+/** 네이티브 응답 — 토큰이 반드시 실린다 */
+const nativeAuthResponseSchema = v.object({
+  ...authResponseSchema.entries,
+  accessToken: v.string(),
+  refreshToken: v.string(),
+});
 
 function postJson({ input, headers = {} }: { input?: unknown; headers?: Record<string, string> } = {}): RequestInit {
   return {
@@ -116,8 +143,8 @@ async function unwrapTrpcData<TSchema extends v.BaseSchema<unknown, unknown, v.B
 }
 
 async function signup(app: TestApp) {
-  const res = await app.request(trpcPath('auth.signup'), postJson({ input: SIGNUP_BODY }));
-  const { user, accessToken, refreshToken } = await unwrapTrpcData({ res, schema: authResponseSchema });
+  const res = await app.request(trpcPath('auth.signup'), postJson({ input: SIGNUP_BODY, headers: NATIVE_CLIENT_HEADERS }));
+  const { user, accessToken, refreshToken } = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
   // token = 액세스 JWT(Bearer 인증용). refreshToken = 회전용 불투명 토큰.
   return { res, user, token: accessToken, refreshToken, setCookies: res.headers.getSetCookie() };
 }
@@ -166,10 +193,10 @@ describe('auth.login', () => {
 
     const res = await app.request(
       trpcPath('auth.login'),
-      postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password } }),
+      postJson({ input: { email: SIGNUP_BODY.email, password: SIGNUP_BODY.password }, headers: NATIVE_CLIENT_HEADERS }),
     );
     expect(res.status).toBe(200);
-    const { accessToken, refreshToken } = await unwrapTrpcData({ res, schema: authResponseSchema });
+    const { accessToken, refreshToken } = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     const setCookies = res.headers.getSetCookie();
     expect(setCookies).toContain(serializeAccessCookie({ config, token: accessToken }));
     expect(setCookies).toContain(serializeRefreshCookie({ config, token: refreshToken }));
@@ -325,9 +352,9 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   async function signupOther(app: TestApp) {
     const res = await app.request(
       trpcPath('auth.signup'),
-      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' } }),
+      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' }, headers: NATIVE_CLIENT_HEADERS }),
     );
-    const data = await unwrapTrpcData({ res, schema: authResponseSchema });
+    const data = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     return { ...data, token: data.accessToken };
   }
 
@@ -716,7 +743,10 @@ describe('auth.refresh', () => {
 
     const res = await app.request(
       trpcPath('auth.refresh'),
-      postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      postJson({
+        input: {},
+        headers: { ...NATIVE_CLIENT_HEADERS, Cookie: refreshCookieHeader({ config, token: refreshToken }) },
+      }),
     );
     expect(res.status).toBe(200);
     const { accessToken, refreshToken: rotated } = await unwrapTrpcData({ res, schema: tokenPairSchema });
@@ -765,6 +795,7 @@ describe('auth.logout', () => {
     const logoutRes = await app.request(
       trpcPath('auth.logout'),
       postJson({
+        input: {},
         headers: {
           Cookie: [accessCookieHeader({ config, token }), refreshCookieHeader({ config, token: refreshToken })].join('; '),
         },
@@ -795,7 +826,10 @@ describe('auth.logout', () => {
     // 1) 정상 회전 → 새 액세스/리프레시
     const rotate1 = await app.request(
       trpcPath('auth.refresh'),
-      postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      postJson({
+        input: {},
+        headers: { ...NATIVE_CLIENT_HEADERS, Cookie: refreshCookieHeader({ config, token: refreshToken }) },
+      }),
     );
     const { accessToken } = await unwrapTrpcData({ res: rotate1, schema: tokenPairSchema });
     const meOk = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${accessToken}` } });
