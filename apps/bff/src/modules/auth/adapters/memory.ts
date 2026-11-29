@@ -1,4 +1,5 @@
-import { verifyPasswordUniformly } from '@bff/modules/auth/password';
+import type { PasswordHasher } from '@bff/modules/auth/password';
+import { unboundedPasswordHasher, verifyPasswordUniformly } from '@bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
 import { generateRefreshToken } from '@bff/modules/auth/refresh-token';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
@@ -19,6 +20,9 @@ export class InMemoryUserStore implements UserStore {
   private readonly byId = new Map<string, UserRecord>();
   private readonly idByEmail = new Map<string, string>();
 
+  /** hasher — argon2 동시성 제한(T052 C). 기본은 제한 없음 */
+  constructor(private readonly hasher: PasswordHasher = unboundedPasswordHasher) {}
+
   async create({ email, password, name }: CreateUserInput): Promise<User> {
     const normalizedEmail = email.trim().toLowerCase();
     if (this.idByEmail.has(normalizedEmail)) {
@@ -28,7 +32,7 @@ export class InMemoryUserStore implements UserStore {
       id: newId(),
       email: normalizedEmail,
       name,
-      passwordHash: await Bun.password.hash(password),
+      passwordHash: await this.hasher.hash(password),
       sessionsValidAfter: null,
     };
     this.byId.set(record.id, record);
@@ -40,19 +44,19 @@ export class InMemoryUserStore implements UserStore {
     const id = this.idByEmail.get(email.trim().toLowerCase());
     const record = id ? this.byId.get(id) : undefined;
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
-    const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null);
+    const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null, this.hasher);
     return valid && record ? toUser(record) : null;
   }
 
   async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
     const record = this.byId.get(userId);
     if (!record) return false;
-    return Bun.password.verify(password, record.passwordHash);
+    return this.hasher.verify(password, record.passwordHash);
   }
 
   async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
     const record = this.byId.get(userId);
-    if (record) record.passwordHash = await Bun.password.hash(newPassword);
+    if (record) record.passwordHash = await this.hasher.hash(newPassword);
   }
 
   async deleteById(userId: string): Promise<boolean> {

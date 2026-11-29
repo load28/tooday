@@ -5,7 +5,7 @@ import { devtools } from '@tanstack/devtools-vite';
 import { tanstackStart } from '@tanstack/react-start/plugin/vite';
 import viteReact from '@vitejs/plugin-react';
 import { nitro } from 'nitro/vite';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import { buildWebSecurityHeaders } from './src/app/security-headers';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -18,12 +18,8 @@ const basepath = process.env.BASE_PATH ?? (isPagesBuild ? '/tooday/web' : '/');
 const viteBase = basepath === '/' ? '/' : `${basepath}/`;
 
 const config = defineConfig(({ mode }) => {
-  // 웹 보안 헤더(T051 B) — 모든 경로. BFF origin은 앱과 같은 VITE_BFF_URL(기본값도 app/trpc.ts와 동일).
-  const env = { ...loadEnv(mode, rootDir, 'VITE_'), ...process.env };
-  const securityHeaders = buildWebSecurityHeaders({
-    isProduction: mode === 'production',
-    bffUrl: env.VITE_BFF_URL ?? 'http://localhost:3002',
-  });
+  // 웹 공통 보안 헤더(T051 B) — 모든 경로(정적 자산 포함). SSR 문서의 nonce 스크립트 CSP는 start.ts가 요청마다 건다(T052 B).
+  const securityHeaders = buildWebSecurityHeaders({ isProduction: mode === 'production' });
 
   return {
     base: viteBase,

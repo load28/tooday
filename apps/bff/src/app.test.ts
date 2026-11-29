@@ -16,10 +16,12 @@ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/t
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
 import {
   type BffConfig,
+  DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '@bff/platform/config';
 import { testDatabase } from '@bff/platform/db/testing';
 import type { Logger } from '@bff/platform/logging';
@@ -56,6 +58,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
     allowedOrigins: ['http://localhost:3000'],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
+    legacyCookieFallback: false,
     cookieSecure: false,
     trustedProxyHops: 0,
     rateLimits: DEFAULT_RATE_LIMITS,
@@ -76,6 +79,8 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
     bodyLimitBytes: 100 * 1024,
     pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     quotas: DEFAULT_USER_QUOTAS,
+    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
     ...overrides,
   };
   const users = new InMemoryUserStore();
@@ -109,7 +114,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
 
 type TestApp = ReturnType<typeof setup>['app'];
 
-const SIGNUP_BODY = { email: 'test@tooday.app', password: 'password123', name: '테스터' };
+const SIGNUP_BODY = { email: 'test@tooday.app', password: 'tooday-pass-123', name: '테스터' };
 
 function trpcPath(procedure: string): string {
   return `${TRPC_ENDPOINT}/${procedure}`;
@@ -366,7 +371,10 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   async function signupOther(app: TestApp) {
     const res = await app.request(
       trpcPath('auth.signup'),
-      postJson({ input: { email: 'other@tooday.app', password: 'password123', name: '아더' }, headers: NATIVE_CLIENT_HEADERS }),
+      postJson({
+        input: { email: 'other@tooday.app', password: 'tooday-pass-123', name: '아더' },
+        headers: NATIVE_CLIENT_HEADERS,
+      }),
     );
     const data = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
     return { ...data, token: data.accessToken };
@@ -1006,8 +1014,9 @@ describe('계정 보호 (T051 D)', () => {
         postJson({ input: { currentPassword: SIGNUP_BODY.password, newPassword: SIGNUP_BODY.password }, headers: bearer(token) }),
       );
       expect(res.status).toBe(422);
-      const json = (await res.json()) as { error?: { data?: { code?: string } } };
+      const json = (await res.json()) as { error?: { data?: { code?: string; appCode?: string } } };
       expect(json.error?.data?.code).toBe('UNPROCESSABLE_CONTENT');
+      expect(json.error?.data?.appCode).toBe('PASSWORD_UNCHANGED');
       expect((await me(app, token)).status).toBe(200);
     });
   });
@@ -1037,7 +1046,7 @@ describe('계정 보호 (T051 D)', () => {
       const otherRes = await app.request(
         trpcPath('auth.signup'),
         postJson({
-          input: { email: 'other@tooday.app', password: 'password123', name: '아더' },
+          input: { email: 'other@tooday.app', password: 'tooday-pass-123', name: '아더' },
           headers: NATIVE_CLIENT_HEADERS,
         }),
       );

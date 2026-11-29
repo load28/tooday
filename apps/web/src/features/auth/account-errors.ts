@@ -1,16 +1,24 @@
+import { APP_ERROR_CODES } from '@tooday/shared';
 import { TRPCClientError } from '@trpc/client';
+import { appErrorCodeOf } from '@/shared/form';
 import type { Messages } from '@/shared/i18n';
 
 /**
- * 계정 보호 명령(T051 D)의 서버 오류를 화면 문구로 바꾼다.
- * BFF 매핑: INVALID_PASSWORD → FORBIDDEN(403), RATE_LIMITED → TOO_MANY_REQUESTS(429),
- * PASSWORD_UNCHANGED → UNPROCESSABLE_CONTENT(422).
- * shared/form.ts의 TRPC_ERROR_CODES는 A 유닛 소유라 여기서 지역적으로만 읽는다.
+ * 계정 보호 명령의 서버 오류를 화면 문구로 바꾼다 (T051 D, T052 v1.2).
+ * 같은 tRPC 코드(422)가 여러 도메인 코드로 쓰이므로 HTTP 상태가 아니라 data.appCode로 고른다.
+ * appCode가 없는 옛 응답은 tRPC 코드로 폴백한다(422는 PASSWORD_UNCHANGED로 본다).
  */
 export function accountErrorMessage(error: unknown, t: Messages): string {
+  const appCode = appErrorCodeOf(error);
+  if (appCode === APP_ERROR_CODES.INVALID_PASSWORD) return t.settings.security.error.invalidPassword;
+  if (appCode === APP_ERROR_CODES.RATE_LIMITED) return t.settings.security.error.rateLimited;
+  if (appCode === APP_ERROR_CODES.PASSWORD_UNCHANGED) return t.settings.security.error.passwordUnchanged;
+  if (appCode === APP_ERROR_CODES.PASSWORD_TOO_COMMON) return t.settings.security.error.passwordTooCommon;
+  if (appCode === APP_ERROR_CODES.SERVER_BUSY) return t.settings.security.error.serverBusy;
   const code = error instanceof TRPCClientError ? (error.data as { code?: unknown } | undefined)?.code : undefined;
   if (code === 'FORBIDDEN') return t.settings.security.error.invalidPassword;
   if (code === 'TOO_MANY_REQUESTS') return t.settings.security.error.rateLimited;
   if (code === 'UNPROCESSABLE_CONTENT') return t.settings.security.error.passwordUnchanged;
+  if (code === 'SERVICE_UNAVAILABLE') return t.settings.security.error.serverBusy;
   return t.settings.security.error.unexpected;
 }

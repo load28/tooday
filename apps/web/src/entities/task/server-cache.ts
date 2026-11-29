@@ -20,7 +20,7 @@ import {
 import * as v from 'valibot';
 import { createTaskCommands } from '@/entities/task/commands';
 import { createTaskInsights } from '@/entities/task/insights';
-import type { TaskTransport } from '@/entities/task/ports';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
@@ -177,7 +177,16 @@ export function createTaskServerCache(
     pulling = read(async () => {
       do {
         pullPending = false;
-        const delta = await transport.changes(cursor ?? 0, abort.signal);
+        let delta: Awaited<ReturnType<TaskTransport['changes']>>;
+        try {
+          delta = await transport.changes(cursor ?? 0, abort.signal);
+        } catch (error) {
+          if (!(error instanceof SyncCursorExpiredError)) throw error;
+          // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+          await resync();
+          pullPending = true;
+          continue;
+        }
         assertActive();
         for (const change of delta.tasks) await applyChange(change);
         for (const change of delta.projects) {
@@ -204,6 +213,52 @@ export function createTaskServerCache(
       pulling = undefined;
     });
     return pulling;
+  }
+
+  /**
+   * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+   * 스냅샷에 없는 행은 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다(삭제 표식은 남기지 않아
+   * 나중에 다른 범위로 다시 들어오면 받아들인다). 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+   */
+  async function resync(): Promise<void> {
+    const taskScopes = [...scopes.values()]
+      .filter((entry) => entry.loaded && entry.scope.kind !== 'projects')
+      .map((entry) => entry.scope);
+    const snapshots: TaskRangeResponse[] = [];
+    for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
+      snapshots.push(await transport.snapshot(scope, abort.signal));
+      assertActive();
+    }
+    const liveTasks = new Set(snapshots.flatMap((snapshot) => snapshot.tasks.map((row) => row.id)));
+    const liveProjects = new Set(snapshots.flatMap((snapshot) => snapshot.projects.map((row) => row.id)));
+    const staleTasks = [...tasks.values()].filter(
+      (row) => !liveTasks.has(row.id) && taskScopes.some((scope) => matchesScope(row, scope)),
+    );
+    if (taskSink && staleTasks.length) {
+      taskSink.begin();
+      for (const row of staleTasks) {
+        if (!taskKeys.delete(row.id)) continue;
+        versions.delete(row.id);
+        taskSink.write({ type: 'delete', key: row.id });
+      }
+      await taskSink.commit();
+    }
+    const staleProjects = [...projectKeys].filter((id) => !liveProjects.has(id));
+    if (projectSink && staleProjects.length) {
+      projectSink.begin();
+      for (const id of staleProjects) {
+        projectKeys.delete(id);
+        projectSeqs.delete(id);
+        projectSink.write({ type: 'delete', key: id });
+      }
+      await projectSink.commit();
+    }
+    for (const snapshot of snapshots) {
+      await applyTasks(snapshot.tasks);
+      await applyProjects(snapshot.projects, snapshot.cursor);
+    }
+    cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+    invalidateAggregates();
   }
 
   async function installSnapshot(snapshot: TaskRangeResponse, scope: TaskScope) {

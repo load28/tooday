@@ -1,8 +1,14 @@
 import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
+import {
+  legacyAuthCookieNames,
+  serializeAccessCookie,
+  serializeAuthCookieRemovals,
+  serializeLegacyAuthCookieRemovals,
+  serializeRefreshCookie,
+} from '@bff/modules/auth/cookies';
 import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
 import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
-import { extractAccessToken } from '@bff/modules/auth/token';
+import { extractAccessToken, readAuthCookie } from '@bff/modules/auth/token';
 import { getClientIp } from '@bff/platform/client-ip';
 import type { BffConfig, RateLimitRuleName } from '@bff/platform/config';
 import type { SseConnectionRegistry } from '@bff/platform/connection-limiter';
@@ -32,7 +38,10 @@ export type TrpcContext = {
   clearAuthCookies: () => void;
   /** T051-A(v1.2): `X-Client: native` 요청 — 이때만 인증 응답 본문에 토큰을 싣는다. */
   isNativeClient: boolean;
-  /** T051-A: 이 인스턴스의 SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다. */
+  /**
+   * T051-A: SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다.
+   * T052-A: 폐기 브로드캐스트가 있으면 이 인스턴스는 즉시, 다른 인스턴스는 `revoked` 메시지로 끊는다.
+   */
   sseConnections: SseConnectionRegistry;
   /** T051-A: 레이트 리밋 키에 쓰는 클라이언트 IP (`BFF_TRUSTED_PROXY_HOPS` 기준) */
   clientIp: string;
@@ -67,9 +76,19 @@ export function createContextFactory({
 }: TrpcContextDeps) {
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
-    const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
+    const accessToken = extractAccessToken({
+      c,
+      cookieName: config.accessCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyAccessCookieName : null,
+    });
     const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens, users });
-    const refreshToken = getCookie(c, config.refreshCookieName) ?? null;
+    const refreshToken = readAuthCookie({
+      c,
+      cookieName: config.refreshCookieName,
+      legacyCookieName: config.legacyCookieFallback ? config.legacyRefreshCookieName : null,
+    });
+    // 전환기(T052 B): 옛 이름 쿠키가 실려 왔으면 새 쿠키를 쓸 때 같은 속성으로 지운다
+    const hasLegacyCookie = legacyAuthCookieNames(config).some((name) => getCookie(c, name) !== undefined);
     const clientIp = getClientIp(c, config);
     const requestId = requestIdOf(c);
     const securityEvent: TrpcContext['securityEvent'] = (event, fields = {}) =>
@@ -82,6 +101,11 @@ export function createContextFactory({
       setAuthCookies: (tokens) => {
         opts.resHeaders.append('set-cookie', serializeAccessCookie({ config, token: tokens.accessToken }));
         opts.resHeaders.append('set-cookie', serializeRefreshCookie({ config, token: tokens.refreshToken }));
+        if (hasLegacyCookie) {
+          for (const removal of serializeLegacyAuthCookieRemovals(config)) {
+            opts.resHeaders.append('set-cookie', removal);
+          }
+        }
       },
       clearAuthCookies: () => {
         for (const removal of serializeAuthCookieRemovals(config)) {

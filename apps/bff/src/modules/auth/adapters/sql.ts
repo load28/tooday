@@ -1,4 +1,5 @@
-import { verifyPasswordUniformly } from '@bff/modules/auth/password';
+import type { PasswordHasher } from '@bff/modules/auth/password';
+import { unboundedPasswordHasher, verifyPasswordUniformly } from '@bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
@@ -8,7 +9,11 @@ import type { User } from '@tooday/shared';
 import type { Kysely } from 'kysely';
 
 export class SqlUserStore implements UserStore {
-  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+  /** hasher — argon2 동시성 제한(T052 C). 운영 조립은 제한된 구현을 넣는다 */
+  constructor(
+    private readonly db: Kysely<DatabaseSchema>,
+    private readonly hasher: PasswordHasher = unboundedPasswordHasher,
+  ) {}
 
   async create({ email, password, name }: CreateUserInput): Promise<User> {
     const normalizedEmail = email.trim().toLowerCase();
@@ -19,7 +24,7 @@ export class SqlUserStore implements UserStore {
     const user: User = { id: newId(), email: normalizedEmail, name };
     await this.db
       .insertInto('users')
-      .values({ ...user, password_hash: await Bun.password.hash(password), sessions_valid_after: null })
+      .values({ ...user, password_hash: await this.hasher.hash(password), sessions_valid_after: null })
       .execute();
     return user;
   }
@@ -31,20 +36,20 @@ export class SqlUserStore implements UserStore {
       .where('email', '=', email.trim().toLowerCase())
       .executeTakeFirst();
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
-    const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null);
+    const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null, this.hasher);
     return valid && row ? { id: row.id, email: row.email, name: row.name } : null;
   }
 
   async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
     const row = await this.db.selectFrom('users').select('password_hash').where('id', '=', userId).executeTakeFirst();
     if (!row) return false;
-    return Bun.password.verify(password, row.password_hash);
+    return this.hasher.verify(password, row.password_hash);
   }
 
   async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
     await this.db
       .updateTable('users')
-      .set({ password_hash: await Bun.password.hash(newPassword) })
+      .set({ password_hash: await this.hasher.hash(newPassword) })
       .where('id', '=', userId)
       .execute();
   }

@@ -18,8 +18,8 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
 const t = getDictionary('ko');
 const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
 
-function trpcError(code: string) {
-  return TRPCClientError.from({ error: { message: 'x', code: -32_000, data: { code } } });
+function trpcError(code: string, appCode?: string) {
+  return TRPCClientError.from({ error: { message: 'x', code: -32_000, data: { code, appCode } } });
 }
 
 function renderSecurity(overrides: Partial<AuthTransport> = {}) {
@@ -64,6 +64,16 @@ describe('accountErrorMessage', () => {
     expect(accountErrorMessage(trpcError('TOO_MANY_REQUESTS'), t)).toBe(t.settings.security.error.rateLimited);
     expect(accountErrorMessage(trpcError('UNPROCESSABLE_CONTENT'), t)).toBe(t.settings.security.error.passwordUnchanged);
     expect(accountErrorMessage(new Error('offline'), t)).toBe(t.settings.security.error.unexpected);
+  });
+
+  it('같은 422도 appCode로 PASSWORD_TOO_COMMON과 PASSWORD_UNCHANGED를 구분한다 (T052 v1.2)', () => {
+    expect(accountErrorMessage(trpcError('UNPROCESSABLE_CONTENT', 'PASSWORD_TOO_COMMON'), t)).toBe(
+      t.settings.security.error.passwordTooCommon,
+    );
+    expect(accountErrorMessage(trpcError('UNPROCESSABLE_CONTENT', 'PASSWORD_UNCHANGED'), t)).toBe(
+      t.settings.security.error.passwordUnchanged,
+    );
+    expect(t.settings.security.error.passwordTooCommon).not.toBe(t.settings.security.error.passwordUnchanged);
   });
 });
 

@@ -1,13 +1,28 @@
 import { describe, expect, it } from 'bun:test';
-import { ConfigError, loadConfig, productionConfigWarnings } from '@bff/platform/config';
+import {
+  ConfigError,
+  databaseUrlRequiresTls,
+  LEGACY_ACCESS_COOKIE,
+  LEGACY_REFRESH_COOKIE,
+  loadConfig,
+  PRODUCTION_ACCESS_COOKIE,
+  PRODUCTION_REFRESH_COOKIE,
+  productionConfigWarnings,
+  redisUrlUsesTls,
+} from '@bff/platform/config';
 
 const STRONG_SECRET = 'q'.repeat(32);
 const PROD_BASE = {
   NODE_ENV: 'production',
   BFF_JWT_SECRET: STRONG_SECRET,
   BFF_ALLOWED_ORIGINS: 'https://tooday.app,https://www.tooday.app',
-  DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday',
-  BFF_EMAIL_HASH_SECRET: 'prod-email-hash-secret-at-least-32-bytes',
+  DATABASE_URL: 'postgres://u:p@db.internal:5432/tooday?sslmode=verify-full',
+  BFF_EMAIL_HASH_SECRET: 'test-only-not-a-secret-email-hash-32b',
+  // T052 B: 프로덕션 필수 — 프록시 홉 명시, Redis(다중 인스턴스)
+  BFF_TRUSTED_PROXY_HOPS: '1',
+  REDIS_URL: 'rediss://r.internal:6380',
+  // 경고 목록 단언용 — 전환이 끝난 설정. 기본값(미설정=true)은 아래에서 따로 검증한다.
+  BFF_LEGACY_COOKIE_FALLBACK: 'false',
 };
 
 function loadError(env: Record<string, string | undefined>): Error {
@@ -135,26 +150,244 @@ describe('loadConfig — 숫자 env', () => {
 describe('productionConfigWarnings — 배포 실수 경고(기동은 막지 않음)', () => {
   const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
 
-  it('프록시 홉 0(기본) + REDIS_URL 없음이면 두 경고 모두, 그래도 기동은 된다', () => {
+  it('필수값과 TLS를 모두 갖춘 프로덕션 설정은 경고가 없다', () => {
     expect(() => loadConfig(PROD_BASE)).not.toThrow();
-    const warnings = productionConfigWarnings(PROD_BASE);
-    expect(warnings.map((w) => w.code)).toEqual(['TRUSTED_PROXY_HOPS_ZERO', 'RATE_LIMIT_IN_MEMORY']);
+    expect(codes(PROD_BASE)).toEqual([]);
+  });
+
+  it('BFF_TRUSTED_PROXY_HOPS=0을 명시하면 기동하되 경고', () => {
+    const env = { ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '0' };
+    expect(() => loadConfig(env)).not.toThrow();
+    const warnings = productionConfigWarnings(env);
+    expect(warnings.map((w) => w.code)).toEqual(['TRUSTED_PROXY_HOPS_ZERO']);
     expect(warnings[0]?.message).toContain('모든 사용자가 같은 IP');
-    expect(warnings[1]?.message).toContain('N배');
   });
 
-  it('BFF_TRUSTED_PROXY_HOPS=0을 명시해도 경고', () => {
-    expect(codes({ ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '0', REDIS_URL: 'redis://r:6379' })).toEqual([
-      'TRUSTED_PROXY_HOPS_ZERO',
-    ]);
-  });
-
-  it('홉 1 이상 + REDIS_URL이면 경고 없음', () => {
-    expect(codes({ ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '1', REDIS_URL: 'redis://r:6379' })).toEqual([]);
+  it('단일 인스턴스 예외(REDIS_URL 없음)는 기동하되 경고', () => {
+    const env = { ...PROD_BASE, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: 'true' };
+    expect(() => loadConfig(env)).not.toThrow();
+    const warnings = productionConfigWarnings(env);
+    expect(warnings.map((w) => w.code)).toEqual(['RATE_LIMIT_IN_MEMORY']);
+    expect(warnings[0]?.message).toContain('N배');
   });
 
   it('개발·테스트에서는 경고하지 않는다', () => {
-    expect(codes({ NODE_ENV: 'development' })).toEqual([]);
+    expect(codes({ NODE_ENV: 'development', DATABASE_URL: 'postgres://localhost/x', REDIS_URL: 'redis://localhost' })).toEqual(
+      [],
+    );
     expect(codes({})).toEqual([]);
+  });
+});
+
+describe('프로덕션 필수: 프록시 홉 (T052 B)', () => {
+  it.each([
+    ['미설정', undefined],
+    ['빈 값', ''],
+    ['공백', '  '],
+  ])('BFF_TRUSTED_PROXY_HOPS가 %s이면 기동 실패', (_label, value) => {
+    const error = loadError({ ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: value });
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(error.message).toContain('BFF_TRUSTED_PROXY_HOPS');
+  });
+
+  it('0(직접 노출)과 양수는 명시하면 기동한다', () => {
+    expect(loadConfig({ ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '0' }).trustedProxyHops).toBe(0);
+    expect(loadConfig({ ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '2' }).trustedProxyHops).toBe(2);
+  });
+
+  it('개발에서는 미설정이어도 기동한다(기본 0)', () => {
+    expect(loadConfig({ NODE_ENV: 'development' }).trustedProxyHops).toBe(0);
+  });
+});
+
+describe('프로덕션 필수: Redis (T052 B)', () => {
+  it('REDIS_URL이 없으면 기동 실패', () => {
+    for (const value of [undefined, '', ' ']) {
+      const error = loadError({ ...PROD_BASE, REDIS_URL: value });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('REDIS_URL');
+      expect(error.message).toContain('BFF_SINGLE_INSTANCE');
+    }
+  });
+
+  it('BFF_SINGLE_INSTANCE=false도 예외가 아니다', () => {
+    expect(loadError({ ...PROD_BASE, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: 'false' })).toBeInstanceOf(ConfigError);
+  });
+
+  it('BFF_SINGLE_INSTANCE=true(대소문자 무관)면 Redis 없이 기동한다', () => {
+    for (const flag of ['true', 'TRUE', ' True ']) {
+      expect(loadConfig({ ...PROD_BASE, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: flag }).redisUrl).toBeNull();
+    }
+  });
+
+  it("BFF_SINGLE_INSTANCE에 true/false 외의 값('yes', '1')은 기동 실패 — 오타로 방어가 꺼지지 않게", () => {
+    for (const flag of ['yes', '1']) {
+      const error = loadError({ ...PROD_BASE, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: flag });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('BFF_SINGLE_INSTANCE');
+    }
+  });
+
+  it('개발에서는 REDIS_URL 없이 기동한다', () => {
+    expect(loadConfig({ NODE_ENV: 'development' }).redisUrl).toBeNull();
+  });
+});
+
+describe('전송 암호화 검증 (T052 B)', () => {
+  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
+
+  it.each(['require', 'verify-ca', 'verify-full', 'VERIFY-FULL'])('DATABASE_URL sslmode=%s는 TLS로 인정', (mode) => {
+    expect(databaseUrlRequiresTls(`postgres://u:p@db:5432/t?sslmode=${mode}`)).toBe(true);
+    expect(codes({ ...PROD_BASE, DATABASE_URL: `postgres://u:p@db:5432/t?application_name=bff&sslmode=${mode}` })).toEqual([]);
+  });
+
+  it.each([
+    ['sslmode 없음', 'postgres://u:p@db:5432/t'],
+    ['disable', 'postgres://u:p@db:5432/t?sslmode=disable'],
+    ['prefer(평문 폴백)', 'postgres://u:p@db:5432/t?sslmode=prefer'],
+    ['allow(평문 폴백)', 'postgres://u:p@db:5432/t?sslmode=allow'],
+    ['ssl=true(sslmode 아님)', 'postgres://u:p@db:5432/t?ssl=true'],
+    ['파싱 불가', 'not a url'],
+  ])('DATABASE_URL이 %s이면 경고하고 기동은 한다', (_label, url) => {
+    expect(databaseUrlRequiresTls(url)).toBe(false);
+    const env = { ...PROD_BASE, DATABASE_URL: url };
+    expect(() => loadConfig(env)).not.toThrow();
+    const warnings = productionConfigWarnings(env);
+    expect(warnings.map((w) => w.code)).toEqual(['DATABASE_TLS_DISABLED']);
+    // 연결 문자열(자격증명 포함)은 메시지에 넣지 않는다
+    expect(warnings[0]?.message).not.toContain('u:p@');
+  });
+
+  it('REDIS_URL이 redis://면 경고, rediss://면 경고 없음', () => {
+    expect(redisUrlUsesTls('rediss://r:6380')).toBe(true);
+    expect(redisUrlUsesTls('redis://r:6379')).toBe(false);
+    expect(redisUrlUsesTls('redis://rediss.example:6379')).toBe(false);
+    expect(codes({ ...PROD_BASE, REDIS_URL: 'redis://:pw@r:6379' })).toEqual(['REDIS_TLS_DISABLED']);
+    expect(productionConfigWarnings({ ...PROD_BASE, REDIS_URL: 'redis://:pw@r:6379' })[0]?.message).not.toContain('pw@');
+  });
+
+  it('평문 DB·Redis는 두 경고를 모두 남긴다', () => {
+    expect(codes({ ...PROD_BASE, DATABASE_URL: 'postgres://u:p@db:5432/t', REDIS_URL: 'redis://r:6379' }).sort()).toEqual([
+      'DATABASE_TLS_DISABLED',
+      'REDIS_TLS_DISABLED',
+    ]);
+  });
+
+  describe('BFF_REQUIRE_TLS_BACKENDS=true', () => {
+    const STRICT = { ...PROD_BASE, BFF_REQUIRE_TLS_BACKENDS: 'true' };
+
+    it('DB·Redis 모두 TLS면 기동한다', () => {
+      expect(() => loadConfig(STRICT)).not.toThrow();
+    });
+
+    it('DB가 평문이면 기동 실패(연결 문자열은 메시지에 없다)', () => {
+      const error = loadError({ ...STRICT, DATABASE_URL: 'postgres://u:p@db:5432/t?sslmode=prefer' });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('DATABASE_URL');
+      expect(error.message).not.toContain('u:p@');
+    });
+
+    it('Redis가 평문이면 기동 실패', () => {
+      const error = loadError({ ...STRICT, REDIS_URL: 'redis://r:6379' });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('REDIS_URL');
+    });
+
+    it('단일 인스턴스(Redis 없음)는 DB TLS만 보면 된다', () => {
+      expect(() => loadConfig({ ...STRICT, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: 'true' })).not.toThrow();
+    });
+
+    it('true/false 외의 값은 기동 실패', () => {
+      expect(loadError({ ...PROD_BASE, BFF_REQUIRE_TLS_BACKENDS: 'on' }).message).toContain('BFF_REQUIRE_TLS_BACKENDS');
+    });
+  });
+});
+
+describe('인증 쿠키 이름 (T052 B)', () => {
+  it('프로덕션 기본값은 __Host- 이름이고, 옛 이름 제거 대상은 플래그와 무관하게 남는다', () => {
+    const config = loadConfig(PROD_BASE);
+    expect(config.accessCookieName).toBe(PRODUCTION_ACCESS_COOKIE);
+    expect(config.refreshCookieName).toBe(PRODUCTION_REFRESH_COOKIE);
+    expect(PRODUCTION_ACCESS_COOKIE).toBe('__Host-tooday_at');
+    expect(PRODUCTION_REFRESH_COOKIE).toBe('__Host-tooday_rt');
+    expect(config.legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
+    expect(config.legacyRefreshCookieName).toBe(LEGACY_REFRESH_COOKIE);
+    expect(config.legacyCookieFallback).toBe(false);
+    expect(config.cookieSecure).toBe(true);
+  });
+
+  it('프로덕션에서 __Host- 접두사로 시작하는 다른 이름은 허용', () => {
+    const config = loadConfig({ ...PROD_BASE, BFF_ACCESS_COOKIE: '__Host-a', BFF_REFRESH_COOKIE: '__Host-r' });
+    expect([config.accessCookieName, config.refreshCookieName]).toEqual(['__Host-a', '__Host-r']);
+  });
+
+  it.each([
+    ['BFF_ACCESS_COOKIE', 'tooday_access'],
+    ['BFF_REFRESH_COOKIE', 'tooday_refresh'],
+    ['BFF_ACCESS_COOKIE', '__Secure-tooday_at'],
+    ['BFF_REFRESH_COOKIE', '__host-tooday_rt'],
+  ])('프로덕션에서 %s=%s(접두사 없음·다른 접두사)면 기동 실패', (name, value) => {
+    const error = loadError({ ...PROD_BASE, [name]: value });
+    expect(error).toBeInstanceOf(ConfigError);
+    expect(error.message).toContain(name);
+  });
+
+  it('개발은 http라 기존 이름을 그대로 쓰고 옛 이름 제거 대상이 없다', () => {
+    const config = loadConfig({ NODE_ENV: 'development' });
+    expect(config.accessCookieName).toBe('tooday_access');
+    expect(config.refreshCookieName).toBe('tooday_refresh');
+    expect(config.legacyAccessCookieName).toBeNull();
+    expect(config.legacyRefreshCookieName).toBeNull();
+    expect(config.legacyCookieFallback).toBe(true);
+  });
+
+  it('개발에서 __Host-/__Secure- 이름은 브라우저가 버리므로 기동 실패', () => {
+    expect(loadError({ BFF_ACCESS_COOKIE: '__Host-tooday_at' }).message).toContain('BFF_ACCESS_COOKIE');
+    expect(loadError({ BFF_REFRESH_COOKIE: '__Secure-tooday_rt' }).message).toContain('BFF_REFRESH_COOKIE');
+  });
+
+  it('액세스와 리프레시 이름이 같으면 기동 실패', () => {
+    expect(loadError({ BFF_ACCESS_COOKIE: 'same', BFF_REFRESH_COOKIE: 'same' })).toBeInstanceOf(ConfigError);
+  });
+});
+
+describe('BFF_LEGACY_COOKIE_FALLBACK (T052 B)', () => {
+  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
+  const unset = { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: undefined };
+
+  it('미설정(기본 true)과 true는 기동하되 LEGACY_COOKIE_FALLBACK_ENABLED 경고', () => {
+    for (const env of [
+      unset,
+      { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: 'true' },
+      { ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: 'TRUE' },
+    ]) {
+      expect(() => loadConfig(env)).not.toThrow();
+      expect(loadConfig(env).legacyCookieFallback).toBe(true);
+      // 플래그를 꺼도 제거·CSRF용 옛 이름은 남는다
+      expect(loadConfig(env).legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
+      const warnings = productionConfigWarnings(env);
+      expect(warnings.map((w) => w.code)).toEqual(['LEGACY_COOKIE_FALLBACK_ENABLED']);
+      expect(warnings[0]?.message).toContain('BFF_LEGACY_COOKIE_FALLBACK=false');
+    }
+  });
+
+  it('false면 경고 없이 기동하고 인증 폴백만 끈다(옛 이름 제거 대상은 유지)', () => {
+    const config = loadConfig(PROD_BASE);
+    expect(config.legacyCookieFallback).toBe(false);
+    expect(config.legacyAccessCookieName).toBe(LEGACY_ACCESS_COOKIE);
+    expect(config.legacyRefreshCookieName).toBe(LEGACY_REFRESH_COOKIE);
+    expect(codes(PROD_BASE)).toEqual([]);
+  });
+
+  it("true/false 외의 값('yes', '1')은 기동 실패", () => {
+    for (const flag of ['yes', '1']) {
+      const error = loadError({ ...PROD_BASE, BFF_LEGACY_COOKIE_FALLBACK: flag });
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(error.message).toContain('BFF_LEGACY_COOKIE_FALLBACK');
+    }
+  });
+
+  it('개발에서는 기본이 켜져 있어도 경고하지 않는다', () => {
+    expect(codes({ NODE_ENV: 'development' })).toEqual([]);
   });
 });

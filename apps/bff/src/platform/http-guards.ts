@@ -51,10 +51,20 @@ function originOf(value: string | undefined): string | null {
  *    쿠키 없이 Bearer만 쓰는 네이티브 요청은 브라우저가 자동으로 싣는 자격증명이 아니므로 면제.
  */
 export function cookieOriginGuard(
-  config: Pick<BffConfig, 'allowedOrigins' | 'accessCookieName' | 'refreshCookieName'>,
+  config: Pick<
+    BffConfig,
+    'allowedOrigins' | 'accessCookieName' | 'refreshCookieName' | 'legacyAccessCookieName' | 'legacyRefreshCookieName'
+  >,
   log: Logger,
 ) {
   const allowed = new Set(config.allowedOrigins);
+  // 전환기 옛 이름 쿠키도 브라우저가 자동으로 싣는 자격증명이다(T052 B) — CSRF 판단에 함께 넣는다
+  const authCookieNames = [
+    config.accessCookieName,
+    config.refreshCookieName,
+    config.legacyAccessCookieName,
+    config.legacyRefreshCookieName,
+  ].filter((name): name is string => typeof name === 'string' && name !== '');
   return createMiddleware<{ Variables: RequestIdVariables }>(async (c, next) => {
     if (SAFE_METHODS.has(c.req.method)) return next();
     const originHeader = c.req.header('Origin');
@@ -62,8 +72,7 @@ export function cookieOriginGuard(
     if (originHeader !== undefined && originHeader !== '') {
       origin = originOf(originHeader);
     } else {
-      const hasAuthCookie =
-        getCookie(c, config.accessCookieName) !== undefined || getCookie(c, config.refreshCookieName) !== undefined;
+      const hasAuthCookie = authCookieNames.some((name) => getCookie(c, name) !== undefined);
       if (!hasAuthCookie) return next();
       origin = originOf(c.req.header('Referer'));
     }

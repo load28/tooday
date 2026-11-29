@@ -37,6 +37,8 @@ export {
   signupRequestSchema,
   tokenPairSchema,
 } from './auth';
+export type { AppErrorCode } from './errors';
+export { APP_ERROR_CODES, isAppErrorCode } from './errors';
 export type { AppConfigResponse } from './pub';
 export { appConfigResponseSchema } from './pub';
 export type {

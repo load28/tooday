@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'bun:test';
+import { createAccessTokenService } from '@bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import type { UserStore } from '@bff/modules/auth/ports';
+import {
+  CachedSessionCutoffUserStore,
+  DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS,
+  decodeSessionCutoff,
+  encodeSessionCutoff,
+  LruSessionCutoffCache,
+  RedisSessionCutoffCache,
+  SESSION_CUTOFF_KEY_PREFIX,
+  type SessionCutoff,
+  type SessionCutoffCache,
+  shouldReplaceCutoff,
+} from '@bff/modules/auth/session-cutoff-cache';
+import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
+import type { Logger } from '@bff/platform/logging';
+import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
+
+const SECRET = 'test-only-not-a-secret-cutoff-cache';
+const TTL_MS = 30_000;
+const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
+const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
+const at = (validAfterSeconds: number): SessionCutoff => ({ exists: true, validAfterSeconds });
+
+interface LogLine {
+  level: string;
+  message: string;
+  fields?: Record<string, unknown>;
+}
+
+function recordingLogger() {
+  const lines: LogLine[] = [];
+  const logger: Logger = {
+    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+  };
+  return { lines, logger };
+}
+
+/** LRU·Redis 공통 계약 — 늦은 fill이 새 값을 되돌리지 않고, set은 단조(이른 값·삭제 표시 유지)다 */
+function cacheContract(name: string, make: () => Promise<SessionCutoffCache>, { skip = false } = {}) {
+  describe.skipIf(skip)(`${name} — 경합 보호 (T052 C)`, () => {
+    it('늦은 fill은 덮어쓴 cutoff를 옛 값으로 되돌리지 않는다', async () => {
+      const cache = await make();
+      await cache.set('u1', at(200));
+      await cache.fill('u1', at(100));
+      await cache.fill('u1', NONE);
+      expect(await cache.get('u1')).toEqual(at(200));
+    });
+
+    it('set은 더 이른 cutoff를 무시하고, 삭제 표시는 이후 쓰기로도 바뀌지 않는다', async () => {
+      const cache = await make();
+      await cache.fill('u1', NONE);
+      await cache.set('u1', at(100));
+      expect(await cache.get('u1')).toEqual(at(100));
+      await cache.set('u1', at(200));
+      expect(await cache.get('u1')).toEqual(at(200));
+      await cache.set('u1', at(150));
+      expect(await cache.get('u1')).toEqual(at(200));
+      await cache.set('u1', at(200));
+      expect(await cache.get('u1')).toEqual(at(200));
+      await cache.set('u1', DELETED);
+      expect(await cache.get('u1')).toEqual(DELETED);
+      await cache.set('u1', at(300));
+      expect(await cache.get('u1')).toEqual(DELETED);
+      await cache.fill('u1', at(400));
+      expect(await cache.get('u1')).toEqual(DELETED);
+    });
+  });
+}
+
+cacheContract('LruSessionCutoffCache', async () => new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+
+/** getSessionCutoff 호출 수를 세는 UserStore(= DB 조회 수) */
+function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () => number } {
+  let reads = 0;
+  const store: UserStore = {
+    create: (input) => inner.create(input),
+    verifyCredentials: (input) => inner.verifyCredentials(input),
+    verifyPasswordById: (input) => inner.verifyPasswordById(input),
+    updatePassword: (input) => inner.updatePassword(input),
+    deleteById: (userId) => inner.deleteById(userId),
+    getSessionCutoff: (userId) => {
+      reads += 1;
+      return inner.getSessionCutoff(userId);
+    },
+    setSessionsValidAfter: (userId, seconds) => inner.setSessionsValidAfter(userId, seconds),
+  };
+  return { store, reads: () => reads };
+}
+
+async function seedUser() {
+  const db = new InMemoryUserStore();
+  const user = await db.create({ email: 'cache@tooday.app', password: 'correct-horse-battery', name: '캐시' });
+  return { db, user };
+}
+
+describe('LruSessionCutoffCache (T052 C)', () => {
+  it('TTL이 지나면 미스, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
+    let now = 0;
+    const cache = new LruSessionCutoffCache({ ttlMs: 100, maxEntries: 2, now: () => now });
+    await cache.set('a', at(1));
+    await cache.set('b', at(2));
+    await cache.get('a'); // a를 최근 사용으로
+    await cache.set('c', at(3)); // b가 밀려난다
+    expect(await cache.get('b')).toBeUndefined();
+    expect(await cache.get('a')).toEqual(at(1));
+    expect(await cache.get('c')).toEqual(at(3));
+    expect(cache.size).toBe(2);
+    now = 100;
+    expect(await cache.get('a')).toBeUndefined();
+  });
+
+  it('같은 cutoff로 다시 쓰면 TTL만 갱신하고, 저장할 수 없는 값(cutoff 없음)은 거절한다', async () => {
+    let now = 0;
+    const cache = new LruSessionCutoffCache({ ttlMs: 100, now: () => now });
+    await cache.set('u', at(200));
+    now = 90;
+    await cache.set('u', at(200)); // 같은 값 — 허용, TTL 갱신
+    now = 180;
+    expect(await cache.get('u')).toEqual(at(200));
+    now = 281;
+    expect(await cache.get('u')).toBeUndefined();
+    await expect(cache.set('u', NONE)).rejects.toThrow('cutoff or a deletion');
+  });
+});
+
+describe('세션 cutoff 인코딩·단조 규칙', () => {
+  it('왕복하고, 알 수 없는 값은 미스로 본다', () => {
+    for (const value of [NONE, DELETED, at(0), at(1_700_000_000)]) {
+      expect(decodeSessionCutoff(encodeSessionCutoff(value))).toEqual(value);
+    }
+    expect(decodeSessionCutoff(null)).toBeUndefined();
+    expect(decodeSessionCutoff('garbage')).toBeUndefined();
+    expect(decodeSessionCutoff('-1')).toBeUndefined();
+  });
+
+  it('삭제 표시는 최종이고, 더 이른 cutoff로는 후퇴하지 않는다', () => {
+    expect(shouldReplaceCutoff(undefined, at(1))).toBe(true);
+    expect(shouldReplaceCutoff(NONE, at(1))).toBe(true);
+    expect(shouldReplaceCutoff(at(200), at(200))).toBe(true);
+    expect(shouldReplaceCutoff(at(200), at(150))).toBe(false);
+    expect(shouldReplaceCutoff(at(200), DELETED)).toBe(true);
+    expect(shouldReplaceCutoff(DELETED, at(300))).toBe(false);
+    expect(shouldReplaceCutoff(DELETED, NONE)).toBe(false);
+  });
+});
+
+describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+  it('캐시 적중이면 DB 조회 0회, 같은 인스턴스 변경은 즉시 반영된다', async () => {
+    const { db, user } = await seedUser();
+    const { store, reads } = countingStore(db);
+    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
+    expect(reads()).toBe(1);
+    for (let i = 0; i < 5; i += 1) await users.getSessionCutoff(user.id);
+    expect(reads()).toBe(1); // 적중 — DB 조회 0회 추가
+
+    await users.setSessionsValidAfter(user.id, 1234);
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1234 });
+    expect(reads()).toBe(1);
+
+    await users.deleteById(user.id);
+    expect(await users.getSessionCutoff(user.id)).toEqual({ exists: false, validAfterSeconds: null });
+    expect(reads()).toBe(1);
+  });
+
+  it('다른 인스턴스(별도 LRU)는 TTL 안에서만 옛 값을 쓴다 — TTL이 지나면 옛 토큰 401', async () => {
+    const { db, user } = await seedUser();
+    let now = 0;
+    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+    const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const issued = await refreshTokens.issue(user.id);
+    const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+
+    expect(await onB()).toBe(user.id); // B 캐시에 cutoff 없음이 채워진다
+    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    now = TTL_MS - 1;
+    expect(await onB()).toBe(user.id); // 잔여 지연(완화) — TTL 이내
+    now = TTL_MS;
+    expect(await onB()).toBeNull();
+  });
+
+  it('캐시 조회가 실패하면 DB로 폴백하고, 경고는 1분에 한 번만 남긴다', async () => {
+    const { db, user } = await seedUser();
+    const broken: SessionCutoffCache = {
+      backend: 'redis',
+      get: () => Promise.reject(new Error('redis timeout')),
+      fill: () => Promise.reject(new Error('redis timeout')),
+      set: async () => {},
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, broken, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    const warnings = lines.filter((line) => line.message === 'session_cutoff_cache_error');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.fields).toMatchObject({ fallback: 'database', backend: 'redis', op: 'read' });
+  });
+
+  it('캐시도 DB도 실패하면 던진다 — verifyLiveSession이 401로 거부(fail-closed)', async () => {
+    const { db, user } = await seedUser();
+    const broken: SessionCutoffCache = {
+      backend: 'redis',
+      get: () => Promise.reject(new Error('redis down')),
+      fill: async () => {},
+      set: async () => {},
+    };
+    const failingDb = countingStore(db).store;
+    failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+    const users = new CachedSessionCutoffUserStore(failingDb, broken);
+    await expect(users.getSessionCutoff(user.id)).rejects.toThrow('db down');
+  });
+
+  it('캐시 쓰기가 실패해도 요청은 성공하고, error 로그 뒤 DB 최신 값으로 재시도한다', async () => {
+    const { db, user } = await seedUser();
+    const memory = new LruSessionCutoffCache({ ttlMs: TTL_MS });
+    let failures = 2;
+    const flaky: SessionCutoffCache = {
+      backend: 'redis',
+      get: (id) => memory.get(id),
+      fill: (id, value) => memory.fill(id, value),
+      set: async (id, value) => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error('redis down');
+        }
+        await memory.set(id, value);
+      },
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, flaky, { logger, writeRetryDelaysMs: [5, 5, 5] });
+    await users.getSessionCutoff(user.id); // 옛 값(cutoff 없음)으로 데워 둔다
+    await users.setSessionsValidAfter(user.id, 1_700_000_500); // DB 쓰기는 성공, 캐시 쓰기 실패
+    expect(lines.some((line) => line.level === 'error' && line.message === 'session_cutoff_cache_write_failed')).toBe(true);
+    // 재시도 전에도 요청은 이미 성공했고, DB 값은 새 cutoff다
+    // 캐시는 아직 옛 값일 수 있으므로 DB를 직접 확인
+    expect(await db.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
+    await Bun.sleep(40);
+    expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
+    expect(failures).toBe(0);
+  });
+});
+
+describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 — Redis 필요)', () => {
+  it('캐시 적중이면 DB 조회 0회, 키는 svs:{userId}이고 TTL은 설정값 이하', async () => {
+    const redis = await testRedis();
+    const { db, user } = await seedUser();
+    const { store, reads } = countingStore(db);
+    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS));
+
+    await users.getSessionCutoff(user.id);
+    await users.getSessionCutoff(user.id);
+    await users.getSessionCutoff(user.id);
+    expect(reads()).toBe(1);
+    const ttl = Number(await redis.send('PTTL', [`${SESSION_CUTOFF_KEY_PREFIX}${user.id}`]));
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(TTL_MS);
+  });
+
+  it('한 인스턴스의 변경 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
+    const redis = await testRedis();
+    const { db, user } = await seedUser();
+    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
+    const { store: dbOfB, reads: readsOfB } = countingStore(db);
+    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
+    const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const issued = await refreshTokens.issue(user.id);
+    const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+
+    expect(await onB()).toBe(user.id);
+    expect(await onB()).toBe(user.id);
+    expect(readsOfB()).toBe(1);
+
+    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    expect(await onB()).toBeNull();
+    expect(readsOfB()).toBe(1); // DB가 아니라 Redis에서 새 값을 읽었다
+  });
+
+  it('fill은 NX라 방금 덮어쓴 새 값을 옛 값으로 되돌리지 않고, 삭제 표시는 유지된다', async () => {
+    const redis = await testRedis();
+    const cache = new RedisSessionCutoffCache(redis, TTL_MS);
+    await cache.fill('none', NONE);
+    expect(await cache.get('none')).toEqual(NONE);
+    await cache.set('u', at(200));
+    await cache.fill('u', at(100));
+    expect(await cache.get('u')).toEqual(at(200));
+    await cache.set('gone', DELETED);
+    expect(await cache.get('gone')).toEqual(DELETED);
+  });
+});
+
+describe('RedisSessionCutoffCache 타임아웃 (T052 v1.3)', () => {
+  it('응답이 상한(기본 250ms)을 넘으면 던져 호출자가 DB로 폴백하게 한다', async () => {
+    expect(DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS).toBe(250);
+    const hanging = { send: () => new Promise<never>(() => {}) };
+    const cache = new RedisSessionCutoffCache(hanging, TTL_MS, 30);
+    await expect(cache.get('u1')).rejects.toThrow('timeout');
+    await expect(cache.fill('u1', NONE)).rejects.toThrow('timeout');
+    await expect(cache.set('u1', at(1))).rejects.toThrow('timeout');
+  });
+
+  it('타임아웃난 읽기는 DB로 폴백하고, DB도 실패하면 예외가 올라간다', async () => {
+    const { db, user } = await seedUser();
+    const hanging = new RedisSessionCutoffCache({ send: () => new Promise<never>(() => {}) }, TTL_MS, 20);
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, hanging, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    expect(lines.some((line) => line.message === 'session_cutoff_cache_error')).toBe(true);
+
+    const failingDb = countingStore(db).store;
+    failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging);
+    await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
+  });
+});
+
+cacheContract('RedisSessionCutoffCache', async () => new RedisSessionCutoffCache(await testRedis(), TTL_MS), {
+  skip: !redisTestUrl,
+});

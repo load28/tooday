@@ -45,7 +45,9 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 세션 = 리프레시 토큰 계열(`sessionId`)이다. 액세스 토큰은 요청마다 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
 비밀번호 변경·모든 기기 로그아웃은 `users.sessions_valid_after`를 초 단위로 갱신해, 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 같은 기준으로 거부한다.
 
-> 주의: 이미 열려 있는 SSE(`/events`) 연결은 연결 수명 상한(A)까지 유지될 수 있다.
+비밀번호 변경·모든 기기 로그아웃·계정 삭제는 `revoked` 메시지를 Redis pub/sub 채널 `sync`로 발행해, **모든 인스턴스**의 그 사용자 SSE(`/sync/events`) 연결을 즉시 끊는다(T052 A).
+
+> 주의: 아래 운영자 수동 폐기(SQL·`redis-cli`)는 이 브로드캐스트를 거치지 않는다. 이미 열린 SSE는 연결 수명 상한(기본 15분)까지 유지될 수 있다. Redis pub/sub이 끊겨 있던 동안 발행된 폐기 알림도 마찬가지다.
 
 ### 2.1 사용자 단위
 
@@ -103,6 +105,13 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403) | `ip`, `requestId` |
 
+운영 로그(보안 이벤트 아님) 중 다중 인스턴스 동작(T052 A)과 관련된 것:
+
+| 로그 | 의미 |
+| --- | --- |
+| `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 1분 1회) | Redis pub/sub 장애 — 다른 인스턴스로 변경 신호·폐기 알림이 가지 않는다. 같은 인스턴스는 계속 동작 |
+| `sync_broker_resubscribed` (info) | 구독 연결 복구 — 로컬 SSE 구독자에게 따라잡기 신호 1회를 보냈다 |
+
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
 
 **자주 쓰는 조회 예** (JSON 로그 + `jq`)
@@ -125,3 +134,4 @@ jq -r 'select(.message == "auth_login_failed") | .ip' bff.log | sort | uniq -c |
 - 한 사용자에게 `auth_refresh_reuse_detected`가 나왔다 → 2.1로 그 사용자 세션을 모두 폐기하고, 비밀번호 변경을 안내한다.
 - 여러 사용자에게 동시에 나왔다 → 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
 - 한 IP에서 `auth_login_failed`가 몰린다 → 크리덴셜 스터핑이다. 레이트 리밋이 막는지(`rate_limited`) 확인하고, 필요하면 인프라(WAF)에서 차단한다.
+- `session_cutoff_cache_error`(warn, 분당 1회로 제한)가 5분 넘게 이어진다 → Redis가 느리거나 멈춘 상태다. 인증 요청마다 최대 250ms가 더해지고 `sessions_valid_after` DB 조회가 늘어난다. Redis 상태와 DB 부하를 확인하고, 복구가 늦어지면 Redis를 재시작하거나 교체한다. `session_cutoff_cache_write_gave_up`(error)이 나왔다면 그 사용자의 옛 토큰이 최대 30초 남을 수 있으니, 필요하면 2.1로 세션을 다시 폐기한다.

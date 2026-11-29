@@ -15,10 +15,12 @@ import {
 } from '@bff/modules/task/adapters/memory';
 import {
   type BffConfig,
+  DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
   type RateLimitsConfig,
 } from '@bff/platform/config';
 import { ConnectionLimiter } from '@bff/platform/connection-limiter';
@@ -54,6 +56,7 @@ function setup({
     allowedOrigins: ['http://localhost:3000'],
     accessCookieName: 'tooday_access',
     refreshCookieName: 'tooday_refresh',
+    legacyCookieFallback: false,
     cookieSecure: false,
     jwtSecret: JWT_SECRET,
     emailHashSecret: EMAIL_HASH_SECRET,
@@ -75,6 +78,8 @@ function setup({
     bodyLimitBytes: 100 * 1024,
     pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     quotas: DEFAULT_USER_QUOTAS,
+    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
     ...overrides,
   };
   const lines: LogLine[] = [];
