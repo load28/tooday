@@ -210,7 +210,7 @@ SSR에서 인증 행과 갱신 시각을 전달해 브라우저가 추가 조회
 | 네임스페이스 | 용도 | Cache-Control |
 |--------------|------|---------------|
 | `pub.*` | 유저와 무관한 공개 데이터 | `public, max-age, s-maxage, stale-while-revalidate` |
-| `auth.*`, `user.*` 등 나머지 | 프라이빗 (유저 데이터, 인증) | `private, no-store` |
+| `auth.*`, `task.*` 등 나머지 | 프라이빗 (유저 데이터, 인증) | `private, no-store` |
 
 - 규칙: `pub.*` 프로시저는 `ctx.user`를 절대 참조하지 않는다 (공유 캐시 오염 방지)
 - 뮤테이션, 에러 응답, `pub.*` 외 경로가 섞인 배치 요청은 전부 `no-store`

@@ -78,3 +78,4 @@
 | T050 | [패턴 분석 대시보드 (인사이트 탭)](T050-pattern-insights-dashboard.md) | 높음 | ✅ 완료 |
 | T051 | [보안 보완 (10만 사용자 기준)](T051-security-hardening.md) | 높음 | ✅ 완료 |
 | T052 | [보안 보완 후속 (T051 후속)](T052-security-followup.md) | 높음 | 🚧 진행중 |
+| T053 | [README·docs를 현재 코드와 정합](T053-docs-code-drift.md) | 낮음 | ✅ 완료 |

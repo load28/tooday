@@ -14,7 +14,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
 - **apps/web** — TanStack Start (Vite + Nitro). RN WebView가 띄우는 웹 화면.
 - **apps/bff** — Hono + tRPC BFF (port 3002). httpOnly 쿠키(웹)와
   `Authorization: Bearer` 헤더(네이티브/웹뷰 브릿지) 이중 인증 지원.
-  모든 데이터 API는 `/trpc` — 프라이빗(`auth.*`, `user.*`)은 `private, no-store`,
+  모든 데이터 API는 `/trpc` — 프라이빗(`auth.*`, `task.*`)은 `private, no-store`,
   공개(`pub.*`) 쿼리만 public Cache-Control로 HTTP 캐시를 탄다.
   클라이언트는 노배치(`httpLink`)가 기본.
   쓰기는 의도(intent) 기반 부분 업데이트(필드 단위 LWW — 409 없음), 기기 간
@@ -51,14 +51,14 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
 ```
 apps/bff/src/
   modules/<domain>/   # 도메인 수직 슬라이스 — 포트·어댑터·tRPC 라우터 코로케이션
-                      #   (auth/, user/, pub/ … 모듈 간 직접 import 금지)
+                      #   (auth/, task/, user/, pub/ … 모듈 간 직접 import 금지)
   platform/           # 도메인 무관 인프라 — db/, config, errors, logging, http
                       #   (platform → modules 역참조 금지)
   trpc/               # tRPC 접착 코드 — init, context, cache + 라우터 조립(router.ts)
 
 apps/web/src/
   routes/             # TanStack 파일 라우팅 — 배선만 (가드·리다이렉트·화면 연결)
-  features/<feature>/ # 화면·폼·페이지 Store 등 기능 코드 (auth/, today/, tasks/, projects/)
+  features/<feature>/ # 화면·폼·페이지 Store 등 기능 코드 (auth/, today/, tasks/, projects/, sync/)
                       #   feature 간 직접 import 금지 — 도메인 공용은 entities/,
                       #   도메인 무관은 shared/, 조립은 routes/
   entities/<domain>/  # 도메인 공용 모델·컬렉션·업무 액션 (task/) — FSD entities만
@@ -69,7 +69,7 @@ apps/web/src/
   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
                       # 의존 방향: routes → features → entities → app/shared (역방향 금지)
 
-packages/shared/src/  # web ↔ bff 계약만 — 도메인별 파일 (auth, user, api) + index 배럴
+packages/shared/src/  # web ↔ bff 계약만 — 도메인별 파일 (auth, user, task, pub, api) + index 배럴
 ```
 
 새 도메인 추가 시: `packages/shared/src/<domain>.ts`(스키마) →
@@ -95,9 +95,12 @@ packages/shared/src/  # web ↔ bff 계약만 — 도메인별 파일 (auth, use
 
 ```bash
 bun install        # 워크스페이스 설치
-bun run dev        # apps/web 개발 서버
+bun run dev        # web(3000)·bff(3002)·design-guide(3001) 개발 서버
 bun run build      # 프로덕션 빌드
 bun run typecheck  # 전체 타입체크
+bun run test       # 전체 테스트
+bun run lint       # Biome lint
+bun run lint:deps  # dependency-cruiser 경계 검사
 bun run check      # Biome lint + format 검사
 bun run format     # Biome 포맷
 ```
