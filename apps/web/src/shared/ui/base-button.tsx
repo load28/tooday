@@ -60,5 +60,5 @@ export function BaseButton({ asChild, sx, children, type, ...rest }: BaseButtonP
   );
 }
 
-export { styles as baseButtonStyles };
 export type { BaseButtonProps };
+export { styles as baseButtonStyles };

@@ -1,6 +1,7 @@
 import { orderKeyAfter } from '@bff/platform/ordering';
-import type { Kysely, Migration, MigrationProvider } from 'kysely';
+import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
+import type { Migration, MigrationProvider } from 'kysely/migration';
 
 /**
  * 0001 — 초기 스키마 (PostgreSQL).

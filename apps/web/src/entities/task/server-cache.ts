@@ -96,11 +96,11 @@ export function createTaskServerCache(
     return next;
   }
 
-  async function applyTasks(rows: Task[], immediate = false): Promise<void> {
+  async function applyTasks(rows: Task[]): Promise<void> {
     if (!taskSink || rows.length === 0) return;
     const accepted = rows.filter((task) => task.version > (versions.get(task.id) ?? 0));
     if (accepted.length === 0) return;
-    taskSink.begin({ immediate });
+    taskSink.begin();
     for (const task of accepted) {
       taskSink.write({ type: taskKeys.has(task.id) ? 'update' : 'insert', value: task });
       versions.set(task.id, task.version);
@@ -109,11 +109,11 @@ export function createTaskServerCache(
     await taskSink.commit();
   }
 
-  async function applyProjects(rows: Project[], seq: number, immediate = false): Promise<void> {
+  async function applyProjects(rows: Project[], seq: number): Promise<void> {
     if (!projectSink || rows.length === 0) return;
     const accepted = rows.filter((project) => seq >= (projectSeqs.get(project.id) ?? -1));
     if (accepted.length === 0) return;
-    projectSink.begin({ immediate });
+    projectSink.begin();
     for (const project of accepted) {
       projectSink.write({ type: projectKeys.has(project.id) ? 'update' : 'insert', value: project });
       projectSeqs.set(project.id, seq);
@@ -122,11 +122,11 @@ export function createTaskServerCache(
     await projectSink.commit();
   }
 
-  async function removeTask(id: string, version: number, immediate = false): Promise<void> {
+  async function removeTask(id: string, version: number): Promise<void> {
     if (!taskSink || version <= (versions.get(id) ?? 0)) return;
     versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
     if (!taskKeys.delete(id)) return;
-    taskSink.begin({ immediate });
+    taskSink.begin();
     taskSink.write({ type: 'delete', key: id });
     await taskSink.commit();
   }
@@ -408,7 +408,7 @@ export function createTaskServerCache(
               await installSnapshot(snapshot, { kind: 'projects' });
               params.markReady();
             }).catch((error: unknown) => {
-              if (projectSink === params) params.markError(error);
+              if (projectSink === params) params.fail(error);
             });
           }
           return () => {
@@ -449,6 +449,21 @@ export function createTaskServerCache(
     await Promise.all([taskView(scope).preload(), projectView().preload()]);
   }
 
+  // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
+  // 첫 렌더 전에 준비해 서버 HTML과 브라우저 hydration이 같은 내용을 그리게 한다.
+  if (options.initial) {
+    if (projectSeed)
+      void projectView()
+        .preload()
+        .catch(() => {});
+    for (const scope of options.initial.scopes) {
+      if (scope.kind !== 'projects')
+        void taskView(scope)
+          .preload()
+          .catch(() => {});
+    }
+  }
+
   const commands = createTaskCommands({
     db,
     tasks,
@@ -477,10 +492,10 @@ export function createTaskServerCache(
         prune();
       };
     },
-    applyTask: (task) => applyTasks([task], true),
-    removeTask: (id) => removeTask(id, Number.POSITIVE_INFINITY, true),
+    applyTask: (task) => applyTasks([task]),
+    removeTask: (id) => removeTask(id, Number.POSITIVE_INFINITY),
     // 서버가 ID를 발급하므로 createProject는 응답 후 원본에 추가한다.
-    applyProject: (project) => applyProjects([project], cursor ?? 0, true),
+    applyProject: (project) => applyProjects([project], cursor ?? 0),
   });
 
   return {

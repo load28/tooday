@@ -11,26 +11,26 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@tanstack/react-devtools": "0.10.13",
+    "@tanstack/react-devtools": "0.10.15",
     "@tanstack/react-router": "1.170.46",
-    "@tanstack/react-router-devtools": "1.167.2",
-    "@tanstack/react-start": "1.169.4",
-    "@tanstack/router-plugin": "1.168.48",
-    "lucide-react": "^0.545.0",
-    "nitro": "^3.0.260311-beta",
+    "@tanstack/react-router-devtools": "1.167.4",
+    "@tanstack/react-start": "1.170.0",
+    "@tanstack/router-plugin": "1.170.0",
+    "lucide-react": "^1.87.0",
+    "nitro": "^3.0.261103-rc",
     "pretendard": "^1.3.9",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tanstack/devtools-vite": "0.8.5",
-    "@types/node": "^22.10.2",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "@vanilla-extract/css": "^1.20.1",
-    "@vanilla-extract/vite-plugin": "^5.2.2",
-    "@vitejs/plugin-react": "^6.0.1",
-    "vite": "^8.1.6",
-    "vitest": "^4.1.11"
+    "@tanstack/devtools-vite": "0.8.7",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vanilla-extract/css": "^1.21.3",
+    "@vanilla-extract/vite-plugin": "^5.2.6",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

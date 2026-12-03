@@ -79,3 +79,4 @@
 | T051 | [보안 보완 (10만 사용자 기준)](T051-security-hardening.md) | 높음 | ✅ 완료 |
 | T052 | [보안 보완 후속 (T051 후속)](T052-security-followup.md) | 높음 | 🚧 진행중 |
 | T053 | [README·docs를 현재 코드와 정합](T053-docs-code-drift.md) | 낮음 | ✅ 완료 |
+| T054 | [사용 라이브러리 전부 최신화](T054-deps-upgrade-latest.md) | 중간 | ✅ 완료 |

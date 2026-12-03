@@ -32,6 +32,16 @@ const initial: TaskHydration = {
 
 afterEach(cleanup);
 
+function Selection({ name }: { name: string }) {
+  const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
+  const [value, setValue] = useAtom(selectedDayOffsetAtom);
+  return (
+    <button type="button" onClick={() => setValue(value + 1)}>
+      {name}:{value}
+    </button>
+  );
+}
+
 describe('페이지 상태와 초기 렌더링', () => {
   it('SSR 데이터가 첫 HTML과 브라우저 hydration에 동일하게 표시된다', async () => {
     const unexpected = vi.fn(async (): Promise<never> => {
@@ -52,6 +62,7 @@ describe('페이지 상태와 초기 렌더링', () => {
       },
       { realtime: false, initial },
     );
+    // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
     function View() {
       const { data: rows } = useLiveSuspenseQuery(data.taskView({ kind: 'task', id: 't1' }));
       return <p>{rows[0]?.title}</p>;
@@ -79,15 +90,6 @@ describe('페이지 상태와 초기 렌더링', () => {
   });
 
   it('같은 페이지를 두 번 열어도 Atom을 공유하지 않고 다시 마운트하면 초기화된다', () => {
-    function Selection({ name }: { name: string }) {
-      const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
-      const [value, setValue] = useAtom(selectedDayOffsetAtom);
-      return (
-        <button type="button" onClick={() => setValue(value + 1)}>
-          {name}:{value}
-        </button>
-      );
-    }
     const tree = (
       <>
         <TodayDateNavigationStoreProvider>
@@ -137,6 +139,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
     [summary],
   );
   await summaries.preload();
+  // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
   function View() {
     const { data: sessions } = useLiveSuspenseQuery(auth.sessionView());
     const { data: rows } = useLiveSuspenseQuery(summaries.view());
@@ -199,6 +202,7 @@ it('업무 액션이 DB 명령으로 저장하고 조회는 서버 확정값을 
     },
     { realtime: false, initial },
   );
+  // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
   function Editor() {
     const queries = useTaskServerQueries();
     const renameTask = useTaskAction('renameTask');
@@ -264,6 +268,7 @@ it('업무 액션이 실패하면 DB의 낙관적 변경을 되돌리고 mutatio
     },
     { realtime: false, initial },
   );
+  // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
   function Editor() {
     const queries = useTaskServerQueries();
     const renameTask = useTaskAction('renameTask');

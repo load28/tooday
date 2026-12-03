@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { Kysely } from 'kysely';
-import { KyselyPGlite } from 'kysely-pglite';
+import { PGlite } from '@electric-sql/pglite';
+import { Kysely, PGliteDialect } from 'kysely';
 
 /**
  * 개발·테스트 경로 — 임베디드 PostgreSQL(PGlite, WASM). 서버 설치 없이
@@ -14,6 +14,6 @@ export async function createPgliteDatabase(dataDir: string): Promise<Kysely<Data
   if (!dataDir.includes('://')) {
     mkdirSync(dataDir, { recursive: true });
   }
-  const { dialect } = await KyselyPGlite.create(dataDir);
-  return new Kysely<DatabaseSchema>({ dialect });
+  const pglite = await PGlite.create({ dataDir });
+  return new Kysely<DatabaseSchema>({ dialect: new PGliteDialect({ pglite }) });
 }
