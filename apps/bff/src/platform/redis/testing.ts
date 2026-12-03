@@ -3,7 +3,7 @@ import { RedisClient } from 'bun';
 /**
  * Redis 통합 테스트 전제 관리 — platform/db/testing.ts의 testDatabase()와 같은 역할.
  *
- * Redis는 외부 서버가 필요하므로(PGlite처럼 임베디드가 불가) REDIS_TEST_URL(우선) 또는
+ * Redis는 REDIS_TEST_URL(우선) 또는
  * REDIS_URL이 있을 때만 돈다. 없으면 redisTestUrl이 null이고, 테스트는 이 값으로
  * 스킵을 선언한다 — `describe.skipIf(!redisTestUrl)`.
  *

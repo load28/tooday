@@ -20,8 +20,8 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
   쓰기는 의도(intent) 기반 부분 업데이트(필드 단위 LWW — 409 없음), 기기 간
   수렴은 유저별 sync seq 커서(`task.changes`) + SSE 신호 채널(`/sync/events`)로
   한다 — 신호는 힌트, 커서가 진실.
-  저장소는 PostgreSQL — 배포는 `DATABASE_URL`(pg 커넥션 풀), 개발·테스트는
-  미설정 시 임베디드 PGlite(WASM Postgres)로 동일한 SQL·마이그레이션을 실행한다.
+  저장소는 PostgreSQL(pg 커넥션 풀) — 배포는 `DATABASE_URL` 필수, 개발·테스트는
+  미설정 시 docker compose PostgreSQL(`bun run infra:up`)에 붙는다.
   접근은 Kysely(타입드 SQL + 다이얼렉트), 스키마 변경은 버전드 마이그레이션
   (`platform/db/migrations.ts`, 부팅 시 Kysely Migrator가 적용)로만 한다.
   스토어(포트) ↔ Kysely ↔ 다이얼렉트 계층 분리로 엔진 교체 시 코어 무변경.
@@ -108,7 +108,9 @@ bun run format     # Biome 포맷
 ### 로컬 인프라 (Docker)
 
 실제 서버가 필요한 것(PostgreSQL, Redis)만 `docker-compose.yml`로 한 번에 관리한다.
-기본 개발은 이게 없어도 돈다(임베디드 PGlite + DB 세션) — 프로덕션과 같은 경로를 재현할 때만 띄운다.
+BFF 개발 서버와 테스트는 PostgreSQL이 필요하므로 먼저 띄운다. Redis는 선택이다(없으면 DB 세션 + 인메모리).
+`DATABASE_URL`이 없으면 개발 서버는 `tooday` DB에, `PG_TEST_URL`이 없으면 테스트는 `tooday_test` DB에
+붙는다(테스트 DB는 없으면 만든다).
 
 ```bash
 bun run infra:up     # postgres + redis 기동 (healthcheck 통과까지 대기)
@@ -117,6 +119,6 @@ bun run infra:logs   # 로그 팔로우
 bun run infra:reset  # 중지 + 볼륨 삭제 (데이터 초기화)
 ```
 
-띄운 뒤 `apps/bff/.env`에 `DATABASE_URL` / `REDIS_URL`을 넣으면 해당 백엔드로 붙는다
+다른 서버를 쓰거나 Redis를 붙이려면 `apps/bff/.env`에 `DATABASE_URL` / `REDIS_URL`을 넣는다
 (`apps/bff/.env.example` 참고).
 

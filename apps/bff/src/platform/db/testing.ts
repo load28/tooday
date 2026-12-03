@@ -1,59 +1,69 @@
 import { afterAll } from 'bun:test';
 import { migrateToLatest } from '@bff/platform/db/migrate';
-import { createPgliteDatabase } from '@bff/platform/db/pglite';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
+import pg from 'pg';
 
-let shared: Promise<Kysely<DatabaseSchema>> | null = null;
-let sharedPg: Promise<Kysely<DatabaseSchema>> | null = null;
+/** docker compose(`bun run infra:up`) PostgreSQL 안의 테스트 전용 DB. 없으면 처음 연결할 때 만든다. */
+const DEFAULT_PG_TEST_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday_test';
 
 /**
- * 실제 PostgreSQL 통합 테스트용 URL. 테스트마다 테이블을 TRUNCATE하므로
+ * 테스트용 PostgreSQL URL. 테스트마다 테이블을 TRUNCATE하므로
  * 반드시 버리는 전용 DB를 가리켜야 한다(예: postgres://…/tooday_test).
  */
-export const pgTestUrl: string | null = process.env.PG_TEST_URL ?? null;
+export const pgTestUrl: string = process.env.PG_TEST_URL ?? DEFAULT_PG_TEST_URL;
 
 const TEST_PG_TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
 
+let shared: Promise<Kysely<DatabaseSchema>> | null = null;
+
 /**
- * 파일 단위로 PGlite를 닫는다. 닫지 않고 끝나면 bun 1.3.x 러너가 실패 0건이어도 exit 99로 끝난다
- * (살아 있는 WASM Postgres 인스턴스가 종료 단계에서 비정상 종료로 잡힘). 이 모듈은 테스트 파일이
+ * 파일 단위로 풀을 닫는다. 열린 연결이 남으면 러너가 끝나지 않는다. 이 모듈은 테스트 파일이
  * import할 때 로드되므로 afterAll이 그 파일의 스코프에 등록된다.
  */
 afterAll(async () => {
   const pending = shared;
   shared = null;
   if (pending) await (await pending).destroy();
-  const pendingPg = sharedPg;
-  sharedPg = null;
-  if (pendingPg) await (await pendingPg).destroy();
 });
 
-/**
- * 테스트 전용 — PGlite 부팅(WASM 초기화)이 수 초라 프로세스당 인스턴스 하나를
- * 공유하고, 테스트 간 격리는 TRUNCATE로 한다.
- */
-export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
-  shared ??= (async () => {
-    const db = await createPgliteDatabase('memory://');
-    await migrateToLatest(db);
-    return db;
-  })();
-  const db = await shared;
-  await sql`truncate table tasks, projects, refresh_tokens, users cascade`.execute(db);
-  return db;
+/** 테스트 DB가 없으면 같은 서버의 관리 DB(postgres)로 붙어 만든다. 서버가 없으면 실행 방법을 알려 주며 실패한다. */
+async function ensureTestDatabase(url: string): Promise<void> {
+  const target = new URL(url);
+  const name = decodeURIComponent(target.pathname.slice(1));
+  const admin = new URL(url);
+  admin.pathname = '/postgres';
+  const client = new pg.Client({
+    connectionString: admin.toString(),
+    connectionTimeoutMillis: TEST_PG_TIMEOUTS.connectTimeoutMs,
+  });
+  try {
+    await client.connect();
+  } catch (error) {
+    throw new Error(
+      `테스트용 PostgreSQL(${target.host})에 연결하지 못했다. 저장소 루트에서 \`bun run infra:up\`으로 띄우거나 PG_TEST_URL을 지정한다.`,
+      { cause: error },
+    );
+  }
+  try {
+    const { rowCount } = await client.query('select 1 from pg_database where datname = $1', [name]);
+    if (!rowCount) await client.query(`create database ${pg.escapeIdentifier(name)}`);
+  } finally {
+    await client.end();
+  }
 }
 
 /**
- * 테스트 전용 — 실제 PostgreSQL 풀(여러 연결). PGlite와 달리 동시 트랜잭션이 별도 세션에서 돌아
- * advisory lock 직렬화 같은 동시성 계약을 검증할 수 있다. pgTestUrl이 있을 때만 호출한다.
+ * 테스트 전용 — 실제 PostgreSQL 풀(여러 연결). 프로세스당 풀 하나를 공유하고(마이그레이션은 처음 한 번),
+ * 테스트 간 격리는 TRUNCATE로 한다. 동시 트랜잭션이 별도 세션에서 돌아 advisory lock 직렬화 같은
+ * 동시성 계약도 검증할 수 있다.
  */
-export async function testPostgresDatabase(): Promise<Kysely<DatabaseSchema>> {
-  if (!pgTestUrl) throw new Error('testPostgresDatabase()는 PG_TEST_URL이 설정됐을 때만 호출할 수 있다.');
+export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
   const url = pgTestUrl;
-  sharedPg ??= (async () => {
+  shared ??= (async () => {
+    await ensureTestDatabase(url);
     const migrator = createPostgresMigrationDatabase({ url, timeouts: TEST_PG_TIMEOUTS });
     try {
       await migrateToLatest(migrator);
@@ -62,7 +72,7 @@ export async function testPostgresDatabase(): Promise<Kysely<DatabaseSchema>> {
     }
     return createPostgresDatabase({ url, poolSize: 10, timeouts: TEST_PG_TIMEOUTS });
   })();
-  const db = await sharedPg;
+  const db = await shared;
   await sql`truncate table tasks, projects, refresh_tokens, users cascade`.execute(db);
   return db;
 }

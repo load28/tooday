@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 import { loadConfig } from '@bff/platform/config';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
+import { pgTestUrl, testDatabase } from '@bff/platform/db/testing';
 import { sql } from 'kysely';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
@@ -16,13 +17,14 @@ describe('buildPoolConfig — DB 풀 가드', () => {
   });
 });
 
-// 실제 PostgreSQL이 있을 때만(PG_TEST_URL) — 서버가 세션 파라미터로 타임아웃을 강제하는지 확인
-const pgTestUrl = process.env.PG_TEST_URL ?? null;
+// 서버가 세션 파라미터로 타임아웃을 강제하는지 실제 PostgreSQL에서 확인
+describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
+  // 테스트 DB가 없으면 만들어 둔다
+  beforeAll(() => testDatabase().then(() => {}));
 
-describe.skipIf(!pgTestUrl)('createPostgresDatabase (통합 — PostgreSQL 필요)', () => {
   it('세션에 타임아웃이 적용되고 긴 문장은 statement_timeout으로 끊긴다', async () => {
     const db = createPostgresDatabase({
-      url: pgTestUrl ?? '',
+      url: pgTestUrl,
       poolSize: 1,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     });
@@ -37,7 +39,7 @@ describe.skipIf(!pgTestUrl)('createPostgresDatabase (통합 — PostgreSQL 필�
 
   it('마이그레이션 전용 연결은 statement_timeout이 0(무제한)이다', async () => {
     const db = createPostgresMigrationDatabase({
-      url: pgTestUrl ?? '',
+      url: pgTestUrl,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
     });
     try {

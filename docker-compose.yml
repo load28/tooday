@@ -1,7 +1,6 @@
 # 로컬 개발용 인프라 — 실제 서버가 필요한 것만(PostgreSQL, Redis) 한 번에 띄운다.
-# BFF는 이 둘을 기본적으로 요구하지 않는다(미설정이면 임베디드 PGlite + DB 세션).
-# 여기서 띄운 뒤 apps/bff/.env 에 아래 접속 문자열을 넣으면 프로덕션과 같은 경로로 돈다:
-#   DATABASE_URL=postgres://tooday:tooday@localhost:5432/tooday
+# BFF 개발 서버·테스트는 PostgreSQL이 필요하다. DATABASE_URL이 없으면 여기 띄운 DB로 붙는다
+# (개발 tooday, 테스트 tooday_test). Redis는 선택 — apps/bff/.env 에 넣을 때만 쓴다:
 #   REDIS_URL=redis://localhost:6379
 #
 # 사용:  bun run infra:up   /  infra:down  /  infra:logs  /  infra:reset

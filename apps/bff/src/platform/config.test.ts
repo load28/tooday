@@ -43,7 +43,7 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
     expect(config.bodyLimitBytes).toBe(100 * 1024);
   });
 
-  it('DATABASE_URL이 없으면 PGlite로 조용히 뜨지 않고 거부', () => {
+  it('DATABASE_URL이 없으면 개발용 로컬 DB로 조용히 붙지 않고 거부', () => {
     const error = loadError({ ...PROD_BASE, DATABASE_URL: undefined });
     expect(error).toBeInstanceOf(ConfigError);
     expect(error.message).toContain('DATABASE_URL');

@@ -12,7 +12,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.6.1",
     "@hono/trpc-server": "^0.4.2",
     "@tooday/shared": "workspace:*",
     "@trpc/server": "^11.36.1",

@@ -24,7 +24,7 @@ const IMPLEMENTATIONS: Implementation[] = [
     }),
   },
   {
-    name: 'sql(pglite)',
+    name: 'sql(postgres)',
     make: async ({ idleTtlMs, absoluteTtlMs }) => {
       const db = await testDatabase();
       return { users: new SqlUserStore(db), refreshTokens: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs }) };

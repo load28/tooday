@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # bff 전체 테스트를 실제 PostgreSQL·Redis에 붙여 돌리고, skip·todo가 1건이라도 있으면 실패한다 (T052 B).
-# 통합 테스트는 PG_TEST_URL·REDIS_TEST_URL이 없으면 조용히 skip되므로, "skip 0"을 단언해야 실제로 돌았다고 말할 수 있다.
+# Redis 통합 테스트는 REDIS_TEST_URL이 없으면 조용히 skip되므로, "skip 0"을 단언해야 실제로 돌았다고 말할 수 있다.
+# (PostgreSQL 테스트는 DB에 붙지 못하면 skip하지 않고 실패한다.)
 #
 # PG_TEST_URL은 테스트가 매번 TRUNCATE하는 버리는 전용 DB여야 한다(운영·개발 DB 금지).
 # 사용: PG_TEST_URL=postgres://... REDIS_TEST_URL=redis://... scripts/ci/bff-test-no-skip.sh

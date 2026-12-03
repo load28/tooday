@@ -19,7 +19,7 @@ export interface RefreshTokenStoreBundle {
 }
 
 export interface CreateRefreshTokenStoreDeps {
-  /** 설정 시 Redis, 미설정이면 DB 테이블 (DATABASE_URL의 postgres/pglite 선택과 같은 opt-in) */
+  /** 설정 시 Redis, 미설정이면 DB 테이블 */
   redisUrl: string | null;
   db: Kysely<DatabaseSchema>;
   idleTtlMs: number;

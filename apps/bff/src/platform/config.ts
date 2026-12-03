@@ -14,10 +14,8 @@ export interface BffConfig {
   refreshIdleTtlMs: number;
   /** 리프레시 절대 수명(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
   refreshAbsoluteTtlMs: number;
-  /** PostgreSQL 연결 문자열. 미설정이면 임베디드 PGlite(개발·테스트)로 동작한다. */
-  databaseUrl: string | null;
-  /** PGlite 데이터 디렉토리 — 'memory://'는 인메모리 */
-  pgliteDataDir: string;
+  /** PostgreSQL 연결 문자열. 프로덕션은 필수, 개발은 미설정이면 docker compose PostgreSQL을 쓴다. */
+  databaseUrl: string;
   pgPoolSize: number;
   // ── T051-A 인증·남용 방지 ──
   /** 클라이언트 IP 판별에 믿을 프록시 홉 수. 0이면 소켓 주소, N>0이면 X-Forwarded-For 오른쪽에서 N번째 값. */
@@ -124,6 +122,8 @@ function readQuota(env: Record<string, string | undefined>, name: string, fallba
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEV_JWT_SECRET = 'tooday-dev-insecure-jwt-secret-change-me';
+/** 개발 기본 DB — docker compose(`bun run infra:up`)의 PostgreSQL. */
+const DEV_DATABASE_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday';
 const MIN_JWT_SECRET_BYTES = 32;
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
@@ -238,8 +238,8 @@ function assertProductionConfig({
   databaseUrl: string | undefined;
 }): void {
   if (!databaseUrl) {
-    // 미설정이면 임베디드 PGlite(로컬 디스크)로 조용히 떠서 인스턴스마다 데이터가 갈라진다
-    throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 임베디드 PGlite로 뜨는 것을 막는다).');
+    // 미설정이면 개발 기본값(로컬 docker PostgreSQL)으로 조용히 붙으려 한다
+    throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).');
   }
   // T052 B: 프록시 홉 미설정을 0으로 넘겨짚으면 LB 뒤에서 모든 사용자가 LB IP 하나로 묶여
   // IP 한도를 나눠 쓴다(한 사람이 전체 로그인을 막을 수 있다). 직접 노출 배포는 0을 명시한다.
@@ -441,8 +441,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
     refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
     refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
-    databaseUrl: env.DATABASE_URL ?? null,
-    pgliteDataDir: env.BFF_PGLITE_DIR ?? '.data/pglite',
+    databaseUrl: nonEmpty(env.DATABASE_URL) ?? DEV_DATABASE_URL,
     pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl: env.REDIS_URL ?? null,
     logFormat:
