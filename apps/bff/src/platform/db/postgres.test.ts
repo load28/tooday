@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test';
 import { loadConfig } from '@bff/platform/config';
+import { pendingMigrations } from '@bff/platform/db/migrate';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { pgTestUrl, testDatabase } from '@bff/platform/db/testing';
 import { sql } from 'kysely';
@@ -45,6 +46,23 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     try {
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
       expect(shown.rows[0]?.statement_timeout).toBe('0');
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
+describe('pendingMigrations (T057)', () => {
+  beforeAll(() => testDatabase().then(() => {}));
+
+  it('모두 적용된 DB에서는 빈 목록', async () => {
+    const db = createPostgresDatabase({
+      url: pgTestUrl,
+      poolSize: 1,
+      timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    });
+    try {
+      expect(await pendingMigrations(db)).toEqual([]);
     } finally {
       await db.destroy();
     }

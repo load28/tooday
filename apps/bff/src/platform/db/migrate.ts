@@ -15,3 +15,14 @@ export async function migrateToLatest(db: Kysely<DatabaseSchema>): Promise<{ app
   }
   return { applied: (results ?? []).filter((r) => r.status === 'Success').map((r) => r.migrationName) };
 }
+
+/**
+ * T057: 이 코드가 아는 마이그레이션 중 DB에 아직 적용되지 않은 이름. 부팅 때 마이그레이션을 돌리지 않는
+ * 배포(마이그레이션은 배포 전 Job)에서, 스키마가 코드보다 뒤처졌는지 확인한다.
+ * DB에만 있는 더 새로운 마이그레이션(롤링 배포 중 옛 Pod)은 문제 삼지 않는다.
+ */
+export async function pendingMigrations(db: Kysely<DatabaseSchema>): Promise<string[]> {
+  const migrator = new Migrator({ db, provider: new StaticMigrationProvider() });
+  const migrations = await migrator.getMigrations();
+  return migrations.filter((m) => m.executedAt === undefined).map((m) => m.name);
+}

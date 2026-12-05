@@ -8,11 +8,17 @@ describe('loadRuntimeConfig', () => {
       idleTimeoutSeconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
       shutdownDrainDelayMs: 0,
       shutdownTimeoutMs: 20_000,
+      migrateOnBoot: true,
     });
   });
 
   test('프로덕션은 drain 지연 5초', () => {
     expect(loadRuntimeConfig({ NODE_ENV: 'production' }).shutdownDrainDelayMs).toBe(5_000);
+  });
+
+  test('프로덕션은 부팅 마이그레이션을 끈다 — 명시하면 켤 수 있다 (T057)', () => {
+    expect(loadRuntimeConfig({ NODE_ENV: 'production' }).migrateOnBoot).toBe(false);
+    expect(loadRuntimeConfig({ NODE_ENV: 'production', BFF_MIGRATE_ON_BOOT: 'true' }).migrateOnBoot).toBe(true);
   });
 
   test('유휴 제한은 Bun 상한 255초를 넘을 수 없다', () => {

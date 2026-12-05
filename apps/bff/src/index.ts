@@ -14,7 +14,7 @@ import { startTombstoneSweep } from '@bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
 import { loadConfig, productionConfigWarnings } from '@bff/platform/config';
 import { ConnectionLimiter } from '@bff/platform/connection-limiter';
-import { migrateToLatest } from '@bff/platform/db/migrate';
+import { migrateToLatest, pendingMigrations } from '@bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { createLogger } from '@bff/platform/logging';
 import { createRateLimiters } from '@bff/platform/rate-limit/create';
@@ -32,10 +32,21 @@ for (const warning of productionConfigWarnings()) {
 }
 
 const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize, timeouts: config.pgTimeouts });
+// T057: 개발은 부팅 때 적용한다. 프로덕션은 배포 전 Job(`bun run migrate`)이 적용하고, 여기서는 스키마가
+// 코드보다 뒤처졌는지만 확인한다. 롤링 배포 중 DB가 더 앞선 것(옛 Pod 재시작)은 허용한다.
 // 마이그레이션은 statement_timeout 없는 별도 연결로 돌린다(요청 풀 타임아웃 10초에 DDL이 끊기지 않게).
-const migrationDb = createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts });
-const { applied } = await migrateToLatest(migrationDb).finally(() => migrationDb.destroy());
-logger.info('database_ready', { migrationsApplied: applied });
+let applied: string[] = [];
+if (runtime.migrateOnBoot) {
+  const migrationDb = createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts });
+  ({ applied } = await migrateToLatest(migrationDb).finally(() => migrationDb.destroy()));
+} else {
+  const pending = await pendingMigrations(db);
+  if (pending.length > 0) {
+    logger.error('database_schema_behind', { pending });
+    throw new Error(`적용되지 않은 마이그레이션이 있다(${pending.join(', ')}). 배포 전 마이그레이션 Job을 먼저 돌린다.`);
+  }
+}
+logger.info('database_ready', { migrateOnBoot: runtime.migrateOnBoot, migrationsApplied: applied });
 
 // T052 C: argon2 동시성 제한 — 거절 로그는 1분에 한 번(공격 중 로그 폭주 방지)
 const PASSWORD_HASH_BUSY_LOG_INTERVAL_MS = 60 * 1000;

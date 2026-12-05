@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import {
   ConfigError,
+  DEV_DATABASE_URL,
   databaseUrlRequiresTls,
   LEGACY_ACCESS_COOKIE,
   LEGACY_REFRESH_COOKIE,
   loadConfig,
+  loadDatabaseUrl,
   PRODUCTION_ACCESS_COOKIE,
   PRODUCTION_REFRESH_COOKIE,
   productionConfigWarnings,
@@ -389,5 +391,13 @@ describe('BFF_LEGACY_COOKIE_FALLBACK (T052 B)', () => {
 
   it('개발에서는 기본이 켜져 있어도 경고하지 않는다', () => {
     expect(codes({ NODE_ENV: 'development' })).toEqual([]);
+  });
+});
+
+describe('loadDatabaseUrl (T057)', () => {
+  it('개발은 로컬 기본값, 프로덕션은 필수', () => {
+    expect(loadDatabaseUrl({})).toBe(DEV_DATABASE_URL);
+    expect(loadDatabaseUrl({ DATABASE_URL: 'postgres://h/db' })).toBe('postgres://h/db');
+    expect(() => loadDatabaseUrl({ NODE_ENV: 'production' })).toThrow(ConfigError);
   });
 });

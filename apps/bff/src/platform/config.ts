@@ -123,7 +123,18 @@ const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEV_JWT_SECRET = 'tooday-dev-insecure-jwt-secret-change-me';
 /** 개발 기본 DB — docker compose(`bun run infra:up`)의 PostgreSQL. */
-const DEV_DATABASE_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday';
+export const DEV_DATABASE_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday';
+
+/**
+ * T057: 마이그레이션 Job처럼 DB만 쓰는 진입점용. 전체 설정(JWT 시크릿 등)을 요구하지 않는다.
+ * 프로덕션은 DATABASE_URL 필수, 개발은 docker compose PostgreSQL.
+ */
+export function loadDatabaseUrl(env: Record<string, string | undefined> = process.env): string {
+  const url = nonEmpty(env.DATABASE_URL);
+  if (url) return url;
+  if (env.NODE_ENV === 'production') throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다.');
+  return DEV_DATABASE_URL;
+}
 const MIN_JWT_SECRET_BYTES = 32;
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 

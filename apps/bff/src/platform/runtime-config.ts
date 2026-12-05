@@ -1,4 +1,4 @@
-import { ConfigError } from '@bff/platform/config';
+import { ConfigError, readBooleanFlag } from '@bff/platform/config';
 
 /**
  * 프로세스 수명 설정(T056) — HTTP 서버·종료·부팅 단계. 요청 처리 설정(BffConfig)과 분리해
@@ -17,6 +17,11 @@ export interface RuntimeConfig {
   shutdownDrainDelayMs: number;
   /** 처리 중인 요청을 기다리는 최대 시간(ms). 넘으면 남은 연결을 끊는다. terminationGracePeriodSeconds보다 짧게 둔다. */
   shutdownTimeoutMs: number;
+  /**
+   * T057: 부팅 때 마이그레이션을 적용할지. 개발 기본 true, 프로덕션 기본 false — 프로덕션은 배포 전 Job(`bun run migrate`)이
+   * 한 번만 적용하고, Pod는 빠진 마이그레이션이 있으면 기동을 거부한다.
+   */
+  migrateOnBoot: boolean;
 }
 
 export const MAX_IDLE_TIMEOUT_SECONDS = 255;
@@ -42,5 +47,6 @@ export function loadRuntimeConfig(env: Record<string, string | undefined> = proc
     idleTimeoutSeconds,
     shutdownDrainDelayMs: readNumber(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', isProduction ? 5_000 : 0, 0),
     shutdownTimeoutMs: readNumber(env, 'BFF_SHUTDOWN_TIMEOUT_MS', 20_000, 0),
+    migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
   };
 }

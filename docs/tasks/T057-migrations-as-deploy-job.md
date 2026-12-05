@@ -1,8 +1,8 @@
 # T057 — DB 마이그레이션을 배포 단계 Job으로 분리 + 롤링 호환 규칙
 
-- 상태: 대기 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-05
-- 완료: -
+- 완료: 2026-12-05
 
 ## 배경
 
@@ -23,10 +23,10 @@
 
 ## 완료 기준
 
-- [ ] `bun run migrate`가 마이그레이션만 적용하고 종료
-- [ ] 프로덕션 부팅은 마이그레이션을 실행하지 않고, 빠진 마이그레이션이 있으면 기동 실패
-- [ ] DB가 앞선 경우 옛 코드도 기동
-- [ ] 테스트·typecheck 통과
+- [x] `bun run migrate`가 마이그레이션만 적용하고 종료
+- [x] 프로덕션 부팅은 마이그레이션을 실행하지 않고, 빠진 마이그레이션이 있으면 기동 실패
+- [x] DB가 앞선 경우 옛 코드도 기동
+- [x] 테스트·typecheck 통과
 
 ## 대화 기록
 
@@ -39,3 +39,6 @@
 ## 작업 로그
 
 - 2026-12-05: 태스크 생성.
+- 2026-12-05: `src/migrate.ts`(`bun run migrate`), `BFF_MIGRATE_ON_BOOT`, 부팅 시 `pendingMigrations` 확인,
+  `docs/conventions/db-migrations.md`. 검증: bff typecheck, bff test 483 pass / 24 skip / 0 fail,
+  `bun run migrate` 실행 → `migrations_applied applied=[]`, `BFF_MIGRATE_ON_BOOT=false`로 기동 → `database_ready migrateOnBoot=false`.

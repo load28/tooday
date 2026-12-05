@@ -1,0 +1,23 @@
+/**
+ * T057: 마이그레이션 전용 진입점 — 배포 전 쿠버네티스 Job(Argo CD PreSync 훅)이 한 번 돌린다.
+ * DB만 쓰므로 DATABASE_URL 외 설정(JWT 시크릿 등)을 요구하지 않는다. 성공하면 0, 실패하면 1로 끝난다.
+ */
+import { loadDatabaseUrl } from '@bff/platform/config';
+import { migrateToLatest } from '@bff/platform/db/migrate';
+import { createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
+import { createLogger } from '@bff/platform/logging';
+
+const logger = createLogger(process.env.NODE_ENV === 'production' ? 'json' : 'pretty');
+const db = createPostgresMigrationDatabase({
+  url: loadDatabaseUrl(),
+  timeouts: { statementTimeoutMs: 0, idleInTransactionTimeoutMs: 60_000, connectTimeoutMs: 10_000 },
+});
+try {
+  const { applied } = await migrateToLatest(db);
+  logger.info('migrations_applied', { applied });
+} catch (error) {
+  logger.error('migrations_failed', { message: error instanceof Error ? error.message : String(error) });
+  process.exitCode = 1;
+} finally {
+  await db.destroy();
+}
