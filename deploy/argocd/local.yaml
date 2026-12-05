@@ -1,0 +1,28 @@
+# 로컬 kind 클러스터용 Application(T068). GitHub 저장소의 local overlay를 동기화한다 —
+# 이미지(tooday-*:local)는 scripts/local-cluster.sh deploy가 kind에 미리 적재한다.
+# 비공개 저장소면 Argo CD에 저장소 자격 증명을 먼저 등록한다(argocd repo add).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tooday-local
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/load28/tooday.git
+    targetRevision: main
+    path: deploy/k8s/overlays/local
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tooday
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas

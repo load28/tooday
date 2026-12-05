@@ -1,8 +1,8 @@
 # T068 — 로컬 쿠버네티스 분산 환경 (kind + Argo CD)
 
-- 상태: 대기 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-05
-- 완료: -
+- 완료: 2026-12-05
 
 ## 배경
 
@@ -11,18 +11,19 @@ docker compose는 PostgreSQL·Redis만 띄운다.
 
 ## 작업 내용
 
-- kind 클러스터(`deploy/local/kind.yaml`)에 T062의 Kustomize base를 `local` overlay로 올린다. BFF·웹 각 2개 이상.
-- 클러스터 안에 PostgreSQL·Redis를 띄운다(운영의 RDS·ElastiCache 대역).
-- 로컬 이미지 빌드 → kind에 적재 → 배포를 스크립트 하나로(`scripts/local-cluster.sh up|deploy|down`).
-- Argo CD를 설치해 로컬 저장소 경로를 동기화하는 선택 경로도 둔다(GitOps 흐름 확인용).
-- 분산 동작 확인 절차(롤링 재시작 중 요청 유지, 다른 Pod 간 SSE 신호 전달)를 문서화한다.
+- `deploy/local/kind.yaml`: 컨트롤 플레인 + 워커 2대(존 라벨 `local-a`·`local-b`), 호스트 3000·3002 → NodePort.
+- `deploy/k8s/overlays/local`: base + 클러스터 안 PostgreSQL(StatefulSet)·Redis(`noeviction`), BFF·웹 각 3 Pod,
+  NodePort 서비스, 낮춘 자원 요청. http라 `NODE_ENV=development`지만 drain·배포 전 마이그레이션·Redis 공유는 운영과 같게 켠다.
+- `scripts/local-cluster.sh up|deploy|status|rollout|argocd|down`: 이미지 빌드 → kind 적재 → 인프라·설정 → 마이그레이션 Job 완료 대기 → 앱 롤아웃
+  (Argo CD sync wave 순서를 흉내 낸다). `rollout`은 요청을 보내며 BFF를 롤링 재시작해 실패 수를 센다.
+- `deploy/argocd/local.yaml`: 로컬 클러스터에서 GitHub main을 동기화하는 선택 경로.
 
 ## 완료 기준
 
-- [ ] `scripts/local-cluster.sh up`으로 클러스터·인프라·앱이 뜬다
-- [ ] BFF 2개 Pod가 Ready, `/ready` 200
-- [ ] 롤링 재시작 중 오류 없이 응답
-- [ ] 문서에 절차가 있다
+- [x] `scripts/local-cluster.sh up`으로 클러스터·인프라·앱이 뜬다
+- [x] BFF 2개 Pod가 Ready, `/ready` 200
+- [x] 롤링 재시작 중 오류 없이 응답
+- [x] 문서에 절차가 있다
 
 ## 대화 기록
 
@@ -41,3 +42,6 @@ docker compose는 PostgreSQL·Redis만 띄운다.
 ## 작업 로그
 
 - 2026-12-05: 태스크 생성.
+- 2026-12-05: kind 클러스터 `tooday`에서 확인 — BFF 3·웹 3 Pod Ready, 마이그레이션 Job 8개 적용 후 Complete,
+  `/ready` 200(`database: ok`), 웹 `/login` 200. 한 Pod의 SSE가 다른 Pod에서 만든 태스크 신호를 받음(이벤트 5 = 접속 1 + 생성 4,
+  생성 2건은 다른 Pod). `rollout`: 초당 약 20개 요청 216개 중 실패 0개. Argo CD 경로(`argocd`)는 GitHub 푸시 전이라 실행하지 않았다.
