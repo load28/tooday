@@ -15,7 +15,53 @@ interface StoredToken {
   superseded: boolean;
   /** 세션 패밀리 최초 발급 시각(ms). 배포 전 레코드에는 없을 수 있다 */
   sessionCreatedAt?: number;
+  /** T063: 회전된 시각(ms). 재사용 유예 판단에 쓴다. 배포 전 레코드에는 없을 수 있다 */
+  supersededAt?: number;
 }
+
+/**
+ * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
+ * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
+ * - 이미 회전된 토큰: 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(호출부가 세션 폐기).
+ * - 세션 키가 없으면(다른 Pod가 폐기) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
+ * - absolute 만료면 'expired'.
+ * 반환: { 상태, 저장 값(JSON), 새 토큰 idle TTL(ms) }.
+ * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
+ */
+const ROTATE_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return { 'missing', '', '0' } end
+local st = cjson.decode(raw)
+local now = tonumber(ARGV[1])
+local grace = tonumber(ARGV[2])
+local sessKey = ARGV[3] .. st.sessionId
+if st.superseded then
+  if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
+  return { 'reuse', raw, '0' }
+end
+if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
+local absolute = tonumber(st.absoluteExpiresAt)
+if absolute <= now then return { 'expired', raw, '0' } end
+st.superseded = true
+st.supersededAt = now
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 1 then ttl = 1 end
+redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
+local px = math.min(tonumber(ARGV[4]), absolute - now)
+if px < 1 then px = 1 end
+local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
+redis.call('SET', ARGV[5], nextValue, 'PX', px)
+local remainingAbsolute = absolute - now
+redis.call('SADD', sessKey, ARGV[6])
+redis.call('PEXPIRE', sessKey, remainingAbsolute)
+local userKey = ARGV[7] .. st.userId
+redis.call('SADD', userKey, st.sessionId)
+if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', userKey, remainingAbsolute) end
+return { 'rotated', raw, tostring(px) }
+`;
+
+/** T063: 동시 갱신 유예 기본값(ms). 같은 브라우저의 두 탭이 거의 동시에 회전해도 세션을 폐기하지 않는다. */
+export const DEFAULT_REFRESH_REUSE_GRACE_MS = 20_000;
 
 const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
@@ -37,6 +83,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   private readonly redis: RedisClient;
   private readonly idleTtlMs: number;
   private readonly absoluteTtlMs: number;
+  private readonly reuseGraceMs: number;
 
   /** 테스트 전용 — SMEMBERS 직후·SREM 전에 끼워 넣어 경합을 재현한다 */
   private readonly onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
@@ -45,16 +92,20 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     redis,
     idleTtlMs,
     absoluteTtlMs,
+    reuseGraceMs = 0,
     onAfterReadUserSessions,
   }: {
     redis: RedisClient;
     idleTtlMs: number;
     absoluteTtlMs: number;
+    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
+    reuseGraceMs?: number;
     onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
   }) {
     this.redis = redis;
     this.idleTtlMs = idleTtlMs;
     this.absoluteTtlMs = absoluteTtlMs;
+    this.reuseGraceMs = reuseGraceMs;
     this.onAfterReadUserSessions = onAfterReadUserSessions;
   }
 
@@ -77,37 +128,43 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
-    const raw = await this.redis.get(this.tokenKey(token));
-    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨.
-    if (!raw) return null;
+    const next = generateRefreshToken();
+    const nextHash = hashRefreshToken(next);
+    const reply = await this.redis.send('EVAL', [
+      ROTATE_SCRIPT,
+      '1',
+      this.tokenKey(token),
+      String(now),
+      String(this.reuseGraceMs),
+      SESSION_PREFIX,
+      String(this.idleTtlMs),
+      `${TOKEN_PREFIX}${nextHash}`,
+      nextHash,
+      USER_SESSIONS_PREFIX,
+    ]);
+    const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
+    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않는다.
+    if (status === 'missing' || status === 'grace' || status === 'revoked' || !raw) return null;
     const stored = JSON.parse(raw) as StoredToken;
-
-    // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
-    if (stored.superseded) {
+    // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
+    if (status === 'reuse') {
       await this.revokeSession(stored.sessionId);
       hooks?.onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
       return null;
     }
-    if (stored.absoluteExpiresAt <= now) {
+    if (status === 'expired') {
       await this.revokeSession(stored.sessionId);
       return null;
     }
-
-    // 옛 토큰은 지우지 않고 supersede 마킹만(남은 TTL 유지 → 재사용 탐지 창), 새 토큰은 같은 세션으로.
-    const remainingMs = await this.redis.pttl(this.tokenKey(token));
-    await this.redis.set(
-      this.tokenKey(token),
-      JSON.stringify({ ...stored, superseded: true } satisfies StoredToken),
-      'PX',
-      Math.max(1, remainingMs),
-    );
-    return this.write({
+    if (status !== 'rotated') throw new Error(`refresh rotate script returned an unexpected status: ${status}`);
+    return {
+      token: next,
       userId: stored.userId,
       sessionId: stored.sessionId,
+      expiresAt: now + Number(px),
       absoluteExpiresAt: stored.absoluteExpiresAt,
       sessionCreatedAt: stored.sessionCreatedAt ?? 0,
-      now,
-    });
+    };
   }
 
   async revoke(token: string): Promise<void> {

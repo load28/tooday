@@ -44,7 +44,7 @@
 | T015 | [날짜 라벨 포맷 shared/time.ts로 집중화](T015-date-format-centralize.md) | 낮음 | ✅ 완료 |
 | T016 | [소소한 통일 (캐스트 가드·내비게이션 API)](T016-minor-consistency.md) | 낮음 | ✅ 완료 |
 | T017 | [동기화 읽기 스냅샷 일관성 (영구 유실 버그)](T017-sync-read-snapshot-consistency.md) | 높음 | ✅ 완료 |
-| T018 | [리프레시 토큰 회전 원자성](T018-refresh-rotation-atomicity.md) | 높음 | ⬜ 대기 |
+| T018 | [리프레시 토큰 회전 원자성](T018-refresh-rotation-atomicity.md) | 높음 | ✅ 완료 |
 | T019 | [BFF 운영 견고화 (config 검증·장애 가시성)](T019-bff-operational-hardening.md) | 중간 | ⬜ 대기 |
 | T020 | [낙관적 뮤테이션 에러 표면화 + 라우트 에러 경계](T020-mutation-error-surfaces.md) | 중간 | ⬜ 대기 |
 | T021 | [계약 단일 선언 잔여 (드리프트 봉인)](T021-contract-single-declaration.md) | 중간 | ⬜ 대기 |
@@ -88,7 +88,7 @@
 | T060 | [SSE 사용자당 연결 제한을 전체 Pod 기준으로](T060-global-sse-connection-limit.md) | 중간 | ✅ 완료 |
 | T061 | [DB 연결 예산과 풀 설정](T061-db-connection-budget.md) | 중간 | ✅ 완료 |
 | T062 | [컨테이너 이미지·쿠버네티스 매니페스트·Argo CD·ECR CI](T062-k8s-argocd-deploy.md) | 높음 | ⬜ 대기 |
-| T063 | [리프레시 토큰 회전 원자화와 동시 갱신 유예](T063-atomic-refresh-rotation.md) | 높음 | ⬜ 대기 |
+| T063 | [리프레시 토큰 회전 원자화와 동시 갱신 유예](T063-atomic-refresh-rotation.md) | 높음 | ✅ 완료 |
 | T064 | [액세스 토큰 시계 오차 허용](T064-jwt-clock-skew.md) | 높음 | ⬜ 대기 |
 | T065 | [Redis 장애 내성과 클라이언트 오판 방지](T065-redis-outage-resilience.md) | 높음 | ⬜ 대기 |
 | T066 | [생성 요청 멱등성과 가입 경합](T066-idempotent-create-and-signup-race.md) | 중간 | ⬜ 대기 |

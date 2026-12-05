@@ -87,6 +87,7 @@ const {
   db,
   idleTtlMs: config.refreshIdleTtlMs,
   absoluteTtlMs: config.refreshAbsoluteTtlMs,
+  reuseGraceMs: config.refreshReuseGraceMs,
 });
 logger.info('refresh_token_store_ready', { backend });
 // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.

@@ -14,6 +14,11 @@ export interface BffConfig {
   refreshIdleTtlMs: number;
   /** 리프레시 절대 수명(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
   refreshAbsoluteTtlMs: number;
+  /**
+   * T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절).
+   * 같은 브라우저의 여러 탭·롤링 배포 뒤 재접속이 동시에 갱신해도 로그아웃되지 않게 한다. 생략하면 저장소 기본값(20초).
+   */
+  refreshReuseGraceMs?: number;
   /** PostgreSQL 연결 문자열. 프로덕션은 필수, 개발은 미설정이면 docker compose PostgreSQL을 쓴다. */
   databaseUrl: string;
   pgPoolSize: number;
@@ -462,6 +467,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
     refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
     refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
+    refreshReuseGraceMs: readNonNegativeNumber(env, 'BFF_REFRESH_REUSE_GRACE_MS', 20 * SECOND_MS),
     databaseUrl: nonEmpty(env.DATABASE_URL) ?? DEV_DATABASE_URL,
     pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl: env.REDIS_URL ?? null,

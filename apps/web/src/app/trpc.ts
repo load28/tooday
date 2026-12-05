@@ -57,22 +57,60 @@ export class RefreshThrottledError extends Error {
 
 // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
 let inflightRefresh: Promise<boolean> | null = null;
+
+/** T063: 탭 간 갱신 조율 — 마지막으로 갱신에 성공한 시각을 같은 출처의 모든 탭이 본다. */
+const REFRESHED_AT_KEY = 'tooday:refreshed-at';
+const REFRESH_LOCK_NAME = 'tooday:refresh';
+
+function lastRefreshedAt(): number {
+  try {
+    return Number(window.localStorage.getItem(REFRESHED_AT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function markRefreshed(): void {
+  try {
+    window.localStorage.setItem(REFRESHED_AT_KEY, String(Date.now()));
+  } catch {
+    // 저장소를 못 쓰면(사파리 사생활 보호 등) 탭 간 조율만 빠진다. 서버 유예가 남는다.
+  }
+}
+
+/** 같은 출처의 모든 탭에서 하나씩만 실행한다. Web Locks가 없으면 그대로 실행한다. */
+function withRefreshLock<T>(work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  return locks ? locks.request(REFRESH_LOCK_NAME, work) : work();
+}
+
 /**
  * 액세스 만료 시 refresh(회전)를 한 번만 내보내는 single-flight. tRPC의 fetchWithRefresh와
  * SSE 채널(task-events)이 이 함수를 공유해 refresh 경로가 두 벌로 갈라지지 않게 한다.
+ *
+ * T063: 탭 사이에서도 하나만 보낸다. 쿠키는 탭이 공유하므로, 잠금을 기다리는 사이 다른 탭이 갱신했다면
+ * 다시 보내지 않고 성공으로 본다. 같은 리프레시 토큰을 두 탭이 거의 동시에 보내면 늦은 쪽이 재사용으로
+ * 오인돼 세션이 폐기될 수 있다(서버는 짧은 유예로 막지만 회전 자체는 거절한다).
  */
 export function refreshSession(): Promise<boolean> {
-  inflightRefresh ??= fetch(refreshUrl(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
-    credentials: 'include',
+  const requestedAt = Date.now();
+  inflightRefresh ??= withRefreshLock(async () => {
+    if (lastRefreshedAt() >= requestedAt) return true;
+    const res = await fetch(refreshUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
+      credentials: 'include',
+    });
+    // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
+    if (res.status === 429) throw new RefreshThrottledError();
+    if (res.ok) {
+      markRefreshed();
+      return true;
+    }
+    // 서버 유예로 거절됐지만 그 사이 다른 탭이 갱신을 마쳤다 — 쿠키는 이미 새것이다.
+    return lastRefreshedAt() >= requestedAt;
   })
-    .then((res) => {
-      // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
-      if (res.status === 429) throw new RefreshThrottledError();
-      return res.ok;
-    })
     .catch((error: unknown) => {
       if (error instanceof RefreshThrottledError) throw error;
       return false;

@@ -6,7 +6,7 @@ import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import type { User } from '@tooday/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql, type Transaction } from 'kysely';
 
 export class SqlUserStore implements UserStore {
   /** hasher — argon2 동시성 제한(T052 C). 운영 조립은 제한된 구현을 넣는다 */
@@ -76,15 +76,38 @@ export class SqlUserStore implements UserStore {
   }
 }
 
+/**
+ * T063: 세션 단위 트랜잭션 잠금. 두 정수 키 형식으로 사용자별 쓰기 잠금(단일 bigint)·주기 작업 잠금(7001)과 키 공간을 나눈다.
+ */
+const SESSION_LOCK_NAMESPACE = 7002;
+
+async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId}))`.execute(tx);
+}
+
 export class SqlRefreshTokenStore implements RefreshTokenStore {
   private readonly db: Kysely<DatabaseSchema>;
   private readonly idleTtlMs: number;
   private readonly absoluteTtlMs: number;
 
-  constructor({ db, idleTtlMs, absoluteTtlMs }: { db: Kysely<DatabaseSchema>; idleTtlMs: number; absoluteTtlMs: number }) {
+  private readonly reuseGraceMs: number;
+
+  constructor({
+    db,
+    idleTtlMs,
+    absoluteTtlMs,
+    reuseGraceMs = 0,
+  }: {
+    db: Kysely<DatabaseSchema>;
+    idleTtlMs: number;
+    absoluteTtlMs: number;
+    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
+    reuseGraceMs?: number;
+  }) {
     this.db = db;
     this.idleTtlMs = idleTtlMs;
     this.absoluteTtlMs = absoluteTtlMs;
+    this.reuseGraceMs = reuseGraceMs;
   }
 
   async issue(userId: string): Promise<RefreshToken> {
@@ -101,46 +124,68 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
+  /**
+   * T063: 회전은 세션 단위 advisory lock 안에서 한다. 같은 세션의 회전·폐기가 서로를 기다리므로
+   * 동시 회전 둘이 모두 성공하지 않고, 폐기 직후 회전이 새 토큰을 써서 세션을 되살리지 않는다.
+   * supersede는 `superseded_at IS NULL` 가드를 건 UPDATE라 한 번만 성공한다.
+   */
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
-    const now = Date.now();
-    const row = await this.db
+    const hash = hashRefreshToken(token);
+    const found = await this.db
       .selectFrom('refresh_tokens')
-      .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at', 'session_created_at'])
-      .where('token_hash', '=', hashRefreshToken(token))
+      .select('session_id')
+      .where('token_hash', '=', hash)
       .executeTakeFirst();
-    if (!row) return null;
+    if (!found) return null;
 
-    // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
-    if (row.superseded_at !== null) {
-      await this.revokeSession(row.session_id);
-      hooks?.onReuseDetected?.({ userId: row.user_id, sessionId: row.session_id });
-      return null;
-    }
+    let reuse: { userId: string; sessionId: string } | null = null;
+    const next = await this.db.transaction().execute(async (tx) => {
+      await lockSession(tx, found.session_id);
+      const now = Date.now();
+      const row = await tx
+        .selectFrom('refresh_tokens')
+        .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at', 'session_created_at'])
+        .where('token_hash', '=', hash)
+        .executeTakeFirst();
+      // 잠금을 기다리는 사이 다른 Pod가 세션을 폐기했다
+      if (!row) return null;
 
-    if (row.expires_at.getTime() <= now || row.absolute_expires_at.getTime() <= now) {
-      await this.db.deleteFrom('refresh_tokens').where('token_hash', '=', hashRefreshToken(token)).execute();
-      return null;
-    }
+      if (row.superseded_at !== null) {
+        // 유예 안의 재제시(같은 브라우저의 동시 갱신)는 세션을 유지하고 회전만 거절한다.
+        if (now - row.superseded_at.getTime() < this.reuseGraceMs) return null;
+        // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
+        await tx.deleteFrom('refresh_tokens').where('session_id', '=', row.session_id).execute();
+        reuse = { userId: row.user_id, sessionId: row.session_id };
+        return null;
+      }
 
-    // idle는 슬라이딩(now+idle)하되 absolute 캡을 넘지 못한다. 세션은 유지.
-    const next: RefreshToken = {
-      token: generateRefreshToken(),
-      userId: row.user_id,
-      sessionId: row.session_id,
-      expiresAt: Math.min(now + this.idleTtlMs, row.absolute_expires_at.getTime()),
-      absoluteExpiresAt: row.absolute_expires_at.getTime(),
-      sessionCreatedAt: row.session_created_at.getTime(),
-    };
-    // 옛 토큰 supersede 마킹 + 새 토큰 발급을 한 트랜잭션으로 — 회전은 원자적이어야 한다.
-    // (옛 토큰은 지우지 않고 남겨 재사용 탐지에 쓰고, 만료 시 스윕이 청소한다.)
-    await this.db.transaction().execute(async (tx) => {
-      await tx
+      if (row.expires_at.getTime() <= now || row.absolute_expires_at.getTime() <= now) {
+        await tx.deleteFrom('refresh_tokens').where('token_hash', '=', hash).execute();
+        return null;
+      }
+
+      // idle는 슬라이딩(now+idle)하되 absolute 캡을 넘지 못한다. 세션은 유지.
+      const rotated: RefreshToken = {
+        token: generateRefreshToken(),
+        userId: row.user_id,
+        sessionId: row.session_id,
+        expiresAt: Math.min(now + this.idleTtlMs, row.absolute_expires_at.getTime()),
+        absoluteExpiresAt: row.absolute_expires_at.getTime(),
+        sessionCreatedAt: row.session_created_at.getTime(),
+      };
+      // 옛 토큰은 지우지 않고 supersede 마킹만 한다(재사용 탐지용, 만료 시 스윕이 청소).
+      const marked = await tx
         .updateTable('refresh_tokens')
         .set({ superseded_at: new Date(now) })
-        .where('token_hash', '=', hashRefreshToken(token))
-        .execute();
-      await tx.insertInto('refresh_tokens').values(this.toRow(next)).execute();
+        .where('token_hash', '=', hash)
+        .where('superseded_at', 'is', null)
+        .returning('token_hash')
+        .executeTakeFirst();
+      if (!marked) return null;
+      await tx.insertInto('refresh_tokens').values(this.toRow(rotated)).execute();
+      return rotated;
     });
+    if (reuse) hooks?.onReuseDetected?.(reuse);
     return next;
   }
 
@@ -181,7 +226,11 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   }
 
   private async revokeSession(sessionId: string): Promise<void> {
-    await this.db.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
+    // T063: 회전과 같은 세션 잠금 — 진행 중인 회전이 끝난 뒤 그 새 토큰까지 함께 지운다.
+    await this.db.transaction().execute(async (tx) => {
+      await lockSession(tx, sessionId);
+      await tx.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
+    });
   }
 
   private toRow(token: RefreshToken) {

@@ -13,8 +13,20 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     redis = await testRedis(); // 전용 test DB를 FLUSHDB로 비워 테스트 간 격리
   });
 
-  const make = ({ idleTtlMs, absoluteTtlMs }: { idleTtlMs: number; absoluteTtlMs: number }) =>
-    new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs });
+  const make = ({
+    idleTtlMs,
+    absoluteTtlMs,
+    reuseGraceMs,
+  }: {
+    idleTtlMs: number;
+    absoluteTtlMs: number;
+    reuseGraceMs?: number;
+  }) => new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs });
+  const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+  const makeStores = async (options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) => ({
+    users: null,
+    refreshTokens: make(options),
+  });
 
   it('발급 후 회전하면 새 토큰을 주고 옛 토큰을 폐기한다', async () => {
     const store = make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
@@ -116,5 +128,44 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).revokeAllForUser(USER_ID);
     expect(await store.isSessionLive(concurrent.sessionId)).toBe(false);
     expect(await store.rotate(concurrent.token)).toBeNull();
+  });
+  describe('동시 회전 (T063)', () => {
+    it('같은 토큰을 동시에 두 번 회전하면 하나만 성공하고 세션은 살아 있다(유예 안)', async () => {
+      const { refreshTokens } = await makeStores({ ...LONG, reuseGraceMs: 20_000 });
+      const user = await Promise.resolve({ id: USER_ID });
+      const t1 = await refreshTokens.issue(user.id);
+      const detected: unknown[] = [];
+      const results = await Promise.all([
+        refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+        refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+      ]);
+      const winners = results.filter((r) => r !== null);
+      expect(winners).toHaveLength(1);
+      expect(detected).toEqual([]);
+      expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(true);
+      // 이긴 쪽의 새 토큰은 계속 회전된다
+      expect(await refreshTokens.rotate(winners[0]?.token ?? '')).not.toBeNull();
+    });
+
+    it('유예가 지난 재사용은 세션을 폐기한다', async () => {
+      const { refreshTokens } = await makeStores({ ...LONG, reuseGraceMs: 50 });
+      const user = await Promise.resolve({ id: USER_ID });
+      const t1 = await refreshTokens.issue(user.id);
+      expect(await refreshTokens.rotate(t1.token)).not.toBeNull();
+      await Bun.sleep(80);
+      expect(await refreshTokens.rotate(t1.token)).toBeNull();
+      expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
+    });
+
+    it('회전과 폐기가 겹쳐도 폐기된 세션이 되살아나지 않는다', async () => {
+      const { refreshTokens } = await makeStores(LONG);
+      const user = await Promise.resolve({ id: USER_ID });
+      for (let i = 0; i < 10; i += 1) {
+        const t1 = await refreshTokens.issue(user.id);
+        const [rotated] = await Promise.all([refreshTokens.rotate(t1.token), refreshTokens.revoke(t1.token)]);
+        expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
+        if (rotated) expect(await refreshTokens.rotate(rotated.token)).toBeNull();
+      }
+    });
   });
 });

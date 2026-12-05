@@ -98,9 +98,16 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   private readonly idleTtlMs: number;
   private readonly absoluteTtlMs: number;
 
-  constructor({ idleTtlMs, absoluteTtlMs }: { idleTtlMs: number; absoluteTtlMs: number }) {
+  private readonly reuseGraceMs: number;
+
+  constructor({
+    idleTtlMs,
+    absoluteTtlMs,
+    reuseGraceMs = 0,
+  }: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) {
     this.idleTtlMs = idleTtlMs;
     this.absoluteTtlMs = absoluteTtlMs;
+    this.reuseGraceMs = reuseGraceMs;
   }
 
   async issue(userId: string): Promise<RefreshToken> {
@@ -122,8 +129,9 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     const current = this.tokens.get(token);
     if (!current) return null;
 
-    // 이미 회전된(supersede된) 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
+    // 이미 회전된(supersede된) 토큰의 재제시. 유예 안이면 회전만 거절(T063), 지나면 탈취 신호 → 세션 전체 무효화.
     if (current.supersededAt !== null) {
+      if (now - current.supersededAt < this.reuseGraceMs) return null;
       this.revokeSession(current.sessionId);
       hooks?.onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;
