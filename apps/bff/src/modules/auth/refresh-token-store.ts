@@ -2,7 +2,7 @@ import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '@bff/mod
 import { SqlRefreshTokenStore } from '@bff/modules/auth/adapters/sql';
 import type { RefreshTokenStore } from '@bff/modules/auth/ports';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { RedisClient } from 'bun';
+import { createRedisClient } from '@bff/platform/redis/client';
 import type { Kysely } from 'kysely';
 
 export type RefreshTokenBackend = 'redis' | 'sql';
@@ -41,7 +41,7 @@ export function createRefreshTokenStore({
 }: CreateRefreshTokenStoreDeps): RefreshTokenStoreBundle {
   if (redisUrl) {
     return {
-      store: new RedisRefreshTokenStore({ redis: new RedisClient(redisUrl), idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+      store: new RedisRefreshTokenStore({ redis: createRedisClient(redisUrl), idleTtlMs, absoluteTtlMs, reuseGraceMs }),
       backend: 'redis',
       needsExpirySweep: false,
     };

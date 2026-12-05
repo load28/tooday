@@ -27,6 +27,19 @@ describe('FailoverRateLimiter — Redis 장애 처리', () => {
     expect(errors).toEqual(['memory', 'memory', 'memory']);
   });
 
+  it('메모리 대체 한도는 예상 Pod 수로 나눈다 (T065)', async () => {
+    const limiter = new FailoverRateLimiter({
+      primary: brokenRedis,
+      mode: 'memory',
+      fallback: new MemoryRateLimiter(),
+      onError: () => {},
+      fallbackLimitDivisor: 3,
+    });
+    // 한도 10 / Pod 3 → Pod마다 3
+    for (let i = 0; i < 3; i += 1) expect((await limiter.hit('loginIp:2.2.2.2', 10, 60_000)).allowed).toBe(true);
+    expect((await limiter.hit('loginIp:2.2.2.2', 10, 60_000)).allowed).toBe(false);
+  });
+
   it("'open' 모드(그 외 tRPC)는 통과시키고 오류를 알린다", async () => {
     const errors: string[] = [];
     const limiter = new FailoverRateLimiter({ primary: brokenRedis, mode: 'open', onError: (_e, mode) => errors.push(mode) });

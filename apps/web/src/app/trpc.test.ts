@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RefreshThrottledError, refreshSession } from '@/app/trpc';
+import { RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
 
 function mockFetch(status: number) {
   const fetchMock = vi.fn(async () => new Response(null, { status }));
@@ -74,5 +74,27 @@ describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
       }),
     );
     await expect(refreshSession()).resolves.toBe(true);
+  });
+});
+
+describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)', () => {
+  it('5xx면 RefreshUnavailableError', async () => {
+    mockFetch(503);
+    await expect(refreshSession()).rejects.toBeInstanceOf(RefreshUnavailableError);
+  });
+
+  it('네트워크 오류면 RefreshUnavailableError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    await expect(refreshSession()).rejects.toBeInstanceOf(RefreshUnavailableError);
+  });
+
+  it('403은 세션 상실(false)', async () => {
+    mockFetch(403);
+    await expect(refreshSession()).resolves.toBe(false);
   });
 });

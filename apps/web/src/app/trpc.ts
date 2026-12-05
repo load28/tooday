@@ -55,6 +55,17 @@ export class RefreshThrottledError extends Error {
   }
 }
 
+/**
+ * T065: 리프레시를 판단할 수 없음(BFF 5xx·네트워크 오류). 세션이 죽었다는 뜻이 아니다 —
+ * Redis·DB 장애나 배포 중 순간 오류로 모든 사용자를 로그인 화면으로 보내지 않게 세션 상실과 구분한다.
+ */
+export class RefreshUnavailableError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('refresh unavailable', options);
+    this.name = 'RefreshUnavailableError';
+  }
+}
+
 // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
 let inflightRefresh: Promise<boolean> | null = null;
 
@@ -96,14 +107,21 @@ export function refreshSession(): Promise<boolean> {
   const requestedAt = Date.now();
   inflightRefresh ??= withRefreshLock(async () => {
     if (lastRefreshedAt() >= requestedAt) return true;
-    const res = await fetch(refreshUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
-      credentials: 'include',
-    });
+    let res: Response;
+    try {
+      res = await fetch(refreshUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
+        credentials: 'include',
+      });
+    } catch (error) {
+      throw new RefreshUnavailableError({ cause: error });
+    }
     // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
     if (res.status === 429) throw new RefreshThrottledError();
+    // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
+    if (res.status >= 500) throw new RefreshUnavailableError();
     if (res.ok) {
       markRefreshed();
       return true;
@@ -112,7 +130,7 @@ export function refreshSession(): Promise<boolean> {
     return lastRefreshedAt() >= requestedAt;
   })
     .catch((error: unknown) => {
-      if (error instanceof RefreshThrottledError) throw error;
+      if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) throw error;
       return false;
     })
     .finally(() => {
@@ -140,8 +158,8 @@ async function fetchWithRefresh(
   try {
     refreshed = await refreshSession();
   } catch (error) {
-    // 리프레시 한도(429): 세션 상실이 아니므로 게이트를 비우지 않고 원래 401을 돌려준다
-    if (error instanceof RefreshThrottledError) return res;
+    // 리프레시 한도(429)·서버 장애(5xx·네트워크): 세션 상실이 아니므로 게이트를 비우지 않고 원래 401을 돌려준다
+    if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) return res;
     throw error;
   }
   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');

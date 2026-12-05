@@ -20,10 +20,10 @@ import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/pl
 import { createLogger } from '@bff/platform/logging';
 import { createRateLimiters } from '@bff/platform/rate-limit/create';
 import { createReadiness } from '@bff/platform/readiness';
+import { createRedisClient } from '@bff/platform/redis/client';
 import { createSyncBroker } from '@bff/platform/redis-sync-broker';
 import { loadRuntimeConfig } from '@bff/platform/runtime-config';
 import { RedisSseSlotStore } from '@bff/platform/sse-slots';
-import { RedisClient } from 'bun';
 import { sql } from 'kysely';
 
 const config = loadConfig();
@@ -69,7 +69,7 @@ const passwordHasher = createBoundedPasswordHasher({
 
 // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
 const sessionCutoffCache = config.redisUrl
-  ? new RedisSessionCutoffCache(new RedisClient(config.redisUrl), config.sessionCutoffCacheTtlMs)
+  ? new RedisSessionCutoffCache(createRedisClient(config.redisUrl), config.sessionCutoffCacheTtlMs)
   : new LruSessionCutoffCache({ ttlMs: config.sessionCutoffCacheTtlMs });
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
 logger.info('session_cutoff_cache_ready', { backend: config.redisUrl ? 'redis' : 'memory' });
@@ -99,7 +99,11 @@ const stopRefreshTokenSweep = needsExpirySweep
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
 const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob });
 
-const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({ redisUrl: config.redisUrl, logger });
+const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
+  redisUrl: config.redisUrl,
+  logger,
+  expectedReplicas: runtime.expectedReplicas,
+});
 logger.info('rate_limiter_ready', { backend: rateLimitBackend });
 
 // T052-A: 동기화 신호·세션 폐기 브로드캐스트(Redis 있으면 pub/sub 채널 `sync`, 없으면 인메모리)
@@ -113,7 +117,7 @@ logger.info('sync_broker_ready', { backend: syncBackend });
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
 const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
-const sseSlots = config.redisUrl ? new RedisSseSlotStore(new RedisClient(config.redisUrl)) : undefined;
+const sseSlots = config.redisUrl ? new RedisSseSlotStore(createRedisClient(config.redisUrl)) : undefined;
 const readiness = createReadiness([
   {
     name: 'database',

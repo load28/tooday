@@ -1,8 +1,8 @@
 # T065 — Redis 장애 내성과 클라이언트 오판 방지
 
-- 상태: 대기 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-05
-- 완료: -
+- 완료: 2026-12-05
 
 ## 배경
 
@@ -16,15 +16,19 @@
 ## 작업 내용
 
 - 웹: refresh 응답이 401/403일 때만 세션 상실. 5xx·네트워크 오류는 오류로 던져 재시도·화면 오류로 처리한다.
-- BFF: Redis 클라이언트를 하나의 팩토리에서 만들고 재연결을 무제한으로 둔다. 인증 저장소의 Redis 명령에 타임아웃(기본 1초)을 건다.
+- BFF: Redis 클라이언트를 팩토리(`platform/redis/client.ts`)에서 만들고 재연결을 무제한으로 둔다. 모든 명령에 응답 상한(1초)을 건다
+  (Proxy로 Promise를 돌려주는 메서드를 감싼다. 연결·구독 메서드는 제외).
+  - 기각: `enableOfflineQueue: false` — 확인해 보니 첫 명령이 연결 전이라 바로 실패한다(`Connection is closed and offline queue is disabled`).
+- readiness(`/ready`)에는 Redis를 넣지 않는다. 넣으면 Redis 장애 하나가 모든 Pod를 동시에 빼 전면 장애가 된다(T056).
+- 세션 라이브니스는 Redis 오류 때 계속 거절(fail-closed)한다. 보안 경계라 바꾸지 않는다. 대신 클라이언트가 그 동안 로그아웃하지 않는다.
 - 레이트 리밋 메모리 대체 한도를 `BFF_EXPECTED_REPLICAS`로 나눈다(기본 1).
 
 ## 완료 기준
 
-- [ ] refresh 5xx에 로그아웃하지 않는다(web test)
-- [ ] Redis 명령이 제한 시간 안에 실패한다
-- [ ] 대체 한도가 Pod 수로 나뉜다
-- [ ] 테스트 통과
+- [x] refresh 5xx에 로그아웃하지 않는다(web test)
+- [x] Redis 명령이 제한 시간 안에 실패한다
+- [x] 대체 한도가 Pod 수로 나뉜다
+- [x] 테스트 통과
 
 ## 대화 기록
 
@@ -39,3 +43,6 @@
 ## 작업 로그
 
 - 2026-12-05: 태스크 생성.
+- 2026-12-05: Redis 클라이언트 팩토리(무제한 재연결·명령 1초 상한), 레이트 리밋 대체 한도 ÷ `BFF_EXPECTED_REPLICAS`,
+  웹 `RefreshUnavailableError`(5xx·네트워크). 검증: 명령 상한 단위 테스트, 대체 한도 테스트, web test 136 pass,
+  `scripts/ci/bff-test-no-skip.sh` 529 pass / 0 skip / 0 fail.

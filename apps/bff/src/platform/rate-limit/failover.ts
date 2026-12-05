@@ -6,6 +6,11 @@ export interface FailoverRateLimiterDeps {
   /** mode가 'memory'일 때 장애 동안 대신 셀 리미터 */
   fallback?: RateLimiter;
   onError: (error: unknown, mode: RateLimitFailureMode) => void;
+  /**
+   * T065: 메모리 대체 한도를 이 수로 나눈다(예상 Pod 수). 대체 카운트는 Pod마다 따로라 나누지 않으면
+   * Redis 장애 동안 실제 한도가 Pod 수배가 된다. 기본 1.
+   */
+  fallbackLimitDivisor?: number;
 }
 
 /**
@@ -26,7 +31,8 @@ export class FailoverRateLimiter implements RateLimiter {
     } catch (error) {
       this.deps.onError(error, this.deps.mode);
       if (this.deps.mode === 'memory' && this.deps.fallback) {
-        return this.deps.fallback.hit(key, limit, windowMs);
+        const divisor = Math.max(1, this.deps.fallbackLimitDivisor ?? 1);
+        return this.deps.fallback.hit(key, Math.max(1, Math.floor(limit / divisor)), windowMs);
       }
       return { allowed: true, retryAfterMs: 0 };
     }

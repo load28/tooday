@@ -26,7 +26,7 @@ export function subscribeTaskEvents(listener: () => void, onSessionLost: () => v
           else onSessionLost();
         },
         () => {
-          // 리프레시 한도(429) — 세션 상실이 아니다. 잠시 뒤 다시 붙는다(재접속 시 인증 재확인).
+          // 리프레시 한도(429)·서버 장애(5xx·네트워크, T065) — 세션 상실이 아니다. 잠시 뒤 다시 붙는다(재접속 시 인증 재확인).
           if (closed) return;
           setTimeout(() => {
             if (!closed) {

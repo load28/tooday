@@ -3,7 +3,7 @@ import { FailoverRateLimiter } from '@bff/platform/rate-limit/failover';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
 import { RedisRateLimiter } from '@bff/platform/rate-limit/redis';
-import { RedisClient } from 'bun';
+import { createRedisClient } from '@bff/platform/redis/client';
 
 const BACKEND_ERROR_LOG_INTERVAL_MS = 60 * 1000;
 
@@ -52,19 +52,28 @@ export interface RateLimitersBundle {
 export function createRateLimiters({
   redisUrl,
   logger,
+  expectedReplicas = 1,
 }: {
   redisUrl: string | null;
   logger: Pick<Logger, 'warn'>;
+  /** T065: Redis 장애 때 메모리 대체 한도를 나눌 예상 Pod 수 */
+  expectedReplicas?: number;
 }): RateLimitersBundle {
   if (!redisUrl) {
     const memory = new MemoryRateLimiter();
     return { limiters: { memory, open: memory }, backend: 'memory' };
   }
-  const primary = new RedisRateLimiter(new RedisClient(redisUrl));
+  const primary = new RedisRateLimiter(createRedisClient(redisUrl));
   const onError = throttleBackendErrorLog({ logger });
   return {
     limiters: {
-      memory: new FailoverRateLimiter({ primary, mode: 'memory', fallback: new MemoryRateLimiter(), onError }),
+      memory: new FailoverRateLimiter({
+        primary,
+        mode: 'memory',
+        fallback: new MemoryRateLimiter(),
+        onError,
+        fallbackLimitDivisor: expectedReplicas,
+      }),
       open: new FailoverRateLimiter({ primary, mode: 'open', onError }),
     },
     backend: 'redis',

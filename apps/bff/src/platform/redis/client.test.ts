@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'bun:test';
+import { RedisCommandTimeoutError, withCommandTimeout } from '@bff/platform/redis/client';
+
+describe('withCommandTimeout (T065)', () => {
+  const fake = {
+    fast: async () => 'ok',
+    hang: () => new Promise<string>(() => {}),
+    sync: () => 42,
+    connected: true,
+  };
+
+  it('제때 오는 응답은 그대로 돌려준다', async () => {
+    expect(await withCommandTimeout(fake, 50).fast()).toBe('ok');
+  });
+
+  it('응답이 없으면 상한 뒤 던진다', async () => {
+    await expect(withCommandTimeout(fake, 20).hang()).rejects.toBeInstanceOf(RedisCommandTimeoutError);
+  });
+
+  it('동기 메서드와 속성은 건드리지 않는다', () => {
+    const client = withCommandTimeout(fake, 20);
+    expect(client.sync()).toBe(42);
+    expect(client.connected).toBe(true);
+  });
+});

@@ -22,6 +22,11 @@ export interface RuntimeConfig {
    * 한 번만 적용하고, Pod는 빠진 마이그레이션이 있으면 기동을 거부한다.
    */
   migrateOnBoot: boolean;
+  /**
+   * T065: 예상 Pod 수(보통 HPA 최소값). Redis 장애로 레이트 리밋이 Pod별 메모리 카운트로 대체될 때
+   * 한도를 이 수로 나눠 전체 한도가 늘지 않게 한다. 기본 1.
+   */
+  expectedReplicas: number;
 }
 
 export const MAX_IDLE_TIMEOUT_SECONDS = 255;
@@ -48,5 +53,6 @@ export function loadRuntimeConfig(env: Record<string, string | undefined> = proc
     shutdownDrainDelayMs: readNumber(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', isProduction ? 5_000 : 0, 0),
     shutdownTimeoutMs: readNumber(env, 'BFF_SHUTDOWN_TIMEOUT_MS', 20_000, 0),
     migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
+    expectedReplicas: readNumber(env, 'BFF_EXPECTED_REPLICAS', 1, 1),
   };
 }

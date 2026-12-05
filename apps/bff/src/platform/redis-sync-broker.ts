@@ -1,4 +1,5 @@
 import type { Logger } from '@bff/platform/logging';
+import { createRedisClient } from '@bff/platform/redis/client';
 import {
   InMemorySyncBroker,
   type SessionRevocationBus,
@@ -283,7 +284,7 @@ export async function createSyncBroker({
 }): Promise<SyncBrokerBundle> {
   if (!redisUrl) return { broker: new InMemorySyncBroker(), backend: 'memory', close: async () => {} };
   const broker = new RedisSyncBroker({
-    publisher: new RedisClient(redisUrl),
+    publisher: createRedisClient(redisUrl),
     // 구독 연결은 끊겨도 계속 다시 붙어야 한다(기본 재시도 10회로는 긴 장애 뒤 영영 끊긴다).
     // 그래도 클라이언트가 포기하면 start()의 점검 주기가 SUBSCRIBE로 다시 연결한다.
     subscriber: new RedisClient(redisUrl, { maxRetries: MAX_SUBSCRIBER_RETRIES }),

@@ -9,6 +9,7 @@ describe('loadRuntimeConfig', () => {
       shutdownDrainDelayMs: 0,
       shutdownTimeoutMs: 20_000,
       migrateOnBoot: true,
+      expectedReplicas: 1,
     });
   });
 
