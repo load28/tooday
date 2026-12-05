@@ -35,6 +35,10 @@ export class InMemoryUserStore implements UserStore {
       passwordHash: await this.hasher.hash(password),
       sessionsValidAfter: null,
     };
+    // 해시를 기다리는 사이 같은 이메일 가입이 끝났을 수 있다 — DB의 유니크 제약과 같은 결과를 낸다(T066).
+    if (this.idByEmail.has(normalizedEmail)) {
+      throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
+    }
     this.byId.set(record.id, record);
     this.idByEmail.set(normalizedEmail, record.id);
     return toUser(record);

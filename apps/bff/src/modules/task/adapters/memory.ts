@@ -135,10 +135,15 @@ export class InMemoryProjectStore implements ProjectStore {
     return record && record.userId === userId && !record.deleted ? toProject(record) : null;
   }
 
-  async create({ userId, name, color }: CreateProjectInput): Promise<Project> {
+  async create({ userId, id, name, color }: CreateProjectInput): Promise<Project> {
+    const existing = id === undefined ? undefined : this.byId.get(id);
+    if (existing) {
+      if (existing.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+      return toProject(existing);
+    }
     assertBelowQuota(this.byId.values(), userId, this.quota);
     const record: ProjectRecord = {
-      id: newId(),
+      id: id ?? newId(),
       userId,
       name,
       color,
@@ -227,10 +232,15 @@ export class InMemoryTaskStore implements TaskStore {
     return { tasks: overdue.slice(0, limit), count: overdue.length };
   }
 
-  async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+    const existing = id === undefined ? undefined : this.byId.get(id);
+    if (existing) {
+      if (existing.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+      return toTask(existing);
+    }
     assertBelowQuota(this.byId.values(), userId, this.quota);
     const record: TaskRecord = {
-      id: newId(),
+      id: id ?? newId(),
       userId,
       projectId,
       title,

@@ -8,6 +8,11 @@ import { newId } from '@bff/platform/ids';
 import type { User } from '@tooday/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
 
+/** PostgreSQL 유니크 제약 위반(23505) */
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505';
+}
+
 export class SqlUserStore implements UserStore {
   /** hasher — argon2 동시성 제한(T052 C). 운영 조립은 제한된 구현을 넣는다 */
   constructor(
@@ -22,10 +27,16 @@ export class SqlUserStore implements UserStore {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
     }
     const user: User = { id: newId(), email: normalizedEmail, name };
-    await this.db
-      .insertInto('users')
-      .values({ ...user, password_hash: await this.hasher.hash(password), sessions_valid_after: null })
-      .execute();
+    try {
+      await this.db
+        .insertInto('users')
+        .values({ ...user, password_hash: await this.hasher.hash(password), sessions_valid_after: null })
+        .execute();
+    } catch (error) {
+      // T066: 같은 이메일 동시 가입 — 둘 다 위 조회를 통과하면 늦은 쪽이 유니크 제약에 걸린다. 500 대신 EMAIL_TAKEN.
+      if (isUniqueViolation(error)) throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
+      throw error;
+    }
     return user;
   }
 

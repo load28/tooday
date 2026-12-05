@@ -108,8 +108,20 @@ export class SqlProjectStore implements ProjectStore {
     return row ?? null;
   }
 
-  async create({ userId, name, color }: CreateProjectInput): Promise<Project> {
+  async create({ userId, id, name, color }: CreateProjectInput): Promise<Project> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+      // T066: 같은 클라이언트 ID의 재시도면 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+      if (id !== undefined) {
+        const existing = await trx
+          .selectFrom('projects')
+          .select(['id', 'name', 'color', 'user_id'])
+          .where('id', '=', id)
+          .executeTakeFirst();
+        if (existing) {
+          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+          return { id: existing.id, name: existing.name, color: existing.color };
+        }
+      }
       await assertBelowQuota(trx, 'projects', userId, this.quota);
       const last = await trx
         .selectFrom('projects')
@@ -118,7 +130,7 @@ export class SqlProjectStore implements ProjectStore {
         .orderBy('position', 'desc')
         .limit(1)
         .executeTakeFirst();
-      const project: Project = { id: newId(), name, color };
+      const project: Project = { id: id ?? newId(), name, color };
       await trx
         .insertInto('projects')
         .values({
@@ -237,8 +249,20 @@ export class SqlTaskStore implements TaskStore {
     return { tasks: rows.map(toTask), count: Number(total.count) };
   }
 
-  async create({ userId, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+      // T066: 같은 클라이언트 ID의 재시도면 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+      if (id !== undefined) {
+        const existing = await trx
+          .selectFrom('tasks')
+          .select([...TASK_COLUMNS, 'user_id'])
+          .where('id', '=', id)
+          .executeTakeFirst();
+        if (existing) {
+          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+          return toTask(existing);
+        }
+      }
       await assertBelowQuota(trx, 'tasks', userId, this.quota);
       const last = await trx
         .selectFrom('tasks')
@@ -250,7 +274,7 @@ export class SqlTaskStore implements TaskStore {
       const row = await trx
         .insertInto('tasks')
         .values({
-          id: newId(),
+          id: id ?? newId(),
           user_id: userId,
           project_id: projectId,
           title,

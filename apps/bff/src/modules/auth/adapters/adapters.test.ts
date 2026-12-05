@@ -52,6 +52,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
       await expect(users.create(INPUT)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
     });
 
+    it('같은 이메일로 동시에 가입하면 하나만 성공하고 나머지는 EMAIL_TAKEN (T066)', async () => {
+      const { users } = await make(LONG);
+      const results = await Promise.allSettled([users.create(INPUT), users.create(INPUT), users.create(INPUT)]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      for (const r of results) {
+        if (r.status === 'rejected') expect(r.reason).toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
+      }
+    });
+
     it('자격 증명을 검증한다', async () => {
       const { users } = await make(LONG);
       const created = await users.create(INPUT);

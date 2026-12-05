@@ -76,7 +76,14 @@ export const taskRangeResponseSchema = v.object({
   cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
 
+/**
+ * 생성 요청의 클라이언트 발급 ID(T066). 같은 ID로 다시 보내면 서버는 새로 만들지 않고 기존 행을 돌려준다 —
+ * 커밋 뒤 응답 전에 Pod가 죽어 재시도해도 중복이 생기지 않는다. 생략하면 서버가 ID를 만든다.
+ */
+const clientIdSchema = v.pipe(v.string(), v.uuid());
+
 export const createTaskRequestSchema = v.object({
+  id: v.optional(clientIdSchema),
   title: taskTitleRequestSchema,
   projectId: v.optional(v.nullable(idRequestSchema), null),
   date: isoDateSchema,
@@ -139,6 +146,7 @@ export const taskIdRequestSchema = v.object({
 });
 
 export const createProjectRequestSchema = v.object({
+  id: v.optional(clientIdSchema),
   name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
   color: projectColorSchema,
 });

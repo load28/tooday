@@ -2,6 +2,7 @@ import { createRouter as createTanStackRouter } from '@tanstack/react-router';
 import { APP_ERROR_CODES } from '@tooday/shared';
 import * as v from 'valibot';
 import { getCspNonce } from '@/app/csp-nonce';
+import { retryIdempotent } from '@/app/idempotent-retry';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
@@ -43,9 +44,10 @@ export function getRouter() {
         }
       },
       update: (input, signal) => rpc.task.update.mutate(input, { signal }),
-      create: (input, signal) => rpc.task.create.mutate(input, { signal }),
+      // T066: 생성은 클라이언트 ID를 실어 멱등이므로, 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
+      create: (input, signal) => retryIdempotent(() => rpc.task.create.mutate(input, { signal }), { signal }),
       remove: (id, signal) => rpc.task.delete.mutate({ id }, { signal }),
-      createProject: (input, signal) => rpc.task.createProject.mutate(input, { signal }),
+      createProject: (input, signal) => retryIdempotent(() => rpc.task.createProject.mutate(input, { signal }), { signal }),
       subscribe: (listener) =>
         subscribeTaskEvents(listener, () => {
           void endSession().then(() => router.navigate({ to: '/login', replace: true }));

@@ -83,6 +83,43 @@ for (const { name, make } of IMPLEMENTATIONS) {
       return stores;
     }
 
+    describe('클라이언트 ID 생성 멱등성 (T066)', () => {
+      const CLIENT_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
+
+      it('같은 ID로 다시 만들면 새 행 없이 기존 태스크를 돌려준다', async () => {
+        const { tasks } = await setup();
+        const first = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        const again = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID, title: '재시도' });
+        expect(first.id).toBe(CLIENT_ID);
+        expect(again).toEqual(first);
+        expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toHaveLength(1);
+      });
+
+      it('동시에 같은 ID로 만들어도 한 행만 생긴다', async () => {
+        const { tasks } = await setup();
+        const results = await Promise.all([
+          tasks.create({ ...TASK_INPUT, id: CLIENT_ID }),
+          tasks.create({ ...TASK_INPUT, id: CLIENT_ID }),
+        ]);
+        expect(results[0]).toEqual(results[1]);
+        expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toHaveLength(1);
+      });
+
+      it('다른 사용자의 ID면 거절한다', async () => {
+        const { tasks } = await setup();
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toThrow();
+      });
+
+      it('프로젝트도 같은 ID 재시도는 기존 행을 돌려준다', async () => {
+        const { projects } = await setup();
+        const first = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        const again = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        expect(again).toEqual(first);
+        expect(await projects.listByUser(USER_A)).toHaveLength(1);
+      });
+    });
+
     it('스냅샷 커서 이후의 수정·삭제를 놓치지 않고 사용자별로 격리한다', async () => {
       const { tasks, projects, taskSync } = await setup();
       await projects.create({ userId: USER_A, name: '계획', color: 'blue' });

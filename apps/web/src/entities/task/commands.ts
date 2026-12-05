@@ -99,7 +99,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       const release = await deps.retain();
       try {
         check();
-        const { task } = await transport.create(input, signal);
+        // T066: 클라이언트 ID — 전송 계층이 재시도해도 서버가 같은 행을 돌려준다.
+        const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
         check();
         await deps.applyTask(task);
         deps.invalidateAggregates();
@@ -112,7 +113,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       const release = await deps.retain();
       try {
         check();
-        const { project } = await transport.createProject(input, signal);
+        const { project } = await transport.createProject({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
         check();
         await deps.applyProject(project);
         deps.invalidateAggregates();
