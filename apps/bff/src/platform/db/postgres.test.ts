@@ -14,6 +14,8 @@ describe('buildPoolConfig — DB 풀 가드', () => {
       statement_timeout: 10_000,
       idle_in_transaction_session_timeout: 10_000,
       connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 30_000,
+      maxLifetimeSeconds: 1_800,
     });
   });
 });

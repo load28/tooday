@@ -139,13 +139,16 @@ describe('loadConfig — 숫자 env', () => {
     expect(loadConfig({ BFF_BODY_LIMIT_BYTES: '2048' }).bodyLimitBytes).toBe(2048);
   });
 
-  it('DB 풀 타임아웃 기본값은 statement 10s · idle in tx 10s · connect 5s, env로 조정', () => {
+  it('DB 풀 타임아웃 기본값은 statement 10s · idle in tx 10s · connect 5s · 유휴 30s · 수명 30분, env로 조정', () => {
     expect(loadConfig({}).pgTimeouts).toEqual({
       statementTimeoutMs: 10_000,
       idleInTransactionTimeoutMs: 10_000,
       connectTimeoutMs: 5_000,
+      idleTimeoutMs: 30_000,
+      maxLifetimeSeconds: 1_800,
     });
     expect(loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '3000' }).pgTimeouts.statementTimeoutMs).toBe(3000);
+    expect(loadConfig({ BFF_PG_MAX_LIFETIME_SECONDS: '600' }).pgTimeouts.maxLifetimeSeconds).toBe(600);
   });
 });
 

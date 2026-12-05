@@ -99,7 +99,17 @@ export interface PgTimeoutsConfig {
   idleInTransactionTimeoutMs: number;
   /** 풀에서 연결을 얻기까지 기다리는 상한(ms) — pg `connectionTimeoutMillis` */
   connectTimeoutMs: number;
+  /** T061: 쓰지 않는 연결을 풀에서 닫는 시간(ms) — pg `idleTimeoutMillis`. 기본 30초. */
+  idleTimeoutMs?: number;
+  /**
+   * T061: 연결 최대 수명(초) — pg `maxLifetimeSeconds`. RDS 장애 조치·RDS Proxy 교체 뒤 옛 연결을 오래 들고 있지 않고,
+   * 새 Pod·새 DB 노드로 연결이 고르게 다시 퍼지게 한다. 기본 30분.
+   */
+  maxLifetimeSeconds?: number;
 }
+
+export const DEFAULT_PG_IDLE_TIMEOUT_MS = 30_000;
+export const DEFAULT_PG_MAX_LIFETIME_SECONDS = 30 * 60;
 
 export interface UserQuotas {
   tasksPerUser: number;
@@ -464,6 +474,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       statementTimeoutMs: readPositiveNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS),
       idleInTransactionTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
       connectTimeoutMs: readPositiveNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
+      idleTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_TIMEOUT_MS', DEFAULT_PG_IDLE_TIMEOUT_MS),
+      maxLifetimeSeconds: readPositiveNumber(env, 'BFF_PG_MAX_LIFETIME_SECONDS', DEFAULT_PG_MAX_LIFETIME_SECONDS),
     },
     quotas: {
       tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),

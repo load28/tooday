@@ -1,4 +1,4 @@
-import type { PgTimeoutsConfig } from '@bff/platform/config';
+import { DEFAULT_PG_IDLE_TIMEOUT_MS, DEFAULT_PG_MAX_LIFETIME_SECONDS, type PgTimeoutsConfig } from '@bff/platform/config';
 import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
@@ -19,6 +19,9 @@ export function buildPoolConfig({
     statement_timeout: timeouts.statementTimeoutMs,
     idle_in_transaction_session_timeout: timeouts.idleInTransactionTimeoutMs,
     connectionTimeoutMillis: timeouts.connectTimeoutMs,
+    // T061: 놀고 있는 연결은 닫고, 오래된 연결은 교체한다(RDS 장애 조치 뒤 연결 재분산).
+    idleTimeoutMillis: timeouts.idleTimeoutMs ?? DEFAULT_PG_IDLE_TIMEOUT_MS,
+    maxLifetimeSeconds: timeouts.maxLifetimeSeconds ?? DEFAULT_PG_MAX_LIFETIME_SECONDS,
   };
 }
 
