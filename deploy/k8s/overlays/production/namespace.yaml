@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tooday
+  labels:
+    # 새 Pod가 ALB 대상 그룹에서 healthy가 된 뒤에야 롤링을 진행한다(AWS Load Balancer Controller readiness gate)
+    elbv2.k8s.aws/pod-readiness-gate-inject: enabled

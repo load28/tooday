@@ -42,3 +42,5 @@
 - 2026-12-05: `src/migrate.ts`(`bun run migrate`), `BFF_MIGRATE_ON_BOOT`, 부팅 시 `pendingMigrations` 확인,
   `docs/conventions/db-migrations.md`. 검증: bff typecheck, bff test 483 pass / 24 skip / 0 fail,
   `bun run migrate` 실행 → `migrations_applied applied=[]`, `BFF_MIGRATE_ON_BOOT=false`로 기동 → `database_ready migrateOnBoot=false`.
+- 2026-12-05: 배포 매니페스트(T062)를 쓰며 PreSync 훅 대신 Sync 훅 + sync wave(설정·비밀 -1 → Job 0 → 앱 1)로 바꿨다.
+  PreSync는 일반 리소스보다 먼저 돌아 첫 배포 때 Job이 읽을 설정·비밀이 없다. 마이그레이션 규칙 문서도 갱신.

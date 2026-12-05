@@ -6,7 +6,8 @@
 ## 적용 경로
 
 - 개발: BFF가 부팅할 때 적용한다(`BFF_MIGRATE_ON_BOOT` 기본 true).
-- 프로덕션: 배포 전 Job이 `bun run migrate`로 한 번 적용한다(Argo CD PreSync 훅, `deploy/k8s`).
+- 프로덕션: 배포 전 Job이 `bun run migrate`로 한 번 적용한다(Argo CD Sync 훅, `deploy/k8s`). 동기화 순서는
+  설정·비밀(sync wave -1) → 마이그레이션 Job(0) → 앱(1)이라, Job이 실패하면 새 코드가 배포되지 않는다.
   Pod는 부팅 때 마이그레이션을 돌리지 않는다. 코드가 아는 마이그레이션이 DB에 빠져 있으면 기동을 거부한다.
   DB가 코드보다 앞선 것(롤링 중 옛 Pod 재시작)은 허용한다.
 - 마이그레이션은 `apps/bff/src/platform/db/migrations.ts`에 이름순으로 추가한다. 이미 배포된 마이그레이션은 고치지 않는다.

@@ -1,0 +1,38 @@
+# 운영 Application(T062). main의 deploy/k8s/overlays/production을 동기화한다.
+# 이미지 태그는 CI(.github/workflows/images.yml)가 overlay의 newTag를 커밋해 바꾼다 — 그 커밋이 곧 배포다.
+# 동기화 순서: 설정·비밀(웨이브 -1) → 마이그레이션 Job(웨이브 0, bff-migrate) → 앱(웨이브 1). Job이 실패하면 멈춘다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tooday-production
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: tooday
+  source:
+    repoURL: https://github.com/load28/tooday.git
+    targetRevision: main
+    path: deploy/k8s/overlays/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tooday
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+  # HPA가 바꾸는 레플리카 수는 Git과 달라도 정상이다
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas

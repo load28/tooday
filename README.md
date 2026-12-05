@@ -121,6 +121,8 @@ bun run infra:logs   # 로그 팔로우
 bun run infra:reset  # 중지 + 볼륨 삭제 (데이터 초기화)
 ```
 
+여러 Pod 분산 환경(kind)과 AWS 배포(Argo CD·Terraform)는 [docs/operations/deployment.md](docs/operations/deployment.md).
+
 다른 서버를 쓰거나 Redis를 붙이려면 `apps/bff/.env`에 `DATABASE_URL` / `REDIS_URL`을 넣는다
 (`apps/bff/.env.example` 참고).
 

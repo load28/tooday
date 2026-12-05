@@ -1,0 +1,73 @@
+# AWS 운영(T062). EKS + ALB(AWS Load Balancer Controller) + RDS + ElastiCache + Secrets Manager(External Secrets).
+# 자리표시자(<...>)는 deploy/terraform 출력값으로 채운다(docs/operations/deployment.md).
+# 이미지 태그(newTag)는 CI가 커밋으로 바꾼다 — Argo CD가 그 커밋을 동기화한다.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tooday
+resources:
+  - namespace.yaml
+  - ../../base
+  - ingress.yaml
+  - external-secret.yaml
+images:
+  - name: tooday-bff
+    newName: <ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/tooday-bff
+    newTag: bootstrap
+  - name: tooday-web
+    newName: <ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/tooday-web
+    newTag: bootstrap
+# 설정·비밀은 마이그레이션 Job(웨이브 0)보다 먼저 만든다
+generatorOptions:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+configMapGenerator:
+  - name: bff-config
+    literals:
+      - NODE_ENV=production
+      - BFF_PORT=3002
+      - BFF_LOG_FORMAT=json
+      - BFF_ALLOWED_ORIGINS=https://<WEB_HOST>
+      # 브라우저 → ALB → Pod. ALB가 X-Forwarded-For 끝에 클라이언트 IP를 붙인다(1단).
+      # SSR 요청은 웹이 받은 X-Forwarded-For를 그대로 넘겨 같은 규칙이 맞는다(T058).
+      - BFF_TRUSTED_PROXY_HOPS=1
+      # HPA 최소값과 맞춘다 — Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065)
+      - BFF_EXPECTED_REPLICAS=2
+      # RDS·ElastiCache 연결이 TLS가 아니면 기동하지 않는다
+      - BFF_REQUIRE_TLS_BACKENDS=true
+      - BFF_PG_POOL_SIZE=10
+  - name: web-config
+    literals:
+      - BFF_PUBLIC_URL=https://<API_HOST>
+      # SSR은 클러스터 내부 서비스로 바로 부른다(T058)
+      - BFF_INTERNAL_URL=http://bff
+patches:
+  # ALB 대상 그룹 헬스체크 — BFF는 readiness와 같은 /ready, 웹은 정적 파일
+  - target:
+      kind: Service
+      name: bff
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          alb.ingress.kubernetes.io/healthcheck-path: /ready
+  - target:
+      kind: Service
+      name: web
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          alb.ingress.kubernetes.io/healthcheck-path: /robots.txt
+  # ALB는 IP 대상으로 Pod에 바로 붙는다 — VPC 대역(ALB ENI)에서 BFF로 들어오는 것을 연다
+  - target:
+      kind: NetworkPolicy
+      name: bff-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/-
+        value:
+          from:
+            - ipBlock:
+                cidr: <VPC_CIDR>
+          ports:
+            - port: 3002

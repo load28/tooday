@@ -1,0 +1,118 @@
+# 배포와 운영 (T062·T068·T069)
+
+BFF·웹을 여러 Pod로 AWS EKS에 올리고 Argo CD로 배포한다. 로컬에서는 kind 클러스터로 같은 구조를 재현한다.
+
+```
+GitHub main ──(images.yml)──▶ ECR 이미지(커밋 SHA) ──▶ overlay newTag 커밋
+                                                          │
+                                         Argo CD가 동기화 ◀┘
+                                                          ▼
+ ALB ─┬─ app 호스트 ─▶ web Pod ×N ──(내부 http://bff)──┐
+      └─ api 호스트 ─▶ bff Pod ×N ◀──────────────────────┘
+                         │            │
+                   RDS PostgreSQL   ElastiCache Redis(세션·레이트 리밋·SSE 신호·SSE 슬롯)
+```
+
+## 저장소 구성
+
+| 경로 | 내용 |
+| --- | --- |
+| `apps/bff/Dockerfile`, `apps/web/Dockerfile` | 이미지. 빌드 컨텍스트는 저장소 루트 |
+| `deploy/k8s/base` | 공통 매니페스트(Deployment·Service·HPA·PDB·마이그레이션 Job·NetworkPolicy) |
+| `deploy/k8s/overlays/local` | kind용(클러스터 안 PostgreSQL·Redis, NodePort) |
+| `deploy/k8s/overlays/production` | AWS용(ALB Ingress, External Secrets, 운영 설정) |
+| `deploy/k8s/cluster` | 클러스터에 한 번 적용하는 공통 리소스 |
+| `deploy/argocd` | Argo CD 프로젝트·Application |
+| `deploy/terraform` | AWS 인프라(VPC·EKS·RDS·ElastiCache·ECR·OIDC·Secrets Manager·애드온) |
+| `.github/workflows/images.yml` | 이미지 빌드·푸시 + 운영 overlay 태그 갱신 |
+| `scripts/local-cluster.sh` | 로컬 kind 환경 |
+
+## 로컬 분산 환경 (kind)
+
+```bash
+# 개발 서버(bun run dev)는 끈다 — kind가 호스트 3000·3002를 쓴다
+scripts/local-cluster.sh up       # 클러스터 + metrics-server + BFF·웹 각 3 Pod
+open http://localhost:3000        # 새로 고칠 때마다 다른 Pod가 응답할 수 있다
+scripts/local-cluster.sh rollout  # 요청을 보내며 BFF 롤링 재시작 → 실패 응답 수
+scripts/local-cluster.sh deploy   # 코드 변경 후 다시 빌드·배포
+scripts/local-cluster.sh down
+```
+
+- 워커 2대에 존 라벨(`local-a`·`local-b`)이 있어 Pod가 두 노드에 나뉜다.
+- `scripts/local-cluster.sh argocd`는 Argo CD를 설치하고 `deploy/argocd/local.yaml`을 등록한다.
+  Argo CD는 GitHub의 main을 읽으므로 로컬 변경은 푸시해야 반영된다. 이미지는 `deploy`가 kind에 미리 적재한다.
+- 로컬은 http라 `NODE_ENV=development`로 돈다. 대신 종료 drain·배포 전 마이그레이션·Redis 공유는 운영과 같게 켠다.
+
+확인한 동작(2026-12-05): BFF 3 Pod 중 한 Pod에 연 SSE가 다른 Pod에서 만든 태스크 신호를 받는다(Redis pub/sub).
+롤링 재시작 동안 초당 약 20개 요청 216개 중 실패 0개.
+
+## AWS 첫 배포
+
+1. **상태 버킷**: S3 버킷을 만들고(버전 관리·암호화) `deploy/terraform/backend.hcl`을 채운다.
+2. **인프라**: `deploy/terraform`에서
+   ```bash
+   cp terraform.tfvars.example terraform.tfvars   # web_origin 등
+   terraform init -backend-config=backend.hcl
+   terraform plan -out tfplan && terraform apply tfplan
+   aws eks update-kubeconfig --name "$(terraform output -raw cluster_name)" --region "$(terraform output -raw region)"
+   ```
+   비용이 드는 리소스: EKS 컨트롤 플레인, NAT 게이트웨이 3개, RDS(Multi-AZ), ElastiCache 2노드, 노드 그룹.
+3. **자리표시자**: `deploy/k8s/overlays/production`의 `<ACCOUNT_ID>`·`<REGION>`·`<WEB_HOST>`·`<API_HOST>`·
+   `<VPC_CIDR>`·`<ACM_CERTIFICATE_ARN>`을 Terraform 출력과 도메인 값으로 바꿔 커밋한다.
+   ACM 인증서(두 호스트)와 DNS 레코드(ALB를 가리키는 CNAME/ALIAS)는 이 Terraform 밖에서 만든다.
+4. **CI 변수**: GitHub 저장소 Variables에 `AWS_REGION`, `AWS_ACCOUNT_ID`,
+   `AWS_IMAGE_PUSH_ROLE_ARN`(= `terraform output github_image_push_role_arn`)을 넣는다.
+   main 보호 규칙이 있으면 `promote` 잡의 푸시를 허용하거나 PR 방식으로 바꾼다.
+5. **첫 이미지**: Actions에서 Images 워크플로를 수동 실행한다 → overlay `newTag`가 커밋 SHA로 바뀐다.
+6. **클러스터 공통 + Argo CD**:
+   ```bash
+   kubectl apply -f deploy/k8s/cluster/cluster-secret-store.yaml
+   kubectl apply -f deploy/argocd/project.yaml -f deploy/argocd/production.yaml
+   ```
+   비공개 저장소면 Argo CD에 저장소 자격 증명을 먼저 등록한다.
+
+이후 배포는 main 병합만으로 이어진다: 이미지 빌드 → 태그 커밋 → Argo CD 동기화.
+
+## 동기화 순서
+
+Argo CD sync wave: 설정·비밀(-1, ExternalSecret 포함) → 마이그레이션 Job(0, Sync 훅) → Deployment(1).
+Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스키마 변경 규칙은 [db-migrations.md](../conventions/db-migrations.md).
+
+## 필수 운영 설정 (production overlay)
+
+| 값 | 이유 |
+| --- | --- |
+| `BFF_TRUSTED_PROXY_HOPS=1` | ALB가 X-Forwarded-For 끝에 클라이언트 IP를 붙인다. SSR 요청도 웹이 그 헤더를 넘긴다(T058) |
+| `BFF_REQUIRE_TLS_BACKENDS=true` | RDS `sslmode=verify-full`, Redis `rediss://`가 아니면 기동하지 않는다. RDS CA는 BFF 이미지에 들어 있다 |
+| `BFF_EXPECTED_REPLICAS` | HPA 최소값. Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065) |
+| `BFF_PUBLIC_URL`·`BFF_INTERNAL_URL` | 웹이 실행 시 읽는 BFF 주소(T058) |
+| ALB `idle_timeout=60` | SSE ping 25초, BFF keep-alive 75초 사이(T056) |
+| 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
+
+DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
+
+## Redis
+
+- 클러스터 모드 비활성(단일 샤드). 리프레시 회전 Lua가 여러 키를 한 번에 다룬다(T063).
+- `maxmemory-policy noeviction`. 세션 키가 메모리 압박에 밀려나지 않는 대신, 메모리가 차면 쓰기가 실패한다.
+  CloudWatch `DatabaseMemoryUsagePercentage` 80% 경보를 둔다.
+- Redis 장애 동안: 인증 확인이 실패해 요청이 401이 되지만 웹은 로그아웃하지 않고 다시 시도한다(T065).
+  레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결).
+
+## JWT 서명 키 회전 (2단계)
+
+한 번의 배포로 키를 바꾸면 롤링 중 옛 Pod가 새 키 토큰을 검증하지 못해 401이 반복된다.
+
+1. Secrets Manager `tooday/production/bff`에 `BFF_JWT_SECRET_PREVIOUS=<새 키>`를 추가하고 배포한다(검증만 새 키도 허용).
+2. `BFF_JWT_SECRET=<새 키>`, `BFF_JWT_SECRET_PREVIOUS=<옛 키>`로 바꾸고 배포한다(서명이 새 키로).
+3. 액세스 토큰 수명(기본 15분)이 지나면 `BFF_JWT_SECRET_PREVIOUS`를 지우고 배포한다.
+
+External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려면 ExternalSecret에
+`force-sync` 어노테이션을 바꾸고 `kubectl rollout restart deployment/bff`로 Pod를 다시 띄운다.
+
+## 경보 권장
+
+- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`)
+- 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
+  `auth_refresh_reuse_detected`
+- RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상

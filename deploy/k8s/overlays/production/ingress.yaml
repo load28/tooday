@@ -1,0 +1,42 @@
+# 공개 진입점 — ALB 하나에 웹·BFF 두 호스트. 웹과 BFF는 같은 origin으로 두지 않는다(CLAUDE.md 보안 규칙).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tooday
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: <ACM_CERTIFICATE_ARN>
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    # SSE는 25초마다 ping을 보낸다(T056) — 유휴 60초 안에 든다. BFF keep-alive(75초)가 이보다 길어 502가 나지 않는다.
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=60,routing.http.drop_invalid_header_fields.enabled=true
+    # Pod 종료(drain 5초 + 요청 대기) 동안 ALB가 새 요청을 보내지 않게 대상 해제 지연을 둔다
+    alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=30
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+    alb.ingress.kubernetes.io/healthy-threshold-count: "2"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
+spec:
+  ingressClassName: alb
+  rules:
+    - host: <WEB_HOST>
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http
+    - host: <API_HOST>
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: bff
+                port:
+                  name: http

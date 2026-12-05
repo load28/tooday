@@ -1,0 +1,57 @@
+# 배포 전 마이그레이션(T057). Argo CD 동기화 순서(sync wave):
+#   -1 설정·비밀(ConfigMap·Secret·ExternalSecret) → 0 이 Job(동기화마다 새로 만드는 Sync 훅) → 1 앱(Deployment)
+# Job이 끝나야 다음 웨이브로 넘어가고, 실패하면 동기화가 멈춰 새 코드가 배포되지 않는다.
+# PreSync 훅을 쓰지 않는 이유: PreSync는 모든 일반 리소스보다 먼저 돌아 첫 배포 때 Job이 읽을 설정·비밀이 아직 없다.
+# BFF Pod는 부팅 때 마이그레이션을 돌리지 않는다.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bff-migrate
+  labels:
+    app.kubernetes.io/name: bff-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bff-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: tooday-bff
+          command: ["bun", "src/migrate.ts"]
+          envFrom:
+            - configMapRef:
+                name: bff-config
+            - secretRef:
+                name: bff-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

@@ -1,0 +1,19 @@
+# BFF로 들어오는 트래픽 제한(T058·T062). SSR은 웹이 받은 X-Forwarded-For를 그대로 넘기고 BFF는 그 맨 오른쪽 값을
+# 클라이언트 IP로 믿는다. 그래서 BFF에는 웹 Pod와 로드밸런서만 닿아야 한다 — 클러스터의 다른 Pod가 위조한 헤더로
+# 레이트 리밋 키를 바꾸지 못하게. 로드밸런서 대역은 overlay가 덧붙인다.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bff-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bff
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: web
+      ports:
+        - port: 3002
