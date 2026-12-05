@@ -22,6 +22,7 @@ import { createRateLimiters } from '@bff/platform/rate-limit/create';
 import { createReadiness } from '@bff/platform/readiness';
 import { createSyncBroker } from '@bff/platform/redis-sync-broker';
 import { loadRuntimeConfig } from '@bff/platform/runtime-config';
+import { RedisSseSlotStore } from '@bff/platform/sse-slots';
 import { RedisClient } from 'bun';
 import { sql } from 'kysely';
 
@@ -110,6 +111,8 @@ logger.info('sync_broker_ready', { backend: syncBackend });
 
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
 const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+// T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
+const sseSlots = config.redisUrl ? new RedisSseSlotStore(new RedisClient(config.redisUrl)) : undefined;
 const readiness = createReadiness([
   {
     name: 'database',
@@ -134,6 +137,7 @@ const app = createApp({
   logger,
   rateLimiters,
   sseConnections,
+  sseSlots,
   readiness,
 });
 

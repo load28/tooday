@@ -14,6 +14,7 @@ import { createLogger, createRequestLogger } from '@bff/platform/logging';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
 import type { Readiness } from '@bff/platform/readiness';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
+import type { SseSlotStore } from '@bff/platform/sse-slots';
 import type { SessionRevocationBus, SyncBroker } from '@bff/platform/sync-broker';
 import { createContextFactory } from '@bff/trpc/context';
 import { bffResponseMeta } from '@bff/trpc/response-meta';
@@ -44,6 +45,8 @@ export interface AppDeps {
    * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다). 없으면 이 인스턴스만 끊는다.
    */
   revocations?: SessionRevocationBus;
+  /** T060: 모든 Pod 공유 SSE 슬롯(Redis). 없으면 인스턴스 로컬 상한만 쓴다. */
+  sseSlots?: SseSlotStore;
   /** T056: `/ready` 판단. 없으면 항상 준비됨(테스트). */
   readiness?: Readiness;
 }
@@ -132,17 +135,16 @@ export function createApp(deps: AppDeps) {
       cookieName: deps.config.accessCookieName,
       legacyCookieName: deps.config.legacyCookieFallback ? deps.config.legacyAccessCookieName : null,
     }),
-    (c) => {
+    async (c) => {
       const userId = c.get('auth').userId;
-      // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 넘으면 429.
-      const lease = sseConnections.tryAcquire(userId);
-      if (!lease) {
+      const rejectOverLimit = (scope: 'instance' | 'global') => {
         logSecurityEvent(log, 'rate_limited', {
           ip: getClientIp(c, deps.config),
           requestId: requestIdOf(c),
           userId,
           rule: 'sseConnections',
           path: SYNC_EVENTS_PATH,
+          scope,
         });
         c.header('Retry-After', String(SSE_LIMIT_RETRY_AFTER_SECONDS));
         return errorResponse({
@@ -151,7 +153,32 @@ export function createApp(deps: AppDeps) {
           code: DOMAIN_ERROR_CODES.RATE_LIMITED,
           message: domainErrorMessage(DOMAIN_ERROR_CODES.RATE_LIMITED),
         });
+      };
+      // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
+      const lease = sseConnections.tryAcquire(userId);
+      if (!lease) return rejectOverLimit('instance');
+      // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
+      const slots = deps.sseSlots;
+      const slotId = crypto.randomUUID();
+      let holdsSlot = false;
+      if (slots) {
+        try {
+          holdsSlot = await slots.acquire(userId, slotId, deps.config.sseMaxConnectionsPerUser);
+          if (!holdsSlot) {
+            lease.release();
+            return rejectOverLimit('global');
+          }
+        } catch (error) {
+          log.warn('sse_slot_backend_error', { message: error instanceof Error ? error.message : String(error) });
+        }
       }
+      const releaseSlot = () => {
+        if (!holdsSlot || !slots) return;
+        holdsSlot = false;
+        slots.release(userId, slotId).catch(() => {
+          // 임대는 만료로 회수된다
+        });
+      };
       // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 폐기된 세션의
       // 스트림이 계속 열려 있지 않게. 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
       const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
@@ -167,6 +194,7 @@ export function createApp(deps: AppDeps) {
         stream.onAbort(() => {
           unsubscribe();
           lease.release();
+          releaseSlot();
         });
         try {
           stopListening = deps.sync.subscribe(userId, () => {
@@ -181,6 +209,7 @@ export function createApp(deps: AppDeps) {
             await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
             if (stream.aborted || Date.now() >= closeAt) break;
             await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
+            if (holdsSlot && slots) slots.renew(userId, slotId).catch(() => {});
           }
         } catch (error) {
           // 내부 메시지를 스트림(클라이언트)으로 흘리지 않고 서버 로그에만 남긴다
@@ -188,6 +217,7 @@ export function createApp(deps: AppDeps) {
         } finally {
           unsubscribe();
           lease.release();
+          releaseSlot();
         }
       });
     },

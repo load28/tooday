@@ -26,6 +26,7 @@ import type { Logger } from '@bff/platform/logging';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
 import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 import { RedisSyncBroker } from '@bff/platform/redis-sync-broker';
+import { RedisSseSlotStore } from '@bff/platform/sse-slots';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { RedisClient } from 'bun';
@@ -74,7 +75,7 @@ afterEach(async () => {
 const newDb = () => new InMemoryUserStore();
 
 async function cluster() {
-  await testRedis(); // 테스트 DB를 비운다
+  const redis = await testRedis(); // 테스트 DB를 비운다
   const channel = `sync-test-${crypto.randomUUID()}`;
   const db = newDb();
   const sharedRefresh = new InMemoryRefreshTokenStore({
@@ -110,6 +111,7 @@ async function cluster() {
       logger: silentLogger,
       rateLimiters: { memory: limiter, open: limiter },
       sseConnections,
+      sseSlots: new RedisSseSlotStore(redis),
     });
     return { app, broker, sseConnections };
   };
@@ -141,6 +143,11 @@ async function signup(app: TestApp) {
   return { token: body.result.data.accessToken, userId: body.result.data.user.id };
 }
 
+async function userIdOf(app: TestApp, token: string): Promise<string> {
+  const body = (await (await me(app, token)).json()) as { result: { data: { user: { id: string } } } };
+  return body.result.data.user.id;
+}
+
 const me = (app: TestApp, token: string) =>
   app.request(`${TRPC_ENDPOINT}/auth.getCurrentUser`, { headers: { Authorization: `Bearer ${token}` } });
 
@@ -169,6 +176,22 @@ function sseReader(res: Response) {
 }
 
 describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
+  it('사용자당 SSE 상한은 두 인스턴스 합계로 센다 (T060)', async () => {
+    const { a, b } = await cluster();
+    const { token } = await signup(a.app);
+    const open = (app: TestApp) => app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}` } });
+    const streams: ReturnType<typeof sseReader>[] = [];
+    for (let i = 0; i < config.sseMaxConnectionsPerUser; i += 1) {
+      const res = await open(i % 2 === 0 ? a.app : b.app);
+      expect(res.status).toBe(200);
+      streams.push(sseReader(res));
+    }
+    // 각 인스턴스의 로컬 카운트는 상한 아래지만 합계가 찼다
+    expect(a.sseConnections.count(await userIdOf(a.app, token))).toBeLessThan(config.sseMaxConnectionsPerUser);
+    expect((await open(b.app)).status).toBe(429);
+    for (const stream of streams) await stream.cancel();
+  });
+
   it('한쪽 인스턴스의 변경 신호가 다른 인스턴스의 SSE로 전달된다', async () => {
     const { a, b } = await cluster();
     const { token } = await signup(a.app);
