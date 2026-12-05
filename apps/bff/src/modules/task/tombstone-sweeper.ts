@@ -42,16 +42,20 @@ export async function pruneTombstonesOnce({
 export interface StartTombstoneSweepOptions extends PruneOnceOptions {
   logger: Logger;
   intervalMs?: number;
+  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
+  runJob?: (name: string, work: () => Promise<void>) => Promise<void>;
 }
 
 /**
  * tombstone 정리를 주기적으로 돌린다(부팅 1회 + intervalMs). 부팅을 막지 않도록 첫 정리를 기다리지 않는다.
  * 이전 정리가 아직 돌고 있으면 이번 주기는 건너뛴다. 인터벌을 멈추는 함수를 반환한다.
- * 여러 인스턴스가 동시에 돌아도 SKIP LOCKED라 같은 행을 두 번 지우지 않는다.
+ * 여러 인스턴스가 동시에 돌아도 SKIP LOCKED라 같은 행을 두 번 지우지 않는다. T059부터는 runJob(advisory lock)으로
+ * 한 Pod에서만 돌아 같은 쿼리가 Pod 수만큼 겹치지 않는다.
  */
 export function startTombstoneSweep({
   logger,
   intervalMs = TOMBSTONE_SWEEP_INTERVAL_MS,
+  runJob = (_name, work) => work(),
   ...options
 }: StartTombstoneSweepOptions): () => void {
   let running = false;
@@ -59,8 +63,10 @@ export function startTombstoneSweep({
     if (running) return;
     running = true;
     try {
-      const deleted = await pruneTombstonesOnce(options);
-      if (deleted.tasks > 0 || deleted.projects > 0) logger.info('tombstones_pruned', { ...deleted });
+      await runJob('tombstone-sweep', async () => {
+        const deleted = await pruneTombstonesOnce(options);
+        if (deleted.tasks > 0 || deleted.projects > 0) logger.info('tombstones_pruned', { ...deleted });
+      });
     } catch (error) {
       logger.error('tombstone_prune_failed', { message: error instanceof Error ? error.message : String(error) });
     } finally {

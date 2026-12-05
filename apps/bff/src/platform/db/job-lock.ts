@@ -1,0 +1,37 @@
+import type { DatabaseSchema } from '@bff/platform/db/schema';
+import { type Kysely, sql } from 'kysely';
+
+/**
+ * 주기 작업 잠금의 advisory lock 네임스페이스(T059). 두 정수 키 형식을 써서 사용자별 쓰기 잠금
+ * (`pg_advisory_xact_lock(hashtext(userId))`, 단일 bigint 키)과 키 공간이 겹치지 않게 한다.
+ */
+export const JOB_LOCK_NAMESPACE = 7001;
+
+export type JobLockResult<T> = { ran: true; value: T } | { ran: false };
+
+/**
+ * 여러 Pod 중 한 곳에서만 작업을 돌린다(T059). 풀에서 연결 하나를 예약해 세션 advisory lock을 시도하고,
+ * 잡으면 작업을 돌린 뒤 푼다. 못 잡으면(다른 Pod가 실행 중) 건너뛴다.
+ * 연결이 끊기거나 프로세스가 죽으면 PostgreSQL이 잠금을 자동으로 푼다 — 남는 잠금이 없다.
+ */
+export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: () => Promise<T>): Promise<JobLockResult<T>> {
+  return db.connection().execute(async (conn) => {
+    const { rows } = await sql<{ locked: boolean }>`
+      select pg_try_advisory_lock(${JOB_LOCK_NAMESPACE}, hashtext(${name})) as locked
+    `.execute(conn);
+    if (!rows[0]?.locked) return { ran: false } as const;
+    try {
+      return { ran: true, value: await work() } as const;
+    } finally {
+      await sql`select pg_advisory_unlock(${JOB_LOCK_NAMESPACE}, hashtext(${name}))`.execute(conn);
+    }
+  });
+}
+
+/** 주기 작업 실행기 — 기본은 그대로 실행, 배포 환경에서는 `withJobLock`으로 감싼다. */
+/** 주기 작업 실행기 — `withJobLock`으로 감싸 한 Pod에서만 돌린다. 잠금을 못 잡으면 조용히 건너뛴다. */
+export function lockedJobRunner(db: Kysely<DatabaseSchema>): (name: string, work: () => Promise<void>) => Promise<void> {
+  return async (name, work) => {
+    await withJobLock(db, name, work);
+  };
+}

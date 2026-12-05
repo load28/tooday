@@ -7,6 +7,8 @@ export interface StartRefreshTokenSweepOptions {
   store: RefreshTokenStore;
   logger: Logger;
   intervalMs?: number;
+  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
+  runJob?: (name: string, work: () => Promise<void>) => Promise<void>;
 }
 
 /**
@@ -19,11 +21,14 @@ export async function startRefreshTokenSweep({
   store,
   logger,
   intervalMs = DEFAULT_SWEEP_INTERVAL_MS,
+  runJob = (_name, work) => work(),
 }: StartRefreshTokenSweepOptions): Promise<() => void> {
   const sweep = async (): Promise<void> => {
     try {
-      const deleted = await store.deleteExpired();
-      if (deleted > 0) logger.info('refresh_tokens_swept', { deleted });
+      await runJob('refresh-token-sweep', async () => {
+        const deleted = await store.deleteExpired();
+        if (deleted > 0) logger.info('refresh_tokens_swept', { deleted });
+      });
     } catch (error) {
       logger.error('refresh_token_sweep_failed', { message: error instanceof Error ? error.message : String(error) });
     }

@@ -84,7 +84,7 @@
 | T056 | [BFF 정상 종료·준비 상태 확인·유휴 연결 시간](T056-bff-graceful-shutdown-readiness.md) | 높음 | ✅ 완료 |
 | T057 | [DB 마이그레이션을 배포 단계 Job으로 분리 + 롤링 호환 규칙](T057-migrations-as-deploy-job.md) | 높음 | ✅ 완료 |
 | T058 | [웹의 BFF 주소를 실행 시 설정으로 (공개·내부 주소 분리)](T058-web-runtime-bff-url.md) | 높음 | ✅ 완료 |
-| T059 | [주기 정리 작업을 한 Pod에서만 실행](T059-single-runner-background-jobs.md) | 중간 | ⬜ 대기 |
+| T059 | [주기 정리 작업을 한 Pod에서만 실행](T059-single-runner-background-jobs.md) | 중간 | ✅ 완료 |
 | T060 | [SSE 사용자당 연결 제한을 전체 Pod 기준으로](T060-global-sse-connection-limit.md) | 중간 | ⬜ 대기 |
 | T061 | [DB 연결 예산과 풀 설정](T061-db-connection-budget.md) | 중간 | ⬜ 대기 |
 | T062 | [컨테이너 이미지·쿠버네티스 매니페스트·Argo CD·ECR CI](T062-k8s-argocd-deploy.md) | 높음 | ⬜ 대기 |
