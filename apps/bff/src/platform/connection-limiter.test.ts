@@ -79,4 +79,16 @@ describe('ConnectionLimiter', () => {
     expect(limiter.count('u1')).toBe(0);
     expect(limiter.tryAcquire('u1')).not.toBeNull();
   });
+
+  it('closeAll은 모든 사용자의 열린 연결을 닫고 카운트를 비운다 (T056)', () => {
+    const limiter = new ConnectionLimiter(5);
+    const aborted: string[] = [];
+    limiter.tryAcquire('u1')?.onClose(() => aborted.push('a'));
+    limiter.tryAcquire('u2')?.onClose(() => aborted.push('b'));
+    expect(limiter.closeAll()).toBe(2);
+    expect(aborted.sort()).toEqual(['a', 'b']);
+    expect(limiter.count('u1')).toBe(0);
+    expect(limiter.count('u2')).toBe(0);
+    expect(limiter.closeAll()).toBe(0);
+  });
 });

@@ -12,6 +12,7 @@ import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } f
 import type { Logger } from '@bff/platform/logging';
 import { createLogger, createRequestLogger } from '@bff/platform/logging';
 import type { RateLimiters } from '@bff/platform/rate-limit/ports';
+import type { Readiness } from '@bff/platform/readiness';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
 import type { SessionRevocationBus, SyncBroker } from '@bff/platform/sync-broker';
 import { createContextFactory } from '@bff/trpc/context';
@@ -43,6 +44,8 @@ export interface AppDeps {
    * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다). 없으면 이 인스턴스만 끊는다.
    */
   revocations?: SessionRevocationBus;
+  /** T056: `/ready` 판단. 없으면 항상 준비됨(테스트). */
+  readiness?: Readiness;
 }
 
 /** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
@@ -190,7 +193,15 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  return app.get('/health', (c) => c.json({ status: 'ok' }));
+  // T056: liveness — 프로세스가 응답하는지만 본다. 의존성 장애로 재시작시키지 않는다.
+  app.get('/health', (c) => c.json({ status: 'ok' }));
+  // T056: readiness — 종료 중이거나 DB에 닿지 못하면 503으로 트래픽에서 빠진다.
+  return app.get('/ready', async (c) => {
+    if (!deps.readiness) return c.json({ ready: true, draining: false, checks: {} });
+    const report = await deps.readiness.check();
+    c.header('Cache-Control', 'no-store');
+    return c.json(report, report.ready ? 200 : 503);
+  });
 }
 
 /**

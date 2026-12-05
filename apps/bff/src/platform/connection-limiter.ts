@@ -78,6 +78,16 @@ export class ConnectionLimiter implements SseConnectionRegistry {
     return list.length;
   }
 
+  /**
+   * T056: 이 인스턴스의 열린 연결을 모두 닫는다(종료 시). 클라이언트는 다시 붙으며 다른 Pod로 간다.
+   * 닫은 연결 수를 돌려준다.
+   */
+  closeAll(): number {
+    let closed = 0;
+    for (const userId of [...this.leases.keys()]) closed += this.closeAllForUser(userId);
+    return closed;
+  }
+
   count(key: string): number {
     return this.counts.get(key) ?? 0;
   }

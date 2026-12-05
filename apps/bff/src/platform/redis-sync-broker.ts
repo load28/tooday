@@ -266,6 +266,8 @@ export type SyncBrokerBackend = 'redis' | 'memory';
 export interface SyncBrokerBundle {
   broker: SyncBroker & SessionRevocationBus;
   backend: SyncBrokerBackend;
+  /** T056: 종료 때 구독을 풀고 연결을 닫는다. 인메모리는 할 일이 없다. */
+  close(): Promise<void>;
 }
 
 /**
@@ -279,7 +281,7 @@ export async function createSyncBroker({
   redisUrl: string | null;
   logger: Pick<Logger, 'warn' | 'info'>;
 }): Promise<SyncBrokerBundle> {
-  if (!redisUrl) return { broker: new InMemorySyncBroker(), backend: 'memory' };
+  if (!redisUrl) return { broker: new InMemorySyncBroker(), backend: 'memory', close: async () => {} };
   const broker = new RedisSyncBroker({
     publisher: new RedisClient(redisUrl),
     // 구독 연결은 끊겨도 계속 다시 붙어야 한다(기본 재시도 10회로는 긴 장애 뒤 영영 끊긴다).
@@ -288,5 +290,5 @@ export async function createSyncBroker({
     logger,
   });
   await broker.start();
-  return { broker, backend: 'redis' };
+  return { broker, backend: 'redis', close: () => broker.close() };
 }

@@ -1,0 +1,46 @@
+import { ConfigError } from '@bff/platform/config';
+
+/**
+ * 프로세스 수명 설정(T056) — HTTP 서버·종료·부팅 단계. 요청 처리 설정(BffConfig)과 분리해
+ * createApp과 테스트 설정이 이 값을 몰라도 되게 한다. index.ts만 읽는다.
+ */
+export interface RuntimeConfig {
+  /**
+   * Bun 서버의 유휴 연결 제한(초). Bun 기본값 10초는 SSE ping 주기(25초)보다 짧아 스트림을 끊고,
+   * ALB idle timeout(기본 60초)보다 짧아 keep-alive 연결 재사용 중 502를 낸다. 상한은 Bun 제약 255초.
+   */
+  idleTimeoutSeconds: number;
+  /**
+   * SIGTERM을 받은 뒤 새 연결 수락을 멈추기 전까지 기다리는 시간(ms). 그동안 /ready가 503을 돌려
+   * 로드밸런서와 엔드포인트 목록에서 빠진다. 프로덕션 기본 5초, 개발 0.
+   */
+  shutdownDrainDelayMs: number;
+  /** 처리 중인 요청을 기다리는 최대 시간(ms). 넘으면 남은 연결을 끊는다. terminationGracePeriodSeconds보다 짧게 둔다. */
+  shutdownTimeoutMs: number;
+}
+
+export const MAX_IDLE_TIMEOUT_SECONDS = 255;
+export const DEFAULT_IDLE_TIMEOUT_SECONDS = 75;
+
+function readNumber(env: Record<string, string | undefined>, name: string, fallback: number, min: number): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min) {
+    throw new ConfigError(`${name}는 ${min} 이상의 숫자여야 한다: ${raw}`);
+  }
+  return value;
+}
+
+export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
+  const isProduction = env.NODE_ENV === 'production';
+  const idleTimeoutSeconds = readNumber(env, 'BFF_IDLE_TIMEOUT_SECONDS', DEFAULT_IDLE_TIMEOUT_SECONDS, 1);
+  if (idleTimeoutSeconds > MAX_IDLE_TIMEOUT_SECONDS) {
+    throw new ConfigError(`BFF_IDLE_TIMEOUT_SECONDS는 ${MAX_IDLE_TIMEOUT_SECONDS} 이하여야 한다(Bun 제약).`);
+  }
+  return {
+    idleTimeoutSeconds,
+    shutdownDrainDelayMs: readNumber(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', isProduction ? 5_000 : 0, 0),
+    shutdownTimeoutMs: readNumber(env, 'BFF_SHUTDOWN_TIMEOUT_MS', 20_000, 0),
+  };
+}

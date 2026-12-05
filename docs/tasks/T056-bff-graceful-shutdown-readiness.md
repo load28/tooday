@@ -1,8 +1,8 @@
 # T056 — BFF 정상 종료·준비 상태 확인·유휴 연결 시간
 
-- 상태: 대기 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-05
-- 완료: -
+- 완료: 2026-12-05
 
 ## 배경
 
@@ -31,10 +31,10 @@
 
 ## 완료 기준
 
-- [ ] `/ready`가 종료 중·DB 장애에 503, 정상 시 200
-- [ ] SIGTERM 시 SSE를 닫고 처리 중 요청을 기다린 뒤 종료
-- [ ] SSE가 10초에 끊기지 않는다
-- [ ] typecheck / check / lint:deps / bff test 통과
+- [x] `/ready`가 종료 중·DB 장애에 503, 정상 시 200
+- [x] SIGTERM 시 SSE를 닫고 처리 중 요청을 기다린 뒤 종료
+- [x] SSE가 10초에 끊기지 않는다
+- [x] typecheck / check / lint:deps / bff test 통과
 
 ## 대화 기록
 
@@ -47,3 +47,6 @@
 ## 작업 로그
 
 - 2026-12-05: 태스크 생성. SSE가 끊기는 문제는 Bun.serve 기본값으로 직접 재현했다. 14초간 쓰지 않는 스트림이 12초에 `request timed out after 10 seconds`로 끊겼다.
+- 2026-12-05: `Bun.serve` + `idleTimeout`, SIGTERM 정상 종료, `/ready` 추가. 검증: bff typecheck, `bun run check`,
+  `bun run lint:deps` 위반 0, bff test 480 pass / 24 skip(Redis) / 0 fail. 로컬 PostgreSQL로 실제 기동 →
+  `/ready` 200(`database: ok`), `/health` 200, SIGTERM → `shutdown_started` → `shutdown_completed forced=false` 후 종료 확인.

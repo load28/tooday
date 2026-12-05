@@ -13,14 +13,19 @@ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } 
 import { startTombstoneSweep } from '@bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '@bff/modules/user/adapters/sql';
 import { loadConfig, productionConfigWarnings } from '@bff/platform/config';
+import { ConnectionLimiter } from '@bff/platform/connection-limiter';
 import { migrateToLatest } from '@bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
 import { createLogger } from '@bff/platform/logging';
 import { createRateLimiters } from '@bff/platform/rate-limit/create';
+import { createReadiness } from '@bff/platform/readiness';
 import { createSyncBroker } from '@bff/platform/redis-sync-broker';
+import { loadRuntimeConfig } from '@bff/platform/runtime-config';
 import { RedisClient } from 'bun';
+import { sql } from 'kysely';
 
 const config = loadConfig();
+const runtime = loadRuntimeConfig();
 const logger = createLogger(config.logFormat);
 for (const warning of productionConfigWarnings()) {
   logger.warn('config_warning', { code: warning.code, detail: warning.message });
@@ -71,19 +76,33 @@ const {
   absoluteTtlMs: config.refreshAbsoluteTtlMs,
 });
 logger.info('refresh_token_store_ready', { backend });
-if (needsExpirySweep) {
-  await startRefreshTokenSweep({ store: refreshTokens, logger });
-}
+const stopRefreshTokenSweep = needsExpirySweep ? await startRefreshTokenSweep({ store: refreshTokens, logger }) : () => {};
 
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
-startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger });
+const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger });
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({ redisUrl: config.redisUrl, logger });
 logger.info('rate_limiter_ready', { backend: rateLimitBackend });
 
 // T052-A: 동기화 신호·세션 폐기 브로드캐스트(Redis 있으면 pub/sub 채널 `sync`, 없으면 인메모리)
-const { broker: sync, backend: syncBackend } = await createSyncBroker({ redisUrl: config.redisUrl, logger });
+const {
+  broker: sync,
+  backend: syncBackend,
+  close: closeSyncBroker,
+} = await createSyncBroker({ redisUrl: config.redisUrl, logger });
 logger.info('sync_broker_ready', { backend: syncBackend });
+
+// T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
+const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+const readiness = createReadiness([
+  {
+    name: 'database',
+    required: true,
+    run: async () => {
+      await sql`select 1`.execute(db);
+    },
+  },
+]);
 
 const app = createApp({
   config,
@@ -98,12 +117,42 @@ const app = createApp({
   revocations: sync,
   logger,
   rateLimiters,
+  sseConnections,
+  readiness,
 });
 
 export type { AppType } from '@bff/app';
 export type { AppRouter } from '@bff/trpc/router';
 
-export default {
+const server = Bun.serve({
   port: config.port,
   fetch: app.fetch,
-};
+  idleTimeout: runtime.idleTimeoutSeconds,
+});
+logger.info('server_started', { port: server.port, idleTimeoutSeconds: runtime.idleTimeoutSeconds });
+
+/**
+ * T056: 정상 종료. 쿠버네티스는 Pod를 내릴 때 SIGTERM을 보내고 terminationGracePeriodSeconds 뒤 SIGKILL한다.
+ * 1) /ready를 503으로 바꾸고 drain 지연만큼 기다린다 — 로드밸런서·엔드포인트 목록에서 빠질 시간이다.
+ * 2) 새 연결을 멈추고 SSE를 닫는다. 클라이언트는 다시 붙으며 다른 Pod로 간다(커서가 놓친 변경을 메운다).
+ * 3) 처리 중인 요청을 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·DB 풀을 닫는다.
+ */
+let shuttingDown = false;
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info('shutdown_started', { signal, drainDelayMs: runtime.shutdownDrainDelayMs });
+  readiness.markDraining();
+  if (runtime.shutdownDrainDelayMs > 0) await Bun.sleep(runtime.shutdownDrainDelayMs);
+  const stopped = server.stop(false);
+  const sseClosed = sseConnections.closeAll();
+  const timedOut = await Promise.race([stopped.then(() => false), Bun.sleep(runtime.shutdownTimeoutMs).then(() => true)]);
+  if (timedOut) await server.stop(true);
+  stopTombstoneSweep();
+  stopRefreshTokenSweep();
+  await Promise.allSettled([closeSyncBroker(), db.destroy()]);
+  logger.info('shutdown_completed', { signal, sseClosed, forced: timedOut });
+  process.exit(0);
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));

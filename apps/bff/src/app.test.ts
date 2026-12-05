@@ -26,6 +26,7 @@ import {
 import { testDatabase } from '@bff/platform/db/testing';
 import type { Logger } from '@bff/platform/logging';
 import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
+import { createReadiness, type Readiness } from '@bff/platform/readiness';
 import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
@@ -52,7 +53,7 @@ import {
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
 
-function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore) {
+function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore, readiness?: Readiness) {
   const config: BffConfig = {
     port: 0,
     allowedOrigins: ['http://localhost:3000'],
@@ -107,6 +108,7 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
     sync,
     rateLimiters: { memory: limiter, open: limiter },
     logger,
+    readiness,
   });
   return { app, config, sync, users };
 }
@@ -173,6 +175,25 @@ describe('health', () => {
     const res = await app.request('/health');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: 'ok' });
+  });
+});
+
+describe('ready (T056)', () => {
+  it('점검이 통과하면 200', async () => {
+    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+    const { app } = setup({}, undefined, undefined, readiness);
+    const res = await app.request('/ready');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(await res.json()).toEqual({ ready: true, draining: false, checks: { database: 'ok' } });
+  });
+
+  it('종료 중이면 503 — liveness(/health)는 그대로 200', async () => {
+    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+    const { app } = setup({}, undefined, undefined, readiness);
+    readiness.markDraining();
+    expect((await app.request('/ready')).status).toBe(503);
+    expect((await app.request('/health')).status).toBe(200);
   });
 });
 

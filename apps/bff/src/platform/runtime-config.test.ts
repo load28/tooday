@@ -1,0 +1,25 @@
+import { describe, expect, test } from 'bun:test';
+import { ConfigError } from '@bff/platform/config';
+import { DEFAULT_IDLE_TIMEOUT_SECONDS, loadRuntimeConfig } from '@bff/platform/runtime-config';
+
+describe('loadRuntimeConfig', () => {
+  test('기본값 — 유휴 75초, 개발은 drain 지연 없음', () => {
+    expect(loadRuntimeConfig({})).toEqual({
+      idleTimeoutSeconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
+      shutdownDrainDelayMs: 0,
+      shutdownTimeoutMs: 20_000,
+    });
+  });
+
+  test('프로덕션은 drain 지연 5초', () => {
+    expect(loadRuntimeConfig({ NODE_ENV: 'production' }).shutdownDrainDelayMs).toBe(5_000);
+  });
+
+  test('유휴 제한은 Bun 상한 255초를 넘을 수 없다', () => {
+    expect(() => loadRuntimeConfig({ BFF_IDLE_TIMEOUT_SECONDS: '300' })).toThrow(ConfigError);
+  });
+
+  test('숫자가 아니면 거절한다', () => {
+    expect(() => loadRuntimeConfig({ BFF_SHUTDOWN_TIMEOUT_MS: 'soon' })).toThrow(ConfigError);
+  });
+});
