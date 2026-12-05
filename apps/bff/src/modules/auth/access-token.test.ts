@@ -63,4 +63,31 @@ describe('createAccessTokenService', () => {
       expect(await rotating.verify(foreign)).toBeNull();
     });
   });
+
+  describe('Pod 사이 시계 오차 (T064)', () => {
+    const T0 = 1_800_000_000_000;
+    const at = (ms: number) => () => ms;
+
+    it('시계가 몇 초 앞선 Pod가 발급한 토큰도 받아들인다', async () => {
+      const podA = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 2_000) });
+      const podB = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
+      const token = await podA.sign({ userId: 'u1', sessionId: 's1' });
+      expect(await podB.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
+    });
+
+    it('허용 오차보다 먼 미래에 발급된 토큰은 거절한다', async () => {
+      const future = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 30_000) });
+      const present = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
+      expect(await present.verify(await future.sign({ userId: 'u1', sessionId: 's1' }))).toBeNull();
+    });
+
+    it('만료는 오차 안이면 받아들이고, 오차를 넘으면 거절한다', async () => {
+      const signer = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
+      const token = await signer.sign({ userId: 'u1', sessionId: 's1' });
+      const slightlyLate = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 62_000) });
+      const late = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 70_000) });
+      expect(await slightlyLate.verify(token)).not.toBeNull();
+      expect(await late.verify(token)).toBeNull();
+    });
+  });
 });

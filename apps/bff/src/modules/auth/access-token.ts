@@ -22,6 +22,13 @@ export interface AccessTokenService {
 const ALG = 'HS256';
 
 /**
+ * T064: Pod 사이 시계 오차 허용(초). hono `verify`는 `now < iat`를 오차 없이 거절한다 — Pod A가 11.02초에
+ * 발급(iat=11)한 토큰을 시계가 10.98초인 Pod B가 받으면 401이 나고, 클라이언트가 refresh를 연쇄한다.
+ * 그래서 hono의 시간 검사를 끄고 여기서 같은 검사를 오차를 두고 한다.
+ */
+export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
+
+/**
  * - secret: 현재 서명 키. 발급은 항상 이 키로 한다.
  * - previousSecret: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
  *   지나면 이전 키로 서명된 토큰은 모두 만료되므로 그때 env에서 지운다.
@@ -30,22 +37,41 @@ export function createAccessTokenService({
   secret,
   previousSecret = null,
   ttlMs,
+  clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
+  now = () => Date.now(),
 }: {
   secret: string;
   previousSecret?: string | null;
   ttlMs: number;
+  /** T064: 시계 오차 허용(초) */
+  clockSkewSeconds?: number;
+  /** 테스트용 시계 */
+  now?: () => number;
 }): AccessTokenService {
   const verificationKeys = previousSecret && previousSecret !== secret ? [secret, previousSecret] : [secret];
   return {
     async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
-      const iat = Math.floor(Date.now() / 1000);
-      return sign({ sub: userId, sid: sessionId, iat, exp: Math.floor((Date.now() + ttlMs) / 1000) }, secret, ALG);
+      const issuedMs = now();
+      const iat = Math.floor(issuedMs / 1000);
+      return sign({ sub: userId, sid: sessionId, iat, exp: Math.floor((issuedMs + ttlMs) / 1000) }, secret, ALG);
     },
     async verify(token: string): Promise<AccessTokenClaims | null> {
       for (const key of verificationKeys) {
         try {
-          // hono/jwt가 서명·alg·exp를 검증하고, 만료/변조 시 던진다.
-          const payload = await verify(token, key, ALG);
+          // hono/jwt는 서명·alg만 검증한다. 시간(exp·iat·nbf)은 오차를 두고 아래에서 본다(T064).
+          const payload = await verify(token, key, { alg: ALG, exp: false, iat: false, nbf: false });
+          const nowSeconds = Math.floor(now() / 1000);
+          // exp는 필수다 — 없거나 (오차를 넘겨) 지났으면 무효
+          if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp + clockSkewSeconds <= nowSeconds) {
+            return null;
+          }
+          // 오차보다 먼 미래에 발급·활성화된 토큰은 무효
+          if (payload.iat !== undefined && (typeof payload.iat !== 'number' || payload.iat > nowSeconds + clockSkewSeconds)) {
+            return null;
+          }
+          if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || payload.nbf > nowSeconds + clockSkewSeconds)) {
+            return null;
+          }
           if (typeof payload.sub === 'string' && typeof payload.sid === 'string') {
             return {
               userId: payload.sub,

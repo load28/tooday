@@ -89,7 +89,7 @@
 | T061 | [DB 연결 예산과 풀 설정](T061-db-connection-budget.md) | 중간 | ✅ 완료 |
 | T062 | [컨테이너 이미지·쿠버네티스 매니페스트·Argo CD·ECR CI](T062-k8s-argocd-deploy.md) | 높음 | ⬜ 대기 |
 | T063 | [리프레시 토큰 회전 원자화와 동시 갱신 유예](T063-atomic-refresh-rotation.md) | 높음 | ✅ 완료 |
-| T064 | [액세스 토큰 시계 오차 허용](T064-jwt-clock-skew.md) | 높음 | ⬜ 대기 |
+| T064 | [액세스 토큰 시계 오차 허용](T064-jwt-clock-skew.md) | 높음 | ✅ 완료 |
 | T065 | [Redis 장애 내성과 클라이언트 오판 방지](T065-redis-outage-resilience.md) | 높음 | ⬜ 대기 |
 | T066 | [생성 요청 멱등성과 가입 경합](T066-idempotent-create-and-signup-race.md) | 중간 | ⬜ 대기 |
 | T067 | [로그에 Pod 식별자](T067-log-instance-correlation.md) | 낮음 | ⬜ 대기 |
