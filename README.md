@@ -12,6 +12,8 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
 ```
 
 - **apps/web** — TanStack Start (Vite + Nitro). RN WebView가 띄우는 웹 화면.
+  BFF 주소는 실행 시 환경 변수로 정한다 — `BFF_PUBLIC_URL`(브라우저용), `BFF_INTERNAL_URL`(SSR용, 없으면 공개 주소).
+  개발은 `VITE_BFF_URL` 또는 `http://localhost:3002`. 빌드 산출물(`.output/server/index.mjs`)은 Node로 실행한다.
 - **apps/bff** — Hono + tRPC BFF (port 3002). httpOnly 쿠키(웹)와
   `Authorization: Bearer` 헤더(네이티브/웹뷰 브릿지) 이중 인증 지원.
   모든 데이터 API는 `/trpc` — 프라이빗(`auth.*`, `task.*`)은 `private, no-store`,

@@ -4,7 +4,9 @@ import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools';
 import { createIsomorphicFn } from '@tanstack/react-start';
 import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css?url';
 import type { ReactNode } from 'react';
+import { getCspNonce } from '@/app/csp-nonce';
 import globalCss from '@/app/global.css?url';
+import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
 import { StylexStyleSheet } from '@/app/stylex-stylesheet';
 import { AuthServerCacheProvider } from '@/entities/auth/context';
 import type { RouterAppContext } from '@/router-context';
@@ -79,6 +81,14 @@ function RootDocument({ children }: { children: ReactNode }) {
             무관하게 컴포넌트 스타일이 리셋을 이기도록 이 한 줄이 자리를 확정한다.
             (컴포넌트끼리의 승패는 레이어가 아니라 stylex.props 인자 순서가 정한다) */}
         <style>{'@layer reset, base, stylex;'}</style>
+        {/* T058: 실행 시 설정(공개 BFF 주소). 앱 모듈보다 먼저 실행되도록 head에 둔다. 브라우저는 nonce 속성을
+            DOM에서 숨기므로 하이드레이션 경고를 끈다. */}
+        <script
+          nonce={getCspNonce()}
+          suppressHydrationWarning
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: 서버가 만든 JSON만 넣고 `<`를 이스케이프한다.
+          dangerouslySetInnerHTML={{ __html: publicConfigScript({ bffUrl: publicBffUrl() }) }}
+        />
         <StylexStyleSheet />
         <HeadContent />
       </head>

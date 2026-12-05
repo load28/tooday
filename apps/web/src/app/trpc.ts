@@ -2,13 +2,20 @@ import { createIsomorphicFn } from '@tanstack/react-start';
 import type { AppRouter } from '@tooday/bff';
 import { TRPC_ENDPOINT } from '@tooday/shared';
 import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client';
+import { requestBffUrl } from '@/app/runtime-config';
 
-const BFF_URL = import.meta.env.VITE_BFF_URL ?? 'http://localhost:3002';
-
-/** BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다. */
+/**
+ * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
+ * T058: 주소는 실행 시 설정에서 읽는다(서버는 내부 주소, 브라우저는 공개 주소).
+ */
 export function bffUrl(path: string): string {
-  return `${BFF_URL}${path}`;
+  return `${requestBffUrl()}${path}`;
 }
+
+// T058: SSR이 BFF로 넘기는 요청 헤더. 쿠키 외에 상관관계 ID와 클라이언트 IP 경로를 넘긴다.
+// X-Forwarded-For는 웹이 받은 값 그대로 넘긴다 — 맨 오른쪽은 로드밸런서가 붙인 실제 클라이언트 IP라,
+// BFF(신뢰 홉 1)가 SSR 요청도 사용자 IP로 레이트 리밋한다. 넘기지 않으면 모든 익명 SSR이 웹 Pod IP 하나로 묶인다.
+const FORWARDED_SSR_HEADERS = ['cookie', 'x-forwarded-for', 'x-request-id', 'x-amzn-trace-id'] as const;
 
 // SSR에서만 브라우저가 보낸 세션 쿠키를 BFF로 전달한다.
 // 서버 전용 모듈은 server 브랜치에서만 로드 — 클라이언트 번들에서는 컴파일 시 제거된다.
@@ -16,8 +23,12 @@ const resolveSsrCookieHeaders = createIsomorphicFn()
   .client((): Record<string, string> => ({}))
   .server(async (): Promise<Record<string, string>> => {
     const { getRequestHeader } = await import('@tanstack/react-start/server');
-    const cookie = getRequestHeader('Cookie');
-    return cookie ? { cookie } : {};
+    const headers: Record<string, string> = {};
+    for (const name of FORWARDED_SSR_HEADERS) {
+      const value = getRequestHeader(name);
+      if (value) headers[name] = value;
+    }
+    return headers;
   });
 
 // 프로시저 이름을 라우터 타입에서 파생 — BFF에서 리네임되면 컴파일 에러가 난다.
@@ -25,7 +36,8 @@ type AuthProcedure = keyof AppRouter['auth'];
 
 const authProcedureUrl = (procedure: AuthProcedure): string => bffUrl(`${TRPC_ENDPOINT}/auth.${procedure}`);
 
-const REFRESH_URL = authProcedureUrl('refresh');
+// 브라우저에서만 쓰인다. 실행 시 설정을 읽도록 호출 때 만든다.
+const refreshUrl = (): string => authProcedureUrl('refresh');
 
 /** 401을 refresh로 자동 복구하지 않을 프로시저 — refresh 자체(재귀 방지) + 로그인/회원가입(401이 정상 응답) */
 const NON_REFRESHABLE = ['refresh', 'login', 'signup'] satisfies AuthProcedure[];
@@ -50,7 +62,7 @@ let inflightRefresh: Promise<boolean> | null = null;
  * SSE 채널(task-events)이 이 함수를 공유해 refresh 경로가 두 벌로 갈라지지 않게 한다.
  */
 export function refreshSession(): Promise<boolean> {
-  inflightRefresh ??= fetch(REFRESH_URL, {
+  inflightRefresh ??= fetch(refreshUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
