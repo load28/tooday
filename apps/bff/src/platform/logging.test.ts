@@ -58,6 +58,14 @@ describe('buildLogRecord', () => {
   });
 });
 
+describe('buildLogRecord — 인스턴스 식별자 (T067)', () => {
+  it('instance를 싣고, 호출자 필드가 덮어쓰지 못한다', () => {
+    const record = buildLogRecord('info', 'e', { instance: 'forged' }, 'T', 'bff-7d9f-abc');
+    expect(record.instance).toBe('bff-7d9f-abc');
+    expect(record.field_instance).toBe('forged');
+  });
+});
+
 describe('renderPrettyLine', () => {
   it('값·메시지의 CR/LF를 이스케이프해 한 줄을 지킨다', () => {
     const line = renderPrettyLine('info', 'login\nfake', { email: 'a@b.c\r\n[error] forged', n: 1 });

@@ -9,10 +9,16 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
-const RESERVED_LOG_KEYS = new Set(['level', 'time', 'message']);
+const RESERVED_LOG_KEYS = new Set(['level', 'time', 'message', 'instance']);
 
 /**
- * JSON 로그 레코드. 호출자 필드가 예약 키(level·time·message)를 덮어써
+ * T067: 이 프로세스의 식별자 — 쿠버네티스는 HOSTNAME에 Pod 이름을 넣는다. 여러 Pod의 로그를 모았을 때
+ * 어느 Pod의 기록인지 가린다. HOSTNAME이 없으면(로컬 등) 프로세스마다 임의 값.
+ */
+export const LOG_INSTANCE: string = process.env.HOSTNAME?.trim() || `local-${crypto.randomUUID().slice(0, 8)}`;
+
+/**
+ * JSON 로그 레코드. 호출자 필드가 예약 키(level·time·message·instance)를 덮어써
  * 로그 레벨·이벤트명을 위조하지 못하게, 충돌 키는 `field_` 접두사로 보존한다.
  */
 export function buildLogRecord(
@@ -20,12 +26,13 @@ export function buildLogRecord(
   message: string,
   fields: Record<string, unknown>,
   time: string,
+  instance?: string,
 ): Record<string, unknown> {
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
     safe[RESERVED_LOG_KEYS.has(key) ? `field_${key}` : key] = value;
   }
-  return { level, time, message, ...safe };
+  return { level, time, message, ...(instance === undefined ? {} : { instance }), ...safe };
 }
 
 /** CR·LF를 이스케이프해 한 로그 = 한 줄을 지킨다(값에 섞인 개행으로 가짜 로그 줄을 만들지 못하게). */
@@ -48,7 +55,7 @@ export function createLogger(format: LogFormat): Logger {
   const write = (level: LogLevel, message: string, fields: Record<string, unknown> = {}) => {
     const emit = level === 'error' ? console.error : console.log;
     if (format === 'json') {
-      emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString())));
+      emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString(), LOG_INSTANCE)));
       return;
     }
     emit(renderPrettyLine(level, message, fields));
