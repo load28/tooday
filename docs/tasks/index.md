@@ -94,4 +94,4 @@
 | T066 | [생성 요청 멱등성과 가입 경합](T066-idempotent-create-and-signup-race.md) | 중간 | ✅ 완료 |
 | T067 | [로그에 Pod 식별자](T067-log-instance-correlation.md) | 낮음 | ✅ 완료 |
 | T068 | [로컬 쿠버네티스 분산 환경 (kind + Argo CD)](T068-local-k8s-cluster.md) | 높음 | ✅ 완료 |
-| T069 | [AWS 인프라 Terraform (EKS·RDS·ElastiCache·ECR·ALB·Argo CD)](T069-aws-terraform.md) | 높음 | ⬜ 대기 |
+| T069 | [AWS 인프라 Terraform (EKS·RDS·ElastiCache·ECR·ALB·Argo CD)](T069-aws-terraform.md) | 높음 | ✅ 완료 |

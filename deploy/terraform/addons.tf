@@ -1,0 +1,58 @@
+# 클러스터 애드온 — ALB 컨트롤러, External Secrets, metrics-server(HPA), Argo CD.
+# 앱 자체는 Argo CD가 deploy/argocd/*.yaml로 배포한다(이 Terraform 밖).
+
+resource "helm_release" "aws_load_balancer_controller" {
+  name       = "aws-load-balancer-controller"
+  namespace  = "kube-system"
+  repository = "https://aws.github.io/eks-charts"
+  chart      = "aws-load-balancer-controller"
+
+  values = [yamlencode({
+    clusterName = module.eks.cluster_name
+    region      = var.region
+    vpcId       = module.vpc.vpc_id
+    serviceAccount = {
+      create = true
+      name   = "aws-load-balancer-controller"
+    }
+  })]
+
+  depends_on = [module.aws_lb_controller_identity]
+}
+
+resource "helm_release" "external_secrets" {
+  name             = "external-secrets"
+  namespace        = "external-secrets"
+  create_namespace = true
+  repository       = "https://charts.external-secrets.io"
+  chart            = "external-secrets"
+
+  values = [yamlencode({
+    serviceAccount = {
+      create = true
+      name   = "external-secrets"
+    }
+  })]
+
+  depends_on = [module.external_secrets_identity]
+}
+
+resource "helm_release" "metrics_server" {
+  name       = "metrics-server"
+  namespace  = "kube-system"
+  repository = "https://kubernetes-sigs.github.io/metrics-server/"
+  chart      = "metrics-server"
+
+  depends_on = [module.eks]
+}
+
+resource "helm_release" "argocd" {
+  name             = "argo-cd"
+  namespace        = "argocd"
+  create_namespace = true
+  repository       = "https://argoproj.github.io/argo-helm"
+  chart            = "argo-cd"
+  version          = var.argocd_chart_version
+
+  depends_on = [module.eks]
+}

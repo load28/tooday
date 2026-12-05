@@ -1,0 +1,8 @@
+# cp terraform.tfvars.example terraform.tfvars 후 채운다(terraform.tfvars는 커밋하지 않는다)
+region      = "ap-northeast-2"
+environment = "production"
+web_origin  = "https://app.example.com"
+
+# 비용을 줄인 첫 환경이면
+# db_multi_az         = false
+# node_instance_types = ["t3.medium"]
