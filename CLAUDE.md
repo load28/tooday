@@ -41,7 +41,6 @@
 - [git-commits.md](docs/conventions/git-commits.md) — **절대 규칙.** 커밋은 태스크 단위로
   하고 제목 끝에 `(T0XX)`로 태스크 번호를 명시한다. 영어 conventional 제목 + 한국어
   "한다"체 본문, AI attribution 금지.
-
 - [db-migrations.md](docs/conventions/db-migrations.md) — 롤링 배포 호환 마이그레이션. 프로덕션은 배포 전 Job이
   적용하고, 호환되지 않는 변경은 확장 → 배포 → 축소 두 번으로 나눈다.
 
