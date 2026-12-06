@@ -1,6 +1,6 @@
 import { APP_ERROR_CODES } from '@tooday/shared';
 import { TRPCClientError } from '@trpc/client';
-import { appErrorCodeOf } from '@/shared/form';
+import { appErrorCodeOf, hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
 import type { Messages } from '@/shared/i18n';
 
 /**
@@ -21,4 +21,19 @@ export function accountErrorMessage(error: unknown, t: Messages): string {
   if (code === 'UNPROCESSABLE_CONTENT') return t.settings.security.error.passwordUnchanged;
   if (code === 'SERVICE_UNAVAILABLE') return t.settings.security.error.serverBusy;
   return t.settings.security.error.unexpected;
+}
+
+/**
+ * 로그인·가입 폼이 공통으로 폼 레벨 문구로 보여 주는 서버 오류 (T073).
+ * 필드에 귀속되는 화면별 오류(INVALID_CREDENTIALS, EMAIL_TAKEN 등)를 각 화면이 먼저 거른 뒤 호출한다.
+ * appCode가 없는 옛 응답은 tRPC 코드로 폴백하고, 나머지는 모두 알 수 없는 오류로 본다.
+ */
+export function authFormErrorMessage(error: unknown, t: Messages): string {
+  if (hasAppErrorCode(error, APP_ERROR_CODES.RATE_LIMITED) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
+    return t.auth.rateLimited;
+  }
+  if (hasAppErrorCode(error, APP_ERROR_CODES.SERVER_BUSY) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)) {
+    return t.auth.serverBusy;
+  }
+  return t.common.error.unexpected;
 }

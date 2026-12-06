@@ -12,6 +12,7 @@ import {
 } from '@tooday/shared';
 import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
+import { authFormErrorMessage } from '@/features/auth/account-errors';
 import { styles } from '@/features/auth/signup-screen.styles';
 import {
   fieldErrorMessage,
@@ -65,16 +66,7 @@ export function SignupScreen() {
           if (hasAppErrorCode(error, APP_ERROR_CODES.PASSWORD_TOO_COMMON)) {
             return fieldErrors(signupFormSchema, { password: t.auth.passwordTooCommon });
           }
-          if (hasAppErrorCode(error, APP_ERROR_CODES.RATE_LIMITED) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
-            return formError(t.auth.rateLimited);
-          }
-          if (
-            hasAppErrorCode(error, APP_ERROR_CODES.SERVER_BUSY) ||
-            hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)
-          ) {
-            return formError(t.auth.serverBusy);
-          }
-          return formError(t.common.error.unexpected);
+          return formError(authFormErrorMessage(error, t));
         }
       },
     },
