@@ -18,7 +18,7 @@
 
 1. 동작 고정 테스트 `apps/bff/src/modules/task/router.test.ts`를 먼저 추가한다 — memory 어댑터와
    `InMemorySyncBroker`로 라우터를 만들고 `createCaller`로 호출, notify는 스파이로 검증한다.
-2. 라우터 내부 헬퍼(`assertProjectOwned`, 성공 뒤 notify하는 작은 래퍼)로 중복을 제거한다.
+2. 라우터 내부 헬퍼(`requireOwnedProject`로 프로젝트 소유 검사, `notifyChanged`로 저장 성공 뒤 notify)로 중복을 제거한다.
    공개 API(라우터 키·입출력 타입·에러 코드·notify 시점=저장 성공 뒤)는 그대로 둔다.
    새 파일·추상화는 만들지 않는다(과한 일반화 기각).
 
