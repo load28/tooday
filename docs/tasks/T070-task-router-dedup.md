@@ -1,8 +1,8 @@
 # T070 — task 라우터 중복 정리 (동작 불변)
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-06
-- 완료: -
+- 완료: 2026-12-06
 
 ## 배경
 
@@ -24,11 +24,16 @@
 
 ## 완료 기준
 
-- [ ] router.test.ts가 리팩터 전·후 모두 통과
-- [ ] 루트 `bun run test`, `bun run typecheck`, `bun run check`, `bun run lint:deps` 통과
+- [x] router.test.ts가 리팩터 전·후 모두 통과
+- [x] 루트 `bun run test`, `bun run typecheck`, `bun run check`, `bun run lint:deps` 통과
 
 ## 대화 기록
 
 > **사용자**: 지수 1라운드 계획 A: router.ts 프로젝트 소유 검사·sync.notify 반복 정리, router.test.ts 동작 고정 테스트 먼저
 
 ## 작업 로그
+
+- 2026-12-06: router.test.ts(13 케이스)를 추가해 리팩터 전 코드에서 통과를 확인했다. 72732eb
+- 2026-12-06: 라우터 내부 헬퍼 `requireOwnedProject`(소유 검사 3회)·`notifyChanged`(저장 성공 뒤 notify 4회)로
+  중복을 제거했다. 루트 `bun run test`(bff 522 pass, 4/4 tasks), `bun run typecheck`, `bun run check`,
+  `bun run lint:deps` 모두 통과. 7a060c3
