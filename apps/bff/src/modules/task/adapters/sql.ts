@@ -24,7 +24,7 @@ import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { newId } from '@bff/platform/ids';
 import { orderKeyAfter } from '@bff/platform/ordering';
 import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
-import type { Kysely, Transaction } from 'kysely';
+import type { Kysely, RawBuilder, Transaction } from 'kysely';
 import { sql } from 'kysely';
 
 /**
@@ -349,56 +349,89 @@ export class SqlTaskStore implements TaskStore {
   }
 }
 
+/**
+ * 동기화 읽기 한 번 = 하나의 REPEATABLE READ 트랜잭션. read로 데이터를 읽은 뒤 같은 스냅샷에서
+ * 커서를 마지막에 읽어, 커서가 응답 데이터보다 앞서지 않게 한다.
+ */
+function readSyncSnapshot<T extends object>(
+  db: Kysely<DatabaseSchema>,
+  userId: string,
+  read: (trx: Transaction<DatabaseSchema>) => Promise<T>,
+): Promise<T & { cursor: number }> {
+  return db
+    .transaction()
+    .setIsolationLevel('repeatable read')
+    .execute(async (trx) => {
+      const data = await read(trx);
+      const cursor = await currentSyncSeq(trx, userId);
+      return { ...data, cursor };
+    });
+}
+
 /** 커서가 데이터보다 앞서는 것을 막기 위해 하나의 REPEATABLE READ 연결을 사용한다. */
 export class SqlTaskSyncReader implements TaskSyncReader {
   constructor(private readonly db: Kysely<DatabaseSchema>) {}
 
   snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        const store = new SqlTaskStore(trx);
-        let tasks: Task[] = [];
-        if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
-        if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
-        if (scope.kind === 'task') {
-          const task = await store.findById({ userId, id: scope.id });
-          if (task) tasks = [task];
-        }
-        const projects = await new SqlProjectStore(trx).listByUser(userId);
-        const cursor = await currentSyncSeq(trx, userId);
-        return { tasks, projects, cursor };
-      });
+    return readSyncSnapshot(this.db, userId, async (trx) => {
+      const store = new SqlTaskStore(trx);
+      let tasks: Task[] = [];
+      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
+      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
+      if (scope.kind === 'task') {
+        const task = await store.findById({ userId, id: scope.id });
+        if (task) tasks = [task];
+      }
+      const projects = await new SqlProjectStore(trx).listByUser(userId);
+      return { tasks, projects };
+    });
   }
 
   range(input: ListTasksRangeInput) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        const tasks = await new SqlTaskStore(trx).listRange(input);
-        const projects = await new SqlProjectStore(trx).listByUser(input.userId);
-        const cursor = await currentSyncSeq(trx, input.userId);
-        return { tasks, projects, cursor };
-      });
+    return readSyncSnapshot(this.db, input.userId, async (trx) => {
+      const tasks = await new SqlTaskStore(trx).listRange(input);
+      const projects = await new SqlProjectStore(trx).listByUser(input.userId);
+      return { tasks, projects };
+    });
   }
 
   changes(input: ListChangesInput) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
-        if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
-          throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
-        }
-        const tasks = await new SqlTaskStore(trx).changesSince(input);
-        const projects = await new SqlProjectStore(trx).changesSince(input);
-        const cursor = await currentSyncSeq(trx, input.userId);
-        return { tasks, projects, cursor };
-      });
+    return readSyncSnapshot(this.db, input.userId, async (trx) => {
+      // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
+      if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
+        throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+      }
+      const tasks = await new SqlTaskStore(trx).changesSince(input);
+      const projects = await new SqlProjectStore(trx).changesSince(input);
+      return { tasks, projects };
+    });
   }
+}
+
+/**
+ * tombstone 정리 한 배치(테이블 하나, 트랜잭션 하나). victims는 지울 행의 id를 잠가 고르는 select —
+ * 고른 행을 하드 삭제하고 사용자별 최대 seq로 users.sync_pruned_seq를 올린 뒤 삭제 수를 돌려준다.
+ */
+function pruneTombstoneBatch(
+  db: Kysely<DatabaseSchema>,
+  table: 'tasks' | 'projects',
+  victims: RawBuilder<unknown>,
+): Promise<number> {
+  return db.transaction().execute(async (trx) => {
+    const { rows } = await sql<{ count: number }>`
+      with victims as (${victims}), removed as (
+        delete from ${sql.table(table)} r using victims v where r.id = v.id
+        returning r.user_id, r.sync_seq
+      ), bumped as (
+        update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
+        from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
+        where u.id = m.user_id
+        returning u.id
+      )
+      select count(*)::int as count from removed
+    `.execute(trx);
+    return rows[0]?.count ?? 0;
+  });
 }
 
 /**
@@ -413,49 +446,29 @@ export class SqlTombstonePruner implements TombstonePruner {
   constructor(private readonly db: Kysely<DatabaseSchema>) {}
 
   async pruneTombstones({ deletedBefore, limit }: PruneTombstonesInput): Promise<PruneTombstonesResult> {
-    const tasks = await this.db.transaction().execute(async (trx) => {
-      const { rows } = await sql<{ count: number }>`
-        with victims as (
-          select id from tasks
-          where deleted_at is not null and deleted_at < ${deletedBefore}
-          order by deleted_at
-          limit ${limit}
-          for update skip locked
-        ), removed as (
-          delete from tasks t using victims v where t.id = v.id
-          returning t.user_id, t.sync_seq
-        ), bumped as (
-          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
-          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
-          where u.id = m.user_id
-          returning u.id
-        )
-        select count(*)::int as count from removed
-      `.execute(trx);
-      return rows[0]?.count ?? 0;
-    });
-    const projects = await this.db.transaction().execute(async (trx) => {
-      const { rows } = await sql<{ count: number }>`
-        with victims as (
-          select p.id from projects p
-          where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
-            and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
-          order by p.deleted_at
-          limit ${limit}
-          for update of p skip locked
-        ), removed as (
-          delete from projects p using victims v where p.id = v.id
-          returning p.user_id, p.sync_seq
-        ), bumped as (
-          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
-          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
-          where u.id = m.user_id
-          returning u.id
-        )
-        select count(*)::int as count from removed
-      `.execute(trx);
-      return rows[0]?.count ?? 0;
-    });
+    const tasks = await pruneTombstoneBatch(
+      this.db,
+      'tasks',
+      sql`
+        select id from tasks
+        where deleted_at is not null and deleted_at < ${deletedBefore}
+        order by deleted_at
+        limit ${limit}
+        for update skip locked
+      `,
+    );
+    const projects = await pruneTombstoneBatch(
+      this.db,
+      'projects',
+      sql`
+        select p.id from projects p
+        where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
+          and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
+        order by p.deleted_at
+        limit ${limit}
+        for update of p skip locked
+      `,
+    );
     return { tasks, projects };
   }
 }
