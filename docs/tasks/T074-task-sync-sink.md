@@ -1,8 +1,8 @@
 # T074 — server-cache.ts에서 sync-sink 순수 모듈 분리 (동작 불변)
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-06
-- 완료: -
+- 완료: 2026-12-06
 
 ## 배경
 
@@ -25,13 +25,20 @@ begin→write→commit 하는 코드가 7곳에 흩어져 있고, 매번 행 추
 
 ## 완료 기준
 
-- [ ] sync-sink.test.ts가 규칙(버전 게이트, insert/update 구분, tombstone 기억, 없는 키 삭제 무시,
+- [x] sync-sink.test.ts가 규칙(버전 게이트, insert/update 구분, tombstone 기억, 없는 키 삭제 무시,
       프로젝트 seq >= 수용, 범위 해제 시 표식 삭제, sink 없음·빈 rows 무시)을 고정
-- [ ] 기존 server-cache.test.ts, server-cache-render.test.tsx 무수정 통과
-- [ ] 루트 `bun run test`, `bun run typecheck`, `bun run check`, `bun run lint:deps` 통과
+- [x] 기존 server-cache.test.ts, server-cache-render.test.tsx 무수정 통과
+- [x] 루트 `bun run test`, `bun run typecheck`, `bun run check`, `bun run lint:deps` 통과
 
 ## 대화 기록
 
 > **사용자**: 지수 1라운드 계획 E: web/entities/task/server-cache.ts에서 sync-sink.ts 순수 모듈 분리+테스트
 
 ## 작업 로그
+
+- 2026-12-06: `sync-sink.ts`(createTaskSink/createProjectSink)와 `sync-sink.test.ts`(16 케이스)를 추가해 가짜 sink로
+  게이트·삭제·범위 해제·seed 규칙을 고정했다.
+- 2026-12-06: `server-cache.ts`의 7곳과 seed·cleanup을 새 모듈로 교체했다. `evict`는 트랜잭션을 열지 않으면
+  undefined를 돌려줘 resync가 그때 await하지 않고, prune은 커밋을 기다리지 않는 기존 동작을 유지한다.
+  기존 server-cache.test.ts·server-cache-render.test.tsx는 무수정 통과. 루트 `bun run test`(web 157 pass, 4/4 tasks),
+  `bun run typecheck`, `bun run check`, `bun run lint:deps` 모두 통과.
