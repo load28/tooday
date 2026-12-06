@@ -4,6 +4,7 @@ import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import type { SyncBroker } from '@bff/platform/sync-broker';
 import { protectedProcedure, router } from '@bff/trpc/init';
 import type {
+  Project,
   ProjectDetailResponse,
   ProjectListResponse,
   SyncChangesResponse,
@@ -31,6 +32,21 @@ export interface TaskRouterDeps {
 }
 
 export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouterDeps) {
+  /** 이 유저의 프로젝트를 찾는다 — 없거나 남의 것이면 PROJECT_NOT_FOUND */
+  async function requireOwnedProject(userId: string, projectId: string): Promise<Project> {
+    const project = await projects.findById({ userId, id: projectId });
+    if (!project) {
+      throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+    }
+    return project;
+  }
+
+  /** 저장이 성공한 뒤에만 부른다 — 변경 신호를 보내고 응답을 그대로 돌려준다 */
+  function notifyChanged<T>(userId: string, response: T): T {
+    sync.notify(userId);
+    return response;
+  }
+
   return router({
     snapshot: protectedProcedure
       .input(taskScopeSchema)
@@ -51,14 +67,10 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
 
     create: protectedProcedure.input(createTaskRequestSchema).mutation(async ({ ctx, input }) => {
       if (input.projectId !== null) {
-        const project = await projects.findById({ userId: ctx.userId, id: input.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        await requireOwnedProject(ctx.userId, input.projectId);
       }
       const task = await tasks.create({ userId: ctx.userId, ...input });
-      sync.notify(ctx.userId);
-      return { task };
+      return notifyChanged(ctx.userId, { task });
     }),
 
     /**
@@ -67,17 +79,13 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
      */
     update: protectedProcedure.input(updateTaskRequestSchema).mutation(async ({ ctx, input }) => {
       if (typeof input.patch.projectId === 'string') {
-        const project = await projects.findById({ userId: ctx.userId, id: input.patch.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        await requireOwnedProject(ctx.userId, input.patch.projectId);
       }
       const task = await tasks.update({ userId: ctx.userId, ...input });
       if (!task) {
         throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
       }
-      sync.notify(ctx.userId);
-      return { task };
+      return notifyChanged(ctx.userId, { task });
     }),
 
     /** 소프트 삭제 — tombstone이 델타로 다른 기기에 전파된다 */
@@ -86,8 +94,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
       if (!removed) {
         throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
       }
-      sync.notify(ctx.userId);
-      return { id: input.id };
+      return notifyChanged(ctx.userId, { id: input.id });
     }),
 
     /** 델타 동기화 — 커서 이후의 변경 전부 (tombstone 포함) */
@@ -97,8 +104,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
 
     createProject: protectedProcedure.input(createProjectRequestSchema).mutation(async ({ ctx, input }) => {
       const project = await projects.create({ userId: ctx.userId, ...input });
-      sync.notify(ctx.userId);
-      return { project };
+      return notifyChanged(ctx.userId, { project });
     }),
 
     /** 프로젝트 목록 화면 — 프로젝트 라벨에 진행률(완료/전체)을 붙여 내려준다 */
@@ -140,10 +146,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
     project: protectedProcedure
       .input(projectDetailRequestSchema)
       .query(async ({ ctx, input }): Promise<ProjectDetailResponse> => {
-        const project = await projects.findById({ userId: ctx.userId, id: input.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        const project = await requireOwnedProject(ctx.userId, input.projectId);
         const taskList = await tasks.listByProject({ userId: ctx.userId, projectId: input.projectId });
         return { project, tasks: taskList };
       }),
