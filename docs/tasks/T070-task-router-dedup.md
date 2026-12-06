@@ -33,7 +33,7 @@
 
 ## 작업 로그
 
-- 2026-12-06: router.test.ts(13 케이스)를 추가해 리팩터 전 코드에서 통과를 확인했다. 72732eb
+- 2026-12-06: router.test.ts(13 케이스)를 추가해 리팩터 전 코드에서 통과를 확인했다.
 - 2026-12-06: 라우터 내부 헬퍼 `requireOwnedProject`(소유 검사 3회)·`notifyChanged`(저장 성공 뒤 notify 4회)로
   중복을 제거했다. 루트 `bun run test`(bff 522 pass, 4/4 tasks), `bun run typecheck`, `bun run check`,
-  `bun run lint:deps` 모두 통과. 7a060c3
+  `bun run lint:deps` 모두 통과.
