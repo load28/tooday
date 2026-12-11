@@ -246,6 +246,23 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(afterTitle).toEqual({ ...task, status: 'done', title: '수정된 제목', version: 3 });
     });
 
+    it('update는 patch의 모든 필드를 한 번에 적용한다', async () => {
+      const { tasks, projects } = await setup();
+      const project = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
+      const task = await tasks.create(TASK_INPUT);
+      const patch = {
+        title: '모든 필드 수정',
+        projectId: project.id,
+        date: '2026-07-05',
+        startAt: '09:00',
+        durationMin: 45,
+        status: 'doing',
+      } as const;
+
+      const updated = await tasks.update({ userId: USER_A, id: task.id, patch });
+      expect(updated).toEqual({ ...task, ...patch, version: 2 });
+    });
+
     it('소유자가 아니거나 없는 태스크의 update는 null을 반환한다', async () => {
       const { tasks } = await setup();
       const task = await tasks.create(TASK_INPUT);
