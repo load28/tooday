@@ -130,3 +130,4 @@
 | T107 | [이메일 정규화를 한 곳으로](T107-normalize-email.md) | 낮음 | ✅ 완료 |
 | T108 | [메모리 어댑터의 마지막 position 조회를 한 곳으로](T108-memory-last-position.md) | 낮음 | ✅ 완료 |
 | T109 | [SQL 동기화 리더의 REPEATABLE READ 트랜잭션을 한 곳으로](T109-sql-sync-reader-in-one-snapshot.md) | 낮음 | ✅ 완료 |
+| T110 | [SQL 어댑터의 마지막 position 조회를 한 곳으로](T110-sql-last-position.md) | 낮음 | ✅ 완료 |
