@@ -48,6 +48,21 @@ async function assertBelowQuota(
   }
 }
 
+async function lastPosition(
+  trx: Transaction<DatabaseSchema>,
+  table: 'tasks' | 'projects',
+  userId: string,
+): Promise<string | null> {
+  const last = await trx
+    .selectFrom(table)
+    .select('position')
+    .where('user_id', '=', userId)
+    .orderBy('position', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  return last?.position ?? null;
+}
+
 const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
 const TASK_CHANGE_COLUMNS = [...TASK_COLUMNS, 'sync_seq', 'deleted_at'] as const;
 
@@ -139,20 +154,14 @@ export class SqlProjectStore implements ProjectStore {
         }
       }
       await assertBelowQuota(trx, 'projects', userId, this.quota);
-      const last = await trx
-        .selectFrom('projects')
-        .select('position')
-        .where('user_id', '=', userId)
-        .orderBy('position', 'desc')
-        .limit(1)
-        .executeTakeFirst();
+      const last = await lastPosition(trx, 'projects', userId);
       const project: Project = { id: id ?? newId(), name, color };
       await trx
         .insertInto('projects')
         .values({
           ...project,
           user_id: userId,
-          position: orderKeyAfter(last?.position ?? null),
+          position: orderKeyAfter(last),
           sync_seq: seq,
           deleted_at: null,
         })
@@ -281,13 +290,7 @@ export class SqlTaskStore implements TaskStore {
         }
       }
       await assertBelowQuota(trx, 'tasks', userId, this.quota);
-      const last = await trx
-        .selectFrom('tasks')
-        .select('position')
-        .where('user_id', '=', userId)
-        .orderBy('position', 'desc')
-        .limit(1)
-        .executeTakeFirst();
+      const last = await lastPosition(trx, 'tasks', userId);
       const row = await trx
         .insertInto('tasks')
         .values({
@@ -299,7 +302,7 @@ export class SqlTaskStore implements TaskStore {
           start_at: startAt,
           duration_min: durationMin,
           status: 'todo',
-          position: orderKeyAfter(last?.position ?? null),
+          position: orderKeyAfter(last),
           sync_seq: seq,
           deleted_at: null,
           completed_at: null,
