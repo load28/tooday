@@ -7,6 +7,7 @@ import type {
   Task,
   TaskChange,
   TaskPatch,
+  TaskRangeRequest,
   TaskRangeResponse,
   TaskScope,
 } from '@tooday/shared';
@@ -19,12 +20,8 @@ export interface CreateTaskInput extends CreateTaskRequest {
   userId: string;
 }
 
-export interface ListTasksRangeInput {
+export interface ListTasksRangeInput extends TaskRangeRequest {
   userId: string;
-  /** 'YYYY-MM-DD' inclusive */
-  from: string;
-  /** 'YYYY-MM-DD' inclusive */
-  to: string;
 }
 
 /** 의도 기반 부분 업데이트 — patch에 담긴 필드만 최신 행에 적용한다 (필드 단위 LWW) */

@@ -162,16 +162,18 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await projects.findById({ userId: USER_B, id: tooday.id })).toBeNull();
     });
 
-    it('태스크를 범위로 조회한다 — 유저·범위 필터, 날짜·시작시각 정렬', async () => {
+    it('태스크를 범위로 조회한다 — 유저·범위(양 끝 날짜 포함) 필터, 날짜·시작시각 정렬', async () => {
       const { tasks } = await setup();
       const afternoon = await tasks.create(TASK_INPUT);
       const morning = await tasks.create({ ...TASK_INPUT, title: '아침 스트레칭', startAt: '07:30' });
       const nextDay = await tasks.create({ ...TASK_INPUT, title: '컴포넌트 리뷰', date: '2026-07-05' });
+      const firstDay = await tasks.create({ ...TASK_INPUT, title: '범위 첫날', date: '2026-07-02' });
+      const lastDay = await tasks.create({ ...TASK_INPUT, title: '범위 마지막 날', date: '2026-07-08' });
       await tasks.create({ ...TASK_INPUT, title: '범위 밖', date: '2026-07-20' });
       await tasks.create({ ...TASK_INPUT, userId: USER_B, title: '남의 태스크' });
 
       const listed = await tasks.listRange({ userId: USER_A, from: '2026-07-02', to: '2026-07-08' });
-      expect(listed).toEqual([morning, afternoon, nextDay]);
+      expect(listed).toEqual([firstDay, morning, afternoon, nextDay, lastDay]);
     });
 
     it('findById는 소유자의 살아있는 태스크만 돌려준다', async () => {

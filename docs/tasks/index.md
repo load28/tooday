@@ -100,3 +100,4 @@
 | T080 | [bff 내부 import를 tsconfig 별칭에서 package.json imports로](T080-bff-subpath-imports.md) | 낮음 | ✅ 완료 |
 | T081 | [`@tooday/bff` 공개 진입점을 서버 부트 파일에서 타입 전용 파일로 분리](T081-bff-type-contract-entry.md) | 낮음 | ✅ 완료 |
 | T082 | [쓰이지 않는 공개 타입 AppType 제거](T082-drop-unused-apptype.md) | 낮음 | ✅ 완료 |
+| T083 | [bff 범위 조회 입력을 공유 계약 TaskRangeRequest에서 파생](T083-task-range-input-contract.md) | 낮음 | ✅ 완료 |
