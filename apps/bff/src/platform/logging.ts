@@ -72,9 +72,13 @@ export const REQUEST_ID_HEADER = 'X-Request-Id';
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
 
+export function acceptRequestId(incoming: string | undefined): string | undefined {
+  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : undefined;
+}
+
 /** 클라이언트가 보낸 request id는 안전한 형식일 때만 이어받는다 — 로그 위조·주입·과대 헤더 방지. */
 export function resolveRequestId(incoming: string | undefined): string {
-  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : crypto.randomUUID();
+  return acceptRequestId(incoming) ?? crypto.randomUUID();
 }
 
 /** 요청마다 request id를 부여(전파)하고 완료 시 구조화 로그를 남긴다 */
