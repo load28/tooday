@@ -254,6 +254,46 @@ describe('공용 Task 데이터', () => {
     expect(data.tasks.size).toBe(0);
   });
 
+  it('실패한 수정 액션도 끝나면 GC를 막지 않는다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const response = deferred<{ task: Task }>();
+    remote.transport.update = () => response.promise;
+    const data = make(remote.transport, { gcTime: 100 });
+    await data.preload(week);
+    const mutation = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
+    const rejected = expect(mutation).rejects.toThrow('저장 실패');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(data.tasks.status).not.toBe('cleaned-up');
+    response.reject(new Error('저장 실패'));
+    await rejected;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(data.tasks.size).toBe(0);
+  });
+
+  it('실패한 생성 액션도 끝나면 GC를 막지 않는다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const response = deferred<{ task: Task }>();
+    remote.transport.create = () => response.promise;
+    const data = make(remote.transport, { gcTime: 100 });
+    await data.preload(week);
+    const mutation = data.commands.createTask({
+      projectId: null,
+      title: '새 일',
+      date: '2026-09-16',
+      startAt: '10:00',
+      durationMin: 30,
+    });
+    const rejected = expect(mutation).rejects.toThrow('생성 실패');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(data.tasks.status).not.toBe('cleaned-up');
+    response.reject(new Error('생성 실패'));
+    await rejected;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(data.tasks.size).toBe(0);
+  });
+
   it('프로젝트를 보는 동안 만료한 주간 전용 데이터만 해제한다', async () => {
     vi.useFakeTimers();
     const remote = server();
