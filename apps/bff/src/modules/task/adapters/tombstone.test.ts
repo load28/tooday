@@ -92,6 +92,20 @@ describe('SqlTombstonePruner (T052 C)', () => {
     expect(await exists('projects', orphan.id)).toBe(false);
   });
 
+  it('프로젝트 tombstone을 지우면 sync_pruned_seq를 그 프로젝트의 seq로 올린다', async () => {
+    const { db, projects, pruner, user, prunedSeq } = await setup();
+    const orphan = await projects.create({ userId: user.id, name: '고아', color: 'mint' });
+    const { sync_seq } = await db
+      .updateTable('projects')
+      .set({ deleted_at: new Date(NOW - 40 * DAY_MS) })
+      .where('id', '=', orphan.id)
+      .returning('sync_seq')
+      .executeTakeFirstOrThrow();
+
+    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({ tasks: 0, projects: 1 });
+    expect(await prunedSeq(user.id)).toBe(sync_seq);
+  });
+
   it('배치 단위로 나눠 지운다 — batchSize 2로 5행이면 3배치에 모두 정리', async () => {
     const { db, pruner, user, tombstone } = await setup();
     for (let i = 0; i < 5; i += 1) await tombstone(user.id, NOW - (40 + i) * DAY_MS);

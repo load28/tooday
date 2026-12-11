@@ -1,5 +1,5 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
-import type { Kysely, NotNull, Transaction, Updateable } from 'kysely';
+import type { Kysely, NotNull, RawBuilder, Transaction, Updateable } from 'kysely';
 import { sql } from 'kysely';
 import type {
   CreateProjectInput,
@@ -423,49 +423,45 @@ export class SqlTombstonePruner implements TombstonePruner {
   constructor(private readonly db: Kysely<DatabaseSchema>) {}
 
   async pruneTombstones({ deletedBefore, limit }: PruneTombstonesInput): Promise<PruneTombstonesResult> {
-    const tasks = await this.db.transaction().execute(async (trx) => {
-      const { rows } = await sql<{ count: number }>`
-        with victims as (
-          select id from tasks
-          where deleted_at is not null and deleted_at < ${deletedBefore}
-          order by deleted_at
-          limit ${limit}
-          for update skip locked
-        ), removed as (
-          delete from tasks t using victims v where t.id = v.id
-          returning t.user_id, t.sync_seq
-        ), bumped as (
-          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
-          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
-          where u.id = m.user_id
-          returning u.id
-        )
-        select count(*)::int as count from removed
-      `.execute(trx);
-      return rows[0]?.count ?? 0;
-    });
-    const projects = await this.db.transaction().execute(async (trx) => {
-      const { rows } = await sql<{ count: number }>`
-        with victims as (
-          select p.id from projects p
-          where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
-            and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
-          order by p.deleted_at
-          limit ${limit}
-          for update of p skip locked
-        ), removed as (
-          delete from projects p using victims v where p.id = v.id
-          returning p.user_id, p.sync_seq
-        ), bumped as (
-          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
-          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
-          where u.id = m.user_id
-          returning u.id
-        )
-        select count(*)::int as count from removed
-      `.execute(trx);
-      return rows[0]?.count ?? 0;
-    });
+    const tasks = await this.removeVictims(
+      'tasks',
+      sql`
+        select id from tasks
+        where deleted_at is not null and deleted_at < ${deletedBefore}
+        order by deleted_at
+        limit ${limit}
+        for update skip locked
+      `,
+    );
+    const projects = await this.removeVictims(
+      'projects',
+      sql`
+        select p.id from projects p
+        where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
+          and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
+        order by p.deleted_at
+        limit ${limit}
+        for update of p skip locked
+      `,
+    );
     return { tasks, projects };
+  }
+
+  private removeVictims(table: 'tasks' | 'projects', victims: RawBuilder<unknown>): Promise<number> {
+    return this.db.transaction().execute(async (trx) => {
+      const { rows } = await sql<{ count: number }>`
+        with victims as (${victims}), removed as (
+          delete from ${sql.table(table)} r using victims v where r.id = v.id
+          returning r.user_id, r.sync_seq
+        ), bumped as (
+          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
+          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
+          where u.id = m.user_id
+          returning u.id
+        )
+        select count(*)::int as count from removed
+      `.execute(trx);
+      return rows[0]?.count ?? 0;
+    });
   }
 }
