@@ -140,6 +140,8 @@ export const syncChangesResponseSchema = v.object({
 /** SSE 신호 채널 경로 — 데이터는 싣지 않고 "네 데이터 바뀜"만 알린다. 클라이언트는 신호를 받으면 델타를 당긴다 */
 export const SYNC_EVENTS_PATH = '/sync/events';
 
+export const SYNC_CHANGE_EVENT = 'change';
+
 /** 단건 조회·삭제 요청 — 태스크 id만 */
 export const taskIdRequestSchema = v.object({
   id: idRequestSchema,

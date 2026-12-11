@@ -20,7 +20,7 @@ import { createContextFactory } from '@bff/trpc/context';
 import { bffResponseMeta } from '@bff/trpc/response-meta';
 import { createAppRouter } from '@bff/trpc/router';
 import { trpcServer } from '@hono/trpc-server';
-import { SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
@@ -198,11 +198,11 @@ export function createApp(deps: AppDeps) {
         });
         try {
           stopListening = deps.sync.subscribe(userId, () => {
-            void stream.writeSSE({ event: 'change', data: '' });
+            void stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
           });
           const closeAt = Date.now() + maxLifetimeMs;
           // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
-          await stream.writeSSE({ event: 'change', data: '' });
+          await stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
           while (!stream.aborted) {
             const remaining = closeAt - Date.now();
             if (remaining <= 0) break;

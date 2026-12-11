@@ -1,4 +1,4 @@
-import { SYNC_EVENTS_PATH } from '@tooday/shared';
+import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
 import { bffUrl, refreshSession } from '@/app/trpc';
 
 const THROTTLED_RECONNECT_DELAY_MS = 30_000;
@@ -10,7 +10,7 @@ export function subscribeTaskEvents(listener: () => void, onSessionLost: () => v
   let source: EventSource;
   const connect = () => {
     source = new EventSource(bffUrl(SYNC_EVENTS_PATH), { withCredentials: true });
-    source.addEventListener('change', () => {
+    source.addEventListener(SYNC_CHANGE_EVENT, () => {
       refreshedOnce = false;
       listener();
     });
