@@ -162,6 +162,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
     });
 
+    it('발급한 토큰은 발급 시각부터 idle·absolute 만료를 센다', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const before = Date.now();
+      const issued = await refreshTokens.issue(user.id);
+      const after = Date.now();
+
+      expect(issued.userId).toBe(user.id);
+      expect(issued.sessionCreatedAt).toBeGreaterThanOrEqual(before);
+      expect(issued.sessionCreatedAt).toBeLessThanOrEqual(after);
+      expect(issued.expiresAt).toBe(issued.sessionCreatedAt + LONG.idleTtlMs);
+      expect(issued.absoluteExpiresAt).toBe(issued.sessionCreatedAt + LONG.absoluteTtlMs);
+    });
+
     it('회전은 idle을 슬라이딩하되 absolute 하드캡을 넘지 않는다', async () => {
       const { users, refreshTokens } = await make({ idleTtlMs: 60_000, absoluteTtlMs: 30_000 });
       const user = await users.create(INPUT);

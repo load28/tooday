@@ -1,6 +1,30 @@
+import type { RefreshToken } from '#bff/modules/auth/ports';
+import { newId } from '#bff/platform/ids';
+
 export function generateRefreshToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function newSessionRefreshToken({
+  userId,
+  now,
+  idleTtlMs,
+  absoluteTtlMs,
+}: {
+  userId: string;
+  now: number;
+  idleTtlMs: number;
+  absoluteTtlMs: number;
+}): RefreshToken {
+  return {
+    token: generateRefreshToken(),
+    userId,
+    sessionId: newId(),
+    expiresAt: now + idleTtlMs,
+    absoluteExpiresAt: now + absoluteTtlMs,
+    sessionCreatedAt: now,
+  };
 }
 
 /** 저장용 해시 — 토큰 원문은 클라이언트만 가진다. 저장소 유출이 세션 탈취로 이어지지 않게 한다. */
