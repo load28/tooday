@@ -110,3 +110,4 @@
 | T087 | [SQL 어댑터 `update()`의 패치→컬럼 매핑을 타입드 맵으로](T087-sql-task-patch-columns.md) | 낮음 | ✅ 완료 |
 | T088 | [인사이트 완료율 캐스트를 표본 충분 타입 가드로](T088-insights-sample-type-guard.md) | 낮음 | ✅ 완료 |
 | T089 | [memory 어댑터 `update()`의 패치 적용을 타입드 맵으로](T089-memory-task-patch-fields.md) | 낮음 | ✅ 완료 |
+| T090 | [Redis 동기화 메시지 검증을 valibot 스키마로](T090-redis-sync-message-schema.md) | 낮음 | ✅ 완료 |
