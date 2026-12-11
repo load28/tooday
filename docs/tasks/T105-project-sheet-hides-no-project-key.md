@@ -56,8 +56,23 @@
 > **T105 (web): '프로젝트 없음' 키를 task-fields 안에 가두기**
 > - **문제:** 새 태스크·태스크 상세 두 화면이 `NO_PROJECT_KEY`를 가져와 시트 키로 바꾸는 식(`projectId ?? NO_PROJECT_KEY`)과 되돌리는 식(`key === NO_PROJECT_KEY ? null : key`)을 각자 씁니다. 시트의 내부 표현이 화면까지 새어 나와 있는 상태입니다.
 > - **변경:** `task-fields.tsx`에 `ProjectSheet`를 만듭니다. props는 `open`, `onClose`, `title`, `projects`, `projectId: string | null`, `onSelect(projectId: string | null)`, `action?`입니다. `ProjectSheet`는 지금과 같은 식으로 `OptionSheet`에 넘깁니다. `NO_PROJECT_KEY`와 `useProjectOptions`는 export를 빼서 모듈 안에만 둡니다. 두 화면은 projectId와 null만 다룹니다.
+> - **파일:** `task-fields.tsx`, `task-detail-screen.tsx`, `new-task-screen.tsx`, 새 `task-fields.test.tsx`
+> - **동작이 같다는 근거:** 새 테스트 3건이 있습니다.
+>   - projectId가 null이면 '없음'에 체크되고, 고른 값이 `'p2'`, `null`로 돌아옵니다.
+>   - projectId가 `'p1'`이면 그 프로젝트에 체크됩니다.
+>   - 보조 액션(새 프로젝트 만들기)이 그대로 전달됩니다.
+>   - 되돌리는 식 제거, `selectedKey` 오류, action 누락 변이는 각각 테스트 1건씩 실패시켰습니다.
+> - **한계:** main에는 `ProjectSheet`가 없어서 새 테스트를 main에 돌려볼 수 없습니다. 두 화면에도 지금 테스트가 없습니다. 그래서 화면 쪽 배선, 예를 들어 새 태스크 화면에서 action을 빠뜨리는 실수는 지금 테스트가 잡지 못합니다.
+> - **검증:** web tsc 0, biome 통과(새 태스크 화면 import가 한 줄로 포맷됨), vitest 20 files 146 pass
+> - **공식 근거:** React 문서 Thinking in React Step 1, "a component should ideally only be concerned with one thing"
 >
-> **Claude**: 설계에 그대로 동의합니다. 바로 구현합니다.
+> [중략]
+>
+> **Claude**: T105 PR #113을 열었고, CI 4개가 모두 통과했습니다. 지금은 리뷰를 기다리고 있습니다.
+>
+> - **구현:** 설계와 이견이 없어 그대로 구현했습니다. 코드와 테스트는 아키텍처 세션의 실험 diff, 테스트 원본과 같습니다. [중략]
+>
+> [중략]
 
 ## 작업 로그
 
