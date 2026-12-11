@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
 
 const CLAIMS = { userId: '00000000-0000-0000-0000-000000000001', sessionId: '00000000-0000-0000-0000-0000000000aa' };
 

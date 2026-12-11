@@ -1,10 +1,10 @@
-import type { PasswordHasher } from '@bff/modules/auth/password';
-import { unboundedPasswordHasher, verifyPasswordUniformly } from '@bff/modules/auth/password';
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
-import { generateRefreshToken } from '@bff/modules/auth/refresh-token';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { newId } from '@bff/platform/ids';
 import type { User } from '@tooday/shared';
+import type { PasswordHasher } from '#bff/modules/auth/password';
+import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
+import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
+import { generateRefreshToken } from '#bff/modules/auth/refresh-token';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { newId } from '#bff/platform/ids';
 
 interface UserRecord extends User {
   passwordHash: string;

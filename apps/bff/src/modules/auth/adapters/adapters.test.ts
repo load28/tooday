@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import { SqlRefreshTokenStore, SqlUserStore } from '@bff/modules/auth/adapters/sql';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { testDatabase } from '@bff/platform/db/testing';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { testDatabase } from '#bff/platform/db/testing';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 interface Stores {
   users: UserStore;

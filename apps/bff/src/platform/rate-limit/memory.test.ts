@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 
 function clock(start = 1_000_000) {
   let now = start;

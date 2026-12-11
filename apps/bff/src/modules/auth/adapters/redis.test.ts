@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
 import type { RedisClient } from 'bun';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const USER_ID = '00000000-0000-0000-0000-000000000001';
 

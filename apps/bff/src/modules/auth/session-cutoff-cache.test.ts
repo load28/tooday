@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import type { UserStore } from '@bff/modules/auth/ports';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import type { UserStore } from '#bff/modules/auth/ports';
 import {
   CachedSessionCutoffUserStore,
   DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS,
@@ -13,10 +13,10 @@ import {
   type SessionCutoff,
   type SessionCutoffCache,
   shouldReplaceCutoff,
-} from '@bff/modules/auth/session-cutoff-cache';
-import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
-import type { Logger } from '@bff/platform/logging';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
+} from '#bff/modules/auth/session-cutoff-cache';
+import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import type { Logger } from '#bff/platform/logging';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const TTL_MS = 30_000;

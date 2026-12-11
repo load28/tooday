@@ -1,7 +1,7 @@
-import { DEFAULT_PG_IDLE_TIMEOUT_MS, DEFAULT_PG_MAX_LIFETIME_SECONDS, type PgTimeoutsConfig } from '@bff/platform/config';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
+import { DEFAULT_PG_IDLE_TIMEOUT_MS, DEFAULT_PG_MAX_LIFETIME_SECONDS, type PgTimeoutsConfig } from '#bff/platform/config';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /** 풀 설정 — 타임아웃은 연결 시작 파라미터로 실려 세션마다 서버가 강제한다. */
 export function buildPoolConfig({

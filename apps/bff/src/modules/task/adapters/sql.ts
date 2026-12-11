@@ -1,3 +1,6 @@
+import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
+import type { Kysely, Transaction } from 'kysely';
+import { sql } from 'kysely';
 import type {
   CreateProjectInput,
   CreateTaskInput,
@@ -16,16 +19,13 @@ import type {
   TaskSyncReader,
   TombstonePruner,
   UpdateTaskInput,
-} from '@bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, withUserSyncSeq } from '@bff/platform/db/sync';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { newId } from '@bff/platform/ids';
-import { orderKeyAfter } from '@bff/platform/ordering';
-import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
-import type { Kysely, Transaction } from 'kysely';
-import { sql } from 'kysely';
+} from '#bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { newId } from '#bff/platform/ids';
+import { orderKeyAfter } from '#bff/platform/ordering';
 
 /**
  * 사용자별 쿼터 검사(T051 C). withUserSyncSeq의 유저 advisory lock 안에서 호출되므로

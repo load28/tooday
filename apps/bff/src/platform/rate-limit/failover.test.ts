@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { throttleBackendErrorLog } from '@bff/platform/rate-limit/create';
-import { FailoverRateLimiter } from '@bff/platform/rate-limit/failover';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import type { RateLimiter } from '@bff/platform/rate-limit/ports';
+import { throttleBackendErrorLog } from '#bff/platform/rate-limit/create';
+import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import type { RateLimiter } from '#bff/platform/rate-limit/ports';
 
 const brokenRedis: RateLimiter = {
   hit: async () => {

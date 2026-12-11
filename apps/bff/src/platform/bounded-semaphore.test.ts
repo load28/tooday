@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { BoundedSemaphore, SemaphoreRejectedError } from '@bff/platform/bounded-semaphore';
+import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
 
 function deferred() {
   let resolve!: () => void;

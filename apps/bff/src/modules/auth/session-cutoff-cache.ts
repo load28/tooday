@@ -1,7 +1,7 @@
-import type { CreateUserInput, UserStore } from '@bff/modules/auth/ports';
-import type { Logger } from '@bff/platform/logging';
 import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
+import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
+import type { Logger } from '#bff/platform/logging';
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
 export interface SessionCutoff {

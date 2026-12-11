@@ -4,12 +4,12 @@ import {
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
-import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS, type UserQuotas } from '@bff/platform/config';
-import { testDatabase } from '@bff/platform/db/testing';
-import { DomainError } from '@bff/platform/errors';
+} from '#bff/modules/task/adapters/memory';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
+import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config';
+import { testDatabase } from '#bff/platform/db/testing';
+import { DomainError } from '#bff/platform/errors';
 
 interface Stores {
   projects: ProjectStore;

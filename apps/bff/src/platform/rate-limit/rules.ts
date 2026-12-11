@@ -1,6 +1,6 @@
-import { rateLimitIpSubject } from '@bff/platform/client-ip';
-import type { RateLimitRuleName } from '@bff/platform/config';
-import type { RateLimitFailureMode } from '@bff/platform/rate-limit/ports';
+import { rateLimitIpSubject } from '#bff/platform/client-ip';
+import type { RateLimitRuleName } from '#bff/platform/config';
+import type { RateLimitFailureMode } from '#bff/platform/rate-limit/ports';
 
 /**
  * 규칙별 Redis 장애 모드(스펙 v1.1). 로그인·가입·리프레시는 막힘이 곧 보안이라 인스턴스 메모리로

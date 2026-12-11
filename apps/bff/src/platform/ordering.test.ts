@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { orderKeyAfter, orderKeyBetween } from '@bff/platform/ordering';
+import { orderKeyAfter, orderKeyBetween } from '#bff/platform/ordering';
 
 describe('fractional ordering key', () => {
   it('맨 뒤 추가를 반복해도 항상 증가하고 키가 짧게 유지된다', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
+import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 
 describe('session cutoff (T051 D v1.7)', () => {
   it('현재 시각을 초 단위로 절삭한다', () => {

@@ -1,5 +1,5 @@
-import type { PruneTombstonesResult, TombstonePruner } from '@bff/modules/task/ports';
-import type { Logger } from '@bff/platform/logging';
+import type { PruneTombstonesResult, TombstonePruner } from '#bff/modules/task/ports';
+import type { Logger } from '#bff/platform/logging';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

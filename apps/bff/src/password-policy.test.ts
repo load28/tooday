@@ -1,14 +1,15 @@
 /** T052 A: 흔한 비밀번호 차단이 가입·비밀번호 변경 경계에서 422로 동작하는지 (로그인은 영향 없음) */
 import { describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
+} from '#bff/modules/task/adapters/memory';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -17,10 +18,9 @@ import {
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-} from '@bff/platform/config';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+} from '#bff/platform/config';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 const config: BffConfig = {
   port: 0,

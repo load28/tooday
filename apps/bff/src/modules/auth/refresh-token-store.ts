@@ -1,9 +1,9 @@
-import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
-import { SqlRefreshTokenStore } from '@bff/modules/auth/adapters/sql';
-import type { RefreshTokenStore } from '@bff/modules/auth/ports';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { createRedisClient } from '@bff/platform/redis/client';
 import type { Kysely } from 'kysely';
+import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { createRedisClient } from '#bff/platform/redis/client';
 
 export type RefreshTokenBackend = 'redis' | 'sql';
 

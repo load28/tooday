@@ -1,11 +1,3 @@
-import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import { assertPasswordAllowed } from '@bff/modules/auth/password-policy';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
-import { rateLimitIpSubject } from '@bff/platform/client-ip';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { loginEmailIpSubject } from '@bff/platform/rate-limit/rules';
-import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '@bff/trpc/init';
 import type {
   AuthResponse,
   ChangePasswordResponse,
@@ -23,6 +15,14 @@ import {
   refreshRequestSchema,
   signupRequestSchema,
 } from '@tooday/shared';
+import type { AccessTokenService } from '#bff/modules/auth/access-token';
+import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
+import { rateLimitIpSubject } from '#bff/platform/client-ip';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
+import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
 
 export interface AuthRouterDeps {
   users: UserStore;

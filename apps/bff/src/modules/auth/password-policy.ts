@@ -1,5 +1,5 @@
-import { COMMON_PASSWORDS } from '@bff/modules/auth/common-passwords';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
+import { COMMON_PASSWORDS } from '#bff/modules/auth/common-passwords';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /** 흔한 비밀번호 상위 10,000개(소문자 비교) 중 하나인가 */
 export function isCommonPassword(password: string): boolean {

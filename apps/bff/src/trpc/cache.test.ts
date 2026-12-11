@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { CacheablePath } from '@bff/trpc/cache';
+import type { CacheablePath } from '#bff/trpc/cache';
 import {
   CACHE_DIRECTIVES_BY_PATH,
   DEFAULT_PUBLIC_CACHE_DIRECTIVES,
@@ -7,7 +7,7 @@ import {
   PRIVATE_CACHE_CONTROL,
   resolveCacheControl,
   serializePublicCacheControl,
-} from '@bff/trpc/cache';
+} from '#bff/trpc/cache';
 
 const APP_CONFIG_PATH = 'pub.appConfig' satisfies CacheablePath;
 const PRIVATE_PATH = 'auth.getCurrentUser';

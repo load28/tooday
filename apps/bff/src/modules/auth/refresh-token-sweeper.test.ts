@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { RefreshTokenStore } from '@bff/modules/auth/ports';
-import { startRefreshTokenSweep } from '@bff/modules/auth/refresh-token-sweeper';
-import type { Logger } from '@bff/platform/logging';
+import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+import type { Logger } from '#bff/platform/logging';
 
 interface LogCall {
   level: 'info' | 'warn' | 'error';

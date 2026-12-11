@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { Hono } from 'hono';
 import {
   buildLogRecord,
   createRequestLogger,
@@ -6,8 +7,7 @@ import {
   REQUEST_ID_HEADER,
   renderPrettyLine,
   resolveRequestId,
-} from '@bff/platform/logging';
-import { Hono } from 'hono';
+} from '#bff/platform/logging';
 
 describe('resolveRequestId', () => {
   it.each(['abcdefgh', 'req-123_ABC.xyz', 'a'.repeat(64), crypto.randomUUID()])('안전한 형식(%s)은 이어받는다', (id) => {

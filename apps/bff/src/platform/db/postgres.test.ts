@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from 'bun:test';
-import { loadConfig } from '@bff/platform/config';
-import { pendingMigrations } from '@bff/platform/db/migrate';
-import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
-import { pgTestUrl, testDatabase } from '@bff/platform/db/testing';
 import { sql } from 'kysely';
+import { loadConfig } from '#bff/platform/config';
+import { pendingMigrations } from '#bff/platform/db/migrate';
+import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
   it('statement·idle in transaction·connect 타임아웃을 풀 설정에 싣는다', () => {

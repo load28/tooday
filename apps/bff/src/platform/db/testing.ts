@@ -1,10 +1,10 @@
 import { afterAll } from 'bun:test';
-import { migrateToLatest } from '@bff/platform/db/migrate';
-import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
+import { migrateToLatest } from '#bff/platform/db/migrate';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /** docker compose(`bun run infra:up`) PostgreSQL 안의 테스트 전용 DB. 없으면 처음 연결할 때 만든다. */
 const DEFAULT_PG_TEST_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday_test';

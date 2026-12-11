@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { SqlUserReader } from '@bff/modules/user/adapters/sql';
-import { testDatabase } from '@bff/platform/db/testing';
-import { newId } from '@bff/platform/ids';
+import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+import { testDatabase } from '#bff/platform/db/testing';
+import { newId } from '#bff/platform/ids';
 
 describe('UserReader 포트 계약 — sql(postgres)', () => {
   it('id로 유저를 조회하고, 없으면 null을 돌려준다', async () => {

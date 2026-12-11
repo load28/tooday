@@ -1,35 +1,4 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import { RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
-import { SqlRefreshTokenStore, SqlUserStore } from '@bff/modules/auth/adapters/sql';
-import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '@bff/modules/auth/cookies';
-import type { RefreshTokenStore } from '@bff/modules/auth/ports';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '@bff/modules/task/adapters/sql';
-import { SqlUserReader } from '@bff/modules/user/adapters/sql';
-import {
-  type BffConfig,
-  DEFAULT_PASSWORD_HASH_LIMITS,
-  DEFAULT_RATE_LIMITS,
-  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
-  DEFAULT_SSE_MAX_LIFETIME_MS,
-  DEFAULT_USER_QUOTAS,
-  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-} from '@bff/platform/config';
-import { testDatabase } from '@bff/platform/db/testing';
-import type { Logger } from '@bff/platform/logging';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { createReadiness, type Readiness } from '@bff/platform/readiness';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '@bff/trpc/cache';
 import {
   authResponseSchema,
   CLIENT_KIND_HEADER,
@@ -52,6 +21,37 @@ import {
 } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
+import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import {
+  InMemoryProjectStore,
+  InMemorySyncCounter,
+  InMemoryTaskStore,
+  InMemoryTaskSyncReader,
+} from '#bff/modules/task/adapters/memory';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
+import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+import {
+  type BffConfig,
+  DEFAULT_PASSWORD_HASH_LIMITS,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+} from '#bff/platform/config';
+import { testDatabase } from '#bff/platform/db/testing';
+import type { Logger } from '#bff/platform/logging';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { createReadiness, type Readiness } from '#bff/platform/readiness';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
 
 function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore, readiness?: Readiness) {
   const config: BffConfig = {

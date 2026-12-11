@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "imports": {
+    "#bff/*": "./src/*.ts"
+  },
   "scripts": {
     "dev": "bun run --hot src/index.ts",
     "test": "bun test src",

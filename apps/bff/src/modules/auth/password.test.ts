@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import { DUMMY_PASSWORD_HASH, verifyPasswordUniformly } from '@bff/modules/auth/password';
+import { DUMMY_PASSWORD_HASH, verifyPasswordUniformly } from '#bff/modules/auth/password';
 
 describe('verifyPasswordUniformly — 로그인 타이밍 균일화', () => {
   it('사용자가 없어도(hash=null) 더미 해시로 검증을 한 번 수행하고 false', async () => {

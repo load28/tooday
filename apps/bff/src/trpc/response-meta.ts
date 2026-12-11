@@ -1,6 +1,6 @@
-import { DOMAIN_ERROR_CODES, findDomainError } from '@bff/platform/errors';
-import type { ResponseMetaInput } from '@bff/trpc/cache';
-import { trpcResponseMeta } from '@bff/trpc/cache';
+import { DOMAIN_ERROR_CODES, findDomainError } from '#bff/platform/errors';
+import type { ResponseMetaInput } from '#bff/trpc/cache';
+import { trpcResponseMeta } from '#bff/trpc/cache';
 
 /** SERVER_BUSY(503)의 Retry-After(초) — argon2 대기열은 수백 ms 단위로 빠진다 (T052 C) */
 export const SERVER_BUSY_RETRY_AFTER_SECONDS = 1;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import type { PasswordHasher } from '@bff/modules/auth/password';
-import { createBoundedPasswordHasher, unboundedPasswordHasher } from '@bff/modules/auth/password';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
+import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import type { PasswordHasher } from '#bff/modules/auth/password';
+import { createBoundedPasswordHasher, unboundedPasswordHasher } from '#bff/modules/auth/password';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /** arm() 뒤 첫 호출을 release()까지 붙잡는 해시 — 슬롯을 점유해 포화 상태를 만든다 */
 function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => void } {

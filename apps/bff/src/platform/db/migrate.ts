@@ -1,7 +1,7 @@
-import { StaticMigrationProvider } from '@bff/platform/db/migrations';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import type { Kysely } from 'kysely';
 import { Migrator } from 'kysely/migration';
+import { StaticMigrationProvider } from '#bff/platform/db/migrations';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /**
  * 버전드 마이그레이션 실행. Migrator가 이력 테이블(kysely_migration)과

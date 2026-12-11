@@ -3,15 +3,17 @@
  * Redis가 없으면 skip한다(CI test.yml은 redis 서비스를 띄워 skip 0으로 돈다).
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { RedisClient } from 'bun';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
+} from '#bff/modules/task/adapters/memory';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -20,16 +22,14 @@ import {
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-} from '@bff/platform/config';
-import { ConnectionLimiter } from '@bff/platform/connection-limiter';
-import type { Logger } from '@bff/platform/logging';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
-import { RedisSyncBroker } from '@bff/platform/redis-sync-broker';
-import { RedisSseSlotStore } from '@bff/platform/sse-slots';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import { RedisClient } from 'bun';
+} from '#bff/platform/config';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import type { Logger } from '#bff/platform/logging';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { RedisSyncBroker } from '#bff/platform/redis-sync-broker';
+import { RedisSseSlotStore } from '#bff/platform/sse-slots';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 const config: BffConfig = {
   port: 0,

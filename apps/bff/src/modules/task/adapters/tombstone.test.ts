@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { SqlUserStore } from '@bff/modules/auth/adapters/sql';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '@bff/modules/task/adapters/sql';
-import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '@bff/modules/task/tombstone-sweeper';
-import { testDatabase } from '@bff/platform/db/testing';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { sql } from 'kysely';
+import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+import { testDatabase } from '#bff/platform/db/testing';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 const NOW = Date.parse('2026-11-29T00:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;

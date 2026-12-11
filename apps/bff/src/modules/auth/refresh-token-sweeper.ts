@@ -1,5 +1,5 @@
-import type { RefreshTokenStore } from '@bff/modules/auth/ports';
-import type { Logger } from '@bff/platform/logging';
+import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import type { Logger } from '#bff/platform/logging';
 
 const DEFAULT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 

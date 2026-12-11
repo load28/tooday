@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { ConfigError } from '@bff/platform/config';
-import { DEFAULT_IDLE_TIMEOUT_SECONDS, loadRuntimeConfig } from '@bff/platform/runtime-config';
+import { ConfigError } from '#bff/platform/config';
+import { DEFAULT_IDLE_TIMEOUT_SECONDS, loadRuntimeConfig } from '#bff/platform/runtime-config';
 
 describe('loadRuntimeConfig', () => {
   test('기본값 — 유휴 75초, 개발은 drain 지연 없음', () => {

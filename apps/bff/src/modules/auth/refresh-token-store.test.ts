@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { RedisRefreshTokenStore } from '@bff/modules/auth/adapters/redis';
-import { SqlRefreshTokenStore } from '@bff/modules/auth/adapters/sql';
-import { createRefreshTokenStore } from '@bff/modules/auth/refresh-token-store';
-import { testDatabase } from '@bff/platform/db/testing';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+import { testDatabase } from '#bff/platform/db/testing';
 
 describe('createRefreshTokenStore — 백엔드 선택', () => {
   const base = async () => ({ db: await testDatabase(), idleTtlMs: 60_000, absoluteTtlMs: 120_000 });

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
-import { createSyncBroker, parseSyncMessage, RedisSyncBroker, type SyncSubscriberClient } from '@bff/platform/redis-sync-broker';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
 import { RedisClient } from 'bun';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { createSyncBroker, parseSyncMessage, RedisSyncBroker, type SyncSubscriberClient } from '#bff/platform/redis-sync-broker';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 const silent = { info: () => {}, warn: () => {} };
 const cleanups: (() => Promise<void>)[] = [];

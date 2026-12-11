@@ -1,11 +1,11 @@
-import type { BffConfig } from '@bff/platform/config';
-import { errorResponse } from '@bff/platform/http';
-import type { Logger, RequestIdVariables } from '@bff/platform/logging';
-import { logSecurityEvent } from '@bff/platform/security-events';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import { secureHeaders } from 'hono/secure-headers';
+import type { BffConfig } from '#bff/platform/config';
+import { errorResponse } from '#bff/platform/http';
+import type { Logger, RequestIdVariables } from '#bff/platform/logging';
+import { logSecurityEvent } from '#bff/platform/security-events';
 
 /**
  * HTTP 경계 방어(T051 B). BFF는 JSON API만 내보내므로 브라우저가 응답을 문서·프레임으로

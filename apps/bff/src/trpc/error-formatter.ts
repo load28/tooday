@@ -1,5 +1,5 @@
-import { findDomainError } from '@bff/platform/errors';
 import type { TRPCDefaultErrorShape, TRPCError } from '@trpc/server';
+import { findDomainError } from '#bff/platform/errors';
 
 export const INTERNAL_ERROR_PUBLIC_MESSAGE = '서버 오류가 발생했습니다.';
 

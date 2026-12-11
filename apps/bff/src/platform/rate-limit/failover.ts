@@ -1,4 +1,4 @@
-import type { RateLimiter, RateLimitFailureMode, RateLimitResult } from '@bff/platform/rate-limit/ports';
+import type { RateLimiter, RateLimitFailureMode, RateLimitResult } from '#bff/platform/rate-limit/ports';
 
 export interface FailoverRateLimiterDeps {
   primary: RateLimiter;

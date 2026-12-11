@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { withJobLock } from '@bff/platform/db/job-lock';
-import { createPostgresDatabase } from '@bff/platform/db/postgres';
-import { pgTestUrl, testDatabase } from '@bff/platform/db/testing';
+import { withJobLock } from '#bff/platform/db/job-lock';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 
 const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
 

@@ -1,5 +1,5 @@
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import { type Kysely, sql } from 'kysely';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /**
  * 주기 작업 잠금의 advisory lock 네임스페이스(T059). 두 정수 키 형식을 써서 사용자별 쓰기 잠금
