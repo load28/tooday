@@ -109,6 +109,10 @@ function bySyncSeq(a: { syncSeq: number }, b: { syncSeq: number }): number {
   return a.syncSeq - b.syncSeq;
 }
 
+function byDateAndStartAt(a: { date: string; startAt: string }, b: { date: string; startAt: string }): number {
+  return a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt);
+}
+
 /** 사용자별 쿼터 검사(T051 C) — SQL 어댑터와 같은 규칙: 삭제되지 않은 행 수가 quota 이상이면 거부 */
 function assertBelowQuota(records: Iterable<{ userId: string; deleted: boolean }>, userId: string, quota: number): void {
   let active = 0;
@@ -205,7 +209,7 @@ export class InMemoryTaskStore implements TaskStore {
   async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
     return [...this.byId.values()]
       .filter((record) => record.userId === userId && !record.deleted && record.date >= from && record.date <= to)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt))
+      .sort(byDateAndStartAt)
       .map(toTask);
   }
 
@@ -217,7 +221,7 @@ export class InMemoryTaskStore implements TaskStore {
   async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
     return [...this.byId.values()]
       .filter((record) => record.userId === userId && !record.deleted && record.projectId === projectId)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt))
+      .sort(byDateAndStartAt)
       .map(toTask);
   }
 
@@ -240,7 +244,7 @@ export class InMemoryTaskStore implements TaskStore {
   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
     const overdue = [...this.byId.values()]
       .filter((record) => record.userId === userId && !record.deleted && record.date < before && record.status !== 'done')
-      .sort((a, b) => a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt) || a.id.localeCompare(b.id))
+      .sort((a, b) => byDateAndStartAt(a, b) || a.id.localeCompare(b.id))
       .map(toTask);
     return { tasks: overdue.slice(0, limit), count: overdue.length };
   }
