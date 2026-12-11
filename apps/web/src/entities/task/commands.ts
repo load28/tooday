@@ -39,13 +39,21 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
     return result;
   }
 
+  async function whileRetained<T>(work: () => Promise<T>): Promise<T> {
+    const release = await deps.retain();
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
   /**
    * `known`은 화면 범위 밖에서 집계 Query로 얻은 태스크(예: 인사이트의 밀린 일)다. 컬렉션에 행이 없으면
    * 낙관적 변경을 걸 수 없으므로 서버가 준 행을 먼저 원본에 넣는다. 액션이 끝나면 범위 밖 행은 prune이 정리한다.
    */
-  async function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
-    const release = await deps.retain();
-    try {
+  function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
+    return whileRetained(async () => {
       check();
       if (known && !tasks.has(id)) await deps.applyTask(known);
       check();
@@ -72,9 +80,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       }
       // 실패 시 DB가 이 트랜잭션의 낙관적 변경만 제거한다. 원본 스냅샷을 복원하지 않는다.
       await transaction.when('settled');
-    } finally {
-      release();
-    }
+    });
   }
 
   return {
@@ -95,9 +101,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       startAt: string;
       durationMin: number;
     }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
-    async createTask(input: CreateTaskRequest): Promise<Task> {
-      const release = await deps.retain();
-      try {
+    createTask: (input: CreateTaskRequest): Promise<Task> =>
+      whileRetained(async () => {
         check();
         // T066: 클라이언트 ID — 전송 계층이 재시도해도 서버가 같은 행을 돌려준다.
         const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
@@ -105,35 +110,24 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         await deps.applyTask(task);
         deps.invalidateAggregates();
         return task;
-      } finally {
-        release();
-      }
-    },
-    async createProject(input: CreateProjectRequest): Promise<Project> {
-      const release = await deps.retain();
-      try {
+      }),
+    createProject: (input: CreateProjectRequest): Promise<Project> =>
+      whileRetained(async () => {
         check();
         const { project } = await transport.createProject({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
         check();
         await deps.applyProject(project);
         deps.invalidateAggregates();
         return project;
-      } finally {
-        release();
-      }
-    },
-    async deleteTask({ taskId }: { taskId: string }): Promise<void> {
-      const release = await deps.retain();
-      try {
+      }),
+    deleteTask: ({ taskId }: { taskId: string }): Promise<void> =>
+      whileRetained(async () => {
         check();
         // 상세 화면에서 성공 전 갑자기 대상이 사라지지 않도록 삭제는 서버 확인 후 반영한다.
         await send(taskId, () => transport.remove(taskId, signal));
         check();
         await deps.removeTask(taskId);
         deps.invalidateAggregates();
-      } finally {
-        release();
-      }
-    },
+      }),
   };
 }
