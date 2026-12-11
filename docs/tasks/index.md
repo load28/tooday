@@ -112,3 +112,4 @@
 | T089 | [memory 어댑터 `update()`의 패치 적용을 타입드 맵으로](T089-memory-task-patch-fields.md) | 낮음 | ✅ 완료 |
 | T090 | [Redis 동기화 메시지 검증을 valibot 스키마로](T090-redis-sync-message-schema.md) | 낮음 | ✅ 완료 |
 | T092 | [web 의존 규칙이 npm 패키지를 보게](T092-deps-rule-sees-npm-packages.md) | 낮음 | ✅ 완료 |
+| T093 | [재사용·만료 판정 자리에서 회전 스크립트가 세션을 폐기](T093-rotate-script-revokes-session.md) | 낮음 | ✅ 완료 |
