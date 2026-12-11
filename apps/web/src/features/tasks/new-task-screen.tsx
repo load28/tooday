@@ -16,16 +16,7 @@ import * as v from 'valibot';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { styles } from '@/features/tasks/new-task-screen.styles';
 import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
-import {
-  MetaList,
-  MetaRow,
-  NO_PROJECT_KEY,
-  OptionSheet,
-  ProjectValue,
-  ScheduleSheet,
-  ScheduleValue,
-  useProjectOptions,
-} from '@/features/tasks/task-fields';
+import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { useT } from '@/shared/i18n';
 import { toIsoDate } from '@/shared/time';
@@ -67,7 +58,6 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
   const t = useT();
 
   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
-  const projectOptions = useProjectOptions(projects);
 
   const { openSheetAtom } = useNewTaskSheetStore();
   const [openSheet, setOpenSheet] = useAtom(openSheetAtom);
@@ -194,14 +184,14 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
         </Stack>
       </form>
 
-      <OptionSheet
+      <ProjectSheet
         open={openSheet === 'project'}
         onClose={() => setOpenSheet(null)}
         title={t.taskNew.selectProject}
-        options={projectOptions}
-        selectedKey={projectId ?? NO_PROJECT_KEY}
-        onSelect={(key) => {
-          form.setFieldValue('projectId', key === NO_PROJECT_KEY ? null : key);
+        projects={projects}
+        projectId={projectId}
+        onSelect={(nextProjectId) => {
+          form.setFieldValue('projectId', nextProjectId);
           setOpenSheet(null);
         }}
         action={{

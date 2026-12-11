@@ -12,12 +12,11 @@ import { styles } from '@/features/tasks/task-detail-screen.styles';
 import {
   MetaList,
   MetaRow,
-  NO_PROJECT_KEY,
   OptionSheet,
+  ProjectSheet,
   ProjectValue,
   ScheduleSheet,
   ScheduleValue,
-  useProjectOptions,
 } from '@/features/tasks/task-fields';
 import { useLocale, useT } from '@/shared/i18n';
 import { formatDateLabel, parseIsoDate } from '@/shared/time';
@@ -48,7 +47,6 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
   const router = useRouter();
   const t = useT();
   const locale = useLocale();
-  const projectOptions = useProjectOptions(projects);
   // null은 미편집 상태다. 원격 제목은 미편집 상태에서만 즉시 표시한다.
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const { openDetailSheetAtom } = useTaskDetailSheetStore();
@@ -168,14 +166,13 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
         }}
       />
 
-      <OptionSheet
+      <ProjectSheet
         open={activeSheet === 'project'}
         onClose={() => setTaskDetailSheet(null)}
         title={t.taskDetail.changeProject}
-        options={projectOptions}
-        selectedKey={task.projectId ?? NO_PROJECT_KEY}
-        onSelect={(key) => {
-          const nextProjectId = key === NO_PROJECT_KEY ? null : key;
+        projects={projects}
+        projectId={task.projectId}
+        onSelect={(nextProjectId) => {
           if (nextProjectId !== task.projectId) moveTaskToProject.mutate({ taskId, projectId: nextProjectId });
           setTaskDetailSheet(null);
         }}

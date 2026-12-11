@@ -124,3 +124,4 @@
 | T101 | [태스크 라우터의 프로젝트 소유 확인을 한 곳으로](T101-task-router-require-project.md) | 낮음 | ✅ 완료 |
 | T102 | [업무 액션의 붙잡기·놓기를 한 곳으로](T102-task-commands-while-retained.md) | 낮음 | ✅ 완료 |
 | T103 | [auth 라우터의 세션 전부 폐기를 한 곳으로](T103-auth-revoke-all-sessions.md) | 낮음 | ✅ 완료 |
+| T105 | ['프로젝트 없음' 키를 task-fields 안에 가두기](T105-project-sheet-hides-no-project-key.md) | 낮음 | ✅ 완료 |
