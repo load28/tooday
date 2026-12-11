@@ -1,4 +1,5 @@
 import type { RedisClient } from 'bun';
+import * as v from 'valibot';
 import type { RefreshToken, RefreshTokenStore, RotateHooks } from '#bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { newId } from '#bff/platform/ids';
@@ -7,17 +8,19 @@ import { newId } from '#bff/platform/ids';
  * 토큰 키에 저장하는 값. idle 만료는 키의 네이티브 TTL(PX)이 표현하므로 값에 담지 않고,
  * 회전해도 안 늘어나는 절대 만료(하드캡)와 세션 식별자·supersede 여부만 값으로 들고 다닌다.
  */
-interface StoredToken {
-  userId: string;
-  sessionId: string;
-  absoluteExpiresAt: number;
+const storedTokenSchema = v.object({
+  userId: v.string(),
+  sessionId: v.string(),
+  absoluteExpiresAt: v.number(),
   /** 회전으로 폐기됨(재사용 탐지 대상). 활성 토큰은 false. */
-  superseded: boolean;
+  superseded: v.boolean(),
   /** 세션 패밀리 최초 발급 시각(ms). 배포 전 레코드에는 없을 수 있다 */
-  sessionCreatedAt?: number;
+  sessionCreatedAt: v.optional(v.number()),
   /** T063: 회전된 시각(ms). 재사용 유예 판단에 쓴다. 배포 전 레코드에는 없을 수 있다 */
-  supersededAt?: number;
-}
+  supersededAt: v.optional(v.number()),
+});
+
+type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
@@ -156,7 +159,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
     // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
     if (status === 'missing' || status === 'grace' || status === 'revoked' || status === 'expired' || !raw) return null;
-    const stored = JSON.parse(raw) as StoredToken;
+    const stored = v.parse(storedTokenSchema, JSON.parse(raw));
     // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
     if (status === 'reuse') {
       hooks?.onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
@@ -176,7 +179,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   async revoke(token: string): Promise<void> {
     const raw = await this.redis.get(this.tokenKey(token));
     if (!raw) return;
-    const { sessionId } = JSON.parse(raw) as StoredToken;
+    const { sessionId } = v.parse(storedTokenSchema, JSON.parse(raw));
     await this.revokeSession(sessionId);
   }
 
