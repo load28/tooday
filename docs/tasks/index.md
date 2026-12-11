@@ -99,3 +99,4 @@
 | T079 | [web이 bff 내부 모듈을 import 하지 못하게 의존 규칙으로 막기](T079-web-bff-entry-only.md) | 낮음 | ✅ 완료 |
 | T080 | [bff 내부 import를 tsconfig 별칭에서 package.json imports로](T080-bff-subpath-imports.md) | 낮음 | ✅ 완료 |
 | T081 | [`@tooday/bff` 공개 진입점을 서버 부트 파일에서 타입 전용 파일로 분리](T081-bff-type-contract-entry.md) | 낮음 | ✅ 완료 |
+| T082 | [쓰이지 않는 공개 타입 AppType 제거](T082-drop-unused-apptype.md) | 낮음 | ✅ 완료 |
