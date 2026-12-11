@@ -13,6 +13,7 @@ import {
   syncChangesResponseSchema,
   TASK_DURATION_MAX_MIN,
   TASK_TITLE_MAX_LENGTH,
+  type TaskRangeRequest,
   TRPC_ENDPOINT,
   taskInsightsResponseSchema,
   taskRangeResponseSchema,
@@ -365,7 +366,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     return { Authorization: `Bearer ${token}` };
   }
 
-  function rangePath(input: { from: string; to: string } = RANGE): string {
+  function rangePath(input: TaskRangeRequest = RANGE): string {
     return `${trpcPath('task.range')}?input=${encodeURIComponent(JSON.stringify(input))}`;
   }
 
@@ -524,7 +525,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     it('조회 기간 62일은 200이고 63일·역순은 400이다', async () => {
       const { app } = setup();
       const { token } = await signup(app);
-      const get = (input: { from: string; to: string }) => app.request(rangePath(input), { headers: authHeader(token) });
+      const get = (input: TaskRangeRequest) => app.request(rangePath(input), { headers: authHeader(token) });
 
       expect((await get({ from: '2026-01-01', to: '2026-03-04' })).status).toBe(200);
       expect((await get({ from: '2026-01-01', to: '2026-03-05' })).status).toBe(400);
