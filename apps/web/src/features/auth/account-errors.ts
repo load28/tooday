@@ -1,6 +1,6 @@
 import { APP_ERROR_CODES } from '@tooday/shared';
-import { appErrorCodeOf, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
 import type { Messages } from '@/shared/i18n';
+import { appErrorCodeOf, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 
 /**
  * 계정 보호 명령의 서버 오류를 화면 문구로 바꾼다 (T051 D, T052 v1.2).

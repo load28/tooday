@@ -26,9 +26,10 @@ import {
   ScheduleValue,
   useProjectOptions,
 } from '@/features/tasks/task-fields';
-import { fieldErrorMessage, formError, hasAppErrorCode, useFormMessages } from '@/shared/form';
+import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { useT } from '@/shared/i18n';
 import { toIsoDate } from '@/shared/time';
+import { hasAppErrorCode } from '@/shared/trpc-error';
 import { AppBar, Button, Input, Screen, Stack, Text } from '@/shared/ui';
 
 const taskFormSchema = v.object({

@@ -11,8 +11,9 @@ import { Check } from 'lucide-react';
 import * as v from 'valibot';
 import { useTaskAction } from '@/entities/task/context';
 import { styles } from '@/features/projects/new-project-sheet.styles';
-import { fieldErrorMessage, formError, hasAppErrorCode, useFormMessages } from '@/shared/form';
+import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { useT } from '@/shared/i18n';
+import { hasAppErrorCode } from '@/shared/trpc-error';
 import { BottomSheet, Button, ColorSwatchGroup, Stack, Text, TextField } from '@/shared/ui';
 
 const projectFormSchema = v.object({

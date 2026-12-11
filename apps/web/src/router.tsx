@@ -10,8 +10,8 @@ import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { SyncCursorExpiredError } from '@/entities/task/ports';
 import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
-import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
 import { useT } from '@/shared/i18n';
+import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 
 function NotFound() {
   const t = useT();
