@@ -120,3 +120,4 @@
 | T097 | [tRPC 에러 판별을 form.ts에서 분리](T097-trpc-error-module.md) | 낮음 | ✅ 완료 |
 | T098 | [tRPC 에러 포맷터 테스트가 실제 기본 shape로 검증](T098-error-formatter-test-default-shape.md) | 낮음 | ✅ 완료 |
 | T099 | [유니크 위반 판별을 pg의 DatabaseError로](T099-unique-violation-database-error.md) | 낮음 | ✅ 완료 |
+| T100 | [폼 기본값을 캐스트 대신 타입 선언으로](T100-form-default-values-typed.md) | 낮음 | ✅ 완료 |

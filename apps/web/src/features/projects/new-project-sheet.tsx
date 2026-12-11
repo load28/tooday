@@ -22,6 +22,8 @@ const projectFormSchema = v.object({
 
 type ProjectFormValues = v.InferInput<typeof projectFormSchema>;
 
+const DEFAULT_VALUES: ProjectFormValues = { name: '', color: 'blue' };
+
 function toCreateProjectRequest({ name, color }: ProjectFormValues): CreateProjectRequest {
   return { name: name.trim(), color };
 }
@@ -61,7 +63,7 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
   }));
 
   const form = useForm({
-    defaultValues: { name: '', color: 'blue' } as ProjectFormValues,
+    defaultValues: DEFAULT_VALUES,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: projectFormSchema,

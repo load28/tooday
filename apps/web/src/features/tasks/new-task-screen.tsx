@@ -79,14 +79,16 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
     },
   }));
 
+  const defaultValues: TaskFormValues = {
+    title: '',
+    projectId: null,
+    date: toIsoDate(new Date(now)),
+    startAt: DEFAULT_START,
+    durationMin: DEFAULT_DURATION,
+  };
+
   const form = useForm({
-    defaultValues: {
-      title: '',
-      projectId: null,
-      date: toIsoDate(new Date(now)),
-      startAt: DEFAULT_START,
-      durationMin: DEFAULT_DURATION,
-    } as TaskFormValues,
+    defaultValues,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: taskFormSchema,
