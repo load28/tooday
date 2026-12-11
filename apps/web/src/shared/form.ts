@@ -8,6 +8,8 @@ import { type Messages, useT } from '@/shared/i18n';
 export const TRPC_ERROR_CODES = {
   conflict: 'CONFLICT',
   unauthorized: 'UNAUTHORIZED',
+  forbidden: 'FORBIDDEN',
+  unprocessableContent: 'UNPROCESSABLE_CONTENT',
   /** T051-A: 레이트 리밋(429) */
   tooManyRequests: 'TOO_MANY_REQUESTS',
   /** T052 C: 동기화 커서 만료(412) — 스냅샷 재동기화 */
