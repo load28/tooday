@@ -43,6 +43,13 @@ module.exports = {
       to: { path: '^apps/web' },
     },
     {
+      name: 'web-only-bff-entry',
+      severity: 'error',
+      comment: 'apps/web은 apps/bff 내부 모듈을 import 할 수 없습니다 — 계약은 packages/shared와 @tooday/bff 진입점(AppRouter 타입)으로만 받습니다.',
+      from: { path: '^apps/web/' },
+      to: { path: '^apps/bff/', pathNot: ['^apps/bff/src/index\\.ts$'] },
+    },
+    {
       name: 'bff-no-cross-module',
       severity: 'error',
       comment: 'bff 도메인 모듈끼리 직접 import 금지 — 조립은 trpc/router.ts와 app 부트스트랩에서만.',
