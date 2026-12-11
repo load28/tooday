@@ -45,8 +45,9 @@
 
 테스트가 가르지 못하는 것:
 
-- `deleteAccount`의 리프레시 폐기는 어떤 테스트로도 가를 수 없다. 사용자가 삭제되면 리프레시는 어차피 401이 되기
-  때문이다. 헬퍼에서 `revokeAllForUser`를 빼면 `app.test.ts`의 `changePassword`, `logoutAll` 테스트 2개만 실패한다.
+- `deleteAccount`의 리프레시 폐기는 지금 테스트가 가르지 못한다. 사용자가 삭제되면 그 리프레시로 회전해도 어차피
+  401이 되어, 응답만 보는 테스트로는 폐기 여부가 드러나지 않기 때문이다. 헬퍼에서
+  `revokeAllForUser`를 빼면 `app.test.ts`의 `changePassword`, `logoutAll` 테스트 2개만 실패한다.
 
 ## 완료 기준
 
