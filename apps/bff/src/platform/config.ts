@@ -1,4 +1,4 @@
-import type { LogFormat } from '@bff/platform/logging';
+import type { LogFormat } from '#bff/platform/logging';
 
 export interface BffConfig {
   port: number;

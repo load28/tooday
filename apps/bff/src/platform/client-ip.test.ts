@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { getClientIp, rateLimitIpSubject, UNKNOWN_CLIENT_IP } from '@bff/platform/client-ip';
 import { Hono } from 'hono';
+import { getClientIp, rateLimitIpSubject, UNKNOWN_CLIENT_IP } from '#bff/platform/client-ip';
 
 const SOCKET_IP = '10.0.0.9';
 /** Bun 서버 대역 — getConnInfo가 requestIP로 소켓 주소를 읽는다 */

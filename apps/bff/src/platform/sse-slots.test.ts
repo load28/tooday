@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
-import { RedisSseSlotStore } from '@bff/platform/sse-slots';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
 describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
   it('두 Pod가 같은 저장소를 쓰면 합계가 상한을 넘지 않는다', async () => {

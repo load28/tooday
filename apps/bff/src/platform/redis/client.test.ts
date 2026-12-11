@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { RedisCommandTimeoutError, withCommandTimeout } from '@bff/platform/redis/client';
+import { RedisCommandTimeoutError, withCommandTimeout } from '#bff/platform/redis/client';
 
 describe('withCommandTimeout (T065)', () => {
   const fake = {

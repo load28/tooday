@@ -1,4 +1,4 @@
-import type { RateLimiter, RateLimitResult } from '@bff/platform/rate-limit/ports';
+import type { RateLimiter, RateLimitResult } from '#bff/platform/rate-limit/ports';
 
 interface WindowState {
   count: number;

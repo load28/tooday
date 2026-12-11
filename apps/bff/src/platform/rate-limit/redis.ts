@@ -1,5 +1,5 @@
-import type { RateLimiter, RateLimitResult } from '@bff/platform/rate-limit/ports';
 import type { RedisClient } from 'bun';
+import type { RateLimiter, RateLimitResult } from '#bff/platform/rate-limit/ports';
 
 /**
  * INCR + 첫 hit에만 PEXPIRE를 한 스크립트로 묶어 원자적으로 실행한다.

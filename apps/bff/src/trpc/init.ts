@@ -1,10 +1,10 @@
-import { rateLimitIpSubject } from '@bff/platform/client-ip';
-import type { DomainErrorCode } from '@bff/platform/errors';
-import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '@bff/platform/errors';
-import { isExemptFromAnonymousLimit } from '@bff/platform/rate-limit/rules';
-import type { TrpcContext } from '@bff/trpc/context';
-import { formatTrpcError, isProductionEnv } from '@bff/trpc/error-formatter';
 import { initTRPC, TRPCError } from '@trpc/server';
+import { rateLimitIpSubject } from '#bff/platform/client-ip';
+import type { DomainErrorCode } from '#bff/platform/errors';
+import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '#bff/platform/errors';
+import { isExemptFromAnonymousLimit } from '#bff/platform/rate-limit/rules';
+import type { TrpcContext } from '#bff/trpc/context';
+import { formatTrpcError, isProductionEnv } from '#bff/trpc/error-formatter';
 
 const t = initTRPC.context<TrpcContext>().create({ isDev: !isProductionEnv(), errorFormatter: formatTrpcError });
 

@@ -1,5 +1,5 @@
-import type { BffConfig } from '@bff/platform/config';
 import { serialize } from 'hono/utils/cookie';
+import type { BffConfig } from '#bff/platform/config';
 
 const BASE_ATTRIBUTES = {
   httpOnly: true,

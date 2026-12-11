@@ -1,6 +1,6 @@
-import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { isIssuedBeforeCutoff } from '@bff/modules/auth/session-cutoff';
+import type { AccessTokenService } from '#bff/modules/auth/access-token';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 
 export interface VerifyLiveSessionDeps {
   token: string | null;

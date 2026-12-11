@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { COMMON_PASSWORDS } from '@bff/modules/auth/common-passwords';
-import { assertPasswordAllowed, isCommonPassword, isEmailLocalPart } from '@bff/modules/auth/password-policy';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '@tooday/shared';
+import { COMMON_PASSWORDS } from '#bff/modules/auth/common-passwords';
+import { assertPasswordAllowed, isCommonPassword, isEmailLocalPart } from '#bff/modules/auth/password-policy';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 describe('흔한 비밀번호 목록', () => {
   it('정확히 10,000개이고 모두 정책 길이 안의 소문자 ASCII다', () => {

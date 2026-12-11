@@ -1,6 +1,6 @@
-import type { BffConfig } from '@bff/platform/config';
 import type { Context } from 'hono';
 import { getConnInfo } from 'hono/bun';
+import type { BffConfig } from '#bff/platform/config';
 
 /** 소켓 주소를 알 수 없을 때(테스트의 app.request 등)의 대체 키 */
 export const UNKNOWN_CLIENT_IP = 'unknown';

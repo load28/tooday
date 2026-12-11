@@ -1,7 +1,7 @@
-import type { UserReader } from '@bff/modules/user/ports';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import type { User } from '@tooday/shared';
 import type { Kysely } from 'kysely';
+import type { UserReader } from '#bff/modules/user/ports';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /** 읽기 전용 — users 테이블 쓰기는 auth 모듈의 SqlUserStore만 한다 */
 export class SqlUserReader implements UserReader {

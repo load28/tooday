@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createReadiness } from '@bff/platform/readiness';
+import { createReadiness } from '#bff/platform/readiness';
 
 describe('createReadiness', () => {
   test('필수 점검이 모두 통과하면 준비됨', async () => {

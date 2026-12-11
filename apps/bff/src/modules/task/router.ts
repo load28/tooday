@@ -1,8 +1,3 @@
-import { analyzeTaskPatterns, insightWindows, OVERDUE_LIMIT } from '@bff/modules/task/insights';
-import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import type { SyncBroker } from '@bff/platform/sync-broker';
-import { protectedProcedure, router } from '@bff/trpc/init';
 import type {
   ProjectDetailResponse,
   ProjectListResponse,
@@ -22,6 +17,11 @@ import {
   taskScopeSchema,
   updateTaskRequestSchema,
 } from '@tooday/shared';
+import { analyzeTaskPatterns, insightWindows, OVERDUE_LIMIT } from '#bff/modules/task/insights';
+import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import type { SyncBroker } from '#bff/platform/sync-broker';
+import { protectedProcedure, router } from '#bff/trpc/init';
 
 export interface TaskRouterDeps {
   tasks: TaskStore;

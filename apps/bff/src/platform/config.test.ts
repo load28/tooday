@@ -11,7 +11,7 @@ import {
   PRODUCTION_REFRESH_COOKIE,
   productionConfigWarnings,
   redisUrlUsesTls,
-} from '@bff/platform/config';
+} from '#bff/platform/config';
 
 const STRONG_SECRET = 'q'.repeat(32);
 const PROD_BASE = {

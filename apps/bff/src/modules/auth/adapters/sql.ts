@@ -1,12 +1,12 @@
-import type { PasswordHasher } from '@bff/modules/auth/password';
-import { unboundedPasswordHasher, verifyPasswordUniformly } from '@bff/modules/auth/password';
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '@bff/modules/auth/ports';
-import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
-import type { DatabaseSchema } from '@bff/platform/db/schema';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { newId } from '@bff/platform/ids';
 import type { User } from '@tooday/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
+import type { PasswordHasher } from '#bff/modules/auth/password';
+import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
+import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
+import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { newId } from '#bff/platform/ids';
 
 /** PostgreSQL 유니크 제약 위반(23505) */
 function isUniqueViolation(error: unknown): boolean {

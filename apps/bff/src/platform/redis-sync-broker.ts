@@ -1,13 +1,13 @@
-import type { Logger } from '@bff/platform/logging';
-import { createRedisClient } from '@bff/platform/redis/client';
+import { RedisClient } from 'bun';
+import type { Logger } from '#bff/platform/logging';
+import { createRedisClient } from '#bff/platform/redis/client';
 import {
   InMemorySyncBroker,
   type SessionRevocationBus,
   type SessionsRevokedListener,
   type SyncBroker,
   type SyncListener,
-} from '@bff/platform/sync-broker';
-import { RedisClient } from 'bun';
+} from '#bff/platform/sync-broker';
 
 /** 모든 인스턴스가 공유하는 단일 pub/sub 채널 (T052 A — `sync:{userId}` 채널 대신 payload에 userId) */
 export const SYNC_CHANNEL = 'sync';

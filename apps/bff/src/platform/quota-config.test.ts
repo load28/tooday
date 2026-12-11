@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_USER_QUOTAS, loadConfig } from '@bff/platform/config';
+import { DEFAULT_USER_QUOTAS, loadConfig } from '#bff/platform/config';
 
 describe('사용자별 쿼터 설정 (T051 C)', () => {
   it('기본값은 태스크 10,000 · 프로젝트 200이다', () => {

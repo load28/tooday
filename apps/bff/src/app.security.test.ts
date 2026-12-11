@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import { serializeAuthCookieRemovals } from '@bff/modules/auth/cookies';
+import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+import * as v from 'valibot';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
-import type { UserReader } from '@bff/modules/user/ports';
+} from '#bff/modules/task/adapters/memory';
+import type { UserReader } from '#bff/modules/user/ports';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -18,14 +20,12 @@ import {
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-} from '@bff/platform/config';
-import type { Logger } from '@bff/platform/logging';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '@bff/trpc/error-formatter';
-import { type AppRouterDeps, createAppRouter } from '@bff/trpc/router';
-import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
-import * as v from 'valibot';
+} from '#bff/platform/config';
+import type { Logger } from '#bff/platform/logging';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
+import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
 // T051 B — HTTP 경계 방어가 실제 요청에서 막히는지 재현한다.
 

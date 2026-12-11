@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { formatTrpcError, INTERNAL_ERROR_PUBLIC_MESSAGE } from '@bff/trpc/error-formatter';
 import type { TRPCDefaultErrorShape } from '@trpc/server';
 import { TRPCError } from '@trpc/server';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { formatTrpcError, INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
 
 const originalNodeEnv = process.env.NODE_ENV;
 

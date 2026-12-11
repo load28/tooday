@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
 import { sign } from 'hono/jwt';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
 
 const SECRET = 'secret';
 const INPUT = { email: 'one@tooday.app', password: 'password123', name: '하나' };

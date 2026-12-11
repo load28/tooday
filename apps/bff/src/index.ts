@@ -1,30 +1,30 @@
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { SqlUserStore } from '@bff/modules/auth/adapters/sql';
-import { createBoundedPasswordHasher } from '@bff/modules/auth/password';
-import { createRefreshTokenStore } from '@bff/modules/auth/refresh-token-store';
-import { startRefreshTokenSweep } from '@bff/modules/auth/refresh-token-sweeper';
+import { sql } from 'kysely';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
+import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
 import {
   CachedSessionCutoffUserStore,
   LruSessionCutoffCache,
   RedisSessionCutoffCache,
-} from '@bff/modules/auth/session-cutoff-cache';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '@bff/modules/task/adapters/sql';
-import { startTombstoneSweep } from '@bff/modules/task/tombstone-sweeper';
-import { SqlUserReader } from '@bff/modules/user/adapters/sql';
-import { loadConfig, productionConfigWarnings } from '@bff/platform/config';
-import { ConnectionLimiter } from '@bff/platform/connection-limiter';
-import { lockedJobRunner } from '@bff/platform/db/job-lock';
-import { migrateToLatest, pendingMigrations } from '@bff/platform/db/migrate';
-import { createPostgresDatabase, createPostgresMigrationDatabase } from '@bff/platform/db/postgres';
-import { createLogger } from '@bff/platform/logging';
-import { createRateLimiters } from '@bff/platform/rate-limit/create';
-import { createReadiness } from '@bff/platform/readiness';
-import { createRedisClient } from '@bff/platform/redis/client';
-import { createSyncBroker } from '@bff/platform/redis-sync-broker';
-import { loadRuntimeConfig } from '@bff/platform/runtime-config';
-import { RedisSseSlotStore } from '@bff/platform/sse-slots';
-import { sql } from 'kysely';
+} from '#bff/modules/auth/session-cutoff-cache';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
+import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+import { loadConfig, productionConfigWarnings } from '#bff/platform/config';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import { lockedJobRunner } from '#bff/platform/db/job-lock';
+import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { createLogger } from '#bff/platform/logging';
+import { createRateLimiters } from '#bff/platform/rate-limit/create';
+import { createReadiness } from '#bff/platform/readiness';
+import { createRedisClient } from '#bff/platform/redis/client';
+import { createSyncBroker } from '#bff/platform/redis-sync-broker';
+import { loadRuntimeConfig } from '#bff/platform/runtime-config';
+import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
 const config = loadConfig();
 const runtime = loadRuntimeConfig();
@@ -146,8 +146,8 @@ const app = createApp({
   readiness,
 });
 
-export type { AppType } from '@bff/app';
-export type { AppRouter } from '@bff/trpc/router';
+export type { AppType } from '#bff/app';
+export type { AppRouter } from '#bff/trpc/router';
 
 const server = Bun.serve({
   port: config.port,

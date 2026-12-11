@@ -1,28 +1,28 @@
-import type { AccessTokenService } from '@bff/modules/auth/access-token';
+import type { TokenPair } from '@tooday/shared';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND } from '@tooday/shared';
+import type { FetchCreateContextFnOptions } from '@trpc/server/adapters/fetch';
+import type { Context as HonoContext } from 'hono';
+import { getCookie } from 'hono/cookie';
+import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import {
   legacyAuthCookieNames,
   serializeAccessCookie,
   serializeAuthCookieRemovals,
   serializeLegacyAuthCookieRemovals,
   serializeRefreshCookie,
-} from '@bff/modules/auth/cookies';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
-import { extractAccessToken, readAuthCookie } from '@bff/modules/auth/token';
-import { getClientIp } from '@bff/platform/client-ip';
-import type { BffConfig, RateLimitRuleName } from '@bff/platform/config';
-import type { SseConnectionRegistry } from '@bff/platform/connection-limiter';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import type { Logger } from '@bff/platform/logging';
-import type { RateLimiters } from '@bff/platform/rate-limit/ports';
-import { RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '@bff/platform/rate-limit/rules';
-import type { SecurityEventFields, SecurityEventName } from '@bff/platform/security-events';
-import { logSecurityEvent, requestIdOf } from '@bff/platform/security-events';
-import type { TokenPair } from '@tooday/shared';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND } from '@tooday/shared';
-import type { FetchCreateContextFnOptions } from '@trpc/server/adapters/fetch';
-import type { Context as HonoContext } from 'hono';
-import { getCookie } from 'hono/cookie';
+} from '#bff/modules/auth/cookies';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import { extractAccessToken, readAuthCookie } from '#bff/modules/auth/token';
+import { getClientIp } from '#bff/platform/client-ip';
+import type { BffConfig, RateLimitRuleName } from '#bff/platform/config';
+import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import type { Logger } from '#bff/platform/logging';
+import type { RateLimiters } from '#bff/platform/rate-limit/ports';
+import { RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '#bff/platform/rate-limit/rules';
+import type { SecurityEventFields, SecurityEventName } from '#bff/platform/security-events';
+import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 
 export type TrpcContext = {
   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */

@@ -1,3 +1,4 @@
+import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
 import type {
   CreateProjectInput,
   CreateTaskInput,
@@ -16,13 +17,12 @@ import type {
   TaskSyncReader,
   TombstonePruner,
   UpdateTaskInput,
-} from '@bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS } from '@bff/platform/config';
-import { isSyncCursorExpired } from '@bff/platform/db/sync';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
-import { newId } from '@bff/platform/ids';
-import { orderKeyAfter } from '@bff/platform/ordering';
-import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
+} from '#bff/modules/task/ports';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import { isSyncCursorExpired } from '#bff/platform/db/sync';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { newId } from '#bff/platform/ids';
+import { orderKeyAfter } from '#bff/platform/ordering';
 
 /** 유저별 단조증가 seq — SQL 구현의 sync_counters에 대응. 두 스토어가 하나를 공유해야 한다 */
 export class InMemorySyncCounter {

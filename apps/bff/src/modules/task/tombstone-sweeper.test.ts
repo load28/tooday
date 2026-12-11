@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { PruneTombstonesInput } from '@bff/modules/task/ports';
-import { startTombstoneSweep, TOMBSTONE_PRUNE_BATCH_SIZE, TOMBSTONE_RETENTION_MS } from '@bff/modules/task/tombstone-sweeper';
-import type { Logger } from '@bff/platform/logging';
+import type { PruneTombstonesInput } from '#bff/modules/task/ports';
+import { startTombstoneSweep, TOMBSTONE_PRUNE_BATCH_SIZE, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+import type { Logger } from '#bff/platform/logging';
 
 function recordingLogger() {
   const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];

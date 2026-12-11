@@ -1,4 +1,4 @@
-import { ConfigError, readBooleanFlag } from '@bff/platform/config';
+import { ConfigError, readBooleanFlag } from '#bff/platform/config';
 
 /**
  * 프로세스 수명 설정(T056) — HTTP 서버·종료·부팅 단계. 요청 처리 설정(BffConfig)과 분리해

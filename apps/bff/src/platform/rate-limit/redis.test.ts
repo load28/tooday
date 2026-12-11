@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { RATE_LIMIT_KEY_PREFIX, RedisRateLimiter } from '@bff/platform/rate-limit/redis';
-import { redisTestUrl, testRedis } from '@bff/platform/redis/testing';
+import { RATE_LIMIT_KEY_PREFIX, RedisRateLimiter } from '#bff/platform/rate-limit/redis';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 describe('RedisRateLimiter — 응답 해석 (Redis 없이)', () => {
   it('EVAL 하나로 키·윈도를 넘기고 count/pttl로 판정한다', async () => {

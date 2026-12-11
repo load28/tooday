@@ -1,6 +1,6 @@
-import type { DatabaseSchema } from '@bff/platform/db/schema';
 import type { Kysely, Transaction } from 'kysely';
 import { sql } from 'kysely';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /*
  * 위치 근거(platform 유지): 현재 유일한 호출처는 task 어댑터이지만, 유저별 단조증가 seq 발급은

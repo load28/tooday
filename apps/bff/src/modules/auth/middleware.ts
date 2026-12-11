@@ -1,10 +1,10 @@
-import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { verifyLiveSession } from '@bff/modules/auth/session-liveness';
-import { extractAccessToken } from '@bff/modules/auth/token';
-import { DOMAIN_ERROR_CODES, domainErrorMessage } from '@bff/platform/errors';
-import { errorResponse } from '@bff/platform/http';
 import { createMiddleware } from 'hono/factory';
+import type { AccessTokenService } from '#bff/modules/auth/access-token';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import { extractAccessToken } from '#bff/modules/auth/token';
+import { DOMAIN_ERROR_CODES, domainErrorMessage } from '#bff/platform/errors';
+import { errorResponse } from '#bff/platform/http';
 
 export interface RequireAuthDeps {
   accessTokens: AccessTokenService;

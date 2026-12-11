@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ConnectionLimiter } from '@bff/platform/connection-limiter';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 
 describe('ConnectionLimiter', () => {
   it('키당 상한까지만 획득하고, 반환하면 다시 획득할 수 있다', () => {

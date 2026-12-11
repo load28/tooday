@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createEmailHasher, logSecurityEvent } from '@bff/platform/security-events';
+import { createEmailHasher, logSecurityEvent } from '#bff/platform/security-events';
 
 describe('logSecurityEvent', () => {
   it('이벤트 이름을 message로, category: security를 붙여 warn으로 남긴다', () => {

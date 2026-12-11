@@ -1,9 +1,9 @@
-import type { Logger } from '@bff/platform/logging';
-import { FailoverRateLimiter } from '@bff/platform/rate-limit/failover';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import type { RateLimiters } from '@bff/platform/rate-limit/ports';
-import { RedisRateLimiter } from '@bff/platform/rate-limit/redis';
-import { createRedisClient } from '@bff/platform/redis/client';
+import type { Logger } from '#bff/platform/logging';
+import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import type { RateLimiters } from '#bff/platform/rate-limit/ports';
+import { RedisRateLimiter } from '#bff/platform/rate-limit/redis';
+import { createRedisClient } from '#bff/platform/redis/client';
 
 const BACKEND_ERROR_LOG_INTERVAL_MS = 60 * 1000;
 

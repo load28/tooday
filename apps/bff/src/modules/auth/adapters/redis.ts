@@ -1,7 +1,7 @@
-import type { RefreshToken, RefreshTokenStore, RotateHooks } from '@bff/modules/auth/ports';
-import { generateRefreshToken, hashRefreshToken } from '@bff/modules/auth/refresh-token';
-import { newId } from '@bff/platform/ids';
 import type { RedisClient } from 'bun';
+import type { RefreshToken, RefreshTokenStore, RotateHooks } from '#bff/modules/auth/ports';
+import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
+import { newId } from '#bff/platform/ids';
 
 /**
  * 토큰 키에 저장하는 값. idle 만료는 키의 네이티브 TTL(PX)이 표현하므로 값에 담지 않고,

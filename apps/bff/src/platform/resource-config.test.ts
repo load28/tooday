@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ConfigError, loadConfig, MAX_SESSION_CUTOFF_CACHE_TTL_MS } from '@bff/platform/config';
+import { ConfigError, loadConfig, MAX_SESSION_CUTOFF_CACHE_TTL_MS } from '#bff/platform/config';
 
 describe('자원 보호 설정 (T052 C)', () => {
   it('기본값: argon2 동시 4·대기열 64, cutoff 캐시 TTL 30초', () => {

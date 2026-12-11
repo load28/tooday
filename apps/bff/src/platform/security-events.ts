@@ -1,6 +1,6 @@
-import type { Logger } from '@bff/platform/logging';
-import { REQUEST_ID_HEADER } from '@bff/platform/logging';
 import type { Context } from 'hono';
+import type { Logger } from '#bff/platform/logging';
+import { REQUEST_ID_HEADER } from '#bff/platform/logging';
 
 /**
  * 보안 이벤트 구조화 로그(T051 v1.1). 이벤트 이름이 곧 로그 message이고 `category: 'security'`로

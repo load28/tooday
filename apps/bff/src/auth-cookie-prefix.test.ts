@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import { serializeAuthCookieRemovals } from '@bff/modules/auth/cookies';
+import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import * as v from 'valibot';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
+} from '#bff/modules/task/adapters/memory';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -21,12 +23,10 @@ import {
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
   PRODUCTION_ACCESS_COOKIE,
   PRODUCTION_REFRESH_COOKIE,
-} from '@bff/platform/config';
-import type { Logger } from '@bff/platform/logging';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import * as v from 'valibot';
+} from '#bff/platform/config';
+import type { Logger } from '#bff/platform/logging';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 // T052 B — `__Host-` 쿠키 전환: 새 이름으로 쓰고, 전환기에는 옛 이름도 읽고 지운다.
 

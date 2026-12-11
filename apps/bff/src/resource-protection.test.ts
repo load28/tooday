@@ -3,19 +3,20 @@
  * argon2 동시성 제한(503 SERVER_BUSY + Retry-After: 1), 오래된 커서의 SYNC_CURSOR_EXPIRED(412).
  */
 import { describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
-import type { PasswordHasher } from '@bff/modules/auth/password';
-import { createBoundedPasswordHasher } from '@bff/modules/auth/password';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import type { PasswordHasher } from '#bff/modules/auth/password';
+import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
   InMemoryTombstonePruner,
-} from '@bff/modules/task/adapters/memory';
-import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '@bff/modules/task/tombstone-sweeper';
+} from '#bff/modules/task/adapters/memory';
+import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -24,10 +25,9 @@ import {
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-} from '@bff/platform/config';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+} from '#bff/platform/config';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 const PASSWORD = 'correct-horse-battery';
 

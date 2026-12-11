@@ -1,12 +1,12 @@
-import type { AccessTokenService } from '@bff/modules/auth/access-token';
-import type { RefreshTokenStore, UserStore } from '@bff/modules/auth/ports';
-import { createAuthRouter } from '@bff/modules/auth/router';
-import { pubRouter } from '@bff/modules/pub/router';
-import type { ProjectStore, TaskStore, TaskSyncReader } from '@bff/modules/task/ports';
-import { createTaskRouter } from '@bff/modules/task/router';
-import type { UserReader } from '@bff/modules/user/ports';
-import type { SyncBroker } from '@bff/platform/sync-broker';
-import { router } from '@bff/trpc/init';
+import type { AccessTokenService } from '#bff/modules/auth/access-token';
+import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import { createAuthRouter } from '#bff/modules/auth/router';
+import { pubRouter } from '#bff/modules/pub/router';
+import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+import { createTaskRouter } from '#bff/modules/task/router';
+import type { UserReader } from '#bff/modules/user/ports';
+import type { SyncBroker } from '#bff/platform/sync-broker';
+import { router } from '#bff/trpc/init';
 
 export interface AppRouterDeps {
   users: UserStore;

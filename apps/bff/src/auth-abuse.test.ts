@@ -4,15 +4,16 @@
  * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
  */
 import { describe, expect, it } from 'bun:test';
-import { createApp } from '@bff/app';
-import { createAccessTokenService } from '@bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '@bff/modules/auth/adapters/memory';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { createApp } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
-} from '@bff/modules/task/adapters/memory';
+} from '#bff/modules/task/adapters/memory';
 import {
   type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
@@ -22,14 +23,13 @@ import {
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
   type RateLimitsConfig,
-} from '@bff/platform/config';
-import { ConnectionLimiter } from '@bff/platform/connection-limiter';
-import type { Logger } from '@bff/platform/logging';
-import { MemoryRateLimiter } from '@bff/platform/rate-limit/memory';
-import { createEmailHasher } from '@bff/platform/security-events';
-import type { SyncBroker } from '@bff/platform/sync-broker';
-import { InMemorySyncBroker } from '@bff/platform/sync-broker';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+} from '#bff/platform/config';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import type { Logger } from '#bff/platform/logging';
+import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { createEmailHasher } from '#bff/platform/security-events';
+import type { SyncBroker } from '#bff/platform/sync-broker';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
 const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { loadConfig } from '@bff/platform/config';
+import { loadConfig } from '#bff/platform/config';
 
 const STRONG = 'x'.repeat(32);
 /** B 프로덕션 기동 필수값 — JWT 이전 키만 바꿔 가며 검증한다 */

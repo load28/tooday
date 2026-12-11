@@ -1,5 +1,5 @@
-import { BoundedSemaphore, SemaphoreRejectedError, type SemaphoreRejectionReason } from '@bff/platform/bounded-semaphore';
-import { DOMAIN_ERROR_CODES, DomainError } from '@bff/platform/errors';
+import { BoundedSemaphore, SemaphoreRejectedError, type SemaphoreRejectionReason } from '#bff/platform/bounded-semaphore';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /**
  * 로그인 타이밍 균일화용 고정 더미 해시(T051) — `Bun.password.hash`의 기본 파라미터
