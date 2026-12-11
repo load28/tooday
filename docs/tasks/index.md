@@ -95,6 +95,9 @@
 | T067 | [로그에 Pod 식별자](T067-log-instance-correlation.md) | 낮음 | ✅ 완료 |
 | T068 | [로컬 쿠버네티스 분산 환경 (kind + Argo CD)](T068-local-k8s-cluster.md) | 높음 | ✅ 완료 |
 | T069 | [AWS 인프라 Terraform (EKS·RDS·ElastiCache·ECR·ALB·Argo CD)](T069-aws-terraform.md) | 높음 | ✅ 완료 |
+| T075 | [웹 상태 표시 순서를 공유 계약에서 파생](T075-status-order-derive.md) | 낮음 | ✅ 완료 |
+| T076 | [SSE 변경 이벤트 이름을 공유 계약으로](T076-sync-change-event-name.md) | 낮음 | ✅ 완료 |
+| T077 | [ws 취약점(GHSA-37g9-w4hg-h9qr)으로 실패하는 Dependency audit 해소](T077-ws-audit-override.md) | 낮음 | ✅ 완료 |
 | T078 | [주간 조회 범위의 반환 타입을 공유 계약 TaskRangeRequest로](T078-week-range-contract-type.md) | 낮음 | ✅ 완료 |
 | T079 | [web이 bff 내부 모듈을 import 하지 못하게 의존 규칙으로 막기](T079-web-bff-entry-only.md) | 낮음 | ✅ 완료 |
 | T080 | [bff 내부 import를 tsconfig 별칭에서 package.json imports로](T080-bff-subpath-imports.md) | 낮음 | ✅ 완료 |
@@ -103,3 +106,4 @@
 | T083 | [bff 범위 조회 입력을 공유 계약 TaskRangeRequest에서 파생](T083-task-range-input-contract.md) | 낮음 | ✅ 완료 |
 | T084 | [T021 문서에 해결된 지점과 남은 범위 기록](T084-t021-progress-record.md) | 낮음 | ✅ 완료 |
 | T085 | [프로젝트별 태스크 집계의 project_id 캐스트를 쿼리 선언으로](T085-sql-project-id-narrow-type.md) | 낮음 | ✅ 완료 |
+| T086 | [태스크 문서의 빈 `커밋` 머리글 삭제와 인덱스 누락 행 추가](T086-task-docs-header-index-cleanup.md) | 낮음 | ✅ 완료 |
