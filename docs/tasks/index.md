@@ -47,7 +47,7 @@
 | T018 | [리프레시 토큰 회전 원자성](T018-refresh-rotation-atomicity.md) | 높음 | ✅ 완료 |
 | T019 | [BFF 운영 견고화 (config 검증·장애 가시성)](T019-bff-operational-hardening.md) | 중간 | ⬜ 대기 |
 | T020 | [낙관적 뮤테이션 에러 표면화 + 라우트 에러 경계](T020-mutation-error-surfaces.md) | 중간 | ⬜ 대기 |
-| T021 | [계약 단일 선언 잔여 (드리프트 봉인)](T021-contract-single-declaration.md) | 중간 | ⬜ 대기 |
+| T021 | [계약 단일 선언 잔여 (드리프트 봉인)](T021-contract-single-declaration.md) | 중간 | 🚧 진행중 |
 | T022 | [계약·동기화 테스트 공백](T022-contract-test-gaps.md) | 중간 | ⬜ 대기 |
 | T023 | [웹 잔여 공통화·정리 (폼 조각·중복 레이아웃)](T023-web-shared-scaffolds.md) | 낮음 | ⬜ 대기 |
 | T024 | [디자인 토큰 위생 (토큰 계층 정합·잔여 매직 값)](T024-design-token-hygiene.md) | 낮음 | ⬜ 대기 |
@@ -101,3 +101,4 @@
 | T081 | [`@tooday/bff` 공개 진입점을 서버 부트 파일에서 타입 전용 파일로 분리](T081-bff-type-contract-entry.md) | 낮음 | ✅ 완료 |
 | T082 | [쓰이지 않는 공개 타입 AppType 제거](T082-drop-unused-apptype.md) | 낮음 | ✅ 완료 |
 | T083 | [bff 범위 조회 입력을 공유 계약 TaskRangeRequest에서 파생](T083-task-range-input-contract.md) | 낮음 | ✅ 완료 |
+| T084 | [T021 문서에 해결된 지점과 남은 범위 기록](T084-t021-progress-record.md) | 낮음 | ✅ 완료 |
