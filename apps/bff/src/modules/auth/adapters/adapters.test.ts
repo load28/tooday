@@ -52,6 +52,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
       await expect(users.create(INPUT)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
     });
 
+    it('대소문자·앞뒤 공백만 다른 이메일도 중복이다', async () => {
+      const { users } = await make(LONG);
+      await users.create(INPUT);
+      await expect(users.create({ ...INPUT, email: ' Store@Tooday.App ' })).rejects.toMatchObject(
+        new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN),
+      );
+    });
+
+    it('자격 증명 검증도 이메일을 정규화해 찾는다', async () => {
+      const { users } = await make(LONG);
+      const created = await users.create(INPUT);
+      expect(await users.verifyCredentials({ email: ' Store@Tooday.App ', password: INPUT.password })).toEqual(created);
+    });
+
     it('같은 이메일로 동시에 가입하면 하나만 성공하고 나머지는 EMAIL_TAKEN (T066)', async () => {
       const { users } = await make(LONG);
       const results = await Promise.allSettled([users.create(INPUT), users.create(INPUT), users.create(INPUT)]);
