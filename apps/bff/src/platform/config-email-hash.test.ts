@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { DEV_EMAIL_HASH_SECRET, loadConfig, MIN_EMAIL_HASH_SECRET_BYTES } from '#bff/platform/config';
+import { DEV_EMAIL_HASH_SECRET, loadConfig, MIN_SECRET_BYTES } from '#bff/platform/config';
 
 const PROD = {
   NODE_ENV: 'production',
@@ -45,8 +45,8 @@ describe('BFF_EMAIL_HASH_SECRET (T051 v1.5)', () => {
     }
   });
 
-  it(`프로덕션에서 ${MIN_EMAIL_HASH_SECRET_BYTES}바이트 미만이면 기동 실패`, () => {
-    const short = 'x'.repeat(MIN_EMAIL_HASH_SECRET_BYTES - 1);
+  it(`프로덕션에서 ${MIN_SECRET_BYTES}바이트 미만이면 기동 실패`, () => {
+    const short = 'x'.repeat(MIN_SECRET_BYTES - 1);
     expect(() => loadConfig({ ...PROD, BFF_EMAIL_HASH_SECRET: short })).toThrow(/32바이트/);
     try {
       loadConfig({ ...PROD, BFF_EMAIL_HASH_SECRET: short });
@@ -57,7 +57,7 @@ describe('BFF_EMAIL_HASH_SECRET (T051 v1.5)', () => {
   });
 
   it('프로덕션에서 32바이트 이상이고 개발 기본값이 아니면 통과한다', () => {
-    const secret = 'p'.repeat(MIN_EMAIL_HASH_SECRET_BYTES);
+    const secret = 'p'.repeat(MIN_SECRET_BYTES);
     const config = loadConfig({ ...PROD, BFF_EMAIL_HASH_SECRET: secret });
     expect(config.emailHashSecret).toBe(secret);
     expect(config.emailHashSecret).not.toBe(config.jwtSecret);

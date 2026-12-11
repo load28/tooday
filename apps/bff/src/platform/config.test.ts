@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   ConfigError,
   DEV_DATABASE_URL,
+  DEV_EMAIL_HASH_SECRET,
   databaseUrlRequiresTls,
   LEGACY_ACCESS_COOKIE,
   LEGACY_REFRESH_COOKIE,
@@ -35,6 +36,18 @@ function loadError(env: Record<string, string | undefined>): Error {
   }
   throw new Error('loadConfig가 실패해야 하는데 통과했다');
 }
+
+describe('loadConfig — 프로덕션 시크릿 강도', () => {
+  it.each([
+    ['BFF_JWT_SECRET', 'tooday-dev-insecure-jwt-secret-change-me'],
+    ['BFF_JWT_SECRET_PREVIOUS', 'tooday-dev-insecure-jwt-secret-change-me'],
+    ['BFF_EMAIL_HASH_SECRET', DEV_EMAIL_HASH_SECRET],
+  ])('%s: 개발용 기본값은 거부, 31바이트는 거부, 32바이트는 통과', (name, devDefault) => {
+    expect(loadError({ ...PROD_BASE, [name]: devDefault }).message).toBe(`${name}에 개발용 기본값을 쓸 수 없다.`);
+    expect(loadError({ ...PROD_BASE, [name]: 'w'.repeat(31) }).message).toBe(`${name}는 32바이트 이상이어야 한다.`);
+    expect(() => loadConfig({ ...PROD_BASE, [name]: 'w'.repeat(32) })).not.toThrow();
+  });
+});
 
 describe('loadConfig — 프로덕션 기동 검증', () => {
   it('강한 시크릿 + https origin이면 기동한다', () => {
