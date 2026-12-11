@@ -162,6 +162,24 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await projects.findById({ userId: USER_B, id: tooday.id })).toBeNull();
     });
 
+    it('새 프로젝트는 id 순서와 상관없이 그 유저의 마지막 프로젝트 뒤에 붙는다', async () => {
+      const { projects } = await setup();
+      const first = await projects.create({
+        userId: USER_A,
+        id: 'ffffffff-ffff-7fff-bfff-ffffffffffff',
+        name: '먼저',
+        color: 'mint',
+      });
+      const second = await projects.create({
+        userId: USER_A,
+        id: '00000000-0000-7000-8000-000000000001',
+        name: '나중',
+        color: 'blue',
+      });
+
+      expect(await projects.listByUser(USER_A)).toEqual([first, second]);
+    });
+
     it('태스크를 범위로 조회한다 — 유저·범위(양 끝 날짜 포함) 필터, 날짜·시작시각 정렬', async () => {
       const { tasks } = await setup();
       const afternoon = await tasks.create(TASK_INPUT);
