@@ -1,8 +1,8 @@
 # T021 — 계약 단일 선언 잔여 (드리프트 가능 지점 봉인)
 
-- 상태: 진행중
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-07-10
-- 완료: -
+- 완료: 2026-12-11
 
 ## 배경
 
@@ -48,10 +48,10 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
 2. **해결** — T076 (#85). 공유 상수 `SYNC_CHANGE_EVENT`를 BFF `apps/bff/src/app.ts`와 web
    `apps/web/src/app/task-events.ts`가 함께 쓴다. `'ping'`은 서버만 보내고 클라이언트가 듣지
    않아 리터럴로 둔다(`apps/bff/src/app.ts:211`).
-3. **SQL 해결, memory 남음** — T087. SQL 어댑터는 `TASK_PATCH_COLUMNS`
-   (`apps/bff/src/modules/task/adapters/sql.ts:65`)가 모든 `TaskPatch` 키를 컬럼에 대응시키고, 키가 빠지면
-   컴파일 오류가 난다. memory 어댑터 `apps/bff/src/modules/task/adapters/memory.ts:260`의 `update()`는
-   필드를 아직 손으로 대응시킨다.
+3. **해결** — SQL 어댑터는 T087의 `TASK_PATCH_COLUMNS`
+   (`apps/bff/src/modules/task/adapters/sql.ts:65`), memory 어댑터는 T089의 `TASK_PATCH_FIELDS`
+   (`apps/bff/src/modules/task/adapters/memory.ts:71`)가 모든 `TaskPatch` 키를 대응시킨다. 키가 빠지면
+   두 어댑터 모두 컴파일 오류가 난다.
 4. **해결** — web: 원래 지점 `use-task-sync.ts`는 T040에서 파일째 없어졌고, 남은 지점
    `apps/web/src/features/today/week.ts`의 `weekRange()`는 T078 (#87). bff:
    `apps/bff/src/modules/task/ports.ts:23`의 `ListTasksRangeInput`은 T083 (#93)이
@@ -61,8 +61,6 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
    `apps/web/tsconfig.json`의 `@bff/*` 별칭을 지웠다.
 6. **해결** — T085. `countsByProject`가 쿼리에 `$narrowType<{ project_id: NotNull }>()`를 선언해
    `row.project_id as string` 캐스트가 없어졌다(`apps/bff/src/modules/task/adapters/sql.ts:240`).
-
-남은 3번의 memory 어댑터는 별도 후속 태스크 후보다. SQL과 같은 타입드 맵 방향으로 다룬다.
 
 ## 작업 내용
 
@@ -75,8 +73,8 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
 
 ## 완료 기준
 
-- [ ] 위 5개 지점이 단일 선언에서 파생된다 (필드/이름 변경 시 컴파일 에러)
-- [ ] `bun run typecheck` / `bun run lint:deps` / 기존 테스트 전체 통과
+- [x] 위 5개 지점이 단일 선언에서 파생된다 (필드/이름 변경 시 컴파일 에러)
+- [x] `bun run typecheck` / `bun run lint:deps` / 기존 테스트 전체 통과
 
 ## 대화 기록
 
@@ -130,3 +128,4 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
 - 2026-12-11: T084에서 지점별 진행 현황을 기록하고 상태를 진행중으로 바꿨다. 코드 변경 없음.
 - 2026-12-11: T085에서 6번을 해결로 표시하고 3번의 줄 번호를 고쳤다.
 - 2026-12-11: T087에서 3번을 SQL 해결, memory 남음으로 바꾸고 6번의 줄 번호를 고쳤다.
+- 2026-12-11: T089에서 3번을 해결로 표시했다. 1~6번이 모두 해결되어 상태를 완료로 바꿨다.
