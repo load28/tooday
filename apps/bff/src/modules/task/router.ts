@@ -1,4 +1,5 @@
 import type {
+  Project,
   ProjectDetailResponse,
   ProjectListResponse,
   SyncChangesResponse,
@@ -31,6 +32,14 @@ export interface TaskRouterDeps {
 }
 
 export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouterDeps) {
+  const requireProject = async (input: { userId: string; id: string }): Promise<Project> => {
+    const project = await projects.findById(input);
+    if (!project) {
+      throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+    }
+    return project;
+  };
+
   return router({
     snapshot: protectedProcedure
       .input(taskScopeSchema)
@@ -51,10 +60,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
 
     create: protectedProcedure.input(createTaskRequestSchema).mutation(async ({ ctx, input }) => {
       if (input.projectId !== null) {
-        const project = await projects.findById({ userId: ctx.userId, id: input.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        await requireProject({ userId: ctx.userId, id: input.projectId });
       }
       const task = await tasks.create({ userId: ctx.userId, ...input });
       sync.notify(ctx.userId);
@@ -67,10 +73,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
      */
     update: protectedProcedure.input(updateTaskRequestSchema).mutation(async ({ ctx, input }) => {
       if (typeof input.patch.projectId === 'string') {
-        const project = await projects.findById({ userId: ctx.userId, id: input.patch.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        await requireProject({ userId: ctx.userId, id: input.patch.projectId });
       }
       const task = await tasks.update({ userId: ctx.userId, ...input });
       if (!task) {
@@ -140,10 +143,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
     project: protectedProcedure
       .input(projectDetailRequestSchema)
       .query(async ({ ctx, input }): Promise<ProjectDetailResponse> => {
-        const project = await projects.findById({ userId: ctx.userId, id: input.projectId });
-        if (!project) {
-          throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-        }
+        const project = await requireProject({ userId: ctx.userId, id: input.projectId });
         const taskList = await tasks.listByProject({ userId: ctx.userId, projectId: input.projectId });
         return { project, tasks: taskList };
       }),

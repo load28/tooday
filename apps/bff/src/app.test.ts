@@ -615,6 +615,34 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     const other = await signupOther(app);
     const res = await createTask(app, other.token, { ...TASK_INPUT, projectId: project.id });
     expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { data: { appCode: 'PROJECT_NOT_FOUND' } } });
+  });
+
+  it('다른 유저의 프로젝트로는 태스크를 옮길 수 없다 (404)', async () => {
+    const { app } = setup();
+    const { token } = await signup(app);
+    const project = await createProject(app, token);
+
+    const other = await signupOther(app);
+    const createRes = await createTask(app, other.token, TASK_INPUT);
+    const { task } = await unwrapTrpcData({ res: createRes, schema: v.object({ task: taskSchema }) });
+    const res = await updateTask(app, other.token, { id: task.id, patch: { projectId: project.id } });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { data: { appCode: 'PROJECT_NOT_FOUND' } } });
+  });
+
+  it('다른 유저의 프로젝트 상세는 조회할 수 없다 (404)', async () => {
+    const { app } = setup();
+    const { token } = await signup(app);
+    const project = await createProject(app, token);
+
+    const other = await signupOther(app);
+    const res = await app.request(
+      `${trpcPath('task.project')}?input=${encodeURIComponent(JSON.stringify({ projectId: project.id }))}`,
+      { headers: authHeader(other.token) },
+    );
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { data: { appCode: 'PROJECT_NOT_FOUND' } } });
   });
 
   describe('델타 동기화', () => {
