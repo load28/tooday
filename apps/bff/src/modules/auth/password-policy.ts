@@ -1,4 +1,5 @@
 import { COMMON_PASSWORDS } from '#bff/modules/auth/common-passwords';
+import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /** 흔한 비밀번호 상위 10,000개(소문자 비교) 중 하나인가 */
@@ -9,7 +10,7 @@ export function isCommonPassword(password: string): boolean {
 /** 이메일 로컬파트(@ 앞)와 대소문자 무시하고 같은가 — `alice@x.com`의 `alice` */
 export function isEmailLocalPart(password: string, email: string | null | undefined): boolean {
   if (!email) return false;
-  const local = email.trim().toLowerCase().split('@')[0];
+  const local = normalizeEmail(email).split('@')[0];
   return !!local && password.toLowerCase() === local;
 }
 

@@ -3,6 +3,7 @@ import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
 import { generateRefreshToken } from '#bff/modules/auth/refresh-token';
+import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
 
@@ -24,7 +25,7 @@ export class InMemoryUserStore implements UserStore {
   constructor(private readonly hasher: PasswordHasher = unboundedPasswordHasher) {}
 
   async create({ email, password, name }: CreateUserInput): Promise<User> {
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
     if (this.idByEmail.has(normalizedEmail)) {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
     }
@@ -45,7 +46,7 @@ export class InMemoryUserStore implements UserStore {
   }
 
   async verifyCredentials({ email, password }: { email: string; password: string }): Promise<User | null> {
-    const id = this.idByEmail.get(email.trim().toLowerCase());
+    const id = this.idByEmail.get(normalizeEmail(email));
     const record = id ? this.byId.get(id) : undefined;
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
     const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null, this.hasher);

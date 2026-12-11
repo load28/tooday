@@ -127,3 +127,4 @@
 | T104 | [프로덕션 시크릿 강도 검사를 한 곳으로](T104-assert-strong-secret.md) | 낮음 | ✅ 완료 |
 | T105 | ['프로젝트 없음' 키를 task-fields 안에 가두기](T105-project-sheet-hides-no-project-key.md) | 낮음 | ✅ 완료 |
 | T106 | [메모리 태스크 어댑터의 날짜·시작시각 정렬을 한 곳으로](T106-memory-task-sort-by-date-and-start-at.md) | 낮음 | ✅ 완료 |
+| T107 | [이메일 정규화를 한 곳으로](T107-normalize-email.md) | 낮음 | ✅ 완료 |
