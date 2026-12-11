@@ -125,3 +125,4 @@
 | T102 | [업무 액션의 붙잡기·놓기를 한 곳으로](T102-task-commands-while-retained.md) | 낮음 | ✅ 완료 |
 | T103 | [auth 라우터의 세션 전부 폐기를 한 곳으로](T103-auth-revoke-all-sessions.md) | 낮음 | ✅ 완료 |
 | T104 | [프로덕션 시크릿 강도 검사를 한 곳으로](T104-assert-strong-secret.md) | 낮음 | ✅ 완료 |
+| T105 | ['프로젝트 없음' 키를 task-fields 안에 가두기](T105-project-sheet-hides-no-project-key.md) | 낮음 | ✅ 완료 |

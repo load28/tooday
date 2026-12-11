@@ -9,10 +9,10 @@ import { endTime, formatDuration } from '@/shared/time';
 import { BottomSheet, Button, Card, Divider, Dot, HStack, Input, Row, Stack, Text } from '@/shared/ui';
 
 /** 프로젝트 선택 시트의 '없음' 옵션 키 — 태스크의 projectId=null에 대응 (UUID와 충돌하지 않는 sentinel) */
-export const NO_PROJECT_KEY = '__none__';
+const NO_PROJECT_KEY = '__none__';
 
 /** 프로젝트 선택 시트 옵션 — 맨 앞에 '없음', 이어서 색 점을 단 프로젝트들 */
-export function useProjectOptions(projects: Project[]): SheetOption<string>[] {
+function useProjectOptions(projects: Project[]): SheetOption<string>[] {
   const t = useT();
   return [
     { key: NO_PROJECT_KEY, label: t.common.noProject, leading: <Dot size="sm" tone="muted" /> },
@@ -141,6 +141,31 @@ export function OptionSheet<K extends string>({
         ) : null}
       </Stack>
     </BottomSheet>
+  );
+}
+
+type ProjectSheetProps = {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  projects: Project[];
+  projectId: string | null;
+  onSelect: (projectId: string | null) => void;
+  action?: SheetAction;
+};
+
+export function ProjectSheet({ open, onClose, title, projects, projectId, onSelect, action }: ProjectSheetProps) {
+  const options = useProjectOptions(projects);
+  return (
+    <OptionSheet
+      open={open}
+      onClose={onClose}
+      title={title}
+      options={options}
+      selectedKey={projectId ?? NO_PROJECT_KEY}
+      onSelect={(key) => onSelect(key === NO_PROJECT_KEY ? null : key)}
+      action={action}
+    />
   );
 }
 
