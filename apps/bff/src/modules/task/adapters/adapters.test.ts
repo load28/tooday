@@ -289,6 +289,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await tasks.update({ userId: USER_A, id: crypto.randomUUID(), patch: { status: 'done' } })).toBeNull();
     });
 
+    it('삭제된 태스크의 update는 null을 반환한다', async () => {
+      const { tasks } = await setup();
+      const task = await tasks.create(TASK_INPUT);
+      await tasks.remove({ userId: USER_A, id: task.id });
+
+      expect(await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } })).toBeNull();
+    });
+
     it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후만 내려준다', async () => {
       const { tasks, projects } = await setup();
       expect(await tasks.syncCursor(USER_A)).toBe(0);
