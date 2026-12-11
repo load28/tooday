@@ -20,6 +20,7 @@ import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
 import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
+import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
 import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
@@ -56,6 +57,11 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     if (!(await users.verifyPasswordById({ userId: ctx.userId, password }))) {
       throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
     }
+  };
+
+  const revokeAllSessions = async (ctx: { userId: string; sseConnections: SseConnectionRegistry }): Promise<void> => {
+    await refreshTokens.revokeAllForUser(ctx.userId);
+    ctx.sseConnections.closeAllForUser(ctx.userId);
   };
 
   return router({
@@ -166,8 +172,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
         // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
         await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
-        await refreshTokens.revokeAllForUser(ctx.userId);
-        ctx.sseConnections.closeAllForUser(ctx.userId);
+        await revokeAllSessions(ctx);
         const tokens = await issueTokens(ctx.userId);
         ctx.setAuthCookies(tokens);
         ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
@@ -177,8 +182,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
       await users.setSessionsValidAfter(ctx.userId, currentSessionCutoffSeconds());
-      await refreshTokens.revokeAllForUser(ctx.userId);
-      ctx.sseConnections.closeAllForUser(ctx.userId);
+      await revokeAllSessions(ctx);
       ctx.clearAuthCookies();
       ctx.securityEvent('auth_logout_all', { userId: ctx.userId });
       return { ok: true };
@@ -190,8 +194,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
      */
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
       await reauthenticate(ctx, input.password, 'auth.deleteAccount');
-      await refreshTokens.revokeAllForUser(ctx.userId);
-      ctx.sseConnections.closeAllForUser(ctx.userId);
+      await revokeAllSessions(ctx);
       await users.deleteById(ctx.userId);
       ctx.clearAuthCookies();
       // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
