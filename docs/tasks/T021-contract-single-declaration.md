@@ -48,7 +48,7 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
 2. **해결** — T076 (#85). 공유 상수 `SYNC_CHANGE_EVENT`를 BFF `apps/bff/src/app.ts`와 web
    `apps/web/src/app/task-events.ts`가 함께 쓴다. `'ping'`은 서버만 보내고 클라이언트가 듣지
    않아 리터럴로 둔다(`apps/bff/src/app.ts:211`).
-3. **미해결** — `apps/bff/src/modules/task/adapters/sql.ts:296`의 `update()`가 302-307줄에서
+3. **미해결** — `apps/bff/src/modules/task/adapters/sql.ts:297`의 `update()`가 303-308줄에서
    `TaskPatch` 필드를 컬럼에 여전히 손으로 대응시킨다.
 4. **해결** — web: 원래 지점 `use-task-sync.ts`는 T040에서 파일째 없어졌고, 남은 지점
    `apps/web/src/features/today/week.ts`의 `weekRange()`는 T078 (#87). bff:
@@ -57,11 +57,10 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
    요청 계약이 아니라 서버가 계산한 집계 기간이라 이 항목 범위가 아니다(T078과 같은 판단).
 5. **해결** — T079 (#88)가 의존 규칙 `web-only-bff-entry`를 넣고, T080 (#89)이
    `apps/web/tsconfig.json`의 `@bff/*` 별칭을 지웠다.
-6. **미해결** — `row.project_id as string`이 `apps/bff/src/modules/task/adapters/sql.ts:227`
-   (`countsByProject`)에 그대로 있다.
+6. **해결** — T085. `countsByProject`가 쿼리에 `$narrowType<{ project_id: NotNull }>()`를 선언해
+   `row.project_id as string` 캐스트가 없어졌다(`apps/bff/src/modules/task/adapters/sql.ts:224`).
 
-남은 3번과 6번은 각각 별도 후속 태스크 후보다. 3번은 작업 내용의 타입드 맵 방향으로,
-6번은 기록만 하던 항목이라 여유 있을 때 다룬다.
+남은 3번은 별도 후속 태스크 후보다. 작업 내용의 타입드 맵 방향으로 다룬다.
 
 ## 작업 내용
 
@@ -127,3 +126,4 @@ type-safety.md 컨벤션("한 곳에 선언, 파생으로 사용")을 지키지 
 ## 작업 로그
 
 - 2026-12-11: T084에서 지점별 진행 현황을 기록하고 상태를 진행중으로 바꿨다. 코드 변경 없음.
+- 2026-12-11: T085에서 6번을 해결로 표시하고 3번의 줄 번호를 고쳤다.

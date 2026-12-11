@@ -1,5 +1,5 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
-import type { Kysely, Transaction } from 'kysely';
+import type { Kysely, NotNull, Transaction } from 'kysely';
 import { sql } from 'kysely';
 import type {
   CreateProjectInput,
@@ -221,10 +221,11 @@ export class SqlTaskStore implements TaskStore {
       .where('deleted_at', 'is', null)
       .where('project_id', 'is not', null)
       .groupBy('project_id')
+      .$narrowType<{ project_id: NotNull }>()
       .execute();
     // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
     return rows.map((row) => ({
-      projectId: row.project_id as string,
+      projectId: row.project_id,
       total: Number(row.total),
       done: Number(row.done),
     }));

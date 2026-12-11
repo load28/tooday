@@ -102,3 +102,4 @@
 | T082 | [쓰이지 않는 공개 타입 AppType 제거](T082-drop-unused-apptype.md) | 낮음 | ✅ 완료 |
 | T083 | [bff 범위 조회 입력을 공유 계약 TaskRangeRequest에서 파생](T083-task-range-input-contract.md) | 낮음 | ✅ 완료 |
 | T084 | [T021 문서에 해결된 지점과 남은 범위 기록](T084-t021-progress-record.md) | 낮음 | ✅ 완료 |
+| T085 | [프로젝트별 태스크 집계의 project_id 캐스트를 쿼리 선언으로](T085-sql-project-id-narrow-type.md) | 낮음 | ✅ 완료 |
