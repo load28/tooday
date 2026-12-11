@@ -293,4 +293,30 @@ describe('Redis 없음 — 인메모리 브로커 (T052 A)', () => {
     expect(await stream.nextEvent(2_000)).toBe('closed');
     expect(sseConnections.count(userId)).toBe(0);
   });
+
+  it('changePassword는 이 인스턴스의 SSE를 끊는다(브로커 경유)', async () => {
+    const { app, sseConnections } = single();
+    const { token, userId } = await signup(app);
+    const res = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}` } });
+    const stream = sseReader(res);
+    expect(await stream.nextEvent()).toBe('change');
+    const changed = await app.request(
+      `${TRPC_ENDPOINT}/auth.changePassword`,
+      post({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD }, token),
+    );
+    expect(changed.status).toBe(200);
+    expect(await stream.nextEvent(2_000)).toBe('closed');
+    expect(sseConnections.count(userId)).toBe(0);
+  });
+
+  it('deleteAccount는 이 인스턴스의 SSE를 끊는다(브로커 경유)', async () => {
+    const { app, sseConnections } = single();
+    const { token, userId } = await signup(app);
+    const res = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}` } });
+    const stream = sseReader(res);
+    expect(await stream.nextEvent()).toBe('change');
+    expect((await app.request(`${TRPC_ENDPOINT}/auth.deleteAccount`, post({ password: PASSWORD }, token))).status).toBe(200);
+    expect(await stream.nextEvent(2_000)).toBe('closed');
+    expect(sseConnections.count(userId)).toBe(0);
+  });
 });
