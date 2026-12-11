@@ -1,6 +1,5 @@
 import { APP_ERROR_CODES } from '@tooday/shared';
-import { TRPCClientError } from '@trpc/client';
-import { appErrorCodeOf } from '@/shared/form';
+import { appErrorCodeOf, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
 import type { Messages } from '@/shared/i18n';
 
 /**
@@ -15,10 +14,9 @@ export function accountErrorMessage(error: unknown, t: Messages): string {
   if (appCode === APP_ERROR_CODES.PASSWORD_UNCHANGED) return t.settings.security.error.passwordUnchanged;
   if (appCode === APP_ERROR_CODES.PASSWORD_TOO_COMMON) return t.settings.security.error.passwordTooCommon;
   if (appCode === APP_ERROR_CODES.SERVER_BUSY) return t.settings.security.error.serverBusy;
-  const code = error instanceof TRPCClientError ? (error.data as { code?: unknown } | undefined)?.code : undefined;
-  if (code === 'FORBIDDEN') return t.settings.security.error.invalidPassword;
-  if (code === 'TOO_MANY_REQUESTS') return t.settings.security.error.rateLimited;
-  if (code === 'UNPROCESSABLE_CONTENT') return t.settings.security.error.passwordUnchanged;
-  if (code === 'SERVICE_UNAVAILABLE') return t.settings.security.error.serverBusy;
+  if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.forbidden)) return t.settings.security.error.invalidPassword;
+  if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) return t.settings.security.error.rateLimited;
+  if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.unprocessableContent)) return t.settings.security.error.passwordUnchanged;
+  if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)) return t.settings.security.error.serverBusy;
   return t.settings.security.error.unexpected;
 }
