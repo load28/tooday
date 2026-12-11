@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { createEmailHasher, logSecurityEvent } from '#bff/platform/security-events';
+import { Hono } from 'hono';
+import { REQUEST_ID_HEADER, type RequestIdVariables } from '#bff/platform/logging';
+import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 
 describe('logSecurityEvent', () => {
   it('이벤트 이름을 message로, category: security를 붙여 warn으로 남긴다', () => {
@@ -18,5 +20,29 @@ describe('createEmailHasher — HMAC', () => {
     expect(value).toMatch(/^[0-9a-f]{64}$/);
     expect(value).not.toBe(new Bun.CryptoHasher('sha256').update('user@tooday.app').digest('hex'));
     expect(value).not.toBe(createEmailHasher('secret-b')('user@tooday.app'));
+  });
+});
+
+describe('requestIdOf', () => {
+  const readRequestId = async (headers: Record<string, string>, fromContext?: string) => {
+    const app = new Hono<{ Variables: RequestIdVariables }>();
+    app.get('/', (c) => {
+      if (fromContext !== undefined) c.set('requestId', fromContext);
+      return c.json({ requestId: requestIdOf(c) ?? null });
+    });
+    const res = await app.request('/', { headers });
+    return ((await res.json()) as { requestId: string | null }).requestId;
+  };
+
+  it('요청 로거가 정한 값을 헤더보다 먼저 쓴다', async () => {
+    expect(await readRequestId({ [REQUEST_ID_HEADER]: 'header-id-123' }, 'context-id-123')).toBe('context-id-123');
+  });
+
+  it('컨텍스트 값이 없으면 형식이 맞는 헤더를 받는다', async () => {
+    expect(await readRequestId({ [REQUEST_ID_HEADER]: 'header-id-123' })).toBe('header-id-123');
+  });
+
+  it('JSON을 깨는 위조 헤더는 받지 않는다', async () => {
+    expect(await readRequestId({ [REQUEST_ID_HEADER]: 'abcdefgh"}' })).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import type { Logger } from '#bff/platform/logging';
-import { REQUEST_ID_HEADER } from '#bff/platform/logging';
+import { acceptRequestId, REQUEST_ID_HEADER } from '#bff/platform/logging';
 
 /**
  * 보안 이벤트 구조화 로그(T051 v1.1). 이벤트 이름이 곧 로그 message이고 `category: 'security'`로
@@ -49,8 +49,6 @@ export function createEmailHasher(secret: string): (email: string) => string {
     new Bun.CryptoHasher('sha256', secret).update(`${EMAIL_HASH_DOMAIN}${email.trim().toLowerCase()}`).digest('hex');
 }
 
-const VALID_REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
-
 /**
  * 로그 상관용 요청 ID. 요청 로거가 `c.set('requestId', …)`로 확정한 값을 우선 쓰고,
  * 없으면(요청 로거를 끈 테스트 등) 형식이 맞는 `X-Request-Id` 헤더만 받는다(로그 주입 방지).
@@ -58,6 +56,5 @@ const VALID_REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 export function requestIdOf(c: Context): string | undefined {
   const fromContext: unknown = c.get('requestId' as never);
   if (typeof fromContext === 'string' && fromContext) return fromContext;
-  const header = c.req.header(REQUEST_ID_HEADER);
-  return header && VALID_REQUEST_ID.test(header) ? header : undefined;
+  return acceptRequestId(c.req.header(REQUEST_ID_HEADER));
 }
