@@ -255,5 +255,3 @@ export function withRevocationBroadcast(
     },
   };
 }
-
-export type AppType = ReturnType<typeof createApp>;
