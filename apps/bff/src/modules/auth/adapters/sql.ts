@@ -6,6 +6,7 @@ import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/a
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
 
@@ -22,7 +23,7 @@ export class SqlUserStore implements UserStore {
   ) {}
 
   async create({ email, password, name }: CreateUserInput): Promise<User> {
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
     const existing = await this.db.selectFrom('users').select('id').where('email', '=', normalizedEmail).executeTakeFirst();
     if (existing) {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
@@ -45,7 +46,7 @@ export class SqlUserStore implements UserStore {
     const row = await this.db
       .selectFrom('users')
       .select(['id', 'email', 'name', 'password_hash'])
-      .where('email', '=', email.trim().toLowerCase())
+      .where('email', '=', normalizeEmail(email))
       .executeTakeFirst();
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
     const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null, this.hasher);

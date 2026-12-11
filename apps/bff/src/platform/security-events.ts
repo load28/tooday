@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { normalizeEmail } from '#bff/platform/email';
 import type { Logger } from '#bff/platform/logging';
 import { acceptRequestId, REQUEST_ID_HEADER } from '#bff/platform/logging';
 
@@ -45,8 +46,7 @@ const EMAIL_HASH_DOMAIN = 'tooday:email:v1:';
  * 같은 값을 써서 서로 대조할 수 있다.
  */
 export function createEmailHasher(secret: string): (email: string) => string {
-  return (email) =>
-    new Bun.CryptoHasher('sha256', secret).update(`${EMAIL_HASH_DOMAIN}${email.trim().toLowerCase()}`).digest('hex');
+  return (email) => new Bun.CryptoHasher('sha256', secret).update(`${EMAIL_HASH_DOMAIN}${normalizeEmail(email)}`).digest('hex');
 }
 
 /**
