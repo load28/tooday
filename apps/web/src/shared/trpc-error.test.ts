@@ -1,7 +1,7 @@
 import { APP_ERROR_CODES } from '@tooday/shared';
 import { TRPCClientError } from '@trpc/client';
 import { describe, expect, it } from 'vitest';
-import { appErrorCodeOf, hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/form';
+import { appErrorCodeOf, hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 
 function trpcError(code: string, appCode?: string) {
   return TRPCClientError.from({ error: { code: -32029, message: 'x', data: { code, httpStatus: 429, appCode } } } as never);
