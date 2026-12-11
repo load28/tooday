@@ -1,4 +1,5 @@
-import { TRPCClientError } from '@trpc/client';
+import type { AppRouter } from '@tooday/bff';
+import { isTRPCClientError } from '@trpc/client';
 
 /**
  * T066: 같은 요청을 다시 보내도 결과가 같은(멱등) 쓰기만 재시도한다 — 클라이언트 ID를 실은 생성 요청.
@@ -6,8 +7,8 @@ import { TRPCClientError } from '@trpc/client';
  */
 export function isRetryableTransportError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') return false;
-  if (!(error instanceof TRPCClientError)) return false;
-  const status: unknown = (error.data as { httpStatus?: unknown } | undefined)?.httpStatus;
+  if (!isTRPCClientError<AppRouter>(error)) return false;
+  const status = error.data?.httpStatus;
   // 응답을 받지 못했다(네트워크 오류) 또는 서버·게이트웨이 오류
   return typeof status !== 'number' || status >= 500;
 }

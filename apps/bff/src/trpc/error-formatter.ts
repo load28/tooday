@@ -1,5 +1,5 @@
 import type { TRPCDefaultErrorShape, TRPCError } from '@trpc/server';
-import { findDomainError } from '#bff/platform/errors';
+import { type DomainErrorCode, findDomainError } from '#bff/platform/errors';
 
 export const INTERNAL_ERROR_PUBLIC_MESSAGE = '서버 오류가 발생했습니다.';
 
@@ -8,7 +8,7 @@ export function isProductionEnv(env: Record<string, string | undefined> = proces
   return env.NODE_ENV === 'production';
 }
 
-type FormattedErrorData = TRPCDefaultErrorShape['data'] & { appCode?: string };
+type AppErrorShape = TRPCDefaultErrorShape & { data: { appCode?: DomainErrorCode } };
 
 /**
  * 프로덕션에서 예상치 못한 내부 에러(INTERNAL_SERVER_ERROR)의 메시지·스택을 숨긴다.
@@ -16,9 +16,9 @@ type FormattedErrorData = TRPCDefaultErrorShape['data'] & { appCode?: string };
  * 도메인 코드는 `data.appCode`에 실린다(T052 v1.2). 프로덕션 500에는 appCode를 싣지 않는다.
  * 원인은 서버 로그(app.ts의 tRPC onError)에만 남긴다.
  */
-export function formatTrpcError({ shape, error }: { shape: TRPCDefaultErrorShape; error: TRPCError }): TRPCDefaultErrorShape {
+export function formatTrpcError({ shape, error }: { shape: TRPCDefaultErrorShape; error: TRPCError }): AppErrorShape {
   const domain = findDomainError(error);
-  const data: FormattedErrorData = domain ? { ...shape.data, appCode: domain.code } : { ...shape.data };
+  const data: AppErrorShape['data'] = domain ? { ...shape.data, appCode: domain.code } : { ...shape.data };
   const next = { ...shape, data };
   if (!isProductionEnv()) return next;
   const { stack: _stack, ...safeData } = next.data;
