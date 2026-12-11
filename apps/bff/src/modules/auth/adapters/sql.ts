@@ -1,5 +1,6 @@
 import type { User } from '@tooday/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
+import { DatabaseError } from 'pg';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
@@ -10,7 +11,7 @@ import { newId } from '#bff/platform/ids';
 
 /** PostgreSQL 유니크 제약 위반(23505) */
 function isUniqueViolation(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23505';
+  return error instanceof DatabaseError && error.code === '23505';
 }
 
 export class SqlUserStore implements UserStore {
