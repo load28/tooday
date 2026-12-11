@@ -107,3 +107,4 @@
 | T084 | [T021 문서에 해결된 지점과 남은 범위 기록](T084-t021-progress-record.md) | 낮음 | ✅ 완료 |
 | T085 | [프로젝트별 태스크 집계의 project_id 캐스트를 쿼리 선언으로](T085-sql-project-id-narrow-type.md) | 낮음 | ✅ 완료 |
 | T086 | [태스크 문서의 빈 `커밋` 머리글 삭제와 인덱스 누락 행 추가](T086-task-docs-header-index-cleanup.md) | 낮음 | ✅ 완료 |
+| T087 | [SQL 어댑터 `update()`의 패치→컬럼 매핑을 타입드 맵으로](T087-sql-task-patch-columns.md) | 낮음 | ✅ 완료 |

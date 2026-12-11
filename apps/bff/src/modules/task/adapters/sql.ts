@@ -1,5 +1,5 @@
-import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
-import type { Kysely, NotNull, Transaction } from 'kysely';
+import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
+import type { Kysely, NotNull, Transaction, Updateable } from 'kysely';
 import { sql } from 'kysely';
 import type {
   CreateProjectInput,
@@ -21,7 +21,7 @@ import type {
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
-import type { DatabaseSchema } from '#bff/platform/db/schema';
+import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
 import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -60,6 +60,22 @@ interface TaskRow {
   duration_min: number;
   status: Task['status'];
   version: number;
+}
+
+const TASK_PATCH_COLUMNS: { [K in keyof TaskPatch]-?: (patch: TaskPatch, now: Date) => Updateable<TasksTable> } = {
+  title: ({ title }) => (title === undefined ? {} : { title }),
+  projectId: ({ projectId }) => (projectId === undefined ? {} : { project_id: projectId }),
+  date: ({ date }) => (date === undefined ? {} : { date }),
+  startAt: ({ startAt }) => (startAt === undefined ? {} : { start_at: startAt }),
+  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { duration_min: durationMin }),
+  status: ({ status }, now) => (status === undefined ? {} : { status, completed_at: status === 'done' ? now : null }),
+};
+
+function toTaskColumns(patch: TaskPatch, now: Date): Updateable<TasksTable> {
+  return Object.values(TASK_PATCH_COLUMNS).reduce<Updateable<TasksTable>>(
+    (columns, toColumns) => Object.assign(columns, toColumns(patch, now)),
+    {},
+  );
 }
 
 function toTask(row: TaskRow): Task {
@@ -300,12 +316,7 @@ export class SqlTaskStore implements TaskStore {
       const row = await trx
         .updateTable('tasks')
         .set((eb) => ({
-          ...(patch.title !== undefined ? { title: patch.title } : {}),
-          ...(patch.projectId !== undefined ? { project_id: patch.projectId } : {}),
-          ...(patch.date !== undefined ? { date: patch.date } : {}),
-          ...(patch.startAt !== undefined ? { start_at: patch.startAt } : {}),
-          ...(patch.durationMin !== undefined ? { duration_min: patch.durationMin } : {}),
-          ...(patch.status !== undefined ? { status: patch.status, completed_at: patch.status === 'done' ? now : null } : {}),
+          ...toTaskColumns(patch, now),
           version: eb('version', '+', 1),
           updated_at: now,
           sync_seq: seq,
