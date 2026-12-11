@@ -38,3 +38,4 @@ T021의 나머지 항목과 BFF `insights.ts`의 집계 창 타입(요청 계약
 ## 작업 로그
 
 - 2026-12-11: `weekRange()` 반환 타입을 `TaskRangeRequest`로 교체. typecheck·check·lint:deps·테스트(web 141 pass) 통과.
+- 2026-12-11: 리뷰 필수 변경 반영 — 인덱스 표에 T078 행 추가.

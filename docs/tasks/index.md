@@ -95,3 +95,4 @@
 | T067 | [로그에 Pod 식별자](T067-log-instance-correlation.md) | 낮음 | ✅ 완료 |
 | T068 | [로컬 쿠버네티스 분산 환경 (kind + Argo CD)](T068-local-k8s-cluster.md) | 높음 | ✅ 완료 |
 | T069 | [AWS 인프라 Terraform (EKS·RDS·ElastiCache·ECR·ALB·Argo CD)](T069-aws-terraform.md) | 높음 | ✅ 완료 |
+| T078 | [주간 조회 범위의 반환 타입을 공유 계약 TaskRangeRequest로](T078-week-range-contract-type.md) | 낮음 | ✅ 완료 |
