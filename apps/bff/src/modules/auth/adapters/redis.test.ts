@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const USER_ID = '00000000-0000-0000-0000-000000000001';
@@ -74,6 +75,21 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     const store = make({ idleTtlMs: 60_000, absoluteTtlMs: -1 });
     const issued = await store.issue(USER_ID);
     expect(await store.rotate(issued.token)).toBeNull();
+  });
+
+  it('absolute가 지난 토큰을 회전하면 세션 전체가 폐기된다', async () => {
+    const store = make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const t1 = await store.issue(USER_ID);
+    const t2 = await store.rotate(t1.token);
+    if (!t2) throw new Error('회전이 실패했다');
+    const key = `refresh:${hashRefreshToken(t2.token)}`;
+    const raw = await redis.get(key);
+    if (!raw) throw new Error('회전된 토큰 레코드가 없다');
+    await redis.set(key, JSON.stringify({ ...JSON.parse(raw), absoluteExpiresAt: Date.now() - 1 }), 'KEEPTTL');
+
+    expect(await store.rotate(t2.token)).toBeNull();
+    expect(await store.isSessionLive(t2.sessionId)).toBe(false);
+    expect(await redis.exists(key)).toBe(false);
   });
 
   it('isSessionLive: 발급 시 live, 폐기하면 dead (즉시 무효화 근거)', async () => {

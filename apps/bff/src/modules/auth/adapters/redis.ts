@@ -25,13 +25,19 @@ type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
  * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
- * - 이미 회전된 토큰: 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(호출부가 세션 폐기).
+ * - 이미 회전된 토큰: 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
  * - 세션 키가 없으면(다른 Pod가 폐기) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
  * - absolute 만료면 'expired'.
  * 반환: { 상태, 저장 값(JSON), 새 토큰 idle TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
 const ROTATE_SCRIPT = `
+local function revokeSession(sessKey)
+  for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
+    redis.call('DEL', ARGV[8] .. hash)
+  end
+  redis.call('DEL', sessKey)
+end
 local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'missing', '', '0' } end
 local st = cjson.decode(raw)
@@ -40,11 +46,15 @@ local grace = tonumber(ARGV[2])
 local sessKey = ARGV[3] .. st.sessionId
 if st.superseded then
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
+  revokeSession(sessKey)
   return { 'reuse', raw, '0' }
 end
 if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
 local absolute = tonumber(st.absoluteExpiresAt)
-if absolute <= now then return { 'expired', raw, '0' } end
+if absolute <= now then
+  revokeSession(sessKey)
+  return { 'expired', raw, '0' }
+end
 st.superseded = true
 st.supersededAt = now
 local ttl = redis.call('PTTL', KEYS[1])
@@ -144,19 +154,15 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       `${TOKEN_PREFIX}${nextHash}`,
       nextHash,
       USER_SESSIONS_PREFIX,
+      TOKEN_PREFIX,
     ]);
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
-    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않는다.
-    if (status === 'missing' || status === 'grace' || status === 'revoked' || !raw) return null;
+    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
+    if (status === 'missing' || status === 'grace' || status === 'revoked' || status === 'expired' || !raw) return null;
     const stored = v.parse(storedTokenSchema, JSON.parse(raw));
-    // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 세션 전체 무효화.
+    // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
     if (status === 'reuse') {
-      await this.revokeSession(stored.sessionId);
       hooks?.onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
-      return null;
-    }
-    if (status === 'expired') {
-      await this.revokeSession(stored.sessionId);
       return null;
     }
     if (status !== 'rotated') throw new Error(`refresh rotate script returned an unexpected status: ${status}`);
