@@ -113,6 +113,14 @@ function byDateAndStartAt(a: { date: string; startAt: string }, b: { date: strin
   return a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt);
 }
 
+function lastPosition(records: Iterable<{ userId: string; position: string }>, userId: string): string | null {
+  let last: string | null = null;
+  for (const record of records) {
+    if (record.userId === userId && (last === null || record.position > last)) last = record.position;
+  }
+  return last;
+}
+
 /** 사용자별 쿼터 검사(T051 C) — SQL 어댑터와 같은 규칙: 삭제되지 않은 행 수가 quota 이상이면 거부 */
 function assertBelowQuota(records: Iterable<{ userId: string; deleted: boolean }>, userId: string, quota: number): void {
   let active = 0;
@@ -131,14 +139,6 @@ export class InMemoryProjectStore implements ProjectStore {
     private readonly counter: InMemorySyncCounter,
     private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
   ) {}
-
-  private lastPosition(userId: string): string | null {
-    let last: string | null = null;
-    for (const record of this.byId.values()) {
-      if (record.userId === userId && (last === null || record.position > last)) last = record.position;
-    }
-    return last;
-  }
 
   async listByUser(userId: string): Promise<Project[]> {
     return [...this.byId.values()]
@@ -164,7 +164,7 @@ export class InMemoryProjectStore implements ProjectStore {
       userId,
       name,
       color,
-      position: orderKeyAfter(this.lastPosition(userId)),
+      position: orderKeyAfter(lastPosition(this.byId.values(), userId)),
       syncSeq: this.counter.next(userId),
       deleted: false,
     };
@@ -197,14 +197,6 @@ export class InMemoryTaskStore implements TaskStore {
     private readonly counter: InMemorySyncCounter,
     private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
   ) {}
-
-  private lastPosition(userId: string): string | null {
-    let last: string | null = null;
-    for (const record of this.byId.values()) {
-      if (record.userId === userId && (last === null || record.position > last)) last = record.position;
-    }
-    return last;
-  }
 
   async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
     return [...this.byId.values()]
@@ -266,7 +258,7 @@ export class InMemoryTaskStore implements TaskStore {
       durationMin,
       status: 'todo',
       version: 1,
-      position: orderKeyAfter(this.lastPosition(userId)),
+      position: orderKeyAfter(lastPosition(this.byId.values(), userId)),
       syncSeq: this.counter.next(userId),
       deleted: false,
     };
