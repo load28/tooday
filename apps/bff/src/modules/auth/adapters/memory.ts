@@ -2,7 +2,7 @@ import type { User } from '@tooday/shared';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
-import { generateRefreshToken } from '#bff/modules/auth/refresh-token';
+import { generateRefreshToken, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -116,15 +116,12 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   }
 
   async issue(userId: string): Promise<RefreshToken> {
-    const now = Date.now();
-    const token: RefreshToken = {
-      token: generateRefreshToken(),
+    const token = newSessionRefreshToken({
       userId,
-      sessionId: newId(),
-      expiresAt: now + this.idleTtlMs,
-      absoluteExpiresAt: now + this.absoluteTtlMs,
-      sessionCreatedAt: now,
-    };
+      now: Date.now(),
+      idleTtlMs: this.idleTtlMs,
+      absoluteTtlMs: this.absoluteTtlMs,
+    });
     this.tokens.set(token.token, { ...token, supersededAt: null });
     return token;
   }
