@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { TRPCDefaultErrorShape } from '@trpc/server';
 import { TRPCError } from '@trpc/server';
+import { getHTTPStatusCodeFromError } from '@trpc/server/http';
+import { TRPC_ERROR_CODES_BY_KEY } from '@trpc/server/rpc';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { formatTrpcError, INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
 
@@ -10,18 +12,18 @@ afterEach(() => {
   process.env.NODE_ENV = originalNodeEnv;
 });
 
-function format(opts: {
-  trpcCode: TRPCError['code'];
-  httpStatus: number;
-  message: string;
-  cause?: unknown;
-}): TRPCDefaultErrorShape {
+function format(opts: { trpcCode: TRPCError['code']; message: string; cause?: unknown }) {
   const error = new TRPCError({ code: opts.trpcCode, message: opts.message, cause: opts.cause });
-  const shape = {
+  const shape: TRPCDefaultErrorShape = {
     message: opts.message,
-    code: 0,
-    data: { code: opts.trpcCode, httpStatus: opts.httpStatus, path: 'auth.login', stack: 'Error: secret\n    at x' },
-  } as unknown as TRPCDefaultErrorShape;
+    code: TRPC_ERROR_CODES_BY_KEY[error.code],
+    data: {
+      code: error.code,
+      httpStatus: getHTTPStatusCodeFromError(error),
+      path: 'auth.login',
+      stack: 'Error: secret\n    at x',
+    },
+  };
   return formatTrpcError({ shape, error });
 }
 
@@ -30,23 +32,20 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
     process.env.NODE_ENV = 'development';
     const tooCommon = format({
       trpcCode: 'UNPROCESSABLE_CONTENT',
-      httpStatus: 422,
       message: 'x',
       cause: new DomainError(DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON),
     });
     const unchanged = format({
       trpcCode: 'UNPROCESSABLE_CONTENT',
-      httpStatus: 422,
       message: 'x',
       cause: new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED),
     });
     expect(tooCommon.data).toMatchObject({ appCode: 'PASSWORD_TOO_COMMON', code: 'UNPROCESSABLE_CONTENT' });
     expect(unchanged.data).toMatchObject({ appCode: 'PASSWORD_UNCHANGED', code: 'UNPROCESSABLE_CONTENT' });
-    expect((tooCommon.data as { appCode?: string }).appCode).not.toBe((unchanged.data as { appCode?: string }).appCode);
+    expect(tooCommon.data.appCode).not.toBe(unchanged.data.appCode);
     expect(
       format({
         trpcCode: 'SERVICE_UNAVAILABLE',
-        httpStatus: 503,
         message: 'x',
         cause: new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY),
       }).data,
@@ -56,7 +55,6 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
     expect(
       format({
         trpcCode: 'PRECONDITION_FAILED',
-        httpStatus: 412,
         message: 'x',
         cause: new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED),
       }).data,
@@ -64,7 +62,6 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
     expect(
       format({
         trpcCode: 'UNPROCESSABLE_CONTENT',
-        httpStatus: 422,
         message: 'x',
         cause: new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED),
       }).data,
@@ -77,7 +74,6 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
     process.env.NODE_ENV = 'production';
     const login = format({
       trpcCode: 'UNAUTHORIZED',
-      httpStatus: 401,
       message: '이메일 또는 비밀번호가 올바르지 않습니다.',
       cause: new DomainError(DOMAIN_ERROR_CODES.INVALID_CREDENTIALS),
     });
@@ -87,7 +83,6 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
 
     const internal = format({
       trpcCode: 'INTERNAL_SERVER_ERROR',
-      httpStatus: 500,
       message: 'db connection refused at 10.0.0.5:5432',
     });
     expect(internal.message).toBe(INTERNAL_ERROR_PUBLIC_MESSAGE);
@@ -96,7 +91,6 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
 
     const leakedCause = format({
       trpcCode: 'INTERNAL_SERVER_ERROR',
-      httpStatus: 500,
       message: 'unexpected',
       cause: new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED),
     });
