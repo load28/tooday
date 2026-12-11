@@ -86,6 +86,12 @@ function rateOf({ planned, done }: Tally): number | null {
   return planned === 0 ? null : done / planned;
 }
 
+function hasEnoughSample<T extends { plannedCount: number; completionRate: number | null }>(
+  row: T,
+): row is T & { completionRate: number } {
+  return row.plannedCount >= MIN_GROUP_SAMPLE && row.completionRate !== null;
+}
+
 /** 두 비율의 차이를 퍼센트포인트로 — 부동소수 오차로 경계(20, 10)가 어긋나지 않게 소수 1자리로 반올림 */
 function pointsBetween(a: number, b: number): number {
   return Math.round((a - b) * 1000) / 10;
@@ -248,12 +254,12 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
     // weakTime — 표본 ≥5인 시간대가 2개 이상일 때, 네 조건을 모두 충족해야 발동한다:
     // (1) 최저가 전체보다 ≥20%p 낮음 (2) 최고-최저 ≥20%p (3) bucket !== bestBucket (4) 최고 ≥ 전체.
     // (4)는 표본 부족 시간대가 전체를 끌어올려 약한 시간대를 권하는 것을 막는다. 경계는 전부 '이상'.
-    const eligibleBuckets = byTimeBucket.filter((row) => row.plannedCount >= MIN_GROUP_SAMPLE);
+    const eligibleBuckets = byTimeBucket.filter(hasEnoughSample);
     if (eligibleBuckets.length >= 2) {
-      const worst = minBy(eligibleBuckets, (row) => row.completionRate as number);
-      const best = maxBy(eligibleBuckets, (row) => row.completionRate as number);
-      const rate = worst.completionRate as number;
-      const bestRate = best.completionRate as number;
+      const worst = minBy(eligibleBuckets, (row) => row.completionRate);
+      const best = maxBy(eligibleBuckets, (row) => row.completionRate);
+      const rate = worst.completionRate;
+      const bestRate = best.completionRate;
       if (
         isWeakerBy(rate, overallRate) &&
         isWeakerBy(rate, bestRate) &&
@@ -269,10 +275,10 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
     }
 
     // weakWeekday — 표본 충분한 요일 중 최저가 전체보다 20%p 이상 낮음
-    const eligibleWeekdays = byWeekday.filter((row) => row.plannedCount >= MIN_GROUP_SAMPLE);
+    const eligibleWeekdays = byWeekday.filter(hasEnoughSample);
     if (eligibleWeekdays.length >= 1) {
-      const worst = minBy(eligibleWeekdays, (row) => row.completionRate as number);
-      const rate = worst.completionRate as number;
+      const worst = minBy(eligibleWeekdays, (row) => row.completionRate);
+      const rate = worst.completionRate;
       if (isWeakerBy(rate, overallRate)) {
         insights.push({ kind: 'weakWeekday', severity: 'warning', params: { weekday: worst.weekday, rate, overallRate } });
       }
