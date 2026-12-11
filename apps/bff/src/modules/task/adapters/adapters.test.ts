@@ -346,6 +346,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
         await stores.tasks.update({ userId: USER_A, id: task.id, patch: { status: 'doing' } });
         expect((await stores.tasks.listOverdue({ userId: USER_A, before: '2026-07-02', limit: 20 })).count).toBe(1);
       });
+
+      it('listOverdue는 날짜·시작시각이 같으면 id 오름차순이다', async () => {
+        const stores = await setup();
+        const larger = await stores.tasks.create({
+          ...TASK_INPUT,
+          id: '00000000-0000-4000-8000-000000000002',
+          date: '2026-07-01',
+        });
+        const smaller = await stores.tasks.create({
+          ...TASK_INPUT,
+          id: '00000000-0000-4000-8000-000000000001',
+          date: '2026-07-01',
+        });
+        const { tasks } = await stores.tasks.listOverdue({ userId: USER_A, before: '2026-07-02', limit: 20 });
+        expect(tasks.map((task) => task.id)).toEqual([smaller.id, larger.id]);
+      });
     });
 
     describe('사용자별 쿼터 (T051 C)', () => {
