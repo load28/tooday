@@ -132,3 +132,4 @@
 | T109 | [SQL 동기화 리더의 REPEATABLE READ 트랜잭션을 한 곳으로](T109-sql-sync-reader-in-one-snapshot.md) | 낮음 | ✅ 완료 |
 | T110 | [SQL 어댑터의 마지막 position 조회를 한 곳으로](T110-sql-last-position.md) | 낮음 | ✅ 완료 |
 | T111 | [메모리 어댑터의 '살아 있는 자기 레코드' 조회를 한 곳으로](T111-memory-find-live-record.md) | 낮음 | ✅ 완료 |
+| T112 | [SQL tombstone 정리의 삭제·정리 seq 갱신을 한 곳으로](T112-sql-tombstone-remove-victims.md) | 낮음 | ✅ 완료 |
