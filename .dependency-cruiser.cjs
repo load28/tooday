@@ -112,11 +112,10 @@ module.exports = {
     doNotFollow: { path: 'node_modules' },
     exclude: {
       path: [
-        'node_modules',
         '\\.gen\\.ts$',
         '\\.css\\.ts$',
         '\\.(test|spec)\\.(ts|tsx)$',
-        '(^|/)dist/',
+        '^(apps|packages)/[^/]+/dist/',
         '(^|/)styled-system/',
         '(^|/)\\.output/',
         '(^|/)\\.turbo/',
