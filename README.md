@@ -52,6 +52,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
 
 ```
 apps/bff/src/
+  contract.ts         # @tooday/bff 공개 진입점 — web이 받는 타입(AppRouter·AppType)만 재수출
   modules/<domain>/   # 도메인 수직 슬라이스 — 포트·어댑터·tRPC 라우터 코로케이션
                       #   (auth/, task/, user/, pub/ … 모듈 간 직접 import 금지)
   platform/           # 도메인 무관 인프라 — db/, config, errors, logging, http
