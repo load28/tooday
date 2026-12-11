@@ -1,3 +1,4 @@
+import type { TaskRangeRequest } from '@tooday/shared';
 import type { Locale } from '@/shared/i18n';
 import { formatDateLabel, formatWeekday, toIsoDate } from '@/shared/time';
 
@@ -25,7 +26,7 @@ function dateAtOffset(now: Date, offset: number): Date {
 }
 
 /** 주간 창의 양 끝 날짜 — task.range 쿼리 입력. loader와 화면이 같은 값을 계산한다. */
-export function weekRange(now: Date): { from: string; to: string } {
+export function weekRange(now: Date): TaskRangeRequest {
   return {
     from: toIsoDate(dateAtOffset(now, WEEK_START_OFFSET)),
     to: toIsoDate(dateAtOffset(now, WEEK_START_OFFSET + WEEK_LENGTH - 1)),
