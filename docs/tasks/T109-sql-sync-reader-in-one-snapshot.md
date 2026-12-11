@@ -28,7 +28,7 @@
 
 근거:
 
-- PostgreSQL 18 문서 13.2.2 Repeatable Read Isolation Level: 트랜잭션의 첫 문장 시작 시점 스냅샷을 보고, 한 트랜잭션 안의
+- PostgreSQL 18 문서 13.2.2 Repeatable Read Isolation Level: 트랜잭션 제어문이 아닌 첫 문장이 시작할 때의 스냅샷을 보고, 한 트랜잭션 안의
   연속된 SELECT는 같은 데이터를 본다. https://www.postgresql.org/docs/18/transaction-iso.html
 - Kysely 0.29 `TransactionBuilder`: `setIsolationLevel(isolationLevel)`과
   `execute<T>(callback: (trx: Transaction<DB>) => Promise<T>): Promise<T>` (설치된 `kysely/dist/kysely.d.ts`).
