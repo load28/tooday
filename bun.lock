@@ -18,7 +18,7 @@
       "dependencies": {
         "@hono/trpc-server": "^0.4.2",
         "@tooday/shared": "workspace:*",
-        "@trpc/server": "^11.36.1",
+        "@trpc/server": "^11.36.2",
         "fractional-indexing": "^4.0.0",
         "hono": "^4.13.23",
         "kysely": "^0.29.9",
@@ -76,8 +76,8 @@
         "@tanstack/router-plugin": "1.170.0",
         "@tooday/bff": "workspace:*",
         "@tooday/shared": "workspace:*",
-        "@trpc/client": "^11.36.1",
-        "@trpc/tanstack-react-query": "^11.36.1",
+        "@trpc/client": "^11.36.2",
+        "@trpc/tanstack-react-query": "^11.36.2",
         "date-fns": "^4.4.0",
         "framer-motion": "14.14.0",
         "lucide-react": "^1.87.0",
@@ -470,11 +470,11 @@
 
     "@tooday/web": ["@tooday/web@workspace:apps/web"],
 
-    "@trpc/client": ["@trpc/client@11.36.1", "", { "peerDependencies": { "@trpc/server": "11.36.1", "typescript": ">=5.7.2" } }, "sha512-eOgLul8B0qT9qTjNppoX1Zht2Gr0c+x1nFs3vVbKGeeT0VmyIwWTanSJ++W4BYbcMnJHpLPuUUo2LMx8oGeReQ=="],
+    "@trpc/client": ["@trpc/client@11.36.2", "", { "peerDependencies": { "@trpc/server": "11.36.2", "typescript": ">=5.7.2" } }, "sha512-/8GFx2nFNoCdVTuKRuFn7vahBlcxg8+zCQ7IcfzRywYt3wNo0Y+pWLSBaF6FaZN1VGCn8tmjFH/69jvbvuKQAw=="],
 
-    "@trpc/server": ["@trpc/server@11.36.1", "", { "peerDependencies": { "@types/aws-lambda": "*", "@types/express": "*", "@types/ws": "*", "fastify": "*", "next": "*", "typescript": ">=5.7.2" }, "optionalPeers": ["@types/aws-lambda", "@types/express", "@types/ws", "fastify", "next"] }, "sha512-FAiUUI5CYXTrUiXU9WekjmFNh8Y2YkEBoAClJQDR899pK0Ev3s7vBH9kfkPwjM4hkn3yFrBEuzETogwmC54xMw=="],
+    "@trpc/server": ["@trpc/server@11.36.2", "", { "peerDependencies": { "@types/aws-lambda": "*", "@types/express": "*", "@types/ws": "*", "fastify": "*", "next": "*", "typescript": ">=5.7.2" }, "optionalPeers": ["@types/aws-lambda", "@types/express", "@types/ws", "fastify", "next"] }, "sha512-yMBIZpgOqOQFFojAEvBhIrQqonmc56cQ+VCGVgDHu2iHiEnqu77Yv373KHJbQv/4F25RbECQSNKjRWpcZYC71g=="],
 
-    "@trpc/tanstack-react-query": ["@trpc/tanstack-react-query@11.36.1", "", { "peerDependencies": { "@tanstack/react-query": "^5.106.0", "@trpc/client": "11.36.1", "@trpc/server": "11.36.1", "react": ">=18.2.0", "typescript": ">=5.7.2" } }, "sha512-//I6XLmTS9IKkxwG+Fv5wOb9Kp1acCfQvTYsjArMYF83ZV4lgopT70tqvclGl1S3YDZESatuhPNc+6mT02qaFg=="],
+    "@trpc/tanstack-react-query": ["@trpc/tanstack-react-query@11.36.2", "", { "peerDependencies": { "@tanstack/react-query": "^5.106.0", "@trpc/client": "11.36.2", "@trpc/server": "11.36.2", "react": ">=18.2.0", "typescript": ">=5.7.2" } }, "sha512-3cFvWuZYGVEipkSZaMtlVHA/rnV20cRbHP7MzjnHP5l++dj2T2MvOxCeTER+LES52x/NRy0E4uTrTRVW7lURig=="],
 
     "@turbo/darwin-64": ["@turbo/darwin-64@2.11.13", "", { "os": "darwin", "cpu": "x64" }, "sha512-5IT29i4j55E5O66+la7L8Y46ut7dFaNZqrgUIYYNtcpMt9Ql7aYnSQb/6tZ+prE2AfX1RBCAtRJE41txS2rG3w=="],
 
@@ -850,7 +850,7 @@
 
     "javascript-stringify": ["javascript-stringify@2.1.0", "", {}, "sha512-JVAfqNPTvNq3sB/VHQJAFxN/sPgKnsKrCwyRt15zwNCdrMMJDdcEOdubuy+DuJYYdm0ox1J4uzEuYKkN+9yhVg=="],
 
-    "jiti": ["jiti@2.0.0-beta.3", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-pmfRbVRs/7khFrSAYnSiJ8C0D5GvzkE4Ey2pAvUcJsw1ly/p+7ut27jbJrjY79BpAJQJ4gXYFtK6d1Aub+9baQ=="],
+    "jiti": ["jiti@2.7.0", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 
     "js-tokens": ["js-tokens@4.0.0", "", {}, "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="],
 
@@ -1189,8 +1189,6 @@
     "@tanstack/form-core/@tanstack/pacer-lite": ["@tanstack/pacer-lite@0.1.1", "", {}, "sha512-y/xtNPNt/YeyoVxE/JCx+T7yjEzpezmbb+toK8DDD1P4m7Kzs5YR956+7OKexG3f8aXgC3rLZl7b1V+yNUSy5w=="],
 
     "@tanstack/react-router/@tanstack/react-store": ["@tanstack/react-store@0.11.2", "", { "dependencies": { "@tanstack/store": "0.11.2", "use-sync-external-store": "^1.6.0" }, "peerDependencies": { "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0", "react-dom": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0" } }, "sha512-oj5O5DmiMWE+ih+SioX2ayC1kbK7d3fpLx0B75fPJr9nY3zU+hoW010yr64qXsY/9fyiLVE2bn5mGNV3owm8RQ=="],
-
-    "@tanstack/router-generator/jiti": ["jiti@2.7.0", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 
     "@tanstack/router-generator/magic-string": ["magic-string@0.30.21", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 
