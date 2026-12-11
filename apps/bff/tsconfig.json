@@ -1,10 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["bun"],
-    "paths": {
-      "@bff/*": ["./src/*"]
-    }
+    "types": ["bun"]
   },
   "include": ["src"]
 }

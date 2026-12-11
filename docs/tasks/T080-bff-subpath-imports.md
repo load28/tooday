@@ -1,8 +1,8 @@
 # T080 — bff 내부 import를 tsconfig 별칭에서 package.json `imports`로 옮기기
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-11
-- 완료: -
+- 완료: 2026-12-11
 
 ## 배경
 
@@ -43,11 +43,11 @@ Biome organizeImports는 `#bff`를 패키지 뒤의 별칭 그룹으로 정렬�
 ## 완료 기준
 
 - [x] `apps/bff/src`에 `@bff/` 지정자가 남지 않는다
-- [ ] `apps/bff/tsconfig.json`, `apps/web/tsconfig.json`에 `@bff/*` 별칭이 없다
-- [ ] bff·web `tsc --noEmit` 0건, `bun run typecheck` / `bun run check` 통과
-- [ ] `bun run lint:deps` 통과, 대상별 모듈·의존 수가 main과 같다
-- [ ] `bun test` 결과가 main과 같다
-- [ ] 역치환(`#bff/` → `@bff/`) 후 `biome check --write` 하면 `apps/bff/src`가 main과 같다
+- [x] `apps/bff/tsconfig.json`, `apps/web/tsconfig.json`에 `@bff/*` 별칭이 없다
+- [x] bff·web `tsc --noEmit` 0건, `bun run typecheck` / `bun run check` 통과
+- [x] `bun run lint:deps` 통과, 대상별 모듈·의존 수가 main과 같다
+- [x] `bun test` 결과가 main과 같다
+- [x] 역치환(`#bff/` → `@bff/`) 후 `biome check --write` 하면 `apps/bff/src`가 main과 같다
 
 ## 대화 기록
 
@@ -87,3 +87,8 @@ Biome organizeImports는 `#bff`를 패키지 뒤의 별칭 그룹으로 정렬�
 
 - 2026-12-11: 커밋 ① — `apps/bff/package.json`에 `imports` 선언, `apps/bff/src`의 `@bff/` → `#bff/` 치환,
   `biome check --write`로 import 정렬. 검증: bff·web `tsc --noEmit` 0건, `bun run lint:deps` 통과(모듈·의존 수 main과 동일).
+- 2026-12-11: 커밋 ② — `apps/bff/tsconfig.json`, `apps/web/tsconfig.json`에서 `@bff/*` 별칭 제거. 검증: `bun run typecheck`
+  (4개 패키지)·`bun run check`·`bun run lint:deps` 통과, 대상별 모듈·의존 수 main과 동일. bff `bun test`는 main과 같은
+  453 pass / 31 skip / 55 fail(실패는 DB가 필요한 테스트로 목록 동일). web `bun run build` 성공. 커밋 ① 트리에서
+  `grep -rl "'#bff/" apps/bff/src | xargs sed -i "s#'\#bff/#'@bff/#g" && npx biome check --write apps/bff/src` 후
+  `git diff origin/main -- apps/bff/src`가 비어 있음을 확인.
