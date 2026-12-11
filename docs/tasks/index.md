@@ -107,3 +107,4 @@
 | T084 | [T021 문서에 해결된 지점과 남은 범위 기록](T084-t021-progress-record.md) | 낮음 | ✅ 완료 |
 | T085 | [프로젝트별 태스크 집계의 project_id 캐스트를 쿼리 선언으로](T085-sql-project-id-narrow-type.md) | 낮음 | ✅ 완료 |
 | T086 | [태스크 문서의 빈 `커밋` 머리글 삭제와 인덱스 누락 행 추가](T086-task-docs-header-index-cleanup.md) | 낮음 | ✅ 완료 |
+| T088 | [인사이트 완료율 캐스트를 표본 충분 타입 가드로](T088-insights-sample-type-guard.md) | 낮음 | ✅ 완료 |
