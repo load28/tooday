@@ -365,51 +365,46 @@ export class SqlTaskStore implements TaskStore {
 export class SqlTaskSyncReader implements TaskSyncReader {
   constructor(private readonly db: Kysely<DatabaseSchema>) {}
 
+  private inOneSnapshot<T>(read: (trx: Transaction<DatabaseSchema>) => Promise<T>): Promise<T> {
+    return this.db.transaction().setIsolationLevel('repeatable read').execute(read);
+  }
+
   snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        const store = new SqlTaskStore(trx);
-        let tasks: Task[] = [];
-        if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
-        if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
-        if (scope.kind === 'task') {
-          const task = await store.findById({ userId, id: scope.id });
-          if (task) tasks = [task];
-        }
-        const projects = await new SqlProjectStore(trx).listByUser(userId);
-        const cursor = await currentSyncSeq(trx, userId);
-        return { tasks, projects, cursor };
-      });
+    return this.inOneSnapshot(async (trx) => {
+      const store = new SqlTaskStore(trx);
+      let tasks: Task[] = [];
+      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
+      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
+      if (scope.kind === 'task') {
+        const task = await store.findById({ userId, id: scope.id });
+        if (task) tasks = [task];
+      }
+      const projects = await new SqlProjectStore(trx).listByUser(userId);
+      const cursor = await currentSyncSeq(trx, userId);
+      return { tasks, projects, cursor };
+    });
   }
 
   range(input: ListTasksRangeInput) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        const tasks = await new SqlTaskStore(trx).listRange(input);
-        const projects = await new SqlProjectStore(trx).listByUser(input.userId);
-        const cursor = await currentSyncSeq(trx, input.userId);
-        return { tasks, projects, cursor };
-      });
+    return this.inOneSnapshot(async (trx) => {
+      const tasks = await new SqlTaskStore(trx).listRange(input);
+      const projects = await new SqlProjectStore(trx).listByUser(input.userId);
+      const cursor = await currentSyncSeq(trx, input.userId);
+      return { tasks, projects, cursor };
+    });
   }
 
   changes(input: ListChangesInput) {
-    return this.db
-      .transaction()
-      .setIsolationLevel('repeatable read')
-      .execute(async (trx) => {
-        // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
-        if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
-          throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
-        }
-        const tasks = await new SqlTaskStore(trx).changesSince(input);
-        const projects = await new SqlProjectStore(trx).changesSince(input);
-        const cursor = await currentSyncSeq(trx, input.userId);
-        return { tasks, projects, cursor };
-      });
+    return this.inOneSnapshot(async (trx) => {
+      // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
+      if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
+        throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+      }
+      const tasks = await new SqlTaskStore(trx).changesSince(input);
+      const projects = await new SqlProjectStore(trx).changesSince(input);
+      const cursor = await currentSyncSeq(trx, input.userId);
+      return { tasks, projects, cursor };
+    });
   }
 }
 
