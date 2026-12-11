@@ -47,7 +47,7 @@ module.exports = {
       severity: 'error',
       comment: 'apps/web은 apps/bff 내부 모듈을 import 할 수 없습니다 — 계약은 packages/shared와 @tooday/bff 진입점(AppRouter 타입)으로만 받습니다.',
       from: { path: '^apps/web/' },
-      to: { path: '^apps/bff/', pathNot: ['^apps/bff/src/index\\.ts$'] },
+      to: { path: '^apps/bff/', pathNot: ['^apps/bff/src/contract\\.ts$'] },
     },
     {
       name: 'bff-no-cross-module',

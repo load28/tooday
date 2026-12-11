@@ -146,9 +146,6 @@ const app = createApp({
   readiness,
 });
 
-export type { AppType } from '#bff/app';
-export type { AppRouter } from '#bff/trpc/router';
-
 const server = Bun.serve({
   port: config.port,
   fetch: app.fetch,
