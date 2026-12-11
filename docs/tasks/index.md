@@ -118,3 +118,4 @@
 | T095 | [stalled 필터가 표본 충분 가드를 재사용](T095-stalled-filter-sample-guard.md) | 낮음 | ✅ 완료 |
 | T096 | [요청 ID 형식 검사를 한 곳에서](T096-request-id-single-rule.md) | 낮음 | ✅ 완료 |
 | T097 | [tRPC 에러 판별을 form.ts에서 분리](T097-trpc-error-module.md) | 낮음 | ✅ 완료 |
+| T099 | [유니크 위반 판별을 pg의 DatabaseError로](T099-unique-violation-database-error.md) | 낮음 | ✅ 완료 |
