@@ -121,6 +121,14 @@ function lastPosition(records: Iterable<{ userId: string; position: string }>, u
   return last;
 }
 
+function findLiveRecord<T extends { userId: string; deleted: boolean }>(
+  byId: ReadonlyMap<string, T>,
+  { userId, id }: { userId: string; id: string },
+): T | undefined {
+  const record = byId.get(id);
+  return record && record.userId === userId && !record.deleted ? record : undefined;
+}
+
 /** 사용자별 쿼터 검사(T051 C) — SQL 어댑터와 같은 규칙: 삭제되지 않은 행 수가 quota 이상이면 거부 */
 function assertBelowQuota(records: Iterable<{ userId: string; deleted: boolean }>, userId: string, quota: number): void {
   let active = 0;
@@ -148,8 +156,8 @@ export class InMemoryProjectStore implements ProjectStore {
   }
 
   async findById({ userId, id }: { userId: string; id: string }): Promise<Project | null> {
-    const record = this.byId.get(id);
-    return record && record.userId === userId && !record.deleted ? toProject(record) : null;
+    const record = findLiveRecord(this.byId, { userId, id });
+    return record ? toProject(record) : null;
   }
 
   async create({ userId, id, name, color }: CreateProjectInput): Promise<Project> {
@@ -206,8 +214,8 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   async findById({ userId, id }: TaskRefInput): Promise<Task | null> {
-    const record = this.byId.get(id);
-    return record && record.userId === userId && !record.deleted ? toTask(record) : null;
+    const record = findLiveRecord(this.byId, { userId, id });
+    return record ? toTask(record) : null;
   }
 
   async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
@@ -267,8 +275,8 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   async update({ userId, id, patch }: UpdateTaskInput): Promise<Task | null> {
-    const record = this.byId.get(id);
-    if (!record || record.userId !== userId || record.deleted) return null;
+    const record = findLiveRecord(this.byId, { userId, id });
+    if (!record) return null;
     Object.assign(record, toTaskFields(patch));
     record.version += 1;
     record.syncSeq = this.counter.next(userId);
@@ -276,8 +284,8 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   async remove({ userId, id }: TaskRefInput): Promise<boolean> {
-    const record = this.byId.get(id);
-    if (!record || record.userId !== userId || record.deleted) return false;
+    const record = findLiveRecord(this.byId, { userId, id });
+    if (!record) return false;
     record.deleted = true;
     record.deletedAt = Date.now();
     record.version += 1;
