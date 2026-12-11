@@ -114,3 +114,4 @@
 | T091 | [auth Redis 어댑터의 저장 토큰을 스키마로 검증](T091-auth-stored-token-schema.md) | 낮음 | ✅ 완료 |
 | T092 | [web 의존 규칙이 npm 패키지를 보게](T092-deps-rule-sees-npm-packages.md) | 낮음 | ✅ 완료 |
 | T093 | [재사용·만료 판정 자리에서 회전 스크립트가 세션을 폐기](T093-rotate-script-revokes-session.md) | 낮음 | ✅ 완료 |
+| T095 | [stalled 필터가 표본 충분 가드를 재사용](T095-stalled-filter-sample-guard.md) | 낮음 | ✅ 완료 |

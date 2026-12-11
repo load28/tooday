@@ -140,6 +140,10 @@ type WeekdayRow = TaskInsightsResponse['byWeekday'][number];
 type BucketRow = TaskInsightsResponse['byTimeBucket'][number];
 type ProjectRow = TaskInsightsResponse['byProject'][number];
 
+function isNamedProject<T extends ProjectRow>(row: T): row is T & { projectId: string; name: string } {
+  return row.projectId !== null && row.name !== null;
+}
+
 /** 기간 내 태스크로 패턴을 집계하고 룰 기반 진단을 만든다 — 순수 함수 (스펙 3·4절) */
 export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsightsResponse {
   const { today, days, projects, overdueCount } = input;
@@ -296,14 +300,10 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
     }
 
     // stalledProject — planned ≥ 5 && 완료율 < 40%인 프로젝트 중 가장 낮은 1개 (이름을 아는 프로젝트만)
-    const stalled = byProject.filter(
-      (row): row is ProjectRow & { projectId: string; name: string; completionRate: number } =>
-        row.projectId !== null &&
-        row.name !== null &&
-        row.plannedCount >= MIN_GROUP_SAMPLE &&
-        row.completionRate !== null &&
-        row.completionRate < STALLED_RATE,
-    );
+    const stalled = byProject
+      .filter(hasEnoughSample)
+      .filter(isNamedProject)
+      .filter((row) => row.completionRate < STALLED_RATE);
     if (stalled.length > 0) {
       const worst = minBy(stalled, (row) => row.completionRate);
       insights.push({
