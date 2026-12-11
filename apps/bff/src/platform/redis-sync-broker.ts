@@ -1,4 +1,5 @@
 import { RedisClient } from 'bun';
+import * as v from 'valibot';
 import type { Logger } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import {
@@ -23,15 +24,18 @@ const MAX_MESSAGE_LENGTH = 512;
 /** Bun RedisClient maxRetries 상한(u32) */
 const MAX_SUBSCRIBER_RETRIES = 4_294_967_295;
 
-type SyncMessageType = 'change' | 'revoked';
+const syncIdSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(64));
 
-interface SyncMessage {
-  v: 1;
-  type: SyncMessageType;
-  userId: string;
+const syncMessageSchema = v.object({
+  v: v.literal(1),
+  type: v.picklist(['change', 'revoked']),
+  userId: syncIdSchema,
   /** 발행한 인스턴스 — 자기 메시지는 이미 로컬로 전달했으므로 무시한다 */
-  origin: string;
-}
+  origin: syncIdSchema,
+});
+
+type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
+type SyncMessageType = SyncMessage['type'];
 
 /** 구독 전용 연결이 쓰는 RedisClient 표면 — 테스트 더블을 쉽게 만들 수 있게 좁힌다 */
 export type SyncSubscriberClient = Pick<RedisClient, 'subscribe' | 'unsubscribe' | 'connected' | 'close' | 'onconnect'>;
@@ -233,13 +237,8 @@ export function parseSyncMessage(raw: string): SyncMessage | null {
   } catch {
     return null;
   }
-  if (typeof value !== 'object' || value === null) return null;
-  const { v, type, userId, origin } = value as Record<string, unknown>;
-  if (v !== 1) return null;
-  if (type !== 'change' && type !== 'revoked') return null;
-  if (typeof userId !== 'string' || userId.length === 0 || userId.length > 64) return null;
-  if (typeof origin !== 'string' || origin.length === 0 || origin.length > 64) return null;
-  return { v, type, userId, origin };
+  const result = v.safeParse(syncMessageSchema, value);
+  return result.success ? result.output : null;
 }
 
 function safeCall(fn: () => void): void {
