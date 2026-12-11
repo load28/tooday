@@ -150,7 +150,6 @@ export function loadDatabaseUrl(env: Record<string, string | undefined> = proces
   if (env.NODE_ENV === 'production') throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다.');
   return DEV_DATABASE_URL;
 }
-const MIN_JWT_SECRET_BYTES = 32;
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
 /**
@@ -167,14 +166,7 @@ function readPreviousJwtSecret(
   if (previous === currentSecret) {
     throw new ConfigError('BFF_JWT_SECRET_PREVIOUS가 BFF_JWT_SECRET와 같다. 회전하려면 서로 다른 키여야 한다.');
   }
-  if (isProduction) {
-    if (previous === DEV_JWT_SECRET) {
-      throw new ConfigError('BFF_JWT_SECRET_PREVIOUS에 개발용 기본값을 쓸 수 없다.');
-    }
-    if (new TextEncoder().encode(previous).byteLength < MIN_JWT_SECRET_BYTES) {
-      throw new ConfigError(`BFF_JWT_SECRET_PREVIOUS는 ${MIN_JWT_SECRET_BYTES}바이트 이상이어야 한다.`);
-    }
-  }
+  if (isProduction) assertStrongSecret('BFF_JWT_SECRET_PREVIOUS', previous, DEV_JWT_SECRET);
   return previous;
 }
 
@@ -221,6 +213,17 @@ export function readBooleanFlag(env: Record<string, string | undefined>, name: s
   if (raw === 'false') return false;
   if (raw === 'true') return true;
   throw new ConfigError(`${name}는 true 또는 false여야 한다.`);
+}
+
+export const MIN_SECRET_BYTES = 32;
+
+function assertStrongSecret(name: string, value: string, devDefault: string): void {
+  if (value === devDefault) {
+    throw new ConfigError(`${name}에 개발용 기본값을 쓸 수 없다.`);
+  }
+  if (new TextEncoder().encode(value).byteLength < MIN_SECRET_BYTES) {
+    throw new ConfigError(`${name}는 ${MIN_SECRET_BYTES}바이트 이상이어야 한다.`);
+  }
 }
 
 /** 비어 있지 않은 env 값 — 공백만 있으면 미설정으로 본다. */
@@ -291,12 +294,7 @@ function assertProductionConfig({
   if (!jwtSecret) {
     throw new ConfigError('BFF_JWT_SECRET는 프로덕션에서 필수다 (액세스 토큰 서명 키).');
   }
-  if (jwtSecret === DEV_JWT_SECRET) {
-    throw new ConfigError('BFF_JWT_SECRET에 개발용 기본값을 쓸 수 없다.');
-  }
-  if (new TextEncoder().encode(jwtSecret).byteLength < MIN_JWT_SECRET_BYTES) {
-    throw new ConfigError(`BFF_JWT_SECRET는 ${MIN_JWT_SECRET_BYTES}바이트 이상이어야 한다.`);
-  }
+  assertStrongSecret('BFF_JWT_SECRET', jwtSecret, DEV_JWT_SECRET);
   if (allowedOrigins.length === 0) {
     throw new ConfigError('BFF_ALLOWED_ORIGINS는 프로덕션에서 비어 있을 수 없다.');
   }
@@ -424,8 +422,6 @@ function loadCookieNames(env: Record<string, string | undefined>, isProduction: 
 
 /** 개발용 이메일 HMAC 기본값 — 프로덕션에서는 거부한다. */
 export const DEV_EMAIL_HASH_SECRET = 'tooday-dev-insecure-email-hash-secret-change-me';
-/** B의 JWT 시크릿과 같은 32바이트 하한. */
-export const MIN_EMAIL_HASH_SECRET_BYTES = 32;
 
 function loadEmailHashSecret(env: Record<string, string | undefined>, isProduction: boolean): string {
   const raw = env.BFF_EMAIL_HASH_SECRET ?? '';
@@ -433,12 +429,7 @@ function loadEmailHashSecret(env: Record<string, string | undefined>, isProducti
   if (!raw) {
     throw new ConfigError('BFF_EMAIL_HASH_SECRET는 프로덕션에서 필수다.');
   }
-  if (raw === DEV_EMAIL_HASH_SECRET) {
-    throw new ConfigError('BFF_EMAIL_HASH_SECRET에 개발용 기본값을 쓸 수 없다.');
-  }
-  if (new TextEncoder().encode(raw).byteLength < MIN_EMAIL_HASH_SECRET_BYTES) {
-    throw new ConfigError(`BFF_EMAIL_HASH_SECRET는 ${MIN_EMAIL_HASH_SECRET_BYTES}바이트 이상이어야 한다.`);
-  }
+  assertStrongSecret('BFF_EMAIL_HASH_SECRET', raw, DEV_EMAIL_HASH_SECRET);
   return raw;
 }
 
