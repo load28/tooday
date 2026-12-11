@@ -1,4 +1,4 @@
-import type { Project, ProjectChange, Task, TaskChange, TaskScope } from '@tooday/shared';
+import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import type {
   CreateProjectInput,
   CreateTaskInput,
@@ -66,6 +66,19 @@ interface TaskRecord extends Task {
   deleted: boolean;
   /** 삭제 시각(ms) — tombstone 정리 기준 (T052 C) */
   deletedAt?: number;
+}
+
+const TASK_PATCH_FIELDS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Partial<Task> } = {
+  title: ({ title }) => (title === undefined ? {} : { title }),
+  projectId: ({ projectId }) => (projectId === undefined ? {} : { projectId }),
+  date: ({ date }) => (date === undefined ? {} : { date }),
+  startAt: ({ startAt }) => (startAt === undefined ? {} : { startAt }),
+  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { durationMin }),
+  status: ({ status }) => (status === undefined ? {} : { status }),
+};
+
+function toTaskFields(patch: TaskPatch): Partial<Task> {
+  return Object.values(TASK_PATCH_FIELDS).reduce<Partial<Task>>((fields, toFields) => Object.assign(fields, toFields(patch)), {});
 }
 
 /** 정리 대상 tombstone을 삭제 시각 순으로 최대 limit개 고른다 */
@@ -260,12 +273,7 @@ export class InMemoryTaskStore implements TaskStore {
   async update({ userId, id, patch }: UpdateTaskInput): Promise<Task | null> {
     const record = this.byId.get(id);
     if (!record || record.userId !== userId || record.deleted) return null;
-    if (patch.title !== undefined) record.title = patch.title;
-    if (patch.projectId !== undefined) record.projectId = patch.projectId;
-    if (patch.date !== undefined) record.date = patch.date;
-    if (patch.startAt !== undefined) record.startAt = patch.startAt;
-    if (patch.durationMin !== undefined) record.durationMin = patch.durationMin;
-    if (patch.status !== undefined) record.status = patch.status;
+    Object.assign(record, toTaskFields(patch));
     record.version += 1;
     record.syncSeq = this.counter.next(userId);
     return toTask(record);
