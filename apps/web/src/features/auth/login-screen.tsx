@@ -10,8 +10,9 @@ import {
 } from '@tooday/shared';
 import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
+import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/login-screen.styles';
-import { fieldErrorMessage, fieldErrors, formError, useFormMessages } from '@/shared/form';
+import { fieldErrorMessage, fieldErrors, useFormMessages } from '@/shared/form';
 import { useT } from '@/shared/i18n';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
@@ -55,16 +56,7 @@ export function LoginScreen() {
           ) {
             return fieldErrors(loginFormSchema, { password: t.auth.login.invalidCredentials });
           }
-          if (hasAppErrorCode(error, APP_ERROR_CODES.RATE_LIMITED) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.tooManyRequests)) {
-            return formError(t.auth.rateLimited);
-          }
-          if (
-            hasAppErrorCode(error, APP_ERROR_CODES.SERVER_BUSY) ||
-            hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)
-          ) {
-            return formError(t.auth.serverBusy);
-          }
-          return formError(t.common.error.unexpected);
+          return authFormError(error, t);
         }
       },
     },

@@ -137,3 +137,4 @@
 | T114 | [회전한 리프레시 토큰 만들기를 한 곳으로](T114-rotated-refresh-token.md) | 낮음 | ✅ 완료 |
 | T115 | [빈 env 판정을 nonEmpty 한 곳으로](T115-config-blank-env-non-empty.md) | 낮음 | ✅ 완료 |
 | T116 | [리프레시 토큰 만료 판정을 한 곳으로](T116-refresh-token-expired.md) | 낮음 | ✅ 완료 |
+| T117 | [로그인·가입 폼의 공통 서버 오류 문구를 한 곳으로](T117-auth-form-error.md) | 낮음 | ✅ 완료 |
