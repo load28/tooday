@@ -13,6 +13,7 @@ import { useAuthAction } from '@/entities/auth/context';
 import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/login-screen.styles';
 import { fieldErrorMessage, fieldErrors, useFormMessages } from '@/shared/form';
+import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
@@ -138,15 +139,7 @@ export function LoginScreen() {
               </Button>
             )}
           </form.Subscribe>
-          <form.Subscribe selector={(state) => state.errorMap.onSubmit}>
-            {(formError) =>
-              typeof formError === 'string' ? (
-                <Text variant="bodySm" tone="danger" align="center">
-                  {formError}
-                </Text>
-              ) : null
-            }
-          </form.Subscribe>
+          <FormSubmitError form={form} />
           <HStack gap="0" justify="center">
             <Text variant="bodySm" tone="tertiary">
               {t.auth.login.noAccount}
