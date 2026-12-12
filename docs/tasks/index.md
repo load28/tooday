@@ -150,4 +150,5 @@
 | T127 | [cutoff 캐시 채우기를 기다리지 않기](T127-cutoff-cache-fill-off-response-path.md) | 낮음 | ✅ 완료 |
 | T128 | [델타 동기화 재시도를 지수 백오프와 지터로](T128-pull-retry-backoff-with-jitter.md) | 낮음 | ✅ 완료 |
 | T129 | [SSE 재접속 대기를 연결마다 흩뿌리기](T129-sse-reconnect-retry-jitter.md) | 낮음 | ✅ 완료 |
+| T130 | [SSE 재접속이 멈추지 않고 지터 백오프로 다시 붙기](T130-sse-reconnect-backoff-without-giving-up.md) | 낮음 | ✅ 완료 |
 | T131 | [만료 리프레시 토큰을 배치로 나눠 청소](T131-sweep-expired-refresh-tokens-in-batches.md) | 낮음 | ✅ 완료 |

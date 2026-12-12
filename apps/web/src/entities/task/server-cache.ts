@@ -25,10 +25,10 @@ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/port
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
+import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 
 export const TASK_GC_MS = 5 * 60_000;
-const PULL_RETRY_BASE_MS = 3000;
-const PULL_RETRY_CAP_MS = 30_000;
+const PULL_RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
 
 /** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
 export const taskHydrationSchema = v.object({
@@ -186,12 +186,12 @@ export function createTaskServerCache(
     if (abort.signal.aborted || sourceCount === 0) return;
     syncError.set(() => error);
     if (retryTimer) return;
-    const ceiling = Math.min(PULL_RETRY_CAP_MS, PULL_RETRY_BASE_MS * 2 ** retryAttempts);
+    const delayMs = fullJitterDelayMs(retryAttempts, PULL_RETRY_BACKOFF);
     retryAttempts += 1;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       void pull().catch(scheduleRetry);
-    }, Math.random() * ceiling);
+    }, delayMs);
   }
 
   function resetRetry() {
