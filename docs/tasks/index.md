@@ -140,3 +140,4 @@
 | T117 | [로그인·가입 폼의 공통 서버 오류 문구를 한 곳으로](T117-auth-form-error.md) | 낮음 | ✅ 완료 |
 | T118 | [SQL 리프레시 토큰의 세션 찾기를 한 곳으로](T118-sql-find-session-id.md) | 낮음 | ✅ 완료 |
 | T119 | [폼 제출 오류 표시를 한 곳으로](T119-form-submit-error.md) | 낮음 | ✅ 완료 |
+| T120 | [리프레시 세션에서 토큰 쌍 만들기를 한 곳으로](T120-auth-token-pair-for.md) | 낮음 | ✅ 완료 |

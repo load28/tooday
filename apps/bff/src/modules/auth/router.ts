@@ -17,7 +17,7 @@ import {
 } from '@tooday/shared';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
-import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { RefreshToken, RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import { currentSessionCutoffSeconds, isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
@@ -36,14 +36,13 @@ export interface AuthRouterDeps {
 }
 
 export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
+  const tokenPairFor = async ({ userId, sessionId, token }: RefreshToken): Promise<TokenPair> => ({
+    accessToken: await accessTokens.sign({ userId, sessionId }),
+    refreshToken: token,
+  });
+
   // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
-  const issueTokens = async (userId: string): Promise<TokenPair> => {
-    const refresh = await refreshTokens.issue(userId);
-    return {
-      accessToken: await accessTokens.sign({ userId, sessionId: refresh.sessionId }),
-      refreshToken: refresh.token,
-    };
-  };
+  const issueTokens = async (userId: string): Promise<TokenPair> => tokenPairFor(await refreshTokens.issue(userId));
 
   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
@@ -134,10 +133,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         ctx.clearAuthCookies();
         throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
       }
-      const tokens: TokenPair = {
-        accessToken: await accessTokens.sign({ userId: rotated.userId, sessionId: rotated.sessionId }),
-        refreshToken: rotated.token,
-      };
+      const tokens = await tokenPairFor(rotated);
       ctx.setAuthCookies(tokens);
       return ctx.isNativeClient ? { ok: true, ...tokens } : { ok: true };
     }),
