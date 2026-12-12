@@ -28,6 +28,7 @@ bff의 `startupProbe`(`deploy/k8s/base/bff.yaml`)는 2초 × 30번 = 60초 안�
 
 - `apps/bff/src/platform/periodic-job.ts`에 주기 작업 하나를 둔다. `startPeriodicJob`은 첫 실행을 시작만 하고 바로 돌아오고, 앞선 실행이 돌고 있으면 새로 돌지 않고 그 실행을 돌려준다(`runNow`). 실패는 작업마다 정한 로그 이름(`failureEvent`)으로 남긴다.
 - 두 청소기는 "한 번에 무엇을 지우는가"만 갖고 스케줄은 `startPeriodicJob`에 맡긴다. 둘 다 `PeriodicJob`(`runNow`, `stop`)을 돌려준다.
+- `apps/bff/src/platform/db/job-lock.ts`의 `lockedJobRunner`도 같은 `JobRunner` 타입을 돌려준다. 실행 래퍼의 모양은 `periodic-job.ts` 한 곳에서만 선언한다.
 - `index.ts`는 리프레시 청소를 기다리지 않고 `stop`만 받아 둔다. 종료 순서는 그대로다.
 - 테스트는 타이머 없이 `runNow`로 실행을 기다린다(톰스톤 테스트의 `Bun.sleep(1)`도 이것으로 바꾼다).
 
