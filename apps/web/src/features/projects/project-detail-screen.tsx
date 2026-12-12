@@ -101,7 +101,7 @@ function ProjectTaskList({ byStatus, project }: { byStatus: TasksByStatus; proje
   const t = useT();
   const { statusFilterAtom } = useProjectStatusFilterStore();
   const [tab] = useAtom(statusFilterAtom);
-  const items = [...byStatus[tab]].sort((a, b) => a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt));
+  const items = byStatus[tab];
 
   return items.length === 0 ? (
     <Stack align="center" sx={styles.empty}>
