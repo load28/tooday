@@ -8,6 +8,7 @@ import {
 import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
+  type ProjectChange,
   projectSchema,
   projectSummarySchema,
   type Task,
@@ -136,6 +137,20 @@ export function createTaskServerCache(
     await taskSink.commit();
   }
 
+  async function removeProjects(refs: readonly { id: string }[], seq: number): Promise<void> {
+    if (!projectSink) return;
+    const newer = refs.filter(({ id }) => seq >= (projectSeqs.get(id) ?? -1));
+    for (const { id } of newer) projectSeqs.set(id, seq);
+    const present = newer.filter(({ id }) => projectKeys.has(id));
+    if (present.length === 0) return;
+    projectSink.begin();
+    for (const { id } of present) {
+      projectKeys.delete(id);
+      projectSink.write({ type: 'delete', key: id });
+    }
+    await projectSink.commit();
+  }
+
   function wanted(task: Task): boolean {
     return [...scopes.values()].some((entry) => matchesScope(task, entry.scope));
   }
@@ -147,6 +162,13 @@ export function createTaskServerCache(
         .filter((change) => !change.deleted && (taskKeys.has(change.id) || wanted(change)))
         .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => task),
     );
+  }
+
+  async function applyProjectChanges(changes: readonly ProjectChange[], seq: number): Promise<void> {
+    const removed = changes.filter((change) => change.deleted);
+    const live = changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...project }) => project);
+    await removeProjects(removed, seq);
+    await applyProjects(live, seq);
   }
 
   function connect() {
@@ -195,21 +217,7 @@ export function createTaskServerCache(
         }
         assertActive();
         await applyTaskChanges(delta.tasks);
-        for (const change of delta.projects) {
-          if (change.deleted) {
-            if (projectSink && change.syncSeq >= (projectSeqs.get(change.id) ?? -1)) {
-              projectSeqs.set(change.id, change.syncSeq);
-              if (projectKeys.delete(change.id)) {
-                projectSink.begin();
-                projectSink.write({ type: 'delete', key: change.id });
-                await projectSink.commit();
-              }
-            }
-          } else {
-            const { syncSeq, deleted: _deleted, ...project } = change;
-            await applyProjects([project], syncSeq);
-          }
-        }
+        await applyProjectChanges(delta.projects, delta.cursor);
         // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
         cursor = delta.cursor;
         if (delta.tasks.length || delta.projects.length) invalidateAggregates();
