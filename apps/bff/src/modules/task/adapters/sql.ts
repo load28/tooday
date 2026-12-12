@@ -421,11 +421,15 @@ export class SqlTaskSyncReader implements TaskSyncReader {
   changes({ userId, cursor, limit }: ListChangesInput) {
     return this.inOneSnapshot(async (trx) => {
       // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
-      if (isSyncCursorExpired(cursor, await prunedSyncSeq(trx, userId))) {
+      const prunedSeq = await prunedSyncSeq(trx, userId);
+      if (isSyncCursorExpired(cursor, prunedSeq)) {
         throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
       }
+      const pageStart = Math.max(cursor, prunedSeq);
       const pageEnd =
-        limit === undefined ? undefined : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor, count: limit + 1 }), limit);
+        limit === undefined
+          ? undefined
+          : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
       const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
       const tasks = await new SqlTaskStore(trx).changesSince(window);
       const projects = await new SqlProjectStore(trx).changesSince(window);

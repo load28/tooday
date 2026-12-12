@@ -4,9 +4,10 @@ import {
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
+  InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
-import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DomainError } from '#bff/platform/errors';
@@ -15,6 +16,7 @@ interface Stores {
   projects: ProjectStore;
   tasks: TaskStore;
   taskSync: TaskSyncReader;
+  pruner: TombstonePruner;
   /** SQL 구현은 tasks.user_id FK 때문에 실제 유저 행이 필요하다 */
   seedUser: (id: string) => Promise<void>;
 }
@@ -33,6 +35,7 @@ function sqlImplementation(name: string, open: () => ReturnType<typeof testDatab
         projects: new SqlProjectStore(db, quotas.projectsPerUser),
         tasks: new SqlTaskStore(db, quotas.tasksPerUser),
         taskSync: new SqlTaskSyncReader(db),
+        pruner: new SqlTombstonePruner(db),
         seedUser: async (id) => {
           await db
             .insertInto('users')
@@ -55,6 +58,7 @@ const IMPLEMENTATIONS: Implementation[] = [
         projects,
         tasks,
         taskSync: new InMemoryTaskSyncReader(tasks, projects),
+        pruner: new InMemoryTombstonePruner(tasks, projects),
         seedUser: async () => {},
       };
     },
@@ -187,6 +191,23 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(page.tasks).toHaveLength(2);
         expect(page.hasMore).toBe(false);
         expect(page.cursor).toBe(await tasks.syncCursor(USER_A));
+      });
+
+      it('tombstone이 정리된 사용자가 커서 0부터 이어받아도 받은 커서가 만료되지 않는다', async () => {
+        const { tasks, taskSync, pruner } = await setup();
+        const a = await tasks.create(TASK_INPUT); // seq 1
+        const b = await tasks.create(TASK_INPUT); // seq 2
+        const gone = await tasks.create(TASK_INPUT); // seq 3
+        await tasks.remove({ userId: USER_A, id: gone.id }); // seq 4
+        await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
+        const c = await tasks.create(TASK_INPUT); // seq 5
+        const d = await tasks.create(TASK_INPUT); // seq 6
+
+        const first = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 1 });
+        expect(first.tasks.map((task) => task.id)).toEqual([a.id, b.id, c.id]);
+        expect(first).toMatchObject({ cursor: 5, hasMore: true });
+        const rest = await taskSync.changes({ userId: USER_A, cursor: first.cursor, limit: 1 });
+        expect(rest).toMatchObject({ tasks: [{ id: d.id }], cursor: 6, hasMore: false });
       });
     });
 

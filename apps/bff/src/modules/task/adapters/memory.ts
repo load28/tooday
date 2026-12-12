@@ -381,9 +381,11 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
   }
 
   async changes({ userId, cursor, limit }: ListChangesInput) {
-    if (isSyncCursorExpired(cursor, this.tasks.prunedSeq(userId))) {
+    const prunedSeq = this.tasks.prunedSeq(userId);
+    if (isSyncCursorExpired(cursor, prunedSeq)) {
       throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
     }
+    const pageStart = Math.max(cursor, prunedSeq);
     const everything = { userId, cursor, upTo: Number.POSITIVE_INFINITY };
     const [tasks, projects, current] = await Promise.all([
       this.tasks.changesSince(everything),
@@ -394,7 +396,7 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
       limit === undefined
         ? undefined
         : syncPageEnd(
-            [...tasks, ...projects].map((change) => change.syncSeq),
+            [...tasks, ...projects].map((change) => change.syncSeq).filter((seq) => seq > pageStart),
             limit,
           );
     const upTo = pageEnd ?? current;

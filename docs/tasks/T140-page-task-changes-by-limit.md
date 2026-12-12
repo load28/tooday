@@ -7,7 +7,7 @@
 ## 배경
 
 `task.changes`는 커서 이후의 변경을 한 응답에 전부 내려준다(`apps/bff/src/modules/task/adapters/sql.ts`
-`SqlTaskSyncReader.changes`). 오래 쉬었던 기기나 커서 0에서 시작하는 새 기기는 응답 하나가 백로그 크기만큼 커진다.
+`SqlTaskSyncReader.changes`). 오래 쉬었던 기기는 응답 하나가 밀린 변경 크기만큼 커진다.
 
 측정(로컬 PG16, 한 사용자 태스크 5만 개+프로젝트 200개, 다른 사용자 400명×500개):
 
@@ -15,8 +15,8 @@
 | --- | --- | --- | --- |
 | 없음(지금) | 50,200 | 10.0MB | 98ms |
 | 100 | 100 | 19.5KB | 2.8ms |
-| 500 | 500 | 98KB | 12.1ms |
-| 1000 | 1000 | 197KB | 14.8ms |
+| 500 | 502 | 98KB | 12.1ms |
+| 1000 | 1004 | 197KB | 14.8ms |
 
 5만 행을 limit 1000으로 끝까지 받으면 50번에 260ms다. 엔터프라이즈 후보 "델타 페이지 limit+이어받기"를
 기존 방식대로 검토해 채택했다.
@@ -26,7 +26,12 @@
 - 요청에 선택 `limit`(1~`SYNC_CHANGES_LIMIT_MAX` = 1000 정수), 응답에 `hasMore`를 둔다.
   `limit`이 없으면 지금처럼 전부 내려준다(하위 호환). `cursor`는 이 응답의 마지막 seq다.
 - 페이지 경계는 행 수가 아니라 서로 다른 seq 수로 센다. 한 쓰기가 여러 행에 같은 seq를 찍어도 그 seq의 행은
-  한 페이지에 모두 들어가므로, 커서를 그 seq로 넘겨도 잃는 행이 없다. 그래서 한 페이지 행 수는 limit보다 클 수 있다.
+  한 페이지에 모두 들어가므로, 커서를 그 seq로 넘겨도 잃는 행이 없다. 그래서 한 페이지 행 수는 limit보다 클 수 있다
+  (측정에서 limit 500·1000이 502·1004행인 것도 이 때문이다).
+- 페이지는 `max(cursor, 정리 seq)` 뒤에서 센다. 유효한 커서는 0 또는 정리 seq 이상이므로, 커서 0에서 시작한 페이지가
+  정리 구간 안에서 끝나면 그 커서를 서버가 만료로 거부한다. 정리 구간을 한 덩어리로 첫 페이지에 담아 응답 커서가 언제나
+  다음 요청에서 유효하게 한다. 그래서 커서 0의 첫 페이지는 정리 seq까지 담아 limit보다 클 수 있다. 유효한 커서(0이 아님)는 이미 정리 seq 이상이라 영향이 없다. 웹은 스냅샷 커서
+  (정리 seq 이상)에서만 델타를 당기므로 실제 이어받기는 정리 구간 뒤에서 일어난다.
 - `platform/db/sync.ts` `syncPageEnd(seqs, limit)`: 서로 다른 seq가 limit개보다 많으면 limit번째 seq, 아니면 없음.
 - 포트 `ChangeWindow { userId, cursor, upTo }`: 두 Store의 `changesSince`는 `cursor < seq <= upTo`를 읽는다.
 - SQL 리더: 같은 REPEATABLE READ 스냅샷 안에서 테이블마다 `select distinct sync_seq … order by … limit limit+1`로
@@ -47,7 +52,8 @@
 - [x] 같은 seq를 가진 여러 행은 한 페이지에 함께 온다(SQL)
 - [x] 남은 변경이 정확히 limit개면 `hasMore: false`, 커서는 현재 seq
 - [x] 두 Store의 `changesSince`가 upTo를 지킨다(메모리·SQL)
-- [x] 정렬 없음, Set 없음, `>=`, Store upTo 무시, 커서 항상 현재값, SQL distinct 없음 변이에서 테스트가 실패한다
+- [x] tombstone이 정리된 사용자가 커서 0부터 limit으로 이어받아도 응답 커서가 만료되지 않는다(메모리·SQL)
+- [x] 정렬 없음, Set 없음, `>=`, Store upTo 무시, 커서 항상 현재값, SQL distinct 없음, 페이지 시작을 커서로(메모리·SQL 각각) 변이에서 테스트가 실패한다
 - [x] bff·shared·web typecheck, `biome check`, `lint:deps`, bff 전체 테스트(PG·Redis 포함), shared·web 테스트 통과
 
 ## 대화 기록
@@ -77,3 +83,5 @@
 
 - 2026-12-12: `task.changes`에 선택 limit과 hasMore를 두고 서로 다른 seq 수로 페이지를 끊었다. 검증: typecheck,
   `biome check`, `lint:deps`, bff 전체 테스트(PG·Redis 포함), shared·web 테스트 통과.
+- 2026-12-12: 리뷰 지적 반영. 정리된 사용자가 커서 0부터 이어받으면 응답 커서가 만료되던 것을, 페이지를 `max(cursor, 정리 seq)`
+  뒤에서 세게 해 고쳤다. 메모리·SQL 공통 테스트 추가, 측정 표 행 수를 실제 값으로 고쳤다.
