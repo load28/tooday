@@ -814,10 +814,20 @@ describe('패턴 인사이트 집계', () => {
     await data.preload(week);
     watch(data);
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
-    remote.rows.set(task.id, { ...task, status: 'done', version: 2, syncSeq: 2, deleted: false });
-    remote.rows.set('t2', { ...task, id: 't2', syncSeq: 3, deleted: false });
-    remote.rows.set('t3', { ...task, id: 't3', syncSeq: 4, deleted: false });
-    pageOneSeqAtATime(remote);
+    vi.mocked(remote.transport.changes)
+      .mockResolvedValueOnce({
+        tasks: [{ ...task, status: 'done', version: 2, syncSeq: 2, deleted: false }],
+        projects: [],
+        cursor: 2,
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        tasks: [{ ...task, id: 't2', syncSeq: 3, deleted: false }],
+        projects: [],
+        cursor: 3,
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 4, hasMore: false });
 
     await data.pull();
 
