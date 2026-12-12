@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form';
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import {
@@ -95,9 +95,9 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
     },
   });
 
-  const projectId = useStore(form.store, (state) => state.values.projectId) ?? null;
-  const startAt = useStore(form.store, (state) => state.values.startAt);
-  const durationMin = useStore(form.store, (state) => state.values.durationMin);
+  const projectId = useSelector(form.store, (state) => state.values.projectId) ?? null;
+  const startAt = useSelector(form.store, (state) => state.values.startAt);
+  const durationMin = useSelector(form.store, (state) => state.values.durationMin);
 
   const selectedProject = useMemo(
     () => (projectId !== null ? (projects.find((project) => project.id === projectId) ?? null) : null),
