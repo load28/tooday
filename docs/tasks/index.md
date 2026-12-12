@@ -153,3 +153,4 @@
 | T130 | [SSE 재접속이 멈추지 않고 지터 백오프로 다시 붙기](T130-sse-reconnect-backoff-without-giving-up.md) | 낮음 | ✅ 완료 |
 | T131 | [만료 리프레시 토큰을 배치로 나눠 청소](T131-sweep-expired-refresh-tokens-in-batches.md) | 낮음 | ✅ 완료 |
 | T132 | [주기 청소가 부팅을 막지 않고 겹치지 않게](T132-periodic-sweeps-never-block-boot.md) | 낮음 | ✅ 완료 |
+| T133 | [인사이트 기간 나누기를 한 곳으로](T133-split-insight-windows-in-one-place.md) | 낮음 | ✅ 완료 |
