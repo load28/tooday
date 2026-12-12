@@ -3,7 +3,10 @@ import type { Task, TaskScope } from '@tooday/shared';
 
 export function taskQuery(data: { tasks: Collection<Task, string> }, scope: Exclude<TaskScope, { kind: 'projects' }>) {
   return (q: InitialQueryBuilder) => {
-    const query = q.from({ task: data.tasks });
+    const query = q
+      .from({ task: data.tasks })
+      .orderBy(({ task }) => task.date)
+      .orderBy(({ task }) => task.startAt);
     switch (scope.kind) {
       case 'task':
         return query.where(({ task }) => eq(task.id, scope.id));

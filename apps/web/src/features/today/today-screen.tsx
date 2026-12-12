@@ -53,10 +53,6 @@ export function TodayScreen({ now }: TodayScreenProps) {
       if (list) list.push(task);
       else map.set(task.date, [task]);
     }
-    // 델타 패치가 행을 뒤에 붙이므로 표시 순서는 여기서 보장한다
-    for (const list of map.values()) {
-      list.sort((a, b) => timeToMin(a.startAt) - timeToMin(b.startAt));
-    }
     return map;
   }, [taskRows]);
 
