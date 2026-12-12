@@ -125,8 +125,8 @@ export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsP
 
 /** 쿼터 env — 양의 정수가 아니면 기동 실패(값은 메시지에 넣지 않는다). */
 function readQuota(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw.trim() === '') return fallback;
+  const raw = nonEmpty(env[name]);
+  if (raw === null) return fallback;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 1) {
     throw new ConfigError(`${name}는 1 이상의 정수여야 한다.`);
@@ -161,8 +161,8 @@ function readPreviousJwtSecret(
   isProduction: boolean,
   currentSecret: string,
 ): string | null {
-  const previous = env.BFF_JWT_SECRET_PREVIOUS?.trim();
-  if (!previous) return null;
+  const previous = nonEmpty(env.BFF_JWT_SECRET_PREVIOUS);
+  if (previous === null) return null;
   if (previous === currentSecret) {
     throw new ConfigError('BFF_JWT_SECRET_PREVIOUS가 BFF_JWT_SECRET와 같다. 회전하려면 서로 다른 키여야 한다.');
   }
@@ -182,8 +182,8 @@ export class ConfigError extends Error {
 
 /** 숫자 env 파싱 — 비어 있으면 기본값, NaN·Infinity·음수면 기동 실패. */
 export function readNonNegativeNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw.trim() === '') return fallback;
+  const raw = nonEmpty(env[name]);
+  if (raw === null) return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0) {
     throw new ConfigError(`${name}는 0 이상의 유한한 숫자여야 한다.`);
@@ -208,10 +208,11 @@ export function readPositiveNumber(env: Record<string, string | undefined>, name
  * 'yes'·'1' 같은 오타가 조용히 false로 읽혀 방어가 꺼진 채 뜨지 않게 기동을 실패시킨다.
  */
 export function readBooleanFlag(env: Record<string, string | undefined>, name: string, fallback = false): boolean {
-  const raw = env[name]?.trim().toLowerCase();
-  if (raw === undefined || raw === '') return fallback;
-  if (raw === 'false') return false;
-  if (raw === 'true') return true;
+  const raw = nonEmpty(env[name]);
+  if (raw === null) return fallback;
+  const flag = raw.toLowerCase();
+  if (flag === 'false') return false;
+  if (flag === 'true') return true;
   throw new ConfigError(`${name}는 true 또는 false여야 한다.`);
 }
 
