@@ -26,6 +26,10 @@ The network is reconnected").
   `Infinity` to never trigger a refetch until the Query is invalidated manually". 무효화는 그대로 오래된 것으로
   표시하고, 보고 있는 Query는 즉시, 보지 않던 Query는 다시 볼 때 부른다.
 - 같은 측정에서 바뀐 것 없는 구간 1번, 전체 2번이 됐다.
+- 무효화는 진행 중인 인사이트 요청을 먼저 취소한다(`cancelQueries` 뒤 `invalidateQueries`). TanStack은 데이터가
+  있는 Query의 진행 중 요청만 재조회 때 취소하고, 처음 불러오는 중인 요청은 그대로 받아 오래됨 표시를 지운다
+  (query-core 5.108.4 `Query.fetch`). 그 응답이 변경 전 집계면 `staleTime` 0일 때는 다음 재진입이 메웠지만,
+  이제는 다음 변경까지 남는다. 취소하면 무효화 뒤에 보이는 결과는 늘 무효화 뒤에 시작한 요청의 것이다(리뷰 지적).
 - `docs/conventions/web-cache-policy.md`에 인사이트가 무효화로만 오래된다는 규칙과 프로젝트 집계를 그대로 두는
   이유를 적는다.
 
@@ -43,7 +47,10 @@ The network is reconnected").
 
 - [x] 바뀐 것이 없으면 다시 구독하거나 창으로 돌아와도 인사이트를 다시 부르지 않는다는 테스트
 - [x] 보지 않는 동안 델타가 반영됐으면 다시 구독할 때 다시 부른다는 테스트
-- [x] main 코드, 마운트 재조회만 끔, 포커스 재조회만 끔, 둘 다 끔, `'static'` 변이에서 테스트가 실패한다
+- [x] 처음 불러오는 중에 원격 변경이 반영되면, 보고 있는 화면은 변경 뒤 결과를 보여 주고 보지 않던 화면은 들어올 때
+  다시 불러온다는 테스트
+- [x] main 코드, 마운트 재조회만 끔, 포커스 재조회만 끔, 둘 다 끔, `'static'`, 취소 없음, 보는 Query만 취소, 무효화 뒤
+  취소 변이에서 테스트가 실패한다
 - [x] web typecheck, `biome check`, `lint:deps`, web 전체 테스트 통과
 
 ## 대화 기록
@@ -73,3 +80,5 @@ The network is reconnected").
 
 - 2026-12-12: 인사이트 QueryClient의 기본 `staleTime`을 `Infinity`로 두고 정책 문서에 규칙을 적었다.
   검증: web tsc, `biome check`, `lint:deps`, web 전체 테스트 통과.
+- 2026-12-12: 리뷰 반영. 무효화가 진행 중인 요청을 먼저 취소하게 하고 회귀 테스트를 더했다. 포커스 테스트는
+  포커스 리스너가 비동기로 재조회를 시작하므로 대기한 뒤 단언한다.

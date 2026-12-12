@@ -549,11 +549,12 @@ describe('패턴 인사이트 집계', () => {
     try {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(data.insights.client.isFetching()).toBe(0);
+      expect(remote.transport.insights).toHaveBeenCalledTimes(1);
     } finally {
       focusManager.setFocused(undefined);
     }
-    expect(data.insights.client.isFetching()).toBe(0);
-    expect(remote.transport.insights).toHaveBeenCalledTimes(1);
   });
 
   it('보지 않는 동안 원격 변경이 반영됐으면 화면에 다시 들어올 때 인사이트를 다시 불러온다', async () => {
@@ -568,6 +569,46 @@ describe('패턴 인사이트 집계', () => {
     expect(remote.transport.insights).toHaveBeenCalledTimes(1);
     watch(data);
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('보고 있는 인사이트를 처음 불러오는 중에 원격 변경이 반영되면 변경 뒤 결과를 보여 준다', async () => {
+    const remote = server();
+    const stale = deferred<typeof EMPTY_INSIGHTS>();
+    const latest = { ...EMPTY_INSIGHTS, insufficient: false };
+    remote.transport.insights = vi
+      .fn()
+      .mockImplementationOnce(() => stale.promise)
+      .mockImplementation(async () => latest);
+    const data = make(remote.transport);
+    await data.preload(week);
+    const observer = watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.change({ status: 'done' });
+    await data.pull();
+    stale.resolve(EMPTY_INSIGHTS);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    expect(observer.getCurrentResult().data).toBe(latest);
+  });
+
+  it('보지 않는 인사이트를 처음 불러오는 중에 원격 변경이 반영되면 화면에 들어올 때 다시 불러온다', async () => {
+    const remote = server();
+    const stale = deferred<typeof EMPTY_INSIGHTS>();
+    const latest = { ...EMPTY_INSIGHTS, insufficient: false };
+    remote.transport.insights = vi
+      .fn()
+      .mockImplementationOnce(() => stale.promise)
+      .mockImplementation(async () => latest);
+    const data = make(remote.transport);
+    await data.preload(week);
+    void data.insights.client.prefetchQuery(data.insights.options(input));
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.change({ status: 'done' });
+    await data.pull();
+    stale.resolve(EMPTY_INSIGHTS);
+    await vi.waitFor(() => expect(data.insights.client.isFetching()).toBe(0));
+    const observer = watch(data);
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    expect(observer.getCurrentResult().data).toBe(latest);
   });
 
   it('업무 액션이 끝나면 보고 있는 인사이트를 다시 불러온다', async () => {

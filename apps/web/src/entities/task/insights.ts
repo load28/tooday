@@ -32,9 +32,10 @@ export function createTaskInsights(
           return result;
         },
       }),
-    /** 모든 기간의 인사이트를 오래된 것으로 표시하고, 보고 있는 것은 즉시 다시 불러온다. */
+    /** 진행 중인 요청은 버리고 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 즉시 다시 불러온다. */
     invalidate() {
       if (signal.aborted) return;
+      void queryClient.cancelQueries({ queryKey: rootKey });
       void queryClient.invalidateQueries({ queryKey: rootKey }).catch(() => {});
     },
     clear: () => {
