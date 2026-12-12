@@ -18,6 +18,7 @@ import { styles } from '@/features/tasks/new-task-screen.styles';
 import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
 import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
 import { toIsoDate } from '@/shared/time';
 import { hasAppErrorCode } from '@/shared/trpc-error';
@@ -172,15 +173,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
               </Button>
             )}
           </form.Subscribe>
-          <form.Subscribe selector={(state) => state.errorMap.onSubmit}>
-            {(formError) =>
-              typeof formError === 'string' ? (
-                <Text variant="bodySm" tone="danger" align="center">
-                  {formError}
-                </Text>
-              ) : null
-            }
-          </form.Subscribe>
+          <FormSubmitError form={form} />
         </Stack>
       </form>
 
