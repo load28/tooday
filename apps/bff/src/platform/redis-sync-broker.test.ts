@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { RedisClient } from 'bun';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { createSyncBroker, parseSyncMessage, RedisSyncBroker, type SyncSubscriberClient } from '#bff/platform/redis-sync-broker';
@@ -7,6 +7,8 @@ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 const silent = { info: () => {}, warn: () => {} };
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
@@ -37,6 +39,11 @@ class FakeSubscriber implements SyncSubscriberClient {
     this.listener = null; // 서버는 새 연결에 구독을 이어 주지 않는다
     this.onconnect?.call(this as unknown as RedisClient);
   }
+}
+
+async function resubscribed(broker: RedisSyncBroker): Promise<void> {
+  for (let tick = 0; tick < 100 && !broker.isSubscribed; tick += 1) await Promise.resolve();
+  expect(broker.isSubscribed).toBe(true);
 }
 
 function fakeBroker({ subscriber = new FakeSubscriber(), interval = 10_000 } = {}) {
@@ -128,23 +135,90 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(revoked).toEqual(['u9']);
   });
 
-  it('재연결되면 구독을 다시 걸고 모든 로컬 구독자에게 신호를 1회 보낸다', async () => {
+  it('재연결되면 구독을 다시 걸고, 구독자마다 0~5초 안의 무작위 시점에 신호를 1회 보낸다', async () => {
     const { broker, subscriber } = fakeBroker();
     await broker.start();
-    const signals: Record<string, number> = { u1: 0, u2: 0 };
+    const signals = { u1: 0, u2: 0 };
     broker.subscribe('u1', () => {
-      signals.u1 = (signals.u1 ?? 0) + 1;
+      signals.u1 += 1;
     });
     broker.subscribe('u2', () => {
-      signals.u2 = (signals.u2 ?? 0) + 1;
+      signals.u2 += 1;
     });
     expect(subscriber.subscribeCalls).toBe(1);
+    jest.useFakeTimers();
+    spyOn(Math, 'random').mockReturnValueOnce(0.2).mockReturnValueOnce(0.8);
 
     subscriber.reconnect();
-    await Bun.sleep(5);
+    await resubscribed(broker);
     expect(subscriber.subscribeCalls).toBe(2);
     expect(subscriber.listener).not.toBeNull();
+    expect(signals).toEqual({ u1: 0, u2: 0 });
+    jest.advanceTimersByTime(999);
+    expect(signals).toEqual({ u1: 0, u2: 0 });
+    jest.advanceTimersByTime(1);
+    expect(signals).toEqual({ u1: 1, u2: 0 });
+    jest.advanceTimersByTime(2_999);
+    expect(signals).toEqual({ u1: 1, u2: 0 });
+    jest.advanceTimersByTime(1);
     expect(signals).toEqual({ u1: 1, u2: 1 });
+    jest.advanceTimersByTime(60_000);
+    expect(signals).toEqual({ u1: 1, u2: 1 });
+  });
+
+  it('신호를 기다리는 사이 구독을 해제한 연결에는 신호를 보내지 않는다', async () => {
+    const { broker, subscriber } = fakeBroker();
+    await broker.start();
+    let signals = 0;
+    const unsubscribe = broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    jest.useFakeTimers();
+    spyOn(Math, 'random').mockReturnValue(0.5);
+
+    subscriber.reconnect();
+    await resubscribed(broker);
+    unsubscribe();
+    jest.advanceTimersByTime(60_000);
+    expect(signals).toBe(0);
+  });
+
+  it('신호를 기다리는 사이 다시 재연결되면 앞선 신호는 버리고 새 시점에 한 번만 보낸다', async () => {
+    const { broker, subscriber } = fakeBroker();
+    await broker.start();
+    let signals = 0;
+    broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    jest.useFakeTimers();
+    spyOn(Math, 'random').mockReturnValueOnce(0.9).mockReturnValueOnce(0.1);
+
+    subscriber.reconnect();
+    await resubscribed(broker);
+    jest.advanceTimersByTime(1_000);
+    subscriber.reconnect();
+    await resubscribed(broker);
+    jest.advanceTimersByTime(500);
+    expect(signals).toBe(1);
+    jest.advanceTimersByTime(60_000);
+    expect(signals).toBe(1);
+  });
+
+  it('닫으면 기다리던 신호를 보내지 않는다', async () => {
+    const { broker, subscriber } = fakeBroker();
+    await broker.start();
+    let signals = 0;
+    broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    jest.useFakeTimers();
+    spyOn(Math, 'random').mockReturnValue(0.5);
+
+    subscriber.reconnect();
+    await resubscribed(broker);
+    await broker.close();
+    jest.advanceTimersByTime(60_000);
+    expect(signals).toBe(0);
   });
 
   it('기동 때 구독이 실패해도 던지지 않고, 점검 주기에 다시 건다(첫 구독은 신호를 보내지 않음)', async () => {
@@ -222,6 +296,7 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
       logger: silent,
       channel,
       resubscribeCheckIntervalMs: 100,
+      resubscribeSignalSpreadMs: 100,
     });
     cleanups.push(() => broker.close());
     return broker;
@@ -269,7 +344,7 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     const admin = await testRedis();
     await admin.send('CLIENT', ['KILL', 'TYPE', 'pubsub']);
     expect(await waitFor(() => bSignals >= 1 && a.isSubscribed && b.isSubscribed)).toBe(true);
-    expect(bSignals).toBe(1); // 재연결 직후 따라잡기 신호 1회
+    expect(bSignals).toBe(1); // 재연결 뒤 따라잡기 신호 1회
 
     // 복구 뒤에는 다른 인스턴스 신호가 다시 전달된다
     const numsub = (await admin.send('PUBSUB', ['NUMSUB', channel])) as [string, number];
