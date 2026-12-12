@@ -1,5 +1,6 @@
 import type { RedisClient } from 'bun';
 import type { RateLimiter, RateLimitResult } from '#bff/platform/rate-limit/ports';
+import { withTimeout } from '#bff/platform/timeout';
 
 /**
  * INCR + 첫 hit에만 PEXPIRE를 한 스크립트로 묶어 원자적으로 실행한다.
@@ -39,8 +40,10 @@ export class RedisRateLimiter implements RateLimiter {
   }
 
   async hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
-    const reply = await this.withTimeout(
+    const reply = await withTimeout(
       this.redis.send('EVAL', [HIT_SCRIPT, '1', `${RATE_LIMIT_KEY_PREFIX}${key}`, String(windowMs)]),
+      this.timeoutMs,
+      () => new Error(`rate limit redis timeout (${this.timeoutMs}ms)`),
     );
     if (!Array.isArray(reply) || reply.length !== 2) {
       throw new Error('rate limit script returned an unexpected reply');
@@ -49,17 +52,5 @@ export class RedisRateLimiter implements RateLimiter {
     const ttl = Number(reply[1]);
     if (count <= limit) return { allowed: true, retryAfterMs: 0 };
     return { allowed: false, retryAfterMs: Math.max(1, ttl) };
-  }
-
-  private async withTimeout<T>(promise: Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`rate limit redis timeout (${this.timeoutMs}ms)`)), this.timeoutMs);
-    });
-    try {
-      return await Promise.race([promise, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
   }
 }
