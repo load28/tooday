@@ -3,6 +3,7 @@ import type {
   CreateTaskRequest,
   Project,
   ProjectListResponse,
+  SyncChangesRequest,
   SyncChangesResponse,
   Task,
   TaskInsightsRequest,
@@ -27,7 +28,7 @@ export class SyncCursorExpiredError extends Error {
 export interface TaskTransport {
   snapshot(scope: TaskScope, signal: AbortSignal): Promise<TaskRangeResponse>;
   /** 커서가 만료됐으면 SyncCursorExpiredError를 던진다 */
-  changes(cursor: number, signal: AbortSignal): Promise<SyncChangesResponse>;
+  changes(request: SyncChangesRequest, signal: AbortSignal): Promise<SyncChangesResponse>;
   update(input: UpdateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;
   create(input: CreateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;
   remove(id: string, signal: AbortSignal): Promise<{ id: string }>;
