@@ -152,3 +152,4 @@
 | T129 | [SSE 재접속 대기를 연결마다 흩뿌리기](T129-sse-reconnect-retry-jitter.md) | 낮음 | ✅ 완료 |
 | T130 | [SSE 재접속이 멈추지 않고 지터 백오프로 다시 붙기](T130-sse-reconnect-backoff-without-giving-up.md) | 낮음 | ✅ 완료 |
 | T131 | [만료 리프레시 토큰을 배치로 나눠 청소](T131-sweep-expired-refresh-tokens-in-batches.md) | 낮음 | ✅ 완료 |
+| T133 | [인사이트 기간 나누기를 한 곳으로](T133-split-insight-windows-in-one-place.md) | 낮음 | ✅ 완료 |

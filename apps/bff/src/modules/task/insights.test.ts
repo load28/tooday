@@ -35,7 +35,6 @@ function spread(n: number, doneCount: number, overrides: Partial<Task> = {}, fro
 function analyze(input: Partial<AnalyzeTaskPatternsInput>) {
   const result = analyzeTaskPatterns({
     tasks: [],
-    prevTasks: [],
     overdue: [],
     overdueCount: 0,
     projects: [],
@@ -111,15 +110,32 @@ describe('analyzeTaskPatterns — 집계', () => {
     expect(month.daily[27]?.date).toBe('2026-07-28');
   });
 
-  it('오늘·창 이전 태스크는 지표에서 제외한다 (직전 기간도 범위로 거른다)', () => {
+  it('오늘·창 이전 태스크는 지표에서 제외한다', () => {
     const result = analyze({
       days: 7,
-      tasks: [task({ date: TODAY }), task({ date: '2026-07-21' }), task({ date: '2026-07-28', done: true })],
-      prevTasks: [task({ date: '2026-07-22' }), task({ date: '2026-07-14' })],
+      tasks: [
+        task({ date: TODAY }),
+        task({ date: '2026-07-21' }),
+        task({ date: '2026-07-14' }),
+        task({ date: '2026-07-28', done: true }),
+      ],
     });
     expect(result.summary.plannedCount).toBe(1);
     expect(result.summary.doneCount).toBe(1);
     expect(result.daily.reduce((sum, day) => sum + day.plannedCount, 0)).toBe(1);
+  });
+
+  it('한 목록을 지표 창과 직전 기간으로 나누고, 두 기간 밖 날짜는 어느 쪽에도 세지 않는다', () => {
+    const result = analyze({
+      tasks: [
+        ...spread(10, 10),
+        ...spread(5, 0, {}, '2026-06-03'),
+        task({ date: '2026-06-02', done: true }),
+        task({ date: TODAY }),
+      ],
+    });
+    expect(result.summary.plannedCount).toBe(10);
+    expect(result.summary.completionRateDelta).toBe(100);
   });
 
   it('summary는 계획·완료 개수와 분을 세고, 표본 0이면 완료율 null', () => {
@@ -223,7 +239,7 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
 
   it('insufficient면 다른 룰이 성립해도 overdue만 평가한다', () => {
     // 9개 — 직전 기간 대비 +100%p지만 표본 부족
-    const result = analyze({ tasks: spread(9, 9), prevTasks: spread(10, 0, {}, '2026-06-03'), overdueCount: 2 });
+    const result = analyze({ tasks: [...spread(9, 9), ...spread(10, 0, {}, '2026-06-03')], overdueCount: 2 });
     expect(result.insufficient).toBe(true);
     expect(kinds(result)).toEqual(['overdue']);
   });
@@ -415,27 +431,27 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
     const prev = spread(10, 5, {}, '2026-06-03'); // 50%
 
     it('completionRateDelta는 퍼센트포인트이고, 정확히 +10%p면 improving', () => {
-      const result = analyze({ tasks: spread(10, 6), prevTasks: prev });
+      const result = analyze({ tasks: [...spread(10, 6), ...prev] });
       expect(result.summary.completionRateDelta).toBe(10);
       expect(result.insights).toEqual([{ kind: 'improving', severity: 'positive', params: { delta: 10 } }]);
     });
 
     it('정확히 -10%p면 declining', () => {
-      const result = analyze({ tasks: spread(10, 4), prevTasks: prev });
+      const result = analyze({ tasks: [...spread(10, 4), ...prev] });
       expect(result.insights).toEqual([{ kind: 'declining', severity: 'warning', params: { delta: -10 } }]);
     });
 
     it('|delta| < 10이면 미발동', () => {
-      const result = analyze({ tasks: spread(11, 6), prevTasks: prev }); // 54.5%
+      const result = analyze({ tasks: [...spread(11, 6), ...prev] }); // 54.5%
       expect(result.summary.completionRateDelta).toBe(4.5);
       expect(kinds(result)).toEqual([]);
     });
 
     it('직전 기간 표본 < 5면 delta는 null이고 추세 룰은 미발동', () => {
-      const result = analyze({ tasks: spread(10, 10), prevTasks: spread(4, 0, {}, '2026-06-03') });
+      const result = analyze({ tasks: [...spread(10, 10), ...spread(4, 0, {}, '2026-06-03')] });
       expect(result.summary.completionRateDelta).toBeNull();
       expect(kinds(result)).toEqual([]);
-      expect(analyze({ tasks: spread(10, 10), prevTasks: spread(5, 0, {}, '2026-06-03') }).summary.completionRateDelta).toBe(100);
+      expect(analyze({ tasks: [...spread(10, 10), ...spread(5, 0, {}, '2026-06-03')] }).summary.completionRateDelta).toBe(100);
     });
   });
 
@@ -458,9 +474,8 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       '2026-07-11',
     ].map((date) => task({ date, done: true }));
     const result = analyze({
-      tasks: [...heavy, ...light],
+      tasks: [...heavy, ...light, ...spread(10, 0, {}, '2026-06-03')],
       projects,
-      prevTasks: spread(10, 0, {}, '2026-06-03'),
       overdueCount: 7,
     });
     // overload·weakTime·weakWeekday·longTask·stalledProject(warning) + improving(positive) 모두 성립하지만 5개로 자른다
@@ -476,7 +491,7 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
   it('positive는 warning 뒤에 온다', () => {
     const projects: Project[] = [{ id: 'p-a', name: '알파', color: 'blue' }];
     const tasks = [...spread(5, 1, { projectId: 'p-a' }), ...spread(5, 5, {}, '2026-07-06')]; // 60%
-    const result = analyze({ tasks, projects, prevTasks: spread(10, 0, {}, '2026-06-03') });
+    const result = analyze({ tasks: [...tasks, ...spread(10, 0, {}, '2026-06-03')], projects });
     expect(kinds(result)).toEqual(['stalledProject', 'improving']);
   });
 });

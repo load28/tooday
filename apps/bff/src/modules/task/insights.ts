@@ -120,10 +120,8 @@ const KIND_ORDER = [
 ] as const satisfies readonly Insight['kind'][];
 
 export interface AnalyzeTaskPatternsInput {
-  /** 지표 창 태스크 — 창 밖 날짜가 섞여 있어도 걸러낸다 */
+  /** 직전 기간과 지표 창의 태스크 — 날짜로 두 기간에 나누고, 두 기간 밖 날짜는 집계하지 않는다 */
   tasks: readonly Task[];
-  /** 직전 기간 태스크 — 창 밖 날짜가 섞여 있어도 걸러낸다 */
-  prevTasks: readonly Task[];
   /** 밀린 일 (date asc) — 앞에서 OVERDUE_LIMIT개만 싣는다 */
   overdue: readonly Task[];
   /** 밀린 일 전체 개수 */
@@ -150,7 +148,7 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
   const windows = insightWindows(today, days);
   const inRange = (range: { from: string; to: string }) => (task: Task) => task.date >= range.from && task.date <= range.to;
   const tasks = input.tasks.filter(inRange(windows.current));
-  const prevTasks = input.prevTasks.filter(inRange(windows.previous));
+  const prevTasks = input.tasks.filter(inRange(windows.previous));
 
   const overall = tally(tasks);
   const overallRate = rateOf(overall);
