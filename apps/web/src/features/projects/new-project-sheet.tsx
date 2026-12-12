@@ -12,6 +12,7 @@ import * as v from 'valibot';
 import { useTaskAction } from '@/entities/task/context';
 import { styles } from '@/features/projects/new-project-sheet.styles';
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
 import { hasAppErrorCode } from '@/shared/trpc-error';
 import { BottomSheet, Button, ColorSwatchGroup, Stack, Text, TextField } from '@/shared/ui';
@@ -136,15 +137,7 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
               </Button>
             )}
           </form.Subscribe>
-          <form.Subscribe selector={(state) => state.errorMap.onSubmit}>
-            {(formError) =>
-              typeof formError === 'string' ? (
-                <Text variant="bodySm" tone="danger" align="center">
-                  {formError}
-                </Text>
-              ) : null
-            }
-          </form.Subscribe>
+          <FormSubmitError form={form} />
         </Stack>
       </Stack>
     </form>
