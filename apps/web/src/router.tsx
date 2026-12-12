@@ -29,9 +29,9 @@ export function getRouter() {
   const taskCacheSession = createTaskCacheSession(
     {
       snapshot: (scope, signal) => rpc.task.snapshot.query(scope, { signal }),
-      changes: async (cursor, signal) => {
+      changes: async (request, signal) => {
         try {
-          return await rpc.task.changes.query({ cursor }, { signal });
+          return await rpc.task.changes.query(request, { signal });
         } catch (error) {
           // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
           if (

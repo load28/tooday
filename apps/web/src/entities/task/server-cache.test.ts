@@ -1,6 +1,13 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
 import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
-import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
+import {
+  type Project,
+  SYNC_CHANGES_LIMIT_MAX,
+  type SyncChangesResponse,
+  type Task,
+  type TaskChange,
+  type TaskScope,
+} from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
@@ -42,7 +49,7 @@ function server() {
       projects: [project],
       cursor,
     })),
-    changes: vi.fn(async (since) => ({
+    changes: vi.fn(async ({ cursor: since }) => ({
       tasks: [...rows.values()].filter((row) => row.syncSeq > since),
       projects: [],
       cursor,
@@ -77,6 +84,13 @@ function server() {
       rows.set(task.id, { ...row, ...patch, deleted, version: row.version + 1, syncSeq: ++cursor });
     },
   };
+}
+function pageOneSeqAtATime(remote: ReturnType<typeof server>) {
+  vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
+    const rest = [...remote.rows.values()].filter((row) => row.syncSeq > since).sort((a, b) => a.syncSeq - b.syncSeq);
+    const page = rest.slice(0, 1);
+    return { tasks: page, projects: [], cursor: page[0]?.syncSeq ?? since, hasMore: rest.length > 1 };
+  });
 }
 function make(transport: TaskTransport, options: Parameters<typeof createTaskServerCache>[2] = {}) {
   const data = createTaskServerCache('u1', transport, { realtime: false, ...options });
@@ -140,7 +154,10 @@ describe('공용 Task 데이터', () => {
     await data.preload({ kind: 'task', id: 'missing' });
     await data.pull();
     expect(data.tasks.get('t1')?.title).toBe('원격 변경');
-    expect(remote.transport.changes).toHaveBeenLastCalledWith(1, expect.any(AbortSignal));
+    expect(remote.transport.changes).toHaveBeenLastCalledWith(
+      { cursor: 1, limit: SYNC_CHANGES_LIMIT_MAX },
+      expect.any(AbortSignal),
+    );
   });
 
   it('다른 날짜로 이동해도 프로젝트 조회에서 같은 업무를 유지한다', async () => {
@@ -305,7 +322,7 @@ describe('공용 Task 데이터', () => {
     const outcomes = ['fail', 'fail', 'ok', 'fail', 'fail'];
     const startedAt = Date.now();
     const pulledAt: number[] = [];
-    vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
+    vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
       pulledAt.push(Date.now() - startedAt);
       if (outcomes.shift() === 'fail') throw new Error('network');
       return { tasks: [], projects: [], cursor: since, hasMore: false };
@@ -325,7 +342,7 @@ describe('공용 Task 데이터', () => {
     const outcomes = ['fail', 'ok', 'fail', 'fail'];
     const startedAt = Date.now();
     const pulledAt: number[] = [];
-    vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
+    vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
       pulledAt.push(Date.now() - startedAt);
       if (outcomes.shift() === 'fail') throw new Error('network');
       return { tasks: [], projects: [], cursor: since, hasMore: false };
@@ -791,6 +808,55 @@ describe('패턴 인사이트 집계', () => {
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
   });
 
+  it('여러 페이지로 이어받아도 인사이트는 끝나고 한 번만 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    vi.mocked(remote.transport.changes)
+      .mockResolvedValueOnce({
+        tasks: [{ ...task, status: 'done', version: 2, syncSeq: 2, deleted: false }],
+        projects: [],
+        cursor: 2,
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({
+        tasks: [{ ...task, id: 't2', syncSeq: 3, deleted: false }],
+        projects: [],
+        cursor: 3,
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 4, hasMore: false });
+
+    await data.pull();
+
+    expect(remote.transport.changes).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('이어받다 중간 페이지가 실패해도 이미 반영한 변경으로 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    const failure = new Error('network');
+    vi.mocked(remote.transport.changes)
+      .mockResolvedValueOnce({
+        tasks: [{ ...task, status: 'done', version: 2, syncSeq: 2, deleted: false }],
+        projects: [],
+        cursor: 2,
+        hasMore: true,
+      })
+      .mockRejectedValueOnce(failure);
+
+    await expect(data.pull()).rejects.toBe(failure);
+
+    expect(data.tasks.get(task.id)?.status).toBe('done');
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
   it('델타에 프로젝트 변경이 있으면 인사이트를 다시 불러온다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -871,6 +937,50 @@ describe('패턴 인사이트 집계', () => {
   });
 });
 
+describe('델타 이어받기 (T142)', () => {
+  it('서버가 더 있다고 하면 응답 커서로 이어받아 끝까지 반영하고, 요청마다 limit을 싣는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.rows.set(task.id, { ...task, title: '바뀐 제목', version: 2, syncSeq: 2, deleted: false });
+    remote.rows.set('t2', { ...task, id: 't2', title: '둘째', syncSeq: 3, deleted: false });
+    remote.rows.set('t3', { ...task, id: 't3', title: '셋째', syncSeq: 4, deleted: false });
+    pageOneSeqAtATime(remote);
+
+    await data.pull();
+
+    expect(vi.mocked(remote.transport.changes).mock.calls.map(([request]) => request)).toEqual([
+      { cursor: 1, limit: SYNC_CHANGES_LIMIT_MAX },
+      { cursor: 2, limit: SYNC_CHANGES_LIMIT_MAX },
+      { cursor: 3, limit: SYNC_CHANGES_LIMIT_MAX },
+    ]);
+    expect([...data.tasks.values()].map((row) => row.title).sort()).toEqual(['둘째', '바뀐 제목', '셋째']);
+  });
+
+  it('마지막 페이지를 받는 중에 온 신호로 한 번 더 당긴다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const last = deferred<SyncChangesResponse>();
+    vi.mocked(remote.transport.changes)
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 2, hasMore: true })
+      .mockReturnValueOnce(last.promise)
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 4, hasMore: false });
+
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(remote.transport.changes).toHaveBeenCalledTimes(2));
+    void data.pull();
+    last.resolve({ tasks: [], projects: [], cursor: 3, hasMore: false });
+    await pulling;
+
+    expect(remote.transport.changes).toHaveBeenCalledTimes(3);
+    expect(remote.transport.changes).toHaveBeenLastCalledWith(
+      { cursor: 3, limit: SYNC_CHANGES_LIMIT_MAX },
+      expect.any(AbortSignal),
+    );
+  });
+});
+
 describe('동기화 커서 만료 (T052 C)', () => {
   it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
     const remote = server();
@@ -889,7 +999,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
       projects: [],
       cursor: latest,
     }));
-    vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
+    vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
       if (since < latest) throw new SyncCursorExpiredError();
       return { tasks: [], projects: [], cursor: latest, hasMore: false };
     });
@@ -900,7 +1010,10 @@ describe('동기화 커서 만료 (T052 C)', () => {
     expect(data.projects.has(project.id)).toBe(false);
     expect(remote.transport.snapshot).toHaveBeenCalledWith({ kind: 'projects' }, expect.any(AbortSignal));
     expect(remote.transport.snapshot).toHaveBeenCalledWith(week, expect.any(AbortSignal));
-    expect(remote.transport.changes).toHaveBeenLastCalledWith(latest, expect.any(AbortSignal));
+    expect(remote.transport.changes).toHaveBeenLastCalledWith(
+      { cursor: latest, limit: SYNC_CHANGES_LIMIT_MAX },
+      expect.any(AbortSignal),
+    );
     expect(data.syncError.get()).toBeNull();
   });
 

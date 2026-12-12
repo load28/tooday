@@ -11,6 +11,7 @@ import {
   type ProjectChange,
   projectSchema,
   projectSummarySchema,
+  SYNC_CHANGES_LIMIT_MAX,
   type Task,
   type TaskChange,
   type TaskRangeResponse,
@@ -231,26 +232,31 @@ export function createTaskServerCache(
     pullPending = true;
     if (pulling) return pulling;
     pulling = read(async () => {
-      do {
-        pullPending = false;
-        let delta: Awaited<ReturnType<TaskTransport['changes']>>;
-        try {
-          delta = await transport.changes(cursor ?? 0, abort.signal);
-        } catch (error) {
-          if (!(error instanceof SyncCursorExpiredError)) throw error;
-          // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
-          await resync();
-          pullPending = true;
-          continue;
-        }
-        assertActive();
-        const changed = delta.projects.length > 0 || delta.tasks.some(isUnreported);
-        await applyTaskChanges(delta.tasks);
-        await applyProjectChanges(delta.projects, delta.cursor);
-        // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
-        cursor = delta.cursor;
+      let changed = false;
+      try {
+        do {
+          pullPending = false;
+          let delta: Awaited<ReturnType<TaskTransport['changes']>>;
+          try {
+            delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
+          } catch (error) {
+            if (!(error instanceof SyncCursorExpiredError)) throw error;
+            // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+            await resync();
+            pullPending = true;
+            continue;
+          }
+          assertActive();
+          changed ||= delta.projects.length > 0 || delta.tasks.some(isUnreported);
+          await applyTaskChanges(delta.tasks);
+          await applyProjectChanges(delta.projects, delta.cursor);
+          // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+          cursor = delta.cursor;
+          pullPending ||= delta.hasMore;
+        } while (pullPending && !abort.signal.aborted && sourceCount > 0);
+      } finally {
         if (changed) invalidateAggregates();
-      } while (pullPending && !abort.signal.aborted && sourceCount > 0);
+      }
       resetRetry();
       syncError.set(() => null);
     }).finally(() => {
