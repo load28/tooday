@@ -14,7 +14,6 @@ export function subscribeTaskEvents(listener: () => void, onSessionLost: () => v
       refreshedOnce = false;
       listener();
     });
-    source.addEventListener('open', listener);
     source.addEventListener('error', () => {
       if (closed || source.readyState !== EventSource.CLOSED || refreshedOnce) return;
       refreshedOnce = true;
