@@ -221,7 +221,7 @@ const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: ()
  * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(setSessionsValidAfter,
  * deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
  *
- * - 읽기: 캐시 → 미스면 DB 후 fill(NX). 캐시 조회가 실패·타임아웃이면 DB로 폴백한다.
+ * - 읽기: 캐시 → 미스면 DB 값을 바로 돌려주고 fill(NX)은 기다리지 않는다. 캐시 조회가 실패·타임아웃이면 DB로 폴백한다.
  *   DB까지 실패하면 그대로 던져 verifyLiveSession이 401로 거부한다(fail-closed).
  * - 변경: DB 쓰기는 반드시 성공하고, 캐시 쓰기가 실패해도 요청은 성공한다. 실패는 error 로그를 남기고
  *   DB의 최신 값으로 백오프 재시도한다(단조 쓰기라 늦게 도착해도 더 새 값을 되돌리지 않는다).
@@ -271,11 +271,7 @@ export class CachedSessionCutoffUserStore implements UserStore {
       this.logCacheError('read', error);
     }
     const fresh = await this.inner.getSessionCutoff(userId);
-    try {
-      await this.cache.fill(userId, fresh);
-    } catch (error) {
-      this.logCacheError('fill', error);
-    }
+    this.cache.fill(userId, fresh).catch((error: unknown) => this.logCacheError('fill', error));
     return fresh;
   }
 

@@ -147,3 +147,4 @@
 | T124 | [델타의 프로젝트 변경을 원본에 한 번에 반영](T124-apply-project-delta-in-one-commit.md) | 낮음 | ✅ 완료 |
 | T125 | [세션 라이브니스와 cutoff 조회를 함께](T125-verify-live-session-lookups-together.md) | 낮음 | ✅ 완료 |
 | T126 | [SSE 접속마다 델타를 한 번만 당기기](T126-pull-delta-once-per-sse-connection.md) | 낮음 | ✅ 완료 |
+| T127 | [cutoff 캐시 채우기를 기다리지 않기](T127-cutoff-cache-fill-off-response-path.md) | 낮음 | ✅ 완료 |
