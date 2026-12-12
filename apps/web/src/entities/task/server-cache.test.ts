@@ -312,6 +312,46 @@ describe('공용 Task 데이터', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(pulledAt).toEqual([0, 1500, 4500, 10_000, 11_500]);
   });
+  it('SSE 신호로 동기화가 성공하면 남아 있던 재시도를 취소하고 다음 실패를 처음 간격으로 재시도한다', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const remote = server();
+    const outcomes = ['fail', 'ok', 'fail', 'fail'];
+    const startedAt = Date.now();
+    const pulledAt: number[] = [];
+    vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
+      pulledAt.push(Date.now() - startedAt);
+      if (outcomes.shift() === 'fail') throw new Error('network');
+      return { tasks: [], projects: [], cursor: since };
+    });
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    const signal = vi.mocked(remote.transport.subscribe).mock.calls[0]?.[0];
+    await vi.advanceTimersByTimeAsync(500);
+    signal?.();
+    await vi.advanceTimersByTimeAsync(500);
+    signal?.();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(pulledAt).toEqual([0, 500, 1000, 2500]);
+  });
+  it('원본이 모두 정리된 뒤 다시 붙으면 첫 재시도를 처음 간격으로 기다린다', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const remote = server();
+    const startedAt = Date.now();
+    const pulledAt: number[] = [];
+    vi.mocked(remote.transport.changes).mockImplementation(async () => {
+      pulledAt.push(Date.now() - startedAt);
+      throw new Error('network');
+    });
+    const data = make(remote.transport, { realtime: true, gcTime: 2000 });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remote.close).toHaveBeenCalledTimes(1);
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
+  });
   it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
     const remote = server();
     const first = deferred<{ task: Task }>();

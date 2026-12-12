@@ -194,12 +194,17 @@ export function createTaskServerCache(
     }, Math.random() * ceiling);
   }
 
+  function resetRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    retryAttempts = 0;
+  }
+
   function stopIfIdle() {
     if (sourceCount > 0) return;
     stopStream?.();
     stopStream = undefined;
-    clearTimeout(retryTimer);
-    retryTimer = undefined;
+    resetRetry();
     syncError.set(() => null);
   }
 
@@ -227,7 +232,7 @@ export function createTaskServerCache(
         cursor = delta.cursor;
         if (delta.tasks.length || delta.projects.length) invalidateAggregates();
       } while (pullPending && !abort.signal.aborted && sourceCount > 0);
-      retryAttempts = 0;
+      resetRetry();
       syncError.set(() => null);
     }).finally(() => {
       pulling = undefined;
