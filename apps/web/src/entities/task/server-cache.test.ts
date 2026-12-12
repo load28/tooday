@@ -565,6 +565,49 @@ describe('패턴 인사이트 집계', () => {
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
   });
 
+  it('내 업무 액션이 델타로 돌아오면 이미 받은 버전이라 인사이트를 다시 불러오지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    await data.pull();
+    expect(remote.transport.changes).toHaveLastResolvedWith(
+      expect.objectContaining({ tasks: [expect.objectContaining({ id: 't1', version: 2 })] }),
+    );
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+  });
+
+  it('화면 범위 밖 업무가 다른 기기에서 바뀌어도 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await remote.transport.update({ id: overdue.id, patch: { title: '다른 기기의 제목' } }, new AbortController().signal);
+    await data.pull();
+    expect(data.tasks.has(overdue.id)).toBe(false);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('델타에 프로젝트 변경이 있으면 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.transport.changes = vi.fn(async () => ({
+      tasks: [],
+      projects: [{ ...project, name: '다른 기기의 이름', syncSeq: 2, deleted: false }],
+      cursor: 2,
+    }));
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
   it('화면 범위 밖의 밀린 일도 서버가 준 행으로 오늘로 옮기고, 끝나면 범위 밖 행은 정리한다', async () => {
     const remote = server();
     remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });

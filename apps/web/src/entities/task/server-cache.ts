@@ -100,9 +100,13 @@ export function createTaskServerCache(
     return next;
   }
 
+  function isNewer({ id, version }: { id: string; version: number }): boolean {
+    return version > (versions.get(id) ?? 0);
+  }
+
   async function applyTasks(rows: Task[]): Promise<void> {
     if (!taskSink || rows.length === 0) return;
-    const accepted = rows.filter((task) => task.version > (versions.get(task.id) ?? 0));
+    const accepted = rows.filter(isNewer);
     if (accepted.length === 0) return;
     taskSink.begin();
     for (const task of accepted) {
@@ -128,7 +132,7 @@ export function createTaskServerCache(
 
   async function removeTasks(refs: readonly { id: string; version: number }[]): Promise<void> {
     if (!taskSink) return;
-    const newer = refs.filter(({ id, version }) => version > (versions.get(id) ?? 0));
+    const newer = refs.filter(isNewer);
     for (const { id, version } of newer) versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
     const present = newer.filter(({ id }) => taskKeys.has(id));
     if (present.length === 0) return;
@@ -226,11 +230,12 @@ export function createTaskServerCache(
           continue;
         }
         assertActive();
+        const changed = delta.projects.length > 0 || delta.tasks.some(isNewer);
         await applyTaskChanges(delta.tasks);
         await applyProjectChanges(delta.projects, delta.cursor);
         // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
         cursor = delta.cursor;
-        if (delta.tasks.length || delta.projects.length) invalidateAggregates();
+        if (changed) invalidateAggregates();
       } while (pullPending && !abort.signal.aborted && sourceCount > 0);
       resetRetry();
       syncError.set(() => null);
