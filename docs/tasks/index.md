@@ -164,4 +164,5 @@
 | T141 | [태스크 표시 순서를 조회 한 곳에서](T141-order-task-views-in-the-query.md) | 낮음 | ✅ 완료 |
 | T142 | [웹이 태스크 델타를 페이지로 끝까지 이어받기](T142-resume-task-changes-page-by-page.md) | 낮음 | ✅ 완료 |
 | T143 | [밀린 일 목록과 전체 개수를 쿼리 하나로](T143-read-overdue-list-and-count-in-one-query.md) | 낮음 | ✅ 완료 |
+| T144 | [대상이 없는 태스크 쓰기는 sync seq를 쓰지 않게](T144-failed-task-writes-leave-no-sync-seq.md) | 낮음 | ✅ 완료 |
 | T145 | [오늘 화면의 구간 나누기를 한 번에](T145-group-today-tasks-by-section-in-one-pass.md) | 낮음 | ✅ 완료 |

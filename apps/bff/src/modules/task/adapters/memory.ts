@@ -275,23 +275,22 @@ export class InMemoryTaskStore implements TaskStore {
     return toTask(record);
   }
 
-  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task | null> {
+  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
     const record = findLiveRecord(this.byId, { userId, id });
-    if (!record) return null;
+    if (!record) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
     Object.assign(record, toTaskFields(patch));
     record.version += 1;
     record.syncSeq = this.counter.next(userId);
     return toTask(record);
   }
 
-  async remove({ userId, id }: TaskRefInput): Promise<boolean> {
+  async remove({ userId, id }: TaskRefInput): Promise<void> {
     const record = findLiveRecord(this.byId, { userId, id });
-    if (!record) return false;
+    if (!record) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
     record.deleted = true;
     record.deletedAt = Date.now();
     record.version += 1;
     record.syncSeq = this.counter.next(userId);
-    return true;
   }
 
   async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
