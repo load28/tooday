@@ -232,7 +232,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
       set: async () => {},
     };
     const users = new CachedSessionCutoffUserStore(db, slowFill);
-    const answered = await Promise.race([users.getSessionCutoff(user.id), Bun.sleep(50).then(() => 'waited for fill')]);
+    const answered = await Promise.race([users.getSessionCutoff(user.id), Bun.sleep(0).then(() => 'waited for fill')]);
     expect(answered).toEqual(NONE);
     expect(fills).toEqual([[user.id, NONE]]);
   });
