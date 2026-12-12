@@ -122,12 +122,17 @@ export function createTaskServerCache(
     await projectSink.commit();
   }
 
-  async function removeTask(id: string, version: number): Promise<void> {
-    if (!taskSink || version <= (versions.get(id) ?? 0)) return;
-    versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
-    if (!taskKeys.delete(id)) return;
+  async function removeTasks(refs: readonly { id: string; version: number }[]): Promise<void> {
+    if (!taskSink) return;
+    const newer = refs.filter(({ id, version }) => version > (versions.get(id) ?? 0));
+    for (const { id, version } of newer) versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
+    const present = newer.filter(({ id }) => taskKeys.has(id));
+    if (present.length === 0) return;
     taskSink.begin();
-    taskSink.write({ type: 'delete', key: id });
+    for (const { id } of present) {
+      taskKeys.delete(id);
+      taskSink.write({ type: 'delete', key: id });
+    }
     await taskSink.commit();
   }
 
@@ -135,12 +140,13 @@ export function createTaskServerCache(
     return [...scopes.values()].some((entry) => matchesScope(task, entry.scope));
   }
 
-  async function applyChange(change: TaskChange): Promise<void> {
-    if (change.deleted) await removeTask(change.id, change.version);
-    else if (taskKeys.has(change.id) || wanted(change)) {
-      const { syncSeq: _seq, deleted: _deleted, ...task } = change;
-      await applyTasks([task]);
-    }
+  async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+    await removeTasks(changes.filter((change) => change.deleted));
+    await applyTasks(
+      changes
+        .filter((change) => !change.deleted && (taskKeys.has(change.id) || wanted(change)))
+        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => task),
+    );
   }
 
   function connect() {
@@ -188,7 +194,7 @@ export function createTaskServerCache(
           continue;
         }
         assertActive();
-        for (const change of delta.tasks) await applyChange(change);
+        await applyTaskChanges(delta.tasks);
         for (const change of delta.projects) {
           if (change.deleted) {
             if (projectSink && change.syncSeq >= (projectSeqs.get(change.id) ?? -1)) {
@@ -493,7 +499,7 @@ export function createTaskServerCache(
       };
     },
     applyTask: (task) => applyTasks([task]),
-    removeTask: (id) => removeTask(id, Number.POSITIVE_INFINITY),
+    removeTask: (id) => removeTasks([{ id, version: Number.POSITIVE_INFINITY }]),
     // 서버가 ID를 발급하므로 createProject는 응답 후 원본에 추가한다.
     applyProject: (project) => applyProjects([project], cursor ?? 0),
   });

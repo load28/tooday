@@ -142,3 +142,4 @@
 | T119 | [폼 제출 오류 표시를 한 곳으로](T119-form-submit-error.md) | 낮음 | ✅ 완료 |
 | T120 | [리프레시 세션에서 토큰 쌍 만들기를 한 곳으로](T120-auth-token-pair-for.md) | 낮음 | ✅ 완료 |
 | T121 | [새 태스크 화면의 폼 값 구독을 useSelector로](T121-new-task-screen-use-selector.md) | 낮음 | ✅ 완료 |
+| T123 | [델타의 태스크 변경을 원본에 한 번에 반영](T123-apply-task-delta-in-one-commit.md) | 낮음 | ✅ 완료 |

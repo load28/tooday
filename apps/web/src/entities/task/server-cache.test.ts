@@ -149,6 +149,22 @@ describe('공용 Task 데이터', () => {
     expect([...data.tasks.values()].filter((row) => matchesScope(row, { kind: 'project', projectId: 'p1' }))).toHaveLength(1);
   });
 
+  it('델타의 여러 태스크 변경을 원본에 한 번에 반영한다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.change({ title: '원격 변경' });
+    for (const id of ['t2', 't3']) remote.rows.set(id, { ...task, id, syncSeq: 3, deleted: false });
+    const batches: string[][] = [];
+    const subscription = data.tasks.subscribeChanges((changes) => batches.push(changes.map((change) => String(change.key))));
+    try {
+      await data.pull();
+      expect(batches).toEqual([['t1', 't2', 't3']]);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   it('삭제 표식 후 늦은 스냅샷이 업무를 부활시키지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
