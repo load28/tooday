@@ -156,3 +156,4 @@
 | T133 | [인사이트 기간 나누기를 한 곳으로](T133-split-insight-windows-in-one-place.md) | 낮음 | ✅ 완료 |
 | T134 | [이미 받은 변경만 담은 델타로 서버 집계를 다시 부르지 않기](T134-skip-aggregate-refetch-for-known-delta.md) | 낮음 | ✅ 완료 |
 | T135 | [응답 시간 상한 만들기를 한 곳으로](T135-build-response-timeouts-in-one-place.md) | 낮음 | ✅ 완료 |
+| T137 | [인사이트는 무효화될 때만 다시 불러오기](T137-refetch-insights-only-when-invalidated.md) | 낮음 | ✅ 완료 |

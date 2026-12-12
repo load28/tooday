@@ -1,5 +1,5 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
-import { QueryObserver } from '@tanstack/react-query';
+import { focusManager, QueryObserver } from '@tanstack/react-query';
 import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
@@ -530,16 +530,44 @@ describe('패턴 인사이트 집계', () => {
   it('입력(today, days)을 그대로 서버에 보내고 입력별로 캐시한다', async () => {
     const remote = server();
     const data = make(remote.transport);
-    const fresh = (request: typeof input | { today: string; days: 7 }) => ({
-      ...data.insights.options(request),
-      staleTime: 60_000, // 훅은 staleTime 0이지만 여기서는 캐시 키 분리만 본다
-    });
-    await data.insights.client.fetchQuery(fresh(input));
-    await data.insights.client.fetchQuery(fresh(input));
-    await data.insights.client.fetchQuery(fresh({ ...input, days: 7 }));
+    await data.insights.client.fetchQuery(data.insights.options(input));
+    await data.insights.client.fetchQuery(data.insights.options(input));
+    await data.insights.client.fetchQuery(data.insights.options({ ...input, days: 7 }));
     expect(remote.transport.insights).toHaveBeenCalledTimes(2);
     expect(remote.transport.insights).toHaveBeenNthCalledWith(1, input, expect.any(AbortSignal));
     expect(remote.transport.insights).toHaveBeenNthCalledWith(2, { ...input, days: 7 }, expect.any(AbortSignal));
+  });
+
+  it('바뀐 것이 없으면 화면에 다시 들어오거나 창으로 돌아와도 인사이트를 다시 부르지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const first = watch(data);
+    await vi.waitFor(() => expect(first.getCurrentResult().isSuccess).toBe(true));
+    unsubscribes.splice(-1)[0]?.();
+    watch(data);
+    try {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+    expect(data.insights.client.isFetching()).toBe(0);
+    expect(remote.transport.insights).toHaveBeenCalledTimes(1);
+  });
+
+  it('보지 않는 동안 원격 변경이 반영됐으면 화면에 다시 들어올 때 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const first = watch(data);
+    await vi.waitFor(() => expect(first.getCurrentResult().isSuccess).toBe(true));
+    unsubscribes.splice(-1)[0]?.();
+    remote.change({ status: 'done' });
+    await data.pull();
+    expect(remote.transport.insights).toHaveBeenCalledTimes(1);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
   });
 
   it('업무 액션이 끝나면 보고 있는 인사이트를 다시 불러온다', async () => {

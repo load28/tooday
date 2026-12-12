@@ -14,7 +14,9 @@ export function createTaskInsights(
   signal: AbortSignal,
   gcTime: number,
 ) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime, staleTime: Number.POSITIVE_INFINITY } },
+  });
   queryClient.mount();
   const rootKey = ['task-insights', userId] as const;
   return {
