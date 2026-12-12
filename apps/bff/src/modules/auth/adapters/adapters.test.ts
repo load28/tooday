@@ -133,6 +133,16 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });
 
+    it('모르는 토큰은 회전하면 null이고, 폐기해도 다른 세션을 건드리지 않는다', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const issued = await refreshTokens.issue(user.id);
+
+      expect(await refreshTokens.rotate('unknown-token')).toBeNull();
+      await refreshTokens.revoke('unknown-token');
+      expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(true);
+    });
+
     it('isSessionLive: 발급 시 live, 폐기하면 dead (즉시 무효화 근거)', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);

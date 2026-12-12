@@ -138,4 +138,5 @@
 | T115 | [빈 env 판정을 nonEmpty 한 곳으로](T115-config-blank-env-non-empty.md) | 낮음 | ✅ 완료 |
 | T116 | [리프레시 토큰 만료 판정을 한 곳으로](T116-refresh-token-expired.md) | 낮음 | ✅ 완료 |
 | T117 | [로그인·가입 폼의 공통 서버 오류 문구를 한 곳으로](T117-auth-form-error.md) | 낮음 | ✅ 완료 |
+| T118 | [SQL 리프레시 토큰의 세션 찾기를 한 곳으로](T118-sql-find-session-id.md) | 낮음 | ✅ 완료 |
 | T119 | [폼 제출 오류 표시를 한 곳으로](T119-form-submit-error.md) | 낮음 | ✅ 완료 |
