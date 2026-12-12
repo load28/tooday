@@ -646,10 +646,13 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   });
 
   describe('델타 동기화', () => {
-    async function fetchChanges(app: TestApp, token: string, cursor: number) {
-      const res = await app.request(`${trpcPath('task.changes')}?input=${encodeURIComponent(JSON.stringify({ cursor }))}`, {
-        headers: authHeader(token),
-      });
+    async function fetchChanges(app: TestApp, token: string, cursor: number, limit?: number) {
+      const res = await app.request(
+        `${trpcPath('task.changes')}?input=${encodeURIComponent(JSON.stringify({ cursor, limit }))}`,
+        {
+          headers: authHeader(token),
+        },
+      );
       return unwrapTrpcData({ res, schema: syncChangesResponseSchema });
     }
 
@@ -666,7 +669,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
       // 커서 시점 이후 변경이 없으면 빈 델타
       const empty = await fetchChanges(app, token, range.cursor);
-      expect(empty).toEqual({ tasks: [], projects: [], cursor: range.cursor });
+      expect(empty).toEqual({ tasks: [], projects: [], cursor: range.cursor, hasMore: false });
 
       // 다른 기기의 수정 → 그 변경 하나만 내려온다
       await updateTask(app, token, { id: task.id, patch: { status: 'done' } }); // seq 3
@@ -681,6 +684,22 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(full.projects).toEqual([{ ...project, syncSeq: 1, deleted: false }]);
     });
 
+    it('limit을 주면 그만큼만 내려오고 이어받을 커서와 hasMore를 준다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const project = await createProject(app, token);
+      await createTask(app, token, TASK_INPUT);
+
+      const first = await fetchChanges(app, token, 0, 1);
+      expect(first).toEqual({ tasks: [], projects: [{ ...project, syncSeq: 1, deleted: false }], cursor: 1, hasMore: true });
+
+      const rest = await fetchChanges(app, token, first.cursor, 1);
+      expect(rest.tasks).toHaveLength(1);
+      expect(rest.projects).toEqual([]);
+      expect(rest.cursor).toBe(2);
+      expect(rest.hasMore).toBe(false);
+    });
+
     it('유저별로 격리된다 — 남의 변경은 델타에 실리지 않는다', async () => {
       const { app } = setup();
       const { token } = await signup(app);
@@ -688,7 +707,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
       const other = await signupOther(app);
       const delta = await fetchChanges(app, other.token, 0);
-      expect(delta).toEqual({ tasks: [], projects: [], cursor: 0 });
+      expect(delta).toEqual({ tasks: [], projects: [], cursor: 0, hasMore: false });
     });
 
     it('SSE 신호 채널 — 인증 필수, 쓰기가 일어나면 구독자에게 신호가 간다', async () => {

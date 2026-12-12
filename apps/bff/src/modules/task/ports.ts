@@ -38,6 +38,13 @@ export interface UpdateTaskInput {
 export interface ListChangesInput {
   userId: string;
   cursor: number;
+  limit?: number;
+}
+
+export interface ChangeWindow {
+  userId: string;
+  cursor: number;
+  upTo: number;
 }
 
 /** 소유자 스코프의 단건 참조 — 조회·삭제·프로젝트 필터에서 재사용 */
@@ -84,7 +91,7 @@ export interface ProjectStore {
   listByUser(userId: string): Promise<Project[]>;
   findById(input: { userId: string; id: string }): Promise<Project | null>;
   create(input: CreateProjectInput): Promise<Project>;
-  changesSince(input: ListChangesInput): Promise<ProjectChange[]>;
+  changesSince(window: ChangeWindow): Promise<ProjectChange[]>;
 }
 
 export interface TaskStore {
@@ -104,7 +111,7 @@ export interface TaskStore {
   update(input: UpdateTaskInput): Promise<Task | null>;
   /** 소프트 삭제 — tombstone으로 델타에 실린다. 대상이 없으면(또는 이미 삭제) false */
   remove(input: TaskRefInput): Promise<boolean>;
-  changesSince(input: ListChangesInput): Promise<TaskChange[]>;
+  changesSince(window: ChangeWindow): Promise<TaskChange[]>;
   /** 유저의 현재 sync seq — 클라이언트의 초기 커서 */
   syncCursor(userId: string): Promise<number>;
 }

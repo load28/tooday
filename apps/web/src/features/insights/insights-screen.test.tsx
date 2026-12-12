@@ -49,7 +49,7 @@ function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[]
   let rows: Task[] = options.overdue ?? [overdue];
   const transport: TaskTransport = {
     snapshot: vi.fn(async () => ({ tasks: [], projects: [project], cursor: 1 })),
-    changes: vi.fn(async () => ({ tasks: [], projects: [], cursor: 1 })),
+    changes: vi.fn(async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false })),
     update: vi.fn(async ({ id, patch }) => {
       const row = rows.find((task) => task.id === id);
       if (!row) throw new Error('not found');

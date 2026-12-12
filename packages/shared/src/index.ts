@@ -85,6 +85,7 @@ export {
   projectSchema,
   projectSummarySchema,
   SYNC_CHANGE_EVENT,
+  SYNC_CHANGES_LIMIT_MAX,
   SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
   syncChangesRequestSchema,

@@ -22,6 +22,7 @@ export const TASK_DURATION_MAX_MIN = 1440;
 export const TASK_RANGE_MAX_DAYS = 62;
 /** 동기화 커서 상한 — JS 안전 정수 범위 밖 값은 DB bigint 비교에서 정밀도를 잃는다 */
 export const SYNC_CURSOR_MAX = Number.MAX_SAFE_INTEGER;
+export const SYNC_CHANGES_LIMIT_MAX = 1000;
 
 const idRequestSchema = v.pipe(v.string(), v.maxLength(ID_MAX_LENGTH));
 const taskTitleRequestSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
@@ -113,9 +114,10 @@ export const updateTaskRequestSchema = v.object({
   ),
 });
 
-/** 델타 동기화 — 커서(마지막으로 본 sync seq) 이후 바뀐 행을 전부 내려준다. tombstone 포함 */
+/** 델타 동기화 — 커서(마지막으로 본 sync seq) 이후 바뀐 행을 seq 순으로 내려준다. tombstone 포함 */
 export const syncChangesRequestSchema = v.object({
   cursor: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(SYNC_CURSOR_MAX)),
+  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(SYNC_CHANGES_LIMIT_MAX))),
 });
 
 export const taskChangeSchema = v.object({
@@ -133,8 +135,9 @@ export const projectChangeSchema = v.object({
 export const syncChangesResponseSchema = v.object({
   tasks: v.array(taskChangeSchema),
   projects: v.array(projectChangeSchema),
-  /** 다음 요청에 쓸 커서 — 데이터와 같은 스냅샷에서 읽은 유저 sync counter */
+  /** 다음 요청에 쓸 커서 — 데이터와 같은 스냅샷에서 정한 이 응답의 마지막 seq */
   cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  hasMore: v.boolean(),
 });
 
 /** SSE 신호 채널 경로 — 데이터는 싣지 않고 "네 데이터 바뀜"만 알린다. 클라이언트는 신호를 받으면 델타를 당긴다 */

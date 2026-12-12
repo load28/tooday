@@ -160,3 +160,4 @@
 | T137 | [인사이트는 무효화될 때만 다시 불러오기](T137-refetch-insights-only-when-invalidated.md) | 낮음 | ✅ 완료 |
 | T138 | [프로젝트 집계는 커서 뒤에 읽고 무효화될 때만 다시 불러오기](T138-read-summaries-after-cursor-and-refetch-on-invalidate.md) | 낮음 | ✅ 완료 |
 | T139 | [Redis 재구독 뒤 따라잡기 신호를 흩뿌리기](T139-spread-resubscribe-catch-up-signals.md) | 낮음 | ✅ 완료 |
+| T140 | [태스크 델타를 limit만큼 끊어 받기](T140-page-task-changes-by-limit.md) | 낮음 | ✅ 완료 |

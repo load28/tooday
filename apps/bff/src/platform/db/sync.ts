@@ -49,6 +49,11 @@ export function isSyncCursorExpired(cursor: number, prunedSeq: number): boolean 
   return cursor > 0 && cursor < prunedSeq;
 }
 
+export function syncPageEnd(seqs: readonly number[], limit: number): number | undefined {
+  const distinct = [...new Set(seqs)].sort((a, b) => a - b);
+  return distinct.length > limit ? distinct[limit - 1] : undefined;
+}
+
 /** 유저의 정리 seq — 사용자 행이 없으면 0 */
 export async function prunedSyncSeq(db: Kysely<DatabaseSchema>, userId: string): Promise<number> {
   const row = await db.selectFrom('users').select('sync_pruned_seq').where('id', '=', userId).executeTakeFirst();

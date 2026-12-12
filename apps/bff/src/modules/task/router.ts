@@ -93,7 +93,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
       return { id: input.id };
     }),
 
-    /** 델타 동기화 — 커서 이후의 변경 전부 (tombstone 포함) */
+    /** 델타 동기화 — 커서 이후의 변경 (tombstone 포함), limit을 주면 그만큼 끊고 hasMore로 이어받게 한다 */
     changes: protectedProcedure.input(syncChangesRequestSchema).query(async ({ ctx, input }): Promise<SyncChangesResponse> => {
       return taskSync.changes({ userId: ctx.userId, ...input });
     }),

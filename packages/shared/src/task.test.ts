@@ -6,6 +6,7 @@ import {
   ID_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
   projectDetailRequestSchema,
+  SYNC_CHANGES_LIMIT_MAX,
   SYNC_CURSOR_MAX,
   syncChangesRequestSchema,
   TASK_DURATION_MAX_MIN,
@@ -142,5 +143,19 @@ describe('동기화 커서 상한', () => {
     expect(ok(syncChangesRequestSchema, { cursor: 0 })).toBe(true);
     expect(ok(syncChangesRequestSchema, { cursor: -1 })).toBe(false);
     expect(ok(syncChangesRequestSchema, { cursor: 1.5 })).toBe(false);
+  });
+});
+
+describe('델타 페이지 크기', () => {
+  it('없거나 1부터 상한까지는 통과한다', () => {
+    expect(ok(syncChangesRequestSchema, { cursor: 0 })).toBe(true);
+    expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 1 })).toBe(true);
+    expect(ok(syncChangesRequestSchema, { cursor: 0, limit: SYNC_CHANGES_LIMIT_MAX })).toBe(true);
+  });
+
+  it('0·상한 초과·소수는 거부한다', () => {
+    expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 0 })).toBe(false);
+    expect(ok(syncChangesRequestSchema, { cursor: 0, limit: SYNC_CHANGES_LIMIT_MAX + 1 })).toBe(false);
+    expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 1.5 })).toBe(false);
   });
 });
