@@ -12,7 +12,8 @@ type TaskCommandDependencies = {
   invalidateAggregates(): void;
   retain(): Promise<() => void>;
   applyTask(task: Task): Promise<void>;
-  removeTask(id: string): Promise<void>;
+  confirmTask(task: Task): Promise<void>;
+  confirmRemoval(id: string): Promise<void>;
   applyProject(project: Project): Promise<void>;
 };
 
@@ -62,8 +63,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
           const { task } = await send(id, () => transport.update({ id, patch }, signal));
           check();
           // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
-          void deps.applyTask(task);
-          deps.invalidateAggregates();
+          void deps.confirmTask(task);
         },
       });
       try {
@@ -107,8 +107,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         // T066: 클라이언트 ID — 전송 계층이 재시도해도 서버가 같은 행을 돌려준다.
         const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
         check();
-        await deps.applyTask(task);
-        deps.invalidateAggregates();
+        await deps.confirmTask(task);
         return task;
       }),
     createProject: (input: CreateProjectRequest): Promise<Project> =>
@@ -126,8 +125,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         // 상세 화면에서 성공 전 갑자기 대상이 사라지지 않도록 삭제는 서버 확인 후 반영한다.
         await send(taskId, () => transport.remove(taskId, signal));
         check();
-        await deps.removeTask(taskId);
-        deps.invalidateAggregates();
+        await deps.confirmRemoval(taskId);
       }),
   };
 }

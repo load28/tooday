@@ -67,6 +67,7 @@ export function createTaskServerCache(
   const scopes = new Map<string, ScopeEntry>();
   const acquisitions = new WeakMap<LoadSubsetOptions, ScopeEntry>();
   const versions = new Map<string, number>();
+  const reportedVersions = new Map<string, number>();
   const taskKeys = new Set<string>();
   const projectKeys = new Set<string>();
   const projectSeqs = new Map<string, number>();
@@ -100,13 +101,18 @@ export function createTaskServerCache(
     return next;
   }
 
-  function isNewer({ id, version }: { id: string; version: number }): boolean {
-    return version > (versions.get(id) ?? 0);
+  function isUnreported({ id, version }: { id: string; version: number }): boolean {
+    return version > (reportedVersions.get(id) ?? 0);
+  }
+
+  function report({ id, version }: { id: string; version: number }) {
+    reportedVersions.set(id, version);
+    invalidateAggregates();
   }
 
   async function applyTasks(rows: Task[]): Promise<void> {
     if (!taskSink || rows.length === 0) return;
-    const accepted = rows.filter(isNewer);
+    const accepted = rows.filter((task) => task.version > (versions.get(task.id) ?? 0));
     if (accepted.length === 0) return;
     taskSink.begin();
     for (const task of accepted) {
@@ -132,7 +138,7 @@ export function createTaskServerCache(
 
   async function removeTasks(refs: readonly { id: string; version: number }[]): Promise<void> {
     if (!taskSink) return;
-    const newer = refs.filter(isNewer);
+    const newer = refs.filter(({ id, version }) => version > (versions.get(id) ?? 0));
     for (const { id, version } of newer) versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
     const present = newer.filter(({ id }) => taskKeys.has(id));
     if (present.length === 0) return;
@@ -230,7 +236,7 @@ export function createTaskServerCache(
           continue;
         }
         assertActive();
-        const changed = delta.projects.length > 0 || delta.tasks.some(isNewer);
+        const changed = delta.projects.length > 0 || delta.tasks.some(isUnreported);
         await applyTaskChanges(delta.tasks);
         await applyProjectChanges(delta.projects, delta.cursor);
         // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
@@ -523,7 +529,16 @@ export function createTaskServerCache(
       };
     },
     applyTask: (task) => applyTasks([task]),
-    removeTask: (id) => removeTasks([{ id, version: Number.POSITIVE_INFINITY }]),
+    confirmTask(task) {
+      const applied = applyTasks([task]);
+      report(task);
+      return applied;
+    },
+    async confirmRemoval(id) {
+      const removal = { id, version: Number.POSITIVE_INFINITY };
+      await removeTasks([removal]);
+      report(removal);
+    },
     // 서버가 ID를 발급하므로 createProject는 응답 후 원본에 추가한다.
     applyProject: (project) => applyProjects([project], cursor ?? 0),
   });
