@@ -18,7 +18,7 @@ describe('startTombstoneSweep (T052 C)', () => {
     const { logger, lines } = recordingLogger();
     const inputs: PruneTombstonesInput[] = [];
     const now = Date.parse('2026-11-29T00:00:00Z');
-    const stop = startTombstoneSweep({
+    const job = startTombstoneSweep({
       logger,
       now: () => now,
       intervalMs: 60_000,
@@ -29,21 +29,21 @@ describe('startTombstoneSweep (T052 C)', () => {
         },
       },
     });
-    await Bun.sleep(1);
-    stop();
+    await job.runNow();
+    job.stop();
     expect(inputs).toEqual([{ deletedBefore: new Date(now - TOMBSTONE_RETENTION_MS), limit: TOMBSTONE_PRUNE_BATCH_SIZE }]);
     expect(lines).toEqual([{ level: 'info', message: 'tombstones_pruned', fields: { tasks: 3, projects: 1 } }]);
   });
 
   it('정리가 실패해도 프로세스를 죽이지 않고 에러 로그만 남긴다', async () => {
     const { logger, lines } = recordingLogger();
-    const stop = startTombstoneSweep({
+    const job = startTombstoneSweep({
       logger,
       intervalMs: 60_000,
       pruner: { pruneTombstones: () => Promise.reject(new Error('db down')) },
     });
-    await Bun.sleep(1);
-    stop();
+    await job.runNow();
+    job.stop();
     expect(lines).toEqual([{ level: 'error', message: 'tombstone_prune_failed', fields: { message: 'db down' } }]);
   });
 });

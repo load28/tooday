@@ -33,13 +33,38 @@ function fakeStore(deleteExpired: RefreshTokenStore['deleteExpired']): RefreshTo
 }
 
 describe('startRefreshTokenSweep', () => {
-  // intervalMs는 크게 둬 인터벌이 테스트 중 뜨지 않게 하고, 반환된 stop으로 타이머를 즉시 정리한다.
+  // intervalMs는 크게 둬 인터벌이 테스트 중 뜨지 않게 하고, 반환된 작업의 stop으로 타이머를 즉시 정리한다.
   const INTERVAL = 60_000;
+
+  it('부팅을 막지 않고, 앞선 청소가 끝나기 전에는 겹쳐 돌지 않는다', async () => {
+    const { logger } = fakeLogger();
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    const job = startRefreshTokenSweep({
+      store: fakeStore(async () => {
+        count += 1;
+        await released;
+        return 0;
+      }),
+      logger,
+      intervalMs: INTERVAL,
+    });
+    expect(job).not.toBeInstanceOf(Promise);
+    const overlapping = job.runNow();
+    expect(count).toBe(1);
+    release();
+    await overlapping;
+    job.stop();
+    expect(count).toBe(1);
+  });
 
   it('부팅 시 즉시 1회 청소하고, 지운 게 있으면 로그를 남긴다', async () => {
     const { logger, calls } = fakeLogger();
     let count = 0;
-    const stop = await startRefreshTokenSweep({
+    const job = startRefreshTokenSweep({
       store: fakeStore(async () => {
         count += 1;
         return 3;
@@ -47,15 +72,17 @@ describe('startRefreshTokenSweep', () => {
       logger,
       intervalMs: INTERVAL,
     });
-    stop();
+    await job.runNow();
+    job.stop();
     expect(count).toBe(1);
     expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 3 } });
   });
 
   it('지운 게 없으면 로그를 남기지 않는다', async () => {
     const { logger, calls } = fakeLogger();
-    const stop = await startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
-    stop();
+    const job = startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
+    await job.runNow();
+    job.stop();
     expect(calls).toHaveLength(0);
   });
 
@@ -63,7 +90,7 @@ describe('startRefreshTokenSweep', () => {
     const { logger, calls } = fakeLogger();
     const batches = [2, 2, 1, 0];
     const limits: number[] = [];
-    const stop = await startRefreshTokenSweep({
+    const job = startRefreshTokenSweep({
       store: fakeStore(async (limit) => {
         limits.push(limit);
         return batches.shift() ?? 0;
@@ -73,7 +100,8 @@ describe('startRefreshTokenSweep', () => {
       batchSize: 2,
       maxBatches: 10,
     });
-    stop();
+    await job.runNow();
+    job.stop();
     expect(limits).toEqual([2, 2, 2]);
     expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } });
   });
@@ -81,7 +109,7 @@ describe('startRefreshTokenSweep', () => {
   it('배치가 계속 꽉 차도 maxBatches에서 멈추고 나머지는 다음 주기로 넘긴다', async () => {
     const { logger, calls } = fakeLogger();
     let count = 0;
-    const stop = await startRefreshTokenSweep({
+    const job = startRefreshTokenSweep({
       store: fakeStore(async (limit) => {
         count += 1;
         if (count > 10) throw new Error('maxBatches를 넘겼다');
@@ -92,21 +120,23 @@ describe('startRefreshTokenSweep', () => {
       batchSize: 2,
       maxBatches: 3,
     });
-    stop();
+    await job.runNow();
+    job.stop();
     expect(count).toBe(3);
     expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 6 } });
   });
 
   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
     const { logger, calls } = fakeLogger();
-    const stop = await startRefreshTokenSweep({
+    const job = startRefreshTokenSweep({
       store: fakeStore(async () => {
         throw new Error('boom');
       }),
       logger,
       intervalMs: INTERVAL,
     });
-    stop();
+    await job.runNow();
+    job.stop();
     expect(calls).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
   });
 });
