@@ -7,23 +7,14 @@ import { Bell, CalendarX2, Plus, UserRound } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
+import { groupBySection, SECTION_ORDER } from '@/features/today/day-sections';
 import { TaskCard } from '@/features/today/task-card';
 import { styles } from '@/features/today/today-screen.styles';
 import { buildWeek, weekRange } from '@/features/today/week';
 import { WeekStrip } from '@/features/today/week-strip';
 import { useLocale, useT } from '@/shared/i18n';
-import { formatDuration, timeToMin } from '@/shared/time';
+import { formatDuration } from '@/shared/time';
 import { AppBar, Button, Card, Screen, Section, Stack, Text } from '@/shared/ui';
-
-type DaySection = 'morning' | 'afternoon' | 'evening';
-const SECTION_ORDER: DaySection[] = ['morning', 'afternoon', 'evening'];
-
-function sectionOf(startAt: string): DaySection {
-  const hour = Math.floor(timeToMin(startAt) / 60);
-  if (hour < 12) return 'morning';
-  if (hour < 18) return 'afternoon';
-  return 'evening';
-}
 
 type TodayScreenProps = {
   /** 기준 시각(epoch ms). SSR과 하이드레이션이 같은 값을 쓰도록 라우트 loader에서 내려온다. */
@@ -63,6 +54,7 @@ export function TodayScreen({ now }: TodayScreenProps) {
 
   const tasks = tasksByDate.get(day.key) ?? [];
   const remaining = tasks.filter((task) => task.status !== 'done').length;
+  const tasksBySection = groupBySection(tasks);
 
   const toggleTask = (task: Task) => {
     setTaskStatus.mutate({ taskId: task.id, status: task.status === 'done' ? 'todo' : 'done' });
@@ -129,7 +121,7 @@ export function TodayScreen({ now }: TodayScreenProps) {
             </Stack>
           ) : (
             SECTION_ORDER.map((sectionKey) => {
-              const items = tasks.filter((task) => sectionOf(task.startAt) === sectionKey);
+              const items = tasksBySection[sectionKey];
               if (items.length === 0) return null;
               return (
                 <Section key={sectionKey} title={t.today.section[sectionKey]}>
