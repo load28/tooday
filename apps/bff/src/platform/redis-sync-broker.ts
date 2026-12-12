@@ -9,6 +9,7 @@ import {
   type SyncBroker,
   type SyncListener,
 } from '#bff/platform/sync-broker';
+import { withTimeout } from '#bff/platform/timeout';
 
 /** 모든 인스턴스가 공유하는 단일 pub/sub 채널 (T052 A — `sync:{userId}` 채널 대신 payload에 userId) */
 export const SYNC_CHANNEL = 'sync';
@@ -17,6 +18,7 @@ export const SYNC_CHANNEL = 'sync';
 export const DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS = 5_000;
 /** SUBSCRIBE 응답 대기 상한 — 끊긴 연결에서 무한 대기하지 않게 */
 const SUBSCRIBE_TIMEOUT_MS = 5_000;
+const subscribeTimeoutError = () => new Error(`redis subscribe timeout (${SUBSCRIBE_TIMEOUT_MS}ms)`);
 /** 발행·구독 오류 경고는 1분에 한 번만(장애 시 로그 폭주 방지) */
 const ERROR_LOG_INTERVAL_MS = 60_000;
 /** userId(UUID)·instanceId를 담는 작은 JSON — 이보다 크면 우리 메시지가 아니다 */
@@ -105,7 +107,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.deps.subscriber.onconnect = null;
     if (this.subscribed) {
       try {
-        await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS);
+        await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS, subscribeTimeoutError);
       } catch {
         // 이미 끊긴 연결 — 닫기만 한다
       }
@@ -195,12 +197,16 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
       // (구독 모드가 아니면 unsubscribe가 동기로 던진다 — 비울 것이 없다는 뜻이라 무시한다)
       if (this.hadSubscription) {
         try {
-          await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS);
+          await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS, subscribeTimeoutError);
         } catch {
           // 이미 구독이 풀린 연결
         }
       }
-      await withTimeout(this.deps.subscriber.subscribe(this.channel, this.onMessage), SUBSCRIBE_TIMEOUT_MS);
+      await withTimeout(
+        this.deps.subscriber.subscribe(this.channel, this.onMessage),
+        SUBSCRIBE_TIMEOUT_MS,
+        subscribeTimeoutError,
+      );
       if (this.closed) return;
       this.subscribed = true;
       if (this.hadSubscription) {
@@ -246,18 +252,6 @@ function safeCall(fn: () => void): void {
     fn();
   } catch {
     // 한 리스너의 예외가 다른 연결의 신호·종료를 막지 않게 한다
-  }
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`redis subscribe timeout (${timeoutMs}ms)`)), timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

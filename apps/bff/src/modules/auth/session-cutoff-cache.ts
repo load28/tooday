@@ -2,6 +2,7 @@ import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
 import type { Logger } from '#bff/platform/logging';
+import { withTimeout } from '#bff/platform/timeout';
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
 export interface SessionCutoff {
@@ -103,37 +104,29 @@ export class RedisSessionCutoffCache implements SessionCutoffCache {
   }
 
   async get(userId: string): Promise<SessionCutoff | undefined> {
-    const raw = await this.withTimeout(this.redis.send('GET', [this.key(userId)]));
+    const raw = await this.send('GET', [this.key(userId)]);
     return decodeSessionCutoff(typeof raw === 'string' ? raw : null);
   }
 
   async fill(userId: string, value: SessionCutoff): Promise<void> {
-    await this.withTimeout(
-      this.redis.send('SET', [this.key(userId), encodeSessionCutoff(value), 'PX', String(this.ttlMs), 'NX']),
-    );
+    await this.send('SET', [this.key(userId), encodeSessionCutoff(value), 'PX', String(this.ttlMs), 'NX']);
   }
 
   async set(userId: string, value: SessionCutoff): Promise<void> {
     assertWritableCutoff(value);
-    await this.withTimeout(
-      this.redis.send('EVAL', [WRITE_SCRIPT, '1', this.key(userId), encodeSessionCutoff(value), String(this.ttlMs)]),
-    );
+    await this.send('EVAL', [WRITE_SCRIPT, '1', this.key(userId), encodeSessionCutoff(value), String(this.ttlMs)]);
   }
 
   private key(userId: string): string {
     return `${SESSION_CUTOFF_KEY_PREFIX}${userId}`;
   }
 
-  private async withTimeout<T>(promise: Promise<T>): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`session cutoff redis timeout (${this.timeoutMs}ms)`)), this.timeoutMs);
-    });
-    try {
-      return await Promise.race([promise, timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+  private send(command: string, args: string[]): Promise<unknown> {
+    return withTimeout(
+      this.redis.send(command, args),
+      this.timeoutMs,
+      () => new Error(`session cutoff redis timeout (${this.timeoutMs}ms)`),
+    );
   }
 }
 

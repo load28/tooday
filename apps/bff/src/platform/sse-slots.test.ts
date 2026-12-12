@@ -2,6 +2,15 @@ import { describe, expect, it } from 'bun:test';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
+describe('RedisSseSlotStore 응답 상한', () => {
+  it('Redis 응답이 상한 안에 오지 않으면 잡기·연장·반납이 던진다', async () => {
+    const store = new RedisSseSlotStore({ send: () => new Promise<never>(() => {}) }, { timeoutMs: 20 });
+    await expect(store.acquire('u1', 'a', 1)).rejects.toThrow('sse slot redis timeout');
+    await expect(store.renew('u1', 'a')).rejects.toThrow('sse slot redis timeout');
+    await expect(store.release('u1', 'a')).rejects.toThrow('sse slot redis timeout');
+  });
+});
+
 describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
   it('두 Pod가 같은 저장소를 쓰면 합계가 상한을 넘지 않는다', async () => {
     const redis = await testRedis();

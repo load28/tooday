@@ -1,4 +1,5 @@
 import { RedisClient } from 'bun';
+import { withTimeout } from '#bff/platform/timeout';
 
 /** Bun RedisClient maxRetries 상한(u32) — 사실상 무제한 재연결. */
 export const UNLIMITED_REDIS_RETRIES = 4_294_967_295;
@@ -34,11 +35,7 @@ export function withCommandTimeout<T extends object>(client: T, timeoutMs: numbe
       return (...args: unknown[]) => {
         const result: unknown = value.apply(target, args);
         if (!(result instanceof Promise)) return result;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new RedisCommandTimeoutError(String(prop), timeoutMs)), timeoutMs);
-        });
-        return Promise.race([result, timeout]).finally(() => clearTimeout(timer));
+        return withTimeout(result, timeoutMs, () => new RedisCommandTimeoutError(String(prop), timeoutMs));
       };
     },
   });
