@@ -318,7 +318,7 @@ export class SqlTaskStore implements TaskStore {
     });
   }
 
-  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task | null> {
+  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
       const now = new Date();
       const row = await trx
@@ -334,11 +334,12 @@ export class SqlTaskStore implements TaskStore {
         .where('deleted_at', 'is', null)
         .returning(TASK_COLUMNS)
         .executeTakeFirst();
-      return row ? toTask(row) : null;
+      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+      return toTask(row);
     });
   }
 
-  async remove({ userId, id }: TaskRefInput): Promise<boolean> {
+  async remove({ userId, id }: TaskRefInput): Promise<void> {
     return withUserSyncSeq(this.db, userId, async (trx, seq) => {
       const now = new Date();
       const row = await trx
@@ -349,7 +350,7 @@ export class SqlTaskStore implements TaskStore {
         .where('deleted_at', 'is', null)
         .returning('id')
         .executeTakeFirst();
-      return row !== undefined;
+      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
     });
   }
 

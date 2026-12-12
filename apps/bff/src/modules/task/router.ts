@@ -76,19 +76,13 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
         await requireProject({ userId: ctx.userId, id: input.patch.projectId });
       }
       const task = await tasks.update({ userId: ctx.userId, ...input });
-      if (!task) {
-        throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
-      }
       sync.notify(ctx.userId);
       return { task };
     }),
 
     /** 소프트 삭제 — tombstone이 델타로 다른 기기에 전파된다 */
     delete: protectedProcedure.input(taskIdRequestSchema).mutation(async ({ ctx, input }) => {
-      const removed = await tasks.remove({ userId: ctx.userId, id: input.id });
-      if (!removed) {
-        throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
-      }
+      await tasks.remove({ userId: ctx.userId, id: input.id });
       sync.notify(ctx.userId);
       return { id: input.id };
     }),

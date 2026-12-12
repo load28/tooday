@@ -182,15 +182,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(third.tasks).toHaveLength(1);
       });
 
-      it('남은 변경이 정확히 limit개면 더 없다고 알리고 커서를 현재 seq로 옮긴다', async () => {
-        const { tasks, taskSync } = await setup();
+      it('남은 변경을 다 받으면 커서를 마지막 행이 아니라 현재 seq로 옮긴다', async () => {
+        const { tasks, taskSync, pruner } = await setup();
         await tasks.create(TASK_INPUT);
         await tasks.create(TASK_INPUT);
-        await tasks.update({ userId: USER_A, id: crypto.randomUUID(), patch: { title: '없는 태스크' } });
+        const gone = await tasks.create(TASK_INPUT);
+        await tasks.remove({ userId: USER_A, id: gone.id });
+        await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
         const page = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 2 });
         expect(page.tasks).toHaveLength(2);
-        expect(page.hasMore).toBe(false);
-        expect(page.cursor).toBe(await tasks.syncCursor(USER_A));
+        expect(page).toMatchObject({ cursor: 4, hasMore: false });
+        expect(await taskSync.changes({ userId: USER_A, cursor: page.cursor, limit: 2 })).toEqual({
+          tasks: [],
+          projects: [],
+          cursor: 4,
+          hasMore: false,
+        });
       });
 
       it('tombstone이 정리된 사용자가 커서 0부터 이어받아도 받은 커서가 만료되지 않는다', async () => {
@@ -312,13 +319,13 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await tasks.countsByProject(USER_B)).toEqual([]);
     });
 
-    it('remove는 소프트 삭제로 tombstone을 델타에 싣고, 두 번째 삭제는 false다', async () => {
+    it('remove는 소프트 삭제로 tombstone을 델타에 싣고, 두 번째 삭제는 TASK_NOT_FOUND다', async () => {
       const { tasks } = await setup();
       const task = await tasks.create(TASK_INPUT); // seq 1
 
-      expect(await tasks.remove({ userId: USER_B, id: task.id })).toBe(false);
-      expect(await tasks.remove({ userId: USER_A, id: task.id })).toBe(true); // seq 2
-      expect(await tasks.remove({ userId: USER_A, id: task.id })).toBe(false);
+      await expect(tasks.remove({ userId: USER_B, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+      await tasks.remove({ userId: USER_A, id: task.id }); // seq 2
+      await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
 
       expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toEqual([]);
       const changes = await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 2 });
@@ -356,20 +363,39 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(updated).toEqual({ ...task, ...patch, version: 2 });
     });
 
-    it('소유자가 아니거나 없는 태스크의 update는 null을 반환한다', async () => {
+    it('소유자가 아니거나 없는 태스크의 update는 TASK_NOT_FOUND다', async () => {
       const { tasks } = await setup();
       const task = await tasks.create(TASK_INPUT);
 
-      expect(await tasks.update({ userId: USER_B, id: task.id, patch: { status: 'done' } })).toBeNull();
-      expect(await tasks.update({ userId: USER_A, id: crypto.randomUUID(), patch: { status: 'done' } })).toBeNull();
+      await expect(tasks.update({ userId: USER_B, id: task.id, patch: { status: 'done' } })).rejects.toMatchObject({
+        code: 'TASK_NOT_FOUND',
+      });
+      await expect(tasks.update({ userId: USER_A, id: crypto.randomUUID(), patch: { status: 'done' } })).rejects.toMatchObject({
+        code: 'TASK_NOT_FOUND',
+      });
     });
 
-    it('삭제된 태스크의 update는 null을 반환한다', async () => {
+    it('삭제된 태스크의 update는 TASK_NOT_FOUND다', async () => {
       const { tasks } = await setup();
       const task = await tasks.create(TASK_INPUT);
       await tasks.remove({ userId: USER_A, id: task.id });
 
-      expect(await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } })).toBeNull();
+      await expect(tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } })).rejects.toMatchObject({
+        code: 'TASK_NOT_FOUND',
+      });
+    });
+
+    it('대상이 없어 실패한 update·remove는 sync 커서를 올리지 않는다', async () => {
+      const { tasks } = await setup();
+      const task = await tasks.create(TASK_INPUT);
+      await tasks.remove({ userId: USER_A, id: task.id });
+
+      await expect(tasks.update({ userId: USER_A, id: task.id, patch: { title: '늦은 수정' } })).rejects.toThrow();
+      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toThrow();
+      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      await expect(tasks.update({ userId: USER_B, id: task.id, patch: { title: '남의 것' } })).rejects.toThrow();
+      expect(await tasks.syncCursor(USER_B)).toBe(0);
     });
 
     it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후 upTo까지만 내려준다', async () => {
@@ -478,7 +504,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         await tasks.create(TASK_INPUT);
         expect(await tasks.create(TASK_INPUT).catch(isQuotaExceeded)).toBe(true);
 
-        expect(await tasks.remove({ userId: USER_A, id: first.id })).toBe(true);
+        await tasks.remove({ userId: USER_A, id: first.id });
         expect((await tasks.create(TASK_INPUT)).title).toBe(TASK_INPUT.title);
         // 다른 사용자는 별도 카운트
         expect((await tasks.create({ ...TASK_INPUT, userId: USER_B })).title).toBe(TASK_INPUT.title);
