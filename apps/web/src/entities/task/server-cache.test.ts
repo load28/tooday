@@ -565,6 +565,102 @@ describe('패턴 인사이트 집계', () => {
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
   });
 
+  it('내 업무 액션이 델타로 돌아오면 액션이 이미 다시 부른 인사이트를 또 부르지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    await data.pull();
+    expect(remote.transport.changes).toHaveLastResolvedWith(
+      expect.objectContaining({ tasks: [expect.objectContaining({ id: 't1', version: 2 })] }),
+    );
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+  });
+
+  it('내가 지운 업무가 델타로 돌아오면 인사이트를 다시 불러오지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.deleteTask({ taskId: 't1' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    await data.pull();
+    expect(remote.transport.changes).toHaveLastResolvedWith(
+      expect.objectContaining({ tasks: [expect.objectContaining({ id: 't1', deleted: true })] }),
+    );
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+  });
+
+  it('화면 범위 밖 업무가 다른 기기에서 바뀌어도 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await remote.transport.update({ id: overdue.id, patch: { title: '다른 기기의 제목' } }, new AbortController().signal);
+    await data.pull();
+    expect(data.tasks.has(overdue.id)).toBe(false);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('델타에 프로젝트 변경이 있으면 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.transport.changes = vi.fn(async () => ({
+      tasks: [],
+      projects: [{ ...project, name: '다른 기기의 이름', syncSeq: 2, deleted: false }],
+      cursor: 2,
+    }));
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('다른 범위를 먼저 불러온 뒤 같은 원격 변경이 델타로 오면 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const nextWeek: TaskScope = { kind: 'range', from: '2026-09-21', to: '2026-09-27' };
+    const later: Task = { ...task, id: 'later', date: '2026-09-22', version: 1 };
+    remote.rows.set(later.id, { ...later, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await remote.transport.update({ id: later.id, patch: { status: 'done' } }, new AbortController().signal);
+    await data.preload(nextWeek);
+    expect(data.tasks.get(later.id)?.status).toBe('done');
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('인사이트가 준 범위 밖 업무의 액션이 실패하면 그 버전의 델타로 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await remote.transport.update({ id: overdue.id, patch: { title: '다른 기기의 제목' } }, new AbortController().signal);
+    remote.transport.update = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    await expect(
+      data.commands.setTaskStatus({
+        taskId: overdue.id,
+        status: 'done',
+        task: { ...overdue, title: '다른 기기의 제목', version: 2 },
+      }),
+    ).rejects.toThrow('offline');
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
   it('화면 범위 밖의 밀린 일도 서버가 준 행으로 오늘로 옮기고, 끝나면 범위 밖 행은 정리한다', async () => {
     const remote = server();
     remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
