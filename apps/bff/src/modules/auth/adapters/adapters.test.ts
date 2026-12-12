@@ -220,8 +220,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const expired = await refreshTokens.issue(user.id);
       expect(await refreshTokens.rotate(expired.token)).toBeNull(); // 회전이 만료 행 하나를 지운다
 
-      expect(await refreshTokens.deleteExpired()).toBe(1);
-      expect(await refreshTokens.deleteExpired()).toBe(0);
+      expect(await refreshTokens.deleteExpired(10)).toBe(1);
+      expect(await refreshTokens.deleteExpired(10)).toBe(0);
     });
 
     it('deleteExpired는 idle이 남아도 absolute가 지난 토큰을 청소한다', async () => {
@@ -229,8 +229,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const user = await users.create(INPUT);
       await refreshTokens.issue(user.id);
 
-      expect(await refreshTokens.deleteExpired()).toBe(1);
-      expect(await refreshTokens.deleteExpired()).toBe(0);
+      expect(await refreshTokens.deleteExpired(10)).toBe(1);
+      expect(await refreshTokens.deleteExpired(10)).toBe(0);
+    });
+
+    it('deleteExpired는 limit개까지만 지우고, 남은 만료 토큰은 다음 호출이 지운다', async () => {
+      const { users, refreshTokens } = await make({ idleTtlMs: -1, absoluteTtlMs: 120_000 });
+      const user = await users.create(INPUT);
+      await refreshTokens.issue(user.id);
+      await refreshTokens.issue(user.id);
+      await refreshTokens.issue(user.id);
+
+      expect(await refreshTokens.deleteExpired(2)).toBe(2);
+      expect(await refreshTokens.deleteExpired(2)).toBe(1);
+      expect(await refreshTokens.deleteExpired(2)).toBe(0);
     });
 
     it('absolute 만료 토큰은 회전되지 않는다', async () => {
