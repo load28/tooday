@@ -174,6 +174,40 @@ describe('공용 Task 데이터', () => {
     }
   });
 
+  it('델타의 프로젝트 삭제와 반영을 각각 한 번에 원본에 넣는다', async () => {
+    const remote = server();
+    const others = ['p2', 'p3', 'p4'].map((id) => ({ ...project, id }));
+    const snapshot = remote.transport.snapshot;
+    remote.transport.snapshot = async (scope, signal) => ({ ...(await snapshot(scope, signal)), projects: [project, ...others] });
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.transport.changes = async () => ({
+      tasks: [],
+      projects: [
+        { ...project, name: '원격 변경', syncSeq: 2, deleted: false },
+        { ...project, id: 'p2', syncSeq: 3, deleted: true },
+        { ...project, id: 'p3', syncSeq: 4, deleted: true },
+        { ...project, id: 'p4', name: '원격 변경', syncSeq: 5, deleted: false },
+      ],
+      cursor: 5,
+    });
+    const batches: string[][] = [];
+    const subscription = data.projects.subscribeChanges(
+      (changes) => batches.push(changes.map((change) => `${change.type}:${String(change.key)}`)),
+      { includeInitialState: true },
+    );
+    batches.length = 0;
+    try {
+      await data.pull();
+      expect(batches).toEqual([
+        ['delete:p2', 'delete:p3'],
+        ['update:p1', 'update:p4'],
+      ]);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   it('삭제 표식 후 늦은 스냅샷이 업무를 부활시키지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
