@@ -263,18 +263,21 @@ export class SqlTaskStore implements TaskStore {
   }
 
   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
-    const overdue = this.db
+    const rows = await this.db
       .selectFrom('tasks')
+      .select(TASK_COLUMNS)
+      .select((eb) => eb.fn.countAll().over().as('count'))
       .where('user_id', '=', userId)
       .where('deleted_at', 'is', null)
       .where('date', '<', before)
-      .where('status', '!=', 'done');
-    const [rows, total] = await Promise.all([
-      overdue.select(TASK_COLUMNS).orderBy('date').orderBy('start_at').orderBy('id').limit(limit).execute(),
-      overdue.select((eb) => eb.fn.countAll().as('count')).executeTakeFirstOrThrow(),
-    ]);
+      .where('status', '!=', 'done')
+      .orderBy('date')
+      .orderBy('start_at')
+      .orderBy('id')
+      .limit(limit)
+      .execute();
     // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
-    return { tasks: rows.map(toTask), count: Number(total.count) };
+    return { tasks: rows.map(toTask), count: Number(rows[0]?.count ?? 0) };
   }
 
   async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {

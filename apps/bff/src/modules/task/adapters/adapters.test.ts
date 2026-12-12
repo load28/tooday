@@ -522,3 +522,27 @@ describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은 
     expect(rest).toMatchObject({ tasks: [{ id: c.id }], cursor: 3, hasMore: false });
   });
 });
+
+describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () => {
+  it('listOverdue는 limit개 목록과 limit 무관 전체 개수를 한 쿼리로 읽는다', async () => {
+    const db = await testDatabase();
+    await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+    const tasks = new SqlTaskStore(db);
+    await tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
+    await tasks.create({ ...TASK_INPUT, date: '2026-07-02' });
+    const queries: string[] = [];
+    const counted = db.withPlugin({
+      transformQuery: ({ node }) => {
+        queries.push(node.kind);
+        return node;
+      },
+      transformResult: async ({ result }) => result,
+    });
+
+    const overdue = await new SqlTaskStore(counted).listOverdue({ userId: USER_A, before: '2026-07-06', limit: 1 });
+
+    expect(overdue.tasks.map((task) => task.date)).toEqual(['2026-07-01']);
+    expect(overdue.count).toBe(2);
+    expect(queries).toEqual(['SelectQueryNode']);
+  });
+});
