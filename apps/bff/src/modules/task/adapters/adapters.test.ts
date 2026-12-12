@@ -4,9 +4,10 @@ import {
   InMemorySyncCounter,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
+  InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
-import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DomainError } from '#bff/platform/errors';
@@ -15,6 +16,7 @@ interface Stores {
   projects: ProjectStore;
   tasks: TaskStore;
   taskSync: TaskSyncReader;
+  pruner: TombstonePruner;
   /** SQL 구현은 tasks.user_id FK 때문에 실제 유저 행이 필요하다 */
   seedUser: (id: string) => Promise<void>;
 }
@@ -33,6 +35,7 @@ function sqlImplementation(name: string, open: () => ReturnType<typeof testDatab
         projects: new SqlProjectStore(db, quotas.projectsPerUser),
         tasks: new SqlTaskStore(db, quotas.tasksPerUser),
         taskSync: new SqlTaskSyncReader(db),
+        pruner: new SqlTombstonePruner(db),
         seedUser: async (id) => {
           await db
             .insertInto('users')
@@ -55,6 +58,7 @@ const IMPLEMENTATIONS: Implementation[] = [
         projects,
         tasks,
         taskSync: new InMemoryTaskSyncReader(tasks, projects),
+        pruner: new InMemoryTombstonePruner(tasks, projects),
         seedUser: async () => {},
       };
     },
@@ -132,8 +136,79 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const delta = await taskSync.changes({ userId: USER_A, cursor: snapshot.cursor });
       expect(delta.tasks).toMatchObject([{ id: task.id, title: '수정', version: 3, deleted: true }]);
       expect(delta.cursor).toBe(4);
-      expect(await taskSync.changes({ userId: USER_A, cursor: delta.cursor })).toEqual({ tasks: [], projects: [], cursor: 4 });
-      expect(await taskSync.changes({ userId: USER_B, cursor: 0 })).toEqual({ tasks: [], projects: [], cursor: 0 });
+      expect(await taskSync.changes({ userId: USER_A, cursor: delta.cursor })).toEqual({
+        tasks: [],
+        projects: [],
+        cursor: 4,
+        hasMore: false,
+      });
+      expect(await taskSync.changes({ userId: USER_B, cursor: 0 })).toEqual({
+        tasks: [],
+        projects: [],
+        cursor: 0,
+        hasMore: false,
+      });
+    });
+
+    describe('델타 페이지', () => {
+      it('limit만큼 끊어 받아도 태스크와 프로젝트 변경을 빠짐없이 seq 순으로 받는다', async () => {
+        const { tasks, projects, taskSync } = await setup();
+        const p1 = await projects.create({ userId: USER_A, name: '하나', color: 'blue' }); // seq 1
+        const t1 = await tasks.create(TASK_INPUT); // seq 2
+        const t2 = await tasks.create(TASK_INPUT); // seq 3
+        const p2 = await projects.create({ userId: USER_A, name: '둘', color: 'mint' }); // seq 4
+        const t3 = await tasks.create(TASK_INPUT); // seq 5
+        await tasks.update({ userId: USER_A, id: t1.id, patch: { title: '고침' } }); // seq 6
+        await tasks.remove({ userId: USER_A, id: t2.id }); // seq 7
+        const p3 = await projects.create({ userId: USER_A, name: '셋', color: 'pink' }); // seq 8
+
+        const first = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 2 });
+        expect(first).toMatchObject({ tasks: [], projects: [{ id: p1.id }, { id: p2.id }], cursor: 4, hasMore: true });
+        const second = await taskSync.changes({ userId: USER_A, cursor: first.cursor, limit: 2 });
+        expect(second).toMatchObject({
+          tasks: [{ id: t3.id }, { id: t1.id, title: '고침' }],
+          projects: [],
+          cursor: 6,
+          hasMore: true,
+        });
+        expect(second.tasks).toHaveLength(2);
+        const third = await taskSync.changes({ userId: USER_A, cursor: second.cursor, limit: 2 });
+        expect(third).toMatchObject({
+          tasks: [{ id: t2.id, deleted: true }],
+          projects: [{ id: p3.id }],
+          cursor: 8,
+          hasMore: false,
+        });
+        expect(third.tasks).toHaveLength(1);
+      });
+
+      it('남은 변경이 정확히 limit개면 더 없다고 알리고 커서를 현재 seq로 옮긴다', async () => {
+        const { tasks, taskSync } = await setup();
+        await tasks.create(TASK_INPUT);
+        await tasks.create(TASK_INPUT);
+        await tasks.update({ userId: USER_A, id: crypto.randomUUID(), patch: { title: '없는 태스크' } });
+        const page = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 2 });
+        expect(page.tasks).toHaveLength(2);
+        expect(page.hasMore).toBe(false);
+        expect(page.cursor).toBe(await tasks.syncCursor(USER_A));
+      });
+
+      it('tombstone이 정리된 사용자가 커서 0부터 이어받아도 받은 커서가 만료되지 않는다', async () => {
+        const { tasks, taskSync, pruner } = await setup();
+        const a = await tasks.create(TASK_INPUT); // seq 1
+        const b = await tasks.create(TASK_INPUT); // seq 2
+        const gone = await tasks.create(TASK_INPUT); // seq 3
+        await tasks.remove({ userId: USER_A, id: gone.id }); // seq 4
+        await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
+        const c = await tasks.create(TASK_INPUT); // seq 5
+        const d = await tasks.create(TASK_INPUT); // seq 6
+
+        const first = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 1 });
+        expect(first.tasks.map((task) => task.id)).toEqual([a.id, b.id, c.id]);
+        expect(first).toMatchObject({ cursor: 5, hasMore: true });
+        const rest = await taskSync.changes({ userId: USER_A, cursor: first.cursor, limit: 1 });
+        expect(rest).toMatchObject({ tasks: [{ id: d.id }], cursor: 6, hasMore: false });
+      });
     });
 
     it('컬렉션 범위 스냅샷은 ID·프로젝트·날짜·사용자 경계를 지킨다', async () => {
@@ -246,7 +321,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await tasks.remove({ userId: USER_A, id: task.id })).toBe(false);
 
       expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toEqual([]);
-      const changes = await tasks.changesSince({ userId: USER_A, cursor: 1 });
+      const changes = await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 2 });
       expect(changes).toHaveLength(1);
       expect(changes[0]).toMatchObject({ id: task.id, deleted: true, version: task.version + 1 });
     });
@@ -297,7 +372,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } })).toBeNull();
     });
 
-    it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후만 내려준다', async () => {
+    it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후 upTo까지만 내려준다', async () => {
       const { tasks, projects } = await setup();
       expect(await tasks.syncCursor(USER_A)).toBe(0);
 
@@ -307,15 +382,19 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
       await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } }); // seq 3
 
-      expect(await tasks.changesSince({ userId: USER_A, cursor: 2 })).toEqual([
+      expect(await tasks.changesSince({ userId: USER_A, cursor: 2, upTo: 3 })).toEqual([
         { ...task, status: 'done', version: 2, syncSeq: 3, deleted: false },
       ]);
-      expect(await projects.changesSince({ userId: USER_A, cursor: 0 })).toEqual([{ ...project, syncSeq: 1, deleted: false }]);
-      expect(await tasks.changesSince({ userId: USER_A, cursor: 3 })).toEqual([]);
+      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 3 })).toEqual([
+        { ...project, syncSeq: 1, deleted: false },
+      ]);
+      expect(await tasks.changesSince({ userId: USER_A, cursor: 3, upTo: 3 })).toEqual([]);
+      expect(await tasks.changesSince({ userId: USER_A, cursor: 0, upTo: 2 })).toEqual([]);
+      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 0 })).toEqual([]);
 
       // 유저 격리 — B의 커서·델타는 A의 쓰기에 영향받지 않는다
       expect(await tasks.syncCursor(USER_B)).toBe(0);
-      expect(await tasks.changesSince({ userId: USER_B, cursor: 0 })).toEqual([]);
+      expect(await tasks.changesSince({ userId: USER_B, cursor: 0, upTo: 0 })).toEqual([]);
     });
     describe('인사이트 조회 (T050)', () => {
       async function seed(stores: Stores) {
@@ -423,3 +502,23 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
   });
 }
+
+describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은 경우 (sql)', () => {
+  it('같은 seq의 행들은 한 페이지에 함께 오고 limit은 seq 수로 센다', async () => {
+    const db = await testDatabase();
+    await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+    const tasks = new SqlTaskStore(db);
+    const taskSync = new SqlTaskSyncReader(db);
+    const a = await tasks.create(TASK_INPUT); // seq 1
+    const b = await tasks.create(TASK_INPUT); // seq 2 → 1
+    const c = await tasks.create(TASK_INPUT); // seq 3 → 2
+    await db.updateTable('tasks').set({ sync_seq: 1 }).where('id', '=', b.id).execute();
+    await db.updateTable('tasks').set({ sync_seq: 2 }).where('id', '=', c.id).execute();
+
+    const first = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 1 });
+    expect(first.tasks.map((task) => task.id).sort()).toEqual([a.id, b.id].sort());
+    expect(first).toMatchObject({ cursor: 1, hasMore: true });
+    const rest = await taskSync.changes({ userId: USER_A, cursor: first.cursor, limit: 1 });
+    expect(rest).toMatchObject({ tasks: [{ id: c.id }], cursor: 3, hasMore: false });
+  });
+});

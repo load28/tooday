@@ -42,7 +42,12 @@ function server() {
       projects: [project],
       cursor,
     })),
-    changes: vi.fn(async (since) => ({ tasks: [...rows.values()].filter((row) => row.syncSeq > since), projects: [], cursor })),
+    changes: vi.fn(async (since) => ({
+      tasks: [...rows.values()].filter((row) => row.syncSeq > since),
+      projects: [],
+      cursor,
+      hasMore: false,
+    })),
     update: vi.fn(async ({ id, patch }) => {
       const row = rows.get(id);
       if (!row) throw new Error('not found');
@@ -191,6 +196,7 @@ describe('공용 Task 데이터', () => {
         { ...project, id: 'p4', name: '원격 변경', syncSeq: 5, deleted: false },
       ],
       cursor: 5,
+      hasMore: false,
     });
     const batches: string[][] = [];
     const subscription = data.projects.subscribeChanges(
@@ -302,7 +308,7 @@ describe('공용 Task 데이터', () => {
     vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
       pulledAt.push(Date.now() - startedAt);
       if (outcomes.shift() === 'fail') throw new Error('network');
-      return { tasks: [], projects: [], cursor: since };
+      return { tasks: [], projects: [], cursor: since, hasMore: false };
     });
     const data = make(remote.transport, { realtime: true });
     await data.preload(week);
@@ -322,7 +328,7 @@ describe('공용 Task 데이터', () => {
     vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
       pulledAt.push(Date.now() - startedAt);
       if (outcomes.shift() === 'fail') throw new Error('network');
-      return { tasks: [], projects: [], cursor: since };
+      return { tasks: [], projects: [], cursor: since, hasMore: false };
     });
     const data = make(remote.transport, { realtime: true });
     await data.preload(week);
@@ -795,6 +801,7 @@ describe('패턴 인사이트 집계', () => {
       tasks: [],
       projects: [{ ...project, name: '다른 기기의 이름', syncSeq: 2, deleted: false }],
       cursor: 2,
+      hasMore: false,
     }));
     await data.pull();
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
@@ -884,7 +891,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     }));
     vi.mocked(remote.transport.changes).mockImplementation(async (since) => {
       if (since < latest) throw new SyncCursorExpiredError();
-      return { tasks: [], projects: [], cursor: latest };
+      return { tasks: [], projects: [], cursor: latest, hasMore: false };
     });
 
     await data.pull();
@@ -904,7 +911,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     remote.transport.snapshot = vi.fn(async () => ({ tasks: [], projects: [project], cursor: 5 }));
     vi.mocked(remote.transport.changes)
       .mockRejectedValueOnce(new SyncCursorExpiredError())
-      .mockResolvedValue({ tasks: [], projects: [], cursor: 5 });
+      .mockResolvedValue({ tasks: [], projects: [], cursor: 5, hasMore: false });
 
     await data.pull();
     // 단건 범위를 다시 받았는데 없으니 지운다

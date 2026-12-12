@@ -1,5 +1,6 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import type {
+  ChangeWindow,
   CreateProjectInput,
   CreateTaskInput,
   ListChangesInput,
@@ -19,7 +20,7 @@ import type {
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
-import { isSyncCursorExpired } from '#bff/platform/db/sync';
+import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
 import { orderKeyAfter } from '#bff/platform/ordering';
@@ -180,9 +181,9 @@ export class InMemoryProjectStore implements ProjectStore {
     return toProject(record);
   }
 
-  async changesSince({ userId, cursor }: ListChangesInput): Promise<ProjectChange[]> {
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
     return [...this.byId.values()]
-      .filter((record) => record.userId === userId && record.syncSeq > cursor)
+      .filter((record) => record.userId === userId && record.syncSeq > cursor && record.syncSeq <= upTo)
       .sort(bySyncSeq)
       .map((record) => ({ ...toProject(record), syncSeq: record.syncSeq, deleted: record.deleted }));
   }
@@ -293,9 +294,9 @@ export class InMemoryTaskStore implements TaskStore {
     return true;
   }
 
-  async changesSince({ userId, cursor }: ListChangesInput): Promise<TaskChange[]> {
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
     return [...this.byId.values()]
-      .filter((record) => record.userId === userId && record.syncSeq > cursor)
+      .filter((record) => record.userId === userId && record.syncSeq > cursor && record.syncSeq <= upTo)
       .sort(bySyncSeq)
       .map((record) => ({ ...toTask(record), syncSeq: record.syncSeq, deleted: record.deleted }));
   }
@@ -379,15 +380,27 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
     return { tasks, projects, cursor };
   }
 
-  async changes(input: ListChangesInput) {
-    if (isSyncCursorExpired(input.cursor, this.tasks.prunedSeq(input.userId))) {
+  async changes({ userId, cursor, limit }: ListChangesInput) {
+    const prunedSeq = this.tasks.prunedSeq(userId);
+    if (isSyncCursorExpired(cursor, prunedSeq)) {
       throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
     }
-    const [tasks, projects, cursor] = await Promise.all([
-      this.tasks.changesSince(input),
-      this.projects.changesSince(input),
-      this.tasks.syncCursor(input.userId),
+    const pageStart = Math.max(cursor, prunedSeq);
+    const everything = { userId, cursor, upTo: Number.POSITIVE_INFINITY };
+    const [tasks, projects, current] = await Promise.all([
+      this.tasks.changesSince(everything),
+      this.projects.changesSince(everything),
+      this.tasks.syncCursor(userId),
     ]);
-    return { tasks, projects, cursor };
+    const pageEnd =
+      limit === undefined
+        ? undefined
+        : syncPageEnd(
+            [...tasks, ...projects].map((change) => change.syncSeq).filter((seq) => seq > pageStart),
+            limit,
+          );
+    const upTo = pageEnd ?? current;
+    const inPage = (change: { syncSeq: number }) => change.syncSeq <= upTo;
+    return { tasks: tasks.filter(inPage), projects: projects.filter(inPage), cursor: upTo, hasMore: pageEnd !== undefined };
   }
 }

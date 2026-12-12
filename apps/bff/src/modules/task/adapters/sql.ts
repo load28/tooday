@@ -2,6 +2,7 @@ import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } f
 import type { Kysely, NotNull, RawBuilder, Transaction, Updateable } from 'kysely';
 import { sql } from 'kysely';
 import type {
+  ChangeWindow,
   CreateProjectInput,
   CreateTaskInput,
   ListChangesInput,
@@ -22,7 +23,7 @@ import type {
 } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
-import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
+import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, syncPageEnd, withUserSyncSeq } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
 import { orderKeyAfter } from '#bff/platform/ordering';
@@ -170,12 +171,13 @@ export class SqlProjectStore implements ProjectStore {
     });
   }
 
-  async changesSince({ userId, cursor }: ListChangesInput): Promise<ProjectChange[]> {
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
     const rows = await this.db
       .selectFrom('projects')
       .select(['id', 'name', 'color', 'sync_seq', 'deleted_at'])
       .where('user_id', '=', userId)
       .where('sync_seq', '>', cursor)
+      .where('sync_seq', '<=', upTo)
       .orderBy('sync_seq')
       .execute();
     return rows.map((row) => ({
@@ -348,12 +350,13 @@ export class SqlTaskStore implements TaskStore {
     });
   }
 
-  async changesSince({ userId, cursor }: ListChangesInput): Promise<TaskChange[]> {
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
     const rows = await this.db
       .selectFrom('tasks')
       .select(TASK_CHANGE_COLUMNS)
       .where('user_id', '=', userId)
       .where('sync_seq', '>', cursor)
+      .where('sync_seq', '<=', upTo)
       .orderBy('sync_seq')
       .execute();
     return rows.map(toTaskChange);
@@ -362,6 +365,24 @@ export class SqlTaskStore implements TaskStore {
   async syncCursor(userId: string): Promise<number> {
     return currentSyncSeq(this.db, userId);
   }
+}
+
+async function nextChangeSeqs(
+  trx: Transaction<DatabaseSchema>,
+  { userId, cursor, count }: { userId: string; cursor: number; count: number },
+): Promise<number[]> {
+  const seqsAfter = (table: 'tasks' | 'projects') =>
+    trx
+      .selectFrom(table)
+      .select('sync_seq')
+      .distinct()
+      .where('user_id', '=', userId)
+      .where('sync_seq', '>', cursor)
+      .orderBy('sync_seq')
+      .limit(count)
+      .execute();
+  const rows = [...(await seqsAfter('tasks')), ...(await seqsAfter('projects'))];
+  return rows.map((row) => row.sync_seq);
 }
 
 /** 커서가 데이터보다 앞서는 것을 막기 위해 하나의 REPEATABLE READ 연결을 사용한다. */
@@ -397,16 +418,22 @@ export class SqlTaskSyncReader implements TaskSyncReader {
     });
   }
 
-  changes(input: ListChangesInput) {
+  changes({ userId, cursor, limit }: ListChangesInput) {
     return this.inOneSnapshot(async (trx) => {
       // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
-      if (isSyncCursorExpired(input.cursor, await prunedSyncSeq(trx, input.userId))) {
+      const prunedSeq = await prunedSyncSeq(trx, userId);
+      if (isSyncCursorExpired(cursor, prunedSeq)) {
         throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
       }
-      const tasks = await new SqlTaskStore(trx).changesSince(input);
-      const projects = await new SqlProjectStore(trx).changesSince(input);
-      const cursor = await currentSyncSeq(trx, input.userId);
-      return { tasks, projects, cursor };
+      const pageStart = Math.max(cursor, prunedSeq);
+      const pageEnd =
+        limit === undefined
+          ? undefined
+          : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
+      const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
+      const tasks = await new SqlTaskStore(trx).changesSince(window);
+      const projects = await new SqlProjectStore(trx).changesSince(window);
+      return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
     });
   }
 }
