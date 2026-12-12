@@ -219,6 +219,47 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     await expect(users.getSessionCutoff(user.id)).rejects.toThrow('db down');
   });
 
+  it('미스면 DB 값을 바로 돌려주고, 캐시 채우기는 기다리지 않는다', async () => {
+    const { db, user } = await seedUser();
+    const fills: [string, SessionCutoff][] = [];
+    const slowFill: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: (id, value) => {
+        fills.push([id, value]);
+        return new Promise<void>(() => {});
+      },
+      set: async () => {},
+    };
+    const users = new CachedSessionCutoffUserStore(db, slowFill);
+    const answered = await Promise.race([users.getSessionCutoff(user.id), Bun.sleep(50).then(() => 'waited for fill')]);
+    expect(answered).toEqual(NONE);
+    expect(fills).toEqual([[user.id, NONE]]);
+  });
+
+  it('응답 뒤에 실패한 캐시 채우기는 경고로 남는다', async () => {
+    const { db, user } = await seedUser();
+    let failFill!: (error: Error) => void;
+    const lateFailure: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: () =>
+        new Promise<void>((_, reject) => {
+          failFill = reject;
+        }),
+      set: async () => {},
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, lateFailure, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    expect(lines).toEqual([]);
+    failFill(new Error('redis timeout'));
+    await Bun.sleep(0);
+    const warnings = lines.filter((line) => line.message === 'session_cutoff_cache_error');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.fields).toMatchObject({ op: 'fill', fallback: 'database', backend: 'redis' });
+  });
+
   it('캐시 쓰기가 실패해도 요청은 성공하고, error 로그 뒤 DB 최신 값으로 재시도한다', async () => {
     const { db, user } = await seedUser();
     const memory = new LruSessionCutoffCache({ ttlMs: TTL_MS });
