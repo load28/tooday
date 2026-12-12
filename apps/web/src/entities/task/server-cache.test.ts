@@ -149,6 +149,31 @@ describe('공용 Task 데이터', () => {
     expect([...data.tasks.values()].filter((row) => matchesScope(row, { kind: 'project', projectId: 'p1' }))).toHaveLength(1);
   });
 
+  it('델타의 태스크 삭제와 반영을 각각 한 번에 원본에 넣는다', async () => {
+    const remote = server();
+    for (const id of ['t2', 't3', 't4']) remote.rows.set(id, { ...task, id, syncSeq: 1, deleted: false });
+    const data = make(remote.transport);
+    await data.preload(week);
+    const signal = new AbortController().signal;
+    for (const id of ['t2', 't3']) await remote.transport.remove(id, signal);
+    for (const id of ['t1', 't4']) await remote.transport.update({ id, patch: { title: '원격 변경' } }, signal);
+    const batches: string[][] = [];
+    const subscription = data.tasks.subscribeChanges(
+      (changes) => batches.push(changes.map((change) => `${change.type}:${String(change.key)}`)),
+      { includeInitialState: true },
+    );
+    batches.length = 0;
+    try {
+      await data.pull();
+      expect(batches).toEqual([
+        ['delete:t2', 'delete:t3'],
+        ['update:t1', 'update:t4'],
+      ]);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   it('삭제 표식 후 늦은 스냅샷이 업무를 부활시키지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
