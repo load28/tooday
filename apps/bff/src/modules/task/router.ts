@@ -129,8 +129,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
         projects.listByUser(ctx.userId),
       ]);
       return analyzeTaskPatterns({
-        tasks: rangeTasks.filter((task) => task.date >= current.from),
-        prevTasks: rangeTasks.filter((task) => task.date < current.from),
+        tasks: rangeTasks,
         overdue: overdue.tasks,
         overdueCount: overdue.count,
         projects: projectList,
