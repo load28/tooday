@@ -166,3 +166,4 @@
 | T143 | [밀린 일 목록과 전체 개수를 쿼리 하나로](T143-read-overdue-list-and-count-in-one-query.md) | 낮음 | ✅ 완료 |
 | T144 | [대상이 없는 태스크 쓰기는 sync seq를 쓰지 않게](T144-failed-task-writes-leave-no-sync-seq.md) | 낮음 | ✅ 완료 |
 | T145 | [오늘 화면의 구간 나누기를 한 번에](T145-group-today-tasks-by-section-in-one-pass.md) | 낮음 | ✅ 완료 |
+| T146 | [읽지 않는 tasks.completed_at 쓰기 제거 (컬럼 삭제 1단계)](T146-stop-writing-task-completed-at.md) | 낮음 | ✅ 완료 |
