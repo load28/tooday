@@ -7,6 +7,14 @@ import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
 const SECRET = 'secret';
 const INPUT = { email: 'one@tooday.app', password: 'password123', name: '하나' };
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function setup() {
   const users = new InMemoryUserStore();
   const user = await users.create(INPUT);
@@ -46,6 +54,45 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
   it('사용자가 없으면 세션이 살아 있어도 거부', async () => {
     const { users, user, refreshTokens, accessTokens, token } = await setup();
     await users.deleteById(user.id);
+    expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
+  });
+
+  it('세션 라이브니스와 cutoff 조회를 차례로 기다리지 않고 함께 시작한다', async () => {
+    const { users, user, refreshTokens, accessTokens, token } = await setup();
+    const asked: string[] = [];
+    const firstLookup = deferred();
+    const release = deferred();
+    const isSessionLive = refreshTokens.isSessionLive.bind(refreshTokens);
+    const getSessionCutoff = users.getSessionCutoff.bind(users);
+    refreshTokens.isSessionLive = async (sessionId) => {
+      asked.push('live');
+      firstLookup.resolve();
+      await release.promise;
+      return isSessionLive(sessionId);
+    };
+    users.getSessionCutoff = async (userId) => {
+      asked.push('cutoff');
+      firstLookup.resolve();
+      await release.promise;
+      return getSessionCutoff(userId);
+    };
+
+    const verified = verifyLiveSession({ token, accessTokens, refreshTokens, users });
+    await firstLookup.promise;
+    expect([...asked].sort()).toEqual(['cutoff', 'live']);
+    release.resolve();
+    expect(await verified).toBe(user.id);
+  });
+
+  it('라이브니스 조회가 실패하면 cutoff가 통과해도 거부한다', async () => {
+    const { users, refreshTokens, accessTokens, token } = await setup();
+    refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
+    expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
+  });
+
+  it('cutoff 조회가 실패하면 세션이 살아 있어도 거부한다', async () => {
+    const { users, refreshTokens, accessTokens, token } = await setup();
+    users.getSessionCutoff = () => Promise.reject(new Error('db down'));
     expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
   });
 });

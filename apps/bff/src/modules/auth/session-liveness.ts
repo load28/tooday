@@ -29,8 +29,11 @@ export async function verifyLiveSession({
   const claims = await accessTokens.verify(token);
   if (!claims) return null;
   try {
-    if (!(await refreshTokens.isSessionLive(claims.sessionId))) return null;
-    const cutoff = await users.getSessionCutoff(claims.userId);
+    const [live, cutoff] = await Promise.all([
+      refreshTokens.isSessionLive(claims.sessionId),
+      users.getSessionCutoff(claims.userId),
+    ]);
+    if (!live) return null;
     if (!cutoff.exists) return null;
     if (isIssuedBeforeCutoff(claims.iat, cutoff.validAfterSeconds)) return null;
     return claims.userId;
