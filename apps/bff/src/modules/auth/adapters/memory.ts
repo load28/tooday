@@ -169,10 +169,11 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     return false;
   }
 
-  async deleteExpired(): Promise<number> {
+  async deleteExpired(limit: number): Promise<number> {
     const now = Date.now();
     let deleted = 0;
     for (const [token, record] of this.tokens) {
+      if (deleted >= limit) break;
       if (isRefreshTokenExpired(record, now)) {
         this.tokens.delete(token);
         deleted += 1;

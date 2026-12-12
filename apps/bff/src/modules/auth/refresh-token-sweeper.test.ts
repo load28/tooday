@@ -59,6 +59,44 @@ describe('startRefreshTokenSweep', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('batchSize개씩 지우다 덜 찬 배치에서 멈추고, 지운 합계를 로그로 남긴다', async () => {
+    const { logger, calls } = fakeLogger();
+    const batches = [2, 2, 1, 0];
+    const limits: number[] = [];
+    const stop = await startRefreshTokenSweep({
+      store: fakeStore(async (limit) => {
+        limits.push(limit);
+        return batches.shift() ?? 0;
+      }),
+      logger,
+      intervalMs: INTERVAL,
+      batchSize: 2,
+      maxBatches: 10,
+    });
+    stop();
+    expect(limits).toEqual([2, 2, 2]);
+    expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } });
+  });
+
+  it('배치가 계속 꽉 차도 maxBatches에서 멈추고 나머지는 다음 주기로 넘긴다', async () => {
+    const { logger, calls } = fakeLogger();
+    let count = 0;
+    const stop = await startRefreshTokenSweep({
+      store: fakeStore(async (limit) => {
+        count += 1;
+        if (count > 10) throw new Error('maxBatches를 넘겼다');
+        return limit;
+      }),
+      logger,
+      intervalMs: INTERVAL,
+      batchSize: 2,
+      maxBatches: 3,
+    });
+    stop();
+    expect(count).toBe(3);
+    expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 6 } });
+  });
+
   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
     const { logger, calls } = fakeLogger();
     const stop = await startRefreshTokenSweep({
