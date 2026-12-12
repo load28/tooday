@@ -134,6 +134,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
     db,
     user.id,
     { summaries: async () => ({ projects: [summary] }) },
+    async () => {},
     abort.signal,
     300000,
     [summary],

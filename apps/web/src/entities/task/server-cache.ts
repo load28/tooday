@@ -57,7 +57,15 @@ export function createTaskServerCache(
   const gcTime = options.gcTime ?? TASK_GC_MS;
   const db = new DbClient();
   const abort = new AbortController();
-  const summaries = createProjectSummaries(db, userId, transport, abort.signal, gcTime, options.initial?.summaries);
+  const summaries = createProjectSummaries(
+    db,
+    userId,
+    transport,
+    () => projects.preload(),
+    abort.signal,
+    gcTime,
+    options.initial?.summaries,
+  );
   // 패턴 인사이트도 서버가 계산한 집계다. 입력(today, days)별로 캐시하고 SSR에는 싣지 않는다.
   const insights = createTaskInsights(userId, transport, abort.signal, gcTime);
   const invalidateAggregates = () => {
