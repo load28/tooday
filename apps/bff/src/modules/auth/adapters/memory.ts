@@ -2,7 +2,7 @@ import type { User } from '@tooday/shared';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
-import { newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
+import { isRefreshTokenExpired, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -138,7 +138,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       hooks?.onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;
     }
-    if (current.expiresAt <= now || current.absoluteExpiresAt <= now) {
+    if (isRefreshTokenExpired(current, now)) {
       this.tokens.delete(token);
       return null;
     }
@@ -173,7 +173,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     const now = Date.now();
     let deleted = 0;
     for (const [token, record] of this.tokens) {
-      if (record.expiresAt <= now || record.absoluteExpiresAt <= now) {
+      if (isRefreshTokenExpired(record, now)) {
         this.tokens.delete(token);
         deleted += 1;
       }

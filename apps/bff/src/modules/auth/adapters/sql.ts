@@ -4,7 +4,12 @@ import { DatabaseError } from 'pg';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
-import { hashRefreshToken, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
+import {
+  hashRefreshToken,
+  isRefreshTokenExpired,
+  newSessionRefreshToken,
+  rotatedRefreshToken,
+} from '#bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -169,7 +174,9 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
         return null;
       }
 
-      if (row.expires_at.getTime() <= now || row.absolute_expires_at.getTime() <= now) {
+      if (
+        isRefreshTokenExpired({ expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() }, now)
+      ) {
         await tx.deleteFrom('refresh_tokens').where('token_hash', '=', hash).execute();
         return null;
       }
