@@ -54,6 +54,8 @@ export interface AppDeps {
 /** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
 export const SSE_LIMIT_RETRY_AFTER_SECONDS = 30;
 const SSE_PING_INTERVAL_MS = 25_000;
+const SSE_RECONNECT_MIN_MS = 1000;
+const SSE_RECONNECT_SPREAD_MS = 4000;
 
 export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
@@ -202,7 +204,11 @@ export function createApp(deps: AppDeps) {
           });
           const closeAt = Date.now() + maxLifetimeMs;
           // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
-          await stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
+          await stream.writeSSE({
+            event: SYNC_CHANGE_EVENT,
+            data: '',
+            retry: SSE_RECONNECT_MIN_MS + Math.floor(Math.random() * SSE_RECONNECT_SPREAD_MS),
+          });
           while (!stream.aborted) {
             const remaining = closeAt - Date.now();
             if (remaining <= 0) break;

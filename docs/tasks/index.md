@@ -148,3 +148,4 @@
 | T125 | [세션 라이브니스와 cutoff 조회를 함께](T125-verify-live-session-lookups-together.md) | 낮음 | ✅ 완료 |
 | T126 | [SSE 접속마다 델타를 한 번만 당기기](T126-pull-delta-once-per-sse-connection.md) | 낮음 | ✅ 완료 |
 | T127 | [cutoff 캐시 채우기를 기다리지 않기](T127-cutoff-cache-fill-off-response-path.md) | 낮음 | ✅ 완료 |
+| T129 | [SSE 재접속 대기를 연결마다 흩뿌리기](T129-sse-reconnect-retry-jitter.md) | 낮음 | ✅ 완료 |
