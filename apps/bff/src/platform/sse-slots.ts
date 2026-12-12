@@ -1,4 +1,5 @@
 import type { RedisClient } from 'bun';
+import { withTimeout } from '#bff/platform/timeout';
 
 /**
  * 사용자별 SSE 연결 슬롯 — 모든 Pod가 공유한다(T060).
@@ -70,15 +71,11 @@ export class RedisSseSlotStore implements SseSlotStore {
     return `${SSE_SLOT_KEY_PREFIX}${userId}`;
   }
 
-  private async send(command: string, args: string[]): Promise<unknown> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`sse slot redis timeout (${this.timeoutMs}ms)`)), this.timeoutMs);
-    });
-    try {
-      return await Promise.race([this.redis.send(command, args), timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+  private send(command: string, args: string[]): Promise<unknown> {
+    return withTimeout(
+      this.redis.send(command, args),
+      this.timeoutMs,
+      () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`),
+    );
   }
 }
