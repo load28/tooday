@@ -4,6 +4,7 @@ import { taskInsightsResponseSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import type { AnalyzeTaskPatternsInput } from '#bff/modules/task/insights';
 import { addDays, analyzeTaskPatterns, insightWindows, timeBucketOf, weekdayOf } from '#bff/modules/task/insights';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
 
 // 오늘 = 2026-07-29(수). 28일 창 = 07-01(수) ~ 07-28(화), 7일 창 = 07-22(수) ~ 07-28(화)
 const TODAY = '2026-07-29';
@@ -185,6 +186,18 @@ describe('analyzeTaskPatterns — 집계', () => {
       { projectId: 'p-b', name: '베타', color: 'mint', plannedCount: 3, doneCount: 1, completionRate: 1 / 3 },
       { projectId: 'p-a', name: '알파', color: 'blue', plannedCount: 1, doneCount: 1, completionRate: 1 },
       { projectId: null, name: null, color: null, plannedCount: 1, doneCount: 0, completionRate: 0 },
+    ]);
+  });
+
+  it('쿼터만큼의 태스크가 한 날짜·한 프로젝트에 몰려도 한 번 훑어 센다', () => {
+    const count = DEFAULT_USER_QUOTAS.tasksPerUser;
+    const tasks = Array.from({ length: count }, (_, i) => task({ projectId: 'p-a', done: i % 2 === 0 }));
+    const startedAt = performance.now();
+    const result = analyze({ tasks, projects: [{ id: 'p-a', name: '알파', color: 'blue' }] });
+    expect(performance.now() - startedAt).toBeLessThan(250);
+    expect(result.daily.find((day) => day.date === '2026-07-15')?.plannedCount).toBe(count);
+    expect(result.byProject).toEqual([
+      { projectId: 'p-a', name: '알파', color: 'blue', plannedCount: count, doneCount: count / 2, completionRate: 0.5 },
     ]);
   });
 

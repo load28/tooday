@@ -168,8 +168,7 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
   };
 
   // 일별 — 창의 모든 날짜(빈 날 포함), 오름차순
-  const tasksByDate = new Map<string, Task[]>();
-  for (const task of tasks) tasksByDate.set(task.date, [...(tasksByDate.get(task.date) ?? []), task]);
+  const tasksByDate = groupBy(tasks, (task) => task.date);
   const daily: Daily[] = [];
   for (let offset = 0; offset < days; offset += 1) {
     const date = addDays(windows.current.from, offset);
@@ -183,20 +182,20 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
     });
   }
 
+  const tasksByWeekday = groupBy(tasks, (task) => weekdayOf(task.date));
   const byWeekday: WeekdayRow[] = Array.from({ length: 7 }, (_, weekday) => {
-    const group = tally(tasks.filter((task) => weekdayOf(task.date) === weekday));
+    const group = tally(tasksByWeekday.get(weekday) ?? []);
     return { weekday, plannedCount: group.planned, doneCount: group.done, completionRate: rateOf(group) };
   });
 
+  const tasksByBucket = groupBy(tasks, (task) => timeBucketOf(task.startAt));
   const byTimeBucket: BucketRow[] = TIME_BUCKETS.map((bucket) => {
-    const group = tally(tasks.filter((task) => timeBucketOf(task.startAt) === bucket));
+    const group = tally(tasksByBucket.get(bucket) ?? []);
     return { bucket, plannedCount: group.planned, doneCount: group.done, completionRate: rateOf(group) };
   });
 
   const projectById = new Map(projects.map((project) => [project.id, project]));
-  const tasksByProject = new Map<string | null, Task[]>();
-  for (const task of tasks) tasksByProject.set(task.projectId, [...(tasksByProject.get(task.projectId) ?? []), task]);
-  const byProject: ProjectRow[] = [...tasksByProject.entries()]
+  const byProject: ProjectRow[] = [...groupBy(tasks, (task) => task.projectId).entries()]
     .map(([projectId, group]) => {
       const project = projectId === null ? undefined : projectById.get(projectId);
       const counts = tally(group);
@@ -337,6 +336,17 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
     insights: insights.slice(0, MAX_INSIGHTS),
     overdue: { count: overdueCount, tasks: input.overdue.slice(0, OVERDUE_LIMIT) },
   };
+}
+
+function groupBy<K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
 }
 
 /** 최솟값 원소 — 동률이면 앞의 것 (배열은 비어 있지 않아야 한다) */
