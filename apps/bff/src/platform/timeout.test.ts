@@ -22,4 +22,11 @@ describe('withTimeout', () => {
     await Bun.sleep(5);
     expect(timeoutError).not.toHaveBeenCalled();
   });
+
+  it('실패로 먼저 끝나도 타이머를 지워 상한 오류를 만들지 않는다', async () => {
+    const timeoutError = mock(() => new Error('timeout'));
+    await expect(withTimeout(Promise.reject(new Error('boom')), 1, timeoutError)).rejects.toThrow('boom');
+    await Bun.sleep(5);
+    expect(timeoutError).not.toHaveBeenCalled();
+  });
 });
