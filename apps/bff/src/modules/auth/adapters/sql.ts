@@ -146,16 +146,12 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
    */
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const hash = hashRefreshToken(token);
-    const found = await this.db
-      .selectFrom('refresh_tokens')
-      .select('session_id')
-      .where('token_hash', '=', hash)
-      .executeTakeFirst();
-    if (!found) return null;
+    const sessionId = await this.findSessionId(hash);
+    if (!sessionId) return null;
 
     let reuse: { userId: string; sessionId: string } | null = null;
     const next = await this.db.transaction().execute(async (tx) => {
-      await lockSession(tx, found.session_id);
+      await lockSession(tx, sessionId);
       const now = Date.now();
       const row = await tx
         .selectFrom('refresh_tokens')
@@ -209,12 +205,8 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const row = await this.db
-      .selectFrom('refresh_tokens')
-      .select('session_id')
-      .where('token_hash', '=', hashRefreshToken(token))
-      .executeTakeFirst();
-    if (row) await this.revokeSession(row.session_id);
+    const sessionId = await this.findSessionId(hashRefreshToken(token));
+    if (sessionId) await this.revokeSession(sessionId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -242,6 +234,15 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       .returning('token_hash')
       .execute();
     return rows.length;
+  }
+
+  private async findSessionId(tokenHash: string): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom('refresh_tokens')
+      .select('session_id')
+      .where('token_hash', '=', tokenHash)
+      .executeTakeFirst();
+    return row?.session_id;
   }
 
   private async revokeSession(sessionId: string): Promise<void> {
