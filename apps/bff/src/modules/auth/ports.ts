@@ -69,6 +69,6 @@ export interface RefreshTokenStore {
    * 됐거나 absolute 만료면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
    */
   isSessionLive(sessionId: string): Promise<boolean>;
-  /** 만료(idle/absolute) 토큰 청소 배치 — 삭제한 행 수를 반환한다 */
-  deleteExpired(): Promise<number>;
+  /** 만료(idle/absolute) 토큰 청소 배치 — 최대 limit개를 지우고 지운 행 수를 반환한다 */
+  deleteExpired(limit: number): Promise<number>;
 }

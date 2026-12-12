@@ -225,15 +225,22 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return row !== undefined;
   }
 
-  async deleteExpired(): Promise<number> {
+  async deleteExpired(limit: number): Promise<number> {
     const now = new Date();
     // 드라이버별 affected-rows 보고 차이를 타지 않도록 RETURNING으로 직접 센다.
-    const rows = await this.db
-      .deleteFrom('refresh_tokens')
-      .where((eb) => eb.or([eb('expires_at', '<=', now), eb('absolute_expires_at', '<=', now)]))
-      .returning('token_hash')
-      .execute();
-    return rows.length;
+    const { rows } = await sql<{ count: number }>`
+      with victims as (
+        select token_hash from refresh_tokens
+        where expires_at <= ${now} or absolute_expires_at <= ${now}
+        limit ${limit}
+        for update skip locked
+      ), removed as (
+        delete from refresh_tokens r using victims v where r.token_hash = v.token_hash
+        returning 1
+      )
+      select count(*)::int as count from removed
+    `.execute(this.db);
+    return rows[0]?.count ?? 0;
   }
 
   private async findSessionId(tokenHash: string): Promise<string | undefined> {
