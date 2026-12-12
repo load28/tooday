@@ -27,6 +27,8 @@ import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
 
 export const TASK_GC_MS = 5 * 60_000;
+const PULL_RETRY_BASE_MS = 3000;
+const PULL_RETRY_CAP_MS = 30_000;
 
 /** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
 export const taskHydrationSchema = v.object({
@@ -76,6 +78,7 @@ export function createTaskServerCache(
   let sourceCount = 0;
   let stopStream: (() => void) | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempts = 0;
   let pullPending = false;
   let pulling: Promise<void> | undefined;
   let reads: Promise<unknown> = Promise.resolve();
@@ -183,18 +186,25 @@ export function createTaskServerCache(
     if (abort.signal.aborted || sourceCount === 0) return;
     syncError.set(() => error);
     if (retryTimer) return;
+    const ceiling = Math.min(PULL_RETRY_CAP_MS, PULL_RETRY_BASE_MS * 2 ** retryAttempts);
+    retryAttempts += 1;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       void pull().catch(scheduleRetry);
-    }, 3000);
+    }, Math.random() * ceiling);
+  }
+
+  function resetRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    retryAttempts = 0;
   }
 
   function stopIfIdle() {
     if (sourceCount > 0) return;
     stopStream?.();
     stopStream = undefined;
-    clearTimeout(retryTimer);
-    retryTimer = undefined;
+    resetRetry();
     syncError.set(() => null);
   }
 
@@ -222,6 +232,7 @@ export function createTaskServerCache(
         cursor = delta.cursor;
         if (delta.tasks.length || delta.projects.length) invalidateAggregates();
       } while (pullPending && !abort.signal.aborted && sourceCount > 0);
+      resetRetry();
       syncError.set(() => null);
     }).finally(() => {
       pulling = undefined;
