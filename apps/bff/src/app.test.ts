@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import {
   authResponseSchema,
   CLIENT_KIND_HEADER,
@@ -725,6 +725,39 @@ describe('task — 메인(오늘) 화면 데이터', () => {
         expect(await firstEvent(0.1234)).toBe('event: change\ndata: \nretry: 1493');
         expect(await firstEvent(0.9999)).toBe('event: change\ndata: \nretry: 4999');
       } finally {
+        random.mockRestore();
+      }
+    });
+
+    it('SSE 연결마다 최대 수명을 최대 10%까지 무작위로 줄여 닫는다', async () => {
+      const { app } = setup({ sseMaxLifetimeMs: 200 });
+      const { token } = await signup(app);
+      const random = spyOn(Math, 'random');
+      const pingedAfter = async (value: number, elapsedMs: number) => {
+        random.mockReturnValue(value);
+        const openedAt = Date.now();
+        setSystemTime(openedAt);
+        const res = await app.request(SYNC_EVENTS_PATH, { headers: authHeader(token) });
+        setSystemTime(openedAt + elapsedMs);
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error('SSE 본문이 없다');
+        const decoder = new TextDecoder();
+        let text = '';
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          text += decoder.decode(chunk.value, { stream: true });
+          if (text.includes('event: ping')) {
+            await reader.cancel();
+            return true;
+          }
+        }
+        return false;
+      };
+      try {
+        expect(await pingedAfter(0, 190)).toBe(true);
+        expect(await pingedAfter(0.9999, 179)).toBe(true);
+        expect(await pingedAfter(0.9999, 190)).toBe(false);
+      } finally {
+        setSystemTime();
         random.mockRestore();
       }
     });

@@ -56,6 +56,7 @@ export const SSE_LIMIT_RETRY_AFTER_SECONDS = 30;
 const SSE_PING_INTERVAL_MS = 25_000;
 const SSE_RECONNECT_MIN_MS = 1000;
 const SSE_RECONNECT_SPREAD_MS = 4000;
+const SSE_LIFETIME_JITTER_RATIO = 0.1;
 
 export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
@@ -184,6 +185,7 @@ export function createApp(deps: AppDeps) {
       // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 폐기된 세션의
       // 스트림이 계속 열려 있지 않게. 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
       const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
+      const lifetimeMs = maxLifetimeMs - Math.floor(Math.random() * maxLifetimeMs * SSE_LIFETIME_JITTER_RATIO);
       return streamSSE(c, async (stream) => {
         lease.onClose(() => stream.abort());
         let stopListening: (() => void) | null = null;
@@ -202,7 +204,7 @@ export function createApp(deps: AppDeps) {
           stopListening = deps.sync.subscribe(userId, () => {
             void stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
           });
-          const closeAt = Date.now() + maxLifetimeMs;
+          const closeAt = Date.now() + lifetimeMs;
           // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
           await stream.writeSSE({
             event: SYNC_CHANGE_EVENT,
