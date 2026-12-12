@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   ConfigError,
+  DEFAULT_USER_QUOTAS,
   DEV_DATABASE_URL,
   DEV_EMAIL_HASH_SECRET,
   databaseUrlRequiresTls,
@@ -162,6 +163,34 @@ describe('loadConfig — 숫자 env', () => {
     });
     expect(loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '3000' }).pgTimeouts.statementTimeoutMs).toBe(3000);
     expect(loadConfig({ BFF_PG_MAX_LIFETIME_SECONDS: '600' }).pgTimeouts.maxLifetimeSeconds).toBe(600);
+  });
+});
+
+describe('loadConfig — 빈 env 값', () => {
+  it.each(['', '   '])('%p는 미설정으로 보고 기본값을 쓴다', (blank) => {
+    const config = loadConfig({
+      BFF_PORT: blank,
+      BFF_QUOTA_TASKS_PER_USER: blank,
+      BFF_LEGACY_COOKIE_FALLBACK: blank,
+      BFF_JWT_SECRET_PREVIOUS: blank,
+    });
+    expect(config.port).toBe(3002);
+    expect(config.quotas.tasksPerUser).toBe(DEFAULT_USER_QUOTAS.tasksPerUser);
+    expect(config.legacyCookieFallback).toBe(true);
+    expect(config.jwtSecretPrevious).toBeNull();
+  });
+
+  it('앞뒤 공백은 떼고 읽는다', () => {
+    const config = loadConfig({
+      BFF_PORT: ' 4000 ',
+      BFF_QUOTA_TASKS_PER_USER: ' 500 ',
+      BFF_LEGACY_COOKIE_FALLBACK: ' FALSE ',
+      BFF_JWT_SECRET_PREVIOUS: ' previous-key ',
+    });
+    expect(config.port).toBe(4000);
+    expect(config.quotas.tasksPerUser).toBe(500);
+    expect(config.legacyCookieFallback).toBe(false);
+    expect(config.jwtSecretPrevious).toBe('previous-key');
   });
 });
 
