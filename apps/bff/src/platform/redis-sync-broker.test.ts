@@ -169,9 +169,12 @@ describe('RedisSyncBroker (테스트 더블)', () => {
   it('신호를 기다리는 사이 구독을 해제한 연결에는 신호를 보내지 않는다', async () => {
     const { broker, subscriber } = fakeBroker();
     await broker.start();
-    let signals = 0;
+    const signals = { closed: 0, open: 0 };
     const unsubscribe = broker.subscribe('u1', () => {
-      signals += 1;
+      signals.closed += 1;
+    });
+    broker.subscribe('u1', () => {
+      signals.open += 1;
     });
     jest.useFakeTimers();
     spyOn(Math, 'random').mockReturnValue(0.5);
@@ -180,7 +183,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     await resubscribed(broker);
     unsubscribe();
     jest.advanceTimersByTime(60_000);
-    expect(signals).toBe(0);
+    expect(signals).toEqual({ closed: 0, open: 1 });
   });
 
   it('신호를 기다리는 사이 다시 재연결되면 앞선 신호는 버리고 새 시점에 한 번만 보낸다', async () => {
