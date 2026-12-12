@@ -187,6 +187,21 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(rotated?.absoluteExpiresAt).toBe(issued.absoluteExpiresAt);
     });
 
+    it('회전은 absolute 상한 안이면 idle 만료를 회전 시각부터 다시 센다', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const issued = await refreshTokens.issue(user.id);
+      await Bun.sleep(5);
+      const before = Date.now();
+      const rotated = await refreshTokens.rotate(issued.token);
+      const after = Date.now();
+
+      expect(rotated?.expiresAt).toBeGreaterThanOrEqual(before + LONG.idleTtlMs);
+      expect(rotated?.expiresAt).toBeLessThanOrEqual(after + LONG.idleTtlMs);
+      expect(rotated?.absoluteExpiresAt).toBe(issued.absoluteExpiresAt);
+      expect(rotated?.sessionCreatedAt).toBe(issued.sessionCreatedAt);
+    });
+
     it('idle 만료 토큰은 회전되지 않고, deleteExpired가 청소한다', async () => {
       const { users, refreshTokens } = await make({ idleTtlMs: -1, absoluteTtlMs: 120_000 });
       const user = await users.create(INPUT);
