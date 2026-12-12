@@ -11,8 +11,7 @@ cutoff(`users.getSessionCutoff`)를 조회한다(32~33행). 두 조회는 서로
 인증이 필요한 모든 tRPC 요청(`trpc/context.ts`)과 SSE(`modules/auth/middleware.ts`)가 왕복을 두 번 기다린다.
 
 MDN `Promise.all`: 모든 프로미스가 이행되면 이행하고, 하나라도 거부되면 곧바로 거부한다. 그래서 둘 중 하나가 실패하면
-지금처럼 `catch`로 가 거부한다(fail-closed). `bun-types`의 `redis.d.ts`에서 `RedisClient`는 `enableAutoPipelining`이 기본 `true`라
-같은 틱에 보낸 명령을 함께 보낸다.
+지금처럼 `catch`로 가 거부한다(fail-closed). Redis가 있는 배포에서는 두 조회가 각자의 `RedisClient` 연결로 동시에 나간다(`createRedisClient`는 부를 때마다 새 클라이언트를 만든다).
 
 측정: 메모리 저장소에 조회마다 지연을 넣고 200번 검증한 평균이 지연 1ms에서 2.33ms → 1.26ms, 5ms에서 10.35ms → 5.27ms다.
 
