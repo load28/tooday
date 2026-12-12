@@ -1,5 +1,6 @@
 import { type Kysely, sql } from 'kysely';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import type { JobRunner } from '#bff/platform/periodic-job';
 
 /**
  * 주기 작업 잠금의 advisory lock 네임스페이스(T059). 두 정수 키 형식을 써서 사용자별 쓰기 잠금
@@ -30,7 +31,7 @@ export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: (
 
 /** 주기 작업 실행기 — 기본은 그대로 실행, 배포 환경에서는 `withJobLock`으로 감싼다. */
 /** 주기 작업 실행기 — `withJobLock`으로 감싸 한 Pod에서만 돌린다. 잠금을 못 잡으면 조용히 건너뛴다. */
-export function lockedJobRunner(db: Kysely<DatabaseSchema>): (name: string, work: () => Promise<void>) => Promise<void> {
+export function lockedJobRunner(db: Kysely<DatabaseSchema>): JobRunner {
   return async (name, work) => {
     await withJobLock(db, name, work);
   };

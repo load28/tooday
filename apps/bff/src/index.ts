@@ -92,12 +92,10 @@ const {
 logger.info('refresh_token_store_ready', { backend });
 // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.
 const runJob = lockedJobRunner(db);
-const stopRefreshTokenSweep = needsExpirySweep
-  ? await startRefreshTokenSweep({ store: refreshTokens, logger, runJob })
-  : () => {};
+const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store: refreshTokens, logger, runJob }).stop : () => {};
 
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
-const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob });
+const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
   redisUrl: config.redisUrl,

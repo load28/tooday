@@ -1,5 +1,6 @@
 import type { PruneTombstonesResult, TombstonePruner } from '#bff/modules/task/ports';
 import type { Logger } from '#bff/platform/logging';
+import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platform/periodic-job';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,37 +44,30 @@ export interface StartTombstoneSweepOptions extends PruneOnceOptions {
   logger: Logger;
   intervalMs?: number;
   /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
-  runJob?: (name: string, work: () => Promise<void>) => Promise<void>;
+  runJob?: JobRunner;
 }
 
 /**
  * tombstone 정리를 주기적으로 돌린다(부팅 1회 + intervalMs). 부팅을 막지 않도록 첫 정리를 기다리지 않는다.
- * 이전 정리가 아직 돌고 있으면 이번 주기는 건너뛴다. 인터벌을 멈추는 함수를 반환한다.
+ * 이전 정리가 아직 돌고 있으면 이번 주기는 건너뛴다. 주기 작업을 반환한다.
  * 여러 인스턴스가 동시에 돌아도 SKIP LOCKED라 같은 행을 두 번 지우지 않는다. T059부터는 runJob(advisory lock)으로
  * 한 Pod에서만 돌아 같은 쿼리가 Pod 수만큼 겹치지 않는다.
  */
 export function startTombstoneSweep({
   logger,
   intervalMs = TOMBSTONE_SWEEP_INTERVAL_MS,
-  runJob = (_name, work) => work(),
+  runJob,
   ...options
-}: StartTombstoneSweepOptions): () => void {
-  let running = false;
-  const sweep = async (): Promise<void> => {
-    if (running) return;
-    running = true;
-    try {
-      await runJob('tombstone-sweep', async () => {
-        const deleted = await pruneTombstonesOnce(options);
-        if (deleted.tasks > 0 || deleted.projects > 0) logger.info('tombstones_pruned', { ...deleted });
-      });
-    } catch (error) {
-      logger.error('tombstone_prune_failed', { message: error instanceof Error ? error.message : String(error) });
-    } finally {
-      running = false;
-    }
-  };
-  void sweep();
-  const timer = setInterval(() => void sweep(), intervalMs);
-  return () => clearInterval(timer);
+}: StartTombstoneSweepOptions): PeriodicJob {
+  return startPeriodicJob({
+    name: 'tombstone-sweep',
+    intervalMs,
+    logger,
+    failureEvent: 'tombstone_prune_failed',
+    runJob,
+    work: async () => {
+      const deleted = await pruneTombstonesOnce(options);
+      if (deleted.tasks > 0 || deleted.projects > 0) logger.info('tombstones_pruned', { ...deleted });
+    },
+  });
 }
