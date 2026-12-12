@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   authResponseSchema,
   CLIENT_KIND_HEADER,
@@ -709,6 +709,24 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       await createTask(app, token, TASK_INPUT);
       expect(signals).toBe(1);
       unsubscribe();
+    });
+
+    it('SSE 접속 직후 신호에 연결마다 무작위로 고른 재접속 대기(retry)를 싣는다', async () => {
+      const { app } = setup({ sseMaxLifetimeMs: 30 });
+      const { token } = await signup(app);
+      const random = spyOn(Math, 'random');
+      const firstEvent = async (value: number) => {
+        random.mockReturnValue(value);
+        const res = await app.request(SYNC_EVENTS_PATH, { headers: authHeader(token) });
+        return (await res.text()).split('\n\n')[0];
+      };
+      try {
+        expect(await firstEvent(0)).toBe('event: change\ndata: \nretry: 1000');
+        expect(await firstEvent(0.1234)).toBe('event: change\ndata: \nretry: 1493');
+        expect(await firstEvent(0.9999)).toBe('event: change\ndata: \nretry: 4999');
+      } finally {
+        random.mockRestore();
+      }
     });
   });
   describe('task.insights — 인사이트 탭 (T050)', () => {

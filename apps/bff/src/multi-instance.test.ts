@@ -159,10 +159,11 @@ function sseReader(res: Response) {
   const nextEvent = async (timeoutMs = 2_000): Promise<string> => {
     const deadline = Date.now() + timeoutMs;
     while (true) {
-      const match = buffer.match(/event: (\w+)\n[^\n]*\n\n/);
-      if (match) {
-        buffer = buffer.slice((match.index ?? 0) + match[0].length);
-        return match[1] ?? '';
+      const end = buffer.indexOf('\n\n');
+      if (end !== -1) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        return /^event: (\w+)$/m.exec(block)?.[1] ?? '';
       }
       const remaining = deadline - Date.now();
       if (remaining <= 0) return 'timeout';
