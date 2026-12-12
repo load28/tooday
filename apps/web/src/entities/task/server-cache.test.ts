@@ -1,5 +1,5 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
-import { focusManager, QueryObserver } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
 import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
@@ -508,6 +508,114 @@ it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다', 
   } finally {
     subscription.unsubscribe();
   }
+});
+
+describe('프로젝트 집계', () => {
+  function countingSummaries(remote: ReturnType<typeof server>) {
+    const summaries = vi.fn(async () => ({
+      projects: [{ ...project, totalCount: 1, doneCount: remote.rows.get(task.id)?.status === 'done' ? 1 : 0 }],
+    }));
+    remote.transport.summaries = summaries;
+    return summaries;
+  }
+
+  function watchSummaries(data: TaskServerCache) {
+    const view = data.summaryView();
+    const subscription = view.subscribeChanges(() => {});
+    return { view, unsubscribe: () => subscription.unsubscribe() };
+  }
+
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('SSR로 받은 집계는 브라우저에서 다시 부르지 않는다', async () => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    const ssr = make(remote.transport);
+    await Promise.all([ssr.preload({ kind: 'projects' }), ssr.preloadSummaries()]);
+    const initial = ssr.dehydrate();
+    summaries.mockClear();
+    const browser = make(remote.transport, { initial });
+    const { view, unsubscribe } = watchSummaries(browser);
+    try {
+      await browser.preloadSummaries();
+      await settled();
+      expect([...view.values()][0]?.doneCount).toBe(0);
+      expect(summaries).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('바뀐 것이 없으면 창으로 돌아오거나 네트워크가 다시 붙어도 집계를 다시 부르지 않는다', async () => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    const data = make(remote.transport);
+    await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+    const { unsubscribe } = watchSummaries(data);
+    try {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      await settled();
+      expect(summaries).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('프로젝트 원본보다 먼저 집계를 부르면 원본 커서가 생긴 뒤에 읽는다', async () => {
+    const remote = server();
+    countingSummaries(remote);
+    const snapshotGate = deferred<void>();
+    const snapshot = remote.transport.snapshot;
+    remote.transport.snapshot = vi.fn(async (scope, signal) => {
+      await snapshotGate.promise;
+      return snapshot(scope, signal);
+    });
+    const data = make(remote.transport);
+    const { view, unsubscribe } = watchSummaries(data);
+    try {
+      const loading = Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+      await settled();
+      remote.change({ status: 'done' });
+      snapshotGate.resolve();
+      await loading;
+      await data.pull();
+      await vi.waitFor(() => expect([...view.values()][0]?.doneCount).toBe(1));
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('집계를 처음 불러오는 중에 원격 변경이 반영되면 변경 뒤 결과를 보여 준다', async () => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    const stale = deferred<void>();
+    const latest = summaries.getMockImplementation();
+    summaries.mockImplementationOnce(async () => {
+      const before = await latest?.();
+      await stale.promise;
+      return before ?? { projects: [] };
+    });
+    const data = make(remote.transport);
+    await data.preload({ kind: 'projects' });
+    const { view, unsubscribe } = watchSummaries(data);
+    try {
+      const loading = data.preloadSummaries();
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(1));
+      remote.change({ status: 'done' });
+      await data.pull();
+      stale.resolve();
+      await loading;
+      await vi.waitFor(() => expect([...view.values()][0]?.doneCount).toBe(1));
+      expect(summaries).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
 });
 
 describe('패턴 인사이트 집계', () => {

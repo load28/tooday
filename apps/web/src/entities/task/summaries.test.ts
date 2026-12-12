@@ -10,7 +10,7 @@ function setup(initial?: ProjectSummary[]) {
   const abort = new AbortController();
   let rows = [row];
   const fetch = vi.fn(async () => ({ projects: rows }));
-  const data = createProjectSummaries(db, 'u1', { summaries: fetch }, abort.signal, 300000, initial);
+  const data = createProjectSummaries(db, 'u1', { summaries: fetch }, async () => {}, abort.signal, 300000, initial);
   resources.push(async () => {
     abort.abort();
     await db.cleanup();

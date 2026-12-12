@@ -9,11 +9,14 @@ export function createProjectSummaries(
   db: DbClient,
   userId: string,
   transport: Pick<TaskTransport, 'summaries'>,
+  untilCursor: () => Promise<void>,
   signal: AbortSignal,
   gcTime: number,
   initial?: ProjectSummary[],
 ) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+  });
   queryClient.mount();
   const queryKey = ['project-summaries', userId] as const;
   const rows = db.collection(
@@ -24,6 +27,8 @@ export function createProjectSummaries(
         queryClient,
         queryFn: async (context) => {
           const combined = AbortSignal.any([signal, context.signal]);
+          await untilCursor();
+          combined.throwIfAborted();
           const result = await transport.summaries(combined);
           combined.throwIfAborted();
           return result.projects;
@@ -51,6 +56,7 @@ export function createProjectSummaries(
     preload: () => view().preload(),
     invalidate() {
       if (signal.aborted) return;
+      void queryClient.cancelQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey }).catch(() => {});
     },
     dehydrate: () => queryClient.getQueryData<ProjectSummary[]>(queryKey),
