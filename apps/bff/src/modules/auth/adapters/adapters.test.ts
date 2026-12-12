@@ -214,6 +214,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.deleteExpired()).toBe(0);
     });
 
+    it('deleteExpired는 idle이 남아도 absolute가 지난 토큰을 청소한다', async () => {
+      const { users, refreshTokens } = await make({ idleTtlMs: 60_000, absoluteTtlMs: -1 });
+      const user = await users.create(INPUT);
+      await refreshTokens.issue(user.id);
+
+      expect(await refreshTokens.deleteExpired()).toBe(1);
+      expect(await refreshTokens.deleteExpired()).toBe(0);
+    });
+
     it('absolute 만료 토큰은 회전되지 않는다', async () => {
       const { users, refreshTokens } = await make({ idleTtlMs: 60_000, absoluteTtlMs: -1 });
       const user = await users.create(INPUT);
