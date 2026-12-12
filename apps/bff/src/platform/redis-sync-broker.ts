@@ -16,6 +16,7 @@ export const SYNC_CHANNEL = 'sync';
 
 /** 구독 상태 점검 주기 — 재연결 뒤 구독이 빠졌거나 처음 구독이 실패했으면 다시 건다 */
 export const DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS = 5_000;
+export const DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS = 5_000;
 /** SUBSCRIBE 응답 대기 상한 — 끊긴 연결에서 무한 대기하지 않게 */
 const SUBSCRIBE_TIMEOUT_MS = 5_000;
 const subscribeTimeoutError = () => new Error(`redis subscribe timeout (${SUBSCRIBE_TIMEOUT_MS}ms)`);
@@ -51,6 +52,7 @@ export interface RedisSyncBrokerDeps {
   channel?: string;
   instanceId?: string;
   resubscribeCheckIntervalMs?: number;
+  resubscribeSignalSpreadMs?: number;
 }
 
 /**
@@ -70,6 +72,8 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private readonly listeners = new Map<string, Set<SyncListener>>();
   private readonly revokedListeners = new Set<SessionsRevokedListener>();
   private readonly checkIntervalMs: number;
+  private readonly signalSpreadMs: number;
+  private readonly pendingSignals = new Set<ReturnType<typeof setTimeout>>();
   private subscribed = false;
   private hadSubscription = false;
   private resubscribing: Promise<void> | null = null;
@@ -82,6 +86,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.channel = deps.channel ?? SYNC_CHANNEL;
     this.instanceId = deps.instanceId ?? crypto.randomUUID();
     this.checkIntervalMs = deps.resubscribeCheckIntervalMs ?? DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS;
+    this.signalSpreadMs = deps.resubscribeSignalSpreadMs ?? DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS;
   }
 
   /**
@@ -104,6 +109,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.cancelPendingSignals();
     this.deps.subscriber.onconnect = null;
     if (this.subscribed) {
       try {
@@ -175,11 +181,28 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     for (const listener of [...this.revokedListeners]) safeCall(() => listener(userId));
   }
 
-  /** 재연결 직후 — 끊긴 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
+  /** 재연결 뒤 — 끊긴 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
   private signalAllLocal(): void {
-    for (const set of this.listeners.values()) {
-      for (const listener of [...set]) safeCall(() => listener());
+    this.cancelPendingSignals();
+    for (const [userId, set] of this.listeners) {
+      for (const listener of set) this.signalLater(userId, listener);
     }
+  }
+
+  private signalLater(userId: string, listener: SyncListener): void {
+    const timer = setTimeout(
+      () => {
+        this.pendingSignals.delete(timer);
+        if (this.listeners.get(userId)?.has(listener)) safeCall(listener);
+      },
+      Math.floor(Math.random() * this.signalSpreadMs),
+    );
+    this.pendingSignals.add(timer);
+  }
+
+  private cancelPendingSignals(): void {
+    for (const timer of this.pendingSignals) clearTimeout(timer);
+    this.pendingSignals.clear();
   }
 
   private resubscribe(): Promise<void> {
