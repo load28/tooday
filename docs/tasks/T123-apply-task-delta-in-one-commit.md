@@ -21,9 +21,9 @@ for (const change of delta.tasks) await applyChange(change);
 `write`들은 `commit`에서 함께 반영된다. 같은 패키지의 `skills/db-core/custom-adapter/SKILL.md`도
 여러 행을 `begin` → `write` 반복 → `commit` 한 번으로 넣는다. 이 파일의 `applyTasks`·`resync`·`prune`도 이미 그렇게 한다.
 
-측정: 테스트에서 삭제 2개(t2, t3)와 수정 1개(t1)가 든 델타를 받을 때, `tasks.subscribeChanges`(`includeInitialState: true`로 구독한 뒤
-초기 묶음은 비움)로 받은 변경 묶음이 지금은 `[['update:t1'], ['delete:t2'], ['delete:t3']]`(3번),
-바꾼 뒤 `[['delete:t2', 'delete:t3'], ['update:t1']]`(2번)이다. 기본 구독은 구독 전부터 있던 키의 삭제를 알려주지 않아
+측정: 테스트에서 삭제 2개(t2, t3)와 수정 2개(t1, t4)가 든 델타를 받을 때, `tasks.subscribeChanges`(`includeInitialState: true`로 구독한 뒤
+초기 묶음은 비움)로 받은 변경 묶음이 지금은 `[['update:t1'], ['delete:t2'], ['delete:t3'], ['update:t4']]`(4번),
+바꾼 뒤 `[['delete:t2', 'delete:t3'], ['update:t1', 'update:t4']]`(2번)이다. 기본 구독은 구독 전부터 있던 키의 삭제를 알려주지 않아
 초기 상태를 포함해 구독한다.
 
 ## 작업 내용
@@ -48,7 +48,7 @@ for (const change of delta.tasks) await applyChange(change);
 
 ## 완료 기준
 
-- [x] 델타의 태스크 삭제와 반영이 각각 한 번에 원본에 들어간다는 테스트(바꾸기 전 코드와 삭제를 하나씩 commit하는 코드에서 실패)
+- [x] 델타의 태스크 삭제와 반영이 각각 한 번에 원본에 들어간다는 테스트(바꾸기 전 코드, 삭제나 반영을 하나씩 commit하는 코드에서 실패)
 - [x] 기존 `server-cache.test.ts` 전부 통과
 - [x] CI의 web typecheck, `biome check`, `lint:deps`, web 전체 테스트 통과
 
@@ -68,3 +68,5 @@ for (const change of delta.tasks) await applyChange(change);
   검증: web tsc, `biome check`, `lint:deps`, web 전체 테스트 통과.
 - 2026-12-12: 리뷰 반영. 새 테스트를 삭제와 반영이 함께 든 델타로 바꿔 두 묶음을 모두 확인한다.
   삭제를 하나씩 commit하는 코드에서도 실패한다. 검증: web tsc, `biome check`, `lint:deps`, web 전체 테스트 통과.
+- 2026-12-12: 재리뷰 반영. 반영 쪽에도 수정을 두 개(t1, t4) 넣어 반영을 하나씩 commit하는 코드에서도 실패하게 한다.
+  검증: web tsc, `biome check`, `lint:deps`, web 전체 테스트 통과.

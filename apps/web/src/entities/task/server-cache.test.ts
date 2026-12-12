@@ -151,11 +151,12 @@ describe('공용 Task 데이터', () => {
 
   it('델타의 태스크 삭제와 반영을 각각 한 번에 원본에 넣는다', async () => {
     const remote = server();
-    for (const id of ['t2', 't3']) remote.rows.set(id, { ...task, id, syncSeq: 1, deleted: false });
+    for (const id of ['t2', 't3', 't4']) remote.rows.set(id, { ...task, id, syncSeq: 1, deleted: false });
     const data = make(remote.transport);
     await data.preload(week);
-    for (const id of ['t2', 't3']) await remote.transport.remove(id, new AbortController().signal);
-    remote.change({ title: '원격 변경' });
+    const signal = new AbortController().signal;
+    for (const id of ['t2', 't3']) await remote.transport.remove(id, signal);
+    for (const id of ['t1', 't4']) await remote.transport.update({ id, patch: { title: '원격 변경' } }, signal);
     const batches: string[][] = [];
     const subscription = data.tasks.subscribeChanges(
       (changes) => batches.push(changes.map((change) => `${change.type}:${String(change.key)}`)),
@@ -164,7 +165,10 @@ describe('공용 Task 데이터', () => {
     batches.length = 0;
     try {
       await data.pull();
-      expect(batches).toEqual([['delete:t2', 'delete:t3'], ['update:t1']]);
+      expect(batches).toEqual([
+        ['delete:t2', 'delete:t3'],
+        ['update:t1', 'update:t4'],
+      ]);
     } finally {
       subscription.unsubscribe();
     }
