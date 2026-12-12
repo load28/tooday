@@ -65,6 +65,18 @@ function connectedAt(): number[] {
   return FakeEventSource.instances.map((source) => source.createdAt);
 }
 
+function pendingRefresh() {
+  let resolve!: (ok: boolean) => void;
+  let reject!: (error: Error) => void;
+  vi.mocked(refreshSession).mockReturnValueOnce(
+    new Promise<boolean>((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    }),
+  );
+  return { resolve, reject };
+}
+
 describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
   it('접속이 열린 것만으로는 부르지 않고, 서버의 변경 신호마다 부른다', () => {
     const listener = vi.fn();
@@ -171,6 +183,28 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
 
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it.each([
+    ['실패', (refresh: ReturnType<typeof pendingRefresh>) => refresh.reject(new Error('503'))],
+    ['성공', (refresh: ReturnType<typeof pendingRefresh>) => refresh.resolve(true)],
+  ])('세션 갱신이 끝나기 전에 구독을 끝내면 갱신이 %s해도 다시 붙지 않는다', async (_, settle) => {
+    vi.useFakeTimers({ now: 0 });
+    const refresh = pendingRefresh();
+    const stop = subscribeTaskEvents(
+      () => {},
+      () => {},
+    );
+    const source = latestSource();
+    source.readyState = FakeEventSource.CLOSED;
+    source.emit('error');
+
+    stop();
+    settle(refresh);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(vi.getTimerCount()).toBe(0);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
 });
