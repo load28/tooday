@@ -2,7 +2,7 @@ import type { User } from '@tooday/shared';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
-import { generateRefreshToken, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
+import { newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -145,14 +145,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
 
     // 옛 토큰은 supersede 마킹만(재사용 탐지용, 만료 시 스윕이 청소), 새 토큰은 같은 세션으로.
     current.supersededAt = now;
-    const next: RefreshToken = {
-      token: generateRefreshToken(),
-      userId: current.userId,
-      sessionId: current.sessionId,
-      expiresAt: Math.min(now + this.idleTtlMs, current.absoluteExpiresAt),
-      absoluteExpiresAt: current.absoluteExpiresAt,
-      sessionCreatedAt: current.sessionCreatedAt,
-    };
+    const next = rotatedRefreshToken({ previous: current, now, idleTtlMs: this.idleTtlMs });
     this.tokens.set(next.token, { ...next, supersededAt: null });
     return next;
   }

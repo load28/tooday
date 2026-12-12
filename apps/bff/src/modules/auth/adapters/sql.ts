@@ -4,7 +4,7 @@ import { DatabaseError } from 'pg';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
-import { generateRefreshToken, hashRefreshToken, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
+import { hashRefreshToken, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -175,14 +175,16 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       }
 
       // idle는 슬라이딩(now+idle)하되 absolute 캡을 넘지 못한다. 세션은 유지.
-      const rotated: RefreshToken = {
-        token: generateRefreshToken(),
-        userId: row.user_id,
-        sessionId: row.session_id,
-        expiresAt: Math.min(now + this.idleTtlMs, row.absolute_expires_at.getTime()),
-        absoluteExpiresAt: row.absolute_expires_at.getTime(),
-        sessionCreatedAt: row.session_created_at.getTime(),
-      };
+      const rotated = rotatedRefreshToken({
+        previous: {
+          userId: row.user_id,
+          sessionId: row.session_id,
+          absoluteExpiresAt: row.absolute_expires_at.getTime(),
+          sessionCreatedAt: row.session_created_at.getTime(),
+        },
+        now,
+        idleTtlMs: this.idleTtlMs,
+      });
       // 옛 토큰은 지우지 않고 supersede 마킹만 한다(재사용 탐지용, 만료 시 스윕이 청소).
       const marked = await tx
         .updateTable('refresh_tokens')
