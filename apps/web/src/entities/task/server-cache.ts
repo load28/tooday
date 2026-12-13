@@ -553,7 +553,7 @@ export function createTaskServerCache(
       await removeTasks([removal]);
       report(removal);
     },
-    // 서버가 ID를 발급하므로 createProject는 응답 후 원본에 추가한다.
+    // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
     applyProject: (project) => applyProjects([project], cursor ?? 0),
   });
 

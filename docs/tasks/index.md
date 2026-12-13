@@ -174,3 +174,4 @@
 | T151 | [마이그레이션 연결의 잠금 대기에 상한](T151-cap-migration-lock-waits.md) | 낮음 | ✅ 완료 |
 | T152 | [Redis Lua 스크립트를 EVALSHA로 실행](T152-run-redis-scripts-by-sha.md) | 낮음 | ✅ 완료 |
 | T153 | [공유 설계 문서의 코드 위치를 지금 코드와 맞춤](T153-point-task-sharing-design-at-current-sync-code.md) | 낮음 | ✅ 완료 |
+| T155 | [규칙·동작과 어긋난 주석·문서 문장을 맞춤](T155-align-comments-and-docs-with-current-rules.md) | 낮음 | ✅ 완료 |
