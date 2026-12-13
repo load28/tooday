@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import {
+  appConfigResponseSchema,
   authResponseSchema,
   CLIENT_KIND_HEADER,
   changePasswordResponseSchema,
@@ -8,6 +9,7 @@ import {
   NATIVE_CLIENT_KIND,
   PROJECT_NAME_MAX_LENGTH,
   projectSchema,
+  refreshResponseSchema,
   SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
   syncChangesResponseSchema,
@@ -18,7 +20,6 @@ import {
   taskInsightsResponseSchema,
   taskRangeResponseSchema,
   taskSchema,
-  tokenPairSchema,
 } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
@@ -133,6 +134,14 @@ const nativeAuthResponseSchema = v.object({
   refreshToken: v.string(),
 });
 
+const nativeRefreshResponseSchema = v.object({
+  ...refreshResponseSchema.entries,
+  accessToken: v.string(),
+  refreshToken: v.string(),
+});
+
+const createProjectResponseSchema = v.object({ project: projectSchema, syncSeq: v.number() });
+
 function postJson({ input, headers = {} }: { input?: unknown; headers?: Record<string, string> } = {}): RequestInit {
   return {
     method: 'POST',
@@ -160,7 +169,9 @@ async function unwrapTrpcData<TSchema extends v.BaseSchema<unknown, unknown, v.B
   schema: TSchema;
 }): Promise<v.InferOutput<TSchema>> {
   const envelope = v.parse(trpcSuccessEnvelopeSchema, await res.json());
-  return v.parse(schema, envelope.result.data);
+  const data = v.parse(schema, envelope.result.data);
+  expect(data).toStrictEqual(envelope.result.data);
+  return data;
 }
 
 async function signup(app: TestApp) {
@@ -335,7 +346,7 @@ describe('HTTP 캐시 정책', () => {
     const res = await app.request(trpcPath('pub.appConfig'));
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe(serializePublicCacheControl(CACHE_DIRECTIVES_BY_PATH['pub.appConfig']));
-    const { version } = await unwrapTrpcData({ res, schema: v.object({ version: v.string() }) });
+    const { version } = await unwrapTrpcData({ res, schema: appConfigResponseSchema });
     expect(version).toBeDefined();
   });
 
@@ -380,7 +391,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       trpcPath('task.createProject'),
       postJson({ input: { name: 'TooDay 앱', color: 'blue' }, headers: authHeader(token) }),
     );
-    const { project } = await unwrapTrpcData({ res, schema: v.object({ project: projectSchema }) });
+    const { project } = await unwrapTrpcData({ res, schema: createProjectResponseSchema });
     return project;
   }
 
@@ -693,7 +704,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
           trpcPath('task.createProject'),
           postJson({ input: { id, name: 'TooDay 앱', color: 'blue' }, headers: authHeader(token) }),
         );
-        return unwrapTrpcData({ res, schema: v.object({ project: projectSchema, syncSeq: v.number() }) });
+        return unwrapTrpcData({ res, schema: createProjectResponseSchema });
       };
 
       await createTask(app, token, TASK_INPUT);
@@ -912,7 +923,7 @@ describe('auth.refresh', () => {
       }),
     );
     expect(res.status).toBe(200);
-    const { accessToken, refreshToken: rotated } = await unwrapTrpcData({ res, schema: tokenPairSchema });
+    const { accessToken, refreshToken: rotated } = await unwrapTrpcData({ res, schema: nativeRefreshResponseSchema });
     expect(rotated).not.toBe(refreshToken); // 리프레시는 회전됨
     // (액세스 JWT는 같은 초에 서명되면 byte-identical일 수 있으므로 값 비교하지 않는다)
 
@@ -994,7 +1005,7 @@ describe('auth.logout', () => {
         headers: { ...NATIVE_CLIENT_HEADERS, Cookie: refreshCookieHeader({ config, token: refreshToken }) },
       }),
     );
-    const { accessToken } = await unwrapTrpcData({ res: rotate1, schema: tokenPairSchema });
+    const { accessToken } = await unwrapTrpcData({ res: rotate1, schema: nativeRefreshResponseSchema });
     const meOk = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${accessToken}` } });
     expect(meOk.status).toBe(200);
 
