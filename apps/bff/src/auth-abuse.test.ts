@@ -453,7 +453,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const sixth = await sse(app, accessToken);
     expect(sixth.status).toBe(200);
     expect(sixth.headers.get('content-type')).toBe('text/event-stream');
-    expect(await sixth.text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(await sixth.text()).toBe('retry: 30000\n\n');
 
     await open[0]?.body?.cancel(); // 클라이언트 끊김
     await Bun.sleep(10);

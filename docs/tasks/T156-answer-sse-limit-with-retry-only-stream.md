@@ -9,7 +9,7 @@
 사용자당 SSE 동시 연결 상한(기본 5)을 넘으면 `apps/bff/src/app.ts`의 SSE 라우트가 429와 `Retry-After`를 준다.
 EventSource는 상태 코드를 읽지 못하고, 200이 아닌 응답은 연결을 실패로 끝낸다(CLOSED + error, 다시 붙지 않음).
 웹 `apps/web/src/app/task-events.ts`는 CLOSED error를 인증 만료일 수 있다고 보고 `refreshSession()`을 부른다.
-그래서 상한을 넘은 탭(6번째 탭부터)은 재접속 주기(30~60초)마다 리프레시 토큰을 실제로 회전시킨다.
+그래서 상한을 넘은 탭(6번째 탭부터)은 재접속할 때마다(대기는 첫 회 0~30초, 그 뒤 0~60초 무작위) 리프레시 토큰을 실제로 회전시킨다.
 불필요한 DB 쓰기, 리프레시 IP 한도 소모, 탭 사이 회전 경합이 생긴다.
 
 WHATWG HTML Living Standard, Server-sent events:
@@ -56,4 +56,6 @@ WHATWG HTML Living Standard, Server-sent events:
 - 2026-12-13: 구현. 초안 diff를 그대로 적용했다. WHATWG HTML Server-sent events 절과 hono 4.13.23 `streamSSE`·`writeSSE`
   구현을 대조했다.
 - 2026-12-13: 검증. typecheck·biome·lint:deps 통과, bff 634 pass / 0 fail / skip 0(PG16·Redis 7). 변이 5개가 각각 실패했다:
-  전역 경로만 429(1 fail), 인스턴스 경로만 429(3 fail), change 이벤트도 보냄(4 fail), 보안 로그 뺌(1 fail), `retry` 값 바꿈(4 fail).
+  전역 경로만 429(1 fail), 인스턴스 경로만 429(3 fail), change 이벤트도 보냄(4 fail), 보안 로그 뺌(1 fail), 응답에 쓰는 `retry` 값을 3000으로 바꿈(4 fail).
+- 2026-12-13: 리뷰 반영. 6번째 연결 테스트의 기대값을 리터럴 `retry: 30000\n\n`으로 바꿔 상수를 3_000으로 바꾼 변이도 실패하게 했다(1 fail). bff 636 pass / 0 fail.
+  배경의 재접속 대기를 웹 `fullJitterDelayMs` 실제 범위(첫 회 0~30초, 그 뒤 0~60초)로 고쳤다.
