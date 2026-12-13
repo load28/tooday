@@ -3,7 +3,7 @@ import * as v from 'valibot';
 import type { RefreshToken, RefreshTokenStore, RotateHooks } from '#bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { newId } from '#bff/platform/ids';
-import { redisScript } from '#bff/platform/redis/script';
+import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 
 /**
  * 토큰 키에 저장하는 값. idle 만료는 키의 네이티브 TTL(PX)이 표현하므로 값에 담지 않고,
@@ -23,6 +23,20 @@ const storedTokenSchema = v.object({
 
 type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 
+const REVOKE_SESSION_LUA = `
+local function revokeSession(sessKey, tokenPrefix)
+  for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
+    redis.call('DEL', tokenPrefix .. hash)
+  end
+  redis.call('DEL', sessKey)
+end
+`;
+
+const REVOKE_SESSION_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
+revokeSession(KEYS[1], ARGV[1])
+return 1
+`);
+
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
  * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
@@ -32,13 +46,7 @@ type StoredToken = v.InferOutput<typeof storedTokenSchema>;
  * 반환: { 상태, 저장 값(JSON), 새 토큰 idle TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
-const ROTATE_SCRIPT = redisScript(`
-local function revokeSession(sessKey)
-  for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
-    redis.call('DEL', ARGV[8] .. hash)
-  end
-  redis.call('DEL', sessKey)
-end
+const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'missing', '', '0' } end
 local st = cjson.decode(raw)
@@ -47,13 +55,13 @@ local grace = tonumber(ARGV[2])
 local sessKey = ARGV[3] .. st.sessionId
 if st.superseded then
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
-  revokeSession(sessKey)
+  revokeSession(sessKey, ARGV[8])
   return { 'reuse', raw, '0' }
 end
 if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
 local absolute = tonumber(st.absoluteExpiresAt)
 if absolute <= now then
-  revokeSession(sessKey)
+  revokeSession(sessKey, ARGV[8])
   return { 'expired', raw, '0' }
 end
 st.superseded = true
@@ -98,6 +106,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   private readonly idleTtlMs: number;
   private readonly absoluteTtlMs: number;
   private readonly reuseGraceMs: number;
+  private readonly send: RedisSend = (command, args) => this.redis.send(command, args);
 
   /** 테스트 전용 — SMEMBERS 직후·SREM 전에 끼워 넣어 경합을 재현한다 */
   private readonly onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
@@ -145,7 +154,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const next = generateRefreshToken();
     const nextHash = hashRefreshToken(next);
     const reply = await ROTATE_SCRIPT.run(
-      (command, args) => this.redis.send(command, args),
+      this.send,
       [this.tokenKey(token)],
       [
         String(now),
@@ -208,10 +217,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   }
 
   private async revokeSession(sessionId: string): Promise<void> {
-    const hashes = await this.redis.smembers(this.sessionKey(sessionId));
-    const keys = hashes.map((hash) => `${TOKEN_PREFIX}${hash}`);
-    if (keys.length > 0) await this.redis.del(...keys);
-    await this.redis.del(this.sessionKey(sessionId));
+    await REVOKE_SESSION_SCRIPT.run(this.send, [this.sessionKey(sessionId)], [TOKEN_PREFIX]);
   }
 
   /** 새 토큰을 발급해 idle TTL(absolute 캡)로 저장하고 세션 SET에 등록한다 — issue와 rotate의 공통 경로. */

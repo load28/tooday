@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
-import type { RefreshToken } from '#bff/modules/auth/ports';
 import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
@@ -19,6 +18,23 @@ describe('RedisRefreshTokenStore 명령', () => {
     const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
     expect(await store.rotate('token')).toBeNull();
     expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
+  });
+
+  it('폐기는 토큰으로 세션을 찾은 뒤, 세션의 토큰 목록 읽기와 삭제를 스크립트 하나로 보낸다', async () => {
+    const commands: string[] = [];
+    const fake = {
+      get: async (key: string) => {
+        commands.push(`GET ${key}`);
+        return JSON.stringify({ userId: USER_ID, sessionId: 's1', absoluteExpiresAt: 1, superseded: false });
+      },
+      send: async (command: string, args: string[]) => {
+        commands.push(`${command} ${args[2] ?? ''}`);
+        return 1;
+      },
+    };
+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    await store.revoke('token');
+    expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
   });
 });
 
@@ -106,6 +122,19 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.rotate(t2.token)).toBeNull();
     expect(await store.isSessionLive(t2.sessionId)).toBe(false);
     expect(await redis.exists(key)).toBe(false);
+  });
+
+  it('세션을 폐기하면 그 세션의 토큰 키가 하나도 남지 않는다 (로그아웃, 재사용 탐지)', async () => {
+    const store = make(LONG);
+    const loggedOut = await store.issue(USER_ID);
+    const loggedOutNext = await store.rotate(loggedOut.token);
+    await store.revoke(loggedOutNext?.token ?? '');
+    expect(await redis.keys('refresh:*')).toEqual([]);
+
+    const reused = await store.issue(USER_ID);
+    await store.rotate(reused.token);
+    expect(await store.rotate(reused.token)).toBeNull();
+    expect(await redis.keys('refresh:*')).toEqual([]);
   });
 
   it('isSessionLive: 발급 시 live, 폐기하면 dead (즉시 무효화 근거)', async () => {
@@ -201,30 +230,13 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
       expect(await store.rotate(rotated?.token ?? '')).toBeNull();
     });
 
-    it('폐기가 세션의 토큰 목록을 읽은 뒤 회전이 끼어들어도 폐기된 세션이 되살아나지 않는다', async () => {
+    it('세션 키가 없으면 그 세션에 남은 토큰으로 회전해도 세션이 되살아나지 않는다', async () => {
       const store = make(LONG);
       const t1 = await store.issue(USER_ID);
-      let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
-      const revoking = new RedisRefreshTokenStore({
-        redis: {
-          get: (key: string) => redis.get(key),
-          smembers: async (key: string) => {
-            const hashes = await redis.smembers(key);
-            rotation = store.rotate(t1.token);
-            await rotation;
-            return hashes;
-          },
-          del: (...keys: string[]) => redis.del(...keys),
-        } as never,
-        ...LONG,
-      });
+      await redis.del(`session:${t1.sessionId}`);
 
-      await revoking.revoke(t1.token);
-      const rotated = await rotation;
-
-      expect(rotated).not.toBeNull();
+      expect(await store.rotate(t1.token)).toBeNull();
       expect(await store.isSessionLive(t1.sessionId)).toBe(false);
-      expect(await store.rotate(rotated?.token ?? '')).toBeNull();
     });
   });
 });
