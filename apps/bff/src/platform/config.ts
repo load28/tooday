@@ -60,19 +60,6 @@ export interface BffConfig {
   passwordHash: PasswordHashLimits;
   /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
   sessionCutoffCacheTtlMs: number;
-
-  // --- 쿠키 접두사 전환 (T052 B) ---
-  /**
-   * 전환기 옛 액세스·리프레시 쿠키 이름(접두사 없는 이름). 읽기 폴백과 제거에만 쓰고 새로 쓰지 않는다.
-   * 개발(이름 그대로)이나 테스트 설정에서는 null/생략.
-   */
-  legacyAccessCookieName?: string | null;
-  legacyRefreshCookieName?: string | null;
-  /**
-   * 옛 이름 쿠키를 인증(컨텍스트·SSE)에 읽을지 (T052 B). 기본 true.
-   * false여도 로그아웃·회전 때 옛 이름 제거와 CSRF 쿠키 존재 판별에는 옛 이름을 쓴다.
-   */
-  legacyCookieFallback: boolean;
 }
 
 export interface PasswordHashLimits {
@@ -319,12 +306,7 @@ function isBareOrigin(value: string): boolean {
 }
 
 export interface ConfigWarning {
-  code:
-    | 'TRUSTED_PROXY_HOPS_ZERO'
-    | 'RATE_LIMIT_IN_MEMORY'
-    | 'DATABASE_TLS_DISABLED'
-    | 'REDIS_TLS_DISABLED'
-    | 'LEGACY_COOKIE_FALLBACK_ENABLED';
+  code: 'TRUSTED_PROXY_HOPS_ZERO' | 'RATE_LIMIT_IN_MEMORY' | 'DATABASE_TLS_DISABLED' | 'REDIS_TLS_DISABLED';
   message: string;
 }
 
@@ -364,14 +346,6 @@ export function productionConfigWarnings(env: Record<string, string | undefined>
         'DATABASE_URL에 sslmode=require|verify-ca|verify-full이 없다 — DB 연결이 평문일 수 있다. 사설망이 아니면 TLS를 켜고, 강제하려면 BFF_REQUIRE_TLS_BACKENDS=true.',
     });
   }
-  // 기본 true — 전환기 기존 세션을 유지한다. 리프레시 절대 수명(기본 90일)이 지나면 false로 끈다.
-  if (readBooleanFlag(env, 'BFF_LEGACY_COOKIE_FALLBACK', true)) {
-    warnings.push({
-      code: 'LEGACY_COOKIE_FALLBACK_ENABLED',
-      message:
-        'BFF_LEGACY_COOKIE_FALLBACK이 켜져 있다 — 접두사 없는 옛 이름 쿠키(tooday_access/tooday_refresh)를 인증에 읽는다. 하위 도메인이 심은 옛 이름 쿠키로 세션이 고정될 수 있으니, 리프레시 토큰 수명(기본 90일)이 지난 뒤 BFF_LEGACY_COOKIE_FALLBACK=false로 끈다.',
-    });
-  }
   return warnings;
 }
 
@@ -380,21 +354,18 @@ const HOST_COOKIE_PREFIX = '__Host-';
 /** 프로덕션 기본값 — `__Host-`는 Secure·Path=/·Domain 없음을 브라우저가 강제해 하위 도메인의 쿠키 덮어쓰기(cookie tossing)를 막는다. */
 export const PRODUCTION_ACCESS_COOKIE = '__Host-tooday_at';
 export const PRODUCTION_REFRESH_COOKIE = '__Host-tooday_rt';
-/** 개발(http) 이름이자 T051까지의 프로덕션 이름 — 전환기에는 읽기 폴백·제거 대상으로만 남는다. */
-export const LEGACY_ACCESS_COOKIE = 'tooday_access';
-export const LEGACY_REFRESH_COOKIE = 'tooday_refresh';
+/** 개발(http) 이름 — 접두사 쿠키는 Secure여야 저장되므로 개발에서는 접두사 없이 쓴다. */
+export const DEVELOPMENT_ACCESS_COOKIE = 'tooday_access';
+export const DEVELOPMENT_REFRESH_COOKIE = 'tooday_refresh';
 
 interface CookieNames {
   accessCookieName: string;
   refreshCookieName: string;
-  legacyAccessCookieName: string | null;
-  legacyRefreshCookieName: string | null;
-  legacyCookieFallback: boolean;
 }
 
 function loadCookieNames(env: Record<string, string | undefined>, isProduction: boolean): CookieNames {
-  const access = nonEmpty(env.BFF_ACCESS_COOKIE) ?? (isProduction ? PRODUCTION_ACCESS_COOKIE : LEGACY_ACCESS_COOKIE);
-  const refresh = nonEmpty(env.BFF_REFRESH_COOKIE) ?? (isProduction ? PRODUCTION_REFRESH_COOKIE : LEGACY_REFRESH_COOKIE);
+  const access = nonEmpty(env.BFF_ACCESS_COOKIE) ?? (isProduction ? PRODUCTION_ACCESS_COOKIE : DEVELOPMENT_ACCESS_COOKIE);
+  const refresh = nonEmpty(env.BFF_REFRESH_COOKIE) ?? (isProduction ? PRODUCTION_REFRESH_COOKIE : DEVELOPMENT_REFRESH_COOKIE);
   for (const [envName, name] of [
     ['BFF_ACCESS_COOKIE', access],
     ['BFF_REFRESH_COOKIE', refresh],
@@ -411,14 +382,7 @@ function loadCookieNames(env: Record<string, string | undefined>, isProduction: 
   if (access === refresh) {
     throw new ConfigError('BFF_ACCESS_COOKIE와 BFF_REFRESH_COOKIE는 서로 달라야 한다.');
   }
-  return {
-    accessCookieName: access,
-    refreshCookieName: refresh,
-    // 제거·CSRF 판별용 이름은 플래그와 무관하게 프로덕션에 남긴다
-    legacyAccessCookieName: isProduction ? LEGACY_ACCESS_COOKIE : null,
-    legacyRefreshCookieName: isProduction ? LEGACY_REFRESH_COOKIE : null,
-    legacyCookieFallback: readBooleanFlag(env, 'BFF_LEGACY_COOKIE_FALLBACK', true),
-  };
+  return { accessCookieName: access, refreshCookieName: refresh };
 }
 
 /** 개발용 이메일 HMAC 기본값 — 프로덕션에서는 거부한다. */
