@@ -18,7 +18,7 @@ for dockerfile in apps/*/Dockerfile; do
   while IFS=: read -r line_no line; do
     found=$((found + 1))
     tag=""
-    if [[ "$line" =~ ^[[:space:]]*FROM[[:space:]]+oven/bun:([^[:space:]]+) ]]; then
+    if [[ "$line" =~ ^[[:space:]]*FROM[[:space:]]+oven/bun:([^@[:space:]]+) ]]; then
       tag="${BASH_REMATCH[1]}"
     fi
     if [[ "$tag" != "$version" && "$tag" != "$version"-* ]]; then

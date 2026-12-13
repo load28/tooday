@@ -3,7 +3,7 @@
 #   docker build -f apps/web/Dockerfile -t tooday-web .
 # BFF 주소는 빌드가 아니라 실행 시 환경 변수(BFF_PUBLIC_URL·BFF_INTERNAL_URL)로 정한다(T058) —
 # 같은 이미지를 환경마다 쓴다. 빌드 산출물은 Node로 실행한다(Bun은 react-dom 서버 번들 파싱에 실패한다, T058).
-FROM oven/bun:1.4.5 AS build
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY apps/bff/package.json apps/bff/
@@ -22,7 +22,7 @@ WORKDIR /app/apps/web
 ENV NITRO_PRESET=node-server
 RUN bun run build
 
-FROM node:24.24.0-slim AS runtime
+FROM node:24.24.0-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runtime
 ENV NODE_ENV=production \
     PORT=3000 \
     HOST=0.0.0.0
