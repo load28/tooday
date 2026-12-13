@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { RedisClient } from 'bun';
-import { createApp } from '#bff/app';
+import { createApp, SSE_LIMIT_RETRY_MS } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
@@ -189,7 +189,7 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     }
     // 각 인스턴스의 로컬 카운트는 상한 아래지만 합계가 찼다
     expect(a.sseConnections.count(await userIdOf(a.app, token))).toBeLessThan(config.sseMaxConnectionsPerUser);
-    expect((await open(b.app)).status).toBe(429);
+    expect(await (await open(b.app)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
     for (const stream of streams) await stream.cancel();
   });
 
