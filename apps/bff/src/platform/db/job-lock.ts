@@ -29,7 +29,6 @@ export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: (
   });
 }
 
-/** 주기 작업 실행기 — 기본은 그대로 실행, 배포 환경에서는 `withJobLock`으로 감싼다. */
 /** 주기 작업 실행기 — `withJobLock`으로 감싸 한 Pod에서만 돌린다. 잠금을 못 잡으면 조용히 건너뛴다. */
 export function lockedJobRunner(db: Kysely<DatabaseSchema>): JobRunner {
   return async (name, work) => {
