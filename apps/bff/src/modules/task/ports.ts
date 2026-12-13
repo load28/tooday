@@ -90,7 +90,7 @@ export interface ProjectTaskCounts {
 export interface ProjectStore {
   listByUser(userId: string): Promise<Project[]>;
   findById(input: { userId: string; id: string }): Promise<Project | null>;
-  create(input: CreateProjectInput): Promise<Project>;
+  create(input: CreateProjectInput): Promise<{ project: Project; syncSeq: number }>;
   changesSince(window: ChangeWindow): Promise<ProjectChange[]>;
 }
 

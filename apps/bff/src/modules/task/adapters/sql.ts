@@ -147,18 +147,18 @@ export class SqlProjectStore implements ProjectStore {
     return row ?? null;
   }
 
-  async create({ userId, id, name, color }: CreateProjectInput): Promise<Project> {
+  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
     return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
       // T066: 같은 클라이언트 ID의 재시도면 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
       if (id !== undefined) {
         const existing = await trx
           .selectFrom('projects')
-          .select(['id', 'name', 'color', 'user_id'])
+          .select(['id', 'name', 'color', 'user_id', 'sync_seq'])
           .where('id', '=', id)
           .executeTakeFirst();
         if (existing) {
           if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-          return { id: existing.id, name: existing.name, color: existing.color };
+          return { project: { id: existing.id, name: existing.name, color: existing.color }, syncSeq: existing.sync_seq };
         }
       }
       await assertBelowQuota(trx, 'projects', userId, this.quota);
@@ -175,7 +175,7 @@ export class SqlProjectStore implements ProjectStore {
           deleted_at: null,
         })
         .execute();
-      return project;
+      return { project, syncSeq: seq };
     });
   }
 

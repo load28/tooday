@@ -93,9 +93,9 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
     }),
 
     createProject: protectedProcedure.input(createProjectRequestSchema).mutation(async ({ ctx, input }) => {
-      const project = await projects.create({ userId: ctx.userId, ...input });
+      const created = await projects.create({ userId: ctx.userId, ...input });
       sync.notify(ctx.userId);
-      return { project };
+      return created;
     }),
 
     /** 프로젝트 목록 화면 — 프로젝트 라벨에 진행률(완료/전체)을 붙여 내려준다 */

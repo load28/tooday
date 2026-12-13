@@ -78,8 +78,8 @@ describe('SqlTombstonePruner (T052 C)', () => {
 
   it('살아 있는 태스크가 참조하는 프로젝트 tombstone은 남긴다(FK set null이 델타 밖 변경을 만들지 않게)', async () => {
     const { db, tasks, projects, pruner, user, exists } = await setup();
-    const referenced = await projects.create({ userId: user.id, name: '참조됨', color: 'blue' });
-    const orphan = await projects.create({ userId: user.id, name: '고아', color: 'mint' });
+    const { project: referenced } = await projects.create({ userId: user.id, name: '참조됨', color: 'blue' });
+    const { project: orphan } = await projects.create({ userId: user.id, name: '고아', color: 'mint' });
     await tasks.create({ userId: user.id, title: '참조하는 일', ...TASK, projectId: referenced.id });
     await db
       .updateTable('projects')
@@ -94,7 +94,7 @@ describe('SqlTombstonePruner (T052 C)', () => {
 
   it('프로젝트 tombstone을 지우면 sync_pruned_seq를 그 프로젝트의 seq로 올린다', async () => {
     const { db, projects, pruner, user, prunedSeq } = await setup();
-    const orphan = await projects.create({ userId: user.id, name: '고아', color: 'mint' });
+    const { project: orphan } = await projects.create({ userId: user.id, name: '고아', color: 'mint' });
     const { sync_seq } = await db
       .updateTable('projects')
       .set({ deleted_at: new Date(NOW - 40 * DAY_MS) })

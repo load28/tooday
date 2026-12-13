@@ -684,6 +684,28 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(full.projects).toEqual([{ ...project, syncSeq: 1, deleted: false }]);
     });
 
+    it('프로젝트 생성 응답은 그 프로젝트가 델타에 실린 seq를 주고 재시도도 같은 seq를 준다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      const id = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
+      const create = async () => {
+        const res = await app.request(
+          trpcPath('task.createProject'),
+          postJson({ input: { id, name: 'TooDay 앱', color: 'blue' }, headers: authHeader(token) }),
+        );
+        return unwrapTrpcData({ res, schema: v.object({ project: projectSchema, syncSeq: v.number() }) });
+      };
+
+      await createTask(app, token, TASK_INPUT);
+      const created = await create();
+      await createTask(app, token, TASK_INPUT);
+      expect(created).toEqual({ project: { id, name: 'TooDay 앱', color: 'blue' }, syncSeq: 2 });
+      expect(await create()).toEqual(created);
+      expect((await fetchChanges(app, token, 0)).projects).toEqual([
+        { id, name: 'TooDay 앱', color: 'blue', syncSeq: 2, deleted: false },
+      ]);
+    });
+
     it('limit을 주면 그만큼만 내려오고 이어받을 커서와 hasMore를 준다', async () => {
       const { app } = setup();
       const { token } = await signup(app);
