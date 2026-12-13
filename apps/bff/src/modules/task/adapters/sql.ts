@@ -78,18 +78,18 @@ interface TaskRow {
   version: number;
 }
 
-const TASK_PATCH_COLUMNS: { [K in keyof TaskPatch]-?: (patch: TaskPatch, now: Date) => Updateable<TasksTable> } = {
+const TASK_PATCH_COLUMNS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Updateable<TasksTable> } = {
   title: ({ title }) => (title === undefined ? {} : { title }),
   projectId: ({ projectId }) => (projectId === undefined ? {} : { project_id: projectId }),
   date: ({ date }) => (date === undefined ? {} : { date }),
   startAt: ({ startAt }) => (startAt === undefined ? {} : { start_at: startAt }),
   durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { duration_min: durationMin }),
-  status: ({ status }, now) => (status === undefined ? {} : { status, completed_at: status === 'done' ? now : null }),
+  status: ({ status }) => (status === undefined ? {} : { status }),
 };
 
-function toTaskColumns(patch: TaskPatch, now: Date): Updateable<TasksTable> {
+function toTaskColumns(patch: TaskPatch): Updateable<TasksTable> {
   return Object.values(TASK_PATCH_COLUMNS).reduce<Updateable<TasksTable>>(
-    (columns, toColumns) => Object.assign(columns, toColumns(patch, now)),
+    (columns, toColumns) => Object.assign(columns, toColumns(patch)),
     {},
   );
 }
@@ -310,7 +310,6 @@ export class SqlTaskStore implements TaskStore {
           position: orderKeyAfter(last),
           sync_seq: seq,
           deleted_at: null,
-          completed_at: null,
         })
         .returning(TASK_COLUMNS)
         .executeTakeFirstOrThrow();
@@ -324,7 +323,7 @@ export class SqlTaskStore implements TaskStore {
       const row = await trx
         .updateTable('tasks')
         .set((eb) => ({
-          ...toTaskColumns(patch, now),
+          ...toTaskColumns(patch),
           version: eb('version', '+', 1),
           updated_at: now,
           sync_seq: seq,

@@ -65,7 +65,6 @@ export interface TasksTable {
   sync_seq: Generated<number>;
   /** tombstone — 삭제도 델타에 실리도록 소프트 삭제. 읽기는 IS NULL만 */
   deleted_at: Date | null;
-  completed_at: Date | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
