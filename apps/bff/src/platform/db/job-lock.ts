@@ -3,12 +3,23 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 import type { JobRunner } from '#bff/platform/periodic-job';
 
 /**
- * 주기 작업 잠금의 advisory lock 네임스페이스(T059). 두 정수 키 형식을 써서 사용자별 쓰기 잠금
+ * 주기 작업·마이그레이션 잠금의 advisory lock 네임스페이스(T059, T175). 두 정수 키 형식을 써서 사용자별 쓰기 잠금
  * (`pg_advisory_xact_lock(hashtext(userId))`, 단일 bigint 키)과 키 공간이 겹치지 않게 한다.
  */
 export const JOB_LOCK_NAMESPACE = 7001;
 
 export type JobLockResult<T> = { ran: true; value: T } | { ran: false };
+
+export async function tryJobLock(conn: Kysely<DatabaseSchema>, name: string): Promise<boolean> {
+  const { rows } = await sql<{ locked: boolean }>`
+    select pg_try_advisory_lock(${JOB_LOCK_NAMESPACE}, hashtext(${name})) as locked
+  `.execute(conn);
+  return rows[0]?.locked === true;
+}
+
+export async function releaseJobLock(conn: Kysely<DatabaseSchema>, name: string): Promise<void> {
+  await sql`select pg_advisory_unlock(${JOB_LOCK_NAMESPACE}, hashtext(${name}))`.execute(conn);
+}
 
 /**
  * 여러 Pod 중 한 곳에서만 작업을 돌린다(T059). 풀에서 연결 하나를 예약해 세션 advisory lock을 시도하고,
@@ -17,14 +28,11 @@ export type JobLockResult<T> = { ran: true; value: T } | { ran: false };
  */
 export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: () => Promise<T>): Promise<JobLockResult<T>> {
   return db.connection().execute(async (conn) => {
-    const { rows } = await sql<{ locked: boolean }>`
-      select pg_try_advisory_lock(${JOB_LOCK_NAMESPACE}, hashtext(${name})) as locked
-    `.execute(conn);
-    if (!rows[0]?.locked) return { ran: false } as const;
+    if (!(await tryJobLock(conn, name))) return { ran: false } as const;
     try {
       return { ran: true, value: await work() } as const;
     } finally {
-      await sql`select pg_advisory_unlock(${JOB_LOCK_NAMESPACE}, hashtext(${name}))`.execute(conn);
+      await releaseJobLock(conn, name);
     }
   });
 }

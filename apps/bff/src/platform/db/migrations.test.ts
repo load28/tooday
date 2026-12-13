@@ -76,6 +76,7 @@ const SCHEMA_INDEXES = {
   tasks_deleted_at: 'CREATE INDEX tasks_deleted_at ON public.tasks USING btree (deleted_at) WHERE (deleted_at IS NOT NULL)',
   tasks_pkey: 'CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)',
   tasks_user_id_date_start_at: 'CREATE INDEX tasks_user_id_date_start_at ON public.tasks USING btree (user_id, date, start_at)',
+  tasks_user_id_position: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
   tasks_user_id_project_id_status:
     'CREATE INDEX tasks_user_id_project_id_status ON public.tasks USING btree (user_id, project_id, status)',
   tasks_user_id_sync_seq: 'CREATE INDEX tasks_user_id_sync_seq ON public.tasks USING btree (user_id, sync_seq)',
