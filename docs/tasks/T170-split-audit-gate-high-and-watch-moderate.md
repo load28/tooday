@@ -46,6 +46,7 @@
 ## 확인 못 한 것
 
 - 수동 실행: 이 환경의 GitHub 권한으로 `workflow_dispatch` 요청이 거부됐다(HTTP 403 "Resource not accessible by integration"). moderate 경로는 머지 뒤 첫 주간 실행이나 저장소 주인의 수동 실행에서 확인한다.
+- 주간·수동 실행과 main 푸시 실행이 겹칠 때 서로 취소되지 않는 것은 실제 실행으로 재현하지 못했다(수동 실행 요청이 403으로 거부돼 두 실행을 겹치게 띄울 수 없다). GitHub 문서의 동시성 그룹 동작에 근거한다.
 
 ## 완료 기준
 
