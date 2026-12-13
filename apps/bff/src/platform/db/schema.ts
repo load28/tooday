@@ -69,7 +69,7 @@ export interface TasksTable {
   updated_at: Generated<Date>;
 }
 
-/** 유저별 단조증가 동기화 시퀀스 — 발급은 platform/db/sync.ts의 withUserSyncSeq로만 */
+/** 유저별 단조증가 동기화 시퀀스 — 발급은 platform/db/sync.ts의 withUserSyncLock 안에서만 */
 export interface SyncCountersTable {
   user_id: string;
   seq: number;
