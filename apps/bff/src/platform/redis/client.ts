@@ -31,7 +31,8 @@ export function withCommandTimeout<T extends object>(client: T, timeoutMs: numbe
   return new Proxy(client, {
     get(target, prop) {
       const value = Reflect.get(target, prop, target);
-      if (typeof value !== 'function' || UNTIMED.has(prop)) return value;
+      if (typeof value !== 'function') return value;
+      if (UNTIMED.has(prop)) return value.bind(target);
       return (...args: unknown[]) => {
         const result: unknown = value.apply(target, args);
         if (!(result instanceof Promise)) return result;

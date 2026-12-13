@@ -23,4 +23,19 @@ describe('withCommandTimeout (T065)', () => {
     expect(client.sync()).toBe(42);
     expect(client.connected).toBe(true);
   });
+
+  it('연결 수명 메서드는 원래 객체에서 호출한다', () => {
+    class Client {
+      #open = true;
+      get open(): boolean {
+        return this.#open;
+      }
+      close(): void {
+        this.#open = false;
+      }
+    }
+    const client = new Client();
+    withCommandTimeout(client, 20).close();
+    expect(client.open).toBe(false);
+  });
 });

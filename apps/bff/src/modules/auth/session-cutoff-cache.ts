@@ -207,6 +207,10 @@ export class LruSessionCutoffCache implements SessionCutoffCache {
   }
 }
 
+export function createSessionCutoffCache({ redis, ttlMs }: { redis: RedisClient | null; ttlMs: number }): SessionCutoffCache {
+  return redis ? new RedisSessionCutoffCache(redis, ttlMs) : new LruSessionCutoffCache({ ttlMs });
+}
+
 export interface CachedSessionCutoffUserStoreOptions {
   logger?: Pick<Logger, 'warn' | 'error'>;
   /** 테스트에서 재시도 간격을 줄이기 위한 주입점 */
