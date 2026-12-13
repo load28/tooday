@@ -28,6 +28,9 @@ jobs:
       - name: Bun version (package.json · Dockerfile)
         run: scripts/ci/check-bun-version.sh
 
+      - name: Dockerfile base images (Dependabot)
+        run: scripts/ci/check-dockerfile-base-images.sh
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
