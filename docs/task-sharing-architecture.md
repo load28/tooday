@@ -16,10 +16,10 @@
 
 | 원리 | 위치 | 하는 일 |
 |------|------|---------|
-| scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncSeq` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
-| scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `schema.ts:52` | "몇 번째 변경인지"를 행에 박음 |
-| 커서 뒤(`sync_seq > cursor`)를 순서대로 | `adapters/sql.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
-| 스냅샷 upsert / tombstone remove | `use-task-sync.ts` `applyDelta` | 종류 판별 없이 최신 상태로 수렴 |
+| scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncLock` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
+| scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `platform/db/schema.ts` `TasksTable.sync_seq`·`ProjectsTable.sync_seq` | "몇 번째 변경인지"를 행에 박음 |
+| 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
+| 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
 
 핵심 성질:
 - 행당 **최신 스냅샷 하나**만 든다. 과거 상태·과거 seq는 안 남긴다(제자리 덮어쓰기).
@@ -44,7 +44,7 @@
 `snapshot`은 "즉시 표시 + 폴백"용이고, **진실은 라이브 태스크**다.
 ("신호는 힌트, 커서가 진실"과 같은 구조 — 여기선 "스냅샷은 폴백, 라이브가 진실")
 
-## 설계 결정 2 — 카드 렌더링은 기존 `applyDelta`와 같은 판정
+## 설계 결정 2 — 카드 렌더링은 기존 `applyTaskChanges`와 같은 판정
 
 임베드 카드는 종류(추가/수정/삭제)를 따지지 않고, `taskId`로 라이브를 조회해
 `sync_seq`로 신선도만 판정한다.
@@ -114,7 +114,7 @@ per-task는 미래 대비가 아니라 **롤업 커서를 풀어헤친 가장 �
 ### 나중에 (공유 모델 확정 후)
 
 - `share_grants` 류 접근권 테이블: `task_id | conversation_id | ...`
-- `withConversationSyncSeq` (= `withUserSyncSeq`를 scope만 바꿔 복제)
+- `withConversationSyncLock` (= `withUserSyncLock`을 scope만 바꿔 복제)
 - 참여자용 라이브 read 경로: `where user_id = 나` → `where 내가 접근권 있는 task`
 - 갱신 푸시를 개인 sync가 아니라 **대화 채널**로 fan-out
 
@@ -124,8 +124,8 @@ per-task는 미래 대비가 아니라 **롤업 커서를 풀어헤친 가장 �
 ### 지금 (미래를 안 막는 저비용 이음새)
 
 1. 임베드를 **값 복사로 박제하지 말 것** — 처음부터 `taskId` 참조 + 폴백 스냅샷으로.
-2. `withUserSyncSeq`를 지금처럼 **scope 하나에 깔끔히 묶인 형태**로 유지
-   (그대로 `withConversationSyncSeq`로 복제할 수 있게).
+2. `withUserSyncLock`을 지금처럼 **scope 하나에 깔끔히 묶인 형태**로 유지
+   (그대로 `withConversationSyncLock`으로 복제할 수 있게).
 3. 카드 신선도는 **같은 task의 `sync_seq`끼리만** 비교 — 유저 간 seq 절대값 비교는
    금지(각 scope가 각자 1,2,3…). 대화 단위 커서가 필요해지면 그때 도입.
 
