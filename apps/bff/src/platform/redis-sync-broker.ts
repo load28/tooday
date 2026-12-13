@@ -64,7 +64,7 @@ export interface RedisSyncBrokerDeps {
  * - 인스턴스당 구독 연결 1개를 모든 사용자가 공유한다(사용자 수만큼 SUBSCRIBE하지 않는다).
  * - 구독 연결이 끊겼다 다시 붙으면 SUBSCRIBE를 다시 걸고, 모든 로컬 구독자에게 신호를 1회 보낸다.
  *   끊긴 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
- * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE 최대 수명(15분)이 닫는다.
+ * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
  */
 export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   readonly instanceId: string;

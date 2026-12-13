@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, setSystemTime, spyOn } from 'bun:test';
 import {
   appConfigResponseSchema,
   authResponseSchema,
@@ -778,6 +778,52 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       } finally {
         random.mockRestore();
       }
+    });
+
+    async function pingOrCloseAfterRevision(app: TestApp, token: string, revise: () => unknown) {
+      jest.useFakeTimers();
+      try {
+        const res = await app.request(SYNC_EVENTS_PATH, { headers: authHeader(token) });
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error('SSE 본문이 없다');
+        const decoder = new TextDecoder();
+        let text = decoder.decode((await reader.read()).value);
+        expect(text).toStartWith('event: change');
+        for (let turn = 0; turn < 100 && jest.getTimerCount() === 0; turn += 1) await Promise.resolve();
+        expect(jest.getTimerCount()).toBe(1);
+        await revise();
+        jest.advanceTimersByTime(25_000);
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          text += decoder.decode(chunk.value, { stream: true });
+          if (text.includes('event: ping')) {
+            await reader.cancel();
+            return 'ping';
+          }
+        }
+        return 'closed';
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+
+    it('열린 SSE는 세션이 살아 있으면 핑을 보낸다', async () => {
+      const { app } = setup();
+      const { token } = await signup(app);
+      expect(await pingOrCloseAfterRevision(app, token, async () => {})).toBe('ping');
+    });
+
+    it('열린 SSE는 핑 차례에 세션을 다시 확인해, 그 세션이 로그아웃했으면 핑 대신 닫는다', async () => {
+      const { app } = setup();
+      const { token, refreshToken } = await signup(app);
+      const logout = () => app.request(trpcPath('auth.logout'), postJson({ input: { refreshToken } }));
+      expect(await pingOrCloseAfterRevision(app, token, logout)).toBe('closed');
+    });
+
+    it('열린 SSE는 핑 차례에 sessions_valid_after도 다시 확인해, 그보다 먼저 발급된 액세스의 스트림을 닫는다', async () => {
+      const { app, users } = setup();
+      const { token, user } = await signup(app);
+      const cutOff = () => users.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+      expect(await pingOrCloseAfterRevision(app, token, cutOff)).toBe('closed');
     });
 
     it('SSE 연결마다 최대 수명을 최대 10%까지 무작위로 줄여 닫는다', async () => {
