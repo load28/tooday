@@ -11,9 +11,21 @@
   Pod는 부팅 때 마이그레이션을 돌리지 않는다. 코드가 아는 마이그레이션이 DB에 빠져 있으면 기동을 거부한다.
   DB가 코드보다 앞선 것(롤링 중 옛 Pod 재시작)은 허용한다.
 - 마이그레이션 연결의 문장은 테이블·인덱스·행 등 데이터베이스 객체의 잠금을 3초까지만 기다린다(`lock_timeout`, `createPostgresMigrationDatabase`). 잠금을 기다리는 DDL 뒤에는
-  그 테이블을 읽고 쓰는 요청이 줄을 서기 때문이다. 3초를 넘기면 그 실행은 롤백되어 실패하고, Job이 `backoffLimit`만큼 다시 돈다.
+  그 테이블을 읽고 쓰는 요청이 줄을 서기 때문이다. 3초를 넘기면 그 마이그레이션은 실패하고, Job이 `backoffLimit`만큼 다시 돈다.
   동시 실행을 막는 Kysely의 마이그레이션 잠금은 이 값이 아니라 Kysely가 정한 시간(1시간)까지 기다린다.
 - 마이그레이션은 `apps/bff/src/platform/db/migrations.ts`에 이름순으로 추가한다. 이미 배포된 마이그레이션은 고치지 않는다.
+
+## 트랜잭션
+
+- 마이그레이션은 하나씩 자기 트랜잭션에서 적용한다(`migrateToLatest`). 하나가 실패하면 그 마이그레이션만 롤백되고,
+  앞서 성공한 마이그레이션은 이력에 남는다. 다음 실행은 실패한 마이그레이션부터 다시 한다.
+  Flyway의 기본값(`group=false`)과 같다.
+- 트랜잭션 안에서 돌 수 없는 문장(`CREATE INDEX CONCURRENTLY` 등)을 쓰는 마이그레이션은 `outsideTransaction: true`를 둔다.
+  Rails의 `disable_ddl_transaction!`, Flyway의 `executeInTransaction=false`에 해당한다. 이 마이그레이션은 문장 단위로 적용되므로
+  중간에 실패해도 앞 문장은 되돌아가지 않는다. 그래서 다시 실행해도 같은 결과가 나오게 쓴다.
+- `CREATE INDEX CONCURRENTLY`는 먼저 시작된 트랜잭션이 끝나기를 기다리고, 이 기다림에도 위 3초 `lock_timeout`이 걸린다.
+  실패하면 PostgreSQL은 INVALID 인덱스를 남긴다. 그래서 같은 이름을 `DROP INDEX CONCURRENTLY IF EXISTS`로 지운 뒤 만든다
+  (PostgreSQL 문서 "Building Indexes Concurrently").
 
 ## 확장 → 배포 → 축소 (expand / contract)
 

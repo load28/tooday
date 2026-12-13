@@ -3,6 +3,14 @@ import { sql } from 'kysely';
 import type { Migration, MigrationProvider } from 'kysely/migration';
 import { orderKeyAfter } from '#bff/platform/ordering';
 
+export interface AppMigration extends Migration {
+  readonly outsideTransaction?: true;
+}
+
+export interface AppMigrationProvider extends MigrationProvider {
+  getMigrations(): Promise<Record<string, AppMigration>>;
+}
+
 /**
  * 0001 — 초기 스키마 (PostgreSQL).
  *
@@ -321,8 +329,21 @@ const migration0009DropTaskCompletedAt: Migration = {
   },
 };
 
+const migration0010TasksUserIdPosition: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_position`.execute(db);
+    await sql`create index concurrently tasks_user_id_position on tasks (user_id, position)`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_position`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
-const MIGRATIONS: Record<string, Migration> = {
+const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
   '0002_fractional_position': migration0002FractionalPosition,
   '0003_sync': migration0003Sync,
@@ -332,10 +353,11 @@ const MIGRATIONS: Record<string, Migration> = {
   '0007_sessions_valid_after': migration0007SessionsValidAfter,
   '0008_tombstone_prune': migration0008TombstonePrune,
   '0009_drop_task_completed_at': migration0009DropTaskCompletedAt,
+  '0010_tasks_user_id_position': migration0010TasksUserIdPosition,
 };
 
-export class StaticMigrationProvider implements MigrationProvider {
-  async getMigrations(): Promise<Record<string, Migration>> {
+export class StaticMigrationProvider implements AppMigrationProvider {
+  async getMigrations(): Promise<Record<string, AppMigration>> {
     return MIGRATIONS;
   }
 }

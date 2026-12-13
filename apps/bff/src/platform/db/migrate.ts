@@ -1,19 +1,42 @@
 import type { Kysely } from 'kysely';
-import { Migrator } from 'kysely/migration';
-import { StaticMigrationProvider } from '#bff/platform/db/migrations';
+import { DEFAULT_MIGRATION_LOCK_TABLE, MIGRATION_LOCK_ID, Migrator } from 'kysely/migration';
+import { type AppMigrationProvider, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
+const MIGRATION_LOCK = { lockTable: DEFAULT_MIGRATION_LOCK_TABLE, lockRowId: MIGRATION_LOCK_ID };
+
 /**
- * 버전드 마이그레이션 실행. Migrator가 이력 테이블(kysely_migration)과
- * 잠금 테이블로 적용 여부·동시 실행을 관리하므로 부팅 시 항상 호출해도 안전하다.
+ * 버전드 마이그레이션 실행. Migrator가 이력 테이블(kysely_migration)로 적용 여부를 관리하므로
+ * 부팅 시 항상 호출해도 안전하다. 마이그레이션은 하나씩 따로 적용한다. `outsideTransaction`이면
+ * 트랜잭션 없이, 아니면 자기 트랜잭션 안에서 돈다. 실행 내내 Migrator의 잠금을 쥐어, 남은 목록을
+ * 읽은 뒤 다른 실행기가 끼어들어 다음 마이그레이션이 바뀌지 않게 한다.
  */
-export async function migrateToLatest(db: Kysely<DatabaseSchema>): Promise<{ applied: string[] }> {
-  const migrator = new Migrator({ db, provider: new StaticMigrationProvider() });
-  const { error, results } = await migrator.migrateToLatest();
-  if (error) {
-    throw error instanceof Error ? error : new Error(String(error));
-  }
-  return { applied: (results ?? []).filter((r) => r.status === 'Success').map((r) => r.migrationName) };
+export async function migrateToLatest(
+  db: Kysely<DatabaseSchema>,
+  provider: AppMigrationProvider = new StaticMigrationProvider(),
+): Promise<{ applied: string[] }> {
+  return db.connection().execute(async (conn) => {
+    const adapter = conn.getExecutor().adapter;
+    const migrator = new Migrator({ db: conn, provider });
+    await adapter.acquireMigrationLock(conn, MIGRATION_LOCK);
+    try {
+      const definitions = await provider.getMigrations();
+      const pending = (await migrator.getMigrations()).filter((m) => m.executedAt === undefined);
+      const applied: string[] = [];
+      for (const { name } of pending) {
+        const { error, results } = await migrator.migrateUp({
+          disableTransactions: definitions[name]?.outsideTransaction === true,
+        });
+        if (error) {
+          throw error instanceof Error ? error : new Error(String(error));
+        }
+        applied.push(...(results ?? []).filter((r) => r.status === 'Success').map((r) => r.migrationName));
+      }
+      return { applied };
+    } finally {
+      await adapter.releaseMigrationLock(conn, MIGRATION_LOCK);
+    }
+  });
 }
 
 /**
