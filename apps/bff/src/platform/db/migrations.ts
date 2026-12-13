@@ -311,6 +311,16 @@ const migration0008TombstonePrune: Migration = {
   },
 };
 
+const migration0009DropTaskCompletedAt: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('tasks').dropColumn('completed_at').execute();
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('tasks').addColumn('completed_at', 'timestamptz').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, Migration> = {
   '0001_init': migration0001Init,
@@ -321,6 +331,7 @@ const MIGRATIONS: Record<string, Migration> = {
   '0006_session_id': migration0006SessionId,
   '0007_sessions_valid_after': migration0007SessionsValidAfter,
   '0008_tombstone_prune': migration0008TombstonePrune,
+  '0009_drop_task_completed_at': migration0009DropTaskCompletedAt,
 };
 
 export class StaticMigrationProvider implements MigrationProvider {
