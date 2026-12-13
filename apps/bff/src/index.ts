@@ -5,11 +5,7 @@ import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
 import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
 import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
-import {
-  CachedSessionCutoffUserStore,
-  LruSessionCutoffCache,
-  RedisSessionCutoffCache,
-} from '#bff/modules/auth/session-cutoff-cache';
+import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
@@ -68,11 +64,9 @@ const passwordHasher = createBoundedPasswordHasher({
 });
 
 // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
-const sessionCutoffCache = config.redisUrl
-  ? new RedisSessionCutoffCache(createRedisClient(config.redisUrl), config.sessionCutoffCacheTtlMs)
-  : new LruSessionCutoffCache({ ttlMs: config.sessionCutoffCacheTtlMs });
+const sessionCutoffCache = createSessionCutoffCache({ redisUrl: config.redisUrl, ttlMs: config.sessionCutoffCacheTtlMs });
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
-logger.info('session_cutoff_cache_ready', { backend: config.redisUrl ? 'redis' : 'memory' });
+logger.info('session_cutoff_cache_ready', { backend: sessionCutoffCache.backend });
 const accessTokens = createAccessTokenService({
   secret: config.jwtSecret,
   previousSecret: config.jwtSecretPrevious,

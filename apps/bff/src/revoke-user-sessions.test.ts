@@ -1,0 +1,114 @@
+import { beforeEach, describe, expect, it } from 'bun:test';
+import type { Kysely } from 'kysely';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+
+const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+
+async function runRevokeSessions(args: string[], redisUrl: string | null) {
+  const child = Bun.spawn(['bun', 'src/revoke-user-sessions.ts', ...args], {
+    cwd: `${import.meta.dir}/..`,
+    env: { ...process.env, NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', DATABASE_URL: pgTestUrl, REDIS_URL: redisUrl ?? '' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  const messages = `${stdout}${stderr}`
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as { message: string }).message);
+  return { exitCode, messages };
+}
+
+async function signedUpUser(db: Kysely<DatabaseSchema>, email: string): Promise<string> {
+  return (await new SqlUserStore(db).create({ email, password: 'correct-horse-battery', name: 'n' })).id;
+}
+
+function describeRevokeSessions(
+  name: string,
+  redisUrl: () => string | null,
+  storeFor: (db: Kysely<DatabaseSchema>) => Promise<RefreshTokenStore>,
+) {
+  describe(name, () => {
+    let db: Kysely<DatabaseSchema>;
+    let refreshTokens: RefreshTokenStore;
+    beforeEach(async () => {
+      db = await testDatabase();
+      refreshTokens = await storeFor(db);
+    });
+
+    it('그 사용자의 세션을 모두 끝내고 sessions_valid_after를 찍는다. 다른 사용자의 세션은 그대로다', async () => {
+      const target = await signedUpUser(db, 'target@test.dev');
+      const other = await signedUpUser(db, 'other@test.dev');
+      const targetSessions = [await refreshTokens.issue(target), await refreshTokens.issue(target)];
+      const otherSession = await refreshTokens.issue(other);
+      const before = Math.floor(Date.now() / 1000);
+
+      const { exitCode, messages } = await runRevokeSessions([target], redisUrl());
+
+      expect(exitCode).toBe(0);
+      expect(messages).toContain('auth_sessions_revoked_by_operator');
+      for (const session of targetSessions) {
+        expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
+        expect(await refreshTokens.rotate(session.token)).toBeNull();
+      }
+      expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
+      expect(await refreshTokens.isSessionLive(otherSession.sessionId)).toBe(true);
+      expect(await new SqlUserStore(db).getSessionCutoff(other)).toEqual({ exists: true, validAfterSeconds: null });
+    });
+
+    it('인자가 UUID 하나가 아니면 아무것도 바꾸지 않고 1로 끝난다', async () => {
+      const target = await signedUpUser(db, 'target@test.dev');
+      const session = await refreshTokens.issue(target);
+
+      for (const args of [[], ['not-a-uuid'], [target, target]]) {
+        expect((await runRevokeSessions(args, redisUrl())).exitCode).toBe(1);
+      }
+      expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
+      expect(await new SqlUserStore(db).getSessionCutoff(target)).toEqual({ exists: true, validAfterSeconds: null });
+    });
+
+    it('없는 사용자면 1로 끝난다', async () => {
+      const { exitCode, messages } = await runRevokeSessions(['0190a000-0000-7000-8000-000000000009'], redisUrl());
+
+      expect(exitCode).toBe(1);
+      expect(messages).toEqual(['revoke_user_sessions_user_not_found']);
+    });
+  });
+}
+
+describeRevokeSessions(
+  '운영자 세션 폐기 도구 — PostgreSQL 저장소',
+  () => null,
+  async (db) => new SqlRefreshTokenStore({ db, ...TTL }),
+);
+
+describe.skipIf(!redisTestUrl)('운영자 세션 폐기 도구 — Redis 저장소', () => {
+  describeRevokeSessions(
+    'Redis 리프레시 저장소',
+    () => redisTestUrl,
+    async () => new RedisRefreshTokenStore({ redis: await testRedis(), ...TTL }),
+  );
+
+  it('다른 인스턴스가 읽는 sessions_valid_after 캐시도 새 값으로 바꾼다', async () => {
+    const db = await testDatabase();
+    const redis = await testRedis();
+    const target = await signedUpUser(db, 'target@test.dev');
+    const cache = new RedisSessionCutoffCache(redis, 30_000);
+    await cache.fill(target, { exists: true, validAfterSeconds: null });
+    const before = Math.floor(Date.now() / 1000);
+
+    expect((await runRevokeSessions([target], redisTestUrl)).exitCode).toBe(0);
+
+    expect((await cache.get(target))?.validAfterSeconds).toBeGreaterThanOrEqual(before);
+  });
+});

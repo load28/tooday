@@ -43,34 +43,23 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 ## 2. 세션 폐기
 
 세션 = 리프레시 토큰 계열(`sessionId`)이다. 액세스 토큰은 요청마다 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
-비밀번호 변경·모든 기기 로그아웃은 `users.sessions_valid_after`를 초 단위로 갱신해, 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 같은 기준으로 거부한다.
+비밀번호 변경·모든 기기 로그아웃·계정 삭제와 2.1의 운영자 도구는 같은 함수(`endUserSessions`)로 `users.sessions_valid_after`를 초 단위로 갱신한 뒤 그 사용자의 세션을 모두 폐기한다. 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 이 시각으로 거부한다.
 
 비밀번호 변경·모든 기기 로그아웃·계정 삭제는 `revoked` 메시지를 Redis pub/sub 채널 `sync`로 발행해, **모든 인스턴스**의 그 사용자 SSE(`/sync/events`) 연결을 즉시 끊는다(T052 A).
 
-> 주의: 아래 운영자 수동 폐기(SQL·`redis-cli`)는 이 브로드캐스트를 거치지 않는다. 이미 열린 SSE는 다음 핑(25초 간격)의 세션 확인에서 닫힌다. Redis pub/sub이 끊겨 있던 동안 발행된 폐기 알림도 마찬가지다.
+> 주의: 아래 운영자 폐기(2.1의 운영자 도구, 2.2의 SQL·`redis-cli`)는 이 브로드캐스트를 거치지 않는다. 이미 열린 SSE는 다음 핑(25초 간격)의 세션 확인에서 닫힌다. Redis pub/sub이 끊겨 있던 동안 발행된 폐기 알림도 마찬가지다.
 
 ### 2.1 사용자 단위
 
 - **사용자 본인이 하는 경우**
   - 설정 → 보안 → "모든 기기에서 로그아웃" (`auth.logoutAll`)
   - 또는 "비밀번호 변경" (`auth.changePassword`). 이 경우 이 기기는 새 세션으로 유지되고, 다른 기기는 모두 끊긴다.
-- **운영자가 하는 경우** (계정 탈취 신고 등): 아래 중 해당 저장소 하나를 쓴다. `<USER_ID>`는 users.id(UUID)다.
-  - **PostgreSQL** (`REDIS_URL` 미설정 시 기본)
-    - 앱의 회전·폐기와 같은 세션 잠금(`pg_advisory_xact_lock(7002, …)`)을 먼저 잡고 지운다. 잠금 없이 지우면 그 순간 진행 중이던 회전이 쓴 새 토큰이 남아 세션이 계속 살아 있다.
-    ```sql
-    BEGIN;
-    SELECT pg_advisory_xact_lock(7002, hashtext(session_id::text))
-    FROM (SELECT DISTINCT session_id FROM refresh_tokens WHERE user_id = '<USER_ID>') AS sessions;
-    DELETE FROM refresh_tokens WHERE user_id = '<USER_ID>';
-    COMMIT;
-    ```
-  - **Redis** (`REDIS_URL` 설정 시)
-    - 사용자 인덱스 `user-sessions:<USER_ID>`에 그 사용자의 세션 ID가 들어 있다.
-    - 이 인덱스는 T051 D를 배포한 뒤 발급·회전된 세션만 담는다. 배포 전에 발급되어 인덱스에 없는 토큰, 또는 폐기 중 경합으로 인덱스에서 빠진 토큰은 `users.sessions_valid_after`가 끊는다. changePassword·logoutAll이 이 시각(초 단위)을 찍으면, 그보다 이른 세션·액세스 토큰은 401이 된다. 그래도 전부 끊어야 하면 2.2의 전체 폐기를 쓴다.
-    - 앱의 `revokeAllForUser`와 같은 순서로 지운다 (`redis-cli`):
-      1. `SMEMBERS user-sessions:<USER_ID>` → 세션 ID 목록
-      2. 세션 ID마다 `SMEMBERS session:<SESSION_ID>` → 토큰 해시 목록, 해시마다 `DEL refresh:<HASH>`, 그다음 `DEL session:<SESSION_ID>`
-      3. `DEL user-sessions:<USER_ID>`
+- **운영자가 하는 경우** (계정 탈취 신고 등): BFF 이미지에 든 운영자 도구를 쓴다. `<USER_ID>`는 users.id(UUID)다.
+  ```sh
+  kubectl exec -n tooday deploy/bff -- bun run revoke-sessions <USER_ID>
+  ```
+  - 앱과 같은 설정(`DATABASE_URL`, `REDIS_URL`)으로 같은 저장소를 고르고, 앱과 같은 함수(`endUserSessions`)로 지운다. 세션 잠금·Redis 스크립트·사용자 인덱스 처리도 앱의 `revokeAllForUser` 그대로다.
+  - 성공하면 보안 이벤트 `auth_sessions_revoked_by_operator`를 남기고 0으로 끝난다. 인자가 UUID 하나가 아니거나 그 사용자가 없으면 아무것도 바꾸지 않고 1로 끝난다.
 - 끊은 뒤 사용자에게 비밀번호 변경을 안내한다. 비밀번호 재설정 메일은 아직 없다(T051 후속).
 
 ### 2.2 전체 (모든 사용자)
@@ -108,6 +97,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 | `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
+| `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)로 한 사용자의 세션을 모두 폐기 | `userId` |
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403) | `ip`, `requestId` |
 

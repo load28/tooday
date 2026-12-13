@@ -20,7 +20,8 @@ export type SecurityEventName =
   // T051 D — 계정 보호
   | 'auth_password_changed'
   | 'auth_logout_all'
-  | 'auth_account_deleted';
+  | 'auth_account_deleted'
+  | 'auth_sessions_revoked_by_operator';
 
 export interface SecurityEventFields {
   requestId?: string;
