@@ -34,6 +34,8 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     try {
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
       expect(shown.rows[0]?.statement_timeout).toBe('200ms');
+      const lock = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(db);
+      expect(lock.rows[0]?.lock_timeout).toBe('0');
       expect(sql`select pg_sleep(1)`.execute(db)).rejects.toThrow(/statement timeout/);
     } finally {
       await db.destroy();
