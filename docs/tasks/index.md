@@ -168,3 +168,4 @@
 | T145 | [오늘 화면의 구간 나누기를 한 번에](T145-group-today-tasks-by-section-in-one-pass.md) | 낮음 | ✅ 완료 |
 | T146 | [읽지 않는 tasks.completed_at 쓰기 제거 (컬럼 삭제 1단계)](T146-stop-writing-task-completed-at.md) | 낮음 | ✅ 완료 |
 | T147 | [T001~T009의 커밋 머리글을 main 해시로](T147-point-early-task-commit-headers-to-main.md) | 낮음 | ✅ 완료 |
+| T149 | [생성 재시도는 sync seq를 쓰지 않게](T149-issue-no-sync-seq-for-create-retries.md) | 낮음 | ✅ 완료 |

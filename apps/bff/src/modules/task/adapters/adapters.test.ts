@@ -122,6 +122,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(again).toEqual(first);
         expect(await projects.listByUser(USER_A)).toHaveLength(1);
       });
+
+      it('태스크 재시도는 sync 커서를 올리지 않는다', async () => {
+        const { tasks } = await setup();
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        expect(await tasks.syncCursor(USER_A)).toBe(1);
+      });
+
+      it('프로젝트 재시도도 sync 커서를 올리지 않는다', async () => {
+        const { projects, tasks } = await setup();
+        await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        expect(await tasks.syncCursor(USER_A)).toBe(1);
+      });
     });
 
     it('스냅샷 커서 이후의 수정·삭제를 놓치지 않고 사용자별로 격리한다', async () => {
@@ -518,7 +532,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).name).toBe('c');
       });
 
-      // PostgreSQL 풀에서는 withUserSyncSeq의 잠금이 검사·삽입을 직렬화하는지 여기서 검증된다.
+      // PostgreSQL 풀에서는 withUserSyncLock의 잠금이 검사·삽입을 직렬화하는지 여기서 검증된다.
       it('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
         const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
         const results = await Promise.allSettled(Array.from({ length: 8 }, () => tasks.create(TASK_INPUT)));
