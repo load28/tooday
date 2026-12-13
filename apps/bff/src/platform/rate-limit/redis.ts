@@ -1,5 +1,6 @@
 import type { RedisClient } from 'bun';
 import type { RateLimiter, RateLimitResult } from '#bff/platform/rate-limit/ports';
+import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
 /**
@@ -7,7 +8,7 @@ import { withTimeout } from '#bff/platform/timeout';
  * (INCR과 PEXPIRE 사이에 프로세스가 죽어 TTL 없는 키가 남는 일을 막는다.)
  * TTL이 없는 키(-1)를 만나면 방어적으로 다시 건다. 반환: { count, pttl }.
  */
-const HIT_SCRIPT = `
+const HIT_SCRIPT = redisScript(`
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then
   redis.call('PEXPIRE', KEYS[1], ARGV[1])
@@ -18,7 +19,7 @@ if ttl < 0 then
   ttl = tonumber(ARGV[1])
 end
 return { count, ttl }
-`;
+`);
 
 export const RATE_LIMIT_KEY_PREFIX = 'ratelimit:';
 
@@ -41,7 +42,7 @@ export class RedisRateLimiter implements RateLimiter {
 
   async hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
     const reply = await withTimeout(
-      this.redis.send('EVAL', [HIT_SCRIPT, '1', `${RATE_LIMIT_KEY_PREFIX}${key}`, String(windowMs)]),
+      HIT_SCRIPT.run((command, args) => this.redis.send(command, args), [`${RATE_LIMIT_KEY_PREFIX}${key}`], [String(windowMs)]),
       this.timeoutMs,
       () => new Error(`rate limit redis timeout (${this.timeoutMs}ms)`),
     );

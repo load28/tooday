@@ -11,6 +11,26 @@ describe('RedisSseSlotStore 응답 상한', () => {
   });
 });
 
+describe('RedisSseSlotStore 명령', () => {
+  it('잡기·연장은 스크립트를 EVALSHA로 보내고, 반납은 ZREM 그대로다', async () => {
+    const calls: Array<[string, string[]]> = [];
+    const store = new RedisSseSlotStore({
+      send: async (command: string, args: string[]) => {
+        calls.push([command, args]);
+        return 1;
+      },
+    });
+    expect(await store.acquire('u1', 'a', 3)).toBe(true);
+    await store.renew('u1', 'a');
+    await store.release('u1', 'a');
+    expect(calls.map(([command, args]) => [command, command === 'EVALSHA' ? args.slice(1) : args])).toEqual([
+      ['EVALSHA', ['1', 'sse:u1', 'a', '3', '60000']],
+      ['EVALSHA', ['1', 'sse:u1', 'a', '60000']],
+      ['ZREM', ['sse:u1', 'a']],
+    ]);
+  });
+});
+
 describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
   it('두 Pod가 같은 저장소를 쓰면 합계가 상한을 넘지 않는다', async () => {
     const redis = await testRedis();
