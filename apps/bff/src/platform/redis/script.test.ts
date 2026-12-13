@@ -30,6 +30,15 @@ describe('redisScript', () => {
     expect(calls[1]).toEqual(['EVAL', ['return 1', '1', 'k', 'a']]);
   });
 
+  it('NOSCRIPT 뒤 EVAL마저 실패하면 그 오류를 그대로 던지고 다시 보내지 않는다', async () => {
+    const { calls, send } = recordingSend((command) => {
+      if (command === 'EVALSHA') return noScript();
+      throw new Error('ERR Error running script');
+    });
+    await expect(redisScript('return 1').run(send, ['k'], ['a'])).rejects.toThrow('ERR Error running script');
+    expect(calls.map(([command]) => command)).toEqual(['EVALSHA', 'EVAL']);
+  });
+
   it('NOSCRIPT가 아닌 오류는 EVAL 없이 그대로 던진다', async () => {
     const { calls, send } = recordingSend(() => {
       throw new Error('ERR wrong number of arguments');

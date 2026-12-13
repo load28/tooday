@@ -65,3 +65,5 @@ some overheads in Redis." "Applications that use scripts should always call EVAL
   그대로 나가는지 더했다. 변이는 각각 실패했다: 항상 EVAL(8), 모든 오류에 EVAL(1), 되돌림 없음(23), sha256(2),
   rate-limit·session-cutoff·refresh 회전·sse 둘 다·sse 잡기만·sse 연장만을 옛 EVAL로(각 1). bff typecheck, `biome check`,
   lint:deps, bff 전체 테스트 633 pass / 0 fail / 0 skip(PG16·redis 7 로컬, 이 작업 전용 테스트 DB).
+- 2026-12-13: 리뷰 반영. NOSCRIPT 뒤 EVAL마저 실패하면 그 오류를 그대로 던지고 명령이 EVALSHA, EVAL 두 번뿐인지 보는 단위 테스트를
+  더했다. 되돌림 EVAL 오류를 삼키는 변이가 이 테스트로 실패한다. 코드는 바꾸지 않았다.
