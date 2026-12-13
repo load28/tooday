@@ -13,8 +13,8 @@
 - 사용자 전체 폐기(`revokeAllForUser`)는 잠금 없이 `DELETE FROM refresh_tokens WHERE user_id = …` 한 문장이었다.
   회전이 옛 행을 고친 뒤 커밋 전에 이 문장이 오면, 옛 행의 행 잠금을 기다렸다가 옛 행만 지운다. 새 행은 그 문장의 스냅샷 밖이라 남는다
   (PostgreSQL 문서 13.2.1 Read Committed: 각 문장은 시작 시점 스냅샷을 보고, `UPDATE`/`DELETE`는 잠긴 행을 기다린 뒤 그 행의 갱신본만 다시 평가한다).
-- 결과: 비밀번호 변경·모든 기기 로그아웃 직전의 회전이 세션 행을 남긴다. 앱 경로는 `users.sessions_valid_after`가 다음 refresh를 막지만,
-  남은 행 때문에 `isSessionLive`가 true라 그 세션의 액세스 토큰이 스윕 전까지 통과한다.
+- 결과: 비밀번호 변경·모든 기기 로그아웃 직전의 회전이 세션 행을 남긴다. 앱 경로는 `users.sessions_valid_after`가 그 세션의 refresh와
+  액세스(iat가 cutoff보다 이름)를 막지만(`session-liveness.ts`의 `verifyLiveSession`), 행이 남아 `isSessionLive`는 스윕 전까지 true다.
   `docs/security/incident-response.md` 2.1의 운영자 SQL은 cutoff도 찍지 않아, 계정 탈취 대응 중 공격자가 마침 회전하면 세션이 그대로 산다.
 - 재현(PG 16, main 5e721d2): 사용자 행을 `FOR UPDATE`로 잡아 두 회전을 `INSERT`의 외래 키 검사에서 멈추고 전체 폐기를 시작한 뒤 놓아주면,
   두 회전 모두 성공하고 새 토큰 2행이 남아 두 세션이 살아 있다.
@@ -54,3 +54,4 @@ Redis 어댑터는 바꾸지 않는다. 회전 Lua가 세션 키가 없으면 `r
 - 2026-12-13: 아키텍처 설계(45회차). 경합 재현, PostgreSQL 문서 13.2.1·13.3.5 확인, 런북 SQL의 잠금 키가 앱과 같음을 테스트로 확인했다.
 - 2026-12-13: 구현. 새 테스트 5회 반복 통과, 변이 4개 모두 실패, bff 전체 636 pass / 0 fail(PG 16 + Redis), `tsc --noEmit`·biome 통과.
   런북 SQL을 psql로 실행해 문법을 확인했다.
+- 2026-12-13: 아키텍처 대조 지적 반영. 배경의 앱 경로 피해 문장을 `verifyLiveSession`(iat가 cutoff보다 이르면 거부)에 맞게 고쳤다.
