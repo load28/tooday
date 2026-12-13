@@ -193,3 +193,4 @@
 | T170 | [의존성 감사를 머지 기준(high)과 주간 감시 기준(moderate)으로 나눈다](T170-split-audit-gate-high-and-watch-moderate.md) | 중간 | ✅ 완료 |
 | T171 | [회전과 세션 폐기가 겹치는 경우를 순서를 정해 테스트한다](T171-drive-rotate-revoke-interleavings-deterministically.md) | 중간 | ✅ 완료 |
 | T172 | [열린 SSE가 핑마다 세션을 다시 확인해, 폐기된 세션의 스트림을 닫는다](T172-recheck-session-at-every-sse-ping.md) | 중간 | ✅ 완료 |
+| T173 | [Redis 세션 폐기를 회전과 같은 Lua 함수로, 스크립트 한 번에 한다](T173-revoke-redis-session-in-one-script.md) | 낮음 | ✅ 완료 |
