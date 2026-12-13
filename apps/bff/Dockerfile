@@ -3,9 +3,8 @@
 #   docker build -f apps/bff/Dockerfile -t tooday-bff .
 # Bun이 TypeScript 소스를 그대로 실행한다. 같은 이미지가 서버(`bun src/index.ts`)와
 # 배포 전 마이그레이션 Job(`bun src/migrate.ts`)을 함께 맡는다.
-ARG BUN_VERSION=1.4.5
 
-FROM oven/bun:${BUN_VERSION} AS install
+FROM oven/bun:1.4.5 AS install
 WORKDIR /app
 # 워크스페이스 매니페스트만 먼저 복사해 의존성 레이어를 캐시한다
 COPY package.json bun.lock ./
@@ -16,7 +15,7 @@ COPY packages/shared/package.json packages/shared/
 # 운영 의존성만, 라이프사이클 스크립트(lefthook 설치 등) 없이
 RUN bun install --frozen-lockfile --production --ignore-scripts --filter '@tooday/bff'
 
-FROM oven/bun:${BUN_VERSION}-slim AS runtime
+FROM oven/bun:1.4.5-slim AS runtime
 # RDS 인증서 묶음 — DATABASE_URL의 sslmode=verify-full이 RDS 서버 인증서를 검증한다(T069).
 # RDS CA는 공개 신뢰 저장소에 없어 추가로 믿게 한다. 체크섬이 바뀌면(AWS가 묶음을 갱신하면) 빌드가 실패한다 —
 # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem 을 확인하고 값을 고친다.

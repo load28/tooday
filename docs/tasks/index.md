@@ -184,3 +184,4 @@
 | T161 | [app.test의 응답 검사가 스키마에 없는 키를 지우지 않고 잡게 한다](T161-fail-app-tests-on-response-keys-outside-schema.md) | 낮음 | ✅ 완료 |
 | T162 | [프로덕션 인증에서 접두사 없는 옛 이름 쿠키 경로를 지운다](T162-drop-unprefixed-legacy-auth-cookie-path.md) | 높음 | ✅ 완료 |
 | T163 | [BFF 런타임과 CI의 Bun을 보안 수정이 들어간 1.4.5로 올린다](T163-upgrade-bun-to-1-4-5.md) | 높음 | ✅ 완료 |
+| T164 | [Bun 버전을 package.json 한 곳에 두고 Dependabot이 Bun 베이스 이미지를 감시하게 한다](T164-declare-bun-version-once-and-watch-bun-image.md) | 중간 | ✅ 완료 |

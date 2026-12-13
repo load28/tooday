@@ -83,7 +83,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 2. **패치.**
    - 직접 의존성: `package.json` 범위를 고정 버전으로 올린 뒤 `bun install`.
    - 전이 의존성: 루트 `package.json`의 `overrides`에 패치 버전을 지정한 뒤 `bun install`. 이렇게 하면 `bun.lock` 변경이 가장 작다. `bun.lock`을 손으로 고치지 않는다.
-   - CI와 같은 bun 버전(`.github/workflows`의 `bun-version`)을 쓴다.
+   - CI와 같은 bun 버전(루트 `package.json`의 `packageManager`)을 쓴다.
 3. **검증.** `bun run lint && bun run lint:deps && bun run typecheck && bun run test && bun run build`, 그리고 audit을 다시 돌려 0건인지 확인한다.
 4. **배포.** 일반 리뷰를 거치되, 긴급하면 리뷰어 1명이 승인한 뒤 바로 배포한다.
 5. **사후.** 악용 가능성이 있었다면 4절로 로그를 확인하고, 필요하면 1·2절의 회전·폐기를 한다.
