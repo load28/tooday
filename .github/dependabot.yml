@@ -27,3 +27,18 @@ updates:
         update-types:
           - minor
           - patch
+
+  - package-ecosystem: docker
+    directories:
+      - /apps/bff
+      - /apps/web
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      oven-bun:
+        patterns:
+          - oven/bun
+        group-by: dependency-name
