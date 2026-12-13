@@ -170,16 +170,16 @@ describe('__Host- 인증 쿠키 (T052 B)', () => {
     ).toBe(401);
   });
 
-  it('접두사 없는 이름의 리프레시 쿠키로는 회전하지 않는다(세션 고정 경로 차단)', async () => {
-    const { app, config } = setup();
-    const { refreshToken } = await signup(app, 'fixation@tooday.app');
-    const res = await app.request(
-      trpcPath('auth.refresh'),
-      post({}, { Cookie: `${DEVELOPMENT_REFRESH_COOKIE}=${refreshToken}` }),
-    );
-    expect(res.status).toBe(401);
-    expect(res.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
-  });
+  it.each([DEVELOPMENT_REFRESH_COOKIE, 'tooday_rt'])(
+    '접두사 없는 이름(%s)의 리프레시 쿠키로는 회전하지 않는다(세션 고정 경로 차단)',
+    async (name) => {
+      const { app, config } = setup();
+      const { refreshToken } = await signup(app, `fixation-${name}@tooday.app`);
+      const res = await app.request(trpcPath('auth.refresh'), post({}, { Cookie: `${name}=${refreshToken}` }));
+      expect(res.status).toBe(401);
+      expect(res.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
+    },
+  );
 
   it('__Host- 리프레시 쿠키로 회전하면 새 이름 두 개만 쓰고, 함께 실린 접두사 없는 쿠키는 건드리지 않는다', async () => {
     const { app } = setup();
@@ -220,15 +220,18 @@ describe('__Host- 인증 쿠키 (T052 B)', () => {
     expect(res.status).toBe(403);
   });
 
-  it('SSE는 __Host- 액세스 쿠키만 읽는다', async () => {
+  it('SSE는 __Host- 액세스 쿠키로 연결된다', async () => {
     const { app } = setup();
     const { accessToken } = await signup(app, 'sse@tooday.app');
     const current = await app.request(SYNC_EVENTS_PATH, { headers: { Cookie: `${PRODUCTION_ACCESS_COOKIE}=${accessToken}` } });
     expect(current.status).toBe(200);
     await current.body?.cancel();
-    const unprefixed = await app.request(SYNC_EVENTS_PATH, {
-      headers: { Cookie: `${DEVELOPMENT_ACCESS_COOKIE}=${accessToken}` },
-    });
+  });
+
+  it.each([DEVELOPMENT_ACCESS_COOKIE, 'tooday_at'])('SSE는 접두사 없는 이름(%s) 액세스 쿠키를 읽지 않는다', async (name) => {
+    const { app } = setup();
+    const { accessToken } = await signup(app, `sse-${name}@tooday.app`);
+    const unprefixed = await app.request(SYNC_EVENTS_PATH, { headers: { Cookie: `${name}=${accessToken}` } });
     expect(unprefixed.status).toBe(401);
   });
 });

@@ -46,7 +46,8 @@ host-only 제거 Set-Cookie는 Domain 쿠키를 지우지 못해 심은 쿠키�
 - [x] 프로덕션 쿠키 설정에서 접두사 없는 리프레시 쿠키로 `auth.refresh`를 부르면 401이고 `__Host-` 제거 두 개만 내린다
 - [x] 인증·SSE는 `__Host-` 이름만 읽고, 로그인·회전·로그아웃은 `__Host-` 두 개만 쓰거나 지운다
 - [x] CSRF는 `__Host-` 리프레시 쿠키만 실린 Origin 없는 POST를 막는다
-- [x] 옛 이름 경로를 되살리는 변이 7개가 각각 `auth-cookie-prefix.test.ts`에서 1개 이상 실패한다
+- [x] 옛 이름 경로를 되살리는 변이 7개와 `__Host-`만 뗀 이름(`tooday_at`/`tooday_rt`)을 읽는 변이 3개가 각각
+  `auth-cookie-prefix.test.ts`에서 1개 이상 실패한다
 - [x] bff typecheck, `biome check`, lint:deps, bff 전체 테스트 skip 0 통과(PG_TEST_URL, REDIS_TEST_URL)
 
 ## 대화 기록
@@ -76,3 +77,6 @@ host-only 제거 Set-Cookie는 Domain 쿠키를 지우지 못해 심은 쿠키�
   옛 이름도 읽기 1 fail, 컨텍스트 액세스가 옛 이름도 읽기 1, `readAuthCookie` 폴백 3, SSE가 옛 이름도 읽기 1, CSRF 이름에서
   리프레시 빼기 1, 로그아웃이 옛 이름도 지우기 1, 회전 때 옛 이름 지우기 2.
 - 2026-12-13: 검증. bff typecheck, `biome check`, lint:deps 통과, bff 전체 632 pass / 0 skip / 0 fail(PG16·Redis 로컬, 전용 테스트 DB).
+- 2026-12-13: 리뷰 반영. 리프레시 회전·SSE 테스트가 개발 이름 하나만 봐서 `__Host-`만 뗀 이름을 읽는 변이가 0 fail이었다.
+  두 테스트가 개발 이름과 `tooday_rt`/`tooday_at`을 모두 보게 했다. 변이: 컨텍스트 리프레시가 `tooday_rt`도 읽기 1 fail,
+  `readAuthCookie`가 접두사 뗀 이름도 읽기 3, SSE가 `tooday_at`도 읽기 1. 앞의 변이 7개도 다시 돌려 같은 결과를 확인했다.
