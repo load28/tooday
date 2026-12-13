@@ -34,6 +34,23 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 `bun test --parallel`을 쓰지 않는다. `bunfig.toml`은 `linker = "isolated"` 한 줄이다. `bun.lock`(lockfileVersion 1)은
 그대로 읽힌다. bun:sqlite를 쓰지 않아 1.4.5의 SQLite 변경은 해당 없다.
 
+이 앱이 쓰는 표면에 걸리는 1.4 변경과 영향이 없는 이유:
+
+- 서버 종료: "server.stop() now closes idle keep-alive connections immediately. It resolves when the last connection has
+  closed." `apps/bff/src/index.ts`는 `server.stop(false)`와 함께 SSE를 `closeAll()`로 닫고, `shutdownTimeoutMs`가 지나면
+  `server.stop(true)`로 끊는다. 종료 상한은 그대로다.
+- pg TLS 연결: "tls.connect({ host, port }) without a servername now uses host for both SNI and the certificate identity check."
+  node-postgres 8.23.1(`lib/connection.js` `upgradeToSSL`)은 `host`를 넘기고, IP가 아니면 `servername = host`도 넣는다.
+  검증할 이름이 이미 정해져 있어 바뀌지 않는다.
+- 중복 헤더: "Duplicate headers on a fetch() response or a Bun.serve request are now joined with" 쉼표, "Set-Cookie still
+  comes back as separate values from getSetCookie()." BFF는 `fetch()`로 외부 응답을 읽지 않는다. 요청 `Cookie`는 브라우저가
+  한 줄로 보낸다(RFC 6265 §5.4). 응답 쪽은 Bun 1.4.4 `Bun.serve`를 curl로 확인했다: `set-cookie` 두 개는 따로 나가고 `Vary`만
+  합쳐진다. CI 테스트는 `app.fetch`를 직접 불러 이 경로를 타지 않는다.
+- 잘못된 framing: `Bun.serve`가 "answers 400 and closes the connection for more kinds of malformed Content-Length and
+  Transfer-Encoding headers." 핸들러 전에 막혀 요청 위장 방어가 강해지는 방향이다.
+- argon2: "Bun.password.hash() with argon2 now requires memoryCost of at least 8." BFF는 `Bun.password.hash(password)`를
+  기본 파라미터로 부른다(`apps/bff/src/modules/auth/password.ts`).
+
 기각한 대안: 1.3.14로만 올리기(GHSA-cf8x-9m69-3gg3 범위에 들어간다).
 
 바뀌지 않는 것: 앱 코드, `bun.lock`, `engines.bun`(`>=1.3.0`, 호환 하한), 웹 런타임 Node 24, setup-bun 액션 SHA,
@@ -43,6 +60,7 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 
 - 로컬 검증은 Bun 1.4.4로만 했다. 이 환경에서는 1.4.5 바이너리를 받을 수 없다. 1.4.5 검증은 PR CI에 맡긴다.
 - Docker 이미지 빌드는 PR에서 돌지 않는다(`images.yml`은 main push만). 머지 뒤 images 워크플로가 1.4.5 이미지를 빌드하는지 확인한다.
+- GitHub Pages 배포(`deploy-pages.yml`)도 main push에서만 돈다. 로컬 1.4.4 빌드는 통과했고, 머지 뒤 deploy-pages가 1.4.5로 빌드하는지 확인한다.
 - 운영 연결에서만 드러나는 위험 두 가지(추정). CI는 평문 PostgreSQL·Redis라 잡지 못한다. 머지 뒤 첫 배포에서 BFF 기동과 DB·Redis 연결을 확인한다.
   - BFF는 Bun `RedisClient`를 쓴다(`apps/bff/src/platform/redis/client.ts`). 1.3.14에서 "`RedisClient` TLS connections now
     properly verify hostnames against the server certificate"가 들어갔다. `REDIS_URL`의 호스트가 인증서 이름과 맞아야 한다.
@@ -54,8 +72,8 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 - [x] 저장소의 Bun 버전 선언 7곳이 모두 1.4.5다(`docs/tasks` 옛 기록 제외, grep으로 1.3.13 0건)
 - [x] frozen install, typecheck, `biome check`, lint:deps, bff 전체(skip 0), web·shared·design-guide 테스트 통과
 - [x] 이미지와 같은 `bun install --frozen-lockfile --production --ignore-scripts --filter '@tooday/bff'` 통과
-- [x] PR CI가 1.4.5로 모두 통과
-- [ ] 머지 뒤 images 워크플로 성공, 첫 배포에서 BFF 기동과 DB·Redis TLS 연결 확인
+- [x] PR CI 4개 잡 모두 통과, Bun을 쓰는 3개 잡(checks·test·audit)은 1.4.5로 실행
+- [ ] 머지 뒤 images·deploy-pages 워크플로 성공, 첫 배포에서 BFF 기동과 DB·Redis TLS 연결 확인
 
 ## 대화 기록
 
@@ -86,4 +104,5 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 - 2026-12-13: 구현. 버전 선언 7곳을 1.4.5로 바꿨다. 로컬 Bun 1.4.4로 검증했다: frozen install, typecheck, `biome check`,
   lint:deps 통과, bff 640 pass / 0 skip / 0 fail(PG16·Redis 로컬, 전용 테스트 DB), web 189·shared 21 pass, design-guide·web
   GitHub Pages 빌드 성공, `bun audit --prod --audit-level=high` 0건, 이미지와 같은 bff 운영 의존성 설치 성공.
-- 2026-12-13: PR CI가 Bun 1.4.5로 4개 잡 모두 통과했다(bff 640 pass / 0 skip). 아키텍처 대조에 따라 문서 경로를 `docs/security/incident-response.md`로 고쳤다.
+- 2026-12-13: PR CI 4개 잡이 모두 통과했고, Bun을 쓰는 3개 잡은 1.4.5로 돌았다(bff 640 pass / 0 skip). gitleaks 잡은 Bun을 쓰지 않는다. 아키텍처 대조에 따라 문서 경로를 `docs/security/incident-response.md`로 고쳤다.
+- 2026-12-13: 리뷰 반영. CI 범위를 실제대로 고치고, deploy-pages 머지 뒤 확인을 더하고, 이 앱이 쓰는 표면의 1.4 변경 5가지와 영향 없는 이유를 적었다(1.4 릴리스 노트 원문, pg 8.23.1 소스, Bun 1.4.4 `Bun.serve` curl 확인). main(T162)을 머지 커밋으로 받고 index를 T162, T163 순으로 맞췄다.
