@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import type { RefreshToken } from '#bff/modules/auth/ports';
 import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
@@ -188,15 +189,42 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
       expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
     });
 
-    it('회전과 폐기가 겹쳐도 폐기된 세션이 되살아나지 않는다', async () => {
-      const { refreshTokens } = await makeStores(LONG);
-      const user = await Promise.resolve({ id: USER_ID });
-      for (let i = 0; i < 10; i += 1) {
-        const t1 = await refreshTokens.issue(user.id);
-        const [rotated] = await Promise.all([refreshTokens.rotate(t1.token), refreshTokens.revoke(t1.token)]);
-        expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
-        if (rotated) expect(await refreshTokens.rotate(rotated.token)).toBeNull();
-      }
+    it('회전된 옛 토큰으로 폐기해도 회전이 만든 새 토큰까지 폐기된다', async () => {
+      const store = make(LONG);
+      const t1 = await store.issue(USER_ID);
+      const rotated = await store.rotate(t1.token);
+
+      await store.revoke(t1.token);
+
+      expect(rotated).not.toBeNull();
+      expect(await store.isSessionLive(t1.sessionId)).toBe(false);
+      expect(await store.rotate(rotated?.token ?? '')).toBeNull();
+    });
+
+    it('폐기가 세션의 토큰 목록을 읽은 뒤 회전이 끼어들어도 폐기된 세션이 되살아나지 않는다', async () => {
+      const store = make(LONG);
+      const t1 = await store.issue(USER_ID);
+      let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
+      const revoking = new RedisRefreshTokenStore({
+        redis: {
+          get: (key: string) => redis.get(key),
+          smembers: async (key: string) => {
+            const hashes = await redis.smembers(key);
+            rotation = store.rotate(t1.token);
+            await rotation;
+            return hashes;
+          },
+          del: (...keys: string[]) => redis.del(...keys),
+        } as never,
+        ...LONG,
+      });
+
+      await revoking.revoke(t1.token);
+      const rotated = await rotation;
+
+      expect(rotated).not.toBeNull();
+      expect(await store.isSessionLive(t1.sessionId)).toBe(false);
+      expect(await store.rotate(rotated?.token ?? '')).toBeNull();
     });
   });
 });

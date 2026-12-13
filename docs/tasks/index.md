@@ -191,3 +191,4 @@
 | T168 | [사용자 전체 폐기가 진행 중인 회전의 새 토큰을 놓치지 않게 한다](T168-revoke-every-session-under-its-lock.md) | 높음 | ✅ 완료 |
 | T169 | [베이스 이미지를 태그와 다이제스트로 고정한다](T169-pin-base-images-by-tag-and-digest.md) | 중간 | ✅ 완료 |
 | T170 | [의존성 감사를 머지 기준(high)과 주간 감시 기준(moderate)으로 나눈다](T170-split-audit-gate-high-and-watch-moderate.md) | 중간 | ✅ 완료 |
+| T171 | [회전과 세션 폐기가 겹치는 경우를 순서를 정해 테스트한다](T171-drive-rotate-revoke-interleavings-deterministically.md) | 중간 | ✅ 완료 |

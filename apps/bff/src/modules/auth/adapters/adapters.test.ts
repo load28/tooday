@@ -281,15 +281,17 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
       });
 
-      it('회전과 폐기가 겹쳐도 폐기된 세션이 되살아나지 않는다', async () => {
+      it('회전된 옛 토큰으로 폐기해도 회전이 만든 새 토큰까지 폐기된다', async () => {
         const { users, refreshTokens } = await make(LONG);
         const user = await users.create(INPUT);
-        for (let i = 0; i < 10; i += 1) {
-          const t1 = await refreshTokens.issue(user.id);
-          const [rotated] = await Promise.all([refreshTokens.rotate(t1.token), refreshTokens.revoke(t1.token)]);
-          expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
-          if (rotated) expect(await refreshTokens.rotate(rotated.token)).toBeNull();
-        }
+        const t1 = await refreshTokens.issue(user.id);
+        const rotated = await refreshTokens.rotate(t1.token);
+
+        await refreshTokens.revoke(t1.token);
+
+        expect(rotated).not.toBeNull();
+        expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
+        expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
       });
     });
 
