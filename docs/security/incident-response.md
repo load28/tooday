@@ -84,7 +84,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 
 ## 3. 의존성 긴급 패치
 
-1. **확인.** `bun audit --prod --audit-level=high`(CI `security.yml`과 같은 기준)로 영향 패키지와 경로를 본다. Dependabot 알림도 함께 본다.
+1. **확인.** `bun audit --prod --audit-level=moderate`(CI `security.yml`의 주간 감시 기준. PR·main 푸시는 high 이상만 실패한다)로 영향 패키지와 경로를 본다. Dependabot 알림도 함께 본다.
 2. **패치.**
    - 직접 의존성: `package.json` 범위를 고정 버전으로 올린 뒤 `bun install`.
    - 전이 의존성: 루트 `package.json`의 `overrides`에 패치 버전을 지정한 뒤 `bun install`. 이렇게 하면 `bun.lock` 변경이 가장 작다. `bun.lock`을 손으로 고치지 않는다.
