@@ -83,6 +83,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 2. **패치.**
    - 직접 의존성: `package.json` 범위를 고정 버전으로 올린 뒤 `bun install`.
    - 전이 의존성: 루트 `package.json`의 `overrides`에 패치 버전을 지정한 뒤 `bun install`. 이렇게 하면 `bun.lock` 변경이 가장 작다. `bun.lock`을 손으로 고치지 않는다.
+   - 루트 `bunfig.toml`의 `minimumReleaseAge`(259200초, 3일)는 공개된 지 3일이 안 된 버전을 받지 않는다. 버전을 정확히 적어도 막힌다. 패치 버전이 3일 안에 나왔으면 그 설치만 `--minimum-release-age 0`을 붙여 받는다(`bun install --minimum-release-age 0`, `bun update <패키지> --minimum-release-age 0`). Dependabot은 `bunfig.toml`을 읽지 않아 Dependabot PR은 이 제한을 받지 않는다.
    - CI와 같은 bun 버전(루트 `package.json`의 `packageManager`)을 쓴다.
 3. **검증.** `bun run lint && bun run lint:deps && bun run typecheck && bun run test && bun run build`, 그리고 audit을 다시 돌려 0건인지 확인한다.
 4. **배포.** 일반 리뷰를 거치되, 긴급하면 리뷰어 1명이 승인한 뒤 바로 배포한다.
