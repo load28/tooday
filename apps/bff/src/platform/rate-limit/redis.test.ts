@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { RATE_LIMIT_KEY_PREFIX, RedisRateLimiter } from '#bff/platform/rate-limit/redis';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { rejectionOf } from '#bff/platform/testing';
 
 describe('RedisRateLimiter — 응답 해석 (Redis 없이)', () => {
   it('EVALSHA 하나로 키·윈도를 넘기고 count/pttl로 판정한다', async () => {
@@ -25,7 +26,7 @@ describe('RedisRateLimiter — 응답 해석 (Redis 없이)', () => {
     const hanging = { send: () => new Promise(() => {}) };
     const limiter = new RedisRateLimiter(hanging as never, { timeoutMs: 20 });
     const startedAt = performance.now();
-    await expect(limiter.hit('k', 1, 1000)).rejects.toThrow(/timeout/);
+    expect(await rejectionOf(limiter.hit('k', 1, 1000))).toMatchObject({ message: 'rate limit redis timeout (20ms)' });
     expect(performance.now() - startedAt).toBeLessThan(500);
   });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { RedisCommandTimeoutError, withCommandTimeout } from '#bff/platform/redis/client';
+import { rejectionOf } from '#bff/platform/testing';
 
 describe('withCommandTimeout (T065)', () => {
   const fake = {
@@ -14,7 +15,7 @@ describe('withCommandTimeout (T065)', () => {
   });
 
   it('응답이 없으면 상한 뒤 던진다', async () => {
-    await expect(withCommandTimeout(fake, 20).hang()).rejects.toBeInstanceOf(RedisCommandTimeoutError);
+    expect(await rejectionOf(withCommandTimeout(fake, 20).hang())).toBeInstanceOf(RedisCommandTimeoutError);
   });
 
   it('동기 메서드와 속성은 건드리지 않는다', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { rejectionOf } from '#bff/platform/testing';
 import { withTimeout } from '#bff/platform/timeout';
 
 describe('withTimeout', () => {
@@ -13,7 +14,7 @@ describe('withTimeout', () => {
 
   it('상한까지 끝나지 않으면 timeoutError가 만든 오류를 던진다', async () => {
     const timeout = new Error('timeout');
-    await expect(withTimeout(new Promise<never>(() => {}), 0, () => timeout)).rejects.toBe(timeout);
+    expect(await rejectionOf(withTimeout(new Promise<never>(() => {}), 0, () => timeout))).toBe(timeout);
   });
 
   it('먼저 끝나면 타이머를 지워 상한 오류를 만들지 않는다', async () => {

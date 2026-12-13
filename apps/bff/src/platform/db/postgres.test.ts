@@ -4,6 +4,7 @@ import { loadConfig } from '#bff/platform/config';
 import { pendingMigrations } from '#bff/platform/db/migrate';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { rejectionOf } from '#bff/platform/testing';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
   it('statement·idle in transaction·connect 타임아웃을 풀 설정에 싣는다', () => {
@@ -36,7 +37,10 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       expect(shown.rows[0]?.statement_timeout).toBe('200ms');
       const lock = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(db);
       expect(lock.rows[0]?.lock_timeout).toBe('0');
-      expect(sql`select pg_sleep(1)`.execute(db)).rejects.toThrow(/statement timeout/);
+      expect(await rejectionOf(sql`select pg_sleep(1)`.execute(db))).toMatchObject({
+        code: '57014',
+        message: 'canceling statement due to statement timeout',
+      });
     } finally {
       await db.destroy();
     }
@@ -67,7 +71,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       await db.transaction().execute(async (trx) => {
         await sql`select 1 from tasks`.execute(trx);
         const exclusive = migration.transaction().execute((ddl) => sql`lock table tasks in access exclusive mode`.execute(ddl));
-        await expect(exclusive).rejects.toMatchObject({ code: '55P03' });
+        expect(await rejectionOf(exclusive)).toMatchObject({ code: '55P03' });
       });
     } finally {
       await migration.destroy();

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
+import { rejectionOf } from '#bff/platform/testing';
 
 describe('RedisSseSlotStore 응답 상한', () => {
   it('Redis 응답이 상한 안에 오지 않으면 잡기·연장·반납이 던진다', async () => {
     const store = new RedisSseSlotStore({ send: () => new Promise<never>(() => {}) }, { timeoutMs: 20 });
-    await expect(store.acquire('u1', 'a', 1)).rejects.toThrow('sse slot redis timeout');
-    await expect(store.renew('u1', 'a')).rejects.toThrow('sse slot redis timeout');
-    await expect(store.release('u1', 'a')).rejects.toThrow('sse slot redis timeout');
+    expect(await rejectionOf(store.acquire('u1', 'a', 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+    expect(await rejectionOf(store.renew('u1', 'a'))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+    expect(await rejectionOf(store.release('u1', 'a'))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
   });
 });
 

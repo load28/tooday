@@ -174,3 +174,4 @@
 | T151 | [마이그레이션 연결의 잠금 대기에 상한](T151-cap-migration-lock-waits.md) | 낮음 | ✅ 완료 |
 | T152 | [Redis Lua 스크립트를 EVALSHA로 실행](T152-run-redis-scripts-by-sha.md) | 낮음 | ✅ 완료 |
 | T153 | [공유 설계 문서의 코드 위치를 지금 코드와 맞춤](T153-point-task-sharing-design-at-current-sync-code.md) | 낮음 | ✅ 완료 |
+| T154 | [시한 테스트가 시한이 빠지면 멈추지 않고 제때 실패하게](T154-fail-deadline-tests-on-time.md) | 낮음 | ✅ 완료 |
