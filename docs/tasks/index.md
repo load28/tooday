@@ -190,3 +190,4 @@
 | T167 | [웹 런타임 Node 이미지를 정확한 버전으로 적어 Dependabot이 감시하게 한다](T167-pin-web-node-image-for-dependabot.md) | 중간 | ✅ 완료 |
 | T168 | [사용자 전체 폐기가 진행 중인 회전의 새 토큰을 놓치지 않게 한다](T168-revoke-every-session-under-its-lock.md) | 높음 | ✅ 완료 |
 | T169 | [베이스 이미지를 태그와 다이제스트로 고정한다](T169-pin-base-images-by-tag-and-digest.md) | 중간 | ✅ 완료 |
+| T171 | [회전과 세션 폐기가 겹치는 경우를 순서를 정해 테스트한다](T171-drive-rotate-revoke-interleavings-deterministically.md) | 중간 | ✅ 완료 |
