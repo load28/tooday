@@ -61,5 +61,5 @@ DDL은 ACCESS EXCLUSIVE 잠금을 잡는다. 이 잠금은 ACCESS SHARE와도 �
   10초 타임아웃으로 실패했다. bff typecheck, `biome check`(2파일), bff 전체 테스트 626개 중 594 pass / 32 skip(Redis) / 0 fail
   (PG16 로컬, 이 작업 전용 테스트 DB).
 - 2026-12-13: 리뷰 반영. 앱 연결 테스트에 `show lock_timeout`이 `0`인지 보는 단언을 더했다. `lock_timeout`을 공통
-  `databaseFromPool`로 옮기는 변이가 이 단언으로 실패한다. `db-migrations.md` 문장의 대상을 테이블 잠금으로 좁히고,
+  `databaseFromPool`로 옮기는 변이가 이 단언으로 실패한다. `db-migrations.md` 문장의 대상을 PostgreSQL 문서 표현대로 테이블·인덱스·행 등 데이터베이스 객체의 잠금으로 밝히고,
   Kysely의 마이그레이션 잠금은 Kysely가 정한 시간(1시간)까지 기다린다고 적었다.
