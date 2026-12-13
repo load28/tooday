@@ -137,7 +137,7 @@ export function createApp(deps: AppDeps) {
       cookieName: deps.config.accessCookieName,
     }),
     async (c) => {
-      const userId = c.get('auth').userId;
+      const { userId, isSessionStillLive } = c.get('auth');
       const deferOverLimit = (scope: 'instance' | 'global') => {
         logSecurityEvent(log, 'rate_limited', {
           ip: getClientIp(c, deps.config),
@@ -176,8 +176,8 @@ export function createApp(deps: AppDeps) {
           // 임대는 만료로 회수된다
         });
       };
-      // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 폐기된 세션의
-      // 스트림이 계속 열려 있지 않게. 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
+      // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 액세스 토큰이 만료된
+      // 스트림이 계속 열려 있지 않게(폐기된 세션은 핑마다 하는 세션 확인이 먼저 닫는다). 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
       const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
       const lifetimeMs = maxLifetimeMs - Math.floor(Math.random() * maxLifetimeMs * SSE_LIFETIME_JITTER_RATIO);
       return streamSSE(c, async (stream) => {
@@ -210,6 +210,7 @@ export function createApp(deps: AppDeps) {
             if (remaining <= 0) break;
             await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
             if (stream.aborted || Date.now() >= closeAt) break;
+            if (!(await isSessionStillLive())) break;
             await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
             if (holdsSlot && slots) slots.renew(userId, slotId).catch(() => {});
           }

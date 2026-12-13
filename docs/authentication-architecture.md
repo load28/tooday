@@ -83,8 +83,9 @@
 
 무상태 JWT는 그 자체로는 만료 전 무효화가 불가하다. 그래서 액세스 JWT에 **`sid`(OIDC
 세션 id 클레임)**를 심고, 매 요청 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
-(`session-liveness.ts`의 `verifyLiveSession` — tRPC 컨텍스트와 SSE 미들웨어가 공유). 로그아웃·
+(`session-liveness.ts` — tRPC 컨텍스트와 SSE 미들웨어가 공유). 로그아웃·
 재사용 탐지가 세션을 폐기하면 아직 만료 안 된 액세스도 **다음 요청에서 곧바로 거부**된다.
+열린 SSE는 핑(25초)마다 이 세션 확인(`isSessionStillLive`, 라이브니스·`sessions_valid_after`)을 다시 해, 폐기된 세션의 스트림을 닫는다.
 
 - **세션 = 리프레시 회전 계보.** 자기 리프레시 토큰으로 존재하며, 폐기되면 사라진다
   (`isSessionLive(sid)`). 조회처는 Redis `EXISTS`(인메모리, 1ms 미만) 또는 DB 인덱스 조회.
