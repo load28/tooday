@@ -28,6 +28,7 @@ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createEmailHasher } from '#bff/platform/security-events';
+import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 
@@ -46,10 +47,12 @@ function setup({
   rateLimits = {},
   overrides = {},
   sync,
+  sseSlots,
 }: {
   rateLimits?: Partial<RateLimitsConfig>;
   overrides?: Partial<BffConfig>;
   sync?: SyncBroker;
+  sseSlots?: SseSlotStore;
 } = {}) {
   const config: BffConfig = {
     port: 0,
@@ -109,6 +112,7 @@ function setup({
     logger,
     rateLimiters: { memory: limiter, open: limiter },
     sseConnections,
+    sseSlots,
   });
   return { app, config, lines, limiter, sseConnections };
 }
@@ -513,6 +517,20 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     expect(again.status).toBe(200);
     await again.body?.cancel();
   });
+
+  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려준다', async () => {
+    const fullSlots: SseSlotStore = {
+      acquire: async () => false,
+      renew: async () => {},
+      release: async () => {},
+    };
+    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots });
+    const { accessToken, user } = await nativeSignup(app);
+    expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
+    expect(sseConnections.count(user.id)).toBe(0);
+    const event = lines.find((l) => l.message === 'rate_limited');
+    expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
+  });
 });
 
 describe('보안 이벤트 로그', () => {
@@ -569,7 +587,7 @@ describe('보안 이벤트 로그', () => {
     expect(await over.text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
     await first.body?.cancel();
     const event = lines.find((l) => l.message === 'rate_limited');
-    expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH });
+    expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'instance' });
     expect(JSON.stringify(lines)).not.toContain(accessToken);
   });
 });
