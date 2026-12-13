@@ -8,7 +8,7 @@ pinned='^[^$@[:space:]]+:[A-Za-z0-9_][A-Za-z0-9_.-]*@sha256:[0-9a-f]{64}$'
 status=0
 found=0
 for dockerfile in apps/*/Dockerfile; do
-  stages=" "
+  unpulled=" scratch "
   while IFS=: read -r line_no line; do
     found=$((found + 1))
     read -r -a words <<< "$line"
@@ -24,11 +24,11 @@ for dockerfile in apps/*/Dockerfile; do
         break
       fi
     done
-    if [[ "$stages" != *" ${image,,} "* && ! "$image" =~ $pinned ]]; then
+    if [[ "$unpulled" != *" ${image,,} "* && ! "$image" =~ $pinned ]]; then
       echo "::error file=${dockerfile},line=${line_no}::베이스 이미지는 리터럴 '이미지:태그@sha256:다이제스트'로 적어야 한다 — 변수(ARG)는 Dependabot이 보지 못하고, 다이제스트가 없으면 같은 태그에 다른 내용이 올라와도 모른다: ${line}"
       status=1
     fi
-    [[ -n "$stage" ]] && stages+="${stage,,} "
+    [[ -n "$stage" ]] && unpulled+="${stage,,} "
   done < <(grep -inE '^[[:space:]]*FROM[[:space:]]' "$dockerfile" || true)
 done
 

@@ -27,11 +27,14 @@
   - `node:24.24.0-slim` `sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8`
 - `scripts/ci/check-bun-version.sh`: 태그를 `@` 앞까지만 읽는다(`oven/bun:([^@[:space:]]+)`).
 - `scripts/ci/check-dockerfile-base-images.sh`: 규칙을 하나로 바꾼다. `FROM` 줄의 이미지(`--` 플래그를 건너뛴 첫 단어)가
-  같은 파일에서 앞서 `AS`로 선언한 스테이지 이름(대소문자 무시)이 아니면, 리터럴 `이미지:태그@sha256:<64자 16진수>`여야 한다.
+  당겨오지 않는 이름(`scratch`, 같은 파일에서 앞서 `AS`로 선언한 스테이지 이름, 대소문자 무시)이 아니면,
+  리터럴 `이미지:태그@sha256:<64자 16진수>`여야 한다. 당겨오지 않는 이름은 파일마다 `scratch`로 시작하는 목록 하나에 모은다.
   - 변수(`$`)는 이 형식에 맞지 않으므로 T167의 검사를 포함한다. 태그 없이 다이제스트만 적은 이미지도 실패한다(Dependabot이 버전을 읽지 못한다).
-  - 스테이지 이름을 빼는 근거: Dockerfile reference `FROM` — `AS name`으로 붙인 이름은 뒤의 `FROM <name>`과 `COPY --from=<name>`에서
-    앞 스테이지를 가리킨다. 레지스트리에서 당겨오는 이미지가 아니므로 고정 대상이 아니다. 지금 쓰는 곳은 없지만, 빼지 않으면 지금 통과하는
-    `FROM <앞 스테이지>`가 새 규칙에서 막힌다.
+  - 당겨오지 않는 이름을 빼는 근거: 레지스트리에서 당겨오는 이미지가 아니라 다이제스트로 고정할 수 없다. 지금 쓰는 곳은 없지만,
+    빼지 않으면 T167 검사에서 통과하던 `FROM scratch`와 `FROM <앞 스테이지>`가 새 규칙에서 막힌다.
+    - `scratch`: Docker 공식 문서 Base images "Create a minimal base image using scratch" — 예약된 최소 이미지이고, 당겨오거나 실행하거나
+      그 이름으로 태그할 수 없다.
+    - 스테이지 이름: Dockerfile reference `FROM` — `AS name`으로 붙인 이름은 뒤의 `FROM <name>`과 `COPY --from=<name>`에서 앞 스테이지를 가리킨다.
   - `test.yml` 단계 이름("Dockerfile base images (Dependabot)")과 위치는 그대로다.
 - 근거
   - Docker 공식 Build best practices "Pin base image versions": 태그는 바뀔 수 있고, `FROM alpine:3.21@sha256:…`처럼 다이제스트로
@@ -67,9 +70,11 @@
 - 2026-12-13: 아키텍처 설계(45회차). Docker Build best practices, Dockerfile reference `FROM`, dependabot-core docker 파서·update_checker,
   Docker Hub 태그 다이제스트를 확인했다.
 - 2026-12-13: 구현. 다이제스트 3개를 다시 확인했다(위 작업 내용, 10:19 UTC). 검증: `check-dockerfile-base-images.sh` exit 0
-  ("4곳이 모두 태그와 다이제스트로 고정"), `check-bun-version.sh` exit 0(3곳). 임시 폴더 복사본에 변이를 하나씩 넣어 18가지를 돌렸다.
+  ("4곳이 모두 태그와 다이제스트로 고정"), `check-bun-version.sh` exit 0(3곳). 임시 폴더 복사본에 변이를 하나씩 넣어 18가지를 돌렸다(`T169-mutations.sh`).
   기준 2개, `--platform=$BUILDPLATFORM` 뒤 고정 이미지, 앞 스테이지 재사용(대소문자 같음·다름), `tag@digest`의 bun 검사는 exit 0.
   다이제스트 제거(web runtime·bff install·bff runtime 각각 한 줄만), 태그 없는 다이제스트, 짧은 다이제스트, 한 글자 긴 다이제스트,
   변수 이미지+다이제스트, `--platform` 뒤 미고정, 소문자 `from` 미고정, 아직 선언하지 않은 스테이지 이름, 다이제스트 붙은 bun 버전 불일치,
   `check-bun-version.sh`를 옛 정규식으로 되돌림은 exit 1.
-- 2026-12-13: 리뷰 반영. 배경의 T167 인용을 원문 그대로 고쳤다. 코드는 그대로다.
+- 2026-12-13: 리뷰 반영. 배경의 T167 인용을 원문 그대로 고쳤다. `FROM scratch`가 T167 검사에서는 통과하는데 새 규칙에서 막히던 것을,
+  스테이지 이름과 같은 근거로 당겨오지 않는 이름 목록의 시작 값에 넣어 고쳤다(변수 `stages` → `unpulled`). 변이 2가지를 더했다:
+  `FROM scratch AS out` exit 0, 같은 입력에 목록 시작 값에서 `scratch`를 뺀 검사 exit 1. 20가지 모두 기대대로다.
