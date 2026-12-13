@@ -34,6 +34,8 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     try {
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
       expect(shown.rows[0]?.statement_timeout).toBe('200ms');
+      const lock = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(db);
+      expect(lock.rows[0]?.lock_timeout).toBe('0');
       expect(sql`select pg_sleep(1)`.execute(db)).rejects.toThrow(/statement timeout/);
     } finally {
       await db.destroy();
@@ -52,6 +54,25 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       await db.destroy();
     }
   });
+
+  it('마이그레이션 전용 연결은 다른 트랜잭션이 쥔 잠금을 lock_timeout까지만 기다린다', async () => {
+    const db = await testDatabase();
+    const migration = createPostgresMigrationDatabase({
+      url: pgTestUrl,
+      timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    });
+    try {
+      const shown = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(migration);
+      expect(shown.rows[0]?.lock_timeout).toBe('3s');
+      await db.transaction().execute(async (trx) => {
+        await sql`select 1 from tasks`.execute(trx);
+        const exclusive = migration.transaction().execute((ddl) => sql`lock table tasks in access exclusive mode`.execute(ddl));
+        await expect(exclusive).rejects.toMatchObject({ code: '55P03' });
+      });
+    } finally {
+      await migration.destroy();
+    }
+  }, 10_000);
 });
 
 describe('pendingMigrations (T057)', () => {

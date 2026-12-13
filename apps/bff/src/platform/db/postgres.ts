@@ -31,14 +31,24 @@ export function createPostgresDatabase(options: {
   poolSize: number;
   timeouts: PgTimeoutsConfig;
 }): Kysely<DatabaseSchema> {
-  const pool = new pg.Pool(buildPoolConfig(options));
-  return new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool }) });
+  return databaseFromPool(buildPoolConfig(options));
 }
+
+function databaseFromPool(config: pg.PoolConfig): Kysely<DatabaseSchema> {
+  return new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool: new pg.Pool(config) }) });
+}
+
+const MIGRATION_LOCK_TIMEOUT_MS = 3_000;
 
 /**
  * 마이그레이션 전용 단일 연결 DB — 대형 테이블 DDL이 statement_timeout(요청 경로용)에
- * 끊기지 않도록 statement_timeout만 0(무제한)으로 둔다. 사용 후 destroy()로 닫는다.
+ * 끊기지 않도록 statement_timeout은 0(무제한)으로 둔다. 잠금 대기는 lock_timeout으로 끊는다 —
+ * 기다리는 DDL 뒤에 그 테이블의 요청이 줄을 서므로, 오래 못 잡으면 포기하고 Job 재시도에 맡긴다.
+ * 사용 후 destroy()로 닫는다.
  */
 export function createPostgresMigrationDatabase(options: { url: string; timeouts: PgTimeoutsConfig }): Kysely<DatabaseSchema> {
-  return createPostgresDatabase({ url: options.url, poolSize: 1, timeouts: { ...options.timeouts, statementTimeoutMs: 0 } });
+  return databaseFromPool({
+    ...buildPoolConfig({ url: options.url, poolSize: 1, timeouts: { ...options.timeouts, statementTimeoutMs: 0 } }),
+    lock_timeout: MIGRATION_LOCK_TIMEOUT_MS,
+  });
 }
