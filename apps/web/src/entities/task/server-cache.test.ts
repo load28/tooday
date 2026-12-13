@@ -64,7 +64,7 @@ function server() {
       return { task: value };
     }),
     create: vi.fn(async (input) => ({ task: { ...task, ...input, id: 'new' } })),
-    createProject: vi.fn(async (input) => ({ project: { ...input, id: 'new-project' } })),
+    createProject: vi.fn(async (input) => ({ project: { ...input, id: 'new-project' }, syncSeq: ++cursor })),
     remove: vi.fn(async (id) => {
       const row = rows.get(id);
       if (row) rows.set(id, { ...row, deleted: true, version: row.version + 1, syncSeq: ++cursor });
@@ -493,6 +493,26 @@ describe('공용 Task 데이터', () => {
     await Promise.all([mutation, pulling]);
     expect(data.tasks.get(task.id)).toMatchObject({ title: '더 새로운 원격 변경', status: 'doing', version: 3 });
   });
+  it('늦게 온 프로젝트 생성 응답이 먼저 반영된 더 새 원격 변경을 되돌리지 않는다', async () => {
+    const remote = server();
+    const created: Project = { id: 'p2', name: '새 프로젝트', color: 'mint' };
+    const response = deferred<{ project: Project; syncSeq: number }>();
+    remote.transport.createProject = vi.fn(() => response.promise);
+    const data = make(remote.transport);
+    await data.preload(week);
+    const creating = data.commands.createProject(created);
+    await vi.waitFor(() => expect(remote.transport.createProject).toHaveBeenCalled());
+    remote.transport.changes = vi.fn(async () => ({
+      tasks: [],
+      projects: [{ ...created, name: '다른 기기의 이름', syncSeq: 3, deleted: false }],
+      cursor: 3,
+      hasMore: false,
+    }));
+    await data.pull();
+    response.resolve({ project: created, syncSeq: 2 });
+    await creating;
+    expect(data.projects.get('p2')).toMatchObject({ name: '다른 기기의 이름' });
+  });
   it('시간만 바꿀 때 아직 받지 못한 원격 날짜 변경을 덮어쓰지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -586,6 +606,37 @@ describe('프로젝트 집계', () => {
       unsubscribe();
       focusManager.setFocused(undefined);
       onlineManager.setOnline(true);
+    }
+  });
+
+  it('내가 만든 프로젝트가 델타로 돌아오면 생성이 다시 부른 집계를 또 부르지 않고, 그 뒤 다른 기기의 변경은 다시 부른다', async () => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    const data = make(remote.transport);
+    await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+    const { unsubscribe } = watchSummaries(data);
+    try {
+      const created = await data.commands.createProject({ name: '새 프로젝트', color: 'mint' });
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(2));
+      remote.transport.changes = vi.fn(async () => ({
+        tasks: [],
+        projects: [{ ...created, syncSeq: 2, deleted: false }],
+        cursor: 2,
+        hasMore: false,
+      }));
+      await data.pull();
+      await settled();
+      expect(summaries).toHaveBeenCalledTimes(2);
+      remote.transport.changes = vi.fn(async () => ({
+        tasks: [],
+        projects: [{ ...created, name: '다른 기기의 이름', syncSeq: 3, deleted: false }],
+        cursor: 3,
+        hasMore: false,
+      }));
+      await data.pull();
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(3));
+    } finally {
+      unsubscribe();
     }
   });
 

@@ -77,6 +77,7 @@ export function createTaskServerCache(
   const acquisitions = new WeakMap<LoadSubsetOptions, ScopeEntry>();
   const versions = new Map<string, number>();
   const reportedVersions = new Map<string, number>();
+  const reportedProjectSeqs = new Map<string, number>();
   const taskKeys = new Set<string>();
   const projectKeys = new Set<string>();
   const projectSeqs = new Map<string, number>();
@@ -112,6 +113,10 @@ export function createTaskServerCache(
 
   function isUnreported({ id, version }: { id: string; version: number }): boolean {
     return version > (reportedVersions.get(id) ?? 0);
+  }
+
+  function isUnreportedProject({ id, syncSeq }: ProjectChange): boolean {
+    return syncSeq > (reportedProjectSeqs.get(id) ?? 0);
   }
 
   function report({ id, version }: { id: string; version: number }) {
@@ -247,7 +252,7 @@ export function createTaskServerCache(
             continue;
           }
           assertActive();
-          changed ||= delta.projects.length > 0 || delta.tasks.some(isUnreported);
+          changed ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
           await applyTaskChanges(delta.tasks);
           await applyProjectChanges(delta.projects, delta.cursor);
           // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
@@ -520,7 +525,6 @@ export function createTaskServerCache(
     projects,
     transport,
     signal: abort.signal,
-    invalidateAggregates,
     async retain() {
       assertActive();
       // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
@@ -554,7 +558,12 @@ export function createTaskServerCache(
       report(removal);
     },
     // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
-    applyProject: (project) => applyProjects([project], cursor ?? 0),
+    confirmProject(project, syncSeq) {
+      const applied = applyProjects([project], syncSeq);
+      reportedProjectSeqs.set(project.id, syncSeq);
+      invalidateAggregates();
+      return applied;
+    },
   });
 
   return {

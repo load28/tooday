@@ -180,3 +180,4 @@
 | T157 | [마이그레이션이 만든 인덱스·제약을 정의까지 테스트로 고정](T157-pin-migrated-indexes-and-constraints.md) | 낮음 | ✅ 완료 |
 | T158 | [프로젝트 생성 응답에 그 행의 sync seq를 싣는다](T158-return-created-project-sync-seq.md) | 중간 | ✅ 완료 |
 | T159 | [SSE 상한 초과 경로의 연결 수 반환과 보안 로그 scope를 테스트로 고정](T159-pin-sse-over-limit-lease-return-and-log-scope.md) | 낮음 | ✅ 완료 |
+| T160 | [웹이 프로젝트 생성 응답의 seq로 자기 생성을 알아본다](T160-recognize-own-project-creation-by-sync-seq.md) | 중간 | ✅ 완료 |
