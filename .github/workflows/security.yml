@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-${{ github.ref }}
+  group: security-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -35,9 +35,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # 런타임 의존성의 high/critical 취약점이 있으면 실패한다
+      # 런타임 의존성 취약점 — PR·main 푸시는 high/critical이면 실패하고(머지 기준), 주간·수동 실행은 moderate 이상이면 실패한다(감시 기준)
       - name: Audit production dependencies
-        run: bun audit --prod --audit-level=high
+        env:
+          AUDIT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'moderate' || 'high' }}
+        run: bun audit --prod --audit-level="$AUDIT_LEVEL"
 
   secrets:
     name: Secret scan (gitleaks)
