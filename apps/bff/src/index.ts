@@ -64,7 +64,10 @@ const passwordHasher = createBoundedPasswordHasher({
 });
 
 // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
-const sessionCutoffCache = createSessionCutoffCache({ redisUrl: config.redisUrl, ttlMs: config.sessionCutoffCacheTtlMs });
+const sessionCutoffCache = createSessionCutoffCache({
+  redis: config.redisUrl ? createRedisClient(config.redisUrl) : null,
+  ttlMs: config.sessionCutoffCacheTtlMs,
+});
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
 logger.info('session_cutoff_cache_ready', { backend: sessionCutoffCache.backend });
 const accessTokens = createAccessTokenService({
@@ -77,7 +80,7 @@ const {
   backend,
   needsExpirySweep,
 } = createRefreshTokenStore({
-  redisUrl: config.redisUrl,
+  redis: config.redisUrl ? createRedisClient(config.redisUrl) : null,
   db,
   idleTtlMs: config.refreshIdleTtlMs,
   absoluteTtlMs: config.refreshAbsoluteTtlMs,

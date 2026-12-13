@@ -7,6 +7,7 @@ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig } from '#bff/platform/config';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { createLogger } from '#bff/platform/logging';
+import { createRedisClient } from '#bff/platform/redis/client';
 import { logSecurityEvent } from '#bff/platform/security-events';
 
 const config = loadConfig();
@@ -19,16 +20,17 @@ if (!args.success) {
 const [userId] = args.output;
 
 const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: 1, timeouts: config.pgTimeouts });
+const redis = config.redisUrl ? createRedisClient(config.redisUrl) : null;
 try {
   if (await new SqlUserReader(db).findById(userId)) {
     await endUserSessions({
       users: new CachedSessionCutoffUserStore(
         new SqlUserStore(db),
-        createSessionCutoffCache({ redisUrl: config.redisUrl, ttlMs: config.sessionCutoffCacheTtlMs }),
+        createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs }),
         { logger },
       ),
       refreshTokens: createRefreshTokenStore({
-        redisUrl: config.redisUrl,
+        redis,
         db,
         idleTtlMs: config.refreshIdleTtlMs,
         absoluteTtlMs: config.refreshAbsoluteTtlMs,
@@ -45,5 +47,6 @@ try {
   logger.error('revoke_user_sessions_failed', { userId, message: error instanceof Error ? error.message : String(error) });
   process.exitCode = 1;
 } finally {
+  redis?.close();
   await db.destroy();
 }

@@ -2,7 +2,6 @@ import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
 import type { Logger } from '#bff/platform/logging';
-import { createRedisClient } from '#bff/platform/redis/client';
 import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
@@ -208,8 +207,8 @@ export class LruSessionCutoffCache implements SessionCutoffCache {
   }
 }
 
-export function createSessionCutoffCache({ redisUrl, ttlMs }: { redisUrl: string | null; ttlMs: number }): SessionCutoffCache {
-  return redisUrl ? new RedisSessionCutoffCache(createRedisClient(redisUrl), ttlMs) : new LruSessionCutoffCache({ ttlMs });
+export function createSessionCutoffCache({ redis, ttlMs }: { redis: RedisClient | null; ttlMs: number }): SessionCutoffCache {
+  return redis ? new RedisSessionCutoffCache(redis, ttlMs) : new LruSessionCutoffCache({ ttlMs });
 }
 
 export interface CachedSessionCutoffUserStoreOptions {

@@ -1,9 +1,9 @@
+import type { RedisClient } from 'bun';
 import type { Kysely } from 'kysely';
 import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { createRedisClient } from '#bff/platform/redis/client';
 
 export type RefreshTokenBackend = 'redis' | 'sql';
 
@@ -19,8 +19,8 @@ export interface RefreshTokenStoreBundle {
 }
 
 export interface CreateRefreshTokenStoreDeps {
-  /** 설정 시 Redis, 미설정이면 DB 테이블 */
-  redisUrl: string | null;
+  /** 있으면 Redis, null이면 DB 테이블 */
+  redis: RedisClient | null;
   db: Kysely<DatabaseSchema>;
   idleTtlMs: number;
   absoluteTtlMs: number;
@@ -33,15 +33,15 @@ export interface CreateRefreshTokenStoreDeps {
  * 포트 어댑터 옆 한 곳에 모으고, 백엔드별 만료 청소 필요 여부까지 함께 확정해 돌려준다.
  */
 export function createRefreshTokenStore({
-  redisUrl,
+  redis,
   db,
   idleTtlMs,
   absoluteTtlMs,
   reuseGraceMs = DEFAULT_REFRESH_REUSE_GRACE_MS,
 }: CreateRefreshTokenStoreDeps): RefreshTokenStoreBundle {
-  if (redisUrl) {
+  if (redis) {
     return {
-      store: new RedisRefreshTokenStore({ redis: createRedisClient(redisUrl), idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+      store: new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
       backend: 'redis',
       needsExpirySweep: false,
     };

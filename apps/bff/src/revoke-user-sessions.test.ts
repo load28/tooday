@@ -22,11 +22,11 @@ async function runRevokeSessions(args: string[], redisUrl: string | null) {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  const messages = `${stdout}${stderr}`
+  const logs = `${stdout}${stderr}`
     .split('\n')
     .filter(Boolean)
-    .map((line) => (JSON.parse(line) as { message: string }).message);
-  return { exitCode, messages };
+    .map((line) => JSON.parse(line) as { message: string; userId?: string });
+  return { exitCode, logs, messages: logs.map((log) => log.message) };
 }
 
 async function signedUpUser(db: Kysely<DatabaseSchema>, email: string): Promise<string> {
@@ -53,10 +53,10 @@ function describeRevokeSessions(
       const otherSession = await refreshTokens.issue(other);
       const before = Math.floor(Date.now() / 1000);
 
-      const { exitCode, messages } = await runRevokeSessions([target], redisUrl());
+      const { exitCode, logs } = await runRevokeSessions([target], redisUrl());
 
       expect(exitCode).toBe(0);
-      expect(messages).toContain('auth_sessions_revoked_by_operator');
+      expect(logs.find((log) => log.message === 'auth_sessions_revoked_by_operator')?.userId).toBe(target);
       for (const session of targetSessions) {
         expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
         expect(await refreshTokens.rotate(session.token)).toBeNull();
@@ -85,6 +85,20 @@ function describeRevokeSessions(
     });
   });
 }
+
+describe('운영자 세션 폐기 도구 — Redis에 닿지 않을 때', () => {
+  it('cutoff를 찍은 뒤 폐기에서 실패하면 실패를 남기고 1로 끝난다', async () => {
+    const db = await testDatabase();
+    const target = await signedUpUser(db, 'target@test.dev');
+    const before = Math.floor(Date.now() / 1000);
+
+    const { exitCode, messages } = await runRevokeSessions([target], 'redis://127.0.0.1:1');
+
+    expect(exitCode).toBe(1);
+    expect(messages).toContain('revoke_user_sessions_failed');
+    expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
+  });
+});
 
 describeRevokeSessions(
   '운영자 세션 폐기 도구 — PostgreSQL 저장소',
