@@ -3,7 +3,7 @@ import { RATE_LIMIT_KEY_PREFIX, RedisRateLimiter } from '#bff/platform/rate-limi
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 describe('RedisRateLimiter — 응답 해석 (Redis 없이)', () => {
-  it('EVAL 하나로 키·윈도를 넘기고 count/pttl로 판정한다', async () => {
+  it('EVALSHA 하나로 키·윈도를 넘기고 count/pttl로 판정한다', async () => {
     const calls: Array<[string, string[]]> = [];
     let count = 0;
     const fake = {
@@ -17,7 +17,7 @@ describe('RedisRateLimiter — 응답 해석 (Redis 없이)', () => {
     expect(await limiter.hit('loginIp:1.2.3.4', 1, 60_000)).toEqual({ allowed: true, retryAfterMs: 0 });
     expect(await limiter.hit('loginIp:1.2.3.4', 1, 60_000)).toEqual({ allowed: false, retryAfterMs: 42_000 });
     const [command, args] = calls[0] ?? ['', []];
-    expect(command).toBe('EVAL');
+    expect(command).toBe('EVALSHA');
     expect(args.slice(1)).toEqual(['1', `${RATE_LIMIT_KEY_PREFIX}loginIp:1.2.3.4`, '60000']);
   });
 

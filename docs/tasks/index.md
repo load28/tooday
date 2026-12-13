@@ -172,4 +172,5 @@
 | T149 | [생성 재시도는 sync seq를 쓰지 않게](T149-issue-no-sync-seq-for-create-retries.md) | 낮음 | ✅ 완료 |
 | T150 | [DB 스키마 전체를 DatabaseSchema 타입과 맞추는 테스트](T150-check-every-table-against-database-schema.md) | 낮음 | ✅ 완료 |
 | T151 | [마이그레이션 연결의 잠금 대기에 상한](T151-cap-migration-lock-waits.md) | 낮음 | ✅ 완료 |
+| T152 | [Redis Lua 스크립트를 EVALSHA로 실행](T152-run-redis-scripts-by-sha.md) | 낮음 | ✅ 완료 |
 | T153 | [공유 설계 문서의 코드 위치를 지금 코드와 맞춤](T153-point-task-sharing-design-at-current-sync-code.md) | 낮음 | ✅ 완료 |

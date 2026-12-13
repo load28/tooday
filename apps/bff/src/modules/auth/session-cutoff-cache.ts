@@ -2,6 +2,7 @@ import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
 import type { Logger } from '#bff/platform/logging';
+import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
@@ -71,7 +72,7 @@ function assertWritableCutoff(value: SessionCutoff): void {
  * set을 원자적으로 — 현재 값을 읽어 단조 규칙(삭제 유지, 더 이른 cutoff로 후퇴 금지)을 지키며 덮는다.
  * KEYS[1]=키, ARGV[1]=새 값('x' 또는 숫자), ARGV[2]=TTL(ms).
  */
-const WRITE_SCRIPT = `
+const WRITE_SCRIPT = redisScript(`
 local cur = redis.call('GET', KEYS[1])
 local new = ARGV[1]
 if cur == 'x' then
@@ -88,7 +89,7 @@ if new ~= 'x' and cur and cur ~= 'n' then
 end
 redis.call('SET', KEYS[1], new, 'PX', ARGV[2])
 return 1
-`;
+`);
 
 /** Redis 구현 — 모든 인스턴스가 같은 값을 본다. 다른 인스턴스의 변경도 단조 SET 즉시 반영된다. */
 export class RedisSessionCutoffCache implements SessionCutoffCache {
@@ -114,7 +115,11 @@ export class RedisSessionCutoffCache implements SessionCutoffCache {
 
   async set(userId: string, value: SessionCutoff): Promise<void> {
     assertWritableCutoff(value);
-    await this.send('EVAL', [WRITE_SCRIPT, '1', this.key(userId), encodeSessionCutoff(value), String(this.ttlMs)]);
+    await WRITE_SCRIPT.run(
+      (command, args) => this.send(command, args),
+      [this.key(userId)],
+      [encodeSessionCutoff(value), String(this.ttlMs)],
+    );
   }
 
   private key(userId: string): string {

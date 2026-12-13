@@ -6,6 +6,21 @@ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const USER_ID = '00000000-0000-0000-0000-000000000001';
 
+describe('RedisRefreshTokenStore 명령', () => {
+  it('회전은 스크립트를 EVALSHA로 보낸다', async () => {
+    const commands: Array<[string, string]> = [];
+    const fake = {
+      send: async (command: string, args: string[]) => {
+        commands.push([command, args[2] ?? '']);
+        return ['missing', '', ''];
+      },
+    };
+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    expect(await store.rotate('token')).toBeNull();
+    expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
+  });
+});
+
 // 전제(연결·격리)는 testRedis()가 관리한다. 여기선 redisTestUrl로 스킵만 선언한다.
 describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)', () => {
   let redis: RedisClient;

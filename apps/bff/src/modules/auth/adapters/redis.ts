@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import type { RefreshToken, RefreshTokenStore, RotateHooks } from '#bff/modules/auth/ports';
 import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { newId } from '#bff/platform/ids';
+import { redisScript } from '#bff/platform/redis/script';
 
 /**
  * 토큰 키에 저장하는 값. idle 만료는 키의 네이티브 TTL(PX)이 표현하므로 값에 담지 않고,
@@ -31,7 +32,7 @@ type StoredToken = v.InferOutput<typeof storedTokenSchema>;
  * 반환: { 상태, 저장 값(JSON), 새 토큰 idle TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
-const ROTATE_SCRIPT = `
+const ROTATE_SCRIPT = redisScript(`
 local function revokeSession(sessKey)
   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
     redis.call('DEL', ARGV[8] .. hash)
@@ -71,7 +72,7 @@ local userKey = ARGV[7] .. st.userId
 redis.call('SADD', userKey, st.sessionId)
 if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', userKey, remainingAbsolute) end
 return { 'rotated', raw, tostring(px) }
-`;
+`);
 
 /** T063: 동시 갱신 유예 기본값(ms). 같은 브라우저의 두 탭이 거의 동시에 회전해도 세션을 폐기하지 않는다. */
 export const DEFAULT_REFRESH_REUSE_GRACE_MS = 20_000;
@@ -143,19 +144,20 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const now = Date.now();
     const next = generateRefreshToken();
     const nextHash = hashRefreshToken(next);
-    const reply = await this.redis.send('EVAL', [
-      ROTATE_SCRIPT,
-      '1',
-      this.tokenKey(token),
-      String(now),
-      String(this.reuseGraceMs),
-      SESSION_PREFIX,
-      String(this.idleTtlMs),
-      `${TOKEN_PREFIX}${nextHash}`,
-      nextHash,
-      USER_SESSIONS_PREFIX,
-      TOKEN_PREFIX,
-    ]);
+    const reply = await ROTATE_SCRIPT.run(
+      (command, args) => this.redis.send(command, args),
+      [this.tokenKey(token)],
+      [
+        String(now),
+        String(this.reuseGraceMs),
+        SESSION_PREFIX,
+        String(this.idleTtlMs),
+        `${TOKEN_PREFIX}${nextHash}`,
+        nextHash,
+        USER_SESSIONS_PREFIX,
+        TOKEN_PREFIX,
+      ],
+    );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
     // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
     if (status === 'missing' || status === 'grace' || status === 'revoked' || status === 'expired' || !raw) return null;
