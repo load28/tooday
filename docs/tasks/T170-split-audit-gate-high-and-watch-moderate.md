@@ -20,6 +20,11 @@
   - 알리는 기준(`schedule`, `workflow_dispatch`): moderate 이상.
   - 식은 `run` 안에 직접 넣지 않고 `env.AUDIT_LEVEL`로 넘긴다(GitHub 보안 강화 문서의 권장 형태. 값은 상수 둘뿐이다).
   - 단계 위의 기존 주석 한 줄을 바뀐 동작에 맞게 고친다.
+- `security.yml` `concurrency.group`: `security-${{ github.ref }}`에 `-${{ github.event_name }}`을 붙인다. 지금 그룹은 ref만 보고 `cancel-in-progress: true`라,
+  main에서 도는 주간(moderate) 실행이 그 사이 main 푸시(high) 실행에 취소되면 그 주 moderate 검사가 한 번도 돌지 않고 알림도 없다(리뷰 지적).
+  기준이 다른 실행끼리는 서로 취소하지 않고, 같은 ref·같은 이벤트끼리만 지금처럼 앞 실행을 취소한다.
+  - 근거: GitHub 문서 Control the concurrency of workflows and jobs — 같은 그룹의 새 실행이 대기에 들어오면 `cancel-in-progress: true`일 때 진행 중인 실행을 취소한다.
+    예약 실행은 기본 브랜치의 마지막 커밋에서 돌므로(Events that trigger workflows, `schedule`) main 푸시와 `github.ref`가 같다.
 - `incident-response.md` 3절 1단계: 확인 명령을 `--audit-level=moderate`(주간 감시 기준)로 바꾸고, PR·main 푸시는 high 이상만 실패한다고 적는다.
 
 기각한 대안
@@ -36,7 +41,7 @@
 - GitHub 문서 Events that trigger workflows: `github.event_name` 값 `schedule`, `workflow_dispatch`, `pull_request`, `push`.
   Expressions 문서: `cond && 'a' || 'b'` 삼항 형태.
 
-바뀌지 않는 것: PR·main 푸시의 머지 기준(high), `--prod` 범위, cron 시각, gitleaks 잡, `test.yml`, 개발 의존성(css-what) 처리.
+바뀌지 않는 것: PR·main 푸시의 머지 기준(high), 같은 ref·같은 이벤트 실행끼리의 취소(PR 새 푸시가 앞 PR 실행을 취소하는 것 포함), `--prod` 범위, cron 시각, gitleaks 잡, `test.yml`, 개발 의존성(css-what) 처리.
 
 ## 확인 못 한 것
 
@@ -59,3 +64,4 @@
 - 2026-12-13: 구현. 로컬(bun 1.4.4) main 기준 `bun audit --prod --audit-level=moderate` exit 0(259개 0건), `--prod`를 뺀 `--audit-level=moderate`는 css-what moderate 3건으로 exit 1.
 - 2026-12-13: 브랜치에서 `workflow_dispatch` 실행을 요청했으나 HTTP 403으로 거부됐다(위 확인 못 한 것).
 - 2026-12-13: PR #181 Security 실행(Dependency audit) 로그에서 `AUDIT_LEVEL: high`, bun audit v1.4.5 0건(259개) 통과를 확인했다. Test 워크플로도 통과.
+- 2026-12-13: 리뷰 반영. `concurrency.group`에 `github.event_name`을 붙여 주간·수동(moderate) 실행이 main 푸시(high) 실행에 취소되지 않게 했다.
