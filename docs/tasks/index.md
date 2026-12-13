@@ -176,3 +176,4 @@
 | T153 | [공유 설계 문서의 코드 위치를 지금 코드와 맞춤](T153-point-task-sharing-design-at-current-sync-code.md) | 낮음 | ✅ 완료 |
 | T154 | [시한 테스트가 시한이 빠지면 멈추지 않고 제때 실패하게](T154-fail-deadline-tests-on-time.md) | 낮음 | ✅ 완료 |
 | T155 | [규칙·동작과 어긋난 주석·문서 문장을 맞춤](T155-align-comments-and-docs-with-current-rules.md) | 낮음 | ✅ 완료 |
+| T157 | [마이그레이션이 만든 인덱스·제약을 정의까지 테스트로 고정](T157-pin-migrated-indexes-and-constraints.md) | 낮음 | ✅ 완료 |
