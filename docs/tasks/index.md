@@ -178,3 +178,4 @@
 | T155 | [규칙·동작과 어긋난 주석·문서 문장을 맞춤](T155-align-comments-and-docs-with-current-rules.md) | 낮음 | ✅ 완료 |
 | T156 | [SSE 동시 연결 상한 초과를 재접속 대기만 담은 스트림으로 답함](T156-answer-sse-limit-with-retry-only-stream.md) | 중간 | ✅ 완료 |
 | T157 | [마이그레이션이 만든 인덱스·제약을 정의까지 테스트로 고정](T157-pin-migrated-indexes-and-constraints.md) | 낮음 | ✅ 완료 |
+| T158 | [프로젝트 생성 응답에 그 행의 sync seq를 싣는다](T158-return-created-project-sync-seq.md) | 중간 | ✅ 완료 |

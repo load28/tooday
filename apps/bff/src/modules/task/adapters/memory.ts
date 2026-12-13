@@ -161,11 +161,11 @@ export class InMemoryProjectStore implements ProjectStore {
     return record ? toProject(record) : null;
   }
 
-  async create({ userId, id, name, color }: CreateProjectInput): Promise<Project> {
+  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
     const existing = id === undefined ? undefined : this.byId.get(id);
     if (existing) {
       if (existing.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
-      return toProject(existing);
+      return { project: toProject(existing), syncSeq: existing.syncSeq };
     }
     assertBelowQuota(this.byId.values(), userId, this.quota);
     const record: ProjectRecord = {
@@ -178,7 +178,7 @@ export class InMemoryProjectStore implements ProjectStore {
       deleted: false,
     };
     this.byId.set(record.id, record);
-    return toProject(record);
+    return { project: toProject(record), syncSeq: record.syncSeq };
   }
 
   async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {

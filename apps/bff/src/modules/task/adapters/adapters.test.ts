@@ -130,6 +130,18 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await tasks.syncCursor(USER_A)).toBe(1);
       });
 
+      it('프로젝트 생성은 만든 행의 sync seq를 돌려주고 재시도는 다른 쓰기 뒤에도 그 seq를 돌려준다', async () => {
+        const { projects, tasks, taskSync } = await setup();
+        await tasks.create(TASK_INPUT);
+        const created = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        await tasks.create(TASK_INPUT);
+        const again = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        expect(created).toEqual({ project: { id: CLIENT_ID, name: '계획', color: 'blue' }, syncSeq: 2 });
+        expect(again).toEqual(created);
+        const { projects: changed } = await taskSync.changes({ userId: USER_A, cursor: 0 });
+        expect(changed).toEqual([{ id: CLIENT_ID, name: '계획', color: 'blue', syncSeq: 2, deleted: false }]);
+      });
+
       it('프로젝트 재시도도 sync 커서를 올리지 않는다', async () => {
         const { projects, tasks } = await setup();
         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
@@ -167,14 +179,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
     describe('델타 페이지', () => {
       it('limit만큼 끊어 받아도 태스크와 프로젝트 변경을 빠짐없이 seq 순으로 받는다', async () => {
         const { tasks, projects, taskSync } = await setup();
-        const p1 = await projects.create({ userId: USER_A, name: '하나', color: 'blue' }); // seq 1
+        const { project: p1 } = await projects.create({ userId: USER_A, name: '하나', color: 'blue' }); // seq 1
         const t1 = await tasks.create(TASK_INPUT); // seq 2
         const t2 = await tasks.create(TASK_INPUT); // seq 3
-        const p2 = await projects.create({ userId: USER_A, name: '둘', color: 'mint' }); // seq 4
+        const { project: p2 } = await projects.create({ userId: USER_A, name: '둘', color: 'mint' }); // seq 4
         const t3 = await tasks.create(TASK_INPUT); // seq 5
         await tasks.update({ userId: USER_A, id: t1.id, patch: { title: '고침' } }); // seq 6
         await tasks.remove({ userId: USER_A, id: t2.id }); // seq 7
-        const p3 = await projects.create({ userId: USER_A, name: '셋', color: 'pink' }); // seq 8
+        const { project: p3 } = await projects.create({ userId: USER_A, name: '셋', color: 'pink' }); // seq 8
 
         const first = await taskSync.changes({ userId: USER_A, cursor: 0, limit: 2 });
         expect(first).toMatchObject({ tasks: [], projects: [{ id: p1.id }, { id: p2.id }], cursor: 4, hasMore: true });
@@ -234,7 +246,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('컬렉션 범위 스냅샷은 ID·프로젝트·날짜·사용자 경계를 지킨다', async () => {
       const { tasks, projects, taskSync } = await setup();
-      const project = await projects.create({ userId: USER_A, name: '계획', color: 'mint' });
+      const { project } = await projects.create({ userId: USER_A, name: '계획', color: 'mint' });
       const task = await tasks.create({ ...TASK_INPUT, projectId: project.id });
       await tasks.create({ ...TASK_INPUT, title: '프로젝트 밖', date: '2026-08-01' });
       const single = await taskSync.snapshot({ userId: USER_A, scope: { kind: 'task', id: task.id } });
@@ -249,8 +261,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('프로젝트를 만들고 유저별로 생성 순서(fractional key 순)로 조회한다', async () => {
       const { projects } = await setup();
-      const daily = await projects.create({ userId: USER_A, name: '일상', color: 'mint' });
-      const tooday = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
+      const { project: daily } = await projects.create({ userId: USER_A, name: '일상', color: 'mint' });
+      const { project: tooday } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
       await projects.create({ userId: USER_B, name: '남의 프로젝트', color: 'gray' });
 
       expect(await projects.listByUser(USER_A)).toEqual([daily, tooday]);
@@ -260,13 +272,13 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('새 프로젝트는 id 순서와 상관없이 그 유저의 마지막 프로젝트 뒤에 붙는다', async () => {
       const { projects } = await setup();
-      const first = await projects.create({
+      const { project: first } = await projects.create({
         userId: USER_A,
         id: 'ffffffff-ffff-7fff-bfff-ffffffffffff',
         name: '먼저',
         color: 'mint',
       });
-      const second = await projects.create({
+      const { project: second } = await projects.create({
         userId: USER_A,
         id: '00000000-0000-7000-8000-000000000001',
         name: '나중',
@@ -304,8 +316,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('listByProject는 그 프로젝트의 살아있는 태스크만 날짜·시각 순으로 돌려준다', async () => {
       const { tasks, projects } = await setup();
-      const project = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
-      const other = await projects.create({ userId: USER_A, name: '일상', color: 'mint' });
+      const { project } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
+      const { project: other } = await projects.create({ userId: USER_A, name: '일상', color: 'mint' });
 
       const afternoon = await tasks.create({ ...TASK_INPUT, projectId: project.id });
       const morning = await tasks.create({ ...TASK_INPUT, projectId: project.id, title: '아침', startAt: '07:30' });
@@ -320,7 +332,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('countsByProject는 프로젝트별 완료/전체를 세고 프로젝트 없는·삭제된 태스크는 뺀다', async () => {
       const { tasks, projects } = await setup();
-      const project = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
+      const { project } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' });
 
       const done = await tasks.create({ ...TASK_INPUT, projectId: project.id, title: '완료할 것' });
       await tasks.update({ userId: USER_A, id: done.id, patch: { status: 'done' } });
@@ -362,7 +374,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     it('update는 patch의 모든 필드를 한 번에 적용한다', async () => {
       const { tasks, projects } = await setup();
-      const project = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
+      const { project } = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
       const task = await tasks.create(TASK_INPUT);
       const patch = {
         title: '모든 필드 수정',
@@ -416,7 +428,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const { tasks, projects } = await setup();
       expect(await tasks.syncCursor(USER_A)).toBe(0);
 
-      const project = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' }); // seq 1
+      const { project } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' }); // seq 1
       const task = await tasks.create(TASK_INPUT); // seq 2
       expect(await tasks.syncCursor(USER_A)).toBe(2);
 
@@ -529,7 +541,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         await projects.create({ userId: USER_A, name: 'a', color: 'blue' });
         await projects.create({ userId: USER_A, name: 'b', color: 'blue' });
         expect(await projects.create({ userId: USER_A, name: 'c', color: 'blue' }).catch(isQuotaExceeded)).toBe(true);
-        expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).name).toBe('c');
+        expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).project.name).toBe('c');
       });
 
       // PostgreSQL 풀에서는 withUserSyncLock의 잠금이 검사·삽입을 직렬화하는지 여기서 검증된다.
