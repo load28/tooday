@@ -38,6 +38,10 @@
 
 바뀌지 않는 것: PR·main 푸시의 머지 기준(high), `--prod` 범위, cron 시각, gitleaks 잡, `test.yml`, 개발 의존성(css-what) 처리.
 
+## 확인 못 한 것
+
+- 수동 실행: 이 환경의 GitHub 권한으로 `workflow_dispatch` 요청이 거부됐다(HTTP 403 "Resource not accessible by integration"). moderate 경로는 머지 뒤 첫 주간 실행이나 저장소 주인의 수동 실행에서 확인한다.
+
 ## 완료 기준
 
 - [x] main 기준 `bun audit --prod --audit-level=moderate` 0건(이 변경으로 지금 빨개지는 실행이 없다)
@@ -53,3 +57,4 @@
 
 - 2026-12-13: 아키텍처 설계(46회차). Bun 문서 bun audit, GitHub 문서(Notifications for workflow runs, Events that trigger workflows, Expressions, Security hardening)를 확인했다.
 - 2026-12-13: 구현. 로컬(bun 1.4.4) main 기준 `bun audit --prod --audit-level=moderate` exit 0(259개 0건), `--prod`를 뺀 `--audit-level=moderate`는 css-what moderate 3건으로 exit 1.
+- 2026-12-13: 브랜치에서 `workflow_dispatch` 실행을 요청했으나 HTTP 403으로 거부됐다(위 확인 못 한 것).
