@@ -26,7 +26,7 @@
 - 재발 방지: `scripts/ci/check-dockerfile-base-images.sh`(새 파일)를 `test.yml` checks 잡의 "Bun version" 바로 다음 단계
   "Dockerfile base images (Dependabot)"로 돌린다. `apps/*/Dockerfile`의 `FROM` 줄(대소문자 무시, 들여쓰기 허용)마다 `--`로 시작하는
   플래그를 건너뛴 첫 단어(이미지)에 `$`가 있으면 실패한다. `FROM` 줄을 하나도 못 찾으면 실패한다(아무것도 보지 않은 검사가 통과하지 않게).
-  `check-bun-version.sh`는 `oven/bun` 태그와 `packageManager`가 같은지만 보고, 이 검사는 모든 베이스 이미지가 Dependabot에 보이는지 본다.
+  `check-bun-version.sh`는 `oven/bun` 태그와 `packageManager`가 같은지만 보고, 이 검사는 모든 베이스 이미지를 변수(ARG)로 적지 않았는지 본다.
 
 Dependabot의 Node 업데이트 흐름: 주간 실행에서 24 줄 minor·patch PR → CI 초록 후 머지 → `images.yml`이 웹 이미지 빌드 → 배포.
 
@@ -62,3 +62,5 @@ Dependabot의 Node 업데이트 흐름: 주간 실행에서 24 줄 minor·patch 
   변이를 임시 폴더 복사본에 하나씩 넣어(`T167-mutations.sh`, 기준 포함 9가지) web `ARG`+`${NODE_VERSION}` 되돌림, bff `FROM ${IMAGE}`,
   소문자 `from`+변수, `--platform=linux/amd64` 뒤 이미지에 변수, `FROM` 줄 없음 5개는 exit 1. 기준, 플래그에만 변수(`--platform=$BUILDPLATFORM`),
   다이제스트 붙은 리터럴, 들여쓴 `FROM` 리터럴 4개는 exit 0. YAML 2개 파싱.
+- 2026-12-13: 리뷰 반영. 검사 범위 문장을 실제 범위("변수(ARG)로 적지 않았는지")로 고쳤다. 들여쓴 `FROM`이나 태그 없는 이미지는 검사를 통과해도
+  Dependabot이 건너뛰므로 "Dependabot에 보이는지"는 넓은 서술이었다. 검사 코드는 그대로다.
