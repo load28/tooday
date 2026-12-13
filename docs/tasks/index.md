@@ -192,3 +192,4 @@
 | T169 | [베이스 이미지를 태그와 다이제스트로 고정한다](T169-pin-base-images-by-tag-and-digest.md) | 중간 | ✅ 완료 |
 | T170 | [의존성 감사를 머지 기준(high)과 주간 감시 기준(moderate)으로 나눈다](T170-split-audit-gate-high-and-watch-moderate.md) | 중간 | ✅ 완료 |
 | T171 | [회전과 세션 폐기가 겹치는 경우를 순서를 정해 테스트한다](T171-drive-rotate-revoke-interleavings-deterministically.md) | 중간 | ✅ 완료 |
+| T173 | [Redis 세션 폐기를 회전과 같은 Lua 함수로, 스크립트 한 번에 한다](T173-revoke-redis-session-in-one-script.md) | 낮음 | ✅ 완료 |
