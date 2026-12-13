@@ -45,7 +45,7 @@
 ## 완료 기준
 
 - [x] main 기준 `bun audit --prod --audit-level=moderate` 0건(이 변경으로 지금 빨개지는 실행이 없다)
-- [ ] PR 실행 로그에서 `AUDIT_LEVEL: high`
+- [x] PR 실행 로그에서 `AUDIT_LEVEL: high`
 - [ ] 수동 실행(`workflow_dispatch`) 로그에서 `AUDIT_LEVEL: moderate`, 통과
 - [ ] 머지 뒤 첫 주간 실행이 moderate 기준으로 돈다
 
@@ -58,3 +58,4 @@
 - 2026-12-13: 아키텍처 설계(46회차). Bun 문서 bun audit, GitHub 문서(Notifications for workflow runs, Events that trigger workflows, Expressions, Security hardening)를 확인했다.
 - 2026-12-13: 구현. 로컬(bun 1.4.4) main 기준 `bun audit --prod --audit-level=moderate` exit 0(259개 0건), `--prod`를 뺀 `--audit-level=moderate`는 css-what moderate 3건으로 exit 1.
 - 2026-12-13: 브랜치에서 `workflow_dispatch` 실행을 요청했으나 HTTP 403으로 거부됐다(위 확인 못 한 것).
+- 2026-12-13: PR #181 Security 실행(Dependency audit) 로그에서 `AUDIT_LEVEL: high`, bun audit v1.4.5 0건(259개) 통과를 확인했다. Test 워크플로도 통과.
