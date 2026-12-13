@@ -32,7 +32,7 @@ export interface TaskTransport {
   update(input: UpdateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;
   create(input: CreateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;
   remove(id: string, signal: AbortSignal): Promise<{ id: string }>;
-  createProject(input: CreateProjectRequest, signal: AbortSignal): Promise<{ project: Project }>;
+  createProject(input: CreateProjectRequest, signal: AbortSignal): Promise<{ project: Project; syncSeq: number }>;
   /** 변경 신호는 데이터가 아니다. 재연결에서도 listener를 호출해야 한다. */
   subscribe(listener: () => void): () => void;
   /** 서버가 계산한 전체 프로젝트 집계. */

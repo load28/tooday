@@ -8,13 +8,11 @@ type TaskCommandDependencies = {
   projects: Collection<Project, string>;
   transport: TaskTransport;
   signal: AbortSignal;
-  /** 서버 집계(프로젝트 진행률·패턴 인사이트)를 다시 불러오게 한다. */
-  invalidateAggregates(): void;
   retain(): Promise<() => void>;
   applyTask(task: Task): Promise<void>;
   confirmTask(task: Task): Promise<void>;
   confirmRemoval(id: string): Promise<void>;
-  applyProject(project: Project): Promise<void>;
+  confirmProject(project: Project, syncSeq: number): Promise<void>;
 };
 
 export function createTaskCommands(deps: TaskCommandDependencies) {
@@ -113,10 +111,9 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
     createProject: (input: CreateProjectRequest): Promise<Project> =>
       whileRetained(async () => {
         check();
-        const { project } = await transport.createProject({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
+        const { project, syncSeq } = await transport.createProject({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
         check();
-        await deps.applyProject(project);
-        deps.invalidateAggregates();
+        await deps.confirmProject(project, syncSeq);
         return project;
       }),
     deleteTask: ({ taskId }: { taskId: string }): Promise<void> =>
