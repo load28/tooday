@@ -56,8 +56,13 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
   - 또는 "비밀번호 변경" (`auth.changePassword`). 이 경우 이 기기는 새 세션으로 유지되고, 다른 기기는 모두 끊긴다.
 - **운영자가 하는 경우** (계정 탈취 신고 등): 아래 중 해당 저장소 하나를 쓴다. `<USER_ID>`는 users.id(UUID)다.
   - **PostgreSQL** (`REDIS_URL` 미설정 시 기본)
+    - 앱의 회전·폐기와 같은 세션 잠금(`pg_advisory_xact_lock(7002, …)`)을 먼저 잡고 지운다. 잠금 없이 지우면 그 순간 진행 중이던 회전이 쓴 새 토큰이 남아 세션이 계속 살아 있다.
     ```sql
+    BEGIN;
+    SELECT pg_advisory_xact_lock(7002, hashtext(session_id::text))
+    FROM (SELECT DISTINCT session_id FROM refresh_tokens WHERE user_id = '<USER_ID>') AS sessions;
     DELETE FROM refresh_tokens WHERE user_id = '<USER_ID>';
+    COMMIT;
     ```
   - **Redis** (`REDIS_URL` 설정 시)
     - 사용자 인덱스 `user-sessions:<USER_ID>`에 그 사용자의 세션 ID가 들어 있다.
