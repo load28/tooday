@@ -70,3 +70,4 @@
   0010 create에서 concurrently 뺌 1 fail, 막히는 잠금으로 2 fail, 최대 대기 없음 1 fail, 재시도 한 번 덜 2 fail, 간격 무시 1 fail,
   기본 간격 바꿈 1 fail, try가 항상 성공 3 fail.
   bff 전체 650 pass / 0 fail(PG 16 + Redis), `tsc --noEmit`·biome 통과.
+- 2026-12-13: `job-lock.ts`에서 `tryJobLock`·`releaseJobLock`을 `withJobLock`의 JSDoc 위로 옮겨, JSDoc이 다시 `withJobLock`에 붙게 했다(아키텍처 대조 지적).
