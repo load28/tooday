@@ -187,3 +187,4 @@
 | T164 | [Bun 버전을 package.json 한 곳에 두고 Dependabot이 Bun 베이스 이미지를 감시하게 한다](T164-declare-bun-version-once-and-watch-bun-image.md) | 중간 | ✅ 완료 |
 | T165 | [동기화 재시도 테스트가 무작위 재시도 지연 때문에 드물게 실패하지 않게 한다](T165-pin-jitter-and-drive-time-in-sync-retry-test.md) | 중간 | ✅ 완료 |
 | T166 | [공개된 지 3일이 안 된 npm 버전을 설치하지 않게 한다](T166-hold-back-npm-versions-younger-than-3-days.md) | 중간 | ✅ 완료 |
+| T167 | [웹 런타임 Node 이미지를 정확한 버전으로 적어 Dependabot이 감시하게 한다](T167-pin-web-node-image-for-dependabot.md) | 중간 | ✅ 완료 |
