@@ -3,7 +3,7 @@
 #   docker build -f apps/bff/Dockerfile -t tooday-bff .
 # Bun이 TypeScript 소스를 그대로 실행한다. 같은 이미지가 서버(`bun src/index.ts`)와
 # 배포 전 마이그레이션 Job(`bun src/migrate.ts`)을 함께 맡는다.
-ARG BUN_VERSION=1.3.13
+ARG BUN_VERSION=1.4.5
 
 FROM oven/bun:${BUN_VERSION} AS install
 WORKDIR /app
