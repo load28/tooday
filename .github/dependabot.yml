@@ -42,3 +42,7 @@ updates:
         patterns:
           - oven/bun
         group-by: dependency-name
+    ignore:
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
