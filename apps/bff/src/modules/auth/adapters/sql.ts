@@ -211,7 +211,15 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
 
   async revokeAllForUser(userId: string): Promise<void> {
     // refresh_tokens_user_id 인덱스(옛 sessions_user_id)를 탄다.
-    await this.db.deleteFrom('refresh_tokens').where('user_id', '=', userId).execute();
+    const sessions = await this.db
+      .selectFrom('refresh_tokens')
+      .select('session_id')
+      .distinct()
+      .where('user_id', '=', userId)
+      .execute();
+    for (const { session_id } of sessions) {
+      await this.revokeSession(session_id);
+    }
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {
