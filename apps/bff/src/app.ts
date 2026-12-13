@@ -11,7 +11,6 @@ import type { UserReader } from '#bff/modules/user/ports';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import { ConnectionLimiter, type SseConnectionRegistry } from '#bff/platform/connection-limiter';
-import { DOMAIN_ERROR_CODES, domainErrorMessage } from '#bff/platform/errors';
 import { errorResponse } from '#bff/platform/http';
 import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '#bff/platform/http-guards';
 import type { Logger } from '#bff/platform/logging';
@@ -51,8 +50,8 @@ export interface AppDeps {
   readiness?: Readiness;
 }
 
-/** SSE 동시 연결 상한 초과 시 Retry-After(초) — 기존 연결이 끊기길 기다리라는 힌트 */
-export const SSE_LIMIT_RETRY_AFTER_SECONDS = 30;
+/** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
+export const SSE_LIMIT_RETRY_MS = 30_000;
 const SSE_PING_INTERVAL_MS = 25_000;
 const SSE_RECONNECT_MIN_MS = 1000;
 const SSE_RECONNECT_SPREAD_MS = 4000;
@@ -140,7 +139,7 @@ export function createApp(deps: AppDeps) {
     }),
     async (c) => {
       const userId = c.get('auth').userId;
-      const rejectOverLimit = (scope: 'instance' | 'global') => {
+      const deferOverLimit = (scope: 'instance' | 'global') => {
         logSecurityEvent(log, 'rate_limited', {
           ip: getClientIp(c, deps.config),
           requestId: requestIdOf(c),
@@ -149,17 +148,13 @@ export function createApp(deps: AppDeps) {
           path: SYNC_EVENTS_PATH,
           scope,
         });
-        c.header('Retry-After', String(SSE_LIMIT_RETRY_AFTER_SECONDS));
-        return errorResponse({
-          c,
-          status: 429,
-          code: DOMAIN_ERROR_CODES.RATE_LIMITED,
-          message: domainErrorMessage(DOMAIN_ERROR_CODES.RATE_LIMITED),
+        return streamSSE(c, async (stream) => {
+          await stream.write(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
         });
       };
       // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
       const lease = sseConnections.tryAcquire(userId);
-      if (!lease) return rejectOverLimit('instance');
+      if (!lease) return deferOverLimit('instance');
       // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
       const slots = deps.sseSlots;
       const slotId = crypto.randomUUID();
@@ -169,7 +164,7 @@ export function createApp(deps: AppDeps) {
           holdsSlot = await slots.acquire(userId, slotId, deps.config.sseMaxConnectionsPerUser);
           if (!holdsSlot) {
             lease.release();
-            return rejectOverLimit('global');
+            return deferOverLimit('global');
           }
         } catch (error) {
           log.warn('sse_slot_backend_error', { message: error instanceof Error ? error.message : String(error) });

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
+import { createApp, SSE_LIMIT_RETRY_MS } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
@@ -441,7 +441,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
   const sse = (app: TestApp, token: string) =>
     app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
 
-  it('사용자당 5개까지, 6번째는 429 + Retry-After. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
+  it('사용자당 5개까지, 6번째는 재접속 대기만 담은 스트림. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
     const { app } = setup();
     const { accessToken } = await nativeSignup(app);
     const open: Response[] = [];
@@ -451,8 +451,9 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       open.push(res);
     }
     const sixth = await sse(app, accessToken);
-    expect(sixth.status).toBe(429);
-    expect(sixth.headers.get('retry-after')).not.toBeNull();
+    expect(sixth.status).toBe(200);
+    expect(sixth.headers.get('content-type')).toBe('text/event-stream');
+    expect(await sixth.text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
 
     await open[0]?.body?.cancel(); // 클라이언트 끊김
     await Bun.sleep(10);
@@ -498,7 +499,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const second = await sse(app, accessToken);
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
-    expect((await sse(app, accessToken)).status).toBe(429);
+    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
     expect(sseConnections.count(user.id)).toBe(2);
 
     expect(sseConnections.closeAllForUser(user.id)).toBe(2);
@@ -564,7 +565,8 @@ describe('보안 이벤트 로그', () => {
     const { app, lines } = setup({ overrides: { sseMaxConnectionsPerUser: 1 } });
     const { accessToken } = await nativeSignup(app);
     const first = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
-    await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const over = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
+    expect(await over.text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
     await first.body?.cancel();
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH });

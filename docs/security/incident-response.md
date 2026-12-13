@@ -99,7 +99,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 | `auth_login_succeeded` | 로그인 성공 | `ip`, `userId` |
 | `auth_signup` | 가입 | `ip`, `userId` |
 | `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다 | `ip`, `userId` |
-| `rate_limited` | 레이트 리밋 초과(429) | `ip`, `rule`, `userId` |
+| `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
