@@ -37,7 +37,7 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 기각한 대안: 1.3.14로만 올리기(GHSA-cf8x-9m69-3gg3 범위에 들어간다).
 
 바뀌지 않는 것: 앱 코드, `bun.lock`, `engines.bun`(`>=1.3.0`, 호환 하한), 웹 런타임 Node 24, setup-bun 액션 SHA,
-`docs/incident-response.md`("CI와 같은 bun 버전" 문장은 그대로 맞다).
+`docs/security/incident-response.md`("CI와 같은 bun 버전" 문장은 그대로 맞다).
 
 ## 확인 못 한 것
 
@@ -54,7 +54,7 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 - [x] 저장소의 Bun 버전 선언 7곳이 모두 1.4.5다(`docs/tasks` 옛 기록 제외, grep으로 1.3.13 0건)
 - [x] frozen install, typecheck, `biome check`, lint:deps, bff 전체(skip 0), web·shared·design-guide 테스트 통과
 - [x] 이미지와 같은 `bun install --frozen-lockfile --production --ignore-scripts --filter '@tooday/bff'` 통과
-- [ ] PR CI가 1.4.5로 모두 통과
+- [x] PR CI가 1.4.5로 모두 통과
 - [ ] 머지 뒤 images 워크플로 성공, 첫 배포에서 BFF 기동과 DB·Redis TLS 연결 확인
 
 ## 대화 기록
@@ -86,3 +86,4 @@ BFF는 `Bun.serve`(`apps/bff/src/index.ts`)가 모든 HTTP 요청을 직접 해�
 - 2026-12-13: 구현. 버전 선언 7곳을 1.4.5로 바꿨다. 로컬 Bun 1.4.4로 검증했다: frozen install, typecheck, `biome check`,
   lint:deps 통과, bff 640 pass / 0 skip / 0 fail(PG16·Redis 로컬, 전용 테스트 DB), web 189·shared 21 pass, design-guide·web
   GitHub Pages 빌드 성공, `bun audit --prod --audit-level=high` 0건, 이미지와 같은 bff 운영 의존성 설치 성공.
+- 2026-12-13: PR CI가 Bun 1.4.5로 4개 잡 모두 통과했다(bff 640 pass / 0 skip). 아키텍처 대조에 따라 문서 경로를 `docs/security/incident-response.md`로 고쳤다.
