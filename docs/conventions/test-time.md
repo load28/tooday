@@ -6,9 +6,10 @@
 
 ## 가짜 타이머에서는 시간을 직접 움직인다
 
-`vi.useFakeTimers()`를 쓰는 테스트는 시간을 `vi.advanceTimersByTimeAsync(ms)`로만 움직이고
-`vi.waitFor`를 쓰지 않는다. 가짜 타이머가 켜져 있으면 `vi.waitFor`는 확인할 때마다
-`vi.advanceTimersByTime(interval)`(기본 50ms)을 불러 타이머를 앞당긴다
+`vi.useFakeTimers()`를 쓰는 테스트는 `vi.waitFor`를 쓰지 않고, `vi.advanceTimersByTimeAsync(ms)`나
+`vi.advanceTimersToNextTimerAsync()`처럼 흐르는 시간을 테스트가 정하는 API로 시간을 움직인다.
+가짜 타이머가 켜져 있으면 `vi.waitFor`는 확인할 때마다 `vi.advanceTimersByTime(interval)`(기본 50ms)을 불러
+타이머를 앞당긴다
 ([vi.waitFor](https://vitest.dev/api/vi.html#vi-waitfor)). 그래서 기다리는 동안 몇 ms가 흘렀는지,
 그 사이 재시도·만료 타이머가 돌았는지를 테스트가 정하지 못한다.
 

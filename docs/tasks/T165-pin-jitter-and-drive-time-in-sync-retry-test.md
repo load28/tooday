@@ -27,7 +27,8 @@
   - `vi.waitFor` 대신 `vi.advanceTimersByTimeAsync(1499)`로 재시도 직전까지 움직이고, 실패 알림·`changes` 1번·제목 '회의'를 단언한다.
   - `remote.change` 뒤 `vi.advanceTimersByTimeAsync(1)`로 재시도 시각에 닿게 하고, `changes` 2번·오류 없음·새 제목을 단언한다.
 - 재발을 막는 규칙을 `docs/conventions/test-time.md`(새)에 쓰고 `CLAUDE.md` 컨벤션 인덱스에 한 줄 등록한다.
-  - 가짜 타이머 테스트는 시간을 `vi.advanceTimersByTimeAsync(ms)`로만 움직이고 `vi.waitFor`를 쓰지 않는다.
+  - 가짜 타이머 테스트는 `vi.waitFor`를 쓰지 않고, `vi.advanceTimersByTimeAsync(ms)`나 `vi.advanceTimersToNextTimerAsync()`처럼
+    흐르는 시간을 테스트가 정하는 API로 시간을 움직인다.
   - `Math.random`으로 정하는 지연의 길이에 결과가 달린 테스트는 `vi.spyOn(Math, 'random')`으로 고정하고 그 값의 시각을 단언한다.
 
 기각한 대안: `vi.waitFor`를 남기고 `Math.random`만 고정하기. 몇 ms가 흘렀는지는 여전히 `vi.waitFor`의 확인 횟수가 정해,
@@ -64,3 +65,5 @@
   재시도가 pull 안 함, 지터 없이 상한 지연(3000ms) 5개 모두 1 fail. 테스트 쪽에서 고정 값을 0.3·0.005·0.9로 바꾸면 각각 1 fail,
   고정을 빼면 20번 중 20번 fail(통과 구간이 1499~1500ms뿐이라 "대체로 통과하는 테스트"로 돌아가지 않는다).
 - 2026-12-13: 검증. `server-cache.test.ts` 60번 실행 0 fail(매번 53 pass). web 전체 25 파일 189 pass, typecheck, `biome check` 통과.
+- 2026-12-13: 리뷰 반영. `task-events.test.ts`의 `failLatestAndWait`가 가짜 타이머에서 `vi.advanceTimersToNextTimerAsync()`를 정상적으로 쓰므로,
+  규칙 문장(test-time.md, CLAUDE.md 인덱스, 이 문서)을 금지 대상 `vi.waitFor` 하나로 맞췄다.

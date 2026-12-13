@@ -43,7 +43,7 @@
   "한다"체 본문, AI attribution 금지.
 - [db-migrations.md](docs/conventions/db-migrations.md) — 롤링 배포 호환 마이그레이션. 프로덕션은 배포 전 Job이
   적용하고, 호환되지 않는 변경은 확장 → 배포 → 축소 두 번으로 나눈다.
-- [test-time.md](docs/conventions/test-time.md) — vitest 가짜 타이머 테스트는 시간을
-  `advanceTimersByTimeAsync`로만 움직이고(`vi.waitFor`는 타이머를 앞당긴다), 무작위 지연은 `Math.random`을 고정한다.
+- [test-time.md](docs/conventions/test-time.md) — vitest 가짜 타이머 테스트는 `vi.waitFor` 대신 시간을
+  직접 움직이고(`vi.waitFor`는 타이머를 앞당긴다), 무작위 지연은 `Math.random`을 고정한다.
 
 새 컨벤션이 생기면 docs/conventions/에 문서를 추가하고 여기 인덱스에 한 줄로 등록한다.
