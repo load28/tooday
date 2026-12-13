@@ -288,15 +288,19 @@ describe('공용 Task 데이터', () => {
   });
   it('첫 로드 이후 동기화 실패를 알리고 재시도가 성공하면 지운다', async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const remote = server();
     const failure = new Error('network');
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(failure);
     const data = make(remote.transport, { realtime: true });
     await data.preload(week);
-    await vi.waitFor(() => expect(data.syncError.get()).toBe(failure));
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(data.syncError.get()).toBe(failure);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
     expect(data.tasks.get(task.id)?.title).toBe('회의');
     remote.change({ title: '복구 후 제목' });
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(2);
     expect(data.syncError.get()).toBeNull();
     expect(data.tasks.get(task.id)?.title).toBe('복구 후 제목');
   });
