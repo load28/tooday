@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
+import { rejectionOf } from '#bff/platform/testing';
 
 function deferred() {
   let resolve!: () => void;
@@ -58,7 +59,7 @@ describe('BoundedSemaphore (T052 C)', () => {
     const gate = deferred();
     const running = semaphore.run(() => gate.promise);
     const timedOut = semaphore.run(async () => 'late');
-    await expect(timedOut).rejects.toMatchObject({ reason: 'wait_timeout' });
+    expect(await rejectionOf(timedOut)).toMatchObject({ reason: 'wait_timeout' });
     expect(semaphore.queuedCount).toBe(0);
     gate.resolve();
     await running;

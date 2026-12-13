@@ -17,6 +17,7 @@ import {
 import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
 import type { Logger } from '#bff/platform/logging';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+import { rejectionOf } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const TTL_MS = 30_000;
@@ -369,9 +370,9 @@ describe('RedisSessionCutoffCache 타임아웃 (T052 v1.3)', () => {
     expect(DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS).toBe(250);
     const hanging = { send: () => new Promise<never>(() => {}) };
     const cache = new RedisSessionCutoffCache(hanging, TTL_MS, 30);
-    await expect(cache.get('u1')).rejects.toThrow('timeout');
-    await expect(cache.fill('u1', NONE)).rejects.toThrow('timeout');
-    await expect(cache.set('u1', at(1))).rejects.toThrow('timeout');
+    expect(await rejectionOf(cache.get('u1'))).toMatchObject({ message: 'session cutoff redis timeout (30ms)' });
+    expect(await rejectionOf(cache.fill('u1', NONE))).toMatchObject({ message: 'session cutoff redis timeout (30ms)' });
+    expect(await rejectionOf(cache.set('u1', at(1)))).toMatchObject({ message: 'session cutoff redis timeout (30ms)' });
   });
 
   it('타임아웃난 읽기는 DB로 폴백하고, DB도 실패하면 예외가 올라간다', async () => {
