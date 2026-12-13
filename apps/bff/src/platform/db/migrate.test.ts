@@ -2,7 +2,8 @@ import { afterAll, describe, expect, it } from 'bun:test';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
-import { migrateToLatest } from '#bff/platform/db/migrate';
+import { tryJobLock } from '#bff/platform/db/job-lock';
+import { MIGRATION_LOCK_NAME, MIGRATION_LOCK_WAIT, type MigrationLockWait, migrateToLatest } from '#bff/platform/db/migrate';
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
@@ -57,13 +58,34 @@ async function appliedNames(db: Kysely<DatabaseSchema>): Promise<string[]> {
   return rows.map((row) => row.name);
 }
 
+function signal(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+async function indexState(
+  db: Kysely<DatabaseSchema>,
+  index: string,
+): Promise<{ indisvalid: boolean; indisunique: boolean; definition: string }[]> {
+  const { rows } = await sql<{ indisvalid: boolean; indisunique: boolean; definition: string }>`
+    select i.indisvalid, i.indisunique, pg_get_indexdef(i.indexrelid) as definition
+    from pg_index i where i.indexrelid = ${index}::regclass
+  `.execute(db);
+  return rows;
+}
+
+const migrationsBefore0010 = async (): Promise<Record<string, AppMigration>> =>
+  Object.fromEntries(Object.entries(await new StaticMigrationProvider().getMigrations()).filter(([name]) => name < '0010'));
+
 describe('migrateToLatest', () => {
   it('마이그레이션마다 자기 트랜잭션에서 돌아, 실패한 것만 되돌리고 앞서 성공한 것은 남긴다', async () => {
     const db = await migrationDatabase();
     try {
-      const run = migrateToLatest(
-        db,
-        provider({
+      const run = migrateToLatest(db, {
+        provider: provider({
           '0001_ok': {
             async up(db) {
               await sql`create table ok_table (id int)`.execute(db);
@@ -76,7 +98,7 @@ describe('migrateToLatest', () => {
             },
           },
         }),
-      );
+      });
 
       await expect(run).rejects.toThrow('division by zero');
       expect(await appliedNames(db)).toEqual(['0001_ok']);
@@ -90,9 +112,8 @@ describe('migrateToLatest', () => {
   it('outsideTransaction 마이그레이션은 트랜잭션 밖에서 돌아 CREATE INDEX CONCURRENTLY가 성공한다', async () => {
     const db = await migrationDatabase();
     try {
-      const { applied } = await migrateToLatest(
-        db,
-        provider({
+      const { applied } = await migrateToLatest(db, {
+        provider: provider({
           '0001_table': {
             async up(db) {
               await sql`create table items (id int)`.execute(db);
@@ -105,7 +126,7 @@ describe('migrateToLatest', () => {
             },
           },
         }),
-      );
+      });
 
       expect(applied).toEqual(['0001_table', '0002_index']);
       expect(await tableExists(db, 'items_id')).toBe(true);
@@ -114,53 +135,92 @@ describe('migrateToLatest', () => {
     }
   });
 
-  it('동시에 실행해도 한 실행기가 끝까지 적용하고, 기다린 실행기는 아무것도 적용하지 않는다', async () => {
+  it('CIC 마이그레이션이 도는 동안 다른 실행기는 잠금을 다시 시도하며 기다려, 교착 없이 한 실행기가 끝까지 적용한다', async () => {
     const url = await scratchDatabaseUrl();
     const first = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
     const second = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
-    const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
     try {
-      let started!: () => void;
-      const firstStarted = new Promise<void>((resolve) => {
-        started = resolve;
-      });
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const firstBeforeIndex = signal();
+      const buildIndex = signal();
+      const secondWaiting = signal();
+      const secondRetry = signal();
       const migrations = provider({
-        '0001_waits': {
+        '0001_table': {
           async up(db) {
-            await sql`create table waits (id int)`.execute(db);
-            started();
-            await gate;
+            await sql`create table items (id int)`.execute(db);
           },
         },
-        '0002_after': {
+        '0002_index': {
+          outsideTransaction: true,
           async up(db) {
-            await sql`create table after_table (id int)`.execute(db);
+            firstBeforeIndex.open();
+            await buildIndex.wait;
+            await sql`create index concurrently items_id on items (id)`.execute(db);
           },
         },
       });
+      const secondLockWait: MigrationLockWait = {
+        retryIntervalMs: 1_000,
+        retries: 1,
+        sleep: async () => {
+          secondWaiting.open();
+          await secondRetry.wait;
+        },
+      };
 
-      const firstRun = migrateToLatest(first, migrations);
-      await firstStarted;
-      const secondRun = migrateToLatest(second, migrations);
-      for (;;) {
-        const { rows } = await sql<{ waiting: number }>`
-          select count(*)::int as waiting from pg_locks
-          where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())
-        `.execute(observer);
-        if (rows[0]?.waiting === 1) break;
-        await Bun.sleep(10);
-      }
-      release();
+      const firstRun = migrateToLatest(first, { provider: migrations });
+      await firstBeforeIndex.wait;
+      const secondRun = migrateToLatest(second, { provider: migrations, lockWait: secondLockWait });
+      await secondWaiting.wait;
+      buildIndex.open();
 
-      expect(await firstRun).toEqual({ applied: ['0001_waits', '0002_after'] });
+      expect(await firstRun).toEqual({ applied: ['0001_table', '0002_index'] });
+      secondRetry.open();
       expect(await secondRun).toEqual({ applied: [] });
-      expect(await appliedNames(observer)).toEqual(['0001_waits', '0002_after']);
+      expect(await appliedNames(first)).toEqual(['0001_table', '0002_index']);
+      expect(await indexState(first, 'items_id')).toEqual([
+        { indisvalid: true, indisunique: false, definition: 'CREATE INDEX items_id ON public.items USING btree (id)' },
+      ]);
     } finally {
-      await Promise.all([first.destroy(), second.destroy(), observer.destroy()]);
+      await Promise.all([first.destroy(), second.destroy()]);
+    }
+  });
+
+  it('잠금은 기본으로 1초 간격으로 1시간까지 다시 시도한다', () => {
+    expect(MIGRATION_LOCK_WAIT).toMatchObject({ retryIntervalMs: 1_000, retries: 3_600 });
+  });
+
+  it('잠금을 retries번 다시 시도해도 잡지 못하면 아무것도 적용하지 않고 실패한다', async () => {
+    const url = await scratchDatabaseUrl();
+    const holder = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    try {
+      await holder.connection().execute(async (conn) => {
+        expect(await tryJobLock(conn, MIGRATION_LOCK_NAME)).toBe(true);
+        const sleeps: number[] = [];
+        const run = migrateToLatest(db, {
+          provider: provider({
+            '0001_ok': {
+              async up(db) {
+                await sql`create table ok_table (id int)`.execute(db);
+              },
+            },
+          }),
+          lockWait: {
+            retryIntervalMs: 1_000,
+            retries: 2,
+            sleep: async (ms) => {
+              sleeps.push(ms);
+            },
+          },
+        });
+
+        await expect(run).rejects.toThrow('마이그레이션 잠금을 2번 다시 시도해도 잡지 못했다');
+        expect(sleeps).toEqual([1_000, 1_000]);
+        expect(await tableExists(db, 'ok_table')).toBe(false);
+      });
+    } finally {
+      await Promise.all([holder.destroy(), db.destroy()]);
     }
   });
 });
@@ -169,9 +229,7 @@ describe('0010_tasks_user_id_position', () => {
   it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
     const db = await migrationDatabase();
     try {
-      const all = await new StaticMigrationProvider().getMigrations();
-      const before = Object.fromEntries(Object.entries(all).filter(([name]) => name < '0010'));
-      await migrateToLatest(db, provider(before));
+      await migrateToLatest(db, { provider: provider(await migrationsBefore0010()) });
       await sql`
         insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
       `.execute(db);
@@ -183,14 +241,10 @@ describe('0010_tasks_user_id_position', () => {
         sql`create unique index concurrently tasks_user_id_position on tasks (user_id, position)`.execute(db),
       ).rejects.toThrow();
 
-      const { applied } = await migrateToLatest(db, provider(all));
+      const { applied } = await migrateToLatest(db);
 
       expect(applied).toEqual(['0010_tasks_user_id_position']);
-      const { rows } = await sql<{ indisvalid: boolean; indisunique: boolean; definition: string }>`
-        select i.indisvalid, i.indisunique, pg_get_indexdef(i.indexrelid) as definition
-        from pg_index i where i.indexrelid = 'tasks_user_id_position'::regclass
-      `.execute(db);
-      expect(rows).toEqual([
+      expect(await indexState(db, 'tasks_user_id_position')).toEqual([
         {
           indisvalid: true,
           indisunique: false,
@@ -199,6 +253,39 @@ describe('0010_tasks_user_id_position', () => {
       ]);
     } finally {
       await db.destroy();
+    }
+  });
+
+  it('tasks 쓰기를 막지 않도록 CREATE INDEX CONCURRENTLY로 만든다', async () => {
+    const url = await scratchDatabaseUrl();
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const olderSnapshot = new pg.Client({ connectionString: url });
+    try {
+      await migrateToLatest(db, { provider: provider(await migrationsBefore0010()) });
+      await olderSnapshot.connect();
+      await olderSnapshot.query('begin isolation level repeatable read');
+      await olderSnapshot.query('select 1');
+
+      let settled = false;
+      const run = migrateToLatest(db).finally(() => {
+        settled = true;
+      });
+      let command: string | undefined;
+      while (!settled && command === undefined) {
+        const { rows } = await sql<{ command: string }>`
+          select command from pg_stat_progress_create_index where relid = 'tasks'::regclass
+        `.execute(observer);
+        command = rows[0]?.command;
+        if (command === undefined) await Bun.sleep(10);
+      }
+      await olderSnapshot.query('commit');
+
+      expect(command).toBe('CREATE INDEX CONCURRENTLY');
+      expect(await run).toEqual({ applied: ['0010_tasks_user_id_position'] });
+    } finally {
+      await olderSnapshot.end();
+      await Promise.all([db.destroy(), observer.destroy()]);
     }
   });
 });

@@ -1,24 +1,43 @@
 import type { Kysely } from 'kysely';
-import { DEFAULT_MIGRATION_LOCK_TABLE, MIGRATION_LOCK_ID, Migrator } from 'kysely/migration';
+import { Migrator } from 'kysely/migration';
+import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
 import { type AppMigrationProvider, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
-const MIGRATION_LOCK = { lockTable: DEFAULT_MIGRATION_LOCK_TABLE, lockRowId: MIGRATION_LOCK_ID };
+export const MIGRATION_LOCK_NAME = 'migrations';
+
+export interface MigrationLockWait {
+  readonly retryIntervalMs: number;
+  readonly retries: number;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+export const MIGRATION_LOCK_WAIT: MigrationLockWait = { retryIntervalMs: 1_000, retries: 3_600, sleep: Bun.sleep };
+
+async function acquireMigrationLock(conn: Kysely<DatabaseSchema>, wait: MigrationLockWait): Promise<void> {
+  for (let retry = 0; ; retry += 1) {
+    if (await tryJobLock(conn, MIGRATION_LOCK_NAME)) return;
+    if (retry === wait.retries) {
+      throw new Error(`마이그레이션 잠금을 ${wait.retries}번 다시 시도해도 잡지 못했다`);
+    }
+    await wait.sleep(wait.retryIntervalMs);
+  }
+}
 
 /**
  * 버전드 마이그레이션 실행. Migrator가 이력 테이블(kysely_migration)로 적용 여부를 관리하므로
  * 부팅 시 항상 호출해도 안전하다. 마이그레이션은 하나씩 따로 적용한다. `outsideTransaction`이면
- * 트랜잭션 없이, 아니면 자기 트랜잭션 안에서 돈다. 실행 내내 Migrator의 잠금을 쥐어, 남은 목록을
+ * 트랜잭션 없이, 아니면 자기 트랜잭션 안에서 돈다. 실행 내내 마이그레이션 잠금을 쥐어, 남은 목록을
  * 읽은 뒤 다른 실행기가 끼어들어 다음 마이그레이션이 바뀌지 않게 한다.
  */
 export async function migrateToLatest(
   db: Kysely<DatabaseSchema>,
-  provider: AppMigrationProvider = new StaticMigrationProvider(),
+  options: { provider?: AppMigrationProvider; lockWait?: MigrationLockWait } = {},
 ): Promise<{ applied: string[] }> {
+  const { provider = new StaticMigrationProvider(), lockWait = MIGRATION_LOCK_WAIT } = options;
   return db.connection().execute(async (conn) => {
-    const adapter = conn.getExecutor().adapter;
     const migrator = new Migrator({ db: conn, provider });
-    await adapter.acquireMigrationLock(conn, MIGRATION_LOCK);
+    await acquireMigrationLock(conn, lockWait);
     try {
       const definitions = await provider.getMigrations();
       const pending = (await migrator.getMigrations()).filter((m) => m.executedAt === undefined);
@@ -34,7 +53,7 @@ export async function migrateToLatest(
       }
       return { applied };
     } finally {
-      await adapter.releaseMigrationLock(conn, MIGRATION_LOCK);
+      await releaseJobLock(conn, MIGRATION_LOCK_NAME);
     }
   });
 }
