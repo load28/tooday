@@ -11,7 +11,7 @@
   },
   "type": "module",
   "dependencies": {
-    "valibot": "^1.5.0"
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"
