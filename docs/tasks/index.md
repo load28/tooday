@@ -198,3 +198,4 @@
 | T175 | [tasks (user_id, position) 인덱스를 잠금 없이 추가한다: 마이그레이션마다 트랜잭션을 고른다](T175-add-tasks-position-index-concurrently.md) | 중간 | ✅ 완료 |
 | T176 | [모든 사용자의 세션 폐기를 운영자 명령 하나로 한다](T176-revoke-all-users-sessions-from-operator-command.md) | 높음 | ✅ 완료 |
 | T177 | [마이그레이션 실행기가 죽으면 서버가 그 세션을 끝내 잠금을 푼다](T177-detect-dead-migration-runner-on-server.md) | 중간 | ✅ 완료 |
+| T178 | [사라진 클라이언트를 서버가 약 60초 뒤 끊어 잠금을 푼다](T178-detect-vanished-db-clients-on-server.md) | 중간 | ✅ 완료 |
