@@ -196,3 +196,4 @@
 | T173 | [Redis 세션 폐기를 회전과 같은 Lua 함수로, 스크립트 한 번에 한다](T173-revoke-redis-session-in-one-script.md) | 낮음 | ✅ 완료 |
 | T174 | [운영자의 사용자 세션 폐기를 앱과 같은 코드로 한다](T174-revoke-user-sessions-from-operator-command.md) | 높음 | ✅ 완료 |
 | T175 | [tasks (user_id, position) 인덱스를 잠금 없이 추가한다: 마이그레이션마다 트랜잭션을 고른다](T175-add-tasks-position-index-concurrently.md) | 중간 | ✅ 완료 |
+| T176 | [모든 사용자의 세션 폐기를 운영자 명령 하나로 한다](T176-revoke-all-users-sessions-from-operator-command.md) | 높음 | ✅ 완료 |

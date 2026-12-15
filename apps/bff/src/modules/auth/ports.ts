@@ -64,6 +64,11 @@ export interface RefreshTokenStore {
   /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */
   revokeAllForUser(userId: string): Promise<void>;
   /**
+   * 사고 대응(침해 대응 런북 2.2) — 모든 사용자의 모든 세션을 폐기한다. 명령이 시작되기 전부터 있던 세션은
+   * 모두 끝나고, 도는 동안 새로 로그인한 세션은 남을 수 있다.
+   */
+  revokeAll(): Promise<void>;
+  /**
    * 세션 라이브니스 체크 — 매 요청 액세스 JWT 검증 뒤 `sid`로 호출한다.
    * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)
    * 됐거나 absolute 만료면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.

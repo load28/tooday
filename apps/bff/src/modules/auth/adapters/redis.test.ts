@@ -36,6 +36,18 @@ describe('RedisRefreshTokenStore 명령', () => {
     await store.revoke('token');
     expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
   });
+  it('모든 사용자 폐기는 세션 키부터 지운다', async () => {
+    const patterns: string[] = [];
+    const fake = {
+      send: async (command: string, args: string[]) => {
+        if (command === 'SCAN') patterns.push(args[2] ?? '');
+        return ['0', []];
+      },
+    };
+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    await store.revokeAll();
+    expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*']);
+  });
 });
 
 // 전제(연결·격리)는 testRedis()가 관리한다. 여기선 redisTestUrl로 스킵만 선언한다.
@@ -69,6 +81,35 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(rotated?.userId).toBe(USER_ID);
     expect(rotated?.token).not.toBe(issued.token);
     expect(await store.rotate(issued.token)).toBeNull(); // 옛 토큰 재사용 불가
+  });
+
+  it('revokeAll은 SCAN 한 번에 오지 않는 수의 세션도 모두 지우고, 다른 기능의 키는 남긴다', async () => {
+    const store = make(LONG);
+    const userIds = Array.from({ length: 600 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);
+    const sessions = await Promise.all(userIds.flatMap((userId) => [store.issue(userId), store.issue(userId)]));
+    const others = ['svs:u1', 'ratelimit:login:ip', 'sse:u1'];
+    for (const key of others) await redis.set(key, '1');
+
+    await store.revokeAll();
+
+    for (const pattern of ['refresh:*', 'session:*', 'user-sessions:*']) {
+      expect(await redis.send('KEYS', [pattern])).toEqual([]);
+    }
+    for (const key of others) expect(await redis.get(key)).toBe('1');
+    expect(await store.isSessionLive(sessions[0]?.sessionId ?? '')).toBe(false);
+    expect(await store.rotate(sessions.at(-1)?.token ?? '')).toBeNull();
+  });
+
+  it('revokeAll이 동시에 두 번 돌아도 둘 다 성공하고 세션 키가 남지 않는다', async () => {
+    const store = make(LONG);
+    const sessions = await Promise.all(Array.from({ length: 1_200 }, (_, i) => store.issue(`user-${i % 300}`)));
+
+    await Promise.all([store.revokeAll(), store.revokeAll()]);
+
+    for (const pattern of ['refresh:*', 'session:*', 'user-sessions:*']) {
+      expect(await redis.send('KEYS', [pattern])).toEqual([]);
+    }
+    expect(await store.isSessionLive(sessions[0]?.sessionId ?? '')).toBe(false);
   });
 
   it('revoke는 세션 전체를 무효화한다 (로그아웃)', async () => {

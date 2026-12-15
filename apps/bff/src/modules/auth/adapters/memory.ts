@@ -161,6 +161,10 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     }
   }
 
+  async revokeAll(): Promise<void> {
+    this.tokens.clear();
+  }
+
   async isSessionLive(sessionId: string): Promise<boolean> {
     const now = Date.now();
     for (const record of this.tokens.values()) {

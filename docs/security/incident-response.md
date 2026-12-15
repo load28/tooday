@@ -47,7 +47,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 
 비밀번호 변경·모든 기기 로그아웃·계정 삭제는 `revoked` 메시지를 Redis pub/sub 채널 `sync`로 발행해, **모든 인스턴스**의 그 사용자 SSE(`/sync/events`) 연결을 즉시 끊는다(T052 A).
 
-> 주의: 아래 운영자 폐기(2.1의 운영자 도구, 2.2의 SQL·`redis-cli`)는 이 브로드캐스트를 거치지 않는다. 이미 열린 SSE는 다음 핑(25초 간격)의 세션 확인에서 닫힌다. Redis pub/sub이 끊겨 있던 동안 발행된 폐기 알림도 마찬가지다.
+> 주의: 아래 운영자 폐기(2.1의 운영자 도구, 2.2의 전체 폐기)는 이 브로드캐스트를 거치지 않는다. 이미 열린 SSE는 다음 핑(25초 간격)의 세션 확인에서 닫힌다. Redis pub/sub이 끊겨 있던 동안 발행된 폐기 알림도 마찬가지다.
 
 ### 2.1 사용자 단위
 
@@ -68,9 +68,15 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 
 리프레시 토큰 저장소 유출, 서명 키와 리프레시 토큰이 동시에 유출된 경우 등에 쓴다.
 
-- **PostgreSQL:** `TRUNCATE refresh_tokens;`
-- **Redis:** 리프레시 전용 DB라면 `FLUSHDB`. 다른 키와 함께 쓰는 DB라면 `refresh:*`, `session:*`, `user-sessions:*` 패턴을 `SCAN` + `DEL`로 지운다. 레이트 리밋 키는 남겨 둔다.
-- **메모리 저장소(개발):** 프로세스를 재시작한다.
+```sh
+kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
+```
+
+- 2.1과 같은 도구다. 앱과 같은 설정으로 같은 저장소를 고르고, 저장소의 `revokeAll`로 지운다.
+  - **PostgreSQL:** `refresh_tokens`를 `TRUNCATE`한다. 진행 중인 회전 트랜잭션이 끝나기를 기다린 뒤 그 새 토큰까지 지운다.
+  - **Redis:** `session:*`, `refresh:*`, `user-sessions:*` 순서로 `SCAN` + `UNLINK`한다. 세션 키가 먼저 지워지므로 그 단계에서 옛 세션이 모두 끝난다. 레이트 리밋·cutoff 캐시·SSE 키는 남는다.
+- 성공하면 보안 이벤트 `auth_all_sessions_revoked_by_operator`를 남기고 0으로 끝난다. 명령이 도는 동안 새로 로그인한 세션은 남을 수 있다. `sessions_valid_after`는 바꾸지 않는다.
+- 도중에 실패하면(DB·Redis 연결 등) `revoke_all_sessions_failed`를 남기고 1로 끝난다. 같은 명령을 다시 실행한다.
 - 모든 사용자가 다시 로그인해야 한다. 액세스 토큰도 세션 확인으로 바로 401이 된다.
 
 ## 3. 의존성 긴급 패치
@@ -100,6 +106,7 @@ CI의 gitleaks(`security.yml`)가 새 커밋을 검사한다.
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)로 한 사용자의 세션을 모두 폐기 | `userId` |
+| `auth_all_sessions_revoked_by_operator` | 운영자 도구(2.2)로 모든 사용자의 세션을 폐기 | — |
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403) | `ip`, `requestId` |
 

@@ -317,6 +317,40 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await refreshTokens.isSessionLive(fresh.sessionId)).toBe(true);
       });
 
+      it('revokeAll은 모든 사용자의 모든 세션을 폐기하고, 그 뒤 로그인한 세션은 살아 있다', async () => {
+        const { users, refreshTokens } = await make(LONG);
+        const me = await users.create(INPUT);
+        const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
+        const mine = await refreshTokens.issue(me.id);
+        const rotated = await refreshTokens.rotate((await refreshTokens.issue(me.id)).token);
+        const others = await refreshTokens.issue(other.id);
+
+        await refreshTokens.revokeAll();
+
+        for (const session of [mine, others]) {
+          expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
+          expect(await refreshTokens.rotate(session.token)).toBeNull();
+        }
+        expect(await refreshTokens.isSessionLive(rotated?.sessionId ?? '')).toBe(false);
+        expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
+        const fresh = await refreshTokens.issue(other.id);
+        expect(await refreshTokens.isSessionLive(fresh.sessionId)).toBe(true);
+        expect(await refreshTokens.rotate(fresh.token)).not.toBeNull();
+      });
+
+      it('revokeAll이 동시에 두 번 돌아도 둘 다 성공하고 모든 세션이 끝난다', async () => {
+        const { users, refreshTokens } = await make(LONG);
+        const me = await users.create(INPUT);
+        const sessions = [await refreshTokens.issue(me.id), await refreshTokens.issue(me.id)];
+
+        await Promise.all([refreshTokens.revokeAll(), refreshTokens.revokeAll()]);
+
+        for (const session of sessions) {
+          expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
+          expect(await refreshTokens.rotate(session.token)).toBeNull();
+        }
+      });
+
       it('verifyPasswordById·updatePassword — 새 비밀번호만 통과한다', async () => {
         const { users } = await make(LONG);
         const user = await users.create(INPUT);

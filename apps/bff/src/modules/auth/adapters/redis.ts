@@ -23,6 +23,8 @@ const storedTokenSchema = v.object({
 
 type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 
+const scanReplySchema = v.tuple([v.string(), v.array(v.string())]);
+
 const REVOKE_SESSION_LUA = `
 local function revokeSession(sessKey, tokenPrefix)
   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
@@ -206,6 +208,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     if (sessionIds.length > 0) await this.redis.srem(key, ...sessionIds);
   }
 
+  async revokeAll(): Promise<void> {
+    // 세션 키를 먼저 지운다 — 라이브니스(EXISTS)와 회전 스크립트가 세션 키로 판정하므로 이 단계에서 모든 옛 세션이 끝난다.
+    for (const prefix of [SESSION_PREFIX, TOKEN_PREFIX, USER_SESSIONS_PREFIX]) {
+      await this.unlinkMatching(`${prefix}*`);
+    }
+  }
+
   async isSessionLive(sessionId: string): Promise<boolean> {
     // 세션 SET은 TTL=absolute라 폐기(del) 또는 absolute 만료 시 사라진다 → EXISTS 한 번으로 판정.
     return this.redis.exists(this.sessionKey(sessionId));
@@ -214,6 +223,16 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   async deleteExpired(): Promise<number> {
     // 네이티브 TTL이 idle 만료 키를 자동 evict하고, PX를 absolute로 캡하므로 청소 대상이 없다.
     return 0;
+  }
+
+  /** SCAN은 순회 내내 있던 키를 빠짐없이 돌려준다. 클러스터 모드 비활성(단일 샤드)을 전제로 한다. */
+  private async unlinkMatching(pattern: string): Promise<void> {
+    let cursor = '0';
+    do {
+      const [next, keys] = v.parse(scanReplySchema, await this.redis.send('SCAN', [cursor, 'MATCH', pattern, 'COUNT', '1000']));
+      if (keys.length > 0) await this.redis.send('UNLINK', keys);
+      cursor = next;
+    } while (cursor !== '0');
   }
 
   private async revokeSession(sessionId: string): Promise<void> {

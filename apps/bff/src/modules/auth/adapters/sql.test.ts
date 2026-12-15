@@ -77,3 +77,30 @@ describe('SqlRefreshTokenStore — 세션 폐기와 회전', () => {
     expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
   });
 });
+
+describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
+  it('회전이 새 토큰을 쓰는 도중에 모든 사용자 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {
+    const db = await testDatabase();
+    const users = new SqlUserStore(db);
+    const refreshTokens = new SqlRefreshTokenStore({ db, ...LONG });
+    const user = await users.create({ email: 'revoke-everyone@tooday.app', password: 'password123', name: '모두 폐기' });
+    const issued = await refreshTokens.issue(user.id);
+
+    let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
+    let revokeAll: Promise<void> = Promise.resolve();
+    await db.transaction().execute(async (holder) => {
+      await holder.selectFrom('users').select('id').where('id', '=', user.id).forUpdate().execute();
+      rotation = refreshTokens.rotate(issued.token);
+      await waitForLockWaiters(db, 1);
+      revokeAll = refreshTokens.revokeAll();
+      await waitForLockWaiters(db, 2);
+    });
+    const rotated = await rotation;
+    await revokeAll;
+
+    expect(rotated).not.toBeNull();
+    expect(await db.selectFrom('refresh_tokens').select('token_hash').execute()).toEqual([]);
+    expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
+    expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
+  });
+});
