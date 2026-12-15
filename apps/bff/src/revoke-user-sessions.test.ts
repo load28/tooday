@@ -66,11 +66,28 @@ function describeRevokeSessions(
       expect(await new SqlUserStore(db).getSessionCutoff(other)).toEqual({ exists: true, validAfterSeconds: null });
     });
 
-    it('인자가 UUID 하나가 아니면 아무것도 바꾸지 않고 1로 끝난다', async () => {
+    it('--all-users는 모든 사용자의 세션을 끝내고 sessions_valid_after는 그대로 둔다', async () => {
+      const users = [await signedUpUser(db, 'a@test.dev'), await signedUpUser(db, 'b@test.dev')];
+      const sessions = [await refreshTokens.issue(users[0] ?? ''), await refreshTokens.issue(users[1] ?? '')];
+
+      const { exitCode, messages } = await runRevokeSessions(['--all-users'], redisUrl());
+
+      expect(exitCode).toBe(0);
+      expect(messages).toContain('auth_all_sessions_revoked_by_operator');
+      for (const session of sessions) {
+        expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
+        expect(await refreshTokens.rotate(session.token)).toBeNull();
+      }
+      for (const userId of users) {
+        expect(await new SqlUserStore(db).getSessionCutoff(userId)).toEqual({ exists: true, validAfterSeconds: null });
+      }
+    });
+
+    it('인자가 UUID 하나나 --all-users 하나가 아니면 아무것도 바꾸지 않고 1로 끝난다', async () => {
       const target = await signedUpUser(db, 'target@test.dev');
       const session = await refreshTokens.issue(target);
 
-      for (const args of [[], ['not-a-uuid'], [target, target]]) {
+      for (const args of [[], ['not-a-uuid'], [target, target], ['--all'], ['--all-users', target], [target, '--all-users']]) {
         expect((await runRevokeSessions(args, redisUrl())).exitCode).toBe(1);
       }
       expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
@@ -97,6 +114,18 @@ describe('운영자 세션 폐기 도구 — Redis에 닿지 않을 때', () => 
     expect(exitCode).toBe(1);
     expect(messages).toContain('revoke_user_sessions_failed');
     expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('운영자 세션 폐기 도구 — 모든 사용자, Redis에 닿지 않을 때', () => {
+  it('실패를 남기고 1로 끝난다', async () => {
+    await testDatabase();
+
+    const { exitCode, messages } = await runRevokeSessions(['--all-users'], 'redis://127.0.0.1:1');
+
+    expect(exitCode).toBe(1);
+    expect(messages).toContain('revoke_all_sessions_failed');
+    expect(messages).not.toContain('auth_all_sessions_revoked_by_operator');
   });
 });
 

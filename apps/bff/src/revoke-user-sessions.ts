@@ -10,42 +10,66 @@ import { createLogger } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { logSecurityEvent } from '#bff/platform/security-events';
 
+const ALL_USERS = '--all-users';
+
 const config = loadConfig();
 const logger = createLogger(config.logFormat);
-const args = v.safeParse(v.strictTuple([v.pipe(v.string(), v.uuid())]), process.argv.slice(2));
+const args = v.safeParse(
+  v.union([v.strictTuple([v.pipe(v.string(), v.uuid())]), v.strictTuple([v.literal(ALL_USERS)])]),
+  process.argv.slice(2),
+);
 if (!args.success) {
-  logger.error('revoke_user_sessions_usage', { usage: 'bun run revoke-sessions <USER_ID>' });
+  logger.error('revoke_user_sessions_usage', { usage: `bun run revoke-sessions <USER_ID> | ${ALL_USERS}` });
   process.exit(1);
 }
-const [userId] = args.output;
+const [target] = args.output;
 
 const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: 1, timeouts: config.pgTimeouts });
 const redis = config.redisUrl ? createRedisClient(config.redisUrl) : null;
-try {
-  if (await new SqlUserReader(db).findById(userId)) {
-    await endUserSessions({
-      users: new CachedSessionCutoffUserStore(
-        new SqlUserStore(db),
-        createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs }),
-        { logger },
-      ),
-      refreshTokens: createRefreshTokenStore({
-        redis,
-        db,
-        idleTtlMs: config.refreshIdleTtlMs,
-        absoluteTtlMs: config.refreshAbsoluteTtlMs,
-        reuseGraceMs: config.refreshReuseGraceMs,
-      }).store,
-      userId,
-    });
-    logSecurityEvent(logger, 'auth_sessions_revoked_by_operator', { userId });
-  } else {
-    logger.error('revoke_user_sessions_user_not_found', { userId });
-    process.exitCode = 1;
-  }
-} catch (error) {
-  logger.error('revoke_user_sessions_failed', { userId, message: error instanceof Error ? error.message : String(error) });
+const userReader = new SqlUserReader(db);
+const users = new CachedSessionCutoffUserStore(
+  new SqlUserStore(db),
+  createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs }),
+  { logger },
+);
+const { store: refreshTokens } = createRefreshTokenStore({
+  redis,
+  db,
+  idleTtlMs: config.refreshIdleTtlMs,
+  absoluteTtlMs: config.refreshAbsoluteTtlMs,
+  reuseGraceMs: config.refreshReuseGraceMs,
+});
+
+function failed(event: string, fields: Record<string, string | number>, error: unknown): void {
+  logger.error(event, { ...fields, message: error instanceof Error ? error.message : String(error) });
   process.exitCode = 1;
+}
+
+async function revokeOneUser(userId: string): Promise<void> {
+  try {
+    if (!(await userReader.findById(userId))) {
+      logger.error('revoke_user_sessions_user_not_found', { userId });
+      process.exitCode = 1;
+      return;
+    }
+    await endUserSessions({ users, refreshTokens, userId });
+    logSecurityEvent(logger, 'auth_sessions_revoked_by_operator', { userId });
+  } catch (error) {
+    failed('revoke_user_sessions_failed', { userId }, error);
+  }
+}
+
+async function revokeAllUsers(): Promise<void> {
+  try {
+    await refreshTokens.revokeAll();
+    logSecurityEvent(logger, 'auth_all_sessions_revoked_by_operator');
+  } catch (error) {
+    failed('revoke_all_sessions_failed', {}, error);
+  }
+}
+
+try {
+  await (target === ALL_USERS ? revokeAllUsers() : revokeOneUser(target));
 } finally {
   redis?.close();
   await db.destroy();

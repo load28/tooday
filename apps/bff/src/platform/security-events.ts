@@ -21,7 +21,8 @@ export type SecurityEventName =
   | 'auth_password_changed'
   | 'auth_logout_all'
   | 'auth_account_deleted'
-  | 'auth_sessions_revoked_by_operator';
+  | 'auth_sessions_revoked_by_operator'
+  | 'auth_all_sessions_revoked_by_operator';
 
 export interface SecurityEventFields {
   requestId?: string;

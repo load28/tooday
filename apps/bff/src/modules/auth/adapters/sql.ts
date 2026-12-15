@@ -222,6 +222,11 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     }
   }
 
+  async revokeAll(): Promise<void> {
+    // TRUNCATE는 ACCESS EXCLUSIVE 잠금으로 진행 중인 회전 트랜잭션이 끝나기를 기다린 뒤 그 새 토큰까지 지운다.
+    await sql`truncate table refresh_tokens`.execute(this.db);
+  }
+
   async isSessionLive(sessionId: string): Promise<boolean> {
     // 세션은 자기 리프레시 토큰으로 존재한다 — 폐기되면 행이 사라지고, absolute면 만료된다.
     const row = await this.db
