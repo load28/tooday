@@ -3,6 +3,7 @@ import { RedisClient } from 'bun';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { createSyncBroker, parseSyncMessage, RedisSyncBroker, type SyncSubscriberClient } from '#bff/platform/redis-sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { exitCodeWithin } from '#bff/platform/testing';
 
 const silent = { info: () => {}, warn: () => {} };
 const cleanups: (() => Promise<void>)[] = [];
@@ -289,6 +290,23 @@ describe('createSyncBroker', () => {
     cleanups.push(() => redisBroker.close());
     expect(redisBroker.isSubscribed).toBe(true);
   });
+});
+
+describe('createSyncBroker close (T179)', () => {
+  it('Redis가 닿지 않아도 발행한 뒤 close하면 프로세스가 스스로 끝난다 — 발행·구독 연결을 모두 닫는다', async () => {
+    // 구독 시도가 SUBSCRIBE_TIMEOUT_MS(5초) 뒤 포기한 다음 close가 돈다.
+    const code = await exitCodeWithin(
+      `
+        import { createSyncBroker } from '#bff/platform/redis-sync-broker';
+        const silent = { warn() {}, info() {} };
+        const { broker, close } = await createSyncBroker({ redisUrl: 'redis://127.0.0.1:1', logger: silent });
+        broker.notify('u1');
+        await close();
+      `,
+      12_000,
+    );
+    expect(code).toBe(0);
+  }, 15_000);
 });
 
 describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {

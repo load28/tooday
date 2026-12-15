@@ -199,3 +199,4 @@
 | T176 | [모든 사용자의 세션 폐기를 운영자 명령 하나로 한다](T176-revoke-all-users-sessions-from-operator-command.md) | 높음 | ✅ 완료 |
 | T177 | [마이그레이션 실행기가 죽으면 서버가 그 세션을 끝내 잠금을 푼다](T177-detect-dead-migration-runner-on-server.md) | 중간 | ✅ 완료 |
 | T178 | [사라진 클라이언트를 서버가 약 60초 뒤 끊어 잠금을 푼다](T178-detect-vanished-db-clients-on-server.md) | 중간 | ✅ 완료 |
+| T179 | [앱이 연 Redis 연결은 종료 때 연 쪽이 닫는다](T179-close-app-redis-connections-on-shutdown.md) | 낮음 | ✅ 완료 |
