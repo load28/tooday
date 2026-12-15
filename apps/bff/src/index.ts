@@ -17,7 +17,7 @@ import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/pl
 import { createLogger } from '#bff/platform/logging';
 import { createRateLimiters } from '#bff/platform/rate-limit/create';
 import { createReadiness } from '#bff/platform/readiness';
-import { createRedisClient } from '#bff/platform/redis/client';
+import { createRedisConnections } from '#bff/platform/redis/client';
 import { createSyncBroker } from '#bff/platform/redis-sync-broker';
 import { loadRuntimeConfig } from '#bff/platform/runtime-config';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
@@ -63,9 +63,12 @@ const passwordHasher = createBoundedPasswordHasher({
   },
 });
 
+// T179: 연 쪽이 닫는다 — 저장소·리미터가 쓰는 Redis 명령 연결은 여기서 열고 종료 때 닫는다. REDIS_URL이 없으면 null.
+const redisConnections = createRedisConnections(config.redisUrl);
+
 // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
 const sessionCutoffCache = createSessionCutoffCache({
-  redis: config.redisUrl ? createRedisClient(config.redisUrl) : null,
+  redis: redisConnections.open(),
   ttlMs: config.sessionCutoffCacheTtlMs,
 });
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
@@ -80,7 +83,7 @@ const {
   backend,
   needsExpirySweep,
 } = createRefreshTokenStore({
-  redis: config.redisUrl ? createRedisClient(config.redisUrl) : null,
+  redis: redisConnections.open(),
   db,
   idleTtlMs: config.refreshIdleTtlMs,
   absoluteTtlMs: config.refreshAbsoluteTtlMs,
@@ -95,7 +98,7 @@ const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store:
 const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
-  redisUrl: config.redisUrl,
+  redis: redisConnections.open(),
   logger,
   expectedReplicas: runtime.expectedReplicas,
 });
@@ -112,7 +115,8 @@ logger.info('sync_broker_ready', { backend: syncBackend });
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
 const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
-const sseSlots = config.redisUrl ? new RedisSseSlotStore(createRedisClient(config.redisUrl)) : undefined;
+const sseSlotRedis = redisConnections.open();
+const sseSlots = sseSlotRedis ? new RedisSseSlotStore(sseSlotRedis) : undefined;
 const readiness = createReadiness([
   {
     name: 'database',
@@ -152,7 +156,7 @@ logger.info('server_started', { port: server.port, idleTimeoutSeconds: runtime.i
  * T056: 정상 종료. 쿠버네티스는 Pod를 내릴 때 SIGTERM을 보내고 terminationGracePeriodSeconds 뒤 SIGKILL한다.
  * 1) /ready를 503으로 바꾸고 drain 지연만큼 기다린다 — 로드밸런서·엔드포인트 목록에서 빠질 시간이다.
  * 2) 새 연결을 멈추고 SSE를 닫는다. 클라이언트는 다시 붙으며 다른 Pod로 간다(커서가 놓친 변경을 메운다).
- * 3) 처리 중인 요청을 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·DB 풀을 닫는다.
+ * 3) 처리 중인 요청을 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·Redis 연결·DB 풀을 닫는다.
  */
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
@@ -168,6 +172,7 @@ async function shutdown(signal: string): Promise<void> {
   stopTombstoneSweep();
   stopRefreshTokenSweep();
   await Promise.allSettled([closeSyncBroker(), db.destroy()]);
+  redisConnections.closeAll();
   logger.info('shutdown_completed', { signal, sseClosed, forced: timedOut });
   process.exit(0);
 }
