@@ -46,7 +46,7 @@ const MIGRATION_CLIENT_CHECK_INTERVAL_MS = 1_000;
  * 끊기지 않도록 statement_timeout은 0(무제한)으로 둔다. 잠금 대기는 lock_timeout으로 끊는다 —
  * 기다리는 DDL 뒤에 그 테이블의 요청이 줄을 서므로, 오래 못 잡으면 포기하고 Job 재시도에 맡긴다.
  * 실행기가 죽으면(Job 기한·축출) 서버는 다음 소켓 읽기까지 모르므로, 문장이 도는 중에도 연결을 확인해
- * (`client_connection_check_interval`) 그 문장을 끊고 마이그레이션 잠금과 테이블 잠금을 푼다.
+ * (`client_connection_check_interval`) 끊김을 보면 그 세션을 끝낸다. 문장이 멈추고 마이그레이션 잠금과 테이블 잠금이 풀린다.
  * 사용 후 destroy()로 닫는다.
  */
 export function createPostgresMigrationDatabase(options: { url: string; timeouts: PgTimeoutsConfig }): Kysely<DatabaseSchema> {

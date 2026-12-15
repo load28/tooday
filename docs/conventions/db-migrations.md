@@ -16,7 +16,7 @@
   1시간(3,600번)을 넘기면 실패한다(Flyway `lockRetryCount`와 같은 방식). 막히는 잠금(`pg_advisory_lock`)으로 기다리지 않는 이유는 아래 "트랜잭션" 절에 있다.
 - 배포에서는 Job의 `activeDeadlineSeconds`(900초)가 이 1시간보다 먼저 온다. 기한에 닿으면 Job은 실패하고 도는 Pod를 모두 끝낸다.
 - 실행기 프로세스가 문장 도중 끝나면(Job 기한, 축출) 커널이 연결을 닫는다. 서버는 다음 소켓 읽기 전까지 이를 모르므로, 마이그레이션 연결은
-  문장이 도는 중에도 1초마다 연결을 확인한다(`client_connection_check_interval`). 닫힌 것을 보면 서버가 그 문장을 끊고 마이그레이션 잠금과 테이블 잠금을 푼다.
+  문장이 도는 중에도 1초마다 연결을 확인한다(`client_connection_check_interval`). 닫힌 것을 보면 서버가 그 세션을 끝내(`connection to client lost`) 문장이 멈추고, 마이그레이션 잠금과 테이블 잠금이 풀린다.
   이 확인이 없으면 서버는 문장이 끝날 때까지(`statement_timeout` 0) 잠금을 쥐어 다음 배포의 Job이 기다린다.
   노드나 네트워크가 통째로 사라져 연결을 닫는 패킷이 오지 않는 경우는 이 확인으로 감지되지 않는다(PostgreSQL 문서: TCP keepalive 설정이 필요하다).
 - 마이그레이션은 `apps/bff/src/platform/db/migrations.ts`에 이름순으로 추가한다. 이미 배포된 마이그레이션은 고치지 않는다.

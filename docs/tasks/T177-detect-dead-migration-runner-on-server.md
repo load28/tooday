@@ -1,4 +1,4 @@
-# T177 — 마이그레이션 실행기가 죽으면 서버가 그 문장을 끊고 잠금을 푼다
+# T177 — 마이그레이션 실행기가 죽으면 서버가 그 세션을 끝내 잠금을 푼다
 
 - 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-15
@@ -21,7 +21,9 @@
 2. `postgres.test.ts`:
    - 앱 풀은 `client_connection_check_interval`이 0, 마이그레이션 연결은 1s인지 `show`로 고정한다.
    - 자식 프로세스가 마이그레이션 연결로 잠금을 쥐고 `pg_sleep(30)`을 도는 동안 다른 세션은 잠금을 못 잡는다.
-     자식을 SIGKILL하면 5초 안에 다른 세션이 잠금을 잡고, 그 문장은 `pg_stat_activity`에서 사라진다. 두 실행기가 겹칠 때 남은 쪽이 이어받는 경우이기도 하다.
+     자식을 SIGKILL하면 5초 안에 그 세션(자식이 알려 준 `pg_backend_pid()`)이 `pg_stat_activity`에서 사라지고 다른 세션이 잠금을 잡는다. 두 실행기가 겹칠 때 남은 쪽이 이어받는 경우이기도 하다.
+     PG 16은 세션을 끝낼 때 advisory 잠금을 먼저 풀고 `pg_stat_activity` 항목을 나중에 지우므로(`postinit.c` `ShutdownPostgres`, `ipc.c` `shmem_exit` 순서), 두 조건이 함께 채워질 때까지 기다린 뒤 단언한다.
+     테스트가 실패해도 그 세션이 잠금을 쥔 채 남지 않도록 끝에서 `pg_terminate_backend(pid)`로 정리한다.
 3. `docs/conventions/db-migrations.md`: 배포에서는 900초 기한이 1시간 재시도보다 먼저 온다는 것과, 실행기 프로세스가 끝날 때 끊김 확인으로 잠금이 풀린다는 것.
    노드나 네트워크가 통째로 사라져 연결을 닫는 패킷이 오지 않는 경우는 이 확인으로 감지되지 않는다는 범위도 적는다.
 
@@ -56,3 +58,6 @@
   앱 풀에만 설정 3 fail, 앱 풀에도 설정 1 fail. DB에 닿지 않을 때 바꾸기 전과 같은 `ECONNREFUSED`를 확인했다.
   bff 전체 660 pass / 0 skip / 0 fail(PG 16 + Redis, `scripts/ci/bff-test-no-skip.sh`), `tsc --noEmit`·biome 통과.
   postgres:16 이미지는 이 환경에서 Docker Hub 요청 제한으로 받지 못해 CI에서 확인한다.
+- 2026-12-15: #188 리뷰 반영. 세션 종료 순서 때문에 잠금을 잡은 순간 문장이 아직 보이는 경주(리뷰 실측 60회 중 17회)를 두 조건을 함께 기다리는 판정으로 고쳤다.
+  자식이 자기 백엔드 pid를 알려 주고, 테스트는 그 pid로만 찾고 끝에서 `pg_terminate_backend`로 정리한다. 서버는 끊김을 보면 세션을 끝내므로(`tcop/postgres.c` `ProcessInterrupts`, "connection to client lost")
+  `postgres.ts` 주석·`db-migrations.md`·이 문서의 "문장을 끊고"를 "세션을 끝내"로 고쳤다.

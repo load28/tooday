@@ -23,15 +23,16 @@ describe('buildPoolConfig — DB 풀 가드', () => {
   });
 });
 
-async function sleepingRunners(db: Kysely<DatabaseSchema>): Promise<number> {
+async function runnerIsSleeping(db: Kysely<DatabaseSchema>, pid: number): Promise<boolean> {
   const { rows } = await sql<{ n: number }>`
-    select count(*)::int as n from pg_stat_activity where query = 'select pg_sleep(30)' and state = 'active'
+    select count(*)::int as n from pg_stat_activity where pid = ${pid} and state = 'active' and query = 'select pg_sleep(30)'
   `.execute(db);
-  return rows[0]?.n ?? 0;
+  return rows[0]?.n === 1;
 }
 
-async function waitForSleepingRunner(db: Kysely<DatabaseSchema>): Promise<void> {
-  while ((await sleepingRunners(db)) === 0) await Bun.sleep(20);
+async function backendExists(db: Kysely<DatabaseSchema>, pid: number): Promise<boolean> {
+  const { rows } = await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity where pid = ${pid}`.execute(db);
+  return rows[0]?.n === 1;
 }
 
 async function canTakeMigrationLock(db: Kysely<DatabaseSchema>): Promise<boolean> {
@@ -106,7 +107,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     }
   }, 10_000);
 
-  it('마이그레이션 실행기가 문장 도중 죽으면 서버가 그 문장을 끊고 마이그레이션 잠금을 푼다', async () => {
+  it('마이그레이션 실행기가 문장 도중 죽으면 서버가 그 세션을 끝내 마이그레이션 잠금을 푼다', async () => {
     const db = await testDatabase();
     const runner = Bun.spawn(
       [
@@ -123,31 +124,37 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
           });
           await db.connection().execute(async (conn) => {
             if (!(await tryJobLock(conn, MIGRATION_LOCK_NAME))) process.exit(2);
-            console.log('locked');
+            const { rows } = await sql\`select pg_backend_pid() as pid\`.execute(conn);
+            console.log(String(rows[0].pid));
             await sql\`select pg_sleep(30)\`.execute(conn);
           });
         `,
       ],
       { cwd: `${import.meta.dir}/../../..`, stdout: 'pipe' },
     );
+    let pid: number | undefined;
     try {
       const reader = runner.stdout.getReader();
-      expect(new TextDecoder().decode((await reader.read()).value)).toContain('locked');
-      await waitForSleepingRunner(db);
+      const runnerPid = Number(new TextDecoder().decode((await reader.read()).value));
+      pid = runnerPid;
+      expect(runnerPid).toBeGreaterThan(0);
+      while (!(await runnerIsSleeping(db, runnerPid))) await Bun.sleep(20);
       expect(await canTakeMigrationLock(db)).toBe(false);
       runner.kill('SIGKILL');
       await runner.exited;
 
       const deadline = Date.now() + 5_000;
-      let acquired = await canTakeMigrationLock(db);
-      while (!acquired && Date.now() < deadline) {
+      const released = async () => !(await backendExists(db, runnerPid)) && (await canTakeMigrationLock(db));
+      let done = await released();
+      while (!done && Date.now() < deadline) {
         await Bun.sleep(100);
-        acquired = await canTakeMigrationLock(db);
+        done = await released();
       }
-      expect(acquired).toBe(true);
-      expect(await sleepingRunners(db)).toBe(0);
+      expect(await backendExists(db, runnerPid)).toBe(false);
+      expect(await canTakeMigrationLock(db)).toBe(true);
     } finally {
       runner.kill('SIGKILL');
+      if (pid) await sql`select pg_terminate_backend(${pid})`.execute(db);
     }
   }, 15_000);
 });
