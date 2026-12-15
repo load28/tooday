@@ -16,6 +16,29 @@ export function createRedisClient(url: string, { commandTimeoutMs = DEFAULT_REDI
   return withCommandTimeout(new RedisClient(url, { maxRetries: UNLIMITED_REDIS_RETRIES }), commandTimeoutMs);
 }
 
+/** 앱 시작점이 여는 Redis 명령 연결 묶음 — 연 쪽이 닫는다(T174, T179). */
+export interface RedisConnections {
+  /** 명령 연결을 하나 연다. REDIS_URL이 없으면 null — 받는 쪽이 인메모리로 대체한다. */
+  open(): RedisClient | null;
+  /** 이 묶음으로 연 연결을 모두 닫는다. 무제한 재연결 연결은 닫지 않으면 Redis가 닿지 않을 때 프로세스를 붙잡는다. */
+  closeAll(): void;
+}
+
+export function createRedisConnections(url: string | null): RedisConnections {
+  const opened: RedisClient[] = [];
+  return {
+    open() {
+      if (!url) return null;
+      const client = createRedisClient(url);
+      opened.push(client);
+      return client;
+    },
+    closeAll() {
+      for (const client of opened.splice(0)) client.close();
+    },
+  };
+}
+
 /** 연결 수명 메서드는 감싸지 않는다(구독은 오래 기다리는 것이 정상이다). */
 const UNTIMED = new Set<PropertyKey>(['connect', 'close', 'subscribe', 'unsubscribe']);
 

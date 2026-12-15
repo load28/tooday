@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { RedisCommandTimeoutError, withCommandTimeout } from '#bff/platform/redis/client';
-import { rejectionOf } from '#bff/platform/testing';
+import { createRedisConnections, RedisCommandTimeoutError, withCommandTimeout } from '#bff/platform/redis/client';
+import { redisTestUrl } from '#bff/platform/redis/testing';
+import { exitCodeWithin, rejectionOf } from '#bff/platform/testing';
 
 describe('withCommandTimeout (T065)', () => {
   const fake = {
@@ -38,4 +39,39 @@ describe('withCommandTimeout (T065)', () => {
     withCommandTimeout(client, 20).close();
     expect(client.open).toBe(false);
   });
+});
+
+describe('createRedisConnections (T179)', () => {
+  it('REDIS_URL이 없으면 연결을 열지 않는다', () => {
+    const connections = createRedisConnections(null);
+    expect(connections.open()).toBeNull();
+    connections.closeAll();
+  });
+
+  it.skipIf(!redisTestUrl)('연 연결을 모두 닫는다', async () => {
+    const connections = createRedisConnections(redisTestUrl);
+    const clients = [connections.open(), connections.open(), connections.open()];
+    try {
+      for (const client of clients) expect(await client?.send('PING', [])).toBe('PONG');
+      expect(clients.map((client) => client?.connected)).toEqual([true, true, true]);
+      connections.closeAll();
+      expect(clients.map((client) => client?.connected)).toEqual([false, false, false]);
+    } finally {
+      for (const client of clients) client?.close();
+    }
+  });
+
+  it('Redis가 닿지 않아도 closeAll 뒤에는 프로세스가 스스로 끝난다', async () => {
+    const code = await exitCodeWithin(
+      `
+        import { createRedisConnections } from '#bff/platform/redis/client';
+        const connections = createRedisConnections('redis://127.0.0.1:1');
+        const clients = [connections.open(), connections.open(), connections.open()];
+        await Promise.allSettled(clients.map((client) => client.send('PING', [])));
+        connections.closeAll();
+      `,
+      5_000,
+    );
+    expect(code).toBe(0);
+  }, 10_000);
 });
