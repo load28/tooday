@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { PasswordHasher } from '#bff/modules/auth/password';
-import { createBoundedPasswordHasher, unboundedPasswordHasher } from '#bff/modules/auth/password';
+import { createBoundedPasswordHasher, DUMMY_PASSWORD_HASH, unboundedPasswordHasher } from '#bff/modules/auth/password';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import type { Logger } from '#bff/platform/logging';
+import { rejectionOf } from '#bff/platform/testing';
 
 /** arm() 뒤 첫 호출을 release()까지 붙잡는 해시 — 슬롯을 점유해 포화 상태를 만든다 */
 function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => void } {
@@ -29,16 +31,19 @@ function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => v
   };
 }
 
+function warnings() {
+  const lines: { event: string; fields: Record<string, unknown> | undefined }[] = [];
+  const logger: Pick<Logger, 'warn'> = { warn: (event, fields) => lines.push({ event, fields }) };
+  return { lines, logger };
+}
+
+const busy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
+
 describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
   it('포화 시 재확인(verifyPasswordById)·교체(updatePassword)·로그인 검증 모두 SERVER_BUSY, 풀리면 정상', async () => {
     const held = holdable();
-    const rejected: string[] = [];
-    const hasher = createBoundedPasswordHasher({
-      concurrency: 1,
-      queueLimit: 1,
-      inner: held.hasher,
-      onRejected: (reason) => rejected.push(reason),
-    });
+    const { lines, logger } = warnings();
+    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
     const users = new InMemoryUserStore(hasher);
     const user = await users.create({ email: 'limit@tooday.app', password: 'correct-horse-battery', name: '테스터' });
 
@@ -47,15 +52,57 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
     const queued = users.verifyPasswordById({ userId: user.id, password: 'wrong' }); // 대기 1
     await Bun.sleep(0);
 
-    const busy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
     await expect(users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).rejects.toMatchObject(busy);
     await expect(users.updatePassword({ userId: user.id, newPassword: 'another-password-123' })).rejects.toMatchObject(busy);
     await expect(users.verifyCredentials({ email: 'nobody@tooday.app', password: 'x' })).rejects.toMatchObject(busy);
-    expect(rejected).toEqual(['queue_full', 'queue_full', 'queue_full']);
+    expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
 
     held.release();
     expect(await occupying).toMatchObject({ id: user.id });
     expect(await queued).toBe(false);
     expect(await users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).toBe(true);
+  });
+});
+
+describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
+  it('1분이 지나면 다시 남기고, 그 사이 건너뛴 거절 수를 suppressed로 싣는다', async () => {
+    const held = holdable();
+    const { lines, logger } = warnings();
+    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
+    held.arm();
+    const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
+    const queued = hasher.verify('b', DUMMY_PASSWORD_HASH);
+    await Bun.sleep(0);
+    const start = Date.UTC(2026, 11, 16);
+    try {
+      setSystemTime(new Date(start));
+      for (let i = 0; i < 3; i += 1) expect(await rejectionOf(hasher.verify('c', DUMMY_PASSWORD_HASH))).toMatchObject(busy);
+      setSystemTime(new Date(start + 60_000));
+      expect(await rejectionOf(hasher.verify('d', DUMMY_PASSWORD_HASH))).toMatchObject(busy);
+    } finally {
+      setSystemTime();
+    }
+    expect(lines).toEqual([
+      { event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } },
+      { event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 2 } },
+    ]);
+    held.release();
+    expect(await occupying).toBe(false);
+    expect(await queued).toBe(false);
+  });
+
+  it('대기열 초과와 대기 상한 초과는 같은 포화라 1분 창 하나를 같이 쓴다', async () => {
+    const held = holdable();
+    const { lines, logger } = warnings();
+    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, maxWaitMs: 20, inner: held.hasher, logger });
+    held.arm();
+    const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
+    const timedOut = rejectionOf(hasher.verify('b', DUMMY_PASSWORD_HASH));
+    await Bun.sleep(0);
+    expect(await rejectionOf(hasher.verify('c', DUMMY_PASSWORD_HASH))).toMatchObject(busy); // queue_full
+    expect(await timedOut).toMatchObject(busy); // wait_timeout
+    expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
+    held.release();
+    expect(await occupying).toBe(false);
   });
 });

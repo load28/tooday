@@ -52,21 +52,11 @@ if (runtime.migrateOnBoot) {
 }
 logger.info('database_ready', { migrateOnBoot: runtime.migrateOnBoot, migrationsApplied: applied });
 
-// T052 C: argon2 동시성 제한 — 거절 로그는 1분에 한 번(공격 중 로그 폭주 방지)
-const PASSWORD_HASH_BUSY_LOG_INTERVAL_MS = 60 * 1000;
-let passwordHashRejected = 0;
-let passwordHashBusyLoggedAt = Number.NEGATIVE_INFINITY;
+// T052 C: argon2 동시성 제한 — 거절 경고는 해시기가 1분에 한 번 남긴다(공격 중 로그 폭주 방지)
 const passwordHasher = createBoundedPasswordHasher({
   concurrency: config.passwordHash.concurrency,
   queueLimit: config.passwordHash.queueLimit,
-  onRejected: (reason) => {
-    passwordHashRejected += 1;
-    const now = Date.now();
-    if (now - passwordHashBusyLoggedAt < PASSWORD_HASH_BUSY_LOG_INTERVAL_MS) return;
-    logger.warn('password_hash_busy', { reason, rejected: passwordHashRejected });
-    passwordHashRejected = 0;
-    passwordHashBusyLoggedAt = now;
-  },
+  logger,
 });
 
 // T179: 연 쪽이 닫는다 — 저장소·리미터가 쓰는 Redis 명령 연결은 여기서 열고 종료 때 닫는다. REDIS_URL이 없으면 null.

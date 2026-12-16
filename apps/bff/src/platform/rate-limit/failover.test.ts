@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { throttleBackendErrorLog } from '#bff/platform/rate-limit/create';
+import { createRateLimiters, throttleBackendErrorLog } from '#bff/platform/rate-limit/create';
 import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import type { RateLimiter } from '#bff/platform/rate-limit/ports';
@@ -65,17 +65,34 @@ describe('FailoverRateLimiter — Redis 장애 처리', () => {
 describe('throttleBackendErrorLog — 경고 로그 1분 1회', () => {
   it('1분 안의 반복 오류는 한 번만 남기고, 건너뛴 횟수를 다음 로그에 싣는다', () => {
     let now = 0;
-    const logs: Array<Record<string, unknown> | undefined> = [];
-    const onError = throttleBackendErrorLog({ logger: { warn: (_m, f) => logs.push(f) }, now: () => now });
+    const logs: Array<{ event: string; fields: Record<string, unknown> | undefined }> = [];
+    const onError = throttleBackendErrorLog({
+      logger: { warn: (event, fields) => logs.push({ event, fields }) },
+      now: () => now,
+    });
     onError(new Error('down'), 'open');
     for (let i = 0; i < 10; i++) {
       now += 5_000;
       onError(new Error('down'), 'open');
     }
-    expect(logs).toHaveLength(1);
+    expect(logs).toEqual([{ event: 'rate_limit_backend_error', fields: { fallback: 'open', message: 'down', suppressed: 0 } }]);
     now = 60_000;
     onError(new Error('down'), 'memory');
     expect(logs).toHaveLength(2);
-    expect(logs[1]).toMatchObject({ fallback: 'memory', suppressed: 10, message: 'down' });
+    expect(logs[1]).toEqual({
+      event: 'rate_limit_backend_error',
+      fields: { fallback: 'memory', message: 'down', suppressed: 10 },
+    });
+  });
+
+  it('memory·open 두 리미터는 경고 창 하나를 같이 쓴다 — 원인이 같은 Redis라 1분에 한 줄', async () => {
+    const logs: Array<{ event: string; fields: Record<string, unknown> | undefined }> = [];
+    const down = { send: () => Promise.reject(new Error('ECONNREFUSED')) };
+    const { limiters } = createRateLimiters({ redis: down, logger: { warn: (event, fields) => logs.push({ event, fields }) } });
+    expect((await limiters.memory.hit('loginIp:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+    expect((await limiters.open.hit('trpcAnon:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+    expect(logs).toEqual([
+      { event: 'rate_limit_backend_error', fields: { fallback: 'memory', message: 'ECONNREFUSED', suppressed: 0 } },
+    ]);
   });
 });
