@@ -61,6 +61,7 @@ async function doProbe(): Promise<void> {
 | 평상시 | ping | 없음 | 없음 | PING이 바로 오면 |
 | 연결됨, PING 무응답 | ping, close, connect | unresponsive | 같음 | PING이 상한 안에 오지 않으면 |
 | 연결됨, PING 오류(BUSY) | ping, close, connect | unresponsive(BUSY) | 같음 | 연결된 채 PING이 오류로 답하면 |
+| PING 기다리는 사이 연결이 끊긴 채 상한(구독 연결 BUSY) | ping, (상한 뒤) close, connect | unresponsive(ping timeout) | 같음 | PING을 기다리는 사이 연결이 끊긴 채 상한이 지나도 |
 | 끊김, connect 실패 | connect | unresponsive(connect timeout), close 없음 | 같음 | 끊긴 연결이면 먼저 다시 붙이고 |
 | 끊김(멈춤 기록 뒤), connect 성공, PING 답 | connect, ping | recovered(connect 뒤) | recovered(PING 뒤) | 끊긴 연결이 다시 붙어도 PING 답을 받기 전에는 |
 | 끊김(멈춤 기록 뒤), connect 성공, PING 오류 | connect, ping, close, connect | recovered(거짓) | 없음 | 끊긴 연결이 다시 붙었는데 PING이 오류로 답하면 |
@@ -76,9 +77,10 @@ async function doProbe(): Promise<void> {
 
 - [x] `markRecovered()` 호출이 PING 성공 경로 한 곳뿐: `grep -n "markRecovered()" apps/bff/src/platform/redis/heartbeat.ts` → 호출 58행, 정의 71행
 - [x] 상태표 행마다 테스트, main 코드로 돌리면 새·고친 테스트 9개 실패
-- [x] 변이 V1~V10 각각 1개 이상 실패
+- [x] 변이 V1~V11 각각 1개 이상 실패
 - [x] 실측 기록(main·T190, Lua BUSY 3회, 정지·반쯤 열림·분단 각 1회)
 - [x] typecheck·biome check·lint:deps, `scripts/ci/bff-test-no-skip.sh` 통과
+- [x] 리뷰 반영: 끊긴 채 PING 상한 테스트, incident-response.md LOADING 예시 위치
 
 ## 대화 기록
 
@@ -123,3 +125,12 @@ async function doProbe(): Promise<void> {
   분단(4.3초부터 20초 모두 얼림)은 이번 환경에서 main도 T190도 구독 연결 회복이 30.0초였다(아키텍처 실측은 둘 다 25.0초) — 풀린 시각과
   재연결 백오프에 따라 실행마다 흔들리고, 두 코드 사이 차이는 없다.
 - 2026-12-16: typecheck·biome check·lint:deps 통과. `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7.0.15): 768 pass / 0 skip / 0 fail.
+- 2026-12-16: 리뷰 반영(수정 요청 2건, 모두 동의).
+  1. PING을 기다리는 사이 연결이 이미 끊긴 채 상한이 지나도 닫고 다시 붙는 동작을 테스트로 고정했다(리뷰 탐침 그대로, 바꾸지 않는 쪽).
+     FakeClient의 PING 실패는 `connected`를 바꾸지 않아 모든 테스트가 "연결된 채 실패"만 봤고, 실제 구독 연결 BUSY(Bun이 연결을 닫고 PING은 답 없이 상한)가
+     이 경로다. 변이 V11 `else if (ping === 'failed' && client.connected) await reopen();` → 1 실패(새 테스트). V1~V10을 테스트 44개 기준으로
+     다시 돌려 모두 1개 이상 실패(V3 13, V8 9, V9 19, 나머지는 위 표와 같음).
+  2. `incident-response.md` `redis_connection_unresponsive` 행에서 "재시작 직후 LOADING"을 PING 오류 예시에서 빼고
+     "끊긴 연결이 5초 안에 다시 붙지 못함" 쪽 예(connect timeout)로 옮겼다. `deployment.md`도 같은 문장을 "서버가 바쁠 때 PING이 실패하는 경우" 목록에서 빼
+     목록 아래 단락으로 옮겼다(리뷰 비차단 메모). 복제본 동기화의 LOADING(연결된 채, Redis 문서상 PING 오류)은 목록에 그대로 둔다.
+  반영 뒤 typecheck·biome check 통과, `scripts/ci/bff-test-no-skip.sh`: 769 pass / 0 skip / 0 fail.

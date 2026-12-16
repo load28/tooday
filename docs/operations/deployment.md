@@ -120,8 +120,7 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 - 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. PING이 실패한 연결은 새로 열리고, 명령은 T184 전처럼 오류로 끝나며
   (닫는 순간 기다리던 명령은 연결 닫힘 오류) 명령 연결마다 로그가 2줄 남는다. PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
   동기화 구독 연결은 마지막 항목처럼 로그가 다르다.
-  - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다. 재시작 직후 데이터를 읽는 동안에는
-    기존 연결이 끊기고 새 연결이 읽기가 끝날 때까지 붙지 않는다(`message`는 connect timeout, 실측 Redis 7.0.15).
+  - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다.
     복제본 동기화처럼 연결된 채 LOADING이 오면 Redis 문서상 PING이 LOADING 오류를 받아 BUSY와 같다(이 경우는 실측하지 않음).
   - `KEYS` 같은 긴 명령은 PING이 차례를 기다리므로, PING을 보낸 뒤 5초 넘게 이어질 때만 새로 연다.
     막힘이 5~10초면 PING 시점에 따라 일부 연결, 10초 넘으면 모든 연결이 새로 열린다.
@@ -131,6 +130,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
     BUSY가 끝난 뒤 `redis_connection_recovered`와 `sync_broker_resubscribed`다. 두 줄의 순서는 점검 시각에 따라 다르고,
     `sync_broker_resubscribed`가 한 번 더 남을 수 있다(T190).
     긴 명령(실측 `DEBUG SLEEP 9`)은 `redis_connection_unresponsive` → `sync_broker_resubscribed` → 다음 PING에 `redis_connection_recovered` 3줄이다.
+  재시작 직후 데이터를 읽는 동안은 PING 실패가 아니라 끊긴 연결이 다시 붙지 못하는 경우다. 기존 연결이 끊기고 새 연결이
+  읽기가 끝날 때까지 붙지 않는다(`message`는 connect timeout, 실측 Redis 7.0.15).
   평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
 
 ## JWT 서명 키 회전 (2단계)

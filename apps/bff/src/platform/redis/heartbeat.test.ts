@@ -243,6 +243,24 @@ describe('startHeartbeat 회복은 PING 답으로만 (T190)', () => {
     expect(logs).toEqual(['warn:redis_connection_unresponsive', 'info:redis_connection_recovered']);
   });
 
+  it('PING을 기다리는 사이 연결이 끊긴 채 상한이 지나도 닫고 다시 붙는다 — 바꾸지 않는 쪽(구독 연결 BUSY 경로)', async () => {
+    const client = new FakeClient();
+    client.pingResponds = false;
+    const { logs, fields } = started(client);
+
+    await elapse(INTERVAL + 100);
+    expect(client.events).toEqual(['ping']);
+    // Bun은 구독 모드에서 오류 응답을 받으면 연결을 닫고, 기다리던 PING은 답 없이 남는다
+    client.connected = false;
+    await elapse(TIMEOUT - 200);
+    expect(client.events).toEqual(['ping']);
+    await elapse(100);
+    expect(client.events).toEqual(['ping', 'close', 'connect']);
+    expect(client.connected).toBe(true);
+    expect(logs).toEqual(['warn:redis_connection_unresponsive']);
+    expect(fields).toEqual([{ connection: 'rate-limit', message: 'redis ping timeout (5000ms)' }]);
+  });
+
   it('연결된 채 PING이 오류로 답하면(BUSY) 닫고 다시 붙으며 그 오류를 멈춤으로 남긴다 — 바꾸지 않는 쪽', async () => {
     const client = new FakeClient();
     client.pingError = new Error('BUSY Redis is busy running a script');
