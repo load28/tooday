@@ -24,9 +24,10 @@ T194는 진입점 세 곳(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-se
   - revoke-user-sessions.ts: 로거 → 처리기 → `loadConfig`.
   - migrate.ts: 로거 생성만 `loadLogFormat()`으로 바꾼다(설정 읽기 `loadDatabaseUrl`은 이미 처리기 뒤).
 - 운영 문서: `docs/operations/deployment.md` "경보 권장"의 `process_fatal_error` 설명에서 "로거를 만들기 전의 설정 오류는 이 줄 없이 끝난다"를
-  설정 읽기 오류(`loadConfig`·`loadRuntimeConfig`·`loadDatabaseUrl`)도 이 줄로 끝난다로 고친다.
+  기동 설정 오류도 이 줄로 끝난다로 고친다. migrate의 `loadDatabaseUrl`은 T194부터 처리기 뒤였고,
+  T197로 바뀌는 것은 index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`다.
 
-범위: 로거를 만드는 일(형식 결정)은 던지지 않으므로, 이 PR부터 설정 읽기 오류가 한 줄이 된다. 진입점이 로거를 만들기 전에 실패하는 경우
+범위: 로거를 만드는 일(형식 결정)은 던지지 않으므로, 이 PR부터 index·revoke의 설정 읽기 오류도 한 줄이 된다. 진입점이 로거를 만들기 전에 실패하는 경우
 (Bun이 모듈을 읽다 실패하는 import 해석·문법 오류 등)는 처리기가 붙기 전이다. 이 경우는 실측하지 않았으므로 문서에 동작을 단정하지 않는다.
 
 보안: `ConfigError` 메시지 중 값이 들어가는 곳은 runtime-config.ts `readNumber`의 `${name}는 ${min} 이상의 숫자여야 한다: ${raw}`뿐이다.
@@ -82,3 +83,5 @@ T194는 진입점 세 곳(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-se
   | M8 프로덕션 기본도 pretty | 5 | 단위 표 production 행, migrate·index 프로덕션 행 |
 
   M2에서는 프로덕션 DATABASE_URL 없음 행이 한 줄로 통과한다(`loadConfig`가 먼저 던지므로). 그래서 `loadRuntimeConfig` 행이 따로 있어야 한다.
+- 2026-12-16: 아키텍처 대조 반영. deployment.md 문장이 `loadDatabaseUrl`도 T197부터라고 읽혔다. migrate는 T194부터 처리기 뒤에서 읽었으므로
+  진입점별로 언제부터인지 나눠 적었다(이 문서의 작업 내용·범위 문장도 같게).
