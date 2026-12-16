@@ -53,6 +53,28 @@
   configured version constraint")이 오류를 낸다.
 - 공식 `terraform init` 문서: "To skip backend configuration, use `-backend=false`." validate는 상태와 자격 증명이 필요 없다.
 
+### lock에 linux_amd64 `h1:`을 더한다
+
+첫 CI 실행(커밋 ba0a43d)에서 init은 통과했지만 validate가 provider 7개 모두 "the cached package for ... (in .terraform/providers)
+does not match any of the checksums recorded in the dependency lock file"로 실패했다.
+
+- 원인: lock의 `h1:` 7줄은 linux_arm64 값이다(random 3.9.1의 linux_arm64·linux_amd64·darwin_arm64·darwin_amd64 zip으로 h1을 계산해
+  대조했다. lock 값 `nozfr…`는 linux_arm64와 같다). `zh:`는 zip 파일의 SHA256이라 init이 zip을 받을 때만 맞춰 볼 수 있고,
+  `.terraform/providers`에 풀린 디렉터리는 `h1:`로만 맞춰 볼 수 있다. readonly라 init이 linux_amd64 `h1:`을 lock에 더하지 못해,
+  validate가 풀린 provider를 확인할 값이 없다.
+- 공식 "Dependency Lock File": "To avoid this problem you can pre-populate checksums for a variety of different platforms in your
+  lock file using the `terraform providers lock` command". 공식 `terraform providers lock` 문서: "You can avoid that by pre-populating
+  hashes for all of the platforms you intend to use, using the `terraform providers lock` command."
+- 그래서 CI 플랫폼 linux_amd64의 `h1:`을 lock에 더한다. 기존 linux_arm64 `h1:`과 `zh:`는 그대로다. 다른 플랫폼은 쓰는 곳이 없어 더하지 않는다.
+- 만든 방법: 이 환경은 registry가 막혀 `-fs-mirror`를 썼다. provider 7개의 linux_amd64 zip을 `releases.hashicorp.com`에서 받고, 각 zip의
+  SHA256이 lock에 이미 있는 `zh:` 줄과 같은지 확인했다(7개 모두 같음). 공식 문서는 미러로 만든 값은 "the recorded checksums will be those
+  reported by the mirror, rather than the origin registry's official checksums"라 적는다. 여기서는 zip이 서명된 `zh:`와 같음을 먼저
+  확인했으므로 미러가 공식 패키지다. 루트 제약을 lock의 `constraints`와 같게 둔 격리 구성에 lock을 복사해
+  `terraform providers lock -fs-mirror=<미러> -platform=linux_amd64`를 돌렸고, diff는 `h1:` 7줄 추가뿐이다.
+  aws·random의 새 `h1:`은 zip 내용으로 직접 계산한 값과도 같다.
+- 앞으로 provider를 올릴 때(`terraform init -upgrade`)는 `terraform providers lock -platform=linux_amd64 -platform=<자기 플랫폼>`으로
+  CI 플랫폼 값을 함께 기록해야 한다. 빠뜨리면 이 job이 validate에서 실패해 알려 준다.
+
 ### 한계
 
 - lock은 provider만 잠근다. 공식 "Dependency Lock File": "At present, the dependency lock file tracks only _provider_ dependencies.
@@ -61,9 +83,6 @@
   조건에 맞는 최신을 받으므로 상류 모듈 릴리스로 validate 결과가 바뀔 수 있다.
   - 상류 모듈의 새 릴리스가 lock에 없는 provider를 요구하면, 관계없는 PR의 CI도 readonly 때문에 실패한다. 실패 쪽으로 닫히는 것이 의도다.
     모듈 버전 고정은 다음 후보(61회차 아키텍처 노트 "다음 후보" 5)다.
-- lock의 `h1:` 7줄은 linux_amd64 값이 아니다(random 3.9.1 linux_amd64 zip으로 계산한 h1과 다름). 그래서 CI의 init은 매번
-  "Provider lock file not updated" 경고를 낸다. 오류가 아니다. linux_amd64 패키지와 맞는 값은 `zh:` 줄이다(random은
-  `zh:60b4f8…4097`, 공식 `terraform-provider-random_3.9.1_SHA256SUMS`의 linux_amd64 값).
 - 호환성 약속 문서는 `terraform fmt` 출력 스타일이 버전마다 같다고 말하지 않는다. 지금 main은 1.10.5와 1.17.3 모두 fmt를 통과한다
   (61회차 아키텍처 실측).
 
@@ -78,6 +97,7 @@
 - [x] 로컬: 설치 단계의 체크섬 확인 통과, `terraform fmt -check -recursive -diff` 통과(1.10.5)
 - [ ] CI: 변이 없는 커밋에서 `terraform` job 초록
 - [ ] CI 변이 7개가 각각 기대한 단계에서 실패하고, revert 커밋으로 되돌린다
+- [x] lock 변경은 linux_amd64 `h1:` 7줄 추가뿐이다
 - [ ] `checks`·`test` job과 그 단계는 diff에 없다
 
 ## 대화 기록
@@ -88,3 +108,5 @@
 
 - 2026-12-16: `terraform` job 추가. 로컬에서 설치 단계(다운로드, `sha256sum -c` OK, `terraform version` 1.10.5 linux_amd64)와
   `terraform fmt -check -recursive -diff`(exit 0)를 확인했다. init·validate는 이 환경에서 `registry.terraform.io`가 막혀 PR CI로 확인한다.
+- 2026-12-16: 첫 CI(ba0a43d)에서 validate가 provider 7개 체크섬 불일치로 실패했다. lock에 linux_amd64 `h1:`이 없어서다(위 절).
+  `terraform providers lock -fs-mirror -platform=linux_amd64`로 `h1:` 7줄을 더했다. 미러의 zip 7개는 SHA256이 lock의 `zh:`와 같음을 먼저 확인했다.
