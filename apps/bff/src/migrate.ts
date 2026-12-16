@@ -5,9 +5,11 @@
 import { loadDatabaseUrl } from '#bff/platform/config';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { exitOnFatalError } from '#bff/platform/fatal-errors';
 import { createLogger, errorMessage } from '#bff/platform/logging';
 
 const logger = createLogger(process.env.NODE_ENV === 'production' ? 'json' : 'pretty');
+exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 const db = createPostgresMigrationDatabase({
   url: loadDatabaseUrl(),
   timeouts: { statementTimeoutMs: 0, idleInTransactionTimeoutMs: 60_000, connectTimeoutMs: 10_000 },

@@ -6,6 +6,7 @@ import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/mod
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig } from '#bff/platform/config';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { exitOnFatalError } from '#bff/platform/fatal-errors';
 import { createLogger, errorMessage } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { logSecurityEvent } from '#bff/platform/security-events';
@@ -14,6 +15,7 @@ const ALL_USERS = '--all-users';
 
 const config = loadConfig();
 const logger = createLogger(config.logFormat);
+exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 const args = v.safeParse(
   v.union([v.strictTuple([v.pipe(v.string(), v.uuid())]), v.strictTuple([v.literal(ALL_USERS)])]),
   process.argv.slice(2),
