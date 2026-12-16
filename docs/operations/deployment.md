@@ -109,8 +109,9 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   서비스 주체에게 `AWSLogs/<계정>/` 아래 `PutObject`만 허용하고, 읽기는 계정의 IAM 권한으로만 한다. 위치는
   `AWSLogs/<계정>/elasticloadbalancing/<리전>/연/월/일/`, 노드마다 5분에 한 파일이다.
 - **보관**: S3가 92일(`alb_access_log_retention_days`, 92 이상 정수만 허용) 뒤 지운다. 연속한 3개월의 최장 길이가 92일이라,
-  웹 접속 기록 보관의 국내 기준(통신비밀보호법 시행령 제41조제2항제2호 마목, 3개월 이상)을 하한으로 따른 값이다. tooday가 그 의무
-  대상인지는 판단하지 않았다. OWASP Logging Cheat Sheet에 따라 정한 기간보다 오래 두지 않는다.
+  웹 접속 기록 보관의 국내 기준(통신비밀보호법 제2조제11호 마목의 자료(인터넷 로그기록자료), 같은 법 시행령
+  제41조제2항제2호의 3개월 이상)을 하한으로 따른 값이다. tooday가 그 의무 대상인지는 판단하지 않았다.
+  OWASP Logging Cheat Sheet에 따라 정한 기간보다 오래 두지 않는다.
 - **담기는 것**: 요청마다 클라이언트 IP·포트, 요청 줄, User-Agent, 응답 코드, 분류(`classification`, `classification_reason`)가
   남는다. AWS 문서는 요청 줄에 클라이언트가 보낸 URL을 그대로 남긴다고 적으므로, GET URL에 실리는 tRPC query 입력(id·날짜 범위·커서)도
   담긴다고 보고 다룬다. 필드 목록에 쿠키·요청 본문 필드는 없다.

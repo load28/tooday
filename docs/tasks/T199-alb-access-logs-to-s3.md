@@ -34,7 +34,8 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
        HTTPS (TLS) by using the aws:SecureTransport condition in your Amazon S3 bucket policies."
   - prefix는 쓰지 않는다. 전용 버킷이라 나눌 필요가 없고, ingress와 정책에 같은 문자열을 맞춰 둘 자리가 생기지 않는다.
 - `variables.tf` `alb_access_log_retention_days`: 기본 92, 92 이상 정수만 허용.
-  - 하한: 통신비밀보호법 제2조제11호 마목(인터넷 로그기록자료), 시행령 제41조제2항제2호 마목 "3개월" 이상. tooday가 이 의무 대상인지는
+  - 하한: 통신비밀보호법 제2조제11호 마목의 자료(인터넷 로그기록자료), 같은 법 시행령 제41조제2항제2호의 3개월 이상.
+    시행령 원문: "2. 법 제2조제11호마목 및 사목에 따른 통신사실확인자료 : 3개월"([시행 2026.10.02.]). tooday가 이 의무 대상인지는
     판단하지 않았다 — 웹 접속 기록 보관의 국내 기준을 하한으로 따른 선택이다.
   - 92: S3 수명 규칙은 객체 생성 뒤 N일을 세고 "Amazon S3 rounds the transition or expiration date of an object to midnight UTC
     the next day." 연속한 3개월의 최장 길이가 92일(31+31+30)이라 92일이면 어떤 3개월보다 짧지 않다.
@@ -106,3 +107,6 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
     `enabled=false` 중복 추가, `strictest→defensive` → 실패. 자리표시자, 실제 버킷 이름 → 통과.
   - 검사 변이: `required`에서 enabled 제거 → enabled 쌍 삭제·`enabled=false`를 통과시킴. `requiredNonEmpty` 비움 → bucket 쌍 삭제·
     `bucket=`·`bucket=   `을 통과시킴. 값 대신 키 존재만 검사 → `bucket=`·`bucket=   `을 통과시킴.
+- 2026-12-16: 아키텍처 대조(#211) 반영. 보관 하한의 법 조항 표기를 고쳤다 — 시행령 제41조제2항제2호에는 목이 없고 마목은 법 제2조제11호의
+  목이다. 시행령 원문을 직접 확인해 이 문서와 deployment.md를 "통신비밀보호법 제2조제11호 마목의 자료(인터넷 로그기록자료), 같은 법
+  시행령 제41조제2항제2호의 3개월 이상"으로 바꿨다. 코드 변경 없음, `bunx biome check .` 통과.
