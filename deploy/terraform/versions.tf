@@ -14,7 +14,7 @@ terraform {
     }
     random = {
       source  = "hashicorp/random"
-      version = "~> 3.6, < 3.9"
+      version = "~> 3.6"
     }
   }
 
