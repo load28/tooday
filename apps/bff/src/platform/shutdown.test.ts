@@ -216,7 +216,10 @@ describe('createShutdown', () => {
   for (const [throwing, step] of throwingSteps) {
     it(`동기 단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
       const { shutdown, events } = setup({ throwing });
-      const error = await shutdown('SIGTERM').then(() => null, (reason: unknown) => reason);
+      const error = await shutdown('SIGTERM').then(
+        () => null,
+        (reason: unknown) => reason,
+      );
       expect(error).toBeInstanceOf(Error);
       expect(events.at(-1)).toBe(step);
     });
