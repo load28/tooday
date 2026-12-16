@@ -58,14 +58,15 @@ BFF 진입점(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-sessions.ts`)�
 | 모듈 평가 중(최상위 await) | 기동 실패(DB 없음, migrate의 ConfigError) | 원문 | 한 줄, exit 1 |
 | 어느 때나 | 문자열로 못 바꾸는 값(폐기된 Proxy 등) | 원문 | `message: [unprintable object]`, stack 없음, exit 1(7 아님) |
 | 어느 때나 | Error 아닌 값(문자열 등) | 원문 | message = 그 값, stack 없음 |
-| 같은 틱에 여러 치명 오류 | — | — | 처음 하나만 한 줄 |
+| 같은 틱에 여러 치명 오류 | — | — | 처리기에 먼저 닿은 하나만 한 줄 |
 | 로거 만들기 전 | ConfigError | 원문, exit 1 | 바뀌지 않음 |
 | 정상 | 종료·처리된 거절 | exit 0, 줄 없음 | 바뀌지 않음 |
 
 ## 완료 기준
 
-- [x] `platform/fatal-errors.test.ts`(자식 프로세스 9개), `migrate.test.ts` 프로덕션 DATABASE_URL 없음 행, `index.test.ts` 기동 DB 없음 행 통과
-- [x] 변이 F1~F10 모두 1개 이상 실패, F11은 테스트 없음(아래 이유)
+- [x] `platform/fatal-errors.test.ts`(자식 프로세스 9개), `migrate.test.ts` 프로덕션 DATABASE_URL 없음 행, `index.test.ts` 기동 DB 없음 행,
+  `revoke-user-sessions.test.ts` Redis 주소가 아닌 REDIS_URL 행 통과
+- [x] 변이 F1~F11 모두 1개 이상 실패
 - [x] `grep -n "exitOnFatalError" apps/bff/src/index.ts apps/bff/src/migrate.ts apps/bff/src/revoke-user-sessions.ts` → 파일마다 import 1줄 + 호출 1줄, 호출은 `createLogger` 바로 다음 줄
 - [x] typecheck·biome check·lint:deps, `scripts/ci/bff-test-no-skip.sh` 통과
 
@@ -95,5 +96,10 @@ BFF 진입점(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-sessions.ts`)�
   | F8 exit 코드 0 | 9 | 모든 치명 오류 행 |
   | F9 migrate.ts 배선 없음 | 1 | migrate 프로덕션 DATABASE_URL 없음 |
   | F10 index.ts 배선 없음 | 1 | index 기동 DB 없음 |
-  | F11 revoke 배선 없음 | 테스트 없음 | 로거를 만든 뒤 처리되지 않는 경로가 지금 없다(본문이 try/catch, Redis·DB 실패 모두 `*_failed`). 완료 기준 grep으로 고정 |
+  | F11 revoke 배선 없음 | 1 | revoke 진입 REDIS_URL이 Redis 주소가 아님(리뷰 반영으로 추가한 행, 아래 로그) |
 - 2026-12-16: `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis): 814 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.
+- 2026-12-16: 리뷰 반영. F11 행의 "로거를 만든 뒤 처리되지 않는 경로가 없다"는 틀렸다. `REDIS_URL`이 Redis 주소가 아니면(예: `http://x`)
+  로거를 만든 뒤 `createRedisClient`가 던진다 — 이 PR에서는 `process_fatal_error` 한 줄, 배선이 없으면 원문 여러 줄. 이 경우를 revoke 진입 테스트 한 행으로 고정했다.
+  같은 틱 테스트 이름을 실제 순서대로 고쳤다(거절 둘이 먼저 생기지만 처리기에 먼저 닿는 것은 콜백 끝의 던짐이다).
+  변이를 네 테스트 파일 기준으로 다시 돌려 F1~F11 모두 1개 이상 실패(F1 10, F2 2, F3 8, F4 10, F5 1, F6 9, F7 5, F8 10, F9 1, F10 1, F11 1).
+  `scripts/ci/bff-test-no-skip.sh`: 815 pass / 0 skip / 0 fail.

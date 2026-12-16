@@ -110,7 +110,7 @@ describe('exitOnFatalError — 처리되지 않은 오류', () => {
   );
 
   it(
-    '같은 틱에 거절 둘과 던짐 하나 → 처음 것 한 줄만',
+    '같은 틱에 거절 둘을 만든 뒤 던짐 → 처리기에 먼저 닿는 던짐만 한 줄',
     async () => {
       const run = await runChild(
         `setTimeout(() => { Promise.reject(new Error('second')); Promise.reject(new Error('third')); throw secret; }, 10);\n${KEEP_ALIVE}`,
