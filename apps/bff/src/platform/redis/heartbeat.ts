@@ -8,6 +8,9 @@ export const HEARTBEAT_TIMEOUT_MS = 5_000;
 
 export type HeartbeatClient = Pick<RedisClient, 'ping' | 'connect' | 'close' | 'connected'>;
 
+/** 점검 한 단계(connect 또는 PING)의 결과 — 기다리는 사이 멈췄으면 stopped */
+type StepOutcome = 'answered' | 'failed' | 'stopped';
+
 export interface HeartbeatOptions {
   /** 로그에 남길 연결 이름 — 어느 연결이 멈췄는지 가린다 */
   name: string;
@@ -20,8 +23,9 @@ export interface HeartbeatOptions {
  * T184: Redis 연결이(명령 연결, 동기화 구독 연결 — T189) 열려 보이지만 응답하지 않으면(반쯤 열린 연결) 알아차리고 새로 붙는다.
  * - 점검 주기마다 PING을 보낸다. 상한 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 같은 흐름에서 바로 다시 붙는다
  *   (닫은 뒤 connect 전에 보낸 명령은 즉시 실패하고, connect를 부른 뒤의 명령은 새 연결을 기다린다).
- * - 연결이 끊겨 있으면 PING 대신 connect로 다시 붙인다(Bun이 자동 재연결 중이면 그것을 기다린다).
- * - 로그는 상태가 바뀔 때만 남긴다 — 멈춤을 알아차릴 때 warn 1줄, 다시 응답할 때 info 1줄.
+ * - 연결이 끊겨 있으면 먼저 다시 붙이고 같은 점검에서 PING까지 확인한다(Bun이 자동 재연결 중이면 그것을 기다린다).
+ * - 로그는 상태가 바뀔 때만 남긴다 — 멈춤을 알아차릴 때 warn 1줄, 다시 PING에 답할 때 info 1줄
+ *   (다시 붙기만 해서는 남기지 않는다 — 연결은 되지만 명령을 받지 못하는 Lua BUSY 같은 동안, T190).
  * PING은 명령 응답 상한(1초)이 아니라 이 상한으로 기다린다 — 바쁜 서버의 느린 응답을 끊김으로 보지 않게.
  */
 export function startHeartbeat(
@@ -34,20 +38,25 @@ export function startHeartbeat(
 
   const timeoutError = (command: string) => () => new Error(`redis ${command} timeout (${timeoutMs}ms)`);
 
-  async function doProbe(): Promise<void> {
-    const command = client.connected ? 'ping' : 'connect';
+  /** 한 단계를 상한 안에서 기다린다 — 실패면 멈춤을 기록한다. 기다리는 사이 멈췄으면 결과를 쓰지 않는다 */
+  async function step(command: 'connect' | 'ping', send: () => Promise<unknown>): Promise<StepOutcome> {
     try {
-      // 끊긴 연결에는 PING 대신 다시 붙인다(Bun이 자동 재연결 중이면 그것을 기다린다)
-      const response: Promise<unknown> = command === 'ping' ? client.ping() : client.connect();
-      await withTimeout(response, timeoutMs, timeoutError(command));
+      await withTimeout(send(), timeoutMs, timeoutError(command));
     } catch (error) {
-      if (stopped) return;
+      if (stopped) return 'stopped';
       markUnresponsive(error);
-      // 끊겨 있던 연결은 닫지 않는다 — 진행 중인 재연결을 끊지 않게
-      if (command === 'ping') await reopen();
-      return;
+      return 'failed';
     }
-    if (!stopped) markRecovered();
+    return stopped ? 'stopped' : 'answered';
+  }
+
+  /** 회복은 PING 답으로만 본다(T190) — 끊긴 연결은 먼저 다시 붙이고 같은 점검에서 PING까지 확인한다 */
+  async function doProbe(): Promise<void> {
+    // 끊겨 있던 연결은 connect가 실패해도 닫지 않는다 — 진행 중인 재연결을 끊지 않게(Bun이 자동 재연결 중이면 그것을 기다린다)
+    if (!client.connected && (await step('connect', () => client.connect())) !== 'answered') return;
+    const ping = await step('ping', () => client.ping());
+    if (ping === 'answered') markRecovered();
+    else if (ping === 'failed') await reopen();
   }
 
   function markUnresponsive(error: unknown): void {

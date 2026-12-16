@@ -562,6 +562,38 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     expect(subscriber.events).toEqual(['ping', 'close', 'connect']);
   });
 
+  it('멈춤을 남긴 뒤 끊긴 구독 연결이 다시 붙어도 PING이 오류로 답하면(BUSY) 회복을 남기지 않고, PING에 답한 뒤에 남긴다 (T190)', async () => {
+    const subscriber = new FakeSubscriber();
+    const { logs } = await startedBroker(subscriber);
+    subscriber.pingResponds = false;
+    subscriber.connectResponds = false;
+
+    // 3초 PING → 8초 상한·닫고 연결 시도(멈춤) → 13초 그 시도의 상한 → 15초 점검이 끊긴 연결에 connect(같은 시도를 기다림)
+    await elapse(15_500);
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect']);
+    expect(subscriber.connected).toBe(false);
+
+    // 15.5초: 연결은 붙지만(BUSY 중에도 HELLO는 된다) PING은 BUSY 오류로 답한다
+    subscriber.pingError = new Error('BUSY Redis is busy running a script');
+    subscriber.allowConnect();
+    await settle();
+    // 붙을 때 브로커가 구독을 다시 거는 것(unsubscribe·subscribe)은 빼고 heartbeat가 보낸 것만 본다
+    const heartbeatEvents = subscriber.events.slice(3).filter((event) => !event.endsWith('subscribe'));
+    expect(heartbeatEvents).toEqual(['ping', 'close', 'connect']);
+    expect(logs.filter((line) => line.startsWith('warn:redis_') || line.startsWith('info:redis_'))).toEqual([
+      'warn:redis_connection_unresponsive',
+    ]);
+
+    // BUSY가 끝나면 다음 점검의 PING 답으로 회복을 한 줄 남긴다
+    subscriber.pingError = null;
+    subscriber.pingResponds = true;
+    await elapse(INTERVAL);
+    expect(logs.filter((line) => line.startsWith('warn:redis_') || line.startsWith('info:redis_'))).toEqual([
+      'warn:redis_connection_unresponsive',
+      'info:redis_connection_recovered',
+    ]);
+  });
+
   it('기동 때 구독 시도가 상한으로 끝난 뒤 다음 점검 전에 연결되면 다음 점검 주기에 구독을 건다(재구독 아님)', async () => {
     jest.useFakeTimers();
     const subscriber = new FakeSubscriber();
@@ -575,20 +607,21 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     await started;
     expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
 
-    // 5.5초: 3초 heartbeat의 connect만 기다리는 중(구독 시도 없음) — 붙어도 첫 구독 전이라 onconnect는 다시 걸지 않는다
+    // 5.5초: 3초 heartbeat의 connect만 기다리는 중(구독 시도 없음) — 붙어도 첫 구독 전이라 onconnect는 다시 걸지 않는다.
+    // heartbeat는 붙은 연결에 같은 점검에서 PING을 보낸다(T190)
     await elapse(500);
     subscriber.allowConnect();
     await settle();
     expect(subscriber.connected).toBe(true);
     expect(broker.isSubscribed).toBe(false);
-    expect(subscriber.events).toEqual(['connect']);
+    expect(subscriber.events).toEqual(['connect', 'ping']);
 
     await elapse(499);
     expect(broker.isSubscribed).toBe(false);
     await elapse(1);
     expect(broker.isSubscribed).toBe(true);
     // 같은 6초에 heartbeat도 붙은 연결에 PING을 보낸다
-    expect(subscriber.events).toEqual(['connect', 'subscribe', 'ping']);
+    expect(subscriber.events).toEqual(['connect', 'ping', 'subscribe', 'ping']);
     // heartbeat는 상한(8초) 전에 붙어 멈춤·회복 줄이 없고, 첫 구독이라 재구독 줄도 없다
     expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
   });
@@ -616,12 +649,13 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     expect(logs).toEqual(['warn:sync_broker_subscribe_failed', 'warn:redis_connection_unresponsive']);
     expect(subscriber.events).toEqual(['connect']); // 겹친 연결 시도는 하나
 
-    // 10초: 6초 점검의 구독 다시 걸기와 9초 heartbeat가 같은 연결 시도를 기다리는 중 — 붙으면 둘 다 이어진다
+    // 10초: 6초 점검의 구독 다시 걸기와 9초 heartbeat가 같은 연결 시도를 기다리는 중 — 붙으면 둘 다 이어지고,
+    // heartbeat는 같은 점검에서 PING 답을 받은 뒤에 회복을 남긴다(T190)
     await elapse(2_000);
     subscriber.allowConnect();
     await settle();
     expect(broker.isSubscribed).toBe(true);
-    expect(subscriber.events).toEqual(['connect', 'subscribe']);
+    expect(subscriber.events).toEqual(['connect', 'subscribe', 'ping']);
     expect(logs).toEqual([
       'warn:sync_broker_subscribe_failed',
       'warn:redis_connection_unresponsive',
