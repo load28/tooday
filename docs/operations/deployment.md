@@ -172,15 +172,24 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   읽기가 끝날 때까지 붙지 않는다(`message`는 connect timeout, 실측 Redis 7.0.15).
   평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
 
-## JWT 서명 키 회전 (2단계)
+## JWT 서명 키 회전 (3단계)
 
-한 번의 배포로 키를 바꾸면 롤링 중 옛 Pod가 새 키 토큰을 검증하지 못해 401이 반복된다.
+계획된 회전(유출 의심 없음)은 이 절차 하나로 한다. 유출이 의심되면 [침해 대응 런북 1.1](../security/incident-response.md#11-액세스-토큰-서명-키-bff_jwt_secret)의 긴급 회전을 따른다.
 
-1. Secrets Manager `tooday/production/bff`에 `BFF_JWT_SECRET_PREVIOUS=<새 키>`를 추가하고 배포한다(검증만 새 키도 허용).
-2. `BFF_JWT_SECRET=<새 키>`, `BFF_JWT_SECRET_PREVIOUS=<옛 키>`로 바꾸고 배포한다(서명이 새 키로).
-3. 액세스 토큰 수명(기본 15분)이 지나면 `BFF_JWT_SECRET_PREVIOUS`를 지우고 배포한다.
+액세스 토큰은 현재 키(`BFF_JWT_SECRET`)로만 서명하고, 현재 키와 이전 키(`BFF_JWT_SECRET_PREVIOUS`)로 검증한다(`apps/bff/src/modules/auth/access-token.ts`).
+롤링 배포 중에는 앞 단계 Pod와 새 단계 Pod가 함께 요청을 받는다. 아래 세 단계는 인접한 두 단계의 Pod가 서로 서명한 토큰을 검증하게 나눈 것이다.
+현재 키와 이전 키를 한 번의 배포로 함께 바꾸면 롤링 중 옛 Pod가 새 키로 서명한 토큰을 검증하지 못해 401이 반복된다.
 
+새 키는 예를 들어 `openssl rand -base64 48`로 만든다. 프로덕션에서는 32바이트 이상이어야 하고 개발용 기본값은 쓸 수 없다. `BFF_JWT_SECRET_PREVIOUS`가 현재 키와 같아도 기동이 실패한다.
 `BFF_JWT_SECRET`·`BFF_JWT_SECRET_PREVIOUS`·`BFF_EMAIL_HASH_SECRET`은 값을 떼지 않고 그대로 키로 쓴다. 그래서 값의 앞뒤에 공백·줄바꿈이 있으면 모든 환경에서 기동이 실패한다(가운데 공백은 허용, 공백만 있으면 미설정으로 본다). 파일 내용은 흔히, `-n` 없는 `echo`와 `openssl rand -base64`·`-hex` 출력은 언제나 줄바꿈으로 끝나므로 그 줄바꿈을 빼고 넣는다.
+
+각 단계는 앞 단계의 `kubectl rollout status deployment/bff`가 성공한 뒤 `terminationGracePeriodSeconds`(`deploy/k8s/base/bff.yaml`, 지금 40초)가 지나고 시작한다.
+`rollout status`는 종료 중인 옛 Pod를 기다리지 않고 성공한다(Deployment `status.replicas`는 종료 중이 아닌 Pod 수다). 종료 중인 옛 Pod는 drain과 처리 중 요청을 마치는 동안 요청을 받고 토큰을 서명·검증할 수 있고, `terminationGracePeriodSeconds`가 지나면 남김없이 끝난다. 이 값을 바꾸면 단계 사이 대기도 함께 바뀐다.
+
+1. Secrets Manager `tooday/production/bff`에 `BFF_JWT_SECRET_PREVIOUS=<새 키>`를 추가하고 배포한다. 서명은 옛 키 그대로이고, 검증은 새 키도 받는다.
+2. `BFF_JWT_SECRET=<새 키>`, `BFF_JWT_SECRET_PREVIOUS=<옛 키>`로 바꾸고 배포한다. 서명이 새 키로 바뀌고, 옛 키로 서명한 토큰도 계속 검증한다.
+3. 2단계가 끝난 시점(위의 rollout 성공 + `terminationGracePeriodSeconds`)부터 `BFF_ACCESS_TTL_MS` 설정값 + 5초가 지나면 `BFF_JWT_SECRET_PREVIOUS`를 지우고 배포한다.
+   그 시점부터 옛 키로 서명하는 Pod가 없고, 검증은 만료 뒤 5초까지 받아 주므로 Pod 시계가 서로 맞으면 그 뒤에는 옛 키로 서명된 토큰 중 검증을 통과하는 것이 없다. 만료 시각은 서명한 Pod의 시계로, 거부 판단은 검증하는 Pod의 시계로 계산하므로 서명한 Pod의 시계가 앞서 있었다면 그 차이만큼 늦게까지 통과한다. 일찍 지우면 아직 만료되지 않은 옛 키 토큰이 401이 된다.
 
 External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려면 ExternalSecret에
 `force-sync` 어노테이션을 바꾸고 `kubectl rollout restart deployment/bff`로 Pod를 다시 띄운다.
