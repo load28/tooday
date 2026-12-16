@@ -60,8 +60,8 @@ tombstone-sweeper.ts 70행(삭제 건수 객체), log-throttle.ts 30행(이번�
 
 - [x] `grep -n "Record<string, unknown>" apps/bff/src/platform/logging.ts apps/bff/src/platform/log-throttle.ts` → 0줄
 - [x] 타입 테스트: 허용 값(문자열·숫자·불리언·null·undefined·문자열 배열)은 컴파일되고 출력이 그대로, 거부 값은 `@ts-expect-error` 한 줄씩
-  (Logger 세 메서드, `buildLogRecord`, `renderPrettyLine`, `ThrottledWarn`)
-- [x] 변이 E1~E7 모두 typecheck 실패
+  (Logger 세 메서드, `buildLogRecord`, `renderPrettyLine`, `ThrottledWarn`), 배열은 bigint 배열·객체 배열 둘 다
+- [x] 변이 E1~E7(부분 변이 E2a~c, E4c 포함) 모두 typecheck 실패
 - [x] typecheck·biome check·lint:deps, `scripts/ci/bff-test-no-skip.sh` 통과
 
 ## 대화 기록
@@ -85,10 +85,14 @@ tombstone-sweeper.ts 70행(삭제 건수 객체), log-throttle.ts 30행(이번�
   | E2a/E2b/E2c 한 메서드만 넓게 | 8/3/2 | 그 메서드의 bigint 거부 줄 |
   | E3 bigint 포함 | 4 | bigint 거부 줄 |
   | E4a `unknown[]` 포함 | 1 | bigint 배열 거부 줄 |
+  | E4c `readonly object[]` 포함(리뷰 반영 뒤) | 1 | 객체 배열 거부 줄 |
   | E4b `object` 포함 | 5 | bigint 배열·중첩 객체·Date·함수 거부 줄, `renderPrettyLine`의 Date 거부 줄 |
   | E5 문자열 배열 뺌 | 6 | index.ts 2곳·migrate.ts 1곳 + 허용 줄 3 |
   | E6a null 뺌 | 3 | 허용 줄(앱 코드 오류 없음) |
   | E6b boolean 뺌 | 5 | 허용 줄 + index.ts `migrateOnBoot`, shutdown.ts `forced` |
   | E7a `buildLogRecord` 인자만 넓게 | 2 | 그 거부 줄 |
   | E7b `renderPrettyLine` 인자만 넓게 | 1 | 그 거부 줄 |
+- 2026-12-16: 리뷰 반영. `LogFieldValue`에 `readonly object[]`를 더하는 변이(E4c)가 typecheck를 통과했다(배열 거부 줄이 bigint 배열뿐).
+  객체 배열에는 순환 객체가 들어갈 수 있어 직렬화에서 던진다. logging.test.ts에 객체 배열 거부 줄(`{ list: [{}] }`)을 더했다.
+  변이를 다시 돌려 14개 모두 실패(E4c 1줄 — 객체 배열 거부 줄; 앞 줄로 바뀐 실패 줄 수: E2 14, E2a 9, E4a 2, E4b 6).
 - 2026-12-16: `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis): 806 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.

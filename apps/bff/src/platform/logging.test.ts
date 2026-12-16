@@ -177,6 +177,8 @@ describe('LogFields — 로그 필드 값은 JSON.stringify가 던지지 않는 
     // @ts-expect-error
     quiet.info('bigint-array', { list: [1n] });
     // @ts-expect-error
+    quiet.info('object-array', { list: [{}] });
+    // @ts-expect-error
     quiet.info('object', { o: { a: {} } });
     // @ts-expect-error
     quiet.info('date', { d: new Date(0) });
