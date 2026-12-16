@@ -1,5 +1,6 @@
 import { RedisClient } from 'bun';
 import * as v from 'valibot';
+import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import {
@@ -24,8 +25,6 @@ export const DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS = 5_000;
 const SUBSCRIBER_RESPONSE_TIMEOUT_MS = 5_000;
 const responseTimeoutError = (command: string) => () =>
   new Error(`redis ${command} timeout (${SUBSCRIBER_RESPONSE_TIMEOUT_MS}ms)`);
-/** 발행·구독 오류 경고는 1분에 한 번만(장애 시 로그 폭주 방지) */
-const ERROR_LOG_INTERVAL_MS = 60_000;
 /** userId(UUID)·instanceId를 담는 작은 JSON — 이보다 크면 우리 메시지가 아니다 */
 const MAX_MESSAGE_LENGTH = 512;
 /** Bun RedisClient maxRetries 상한(u32) */
@@ -43,6 +42,8 @@ const syncMessageSchema = v.object({
 
 type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
 type SyncMessageType = SyncMessage['type'];
+
+type SyncBrokerWarning = 'sync_broker_publish_failed' | 'sync_broker_subscribe_failed' | 'sync_broker_heartbeat_failed';
 
 /** 구독 전용 연결이 쓰는 RedisClient 표면 — 테스트 더블을 쉽게 만들 수 있게 좁힌다 */
 export type SyncSubscriberClient = Pick<
@@ -89,14 +90,14 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private probing: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
-  private lastErrorLogAt = Number.NEGATIVE_INFINITY;
-  private suppressedErrors = 0;
+  private readonly warnThrottled: ThrottledWarn<SyncBrokerWarning>;
 
   constructor(private readonly deps: RedisSyncBrokerDeps) {
     this.channel = deps.channel ?? SYNC_CHANNEL;
     this.instanceId = deps.instanceId ?? crypto.randomUUID();
     this.checkIntervalMs = deps.resubscribeCheckIntervalMs ?? DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS;
     this.signalSpreadMs = deps.resubscribeSignalSpreadMs ?? DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS;
+    this.warnThrottled = createThrottledWarn({ logger: deps.logger });
   }
 
   /**
@@ -288,18 +289,9 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     }
   }
 
-  private logError(event: string, error: unknown): void {
-    const now = Date.now();
-    if (now - this.lastErrorLogAt < ERROR_LOG_INTERVAL_MS) {
-      this.suppressedErrors += 1;
-      return;
-    }
-    this.lastErrorLogAt = now;
-    this.deps.logger.warn(event, {
-      suppressed: this.suppressedErrors,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    this.suppressedErrors = 0;
+  /** 경고는 이름마다 1분에 한 번 — 발행·구독·점검 실패가 서로를 가리지 않게(T186) */
+  private logError(event: SyncBrokerWarning, error: unknown): void {
+    this.warnThrottled(event, { message: error instanceof Error ? error.message : String(error) });
   }
 }
 

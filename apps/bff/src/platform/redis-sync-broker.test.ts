@@ -101,6 +101,18 @@ function recordingLogger() {
   };
 }
 
+/** 경고 필드까지 확인하는 테스트용 — 이름과 필드를 함께 담는다 */
+function fieldRecordingLogger() {
+  const warnings: { event: string; fields: Record<string, unknown> | undefined }[] = [];
+  return {
+    warnings,
+    logger: {
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => warnings.push({ event, fields }),
+    },
+  };
+}
+
 async function resubscribed(broker: RedisSyncBroker): Promise<void> {
   for (let tick = 0; tick < 100 && !broker.isSubscribed; tick += 1) await Promise.resolve();
   expect(broker.isSubscribed).toBe(true);
@@ -110,12 +122,14 @@ function fakeBroker({
   subscriber = new FakeSubscriber(),
   interval = 10_000,
   logger = silent as Pick<RedisSyncBrokerDeps, 'logger'>['logger'],
+  publishFails = false,
 } = {}) {
   const published: { channel: string; message: string }[] = [];
   const broker = new RedisSyncBroker({
     publisher: {
       publish: async (channel: string, message: string) => {
         published.push({ channel, message });
+        if (publishFails) throw new Error('publish down');
         return 1;
       },
     },
@@ -430,6 +444,70 @@ describe('RedisSyncBroker 구독 연결 심장 박동 (T183, 테스트 더블)',
     await elapse(INTERVAL);
     expect(broker.isSubscribed).toBe(true);
     expect(subscriber.events).toEqual(['connect', 'connect', 'subscribe']);
+  });
+});
+
+describe('RedisSyncBroker 경고 제한 (T186, 테스트 더블)', () => {
+  it('구독 실패와 발행 실패가 같은 순간 둘 다 나면 각자 한 줄씩 남는다', async () => {
+    const subscriber = new FakeSubscriber();
+    subscriber.failNext = 1;
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, logger, publishFails: true });
+    await broker.start();
+    broker.notify('u1');
+    await settle();
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed', 'warn:sync_broker_publish_failed']);
+  });
+
+  it('발행 실패 뒤 구독 연결 점검이 실패해도 그 경고가 따로 남는다', async () => {
+    const INTERVAL = 3_000;
+    const RESPONSE_TIMEOUT = 5_000;
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, interval: INTERVAL, logger, publishFails: true });
+    await broker.start();
+    broker.notify('u1');
+    await settle();
+    expect(logs).toEqual(['warn:sync_broker_publish_failed']);
+
+    subscriber.pingResponds = false;
+    await elapse(INTERVAL + RESPONSE_TIMEOUT - 1);
+    subscriber.pingResponds = true;
+    await elapse(1);
+    expect(broker.isSubscribed).toBe(true);
+    expect(logs).toEqual([
+      'warn:sync_broker_publish_failed',
+      'warn:sync_broker_heartbeat_failed',
+      'info:sync_broker_resubscribed',
+    ]);
+  });
+
+  it('구독 연결 점검이 실패한 뒤 다시 붙지 못하면 점검 실패와 구독 실패가 각자 한 줄씩 남는다', async () => {
+    const INTERVAL = 3_000;
+    const RESPONSE_TIMEOUT = 5_000;
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, interval: INTERVAL, logger });
+    await broker.start();
+
+    subscriber.pingResponds = false;
+    subscriber.connectResponds = false;
+    await elapse(INTERVAL + RESPONSE_TIMEOUT + RESPONSE_TIMEOUT);
+    expect(broker.isSubscribed).toBe(false);
+    expect(logs).toEqual(['warn:sync_broker_heartbeat_failed', 'warn:sync_broker_subscribe_failed']);
+  });
+
+  it('같은 이름이 같은 순간 거듭 실패하면 한 줄만 남기고 원인 메시지를 싣는다', async () => {
+    const { warnings, logger } = fieldRecordingLogger();
+    const { broker } = fakeBroker({ logger, publishFails: true });
+    await broker.start();
+    broker.notify('u1');
+    broker.notify('u1');
+    broker.publishSessionsRevoked('u1');
+    await settle();
+    expect(warnings).toEqual([{ event: 'sync_broker_publish_failed', fields: { message: 'publish down', suppressed: 0 } }]);
   });
 });
 

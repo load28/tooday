@@ -132,5 +132,6 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
+  `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `redis_connection_unresponsive`, `auth_refresh_reuse_detected`
 - RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상
