@@ -6,11 +6,12 @@ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
-async function runRevokeSessions(args: string[], redisUrl: string | null, envOverrides: Record<string, string> = {}) {
+async function runRevokeSessions(args: string[], redisUrl: string | null, envOverrides: Record<string, string | undefined> = {}) {
   const child = Bun.spawn(['bun', 'src/revoke-user-sessions.ts', ...args], {
     cwd: `${import.meta.dir}/..`,
     env: {
@@ -166,6 +167,19 @@ describe('운영자 세션 폐기 도구 — 설정 오류', () => {
       message: 'process_fatal_error',
       field_message: 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).',
     });
+  });
+});
+
+describe('운영자 세션 폐기 도구 — 규칙 밖 NODE_ENV (T202)', () => {
+  it('BFF_LOG_FORMAT 없이도 process_fatal_error 한 줄(JSON)을 남기고 1로 끝난다', async () => {
+    const { exitCode, logs } = await runRevokeSessions(['--all-users'], null, {
+      NODE_ENV: 'production\n',
+      BFF_LOG_FORMAT: undefined,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: NODE_ENV_INVALID });
   });
 });
 

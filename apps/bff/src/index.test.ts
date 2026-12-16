@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runIndex(env: Record<string, string>) {
   const child = Bun.spawn([process.execPath, 'src/index.ts'], {
@@ -65,5 +66,15 @@ describe('BFF 진입점 — 설정 오류', () => {
       message: 'process_fatal_error',
       field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다(Bun 제약).',
     });
+  }, 60_000);
+});
+
+describe('BFF 진입점 — 규칙 밖 NODE_ENV (T202)', () => {
+  it('BFF_LOG_FORMAT 없이도 process_fatal_error 한 줄(JSON)만 남기고 1로 끝난다', async () => {
+    const { exitCode, records } = await runIndex({ NODE_ENV: 'production\n' });
+
+    expect(exitCode).toBe(1);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: NODE_ENV_INVALID });
   }, 60_000);
 });

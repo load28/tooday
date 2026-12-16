@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ConfigError } from '#bff/platform/config';
+import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { DEFAULT_IDLE_TIMEOUT_SECONDS, loadRuntimeConfig } from '#bff/platform/runtime-config';
 
 describe('loadRuntimeConfig', () => {
@@ -28,5 +29,12 @@ describe('loadRuntimeConfig', () => {
 
   test('숫자가 아니면 거절한다', () => {
     expect(() => loadRuntimeConfig({ BFF_SHUTDOWN_TIMEOUT_MS: 'soon' })).toThrow(ConfigError);
+  });
+});
+
+describe('loadRuntimeConfig — NODE_ENV (T202)', () => {
+  test('규칙 밖 값이면 기동하지 않는다', () => {
+    expect(() => loadRuntimeConfig({ NODE_ENV: 'production\n' })).toThrow(new ConfigError(NODE_ENV_INVALID));
+    expect(() => loadRuntimeConfig({ NODE_ENV: 'Production' })).toThrow(new ConfigError(NODE_ENV_INVALID));
   });
 });

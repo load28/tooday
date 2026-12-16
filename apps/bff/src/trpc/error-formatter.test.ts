@@ -4,7 +4,7 @@ import { TRPCError } from '@trpc/server';
 import { getHTTPStatusCodeFromError } from '@trpc/server/http';
 import { TRPC_ERROR_CODES_BY_KEY } from '@trpc/server/rpc';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
-import { formatTrpcError, INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
+import { formatTrpcError, INTERNAL_ERROR_PUBLIC_MESSAGE, isProductionEnv } from '#bff/trpc/error-formatter';
 
 const originalNodeEnv = process.env.NODE_ENV;
 
@@ -96,5 +96,26 @@ describe('formatTrpcError data.appCode (T052 v1.2)', () => {
     });
     expect(leakedCause.message).toBe(INTERNAL_ERROR_PUBLIC_MESSAGE);
     expect(leakedCause.data).not.toHaveProperty('appCode');
+  });
+});
+
+describe('isProductionEnv — 규칙 밖 NODE_ENV는 프로덕션으로 본다 (T202)', () => {
+  it.each([
+    [{ NODE_ENV: 'production' }, true],
+    [{ NODE_ENV: 'production\n' }, true],
+    [{ NODE_ENV: 'Production' }, true],
+    [{ NODE_ENV: 'staging' }, true],
+    [{ NODE_ENV: 'development' }, false],
+    [{ NODE_ENV: 'test' }, false],
+    [{}, false],
+  ] as const)('%o → %p', (env, expected) => {
+    expect(isProductionEnv(env)).toBe(expected);
+  });
+
+  it('규칙 밖 값이면 500 메시지와 스택을 숨긴다', () => {
+    process.env.NODE_ENV = 'production\n';
+    const internal = format({ trpcCode: 'INTERNAL_SERVER_ERROR', message: 'db password=secret' });
+    expect(internal.message).toBe(INTERNAL_ERROR_PUBLIC_MESSAGE);
+    expect(internal.data).not.toHaveProperty('stack');
   });
 });

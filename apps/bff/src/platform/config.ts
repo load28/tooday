@@ -1,4 +1,8 @@
+import { ConfigError } from '#bff/platform/config-error';
 import type { LogFormat } from '#bff/platform/logging';
+import { isProductionLike, loadNodeEnv } from '#bff/platform/node-env';
+
+export { ConfigError };
 
 export interface BffConfig {
   port: number;
@@ -40,7 +44,7 @@ export interface BffConfig {
   logRequests: boolean;
 
   // --- HTTP 경계 (T051 B) ---
-  /** NODE_ENV === 'production'. HSTS 등 프로덕션 전용 방어를 켠다. */
+  /** 실행 환경이 production(platform/node-env.ts 규칙). HSTS 등 프로덕션 전용 방어를 켠다. */
   isProduction: boolean;
   /** 요청 바디 상한(바이트). 넘으면 413. */
   bodyLimitBytes: number;
@@ -137,16 +141,17 @@ export const DEV_DATABASE_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday'
  * 프로덕션은 DATABASE_URL 필수, 개발은 docker compose PostgreSQL.
  */
 export function loadDatabaseUrl(env: Record<string, string | undefined> = process.env): string {
+  const isProduction = loadNodeEnv(env) === 'production';
   const url = nonEmpty(env.DATABASE_URL);
   if (url) return url;
-  if (env.NODE_ENV === 'production') {
+  if (isProduction) {
     throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).');
   }
   return DEV_DATABASE_URL;
 }
 export function loadLogFormat(env: Record<string, string | undefined> = process.env): LogFormat {
   if (env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty') return env.BFF_LOG_FORMAT;
-  return env.NODE_ENV === 'production' ? 'json' : 'pretty';
+  return isProductionLike(env) ? 'json' : 'pretty';
 }
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
@@ -169,14 +174,6 @@ function readPreviousJwtSecret(
 }
 
 const SECOND_MS = 1000;
-
-/** 설정 오류 — 어떤 env가 문제인지만 알리고 값은 절대 메시지에 넣지 않는다. */
-export class ConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ConfigError';
-  }
-}
 
 /** 숫자 env 파싱 — 비어 있으면 기본값, NaN·Infinity·음수면 기동 실패. */
 export function readNonNegativeNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
@@ -445,7 +442,8 @@ function loadPgTimeouts(env: Record<string, string | undefined>): PgTimeoutsConf
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
-  const isProduction = env.NODE_ENV === 'production';
+  const nodeEnv = loadNodeEnv(env);
+  const isProduction = nodeEnv === 'production';
   const jwtSecret = readSecret(env, 'BFF_JWT_SECRET');
   const allowedOrigins = (env.BFF_ALLOWED_ORIGINS ?? 'http://localhost:3000')
     .split(',')
@@ -476,7 +474,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl,
     logFormat: loadLogFormat(env),
-    logRequests: env.NODE_ENV !== 'test',
+    logRequests: nodeEnv !== 'test',
     isProduction,
     bodyLimitBytes: readPositiveNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
     pgTimeouts: loadPgTimeouts(env),

@@ -1,11 +1,12 @@
 import type { TRPCDefaultErrorShape, TRPCError } from '@trpc/server';
 import { type DomainErrorCode, findDomainError } from '#bff/platform/errors';
+import { isProductionLike } from '#bff/platform/node-env';
 
 export const INTERNAL_ERROR_PUBLIC_MESSAGE = '서버 오류가 발생했습니다.';
 
-/** 호출 시점에 읽는다 — 테스트가 NODE_ENV를 바꿔 프로덕션 동작을 재현할 수 있게. */
+/** 호출 시점에 읽는다 — 테스트가 process.env를 바꿔 프로덕션 동작을 재현할 수 있게. 규칙은 platform/node-env.ts. */
 export function isProductionEnv(env: Record<string, string | undefined> = process.env): boolean {
-  return env.NODE_ENV === 'production';
+  return isProductionLike(env);
 }
 
 type AppErrorShape = TRPCDefaultErrorShape & { data: { appCode?: DomainErrorCode } };
