@@ -134,3 +134,5 @@ function isStillOpen(sentOn: number): boolean {
 - 2026-12-16: 문서. `docs/operations/deployment.md` 구독 연결·명령 연결 절에 "그 PING을 보낸 연결이 아직 열려 있을 때만 닫는다"와 구독 연결 BUSY 로그 순서를 실측대로,
   `docs/security/incident-response.md` `redis_connection_unresponsive` 행에 같은 조건.
 - 2026-12-16: typecheck·biome check·lint:deps 통과. `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7.0.15): 790 pass / 0 skip / 0 fail.
+- 2026-12-16: 리뷰 비차단 메모 반영. `deployment.md` 명령 연결 절에서 T192 문장이 원래의 "그 사이 그 연결의 명령은 …" 앞에 끼어 "그 사이"가 새 문장을 가리키는 것처럼 읽혀,
+  T192 문장을 절 끝(T184 전 설명 뒤)으로 옮겼다. "그 사이"는 원래대로 "닫고 바로 새로 붙는다"까지의 멈춤 동안을 가리킨다. 코드·테스트는 그대로.
