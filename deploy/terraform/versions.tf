@@ -22,7 +22,7 @@ terraform {
 }
 
 provider "aws" {
-  region = var.region
+  region = var.region_missing
 
   default_tags {
     tags = {
