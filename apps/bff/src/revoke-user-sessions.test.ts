@@ -10,10 +10,17 @@ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
-async function runRevokeSessions(args: string[], redisUrl: string | null) {
+async function runRevokeSessions(args: string[], redisUrl: string | null, envOverrides: Record<string, string> = {}) {
   const child = Bun.spawn(['bun', 'src/revoke-user-sessions.ts', ...args], {
     cwd: `${import.meta.dir}/..`,
-    env: { ...process.env, NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', DATABASE_URL: pgTestUrl, REDIS_URL: redisUrl ?? '' },
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      BFF_LOG_FORMAT: 'json',
+      DATABASE_URL: pgTestUrl,
+      REDIS_URL: redisUrl ?? '',
+      ...envOverrides,
+    },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -145,6 +152,20 @@ describe('운영자 세션 폐기 도구 — 로거를 만든 뒤 처리되지 �
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ level: 'error', message: 'process_fatal_error' });
     expect(logs[0]?.field_message).toStartWith('Expected url protocol to be one of redis');
+  });
+});
+
+describe('운영자 세션 폐기 도구 — 설정 오류', () => {
+  it('프로덕션에서 DATABASE_URL이 없으면 process_fatal_error 한 줄을 남기고 1로 끝난다', async () => {
+    const { exitCode, logs } = await runRevokeSessions(['--all-users'], null, { NODE_ENV: 'production', DATABASE_URL: '' });
+
+    expect(exitCode).toBe(1);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).',
+    });
   });
 });
 

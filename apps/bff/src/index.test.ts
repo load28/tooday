@@ -1,27 +1,32 @@
 import { describe, expect, it } from 'bun:test';
 
+async function runIndex(env: Record<string, string>) {
+  const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+    cwd: `${import.meta.dir}/..`,
+    env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: 30_000,
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  const records = `${stdout}${stderr}`
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  return { exitCode, records };
+}
+
 describe('BFF 진입점 — 기동 중 DB에 닿지 않을 때', () => {
   it('process_fatal_error 한 줄(JSON)만 남기고 1로 끝난다', async () => {
-    const child = Bun.spawn([process.execPath, 'src/index.ts'], {
-      cwd: `${import.meta.dir}/..`,
-      env: {
-        NODE_ENV: 'test',
-        BFF_LOG_FORMAT: 'json',
-        DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 30_000,
+    const { exitCode, records } = await runIndex({
+      NODE_ENV: 'test',
+      BFF_LOG_FORMAT: 'json',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday',
     });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    const records = `${stdout}${stderr}`
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
 
     expect(exitCode).toBe(1);
     expect(records).toHaveLength(1);
@@ -29,6 +34,36 @@ describe('BFF 진입점 — 기동 중 DB에 닿지 않을 때', () => {
       level: 'error',
       message: 'process_fatal_error',
       field_message: 'connect ECONNREFUSED 127.0.0.1:1',
+    });
+  }, 60_000);
+});
+
+describe('BFF 진입점 — 설정 오류', () => {
+  it('프로덕션에서 DATABASE_URL이 없으면 process_fatal_error 한 줄(프로덕션 기본 JSON)만 남기고 1로 끝난다', async () => {
+    const { exitCode, records } = await runIndex({ NODE_ENV: 'production' });
+
+    expect(exitCode).toBe(1);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).',
+    });
+  }, 60_000);
+
+  it('런타임 설정이 잘못되면 process_fatal_error 한 줄만 남기고 1로 끝난다', async () => {
+    const { exitCode, records } = await runIndex({
+      NODE_ENV: 'test',
+      BFF_LOG_FORMAT: 'json',
+      BFF_IDLE_TIMEOUT_SECONDS: '999',
+    });
+
+    expect(exitCode).toBe(1);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다(Bun 제약).',
     });
   }, 60_000);
 });

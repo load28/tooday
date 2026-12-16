@@ -142,6 +142,10 @@ export function loadDatabaseUrl(env: Record<string, string | undefined> = proces
   if (env.NODE_ENV === 'production') throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다.');
   return DEV_DATABASE_URL;
 }
+export function loadLogFormat(env: Record<string, string | undefined> = process.env): LogFormat {
+  if (env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty') return env.BFF_LOG_FORMAT;
+  return env.NODE_ENV === 'production' ? 'json' : 'pretty';
+}
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
 /**
@@ -460,8 +464,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: nonEmpty(env.DATABASE_URL) ?? DEV_DATABASE_URL,
     pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
     redisUrl: env.REDIS_URL ?? null,
-    logFormat:
-      env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty' ? env.BFF_LOG_FORMAT : isProduction ? 'json' : 'pretty',
+    logFormat: loadLogFormat(env),
     logRequests: env.NODE_ENV !== 'test',
     isProduction,
     bodyLimitBytes: readPositiveNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
