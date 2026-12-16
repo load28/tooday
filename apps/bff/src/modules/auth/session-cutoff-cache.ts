@@ -2,7 +2,7 @@ import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
-import type { Logger } from '#bff/platform/logging';
+import { errorMessage, type Logger } from '#bff/platform/logging';
 import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
@@ -290,7 +290,7 @@ export class CachedSessionCutoffUserStore implements UserStore {
       this.logger.error('session_cutoff_cache_write_failed', {
         userId,
         backend: this.cache.backend,
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessage(error),
       });
       this.scheduleRetry(userId, 0);
     }
@@ -321,7 +321,7 @@ export class CachedSessionCutoffUserStore implements UserStore {
       op,
       backend: this.cache.backend,
       fallback: 'database',
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     });
   }
 }

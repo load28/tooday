@@ -1,6 +1,6 @@
 import type { RedisClient } from 'bun';
 import { createThrottledWarn } from '#bff/platform/log-throttle';
-import type { Logger } from '#bff/platform/logging';
+import { errorMessage, type Logger } from '#bff/platform/logging';
 import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
@@ -21,7 +21,7 @@ export function throttleBackendErrorLog({
   return (error, mode) =>
     warn('rate_limit_backend_error', {
       fallback: mode,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     });
 }
 

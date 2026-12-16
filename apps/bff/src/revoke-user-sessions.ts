@@ -6,7 +6,7 @@ import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/mod
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig } from '#bff/platform/config';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
-import { createLogger } from '#bff/platform/logging';
+import { createLogger, errorMessage } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { logSecurityEvent } from '#bff/platform/security-events';
 
@@ -41,7 +41,7 @@ const { store: refreshTokens } = createRefreshTokenStore({
 });
 
 function failed(event: string, fields: Record<string, string | number>, error: unknown): void {
-  logger.error(event, { ...fields, message: error instanceof Error ? error.message : String(error) });
+  logger.error(event, { ...fields, message: errorMessage(error) });
   process.exitCode = 1;
 }
 

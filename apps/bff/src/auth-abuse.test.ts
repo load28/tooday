@@ -486,7 +486,10 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(res.status).toBe(200);
       expect(await res.text()).not.toContain('broker down'); // 내부 메시지는 클라이언트로 안 나간다
     }
-    expect(lines.filter((l) => l.message === 'sse_stream_error')).toHaveLength(10);
+    const streamErrors = lines.filter((l) => l.message === 'sse_stream_error');
+    expect(streamErrors).toHaveLength(10);
+    for (const line of streamErrors)
+      expect(line).toEqual({ level: 'error', message: 'sse_stream_error', fields: { message: 'broker down' } });
   });
 
   it('최대 수명이 지나면 서버가 닫고, 카운트가 반환된다', async () => {
@@ -520,6 +523,23 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const again = await sse(app, accessToken);
     expect(again.status).toBe(200);
     await again.body?.cancel();
+  });
+
+  it('합계 상한 저장소가 실패하면 경고를 남기고 이 인스턴스 상한만으로 연결을 받는다', async () => {
+    const brokenSlots: SseSlotStore = {
+      acquire: () => Promise.reject(new Error('slots down')),
+      renew: async () => {},
+      release: async () => {},
+    };
+    const { app, lines, sseConnections } = setup({ sseSlots: brokenSlots });
+    const { accessToken, user } = await nativeSignup(app);
+    const res = await sse(app, accessToken);
+    expect(res.status).toBe(200);
+    expect(sseConnections.count(user.id)).toBe(1);
+    expect(lines.filter((l) => l.message === 'sse_slot_backend_error')).toEqual([
+      { level: 'warn', message: 'sse_slot_backend_error', fields: { message: 'slots down' } },
+    ]);
+    await res.body?.cancel();
   });
 
   it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려준다', async () => {

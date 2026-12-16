@@ -5,7 +5,7 @@
 import { loadDatabaseUrl } from '#bff/platform/config';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
-import { createLogger } from '#bff/platform/logging';
+import { createLogger, errorMessage } from '#bff/platform/logging';
 
 const logger = createLogger(process.env.NODE_ENV === 'production' ? 'json' : 'pretty');
 const db = createPostgresMigrationDatabase({
@@ -17,7 +17,7 @@ try {
   const { applied } = await migrateToLatest(db);
   logger.info('migrations_applied', { applied });
 } catch (error) {
-  logger.error('migrations_failed', { message: error instanceof Error ? error.message : String(error) });
+  logger.error('migrations_failed', { message: errorMessage(error) });
   process.exitCode = 1;
 } finally {
   await db.destroy();

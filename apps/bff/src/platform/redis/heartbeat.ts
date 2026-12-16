@@ -1,5 +1,5 @@
 import type { RedisClient } from 'bun';
-import type { Logger } from '#bff/platform/logging';
+import { errorMessage, type Logger } from '#bff/platform/logging';
 import { withTimeout } from '#bff/platform/timeout';
 
 /** 연결 점검 주기와 응답 상한 — 명령 연결과 동기화 구독 연결이 같이 쓴다(T189) */
@@ -55,7 +55,7 @@ export function startHeartbeat(
     healthy = false;
     logger.warn('redis_connection_unresponsive', {
       connection: name,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     });
   }
 

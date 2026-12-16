@@ -14,7 +14,7 @@ import { ConnectionLimiter, type SseConnectionRegistry } from '#bff/platform/con
 import { errorResponse } from '#bff/platform/http';
 import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '#bff/platform/http-guards';
 import type { Logger } from '#bff/platform/logging';
-import { createLogger, createRequestLogger } from '#bff/platform/logging';
+import { createLogger, createRequestLogger, errorMessage } from '#bff/platform/logging';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import type { Readiness } from '#bff/platform/readiness';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
@@ -92,7 +92,7 @@ export function createApp(deps: AppDeps) {
   app.onError((error, c) => {
     log.error('unhandled_error', {
       path: c.req.path,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
       stack: error instanceof Error ? error.stack : undefined,
     });
     return errorResponse({ c, status: 500, code: 'INTERNAL_ERROR', message: '서버 오류가 발생했습니다.' });
@@ -166,7 +166,7 @@ export function createApp(deps: AppDeps) {
             return deferOverLimit('global');
           }
         } catch (error) {
-          log.warn('sse_slot_backend_error', { message: error instanceof Error ? error.message : String(error) });
+          log.warn('sse_slot_backend_error', { message: errorMessage(error) });
         }
       }
       const releaseSlot = () => {
@@ -216,7 +216,7 @@ export function createApp(deps: AppDeps) {
           }
         } catch (error) {
           // 내부 메시지를 스트림(클라이언트)으로 흘리지 않고 서버 로그에만 남긴다
-          log.error('sse_stream_error', { message: error instanceof Error ? error.message : String(error) });
+          log.error('sse_stream_error', { message: errorMessage(error) });
         } finally {
           unsubscribe();
           lease.release();

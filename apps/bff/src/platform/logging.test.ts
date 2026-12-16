@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import {
   buildLogRecord,
   createRequestLogger,
+  errorMessage,
   type Logger,
   REQUEST_ID_HEADER,
   renderPrettyLine,
@@ -71,5 +72,25 @@ describe('renderPrettyLine', () => {
     const line = renderPrettyLine('info', 'login\nfake', { email: 'a@b.c\r\n[error] forged', n: 1 });
     expect(line).not.toMatch(/[\r\n]/);
     expect(line).toBe('[info] login\\nfake email=a@b.c\\r\\n[error] forged n=1');
+  });
+});
+
+describe('errorMessage — 로그 message 필드 변환 (T191)', () => {
+  it.each([
+    ['Error', new Error('x'), 'x'],
+    ['TypeError — 이름은 넣지 않는다', new TypeError('t'), 't'],
+    ['빈 message의 Error', new Error(''), ''],
+    ['문자열', 'boom', 'boom'],
+    ['숫자', 42, '42'],
+    ['undefined', undefined, 'undefined'],
+    ['null', null, 'null'],
+    ['message를 가진 Error 아닌 객체 — message를 읽지 않는다', { message: 'm' }, '[object Object]'],
+    ['toString을 가진 객체', { toString: () => 'custom' }, 'custom'],
+  ])('%s', (_name, error, expected) => {
+    expect(errorMessage(error)).toBe(expected);
+  });
+
+  it('프로토타입 없는 객체는 문자열로 바꾸지 못해 던진다 — 지금 동작을 고정한다', () => {
+    expect(() => errorMessage(Object.create(null))).toThrow(TypeError);
   });
 });

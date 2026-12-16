@@ -9,6 +9,14 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+/**
+ * 잡은 값을 로그 `message` 필드 문자열로 바꾼다(T191). catch 변수는 unknown이다(strict의 useUnknownInCatchVariables).
+ * Error면 message, 아니면 String(값) — 이름(TypeError 등)·스택은 넣지 않는다.
+ */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 const RESERVED_LOG_KEYS = new Set(['level', 'time', 'message', 'instance']);
 
 /**

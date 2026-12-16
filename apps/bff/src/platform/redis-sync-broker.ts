@@ -1,7 +1,7 @@
 import { RedisClient } from 'bun';
 import * as v from 'valibot';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
-import type { Logger } from '#bff/platform/logging';
+import { errorMessage, type Logger } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { startHeartbeat } from '#bff/platform/redis/heartbeat';
 import {
@@ -292,7 +292,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
 
   /** 경고는 이름마다 1분에 한 번 — 발행·구독 실패가 서로를 가리지 않게(T186) */
   private logError(event: SyncBrokerWarning, error: unknown): void {
-    this.warnThrottled(event, { message: error instanceof Error ? error.message : String(error) });
+    this.warnThrottled(event, { message: errorMessage(error) });
   }
 }
 

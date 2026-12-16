@@ -25,7 +25,7 @@ async function runRevokeSessions(args: string[], redisUrl: string | null) {
   const logs = `${stdout}${stderr}`
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { message: string; userId?: string });
+    .map((line) => JSON.parse(line) as { message: string; userId?: string; field_message?: string });
   return { exitCode, logs, messages: logs.map((log) => log.message) };
 }
 
@@ -109,10 +109,15 @@ describe('운영자 세션 폐기 도구 — Redis에 닿지 않을 때', () => 
     const target = await signedUpUser(db, 'target@test.dev');
     const before = Math.floor(Date.now() / 1000);
 
-    const { exitCode, messages } = await runRevokeSessions([target], 'redis://127.0.0.1:1');
+    const { exitCode, logs, messages } = await runRevokeSessions([target], 'redis://127.0.0.1:1');
 
     expect(exitCode).toBe(1);
     expect(messages).toContain('revoke_user_sessions_failed');
+    // JSON 로그는 예약 키 message를 field_message로 옮긴다(buildLogRecord)
+    expect(logs.find((log) => log.message === 'revoke_user_sessions_failed')).toMatchObject({
+      userId: target,
+      field_message: 'redis smembers timed out after 1000ms',
+    });
     expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
   });
 });
@@ -121,10 +126,13 @@ describe('운영자 세션 폐기 도구 — 모든 사용자, Redis에 닿지 �
   it('실패를 남기고 1로 끝난다', async () => {
     await testDatabase();
 
-    const { exitCode, messages } = await runRevokeSessions(['--all-users'], 'redis://127.0.0.1:1');
+    const { exitCode, logs, messages } = await runRevokeSessions(['--all-users'], 'redis://127.0.0.1:1');
 
     expect(exitCode).toBe(1);
     expect(messages).toContain('revoke_all_sessions_failed');
+    expect(logs.find((log) => log.message === 'revoke_all_sessions_failed')?.field_message).toBe(
+      'redis send timed out after 1000ms',
+    );
     expect(messages).not.toContain('auth_all_sessions_revoked_by_operator');
   });
 });
