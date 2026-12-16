@@ -213,6 +213,22 @@ describe('ready (T056)', () => {
   });
 });
 
+describe('처리되지 않은 오류 (onError)', () => {
+  it('500으로 답하고 경로·오류 message·stack을 남긴다 — message에 오류 이름은 넣지 않는다', async () => {
+    const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+    const push = (level: string) => (message: string, fields?: Record<string, unknown>) => lines.push({ level, message, fields });
+    const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+    const failure = new TypeError('ready boom');
+    const readiness: Readiness = { markDraining: () => {}, draining: false, check: () => Promise.reject(failure) };
+    const { app } = setup({}, logger, undefined, readiness);
+
+    expect((await app.request('/ready')).status).toBe(500);
+    expect(lines).toEqual([
+      { level: 'error', message: 'unhandled_error', fields: { path: '/ready', message: 'ready boom', stack: failure.stack } },
+    ]);
+  });
+});
+
 describe('auth.signup', () => {
   it('유저를 생성하고 액세스·리프레시 쿠키와 토큰 쌍을 함께 내려준다', async () => {
     const { app, config } = setup();

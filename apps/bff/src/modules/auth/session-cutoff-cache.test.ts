@@ -347,7 +347,13 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const users = new CachedSessionCutoffUserStore(db, flaky, { logger, writeRetryDelaysMs: [5, 5, 5] });
     await users.getSessionCutoff(user.id); // 옛 값(cutoff 없음)으로 데워 둔다
     await users.setSessionsValidAfter(user.id, 1_700_000_500); // DB 쓰기는 성공, 캐시 쓰기 실패
-    expect(lines.some((line) => line.level === 'error' && line.message === 'session_cutoff_cache_write_failed')).toBe(true);
+    expect(lines.filter((line) => line.message === 'session_cutoff_cache_write_failed')).toEqual([
+      {
+        level: 'error',
+        message: 'session_cutoff_cache_write_failed',
+        fields: { userId: user.id, backend: 'redis', message: 'redis down' },
+      },
+    ]);
     // 재시도 전에도 요청은 이미 성공했고, DB 값은 새 cutoff다
     // 캐시는 아직 옛 값일 수 있으므로 DB를 직접 확인
     expect(await db.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));

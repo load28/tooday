@@ -211,3 +211,4 @@
 | T188 | [손으로 만든 1분 1회 경고 나머지 세 곳을 공용 도구로 옮긴다](T188-migrate-remaining-throttled-warnings-to-shared-tool.md) | 낮음 | ✅ 완료 |
 | T189 | [동기화 구독 연결도 명령 연결과 같은 점검 장치를 쓴다](T189-unify-sync-subscriber-heartbeat.md) | 낮음 | ✅ 완료 |
 | T190 | [Redis 연결은 PING에 답할 때만 회복으로 기록한다](T190-mark-redis-recovered-only-after-ping-answer.md) | 중간 | ✅ 완료 |
+| T191 | [로그용 오류 메시지 변환을 한 곳으로 모은다](T191-unify-error-message-for-logs.md) | 낮음 | ✅ 완료 |

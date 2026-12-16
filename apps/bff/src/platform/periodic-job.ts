@@ -1,4 +1,4 @@
-import type { Logger } from '#bff/platform/logging';
+import { errorMessage, type Logger } from '#bff/platform/logging';
 
 export type JobRunner = (name: string, work: () => Promise<void>) => Promise<void>;
 
@@ -29,7 +29,7 @@ export function startPeriodicJob({
     try {
       await runJob(name, work);
     } catch (error) {
-      logger.error(failureEvent, { message: error instanceof Error ? error.message : String(error) });
+      logger.error(failureEvent, { message: errorMessage(error) });
     }
   };
   const runNow = (): Promise<void> => {
