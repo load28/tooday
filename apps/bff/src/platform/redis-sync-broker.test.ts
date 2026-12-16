@@ -483,6 +483,22 @@ describe('RedisSyncBroker 경고 제한 (T186, 테스트 더블)', () => {
     ]);
   });
 
+  it('구독 연결 점검이 실패한 뒤 다시 붙지 못하면 점검 실패와 구독 실패가 각자 한 줄씩 남는다', async () => {
+    const INTERVAL = 3_000;
+    const RESPONSE_TIMEOUT = 5_000;
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, interval: INTERVAL, logger });
+    await broker.start();
+
+    subscriber.pingResponds = false;
+    subscriber.connectResponds = false;
+    await elapse(INTERVAL + RESPONSE_TIMEOUT + RESPONSE_TIMEOUT);
+    expect(broker.isSubscribed).toBe(false);
+    expect(logs).toEqual(['warn:sync_broker_heartbeat_failed', 'warn:sync_broker_subscribe_failed']);
+  });
+
   it('같은 이름이 같은 순간 거듭 실패하면 한 줄만 남기고 원인 메시지를 싣는다', async () => {
     const { warnings, logger } = fieldRecordingLogger();
     const { broker } = fakeBroker({ logger, publishFails: true });

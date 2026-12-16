@@ -33,6 +33,9 @@ main에서는 `sync_broker_publish_failed` 1줄과 T184의 `redis_connection_unr
    `RedisSyncBrokerDeps`에 `now`를 더하지 않는다 — 시간 경계는 도구 테스트가 주입한 `now`로 보고, 브로커 테스트는 같은 시각 안의 이름 구분만 본다.
 3. `docs/security/incident-response.md` 운영 로그 표: 두 행을 "이름마다 1분 1회"로, 구독 실패와 발행 실패의 뜻을 나누고, `suppressed`의 뜻과 T186 전 동작을 표 아래에 한 단락.
    `grep -rn "sync_broker" docs README.md`로 다른 문서를 확인했다. `deployment.md`에는 "1분"·"함께" 표현이 없고, T067·T183 태스크 문서의 문장은 그때의 기록이라 고치지 않는다.
+4. `docs/operations/deployment.md` "경보 권장" 로그 이벤트에 `sync_broker_subscribe_failed`를 더한다(리뷰·아키텍처 합의). 이 변경 뒤에야 구독 실패가
+   발행 실패와 따로 보이는 신호가 되기 때문이다. `sync_broker_heartbeat_failed`는 넣지 않는다: 복구되면 `sync_broker_resubscribed`가 뒤따르고,
+   복구에 실패하면 재구독의 connect 실패가 `sync_broker_subscribe_failed`를 남기므로 그 하나로 충분하다.
 
 손대지 않음: `rate-limit/create.ts`, `session-cutoff-cache.ts`, `index.ts`(55회차 후보 L2 2차), `redis/heartbeat.ts`(상태가 바뀔 때만 찍는 전이 로그라 제한 대상 아님).
 
@@ -51,7 +54,7 @@ main에서는 `sync_broker_publish_failed` 1줄과 T184의 `redis_connection_unr
 
 - [x] 브로커에 시간·카운터 상태가 남지 않는다(도구만 가짐)
 - [x] 도구: 첫 호출, 창 경계, 이름 독립, 찍은 뒤 0, 찍은 시각 기준 창, 호출자 필드 전달, 도구 값이 호출자 suppressed를 이김, intervalMs
-- [x] 브로커: 구독·발행 실패가 같은 순간 각자 1줄, 발행 실패 뒤 점검 실패도 1줄, 같은 이름 반복은 1줄(필드 값 비교)
+- [x] 브로커: 구독·발행 실패가 같은 순간 각자 1줄, 발행 실패 뒤 점검 실패도 1줄, 점검 실패 뒤 재구독 실패도 1줄, 같은 이름 반복은 1줄(필드 값 비교)
 - [x] 기존 브로커 테스트(실제 Redis 포함) 그대로 통과
 - [x] 변이가 모두 실패한다
 - [x] typecheck·biome·lint:deps·bff 전체 테스트(실제 PostgreSQL·Redis, skip 0)
@@ -88,9 +91,15 @@ main에서는 `sync_broker_publish_failed` 1줄과 T184의 `redis_connection_unr
   | 점검 경로가 `subscribe_failed` 이름 | 브로커 발행 뒤 점검, T183 테스트(더블·실제 Redis) |
   | 발행 경로가 `subscribe_failed` 이름 | 브로커 구독·발행 동시 외 |
   | logError가 호출마다 새 도구(제한 없음) | 브로커 같은 이름 반복 |
+  | 절반: 발행만 따로, 구독·점검은 창 하나 공유(리뷰 M14) | 브로커 점검 뒤 재구독 실패 |
 
   처음 두 변이가 살아남았다. "suppressed 하나 공유"는 이름 독립 테스트에서 둘째 이름이 창 안에서 건너뛴 적이 없어 값이 우연히 같았다 →
   둘째 이름도 한 번 건너뛰게 해 `a: 3`, `b: 1`로 나뉘게 했다. "`{ suppressed, ...fields }` 순서"는 지금 호출자가 suppressed를 넘기지 않아
   브로커에서는 관찰되지 않지만, 공용 도구의 타입은 호출자가 suppressed를 넘기는 것을 막지 않으므로 도구 API에서 관찰된다 →
   "호출자가 suppressed를 넘겨도 도구가 센 값이 실린다" 테스트로 계약을 고정했다. 동치 변이 없음.
 - 2026-12-16: typecheck·biome·lint:deps 통과. `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7.0.15): 747 pass / 0 skip / 0 fail.
+- 2026-12-16: 리뷰 반영. 리뷰가 넣은 변이 16개 중 "발행만 따로 세고 구독 실패와 점검 실패는 창 하나를 공유"하는 절반 수정(M14)이 모든 테스트를 통과했다.
+  위 상태 표 3행(구독 연결만 반쯤 열림)을 지키는 테스트가 없었기 때문이다 → "구독 연결 점검이 실패한 뒤 다시 붙지 못하면 점검 실패와 구독 실패가
+  각자 한 줄씩 남는다"를 더했다(가짜 타이머: PING 무응답 5초 → `heartbeat_failed`, 재구독 connect 무응답 5초 → `subscribe_failed`, 로그 배열 값 비교).
+  M14를 직접 넣어 이 테스트만 실패하는 것을 확인했다(34 pass / 1 fail), 되돌리면 35 pass / 0 fail.
+  아키텍처·리뷰 합의로 `deployment.md` 경보 권장에 `sync_broker_subscribe_failed`를 더했다(작업 내용 4).
