@@ -1,0 +1,97 @@
+import type { RedisClient } from 'bun';
+import type { Logger } from '#bff/platform/logging';
+import { withTimeout } from '#bff/platform/timeout';
+
+/** 명령 연결 점검 주기와 응답 상한 — 구독 연결 점검(T183)과 같은 값 */
+export const HEARTBEAT_INTERVAL_MS = 5_000;
+export const HEARTBEAT_TIMEOUT_MS = 5_000;
+
+export type HeartbeatClient = Pick<RedisClient, 'ping' | 'connect' | 'close' | 'connected'>;
+
+export interface HeartbeatOptions {
+  /** 로그에 남길 연결 이름 — 어느 연결이 멈췄는지 가린다 */
+  name: string;
+  logger: Pick<Logger, 'warn' | 'info'>;
+  intervalMs?: number;
+  timeoutMs?: number;
+}
+
+/**
+ * T184: 명령 연결이 열려 보이지만 응답하지 않으면(반쯤 열린 연결) 알아차리고 새로 붙는다.
+ * - 점검 주기마다 PING을 보낸다. 상한 안에 답이 없으면 그 연결을 닫고 같은 흐름에서 바로 다시 붙는다
+ *   (닫은 뒤 connect 전에 보낸 명령은 즉시 실패하고, connect를 부른 뒤의 명령은 새 연결을 기다린다).
+ * - 연결이 끊겨 있으면 PING 대신 connect로 다시 붙인다(Bun이 자동 재연결 중이면 그것을 기다린다).
+ * - 로그는 상태가 바뀔 때만 남긴다 — 멈춤을 알아차릴 때 warn 1줄, 다시 응답할 때 info 1줄.
+ * PING은 명령 응답 상한(1초)이 아니라 이 상한으로 기다린다 — 바쁜 서버의 느린 응답을 끊김으로 보지 않게.
+ */
+export function startHeartbeat(
+  client: HeartbeatClient,
+  { name, logger, intervalMs = HEARTBEAT_INTERVAL_MS, timeoutMs = HEARTBEAT_TIMEOUT_MS }: HeartbeatOptions,
+): { stop(): void } {
+  let stopped = false;
+  let healthy = true;
+  let probing = false;
+
+  const timeoutError = (command: string) => () => new Error(`redis ${command} timeout (${timeoutMs}ms)`);
+
+  async function doProbe(): Promise<void> {
+    const command = client.connected ? 'ping' : 'connect';
+    try {
+      // 끊긴 연결에는 PING 대신 다시 붙인다(Bun이 자동 재연결 중이면 그것을 기다린다)
+      const response: Promise<unknown> = command === 'ping' ? client.ping() : client.connect();
+      await withTimeout(response, timeoutMs, timeoutError(command));
+    } catch (error) {
+      if (stopped) return;
+      markUnresponsive(error);
+      // 끊겨 있던 연결은 닫지 않는다 — 진행 중인 재연결을 끊지 않게
+      if (command === 'ping') await reopen();
+      return;
+    }
+    if (!stopped) markRecovered();
+  }
+
+  function markUnresponsive(error: unknown): void {
+    if (!healthy) return;
+    healthy = false;
+    logger.warn('redis_connection_unresponsive', {
+      connection: name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  function markRecovered(): void {
+    if (healthy) return;
+    healthy = true;
+    logger.info('redis_connection_recovered', { connection: name });
+  }
+
+  /** 응답하지 않는 연결을 버리고 새로 붙는다 — 실패하면 다음 점검이 끊긴 연결로 보고 이어받는다 */
+  async function reopen(): Promise<void> {
+    client.close();
+    try {
+      await withTimeout(client.connect(), timeoutMs, timeoutError('connect'));
+    } catch {
+      // 다음 점검의 connect가 이어받는다
+    }
+  }
+
+  /** 응답을 기다리는 점검이 있으면 새로 시작하지 않는다 */
+  async function probe(): Promise<void> {
+    if (probing) return;
+    probing = true;
+    try {
+      await doProbe();
+    } finally {
+      probing = false;
+    }
+  }
+
+  const timer = setInterval(() => void probe(), intervalMs);
+  timer.unref?.();
+  return {
+    stop() {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}

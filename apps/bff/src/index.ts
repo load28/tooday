@@ -70,11 +70,11 @@ const passwordHasher = createBoundedPasswordHasher({
 });
 
 // T179: 연 쪽이 닫는다 — 저장소·리미터가 쓰는 Redis 명령 연결은 여기서 열고 종료 때 닫는다. REDIS_URL이 없으면 null.
-const redisConnections = createRedisConnections(config.redisUrl);
+const redisConnections = createRedisConnections(config.redisUrl, { logger });
 
 // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
 const sessionCutoffCache = createSessionCutoffCache({
-  redis: redisConnections.open(),
+  redis: redisConnections.open('session-cutoff'),
   ttlMs: config.sessionCutoffCacheTtlMs,
 });
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
@@ -89,7 +89,7 @@ const {
   backend,
   needsExpirySweep,
 } = createRefreshTokenStore({
-  redis: redisConnections.open(),
+  redis: redisConnections.open('refresh-tokens'),
   db,
   idleTtlMs: config.refreshIdleTtlMs,
   absoluteTtlMs: config.refreshAbsoluteTtlMs,
@@ -104,7 +104,7 @@ const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store:
 const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
-  redis: redisConnections.open(),
+  redis: redisConnections.open('rate-limit'),
   logger,
   expectedReplicas: runtime.expectedReplicas,
 });
@@ -121,7 +121,7 @@ logger.info('sync_broker_ready', { backend: syncBackend });
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
 const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
-const sseSlotRedis = redisConnections.open();
+const sseSlotRedis = redisConnections.open('sse-slots');
 const sseSlots = sseSlotRedis ? new RedisSseSlotStore(sseSlotRedis) : undefined;
 const readiness = createReadiness([
   {

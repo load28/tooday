@@ -345,7 +345,7 @@ export async function createSyncBroker({
   logger: Pick<Logger, 'warn' | 'info'>;
 }): Promise<SyncBrokerBundle> {
   if (!redisUrl) return { broker: new InMemorySyncBroker(), backend: 'memory', close: async () => {} };
-  const publisher = createRedisClient(redisUrl);
+  const publisher = createRedisClient(redisUrl, { name: 'sync-publish', logger });
   const broker = new RedisSyncBroker({
     publisher,
     // 구독 연결은 끊겨도 계속 다시 붙어야 한다(기본 재시도 10회로는 긴 장애 뒤 영영 끊긴다).

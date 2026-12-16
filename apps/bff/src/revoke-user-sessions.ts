@@ -25,7 +25,7 @@ if (!args.success) {
 const [target] = args.output;
 
 const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: 1, timeouts: config.pgTimeouts, logger });
-const redis = config.redisUrl ? createRedisClient(config.redisUrl) : null;
+const redis = config.redisUrl ? createRedisClient(config.redisUrl, { name: 'revoke-sessions', logger }) : null;
 const userReader = new SqlUserReader(db);
 const users = new CachedSessionCutoffUserStore(
   new SqlUserStore(db),

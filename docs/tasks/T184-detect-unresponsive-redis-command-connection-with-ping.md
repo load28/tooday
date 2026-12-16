@@ -1,0 +1,95 @@
+# T184 — Redis 명령 연결이 응답하지 않으면 PING으로 알아차리고 다시 붙는다
+
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
+- 생성: 2026-12-16
+- 완료: 2026-12-16
+
+## 배경
+
+앱이 여는 Redis 명령 연결(세션 cutoff 캐시·리프레시 토큰·레이트 리밋·SSE 슬롯·동기화 발행, 운영 명령 `revoke-sessions`)은
+`apps/bff/src/platform/redis/client.ts`의 `createRedisClient`가 만든다. 명령마다 1초 응답 상한(T065)은 있지만, 연결이 반쯤 열린 채
+남으면(서버는 살아 있지만 중간 장비가 패킷을 버림) `connected`는 계속 true이고 모든 명령이 1초 상한 오류로 실패한다.
+구독 연결은 T183이 PING 점검으로 다루지만 명령 연결은 범위 밖이었다(52회차 다음 후보 R2).
+
+53회차 아키텍처 실측(로컬 redis-server 7.0.15, Bun 1.4.4, iptables로 양방향 DROP): 1초마다 GET을 보내자 약 938초(15.6분) 뒤에야
+Bun이 연결 닫힘을 봤고, 그 전 468번 GET이 모두 1초 상한 오류였다. Linux `tcp_retries2` 기본 15와 맞는 값이다. 그동안 그 Pod의
+인증 확인·리프레시·레이트 리밋·SSE 슬롯·동기화 발행이 계속 실패한다.
+
+근거:
+- redis.io redis-py 운영 가이드 "Health checks": 연결이 일정 시간 놀면 PING을 보내 응답을 확인한다.
+- AWS ElastiCache 클라이언트 모범 사례(Lettuce): KeepAlive를 켜고 오래된 연결은 닫고 새로 만든다. Bun RedisClient에는 keepalive 옵션이
+  없다(bun.com/docs/runtime/redis 옵션 목록) → 애플리케이션 PING이 같은 역할을 한다.
+- Bun `idleTimeout`은 쓰지 않는다: 트래픽이 없는 건강한 연결도 시간이 되면 닫고, 그 뒤 명령은 `connect()`를 부를 때까지 즉시 실패한다(실측).
+
+## 작업 내용
+
+1. 새 `platform/redis/heartbeat.ts` — `startHeartbeat(client, { name, logger, intervalMs = 5_000, timeoutMs = 5_000 })`.
+   - 점검 주기마다 점검 하나(진행 중이면 새로 시작하지 않는다). 타이머는 `unref`.
+   - 연결돼 있으면 PING을 5초 상한으로 기다린다. 실패하면 `close()` 직후 같은 흐름에서 `connect()`를 5초 상한으로 기다린다
+     (실측: `close()` 뒤 `connect()` 전에 보낸 명령은 즉시 실패하고, `connect()`를 부른 뒤의 명령은 새 연결을 기다린다).
+     이 connect 실패는 삼키고 다음 점검의 끊긴 연결 경로가 이어받는다.
+   - 끊겨 있으면 PING 대신 `connect()`를 5초 상한으로 기다린다(Bun 자동 재연결 중이면 그것을 기다린다). 실패해도 닫지 않는다.
+   - 로그는 상태가 바뀔 때만: 멈춤을 알아차리면 `redis_connection_unresponsive`(warn, `connection`·`message`) 1번,
+     다시 응답하면 `redis_connection_recovered`(info, `connection`) 1번.
+   - `stop()` 뒤에는 기다리던 점검이 끝나도 닫기·연결·로그를 하지 않는다.
+   - PING은 감싸지 않은 원래 클라이언트로 보낸다 — 명령 상한(1초)이 아니라 점검 상한(5초)이라 바쁜 서버의 느린 응답을 끊김으로 보지 않는다.
+2. `client.ts`
+   - `createRedisClient(url, { name, logger, commandTimeoutMs })`: 원래 클라이언트에 점검을 붙이고,
+     `withCommandTimeout(client, timeoutMs, { onClose: heartbeat.stop })`로 감싸 돌려준다.
+   - `withCommandTimeout`에 `onClose`: close를 부르면 onClose를 먼저 부른 뒤 원래 연결을 닫는다. 연결 수명 메서드 처리가 이미 이 Proxy에 있다.
+   - `createRedisConnections(url, { logger })`, `open(name)`. 구독 연결은 이 함수로 만들지 않는다(주석에 경계 한 줄).
+3. 호출부: `index.ts` (`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`), `redis-sync-broker.ts`의 발행 연결(`sync-publish`, 그 밖은 그대로),
+   `revoke-user-sessions.ts`(`revoke-sessions`).
+4. `platform/redis/testing.ts`: `startFreezableProxy`를 `redis-sync-broker.test.ts`에서 옮겨 공용 테스트 도구로. 동작은 그대로이고
+   지금 열린 연결 수를 돌려주는 `openConnections()`만 더한다.
+5. 문서: `docs/operations/deployment.md` Redis 절(T183 단락 마지막 문장을 바꾸고, 경보 권장 로그에 `redis_connection_unresponsive`),
+   `docs/security/incident-response.md` 운영 로그 표에 두 줄.
+
+### 상태 × 사건 × 그 사이 명령이 받는 오류
+
+| 명령 연결 상태 | T184 전 | T184 뒤 | 그 사이 명령 |
+| --- | --- | --- | --- |
+| 서버가 닫음(재시작·CLIENT KILL) | Bun 자동 재연결 | 같음. 재연결이 5초 넘게 걸리면 unresponsive 1줄, 붙으면 recovered 1줄 | 같음 |
+| 반쯤 열림(서버 살아 있지만 닿지 않음) | OS 재전송 한도(실측 약 15.6분)까지 모든 명령 1초 상한 오류 | 늦어도 약 10초(점검 5 + PING 5) 안에 close → connect | 감지 전 1초 상한 오류, close 순간 대기 명령은 연결 닫힘 오류, 새 연결 대기 중 1초 넘으면 상한 오류 |
+| 반쯤 열림 + 서버 사라짐 | 위와 같음 | close 뒤 connect가 5초 상한 실패, 다음 점검부터 connect 경로, 서버가 오면 recovered | 1초 상한 오류 |
+| 바쁜 서버(한 명령이 5초 넘게 막음) | 명령 상한 오류 | PING 상한 실패 → close → connect → 풀리면 recovered. 결과는 같고 로그 2줄 | 같음 |
+| PING 정상 | — | 아무 일 없음 | — |
+
+비용: Pod마다 명령 연결 5개 × 5초에 PING 1번 = 초당 1번. 운영 명령은 짧게 끝나고 finally에서 close → 점검도 멈춘다.
+
+기각한 안:
+- Bun `idleTimeout`: 놀고 있는 정상 연결까지 끊어 재연결을 앱이 해야 하므로 점검과 이중 장치가 된다(실측).
+- `class extends RedisClient`로 close 재정의: 1.4.4에서 동작하지만 Bun이 네이티브 클래스 상속을 문서로 약속하지 않는다.
+- PING을 명령 상한(1초) 클라이언트로: 바쁜 서버에서 1초 넘는 정상 응답을 끊김으로 본다.
+
+## 완료 기준
+
+- [x] PING이 상한 안에 오지 않으면 닫고 바로 다시 붙으며, 연결 이름과 함께 warn 1줄
+- [x] PING이 정상이면 연결을 그대로 두고 로그 없음
+- [x] 응답을 기다리는 점검이 있으면 PING을 겹쳐 보내지 않고, 다시 붙는 동안에도 connect를 겹쳐 보내지 않음
+- [x] 상태가 바뀔 때만 로그(멈춤 이어져도 warn 1, 다시 응답하면 info 1)
+- [x] 끊긴 연결이면 PING 대신 connect, 실패해도 닫지 않고 다음 점검에서 다시
+- [x] 멈춘 뒤에는 기다리던 점검이 실패하거나 늦게 답해도 닫기·연결·로그 없음
+- [x] close는 onClose를 먼저 한 번 부른 뒤 원래 연결을 닫음
+- [x] 실제 Redis: 닫은 연결을 점검이 다시 붙이지 않음, 얼린 명령 연결을 새로 붙여 명령이 다시 성공하고 옛 연결이 프록시에서 사라짐,
+      응답하는 연결은 바꾸지 않음, 서버가 약 2초 막혀도(Lua) 끊김으로 보지 않음
+- [x] 변이가 모두 실패한다
+- [x] typecheck·biome·lint:deps·bff 전체 테스트(실제 PostgreSQL·Redis, skip 0)
+
+## 대화 기록
+
+> **사용자**: 회차를 10개 진행해보자
+
+## 작업 로그
+
+- 2026-12-16: 아키텍처 설계(53회차). 개발 설계 동의.
+- 2026-12-16: 구현. 로컬 Redis 7(저장소 밖)에서 `bun test src/platform/redis src/platform/redis-sync-broker.test.ts` 47 pass / 0 fail.
+  가짜 타이머 테스트는 점검 시각(3·6·9초)과 상한이 끝나는 시각(8초)이 겹치지 않는 주기를 쓴다(T183과 같은 이유).
+  얼린 연결 실제 테스트에서 1초마다 보낸 GET: 상한 오류 9번 → close 순간 연결 닫힘 1번 → 성공(아키텍처 실측 4와 같다).
+  바쁜 서버 테스트는 생성 5초 뒤 첫 점검 PING이 4~7초에 서버를 막는 Lua 스크립트 뒤에서 약 2초 기다리게 해, 점검 상한이 5초이고
+  PING이 명령 상한(1초)을 타지 않는 것을 고정한다(앞뒤 1초 여유).
+  변이 17개 모두 1개 이상 실패(스크립트는 저장소 밖): startHeartbeat 제거, PING 실패 때 close 생략, connect 생략, close·connect 순서 바꿈,
+  PING 상한 제거, 단일 비행 제거, stop 검사 제거(실패 경로·성공 경로), 끊긴 연결에도 PING, 끊긴 연결 connect 실패에도 close,
+  매 실패 warn, 매 성공 info, onClose 제거, onClose를 close 뒤에, 다시 붙는 connect를 기다리지 않음, 점검 상한 1초, PING을 명령 상한 클라이언트로.
+  처음엔 "stop 검사 제거(성공 경로)"와 "다시 붙는 connect를 기다리지 않음"이 살아남아 테스트를 더했다: 멈춘 뒤 늦게 온 PING 답에 로그 없음,
+  다시 붙는 동안(9·12초) 점검이 connect를 겹쳐 보내지 않음. 동치 변이 없음.
