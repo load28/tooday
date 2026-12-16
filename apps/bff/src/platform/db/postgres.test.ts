@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it, spyOn } from 'bun:test';
+import net from 'node:net';
 import { type Kysely, sql } from 'kysely';
 import { loadConfig } from '#bff/platform/config';
 import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
@@ -21,6 +22,8 @@ describe('buildPoolConfig — DB 풀 가드', () => {
       idleTimeoutMillis: 30_000,
       maxLifetimeSeconds: 1_800,
       options: '-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3 -c tcp_user_timeout=60000',
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 30_000,
     });
   });
 });
@@ -125,6 +128,30 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       expect(await showDeadClientSettings(app)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
       expect(await showDeadClientSettings(migration)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
     } finally {
+      await Promise.all([app.destroy(), migration.destroy()]);
+    }
+  });
+
+  it('요청 풀과 마이그레이션 연결 모두 서버가 사라지면 약 40초 뒤 끊도록 클라이언트 소켓에 keepalive를 켠다 (T185)', async () => {
+    const timeouts = {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+    };
+    const setKeepAlive = spyOn(net.Socket.prototype, 'setKeepAlive');
+    const keepAliveCallsOf = async (db: Kysely<DatabaseSchema>) => {
+      const before = setKeepAlive.mock.calls.length;
+      await sql`select 1`.execute(db);
+      return setKeepAlive.mock.calls.slice(before);
+    };
+    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts, logger: silentLogger });
+    const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
+    try {
+      expect(await keepAliveCallsOf(app)).toEqual([[true, 30_000]]);
+      expect(await keepAliveCallsOf(migration)).toEqual([[true, 30_000]]);
+    } finally {
+      setKeepAlive.mockRestore();
       await Promise.all([app.destroy(), migration.destroy()]);
     }
   });
