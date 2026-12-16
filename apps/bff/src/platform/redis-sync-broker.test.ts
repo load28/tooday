@@ -37,7 +37,7 @@ class FakeSubscriber implements SyncSubscriberClient {
   readonly events: string[] = [];
   listener: ((message: string, channel: string) => void) | null = null;
   private readonly pendingPings = new Set<(error: Error) => void>();
-  private pendingConnect: { promise: Promise<void>; resolve: () => void } | null = null;
+  private pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } | null = null;
   async subscribe(_channel: string | string[], listener: (message: string, channel: string) => void): Promise<number> {
     this.events.push('subscribe');
     this.subscribeCalls += 1;
@@ -66,10 +66,12 @@ class FakeSubscriber implements SyncSubscriberClient {
     if (this.pendingConnect) return this.pendingConnect.promise;
     this.events.push('connect');
     let resolve = () => {};
-    const promise = new Promise<void>((done) => {
+    let reject: (error: Error) => void = () => {};
+    const promise = new Promise<void>((done, fail) => {
       resolve = done;
+      reject = fail;
     });
-    this.pendingConnect = { promise, resolve };
+    this.pendingConnect = { promise, resolve, reject };
     if (this.connectResponds) queueMicrotask(() => this.finishConnect());
     return promise;
   }
@@ -87,11 +89,20 @@ class FakeSubscriber implements SyncSubscriberClient {
     this.onconnect?.call(this as unknown as RedisClient);
     attempt.resolve();
   }
+  /** 닫으면 진행 중인 연결 시도도 거절된다(57회차 실측: 분단 중 heartbeat가 닫으면 브로커의 connect가 `Connection closed`) */
   close(): void {
     this.events.push('close');
     this.connected = false;
     for (const reject of this.pendingPings) reject(new Error('Connection closed'));
     this.pendingPings.clear();
+    const attempt = this.pendingConnect;
+    this.pendingConnect = null;
+    attempt?.reject(new Error('Connection closed'));
+  }
+  /** 구독 모드에서 오류 응답(BUSY)을 받은 Bun처럼 연결이 닫히고, 기다리던 PING은 답 없이 남고, 자동 재연결은 없다(57회차 실측) */
+  dropBySubscribeModeError(): void {
+    this.connected = false;
+    this.listener = null;
   }
   reconnect(): void {
     this.listener = null; // 서버는 새 연결에 구독을 이어 주지 않는다
@@ -661,6 +672,92 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
       'warn:redis_connection_unresponsive',
       'info:redis_connection_recovered',
     ]);
+  });
+});
+
+describe('RedisSyncBroker 구독 연결 PING 상한은 그 PING을 보낸 연결에만 (T192, 테스트 더블)', () => {
+  const INTERVAL = 3_000;
+
+  async function busyBroker(subscriber: FakeSubscriber) {
+    jest.useFakeTimers();
+    const { warnings, logger } = fieldRecordingLogger();
+    const infos: string[] = [];
+    const { broker } = fakeBroker({
+      subscriber,
+      interval: INTERVAL,
+      logger: { info: (event: string) => infos.push(event), warn: logger.warn },
+    });
+    await broker.start();
+    subscriber.events.length = 0;
+    subscriber.pingResponds = false;
+    // 3초 heartbeat PING(답 없음) → 3.1초 구독 모드 BUSY로 연결이 닫힌다
+    await elapse(INTERVAL + 100);
+    subscriber.dropBySubscribeModeError();
+    subscriber.pingResponds = true;
+    return { broker, warnings, infos };
+  }
+
+  it('구독 모드 BUSY로 끊긴 연결을 브로커 점검이 다시 붙여 구독하면, 늦은 PING 상한은 그 새 연결을 닫지 않고 재구독도 한 번뿐이다', async () => {
+    const subscriber = new FakeSubscriber();
+    const { broker, warnings, infos } = await busyBroker(subscriber);
+
+    // 6초 브로커 점검: connect → 구독을 다시 건다
+    await elapse(INTERVAL - 100);
+    expect(subscriber.events).toEqual(['ping', 'connect', 'unsubscribe', 'subscribe']);
+    expect(broker.isSubscribed).toBe(true);
+    expect(infos).toEqual(['sync_broker_resubscribed']);
+
+    // 8초 PING 상한: 멈춤은 남기되 새 연결은 닫지 않는다 → 9초 점검의 PING이 답해 회복
+    await elapse(3_000);
+    expect(subscriber.events).toEqual(['ping', 'connect', 'unsubscribe', 'subscribe', 'ping']);
+    expect(subscriber.subscribeCalls).toBe(2);
+    expect(broker.isSubscribed).toBe(true);
+    expect(warnings).toEqual([
+      {
+        event: 'redis_connection_unresponsive',
+        fields: { connection: 'sync-subscribe', message: 'redis ping timeout (5000ms)' },
+      },
+    ]);
+    expect(infos).toEqual(['sync_broker_resubscribed', 'redis_connection_recovered']);
+  });
+
+  it('구독 모드 BUSY로 끊긴 연결을 브로커가 다시 붙이는 중에 PING 상한이 지나도 그 연결 시도를 끊지 않아 구독 실패가 남지 않는다', async () => {
+    const subscriber = new FakeSubscriber();
+    subscriber.connectResponds = false;
+    const { broker, warnings, infos } = await busyBroker(subscriber);
+
+    // 6초 브로커 점검이 connect를 시작한다(아직 붙지 않음) → 8초 PING 상한
+    await elapse(4_900);
+    expect(subscriber.events).toEqual(['ping', 'connect']);
+    expect(warnings.map(({ event }) => event)).toEqual(['redis_connection_unresponsive']);
+
+    // 9.5초: 그 시도가 붙는다 — 브로커가 구독을 다시 건다
+    await elapse(1_500);
+    subscriber.allowConnect();
+    await settle();
+    expect(broker.isSubscribed).toBe(true);
+    // 9초 heartbeat 점검도 같은 연결 시도를 기다리다 붙은 뒤 PING을 보낸다(브로커의 구독과 순서는 정해지지 않는다)
+    expect(subscriber.events.filter((event) => event !== 'ping')).toEqual(['connect', 'unsubscribe', 'subscribe']);
+    expect(subscriber.events.filter((event) => event === 'ping')).toHaveLength(2);
+    expect(subscriber.subscribeCalls).toBe(2);
+    expect([...infos].sort()).toEqual(['redis_connection_recovered', 'sync_broker_resubscribed']);
+
+    await elapse(10_000);
+    expect(warnings.map(({ event }) => event)).toEqual(['redis_connection_unresponsive']);
+    expect(subscriber.events).not.toContain('close');
+  });
+
+  it('닫은 뒤에는 구독 연결이 다시 붙어도 구독을 다시 걸지 않는다 — onconnect를 비운다', async () => {
+    const { broker, subscriber } = fakeBroker();
+    await broker.start();
+    expect(subscriber.onconnect).not.toBeNull();
+    await broker.close();
+    expect(subscriber.onconnect).toBeNull();
+    subscriber.events.length = 0;
+    subscriber.reconnect();
+    await settle();
+    expect(subscriber.events).toEqual([]);
+    expect(subscriber.subscribeCalls).toBe(1);
   });
 });
 
