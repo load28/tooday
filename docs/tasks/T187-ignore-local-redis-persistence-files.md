@@ -16,7 +16,9 @@
 - Redis 지속성 문서와 redis.conf: RDB는 `dbfilename dump.rdb`, 7.0+ AOF는 `appenddirname appendonlydir` 안에
   `appendfilename appendonly.aof`를 이름 앞부분으로 하는 base(`.base.rdb` 또는 `.base.aof`)·incr(`.incr.aof`)·manifest 파일을 쓴다.
   7.0 전에는 `appendonly.aof` 단일 파일이다. 설정 파일 없이 띄우면 `dir`은 실행 디렉토리다(아래 확인 3에서 `config get dir`로 실측).
-- BGSAVE는 임시 RDB(`temp-<pid>.rdb`)를 쓴 뒤 이름을 바꾼다. 그래서 이름 하나(`dump.rdb`)가 아니라 확장자로 막는다.
+- 저장·재작성 중에는 임시 파일을 실행 디렉토리(`appendonlydir` 밖)에 쓴 뒤 이름을 바꾼다. redis-server 7.0.15 실행 파일의 이름 형식
+  (`strings /usr/bin/redis-server`): `temp-%d.rdb`(BGSAVE·SAVE, pid), `temp-%d.%ld.rdb`(복제본이 받는 RDB, 시각·pid),
+  `temp-rewriteaof-%d.aof`·`temp-rewriteaof-bg-%d.aof`(AOF 재작성, pid). 그래서 이름 하나(`dump.rdb`·`appendonly.aof`)가 아니라 확장자로 막는다.
 
 main 2178b03 기준 저장소에 추적 중인 `.rdb`·`.aof`·`appendonlydir` 경로는 없다(`git ls-files | grep -Ei '\.(rdb|aof)$|appendonlydir'` 빈 출력).
 
@@ -31,14 +33,15 @@ main 2178b03 기준 저장소에 추적 중인 `.rdb`·`.aof`·`appendonlydir` �
 appendonlydir/
 ```
 
-- `*.rdb`: `dump.rdb`, 임시 `temp-*.rdb`, AOF 안의 `*.base.rdb`.
-- `*.aof`: 7.0 전 단일 AOF, 7.0+ `*.incr.aof`.
+- `*.rdb`: `dump.rdb`, 저장 중 임시 `temp-<pid>.rdb`, 복제본 임시 `temp-<시각>.<pid>.rdb`, AOF 안의 `*.base.rdb`.
+- `*.aof`: 7.0 전 단일 AOF, 7.0+ AOF 재작성 임시 `temp-rewriteaof-<pid>.aof`·`temp-rewriteaof-bg-<pid>.aof`(실행 디렉토리), 디렉토리 안 `*.incr.aof`.
+  7.0+에서 이 줄이 실행 디렉토리에서 막는 파일은 재작성 임시 파일뿐이다.
 - `appendonlydir/`: 7.0+ AOF 디렉토리 전체(확장자가 없는 manifest 포함). 하위 디렉토리에서 띄워도 맞도록 앞에 슬래시를 붙이지 않는다.
 
 바뀌지 않는 것: 지금 추적 중인 파일은 하나도 새로 무시되지 않는다(확인 2). docker compose의 Redis는 볼륨에 쓰므로 README·compose는 그대로다.
 
 기각한 안:
-- `dump.rdb`·`/appendonlydir/`처럼 이름·위치를 좁히기: 임시 RDB와 하위 디렉토리 실행을 놓친다(변이 M4·M5).
+- `dump.rdb`·`appendonly.aof`·`/appendonlydir/`처럼 이름·위치를 좁히기: 임시 RDB, AOF 재작성 임시 파일, 하위 디렉토리 실행을 놓친다(변이 M4·M6·M5).
 - `!` 예외를 미리 두기: 정당한 `.rdb`·`.aof` 파일이 없다. 픽스처가 필요해지면 그때 경로를 따로 정한다.
 - 같은 패턴을 다시 나열하는 CI 검사: 무시 목록 자체가 선언이라 검사는 그 복사본이 된다. 규칙이 지워지면 PR diff에 보인다.
 
@@ -47,7 +50,8 @@ appendonlydir/
 - [x] 확인 1: 부산물 경로가 모두 새 규칙(줄 번호)으로 무시된다
 - [x] 확인 2: 추적 중인 파일이 새로 무시되지 않는다
 - [x] 확인 3: 실제 redis-server를 저장소 루트와 `apps/bff`에서 띄워도 `git status --porcelain`에 부산물이 나오지 않는다
-- [x] 변이 5개가 모두 드러난다
+- [x] 확인 4: AOF 재작성 중 실행 디렉토리의 임시 파일도 무시된다
+- [x] 변이 6개가 모두 드러난다
 
 ## 대화 기록
 
@@ -61,11 +65,12 @@ appendonlydir/
 ### 확인 1 — 부산물 경로
 
 ```
-$ git check-ignore -v dump.rdb apps/bff/dump.rdb temp-1234.rdb appendonly.aof appendonlydir/appendonly.aof.1.base.rdb appendonlydir/appendonly.aof.manifest apps/bff/appendonlydir/appendonly.aof.1.incr.aof
+$ git check-ignore -v dump.rdb apps/bff/dump.rdb temp-1234.rdb appendonly.aof temp-rewriteaof-1234.aof appendonlydir/appendonly.aof.1.base.rdb appendonlydir/appendonly.aof.manifest apps/bff/appendonlydir/appendonly.aof.1.incr.aof
 .gitignore:25:*.rdb	dump.rdb
 .gitignore:25:*.rdb	apps/bff/dump.rdb
 .gitignore:25:*.rdb	temp-1234.rdb
 .gitignore:26:*.aof	appendonly.aof
+.gitignore:26:*.aof	temp-rewriteaof-1234.aof
 .gitignore:27:appendonlydir/	appendonlydir/appendonly.aof.1.base.rdb
 .gitignore:27:appendonlydir/	appendonlydir/appendonly.aof.manifest
 .gitignore:27:appendonlydir/	apps/bff/appendonlydir/appendonly.aof.1.incr.aof
@@ -121,9 +126,33 @@ $ git status --porcelain --ignored | grep -Ei 'rdb|aof|appendonly'
 | 변이 | 드러난 경로(check-ignore 미일치) | `git status` 새 `??` |
 | --- | --- | --- |
 | M1 `*.rdb` 삭제 | `dump.rdb`, `apps/bff/dump.rdb`, `temp-1234.rdb` | `dump.rdb`, `apps/bff/dump.rdb` |
-| M2 `*.aof` 삭제 | `appendonly.aof` | 없음(7.0+는 `.aof`를 디렉토리 안에만 쓴다) |
+| M2 `*.aof` 삭제 | `appendonly.aof`, `temp-rewriteaof-1234.aof` | 없음(확인 3 시점에는 재작성 임시 파일이 없었다. 재작성 중에는 아래 확인 4처럼 드러난다) |
 | M3 `appendonlydir/` 삭제 | `appendonlydir/appendonly.aof.manifest`, `apps/bff/appendonlydir/appendonly.aof.manifest` | `appendonlydir/`, `apps/bff/appendonlydir/` |
 | M4 `*.rdb` → `dump.rdb` | `temp-1234.rdb` | 없음 |
 | M5 `appendonlydir/` → `/appendonlydir/` | `apps/bff/appendonlydir/appendonly.aof.manifest` | `apps/bff/appendonlydir/` |
+| M6 `*.aof` → `appendonly.aof` | `temp-rewriteaof-1234.aof` | 재작성 중 `temp-rewriteaof-2639.aof`(확인 4) |
 
-다섯 변이 모두 하나 이상의 경로가 드러났다.
+여섯 변이 모두 하나 이상의 경로가 드러났다.
+
+- 2026-12-16: 리뷰 반영(PR #198 리뷰). 7.0+도 AOF 재작성 중 실행 디렉토리에 `temp-rewriteaof-<pid>.aof`를 쓴다.
+  M2의 이유("7.0+는 `.aof`를 디렉토리 안에만 쓴다")가 틀려 고쳤고, 배경·작업 내용의 임시 파일 이름을 실행 파일 문자열대로 적었다.
+  확인 1에 `temp-rewriteaof-1234.aof`를 넣고 변이 M6(`*.aof` → `appendonly.aof`)을 더했다. 이 경로가 없을 때는 M6이 드러나지 않았다. `.gitignore` 변경 없음.
+
+### 확인 4 — AOF 재작성 중 임시 파일 (리뷰 반영)
+
+저장소 루트에서 `redis-server --port 16398 --appendonly yes --daemonize yes --save ""`, 키 2개,
+`config set rdb-key-save-delay 3000000`(키마다 3초 지연)으로 재작성을 늦춘 뒤 `bgrewriteaof`, 1초 뒤 루트를 봤다.
+
+```
+-- 재작성 중 루트 파일
+appendonlydir
+temp-rewriteaof-2639.aof
+$ git status --porcelain --ignored | grep -Ei 'rdb|aof|appendonly'
+!! appendonlydir/
+!! temp-rewriteaof-2639.aof
+-- M6(*.aof → appendonly.aof)로 바꾼 .gitignore
+$ git status --porcelain | grep '^??'
+?? temp-rewriteaof-2639.aof
+```
+
+확인 뒤 `.gitignore`를 되돌리고 서버를 끄고 만든 파일을 지웠다. `git status --porcelain --ignored`에 남은 부산물이 없음을 확인했다.
