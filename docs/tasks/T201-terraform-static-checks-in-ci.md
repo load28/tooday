@@ -65,7 +65,12 @@ does not match any of the checksums recorded in the dependency lock file"로 실
 - 공식 "Dependency Lock File": "To avoid this problem you can pre-populate checksums for a variety of different platforms in your
   lock file using the `terraform providers lock` command". 공식 `terraform providers lock` 문서: "You can avoid that by pre-populating
   hashes for all of the platforms you intend to use, using the `terraform providers lock` command."
-- 그래서 CI 플랫폼 linux_amd64의 `h1:`을 lock에 더한다. 기존 linux_arm64 `h1:`과 `zh:`는 그대로다. 다른 플랫폼은 쓰는 곳이 없어 더하지 않는다.
+- 그래서 CI 플랫폼 linux_amd64의 `h1:`을 lock에 더한다. 기존 linux_arm64 `h1:`과 `zh:`는 그대로다. 다른 플랫폼은 미리 넣지 않는다.
+  운영자가 자기 PC에서 readonly 없이 돌리는 `terraform init`(docs/operations/deployment.md 인프라 단계)은 서명된 `zh:`로 패키지를 확인한 뒤
+  자기 플랫폼 `h1:`을 lock에 스스로 더한다. 공식 "Dependency Lock File" "New provider package checksums" 절: "Terraform will add a new
+  hash to an existing provider only if the hash is calculated from a package that _also_ matches one of the existing hashes." 그리고
+  "After confirming the `zh:` checksum match, Terraform then recorded the corresponding `h1:` checksum". 미리 넣어야 하는 쪽은 lock을
+  고칠 수 없는 readonly CI뿐이다.
 - 만든 방법: 이 환경은 registry가 막혀 `-fs-mirror`를 썼다. provider 7개의 linux_amd64 zip을 `releases.hashicorp.com`에서 받고, 각 zip의
   SHA256이 lock에 이미 있는 `zh:` 줄과 같은지 확인했다(7개 모두 같음). 공식 문서는 미러로 만든 값은 "the recorded checksums will be those
   reported by the mirror, rather than the origin registry's official checksums"라 적는다. 여기서는 zip이 서명된 `zh:`와 같음을 먼저
@@ -138,3 +143,5 @@ does not match any of the checksums recorded in the dependency lock file"로 실
   - V7c(대조) V7에 더해 `-lockfile=readonly`를 뺌 → 네 단계 모두 성공. V7을 잡는 것이 readonly 플래그임을 확인한다.
     https://github.com/load28/tooday/actions/runs/49802560818/job/153438430688
   - 변이·revert 커밋은 squash 머지로 사라진다. 마지막 revert 뒤 main 대비 diff는 `test.yml` job 추가, lock `h1:` 7줄, 이 문서, 인덱스 행뿐이다.
+- 2026-12-16: 리뷰(#212) 반영. 다른 플랫폼 `h1:`을 미리 넣지 않는 이유를 실제 이유(readonly 없는 init이 자기 플랫폼 `h1:`을 스스로 더함)로
+  고쳤다. 공식 문서 "New provider package checksums" 절 원문을 대조했다. 코드 변경 없음.
