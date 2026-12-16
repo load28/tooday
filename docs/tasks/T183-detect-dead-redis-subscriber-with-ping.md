@@ -58,7 +58,7 @@ main dc206c2의 5초 점검은 `!subscribed || !connected`일 때만 다시 구�
 - [x] 닫힌 연결이면 SUBSCRIBE 전에 먼저 붙이고, 붙지 않으면 SUBSCRIBE 없이 실패를 남긴 뒤 다음 점검에서 다시
 - [x] 실제 Redis: 얼린 구독 연결을 약 5초 상한 뒤 복구, 복구 뒤 발행이 정확히 1번 도착, 옛 연결이 서버 구독자 수에서 빠짐
 - [x] 실제 Redis: PING을 기다리는 사이 `CLIENT KILL TYPE pubsub` → 폐기 알림 정확히 1번, `PUBSUB NUMSUB` 1, 경고·복구 로그 각 1번
-- [x] 변이가 모두 실패한다(동치 변이 둘은 작업 로그에 이유와 함께)
+- [x] 변이가 모두 실패한다(동치 변이 셋은 작업 로그에 이유와 함께)
 - [x] typecheck·biome·lint:deps·bff 전체 테스트(실제 PostgreSQL·Redis, skip 0)
 
 ## 대화 기록
@@ -75,4 +75,7 @@ main dc206c2의 5초 점검은 `!subscribed || !connected`일 때만 다시 구�
   연결·SUBSCRIBE를 Promise.all로(2), 재구독 단일 비행 제거(4, KILL 테스트 포함), 재구독 때 UNSUBSCRIBE 생략(4).
   동치 변이: `await this.resubscribe()` → `void`(PING 단일 비행이 먼저 풀려도 다음 점검은 진행 중인 재구독을 함께 기다린다),
   PING 실패 직후 `subscribed = false` 추가(위 협의 참고). 둘 다 0 실패.
+- 2026-12-16: 리뷰 반영(PR #195 리뷰·아키텍처 대조). 세 번째 동치 변이를 기록한다: `doResubscribe()`의 `if (!connected)` 조건을 빼고
+  항상 `connect()`를 부르면 0 실패다. Bun `connect()`는 이미 붙은 연결에서 아무것도 하지 않아(52회차 실측 4) 동작이 같다.
+  Bun 문서가 이 동작을 보장하지 않으므로 조건은 그대로 둔다. 코드 변경 없음.
   `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis): 705 pass / 0 skip / 0 fail. typecheck·biome·lint:deps 통과.
