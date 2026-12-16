@@ -93,3 +93,5 @@ Bun이 연결 닫힘을 봤고, 그 전 468번 GET이 모두 1초 상한 오류�
   매 실패 warn, 매 성공 info, onClose 제거, onClose를 close 뒤에, 다시 붙는 connect를 기다리지 않음, 점검 상한 1초, PING을 명령 상한 클라이언트로.
   처음엔 "stop 검사 제거(성공 경로)"와 "다시 붙는 connect를 기다리지 않음"이 살아남아 테스트를 더했다: 멈춘 뒤 늦게 온 PING 답에 로그 없음,
   다시 붙는 동안(9·12초) 점검이 connect를 겹쳐 보내지 않음. 동치 변이 없음.
+- 2026-12-16: main(T185 머지)을 머지 커밋으로 받고 index.md 행을 번호순으로 맞췄다. typecheck·biome·lint:deps 통과.
+  `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7): 735 pass / 0 skip / 0 fail.
