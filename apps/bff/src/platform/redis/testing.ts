@@ -42,3 +42,105 @@ export async function testRedis(): Promise<RedisClient> {
   await shared.send('FLUSHDB', []);
   return shared;
 }
+
+/**
+ * 테스트할 연결만 거치게 하는 TCP 프록시 — freezeExisting() 뒤 그때 열려 있던 연결은 소켓을 연 채 오가는 바이트를
+ * 버리고(서버 노드 교체·네트워크 유실로 반쯤 열린 연결), 새 연결은 그대로 통과시킨다(T183).
+ * 서버 쪽 연결이 닫히면 클라이언트 쪽도 닫고, 클라이언트 쪽이 닫히면 서버 쪽도 닫는다.
+ * 구독 연결(T183)과 명령 연결(T184) 테스트가 함께 쓴다.
+ */
+export function startFreezableProxy(targetUrl: string) {
+  interface Connection {
+    upstream: Awaited<ReturnType<typeof Bun.connect>> | null;
+    pending: Uint8Array[];
+    frozen: boolean;
+    droppedBytes: number;
+    /** 붙잡아 둔 클라이언트 → 서버 바이트(null이면 붙잡지 않음) */
+    held: Uint8Array[] | null;
+  }
+  const target = new URL(targetUrl);
+  const connections = new Set<Connection>();
+  const server = Bun.listen<Connection>({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      async open(client) {
+        const connection: Connection = {
+          upstream: null,
+          pending: [],
+          frozen: false,
+          droppedBytes: 0,
+          held: null,
+        };
+        client.data = connection;
+        connections.add(connection);
+        connection.upstream = await Bun.connect({
+          hostname: target.hostname,
+          port: Number(target.port || 6379),
+          socket: {
+            data(_socket, data) {
+              if (!connection.frozen) client.write(data);
+            },
+            close() {
+              client.end();
+            },
+            error() {},
+          },
+        });
+        for (const chunk of connection.pending.splice(0)) connection.upstream.write(chunk);
+      },
+      data(client, data) {
+        const connection = client.data;
+        if (connection.frozen) connection.droppedBytes += data.byteLength;
+        else if (connection.held) connection.held.push(new Uint8Array(data));
+        else if (connection.upstream) connection.upstream.write(data);
+        else connection.pending.push(new Uint8Array(data));
+      },
+      close(client) {
+        connections.delete(client.data);
+        client.data.upstream?.end();
+      },
+      error() {},
+    },
+  });
+  const url = new URL(targetUrl);
+  url.hostname = '127.0.0.1';
+  url.port = String(server.port);
+  return {
+    url: url.toString(),
+    /** 지금 열린 연결을 얼리고, 얼린 연결에서 버린 바이트 수를 돌려주는 함수를 준다 */
+    freezeExisting(): () => number {
+      const frozen = [...connections];
+      for (const connection of frozen) connection.frozen = true;
+      return () => frozen.reduce((sum, connection) => sum + connection.droppedBytes, 0);
+    },
+    /**
+     * 지금 열린 연결로 가는 요청을 붙잡아 두고, 돌려준 함수를 부르면 그때 서버로 보내고 보낸 바이트 수를 돌려준다 — 응답이 늦는
+     * 서버(바쁜 서버)처럼 그 사이 보낸 명령의 응답이 풀 때까지 늦는다. 버리지 않으므로 연결은 그대로 산다.
+     */
+    holdExisting(): () => number {
+      const held = [...connections];
+      for (const connection of held) connection.held ??= [];
+      return () => {
+        let released = 0;
+        for (const connection of held) {
+          const chunks = connection.held ?? [];
+          connection.held = null;
+          for (const chunk of chunks) {
+            connection.upstream?.write(chunk);
+            released += chunk.byteLength;
+          }
+        }
+        return released;
+      };
+    },
+    /** 지금 열려 있는 연결 수 */
+    openConnections(): number {
+      return connections.size;
+    },
+    stop(): void {
+      server.stop(true);
+      for (const connection of connections) connection.upstream?.end();
+    },
+  };
+}

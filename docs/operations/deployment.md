@@ -102,7 +102,20 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   새로 붙어 구독을 다시 건다(연결이 멈춘 뒤 늦어도 약 10초 안에 알아차린다, T183). 이때 `sync_broker_heartbeat_failed`(warn),
   복구되면 `sync_broker_resubscribed`(info)가 찍힌다. T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
   연결은 연결됨으로 보이는 채로 그 Pod가 다른 Pod의 변경 신호와 세션 폐기 알림을 받지 못했다.
-  발행·캐시용 명령 연결은 이 장치의 범위가 아니다(명령마다 1초 상한만 있다).
+- 명령 연결(세션 cutoff 캐시·리프레시 토큰·레이트 리밋·SSE 슬롯·동기화 발행, 운영 명령 `revoke-sessions`)도 5초마다 PING을 보낸다.
+  5초 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 바로 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초, T184). 그 사이 그 연결의 명령은 지금처럼
+  1초 상한 오류로 실패하고, 닫는 순간 기다리던 명령은 연결 닫힘 오류로 실패한다. 새 연결을 기다리는 명령은 대기열에서 기다리다
+  1초를 넘기면 상한 오류로 실패한다. 호출부는 Redis 장애와 같은 대체 경로(401·메모리 카운트)로 받는다.
+  이때 `redis_connection_unresponsive`(warn, `connection`에 연결 이름), 다시 응답하면 `redis_connection_recovered`(info)가
+  연결마다 상태가 바뀔 때 한 번씩 찍힌다. T184 전에는 OS TCP 재전송 한도(Linux 기본 약 15분, 실측 약 15.6분)까지 연결이
+  연결됨으로 보였고, 그동안 그 Pod의 인증 확인·리프레시·레이트 리밋이 1초 상한 오류를 냈다.
+- 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. PING이 실패한 연결은 새로 열리고, 명령은 T184 전처럼 오류로 끝나며
+  (닫는 순간 기다리던 명령은 연결 닫힘 오류) 연결마다 로그가 2줄 남는다. PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
+  - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다. 재시작 직후 데이터를 읽는 동안의
+    LOADING 오류도 같다.
+  - `KEYS` 같은 긴 명령은 PING이 차례를 기다리므로, PING을 보낸 뒤 5초 넘게 이어질 때만 새로 연다.
+    막힘이 5~10초면 PING 시점에 따라 일부 연결, 10초 넘으면 모든 연결이 새로 열린다.
+  평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
 
 ## JWT 서명 키 회전 (2단계)
 
@@ -119,5 +132,5 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
-  `auth_refresh_reuse_detected`
+  `redis_connection_unresponsive`, `auth_refresh_reuse_detected`
 - RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상
