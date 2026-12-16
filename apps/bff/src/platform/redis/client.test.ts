@@ -100,8 +100,8 @@ function recordingLogger() {
   return {
     logs,
     logger: {
-      info: (event: string) => logs.push(`info:${event}`),
-      warn: (event: string) => logs.push(`warn:${event}`),
+      info: (event: string, fields?: Record<string, unknown>) => logs.push(`info:${event}:${fields?.connection}`),
+      warn: (event: string, fields?: Record<string, unknown>) => logs.push(`warn:${event}:${fields?.connection}`),
     },
   };
 }
@@ -118,7 +118,7 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
   it('명령 연결이 응답하지 않으면(반쯤 열린 연결) PING으로 알아차리고 새로 붙어 명령이 다시 성공한다', async () => {
     const proxy = startFreezableProxy(redisTestUrl ?? '');
     const { logs, logger } = recordingLogger();
-    const client = createRedisClient(proxy.url, { name: 'test', logger });
+    const client = createRedisClient(proxy.url, { name: 'refresh-tokens', logger });
     try {
       await client.set('t184:key', 'v');
       const dropped = proxy.freezeExisting();
@@ -139,7 +139,10 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
       expect(results[0]).toBe('timeout');
       // 다시 응답한다는 기록은 새 연결에 보낸 다음 점검 PING이 남긴다
       expect(await waitFor(() => logs.length === 2, 6_000)).toBe(true);
-      expect(logs).toEqual(['warn:redis_connection_unresponsive', 'info:redis_connection_recovered']);
+      expect(logs).toEqual([
+        'warn:redis_connection_unresponsive:refresh-tokens',
+        'info:redis_connection_recovered:refresh-tokens',
+      ]);
       expect(dropped()).toBeGreaterThan(0);
       expect(proxy.openConnections()).toBe(1);
     } finally {
@@ -160,7 +163,8 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
       await Bun.sleep(createdAt + 4_000 - Date.now());
       const release = proxy.holdExisting();
       await Bun.sleep(createdAt + 7_000 - Date.now());
-      release();
+      // 붙잡은 바이트가 없으면 점검 PING이 늦어지지 않은 것이라 이 테스트는 아무것도 확인하지 못한다
+      expect(release()).toBeGreaterThan(0);
       await Bun.sleep(createdAt + 12_000 - Date.now());
       expect(logs).toEqual([]);
       expect(proxy.openConnections()).toBe(1);
@@ -169,6 +173,19 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
       proxy.stop();
     }
   }, 20_000);
+
+  it('연결을 닫지 않아도 점검 타이머는 프로세스를 붙잡지 않는다', async () => {
+    const code = await exitCodeWithin(
+      `
+        import { createRedisClient } from '#bff/platform/redis/client';
+        const logger = { info() {}, warn() {} };
+        const client = createRedisClient(${JSON.stringify(redisTestUrl)}, { name: 'a', logger });
+        await client.send('PING', []);
+      `,
+      5_000,
+    );
+    expect(code).toBe(0);
+  }, 10_000);
 
   it('연결이 응답하면 점검이 연결을 바꾸지 않는다', async () => {
     const proxy = startFreezableProxy(redisTestUrl ?? '');

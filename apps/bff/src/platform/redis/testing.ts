@@ -115,18 +115,23 @@ export function startFreezableProxy(targetUrl: string) {
       return () => frozen.reduce((sum, connection) => sum + connection.droppedBytes, 0);
     },
     /**
-     * 지금 열린 연결로 가는 요청을 붙잡아 두고, 돌려준 함수를 부르면 그때 서버로 보낸다 — 응답이 늦는 서버(바쁜 서버)처럼
-     * 그 사이 보낸 명령의 응답이 풀 때까지 늦는다. 버리지 않으므로 연결은 그대로 산다.
+     * 지금 열린 연결로 가는 요청을 붙잡아 두고, 돌려준 함수를 부르면 그때 서버로 보내고 보낸 바이트 수를 돌려준다 — 응답이 늦는
+     * 서버(바쁜 서버)처럼 그 사이 보낸 명령의 응답이 풀 때까지 늦는다. 버리지 않으므로 연결은 그대로 산다.
      */
-    holdExisting(): () => void {
+    holdExisting(): () => number {
       const held = [...connections];
       for (const connection of held) connection.held ??= [];
       return () => {
+        let released = 0;
         for (const connection of held) {
           const chunks = connection.held ?? [];
           connection.held = null;
-          for (const chunk of chunks) connection.upstream?.write(chunk);
+          for (const chunk of chunks) {
+            connection.upstream?.write(chunk);
+            released += chunk.byteLength;
+          }
         }
+        return released;
       };
     },
     /** 지금 열려 있는 연결 수 */
