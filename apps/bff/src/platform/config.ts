@@ -159,7 +159,7 @@ function readPreviousJwtSecret(
   isProduction: boolean,
   currentSecret: string,
 ): string | null {
-  const previous = nonEmpty(env.BFF_JWT_SECRET_PREVIOUS);
+  const previous = readSecret(env, 'BFF_JWT_SECRET_PREVIOUS');
   if (previous === null) return null;
   if (previous === currentSecret) {
     throw new ConfigError('BFF_JWT_SECRET_PREVIOUS가 BFF_JWT_SECRET와 같다. 회전하려면 서로 다른 키여야 한다.');
@@ -225,6 +225,15 @@ function assertStrongSecret(name: string, value: string, devDefault: string): vo
   }
 }
 
+function readSecret(env: Record<string, string | undefined>, name: string): string | null {
+  const raw = env[name];
+  const value = nonEmpty(raw);
+  if (value !== null && value !== raw) {
+    throw new ConfigError(`${name}의 앞뒤에 공백·줄바꿈이 있다. 값을 그대로 키로 쓰므로 떼고 다시 넣어야 한다.`);
+  }
+  return value;
+}
+
 /** 비어 있지 않은 env 값 — 공백만 있으면 미설정으로 본다. */
 function nonEmpty(value: string | undefined): string | null {
   const trimmed = value?.trim();
@@ -262,7 +271,7 @@ function assertProductionConfig({
   redisUrl,
 }: {
   env: Record<string, string | undefined>;
-  jwtSecret: string;
+  jwtSecret: string | null;
   allowedOrigins: string[];
   databaseUrl: string;
   redisUrl: string | null;
@@ -287,7 +296,7 @@ function assertProductionConfig({
       throw new ConfigError('BFF_REQUIRE_TLS_BACKENDS=true인데 REDIS_URL이 rediss://가 아니다.');
     }
   }
-  if (!jwtSecret) {
+  if (jwtSecret === null) {
     throw new ConfigError('BFF_JWT_SECRET는 프로덕션에서 필수다 (액세스 토큰 서명 키).');
   }
   assertStrongSecret('BFF_JWT_SECRET', jwtSecret, DEV_JWT_SECRET);
@@ -398,13 +407,13 @@ function loadCookieNames(env: Record<string, string | undefined>, isProduction: 
 export const DEV_EMAIL_HASH_SECRET = 'tooday-dev-insecure-email-hash-secret-change-me';
 
 function loadEmailHashSecret(env: Record<string, string | undefined>, isProduction: boolean): string {
-  const raw = env.BFF_EMAIL_HASH_SECRET ?? '';
-  if (!isProduction) return raw || DEV_EMAIL_HASH_SECRET;
-  if (!raw) {
+  const secret = readSecret(env, 'BFF_EMAIL_HASH_SECRET');
+  if (!isProduction) return secret ?? DEV_EMAIL_HASH_SECRET;
+  if (secret === null) {
     throw new ConfigError('BFF_EMAIL_HASH_SECRET는 프로덕션에서 필수다.');
   }
-  assertStrongSecret('BFF_EMAIL_HASH_SECRET', raw, DEV_EMAIL_HASH_SECRET);
-  return raw;
+  assertStrongSecret('BFF_EMAIL_HASH_SECRET', secret, DEV_EMAIL_HASH_SECRET);
+  return secret;
 }
 
 /**
@@ -437,7 +446,7 @@ function loadPgTimeouts(env: Record<string, string | undefined>): PgTimeoutsConf
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
   const isProduction = env.NODE_ENV === 'production';
-  const jwtSecret = env.BFF_JWT_SECRET ?? '';
+  const jwtSecret = readSecret(env, 'BFF_JWT_SECRET');
   const allowedOrigins = (env.BFF_ALLOWED_ORIGINS ?? 'http://localhost:3000')
     .split(',')
     .map((origin) => origin.trim())
@@ -458,7 +467,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sseMaxLifetimeMs: readPositiveNumber(env, 'BFF_SSE_MAX_LIFETIME_MS', DEFAULT_SSE_MAX_LIFETIME_MS),
     emailHashSecret: loadEmailHashSecret(env, isProduction),
     cookieSecure: isProduction,
-    jwtSecret: jwtSecret || DEV_JWT_SECRET,
+    jwtSecret: jwtSecret ?? DEV_JWT_SECRET,
     accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
     refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
     refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
@@ -475,7 +484,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),
       projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
     },
-    jwtSecretPrevious: readPreviousJwtSecret(env, isProduction, jwtSecret || DEV_JWT_SECRET),
+    jwtSecretPrevious: readPreviousJwtSecret(env, isProduction, jwtSecret ?? DEV_JWT_SECRET),
     // ── T052 C ──
     passwordHash: {
       concurrency: readPositiveNumber(env, 'BFF_PASSWORD_HASH_CONCURRENCY', DEFAULT_PASSWORD_HASH_LIMITS.concurrency),

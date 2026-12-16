@@ -209,11 +209,9 @@ describe('loadConfig — 빈 env 값', () => {
     const config = loadConfig({
       BFF_PORT: ' 4000 ',
       BFF_QUOTA_TASKS_PER_USER: ' 500 ',
-      BFF_JWT_SECRET_PREVIOUS: ' previous-key ',
     });
     expect(config.port).toBe(4000);
     expect(config.quotas.tasksPerUser).toBe(500);
-    expect(config.jwtSecretPrevious).toBe('previous-key');
   });
 });
 
