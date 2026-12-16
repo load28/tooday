@@ -90,6 +90,20 @@ describe('startPeriodicJob', () => {
     expect(lines).toEqual([{ level: 'error', message: 'job_failed', fields: { message: 'db down' } }]);
   });
 
+  it('문자열로 바꿀 수 없는 값으로 실패해도 failureEvent를 남기고 실행은 거절 없이 끝난다 (T193)', async () => {
+    const { logger, lines } = recordingLogger();
+    const job = startPeriodicJob({
+      name: 'job',
+      intervalMs: INTERVAL,
+      logger,
+      failureEvent: 'job_failed',
+      work: () => Promise.reject(Object.create(null)),
+    });
+    await expect(job.runNow()).resolves.toBeUndefined();
+    job.stop();
+    expect(lines).toEqual([{ level: 'error', message: 'job_failed', fields: { message: '[unprintable object]' } }]);
+  });
+
   it('실행 래퍼에 작업 이름을 넘긴다', async () => {
     const { logger } = recordingLogger();
     const names: string[] = [];
