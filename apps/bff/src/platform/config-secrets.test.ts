@@ -74,6 +74,11 @@ describe('시크릿 env 앞뒤 공백 — 떼지 않고 기동 실패 (T200)', (
     expect(error.message).toStartWith('BFF_JWT_SECRET_PREVIOUS의');
   });
 
+  it('현재 키가 공백만이면 기본값과 비교해 "같은 키"를 거부한다', () => {
+    const error = configErrorOf({ NODE_ENV: 'development', BFF_JWT_SECRET: '   ', BFF_JWT_SECRET_PREVIOUS: DEV_JWT_SECRET });
+    expect(error.message).toStartWith('BFF_JWT_SECRET_PREVIOUS가 BFF_JWT_SECRET와 같다.');
+  });
+
   it('같은 키에 줄바꿈을 붙여 둘에 넣어도 "같은 키" 검사를 피하지 못한다', () => {
     for (const [, base] of ENVIRONMENTS) {
       const error = configErrorOf({ ...base, BFF_JWT_SECRET: `${KEY_BODY}\n`, BFF_JWT_SECRET_PREVIOUS: `${KEY_BODY}\n` });
@@ -115,6 +120,23 @@ describe('가운데 공백은 그대로 쓴다 (T200)', () => {
     it.each(SECRET_NAMES)(`${envLabel} %s는 원문 그대로 읽는다`, (name) => {
       expect(readBack(loadConfig({ ...base, [name]: inner }), name)).toBe(inner);
     });
+  }
+});
+
+describe('trim이 떼지 않는 문자는 공백이 아니다 (T200)', () => {
+  const edges = [
+    ['앞 NEL', `\u0085${KEY_BODY}`],
+    ['뒤 NEL', `${KEY_BODY}\u0085`],
+    ['앞 ZWSP', `\u200B${KEY_BODY}`],
+    ['뒤 ZWSP', `${KEY_BODY}\u200B`],
+  ] as const;
+
+  for (const [envLabel, base] of ENVIRONMENTS) {
+    for (const name of SECRET_NAMES) {
+      it.each(edges)(`${envLabel} ${name}: %s는 원문 그대로 읽는다`, (_label, value) => {
+        expect(readBack(loadConfig({ ...base, [name]: value }), name)).toBe(value);
+      });
+    }
   }
 });
 

@@ -38,7 +38,7 @@
 | 앞뒤에 공백이 하나라도 있음(`nonEmpty(raw) !== raw`) | `ConfigError`: `<env 이름>의 앞뒤에 공백·줄바꿈이 있다. 값을 그대로 키로 쓰므로 떼고 다시 넣어야 한다.` 값은 넣지 않는다 |
 | 그 외 | 원문 그대로(가운데 공백은 그대로 허용) |
 
-- 공백 집합은 `String.prototype.trim`과 같다(ECMA-262 TrimString: WhiteSpace + LineTerminator, U+FEFF·U+00A0·U+2028·U+3000 포함). `nonEmpty`와 같은 함수로 판정하므로 "빈 값"과 "앞뒤 공백"의 집합이 어긋날 수 없다. 세 env를 읽는 곳은 `config.ts`뿐이다(다른 언어 소비자 없음).
+- 공백 집합은 `String.prototype.trim`과 같다(ECMA-262 TrimString: WhiteSpace + LineTerminator, U+FEFF·U+00A0·U+2028·U+3000 포함). U+0085(NEL)·U+200B(ZWSP)는 포함하지 않아 원문 그대로 키가 된다. `nonEmpty`와 같은 함수로 판정하므로 "빈 값"과 "앞뒤 공백"의 집합이 어긋날 수 없다. 세 env를 읽는 곳은 `config.ts`뿐이다(다른 언어 소비자 없음).
 - `loadConfig`는 `BFF_JWT_SECRET`을 한 번 읽고, 프로덕션 검사(`assertProductionConfig`)·사용(`?? DEV_JWT_SECRET`)·이전 키와의 "같은 키" 비교가 모두 그 값을 본다. `assertProductionConfig`의 누락 검사는 null 검사가 된다.
 - `loadEmailHashSecret`·`readPreviousJwtSecret`도 `readSecret`을 쓴다. 나머지 검사(개발 기본값 금지, 32바이트, 같은 키)는 그대로다.
 - 첫 오류 순서: `BFF_JWT_SECRET`은 `loadConfig` 첫 줄에서 읽으므로, 현재·이전 키에 같은 `K\n`을 넣으면 메시지는 `BFF_JWT_SECRET`을 말한다. 현재 키가 유효하고 이전 키에만 공백이 있으면 `BFF_JWT_SECRET_PREVIOUS`를 말한다.
@@ -74,9 +74,11 @@
   - 같은 `K\n`을 현재·이전 키에(개발, 프로덕션) → 거부.
   - 빈 값 4가지(`''`, `' '`, `'\n'`, 공백 40자): 프로덕션 JWT·이메일은 "프로덕션에서 필수다" 정확한 메시지, 개발은 기본값, 이전 키는 두 환경 모두 null.
   - 가운데 공백(SP·TAB·U+3000)이 있는 키 → 세 env, 두 환경 모두 원문 그대로.
+  - 앞뒤 NEL(U+0085)·ZWSP(U+200B) → 세 env, 두 환경 모두 원문 그대로(공백 집합에 없는 문자).
+  - 개발, 현재 키 공백만 + 이전 키 = 개발 기본값 → "같은 키" 거부(검사가 한 번 읽은 현재 키를 비교에 쓰는지).
   - 회전 연속성: 같은 값을 현재 키로 읽은 값과 이전 키로 읽은 값이 같고, 그 키로 서명한 토큰을 회전 2단계 설정(`createAccessTokenService`)이 검증한다.
 - [x] `config.test.ts` "앞뒤 공백은 떼고 읽는다"에서 `BFF_JWT_SECRET_PREVIOUS` 줄만 뺀다. 빈 값 `BFF_JWT_SECRET_PREVIOUS` → null은 그대로 둔다. `jwt-rotation-config.test.ts`·`config-email-hash.test.ts`는 바꾸지 않고 통과한다.
-- [x] 변이 13개(M1~M12, M6b)가 모두 1개 이상 실패한다.
+- [x] 변이 16개(M1~M12, M6b, N1, N3, N3b)가 모두 1개 이상 실패한다.
 - [x] `scripts/ci/bff-test-no-skip.sh`, typecheck, biome check, lint:deps 통과.
 
 ## 대화 기록
@@ -87,11 +89,11 @@
 
 - 2026-12-16: 아키텍처 설계(61회차 PR 1). 개발 설계 동의. 세 env를 읽는 곳이 `config.ts`뿐인 것을 확인했다(나머지는 테스트, `secrets.tf`, `.env.example` 주석). 아키텍처 요청으로 이전 키에만 공백이 있는 경우를 따로 고정했다.
 - 2026-12-16: 구현. 로컬 PostgreSQL 16·redis-server로 `scripts/ci/bff-test-no-skip.sh` 942 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.
-- 2026-12-16: 변이 13개 모두 실패(실패 수는 아키텍처 대조 반영 뒤 다시 돌린 값이다. 스크립트는 저장소 밖, `src/platform`의 config·jwt-rotation·quota·resource·runtime 테스트 기준).
+- 2026-12-16: 변이 16개 모두 실패(실패 수는 리뷰 반영 뒤 다시 돌린 값이다. N1·N3·N3b는 리뷰가 찾은 변이다. 스크립트는 저장소 밖, `src/platform`의 config·jwt-rotation·quota·resource·runtime 테스트 기준).
 
   | 변이 | 실패 수 | 실패하는 테스트(대표) |
   | --- | --- | --- |
-  | M1 현재 키를 원문으로 | 23 | 공백 40자 → 개발 기본값 |
+  | M1 현재 키를 원문으로 | 24 | 공백 40자 → 개발 기본값 |
   | M2 현재 키를 떼기로 | 17 | 개발 `BFF_JWT_SECRET` 뒤 CRLF |
   | M3 이메일을 원문으로 | 22 | 공백 40자 → 개발 기본값 |
   | M4 이메일을 떼기로 | 16 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
@@ -100,10 +102,14 @@
   | M6b 프로덕션에서만 거부(개발은 원문) | 25 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
   | M7 뒤쪽만 거부(`trimEnd`) | 18 | 개발 `BFF_EMAIL_HASH_SECRET` 앞 BOM |
   | M8 ASCII 공백만 거부 | 24 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 NBSP |
-  | M9 공백만 있는 값도 거부 | 16 | `"   "`는 미설정으로 보고 기본값을 쓴다 |
+  | M9 공백만 있는 값도 거부 | 17 | `"   "`는 미설정으로 보고 기본값을 쓴다 |
   | M10 메시지에 값 포함 | 48 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
   | M11 JWT 검사가 원문을 봄 | 3 | 공백 40자 → 프로덕션 `BFF_JWT_SECRET` 필수 |
   | M12 이메일 검사가 원문을 봄 | 3 | 공백 40자 → 프로덕션 `BFF_EMAIL_HASH_SECRET` 필수 |
+  | N1 같은 키 비교에 원문 현재 키를 넘김 | 1 | 현재 키가 공백만이면 기본값과 비교해 "같은 키"를 거부 |
+  | N3 앞뒤 NEL(U+0085)도 거부 | 12 | NEL은 원문 그대로 읽는다 |
+  | N3b 앞뒤 ZWSP(U+200B)도 거부 | 12 | ZWSP는 원문 그대로 읽는다 |
 
   M11·M12에서는 검사만 원문(공백 40자)을 보고 통과한다. 그런데 쓰는 값은 null이라 프로덕션이 개발 기본 키로 뜬다. "검사 값 ≠ 사용 값"이 다시 생기면 이 두 줄이 잡는다.
 - 2026-12-16: 아키텍처 대조 반영. 운영 문서 두 곳의 `openssl rand` 문장을 `-base64`·`-hex` 출력으로 좁혔다(옵션 없는 바이너리 출력은 줄바꿈을 붙이지 않는다, OpenSSL 3.0.13 실측). 테스트의 보이지 않는 공백 문자를 `\u` 이스케이프로 바꿨다(값은 같다). "같은 키" 테스트는 메시지가 `BFF_JWT_SECRET의`로 시작하는지 본다.
+- 2026-12-16: 리뷰 반영. "같은 키" 비교가 한 번 읽은 현재 키를 쓰는지 고정하는 테스트(개발, 현재 키 공백만 + 이전 키 = 개발 기본값)와, 공백 집합 밖 문자(NEL·ZWSP)는 원문 그대로 읽는 테스트를 더했다. config.ts는 바꾸지 않았다.
