@@ -58,7 +58,8 @@
 | heartbeat.ts `redis_connection_unresponsive` | redis/heartbeat.test.ts — PING이 상한 안에 오지 않으면 … 멈춤을 연결 이름과 함께 남긴다 |
 | revoke-user-sessions.ts `failed()` | revoke-user-sessions.test.ts — Redis에 닿지 않을 때 두 테스트 (값 단언 추가) |
 
-- `unhandled_error`: Hono는 `Error` 인스턴스만 `onError`로 넘긴다(`hono/dist/compose.js`의 `err instanceof Error && onError`, 아니면 다시 던짐).
+- `unhandled_error`: Hono 4.13.23은 `Error` 인스턴스만 `onError`로 넘긴다(`hono/dist/compose.js`의 `err instanceof Error && onError`,
+  `hono/dist/hono-base.js`의 `#handleError`도 `err instanceof Error`일 때만 처리기를 부르고, 아니면 다시 던짐).
   그래서 `stack`의 `undefined` 쪽은 앱으로 닿지 않는다. 테스트는 `TypeError`를 던져 `message`에 이름이 없고 `stack`이 던진 값의 `stack`과 같은지 본다.
 - `revoke-user-sessions`는 JSON 로그라 예약 키 `message`가 `field_message`로 옮겨진다(`buildLogRecord`, 기존 동작).
 
@@ -99,3 +100,6 @@
   | M14 세션 폐기 도구만 | 2 | Redis에 닿지 않을 때 두 테스트 |
   | M15 `stack`을 helper로 | 1 | 처리되지 않은 오류 (onError) |
   | M15b `stack` 줄 삭제 | 1 | 처리되지 않은 오류 (onError) |
+- 2026-12-16: T190(22022f8)을 머지 커밋으로 받았다. 충돌은 index.md 끝 행뿐(번호순으로 T190, T191). `heartbeat.ts`는 자동 병합되어 `errorMessage(error)` 한 줄이 그대로다.
+  완료 grep은 `logging.ts`의 `errorMessage` 본문 한 줄만 보인다. M13(heartbeat만 `String(error)`)을 다시 돌려 6개 실패를 확인했다.
+  `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7.0.15): 782 pass / 0 skip / 0 fail. typecheck·biome 통과.
