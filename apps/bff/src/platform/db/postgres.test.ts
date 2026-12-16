@@ -6,7 +6,7 @@ import { MIGRATION_LOCK_NAME, pendingMigrations } from '#bff/platform/db/migrate
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
-import { rejectionOf } from '#bff/platform/testing';
+import { rejectionOf, silentLogger } from '#bff/platform/testing';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
   it('statement·idle in transaction·connect 타임아웃을 풀 설정에 싣는다', () => {
@@ -74,6 +74,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       url: pgTestUrl,
       poolSize: 1,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      logger: silentLogger,
     });
     try {
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
@@ -94,6 +95,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     const db = createPostgresMigrationDatabase({
       url: pgTestUrl,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      logger: silentLogger,
     });
     try {
       const shown = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
@@ -106,8 +108,8 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
 
   it('요청 풀과 마이그레이션 연결 모두 사라진 클라이언트를 약 60초 뒤 끊도록 서버 소켓에 상한을 건다', async () => {
     const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
-    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts });
-    const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts });
+    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts, logger: silentLogger });
+    const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
     try {
       expect(await showDeadClientSettings(app)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
       expect(await showDeadClientSettings(migration)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
@@ -121,6 +123,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     const migration = createPostgresMigrationDatabase({
       url: pgTestUrl,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      logger: silentLogger,
     });
     try {
       const shown = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(migration);
@@ -149,6 +152,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
           const db = createPostgresMigrationDatabase({
             url: ${JSON.stringify(pgTestUrl)},
             timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+            logger: { info() {}, warn() {}, error() {} },
           });
           await db.connection().execute(async (conn) => {
             if (!(await tryJobLock(conn, MIGRATION_LOCK_NAME))) process.exit(2);
@@ -187,6 +191,168 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
   }, 15_000);
 });
 
+type ChildLog = { event: string; fields: Record<string, unknown> };
+type ChildRun = { exitCode: number; logs: ChildLog[]; result: Record<string, unknown> | undefined };
+
+const DATABASE_KINDS = {
+  '요청 풀': 'createPostgresDatabase({ url, poolSize: 2, timeouts, logger })',
+  '마이그레이션 연결': 'createPostgresMigrationDatabase({ url, timeouts, logger })',
+} as const;
+
+/**
+ * 시나리오를 자식 프로세스에서 돌린다 — 처리되지 않은 'error'는 프로세스를 끝내므로 테스트 러너 밖에서 본다.
+ * 끊는 동작은 운영처럼 모듈 평가가 끝난 뒤(setTimeout 안)에 한다. 자식은 로그·결과·알게 된 백엔드 pid를 JSON 줄로 찍고,
+ * 부모는 테스트가 실패해도 그 pid를 모두 끊어 서버에 세션을 남기지 않는다.
+ */
+async function runDisconnectScenario(createDatabase: string, scenario: string): Promise<ChildRun> {
+  const child = Bun.spawn(
+    [
+      'bun',
+      '-e',
+      `
+        import { sql } from 'kysely';
+        import pg from 'pg';
+        import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+        const url = ${JSON.stringify(pgTestUrl)};
+        const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+        const logs = [];
+        const print = (line) => console.log(JSON.stringify(line));
+        const logger = {
+          info() {},
+          error() {},
+          warn(event, fields) {
+            logs.push(event);
+            print({ log: { event, fields } });
+          },
+        };
+        const db = ${createDatabase};
+        const pidOf = async (q) => {
+          const { rows } = await sql\`select pg_backend_pid() as pid\`.execute(q);
+          print({ backend: rows[0].pid });
+          return rows[0].pid;
+        };
+        const admin = async (text, values) => {
+          const client = new pg.Client({ connectionString: url });
+          await client.connect();
+          try {
+            return (await client.query(text, values)).rows;
+          } finally {
+            await client.end();
+          }
+        };
+        const terminate = (pid) => admin('select pg_terminate_backend($1)', [pid]);
+        const logged = async (count) => {
+          while (logs.length < count) await Bun.sleep(10);
+        };
+        setTimeout(async () => {
+          try {
+            ${scenario}
+          } finally {
+            await db.destroy();
+          }
+        }, 0);
+      `,
+    ],
+    { cwd: `${import.meta.dir}/../../..`, stdout: 'pipe', stderr: 'pipe' },
+  );
+  const lines: Record<string, unknown>[] = [];
+  try {
+    const exitCode = await child.exited;
+    const stdout = await new Response(child.stdout).text();
+    lines.push(
+      ...stdout
+        .split('\n')
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line)),
+    );
+    return {
+      exitCode,
+      logs: lines.flatMap((line) => (line.log ? [line.log as ChildLog] : [])),
+      result: lines.find((line) => line.result)?.result as Record<string, unknown> | undefined,
+    };
+  } finally {
+    child.kill('SIGKILL');
+    const db = await testDatabase();
+    for (const line of lines) {
+      if (typeof line.backend === 'number') await sql`select pg_terminate_backend(${line.backend})`.execute(db);
+    }
+  }
+}
+
+// T180: 서버가 연결을 끊어도(장애 조치·재부팅·pg_terminate_backend) 프로세스는 살아 있고, code·message만 로그에 남는다.
+describe('서버가 연결을 끊을 때 (T180, PostgreSQL)', () => {
+  beforeAll(() => testDatabase().then(() => {}));
+
+  for (const [kind, createDatabase] of Object.entries(DATABASE_KINDS)) {
+    it(`${kind}: 놀고 있는 연결이 끊기면 경고 한 줄을 남기고 다음 쿼리는 새 연결로 한다`, async () => {
+      const run = await runDisconnectScenario(
+        createDatabase,
+        `
+          const before = await pidOf(db);
+          await terminate(before);
+          await logged(1);
+          const after = await pidOf(db);
+          print({ result: { before, after } });
+        `,
+      );
+      expect(run.exitCode).toBe(0);
+      expect(run.logs).toEqual([{ event: 'database_connection_error', fields: { code: '57P01', message: expect.any(String) } }]);
+      expect(run.result?.after).not.toBe(run.result?.before);
+    }, 15_000);
+
+    it(`${kind}: 빌려 간 연결이 쿼리 사이에 끊기면 그 연결의 다음 쿼리만 거절되고 반납 뒤 새 연결로 한다`, async () => {
+      const run = await runDisconnectScenario(
+        createDatabase,
+        `
+          let before;
+          let rejected;
+          await db.connection().execute(async (conn) => {
+            before = await pidOf(conn);
+            await terminate(before);
+            await logged(1);
+            rejected = await pidOf(conn).then(() => false, () => true);
+          });
+          const after = await pidOf(db);
+          print({ result: { before, after, rejected } });
+        `,
+      );
+      expect(run.exitCode).toBe(0);
+      expect(run.logs.length).toBeGreaterThanOrEqual(1);
+      expect(run.logs.length).toBeLessThanOrEqual(2);
+      expect(run.logs[0]).toEqual({ event: 'database_connection_error', fields: { code: '57P01', message: expect.any(String) } });
+      for (const log of run.logs) expect(Object.keys(log.fields).every((key) => key === 'code' || key === 'message')).toBe(true);
+      expect(run.result?.rejected).toBe(true);
+      expect(run.result?.after).not.toBe(run.result?.before);
+    }, 15_000);
+
+    it(`${kind}: 도는 쿼리의 연결이 끊기면 그 쿼리는 57P01로 거절되고, 반납 전에 소켓 닫힘을 본 연결은 버려진다`, async () => {
+      const run = await runDisconnectScenario(
+        createDatabase,
+        `
+          let before;
+          let code;
+          await db.connection().execute(async (conn) => {
+            before = await pidOf(conn);
+            const sleeping = sql\`select pg_sleep(30)\`.execute(conn).then(() => null, (error) => error.code);
+            const isSleeping = async () =>
+              (await admin("select 1 from pg_stat_activity where pid = $1 and query = 'select pg_sleep(30)' and state = 'active'", [before])).length === 1;
+            while (!(await isSleeping())) await Bun.sleep(10);
+            await terminate(before);
+            code = await sleeping;
+            await logged(1);
+          });
+          const after = await pidOf(db);
+          print({ result: { before, after, code } });
+        `,
+      );
+      expect(run.exitCode).toBe(0);
+      expect(run.logs).toEqual([{ event: 'database_connection_error', fields: { message: expect.any(String) } }]);
+      expect(run.result?.code).toBe('57P01');
+      expect(run.result?.after).not.toBe(run.result?.before);
+    }, 15_000);
+  }
+});
+
 describe('pendingMigrations (T057)', () => {
   beforeAll(() => testDatabase().then(() => {}));
 
@@ -195,6 +361,7 @@ describe('pendingMigrations (T057)', () => {
       url: pgTestUrl,
       poolSize: 1,
       timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      logger: silentLogger,
     });
     try {
       expect(await pendingMigrations(db)).toEqual([]);

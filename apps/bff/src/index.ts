@@ -29,13 +29,18 @@ for (const warning of productionConfigWarnings()) {
   logger.warn('config_warning', { code: warning.code, detail: warning.message });
 }
 
-const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: config.pgPoolSize, timeouts: config.pgTimeouts });
+const db = createPostgresDatabase({
+  url: config.databaseUrl,
+  poolSize: config.pgPoolSize,
+  timeouts: config.pgTimeouts,
+  logger,
+});
 // T057: 개발은 부팅 때 적용한다. 프로덕션은 배포 전 Job(`bun run migrate`)이 적용하고, 여기서는 스키마가
 // 코드보다 뒤처졌는지만 확인한다. 롤링 배포 중 DB가 더 앞선 것(옛 Pod 재시작)은 허용한다.
 // 마이그레이션은 statement_timeout 없는 별도 연결로 돌린다(요청 풀 타임아웃 10초에 DDL이 끊기지 않게).
 let applied: string[] = [];
 if (runtime.migrateOnBoot) {
-  const migrationDb = createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts });
+  const migrationDb = createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts, logger });
   ({ applied } = await migrateToLatest(migrationDb).finally(() => migrationDb.destroy()));
 } else {
   const pending = await pendingMigrations(db);

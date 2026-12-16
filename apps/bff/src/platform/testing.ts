@@ -1,3 +1,8 @@
+import type { Logger } from '#bff/platform/logging';
+
+/** 아무것도 찍지 않는 로거 — 로그를 보지 않는 테스트가 필수 logger 인자에 넘긴다. */
+export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+
 export async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
