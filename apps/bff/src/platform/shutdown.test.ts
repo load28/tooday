@@ -13,18 +13,18 @@ function deferred() {
   return { promise, resolve };
 }
 
-type Gate = 'drain' | 'timeout' | 'gracefulStop' | 'broker' | 'db';
+type Gate = 'drain' | 'timeout' | 'gracefulStop' | 'forcedStop' | 'broker' | 'db';
 
 interface SetupOptions {
   drainDelayMs?: number;
   open?: Gate[];
   failing?: 'broker' | 'db';
-  throwing?: 'sse' | 'job';
+  throwing?: 'sse' | 'job' | 'redis';
 }
 
 function setup({
   drainDelayMs = DRAIN_MS,
-  open = ['drain', 'gracefulStop', 'broker', 'db'],
+  open = ['drain', 'gracefulStop', 'forcedStop', 'broker', 'db'],
   failing,
   throwing,
 }: SetupOptions = {}) {
@@ -35,6 +35,7 @@ function setup({
     drain: deferred(),
     timeout: deferred(),
     gracefulStop: deferred(),
+    forcedStop: deferred(),
     broker: deferred(),
     db: deferred(),
   };
@@ -61,7 +62,7 @@ function setup({
     server: {
       stop: (closeActiveConnections) => {
         record(`server.stop:${closeActiveConnections}`);
-        return closeActiveConnections ? Promise.resolve() : gates.gracefulStop.promise;
+        return closeActiveConnections ? gates.forcedStop.promise : gates.gracefulStop.promise;
       },
     },
     sseConnections: {
@@ -79,7 +80,10 @@ function setup({
       () => record('job:refresh'),
     ],
     closeConnections: [close('broker'), close('db')],
-    closeRedis: () => record('redis.closeAll'),
+    closeRedis: () => {
+      record('redis.closeAll');
+      if (throwing === 'redis') throw new Error('redis close failed');
+    },
     drainDelayMs,
     timeoutMs: TIMEOUT_MS,
     sleep: (ms) => {
@@ -153,7 +157,7 @@ describe('createShutdown', () => {
   }
 
   it('처리 중인 요청이 시간 안에 끝나지 않으면 남은 연결을 강제로 닫는다', async () => {
-    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'broker', 'db'] });
+    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'forcedStop', 'broker', 'db'] });
     const done = shutdown('SIGTERM');
     await reached(`sleep:${TIMEOUT_MS}`);
     expect(events).not.toContain('job:tombstone');
@@ -164,6 +168,28 @@ describe('createShutdown', () => {
       message: 'shutdown_completed',
       fields: { signal: 'SIGTERM', sseClosed: SSE_OPEN, forced: true },
     });
+  });
+
+  it('강제로 닫기가 끝나기 전에는 작업을 멈추지 않는다', async () => {
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'broker', 'db'] });
+    const done = shutdown('SIGTERM');
+    await reached(`sleep:${TIMEOUT_MS}`);
+    gates.timeout.resolve();
+    await reached('server.stop:true');
+    expect(events).not.toContain('job:tombstone');
+    gates.forcedStop.resolve();
+    await done;
+    expect(events).toContain('job:tombstone');
+  });
+
+  it('브로커와 DB는 함께 닫기 시작한다', async () => {
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'forcedStop'] });
+    const done = shutdown('SIGTERM');
+    await reached('close:db');
+    expect(events).toContain('close:broker');
+    gates.broker.resolve();
+    gates.db.resolve();
+    await done;
   });
 
   it('처리 중인 요청이 시간 안에 끝나면 강제로 닫지 않는다', async () => {
@@ -182,13 +208,17 @@ describe('createShutdown', () => {
     expect(logs.map((line) => line.fields?.signal)).toEqual(['SIGTERM', 'SIGTERM']);
   });
 
-  for (const throwing of ['sse', 'job'] as const) {
+  const throwingSteps = [
+    ['sse', 'sse.closeAll'],
+    ['job', 'job:tombstone'],
+    ['redis', 'redis.closeAll'],
+  ] as const;
+  for (const [throwing, step] of throwingSteps) {
     it(`동기 단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
       const { shutdown, events } = setup({ throwing });
-      await expect(shutdown('SIGTERM')).rejects.toThrow();
-      expect(events).not.toContain('close:db');
-      expect(events).not.toContain('redis.closeAll');
-      expect(events).not.toContain('exit:0');
+      const error = await shutdown('SIGTERM').then(() => null, (reason: unknown) => reason);
+      expect(error).toBeInstanceOf(Error);
+      expect(events.at(-1)).toBe(step);
     });
   }
 });
