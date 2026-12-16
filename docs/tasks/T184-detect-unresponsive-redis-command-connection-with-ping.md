@@ -40,8 +40,8 @@ Bun이 연결 닫힘을 봤고, 그 전 468번 GET이 모두 1초 상한 오류�
    - `createRedisConnections(url, { logger })`, `open(name)`. 구독 연결은 이 함수로 만들지 않는다(주석에 경계 한 줄).
 3. 호출부: `index.ts` (`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`), `redis-sync-broker.ts`의 발행 연결(`sync-publish`, 그 밖은 그대로),
    `revoke-user-sessions.ts`(`revoke-sessions`).
-4. `platform/redis/testing.ts`: `startFreezableProxy`를 `redis-sync-broker.test.ts`에서 옮겨 공용 테스트 도구로. 동작은 그대로이고
-   지금 열린 연결 수를 돌려주는 `openConnections()`만 더한다.
+4. `platform/redis/testing.ts`: `startFreezableProxy`를 `redis-sync-broker.test.ts`에서 옮겨 공용 테스트 도구로. 기존 동작은 그대로이고
+   지금 열린 연결 수를 돌려주는 `openConnections()`와, 열린 연결의 요청을 붙잡았다가 풀 때 보내는 `holdExisting()`(응답이 늦는 서버)을 더한다.
 5. 문서: `docs/operations/deployment.md` Redis 절(T183 단락 마지막 문장을 바꾸고, 경보 권장 로그에 `redis_connection_unresponsive`),
    `docs/security/incident-response.md` 운영 로그 표에 두 줄.
 
@@ -72,7 +72,7 @@ Bun이 연결 닫힘을 봤고, 그 전 468번 GET이 모두 1초 상한 오류�
 - [x] 멈춘 뒤에는 기다리던 점검이 실패하거나 늦게 답해도 닫기·연결·로그 없음
 - [x] close는 onClose를 먼저 한 번 부른 뒤 원래 연결을 닫음
 - [x] 실제 Redis: 닫은 연결을 점검이 다시 붙이지 않음, 얼린 명령 연결을 새로 붙여 명령이 다시 성공하고 옛 연결이 프록시에서 사라짐,
-      응답하는 연결은 바꾸지 않음, 서버가 약 2초 막혀도(Lua) 끊김으로 보지 않음
+      응답하는 연결은 바꾸지 않음, 응답이 약 2초 늦어도 끊김으로 보지 않음
 - [x] 변이가 모두 실패한다
 - [x] typecheck·biome·lint:deps·bff 전체 테스트(실제 PostgreSQL·Redis, skip 0)
 
@@ -95,3 +95,9 @@ Bun이 연결 닫힘을 봤고, 그 전 468번 GET이 모두 1초 상한 오류�
   다시 붙는 동안(9·12초) 점검이 connect를 겹쳐 보내지 않음. 동치 변이 없음.
 - 2026-12-16: main(T185 머지)을 머지 커밋으로 받고 index.md 행을 번호순으로 맞췄다. typecheck·biome·lint:deps 통과.
   `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7): 735 pass / 0 skip / 0 fail.
+- 2026-12-16: PR CI(Redis 7.4.12)에서 바쁜 서버 테스트만 실패했다. 실패 기록에 경과 시간과 오류 문구를 남겨 다시 돌리자, 3초를 목표로 한
+  Lua 스크립트(`redis.call('TIME')`으로 경과를 재는 반복)가 4초에 시작해 9초에 끝났고, 점검 PING은 9초에
+  `BUSY Redis is busy running a script`를 받았다. 로컬 7.0.15에서는 3초에 끝난다. 스크립트 안의 `TIME`이 7.4에서는
+  busy-reply-threshold(5초)까지 앞으로 가지 않는 것으로 보인다(관찰에서 낸 추정). 장치의 결함이 아니라 테스트가 서버 버전에 기댄 것이므로,
+  바쁜 서버를 Lua 대신 프록시 `holdExisting()`으로 만든다: 4초에 요청을 붙잡고 7초에 보내, 5초 PING의 응답이 약 2초 늦는다.
+  서버 버전과 CPU 속도에 기대지 않는다. 변이 "점검 상한 1초"·"PING을 명령 상한 클라이언트로"는 이 테스트로 여전히 실패한다.

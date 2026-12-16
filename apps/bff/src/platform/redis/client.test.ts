@@ -89,16 +89,6 @@ describe('createRedisConnections (T179)', () => {
   }, 10_000);
 });
 
-/** ARGV[1]ms 동안 서버를 막는 Lua 스크립트 — 그동안 다른 연결의 명령은 대기한다(바쁜 서버) */
-const BUSY_SCRIPT = `
-  local start = redis.call('TIME')
-  local started = start[1] * 1000000 + start[2]
-  repeat
-    local now = redis.call('TIME')
-  until (now[1] * 1000000 + now[2]) - started >= tonumber(ARGV[1]) * 1000
-  return 1
-`;
-
 async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !predicate()) await Bun.sleep(20);
@@ -159,25 +149,24 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
     }
   }, 30_000);
 
-  it('서버가 바빠 PING 응답이 1초 넘게 늦어도 점검 상한(5초) 안이면 끊김으로 보지 않는다', async () => {
+  it('응답이 1초 넘게 늦어도 점검 상한(5초) 안에 오면 끊김으로 보지 않는다', async () => {
+    const proxy = startFreezableProxy(redisTestUrl ?? '');
+    const { logs, logger } = recordingLogger();
     const createdAt = Date.now();
-    // 실패하면 언제 무엇으로 멈춤을 봤는지 보이게 경과 시간과 오류 문구를 남긴다
-    const logs: string[] = [];
-    const record = (level: string) => (event: string, fields?: Record<string, unknown>) =>
-      logs.push(`${level}:${event}@${Date.now() - createdAt}ms ${String(fields?.message ?? '')}`.trim());
-    const logger = { info: record('info'), warn: record('warn') };
-    const client = createRedisClient(redisTestUrl ?? '', { name: 'test', logger });
-    const admin = await testRedis();
+    const client = createRedisClient(proxy.url, { name: 'test', logger });
     try {
       expect(await client.send('PING', [])).toBe('PONG');
-      // 첫 점검 PING(생성 5초 뒤)이 4~7초에 서버를 막는 스크립트 뒤에서 약 2초 기다린다
+      // 첫 점검 PING(생성 5초 뒤)이 4~7초 붙잡힌 요청과 함께 약 2초 기다린다(바쁜 서버)
       await Bun.sleep(createdAt + 4_000 - Date.now());
-      await admin.send('EVAL', [BUSY_SCRIPT, '0', '3000']);
-      logs.push(`busy-script-done@${Date.now() - createdAt}ms`);
+      const release = proxy.holdExisting();
+      await Bun.sleep(createdAt + 7_000 - Date.now());
+      release();
       await Bun.sleep(createdAt + 12_000 - Date.now());
-      expect(logs).toEqual([expect.stringMatching(/^busy-script-done@/)]);
+      expect(logs).toEqual([]);
+      expect(proxy.openConnections()).toBe(1);
     } finally {
       client.close();
+      proxy.stop();
     }
   }, 20_000);
 
