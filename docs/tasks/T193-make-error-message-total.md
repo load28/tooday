@@ -61,7 +61,7 @@ try {
 
 - 출력이 바뀌는 값은 두 범주다: `instanceof`·`message` 읽기·`String` 중 하나에서 던지는 모든 값(→ `[unprintable <typeof>]`, 위 표는 그 예)과
   `message`가 문자열이 아닌 Error(→ `String(message)`). 그 밖의 입력은 바이트 단위로 같다(`String(문자열)`은 그대로).
-- `instanceof`·`message` 읽기·`String` 모두 try 안에 둔다. `String`만 감싸면 Proxy 두 종류와 message getter가 여전히 던진다.
+- `instanceof`·`message` 읽기·`String` 모두 try 안에 둔다. `String`만 감싸면 `instanceof`나 `message` 읽기에서 던지는 값(폐기된 Proxy, 프로토타입 트랩·message 읽기에서 던지는 Proxy, message getter가 던지는 Error 등)은 모두 그대로 던진다.
 - 바꾸지 않는 것: 호출 11곳, 이름·스택 미포함(T191), `app.ts` onError의 stack(Hono는 Error만 넘김, T191).
 - 운영 문서에 로그 `message` 필드 형식을 설명하는 곳이 없어(`grep -rn "errorMessage\|String(error)" docs` → T191 태스크 문서뿐) 형식 설명은 logging.ts 주석에 둔다.
 
@@ -104,3 +104,4 @@ try {
   리뷰 실측 5종(`Symbol.toPrimitive`가 던지거나 객체를 돌려주는 객체, get 트랩이 던지는 Proxy, message 읽기에서 던지는 Error의 Proxy, 폐기된 함수 Proxy)을
   더했다(Bun 1.4.4에서 main은 모두 던지고 이 PR은 `[unprintable <typeof>]`). `String()` 규칙 인용을 MDN `String` "String coercion"으로 바꾸고
   TypeError 문장만 Data structures "Primitive coercion"에 남겼다.
+- 2026-12-16: 리뷰 재확인 반영(문서만). "`String`만 감싸면" 문장도 6종 기준으로 좁아, `instanceof`·`message` 읽기에서 던지는 값의 범주로 고쳤다.
