@@ -180,7 +180,7 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 2. `BFF_JWT_SECRET=<새 키>`, `BFF_JWT_SECRET_PREVIOUS=<옛 키>`로 바꾸고 배포한다(서명이 새 키로).
 3. 액세스 토큰 수명(기본 15분)이 지나면 `BFF_JWT_SECRET_PREVIOUS`를 지우고 배포한다.
 
-`BFF_JWT_SECRET`·`BFF_JWT_SECRET_PREVIOUS`·`BFF_EMAIL_HASH_SECRET`은 값을 떼지 않고 그대로 키로 쓴다. 그래서 값의 앞뒤에 공백·줄바꿈이 있으면 모든 환경에서 기동이 실패한다(가운데 공백은 허용, 공백만 있으면 미설정으로 본다). 파일 내용은 흔히, `-n` 없는 `echo`와 `openssl rand` 출력은 언제나 줄바꿈으로 끝나므로 그 줄바꿈을 빼고 넣는다.
+`BFF_JWT_SECRET`·`BFF_JWT_SECRET_PREVIOUS`·`BFF_EMAIL_HASH_SECRET`은 값을 떼지 않고 그대로 키로 쓴다. 그래서 값의 앞뒤에 공백·줄바꿈이 있으면 모든 환경에서 기동이 실패한다(가운데 공백은 허용, 공백만 있으면 미설정으로 본다). 파일 내용은 흔히, `-n` 없는 `echo`와 `openssl rand -base64`·`-hex` 출력은 언제나 줄바꿈으로 끝나므로 그 줄바꿈을 빼고 넣는다.
 
 External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려면 ExternalSecret에
 `force-sync` 어노테이션을 바꾸고 `kubectl rollout restart deployment/bff`로 Pod를 다시 띄운다.

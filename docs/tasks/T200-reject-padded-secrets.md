@@ -87,17 +87,17 @@
 
 - 2026-12-16: 아키텍처 설계(61회차 PR 1). 개발 설계 동의. 세 env를 읽는 곳이 `config.ts`뿐인 것을 확인했다(나머지는 테스트, `secrets.tf`, `.env.example` 주석). 아키텍처 요청으로 이전 키에만 공백이 있는 경우를 따로 고정했다.
 - 2026-12-16: 구현. 로컬 PostgreSQL 16·redis-server로 `scripts/ci/bff-test-no-skip.sh` 942 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.
-- 2026-12-16: 변이 13개 모두 실패(스크립트는 저장소 밖, `src/platform`의 config·jwt-rotation·quota·resource·runtime 테스트 기준).
+- 2026-12-16: 변이 13개 모두 실패(실패 수는 아키텍처 대조 반영 뒤 다시 돌린 값이다. 스크립트는 저장소 밖, `src/platform`의 config·jwt-rotation·quota·resource·runtime 테스트 기준).
 
   | 변이 | 실패 수 | 실패하는 테스트(대표) |
   | --- | --- | --- |
-  | M1 현재 키를 원문으로 | 22 | 공백 40자 → 개발 기본값 |
-  | M2 현재 키를 떼기로 | 16 | 개발 `BFF_JWT_SECRET` 뒤 CRLF |
+  | M1 현재 키를 원문으로 | 23 | 공백 40자 → 개발 기본값 |
+  | M2 현재 키를 떼기로 | 17 | 개발 `BFF_JWT_SECRET` 뒤 CRLF |
   | M3 이메일을 원문으로 | 22 | 공백 40자 → 개발 기본값 |
   | M4 이메일을 떼기로 | 16 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
   | M5 이전 키를 떼기로(main) | 17 | 개발 `BFF_JWT_SECRET_PREVIOUS` 뒤 CRLF |
-  | M6 프로덕션에서만 거부(개발은 뗌) | 24 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
-  | M6b 프로덕션에서만 거부(개발은 원문) | 24 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
+  | M6 프로덕션에서만 거부(개발은 뗌) | 25 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
+  | M6b 프로덕션에서만 거부(개발은 원문) | 25 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 CRLF |
   | M7 뒤쪽만 거부(`trimEnd`) | 18 | 개발 `BFF_EMAIL_HASH_SECRET` 앞 BOM |
   | M8 ASCII 공백만 거부 | 24 | 개발 `BFF_EMAIL_HASH_SECRET` 뒤 NBSP |
   | M9 공백만 있는 값도 거부 | 16 | `"   "`는 미설정으로 보고 기본값을 쓴다 |
@@ -106,3 +106,4 @@
   | M12 이메일 검사가 원문을 봄 | 3 | 공백 40자 → 프로덕션 `BFF_EMAIL_HASH_SECRET` 필수 |
 
   M11·M12에서는 검사만 원문(공백 40자)을 보고 통과한다. 그런데 쓰는 값은 null이라 프로덕션이 개발 기본 키로 뜬다. "검사 값 ≠ 사용 값"이 다시 생기면 이 두 줄이 잡는다.
+- 2026-12-16: 아키텍처 대조 반영. 운영 문서 두 곳의 `openssl rand` 문장을 `-base64`·`-hex` 출력으로 좁혔다(옵션 없는 바이너리 출력은 줄바꿈을 붙이지 않는다, OpenSSL 3.0.13 실측). 테스트의 보이지 않는 공백 문자를 `\u` 이스케이프로 바꿨다(값은 같다). "같은 키" 테스트는 메시지가 `BFF_JWT_SECRET의`로 시작하는지 본다.

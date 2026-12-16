@@ -29,10 +29,10 @@ const PADDED = [
   ['뒤 LF', `${KEY_BODY}\n`],
   ['뒤 CRLF', `${KEY_BODY}\r\n`],
   ['앞 TAB', `\t${KEY_BODY}`],
-  ['뒤 NBSP', `${KEY_BODY} `],
-  ['앞 BOM', `﻿${KEY_BODY}`],
-  ['뒤 줄 구분자', `${KEY_BODY} `],
-  ['뒤 전각 공백', `${KEY_BODY}　`],
+  ['뒤 NBSP', `${KEY_BODY}\u00A0`],
+  ['앞 BOM', `\uFEFF${KEY_BODY}`],
+  ['뒤 줄 구분자', `${KEY_BODY}\u2028`],
+  ['뒤 전각 공백', `${KEY_BODY}\u3000`],
 ] as const;
 
 const BLANK = [
@@ -77,7 +77,7 @@ describe('시크릿 env 앞뒤 공백 — 떼지 않고 기동 실패 (T200)', (
   it('같은 키에 줄바꿈을 붙여 둘에 넣어도 "같은 키" 검사를 피하지 못한다', () => {
     for (const [, base] of ENVIRONMENTS) {
       const error = configErrorOf({ ...base, BFF_JWT_SECRET: `${KEY_BODY}\n`, BFF_JWT_SECRET_PREVIOUS: `${KEY_BODY}\n` });
-      expect(error.message).toContain('BFF_JWT_SECRET');
+      expect(error.message).toStartWith('BFF_JWT_SECRET의');
     }
   });
 });
@@ -109,7 +109,7 @@ describe('시크릿 env 빈 값·공백만 — 미설정으로 본다 (T200)', (
 });
 
 describe('가운데 공백은 그대로 쓴다 (T200)', () => {
-  const inner = 'test-only not-a-secret\tinner whitespace　key-0123';
+  const inner = 'test-only not-a-secret\tinner whitespace\u3000key-0123';
 
   for (const [envLabel, base] of ENVIRONMENTS) {
     it.each(SECRET_NAMES)(`${envLabel} %s는 원문 그대로 읽는다`, (name) => {
