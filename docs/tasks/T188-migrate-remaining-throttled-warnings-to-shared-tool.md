@@ -70,7 +70,7 @@ T186이 `platform/log-throttle.ts`의 `createThrottledWarn`(이름별 1분 1줄,
   5. 세션 cutoff: 59.999초에는 둘째 줄 없음.
   6. 해시기 기존 포화 테스트: 거절 3번 → `password_hash_busy {reason:'queue_full', suppressed:0}` 1줄(SERVER_BUSY 3번은 그대로).
   7. 해시기: 60초 뒤 거절 1번 → 둘째 줄 `{reason:'queue_full', suppressed:2}`(`rejected` 없음).
-  8. 해시기: queue_full 거절 뒤 1분 안 wait_timeout(maxWaitMs 20) 거절 → 1줄(reason 사이 창 공유).
+  8. 해시기: wait_timeout(maxWaitMs 20) 거절 뒤 1분 안 queue_full 거절 → `{reason:'wait_timeout', suppressed:0}` 1줄(이유 값·wait_timeout 기록·reason 사이 창 공유). 리뷰 반영으로 순서를 바꿨다(아래).
   끝나지 않는 promise는 기다리지 않고, 거절은 `rejectionOf`로 값 비교한다.
 - 2026-12-16: 완료 확인 grep — `grep -rn "LoggedAt\|lastErrorLogAt\|suppressedErrors\|_LOG_INTERVAL_MS" apps/bff/src` 출력 없음(빈 줄).
 - 2026-12-16: 변이 12개를 직접 넣어 확인했다(스크립트는 저장소 밖). 모두 1개 이상 실패.
@@ -86,10 +86,21 @@ T186이 `platform/log-throttle.ts`의 `createThrottledWarn`(이름별 1분 1줄,
   | M7 세션 cutoff `op` 고정('read') | 기존 "응답 뒤에 실패한 캐시 채우기" |
   | M8 해시기가 경고를 안 남김 | 6, 7, 8 |
   | M9 해시기가 거절마다 도구를 새로 만듦 | 6, 7, 8 |
-  | M10 reason마다 창 분리 | 6, 7, 8 |
+  | M10 이벤트 이름을 `password_hash_busy_${reason}`로 바꿈(이름 단언에서 잡힘, 창 분리 자체는 아래 X1) | 6, 7, 8 |
   | M11 `rejected` 필드를 같이 남김 | 6, 7, 8 |
   | M12 index.ts가 `logger`를 안 넘김 | 테스트가 아니라 typecheck: `src/index.ts(56,52): error TS2345: Argument of type '{ concurrency: number; queueLimit: number; }' is not assignable to parameter of type 'BoundedPasswordHasherOptions'.` |
 
   짝 분리 변이(절반만 고친 경우): 세 곳은 모듈이 달라 같은 도구 인스턴스를 공유할 경로가 없어 해당 없다. 같은 곳 안의 절반 수정(open만 따로 = M4,
-  fill만 다른 이름 = M5, wait_timeout만 다른 이름 = M10)은 위 표에 있다. 동치로 남은 변이 없음.
+  fill만 다른 이름 = M5, 이름은 그대로 두고 reason마다 창 분리 = X1)은 위 표에 있다. 동치로 남은 변이 없음.
 - 2026-12-16: typecheck·biome·lint:deps 통과. bff 전체 테스트(로컬 PostgreSQL 16·Redis 7.0.15, 데이터 디렉토리 /tmp): 754 pass / 0 fail.
+- 2026-12-16: 리뷰 반영(PR #200 리뷰 코멘트). 리뷰가 넣은 추가 변이 중 X2·X3이 모든 테스트를 통과했다. 경고 줄이 모두 queue_full 거절에서 나와
+  wait_timeout 거절이 로그에 어떻게 남는지 고정한 테스트가 없었기 때문이다 → 테스트 8을 wait_timeout이 먼저 나고 1분 안에 queue_full이 뒤따르는 순서로 바꿨다.
+  해시기 변이를 다시 넣어 확인했다(스크립트는 저장소 밖).
+
+  | 변이 | 실패하는 테스트 |
+  | --- | --- |
+  | X1 해시기가 reason마다 도구를 따로 씀(이벤트 이름 그대로) | 8 |
+  | X2 해시기가 `reason`을 `'queue_full'`로 고정 | 8 (바꾸기 전에는 살아남음) |
+  | X3 `wait_timeout` 거절은 경고를 남기지 않음 | 8 (바꾸기 전에는 살아남음) |
+
+  M8~M11도 다시 넣어 6·7·8이 모두 실패함을 확인했다. 리뷰가 넣은 X4~X6(레이트 리밋 `now` 미전달, 세션 cutoff op별 도구, `message` 빠짐)은 기존 테스트가 잡았다.
