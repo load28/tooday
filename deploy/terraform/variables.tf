@@ -68,3 +68,14 @@ variable "argocd_chart_version" {
   type    = string
   default = "9.1.5"
 }
+
+variable "alb_access_log_retention_days" {
+  description = "ALB 액세스 로그 보관 일수. S3가 이 일수 뒤 객체를 지운다"
+  type        = number
+  default     = 92
+
+  validation {
+    condition     = var.alb_access_log_retention_days >= 92 && floor(var.alb_access_log_retention_days) == var.alb_access_log_retention_days
+    error_message = "alb_access_log_retention_days는 92 이상의 정수여야 한다. 연속한 3개월의 최장 길이가 92일이라 이보다 짧으면 3개월을 채우지 못하는 기간이 생긴다."
+  }
+}

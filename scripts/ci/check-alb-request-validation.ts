@@ -4,7 +4,9 @@ const annotation = 'alb.ingress.kubernetes.io/load-balancer-attributes';
 const required: ReadonlyArray<readonly [string, string]> = [
   ['routing.http.desync_mitigation_mode', 'strictest'],
   ['routing.http.drop_invalid_header_fields.enabled', 'true'],
+  ['access_logs.s3.enabled', 'true'],
 ];
+const requiredNonEmpty: readonly string[] = ['access_logs.s3.bucket'];
 
 const ingress = process.argv[2] ?? 'deploy/k8s/overlays/production/ingress.yaml';
 const source = readFileSync(ingress, 'utf8');
@@ -36,7 +38,12 @@ const errors = [
   ...required
     .filter(([key, expected]) => values.get(key) !== expected)
     .map(([key, expected]) => `${annotation}에 ${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),
+  ...requiredNonEmpty
+    .filter((key) => !values.get(key))
+    .map((key) => `${annotation}에 ${key}가 비어 있지 않은 값으로 있어야 한다(지금: ${values.has(key) ? '빈 값' : '없음'})`),
 ];
 if (errors.length > 0) fail(errors);
 
-console.log(`${ingress}: ALB 속성에 ${required.map(([key, expected]) => `${key}=${expected}`).join(', ')}가 있다`);
+console.log(
+  `${ingress}: ALB 속성에 ${required.map(([key, expected]) => `${key}=${expected}`).join(', ')}와 값이 있는 ${requiredNonEmpty.join(', ')}가 있다`,
+);
