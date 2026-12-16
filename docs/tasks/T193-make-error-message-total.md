@@ -105,3 +105,4 @@ try {
   더했다(Bun 1.4.4에서 main은 모두 던지고 이 PR은 `[unprintable <typeof>]`). `String()` 규칙 인용을 MDN `String` "String coercion"으로 바꾸고
   TypeError 문장만 Data structures "Primitive coercion"에 남겼다.
 - 2026-12-16: 리뷰 재확인 반영(문서만). "`String`만 감싸면" 문장도 6종 기준으로 좁아, `instanceof`·`message` 읽기에서 던지는 값의 범주로 고쳤다.
+- 2026-12-16: T192(e8bc904)를 머지 커밋으로 받았다. 충돌은 index.md 끝 행뿐(번호순으로 T192, T193). `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis 7.0.15): 803 pass / 0 skip / 0 fail. typecheck·biome 통과.
