@@ -1,8 +1,12 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { DEFAULT_PG_IDLE_TIMEOUT_MS, DEFAULT_PG_MAX_LIFETIME_SECONDS, type PgTimeoutsConfig } from '#bff/platform/config';
+import { leasingPool } from '#bff/platform/db/pool-lease';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import type { Logger } from '#bff/platform/logging';
+
+/** 풀 설정에 싣는 타임아웃 — 응답 상한은 풀 설정이 아니라 연결을 빌려 주는 쪽(`leasingPool`)이 건다. */
+type PoolTimeouts = Omit<PgTimeoutsConfig, 'queryResponseTimeoutMs'>;
 
 /** 연결 시작 때 서버에 거는 세션 설정 — 이름은 PostgreSQL 설정 이름, 값은 그 설정의 기본 단위다. */
 type SessionSettings = Readonly<Record<string, number>>;
@@ -35,7 +39,7 @@ export function buildPoolConfig({
 }: {
   url: string;
   poolSize: number;
-  timeouts: PgTimeoutsConfig;
+  timeouts: PoolTimeouts;
   /** 이 풀에만 더 거는 세션 설정 */
   settings?: SessionSettings;
 }): pg.PoolConfig {
@@ -59,7 +63,10 @@ export function createPostgresDatabase(options: {
   timeouts: PgTimeoutsConfig;
   logger: Logger;
 }): Kysely<DatabaseSchema> {
-  return databaseFromPool(buildPoolConfig(options), options.logger);
+  return databaseFromPool(buildPoolConfig(options), {
+    logger: options.logger,
+    responseTimeoutMs: options.timeouts.queryResponseTimeoutMs,
+  });
 }
 
 /**
@@ -75,14 +82,18 @@ function connectionErrorFields(error: Error & { code?: unknown }): Record<string
  * 처리되지 않은 오류로 프로세스가 끝난다. 풀은 놀고 있는 연결에만 자기 리스너를 달고, 빌려 주는 동안은 떼어 둔다.
  * 그래서 놀 때는 풀의 'error'를, 빌려 간 동안은 그 클라이언트의 'error'를 듣는다 — 한 사건이 두 번 찍히지 않게 나눈다.
  * 풀은 반납할 때 자기 리스너를 다시 단 뒤 'release'를 내므로 리스너가 비는 틈이 없다. 끊긴 연결은 풀이 버린다.
+ * 연결은 `leasingPool`(T182)을 거쳐 빌려 준다 — 응답하지 않거나 세션이 끝난 연결도 반납 때 버린다.
  */
-function databaseFromPool(config: pg.PoolConfig, logger: Logger): Kysely<DatabaseSchema> {
+function databaseFromPool(
+  config: pg.PoolConfig,
+  { logger, responseTimeoutMs }: { logger: Logger; responseTimeoutMs: number | null },
+): Kysely<DatabaseSchema> {
   const pool = new pg.Pool(config);
   const report = (error: Error) => logger.warn('database_connection_error', connectionErrorFields(error));
   pool.on('error', report);
   pool.on('acquire', (client) => client.on('error', report));
   pool.on('release', (_error, client) => client.removeListener('error', report));
-  return new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool }) });
+  return new Kysely<DatabaseSchema>({ dialect: new PostgresDialect({ pool: leasingPool(pool, { responseTimeoutMs, logger }) }) });
 }
 
 const MIGRATION_LOCK_TIMEOUT_MS = 3_000;
@@ -95,11 +106,12 @@ const MIGRATION_CLIENT_CHECK_INTERVAL_MS = 1_000;
  * 실행기가 죽으면(Job 기한·축출) 서버는 다음 소켓 읽기까지 모르므로, 문장이 도는 중에도 연결을 확인해
  * (`client_connection_check_interval`) 끊김을 보면 그 세션을 끝낸다. 문장이 멈추고 마이그레이션 잠금과 테이블 잠금이 풀린다.
  * 닫는 패킷 없이 사라진 경우는 keepalive(`DEAD_CLIENT_DETECTION`)가 소켓을 끊은 뒤 이 확인이 본다.
+ * 문장 시간에 상한이 없으므로 응답 상한(T182)도 걸지 않는다. 세션을 끝내는 오류를 받은 연결은 요청 풀처럼 반납 때 버린다.
  * 사용 후 destroy()로 닫는다.
  */
 export function createPostgresMigrationDatabase(options: {
   url: string;
-  timeouts: PgTimeoutsConfig;
+  timeouts: PoolTimeouts;
   logger: Logger;
 }): Kysely<DatabaseSchema> {
   return databaseFromPool(
@@ -112,6 +124,6 @@ export function createPostgresMigrationDatabase(options: {
       }),
       lock_timeout: MIGRATION_LOCK_TIMEOUT_MS,
     },
-    options.logger,
+    { logger: options.logger, responseTimeoutMs: null },
   );
 }

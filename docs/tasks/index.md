@@ -202,3 +202,4 @@
 | T179 | [앱이 연 Redis 연결은 종료 때 연 쪽이 닫는다](T179-close-app-redis-connections-on-shutdown.md) | 낮음 | ✅ 완료 |
 | T180 | [DB 서버가 연결을 끊어도 BFF 프로세스가 살아 있게 한다](T180-keep-bff-alive-when-db-drops-connections.md) | 높음 | ✅ 완료 |
 | T181 | [종료 절차를 함수로 옮겨 순서·실패 격리·중복 신호를 테스트로 고정한다](T181-extract-shutdown-procedure-with-tests.md) | 낮음 | ✅ 완료 |
+| T182 | [응답하지 않거나 세션이 끝난 DB 연결을 풀에 돌려보내지 않는다](T182-discard-unresponsive-or-ended-db-connections.md) | 높음 | ✅ 완료 |

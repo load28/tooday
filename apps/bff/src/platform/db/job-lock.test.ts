@@ -4,7 +4,12 @@ import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { silentLogger } from '#bff/platform/testing';
 
-const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+const timeouts = {
+  statementTimeoutMs: 10_000,
+  idleInTransactionTimeoutMs: 10_000,
+  connectTimeoutMs: 5_000,
+  queryResponseTimeoutMs: 30_000,
+};
 
 // 두 Pod를 흉내 낸다 — 각자 풀을 가진 두 연결.
 describe('withJobLock (T059, PostgreSQL)', () => {

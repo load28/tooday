@@ -16,7 +16,12 @@ const DEFAULT_PG_TEST_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday_test
  */
 export const pgTestUrl: string = process.env.PG_TEST_URL ?? DEFAULT_PG_TEST_URL;
 
-const TEST_PG_TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+const TEST_PG_TIMEOUTS = {
+  statementTimeoutMs: 10_000,
+  idleInTransactionTimeoutMs: 10_000,
+  connectTimeoutMs: 5_000,
+  queryResponseTimeoutMs: 30_000,
+};
 
 let shared: Promise<Kysely<DatabaseSchema>> | null = null;
 
