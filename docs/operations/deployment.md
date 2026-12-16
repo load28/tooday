@@ -100,6 +100,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
 - 각 Pod의 동기화 구독 연결(Pod 사이 변경 신호·세션 폐기 알림)도 아래 명령 연결과 같은 점검을 쓴다. 5초마다 PING을 보내고,
   5초 안에 답하지 않거나 오류로 답하면 그 연결을 닫고 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초 안에 알아차린다).
+  닫는 것은 그 PING을 보낸 연결이 아직 열려 있을 때뿐이다. 기다리는 사이 이미 끊겼거나 다른 연결로 바뀌었으면 멈춤만 남기고 닫지 않으며,
+  다시 붙는 일은 진행 중인 재연결이나 다음 점검에 맡긴다(T192).
   새로 붙으면 구독을 다시 걸고 로컬 구독자에게 따라잡기 신호를 1회 보낸다(T183, T189). 이때 `redis_connection_unresponsive`
   (warn, `connection: sync-subscribe`), 구독을 다시 걸면 `sync_broker_resubscribed`(info)가 찍힌다. Redis가 멈춰 연결이 끊긴 것으로
   보이는 동안에는 `sync_broker_subscribe_failed`가 분당 한 줄씩 남고, 다시 붙지 못한 채 상한을 넘기면 `redis_connection_unresponsive`가 한 줄 더 남는다.
@@ -111,7 +113,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
   연결은 연결됨으로 보이는 채로 그 Pod가 다른 Pod의 변경 신호와 세션 폐기 알림을 받지 못했다.
 - 명령 연결(세션 cutoff 캐시·리프레시 토큰·레이트 리밋·SSE 슬롯·동기화 발행, 운영 명령 `revoke-sessions`)도 5초마다 PING을 보낸다.
-  5초 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 바로 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초, T184). 그 사이 그 연결의 명령은 지금처럼
+  5초 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 바로 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초, T184).
+  구독 연결과 같이, 기다리는 사이 서버가 연결을 끊었으면(PING이 연결 닫힘 오류로 바로 실패) 닫지 않고 클라이언트의 자동 재연결에 맡긴다(T192). 그 사이 그 연결의 명령은 지금처럼
   1초 상한 오류로 실패하고, 닫는 순간 기다리던 명령은 연결 닫힘 오류로 실패한다. 새 연결을 기다리는 명령은 대기열에서 기다리다
   1초를 넘기면 상한 오류로 실패한다. 호출부는 Redis 장애와 같은 대체 경로(401·메모리 카운트)로 받는다.
   이때 `redis_connection_unresponsive`(warn, `connection`에 연결 이름), 다시 응답하면 `redis_connection_recovered`(info)가
@@ -126,9 +129,11 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
     막힘이 5~10초면 PING 시점에 따라 일부 연결, 10초 넘으면 모든 연결이 새로 열린다.
   - 동기화 구독 연결(`sync-subscribe`)은 Lua BUSY에도 PING이 BUSY 오류로 끝나지 않고 답 없이 상한을 넘긴다(`message`는 ping timeout).
     Bun 클라이언트는 구독 모드에서 오류 응답을 받으면 연결을 닫고, 기다리던 PING은 답 없이 상한을 넘긴다.
-    로그는 실측(Lua 14초) 순서로 `redis_connection_unresponsive` → `sync_broker_subscribe_failed`(`Connection closed`) →
-    BUSY가 끝난 뒤 `redis_connection_recovered`와 `sync_broker_resubscribed`다. 두 줄의 순서는 점검 시각에 따라 다르고,
-    `sync_broker_resubscribed`가 한 번 더 남을 수 있다(T190).
+    로그는 실측(Lua 14초) 순서로 `redis_connection_unresponsive` → BUSY가 끝난 뒤 `redis_connection_recovered`와
+    `sync_broker_resubscribed` 한 줄이다. 그 사이 BUSY 중에 다시 건 SUBSCRIBE가 BUSY 오류를 받거나 답을 받지 못해
+    `sync_broker_subscribe_failed`(`message`는 BUSY 오류 또는 subscribe timeout)가 한 줄 남는다(실측 3회 모두). 줄 순서는 점검 시각에 따라 다르다(T192).
+    T192 전에는 늦은 PING 상한이 브로커가 다시 붙이던 연결을 닫아 `sync_broker_subscribe_failed`의 원인이 `Connection closed`로 남았고,
+    `sync_broker_resubscribed`가 두 번 남기도 했다.
     긴 명령(실측 `DEBUG SLEEP 9`)은 `redis_connection_unresponsive` → `sync_broker_resubscribed` → 다음 PING에 `redis_connection_recovered` 3줄이다.
   재시작 직후 데이터를 읽는 동안은 PING 실패가 아니라 끊긴 연결이 다시 붙지 못하는 경우다. 기존 연결이 끊기고 새 연결이
   읽기가 끝날 때까지 붙지 않는다(`message`는 connect timeout, 실측 Redis 7.0.15).
