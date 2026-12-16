@@ -29,14 +29,15 @@ interface LeaseOptions {
 }
 
 /**
- * 빌려 준 연결 하나 — 응답이 상한을 넘기거나 세션을 끝내는 오류를 받으면 망가진 것으로 표시한다.
- * 망가진 연결은 다음 쿼리를 보내지 않고, 반납 때 풀이 버린다.
+ * 빌려 준 연결 하나 — 응답이 상한을 넘기거나 세션을 끝내는 오류를 받으면 그 오류를 원인으로 기억한다.
+ * 망가진 연결은 다음 쿼리를 보내지 않고 같은 원인 오류로 거절하며, 반납 때 풀이 버린다.
+ * 같은 오류로 거절하는 것은 트랜잭션의 rollback처럼 뒤따르는 쿼리의 실패가 호출자에게 원래 원인을 가리지 않게 하기 위해서다.
  */
 function lease(client: PostgresPoolClient, { responseTimeoutMs, logger }: LeaseOptions): PostgresPoolClient {
-  let broken = false;
+  let brokenBy: { cause: unknown } | null = null;
 
   async function send<R>(sql: string, parameters: ReadonlyArray<unknown>): Promise<PostgresQueryResult<R>> {
-    if (broken) throw new Error('database connection is broken and will be discarded on release');
+    if (brokenBy) throw brokenBy.cause;
     const pending = client.query<R>(sql, parameters);
     try {
       return responseTimeoutMs === null
@@ -44,10 +45,10 @@ function lease(client: PostgresPoolClient, { responseTimeoutMs, logger }: LeaseO
         : await withTimeout(pending, responseTimeoutMs, () => new DatabaseResponseTimeoutError(responseTimeoutMs));
     } catch (error) {
       if (error instanceof DatabaseResponseTimeoutError) {
-        broken = true;
+        brokenBy = { cause: error };
         logger.warn('database_query_timeout', { timeoutMs: error.timeoutMs });
       } else if (endsSession(error)) {
-        broken = true;
+        brokenBy = { cause: error };
       }
       throw error;
     }
@@ -70,7 +71,7 @@ function lease(client: PostgresPoolClient, { responseTimeoutMs, logger }: LeaseO
       return client.processID;
     },
     query,
-    release: (destroy?: boolean) => client.release(Boolean(destroy) || broken),
+    release: (destroy?: boolean) => client.release(Boolean(destroy) || brokenBy !== null),
   };
 }
 

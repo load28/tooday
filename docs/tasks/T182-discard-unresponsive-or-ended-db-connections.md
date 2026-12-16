@@ -23,7 +23,7 @@
 1. 새 `apps/bff/src/platform/db/pool-lease.ts` `leasingPool(pool, { responseTimeoutMs, logger })`: Kysely `PostgresPool`을 감싸 빌려 주는 연결마다
    - 쿼리 응답에 상한을 건다(`withTimeout`). 넘기면 `DatabaseResponseTimeoutError`, `database_query_timeout`(warn, `timeoutMs`) 1줄, 연결을 망가짐으로 표시한다.
    - severity `FATAL`·`PANIC` 오류를 받으면 같은 오류를 그대로 던지고 망가짐으로 표시한다.
-   - 망가진 연결은 다음 쿼리를 보내지 않고 거절하며, 반납 때 `release(true)`로 버린다. 그 밖의 오류(제약 위반·`statement_timeout` 등)는 지금처럼 풀로 돌려보낸다.
+   - 망가진 연결은 다음 쿼리를 보내지 않고 처음 원인 오류로 거절하며(트랜잭션 rollback·잠금 해제의 실패가 원인을 가리지 않게), 반납 때 `release(true)`로 버린다. 그 밖의 오류(제약 위반·`statement_timeout` 등)는 지금처럼 풀로 돌려보낸다.
    - `responseTimeoutMs`가 null이면 상한 없이 기다린다(세션 종료 규칙은 그대로).
    - 커서 쿼리는 상한을 거치지 않으므로 거절한다(지금 쓰지 않음). `processID`·`Client`·`options`·`end`는 감싼 풀의 것을 그대로 쓴다.
 2. `postgres.ts` `databaseFromPool`이 풀을 `leasingPool`로 감싸 `PostgresDialect`에 넘긴다. T180 리스너는 그대로 `pg.Pool`에 둔다.
@@ -46,9 +46,9 @@
 
 - [x] `pool-lease.test.ts` 12개(가짜 클라이언트, 끝나지 않는 promise는 결과 값 비교): 상한 초과·처리되지 않은 거절 없음·상한 안 성공·상한 없음,
   FATAL·PANIC·상한 없는 연결의 FATAL·ERROR(바꾸지 않는 쪽)·호출자 discard, 커서 거절·pid·풀 속성 위임
-- [x] `postgres.test.ts` 실제 PostgreSQL 3개: 상한 초과 뒤 새 연결, 도는 쿼리 세션 종료(severity FATAL·57P01) 뒤 바로 반납해도 새 연결, 마이그레이션 연결은 상한이 든 설정을 받아도 상한 없음
+- [x] `postgres.test.ts` 실제 PostgreSQL 4개: 상한 초과 뒤 새 연결, 트랜잭션 안 상한 초과가 `DatabaseResponseTimeoutError`로 끝남, 도는 쿼리 세션 종료(severity FATAL·57P01) 뒤 바로 반납해도 새 연결, 마이그레이션 연결은 상한이 든 설정을 받아도 상한 없음
 - [x] `config.test.ts`: 기본 30초, env 조정, statement 이하(같은 값 포함) 거절, 1 미만·숫자 아님 거절
-- [x] 변이 21개가 모두 실패한다(아래 작업 로그)
+- [x] 변이 22개가 모두 실패한다(아래 작업 로그)
 - [x] bff 전체 테스트(PG+Redis), typecheck, biome, lint:deps 통과
 - [ ] PR CI 통과
 
@@ -68,3 +68,8 @@
     `withTimeout` 제거, `await` 제거(상한 경로·상한 없는 경로), 원래 promise에 처리기 없음, warn 제거, 커서 통과, `processID` 고정, `Client` 안 넘김,
     요청 풀 상한 null, 마이그레이션에도 상한, lease 우회, 설정 `<=`→`<`, 설정 검증 제거, 기본값 변경.
     처음엔 "`await` 제거(상한 없는 경로)"가 살아남아 상한 없는 연결의 FATAL 단위 테스트를 더했다.
+- 2026-12-16: 리뷰 반영 2건(리뷰·아키텍처 대조 같은 결론, 동의).
+  1. 망가진 연결의 다음 쿼리를 일반 오류로 거절하면 Kysely가 트랜잭션 rollback 실패 오류를 원래 오류 대신 던진다(`kysely.js` 746~754행,
+     `postgres-driver.js` `rollbackTransaction`). 원인 오류를 기억해 다음 쿼리에 그대로 다시 던지게 바꿨다. 단위 테스트는 다음 거절이 원래 오류와 같은 객체인지,
+     실서버 테스트는 트랜잭션 안 상한 초과가 `DatabaseResponseTimeoutError`로 끝나는지 본다. 변이 "일반 Error로 거절"은 둘 다 실패(5 fail).
+  2. 운영 문서의 버린 연결의 서버 세션 정리 문장을 "서버에 닿을 때 / 닿지 않을 때(중간 장비)"로 고쳤다.

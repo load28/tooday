@@ -411,6 +411,31 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
     }
   }, 10_000);
 
+  it('요청 풀: 트랜잭션 안에서 응답 상한을 넘기면 트랜잭션도 같은 DatabaseResponseTimeoutError로 끝나고, 다음 쿼리는 새 연결로 한다', async () => {
+    const admin = await testDatabase();
+    const db = createPostgresDatabase({
+      url: pgTestUrl,
+      poolSize: 1,
+      timeouts: {
+        statementTimeoutMs: 50_000,
+        idleInTransactionTimeoutMs: 10_000,
+        connectTimeoutMs: 5_000,
+        queryResponseTimeoutMs: 300,
+      },
+      logger: silentLogger,
+    });
+    let before: number | undefined;
+    try {
+      before = await backendPid(db);
+      const failure = await rejectionOf(db.transaction().execute((trx) => sql`select pg_sleep(5)`.execute(trx)));
+      expect(failure).toBeInstanceOf(DatabaseResponseTimeoutError);
+      expect(await backendPid(db)).not.toBe(before);
+    } finally {
+      if (before !== undefined) await sql`select pg_terminate_backend(${before})`.execute(admin);
+      await db.destroy();
+    }
+  }, 10_000);
+
   it('요청 풀: 도는 쿼리의 세션이 끝나면 오류는 severity FATAL·57P01이고, 소켓 닫힘을 기다리지 않고 반납해도 연결은 버려진다', async () => {
     const admin = await testDatabase();
     const db = createPostgresDatabase({

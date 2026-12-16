@@ -45,7 +45,7 @@ function serverError(severity: string, code: string): Error & { severity: string
 }
 
 describe('leasingPool — 응답 상한', () => {
-  it('상한 안에 응답이 없으면 그 쿼리를 실패시키고, 다음 쿼리는 보내지 않으며, 반납 때 연결을 버린다', async () => {
+  it('상한 안에 응답이 없으면 그 쿼리를 실패시키고, 다음 쿼리는 보내지 않고 같은 오류로 거절하며, 반납 때 연결을 버린다', async () => {
     const { client, sent, releases } = fakeClient([never]);
     const { logger, warnings } = recordingLogger();
     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 20, logger }).connect();
@@ -55,9 +55,9 @@ describe('leasingPool — 응답 상한', () => {
     expect((failure as DatabaseResponseTimeoutError).timeoutMs).toBe(20);
     expect(warnings).toEqual([{ message: 'database_query_timeout', fields: { timeoutMs: 20 } }]);
 
-    const next = await rejectionOf(lease.query('select 1', []));
-    expect((next as Error).message).toBe('database connection is broken and will be discarded on release');
+    expect(await rejectionOf(lease.query('rollback', []))).toBe(failure);
     expect(sent).toEqual(['select pg_sleep(60)']);
+    expect(warnings).toHaveLength(1);
 
     lease.release();
     expect(releases).toEqual([true]);
@@ -112,14 +112,14 @@ describe('leasingPool — 응답 상한', () => {
 
 describe('leasingPool — 서버 오류', () => {
   it.each(['FATAL', 'PANIC'])(
-    'severity %s(세션 종료)를 받으면 같은 오류를 던지고, 다음 쿼리는 보내지 않으며, 반납 때 버린다',
+    'severity %s(세션 종료)를 받으면 같은 오류를 던지고, 다음 쿼리는 보내지 않고 같은 오류로 거절하며, 반납 때 버린다',
     async (severity) => {
       const error = serverError(severity, '57P01');
       const { client, sent, releases } = fakeClient([() => Promise.reject(error)]);
       const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 1_000, logger: silentLogger }).connect();
 
       expect(await rejectionOf(lease.query('select pg_sleep(60)', []))).toBe(error);
-      expect(await rejectionOf(lease.query('select 1', []))).toBeInstanceOf(Error);
+      expect(await rejectionOf(lease.query('rollback', []))).toBe(error);
       expect(sent).toEqual(['select pg_sleep(60)']);
 
       lease.release();
@@ -133,7 +133,7 @@ describe('leasingPool — 서버 오류', () => {
     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: null, logger: silentLogger }).connect();
 
     expect(await rejectionOf(lease.query('create index concurrently i on t (c)', []))).toBe(error);
-    expect(await rejectionOf(lease.query('select 1', []))).toBeInstanceOf(Error);
+    expect(await rejectionOf(lease.query('select 1', []))).toBe(error);
     expect(sent).toEqual(['create index concurrently i on t (c)']);
 
     lease.release();
