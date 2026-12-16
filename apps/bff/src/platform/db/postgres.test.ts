@@ -19,6 +19,7 @@ describe('buildPoolConfig — DB 풀 가드', () => {
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       maxLifetimeSeconds: 1_800,
+      options: '-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3 -c tcp_user_timeout=60000',
     });
   });
 });
@@ -41,6 +42,21 @@ async function canTakeMigrationLock(db: Kysely<DatabaseSchema>): Promise<boolean
     await releaseJobLock(conn, MIGRATION_LOCK_NAME);
     return true;
   });
+}
+
+const EXPECTED_DEAD_CLIENT_SETTINGS = {
+  tcp_keepalives_idle: '30',
+  tcp_keepalives_interval: '10',
+  tcp_keepalives_count: '3',
+  tcp_user_timeout: '60000',
+};
+
+/** 서버가 이 세션의 소켓에 건 끊김 감지 값 — TCP 연결에서만 읽힌다(유닉스 소켓은 0). */
+async function showDeadClientSettings(db: Kysely<DatabaseSchema>): Promise<Record<string, string>> {
+  const { rows } = await sql<{ name: string; setting: string }>`
+    select name, setting from pg_settings where name in (${sql.join(Object.keys(EXPECTED_DEAD_CLIENT_SETTINGS))})
+  `.execute(db);
+  return Object.fromEntries(rows.map((row) => [row.name, row.setting]));
 }
 
 async function showClientConnectionCheckInterval(db: Kysely<DatabaseSchema>): Promise<string | undefined> {
@@ -85,6 +101,18 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       expect(await showClientConnectionCheckInterval(db)).toBe('1s');
     } finally {
       await db.destroy();
+    }
+  });
+
+  it('요청 풀과 마이그레이션 연결 모두 사라진 클라이언트를 약 60초 뒤 끊도록 서버 소켓에 상한을 건다', async () => {
+    const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts });
+    const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts });
+    try {
+      expect(await showDeadClientSettings(app)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
+      expect(await showDeadClientSettings(migration)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
+    } finally {
+      await Promise.all([app.destroy(), migration.destroy()]);
     }
   });
 

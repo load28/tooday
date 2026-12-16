@@ -24,7 +24,9 @@ export async function releaseJobLock(conn: Kysely<DatabaseSchema>, name: string)
 /**
  * 여러 Pod 중 한 곳에서만 작업을 돌린다(T059). 풀에서 연결 하나를 예약해 세션 advisory lock을 시도하고,
  * 잡으면 작업을 돌린 뒤 푼다. 못 잡으면(다른 Pod가 실행 중) 건너뛴다.
- * 연결이 끊기거나 프로세스가 죽으면 PostgreSQL이 잠금을 자동으로 푼다 — 남는 잠금이 없다.
+ * 세션이 끝나면 PostgreSQL이 잠금을 자동으로 푼다. 프로세스가 죽으면 커널이 연결을 닫고 서버는 다음 소켓 읽기(도는 문장이 끝난 뒤)에서 세션을 끝낸다.
+ * 노드·네트워크가 사라져 닫는 패킷이 없으면 서버 소켓의 keepalive와 `tcp_user_timeout`(`DEAD_CLIENT_DETECTION`, postgres.ts)이 약 60초 뒤 연결을 끊는다.
+ * 그 연결에서 문장이 도는 중이었으면 그 문장이 `statement_timeout`으로 끝난 뒤 약 60초가 걸린다.
  */
 export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: () => Promise<T>): Promise<JobLockResult<T>> {
   return db.connection().execute(async (conn) => {
