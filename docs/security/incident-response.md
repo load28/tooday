@@ -17,6 +17,7 @@
 **계획된 회전 (유출 의심 없음, 무중단)**
 
 1. 새 키를 만든다. 예: `openssl rand -base64 48`. 프로덕션에서는 32바이트 이상이어야 하고 개발용 기본값은 쓸 수 없다. `BFF_JWT_SECRET_PREVIOUS`가 현재 키와 같아도 기동이 실패한다. 어기면 모두 기동 실패다.
+   `BFF_JWT_SECRET`·`BFF_JWT_SECRET_PREVIOUS`·`BFF_EMAIL_HASH_SECRET`은 값을 떼지 않고 그대로 키로 쓴다. 그래서 값의 앞뒤에 공백·줄바꿈이 있으면 모든 환경에서 기동이 실패한다(가운데 공백은 허용, 공백만 있으면 미설정으로 본다). 파일 내용은 흔히, `-n` 없는 `echo`와 `openssl rand -base64`·`-hex` 출력은 언제나 줄바꿈으로 끝나므로 그 줄바꿈을 빼고 넣는다.
 2. 배포 환경 변수를 이렇게 바꾼다.
    - `BFF_JWT_SECRET_PREVIOUS` = 지금의 `BFF_JWT_SECRET` 값
    - `BFF_JWT_SECRET` = 새 키
