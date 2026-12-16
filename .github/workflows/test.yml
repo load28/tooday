@@ -109,7 +109,7 @@ jobs:
     timeout-minutes: 10
     env:
       TERRAFORM_VERSION: 1.10.5
-      TERRAFORM_SHA256: 0566a24f5332098b15716ebc394be503f4094acba5ba529bf5eb0698ed5e2a90
+      TERRAFORM_SHA256: 0566a24f5332098b15716ebc394be503f4094acba5ba529bf5eb0698ed5e2a91
       CHECKPOINT_DISABLE: '1'
     defaults:
       run:
