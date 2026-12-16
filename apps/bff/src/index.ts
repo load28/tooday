@@ -20,6 +20,7 @@ import { createReadiness } from '#bff/platform/readiness';
 import { createRedisConnections } from '#bff/platform/redis/client';
 import { createSyncBroker } from '#bff/platform/redis-sync-broker';
 import { loadRuntimeConfig } from '#bff/platform/runtime-config';
+import { createShutdown } from '#bff/platform/shutdown';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
 const config = loadConfig();
@@ -152,29 +153,18 @@ const server = Bun.serve({
 });
 logger.info('server_started', { port: server.port, idleTimeoutSeconds: runtime.idleTimeoutSeconds });
 
-/**
- * T056: 정상 종료. 쿠버네티스는 Pod를 내릴 때 SIGTERM을 보내고 terminationGracePeriodSeconds 뒤 SIGKILL한다.
- * 1) /ready를 503으로 바꾸고 drain 지연만큼 기다린다 — 로드밸런서·엔드포인트 목록에서 빠질 시간이다.
- * 2) 새 연결을 멈추고 SSE를 닫는다. 클라이언트는 다시 붙으며 다른 Pod로 간다(커서가 놓친 변경을 메운다).
- * 3) 처리 중인 요청을 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·Redis 연결·DB 풀을 닫는다.
- */
-let shuttingDown = false;
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info('shutdown_started', { signal, drainDelayMs: runtime.shutdownDrainDelayMs });
-  readiness.markDraining();
-  if (runtime.shutdownDrainDelayMs > 0) await Bun.sleep(runtime.shutdownDrainDelayMs);
-  const stopped = server.stop(false);
-  const sseClosed = sseConnections.closeAll();
-  const timedOut = await Promise.race([stopped.then(() => false), Bun.sleep(runtime.shutdownTimeoutMs).then(() => true)]);
-  if (timedOut) await server.stop(true);
-  stopTombstoneSweep();
-  stopRefreshTokenSweep();
-  await Promise.allSettled([closeSyncBroker(), db.destroy()]);
-  redisConnections.closeAll();
-  logger.info('shutdown_completed', { signal, sseClosed, forced: timedOut });
-  process.exit(0);
-}
+const shutdown = createShutdown({
+  logger,
+  readiness,
+  server,
+  sseConnections,
+  stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep],
+  closeConnections: [closeSyncBroker, () => db.destroy()],
+  closeRedis: () => redisConnections.closeAll(),
+  drainDelayMs: runtime.shutdownDrainDelayMs,
+  timeoutMs: runtime.shutdownTimeoutMs,
+  sleep: Bun.sleep,
+  exit: (code) => process.exit(code),
+});
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
