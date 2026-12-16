@@ -34,4 +34,9 @@ output "web_origin" {
   value = var.web_origin
 }
 
+output "alb_access_log_bucket" {
+  description = "production overlay의 <ALB_ACCESS_LOG_BUCKET>"
+  value       = aws_s3_bucket.alb_access_logs.bucket
+}
+
 data "aws_caller_identity" "current" {}
