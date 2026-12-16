@@ -96,3 +96,5 @@ tombstone-sweeper.ts 70행(삭제 건수 객체), log-throttle.ts 30행(이번�
   객체 배열에는 순환 객체가 들어갈 수 있어 직렬화에서 던진다. logging.test.ts에 객체 배열 거부 줄(`{ list: [{}] }`)을 더했다.
   변이를 다시 돌려 14개 모두 실패(E4c 1줄 — 객체 배열 거부 줄; 앞 줄로 바뀐 실패 줄 수: E2 14, E2a 9, E4a 2, E4b 6).
 - 2026-12-16: `scripts/ci/bff-test-no-skip.sh`(로컬 PostgreSQL 16·Redis): 806 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.
+- 2026-12-16: T194(e414dfa)를 머지 커밋으로 받았다. 충돌은 index.md 끝 행뿐(번호순으로 T194, T195). T194의 `process_fatal_error` 필드(origin·message·stack)는
+  `LogFields`에 맞아 typecheck 통과. 변이 14개 다시 모두 실패. `scripts/ci/bff-test-no-skip.sh`: 818 pass / 0 skip / 0 fail. biome·lint:deps 통과.
