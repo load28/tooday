@@ -74,7 +74,7 @@ export interface RedisSyncBrokerDeps {
  * - 구독 연결이 끊겼다 다시 붙으면 SUBSCRIBE를 다시 걸고, 모든 로컬 구독자에게 신호를 1회 보낸다.
  *   끊긴 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
  * - 구독 연결은 명령 연결과 같은 점검(startHeartbeat)을 쓴다 — 열려 보이지만 응답하지 않는 연결(반쯤 열린 연결)을
- *   PING으로 알아차려 닫고 새로 붙는다. 다시 붙으면 onconnect가 구독을 다시 건다(T183, T189).
+ *   PING으로 알아차려 닫고 새로 붙는다. 다시 붙으면 heartbeat의 onConnect가 구독을 다시 건다(T183, T189, T192).
  *   구독 연결은 보내는 것이 없어 OS가 끊김을 알 길이 없다.
  * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
  */
@@ -107,10 +107,6 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
    * (Redis 장애가 BFF 기동 실패로 번지지 않게).
    */
   async start(): Promise<void> {
-    // Bun RedisClient는 자동 재연결은 하지만 SUBSCRIBE를 다시 걸지 않는다 → 재연결마다 직접 건다.
-    this.deps.subscriber.onconnect = () => {
-      if (this.hadSubscription) void this.resubscribe();
-    };
     this.timer = setInterval(() => void this.check(), this.checkIntervalMs);
     this.timer.unref?.();
     this.heartbeat = startHeartbeat(this.deps.subscriber, {
@@ -118,6 +114,11 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
       logger: this.deps.logger,
       intervalMs: this.checkIntervalMs,
       timeoutMs: SUBSCRIBER_RESPONSE_TIMEOUT_MS,
+      // Bun RedisClient는 자동 재연결은 하지만 SUBSCRIBE를 다시 걸지 않는다 → 재연결마다 직접 건다.
+      // onconnect는 heartbeat가 연결 세대를 세려고 맡으므로 여기로 받는다(T192)
+      onConnect: () => {
+        if (this.hadSubscription) void this.resubscribe();
+      },
     });
     await this.resubscribe();
   }
@@ -129,7 +130,6 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.heartbeat?.stop();
     this.heartbeat = null;
     this.cancelPendingSignals();
-    this.deps.subscriber.onconnect = null;
     // 닫힌 연결에는 서버 쪽 구독이 없다 — UNSUBSCRIBE를 보내면 다시 붙기를 기다리게 된다
     if (this.subscriptionLive) {
       try {
