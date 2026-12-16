@@ -131,7 +131,7 @@ jobs:
         run: terraform fmt -check -recursive -diff
 
       - name: Init (lock file read-only, no backend)
-        run: terraform init -backend=false -input=false
+        run: terraform init -backend=false -lockfile=readonly -input=false
 
       - name: Validate (terraform validate)
         run: terraform validate
