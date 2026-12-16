@@ -2,7 +2,7 @@ import type { RedisClient } from 'bun';
 import type { Logger } from '#bff/platform/logging';
 import { withTimeout } from '#bff/platform/timeout';
 
-/** 명령 연결 점검 주기와 응답 상한 — 구독 연결 점검(T183)과 같은 값 */
+/** 연결 점검 주기와 응답 상한 — 명령 연결과 동기화 구독 연결이 같이 쓴다(T189) */
 export const HEARTBEAT_INTERVAL_MS = 5_000;
 export const HEARTBEAT_TIMEOUT_MS = 5_000;
 
@@ -17,7 +17,7 @@ export interface HeartbeatOptions {
 }
 
 /**
- * T184: 명령 연결이 열려 보이지만 응답하지 않으면(반쯤 열린 연결) 알아차리고 새로 붙는다.
+ * T184: Redis 연결이(명령 연결, 동기화 구독 연결 — T189) 열려 보이지만 응답하지 않으면(반쯤 열린 연결) 알아차리고 새로 붙는다.
  * - 점검 주기마다 PING을 보낸다. 상한 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 같은 흐름에서 바로 다시 붙는다
  *   (닫은 뒤 connect 전에 보낸 명령은 즉시 실패하고, connect를 부른 뒤의 명령은 새 연결을 기다린다).
  * - 연결이 끊겨 있으면 PING 대신 connect로 다시 붙인다(Bun이 자동 재연결 중이면 그것을 기다린다).

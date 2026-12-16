@@ -98,9 +98,14 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   CloudWatch `DatabaseMemoryUsagePercentage` 80% 경보를 둔다.
 - Redis 장애 동안: 인증 확인이 실패해 요청이 401이 되지만 웹은 로그아웃하지 않고 다시 시도한다(T065).
   레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
-- 각 Pod의 동기화 구독 연결(Pod 사이 변경 신호·세션 폐기 알림)은 5초마다 PING을 보낸다. 5초 안에 답이 없으면 그 연결을 닫고
-  새로 붙어 구독을 다시 건다(연결이 멈춘 뒤 늦어도 약 10초 안에 알아차린다, T183). 이때 `sync_broker_heartbeat_failed`(warn),
-  복구되면 `sync_broker_resubscribed`(info)가 찍힌다. T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
+- 각 Pod의 동기화 구독 연결(Pod 사이 변경 신호·세션 폐기 알림)도 아래 명령 연결과 같은 점검을 쓴다. 5초마다 PING을 보내고,
+  5초 안에 답하지 않거나 오류로 답하면 그 연결을 닫고 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초 안에 알아차린다).
+  새로 붙으면 구독을 다시 걸고 로컬 구독자에게 따라잡기 신호를 1회 보낸다(T183, T189). 이때 `redis_connection_unresponsive`
+  (warn, `connection: sync-subscribe`), 구독을 다시 걸면 `sync_broker_resubscribed`(info), 다음 PING에 답하면
+  `redis_connection_recovered`(info)가 찍힌다. Redis가 멈춰 연결이 끊긴 것으로 보이는 동안에는 `sync_broker_subscribe_failed`가
+  분당 한 줄씩 남고, 다시 붙지 못한 채 상한을 넘기면 `redis_connection_unresponsive`가 한 줄 더 남는다.
+  T189 전에는 브로커가 같은 점검을 따로 해서 같은 상황이 `sync_broker_heartbeat_failed`(분당 1줄)로 남았다.
+  T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
   연결은 연결됨으로 보이는 채로 그 Pod가 다른 Pod의 변경 신호와 세션 폐기 알림을 받지 못했다.
 - 명령 연결(세션 cutoff 캐시·리프레시 토큰·레이트 리밋·SSE 슬롯·동기화 발행, 운영 명령 `revoke-sessions`)도 5초마다 PING을 보낸다.
   5초 안에 답하지 않거나 오류로 답하면(예: BUSY) 그 연결을 닫고 바로 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초, T184). 그 사이 그 연결의 명령은 지금처럼
@@ -110,7 +115,7 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   연결마다 상태가 바뀔 때 한 번씩 찍힌다. T184 전에는 OS TCP 재전송 한도(Linux 기본 약 15분, 실측 약 15.6분)까지 연결이
   연결됨으로 보였고, 그동안 그 Pod의 인증 확인·리프레시·레이트 리밋이 1초 상한 오류를 냈다.
 - 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. PING이 실패한 연결은 새로 열리고, 명령은 T184 전처럼 오류로 끝나며
-  (닫는 순간 기다리던 명령은 연결 닫힘 오류) 연결마다 로그가 2줄 남는다. PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
+  (닫는 순간 기다리던 명령은 연결 닫힘 오류) 연결마다 로그가 2줄 남는다(동기화 구독 연결은 `sync_broker_resubscribed`가 한 줄 더). PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
   - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다. 재시작 직후 데이터를 읽는 동안의
     LOADING 오류도 같다.
   - `KEYS` 같은 긴 명령은 PING이 차례를 기다리므로, PING을 보낸 뒤 5초 넘게 이어질 때만 새로 연다.
@@ -133,5 +138,5 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
-  `redis_connection_unresponsive`, `auth_refresh_reuse_detected`
+  `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함), `auth_refresh_reuse_detected`
 - RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상

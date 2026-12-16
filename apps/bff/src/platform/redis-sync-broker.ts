@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
+import { startHeartbeat } from '#bff/platform/redis/heartbeat';
 import {
   InMemorySyncBroker,
   type SessionRevocationBus,
@@ -16,8 +17,8 @@ import { withTimeout } from '#bff/platform/timeout';
 export const SYNC_CHANNEL = 'sync';
 
 /**
- * 구독 상태 점검 주기 — 재연결 뒤 구독이 빠졌거나 처음 구독이 실패했으면 다시 걸고,
- * 구독이 걸려 있으면 PING으로 연결이 실제로 응답하는지 확인한다(T183)
+ * 구독 상태 점검 주기 — 재연결 뒤 구독이 빠졌거나 처음 구독이 실패했으면 다시 건다.
+ * 구독 연결의 PING 점검(startHeartbeat)도 같은 주기로 돈다(T189)
  */
 export const DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS = 5_000;
 export const DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS = 5_000;
@@ -43,7 +44,7 @@ const syncMessageSchema = v.object({
 type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
 type SyncMessageType = SyncMessage['type'];
 
-type SyncBrokerWarning = 'sync_broker_publish_failed' | 'sync_broker_subscribe_failed' | 'sync_broker_heartbeat_failed';
+type SyncBrokerWarning = 'sync_broker_publish_failed' | 'sync_broker_subscribe_failed';
 
 /** 구독 전용 연결이 쓰는 RedisClient 표면 — 테스트 더블을 쉽게 만들 수 있게 좁힌다 */
 export type SyncSubscriberClient = Pick<
@@ -72,8 +73,9 @@ export interface RedisSyncBrokerDeps {
  * - 인스턴스당 구독 연결 1개를 모든 사용자가 공유한다(사용자 수만큼 SUBSCRIBE하지 않는다).
  * - 구독 연결이 끊겼다 다시 붙으면 SUBSCRIBE를 다시 걸고, 모든 로컬 구독자에게 신호를 1회 보낸다.
  *   끊긴 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
- * - 연결이 열려 있다고 보이지만 응답하지 않으면(반쯤 열린 연결) 점검 주기의 PING이 상한 안에 오지 않는다.
- *   그 연결을 닫고 새로 붙어 구독을 다시 건다(T183). 구독 연결은 보내는 것이 없어 OS가 끊김을 알 길이 없다.
+ * - 구독 연결은 명령 연결과 같은 점검(startHeartbeat)을 쓴다 — 열려 보이지만 응답하지 않는 연결(반쯤 열린 연결)을
+ *   PING으로 알아차려 닫고 새로 붙는다. 다시 붙으면 onconnect가 구독을 다시 건다(T183, T189).
+ *   구독 연결은 보내는 것이 없어 OS가 끊김을 알 길이 없다.
  * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
  */
 export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
@@ -87,7 +89,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private subscribed = false;
   private hadSubscription = false;
   private resubscribing: Promise<void> | null = null;
-  private probing: Promise<void> | null = null;
+  private heartbeat: { stop(): void } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
   private readonly warnThrottled: ThrottledWarn<SyncBrokerWarning>;
@@ -111,6 +113,12 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     };
     this.timer = setInterval(() => void this.check(), this.checkIntervalMs);
     this.timer.unref?.();
+    this.heartbeat = startHeartbeat(this.deps.subscriber, {
+      name: 'sync-subscribe',
+      logger: this.deps.logger,
+      intervalMs: this.checkIntervalMs,
+      timeoutMs: SUBSCRIBER_RESPONSE_TIMEOUT_MS,
+    });
     await this.resubscribe();
   }
 
@@ -118,6 +126,8 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.heartbeat?.stop();
+    this.heartbeat = null;
     this.cancelPendingSignals();
     this.deps.subscriber.onconnect = null;
     if (this.subscribed) {
@@ -218,30 +228,12 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.pendingSignals.clear();
   }
 
-  /** 점검 주기 본문 — 구독이 빠졌으면 다시 걸고, 걸려 있으면 연결이 응답하는지 확인한다 */
+  /**
+   * 점검 주기 본문 — 구독이 빠졌거나 연결이 끊겨 있으면 다시 건다. 연결이 응답하는지는 heartbeat가 본다.
+   * 끊긴 동안 다시 걸지 못하면 sync_broker_subscribe_failed가 남는다(연결 시도는 heartbeat와 겹쳐도 하나로 합쳐진다).
+   */
   private check(): Promise<void> {
-    if (!this.subscribed || !this.deps.subscriber.connected) return this.resubscribe();
-    return this.probe();
-  }
-
-  /** 응답을 기다리는 PING이 있으면 새로 보내지 않고 그 결과를 함께 기다린다 */
-  private probe(): Promise<void> {
-    this.probing ??= this.doProbe().finally(() => {
-      this.probing = null;
-    });
-    return this.probing;
-  }
-
-  private async doProbe(): Promise<void> {
-    try {
-      await withTimeout(this.deps.subscriber.ping(), SUBSCRIBER_RESPONSE_TIMEOUT_MS, responseTimeoutError('ping'));
-    } catch (error) {
-      if (this.closed) return;
-      // 응답하지 않는 연결에는 다시 SUBSCRIBE해도 답이 오지 않는다 — 닫고 새 연결에 구독을 다시 건다
-      this.logError('sync_broker_heartbeat_failed', error);
-      this.deps.subscriber.close();
-      await this.resubscribe();
-    }
+    return this.subscribed && this.deps.subscriber.connected ? Promise.resolve() : this.resubscribe();
   }
 
   private resubscribe(): Promise<void> {
@@ -289,7 +281,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     }
   }
 
-  /** 경고는 이름마다 1분에 한 번 — 발행·구독·점검 실패가 서로를 가리지 않게(T186) */
+  /** 경고는 이름마다 1분에 한 번 — 발행·구독 실패가 서로를 가리지 않게(T186) */
   private logError(event: SyncBrokerWarning, error: unknown): void {
     this.warnThrottled(event, { message: error instanceof Error ? error.message : String(error) });
   }

@@ -208,3 +208,4 @@
 | T185 | [DB 서버가 사라지면 BFF 쪽 연결도 keepalive로 알아차린다](T185-enable-client-keepalive-on-postgres-connections.md) | 중간 | ✅ 완료 |
 | T186 | [동기화 브로커 경고 로그를 이름마다 따로 1분 1회로 남긴다](T186-throttle-sync-broker-warnings-per-event-name.md) | 낮음 | ✅ 완료 |
 | T187 | [로컬 redis-server 부산물이 커밋되지 않게 무시 목록에 넣는다](T187-ignore-local-redis-persistence-files.md) | 낮음 | ✅ 완료 |
+| T189 | [동기화 구독 연결도 명령 연결과 같은 점검 장치를 쓴다](T189-unify-sync-subscriber-heartbeat.md) | 낮음 | ✅ 완료 |
