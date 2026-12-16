@@ -95,6 +95,7 @@ Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스�
 
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
 CI(`scripts/ci/check-alb-request-validation.ts`)가 `ingress.yaml`의 `load-balancer-attributes` 값에서 정확한 값으로 확인한다.
+항목은 컨트롤러와 같은 규칙(`\` 이스케이프, 쉼표 뒤에 `=`가 있을 때만 나눔)으로 나눈다.
 `access_logs.s3.bucket`은 값이 비어 있지 않은지만 확인한다 — 액세스 로그를 켜면 이 속성이 필수다(ELB API `LoadBalancerAttribute`).
 컨트롤러는 이 주석에 적힌 속성만 바꾸므로, 주석에서 지워도 ALB 값은 그대로 남는다 — 되돌리려면 값을 적어서 바꾼다.
 
@@ -104,7 +105,12 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 
 - **적용 순서**: `terraform apply`로 버킷·정책을 만든 뒤 Argo CD가 ingress를 동기화하게 한다. ELB는 로그를 켤 때 버킷에
   `ELBAccessLogTestFile`을 써서 권한을 확인하고, 정책이 쓰기를 허용하지 않거나 암호화가 SSE-S3가 아니면 거부한다. 속성 변경은
-  하나라도 바꿀 수 없으면 호출 전체가 실패하므로(`ModifyLoadBalancerAttributes`), 그동안 이 주석의 다른 속성 변경도 반영되지 않는다.
+  하나라도 바꿀 수 없으면 호출 전체가 실패한다(`ModifyLoadBalancerAttributes`). 컨트롤러는 속성 적용이 실패하면 그 조정을 멈추므로,
+  이 주석의 다른 속성뿐 아니라 리스너·리스너 규칙·TargetGroupBinding 변경도 반영되지 않는다. 첫 생성이면 리스너 없는 ALB가 남아
+  트래픽을 받지 못한다(T199 문서에 컨트롤러 소스 근거).
+- **버킷을 지울 때**: 먼저 로그를 끈다 — 지운 뒤 다른 계정이 같은 이름으로 버킷을 만들면 ELB가 로그를 그 버킷에 쓸 수 있다(AWS
+  "Enable access logs"). 주석에서 키를 지워도 ALB 값은 남으므로 `access_logs.s3.enabled=false`를 적어 동기화한 뒤 지우고, CI 검사의
+  필수 쌍도 같은 변경에서 바꾼다.
 - **버킷**: 로그 전용, 퍼블릭 접근 차단, SSE-S3(ELB가 지원하는 유일한 서버 측 암호화), TLS 아닌 요청 거부, 같은 리전. 쓰기는 ELB 로그 전송
   서비스 주체에게 `AWSLogs/<계정>/` 아래 `PutObject`만 허용하고, 읽기는 계정의 IAM 권한으로만 한다. 위치는
   `AWSLogs/<계정>/elasticloadbalancing/<리전>/연/월/일/`, 노드마다 5분에 한 파일이다.

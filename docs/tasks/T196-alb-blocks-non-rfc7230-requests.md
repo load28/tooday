@@ -37,7 +37,7 @@ tooday 영향(아키텍처 평가, 59회차 노트):
      같은 YAML 키가 두 번이면 Bun YAML 파서는 오류 없이 뒤 값만 남긴다(실측). 파서로는 앞 값을 볼 수 없어 이 검사는 텍스트로 둔다.
   2. 값은 `Bun.YAML.parse`로 읽는다. 따옴표 값이 여러 줄에 걸치면 YAML은 한 문자열로 접는다(실측: `'x=1,⏎  y=2'` → `"x=1, y=2"`).
      줄 단위로 읽으면 둘째 줄부터를 놓친다.
-  3. 값을 `,`로 나누고 각 항목을 첫 `=`에서 키와 값으로 나눠 앞뒤 공백을 뗀다. `=`가 없는 항목(빈 항목, 끝 쉼표 포함)과 키가 빈
+  3. 값을 `,`로 나누고(T199부터는 컨트롤러 `splitKeyValuePairs`와 같은 규칙으로 나눈다) 각 항목을 첫 `=`에서 키와 값으로 나눠 앞뒤 공백을 뗀다. `=`가 없는 항목(빈 항목, 끝 쉼표 포함)과 키가 빈
      항목은 실패한다. 같은 키가 두 번 이상이면 실패한다.
   4. 필수 쌍 `routing.http.desync_mitigation_mode=strictest`, `routing.http.drop_invalid_header_fields.enabled=true`가 없으면 실패한다.
   - 실패는 `::error file=<경로>::<이유>` 형식으로 찍고 exit 1, 통과는 한 줄.
@@ -58,8 +58,10 @@ tooday 영향(아키텍처 평가, 59회차 노트):
   - `=`가 없는 항목과 키가 빈 항목은 `failed to parse stringMap annotation` 오류이고, `buildIngressLoadBalancerAttributes`가 이 오류를
     그대로 돌려줘 ALB 속성이 바뀌지 않는다. 쉼표 뒤가 비어 있으면(끝 쉼표) 쉼표를 앞 값에 붙여 `strictest,`가 AWS로 간다.
     이 검사는 세 경우를 모두 실패로 본다.
-  - 컨트롤러의 `\` 이스케이프와 "쉼표 뒤 나머지에 `=`가 하나도 없으면 그 나머지를 한 항목으로 남긴다" 규칙은 이 검사가 따르지 않는다.
-    지금 값에는 둘 다 없고, 이스케이프가 필수 키·값에 들어가면 검사는 실패 쪽으로 닫힌다(리뷰 하네스).
+  - 컨트롤러의 `\` 이스케이프와 "쉼표 뒤 나머지에 `=`가 하나도 없으면 그 나머지를 한 항목으로 남긴다" 규칙은 이 태스크의 검사가
+    따르지 않았다. 이스케이프가 필수 키·값 자리에 들어가면 실패했지만, 다른 항목의 값에 `\,`를 넣어 필수 쌍을 그 값 안에 숨기는
+    입력은 통과했다(T199 리뷰 #211에서 찾음). T199부터 검사는 `splitKeyValuePairs`를 그대로 옮겨 나눈다 — 상세는
+    [T199](T199-alb-access-logs-to-s3.md).
 - 컨트롤러는 IngressClassParams의 `loadBalancerAttributes`를 주석보다 우선한다(`pkg/ingress/model_build_load_balancer_attributes.go`,
   `MergeStringMap(ingClassAttributes, ingGroupAttributes)`는 앞 맵의 키를 먼저 넣는다). 저장소에는 IngressClassParams가 없고, 차트는
   `ingressClassParams.spec: {}`로 빈 IngressClassParams를 만들되 spec이 비면 IngressClass `alb`가 참조하지 않는다(차트 템플릿

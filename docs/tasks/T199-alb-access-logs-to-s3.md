@@ -50,7 +50,22 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
     attribute is required if access logs are enabled." 컨트롤러가 ELB로 보냈을 때 거부될 입력은 검사도 거부한다(59회차 교훈).
     값은 앞뒤 공백을 뗀 뒤 보므로 `bucket=`·`bucket=   `은 실패, 자리표시자 `<ALB_ACCESS_LOG_BUCKET>`은 통과한다. 버킷 이름 형식은
     보지 않는다(자리표시자를 채우는 값이라 실제 이름은 저장소에 없다).
-  - 기존 형식 검사(키 줄 하나, `=` 없음·빈 키·중복 키 실패)는 그대로다.
+  - 항목 나누기를 컨트롤러와 같게 한다(리뷰 #211). 컨트롤러 `pkg/annotations/parser.go`(Go 모듈 프록시 main 커밋 `00935c006a2b`,
+    T196과 같은 소스)의 `splitKeyValuePairs`를 `splitLikeController`로 그대로 옮겼다:
+    - `\` 뒤 한 글자는 값에 그대로 넣는다("Escape sequence - add the escaped character literally").
+    - 쉼표는 그 뒤 나머지에 `=`가 있을 때만 항목을 나눈다("Check if next part contains '=' (a new key-value pair)").
+      나머지가 비어 있지 않은데 `=`가 없으면 지금 항목과 나머지를 두 항목으로 두고 멈춘다(나머지는 `=`가 없어 형식 오류).
+      나머지가 비어 있으면(끝 쉼표) 쉼표를 지금 값에 붙인다("Empty after comma, add comma to current").
+    - 각 항목은 `ParseStringMapAnnotation`처럼 첫 `=`에서 나눠 키·값의 앞뒤 공백을 뗀다.
+  - 이전 검사(T196)는 `,`로만 나눠, 다른 항목 값에 `\,`를 넣어 필수 쌍을 숨긴 입력을 통과시켰다. 리뷰가 찾은 세 입력:
+    `bucket=b\,routing.http.desync_mitigation_mode=strictest`(컨트롤러는 strictest를 bucket 값으로 읽음),
+    `bucket=b\,access_logs.s3.enabled=true`(enabled가 빠짐), `bucket=\ `(이스케이프한 공백이 떼어져 bucket이 빈 값).
+  - 검사가 컨트롤러보다 엄한 규칙 두 가지는 그대로 둔다: 같은 키 두 번(컨트롤러는 뒤 값으로 덮음), 끝 쉼표(컨트롤러는 쉼표를 마지막 값에
+    붙여 AWS로 보냄). 끝 쉼표는 이제 나누기 결과에서 직접 판단한다 — `=` 없는 항목으로 잡던 이전 방식은 컨트롤러 규칙에서는 성립하지 않는다.
+  - 기존 형식 검사(키 줄 하나, `=` 없음·빈 키 실패)는 그대로다.
+  - 한계: JS 문자열은 UTF-16 단위, Go는 바이트 단위로 돈다. ASCII만 쓰는 지금 값에서는 같다. `trim()`과 Go `strings.TrimSpace`의
+    공백 집합도 ASCII 공백에서는 같다. bucket 값은 비어 있지 않은지만 보고 S3 버킷 이름 규칙은 보지 않는다(값 끝의 홀로 남은 `\`처럼
+    컨트롤러가 그대로 보내는 값은 AWS가 거부한다).
 - `docs/operations/deployment.md`: 자리표시자 목록, 필수 운영 설정 표, "ALB 세 속성" 문장(enabled는 정확한 값, bucket은 값만),
   "ALB 액세스 로그" 절(적용 순서, 버킷, 보관, 담기는 것, 한계), 경보 권장 줄에 막은 이유 확인처.
 
@@ -58,8 +73,19 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
 
 - ELB는 로그를 켤 때 `ELBAccessLogTestFile`을 써서 권한을 확인하고, AWS 문서가 적은 access denied 원인은 정책이 권한을 주지 않는 것과
   SSE-S3가 아닌 암호화다. API `ModifyLoadBalancerAttributes`: "If any of the specified attributes can't be modified as requested, the
-  call fails." 그래서 Terraform이 버킷·정책을 만들기 전에 Argo CD가 ingress를 동기화하면 이 주석의 다른 속성 변경도 같이 반영되지 않는다.
-  deployment.md에 Terraform을 먼저 적용하라고 적었다. 프로덕션은 아직 첫 배포 전이고, 첫 배포 절차는 이미 Terraform(2단계)이 Argo(6단계)보다 앞이다.
+  call fails."
+- 실패 범위(컨트롤러 소스, main `00935c006a2b`, 리뷰 #211 지적으로 넓힘):
+  - `pkg/deploy/stack_deployer.go` `Deploy`는 synthesizer를 TargetGroup → LoadBalancer → Listener → ListenerRule →
+    TargetGroupBinding 순으로 돌리고, 하나가 오류를 내면 그 자리에서 돌려준다(`if err != nil { return ... }`).
+  - `pkg/deploy/elbv2/load_balancer_manager.go`의 `Create`·`Update`는 ALB를 만들거나 고친 뒤 `attributesReconciler.Reconcile`을 부르고
+    오류를 그대로 돌려준다. 그래서 속성 적용이 실패하면 그 조정의 리스너·리스너 규칙·TargetGroupBinding도 반영되지 않는다.
+  - 첫 생성이면 `CreateLoadBalancer`는 이미 끝난 뒤라 리스너 없는 ALB가 남아 트래픽을 받지 못한다.
+- deployment.md에 Terraform을 먼저 적용하라고 적고 이 범위를 적었다. 프로덕션은 아직 첫 배포 전이고, 첫 배포 절차는 이미
+  Terraform(2단계)이 Argo(6단계)보다 앞이다.
+- 버킷을 지울 때: AWS "Enable access logs" "Be sure to disable access logs before you delete the bucket that you configured for access
+  logs. Otherwise, if there is a new bucket with the same name and the required bucket policy but created in an AWS account that you
+  don't own, Elastic Load Balancing could write the access logs for your load balancer to this new bucket." 주석에서 키를 지워도
+  ALB 값은 남으므로(T196) `access_logs.s3.enabled=false`를 적어 동기화한 뒤 지운다. 이때 검사의 필수 쌍도 같은 변경에서 바꾼다.
 
 로그에 남는 것(deployment.md에도 적음):
 
@@ -110,3 +136,12 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
 - 2026-12-16: 아키텍처 대조(#211) 반영. 보관 하한의 법 조항 표기를 고쳤다 — 시행령 제41조제2항제2호에는 목이 없고 마목은 법 제2조제11호의
   목이다. 시행령 원문을 직접 확인해 이 문서와 deployment.md를 "통신비밀보호법 제2조제11호 마목의 자료(인터넷 로그기록자료), 같은 법
   시행령 제41조제2항제2호의 3개월 이상"으로 바꿨다. 코드 변경 없음, `bunx biome check .` 통과.
+- 2026-12-16: 리뷰(#211) 반영. 검사의 항목 나누기를 컨트롤러 `splitKeyValuePairs`와 같게 옮기고, 실패 범위·버킷 삭제 순서를 문서에 적었다.
+  - 나란히 비교: 컨트롤러 `splitKeyValuePairs`와 `ParseStringMapAnnotation` 본문을 소스에서 그대로 떼어 Go 1.27.5로 빌드하고, 같은 값을
+    두 쪽에 넣었다. 기대 판정은 컨트롤러 결과로 정한다(파싱 오류, 항목 키 중복, 끝 쉼표, 필수 값 불일치, bucket 빈 값이면 실패).
+    리뷰 입력 3개 + 무작위 변형 1500개(시드 199) 중 실패 기대 1340, 통과 기대 163. 이 변경: 불일치 0. 이전 커밋 178f1f2의 검사:
+    불일치 25(리뷰 입력 3개 모두 통과시킴, `<ALB_ACCESS_LOG_BUCKET>\,`처럼 이스케이프한 쉼표로 끝나는 값을 실패시킴 등).
+  - 입력 변이 추가(모두 기대대로): 리뷰 입력 3개 → 실패, 끝 쉼표 → 실패, 이스케이프한 쉼표로 끝남 → 통과(컨트롤러가 쉼표를 bucket 값으로 받음).
+  - 검사 변이 추가: 이스케이프 처리 제거 → 리뷰 입력 3개를 통과시키고 이스케이프한 쉼표로 끝나는 값을 실패시킴. 끝 쉼표 오류 제거 → 끝 쉼표를 통과시킴.
+    기존 검사 변이 3개도 각각 입력 하나 이상에서 틀린다.
+  - `bunx biome check .`, `tsc --strict --types bun` 통과.

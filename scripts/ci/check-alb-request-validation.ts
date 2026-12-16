@@ -20,11 +20,43 @@ const annotationKeyLine = /^\s*["']?alb\.ingress\.kubernetes\.io\/load-balancer-
 const keyLines = source.split('\n').filter((line) => annotationKeyLine.test(line)).length;
 if (keyLines !== 1) fail([`${annotation} 키가 정확히 한 줄이어야 한다(${keyLines}줄)`]);
 
+const splitLikeController = (value: string): { items: string[]; trailingComma: boolean } => {
+  const items: string[] = [];
+  let current = '';
+  let trailingComma = false;
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index];
+    if (char === '\\' && index + 1 < value.length) {
+      current += value[index + 1];
+      index++;
+    } else if (char === ',') {
+      const remaining = value.slice(index + 1).trim();
+      if (remaining.includes('=')) {
+        items.push(current.trim());
+        current = '';
+      } else if (remaining.length > 0) {
+        items.push(current.trim(), remaining);
+        return { items, trailingComma };
+      } else {
+        current += char;
+        trailingComma = true;
+      }
+    } else {
+      current += char;
+    }
+  }
+  if (current.length > 0) items.push(current.trim());
+  return { items, trailingComma };
+};
+
 const manifest = Bun.YAML.parse(source) as { metadata?: { annotations?: Record<string, unknown> } } | null;
 const raw = manifest?.metadata?.annotations?.[annotation];
-const entries = (typeof raw === 'string' ? raw.split(',') : []).map((entry) => {
-  const [key = '', ...rest] = entry.split('=');
-  return { entry, key: key.trim(), value: rest.join('=').trim(), hasSeparator: rest.length > 0 };
+const { items, trailingComma } = splitLikeController(typeof raw === 'string' ? raw : '');
+const entries = items.map((entry) => {
+  const separator = entry.indexOf('=');
+  return separator === -1
+    ? { entry, key: entry.trim(), value: '', hasSeparator: false }
+    : { entry, key: entry.slice(0, separator).trim(), value: entry.slice(separator + 1).trim(), hasSeparator: true };
 });
 const malformed = entries.filter(({ key, hasSeparator }) => !hasSeparator || key === '');
 const attributes = entries.map(({ key, value }) => [key, value] as const);
@@ -34,6 +66,7 @@ const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !==
 const values = new Map(attributes);
 const errors = [
   ...malformed.map(({ entry }) => `${annotation}에 키=값 형식이 아닌 항목 "${entry}"가 있다`),
+  ...(trailingComma ? [`${annotation} 값이 쉼표로 끝난다 — 컨트롤러는 그 쉼표를 마지막 값에 붙여 보낸다`] : []),
   ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
   ...required
     .filter(([key, expected]) => values.get(key) !== expected)
