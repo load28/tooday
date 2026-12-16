@@ -114,11 +114,14 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 
 | 로그 | 의미 |
 | --- | --- |
-| `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 1분 1회) | Redis pub/sub 장애 — 다른 인스턴스로 변경 신호·폐기 알림이 가지 않는다. 같은 인스턴스는 계속 동작 |
-| `sync_broker_heartbeat_failed` (warn, 위 둘과 함께 1분 1회) | 구독 연결이 5초 안에 PING에 답하지 않음(반쯤 열린 연결, T183) — 그 연결을 닫고 새로 붙어 구독을 다시 건다 |
+| `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 이름마다 1분 1회) | Redis pub/sub 장애. 구독 실패는 다른 인스턴스의 변경 신호·폐기 알림을 이 인스턴스가 받지 못한다는 뜻, 발행 실패는 이 인스턴스의 신호·폐기 알림이 다른 인스턴스로 가지 않는다는 뜻. 같은 인스턴스 안의 전달은 계속 동작 |
+| `sync_broker_heartbeat_failed` (warn, 이름마다 1분 1회) | 구독 연결이 5초 안에 PING에 답하지 않음(반쯤 열린 연결, T183) — 그 연결을 닫고 새로 붙어 구독을 다시 건다 |
 | `sync_broker_resubscribed` (info) | 구독 연결 복구 — 로컬 SSE 구독자마다 따라잡기 신호 1회를 0~5초 안의 무작위 시점에 보낸다 |
 | `redis_connection_unresponsive` (warn, 연결마다 상태가 바뀔 때 1번, `connection`·`message`) | 명령 연결(`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`·`sync-publish`·`revoke-sessions`)이 5초 안에 PING에 답하지 않거나 오류로 답함(예: BUSY — 반쯤 열린 연결, PING 뒤 5초 넘게 이어지는 긴 명령, `busy-reply-threshold`를 넘긴 Lua의 BUSY·재시작 직후 LOADING, T184) — 그 연결을 닫고 바로 새로 붙는다. 그동안 그 연결의 명령은 1초 상한 오류 |
 | `redis_connection_recovered` (info, `connection`) | 그 명령 연결이 다시 PING에 답함 |
+
+`sync_broker_*` 경고의 `suppressed`는 같은 이름이 지난 줄 뒤 건너뛴 횟수다. T186 전에는 세 이름이 1분 창 하나를 같이 써서,
+Redis가 멈추면 먼저 난 이름만 보였다(보통 발행 실패에 구독 실패가 가려졌다).
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
 
