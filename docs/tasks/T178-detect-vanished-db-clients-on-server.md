@@ -24,7 +24,7 @@
    네 설정 모두 context가 user라 어느 역할로든 세션에서 설정할 수 있어 인프라 설정은 바꾸지 않는다. 유닉스 소켓 연결에서는 서버가 무시한다.
    마이그레이션 연결은 `settings`로 `client_connection_check_interval` 1000을 더한다(덮어쓰지 않고 합친다).
 2. `postgres.test.ts`: `buildPoolConfig`의 options 문자열, 요청 풀과 마이그레이션 연결 모두 `pg_settings`의 네 값을 고정한다.
-   요청 풀 끊김 확인 0, 마이그레이션 1s 고정은 그대로 둔다. 실제 유실 재현은 root와 iptables가 필요해 CI 테스트로 두지 않고 실측 스크립트로 남긴다.
+   요청 풀 끊김 확인 0, 마이그레이션 1s 고정은 그대로 둔다. 실제 유실 재현은 root와 iptables가 필요해 CI 테스트로 두지 않는다. 실측 방법과 결과는 아래 작업 로그와 50회차 아키텍처 기록에 남긴다.
 3. `job-lock.ts` JSDoc과 `docs/conventions/db-migrations.md`의 범위 문장을 실제 동작에 맞춘다.
 
 값 근거: 60초는 짧은 네트워크 흔들림은 견디고(3번 연속 무응답), 마이그레이션 Job 기한 900초·backoffLimit 3 안에서 다음 시도가 잠금을 이어받는 값이다.
@@ -41,7 +41,7 @@ AWS RDS "Dead connection handling in PostgreSQL", Linux tcp(7) `TCP_USER_TIMEOUT
 - [x] 위 테스트 통과(실제 PostgreSQL)
 - [x] 변이 7개가 모두 실패한다: uto 빠짐, count 빠짐, idle 7200, 합치기 대신 덮어쓰기, 요청 풀에만, 마이그레이션에만, 끊김 확인이 요청 풀로 샘
 - [x] bff 전체 테스트(PG+Redis), typecheck, biome 통과
-- [ ] PR CI 통과(postgres:16에서 새 테스트가 skip 없이 돈다)
+- [x] PR CI 통과(postgres:16에서 새 테스트가 skip 없이 돈다)
 
 ## 대화 기록
 
@@ -55,3 +55,6 @@ AWS RDS "Dead connection handling in PostgreSQL", Linux tcp(7) `TCP_USER_TIMEOUT
   덮어쓰기 1 fail, 요청 풀에만 1 fail, 마이그레이션에만 2 fail, 끊김 확인이 요청 풀로 샘 2 fail.
   이 코드의 풀로 실측(iptables 양방향 DROP): 요청 풀이 잠금을 쥐고 놀던 세션 60.7초, 마이그레이션 연결이 `pg_sleep`을 돌던 세션 61.5초에 사라지고 다른 세션이 잠금을 잡았다.
   DB에 닿지 않을 때 바꾸기 전과 같은 `ECONNREFUSED`를 확인했다. bff 전체 672 pass / 0 skip / 0 fail(PG 16 + Redis), `tsc --noEmit`·biome·lint:deps 통과.
+- 2026-12-16: #191 리뷰 반영(문서만). 리뷰 실측에서 요청 풀이 `pg_sleep(300)`을 돌던 중 사라지면 문장이 `statement_timeout`(10초)으로 끝난 뒤 오류 응답이 확인되지 않아 70.1초에 세션이 끝났다.
+  그래서 `db-migrations.md`의 "문장이 도는 중이면 1초 안에 본다"를 마이그레이션 연결과 요청 풀로 나눠 적고, RDS 기본값 6분을 놀던 연결 기준으로 좁히고 응답을 보내던 연결의 약 15분을 함께 적었다.
+  `job-lock.ts` JSDoc도 같은 범위로 고쳤다. 작업 내용 2번의 "실측 스크립트로 남긴다"는 저장소에 스크립트가 없어 실제로 남긴 곳(작업 로그, 50회차 아키텍처 기록)으로 고쳤다.
