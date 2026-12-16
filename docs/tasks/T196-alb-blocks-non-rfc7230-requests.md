@@ -22,13 +22,14 @@ tooday 영향(아키텍처 평가, 59회차 노트):
 
 - ALB를 지나는 요청은 브라우저의 웹 페이지 요청과 BFF `fetch`·`EventSource`다. SSR은 클러스터 안 `http://bff`(`BFF_INTERNAL_URL`)로
   가서 ALB를 지나지 않는다. ALB 헬스체크는 리스너로 들어오는 요청이 아니다.
-- 표준에서 벗어난 봇·오래된 HTTP 라이브러리, 같은 상위 도메인의 다른 서비스가 굽는 비ASCII 쿠키는 400이 될 수 있다.
+- 표준에서 벗어난 봇·오래된 HTTP 라이브러리, 같은 상위 도메인의 다른 서비스가 굽는 비ASCII 쿠키는 ALB에서 막힐 수 있다.
+  AWS 문서는 응답 코드를 Severe(400)에만 적고, strictest가 막는 Acceptable·Ambiguous의 응답 코드는 적지 않는다.
   프로덕션은 아직 첫 배포 전이라 지금 바꿔도 끊기는 사용자가 없고, 이후는 위 지표로 본다.
 
 ## 작업 내용
 
 - `ingress.yaml`: `load-balancer-attributes` 값 끝에 `routing.http.desync_mitigation_mode=strictest`를 붙인다. 한 줄 그대로다.
-  - AWS Load Balancer Controller v2.8 주석 문서: 이 주석은 `k1=v1,k2=v2` 형식(stringMap)이고, MergeBehavior는 Exclusive이며
+  - AWS Load Balancer Controller 주석 문서(latest): 이 주석은 `k1=v1,k2=v2` 형식(stringMap)이고, MergeBehavior는 Exclusive이며
     "Only attributes defined in the annotation will be updated". 그래서 이 키를 주석에서 지워도 ALB는 `defensive`로 돌아가지 않는다.
     되돌리려면 `=defensive`를 적어야 한다. deployment.md에 이 문장을 남긴다.
 - `scripts/ci/check-alb-request-validation.ts`(새): `bun`으로 돈다. 검사 대상 경로는 인자로 받고 기본은 production `ingress.yaml`이다.
@@ -36,7 +37,8 @@ tooday 영향(아키텍처 평가, 59회차 노트):
      같은 YAML 키가 두 번이면 Bun YAML 파서는 오류 없이 뒤 값만 남긴다(실측). 파서로는 앞 값을 볼 수 없어 이 검사는 텍스트로 둔다.
   2. 값은 `Bun.YAML.parse`로 읽는다. 따옴표 값이 여러 줄에 걸치면 YAML은 한 문자열로 접는다(실측: `'x=1,⏎  y=2'` → `"x=1, y=2"`).
      줄 단위로 읽으면 둘째 줄부터를 놓친다.
-  3. 값을 `,`로 나누고 각 항목을 첫 `=`에서 키와 값으로 나눠 앞뒤 공백을 뗀다. 같은 키가 두 번 이상이면 실패한다.
+  3. 값을 `,`로 나누고 각 항목을 첫 `=`에서 키와 값으로 나눠 앞뒤 공백을 뗀다. `=`가 없는 항목(빈 항목, 끝 쉼표 포함)과 키가 빈
+     항목은 실패한다. 같은 키가 두 번 이상이면 실패한다.
   4. 필수 쌍 `routing.http.desync_mitigation_mode=strictest`, `routing.http.drop_invalid_header_fields.enabled=true`가 없으면 실패한다.
   - 실패는 `::error file=<경로>::<이유>` 형식으로 찍고 exit 1, 통과는 한 줄.
 - `.github/workflows/test.yml`: `Dockerfile base images (Dependabot)` 다음에 `ALB request validation (ingress)` 단계로 돌린다.
@@ -49,8 +51,19 @@ tooday 영향(아키텍처 평가, 59회차 노트):
 
 - `ingress.yaml` 소스만 읽는다. kustomize 오버레이 패치로 이 주석을 덮는 경우는 보지 않는다. 지금 production `kustomization.yaml`의
   패치 대상은 Service `bff`·`web`, NetworkPolicy `bff-ingress`뿐이다.
-- 항목의 앞뒤 공백을 떼는 것은 이 검사의 읽기 방식이다. 컨트롤러가 공백을 어떻게 다루는지는 소스를 읽지 못해 확인하지 않았다
-  (GitHub 페이지를 읽는 도구가 한도에 걸림). 그래서 `ingress.yaml` 값은 공백 없이 한 줄로 둔다.
+- 이 검사의 읽기 규칙은 컨트롤러 `pkg/annotations/parser.go`의 `ParseStringMapAnnotation`에 맞춘다. 읽은 소스는 Go 모듈 프록시의
+  main 커밋 `00935c006a2b`(2026-07-14, 차트 3.4.2)이고, 리뷰는 v3.2.0 소스로 같은 결과를 확인했다. `deploy/terraform/addons.tf`는
+  차트 버전을 고정하지 않아 설치 시점의 최신 차트가 깔린다.
+  - 항목은 `splitKeyValuePairs`로 나누고 키·값의 앞뒤 공백을 각각 뗀다(이 검사와 같다). 같은 키는 뒤 값이 덮는다.
+  - `=`가 없는 항목과 키가 빈 항목은 `failed to parse stringMap annotation` 오류이고, `buildIngressLoadBalancerAttributes`가 이 오류를
+    그대로 돌려줘 ALB 속성이 바뀌지 않는다. 쉼표 뒤가 비어 있으면(끝 쉼표) 쉼표를 앞 값에 붙여 `strictest,`가 AWS로 간다.
+    이 검사는 세 경우를 모두 실패로 본다.
+  - 컨트롤러의 `\` 이스케이프와 "쉼표 뒤 나머지에 `=`가 하나도 없으면 그 나머지를 한 항목으로 남긴다" 규칙은 이 검사가 따르지 않는다.
+    지금 값에는 둘 다 없고, 이스케이프가 필수 키·값에 들어가면 검사는 실패 쪽으로 닫힌다(리뷰 하네스).
+- 컨트롤러는 IngressClassParams의 `loadBalancerAttributes`를 주석보다 우선한다(`pkg/ingress/model_build_load_balancer_attributes.go`,
+  `MergeStringMap(ingClassAttributes, ingGroupAttributes)`는 앞 맵의 키를 먼저 넣는다). 저장소에는 IngressClassParams가 없고, 차트는
+  `ingressClassParams.spec: {}`로 빈 IngressClassParams를 만들되 spec이 비면 IngressClass `alb`가 참조하지 않는다(차트 템플릿
+  `ingressclass.yaml`). `addons.tf`는 이 값을 바꾸지 않는다.
 
 기각한 대안:
 
@@ -64,7 +77,7 @@ tooday 영향(아키텍처 평가, 59회차 노트):
 
 - [x] `ingress.yaml`에 `routing.http.desync_mitigation_mode=strictest`
 - [x] 검사가 main(b8f5f5b) 상태에서 실패하고 이 변경에서 통과한다
-- [x] 입력 변이 13개가 기대대로 끝나고, 검사 자체를 절반만 고친 변이 5개가 각각 입력 변이 하나 이상에서 틀린다
+- [x] 입력 변이 19개가 기대대로 끝나고, 검사 자체를 절반만 고친 변이 8개가 각각 입력 변이 하나 이상에서 틀린다
 - [x] biome, tsc(strict, @types/bun) 통과
 - [ ] 머지 뒤: Argo 동기화 다음 `aws elbv2 describe-load-balancer-attributes`에 `strictest`, 첫 트래픽 뒤 NonCompliant 지표 확인
 
@@ -97,4 +110,9 @@ tooday 영향(아키텍처 평가, 59회차 노트):
     중복 `monitor` → 실패. 따옴표로 감싼 키 → 통과.
   - 검사 변이: 중복 검사 제거 → `monitor`가 앞에 있는 중복을 통과시킴. 줄 수 검사 제거 → 앞 줄 `monitor`를 놓침. 공백 떼기 제거,
     값을 첫 줄에서만 읽기 → 접힌 값 두 경우를 틀림. 필수 쌍에서 drop_invalid 제거 → 그 쌍 삭제를 통과시킴.
+  - `bunx biome check`, `tsc --strict --types bun` 통과.
+- 2026-12-16: 아키텍처 대조·리뷰(#208) 반영. 검사가 `=` 없는 항목·빈 항목·끝 쉼표·빈 키를 실패로 본다(컨트롤러가 거부하거나
+  `strictest,`를 보내는 값). 문서의 "400으로 막는다"를 "막는다"로 고치고, 컨트롤러 소스 근거·IngressClassParams 범위를 적었다.
+  - 입력 변이 추가: 끝 `,foo`, `, =x`, 끝 쉼표, 빈 항목 `,,`, 가운데 `junk` → 실패. 항목 사이 공백 → 통과.
+  - 검사 변이 추가: 형식 검사 제거 → 위 다섯 입력 모두 통과시킴. `=` 검사만 남김 → 빈 키 통과. 빈 키 검사만 남김 → `junk` 통과.
   - `bunx biome check`, `tsc --strict --types bun` 통과.

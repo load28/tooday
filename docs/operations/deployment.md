@@ -87,8 +87,8 @@ Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스�
 | `BFF_EXPECTED_REPLICAS` | HPA 최소값. Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065) |
 | `BFF_PUBLIC_URL`·`BFF_INTERNAL_URL` | 웹이 실행 시 읽는 BFF 주소(T058) |
 | ALB `idle_timeout=60` | SSE ping 25초, BFF keep-alive 75초 사이(T056) |
-| ALB `routing.http.desync_mitigation_mode=strictest` | RFC 7230을 지키지 않는 요청(AWS 분류 Acceptable·Ambiguous·Severe)은 ALB가 400으로 막고 Pod에 넘기지 않는다. 기본 `defensive`는 Acceptable·Ambiguous를 Pod까지 넘긴다(T196) |
-| ALB `routing.http.drop_invalid_header_fields.enabled=true` | 유효하지 않은 헤더 필드는 ALB가 지우고 Pod에 넘긴다. 기본 `false`는 그대로 넘긴다 |
+| ALB `routing.http.desync_mitigation_mode=strictest` | RFC 7230을 지키지 않는 요청(AWS 분류 Acceptable·Ambiguous·Severe)은 ALB가 막고 Pod에 넘기지 않는다. 기본 `defensive`는 Acceptable·Ambiguous를 Pod까지 넘긴다(T196) |
+| ALB `routing.http.drop_invalid_header_fields.enabled=true` | 유효하지 않은 헤더 필드는 ALB가 지운 뒤 요청을 넘긴다. 기본 `false`는 그대로 넘긴다 |
 | 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
 
 ALB 두 속성은 CI(`scripts/ci/check-alb-request-validation.ts`)가 `ingress.yaml`의 `load-balancer-attributes` 값에서 확인한다.
@@ -157,7 +157,7 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 
 ## 경보 권장
 
-- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 400으로 막는다)
+- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함), `auth_refresh_reuse_detected`,

@@ -19,17 +19,20 @@ const keyLines = source.split('\n').filter((line) => annotationKeyLine.test(line
 if (keyLines !== 1) fail([`${annotation} 키가 정확히 한 줄이어야 한다(${keyLines}줄)`]);
 
 const manifest = Bun.YAML.parse(source) as { metadata?: { annotations?: Record<string, unknown> } } | null;
-const value = manifest?.metadata?.annotations?.[annotation];
-const attributes = (typeof value === 'string' ? value.split(',') : []).map((pair) => {
-  const [key = '', ...rest] = pair.split('=');
-  return [key.trim(), rest.join('=').trim()] as const;
+const raw = manifest?.metadata?.annotations?.[annotation];
+const entries = (typeof raw === 'string' ? raw.split(',') : []).map((entry) => {
+  const [key = '', ...rest] = entry.split('=');
+  return { entry, key: key.trim(), value: rest.join('=').trim(), hasSeparator: rest.length > 0 };
 });
+const malformed = entries.filter(({ key, hasSeparator }) => !hasSeparator || key === '');
+const attributes = entries.map(({ key, value }) => [key, value] as const);
 
 const keys = attributes.map(([key]) => key);
 const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
 const values = new Map(attributes);
 const errors = [
-  ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — ALB에 어느 값이 적용될지 소스로 알 수 없다`),
+  ...malformed.map(({ entry }) => `${annotation}에 키=값 형식이 아닌 항목 "${entry}"가 있다`),
+  ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
   ...required
     .filter(([key, expected]) => values.get(key) !== expected)
     .map(([key, expected]) => `${annotation}에 ${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),
