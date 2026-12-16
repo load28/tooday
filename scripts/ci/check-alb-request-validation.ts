@@ -20,6 +20,8 @@ const annotationKeyLine = /^\s*["']?alb\.ingress\.kubernetes\.io\/load-balancer-
 const keyLines = source.split('\n').filter((line) => annotationKeyLine.test(line)).length;
 if (keyLines !== 1) fail([`${annotation} 키가 정확히 한 줄이어야 한다(${keyLines}줄)`]);
 
+const trimSpaceLikeGo = (text: string): string => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+
 const splitLikeController = (value: string): { items: string[]; trailingComma: boolean } => {
   const items: string[] = [];
   let current = '';
@@ -30,12 +32,12 @@ const splitLikeController = (value: string): { items: string[]; trailingComma: b
       current += value[index + 1];
       index++;
     } else if (char === ',') {
-      const remaining = value.slice(index + 1).trim();
+      const remaining = trimSpaceLikeGo(value.slice(index + 1));
       if (remaining.includes('=')) {
-        items.push(current.trim());
+        items.push(trimSpaceLikeGo(current));
         current = '';
       } else if (remaining.length > 0) {
-        items.push(current.trim(), remaining);
+        items.push(trimSpaceLikeGo(current), remaining);
         return { items, trailingComma };
       } else {
         current += char;
@@ -45,7 +47,7 @@ const splitLikeController = (value: string): { items: string[]; trailingComma: b
       current += char;
     }
   }
-  if (current.length > 0) items.push(current.trim());
+  if (current.length > 0) items.push(trimSpaceLikeGo(current));
   return { items, trailingComma };
 };
 
@@ -55,8 +57,13 @@ const { items, trailingComma } = splitLikeController(typeof raw === 'string' ? r
 const entries = items.map((entry) => {
   const separator = entry.indexOf('=');
   return separator === -1
-    ? { entry, key: entry.trim(), value: '', hasSeparator: false }
-    : { entry, key: entry.slice(0, separator).trim(), value: entry.slice(separator + 1).trim(), hasSeparator: true };
+    ? { entry, key: trimSpaceLikeGo(entry), value: '', hasSeparator: false }
+    : {
+        entry,
+        key: trimSpaceLikeGo(entry.slice(0, separator)),
+        value: trimSpaceLikeGo(entry.slice(separator + 1)),
+        hasSeparator: true,
+      };
 });
 const malformed = entries.filter(({ key, hasSeparator }) => !hasSeparator || key === '');
 const attributes = entries.map(({ key, value }) => [key, value] as const);

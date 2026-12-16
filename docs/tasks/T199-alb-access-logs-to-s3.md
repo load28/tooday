@@ -57,15 +57,23 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
       나머지가 비어 있지 않은데 `=`가 없으면 지금 항목과 나머지를 두 항목으로 두고 멈춘다(나머지는 `=`가 없어 형식 오류).
       나머지가 비어 있으면(끝 쉼표) 쉼표를 지금 값에 붙인다("Empty after comma, add comma to current").
     - 각 항목은 `ParseStringMapAnnotation`처럼 첫 `=`에서 나눠 키·값의 앞뒤 공백을 뗀다.
+  - 공백 떼기도 컨트롤러와 같게 한다(리뷰 #211 재확인). 컨트롤러는 Go `strings.TrimSpace`를 쓴다: "TrimSpace returns a slice
+    (substring) of the string s, with all leading and trailing white space removed, as defined by Unicode." 그 판정은
+    `unicode.IsSpace`다: "IsSpace reports whether the rune is a space character as defined by Unicode's White Space property"
+    (Go 1.27.5 `src/strings/strings.go`, `src/unicode/graphic.go`). JS `trim()`은 ECMA-262 TrimString대로 "The definition of white space
+    is the union of WhiteSpace and LineTerminator."라 U+FEFF를 떼고 U+0085는 남긴다. Go는 반대다. 그래서 `strictest` 뒤나 키 앞에
+    U+FEFF가 붙은 값을 `trim()`을 쓰던 검사는 통과시키고, 컨트롤러는 그대로 ELB에 보낸다. 검사는 `trimSpaceLikeGo`로 Unicode
+    White_Space 집합(`/\p{White_Space}/u`)을 앞뒤에서 뗀다.
   - 이전 검사(T196)는 `,`로만 나눠, 다른 항목 값에 `\,`를 넣어 필수 쌍을 숨긴 입력을 통과시켰다. 리뷰가 찾은 세 입력:
     `bucket=b\,routing.http.desync_mitigation_mode=strictest`(컨트롤러는 strictest를 bucket 값으로 읽음),
     `bucket=b\,access_logs.s3.enabled=true`(enabled가 빠짐), `bucket=\ `(이스케이프한 공백이 떼어져 bucket이 빈 값).
   - 검사가 컨트롤러보다 엄한 규칙 두 가지는 그대로 둔다: 같은 키 두 번(컨트롤러는 뒤 값으로 덮음), 끝 쉼표(컨트롤러는 쉼표를 마지막 값에
     붙여 AWS로 보냄). 끝 쉼표는 이제 나누기 결과에서 직접 판단한다 — `=` 없는 항목으로 잡던 이전 방식은 컨트롤러 규칙에서는 성립하지 않는다.
   - 기존 형식 검사(키 줄 하나, `=` 없음·빈 키 실패)는 그대로다.
-  - 한계: JS 문자열은 UTF-16 단위, Go는 바이트 단위로 돈다. ASCII만 쓰는 지금 값에서는 같다. `trim()`과 Go `strings.TrimSpace`의
-    공백 집합도 ASCII 공백에서는 같다. bucket 값은 비어 있지 않은지만 보고 S3 버킷 이름 규칙은 보지 않는다(값 끝의 홀로 남은 `\`처럼
-    컨트롤러가 그대로 보내는 값은 AWS가 거부한다).
+  - JS 문자열은 UTF-16 단위, Go는 바이트 단위로 돌지만 결과는 모든 입력에서 같다. 나누는 기준 문자(`\`, `,`, `=`)가 모두 ASCII이고,
+    `\` 뒤가 여러 바이트 글자면 Go는 첫 바이트를 넣고 나머지 바이트를 이어 붙여 같은 글자가 된다(리뷰가 한글·이모지로 확인, 변이 I19).
+  - 한계: bucket 값은 비어 있지 않은지만 보고 S3 버킷 이름 규칙은 보지 않는다(값 끝의 홀로 남은 `\`처럼 컨트롤러가 그대로 보내는 값은
+    AWS가 거부한다).
 - `docs/operations/deployment.md`: 자리표시자 목록, 필수 운영 설정 표, "ALB 세 속성" 문장(enabled는 정확한 값, bucket은 값만),
   "ALB 액세스 로그" 절(적용 순서, 버킷, 보관, 담기는 것, 한계), 경보 권장 줄에 막은 이유 확인처.
 
@@ -144,4 +152,13 @@ T196부터 ALB는 `routing.http.desync_mitigation_mode=strictest`로 RFC 7230을
   - 입력 변이 추가(모두 기대대로): 리뷰 입력 3개 → 실패, 끝 쉼표 → 실패, 이스케이프한 쉼표로 끝남 → 통과(컨트롤러가 쉼표를 bucket 값으로 받음).
   - 검사 변이 추가: 이스케이프 처리 제거 → 리뷰 입력 3개를 통과시키고 이스케이프한 쉼표로 끝나는 값을 실패시킴. 끝 쉼표 오류 제거 → 끝 쉼표를 통과시킴.
     기존 검사 변이 3개도 각각 입력 하나 이상에서 틀린다.
+  - `bunx biome check .`, `tsc --strict --types bun` 통과.
+- 2026-12-16: 리뷰(#211) 재확인 반영. 검사의 앞뒤 공백 떼기 여섯 곳을 `trim()`에서 Go `strings.TrimSpace`와 같은 집합(`trimSpaceLikeGo`)으로
+  바꿨다.
+  - 나란히 비교: 무작위 변형 재료에 U+FEFF, U+0085, U+00A0, U+3000, U+2028, U+200B, 한글, 이모지, `\` + 이모지를 더했다. 시드 199·11·23
+    각 1503건에서 이 변경은 불일치 0, 0037d73의 검사(`trim()`)는 30·29·23건(U+FEFF가 붙은 필수 쌍을 통과시키고, U+0085가 붙은 값을
+    실패시킴).
+  - 입력 변이 추가(모두 기대대로): `strictest` 뒤 U+FEFF → 실패, enabled 키 앞 U+FEFF → 실패, `strictest` 뒤 U+0085 → 통과,
+    `bucket=` U+0085만 → 실패, bucket 값에 한글·이모지·이스케이프 → 통과.
+  - 검사 변이 추가: `trim()`으로 되돌림 → 위 U+FEFF·U+0085 입력 4개에서 틀린다.
   - `bunx biome check .`, `tsc --strict --types bun` 통과.
