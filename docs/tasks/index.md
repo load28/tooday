@@ -206,3 +206,4 @@
 | T183 | [Redis 구독 연결이 응답하지 않으면 PING으로 알아차리고 다시 붙는다](T183-detect-dead-redis-subscriber-with-ping.md) | 중간 | ✅ 완료 |
 | T184 | [Redis 명령 연결이 응답하지 않으면 PING으로 알아차리고 다시 붙는다](T184-detect-unresponsive-redis-command-connection-with-ping.md) | 중간 | ✅ 완료 |
 | T185 | [DB 서버가 사라지면 BFF 쪽 연결도 keepalive로 알아차린다](T185-enable-client-keepalive-on-postgres-connections.md) | 중간 | ✅ 완료 |
+| T187 | [로컬 redis-server 부산물이 커밋되지 않게 무시 목록에 넣는다](T187-ignore-local-redis-persistence-files.md) | 낮음 | ✅ 완료 |
