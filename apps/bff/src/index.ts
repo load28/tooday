@@ -9,7 +9,7 @@ import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/mod
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
-import { loadConfig, productionConfigWarnings } from '#bff/platform/config';
+import { loadConfig, loadLogFormat, productionConfigWarnings } from '#bff/platform/config';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { lockedJobRunner } from '#bff/platform/db/job-lock';
 import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
@@ -24,10 +24,10 @@ import { loadRuntimeConfig } from '#bff/platform/runtime-config';
 import { createShutdown } from '#bff/platform/shutdown';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
+const logger = createLogger(loadLogFormat());
+exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 const config = loadConfig();
 const runtime = loadRuntimeConfig();
-const logger = createLogger(config.logFormat);
-exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 for (const warning of productionConfigWarnings()) {
   logger.warn('config_warning', { code: warning.code, detail: warning.message });
 }

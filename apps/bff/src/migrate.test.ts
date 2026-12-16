@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 async function runMigrate(env: Record<string, string>) {
-  const { DATABASE_URL: _inherited, ...base } = process.env;
+  const { DATABASE_URL: _inheritedUrl, BFF_LOG_FORMAT: _inheritedFormat, ...base } = process.env;
   const child = Bun.spawn(['bun', 'src/migrate.ts'], {
     cwd: `${import.meta.dir}/..`,
     env: { ...base, ...env },
@@ -39,5 +39,17 @@ describe('마이그레이션 진입점 — 로거를 만든 뒤 설정 오류', 
       message: 'process_fatal_error',
       field_message: 'DATABASE_URL은 프로덕션에서 필수다.',
     });
+  });
+});
+
+describe('마이그레이션 진입점 — 로그 형식', () => {
+  it('BFF_LOG_FORMAT이 프로덕션 기본(JSON)보다 앞선다', async () => {
+    const { exitCode, lines } = await runMigrate({ NODE_ENV: 'production', BFF_LOG_FORMAT: 'pretty' });
+
+    expect(exitCode).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith(
+      '[error] process_fatal_error origin=unhandledRejection message=DATABASE_URL은 프로덕션에서 필수다. stack=ConfigError:',
+    );
   });
 });

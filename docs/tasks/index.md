@@ -216,3 +216,4 @@
 | T193 | [로그용 오류 메시지 변환이 어떤 값에도 문자열을 돌려준다](T193-make-error-message-total.md) | 중간 | ✅ 완료 |
 | T194 | [처리되지 않은 오류는 구조화된 한 줄을 남기고 끝낸다](T194-log-fatal-errors-as-one-line.md) | 중간 | ✅ 완료 |
 | T195 | [로그 필드 값을 JSON으로 직렬화되는 타입으로 계약한다](T195-type-log-fields-as-json-values.md) | 낮음 | ✅ 완료 |
+| T197 | [기동 설정 오류도 process_fatal_error 한 줄로 끝낸다](T197-log-config-errors-as-fatal-line.md) | 중간 | ✅ 완료 |
