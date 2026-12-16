@@ -1,41 +1,28 @@
 import type { RedisClient } from 'bun';
+import { createThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import { RedisRateLimiter } from '#bff/platform/rate-limit/redis';
 
-const BACKEND_ERROR_LOG_INTERVAL_MS = 60 * 1000;
-
 /**
- * 장애 경고 로그를 intervalMs에 한 번만 내보낸다(스펙 v1.1: 1분 1회) — Redis가 죽으면
+ * 장애 경고 로그를 1분에 한 번만 내보낸다(스펙 v1.1: 1분 1회) — Redis가 죽으면
  * 모든 요청이 실패하므로 그대로 찍으면 로그가 폭주한다. 그 사이 건너뛴 횟수를 함께 남긴다.
  */
 export function throttleBackendErrorLog({
   logger,
-  intervalMs = BACKEND_ERROR_LOG_INTERVAL_MS,
-  now = Date.now,
+  now,
 }: {
   logger: Pick<Logger, 'warn'>;
-  intervalMs?: number;
   now?: () => number;
 }): (error: unknown, mode: string) => void {
-  let lastLoggedAt = Number.NEGATIVE_INFINITY;
-  let suppressed = 0;
-  return (error, mode) => {
-    const current = now();
-    if (current - lastLoggedAt < intervalMs) {
-      suppressed += 1;
-      return;
-    }
-    lastLoggedAt = current;
-    logger.warn('rate_limit_backend_error', {
+  const warn = createThrottledWarn<'rate_limit_backend_error'>({ logger, now });
+  return (error, mode) =>
+    warn('rate_limit_backend_error', {
       fallback: mode,
-      suppressed,
       message: error instanceof Error ? error.message : String(error),
     });
-    suppressed = 0;
-  };
 }
 
 export type RateLimitBackend = 'redis' | 'memory';
@@ -55,7 +42,7 @@ export function createRateLimiters({
   logger,
   expectedReplicas = 1,
 }: {
-  redis: RedisClient | null;
+  redis: Pick<RedisClient, 'send'> | null;
   logger: Pick<Logger, 'warn'>;
   /** T065: Redis 장애 때 메모리 대체 한도를 나눌 예상 Pod 수 */
   expectedReplicas?: number;
