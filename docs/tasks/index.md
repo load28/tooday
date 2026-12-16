@@ -215,3 +215,4 @@
 | T192 | [PING 상한은 그 PING을 보낸 연결에만 작용한다](T192-close-only-the-connection-that-missed-ping.md) | 중간 | ✅ 완료 |
 | T193 | [로그용 오류 메시지 변환이 어떤 값에도 문자열을 돌려준다](T193-make-error-message-total.md) | 중간 | ✅ 완료 |
 | T194 | [처리되지 않은 오류는 구조화된 한 줄을 남기고 끝낸다](T194-log-fatal-errors-as-one-line.md) | 중간 | ✅ 완료 |
+| T195 | [로그 필드 값을 JSON으로 직렬화되는 타입으로 계약한다](T195-type-log-fields-as-json-values.md) | 낮음 | ✅ 완료 |

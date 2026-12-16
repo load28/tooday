@@ -3,10 +3,13 @@ import { createMiddleware } from 'hono/factory';
 export type LogFormat = 'json' | 'pretty';
 export type LogLevel = 'info' | 'warn' | 'error';
 
+export type LogFieldValue = string | number | boolean | null | undefined | readonly string[];
+export type LogFields = Record<string, LogFieldValue>;
+
 export interface Logger {
-  info(message: string, fields?: Record<string, unknown>): void;
-  warn(message: string, fields?: Record<string, unknown>): void;
-  error(message: string, fields?: Record<string, unknown>): void;
+  info(message: string, fields?: LogFields): void;
+  warn(message: string, fields?: LogFields): void;
+  error(message: string, fields?: LogFields): void;
 }
 
 /**
@@ -38,14 +41,8 @@ export const LOG_INSTANCE: string = process.env.HOSTNAME?.trim() || `local-${cry
  * JSON 로그 레코드. 호출자 필드가 예약 키(level·time·message·instance)를 덮어써
  * 로그 레벨·이벤트명을 위조하지 못하게, 충돌 키는 `field_` 접두사로 보존한다.
  */
-export function buildLogRecord(
-  level: LogLevel,
-  message: string,
-  fields: Record<string, unknown>,
-  time: string,
-  instance?: string,
-): Record<string, unknown> {
-  const safe: Record<string, unknown> = {};
+export function buildLogRecord(level: LogLevel, message: string, fields: LogFields, time: string, instance?: string): LogFields {
+  const safe: LogFields = {};
   for (const [key, value] of Object.entries(fields)) {
     safe[RESERVED_LOG_KEYS.has(key) ? `field_${key}` : key] = value;
   }
@@ -58,7 +55,7 @@ function escapeLineBreaks(value: string): string {
 }
 
 /** pretty 포맷 한 줄 — 메시지·키·값 모두 개행을 이스케이프한다. */
-export function renderPrettyLine(level: LogLevel, message: string, fields: Record<string, unknown>): string {
+export function renderPrettyLine(level: LogLevel, message: string, fields: LogFields): string {
   const rendered = Object.entries(fields)
     .map(
       ([key, value]) =>
@@ -69,7 +66,7 @@ export function renderPrettyLine(level: LogLevel, message: string, fields: Recor
 }
 
 export function createLogger(format: LogFormat): Logger {
-  const write = (level: LogLevel, message: string, fields: Record<string, unknown> = {}) => {
+  const write = (level: LogLevel, message: string, fields: LogFields = {}) => {
     const emit = level === 'error' ? console.error : console.log;
     if (format === 'json') {
       emit(JSON.stringify(buildLogRecord(level, message, fields, new Date().toISOString(), LOG_INSTANCE)));

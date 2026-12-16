@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import { createThrottledWarn } from '#bff/platform/log-throttle';
+import type { LogFields } from '#bff/platform/logging';
 
 function throttled(intervalMs?: number) {
-  const logs: { event: string; fields: Record<string, unknown> | undefined }[] = [];
+  const logs: { event: string; fields: LogFields | undefined }[] = [];
   const clock = { now: 0 };
   const warn = createThrottledWarn<'a' | 'b'>({
     logger: { warn: (event, fields) => logs.push({ event, fields }) },
     intervalMs,
     now: () => clock.now,
   });
-  const at = (now: number, event: 'a' | 'b', fields: Record<string, unknown> = { message: 'x' }) => {
+  const at = (now: number, event: 'a' | 'b', fields: LogFields = { message: 'x' }) => {
     clock.now = now;
     warn(event, fields);
   };
@@ -93,5 +94,16 @@ describe('createThrottledWarn', () => {
     at(999, 'a');
     at(1_000, 'a');
     expect(logs.map((log) => log.fields?.suppressed)).toEqual([0, 1]);
+  });
+});
+
+describe('ThrottledWarn — 로그 필드 타입 (T195)', () => {
+  it('JSON.stringify가 던지는 값과 unknown 레코드는 컴파일에서 거부한다', () => {
+    const warn = createThrottledWarn<'a'>({ logger: { warn: () => {} } });
+    const unknownRecord: Record<string, unknown> = { message: 'x' };
+    // @ts-expect-error
+    warn('a', { n: 1n });
+    // @ts-expect-error
+    warn('a', unknownRecord);
   });
 });
