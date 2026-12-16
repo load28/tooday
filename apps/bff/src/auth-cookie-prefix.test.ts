@@ -57,7 +57,12 @@ function setup() {
     logRequests: false,
     isProduction: false,
     bodyLimitBytes: 100 * 1024,
-    pgTimeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+    pgTimeouts: {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+    },
     quotas: DEFAULT_USER_QUOTAS,
     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,

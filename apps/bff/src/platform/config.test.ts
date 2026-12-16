@@ -154,11 +154,29 @@ describe('loadConfig — 숫자 env', () => {
       statementTimeoutMs: 10_000,
       idleInTransactionTimeoutMs: 10_000,
       connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
       idleTimeoutMs: 30_000,
       maxLifetimeSeconds: 1_800,
     });
     expect(loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '3000' }).pgTimeouts.statementTimeoutMs).toBe(3000);
     expect(loadConfig({ BFF_PG_MAX_LIFETIME_SECONDS: '600' }).pgTimeouts.maxLifetimeSeconds).toBe(600);
+  });
+
+  it('DB 응답 상한(T182)은 기본 30초, env로 조정하고 statement 상한 이하면 기동하지 않는다', () => {
+    expect(loadConfig({ BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: '45000' }).pgTimeouts.queryResponseTimeoutMs).toBe(45_000);
+    expect(
+      loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '20000', BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: '20001' }).pgTimeouts
+        .queryResponseTimeoutMs,
+    ).toBe(20_001);
+    for (const response of ['20000', '5000']) {
+      expect(() => loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '20000', BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: response })).toThrow(
+        'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS는 BFF_PG_STATEMENT_TIMEOUT_MS보다 커야 한다',
+      );
+    }
+    expect(() => loadConfig({ BFF_PG_STATEMENT_TIMEOUT_MS: '40000' })).toThrow('BFF_PG_QUERY_RESPONSE_TIMEOUT_MS');
+    for (const invalid of ['0', 'abc', '-1']) {
+      expect(() => loadConfig({ BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: invalid })).toThrow(ConfigError);
+    }
   });
 });
 

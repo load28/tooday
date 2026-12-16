@@ -3,6 +3,7 @@ import { type Kysely, sql } from 'kysely';
 import { loadConfig } from '#bff/platform/config';
 import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
 import { MIGRATION_LOCK_NAME, pendingMigrations } from '#bff/platform/db/migrate';
+import { DatabaseResponseTimeoutError } from '#bff/platform/db/pool-lease';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
@@ -73,7 +74,12 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
     const db = createPostgresDatabase({
       url: pgTestUrl,
       poolSize: 1,
-      timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      timeouts: {
+        statementTimeoutMs: 200,
+        idleInTransactionTimeoutMs: 10_000,
+        connectTimeoutMs: 5_000,
+        queryResponseTimeoutMs: 30_000,
+      },
       logger: silentLogger,
     });
     try {
@@ -107,7 +113,12 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
   });
 
   it('요청 풀과 마이그레이션 연결 모두 사라진 클라이언트를 약 60초 뒤 끊도록 서버 소켓에 상한을 건다', async () => {
-    const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+    const timeouts = {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+    };
     const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts, logger: silentLogger });
     const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
     try {
@@ -214,7 +225,7 @@ async function runDisconnectScenario(createDatabase: string, scenario: string): 
         import pg from 'pg';
         import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
         const url = ${JSON.stringify(pgTestUrl)};
-        const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+        const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
         const logs = [];
         const print = (line) => console.log(JSON.stringify(line));
         const logger = {
@@ -353,6 +364,100 @@ describe('서버가 연결을 끊을 때 (T180, PostgreSQL)', () => {
   }
 });
 
+async function backendPid(db: Kysely<DatabaseSchema>): Promise<number> {
+  const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(db);
+  const pid = rows[0]?.pid;
+  if (pid === undefined) throw new Error('no backend pid');
+  return pid;
+}
+
+async function waitUntilSleeping(admin: Kysely<DatabaseSchema>, pid: number, query: string): Promise<void> {
+  const sleeping = async () => {
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from pg_stat_activity where pid = ${pid} and state = 'active' and query = ${query}
+    `.execute(admin);
+    return rows[0]?.n === 1;
+  };
+  while (!(await sleeping())) await Bun.sleep(10);
+}
+
+// T182: 빌려 간 연결이 응답하지 않거나 세션이 끝나면 반납 때 버리고, 다음 요청은 새 연결로 한다.
+describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', () => {
+  beforeAll(() => testDatabase().then(() => {}));
+
+  it('요청 풀: 응답 상한을 넘긴 쿼리는 DatabaseResponseTimeoutError로 끝나고, 그 연결은 버려져 다음 쿼리는 새 연결로 한다', async () => {
+    const admin = await testDatabase();
+    const db = createPostgresDatabase({
+      url: pgTestUrl,
+      poolSize: 1,
+      timeouts: {
+        statementTimeoutMs: 50_000,
+        idleInTransactionTimeoutMs: 10_000,
+        connectTimeoutMs: 5_000,
+        queryResponseTimeoutMs: 300,
+      },
+      logger: silentLogger,
+    });
+    let before: number | undefined;
+    try {
+      before = await backendPid(db);
+      const failure = await rejectionOf(sql`select pg_sleep(5)`.execute(db));
+      expect(failure).toBeInstanceOf(DatabaseResponseTimeoutError);
+      const after = await backendPid(db);
+      expect(after).not.toBe(before);
+    } finally {
+      if (before !== undefined) await sql`select pg_terminate_backend(${before})`.execute(admin);
+      await db.destroy();
+    }
+  }, 10_000);
+
+  it('요청 풀: 도는 쿼리의 세션이 끝나면 오류는 severity FATAL·57P01이고, 소켓 닫힘을 기다리지 않고 반납해도 연결은 버려진다', async () => {
+    const admin = await testDatabase();
+    const db = createPostgresDatabase({
+      url: pgTestUrl,
+      poolSize: 1,
+      timeouts: {
+        statementTimeoutMs: 10_000,
+        idleInTransactionTimeoutMs: 10_000,
+        connectTimeoutMs: 5_000,
+        queryResponseTimeoutMs: 30_000,
+      },
+      logger: silentLogger,
+    });
+    try {
+      let before: number | undefined;
+      const failure = await db.connection().execute(async (conn) => {
+        const pid = await backendPid(conn);
+        before = pid;
+        const sleeping = rejectionOf(sql`select pg_sleep(30)`.execute(conn));
+        await waitUntilSleeping(admin, pid, 'select pg_sleep(30)');
+        await sql`select pg_terminate_backend(${pid})`.execute(admin);
+        return sleeping;
+      });
+      expect(failure).toMatchObject({ severity: 'FATAL', code: '57P01' });
+      expect(await backendPid(db)).not.toBe(before);
+    } finally {
+      await db.destroy();
+    }
+  }, 10_000);
+
+  it('마이그레이션 연결: 응답 상한이 든 설정을 받아도 상한 없이 끝까지 기다린다', async () => {
+    const timeouts = {
+      statementTimeoutMs: 200,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 300,
+    };
+    const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
+    try {
+      const { rows } = await sql<{ done: number }>`select 1 as done from pg_sleep(1)`.execute(migration);
+      expect(rows).toEqual([{ done: 1 }]);
+    } finally {
+      await migration.destroy();
+    }
+  }, 10_000);
+});
+
 describe('pendingMigrations (T057)', () => {
   beforeAll(() => testDatabase().then(() => {}));
 
@@ -360,7 +465,12 @@ describe('pendingMigrations (T057)', () => {
     const db = createPostgresDatabase({
       url: pgTestUrl,
       poolSize: 1,
-      timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+      timeouts: {
+        statementTimeoutMs: 10_000,
+        idleInTransactionTimeoutMs: 10_000,
+        connectTimeoutMs: 5_000,
+        queryResponseTimeoutMs: 30_000,
+      },
       logger: silentLogger,
     });
     try {

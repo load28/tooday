@@ -91,6 +91,11 @@ export interface PgTimeoutsConfig {
   idleInTransactionTimeoutMs: number;
   /** 풀에서 연결을 얻기까지 기다리는 상한(ms) — pg `connectionTimeoutMillis` */
   connectTimeoutMs: number;
+  /**
+   * T182: 빌려 간 연결에서 쿼리 하나의 응답을 기다리는 상한(ms). 넘기면 그 쿼리는 실패하고 연결은 반납 때 버린다.
+   * statementTimeoutMs보다 커야 한다 — 서버가 문장을 끊는 것보다 먼저 연결을 버리지 않게.
+   */
+  queryResponseTimeoutMs: number;
   /** T061: 쓰지 않는 연결을 풀에서 닫는 시간(ms) — pg `idleTimeoutMillis`. 기본 30초. */
   idleTimeoutMs?: number;
   /**
@@ -398,6 +403,34 @@ function loadEmailHashSecret(env: Record<string, string | undefined>, isProducti
   return raw;
 }
 
+/**
+ * T182: 응답 상한 기본 30초 — HikariCP "Rapid Recovery" 권장(가장 긴 문장의 2~3배 또는 30초 중 긴 쪽).
+ * 문장 상한 기본 10초의 3배다.
+ */
+export const DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS = 30 * SECOND_MS;
+
+function loadPgTimeouts(env: Record<string, string | undefined>): PgTimeoutsConfig {
+  const statementTimeoutMs = readPositiveNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS);
+  const queryResponseTimeoutMs = readPositiveNumber(
+    env,
+    'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS',
+    DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,
+  );
+  if (queryResponseTimeoutMs <= statementTimeoutMs) {
+    throw new ConfigError(
+      'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS는 BFF_PG_STATEMENT_TIMEOUT_MS보다 커야 한다 (서버가 문장을 끊기 전에 연결을 버리지 않게).',
+    );
+  }
+  return {
+    statementTimeoutMs,
+    idleInTransactionTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
+    connectTimeoutMs: readPositiveNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
+    queryResponseTimeoutMs,
+    idleTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_TIMEOUT_MS', DEFAULT_PG_IDLE_TIMEOUT_MS),
+    maxLifetimeSeconds: readPositiveNumber(env, 'BFF_PG_MAX_LIFETIME_SECONDS', DEFAULT_PG_MAX_LIFETIME_SECONDS),
+  };
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): BffConfig {
   const isProduction = env.NODE_ENV === 'production';
   const jwtSecret = env.BFF_JWT_SECRET ?? '';
@@ -432,13 +465,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     logRequests: env.NODE_ENV !== 'test',
     isProduction,
     bodyLimitBytes: readPositiveNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
-    pgTimeouts: {
-      statementTimeoutMs: readPositiveNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS),
-      idleInTransactionTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
-      connectTimeoutMs: readPositiveNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
-      idleTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_TIMEOUT_MS', DEFAULT_PG_IDLE_TIMEOUT_MS),
-      maxLifetimeSeconds: readPositiveNumber(env, 'BFF_PG_MAX_LIFETIME_SECONDS', DEFAULT_PG_MAX_LIFETIME_SECONDS),
-    },
+    pgTimeouts: loadPgTimeouts(env),
     quotas: {
       tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),
       projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
