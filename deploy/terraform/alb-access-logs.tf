@@ -1,7 +1,5 @@
 resource "aws_s3_bucket" "alb_access_logs" {
   bucket = "${local.name}-alb-access-logs-${data.aws_caller_identity.current.account_id}"
-
-  not_an_aws_argument = true
 }
 
 resource "aws_s3_bucket_public_access_block" "alb_access_logs" {
