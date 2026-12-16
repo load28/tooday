@@ -115,6 +115,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | 로그 | 의미 |
 | --- | --- |
 | `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 1분 1회) | Redis pub/sub 장애 — 다른 인스턴스로 변경 신호·폐기 알림이 가지 않는다. 같은 인스턴스는 계속 동작 |
+| `sync_broker_heartbeat_failed` (warn, 위 둘과 함께 1분 1회) | 구독 연결이 5초 안에 PING에 답하지 않음(반쯤 열린 연결, T183) — 그 연결을 닫고 새로 붙어 구독을 다시 건다 |
 | `sync_broker_resubscribed` (info) | 구독 연결 복구 — 로컬 SSE 구독자마다 따라잡기 신호 1회를 0~5초 안의 무작위 시점에 보낸다 |
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
