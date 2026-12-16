@@ -222,3 +222,4 @@
 | T199 | [막힌 요청의 이유를 볼 수 있게 ALB 액세스 로그를 S3에 남긴다](T199-alb-access-logs-to-s3.md) | 중간 | ✅ 완료 |
 | T200 | [세 시크릿을 한 규칙으로 읽고, 앞뒤 공백은 떼지 않고 거부한다](T200-reject-padded-secrets.md) | 높음 | ✅ 완료 |
 | T201 | [Terraform 정적 검사(fmt·init·validate)를 CI에서 돌린다](T201-terraform-static-checks-in-ci.md) | 중간 | ✅ 완료 |
+| T203 | [JWT 서명 키 회전 절차를 3단계 하나로 통일하고 단계별 설정 쌍을 테스트로 고정한다](T203-jwt-rotation-three-steps.md) | 중간 | ✅ 완료 |
