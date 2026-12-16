@@ -217,3 +217,4 @@
 | T194 | [처리되지 않은 오류는 구조화된 한 줄을 남기고 끝낸다](T194-log-fatal-errors-as-one-line.md) | 중간 | ✅ 완료 |
 | T195 | [로그 필드 값을 JSON으로 직렬화되는 타입으로 계약한다](T195-type-log-fields-as-json-values.md) | 낮음 | ✅ 완료 |
 | T196 | [ALB가 RFC 7230을 지키는 요청만 Pod에 넘긴다](T196-alb-blocks-non-rfc7230-requests.md) | 높음 | ✅ 완료 |
+| T197 | [기동 설정 오류도 process_fatal_error 한 줄로 끝낸다](T197-log-config-errors-as-fatal-line.md) | 중간 | ✅ 완료 |

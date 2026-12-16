@@ -162,5 +162,6 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함), `auth_refresh_reuse_detected`,
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
-  `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 로거를 만들기 전의 설정 오류는 이 줄 없이 끝난다)
+  `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
+  `loadDatabaseUrl`은 T194부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
 - RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상

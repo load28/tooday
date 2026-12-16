@@ -7,6 +7,7 @@ import {
   databaseUrlRequiresTls,
   loadConfig,
   loadDatabaseUrl,
+  loadLogFormat,
   PRODUCTION_ACCESS_COOKIE,
   PRODUCTION_REFRESH_COOKIE,
   productionConfigWarnings,
@@ -407,5 +408,31 @@ describe('loadDatabaseUrl (T057)', () => {
     expect(loadDatabaseUrl({})).toBe(DEV_DATABASE_URL);
     expect(loadDatabaseUrl({ DATABASE_URL: 'postgres://h/db' })).toBe('postgres://h/db');
     expect(() => loadDatabaseUrl({ NODE_ENV: 'production' })).toThrow(ConfigError);
+  });
+});
+
+describe('loadLogFormat (T197)', () => {
+  const cases: [Record<string, string>, 'json' | 'pretty'][] = [
+    [{}, 'pretty'],
+    [{ NODE_ENV: 'development' }, 'pretty'],
+    [{ NODE_ENV: 'production' }, 'json'],
+    [{ BFF_LOG_FORMAT: 'json' }, 'json'],
+    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'json' }, 'json'],
+    [{ BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
+    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
+    [{ BFF_LOG_FORMAT: '' }, 'pretty'],
+    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: '' }, 'json'],
+    [{ BFF_LOG_FORMAT: 'yaml' }, 'pretty'],
+    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'yaml' }, 'json'],
+    [{ BFF_LOG_FORMAT: 'JSON' }, 'pretty'],
+  ];
+
+  it.each(cases)('%o → %s', (env, expected) => {
+    expect(loadLogFormat(env)).toBe(expected);
+  });
+
+  it.each(cases)('loadConfig도 같은 규칙을 쓴다: %o', (env) => {
+    const full = env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env;
+    expect(loadConfig(full).logFormat).toBe(loadLogFormat(full));
   });
 });

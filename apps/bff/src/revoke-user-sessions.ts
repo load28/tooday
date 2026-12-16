@@ -4,7 +4,7 @@ import { endUserSessions } from '#bff/modules/auth/end-user-sessions';
 import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
 import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
-import { loadConfig } from '#bff/platform/config';
+import { loadConfig, loadLogFormat } from '#bff/platform/config';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { exitOnFatalError } from '#bff/platform/fatal-errors';
 import { createLogger, errorMessage } from '#bff/platform/logging';
@@ -13,9 +13,9 @@ import { logSecurityEvent } from '#bff/platform/security-events';
 
 const ALL_USERS = '--all-users';
 
-const config = loadConfig();
-const logger = createLogger(config.logFormat);
+const logger = createLogger(loadLogFormat());
 exitOnFatalError({ logger, exit: (code) => process.exit(code) });
+const config = loadConfig();
 const args = v.safeParse(
   v.union([v.strictTuple([v.pipe(v.string(), v.uuid())]), v.strictTuple([v.literal(ALL_USERS)])]),
   process.argv.slice(2),
