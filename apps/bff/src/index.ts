@@ -14,6 +14,7 @@ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { lockedJobRunner } from '#bff/platform/db/job-lock';
 import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { exitOnFatalError } from '#bff/platform/fatal-errors';
 import { createLogger } from '#bff/platform/logging';
 import { createRateLimiters } from '#bff/platform/rate-limit/create';
 import { createReadiness } from '#bff/platform/readiness';
@@ -26,6 +27,7 @@ import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 const config = loadConfig();
 const runtime = loadRuntimeConfig();
 const logger = createLogger(config.logFormat);
+exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 for (const warning of productionConfigWarnings()) {
   logger.warn('config_warning', { code: warning.code, detail: warning.message });
 }

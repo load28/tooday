@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-async function runMigrate(databaseUrl: string) {
+async function runMigrate(env: Record<string, string>) {
+  const { DATABASE_URL: _inherited, ...base } = process.env;
   const child = Bun.spawn(['bun', 'src/migrate.ts'], {
     cwd: `${import.meta.dir}/..`,
-    env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: databaseUrl },
+    env: { ...base, ...env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -17,9 +18,26 @@ async function runMigrate(databaseUrl: string) {
 
 describe('마이그레이션 진입점 — DB에 닿지 않을 때', () => {
   it('실패와 오류 message를 한 줄 남기고 1로 끝난다', async () => {
-    const { exitCode, lines } = await runMigrate('postgres://postgres:postgres@127.0.0.1:1/tooday');
+    const { exitCode, lines } = await runMigrate({
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday',
+    });
 
     expect(exitCode).toBe(1);
     expect(lines).toEqual(['[error] migrations_failed message=connect ECONNREFUSED 127.0.0.1:1']);
+  });
+});
+
+describe('마이그레이션 진입점 — 로거를 만든 뒤 설정 오류', () => {
+  it('프로덕션에서 DATABASE_URL이 없으면 process_fatal_error 한 줄을 남기고 1로 끝난다', async () => {
+    const { exitCode, lines } = await runMigrate({ NODE_ENV: 'production' });
+
+    expect(exitCode).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: 'DATABASE_URL은 프로덕션에서 필수다.',
+    });
   });
 });
