@@ -37,7 +37,7 @@ describe('마이그레이션 진입점 — 로거를 만든 뒤 설정 오류', 
     expect(JSON.parse(lines[0] ?? '')).toMatchObject({
       level: 'error',
       message: 'process_fatal_error',
-      field_message: 'DATABASE_URL은 프로덕션에서 필수다.',
+      field_message: 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).',
     });
   });
 });
@@ -49,7 +49,7 @@ describe('마이그레이션 진입점 — 로그 형식', () => {
     expect(exitCode).toBe(1);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toStartWith(
-      '[error] process_fatal_error origin=unhandledRejection message=DATABASE_URL은 프로덕션에서 필수다. stack=ConfigError:',
+      '[error] process_fatal_error origin=unhandledRejection message=DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다). stack=ConfigError:',
     );
   });
 });
