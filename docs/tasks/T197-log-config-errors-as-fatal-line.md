@@ -35,6 +35,8 @@ T194는 진입점 세 곳(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-se
 
 내부 동작 변경: migrate가 `BFF_LOG_FORMAT`을 따른다. production overlay는 `BFF_LOG_FORMAT=json`이라(`deploy/k8s/overlays/production/kustomization.yaml`)
 운영 출력은 그대로다.
+로컬 kind 클러스터는 바뀐다. local overlay가 `NODE_ENV=development`, `BFF_LOG_FORMAT=json`이라(`deploy/k8s/overlays/local/kustomization.yaml`)
+마이그레이션 Job 출력이 pretty에서 JSON이 된다. `scripts/local-cluster.sh`가 출력하는 이 Job 로그 마지막 줄도 JSON 한 줄이 된다(리뷰가 main·PR 실행으로 확인).
 
 | 진입점 | 경우 | 전 | 후 |
 | --- | --- | --- | --- |
@@ -42,6 +44,7 @@ T194는 진입점 세 곳(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-se
 | index | `BFF_IDLE_TIMEOUT_SECONDS=999`(`loadRuntimeConfig`) | 원문 여러 줄, exit 1 | 한 줄, exit 1 |
 | revoke | 프로덕션, DATABASE_URL 없음(`loadConfig`) | 원문 여러 줄, exit 1 | 한 줄, exit 1 |
 | migrate | `NODE_ENV=production BFF_LOG_FORMAT=pretty` | JSON | pretty |
+| migrate | 로컬 kind 클러스터(`NODE_ENV=development BFF_LOG_FORMAT=json`) | pretty | JSON |
 | 세 곳 | 로거를 만든 뒤 처리되지 않은 오류 | 한 줄(T194) | 바뀌지 않음 |
 | index·revoke | `BffConfig.logFormat` 규칙 | 위 규칙 | 바뀌지 않음(같은 함수) |
 
@@ -85,3 +88,4 @@ T194는 진입점 세 곳(`apps/bff/src/index.ts`·`migrate.ts`·`revoke-user-se
   M2에서는 프로덕션 DATABASE_URL 없음 행이 한 줄로 통과한다(`loadConfig`가 먼저 던지므로). 그래서 `loadRuntimeConfig` 행이 따로 있어야 한다.
 - 2026-12-16: 아키텍처 대조 반영. deployment.md 문장이 `loadDatabaseUrl`도 T197부터라고 읽혔다. migrate는 T194부터 처리기 뒤에서 읽었으므로
   진입점별로 언제부터인지 나눠 적었다(이 문서의 작업 내용·범위 문장도 같게).
+- 2026-12-16: 리뷰 반영. "내부 동작 변경" 문단과 전/후 표가 production만 적었다. local overlay에서 마이그레이션 Job 출력이 pretty에서 JSON으로 바뀌는 경우를 더했다. 코드 변경 없음.
