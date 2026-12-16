@@ -213,3 +213,4 @@
 | T190 | [Redis 연결은 PING에 답할 때만 회복으로 기록한다](T190-mark-redis-recovered-only-after-ping-answer.md) | 중간 | ✅ 완료 |
 | T191 | [로그용 오류 메시지 변환을 한 곳으로 모은다](T191-unify-error-message-for-logs.md) | 낮음 | ✅ 완료 |
 | T192 | [PING 상한은 그 PING을 보낸 연결에만 작용한다](T192-close-only-the-connection-that-missed-ping.md) | 중간 | ✅ 완료 |
+| T193 | [로그용 오류 메시지 변환이 어떤 값에도 문자열을 돌려준다](T193-make-error-message-total.md) | 중간 | ✅ 완료 |

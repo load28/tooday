@@ -86,11 +86,69 @@ describe('errorMessage — 로그 message 필드 변환 (T191)', () => {
     ['null', null, 'null'],
     ['message를 가진 Error 아닌 객체 — message를 읽지 않는다', { message: 'm' }, '[object Object]'],
     ['toString을 가진 객체', { toString: () => 'custom' }, 'custom'],
+    ['symbol', Symbol('s'), 'Symbol(s)'],
+    ['bigint', 10n, '10'],
+    ['일반 객체', { a: 1 }, '[object Object]'],
   ])('%s', (_name, error, expected) => {
     expect(errorMessage(error)).toBe(expected);
   });
+});
 
-  it('프로토타입 없는 객체는 문자열로 바꾸지 못해 던진다 — 지금 동작을 고정한다', () => {
-    expect(() => errorMessage(Object.create(null))).toThrow(TypeError);
+describe('errorMessage — 문자열로 바꿀 수 없는 값에도 던지지 않는다 (T193)', () => {
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+
+  class ThrowingMessageError extends Error {
+    override get message(): string {
+      throw new Error('getter');
+    }
+  }
+
+  const errorWithMessage = (message: unknown) => Object.assign(new Error('x'), { message });
+
+  it.each([
+    ['프로토타입 없는 객체', Object.create(null), '[unprintable object]'],
+    [
+      '내용이 든 프로토타입 없는 객체 — 내용을 싣지 않는다',
+      Object.assign(Object.create(null), { secret: 's3cr3t' }),
+      '[unprintable object]',
+    ],
+    [
+      'toString이 던지는 객체',
+      {
+        toString() {
+          throw new Error('t');
+        },
+      },
+      '[unprintable object]',
+    ],
+    ['toString·valueOf가 모두 객체를 돌려주는 객체', { toString: () => ({}), valueOf: () => ({}) }, '[unprintable object]'],
+    ['폐기된 Proxy', revocable.proxy, '[unprintable object]'],
+    [
+      'getPrototypeOf 트랩이 던지는 Proxy',
+      new Proxy(
+        {},
+        {
+          getPrototypeOf() {
+            throw new Error('gp');
+          },
+        },
+      ),
+      '[unprintable object]',
+    ],
+    ['message getter가 던지는 Error', new ThrowingMessageError(), '[unprintable object]'],
+    [
+      'toString이 던지는 함수',
+      Object.assign(() => {}, {
+        toString() {
+          throw new Error('t');
+        },
+      }),
+      '[unprintable function]',
+    ],
+    ['message가 객체인 Error', errorWithMessage({ a: 1 }), '[object Object]'],
+    ['message가 프로토타입 없는 객체인 Error', errorWithMessage(Object.create(null)), '[unprintable object]'],
+  ])('%s', (_name, error, expected) => {
+    expect(errorMessage(error)).toBe(expected);
   });
 });
