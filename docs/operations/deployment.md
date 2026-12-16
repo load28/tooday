@@ -109,11 +109,12 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   이때 `redis_connection_unresponsive`(warn, `connection`에 연결 이름), 다시 응답하면 `redis_connection_recovered`(info)가
   연결마다 상태가 바뀔 때 한 번씩 찍힌다. T184 전에는 OS TCP 재전송 한도(Linux 기본 약 15분, 실측 약 15.6분)까지 연결이
   연결됨으로 보였고, 그동안 그 Pod의 인증 확인·리프레시·레이트 리밋이 1초 상한 오류를 냈다.
-- 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. 실패하면 모든 Pod가 명령 연결을 새로 열고, 명령은 T184 전처럼 오류로 끝나며
+- 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. PING이 실패한 연결은 새로 열리고, 명령은 T184 전처럼 오류로 끝나며
   (닫는 순간 기다리던 명령은 연결 닫힘 오류) 연결마다 로그가 2줄 남는다. PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
   - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다. 재시작 직후 데이터를 읽는 동안의
     LOADING 오류도 같다.
   - `KEYS` 같은 긴 명령은 PING이 차례를 기다리므로, PING을 보낸 뒤 5초 넘게 이어질 때만 새로 연다.
+    막힘이 5~10초면 PING 시점에 따라 일부 연결, 10초 넘으면 모든 연결이 새로 열린다.
   평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
 
 ## JWT 서명 키 회전 (2단계)
