@@ -31,6 +31,9 @@ jobs:
       - name: Dockerfile base images (Dependabot)
         run: scripts/ci/check-dockerfile-base-images.sh
 
+      - name: ALB request validation (ingress)
+        run: bun scripts/ci/check-alb-request-validation.ts
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
