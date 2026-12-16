@@ -453,6 +453,17 @@ describe('DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다 (T198
     expect(productionConfigWarnings(config).map((w) => w.code)).toEqual(['RATE_LIMIT_IN_MEMORY']);
   });
 
+  it('TLS 강제 + 단일 인스턴스 + 공백 REDIS_URL은 Redis 없음으로 보고 기동한다', () => {
+    const config = loadConfig({
+      ...PROD_BASE,
+      BFF_REQUIRE_TLS_BACKENDS: 'true',
+      BFF_SINGLE_INSTANCE: 'true',
+      REDIS_URL: '   ',
+    });
+    expect(config.redisUrl).toBeNull();
+    expect(productionConfigWarnings(config).map((w) => w.code)).toEqual(['RATE_LIMIT_IN_MEMORY']);
+  });
+
   it('프로덕션 REDIS_URL 앞뒤 공백은 떼고 쓰며, TLS 판단도 뗀 값으로 한다', () => {
     const config = loadConfig({ ...PROD_BASE, REDIS_URL: ' rediss://r.internal:6380\n' });
     expect(config.redisUrl).toBe('rediss://r.internal:6380');

@@ -55,13 +55,15 @@
 | 프로덕션 `DATABASE_URL='   '` + TLS 강제 | 같음 | 같음 | "sslmode가 없다"로 거부 | 필수값 누락으로 거부 |
 | 프로덕션 `DATABASE_URL` 앞뒤 공백 | 같음 | 같음 | 뗀 주소 | 바뀌지 않음 |
 | 프로덕션 `REDIS_URL='   '` + 단일 인스턴스 | 공백 떼고 비었나 | 원래 문자열 | 경고는 메모리, 실제는 `'   '` 클라이언트 | null(메모리), 경고와 같음 |
-| 프로덕션 `REDIS_URL` 앞뒤 공백 | 같음 | 같음 | 공백 붙은 문자열 | 뗀 주소(붙는 곳은 같음) |
+| `REDIS_URL` 앞뒤 공백(프로덕션·개발) | 같음(개발은 검사 없음) | 같음 | 공백 붙은 문자열 | 뗀 주소(붙는 곳은 같음) |
 | 개발 `REDIS_URL` `''`·`'   '` | 검사 없음 | 원래 문자열 | `''`·`'   '` | null |
 | 개발 `DATABASE_URL` 없음·공백 | 검사 없음 | 개발 주소 | 개발 주소 | 바뀌지 않음 |
 
-내부 동작 변경 두 가지:
+내부 동작 변경 세 가지:
 - migrate의 프로덕션 DATABASE_URL 누락 메시지가 긴 문장으로 바뀐다(index·revoke와 같다).
 - 공백뿐인 REDIS_URL은 메모리 대체로 간다. 프로덕션은 `BFF_SINGLE_INSTANCE=true`일 때만 기동하고, 아니면 지금처럼 REDIS_URL 필수 오류로 거부한다.
+  `BFF_REQUIRE_TLS_BACKENDS=true`여도 같다(Redis 없음이므로 Redis TLS 검사를 하지 않는다).
+- 앞뒤 공백이 있는 REDIS_URL은 프로덕션·개발 모두 뗀 주소를 쓴다. Bun은 공백이 있어도 같은 주소로 붙으므로(위 실측) 붙는 곳은 바뀌지 않는다.
 
 보안: 오류·경고 메시지에 DATABASE_URL·REDIS_URL 값을 넣지 않는 것은 그대로다(기존 `u:p@`·`pw@` 단언 유지).
 
@@ -76,10 +78,10 @@
   - 프로덕션 DATABASE_URL 미설정·빈 값·공백·탭줄바꿈 → 메시지 정확히 일치. TLS 강제 + 공백도 같은 메시지.
   - `loadDatabaseUrl` 같은 네 값 → 같은 메시지.
   - `loadConfig(env).databaseUrl`과 `loadDatabaseUrl(env)`이 같은 값(개발 미설정·공백·앞뒤 공백, 프로덕션 앞뒤 공백).
-  - REDIS_URL: 개발 미설정·빈 값·공백·탭줄바꿈 → null, 프로덕션 단일 + 공백 → null이고 경고 `RATE_LIMIT_IN_MEMORY`, 프로덕션 앞뒤 공백 → 뗀 주소이고 경고 없음.
+  - REDIS_URL: 개발 미설정·빈 값·공백·탭줄바꿈 → null, 프로덕션 단일 + 공백 → null이고 경고 `RATE_LIMIT_IN_MEMORY`(TLS 강제여도 같음), 프로덕션 앞뒤 공백 → 뗀 주소이고 경고 없음.
   - 경고 테스트는 모두 `productionConfigWarnings(loadConfig(env))`로.
 - [x] `migrate.test.ts` 기대 메시지 2곳을 긴 문장으로. `index.test.ts`·`revoke-user-sessions.test.ts`의 메시지 단언은 바꾸지 않고 통과
-- [x] 변이 M1~M7 모두 1개 이상 실패
+- [x] 변이 M1~M8 모두 1개 이상 실패
 - [x] typecheck·biome check·lint:deps, `scripts/ci/bff-test-no-skip.sh` 통과
 
 ## 대화 기록
@@ -92,16 +94,20 @@
 - 2026-12-16: 구현. 경고 TLS 테스트의 `pw@` 단언은 같은 결과를 두 번 계산하지 않게 한 변수로 묶었다.
   아키텍처 실측 스크립트를 이 구현에 돌려 시제품 출력과 같음을 확인했다(P1~P7, D1~D5).
 - 2026-12-16: 검증. 로컬 PostgreSQL 16·redis-server로 `scripts/ci/bff-test-no-skip.sh` 864 pass / 0 skip / 0 fail. typecheck·biome check·lint:deps 통과.
-- 2026-12-16: 변이 7개 모두 1개 이상 실패(스크립트는 저장소 밖, config·migrate·index·revoke 테스트 기준).
+- 2026-12-16: 변이 8개 모두 1개 이상 실패(스크립트는 저장소 밖, config·migrate·index·revoke 테스트 기준). 실패 수는 리뷰 반영 뒤 다시 돌린 값이다.
 
   | 변이 | 실패 수 | 실패하는 테스트(대표) |
   | --- | --- | --- |
-  | M1 main의 config.ts 그대로 | 24 | 프로덕션 공백 DATABASE_URL, REDIS 표, migrate 메시지 |
-  | M2 DB만 고치고 REDIS 사용은 `env.REDIS_URL ?? null`(절반 수정) | 5 | REDIS 표 |
-  | M3 `env.REDIS_URL?.trim() ?? null`(빈 문자열 남김, 절반 수정) | 5 | 개발 `''`·공백, 프로덕션 빈 REDIS_URL 거부 |
+  | M1 main의 config.ts 그대로 | 25 | 프로덕션 공백 DATABASE_URL, REDIS 표, migrate 메시지 |
+  | M2 DB만 고치고 REDIS 사용은 `env.REDIS_URL ?? null`(절반 수정) | 6 | REDIS 표 |
+  | M3 `env.REDIS_URL?.trim() ?? null`(빈 문자열 남김, 절반 수정) | 6 | 개발 `''`·공백, 프로덕션 빈 REDIS_URL 거부 |
   | M4 `loadDatabaseUrl` 공백 떼기 제거 | 8 | 프로덕션 공백, `loadConfig`·`loadDatabaseUrl` 같은 값 표 |
   | M5 `loadDatabaseUrl`을 검사 뒤(반환 객체)로 | 3 | TLS 강제 + 공백, index·revoke 첫 오류 메시지 |
   | M6 `loadDatabaseUrl` 메시지를 옛 짧은 문장으로 | 13 | 정확 일치 단언, index·revoke·migrate |
   | M7 경고가 `isProduction`을 무시 | 2 | 개발 무경고, index DB 연결 실패 한 줄 |
+  | M8 Redis TLS 강제 검사만 env 원문을 다시 읽음(리뷰 변이) | 1 | TLS 강제 + 단일 인스턴스 + 공백 REDIS_URL |
 
   M5에서 index·revoke가 실패하는 것은 검사 순서 때문이다. 그 테스트 env는 다른 프로덕션 필수값도 없으므로, 누락 검사가 뒤로 가면 다른 오류가 먼저 나온다.
+- 2026-12-16: 리뷰 반영(리뷰 세션 session_01QpTpzFEEQ4ZM6rkxza3Jp1, 아키텍처 대조 고칠 것 없음).
+  - Redis TLS 강제 검사만 env 원문을 다시 읽게 한 변이(M8)에서 테스트가 전부 통과했다. TLS 강제 + 단일 인스턴스 + 공백 REDIS_URL 행을 더했고, M8에서 이 행이 실패한다.
+  - 범주 표의 REDIS_URL 앞뒤 공백 행은 개발도 같으므로 프로덕션·개발로 고쳤다. 내부 동작 변경 목록에 그 변화를 더해 세 가지로 맞췄다.
