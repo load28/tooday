@@ -160,8 +160,12 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
   }, 30_000);
 
   it('서버가 바빠 PING 응답이 1초 넘게 늦어도 점검 상한(5초) 안이면 끊김으로 보지 않는다', async () => {
-    const { logs, logger } = recordingLogger();
     const createdAt = Date.now();
+    // 실패하면 언제 무엇으로 멈춤을 봤는지 보이게 경과 시간과 오류 문구를 남긴다
+    const logs: string[] = [];
+    const record = (level: string) => (event: string, fields?: Record<string, unknown>) =>
+      logs.push(`${level}:${event}@${Date.now() - createdAt}ms ${String(fields?.message ?? '')}`.trim());
+    const logger = { info: record('info'), warn: record('warn') };
     const client = createRedisClient(redisTestUrl ?? '', { name: 'test', logger });
     const admin = await testRedis();
     try {
@@ -169,8 +173,9 @@ describe.skipIf(!redisTestUrl)('createRedisClient 점검 (T184, Redis)', () => {
       // 첫 점검 PING(생성 5초 뒤)이 4~7초에 서버를 막는 스크립트 뒤에서 약 2초 기다린다
       await Bun.sleep(createdAt + 4_000 - Date.now());
       await admin.send('EVAL', [BUSY_SCRIPT, '0', '3000']);
+      logs.push(`busy-script-done@${Date.now() - createdAt}ms`);
       await Bun.sleep(createdAt + 12_000 - Date.now());
-      expect(logs).toEqual([]);
+      expect(logs).toEqual([expect.stringMatching(/^busy-script-done@/)]);
     } finally {
       client.close();
     }
