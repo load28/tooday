@@ -14,12 +14,16 @@ import { withTimeout } from '#bff/platform/timeout';
 /** 모든 인스턴스가 공유하는 단일 pub/sub 채널 (T052 A — `sync:{userId}` 채널 대신 payload에 userId) */
 export const SYNC_CHANNEL = 'sync';
 
-/** 구독 상태 점검 주기 — 재연결 뒤 구독이 빠졌거나 처음 구독이 실패했으면 다시 건다 */
+/**
+ * 구독 상태 점검 주기 — 재연결 뒤 구독이 빠졌거나 처음 구독이 실패했으면 다시 걸고,
+ * 구독이 걸려 있으면 PING으로 연결이 실제로 응답하는지 확인한다(T183)
+ */
 export const DEFAULT_RESUBSCRIBE_CHECK_INTERVAL_MS = 5_000;
 export const DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS = 5_000;
-/** SUBSCRIBE 응답 대기 상한 — 끊긴 연결에서 무한 대기하지 않게 */
-const SUBSCRIBE_TIMEOUT_MS = 5_000;
-const subscribeTimeoutError = () => new Error(`redis subscribe timeout (${SUBSCRIBE_TIMEOUT_MS}ms)`);
+/** 구독 연결의 응답 대기 상한(연결·SUBSCRIBE·UNSUBSCRIBE·PING) — 끊긴 연결에서 무한 대기하지 않게 */
+const SUBSCRIBER_RESPONSE_TIMEOUT_MS = 5_000;
+const responseTimeoutError = (command: string) => () =>
+  new Error(`redis ${command} timeout (${SUBSCRIBER_RESPONSE_TIMEOUT_MS}ms)`);
 /** 발행·구독 오류 경고는 1분에 한 번만(장애 시 로그 폭주 방지) */
 const ERROR_LOG_INTERVAL_MS = 60_000;
 /** userId(UUID)·instanceId를 담는 작은 JSON — 이보다 크면 우리 메시지가 아니다 */
@@ -41,7 +45,10 @@ type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
 type SyncMessageType = SyncMessage['type'];
 
 /** 구독 전용 연결이 쓰는 RedisClient 표면 — 테스트 더블을 쉽게 만들 수 있게 좁힌다 */
-export type SyncSubscriberClient = Pick<RedisClient, 'subscribe' | 'unsubscribe' | 'connected' | 'close' | 'onconnect'>;
+export type SyncSubscriberClient = Pick<
+  RedisClient,
+  'subscribe' | 'unsubscribe' | 'ping' | 'connect' | 'connected' | 'close' | 'onconnect'
+>;
 
 export interface RedisSyncBrokerDeps {
   /** 일반 명령 연결(PUBLISH). 캐시 등 다른 용도와 공유해도 된다. */
@@ -64,6 +71,8 @@ export interface RedisSyncBrokerDeps {
  * - 인스턴스당 구독 연결 1개를 모든 사용자가 공유한다(사용자 수만큼 SUBSCRIBE하지 않는다).
  * - 구독 연결이 끊겼다 다시 붙으면 SUBSCRIBE를 다시 걸고, 모든 로컬 구독자에게 신호를 1회 보낸다.
  *   끊긴 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
+ * - 연결이 열려 있다고 보이지만 응답하지 않으면(반쯤 열린 연결) 점검 주기의 PING이 상한 안에 오지 않는다.
+ *   그 연결을 닫고 새로 붙어 구독을 다시 건다(T183). 구독 연결은 보내는 것이 없어 OS가 끊김을 알 길이 없다.
  * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
  */
 export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
@@ -77,6 +86,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private subscribed = false;
   private hadSubscription = false;
   private resubscribing: Promise<void> | null = null;
+  private probing: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
   private lastErrorLogAt = Number.NEGATIVE_INFINITY;
@@ -98,9 +108,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.deps.subscriber.onconnect = () => {
       if (this.hadSubscription) void this.resubscribe();
     };
-    this.timer = setInterval(() => {
-      if (!this.subscribed || !this.deps.subscriber.connected) void this.resubscribe();
-    }, this.checkIntervalMs);
+    this.timer = setInterval(() => void this.check(), this.checkIntervalMs);
     this.timer.unref?.();
     await this.resubscribe();
   }
@@ -113,7 +121,11 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.deps.subscriber.onconnect = null;
     if (this.subscribed) {
       try {
-        await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS, subscribeTimeoutError);
+        await withTimeout(
+          this.deps.subscriber.unsubscribe(this.channel),
+          SUBSCRIBER_RESPONSE_TIMEOUT_MS,
+          responseTimeoutError('unsubscribe'),
+        );
       } catch {
         // 이미 끊긴 연결 — 닫기만 한다
       }
@@ -205,6 +217,32 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.pendingSignals.clear();
   }
 
+  /** 점검 주기 본문 — 구독이 빠졌으면 다시 걸고, 걸려 있으면 연결이 응답하는지 확인한다 */
+  private check(): Promise<void> {
+    if (!this.subscribed || !this.deps.subscriber.connected) return this.resubscribe();
+    return this.probe();
+  }
+
+  /** 응답을 기다리는 PING이 있으면 새로 보내지 않고 그 결과를 함께 기다린다 */
+  private probe(): Promise<void> {
+    this.probing ??= this.doProbe().finally(() => {
+      this.probing = null;
+    });
+    return this.probing;
+  }
+
+  private async doProbe(): Promise<void> {
+    try {
+      await withTimeout(this.deps.subscriber.ping(), SUBSCRIBER_RESPONSE_TIMEOUT_MS, responseTimeoutError('ping'));
+    } catch (error) {
+      if (this.closed) return;
+      // 응답하지 않는 연결에는 다시 SUBSCRIBE해도 답이 오지 않는다 — 닫고 새 연결에 구독을 다시 건다
+      this.logError('sync_broker_heartbeat_failed', error);
+      this.deps.subscriber.close();
+      await this.resubscribe();
+    }
+  }
+
   private resubscribe(): Promise<void> {
     if (this.closed) return Promise.resolve();
     this.resubscribing ??= this.doResubscribe().finally(() => {
@@ -216,19 +254,27 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private async doResubscribe(): Promise<void> {
     this.subscribed = false;
     try {
+      // 닫힌 클라이언트는 SUBSCRIBE만으로 다시 붙지 않는다 — 먼저 붙인다(자동 재연결 중이면 그것을 기다린다)
+      if (!this.deps.subscriber.connected) {
+        await withTimeout(this.deps.subscriber.connect(), SUBSCRIBER_RESPONSE_TIMEOUT_MS, responseTimeoutError('connect'));
+      }
       // 클라이언트 쪽 리스너 등록을 비워 같은 메시지를 두 번 받지 않게 한 뒤 다시 건다
       // (구독 모드가 아니면 unsubscribe가 동기로 던진다 — 비울 것이 없다는 뜻이라 무시한다)
       if (this.hadSubscription) {
         try {
-          await withTimeout(this.deps.subscriber.unsubscribe(this.channel), SUBSCRIBE_TIMEOUT_MS, subscribeTimeoutError);
+          await withTimeout(
+            this.deps.subscriber.unsubscribe(this.channel),
+            SUBSCRIBER_RESPONSE_TIMEOUT_MS,
+            responseTimeoutError('unsubscribe'),
+          );
         } catch {
           // 이미 구독이 풀린 연결
         }
       }
       await withTimeout(
         this.deps.subscriber.subscribe(this.channel, this.onMessage),
-        SUBSCRIBE_TIMEOUT_MS,
-        subscribeTimeoutError,
+        SUBSCRIBER_RESPONSE_TIMEOUT_MS,
+        responseTimeoutError('subscribe'),
       );
       if (this.closed) return;
       this.subscribed = true;
@@ -303,7 +349,7 @@ export async function createSyncBroker({
   const broker = new RedisSyncBroker({
     publisher,
     // 구독 연결은 끊겨도 계속 다시 붙어야 한다(기본 재시도 10회로는 긴 장애 뒤 영영 끊긴다).
-    // 그래도 클라이언트가 포기하면 start()의 점검 주기가 SUBSCRIBE로 다시 연결한다.
+    // 그래도 클라이언트가 포기하면 start()의 점검 주기가 다시 연결하고 SUBSCRIBE를 건다.
     subscriber: new RedisClient(redisUrl, { maxRetries: MAX_SUBSCRIBER_RETRIES }),
     logger,
   });
