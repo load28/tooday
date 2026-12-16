@@ -1,9 +1,9 @@
-import type { Logger } from '#bff/platform/logging';
+import type { LogFields, Logger } from '#bff/platform/logging';
 
 /** 같은 이름의 경고는 1분에 한 번 — 장애 중 요청마다 찍혀 로그가 폭주하지 않게 */
 export const THROTTLED_WARN_INTERVAL_MS = 60_000;
 
-export type ThrottledWarn<Event extends string> = (event: Event, fields: Record<string, unknown>) => void;
+export type ThrottledWarn<Event extends string> = (event: Event, fields: LogFields) => void;
 
 /**
  * 같은 이름의 경고를 intervalMs에 한 번만 남기고, 그 사이 건너뛴 횟수를 다음 줄의 suppressed에 싣는다.

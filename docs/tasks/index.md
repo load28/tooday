@@ -214,3 +214,4 @@
 | T191 | [로그용 오류 메시지 변환을 한 곳으로 모은다](T191-unify-error-message-for-logs.md) | 낮음 | ✅ 완료 |
 | T192 | [PING 상한은 그 PING을 보낸 연결에만 작용한다](T192-close-only-the-connection-that-missed-ping.md) | 중간 | ✅ 완료 |
 | T193 | [로그용 오류 메시지 변환이 어떤 값에도 문자열을 돌려준다](T193-make-error-message-total.md) | 중간 | ✅ 완료 |
+| T195 | [로그 필드 값을 JSON으로 직렬화되는 타입으로 계약한다](T195-type-log-fields-as-json-values.md) | 낮음 | ✅ 완료 |

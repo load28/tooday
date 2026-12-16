@@ -152,3 +152,43 @@ describe('errorMessage — 문자열로 바꿀 수 없는 값에도 던지지 �
     expect(errorMessage(error)).toBe(expected);
   });
 });
+
+describe('LogFields — 로그 필드 값은 JSON.stringify가 던지지 않는 타입만 받는다 (T195)', () => {
+  const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+  const unknownValue: unknown = 'x';
+  const unknownRecord: Record<string, unknown> = { a: 'x' };
+
+  it('문자열·숫자·불리언·null·undefined·문자열 배열은 받고, 출력은 그대로다', () => {
+    const fields = { s: 'x', n: 1, b: true, z: null, u: undefined, list: ['a', 'b'] };
+    quiet.info('allowed', fields);
+    expect(JSON.stringify(buildLogRecord('info', 'm', fields, 't'))).toBe(
+      '{"level":"info","time":"t","message":"m","s":"x","n":1,"b":true,"z":null,"list":["a","b"]}',
+    );
+    expect(renderPrettyLine('info', 'm', fields)).toBe('[info] m s=x n=1 b=true z=null u=undefined list=["a","b"]');
+  });
+
+  it('그 밖의 값은 Logger·buildLogRecord·renderPrettyLine 모두 컴파일에서 거부한다', () => {
+    // @ts-expect-error
+    quiet.info('bigint', { n: 1n });
+    // @ts-expect-error
+    quiet.warn('bigint', { n: 1n });
+    // @ts-expect-error
+    quiet.error('bigint', { n: 1n });
+    // @ts-expect-error
+    quiet.info('bigint-array', { list: [1n] });
+    // @ts-expect-error
+    quiet.info('object', { o: { a: {} } });
+    // @ts-expect-error
+    quiet.info('date', { d: new Date(0) });
+    // @ts-expect-error
+    quiet.info('function', { f: () => {} });
+    // @ts-expect-error
+    quiet.info('unknown', { v: unknownValue });
+    // @ts-expect-error
+    quiet.info('unknown-record', unknownRecord);
+    // @ts-expect-error
+    buildLogRecord('info', 'm', { v: unknownValue }, 't');
+    // @ts-expect-error
+    renderPrettyLine('info', 'm', { d: new Date(0) });
+  });
+});
