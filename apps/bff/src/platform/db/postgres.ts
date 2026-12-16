@@ -24,13 +24,23 @@ const DEAD_CLIENT_DETECTION: SessionSettings = {
   tcp_user_timeout: 60_000,
 };
 
+/**
+ * T185: 서버가 닫는 패킷 없이 사라지면(장애 조치·노드·네트워크 유실) BFF 소켓은 OS TCP 기본값까지 응답을 기다린다.
+ * 클라이언트 소켓에도 keepalive를 켜 서버에서 30초 동안 아무것도 받지 않으면 1초 간격으로 10번(Node 기본값) 확인하고,
+ * 답이 없으면 약 40초 뒤 소켓을 끊는다. 응답 상한이 없는 마이그레이션 연결이 이 장치로 끊긴다.
+ */
+const DEAD_SERVER_DETECTION = {
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 30_000,
+} as const satisfies Pick<pg.PoolConfig, 'keepAlive' | 'keepAliveInitialDelayMillis'>;
+
 function startupOptions(settings: SessionSettings): string {
   return Object.entries(settings)
     .map(([name, value]) => `-c ${name}=${value}`)
     .join(' ');
 }
 
-/** 풀 설정 — 타임아웃과 세션 설정은 연결 시작 파라미터로 실려 세션마다 서버가 강제한다. */
+/** 풀 설정 — 타임아웃과 세션 설정은 연결 시작 파라미터로 실려 세션마다 서버가 강제하고, 클라이언트 소켓에는 keepalive를 켠다. */
 export function buildPoolConfig({
   url,
   poolSize,
@@ -53,6 +63,7 @@ export function buildPoolConfig({
     idleTimeoutMillis: timeouts.idleTimeoutMs ?? DEFAULT_PG_IDLE_TIMEOUT_MS,
     maxLifetimeSeconds: timeouts.maxLifetimeSeconds ?? DEFAULT_PG_MAX_LIFETIME_SECONDS,
     options: startupOptions({ ...DEAD_CLIENT_DETECTION, ...settings }),
+    ...DEAD_SERVER_DETECTION,
   };
 }
 
@@ -106,7 +117,7 @@ const MIGRATION_CLIENT_CHECK_INTERVAL_MS = 1_000;
  * 실행기가 죽으면(Job 기한·축출) 서버는 다음 소켓 읽기까지 모르므로, 문장이 도는 중에도 연결을 확인해
  * (`client_connection_check_interval`) 끊김을 보면 그 세션을 끝낸다. 문장이 멈추고 마이그레이션 잠금과 테이블 잠금이 풀린다.
  * 닫는 패킷 없이 사라진 경우는 keepalive(`DEAD_CLIENT_DETECTION`)가 소켓을 끊은 뒤 이 확인이 본다.
- * 문장 시간에 상한이 없으므로 응답 상한(T182)도 걸지 않는다. 세션을 끝내는 오류를 받은 연결은 요청 풀처럼 반납 때 버린다.
+ * 문장 시간에 상한이 없으므로 응답 상한(T182)도 걸지 않는다. 반대로 서버가 사라지면 클라이언트 keepalive(`DEAD_SERVER_DETECTION`)가 끊는다. 세션을 끝내는 오류를 받은 연결은 요청 풀처럼 반납 때 버린다.
  * 사용 후 destroy()로 닫는다.
  */
 export function createPostgresMigrationDatabase(options: {

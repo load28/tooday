@@ -204,3 +204,4 @@
 | T181 | [종료 절차를 함수로 옮겨 순서·실패 격리·중복 신호를 테스트로 고정한다](T181-extract-shutdown-procedure-with-tests.md) | 낮음 | ✅ 완료 |
 | T182 | [응답하지 않거나 세션이 끝난 DB 연결을 풀에 돌려보내지 않는다](T182-discard-unresponsive-or-ended-db-connections.md) | 높음 | ✅ 완료 |
 | T183 | [Redis 구독 연결이 응답하지 않으면 PING으로 알아차리고 다시 붙는다](T183-detect-dead-redis-subscriber-with-ping.md) | 중간 | ✅ 완료 |
+| T185 | [DB 서버가 사라지면 BFF 쪽 연결도 keepalive로 알아차린다](T185-enable-client-keepalive-on-postgres-connections.md) | 중간 | ✅ 완료 |
