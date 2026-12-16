@@ -21,6 +21,11 @@ todos.json
 # 로컬 데이터 (예전 PGlite 데이터 디렉토리 등)
 **/.data
 
+# 로컬 redis-server 부산물 — 실행한 디렉토리에 세션 키가 든 스냅샷·AOF를 쓴다(T187)
+*.rdb
+*.aof
+appendonlydir/
+
 # sqlite
 *.sqlite
 *.sqlite-*
