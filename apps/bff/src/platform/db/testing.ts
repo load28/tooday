@@ -5,6 +5,7 @@ import pg from 'pg';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { silentLogger } from '#bff/platform/testing';
 
 /** docker compose(`bun run infra:up`) PostgreSQL 안의 테스트 전용 DB. 없으면 처음 연결할 때 만든다. */
 const DEFAULT_PG_TEST_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday_test';
@@ -64,13 +65,13 @@ export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
   const url = pgTestUrl;
   shared ??= (async () => {
     await ensureTestDatabase(url);
-    const migrator = createPostgresMigrationDatabase({ url, timeouts: TEST_PG_TIMEOUTS });
+    const migrator = createPostgresMigrationDatabase({ url, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
     try {
       await migrateToLatest(migrator);
     } finally {
       await migrator.destroy();
     }
-    return createPostgresDatabase({ url, poolSize: 10, timeouts: TEST_PG_TIMEOUTS });
+    return createPostgresDatabase({ url, poolSize: 10, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
   })();
   const db = await shared;
   await sql`truncate table tasks, projects, refresh_tokens, users cascade`.execute(db);
