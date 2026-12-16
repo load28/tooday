@@ -115,13 +115,13 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | 로그 | 의미 |
 | --- | --- |
 | `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 이름마다 1분 1회) | Redis pub/sub 장애. 구독 실패는 다른 인스턴스의 변경 신호·폐기 알림을 이 인스턴스가 받지 못한다는 뜻, 발행 실패는 이 인스턴스의 신호·폐기 알림이 다른 인스턴스로 가지 않는다는 뜻. 같은 인스턴스 안의 전달은 계속 동작 |
-| `sync_broker_heartbeat_failed` (warn, 이름마다 1분 1회) | 구독 연결이 5초 안에 PING에 답하지 않음(반쯤 열린 연결, T183) — 그 연결을 닫고 새로 붙어 구독을 다시 건다 |
 | `sync_broker_resubscribed` (info) | 구독 연결 복구 — 로컬 SSE 구독자마다 따라잡기 신호 1회를 0~5초 안의 무작위 시점에 보낸다 |
-| `redis_connection_unresponsive` (warn, 연결마다 상태가 바뀔 때 1번, `connection`·`message`) | 명령 연결(`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`·`sync-publish`·`revoke-sessions`)이 5초 안에 PING에 답하지 않거나 오류로 답함(예: BUSY — 반쯤 열린 연결, PING 뒤 5초 넘게 이어지는 긴 명령, `busy-reply-threshold`를 넘긴 Lua의 BUSY·재시작 직후 LOADING, T184) — 그 연결을 닫고 바로 새로 붙는다. 그동안 그 연결의 명령은 1초 상한 오류 |
-| `redis_connection_recovered` (info, `connection`) | 그 명령 연결이 다시 PING에 답함 |
+| `redis_connection_unresponsive` (warn, 연결마다 상태가 바뀔 때 1번, `connection`·`message`) | 명령 연결(`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`·`sync-publish`·`revoke-sessions`)이나 동기화 구독 연결(`sync-subscribe` — 다시 붙으면 구독을 다시 걸고 `sync_broker_resubscribed`가 따른다, T189)이 5초 안에 PING에 답하지 않거나 오류로 답함(예: BUSY — 반쯤 열린 연결, PING 뒤 5초 넘게 이어지는 긴 명령, `busy-reply-threshold`를 넘긴 Lua의 BUSY·재시작 직후 LOADING, T184), 또는 끊긴 연결이 5초 안에 다시 붙지 못함 — 응답하지 않던 연결은 닫고 바로 새로 붙는다. 그동안 명령 연결의 명령은 1초 상한 오류 |
+| `redis_connection_recovered` (info, `connection`) | 그 연결이 다시 PING에 답하거나, 끊겼던 연결이 다시 붙음(Redis 정지·Lua BUSY 뒤에는 PING 없이 다시 붙는 순간 남고, BUSY가 끝나기 전일 수도 있다). 구독 연결(`sync-subscribe`)에서는 구독 복구를 뜻하지 않는다 — 그것은 `sync_broker_resubscribed`로 본다 |
 
-`sync_broker_*` 경고의 `suppressed`는 같은 이름이 지난 줄 뒤 건너뛴 횟수다. T186 전에는 세 이름이 1분 창 하나를 같이 써서,
-Redis가 멈추면 먼저 난 이름만 보였다(보통 발행 실패에 구독 실패가 가려졌다).
+`sync_broker_*` 경고(발행 실패·구독 실패)의 `suppressed`는 같은 이름이 지난 줄 뒤 건너뛴 횟수다. T186 전에는 세 이름(발행·구독·점검 실패)이
+1분 창 하나를 같이 써서, Redis가 멈추면 먼저 난 이름만 보였다(보통 발행 실패에 구독 실패가 가려졌다). 점검 실패(`sync_broker_heartbeat_failed`)는
+T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남는다.
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
 
