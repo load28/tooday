@@ -1,5 +1,7 @@
-import { BoundedSemaphore, SemaphoreRejectedError, type SemaphoreRejectionReason } from '#bff/platform/bounded-semaphore';
+import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { createThrottledWarn } from '#bff/platform/log-throttle';
+import type { Logger } from '#bff/platform/logging';
 
 /**
  * 로그인 타이밍 균일화용 고정 더미 해시(T051) — `Bun.password.hash`의 기본 파라미터
@@ -30,29 +32,31 @@ export interface BoundedPasswordHasherOptions {
   maxWaitMs?: number;
   /** 실제 해시 구현 — 테스트가 느린 가짜를 넣는다 */
   inner?: PasswordHasher;
-  /** 거절 관측(로그) */
-  onRejected?: (reason: SemaphoreRejectionReason) => void;
+  /** 거절 경고(password_hash_busy)를 남길 로거 — 빠뜨리면 타입 검사가 잡도록 필수 */
+  logger: Pick<Logger, 'warn'>;
 }
 
 /**
  * argon2 동시성 제한 (T052 C). 해시 1회가 64MB라 분산된 동시 로그인이 몰리면 OOM이 난다.
  * 인스턴스당 동시 실행 concurrency개, 대기 queueLimit개로 메모리 상한을 고정하고,
  * 대기열이 차거나 maxWaitMs를 넘기면 DomainError(SERVER_BUSY → 503 + Retry-After: 1)를 던진다.
+ * 거절 경고는 1분에 한 번(공격 중 로그 폭주 방지) — 거절 이유(queue_full·wait_timeout)는 원인이 같은 포화라 창 하나를 같이 쓴다.
  */
 export function createBoundedPasswordHasher({
   concurrency,
   queueLimit,
   maxWaitMs = PASSWORD_HASH_MAX_WAIT_MS,
   inner = unboundedPasswordHasher,
-  onRejected,
+  logger,
 }: BoundedPasswordHasherOptions): PasswordHasher {
   const semaphore = new BoundedSemaphore({ concurrency, queueLimit, maxWaitMs });
+  const warnBusy = createThrottledWarn<'password_hash_busy'>({ logger });
   const run = async <T>(task: () => Promise<T>): Promise<T> => {
     try {
       return await semaphore.run(task);
     } catch (error) {
       if (error instanceof SemaphoreRejectedError) {
-        onRejected?.(error.reason);
+        warnBusy('password_hash_busy', { reason: error.reason });
         throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
       }
       throw error;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { UserStore } from '#bff/modules/auth/ports';
@@ -97,6 +97,22 @@ async function seedUser() {
   const db = new InMemoryUserStore();
   const user = await db.create({ email: 'cache@tooday.app', password: 'correct-horse-battery', name: '캐시' });
   return { db, user };
+}
+
+/** 조회가 늘 실패하는 캐시를 단 저장소 — at(ms)으로 시스템 시각을 기준 시각 + ms로 옮긴다(끝나면 setSystemTime()으로 되돌린다) */
+async function readFailingStore() {
+  const { db, user } = await seedUser();
+  const readFails: SessionCutoffCache = {
+    backend: 'redis',
+    get: () => Promise.reject(new Error('read down')),
+    fill: async () => {},
+    set: async () => {},
+  };
+  const { lines, logger } = recordingLogger();
+  const users = new CachedSessionCutoffUserStore(db, readFails, { logger });
+  const start = Date.UTC(2026, 11, 16);
+  const at = (ms: number) => setSystemTime(new Date(start + ms));
+  return { lines, users, userId: user.id, at };
 }
 
 describe('LruSessionCutoffCache (T052 C)', () => {
@@ -204,6 +220,56 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const warnings = lines.filter((line) => line.message === 'session_cutoff_cache_error');
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.fields).toMatchObject({ fallback: 'database', backend: 'redis', op: 'read' });
+  });
+
+  it('조회 실패 뒤 1분 안의 채우기 실패는 같은 창이라 건너뛴다 — read·fill은 원인이 같은 캐시', async () => {
+    const { db, user } = await seedUser();
+    const broken: SessionCutoffCache = {
+      backend: 'redis',
+      get: () => Promise.reject(new Error('read down')),
+      fill: () => Promise.reject(new Error('fill down')),
+      set: async () => {},
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, broken, { logger });
+    expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+    await Bun.sleep(0);
+    expect(lines).toEqual([
+      {
+        level: 'warn',
+        message: 'session_cutoff_cache_error',
+        fields: { op: 'read', backend: 'redis', fallback: 'database', message: 'read down', suppressed: 0 },
+      },
+    ]);
+  });
+
+  it('1분이 지나면 다시 남기고, 그 사이 건너뛴 횟수를 싣는다', async () => {
+    const { lines, users, userId, at } = await readFailingStore();
+    try {
+      at(0);
+      for (let i = 0; i < 3; i += 1) await users.getSessionCutoff(userId);
+      at(60_000);
+      await users.getSessionCutoff(userId);
+    } finally {
+      setSystemTime();
+    }
+    expect(lines.map((line) => line.fields)).toEqual([
+      { op: 'read', backend: 'redis', fallback: 'database', message: 'read down', suppressed: 0 },
+      { op: 'read', backend: 'redis', fallback: 'database', message: 'read down', suppressed: 2 },
+    ]);
+  });
+
+  it('1분이 되기 직전(59.999초)에는 다시 남기지 않는다', async () => {
+    const { lines, users, userId, at } = await readFailingStore();
+    try {
+      at(0);
+      await users.getSessionCutoff(userId);
+      at(59_999);
+      await users.getSessionCutoff(userId);
+    } finally {
+      setSystemTime();
+    }
+    expect(lines).toHaveLength(1);
   });
 
   it('캐시도 DB도 실패하면 던진다 — verifyLiveSession이 401로 거부(fail-closed)', async () => {

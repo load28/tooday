@@ -28,6 +28,7 @@ import {
 } from '#bff/platform/config';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { silentLogger } from '#bff/platform/testing';
 
 const PASSWORD = 'correct-horse-battery';
 
@@ -111,7 +112,7 @@ function setup(users = new InMemoryUserStore()) {
     projects,
     taskSync: new InMemoryTaskSyncReader(tasks, projects),
     sync: new InMemorySyncBroker(),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    logger: silentLogger,
     rateLimiters: { memory: limiter, open: limiter },
   });
   return { app, tasks, projects };
@@ -146,7 +147,7 @@ async function until(predicate: () => boolean): Promise<void> {
 describe('argon2 동시성 제한 (T052 C)', () => {
   it('동시 실행은 상한을 넘지 않고, 대기열이 차면 즉시 503 SERVER_BUSY + Retry-After: 1', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({ concurrency: 2, queueLimit: 2, inner: gate.hasher });
+    const hasher = createBoundedPasswordHasher({ concurrency: 2, queueLimit: 2, inner: gate.hasher, logger: silentLogger });
     const { app } = setup(new InMemoryUserStore(hasher));
 
     // 2개 실행 + 2개 대기까지 받는다
@@ -172,7 +173,13 @@ describe('argon2 동시성 제한 (T052 C)', () => {
 
   it('대기가 상한(maxWaitMs)을 넘기면 503', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 8, maxWaitMs: 30, inner: gate.hasher });
+    const hasher = createBoundedPasswordHasher({
+      concurrency: 1,
+      queueLimit: 8,
+      maxWaitMs: 30,
+      inner: gate.hasher,
+      logger: silentLogger,
+    });
     const { app } = setup(new InMemoryUserStore(hasher));
 
     const first = signup(app, 1);
@@ -187,7 +194,7 @@ describe('argon2 동시성 제한 (T052 C)', () => {
 
   it('로그인의 더미 검증(없는 이메일)도 같은 제한을 받는다 — 포화 시 401이 아니라 503', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: gate.hasher });
+    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: gate.hasher, logger: silentLogger });
     const { app } = setup(new InMemoryUserStore(hasher));
     const login = (ip: string) => app.request(path('auth.login'), post({ email: 'nobody@tooday.app', password: PASSWORD }, ip));
 

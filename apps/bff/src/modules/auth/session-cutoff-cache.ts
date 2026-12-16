@@ -1,6 +1,7 @@
 import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
+import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
@@ -36,7 +37,6 @@ export const DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS = 250;
  * 재시도는 DB의 최신 값을 다시 읽어 쓰므로, 늦게 도착해도 단조 규칙이 더 새 값을 되돌리지 않는다.
  */
 export const SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS = [200, 400, 800, 1_600, 3_200, 6_400, 12_800] as const;
-const CACHE_ERROR_LOG_INTERVAL_MS = 60_000;
 
 /** 'x' = 사용자 없음(삭제 표시), 'n' = cutoff 없음, 숫자 = unix 초 */
 export function encodeSessionCutoff({ exists, validAfterSeconds }: SessionCutoff): string {
@@ -233,14 +233,14 @@ export class CachedSessionCutoffUserStore implements UserStore {
   private readonly cache: SessionCutoffCache;
   private readonly logger: Pick<Logger, 'warn' | 'error'>;
   private readonly retryDelays: readonly number[];
-  private lastErrorLogAt = Number.NEGATIVE_INFINITY;
-  private suppressedErrors = 0;
+  private readonly warnThrottled: ThrottledWarn<'session_cutoff_cache_error'>;
 
   constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions = {}) {
     this.inner = inner;
     this.cache = cache;
     this.logger = options.logger ?? silentLogger;
     this.retryDelays = options.writeRetryDelaysMs ?? SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS;
+    this.warnThrottled = createThrottledWarn({ logger: this.logger });
   }
 
   create(input: CreateUserInput): Promise<User> {
@@ -315,20 +315,13 @@ export class CachedSessionCutoffUserStore implements UserStore {
     timer.unref?.();
   }
 
+  /** 캐시 장애 경고는 1분에 한 번 — read·fill은 원인(캐시 Redis)이 같아 창 하나를 같이 쓴다 */
   private logCacheError(op: 'read' | 'fill', error: unknown): void {
-    const now = Date.now();
-    if (now - this.lastErrorLogAt < CACHE_ERROR_LOG_INTERVAL_MS) {
-      this.suppressedErrors += 1;
-      return;
-    }
-    this.lastErrorLogAt = now;
-    this.logger.warn('session_cutoff_cache_error', {
+    this.warnThrottled('session_cutoff_cache_error', {
       op,
       backend: this.cache.backend,
       fallback: 'database',
-      suppressed: this.suppressedErrors,
       message: error instanceof Error ? error.message : String(error),
     });
-    this.suppressedErrors = 0;
   }
 }
