@@ -1,8 +1,8 @@
 # T201 — Terraform 정적 검사(fmt·init·validate)를 CI에서 돌린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-16
-- 완료: -
+- 완료: 2026-12-16
 
 ## 배경
 
@@ -72,6 +72,10 @@ does not match any of the checksums recorded in the dependency lock file"로 실
   확인했으므로 미러가 공식 패키지다. 루트 제약을 lock의 `constraints`와 같게 둔 격리 구성에 lock을 복사해
   `terraform providers lock -fs-mirror=<미러> -platform=linux_amd64`를 돌렸고, diff는 `h1:` 7줄 추가뿐이다.
   aws·random의 새 `h1:`은 zip 내용으로 직접 계산한 값과도 같다.
+- 더한 뒤 CI의 init은 "Provider lock file not updated" 경고도 내지 않는다(커밋 4420821 실행 로그). 더하기 전에는 init이 매번 이
+  경고를 냈다(ba0a43d 실행 로그). 경고는 오류가 아니었다.
+- linux_amd64 `h1:`이 생겼으므로, 받은 zip은 `zh:`나 `h1:` 중 하나만 맞아도 통과한다. 변이 V5a(아래)가 이를 확인한다. 그래서 체크섬 검사를
+  확인하는 변이 V5는 linux_amd64 값 둘(`zh:`와 `h1:`)을 모두 바꾼다.
 - 앞으로 provider를 올릴 때(`terraform init -upgrade`)는 `terraform providers lock -platform=linux_amd64 -platform=<자기 플랫폼>`으로
   CI 플랫폼 값을 함께 기록해야 한다. 빠뜨리면 이 job이 validate에서 실패해 알려 준다.
 
@@ -95,10 +99,10 @@ does not match any of the checksums recorded in the dependency lock file"로 실
 ## 완료 기준
 
 - [x] 로컬: 설치 단계의 체크섬 확인 통과, `terraform fmt -check -recursive -diff` 통과(1.10.5)
-- [ ] CI: 변이 없는 커밋에서 `terraform` job 초록
-- [ ] CI 변이 7개가 각각 기대한 단계에서 실패하고, revert 커밋으로 되돌린다
+- [x] CI: 변이 없는 커밋에서 `terraform` job 초록
+- [x] CI 변이 7개가 각각 기대한 단계에서 실패하고, revert 커밋으로 되돌린다
 - [x] lock 변경은 linux_amd64 `h1:` 7줄 추가뿐이다
-- [ ] `checks`·`test` job과 그 단계는 diff에 없다
+- [x] `checks`·`test` job과 그 단계는 diff에 없다(main 대비 `test.yml` 삭제 줄 0)
 
 ## 대화 기록
 
@@ -110,3 +114,27 @@ does not match any of the checksums recorded in the dependency lock file"로 실
   `terraform fmt -check -recursive -diff`(exit 0)를 확인했다. init·validate는 이 환경에서 `registry.terraform.io`가 막혀 PR CI로 확인한다.
 - 2026-12-16: 첫 CI(ba0a43d)에서 validate가 provider 7개 체크섬 불일치로 실패했다. lock에 linux_amd64 `h1:`이 없어서다(위 절).
   `terraform providers lock -fs-mirror -platform=linux_amd64`로 `h1:` 7줄을 더했다. 미러의 zip 7개는 SHA256이 lock의 `zh:`와 같음을 먼저 확인했다.
+- 2026-12-16: PR #212에서 CI 변이. 변이 커밋을 하나씩 올려 `terraform` job이 끝난 뒤 revert 커밋으로 되돌렸다.
+  - 정상(4420821): 네 단계 모두 성공. https://github.com/load28/tooday/actions/runs/49800782008/job/153432075238
+  - V1 `versions.tf` `required_version` 들여쓰기 깨기 → fmt 실패(exit 3, `-diff`가 그 줄을 보임).
+    https://github.com/load28/tooday/actions/runs/49800958261/job/153432870458
+  - V2 aws provider `region = var.region_missing` → validate 실패 "Reference to undeclared input variable".
+    https://github.com/load28/tooday/actions/runs/49801130384/job/153433425817
+  - V3 `aws_s3_bucket.alb_access_logs`에 `not_an_aws_argument = true` → validate 실패 "Unsupported argument". aws provider 스키마가
+    실제로 로드됐다는 확인이다. 첫 시도는 `=` 정렬이 어긋나 fmt에서 먼저 실패해 빈 줄로 떼어 다시 올렸다.
+    https://github.com/load28/tooday/actions/runs/49801528484/job/153434768273
+  - V4 random 제약 `~> 3.6, < 3.9` → init 실패 "locked provider registry.terraform.io/hashicorp/random 3.9.1 does not match configured
+    version constraint". lock과 제약 불일치 검사다(readonly와 무관).
+    https://github.com/load28/tooday/actions/runs/49801696181/job/153435405979
+  - V5a random의 linux_amd64 `zh:`만 변조 → 네 단계 모두 성공. `h1:`이 맞아 통과한다(관찰용).
+    https://github.com/load28/tooday/actions/runs/49801863585/job/153435991955
+  - V5 random의 linux_amd64 `zh:`와 `h1:` 모두 변조 → init 실패 "the current package for registry.terraform.io/hashicorp/random 3.9.1
+    doesn't match any of the checksums previously recorded in the dependency lock file".
+    https://github.com/load28/tooday/actions/runs/49802074640/job/153436759335
+  - V6 `TERRAFORM_SHA256` 끝 글자 변조 → 설치 실패 "terraform.zip: FAILED", 뒤 단계 건너뜀.
+    https://github.com/load28/tooday/actions/runs/49802286841/job/153437437320
+  - V7 `required_providers`에 lock에 없는 `hashicorp/local` 추가 → init 실패 "Provider dependency changes detected".
+    https://github.com/load28/tooday/actions/runs/49802422854/job/153437836475
+  - V7c(대조) V7에 더해 `-lockfile=readonly`를 뺌 → 네 단계 모두 성공. V7을 잡는 것이 readonly 플래그임을 확인한다.
+    https://github.com/load28/tooday/actions/runs/49802560818/job/153438430688
+  - 변이·revert 커밋은 squash 머지로 사라진다. 마지막 revert 뒤 main 대비 diff는 `test.yml` job 추가, lock `h1:` 7줄, 이 문서, 인덱스 행뿐이다.

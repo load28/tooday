@@ -220,4 +220,4 @@
 | T197 | [기동 설정 오류도 process_fatal_error 한 줄로 끝낸다](T197-log-config-errors-as-fatal-line.md) | 중간 | ✅ 완료 |
 | T198 | [DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다](T198-read-db-and-redis-urls-once.md) | 높음 | ✅ 완료 |
 | T199 | [막힌 요청의 이유를 볼 수 있게 ALB 액세스 로그를 S3에 남긴다](T199-alb-access-logs-to-s3.md) | 중간 | ✅ 완료 |
-| T201 | [Terraform 정적 검사(fmt·init·validate)를 CI에서 돌린다](T201-terraform-static-checks-in-ci.md) | 중간 | 🚧 진행중 |
+| T201 | [Terraform 정적 검사(fmt·init·validate)를 CI에서 돌린다](T201-terraform-static-checks-in-ci.md) | 중간 | ✅ 완료 |
