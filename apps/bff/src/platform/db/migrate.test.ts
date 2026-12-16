@@ -8,6 +8,7 @@ import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/mig
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
 
 const TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
 
@@ -45,7 +46,7 @@ afterAll(async () => {
 const provider = (migrations: Record<string, AppMigration>) => ({ getMigrations: async () => migrations });
 
 async function migrationDatabase(): Promise<Kysely<DatabaseSchema>> {
-  return createPostgresMigrationDatabase({ url: await scratchDatabaseUrl(), timeouts: TIMEOUTS });
+  return createPostgresMigrationDatabase({ url: await scratchDatabaseUrl(), timeouts: TIMEOUTS, logger: silentLogger });
 }
 
 async function tableExists(db: Kysely<DatabaseSchema>, table: string): Promise<boolean> {
@@ -137,8 +138,8 @@ describe('migrateToLatest', () => {
 
   it('CIC 마이그레이션이 도는 동안 다른 실행기는 잠금을 다시 시도하며 기다려, 교착 없이 한 실행기가 끝까지 적용한다', async () => {
     const url = await scratchDatabaseUrl();
-    const first = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
-    const second = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const first = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const second = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
     try {
       const firstBeforeIndex = signal();
       const buildIndex = signal();
@@ -192,8 +193,8 @@ describe('migrateToLatest', () => {
 
   it('잠금을 retries번 다시 시도해도 잡지 못하면 아무것도 적용하지 않고 실패한다', async () => {
     const url = await scratchDatabaseUrl();
-    const holder = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
-    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const holder = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
     try {
       await holder.connection().execute(async (conn) => {
         expect(await tryJobLock(conn, MIGRATION_LOCK_NAME)).toBe(true);
@@ -258,8 +259,8 @@ describe('0010_tasks_user_id_position', () => {
 
   it('tasks 쓰기를 막지 않도록 CREATE INDEX CONCURRENTLY로 만든다', async () => {
     const url = await scratchDatabaseUrl();
-    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
-    const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS });
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
     const olderSnapshot = new pg.Client({ connectionString: url });
     try {
       await migrateToLatest(db, { provider: provider(await migrationsBefore0010()) });

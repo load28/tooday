@@ -11,6 +11,7 @@ const logger = createLogger(process.env.NODE_ENV === 'production' ? 'json' : 'pr
 const db = createPostgresMigrationDatabase({
   url: loadDatabaseUrl(),
   timeouts: { statementTimeoutMs: 0, idleInTransactionTimeoutMs: 60_000, connectTimeoutMs: 10_000 },
+  logger,
 });
 try {
   const { applied } = await migrateToLatest(db);
