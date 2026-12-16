@@ -35,7 +35,7 @@ BFF가 `NODE_ENV`를 읽는 곳이 6곳이었고, 모두 원문을 직접 비교
 | --- | --- | --- | --- |
 | 미설정 | `development` | `development` | false |
 | 정확히 `production`·`development`·`test` | 그 값 | 그 값 | `production`만 true |
-| 그 밖(`''`, 공백만, 앞뒤 공백·줄바꿈·NBSP·U+3000·BOM, `Production`, `prod`, `staging` 등) | null | `ConfigError` | true |
+| 그 밖(`''`, 공백만, 앞뒤 공백·줄바꿈·NBSP·U+3000·BOM, 앞의 폭 0 공백(U+200B), 전각 문자가 섞인 값, `Production`, `prod`, `staging` 등) | null | `ConfigError` | true |
 
 - `ConfigError` 메시지(`NODE_ENV_INVALID`)는 env 이름과 허용 값만 말하고 받은 값은 넣지 않는다(기존 관례).
 - 설정 로더(`loadDatabaseUrl`·`loadConfig`·`loadRuntimeConfig`)는 던지는 `loadNodeEnv`를 쓴다.
@@ -67,9 +67,9 @@ BFF가 `NODE_ENV`를 읽는 곳이 6곳이었고, 모두 원문을 직접 비교
 ## 완료 기준
 
 - [x] 새 `apps/bff/src/platform/node-env.test.ts`
-  - 미설정(`{}`, `undefined`)·세 값 → 그 값. 거부 14가지(`''`, 공백만, 앞뒤 공백·LF·TAB·NBSP·U+3000·BOM, `Production`·`PRODUCTION`·`Development`, `prod`, `staging`) → `readNodeEnv` null, `loadNodeEnv`는 `NODE_ENV_INVALID` 메시지의 `ConfigError`. 보이지 않는 문자는 `\u` 이스케이프로 쓴다.
+  - 미설정(`{}`, `undefined`)·세 값 → 그 값. 거부 16가지(`''`, 공백만, 앞뒤 공백·LF·TAB·NBSP·U+3000·BOM, 앞 U+200B, 전각 `p`(U+FF50)로 시작, `Production`·`PRODUCTION`·`Development`, `prod`, `staging`) → `readNodeEnv` null, `loadNodeEnv`는 `NODE_ENV_INVALID` 메시지의 `ConfigError`. 보이지 않는 문자는 `\u` 이스케이프로 쓴다.
   - `staging`으로 메시지가 `NODE_ENV`로 시작하고 받은 값을 담지 않음.
-  - `isProductionLike`: `production`·거부 14가지 → true, `development`·`test`·미설정 → false.
+  - `isProductionLike`: `production`·거부 16가지 → true, `development`·`test`·미설정 → false.
   - 구조: 훑는 범위에 `node-env.ts`가 있고 그 파일에서는 패턴이 맞음(빈 훑기 방지), 나머지 비테스트 파일에는 단어가 없음.
 - [x] `config.test.ts`: `loadConfig` 규칙 밖 값(프로덕션 설정 위 `production\n`, 개발 `Production`) 거부, `loadDatabaseUrl`은 `DATABASE_URL`이 없을 때와 있을 때 모두 거부, `loadLogFormat` 규칙 밖 3값 → json(던지지 않음), `logRequests` test→false·development·미설정·production→true.
 - [x] `runtime-config.test.ts`: 규칙 밖 2값 거부. `error-formatter.test.ts`: `isProductionEnv` 표 7행, 규칙 밖 값이면 500 메시지·스택 숨김.
@@ -104,4 +104,5 @@ BFF가 `NODE_ENV`를 읽는 곳이 6곳이었고, 모두 원문을 직접 비교
   | N10 메시지에 받은 값 포함 | 21 | 거부 표, 세 진입점 |
   | N11 `logRequests`를 `!isProduction`으로 | 2 | logRequests test→false, production→true |
 
-  N2가 구조 테스트 하나로만 잡히는 이유: `loadConfig`는 `loadDatabaseUrl`을 부르고, 그 함수가 첫 줄에서 규칙 밖 값을 거부한다. 그래서 `loadConfig`의 비교만 옛 것으로 돌려도 규칙 밖 값은 여전히 거부되고 동작 차이가 없다. 옛 비교가 다시 생겼다는 사실은 구조 테스트가 잡는다.
+  N2가 구조 테스트 하나로만 잡히는 이유: `loadConfig`는 `loadDatabaseUrl`을 부르고, 그 함수가 첫 줄에서 규칙 밖 값을 거부한다. 그래서 `loadConfig`의 비교만 옛 것으로 돌려도 규칙 밖 값은 여전히 거부된다. 달라지는 것은 다른 설정도 함께 잘못됐을 때 어느 오류가 먼저 보고되는지뿐이다. `loadConfig`는 `loadDatabaseUrl`보다 먼저 `BFF_JWT_SECRET`을 읽으므로, 리뷰 실측 `{NODE_ENV: 'production\n', BFF_JWT_SECRET: ' ' + 'q' × 32}`에서 이 PR은 NODE_ENV 메시지를, N2는 `BFF_JWT_SECRET`의 앞뒤 공백 메시지를 낸다. 옛 비교가 다시 생겼다는 사실은 구조 테스트가 잡는다.
+- 2026-12-16: 리뷰 반영. 리뷰 변이 R1(`normalize('NFKC')` 후 비교)·R2(폭 0 문자 제거)가 살아남아, 거부 목록에 앞 U+200B와 전각 `p`(U+FF50)로 시작하는 값을 더했다. 둘 다 `trim`·`\p{White_Space}` 밖이라 기존 행으로는 잡히지 않았다. N2 설명을 실제 범위(먼저 보고되는 오류만 달라짐)로 고쳤다. 코드는 바꾸지 않았다.

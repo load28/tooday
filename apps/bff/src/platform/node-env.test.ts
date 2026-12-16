@@ -12,6 +12,8 @@ const REJECTED = [
   '\u00a0production',
   'production\u3000',
   '\ufeffproduction',
+  '\u200bproduction',
+  '\uff50roduction',
   'Production',
   'PRODUCTION',
   'Development',
