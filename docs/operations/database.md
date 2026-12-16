@@ -77,8 +77,9 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 모든 PG 연결(요청 풀, 마이그레이션 연결, 운영 명령 `revoke-sessions`)은 BFF 쪽 소켓에 TCP keepalive를 켠다(`DEAD_SERVER_DETECTION`, `apps/bff/src/platform/db/postgres.ts`).
 서버에서 30초 동안 아무것도 받지 않으면 1초 간격으로 10번 확인하고, 답이 없으면 소켓을 끊는다(약 40초). 확인 간격과 횟수는 Node 기본값이다(드라이버가 시작 지연만 넘긴다).
-끊긴 연결은 T180 절과 같이 처리된다. `database_connection_error`(warn)가 `code: ETIMEDOUT`으로 1줄 찍힌다.
-TLS 연결(운영)이면 같은 순간 `message: Connection terminated unexpectedly`(code 없음) 1줄이 더 찍혀 2줄이다.
+끊긴 연결은 T180 절과 같이 처리된다. 운영(TLS 연결)에서는 `database_connection_error`(warn)가 같은 순간 2줄 찍힌다.
+첫 줄은 소켓 오류를 그대로 낸 것(`code: ETIMEDOUT`)이고, 둘째 줄은 pg 클라이언트가 소켓 닫힘에 낸 것(`message: Connection terminated unexpectedly`, code 없음)이다.
+평문 연결에서는 `code: ETIMEDOUT` 1줄이다.
 
 | 서버 쪽 사건 | 요청 풀·운영 명령(쿼리 중) | 요청 풀(놀던 연결) | 마이그레이션 연결(긴 DDL 응답 대기) |
 | --- | --- | --- | --- |
@@ -90,7 +91,8 @@ TLS 연결(운영)이면 같은 순간 `message: Connection terminated unexpecte
 - 이득은 응답 상한이 없는 마이그레이션 연결에 있다. T185 전에는 긴 DDL의 응답을 기다리던 중 서버가 사라지면 Job 기한(`activeDeadlineSeconds` 900초)을 다 썼다.
   이제 약 40초 뒤 실패하고(마이그레이션 잠금 해제 쿼리도 같은 연결이라 거절된다) 실행기가 1로 끝나, Job이 `backoffLimit`만큼 다시 시도한다.
 - 보낸 쿼리를 서버가 확인하기 전에 사라진 경우는 보낼 데이터가 남아 있어 keepalive가 돌지 않고, 재전송 한도까지 기다린다.
-  Linux 기본값(`tcp_retries2` 15)의 한도는 최소 924.6초라 마이그레이션 Job 기한(900초)이 먼저 온다. 이 경우는 T185 전과 같이 Job 기한에 끝난다.
+  Linux 기본값(`tcp_retries2` 15)의 한도는 최소 924.6초(실제로는 더 길다)이고, Job 기한(900초)은 Job 시작부터 세므로 항상 먼저 온다.
+  이 경우는 T185 전과 같이 Job 기한에 끝난다.
   BFF가 쓰는 드라이버(`pg`)는 이 시간(`TCP_USER_TIMEOUT`)을 바꾸는 설정을 주지 않는다.
 - 표의 30초는 기본값이다. `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS`·`BFF_PG_IDLE_TIMEOUT_MS`를 40초보다 크게 두면 그 칸은 keepalive가 먼저 끊는다.
 - 30초는 서버 쪽 keepalive 시작 값(T178 `tcp_keepalives_idle`)과 맞췄다. 서버 쪽은 BFF가 사라졌을 때 서버가 세션을 끝내는 장치이고, 이 절은 그 반대 방향이다.
