@@ -523,6 +523,27 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     expect(logs).toEqual([]);
   });
 
+  it('heartbeat가 연결을 닫은 뒤 다시 붙기 전에 닫으면 UNSUBSCRIBE 없이 바로 끝난다 — 닫힌 연결에는 구독이 없다', async () => {
+    const subscriber = new FakeSubscriber();
+    const { broker, logs } = await startedBroker(subscriber);
+    subscriber.pingResponds = false;
+    subscriber.connectResponds = false;
+    subscriber.unsubscribeResponds = false;
+
+    // 3초 PING → 8초 상한·닫고 연결 시도(멈춤), 9초 점검 전
+    await elapse(8_000);
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect']);
+    expect(broker.isSubscribed).toBe(false);
+    let closed = false;
+    void broker.close().then(() => {
+      closed = true;
+    });
+    await settle();
+    expect(closed).toBe(true);
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'close']);
+    expect(logs).toEqual(['warn:redis_connection_unresponsive']);
+  });
+
   it('PING이 상한을 넘긴 뒤 다시 붙지 못하면 멈춤 한 줄과 구독 실패 한 줄이 남고 구독은 풀린 상태다', async () => {
     const subscriber = new FakeSubscriber();
     const { broker, logs } = await startedBroker(subscriber);
@@ -539,6 +560,37 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     expect(logs).toEqual(['warn:redis_connection_unresponsive', 'warn:sync_broker_subscribe_failed']);
     expect(broker.isSubscribed).toBe(false);
     expect(subscriber.events).toEqual(['ping', 'close', 'connect']);
+  });
+
+  it('기동 때 구독 시도가 상한으로 끝난 뒤 다음 점검 전에 연결되면 다음 점검 주기에 구독을 건다(재구독 아님)', async () => {
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    subscriber.connected = false;
+    subscriber.connectResponds = false;
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, interval: INTERVAL, logger });
+
+    const started = broker.start();
+    await elapse(RESPONSE_TIMEOUT);
+    await started;
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
+
+    // 5.5초: 3초 heartbeat의 connect만 기다리는 중(구독 시도 없음) — 붙어도 첫 구독 전이라 onconnect는 다시 걸지 않는다
+    await elapse(500);
+    subscriber.allowConnect();
+    await settle();
+    expect(subscriber.connected).toBe(true);
+    expect(broker.isSubscribed).toBe(false);
+    expect(subscriber.events).toEqual(['connect']);
+
+    await elapse(499);
+    expect(broker.isSubscribed).toBe(false);
+    await elapse(1);
+    expect(broker.isSubscribed).toBe(true);
+    // 같은 6초에 heartbeat도 붙은 연결에 PING을 보낸다
+    expect(subscriber.events).toEqual(['connect', 'subscribe', 'ping']);
+    // heartbeat는 상한(8초) 전에 붙어 멈춤·회복 줄이 없고, 첫 구독이라 재구독 줄도 없다
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
   });
 
   it('기동 때 연결이 없으면 구독 실패와 멈춤을 한 줄씩 남기고, 연결되면 구독을 걸고 회복을 남긴다(첫 구독은 재구독 아님)', async () => {

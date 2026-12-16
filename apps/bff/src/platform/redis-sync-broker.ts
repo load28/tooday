@@ -130,7 +130,8 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     this.heartbeat = null;
     this.cancelPendingSignals();
     this.deps.subscriber.onconnect = null;
-    if (this.subscribed) {
+    // 닫힌 연결에는 서버 쪽 구독이 없다 — UNSUBSCRIBE를 보내면 다시 붙기를 기다리게 된다
+    if (this.subscriptionLive) {
       try {
         await withTimeout(
           this.deps.subscriber.unsubscribe(this.channel),
@@ -147,7 +148,15 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
 
   /** 현재 구독이 걸려 있는가(테스트·헬스 확인용) */
   get isSubscribed(): boolean {
-    return this.subscribed;
+    return this.subscriptionLive;
+  }
+
+  /**
+   * 구독이 살아 있다 = 구독을 걸었고 그 연결이 열려 있다. heartbeat가 연결을 닫으면 브로커가 모르는 사이 구독도 사라지므로
+   * 두 조건을 함께 본다(T189). 점검·닫기·상태 확인이 모두 이 정의를 쓴다.
+   */
+  private get subscriptionLive(): boolean {
+    return this.subscribed && this.deps.subscriber.connected;
   }
 
   subscribe(userId: string, listener: SyncListener): () => void {
@@ -233,7 +242,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
    * 끊긴 동안 다시 걸지 못하면 sync_broker_subscribe_failed가 남는다(연결 시도는 heartbeat와 겹쳐도 하나로 합쳐진다).
    */
   private check(): Promise<void> {
-    return this.subscribed && this.deps.subscriber.connected ? Promise.resolve() : this.resubscribe();
+    return this.subscriptionLive ? Promise.resolve() : this.resubscribe();
   }
 
   private resubscribe(): Promise<void> {

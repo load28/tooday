@@ -104,6 +104,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   (warn, `connection: sync-subscribe`), 구독을 다시 걸면 `sync_broker_resubscribed`(info), 다음 PING에 답하면
   `redis_connection_recovered`(info)가 찍힌다. Redis가 멈춰 연결이 끊긴 것으로 보이는 동안에는 `sync_broker_subscribe_failed`가
   분당 한 줄씩 남고, 다시 붙지 못한 채 상한을 넘기면 `redis_connection_unresponsive`가 한 줄 더 남는다.
+  연결이 끊겼던 경우(Redis 정지, 아래 Lua BUSY)에는 PING 없이 다시 붙는 순간 `redis_connection_recovered`가 남는다.
+  그래서 구독 연결의 `recovered`는 구독 복구를 뜻하지 않는다. 구독이 다시 걸렸는지는 `sync_broker_resubscribed`로 본다.
   T189 전에는 브로커가 같은 점검을 따로 해서 같은 상황이 `sync_broker_heartbeat_failed`(분당 1줄)로 남았다.
   T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
   연결은 연결됨으로 보이는 채로 그 Pod가 다른 Pod의 변경 신호와 세션 폐기 알림을 받지 못했다.
@@ -115,11 +117,16 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   연결마다 상태가 바뀔 때 한 번씩 찍힌다. T184 전에는 OS TCP 재전송 한도(Linux 기본 약 15분, 실측 약 15.6분)까지 연결이
   연결됨으로 보였고, 그동안 그 Pod의 인증 확인·리프레시·레이트 리밋이 1초 상한 오류를 냈다.
 - 서버가 바쁠 때 PING이 실패하는 경우는 둘이다. PING이 실패한 연결은 새로 열리고, 명령은 T184 전처럼 오류로 끝나며
-  (닫는 순간 기다리던 명령은 연결 닫힘 오류) 연결마다 로그가 2줄 남는다(동기화 구독 연결은 `sync_broker_resubscribed`가 한 줄 더). PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
+  (닫는 순간 기다리던 명령은 연결 닫힘 오류) 명령 연결마다 로그가 2줄 남는다. PING은 `loading`·`allow-busy` 플래그가 없는 명령이다.
+  동기화 구독 연결은 마지막 항목처럼 로그가 다르다.
   - Lua 스크립트가 `busy-reply-threshold`(기본 5초)를 넘기면 그 뒤 PING은 BUSY 오류를 받는다. 재시작 직후 데이터를 읽는 동안의
     LOADING 오류도 같다.
   - `KEYS` 같은 긴 명령은 PING이 차례를 기다리므로, PING을 보낸 뒤 5초 넘게 이어질 때만 새로 연다.
     막힘이 5~10초면 PING 시점에 따라 일부 연결, 10초 넘으면 모든 연결이 새로 열린다.
+  - 동기화 구독 연결(`sync-subscribe`)은 Lua BUSY에도 PING이 BUSY 오류로 끝나지 않고 답 없이 상한을 넘긴다(`message`는 ping timeout).
+    로그는 실측(Lua 14초) 순서로 `redis_connection_unresponsive` → `sync_broker_subscribe_failed`(`Connection closed`) →
+    BUSY가 끝나기 전 다시 붙으며 `redis_connection_recovered` → BUSY가 끝난 뒤 다음 점검에 `sync_broker_resubscribed`다.
+    긴 명령(실측 `DEBUG SLEEP 9`)은 `redis_connection_unresponsive` → `sync_broker_resubscribed` → 다음 PING에 `redis_connection_recovered` 3줄이다.
   평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
 
 ## JWT 서명 키 회전 (2단계)
