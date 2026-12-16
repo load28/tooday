@@ -139,7 +139,9 @@ export const DEV_DATABASE_URL = 'postgres://tooday:tooday@127.0.0.1:5432/tooday'
 export function loadDatabaseUrl(env: Record<string, string | undefined> = process.env): string {
   const url = nonEmpty(env.DATABASE_URL);
   if (url) return url;
-  if (env.NODE_ENV === 'production') throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다.');
+  if (env.NODE_ENV === 'production') {
+    throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).');
+  }
   return DEV_DATABASE_URL;
 }
 export function loadLogFormat(env: Record<string, string | undefined> = process.env): LogFormat {
@@ -257,23 +259,20 @@ function assertProductionConfig({
   jwtSecret,
   allowedOrigins,
   databaseUrl,
+  redisUrl,
 }: {
   env: Record<string, string | undefined>;
   jwtSecret: string;
   allowedOrigins: string[];
-  databaseUrl: string | undefined;
+  databaseUrl: string;
+  redisUrl: string | null;
 }): void {
-  if (!databaseUrl) {
-    // 미설정이면 개발 기본값(로컬 docker PostgreSQL)으로 조용히 붙으려 한다
-    throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).');
-  }
   // T052 B: 프록시 홉 미설정을 0으로 넘겨짚으면 LB 뒤에서 모든 사용자가 LB IP 하나로 묶여
   // IP 한도를 나눠 쓴다(한 사람이 전체 로그인을 막을 수 있다). 직접 노출 배포는 0을 명시한다.
   if (nonEmpty(env.BFF_TRUSTED_PROXY_HOPS) === null) {
     throw new ConfigError('BFF_TRUSTED_PROXY_HOPS는 프로덕션에서 필수다 (프록시·LB 뒤면 그 단 수, 직접 노출이면 0을 명시한다).');
   }
   // T052 B: Redis 없이 여러 인스턴스가 뜨면 모든 한도가 인스턴스 수만큼 늘어난다.
-  const redisUrl = nonEmpty(env.REDIS_URL);
   if (redisUrl === null && !readBooleanFlag(env, 'BFF_SINGLE_INSTANCE')) {
     throw new ConfigError(
       'REDIS_URL은 프로덕션에서 필수다 (인스턴스 간 레이트 리밋·세션 공유). 단일 인스턴스 배포만 BFF_SINGLE_INSTANCE=true로 예외를 명시한다.',
@@ -323,17 +322,19 @@ export interface ConfigWarning {
  * 프로덕션 배포 실수를 기동 로그(`config_warning`)로 알린다 — 여기 걸리는 설정은 기동은 한다.
  * 기동을 막아야 하는 설정(프록시 홉·Redis 미설정, TLS 강제 위반)은 loadConfig가 먼저 ConfigError로 거부한다.
  */
-export function productionConfigWarnings(env: Record<string, string | undefined> = process.env): ConfigWarning[] {
-  if (env.NODE_ENV !== 'production') return [];
+export function productionConfigWarnings(
+  config: Pick<BffConfig, 'isProduction' | 'trustedProxyHops' | 'redisUrl' | 'databaseUrl'>,
+): ConfigWarning[] {
+  if (!config.isProduction) return [];
   const warnings: ConfigWarning[] = [];
-  if (readNonNegativeNumber(env, 'BFF_TRUSTED_PROXY_HOPS', 0) === 0) {
+  if (config.trustedProxyHops === 0) {
     warnings.push({
       code: 'TRUSTED_PROXY_HOPS_ZERO',
       message:
         'BFF_TRUSTED_PROXY_HOPS=0 — 클라이언트 IP를 소켓 주소로 판단한다. 로드밸런서·리버스 프록시 뒤라면 모든 사용자가 같은 IP(프록시 IP)로 묶여 IP 기준 레이트 리밋(로그인·가입·리프레시·익명)에 함께 걸린다. 프록시 단 수만큼 설정할 것.',
     });
   }
-  const redisUrl = nonEmpty(env.REDIS_URL);
+  const { redisUrl, databaseUrl } = config;
   if (redisUrl === null) {
     warnings.push({
       code: 'RATE_LIMIT_IN_MEMORY',
@@ -347,8 +348,7 @@ export function productionConfigWarnings(env: Record<string, string | undefined>
         'REDIS_URL이 rediss://가 아니다 — 리프레시 세션·레이트 리밋 데이터가 평문으로 오간다. 사설망이 아니면 TLS를 켜고, 강제하려면 BFF_REQUIRE_TLS_BACKENDS=true.',
     });
   }
-  const databaseUrl = nonEmpty(env.DATABASE_URL);
-  if (databaseUrl !== null && !databaseUrlRequiresTls(databaseUrl)) {
+  if (!databaseUrlRequiresTls(databaseUrl)) {
     warnings.push({
       code: 'DATABASE_TLS_DISABLED',
       message:
@@ -442,8 +442,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+  const databaseUrl = loadDatabaseUrl(env);
+  const redisUrl = nonEmpty(env.REDIS_URL);
   if (isProduction) {
-    assertProductionConfig({ env, jwtSecret, allowedOrigins, databaseUrl: env.DATABASE_URL });
+    assertProductionConfig({ env, jwtSecret, allowedOrigins, databaseUrl, redisUrl });
   }
   return {
     port: readNonNegativeNumber(env, 'BFF_PORT', 3002),
@@ -461,9 +463,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
     refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
     refreshReuseGraceMs: readNonNegativeNumber(env, 'BFF_REFRESH_REUSE_GRACE_MS', 20 * SECOND_MS),
-    databaseUrl: nonEmpty(env.DATABASE_URL) ?? DEV_DATABASE_URL,
+    databaseUrl,
     pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
-    redisUrl: env.REDIS_URL ?? null,
+    redisUrl,
     logFormat: loadLogFormat(env),
     logRequests: env.NODE_ENV !== 'test',
     isProduction,

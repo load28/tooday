@@ -26,6 +26,8 @@ const PROD_BASE = {
   REDIS_URL: 'rediss://r.internal:6380',
 };
 
+const DATABASE_URL_REQUIRED = 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).';
+
 function loadError(env: Record<string, string | undefined>): Error {
   try {
     loadConfig(env);
@@ -56,10 +58,20 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
     expect(config.bodyLimitBytes).toBe(100 * 1024);
   });
 
-  it('DATABASE_URL이 없으면 개발용 로컬 DB로 조용히 붙지 않고 거부', () => {
-    const error = loadError({ ...PROD_BASE, DATABASE_URL: undefined });
+  it.each([
+    ['미설정', undefined],
+    ['빈 값', ''],
+    ['공백', '   '],
+    ['탭·줄바꿈', '\t\n'],
+  ])('DATABASE_URL이 %s이면 개발용 로컬 DB로 조용히 붙지 않고 거부', (_label, value) => {
+    const error = loadError({ ...PROD_BASE, DATABASE_URL: value });
     expect(error).toBeInstanceOf(ConfigError);
-    expect(error.message).toContain('DATABASE_URL');
+    expect(error.message).toBe(DATABASE_URL_REQUIRED);
+  });
+
+  it('BFF_REQUIRE_TLS_BACKENDS=true여도 공백 DATABASE_URL은 필수값 누락으로 거부', () => {
+    const error = loadError({ ...PROD_BASE, BFF_REQUIRE_TLS_BACKENDS: 'true', DATABASE_URL: '   ' });
+    expect(error.message).toBe(DATABASE_URL_REQUIRED);
   });
 
   it('시크릿이 없으면 거부', () => {
@@ -206,7 +218,7 @@ describe('loadConfig — 빈 env 값', () => {
 });
 
 describe('productionConfigWarnings — 배포 실수 경고(기동은 막지 않음)', () => {
-  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
+  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(loadConfig(env)).map((w) => w.code);
 
   it('필수값과 TLS를 모두 갖춘 프로덕션 설정은 경고가 없다', () => {
     expect(() => loadConfig(PROD_BASE)).not.toThrow();
@@ -216,7 +228,7 @@ describe('productionConfigWarnings — 배포 실수 경고(기동은 막지 않
   it('BFF_TRUSTED_PROXY_HOPS=0을 명시하면 기동하되 경고', () => {
     const env = { ...PROD_BASE, BFF_TRUSTED_PROXY_HOPS: '0' };
     expect(() => loadConfig(env)).not.toThrow();
-    const warnings = productionConfigWarnings(env);
+    const warnings = productionConfigWarnings(loadConfig(env));
     expect(warnings.map((w) => w.code)).toEqual(['TRUSTED_PROXY_HOPS_ZERO']);
     expect(warnings[0]?.message).toContain('모든 사용자가 같은 IP');
   });
@@ -224,7 +236,7 @@ describe('productionConfigWarnings — 배포 실수 경고(기동은 막지 않
   it('단일 인스턴스 예외(REDIS_URL 없음)는 기동하되 경고', () => {
     const env = { ...PROD_BASE, REDIS_URL: undefined, BFF_SINGLE_INSTANCE: 'true' };
     expect(() => loadConfig(env)).not.toThrow();
-    const warnings = productionConfigWarnings(env);
+    const warnings = productionConfigWarnings(loadConfig(env));
     expect(warnings.map((w) => w.code)).toEqual(['RATE_LIMIT_IN_MEMORY']);
     expect(warnings[0]?.message).toContain('N배');
   });
@@ -292,7 +304,7 @@ describe('프로덕션 필수: Redis (T052 B)', () => {
 });
 
 describe('전송 암호화 검증 (T052 B)', () => {
-  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(env).map((w) => w.code);
+  const codes = (env: Record<string, string | undefined>) => productionConfigWarnings(loadConfig(env)).map((w) => w.code);
 
   it.each(['require', 'verify-ca', 'verify-full', 'VERIFY-FULL'])('DATABASE_URL sslmode=%s는 TLS로 인정', (mode) => {
     expect(databaseUrlRequiresTls(`postgres://u:p@db:5432/t?sslmode=${mode}`)).toBe(true);
@@ -310,7 +322,7 @@ describe('전송 암호화 검증 (T052 B)', () => {
     expect(databaseUrlRequiresTls(url)).toBe(false);
     const env = { ...PROD_BASE, DATABASE_URL: url };
     expect(() => loadConfig(env)).not.toThrow();
-    const warnings = productionConfigWarnings(env);
+    const warnings = productionConfigWarnings(loadConfig(env));
     expect(warnings.map((w) => w.code)).toEqual(['DATABASE_TLS_DISABLED']);
     // 연결 문자열(자격증명 포함)은 메시지에 넣지 않는다
     expect(warnings[0]?.message).not.toContain('u:p@');
@@ -320,8 +332,9 @@ describe('전송 암호화 검증 (T052 B)', () => {
     expect(redisUrlUsesTls('rediss://r:6380')).toBe(true);
     expect(redisUrlUsesTls('redis://r:6379')).toBe(false);
     expect(redisUrlUsesTls('redis://rediss.example:6379')).toBe(false);
-    expect(codes({ ...PROD_BASE, REDIS_URL: 'redis://:pw@r:6379' })).toEqual(['REDIS_TLS_DISABLED']);
-    expect(productionConfigWarnings({ ...PROD_BASE, REDIS_URL: 'redis://:pw@r:6379' })[0]?.message).not.toContain('pw@');
+    const warnings = productionConfigWarnings(loadConfig({ ...PROD_BASE, REDIS_URL: 'redis://:pw@r:6379' }));
+    expect(warnings.map((w) => w.code)).toEqual(['REDIS_TLS_DISABLED']);
+    expect(warnings[0]?.message).not.toContain('pw@');
   });
 
   it('평문 DB·Redis는 두 경고를 모두 남긴다', () => {
@@ -408,6 +421,42 @@ describe('loadDatabaseUrl (T057)', () => {
     expect(loadDatabaseUrl({})).toBe(DEV_DATABASE_URL);
     expect(loadDatabaseUrl({ DATABASE_URL: 'postgres://h/db' })).toBe('postgres://h/db');
     expect(() => loadDatabaseUrl({ NODE_ENV: 'production' })).toThrow(ConfigError);
+  });
+
+  it.each([undefined, '', '   ', '\t\n'])('프로덕션 DATABASE_URL %p는 loadConfig와 같은 메시지로 거부', (value) => {
+    expect(() => loadDatabaseUrl({ NODE_ENV: 'production', DATABASE_URL: value })).toThrow(DATABASE_URL_REQUIRED);
+  });
+});
+
+describe('DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다 (T198)', () => {
+  it.each([
+    ['개발, 미설정', { NODE_ENV: 'development' }, DEV_DATABASE_URL],
+    ['개발, 공백', { NODE_ENV: 'development', DATABASE_URL: '   ' }, DEV_DATABASE_URL],
+    ['개발, 앞뒤 공백', { NODE_ENV: 'development', DATABASE_URL: ' postgres://h/db\n' }, 'postgres://h/db'],
+    [
+      '프로덕션, 앞뒤 공백',
+      { ...PROD_BASE, DATABASE_URL: ' postgres://u:p@db.internal:5432/tooday?sslmode=verify-full\n' },
+      'postgres://u:p@db.internal:5432/tooday?sslmode=verify-full',
+    ],
+  ])('DATABASE_URL(%s): loadConfig와 loadDatabaseUrl이 같은 값', (_label, env, expected) => {
+    expect(loadConfig(env).databaseUrl).toBe(expected);
+    expect(loadDatabaseUrl(env)).toBe(expected);
+  });
+
+  it.each([undefined, '', '   ', '\t\n'])('개발 REDIS_URL %p는 없는 것으로 본다', (value) => {
+    expect(loadConfig({ NODE_ENV: 'development', REDIS_URL: value }).redisUrl).toBeNull();
+  });
+
+  it('프로덕션 단일 인스턴스 + 공백 REDIS_URL은 메모리로 세고, 경고도 그 값을 말한다', () => {
+    const config = loadConfig({ ...PROD_BASE, REDIS_URL: '   ', BFF_SINGLE_INSTANCE: 'true' });
+    expect(config.redisUrl).toBeNull();
+    expect(productionConfigWarnings(config).map((w) => w.code)).toEqual(['RATE_LIMIT_IN_MEMORY']);
+  });
+
+  it('프로덕션 REDIS_URL 앞뒤 공백은 떼고 쓰며, TLS 판단도 뗀 값으로 한다', () => {
+    const config = loadConfig({ ...PROD_BASE, REDIS_URL: ' rediss://r.internal:6380\n' });
+    expect(config.redisUrl).toBe('rediss://r.internal:6380');
+    expect(productionConfigWarnings(config)).toEqual([]);
   });
 });
 

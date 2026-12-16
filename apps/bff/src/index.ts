@@ -28,7 +28,7 @@ const logger = createLogger(loadLogFormat());
 exitOnFatalError({ logger, exit: (code) => process.exit(code) });
 const config = loadConfig();
 const runtime = loadRuntimeConfig();
-for (const warning of productionConfigWarnings()) {
+for (const warning of productionConfigWarnings(config)) {
   logger.warn('config_warning', { code: warning.code, detail: warning.message });
 }
 
