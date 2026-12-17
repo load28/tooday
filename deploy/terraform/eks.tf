@@ -39,7 +39,7 @@ module "eks" {
 # Pod Identity — 컨트롤러가 쓸 AWS 권한
 module "aws_lb_controller_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
-  version = "2.12.0"
+  version = ">= 2.12.0"
 
   name                            = "${local.name}-aws-lbc"
   attach_aws_lb_controller_policy = true
