@@ -7,12 +7,12 @@ import {
   databaseUrlRequiresTls,
   loadConfig,
   loadDatabaseUrl,
-  loadLogFormat,
   PRODUCTION_ACCESS_COOKIE,
   PRODUCTION_REFRESH_COOKIE,
   productionConfigWarnings,
   redisUrlUsesTls,
 } from '#bff/platform/config';
+import { LOG_FORMAT_INVALID, loadLogFormat, readLogFormat } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 const STRONG_SECRET = 'q'.repeat(32);
@@ -470,7 +470,7 @@ describe('DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다 (T198
   });
 });
 
-describe('loadLogFormat (T197)', () => {
+describe('loadLogFormat (T197·T205)', () => {
   const cases: [Record<string, string>, 'json' | 'pretty'][] = [
     [{}, 'pretty'],
     [{ NODE_ENV: 'development' }, 'pretty'],
@@ -479,20 +479,27 @@ describe('loadLogFormat (T197)', () => {
     [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'json' }, 'json'],
     [{ BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
     [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
-    [{ BFF_LOG_FORMAT: '' }, 'pretty'],
-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: '' }, 'json'],
-    [{ BFF_LOG_FORMAT: 'yaml' }, 'pretty'],
-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'yaml' }, 'json'],
-    [{ BFF_LOG_FORMAT: 'JSON' }, 'pretty'],
   ];
+  const rejected: Record<string, string>[] = [
+    { BFF_LOG_FORMAT: '' },
+    { NODE_ENV: 'production', BFF_LOG_FORMAT: '' },
+    { BFF_LOG_FORMAT: 'yaml' },
+    { NODE_ENV: 'production', BFF_LOG_FORMAT: 'yaml' },
+    { BFF_LOG_FORMAT: 'JSON' },
+  ];
+  const fullEnv = (env: Record<string, string>) => (env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env);
 
   it.each(cases)('%o → %s', (env, expected) => {
     expect(loadLogFormat(env)).toBe(expected);
   });
 
   it.each(cases)('loadConfig도 같은 규칙을 쓴다: %o', (env) => {
-    const full = env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env;
-    expect(loadConfig(full).logFormat).toBe(loadLogFormat(full));
+    expect(loadConfig(fullEnv(env)).logFormat).toBe(loadLogFormat(fullEnv(env)));
+  });
+
+  it.each(rejected)('규칙 밖 %o는 loadLogFormat도 loadConfig도 거부한다', (env) => {
+    expect(() => loadLogFormat(env)).toThrow(LOG_FORMAT_INVALID);
+    expect(loadError(fullEnv(env)).message).toBe(LOG_FORMAT_INVALID);
   });
 });
 
@@ -508,9 +515,9 @@ describe('NODE_ENV는 정확한 값만 받는다 (T202)', () => {
   });
 
   it.each(['production\n', 'Production', 'staging'])(
-    'loadLogFormat은 던지지 않고 규칙 밖 %p를 프로덕션(json)으로 본다',
+    '로거용 readLogFormat은 던지지 않고 규칙 밖 %p를 프로덕션(json)으로 본다',
     (value) => {
-      expect(loadLogFormat({ NODE_ENV: value })).toBe('json');
+      expect(readLogFormat({ NODE_ENV: value })).toBe('json');
     },
   );
 

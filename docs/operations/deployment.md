@@ -84,6 +84,7 @@ Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스�
 | 값 | 이유 |
 | --- | --- |
 | `NODE_ENV=production` | BFF는 정확히 `production`·`development`·`test` 중 하나만 받는다(미설정은 `development`). 그 밖의 값(빈 값, 앞뒤 공백·줄바꿈, 대소문자 다름)이면 서버·마이그레이션 Job·세션 폐기 도구가 `process_fatal_error` 한 줄을 남기고 기동하지 않는다(T202). Bun.serve의 개발 오류 페이지 기본값도 정확히 `production`일 때만 꺼지므로 값을 고쳐 읽지 않는다 |
+| `BFF_LOG_FORMAT=json` | BFF는 정확히 `json`·`pretty`만 받는다(미설정은 `NODE_ENV=production`이면 `json`, 그 밖은 `pretty`). 그 밖의 값(빈 값, 앞뒤 공백·줄바꿈, 대소문자 다름)이면 서버·마이그레이션 Job·세션 폐기 도구가 JSON `process_fatal_error` 한 줄을 남기고 기동하지 않는다(T205). 보안 이벤트 조사([incident-response.md](../security/incident-response.md))는 JSON 로그를 전제로 한다 |
 | `BFF_TRUSTED_PROXY_HOPS=1` | ALB가 X-Forwarded-For 끝에 클라이언트 IP를 붙인다. SSR 요청도 웹이 그 헤더를 넘긴다(T058) |
 | `BFF_REQUIRE_TLS_BACKENDS=true` | RDS `sslmode=verify-full`, Redis `rediss://`가 아니면 기동하지 않는다. RDS CA는 BFF 이미지에 들어 있다 |
 | `BFF_EXPECTED_REPLICAS` | HPA 최소값. Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065) |
