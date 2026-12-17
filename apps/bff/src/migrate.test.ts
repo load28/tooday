@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runMigrate(env: Record<string, string>) {
   const { DATABASE_URL: _inheritedUrl, BFF_LOG_FORMAT: _inheritedFormat, ...base } = process.env;
@@ -51,5 +52,22 @@ describe('마이그레이션 진입점 — 로그 형식', () => {
     expect(lines[0]).toStartWith(
       '[error] process_fatal_error origin=unhandledRejection message=DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다). stack=ConfigError:',
     );
+  });
+});
+
+describe('마이그레이션 진입점 — 규칙 밖 NODE_ENV (T202)', () => {
+  it.each([
+    [{ NODE_ENV: 'production\n' }],
+    [{ NODE_ENV: 'production\n', DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday' }],
+  ])('%o는 DB에 붙기 전에 process_fatal_error 한 줄(JSON)을 남기고 1로 끝난다', async (env) => {
+    const { exitCode, lines } = await runMigrate(env);
+
+    expect(exitCode).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: NODE_ENV_INVALID,
+    });
   });
 });

@@ -13,6 +13,7 @@ import {
   productionConfigWarnings,
   redisUrlUsesTls,
 } from '#bff/platform/config';
+import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 const STRONG_SECRET = 'q'.repeat(32);
 const PROD_BASE = {
@@ -492,5 +493,34 @@ describe('loadLogFormat (T197)', () => {
   it.each(cases)('loadConfig도 같은 규칙을 쓴다: %o', (env) => {
     const full = env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env;
     expect(loadConfig(full).logFormat).toBe(loadLogFormat(full));
+  });
+});
+
+describe('NODE_ENV는 정확한 값만 받는다 (T202)', () => {
+  it('규칙 밖 값이면 loadConfig는 기동하지 않는다', () => {
+    expect(loadError({ ...PROD_BASE, NODE_ENV: 'production\n' }).message).toBe(NODE_ENV_INVALID);
+    expect(loadError({ NODE_ENV: 'Production' }).message).toBe(NODE_ENV_INVALID);
+  });
+
+  it('loadDatabaseUrl은 DATABASE_URL이 있어도 먼저 NODE_ENV를 검사한다', () => {
+    expect(() => loadDatabaseUrl({ NODE_ENV: 'production\n' })).toThrow(NODE_ENV_INVALID);
+    expect(() => loadDatabaseUrl({ NODE_ENV: 'production\n', DATABASE_URL: PROD_BASE.DATABASE_URL })).toThrow(NODE_ENV_INVALID);
+  });
+
+  it.each(['production\n', 'Production', 'staging'])(
+    'loadLogFormat은 던지지 않고 규칙 밖 %p를 프로덕션(json)으로 본다',
+    (value) => {
+      expect(loadLogFormat({ NODE_ENV: value })).toBe('json');
+    },
+  );
+
+  it.each([
+    ['test', false],
+    ['development', true],
+    [undefined, true],
+    ['production', true],
+  ] as const)('logRequests: NODE_ENV %p → %p', (value, expected) => {
+    const env = value === 'production' ? PROD_BASE : { NODE_ENV: value };
+    expect(loadConfig(env).logRequests).toBe(expected);
   });
 });

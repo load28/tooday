@@ -1,4 +1,5 @@
 import { ConfigError, readBooleanFlag } from '#bff/platform/config';
+import { loadNodeEnv } from '#bff/platform/node-env';
 
 /**
  * 프로세스 수명 설정(T056) — HTTP 서버·종료·부팅 단계. 요청 처리 설정(BffConfig)과 분리해
@@ -43,7 +44,7 @@ function readNumber(env: Record<string, string | undefined>, name: string, fallb
 }
 
 export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
-  const isProduction = env.NODE_ENV === 'production';
+  const isProduction = loadNodeEnv(env) === 'production';
   const idleTimeoutSeconds = readNumber(env, 'BFF_IDLE_TIMEOUT_SECONDS', DEFAULT_IDLE_TIMEOUT_SECONDS, 1);
   if (idleTimeoutSeconds > MAX_IDLE_TIMEOUT_SECONDS) {
     throw new ConfigError(`BFF_IDLE_TIMEOUT_SECONDS는 ${MAX_IDLE_TIMEOUT_SECONDS} 이하여야 한다(Bun 제약).`);
