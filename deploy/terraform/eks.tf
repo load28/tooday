@@ -1,6 +1,5 @@
 module "eks" {
-  source  = "terraform-aws-modules/eks/aws"
-  version = "21.30.2"
+  source = "terraform-aws-modules/eks/aws"
 
   name               = local.name
   kubernetes_version = var.kubernetes_version
