@@ -6,6 +6,7 @@ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
@@ -180,6 +181,16 @@ describe('운영자 세션 폐기 도구 — 규칙 밖 NODE_ENV (T202)', () => 
     expect(exitCode).toBe(1);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: NODE_ENV_INVALID });
+  });
+});
+
+describe('운영자 세션 폐기 도구 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
+  it('process_fatal_error 한 줄(JSON)을 남기고 1로 끝난다', async () => {
+    const { exitCode, logs } = await runRevokeSessions(['--all-users'], null, { BFF_LOG_FORMAT: 'JSON' });
+
+    expect(exitCode).toBe(1);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: LOG_FORMAT_INVALID });
   });
 });
 
