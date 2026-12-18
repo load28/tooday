@@ -1,8 +1,8 @@
 # T204 — 외부 Terraform 모듈을 정확한 버전으로 고정하고, 고정 규칙을 CI(tflint)가 지키게 한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-18
-- 완료: -
+- 완료: 2026-12-18
 
 ## 배경
 
@@ -82,6 +82,10 @@ rule "terraform_module_pinned_source" {
   - `TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e`: v0.66.0 릴리스의 `checksums.txt`
     `tflint_linux_amd64.zip` 줄과 같고, 받은 zip의 SHA256과도 같다(2026-12-18 확인). checksums.txt 자체의 SHA256은
     `d69beed409567ffb05b76bb62c9bdea57b8bc97dd46d02378bbf017c54846e40`.
+- checksums.txt의 출처: tflint README가 권하는 `gh attestation verify checksums.txt -R terraform-linters/tflint`를 CI 임시 단계로 돌렸다
+  (아래 작업 로그 A1·A1b·A2). 증명의 subject가 checksums.txt SHA256 `d69beed4…6e40`이고, 서명한 워크플로가
+  `https://github.com/terraform-linters/tflint/.github/workflows/release.yml@refs/tags/v0.66.0`이다. 이 환경의 `gh`는 이 저장소 밖 API를 못 읽어
+  로컬에서는 할 수 없었다. 임시 단계는 되돌렸다. 고정한 SHA256 하나가 같은 보장을 이어 가므로 CI에 남기지 않는다.
 - 단계 `Lint (tflint)`: `tflint --format=compact`, 작업 디렉터리 `deploy/terraform`. fmt 다음, init 앞이다.
   tflint는 루트 모듈의 블록만 읽고(`call_module_type` 기본 local, 우리 루트에 local 모듈 호출 없음) 다운로드가 필요 없다.
   init 앞에 두면 출처를 바꾼 변이가 init의 모듈 다운로드보다 먼저 tflint에서 판정된다.
@@ -116,10 +120,10 @@ rule "terraform_module_pinned_source" {
 
 ## 완료 기준
 
-- [ ] 네 모듈 호출이 정확한 버전이고, CI init이 같은 버전을 받는다(lock diff 없음)
-- [ ] CI: 변이 없는 커밋에서 `terraform` job의 다섯 단계(설치 2, fmt, tflint, init, validate) 모두 성공
-- [ ] CI 변이 M1~M8이 각각 기대대로 되고, revert 커밋으로 되돌린다
-- [ ] main 대비 diff: `eks.tf`·`network.tf` 버전 4줄, `.tflint.hcl`(새), `test.yml` terraform job, `dependabot.yml` 항목, 이 문서, 인덱스 행
+- [x] 네 모듈 호출이 정확한 버전이고, CI init이 같은 버전을 받는다(lock diff 없음)
+- [x] CI: 변이 없는 커밋에서 `terraform` job의 여섯 단계(설치 2, fmt, tflint, init, validate) 모두 성공
+- [x] CI 변이 M1~M8이 각각 기대대로 되고, revert 커밋으로 되돌린다
+- [x] main 대비 diff: `eks.tf`·`network.tf` 버전 4줄, `.tflint.hcl`(새), `test.yml` terraform job, `dependabot.yml` 항목, 이 문서, 인덱스 행
 
 ## 대화 기록
 
@@ -130,3 +134,40 @@ rule "terraform_module_pinned_source" {
 - 2026-12-18: 네 모듈 고정, `.tflint.hcl`, `test.yml` tflint 설치·실행, Dependabot terraform 항목. tflint v0.66.0 `checksums.txt`와 받은 zip의
   SHA256 일치를 로컬에서 확인했다. 이 환경은 받은 tflint 바이너리를 실행하지 못하고(자동 모드 차단), `registry.terraform.io`가 막혀 init도 못 한다.
   그래서 실행 확인과 변이는 PR CI로 한다.
+- 2026-12-18: PR #216 기준 커밋 f7f55be: `terraform` job 모든 단계 성공. 로그에 `tflint.zip: OK`, `TFLint version 0.66.0`,
+  `+ ruleset.terraform (0.17.0-bundled)`. init이 받은 버전은 eks 21.30.2, eks-pod-identity 2.12.0(2곳), kms 4.0.0(eks.kms), vpc 6.9.0으로
+  고정 전과 같고, lock 경고("Provider lock file not updated")도 없다. `.terraform.lock.hcl` diff 없음.
+  https://github.com/load28/tooday/actions/runs/50187020741/job/154774298417
+- 2026-12-18: PR #216에서 CI 변이. 변이 커밋을 하나씩 올려 `terraform` job이 끝난 뒤 revert 커밋으로 되돌렸다. tflint 실패는 모두 종료 코드 2
+  (WARNING, "issues found")이고 init·validate는 건너뛰었다.
+
+  | 변이 | 바꾼 것 | 기대 | 결과 |
+  | --- | --- | --- | --- |
+  | M1 | eks `~> 21.0` | 실패 | tflint `eks.tf:3:3` "should specify an exact version, but a range was found" ([로그](https://github.com/load28/tooday/actions/runs/50187172416/job/154774964358)) |
+  | M2 | vpc `>= 6.9.0, < 7.0.0` | 실패 | tflint `network.tf:13:3` "multiple constraints were found" ([로그](https://github.com/load28/tooday/actions/runs/50187310262/job/154775326762)) |
+  | M3a | `aws_lb_controller_identity`만 `>= 2.12.0`(다른 pod-identity 호출은 정확 버전) | 실패 | tflint 1건 `eks.tf:42:3` "a range was found" ([로그](https://github.com/load28/tooday/actions/runs/50187409857/job/154775727327)) |
+  | M3b | `external_secrets_identity`만 `~> 2.0` | 실패 | tflint 1건 `eks.tf:58:3` "a range was found" ([로그](https://github.com/load28/tooday/actions/runs/50187506610/job/154776032229)) |
+  | M4 | vpc `= 6.9.0` (대조) | 통과 | 모든 단계 성공, init이 vpc 6.9.0 받음 ([로그](https://github.com/load28/tooday/actions/runs/50187606507/job/154776408894)) |
+  | M5 | eks `version` 줄 삭제 | 실패 | tflint `eks.tf:1:1` "should specify a version" ([로그](https://github.com/load28/tooday/actions/runs/50187777396/job/154777056129)) |
+  | M6a | git 출처 모듈 추가, ref 없음 | 실패 | tflint "is not pinned" (`terraform_module_pinned_source`) ([로그](https://github.com/load28/tooday/actions/runs/50187954939/job/154777670333)) |
+  | M6b | 같은 모듈 `?ref=main` | 실패 | tflint "uses a ref which is not a semantic version string" ([로그](https://github.com/load28/tooday/actions/runs/50188125184/job/154778270144)) |
+  | M6c | 같은 모듈 `?ref=v6.9.0` (대조) | 통과 | 모든 단계 성공, init이 git 모듈을 받음 ([로그](https://github.com/load28/tooday/actions/runs/50188212807/job/154778541274)) |
+  | M7 | `.tflint.hcl`의 `exact = true` 삭제 + M1 (대조) | 통과 | 모든 단계 성공, init은 범위로 eks 21.30.2를 받음 ([로그](https://github.com/load28/tooday/actions/runs/50188368050/job/154779105401)) |
+  | M8 | `TFLINT_SHA256` 끝 글자 변조 | 실패 | 설치 단계 `tflint.zip: FAILED`, 뒤 단계 모두 건너뜀 ([로그](https://github.com/load28/tooday/actions/runs/50188742057/job/154780410714)) |
+
+  - M6의 git 출처는 실제 저장소(`terraform-aws-modules/terraform-aws-vpc`)를 써서 M6c에서 init·validate까지 통과하게 했다.
+  - M7은 이 PR의 검사를 만드는 것이 `exact = true`임을 보인다. 이것이 없으면 `terraform_module_version`은 버전이 있는지만 본다.
+- 2026-12-18: 참고 실행 R1(`disabled_by_default` 블록 삭제). `.tflint.hcl`에 `plugin "terraform"` 블록을 preset 없이 적었으므로, 이때는
+  recommended가 아니라 번들 규칙 전체가 켜진다(ruleset `docs/rules/README.md`: "All rules are enabled by default, but by setting
+  `preset = "recommended"`, you can enable only the rules marked "Recommended""). 13건: `terraform_standard_module_structure` WARNING 1건
+  (main.tf 없음), `terraform_documented_outputs` NOTICE 6건, `terraform_documented_variables` NOTICE 6건. 셋 다 Recommended가 아닌 규칙이다.
+  다음 후보 재료로만 남긴다. https://github.com/load28/tooday/actions/runs/50188553125/job/154779736431
+- 2026-12-18: CI 임시 단계로 checksums.txt 증명 확인.
+  - A1 `gh attestation verify checksums.txt -R terraform-linters/tflint` 성공(출력 없음).
+    https://github.com/load28/tooday/actions/runs/50188940614/job/154781103700
+  - A1b 같은 명령에 `--format json`: subject `checksums.txt` sha256 `d69beed409567ffb05b76bb62c9bdea57b8bc97dd46d02378bbf017c54846e40`,
+    서명 워크플로 `release.yml@refs/tags/v0.66.0`. 같은 단계에서 checksums.txt의 linux_amd64 줄이 `TFLINT_SHA256`과 같음을 출력했다.
+    https://github.com/load28/tooday/actions/runs/50189109518/job/154781657696
+  - A2(대조) checksums.txt 끝에 빈 줄을 더해 다른 SHA256이 되게 함 → "HTTP 404: Not Found (.../attestations/sha256:e402abb7…)", 단계 실패.
+    https://github.com/load28/tooday/actions/runs/50189299674/job/154782238949
+- 변이·임시 커밋과 revert 커밋은 squash 머지로 사라진다. 마지막 revert 뒤 main 대비 diff는 완료 기준의 파일뿐이다.

@@ -224,4 +224,4 @@
 | T201 | [Terraform 정적 검사(fmt·init·validate)를 CI에서 돌린다](T201-terraform-static-checks-in-ci.md) | 중간 | ✅ 완료 |
 | T202 | [NODE_ENV를 한 곳에서 정확한 값으로 읽고, 규칙 밖 값이면 기동하지 않는다](T202-exact-node-env.md) | 높음 | ✅ 완료 |
 | T203 | [JWT 서명 키 회전 절차를 3단계 하나로 통일하고 단계별 설정 쌍을 테스트로 고정한다](T203-jwt-rotation-three-steps.md) | 중간 | ✅ 완료 |
-| T204 | [외부 Terraform 모듈을 정확한 버전으로 고정하고, 고정 규칙을 CI(tflint)가 지키게 한다](T204-pin-terraform-modules.md) | 중간 | 🚧 진행중 |
+| T204 | [외부 Terraform 모듈을 정확한 버전으로 고정하고, 고정 규칙을 CI(tflint)가 지키게 한다](T204-pin-terraform-modules.md) | 중간 | ✅ 완료 |
