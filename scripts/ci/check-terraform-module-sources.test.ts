@@ -51,6 +51,9 @@ describe('통과', () => {
     ['호스트를 생략한 레지스트리 주소', 'terraform-aws-modules/iam/aws'],
     ['레지스트리 //subdir', 'registry.terraform.io/terraform-aws-modules/iam/aws//modules/iam-role'],
     ['호스트 생략 + //subdir', 'terraform-aws-modules/iam/aws//modules/iam-role'],
+    ['NAME 64자', `terraform-aws-modules/${'a'.repeat(64)}/aws`],
+    ['가운데 _가 있는 이름', 'terraform_aws_modules/iam_role/aws'],
+    ['PROVIDER 64자', `terraform-aws-modules/iam/${'a'.repeat(64)}`],
   ])('%s', (_, source) => {
     expect(withOne({ key: 'extra', source, version: '5.47.1' }).exitCode).toBe(0);
   });
@@ -79,6 +82,12 @@ describe('거부: 출처', () => {
     ['점으로 시작하지만 로컬 경로가 아님', '.terraform/modules/x', ''],
     ['점 세 개', '.../x', ''],
     ['빈 출처', '', ''],
+    ['스킴 있는 URL(// 없음)', 'https:o/n/aws', ''],
+    ['NAME에 점', 'o/n.x/aws', '1.0.0'],
+    ['NAME이 하이픈으로 끝남', 'o/n-/aws', '1.0.0'],
+    ['PROVIDER 뒤에 점', 'o/n/aws.x', '1.0.0'],
+    ['NAME 65자', `o/${'a'.repeat(65)}/aws`, '1.0.0'],
+    ['PROVIDER 65자', `o/n/${'a'.repeat(65)}`, '1.0.0'],
   ])('%s', (_, source, version) => {
     const { exitCode, stdout } = withOne({ key: 'extra', source, version });
     expect(exitCode).toBe(1);

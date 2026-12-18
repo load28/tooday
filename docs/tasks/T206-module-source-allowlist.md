@@ -51,6 +51,9 @@ Terraform v1.10.5 `website/docs/cli/commands/modules.mdx`:
    - `//` 앞이 패키지 주소다. 세 부분이면 호스트 생략, 네 부분이면 첫 부분이 정확히 `registry.terraform.io`여야 한다.
      호스트 생략 형태는 `modules.mdx` 예시(`terraform-aws-modules/iam/aws`)에 있고, 정규형은 호스트를 붙인다. 둘 다 같은 주소 문법이다.
    - NAMESPACE·NAME `^[0-9A-Za-z](?:[0-9A-Za-z-_]{0,62}[0-9A-Za-z])?$`, PROVIDER `^[0-9a-z]{1,64}$`(같은 파일 39~40행).
+     두 패턴은 글자 그대로 같아야 한다. 검사 패턴이 Terraform 레지스트리 문법보다 느슨하면, Terraform이 원격 출처로 받은 주소를
+     레지스트리로 통과시킨다. 스킴이 있는 URL은 `//`가 없어도 원격으로 그대로 남는다(v1.10.5 `internal/getmodules/moduleaddrs/detect_remote_shorthands.go`
+     37~41행 "Valid URL"). 그래서 `https:o/n/aws`가 세 부분 모양으로 출력에 나올 수 있다.
    - `version`(설치된 정확 버전)이 비어 있지 않을 것. manifest에 버전을 적는 곳은 레지스트리 설치뿐이다
      (v1.10.5 `internal/initwd/module_install.go` 711~713행 `installRegistryModule`, 로컬 403행·go-getter 812행에는 `Version`이 없다).
    - `//SUBDIR`는 보지 않는다. 출처가 아니라 받은 패키지 안의 폴더 선택이다.
@@ -104,12 +107,14 @@ validate는 `terraform.NewContext` → `Validate`로 프로바이더 스키마�
 ## 완료 기준
 
 - [x] `scripts/ci/check-terraform-module-sources.test.ts`(bun:test, 스크립트를 프로세스로 실행)
-  - 통과: 실제 트리 모양(레지스트리 루트 4 + 중첩 kms + 중첩 로컬 `./modules/...`·`../_user_data`), 호스트 생략, `//subdir`(두 형태), `format_version` `1.1`.
-  - 출처 거부 17행: HTTP·S3·GCS·git(전체 semver ref)·hg·다른 레지스트리·호스트 앞부분만 같은 것·두 부분·다섯 부분(두 형태)·PROVIDER 대문자·
-    NAMESPACE 하이픈 시작·절대 경로·`file:///x`·`.terraform/modules/x`·`.../x`·빈 출처. 레지스트리인데 버전 빈 값.
+  - 통과: 실제 트리 모양(레지스트리 루트 4 + 중첩 kms + 중첩 로컬 `./modules/...`·`../_user_data`), 호스트 생략, `//subdir`(두 형태),
+    경계 3행(NAME 64자, 가운데 `_`가 있는 이름, PROVIDER 64자), `format_version` `1.1`.
+  - 출처 거부 23행: HTTP·S3·GCS·git(전체 semver ref)·hg·다른 레지스트리·호스트 앞부분만 같은 것·두 부분·다섯 부분(두 형태)·PROVIDER 대문자·
+    NAMESPACE 하이픈 시작·절대 경로·`file:///x`·`.terraform/modules/x`·`.../x`·빈 출처·스킴 있는 URL(`https:o/n/aws`)·NAME에 점·
+    NAME 하이픈 끝·PROVIDER 뒤에 점·NAME 65자·PROVIDER 65자. 레지스트리인데 버전 빈 값.
   - 좋은 항목 사이의 중첩 나쁜 항목 하나(메시지에 `eks.kms`), 나쁜 항목 둘을 모두 보고.
   - 입력 형식 거부 11행 + 인자 없음.
-- [x] 검사 변이 15개가 모두 1개 이상 실패한다(작업 로그).
+- [x] 검사 변이 25개(개발 15 + 리뷰 R1~R7 + 조이기 T1~T3)가 모두 1개 이상 실패한다(작업 로그).
 - [x] CI 변이 C1(아카이브)·C2(git)가 이 검사에서 실패, C3(main 그대로) 통과. 변이는 revert 커밋으로 되돌린다.
 - [x] 바꾸지 않을 쪽: fmt·tflint(module_version exact)·init(readonly)·validate 그대로, `.terraform.lock.hcl` diff 없음.
 
@@ -168,3 +173,18 @@ validate는 `terraform.NewContext` → `Validate`로 프로바이더 스키마�
   | C2 | vpc `source = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0"` | 통과(pinned_source 지움) | 성공("Downloading git::...?ref=v6.9.0 for vpc") | 실패: 같은 사유, 키 `vpc` ([로그](https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839)) |
 
   두 실행 모두 validate는 건너뛰었다(검사 단계 실패). 되돌린 뒤 `deploy/terraform`은 첫 커밋과 diff 없음(`.terraform.lock.hcl` 포함).
+- 2026-12-18: 리뷰(#220 코멘트) 반영. 레지스트리 이름·PROVIDER 패턴의 앵커·길이 상한·끝 글자 규칙이 테스트로 고정되지 않아
+  리뷰 변이 R1~R7이 기존 37개를 모두 통과했다. 거부 6행과 경계 통과 3행을 더해 46 pass, 아래 10개 변이가 모두 실패한다.
+
+  | 변이 | 실패 수 | 실패하는 테스트(대표) |
+  | --- | --- | --- |
+  | R1 이름 패턴 `$` 제거 | 4 | 스킴 있는 URL, NAME에 점, NAME 하이픈 끝 |
+  | R2 PROVIDER 패턴 `$` 제거 | 2 | PROVIDER 뒤에 점, PROVIDER 65자 |
+  | R3 이름 상한 `{0,62}` → `*` | 1 | NAME 65자 |
+  | R4 PROVIDER 상한 `{1,64}` → `+` | 1 | PROVIDER 65자 |
+  | R5 이름 끝 글자 규칙 제거 | 1 | NAME 하이픈 끝 |
+  | R6 이름에 `.` 허용 | 1 | NAME에 점 |
+  | R7 NAME 검사 제거 | 3 | NAME에 점, NAME 하이픈 끝, NAME 65자 |
+  | T1 이름 상한을 63자로 조이기 | 1 | NAME 64자 통과 |
+  | T2 이름에 `_` 금지 | 1 | 가운데 `_`가 있는 이름 통과 |
+  | T3 PROVIDER 상한을 63자로 조이기 | 1 | PROVIDER 64자 통과 |
