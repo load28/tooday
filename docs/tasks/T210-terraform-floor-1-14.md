@@ -1,8 +1,8 @@
 # T210 — Terraform 하한 버전을 1.14로 올린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-18
-- 완료: -
+- 완료: 2026-12-18
 
 ## 배경
 
@@ -81,12 +81,12 @@ lock은 provider 버전과 해시만 기록하고 Terraform 버전을 담지 않
 
 - [x] 로컬: 1.14.9 zip `sha256sum -c` OK, `terraform fmt -check -recursive -diff` 통과
 - [x] 로컬: 격리 구성에서 1.14.9 readonly init·validate 통과, lock diff 없음
-- [ ] CI: `terraform` job 초록(1.14.9로 fmt·tflint·init·modules·validate)
-- [ ] CI 변이 3개가 기대한 단계에서 실패하고 revert 커밋으로 되돌린다
+- [x] CI: `terraform` job 초록(1.14.9로 fmt·tflint·init·modules·validate)
+- [x] CI 변이 3개가 기대한 단계에서 실패하고 revert 커밋으로 되돌린다
   - M1 `TERRAFORM_SHA256` 한 글자 변조 → 설치 실패
   - M2 `required_version = ">= 1.15"` → init 실패(CI 1.14.9가 하한 줄보다 낮음)
   - M3 CI `TERRAFORM_VERSION` 1.13.5(+그 sha256) → init 실패(CI가 하한 줄보다 낮음)
-- [ ] lock 파일은 diff에 없다
+- [x] lock 파일은 diff에 없다
 
 ## 대화 기록
 
@@ -97,3 +97,18 @@ lock은 provider 버전과 해시만 기록하고 Terraform 버전을 담지 않
 - 2026-12-18: 소스(v1.10.5·v1.13.5·v1.14.0·v1.14.9)로 정리 단계 `SkipRefresh` 차이를 확인했다. releases 색인과 SHA256SUMS로
   1.14.9와 sha256을 확인했다. 1.11~1.14 CHANGELOG 업그레이드 노트를 판정했다. 1.14.9로 fmt 통과, 격리 구성 readonly init·validate
   통과, lock 변경 없음을 확인했다.
+- 2026-12-18: PR #223 CI. 변이 커밋을 하나씩 올려 `terraform` job이 끝난 뒤 revert 커밋으로 되돌렸다.
+  - 정상(ab8ec04): `Terraform v1.14.9`, 모든 단계 성공. init은 provider 7개 모두 "Reusing previous version ... from the dependency
+    lock file"이고 "Provider lock file not updated" 경고가 없다. 나머지 job도 모두 초록.
+    https://github.com/load28/tooday/actions/runs/50280397819/job/155084934156
+  - M1 `TERRAFORM_SHA256` 끝 글자 변조 → 설치 실패 "terraform.zip: FAILED", 뒤 단계 건너뜀.
+    https://github.com/load28/tooday/actions/runs/50281079152/job/155087288010
+  - M2 `required_version = ">= 1.15"`(CI 1.14.9) → init 실패 "Unsupported Terraform Core version", fmt·tflint는 통과.
+    https://github.com/load28/tooday/actions/runs/50281152889/job/155087696060
+  - M3 CI `TERRAFORM_VERSION: 1.13.5`(공식 SHA256SUMS의 linux_amd64 값 `0dbe3fcc…1fd9a`) → 설치 성공(`Terraform v1.13.5`) 뒤 init 실패
+    "Unsupported Terraform Core version ... This configuration does not support Terraform version 1.13.5".
+    https://github.com/load28/tooday/actions/runs/50281348331/job/155088353174
+  - M2(하한만 올림)·M3(CI만 내림)는 둘 다 CI 버전이 하한보다 낮아지는 쪽이라 init이 막는다. 반대로 CI만 하한 줄보다 높은 줄로
+    올리는 변경(예: 하한 1.14 그대로 CI 1.17.3)은 init이 막지 못한다. 그 쪽은 T201과 이 문서의 규칙으로 지킨다(T201과 같은 한계).
+  - 변이·revert 커밋은 squash 머지로 사라진다. 마지막 revert 뒤 main 대비 diff는 `test.yml` 두 줄, `versions.tf` 한 줄, `deployment.md`
+    한 줄, 이 문서, 인덱스 행뿐이다.
