@@ -80,8 +80,15 @@ CloudTrail doesn't log data events. The CloudTrail **Event history** doesn't rec
   → `BoolIfExists`라 키가 없는 익명 요청도 거부된다.
 - ELB 쓰기에 새 의존이 생기지 않는다. T199가 지역 ELB 계정이 아니라 서비스 주체 `logdelivery.elasticloadbalancing.amazonaws.com`에만
   쓰기를 허용했으므로, ELB의 로그 쓰기(로그를 켤 때의 `ELBAccessLogTestFile` 포함)는 이미 서비스 주체 요청이다.
-- `aws:PrincipalServiceName`으로 ELB만 집는 안은 쓰지 않는다. 버킷 정책에서 Allow를 가진 서비스 주체는 ELB 하나라 실효 차이가 없고,
-  공식 예시는 `aws:PrincipalIsAWSService`다.
+- `aws:PrincipalServiceName`(또는 `aws:PrincipalServiceNamesList`)으로 ELB만 집는 안은 쓰지 않는다.
+  - AWS "Enable access logs" Step 2에 Deny 문장 안내가 따로 있다: "If you have a `Deny` statement to prevent access to service principals
+    except those explicitly allowed, be sure to add `logdelivery.elasticloadbalancing.amazonaws.com` to the list of allowed service
+    principals.", "we recommend that you use the `aws:PrincipalServiceName` or `aws:PrincipalServiceNamesList` condition key to explicitly
+    allow service principals instead of using the `NotPrincipal` element." 이 안내는 서비스 주체까지 막는 Deny에서 허용할 서비스 주체를
+    고르는 방법이다. T207의 Deny는 서비스 주체를 막지 않는다(`aws:PrincipalIsAWSService`가 true면 조건이 거짓). 그래서 허용 목록에 ELB를
+    넣을 자리가 생기지 않는다.
+  - 버킷 정책에서 Allow를 가진 서비스 주체는 ELB 하나라 서비스 이름으로 좁혀도 실효 차이가 없다.
+  - IAM "AWS global condition context keys"의 서비스 주체 쓰기 예시는 `aws:PrincipalIsAWSService`다.
 
 ### 공식 예시와 대조
 
@@ -150,3 +157,5 @@ AWS "AWS global condition context keys" `aws:PrincipalIsAWSService`의 S3 버킷
 - 2026-12-18: 아키텍처 대조 반영(문서 범위만, 코드 그대로). 한계에 수명 규칙 변경 권한(만료 일수를 줄이면 거부와 상관없이 일찍 지워짐)을 더하고,
   deployment.md 버킷 항목에 "버킷 정책과 수명 규칙이 그대로인 동안" 조건, 한계 줄에 CloudTrail 기본 이력 90일을 적었다. MFA Delete 근거를
   S3 "Configuring MFA delete" 원문 인용으로 바꿨다.
+- 2026-12-18: 리뷰 R1 반영(문서만). `aws:PrincipalServiceName`을 쓰지 않은 이유에 ELB "Enable access logs" Step 2의 Deny 안내를 인용하고,
+  그 안내는 서비스 주체를 막는 Deny에 대한 것이라 T207과 다르다는 점을 적었다. 결론은 그대로다.
