@@ -1,3 +1,7 @@
+config {
+  disabled_by_default = true
+}
+
 plugin "terraform" {
   enabled = true
 }
