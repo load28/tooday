@@ -112,10 +112,15 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   트래픽을 받지 못한다(T199 문서에 컨트롤러 소스 근거).
 - **버킷을 지울 때**: 먼저 로그를 끈다 — 지운 뒤 다른 계정이 같은 이름으로 버킷을 만들면 ELB가 로그를 그 버킷에 쓸 수 있다(AWS
   "Enable access logs"). 주석에서 키를 지워도 ALB 값은 남으므로 `access_logs.s3.enabled=false`를 적어 동기화한 뒤 지우고, CI 검사의
-  필수 쌍도 같은 변경에서 바꾼다.
+  필수 쌍도 같은 변경에서 바꾼다. 그다음 버킷 정책에서 삭제·덮어쓰기 거부 두 문장(`DenyObjectDeletion`,
+  `DenyWritesFromNonServicePrincipals`)을 지우는 `terraform apply`를 하고, 그 뒤에 버킷을 비우고 지운다. 거부가 남아 있으면
+  비우기가 거부되므로 이 순서가 바뀌면 멈춘다.
 - **버킷**: 로그 전용, 퍼블릭 접근 차단, SSE-S3(ELB가 지원하는 유일한 서버 측 암호화), TLS 아닌 요청 거부, 같은 리전. 쓰기는 ELB 로그 전송
   서비스 주체에게 `AWSLogs/<계정>/` 아래 `PutObject`만 허용하고, 읽기는 계정의 IAM 권한으로만 한다. 위치는
   `AWSLogs/<계정>/elasticloadbalancing/<리전>/연/월/일/`, 노드마다 5분에 한 파일이다.
+  버킷 정책과 수명 규칙이 그대로인 동안에는 보관 기간 안에 계정의 어떤 IAM 주체도 객체를 지우거나 덮어쓰지 못한다(버킷 정책 거부:
+  모든 주체의 객체 삭제, AWS 서비스 주체가 아닌 요청의 쓰기). S3 수명 규칙의 만료는 거부와 상관없이 돈다 — AWS "Troubleshooting Amazon S3 Lifecycle issues": 수명 규칙의
+  만료는 `DeleteObject`를 쓰지 않아 버킷 정책의 `Deny`가 막지 못한다(T207).
 - **보관**: S3가 92일(`alb_access_log_retention_days`, 92 이상 정수만 허용) 뒤 지운다. 연속한 3개월의 최장 길이가 92일이라,
   웹 접속 기록 보관의 국내 기준(통신비밀보호법 제2조제11호 마목의 자료(인터넷 로그기록자료), 같은 법 시행령
   제41조제2항제2호의 3개월 이상)을 하한으로 따른 값이다. tooday가 그 의무 대상인지는 판단하지 않았다.
@@ -124,7 +129,9 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   남는다. AWS 문서는 요청 줄에 클라이언트가 보낸 URL을 그대로 남긴다고 적으므로, GET URL에 실리는 tRPC query 입력(id·날짜 범위·커서)도
   담긴다고 보고 다룬다. 필드 목록에 쿠키·요청 본문 필드는 없다.
 - **한계**: ELB는 로그를 best-effort로 남긴다 — 모든 요청의 완전한 기록이 아니다. 막힌 요청 수 자체는 지표
-  `DesyncMitigationMode_NonCompliant_Request_Count`로 본다.
+  `DesyncMitigationMode_NonCompliant_Request_Count`로 본다. 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체,
+  관리자, 루트)는 거부 문장을 지우거나 만료 일수를 줄여 로그를 일찍 지울 수 있다(거부는 수명 규칙 만료를 막지 않는다). 그 변경은
+  CloudTrail 관리 이벤트로 남고, CloudTrail 기본 이력은 90일이다(T207).
 
 ## Redis
 
