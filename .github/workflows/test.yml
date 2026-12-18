@@ -148,5 +148,18 @@ jobs:
       - name: Init (lock file read-only, no backend)
         run: terraform init -backend=false -lockfile=readonly -input=false
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Module source check tests
+        working-directory: .
+        run: bun test ./scripts/ci/check-terraform-module-sources.test.ts
+
+      - name: Module sources (terraform modules -json)
+        run: |
+          terraform modules -json > "$RUNNER_TEMP/modules.json"
+          bun ../../scripts/ci/check-terraform-module-sources.ts "$RUNNER_TEMP/modules.json"
+
       - name: Validate (terraform validate)
         run: terraform validate
