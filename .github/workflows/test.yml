@@ -146,6 +146,7 @@ jobs:
         run: |
           curl -sSfL -o checksums.txt \
             "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/checksums.txt"
+          echo >> checksums.txt
           sha256sum checksums.txt
           grep ' tflint_linux_amd64.zip$' checksums.txt
           gh attestation verify checksums.txt -R terraform-linters/tflint --format json --jq '.[].verificationResult | {subject: .statement.subject, workflow: .signature.certificate.buildSignerURI, ref: .signature.certificate.sourceRepositoryRef}'
