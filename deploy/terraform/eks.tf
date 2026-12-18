@@ -1,6 +1,6 @@
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "~> 21.0"
+  version = "21.30.2"
 
   name               = local.name
   kubernetes_version = var.kubernetes_version
@@ -39,7 +39,7 @@ module "eks" {
 # Pod Identity — 컨트롤러가 쓸 AWS 권한
 module "aws_lb_controller_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
-  version = "~> 2.0"
+  version = "2.12.0"
 
   name                            = "${local.name}-aws-lbc"
   attach_aws_lb_controller_policy = true
@@ -55,7 +55,7 @@ module "aws_lb_controller_identity" {
 
 module "external_secrets_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
-  version = "~> 2.0"
+  version = "2.12.0"
 
   name                                  = "${local.name}-external-secrets"
   attach_external_secrets_policy        = true

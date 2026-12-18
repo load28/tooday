@@ -10,7 +10,7 @@ locals {
 # 퍼블릭(ALB)·프라이빗(노드·Pod)·데이터베이스 서브넷을 3개 AZ에 둔다
 module "vpc" {
   source  = "terraform-aws-modules/vpc/aws"
-  version = "~> 6.0"
+  version = "6.9.0"
 
   name = local.name
   cidr = var.vpc_cidr

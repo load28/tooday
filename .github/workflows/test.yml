@@ -104,12 +104,14 @@ jobs:
         run: bunx turbo run test --filter='!@tooday/bff'
 
   terraform:
-    name: Terraform (fmt · validate)
+    name: Terraform (fmt · lint · validate)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       TERRAFORM_VERSION: 1.10.5
       TERRAFORM_SHA256: 0566a24f5332098b15716ebc394be503f4094acba5ba529bf5eb0698ed5e2a90
+      TFLINT_VERSION: 0.66.0
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
       CHECKPOINT_DISABLE: '1'
     defaults:
       run:
@@ -127,8 +129,21 @@ jobs:
           sudo install -m 0755 terraform /usr/local/bin/terraform
           terraform version
 
+      - name: Install TFLint
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o tflint.zip \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
+          unzip -o tflint.zip tflint
+          sudo install -m 0755 tflint /usr/local/bin/tflint
+          tflint --version
+
       - name: Format (terraform fmt)
         run: terraform fmt -check -recursive -diff
+
+      - name: Lint (tflint)
+        run: tflint --format=compact
 
       - name: Init (lock file read-only, no backend)
         run: terraform init -backend=false -lockfile=readonly -input=false
