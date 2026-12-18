@@ -9,13 +9,12 @@ import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/mod
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
-import { loadConfig, loadLogFormat, productionConfigWarnings } from '#bff/platform/config';
+import { loadConfig, productionConfigWarnings } from '#bff/platform/config';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { lockedJobRunner } from '#bff/platform/db/job-lock';
 import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
-import { exitOnFatalError } from '#bff/platform/fatal-errors';
-import { createLogger } from '#bff/platform/logging';
+import { startProcessLogger } from '#bff/platform/process-start';
 import { createRateLimiters } from '#bff/platform/rate-limit/create';
 import { createReadiness } from '#bff/platform/readiness';
 import { createRedisConnections } from '#bff/platform/redis/client';
@@ -24,8 +23,7 @@ import { loadRuntimeConfig } from '#bff/platform/runtime-config';
 import { createShutdown } from '#bff/platform/shutdown';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 
-const logger = createLogger(loadLogFormat());
-exitOnFatalError({ logger, exit: (code) => process.exit(code) });
+const logger = startProcessLogger();
 const config = loadConfig();
 const runtime = loadRuntimeConfig();
 for (const warning of productionConfigWarnings(config)) {

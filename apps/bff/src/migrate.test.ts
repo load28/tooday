@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runMigrate(env: Record<string, string>) {
@@ -68,6 +69,23 @@ describe('마이그레이션 진입점 — 규칙 밖 NODE_ENV (T202)', () => {
       level: 'error',
       message: 'process_fatal_error',
       field_message: NODE_ENV_INVALID,
+    });
+  });
+});
+
+describe('마이그레이션 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
+  it.each([
+    [{ NODE_ENV: 'test', BFF_LOG_FORMAT: 'JSON' }],
+    [{ NODE_ENV: 'production', DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday', BFF_LOG_FORMAT: 'json\n' }],
+  ])('%o는 DB에 붙기 전에 process_fatal_error 한 줄(JSON)을 남기고 1로 끝난다', async (env) => {
+    const { exitCode, lines } = await runMigrate(env);
+
+    expect(exitCode).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: LOG_FORMAT_INVALID,
     });
   });
 });

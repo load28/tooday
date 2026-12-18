@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runIndex(env: Record<string, string>) {
@@ -76,5 +77,15 @@ describe('BFF 진입점 — 규칙 밖 NODE_ENV (T202)', () => {
     expect(exitCode).toBe(1);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: NODE_ENV_INVALID });
+  }, 60_000);
+});
+
+describe('BFF 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
+  it('process_fatal_error 한 줄(JSON)만 남기고 1로 끝난다', async () => {
+    const { exitCode, records } = await runIndex({ NODE_ENV: 'test', BFF_LOG_FORMAT: 'JSON' });
+
+    expect(exitCode).toBe(1);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: LOG_FORMAT_INVALID });
   }, 60_000);
 });

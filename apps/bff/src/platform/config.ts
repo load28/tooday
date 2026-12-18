@@ -1,6 +1,7 @@
 import { ConfigError } from '#bff/platform/config-error';
+import { loadLogFormat } from '#bff/platform/log-format';
 import type { LogFormat } from '#bff/platform/logging';
-import { isProductionLike, loadNodeEnv } from '#bff/platform/node-env';
+import { loadNodeEnv } from '#bff/platform/node-env';
 
 export { ConfigError };
 
@@ -148,10 +149,6 @@ export function loadDatabaseUrl(env: Record<string, string | undefined> = proces
     throw new ConfigError('DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).');
   }
   return DEV_DATABASE_URL;
-}
-export function loadLogFormat(env: Record<string, string | undefined> = process.env): LogFormat {
-  if (env.BFF_LOG_FORMAT === 'json' || env.BFF_LOG_FORMAT === 'pretty') return env.BFF_LOG_FORMAT;
-  return isProductionLike(env) ? 'json' : 'pretty';
 }
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
