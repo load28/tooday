@@ -81,11 +81,11 @@ describe('통과', () => {
     expect(run(productionConfig(), deployment({ grace: 26 })).exitCode).toBe(0);
   });
 
-  test('NODE_ENV가 없으면 loadRuntimeConfig가 정하는 개발 기본값을 그대로 쓴다', () => {
-    const { shutdownDrainDelayMs, shutdownTimeoutMs } = loadRuntimeConfig({});
-    const { exitCode, stdout } = run(configMap(configName, { BFF_PORT: '3002' }), deployment({ grace: 21 }));
+  test('NODE_ENV=development면 loadRuntimeConfig가 정하는 개발 기본값을 그대로 쓴다', () => {
+    const { shutdownDrainDelayMs, shutdownTimeoutMs } = loadRuntimeConfig({ NODE_ENV: 'development' });
+    const { exitCode, stdout } = run(configMap(configName, { NODE_ENV: 'development' }), deployment({ grace: 21 }));
     expect(exitCode).toBe(0);
-    expect(stdout).toContain('NODE_ENV 미설정');
+    expect(stdout).toContain(`NODE_ENV development(ConfigMap ${configName})`);
     expect(stdout).toContain(`drain ${shutdownDrainDelayMs}ms`);
     expect(stdout).toContain(`요청 대기 ${shutdownTimeoutMs}ms`);
   });
@@ -275,6 +275,12 @@ describe('거부: 계산할 수 없는 입력', () => {
     const { exitCode, stdout } = run(productionConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '$(TIMEOUT)' }), deployment());
     expect(exitCode).toBe(1);
     expect(errorOf(stdout)).toContain('BFF_SHUTDOWN_TIMEOUT_MS는 0 이상의 숫자여야 한다');
+  });
+
+  test('유효 env에 NODE_ENV가 없다(이미지 ENV는 렌더 결과로 확정할 수 없다)', () => {
+    const { exitCode, stdout } = run(configMap(configName, { BFF_PORT: '3002' }), deployment({ grace: 21 }));
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain('유효 env에 NODE_ENV가 없다');
   });
 
   test('NODE_ENV 규칙 밖 값은 loadRuntimeConfig가 거부한다', () => {

@@ -86,7 +86,8 @@ BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`
 (`deploy/k8s/base/bff.yaml`, 지금 40초, 없으면 30초)가 지나면 남은 프로세스에 SIGKILL을 보낸다.
 
 CI(`scripts/ci/check-bff-shutdown-budget.ts`)는 production overlay를 렌더한 결과에서 drain + 요청 대기가 grace보다 작은지 확인한다.
-앱 값은 렌더된 ConfigMap(envFrom)과 컨테이너 env를 `loadRuntimeConfig`에 그대로 넣어 얻는다. 남는 시간(지금 15초)은 정리 단계 몫이고,
+앱 값은 렌더된 ConfigMap(envFrom)과 컨테이너 env를 `loadRuntimeConfig`에 그대로 넣어 얻는다.
+`NODE_ENV`는 이미지 `ENV`에도 있지만 렌더 결과로 확정할 수 없으므로 매니페스트에 있어야 한다(없으면 실패). 남는 시간(지금 15초)은 정리 단계 몫이고,
 앱은 이 단계에 상한을 두지 않는다. `bff-secrets`(Secret)의 값은 저장소에 없어 보지 않으므로 Secrets Manager에 종료 키를 넣지 않는다.
 렌더는 Argo CD가 쓰는 kustomize 버전(지금 5.7.0)으로 한다. `argocd_chart_version`을 올리면 차트 `appVersion`의 argo-cd
 `hack/tool-versions.sh` `kustomize5_version`으로 CI 버전과 sha256을 맞춘다.

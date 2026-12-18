@@ -127,15 +127,20 @@ try {
 
   const namespace = metadataOf(deployment).namespace;
   const env = new Map([...envFromEntries(resources, container, namespace), ...envEntries(container)]);
+  const nodeEnv = env.get('NODE_ENV');
+  if (nodeEnv === undefined) {
+    throw new BudgetError(
+      '유효 env에 NODE_ENV가 없다 — 이미지 ENV(apps/bff/Dockerfile)가 정하는 값은 렌더 결과로 확정할 수 없어 매니페스트(ConfigMap·env)에 있어야 한다',
+    );
+  }
   const runtime = loadRuntimeConfig(Object.fromEntries([...env].map(([key, { value }]) => [key, value])));
   const sourceOf = (key: string) => env.get(key)?.source ?? 'loadRuntimeConfig 기본값';
-  const nodeEnv = env.get('NODE_ENV');
 
   const grace = graceSecondsOf(podSpec);
   const graceMs = Number(grace.value) * 1000;
   const used = runtime.shutdownDrainDelayMs + runtime.shutdownTimeoutMs;
   const breakdown =
-    `NODE_ENV ${nodeEnv ? `${nodeEnv.value}(${nodeEnv.source})` : '미설정'}, drain ${runtime.shutdownDrainDelayMs}ms(${sourceOf('BFF_SHUTDOWN_DRAIN_DELAY_MS')}) + ` +
+    `NODE_ENV ${nodeEnv.value}(${nodeEnv.source}), drain ${runtime.shutdownDrainDelayMs}ms(${sourceOf('BFF_SHUTDOWN_DRAIN_DELAY_MS')}) + ` +
     `요청 대기 ${runtime.shutdownTimeoutMs}ms(${sourceOf('BFF_SHUTDOWN_TIMEOUT_MS')}) = ${used}ms, ` +
     `terminationGracePeriodSeconds ${grace.value}초(${grace.source})`;
   if (used >= graceMs) {

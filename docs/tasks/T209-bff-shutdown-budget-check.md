@@ -52,11 +52,14 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
    - env `value`에 `$(`가 있으면 거부한다. `EnvVar.Value`: "Variable references $(VAR_NAME) are expanded using the previously defined environment
      variables in the container and any service environment variables." 서비스 변수에 따라 값이 달라지므로 매니페스트만으로 정해지지 않는다.
      `$$(` 이스케이프도 함께 거부한다(기본 거부). 펼침은 `env.value`에만 일어나므로 ConfigMap 값의 `$(`는 그대로 앱 규칙이 판단한다.
-4. 앱 값은 유효 env로 `loadRuntimeConfig`를 그대로 호출해 얻는다. 기본값과 NODE_ENV 분기를 검사에서 다시 구현하지 않는다.
+4. 유효 env에 `NODE_ENV`가 없으면 거부한다. 매니페스트에 없으면 이미지 `ENV`(`apps/bff/Dockerfile` 24행 `NODE_ENV=production`)가 쓰이는데,
+   렌더 결과만으로는 그 값을 확정할 수 없다(valueFrom 거부와 같은 이유). 검사가 미설정을 development(drain 0)로 계산하면
+   실제 컨테이너(drain 5000)보다 짧게 잡아 거짓으로 통과한다(아키텍처 대조에서 찾음).
+5. 앱 값은 유효 env로 `loadRuntimeConfig`를 그대로 호출해 얻는다. 기본값과 NODE_ENV 분기를 검사에서 다시 구현하지 않는다.
    `ConfigError`(예: NODE_ENV 규칙 밖 값)면 그 메시지로 실패한다.
-5. grace는 pod spec `terminationGracePeriodSeconds`, 없으면 30초. 0 이상의 정수가 아니면 거부한다. k8s.io/api `PodSpec.TerminationGracePeriodSeconds`:
+6. grace는 pod spec `terminationGracePeriodSeconds`, 없으면 30초. 0 이상의 정수가 아니면 거부한다. k8s.io/api `PodSpec.TerminationGracePeriodSeconds`:
    "Defaults to 30 seconds."
-6. 관계: `shutdownDrainDelayMs + shutdownTimeoutMs < terminationGracePeriodSeconds × 1000`(엄격히 작다). 실패 메시지는 `::error file=...::`에
+7. 관계: `shutdownDrainDelayMs + shutdownTimeoutMs < terminationGracePeriodSeconds × 1000`(엄격히 작다). 실패 메시지는 `::error file=...::`에
    NODE_ENV, 두 값, grace와 각 출처(ConfigMap 이름, 컨테이너 env, `loadRuntimeConfig` 기본값, 쿠버네티스 기본값)를 적는다.
    성공하면 남는 시간을 출력한다. 지금 렌더 결과는 5000 + 20000 = 25000ms < 40000ms, 남는 15000ms다.
 
@@ -96,19 +99,21 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
   노드 압박 축출도 Pod의 grace를 쓰지 않는다(kubernetes/website `node-pressure-eviction.md` 26행: hard 임계값이면 "the kubelet uses a `0s` grace period",
   soft 임계값이면 kubelet `evictionMaxPodGracePeriod`).
 - 이미지 `STOPSIGNAL`은 보지 않는다. `apps/bff/Dockerfile`에는 지금 `STOPSIGNAL`이 없다(pod-termination.md 27~28행: 런타임이 이미지 STOPSIGNAL을 TERM 대신 보낼 수 있다).
+- 이미지 `ENV`는 보지 않는다. 지금 `apps/bff/Dockerfile`의 `ENV`는 `NODE_ENV`와 `NODE_EXTRA_CA_CERTS`뿐이고, `NODE_ENV`는 매니페스트에 있어야 한다
+  (없으면 이 검사가 실패한다). 이미지에 종료 키(`BFF_SHUTDOWN_*`)를 넣으면 매니페스트에 없는 동안 그 값이 쓰이지만 이 검사는 앱 기본값으로 계산한다.
 - 클러스터에 따로 있는 ConfigMap은 보지 않는다. `configMapRef`가 렌더 결과에 없으면 `optional: true`여도 거부한다.
 - ConfigMap `binaryData`는 보지 않는다(`data`만 env가 된다).
 
 ## 완료 기준
 
-- [x] `scripts/ci/check-bff-shutdown-budget.test.ts`(bun:test, 스크립트를 프로세스로 실행) 34 pass.
-  - 통과 8행: 지금 렌더 모양, grace 없음 + 앱 기본값(기본 30초), 경계 바로 위(grace 26), NODE_ENV 없음(결과가 `loadRuntimeConfig({})`와 같음),
+- [x] `scripts/ci/check-bff-shutdown-budget.test.ts`(bun:test, 스크립트를 프로세스로 실행) 35 pass.
+  - 통과 8행: 지금 렌더 모양, grace 없음 + 앱 기본값(기본 30초), 경계 바로 위(grace 26), NODE_ENV=development(결과가 `loadRuntimeConfig({ NODE_ENV: 'development' })`와 같음),
     envFrom 뒤 ConfigMap이 이김(짧은 값), env가 ConfigMap을 덮음(짧은 값), prefix 때문에 다른 키가 됨, secretRef 무시.
   - 예산 거부 8행: grace 20, 경계(25000 = 25 × 1000), grace 없음 + 요청 대기 25000, ConfigMap 요청 대기 35000, ConfigMap drain 25000,
     env가 ConfigMap을 덮어 넘김, envFrom 뒤 ConfigMap이 이김(긴 값), prefix를 붙여야 앱 키가 됨.
-  - 계산 불가 거부 18행: preStop, stopSignal, Deployment 0개·2개, 컨테이너 bff 없음, ConfigMap 없음·2개·다른 namespace, valueFrom,
-    `$(`·`$$(`, ConfigMap 값의 `$(`는 앱 규칙이 거부, NODE_ENV 규칙 밖, grace 문자열·소수·음수, 깨진 YAML, 인자 없음.
-- [x] 검사 변이 18개가 모두 1개 이상 실패한다(작업 로그).
+  - 계산 불가 거부 19행: preStop, stopSignal, Deployment 0개·2개, 컨테이너 bff 없음, ConfigMap 없음·2개·다른 namespace, valueFrom,
+    `$(`·`$$(`, ConfigMap 값의 `$(`는 앱 규칙이 거부, NODE_ENV 없음, NODE_ENV 규칙 밖, grace 문자열·소수·음수, 깨진 YAML, 인자 없음.
+- [x] 검사 변이 19개가 모두 1개 이상 실패한다(작업 로그).
 - [x] CI에서 kustomize 5.7.0 설치(sha256 확인)·렌더·검사가 성공한다.
 - [x] 바꾸지 않을 쪽: 매니페스트 값·앱 동작은 그대로(주석 두 줄만 바뀜), 기존 CI 단계 그대로.
 
@@ -153,3 +158,7 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
   | --- | --- | --- |
   | C1 | production `configMapGenerator`에 `BFF_SHUTDOWN_TIMEOUT_MS=40000` | 실패: 5000 + 40000 = 45000ms, grace 40초. 생성기 해시가 바뀐 이름(`bff-config-46m2dhm495`)을 Deployment 참조로 따라갔다 |
   | C2 | `bff.yaml` `terminationGracePeriodSeconds: 20` | 실패: 5000 + 20000 = 25000ms, grace 20초 |
+- 2026-12-18: 아키텍처 대조 반영. 매니페스트에 `NODE_ENV`가 없으면 검사는 development(drain 0)로 계산하지만 실제 컨테이너는 이미지
+  `ENV NODE_ENV=production`으로 drain 5000이라, ConfigMap에서 `NODE_ENV`를 지우고 grace 21이면 검사는 통과(0 + 20000 < 21000)하고 실제는 넘는다
+  (25000 ≥ 21000). 유효 env에 `NODE_ENV`가 없으면 거부하고, 이전 통과 행("NODE_ENV 없음 → 개발 기본값")을 거부 행으로 바꿨다.
+  `loadRuntimeConfig`를 그대로 쓰는지는 `NODE_ENV=development` 통과 행이 고정한다. 테스트 35 pass, 변이 M19(NODE_ENV 없음 검사 제거) 실패, 나머지 18개도 그대로 실패.
