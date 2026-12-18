@@ -1,8 +1,8 @@
 # T206 — 모든 모듈 호출(중첩 포함)의 출처를 허용 목록으로 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-18
-- 완료: -
+- 완료: 2026-12-18
 
 ## 배경
 
@@ -110,8 +110,8 @@ validate는 `terraform.NewContext` → `Validate`로 프로바이더 스키마�
   - 좋은 항목 사이의 중첩 나쁜 항목 하나(메시지에 `eks.kms`), 나쁜 항목 둘을 모두 보고.
   - 입력 형식 거부 11행 + 인자 없음.
 - [x] 검사 변이 15개가 모두 1개 이상 실패한다(작업 로그).
-- [ ] CI 변이 C1(아카이브)·C2(git)가 이 검사에서 실패, C3(main 그대로) 통과. 변이는 revert 커밋으로 되돌린다.
-- [ ] 바꾸지 않을 쪽: fmt·tflint(module_version exact)·init(readonly)·validate 그대로, `.terraform.lock.hcl` diff 없음.
+- [x] CI 변이 C1(아카이브)·C2(git)가 이 검사에서 실패, C3(main 그대로) 통과. 변이는 revert 커밋으로 되돌린다.
+- [x] 바꾸지 않을 쪽: fmt·tflint(module_version exact)·init(readonly)·validate 그대로, `.terraform.lock.hcl` diff 없음.
 
 ## 대화 기록
 
@@ -142,3 +142,29 @@ validate는 `terraform.NewContext` → `Validate`로 프로바이더 스키마�
   | M11 JSON 파싱 실패 처리 제거 | 1 | 깨진 JSON |
   | M12 `//subdir` 분리 제거 | 2 | `//subdir` 두 형태 |
   | M13 네 부분이면 호스트 무시 | 2 | 다른 레지스트리, 호스트 앞부분만 같은 것 |
+- 2026-12-18: PR #220 첫 커밋 CI(C3, 저장소 그대로): `terraform` job 모든 단계 성공. 테스트 37 pass, init의 lock 경고 없음, validate 성공.
+  `terraform modules -json`의 실제 항목 10개(검사의 통과 줄). 출처는 정규형(레지스트리는 호스트 포함, 로컬은 `./`·`../`)이다.
+  https://github.com/load28/tooday/actions/runs/50268585654/job/155044825909
+
+  | key | source | version |
+  | --- | --- | --- |
+  | `aws_lb_controller_identity` | `registry.terraform.io/terraform-aws-modules/eks-pod-identity/aws` | 2.12.0 |
+  | `external_secrets_identity` | `registry.terraform.io/terraform-aws-modules/eks-pod-identity/aws` | 2.12.0 |
+  | `vpc` | `registry.terraform.io/terraform-aws-modules/vpc/aws` | 6.9.0 |
+  | `eks` | `registry.terraform.io/terraform-aws-modules/eks/aws` | 21.30.2 |
+  | `eks.fargate_profile` | `./modules/fargate-profile` | (빈 값) |
+  | `eks.self_managed_node_group` | `./modules/self-managed-node-group` | (빈 값) |
+  | `eks.eks_managed_node_group` | `./modules/eks-managed-node-group` | (빈 값) |
+  | `eks.kms` | `registry.terraform.io/terraform-aws-modules/kms/aws` | 4.0.0 |
+  | `eks.self_managed_node_group.user_data` | `../_user_data` | (빈 값) |
+  | `eks.eks_managed_node_group.user_data` | `../_user_data` | (빈 값) |
+
+- 2026-12-18: PR #220에서 CI 변이. 변이 커밋을 올려 `terraform` job이 끝난 뒤 revert 커밋으로 되돌렸다. 두 변이 모두 `version` 줄을 지웠다
+  (레지스트리가 아닌 출처에는 버전 제약을 쓸 수 없다). 받을 수 있는 실제 주소라 init이 성공한 뒤 이 검사에서 걸린다.
+
+  | 변이 | 바꾼 것 | tflint | init | 이 검사 |
+  | --- | --- | --- | --- | --- |
+  | C1 | vpc `source = "https://github.com/terraform-aws-modules/terraform-aws-vpc/archive/refs/tags/v6.9.0.zip//terraform-aws-vpc-6.9.0"` | 통과 | 성공("Downloading https://...v6.9.0.zip for vpc") | 실패: `모듈 vpc(source "https://github.com/...//terraform-aws-vpc-6.9.0"): 공개 레지스트리(registry.terraform.io)도 로컬 경로(./, ../)도 아닌 출처다` ([로그](https://github.com/load28/tooday/actions/runs/50269067247/job/155046464561)) |
+  | C2 | vpc `source = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0"` | 통과(pinned_source 지움) | 성공("Downloading git::...?ref=v6.9.0 for vpc") | 실패: 같은 사유, 키 `vpc` ([로그](https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839)) |
+
+  두 실행 모두 validate는 건너뛰었다(검사 단계 실패). 되돌린 뒤 `deploy/terraform`은 첫 커밋과 diff 없음(`.terraform.lock.hcl` 포함).
