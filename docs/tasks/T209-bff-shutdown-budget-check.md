@@ -144,3 +144,12 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
   | M16 앱 기본값 재구현(drain 5000 고정) | 2 |
   | M17 컨테이너 개수 검사 제거 | 1 |
   | M18 ConfigMap 중복 허용 | 1 |
+- 2026-12-18: PR #221 첫 커밋 CI: `checks` job 성공. kustomize `kustomize.tar.gz: OK`·`v5.7.0`, 테스트 34 pass, 렌더 결과 검사 통과
+  (`NODE_ENV production(ConfigMap bff-config-b9hbmt7f5b)`, 5000 + 20000 = 25000ms, grace 40초, 남는 15000ms).
+  https://github.com/load28/tooday/actions/runs/50276425633/job/155071447284
+- 2026-12-18: 렌더부터 검사까지 끝까지 변이(로컬, CI와 같은 kustomize 5.7.0). 둘 다 실패하고, 되돌린 뒤 diff 없음.
+
+  | 변이 | 바꾼 것 | 결과 |
+  | --- | --- | --- |
+  | C1 | production `configMapGenerator`에 `BFF_SHUTDOWN_TIMEOUT_MS=40000` | 실패: 5000 + 40000 = 45000ms, grace 40초. 생성기 해시가 바뀐 이름(`bff-config-46m2dhm495`)을 Deployment 참조로 따라갔다 |
+  | C2 | `bff.yaml` `terminationGracePeriodSeconds: 20` | 실패: 5000 + 20000 = 25000ms, grace 20초 |
