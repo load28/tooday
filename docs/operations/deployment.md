@@ -132,6 +132,9 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   `DesyncMitigationMode_NonCompliant_Request_Count`로 본다. 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체,
   관리자, 루트)는 거부 문장을 지우거나 만료 일수를 줄여 로그를 일찍 지울 수 있다(거부는 수명 규칙 만료를 막지 않는다). 그 변경은
   CloudTrail 관리 이벤트로 남고, CloudTrail 기본 이력은 90일이다(T207).
+- **CI 고정**: 버킷 정책 네 문장(전체), 수명 규칙(버킷 전체 92일 만료, 다른 동작 없음), 보관 일수 검증(91·92.5 거부)을
+  `deploy/terraform/tests/alb_access_logs.tftest.hcl`이 `terraform test`로 고정한다. 실제 aws provider를 가짜 키로 쓰고 target·override로
+  AWS를 부르지 않는다. provider가 만든 JSON을 비교할 뿐, AWS가 정책을 어떻게 평가하는지는 보지 않는다(T208).
 
 ## Redis
 

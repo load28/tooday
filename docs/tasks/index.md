@@ -228,3 +228,4 @@
 | T205 | [BFF_LOG_FORMAT을 한 곳에서 정확한 값으로 읽고, 규칙 밖 값이면 기동하지 않는다](T205-exact-log-format.md) | 높음 | ✅ 완료 |
 | T206 | [모든 모듈 호출(중첩 포함)의 출처를 허용 목록으로 검사한다](T206-module-source-allowlist.md) | 중간 | ✅ 완료 |
 | T207 | [ALB 액세스 로그를 보관 기간 안에는 지우거나 덮어쓸 수 없게 한다(버킷 정책 거부)](T207-alb-access-logs-deny-delete-overwrite.md) | 중간 | ✅ 완료 |
+| T208 | [ALB 액세스 로그 버킷 정책과 수명 규칙의 의미를 terraform test로 고정한다](T208-alb-access-logs-terraform-test.md) | 중간 | 🚧 진행중 |
