@@ -139,18 +139,6 @@ jobs:
           sudo install -m 0755 tflint /usr/local/bin/tflint
           tflint --version
 
-      - name: Verify TFLint release attestation (temporary)
-        working-directory: ${{ runner.temp }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          curl -sSfL -o checksums.txt \
-            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/checksums.txt"
-          echo >> checksums.txt
-          sha256sum checksums.txt
-          grep ' tflint_linux_amd64.zip$' checksums.txt
-          gh attestation verify checksums.txt -R terraform-linters/tflint --format json --jq '.[].verificationResult | {subject: .statement.subject, workflow: .signature.certificate.buildSignerURI, ref: .signature.certificate.sourceRepositoryRef}'
-
       - name: Format (terraform fmt)
         run: terraform fmt -check -recursive -diff
 
