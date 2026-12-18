@@ -3,10 +3,12 @@ import { loadRuntimeConfig } from '../../apps/bff/src/platform/runtime-config.ts
 
 type Fields = Record<string, unknown>;
 type EnvEntry = { value: string; source: string };
+type Grace = { seconds: number; source: string };
 
 const workloadName = 'bff';
 const defaultGraceSeconds = 30;
 const terminationLifecycleFields = ['preStop', 'stopSignal'] as const;
+const restartingProbes = ['livenessProbe', 'startupProbe'] as const;
 
 class BudgetError extends Error {}
 
@@ -103,14 +105,27 @@ const envEntries = (container: Fields): [string, EnvEntry][] =>
     return [name, { value, source: `컨테이너 env ${name}` }];
   });
 
-const graceSecondsOf = (podSpec: Fields): EnvEntry => {
-  const grace = podSpec.terminationGracePeriodSeconds;
-  if (grace === undefined) return { value: String(defaultGraceSeconds), source: '쿠버네티스 기본값' };
-  if (typeof grace !== 'number' || !Number.isInteger(grace) || grace < 0) {
-    throw new BudgetError(`terminationGracePeriodSeconds가 0 이상의 정수가 아니다: ${JSON.stringify(grace)}`);
+const graceOf = (value: unknown, source: string): Grace => {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new BudgetError(`${source}의 terminationGracePeriodSeconds가 0 이상의 정수가 아니다: ${JSON.stringify(value)}`);
   }
-  return { value: String(grace), source: `Deployment ${workloadName}` };
+  return { seconds: value, source };
 };
+
+const killGraces = (podSpec: Fields, container: Fields): Grace[] => {
+  const podGrace =
+    podSpec.terminationGracePeriodSeconds === undefined
+      ? { seconds: defaultGraceSeconds, source: '쿠버네티스 기본값' }
+      : graceOf(podSpec.terminationGracePeriodSeconds, `Deployment ${workloadName}`);
+  const probeGraces = restartingProbes.flatMap((probe) => {
+    const value = fields(container[probe])?.terminationGracePeriodSeconds;
+    return value === undefined ? [] : [graceOf(value, `컨테이너 ${workloadName} ${probe}`)];
+  });
+  return [podGrace, ...probeGraces];
+};
+
+const describeGraces = (graces: readonly Grace[]): string =>
+  graces.map(({ seconds, source }) => `terminationGracePeriodSeconds ${seconds}초(${source})`).join(', ');
 
 const input = process.argv[2];
 if (input === undefined) {
@@ -136,18 +151,20 @@ try {
   const runtime = loadRuntimeConfig(Object.fromEntries([...env].map(([key, { value }]) => [key, value])));
   const sourceOf = (key: string) => env.get(key)?.source ?? 'loadRuntimeConfig 기본값';
 
-  const grace = graceSecondsOf(podSpec);
-  const graceMs = Number(grace.value) * 1000;
+  const graces = killGraces(podSpec, container);
   const used = runtime.shutdownDrainDelayMs + runtime.shutdownTimeoutMs;
-  const breakdown =
+  const budget =
     `NODE_ENV ${nodeEnv.value}(${nodeEnv.source}), drain ${runtime.shutdownDrainDelayMs}ms(${sourceOf('BFF_SHUTDOWN_DRAIN_DELAY_MS')}) + ` +
-    `요청 대기 ${runtime.shutdownTimeoutMs}ms(${sourceOf('BFF_SHUTDOWN_TIMEOUT_MS')}) = ${used}ms, ` +
-    `terminationGracePeriodSeconds ${grace.value}초(${grace.source})`;
-  if (used >= graceMs) {
-    throw new BudgetError(`BFF 종료 예산이 강제 종료(SIGKILL) 시점보다 짧지 않다: ${breakdown}. 합이 grace보다 작아야 한다`);
+    `요청 대기 ${runtime.shutdownTimeoutMs}ms(${sourceOf('BFF_SHUTDOWN_TIMEOUT_MS')}) = ${used}ms`;
+  const exceeded = graces.filter(({ seconds }) => used >= seconds * 1000);
+  if (exceeded.length > 0) {
+    throw new BudgetError(
+      `BFF 종료 예산이 강제 종료(SIGKILL) 시점보다 짧지 않다: ${budget}, ${describeGraces(exceeded)}. 합이 grace보다 작아야 한다`,
+    );
   }
+  const remainingMs = Math.min(...graces.map(({ seconds }) => seconds * 1000)) - used;
   console.log(
-    `${input}: ${breakdown}. 남는 ${graceMs - used}ms는 정리 단계(풀·Redis 닫기)가 쓴다 — 앱은 이 단계에 상한을 두지 않는다`,
+    `${input}: ${budget}, ${describeGraces(graces)}. 남는 ${remainingMs}ms(가장 짧은 grace 기준)는 정리 단계(풀·Redis 닫기)가 쓴다 — 앱은 이 단계에 상한을 두지 않는다`,
   );
 } catch (error) {
   console.log(`::error file=${input}::${(error as Error).message}`);

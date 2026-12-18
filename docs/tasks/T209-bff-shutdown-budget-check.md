@@ -57,11 +57,19 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
    실제 컨테이너(drain 5000)보다 짧게 잡아 거짓으로 통과한다(아키텍처 대조에서 찾음).
 5. 앱 값은 유효 env로 `loadRuntimeConfig`를 그대로 호출해 얻는다. 기본값과 NODE_ENV 분기를 검사에서 다시 구현하지 않는다.
    `ConfigError`(예: NODE_ENV 규칙 밖 값)면 그 메시지로 실패한다.
-6. grace는 pod spec `terminationGracePeriodSeconds`, 없으면 30초. 0 이상의 정수가 아니면 거부한다. k8s.io/api `PodSpec.TerminationGracePeriodSeconds`:
-   "Defaults to 30 seconds."
-7. 관계: `shutdownDrainDelayMs + shutdownTimeoutMs < terminationGracePeriodSeconds × 1000`(엄격히 작다). 실패 메시지는 `::error file=...::`에
-   NODE_ENV, 두 값, grace와 각 출처(ConfigMap 이름, 컨테이너 env, `loadRuntimeConfig` 기본값, 쿠버네티스 기본값)를 적는다.
-   성공하면 남는 시간을 출력한다. 지금 렌더 결과는 5000 + 20000 = 25000ms < 40000ms, 남는 15000ms다.
+6. 강제 종료까지의 grace 목록을 만든다. probe 실패로 재시작할 때도 같은 예산을 따른다.
+   - pod spec `terminationGracePeriodSeconds`, 없으면 30초. k8s.io/api `PodSpec.TerminationGracePeriodSeconds`: "Defaults to 30 seconds."
+   - 컨테이너 `livenessProbe`·`startupProbe`의 `terminationGracePeriodSeconds`가 있으면 목록에 더한다. 값이 없는 probe는 pod 값을 물려받으므로 더하지 않는다.
+     근거: k8s.io/api v0.34.0 `Probe.TerminationGracePeriodSeconds` "Optional duration in seconds the pod needs to terminate gracefully upon probe failure. …
+     If this value is nil, the pod's terminationGracePeriodSeconds will be used. Otherwise, this value overrides the value provided by the pod spec."
+     kubernetes/website `content/en/docs/concepts/workloads/pods/probes.md` 263~264행(기본은 pod 값을 물려받음), 272~312행(probe 단위 값).
+   - `readinessProbe`는 읽지 않는다. 같은 문서 312행 "Probe-level `terminationGracePeriodSeconds` **cannot** be set for readiness probes."
+     readiness 실패는 재시작이 아니다(261행).
+   - 어느 값이든 0 이상의 정수가 아니면 그 출처(pod·livenessProbe·startupProbe)를 적어 거부한다.
+7. 관계: 목록의 모든 grace에 대해 `shutdownDrainDelayMs + shutdownTimeoutMs < grace × 1000`(엄격히 작다). 실패 메시지는 `::error file=...::`에
+   NODE_ENV, 두 값과 각 출처(ConfigMap 이름, 컨테이너 env, `loadRuntimeConfig` 기본값), 넘지 못한 grace와 출처(`Deployment bff`, 쿠버네티스 기본값,
+   `컨테이너 bff livenessProbe`·`startupProbe`)를 적는다. 성공하면 모든 grace와 가장 짧은 grace 기준 남는 시간을 출력한다.
+   지금 렌더 결과는 probe 값이 없어 5000 + 20000 = 25000ms < 40000ms, 남는 15000ms다.
 
 ### 3. CI
 
@@ -106,14 +114,19 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
 
 ## 완료 기준
 
-- [x] `scripts/ci/check-bff-shutdown-budget.test.ts`(bun:test, 스크립트를 프로세스로 실행) 35 pass.
+- [x] `scripts/ci/check-bff-shutdown-budget.test.ts`(bun:test, 스크립트를 프로세스로 실행) 49 pass.
   - 통과 8행: 지금 렌더 모양, grace 없음 + 앱 기본값(기본 30초), 경계 바로 위(grace 26), NODE_ENV=development(결과가 `loadRuntimeConfig({ NODE_ENV: 'development' })`와 같음),
     envFrom 뒤 ConfigMap이 이김(짧은 값), env가 ConfigMap을 덮음(짧은 값), prefix 때문에 다른 키가 됨, secretRef 무시.
   - 예산 거부 8행: grace 20, 경계(25000 = 25 × 1000), grace 없음 + 요청 대기 25000, ConfigMap 요청 대기 35000, ConfigMap drain 25000,
     env가 ConfigMap을 덮어 넘김, envFrom 뒤 ConfigMap이 이김(긴 값), prefix를 붙여야 앱 키가 됨.
-  - 계산 불가 거부 19행: preStop, stopSignal, Deployment 0개·2개, 컨테이너 bff 없음, ConfigMap 없음·2개·다른 namespace, valueFrom,
-    `$(`·`$$(`, ConfigMap 값의 `$(`는 앱 규칙이 거부, NODE_ENV 없음, NODE_ENV 규칙 밖, grace 문자열·소수·음수, 깨진 YAML, 인자 없음.
-- [x] 검사 변이 19개가 모두 1개 이상 실패한다(작업 로그).
+  - 계산 불가 거부 23행: preStop, stopSignal, Deployment 0개·2개, 컨테이너 bff 없음, ConfigMap 없음·2개·다른 namespace, valueFrom,
+    `$(`·`$$(`, ConfigMap 값의 `$(`는 앱 규칙이 거부, NODE_ENV 없음, NODE_ENV 규칙 밖, grace 문자열·소수·음수, ConfigMap 값이 문자열 아님,
+    envFrom·env가 배열 아님, envFrom 항목이 configMapRef·secretRef 아님(prefix만), 깨진 YAML, 인자 없음.
+  - 값 없는 env 통과 1행: ConfigMap 요청 대기 35000 + env 항목에 value 없음 → 빈 문자열이 덮어 앱 기본값 20000(출처 `컨테이너 env BFF_SHUTDOWN_TIMEOUT_MS`).
+  - grace 목록 9행: probe 값이 예산보다 큼(통과, 모든 grace와 가장 짧은 grace 기준 남는 시간), 값 없는 probe는 pod 값 물려받음(pod 31초, 30500ms 통과),
+    livenessProbe 10·startupProbe 10 거부(걸린 probe만 적음), probe 45 + pod 20 거부(pod만 적음), 둘 다 걸리면 둘 다 적음,
+    probe grace 문자열·음수·소수 거부(출처 포함).
+- [x] 검사 변이 32개가 모두 1개 이상 실패한다(작업 로그).
 - [x] CI에서 kustomize 5.7.0 설치(sha256 확인)·렌더·검사가 성공한다.
 - [x] 바꾸지 않을 쪽: 매니페스트 값·앱 동작은 그대로(주석 두 줄만 바뀜), 기존 CI 단계 그대로.
 
@@ -162,3 +175,24 @@ kustomize 버전은 Argo CD가 실제로 쓰는 버전으로 고정한다.
   `ENV NODE_ENV=production`으로 drain 5000이라, ConfigMap에서 `NODE_ENV`를 지우고 grace 21이면 검사는 통과(0 + 20000 < 21000)하고 실제는 넘는다
   (25000 ≥ 21000). 유효 env에 `NODE_ENV`가 없으면 거부하고, 이전 통과 행("NODE_ENV 없음 → 개발 기본값")을 거부 행으로 바꿨다.
   `loadRuntimeConfig`를 그대로 쓰는지는 `NODE_ENV=development` 통과 행이 고정한다. 테스트 35 pass, 변이 M19(NODE_ENV 없음 검사 제거) 실패, 나머지 18개도 그대로 실패.
+- 2026-12-18: 리뷰 반영 두 가지(아키텍처 결정 "검사"). 첫째, probe 단위 grace. `livenessProbe`·`startupProbe`의 `terminationGracePeriodSeconds`는
+  probe 실패 재시작 때 pod 값을 덮으므로(예: pod 40초 + liveness 10초면 재시작 때 10초 뒤 SIGKILL) grace 목록에 넣고 모두 같은 관계로 검사한다.
+  거부 대신 검사로 간 이유: probe 값은 렌더 결과로 확정되는 정수라 계산할 수 있다. 둘째, 리뷰가 찾은 살아남는 변이 R7~R10에 맞춰 행을 더했다
+  (값 없는 env 통과, ConfigMap 값 문자열 아님, envFrom·env 배열 아님, configMapRef·secretRef 아닌 envFrom 항목). 테스트 49 pass, 변이 32개 모두 실패.
+  기존 M1·M4·M13·M15는 바뀐 코드에 맞춰 패턴만 옮겼다(M4는 "기본 30 대신 0").
+
+  | 변이 | 실패 수 |
+  | --- | --- |
+  | P1 probe grace 읽지 않음 | 4 |
+  | P2 livenessProbe 빼기 | 5 |
+  | P3 startupProbe 빼기 | 4 |
+  | P4 값 없는 probe에 기본 30 | 2 |
+  | P5 probe가 있으면 pod 값 검사 안 함 | 2 |
+  | P6 probe grace 정수 검사 없이 숫자로 | 7 |
+  | P7 걸린 것 대신 모든 grace를 오류에 적기 | 4 |
+  | P8 남는 시간을 pod grace 기준으로 | 1 |
+  | P9 grace 오류에 출처 빠짐 | 6 |
+  | R7 ConfigMap 값 문자열 검사 제거 | 1 |
+  | R8 값 없는 env 항목 무시 | 1 |
+  | R9 배열 아니면 빈 목록 | 2 |
+  | R10 configMapRef 없는 envFrom 항목 건너뜀 | 1 |

@@ -23,6 +23,8 @@ type PodOptions = {
   envFrom?: unknown[];
   env?: unknown[];
   lifecycle?: Record<string, unknown>;
+  livenessProbe?: Record<string, unknown>;
+  startupProbe?: Record<string, unknown>;
   containerName?: string;
 };
 
@@ -31,6 +33,8 @@ const deployment = ({
   envFrom = [{ configMapRef: { name: configName } }, { secretRef: { name: 'bff-secrets' } }],
   env,
   lifecycle,
+  livenessProbe,
+  startupProbe,
   containerName = 'bff',
 }: PodOptions = {}) => ({
   apiVersion: 'apps/v1',
@@ -40,7 +44,7 @@ const deployment = ({
     template: {
       spec: {
         ...(grace === null ? {} : { terminationGracePeriodSeconds: grace }),
-        containers: [{ name: containerName, image: 'tooday-bff', envFrom, env, lifecycle }],
+        containers: [{ name: containerName, image: 'tooday-bff', envFrom, env, lifecycle, livenessProbe, startupProbe }],
       },
     },
   },
@@ -61,6 +65,10 @@ const runText = (content: string) => {
 };
 const run = (...resources: unknown[]) => runText(resources.map((resource) => JSON.stringify(resource)).join('\n---\n'));
 const errorOf = (stdout: string) => stdout.split('\n').find((line) => line.startsWith('::error file='));
+const probe = (grace?: number | string) => ({
+  httpGet: { path: '/healthz', port: 3002 },
+  ...(grace === undefined ? {} : { terminationGracePeriodSeconds: grace }),
+});
 
 describe('통과', () => {
   test('지금 렌더 결과 모양: grace 40, ConfigMap NODE_ENV=production → 5000 + 20000', () => {
@@ -135,6 +143,80 @@ describe('통과', () => {
         deployment({ envFrom: [{ configMapRef: { name: configName } }, { secretRef: { name: 'missing' } }] }),
       ).exitCode,
     ).toBe(0);
+  });
+});
+
+describe('통과: 값 없는 env', () => {
+  test('value 없는 env 항목은 빈 문자열로 ConfigMap 값을 덮는다 — 앱은 빈 값을 기본값으로 읽는다', () => {
+    const { exitCode, stdout } = run(
+      productionConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '35000' }),
+      deployment({ env: [{ name: 'BFF_SHUTDOWN_TIMEOUT_MS' }] }),
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('요청 대기 20000ms(컨테이너 env BFF_SHUTDOWN_TIMEOUT_MS)');
+  });
+});
+
+describe('종료 grace 목록: pod·livenessProbe·startupProbe', () => {
+  test('probe 값이 예산보다 크면 통과하고 모든 grace를 적는다 — 남는 시간은 가장 짧은 grace 기준', () => {
+    const { exitCode, stdout } = run(
+      productionConfig(),
+      deployment({ grace: 40, livenessProbe: probe(30), startupProbe: probe(50) }),
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain(
+      'terminationGracePeriodSeconds 40초(Deployment bff), terminationGracePeriodSeconds 30초(컨테이너 bff livenessProbe), terminationGracePeriodSeconds 50초(컨테이너 bff startupProbe)',
+    );
+    expect(stdout).toContain('남는 5000ms');
+  });
+
+  test('값 없는 probe는 pod 값을 물려받는다 — pod 31초 + probe 값 없음, 30500 < 31000', () => {
+    const { exitCode, stdout } = run(
+      productionConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '25500' }),
+      deployment({ grace: 31, livenessProbe: probe(), startupProbe: probe() }),
+    );
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('terminationGracePeriodSeconds 31초(Deployment bff). 남는 500ms');
+  });
+
+  test.each([
+    ['livenessProbe', { livenessProbe: probe(10) }],
+    ['startupProbe', { startupProbe: probe(10) }],
+  ])('%s grace 10: probe 실패 재시작 때 25000 ≥ 10000', (name, probes) => {
+    const { exitCode, stdout } = run(productionConfig(), deployment({ grace: 40, ...probes }));
+    expect(exitCode).toBe(1);
+    const error = errorOf(stdout);
+    expect(error).toContain(`terminationGracePeriodSeconds 10초(컨테이너 bff ${name})`);
+    expect(error).not.toContain('40초');
+  });
+
+  test('pod 값도 그대로 검사한다 — probe 45 + pod 20이면 pod가 걸린다', () => {
+    const { exitCode, stdout } = run(productionConfig(), deployment({ grace: 20, livenessProbe: probe(45) }));
+    expect(exitCode).toBe(1);
+    const error = errorOf(stdout);
+    expect(error).toContain('terminationGracePeriodSeconds 20초(Deployment bff)');
+    expect(error).not.toContain('45초');
+  });
+
+  test('걸린 grace를 모두 적는다', () => {
+    const { exitCode, stdout } = run(
+      productionConfig(),
+      deployment({ grace: 40, livenessProbe: probe(10), startupProbe: probe(20) }),
+    );
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain(
+      '= 25000ms, terminationGracePeriodSeconds 10초(컨테이너 bff livenessProbe), terminationGracePeriodSeconds 20초(컨테이너 bff startupProbe).',
+    );
+  });
+
+  test.each([
+    ['livenessProbe', '문자열', '10'],
+    ['livenessProbe', '음수', -1],
+    ['startupProbe', '소수', 40.5],
+  ])('%s grace가 %s', (name, _, grace) => {
+    const { exitCode, stdout } = run(productionConfig(), deployment({ [name]: probe(grace) }));
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain(`컨테이너 bff ${name}의 terminationGracePeriodSeconds가 0 이상의 정수가 아니다`);
   });
 });
 
@@ -296,7 +378,34 @@ describe('거부: 계산할 수 없는 입력', () => {
   ])('grace가 %s', (_, grace) => {
     const { exitCode, stdout } = run(productionConfig(), deployment({ grace }));
     expect(exitCode).toBe(1);
-    expect(errorOf(stdout)).toContain('terminationGracePeriodSeconds가 0 이상의 정수가 아니다');
+    expect(errorOf(stdout)).toContain('Deployment bff의 terminationGracePeriodSeconds가 0 이상의 정수가 아니다');
+  });
+
+  test('ConfigMap data 값이 문자열이 아니다', () => {
+    const { exitCode, stdout } = run(
+      configMap(configName, { NODE_ENV: 'production', BFF_SHUTDOWN_TIMEOUT_MS: 15000 }),
+      deployment(),
+    );
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain(`ConfigMap ${configName}의 BFF_SHUTDOWN_TIMEOUT_MS 값이 문자열이 아니다`);
+  });
+
+  test.each([
+    ['envFrom', { envFrom: { configMapRef: { name: configName } } as unknown as unknown[] }],
+    ['env', { env: { name: 'BFF_SHUTDOWN_TIMEOUT_MS', value: '15000' } as unknown as unknown[] }],
+  ])('%s가 배열이 아니다', (name, options) => {
+    const { exitCode, stdout } = run(productionConfig(), deployment(options));
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain(`${name}가 배열이 아니다`);
+  });
+
+  test('envFrom 항목이 configMapRef·secretRef가 아니다(prefix만 있음)', () => {
+    const { exitCode, stdout } = run(
+      productionConfig(),
+      deployment({ envFrom: [{ configMapRef: { name: configName } }, { prefix: 'X_' }] }),
+    );
+    expect(exitCode).toBe(1);
+    expect(errorOf(stdout)).toContain('envFrom에 configMapRef·secretRef가 아닌 항목이 있다');
   });
 
   test('깨진 YAML', () => {
