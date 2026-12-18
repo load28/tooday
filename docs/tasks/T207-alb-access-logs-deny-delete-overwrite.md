@@ -109,13 +109,15 @@ AWS "AWS global condition context keys" `aws:PrincipalIsAWSService`의 S3 버킷
   되어 M일 더 남는다. 조작된 원본을 보관 기간 끝까지 지키려면 M ≥ N이라 모든 로그가 최대 184일 남는다. 정상 로그와 조작 흔적은 구조가
   같아(삭제 표시 + 이전 버전 1개) 수명 규칙으로 나눌 수 없다 → OWASP 뒤 조건(넘겨 두지 않음)과 충돌한다.
 - **Object Lock**: 63회차 노트 "미룬 후보" 그대로. ELB 로그 전달이 Object Lock 업로드 요구를 만족하는지 근거가 없고, 켜면 끌 수 없다.
-- **MFA Delete**: 루트 계정으로만 켤 수 있고 버전 관리가 전제다(위 보관 충돌과 같음).
+- **MFA Delete**: 버전 관리가 전제다(위 보관 충돌과 같음). AWS "Configuring MFA delete": "Amazon S3 stores the MFA delete configuration
+  in the same *versioning* subresource that stores the bucket's versioning status.", "only the bucket owner (root account) can enable MFA
+  delete.", "you cannot enable `MFA Delete` using the AWS Management Console. You must use the AWS Command Line Interface (AWS CLI) or the API."
 - **수명 규칙·버킷 정책 변경까지 거부**: Terraform이 이 버킷을 관리할 수 없게 된다.
 
 ### 한계
 
-- 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체, 관리자, 루트)는 거부 문장을 지운 뒤 로그를 지울 수 있다. 그 정책
-  변경은 CloudTrail 관리 이벤트로 남는다. AWS "Amazon S3 CloudTrail events": "By default, CloudTrail logs S3 bucket-level API calls that
+- 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체, 관리자, 루트)는 거부 문장을 지우거나 만료 일수를 줄여 로그를
+  일찍 지울 수 있다. 위에 인용한 대로 거부는 수명 규칙의 만료를 막지 않기 때문이다. 그 변경은 CloudTrail 관리 이벤트로 남는다. AWS "Amazon S3 CloudTrail events": "By default, CloudTrail logs S3 bucket-level API calls that
   were made in the last 90 days, but not log requests made to objects. Bucket-level calls include events such as `CreateBucket`,
   `DeleteBucket`, `PutBucketLifecycle`, `PutBucketPolicy`, and so on." AWS "Working with CloudTrail event history": "The event history
   provides a viewable, searchable, downloadable, and immutable record of the past 90 days of management events in an AWS Region."
@@ -144,3 +146,7 @@ AWS "AWS global condition context keys" `aws:PrincipalIsAWSService`의 S3 버킷
   문서의 "explicitly denied ... unversioned objects" 문장, 공식 예시의 `aws:SourceVpc` AND 조건을 뺀 차이를 대조 표에 적는다. 아키텍처 이견 없음.
 - 2026-12-18: 구현. Terraform 1.10.5(CI와 같은 sha256)로 `terraform fmt -check -recursive` 통과. 이 환경은 registry.terraform.io에
   닿지 않아 init·validate·tflint는 CI 결과로 확인한다.
+- 2026-12-18: PR #219 첫 커밋 CI 모두 초록(run 50268273006: Terraform fmt·tflint·init -lockfile=readonly·validate, Tests, Typecheck, 감사, gitleaks).
+- 2026-12-18: 아키텍처 대조 반영(문서 범위만, 코드 그대로). 한계에 수명 규칙 변경 권한(만료 일수를 줄이면 거부와 상관없이 일찍 지워짐)을 더하고,
+  deployment.md 버킷 항목에 "버킷 정책과 수명 규칙이 그대로인 동안" 조건, 한계 줄에 CloudTrail 기본 이력 90일을 적었다. MFA Delete 근거를
+  S3 "Configuring MFA delete" 원문 인용으로 바꿨다.
