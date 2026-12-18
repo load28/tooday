@@ -1,7 +1,7 @@
 # TooDay AWS 인프라(T069). 상태는 S3 백엔드에 둔다 — backend.hcl.example을 복사해 채운 뒤
 #   terraform init -backend-config=backend.hcl
 terraform {
-  required_version = ">= 1.10"
+  required_version = ">= 1.14"
 
   required_providers {
     aws = {
