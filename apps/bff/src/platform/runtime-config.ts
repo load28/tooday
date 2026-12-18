@@ -16,7 +16,7 @@ export interface RuntimeConfig {
    * 로드밸런서와 엔드포인트 목록에서 빠진다. 프로덕션 기본 5초, 개발 0.
    */
   shutdownDrainDelayMs: number;
-  /** 처리 중인 요청을 기다리는 최대 시간(ms). 넘으면 남은 연결을 끊는다. terminationGracePeriodSeconds보다 짧게 둔다. */
+  /** 처리 중인 요청을 기다리는 최대 시간(ms). 넘으면 남은 연결을 끊는다. drain과 합해 terminationGracePeriodSeconds보다 짧게 둔다(CI 검사, T209). */
   shutdownTimeoutMs: number;
   /**
    * T057: 부팅 때 마이그레이션을 적용할지. 개발 기본 true, 프로덕션 기본 false — 프로덕션은 배포 전 Job(`bun run migrate`)이
