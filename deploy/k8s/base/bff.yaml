@@ -24,7 +24,7 @@ spec:
       labels:
         app.kubernetes.io/name: bff
     spec:
-      # 앱 종료 순서(T056): /ready 503 → drain 5초 → SSE 닫기 → 요청 최대 20초 대기 → 정리. 그보다 길게 둔다.
+      # 앱 종료 순서(T056): /ready 503 → drain 5초 → SSE 닫기 → 요청 최대 20초 대기 → 정리. 그보다 길게 둔다(CI가 렌더한 production overlay로 검사, T209).
       terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true

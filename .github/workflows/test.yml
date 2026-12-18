@@ -18,6 +18,9 @@ jobs:
     name: Typecheck · Biome · 의존 규칙
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      KUSTOMIZE_VERSION: 5.7.0
+      KUSTOMIZE_SHA256: 0d98f06d6d2c2c0ff8923cc136a517af74aaa187f1b9f3e17ff370d0625ede84
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -36,6 +39,24 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Install kustomize
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o kustomize.tar.gz \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          echo "${KUSTOMIZE_SHA256}  kustomize.tar.gz" | sha256sum -c -
+          tar -xzf kustomize.tar.gz kustomize
+          sudo install -m 0755 kustomize /usr/local/bin/kustomize
+          kustomize version
+
+      - name: BFF shutdown budget tests
+        run: bun test ./scripts/ci/check-bff-shutdown-budget.test.ts
+
+      - name: BFF shutdown budget (rendered production overlay)
+        run: |
+          kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
+          bun scripts/ci/check-bff-shutdown-budget.ts "$RUNNER_TEMP/production.yaml"
 
       - name: Typecheck
         run: bun run typecheck
