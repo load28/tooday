@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { parseStringMap } from './alb-annotation.ts';
+import { type Fields, fields, metadataOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 
 const annotation = 'alb.ingress.kubernetes.io/load-balancer-attributes';
 const required: ReadonlyArray<readonly [string, string]> = [
@@ -7,83 +8,57 @@ const required: ReadonlyArray<readonly [string, string]> = [
   ['access_logs.s3.enabled', 'true'],
 ];
 const requiredNonEmpty: readonly string[] = ['access_logs.s3.bucket'];
+const overridingKinds: readonly string[] = ['IngressClass', 'IngressClassParams'];
 
-const ingress = process.argv[2] ?? 'deploy/k8s/overlays/production/ingress.yaml';
-const source = readFileSync(ingress, 'utf8');
-
-const fail = (errors: readonly string[]): never => {
-  for (const error of errors) console.log(`::error file=${ingress}::${error}`);
-  process.exit(1);
+const nameOf = (resource: Fields): string => {
+  const { namespace, name } = metadataOf(resource);
+  return namespace === undefined ? String(name) : `${String(namespace)}/${String(name)}`;
 };
 
-const annotationKeyLine = /^\s*["']?alb\.ingress\.kubernetes\.io\/load-balancer-attributes["']?\s*:/;
-const keyLines = source.split('\n').filter((line) => annotationKeyLine.test(line)).length;
-if (keyLines !== 1) fail([`${annotation} 키가 정확히 한 줄이어야 한다(${keyLines}줄)`]);
+const attributeErrors = (raw: unknown): string[] => {
+  const { entries, malformed, trailingComma } = parseStringMap(typeof raw === 'string' ? raw : '');
+  const keys = entries.map(({ key }) => key);
+  const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
+  const values = new Map(entries.map(({ key, value }) => [key, value]));
+  return [
+    ...malformed.map((item) => `${annotation}에 키=값 형식이 아닌 항목 "${item}"가 있다`),
+    ...(trailingComma ? [`${annotation} 값이 쉼표로 끝난다 — 컨트롤러는 그 쉼표를 마지막 값에 붙여 보낸다`] : []),
+    ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
+    ...required
+      .filter(([key, expected]) => values.get(key) !== expected)
+      .map(([key, expected]) => `${annotation}에 ${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),
+    ...requiredNonEmpty
+      .filter((key) => !values.get(key))
+      .map((key) => `${annotation}에 ${key}가 비어 있지 않은 값으로 있어야 한다(지금: ${values.has(key) ? '빈 값' : '없음'})`),
+  ];
+};
 
-const trimSpaceLikeGo = (text: string): string => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+const input = renderedManifestArgument();
 
-const splitLikeController = (value: string): { items: string[]; trailingComma: boolean } => {
-  const items: string[] = [];
-  let current = '';
-  let trailingComma = false;
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index];
-    if (char === '\\' && index + 1 < value.length) {
-      current += value[index + 1];
-      index++;
-    } else if (char === ',') {
-      const remaining = trimSpaceLikeGo(value.slice(index + 1));
-      if (remaining.includes('=')) {
-        items.push(trimSpaceLikeGo(current));
-        current = '';
-      } else if (remaining.length > 0) {
-        items.push(trimSpaceLikeGo(current), remaining);
-        return { items, trailingComma };
-      } else {
-        current += char;
-        trailingComma = true;
-      }
-    } else {
-      current += char;
-    }
+try {
+  const resources = readResources(input);
+  const overriding = resources.filter((resource) => overridingKinds.includes(String(resource.kind)));
+  if (overriding.length > 0) {
+    throw new Error(
+      `렌더 결과에 ${overriding.map((resource) => `${String(resource.kind)} ${nameOf(resource)}`).join(', ')}가 있다 — ` +
+        'IngressClassParams의 loadBalancerAttributes는 주석보다 우선하는데 어느 Ingress에 걸리는지 렌더 결과만으로 확정할 수 없다. 검사를 넓히는 변경이 먼저 필요하다',
+    );
   }
-  if (current.length > 0) items.push(trimSpaceLikeGo(current));
-  return { items, trailingComma };
-};
+  const ingresses = resources.filter((resource) => resource.kind === 'Ingress');
+  if (ingresses.length === 0) throw new Error('렌더 결과에 Ingress가 없다');
 
-const manifest = Bun.YAML.parse(source) as { metadata?: { annotations?: Record<string, unknown> } } | null;
-const raw = manifest?.metadata?.annotations?.[annotation];
-const { items, trailingComma } = splitLikeController(typeof raw === 'string' ? raw : '');
-const entries = items.map((entry) => {
-  const separator = entry.indexOf('=');
-  return separator === -1
-    ? { entry, key: trimSpaceLikeGo(entry), value: '', hasSeparator: false }
-    : {
-        entry,
-        key: trimSpaceLikeGo(entry.slice(0, separator)),
-        value: trimSpaceLikeGo(entry.slice(separator + 1)),
-        hasSeparator: true,
-      };
-});
-const malformed = entries.filter(({ key, hasSeparator }) => !hasSeparator || key === '');
-const attributes = entries.map(({ key, value }) => [key, value] as const);
-
-const keys = attributes.map(([key]) => key);
-const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
-const values = new Map(attributes);
-const errors = [
-  ...malformed.map(({ entry }) => `${annotation}에 키=값 형식이 아닌 항목 "${entry}"가 있다`),
-  ...(trailingComma ? [`${annotation} 값이 쉼표로 끝난다 — 컨트롤러는 그 쉼표를 마지막 값에 붙여 보낸다`] : []),
-  ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
-  ...required
-    .filter(([key, expected]) => values.get(key) !== expected)
-    .map(([key, expected]) => `${annotation}에 ${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),
-  ...requiredNonEmpty
-    .filter((key) => !values.get(key))
-    .map((key) => `${annotation}에 ${key}가 비어 있지 않은 값으로 있어야 한다(지금: ${values.has(key) ? '빈 값' : '없음'})`),
-];
-if (errors.length > 0) fail(errors);
-
-console.log(
-  `${ingress}: ALB 속성에 ${required.map(([key, expected]) => `${key}=${expected}`).join(', ')}와 값이 있는 ${requiredNonEmpty.join(', ')}가 있다`,
-);
+  const errors = ingresses.flatMap((ingress) =>
+    attributeErrors(fields(metadataOf(ingress).annotations)?.[annotation]).map((error) => `Ingress ${nameOf(ingress)}: ${error}`),
+  );
+  if (errors.length > 0) {
+    for (const error of errors) console.log(`::error file=${input}::${error}`);
+    process.exit(1);
+  }
+  console.log(
+    `${input}: Ingress ${ingresses.map(nameOf).join(', ')}의 ALB 속성에 ` +
+      `${required.map(([key, expected]) => `${key}=${expected}`).join(', ')}와 값이 있는 ${requiredNonEmpty.join(', ')}가 있다`,
+  );
+} catch (error) {
+  console.log(`::error file=${input}::${(error as Error).message}`);
+  process.exit(1);
+}
