@@ -163,7 +163,7 @@ rule "terraform_documented_outputs" {
   - K1 `preset = "recommended"`: 변이 없음 통과. M4·M6·M8 통과(standard_module_structure·comment_syntax는 recommended에 없고 rule 블록도 없음).
     M1·M2·M3은 rule 블록 때문에, M5·M7·M9는 recommended에 들어 있어 같은 규칙으로 실패. preset all이 M4·M6·M8을 지킨다.
   - K2 pinned_source 블록 삭제: 지금 설정은 통과한다. 이 규칙은 git·mercurial 출처만 본다(ruleset `docs/rules/terraform_module_pinned_source.md`
-    "Disallow specifying a git or mercurial repository as a module source without pinning to a version.")이고 지금 출처는 모두 레지스트리다.
+    "Disallow specifying a git or mercurial repository as a module source without pinning to a version."). 지금 출처는 모두 레지스트리다.
     이 블록은 git·hg 출처가 들어왔을 때 **어느 단계가 먼저 거부하는지만** 바꾼다. ref가 있으면 블록 유무와 상관없이 tflint는 통과하고
     `Module sources (terraform modules -json)` 단계가 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
     https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). ref가 없으면 블록이 있을 때는 module sources 단계가,
