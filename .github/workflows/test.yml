@@ -53,6 +53,12 @@ jobs:
       - name: Argo CD render source (production Application = CI render)
         run: bun scripts/ci/check-argocd-render-source.ts deploy/argocd/production.yaml deploy/k8s/overlays/production
 
+      - name: Argo CD sync policy tests
+        run: bun test ./scripts/ci/check-argocd-sync-policy.test.ts
+
+      - name: Argo CD sync policy (production Application applies the Git render)
+        run: bun scripts/ci/check-argocd-sync-policy.ts deploy/argocd/production.yaml
+
       - name: Render production overlay
         run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
 
