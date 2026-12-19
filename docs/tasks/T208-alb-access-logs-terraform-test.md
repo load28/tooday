@@ -105,7 +105,7 @@ CI terraform job(Terraform 1.14.9, aws provider 6.75.0 lock 버전, 루트 모�
 | L1 만료 일수 90 고정, L5 일수 대신 날짜 만료 | 수명 규칙, 91일 |
 | L2 `Disabled`, L3 `filter { prefix = "AWSLogs/" }`, L4 이전 버전 만료 추가, L6 전환 추가, L7 미완료 업로드 중단 추가, L8 크기 필터, L9 규칙 id, L10 `rule.prefix` 추가, V3 기본값 100 | 수명 규칙 |
 | V1 검증 하한 90 | 91일 |
-| V2 정수 검사 빼기 | 92.5일(provider가 정수 아닌 `days`를 거부해 "expected failure"를 받지 못함) |
+| V2 정수 검사 빼기 | 92.5일(변수 검증이 없어 "Missing expected failure". 같은 run에 "Value 92.5 is not an integer"도 함께 나지만 로그 제목이 "Configuration Read Error"라 어디서 났는지는 확정하지 않는다) |
 
 PR #219 합격 기준 5개(P1·P2·P3·P4·P5)가 모두 실패한다.
 
