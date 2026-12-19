@@ -1,0 +1,9 @@
+kustomize:
+  patches:
+    - target:
+        kind: Ingress
+        name: tooday
+      patch: |-
+        - op: replace
+          path: /metadata/annotations/alb.ingress.kubernetes.io~1load-balancer-attributes
+          value: idle_timeout.timeout_seconds=60
