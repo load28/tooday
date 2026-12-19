@@ -1,8 +1,8 @@
 # T214 — Argo CD Application의 동기화 설정이 Git 렌더 값을 적용에서 빼지 않는지 CI로 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-19
-- 완료: -
+- 완료: 2026-12-19
 
 ## 배경
 
@@ -90,11 +90,11 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 
 ## 완료 기준
 
-- [ ] `scripts/ci/check-argocd-sync-policy.test.ts` 62 pass, `check-argocd-render-source.test.ts` 무수정 39 pass.
-- [ ] 끝까지(CI 임시 커밋): production Application에 (a) `RespectIgnoreDifferences=true` (b) Ingress `/metadata/annotations` 무시 (c) `selfHeal: false`를 넣으면
+- [x] `scripts/ci/check-argocd-sync-policy.test.ts` 62 pass, `check-argocd-render-source.test.ts` 무수정 39 pass.
+- [x] 끝까지(CI 임시 커밋): production Application에 (a) `RespectIgnoreDifferences=true` (b) Ingress `/metadata/annotations` 무시 (c) `selfHeal: false`를 넣으면
   새 검사 단계가 실패하고, 같은 커밋에서 T212 render source 단계는 통과한다. 되돌린 뒤 `deploy/` diff가 main과 같다.
-- [ ] 검사·CI 변이가 모두 1개 이상 실패한다.
-- [ ] 기존 렌더·예산·ALB 단계가 그대로 초록이다.
+- [x] 검사·CI 변이가 모두 1개 이상 실패한다.
+- [x] 기존 렌더·예산·ALB 단계가 그대로 초록이다.
 
 ## 대화 기록
 
@@ -134,3 +134,17 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
   | M22 검사 단계를 test.yml에서 뺌 | 2 |
   | M23 검사 단계가 local Application | 1 |
   | M24 테스트 단계를 검사 단계 뒤로 | 1 |
+- 2026-12-19: PR #228 첫 커밋은 biome 포맷(줄 나눔 다섯 곳)으로 `checks` job이 실패했고, 포맷만 고친 `04d4089`에서 모든 job이 성공했다.
+  새 검사 단계 출력: `deploy/argocd/production.yaml: spec.syncPolicy.automated는 prune·selfHeal이 true이고 syncOptions는 CreateNamespace=true, ServerSideApply=true 안에 있으며, spec.ignoreDifferences가 무시하는 필드는 apps/Deployment /spec/replicas 안에 있다`.
+  https://github.com/load28/tooday/actions/runs/50437787065/job/155626516467
+- 2026-12-19: 끝까지 변이(PR 브랜치 임시 커밋, CI). 세 커밋 모두 같은 job에서 T212 `Argo CD render source` 단계는 통과했고(`spec.source는 … 항목이 없다`) 새 검사 단계만 실패했다.
+  모두 되돌렸고 최종 diff에 `deploy/` 변경은 없다(`git diff origin/main -- deploy/` 빈 출력).
+
+  | 변이 | 커밋 | 바꾼 것 | 새 검사 단계 오류 |
+  | --- | --- | --- | --- |
+  | (a) | `098344f` | `syncOptions`에 `RespectIgnoreDifferences=true` | `spec.syncPolicy.syncOptions[2] "RespectIgnoreDifferences=true"는 허용하는 옵션(…)이 아니다`. https://github.com/load28/tooday/actions/runs/50438086837/job/155627485444 |
+  | (b) | `8eca1f5` | `ignoreDifferences`에 `networking.k8s.io`/`Ingress` `/metadata/annotations` | `spec.ignoreDifferences[1].jsonPointers[0]: networking.k8s.io/Ingress "/metadata/annotations"는 무시를 허용한 필드(…)가 아니다`. https://github.com/load28/tooday/actions/runs/50439092860/job/155630770892 |
+  | (c) | `f039fc7` | `automated.selfHeal: false` | `spec.syncPolicy.automated.selfHeal가 불리언 true여야 한다(지금: false)`. https://github.com/load28/tooday/actions/runs/50439147374/job/155631031987 |
+
+  - 되돌리기 커밋: (a) `bdf5999`, (b) `634e91c`, (c) `047c120`.
+  - 새 검사 단계가 실패하면 렌더 이후 단계(예산·ALB)는 건너뛴다. 그 단계들은 렌더한 오버레이만 읽고 Application 파일을 읽지 않으므로 이 세 변경으로 결과가 바뀌지 않는다.
