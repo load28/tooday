@@ -235,3 +235,4 @@
 | T212 | [Argo CD Application이 CI와 같은 렌더를 요청하는지 CI로 검사한다](T212-argocd-render-source-check.md) | 중간 | ✅ 완료 |
 | T213 | [CI Terraform 버전이 required_version 하한과 같은 줄인지 검사한다](T213-terraform-ci-version-floor-line.md) | 중간 | ✅ 완료 |
 | T214 | [Argo CD Application의 동기화 설정이 Git 렌더 값을 적용에서 빼지 않는지 CI로 검사한다](T214-argocd-sync-policy-check.md) | 중간 | ✅ 완료 |
+| T215 | [Terraform 루트 모듈을 표준 모듈 구조에 맞추고 tflint 번들 규칙 전체로 지킨다](T215-terraform-standard-module-structure.md) | 중간 | ✅ 완료 |

@@ -1,15 +1,18 @@
 # production overlay·CI 변수에 넣을 값(docs/operations/deployment.md)
 
 output "region" {
-  value = var.region
+  description = "aws eks update-kubeconfig의 --region, production overlay의 <REGION>, GitHub 저장소 변수 AWS_REGION"
+  value       = var.region
 }
 
 output "account_id" {
-  value = data.aws_caller_identity.current.account_id
+  description = "production overlay의 <ACCOUNT_ID>, GitHub 저장소 변수 AWS_ACCOUNT_ID"
+  value       = data.aws_caller_identity.current.account_id
 }
 
 output "cluster_name" {
-  value = module.eks.cluster_name
+  description = "aws eks update-kubeconfig의 --name"
+  value       = module.eks.cluster_name
 }
 
 output "vpc_cidr" {
@@ -18,7 +21,8 @@ output "vpc_cidr" {
 }
 
 output "ecr_repositories" {
-  value = { for name, repo in aws_ecr_repository.app : name => repo.repository_url }
+  description = "이미지 이름별 ECR 저장소 URL"
+  value       = { for name, repo in aws_ecr_repository.app : name => repo.repository_url }
 }
 
 output "github_image_push_role_arn" {
@@ -27,11 +31,13 @@ output "github_image_push_role_arn" {
 }
 
 output "bff_secret_name" {
-  value = aws_secretsmanager_secret.bff.name
+  description = "BFF 비밀을 담은 Secrets Manager 이름. environment가 production이면 production ExternalSecret의 extract key와 같다"
+  value       = aws_secretsmanager_secret.bff.name
 }
 
 output "web_origin" {
-  value = var.web_origin
+  description = "입력 변수 web_origin 그대로(참고용)"
+  value       = var.web_origin
 }
 
 output "alb_access_log_bucket" {
