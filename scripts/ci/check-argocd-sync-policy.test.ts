@@ -93,7 +93,9 @@ describe('통과', () => {
   test('지금 production Application 모양(주석 포함)', () => {
     const { exitCode, stdout, file } = runWith(currentApplicationText);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain(`${file}: 허용하지 않은 Application 주석이 없고, spec.syncPolicy.automated는 prune·selfHeal이 true이고`);
+    expect(stdout).toContain(
+      `${file}: 허용하지 않은 Application 주석이 없고, spec.syncPolicy.automated는 prune·selfHeal이 true이고`,
+    );
   });
 
   test.each([
