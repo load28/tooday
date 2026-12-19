@@ -234,4 +234,4 @@
 | T211 | [ALB 요청 검증 검사를 렌더한 production 매니페스트로 돌린다](T211-alb-check-rendered-manifest.md) | 중간 | ✅ 완료 |
 | T212 | [Argo CD Application이 CI와 같은 렌더를 요청하는지 CI로 검사한다](T212-argocd-render-source-check.md) | 중간 | ✅ 완료 |
 | T213 | [CI Terraform 버전이 required_version 하한과 같은 줄인지 검사한다](T213-terraform-ci-version-floor-line.md) | 중간 | ✅ 완료 |
-| T215 | [Terraform 루트 모듈을 표준 모듈 구조에 맞추고 tflint 번들 규칙 전체로 지킨다](T215-terraform-standard-module-structure.md) | 중간 | 🚧 진행중 |
+| T215 | [Terraform 루트 모듈을 표준 모듈 구조에 맞추고 tflint 번들 규칙 전체로 지킨다](T215-terraform-standard-module-structure.md) | 중간 | ✅ 완료 |
