@@ -200,6 +200,10 @@ jobs:
           go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/config-inspect.json"
           bun ../../scripts/ci/check-terraform-version-floor.ts "$RUNNER_TEMP/config-inspect.json" "$TERRAFORM_VERSION"
 
+      - name: (temporary) print config-inspect output
+        if: always()
+        run: cat "$RUNNER_TEMP/config-inspect.json"
+
       - name: Validate (terraform validate)
         run: terraform validate
 
