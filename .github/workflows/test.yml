@@ -34,9 +34,6 @@ jobs:
       - name: Dockerfile base images (Dependabot)
         run: scripts/ci/check-dockerfile-base-images.sh
 
-      - name: ALB request validation (ingress)
-        run: bun scripts/ci/check-alb-request-validation.ts
-
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -50,13 +47,20 @@ jobs:
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
 
+      - name: Render production overlay
+        run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
+
       - name: BFF shutdown budget tests
         run: bun test ./scripts/ci/check-bff-shutdown-budget.test.ts
 
       - name: BFF shutdown budget (rendered production overlay)
-        run: |
-          kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
-          bun scripts/ci/check-bff-shutdown-budget.ts "$RUNNER_TEMP/production.yaml"
+        run: bun scripts/ci/check-bff-shutdown-budget.ts "$RUNNER_TEMP/production.yaml"
+
+      - name: Rendered manifest · ALB request validation tests
+        run: bun test ./scripts/ci/rendered-manifest.test.ts ./scripts/ci/alb-annotation.test.ts ./scripts/ci/check-alb-request-validation.test.ts
+
+      - name: ALB request validation (rendered production overlay)
+        run: bun scripts/ci/check-alb-request-validation.ts "$RUNNER_TEMP/production.yaml"
 
       - name: Typecheck
         run: bun run typecheck

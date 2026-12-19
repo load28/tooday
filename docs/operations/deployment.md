@@ -110,8 +110,11 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
 
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
-CI(`scripts/ci/check-alb-request-validation.ts`)가 `ingress.yaml`의 `load-balancer-attributes` 값에서 정확한 값으로 확인한다.
+CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay(`kustomize build`)의 모든 Ingress에서
+`load-balancer-attributes` 값을 읽어 정확한 값으로 확인한다. 오버레이 패치로 주석을 덮어도 적용되는 값을 본다(T211).
+이 렌더가 Argo CD가 적용하는 결과와 같은 것은 Application `spec.source.kustomize`와 `argocd-cm` `kustomize.buildOptions`가 비어 있을 때뿐이다(지금 비어 있음, 검사하지 않음).
 항목은 컨트롤러와 같은 규칙(`\` 이스케이프, 쉼표 뒤에 `=`가 있을 때만 나눔)으로 나눈다.
+렌더 결과에 Ingress가 없거나 IngressClass·IngressClassParams가 있으면 실패한다 — IngressClassParams의 속성은 주석보다 우선한다.
 `access_logs.s3.bucket`은 값이 비어 있지 않은지만 확인한다 — 액세스 로그를 켜면 이 속성이 필수다(ELB API `LoadBalancerAttribute`).
 컨트롤러는 이 주석에 적힌 속성만 바꾸므로, 주석에서 지워도 ALB 값은 그대로 남는다 — 되돌리려면 값을 적어서 바꾼다.
 
