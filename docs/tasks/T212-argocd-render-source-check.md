@@ -58,8 +58,8 @@ T209(BFF 종료 예산)와 T211(ALB 요청 검증)은 CI가 `kustomize build dep
 | `spec.sources`(다중 소스), `spec.sourceHydrator` | 검사함(2번) | `types.go` 93~97행 필드, 275행 `HasMultipleSources`: `sourceHydrator`가 없고 `sources`가 비어 있지 않으면 `source` 대신 쓴다 |
 | 경로의 오버라이드 파일 `.argocd-source.yaml`·`.argocd-source-<앱>.yaml` | 검사함(5번) | `reposerver/repository/repository.go` 73~74행 파일 이름, 1647~1697행 `mergeSourceParameters`: 두 파일을 JSON merge patch로 source에 합친다. 합친 뒤 `chart`·`path`·`repoURL`·`targetRevision`은 원래 값으로 되돌리므로(1691~1694행) 이 파일로 바꿀 수 있는 것은 3번에서 거부하는 렌더 설정이다. 문서 `docs/user-guide/parameters.md` "Store Overrides In Git" |
 | Application 경로 = CI 렌더 경로 | 검사함(4번, 구조 테스트) | CI 렌더는 `deploy/k8s/overlays/production` 하나다 |
-| `argocd-cm`: `kustomize.buildOptions`(`.<버전>` 포함), `kustomize.path.<버전>`, 설정 관리 플러그인 사이드카 | 검사하지 않음 | `kustomize.go` 385행: `buildOptions`가 있으면 `kustomize build <path> <옵션>`이 된다. `util/app/discovery/discovery.go` 37~48행: 플러그인 탐지가 kustomize 탐지보다 먼저다. 저장소에서는 `deploy/terraform/addons.tf`의 Argo CD `helm_release`가 만드는데, helm provider의 `set_wo`는 write-only라 plan·terraform test에서 값을 읽을 수 없어 다른 읽기 방법의 설계가 먼저다(67회차 아키텍처 노트, 다음 후보) |
-| Argo CD가 쓰는 kustomize 바이너리 버전 | 검사하지 않음 | `hack/tool-versions.sh` 15행 `kustomize5_version=5.7.0`(v3.2.1) ↔ CI `KUSTOMIZE_VERSION`. 지금은 deployment.md "BFF Pod 종료 시간" 절의 수동 규칙이다 |
+| `argocd-cm`: `kustomize.buildOptions`(`.<버전>` 포함), `kustomize.path.<버전>`, `kustomize.enable`, 설정 관리 플러그인 사이드카 | 검사하지 않음 | `kustomize.go` 385행: `buildOptions`가 있으면 `kustomize build <path> <옵션>`이 된다. `util/settings/settings.go` 566행 `kustomize.enable`: `false`면 kustomize를 끄고 경로를 일반 YAML 디렉터리로 렌더한다(`docs/user-guide/tool_detection.md` "Disable built-in tools"). `util/app/discovery/discovery.go` 37~48행: 플러그인 탐지가 kustomize 탐지보다 먼저다. 저장소에서는 `deploy/terraform/addons.tf`의 Argo CD `helm_release`가 만드는데, helm provider의 `set_wo`는 write-only라 plan·terraform test에서 값을 읽을 수 없어 다른 읽기 방법의 설계가 먼저다(67회차 아키텍처 노트, 다음 후보) |
+| Argo CD가 쓰는 kustomize 바이너리 버전 | 검사하지 않음 | `hack/tool-versions.sh` 15행 `kustomize5_version=5.7.0`(v3.2.1) ↔ CI `KUSTOMIZE_VERSION`. 지금은 deployment.md "BFF Pod 종료 시간" 절의 수동 규칙이다. 차트 values(`global.image.tag`, 기본은 차트 `appVersion`)로 Argo CD 이미지 태그를 바꾸면 이미지에 든 kustomize도 바뀐다(차트 9.1.5 `values.yaml` 61~62행, 지금 `helm_release`에 values 없음) |
 | 저장소 밖: 클러스터의 Application을 `argocd app set`·UI·`kubectl edit`로 바꾼 값, `argocd-cm` 직접 수정 | 검사하지 않음 | Application은 `kubectl apply -f`로 손으로 올린다(deployment.md "AWS 첫 배포" 6번). CI는 저장소만 본다 |
 | Application 파일 안 같은 키 중복 | 검사하지 않음 | Bun YAML은 뒤 값을 쓰고, `kubectl`이 쓰는 sigs.k8s.io/yaml v1.6.0 `YAMLToJSON` 주석은 "Duplicate fields are case-sensitively ignored in an undefined order"라, 검사가 본 값과 클러스터에 올라간 값이 다를 수 있다(67회차 아키텍처 확인) |
 
@@ -128,3 +128,5 @@ T209(BFF 종료 예산)와 T211(ALB 요청 검증)은 CI가 `kustomize build dep
 
   - (b)의 `continue-on-error`는 뒤 단계를 돌리려고 그 커밋에만 넣었다. 그래서 GitHub API의 단계 결론은 success로 보이고, 로그의 `##[error]`·`exit code 1`이 단계 실패를 보여 준다.
   - 되돌리기 커밋: (a) `b1fdafe`, (b) `ed90861`.
+- 2026-12-19: 아키텍처 대조 반영(문서). 층 표 `argocd-cm` 행에 `kustomize.enable`, kustomize 버전 행에 차트 이미지 태그를 더했고, deployment.md의 확인하지 않는 범위를 `argocd-cm`의 kustomize 설정 전체로 넓혔다.
+  대조 원문의 키 이름 `kustomize.enabled`는 Argo CD v3.2.1 소스(`settings.go` 566행)와 문서에서 `kustomize.enable`이라 그 이름으로 적었다.
