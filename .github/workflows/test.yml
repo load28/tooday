@@ -188,3 +188,6 @@ jobs:
 
       - name: Validate (terraform validate)
         run: terraform validate
+
+      - name: Test (terraform test)
+        run: terraform test
