@@ -115,7 +115,8 @@ CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay
 이 렌더가 Argo CD가 적용하는 결과와 같다는 전제 중 저장소 안 Application 쪽은 렌더 앞에서 CI(`scripts/ci/check-argocd-render-source.ts`)가 확인한다(T212):
 `deploy/argocd/production.yaml`의 `spec`에 `sources`·`sourceHydrator`가 없고, `spec.source`는 `repoURL`·`targetRevision`·`path`만 가지며
 `path`가 CI 렌더 경로와 정확히 같고, 그 경로에 `.argocd-source`로 시작하는 파일이 없다.
-`argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, Argo CD가 쓰는 kustomize 버전, 클러스터에서 바꾼 Application 값은 확인하지 않는다.
+`argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, Argo CD가 쓰는 kustomize 버전, 클러스터에서 바꾼 Application 값,
+`repoURL`·`targetRevision`이 이 저장소·`main`인지, Application 파일 안 같은 키 중복은 확인하지 않는다.
 항목은 컨트롤러와 같은 규칙(`\` 이스케이프, 쉼표 뒤에 `=`가 있을 때만 나눔)으로 나눈다.
 렌더 결과에 Ingress가 없거나 IngressClass·IngressClassParams가 있으면 실패한다 — IngressClassParams의 속성은 주석보다 우선한다.
 `access_logs.s3.bucket`은 값이 비어 있지 않은지만 확인한다 — 액세스 로그를 켜면 이 속성이 필수다(ELB API `LoadBalancerAttribute`).

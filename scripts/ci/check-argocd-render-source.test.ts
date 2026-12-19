@@ -115,6 +115,7 @@ describe('거부 — spec 키', () => {
     ['빈 sources(source와 함께)', 'sources', { ...spec, sources: [] }],
     ['sourceHydrator', 'sourceHydrator', { ...spec, sourceHydrator: { drySource: source } }],
     ['info', 'info', { ...spec, info: [{ name: 'owner', value: 'tooday' }] }],
+    ['revisionHistoryLimit', 'revisionHistoryLimit', { ...spec, revisionHistoryLimit: 3 }],
   ])('%s', (_, key, changedSpec) => {
     expectRejected(run(changedSpec), `spec.${key}가 있다`);
   });
@@ -147,6 +148,13 @@ describe('거부 — 경로와 source 값', () => {
       run({ ...spec, source: { ...source, path } }),
       `spec.source.path가 CI가 렌더하는 경로 ${overlayPath}와 정확히 같아야 한다(지금: ${path})`,
     );
+  });
+
+  test.each([
+    ['targetRevision: 1.10(YAML이 숫자 1.1로 읽음)', 'targetRevision', 'targetRevision: main', 'targetRevision: 1.10'],
+    ['path: 123', 'path', `path: ${overlayPath}`, 'path: 123'],
+  ])('문자열이 아닌 값 — %s', (_, key, from, to) => {
+    expectRejected(runWith(currentApplicationText.replace(from, to)), `spec.source.${key}가 문자열로 있어야 한다`);
   });
 
   test.each(['repoURL', 'targetRevision', 'path'])('%s가 없다', (key) => {
