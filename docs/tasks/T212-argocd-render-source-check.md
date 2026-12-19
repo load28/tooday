@@ -1,8 +1,8 @@
 # T212 — Argo CD Application이 CI와 같은 렌더를 요청하는지 CI로 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-19
-- 완료: -
+- 완료: 2026-12-19
 
 ## 배경
 
@@ -80,11 +80,11 @@ T209(BFF 종료 예산)와 T211(ALB 요청 검증)은 CI가 `kustomize build dep
 
 ## 완료 기준
 
-- [ ] `scripts/ci/check-argocd-render-source.test.ts` 통과(검사를 프로세스로 실행 + CI 구조).
-- [ ] 끝까지(CI 임시 커밋): Application에 `spec.source.kustomize`를 넣으면 새 단계가 실패한다. 오버레이에 `.argocd-source.yaml`을 두면 새 단계가 실패하고,
+- [x] `scripts/ci/check-argocd-render-source.test.ts` 36 pass(검사를 프로세스로 실행 34행 + CI 구조 2행).
+- [x] 끝까지(CI 임시 커밋): Application에 `spec.source.kustomize`를 넣으면 새 단계가 실패한다. 오버레이에 `.argocd-source.yaml`을 두면 새 단계가 실패하고,
   같은 커밋에서 main의 ALB 검사 테스트·검사는 통과한다(CI 렌더가 그 파일을 읽지 않음). 되돌린 뒤 `deploy/` diff가 main과 같다.
-- [ ] 기존 렌더·예산·ALB 테스트를 고치지 않고 통과한다.
-- [ ] 검사·CI 변이가 모두 1개 이상 실패한다.
+- [x] 기존 렌더·예산·ALB 테스트를 고치지 않고 통과한다.
+- [x] 검사·CI 변이가 모두 1개 이상 실패한다.
 
 ## 대화 기록
 
@@ -94,7 +94,7 @@ T209(BFF 종료 예산)와 T211(ALB 요청 검증)은 CI가 `kustomize build dep
 
 - 2026-12-19: 아키텍처 설계(67회차 PR 1)에 개발이 동의했다. Argo CD v3.2.1 `repository.go`·`types.go`·`kustomize.go`·`discovery.go`·`hack/tool-versions.sh`를 직접 읽어 표의 행 번호를 확인했다.
 - 2026-12-19: 구현. 새 테스트 36 pass, `scripts/ci` 전체 테스트 164 pass(기존 테스트 파일 무수정), 저장소 `deploy/argocd/production.yaml`에 검사를 돌려 통과.
-- 2026-12-19: 검사·CI 변이 18개 모두 실패(스크립트는 저장소 밖, 프로젝트 노트에 보관).
+- 2026-12-19: 검사·CI 변이 18개 모두 실패(스크립트는 저장소 밖, 프로젝트 노트 `.task-notes/cmsg_01XfLSSnCN2beYXJeMJZBGRE22LGCYBQoiydipA9du2uES/T212-mutations.py.txt`).
 
   | 변이 | 실패 수 |
   | --- | --- |
@@ -116,3 +116,15 @@ T209(BFF 종료 예산)와 T211(ALB 요청 검증)은 CI가 `kustomize build dep
   | M16 검사 단계가 다른 오버레이 경로 | 1 |
   | M17 테스트 단계를 검사 뒤로 | 1 |
   | M18 검사 단계가 local Application | 1 |
+- 2026-12-19: PR #225 첫 커밋은 biome 포맷 두 곳(줄 나눔)으로 `checks` job이 실패했고, 포맷만 고친 `a02dfcf`에서 모든 job이 성공했다.
+  새 검사 단계 출력: `deploy/argocd/production.yaml: spec.source는 deploy/k8s/overlays/production를 렌더 설정 없이 가리키고, 그 경로에 .argocd-source로 시작하는 항목이 없다`.
+  https://github.com/load28/tooday/actions/runs/50426920141/job/155590738512
+- 2026-12-19: 끝까지 변이(PR 브랜치 임시 커밋, CI). 모두 되돌렸고 최종 diff에 `deploy/` 변경은 없다(`git diff origin/main -- deploy/` 빈 출력).
+
+  | 변이 | 커밋 | 바꾼 것 | 결과 |
+  | --- | --- | --- | --- |
+  | (a) | `570848d` | `deploy/argocd/production.yaml` `spec.source`에 `kustomize.commonAnnotations`(`load-balancer-attributes: idle_timeout.timeout_seconds=60`) | 새 검사 단계 실패: `spec.source.kustomize가 있다 — …`. 렌더 이후 단계는 건너뜀. https://github.com/load28/tooday/actions/runs/50427312216/job/155591944266 |
+  | (b) | `cd09869` | 오버레이에 `.argocd-source.yaml`(`kustomize.patches`로 Ingress `tooday`의 `load-balancer-attributes`를 `idle_timeout.timeout_seconds=60`으로 바꿈), 같은 커밋에서 새 검사 단계에만 `continue-on-error: true` | 새 검사 단계 exit 1: `deploy/k8s/overlays/production에 .argocd-source.yaml가 있다 — …`. 이어진 렌더·예산·ALB 검사는 통과했다(`Ingress tooday/tooday의 ALB 속성에 … 있다`) — CI 렌더는 이 파일을 읽지 않으므로 Argo CD가 strictest 등이 빠진 값을 적용해도 main의 ALB 검사로는 잡히지 않는다. https://github.com/load28/tooday/actions/runs/50427413579/job/155592372260 |
+
+  - (b)의 `continue-on-error`는 뒤 단계를 돌리려고 그 커밋에만 넣었다. 그래서 GitHub API의 단계 결론은 success로 보이고, 로그의 `##[error]`·`exit code 1`이 단계 실패를 보여 준다.
+  - 되돌리기 커밋: (a) `b1fdafe`, (b) `ed90861`.
