@@ -47,6 +47,12 @@ jobs:
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
 
+      - name: Argo CD render source tests
+        run: bun test ./scripts/ci/check-argocd-render-source.test.ts
+
+      - name: Argo CD render source (production Application = CI render)
+        run: bun scripts/ci/check-argocd-render-source.ts deploy/argocd/production.yaml deploy/k8s/overlays/production
+
       - name: Render production overlay
         run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
 
