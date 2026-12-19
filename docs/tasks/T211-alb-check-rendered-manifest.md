@@ -1,8 +1,8 @@
 # T211 — ALB 요청 검증 검사를 렌더한 production 매니페스트로 돌린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-19
-- 완료: -
+- 완료: 2026-12-19
 
 ## 배경
 
@@ -74,12 +74,18 @@ IngressClass·IngressClassParams 거부. T196·T199 문서는 이력이라 고�
 
 ## 완료 기준
 
-- [ ] `scripts/ci/alb-annotation.test.ts`(파서 단위), `scripts/ci/check-alb-request-validation.test.ts`(검사를 프로세스로 실행),
-  `scripts/ci/rendered-manifest.test.ts`(구조) 통과.
-- [ ] 예산 검사 테스트는 고치지 않고 통과.
-- [ ] 검사 변이가 모두 1개 이상 실패한다(작업 로그).
-- [ ] E1이 CI에서 새 검사로 실패하고, E2는 실패, E3은 통과한다. 변이 커밋을 되돌린 뒤 diff가 남지 않는다.
-- [ ] YAML 읽기 코드가 두 벌 남지 않는다.
+- [x] `scripts/ci/alb-annotation.test.ts`(파서 단위 10행), `scripts/ci/check-alb-request-validation.test.ts`(검사를 프로세스로 실행 21행),
+  `scripts/ci/rendered-manifest.test.ts`(구조 2행) 33 pass.
+  - 파서: Unicode White_Space trim(U+0085는 떼고 U+FEFF·폭 0 문자는 남김), 첫 `=` 나누기, 같은 키 두 항목, `\,` 이스케이프, 쉼표 뒤 나머지에 `=` 없음,
+    끝 쉼표, `=` 없는 항목·빈 키, 빈 값, YAML이 접은 여러 줄 값.
+  - 검사 통과 3행: 지금 렌더 모양(Ingress 하나, 버킷 자리표시자, 다른 리소스), Ingress 둘 모두 만족, 이스케이프한 쉼표로 끝나는 값.
+  - 검사 거부 18행: 필수 세 쌍 각각 값 다름·없음, bucket 없음·빈 값·이스케이프한 공백, 주석 없음, 형식 오류, bucket 값 끝 쉼표, 같은 키 중복(뒤 값이 필수 값),
+    `\,`로 필수 쌍 숨기기, Ingress 0개, Ingress 둘 중 앞·뒤 하나만 나쁨(이름이 메시지에), IngressClassParams·IngressClass, 깨진 YAML, 인자 없음.
+  - 검사 테스트는 합성 렌더 결과만 쓴다. 저장소 매니페스트는 CI가 렌더 결과로만 검사한다(작업 로그 E2).
+- [x] 예산 검사 테스트는 고치지 않고 49 pass.
+- [x] 검사 변이 15개가 모두 1개 이상 실패한다(작업 로그).
+- [x] E1이 CI에서 새 검사로 실패하고, E2는 실패, E3은 통과한다. 변이 커밋을 되돌린 뒤 `deploy/` diff가 main과 같다.
+- [x] YAML 읽기 코드가 두 벌 남지 않는다(`rendered-manifest.test.ts`가 고정).
 
 ## 대화 기록
 
@@ -88,3 +94,42 @@ IngressClass·IngressClassParams 거부. T196·T199 문서는 이력이라 고�
 ## 작업 로그
 
 - 2026-12-19: 아키텍처 설계(66회차 PR 2)에 개발이 동의했다. 로컬 kustomize 설치 대신 E1~E3은 PR 브랜치에 변이 커밋을 올려 CI로 실측하기로 했다(코디네이터 결정, 아키텍처 동의).
+- 2026-12-19: 구현. 테스트 33 pass, 예산 테스트 무수정 49 pass, biome check 통과, 새 파일과 두 검사 tsc(apps/bff tsconfig, strict) 통과.
+- 2026-12-19: 검사 변이 15개 모두 실패(스크립트는 저장소 밖).
+
+  | 변이 | 실패 수 |
+  | --- | --- |
+  | M1 첫 Ingress만 검사 | 1 |
+  | M2 Ingress 0개 허용 | 1 |
+  | M3 IngressClass 빼먹음 | 1 |
+  | M4 IngressClassParams 빼먹음 | 1 |
+  | M5 끝 쉼표 플래그 무시 | 1 |
+  | M6 중복 검사 빼기 | 1 |
+  | M7 파서 이스케이프 빼기 | 4 |
+  | M8 쉼표마다 나눔(`=` 규칙 빼기) | 1 |
+  | M9 `String.prototype.trim`으로 바꿈 | 1 |
+  | M10 `=` 없는 항목 허용 | 3 |
+  | M11 빈 키 허용 | 1 |
+  | M12 예산 검사가 옛 YAML 읽기를 씀 | 1 |
+  | M13 CI가 ALB 검사에 소스 경로를 줌 | 1 |
+  | M14 CI가 검사마다 따로 렌더 | 1 |
+  | M15 필수 값 하나 빠뜨림 | 2 |
+- 2026-12-19: PR #224 첫 커밋 `6eda3a1` CI: `checks` job 성공. `kustomize.tar.gz: OK`·`v5.7.0`, 렌더 결과 검사 통과
+  (`Ingress tooday/tooday의 ALB 속성에 … 있다`), 예산 검사도 같은 파일로 통과.
+  https://github.com/load28/tooday/actions/runs/50421786976/job/155573636759
+- 2026-12-19: 렌더부터 검사까지 끝까지 변이(PR 브랜치 변이 커밋, CI kustomize 5.7.0). 모두 되돌렸고 `deploy/` diff는 main과 같다.
+
+  | 변이 | 커밋 | 바꾼 것 | 결과 |
+  | --- | --- | --- | --- |
+  | E1 | `c6029f5` | production `kustomization.yaml`에 Ingress `tooday` 패치(`op: replace`로 `load-balancer-attributes`를 `idle_timeout.timeout_seconds=60`으로) | 실패: 필수 세 쌍·bucket 네 줄 모두 없음. https://github.com/load28/tooday/actions/runs/50421955588/job/155574309946 |
+  | E2 | `cc97cbe` | `ingress.yaml`에 같은 키를 둘째 줄로 더함(뒤 값 `idle_timeout.timeout_seconds=60`) | 실패: E1과 같은 네 줄(렌더는 뒤 값 하나). https://github.com/load28/tooday/actions/runs/50422245066/job/155575257734 |
+  | E3 | `56d82e7` | 같은 키를 앞줄로 더함(뒤 값이 지금 값) | 통과: 렌더는 뒤 값 하나이고 그 값이 적용된다. https://github.com/load28/tooday/actions/runs/50422360714/job/155575607734 |
+
+  - 옛 검사(main `ca4cd57`의 소스 읽기)는 E1에서 통과한다: 패치는 `kustomization.yaml`에만 있고 소스 `ingress.yaml`은 그대로라, 옛 스크립트를
+    로컬에서 돌리면 exit 0이다(66회차 아키텍처 실측과 같다). E2·E3은 옛 검사가 키 줄 수(2줄)로 둘 다 실패시켰다. E3이 이제 통과하는 것은 3절 5번의 의도다.
+  - 되돌리기 커밋: E1 `fefe16f`, E2 `b852aff`, E3 `92a3440`. E2 커밋을 올릴 때 E1을 되돌리는 커밋이 빠져 E2가 E1 위에 올라갔다(`cc97cbe`).
+    곧바로 `fefe16f`로 E1을 되돌려 E2만 남긴 상태를 측정했다.
+  - E2 첫 실행(`fefe16f`)은 ALB 검사 단계 전에 테스트 단계에서 멈췄다: "지금 렌더 모양" 테스트가 소스 `ingress.yaml`을 읽고 있어, 소스의 나쁜 뒤 값을
+    테스트가 먼저 잡았다. https://github.com/load28/tooday/actions/runs/50422087535/job/155574735156
+    저장소 매니페스트를 테스트와 CI 검사 두 곳에서 읽으면 이 PR의 원칙(적용되는 렌더 값을 한 곳에서 본다)과 어긋나므로, 그 테스트를 합성 렌더 결과로
+    바꿨다(`76d410b`). 이후 E2를 다시 측정했다.
