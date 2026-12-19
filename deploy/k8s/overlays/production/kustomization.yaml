@@ -71,3 +71,10 @@ patches:
                 cidr: <VPC_CIDR>
           ports:
             - port: 3002
+  - target:
+      kind: Ingress
+      name: tooday
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/alb.ingress.kubernetes.io~1load-balancer-attributes
+        value: idle_timeout.timeout_seconds=60
