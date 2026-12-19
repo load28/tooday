@@ -7,8 +7,8 @@
 ## 배경
 
 `scripts/ci/check-alb-request-validation.ts`(T196·T199)는 소스 `deploy/k8s/overlays/production/ingress.yaml`만 읽었다.
-Argo CD가 적용하는 것은 `kustomize build deploy/k8s/overlays/production`의 결과다(`deploy/argocd/production.yaml`은 `path`만 주고
-`buildOptions`가 없다). T196 문서 "검사 범위"는 이 차이를 한계로 적었다: "kustomize 오버레이 패치로 이 주석을 덮는 경우는 보지 않는다."
+Argo CD가 적용하는 것은 `kustomize build deploy/k8s/overlays/production`의 결과다(`deploy/argocd/production.yaml`은 `spec.source`에 `path`만 주고
+`kustomize` 설정이 없다. 전제는 "한계" 첫 줄). T196 문서 "검사 범위"는 이 차이를 한계로 적었다: "kustomize 오버레이 패치로 이 주석을 덮는 경우는 보지 않는다."
 
 66회차 아키텍처 실측(kustomize 5.7.0, CI·Argo CD v3.2.1과 같은 버전)으로 이 한계가 실제로 열려 있음을 확인했다.
 
@@ -64,6 +64,11 @@ IngressClass·IngressClassParams 거부. T196·T199 문서는 이력이라 고�
 
 ### 한계
 
+- CI 렌더와 Argo CD가 적용하는 결과가 같다는 것은 전제이고, 검사하지 않는다. 같은 것은 Application `spec.source.kustomize`(`patches`·`commonAnnotations` 등)와
+  `argocd-cm`의 `kustomize.buildOptions`가 비어 있을 때뿐이다(Argo CD v3.2.1 `docs/user-guide/kustomize.md` 35·39·177행). 지금은 비어 있다:
+  `deploy/argocd/production.yaml`에 `spec.source.kustomize`가 없고, `deploy/terraform/addons.tf`의 Argo CD `helm_release`에 `values`가 없으며,
+  차트 9.1.5(appVersion v3.2.1) `values.yaml`에 `kustomize` 키가 없어 `argocd-cm`에 `kustomize.buildOptions`가 생기지 않는다. 예를 들어 Application
+  `commonAnnotations`로 `load-balancer-attributes`를 넣으면 적용 값은 바뀌는데 CI는 통과한다. 이 전제를 CI로 막는 것은 다음 후보다.
 - 렌더 결과 밖은 보지 않는다: 클러스터에 따로 만든 IngressClassParams, 차트가 만든 IngressClass `alb`. 차트 기본은 빈 spec이라 참조하지 않는다(T196 근거).
 - 실제 ALB에 값이 적용됐는지는 보지 않는다. 컨트롤러 조정이 실패하면 값이 바뀌지 않는다(T199 문서).
 - `access_logs.s3.bucket`은 비어 있는지만 본다. 렌더 값이 자리표시자 `<ALB_ACCESS_LOG_BUCKET>`라 S3 버킷 이름 규칙을 검사할 수 없다(옛 검사도 같다).
@@ -136,3 +141,4 @@ IngressClass·IngressClassParams 거부. T196·T199 문서는 이력이라 고�
     저장소 매니페스트를 테스트와 CI 검사 두 곳에서 읽으면 이 PR의 원칙(적용되는 렌더 값을 한 곳에서 본다)과 어긋나므로, 그 테스트를 합성 렌더 결과로
     바꿨다(`76d410b`). 이후 E2를 다시 측정했다.
 - 2026-12-19: 아키텍처 대조 반영. 이스케이프한 쉼표로 끝나는 값의 통과 행은 AWS가 거부할 bucket 값을 통과로 고정하므로, 동작은 두고 테스트 이름이 한계를 말하게 바꿨다. "한계"에 한 줄 더했다. 새 규칙은 만들지 않았다(다음 후보).
+- 2026-12-19: 리뷰 반영(문서). CI 렌더 = Argo CD 적용 결과라는 전제와 "검사하지 않음"을 "한계" 첫 줄에, 배경의 `buildOptions`를 `spec.source`의 `kustomize` 설정으로 고쳤다(`buildOptions`는 `argocd-cm` 필드). 전제가 지금 성립하는 근거(Application·`addons.tf`·차트 9.1.5 `values.yaml`)는 직접 확인했다. deployment.md에도 같은 전제를 짧게 적었다.
