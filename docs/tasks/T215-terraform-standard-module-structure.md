@@ -162,7 +162,13 @@ rule "terraform_documented_outputs" {
     M9 eks 모듈 버전 `~> 21.30` → module_version(exact, 바꾸지 않은 쪽).
   - K1 `preset = "recommended"`: 변이 없음 통과. M4·M6·M8 통과(standard_module_structure·comment_syntax는 recommended에 없고 rule 블록도 없음).
     M1·M2·M3은 rule 블록 때문에, M5·M7·M9는 recommended에 들어 있어 같은 규칙으로 실패. preset all이 M4·M6·M8을 지킨다.
-  - K2 pinned_source 블록 삭제: 지금 설정은 통과(출처가 모두 레지스트리라 이 규칙에 걸리지 않음). 기록만 한다.
+  - K2 pinned_source 블록 삭제: 지금 설정은 통과한다. 이 규칙은 git·mercurial 출처만 본다(ruleset `docs/rules/terraform_module_pinned_source.md`
+    "Disallow specifying a git or mercurial repository as a module source without pinning to a version.")이고 지금 출처는 모두 레지스트리다.
+    이 블록은 git·hg 출처가 들어왔을 때 **어느 단계가 먼저 거부하는지만** 바꾼다. ref가 있으면 블록 유무와 상관없이 tflint는 통과하고
+    `Module sources (terraform modules -json)` 단계가 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
+    https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). ref가 없으면 블록이 있을 때는 module sources 단계가,
+    없을 때는 tflint가 먼저 거부한다. 어느 경우든 최종 결과는 거부다. 그래서 이 블록은 안전을 떠받치지 않고,
+    출처 판단을 module sources 검사 한 곳에 두는 T206 결정을 지키는 역할이다.
   - K3 `preset` 줄 삭제·K4 `config { disabled_by_default = true }` 추가: 지금 설정 통과, M1~M9 모두 같은 규칙으로 실패.
     plugin 블록이 있으면 preset 없이도 전체가 켜지고, preset은 `disabled_by_default`보다 우선한다는 소스 설명과 같다.
   - 결과 41개 모두 기대와 같다. 변이 스크립트와 전체 출력은 프로젝트 공유 폴더의 T215 작업 노트에 둔다.
