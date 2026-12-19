@@ -133,7 +133,7 @@ Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.arg
 `resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
 렌더한 리소스의 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options`,
 AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),
-Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)와 `argocd-cm` `application.namespaces`가 정한다), 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
+Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)와 `argocd-cmd-params-cm`의 `application.namespaces`(또는 컨트롤러·서버의 `--application-namespaces` 인자)가 정한다), 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
 
 DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 

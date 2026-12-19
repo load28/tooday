@@ -79,7 +79,7 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 | 리소스 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options` | 검사하지 않음 | gitops-engine 13d5172(v3.2.1 `go.mod`) `pkg/sync/common/types.go` 12행 `AnnotationSyncOptions`, 24행 `Prune=false`·40행 `Delete=false`. Argo CD `common/common.go` 205행 `AnnotationCompareOptions`. `sync-options.md` "No Prune Resources"·"No Resource Deletion" |
 | AppProject `spec.syncWindows` | 검사하지 않음 | `types.go` 2716~2717행. 지금 `deploy/argocd/project.yaml`에 없다 |
 | AppProject `clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist` | 검사하지 않음 | `types.go` 2711~2723행. `deploy/argocd/project.yaml`이 정한다(지금 클러스터 범위는 `Namespace`뿐, 네임스페이스 범위는 `*`/`*`). 허용되지 않은 리소스 종류는 동기화되지 않는다 |
-| Application `metadata.namespace` | 검사하지 않음 | `controller/appcontroller.go` 2338~2339행 `isAppNamespaceAllowed`, 2348~2352행: 컨트롤러 네임스페이스나 `application.namespaces`에 맞지 않으면 처리하지 않는다. 컨트롤러 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)가 정하며 이 검사는 읽을 수 없다 |
+| Application `metadata.namespace` | 검사하지 않음 | `controller/appcontroller.go` 2338~2339행 `isAppNamespaceAllowed`, 2348~2352행: 컨트롤러 네임스페이스나 `argocd-cmd-params-cm`의 `application.namespaces`(또는 컨트롤러·서버의 `--application-namespaces` 인자, `docs/operator-manual/app-any-namespace.md` 34·50행, `argocd-cmd-params-cm.yaml` 39행)에 맞지 않으면 처리하지 않는다. 컨트롤러 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)가 정하며 이 검사는 읽을 수 없다 |
 | 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application | 검사하지 않음 | CI는 저장소만 본다. Application은 `kubectl apply -f`로 손으로 올린다(deployment.md "AWS 첫 배포") |
 
 ### 한계
@@ -170,3 +170,4 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
   - 끝까지 변이 (d): `8c74491`에서 Application에 `argocd.argoproj.io/skip-reconcile: "true"` 주석을 넣었다. T212 단계는 통과했고 새 검사 단계만
     `metadata.annotations.argocd.argoproj.io/skip-reconcile가 있다 — …`로 실패했다. https://github.com/load28/tooday/actions/runs/50440836878/job/155636452466
     되돌리기 커밋 `7cfdc0e`, 최종 diff에 `deploy/` 변경 없음.
+- 2026-12-19: 아키텍처 재대조 반영(문서). `application.namespaces`는 `argocd-cm`이 아니라 `argocd-cmd-params-cm`의 키다(Argo CD v3.2.1 `app-any-namespace.md`·`argocd-cmd-params-cm.yaml`을 직접 확인). deployment.md와 층 표를 고쳤다.
