@@ -206,6 +206,22 @@ jobs:
           go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/config-inspect.json"
           bun ../../scripts/ci/check-terraform-version-floor.ts "$RUNNER_TEMP/config-inspect.json" "$TERRAFORM_VERSION"
 
+      - name: TEMP move proof (config-inspect before vs after)
+        run: |
+          git fetch --no-tags --depth=1 origin d506297eb758621106c0b9f5c71433a985e542ca 22e3d181f9b83925b47e3b582d569d55b6691cc7
+          git worktree add --detach "$RUNNER_TEMP/before" d506297eb758621106c0b9f5c71433a985e542ca
+          git worktree add --detach "$RUNNER_TEMP/after" 22e3d181f9b83925b47e3b582d569d55b6691cc7
+          for side in before after; do
+            (cd "$RUNNER_TEMP/$side/deploy/terraform" && ls *.tf && go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/$side.json")
+            jq -S 'walk(if type == "object" then del(.pos) else . end)' "$RUNNER_TEMP/$side.json" > "$RUNNER_TEMP/$side.nopos.json"
+          done
+          echo "== raw diff (pos included) =="
+          diff -u <(jq -S . "$RUNNER_TEMP/before.json") <(jq -S . "$RUNNER_TEMP/after.json") || true
+          echo "== diff without pos =="
+          diff -u "$RUNNER_TEMP/before.nopos.json" "$RUNNER_TEMP/after.nopos.json"
+          echo "no difference except pos"
+          jq -c '{module_calls: [.module_calls[] | {name, pos}], data_resources: [.data_resources[] | {mode, type, name, pos}]}' "$RUNNER_TEMP/after.json"
+
       - name: Validate (terraform validate)
         run: terraform validate
 
