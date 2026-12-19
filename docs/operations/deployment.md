@@ -113,15 +113,27 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
 CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay(`kustomize build`)의 모든 Ingress에서
 `load-balancer-attributes` 값을 읽어 정확한 값으로 확인한다. 오버레이 패치로 주석을 덮어도 적용되는 값을 본다(T211).
+항목은 컨트롤러와 같은 규칙(`\` 이스케이프, 쉼표 뒤에 `=`가 있을 때만 나눔)으로 나눈다.
+렌더 결과에 Ingress가 없거나 IngressClass·IngressClassParams가 있으면 실패한다 — IngressClassParams의 속성은 주석보다 우선한다.
+`access_logs.s3.bucket`은 값이 비어 있지 않은지만 확인한다 — 액세스 로그를 켜면 이 속성이 필수다(ELB API `LoadBalancerAttribute`).
+컨트롤러는 이 주석에 적힌 속성만 바꾸므로, 주석에서 지워도 ALB 값은 그대로 남는다 — 되돌리려면 값을 적어서 바꾼다.
+
 이 렌더가 Argo CD가 적용하는 결과와 같다는 전제 중 저장소 안 Application 쪽은 렌더 앞에서 CI(`scripts/ci/check-argocd-render-source.ts`)가 확인한다(T212):
 `deploy/argocd/production.yaml`의 `spec`에 `sources`·`sourceHydrator`가 없고, `spec.source`는 `repoURL`·`targetRevision`·`path`만 가지며
 `path`가 CI 렌더 경로와 정확히 같고, 그 경로에 `.argocd-source`로 시작하는 파일이 없다.
 `argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, Argo CD가 쓰는 kustomize 버전, 클러스터에서 바꾼 Application 값,
 `repoURL`·`targetRevision`이 이 저장소·`main`인지, Application 파일 안 같은 키 중복은 확인하지 않는다.
-항목은 컨트롤러와 같은 규칙(`\` 이스케이프, 쉼표 뒤에 `=`가 있을 때만 나눔)으로 나눈다.
-렌더 결과에 Ingress가 없거나 IngressClass·IngressClassParams가 있으면 실패한다 — IngressClassParams의 속성은 주석보다 우선한다.
-`access_logs.s3.bucket`은 값이 비어 있지 않은지만 확인한다 — 액세스 로그를 켜면 이 속성이 필수다(ELB API `LoadBalancerAttribute`).
-컨트롤러는 이 주석에 적힌 속성만 바꾸므로, 주석에서 지워도 ALB 값은 그대로 남는다 — 되돌리려면 값을 적어서 바꾼다.
+Argo CD가 이 렌더 값을 그대로 적용하고 클러스터에서 바뀐 값·Git에서 지운 리소스를 되돌린다는 전제 중 같은 Application의 동기화 설정은 CI(`scripts/ci/check-argocd-sync-policy.ts`)가 허용 목록으로 확인한다(T214):
+Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.argoproj.io/skip-reconcile`은 이 Application 처리를 멈추고, `argocd.argoproj.io/manifest-generate-paths`는 그 경로 밖 파일만 바뀐 커밋을 다시 렌더하지 않는다).
+`spec.syncPolicy`는 `automated`·`syncOptions`·`retry`만 가지고, `automated`는 `prune`·`selfHeal`만 불리언 `true`로 가지며,
+`syncOptions` 원소는 `CreateNamespace=true`·`ServerSideApply=true` 중 하나와 정확히 같은 문자열이고(Argo CD도 정확한 문자열로 비교한다),
+`spec.ignoreDifferences`가 무시하는 필드는 HPA가 바꾸는 `apps`/`Deployment` `/spec/replicas`뿐이다. `RespectIgnoreDifferences=true`처럼 목록 밖 값은 위험도와 무관하게 실패한다.
+`retry` 값은 재시도 횟수·간격·새 리비전으로 다시 시도할지만 정하므로 확인하지 않는다.
+`argocd-cm`의 `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`·`resource.compareoptions`,
+`resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
+렌더한 리소스의 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options`,
+AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),
+Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)와 `argocd-cmd-params-cm`의 `application.namespaces`(또는 컨트롤러·서버의 `--application-namespaces` 인자)가 정한다), 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
 
 DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 

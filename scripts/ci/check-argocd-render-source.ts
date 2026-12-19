@@ -1,19 +1,16 @@
 import { readdirSync } from 'node:fs';
+import { applicationOf, unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 const allowedSpecKeys: readonly string[] = ['project', 'destination', 'source', 'syncPolicy', 'ignoreDifferences'];
 const allowedSourceKeys: readonly string[] = ['repoURL', 'targetRevision', 'path'];
 const overrideFilePrefix = '.argocd-source';
-const widen = '검사를 넓히는 변경이 먼저 필요하다';
 
 const [applicationFile, overlay] = process.argv.slice(2);
 if (applicationFile === undefined || overlay === undefined) {
   console.log('::error::Argo CD Application 파일과 CI가 렌더하는 오버레이 경로를 인자로 준다');
   process.exit(1);
 }
-
-const unexpectedKeys = (value: Fields, allowed: readonly string[]): string[] =>
-  Object.keys(value).filter((key) => !allowed.includes(key));
 
 const sourceErrors = (source: Fields): string[] => [
   ...unexpectedKeys(source, allowedSourceKeys).map(
@@ -28,16 +25,9 @@ const sourceErrors = (source: Fields): string[] => [
 ];
 
 const applicationErrors = (resources: Fields[]): string[] => {
-  const [application] = resources;
-  if (application === undefined || resources.length !== 1) {
-    return [`객체 문서가 정확히 하나여야 한다(지금: ${resources.length}개)`];
-  }
-  if (application.apiVersion !== 'argoproj.io/v1alpha1' || application.kind !== 'Application') {
-    return [
-      `apiVersion: argoproj.io/v1alpha1, kind: Application이어야 한다(지금: ${String(application.apiVersion)}, ${String(application.kind)})`,
-    ];
-  }
-  const spec = fields(application.spec) ?? {};
+  const application = applicationOf(resources);
+  if ('error' in application) return [application.error];
+  const { spec } = application;
   const source = fields(spec.source);
   return [
     ...unexpectedKeys(spec, allowedSpecKeys).map(
