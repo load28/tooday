@@ -187,6 +187,3 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
-
-      - name: "[experiment] T208 mutations"
-        run: python3 ../../scripts/ci/t208-mutations.py
