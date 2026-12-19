@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { loadRuntimeConfig } from '../../apps/bff/src/platform/runtime-config.ts';
+import { type Fields, fields, metadataOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 
-type Fields = Record<string, unknown>;
 type EnvEntry = { value: string; source: string };
 type Grace = { seconds: number; source: string };
 
@@ -12,26 +11,10 @@ const restartingProbes = ['livenessProbe', 'startupProbe'] as const;
 
 class BudgetError extends Error {}
 
-const fields = (value: unknown): Fields | undefined =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : undefined;
-
 const list = (value: unknown, path: string): unknown[] => {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new BudgetError(`${path}가 배열이 아니다`);
   return value;
-};
-
-const metadataOf = (resource: Fields): Fields => fields(resource.metadata) ?? {};
-
-const readResources = (file: string): Fields[] => {
-  let parsed: unknown;
-  try {
-    parsed = Bun.YAML.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new BudgetError(`YAML로 읽을 수 없다: ${(error as Error).message}`);
-  }
-  const documents = Array.isArray(parsed) ? parsed : [parsed];
-  return documents.map(fields).filter((resource) => resource !== undefined);
 };
 
 const findDeployment = (resources: readonly Fields[]): Fields => {
@@ -127,11 +110,7 @@ const killGraces = (podSpec: Fields, container: Fields): Grace[] => {
 const describeGraces = (graces: readonly Grace[]): string =>
   graces.map(({ seconds, source }) => `terminationGracePeriodSeconds ${seconds}초(${source})`).join(', ');
 
-const input = process.argv[2];
-if (input === undefined) {
-  console.log('::error::렌더한 매니페스트(kustomize build 출력) 파일 경로를 인자로 준다');
-  process.exit(1);
-}
+const input = renderedManifestArgument();
 
 try {
   const resources = readResources(input);
