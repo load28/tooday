@@ -6,6 +6,8 @@ kind: Application
 metadata:
   name: tooday-production
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/skip-reconcile: "true"
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
