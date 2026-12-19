@@ -29,7 +29,7 @@ variable "node_instance_types" {
 }
 
 variable "node_min_size" {
-  description = "관리형 노드 그룹의 최소 노드 수. 원하는 노드 수(desired_size)도 이 값으로 둔다"
+  description = "관리형 노드 그룹의 최소 노드 수. 노드 그룹을 처음 만들 때 원하는 노드 수(desired_size)도 이 값으로 둔다"
   type        = number
   default     = 2
 }

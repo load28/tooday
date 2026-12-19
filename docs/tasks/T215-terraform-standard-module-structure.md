@@ -92,16 +92,16 @@ rule "terraform_documented_outputs" {
 | 블록 | 설명 | 근거 |
 | --- | --- | --- |
 | `variable.kubernetes_version` | EKS 클러스터의 쿠버네티스 버전 | `main.tf` `module.eks` `kubernetes_version` |
-| `variable.node_min_size` | 관리형 노드 그룹의 최소 노드 수. 원하는 노드 수(desired_size)도 이 값으로 둔다 | `main.tf` `eks_managed_node_groups.default` `min_size`·`desired_size` |
+| `variable.node_min_size` | 관리형 노드 그룹의 최소 노드 수. 노드 그룹을 처음 만들 때 원하는 노드 수(desired_size)도 이 값으로 둔다 | `main.tf` `eks_managed_node_groups.default` `min_size`·`desired_size`. 모듈 v21.30.2 `modules/eks-managed-node-group/main.tf` 575~579행 `lifecycle.ignore_changes = [scaling_config[0].desired_size]`라 만든 뒤의 desired_size 변경은 적용되지 않는다 |
 | `variable.node_max_size` | 관리형 노드 그룹의 최대 노드 수 | 같은 블록 `max_size` |
 | `variable.db_instance_class` | RDS PostgreSQL 인스턴스 클래스 | `data-stores.tf` `aws_db_instance.postgres` `instance_class` |
 | `variable.redis_node_type` | ElastiCache Redis 노드 타입. 복제 그룹의 노드 2개에 같이 쓴다 | `data-stores.tf` `aws_elasticache_replication_group.redis` `node_type`·`num_cache_clusters = 2` |
 | `variable.argocd_chart_version` | Argo CD Helm 차트(argo-cd) 버전. 올리면 CI의 kustomize 버전을 차트 appVersion의 Argo CD에 맞춘다(docs/operations/deployment.md) | `addons.tf` `helm_release.argocd` `version`, `deployment.md` "BFF Pod 종료 시간" 마지막 문단 |
-| `output.region` | aws eks update-kubeconfig의 --region, production overlay의 \<REGION\> | `deployment.md` "AWS 첫 배포" 2·3단계 |
+| `output.region` | aws eks update-kubeconfig의 --region, production overlay의 \<REGION\>, GitHub 저장소 변수 AWS_REGION | `deployment.md` "AWS 첫 배포" 2·3·4단계, `.github/workflows/images.yml` 46행 `aws-region: ${{ vars.AWS_REGION }}` |
 | `output.account_id` | production overlay의 \<ACCOUNT_ID\>, GitHub 저장소 변수 AWS_ACCOUNT_ID | 같은 절 3·4단계 |
 | `output.cluster_name` | aws eks update-kubeconfig의 --name | 같은 절 2단계 |
 | `output.ecr_repositories` | 이미지 이름별 ECR 저장소 URL | `registry.tf` `aws_ecr_repository.app`(`for_each` 이미지 이름) |
-| `output.bff_secret_name` | BFF 비밀을 담은 Secrets Manager 이름. production ExternalSecret의 extract key와 같다 | `secrets.tf` `aws_secretsmanager_secret.bff`, `deploy/k8s/overlays/production/external-secret.yaml` `dataFrom.extract.key` |
+| `output.bff_secret_name` | BFF 비밀을 담은 Secrets Manager 이름. environment가 production이면 production ExternalSecret의 extract key와 같다 | `secrets.tf` `aws_secretsmanager_secret.bff` 이름 `tooday/${var.environment}/bff`, `deploy/k8s/overlays/production/external-secret.yaml` `dataFrom.extract.key`는 `tooday/production/bff` 고정 |
 | `output.web_origin` | 입력 변수 web_origin 그대로(참고용) | `variable.web_origin` 설명 "(참고용 출력)" |
 
 ### 바꾸지 않은 것
@@ -118,6 +118,11 @@ rule "terraform_documented_outputs" {
   `main.tf`가 있는지, 변수·출력이 `variables.tf`·`outputs.tf`에 있는지만 본다. 모듈 호출을 다른 파일에 새로 둬도 통과한다(다음 후보).
 - tflint 버전을 올리면 번들 ruleset의 새 규칙이 preset all로 자동으로 켜진다. 의도한 동작이다(이후 PR도 새 규칙을 지킨다).
   Dependabot은 `TFLINT_VERSION`을 올리지 않으므로 수동으로 올린다(T204).
+- `terraform_module_pinned_source`를 끄는 rule 블록은 어떤 검사로도 고정되지 않는다. 그래도 막는 범위는 줄지 않는다.
+  이 규칙은 git·mercurial 출처만 보고(ruleset `docs/rules/terraform_module_pinned_source.md`), git·hg 출처는 `Module sources (terraform modules -json)`
+  단계(T206)가 ref 유무와 상관없이 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
+  https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). 블록을 지우면 달라지는 것은 ref 없는 git·hg 출처가
+  tflint 단계에서 먼저 실패하는 것 하나다(아래 작업 로그 K2).
 - `terraform-config-inspect` JSON에는 `locals`가 없다. `locals` 이동은 `terraform validate`·`terraform test` 통과로 확인한다.
 
 ## 완료 기준
@@ -175,3 +180,8 @@ rule "terraform_documented_outputs" {
     https://github.com/load28/tooday/actions/runs/50437437924/job/155625452026
 - 2026-12-19: 임시 커밋 두 개를 되돌렸다. main 대비 diff는 `deploy/terraform`의 `.tflint.hcl`·`main.tf`(새)·`eks.tf`·`network.tf`(삭제)·
   `variables.tf`·`outputs.tf`, 이 문서, 인덱스 행뿐이다. 임시·되돌림 커밋은 squash 머지로 사라진다.
+- 2026-12-19: 아키텍처 대조·리뷰 반영(원문 직접 확인). `node_min_size` 설명을 "처음 만들 때"로 좁혔다(EKS 모듈 v21.30.2
+  `modules/eks-managed-node-group/main.tf` 575~579행 `ignore_changes = [scaling_config[0].desired_size]`). `region` 출력 설명에 GitHub 저장소 변수
+  `AWS_REGION`을 더했다(`deployment.md` 4단계, `images.yml` 46행). `bff_secret_name` 출력 설명을 environment가 production일 때로 좁혔다
+  (출력은 `tooday/${var.environment}/bff`, ExternalSecret은 `tooday/production/bff` 고정). K2 작업 로그를 블록이 바꾸는 것(거부하는 단계)으로
+  고치고, 같은 내용을 한계 절에 T206 C2 실측 링크와 함께 적었다. 새 CI 변이는 돌리지 않았다(T206 C2 기존 실측 인용).

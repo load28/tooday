@@ -1,7 +1,7 @@
 # production overlay·CI 변수에 넣을 값(docs/operations/deployment.md)
 
 output "region" {
-  description = "aws eks update-kubeconfig의 --region, production overlay의 <REGION>"
+  description = "aws eks update-kubeconfig의 --region, production overlay의 <REGION>, GitHub 저장소 변수 AWS_REGION"
   value       = var.region
 }
 
@@ -31,7 +31,7 @@ output "github_image_push_role_arn" {
 }
 
 output "bff_secret_name" {
-  description = "BFF 비밀을 담은 Secrets Manager 이름. production ExternalSecret의 extract key와 같다"
+  description = "BFF 비밀을 담은 Secrets Manager 이름. environment가 production이면 production ExternalSecret의 extract key와 같다"
   value       = aws_secretsmanager_secret.bff.name
 }
 
