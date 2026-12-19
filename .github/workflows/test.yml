@@ -186,6 +186,20 @@ jobs:
           terraform modules -json > "$RUNNER_TEMP/modules.json"
           bun ../../scripts/ci/check-terraform-module-sources.ts "$RUNNER_TEMP/modules.json"
 
+      - name: Version floor check tests
+        working-directory: .
+        run: bun test ./scripts/ci/check-terraform-version-floor.test.ts
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Version floor (terraform-config-inspect)
+        run: |
+          go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/config-inspect.json"
+          bun ../../scripts/ci/check-terraform-version-floor.ts "$RUNNER_TEMP/config-inspect.json" "$TERRAFORM_VERSION"
+
       - name: Validate (terraform validate)
         run: terraform validate
 
