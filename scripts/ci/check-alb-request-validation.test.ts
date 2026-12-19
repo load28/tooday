@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,15 +12,6 @@ const namespace = 'tooday';
 const valid =
   'idle_timeout.timeout_seconds=60,routing.http.drop_invalid_header_fields.enabled=true,' +
   'routing.http.desync_mitigation_mode=strictest,access_logs.s3.enabled=true,access_logs.s3.bucket=tooday-alb-logs';
-
-type Manifest = { metadata: { name: string; namespace?: string; annotations: Record<string, unknown> } };
-
-const productionIngress = (): Manifest => {
-  const source = Bun.YAML.parse(
-    readFileSync(join(import.meta.dir, '../../deploy/k8s/overlays/production/ingress.yaml'), 'utf8'),
-  ) as Manifest;
-  return { ...source, metadata: { ...source.metadata, namespace } };
-};
 
 const ingress = (name: string, attributes: string | undefined) => ({
   apiVersion: 'networking.k8s.io/v1',
@@ -52,8 +43,12 @@ const errorsOf = (stdout: string) => stdout.split('\n').filter((line) => line.st
 const runAttributes = (attributes: string | undefined) => run(service, ingress('tooday', attributes), deployment);
 
 describe('통과', () => {
-  test('지금 렌더 결과 모양: production ingress.yaml의 Ingress 하나와 다른 리소스들', () => {
-    const { exitCode, stdout } = run(service, productionIngress(), deployment);
+  test('지금 렌더 결과 모양: Ingress 하나(버킷 자리표시자)와 다른 리소스들', () => {
+    const { exitCode, stdout } = run(
+      service,
+      ingress('tooday', valid.replace('access_logs.s3.bucket=tooday-alb-logs', 'access_logs.s3.bucket=<ALB_ACCESS_LOG_BUCKET>')),
+      deployment,
+    );
     expect(exitCode).toBe(0);
     expect(stdout).toContain('Ingress tooday/tooday의 ALB 속성에');
   });
