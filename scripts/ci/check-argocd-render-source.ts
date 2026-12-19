@@ -21,9 +21,7 @@ const sourceErrors = (source: Fields): string[] => [
       `spec.source.${key}가 있다 — 허용하는 키는 ${allowedSourceKeys.join(', ')}뿐이다. ` +
       `그 밖의 키는 Argo CD 렌더를 CI 렌더(옵션 없는 kustomize build)와 다르게 만들 수 있다. ${widen}`,
   ),
-  ...allowedSourceKeys
-    .filter((key) => typeof source[key] !== 'string')
-    .map((key) => `spec.source.${key}가 문자열로 있어야 한다`),
+  ...allowedSourceKeys.filter((key) => typeof source[key] !== 'string').map((key) => `spec.source.${key}가 문자열로 있어야 한다`),
   ...(typeof source.path === 'string' && source.path !== overlay
     ? [`spec.source.path가 CI가 렌더하는 경로 ${overlay}와 정확히 같아야 한다(지금: ${source.path})`]
     : []),

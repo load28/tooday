@@ -174,13 +174,12 @@ describe('거부 — 문서', () => {
 });
 
 describe('거부 — 오버레이의 Argo CD 오버라이드 파일', () => {
-  test.each([
-    '.argocd-source.yaml',
-    '.argocd-source-tooday-production.yaml',
-    '.argocd-source-argocd_tooday-production.yaml',
-  ])('%s', (name) => {
-    expectRejected(run(spec, [name]), `${overlayPath}에 ${name}가 있다`);
-  });
+  test.each(['.argocd-source.yaml', '.argocd-source-tooday-production.yaml', '.argocd-source-argocd_tooday-production.yaml'])(
+    '%s',
+    (name) => {
+      expectRejected(run(spec, [name]), `${overlayPath}에 ${name}가 있다`);
+    },
+  );
 
   test('오버레이 디렉터리가 없다', () => {
     const { exitCode, stdout } = runWith(JSON.stringify(application(spec)), [], 'deploy/k8s/overlays/missing');
