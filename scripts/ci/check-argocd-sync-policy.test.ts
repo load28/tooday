@@ -123,7 +123,10 @@ describe('통과', () => {
     ],
     ['ignoreDifferences가 빈 배열', () => withIgnoreDifferences([])],
     ['같은 허용 필드를 두 항목에', () => withIgnoreDifferences([replicas, replicas])],
-    ['한 항목에 같은 허용 포인터 두 번', () => withIgnoreDifferences([{ ...replicas, jsonPointers: ['/spec/replicas', '/spec/replicas'] }])],
+    [
+      '한 항목에 같은 허용 포인터 두 번',
+      () => withIgnoreDifferences([{ ...replicas, jsonPointers: ['/spec/replicas', '/spec/replicas'] }]),
+    ],
   ])('%s', (_, result) => {
     expect(result().exitCode).toBe(0);
   });
@@ -232,10 +235,7 @@ describe('거부 — ignoreDifferences', () => {
 
   test('첫 항목은 허용, 둘째 항목 Ingress', () => {
     expectRejected(
-      withIgnoreDifferences([
-        replicas,
-        { group: 'networking.k8s.io', kind: 'Ingress', jsonPointers: ['/metadata/annotations'] },
-      ]),
+      withIgnoreDifferences([replicas, { group: 'networking.k8s.io', kind: 'Ingress', jsonPointers: ['/metadata/annotations'] }]),
       'spec.ignoreDifferences[1].jsonPointers[0]: networking.k8s.io/Ingress "/metadata/annotations"는 무시를 허용한 필드',
     );
   });
@@ -260,7 +260,9 @@ describe('거부 — ignoreDifferences', () => {
   });
 
   test('jsonPointers가 없다(jqPathExpressions만)', () => {
-    const { exitCode, stdout } = withIgnoreDifferences([{ group: 'apps', kind: 'Deployment', jqPathExpressions: ['.spec.replicas'] }]);
+    const { exitCode, stdout } = withIgnoreDifferences([
+      { group: 'apps', kind: 'Deployment', jqPathExpressions: ['.spec.replicas'] },
+    ]);
     expect(exitCode).toBe(1);
     expect(errorsOf(stdout)).toEqual([
       expect.stringContaining('spec.ignoreDifferences[0].jqPathExpressions가 있다'),

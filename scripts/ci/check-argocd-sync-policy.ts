@@ -13,7 +13,9 @@ const allowedSyncOptions: readonly string[] = ['CreateNamespace=true', 'ServerSi
 const allowedIgnoreDifferenceKeys: readonly string[] = ['group', 'kind', 'jsonPointers'];
 const allowedIgnoredFields: readonly IgnoredField[] = [{ group: 'apps', kind: 'Deployment', jsonPointer: '/spec/replicas' }];
 
-const allowedIgnoredFieldList = allowedIgnoredFields.map(({ group, kind, jsonPointer }) => `${group}/${kind} ${jsonPointer}`).join(', ');
+const allowedIgnoredFieldList = allowedIgnoredFields
+  .map(({ group, kind, jsonPointer }) => `${group}/${kind} ${jsonPointer}`)
+  .join(', ');
 
 const applicationFile = process.argv[2];
 if (applicationFile === undefined) {
@@ -58,9 +60,7 @@ const syncPolicyErrors = (syncPolicy: Fields): string[] => {
 };
 
 const isAllowedIgnoredField = (group: unknown, kind: unknown, jsonPointer: unknown): boolean =>
-  allowedIgnoredFields.some(
-    (allowed) => allowed.group === group && allowed.kind === kind && allowed.jsonPointer === jsonPointer,
-  );
+  allowedIgnoredFields.some((allowed) => allowed.group === group && allowed.kind === kind && allowed.jsonPointer === jsonPointer);
 
 const jsonPointerErrors = ({ group, kind, jsonPointers }: Fields, index: number): string[] => {
   if (!Array.isArray(jsonPointers) || jsonPointers.length === 0) {
