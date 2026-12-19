@@ -232,3 +232,4 @@
 | T209 | [BFF Pod 종료 시간 예산을 렌더한 production 매니페스트로 검사한다](T209-bff-shutdown-budget-check.md) | 중간 | ✅ 완료 |
 | T210 | [Terraform 하한 버전을 1.14로 올린다(테스트 정리 단계가 data source를 다시 읽지 않는 첫 줄)](T210-terraform-floor-1-14.md) | 중간 | ✅ 완료 |
 | T211 | [ALB 요청 검증 검사를 렌더한 production 매니페스트로 돌린다](T211-alb-check-rendered-manifest.md) | 중간 | ✅ 완료 |
+| T213 | [CI Terraform 버전이 required_version 하한과 같은 줄인지 검사한다](T213-terraform-ci-version-floor-line.md) | 중간 | 🚧 진행중 |
