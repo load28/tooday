@@ -17,8 +17,9 @@ variable "vpc_cidr" {
 }
 
 variable "kubernetes_version" {
-  type    = string
-  default = "1.33"
+  description = "EKS 클러스터의 쿠버네티스 버전"
+  type        = string
+  default     = "1.33"
 }
 
 variable "node_instance_types" {
@@ -28,18 +29,21 @@ variable "node_instance_types" {
 }
 
 variable "node_min_size" {
-  type    = number
-  default = 2
+  description = "관리형 노드 그룹의 최소 노드 수. 노드 그룹을 처음 만들 때 원하는 노드 수(desired_size)도 이 값으로 둔다"
+  type        = number
+  default     = 2
 }
 
 variable "node_max_size" {
-  type    = number
-  default = 6
+  description = "관리형 노드 그룹의 최대 노드 수"
+  type        = number
+  default     = 6
 }
 
 variable "db_instance_class" {
-  type    = string
-  default = "db.t4g.medium"
+  description = "RDS PostgreSQL 인스턴스 클래스"
+  type        = string
+  default     = "db.t4g.medium"
 }
 
 variable "db_multi_az" {
@@ -49,8 +53,9 @@ variable "db_multi_az" {
 }
 
 variable "redis_node_type" {
-  type    = string
-  default = "cache.t4g.small"
+  description = "ElastiCache Redis 노드 타입. 복제 그룹의 노드 2개에 같이 쓴다"
+  type        = string
+  default     = "cache.t4g.small"
 }
 
 variable "github_repository" {
@@ -65,8 +70,9 @@ variable "web_origin" {
 }
 
 variable "argocd_chart_version" {
-  type    = string
-  default = "9.1.5"
+  description = "Argo CD Helm 차트(argo-cd) 버전. 올리면 CI의 kustomize 버전을 차트 appVersion의 Argo CD에 맞춘다(docs/operations/deployment.md)"
+  type        = string
+  default     = "9.1.5"
 }
 
 variable "alb_access_log_retention_days" {
