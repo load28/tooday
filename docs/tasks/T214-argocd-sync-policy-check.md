@@ -29,7 +29,7 @@ T212는 Argo CD가 같은 렌더를 **요청**하는지(`spec.source`)를 고정
 
 ### 1. 공유 읽기: `scripts/ci/argocd-application.ts`
 
-T212 검사의 "객체 문서가 정확히 하나, `apiVersion: argoproj.io/v1alpha1`, `kind: Application`" 규칙과 `spec` 읽기를 `applicationSpecOf`로 옮겼다.
+T212 검사의 "객체 문서가 정확히 하나, `apiVersion: argoproj.io/v1alpha1`, `kind: Application`" 규칙과 `metadata`·`spec` 읽기를 `applicationOf`로 옮겼다.
 허용 목록 밖 키를 찾는 `unexpectedKeys`와 "검사를 넓히는 변경이 먼저 필요하다" 문구 `widen`도 두 검사가 같이 쓰도록 옮겼다.
 `check-argocd-render-source.ts`는 이것을 쓰도록 바꿨고 동작은 그대로다 — `check-argocd-render-source.test.ts`를 고치지 않고 39 pass.
 YAML 읽기는 계속 `rendered-manifest.ts`의 `readResources` 한 곳이다.
@@ -38,6 +38,8 @@ YAML 읽기는 계속 `rendered-manifest.ts`의 `readResources` 한 곳이다.
 
 기본 거부, 허용 목록은 파일 머리의 데이터 한 곳이다.
 
+0. `metadata.annotations`는 없거나 객체이고, 키는 허용 목록(지금은 빈 목록)에 있어야 한다. 값과 상관없이 키가 하나라도 있으면 거부한다(`skip-reconcile: "false"`도).
+   `null`·배열·문자열은 거부한다. 근거는 아래 표의 Application 주석 행(리뷰 지적 반영).
 1. `spec.syncPolicy`가 객체로 있어야 하고 키는 `automated`·`syncOptions`·`retry`만 허용한다. `managedNamespaceMetadata`는 거부한다(`types.go` 1445~1455행 `SyncPolicy`).
 2. `automated`가 객체로 있어야 하고 키는 `prune`·`selfHeal`만, 둘 다 불리언 `true`여야 한다. 문자열 `"true"`·숫자 `1`은 거부한다.
    `enabled`(`types.go` 1543행 `Enabled *bool`, `false`면 자동 동기화가 꺼진다 — 1458~1459행 `IsAutomatedSyncEnabled`)·`allowEmpty`는 거부한다.
@@ -69,17 +71,20 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 
 | 층 | 이 검사 | 이유·출처 |
 | --- | --- | --- |
+| Application `metadata.annotations`(`argocd.argoproj.io/skip-reconcile`·`argocd.argoproj.io/manifest-generate-paths` 등) | 검사함(0번) | `common/common.go` 231행 `AnnotationKeyAppSkipReconcile`, `controller/appcontroller.go` 2354~2366행: `strconv.ParseBool`이 참이면 이 Application을 처리하지 않는다. `controller/state.go` 228·255행: `manifest-generate-paths` 값이 있으면 `UpdateRevisionForPaths`로 바뀐 파일이 그 경로 밖일 때 이전 렌더 캐시를 새 커밋에 그대로 쓴다(`docs/operator-manual/high_availability.md` "Manifest Paths Annotation" 212행) |
 | Application `spec.syncPolicy`(`automated`·`syncOptions`·`managedNamespaceMetadata`) | 검사함(1~3번) | `types.go` 1445~1455행, 1535~1544행. `controller/sync.go` 261~264행 |
 | Application `spec.ignoreDifferences` | 검사함(5번) | `types.go` 115~125행. `diffing.md` "Application Level Configuration" |
 | `argocd-cm` `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`, `resource.compareoptions` | 검사하지 않음 | `util/settings/settings.go` 473행(`resource.customizations`)·1096행(`ignoreDifferences` 하위 키), 499행(`resource.compareoptions`). `diffing.md` "System-Level Configuration". 저장소에서는 Terraform Argo CD `helm_release`가 만든다(T212 표의 `argocd-cm` 행과 같은 읽기 문제) |
 | `argocd-cm` `resource.exclusions`·`resource.inclusions` | 검사하지 않음 | `settings.go` 475·477행. `docs/operator-manual/declarative-setup.md` "Resource Exclusion/Inclusion": "Resources can be excluded from discovery and sync so that Argo CD is unaware of them." 제외 목록에 있거나 포함 목록에 없는 리소스 종류는 동기화되지 않는다 |
 | 리소스 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options` | 검사하지 않음 | gitops-engine 13d5172(v3.2.1 `go.mod`) `pkg/sync/common/types.go` 12행 `AnnotationSyncOptions`, 24행 `Prune=false`·40행 `Delete=false`. Argo CD `common/common.go` 205행 `AnnotationCompareOptions`. `sync-options.md` "No Prune Resources"·"No Resource Deletion" |
 | AppProject `spec.syncWindows` | 검사하지 않음 | `types.go` 2716~2717행. 지금 `deploy/argocd/project.yaml`에 없다 |
+| AppProject `clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist` | 검사하지 않음 | `types.go` 2711~2723행. `deploy/argocd/project.yaml`이 정한다(지금 클러스터 범위는 `Namespace`뿐, 네임스페이스 범위는 `*`/`*`). 허용되지 않은 리소스 종류는 동기화되지 않는다 |
+| Application `metadata.namespace` | 검사하지 않음 | `controller/appcontroller.go` 2338~2339행 `isAppNamespaceAllowed`, 2348~2352행: 컨트롤러 네임스페이스나 `application.namespaces`에 맞지 않으면 처리하지 않는다. 컨트롤러 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)가 정하며 이 검사는 읽을 수 없다 |
 | 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application | 검사하지 않음 | CI는 저장소만 본다. Application은 `kubectl apply -f`로 손으로 올린다(deployment.md "AWS 첫 배포") |
 
 ### 한계
 
-- 위 표의 "검사하지 않음" 다섯 층.
+- 위 표의 "검사하지 않음" 일곱 층.
 - `deploy/argocd/local.yaml`은 검사하지 않는다(T212와 같다). CI가 렌더해 검사하는 것은 production overlay뿐이다.
 - `ServerSideApply=true`는 허용한다. 다른 필드 관리자가 소유한 필드는 남을 수 있다(T212 한계 그대로).
 
@@ -91,7 +96,7 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 
 ## 완료 기준
 
-- [x] `scripts/ci/check-argocd-sync-policy.test.ts` 62 pass, `check-argocd-render-source.test.ts` 무수정 39 pass.
+- [x] `scripts/ci/check-argocd-sync-policy.test.ts` 72 pass, `check-argocd-render-source.test.ts` 무수정 39 pass.
 - [x] 끝까지(CI 임시 커밋): production Application에 (a) `RespectIgnoreDifferences=true` (b) Ingress `/metadata/annotations` 무시 (c) `selfHeal: false`를 넣으면
   새 검사 단계가 실패하고, 같은 커밋에서 T212 render source 단계는 통과한다. 되돌린 뒤 `deploy/` diff가 main과 같다.
 - [x] 검사·CI 변이가 모두 1개 이상 실패한다.
@@ -135,6 +140,11 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
   | M22 검사 단계를 test.yml에서 뺌 | 2 |
   | M23 검사 단계가 local Application | 1 |
   | M24 테스트 단계를 검사 단계 뒤로 | 1 |
+  | M25 주석을 `skip-reconcile`만 막는 거부 목록으로(리뷰 반영 뒤) | 3 |
+  | M26 주석 값이 `"true"`일 때만 거부(리뷰 반영 뒤) | 4 |
+  | M27 주석 첫 키만 검사(리뷰 반영 뒤) | 1 |
+  | M28 주석 검사 통째 삭제(리뷰 반영 뒤) | 9 |
+  | M29 주석 `null`을 없음으로(리뷰 반영 뒤) | 1 |
 - 2026-12-19: PR #228 첫 커밋은 biome 포맷(줄 나눔 다섯 곳)으로 `checks` job이 실패했고, 포맷만 고친 `04d4089`에서 모든 job이 성공했다.
   새 검사 단계 출력: `deploy/argocd/production.yaml: spec.syncPolicy.automated는 prune·selfHeal이 true이고 syncOptions는 CreateNamespace=true, ServerSideApply=true 안에 있으며, spec.ignoreDifferences가 무시하는 필드는 apps/Deployment /spec/replicas 안에 있다`.
   https://github.com/load28/tooday/actions/runs/50437787065/job/155626516467

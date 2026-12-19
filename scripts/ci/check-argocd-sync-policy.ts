@@ -1,8 +1,9 @@
-import { applicationSpecOf, unexpectedKeys, widen } from './argocd-application.ts';
+import { applicationOf, unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 type IgnoredField = { readonly group: string; readonly kind: string; readonly jsonPointer: string };
 
+const allowedAnnotations: readonly string[] = [];
 const allowedSyncPolicyKeys: readonly string[] = ['automated', 'syncOptions', 'retry'];
 const requiredAutomated: readonly (readonly [key: string, reason: string])[] = [
   ['prune', 'Git에서 지운 리소스를 자동 동기화가 클러스터에서 지운다'],
@@ -59,6 +60,17 @@ const syncPolicyErrors = (syncPolicy: Fields): string[] => {
   ];
 };
 
+const annotationErrors = (annotations: unknown): string[] => {
+  if (annotations === undefined) return [];
+  const values = fields(annotations);
+  if (values === undefined) return ['metadata.annotations가 객체여야 한다'];
+  return unexpectedKeys(values, allowedAnnotations).map(
+    (key) =>
+      `metadata.annotations.${key}가 있다 — 허용하는 Application 주석(${allowedAnnotations.join(', ') || '없음'}) 밖이다. ` +
+      `skip-reconcile은 Application 처리를 멈추고 manifest-generate-paths는 그 경로 밖 파일만 바뀐 커밋을 다시 렌더하지 않는다. ${widen}`,
+  );
+};
+
 const isAllowedIgnoredField = (group: unknown, kind: unknown, jsonPointer: unknown): boolean =>
   allowedIgnoredFields.some((allowed) => allowed.group === group && allowed.kind === kind && allowed.jsonPointer === jsonPointer);
 
@@ -102,15 +114,20 @@ const specErrors = (spec: Fields): string[] => {
   ];
 };
 
+const applicationErrors = ({ metadata, spec }: { readonly metadata: Fields; readonly spec: Fields }): string[] => [
+  ...annotationErrors(metadata.annotations),
+  ...specErrors(spec),
+];
+
 try {
-  const application = applicationSpecOf(readResources(applicationFile));
-  const errors = 'error' in application ? [application.error] : specErrors(application.spec);
+  const application = applicationOf(readResources(applicationFile));
+  const errors = 'error' in application ? [application.error] : applicationErrors(application);
   if (errors.length > 0) {
     for (const error of errors) console.log(`::error file=${applicationFile}::${error}`);
     process.exit(1);
   }
   console.log(
-    `${applicationFile}: spec.syncPolicy.automated는 prune·selfHeal이 true이고 syncOptions는 ${allowedSyncOptions.join(', ')} 안에 있으며, ` +
+    `${applicationFile}: 허용하지 않은 Application 주석이 없고, spec.syncPolicy.automated는 prune·selfHeal이 true이고 syncOptions는 ${allowedSyncOptions.join(', ')} 안에 있으며, ` +
       `spec.ignoreDifferences가 무시하는 필드는 ${allowedIgnoredFieldList} 안에 있다`,
   );
 } catch (error) {

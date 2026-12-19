@@ -60,10 +60,11 @@ const spec = {
   syncPolicy,
   ignoreDifferences: [replicas],
 };
-const application = (changedSpec: Record<string, unknown>) => ({
+const metadata = { name: 'tooday-production', namespace: 'argocd' };
+const application = (changedSpec: Record<string, unknown>, changedMetadata: Record<string, unknown> = metadata) => ({
   apiVersion: 'argoproj.io/v1alpha1',
   kind: 'Application',
-  metadata: { name: 'tooday-production', namespace: 'argocd' },
+  metadata: changedMetadata,
   spec: changedSpec,
 });
 
@@ -80,6 +81,7 @@ const withSyncPolicy = (changed: Record<string, unknown>) => run({ ...spec, sync
 const withAutomated = (changed: unknown) => withSyncPolicy({ ...syncPolicy, automated: changed });
 const withSyncOptions = (syncOptions: unknown) => withSyncPolicy({ ...syncPolicy, syncOptions });
 const withIgnoreDifferences = (ignoreDifferences: unknown) => run({ ...spec, ignoreDifferences });
+const withAnnotations = (annotations: unknown) => runWith(JSON.stringify(application(spec, { ...metadata, annotations })));
 const errorsOf = (stdout: string) => stdout.split('\n').filter((line) => line.startsWith('::error'));
 const expectRejected = (result: { exitCode: number | null; stdout: string }, message: string) => {
   expect(result.exitCode).toBe(1);
@@ -91,7 +93,7 @@ describe('통과', () => {
   test('지금 production Application 모양(주석 포함)', () => {
     const { exitCode, stdout, file } = runWith(currentApplicationText);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain(`${file}: spec.syncPolicy.automated는 prune·selfHeal이 true이고`);
+    expect(stdout).toContain(`${file}: 허용하지 않은 Application 주석이 없고, spec.syncPolicy.automated는 prune·selfHeal이 true이고`);
   });
 
   test.each([
@@ -122,6 +124,7 @@ describe('통과', () => {
       },
     ],
     ['ignoreDifferences가 빈 배열', () => withIgnoreDifferences([])],
+    ['annotations가 빈 객체', () => withAnnotations({})],
     ['같은 허용 필드를 두 항목에', () => withIgnoreDifferences([replicas, replicas])],
     [
       '한 항목에 같은 허용 포인터 두 번',
@@ -129,6 +132,42 @@ describe('통과', () => {
     ],
   ])('%s', (_, result) => {
     expect(result().exitCode).toBe(0);
+  });
+});
+
+describe('거부 — Application 주석', () => {
+  test.each([
+    ['skip-reconcile "true"', 'argocd.argoproj.io/skip-reconcile', 'true'],
+    ['skip-reconcile "false"', 'argocd.argoproj.io/skip-reconcile', 'false'],
+    ['manifest-generate-paths "."', 'argocd.argoproj.io/manifest-generate-paths', '.'],
+    ['관련 없는 주석', 'notifications.argoproj.io/subscribe.on-sync-succeeded.slack', 'tooday'],
+  ])('%s', (_, key, value) => {
+    expectRejected(withAnnotations({ [key]: value }), `metadata.annotations.${key}가 있다`);
+  });
+
+  test('둘째 키도 따로 거부한다', () => {
+    const { exitCode, stdout } = withAnnotations({
+      'tooday/owner': 'platform',
+      'argocd.argoproj.io/skip-reconcile': 'true',
+    });
+    expect(exitCode).toBe(1);
+    expect(errorsOf(stdout)).toEqual([
+      expect.stringContaining('metadata.annotations.tooday/owner가 있다'),
+      expect.stringContaining('metadata.annotations.argocd.argoproj.io/skip-reconcile가 있다'),
+    ]);
+  });
+
+  test('오류는 검사를 넓히는 변경을 요구한다', () => {
+    const { stdout } = withAnnotations({ 'argocd.argoproj.io/skip-reconcile': 'true' });
+    expect(errorsOf(stdout)[0]).toEndWith('검사를 넓히는 변경이 먼저 필요하다');
+  });
+
+  test.each([
+    ['null', null],
+    ['배열', ['argocd.argoproj.io/skip-reconcile']],
+    ['문자열', 'argocd.argoproj.io/skip-reconcile=true'],
+  ])('객체가 아니다 — %s', (_, annotations) => {
+    expectRejected(withAnnotations(annotations), 'metadata.annotations가 객체여야 한다');
   });
 });
 

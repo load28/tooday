@@ -1,8 +1,8 @@
 import { type Fields, fields } from './rendered-manifest.ts';
 
-export type ApplicationSpec = { readonly spec: Fields } | { readonly error: string };
+export type Application = { readonly metadata: Fields; readonly spec: Fields } | { readonly error: string };
 
-export const applicationSpecOf = (resources: readonly Fields[]): ApplicationSpec => {
+export const applicationOf = (resources: readonly Fields[]): Application => {
   const [application] = resources;
   if (application === undefined || resources.length !== 1) {
     return { error: `객체 문서가 정확히 하나여야 한다(지금: ${resources.length}개)` };
@@ -12,7 +12,7 @@ export const applicationSpecOf = (resources: readonly Fields[]): ApplicationSpec
       error: `apiVersion: argoproj.io/v1alpha1, kind: Application이어야 한다(지금: ${String(application.apiVersion)}, ${String(application.kind)})`,
     };
   }
-  return { spec: fields(application.spec) ?? {} };
+  return { metadata: fields(application.metadata) ?? {}, spec: fields(application.spec) ?? {} };
 };
 
 export const widen = '검사를 넓히는 변경이 먼저 필요하다';

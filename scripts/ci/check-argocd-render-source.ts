@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { applicationSpecOf, unexpectedKeys, widen } from './argocd-application.ts';
+import { applicationOf, unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 const allowedSpecKeys: readonly string[] = ['project', 'destination', 'source', 'syncPolicy', 'ignoreDifferences'];
@@ -25,7 +25,7 @@ const sourceErrors = (source: Fields): string[] => [
 ];
 
 const applicationErrors = (resources: Fields[]): string[] => {
-  const application = applicationSpecOf(resources);
+  const application = applicationOf(resources);
   if ('error' in application) return [application.error];
   const { spec } = application;
   const source = fields(spec.source);

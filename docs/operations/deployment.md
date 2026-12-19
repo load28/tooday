@@ -124,6 +124,7 @@ CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay
 `argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, Argo CD가 쓰는 kustomize 버전, 클러스터에서 바꾼 Application 값,
 `repoURL`·`targetRevision`이 이 저장소·`main`인지, Application 파일 안 같은 키 중복은 확인하지 않는다.
 Argo CD가 이 렌더 값을 그대로 적용하고 클러스터에서 바뀐 값·Git에서 지운 리소스를 되돌린다는 전제 중 같은 Application의 동기화 설정은 CI(`scripts/ci/check-argocd-sync-policy.ts`)가 허용 목록으로 확인한다(T214):
+Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.argoproj.io/skip-reconcile`은 이 Application 처리를 멈추고, `argocd.argoproj.io/manifest-generate-paths`는 그 경로 밖 파일만 바뀐 커밋을 다시 렌더하지 않는다).
 `spec.syncPolicy`는 `automated`·`syncOptions`·`retry`만 가지고, `automated`는 `prune`·`selfHeal`만 불리언 `true`로 가지며,
 `syncOptions` 원소는 `CreateNamespace=true`·`ServerSideApply=true` 중 하나와 정확히 같은 문자열이고(Argo CD도 정확한 문자열로 비교한다),
 `spec.ignoreDifferences`가 무시하는 필드는 HPA가 바꾸는 `apps`/`Deployment` `/spec/replicas`뿐이다. `RespectIgnoreDifferences=true`처럼 목록 밖 값은 위험도와 무관하게 실패한다.
@@ -131,7 +132,8 @@ Argo CD가 이 렌더 값을 그대로 적용하고 클러스터에서 바뀐 �
 `argocd-cm`의 `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`·`resource.compareoptions`,
 `resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
 렌더한 리소스의 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options`,
-AppProject `spec.syncWindows`, 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
+AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),
+Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)와 `argocd-cm` `application.namespaces`가 정한다), 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
 
 DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 
