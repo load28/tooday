@@ -120,9 +120,9 @@ rule "terraform_documented_outputs" {
   Dependabot은 `TFLINT_VERSION`을 올리지 않으므로 수동으로 올린다(T204).
 - `terraform_module_pinned_source`를 끄는 rule 블록은 어떤 검사로도 고정되지 않는다. 그래도 막는 범위는 줄지 않는다.
   이 규칙은 git·mercurial 출처만 보고(ruleset `docs/rules/terraform_module_pinned_source.md`), git·hg 출처는 `Module sources (terraform modules -json)`
-  단계(T206)가 ref 유무와 상관없이 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
-  https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). 블록을 지우면 달라지는 것은 ref 없는 git·hg 출처가
-  tflint 단계에서 먼저 실패하는 것 하나다(아래 작업 로그 K2).
+  단계(T206)가 ref·rev 값과 상관없이 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
+  https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). 블록을 지우면 달라지는 것은 이 규칙의 기본 설정
+  (`style = "flexible"`)에 걸리는 git·hg 출처가 tflint 단계에서 먼저 실패하는 것 하나다(아래 작업 로그 K2).
 - `terraform-config-inspect` JSON에는 `locals`가 없다. `locals` 이동은 `terraform validate`·`terraform test` 통과로 확인한다.
 
 ## 완료 기준
@@ -169,10 +169,15 @@ rule "terraform_documented_outputs" {
     M1·M2·M3은 rule 블록 때문에, M5·M7·M9는 recommended에 들어 있어 같은 규칙으로 실패. preset all이 M4·M6·M8을 지킨다.
   - K2 pinned_source 블록 삭제: 지금 설정은 통과한다. 이 규칙은 git·mercurial 출처만 본다(ruleset `docs/rules/terraform_module_pinned_source.md`
     "Disallow specifying a git or mercurial repository as a module source without pinning to a version."). 지금 출처는 모두 레지스트리다.
-    이 블록은 git·hg 출처가 들어왔을 때 **어느 단계가 먼저 거부하는지만** 바꾼다. ref가 있으면 블록 유무와 상관없이 tflint는 통과하고
+    이 블록은 git·hg 출처가 들어왔을 때 **어느 단계가 먼저 거부하는지만** 바꾼다. 블록이 없을 때 이 규칙이 거는 조건은
+    ruleset v0.17.0 `rules/terraform_module_pinned_source.go`에 있다. 기본 설정은 `style = "flexible"`, 기본 브랜치는
+    master·main·default·develop이다(Check 60~61행). checkModule(145~157행)은 `ref`가 있으면 그 값을, 없고 `rev`가 있으면 그 값을
+    checkRevision으로 넘기고, 둘 다 없으면 "is not pinned"로 실패시킨다. checkRevision의 flexible(163~172행)은 값이 기본 브랜치 이름과
+    같을 때만 실패시킨다. 그래서 블록을 지우면 ① `ref`·`rev`가 둘 다 없는 출처, ② 그 값이 기본 브랜치 이름인 출처가 tflint 단계에서
+    먼저 실패한다. 기본 브랜치가 아닌 `ref`·`rev`를 단 출처(예: `?ref=v6.9.0`)는 블록과 상관없이 tflint를 통과하고
     `Module sources (terraform modules -json)` 단계가 거부한다(T206 작업 로그 C2, vpc `git::…?ref=v6.9.0`: tflint 통과, init 성공, 검사 실패,
-    https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). ref가 없으면 블록이 있을 때는 module sources 단계가,
-    없을 때는 tflint가 먼저 거부한다. 어느 경우든 최종 결과는 거부다. 그래서 이 블록은 안전을 떠받치지 않고,
+    https://github.com/load28/tooday/actions/runs/50269650233/job/155048435839). ①·②도 블록이 있으면 module sources 단계가 거부한다.
+    어느 경우든 최종 결과는 거부다. 그래서 이 블록은 안전을 떠받치지 않고,
     출처 판단을 module sources 검사 한 곳에 두는 T206 결정을 지키는 역할이다.
   - K3 `preset` 줄 삭제·K4 `config { disabled_by_default = true }` 추가: 지금 설정 통과, M1~M9 모두 같은 규칙으로 실패.
     plugin 블록이 있으면 preset 없이도 전체가 켜지고, preset은 `disabled_by_default`보다 우선한다는 소스 설명과 같다.
@@ -185,3 +190,6 @@ rule "terraform_documented_outputs" {
   `AWS_REGION`을 더했다(`deployment.md` 4단계, `images.yml` 46행). `bff_secret_name` 출력 설명을 environment가 production일 때로 좁혔다
   (출력은 `tooday/${var.environment}/bff`, ExternalSecret은 `tooday/production/bff` 고정). K2 작업 로그를 블록이 바꾸는 것(거부하는 단계)으로
   고치고, 같은 내용을 한계 절에 T206 C2 실측 링크와 함께 적었다. 새 CI 변이는 돌리지 않았다(T206 C2 기존 실측 인용).
+- 2026-12-19: 리뷰 R5 반영. 한계 절과 작업 로그 K2가 pinned_source 규칙이 걸리는 조건을 "ref 있음/없음"으로 나눈 것을 고쳤다.
+  ruleset v0.17.0 `rules/terraform_module_pinned_source.go` checkModule·checkRevision을 직접 읽어, 기본 설정(flexible)에서는
+  `ref`·`rev`가 둘 다 없거나 그 값이 기본 브랜치 이름일 때 실패한다고 적었다. 결론(최종 결과는 거부)과 T206 C2 인용은 그대로다.
