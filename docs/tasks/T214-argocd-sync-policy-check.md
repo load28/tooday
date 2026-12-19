@@ -97,7 +97,7 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 ## 완료 기준
 
 - [x] `scripts/ci/check-argocd-sync-policy.test.ts` 72 pass, `check-argocd-render-source.test.ts` 무수정 39 pass.
-- [x] 끝까지(CI 임시 커밋): production Application에 (a) `RespectIgnoreDifferences=true` (b) Ingress `/metadata/annotations` 무시 (c) `selfHeal: false`를 넣으면
+- [x] 끝까지(CI 임시 커밋): production Application에 (a) `RespectIgnoreDifferences=true` (b) Ingress `/metadata/annotations` 무시 (c) `selfHeal: false` (d) `argocd.argoproj.io/skip-reconcile: "true"`를 넣으면
   새 검사 단계가 실패하고, 같은 커밋에서 T212 render source 단계는 통과한다. 되돌린 뒤 `deploy/` diff가 main과 같다.
 - [x] 검사·CI 변이가 모두 1개 이상 실패한다.
 - [x] 기존 렌더·예산·ALB 단계가 그대로 초록이다.
@@ -161,3 +161,12 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
   - 새 검사 단계가 실패하면 렌더 이후 단계(예산·ALB)는 건너뛴다. 그 단계들은 렌더한 오버레이만 읽고 Application 파일을 읽지 않으므로 이 세 변경으로 결과가 바뀌지 않는다.
 - 2026-12-19: 아키텍처 대조 반영(문서). `argocd-cm` `resource.exclusions`·`resource.inclusions`를 확인하지 않는 층에 더했다(Argo CD v3.2.1 `settings.go` 475·477행, `declarative-setup.md` "Resource Exclusion/Inclusion"을 직접 확인).
   deployment.md에서 T212·T214의 Argo CD 문장들이 ALB 문단 사이에 끼어 "항목은 컨트롤러와 같은 규칙으로 나눈다"의 대상이 끊겼으므로, Argo CD 문장들을 ALB 문단 뒤 별도 문단으로 옮겼다(문장 내용은 그대로).
+- 2026-12-19: 리뷰 반영(PR 코멘트 issuecomment-7860389459, 아키텍처 결정과 함께). 개발이 동의했다.
+  - 같은 Application 파일의 `metadata.annotations`를 허용 목록(지금은 빈 목록)으로 검사한다(위 2절 0번). Argo CD v3.2.1 `common/common.go` 231행, `controller/appcontroller.go` 2338~2366행,
+    `controller/state.go` 228·255행, `high_availability.md` "Manifest Paths Annotation"을 직접 확인했다. `applicationOf`가 `metadata`도 돌려주고 T212 테스트는 무수정 39 pass, 새 테스트 72 pass.
+  - 변이 M25~M29(위 표)가 모두 실패한다.
+  - 확인하지 않는 층에 AppProject 리소스 목록 네 개(`types.go` 2711~2723행)와 Application `metadata.namespace`(`appcontroller.go` 2338~2352행)를 표와 deployment.md에 더했다.
+  - 첫 커밋은 biome 포맷 한 곳(테스트의 긴 `toContain` 줄)으로 `checks` job이 실패했고 `8e888cc`에서 고쳤다.
+  - 끝까지 변이 (d): `8c74491`에서 Application에 `argocd.argoproj.io/skip-reconcile: "true"` 주석을 넣었다. T212 단계는 통과했고 새 검사 단계만
+    `metadata.annotations.argocd.argoproj.io/skip-reconcile가 있다 — …`로 실패했다. https://github.com/load28/tooday/actions/runs/50440836878/job/155636452466
+    되돌리기 커밋 `7cfdc0e`, 최종 diff에 `deploy/` 변경 없음.
