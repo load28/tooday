@@ -72,13 +72,14 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 | Application `spec.syncPolicy`(`automated`·`syncOptions`·`managedNamespaceMetadata`) | 검사함(1~3번) | `types.go` 1445~1455행, 1535~1544행. `controller/sync.go` 261~264행 |
 | Application `spec.ignoreDifferences` | 검사함(5번) | `types.go` 115~125행. `diffing.md` "Application Level Configuration" |
 | `argocd-cm` `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`, `resource.compareoptions` | 검사하지 않음 | `util/settings/settings.go` 473행(`resource.customizations`)·1096행(`ignoreDifferences` 하위 키), 499행(`resource.compareoptions`). `diffing.md` "System-Level Configuration". 저장소에서는 Terraform Argo CD `helm_release`가 만든다(T212 표의 `argocd-cm` 행과 같은 읽기 문제) |
+| `argocd-cm` `resource.exclusions`·`resource.inclusions` | 검사하지 않음 | `settings.go` 475·477행. `docs/operator-manual/declarative-setup.md` "Resource Exclusion/Inclusion": "Resources can be excluded from discovery and sync so that Argo CD is unaware of them." 제외 목록에 있거나 포함 목록에 없는 리소스 종류는 동기화되지 않는다 |
 | 리소스 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options` | 검사하지 않음 | gitops-engine 13d5172(v3.2.1 `go.mod`) `pkg/sync/common/types.go` 12행 `AnnotationSyncOptions`, 24행 `Prune=false`·40행 `Delete=false`. Argo CD `common/common.go` 205행 `AnnotationCompareOptions`. `sync-options.md` "No Prune Resources"·"No Resource Deletion" |
 | AppProject `spec.syncWindows` | 검사하지 않음 | `types.go` 2716~2717행. 지금 `deploy/argocd/project.yaml`에 없다 |
 | 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application | 검사하지 않음 | CI는 저장소만 본다. Application은 `kubectl apply -f`로 손으로 올린다(deployment.md "AWS 첫 배포") |
 
 ### 한계
 
-- 위 표의 "검사하지 않음" 네 층.
+- 위 표의 "검사하지 않음" 다섯 층.
 - `deploy/argocd/local.yaml`은 검사하지 않는다(T212와 같다). CI가 렌더해 검사하는 것은 production overlay뿐이다.
 - `ServerSideApply=true`는 허용한다. 다른 필드 관리자가 소유한 필드는 남을 수 있다(T212 한계 그대로).
 
@@ -148,3 +149,5 @@ T212 `Argo CD render source` 단계 바로 뒤, `Render production overlay` 앞�
 
   - 되돌리기 커밋: (a) `bdf5999`, (b) `634e91c`, (c) `047c120`.
   - 새 검사 단계가 실패하면 렌더 이후 단계(예산·ALB)는 건너뛴다. 그 단계들은 렌더한 오버레이만 읽고 Application 파일을 읽지 않으므로 이 세 변경으로 결과가 바뀌지 않는다.
+- 2026-12-19: 아키텍처 대조 반영(문서). `argocd-cm` `resource.exclusions`·`resource.inclusions`를 확인하지 않는 층에 더했다(Argo CD v3.2.1 `settings.go` 475·477행, `declarative-setup.md` "Resource Exclusion/Inclusion"을 직접 확인).
+  deployment.md에서 T212·T214의 Argo CD 문장들이 ALB 문단 사이에 끼어 "항목은 컨트롤러와 같은 규칙으로 나눈다"의 대상이 끊겼으므로, Argo CD 문장들을 ALB 문단 뒤 별도 문단으로 옮겼다(문장 내용은 그대로).
