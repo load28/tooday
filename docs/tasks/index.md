@@ -229,3 +229,4 @@
 | T206 | [모든 모듈 호출(중첩 포함)의 출처를 허용 목록으로 검사한다](T206-module-source-allowlist.md) | 중간 | ✅ 완료 |
 | T207 | [ALB 액세스 로그를 보관 기간 안에는 지우거나 덮어쓸 수 없게 한다(버킷 정책 거부)](T207-alb-access-logs-deny-delete-overwrite.md) | 중간 | ✅ 완료 |
 | T209 | [BFF Pod 종료 시간 예산을 렌더한 production 매니페스트로 검사한다](T209-bff-shutdown-budget-check.md) | 중간 | ✅ 완료 |
+| T210 | [Terraform 하한 버전을 1.14로 올린다(테스트 정리 단계가 data source를 다시 읽지 않는 첫 줄)](T210-terraform-floor-1-14.md) | 중간 | ✅ 완료 |

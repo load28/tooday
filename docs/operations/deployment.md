@@ -49,7 +49,7 @@ scripts/local-cluster.sh down
 ## AWS 첫 배포
 
 1. **상태 버킷**: S3 버킷을 만들고(버전 관리·암호화) `deploy/terraform/backend.hcl`을 채운다.
-2. **인프라**: `deploy/terraform`에서
+2. **인프라**: Terraform 1.14 이상(`versions.tf`의 `required_version`, CI는 1.14.9로 검사한다)으로 `deploy/terraform`에서
    ```bash
    cp terraform.tfvars.example terraform.tfvars   # web_origin 등
    terraform init -backend-config=backend.hcl
