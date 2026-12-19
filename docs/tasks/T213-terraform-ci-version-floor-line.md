@@ -1,8 +1,8 @@
 # T213 — CI Terraform 버전이 required_version 하한과 같은 줄인지 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-19
-- 완료: -
+- 완료: 2026-12-19
 
 ## 배경
 
@@ -92,10 +92,10 @@ Terraform 1.14.9는 `required_version`을 hashicorp/go-version v1.8.0으로 읽�
 - [x] 로컬: `bun test ./scripts/ci/check-terraform-version-floor.test.ts` 통과
 - [x] 로컬 변이 13개(major만 비교, minor 문자열 앞부분 비교, `~>` 허용, 첫 항목만, 패치 하한 허용, JS `\s`, CI 버전 `v` 접두·사전 출시 허용,
   검사 단계 리터럴 버전, config-inspect `@latest`, setup-go 제거, Go 버전 범위, `required_core` 없음 허용)가 모두 테스트를 실패시킨다
-- [ ] CI: `terraform` job 초록(지금 main 설정 `>= 1.14` + 1.14.9 통과)
-- [ ] CI 임시 커밋: `>= 1.13` → 새 단계 실패, `~> 1.14` → 새 단계 실패, `>= 1.15` → init 또는 새 단계 실패(어느 쪽이 먼저인지 기록).
+- [x] CI: `terraform` job 초록(지금 main 설정 `>= 1.14` + 1.14.9 통과)
+- [x] CI 임시 커밋: `>= 1.13` → 새 단계 실패, `~> 1.14` → 새 단계 실패, `>= 1.15` → init이 먼저 실패(새 단계는 건너뜀).
   되돌린 뒤 최종 diff에 없음
-- [ ] config-inspect 실제 출력 JSON을 이 문서에 남긴다
+- [x] config-inspect 실제 출력을 이 문서에 남긴다(아래 작업 로그)
 
 ## 대화 기록
 
@@ -106,3 +106,21 @@ Terraform 1.14.9는 `required_version`을 hashicorp/go-version v1.8.0으로 읽�
 - 2026-12-19: 소스로 config-inspect(75d64de)·go-version v1.8.0·Terraform v1.14.9 `internal/configs`의 동작을 확인했다. 검사
   스크립트·테스트·CI 단계·문서를 더했다. 로컬 테스트 37개 통과, 로컬 변이 13개 모두 실패(변이 스크립트는 프로젝트 공유 폴더의
   T213 작업 노트에 둔다). 작업 환경에서는 `go run …@버전`을 돌리지 않았다(도구를 받아 빌드하므로). 실제 출력은 CI에서 확인한다.
+- 2026-12-19: PR #226 CI. 임시 커밋을 하나씩 올려 `terraform` job이 끝난 뒤 다음 커밋을 올렸고, 마지막에 되돌림 커밋으로
+  `versions.tf`·`test.yml`을 첫 커밋 상태로 돌렸다(첫 커밋 대비 diff 없음).
+  - 정상(5d81629): 모든 job 초록. Go는 러너 도구 캐시의 1.27.5(`GOTOOLCHAIN=local`)이고, `go run`이 config-inspect와 의존 모듈을
+    받은 뒤 검사 단계가 "CI Terraform 1.14.9의 줄이 required_version ">= 1.14"의 하한 줄과 같다"를 출력했다.
+    https://github.com/load28/tooday/actions/runs/50426838789/job/155590377307
+  - 출력 확인(982d357, 출력 단계만 임시로 더함): config-inspect JSON의 최상위 키는 `path`, `variables`, `outputs`,
+    `required_core`, `required_providers`, `provider_configs`, `managed_resources`, `data_resources`, `module_calls`이고
+    `"required_core": ["\u003e= 1.14"]`(JSON 이스케이프된 `>= 1.14`)이다. 전체 출력은 프로젝트 공유 폴더의 T213 작업 노트에 둔다.
+    https://github.com/load28/tooday/actions/runs/50427153630/job/155591429528
+  - V1 `required_version = ">= 1.13"`(c9c0f0b): init 통과, 새 검사 단계 실패 "CI Terraform 1.14.9의 줄(1.14)이 required_version
+    ">= 1.13"의 하한 줄(1.13)과 다르다". 이 검사가 없으면 통과했을 변경이다.
+    https://github.com/load28/tooday/actions/runs/50427296802/job/155591990068
+  - V2 `required_version = "~> 1.14"`(d20dda2): init 통과, 새 검사 단계 실패 "required_version "~> 1.14": ">= MAJOR.MINOR" 하나여야
+    한다". https://github.com/load28/tooday/actions/runs/50427453566/job/155592512187
+  - V3 `required_version = ">= 1.15"`(396c96a): init이 먼저 실패 "Unsupported Terraform Core version ... does not support Terraform
+    version 1.14.9", 새 검사 단계는 건너뜀(fmt·tflint 통과).
+    https://github.com/load28/tooday/actions/runs/50427598364/job/155592986985
+  - 임시·되돌림 커밋은 squash 머지로 사라진다.
