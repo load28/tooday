@@ -90,8 +90,9 @@ Terraform 1.14.9는 `required_version`을 hashicorp/go-version v1.8.0으로 읽�
 ## 완료 기준
 
 - [x] 로컬: `bun test ./scripts/ci/check-terraform-version-floor.test.ts` 통과
-- [x] 로컬 변이 13개(major만 비교, minor 문자열 앞부분 비교, `~>` 허용, 첫 항목만, 패치 하한 허용, JS `\s`, CI 버전 `v` 접두·사전 출시 허용,
-  검사 단계 리터럴 버전, config-inspect `@latest`, setup-go 제거, Go 버전 범위, `required_core` 없음 허용)가 모두 테스트를 실패시킨다
+- [x] 로컬 변이 15개(major만 비교, minor 문자열 앞부분 비교, `~>` 허용, 첫 항목만, 패치 하한 허용, JS `\s`, CI 버전 `v` 접두·사전 출시 허용,
+  검사 단계 리터럴 버전, config-inspect `@latest`, setup-go 제거, Go 버전 범위, `required_core` 없음 허용,
+  하한 정규식 앞 `^` 제거, Go 공백 집합에서 `\f` 제거)가 모두 테스트를 실패시킨다
 - [x] CI: `terraform` job 초록(지금 main 설정 `>= 1.14` + 1.14.9 통과)
 - [x] CI 임시 커밋: `>= 1.13` → 새 단계 실패, `~> 1.14` → 새 단계 실패, `>= 1.15` → init이 먼저 실패(새 단계는 건너뜀).
   되돌린 뒤 최종 diff에 없음
@@ -124,3 +125,6 @@ Terraform 1.14.9는 `required_version`을 hashicorp/go-version v1.8.0으로 읽�
     version 1.14.9", 새 검사 단계는 건너뜀(fmt·tflint 통과).
     https://github.com/load28/tooday/actions/runs/50427598364/job/155592986985
   - 임시·되돌림 커밋은 squash 머지로 사라진다.
+- 2026-12-19: 리뷰 반영. 리뷰 변이 10개 중 2개(하한 정규식 앞 `^` 제거, Go 공백 집합에서 `\f` 제거)가 테스트 37개를 통과했다.
+  거부 사례 `< 2.0, >= 1.14`(하한이 뒤에 오는 여러 제약)를 더하고, 통과 사례가 Go `\s` 다섯 글자 `[\t\n\f\r ]`를 모두 쓰게 했다.
+  바꾸기 전 테스트에서 두 변이가 통과하고 바꾼 뒤 실패함을 확인했다. 로컬 테스트 38개 통과, 로컬 변이 15개 모두 실패.
