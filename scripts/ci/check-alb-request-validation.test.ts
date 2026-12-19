@@ -59,7 +59,7 @@ describe('통과', () => {
     expect(stdout).toContain('Ingress tooday/first, tooday/second의 ALB 속성에');
   });
 
-  test('이스케이프한 쉼표로 끝나면 컨트롤러는 쉼표를 bucket 값으로 받는다', () => {
+  test('한계: bucket은 비어 있는지만 보므로 이스케이프한 쉼표로 끝나 AWS가 거부할 bucket 값(…,)도 통과한다', () => {
     const { exitCode } = runAttributes(`${valid}\\,`);
     expect(exitCode).toBe(0);
   });
