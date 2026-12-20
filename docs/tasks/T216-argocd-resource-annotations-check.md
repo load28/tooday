@@ -83,7 +83,7 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
 - [x] `scripts/ci/check-argocd-resource-annotations.test.ts` 64 pass, `scripts/ci` 전체 341 pass. `check-alb-request-validation.test.ts` 무수정 통과,
   `rendered-manifest.test.ts`는 `renderedChecks` 한 줄과 테스트 이름만 바뀜.
 - [x] 검사·CI 변이가 모두 1개 이상 실패한다(작업 로그 표).
-- [ ] 끝까지(CI 임시 커밋): production 오버레이에 (a) bff Deployment `sync-options: Prune=false` (b) bff Deployment `hook: Sync` (c) `external-secret.yaml` 웨이브 `"-1x"`
+- [x] 끝까지(CI 임시 커밋): production 오버레이에 (a) bff Deployment `sync-options: Prune=false` (b) bff Deployment `hook: Sync` (c) `external-secret.yaml` 웨이브 `"-1x"`
   (d) 생성 ConfigMap에 `helm.sh/resource-policy: keep`를 넣으면 새 검사 단계만 실패하고(오류 넷), 같은 커밋에서 T212 render source·T214 sync policy·예산·ALB 단계는 통과한다.
   되돌린 커밋에서 새 단계가 통과하고 최종 diff에 `deploy/`가 없다.
 
@@ -126,3 +126,11 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
   | M24 검사 단계를 test.yml에서 뺌 | 2 |
   | M25 테스트 단계를 검사 단계 뒤로 | 1 |
   | M26 검사 단계 인자를 다른 파일로 | 2 |
+- 2026-12-20: PR #230 첫 커밋의 checks job에서 새 검사가 실제 production 렌더를 통과했다(`리소스 15개의 Argo CD·Helm 주석 8개가 모두 허용 목록 ... 안에 있고 종류·값 규칙에 맞는다`).
+  같은 job의 Biome이 hook 이유 문자열 한 줄(한글 폭 포함 130 초과)을 다음 줄로 내리라고 해 그대로 고쳤다.
+- 2026-12-20: 끝까지 실측. 임시 커밋 `93db97a`가 production 오버레이에 (a) bff Deployment `sync-options: Prune=false` (b) bff Deployment `hook: Sync`
+  (c) `external-secret.yaml` 웨이브 `"-1x"` (d) `bff-config` 생성기 `options.annotations`에 `helm.sh/resource-policy: keep`을 넣었다.
+  새 검사 단계만 실패했고 오류는 넷이다(ConfigMap `bff-config-<해시>` helm.sh/resource-policy, Deployment bff hook 종류, Deployment bff sync-options, ExternalSecret 웨이브 값).
+  같은 job에서 render source·sync policy·렌더·예산·ALB 단계와 그 테스트는 모두 통과했다.
+  https://github.com/load28/tooday/actions/runs/50560708316/job/156010474013
+  바로 되돌렸고 main과 비교한 `deploy/` diff는 없다.
