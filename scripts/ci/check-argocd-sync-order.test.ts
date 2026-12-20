@@ -214,15 +214,17 @@ describe('실행 방식', () => {
     );
   });
 
-  const syncHookOn = (waveValue: string) => ({ ...wave(waveValue), 'argocd.argoproj.io/hook': 'Sync' });
+  const hookOn = (waveValue: string, hook: string) => ({ ...wave(waveValue), 'argocd.argoproj.io/hook': hook });
+  const nonHookStages = [
+    ['ConfigMap', (hook: string) => render({ configs: [bffConfig(hookOn('-1', hook))] }), 'ConfigMap tooday/bff-config-5h7k9'],
+    ['Deployment', (hook: string) => render({ apps: [bff(hookOn('1', hook))] }), 'Deployment tooday/bff'],
+  ] as const;
+  const nonHookCases = nonHookStages.flatMap((stage) => ['Sync', 'PreSync', 'Skip', ''].map((hook) => [...stage, hook] as const));
 
-  test.each([
-    ['ConfigMap', render({ configs: [bffConfig(syncHookOn('-1'))] }), 'ConfigMap tooday/bff-config-5h7k9'],
-    ['Deployment', render({ apps: [bff(syncHookOn('1'))] }), 'Deployment tooday/bff'],
-  ])('%s에 hook Sync', (_, resources, label) => {
+  test.each(nonHookCases)('%s에 hook %p', (_, resources, label, hook) => {
     expectRejected(
-      run(resources),
-      `${label}: argocd.argoproj.io/hook 값이 없어야 한다(지금: "Sync") — 훅이 아닌 일반 리소스여야`,
+      run(resources(hook)),
+      `${label}: argocd.argoproj.io/hook 값이 없어야 한다(지금: ${JSON.stringify(hook)}) — 훅이 아닌 일반 리소스여야`,
     );
   });
 });

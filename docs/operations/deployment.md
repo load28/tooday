@@ -82,7 +82,7 @@ Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스�
 
 CI(`scripts/ci/check-argocd-sync-order.ts`)는 렌더한 production 매니페스트에서 이 순서를 확인한다(T218).
 단계 표(설정·비밀 `v1` `ConfigMap`·`Secret`·`external-secrets.io/v1` `ExternalSecret` → 마이그레이션 `batch/v1` `Job` → 앱 `apps/v1` `Deployment`)의 단계마다 리소스가 하나 이상 있고,
-이웃 단계의 모든 쌍에서 앞 단계 웨이브가 엄격히 작으며(웨이브 주석이 없으면 0), Job은 `argocd.argoproj.io/hook: Sync`이고 나머지 단계는 훅이 아니어야 한다.
+이웃 단계의 모든 쌍에서 앞 단계 웨이브가 엄격히 작으며(웨이브 주석이 없으면 0), Job은 `argocd.argoproj.io/hook: Sync`이고 나머지 단계는 `argocd.argoproj.io/hook` 주석이 없어야 한다(`helm.sh` 훅 주석은 같은 job의 T216 검사가 거부한다).
 워크로드 종류(`Deployment`·`ReplicaSet`·`StatefulSet`·`DaemonSet`·`Job`·`CronJob`·`Pod`·`ReplicationController`)나 단계 종류 이름이 단계 표의 apiVersion·kind와 다르면 실패한다.
 그 밖의 종류(Service·HPA·PDB·NetworkPolicy·Ingress·Namespace)의 웨이브, 같은 웨이브 안 순서, 클러스터에서 바꾼 리소스는 확인하지 않는다.
 

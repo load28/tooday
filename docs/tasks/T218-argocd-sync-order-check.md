@@ -95,7 +95,7 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
 
 ## 완료 기준
 
-- [x] 새 테스트 55 pass, `scripts/ci` 전체 431 pass. `check-argocd-resource-annotations.test.ts` 무수정 통과, `rendered-manifest.test.ts`는 `renderedChecks` 한 줄만 바뀜.
+- [x] 새 테스트 61 pass, `scripts/ci` 전체 437 pass. `check-argocd-resource-annotations.test.ts` 무수정 통과, `rendered-manifest.test.ts`는 `renderedChecks` 한 줄만 바뀜.
 - [x] 검사·CI 변이가 모두 1개 이상 실패한다(작업 로그 표).
 - [x] 끝까지(CI 임시 커밋): production 렌더에 (a) `generatorOptions` 삭제 (b) base `bff.yaml` 웨이브 `"0"` (c) `bff-migrate-job.yaml` hook 줄 삭제 (d) `external-secret.yaml` 웨이브 `"1"`을 넣으면
   새 단계만 실패하고 네 원인이 모두 오류에 나온다. 같은 커밋에서 T212·T214·예산·ALB·T216 단계는 통과한다. 되돌린 뒤 새 단계가 main 렌더를 통과하고 최종 diff에 `deploy/`가 없다.
@@ -122,10 +122,10 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
   | M8 웨이브 주석 없음을 0으로 치지 않고 건너뜀 | 2 |
   | M9 정규형 대신 `Number()` | 4 |
   | M10 정규형 대신 `parseInt` | 5 |
-  | M11 훅 검사 삭제 | 8 |
+  | M11 훅 검사 삭제 | 8 (리뷰 반영 뒤 14) |
   | M12 훅 값 `includes` | 4 |
   | M13 훅 값 `trim` 뒤 비교 | 1 |
-  | M14 설정·비밀·앱 단계 훅 금지 삭제 | 2 |
+  | M14 설정·비밀·앱 단계 훅 금지 삭제 | 2 (리뷰 반영 뒤 8) |
   | M15 종류 비교를 `apiVersion`만 | 6 |
   | M16 종류 비교를 `kind`만 | 5 |
   | M17 워크로드 종류 기본 거부 삭제 | 6 |
@@ -136,6 +136,9 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
   | M22 테스트 단계를 검사 단계 뒤로 | 1 |
   | M23 공유 정규식 앵커 삭제(T218 테스트) | 5 |
   | M24 공유 정규식 앵커 삭제(T216 테스트) | 10 |
+  | M25 설정·비밀·앱 단계에서 `Sync` 훅만 금지(리뷰 반영 뒤) | 6 |
+  | M26 설정·비밀·앱 단계에서 빈 hook 값 허용(리뷰 반영 뒤) | 2 |
+  | M27 설정·비밀·앱 단계에서 `Skip` 허용(리뷰 반영 뒤) | 2 |
 - 2026-12-20: PR #232 첫 커밋의 checks job에서 새 검사가 실제 production 렌더를 통과했다
   (`리소스 15개 중 동기화 순서 대상 6개가 단계 순서를 지킨다 — 설정·비밀 3개 웨이브 -1, 마이그레이션 1개 웨이브 0, 앱 2개 웨이브 1`). 같은 커밋의 다른 job도 모두 통과했다.
 - 2026-12-20: 끝까지 실측. 임시 커밋 `9a990a0`이 (a) production `kustomization.yaml`의 `generatorOptions` 삭제 (b) base `bff.yaml` 웨이브 `"0"`
@@ -144,3 +147,8 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
   같은 job의 render source·sync policy·렌더·예산·ALB·T216 주석 단계와 그 테스트는 모두 통과했다(T216은 웨이브 값이 정수인지만 보므로 통과가 맞다).
   https://github.com/load28/tooday/actions/runs/50564972432/job/156023798243
   바로 되돌렸고 main과 비교한 `deploy/` diff는 없다.
+- 2026-12-20: 리뷰(PR #232 코멘트) 둘에 모두 동의해 반영했다(검사 코드는 그대로).
+  R1: 설정·비밀·앱 단계의 "훅이 아니어야 한다"가 `"Sync"` 한 값으로만 테스트돼 M25~M27이 통과했다. ConfigMap·Deployment × `"Sync"`·`"PreSync"`·`"Skip"`·`""` 표로 넓혔다.
+  빈 값은 `hook.go` 26~32행 `IsHook`이 키만 보고 훅으로 치지만 `Types`가 비어 `sync_phase.go` 12~25행에서 단계가 없어 적용되지 않고, `Skip`은 11행에서 바로 빠진다.
+  R2: deployment.md 문장을 "나머지 단계는 `argocd.argoproj.io/hook` 주석이 없어야 한다(`helm.sh` 훅 주석은 T216 검사가 거부한다)"로 실제 범위에 맞췄다.
+  새 테스트 61 pass, `scripts/ci` 전체 437 pass, 변이 27개 모두 실패.
