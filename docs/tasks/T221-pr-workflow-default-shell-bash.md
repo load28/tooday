@@ -1,8 +1,8 @@
 # T221 — PR 검사 워크플로의 run 단계 기본 셸을 bash(-eo pipefail)로 고정하고 CI에서 지킨다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -66,8 +66,8 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
 
 - [x] 로컬: `bun test ./scripts/ci/` 전체 통과
 - [x] 로컬 변이 20개가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
-- [ ] CI 임시 커밋: checks·terraform·security 한 job에서 `set -o`의 errexit·pipefail이 on이고 `false | true` 단계가 실패한다
-- [ ] CI: 되돌린 뒤 모든 job 초록
+- [x] CI 임시 커밋: checks·terraform·security 한 job에서 `set -o`의 errexit·pipefail이 on이고 `false | true` 단계가 실패한다
+- [x] CI: 되돌린 뒤 모든 job 초록
 
 ## 대화 기록
 
@@ -90,3 +90,6 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
   임시 커밋은 되돌렸고(e9af919), T220(b551987)을 머지 커밋으로 받아 index를 T220 → T221 순서로 두었다.
 - 2026-12-20: job `defaults.run`에 `shell` 허용과 필수 값 검사를 더하고 terraform job에 `shell: bash`를 두었다. 로컬 이 파일 134개 통과(새 43개).
   변이 20개 모두 실패(새로: job 블록 셸 필수 검사 없음, job `defaults: {}`도 오류, job defaults.run에 shell 거부(옛 목록), terraform job shell 삭제).
+- 2026-12-20: 두 번째 임시 커밋(b1f1fec, biome 줄 나눔 2bed6ee)으로 다시 실측했다. terraform job(156065925994)은 단계 15개가 모두
+  `bash --noprofile --norc -e -o pipefail {0}`, errexit·pipefail on, 작업 디렉터리는 그대로 `deploy/terraform`, `false | true` 단계 실패.
+  checks job(156066295480)은 단계 26개가 같은 셸이고 `false | true` 단계 실패. 임시 단계를 되돌린 뒤(1163245) 모든 job 초록을 확인했다.
