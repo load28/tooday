@@ -49,8 +49,7 @@ const projectedSourceKeys = ['configMap', 'secret', 'downwardAPI', 'serviceAccou
 const shown = (value: unknown): string => (value === undefined ? '없음' : JSON.stringify(value));
 const kindList = (kinds: readonly ResourceKind[]): string =>
   kinds.map(({ apiVersion, kind }) => `${apiVersion} ${kind}`).join(', ');
-const qualified = (namespace: unknown, name: string): string =>
-  namespace === undefined ? name : `${String(namespace)}/${name}`;
+const qualified = (namespace: unknown, name: string): string => (namespace === undefined ? name : `${String(namespace)}/${name}`);
 const targetKey = (namespace: unknown, name: string): string => JSON.stringify([namespace ?? null, name]);
 
 const none: Found = { references: [], errors: [] };
@@ -223,7 +222,9 @@ const collectTargets = (resources: readonly Fields[]): Collected => {
   const targets: Targets = { ConfigMap: new Map(), Secret: new Map() };
   const add = (kind: ResourceKind, namespace: unknown, name: unknown) => {
     const target = targetOf(kind);
-    if (target !== undefined && typeof name === 'string') targets[target].set(targetKey(namespace, name), qualified(namespace, name));
+    if (target !== undefined && typeof name === 'string') {
+      targets[target].set(targetKey(namespace, name), qualified(namespace, name));
+    }
   };
   const errors = resources.flatMap((resource) => {
     const { namespace, name } = metadataOf(resource);
