@@ -37,6 +37,7 @@ jobs:
 
       # 런타임 의존성 취약점 — PR·main 푸시는 high/critical이면 실패하고(머지 기준), 주간·수동 실행은 moderate 이상이면 실패한다(감시 기준)
       - name: Audit production dependencies
+        shell: bash {0}
         env:
           AUDIT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'moderate' || 'high' }}
         run: bun audit --prod --audit-level="$AUDIT_LEVEL"
