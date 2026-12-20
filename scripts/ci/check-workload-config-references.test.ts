@@ -34,7 +34,10 @@ const bffPodSpec = (rest: Resource = {}): Resource => ({
 });
 const bff = (podSpec: Resource = bffPodSpec()) => deployment('bff', podSpec);
 const migrate = resource('batch/v1', 'Job', 'bff-migrate', podTemplate(bffPodSpec()));
-const web = deployment('web', { containers: [container('web', { envFrom: [fromConfigMap('web-config-8c2m4')] })], volumes: [tmpVolume] });
+const web = deployment('web', {
+  containers: [container('web', { envFrom: [fromConfigMap('web-config-8c2m4')] })],
+  volumes: [tmpVolume],
+});
 const podless: Resource[] = [
   { apiVersion: 'v1', kind: 'Namespace', metadata: { name: 'tooday' } },
   resource('v1', 'Service', 'bff'),
@@ -45,7 +48,11 @@ const podless: Resource[] = [
 ];
 const productionSecret = externalSecret('bff-secrets', { name: 'bff-secrets', creationPolicy: 'Owner' });
 
-type Parts = { readonly targets?: readonly Resource[]; readonly workloads?: readonly Resource[]; readonly extra?: readonly Resource[] };
+type Parts = {
+  readonly targets?: readonly Resource[];
+  readonly workloads?: readonly Resource[];
+  readonly extra?: readonly Resource[];
+};
 const render = ({
   targets = [configMap('bff-config-5h7k9'), configMap('web-config-8c2m4'), productionSecret],
   workloads = [bff(), migrate, web],
@@ -148,10 +155,9 @@ describe('이름은 정확히 같아야 한다', () => {
 
 describe('종류가 같아야 한다', () => {
   test('Secret 참조를 같은 이름 ConfigMap이 풀지 못한다', () => {
-    expectErrors(
-      run(render({ workloads: [bffWithEnvFrom([fromSecret('bff-config-5h7k9')]), migrate, web] })),
-      [missingInBff('envFrom[0].secretRef', 'Secret', 'bff-config-5h7k9')],
-    );
+    expectErrors(run(render({ workloads: [bffWithEnvFrom([fromSecret('bff-config-5h7k9')]), migrate, web] })), [
+      missingInBff('envFrom[0].secretRef', 'Secret', 'bff-config-5h7k9'),
+    ]);
   });
 
   test('ConfigMap 참조를 같은 이름 ExternalSecret 산출 Secret이 풀지 못한다', () => {
@@ -163,13 +169,23 @@ describe('종류가 같아야 한다', () => {
   const configMapProduct = externalSecret('bff-settings', { manifest: { apiVersion: 'v1', kind: 'ConfigMap' } });
   test('manifest가 v1 ConfigMap이면 configMapRef로 풀린다', () => {
     expectPassed(
-      run(render({ workloads: [bffWithEnvFrom([...bffEnvFrom, fromConfigMap('bff-settings')]), migrate, web], extra: [configMapProduct] })),
+      run(
+        render({
+          workloads: [bffWithEnvFrom([...bffEnvFrom, fromConfigMap('bff-settings')]), migrate, web],
+          extra: [configMapProduct],
+        }),
+      ),
     );
   });
 
   test('manifest가 v1 ConfigMap이면 secretRef로 풀리지 않는다', () => {
     expectErrors(
-      run(render({ workloads: [bffWithEnvFrom([...bffEnvFrom, fromSecret('bff-settings')]), migrate, web], extra: [configMapProduct] })),
+      run(
+        render({
+          workloads: [bffWithEnvFrom([...bffEnvFrom, fromSecret('bff-settings')]), migrate, web],
+          extra: [configMapProduct],
+        }),
+      ),
       [missingInBff('envFrom[2].secretRef', 'Secret', 'bff-settings')],
     );
   });
@@ -177,15 +193,25 @@ describe('종류가 같아야 한다', () => {
   test('manifest가 ConfigMap·Secret이 아니면 어느 참조도 풀지 못한다', () => {
     const product = externalSecret('bff-app', { manifest: { apiVersion: 'argoproj.io/v1alpha1', kind: 'Application' } });
     expectErrors(
-      run(render({ workloads: [bffWithEnvFrom([fromConfigMap('bff-app'), fromSecret('bff-app')]), migrate, web], extra: [product] })),
-      [missingInBff('envFrom[0].configMapRef', 'ConfigMap', 'bff-app'), missingInBff('envFrom[1].secretRef', 'Secret', 'bff-app')],
+      run(
+        render({
+          workloads: [bffWithEnvFrom([fromConfigMap('bff-app'), fromSecret('bff-app')]), migrate, web],
+          extra: [product],
+        }),
+      ),
+      [
+        missingInBff('envFrom[0].configMapRef', 'ConfigMap', 'bff-app'),
+        missingInBff('envFrom[1].secretRef', 'Secret', 'bff-app'),
+      ],
     );
   });
 });
 
 describe('ExternalSecret 산출물', () => {
   const withSecret = (target: unknown, namespace?: string) =>
-    render({ targets: [configMap('bff-config-5h7k9'), configMap('web-config-8c2m4'), externalSecret('bff-secrets', target, namespace)] });
+    render({
+      targets: [configMap('bff-config-5h7k9'), configMap('web-config-8c2m4'), externalSecret('bff-secrets', target, namespace)],
+    });
   const unresolved = [
     missingInBff('envFrom[1].secretRef', 'Secret', 'bff-secrets'),
     missing('Job tooday/bff-migrate', `${bffWhere}.envFrom[1].secretRef`, 'Secret', 'bff-secrets'),
@@ -254,9 +280,14 @@ describe('ExternalSecret 산출물', () => {
   });
 
   test('manifest가 v1 ConfigMap이어도 creationPolicy Merge면 만들지 않는다', () => {
-    const product = externalSecret('bff-settings', { manifest: { apiVersion: 'v1', kind: 'ConfigMap' }, creationPolicy: 'Merge' });
+    const product = externalSecret('bff-settings', {
+      manifest: { apiVersion: 'v1', kind: 'ConfigMap' },
+      creationPolicy: 'Merge',
+    });
     expectErrors(
-      run(render({ workloads: [bffWithEnvFrom([...bffEnvFrom, fromConfigMap('bff-settings')]), migrate, web], extra: [product] })),
+      run(
+        render({ workloads: [bffWithEnvFrom([...bffEnvFrom, fromConfigMap('bff-settings')]), migrate, web], extra: [product] }),
+      ),
       [missingInBff('envFrom[2].configMapRef', 'ConfigMap', 'bff-settings')],
     );
   });
@@ -279,7 +310,12 @@ describe('optional 값과 무관하게 대상이 있어야 한다', () => {
 });
 
 type Target = 'ConfigMap' | 'Secret';
-type Place = { readonly name: string; readonly target: Target; readonly podSpec: (ref: string) => Resource; readonly where: string };
+type Place = {
+  readonly name: string;
+  readonly target: Target;
+  readonly podSpec: (ref: string) => Resource;
+  readonly where: string;
+};
 
 const extraContainer = (rest: Resource) => container('extra', rest);
 const containerPlaces = (list: string, index: number): Place[] => {
@@ -331,13 +367,15 @@ const podPlaces: Place[] = [
   {
     name: 'projected configMap.name',
     target: 'ConfigMap',
-    podSpec: (ref) => bffPodSpec({ volumes: [tmpVolume, { name: 'extra', projected: { sources: [{ configMap: { name: ref } }] } }] }),
+    podSpec: (ref) =>
+      bffPodSpec({ volumes: [tmpVolume, { name: 'extra', projected: { sources: [{ configMap: { name: ref } }] } }] }),
     where: 'spec.template.spec.volumes[1].projected.sources[0].configMap',
   },
   {
     name: 'projected secret.name',
     target: 'Secret',
-    podSpec: (ref) => bffPodSpec({ volumes: [tmpVolume, { name: 'extra', projected: { sources: [{ secret: { name: ref } }] } }] }),
+    podSpec: (ref) =>
+      bffPodSpec({ volumes: [tmpVolume, { name: 'extra', projected: { sources: [{ secret: { name: ref } }] } }] }),
     where: 'spec.template.spec.volumes[1].projected.sources[0].secret',
   },
   {
@@ -431,9 +469,12 @@ describe('모르는 것은 거부한다', () => {
     ['csi', { driver: 'secrets-store.csi.k8s.io', nodePublishSecretRef: { name: 'bff-secrets' } }],
     ['hostPath', { path: '/' }],
   ])('볼륨 원천 %s', (key, value) => {
-    expectErrors(run(render({ workloads: [bff(bffPodSpec({ volumes: [tmpVolume, { name: 'extra', [key]: value }] })), migrate, web] })), [
-      `Deployment tooday/bff: spec.template.spec.volumes[1].${key}: 설정·비밀을 참조하는지 정해지지 않은 키다(허용: ${volumeAllowed}) — ${widen}`,
-    ]);
+    expectErrors(
+      run(render({ workloads: [bff(bffPodSpec({ volumes: [tmpVolume, { name: 'extra', [key]: value }] })), migrate, web] })),
+      [
+        `Deployment tooday/bff: spec.template.spec.volumes[1].${key}: 설정·비밀을 참조하는지 정해지지 않은 키다(허용: ${volumeAllowed}) — ${widen}`,
+      ],
+    );
   });
 
   test('projected 원천 clusterTrustBundle', () => {
@@ -446,16 +487,24 @@ describe('모르는 것은 거부한다', () => {
 
   test('valueFrom fileKeyRef', () => {
     const env = [{ name: 'A', valueFrom: { fileKeyRef: { volumeName: 'tmp', path: 'a.env', key: 'A' } } }];
-    expectErrors(run(render({ workloads: [bff(bffPodSpec({ containers: [container('bff', { envFrom: bffEnvFrom, env })] })), migrate, web] })), [
-      `Deployment tooday/bff: ${bffWhere}.env[0].valueFrom.fileKeyRef: 설정·비밀을 참조하는지 정해지지 않은 키다` +
-        `(허용: configMapKeyRef, secretKeyRef, fieldRef, resourceFieldRef) — ${widen}`,
-    ]);
+    expectErrors(
+      run(
+        render({ workloads: [bff(bffPodSpec({ containers: [container('bff', { envFrom: bffEnvFrom, env })] })), migrate, web] }),
+      ),
+      [
+        `Deployment tooday/bff: ${bffWhere}.env[0].valueFrom.fileKeyRef: 설정·비밀을 참조하는지 정해지지 않은 키다` +
+          `(허용: configMapKeyRef, secretKeyRef, fieldRef, resourceFieldRef) — ${widen}`,
+      ],
+    );
   });
 
   test('envFrom 모르는 키', () => {
-    expectErrors(run(render({ workloads: [bffWithEnvFrom([...bffEnvFrom, { secretKeyRef: { name: 'bff-secrets' } }]), migrate, web] })), [
-      `Deployment tooday/bff: ${bffWhere}.envFrom[2].secretKeyRef: 설정·비밀을 참조하는지 정해지지 않은 키다(허용: configMapRef, secretRef, prefix) — ${widen}`,
-    ]);
+    expectErrors(
+      run(render({ workloads: [bffWithEnvFrom([...bffEnvFrom, { secretKeyRef: { name: 'bff-secrets' } }]), migrate, web] })),
+      [
+        `Deployment tooday/bff: ${bffWhere}.envFrom[2].secretKeyRef: 설정·비밀을 참조하는지 정해지지 않은 키다(허용: configMapRef, secretRef, prefix) — ${widen}`,
+      ],
+    );
   });
 });
 
@@ -482,14 +531,26 @@ describe('모양', () => {
       { containers: container('bff') },
       'spec.template.spec.containers가 배열이어야 한다(지금: {"name":"bff","image":"tooday-bff"})',
     ],
-    ['volumes가 배열 아님', { volumes: tmpVolume }, 'spec.template.spec.volumes가 배열이어야 한다(지금: {"name":"tmp","emptyDir":{}})'],
+    [
+      'volumes가 배열 아님',
+      { volumes: tmpVolume },
+      'spec.template.spec.volumes가 배열이어야 한다(지금: {"name":"tmp","emptyDir":{}})',
+    ],
     [
       'imagePullSecrets가 배열 아님',
       { imagePullSecrets: { name: 'pull' } },
       'spec.template.spec.imagePullSecrets가 배열이어야 한다(지금: {"name":"pull"})',
     ],
-    ['imagePullSecrets 항목이 문자열', { imagePullSecrets: ['pull'] }, 'spec.template.spec.imagePullSecrets[0]가 객체여야 한다(지금: "pull")'],
-    ['projected가 객체 아님', { volumes: [{ name: 'extra', projected: [] }] }, 'spec.template.spec.volumes[0].projected가 객체여야 한다(지금: [])'],
+    [
+      'imagePullSecrets 항목이 문자열',
+      { imagePullSecrets: ['pull'] },
+      'spec.template.spec.imagePullSecrets[0]가 객체여야 한다(지금: "pull")',
+    ],
+    [
+      'projected가 객체 아님',
+      { volumes: [{ name: 'extra', projected: [] }] },
+      'spec.template.spec.volumes[0].projected가 객체여야 한다(지금: [])',
+    ],
     [
       'configMapRef가 객체 아님',
       { containers: [container('bff', { envFrom: [{ configMapRef: 'bff-config-5h7k9' }] })] },
@@ -530,7 +591,12 @@ describe('오류를 모두 모은다', () => {
   test('둘째 워크로드만 나쁘다', () => {
     const badWeb = deployment('web', { containers: [container('web', { envFrom: [fromConfigMap('web-config')] })] });
     expectErrors(run(render({ workloads: [bff(), migrate, badWeb] })), [
-      missing('Deployment tooday/web', 'spec.template.spec.containers[0](web).envFrom[0].configMapRef', 'ConfigMap', 'web-config'),
+      missing(
+        'Deployment tooday/web',
+        'spec.template.spec.containers[0](web).envFrom[0].configMapRef',
+        'ConfigMap',
+        'web-config',
+      ),
     ]);
   });
 
