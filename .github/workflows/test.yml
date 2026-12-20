@@ -43,9 +43,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Measure biome format diff
-        run: bunx biome format --write scripts/ci/check-workload-config-references.test.ts scripts/ci/check-workload-config-references.ts scripts/ci/workloads.ts; git diff
-
       - name: Install kustomize
         working-directory: ${{ runner.temp }}
         run: |
@@ -70,9 +67,6 @@ jobs:
 
       - name: Render production overlay
         run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
-
-      - name: Measure rendered web containers
-        run: grep -n -B2 -A6 "measure-" "$RUNNER_TEMP/production.yaml"
 
       - name: BFF shutdown budget tests
         run: bun test ./scripts/ci/check-bff-shutdown-budget.test.ts
