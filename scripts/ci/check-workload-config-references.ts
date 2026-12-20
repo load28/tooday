@@ -189,11 +189,14 @@ const manifestKindOf = (manifest: unknown): ManifestKind => {
   return { error: `spec.target.manifest가 apiVersion·kind가 비어 있지 않은 문자열인 객체여야 한다(지금: ${shown(manifest)})` };
 };
 
+const objectOrEmpty = (value: unknown): Fields | undefined => (value === undefined ? {} : fields(value));
+
 const policyList = [...creatingPolicies, ...nonCreatingPolicies].filter((policy) => policy !== undefined).join('·');
 
 const externalSecretProduct = (resource: Fields): Produced => {
-  const spec = fields(resource.spec) ?? {};
-  const target = spec.target === undefined ? {} : fields(spec.target);
+  const spec = objectOrEmpty(resource.spec);
+  if (spec === undefined) return { product: undefined, errors: [`spec이 객체여야 한다(지금: ${shown(resource.spec)})`] };
+  const target = objectOrEmpty(spec.target);
   if (target === undefined) return { product: undefined, errors: [`spec.target이 객체여야 한다(지금: ${shown(spec.target)})`] };
   const name = target.name === undefined ? metadataOf(resource).name : target.name;
   const manifestKind = manifestKindOf(target.manifest);

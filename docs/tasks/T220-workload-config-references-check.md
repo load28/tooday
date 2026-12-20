@@ -41,7 +41,7 @@ YAML 읽기·종류 판정은 `rendered-manifest.ts`, 모르는 키·`widen`은 
   ExternalSecret 산출물은 (ExternalSecret의 namespace, `spec.target.name` 없으면 `metadata.name`)이고, 종류는 `spec.target.manifest`의 apiVersion·kind, 없으면 v1 Secret이다.
   산출물이 v1 ConfigMap이면 ConfigMap 집합에 들고, v1 ConfigMap·Secret이 아니면 어느 집합에도 들지 않는다.
   `creationPolicy`가 없거나 Owner·Orphan·CreateOrMerge면 산출물로 세고, Merge·None이면 세지 않는다(같은 이름 대상이 렌더에 따로 있어야 한다). 그 밖의 값은 오류다.
-  `target`·`target.name`·`manifest` 모양이 틀려도 오류다.
+  `spec`·`target`·`target.name`·`manifest` 모양이 틀려도 오류다(`spec`·`target`은 없으면 빈 객체, 있으면 객체여야 한다).
 - **참조 수집(허용 목록, 모르는 키는 거부)**: 파드 spec의 `containers`·`initContainers`·`ephemeralContainers` 각각의
   `envFrom[]`(configMapRef, secretRef, prefix), `env[].valueFrom`(configMapKeyRef, secretKeyRef, fieldRef, resourceFieldRef),
   파드의 `volumes[]` 원천(configMap `.name`, secret `.secretName`, projected `sources[]`의 configMap·secret `.name`·downwardAPI·serviceAccountToken, emptyDir, downwardAPI),
@@ -71,7 +71,7 @@ YAML 읽기·종류 판정은 `rendered-manifest.ts`, 모르는 키·`widen`은 
 
 - 2026-12-20: 아키텍처 설계(71회차 PR 1)를 main 코드·kubernetes/website·kustomize v5.7.0·external-secrets 원문과 대조했다.
   `creationPolicy` Merge·None은 Secret을 만들지 않는데 설계가 이를 보지 않아 거짓 통과가 나는 점을 보고했고, 아키텍처가 받아들여 규칙을 더했다. 나머지는 동의했다.
-- 2026-12-20: 구현. 새 테스트 136 pass, T218 테스트 무수정 61 pass. 저장소 안에서 검사 변이 10개가 모두 테스트에서 실패했다.
+- 2026-12-20: 구현. 새 테스트 132 pass(처음 보고에 136으로 잘못 적었다), T218 테스트 무수정 61 pass. 저장소 안에서 검사 변이 10개가 모두 테스트에서 실패했다.
 
   | 변이 | 실패 수 |
   | --- | --- |
@@ -96,3 +96,8 @@ YAML 읽기·종류 판정은 `rendered-manifest.ts`, 모르는 키·`widen`은 
   - (c) 임시 커밋 159bff6: production ExternalSecret `target.name`을 `bff-secrets-v2`로 바꿨다. 새 검사 단계만 실패했다(같은 두 줄, `bff-secrets`가 없음).
     https://github.com/load28/tooday/actions/runs/50576690107/job/156060565363
   - Biome 포맷은 (d) 커밋의 임시 단계(`bun install` 뒤 `biome format --write` + `git diff`)가 낸 diff를 그대로 적용했다.
+- 2026-12-20: 리뷰·아키텍처 대조(PR #234 코멘트) 세 건을 반영했다.
+  (1) `spec`이 객체가 아닌 ExternalSecret을 빈 spec으로 읽어 `metadata.name` Secret을 산출물로 셌다(`spec: "broken"` + secretRef가 통과). `spec`도 `spec.target`과 같은 규칙(없으면 빈 객체, 있으면 객체)으로 읽고, 아니면 오류를 내고 산출물로 세지 않는다. 테스트: spec 문자열·배열·null.
+  (2) `creationPolicy` 오류 행에 `""`·`" Owner"`를 더했다(ESO CRD 열거값에 없다, `externalsecret_types.go` 40행).
+  (3) 테스트 수를 실제 수로 고쳤다. 반영 뒤 새 테스트 137 pass, T218 61 pass.
+  변이: 비객체 spec을 빈 spec으로 읽기 3 fail, `""`를 `undefined`로 보고 Owner로 세기 1 fail(`""` 행), creationPolicy를 trim 뒤 비교 1 fail(`" Owner"` 행).

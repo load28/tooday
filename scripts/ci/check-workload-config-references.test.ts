@@ -256,6 +256,18 @@ describe('ExternalSecret 산출물', () => {
   });
 
   test.each([
+    ['문자열', 'broken'],
+    ['배열', [{ target: { name: 'bff-secrets' } }]],
+    ['null', null],
+  ])('spec이 %s이면 오류', (_, spec) => {
+    const broken = resource('external-secrets.io/v1', 'ExternalSecret', 'bff-secrets', { spec });
+    expectErrors(run(render({ targets: [configMap('bff-config-5h7k9'), configMap('web-config-8c2m4'), broken] })), [
+      `ExternalSecret tooday/bff-secrets: spec이 객체여야 한다(지금: ${JSON.stringify(spec)})`,
+      ...unresolved,
+    ]);
+  });
+
+  test.each([
     ['kind 없음', { apiVersion: 'v1' }],
     ['apiVersion 빈 문자열', { apiVersion: '', kind: 'Secret' }],
     ['문자열', 'v1/Secret'],
@@ -292,7 +304,7 @@ describe('ExternalSecret 산출물', () => {
     );
   });
 
-  test.each([['owner'], ['OWNER'], [5], [null]])('creationPolicy %p는 오류', (creationPolicy) => {
+  test.each([['owner'], ['OWNER'], [''], [' Owner'], [5], [null]])('creationPolicy %p는 오류', (creationPolicy) => {
     expectErrors(run(withSecret({ name: 'bff-secrets', creationPolicy })), [
       `ExternalSecret tooday/bff-secrets: spec.target.creationPolicy 값이 정확히 Owner·Orphan·CreateOrMerge·Merge·None 중 하나이거나 없어야 한다(지금: ${JSON.stringify(creationPolicy)})`,
       ...unresolved,
