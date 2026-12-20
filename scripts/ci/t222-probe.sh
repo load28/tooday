@@ -1,0 +1,69 @@
+set +e
+cd "$GITHUB_WORKSPACE/deploy/terraform"
+echo "=== (e) terraform providers"
+terraform providers
+echo "=== (d) index.yaml"
+for spec in "https://aws.github.io/eks-charts aws-load-balancer-controller 3.8.0" "https://charts.external-secrets.io external-secrets 3.0.0" "https://kubernetes-sigs.github.io/metrics-server metrics-server 3.13.1" "https://argoproj.github.io/argo-helm argo-cd 9.1.5"; do
+  set -- $spec
+  curl -sSfL "$1/index.yaml" -o "$RUNNER_TEMP/idx.yaml"
+  echo "--- $2 generated $(yq '.generated' "$RUNNER_TEMP/idx.yaml")"
+  yq -r ".entries[\"$2\"][:4][] | [.version, .appVersion, (.kubeVersion // \"-\"), .created, .digest] | join(\" \")" "$RUNNER_TEMP/idx.yaml"
+  echo "chosen:"; yq -r ".entries[\"$2\"][] | select(.version == \"$3\") | [.version, .appVersion, (.kubeVersion // \"-\"), .created, .digest, .urls[0]] | join(\" \")" "$RUNNER_TEMP/idx.yaml"
+done
+run_mutation() {
+  name="$1"; shift
+  rm -rf "$RUNNER_TEMP/mut"; cp -r "$GITHUB_WORKSPACE/deploy/terraform" "$RUNNER_TEMP/mut"
+  ( cd "$RUNNER_TEMP/mut" && python3 -c "$1" ) || { echo "MUTATION $name: edit failed"; return; }
+  shift
+  ( cd "$RUNNER_TEMP/mut" && eval "$@" ) > "$RUNNER_TEMP/mut.log" 2>&1
+  code=$?
+  echo "MUTATION $name exit=$code"; tail -15 "$RUNNER_TEMP/mut.log"
+}
+sub='import re,sys
+def sub(p,a,b,n=1):
+    s=open(p).read()
+    assert s.count(a)>=1,(p,a)
+    open(p,"w").write(s.replace(a,b,n))
+'
+P=.tflint.d/policies/helm_release_version.rego
+echo "=== (b) argocd default 9.1 -> Lint"
+run_mutation argocd-default-9.1 "$sub
+sub('variables.tf','default     = \"9.1.5\"','default     = \"9.1\"')" "tflint --format=compact"
+echo "=== (c) count=0 release without version -> Lint"
+run_mutation count0-no-version "$sub
+open('addons.tf','a').write('\nresource \"helm_release\" \"probe\" {\n  count     = 0\n  name      = \"probe\"\n  chart     = \"probe\"\n}\n')" "tflint --format=compact"
+echo "=== (c2) unchanged lint"
+run_mutation none "$sub" "tflint --format=compact"
+echo "=== (f) policy test mutations"
+run_mutation unchanged-tests "$sub" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation expand-mode "$sub
+sub('$P','{\"expand_mode\": \"none\"}','{\"expand_mode\": \"expand\"}')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-unknown-rule "$sub
+sub('$P','\trelease.config.version.unknown\n\tissue','\tfalse\n\tissue')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-caret "$sub
+sub('addons.tf','\"^(0|','\"(0|')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-dollar "$sub
+sub('addons.tf',')*))?\$\"',')*))?\"')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation missing-pattern-passes "$sub
+sub('$P','\tcount(chart_version_pattern_locals) == 0\n','\tcount(chart_version_pattern_locals) == 0\n\tfalse\n')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation unbound-pattern "$sub
+sub('$P','\tpattern := chart_version_pattern\n','')
+sub('$P','regex.match(pattern,','regex.match(chart_version_pattern,')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-null-rule "$sub
+sub('$P','\tis_null(release.config.version.value)\n','\tfalse\n')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-missing-rule "$sub
+sub('$P','\tnot \"version\" in object.keys(release.config)\n','\tfalse\n')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+run_mutation drop-is-valid "$sub
+sub('$P','\tregex.is_valid(local.expr.value)\n','')" "TFLINT_OPA_TEST=1 tflint --format=compact"
+echo "=== (g) tftest mutations"
+run_mutation drop-validation "$sub
+s=open('variables.tf').read(); import re
+s=re.sub(r'\n  validation \{\n    condition     = can\(regex\(local.chart_version_pattern.*?\n  \}\n','\n',s,flags=re.S); open('variables.tf','w').write(s)
+assert 'chart_version_pattern' not in s" "terraform test -filter=tests/chart_versions.tftest.hcl"
+run_mutation unanchored-validation "$sub
+sub('variables.tf','can(regex(local.chart_version_pattern, var.argocd_chart_version))','can(regex(\"[0-9]+\\\\\\\\.[0-9]+\\\\\\\\.[0-9]+\", var.argocd_chart_version))')" "terraform test -filter=tests/chart_versions.tftest.hcl"
+run_mutation no-dollar-validation "$sub
+sub('addons.tf',')*))?\$\"',')*))?\"')" "terraform test -filter=tests/chart_versions.tftest.hcl"
+echo "=== timing"
+time terraform test -filter=tests/chart_versions.tftest.hcl
+exit 0

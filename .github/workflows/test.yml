@@ -263,3 +263,6 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
+
+      - name: PROBE T222
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/t222-probe.sh"
