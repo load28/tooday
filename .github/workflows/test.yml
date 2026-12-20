@@ -218,6 +218,21 @@ jobs:
           TFLINT_OPA_TEST: '1'
         run: tflint --format=compact
 
+      - name: PROBE T222 sensitive mutation
+        run: |
+          python3 - <<'PY'
+          p = '.tflint.d/policies/helm_release_version.rego'
+          s = open(p).read()
+          old = '\trelease.config.version.unknown\n'
+          assert s.count(old) == 1
+          open(p, 'w').write(s.replace(old, old + '\tnot release.config.version.sensitive\n'))
+          PY
+          git diff --stat
+          set +e
+          TFLINT_OPA_TEST=1 tflint --format=compact
+          echo "MUTATION sensitive-not-unknown exit=$?"
+          git checkout -- .tflint.d
+
       - name: Lint (tflint)
         run: tflint --format=compact
 
