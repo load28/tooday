@@ -228,3 +228,29 @@ test_invalid_regex_pattern_is_reported if {
 	messages_of(issues) == {unusable_pattern_message}
 	count(issues) == 1
 }
+
+sensitive_version_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
+variable "secret_range" {
+  default   = "~1.2.3"
+  sensitive = true
+}
+
+variable "secret_exact" {
+  default   = "1.2.3"
+  sensitive = true
+}
+
+resource "helm_release" "secret_range" {
+  version = var.secret_range
+}
+
+resource "helm_release" "secret_exact" {
+  version = var.secret_exact
+}`})
+
+test_review_probe_sensitive_versions_are_unknown if {
+	issues := deny_helm_release_chart_version with terraform.resources as sensitive_version_resources
+	messages_of(issues) == {unknown_version_message}
+	lines_of(issues) == {13, 17}
+	count(issues) == 2
+}
