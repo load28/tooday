@@ -86,6 +86,12 @@ jobs:
       - name: Argo CD resource annotations (rendered production overlay)
         run: bun scripts/ci/check-argocd-resource-annotations.ts "$RUNNER_TEMP/production.yaml"
 
+      - name: Argo CD sync order tests
+        run: bun test ./scripts/ci/check-argocd-sync-order.test.ts
+
+      - name: Argo CD sync order (rendered production overlay)
+        run: bun scripts/ci/check-argocd-sync-order.ts "$RUNNER_TEMP/production.yaml"
+
       - name: Typecheck
         run: bun run typecheck
 

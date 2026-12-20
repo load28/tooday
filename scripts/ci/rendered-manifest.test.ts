@@ -8,6 +8,7 @@ const renderedChecks = [
   'check-bff-shutdown-budget.ts',
   'check-alb-request-validation.ts',
   'check-argocd-resource-annotations.ts',
+  'check-argocd-sync-order.ts',
 ];
 
 type Step = { name?: string; run?: string };
