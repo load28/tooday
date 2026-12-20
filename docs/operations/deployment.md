@@ -86,6 +86,13 @@ CI(`scripts/ci/check-argocd-sync-order.ts`)는 렌더한 production 매니페스
 워크로드 종류(`Deployment`·`ReplicaSet`·`StatefulSet`·`DaemonSet`·`Job`·`CronJob`·`Pod`·`ReplicationController`)나 단계 종류 이름이 단계 표의 apiVersion·kind와 다르면 실패한다.
 그 밖의 종류(Service·HPA·PDB·NetworkPolicy·Ingress·Namespace)의 웨이브, 같은 웨이브 안 순서, 클러스터에서 바꾼 리소스는 확인하지 않는다.
 
+CI(`scripts/ci/check-workload-config-references.ts`)는 같은 렌더에서 모든 파드 템플릿(위 워크로드 종류)의 ConfigMap·Secret 참조가 렌더 안의 대상으로 풀리는지도 확인한다(T220).
+`containers`·`initContainers`·`ephemeralContainers`의 `envFrom`·`env[].valueFrom`, 파드의 `volumes`(configMap·secret·projected)와 `imagePullSecrets`가 가리키는 이름이
+같은 namespace의 `v1` `ConfigMap`·`Secret` 또는 ExternalSecret 산출물(`spec.target.name`, 없으면 `metadata.name`. 종류는 `spec.target.manifest`, 없으면 Secret. `creationPolicy` `Merge`·`None`은 만들지 않으므로 세지 않는다)과 종류·이름까지 정확히 같아야 하고, `optional`이어도 같다.
+kustomize는 생성기 이름을 아는 경로(`initContainers` 포함)에서만 해시 이름으로 바꾸고 `ephemeralContainers`에서는 바꾸지 않으므로, 그곳에 base 이름을 쓰면 이 검사가 실패한다.
+검사의 종류 표나 참조 키 허용 목록 밖의 것(다른 볼륨 원천, `fileKeyRef` 등)은 실패한다. 참조한 키가 ConfigMap·Secret 안에 있는지(`configMapKeyRef.key` 등),
+ExternalSecret이 가져올 Secret 키, 클러스터에서 따로 만든 객체, ServiceAccount 참조는 확인하지 않는다.
+
 ## BFF Pod 종료 시간 (T209)
 
 BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE 닫기 →

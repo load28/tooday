@@ -1,8 +1,8 @@
 # T220 — 렌더한 워크로드가 참조하는 ConfigMap·Secret이 렌더에 있는지 CI에서 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -57,11 +57,11 @@ YAML 읽기·종류 판정은 `rendered-manifest.ts`, 모르는 키·`widen`은 
 
 ## 완료 기준
 
-- [ ] 지금 production 렌더가 통과한다(CI 실측, 실제 해시 이름)
-- [ ] base `bff.yaml` secretRef 이름을 바꾸면 kustomize build는 성공하고 새 검사만 실패한다(CI 임시 커밋)
-- [ ] ExternalSecret `target.name`을 바꾸면 새 검사가 실패한다(CI 임시 커밋)
-- [ ] base 이름으로 쓴 initContainers 참조는 kustomize가 해시 이름으로 바꿔 통과한다(CI 임시 커밋)
-- [ ] 새 테스트·T218 테스트 통과, 절반만 고친 변이에서 테스트가 실패한다
+- [x] 지금 production 렌더가 통과한다(CI 실측, 실제 해시 이름)
+- [x] base `bff.yaml` secretRef 이름을 바꾸면 kustomize build는 성공하고 새 검사만 실패한다(CI 임시 커밋)
+- [x] ExternalSecret `target.name`을 바꾸면 새 검사가 실패한다(CI 임시 커밋)
+- [x] base 이름으로 쓴 initContainers 참조는 kustomize가 해시 이름으로 바꿔 통과하고, ephemeralContainers 참조는 바꾸지 않아 실패한다(CI 임시 커밋)
+- [x] 새 테스트·T218 테스트 통과, 절반만 고친 변이에서 테스트가 실패한다
 
 ## 대화 기록
 
@@ -71,3 +71,28 @@ YAML 읽기·종류 판정은 `rendered-manifest.ts`, 모르는 키·`widen`은 
 
 - 2026-12-20: 아키텍처 설계(71회차 PR 1)를 main 코드·kubernetes/website·kustomize v5.7.0·external-secrets 원문과 대조했다.
   `creationPolicy` Merge·None은 Secret을 만들지 않는데 설계가 이를 보지 않아 거짓 통과가 나는 점을 보고했고, 아키텍처가 받아들여 규칙을 더했다. 나머지는 동의했다.
+- 2026-12-20: 구현. 새 테스트 136 pass, T218 테스트 무수정 61 pass. 저장소 안에서 검사 변이 10개가 모두 테스트에서 실패했다.
+
+  | 변이 | 실패 수 |
+  | --- | --- |
+  | `initContainers`를 읽지 않음 | 8 |
+  | `ephemeralContainers`를 읽지 않음 | 8 |
+  | secret 볼륨을 `.name`으로 읽음 | 4 |
+  | `creationPolicy` Merge·None도 산출물로 셈 | 7 |
+  | `target.name`을 보지 않고 `metadata.name`만 | 4 |
+  | projected 볼륨을 읽지 않음 | 6 |
+  | 파드 spec 경로를 `spec.template.spec`로 고정 | 2 |
+  | namespace를 보지 않음 | 2 |
+  | `target.manifest`를 보지 않음 | 6 |
+  | 볼륨 원천 허용 목록 삭제 | 3 |
+- 2026-12-20: CI 실측(PR #234). 작업 환경에는 kustomize·biome가 없어 모두 CI에서 했다. 임시 커밋은 각각 바로 되돌렸고 main과 비교한 `deploy/` diff는 없다.
+  - (a) 첫 커밋의 실제 production 렌더 통과: `리소스 15개 중 파드 템플릿 3개(Deployment tooday/bff, Deployment tooday/web, Job tooday/bff-migrate)의 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ConfigMap tooday/bff-config-b9hbmt7f5b, Secret tooday/bff-secrets, ConfigMap tooday/web-config-h7h22m2gdm`.
+    https://github.com/load28/tooday/actions/runs/50575380137/job/156056483675
+  - (d) 임시 커밋 9b2f907: base `web.yaml`에 `initContainers`·`ephemeralContainers`를 더하고 둘 다 base 이름 `web-config`를 `configMapRef`로 읽게 했다.
+    렌더에서 `initContainers`는 `web-config-h7h22m2gdm`으로 바뀌었고 `ephemeralContainers`는 `web-config` 그대로였다. 새 검사는 ephemeralContainers 한 줄만 오류였다.
+    https://github.com/load28/tooday/actions/runs/50575682103/job/156057421401
+  - (b) 임시 커밋 f3a92f9: base `bff.yaml`·`bff-migrate-job.yaml`의 `secretRef`를 `bff-secret`으로 바꿨다. kustomize build는 성공했고 새 검사 단계만 실패했다(Deployment bff, Job bff-migrate 두 줄).
+    https://github.com/load28/tooday/actions/runs/50575784727/job/156057823043
+  - (c) 임시 커밋 159bff6: production ExternalSecret `target.name`을 `bff-secrets-v2`로 바꿨다. 새 검사 단계만 실패했다(같은 두 줄, `bff-secrets`가 없음).
+    https://github.com/load28/tooday/actions/runs/50576690107/job/156060565363
+  - Biome 포맷은 (d) 커밋의 임시 단계(`bun install` 뒤 `biome format --write` + `git diff`)가 낸 diff를 그대로 적용했다.
