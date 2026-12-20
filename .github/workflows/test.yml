@@ -74,6 +74,12 @@ jobs:
       - name: ALB request validation (rendered production overlay)
         run: bun scripts/ci/check-alb-request-validation.ts "$RUNNER_TEMP/production.yaml"
 
+      - name: Argo CD resource annotations tests
+        run: bun test ./scripts/ci/check-argocd-resource-annotations.test.ts
+
+      - name: Argo CD resource annotations (rendered production overlay)
+        run: bun scripts/ci/check-argocd-resource-annotations.ts "$RUNNER_TEMP/production.yaml"
+
       - name: Typecheck
         run: bun run typecheck
 

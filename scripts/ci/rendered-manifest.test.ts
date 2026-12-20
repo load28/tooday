@@ -4,7 +4,11 @@ import { join } from 'node:path';
 
 const repo = join(import.meta.dir, '../..');
 const renderedFile = '"$RUNNER_TEMP/production.yaml"';
-const renderedChecks = ['check-bff-shutdown-budget.ts', 'check-alb-request-validation.ts'];
+const renderedChecks = [
+  'check-bff-shutdown-budget.ts',
+  'check-alb-request-validation.ts',
+  'check-argocd-resource-annotations.ts',
+];
 
 type Step = { name?: string; run?: string };
 const checksSteps = (): Step[] => {
@@ -22,7 +26,7 @@ describe('렌더 결과 읽기', () => {
     expect(readers).toEqual(['rendered-manifest.ts']);
   });
 
-  test('CI checks job은 한 번 렌더한 파일을 두 검사에 준다', () => {
+  test('CI checks job은 한 번 렌더한 파일을 모든 렌더 검사에 준다', () => {
     const runs = checksSteps().map(({ run }) => run?.trim() ?? '');
     const render = runs.indexOf(`kustomize build deploy/k8s/overlays/production > ${renderedFile}`);
     expect(render).toBeGreaterThanOrEqual(0);

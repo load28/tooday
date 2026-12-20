@@ -7,6 +7,11 @@ export const fields = (value: unknown): Fields | undefined =>
 
 export const metadataOf = (resource: Fields): Fields => fields(resource.metadata) ?? {};
 
+export const nameOf = (resource: Fields): string => {
+  const { namespace, name } = metadataOf(resource);
+  return namespace === undefined ? String(name) : `${String(namespace)}/${String(name)}`;
+};
+
 export const renderedManifestArgument = (): string => {
   const input = process.argv[2];
   if (input === undefined) {
