@@ -248,6 +248,13 @@ jobs:
       - name: Module call file (terraform-config-inspect)
         run: bun ../../scripts/ci/check-terraform-module-call-file.ts "$RUNNER_TEMP/config-inspect.json"
 
+      - name: Kubernetes version binding check tests
+        working-directory: .
+        run: bun test ./scripts/ci/check-kubernetes-version-binding.test.ts
+
+      - name: Kubernetes version binding (terraform-config-inspect)
+        run: bun ../../scripts/ci/check-kubernetes-version-binding.ts "$RUNNER_TEMP/config-inspect.json"
+
       - name: Validate (terraform validate)
         run: terraform validate
 

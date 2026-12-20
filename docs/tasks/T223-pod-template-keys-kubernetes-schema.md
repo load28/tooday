@@ -1,0 +1,74 @@
+# T223 — 렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전(1.33)의 스키마 안에 있는지 CI에서 검사한다
+
+- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 생성: 2026-12-20
+- 완료: -
+
+## 배경
+
+T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production 매니페스트에서 파드 템플릿의 ConfigMap·Secret 참조를 확인하지만,
+파드 spec·컨테이너에 쿠버네티스 API에 없는 키가 있어도 통과시킨다. 쿠버네티스 API 서버는 모르는 필드를 필드 검증 모드에 따라 버리거나
+거부하므로, 오타나 새 버전에만 있는 필드가 렌더에 들어가면 설정이 말없이 빠지거나 동기화가 실패한다. 71회차 마무리의 다음 후보
+"PodSpec·Container 키 허용 목록(1.33 태그)"을 72회차 아키텍처 설계가 이 태스크로 정했다.
+
+클러스터 버전은 `deploy/terraform/variables.tf` 19~23행 `kubernetes_version` 기본값 `"1.33"`이다.
+
+근거 원문(2026-12-20에 직접 열어 확인):
+
+| 위치 | 내용 |
+| --- | --- |
+| proxy.golang.org `k8s.io/api/@v/list` | v0.33 최신 패치는 v0.33.13(2026-06-12 태그) |
+| k8s.io/api v0.33.13 `core/v1/types.go` 2754행 `type Container struct` | json 필드 24개. v0.33.0과 파일이 바이트 단위로 같다 |
+| 같은 파일 3883행 `type PodSpec struct` | json 필드 40개 |
+| 같은 파일 4758행 `EphemeralContainerCommon` | Container와 같은 24개, `targetContainerName`은 `EphemeralContainer`에만 있다 |
+| k8s.io/api master `core/v1/types.go` | PodSpec에 `hostnameOverride`·`schedulingGroup`·`evictionResponders`·`podNetwork`, Container에 `restartPolicyRules`·`hostCgroupNamespace`가 더 있다(1.33에는 없다). `workloadRef`는 master에서도 주석 처리된 필드다(4885행) |
+| kubernetes v1.33.13 `pkg/apis/core/validation/validation.go` 6399·6409행 | `ValidatePodTemplateSpec`: 비지 않은 `spec.ephemeralContainers`는 Forbidden "ephemeral containers not allowed in pod template" |
+| 같은 파일 5179·5185행 | `ValidatePodCreate`: `ephemeralContainers`는 Forbidden "cannot be set on create". `pkg/registry/core/pod/strategy.go` 116행이 파드 생성에서 부른다 |
+| 같은 파일 6359~6371·6394행 | ReplicationController: `ValidatePodTemplateSpecForRC` → `ValidatePodTemplateSpec` |
+| v1.33.13 `pkg/apis/apps/validation/validation.go` 393·770~782행 | DaemonSet, Deployment·ReplicaSet(`ValidatePodTemplateSpecForReplicaSet`)이 `ValidatePodTemplateSpec`을 부른다 |
+| 같은 파일 53~74행 | StatefulSet의 `ValidatePodTemplateSpecForStatefulSet`은 `ValidatePodTemplateSpec` 호출이 주석 처리돼 있다(66~69행) |
+| v1.33.13 `pkg/controller/controller_utils.go` 582행, `pkg/controller/statefulset/stateful_set_utils.go` 522행 | StatefulSet 컨트롤러는 템플릿 spec을 그대로 복사해 파드를 만든다 → 위 `ValidatePodCreate`가 거부한다 |
+| v1.33.13 `pkg/apis/batch/validation/validation.go` 276·762·846행 | Job은 `ValidatePodTemplateSpec`을, CronJob은 `ValidateJobTemplateSpec` → `validateJobSpec`으로 같은 함수를 부른다 |
+
+그래서 T220 검사의 워크로드 8종 어디에서도 비지 않은 `ephemeralContainers`는 실행될 수 없다. T220이 그 항목의 참조까지 읽던 분기는
+도달할 수 없는 경우를 다루고 있었다.
+
+## 작업 내용
+
+목적 하나: 렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 PodSpec·Container 스키마 안에 있다.
+
+1. `scripts/ci/pod-spec-fields.ts`(새): `{ kubernetesVersion: '1.33', source: 'k8s.io/api v0.33.13 core/v1/types.go', podSpec: [40개], container: [24개] }`.
+   필드 순서는 types.go 순서 그대로다. 출처는 주석이 아니라 데이터 필드로 둔다.
+2. `check-workload-config-references.ts`:
+   - 파드 spec 키 ⊆ `podSpec`, `containers`·`initContainers` 항목 키 ⊆ `container`. 대소문자·공백까지 정확히 비교한다. 오류는 위치마다 모은다.
+   - `ephemeralContainers`는 없거나 빈 배열이어야 한다. 비지 않으면 오류, 배열이 아니면 형태 오류.
+   - 그래서 참조를 읽는 컨테이너 목록에서 `ephemeralContainers`를 뺀다(도달할 수 없는 분기 제거).
+   - 통과 줄에 "키가 쿠버네티스 1.33 스키마(출처) 안에 있고"를 더한다.
+3. `scripts/ci/check-kubernetes-version-binding.ts`(새) + 테스트: terraform-config-inspect JSON의 `variables.kubernetes_version.default`가
+   `pod-spec-fields.ts`의 `kubernetesVersion`과 정확히 같은 문자열이어야 한다. 표와 클러스터 버전이 따로 움직이지 않게 묶는다.
+   T213·T217의 `readConfigInspect`를 함께 쓴다.
+4. `test.yml` terraform job: "Module call file" 단계 뒤에 테스트 단계와 검사 단계.
+5. `docs/operations/deployment.md` T220 문단 뒤에 범위 문단. T220 문단의 `ephemeralContainers` 언급과 kustomize 해시 이름 문장은 도달할 수
+   없게 됐으므로 뺀다.
+
+### 한계
+
+- 키 이름만 본다. 값의 타입·허용 값, 중첩 객체(`securityContext`·`resources` 등) 안의 키는 보지 않는다.
+- 기능 게이트로 켜고 끄는 필드는 1.33 스키마에 있으면 통과한다(게이트 상태는 보지 않는다).
+- 바인딩 검사는 변수의 기본값만 본다. tfvars로 덮어쓴 버전은 보지 않는다.
+
+## 완료 기준
+
+- [ ] 로컬: `bun test ./scripts/ci/` 전체 통과
+- [ ] 로컬 변이가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
+- [ ] CI 임시 커밋 실측 (a)~(d)
+- [ ] CI: 되돌린 뒤 모든 job 초록
+
+## 대화 기록
+
+> **사용자**: 한회차 더해봐
+
+## 작업 로그
+
+- 2026-12-20: 위 원문을 raw.githubusercontent.com·proxy.golang.org에서 직접 받아 행 번호와 필드 수를 확인했다. types.go의 struct 본문에서
+  json 태그를 뽑아 `pod-spec-fields.ts` 표와 순서까지 같음을 확인했다.

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { podSpecSchema } from './pod-spec-fields.ts';
 
 const script = join(import.meta.dir, 'check-workload-config-references.ts');
 const repo = join(import.meta.dir, '../..');
@@ -100,7 +101,7 @@ describe('통과', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toBe(
       `${file}: 리소스 12개 중 파드 템플릿 3개(Deployment tooday/bff, Job tooday/bff-migrate, Deployment tooday/web)의 ` +
-        '설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ' +
+        '키가 쿠버네티스 1.33 스키마(k8s.io/api v0.33.13 core/v1/types.go) 안에 있고 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ' +
         'ConfigMap tooday/bff-config-5h7k9, Secret tooday/bff-secrets, ConfigMap tooday/web-config-8c2m4\n',
     );
   });
@@ -400,7 +401,6 @@ const podPlaces: Place[] = [
 const places: Place[] = [
   ...containerPlaces('containers', 1),
   ...containerPlaces('initContainers', 0),
-  ...containerPlaces('ephemeralContainers', 0),
   ...podPlaces,
 ];
 
@@ -452,6 +452,101 @@ describe('워크로드 종류마다 자기 파드 spec 경로에서 읽는다', 
   ])('파드 spec 경로가 객체가 아니면 오류: %s', (_, rest) => {
     expectErrors(run(render({ extra: [resource('apps/v1', 'Deployment', 'w', rest)] })), [
       'Deployment tooday/w: spec.template.spec가 객체여야 한다',
+    ]);
+  });
+});
+
+const unknownKey = (where: string, type: string, key: string) =>
+  `Deployment tooday/bff: ${where}.${key}: 쿠버네티스 1.33 ${type}에 없는 키다(k8s.io/api v0.33.13 core/v1/types.go) — API 서버는 모르는 필드를 버리거나 거부한다`;
+const podWhere = 'spec.template.spec';
+
+describe('파드 spec 키는 쿠버네티스 1.33 PodSpec 표 안에 있어야 한다', () => {
+  test('표는 PodSpec 40개·Container 24개이고 중복이 없다', () => {
+    expect(podSpecSchema.podSpec).toHaveLength(40);
+    expect(podSpecSchema.container).toHaveLength(24);
+    expect(new Set(podSpecSchema.podSpec).size).toBe(40);
+    expect(new Set(podSpecSchema.container).size).toBe(24);
+  });
+
+  test.each(podSpecSchema.podSpec.map((key) => [key]))('%s는 통과', (key) => {
+    expectPassed(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })));
+  });
+
+  test.each([
+    ['빈 키', ''],
+    ['앞 공백', ' volumes'],
+    ['끝 공백', 'volumes '],
+    ['대문자 시작', 'Volumes'],
+    ['소문자로만', 'imagepullsecrets'],
+    ['master에만 있는 키 hostnameOverride', 'hostnameOverride'],
+    ['master에만 있는 키 schedulingGroup', 'schedulingGroup'],
+    ['Container 키', 'image'],
+  ])('%s', (_, key) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })), [
+      unknownKey(podWhere, 'PodSpec', key),
+    ]);
+  });
+});
+
+describe('컨테이너 키는 쿠버네티스 1.33 Container 표 안에 있어야 한다', () => {
+  const inList = (list: 'containers' | 'initContainers', extra: Resource) =>
+    list === 'containers'
+      ? bffPodSpec({ containers: [container('bff', { envFrom: bffEnvFrom, ...extra })] })
+      : bffPodSpec({ initContainers: [container('init', extra)] });
+  const listWhere = (list: 'containers' | 'initContainers') =>
+    list === 'containers' ? bffWhere : `${podWhere}.initContainers[0](init)`;
+  const lists = [['containers'], ['initContainers']] as const;
+
+  describe.each(lists)('%s', (list) => {
+    test.each(podSpecSchema.container.map((key) => [key]))('%s는 통과', (key) => {
+      expectPassed(run(render({ workloads: [bff(inList(list, { [key]: [] })), migrate, web] })));
+    });
+
+    test.each([
+      ['빈 키', ''],
+      ['앞 공백', ' image'],
+      ['끝 공백', 'image '],
+      ['대문자 시작', 'Image'],
+      ['소문자로만', 'imagepullpolicy'],
+      ['master에만 있는 키 restartPolicyRules', 'restartPolicyRules'],
+      ['master에만 있는 키 hostCgroupNamespace', 'hostCgroupNamespace'],
+      ['PodSpec 키 hostNetwork', 'hostNetwork'],
+      ['EphemeralContainer 키 targetContainerName', 'targetContainerName'],
+    ])('%s', (_, key) => {
+      expectErrors(run(render({ workloads: [bff(inList(list, { [key]: [] })), migrate, web] })), [
+        unknownKey(listWhere(list), 'Container', key),
+      ]);
+    });
+  });
+});
+
+describe('ephemeralContainers는 없거나 빈 배열이어야 한다', () => {
+  test.each([
+    ['없음', {}],
+    ['빈 배열', { ephemeralContainers: [] }],
+  ])('%s는 통과', (_, rest) => {
+    expectPassed(run(render({ workloads: [bff(bffPodSpec(rest)), migrate, web] })));
+  });
+
+  const rejected = (count: number) =>
+    `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 비어 있어야 한다(지금: ${count}개) — 쿠버네티스 1.33은 파드 템플릿 검증이나 ` +
+    '파드 생성 검증에서 비지 않은 ephemeralContainers를 거부하고, 임시 컨테이너는 실행 중인 파드의 ephemeralcontainers 하위 리소스로만 붙는다';
+  test.each([
+    ['빈 객체 하나', [{}], 1],
+    ['이름·이미지가 있는 항목', [container('debug')], 1],
+    ['렌더에 없는 Secret을 참조하는 항목', [container('debug', { envFrom: [fromSecret('absent')] })], 1],
+    ['항목 둘', [container('a'), container('b')], 2],
+  ])('%s는 오류', (_, ephemeralContainers, count) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ ephemeralContainers })), migrate, web] })), [rejected(count)]);
+  });
+
+  test.each([
+    ['null', null],
+    ['객체', {}],
+    ['문자열', 'debug'],
+  ])('%s는 형태 오류', (_, ephemeralContainers) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ ephemeralContainers })), migrate, web] })), [
+      `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 배열이어야 한다(지금: ${JSON.stringify(ephemeralContainers)})`,
     ]);
   });
 });
