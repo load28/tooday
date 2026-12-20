@@ -17,7 +17,13 @@ T219는 PR 검사 워크플로에서 검사가 실패해도 통과하게 만드�
 | 같은 파일 5행 | `shell: bash` → `bash --noprofile --norc -eo pipefail {0}` |
 | `content/actions/reference/workflows-and-actions/workflow-syntax.md` 983행 | "When `shell: bash` is specified, `-o pipefail` is also applied to enforce early exit from pipelines that generate a non-zero exit status." |
 | `data/reusables/actions/jobs/setting-default-values-for-jobs-defaults-run.md` 1행 | 워크플로 `defaults.run`은 "default `shell` and `working-directory` options for all `run` steps in a workflow". 식(contexts·expressions)은 쓸 수 없다 |
-| `data/reusables/actions/defaults-override.md` 1행 | "When more than one default setting is defined with the same name, … uses the most specific default setting." — job이 이기는 것은 이름이 같은 설정뿐 |
+| `data/reusables/actions/defaults-override.md` 1행 | "When more than one default setting is defined with the same name, … uses the most specific default setting." — 아래 러너 소스대로 "same name"은 `run` 블록 단위로 읽어야 한다 |
+
+job `defaults.run`이 워크플로 `defaults.run`을 키별로 합치지 않고 통째로 대체한다. actions/runner main(55f52e5) `src/Runner.Worker/JobExtension.cs`
+279~291행: defaults 토큰마다 `run` 키가 있으면(대소문자 무시) `JobDefaults["run"]`을 새 사전으로 만들고 그 블록의 값만 채운다. `run`이 없는 블록은
+건드리지 않는다(279~284행). CI 실측(이 PR 임시 커밋 a1320c6): terraform job은 `defaults.run`에 `working-directory`만 있어 단계 15개가 모두
+`bash -e {0}`로 돌았고 pipefail이 off, `false | true` 단계가 통과했다(job 156056016960). 같은 실행의 checks·test·audit job은
+`bash --noprofile --norc -e -o pipefail {0}`이었다.
 
 pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태다(bash `help set`의 pipefail 설명). 그래서 `bash -e`에서는 파이프 왼쪽 명령이
 실패해도 오른쪽이 성공하면 단계가 통과한다.
@@ -30,17 +36,24 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
 
 목적 하나: PR 검사 워크플로의 모든 run 단계가 파이프 중간 실패에도 멈춘다.
 
-1. `test.yml`·`security.yml` 최상위(`permissions` 다음)에 `defaults.run.shell: bash`를 둔다. 한 곳에서 모든 job의 run 단계에 적용된다.
-   terraform job의 `defaults.run.working-directory`는 이름이 다른 설정이라 셸을 덮지 않는다(defaults-override.md 1행).
+1. `test.yml`·`security.yml` 최상위(`permissions` 다음)에 `defaults.run.shell: bash`를 둔다. `defaults.run` 블록이 없는 job의 run 단계에
+   적용된다. terraform job은 자기 `defaults.run`(working-directory)이 워크플로 블록을 대체하므로 그 블록에도 `shell: bash`를 둔다.
 2. `scripts/ci/check-pr-workflow-keys.ts`(T219)를 넓힌다. 검사할 워크플로를 고르는 기준은 T219 그대로다(`images.yml`·`deploy-pages.yml`은
    계속 검사하지 않는다).
-   - 허용 목록: 워크플로 최상위에 `defaults`, 워크플로 `defaults`는 `run`, 워크플로 `defaults.run`은 `shell`만.
-   - 필수: 검사하는 워크플로마다 `defaults.run.shell`이 정확히 문자열 `bash`여야 한다. 없거나(`defaults`·`run`·`shell` 어느 층이 없어도)
-     다른 값이면 오류 하나다. 대소문자·공백을 그대로 비교하고, `bash {0}`·`bash -e {0}`·전체 명령 템플릿도 거부한다 — 셸 이름 `bash`만
-     위 원문의 `-eo pipefail` 명령이 된다.
+   규칙은 하나다: **모든 `defaults.run` 블록에 `shell`이 정확히 `bash`.** 블록이 위 층 블록을 통째로 대체하기 때문이다.
+   - 허용 목록: 워크플로 최상위에 `defaults`, 워크플로 `defaults`는 `run`, 워크플로 `defaults.run`은 `shell`만. job `defaults.run`은
+     `working-directory`·`shell`.
+   - 워크플로 블록은 필수다. 검사하는 워크플로마다 `defaults.run.shell`이 정확히 문자열 `bash`여야 하고, 없거나(`defaults`·`run`·`shell` 어느
+     층이 없어도) 다른 값이면 오류 하나다.
+   - job 블록은 있으면 `shell`이 정확히 `bash`여야 한다(`working-directory`만 있으면 오류). job `defaults`가 없거나 `defaults: {}`처럼 `run`이
+     없으면 대체가 일어나지 않으므로 통과한다.
+   - 값은 대소문자·공백을 그대로 비교하고, `bash {0}`·`bash -e {0}`·전체 명령 템플릿도 거부한다 — 셸 이름 `bash`만 위 원문의 `-eo pipefail`
+     명령이 된다. 워크플로·job 블록이 같은 함수(`shellErrors`)를 쓴다.
    - `defaults`나 `defaults.run`이 객체가 아니면 값을 읽을 수 없으므로 형태 오류 하나만 낸다(셸 오류를 겹쳐 내지 않는다).
-   - job `defaults.run.shell`과 단계 `shell`은 T219처럼 거부한다(값이 `bash`여도). 셸은 워크플로 한 곳에서만 정한다.
+   - 단계 `shell`은 T219처럼 거부한다(값이 `bash`여도).
    - job용 defaults 검사를 허용 목록을 받는 `readDefaults` 하나로 바꿔 워크플로 defaults에도 쓴다(두 벌을 두지 않는다).
+
+   기각한 안: job `defaults`를 금지하고 terraform job의 run 단계 9개에 `working-directory`를 붙이기 — 같은 줄이 9번 반복된다.
    - 통과 줄에 "run 단계 기본 셸이 bash다"를 더한다.
 
 ### 한계
@@ -52,7 +65,7 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
 ## 완료 기준
 
 - [x] 로컬: `bun test ./scripts/ci/` 전체 통과
-- [x] 로컬 변이 17개가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
+- [x] 로컬 변이 20개가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
 - [ ] CI 임시 커밋: checks·terraform·security 한 job에서 `set -o`의 errexit·pipefail이 on이고 `false | true` 단계가 실패한다
 - [ ] CI: 되돌린 뒤 모든 job 초록
 
@@ -70,3 +83,10 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
   최상위 defaults 거부 유지, job defaults.run·단계에 shell 허용, null defaults를 `{}`로, 형태 오류에 셸 오류 겹침, job defaults에 워크플로
   목록 사용, test.yml·security.yml의 defaults 삭제. 작업 환경에 도구를 설치하지 않았고 biome·typecheck는 CI에서 확인한다.
   변이 스크립트는 프로젝트 공유 폴더의 T221 작업 노트에 둔다.
+- 2026-12-20: PR #233 CI 임시 커밋(7ff47f9, biome 줄 나눔 a1320c6)으로 job마다 `set -o`와 `false | true`를 실측했다. checks(156056017145, 단계 24개)·
+  test(156056017278, 4개)·audit(156055941824, 4개) job은 모두 `bash --noprofile --norc -e -o pipefail {0}`, errexit·pipefail on, `false | true`
+  단계 실패. terraform job(156056016960)은 15개 모두 `bash -e {0}`, pipefail off, `false | true` 통과. 원인을 러너 소스(JobExtension.cs 279~291행)에서
+  확인해 설계 전제("같은 이름 설정만 덮는다")가 틀렸음을 아키텍처에 보고했고, 모든 `defaults.run` 블록에 `shell: bash`를 요구하는 안으로 정했다.
+  임시 커밋은 되돌렸고(e9af919), T220(b551987)을 머지 커밋으로 받아 index를 T220 → T221 순서로 두었다.
+- 2026-12-20: job `defaults.run`에 `shell` 허용과 필수 값 검사를 더하고 terraform job에 `shell: bash`를 두었다. 로컬 이 파일 134개 통과(새 43개).
+  변이 20개 모두 실패(새로: job 블록 셸 필수 검사 없음, job `defaults: {}`도 오류, job defaults.run에 shell 거부(옛 목록), terraform job shell 삭제).

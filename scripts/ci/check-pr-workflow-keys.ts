@@ -15,7 +15,7 @@ const allowedKeys = {
   workflow: ['name', 'on', 'permissions', 'concurrency', 'defaults', 'env', 'jobs'],
   workflowDefaults: { defaults: ['run'], run: ['shell'] },
   job: ['name', 'runs-on', 'timeout-minutes', 'env', 'services', 'defaults', 'steps'],
-  jobDefaults: { defaults: ['run'], run: ['working-directory'] },
+  jobDefaults: { defaults: ['run'], run: ['working-directory', 'shell'] },
   step: ['name', 'uses', 'with', 'run', 'working-directory', 'env'],
 } as const satisfies Record<string, readonly string[] | DefaultsKeys>;
 
@@ -38,27 +38,34 @@ const keyErrors = (location: string, value: Fields, allowed: readonly string[]):
     (key) => `${location}: ${key}가 있다 — ${failHidingReasons.get(key) ?? defaultReason}. ${widen}`,
   );
 
-type Defaults = { readonly errors: readonly string[]; readonly run?: Fields };
+const shellErrors = (runLocation: string, shell: unknown): readonly string[] =>
+  shell === requiredShell
+    ? []
+    : [
+        `${runLocation}.shell: 정확히 ${JSON.stringify(requiredShell)}여야 한다(지금: ${JSON.stringify(shell)}) — ` +
+          'defaults.run 블록은 위 층의 블록을 통째로 대체하므로 블록마다 정하지 않으면 bash -e로 돌아 파이프 왼쪽 명령의 실패를 놓치고, ' +
+          'shell: bash여야 -eo pipefail로 돈다',
+      ];
+
+type Defaults = { readonly errors: readonly string[]; readonly runMissing: boolean };
 
 const readDefaults = (location: string, value: unknown, allowed: DefaultsKeys): Defaults => {
   const defaults = fields(value);
-  if (defaults === undefined) return { errors: [notObject(location, value)] };
-  const runLocation = `${location}.run`;
-  const run = defaults.run === undefined ? {} : fields(defaults.run);
+  if (defaults === undefined) return { errors: [notObject(location, value)], runMissing: false };
   const errors = keyErrors(location, defaults, allowed.defaults);
-  return run === undefined
-    ? { errors: [...errors, notObject(runLocation, defaults.run)] }
-    : { errors: [...errors, ...keyErrors(runLocation, run, allowed.run)], run };
+  if (defaults.run === undefined) return { errors, runMissing: true };
+  const runLocation = `${location}.run`;
+  const run = fields(defaults.run);
+  const runErrors =
+    run === undefined
+      ? [notObject(runLocation, defaults.run)]
+      : [...keyErrors(runLocation, run, allowed.run), ...shellErrors(runLocation, run.shell)];
+  return { errors: [...errors, ...runErrors], runMissing: false };
 };
 
 const workflowDefaultsErrors = (value: unknown): readonly string[] => {
-  const { errors, run } = readDefaults('defaults', value === undefined ? {} : value, allowedKeys.workflowDefaults);
-  if (run === undefined || run.shell === requiredShell) return errors;
-  return [
-    ...errors,
-    `defaults.run.shell: 정확히 ${JSON.stringify(requiredShell)}여야 한다(지금: ${JSON.stringify(run.shell)}) — ` +
-      '정하지 않으면 bash -e로 돌아 파이프 왼쪽 명령의 실패를 놓치고, shell: bash여야 -eo pipefail로 돈다',
-  ];
+  const { errors, runMissing } = readDefaults('defaults', value === undefined ? {} : value, allowedKeys.workflowDefaults);
+  return runMissing ? [...errors, ...shellErrors('defaults.run', undefined)] : errors;
 };
 
 const stepLabel = (step: Fields): string => {

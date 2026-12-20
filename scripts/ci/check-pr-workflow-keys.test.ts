@@ -47,6 +47,26 @@ const expectErrors = (result: { exitCode: number | null; stdout: string }, messa
   });
 };
 
+const shellError = (runLocation: string, value: string) =>
+  `${runLocation}.shell: 정확히 "bash"여야 한다(지금: ${value}) — defaults.run 블록은 위 층의 블록을 통째로 대체하므로`;
+const wrongShells: readonly (readonly [string, unknown, string])[] = [
+  ['shell: null', null, 'null'],
+  ['shell: bash {0}', 'bash {0}', '"bash {0}"'],
+  ['shell: bash -e {0}', 'bash -e {0}', '"bash -e {0}"'],
+  [
+    'shell: bash --noprofile --norc -eo pipefail {0}',
+    'bash --noprofile --norc -eo pipefail {0}',
+    '"bash --noprofile --norc -eo pipefail {0}"',
+  ],
+  ['shell: sh', 'sh', '"sh"'],
+  ['shell: Bash', 'Bash', '"Bash"'],
+  ['shell: 끝 공백 "bash "', 'bash ', '"bash "'],
+  ['shell: 앞 공백 " bash"', ' bash', '" bash"'],
+  ['shell: pwsh', 'pwsh', '"pwsh"'],
+  ['shell: [bash]', ['bash'], '["bash"]'],
+  ['shell: true', true, 'true'],
+];
+
 describe('통과', () => {
   test('지금 저장소의 test.yml·security.yml', () => {
     caseCount += 1;
@@ -62,8 +82,8 @@ describe('통과', () => {
     ['on이 문자열 pull_request', () => runOne(workflow(undefined, { on: 'pull_request' }))],
     ['on이 배열 [push, pull_request]', () => runOne(workflow(undefined, { on: ['push', 'pull_request'] }))],
     [
-      'job defaults.run.working-directory',
-      () => runOne(workflow({ tf: job({ defaults: { run: { 'working-directory': 'x' } } }) })),
+      'job defaults.run에 shell: bash와 working-directory',
+      () => runOne(workflow({ tf: job({ defaults: { run: { shell: 'bash', 'working-directory': 'x' } } }) })),
     ],
     ['job defaults에 run이 없다', () => runOne(workflow({ tf: job({ defaults: {} }) }))],
     [
@@ -153,17 +173,7 @@ describe('job 키는 허용 목록 밖이면 거부한다', () => {
     ['needs 배열', { needs: ['build'] }, 'jobs.checks: needs가 있다 — 앞 job이 실패하거나 건너뛰면'],
     ['strategy', { strategy: { matrix: { os: ['ubuntu-latest'] } } }, 'jobs.checks: strategy가 있다 — matrix로 갈라진 job마다'],
     ['container', { container: 'node:22' }, 'jobs.checks: container가 있다 — 허용 목록 밖 키는'],
-    [
-      'defaults.run.shell',
-      { defaults: { run: { shell: 'bash {0}' } } },
-      'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼',
-    ],
-    [
-      'defaults.run.shell: bash(워크플로 defaults와 같은 값)',
-      { defaults: { run: { shell: 'bash' } } },
-      'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼',
-    ],
-    ['defaults.run 다른 키', { defaults: { run: { foo: 'x' } } }, 'jobs.checks.defaults.run: foo가 있다'],
+    ['defaults.run 다른 키', { defaults: { run: { shell: 'bash', foo: 'x' } } }, 'jobs.checks.defaults.run: foo가 있다'],
     ['defaults 다른 키', { defaults: { foo: { x: 1 } } }, 'jobs.checks.defaults: foo가 있다'],
     ['defaults가 객체가 아니다', { defaults: 'bash' }, 'jobs.checks.defaults: 객체여야 한다(지금: "bash")'],
     ['defaults.run이 객체가 아니다', { defaults: { run: null } }, 'jobs.checks.defaults.run: 객체여야 한다(지금: null)'],
@@ -190,9 +200,6 @@ describe('워크플로 최상위 키는 허용 목록 밖이면 거부한다', (
 });
 
 describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () => {
-  const shellError = (value: string) =>
-    `defaults.run.shell: 정확히 "bash"여야 한다(지금: ${value}) — 정하지 않으면 bash -e로 돌아`;
-
   test('bash면 통과한다', () => {
     const { exitCode, stdout } = runOne(workflow(undefined, { defaults: { run: { shell: 'bash' } } }));
     expect(errorsOf(stdout)).toEqual([]);
@@ -200,27 +207,13 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
   });
 
   test.each([
-    ['defaults가 없다', undefined, shellError('undefined')],
+    ['defaults가 없다', undefined, shellError('defaults.run', 'undefined')],
     ['defaults: null', null, 'defaults: 객체여야 한다(지금: null)'],
     ['defaults가 문자열 bash', 'bash', 'defaults: 객체여야 한다(지금: "bash")'],
-    ['defaults: {}(run이 없다)', {}, shellError('undefined')],
+    ['defaults: {}(run이 없다)', {}, shellError('defaults.run', 'undefined')],
     ['run: null', { run: null }, 'defaults.run: 객체여야 한다(지금: null)'],
-    ['run: {}(shell이 없다)', { run: {} }, shellError('undefined')],
-    ['shell: null', { run: { shell: null } }, shellError('null')],
-    ['shell: bash {0}', { run: { shell: 'bash {0}' } }, shellError('"bash {0}"')],
-    ['shell: bash -e {0}', { run: { shell: 'bash -e {0}' } }, shellError('"bash -e {0}"')],
-    [
-      'shell: bash --noprofile --norc -eo pipefail {0}',
-      { run: { shell: 'bash --noprofile --norc -eo pipefail {0}' } },
-      shellError('"bash --noprofile --norc -eo pipefail {0}"'),
-    ],
-    ['shell: sh', { run: { shell: 'sh' } }, shellError('"sh"')],
-    ['shell: Bash', { run: { shell: 'Bash' } }, shellError('"Bash"')],
-    ['shell: 끝 공백 "bash "', { run: { shell: 'bash ' } }, shellError('"bash "')],
-    ['shell: 앞 공백 " bash"', { run: { shell: ' bash' } }, shellError('" bash"')],
-    ['shell: pwsh', { run: { shell: 'pwsh' } }, shellError('"pwsh"')],
-    ['shell: [bash]', { run: { shell: ['bash'] } }, shellError('["bash"]')],
-    ['shell: true', { run: { shell: true } }, shellError('true')],
+    ['run: {}(shell이 없다)', { run: {} }, shellError('defaults.run', 'undefined')],
+    ...wrongShells.map(([label, shell, shown]) => [label, { run: { shell } }, shellError('defaults.run', shown)] as const),
   ])('%s', (_, defaults, message) => {
     const result = runOne(workflow(undefined, { defaults }));
     expectErrors(result, [message]);
@@ -236,7 +229,7 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
     [
       'run.working-directory(shell 없이)',
       { run: { 'working-directory': 'x' } },
-      ['defaults.run: working-directory가 있다', shellError('undefined')],
+      ['defaults.run: working-directory가 있다', shellError('defaults.run', 'undefined')],
     ],
     ['defaults 다른 키', { run: { shell: 'bash' }, foo: 1 }, ['defaults: foo가 있다']],
     ['run 다른 키', { run: { shell: 'bash', foo: 'x' } }, ['defaults.run: foo가 있다']],
@@ -246,7 +239,7 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
 
   test('워크플로마다 본다 — 둘째 워크플로에만 없다', () => {
     const result = run({ 'a.yml': workflow(), 'b.yml': workflow(undefined, { defaults: undefined }) });
-    expectErrors(result, [shellError('undefined')]);
+    expectErrors(result, [shellError('defaults.run', 'undefined')]);
     expect(errorsOf(result.stdout)[0]).toStartWith(`::error file=${join(result.dir, 'b.yml')}::`);
   });
 
@@ -264,6 +257,44 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
       const parsed = Bun.YAML.parse(readFileSync(join(workflowsDir, name), 'utf8')) as Fields;
       expect(parsed.defaults).toEqual({ run: { shell: 'bash' } });
     }
+  });
+});
+
+describe('job defaults.run은 있으면 shell이 정확히 bash여야 한다(워크플로 블록을 통째로 대체한다)', () => {
+  test.each([
+    ['job에 defaults가 없다(워크플로 블록을 쓴다)', job()],
+    ['job defaults: {}(run이 없어 대체하지 않는다)', job({ defaults: {} })],
+    ['job defaults.run에 shell: bash만', job({ defaults: { run: { shell: 'bash' } } })],
+    ['job defaults.run에 shell: bash와 working-directory', job({ defaults: { run: { shell: 'bash', 'working-directory': 'x' } } })],
+  ])('통과: %s', (_, tf) => {
+    const { exitCode, stdout } = runOne(workflow({ tf }));
+    expect(errorsOf(stdout)).toEqual([]);
+    expect(exitCode).toBe(0);
+  });
+
+  test.each([
+    ['working-directory만 있다', { 'working-directory': 'x' }, 'undefined'],
+    ['run: {}', {}, 'undefined'],
+    ...wrongShells.map(([label, shell, shown]) => [label, { shell, 'working-directory': 'x' }, shown] as const),
+  ])('%s', (_, run, shown) => {
+    expectErrors(runOne(workflow({ tf: job({ defaults: { run } }) })), [shellError('jobs.tf.defaults.run', shown)]);
+  });
+
+  test('둘째 job만 shell이 없다', () => {
+    const result = runOne(
+      workflow({
+        first: job({ defaults: { run: { shell: 'bash', 'working-directory': 'x' } } }),
+        second: job({ defaults: { run: { 'working-directory': 'y' } } }),
+      }),
+    );
+    expectErrors(result, [shellError('jobs.second.defaults.run', 'undefined')]);
+  });
+
+  test('저장소 test.yml의 terraform job은 defaults.run에 shell: bash를 둔다', () => {
+    const parsed = Bun.YAML.parse(readFileSync(join(workflowsDir, 'test.yml'), 'utf8')) as {
+      jobs: { terraform: { defaults: unknown } };
+    };
+    expect(parsed.jobs.terraform.defaults).toEqual({ run: { shell: 'bash', 'working-directory': 'deploy/terraform' } });
   });
 });
 
