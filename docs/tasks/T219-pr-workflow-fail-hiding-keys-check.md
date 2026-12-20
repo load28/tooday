@@ -1,8 +1,8 @@
 # T219 — PR 검사 워크플로가 실패를 숨기는 키를 갖지 않는지 허용 목록으로 CI에서 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -98,8 +98,8 @@ GitHub가 단계 키를 계속 더하므로(background·wait·parallel) 위험�
 
 - [x] 로컬: `bun test ./scripts/ci/` 전체 통과(기존 테스트 무수정), 새 테스트 63개
 - [x] 로컬 변이 30개가 모두 새 테스트를 실패시킨다(작업 로그)
-- [ ] CI: 모든 job 초록, 새 검사 단계가 main 워크플로에서 통과
-- [ ] CI 임시 커밋: (a) test.yml Typecheck 단계 `continue-on-error: true` (b) test.yml test job `if: false`
+- [x] CI: 모든 job 초록, 새 검사 단계가 main 워크플로에서 통과
+- [x] CI 임시 커밋: (a) test.yml Typecheck 단계 `continue-on-error: true` (b) test.yml test job `if: false`
   (c) security.yml audit 단계 `shell: bash {0}` → 새 검사 단계만 실패하고 오류 셋. 되돌린 뒤 최종 diff의 워크플로 변경은 새 두 단계뿐
 
 ## 대화 기록
@@ -116,3 +116,18 @@ GitHub가 단계 키를 계속 더하므로(background·wait·parallel) 위험�
   첫 워크플로·job·단계만, job·단계·jobs·steps 형태 검사 삭제, 문서 둘 이상 허용, 읽기 오류 무시, 대상 0개 통과, 첫 오류에서 멈춤,
   구조(검사 단계 삭제·테스트 단계 삭제·순서 뒤집기·인자 변경). 작업 환경에 도구를 설치하지 않았고 biome·typecheck는 CI에서 확인한다.
   변이 스크립트는 프로젝트 공유 폴더의 T219 작업 노트에 둔다.
+- 2026-12-20: PR #231 CI. biome 포매터가 테스트 표의 긴 행을 나누라고 해서 고쳤다(`${{ }}` 문자열의 noTemplateCurlyInString은 경고이고,
+  GitHub 식을 그대로 적은 값이라 둔다 — T213 테스트에도 같은 경고가 있다). 그 뒤 모든 job 초록이고 새 검사 단계가
+  "PR 검사 워크플로 2개(security.yml, test.yml)의 job 5개·단계 51개가 모두 허용 목록 안의 키만 쓴다"를 출력했다.
+  https://github.com/load28/tooday/actions/runs/50564603405/job/156022704701
+  임시 커밋 하나에 (a) test.yml Typecheck 단계 `continue-on-error: true` (b) test.yml test job `if: false`
+  (c) security.yml audit 단계 `shell: bash {0}`를 넣고, 검사 단계의 출력을 보려고 새 테스트 단계에도 `continue-on-error: true`를 넣었다.
+  - checks job: 새 테스트 단계에서 저장소 디렉터리 통과 테스트 둘이 실패했고(continue-on-error로 계속 감), 새 검사 단계가 오류 넷으로
+    실패했다 — audit 단계 shell, 새 테스트 단계 continue-on-error, Typecheck 단계 continue-on-error, test job if.
+    https://github.com/load28/tooday/actions/runs/50564865860/job/156023481041
+  - test job은 `if: false`로 건너뛰었고 결론이 skipped다. 필수 검사에서는 성공으로 보고되는 결과다(이 검사의 근거 실측).
+    https://github.com/load28/tooday/actions/runs/50564865860/job/156023482071
+  - audit job은 `shell: bash {0}`로도 통과했다. 지금은 실패할 명령이 없어 결과가 같지만, 이 키는 -e 없이 돌게 한다.
+    https://github.com/load28/tooday/actions/runs/50564865863/job/156023458381
+  되돌림 커밋으로 워크플로를 임시 커밋 앞 상태로 돌렸다(그 커밋 대비 diff 없음). 최종 diff의 워크플로 변경은 test.yml의 새 두 단계뿐이다.
+  임시·되돌림 커밋은 squash 머지로 사라진다.
