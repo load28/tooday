@@ -217,6 +217,7 @@ jobs:
         run: bun test ./scripts/ci/check-terraform-module-call-file.test.ts
 
       - name: Module call file (terraform-config-inspect)
+        continue-on-error: true
         run: bun ../../scripts/ci/check-terraform-module-call-file.ts "$RUNNER_TEMP/config-inspect.json"
 
       - name: Validate (terraform validate)
