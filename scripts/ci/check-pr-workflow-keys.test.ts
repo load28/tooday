@@ -20,6 +20,7 @@ const job = (extra: Fields = {}, steps: unknown = [step()]): Fields => ({
 const workflow = (jobs: unknown = { checks: job() }, extra: Fields = {}): Fields => ({
   name: 'Test',
   on: { pull_request: null, push: { branches: ['main'] } },
+  defaults: { run: { shell: 'bash' } },
   jobs,
   ...extra,
 });
@@ -92,7 +93,7 @@ describe('통과', () => {
               build: job({ if: "github.ref == 'refs/heads/main'", strategy: { matrix: { app: ['web'] } } }),
               push: job({ needs: 'build', 'continue-on-error': true }, [step({ id: 'x', 'continue-on-error': true })]),
             },
-            { on: { push: { branches: ['main'] } } },
+            { on: { push: { branches: ['main'] } }, defaults: undefined },
           ),
         }),
     ],
@@ -109,7 +110,7 @@ describe('통과', () => {
       'c.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null } }),
     });
     expect(stdout).toContain(
-      '검사한 워크플로 2개(a.yml, b.yaml)의 job 3개·단계 4개가 모두 허용 목록 안의 키만 쓴다. ' +
+      '검사한 워크플로 2개(a.yml, b.yaml)의 job 3개·단계 4개가 모두 허용 목록 안의 키만 쓰고 run 단계 기본 셸이 bash다. ' +
         '예약·수동 실행이나 main 브랜치 push로만 도는 워크플로 1개(c.yml)는 검사하지 않았다',
     );
   });
@@ -121,7 +122,7 @@ describe('단계 키는 허용 목록 밖이면 값과 무관하게 거부한다
     ['continue-on-error: false', 'continue-on-error', false, '실패해도 job·워크플로가 통과한다'],
     ['if: false', 'if', false, '건너뛴 job은 필수 검사에서도 성공'],
     ['if: always()', 'if', 'always()', '건너뛴 job은 필수 검사에서도 성공'],
-    ['shell: bash', 'shell', 'bash', '-e 없이'],
+    ['shell: bash(워크플로 defaults와 같은 값)', 'shell', 'bash', '-e 없이'],
     ['shell: bash {0}', 'shell', 'bash {0}', '-e 없이'],
     ['background: true', 'background', true, '다음 wait 단계로 미뤄진다'],
     ['id', 'id', 'typecheck', '허용 목록 밖 키는 실패 처리나 실행 여부를 바꿀 수 있다'],
@@ -157,6 +158,11 @@ describe('job 키는 허용 목록 밖이면 거부한다', () => {
       { defaults: { run: { shell: 'bash {0}' } } },
       'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼',
     ],
+    [
+      'defaults.run.shell: bash(워크플로 defaults와 같은 값)',
+      { defaults: { run: { shell: 'bash' } } },
+      'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼',
+    ],
     ['defaults.run 다른 키', { defaults: { run: { foo: 'x' } } }, 'jobs.checks.defaults.run: foo가 있다'],
     ['defaults 다른 키', { defaults: { foo: { x: 1 } } }, 'jobs.checks.defaults: foo가 있다'],
     ['defaults가 객체가 아니다', { defaults: 'bash' }, 'jobs.checks.defaults: 객체여야 한다(지금: "bash")'],
@@ -176,10 +182,87 @@ describe('job 키는 허용 목록 밖이면 거부한다', () => {
 
 describe('워크플로 최상위 키는 허용 목록 밖이면 거부한다', () => {
   test.each([
-    ['defaults', { defaults: { run: { shell: 'bash {0}' } } }, '워크플로: defaults가 있다'],
     ['run-name', { 'run-name': 'x' }, '워크플로: run-name가 있다'],
+    ['대소문자가 다른 Defaults', { Defaults: { run: { shell: 'bash' } } }, '워크플로: Defaults가 있다'],
   ])('%s', (_, extra, message) => {
     expectErrors(runOne(workflow(undefined, extra)), [message]);
+  });
+});
+
+describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () => {
+  const shellError = (value: string) => `defaults.run.shell: 정확히 "bash"여야 한다(지금: ${value}) — 정하지 않으면 bash -e로 돌아`;
+
+  test('bash면 통과한다', () => {
+    const { exitCode, stdout } = runOne(workflow(undefined, { defaults: { run: { shell: 'bash' } } }));
+    expect(errorsOf(stdout)).toEqual([]);
+    expect(exitCode).toBe(0);
+  });
+
+  test.each([
+    ['defaults가 없다', undefined, shellError('undefined')],
+    ['defaults: null', null, 'defaults: 객체여야 한다(지금: null)'],
+    ['defaults가 문자열 bash', 'bash', 'defaults: 객체여야 한다(지금: "bash")'],
+    ['defaults: {}(run이 없다)', {}, shellError('undefined')],
+    ['run: null', { run: null }, 'defaults.run: 객체여야 한다(지금: null)'],
+    ['run: {}(shell이 없다)', { run: {} }, shellError('undefined')],
+    ['shell: null', { run: { shell: null } }, shellError('null')],
+    ['shell: bash {0}', { run: { shell: 'bash {0}' } }, shellError('"bash {0}"')],
+    ['shell: bash -e {0}', { run: { shell: 'bash -e {0}' } }, shellError('"bash -e {0}"')],
+    [
+      'shell: bash --noprofile --norc -eo pipefail {0}',
+      { run: { shell: 'bash --noprofile --norc -eo pipefail {0}' } },
+      shellError('"bash --noprofile --norc -eo pipefail {0}"'),
+    ],
+    ['shell: sh', { run: { shell: 'sh' } }, shellError('"sh"')],
+    ['shell: Bash', { run: { shell: 'Bash' } }, shellError('"Bash"')],
+    ['shell: 끝 공백 "bash "', { run: { shell: 'bash ' } }, shellError('"bash "')],
+    ['shell: 앞 공백 " bash"', { run: { shell: ' bash' } }, shellError('" bash"')],
+    ['shell: pwsh', { run: { shell: 'pwsh' } }, shellError('"pwsh"')],
+    ['shell: [bash]', { run: { shell: ['bash'] } }, shellError('["bash"]')],
+    ['shell: true', { run: { shell: true } }, shellError('true')],
+  ])('%s', (_, defaults, message) => {
+    const result = runOne(workflow(undefined, { defaults }));
+    expectErrors(result, [message]);
+    expect(errorsOf(result.stdout)[0]).toStartWith(`::error file=${join(result.dir, 'test.yml')}::`);
+  });
+
+  test.each([
+    [
+      'run.working-directory(shell: bash와 함께)',
+      { run: { shell: 'bash', 'working-directory': 'x' } },
+      ['defaults.run: working-directory가 있다'],
+    ],
+    [
+      'run.working-directory(shell 없이)',
+      { run: { 'working-directory': 'x' } },
+      ['defaults.run: working-directory가 있다', shellError('undefined')],
+    ],
+    ['defaults 다른 키', { run: { shell: 'bash' }, foo: 1 }, ['defaults: foo가 있다']],
+    ['run 다른 키', { run: { shell: 'bash', foo: 'x' } }, ['defaults.run: foo가 있다']],
+  ])('허용 목록 밖: %s', (_, defaults, messages) => {
+    expectErrors(runOne(workflow(undefined, { defaults })), messages);
+  });
+
+  test('워크플로마다 본다 — 둘째 워크플로에만 없다', () => {
+    const result = run({ 'a.yml': workflow(), 'b.yml': workflow(undefined, { defaults: undefined }) });
+    expectErrors(result, [shellError('undefined')]);
+    expect(errorsOf(result.stdout)[0]).toStartWith(`::error file=${join(result.dir, 'b.yml')}::`);
+  });
+
+  test('main 브랜치 push로만 도는 워크플로는 defaults가 없어도 검사하지 않는다', () => {
+    const { exitCode, stdout } = run({
+      'test.yml': workflow(),
+      'images.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null }, defaults: undefined }),
+    });
+    expect(errorsOf(stdout)).toEqual([]);
+    expect(exitCode).toBe(0);
+  });
+
+  test('저장소 test.yml·security.yml은 워크플로 최상위 defaults가 정확히 run.shell: bash 하나다', () => {
+    for (const name of ['test.yml', 'security.yml']) {
+      const parsed = Bun.YAML.parse(readFileSync(join(workflowsDir, name), 'utf8')) as Fields;
+      expect(parsed.defaults).toEqual({ run: { shell: 'bash' } });
+    }
   });
 });
 
@@ -255,7 +338,11 @@ describe('예약·수동 실행과 main 브랜치 push로만 돌면 검사하지
 describe('형태', () => {
   test.each([
     ['jobs가 배열', () => runOne(workflow([job()])), ['jobs: 객체여야 한다']],
-    ['jobs가 없다', () => runOne({ name: 'Test', on: 'pull_request' }), ['jobs: 객체여야 한다(지금: undefined)']],
+    [
+      'jobs가 없다',
+      () => runOne({ name: 'Test', on: 'pull_request', defaults: { run: { shell: 'bash' } } }),
+      ['jobs: 객체여야 한다(지금: undefined)'],
+    ],
     ['job이 null', () => runOne(workflow({ checks: null })), ['jobs.checks: 객체여야 한다(지금: null)']],
     ['steps가 객체', () => runOne(workflow({ checks: job({}, { a: step() }) })), ['jobs.checks.steps: 배열이어야 한다']],
     [
@@ -313,9 +400,13 @@ describe('오류를 모두 모아 한 번에 낸다', () => {
     ]);
   });
 
-  test('나쁜 키 셋이면 오류 줄 셋', () => {
-    expectErrors(runOne(workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { 'run-name': 'x' })), [
+  test('나쁜 키 셋과 셸 없음이면 오류 줄 넷', () => {
+    const result = runOne(
+      workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { 'run-name': 'x', defaults: undefined }),
+    );
+    expectErrors(result, [
       '워크플로: run-name가 있다',
+      'defaults.run.shell: 정확히 "bash"여야 한다',
       'jobs.checks: if가 있다',
       'jobs.checks.steps[0](Typecheck): continue-on-error가 있다',
     ]);

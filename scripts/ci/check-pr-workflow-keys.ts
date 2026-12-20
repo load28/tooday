@@ -7,13 +7,17 @@ const workflowExtensions: readonly string[] = ['.yml', '.yaml'];
 const defaultBranch = 'main';
 const defaultBranchPushFilterKeys: readonly string[] = ['branches', 'paths', 'paths-ignore'];
 
+const requiredShell = 'bash';
+
+type DefaultsKeys = { readonly defaults: readonly string[]; readonly run: readonly string[] };
+
 const allowedKeys = {
-  workflow: ['name', 'on', 'permissions', 'concurrency', 'env', 'jobs'],
+  workflow: ['name', 'on', 'permissions', 'concurrency', 'defaults', 'env', 'jobs'],
+  workflowDefaults: { defaults: ['run'], run: ['shell'] },
   job: ['name', 'runs-on', 'timeout-minutes', 'env', 'services', 'defaults', 'steps'],
-  jobDefaults: ['run'],
-  jobDefaultsRun: ['working-directory'],
+  jobDefaults: { defaults: ['run'], run: ['working-directory'] },
   step: ['name', 'uses', 'with', 'run', 'working-directory', 'env'],
-} as const satisfies Record<string, readonly string[]>;
+} as const satisfies Record<string, readonly string[] | DefaultsKeys>;
 
 const failHidingReasons = new Map<string, string>([
   ['continue-on-error', '이 단계나 job이 실패해도 job·워크플로가 통과한다'],
@@ -34,14 +38,26 @@ const keyErrors = (location: string, value: Fields, allowed: readonly string[]):
     (key) => `${location}: ${key}가 있다 — ${failHidingReasons.get(key) ?? defaultReason}. ${widen}`,
   );
 
-const defaultsErrors = (location: string, value: unknown): string[] => {
+type Defaults = { readonly errors: readonly string[]; readonly run?: Fields };
+
+const readDefaults = (location: string, value: unknown, allowed: DefaultsKeys): Defaults => {
   const defaults = fields(value);
-  if (defaults === undefined) return [notObject(location, value)];
+  if (defaults === undefined) return { errors: [notObject(location, value)] };
   const runLocation = `${location}.run`;
   const run = defaults.run === undefined ? {} : fields(defaults.run);
+  const errors = keyErrors(location, defaults, allowed.defaults);
+  return run === undefined
+    ? { errors: [...errors, notObject(runLocation, defaults.run)] }
+    : { errors: [...errors, ...keyErrors(runLocation, run, allowed.run)], run };
+};
+
+const workflowDefaultsErrors = (value: unknown): readonly string[] => {
+  const { errors, run } = readDefaults('defaults', value === undefined ? {} : value, allowedKeys.workflowDefaults);
+  if (run === undefined || run.shell === requiredShell) return errors;
   return [
-    ...keyErrors(location, defaults, allowedKeys.jobDefaults),
-    ...(run === undefined ? [notObject(runLocation, defaults.run)] : keyErrors(runLocation, run, allowedKeys.jobDefaultsRun)),
+    ...errors,
+    `defaults.run.shell: 정확히 ${JSON.stringify(requiredShell)}여야 한다(지금: ${JSON.stringify(run.shell)}) — ` +
+      '정하지 않으면 bash -e로 돌아 파이프 왼쪽 명령의 실패를 놓치고, shell: bash여야 -eo pipefail로 돈다',
   ];
 };
 
@@ -62,7 +78,7 @@ const jobErrors = (location: string, value: unknown): string[] => {
   const steps = job.steps;
   return [
     ...keyErrors(location, job, allowedKeys.job),
-    ...(job.defaults === undefined ? [] : defaultsErrors(`${location}.defaults`, job.defaults)),
+    ...(job.defaults === undefined ? [] : readDefaults(`${location}.defaults`, job.defaults, allowedKeys.jobDefaults).errors),
     ...(Array.isArray(steps)
       ? steps.flatMap((step, index) => stepErrors(`${location}.steps[${index}]`, step))
       : [notArray(`${location}.steps`, steps)]),
@@ -73,6 +89,7 @@ const workflowErrors = (workflow: Fields): string[] => {
   const jobs = fields(workflow.jobs);
   return [
     ...keyErrors('워크플로', workflow, allowedKeys.workflow),
+    ...workflowDefaultsErrors(workflow.defaults),
     ...(jobs === undefined
       ? [notObject('jobs', workflow.jobs)]
       : Object.entries(jobs).flatMap(([id, job]) => jobErrors(`jobs.${id}`, job))),
@@ -168,6 +185,6 @@ const stepCount = jobs.reduce((count: number, job) => {
 }, 0);
 const fileNames = (entries: readonly { readonly file: string }[]): string => entries.map(({ file }) => basename(file)).join(', ');
 console.log(
-  `검사한 워크플로 ${checked.length}개(${fileNames(checked)})의 job ${jobs.length}개·단계 ${stepCount}개가 모두 허용 목록 안의 키만 쓴다. ` +
+  `검사한 워크플로 ${checked.length}개(${fileNames(checked)})의 job ${jobs.length}개·단계 ${stepCount}개가 모두 허용 목록 안의 키만 쓰고 run 단계 기본 셸이 ${requiredShell}다. ` +
     `예약·수동 실행이나 ${defaultBranch} 브랜치 push로만 도는 워크플로 ${exempt.length}개(${fileNames(exempt)})는 검사하지 않았다`,
 );
