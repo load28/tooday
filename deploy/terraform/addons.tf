@@ -1,11 +1,16 @@
 # 클러스터 애드온 — ALB 컨트롤러, External Secrets, metrics-server(HPA), Argo CD.
 # 앱 자체는 Argo CD가 deploy/argocd/*.yaml로 배포한다(이 Terraform 밖).
 
+locals {
+  chart_version_pattern = "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+}
+
 resource "helm_release" "aws_load_balancer_controller" {
   name       = "aws-load-balancer-controller"
   namespace  = "kube-system"
   repository = "https://aws.github.io/eks-charts"
   chart      = "aws-load-balancer-controller"
+  version    = "3.8.0"
 
   values = [yamlencode({
     clusterName = module.eks.cluster_name
@@ -26,6 +31,7 @@ resource "helm_release" "external_secrets" {
   create_namespace = true
   repository       = "https://charts.external-secrets.io"
   chart            = "external-secrets"
+  version          = "3.0.0"
 
   values = [yamlencode({
     serviceAccount = {
@@ -42,6 +48,7 @@ resource "helm_release" "metrics_server" {
   namespace  = "kube-system"
   repository = "https://kubernetes-sigs.github.io/metrics-server/"
   chart      = "metrics-server"
+  version    = "3.13.1"
 
   depends_on = [module.eks]
 }

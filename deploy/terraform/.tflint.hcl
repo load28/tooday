@@ -21,3 +21,10 @@ rule "terraform_documented_outputs" {
   enabled = true
   unique  = true
 }
+
+plugin "opa" {
+  enabled   = true
+  version   = "0.12.0"
+  source    = "github.com/terraform-linters/tflint-ruleset-opa"
+  signature = "attestation"
+}
