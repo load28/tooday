@@ -1,79 +1,13 @@
-export type PodSpecSchema = {
+export type KubernetesOpenApiSource = {
   readonly kubernetesVersion: string;
-  readonly source: string;
-  readonly podSpec: readonly string[];
-  readonly container: readonly string[];
+  readonly tag: string;
+  readonly path: string;
+  readonly sha256: string;
 };
 
-export const podSpecSchema: PodSpecSchema = {
+export const kubernetesOpenApi: KubernetesOpenApiSource = {
   kubernetesVersion: '1.33',
-  source: 'k8s.io/api v0.33.13 core/v1/types.go',
-  podSpec: [
-    'volumes',
-    'initContainers',
-    'containers',
-    'ephemeralContainers',
-    'restartPolicy',
-    'terminationGracePeriodSeconds',
-    'activeDeadlineSeconds',
-    'dnsPolicy',
-    'nodeSelector',
-    'serviceAccountName',
-    'serviceAccount',
-    'automountServiceAccountToken',
-    'nodeName',
-    'hostNetwork',
-    'hostPID',
-    'hostIPC',
-    'shareProcessNamespace',
-    'securityContext',
-    'imagePullSecrets',
-    'hostname',
-    'subdomain',
-    'affinity',
-    'schedulerName',
-    'tolerations',
-    'hostAliases',
-    'priorityClassName',
-    'priority',
-    'dnsConfig',
-    'readinessGates',
-    'runtimeClassName',
-    'enableServiceLinks',
-    'preemptionPolicy',
-    'overhead',
-    'topologySpreadConstraints',
-    'setHostnameAsFQDN',
-    'os',
-    'hostUsers',
-    'schedulingGates',
-    'resourceClaims',
-    'resources',
-  ],
-  container: [
-    'name',
-    'image',
-    'command',
-    'args',
-    'workingDir',
-    'ports',
-    'envFrom',
-    'env',
-    'resources',
-    'resizePolicy',
-    'restartPolicy',
-    'volumeMounts',
-    'volumeDevices',
-    'livenessProbe',
-    'readinessProbe',
-    'startupProbe',
-    'lifecycle',
-    'terminationMessagePath',
-    'terminationMessagePolicy',
-    'imagePullPolicy',
-    'securityContext',
-    'stdin',
-    'stdinOnce',
-    'tty',
-  ],
+  tag: 'v1.33.13',
+  path: 'api/openapi-spec/v3/api__v1_openapi.json',
+  sha256: '752ac7998862d2b1dc2d1faf6cbcee39b386797765af6411910bdde3efb85c03',
 };

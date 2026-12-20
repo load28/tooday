@@ -93,10 +93,11 @@ CI(`scripts/ci/check-workload-config-references.ts`)는 같은 렌더에서 모�
 ExternalSecret이 가져올 Secret 키, 클러스터에서 따로 만든 객체, ServiceAccount 참조는 확인하지 않는다.
 
 같은 검사는 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 스키마 안에 있는지도 확인한다(T223).
-파드 spec의 키는 PodSpec 필드 40개, `containers`·`initContainers` 항목의 키는 Container 필드 24개(`scripts/ci/pod-spec-fields.ts`, k8s.io/api v0.33.13 `core/v1/types.go`) 안에 있어야 하고 대소문자·공백까지 같아야 한다.
+허용하는 키는 kubernetes v1.33.13 `api/openapi-spec/v3/api__v1_openapi.json`의 `io.k8s.api.core.v1.PodSpec`(파드 spec)·`io.k8s.api.core.v1.Container`(`containers`·`initContainers` 항목) `properties` 키이고, 대소문자·공백까지 같아야 한다.
+checks job은 `scripts/ci/pod-spec-fields.ts`의 태그와 sha256으로 고정한 이 파일을 받아(`scripts/ci/fetch-kubernetes-openapi.ts`) sha256이 정확히 같을 때만 쓴다.
 `ephemeralContainers`는 없거나 빈 배열이어야 한다. 쿠버네티스 1.33은 비지 않은 `ephemeralContainers`를 Deployment·ReplicaSet·DaemonSet·Job·CronJob·ReplicationController에서는 템플릿 검증(`ValidatePodTemplateSpec`)으로 거부한다.
 StatefulSet은 템플릿 검증을 하지 않아 객체는 받아들이지만, 컨트롤러가 템플릿을 복사해 만드는 파드를 Pod와 마찬가지로 파드 생성 검증(`ValidatePodCreate`)이 거부한다.
-terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 표의 버전(`1.33`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 표도 그 버전의 k8s.io/api 태그로 함께 바꾼다.
+terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 `pod-spec-fields.ts`의 버전(`1.33`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 `pod-spec-fields.ts`의 태그와 sha256도 그 버전의 원문으로 함께 바꾼다.
 tfvars로 덮어쓴 버전, 키의 값(타입·허용 값), 기능 게이트로 켜고 끄는 필드의 동작은 확인하지 않는다.
 
 ## BFF Pod 종료 시간 (T209)

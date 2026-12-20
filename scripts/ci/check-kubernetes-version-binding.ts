@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { podSpecSchema } from './pod-spec-fields.ts';
+import { openApiSource } from './kubernetes-openapi.ts';
+import { kubernetesOpenApi } from './pod-spec-fields.ts';
 import { fields } from './rendered-manifest.ts';
 import { readConfigInspect } from './terraform-config-inspect.ts';
 
 const variableName = 'kubernetes_version';
-const { kubernetesVersion, source } = podSpecSchema;
+const { kubernetesVersion } = kubernetesOpenApi;
+const source = openApiSource(kubernetesOpenApi);
 
 const fail: (error: string) => never = (error) => {
   console.log(`::error::${error}`);
@@ -33,10 +35,10 @@ const { default: value } = definition;
 if (value !== kubernetesVersion) {
   fail(
     `${input}: variable "${variableName}"의 기본값이 정확히 ${JSON.stringify(kubernetesVersion)}이어야 한다(지금: ${value === undefined ? '없음' : JSON.stringify(value)}) — ` +
-      `렌더한 파드 템플릿의 키를 검사하는 표(scripts/ci/pod-spec-fields.ts, ${source})가 이 버전의 스키마다. 버전을 바꾸면 표도 그 버전의 k8s.io/api 태그로 함께 바꾼다`,
+      `렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pod-spec-fields.ts, ${source})가 이 버전의 것이다. 버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다`,
   );
 }
 
 console.log(
-  `variable "${variableName}"의 기본값 ${JSON.stringify(value)}이 파드 템플릿 키 표의 쿠버네티스 버전과 같다(${source})`,
+  `variable "${variableName}"의 기본값 ${JSON.stringify(value)}이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(${source})`,
 );

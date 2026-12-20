@@ -99,8 +99,14 @@ jobs:
       - name: Workload config references tests
         run: bun test ./scripts/ci/check-workload-config-references.test.ts
 
+      - name: Kubernetes OpenAPI tests
+        run: bun test ./scripts/ci/kubernetes-openapi.test.ts
+
+      - name: Kubernetes OpenAPI (pinned tag and sha256)
+        run: bun scripts/ci/fetch-kubernetes-openapi.ts "$RUNNER_TEMP/kubernetes-openapi.json"
+
       - name: Workload config references (rendered production overlay)
-        run: bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml"
+        run: bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml" "$RUNNER_TEMP/kubernetes-openapi.json"
 
       - name: Typecheck
         run: bun run typecheck

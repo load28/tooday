@@ -20,6 +20,7 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 | proxy.golang.org `k8s.io/api/@v/list` | v0.33 최신 패치는 v0.33.13(2026-06-12 태그) |
 | k8s.io/api v0.33.13 `core/v1/types.go` 2754행 `type Container struct` | json 필드 24개. v0.33.0과 파일이 바이트 단위로 같다 |
 | 같은 파일 3883행 `type PodSpec struct` | json 필드 40개 |
+| kubernetes v1.33.13 `api/openapi-spec/v3/api__v1_openapi.json`(1,972,821바이트, sha256 `752ac799…5c03`) | `components.schemas["io.k8s.api.core.v1.PodSpec"].properties` 40개, `["io.k8s.api.core.v1.Container"].properties` 24개. 위 types.go json 필드와 집합이 같다(키는 알파벳 순) |
 | 같은 파일 4758행 `EphemeralContainerCommon` | Container와 같은 24개, `targetContainerName`은 `EphemeralContainer`에만 있다 |
 | k8s.io/api master `core/v1/types.go` | PodSpec에 `hostnameOverride`·`schedulingGroup`·`evictionResponders`·`podNetwork`, Container에 `restartPolicyRules`·`hostCgroupNamespace`가 더 있다(1.33에는 없다). `workloadRef`는 master에서도 주석 처리된 필드다(4885행) |
 | kubernetes v1.33.13 `pkg/apis/core/validation/validation.go` 6399·6409행 | `ValidatePodTemplateSpec`: 비지 않은 `spec.ephemeralContainers`는 Forbidden "ephemeral containers not allowed in pod template" |
@@ -37,18 +38,24 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 
 목적 하나: 렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 PodSpec·Container 스키마 안에 있다.
 
-1. `scripts/ci/pod-spec-fields.ts`(새): `{ kubernetesVersion: '1.33', source: 'k8s.io/api v0.33.13 core/v1/types.go', podSpec: [40개], container: [24개] }`.
-   필드 순서는 types.go 순서 그대로다. 출처는 주석이 아니라 데이터 필드로 둔다.
-2. `check-workload-config-references.ts`:
-   - 파드 spec 키 ⊆ `podSpec`, `containers`·`initContainers` 항목 키 ⊆ `container`. 대소문자·공백까지 정확히 비교한다. 오류는 위치마다 모은다.
+1. `scripts/ci/pod-spec-fields.ts`(새): 출처 데이터만 둔다.
+   `{ kubernetesVersion: '1.33', tag: 'v1.33.13', path: 'api/openapi-spec/v3/api__v1_openapi.json', sha256 }`.
+   허용 목록을 손으로 옮겨 적지 않는다(리뷰 R1: 길이를 지키는 옮겨 적기 오타는 어떤 테스트도 독립 출처 없이 잡지 못한다).
+2. `scripts/ci/kubernetes-openapi.ts`(새, 순수 함수): `tagErrors`(태그가 정확히 `v${kubernetesVersion}.<패치 번호>`), `openApiUrl`,
+   `digestError`(sha256 정확 비교), `readPodSchema`(PodSpec·Container `properties` 키, 스키마나 `properties`가 없거나 객체가 아니거나 비면 오류).
+3. `scripts/ci/fetch-kubernetes-openapi.ts <출력 경로>`(새): 데이터로 URL을 만들어 받고, HTTP 실패·sha256 불일치는 오류, 일치할 때만 저장한다.
+   태그와 sha256으로 이중 고정한다. checks job에서 렌더 뒤, 키 검사 앞에 둔다.
+4. `check-workload-config-references.ts <렌더> <OpenAPI>`:
+   - 파드 spec 키 ⊆ PodSpec `properties`, `containers`·`initContainers` 항목 키 ⊆ Container `properties`. 집합으로 비교하고 대소문자·공백까지
+     정확히 같아야 한다. 오류는 위치마다 모은다.
    - `ephemeralContainers`는 없거나 빈 배열이어야 한다. 비지 않으면 오류, 배열이 아니면 형태 오류.
    - 그래서 참조를 읽는 컨테이너 목록에서 `ephemeralContainers`를 뺀다(도달할 수 없는 분기 제거).
    - 통과 줄에 "키가 쿠버네티스 1.33 스키마(출처) 안에 있고"를 더한다.
-3. `scripts/ci/check-kubernetes-version-binding.ts`(새) + 테스트: terraform-config-inspect JSON의 `variables.kubernetes_version.default`가
+5. `scripts/ci/check-kubernetes-version-binding.ts`(새) + 테스트: terraform-config-inspect JSON의 `variables.kubernetes_version.default`가
    `pod-spec-fields.ts`의 `kubernetesVersion`과 정확히 같은 문자열이어야 한다. 표와 클러스터 버전이 따로 움직이지 않게 묶는다.
    T213·T217의 `readConfigInspect`를 함께 쓴다.
-4. `test.yml` terraform job: "Module call file" 단계 뒤에 테스트 단계와 검사 단계.
-5. `docs/operations/deployment.md` T220 문단 뒤에 범위 문단. T220 문단의 `ephemeralContainers` 언급과 kustomize 해시 이름 문장은 도달할 수
+6. `test.yml` terraform job: "Module call file" 단계 뒤에 테스트 단계와 검사 단계.
+7. `docs/operations/deployment.md` T220 문단 뒤에 범위 문단. T220 문단의 `ephemeralContainers` 언급과 kustomize 해시 이름 문장은 도달할 수
    없게 됐으므로 뺀다.
 
 ### 한계
@@ -60,7 +67,7 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 ## 완료 기준
 
 - [x] 로컬: `bun test ./scripts/ci/` 전체 통과
-- [x] 로컬 변이 17개가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
+- [x] 로컬 변이가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
 - [x] CI 임시 커밋 실측 (a)~(d)
 - [x] CI: 되돌린 뒤 모든 job 초록
 

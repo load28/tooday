@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { unexpectedKeys, widen } from './argocd-application.ts';
-import { podSpecSchema } from './pod-spec-fields.ts';
+import { openApiSource, type PodSchema, readPodSchema } from './kubernetes-openapi.ts';
+import { kubernetesOpenApi } from './pod-spec-fields.ts';
 import {
   type Fields,
   fields,
@@ -67,7 +69,8 @@ const keyErrors = (value: Fields, allowed: readonly string[], where: string): Fo
   ),
 });
 
-const { kubernetesVersion, source: schemaSource } = podSpecSchema;
+const { kubernetesVersion } = kubernetesOpenApi;
+const schemaSource = openApiSource(kubernetesOpenApi);
 
 const schemaKeyErrors = (value: Fields, allowed: readonly string[], type: string, where: string): Found => ({
   references: [],
@@ -122,14 +125,16 @@ const envReferences = (item: Fields, at: string): Found => {
   ]);
 };
 
-const containerReferences = (container: Fields, at: string): Found => {
-  const where = `${at}(${String(container.name)})`;
-  return merged([
-    schemaKeyErrors(container, podSpecSchema.container, 'Container', where),
-    listAt(container, 'envFrom', where, envFromReferences),
-    listAt(container, 'env', where, envReferences),
-  ]);
-};
+const containerReferences =
+  (allowed: readonly string[]) =>
+  (container: Fields, at: string): Found => {
+    const where = `${at}(${String(container.name)})`;
+    return merged([
+      schemaKeyErrors(container, allowed, 'Container', where),
+      listAt(container, 'envFrom', where, envFromReferences),
+      listAt(container, 'env', where, envReferences),
+    ]);
+  };
 
 const projectedSourceReferences = (source: Fields, at: string): Found =>
   merged([
@@ -166,11 +171,11 @@ const ephemeralContainersErrors = (podSpec: Fields, where: string): Found => {
   );
 };
 
-const podSpecReferences = (podSpec: Fields, where: string): Found =>
+const podSpecReferences = (schema: PodSchema, podSpec: Fields, where: string): Found =>
   merged([
-    schemaKeyErrors(podSpec, podSpecSchema.podSpec, 'PodSpec', where),
+    schemaKeyErrors(podSpec, schema.podSpec, 'PodSpec', where),
     ephemeralContainersErrors(podSpec, where),
-    ...containerLists.map((list) => listAt(podSpec, list, where, containerReferences)),
+    ...containerLists.map((list) => listAt(podSpec, list, where, containerReferences(schema.container))),
     listAt(podSpec, 'volumes', where, volumeReferences),
     listAt(podSpec, 'imagePullSecrets', where, (item, at) => referenceAt(item, 'Secret', 'name', at)),
   ]);
@@ -180,30 +185,32 @@ const podSpecOf = (resource: Fields, { podSpecPath }: Workload): Fields | undefi
 
 type Classified = { readonly templates: readonly Template[]; readonly errors: readonly string[] };
 
-const workloadTemplate = (resource: Fields, workload: Workload): Classified => {
+const workloadTemplate = (schema: PodSchema, resource: Fields, workload: Workload): Classified => {
   const label = `${String(resource.kind)} ${nameOf(resource)}`;
   const where = workload.podSpecPath.join('.');
   const podSpec = podSpecOf(resource, workload);
   if (podSpec === undefined) return { templates: [], errors: [`${label}: ${where}가 객체여야 한다`] };
-  const { references, errors } = podSpecReferences(podSpec, where);
+  const { references, errors } = podSpecReferences(schema, podSpec, where);
   return {
     templates: [{ label, namespace: metadataOf(resource).namespace, references }],
     errors: errors.map((error) => `${label}: ${error}`),
   };
 };
 
-const classify = (resource: Fields): Classified => {
-  const workload = workloads.find((kind) => isKind(resource, kind));
-  if (workload !== undefined) return workloadTemplate(resource, workload);
-  if (podlessKinds.some((kind) => isKind(resource, kind))) return { templates: [], errors: [] };
-  return {
-    templates: [],
-    errors: [
-      `${String(resource.kind)} ${nameOf(resource)}: ${String(resource.apiVersion)} ${String(resource.kind)}는 파드를 만드는지 정해지지 않았다` +
-        `(워크로드: ${kindList(workloads)} / 파드를 만들지 않는 종류: ${kindList(podlessKinds)}) — ${widen}`,
-    ],
+const classify =
+  (schema: PodSchema) =>
+  (resource: Fields): Classified => {
+    const workload = workloads.find((kind) => isKind(resource, kind));
+    if (workload !== undefined) return workloadTemplate(schema, resource, workload);
+    if (podlessKinds.some((kind) => isKind(resource, kind))) return { templates: [], errors: [] };
+    return {
+      templates: [],
+      errors: [
+        `${String(resource.kind)} ${nameOf(resource)}: ${String(resource.apiVersion)} ${String(resource.kind)}는 파드를 만드는지 정해지지 않았다` +
+          `(워크로드: ${kindList(workloads)} / 파드를 만들지 않는 종류: ${kindList(podlessKinds)}) — ${widen}`,
+      ],
+    };
   };
-};
 
 type ManifestKind = { readonly kind: ResourceKind } | { readonly error: string };
 type Product = { readonly kind: ResourceKind; readonly name: string };
@@ -289,11 +296,29 @@ const resolvedSummary = (templates: readonly Template[], targets: Targets): stri
   return [...resolved].join(', ');
 };
 
+const podSchemaOf = (file: string): { readonly schema: PodSchema } | { readonly errors: readonly string[] } => {
+  try {
+    return readPodSchema(JSON.parse(readFileSync(file, 'utf8')));
+  } catch (error) {
+    return { errors: [`JSON으로 읽을 수 없다: ${(error as Error).message}`] };
+  }
+};
+
 const input = renderedManifestArgument();
+const openApiInput = process.argv[3];
+if (openApiInput === undefined) {
+  console.log('::error::쿠버네티스 OpenAPI 문서(fetch-kubernetes-openapi.ts 출력) 파일 경로를 둘째 인자로 준다');
+  process.exit(1);
+}
+const openApi = podSchemaOf(openApiInput);
+if ('errors' in openApi) {
+  for (const error of openApi.errors) console.log(`::error file=${openApiInput}::${error}`);
+  process.exit(1);
+}
 
 try {
   const resources = readResources(input);
-  const classified = resources.map(classify);
+  const classified = resources.map(classify(openApi.schema));
   const templates = classified.flatMap(({ templates }) => templates);
   const { targets, errors: targetErrors } = collectTargets(resources);
   const errors = [

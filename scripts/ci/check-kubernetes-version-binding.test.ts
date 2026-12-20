@@ -34,15 +34,15 @@ const mainVariables = {
   kubernetes_version: kubernetesVersion({ default: '1.33' }),
 };
 const bindingReason =
-  '렌더한 파드 템플릿의 키를 검사하는 표(scripts/ci/pod-spec-fields.ts, k8s.io/api v0.33.13 core/v1/types.go)가 이 버전의 스키마다. ' +
-  '버전을 바꾸면 표도 그 버전의 k8s.io/api 태그로 함께 바꾼다';
+  '렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pod-spec-fields.ts, kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)가 이 버전의 것이다. ' +
+  '버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다';
 
 describe('통과', () => {
   test('지금 main 모양: 기본값 "1.33"', () => {
     const { exitCode, stdout } = runVariables(mainVariables);
     expect(exitCode).toBe(0);
     expect(stdout).toBe(
-      'variable "kubernetes_version"의 기본값 "1.33"이 파드 템플릿 키 표의 쿠버네티스 버전과 같다(k8s.io/api v0.33.13 core/v1/types.go)\n',
+      'variable "kubernetes_version"의 기본값 "1.33"이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)\n',
     );
   });
 });
