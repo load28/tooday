@@ -22,6 +22,9 @@ generatorOptions:
     argocd.argoproj.io/sync-wave: "-1"
 configMapGenerator:
   - name: bff-config
+    options:
+      annotations:
+        helm.sh/resource-policy: keep
     literals:
       - NODE_ENV=production
       - BFF_PORT=3002
@@ -41,6 +44,16 @@ configMapGenerator:
       # SSR은 클러스터 내부 서비스로 바로 부른다(T058)
       - BFF_INTERNAL_URL=http://bff
 patches:
+  - target:
+      kind: Deployment
+      name: bff
+    patch: |-
+      - op: add
+        path: /metadata/annotations/argocd.argoproj.io~1sync-options
+        value: Prune=false
+      - op: add
+        path: /metadata/annotations/argocd.argoproj.io~1hook
+        value: Sync
   # ALB 대상 그룹 헬스체크 — BFF는 readiness와 같은 /ready, 웹은 정적 파일
   - target:
       kind: Service
