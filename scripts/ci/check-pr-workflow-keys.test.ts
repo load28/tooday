@@ -60,33 +60,42 @@ describe('통과', () => {
   test.each([
     ['on이 문자열 pull_request', () => runOne(workflow(undefined, { on: 'pull_request' }))],
     ['on이 배열 [push, pull_request]', () => runOne(workflow(undefined, { on: ['push', 'pull_request'] }))],
-    ['job defaults.run.working-directory', () => runOne(workflow({ tf: job({ defaults: { run: { 'working-directory': 'x' } } }) }))],
+    [
+      'job defaults.run.working-directory',
+      () => runOne(workflow({ tf: job({ defaults: { run: { 'working-directory': 'x' } } }) })),
+    ],
     ['job defaults에 run이 없다', () => runOne(workflow({ tf: job({ defaults: {} }) }))],
-    ['허용한 키를 모두 쓴다', () =>
-      runOne({
-        ...workflow({
-          checks: job(
-            { 'timeout-minutes': 10, env: { A: '1' }, services: { redis: { image: 'redis:7' } } },
-            [step({ 'working-directory': 'x', env: { B: '2' } }), { uses: 'actions/checkout@v4', with: { 'fetch-depth': 0 } }],
-          ),
+    [
+      '허용한 키를 모두 쓴다',
+      () =>
+        runOne({
+          ...workflow({
+            checks: job({ 'timeout-minutes': 10, env: { A: '1' }, services: { redis: { image: 'redis:7' } } }, [
+              step({ 'working-directory': 'x', env: { B: '2' } }),
+              { uses: 'actions/checkout@v4', with: { 'fetch-depth': 0 } },
+            ]),
+          }),
+          permissions: { contents: 'read' },
+          concurrency: { group: 'g', 'cancel-in-progress': true },
+          env: { C: '3' },
         }),
-        permissions: { contents: 'read' },
-        concurrency: { group: 'g', 'cancel-in-progress': true },
-        env: { C: '3' },
-      })],
+    ],
     ['.yaml 확장자', () => run({ 'test.yaml': workflow() })],
     ['워크플로가 아닌 파일은 읽지 않는다', () => run({ 'test.yml': workflow(), 'README.md': '- not: [yaml', 'notes.txt': '{' })],
-    ['PR 이벤트가 없는 워크플로(push만)는 실패를 숨기는 키가 있어도 대상이 아니다', () =>
-      run({
-        'test.yml': workflow(),
-        'images.yml': workflow(
-          {
-            build: job({ if: "github.ref == 'refs/heads/main'", strategy: { matrix: { app: ['web'] } } }),
-            push: job({ needs: 'build', 'continue-on-error': true }, [step({ id: 'x', 'continue-on-error': true })]),
-          },
-          { on: { push: { branches: ['main'] } } },
-        ),
-      })],
+    [
+      'PR 이벤트가 없는 워크플로(push만)는 실패를 숨기는 키가 있어도 대상이 아니다',
+      () =>
+        run({
+          'test.yml': workflow(),
+          'images.yml': workflow(
+            {
+              build: job({ if: "github.ref == 'refs/heads/main'", strategy: { matrix: { app: ['web'] } } }),
+              push: job({ needs: 'build', 'continue-on-error': true }, [step({ id: 'x', 'continue-on-error': true })]),
+            },
+            { on: { push: { branches: ['main'] } } },
+          ),
+        }),
+    ],
   ])('%s', (_, result) => {
     const { exitCode, stdout } = result();
     expect(errorsOf(stdout)).toEqual([]);
@@ -141,7 +150,11 @@ describe('job 키는 허용 목록 밖이면 거부한다', () => {
     ['needs 배열', { needs: ['build'] }, 'jobs.checks: needs가 있다 — 앞 job이 실패하거나 건너뛰면'],
     ['strategy', { strategy: { matrix: { os: ['ubuntu-latest'] } } }, 'jobs.checks: strategy가 있다 — matrix로 갈라진 job마다'],
     ['container', { container: 'node:22' }, 'jobs.checks: container가 있다 — 허용 목록 밖 키는'],
-    ['defaults.run.shell', { defaults: { run: { shell: 'bash {0}' } } }, 'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼'],
+    [
+      'defaults.run.shell',
+      { defaults: { run: { shell: 'bash {0}' } } },
+      'jobs.checks.defaults.run: shell가 있다 — `bash {0}`처럼',
+    ],
     ['defaults.run 다른 키', { defaults: { run: { foo: 'x' } } }, 'jobs.checks.defaults.run: foo가 있다'],
     ['defaults 다른 키', { defaults: { foo: { x: 1 } } }, 'jobs.checks.defaults: foo가 있다'],
     ['defaults가 객체가 아니다', { defaults: 'bash' }, 'jobs.checks.defaults: 객체여야 한다(지금: "bash")'],
@@ -186,12 +199,28 @@ describe('형태', () => {
     ['jobs가 없다', () => runOne({ name: 'Test', on: 'pull_request' }), ['jobs: 객체여야 한다(지금: undefined)']],
     ['job이 null', () => runOne(workflow({ checks: null })), ['jobs.checks: 객체여야 한다(지금: null)']],
     ['steps가 객체', () => runOne(workflow({ checks: job({}, { a: step() }) })), ['jobs.checks.steps: 배열이어야 한다']],
-    ['단계가 문자열', () => runOne(workflow({ checks: job({}, ['bun test']) })), ['jobs.checks.steps[0]: 객체여야 한다(지금: "bun test")']],
-    ['문서가 둘', () => runOne(`${JSON.stringify(workflow())}\n---\n${JSON.stringify(workflow())}\n`), ['객체 문서가 정확히 하나여야 한다(지금: 2개)']],
+    [
+      '단계가 문자열',
+      () => runOne(workflow({ checks: job({}, ['bun test']) })),
+      ['jobs.checks.steps[0]: 객체여야 한다(지금: "bun test")'],
+    ],
+    [
+      '문서가 둘',
+      () => runOne(`${JSON.stringify(workflow())}\n---\n${JSON.stringify(workflow())}\n`),
+      ['객체 문서가 정확히 하나여야 한다(지금: 2개)'],
+    ],
     ['빈 파일', () => runOne(''), ['객체 문서가 정확히 하나여야 한다(지금: 0개)']],
     ['깨진 YAML', () => runOne('on: [pull_request\njobs: {'), ['YAML로 읽을 수 없다']],
-    ['PR 이벤트가 아닌 파일도 깨지면 거부한다', () => run({ 'test.yml': workflow(), 'images.yml': 'on: [push' }), ['YAML로 읽을 수 없다']],
-    ['PR 검사 워크플로가 0개', () => runOne(workflow(undefined, { on: 'push' })), ['PR 머지 전 이벤트(pull_request, pull_request_target, merge_group)로 도는 워크플로가 없다']],
+    [
+      'PR 이벤트가 아닌 파일도 깨지면 거부한다',
+      () => run({ 'test.yml': workflow(), 'images.yml': 'on: [push' }),
+      ['YAML로 읽을 수 없다'],
+    ],
+    [
+      'PR 검사 워크플로가 0개',
+      () => runOne(workflow(undefined, { on: 'push' })),
+      ['PR 머지 전 이벤트(pull_request, pull_request_target, merge_group)로 도는 워크플로가 없다'],
+    ],
     ['워크플로 파일이 없다', () => run({ 'README.md': '# x' }), ['로 도는 워크플로가 없다']],
   ])('%s', (_, result, messages) => {
     expectErrors(result(), messages);
@@ -226,10 +255,11 @@ describe('오류를 모두 모아 한 번에 낸다', () => {
   });
 
   test('나쁜 키 셋이면 오류 줄 셋', () => {
-    expectErrors(
-      runOne(workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { 'run-name': 'x' })),
-      ['워크플로: run-name가 있다', 'jobs.checks: if가 있다', 'jobs.checks.steps[0](Typecheck): continue-on-error가 있다'],
-    );
+    expectErrors(runOne(workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { 'run-name': 'x' })), [
+      '워크플로: run-name가 있다',
+      'jobs.checks: if가 있다',
+      'jobs.checks.steps[0](Typecheck): continue-on-error가 있다',
+    ]);
   });
 });
 
