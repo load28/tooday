@@ -38,7 +38,7 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 
 목적 하나: 렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 PodSpec·Container 스키마 안에 있다.
 
-1. `scripts/ci/pod-spec-fields.ts`(새): 출처 데이터만 둔다.
+1. `scripts/ci/pinned-kubernetes-openapi.ts`(새): 출처 데이터만 둔다.
    `{ kubernetesVersion: '1.33', tag: 'v1.33.13', path: 'api/openapi-spec/v3/api__v1_openapi.json', sha256 }`.
    허용 목록을 손으로 옮겨 적지 않는다(리뷰 R1: 길이를 지키는 옮겨 적기 오타는 어떤 테스트도 독립 출처 없이 잡지 못한다).
 2. `scripts/ci/kubernetes-openapi.ts`(새, 순수 함수): `tagErrors`(태그가 정확히 `v${kubernetesVersion}.<패치 번호>`), `openApiUrl`,
@@ -52,7 +52,7 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
    - 그래서 참조를 읽는 컨테이너 목록에서 `ephemeralContainers`를 뺀다(도달할 수 없는 분기 제거).
    - 통과 줄에 "키가 쿠버네티스 1.33 스키마(출처) 안에 있고"를 더한다.
 5. `scripts/ci/check-kubernetes-version-binding.ts`(새) + 테스트: terraform-config-inspect JSON의 `variables.kubernetes_version.default`가
-   `pod-spec-fields.ts`의 `kubernetesVersion`과 정확히 같은 문자열이어야 한다. 표와 클러스터 버전이 따로 움직이지 않게 묶는다.
+   `pinned-kubernetes-openapi.ts`의 `kubernetesVersion`과 정확히 같은 문자열이어야 한다. 표와 클러스터 버전이 따로 움직이지 않게 묶는다.
    T213·T217의 `readConfigInspect`를 함께 쓴다.
 6. `test.yml` terraform job: "Module call file" 단계 뒤에 테스트 단계와 검사 단계.
 7. `docs/operations/deployment.md` T220 문단 뒤에 범위 문단. T220 문단의 `ephemeralContainers` 언급과 kustomize 해시 이름 문장은 도달할 수
@@ -121,3 +121,5 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
     실패했다(job 156217800491).
   - (d) 임시 커밋 22368e9(sha256 되돌림 + base `bff.yaml`에 `hostnameOverride: bff`, 되돌림 5a22473): 받기 단계는 성공하고 키 검사 단계만
     실제 OpenAPI 기준 `spec.template.spec.hostnameOverride: 쿠버네티스 1.33 PodSpec에 없는 키다`로 실패했다(job 156218782463).
+- 2026-12-20: 아키텍처 권장으로 출처 데이터 파일 이름을 내용에 맞게 `pod-spec-fields.ts` → `pinned-kubernetes-openapi.ts`로 바꾸고
+  import·문서 이름을 함께 고쳤다. 위 기록 중 앞선 작업 로그의 `pod-spec-fields.ts`는 그때의 이름이다.

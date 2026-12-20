@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { unexpectedKeys, widen } from './argocd-application.ts';
 import { openApiSource, type PodSchema, readPodSchema } from './kubernetes-openapi.ts';
-import { kubernetesOpenApi } from './pod-spec-fields.ts';
+import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 import {
   type Fields,
   fields,

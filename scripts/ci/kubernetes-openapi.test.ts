@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { digestError, openApiSource, openApiUrl, readPodSchema, tagErrors } from './kubernetes-openapi.ts';
-import { kubernetesOpenApi } from './pod-spec-fields.ts';
+import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 
 const podSpecName = 'io.k8s.api.core.v1.PodSpec';
 const containerName = 'io.k8s.api.core.v1.Container';

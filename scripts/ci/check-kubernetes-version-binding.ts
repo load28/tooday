@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { openApiSource } from './kubernetes-openapi.ts';
-import { kubernetesOpenApi } from './pod-spec-fields.ts';
+import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 import { fields } from './rendered-manifest.ts';
 import { readConfigInspect } from './terraform-config-inspect.ts';
 
@@ -35,7 +35,7 @@ const { default: value } = definition;
 if (value !== kubernetesVersion) {
   fail(
     `${input}: variable "${variableName}"의 기본값이 정확히 ${JSON.stringify(kubernetesVersion)}이어야 한다(지금: ${value === undefined ? '없음' : JSON.stringify(value)}) — ` +
-      `렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pod-spec-fields.ts, ${source})가 이 버전의 것이다. 버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다`,
+      `렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pinned-kubernetes-openapi.ts, ${source})가 이 버전의 것이다. 버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다`,
   );
 }
 

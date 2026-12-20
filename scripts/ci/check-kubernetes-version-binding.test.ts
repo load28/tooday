@@ -34,7 +34,7 @@ const mainVariables = {
   kubernetes_version: kubernetesVersion({ default: '1.33' }),
 };
 const bindingReason =
-  '렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pod-spec-fields.ts, kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)가 이 버전의 것이다. ' +
+  '렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pinned-kubernetes-openapi.ts, kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)가 이 버전의 것이다. ' +
   '버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다';
 
 describe('통과', () => {

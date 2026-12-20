@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { KubernetesOpenApiSource } from './pod-spec-fields.ts';
+import type { KubernetesOpenApiSource } from './pinned-kubernetes-openapi.ts';
 import { type Fields, fields } from './rendered-manifest.ts';
 
 export type PodSchema = { readonly podSpec: readonly string[]; readonly container: readonly string[] };
