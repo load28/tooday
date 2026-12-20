@@ -80,6 +80,12 @@ scripts/local-cluster.sh down
 Argo CD sync wave: 설정·비밀(-1, ExternalSecret 포함) → 마이그레이션 Job(0, Sync 훅) → Deployment(1).
 Job이 실패하면 동기화가 멈춰 새 코드가 나가지 않는다. 스키마 변경 규칙은 [db-migrations.md](../conventions/db-migrations.md).
 
+CI(`scripts/ci/check-argocd-sync-order.ts`)는 렌더한 production 매니페스트에서 이 순서를 확인한다(T218).
+단계 표(설정·비밀 `v1` `ConfigMap`·`Secret`·`external-secrets.io/v1` `ExternalSecret` → 마이그레이션 `batch/v1` `Job` → 앱 `apps/v1` `Deployment`)의 단계마다 리소스가 하나 이상 있고,
+이웃 단계의 모든 쌍에서 앞 단계 웨이브가 엄격히 작으며(웨이브 주석이 없으면 0), Job은 `argocd.argoproj.io/hook: Sync`이고 나머지 단계는 훅이 아니어야 한다.
+워크로드 종류(`Deployment`·`ReplicaSet`·`StatefulSet`·`DaemonSet`·`Job`·`CronJob`·`Pod`·`ReplicationController`)나 단계 종류 이름이 단계 표의 apiVersion·kind와 다르면 실패한다.
+그 밖의 종류(Service·HPA·PDB·NetworkPolicy·Ingress·Namespace)의 웨이브, 같은 웨이브 안 순서, 클러스터에서 바꾼 리소스는 확인하지 않는다.
+
 ## BFF Pod 종료 시간 (T209)
 
 BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE 닫기 →
@@ -138,7 +144,7 @@ Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스
 허용하는 것은 모든 리소스의 `argocd.argoproj.io/sync-wave`(`+`·앞자리 0·`-0` 없는 9자리 이하 10진 정수 — Argo CD는 정수로 읽지 못한 웨이브를 오류 없이 `helm.sh/hook-weight` 값이나 0으로 바꾼다),
 `batch/v1` `Job`의 `argocd.argoproj.io/hook: Sync`·`argocd.argoproj.io/hook-delete-policy: BeforeHookCreation`뿐이다.
 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`compare-options`·`helm.sh/resource-policy` 등은 값과 무관하게 실패한다.
-클러스터에서 붙인 주석(`Prune=false`는 클러스터의 객체 주석을 읽는다), 레이블, 웨이브 사이 순서, `deploy/k8s/overlays/local`은 확인하지 않는다.
+클러스터에서 붙인 주석(`Prune=false`는 클러스터의 객체 주석을 읽는다), 레이블, `deploy/k8s/overlays/local`은 확인하지 않는다(웨이브 사이 순서는 위 동기화 순서 절, T218).
 
 DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 
