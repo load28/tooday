@@ -1,7 +1,61 @@
 set +e
 cd "$GITHUB_WORKSPACE/deploy/terraform"
+echo "=== DEBUG mock snippets in real runner"
+debug_dir() {
+  rm -rf "$RUNNER_TEMP/dbg"; mkdir -p "$RUNNER_TEMP/dbg/.tflint.d/policies"
+  cp "$GITHUB_WORKSPACE/deploy/terraform/.tflint.d/policies/helm_release_version.rego" "$RUNNER_TEMP/dbg/.tflint.d/policies/"
+  printf 'plugin "opa" {\n  enabled = true\n  version = "0.12.0"\n  source  = "github.com/terraform-linters/tflint-ruleset-opa"\n}\n' > "$RUNNER_TEMP/dbg/.tflint.hcl"
+  cat > "$RUNNER_TEMP/dbg/.tflint.d/policies/dbg.rego" <<'REGO'
+package tflint
+
+import rego.v1
+
+deny_debug contains issue if {
+	r := terraform.resources("helm_release", {"version": "string", "count": "any", "for_each": "any"}, {"expand_mode": "none"})
+	issue := tflint.issue(json.marshal(r), terraform.module_range())
+}
+REGO
+  printf 'locals {\n  chart_version_pattern = "^x$"\n}\n' > "$RUNNER_TEMP/dbg/locals.tf"
+  cat > "$RUNNER_TEMP/dbg/main.tf"
+  mkdir -p "$RUNNER_TEMP/dbg/charts"; printf 'output "version" {\n  value = "1.2.3"\n}\n' > "$RUNNER_TEMP/dbg/charts/main.tf"
+  ( cd "$RUNNER_TEMP/dbg" && tflint --format=compact 2>&1 | head -30 )
+}
+debug_dir <<'HCL'
+variable "chart_version" {}
+
+module "charts" {
+  source = "./charts"
+}
+
+resource "helm_release" "from_variable_without_default" {
+  version = var.chart_version
+}
+
+resource "helm_release" "from_module_output" {
+  version = module.charts.version
+}
+HCL
+debug_dir <<'HCL'
+variable "release_count" {}
+
+variable "releases" {}
+
+resource "helm_release" "never_created" {
+  count = 0
+}
+
+resource "helm_release" "unknown_count" {
+  count = var.release_count
+}
+
+resource "helm_release" "per_item" {
+  for_each = var.releases
+  version  = each.value
+}
+HCL
 echo "=== (a) init debug"
 ( export TFLINT_LOG=debug; rm -rf ~/.tflint.d/plugins; tflint --init 2>&1 | grep -i -E "attest|signature|verif|install" | head -20 )
+terraform init -backend=false -lockfile=readonly -input=false > /dev/null
 echo "=== (e) terraform providers"
 terraform providers
 echo "=== (d) index.yaml"
