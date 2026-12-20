@@ -2,6 +2,8 @@ set +e
 W="$GITHUB_WORKSPACE"
 T="$W/deploy/terraform"
 P="$T/.tflint.d/policies/helm_release_version.rego"
+echo "=== tftest verbose"
+( cd "$T" && terraform test -filter=tests/chart_versions.tftest.hcl -verbose ) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -v "^\s*$" | head -120
 echo "=== (a) init debug"
 ( cd "$T"; export TFLINT_LOG=debug; rm -rf ~/.tflint.d/plugins; tflint --init > "$RUNNER_TEMP/init.log" 2>&1; echo "init exit=$?"; grep -i -E "attest|verif|signature|Installed" "$RUNNER_TEMP/init.log" )
 echo "=== (e) modules requiring helm"
@@ -14,6 +16,7 @@ s = open(path).read()
 assert s.count(old) == 1, (path, old)
 open(path, "w").write(s.replace(old, new))
 PY
+[ $? -eq 0 ] || echo "EDIT FAILED: $2"
 }
 check() {
   name="$1"
@@ -27,7 +30,7 @@ check() {
   ( cd "$W" && git checkout -q -- deploy/terraform scripts/ci/helm-release-version-policy.test.ts )
 }
 echo "=== timing unchanged"
-( cd "$T" && time terraform test -filter=tests/chart_versions.tftest.hcl ) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -40
+( cd "$T" && time terraform test -filter=tests/chart_versions.tftest.hcl ) 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | tail -12
 check unchanged
 edit "$P" '{"expand_mode": "none"}' '{"expand_mode": "expand"}'; check expand-mode
 edit "$P" $'\trelease.config.version.unknown\n\tissue' $'\tfalse\n\tissue'; check drop-unknown-rule

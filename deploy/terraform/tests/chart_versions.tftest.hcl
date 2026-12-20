@@ -19,6 +19,33 @@ mock_provider "aws" {
 
 mock_provider "helm" {}
 
+override_module {
+  target = module.vpc
+  outputs = {
+    vpc_id                     = "vpc-0123456789abcdef0"
+    private_subnets            = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1", "subnet-0123456789abcdef2"]
+    database_subnet_group_name = "tooday-production"
+  }
+}
+
+override_module {
+  target = module.eks
+  outputs = {
+    cluster_name                       = "tooday-production"
+    cluster_endpoint                   = "https://example.eks.amazonaws.com"
+    cluster_certificate_authority_data = ""
+    node_security_group_id             = "sg-0123456789abcdef0"
+  }
+}
+
+override_module {
+  target = module.aws_lb_controller_identity
+}
+
+override_module {
+  target = module.external_secrets_identity
+}
+
 mock_provider "random" {}
 
 run "exact_chart_version_plans" {
