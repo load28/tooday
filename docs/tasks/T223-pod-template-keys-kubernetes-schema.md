@@ -1,8 +1,8 @@
 # T223 — 렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전(1.33)의 스키마 안에 있는지 CI에서 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -59,10 +59,10 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 
 ## 완료 기준
 
-- [ ] 로컬: `bun test ./scripts/ci/` 전체 통과
-- [ ] 로컬 변이가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
-- [ ] CI 임시 커밋 실측 (a)~(d)
-- [ ] CI: 되돌린 뒤 모든 job 초록
+- [x] 로컬: `bun test ./scripts/ci/` 전체 통과
+- [x] 로컬 변이 17개가 모두 이 태스크의 테스트를 실패시킨다(작업 로그)
+- [x] CI 임시 커밋 실측 (a)~(d)
+- [x] CI: 되돌린 뒤 모든 job 초록
 
 ## 대화 기록
 
@@ -72,3 +72,33 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
 
 - 2026-12-20: 위 원문을 raw.githubusercontent.com·proxy.golang.org에서 직접 받아 행 번호와 필드 수를 확인했다. types.go의 struct 본문에서
   json 태그를 뽑아 `pod-spec-fields.ts` 표와 순서까지 같음을 확인했다.
+- 2026-12-20: 로컬 `bun test ./scripts/ci/` 845 pass. 변이 17개를 하나씩 넣어 테스트가 모두 실패함을 확인했다.
+
+  | 변이 | 실패 테스트 수 |
+  | --- | --- |
+  | initContainers 키 검사 빠짐 | 9 |
+  | PodSpec 키 검사 빠짐 | 8 |
+  | ephemeralContainers 검사 빠짐 | 7 |
+  | 비지 않은 ephemeralContainers 허용 | 4 |
+  | 빈 배열 ephemeralContainers 거부 | 2 |
+  | ephemeralContainers가 배열 아니어도 통과 | 3 |
+  | ephemeralContainers 참조를 다시 읽음 | 4 |
+  | 키 대소문자 무시 | 6 |
+  | 키 앞뒤 공백 trim | 6 |
+  | PodSpec 표에 master 키 추가 | 2 |
+  | PodSpec 표에서 키 하나 빠짐 | 1 |
+  | Container 표에 PodSpec 키 섞임 | 3 |
+  | 바인딩: `!=` 느슨한 비교 | 1 |
+  | 바인딩: trim 비교 | 3 |
+  | 바인딩: 접두 일치 | 3 |
+  | 바인딩: 기본값 없으면 통과 | 2 |
+  | 바인딩: major.minor만 비교 | 3 |
+- 2026-12-20: CI 실측(PR #236).
+  - (a) 첫 커밋 002a544의 실제 production 렌더: `리소스 15개 중 파드 템플릿 3개(Deployment tooday/bff, Deployment tooday/web, Job tooday/bff-migrate)의
+    키가 쿠버네티스 1.33 스키마(k8s.io/api v0.33.13 core/v1/types.go) 안에 있고 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다`.
+    같은 실행에서 Biome 포맷이 줄 바꿈 두 곳을 지적해 5199135로 맞췄다.
+  - (b)·(c) 임시 커밋 37703c9(되돌림 1ae3a98): base `bff.yaml` 파드 spec에 `hostnameOverride: bff`, `kubernetes_version` 기본값 `"1.34"`.
+    checks job은 Render production overlay를 포함해 앞 단계가 모두 성공하고 새 키 검사 단계만
+    `Deployment tooday/bff: spec.template.spec.hostnameOverride: 쿠버네티스 1.33 PodSpec에 없는 키다` 한 줄로 실패했다(job 156211389923).
+    terraform job은 바인딩 단계만 `variable "kubernetes_version"의 기본값이 정확히 "1.33"이어야 한다(지금: "1.34")`로 실패했다(job 156211389975).
+  - (d) 워크로드 종류별 ephemeralContainers 검증 경로는 위 배경 표의 v1.33.13 소스 행으로 확인했다.
