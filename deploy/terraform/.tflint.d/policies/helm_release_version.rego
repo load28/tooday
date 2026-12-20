@@ -52,7 +52,6 @@ deny_helm_release_chart_version contains issue if {
 
 deny_helm_release_chart_version contains issue if {
 	some release in helm_releases
-	not release.config.version.unknown
 	is_null(release.config.version.value)
 	issue := tflint.issue(null_version_message, release.config.version.range)
 }

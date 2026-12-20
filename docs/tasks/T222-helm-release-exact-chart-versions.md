@@ -61,7 +61,7 @@
    - 패턴은 `terraform.locals`로 실제 local을 읽는다. local이 없으면 이슈 하나, 정적으로 알 수 있는 올바른 정규식 문자열이 아니면(알 수 없음·null·
      숫자·잘못된 정규식) 이슈 하나를 내고, 이때 불일치 이슈는 내지 않는다(조용한 통과 없음).
 6. 테스트 세 겹:
-   - Rego `_test.rego` 14개(`TFLINT_OPA_TEST` 단계): `terraform.resources`만 `mock_resources`로 바꾸고 `terraform.locals`는 실제 설정을 읽어
+   - Rego `_test.rego` 15개(`TFLINT_OPA_TEST` 단계): `terraform.resources`만 `mock_resources`로 바꾸고 `terraform.locals`는 실제 설정을 읽어
      정확 7행·부정확 24행 표를 한 줄에 릴리스 하나씩 만들어 줄 번호까지 맞춘다. `mock_locals`는 local 없음·알 수 없음·null·숫자·잘못된
      정규식 행에만 쓴다.
    - `scripts/ci/helm-release-version-policy.test.ts` 6개: 실제 TFLint 러너. tflint-ruleset-opa v0.12.0 `opa/tester/runner.go`의 테스트 러너는
@@ -79,8 +79,13 @@
 
 - 루트 모듈만 본다. 중첩 모듈 넷은 레지스트리 모듈이고(`call_module_type` 기본 local이라 TFLint가 들어가지 않는다), 그 안에 `helm_release`가
   없다(CI `.terraform/modules` 검색에서 쓰이지 않는 `examples/` 밖에는 없음).
-- `chart`가 URL·로컬 경로이면 Helm이 `version`을 쓰지 않는다. 차트 서명·digest 검증(`verify`), 그 버전이 저장소에 실제로 있는지, 클러스터
-  쿠버네티스 버전과 맞는지는 보지 않는다.
+- 정책은 변수의 기본값만 평가한다. tfvars·`-var`·`TF_VAR_` 값은 보지 못하므로, 버전을 변수로 받으면 그 변수에도 같은 local로
+  validation을 둔다(지금 `argocd_chart_version`).
+- terraform-provider-helm v3.3.0 `helm/resource_helm_release.go` 1343~1359행 `useChartVersion`이 참이면 `version`을 Helm에 넘기지 않는다
+  (1333~1335행). 참인 경우는 `chart`가 URL(OCI 제외), 작업 폴더에 `chart` 값과 같은 경로가 있음, `repository`가 로컬 경로다.
+- 차트 서명·digest 검증(`verify`), 클러스터 쿠버네티스 버전과 맞는지, 그 버전이 저장소 index에 실제로 있는지는 보지 않는다. index에 같은
+  문자열이 없으면 helm v3.20.2 `pkg/repo/index.go` 183~223행 `Get`이 그 값을 `=` 제약으로 풀고, SemVer 우선순위는 빌드 메타데이터를 무시해
+  (semver.org 10항) 다른 빌드가 깔릴 수 있다. 지금 네 값은 index에 정확히 있다.
 
 ## 완료 기준
 
@@ -125,3 +130,8 @@
     검증에서 막혀 `mock_data "aws_iam_policy_document"` 기본 JSON과 중첩 모듈 `override_module`을 두었다(통과 7개, 약 6초).
     불일치 규칙 안에서 패턴을 따로 변수에 담던 줄은, 패턴이 정의되지 않으면 `regex.match`가 정의되지 않아 결과가 같음을 변이로 확인하고 뺐다.
   - 작업 환경에는 도구를 설치하지 않았고, tflint·terraform·biome 확인은 모두 CI에서 했다.
+- 2026-12-20: 리뷰 R1(#235 코멘트) 반영. 필수: deployment.md·이 문서 한계에 "정책은 변수 기본값만 본다 → 버전 변수에도 같은 validation",
+  `useChartVersion`의 세 경우(공급자 v3.3.0 1343~1359행을 직접 열어 확인)를 적었다. 권장: S1 null 규칙의 unknown 가드를 뺐다(알 수 없는 값에는
+  `value` 키가 없어 `is_null`이 정의되지 않으므로 결과가 같다). S2 기본값 `~1.2.3`·`1.2.3`인 `sensitive` 변수 두 릴리스가 알 수 없음 이슈 둘인지
+  Rego 테스트로 고정했다(플러그인 v0.12.0 `opa/funcs/conversion.go` 316~333행이 민감 값을 unknown으로 바꾼다). S3 index에 없는 버전의 결과를
+  문서에 적었다. S4는 앞 커밋에서 반영.

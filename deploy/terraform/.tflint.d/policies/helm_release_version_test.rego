@@ -119,6 +119,32 @@ test_unknown_version_is_reported if {
 	count(issues) == 1
 }
 
+sensitive_version_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
+variable "range" {
+  default   = "~1.2.3"
+  sensitive = true
+}
+
+variable "exact" {
+  default   = "1.2.3"
+  sensitive = true
+}
+
+resource "helm_release" "sensitive_range" {
+  version = var.range
+}
+
+resource "helm_release" "sensitive_exact" {
+  version = var.exact
+}`})
+
+test_sensitive_versions_are_reported_as_unknown if {
+	issues := deny_helm_release_chart_version with terraform.resources as sensitive_version_resources
+	messages_of(issues) == {unknown_version_message}
+	lines_of(issues) == {13, 17}
+	count(issues) == 2
+}
+
 variable_default_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
 variable "exact" {
   default = "1.2.3"
