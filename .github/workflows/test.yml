@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
@@ -176,6 +180,7 @@ jobs:
       CHECKPOINT_DISABLE: '1'
     defaults:
       run:
+        shell: bash
         working-directory: deploy/terraform
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
