@@ -32,7 +32,8 @@ const allowedAnnotations: readonly AllowedAnnotation[] = [
     key: 'argocd.argoproj.io/hook',
     kinds: [job],
     value: exactly('Sync'),
-    reason: '훅은 동기화 상태·드리프트 비교에서 빠지므로 동기화마다 한 번 도는 Job에만 두고, 다른 값은 적용 시점이나 적용 여부를 바꾼다',
+    reason:
+      '훅은 동기화 상태·드리프트 비교에서 빠지므로 동기화마다 한 번 도는 Job에만 두고, 다른 값은 적용 시점이나 적용 여부를 바꾼다',
   },
   {
     key: 'argocd.argoproj.io/hook-delete-policy',
