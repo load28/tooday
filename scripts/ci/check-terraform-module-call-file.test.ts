@@ -140,9 +140,7 @@ describe('CI terraform job', () => {
   const checkCommand = 'bun ../../scripts/ci/check-terraform-module-call-file.ts ';
   const checkIndex = steps.findIndex((step) => runLines(step).some((line) => line.startsWith(checkCommand)));
   const floorIndex = steps.findIndex(({ run }) => run?.includes('scripts/ci/check-terraform-version-floor.ts '));
-  const testIndex = steps.findIndex(
-    ({ run }) => run === 'bun test ./scripts/ci/check-terraform-module-call-file.test.ts',
-  );
+  const testIndex = steps.findIndex(({ run }) => run === 'bun test ./scripts/ci/check-terraform-module-call-file.test.ts');
 
   test('검사 단계는 하나이고 job 기본 작업 디렉터리에서 돈다', () => {
     expect(steps.filter(({ run }) => run?.includes('check-terraform-module-call-file.ts'))).toHaveLength(1);
