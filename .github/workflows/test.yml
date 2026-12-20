@@ -105,16 +105,6 @@ jobs:
       - name: Dependency rules
         run: bun run lint:deps
 
-      - name: TEMP T221 shell options (checks)
-        run: |
-          echo "$0 $-"
-          set -o | grep -E '^(errexit|pipefail)'
-
-      - name: TEMP T221 pipe failure (checks)
-        run: |
-          false | true
-          echo "reached after false | true"
-
   test:
     name: Tests (PostgreSQL·Redis, bff skip 0)
     runs-on: ubuntu-latest
@@ -256,14 +246,3 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
-
-      - name: TEMP T221 shell options (terraform)
-        run: |
-          echo "$0 $-"
-          pwd
-          set -o | grep -E '^(errexit|pipefail)'
-
-      - name: TEMP T221 pipe failure (terraform)
-        run: |
-          false | true
-          echo "reached after false | true"

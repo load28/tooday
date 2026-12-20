@@ -45,16 +45,6 @@ jobs:
           AUDIT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'moderate' || 'high' }}
         run: bun audit --prod --audit-level="$AUDIT_LEVEL"
 
-      - name: TEMP T221 shell options (audit)
-        run: |
-          echo "$0 $-"
-          set -o | grep -E '^(errexit|pipefail)'
-
-      - name: TEMP T221 pipe failure (audit)
-        run: |
-          false | true
-          echo "reached after false | true"
-
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
