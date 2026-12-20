@@ -19,7 +19,7 @@ variable "vpc_cidr" {
 variable "kubernetes_version" {
   description = "EKS 클러스터의 쿠버네티스 버전"
   type        = string
-  default     = "1.34"
+  default     = "1.33"
 }
 
 variable "node_instance_types" {
