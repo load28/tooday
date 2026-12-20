@@ -75,6 +75,28 @@ scripts/local-cluster.sh down
 
 이후 배포는 main 병합만으로 이어진다: 이미지 빌드 → 태그 커밋 → Argo CD 동기화.
 
+## 클러스터 애드온 차트 버전 (T222)
+
+Terraform의 `helm_release`(ALB 컨트롤러·External Secrets·metrics-server·Argo CD)는 모두 정확한 차트 버전으로 설치한다.
+helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`~1.2.3`·`>=1` 같은 값이면 그 제약을 만족하는 버전을 apply할 때마다 고른다.
+정확한 버전은 `addons.tf`의 local `chart_version_pattern`(semver.org의 SemVer 2 정규식)에 맞는 문자열이다. 앞뒤 공백·`v` 접두·범위·와일드카드는 맞지 않는다.
+
+- CI terraform job의 TFLint OPA 정책(`deploy/terraform/.tflint.d/policies/helm_release_version.rego`)은 루트 모듈의 모든 `helm_release`를 본다.
+  `count`·`for_each`가 0이거나 정적으로 알 수 없어도 본다. `version`이 없거나 null이거나 정적으로 알 수 없거나 패턴에 맞지 않으면 실패한다.
+  local이 없거나 정적으로 알 수 있는 올바른 정규식 문자열이 아니어도 실패한다.
+  `TFLINT_OPA_TEST` 단계가 정책의 Rego 테스트를 돌리고, `scripts/ci/helm-release-version-policy.test.ts`가 실제 TFLint 러너에서 `count`·`for_each`·모듈 출력 행을 확인한다.
+- `argocd_chart_version`은 tfvars로 덮을 수 있어 같은 local로 변수 validation을 둔다(`tests/chart_versions.tftest.hcl`).
+- 정책은 변수의 기본값만 본다. tfvars·`-var`·`TF_VAR_` 값은 보지 못하므로, `helm_release`의 버전을 변수로 받으면 그 변수에도
+  `can(regex(local.chart_version_pattern, var.<이름>))` validation을 둔다(지금은 `argocd_chart_version` 하나).
+- helm 공급자는 세 경우에 `version`을 Helm에 넘기지 않는다: `chart`가 URL일 때(OCI 제외), 작업 폴더에 `chart` 값과 같은 경로의
+  파일·폴더가 있을 때, `repository`가 로컬 경로일 때(terraform-provider-helm v3.3.0 `helm/resource_helm_release.go` 1343~1359행
+  `useChartVersion`). 예를 들어 `deploy/terraform/metrics-server/`가 생기면 `version = "3.13.1"`이 조용히 무시된다. 정책은 이 경우를 보지 않는다.
+- 그 밖에 보지 않는 것: 하위 모듈의 `helm_release`(지금 없다), 차트 서명·digest(`verify`를 쓰지 않는다), 클러스터 쿠버네티스 버전과 맞는지,
+  그 버전이 저장소 index에 실제로 있는지. index에 같은 문자열이 없으면 Helm은 그 값을 `=` 제약으로 풀고, SemVer 우선순위는 빌드 메타데이터를
+  무시하므로 `1.2.3+b1` 같은 다른 빌드가 깔릴 수 있다(helm v3.20.2 `pkg/repo/index.go` 183~223행, semver.org 10항). 지금 네 값은 index에 정확히 있다.
+- 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
+  `kubernetes_version`(지금 1.33)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에 있다.
+
 ## 동기화 순서
 
 Argo CD sync wave: 설정·비밀(-1, ExternalSecret 포함) → 마이그레이션 Job(0, Sync 훅) → Deployment(1).

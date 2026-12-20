@@ -73,6 +73,11 @@ variable "argocd_chart_version" {
   description = "Argo CD Helm 차트(argo-cd) 버전. 올리면 CI의 kustomize 버전을 차트 appVersion의 Argo CD에 맞춘다(docs/operations/deployment.md)"
   type        = string
   default     = "9.1.5"
+
+  validation {
+    condition     = can(regex(local.chart_version_pattern, var.argocd_chart_version))
+    error_message = "argocd_chart_version은 앞뒤 공백·v 접두·범위 없는 정확한 SemVer 2 버전(예: 9.1.5)이어야 한다. Helm은 그 밖의 값을 버전 제약으로 풀어 apply마다 다른 차트를 설치할 수 있다."
+  }
 }
 
 variable "alb_access_log_retention_days" {

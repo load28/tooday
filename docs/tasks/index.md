@@ -242,4 +242,5 @@
 | T219 | [PR 검사 워크플로가 실패를 숨기는 키를 갖지 않는지 허용 목록으로 CI에서 검사한다](T219-pr-workflow-fail-hiding-keys-check.md) | 중간 | ✅ 완료 |
 | T220 | [렌더한 워크로드가 참조하는 ConfigMap·Secret이 렌더에 있는지 CI에서 검사한다](T220-workload-config-references-check.md) | 중간 | ✅ 완료 |
 | T221 | [PR 검사 워크플로의 run 단계 기본 셸을 bash(-eo pipefail)로 고정하고 CI에서 지킨다](T221-pr-workflow-default-shell-bash.md) | 중간 | ✅ 완료 |
+| T222 | [모든 Helm 릴리스가 정확한 차트 버전으로 설치되게 하고 CI에서 지킨다](T222-helm-release-exact-chart-versions.md) | 중간 | ✅ 완료 |
 | T223 | [렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전(1.33)의 스키마 안에 있는지 CI에서 검사한다](T223-pod-template-keys-kubernetes-schema.md) | 중간 | ✅ 완료 |

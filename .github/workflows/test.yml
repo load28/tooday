@@ -211,8 +211,18 @@ jobs:
           sudo install -m 0755 tflint /usr/local/bin/tflint
           tflint --version
 
+      - name: Install TFLint plugins (tflint --init)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tflint --init
+
       - name: Format (terraform fmt)
         run: terraform fmt -check -recursive -diff
+
+      - name: Chart version policy tests (TFLINT_OPA_TEST)
+        env:
+          TFLINT_OPA_TEST: '1'
+        run: tflint --format=compact
 
       - name: Lint (tflint)
         run: tflint --format=compact
@@ -223,6 +233,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+
+      - name: Chart version policy runner tests
+        working-directory: .
+        run: bun test ./scripts/ci/helm-release-version-policy.test.ts
 
       - name: Module source check tests
         working-directory: .
