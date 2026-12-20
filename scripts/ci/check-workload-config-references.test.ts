@@ -8,6 +8,39 @@ const repo = join(import.meta.dir, '../..');
 const workDir = mkdtempSync(join(tmpdir(), 'workload-config-references-'));
 afterAll(() => rmSync(workDir, { recursive: true, force: true }));
 
+const fixturePodSpecKeys = [
+  'volumes',
+  'initContainers',
+  'containers',
+  'ephemeralContainers',
+  'imagePullSecrets',
+  'hostNetwork',
+  'hostIPC',
+  'serviceAccountName',
+  'terminationGracePeriodSeconds',
+  'securityContext',
+];
+const fixtureContainerKeys = ['name', 'image', 'envFrom', 'env', 'ports', 'resources', 'securityContext', 'tty'];
+const schemaOf = (keys: readonly string[]) => ({ type: 'object', properties: Object.fromEntries(keys.map((key) => [key, {}])) });
+let openApiCount = 0;
+const openApiFile = (content: string) => {
+  openApiCount += 1;
+  const file = join(workDir, `openapi-${openApiCount}.json`);
+  writeFileSync(file, content);
+  return file;
+};
+const openApi = openApiFile(
+  JSON.stringify({
+    openapi: '3.0.0',
+    components: {
+      schemas: {
+        'io.k8s.api.core.v1.PodSpec': schemaOf(fixturePodSpecKeys),
+        'io.k8s.api.core.v1.Container': schemaOf(fixtureContainerKeys),
+      },
+    },
+  }),
+);
+
 type Resource = Record<string, unknown>;
 const resource = (apiVersion: string, kind: string, name: string, rest: Resource = {}, namespace = 'tooday'): Resource => ({
   apiVersion,
@@ -64,7 +97,7 @@ const run = (resources: readonly Resource[]) => {
   caseCount += 1;
   const file = join(workDir, `rendered-${caseCount}.yaml`);
   writeFileSync(file, resources.map((item) => JSON.stringify(item)).join('\n---\n'));
-  const result = Bun.spawnSync([process.execPath, script, file]);
+  const result = Bun.spawnSync([process.execPath, script, file, openApi]);
   return { exitCode: result.exitCode, stdout: result.stdout.toString(), file };
 };
 type Result = { exitCode: number | null; stdout: string };
@@ -100,7 +133,7 @@ describe('통과', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toBe(
       `${file}: 리소스 12개 중 파드 템플릿 3개(Deployment tooday/bff, Job tooday/bff-migrate, Deployment tooday/web)의 ` +
-        '설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ' +
+        '키가 쿠버네티스 1.33 스키마(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json) 안에 있고 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ' +
         'ConfigMap tooday/bff-config-5h7k9, Secret tooday/bff-secrets, ConfigMap tooday/web-config-8c2m4\n',
     );
   });
@@ -397,12 +430,7 @@ const podPlaces: Place[] = [
     where: 'spec.template.spec.imagePullSecrets[0]',
   },
 ];
-const places: Place[] = [
-  ...containerPlaces('containers', 1),
-  ...containerPlaces('initContainers', 0),
-  ...containerPlaces('ephemeralContainers', 0),
-  ...podPlaces,
-];
+const places: Place[] = [...containerPlaces('containers', 1), ...containerPlaces('initContainers', 0), ...podPlaces];
 
 describe('참조 위치마다 대상이 있으면 통과, 없으면 그 위치만 오류', () => {
   const extraTarget = (target: Target) => (target === 'ConfigMap' ? configMap('extra-config') : secret('extra-config'));
@@ -452,6 +480,94 @@ describe('워크로드 종류마다 자기 파드 spec 경로에서 읽는다', 
   ])('파드 spec 경로가 객체가 아니면 오류: %s', (_, rest) => {
     expectErrors(run(render({ extra: [resource('apps/v1', 'Deployment', 'w', rest)] })), [
       'Deployment tooday/w: spec.template.spec가 객체여야 한다',
+    ]);
+  });
+});
+
+const unknownKey = (where: string, type: string, key: string) =>
+  `Deployment tooday/bff: ${where}.${key}: 쿠버네티스 1.33 ${type}에 없는 키다(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json) — API 서버는 모르는 필드를 버리거나 거부한다`;
+const podWhere = 'spec.template.spec';
+
+describe('파드 spec 키는 OpenAPI PodSpec properties 안에 있어야 한다', () => {
+  test.each(fixturePodSpecKeys.map((key) => [key]))('%s는 통과', (key) => {
+    expectPassed(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })));
+  });
+
+  test.each([
+    ['빈 키', ''],
+    ['앞 공백', ' volumes'],
+    ['끝 공백', 'volumes '],
+    ['대문자 시작', 'Volumes'],
+    ['소문자로만', 'imagepullsecrets'],
+    ['길이가 같은 대소문자 차이', 'hostIpc'],
+    ['properties에 없는 키 hostnameOverride', 'hostnameOverride'],
+    ['Container 키', 'image'],
+  ])('%s', (_, key) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })), [
+      unknownKey(podWhere, 'PodSpec', key),
+    ]);
+  });
+});
+
+describe('컨테이너 키는 OpenAPI Container properties 안에 있어야 한다', () => {
+  const inList = (list: 'containers' | 'initContainers', extra: Resource) =>
+    list === 'containers'
+      ? bffPodSpec({ containers: [container('bff', { envFrom: bffEnvFrom, ...extra })] })
+      : bffPodSpec({ initContainers: [container('init', extra)] });
+  const listWhere = (list: 'containers' | 'initContainers') =>
+    list === 'containers' ? bffWhere : `${podWhere}.initContainers[0](init)`;
+  const lists = [['containers'], ['initContainers']] as const;
+
+  describe.each(lists)('%s', (list) => {
+    test.each(fixtureContainerKeys.map((key) => [key]))('%s는 통과', (key) => {
+      expectPassed(run(render({ workloads: [bff(inList(list, { [key]: [] })), migrate, web] })));
+    });
+
+    test.each([
+      ['빈 키', ''],
+      ['앞 공백', ' image'],
+      ['끝 공백', 'image '],
+      ['대문자 시작', 'Image'],
+      ['소문자로만', 'envfrom'],
+      ['길이가 같은 대소문자 차이', 'TTY'],
+      ['properties에 없는 키 restartPolicyRules', 'restartPolicyRules'],
+      ['PodSpec 키 hostNetwork', 'hostNetwork'],
+      ['EphemeralContainer 키 targetContainerName', 'targetContainerName'],
+    ])('%s', (_, key) => {
+      expectErrors(run(render({ workloads: [bff(inList(list, { [key]: [] })), migrate, web] })), [
+        unknownKey(listWhere(list), 'Container', key),
+      ]);
+    });
+  });
+});
+
+describe('ephemeralContainers는 없거나 빈 배열이어야 한다', () => {
+  test.each([
+    ['없음', {}],
+    ['빈 배열', { ephemeralContainers: [] }],
+  ])('%s는 통과', (_, rest) => {
+    expectPassed(run(render({ workloads: [bff(bffPodSpec(rest)), migrate, web] })));
+  });
+
+  const rejected = (count: number) =>
+    `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 비어 있어야 한다(지금: ${count}개) — 쿠버네티스 1.33은 파드 템플릿 검증이나 ` +
+    '파드 생성 검증에서 비지 않은 ephemeralContainers를 거부하고, 임시 컨테이너는 실행 중인 파드의 ephemeralcontainers 하위 리소스로만 붙는다';
+  test.each([
+    ['빈 객체 하나', [{}], 1],
+    ['이름·이미지가 있는 항목', [container('debug')], 1],
+    ['렌더에 없는 Secret을 참조하는 항목', [container('debug', { envFrom: [fromSecret('absent')] })], 1],
+    ['항목 둘', [container('a'), container('b')], 2],
+  ])('%s는 오류', (_, ephemeralContainers, count) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ ephemeralContainers })), migrate, web] })), [rejected(count)]);
+  });
+
+  test.each([
+    ['null', null],
+    ['객체', {}],
+    ['문자열', 'debug'],
+  ])('%s는 형태 오류', (_, ephemeralContainers) => {
+    expectErrors(run(render({ workloads: [bff(bffPodSpec({ ephemeralContainers })), migrate, web] })), [
+      `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 배열이어야 한다(지금: ${JSON.stringify(ephemeralContainers)})`,
     ]);
   });
 });
@@ -632,26 +748,59 @@ describe('입력', () => {
     expect(result.stdout.toString()).toContain('::error::렌더한 매니페스트(kustomize build 출력) 파일 경로를 인자로 준다');
   });
 
+  test('OpenAPI 인자가 없다', () => {
+    const result = Bun.spawnSync([process.execPath, script, join(workDir, 'rendered.yaml')]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.toString()).toBe(
+      '::error::쿠버네티스 OpenAPI 문서(fetch-kubernetes-openapi.ts 출력) 파일 경로를 둘째 인자로 준다\n',
+    );
+  });
+
   test('YAML로 읽을 수 없다', () => {
     const file = join(workDir, 'broken.yaml');
     writeFileSync(file, 'metadata: [');
-    const result = Bun.spawnSync([process.execPath, script, file]);
+    const result = Bun.spawnSync([process.execPath, script, file, openApi]);
     expect(result.exitCode).toBe(1);
     expect(result.stdout.toString()).toContain(`::error file=${file}::YAML로 읽을 수 없다`);
+  });
+
+  const runWithOpenApi = (content: string) => {
+    const file = openApiFile(content);
+    const result = Bun.spawnSync([process.execPath, script, join(workDir, 'rendered.yaml'), file]);
+    return { exitCode: result.exitCode, stdout: result.stdout.toString(), file };
+  };
+
+  test('OpenAPI를 JSON으로 읽을 수 없다', () => {
+    const { exitCode, stdout, file } = runWithOpenApi('{"components": {');
+    expect(exitCode).toBe(1);
+    expect(stdout).toStartWith(`::error file=${file}::JSON으로 읽을 수 없다`);
+  });
+
+  test('OpenAPI에 PodSpec·Container 스키마가 없으면 둘 다 오류이고 렌더를 읽지 않는다', () => {
+    const { exitCode, stdout, file } = runWithOpenApi(JSON.stringify({ components: { schemas: {} } }));
+    expect(exitCode).toBe(1);
+    expect(stdout).toBe(
+      `::error file=${file}::components.schemas["io.k8s.api.core.v1.PodSpec"]가 객체여야 한다(지금: 없음)\n` +
+        `::error file=${file}::components.schemas["io.k8s.api.core.v1.Container"]가 객체여야 한다(지금: 없음)\n`,
+    );
   });
 });
 
 describe('CI 연결', () => {
-  test('checks job은 렌더 뒤에 이 검사의 테스트 단계를 검사 단계 앞에 둔다', () => {
+  test('checks job은 렌더 뒤에 테스트 단계, OpenAPI 받기 단계, 검사 단계를 차례로 둔다', () => {
     const workflow = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8')) as {
       jobs: { checks: { steps: { run?: string }[] } };
     };
     const runs = workflow.jobs.checks.steps.map(({ run }) => run?.trim() ?? '');
     const renderStep = runs.indexOf('kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"');
     const testStep = runs.indexOf('bun test ./scripts/ci/check-workload-config-references.test.ts');
-    const checkStep = runs.indexOf('bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml"');
+    const fetchStep = runs.indexOf('bun scripts/ci/fetch-kubernetes-openapi.ts "$RUNNER_TEMP/kubernetes-openapi.json"');
+    const checkStep = runs.indexOf(
+      'bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml" "$RUNNER_TEMP/kubernetes-openapi.json"',
+    );
     expect(renderStep).toBeGreaterThanOrEqual(0);
     expect(testStep).toBeGreaterThan(renderStep);
-    expect(checkStep).toBeGreaterThan(testStep);
+    expect(fetchStep).toBeGreaterThan(testStep);
+    expect(checkStep).toBeGreaterThan(fetchStep);
   });
 });

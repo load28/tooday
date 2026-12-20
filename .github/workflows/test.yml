@@ -99,8 +99,14 @@ jobs:
       - name: Workload config references tests
         run: bun test ./scripts/ci/check-workload-config-references.test.ts
 
+      - name: Kubernetes OpenAPI tests
+        run: bun test ./scripts/ci/kubernetes-openapi.test.ts
+
+      - name: Kubernetes OpenAPI (pinned tag and sha256)
+        run: bun scripts/ci/fetch-kubernetes-openapi.ts "$RUNNER_TEMP/kubernetes-openapi.json"
+
       - name: Workload config references (rendered production overlay)
-        run: bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml"
+        run: bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml" "$RUNNER_TEMP/kubernetes-openapi.json"
 
       - name: Typecheck
         run: bun run typecheck
@@ -261,6 +267,13 @@ jobs:
 
       - name: Module call file (terraform-config-inspect)
         run: bun ../../scripts/ci/check-terraform-module-call-file.ts "$RUNNER_TEMP/config-inspect.json"
+
+      - name: Kubernetes version binding check tests
+        working-directory: .
+        run: bun test ./scripts/ci/check-kubernetes-version-binding.test.ts
+
+      - name: Kubernetes version binding (terraform-config-inspect)
+        run: bun ../../scripts/ci/check-kubernetes-version-binding.ts "$RUNNER_TEMP/config-inspect.json"
 
       - name: Validate (terraform validate)
         run: terraform validate

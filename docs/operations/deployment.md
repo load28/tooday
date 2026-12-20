@@ -109,11 +109,18 @@ CI(`scripts/ci/check-argocd-sync-order.ts`)는 렌더한 production 매니페스
 그 밖의 종류(Service·HPA·PDB·NetworkPolicy·Ingress·Namespace)의 웨이브, 같은 웨이브 안 순서, 클러스터에서 바꾼 리소스는 확인하지 않는다.
 
 CI(`scripts/ci/check-workload-config-references.ts`)는 같은 렌더에서 모든 파드 템플릿(위 워크로드 종류)의 ConfigMap·Secret 참조가 렌더 안의 대상으로 풀리는지도 확인한다(T220).
-`containers`·`initContainers`·`ephemeralContainers`의 `envFrom`·`env[].valueFrom`, 파드의 `volumes`(configMap·secret·projected)와 `imagePullSecrets`가 가리키는 이름이
+`containers`·`initContainers`의 `envFrom`·`env[].valueFrom`, 파드의 `volumes`(configMap·secret·projected)와 `imagePullSecrets`가 가리키는 이름이
 같은 namespace의 `v1` `ConfigMap`·`Secret` 또는 ExternalSecret 산출물(`spec.target.name`, 없으면 `metadata.name`. 종류는 `spec.target.manifest`, 없으면 Secret. `creationPolicy` `Merge`·`None`은 만들지 않으므로 세지 않는다)과 종류·이름까지 정확히 같아야 하고, `optional`이어도 같다.
-kustomize는 생성기 이름을 아는 경로(`initContainers` 포함)에서만 해시 이름으로 바꾸고 `ephemeralContainers`에서는 바꾸지 않으므로, 그곳에 base 이름을 쓰면 이 검사가 실패한다.
 검사의 종류 표나 참조 키 허용 목록 밖의 것(다른 볼륨 원천, `fileKeyRef` 등)은 실패한다. 참조한 키가 ConfigMap·Secret 안에 있는지(`configMapKeyRef.key` 등),
 ExternalSecret이 가져올 Secret 키, 클러스터에서 따로 만든 객체, ServiceAccount 참조는 확인하지 않는다.
+
+같은 검사는 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 스키마 안에 있는지도 확인한다(T223).
+허용하는 키는 kubernetes v1.33.13 `api/openapi-spec/v3/api__v1_openapi.json`의 `io.k8s.api.core.v1.PodSpec`(파드 spec)·`io.k8s.api.core.v1.Container`(`containers`·`initContainers` 항목) `properties` 키이고, 대소문자·공백까지 같아야 한다.
+checks job은 `scripts/ci/pinned-kubernetes-openapi.ts`의 태그와 sha256으로 고정한 이 파일을 받아(`scripts/ci/fetch-kubernetes-openapi.ts`) sha256이 정확히 같을 때만 쓴다.
+`ephemeralContainers`는 없거나 빈 배열이어야 한다. 쿠버네티스 1.33은 비지 않은 `ephemeralContainers`를 Deployment·ReplicaSet·DaemonSet·Job·CronJob·ReplicationController에서는 템플릿 검증(`ValidatePodTemplateSpec`)으로 거부한다.
+StatefulSet은 템플릿 검증을 하지 않아 객체는 받아들이지만, 컨트롤러가 템플릿을 복사해 만드는 파드를 Pod와 마찬가지로 파드 생성 검증(`ValidatePodCreate`)이 거부한다.
+terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 `pinned-kubernetes-openapi.ts`의 버전(`1.33`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 `pinned-kubernetes-openapi.ts`의 태그와 sha256도 그 버전의 원문으로 함께 바꾼다.
+tfvars로 덮어쓴 버전, 키의 값(타입·허용 값), 기능 게이트로 켜고 끄는 필드의 동작은 확인하지 않는다.
 
 ## BFF Pod 종료 시간 (T209)
 
