@@ -47,8 +47,10 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
      층이 없어도) 다른 값이면 오류 하나다.
    - job 블록은 있으면 `shell`이 정확히 `bash`여야 한다(`working-directory`만 있으면 오류). job `defaults`가 없거나 `defaults: {}`처럼 `run`이
      없으면 대체가 일어나지 않으므로 통과한다.
-   - 값은 대소문자·공백을 그대로 비교하고, `bash {0}`·`bash -e {0}`·전체 명령 템플릿도 거부한다 — 셸 이름 `bash`만 위 원문의 `-eo pipefail`
-     명령이 된다. 워크플로·job 블록이 같은 함수(`shellErrors`)를 쓴다.
+   - 값은 대소문자·공백을 그대로 비교한다. `shell: bash`면 위 원문의 `-eo pipefail` 명령이 된다. `bash {0}`·`bash -e {0}`은 pipefail이 없고,
+     같은 효과를 내는 전체 명령 템플릿도 값을 한 가지로 고정하려고 거부한다. 빈 문자열은 러너가 버려(JobExtension.cs 289행
+     `IsNullOrEmpty`) 셸이 정해지지 않고, `${{ … }}` 식은 실행 때 값이 정해져 검사가 알 수 없으므로 둘 다 거부한다. 워크플로·job 블록이
+     같은 함수(`shellErrors`)를 쓴다.
    - `defaults`나 `defaults.run`이 객체가 아니면 값을 읽을 수 없으므로 형태 오류 하나만 낸다(셸 오류를 겹쳐 내지 않는다).
    - 단계 `shell`은 T219처럼 거부한다(값이 `bash`여도).
    - job용 defaults 검사를 허용 목록을 받는 `readDefaults` 하나로 바꿔 워크플로 defaults에도 쓴다(두 벌을 두지 않는다).
@@ -93,3 +95,6 @@ pipefail이 없으면 파이프의 종료 상태는 마지막 명령의 상태�
 - 2026-12-20: 두 번째 임시 커밋(b1f1fec, biome 줄 나눔 2bed6ee)으로 다시 실측했다. terraform job(156065925994)은 단계 15개가 모두
   `bash --noprofile --norc -e -o pipefail {0}`, errexit·pipefail on, 작업 디렉터리는 그대로 `deploy/terraform`, `false | true` 단계 실패.
   checks job(156066295480)은 단계 26개가 같은 셸이고 `false | true` 단계 실패. 임시 단계를 되돌린 뒤(1163245) 모든 job 초록을 확인했다.
+- 2026-12-20: 리뷰 권장 2건 반영. 잘못된 셸 값 표에 빈 문자열과 `${{ inputs.shell }}` 두 행을 더했다(워크플로·job 블록 모두, 리뷰 변이 2개가
+  테스트를 통과하던 빈칸). 오류 문장 "shell: bash여야 -eo pipefail로 돈다"를 실제 범위대로 "shell: bash면 -eo pipefail로 돈다"로 고치고, 위 작업
+  내용의 같은 문장도 고쳤다. 로컬 이 파일 138개 통과.

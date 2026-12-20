@@ -44,7 +44,7 @@ const shellErrors = (runLocation: string, shell: unknown): readonly string[] =>
     : [
         `${runLocation}.shell: 정확히 ${JSON.stringify(requiredShell)}여야 한다(지금: ${JSON.stringify(shell)}) — ` +
           'defaults.run 블록은 위 층의 블록을 통째로 대체하므로 블록마다 정하지 않으면 bash -e로 돌아 파이프 왼쪽 명령의 실패를 놓치고, ' +
-          'shell: bash여야 -eo pipefail로 돈다',
+          'shell: bash면 -eo pipefail로 돈다',
       ];
 
 type Defaults = { readonly errors: readonly string[]; readonly runMissing: boolean };

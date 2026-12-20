@@ -51,6 +51,8 @@ const shellError = (runLocation: string, value: string) =>
   `${runLocation}.shell: 정확히 "bash"여야 한다(지금: ${value}) — defaults.run 블록은 위 층의 블록을 통째로 대체하므로`;
 const wrongShells: readonly (readonly [string, unknown, string])[] = [
   ['shell: null', null, 'null'],
+  ['shell: 빈 문자열(러너가 빈 값을 버린다)', '', '""'],
+  ['shell: 식(실행 때 정해진다)', '${{ inputs.shell }}', '"${{ inputs.shell }}"'],
   ['shell: bash {0}', 'bash {0}', '"bash {0}"'],
   ['shell: bash -e {0}', 'bash -e {0}', '"bash -e {0}"'],
   [
