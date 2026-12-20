@@ -265,7 +265,10 @@ describe('job defaults.run은 있으면 shell이 정확히 bash여야 한다(워
     ['job에 defaults가 없다(워크플로 블록을 쓴다)', job()],
     ['job defaults: {}(run이 없어 대체하지 않는다)', job({ defaults: {} })],
     ['job defaults.run에 shell: bash만', job({ defaults: { run: { shell: 'bash' } } })],
-    ['job defaults.run에 shell: bash와 working-directory', job({ defaults: { run: { shell: 'bash', 'working-directory': 'x' } } })],
+    [
+      'job defaults.run에 shell: bash와 working-directory',
+      job({ defaults: { run: { shell: 'bash', 'working-directory': 'x' } } }),
+    ],
   ])('통과: %s', (_, tf) => {
     const { exitCode, stdout } = runOne(workflow({ tf }));
     expect(errorsOf(stdout)).toEqual([]);
