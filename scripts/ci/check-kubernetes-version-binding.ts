@@ -37,4 +37,6 @@ if (value !== kubernetesVersion) {
   );
 }
 
-console.log(`variable "${variableName}"의 기본값 ${JSON.stringify(value)}이 파드 템플릿 키 표의 쿠버네티스 버전과 같다(${source})`);
+console.log(
+  `variable "${variableName}"의 기본값 ${JSON.stringify(value)}이 파드 템플릿 키 표의 쿠버네티스 버전과 같다(${source})`,
+);

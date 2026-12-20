@@ -398,11 +398,7 @@ const podPlaces: Place[] = [
     where: 'spec.template.spec.imagePullSecrets[0]',
   },
 ];
-const places: Place[] = [
-  ...containerPlaces('containers', 1),
-  ...containerPlaces('initContainers', 0),
-  ...podPlaces,
-];
+const places: Place[] = [...containerPlaces('containers', 1), ...containerPlaces('initContainers', 0), ...podPlaces];
 
 describe('참조 위치마다 대상이 있으면 통과, 없으면 그 위치만 오류', () => {
   const extraTarget = (target: Target) => (target === 'ConfigMap' ? configMap('extra-config') : secret('extra-config'));
