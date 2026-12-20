@@ -5,7 +5,7 @@ metadata:
   name: bff
   annotations:
     # 마이그레이션 Job(웨이브 0) 뒤에 롤아웃한다
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "0"
   labels:
     app.kubernetes.io/name: bff
 spec:
