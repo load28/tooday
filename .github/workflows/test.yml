@@ -265,4 +265,6 @@ jobs:
         run: terraform test
 
       - name: PROBE T222
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash "$GITHUB_WORKSPACE/scripts/ci/t222-probe.sh"

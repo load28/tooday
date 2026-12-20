@@ -62,7 +62,7 @@ test_exact_versions_pass if {
 test_each_inexact_version_is_reported if {
 	issues := deny_helm_release_chart_version with terraform.resources as inexact_version_resources
 	count(issues) == count(inexact_versions)
-	lines_of(issues) == {i + 1 | some i, _ in inexact_versions}
+	lines_of(issues) == {line | some i, _ in inexact_versions; line := i + 1}
 	messages_of(issues) == {inexact_version_message}
 }
 

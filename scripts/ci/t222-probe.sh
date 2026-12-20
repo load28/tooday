@@ -1,5 +1,7 @@
 set +e
 cd "$GITHUB_WORKSPACE/deploy/terraform"
+echo "=== (a) init debug"
+( export TFLINT_LOG=debug; rm -rf ~/.tflint.d/plugins; tflint --init 2>&1 | grep -i -E "attest|signature|verif|install" | head -20 )
 echo "=== (e) terraform providers"
 terraform providers
 echo "=== (d) index.yaml"
