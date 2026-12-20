@@ -55,7 +55,7 @@ spec:
             - configMapRef:
                 name: bff-config
             - secretRef:
-                name: bff-secret
+                name: bff-secrets
           startupProbe:
             httpGet:
               path: /health

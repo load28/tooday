@@ -37,7 +37,7 @@ spec:
             - configMapRef:
                 name: bff-config
             - secretRef:
-                name: bff-secret
+                name: bff-secrets
           resources:
             requests:
               cpu: 50m
