@@ -237,3 +237,4 @@
 | T214 | [Argo CD Application의 동기화 설정이 Git 렌더 값을 적용에서 빼지 않는지 CI로 검사한다](T214-argocd-sync-policy-check.md) | 중간 | ✅ 완료 |
 | T215 | [Terraform 루트 모듈을 표준 모듈 구조에 맞추고 tflint 번들 규칙 전체로 지킨다](T215-terraform-standard-module-structure.md) | 중간 | ✅ 완료 |
 | T216 | [렌더한 리소스의 Argo CD·Helm 주석을 허용 목록으로 CI에서 검사한다](T216-argocd-resource-annotations-check.md) | 중간 | ✅ 완료 |
+| T217 | [중첩 모듈 호출이 루트 모듈의 main.tf에만 있는지 CI로 검사한다](T217-terraform-module-call-file-check.md) | 중간 | ✅ 완료 |

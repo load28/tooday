@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readConfigInspect } from './terraform-config-inspect.ts';
 
 type Line = { major: number; minor: number };
 
@@ -10,13 +11,9 @@ const lineOf = (match: RegExpExecArray): Line => ({ major: Number(match[1]), min
 const formatLine = ({ major, minor }: Line): string => `${major}.${minor}`;
 
 const readRequiredCore = (text: string): { constraint: string } | { error: string } => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    return { error: `JSON으로 읽을 수 없다: ${(error as Error).message}` };
-  }
-  const { required_core: requiredCore } = (parsed ?? {}) as Record<string, unknown>;
+  const config = readConfigInspect(text);
+  if ('error' in config) return config;
+  const { required_core: requiredCore } = config.module;
   if (requiredCore === undefined) {
     return { error: 'required_core가 없다 — terraform 블록에 required_version이 있어야 한다' };
   }

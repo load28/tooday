@@ -218,6 +218,13 @@ jobs:
           go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/config-inspect.json"
           bun ../../scripts/ci/check-terraform-version-floor.ts "$RUNNER_TEMP/config-inspect.json" "$TERRAFORM_VERSION"
 
+      - name: Module call file check tests
+        working-directory: .
+        run: bun test ./scripts/ci/check-terraform-module-call-file.test.ts
+
+      - name: Module call file (terraform-config-inspect)
+        run: bun ../../scripts/ci/check-terraform-module-call-file.ts "$RUNNER_TEMP/config-inspect.json"
+
       - name: Validate (terraform validate)
         run: terraform validate
 
