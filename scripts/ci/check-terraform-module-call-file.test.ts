@@ -61,6 +61,8 @@ describe('거부: main.tf가 아닌 파일', () => {
     ['override 파일(main_override.tf)', 'main_override.tf'],
     ['override 파일(override.tf)', 'override.tf'],
     ['main.tf 디렉터리 아래 파일', 'main.tf/eks.tf'],
+    ['대소문자가 다른 이름', 'Main.tf'],
+    ['앞에 공백이 있는 이름', ' main.tf'],
   ])('%s', (_, filename) => {
     const { exitCode, stdout } = runCalls({ ...mainCalls, eks: call('eks', filename, 7) });
     expect(exitCode).toBe(1);
@@ -115,8 +117,11 @@ describe('거부: module_calls', () => {
     expect(errorLines(stdout)).toEqual([expect.stringContaining('JSON으로 읽을 수 없다')]);
   });
 
-  test('최상위 배열', () => {
-    const { exitCode, stdout } = runText(JSON.stringify([{ module_calls: mainCalls }]));
+  test.each([
+    ['배열', [{ module_calls: mainCalls }]],
+    ['null', null],
+  ])('최상위가 객체가 아님: %s', (_, top) => {
+    const { exitCode, stdout } = runText(JSON.stringify(top));
     expect(exitCode).toBe(1);
     expect(errorLines(stdout)).toEqual([expect.stringContaining('최상위가 객체가 아니다')]);
   });

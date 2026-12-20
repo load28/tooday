@@ -47,11 +47,11 @@ config-inspect 커밋 75d64de68c31 소스:
 
 `scripts/ci/check-terraform-module-call-file.ts <config-inspect json>`:
 
-1. 최상위가 JSON 객체여야 한다(깨진 JSON·배열 거부).
+1. 최상위가 JSON 객체여야 한다(깨진 JSON·`null`·배열 거부).
 2. `module_calls` 키가 있어야 한다. 없으면 config-inspect 출력 형식이 바뀐 것이다. `null`·배열이면 거부.
 3. 호출마다 객체이고 `pos`가 객체이고 `pos.filename`이 문자열이어야 한다.
 4. `path.posix.basename(pos.filename) === 'main.tf'`. 허용 파일 이름은 코드 한 곳(`moduleCallFile`)이다.
-   `eks.tf`·`xmain.tf`·`main.tf.json`·`main_override.tf`·`override.tf` 모두 거부한다.
+   `eks.tf`·`xmain.tf`·`main.tf.json`·`main_override.tf`·`override.tf`·`Main.tf`·` main.tf` 모두 거부한다.
 5. 오류는 모아서 호출마다 `::error::` 한 줄로 내고 exit 1. 통과하면 호출 수를 출력한다. `{}`(호출 0개)는 통과한다.
 
 ### config-inspect 읽기를 공유한다
@@ -84,7 +84,7 @@ config-inspect 출력을 쓰는 파일과 같은 문자열이다, 검사는 Vers
 
 - [x] 로컬: `bun test ./scripts/ci/check-terraform-module-call-file.test.ts ./scripts/ci/check-terraform-version-floor.test.ts` 통과
   (T213 테스트 무수정)
-- [x] 로컬 변이 19개가 모두 테스트를 실패시킨다(아래 작업 로그)
+- [x] 로컬 변이 22개(개발 19개, 리뷰가 찾은 생존 변이 3개)가 모두 테스트를 실패시킨다(아래 작업 로그)
 - [x] CI: 모든 job 초록(지금 main 설정에서 새 단계 통과)
 - [x] CI 임시 커밋: (a) `module "vpc"`를 `network.tf`로 옮김 → 새 단계만 실패, (b) `override.tf`에 같은 값의 `module "eks"` →
   새 단계 실패. 되돌린 뒤 최종 diff에 `deploy/` 없음
@@ -115,3 +115,8 @@ config-inspect 출력을 쓰는 파일과 같은 문자열이다, 검사는 Vers
   - (b) vpc를 되돌리고 `override.tf`에 `module "eks" { version = "21.30.2" }`(같은 값), `continue-on-error` 유지: fmt·tflint·init·
     module sources·version floor·validate·test 통과, 새 검사 단계만 "module "eks"이 override.tf:1에 있다"로 exit 1.
     https://github.com/load28/tooday/actions/runs/50561450287/job/156012756968
+- 2026-12-20: 리뷰 반영. 리뷰 변이 중 세 개가 테스트를 통과했다: 비교를 대소문자 무시로(`toLowerCase`), 비교 전 `trim`,
+  최상위 `null` 통과(`::error::` 없이 TypeError로 끝남). 거부 행 `Main.tf`(Linux에서 다른 파일이고 config-inspect
+  `isIgnoredFile`에 걸리지 않음)·` main.tf`와 최상위 `null` 행을 더하고, 검사 규칙 1 문장에 `null`을 적었다.
+  바꾸기 전 테스트에서 세 변이가 통과하고 바꾼 뒤 실패함을 확인했다. 로컬 테스트 65개 통과(새 27개, T213 38개), 로컬 변이 22개 모두 실패.
+  리뷰가 남긴 `continue-on-error`·`if:`로 검사 단계를 끄는 변경은 모든 CI 검사에 걸친 문제라 이 PR 범위 밖 다음 후보로 둔다.
