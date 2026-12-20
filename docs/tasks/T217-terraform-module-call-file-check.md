@@ -1,8 +1,8 @@
 # T217 — 중첩 모듈 호출이 루트 모듈의 main.tf에만 있는지 CI로 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -85,8 +85,8 @@ config-inspect 출력을 쓰는 파일과 같은 문자열이다, 검사는 Vers
 - [x] 로컬: `bun test ./scripts/ci/check-terraform-module-call-file.test.ts ./scripts/ci/check-terraform-version-floor.test.ts` 통과
   (T213 테스트 무수정)
 - [x] 로컬 변이 19개가 모두 테스트를 실패시킨다(아래 작업 로그)
-- [ ] CI: 모든 job 초록(지금 main 설정에서 새 단계 통과)
-- [ ] CI 임시 커밋: (a) `module "vpc"`를 `network.tf`로 옮김 → 새 단계만 실패, (b) `override.tf`에 같은 값의 `module "eks"` →
+- [x] CI: 모든 job 초록(지금 main 설정에서 새 단계 통과)
+- [x] CI 임시 커밋: (a) `module "vpc"`를 `network.tf`로 옮김 → 새 단계만 실패, (b) `override.tf`에 같은 값의 `module "eks"` →
   새 단계 실패. 되돌린 뒤 최종 diff에 `deploy/` 없음
 
 ## 대화 기록
@@ -103,3 +103,15 @@ config-inspect 출력을 쓰는 파일과 같은 문자열이다, 검사는 Vers
   비객체 항목·pos 없음·비문자열 filename·`module_calls: null`·최상위 배열 통과, 첫 오류에서 멈춤, 파싱 오류 문장 변경(T213 테스트도 실패),
   검사·테스트 단계 삭제, 다른 파일 인자, Version floor 앞으로, 검사가 테스트 앞, 테스트 단계 작업 디렉터리, 검사 단계 작업 디렉터리.
   작업 환경에서는 `go run`·terraform을 돌리지 않았다. 변이 스크립트는 프로젝트 공유 폴더의 T217 작업 노트에 둔다.
+- 2026-12-20: PR #229 CI. biome 포매터가 테스트 파일 한 줄을 한 줄로 쓰라고 해서 고쳤다. 그 뒤 모든 job 초록이고 새 단계가
+  "중첩 모듈 호출 4개가 모두 main.tf에 있다"를 출력했다. https://github.com/load28/tooday/actions/runs/50560576905/job/156009969604
+  임시 커밋을 하나씩 올려 job이 끝난 뒤 다음을 올렸고, 마지막에 되돌림 커밋으로 `deploy/`·`test.yml`을 첫 검사 커밋 상태로 돌렸다
+  (그 커밋 대비 diff 없음). 임시·되돌림 커밋은 squash 머지로 사라진다.
+  - (a) `module "vpc"` 블록을 글자 그대로 `network.tf`로 옮김: fmt·tflint·init·module sources·version floor 통과, 새 검사 단계 실패
+    "module "vpc"이 network.tf:2에 있다", validate·test는 건너뜀.
+    https://github.com/load28/tooday/actions/runs/50560857563/job/156010861317
+  - (a') 같은 변경에 새 검사 단계만 임시로 `continue-on-error: true`: 새 단계는 같은 오류로 exit 1, validate·test(4 passed) 통과.
+    이 검사가 없으면 통과했을 변경이다. https://github.com/load28/tooday/actions/runs/50561147578/job/156011765973
+  - (b) vpc를 되돌리고 `override.tf`에 `module "eks" { version = "21.30.2" }`(같은 값), `continue-on-error` 유지: fmt·tflint·init·
+    module sources·version floor·validate·test 통과, 새 검사 단계만 "module "eks"이 override.tf:1에 있다"로 exit 1.
+    https://github.com/load28/tooday/actions/runs/50561450287/job/156012756968
