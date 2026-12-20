@@ -240,3 +240,4 @@
 | T217 | [중첩 모듈 호출이 루트 모듈의 main.tf에만 있는지 CI로 검사한다](T217-terraform-module-call-file-check.md) | 중간 | ✅ 완료 |
 | T218 | [렌더한 리소스의 Argo CD 동기화 순서(설정·비밀 → 마이그레이션 Sync 훅 Job → 앱)를 CI에서 검사한다](T218-argocd-sync-order-check.md) | 중간 | ✅ 완료 |
 | T219 | [PR 검사 워크플로가 실패를 숨기는 키를 갖지 않는지 허용 목록으로 CI에서 검사한다](T219-pr-workflow-fail-hiding-keys-check.md) | 중간 | ✅ 완료 |
+| T220 | [렌더한 워크로드가 참조하는 ConfigMap·Secret이 렌더에 있는지 CI에서 검사한다](T220-workload-config-references-check.md) | 중간 | ✅ 완료 |

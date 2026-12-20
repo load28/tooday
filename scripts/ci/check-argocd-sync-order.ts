@@ -10,6 +10,7 @@ import {
   readResources,
   renderedManifestArgument,
 } from './rendered-manifest.ts';
+import { workloads } from './workloads.ts';
 
 type Run = { readonly hook: string | undefined; readonly description: string; readonly reason: string };
 type Stage = { readonly name: string; readonly kinds: readonly ResourceKind[]; readonly run: Run; readonly reason: string };
@@ -53,17 +54,10 @@ const stages: readonly Stage[] = [
   },
 ];
 
-const workloadKinds: readonly string[] = [
-  'Deployment',
-  'ReplicaSet',
-  'StatefulSet',
-  'DaemonSet',
-  'Job',
-  'CronJob',
-  'Pod',
-  'ReplicationController',
-];
-const orderedKinds = new Set([...stages.flatMap(({ kinds }) => kinds.map(({ kind }) => kind)), ...workloadKinds]);
+const orderedKinds = new Set([
+  ...stages.flatMap(({ kinds }) => kinds.map(({ kind }) => kind)),
+  ...workloads.map(({ kind }) => kind),
+]);
 
 const kindList = (kinds: readonly ResourceKind[]): string =>
   kinds.map(({ apiVersion, kind }) => `${apiVersion} ${kind}`).join(', ');
