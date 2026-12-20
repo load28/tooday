@@ -58,9 +58,8 @@ deny_helm_release_chart_version contains issue if {
 }
 
 deny_helm_release_chart_version contains issue if {
-	pattern := chart_version_pattern
 	some release in helm_releases
 	is_string(release.config.version.value)
-	not regex.match(pattern, release.config.version.value)
+	not regex.match(chart_version_pattern, release.config.version.value)
 	issue := tflint.issue(inexact_version_message, release.config.version.range)
 }

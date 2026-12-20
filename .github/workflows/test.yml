@@ -232,11 +232,6 @@ jobs:
         working-directory: .
         run: bun test ./scripts/ci/helm-release-version-policy.test.ts
 
-      - name: PROBE T222
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/t222-probe.sh"
-
       - name: Module source check tests
         working-directory: .
         run: bun test ./scripts/ci/check-terraform-module-sources.test.ts

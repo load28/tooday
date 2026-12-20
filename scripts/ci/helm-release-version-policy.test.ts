@@ -120,7 +120,9 @@ resource "helm_release" "per_item" {
     expect(issues.map(({ rule, file, line }) => ({ rule, file, line }))).toEqual(
       expected.map(([line]) => ({ rule: policyRule, file: fixtureFile, line })),
     );
-    issues.forEach((issue, index) => expect(issue.message).toStartWith(expected[index]?.[1] ?? ''));
+    issues.forEach((issue, index) => {
+      expect(issue.message).toStartWith(expected[index]?.[1] ?? '');
+    });
     expect(exitCode).toBe(expected.length === 0 ? 0 : 2);
   });
 });
