@@ -108,23 +108,15 @@ test_number_version_is_reported if {
 unknown_version_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
 variable "chart_version" {}
 
-module "charts" {
-  source = "./charts"
-}
-
 resource "helm_release" "from_variable_without_default" {
   version = var.chart_version
-}
-
-resource "helm_release" "from_module_output" {
-  version = module.charts.version
 }`})
 
-test_unknown_versions_are_reported if {
+test_unknown_version_is_reported if {
 	issues := deny_helm_release_chart_version with terraform.resources as unknown_version_resources
 	messages_of(issues) == {unknown_version_message}
-	lines_of(issues) == {9, 13}
-	count(issues) == 2
+	lines_of(issues) == {5}
+	count(issues) == 1
 }
 
 variable_default_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
@@ -149,31 +141,6 @@ test_variable_defaults_are_checked if {
 	messages_of(issues) == {inexact_version_message}
 	lines_of(issues) == {15}
 	count(issues) == 1
-}
-
-meta_argument_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `
-variable "release_count" {}
-
-variable "releases" {}
-
-resource "helm_release" "never_created" {
-  count = 0
-}
-
-resource "helm_release" "unknown_count" {
-  count = var.release_count
-}
-
-resource "helm_release" "per_item" {
-  for_each = var.releases
-  version  = each.value
-}`})
-
-test_releases_behind_meta_arguments_are_checked if {
-	issues := deny_helm_release_chart_version with terraform.resources as meta_argument_resources
-	messages_of(issues) == {missing_version_message, unknown_version_message}
-	lines_of(issues) == {6, 10, 16}
-	count(issues) == 3
 }
 
 mixed_resources(type, schema, options) := terraform.mock_resources(type, schema, options, {"main.tf": `

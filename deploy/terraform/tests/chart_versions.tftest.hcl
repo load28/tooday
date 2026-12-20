@@ -3,6 +3,12 @@ variables {
 }
 
 mock_provider "aws" {
+  mock_data "aws_iam_policy_document" {
+    defaults = {
+      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
+    }
+  }
+
   override_data {
     target = data.aws_availability_zones.available
     values = {
