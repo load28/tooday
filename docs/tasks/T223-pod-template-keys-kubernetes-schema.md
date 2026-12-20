@@ -109,3 +109,15 @@ T220(`scripts/ci/check-workload-config-references.ts`)은 렌더한 production �
     `Deployment tooday/bff: spec.template.spec.hostnameOverride: 쿠버네티스 1.33 PodSpec에 없는 키다` 한 줄로 실패했다(job 156211389923).
     terraform job은 바인딩 단계만 `variable "kubernetes_version"의 기본값이 정확히 "1.33"이어야 한다(지금: "1.34")`로 실패했다(job 156211389975).
   - (d) 워크로드 종류별 ephemeralContainers 검증 경로는 위 배경 표의 v1.33.13 소스 행으로 확인했다.
+- 2026-12-20: 리뷰 R1(필드 표 테스트가 길이·중복만 봐서 `hostIPC`→`hostIpc`처럼 길이를 지키는 오타가 통과한다)을 받아, 손으로 옮긴 표를 없애고
+  태그와 sha256으로 고정한 OpenAPI 원문에서 허용 목록을 읽도록 바꿨다(위 작업 내용 1~4). 로컬 `bun test ./scripts/ci/` 821 pass.
+  변이 15개가 모두 테스트를 실패시켰다: 빈 properties 허용, properties 비객체 허용, Container 스키마 없어도 통과, 키 소문자화,
+  해시 대소문자 무시·trim·접두 비교, 태그 v 생략·패치 앞 0·아무 글자 허용, 컨테이너에 PodSpec 목록, initContainers에 PodSpec 목록,
+  OpenAPI 오류 무시, 비지 않은 ephemeralContainers 허용, ephemeralContainers 참조를 다시 읽음.
+- 2026-12-20: R1 CI 실측(PR #236).
+  - (a)·(b) 5e18f9a: 받기 단계가 `sha256 752ac799…5c03이 일치하는 1972821바이트`를 저장했고, 실제 production 렌더가
+    `키가 쿠버네티스 1.33 스키마(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json) 안에 있고`로 통과했다. 모든 job 초록.
+  - (c) 임시 커밋 de56736: 데이터 sha256 마지막 글자를 바꾸자 checks job은 받기 단계만 `sha256이 정확히 …85c04이어야 한다(지금: …85c03)`로
+    실패했다(job 156217800491).
+  - (d) 임시 커밋 22368e9(sha256 되돌림 + base `bff.yaml`에 `hostnameOverride: bff`, 되돌림 5a22473): 받기 단계는 성공하고 키 검사 단계만
+    실제 OpenAPI 기준 `spec.template.spec.hostnameOverride: 쿠버네티스 1.33 PodSpec에 없는 키다`로 실패했다(job 156218782463).
