@@ -1,7 +1,16 @@
 import { widen } from './argocd-application.ts';
-import { type Fields, fields, metadataOf, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
+import { canonicalWave, canonicalWaveDescription, hookKey, syncHook, syncWaveKey } from './argocd-sync-order.ts';
+import {
+  type Fields,
+  fields,
+  isKind,
+  metadataOf,
+  nameOf,
+  type ResourceKind,
+  readResources,
+  renderedManifestArgument,
+} from './rendered-manifest.ts';
 
-type ResourceKind = { readonly apiVersion: string; readonly kind: string };
 type ValueRule = { readonly accepts: (value: string) => boolean; readonly description: string };
 type AllowedAnnotation = {
   readonly key: string;
@@ -16,22 +25,21 @@ const exactly = (expected: string): ValueRule => ({
   accepts: (value) => value === expected,
   description: `정확히 ${expected}`,
 });
-const canonicalInteger = /^(0|-?[1-9][0-9]{0,8})$/;
 
 const allowedAnnotations: readonly AllowedAnnotation[] = [
   {
-    key: 'argocd.argoproj.io/sync-wave',
+    key: syncWaveKey,
     kinds: 'all',
     value: {
-      accepts: (value) => canonicalInteger.test(value),
-      description: '+ 기호·앞자리 0·-0이 없는 9자리 이하 10진 정수',
+      accepts: (value) => canonicalWave.test(value),
+      description: canonicalWaveDescription,
     },
     reason: 'Argo CD는 정수로 읽지 못한 웨이브를 오류 없이 helm.sh/hook-weight 값이나 0으로 바꿔 동기화 순서가 달라진다',
   },
   {
-    key: 'argocd.argoproj.io/hook',
+    key: hookKey,
     kinds: [job],
-    value: exactly('Sync'),
+    value: exactly(syncHook),
     reason:
       '훅은 동기화 상태·드리프트 비교에서 빠지므로 동기화마다 한 번 도는 Job에만 두고, 다른 값은 적용 시점이나 적용 여부를 바꾼다',
   },
@@ -55,7 +63,7 @@ const isChecked = (key: string): boolean => {
 };
 
 const kindErrors = ({ key, kinds, reason }: AllowedAnnotation, resource: Fields): string[] =>
-  kinds === 'all' || kinds.some(({ apiVersion, kind }) => resource.apiVersion === apiVersion && resource.kind === kind)
+  kinds === 'all' || kinds.some((kind) => isKind(resource, kind))
     ? []
     : [`${key}는 ${kindList(kinds)}에만 둔다(지금: ${String(resource.apiVersion)} ${String(resource.kind)}) — ${reason}`];
 

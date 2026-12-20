@@ -2,8 +2,13 @@ import { readFileSync } from 'node:fs';
 
 export type Fields = Record<string, unknown>;
 
+export type ResourceKind = { readonly apiVersion: string; readonly kind: string };
+
 export const fields = (value: unknown): Fields | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : undefined;
+
+export const isKind = (resource: Fields, { apiVersion, kind }: ResourceKind): boolean =>
+  resource.apiVersion === apiVersion && resource.kind === kind;
 
 export const metadataOf = (resource: Fields): Fields => fields(resource.metadata) ?? {};
 
