@@ -54,7 +54,7 @@ describe('통과', () => {
     for (const name of ['test.yml', 'security.yml']) copyFileSync(join(workflowsDir, name), join(dir, name));
     const result = Bun.spawnSync([process.execPath, script, dir]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('PR 검사 워크플로 2개(security.yml, test.yml)의 job 5개');
+    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)의 job 5개');
   });
 
   test.each([
@@ -83,7 +83,7 @@ describe('통과', () => {
     ['.yaml 확장자', () => run({ 'test.yaml': workflow() })],
     ['워크플로가 아닌 파일은 읽지 않는다', () => run({ 'test.yml': workflow(), 'README.md': '- not: [yaml', 'notes.txt': '{' })],
     [
-      'PR 이벤트가 없는 워크플로(push만)는 실패를 숨기는 키가 있어도 대상이 아니다',
+      'main 브랜치 push로만 도는 워크플로는 실패를 숨기는 키가 있어도 검사하지 않는다(images.yml 모양)',
       () =>
         run({
           'test.yml': workflow(),
@@ -106,9 +106,12 @@ describe('통과', () => {
     const { stdout } = run({
       'a.yml': workflow({ one: job(), two: job({}, [step(), step()]) }),
       'b.yaml': workflow(undefined, { on: 'merge_group' }),
-      'c.yml': workflow(undefined, { on: 'push' }),
+      'c.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null } }),
     });
-    expect(stdout).toContain('PR 검사 워크플로 2개(a.yml, b.yaml)의 job 3개·단계 4개가 모두 허용 목록 안의 키만 쓴다');
+    expect(stdout).toContain(
+      '검사한 워크플로 2개(a.yml, b.yaml)의 job 3개·단계 4개가 모두 허용 목록 안의 키만 쓴다. ' +
+        '예약·수동 실행이나 main 브랜치 push로만 도는 워크플로 1개(c.yml)는 검사하지 않았다',
+    );
   });
 });
 
@@ -116,9 +119,8 @@ describe('단계 키는 허용 목록 밖이면 값과 무관하게 거부한다
   test.each([
     ['continue-on-error: true', 'continue-on-error', true, '실패해도 job·워크플로가 통과한다'],
     ['continue-on-error: false', 'continue-on-error', false, '실패해도 job·워크플로가 통과한다'],
-    ['continue-on-error: 식', 'continue-on-error', '${{ matrix.experimental }}', '실패해도 job·워크플로가 통과한다'],
     ['if: false', 'if', false, '건너뛴 job은 필수 검사에서도 성공'],
-    ['if: always()', 'if', '${{ always() }}', '건너뛴 job은 필수 검사에서도 성공'],
+    ['if: always()', 'if', 'always()', '건너뛴 job은 필수 검사에서도 성공'],
     ['shell: bash', 'shell', 'bash', '-e 없이'],
     ['shell: bash {0}', 'shell', 'bash {0}', '-e 없이'],
     ['background: true', 'background', true, '다음 wait 단계로 미뤄진다'],
@@ -181,15 +183,72 @@ describe('워크플로 최상위 키는 허용 목록 밖이면 거부한다', (
   });
 });
 
-describe('PR 머지 전 이벤트를 하나라도 가지면 검사한다', () => {
+describe('예외가 아닌 트리거가 하나라도 있으면 검사한다', () => {
   test.each([
     ['pull_request', { pull_request: null }],
     ['pull_request_target', { pull_request_target: { types: ['opened'] } }],
     ['merge_group', { merge_group: null }],
+    ['pull_request_review', { pull_request_review: { types: ['submitted'] } }],
+    ['pull_request_review_comment', { pull_request_review_comment: null }],
+    ['모르는 이벤트 issues', { issues: null }],
     ['문자열 pull_request_target', 'pull_request_target'],
-    ['배열 안 merge_group', ['push', 'merge_group']],
+    ['문자열 push(필터 없음)', 'push'],
+    ['배열 [push]', ['push']],
+    ['배열 [schedule, push]', ['schedule', 'push']],
+    ['push: null', { push: null }],
+    ['push branches [main, release/*]', { push: { branches: ['main', 'release/*'] } }],
+    ['push branches [main, dev]', { push: { branches: ['main', 'dev'] } }],
+    ['push branches [ma*]', { push: { branches: ['ma*'] } }],
+    ['push branches [!main]', { push: { branches: ['!main'] } }],
+    ['push branches [Main]', { push: { branches: ['Main'] } }],
+    ['push branches []', { push: { branches: [] } }],
+    ['push branches 문자열 main', { push: { branches: 'main' } }],
+    ['push branches [main] + tags', { push: { branches: ['main'], tags: ['v*'] } }],
+    ['push branches-ignore', { push: { 'branches-ignore': ['dev'] } }],
+    ['push paths만', { push: { paths: ['apps/**'] } }],
+    ['schedule + 필터 없는 push', { schedule: [{ cron: '0 0 * * 1' }], push: null }],
+    ['on이 없다', undefined],
   ])('%s', (_, on) => {
     expectErrors(runOne(workflow({ checks: job({ if: false }) }, { on })), ['jobs.checks: if가 있다']);
+  });
+
+  test.each([
+    [
+      '필터 없는 push(리뷰 실측)',
+      'ci.yml',
+      workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { on: 'push' }),
+      ['jobs.checks: if가 있다', 'jobs.checks.steps[0](Typecheck): continue-on-error가 있다'],
+    ],
+    [
+      'pull_request_review(리뷰 실측)',
+      'review.yml',
+      workflow({ lint: job({ if: false }) }, { on: { pull_request_review: { types: ['submitted'] } } }),
+      ['jobs.lint: if가 있다'],
+    ],
+  ])('저장소 test.yml 옆의 %s', (_, name, content, messages) => {
+    expectErrors(run({ 'test.yml': readFileSync(join(workflowsDir, 'test.yml'), 'utf8'), [name]: content }), messages);
+  });
+});
+
+describe('예약·수동 실행과 main 브랜치 push로만 돌면 검사하지 않는다', () => {
+  test.each([
+    ['push branches [main]', { push: { branches: ['main'] } }],
+    ['push branches [main] + paths', { push: { branches: ['main'], paths: ['apps/**'] } }],
+    ['push branches [main] + paths-ignore', { push: { branches: ['main'], 'paths-ignore': ['docs/**'] } }],
+    ['push branches [main, main]', { push: { branches: ['main', 'main'] } }],
+    ['schedule', { schedule: [{ cron: '0 0 * * 1' }] }],
+    ['workflow_dispatch', { workflow_dispatch: null }],
+    ['문자열 workflow_dispatch', 'workflow_dispatch'],
+    ['배열 [schedule, workflow_dispatch]', ['schedule', 'workflow_dispatch']],
+    ['셋 모두', { push: { branches: ['main'], paths: ['apps/**'] }, schedule: [{ cron: '0 0 * * 1' }], workflow_dispatch: null }],
+  ])('%s', (_, on) => {
+    const { exitCode, stdout } = run({
+      'test.yml': workflow(),
+      'other.yml': workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { on }),
+    });
+    expect(errorsOf(stdout)).toEqual([]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('main 브랜치 push로만 도는 워크플로 1개(other.yml)는 검사하지 않았다');
   });
 });
 
@@ -212,16 +271,16 @@ describe('형태', () => {
     ['빈 파일', () => runOne(''), ['객체 문서가 정확히 하나여야 한다(지금: 0개)']],
     ['깨진 YAML', () => runOne('on: [pull_request\njobs: {'), ['YAML로 읽을 수 없다']],
     [
-      'PR 이벤트가 아닌 파일도 깨지면 거부한다',
+      '검사하지 않을 파일도 깨지면 거부한다',
       () => run({ 'test.yml': workflow(), 'images.yml': 'on: [push' }),
       ['YAML로 읽을 수 없다'],
     ],
     [
-      'PR 검사 워크플로가 0개',
-      () => runOne(workflow(undefined, { on: 'push' })),
-      ['PR 머지 전 이벤트(pull_request, pull_request_target, merge_group)로 도는 워크플로가 없다'],
+      '검사할 워크플로가 0개',
+      () => runOne(workflow(undefined, { on: { schedule: [{ cron: '0 0 * * 1' }] } })),
+      ['검사할 워크플로가 없다 — 모든 워크플로가 예약·수동 실행이나 main 브랜치 push로만 돈다'],
     ],
-    ['워크플로 파일이 없다', () => run({ 'README.md': '# x' }), ['로 도는 워크플로가 없다']],
+    ['워크플로 파일이 없다', () => run({ 'README.md': '# x' }), ['검사할 워크플로가 없다']],
   ])('%s', (_, result, messages) => {
     expectErrors(result(), messages);
   });
@@ -281,9 +340,10 @@ describe('CI 배선', () => {
     expect(tests).toBeLessThan(checks[0]?.index ?? -1);
   });
 
-  test('저장소 워크플로 디렉터리는 통과하고 test.yml·security.yml을 모두 검사한다', () => {
+  test('저장소 워크플로 디렉터리는 통과하고 test.yml·security.yml을 검사하며 images.yml·deploy-pages.yml만 뺀다', () => {
     const result = Bun.spawnSync([process.execPath, script, '.github/workflows'], { cwd: repo });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('PR 검사 워크플로 2개(security.yml, test.yml)');
+    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)');
+    expect(result.stdout.toString()).toContain('워크플로 2개(deploy-pages.yml, images.yml)는 검사하지 않았다');
   });
 });

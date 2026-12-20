@@ -4,7 +4,8 @@ import { unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 const workflowExtensions: readonly string[] = ['.yml', '.yaml'];
-const mergeGateEvents: readonly string[] = ['pull_request', 'pull_request_target', 'merge_group'];
+const defaultBranch = 'main';
+const defaultBranchPushFilterKeys: readonly string[] = ['branches', 'paths', 'paths-ignore'];
 
 const allowedKeys = {
   workflow: ['name', 'on', 'permissions', 'concurrency', 'env', 'jobs'],
@@ -78,13 +79,38 @@ const workflowErrors = (workflow: Fields): string[] => {
   ];
 };
 
-const eventsOf = (on: unknown): string[] => {
-  if (typeof on === 'string') return [on];
-  if (Array.isArray(on)) return on.filter((event) => typeof event === 'string');
-  return Object.keys(fields(on) ?? {});
+type Trigger = { readonly event: string; readonly filter: unknown };
+
+const triggersOf = (on: unknown): Trigger[] => {
+  if (typeof on === 'string') return [{ event: on, filter: undefined }];
+  if (Array.isArray(on)) return on.map((event) => ({ event: String(event), filter: undefined }));
+  return Object.entries(fields(on) ?? {}).map(([event, filter]) => ({ event, filter }));
 };
 
-const gatesMerge = (workflow: Fields): boolean => eventsOf(workflow.on).some((event) => mergeGateEvents.includes(event));
+const pushesOnlyDefaultBranch = (filter: unknown): boolean => {
+  const push = fields(filter);
+  if (push === undefined) return false;
+  const { branches } = push;
+  return (
+    unexpectedKeys(push, defaultBranchPushFilterKeys).length === 0 &&
+    Array.isArray(branches) &&
+    branches.length > 0 &&
+    branches.every((branch) => branch === defaultBranch)
+  );
+};
+
+const triggersOffPullRequestCommits = new Map<string, (filter: unknown) => boolean>([
+  ['schedule', () => true],
+  ['workflow_dispatch', () => true],
+  ['push', pushesOnlyDefaultBranch],
+]);
+
+const isExempt = (workflow: Fields): boolean => {
+  const triggers = triggersOf(workflow.on);
+  return (
+    triggers.length > 0 && triggers.every(({ event, filter }) => triggersOffPullRequestCommits.get(event)?.(filter) === true)
+  );
+};
 
 type Workflow = { readonly file: string; readonly workflow: Fields } | { readonly file: string; readonly error: string };
 
@@ -119,26 +145,29 @@ const workflows = names
   .filter((name) => workflowExtensions.includes(extname(name)))
   .sort()
   .map((name) => workflowOf(join(directory, name)));
-const gates = workflows.flatMap((entry) => ('workflow' in entry && gatesMerge(entry.workflow) ? [entry] : []));
+const readable = workflows.flatMap((entry) => ('workflow' in entry ? [entry] : []));
+const checked = readable.filter(({ workflow }) => !isExempt(workflow));
+const exempt = readable.filter(({ workflow }) => isExempt(workflow));
 
 const findings = [
   ...workflows.flatMap((entry) => ('error' in entry ? [entry] : [])),
-  ...gates.flatMap(({ file, workflow }) => workflowErrors(workflow).map((error) => ({ file, error }))),
+  ...checked.flatMap(({ file, workflow }) => workflowErrors(workflow).map((error) => ({ file, error }))),
 ];
 if (findings.length > 0) {
   for (const { file, error } of findings) console.log(`::error file=${file}::${error}`);
   process.exit(1);
 }
-if (gates.length === 0) {
-  fail(`${directory}: PR 머지 전 이벤트(${mergeGateEvents.join(', ')})로 도는 워크플로가 없다`);
+if (checked.length === 0) {
+  fail(`${directory}: 검사할 워크플로가 없다 — 모든 워크플로가 예약·수동 실행이나 ${defaultBranch} 브랜치 push로만 돈다`);
 }
 
-const jobs = gates.flatMap(({ workflow }) => Object.values(fields(workflow.jobs) ?? {}));
+const jobs = checked.flatMap(({ workflow }) => Object.values(fields(workflow.jobs) ?? {}));
 const stepCount = jobs.reduce((count: number, job) => {
   const steps = fields(job)?.steps;
   return count + (Array.isArray(steps) ? steps.length : 0);
 }, 0);
-const gateNames = gates.map(({ file }) => basename(file)).join(', ');
+const fileNames = (entries: readonly { readonly file: string }[]): string => entries.map(({ file }) => basename(file)).join(', ');
 console.log(
-  `PR 검사 워크플로 ${gates.length}개(${gateNames})의 job ${jobs.length}개·단계 ${stepCount}개가 모두 허용 목록 안의 키만 쓴다`,
+  `검사한 워크플로 ${checked.length}개(${fileNames(checked)})의 job ${jobs.length}개·단계 ${stepCount}개가 모두 허용 목록 안의 키만 쓴다. ` +
+    `예약·수동 실행이나 ${defaultBranch} 브랜치 push로만 도는 워크플로 ${exempt.length}개(${fileNames(exempt)})는 검사하지 않았다`,
 );
