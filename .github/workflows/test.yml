@@ -34,6 +34,12 @@ jobs:
       - name: Dockerfile base images (Dependabot)
         run: scripts/ci/check-dockerfile-base-images.sh
 
+      - name: PR workflow keys tests
+        run: bun test ./scripts/ci/check-pr-workflow-keys.test.ts
+
+      - name: PR workflow keys (fail-hiding keys)
+        run: bun scripts/ci/check-pr-workflow-keys.ts .github/workflows
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
