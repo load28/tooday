@@ -38,6 +38,18 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/name: web
+      initContainers:
+        - name: measure-init
+          image: tooday-web
+          envFrom:
+            - configMapRef:
+                name: web-config
+      ephemeralContainers:
+        - name: measure-ephemeral
+          image: tooday-web
+          envFrom:
+            - configMapRef:
+                name: web-config
       containers:
         - name: web
           image: tooday-web
