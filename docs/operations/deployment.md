@@ -131,9 +131,14 @@ Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.arg
 `retry` 값은 재시도 횟수·간격·새 리비전으로 다시 시도할지만 정하므로 확인하지 않는다.
 `argocd-cm`의 `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`·`resource.compareoptions`,
 `resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
-렌더한 리소스의 주석 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`argocd.argoproj.io/compare-options`,
 AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),
 Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스는 Terraform `helm_release.argocd`의 `namespace`(지금 `argocd`)와 `argocd-cmd-params-cm`의 `application.namespaces`(또는 컨트롤러·서버의 `--application-namespaces` 인자)가 정한다), 수동 동기화 옵션(`argocd app sync --sync-option`·UI), `kubectl` 등으로 클러스터에서 바꾼 Application, `deploy/argocd/local.yaml`은 확인하지 않는다.
+렌더한 리소스가 Argo CD에서 일반 리소스로 적용·비교·정리된다는 전제는 CI(`scripts/ci/check-argocd-resource-annotations.ts`)가 렌더 결과의 주석 허용 목록으로 확인한다(T216):
+키 접두가 `argocd.argoproj.io`·`helm.sh`이거나 그 서브도메인(`link.argocd.argoproj.io` 등, 대소문자 무시)인 주석은 기본 거부이고,
+허용하는 것은 모든 리소스의 `argocd.argoproj.io/sync-wave`(`+`·앞자리 0·`-0` 없는 9자리 이하 10진 정수 — Argo CD는 정수로 읽지 못한 웨이브를 오류 없이 `helm.sh/hook-weight` 값이나 0으로 바꾼다),
+`batch/v1` `Job`의 `argocd.argoproj.io/hook: Sync`·`argocd.argoproj.io/hook-delete-policy: BeforeHookCreation`뿐이다.
+`argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`compare-options`·`helm.sh/resource-policy` 등은 값과 무관하게 실패한다.
+클러스터에서 붙인 주석(`Prune=false`는 클러스터의 객체 주석을 읽는다), 레이블, 웨이브 사이 순서, `deploy/k8s/overlays/local`은 확인하지 않는다.
 
 DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
 

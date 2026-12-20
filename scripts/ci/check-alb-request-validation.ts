@@ -1,5 +1,5 @@
 import { parseStringMap } from './alb-annotation.ts';
-import { type Fields, fields, metadataOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
+import { fields, metadataOf, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 
 const annotation = 'alb.ingress.kubernetes.io/load-balancer-attributes';
 const required: ReadonlyArray<readonly [string, string]> = [
@@ -9,11 +9,6 @@ const required: ReadonlyArray<readonly [string, string]> = [
 ];
 const requiredNonEmpty: readonly string[] = ['access_logs.s3.bucket'];
 const overridingKinds: readonly string[] = ['IngressClass', 'IngressClassParams'];
-
-const nameOf = (resource: Fields): string => {
-  const { namespace, name } = metadataOf(resource);
-  return namespace === undefined ? String(name) : `${String(namespace)}/${String(name)}`;
-};
 
 const attributeErrors = (raw: unknown): string[] => {
   const { entries, malformed, trailingComma } = parseStringMap(typeof raw === 'string' ? raw : '');
