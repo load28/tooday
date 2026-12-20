@@ -190,7 +190,8 @@ describe('워크플로 최상위 키는 허용 목록 밖이면 거부한다', (
 });
 
 describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () => {
-  const shellError = (value: string) => `defaults.run.shell: 정확히 "bash"여야 한다(지금: ${value}) — 정하지 않으면 bash -e로 돌아`;
+  const shellError = (value: string) =>
+    `defaults.run.shell: 정확히 "bash"여야 한다(지금: ${value}) — 정하지 않으면 bash -e로 돌아`;
 
   test('bash면 통과한다', () => {
     const { exitCode, stdout } = runOne(workflow(undefined, { defaults: { run: { shell: 'bash' } } }));
