@@ -80,7 +80,7 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
 
 ## 완료 기준
 
-- [x] `scripts/ci/check-argocd-resource-annotations.test.ts` 64 pass, `scripts/ci` 전체 341 pass. `check-alb-request-validation.test.ts` 무수정 통과,
+- [x] `scripts/ci/check-argocd-resource-annotations.test.ts` 72 pass, `scripts/ci` 전체 349 pass. `check-alb-request-validation.test.ts` 무수정 통과,
   `rendered-manifest.test.ts`는 `renderedChecks` 한 줄과 테스트 이름만 바뀜.
 - [x] 검사·CI 변이가 모두 1개 이상 실패한다(작업 로그 표).
 - [x] 끝까지(CI 임시 커밋): production 오버레이에 (a) bff Deployment `sync-options: Prune=false` (b) bff Deployment `hook: Sync` (c) `external-secret.yaml` 웨이브 `"-1x"`
@@ -105,19 +105,19 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
   | M3 `helm.sh` 빼기 | 5 |
   | M4 접두를 마지막 `/` 앞으로 | 1 |
   | M5 이름공간 판정 대소문자 그대로 | 2 |
-  | M6 종류 검사 삭제 | 5 |
+  | M6 종류 검사 삭제 | 7 |
   | M7 `apiVersion` 검사 삭제 | 2 |
-  | M8 값 비교를 `includes`로 | 6 |
-  | M9 값 비교를 `startsWith`로 | 3 |
-  | M10 값 비교를 `trim` 뒤로 | 2 |
-  | M11 웨이브 정규식 `^` 삭제 | 7 |
+  | M8 값 비교를 `includes`로 | 9 |
+  | M9 값 비교를 `startsWith`로 | 5 |
+  | M10 값 비교를 `trim` 뒤로 | 3 |
+  | M11 웨이브 정규식 `^` 삭제 | 8 |
   | M12 웨이브 정규식 `$` 삭제 | 6 |
   | M13 웨이브를 `Number()`로 | 6 |
   | M14 웨이브를 `parseInt`로 | 9 |
   | M15 웨이브 자릿수 `{0,9}` | 2 |
   | M16 웨이브 `-0` 허용 | 1 |
   | M17 첫 리소스만 | 2 |
-  | M18 첫 주석만 | 2 |
+  | M18 첫 주석만 | 7 |
   | M19 비문자열 값 통과 | 3 |
   | M20 비객체 `annotations` 통과 | 3 |
   | M21 첫 오류에서 멈춤 | 2 |
@@ -126,6 +126,9 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
   | M24 검사 단계를 test.yml에서 뺌 | 2 |
   | M25 테스트 단계를 검사 단계 뒤로 | 1 |
   | M26 검사 단계 인자를 다른 파일로 | 2 |
+  | M27 종류 비교에서 `kind` 빼기(`apiVersion`만, 리뷰 반영 뒤) | 2 |
+  | M28 `hook-delete-policy`를 쉼표로 나눠 포함 여부로(리뷰 반영 뒤) | 3 |
+  | M29 웨이브 정규식 `-?`를 `-*`로(리뷰 반영 뒤) | 1 |
 - 2026-12-20: PR #230 첫 커밋의 checks job에서 새 검사가 실제 production 렌더를 통과했다(`리소스 15개의 Argo CD·Helm 주석 8개가 모두 허용 목록 ... 안에 있고 종류·값 규칙에 맞는다`).
   같은 job의 Biome이 hook 이유 문자열 한 줄(한글 폭 포함 130 초과)을 다음 줄로 내리라고 해 그대로 고쳤다.
 - 2026-12-20: 끝까지 실측. 임시 커밋 `93db97a`가 production 오버레이에 (a) bff Deployment `sync-options: Prune=false` (b) bff Deployment `hook: Sync`
@@ -134,3 +137,7 @@ ALB 요청 검증 단계 뒤에 `Argo CD resource annotations tests`(`bun test .
   같은 job에서 render source·sync policy·렌더·예산·ALB 단계와 그 테스트는 모두 통과했다.
   https://github.com/load28/tooday/actions/runs/50560708316/job/156010474013
   바로 되돌렸고 main과 비교한 `deploy/` diff는 없다.
+- 2026-12-20: 리뷰(PR #230 코멘트) 지적 셋에 모두 동의해 테스트만 더했다(검사 코드는 그대로).
+  (1) `batch/v1` `CronJob`에 `hook: Sync`·`hook-delete-policy: BeforeHookCreation` 거부 — `IsHook`은 종류를 보지 않으므로(`hook.go` 26~32행) apiVersion만 비교하는 변이(M27)를 막는다.
+  (2) `hook-delete-policy` 값 표(`BeforeHookCreation,HookSucceeded`·`' BeforeHookCreation'`·중복·소문자·빈 값·`HookSucceeded`) — Argo CD는 쉼표로 나눠 모두 적용한다(`delete_policy.go` 13~18행). M28을 막는다.
+  (3) 웨이브 `"--1"` 거부 — Atoi가 읽지 못한다. M29를 막는다. 새 테스트 72 pass, `scripts/ci` 전체 349 pass, 변이 29개 모두 실패(위 표의 실패 수는 리뷰 반영 뒤 테스트로 다시 잰 값).

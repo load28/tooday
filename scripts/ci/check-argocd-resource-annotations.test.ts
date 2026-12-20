@@ -117,22 +117,38 @@ describe('훅', () => {
     ['Deployment', deployment({ 'argocd.argoproj.io/hook': 'Sync' }), 'apps/v1 Deployment'],
     ['batch/v2 Job', job({ 'argocd.argoproj.io/hook': 'Sync' }, 'batch/v2'), 'batch/v2 Job'],
     ['apps/v1 Job', job({ 'argocd.argoproj.io/hook': 'Sync' }, 'apps/v1'), 'apps/v1 Job'],
+    [
+      'batch/v1 CronJob',
+      resource('batch/v1', 'CronJob', 'bff-migrate', { 'argocd.argoproj.io/hook': 'Sync' }),
+      'batch/v1 CronJob',
+    ],
   ])('%s에 hook Sync', (_, target, current) => {
     expectRejected(run([target]), `argocd.argoproj.io/hook는 batch/v1 Job에만 둔다(지금: ${current})`);
   });
 
-  test('hook-delete-policy HookSucceeded', () => {
+  test.each([
+    'HookSucceeded',
+    'BeforeHookCreation,HookSucceeded',
+    ' BeforeHookCreation',
+    'BeforeHookCreation,BeforeHookCreation',
+    'beforehookcreation',
+    '',
+  ])('hook-delete-policy 값 %p', (value) => {
     expectRejected(
-      run([job({ ...migrateHook, 'argocd.argoproj.io/hook-delete-policy': 'HookSucceeded' })]),
-      'argocd.argoproj.io/hook-delete-policy 값이 정확히 BeforeHookCreation여야 한다(지금: "HookSucceeded")',
+      run([job({ ...migrateHook, 'argocd.argoproj.io/hook-delete-policy': value })]),
+      `argocd.argoproj.io/hook-delete-policy 값이 정확히 BeforeHookCreation여야 한다(지금: ${JSON.stringify(value)})`,
     );
   });
 
-  test('Deployment에 hook-delete-policy BeforeHookCreation', () => {
-    expectRejected(
-      run([deployment({ 'argocd.argoproj.io/hook-delete-policy': 'BeforeHookCreation' })]),
-      'argocd.argoproj.io/hook-delete-policy는 batch/v1 Job에만 둔다(지금: apps/v1 Deployment)',
-    );
+  test.each([
+    ['Deployment', deployment({ 'argocd.argoproj.io/hook-delete-policy': 'BeforeHookCreation' }), 'apps/v1 Deployment'],
+    [
+      'batch/v1 CronJob',
+      resource('batch/v1', 'CronJob', 'bff-migrate', { 'argocd.argoproj.io/hook-delete-policy': 'BeforeHookCreation' }),
+      'batch/v1 CronJob',
+    ],
+  ])('%s에 hook-delete-policy BeforeHookCreation', (_, target, current) => {
+    expectRejected(run([target]), `argocd.argoproj.io/hook-delete-policy는 batch/v1 Job에만 둔다(지금: ${current})`);
   });
 
   test('종류와 값이 둘 다 틀리면 오류 둘', () => {
@@ -143,7 +159,7 @@ describe('훅', () => {
 });
 
 describe('웨이브', () => {
-  test.each(['-1x', '+1', '01', '-0', '1.5', '', ' 1', '1234567890', '-1234567890', '１'])('값 %p', (value) => {
+  test.each(['-1x', '+1', '--1', '01', '-0', '1.5', '', ' 1', '1234567890', '-1234567890', '１'])('값 %p', (value) => {
     expectRejected(
       run([deployment(wave(value))]),
       `Deployment tooday/bff: argocd.argoproj.io/sync-wave 값이 + 기호·앞자리 0·-0이 없는 9자리 이하 10진 정수여야 한다(지금: ${JSON.stringify(value)})`,
