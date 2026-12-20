@@ -1,8 +1,8 @@
 # T218 — 렌더한 리소스의 Argo CD 동기화 순서(설정·비밀 → 마이그레이션 Sync 훅 Job → 앱)를 CI에서 검사한다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-20
-- 완료: -
+- 완료: 2026-12-20
 
 ## 배경
 
@@ -95,9 +95,9 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
 
 ## 완료 기준
 
-- [ ] 새 테스트 통과, `scripts/ci` 전체 통과. `check-argocd-resource-annotations.test.ts` 무수정 통과, `rendered-manifest.test.ts`는 `renderedChecks` 한 줄만 바뀜.
-- [ ] 검사·CI 변이가 모두 1개 이상 실패한다(작업 로그 표).
-- [ ] 끝까지(CI 임시 커밋): production 렌더에 (a) `generatorOptions` 삭제 (b) base `bff.yaml` 웨이브 `"0"` (c) `bff-migrate-job.yaml` hook 줄 삭제 (d) `external-secret.yaml` 웨이브 `"1"`을 넣으면
+- [x] 새 테스트 55 pass, `scripts/ci` 전체 431 pass. `check-argocd-resource-annotations.test.ts` 무수정 통과, `rendered-manifest.test.ts`는 `renderedChecks` 한 줄만 바뀜.
+- [x] 검사·CI 변이가 모두 1개 이상 실패한다(작업 로그 표).
+- [x] 끝까지(CI 임시 커밋): production 렌더에 (a) `generatorOptions` 삭제 (b) base `bff.yaml` 웨이브 `"0"` (c) `bff-migrate-job.yaml` hook 줄 삭제 (d) `external-secret.yaml` 웨이브 `"1"`을 넣으면
   새 단계만 실패하고 네 원인이 모두 오류에 나온다. 같은 커밋에서 T212·T214·예산·ALB·T216 단계는 통과한다. 되돌린 뒤 새 단계가 main 렌더를 통과하고 최종 diff에 `deploy/`가 없다.
 
 ## 대화 기록
@@ -136,3 +136,11 @@ YAML 읽기는 `rendered-manifest.ts`의 `readResources`·`renderedManifestArgum
   | M22 테스트 단계를 검사 단계 뒤로 | 1 |
   | M23 공유 정규식 앵커 삭제(T218 테스트) | 5 |
   | M24 공유 정규식 앵커 삭제(T216 테스트) | 10 |
+- 2026-12-20: PR #232 첫 커밋의 checks job에서 새 검사가 실제 production 렌더를 통과했다
+  (`리소스 15개 중 동기화 순서 대상 6개가 단계 순서를 지킨다 — 설정·비밀 3개 웨이브 -1, 마이그레이션 1개 웨이브 0, 앱 2개 웨이브 1`). 같은 커밋의 다른 job도 모두 통과했다.
+- 2026-12-20: 끝까지 실측. 임시 커밋 `9a990a0`이 (a) production `kustomization.yaml`의 `generatorOptions` 삭제 (b) base `bff.yaml` 웨이브 `"0"`
+  (c) `bff-migrate-job.yaml`의 `hook: Sync` 줄 삭제(`hook-delete-policy`는 남김) (d) `external-secret.yaml` 웨이브 `"1"`을 넣었다.
+  새 검사 단계만 실패했고 오류는 다섯 줄이다: Job hook 없음, 생성 ConfigMap 둘(`bff-config`·`web-config`, 웨이브 0)이 Job(0)보다 앞이 아님, ExternalSecret(1)이 Job(0)보다 앞이 아님, Job(0)이 Deployment bff(0)보다 앞이 아님.
+  같은 job의 render source·sync policy·렌더·예산·ALB·T216 주석 단계와 그 테스트는 모두 통과했다(T216은 웨이브 값이 정수인지만 보므로 통과가 맞다).
+  https://github.com/load28/tooday/actions/runs/50564972432/job/156023798243
+  바로 되돌렸고 main과 비교한 `deploy/` diff는 없다.

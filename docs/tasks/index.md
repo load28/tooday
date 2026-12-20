@@ -238,4 +238,4 @@
 | T215 | [Terraform 루트 모듈을 표준 모듈 구조에 맞추고 tflint 번들 규칙 전체로 지킨다](T215-terraform-standard-module-structure.md) | 중간 | ✅ 완료 |
 | T216 | [렌더한 리소스의 Argo CD·Helm 주석을 허용 목록으로 CI에서 검사한다](T216-argocd-resource-annotations-check.md) | 중간 | ✅ 완료 |
 | T217 | [중첩 모듈 호출이 루트 모듈의 main.tf에만 있는지 CI로 검사한다](T217-terraform-module-call-file-check.md) | 중간 | ✅ 완료 |
-| T218 | [렌더한 리소스의 Argo CD 동기화 순서(설정·비밀 → 마이그레이션 Sync 훅 Job → 앱)를 CI에서 검사한다](T218-argocd-sync-order-check.md) | 중간 | 🚧 진행중 |
+| T218 | [렌더한 리소스의 Argo CD 동기화 순서(설정·비밀 → 마이그레이션 Sync 훅 Job → 앱)를 CI에서 검사한다](T218-argocd-sync-order-check.md) | 중간 | ✅ 완료 |
