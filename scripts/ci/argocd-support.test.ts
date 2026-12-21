@@ -199,12 +199,25 @@ describe('readInstalledMinor', () => {
     expect(readInstalledMinor(valuesOf(3.5))).toEqual(tagError('3.5'));
   });
 
+  test('태그가 null이면 오류', () => {
+    expect(readInstalledMinor(valuesOf(null))).toEqual(tagError('null'));
+  });
+
   test.each([
-    ['태그 없음', [{ global: { image: { repository: 'quay.io/argoproj/argocd' } } }]],
-    ['global 없음', [{ image: { tag: 'v3.5.13' } }]],
-    ['image가 객체 아님', [{ global: { image: 'quay.io/argoproj/argocd:v3.5.13' } }]],
-  ])('%s는 오류', (_, documents) => {
-    expect(readInstalledMinor(documents)).toEqual(tagError('없음'));
+    ['컴포넌트별 태그가 함께 있음', { global: { image: { tag: 'v3.5.13' } }, server: { image: { tag: 'v3.6.7' } } }],
+    ['다른 최상위 키가 함께 있음', { global: { image: { tag: 'v3.5.13' } }, controller: { replicas: 2 } }],
+    ['global에 다른 키가 함께 있음', { global: { image: { tag: 'v3.5.13' }, domain: 'argocd.example.com' } }],
+    ['image에 다른 키가 함께 있음', { global: { image: { tag: 'v3.5.13', repository: 'example.com/argocd' } } }],
+    ['태그 없음', { global: { image: { repository: 'quay.io/argoproj/argocd' } } }],
+    ['global 없음', { image: { tag: 'v3.5.13' } }],
+    ['image가 객체 아님', { global: { image: 'quay.io/argoproj/argocd:v3.5.13' } }],
+    ['빈 객체', {}],
+  ])('values가 정확히 global.image.tag 하나가 아니면 오류: %s', (_, values) => {
+    expect(readInstalledMinor([values])).toEqual({
+      error:
+        `values가 정확히 global.image.tag 하나만 가져야 한다(지금: ${JSON.stringify(values)}) — ` +
+        '차트는 컴포넌트별 image.tag(예: server.image.tag)를 global.image.tag보다 먼저 써서, 다른 값이 있으면 이 파일의 태그와 실제 설치 버전이 갈라질 수 있다',
+    });
   });
 
   test.each([
@@ -278,6 +291,28 @@ describe('supportResult', () => {
       pass:
         'Argo CD 3.8: 3.10 GA 예정 2027-11-02(가장 오래된 지원 마이너가 된다), 4.0 GA 예정 2028-02-01(패치 지원이 끝난다). ' +
         '기준 eol의 마감은 4.0 GA 예정일인 2028-02-01이고 오늘은 2026-12-21다 — 마감 전이다',
+    });
+  });
+
+  test('같은 부 번호에 주 번호만 다른 행이 있어도 주·부를 함께 비교한다', () => {
+    const acrossMajors = [
+      release(2, 6, '2023-02-06'),
+      release(2, 7, '2023-05-01'),
+      release(2, 8, '2023-08-07'),
+      release(3, 6, '2026-11-03'),
+      release(3, 7, '2027-02-02'),
+      release(3, 8, '2027-05-04'),
+      release(3, 9, '2027-08-03'),
+    ];
+    expect(supportResult({ major: 3, minor: 6 }, acrossMajors, day('2026-12-21'), 'eol')).toEqual({
+      pass:
+        'Argo CD 3.6: 3.8 GA 예정 2027-05-04(가장 오래된 지원 마이너가 된다), 3.9 GA 예정 2027-08-03(패치 지원이 끝난다). ' +
+        '기준 eol의 마감은 3.9 GA 예정일인 2027-08-03이고 오늘은 2026-12-21다 — 마감 전이다',
+    });
+    expect(supportResult({ major: 2, minor: 6 }, acrossMajors, day('2023-04-01'), 'oldest')).toEqual({
+      pass:
+        'Argo CD 2.6: 2.8 GA 예정 2023-08-07(가장 오래된 지원 마이너가 된다), 3.6 GA 예정 2026-11-03(패치 지원이 끝난다). ' +
+        '기준 oldest의 마감은 2.8 GA 예정일인 2023-08-07이고 오늘은 2023-04-01다 — 마감 전이다',
     });
   });
 

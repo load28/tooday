@@ -132,17 +132,19 @@ Argo CD는 최신 마이너 세 개에만 패치를 낸다. 그보다 오래된 
 마이너는 분기마다 하나 나온다("A minor Argo CD release occurs four times a year, once every three months"). 출처는 argo-cd `docs/developer-guide/release-process-and-cadence.md`이다.
 
 Security 워크플로의 `Argo CD version support` job(`scripts/ci/check-argocd-support.ts`)이 `deploy/terraform/argocd-values.yaml`의 `global.image.tag`(정확히 `v<주>.<부>.<패치>`)에서 지금 마이너를 읽는다.
+이 파일은 정확히 `global.image.tag` 하나만 가져야 한다. 차트는 컴포넌트별 태그(예: `server.image.tag`, `controller.image.tag`)를 `global.image.tag`보다 먼저 쓰므로(차트 10.11.7 `templates/argocd-server/deployment.yaml` 73행, `templates/argocd-application-controller/statefulset.yaml` 79행),
+다른 값이 있으면 이 검사가 읽은 마이너와 실제로 깔리는 버전이 갈라질 수 있기 때문이다. Argo CD 설정 값이 더 필요해지면 이 검사의 범위부터 다시 정한다.
 그리고 그 문서 "Schedule" 표에서 지금 마이너보다 새 마이너들의 General Availability 예정일을 읽는다. 원본은 `scripts/ci/pinned-argocd-release-schedule.ts`에 커밋 SHA와 sha256으로 고정한
 argoproj/argo-cd 파일이고, job이 받아(`scripts/ci/fetch-argocd-release-schedule.ts`) sha256이 정확히 같을 때만 쓴다.
 릴리스 태그가 아니라 기본 브랜치의 커밋으로 고정한다. 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없기 때문이다(v3.5.13 태그의 표는 v3.6까지라 3.5 판정에 필요한 3.7·3.8 행이 없다).
 
 - PR·main 푸시(기준 `eol`): 오늘(UTC)이 지금 마이너보다 세 번째로 새 마이너의 GA 예정일이거나 그 뒤면 실패한다. 그날부터 지금 마이너는 최신 세 마이너 밖이다.
 - 주간(월요일 00:00 UTC)·수동 실행(기준 `oldest`): 오늘이 두 번째로 새 마이너의 GA 예정일이거나 그 뒤면 실패한다. 그날부터 지금 마이너는 지원 마이너 중 가장 오래된 것이고, 다음 마이너 GA 때 패치가 끊긴다.
-- 더 새 마이너는 표의 행 순서가 아니라 (주, 부) 숫자 순으로 고른다(v3.10은 v3.9보다, v4.0은 v3.10보다 새것이다).
+- 지금 마이너 행은 주·부 번호가 모두 같은 행이고, 더 새 마이너는 표의 행 순서가 아니라 (주, 부) 숫자 순으로 고른다(v3.10은 v3.9보다, v4.0은 v3.10보다 새것이다. 표에 v2.6과 v3.6이 함께 있다).
 - 다음 경우에는 판정하지 않고 실패한다: 앞 세 머리 칸이 정확히 `Release` / `Release Candidate 1` / `General Availability`인 표가 정확히 하나가 아니거나,
   그 다음 줄이 머리 행과 칸 수가 같은 구분 행(칸마다 하이픈 하나 이상과 앞뒤 콜론만)이 아니거나, 표 행(구분 행 다음부터 빈 줄 전까지)의 칸이 셋보다 적거나,
   `Release` 칸이 `v<주>.<부>`가 아니거나, `General Availability` 칸이 "<요일>, <월 세 글자>[.] <일>, <연도>" 꼴의 실제 날짜가 아니거나 요일이 그 날짜와 다르거나,
-  같은 릴리스 행이 둘이거나, 지금 마이너 행과 그보다 새 마이너 두 개가 표에 없을 때. values 파일이 객체 문서 하나가 아니거나 태그가 위 꼴이 아닐 때도 실패한다.
+  같은 릴리스 행이 둘이거나, 지금 마이너 행과 그보다 새 마이너 두 개가 표에 없을 때. values 파일이 객체 문서 하나가 아니거나, `global.image.tag` 말고 다른 키가 있거나, 태그가 위 꼴이 아닐 때도 실패한다.
   칸은 GFM 표처럼 이스케이프하지 않은 `|`로 나누고 앞뒤 `|`와 공백을 뺀다. `Release Candidate 1` 칸과 넷째 칸부터는 읽지 않는다.
 
 지금 3.5는 3.7 GA 예정일인 2027-02-02부터 가장 오래된 지원 마이너가 되고, 3.8 GA 예정일인 2027-05-04부터 패치 지원이 끝난다.

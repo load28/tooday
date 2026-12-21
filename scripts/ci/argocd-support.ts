@@ -125,16 +125,29 @@ export const readReleaseSchedule = (markdown: string): Read<readonly Release[]> 
   return duplicate === undefined ? { value: releases } : { error: duplicate };
 };
 
+const hasOnlyKey = (value: unknown, key: string): boolean => {
+  const object = fields(value);
+  return object !== undefined && Object.keys(object).length === 1 && key in object;
+};
+
 export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> => {
   const [values, ...otherDocuments] = documents;
   if (values === undefined || otherDocuments.length > 0) {
     return { error: `객체 문서가 정확히 하나여야 한다(지금: ${documents.length}개)` };
   }
-  const tag = fields(fields(values.global)?.image)?.tag;
+  const image = fields(values.global)?.image;
+  if (!hasOnlyKey(values, 'global') || !hasOnlyKey(values.global, 'image') || !hasOnlyKey(image, 'tag')) {
+    return {
+      error:
+        `values가 정확히 global.image.tag 하나만 가져야 한다(지금: ${JSON.stringify(values)}) — ` +
+        '차트는 컴포넌트별 image.tag(예: server.image.tag)를 global.image.tag보다 먼저 써서, 다른 값이 있으면 이 파일의 태그와 실제 설치 버전이 갈라질 수 있다',
+    };
+  }
+  const tag = fields(image)?.tag;
   const match = typeof tag === 'string' ? imageTagPattern.exec(tag) : null;
   return match === null
     ? {
-        error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag) ?? '없음'})`,
+        error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag)})`,
       }
     : { value: { major: Number(match[1]), minor: Number(match[2]) } };
 };

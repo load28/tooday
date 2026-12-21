@@ -77,6 +77,15 @@ describe('입력', () => {
     });
   });
 
+  test('values 파일에 컴포넌트별 태그가 함께 있으면 오류', () => {
+    const component = fileOf('component-values.yaml', 'global:\n  image:\n    tag: v3.5.13\nserver:\n  image:\n    tag: v3.6.7\n');
+    const result = run(schedule, component, '2026-12-21', 'eol');
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toStartWith(
+      `::error::${component}: values가 정확히 global.image.tag 하나만 가져야 한다(지금: {"global":{"image":{"tag":"v3.5.13"}},"server":{"image":{"tag":"v3.6.7"}}})`,
+    );
+  });
+
   test('values 파일이 YAML이 아니면 그 파일을 붙여 오류', () => {
     const broken = fileOf('broken-values.yaml', 'global: [\n');
     const result = run(schedule, broken, '2026-12-21', 'eol');

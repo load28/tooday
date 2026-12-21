@@ -44,9 +44,9 @@ Argo CD 버전은 T224에서 차트 10.11.7 + 이미지 태그 `v3.5.13`으로 �
    - `readReleaseSchedule(markdown)`: 앞 세 머리 칸이 정확히 Release / Release Candidate 1 / General Availability인 줄이 정확히 하나, 다음 줄이 머리와 칸 수가 같은 구분 행,
      본문은 빈 줄 전까지. 칸이 셋보다 적은 행은 GFM상 빈 칸이 되지만 판정에 쓰는 칸이 비는 것이라 오류. Release 칸 `^v(0|[1-9]\d*)\.(0|[1-9]\d*)$`, 같은 릴리스 두 행 오류.
      GA 칸 "<요일>, <월 세 글자>[.] <일>, <연도>"(공백 연속 허용), 실제 날짜이고 요일이 맞아야 한다(원문 40개 날짜 모두 요일이 맞는다). Release Candidate 1 칸은 읽지 않는다.
-   - `readInstalledMinor(documents)`: 객체 문서 하나, `global.image.tag`가 정확히 `v<주>.<부>.<패치>`(T224 규칙 2, 프리릴리스·빌드 없음).
+   - `readInstalledMinor(documents)`: 객체 문서 하나이고 정확히 `global.image.tag` 하나만 가지며(리뷰 R1), 태그가 정확히 `v<주>.<부>.<패치>`(T224 규칙 2, 프리릴리스·빌드 없음).
      YAML은 저장소 규칙대로 `rendered-manifest.ts`의 `readResources`로 읽는다(`rendered-manifest.test.ts` "YAML 읽기는 한 곳에만").
-   - `supportResult(minor, schedule, today, level)`: (주, 부) 숫자 순으로 정렬해 지금 마이너보다 새 것들을 얻는다. `eol`은 셋째로 새 마이너 GA 예정일부터,
+   - `supportResult(minor, schedule, today, level)`: 주·부가 모두 같은 행을 지금 마이너로 찾고, (주, 부) 숫자 순으로 정렬해 지금 마이너보다 새 것들을 얻는다. `eol`은 셋째로 새 마이너 GA 예정일부터,
      `oldest`는 둘째로 새 마이너 GA 예정일부터 실패. 지금 마이너 행이 없거나 더 새 마이너가 둘보다 적으면 판정하지 않고 실패한다.
      통과·실패 문구가 두 날짜를 모두 적으므로 기준과 상관없이 두 날짜가 모두 있어야 판정한다.
 6. `scripts/ci/check-argocd-support.ts <일정표> <values> <오늘> <eol|oldest>`(새). `security.yml`에 `Argo CD version support` job:
@@ -62,6 +62,14 @@ Argo CD 버전은 T224에서 차트 10.11.7 + 이미지 태그 `v3.5.13`으로 �
 - [x] 로컬 변이가 모두 테스트를 실패시킨다(작업 로그)
 - [x] CI 실측: 실제 원문으로 두 기준 통과, set 계열의 plan 값 확인, terraform 바인딩 변이가 실패
 - [x] CI: 임시 단계를 지운 뒤 PR에 걸리는 모든 job 초록
+
+### 리뷰 반영
+
+- R1: 차트 10.11.7은 컴포넌트별 태그를 먼저 쓴다(`templates/argocd-server/deployment.yaml` 73행
+  `{{ default (include "argo-cd.defaultTag" .) .Values.server.image.tag }}`, `templates/argocd-application-controller/statefulset.yaml` 79행 같은 꼴,
+  `_common.tpl` 38행 `{{- default .Chart.AppVersion .Values.global.image.tag }}`). 그래서 values 파일에 `server.image.tag` 같은 줄이 들어가면 검사는
+  `global.image.tag`로 통과하고 실제로는 다른 버전이 깔린다. values가 정확히 `global.image.tag` 하나만 가질 때만 판정하고, 다른 키가 있으면 실패한다.
+- R2: 고정 일정표에 v2.6~v2.14와 v3.x가 함께 있어 주 번호 비교가 빠지면 v3.6을 v2.6 행으로 잘못 판정할 수 있다. 같은 부 번호에 주 번호만 다른 행(v2.6·v3.6)을 함께 둔 테스트를 더했다.
 
 ## 대화 기록
 
@@ -79,6 +87,8 @@ Argo CD 버전은 T224에서 차트 10.11.7 + 이미지 태그 `v3.5.13`으로 �
 >
 > **Claude(코디네이터)**: 아키텍처가 보강에 동의. 조건 하나: set·set_list·set_sensitive가 null인지 빈 집합인지는 짐작하지 말고 CI plan에서 실제로 나온 값을 보고 그 꼴 하나로 assert한다(try 등으로 두 꼴을 함께 받지 않음). 변이 시험으로 set에 global.image.tag를 하나 넣었을 때 테스트가 실패하는지 확인해라. set_wo·postrender는 plan에서 볼 수 없다고 문서화하는 것은 동의. 공용 커밋 검사는 말한 대로(앞부분만 공용, 이유 문구는 소스별, EKS 문구 불변).
 
+> **Claude(코디네이터, 리뷰 전달)**: 리뷰 결과(상세: PR #242 리뷰 코멘트), 필수 2건. R1: 검사는 values 파일의 global.image.tag만 읽는데, 차트 10.11.7은 server.image.tag·controller.image.tag 같은 컴포넌트별 값을 먼저 쓴다(차트 템플릿 server 73행, controller 79행). 같은 파일에 그런 줄이 들어가면 검사는 3.5로 통과하고 실제로는 다른 버전이 설치된다. 제안: values 파일이 정확히 { global: { image: { tag } } } 꼴일 때만 판정하고 다른 키가 있으면 실패, 문서 문장도 그 범위로. R2: 주 버전 비교를 빼도 테스트가 모두 통과한다(고정 일정표에 v2.6~v2.14가 있어 v3.6이 v2.6으로 잘못 판정될 수 있음). 같은 부 번호에 주 버전만 다른 행(v2.6과 v3.6)을 함께 두는 테스트를 추가. 동의·이견을 보고하고, 반영하면 PR 코멘트로 남긴 뒤 CI 초록 후 보고해라. 각 지적에 대응하는 변이에서 새 테스트가 실패하는지도 확인해라.
+
 ## 작업 로그
 
 - 2026-12-21: 원문을 커밋 `c61503c…`과 master 머리 두 곳으로 받아 sha256이 같음을 확인했다. argo-cd master를 blob 없이 2026-08-01 이후로 받아
@@ -93,3 +103,5 @@ Argo CD 버전은 T224에서 차트 10.11.7 + 이미지 태그 `v3.5.13`으로 �
   이스케이프 무시, 빈 줄에서 안 끝남, 구분 행 검사·칸 수·칸 꼴, 중복 허용, 마감 당일 통과, 표 여럿 허용, 프리릴리스 태그, values 문서 여럿, 연속 공백 거부,
   RC1 칸을 GA로, Release 앞자리 0, 셋째 마이너 없음 허용, CLI 기준·오늘 고정, 워크플로 기준 맞바꿈·values 경로, 없는 날짜 허용, EKS 커밋 문구 변경)가
   모두 테스트를 실패시켰다. 처음 돌렸을 때 살아남은 "구분 칸 꼴 느슨"과 "GA 칸 연속 공백 거부"에 테스트를 더했다(스크립트 사본 `T227-mutations.py.txt`).
+- 2026-12-21: 리뷰 R1·R2 반영. 차트 10.11.7 압축본을 받아 위 템플릿 행을 확인했다. 변이 4개(R1: 다른 키 허용, 최상위 키 검사 빠짐 / R2: 같은 마이너 찾기에서 주 번호 빠짐,
+  정렬에서 주 번호 빠짐)가 새 테스트를 실패시켰다. 앞의 28개를 합쳐 32개 모두 테스트를 실패시킨다.
