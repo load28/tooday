@@ -2,11 +2,14 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 
 const script = join(import.meta.dir, 'check-workload-config-references.ts');
 const repo = join(import.meta.dir, '../..');
 const workDir = mkdtempSync(join(tmpdir(), 'workload-config-references-'));
 afterAll(() => rmSync(workDir, { recursive: true, force: true }));
+
+const { kubernetesVersion, tag } = kubernetesOpenApi;
 
 const fixturePodSpecKeys = [
   'volumes',
@@ -133,7 +136,7 @@ describe('통과', () => {
     expect(exitCode).toBe(0);
     expect(stdout).toBe(
       `${file}: 리소스 12개 중 파드 템플릿 3개(Deployment tooday/bff, Job tooday/bff-migrate, Deployment tooday/web)의 ` +
-        '키가 쿠버네티스 1.33 스키마(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json) 안에 있고 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ' +
+        `키가 쿠버네티스 ${kubernetesVersion} 스키마(kubernetes ${tag} api/openapi-spec/v3/api__v1_openapi.json) 안에 있고 설정·비밀 참조 5개가 모두 렌더 안의 대상으로 풀린다 — ` +
         'ConfigMap tooday/bff-config-5h7k9, Secret tooday/bff-secrets, ConfigMap tooday/web-config-8c2m4\n',
     );
   });
@@ -485,7 +488,7 @@ describe('워크로드 종류마다 자기 파드 spec 경로에서 읽는다', 
 });
 
 const unknownKey = (where: string, type: string, key: string) =>
-  `Deployment tooday/bff: ${where}.${key}: 쿠버네티스 1.33 ${type}에 없는 키다(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json) — API 서버는 모르는 필드를 버리거나 거부한다`;
+  `Deployment tooday/bff: ${where}.${key}: 쿠버네티스 ${kubernetesVersion} ${type}에 없는 키다(kubernetes ${tag} api/openapi-spec/v3/api__v1_openapi.json) — API 서버는 모르는 필드를 버리거나 거부한다`;
 const podWhere = 'spec.template.spec';
 
 describe('파드 spec 키는 OpenAPI PodSpec properties 안에 있어야 한다', () => {
@@ -500,7 +503,7 @@ describe('파드 spec 키는 OpenAPI PodSpec properties 안에 있어야 한다'
     ['대문자 시작', 'Volumes'],
     ['소문자로만', 'imagepullsecrets'],
     ['길이가 같은 대소문자 차이', 'hostIpc'],
-    ['properties에 없는 키 hostnameOverride', 'hostnameOverride'],
+    ['properties에 없는 지어낸 키', 'notInPodSpecSchema'],
     ['Container 키', 'image'],
   ])('%s', (_, key) => {
     expectErrors(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })), [
@@ -530,7 +533,7 @@ describe('컨테이너 키는 OpenAPI Container properties 안에 있어야 한�
       ['대문자 시작', 'Image'],
       ['소문자로만', 'envfrom'],
       ['길이가 같은 대소문자 차이', 'TTY'],
-      ['properties에 없는 키 restartPolicyRules', 'restartPolicyRules'],
+      ['properties에 없는 지어낸 키', 'notInContainerSchema'],
       ['PodSpec 키 hostNetwork', 'hostNetwork'],
       ['EphemeralContainer 키 targetContainerName', 'targetContainerName'],
     ])('%s', (_, key) => {
@@ -550,7 +553,7 @@ describe('ephemeralContainers는 없거나 빈 배열이어야 한다', () => {
   });
 
   const rejected = (count: number) =>
-    `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 비어 있어야 한다(지금: ${count}개) — 쿠버네티스 1.33은 파드 템플릿 검증이나 ` +
+    `Deployment tooday/bff: ${podWhere}.ephemeralContainers가 비어 있어야 한다(지금: ${count}개) — 쿠버네티스 ${kubernetesVersion}은 파드 템플릿 검증이나 ` +
     '파드 생성 검증에서 비지 않은 ephemeralContainers를 거부하고, 임시 컨테이너는 실행 중인 파드의 ephemeralcontainers 하위 리소스로만 붙는다';
   test.each([
     ['빈 객체 하나', [{}], 1],
