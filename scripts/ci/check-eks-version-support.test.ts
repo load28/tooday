@@ -49,7 +49,8 @@ const summary = (level: string, deadlineName: string, deadline: string, today: s
   `쿠버네티스 ${kubernetesVersion}: 표준 지원 종료 2026-07-29, 연장 지원 종료 2027-07-29. 기준 ${level}의 마감은 ${deadlineName}인 ${deadline}이고 오늘은 ${today}다`;
 
 describe('입력', () => {
-  const usage = '::error::받은 Amazon EKS 쿠버네티스 버전 문서 경로, 오늘 날짜(UTC YYYY-MM-DD), 기준(extended|standard)을 인자로 준다\n';
+  const usage =
+    '::error::받은 Amazon EKS 쿠버네티스 버전 문서 경로, 오늘 날짜(UTC YYYY-MM-DD), 기준(extended|standard)을 인자로 준다\n';
 
   test.each([[[]], [[calendar]], [[calendar, '2026-12-21']]])('인자 %j가 모자라다', (args) => {
     expect(run(...args)).toEqual({ exitCode: 1, stdout: usage });
