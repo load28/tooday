@@ -245,4 +245,4 @@
 | T222 | [모든 Helm 릴리스가 정확한 차트 버전으로 설치되게 하고 CI에서 지킨다](T222-helm-release-exact-chart-versions.md) | 중간 | ✅ 완료 |
 | T223 | [렌더한 파드 템플릿의 키가 클러스터 쿠버네티스 버전(1.33)의 스키마 안에 있는지 CI에서 검사한다](T223-pod-template-keys-kubernetes-schema.md) | 중간 | ✅ 완료 |
 | T224 | [Argo CD를 지원 중이고 클러스터 버전(1.33)에서 시험된 3.5로 올린다](T224-argocd-3-5-upgrade.md) | 중간 | ✅ 완료 |
-| T225 | [EKS 클러스터 쿠버네티스 버전의 지원 기간을 고정한 AWS 문서 원문으로 CI가 지킨다](T225-eks-version-support-check.md) | 중간 | 🚧 진행중 |
+| T225 | [EKS 클러스터 쿠버네티스 버전의 지원 기간을 고정한 AWS 문서 원문으로 CI가 지킨다](T225-eks-version-support-check.md) | 중간 | ✅ 완료 |
