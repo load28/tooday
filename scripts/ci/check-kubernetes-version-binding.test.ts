@@ -2,11 +2,15 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 
 const script = join(import.meta.dir, 'check-kubernetes-version-binding.ts');
 const repo = join(import.meta.dir, '../..');
 const workDir = mkdtempSync(join(tmpdir(), 'kubernetes-version-binding-'));
 afterAll(() => rmSync(workDir, { recursive: true, force: true }));
+
+const { kubernetesVersion: pinnedVersion, tag } = kubernetesOpenApi;
+const nextMinor = pinnedVersion.replace(/\d+$/, (minor) => String(Number(minor) + 1));
 
 let fileCount = 0;
 const runArgs = (args: readonly string[]) => {
@@ -31,31 +35,31 @@ const kubernetesVersion = (rest: Record<string, unknown>) => ({
 });
 const mainVariables = {
   cluster_name: { name: 'cluster_name', type: 'string', default: 'tooday', required: false },
-  kubernetes_version: kubernetesVersion({ default: '1.33' }),
+  kubernetes_version: kubernetesVersion({ default: pinnedVersion }),
 };
 const bindingReason =
-  '렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pinned-kubernetes-openapi.ts, kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)가 이 버전의 것이다. ' +
+  `렌더한 파드 템플릿의 키를 검사하는 스키마(scripts/ci/pinned-kubernetes-openapi.ts, kubernetes ${tag} api/openapi-spec/v3/api__v1_openapi.json)가 이 버전의 것이다. ` +
   '버전을 바꾸면 그 파일의 tag·sha256도 그 버전의 원문으로 함께 바꾼다';
 
 describe('통과', () => {
-  test('지금 main 모양: 기본값 "1.33"', () => {
+  test(`지금 main 모양: 기본값 "${pinnedVersion}"`, () => {
     const { exitCode, stdout } = runVariables(mainVariables);
     expect(exitCode).toBe(0);
     expect(stdout).toBe(
-      'variable "kubernetes_version"의 기본값 "1.33"이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(kubernetes v1.33.13 api/openapi-spec/v3/api__v1_openapi.json)\n',
+      `variable "kubernetes_version"의 기본값 "${pinnedVersion}"이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(kubernetes ${tag} api/openapi-spec/v3/api__v1_openapi.json)\n`,
     );
   });
 });
 
 describe('거부: 기본값이 표의 버전과 정확히 같지 않다', () => {
   test.each([
-    ['패치까지 쓴 값', '1.33.0'],
-    ['앞 공백', ' 1.33'],
-    ['끝 공백', '1.33 '],
+    ['패치까지 쓴 값', `${pinnedVersion}.0`],
+    ['앞 공백', ` ${pinnedVersion}`],
+    ['끝 공백', `${pinnedVersion} `],
     ['빈 문자열', ''],
-    ['v 접두', 'v1.33'],
-    ['다른 버전', '1.34'],
-    ['숫자', 1.33],
+    ['v 접두', `v${pinnedVersion}`],
+    ['다음 마이너', nextMinor],
+    ['숫자', Number(pinnedVersion)],
     ['null(기본값 없음)', null],
   ])('%s', (_, value) => {
     const { exitCode, stdout, file } = runVariables({
@@ -64,7 +68,7 @@ describe('거부: 기본값이 표의 버전과 정확히 같지 않다', () => 
     });
     expect(exitCode).toBe(1);
     expect(errorLines(stdout)).toEqual([
-      `::error::${file}: variable "kubernetes_version"의 기본값이 정확히 "1.33"이어야 한다(지금: ${JSON.stringify(value)}) — ${bindingReason}`,
+      `::error::${file}: variable "kubernetes_version"의 기본값이 정확히 "${pinnedVersion}"이어야 한다(지금: ${JSON.stringify(value)}) — ${bindingReason}`,
     ]);
   });
 
@@ -72,7 +76,7 @@ describe('거부: 기본값이 표의 버전과 정확히 같지 않다', () => 
     const { exitCode, stdout, file } = runVariables({ ...mainVariables, kubernetes_version: kubernetesVersion({}) });
     expect(exitCode).toBe(1);
     expect(errorLines(stdout)).toEqual([
-      `::error::${file}: variable "kubernetes_version"의 기본값이 정확히 "1.33"이어야 한다(지금: 없음) — ${bindingReason}`,
+      `::error::${file}: variable "kubernetes_version"의 기본값이 정확히 "${pinnedVersion}"이어야 한다(지금: 없음) — ${bindingReason}`,
     ]);
   });
 });
