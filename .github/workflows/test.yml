@@ -280,7 +280,3 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
-
-      - name: T228 measure (temporary)
-        working-directory: .
-        run: bash scripts/ci/tmp-t228-measure.sh
