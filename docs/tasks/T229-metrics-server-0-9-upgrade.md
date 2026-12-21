@@ -1,8 +1,8 @@
 # T229 — metrics-server를 의존성 CVE 수정이 든 0.9.2로 올린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-21
-- 완료: -
+- 완료: 2026-12-21
 
 ## 배경
 
@@ -59,7 +59,7 @@
 2. `deploy/terraform/tests/chart_versions.tftest.hcl`: `metrics_server_values_only_pin_image_tag` run(plan). `values`가 하나이고, 내용이 `image.tag` 하나뿐이고,
    태그가 `v<주>.<부>.<패치>` 꼴이고, `set`·`set_list`·`set_sensitive`가 null이다. 차트가 덮은 태그에는 `v`를 붙이지 않아, `v`를 빠뜨리면 없는 이미지를,
    넓은 태그를 쓰면 움직이거나 없는 이미지를 가리킨다. 버전 숫자는 테스트에 다시 적지 않는다.
-3. `docs/operations/deployment.md` "Helm 차트 버전" 목록: 차트 appVersion이 최신 패치보다 낮을 때 태그를 덮는 조건 셋과 덮어쓰기를 지우는 때, CI가 보는 것과
+3. `docs/operations/deployment.md` "클러스터 애드온 차트 버전 (T222)" 목록: 차트 appVersion이 최신 패치보다 낮을 때 태그를 덮는 조건 셋과 덮어쓰기를 지우는 때, CI가 보는 것과
    사람이 보는 것. `useChartVersion` 예시는 버전을 적지 않는 문장으로.
 
 하지 않은 것: 다른 `helm_release`, Argo CD(같은 회차 T228), TFLint 정책, `scripts/local-cluster.sh`(최신 매니페스트를 받는 문제는 다음 후보), HPA 매니페스트.
@@ -68,9 +68,9 @@ CI가 잡지 못하는 것: 차트와 덮은 태그의 마이너가 서로 다�
 
 ## 완료 기준
 
-- [ ] CI 임시 커밋: 두 차트 렌더 차이가 라벨·이미지·namespace로 설명되고 리소스 이름과 인자가 같다
-- [ ] CI 임시 커밋: 변이가 모두 새 run을 실패시키고 기존 argocd run은 통과한다
-- [ ] CI: PR에 걸리는 모든 job 초록, 임시 커밋 되돌림
+- [x] CI 임시 커밋: 두 차트 렌더 차이가 차트·버전 라벨과 이미지뿐이고 리소스 이름과 인자가 같다
+- [x] CI 임시 커밋: 변이가 모두 새 run을 실패시키고 기존 argocd run은 통과한다
+- [x] CI: PR에 걸리는 모든 job 초록, 임시 커밋 되돌림
 
 ## 대화 기록
 
@@ -92,3 +92,18 @@ CI가 잡지 못하는 것: 차트와 덮은 태그의 마이너가 서로 다�
 ## 작업 로그
 
 - 2026-12-21: 위 근거 원문을 metrics-server 저장소 git과 kubernetes/k8s.io `images.yaml`에서 직접 받아 확인했다.
+- 2026-12-21: CI 임시 커밋(되돌림, 스크립트와 출력은 개발 노트 폴더 `T229-measure.sh.txt`·`T229-measure.out.txt`)으로 측정했다. 그 실행에서 PR에 걸리는 job 7개가 모두 초록이었다.
+  - 레지스트리: `registry.k8s.io/metrics-server/metrics-server:v0.9.2` 매니페스트 요청이 200이고 digest가 `images.yaml`과 같은 `sha256:4d9d1c00…adbd1`이다.
+  - 렌더: helm v4.3.3 `helm template --kube-version 1.36.0`으로 차트 3.13.1과 차트 3.14.0 + `image.tag: v0.9.2`를 비교했다. 리소스 9개의 종류·네임스페이스·이름과
+    metrics-server 인자 5개가 같다. 차이는 `helm.sh/chart`(3.13.1 → 3.14.0), `app.kubernetes.io/version`(0.8.1 → 0.9.0), 이미지(v0.8.1 → v0.9.2)뿐이다.
+    `app.kubernetes.io/version` 라벨은 차트 appVersion을 쓰므로 덮은 태그와 달리 0.9.0으로 보인다. 값을 주지 않은 차트 3.14.0의 이미지는 v0.9.0이었다.
+  - 변이: `addons.tf`를 하나씩 바꿔 `terraform test -filter=tests/chart_versions.tftest.hcl`을 돌렸다. 바꾸지 않은 경우는 9개 run이 통과했고, 변이 11개는 모두 새 run만
+    실패시켰다(`argocd_values_come_only_from_values_file`은 모두 통과).
+
+    | 변이 | 실패한 assert |
+    | --- | --- |
+    | 태그 `0.9.2`, `v0.9`, `latest`, `v0.9.2-rc.1` | 태그 꼴 |
+    | `values` 삭제 | `values` 개수(null이라 `length` 오류). 뒤 run은 건너뛰어 실행되지 않았다 |
+    | `values`에 `replicas` 추가, `image`에 `repository` 추가 | `image.tag` 하나뿐 |
+    | `values` 두 번째 항목 추가 | `values` 개수 |
+    | `set`·`set_sensitive`로 `image.tag`, `set_list`로 `args` 추가 | `set`·`set_list`·`set_sensitive` null |
