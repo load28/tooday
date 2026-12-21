@@ -70,9 +70,9 @@ variable "web_origin" {
 }
 
 variable "argocd_chart_version" {
-  description = "Argo CD Helm 차트(argo-cd) 버전. 올리면 CI의 kustomize 버전을 차트 appVersion의 Argo CD에 맞춘다(docs/operations/deployment.md)"
+  description = "Argo CD Helm 차트(argo-cd) 버전. 바꾸면 addons.tf의 Argo CD 이미지 태그(global.image.tag)와 CI의 kustomize 버전을 함께 맞춘다(docs/operations/deployment.md)"
   type        = string
-  default     = "9.1.5"
+  default     = "10.11.7"
 
   validation {
     condition     = can(regex(local.chart_version_pattern, var.argocd_chart_version))
