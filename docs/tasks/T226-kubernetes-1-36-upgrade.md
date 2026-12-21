@@ -47,8 +47,9 @@
    - `check-workload-config-references.test.ts`: 통과 문구, 모르는 키 문구, ephemeralContainers 문구.
    - 리터럴 그대로 둔 것: `kubernetes-openapi.test.ts`의 `tagErrors` 행, `eks-version-support.test.ts`의 1.33 달력 행, `pinned-download.test.ts`의 본문 예.
      이 테스트들의 대상은 지금 버전이 아니라 함수 동작이다. `check-kubernetes-version-binding.test.ts`의 "변수 항목이 문자열" 행 `'1.33'`도 형태 입력 예라 그대로다.
-   - `check-workload-config-references.test.ts`는 손으로 만든 스키마 픽스처를 쓴다. "properties에 없는 키 hostnameOverride"·"restartPolicyRules" 행은
-     그 픽스처에 없는 키라는 뜻이라 1.36 실제 스키마에 그 키가 생겨도 행은 그대로 맞다.
+   - `check-workload-config-references.test.ts`는 손으로 만든 스키마 픽스처를 쓴다. 픽스처에 없는 키를 시험하던 `hostnameOverride`(PodSpec)·`restartPolicyRules`(Container) 행은
+     두 키가 v1.36.8 원문에 있어 행 이름이 "1.36에서도 거부되는 키"로 읽힌다. 실제 쿠버네티스 키가 아닌 지어낸 키 `notInPodSpecSchema`·`notInContainerSchema`로 바꾸고
+     행 이름은 "properties에 없는 지어낸 키"로 했다(아키텍처 대조 의견).
 4. `docs/operations/deployment.md`: T222·T223·T225 절의 "지금" 값과 v1.36.8, T225 절의 판정 불가 조건은 버전을 적지 않는 일반 문장으로
    (코디네이터가 전달한 아키텍처 의견), 지금 1.36의 두 종료일과 주간 실패 시작일(2027-06-03). 새 절 "클러스터 쿠버네티스 버전 올리기 (T226)":
    고르는 조건, 함께 바꿀 파일, 새 클러스터와 이미 만든 클러스터(한 마이너씩, 단계 전후 확인), CI가 확인하지 않는 것.
@@ -77,6 +78,8 @@
 
 > **Claude(코디네이터)**: 아키텍처 의견(deployment.md T225 절 158·166행): 158행은 "(지금 `1.36`)" 한 곳에만 버전을 적는다. 166행의 판정하지 않는 경우에서 버전 칸 조건은 `1.33` 대신 "고정한 버전(`kubernetes_version`과 같은 값)"처럼 일반 문장으로 쓴다 — 테스트 문자열을 고정 파일 값에서 가져오게 한 것과 같은 이유로, 다음에 올릴 때 고칠 곳을 줄이기 위해서다.
 
+> **Claude(코디네이터)**: 아키텍처 대조: 설계와 일치, 고칠 점 하나. check-workload-config-references.test.ts 503행 hostnameOverride·533행 restartPolicyRules 행은 v1.36.8 원문 PodSpec·Container에 둘 다 있는 키라, 행 이름이 "1.36에서도 거부되는 키"로 읽혀 틀린 정보가 된다. 실제 쿠버네티스 키가 아닌 지어낸 키(예: notInPodSpecSchema, notInContainerSchema)로 바꾸고 행 이름은 "properties에 없는 지어낸 키"로, 버전은 넣지 않는다. 반영하면 PR 코멘트로 남기고 CI 초록 후 보고해라. 리뷰는 별도 세션이 진행 중이다.
+
 ## 작업 로그
 
 - 2026-12-21: 위 근거 원문을 raw.githubusercontent.com에서 받아 확인했다. OpenAPI 파일은 v1.36.8 태그에서 받아 sha256을 직접 계산했고,
@@ -98,3 +101,5 @@
   - terraform job: `variable "kubernetes_version"의 기본값 "1.36"이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(kubernetes v1.36.8 …)`, validate 성공, `terraform test` 11개 통과.
   - EKS version support: `쿠버네티스 1.36: 표준 지원 종료 2027-08-02, 연장 지원 종료 2028-08-02. 기준 extended의 마감은 … 2028-08-02이고 오늘은 2026-12-21다 — 마감 전이다`.
     같은 원문으로 주간 기준(standard)의 마감은 2027-06-03이라 주간 실행도 통과한다.
+- 2026-12-21: 아키텍처 대조 반영. 픽스처 밖 키 행의 `hostnameOverride`·`restartPolicyRules`를 지어낸 키 `notInPodSpecSchema`·`notInContainerSchema`로 바꿨다.
+  로컬 `check-workload-config-references.test.ts` 통과.

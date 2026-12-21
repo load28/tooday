@@ -503,7 +503,7 @@ describe('파드 spec 키는 OpenAPI PodSpec properties 안에 있어야 한다'
     ['대문자 시작', 'Volumes'],
     ['소문자로만', 'imagepullsecrets'],
     ['길이가 같은 대소문자 차이', 'hostIpc'],
-    ['properties에 없는 키 hostnameOverride', 'hostnameOverride'],
+    ['properties에 없는 지어낸 키', 'notInPodSpecSchema'],
     ['Container 키', 'image'],
   ])('%s', (_, key) => {
     expectErrors(run(render({ workloads: [bff(bffPodSpec({ [key]: [] })), migrate, web] })), [
@@ -533,7 +533,7 @@ describe('컨테이너 키는 OpenAPI Container properties 안에 있어야 한�
       ['대문자 시작', 'Image'],
       ['소문자로만', 'envfrom'],
       ['길이가 같은 대소문자 차이', 'TTY'],
-      ['properties에 없는 키 restartPolicyRules', 'restartPolicyRules'],
+      ['properties에 없는 지어낸 키', 'notInContainerSchema'],
       ['PodSpec 키 hostNetwork', 'hostNetwork'],
       ['EphemeralContainer 키 targetContainerName', 'targetContainerName'],
     ])('%s', (_, key) => {
