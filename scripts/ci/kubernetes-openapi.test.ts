@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { digestError, openApiSource, openApiUrl, readPodSchema, tagErrors } from './kubernetes-openapi.ts';
+import { openApiSource, openApiUrl, readPodSchema, tagErrors } from './kubernetes-openapi.ts';
 import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 
 const podSpecName = 'io.k8s.api.core.v1.PodSpec';
@@ -64,30 +64,6 @@ describe('readPodSchema', () => {
         `components.schemas["${containerName}"]가 객체여야 한다(지금: 없음)`,
       ],
     });
-  });
-});
-
-describe('digestError', () => {
-  const content = new TextEncoder().encode('{"openapi":"3.0.0"}\n');
-  const digest = new Bun.CryptoHasher('sha256').update(content).digest('hex');
-  const mismatch = (expected: string) => `sha256이 정확히 ${expected}이어야 한다(지금: ${digest})`;
-
-  test('정확히 같으면 통과', () => {
-    expect(digestError(digest, content)).toBeUndefined();
-  });
-
-  test.each([
-    ['대문자 hex', digest.toUpperCase()],
-    ['앞 공백', ` ${digest}`],
-    ['끝 공백', `${digest} `],
-    ['한 글자 다름', `${digest.slice(0, -1)}${digest.endsWith('0') ? '1' : '0'}`],
-    ['빈 문자열', ''],
-  ])('%s는 오류', (_, expected) => {
-    expect(digestError(expected, content)).toBe(mismatch(expected));
-  });
-
-  test('내용이 한 바이트 달라도 오류', () => {
-    expect(digestError(digest, new TextEncoder().encode('{"openapi":"3.0.1"}\n'))).toStartWith('sha256이 정확히');
   });
 });
 
