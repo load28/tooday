@@ -78,7 +78,10 @@ describe('입력', () => {
   });
 
   test('values 파일에 컴포넌트별 태그가 함께 있으면 오류', () => {
-    const component = fileOf('component-values.yaml', 'global:\n  image:\n    tag: v3.5.13\nserver:\n  image:\n    tag: v3.6.7\n');
+    const component = fileOf(
+      'component-values.yaml',
+      'global:\n  image:\n    tag: v3.5.13\nserver:\n  image:\n    tag: v3.6.7\n',
+    );
     const result = run(schedule, component, '2026-12-21', 'eol');
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toStartWith(
