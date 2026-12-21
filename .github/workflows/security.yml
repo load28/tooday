@@ -64,7 +64,7 @@ jobs:
 
       - name: EKS version support (pinned Kubernetes version)
         env:
-          SUPPORT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'standard' || 'standard' }}
+          SUPPORT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'standard' || 'extended' }}
         run: |
           today="$(date -u +%Y-%m-%d)"
           bun scripts/ci/check-eks-version-support.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc" "$today" "$SUPPORT_LEVEL"
