@@ -110,7 +110,7 @@ describe('CI 연결', () => {
   const steps = workflow.jobs['eks-version-support'].steps;
   const runs = steps.map(({ run }) => run?.trim() ?? '');
   const testStep = runs.indexOf(
-    'bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts',
+    'bun test ./scripts/ci/utc-date.test.ts ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts',
   );
   const fetchStep = runs.indexOf('bun scripts/ci/fetch-eks-kubernetes-versions.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc"');
   const checkStep = runs.indexOf(

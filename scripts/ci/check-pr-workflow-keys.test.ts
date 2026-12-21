@@ -77,7 +77,7 @@ describe('통과', () => {
     for (const name of ['test.yml', 'security.yml']) copyFileSync(join(workflowsDir, name), join(dir, name));
     const result = Bun.spawnSync([process.execPath, script, dir]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)의 job 6개');
+    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)의 job 7개');
   });
 
   test.each([

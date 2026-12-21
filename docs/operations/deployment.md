@@ -99,14 +99,15 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
 
 ### Argo CD 버전 (T224)
 
-Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.11.7)과 이미지 태그(`addons.tf` `helm_release.argocd`의 values `global.image.tag`, 지금 `v3.5.13`) 두 값으로 정한다.
+Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.11.7)과 이미지 태그(`deploy/terraform/argocd-values.yaml`의 `global.image.tag`, 지금 `v3.5.13`) 두 값으로 정한다.
+`addons.tf` `helm_release.argocd`는 이 파일 하나를 values로 넘긴다. 태그는 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
 차트에서 Argo CD 이미지(`quay.io/argoproj/argocd`)를 쓰는 컨테이너와 `app.kubernetes.io/version` 라벨은 컴포넌트별 태그가 없으면 `global.image.tag`를 쓰고,
 그것도 비었을 때만 차트 `appVersion`을 쓴다(차트 10.11.7 `templates/_common.tpl` `argo-cd.defaultTag`). Dex·Redis는 각자의 이미지 값을 쓴다.
-CI는 아래 규칙을 확인하지 않는다. 차트·이미지·kustomize 버전이 서로 맞는지, Tested versions에 `kubernetes_version`이 있는지는 사람이 확인한다.
+CI는 아래 규칙 가운데 규칙 1의 지원 기간만 확인한다(아래 "Argo CD 지원 기간" 절). 차트·이미지·kustomize 버전이 서로 맞는지, Tested versions에 `kubernetes_version`이 있는지는 사람이 확인한다.
 
 1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
    그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
-2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 `global.image.tag`에 적는다.
+2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 `argocd-values.yaml`의 `global.image.tag`에 적는다.
 3. 차트: argo-helm `index.yaml`에서 `appVersion`이 그 마이너이고 프리릴리스가 아닌 차트 중 가장 새 것. argo-helm은 upstream 최신 버전만 지원하고
    "we do not provide bug fixes or security patches for older versions"(argo-helm `README.md` "Version Support Policy")라, 최신이 아닌 마이너는
    차트 `appVersion`이 그 마이너의 최신 패치보다 낮을 수 있다(차트 10.11.7은 v3.5.7). 같은 절 "For Users Unable to Upgrade"가 이 경우의 방법으로
@@ -120,9 +121,41 @@ CI는 아래 규칙을 확인하지 않는다. 차트·이미지·kustomize 버�
    `linux_amd64` sha256으로 `.github/workflows/test.yml`의 `KUSTOMIZE_VERSION`·`KUSTOMIZE_SHA256`을 바꾼다(아래 "BFF Pod 종료 시간" 절).
 6. 지금 마이너부터 목표 마이너까지 argo-cd `docs/operator-manual/upgrading/`의 마이너 노트를 모두 읽는다. 여러 마이너를 건너뛸 때도 사이의 노트를 모두 본다(같은 폴더 `overview.md`).
 
-`argocd_chart_version`만 tfvars로 덮으면 이미지 태그는 `addons.tf` 값 그대로라 차트와 이미지가 어긋난다. 세 값(차트·이미지 태그·kustomize)은 함께 바꾼다.
+`argocd_chart_version`만 tfvars로 덮으면 이미지 태그는 `argocd-values.yaml` 값 그대로라 차트와 이미지가 어긋난다. 세 값(차트·이미지 태그·kustomize)은 함께 바꾼다.
 이미 배포된 클러스터는 같은 `terraform apply`(helm 공급자의 Helm 업그레이드)로 올린다. 3.2→3.3 노트의 ApplicationSet CRD 크기 문제는 Helm으로 올리는 경우 해당하지 않는다
 ("Users upgrading Argo CD manually using `helm upgrade` are not impacted by this change"). 지금 버전을 고른 근거와 3.2→3.5 노트 대조는 [T224](../tasks/T224-argocd-3-5-upgrade.md)에 있다.
+
+### Argo CD 지원 기간 (T227)
+
+Argo CD는 최신 마이너 세 개에만 패치를 낸다. 그보다 오래된 마이너는 EOL이라 버그·보안 수정을 받지 못한다
+("Only the three most recent minor versions are eligible for patch releases. Versions older than the three most recent minor versions are considered EOL and will not receive bug fixes or security updates.").
+마이너는 분기마다 하나 나온다("A minor Argo CD release occurs four times a year, once every three months"). 출처는 argo-cd `docs/developer-guide/release-process-and-cadence.md`이다.
+
+Security 워크플로의 `Argo CD version support` job(`scripts/ci/check-argocd-support.ts`)이 `deploy/terraform/argocd-values.yaml`의 `global.image.tag`(정확히 `v<주>.<부>.<패치>`)에서 지금 마이너를 읽는다.
+이 파일은 정확히 `global.image.tag` 하나만 가져야 한다. 차트는 컴포넌트별 태그(예: `server.image.tag`, `controller.image.tag`)를 `global.image.tag`보다 먼저 쓰므로(차트 10.11.7 `templates/argocd-server/deployment.yaml` 73행, `templates/argocd-application-controller/statefulset.yaml` 79행),
+다른 값이 있으면 이 검사가 읽은 마이너와 실제로 깔리는 버전이 갈라질 수 있기 때문이다. Argo CD 설정 값이 더 필요해지면 이 검사의 범위부터 다시 정한다.
+그리고 그 문서 "Schedule" 표에서 지금 마이너보다 새 마이너들의 General Availability 예정일을 읽는다. 원본은 `scripts/ci/pinned-argocd-release-schedule.ts`에 커밋 SHA와 sha256으로 고정한
+argoproj/argo-cd 파일이고, job이 받아(`scripts/ci/fetch-argocd-release-schedule.ts`) sha256이 정확히 같을 때만 쓴다.
+릴리스 태그가 아니라 기본 브랜치의 커밋으로 고정한다. 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없기 때문이다(v3.5.13 태그의 표는 v3.6까지라 3.5 판정에 필요한 3.7·3.8 행이 없다).
+
+- PR·main 푸시(기준 `eol`): 오늘(UTC)이 지금 마이너보다 세 번째로 새 마이너의 GA 예정일이거나 그 뒤면 실패한다. 그날부터 지금 마이너는 최신 세 마이너 밖이다.
+- 주간(월요일 00:00 UTC)·수동 실행(기준 `oldest`): 오늘이 두 번째로 새 마이너의 GA 예정일이거나 그 뒤면 실패한다. 그날부터 지금 마이너는 지원 마이너 중 가장 오래된 것이고, 다음 마이너 GA 때 패치가 끊긴다.
+- 지금 마이너 행은 주·부 번호가 모두 같은 행이고, 더 새 마이너는 표의 행 순서가 아니라 (주, 부) 숫자 순으로 고른다(v3.10은 v3.9보다, v4.0은 v3.10보다 새것이다. 표에 v2.6과 v3.6이 함께 있다).
+- 다음 경우에는 판정하지 않고 실패한다: 앞 세 머리 칸이 정확히 `Release` / `Release Candidate 1` / `General Availability`인 표가 정확히 하나가 아니거나,
+  그 다음 줄이 머리 행과 칸 수가 같은 구분 행(칸마다 하이픈 하나 이상과 앞뒤 콜론만)이 아니거나, 표 행(구분 행 다음부터 빈 줄 전까지)의 칸이 셋보다 적거나,
+  `Release` 칸이 `v<주>.<부>`가 아니거나, `General Availability` 칸이 "<요일>, <월 세 글자>[.] <일>, <연도>" 꼴의 실제 날짜가 아니거나 요일이 그 날짜와 다르거나,
+  같은 릴리스 행이 둘이거나, 지금 마이너 행과 그보다 새 마이너 두 개가 표에 없을 때. values 파일이 객체 문서 하나가 아니거나, `global.image.tag` 말고 다른 키가 있거나, 태그가 위 꼴이 아닐 때도 실패한다.
+  칸은 GFM 표처럼 이스케이프하지 않은 `|`로 나누고 앞뒤 `|`와 공백을 뺀다. `Release Candidate 1` 칸과 넷째 칸부터는 읽지 않는다.
+
+지금 3.5는 3.7 GA 예정일인 2027-02-02부터 가장 오래된 지원 마이너가 되고, 3.8 GA 예정일인 2027-05-04부터 패치 지원이 끝난다.
+그래서 지금은 두 기준 모두 통과하고, 주간 실행은 2027-02-02부터 실패한다. 실패하면 위 "Argo CD 버전" 절의 규칙대로 올린다.
+원문은 "Actual release dates might differ from the plan by a few days"라고 적는다. 그래서 `eol` 판정일은 실제 EOL과 며칠 어긋날 수 있고, `oldest` 기준이 그 앞 한 분기의 여유다.
+고정한 원본은 일정이 바뀌어도 따라가지 않는다. 새 커밋은 기본 브랜치에서 이 파일을 바꾼 가장 최근 커밋으로 고르고, 그 커밋의 파일 sha256이 기본 브랜치의 지금 파일과 같은지 확인한 뒤 커밋 SHA와 sha256을 함께 바꾼다.
+
+terraform job의 `tests/chart_versions.tftest.hcl` `argocd_values_come_only_from_values_file` run은 plan에서 `helm_release.argocd`의 values가 하나뿐이고
+그 `global.image.tag`가 `argocd-values.yaml`과 같으며 `set`·`set_list`·`set_sensitive`가 없는지(null) 확인한다. 셋은 values 위에 값을 덮어 파일과 실제 설치 값을 가르기 때문이다
+(terraform-provider-helm v3.3.0 `docs/resources/release.md` 52·55·56행). 쓰기 전용 `set_wo`는 Terraform이 plan과 state에 값을 남기지 않아,
+`postrender`는 렌더 결과를 외부 명령이 고쳐 plan에서 효과를 알 수 없어 확인하지 않는다. 차트·Dex·Redis 버전, Tested versions, 클러스터에 실제로 깔린 버전도 확인하지 않는다.
 
 ## 동기화 순서
 

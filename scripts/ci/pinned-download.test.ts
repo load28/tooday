@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { digestError, downloadPinned } from './pinned-download.ts';
+import { commitShaError, digestError, downloadPinned } from './pinned-download.ts';
 
 const sha256Of = (content: Uint8Array): string => new Bun.CryptoHasher('sha256').update(content).digest('hex');
 
@@ -60,5 +60,24 @@ describe('downloadPinned', () => {
     await closed.stop(true);
     const download = await downloadPinned({ url: closedUrl, sha256: sha256Of(body) });
     expect('error' in download && download.error).toStartWith(`${closedUrl}: 받을 수 없다: `);
+  });
+});
+
+describe('commitShaError', () => {
+  test('소문자 hex 40자는 통과', () => {
+    expect(commitShaError('c61503c21e927d3fd9152f329cdc932a0e5c810d')).toBeUndefined();
+  });
+
+  test.each([
+    ['39자', 'c61503c21e927d3fd9152f329cdc932a0e5c810'],
+    ['41자', 'c61503c21e927d3fd9152f329cdc932a0e5c810d0'],
+    ['대문자', 'C61503C21E927D3FD9152F329CDC932A0E5C810D'],
+    ['짧은 SHA', 'c61503c'],
+    ['브랜치 이름', 'master'],
+    ['앞 공백', ' c61503c21e927d3fd9152f329cdc932a0e5c810d'],
+    ['끝 공백', 'c61503c21e927d3fd9152f329cdc932a0e5c810d '],
+    ['빈 문자열', ''],
+  ])('%s는 오류', (_, commit) => {
+    expect(commitShaError(commit)).toBe(`commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)})`);
   });
 });
