@@ -61,6 +61,25 @@ run "exact_chart_version_plans" {
   }
 }
 
+run "argocd_values_come_only_from_values_file" {
+  command = plan
+
+  assert {
+    condition     = length(helm_release.argocd.values) == 1
+    error_message = "argo-cd 릴리스의 values가 argocd-values.yaml 하나가 아니다: ${length(helm_release.argocd.values)}개"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.argocd.values[0]).global.image.tag == yamldecode(file("${path.module}/argocd-values.yaml")).global.image.tag
+    error_message = "argo-cd 릴리스의 global.image.tag가 argocd-values.yaml과 다르다 — CI 지원 기간 검사는 argocd-values.yaml을 읽는다"
+  }
+
+  assert {
+    condition     = helm_release.argocd.set == null && helm_release.argocd.set_list == null && helm_release.argocd.set_sensitive == null
+    error_message = "argo-cd 릴리스에 set·set_list·set_sensitive가 있다 — values 위에 값을 덮어 argocd-values.yaml과 실제 설치 값이 갈라질 수 있다"
+  }
+}
+
 run "exact_prerelease_with_build_metadata_plans" {
   command = plan
 

@@ -280,3 +280,51 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
+
+      - name: TEMP T227 measure set attributes and mutations
+        run: |
+          cp tests/chart_versions.tftest.hcl tests/zz_measure.tftest.hcl
+          cat >> tests/zz_measure.tftest.hcl <<'HCL'
+
+          run "measure_set_attributes" {
+            command = plan
+
+            assert {
+              condition     = false
+              error_message = "MEASURE set=${jsonencode(helm_release.argocd.set)} set_list=${jsonencode(helm_release.argocd.set_list)} set_null=${helm_release.argocd.set == null} set_list_null=${helm_release.argocd.set_list == null} set_sensitive_null=${helm_release.argocd.set_sensitive == null} values=${jsonencode(helm_release.argocd.values)}"
+            }
+          }
+          HCL
+          terraform test -filter=tests/zz_measure.tftest.hcl -verbose 2>&1 | grep -E "MEASURE|Error|error" || true
+          rm tests/zz_measure.tftest.hcl
+          cp addons.tf "$RUNNER_TEMP/addons.tf.orig"
+          mutate() {
+            python3 - "$1" <<'PY'
+          import sys
+          kind = sys.argv[1]
+          path = "addons.tf"
+          s = open(path).read()
+          line = '  values = [file("${path.module}/argocd-values.yaml")]\n'
+          assert line in s
+          repl = {
+            "set": line + '  set = [{ name = "global.image.tag", value = "v3.6.7" }]\n',
+            "set_list": line + '  set_list = [{ name = "server.extraArgs", value = ["--insecure"] }]\n',
+            "set_sensitive": line + '  set_sensitive = [{ name = "global.image.tag", value = "v3.6.7" }]\n',
+            "inline": '  values = [yamlencode({ global = { image = { tag = "v3.6.7" } } })]\n',
+            "second": '  values = [file("${path.module}/argocd-values.yaml"), yamlencode({ global = { image = { tag = "v3.6.7" } } })]\n',
+            "inline_same": '  values = [yamlencode({ global = { image = { tag = "v3.5.13" } } })]\n',
+          }[kind]
+          open(path, "w").write(s.replace(line, repl))
+          PY
+          }
+          for kind in set set_list set_sensitive inline second inline_same; do
+            cp "$RUNNER_TEMP/addons.tf.orig" addons.tf
+            mutate "$kind"
+            if terraform test -filter=tests/chart_versions.tftest.hcl > "$RUNNER_TEMP/out.txt" 2>&1; then
+              echo "MUTATION $kind: PASSED (survived)"
+            else
+              echo "MUTATION $kind: FAILED (killed)"
+              grep -E "Error:|argo-cd 릴리스" "$RUNNER_TEMP/out.txt" | head -6
+            fi
+          done
+          cp "$RUNNER_TEMP/addons.tf.orig" addons.tf

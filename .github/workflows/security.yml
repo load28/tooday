@@ -57,7 +57,7 @@ jobs:
           bun-version-file: package.json
 
       - name: EKS version support tests
-        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts
+        run: bun test ./scripts/ci/utc-date.test.ts ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts
 
       - name: Amazon EKS Kubernetes versions (pinned commit and sha256)
         run: bun scripts/ci/fetch-eks-kubernetes-versions.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc"
@@ -68,6 +68,31 @@ jobs:
         run: |
           today="$(date -u +%Y-%m-%d)"
           bun scripts/ci/check-eks-version-support.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc" "$today" "$SUPPORT_LEVEL"
+
+  argocd-version-support:
+    name: Argo CD version support
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Argo CD version support tests
+        run: bun test ./scripts/ci/utc-date.test.ts ./scripts/ci/pinned-download.test.ts ./scripts/ci/argocd-support.test.ts ./scripts/ci/check-argocd-support.test.ts
+
+      - name: Argo CD release schedule (pinned commit and sha256)
+        run: bun scripts/ci/fetch-argocd-release-schedule.ts "$RUNNER_TEMP/argocd-release-schedule.md"
+
+      # PR·main 푸시는 지금 마이너가 최신 세 마이너 밖이 되는 날(셋째로 새 마이너 GA)부터, 주간·수동 실행은 가장 오래된 지원 마이너가 되는 날(둘째로 새 마이너 GA)부터 실패한다
+      - name: Argo CD version support (deploy/terraform/argocd-values.yaml)
+        env:
+          SUPPORT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'oldest' || 'eol' }}
+        run: |
+          today="$(date -u +%Y-%m-%d)"
+          bun scripts/ci/check-argocd-support.ts "$RUNNER_TEMP/argocd-release-schedule.md" deploy/terraform/argocd-values.yaml "$today" "$SUPPORT_LEVEL"
 
   secrets:
     name: Secret scan (gitleaks)

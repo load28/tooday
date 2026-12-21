@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import {
   commitErrors,
   isSupportLevel,
-  parseIsoDate,
   readSupportEnds,
   supportResult,
   versionsSource,
   versionsUrl,
 } from './eks-version-support.ts';
 import { eksKubernetesVersions } from './pinned-eks-kubernetes-versions.ts';
+import { parseIsoDate } from './utc-date.ts';
 
 const header = [
   '|Kubernetes version',
@@ -173,29 +173,6 @@ describe('readSupportEnds', () => {
     expect(readSupportEnds(document(table([header, withCell(row133, 1, '|April 2025')])), '1.33')).toEqual({
       value: { standard: day('2026-07-29'), extended: day('2027-07-29') },
     });
-  });
-});
-
-describe('parseIsoDate', () => {
-  test.each([
-    ['2026-12-21', Date.UTC(2026, 11, 21)],
-    ['2028-02-29', Date.UTC(2028, 1, 29)],
-    ['1970-01-01', 0],
-  ])('%s', (value, time) => {
-    expect(parseIsoDate(value)).toBe(time / 86_400_000);
-  });
-
-  test.each([
-    ['2026-02-29'],
-    ['2026-04-31'],
-    ['2026-13-01'],
-    ['2026-1-01'],
-    ['2026-12-21 '],
-    [' 2026-12-21'],
-    ['20261221'],
-    [''],
-  ])('%s는 날짜가 아니다', (value) => {
-    expect(parseIsoDate(value)).toBeUndefined();
   });
 });
 

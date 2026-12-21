@@ -61,13 +61,7 @@ resource "helm_release" "argocd" {
   chart            = "argo-cd"
   version          = var.argocd_chart_version
 
-  values = [yamlencode({
-    global = {
-      image = {
-        tag = "v3.5.13"
-      }
-    }
-  })]
+  values = [file("${path.module}/argocd-values.yaml")]
 
   depends_on = [module.eks]
 }

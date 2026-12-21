@@ -1,4 +1,6 @@
+import { commitShaError } from './pinned-download.ts';
 import type { EksKubernetesVersionsSource } from './pinned-eks-kubernetes-versions.ts';
+import { isoDate, utcDay } from './utc-date.ts';
 
 export type SupportEnds = { readonly standard: number; readonly extended: number };
 
@@ -7,7 +9,6 @@ export type SupportLevel = (typeof supportLevels)[number];
 
 const announcementDays = 60;
 
-const dayMs = 24 * 60 * 60 * 1000;
 const delimiter = '|===';
 const calendarAttributes = '[%header,cols="5"]';
 const calendarHeader: readonly string[] = [
@@ -35,33 +36,18 @@ const months: readonly string[] = [
 ];
 const exactDatePattern = new RegExp(`^(${months.join('|')}) ([1-9]|[12][0-9]|3[01]), ([0-9]{4})$`);
 const approximateDatePattern = new RegExp(`^(${months.join('|')}) [0-9]{4}$`);
-const isoDatePattern = /^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
-const commitPattern = /^[0-9a-f]{40}$/;
 const cellPattern = /^\|([^|]*)$/;
 
-export const commitErrors = ({ commit }: Pick<EksKubernetesVersionsSource, 'commit'>): string[] =>
-  commitPattern.test(commit)
-    ? []
-    : [`commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)}) — 저장소에 태그가 없어 커밋으로 고정한다`];
+export const commitErrors = ({ commit }: Pick<EksKubernetesVersionsSource, 'commit'>): string[] => {
+  const error = commitShaError(commit);
+  return error === undefined ? [] : [`${error} — 저장소에 태그가 없어 커밋으로 고정한다`];
+};
 
 export const versionsUrl = ({ commit, path }: Pick<EksKubernetesVersionsSource, 'commit' | 'path'>): string =>
   `https://raw.githubusercontent.com/awsdocs/amazon-eks-user-guide/${commit}/${path}`;
 
 export const versionsSource = ({ commit, path }: Pick<EksKubernetesVersionsSource, 'commit' | 'path'>): string =>
   `awsdocs/amazon-eks-user-guide ${commit} ${path}`;
-
-const utcDay = (year: number, monthIndex: number, day: number): number | undefined => {
-  const date = new Date(Date.UTC(year, monthIndex, day));
-  const exists = date.getUTCFullYear() === year && date.getUTCMonth() === monthIndex && date.getUTCDate() === day;
-  return exists ? date.getTime() / dayMs : undefined;
-};
-
-const isoDate = (day: number): string => new Date(day * dayMs).toISOString().slice(0, 10);
-
-export const parseIsoDate = (value: string): number | undefined => {
-  const match = isoDatePattern.exec(value);
-  return match === null ? undefined : utcDay(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-};
 
 type Read<T> = { readonly value: T } | { readonly error: string };
 
