@@ -1,8 +1,8 @@
 # T228 — Argo CD를 클러스터 버전(1.36)에서 시험된 가장 새 마이너 3.6으로 올린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-22
-- 완료: -
+- 완료: 2026-12-22
 
 ## 배경
 
@@ -61,9 +61,19 @@ argo-cd v3.6.7 `hack/tool-versions.sh` 22행은 `KUSTOMIZE_VERSION=5.8.3`이고 
 | 10.17.0 | 파드 템플릿에서 `helm.sh/chart` 라벨을 뺀다. "Upgrading rolls every Argo CD pod once" | 업그레이드 때 모든 Argo CD 파드가 한 번 재시작한다. 이 라벨로 파드를 고르는 곳은 없다 |
 | 10.20.0 | repo-server·Redis 파드가 서비스 계정 토큰을 마운트하지 않는다 | 없음. 플러그인 사이드카·Vault·추가 컨테이너를 쓰지 않는다 |
 
-README 업그레이드 절에 없는 템플릿 변경 하나: 알림 컨트롤러의 ClusterRole·ClusterRoleBinding은 `notifications.clusterRoleRules.enabled`,
-`application.namespaces`, `notificationscontroller.selfservice.enabled`, `notifications.clusterRoleRules.rules` 중 하나가 있을 때만 만든다
-(`templates/argocd-notifications/clusterrole.yaml` 1행). 우리는 넷 다 두지 않아 업그레이드하면 두 객체가 지워진다. argocd 네임스페이스 밖 Application의 알림을 쓰지 않으므로 영향이 없다.
+README 업그레이드 절에 없는 차이는 두 차트를 우리 values와 쿠버네티스 1.36.0으로 렌더해 비교했다(작업 로그). 종류·이름 목록은 59개에서 58개가 되고, 차이는 셋이다.
+
+| 차이 | 이유와 영향 |
+| --- | --- |
+| Service `argo-cd-argocd-application-controller` 추가 | 위 10.13.0 |
+| ClusterRole·ClusterRoleBinding `argo-cd-argocd-notifications-controller` 삭제 | 차트가 `notifications.clusterRoleRules.enabled`, `application.namespaces`, `notificationscontroller.selfservice.enabled`, `notifications.clusterRoleRules.rules` 중 하나가 있을 때만 만든다(`templates/argocd-notifications/clusterrole.yaml` 1행). 우리는 넷 다 두지 않는다. argocd 네임스페이스 밖 Application의 알림을 쓰지 않으므로 영향이 없다 |
+
+양쪽에 있는 객체(CRD 제외)의 값 차이는 이미지 태그·버전 라벨과 위 표의 라벨·토큰 마운트 말고 다음뿐이다.
+
+- Argo CD·Dex 파드와 `redis-secret-init` Job의 파드 수준 `securityContext`에 `seccompProfile: RuntimeDefault`가 붙는다(차트 `values.yaml` `global.securityContext` 등의 기본값 변경). 이 Job은 `helm.sh/hook-delete-policy: before-hook-creation`인 Helm 훅이라 업그레이드 때 지우고 다시 만든다. 불변 필드에 걸리지 않는다.
+- `argocd-cmd-params-cm`에서 값을 읽는 선택(optional) 환경 변수가 늘었다. 우리는 그 키를 두지 않는다.
+- 컨트롤러가 OTLP 수집기 CA용으로 `argocd-tls-certs-cm`을 마운트한다(4절 OpenTelemetry).
+- `argocd-server` ClusterRole에 `*/finalizers` `update` 규칙 하나, `argocd-cm`의 Application 갱신 무시 경로, `argocd-ssh-known-hosts-cm`의 `[altssh.bitbucket.org]:443` 키가 더해진다. 우리 저장소 주소는 HTTPS GitHub다.
 
 ### 4. Argo CD 업그레이드 노트(3.5 → 3.6) 대조
 
@@ -132,11 +142,11 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 
 ## 완료 기준
 
-- [ ] `argocd_chart_version` 기본값 10.20.12, `argocd-values.yaml` `global.image.tag` v3.6.7.
-- [ ] 두 차트를 쿠버네티스 1.36으로 렌더해, 새 렌더의 Argo CD 이미지가 모두 v3.6.7이고 종류·이름 목록 차이가 모두 설명된다.
-- [ ] 변이 셋(패치 없는 태그, `set`으로 태그 덮기, 문구 되돌리기)이 각각 지원 기간 검사·terraform 테스트·bun 테스트를 실패시킨다.
-- [ ] `deployment.md`에 3.5.13·10.11.7이 "지금" 값으로 남지 않는다.
-- [ ] 임시 커밋을 되돌렸고 Test·Security 워크플로가 초록이다.
+- [x] `argocd_chart_version` 기본값 10.20.12, `argocd-values.yaml` `global.image.tag` v3.6.7.
+- [x] 두 차트를 쿠버네티스 1.36으로 렌더해, 새 렌더의 Argo CD 이미지가 모두 v3.6.7이고 종류·이름 목록 차이가 모두 설명된다.
+- [x] 변이 셋(패치 없는 태그, `set`으로 태그 덮기, 문구 되돌리기)이 각각 지원 기간 검사·terraform 테스트·bun 테스트를 실패시킨다.
+- [x] `deployment.md`에 3.5.13·10.11.7이 "지금" 값으로 남지 않는다.
+- [x] 임시 커밋을 되돌렸고 Test·Security 워크플로가 초록이다.
 
 ## 대화 기록
 
@@ -167,3 +177,14 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 ## 작업 로그
 
 - 2026-12-22: 위 원문을 공개 저장소 git 읽기로 받아 확인했다(argo-cd 태그 v3.5.13·v3.6.6·v3.6.7, argo-helm gh-pages와 태그 argo-cd-10.11.7·argo-cd-10.20.12, external-secrets 태그 helm-chart-3.0.0, eks-charts `2070443`).
+- 2026-12-22: 로컬 `bun test ./scripts/ci/argocd-support.test.ts ./scripts/ci/check-argocd-support.test.ts` 109개 통과. 고정한 일정표로 CLI를 돌려 2026-12-22에 eol(마감 2027-08-03)·oldest(마감 2027-05-04) 모두 통과,
+  oldest는 2027-05-03 통과·2027-05-04 실패를 확인했다.
+- 2026-12-22: PR #244 CI 임시 커밋(`436b3bd`, terraform job 157216396055, 러너에 있던 Helm v4.3.3)에서 차트 10.11.7(태그 v3.5.13)과 10.20.12(지금 `argocd-values.yaml`)를
+  `helm template --kube-version 1.36.0`으로 렌더했다. 새 렌더의 Argo CD 이미지 8곳이 모두 `v3.6.7`이고 `v3.6.6`은 한 곳도 없다. Dex `v2.46.1`·Redis `8.6.4-alpine`은 같다. 차이 목록은 3절에 있다. 임시 단계는 되돌렸다.
+- 2026-12-22: 변이 셋이 모두 실패했다.
+
+  | 변이 | 결과 |
+  | --- | --- |
+  | `argocd-values.yaml` 태그를 `v3.6`으로 | 지원 기간 검사가 "v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다"로 실패(로컬) |
+  | `addons.tf` `helm_release.argocd`에 `set`으로 `global.image.tag = v3.6.6` | terraform 테스트 `argocd_values_come_only_from_values_file` 실패, 나머지 11개 통과(CI). 되돌리면 12개 통과 |
+  | `commitErrors` 문구를 "일정이 없어"로 되돌림 | bun 테스트 3개 실패(로컬) |
