@@ -280,3 +280,6 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
+
+      - name: TEMP T229 measure
+        run: bash ../../scripts/ci/t229-measure.sh
