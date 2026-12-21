@@ -66,7 +66,7 @@ README 업그레이드 절에 없는 차이는 두 차트를 우리 values와 �
 | 차이 | 이유와 영향 |
 | --- | --- |
 | Service `argo-cd-argocd-application-controller` 추가 | 위 10.13.0 |
-| ClusterRole·ClusterRoleBinding `argo-cd-argocd-notifications-controller` 삭제 | 차트가 `notifications.clusterRoleRules.enabled`, `application.namespaces`, `notificationscontroller.selfservice.enabled`, `notifications.clusterRoleRules.rules` 중 하나가 있을 때만 만든다(`templates/argocd-notifications/clusterrole.yaml` 1행). 우리는 넷 다 두지 않는다. argocd 네임스페이스 밖 Application의 알림을 쓰지 않으므로 영향이 없다 |
+| ClusterRole·ClusterRoleBinding `argo-cd-argocd-notifications-controller` 삭제 | 차트가 `notifications.clusterRoleRules.enabled`, `application.namespaces`, `notificationscontroller.selfservice.enabled`, `notifications.clusterRoleRules.rules` 중 하나가 있을 때만 만든다(`templates/argocd-notifications/clusterrole.yaml` 1행). 우리는 넷 다 두지 않는다. 클러스터 전체 권한이 빠지고, argocd 네임스페이스의 Role·RoleBinding(`templates/argocd-notifications/role.yaml`·`rolebinding.yaml`)이 남아 그 안의 Application·AppProject·ConfigMap·Secret 권한을 준다. 차트 `values.yaml` 4505행도 "so the controller only gets namespace-scoped permissions"라고 적는다. 우리 Application은 argocd 네임스페이스에만 있어 영향이 없다 |
 
 양쪽에 있는 객체(CRD 제외)의 값 차이는 이미지 태그·버전 라벨과 위 표의 라벨·토큰 마운트 말고 다음뿐이다.
 
@@ -74,6 +74,7 @@ README 업그레이드 절에 없는 차이는 두 차트를 우리 values와 �
 - `argocd-cmd-params-cm`에서 값을 읽는 선택(optional) 환경 변수가 늘었다. 우리는 그 키를 두지 않는다.
 - 컨트롤러가 OTLP 수집기 CA용으로 `argocd-tls-certs-cm`을 마운트한다(4절 OpenTelemetry).
 - `argocd-server` ClusterRole에 `*/finalizers` `update` 규칙 하나, `argocd-cm`의 Application 갱신 무시 경로, `argocd-ssh-known-hosts-cm`의 `[altssh.bitbucket.org]:443` 키가 더해진다. 우리 저장소 주소는 HTTPS GitHub다.
+- server·repo-server·컨트롤러 파드 템플릿의 `checksum/cm` 주석이 바뀐다. 위 `argocd-cm` 변경에서 나온 값이다.
 
 ### 4. Argo CD 업그레이드 노트(3.5 → 3.6) 대조
 
@@ -111,8 +112,18 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 - 변경(mutating) 웹훅이 바꾼 값: 기본으로 비교에서 빠진다(`docs/user-guide/diff-strategies.md` "Mutation Webhooks").
 - 권한: 차트 기본 컨트롤러 ClusterRole이 모든 리소스·동사를 허용한다(차트 10.20.12 `templates/argocd-application-controller/clusterrole.yaml`).
 
-달라지는 것: 비교 중에 검증 웹훅이 돈다. 한 리소스의 dry-run이라도 실패하면 비교 전체가 오류가 되어 `ComparisonError`가 붙고 동기화 상태가 `Unknown`이 된다(`controller/state.go` 1004~1009·1119~1120행).
-자동 동기화는 `OutOfSync`일 때만 돌므로 그동안 새 배포와 selfHeal이 멈춘다(`controller/appcontroller.go` 2687~2691행). 예전에는 같은 문제가 동기화 실패로 보였다.
+달라지는 것: dry-run에 검증 웹훅이 돈다. 한 리소스의 dry-run이라도 실패하면 비교 전체가 오류가 되어 `ComparisonError`가 붙고 동기화 상태가 `Unknown`이 된다(`controller/state.go` 1004~1009·1119~1120행).
+자동 동기화는 `OutOfSync`일 때만 돌므로 `Unknown`인 동안 새 배포와 selfHeal이 멈춘다(`controller/appcontroller.go` 2687~2691행). 예전에는 같은 문제가 동기화 실패로 보였다.
+
+비교할 때마다 모든 리소스에 dry-run을 보내지는 않는다. 비교 결과를 캐시한다(`controller/state.go` 1275~1326행 `useDiffCache`, `util/argo/diff/diff.go` 340~389행 `diffArrayCached`).
+
+| 경우 | dry-run을 보내는 리소스 |
+| --- | --- |
+| 새 리비전, Application 설정 변경, 새로고침 요청, 지금 상태가 `Unknown`, 캐시 없음 | 이미 있는 리소스 전부 |
+| 그 밖(주기적 비교 포함) | `resourceVersion`이 지난 비교와 다른 리소스만 |
+
+새 리비전이어도 `manifest-generate-paths` 주석이 있으면 캐시를 쓸 수 있지만, T214가 Application 주석을 허용하지 않으므로 우리는 해당 없다.
+업그레이드 노트의 Impact는 "Expect additional kube-apiserver load from the dry-run requests, proportional to the number of resources in Applications that use `ServerSideApply=true`"라고 적는다. 우리 Application은 하나이고 훅이 아닌 렌더 리소스는 14개다.
 
 우리 렌더의 종류와 애드온 차트 웹훅을 원문으로 대조했다(external-secrets 태그 `helm-chart-3.0.0`, eks-charts `2070443`의 aws-load-balancer-controller 3.8.0). 두 릴리스의 values(`addons.tf`)는 웹훅 값을 바꾸지 않는다.
 
@@ -125,7 +136,16 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 | LBC `mservice.elbv2.k8s.aws`(변경 웹훅) | `v1` `services` CREATE만(`values.yaml` 523~524행) | `Fail` | 돌지 않는다. 이미 있는 Service의 apply는 UPDATE다 |
 
 세 웹훅 설정 모두 `sideEffects: None`이라 dry-run 요청에도 불린다.
-그래서 External Secrets 웹훅이나 ALB 컨트롤러가 응답하지 않으면 tooday-production의 자동 배포와 selfHeal이 함께 멈춘다. 이미 떠 있는 파드에는 영향이 없다. `deployment.md`에 이 증상을 적는다.
+웹훅이 응답하지 않을 때 보이는 모습은 다음과 같다. 코드를 읽고 판단한 것이고 클러스터에서 재현하지는 않았다.
+
+- 새 커밋·새로고침: 이미 있는 리소스 전부에 dry-run을 보내 `Unknown`이 되고, 그동안 tooday-production의 자동 배포와 selfHeal이 멈춘다.
+- 새 커밋 없이 Deployment만 클러스터에서 바뀜: Deployment만 dry-run을 받는다. 그 비교는 `OutOfSync`가 되고 selfHeal이 돈다.
+- ALB 컨트롤러 웹훅: `Ingress`가 바뀌지 않으면 `Synced`로 남아 있다가 다음 배포 커밋에서 처음 드러날 수 있다.
+- External Secrets 웹훅: 새 커밋이 없어도 드러날 수 있다. 컨트롤러가 `refreshInterval`(우리는 1시간)마다 `ExternalSecret`의 `status.refreshTime`을 고쳐 `resourceVersion`이 바뀐다
+  (external-secrets `helm-chart-3.0.0` `pkg/controllers/externalsecret/externalsecret_controller.go` 412·827행). 웹훅 규칙은 `externalsecrets`만 보고 `externalsecrets/status`는 보지 않아 이 갱신은 웹훅이 멈춰도 된다.
+- 웹훅이 살아난 뒤: `Unknown`에서는 캐시를 쓰지 않으므로 다음 비교에서 풀린다.
+
+이미 떠 있는 파드에는 영향이 없다. `deployment.md`에 이 증상을 적는다.
 
 ### 6. 문구와 문서
 
@@ -174,6 +194,19 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 > - **마이그레이션 Job:** Sync 훅은 비교 대상에서 빠집니다. 그래서 새 비교 방식이 Job의 불변 필드에 걸리지 않습니다.
 > - **차트 렌더 차이:** 알림 컨트롤러의 ClusterRole과 ClusterRoleBinding이 기본값에서 빠집니다. 차트 README의 업그레이드 절에는 없는 변경이라, CI 임시 커밋으로 렌더해 확인하고 태스크 문서에 적겠습니다.
 
+> **Claude(코디네이터, 리뷰 전달)**: #244 리뷰 결과입니다(근거는 PR 리뷰 코멘트). 필수 1건, 권장 2건이고 모두 문서 문장입니다.
+> - R1(필수): Argo CD는 비교 결과를 캐시해서, 새 커밋이나 새로고침이 없으면 바뀐 리소스만 다시 확인한다는 지적입니다. 웹훅이 멈춰도 앱이 Synced로 남아 있다가 다음 배포 커밋에서 처음 Unknown이 될 수 있으니, 자동 배포와 selfHeal이 멈춘다는 문장을 Unknown이 된 동안으로 한정해 달라고 합니다. deployment.md 286~288행, T228 문서 5절, PR 설명이 해당합니다.
+> - S1(권장): 알림 컨트롤러 ClusterRole이 빠져도 영향이 없는 이유는 argocd 네임스페이스의 Role이 남기 때문이라는 문장을 더하기.
+> - S2(권장): API 서버 부하 증가와 checksum/cm 주석 차이를 적기.
+> 각 지적을 원문으로 확인해 동의나 이견을 보고해 주세요. 동의한 것은 반영하고, 무엇을 왜 반영했는지 PR 코멘트로 남긴 뒤 head 커밋을 보고하면 됩니다.
+
+> **Claude(개발)**: 리뷰 지적 셋 모두 동의하고 반영했습니다. R1은 원문을 확인하다가 한 가지를 보탰습니다.
+>
+> - **R1:** v3.6.7 `useDiffCache`와 `diffArrayCached`가 리뷰 설명과 같습니다. 멈춤을 "dry-run이 실패해 `Unknown`이 된 동안"으로 한정하고, dry-run을 언제 보내는지 적었습니다.
+> - **R1에 보탠 점:** 새 커밋이 없어도 External Secrets 웹훅 장애는 드러날 수 있습니다. 컨트롤러가 `refreshInterval`(1시간)마다 `ExternalSecret`의 상태를 고쳐 `resourceVersion`이 바뀌기 때문입니다. `Ingress`는 리뷰 말대로 다음 배포까지 `Synced`로 남을 수 있습니다. 코드로 판단한 것이고 클러스터에서 재현하지는 않았습니다.
+> - **S1:** argocd 네임스페이스의 Role과 RoleBinding이 남아 권한을 준다는 근거를 더했습니다.
+> - **S2:** API 서버 부하 증가와 `checksum/cm` 주석 차이를 더했습니다.
+
 ## 작업 로그
 
 - 2026-12-22: 위 원문을 공개 저장소 git 읽기로 받아 확인했다(argo-cd 태그 v3.5.13·v3.6.6·v3.6.7, argo-helm gh-pages와 태그 argo-cd-10.11.7·argo-cd-10.20.12, external-secrets 태그 helm-chart-3.0.0, eks-charts `2070443`).
@@ -188,3 +221,4 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
   | `argocd-values.yaml` 태그를 `v3.6`으로 | 지원 기간 검사가 "v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다"로 실패(로컬) |
   | `addons.tf` `helm_release.argocd`에 `set`으로 `global.image.tag = v3.6.6` | terraform 테스트 `argocd_values_come_only_from_values_file` 실패, 나머지 11개 통과(CI). 되돌리면 12개 통과 |
   | `commitErrors` 문구를 "일정이 없어"로 되돌림 | bun 테스트 3개 실패(로컬) |
+- 2026-12-22: 리뷰(PR #244 리뷰 코멘트) R1·S1·S2 반영. 비교 캐시(`useDiffCache`·`diffArrayCached`), 알림 컨트롤러 Role·RoleBinding, `ExternalSecret` 상태 갱신을 원문에서 확인했다. 문서만 바꿨다.

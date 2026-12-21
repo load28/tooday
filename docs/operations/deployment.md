@@ -283,9 +283,11 @@ Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.arg
 `syncOptions` 원소는 `CreateNamespace=true`·`ServerSideApply=true` 중 하나와 정확히 같은 문자열이고(Argo CD도 정확한 문자열로 비교한다),
 `spec.ignoreDifferences`가 무시하는 필드는 HPA가 바꾸는 `apps`/`Deployment` `/spec/replicas`뿐이다. `RespectIgnoreDifferences=true`처럼 목록 밖 값은 위험도와 무관하게 실패한다.
 `retry` 값은 재시도 횟수·간격·새 리비전으로 다시 시도할지만 정하므로 확인하지 않는다.
-Argo CD 3.6부터 `ServerSideApply=true`인 Application은 Server-Side Diff로 비교한다: 이미 있는 리소스마다 서버에 dry-run apply를 보내 그 결과를 클러스터의 값과 비교한다(argo-cd v3.6.7 `controller/state.go` 1210~1217행, `gitops-engine/pkg/diff/diff.go` 147~163행).
-그래서 비교 중에도 검증 웹훅이 돈다. 웹훅이 하나라도 거부하거나, `failurePolicy: Fail`인 웹훅이 응답하지 않으면 Application에 `ComparisonError`가 붙고 동기화 상태가 `Unknown`이 되며, 그동안 자동 동기화와 selfHeal이 돌지 않는다
-(같은 태그 `controller/state.go` 1004~1009·1119~1120행, `controller/appcontroller.go` 2689~2691행). 지금 렌더에서 해당하는 것은 `ExternalSecret`(External Secrets 웹훅)과 `Ingress`(ALB 컨트롤러 웹훅)이고 둘 다 `Fail`이다([T228](../tasks/T228-argocd-3-6-upgrade.md)).
+Argo CD 3.6부터 `ServerSideApply=true`인 Application은 Server-Side Diff로 비교한다: 이미 있는 리소스에 dry-run apply를 보내 그 결과를 클러스터의 값과 비교한다(argo-cd v3.6.7 `controller/state.go` 1210~1217행, `gitops-engine/pkg/diff/diff.go` 147~163행).
+비교 결과는 캐시한다. 새 리비전, Application 설정 변경, 새로고침 요청, `Unknown` 상태, 캐시 없음 중 하나면 모든 리소스에 dry-run을 보내고, 그 밖에는 `resourceVersion`이 바뀐 리소스에만 보낸다(같은 태그 `controller/state.go` 1275~1326행, `util/argo/diff/diff.go` 340~389행).
+dry-run에는 검증 웹훅이 돈다. 웹훅이 거부하거나 `failurePolicy: Fail`인 웹훅이 응답하지 않아 dry-run이 하나라도 실패하면 Application에 `ComparisonError`가 붙고 동기화 상태가 `Unknown`이 된다. `Unknown`인 동안 자동 동기화와 selfHeal이 돌지 않는다
+(같은 태그 `controller/state.go` 1004~1009·1119~1120행, `controller/appcontroller.go` 2689~2691행). `Unknown`이면 비교마다 모든 리소스를 다시 확인하므로, 웹훅이 살아나면 다음 비교에서 풀린다.
+지금 렌더에서 해당하는 것은 `ExternalSecret`(External Secrets 웹훅)과 `Ingress`(ALB 컨트롤러 웹훅)이고 둘 다 `Fail`이다. 웹훅이 멈춰도 그 리소스에 dry-run을 보낼 때까지는 `Synced`로 남아 있다가 다음 배포 커밋에서 처음 드러날 수 있다([T228](../tasks/T228-argocd-3-6-upgrade.md)).
 `argocd-cm`의 `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`·`resource.compareoptions`,
 `resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
 AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),
