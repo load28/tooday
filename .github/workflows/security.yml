@@ -45,6 +45,30 @@ jobs:
           AUDIT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'moderate' || 'high' }}
         run: bun audit --prod --audit-level="$AUDIT_LEVEL"
 
+  eks-version-support:
+    name: EKS version support
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: EKS version support tests
+        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts
+
+      - name: Amazon EKS Kubernetes versions (pinned commit and sha256)
+        run: bun scripts/ci/fetch-eks-kubernetes-versions.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc"
+
+      - name: EKS version support (pinned Kubernetes version)
+        env:
+          SUPPORT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'standard' || 'extended' }}
+        run: |
+          today="$(date -u +%Y-%m-%d)"
+          bun scripts/ci/check-eks-version-support.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc" "$today" "$SUPPORT_LEVEL"
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest

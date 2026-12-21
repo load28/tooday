@@ -149,6 +149,26 @@ StatefulSet은 템플릿 검증을 하지 않아 객체는 받아들이지만, �
 terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 `pinned-kubernetes-openapi.ts`의 버전(`1.33`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 `pinned-kubernetes-openapi.ts`의 태그와 sha256도 그 버전의 원문으로 함께 바꾼다.
 tfvars로 덮어쓴 버전, 키의 값(타입·허용 값), 기능 게이트로 켜고 끄는 필드의 동작은 확인하지 않는다.
 
+## 클러스터 쿠버네티스 버전 지원 기간 (T225)
+
+Amazon EKS는 쿠버네티스 마이너 버전을 EKS 출시 후 14개월 표준 지원하고, 이어서 12개월 연장 지원한다. 연장 지원 기간에는 클러스터 시간당 추가 요금이 붙고(표준 지원 종료일 UTC 0시부터),
+연장 지원 종료일부터는 그 버전으로 새 클러스터를 만들 수 없으며 기존 제어 평면은 알림 없이 가장 오래된 지원 버전으로 자동으로 올라간다.
+AWS는 표준 지원 종료일을 최소 60일 전에 알린다. 출처는 EKS 사용자 가이드 "Understand the Kubernetes version lifecycle on EKS"이다.
+
+Security 워크플로의 `EKS version support` job(`scripts/ci/check-eks-version-support.ts`)이 `scripts/ci/pinned-kubernetes-openapi.ts`의 버전(지금 `1.33`, terraform job이 `kubernetes_version` 기본값과 같은지 확인한다)을
+그 가이드의 원본 파일 릴리스 달력 표에서 찾아 두 종료일을 읽는다. 원본은 `scripts/ci/pinned-eks-kubernetes-versions.ts`에 커밋 SHA와 sha256으로 고정한
+awsdocs/amazon-eks-user-guide `latest/ug/versioning/kubernetes-versions.adoc`이고, job이 받아(`scripts/ci/fetch-eks-kubernetes-versions.ts`) sha256이 정확히 같을 때만 쓴다.
+
+- PR·main 푸시: 오늘(UTC)이 연장 지원 종료일이거나 그 뒤면 실패한다.
+- 주간(월요일 00:00 UTC)·수동 실행: 오늘이 표준 지원 종료일 60일 전이거나 그 뒤면 실패한다.
+- 다음 경우에는 판정하지 않고 실패한다: `|===` 줄이 짝을 이루지 않거나, 머리 칸 5개(`Kubernetes version`부터 `End of extended support`까지)가 같은 표가
+  정확히 하나가 아니거나, 그 표의 속성 줄이 정확히 `[%header,cols="5"]`가 아니거나, 칸이 `|`로 시작하고 다른 `|`가 없는 한 줄이 아니거나,
+  칸 수가 5의 배수가 아니거나, 버전 칸이 정확히 `` `1.33` ``인 행이 하나가 아니거나, 그 행의 두 종료일이 "Month D, YYYY" 꼴의 실제 날짜가 아닐 때(월·연도만 있는 근사값 포함).
+
+지금 1.33은 표준 지원이 2026-07-29에, 연장 지원이 2027-07-29에 끝난다. 그래서 PR 검사는 통과하고 주간 실행은 실패한다. 버전을 지원 중인 것으로 올리면 주간 실행도 통과한다.
+고정한 원본은 AWS가 날짜를 바꿔도 따라가지 않는다. 원본의 새 커밋을 고를 때는 그 커밋의 표가 게시된 페이지와 같은지 확인하고 커밋 SHA와 sha256을 함께 바꾼다.
+tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네티스 호환, 클러스터의 업그레이드 정책(`EXTENDED`가 기본값) 설정은 확인하지 않는다.
+
 ## BFF Pod 종료 시간 (T209)
 
 BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE 닫기 →

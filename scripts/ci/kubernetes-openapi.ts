@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { KubernetesOpenApiSource } from './pinned-kubernetes-openapi.ts';
 import { type Fields, fields } from './rendered-manifest.ts';
 
@@ -19,11 +18,6 @@ export const openApiSource = ({ tag, path }: Pick<KubernetesOpenApiSource, 'tag'
 
 export const openApiUrl = ({ tag, path }: Pick<KubernetesOpenApiSource, 'tag' | 'path'>): string =>
   `https://raw.githubusercontent.com/kubernetes/kubernetes/${tag}/${path}`;
-
-export const digestError = (expected: string, content: Uint8Array): string | undefined => {
-  const actual = createHash('sha256').update(content).digest('hex');
-  return actual === expected ? undefined : `sha256이 정확히 ${expected}이어야 한다(지금: ${actual})`;
-};
 
 const shown = (value: unknown): string => (value === undefined ? '없음' : JSON.stringify(value));
 

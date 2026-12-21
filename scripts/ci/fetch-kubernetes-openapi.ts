@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
-import { digestError, openApiUrl, tagErrors } from './kubernetes-openapi.ts';
+import { openApiUrl, tagErrors } from './kubernetes-openapi.ts';
+import { downloadPinned } from './pinned-download.ts';
 import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 
 const fail: (error: string) => never = (error) => {
@@ -15,12 +16,8 @@ if (tagError !== undefined) fail(`scripts/ci/pinned-kubernetes-openapi.ts: ${tag
 
 const url = openApiUrl(kubernetesOpenApi);
 
-const response = await fetch(url).catch((error: Error) => fail(`${url}: 받을 수 없다: ${error.message}`));
-if (!response.ok) fail(`${url}: HTTP ${response.status}로 받지 못했다`);
+const download = await downloadPinned({ url, sha256: kubernetesOpenApi.sha256 });
+if ('error' in download) fail(download.error);
 
-const content = new Uint8Array(await response.arrayBuffer());
-const error = digestError(kubernetesOpenApi.sha256, content);
-if (error !== undefined) fail(`${url}: ${error} — 고정한 원문과 다른 파일은 쓰지 않는다`);
-
-writeFileSync(output, content);
-console.log(`${url}: sha256 ${kubernetesOpenApi.sha256}이 일치하는 ${content.length}바이트를 ${output}에 저장했다`);
+writeFileSync(output, download.content);
+console.log(`${url}: sha256 ${kubernetesOpenApi.sha256}이 일치하는 ${download.content.length}바이트를 ${output}에 저장했다`);
