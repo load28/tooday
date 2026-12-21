@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { commitErrors, versionsUrl } from './eks-version-support.ts';
-import { eksKubernetesVersions } from './pinned-eks-kubernetes-versions.ts';
 import { downloadPinned } from './pinned-download.ts';
+import { eksKubernetesVersions } from './pinned-eks-kubernetes-versions.ts';
 
 const fail: (error: string) => never = (error) => {
   console.log(`::error::${error}`);

@@ -1,5 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { isSupportLevel, parseIsoDate, readSupportEnds, supportLevels, supportResult, versionsSource } from './eks-version-support.ts';
+import {
+  isSupportLevel,
+  parseIsoDate,
+  readSupportEnds,
+  supportLevels,
+  supportResult,
+  versionsSource,
+} from './eks-version-support.ts';
 import { eksKubernetesVersions } from './pinned-eks-kubernetes-versions.ts';
 import { kubernetesOpenApi } from './pinned-kubernetes-openapi.ts';
 

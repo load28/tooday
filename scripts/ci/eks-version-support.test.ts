@@ -112,8 +112,7 @@ describe('readSupportEnds', () => {
     expect(readSupportEnds(adoc, '1.33')).toEqual({ error: `${line}행 릴리스 달력 표: 칸 수가 5의 배수여야 한다(지금: 14)` });
   });
 
-  const rowCountError = (count: number) =>
-    `릴리스 달력 표에 버전 칸이 정확히 \`1.33\`인 행이 하나여야 한다(지금: ${count}개)`;
+  const rowCountError = (count: number) => `릴리스 달력 표에 버전 칸이 정확히 \`1.33\`인 행이 하나여야 한다(지금: ${count}개)`;
 
   test.each([
     ['행 없음', [header, row134]],
@@ -186,12 +185,18 @@ describe('parseIsoDate', () => {
     expect(parseIsoDate(value)).toBe(time / 86_400_000);
   });
 
-  test.each([['2026-02-29'], ['2026-04-31'], ['2026-13-01'], ['2026-1-01'], ['2026-12-21 '], [' 2026-12-21'], ['20261221'], ['']])(
-    '%s는 날짜가 아니다',
-    (value) => {
-      expect(parseIsoDate(value)).toBeUndefined();
-    },
-  );
+  test.each([
+    ['2026-02-29'],
+    ['2026-04-31'],
+    ['2026-13-01'],
+    ['2026-1-01'],
+    ['2026-12-21 '],
+    [' 2026-12-21'],
+    ['20261221'],
+    [''],
+  ])('%s는 날짜가 아니다', (value) => {
+    expect(parseIsoDate(value)).toBeUndefined();
+  });
 });
 
 describe('isSupportLevel', () => {

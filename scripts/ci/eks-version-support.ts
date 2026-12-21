@@ -40,7 +40,9 @@ const commitPattern = /^[0-9a-f]{40}$/;
 const cellPattern = /^\|([^|]*)$/;
 
 export const commitErrors = ({ commit }: Pick<EksKubernetesVersionsSource, 'commit'>): string[] =>
-  commitPattern.test(commit) ? [] : [`commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)}) — 저장소에 태그가 없어 커밋으로 고정한다`];
+  commitPattern.test(commit)
+    ? []
+    : [`commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)}) — 저장소에 태그가 없어 커밋으로 고정한다`];
 
 export const versionsUrl = ({ commit, path }: Pick<EksKubernetesVersionsSource, 'commit' | 'path'>): string =>
   `https://raw.githubusercontent.com/awsdocs/amazon-eks-user-guide/${commit}/${path}`;
@@ -67,10 +69,12 @@ const shown = (value: string | undefined): string => (value === undefined ? '없
 
 const readCalendarDate = (column: string, cell: string | undefined): Read<number> => {
   const match = cell === undefined ? null : exactDatePattern.exec(cell);
-  const day = match === null ? undefined : utcDay(Number(match[3]), months.findIndex((month) => month === match[1]), Number(match[2]));
+  const day = match === null ? undefined : utcDay(Number(match[3]), months.indexOf(match[1] ?? ''), Number(match[2]));
   if (day !== undefined) return { value: day };
   if (cell !== undefined && approximateDatePattern.test(cell)) {
-    return { error: `${column}이 월·연도만 있는 근사값이다(지금: ${shown(cell)}) — 원문이 정확한 날짜가 알려지면 바꾼다고 한 값이라 판정하지 않는다` };
+    return {
+      error: `${column}이 월·연도만 있는 근사값이다(지금: ${shown(cell)}) — 원문이 정확한 날짜가 알려지면 바꾼다고 한 값이라 판정하지 않는다`,
+    };
   }
   return { error: `${column}이 "Month D, YYYY" 꼴의 실제 날짜여야 한다(지금: ${shown(cell)})` };
 };
@@ -79,7 +83,8 @@ type Table = { readonly attributes: string | undefined; readonly body: readonly 
 
 const tablesOf = (lines: readonly string[]): Read<readonly Table[]> => {
   const delimiters = lines.flatMap((line, index) => (line === delimiter ? [index] : []));
-  if (delimiters.length % 2 !== 0) return { error: `${delimiter} 줄이 ${delimiters.length}개다 — 표를 여닫는 줄이 짝을 이뤄야 한다` };
+  if (delimiters.length % 2 !== 0)
+    return { error: `${delimiter} 줄이 ${delimiters.length}개다 — 표를 여닫는 줄이 짝을 이뤄야 한다` };
   const opens = delimiters.filter((_, index) => index % 2 === 0);
   return {
     value: opens.map((open, index) => ({
@@ -92,7 +97,8 @@ const tablesOf = (lines: readonly string[]): Read<readonly Table[]> => {
 
 const nonBlank = (body: readonly string[]): readonly string[] => body.filter((line) => line.trim() !== '');
 
-const cellText = (line: string | undefined): string | undefined => (line === undefined ? undefined : cellPattern.exec(line)?.[1]?.trim());
+const cellText = (line: string | undefined): string | undefined =>
+  line === undefined ? undefined : cellPattern.exec(line)?.[1]?.trim();
 
 const isCalendar = (table: Table): boolean => {
   const lines = nonBlank(table.body);
@@ -123,7 +129,9 @@ const calendarRowOf = (adoc: string, kubernetesVersion: string): Read<readonly s
   const calendars = tables.value.filter(isCalendar);
   const [calendar, ...otherCalendars] = calendars;
   if (calendar === undefined || otherCalendars.length > 0) {
-    return { error: `머리 칸이 ${calendarHeader.join(' / ')}인 릴리스 달력 표가 정확히 하나여야 한다(지금: ${calendars.length}개)` };
+    return {
+      error: `머리 칸이 ${calendarHeader.join(' / ')}인 릴리스 달력 표가 정확히 하나여야 한다(지금: ${calendars.length}개)`,
+    };
   }
   if (calendar.attributes !== calendarAttributes) {
     return {
@@ -157,7 +165,8 @@ const deadlineOf = (ends: SupportEnds, level: SupportLevel): number =>
   level === 'extended' ? ends.extended : ends.standard - announcementDays;
 
 const reasons: Record<SupportLevel, string> = {
-  extended: '연장 지원 종료일부터 이 버전으로 새 클러스터를 만들 수 없고, 기존 제어 평면은 알림 없이 가장 오래된 지원 버전으로 자동으로 올라간다',
+  extended:
+    '연장 지원 종료일부터 이 버전으로 새 클러스터를 만들 수 없고, 기존 제어 평면은 알림 없이 가장 오래된 지원 버전으로 자동으로 올라간다',
   standard: `AWS는 표준 지원 종료일을 최소 ${announcementDays}일 전에 알리고, 종료일 UTC 0시부터 클러스터 시간당 연장 지원 요금이 붙는다`,
 };
 
@@ -178,5 +187,7 @@ export const supportResult = (
     `기준 ${level}의 마감은 ${deadlineNames[level]}인 ${isoDate(deadline)}이고 오늘은 ${isoDate(today)}다`;
   return today < deadline
     ? { pass: `${summary} — 마감 전이다` }
-    : { error: `${summary} — 마감이 됐거나 지났다. ${reasons[level]}. deploy/terraform/variables.tf의 kubernetes_version을 지원 중인 버전으로 올린다` };
+    : {
+        error: `${summary} — 마감이 됐거나 지났다. ${reasons[level]}. deploy/terraform/variables.tf의 kubernetes_version을 지원 중인 버전으로 올린다`,
+      };
 };

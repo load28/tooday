@@ -31,8 +31,7 @@ describe('downloadPinned', () => {
   const body = new TextEncoder().encode('|===\n|`1.33`\n|===\n');
   const server = Bun.serve({
     port: 0,
-    fetch: (request) =>
-      new URL(request.url).pathname === '/file' ? new Response(body) : new Response('없음', { status: 404 }),
+    fetch: (request) => (new URL(request.url).pathname === '/file' ? new Response(body) : new Response('없음', { status: 404 })),
   });
   afterAll(() => server.stop(true));
   const url = (path: string): string => new URL(path, server.url).href;
