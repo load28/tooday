@@ -25,7 +25,17 @@ const rows: Record<string, string> = {
 const row = (release: string): string => rows[release] ?? '';
 
 const scheduleOf = (...body: readonly string[]): string =>
-  ['# Release Process And Cadence', '', '### Schedule', '', header, delimiter, ...body, '', 'Actual release dates might differ.'].join('\n');
+  [
+    '# Release Process And Cadence',
+    '',
+    '### Schedule',
+    '',
+    header,
+    delimiter,
+    ...body,
+    '',
+    'Actual release dates might differ.',
+  ].join('\n');
 
 const schedule = scheduleOf(row('v3.8'), row('v3.7'), row('v3.6'), row('v3.5'));
 
@@ -48,14 +58,23 @@ describe('readReleaseSchedule', () => {
     });
   });
 
-  test('점 없는 월, 칸 안의 연속 공백, 두 자리 부 버전을 읽는다', () => {
+  test('GA 칸 안의 연속 공백을 받는다(원문 v2.11 행의 Release Candidate 1 칸 "Friday, Apr. 5,  2024" 꼴)', () => {
+    expect(readReleaseSchedule(scheduleOf('| v3.5 | x | Tuesday,  Aug.  4,  2026 |'))).toEqual({
+      value: [release(3, 5, '2026-08-04')],
+    });
+  });
+
+  test('점 없는 월과 두 자리 부 버전을 읽는다', () => {
     expect(readReleaseSchedule(scheduleOf(row('v3.0'), row('v2.11')))).toEqual({
       value: [release(3, 0, '2025-05-06'), release(2, 11, '2024-05-06')],
     });
   });
 
   test('앞뒤 | 가 없는 행과 이스케이프한 | 가 든 칸을 GFM 표처럼 읽는다', () => {
-    const markdown = scheduleOf('v3.5 | Tuesday, Jun. 16, 2026 | Tuesday, Aug. 4, 2026', '| v3.6 | a \\| b | Tuesday, Nov. 3, 2026 |');
+    const markdown = scheduleOf(
+      'v3.5 | Tuesday, Jun. 16, 2026 | Tuesday, Aug. 4, 2026',
+      '| v3.6 | a \\| b | Tuesday, Nov. 3, 2026 |',
+    );
     expect(readReleaseSchedule(markdown)).toEqual({ value: [release(3, 5, '2026-08-04'), release(3, 6, '2026-11-03')] });
   });
 
@@ -75,7 +94,10 @@ describe('readReleaseSchedule', () => {
 
   test.each([
     ['표 없음', '본문뿐이다'],
-    ['머리 칸 대소문자 다름', [header.replace('General Availability', 'General availability'), delimiter, row('v3.5')].join('\n')],
+    [
+      '머리 칸 대소문자 다름',
+      [header.replace('General Availability', 'General availability'), delimiter, row('v3.5')].join('\n'),
+    ],
     ['머리 칸 순서 바뀜', ['| Release | General Availability | Release Candidate 1 |', '|-|-|-|', row('v3.5')].join('\n')],
   ])('%s', (_, markdown) => {
     expect(readReleaseSchedule(markdown)).toEqual({ error: tableCountError(0) });
@@ -89,6 +111,8 @@ describe('readReleaseSchedule', () => {
     ['구분 행 없음', [header, row('v3.5')]],
     ['구분 행 칸 수 다름', [header, '|---|---|---|', row('v3.5')]],
     ['구분 칸에 다른 글자', [header, delimiter.replace('|---------|', '|---x-----|'), row('v3.5')]],
+    ['하이픈 없는 구분 칸', [header, '|:|---|---|---|---|', row('v3.5')]],
+    ['빈 구분 칸', [header, '||---|---|---|---|', row('v3.5')]],
   ])('%s', (_, lines) => {
     expect(readReleaseSchedule(lines.join('\n'))).toEqual({
       error: `2행이 머리 행과 칸 수(5)가 같은 구분 행이어야 한다(지금: ${JSON.stringify(lines[1])})`,
@@ -202,12 +226,18 @@ describe('isSupportLevel', () => {
 });
 
 describe('supportResult', () => {
-  const releases = [release(3, 8, '2027-05-04'), release(3, 7, '2027-02-02'), release(3, 6, '2026-11-03'), release(3, 5, '2026-08-04')];
+  const releases = [
+    release(3, 8, '2027-05-04'),
+    release(3, 7, '2027-02-02'),
+    release(3, 6, '2026-11-03'),
+    release(3, 5, '2026-08-04'),
+  ];
   const installed = { major: 3, minor: 5 };
   const summary = (level: string, deadlineRelease: string, deadline: string, today: string) =>
     'Argo CD 3.5: 3.7 GA 예정 2027-02-02(가장 오래된 지원 마이너가 된다), 3.8 GA 예정 2027-05-04(패치 지원이 끝난다). ' +
     `기준 ${level}의 마감은 ${deadlineRelease} GA 예정일인 ${deadline}이고 오늘은 ${today}다`;
-  const upgrade = 'deploy/terraform/argocd-values.yaml의 Argo CD를 docs/operations/deployment.md "Argo CD 버전" 규칙대로 지원 중인 마이너로 올린다';
+  const upgrade =
+    'deploy/terraform/argocd-values.yaml의 Argo CD를 docs/operations/deployment.md "Argo CD 버전" 규칙대로 지원 중인 마이너로 올린다';
 
   test.each([['2026-12-21'], ['2027-05-03']])('eol: %s는 셋째로 새 마이너 GA 전이라 통과', (today) => {
     expect(supportResult(installed, releases, day(today), 'eol')).toEqual({
@@ -238,7 +268,12 @@ describe('supportResult', () => {
   });
 
   test('표 순서가 아니라 주·부 버전 숫자 순으로 더 새 마이너를 고른다', () => {
-    const shuffled = [release(3, 10, '2027-11-02'), release(3, 9, '2027-08-03'), release(4, 0, '2028-02-01'), release(3, 8, '2027-05-04')];
+    const shuffled = [
+      release(3, 10, '2027-11-02'),
+      release(3, 9, '2027-08-03'),
+      release(4, 0, '2028-02-01'),
+      release(3, 8, '2027-05-04'),
+    ];
     expect(supportResult({ major: 3, minor: 8 }, shuffled, day('2026-12-21'), 'eol')).toEqual({
       pass:
         'Argo CD 3.8: 3.10 GA 예정 2027-11-02(가장 오래된 지원 마이너가 된다), 4.0 GA 예정 2028-02-01(패치 지원이 끝난다). ' +
@@ -286,7 +321,10 @@ describe('고정한 출처 데이터', () => {
   });
 
   test('URL과 출처 표기는 커밋과 경로로 만든다', () => {
-    const source = { commit: 'c61503c21e927d3fd9152f329cdc932a0e5c810d', path: 'docs/developer-guide/release-process-and-cadence.md' };
+    const source = {
+      commit: 'c61503c21e927d3fd9152f329cdc932a0e5c810d',
+      path: 'docs/developer-guide/release-process-and-cadence.md',
+    };
     expect(scheduleUrl(source)).toBe(
       'https://raw.githubusercontent.com/argoproj/argo-cd/c61503c21e927d3fd9152f329cdc932a0e5c810d/docs/developer-guide/release-process-and-cadence.md',
     );

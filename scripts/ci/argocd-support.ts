@@ -68,7 +68,9 @@ const readScheduleDate = (location: string, cell: string): Read<number> => {
   const weekday = weekdays[weekdayOf(day)];
   return weekday === match[1]
     ? { value: day }
-    : { error: `${location}의 요일이 날짜와 다르다(지금: ${shown(cell)}, ${isoDate(day)}은 ${weekday}) — 어느 쪽이 맞는지 판정하지 않는다` };
+    : {
+        error: `${location}의 요일이 날짜와 다르다(지금: ${shown(cell)}, ${isoDate(day)}은 ${weekday}) — 어느 쪽이 맞는지 판정하지 않는다`,
+      };
 };
 
 const readRelease = (line: string, lineNumber: number): Read<Release> => {
@@ -131,7 +133,9 @@ export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> =>
   const tag = fields(fields(values.global)?.image)?.tag;
   const match = typeof tag === 'string' ? imageTagPattern.exec(tag) : null;
   return match === null
-    ? { error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag) ?? '없음'})` }
+    ? {
+        error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag) ?? '없음'})`,
+      }
     : { value: { major: Number(match[1]), minor: Number(match[2]) } };
 };
 

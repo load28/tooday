@@ -24,7 +24,6 @@ describe('parseIsoDate', () => {
   });
 });
 
-
 describe('utcDay', () => {
   test.each([
     [2026, 11, 21, Date.UTC(2026, 11, 21)],
@@ -44,10 +43,12 @@ describe('utcDay', () => {
 });
 
 describe('isoDate', () => {
-  test.each([['2026-12-21'], ['2028-02-29'], ['1970-01-01']])('%s를 되돌린다', (value) => {
-    expect(isoDate(Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8))) / 86_400_000)).toBe(
-      value,
-    );
+  test.each([
+    [Date.UTC(2026, 11, 21), '2026-12-21'],
+    [Date.UTC(2028, 1, 29), '2028-02-29'],
+    [0, '1970-01-01'],
+  ])('%i', (time, value) => {
+    expect(isoDate(time / 86_400_000)).toBe(value);
   });
 });
 
