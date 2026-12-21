@@ -97,6 +97,33 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
 - 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
   `kubernetes_version`(지금 1.33)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에 있다.
 
+### Argo CD 버전 (T224)
+
+Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.11.7)과 이미지 태그(`addons.tf` `helm_release.argocd`의 values `global.image.tag`, 지금 `v3.5.13`) 두 값으로 정한다.
+차트에서 Argo CD 이미지(`quay.io/argoproj/argocd`)를 쓰는 컨테이너와 `app.kubernetes.io/version` 라벨은 컴포넌트별 태그가 없으면 `global.image.tag`를 쓰고,
+그것도 비었을 때만 차트 `appVersion`을 쓴다(차트 10.11.7 `templates/_common.tpl` `argo-cd.defaultTag`). Dex·Redis는 각자의 이미지 값을 쓴다.
+CI는 아래 규칙을 확인하지 않는다. 차트·이미지·kustomize 버전이 서로 맞는지, Tested versions에 `kubernetes_version`이 있는지는 사람이 확인한다.
+
+1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
+   그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
+2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 `global.image.tag`에 적는다.
+3. 차트: argo-helm `index.yaml`에서 `appVersion`이 그 마이너이고 프리릴리스가 아닌 차트 중 가장 새 것. argo-helm은 upstream 최신 버전만 지원하고
+   "we do not provide bug fixes or security patches for older versions"(argo-helm `README.md` "Version Support Policy")라, 최신이 아닌 마이너는
+   차트 `appVersion`이 그 마이너의 최신 패치보다 낮을 수 있다(차트 10.11.7은 v3.5.7). 같은 절 "For Users Unable to Upgrade"가 이 경우의 방법으로
+   "Upgrade Helm Chart to the latest version for your minor version"과 "Override the image tag (`.global.image.tag`) to use a specific version"을 든다.
+   그 예는 차트 버전의 마이너(v8.2.x)를 들지만, 여기서는 Argo CD 마이너를 바꾸므로 `appVersion`이 그 마이너인 마지막 차트로 적용한다(규칙 2·3).
+   이렇게 하면 Argo CD 이미지는 패치를 받지만, 차트 10.11.7 자체(템플릿, 차트가 고른 Dex·Redis 이미지)는 argo-helm의 수정을 더 받지 않는다.
+4. 차트 `appVersion`과 이미지 태그가 다르면, 두 태그 사이 argo-cd `manifests/crds`·`manifests/install.yaml` 차이가 이미지 태그(와 우리 설정에 닿지 않는 값)뿐일 때만
+   이미지 태그로 덮는다. 그 밖의 차이가 있으면 덮지 않고 설계부터 다시 한다. 차트 템플릿은 그 차트의 `appVersion` 매니페스트를 따르고,
+   argo-helm도 이 방법에 대해 "This doesn't work all the time"이라고 적는다(같은 절).
+5. kustomize: 그 이미지 태그의 argo-cd `hack/tool-versions.sh`가 적은 kustomize 버전(v3.5.13은 `KUSTOMIZE_VERSION`)과 kustomize 릴리스 `checksums.txt`의
+   `linux_amd64` sha256으로 `.github/workflows/test.yml`의 `KUSTOMIZE_VERSION`·`KUSTOMIZE_SHA256`을 바꾼다(아래 "BFF Pod 종료 시간" 절).
+6. 지금 마이너부터 목표 마이너까지 argo-cd `docs/operator-manual/upgrading/`의 마이너 노트를 모두 읽는다. 여러 마이너를 건너뛸 때도 사이의 노트를 모두 본다(같은 폴더 `overview.md`).
+
+`argocd_chart_version`만 tfvars로 덮으면 이미지 태그는 `addons.tf` 값 그대로라 차트와 이미지가 어긋난다. 세 값(차트·이미지 태그·kustomize)은 함께 바꾼다.
+이미 배포된 클러스터는 같은 `terraform apply`(helm 공급자의 Helm 업그레이드)로 올린다. 3.2→3.3 노트의 ApplicationSet CRD 크기 문제는 Helm으로 올리는 경우 해당하지 않는다
+("Users upgrading Argo CD manually using `helm upgrade` are not impacted by this change"). 지금 버전을 고른 근거와 3.2→3.5 노트 대조는 [T224](../tasks/T224-argocd-3-5-upgrade.md)에 있다.
+
 ## 동기화 순서
 
 Argo CD sync wave: 설정·비밀(-1, ExternalSecret 포함) → 마이그레이션 Job(0, Sync 훅) → Deployment(1).
@@ -133,8 +160,8 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 앱 값은 렌더된 ConfigMap(envFrom)과 컨테이너 env를 `loadRuntimeConfig`에 그대로 넣어 얻는다.
 `NODE_ENV`는 이미지 `ENV`에도 있지만 렌더 결과로 확정할 수 없으므로 매니페스트에 있어야 한다(없으면 실패). 남는 시간(지금 15초)은 정리 단계 몫이고,
 앱은 이 단계에 상한을 두지 않는다. `bff-secrets`(Secret)의 값은 저장소에 없어 보지 않으므로 Secrets Manager에 종료 키를 넣지 않는다.
-렌더는 Argo CD가 쓰는 kustomize 버전(지금 5.7.0)으로 한다. `argocd_chart_version`을 올리면 차트 `appVersion`의 argo-cd
-`hack/tool-versions.sh` `kustomize5_version`으로 CI 버전과 sha256을 맞춘다.
+렌더는 Argo CD가 쓰는 kustomize 버전(지금 5.8.3, Argo CD v3.5.13)으로 한다. Argo CD 이미지 태그(`global.image.tag`)를 바꾸면 그 태그의 argo-cd
+`hack/tool-versions.sh` `KUSTOMIZE_VERSION`으로 CI 버전과 sha256을 맞춘다("Argo CD 버전" 절).
 
 ## 필수 운영 설정 (production overlay)
 
