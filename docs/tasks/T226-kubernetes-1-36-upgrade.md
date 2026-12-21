@@ -59,7 +59,7 @@
 
 - [x] 로컬: 바꾼 테스트와 `kubernetes-openapi.test.ts`·`check-eks-version-support.test.ts` 통과
 - [x] 로컬 변이(스크립트가 다른 버전·태그를 찍음, 다른 버전을 받아들임)가 모두 테스트를 실패시킨다
-- [ ] CI: PR에 걸리는 모든 job 초록(Kubernetes OpenAPI 고정·파드 템플릿 키 검사, terraform 바인딩·validate·test, EKS version support)
+- [x] CI: PR에 걸리는 모든 job 초록(Kubernetes OpenAPI 고정·파드 템플릿 키 검사, terraform 바인딩·validate·test, EKS version support)
 
 ## 대화 기록
 
@@ -92,3 +92,9 @@
   | 바인딩이 `1.36`·`1.37`을 모두 받아들임 | 1 |
   | 바인딩 오류 문구의 버전을 `1.33` 리터럴로 | 9 |
   | 바인딩 문구의 원문 출처를 v1.33.13 리터럴로 | 10 |
+- 2026-12-21: CI(PR #241, 첫 커밋)에서 PR에 걸리는 job 6개가 모두 초록이었다.
+  - checks job: v1.36.8 `api__v1_openapi.json`을 `sha256 a3cbb14c…985ff8이 일치하는 2128765바이트`로 받았고, 렌더한 production 매니페스트의
+    파드 템플릿 3개(Deployment tooday/bff, Deployment tooday/web, Job tooday/bff-migrate)의 키가 쿠버네티스 1.36 스키마 안에 있었다.
+  - terraform job: `variable "kubernetes_version"의 기본값 "1.36"이 파드 템플릿 키 스키마의 쿠버네티스 버전과 같다(kubernetes v1.36.8 …)`, validate 성공, `terraform test` 11개 통과.
+  - EKS version support: `쿠버네티스 1.36: 표준 지원 종료 2027-08-02, 연장 지원 종료 2028-08-02. 기준 extended의 마감은 … 2028-08-02이고 오늘은 2026-12-21다 — 마감 전이다`.
+    같은 원문으로 주간 기준(standard)의 마감은 2027-06-03이라 주간 실행도 통과한다.
