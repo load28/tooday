@@ -119,9 +119,9 @@ const cellsOf = (table: Table): Read<readonly string[]> => {
 };
 
 const rowsOf = (cells: readonly string[]): readonly (readonly string[])[] =>
-  cells
-    .filter((_, index) => index % calendarHeader.length === 0)
-    .map((_, row) => cells.slice(row * calendarHeader.length, (row + 1) * calendarHeader.length));
+  Array.from({ length: cells.length / calendarHeader.length }, (_, row) =>
+    cells.slice(row * calendarHeader.length, (row + 1) * calendarHeader.length),
+  );
 
 const calendarRowOf = (adoc: string, kubernetesVersion: string): Read<readonly string[]> => {
   const tables = tablesOf(adoc.split('\n'));

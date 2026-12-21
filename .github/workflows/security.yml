@@ -57,7 +57,7 @@ jobs:
           bun-version-file: package.json
 
       - name: EKS version support tests
-        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts
+        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/eks-version-support.test.ts ./scripts/ci/check-eks-version-support.test.ts
 
       - name: Amazon EKS Kubernetes versions (pinned commit and sha256)
         run: bun scripts/ci/fetch-eks-kubernetes-versions.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc"
