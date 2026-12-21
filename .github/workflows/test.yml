@@ -72,21 +72,6 @@ jobs:
       - name: Render production overlay
         run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
 
-      - name: TEMP T224 render diff kustomize 5.7.0 vs 5.8.3
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o k570.tar.gz "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.0/kustomize_v5.7.0_linux_amd64.tar.gz"
-          echo "0d98f06d6d2c2c0ff8923cc136a517af74aaa187f1b9f3e17ff370d0625ede84  k570.tar.gz" | sha256sum -c -
-          mkdir k570 && tar -xzf k570.tar.gz -C k570 kustomize
-          k570/kustomize version
-          for o in production local; do
-            k570/kustomize build "$GITHUB_WORKSPACE/deploy/k8s/overlays/$o" > "old-$o.yaml"
-            kustomize build "$GITHUB_WORKSPACE/deploy/k8s/overlays/$o" > "new-$o.yaml"
-            wc -l "old-$o.yaml" "new-$o.yaml"
-            sha256sum "old-$o.yaml" "new-$o.yaml"
-            diff "old-$o.yaml" "new-$o.yaml" && echo "IDENTICAL $o"
-          done
-
       - name: BFF shutdown budget tests
         run: bun test ./scripts/ci/check-bff-shutdown-budget.test.ts
 

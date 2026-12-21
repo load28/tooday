@@ -1,8 +1,8 @@
 # T224 — Argo CD를 지원 중이고 클러스터 버전(1.33)에서 시험된 3.5로 올린다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-21
-- 완료: -
+- 완료: 2026-12-21
 
 ## 배경
 
@@ -87,7 +87,7 @@ ApplicationSet·SSO(Dex·OIDC)·UI 확장·플러그인·OCI 저장소·소스 �
 | 3.2→3.3 | `ARGOCD_K8S_SERVER_SIDE_TIMEOUT` 추가 | 없음. `ARGOCD_K8S_TCP_TIMEOUT`을 두지 않는다 |
 | 3.2→3.3 | `--self-heal-backoff-cooldown-seconds` 폐기 예정 | 없음. 두지 않는다 |
 | 3.2→3.3 | Helm 3.19.2 | 없음. Helm 소스를 쓰지 않는다 |
-| 3.2→3.3 | Kustomize 5.8.0(5.7.1 exec 플러그인 인자 파싱, 5.8.0 Helm 차트 namespace 전파) | 없음. exec 플러그인·`helmCharts`를 쓰지 않는다(`deploy/k8s` kustomization 검색). CI 렌더와 그 뒤 검사가 5.8.3으로 통과하는지 이 PR CI로 확인 |
+| 3.2→3.3 | Kustomize 5.8.0(5.7.1 exec 플러그인 인자 파싱, 5.8.0 Helm 차트 namespace 전파) | 없음. exec 플러그인·`helmCharts`를 쓰지 않는다(`deploy/k8s` kustomization 검색). 5.7.0과 5.8.3의 production·local 렌더가 바이트까지 같다(작업 로그) |
 | 3.2→3.3 | 헬스 체크 추가 | 없음. 해당 종류를 쓰지 않는다 |
 | 3.3→3.4 | 클러스터 버전 형식 `vMajor.Minor.Patch` | 없음. ApplicationSet 클러스터 생성기를 쓰지 않는다 |
 | 3.3→3.4 | `Missing` 헬스는 모든 리소스가 없을 때만 | 없음. 헬스 상태에 기대는 자동화가 없다. CI 검사(T212·T214·T216·T218·T220)는 매니페스트 정적 검사다 |
@@ -126,11 +126,11 @@ CI 검사 T212(렌더 원천)·T214(동기화 설정)·T216(리소스 주석)·T
 
 ## 완료 기준
 
-- [ ] `argocd_chart_version` 기본값 10.11.7, `helm_release.argocd` values `global.image.tag = "v3.5.13"`.
-- [ ] test.yml kustomize 5.8.3과 sha256. CI checks job에서 `kustomize.tar.gz: OK`·`v5.8.3`, 렌더 뒤 검사가 모두 통과한다.
-- [ ] CI terraform job(fmt·validate·TFLint·tftest)이 통과한다.
-- [ ] deployment.md 규칙이 실제 범위와 같다(CI가 보지 않는 것을 적었다).
-- [ ] 모든 CI가 초록이다.
+- [x] `argocd_chart_version` 기본값 10.11.7, `helm_release.argocd` values `global.image.tag = "v3.5.13"`.
+- [x] test.yml kustomize 5.8.3과 sha256. CI checks job에서 `kustomize.tar.gz: OK`·`v5.8.3`, 렌더 뒤 검사가 모두 통과한다.
+- [x] CI terraform job(fmt·validate·TFLint·tftest)이 통과한다.
+- [x] deployment.md 규칙이 실제 범위와 같다(CI가 보지 않는 것을 적었다).
+- [x] 모든 CI가 초록이다.
 
 ## 대화 기록
 
@@ -163,3 +163,12 @@ CI 검사 T212(렌더 원천)·T214(동기화 설정)·T216(리소스 주석)·T
 - 2026-12-21: 위 원문을 raw.githubusercontent.com(argo-cd 태그, argo-helm gh-pages·main), github.com 릴리스(차트 10.11.7 tgz, kustomize `checksums.txt`),
   `git ls-remote`·태그 fetch로 직접 받아 확인했다. argoproj.github.io는 이 작업 환경에서 접속이 막혀 같은 내용을 게시하는 gh-pages 브랜치 사본을 읽었다.
   차트 tgz sha256은 index digest `9f24a574…f04e`와 같다.
+- 2026-12-21: PR #239 CI 임시 커밋(`95b5db1`, run 50778980799, checks job 156700246231)에서 kustomize 5.7.0(sha256 `0d98f06d…5ede84` 확인)과
+  5.8.3(`kustomize.tar.gz: OK`·`v5.8.3`)으로 `deploy/k8s/overlays/production`·`local`을 각각 렌더해 비교했다. 두 버전의 결과가 같다(`diff` 출력 없음).
+
+  | 오버레이 | 줄 수 | sha256(두 버전 같음) |
+  | --- | --- | --- |
+  | production | 470 | `ceb16509f089495a697c633ffe4d1d9667faa99aad4c48a5809fb9c9c7f80221` |
+  | local | 549 | `35877d7b460df7466682467524ef41eca4a63546bbfbc19be2fe29348195a077` |
+
+  같은 job에서 렌더 뒤 검사(T209·T211·T216·T218·T220·T223)가 5.8.3 렌더로 통과했고, terraform job(fmt·TFLint·validate·tftest)도 통과했다. 측정 단계는 되돌렸다.
