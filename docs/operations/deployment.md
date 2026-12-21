@@ -100,10 +100,10 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
 - 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 `addons.tf`의 `values` 리터럴로 덮는다.
   차트 문서가 이미지 태그 덮어쓰기를 안내하고, appVersion 태그와 덮을 태그 사이의 배포 매니페스트 차이가 이미지(이름·태그)뿐이고, 그 이미지가
   공개 레지스트리에 올라가 있어야 한다. 지금은 metrics-server가 그렇다(차트 3.14.0의 appVersion은 0.9.0, 덮은 태그는 `v0.9.2`).
-  차트의 appVersion이 덮은 태그 이상이 되면 차트를 올리면서 덮어쓰기와 `tests/chart_versions.tftest.hcl`의 `metrics_server_values_only_pin_image_tag`를 지운다.
+  고른 차트의 appVersion이 그 마이너의 최신 패치와 같으면 덮어쓰기와 `tests/chart_versions.tftest.hcl`의 `metrics_server_values_only_pin_image_tag`를 지운다.
   Argo CD는 아래 "Argo CD 버전" 절의 규칙을 따른다.
 - 위 세 조건과, 차트와 덮은 태그의 마이너가 같은지는 사람이 확인한다. CI(`terraform test`)는 metrics-server의 `values`가 `image.tag` 하나뿐이고
-  그 태그가 `v<주>.<부>.<패치>` 꼴인지만 본다.
+  그 태그가 `v<주>.<부>.<패치>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
 
 ### Argo CD 버전 (T224)
 

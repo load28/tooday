@@ -42,6 +42,11 @@
   준비 상태가 되어 "kubectl top pods and HPA to silently return empty results"였다고 적는다. bff와 web의 HPA는 CPU 사용률(파드 지표)로 늘고 줄므로
   지표를 줄 수 없는 metrics-server Pod이 트래픽을 받지 않는 쪽으로 바뀐다. 차트의 readinessProbe는 `/readyz`이고 `metric-storage-ready` 검사가 이 값을 본다
   (`pkg/server/server.go` 149행).
+  - 범위: 새 조건은 `len(s.pods.prev) != 0`(`pkg/storage/storage.go` `podReady`)이라 파드 지표가 하나라도 있으면 준비 상태다. 일부 파드의 지표만 빠진 경우는 전과 같다.
+  - `terraform apply`: 파드 지표가 전혀 모이지 않으면 0.8.1에서는 성공하던 apply가 0.9에서는 준비를 기다리다 실패한다. 차트 기본값이 `replicas: 1`
+    (`values.yaml` 81행)이고, 공급자 기본값이 `wait` true·`timeout` 300초(terraform-provider-helm v3.3.0 `docs/resources/release.md` 59·64행)이며,
+    Helm은 준비된 파드 수가 기대 수에 이를 때까지 기다리기 때문이다(helm v3.20.2 `pkg/kube/ready.go` 290~307행). 새로 설치한 경우에는 그동안 노드 지표를 포함한
+    metrics API 전체가 응답하지 않는다. 이 항목은 기본값과 코드에서 끌어낸 결론이고 클러스터에서 실측하지 않았다.
 - 로그: 준비되지 않은 노드의 수집 실패 로그 수준을 낮추고(`7503a8e`), `logtostderr`에서도 `stderrthreshold`를 지킨다(`d29ab9c`). 이 로그를 읽는 코드가 없다.
 - 플래그: `git diff v0.8.1 v0.9.2 -- cmd/metrics-server/app/options`에 차이가 없다.
 
@@ -89,6 +94,13 @@ CI가 잡지 못하는 것: 차트와 덮은 태그의 마이너가 서로 다�
 >
 > 작업 환경에서 registry.k8s.io에는 접속할 수 없습니다. 이미지가 실제로 있는지는 차트 렌더 비교와 함께 CI 임시 커밋으로 확인하겠습니다.
 
+> **Claude(코디네이터, 리뷰 전달)**: #243 리뷰 결과입니다(근거는 PR 리뷰 코멘트). 코드와 테스트에는 지적이 없고, 문서에 필수 1건과 권장 2건이 있습니다.
+> - R1(필수): deployment.md 103행은 차트가 "덮은 태그 이상"이면 덮어쓰기를 지우라고 하는데, 100행은 "최신 패치보다 낮으면" 덮으라고 해서 어긋난다는 지적입니다. 차트 0.9.3, 최신 0.9.4일 때 103행을 따르면 수정이 빠집니다. 지우는 조건을 "최신 패치와 같으면"으로 맞추자는 제안입니다.
+> - S1(권장): 105~106행의 CI 설명에 set·set_list·set_sensitive가 null인지도 본다는 점과, set_wo·postrender는 보지 않는다는 점을 적기.
+> - S2(권장): T229 문서에 readiness 변화의 결과를 적기. 파드 지표가 전혀 없으면 terraform apply가 기다리다 실패하고, 하나라도 있으면 준비 상태가 된다는 내용입니다. apply 실패는 기본값에서 끌어낸 결론이고 실측하지 않았다고 하니, 적는다면 그 구분도 남겨 주세요.
+>
+> 각 지적을 원문으로 확인해 동의나 이견을 보고해 주세요. 동의한 것은 반영하고, 무엇을 왜 반영했는지 PR 코멘트로 남긴 뒤 head 커밋을 보고하면 됩니다.
+
 ## 작업 로그
 
 - 2026-12-21: 위 근거 원문을 metrics-server 저장소 git과 kubernetes/k8s.io `images.yaml`에서 직접 받아 확인했다.
@@ -107,3 +119,5 @@ CI가 잡지 못하는 것: 차트와 덮은 태그의 마이너가 서로 다�
     | `values`에 `replicas` 추가, `image`에 `repository` 추가 | `image.tag` 하나뿐 |
     | `values` 두 번째 항목 추가 | `values` 개수 |
     | `set`·`set_sensitive`로 `image.tag`, `set_list`로 `args` 추가 | `set`·`set_list`·`set_sensitive` null |
+- 2026-12-21: 리뷰 R1·S1·S2를 원문으로 확인하고 모두 반영했다. 문서만 바꿨다. deployment.md의 덮어쓰기를 지우는 조건을 덮는 조건의 반대(최신 패치와 같을 때)로 맞추고,
+  CI가 `set`·`set_list`·`set_sensitive`를 보고 `set_wo`·`postrender`는 보지 않는다는 것을 적었다. 이 문서에는 준비 상태 변화의 범위와 apply에 주는 결과를 적었다.
