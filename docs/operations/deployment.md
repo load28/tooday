@@ -105,12 +105,17 @@ Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.11.7)과 이미지 �
 CI는 아래 규칙을 확인하지 않는다. 차트·이미지·kustomize 버전이 서로 맞는지, Tested versions에 `kubernetes_version`이 있는지는 사람이 확인한다.
 
 1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
-   그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너를 고른다.
+   그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
 2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 `global.image.tag`에 적는다.
-3. 차트: argo-helm `index.yaml`에서 `appVersion`이 그 마이너이고 프리릴리스가 아닌 차트 중 가장 새 것. argo-helm은 최신 마이너에만 새 차트를 내므로
-   최신이 아닌 마이너는 차트 `appVersion`이 그 마이너의 최신 패치보다 낮을 수 있다(차트 10.11.7은 v3.5.7).
+3. 차트: argo-helm `index.yaml`에서 `appVersion`이 그 마이너이고 프리릴리스가 아닌 차트 중 가장 새 것. argo-helm은 upstream 최신 버전만 지원하고
+   "we do not provide bug fixes or security patches for older versions"(argo-helm `README.md` "Version Support Policy")라, 최신이 아닌 마이너는
+   차트 `appVersion`이 그 마이너의 최신 패치보다 낮을 수 있다(차트 10.11.7은 v3.5.7). 같은 절 "For Users Unable to Upgrade"가 이 경우의 방법으로
+   "Upgrade Helm Chart to the latest version for your minor version"과 "Override the image tag (`.global.image.tag`) to use a specific version"을 든다.
+   그 예는 차트 버전의 마이너(v8.2.x)를 들지만, 여기서는 Argo CD 마이너를 바꾸므로 `appVersion`이 그 마이너인 마지막 차트로 적용한다(규칙 2·3).
+   이렇게 하면 Argo CD 이미지는 패치를 받지만, 차트 10.11.7 자체(템플릿, 차트가 고른 Dex·Redis 이미지)는 argo-helm의 수정을 더 받지 않는다.
 4. 차트 `appVersion`과 이미지 태그가 다르면, 두 태그 사이 argo-cd `manifests/crds`·`manifests/install.yaml` 차이가 이미지 태그(와 우리 설정에 닿지 않는 값)뿐일 때만
-   이미지 태그로 덮는다. 그 밖의 차이가 있으면 덮지 않고 설계부터 다시 한다. 차트 템플릿은 그 차트의 `appVersion` 매니페스트를 따르기 때문이다.
+   이미지 태그로 덮는다. 그 밖의 차이가 있으면 덮지 않고 설계부터 다시 한다. 차트 템플릿은 그 차트의 `appVersion` 매니페스트를 따르고,
+   argo-helm도 이 방법에 대해 "This doesn't work all the time"이라고 적는다(같은 절).
 5. kustomize: 그 이미지 태그의 argo-cd `hack/tool-versions.sh`가 적은 kustomize 버전(v3.5.13은 `KUSTOMIZE_VERSION`)과 kustomize 릴리스 `checksums.txt`의
    `linux_amd64` sha256으로 `.github/workflows/test.yml`의 `KUSTOMIZE_VERSION`·`KUSTOMIZE_SHA256`을 바꾼다(아래 "BFF Pod 종료 시간" 절).
 6. 지금 마이너부터 목표 마이너까지 argo-cd `docs/operator-manual/upgrading/`의 마이너 노트를 모두 읽는다. 여러 마이너를 건너뛸 때도 사이의 노트를 모두 본다(같은 폴더 `overview.md`).

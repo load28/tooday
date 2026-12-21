@@ -15,7 +15,7 @@
 | argo-cd v3.6.7 `docs/operator-manual/tested-kubernetes-versions.md` | 3.6 → v1.37, v1.36, v1.35, v1.34 / 3.5 → v1.36, v1.35, v1.34, v1.33 / 3.4 → v1.35, v1.34, v1.33, v1.32 |
 | `deploy/terraform/variables.tf` `kubernetes_version` | 기본값 1.33 |
 
-지원 중이면서 Tested versions에 1.33이 있는 마이너는 3.4·3.5다. 3.5는 다음 목표 쿠버네티스 1.36도 시험한다. 그래서 3.5를 고른다.
+지원 중이면서 Tested versions에 1.33이 있는 마이너는 3.4·3.5다. 그중 가장 새 마이너인 3.5를 고른다(3.5는 다음 목표 쿠버네티스 1.36도 시험한다).
 3.6은 1.33을 시험하지 않는다.
 
 ## 작업 내용
@@ -32,11 +32,20 @@ argo-helm `index.yaml`(gh-pages 브랜치, `generated: 2026-12-15T23:22:49Z`)에
 | 10.11.7(appVersion v3.5.x 마지막) | v3.5.7 | `>=1.25.0-0` | 2026-11-03T14:44:04Z | `9f24a574ead97a1a68af447ab2678073c5e16a98ff9385aee766daf74361f04e` |
 | 10.12.0 | v3.6.0 | `>=1.25.0-0` | 2026-11-04T09:10:28Z | |
 
-10.12.0 이후 차트는 모두 appVersion v3.6.x다. argo-helm은 최신 마이너에만 새 차트를 낸다. 그런데 argo-cd 저장소의 3.5 최신 패치는 v3.5.13(2026-12-15, 커밋 `f06be9c`)이다.
+10.12.0 이후 차트는 모두 appVersion v3.6.x다. argo-helm은 upstream 최신 버전만 지원한다(아래 표). 그런데 argo-cd 저장소의 3.5 최신 패치는 v3.5.13(2026-12-15, 커밋 `f06be9c`)이다.
 v3.5.7 이후 3.5 브랜치에 보안 수정이 들어갔다: `fix: security fixes for 7 advisories (cherry-pick for 3.5) (#31238)`(3.5.9), `fix(security): coordinated security fixes (release-3.5)`(#31764, 3.5.13),
 `fix(deps): upgrade dlclark/regexp2 ... (CVE-2026-77299)`(3.5.8). 차트 10.11.7만 쓰면 이 수정이 빠진다.
 
 그래서 차트 10.11.7을 쓰고 이미지 태그를 차트 values `global.image.tag`로 v3.5.13에 고정한다.
+
+| 근거 | 원문 |
+| --- | --- |
+| argo-helm `README.md` "Version Support Policy"(main `173e7c7`, 2026-12-21) | "Consequently, **we do not provide bug fixes or security patches for older versions.** Our official support is limited to **the latest version of the upstream projects** only." |
+| 같은 README "For Users Unable to Upgrade" | "> This doesn't work all the time. We strongly recommend upgrading Helm Chart to the latest version." / "1. Upgrade Helm Chart to the latest version for your minor version. e.g: If you used `v8.2.0`, update to `v8.2.6`, the latest version of `v8.2.x`." / "2. Override the image tag (`.global.image.tag`) to use a specific version." |
+
+- 이 절의 두 단계가 이 태스크의 방법이다. 예는 차트 버전의 마이너(v8.2.x)를 들지만, 여기서는 Argo CD 마이너를 3.2에서 3.5로 바꾸므로 `appVersion`이 v3.5.x인 마지막 차트(10.11.7)로 적용한다.
+- "This doesn't work all the time"이 아래 실측(두 태그 사이 차이 확인)과 `deployment.md` 규칙 4(받아들이는 조건)를 두는 이유다.
+- 같은 정책에 따라 차트 10.11.7 자체(템플릿·차트가 고른 Dex·Redis 이미지)는 argo-helm의 수정을 더 받지 않는다. 보안 수정을 받는 것은 Argo CD 이미지(v3.5.13)뿐이다.
 
 - 차트 README(10.11.7) `global.image.tag`: "Overrides the global Argo CD image tag whose default is the chart appVersion".
   `templates/_common.tpl` 37~39행 `argo-cd.defaultTag`는 `default .Chart.AppVersion .Values.global.image.tag`다. Argo CD 이미지를 쓰는 템플릿(server·repo-server 둘·
@@ -172,3 +181,6 @@ CI 검사 T212(렌더 원천)·T214(동기화 설정)·T216(리소스 주석)·T
   | local | 549 | `35877d7b460df7466682467524ef41eca4a63546bbfbc19be2fe29348195a077` |
 
   같은 job에서 렌더 뒤 검사(T209·T211·T216·T218·T220·T223)가 5.8.3 렌더로 통과했고, terraform job(fmt·TFLint·validate·tftest)도 통과했다. 측정 단계는 되돌렸다.
+- 2026-12-21: 리뷰(PR #239 리뷰 코멘트) 반영. R1: argo-helm README "Version Support Policy"·"For Users Unable to Upgrade" 원문을 이 문서 1절 근거 표와
+  `deployment.md` 규칙 3·4에 인용하고, 차트 템플릿은 argo-helm 수정을 받지 않는다는 문장을 넣었다. README 예는 차트 버전 마이너 기준이라 Argo CD 마이너에 적용하는 방식을 함께 적었다.
+  S1: 규칙 1에 "가장 새 마이너"를 넣었다(결과는 3.5 그대로).
