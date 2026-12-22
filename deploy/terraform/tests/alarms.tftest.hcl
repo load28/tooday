@@ -94,6 +94,7 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled != false
       alarm_actions       = aws_cloudwatch_metric_alarm.audit_retention_overdue.alarm_actions
       ok_actions          = aws_cloudwatch_metric_alarm.audit_retention_overdue.ok_actions
+      warm_up_minutes     = aws_cloudwatch_metric_alarm.audit_retention_overdue.warm_up_configuration[0].warm_up_period_duration_in_minutes
       } == {
       namespace           = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].namespace
       metric_name         = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].name
@@ -106,6 +107,7 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       actions_enabled     = true
       alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
       ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
+      warm_up_minutes     = 2880
     }
     error_message = "경보의 조건이나 알릴 곳이 바뀌었다."
   }

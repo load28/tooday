@@ -52,25 +52,14 @@ OWNER=[
 ]
 TF=[
  ('base',A,'',''),
- ('실패 이벤트를 세기',A,'audit_events_pruned','audit_events_prune_failed'),
- ('0을 내지 않기',A,'    default_value = "0"\n',''),
- ('값이 없으면 그대로 두기',A,'treat_missing_data  = "breaching"','treat_missing_data  = "missing"'),
- ('하루만 보기',A,'evaluation_periods  = 3','evaluation_periods  = 1'),
- ('경보 뒤 알리지 않기',A,'  alarm_actions = [aws_sns_topic.operations_alerts.arn]\n',''),
- ('누구나 알림을 보내기',A,'''    principals {
-      type        = "Service"
-      identifiers = ["cloudwatch.amazonaws.com"]
-    }''','''    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }'''),
- ('다른 로그 그룹',A,'aws_cloudwatch_log_group.containers.name','"other"'),
- ('받는 사람 검사 빼기',V,'length(var.operations_alert_emails) > 0','length(var.operations_alert_emails) >= 0'),
- ('기다리는 기간 빼기',A,'''
+ ('기다리는 기간 빼기',A,"""
   warm_up_configuration {
     warm_up_period_duration_in_minutes = 2880
   }
-''',''),
+""",''),
+ ('조치를 끄기',A,'  alarm_actions = [','  actions_enabled = false\n  alarm_actions = ['),
+ ('풀렸을 때 알리지 않기',A,'  ok_actions    = [aws_sns_topic.operations_alerts.arn]\n',''),
+ ('다른 지표를 보기',A,'metric_name         = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].name','metric_name         = "Other"'),
 ]
 suite={'main':([('base',S,'','')],'cp tmp-mut/server-cache.main.ts '+C+' && cd apps/web && bunx vitest run src/entities/task/server-cache.test.ts'),
  'web':(WEB,'cd apps/web && bunx vitest run src/entities/task src/app/trpc.test.ts && bunx tsc --noEmit'),
