@@ -58,6 +58,8 @@ push해도 이 검사가 돌지 않는 경우가 있다(`[skip ci]` 같은 표�
   ```
   - 앱과 같은 설정(`DATABASE_URL`, `REDIS_URL`)으로 같은 저장소를 고르고, 앱과 같은 함수(`endUserSessions`)로 지운다. 세션 잠금·Redis 스크립트·사용자 인덱스 처리도 앱의 `revokeAllForUser` 그대로다.
   - 성공하면 보안 이벤트 `auth_sessions_revoked_by_operator`를 남기고 0으로 끝난다. 인자가 UUID 하나나 `--all-users`(2.2) 하나가 아니거나 그 사용자가 없으면 아무것도 바꾸지 않고 1로 끝난다.
+  - `<USER_ID>`의 대소문자는 가리지 않는다. 성공 로그의 `userId`에는 저장된 id가 남는다(T250).
+  - T250 전 이미지로 도는 Pod(배포 중에 남은 옛 Pod, 되돌린 배포)에서는 소문자로 넣는다. 대문자로 넣으면 0으로 끝나지만 Redis의 세션이 남는다. 캐시 TTL(최대 30초) 안에 리프레시한 세션은 새 액세스 토큰이 만료될 때까지(기본 15분) 더 쓸 수 있다.
   - 도중에 실패하면(DB·Redis 연결 등) `revoke_user_sessions_failed`를 남기고 1로 끝난다. 이때 `sessions_valid_after`는 이미 찍혔을 수 있다. 같은 명령을 다시 실행한다.
   - cutoff 캐시 쓰기만 실패하면 명령은 0으로 끝나고 `session_cutoff_cache_write_failed`(error)를 남긴다. 이때 다른 Pod는 캐시 TTL(최대 30초) 동안 옛 cutoff를 볼 수 있다.
 - 끊은 뒤 사용자에게 비밀번호 변경을 안내한다. 비밀번호 재설정 메일은 아직 없다(T051 후속).
