@@ -1,0 +1,77 @@
+name: tmp T256
+on:
+  push:
+    branches: [claude/t256-app-secrets-out-of-state-1fjle7]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      CHECKPOINT_DISABLE: '1'
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install Terraform
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+      - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+        working-directory: deploy/terraform
+      - run: python3 tmp-t256/mutations.py ${{ matrix.shard }} 5
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CHECKPOINT_DISABLE: '1'
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      TFLINT_VERSION: 0.66.0
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          curl -sSfL -o tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
+          unzip -o tflint.zip tflint
+          sudo install -m 0755 terraform tflint /usr/local/bin/
+      - name: terraform checks
+        working-directory: deploy/terraform
+        run: |
+          set +e
+          terraform fmt -check -recursive -diff; echo "fmt $?"
+          tflint --init > /dev/null; tflint --format=compact; echo "tflint $?"
+          terraform init -backend=false -lockfile=readonly -input=false > /dev/null; echo "init $?"
+          terraform validate; echo "validate $?"
+          terraform test -no-color > /tmp/t.out 2>&1; echo "test $?"; tail -1 /tmp/t.out
+      - name: ts checks
+        run: |
+          set +e
+          bun install --frozen-lockfile > /dev/null
+          bunx tsc --noEmit -p scripts; echo "tsc $?"
+          bunx biome check .; echo "biome $?"
+          time bun test ./scripts/ci/terraform-app-secrets.test.ts
