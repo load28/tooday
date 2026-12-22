@@ -39,7 +39,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
 - **apps/design-guide** — Toss 스타일 미니멀 디자인 가이드 / 화면 프로토타입.
   시간 뷰 (`/`), 프로젝트 보드 (`/projects`, `/projects/$id`), 태스크 상세
   (`/tasks/$id`), 디자인 토큰 카탈로그 (`/guide`).
-- **packages/shared** — web ↔ bff 간 타입 공유 (TS 소스 직접 익스포트).
+- **packages/shared** — web ↔ bff 간 계약과 함께 쓰는 로그 규칙 공유 (TS 소스 직접 익스포트).
 
 ## Directory strategy
 
@@ -72,7 +72,8 @@ apps/web/src/
   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
                       # 의존 방향: routes → features → entities → app/shared (역방향 금지)
 
-packages/shared/src/  # web ↔ bff 계약만 — 도메인별 파일 (auth, user, task, pub, api) + index 배럴
+packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, task, pub, api)과 두 앱이 함께 쓰는
+                      #   로그 규칙(log-record, request-id) + index 배럴
 ```
 
 새 도메인 추가 시: `packages/shared/src/<domain>.ts`(스키마) →

@@ -19,6 +19,7 @@ vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefin
 
 const REQUEST_ID = 'req-sample-0001';
 const TIME = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+const STACK = expect.stringContaining('읽지 못했다');
 const MARK = /mark-[a-z]+/g;
 
 const marksIn = (text: string): string[] => [...new Set(text.match(MARK) ?? [])].sort();
@@ -61,12 +62,14 @@ function recordFor(router: AnyRouter): unknown {
   return JSON.parse(line);
 }
 
-const throwing = (error: Error, field: 'message' | 'cause'): Error =>
+const throwing = (error: Error, field: 'message' | 'stack' | 'cause'): Error =>
   Object.defineProperty(error, field, {
     get() {
       throw new Error('mark-getter');
     },
   });
+
+const holding = (error: Error, field: 'stack' | 'name', value: unknown): Error => Object.defineProperty(error, field, { value });
 
 type Step = () => Promise<void>;
 type Steps = { beforeLoad?: Step; parentLoader?: Step; loader?: Step };
@@ -160,9 +163,39 @@ describe('화면 준비 실패 로그 (T243)', () => {
     { name: '문자열', value: '읽지 못했다', text: '읽지 못했다' },
     { name: '프로토타입 없는 객체', value: Object.create(null), text: '[unprintable object]' },
     { name: '문구를 읽으면 던지는 Error', value: throwing(new Error(), 'message'), text: '[unprintable object]' },
-    { name: '원인을 읽으면 던지는 Error', value: throwing(new Error('읽지 못했다'), 'cause'), text: '읽지 못했다' },
   ])('$name: 무엇을 던져도 한 줄을 남긴다', async ({ value, text }) => {
     expect(recordFor(await openItem({ loader: fail(value) }))).toMatchObject({ failedRouteId: ITEM, field_message: text });
+  });
+
+  const withCause = () => new Error('읽지 못했다', { cause: new TypeError() });
+  const causedBy = (name: unknown) => new Error('읽지 못했다', { cause: holding(new TypeError(), 'name', name) });
+  const circular: Record<string, unknown> = { input: 'mark-input' };
+  circular.self = circular;
+  const badCauses = { httpStatus: 500, requestId: REQUEST_ID, causes: 1n };
+
+  it.each([
+    { name: '스택을 읽을 때 던지면', error: throwing(withCause(), 'stack'), kept: { causes: 'TypeError' } },
+    { name: '스택이 BigInt면', error: holding(withCause(), 'stack', 1n), kept: { causes: 'TypeError' } },
+    { name: '스택이 글자의 배열이면', error: holding(withCause(), 'stack', ['mark-stack']), kept: { causes: 'TypeError' } },
+    { name: '스택이 자기를 가리키는 객체면', error: holding(withCause(), 'stack', circular), kept: { causes: 'TypeError' } },
+    { name: '원인을 읽을 때 던지면', error: throwing(withCause(), 'cause'), kept: { stack: STACK } },
+    { name: '원인의 이름이 BigInt면', error: causedBy(1n), kept: { stack: STACK } },
+    { name: '원인의 이름이 자기를 가리키는 객체면', error: causedBy(circular), kept: { stack: STACK } },
+    {
+      name: 'tRPC 오류의 원인 칸이 BigInt면',
+      error: new TRPCClientError('읽지 못했다', { meta: badCauses }),
+      kept: { stack: STACK, httpStatus: 500, requestId: REQUEST_ID },
+    },
+  ])('$name 그 칸만 빼고 남긴다', async ({ error, kept }) => {
+    expect(recordFor(await openItem({ loader: fail(error) }))).toStrictEqual({
+      level: 'error',
+      time: TIME,
+      message: 'ssr_route_failed',
+      routeId: ITEM,
+      failedRouteId: ITEM,
+      field_message: '읽지 못했다',
+      ...kept,
+    });
   });
 });
 
