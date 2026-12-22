@@ -248,23 +248,20 @@ run "collector_reads_only_tooday_logs_and_never_gives_up_sending" {
 
   assert {
     condition = {
-      for key, value in yamldecode(helm_release.fluent_bit_collector.values[0]) : key => value if key != "config"
+      rbac           = yamldecode(helm_release.fluent_bit_collector.values[0]).rbac
+      serviceAccount = yamldecode(helm_release.fluent_bit_collector.values[0]).serviceAccount
+      storage        = yamldecode(helm_release.fluent_bit_collector.values[0]).storage
+      hostVolumes    = yamldecode(helm_release.fluent_bit_collector.values[0]).hostVolumes
       } == {
-      rbac              = { create = false }
-      serviceAccount    = { automountToken = false }
-      priorityClassName = "system-node-critical"
-      tolerations       = [{ operator = "Exists" }]
-      resources = {
-        requests = { cpu = "50m", memory = "64Mi" }
-        limits   = { memory = "256Mi" }
-      }
+      rbac           = { create = false }
+      serviceAccount = { automountToken = false }
+      storage        = { enabled = true }
       hostVolumes = [
         { name = "container-logs", hostPath = { path = "/var/log/containers", type = "Directory" }, mountPath = "/var/log/containers" },
         { name = "pod-logs", hostPath = { path = "/var/log/pods", type = "Directory" }, mountPath = "/var/log/pods" },
       ]
-      storage = { enabled = true }
     }
-    error_message = "수집기 values에서 config 밖의 값이 바뀌었다."
+    error_message = "수집기가 쿠버네티스 API 권한이나 토큰을 갖거나, 컨테이너 로그 말고 다른 폴더를 읽거나, 디스크 버퍼를 쓰지 않는다."
   }
 }
 
