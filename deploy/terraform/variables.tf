@@ -19,7 +19,7 @@ variable "vpc_cidr" {
 variable "kubernetes_version" {
   description = "EKS 클러스터의 쿠버네티스 버전. 이미 만든 클러스터는 EKS가 한 번에 한 마이너만 올리므로 사이 마이너를 한 단계씩 거쳐 올린다(docs/operations/deployment.md)"
   type        = string
-  default     = "1.36"
+  default     = "1.37"
 }
 
 variable "node_instance_types" {
