@@ -75,6 +75,7 @@ apps/web/src/
 packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, task, pub, api)과 두 앱이 함께 쓰는
                       #   로그 규칙(log-record, request-id) + index 배럴
                       #   저장하거나 찾는 글자 칸은 text의 storableTextSchema로 시작한다
+                      #   (id·날짜·시각은 형식 계약이 U+0000을 거부한다)
 ```
 
 새 도메인 추가 시: `packages/shared/src/<domain>.ts`(스키마) →
