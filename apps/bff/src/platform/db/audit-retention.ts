@@ -10,10 +10,10 @@ const MAX_BATCHES_PER_RUN = 100;
 export interface StartAuditRetentionOptions {
   db: Kysely<DatabaseSchema>;
   logger: Logger;
+  runJob: JobRunner;
   intervalMs?: number;
   batchSize?: number;
   maxBatches?: number;
-  runJob?: JobRunner;
 }
 
 async function pruneBatch(db: Kysely<DatabaseSchema>, batchSize: number): Promise<number> {
@@ -26,10 +26,10 @@ async function pruneBatch(db: Kysely<DatabaseSchema>, batchSize: number): Promis
 export function startAuditRetention({
   db,
   logger,
+  runJob,
   intervalMs = PRUNE_INTERVAL_MS,
   batchSize = BATCH_SIZE,
   maxBatches = MAX_BATCHES_PER_RUN,
-  runJob,
 }: StartAuditRetentionOptions): PeriodicJob {
   const pruneInBatches = async (): Promise<number> => {
     let total = 0;
