@@ -278,3 +278,4 @@
 | T255 | [External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다](T255-external-secrets-read-policy.md) | 높음 | ✅ 완료 |
 | T256 | [앱의 비밀을 Terraform 상태에 남기지 않는다](T256-app-secrets-out-of-terraform-state.md) | 높음 | ✅ 완료 |
 | T257 | [소유자 계정이 필요한 운영 일을 정해 둔 명령으로 한다](T257-owner-account-commands.md) | 높음 | ✅ 완료 |
+| T260 | [웹의 BFF 요청은 30초 안에 끝난다](T260-web-bff-request-deadline.md) | 높음 | ✅ 완료 |

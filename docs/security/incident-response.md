@@ -209,7 +209,7 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 | 로그 | 의미 |
 | --- | --- |
-| `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
+| `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). `causes`가 `TimeoutError`면 BFF가 웹의 요청 상한(`BFF_REQUEST_TIMEOUT_MS`) 안에 답을 끝내지 않은 것이다. BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
 
 같은 실패에 라이브러리가 찍은 줄(`QueryCollection …`, `TanStack DB error …`)이 함께 남을 수 있다. 실패한 화면 수는 `ssr_route_failed`로 센다. `TanStack DB error …` 줄에는 `projects:<사용자 id>`처럼 사용자 id가 든 컬렉션 이름이 있을 수 있어 개인정보로 다룬다.
 
