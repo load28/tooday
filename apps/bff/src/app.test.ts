@@ -46,7 +46,7 @@ import {
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '#bff/platform/config';
-import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
@@ -1701,7 +1701,7 @@ describe('계정 보호 (T051 D)', () => {
     const deleteAccount = { path: 'auth.deleteAccount', input: { password: SIGNUP_BODY.password } };
 
     async function auditedApp() {
-      const { app, db, refreshTokens } = await setupSql(silentLogger, { logRequests: true, trustedProxyHops: 1 });
+      const { app, refreshTokens } = await setupSql(silentLogger, { logRequests: true, trustedProxyHops: 1 });
       const signedUp = await signup(app);
       const signupEvent = {
         event: 'auth_signup' as const,
@@ -1713,11 +1713,11 @@ describe('계정 보호 (T051 D)', () => {
           trpcPath(path),
           postJson({ input, headers: { ...bearer(token), ...NATIVE_CLIENT_HEADERS, 'X-Forwarded-For': '203.0.113.60' } }),
         );
-      return { db, refreshTokens, signedUp, signupEvent, call };
+      return { refreshTokens, signedUp, signupEvent, call };
     }
 
     it('비밀번호 변경·모두 로그아웃·계정 삭제는 그 응답의 요청 id로 남고, 이메일·비밀번호·토큰·IP는 없다', async () => {
-      const { db, signedUp, signupEvent, call } = await auditedApp();
+      const { signedUp, signupEvent, call } = await auditedApp();
       const userId = signedUp.user.id;
 
       const changed = await call(changePassword);
@@ -1726,7 +1726,8 @@ describe('계정 보호 (T051 D)', () => {
       const deleted = await call({ ...deleteAccount, input: { password: NEW_PASSWORD } }, tokens?.accessToken ?? '');
       expect(deleted.status).toBe(200);
 
-      const rows = await db.selectFrom('audit_events').selectAll().orderBy('occurred_at').execute();
+      const owner = await ownerDatabase();
+      const rows = await owner.selectFrom('audit_events').selectAll().orderBy('occurred_at').execute();
       expect(rows.map((row) => ({ event: row.event, userId: row.user_id, requestId: row.request_id }))).toEqual([
         signupEvent,
         { event: 'auth_password_changed', userId, requestId: changed.headers.get('x-request-id') },
@@ -1748,10 +1749,10 @@ describe('계정 보호 (T051 D)', () => {
     });
 
     it('모든 기기에서 로그아웃은 auth_logout_all 하나로 남는다', async () => {
-      const { db, signedUp, signupEvent, call } = await auditedApp();
+      const { signedUp, signupEvent, call } = await auditedApp();
       const res = await call(logoutAll);
       expect(res.status).toBe(200);
-      expect(await storedAuditEvents(db)).toEqual([
+      expect(await storedAuditEvents()).toEqual([
         signupEvent,
         { event: 'auth_logout_all', userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
       ]);
@@ -1763,13 +1764,13 @@ describe('계정 보호 (T051 D)', () => {
       { request: deleteAccount, event: 'auth_account_delete_started' as const },
     ]) {
       it(`${request.path}가 users를 바꾼 뒤 세션 폐기에서 실패해 500이어도 ${event}는 남는다`, async () => {
-        const { db, refreshTokens, signedUp, signupEvent, call } = await auditedApp();
+        const { refreshTokens, signedUp, signupEvent, call } = await auditedApp();
         refreshTokens.revokeAllForUser = () => Promise.reject(new Error('redis down'));
 
         const res = await call(request);
 
         expect(res.status).toBe(500);
-        expect(await storedAuditEvents(db)).toEqual([
+        expect(await storedAuditEvents()).toEqual([
           signupEvent,
           { event, userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
         ]);

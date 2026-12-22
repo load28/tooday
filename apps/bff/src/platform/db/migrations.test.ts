@@ -3,8 +3,10 @@ import { PROJECT_COLORS, TASK_STATUSES } from '@tooday/shared';
 import type { Selectable } from 'kysely';
 import { sql } from 'kysely';
 import { DEFAULT_MIGRATION_LOCK_TABLE, DEFAULT_MIGRATION_TABLE } from 'kysely/migration';
+import pg from 'pg';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { testDatabase } from '#bff/platform/db/testing';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { rejectionOf } from '#bff/platform/testing';
 
 type ColumnNullability<Row> = { [Column in keyof Row]-?: null extends Row[Column] ? 'YES' : 'NO' };
 
@@ -146,4 +148,111 @@ describe('마이그레이션을 끝까지 적용한 스키마', () => {
     `.execute(db);
     expect(Object.fromEntries(rows.map((row) => [row.conname, row.definition]))).toEqual(SCHEMA_CONSTRAINTS);
   });
+});
+
+const APP_PRIVILEGES = {
+  users: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
+  refresh_tokens: ['DELETE', 'INSERT', 'SELECT', 'TRUNCATE', 'UPDATE'],
+  projects: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
+  tasks: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
+  sync_counters: ['INSERT', 'SELECT', 'UPDATE'],
+  audit_events: ['INSERT'],
+  [DEFAULT_MIGRATION_TABLE]: ['SELECT'],
+  [DEFAULT_MIGRATION_LOCK_TABLE]: [],
+} satisfies Record<
+  keyof DatabaseSchema | typeof DEFAULT_MIGRATION_TABLE | typeof DEFAULT_MIGRATION_LOCK_TABLE,
+  readonly string[]
+>;
+
+const OWNER = pg.escapeIdentifier(decodeURIComponent(new URL(pgTestUrl).username));
+
+const STATEMENTS_BEYOND_APP_ROLE = [
+  'select * from audit_events',
+  'update audit_events set event = event',
+  'delete from audit_events',
+  'truncate audit_events',
+  'drop table audit_events',
+  'alter table audit_events disable trigger all',
+  'truncate users cascade',
+  'delete from kysely_migration',
+  'create table planted (id int)',
+  'create role planted',
+  `set role ${OWNER}`,
+];
+
+describe('앱 역할 tooday_app', () => {
+  it('public 스키마의 모든 관계에서 역할과 PUBLIC이 받은 권한은 열 단위와 grant option까지 목록과 같다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql<{ relation: string; privileges: string[] }>`
+      select c.relname as relation, array(
+        select concat_ws(' ', privilege_type, column_name, case when is_grantable then 'with grant option' end)
+        from (
+          select null as column_name, acl.* from aclexplode(c.relacl) acl
+          union all
+          select a.attname, acl.* from pg_attribute a cross join aclexplode(a.attacl) acl where a.attrelid = c.oid
+        ) granted
+        where grantee in (0, 'tooday_app'::regrole)
+        order by 1
+      ) as privileges
+      from pg_class c
+      where c.relnamespace = 'public'::regnamespace and c.relkind not in ('i', 'I', 'c', 't')
+    `.execute(db);
+    expect(Object.fromEntries(rows.map((row) => [row.relation, row.privileges]))).toEqual(APP_PRIVILEGES);
+  });
+
+  it('권한을 받은 대상은 public 스키마와 그 표뿐이고, 소유한 것은 없다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql<{ object: string; deptype: string }>`
+      select pg_describe_object(classid, objid, objsubid) as object, deptype from pg_shdepend
+      where refclassid = 'pg_authid'::regclass and refobjid = 'tooday_app'::regrole
+        and dbid in (0, (select oid from pg_database where datname = current_database()))
+    `.execute(db);
+    const tables = Object.entries(APP_PRIVILEGES).flatMap(([table, privileges]) => (privileges.length > 0 ? [table] : []));
+    const objects = ['schema public', ...tables.map((table) => `table ${table}`)];
+    expect(Object.fromEntries(rows.map((row) => [row.object, row.deptype]))).toEqual(
+      Object.fromEntries(objects.map((object) => [object, 'a'])),
+    );
+  });
+
+  it('public 스키마에 실행할 수 있는 함수가 없다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql`
+      select oid::regprocedure::text as signature from pg_proc
+      where pronamespace = 'public'::regnamespace and has_function_privilege('tooday_app', oid, 'execute')
+    `.execute(db);
+    expect(rows).toEqual([]);
+  });
+
+  it('로그인할 수 없고, 특별한 속성도 속한 역할도 없으며, public 스키마에 만들 수 없다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql`
+      select rolsuper, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls,
+        array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of,
+        has_schema_privilege(oid, 'public', 'create') as can_create
+      from pg_roles r where rolname = 'tooday_app'
+    `.execute(db);
+    expect(rows).toEqual([
+      {
+        rolsuper: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolcanlogin: false,
+        rolreplication: false,
+        rolbypassrls: false,
+        member_of: [],
+        can_create: false,
+      },
+    ]);
+  });
+
+  for (const statement of STATEMENTS_BEYOND_APP_ROLE) {
+    it(`이 역할로 붙은 연결에서 거부된다: ${statement}`, async () => {
+      const db = await testDatabase();
+      const attempt = db.transaction().execute(async (tx) => {
+        await sql.raw(statement).execute(tx);
+        throw new Error(`거부되지 않았다: ${statement}`);
+      });
+      expect(await rejectionOf(attempt)).toMatchObject({ code: '42501' });
+    });
+  }
 });
