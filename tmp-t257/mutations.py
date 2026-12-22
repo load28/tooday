@@ -8,6 +8,7 @@ M=[
  ('두 번만 시도',C,"DENY_LOGIN_ATTEMPTS = 10","DENY_LOGIN_ATTEMPTS = 2"),
  ('잠금 시간 초과만 다시 시도',C,"if (attempts === 1) throw","if (attempts === 1 || (error as { code?: string }).code !== '55P03') throw"),
  ('신호와 nologin을 두 문장으로',C,[(PERF,""),("    await sql`\n      do","    await sql`select pg_terminate_backend(pid) from pg_stat_activity where usename = ${user}`.execute(db);\n    await sql`\n      do")],None),
+ ('다시 시도를 블록 안으로',C,[("DENY_LOGIN_ATTEMPTS = 10","DENY_LOGIN_ATTEMPTS = 1"),("do $$ begin\n","do $$ begin for i in 1..10 loop begin\n"),(" nologin;\n      end $$"," nologin; exit; exception when others then if i = 10 then raise; end if; end; end loop;\n      end $$")],None),
  ('신호 빼기(nologin을 먼저)',C,PERF,""),
  ('grant를 막기 뒤로',C,[(GRANT,""),(WAIT,GRANT+WAIT)],None),
  ('grant 빼기',C,GRANT,""),
