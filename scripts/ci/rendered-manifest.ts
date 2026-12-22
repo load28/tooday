@@ -13,8 +13,9 @@ export const isKind = (resource: Fields, { apiVersion, kind }: ResourceKind): bo
 export const metadataOf = (resource: Fields): Fields => fields(resource.metadata) ?? {};
 
 export const nameOf = (resource: Fields): string => {
-  const { namespace, name } = metadataOf(resource);
-  return namespace === undefined ? String(name) : `${String(namespace)}/${String(name)}`;
+  const { namespace, name, generateName } = metadataOf(resource);
+  const ownName = String(name ?? generateName);
+  return namespace === undefined ? ownName : `${String(namespace)}/${ownName}`;
 };
 
 export const renderedManifestArgument = (): string => {

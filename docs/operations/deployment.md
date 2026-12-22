@@ -22,6 +22,7 @@ GitHub main ──(images.yml)──▶ ECR 이미지(커밋 SHA) ──▶ over
 | `deploy/k8s/overlays/local` | kind용(클러스터 안 PostgreSQL·Redis, NodePort) |
 | `deploy/k8s/overlays/production` | AWS용(ALB Ingress, External Secrets, 운영 설정) |
 | `deploy/k8s/cluster` | 클러스터에 한 번 적용하는 공통 리소스 |
+| `deploy/k8s/operations` | 소유자 운영 명령(`scripts/owner-command.ts`)이 그때그때 만드는 Job의 틀. Argo CD가 적용하지 않는다 |
 | `deploy/argocd` | Argo CD 프로젝트·Application |
 | `deploy/terraform` | AWS 인프라(VPC·EKS·RDS·ElastiCache·ECR·OIDC·Secrets Manager·애드온) |
 | `.github/workflows/images.yml` | 이미지 빌드·푸시 + 운영 overlay 태그 갱신 |
@@ -125,15 +126,15 @@ Terraform이 Secrets Manager에 비밀 둘을 만들고, External Secrets가 쿠
 
 | Secrets Manager | Secret | 받는 곳 | `DATABASE_URL`의 계정 |
 | --- | --- | --- | --- |
-| `tooday/production/bff` | `bff-secrets` | 앱은 전부. 마이그레이션 Job은 `DATABASE_URL`만 `APP_DATABASE_URL`이라는 이름으로 | 앱의 로그인 계정 `tooday_app_1` |
-| `tooday/production/bff-migrate` | `bff-migrate-secrets` | 마이그레이션 Job만 | 표의 소유자(RDS 마스터) |
+| `tooday/production/bff` | `bff-secrets` | 앱은 전부. 마이그레이션 Job과 소유자 운영 명령의 Job은 `DATABASE_URL`만 `APP_DATABASE_URL`이라는 이름으로 | 앱의 로그인 계정 `tooday_app_1` |
+| `tooday/production/bff-migrate` | `bff-migrate-secrets` | 마이그레이션 Job과 소유자 운영 명령의 Job(T257)만 | 표의 소유자(RDS 마스터) |
 
 앱의 비밀번호는 한 곳에만 적는다. Job이 앱과 같은 키를 읽어 DB의 계정을 그 값에 맞추므로 둘이 어긋나지 않는다. 계정의 뜻과 규칙은 [database.md](database.md)의 "앱의 권한", 회전은 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)에 있다.
 앱의 비밀번호는 공백 없는 ASCII여야 한다. URL에서 뜻이 있는 글자(`@`, `/`, `%` 등)는 퍼센트로 적는다.
 
 CI가 이 나눔을 지킨다.
 
-- `scripts/ci/check-workload-secrets.ts`: 렌더한 production overlay에서 워크로드마다 비밀을 받는 자리 전체(모든 컨테이너와 initContainer의 환경, 볼륨, `imagePullSecrets`)가 정해 둔 목록과 같다. 워크로드나 비밀을 더하면 이 목록도 고친다.
+- `scripts/ci/check-workload-secrets.ts`: 렌더한 production overlay와 `deploy/k8s/operations`에서 워크로드마다 비밀을 받는 자리 전체(모든 컨테이너와 initContainer의 환경, 볼륨, `imagePullSecrets`)가 정해 둔 목록과 같다. 워크로드나 비밀을 더하면 이 목록도 고친다.
 - `scripts/ci/production-images.test.ts`: `base`의 앱 컨테이너와 Job 컨테이너의 `env`·`envFrom`, 두 ExternalSecret이 읽는 이름, 로컬 클러스터의 두 비밀.
 - `terraform test`: 두 주소의 계정과 위치(`tests/database_secrets.tftest.hcl`), External Secrets가 읽을 수 있는 비밀(아래 "External Secrets의 AWS 권한" 절).
 
