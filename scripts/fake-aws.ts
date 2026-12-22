@@ -86,11 +86,14 @@ const replicationGroup = (id: string): string =>
       xml('NodeGroups', xml('NodeGroup', xml('PrimaryEndpoint', xmlOf({ Address: redisHost, Port: 6379 })))),
   );
 
+const acceptedTokens = (tokens: readonly string[], added: string, strategy: string | null): readonly string[] =>
+  strategy === 'SET' ? [added] : [...tokens, added].slice(-2);
+
 const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParams): Response => {
   const action = form.get('Action') ?? '';
   const id = form.get('ReplicationGroupId') ?? '';
   const token = form.get('AuthToken');
-  if (token !== null) tokens.push(token);
+  if (token !== null) tokens.splice(0, tokens.length, ...acceptedTokens(tokens, token, form.get('AuthTokenUpdateStrategy')));
   if (action === 'CreateReplicationGroup') groups.add(id);
   const answer = (result: string, status = 200) => new Response(result, { status, headers: { 'content-type': 'text/xml' } });
   const succeeded = (result: string) => answer(xml(`${action}Response`, xml(`${action}Result`, result)));

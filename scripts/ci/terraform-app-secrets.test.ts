@@ -58,7 +58,7 @@ describe('Terraform이 만드는 앱의 비밀', () => {
     expect(passwordOf(appSecret().REDIS_URL ?? '')).toBe(aws.redisTokens[0] ?? '없음');
   });
 
-  test('토큰의 번호를 올리면 새 토큰을 비밀과 Redis에 함께 쓰고, 앱의 비밀은 그대로 둔다', () => {
+  test('토큰의 번호를 올리면 Redis가 옛 토큰과 새 토큰을 함께 받고, 앱의 비밀은 그대로다', () => {
     expect(aws.redisTokens).toEqual([token(32), token(32)]);
     expect(new Set(aws.redisTokens).size).toBe(2);
     expect(written('redis-auth')).toEqual(aws.redisTokens);

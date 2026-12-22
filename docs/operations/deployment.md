@@ -142,14 +142,19 @@ CI가 이 나눔을 지킨다.
 
 배포한 환경이 아직 없어 돌려 보지 않았다. 네 값이 새로 쓰이는 것은 가짜 AWS에서 확인했다([T256](../tasks/T256-app-secrets-out-of-terraform-state.md)).
 
-1. `terraform apply`. `bff`의 네 값이 **모두 새 값으로 바뀐다.** 콘솔에서 회전한 값도, 더해 둔 `BFF_JWT_SECRET_PREVIOUS`도 없어진다. `DATABASE_URL`은 `tooday_app_1`의 주소가 된다. Redis에는 새 토큰이 더해지고 옛 토큰도 아직 통한다. 비밀이 하나였으면(T253 전) `bff-migrate`도 생긴다.
-2. `bff-secrets`를 새로 읽게 하고(아래 "JWT 서명 키 회전" 절의 `force-sync`) T253이 든 이미지를 배포한다. Job이 계정을 새 비밀번호에 맞춘 뒤 앱이 뜬다. 이미 그 이미지면 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)의 "앱의 DB 계정 회전" 3과 4를 한다.
-3. 옛 Pod가 모두 끝나면 Redis의 옛 토큰을 거둔다(아래 "Redis 토큰 회전" 절의 3). 비밀이 하나였으면 런북 1.2의 표대로 소유자의 비밀번호도 회전한다. 옮기기 전까지 앱의 비밀에 들어 있던 값이다.
+1. 지금 버전의 id를 적어 두고(`aws secretsmanager list-secret-version-ids --secret-id tooday/production/bff`) `terraform apply`를 한다. `bff`의 네 값이 **모두 새 값으로 바뀐다.** 콘솔에서 회전한 값도, 더해 둔 `BFF_JWT_SECRET_PREVIOUS`도 없어진다. `DATABASE_URL`은 `tooday_app_1`의 주소가 된다. Redis에는 새 토큰이 더해지고 옛 토큰도 아직 통한다. 비밀이 하나였으면(T253 전) `bff-migrate`도 생긴다.
+2. apply가 실패했다가 다시 돌려 끝났더라도, 새 토큰으로 Redis에 붙는지 확인한다(아래 "Redis 토큰 회전" 절의 2). `PONG`이 나오기 전에는 다음으로 가지 않는다.
+3. 앱이 `tooday_app_1`로 돌고 있었으면 `tooday/production/bff`의 `DATABASE_URL`에서 사용자만 `tooday_app_2`로 바꾼다. 그대로 두면 Job이 옛 Pod가 쓰는 계정의 비밀번호를 바꿔, 새 Pod가 뜰 때까지 앱이 DB에 붙지 못한다.
+4. `bff-secrets`를 새로 읽게 하고(아래 "JWT 서명 키 회전" 절의 `force-sync`) T253이 든 이미지를 배포한다. Job이 계정을 만들거나 맞춘 뒤 앱이 뜬다. 이미 그 이미지면 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)의 "앱의 DB 계정 회전" 3과 4를 한다.
+5. 옛 Pod가 모두 끝나면 옛 값을 막는다. 모두 상태 버킷의 지난 버전에 남아 있는 값이다.
+   - Redis의 옛 토큰을 거둔다(아래 "Redis 토큰 회전" 절의 4).
+   - 3에서 계정을 옮겼으면 `tooday_app_1`을 지운다(런북 1.2의 "앱의 DB 계정이 샜을 때" 2).
+   - 비밀이 하나였으면 런북 1.2의 표대로 소유자의 비밀번호를 회전한다.
 
+- 1부터 4까지 다른 배포와 재시작을 하지 않는다. 그 사이 새로 뜨는 Pod(HPA)는 새 비밀을 읽으면 DB에 붙지 못한다. 떠 있는 Pod는 옛 값을 그대로 쓴다.
 - JWT 키가 한 번에 바뀌므로 [긴급 회전](../security/incident-response.md#11-액세스-토큰-서명-키-bff_jwt_secret)처럼 액세스 토큰이 401이 되고 웹과 앱이 다시 발급받는다.
-- 옛 Pod가 `tooday_app_1`로 돌고 있었으면, Job이 비밀번호를 바꾼 뒤로 DB에 새로 붙지 못한다. 2의 Job과 재시작 사이를 비우지 않는다.
+- 이메일 해시 키도 바뀐다. 옮기기 전 로그의 `emailHash`는 옛 키로만 찾는다. 옛 키는 1에서 적은 id로 읽는다(`get-secret-value --version-id <id>`). 로그가 남는 120일 동안 필요할 수 있다.
 - 1 뒤에 T253 전 이미지가 동기화되면 그 Job은 계정을 만들지 않는다. 새 Pod는 붙지 못하고 옛 Pod가 남는다. 새 이미지가 오면 풀린다.
-- 비밀이 바뀐 뒤 Job이 끝나기 전에 새로 뜨는 Pod(HPA, 재시작)는 붙지 못한다. 떠 있는 Pod는 옛 값을 그대로 쓴다.
 
 **되돌릴 때**
 
@@ -168,7 +173,8 @@ CI가 이 나눔을 지킨다.
 
 - **`bff`의 `secret_string_wo_version`은 올리지 않는다.** 올리면 네 값이 모두 새로 바뀌고 회전 중인 `BFF_JWT_SECRET_PREVIOUS`도 없어진다. 값 하나를 바꿀 때는 `tooday/production/bff`를 직접 고친다.
 - **계획에 `aws_secretsmanager_secret_version.bff`를 새로 만들거나 바꾼다고 나오면, 첫 배포와 위의 옮기기가 아닌 한 apply하지 않는다.** 네 값이 모두 바뀐다는 뜻이다. Terraform이 쓴 첫 버전이 지워졌을 때도 그렇게 나온다. Secrets Manager는 라벨이 없는 버전을 [100개가 넘으면 지운다](https://docs.aws.amazon.com/secretsmanager/latest/userguide/whats-in-a-secret.html).
-- **plan과 apply를 돌리는 사람**은 `redis-auth`의 `secretsmanager:GetSecretValue`가 필요하다.
+- **실수로 apply해 네 값이 덮였으면** 바로 앞의 값은 `AWSPREVIOUS`로 남아 있다(`aws secretsmanager get-secret-value --secret-id tooday/production/bff --version-stage AWSPREVIOUS`). `bff`를 한 번 더 쓰면 이 라벨이 옮겨 가므로 그 전에 되돌린다.
+- **plan과 apply를 돌리는 사람**은 `redis-auth`의 `secretsmanager:GetSecretValue`와, `bff`·`redis-auth`의 `secretsmanager:ListSecretVersionIds`가 필요하다. 공급자는 쓰기 전용 비밀이 있는지를 버전 목록으로 확인한다.
 - **상태 버킷은 계속 막아 둔다.** 소유자의 비밀번호가 있다.
 - **CI**: `scripts/ci/terraform-app-secrets.test.ts`가 진짜 aws 공급자를 가짜 AWS 서버(`scripts/fake-aws.ts`)에 붙여 `deploy/terraform/tests/with-fake-aws`를 돌린다. 서버가 받은 값과 Terraform 상태를 비교한다. 기본 `terraform test`는 이 폴더를 읽지 않는다.
   가짜 서버는 공급자가 지금 부르는 API만 답한다. 공급자를 올린 뒤 `InvalidAction`으로 실패하면 오류에 적힌 API를 더한다.
@@ -666,18 +672,29 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 ### Redis 토큰 회전 (T256)
 
 1. `deploy/terraform/variables.tf`의 `redis_auth_token_version` 기본값을 하나 올려 커밋하고 apply한다. 새 토큰이 `tooday/production/redis-auth`에 쓰이고 ElastiCache에 더해진다. 옛 토큰도 아직 통하므로 떠 있는 Pod는 그대로 돈다. 계획에 `bff`의 버전이 나오면 멈춘다(위 "Terraform 상태에 남는 비밀" 절).
-2. `tooday/production/bff`의 `REDIS_URL`에서 비밀번호를 `redis-auth`의 값으로 바꾸고, `bff-secrets`를 새로 읽게 한 뒤(아래 "JWT 서명 키 회전" 절의 `force-sync`) `kubectl rollout restart -n tooday deployment/bff`로 Pod를 다시 띄운다.
-3. `kubectl rollout status -n tooday deployment/bff`가 성공하고 `terminationGracePeriodSeconds`(지금 40초)가 지나면 옛 토큰을 거둔다.
+2. **새 토큰으로 Redis에 붙는지 확인한다.** `PONG`이 나와야 다음으로 간다. 떠 있는 Pod 안에서 토큰만 바꿔 붙어 보며, 토큰은 표준 입력으로만 건넨다.
+   ```bash
+   aws secretsmanager get-secret-value --secret-id tooday/production/redis-auth --query SecretString --output text |
+     kubectl exec -i -n tooday deploy/bff -- bun -e '
+       const url = new URL(process.env.REDIS_URL);
+       url.password = (await Bun.stdin.text()).trim();
+       console.log(await new Bun.RedisClient(url.href, { maxRetries: 0 }).ping());
+       process.exit();'
+   ```
+   `WRONGPASS`가 나오면 Redis가 새 토큰을 모르는 것이다. apply를 다시 하거나 번호를 올리지 않고, 토큰을 직접 더한 뒤 `PONG`이 나올 때까지 다시 확인한다.
    ```bash
    aws elasticache modify-replication-group --replication-group-id tooday-production \
      --auth-token "$(aws secretsmanager get-secret-value --secret-id tooday/production/redis-auth --query SecretString --output text)" \
-     --auth-token-update-strategy SET --apply-immediately
+     --auth-token-update-strategy ROTATE --apply-immediately
    ```
+3. `tooday/production/bff`의 `REDIS_URL`에서 비밀번호를 `redis-auth`의 값으로 바꾸고, `bff-secrets`를 새로 읽게 한 뒤(아래 "JWT 서명 키 회전" 절의 `force-sync`) `kubectl rollout restart -n tooday deployment/bff`로 Pod를 다시 띄운다.
+4. `kubectl rollout status -n tooday deployment/bff`가 성공하고 `terminationGracePeriodSeconds`(지금 40초)가 지나면, 2의 `modify-replication-group`을 `ROTATE` 대신 `SET`으로 돌려 옛 토큰을 거둔다.
 
-- 1은 ElastiCache의 ROTATE, 3은 SET이다. ROTATE는 옛 토큰을 남기고 새 토큰을 더하며, SET 뒤에는 토큰 하나만 통한다([AWS 문서](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth.html)).
-- **토큰이 샜으면 3까지 해야 옛 토큰이 막힌다.** 이미 열린 연결을 SET이 끊는지는 AWS 문서에 없다.
-- 2를 마치기 전에 1을 다시 하지 않는다. ElastiCache는 최근 토큰 둘만 받으므로 Pod가 쓰는 토큰이 없어진다.
-- 3은 Terraform으로 하지 않는다. 공급자는 번호가 바뀔 때만 쓰기 전용 토큰을 읽어서, 전략만 `SET`으로 바꾸면 빈 토큰을 보낸다(aws 공급자 6.75.0 `replication_group.go`를 읽은 판단이다).
+- **2를 건너뛰지 않는다.** apply가 Redis를 바꾸다 실패해도 공급자는 새 번호를 상태에 적는다(aws 공급자 6.75.0). 다시 apply하면 `No changes`로 끝나는데 Redis는 새 토큰을 모를 수 있다. `/ready`는 DB만 봐서 그 토큰을 받은 Pod도 Ready로 보인다.
+- ROTATE는 옛 토큰을 남기고 새 토큰을 더한다. 1의 apply도 이 방식이다. SET 뒤에는 토큰 하나만 통한다([AWS 문서](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth.html)).
+- **토큰이 샜으면 4까지 해야 옛 토큰이 막힌다.** 이미 열린 연결을 SET이 끊는지는 AWS 문서에 없다.
+- 3을 마치기 전에 1을 다시 하지 않는다. ElastiCache는 최근 토큰 둘만 받으므로 Pod가 쓰는 토큰이 없어진다.
+- 4는 Terraform으로 하지 않는다. 공급자는 번호가 바뀔 때만 쓰기 전용 토큰을 읽어서, 전략만 `SET`으로 바꾸면 빈 토큰을 보낸다(`replication_group.go`를 읽은 판단이다).
 - `REDIS_URL`의 토큰만 콘솔에서 바꾸지 않는다. Redis가 모르는 값이면 새 Pod가 인증에 실패하는데, `/ready`는 DB만 봐서 Ready로 보인다.
 
 ## JWT 서명 키 회전 (3단계)
