@@ -1,10 +1,4 @@
-import {
-  collectionOptions,
-  DbClient,
-  type LoadSubsetOptions,
-  liveQueryCollectionOptions,
-  type SyncConfig,
-} from '@tanstack/react-db';
+import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
 import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
@@ -26,6 +20,7 @@ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/port
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
+import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 import { parseOutput } from '@/shared/parse-output';
 
@@ -42,7 +37,6 @@ export const taskHydrationSchema = v.object({
   summaries: v.optional(v.array(projectSummarySchema)),
 });
 export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
-type Sink<T extends object> = Parameters<SyncConfig<T, string>['sync']>[0];
 type ScopeEntry = {
   scope: TaskScope;
   refs: number;
@@ -50,6 +44,11 @@ type ScopeEntry = {
   pending?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
 };
+
+const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
+const bySeq =
+  (seq: number) =>
+  (project: Project): Stamped<Project> => ({ row: project, stamp: seq });
 
 export function createTaskServerCache(
   userId: string,
@@ -76,14 +75,10 @@ export function createTaskServerCache(
   };
   const scopes = new Map<string, ScopeEntry>();
   const acquisitions = new WeakMap<LoadSubsetOptions, ScopeEntry>();
-  const versions = new Map<string, number>();
+  const taskRows = createSyncedRows<Task>();
+  const projectRows = createSyncedRows<Project>();
   const reportedVersions = new Map<string, number>();
   const reportedProjectSeqs = new Map<string, number>();
-  const taskKeys = new Set<string>();
-  const projectKeys = new Set<string>();
-  const projectSeqs = new Map<string, number>();
-  let taskSink: Sink<Task> | undefined;
-  let projectSink: Sink<Project> | undefined;
   let cursor = options.initial?.cursor ?? null;
   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
   let taskSeed = options.initial?.tasks;
@@ -125,78 +120,29 @@ export function createTaskServerCache(
     invalidateAggregates();
   }
 
-  async function applyTasks(rows: Task[]): Promise<void> {
-    if (!taskSink || rows.length === 0) return;
-    const accepted = rows.filter((task) => task.version > (versions.get(task.id) ?? 0));
-    if (accepted.length === 0) return;
-    taskSink.begin();
-    for (const task of accepted) {
-      taskSink.write({ type: taskKeys.has(task.id) ? 'update' : 'insert', value: task });
-      versions.set(task.id, task.version);
-      taskKeys.add(task.id);
-    }
-    await taskSink.commit();
-  }
-
-  async function applyProjects(rows: Project[], seq: number): Promise<void> {
-    if (!projectSink || rows.length === 0) return;
-    const accepted = rows.filter((project) => seq >= (projectSeqs.get(project.id) ?? -1));
-    if (accepted.length === 0) return;
-    projectSink.begin();
-    for (const project of accepted) {
-      projectSink.write({ type: projectKeys.has(project.id) ? 'update' : 'insert', value: project });
-      projectSeqs.set(project.id, seq);
-      projectKeys.add(project.id);
-    }
-    await projectSink.commit();
-  }
-
-  async function removeTasks(refs: readonly { id: string; version: number }[]): Promise<void> {
-    if (!taskSink) return;
-    const newer = refs.filter(({ id, version }) => version > (versions.get(id) ?? 0));
-    for (const { id, version } of newer) versions.set(id, version); // tombstone도 기억해 늦은 스냅샷의 부활을 막는다.
-    const present = newer.filter(({ id }) => taskKeys.has(id));
-    if (present.length === 0) return;
-    taskSink.begin();
-    for (const { id } of present) {
-      taskKeys.delete(id);
-      taskSink.write({ type: 'delete', key: id });
-    }
-    await taskSink.commit();
-  }
-
-  async function removeProjects(refs: readonly { id: string }[], seq: number): Promise<void> {
-    if (!projectSink) return;
-    const newer = refs.filter(({ id }) => seq >= (projectSeqs.get(id) ?? -1));
-    for (const { id } of newer) projectSeqs.set(id, seq);
-    const present = newer.filter(({ id }) => projectKeys.has(id));
-    if (present.length === 0) return;
-    projectSink.begin();
-    for (const { id } of present) {
-      projectKeys.delete(id);
-      projectSink.write({ type: 'delete', key: id });
-    }
-    await projectSink.commit();
-  }
-
   function wanted(task: Task): boolean {
     return [...scopes.values()].some((entry) => matchesScope(task, entry.scope));
   }
 
   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
-    await removeTasks(changes.filter((change) => change.deleted));
-    await applyTasks(
+    await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+    await taskRows.apply(
       changes
-        .filter((change) => !change.deleted && (taskKeys.has(change.id) || wanted(change)))
-        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => task),
+        .filter((change) => !change.deleted && (taskRows.has(change.id) || wanted(change)))
+        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
     );
   }
 
   async function applyProjectChanges(changes: readonly ProjectChange[], seq: number): Promise<void> {
-    const removed = changes.filter((change) => change.deleted);
-    const live = changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...project }) => project);
-    await removeProjects(removed, seq);
-    await applyProjects(live, seq);
+    await projectRows.remove(changes.filter((change) => change.deleted).map(({ id }) => ({ id, stamp: seq })));
+    await projectRows.apply(
+      changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...project }) => bySeq(seq)(project)),
+    );
+  }
+
+  async function applySnapshot(snapshot: TaskRangeResponse): Promise<void> {
+    await taskRows.apply(snapshot.tasks.map(byVersion));
+    await projectRows.apply(snapshot.projects.map(bySeq(snapshot.cursor)));
   }
 
   function connect() {
@@ -290,37 +236,16 @@ export function createTaskServerCache(
     const staleTasks = [...tasks.values()].filter(
       (row) => !liveTasks.has(row.id) && taskScopes.some((scope) => matchesScope(row, scope)),
     );
-    if (taskSink && staleTasks.length) {
-      taskSink.begin();
-      for (const row of staleTasks) {
-        if (!taskKeys.delete(row.id)) continue;
-        versions.delete(row.id);
-        taskSink.write({ type: 'delete', key: row.id });
-      }
-      await taskSink.commit();
-    }
-    const staleProjects = [...projectKeys].filter((id) => !liveProjects.has(id));
-    if (projectSink && staleProjects.length) {
-      projectSink.begin();
-      for (const id of staleProjects) {
-        projectKeys.delete(id);
-        projectSeqs.delete(id);
-        projectSink.write({ type: 'delete', key: id });
-      }
-      await projectSink.commit();
-    }
-    for (const snapshot of snapshots) {
-      await applyTasks(snapshot.tasks);
-      await applyProjects(snapshot.projects, snapshot.cursor);
-    }
+    await taskRows.forget(staleTasks.map((row) => row.id));
+    await projectRows.forget(projectRows.ids().filter((id) => !liveProjects.has(id)));
+    for (const snapshot of snapshots) await applySnapshot(snapshot);
     cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
     invalidateAggregates();
   }
 
   async function installSnapshot(snapshot: TaskRangeResponse, scope: TaskScope) {
     assertActive();
-    await applyTasks(snapshot.tasks);
-    await applyProjects(snapshot.projects, snapshot.cursor);
+    await applySnapshot(snapshot);
     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
     cursor ??= snapshot.cursor;
     const entry = scopes.get(scopeKey(scope));
@@ -339,17 +264,10 @@ export function createTaskServerCache(
   }
 
   function prune() {
-    if (!taskSink || pendingActions > 0) return;
+    if (pendingActions > 0) return;
+    // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
     const unused = [...tasks.values()].filter((task) => !wanted(task));
-    if (!unused.length) return;
-    taskSink.begin();
-    for (const task of unused) {
-      if (!taskKeys.delete(task.id)) continue;
-      // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
-      versions.delete(task.id);
-      taskSink.write({ type: 'delete', key: task.id });
-    }
-    void Promise.resolve(taskSink.commit()).catch(() => {});
+    void taskRows.forget(unused.map((task) => task.id)).catch(() => {});
   }
 
   function retainCache(entry: ScopeEntry) {
@@ -365,10 +283,9 @@ export function createTaskServerCache(
   function load(entry: ScopeEntry): Promise<void> {
     if (entry.loaded) return Promise.resolve();
     entry.pending ??= read(async () => {
-      const owner = taskSink;
       const snapshot = await transport.snapshot(entry.scope, abort.signal);
       assertActive();
-      if (taskSink !== owner || scopes.get(scopeKey(entry.scope)) !== entry) return;
+      if (scopes.get(scopeKey(entry.scope)) !== entry) return;
       await installSnapshot(snapshot, entry.scope);
     }).finally(() => {
       entry.pending = undefined;
@@ -392,18 +309,9 @@ export function createTaskServerCache(
       syncMode: 'on-demand',
       sync: {
         sync(params) {
-          taskSink = params;
+          taskRows.attach(params, taskSeed?.map(byVersion));
+          taskSeed = undefined;
           sourceCount++;
-          if (taskSeed) {
-            params.begin();
-            for (const task of taskSeed) {
-              params.write({ type: 'insert', value: task });
-              taskKeys.add(task.id);
-              versions.set(task.id, task.version);
-            }
-            params.commit();
-            taskSeed = undefined;
-          }
           params.markReady();
           connect();
           return {
@@ -422,12 +330,10 @@ export function createTaskServerCache(
               retainCache(entry);
             },
             cleanup() {
-              taskSink = undefined;
+              taskRows.detach();
               sourceCount--;
               for (const entry of scopes.values()) clearTimeout(entry.timer);
               scopes.clear();
-              versions.clear();
-              taskKeys.clear();
               stopIfIdle();
             },
           };
@@ -444,34 +350,27 @@ export function createTaskServerCache(
       gcTime,
       sync: {
         sync(params) {
-          projectSink = params;
+          let active = true;
+          projectRows.attach(params, projectSeed?.map(bySeq(cursor ?? 0)));
           sourceCount++;
           if (projectSeed) {
-            params.begin();
-            for (const project of projectSeed) {
-              params.write({ type: 'insert', value: project });
-              projectKeys.add(project.id);
-              projectSeqs.set(project.id, cursor ?? 0);
-            }
-            params.commit();
             projectSeed = undefined;
             params.markReady();
             connect();
           } else {
             void read(async () => {
               const snapshot = await transport.snapshot({ kind: 'projects' }, abort.signal);
-              if (projectSink !== params) return;
+              if (!active) return;
               await installSnapshot(snapshot, { kind: 'projects' });
               params.markReady();
             }).catch((error: unknown) => {
-              if (projectSink === params) params.fail(error);
+              if (active) params.fail(error);
             });
           }
           return () => {
-            projectSink = undefined;
+            active = false;
+            projectRows.detach();
             sourceCount--;
-            projectKeys.clear();
-            projectSeqs.clear();
             stopIfIdle();
           };
         },
@@ -547,20 +446,19 @@ export function createTaskServerCache(
         prune();
       };
     },
-    applyTask: (task) => applyTasks([task]),
+    applyTask: (task) => taskRows.apply([byVersion(task)]),
     confirmTask(task) {
-      const applied = applyTasks([task]);
+      const applied = taskRows.apply([byVersion(task)]);
       report(task);
       return applied;
     },
     async confirmRemoval(id) {
-      const removal = { id, version: Number.POSITIVE_INFINITY };
-      await removeTasks([removal]);
-      report(removal);
+      await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
+      report({ id, version: Number.POSITIVE_INFINITY });
     },
     // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
     confirmProject(project, syncSeq) {
-      const applied = applyProjects([project], syncSeq);
+      const applied = projectRows.apply([bySeq(syncSeq)(project)]);
       reportedProjectSeqs.set(project.id, syncSeq);
       invalidateAggregates();
       return applied;

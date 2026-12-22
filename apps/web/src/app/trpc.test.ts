@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
+import { BFF_REQUEST_TIMEOUT_MS, createTrpc, RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
 
 function mockFetch(status: number) {
   const fetchMock = vi.fn(async () => new Response(null, { status }));
@@ -24,6 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('refreshSession — 리프레시 결과 구분 (T051-A)', () => {
@@ -96,5 +97,51 @@ describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)'
   it('403은 세션 상실(false)', async () => {
     mockFetch(403);
     await expect(refreshSession()).resolves.toBe(false);
+  });
+});
+
+describe('BFF 요청의 응답 상한', () => {
+  function unansweredFetch() {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+    return { timeout, expire: () => deadline.abort(new DOMException('timed out', 'TimeoutError')) };
+  }
+
+  it('BFF가 답하지 않으면 요청을 상한에서 끝낸다', async () => {
+    const { timeout, expire } = unansweredFetch();
+    const pending = createTrpc().rpc.task.changes.query({ cursor: 0 });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    expire();
+    await expect(pending).rejects.toMatchObject({ meta: { httpStatus: undefined, causes: 'TimeoutError' } });
+    expect(timeout).toHaveBeenCalledWith(BFF_REQUEST_TIMEOUT_MS);
+  });
+
+  it('부른 쪽이 취소하면 상한을 기다리지 않고 끝난다', async () => {
+    unansweredFetch();
+    const caller = new AbortController();
+    const pending = createTrpc().rpc.task.changes.query({ cursor: 0 }, { signal: caller.signal });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    caller.abort();
+    await expect(pending).rejects.toThrow();
+  });
+
+  it('리프레시가 상한을 넘기면 세션 상실이 아니라 판단할 수 없음이고, 다음 갱신은 다시 보낸다', async () => {
+    const { expire } = unansweredFetch();
+    const pending = refreshSession();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    expire();
+    await expect(pending).rejects.toBeInstanceOf(RefreshUnavailableError);
+    vi.restoreAllMocks();
+    mockFetch(200);
+    await expect(refreshSession()).resolves.toBe(true);
   });
 });
