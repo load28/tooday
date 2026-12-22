@@ -19,7 +19,6 @@ concurrency:
 
 jobs:
   checks:
-    if: false
     name: Typecheck · Biome · 의존 규칙
     runs-on: ubuntu-latest
     timeout-minutes: 15
