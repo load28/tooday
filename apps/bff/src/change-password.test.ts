@@ -392,8 +392,8 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
     });
   }
 
-  it('계정 삭제가 옛 비밀번호 확인을 마친 뒤 비밀번호가 바뀌면 403이고, 계정과 태스크가 남아 새 비밀번호로 쓸 수 있다', async () => {
-    const { db, userId, a, b, exposed, storedPasswordVersion } = await cluster();
+  it('계정 삭제가 옛 비밀번호 확인을 마친 뒤 비밀번호가 바뀌면 403이고, 세션은 모두 끝나지만 계정과 태스크가 남아 새 비밀번호로 쓸 수 있다', async () => {
+    const { db, userId, a, b, exposed, storedPasswordVersion, sessionCount } = await cluster();
     const { mine, other } = await twoDevices({ a, b });
     const oldVersion = await storedPasswordVersion();
     const task = { title: '남아야 할 일', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 };
@@ -406,8 +406,9 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
 
     const users = await db.selectFrom('users').select('id').execute();
     const tasks = await db.selectFrom('tasks').select('title').execute();
-    expect({ ...(await refusal(late)), users, tasks }).toEqual({
+    expect({ ...(await refusal(late)), sessions: await sessionCount(), users, tasks }).toEqual({
       ...rejectedPassword,
+      sessions: 0,
       users: [{ id: userId }],
       tasks: [{ title: task.title }],
     });
