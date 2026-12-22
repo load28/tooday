@@ -7,7 +7,7 @@ import { MIGRATION_LOCK_NAME, pendingMigrations } from '#bff/platform/db/migrate
 import { DatabaseResponseTimeoutError } from '#bff/platform/db/pool-lease';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { ownerDatabase, pgAppTestUrl, pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { rejectionOf, silentLogger } from '#bff/platform/testing';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
@@ -75,7 +75,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
 
   it('세션에 타임아웃이 적용되고 긴 문장은 statement_timeout으로 끊긴다', async () => {
     const db = createPostgresDatabase({
-      url: pgTestUrl,
+      url: pgAppTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 200,
@@ -122,7 +122,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       connectTimeoutMs: 5_000,
       queryResponseTimeoutMs: 30_000,
     };
-    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts, logger: silentLogger });
+    const app = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 1, timeouts, logger: silentLogger });
     const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
     try {
       expect(await showDeadClientSettings(app)).toEqual(EXPECTED_DEAD_CLIENT_SETTINGS);
@@ -145,7 +145,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
       await sql`select 1`.execute(db);
       return setKeepAlive.mock.calls.slice(before);
     };
-    const app = createPostgresDatabase({ url: pgTestUrl, poolSize: 1, timeouts, logger: silentLogger });
+    const app = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 1, timeouts, logger: silentLogger });
     const migration = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts, logger: silentLogger });
     try {
       expect(await keepAliveCallsOf(app)).toEqual([[true, 30_000]]);
@@ -177,7 +177,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
   }, 10_000);
 
   it('마이그레이션 실행기가 문장 도중 죽으면 서버가 그 세션을 끝내 마이그레이션 잠금을 푼다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const runner = Bun.spawn(
       [
         'bun',
@@ -233,8 +233,8 @@ type ChildLog = { event: string; fields: Record<string, unknown> };
 type ChildRun = { exitCode: number; logs: ChildLog[]; result: Record<string, unknown> | undefined };
 
 const DATABASE_KINDS = {
-  '요청 풀': 'createPostgresDatabase({ url, poolSize: 2, timeouts, logger })',
-  '마이그레이션 연결': 'createPostgresMigrationDatabase({ url, timeouts, logger })',
+  '요청 풀': 'createPostgresDatabase({ url: appUrl, poolSize: 2, timeouts, logger })',
+  '마이그레이션 연결': 'createPostgresMigrationDatabase({ url: ownerUrl, timeouts, logger })',
 } as const;
 
 /**
@@ -251,7 +251,8 @@ async function runDisconnectScenario(createDatabase: string, scenario: string): 
         import { sql } from 'kysely';
         import pg from 'pg';
         import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
-        const url = ${JSON.stringify(pgTestUrl)};
+        const appUrl = ${JSON.stringify(pgAppTestUrl)};
+        const ownerUrl = ${JSON.stringify(pgTestUrl)};
         const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
         const logs = [];
         const print = (line) => console.log(JSON.stringify(line));
@@ -270,7 +271,7 @@ async function runDisconnectScenario(createDatabase: string, scenario: string): 
           return rows[0].pid;
         };
         const admin = async (text, values) => {
-          const client = new pg.Client({ connectionString: url });
+          const client = new pg.Client({ connectionString: ownerUrl });
           await client.connect();
           try {
             return (await client.query(text, values)).rows;
@@ -310,7 +311,7 @@ async function runDisconnectScenario(createDatabase: string, scenario: string): 
     };
   } finally {
     child.kill('SIGKILL');
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     for (const line of lines) {
       if (typeof line.backend === 'number') await sql`select pg_terminate_backend(${line.backend})`.execute(db);
     }
@@ -413,9 +414,9 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   beforeAll(() => testDatabase().then(() => {}));
 
   it('요청 풀: 응답 상한을 넘긴 쿼리는 DatabaseResponseTimeoutError로 끝나고, 그 연결은 버려져 다음 쿼리는 새 연결로 한다', async () => {
-    const admin = await testDatabase();
+    const admin = await ownerDatabase();
     const db = createPostgresDatabase({
-      url: pgTestUrl,
+      url: pgAppTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 50_000,
@@ -439,9 +440,9 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   }, 10_000);
 
   it('요청 풀: 트랜잭션 안에서 응답 상한을 넘기면 트랜잭션도 같은 DatabaseResponseTimeoutError로 끝나고, 다음 쿼리는 새 연결로 한다', async () => {
-    const admin = await testDatabase();
+    const admin = await ownerDatabase();
     const db = createPostgresDatabase({
-      url: pgTestUrl,
+      url: pgAppTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 50_000,
@@ -464,9 +465,9 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   }, 10_000);
 
   it('요청 풀: 도는 쿼리의 세션이 끝나면 오류는 severity FATAL·57P01이고, 소켓 닫힘을 기다리지 않고 반납해도 연결은 버려진다', async () => {
-    const admin = await testDatabase();
+    const admin = await ownerDatabase();
     const db = createPostgresDatabase({
-      url: pgTestUrl,
+      url: pgAppTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 10_000,
@@ -515,7 +516,7 @@ describe('pendingMigrations (T057)', () => {
 
   it('모두 적용된 DB에서는 빈 목록', async () => {
     const db = createPostgresDatabase({
-      url: pgTestUrl,
+      url: pgAppTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 10_000,

@@ -25,6 +25,14 @@
   이 설정이 없으면 놀던 연결은 keepalive 기본값까지(OS 기본 2시간 넘게, RDS 기본 파라미터 그룹 약 6분), 응답을 보내던 연결은 재전송 한도까지(약 15분) 남는다.
 - 마이그레이션은 `apps/bff/src/platform/db/migrations.ts`에 이름순으로 추가한다. 이미 배포된 마이그레이션은 고치지 않는다.
 
+## 앱의 권한 (`tooday_app`)
+
+- 새 표를 만드는 마이그레이션은 같은 마이그레이션에서 역할 `tooday_app`에 앱이 쓰는 권한만 표 이름을 적어 준다. 필요 없으면 주지 않는다.
+  BFF 테스트의 `testDatabase()`는 이 역할의 권한으로 붙으므로, 빠진 권한은 그 표를 쓰는 테스트에서 `permission denied`로 드러난다.
+- 준 권한은 `migrations.test.ts`의 `APP_PRIVILEGES`에도 적는다. 표나 권한이 목록과 다르면 테스트가 실패한다. 표마다의 권한은 [database.md](../operations/database.md)에 있다.
+- `grant ... on all tables`와 `alter default privileges`는 쓰지 않는다. 감사 기록처럼 좁게 줘야 하는 표까지 말없이 같은 권한을 받는다.
+- 마이그레이션을 돌리는 계정에는 역할을 만들 권한(`CREATEROLE`)이 있어야 한다. RDS 마스터에는 있다. 슈퍼유저여야만 되는 문장은 쓰지 않는다(`migrate.test.ts`가 `CREATEROLE`만 있는 소유자로 모두 적용해 본다).
+
 ## 트랜잭션
 
 - 마이그레이션은 하나씩 자기 트랜잭션에서 적용한다(`migrateToLatest`). 하나가 실패하면 그 마이그레이션만 롤백되고,

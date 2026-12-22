@@ -19,6 +19,6 @@ describe('withAuditEvent', () => {
     resume.resolve();
     await startedFirst;
 
-    expect((await storedAuditEvents(db)).map((row) => row.requestId)).toEqual(['changed-first', 'changed-second']);
+    expect((await storedAuditEvents()).map((row) => row.requestId)).toEqual(['changed-first', 'changed-second']);
   });
 });

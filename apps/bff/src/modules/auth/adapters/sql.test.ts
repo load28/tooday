@@ -143,9 +143,9 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
         requestId: null,
       });
 
-      const recorded = await storedAuditEvents(db);
+      const recorded = await storedAuditEvents();
 
-      await withFailingUserUpdate(db, column, async () => {
+      await withFailingUserUpdate(column, async () => {
         await expect(users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null })).rejects.toThrow(
           'injected users update failure',
         );
@@ -154,7 +154,7 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
       expect(await users.isPasswordCurrent(verified)).toBe(true);
       expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBeNull();
       expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
-      expect(await storedAuditEvents(db)).toEqual(recorded);
+      expect(await storedAuditEvents()).toEqual(recorded);
     });
   }
 });
@@ -189,9 +189,9 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
       users: await db.selectFrom('users').selectAll().execute(),
       projects: await db.selectFrom('projects').selectAll().execute(),
       tasks: await db.selectFrom('tasks').selectAll().execute(),
-      auditEvents: await storedAuditEvents(db),
+      auditEvents: await storedAuditEvents(),
     });
-    return { db, users, verified, stored };
+    return { users, verified, stored };
   }
 
   const writes: { name: string; write: (users: UserStore, verified: VerifiedPassword) => Promise<unknown> }[] = [
@@ -217,10 +217,10 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
   ];
   for (const { name, write } of writes) {
     it(`감사 기록이 실패하면 ${name}도 실패하고 사용자·프로젝트·태스크가 모두 그대로다`, async () => {
-      const { db, users, verified, stored } = await accountWithData();
+      const { users, verified, stored } = await accountWithData();
       const before = await stored();
 
-      await withFailingAuditInsert(db, async () => {
+      await withFailingAuditInsert(async () => {
         await expect(write(users, verified)).rejects.toThrow('injected audit insert failure');
       });
 
@@ -228,10 +228,10 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
     });
 
     it(`${name}의 커밋이 실패하면 감사 기록도 남지 않는다`, async () => {
-      const { db, users, verified, stored } = await accountWithData();
+      const { users, verified, stored } = await accountWithData();
       const before = await stored();
 
-      await withFailingUserCommit(db, async () => {
+      await withFailingUserCommit(async () => {
         await expect(write(users, verified)).rejects.toThrow('injected commit failure');
       });
 

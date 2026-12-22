@@ -116,7 +116,9 @@ bun run format     # Biome 포맷
 실제 서버가 필요한 것(PostgreSQL, Redis)만 `docker-compose.yml`로 한 번에 관리한다.
 BFF 개발 서버와 테스트는 PostgreSQL이 필요하므로 먼저 띄운다. Redis는 선택이다(없으면 DB 세션 + 인메모리).
 `DATABASE_URL`이 없으면 개발 서버는 `tooday` DB에, `PG_TEST_URL`이 없으면 테스트는 `tooday_test` DB에
-붙는다(테스트 DB는 없으면 만든다).
+붙는다(테스트 DB는 없으면 만든다). `PG_TEST_URL`의 사용자는 슈퍼유저로 둔다. 테스트가 DB와 역할을
+만들고 다른 계정의 연결을 끊기 때문이다. 테스트는 같은 비밀번호의 로그인 계정 `tooday_app_test`를 만들어
+앱의 권한([database.md](docs/operations/database.md))으로 붙는다.
 
 ```bash
 bun run infra:up     # postgres + redis 기동 (healthcheck 통과까지 대기)
