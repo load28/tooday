@@ -78,6 +78,8 @@ async function indexState(
   return rows;
 }
 
+const allMigrationNames = async () => Object.keys(await new StaticMigrationProvider().getMigrations());
+
 const migrationsThrough = async (last: string) =>
   provider(
     Object.fromEntries(Object.entries(await new StaticMigrationProvider().getMigrations()).filter(([name]) => name <= last)),
@@ -290,6 +292,39 @@ describe('0010_tasks_user_id_position', () => {
     } finally {
       await olderSnapshot.end();
       await Promise.all([db.destroy(), observer.destroy()]);
+    }
+  });
+});
+
+describe('0012_app_role', () => {
+  it('앱 역할이 이미 있는 서버의 다른 DB에도 모든 마이그레이션을 적용한다', async () => {
+    const databases = [await migrationDatabase(), await migrationDatabase()];
+    try {
+      for (const db of databases) expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
+    } finally {
+      await Promise.all(databases.map((db) => db.destroy()));
+    }
+  });
+
+  it('슈퍼유저가 아니고 CREATEROLE만 있는 소유자가 모든 마이그레이션을 적용한다', async () => {
+    const master = `tooday_master_${crypto.randomUUID().replaceAll('-', '')}`;
+    const url = new URL(await scratchDatabaseUrl());
+    const name = url.pathname.slice(1);
+    const password = pg.escapeLiteral(decodeURIComponent(url.password));
+    await withAdmin(async (client) => {
+      await client.query(`create role ${master} login createrole password ${password}`);
+      await client.query(`alter database ${name} owner to ${master}`);
+    });
+    url.username = master;
+    const db = createPostgresMigrationDatabase({ url: url.toString(), timeouts: TIMEOUTS, logger: silentLogger });
+    try {
+      expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
+    } finally {
+      await db.destroy();
+      await withAdmin(async (client) => {
+        await client.query(`drop database ${name} with (force)`);
+        await client.query(`drop role ${master}`);
+      });
     }
   });
 });

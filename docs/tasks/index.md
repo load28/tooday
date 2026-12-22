@@ -268,5 +268,6 @@
 | T245 | [요청에 실리는 id의 계약을 UUID 하나로 모은다](T245-uuid-id-contract.md) | 중간 | ✅ 완료 |
 | T246 | [계정을 바꾸는 쓰기와 감사 기록을 한 트랜잭션에 넣는다](T246-account-audit-events.md) | 높음 | ✅ 완료 |
 | T247 | [저장하거나 찾는 글자 칸은 U+0000을 받지 않는 계약 하나로 시작한다](T247-storable-text-contract.md) | 중간 | ✅ 완료 |
+| T249 | [앱에 필요한 DB 권한을 역할 하나로 정하고 BFF 테스트를 그 권한으로 돌린다](T249-app-database-role.md) | 높음 | ✅ 완료 |
 | T250 | [세션 폐기 명령은 저장된 사용자 id로 세션을 끊는다](T250-revoke-by-stored-user-id.md) | 높음 | ✅ 완료 |
 | T251 | [비밀값 검사가 이력에 더해진 모든 줄을 본다](T251-secret-scan-every-added-line.md) | 높음 | ✅ 완료 |

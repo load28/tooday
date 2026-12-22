@@ -24,7 +24,22 @@ const TEST_PG_TIMEOUTS = {
   queryResponseTimeoutMs: 30_000,
 };
 
-let shared: Promise<Kysely<DatabaseSchema>> | null = null;
+const APP_LOGIN = 'tooday_app_test';
+
+function appLoginUrl(): string {
+  const url = new URL(pgTestUrl);
+  url.username = APP_LOGIN;
+  return url.toString();
+}
+
+export const pgAppTestUrl: string = appLoginUrl();
+
+interface TestConnections {
+  owner: Kysely<DatabaseSchema>;
+  app: Kysely<DatabaseSchema>;
+}
+
+let shared: Promise<TestConnections> | null = null;
 
 /**
  * 파일 단위로 풀을 닫는다. 열린 연결이 남으면 러너가 끝나지 않는다. 이 모듈은 테스트 파일이
@@ -33,7 +48,10 @@ let shared: Promise<Kysely<DatabaseSchema>> | null = null;
 afterAll(async () => {
   const pending = shared;
   shared = null;
-  if (pending) await (await pending).destroy();
+  if (pending) {
+    const { owner, app } = await pending;
+    await Promise.all([owner.destroy(), app.destroy()]);
+  }
 });
 
 /** 테스트 DB가 없으면 같은 서버의 관리 DB(postgres)로 붙어 만든다. 서버가 없으면 실행 방법을 알려 주며 실패한다. */
@@ -62,29 +80,53 @@ async function ensureTestDatabase(url: string): Promise<void> {
   }
 }
 
-/**
- * 테스트 전용 — 실제 PostgreSQL 풀(여러 연결). 프로세스당 풀 하나를 공유하고(마이그레이션은 처음 한 번),
- * 테스트 간 격리는 TRUNCATE로 한다. 동시 트랜잭션이 별도 세션에서 돌아 advisory lock 직렬화 같은
- * 동시성 계약도 검증할 수 있다.
- */
-export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
-  const url = pgTestUrl;
+async function ensureAppLogin(owner: Kysely<DatabaseSchema>): Promise<void> {
+  const password = decodeURIComponent(new URL(pgTestUrl).password);
+  await sql`
+    do $$ begin
+      create role ${sql.ref(APP_LOGIN)};
+    exception when duplicate_object then null;
+    end $$
+  `.execute(owner);
+  await sql`alter role ${sql.ref(APP_LOGIN)} login password ${sql.lit(password)}`.execute(owner);
+  await sql`grant tooday_app to ${sql.ref(APP_LOGIN)}`.execute(owner);
+}
+
+function testConnections(): Promise<TestConnections> {
   shared ??= (async () => {
-    await ensureTestDatabase(url);
-    const migrator = createPostgresMigrationDatabase({ url, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
+    await ensureTestDatabase(pgTestUrl);
+    const migrator = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
     try {
       await migrateToLatest(migrator);
     } finally {
       await migrator.destroy();
     }
-    return createPostgresDatabase({ url, poolSize: 10, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
+    const connect = (url: string, poolSize: number) =>
+      createPostgresDatabase({ url, poolSize, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
+    const owner = connect(pgTestUrl, 2);
+    await ensureAppLogin(owner);
+    return { owner, app: connect(pgAppTestUrl, 10) };
   })();
-  const db = await shared;
-  await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(db);
-  return db;
+  return shared;
 }
 
-export async function storedAuditEvents(db: Kysely<DatabaseSchema>): Promise<AuditEvent[]> {
+export async function ownerDatabase(): Promise<Kysely<DatabaseSchema>> {
+  return (await testConnections()).owner;
+}
+
+/**
+ * 테스트 전용 — 앱 역할(tooday_app)의 권한만 가진 실제 PostgreSQL 풀(여러 연결). 연결은 프로세스에서 함께 쓰고
+ * (마이그레이션은 처음 한 번), 테스트 간 격리는 소유자 연결의 TRUNCATE로 한다. 동시 트랜잭션이 별도 세션에서 돌아
+ * advisory lock 직렬화 같은 동시성 계약도 검증할 수 있다.
+ */
+export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
+  const { owner, app } = await testConnections();
+  await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(owner);
+  return app;
+}
+
+export async function storedAuditEvents(): Promise<AuditEvent[]> {
+  const db = await ownerDatabase();
   return db
     .selectFrom('audit_events')
     .select(['event', 'user_id as userId', 'request_id as requestId'])
@@ -93,10 +135,10 @@ export async function storedAuditEvents(db: Kysely<DatabaseSchema>): Promise<Aud
 }
 
 async function withFailingTrigger<T>(
-  db: Kysely<DatabaseSchema>,
   { trigger, message }: { trigger: RawBuilder<unknown>; message: string },
   run: () => Promise<T>,
 ): Promise<T> {
+  const db = await ownerDatabase();
   await sql`
     create function fail_write() returns trigger language plpgsql
     as $$ begin raise exception ${sql.lit(message)}; end $$
@@ -109,21 +151,17 @@ async function withFailingTrigger<T>(
   }
 }
 
-export function withFailingUserUpdate<T>(
-  db: Kysely<DatabaseSchema>,
-  column: 'password_hash' | 'sessions_valid_after',
-  run: () => Promise<T>,
-): Promise<T> {
+export function withFailingUserUpdate<T>(column: 'password_hash' | 'sessions_valid_after', run: () => Promise<T>): Promise<T> {
   const trigger = sql`trigger fail_write before update of ${sql.ref(column)} on users`;
-  return withFailingTrigger(db, { trigger, message: 'injected users update failure' }, run);
+  return withFailingTrigger({ trigger, message: 'injected users update failure' }, run);
 }
 
-export function withFailingAuditInsert<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
+export function withFailingAuditInsert<T>(run: () => Promise<T>): Promise<T> {
   const trigger = sql`trigger fail_write before insert on audit_events`;
-  return withFailingTrigger(db, { trigger, message: 'injected audit insert failure' }, run);
+  return withFailingTrigger({ trigger, message: 'injected audit insert failure' }, run);
 }
 
-export function withFailingUserCommit<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
+export function withFailingUserCommit<T>(run: () => Promise<T>): Promise<T> {
   const trigger = sql`constraint trigger fail_write after insert or update or delete on users deferrable initially deferred`;
-  return withFailingTrigger(db, { trigger, message: 'injected commit failure' }, run);
+  return withFailingTrigger({ trigger, message: 'injected commit failure' }, run);
 }

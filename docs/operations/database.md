@@ -21,6 +21,25 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5000 | 풀에서 연결을 얻기까지 기다리는 상한 |
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
 
+## 앱의 권한 (T249)
+
+마이그레이션 `0012_app_role`이 앱에 필요한 권한만 가진 역할 `tooday_app`을 만든다. 이 역할로는 로그인할 수 없다. 앱이 쓸 로그인 계정을 이 역할에 넣어 쓴다.
+
+**아직 운영의 앱은 이 역할을 쓰지 않는다.** 앱과 마이그레이션 Job이 같은 `DATABASE_URL`(RDS 마스터, 모든 표의 소유자)로 붙는다. 지금 이 권한으로 붙는 것은 BFF 테스트뿐이다.
+
+| 표 | 권한 |
+| --- | --- |
+| `users`, `projects`, `tasks` | SELECT, INSERT, UPDATE, DELETE |
+| `refresh_tokens` | SELECT, INSERT, UPDATE, DELETE, TRUNCATE |
+| `sync_counters` | SELECT, INSERT, UPDATE |
+| `audit_events` | INSERT |
+| `kysely_migration` | SELECT |
+| `kysely_migration_lock` | 없음 |
+
+- 스키마 `public`에는 USAGE만 있다. 표를 만들거나 바꾸거나 지울 수 없고, 감사 기록은 넣기만 하고 읽거나 고칠 수 없다.
+- `projects`의 UPDATE는 정리 작업의 `for update`가, `refresh_tokens`의 TRUNCATE는 PostgreSQL 세션 저장소에서 모든 사용자를 끊는 폐기(`revoke-sessions --all-users`)가, `kysely_migration`의 SELECT는 기동 때 빠진 마이그레이션을 찾는 검사가 쓴다.
+- 역할은 DB가 아니라 서버(클러스터)에 하나다. `pg_dump`로 DB 하나만 다른 서버에 옮길 때는 받는 서버에 이 역할을 먼저 만들어야 GRANT가 들어간다.
+
 ## RDS Proxy
 
 Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.

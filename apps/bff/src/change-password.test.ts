@@ -237,10 +237,10 @@ describe.skipIf(!redisTestUrl)('비밀번호 변경이 중간에 실패할 때 �
 
   for (const column of ['password_hash', 'sessions_valid_after'] as const) {
     it(`PostgreSQL이 ${column} 쓰기에서 실패하면 500이고, 옛 비밀번호와 옛 세션이 그대로다`, async () => {
-      const { db, a, b } = await cluster();
+      const { a, b } = await cluster();
       const { mine, other } = await twoDevicesFiveSecondsAgo({ a, b });
 
-      const res = await withFailingUserUpdate(db, column, () => a.changePassword(mine));
+      const res = await withFailingUserUpdate(column, () => a.changePassword(mine));
 
       expect(res.status).toBe(500);
       expect(await loginStatuses(b)).toEqual({ oldPassword: 200, newPassword: 401 });
@@ -413,7 +413,7 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
       tasks: [{ title: task.title }],
     });
     expect(a.messages).not.toContain('auth_account_deleted');
-    expect((await storedAuditEvents(db)).map((row) => row.event)).toEqual([
+    expect((await storedAuditEvents()).map((row) => row.event)).toEqual([
       'auth_signup',
       'auth_password_changed',
       'auth_account_delete_started',
