@@ -29,33 +29,17 @@ jobs:
           unzip -o terraform.zip terraform
           sudo install -m 0755 terraform /usr/local/bin/terraform
       - run: terraform init -backend=false -lockfile=readonly -input=false
-      - name: policy in the plan of the module
+      - name: module outputs
+        run: grep -A3 '^output' .terraform/modules/external_secrets_identity/outputs.tf
+      - name: references in the plan configuration
         run: |
           show() {
-            terraform test -json -verbose -filter=tests/tmp.tftest.hcl > "$RUNNER_TEMP/out.json" || true
-            jq -c 'select(.type=="diagnostic" and .["@level"]=="error")|.diagnostic|[.summary,.detail]' "$RUNNER_TEMP/out.json" | head -5
-            jq -c 'select(.type=="test_plan")|.test_plan|keys' "$RUNNER_TEMP/out.json"
-            jq -r 'select(.type=="test_plan")|.test_plan.resource_changes[]|select(.address|startswith("module.external_secrets_identity.aws_iam_policy"))|.address, .change.after.policy' "$RUNNER_TEMP/out.json"
+            terraform test -json -verbose -filter=tests/database_secrets.tftest.hcl > "$RUNNER_TEMP/out.json"
+            jq -r .type "$RUNNER_TEMP/out.json" | sort | uniq -c
+            jq -c '.. | objects | select(has("external_secrets_secrets_manager_arns")) | .external_secrets_secrets_manager_arns' "$RUNNER_TEMP/out.json" | sort -u
           }
-          awk '/^override_resource/{exit} {print}' tests/container_logs.tftest.hcl > tests/tmp.tftest.hcl
-          cat >> tests/tmp.tftest.hcl <<'T'
-          override_resource {
-            target          = aws_secretsmanager_secret.bff
-            override_during = plan
-            values = { arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:app" }
-          }
-          override_resource {
-            target          = aws_secretsmanager_secret.bff_migrate
-            override_during = plan
-            values = { arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:migrate" }
-          }
-          run "policy" {
-            command = plan
-            plan_options {
-              target = [module.external_secrets_identity]
-            }
-          }
-          T
-          echo "== PR"; show
+          sed -i 's/^  command = apply$/  command = plan/' tests/database_secrets.tftest.hcl
+          echo "== PR"; show || true
           sed -i 's/, aws_secretsmanager_secret.bff_migrate.arn\]/]/' main.tf
-          echo "== without the new secret"; show
+          grep -n external_secrets_secrets_manager_arns main.tf
+          echo "== without the new secret"; show || true
