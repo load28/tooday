@@ -135,9 +135,7 @@ CI가 이 나눔을 지킨다.
 
 - `scripts/ci/check-workload-secrets.ts`: 렌더한 production overlay에서 워크로드마다 비밀을 받는 자리 전체(모든 컨테이너와 initContainer의 환경, 볼륨, `imagePullSecrets`)가 정해 둔 목록과 같다. 워크로드나 비밀을 더하면 이 목록도 고친다.
 - `scripts/ci/production-images.test.ts`: `base`의 앱 컨테이너와 Job 컨테이너의 `env`·`envFrom`, 두 ExternalSecret이 읽는 이름, 로컬 클러스터의 두 비밀.
-- `terraform test`: 두 주소의 계정과 위치.
-
-External Secrets의 읽기 권한(`main.tf`의 ARN 목록)에 새 비밀이 들어 있는지는 지금 CI가 보지 않는다. 빠지면 ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
+- `terraform test`: 두 주소의 계정과 위치(`tests/database_secrets.tftest.hcl`), External Secrets가 읽을 수 있는 비밀(아래 "External Secrets의 AWS 권한" 절).
 
 **비밀이 하나였을 때(T253 전) 배포한 환경을 옮길 때**
 
@@ -154,6 +152,22 @@ External Secrets의 읽기 권한(`main.tf`의 ARN 목록)에 새 비밀이 들�
 
 - 이미지 태그만 되돌리면 할 일이 없다. 옛 앱도 `tooday_app_1`로 뜨고, 필요한 권한은 T249가 정한 권한 안에 있다. 다만 옛 이미지의 Job은 계정을 맞추지 않으므로 이때는 회전하지 않는다.
 - 매니페스트까지 되돌리면(T253 전체) Job이 `bff-secrets`로 돌아 앱의 계정으로 마이그레이션한다. 그래서 **먼저** `tooday/production/bff`의 `DATABASE_URL`을 `tooday/production/bff-migrate`의 값으로 바꾸고 `bff-secrets`를 새로 읽게 한 뒤 되돌린다. 바꾸지 않으면 밀린 마이그레이션이 있을 때 `permission denied`로 멈춘다.
+
+### External Secrets의 AWS 권한 (T255)
+
+External Secrets의 역할은 위 두 비밀의 `secretsmanager:GetSecretValue`만 할 수 있다. 역할, 정책, Pod Identity 연결을 모두 `deploy/terraform/external-secrets.tf`에 직접 적는다.
+`terraform test`는 이 정책의 문장 전체를, `deploy/k8s/overlays/production/external-secret.yaml`이 읽는 비밀의 ARN과 비교한다. 한쪽에만 비밀을 더하면 실패한다.
+
+- **비밀을 더할 때** 고칠 곳은 `secrets.tf`(비밀), `external-secrets.tf`(읽기 권한), overlay의 `external-secret.yaml`이고, 테스트 둘(`tests/external_secrets.tftest.hcl`, `scripts/ci/production-images.test.ts`)의 비밀 목록도 함께 고친다.
+- **다음을 쓰려면 권한을 더해야 한다.** `dataFrom.find`, `metadataPolicy: Fetch`, `PushSecret`은 `GetSecretValue`가 아닌 API도 부른다. 비밀을 고객 관리 키로 암호화하면 그 키의 `kms:Decrypt`가 필요하다.
+- **External Secrets 차트를 올릴 때** 비밀을 읽으며 부르는 API가 그대로인지 그 버전의 소스에서 확인한다. 지금 버전(3.0.0)에서 확인한 내용은 [T255](../tasks/T255-external-secrets-read-policy.md)에 있다.
+- **권한이 모자라면** ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
+- **실제 AWS에서는 확인하지 못했다.** 첫 배포에서 `kubectl get externalsecret -n tooday`로 두 ExternalSecret이 Ready인지 본다.
+- **aws 공급자를 올린 뒤** 이 테스트가 속성 목록에서 실패하면, 늘어난 속성이 권한을 바꾸는지 보고 아니면 목록에 적는다. 역할, 정책, 연결, 두 비밀에 값이 있는 속성을 모두 비교하기 때문이다.
+- **지금 CI가 보지 않는 것**
+  - 이 역할에 다른 자원이나 콘솔로 정책을 하나 더 붙이는 것.
+  - `external-secret.yaml`이 아닌 파일에 더한 ExternalSecret.
+  - `deploy/k8s/cluster/cluster-secret-store.yaml`. 여기에 `prefix`를 넣으면 읽는 비밀의 이름이, `role`을 넣으면 필요한 권한이 달라진다.
 
 ## 클러스터 애드온 차트 버전 (T222)
 

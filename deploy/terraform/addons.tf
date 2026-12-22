@@ -27,7 +27,7 @@ resource "helm_release" "aws_load_balancer_controller" {
 
 resource "helm_release" "external_secrets" {
   name             = "external-secrets"
-  namespace        = "external-secrets"
+  namespace        = local.external_secrets.namespace
   create_namespace = true
   repository       = "https://charts.external-secrets.io"
   chart            = "external-secrets"
@@ -36,11 +36,11 @@ resource "helm_release" "external_secrets" {
   values = [yamlencode({
     serviceAccount = {
       create = true
-      name   = "external-secrets"
+      name   = local.external_secrets.service_account
     }
   })]
 
-  depends_on = [module.external_secrets_identity]
+  depends_on = [aws_iam_role_policy.external_secrets_read, aws_eks_pod_identity_association.external_secrets]
 }
 
 resource "helm_release" "metrics_server" {
