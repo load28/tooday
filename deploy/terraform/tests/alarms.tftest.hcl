@@ -1,6 +1,6 @@
 variables {
   web_origin              = "https://app.example.com"
-  operations_alert_emails = ["operator@example.com"]
+  operations_alert_emails = ["first@example.com", "second@example.com"]
 }
 
 provider "aws" {
@@ -92,6 +92,8 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       threshold           = aws_cloudwatch_metric_alarm.audit_retention_overdue.threshold
       treat_missing_data  = aws_cloudwatch_metric_alarm.audit_retention_overdue.treat_missing_data
       evaluation_window   = aws_cloudwatch_metric_alarm.audit_retention_overdue.evaluation_window
+      every_day_counts    = aws_cloudwatch_metric_alarm.audit_retention_overdue.datapoints_to_alarm == null
+      whole_metric        = aws_cloudwatch_metric_alarm.audit_retention_overdue.dimensions == null
       actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled != false
       alarm_actions       = aws_cloudwatch_metric_alarm.audit_retention_overdue.alarm_actions
       ok_actions          = aws_cloudwatch_metric_alarm.audit_retention_overdue.ok_actions
@@ -106,6 +108,8 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       threshold           = 1
       treat_missing_data  = "breaching"
       evaluation_window   = tolist([{ wall_clock_window = tolist([{ timezone = "UTC" }]) }])
+      every_day_counts    = true
+      whole_metric        = true
       actions_enabled     = true
       alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
       ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
@@ -134,7 +138,8 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       for key, subscription in aws_sns_topic_subscription.operations_alerts_email :
       key => [subscription.topic_arn, subscription.protocol, subscription.endpoint]
       } == {
-      "operator@example.com" = [aws_sns_topic.operations_alerts.arn, "email", "operator@example.com"]
+      "first@example.com"  = [aws_sns_topic.operations_alerts.arn, "email", "first@example.com"]
+      "second@example.com" = [aws_sns_topic.operations_alerts.arn, "email", "second@example.com"]
     }
     error_message = "받을 메일 주소마다 구독이 하나씩 있어야 한다."
   }
