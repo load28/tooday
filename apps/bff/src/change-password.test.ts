@@ -62,7 +62,7 @@ async function cluster() {
       logger,
       rateLimiters: { memory: limiter, open: limiter },
     });
-    const post = (procedure: string, input: unknown, accessToken?: string) =>
+    const post = async (procedure: string, input: unknown, accessToken?: string) =>
       app.request(`${TRPC_ENDPOINT}/${procedure}`, {
         method: 'POST',
         headers: {

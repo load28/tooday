@@ -18,7 +18,7 @@ main 41e5e02의 `changePassword`(`apps/bff/src/modules/auth/router.ts:169`)는 `
 1. `UserStore` 포트에서 `updatePassword`를 없애고 `replacePassword`를 두었다. 비밀번호만 바꾸는 메서드가 없으므로 호출하는 쪽이 한쪽만 바꿀 수 없다.
    저장한 무효화 시각(`SessionCutoff`)을 돌려준다. 이 타입은 캐시 파일에서 포트로 옮겨 `getSessionCutoff`와 함께 쓴다.
 2. PostgreSQL 저장소는 두 칸을 UPDATE 한 문장으로 쓴다. PostgreSQL은 BEGIN 없이 실행한 문장 하나를 트랜잭션 하나로 다루므로
-   ([Transactions](https://www.postgresql.org/docs/16/tutorial-transactions.html)) 둘 다 바뀌거나 둘 다 그대로다.
+   ([PostgreSQL 16 문서 원문](https://github.com/postgres/postgres/blob/REL_16_STABLE/doc/src/sgml/advanced.sgml#L240-L247)) 둘 다 바뀌거나 둘 다 그대로다.
 3. 무효화 시각은 해시가 끝난 뒤 앱 시계로 정한다. 해시를 기다리는 동안 옛 비밀번호로 만든 세션도 이 시각보다 이르게 하기 위해서다.
    DB의 `now()`는 쓰지 않는다. 비교하는 `iat`와 세션 생성 시각이 앱 시계라, DB 시계가 앞서면 바로 뒤에 발급한 새 세션이 거부된다.
 4. 메모리 저장소도 해시를 기다린 뒤 두 값을 이어서 쓴다.
