@@ -72,11 +72,13 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       pattern        = aws_cloudwatch_log_metric_filter.audit_retention_finished.pattern
       value          = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].value
       default_value  = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].default_value
+      unit           = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].unit
       } == {
       log_group_name = "/tooday-production/containers"
       pattern        = "{ $.message = \"audit_events_pruned\" }"
       value          = "1"
       default_value  = "0"
+      unit           = "None"
     }
     error_message = "지표가 로그 그룹의 audit_events_pruned 줄을 세지 않는다."
   }
@@ -156,12 +158,19 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       }) :
       name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
       } == {
-      "first@example.com"  = toset(["arn", "confirmation_timeout_in_minutes", "endpoint", "id", "owner_id", "protocol", "region", "topic_arn"])
-      "second@example.com" = toset(["arn", "confirmation_timeout_in_minutes", "endpoint", "id", "owner_id", "protocol", "region", "topic_arn"])
-      topic                = toset(["arn", "id", "name", "region"])
-      topic_policy         = toset(["arn", "id", "owner", "policy", "region"])
-      metric_filter        = toset(["id", "log_group_name", "metric_transformation", "name", "pattern", "region"])
-      alarm                = toset(["alarm_actions", "alarm_description", "alarm_name", "arn"])
+      "first@example.com"  = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      "second@example.com" = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      topic = toset([
+        "arn", "beginning_archive_time", "fifo_throughput_scope", "id", "maximum_message_size", "name", "name_prefix", "owner",
+        "policy", "region", "signature_version", "tracing_config",
+      ])
+      topic_policy  = toset(["arn", "id", "owner", "policy", "region"])
+      metric_filter = toset(["id", "log_group_name", "metric_transformation", "name", "pattern", "region"])
+      alarm = toset([
+        "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "evaluate_low_sample_count_percentiles",
+        "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
+        "threshold", "treat_missing_data", "warm_up_configuration",
+      ])
     }
     error_message = "알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 알림이 막히지 않는 속성이면 이 목록에 적는다"
   }
