@@ -76,7 +76,8 @@ scripts/local-cluster.sh down
    terraform plan -out tfplan && terraform apply tfplan
    aws eks update-kubeconfig --name "$(terraform output -raw cluster_name)" --region "$(terraform output -raw region)"
    ```
-   비용이 드는 리소스: EKS 컨트롤 플레인, NAT 게이트웨이 3개, RDS(Multi-AZ), ElastiCache 2노드, 노드 그룹.
+   비용이 드는 리소스: EKS 컨트롤 플레인, NAT 게이트웨이 3개, RDS(Multi-AZ), ElastiCache 2노드, 노드 그룹,
+   CloudWatch Logs(컨테이너 로그를 모으고 보관하고 조회한 양). 로그가 NAT 게이트웨이를 지나는 양에도 비용이 붙는다.
 3. **자리표시자**: `deploy/k8s/overlays/production`의 `<ACCOUNT_ID>`·`<REGION>`·`<WEB_HOST>`·`<API_HOST>`·
    `<VPC_CIDR>`·`<ACM_CERTIFICATE_ARN>`·`<ALB_ACCESS_LOG_BUCKET>`(= `terraform output alb_access_log_bucket`)을
    Terraform 출력과 도메인 값으로 바꿔 커밋한다.
@@ -96,7 +97,7 @@ scripts/local-cluster.sh down
 
 ## 클러스터 애드온 차트 버전 (T222)
 
-Terraform의 `helm_release`(ALB 컨트롤러·External Secrets·metrics-server·Argo CD)는 모두 정확한 차트 버전으로 설치한다.
+Terraform의 `helm_release`(ALB 컨트롤러·External Secrets·metrics-server·Argo CD·Fluent Bit)는 모두 정확한 차트 버전으로 설치한다.
 helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`~1.2.3`·`>=1` 같은 값이면 그 제약을 만족하는 버전을 apply할 때마다 고른다.
 정확한 버전은 `addons.tf`의 local `chart_version_pattern`(semver.org의 SemVer 2 정규식)에 맞는 문자열이다. 앞뒤 공백·`v` 접두·범위·와일드카드는 맞지 않는다.
 
@@ -112,7 +113,7 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
   `useChartVersion`). 예를 들어 `deploy/terraform/metrics-server/`가 생기면 metrics-server 릴리스의 `version`이 조용히 무시된다. 정책은 이 경우를 보지 않는다.
 - 그 밖에 보지 않는 것: 하위 모듈의 `helm_release`(지금 없다), 차트 서명·digest(`verify`를 쓰지 않는다), 클러스터 쿠버네티스 버전과 맞는지,
   그 버전이 저장소 index에 실제로 있는지. index에 같은 문자열이 없으면 Helm은 그 값을 `=` 제약으로 풀고, SemVer 우선순위는 빌드 메타데이터를
-  무시하므로 `1.2.3+b1` 같은 다른 빌드가 깔릴 수 있다(helm v3.20.2 `pkg/repo/index.go` 183~223행, semver.org 10항). 지금 네 값은 index에 정확히 있다.
+  무시하므로 `1.2.3+b1` 같은 다른 빌드가 깔릴 수 있다(helm v3.20.2 `pkg/repo/index.go` 183~223행, semver.org 10항). 지금 `index.yaml`을 쓰는 네 값은 index에 정확히 있다. Fluent Bit는 OCI 저장소라 index가 없고 차트 버전이 곧 태그다.
 - 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
   `kubernetes_version`(지금 1.37)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에,
   metrics-server는 [T229](../tasks/T229-metrics-server-0-9-upgrade.md)에 있다.
@@ -250,7 +251,7 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 Argo CD 차트는 태그를 `app.kubernetes.io/version` 라벨에도 쓴다. 라벨에 쓸 수 없는 글자를 `-`로 바꾸고 63자로 잘라 `v3.6.7-sha256-a7a33ec4…`로 보인다(`templates/_common.tpl`).
 이 값을 처음 적용할 때와 다이제스트를 바꿀 때 Argo CD Pod 전부와 metrics-server Pod가 한 번 다시 뜬다. Dex Pod는 init 컨테이너가 Argo CD 이미지를 쓰고, 이미지가 그대로인 Redis Pod도 라벨이 Pod 템플릿에 들어가 다시 뜬다. Service와 Deployment의 셀렉터는 이 라벨을 쓰지 않는다.
 
-확인하지 않는 것: 다이제스트를 적을 때 이미 바뀐 태그였는지(서명을 확인하지 않는다), Dex·Redis 이미지와 ALB 컨트롤러·External Secrets 이미지(차트가 고른 태그 그대로다), 클러스터에 실제로 뜬 이미지, 로컬 클러스터의 이미지.
+확인하지 않는 것: 다이제스트를 적을 때 이미 바뀐 태그였는지(서명을 확인하지 않는다), Dex·Redis 이미지와 ALB 컨트롤러·External Secrets·Fluent Bit 이미지(차트가 고른 태그 그대로다), 클러스터에 실제로 뜬 이미지, 로컬 클러스터의 이미지.
 검사는 Argo CD 차트의 저장소를 `global.image.repository`에서만 읽는다. 템플릿은 컴포넌트별 `image.repository`·`image.tag`의 기본값이 있으면 그것을 먼저 쓴다. 차트 10.20.12에서는 Argo CD 이미지를 쓰는 컴포넌트의 두 값이 모두 비어 있다. 차트를 바꿀 때 사람이 확인한다.
 레지스트리에서 그 이미지가 지워지면 새 노드는 받지 못한다.
 
@@ -306,8 +307,9 @@ tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네
 1. EKS 릴리스 달력(위 절의 고정 원본)에서 표준 지원 중이다.
 2. 지금 Argo CD 마이너의 Tested versions 표(argo-cd `docs/operator-manual/tested-kubernetes-versions.md`, 지금 설치한 태그)의 행에 있다.
 3. 애드온 차트(AWS Load Balancer Controller·External Secrets Operator·metrics-server)의 프로젝트 문서 호환표와 차트 `kubeVersion`이 허용한다.
+   Fluent Bit 차트(`fluent-bit-collector`)는 호환표도 `kubeVersion`도 없으므로 그 버전의 임시 클러스터에서 로그가 모이는지 확인한다(1.37의 결과는 [T239](../tasks/T239-container-logs-to-cloudwatch.md)).
 4. helm 공급자(`deploy/terraform/.terraform.lock.hcl`)가 담은 Helm의 지원 범위(Helm 문서 "Version Support Policy") 안이다. 1~3을 만족하는 버전이 범위 밖이고
-   그 버전을 범위에 넣는 공급자 릴리스가 없으면, 그 공급자로 그 버전의 임시 클러스터에 네 차트를 설치하고 그중 하나 이상을 값을 바꿔 업그레이드해 통과했을 때만 고르고 결과를 태스크 문서에 남긴다.
+   그 버전을 범위에 넣는 공급자 릴리스가 없으면, 그 공급자로 그 버전의 임시 클러스터에 다섯 차트를 설치하고 그중 하나 이상을 값을 바꿔 업그레이드해 통과했을 때만 고르고 결과를 태스크 문서에 남긴다.
    임시 클러스터에는 AWS가 없으므로 AWS Load Balancer Controller의 통과 기준은 API 서버가 차트 객체를 받아들이는 것까지다.
    1~3을 먼저 보는 이유는 그 구성요소들은 클러스터 안에서 계속 돌지만 공급자는 apply할 때만 도는 클라이언트이기 때문이다.
    지금 공급자 3.3.0은 Helm 3.20.2를 담아(terraform-provider-helm v3.3.0 `go.mod`) 범위가 1.32~1.35이고 1.37은 범위 밖이라, 실측 결과를 [T230](../tasks/T230-kubernetes-1-37-upgrade.md)에 남겼다.
@@ -445,6 +447,77 @@ DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
   `deploy/terraform/tests/alb_access_logs.tftest.hcl`이 `terraform test`로 고정한다. 실제 aws provider를 가짜 키로 쓰고 target·override로
   AWS를 부르지 않는다. provider가 만든 JSON을 비교할 뿐, AWS가 정책을 어떻게 평가하는지는 보지 않는다(T208).
 
+## 컨테이너 로그 (T239)
+
+`tooday` 네임스페이스 컨테이너(BFF·웹·마이그레이션)의 표준 출력과 표준 오류를 CloudWatch Logs 로그 그룹 하나에 모은다. Pod나 노드가 사라져도 보관 기간 동안 남는다.
+
+```
+BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─▶ Fluent Bit(노드마다 하나, kube-system)
+                                                              │ 노드 디스크 버퍼(최대 500M)
+                                                              ▼ HTTPS
+                          CloudWatch Logs /tooday-<environment>/containers, 스트림 tooday.<Pod>.<컨테이너>
+```
+
+- **설정 위치**: 로그 그룹과 권한은 `deploy/terraform/container-logs.tf`, 수집기 릴리스는 `addons.tf`의 `fluent_bit_collector`, 수집기 설정은 `fluent-bit-collector-values.yaml`이다.
+  그룹 이름은 `terraform output container_log_group`이 알려 준다. 조회 방법은 [침해 대응 런북 4절](../security/incident-response.md#4-로그에서-이벤트-찾기)에 있다. 로컬 kind에는 수집기를 띄우지 않는다.
+- **레코드 모양**: 앱이 찍은 JSON 줄은 그 JSON 그대로 들어간다. JSON 객체가 아닌 줄은 `log`에 원문이, `stream`에 `stdout`이나 `stderr`가 들어간다. 이벤트 시각은 노드가 그 줄을 적은 시각이다.
+  한글은 저장된 원문(`@message`)에 `\uXXXX`로 들어간다. JSON 객체 뒤에 다른 글자가 붙은 줄은 객체만 남고 뒤 글자는 버려진다. 로그를 잰 111개 상황에서 `{`로 시작한 줄 366개에는 그런 꼴이 없었다.
+- **보관**: 120일(`container_log_retention_days`) 뒤 CloudWatch Logs가 지운다. ALB 액세스 로그와 같은 하한(연속한 3개월의 최장 92일)을 따르고, CloudWatch Logs는 정해진 일수만 받아서 그 가운데 92 이상인 가장 작은 값을 쓴다.
+  기한이 지난 로그는 보통 72시간 안에 지워지고 더 걸릴 수도 있다(PutRetentionPolicy API). 저장은 서비스 기본 암호화, 전송은 TLS다. 고객 관리 KMS 키는 쓰지 않는다.
+- **권한**: 수집기는 이 그룹에 스트림을 만들고 쓰는 것만 할 수 있다(Pod Identity 역할의 `logs:CreateLogStream`·`logs:PutLogEvents`). 그룹을 만들거나 지우거나 읽거나 보관 기간을 바꾸지 못한다.
+  쿠버네티스 API 토큰과 권한은 없고, 노드에서는 두 로그 폴더를 읽기 전용으로 보고 자기 버퍼 폴더(`/var/fluent-bit/data`)에만 쓴다. 로그를 읽는 것은 계정의 IAM 권한으로만 한다.
+- **담기는 것**: BFF 보안 이벤트의 IP·`userId`·`emailHash`·`origin`, 요청 로그의 경로(쿼리 문자열 없음)·상태·시간, 운영 로그와 오류의 문구·스택이다. IP와 `userId`는 개인정보로 다룬다.
+  요청한 사람이 고른 글자도 남는다. 허용되지 않은 출처를 막은 이벤트(`forbidden_origin`)의 `origin`, 형식이 맞으면 그대로 이어받는 `X-Request-Id` 값(`requestId`), 요청 경로, 오류 문구에 실린 id가 그렇다. 오류 문구에는 설정 파일의 경로도 남을 수 있다. 비밀번호·토큰·쿠키·원문 이메일·사용자 이름·태스크 제목·프로젝트 이름은 정해 둔 111개 상황을 재서 하나도 남지 않는 것을 확인했다.
+  계정을 지운 사용자의 `userId`와 IP도 보관 기간 동안 남는다.
+  로그를 찍는 라이브러리를 더하거나 올리면 다시 잰다(방법과 결과는 [T239](../tasks/T239-container-logs-to-cloudwatch.md)). 비밀값이 나오면 수집기에서 거르지 않고 찍는 쪽을 고친다. 노드 파일과 `kubectl logs`에는 그대로 남기 때문이다.
+- **지울 때**: 로그 그룹은 삭제 보호가 켜져 있다. `deletion_protection_enabled = false`를 먼저 apply한 뒤 지운다. 인자를 빼는 것으로는 꺼지지 않는다(aws provider `aws_cloudwatch_log_group` 문서).
+
+### 수집이 멈췄을 때
+
+앱은 수집기를 부르지 않으므로 수집이 멈춰도 요청 처리에는 영향이 없다. 로그는 노드 파일에 쌓이고, 수집기가 다시 뜨면 읽던 자리부터 이어 보낸다.
+노드 파일은 컨테이너마다 10Mi 파일 5개까지만 남고(kubelet 기본값) Pod가 지워지면 함께 없어지므로, 멈춘 동안 그보다 많이 찍거나 지워진 Pod의 로그는 잃는다.
+
+**수집기 Pod가 Ready여도 전송은 막혀 있을 수 있다.** 상태 검사(`/api/v2/health`)는 재시도 중인 묶음을 실패로 세지 않고, 수집기는 포기하지 않고 계속 재시도한다(`retry_limit: no_limits`).
+
+| 상황 | 로그 | 수집기 Pod | 수집기 자신의 로그에 남는 문구 |
+| --- | --- | --- | --- |
+| AWS에 닿지 못함, 권한 거부, 요청 제한 | 버퍼에 두고 약 1분 안의 간격으로 계속 재시도한다(`scheduler.cap: 60`) | Ready | `failed to flush chunk … retry in … seconds` |
+| 버퍼 500M이 참 | 가장 오래된 묶음부터 버린다 | Ready | `evicted from output queue to make room` |
+| 로그 그룹이 없음 | 이미 쓰던 스트림마다 묶음 하나를 재시도 없이 버리고, 그 뒤 로그는 버퍼에 두고 계속 재시도한다. 그룹이 다시 생기면 보낸다 | Ready | ``Log Group … not found and `auto_create_group` disabled`` |
+| 로그 스트림이 지워짐 | 그 스트림으로 가던 묶음을 재시도 없이 버리고, 다음 묶음부터 스트림을 다시 만든다 | 60초에 5개를 넘게 버리면 NotReady | `Rejecting the chunk without retry` |
+
+모두 임시 클러스터에서 가짜 CloudWatch Logs 서버를 끄거나 그 오류를 답하게 해서 확인했다. 권한 거부·요청 제한·로그 그룹 없음은 90초 동안 쟀고, 실제 AWS의 응답은 아니다. NotReady가 되는 조건은 Fluent Bit 소스로 확인했다.
+
+- 모든 노드에서 멈춘 것은 로그 그룹의 지표 `IncomingLogEvents`가 끊기는 것으로 안다(아래 "경보 권장"). BFF는 probe 요청(5초·10초마다)도 로그로 남기므로 정상이면 끊기지 않는다.
+- 노드 하나만 막힌 것은 이 지표로 보이지 않는다. 의심되면 두 단계로 확인한다.
+  1. Logs Insights에서 BFF 스트림마다 마지막 로그가 도착한 시각을 보고, 떠 있는 BFF Pod의 노드(`kubectl get pods -n tooday -o wide`)와 비교한다. BFF Pod가 없는 노드는 이 방법으로 알 수 없다.
+     지워진 Pod의 스트림도 함께 나오므로, 떠 있는 Pod의 스트림만 본다.
+     ```
+     filter @logStream like /^tooday\.bff-.+\.bff$/
+     | stats max(@timestamp) as last by @logStream
+     | sort last asc
+     ```
+  2. 그 노드에 있는 수집기 Pod(`kubectl get pods -n kube-system -l app.kubernetes.io/name=fluent-bit-collector -o wide`)의 `kubectl logs`에서 위 표의 문구를 찾는다.
+
+### 확인한 것과 한계
+
+- **CI 고정**: 로그 그룹의 이름·클래스·보관·삭제 보호, 수집기 권한, Pod Identity 연결, 릴리스 버전, `fluent-bit-collector-values.yaml`의 값 전체(수집 설정, 읽는 폴더, 우선순위, 뜨는 노드, 자원)를 `deploy/terraform/tests/container_logs.tftest.hcl`이 `terraform test`로 고정한다.
+  두 가지는 보지 못한다. 하나는 `main.tf`가 수집기 역할에 다른 정책 문서를 넘기거나 더하는 것이다. 역할 모듈이 정책 내용을 출력하지 않는다.
+  다른 하나는 `addons.tf`의 릴리스가 `depends_on`으로 Pod Identity 연결을 기다리는 것이다. `terraform test`는 `depends_on`을 읽지 못한다. EKS는 연결이 있는 ServiceAccount의 Pod를 새로 띄울 때 자격 증명 설정을 넣으므로(EKS 사용자 가이드 "How EKS Pod Identity works"), 연결보다 먼저 뜬 수집기 Pod는 다시 띄워야 한다.
+  설정한 대로 로그가 모이는지는 CI가 보지 않는다. 쿠버네티스 1.37 임시 클러스터와 가짜 CloudWatch Logs 서버로 한 번 실측했다([T239](../tasks/T239-container-logs-to-cloudwatch.md)). 차트 버전이나 수집기 설정을 바꾸면 다시 실측한다.
+- **실제 AWS에서는 확인하지 못했다.** Pod Identity 자격 증명, IAM 판정, 실제 `PutLogEvents` 응답이 그렇다. 첫 배포 때 런북의 조회 예로 로그가 들어오는지 확인한다.
+- 전송이 막힌 상황은 3분, 노드 하나에 약 680MB까지만 쟀다. 그보다 긴 장애의 동작은 재지 않았다. 막힌 동안 수집기의 메모리 사용량이 한도(256Mi) 가까이 보이는 것은 버퍼 파일의 페이지 캐시 때문이고, 잰 범위에서는 재시작하지 않았다.
+- 디스크 버퍼는 CI 러너의 디스크에서만 쟀다. 노드의 EBS 볼륨처럼 더 느릴 수 있는 디스크에서 버퍼 쓰기가 밀리는 경우는 재지 않았다.
+- 최소 한 번 보내는 방식이라 같은 줄이 두 번 있을 수 있다. 노드가 갑자기 사라지면 아직 보내지 않은 줄을 잃는다.
+- JSON이 아닌 여러 줄 오류(웹의 스택)는 한 줄이 이벤트 하나로 나뉜다. 같은 스트림을 시각 순서로 이어 읽는다.
+- 새 로그 파일은 10초마다 찾는다(`refresh_interval`). 그보다 짧게 살다 지워진 Pod의 로그는 놓칠 수 있다.
+- 노드 하나만 막히거나 버퍼가 넘쳐 로그를 버리는 것을 자동으로 알리는 신호는 없다. 수집기의 지표(`fluentbit_output_retries_total`, `fluentbit_output_dropped_records_total`)에는 나오지만 지금은 지표를 모으는 곳이 없다.
+- 모으지 않는 것: `tooday` 밖의 컨테이너, 노드와 kubelet, `kubectl exec`로 실행한 명령의 출력. 웹은 화면을 준비하다 난 오류를 찍지 않는 경우가 있어, 500이 났어도 로그가 없을 수 있다.
+- 클러스터에서 `tooday`에 Pod를 띄울 수 있는 사람은 가짜 줄을 남길 수 있다. 계정에서 보관 기간이나 삭제 보호를 바꿀 권한이 있는 사람은 로그를 일찍 지울 수 있다.
+  삭제 보호가 로그 스트림을 하나씩 지우는 것까지 막는지는 AWS 문서에 분명하지 않다. API 문서(PutLogGroupDeletionProtection)는 "blocks all deletion operations"라고만 적는다.
+- 수집기의 상태·지표 포트(2020)는 클러스터 안에서 열려 있다. 로그 내용은 그 포트로 나가지 않는다.
+- 차트 서명과 수집기 이미지의 다이제스트는 확인하지 않는다.
+
 ## Redis
 
 - 클러스터 모드 비활성(단일 샤드). 리프레시 회전 Lua가 여러 키를 한 번에 다룬다(T063).
@@ -517,6 +590,7 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 
 ## 경보 권장
 
+- 컨테이너 로그가 끊김: `AWS/Logs`의 `IncomingLogEvents`(차원 `LogGroupName`, 통계 Sum)가 5분 동안 1 미만. 값이 없는 구간은 `breaching`으로 둔다(위 "컨테이너 로그" 절)
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),

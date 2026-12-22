@@ -46,6 +46,10 @@ override_module {
   target = module.external_secrets_identity
 }
 
+override_module {
+  target = module.container_log_collector_identity
+}
+
 mock_provider "random" {}
 
 run "exact_chart_version_plans" {

@@ -1,0 +1,74 @@
+rbac:
+  create: false
+
+serviceAccount:
+  automountToken: false
+
+priorityClassName: system-node-critical
+
+tolerations:
+  - operator: Exists
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+hostVolumes:
+  - name: container-logs
+    hostPath:
+      path: /var/log/containers
+      type: Directory
+    mountPath: /var/log/containers
+  - name: pod-logs
+    hostPath:
+      path: /var/log/pods
+      type: Directory
+    mountPath: /var/log/pods
+
+storage:
+  enabled: true
+
+config:
+  service:
+    log_level: info
+    http_listen: 0.0.0.0
+    health_check: true
+    storage.max_chunks_up: 32
+    scheduler.cap: 60
+
+  parsers:
+    - name: json-object
+      format: json
+
+  pipeline:
+    inputs:
+      - name: tail
+        alias: tooday-containers
+        path: /var/log/containers/*_tooday_*.log
+        tag_regex: (?<pod_name>[^_/]+)_tooday_(?<container_name>.+)-[0-9a-f]{64}\.log$
+        tag: <pod_name>.<container_name>
+        db: ${STORAGE_PATH}/tail.db
+        read_from_head: true
+        refresh_interval: 10
+        multiline.parser: cri
+        skip_long_lines: true
+        storage.type: filesystem
+
+    filters:
+      - name: parser
+        match: "*"
+        key_name: log
+        parser: json-object
+
+    outputs:
+      - name: cloudwatch_logs
+        alias: cloudwatch
+        match: "*"
+        region: ${LOG_REGION}
+        log_group_name: ${LOG_GROUP_NAME}
+        log_stream_prefix: tooday.
+        retry_limit: no_limits
+        storage.total_limit_size: 500M

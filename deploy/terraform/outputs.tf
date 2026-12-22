@@ -45,4 +45,9 @@ output "alb_access_log_bucket" {
   value       = aws_s3_bucket.alb_access_logs.bucket
 }
 
+output "container_log_group" {
+  description = "컨테이너 로그가 모이는 CloudWatch Logs 로그 그룹 이름(docs/security/incident-response.md 4절의 조회에 쓴다)"
+  value       = aws_cloudwatch_log_group.containers.name
+}
+
 data "aws_caller_identity" "current" {}
