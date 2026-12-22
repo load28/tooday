@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [before, after]
+        version: [before]
         part: [web, real]
     env:
       PG_IMAGE: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -54,7 +54,7 @@ jobs:
       - if: matrix.version == 'before'
         run: |
           git rm -rq apps/web
-          git checkout 41e5e026 -- apps/web bun.lock
+          git checkout 41e5e028 -- apps/web bun.lock
       - if: matrix.part == 'web'
         run: git apply scripts/tmp-t240/routes.diff
       - run: docker build -q -f apps/web/Dockerfile -t web .

@@ -56,12 +56,13 @@ M = [
  ('16b 스키마 결과 대신 원래 값을 돌려줌', [(PARSE, "return result.output;", "return value as v.InferOutput<TSchema>;")]),
 ]
 
+OUTPUT = pathlib.Path('apps/web/.vitest/json/output.json')
+
 def run():
+    OUTPUT.unlink(missing_ok=True)
     p = subprocess.run(['bun', 'run', '--cwd', 'apps/web', 'test', '--reporter=json', *TESTS], capture_output=True, text=True, timeout=240)
-    out = p.stdout
-    start = out.find('{"num')
-    if start < 0: return p.returncode, None, (out + p.stderr)[-1500:]
-    data = json.JSONDecoder().raw_decode(out[start:])[0]
+    if not OUTPUT.exists(): return p.returncode, None, (p.stdout + p.stderr)[-1500:]
+    data = json.loads(OUTPUT.read_text())
     failed = [(a['title'], (a['failureMessages'] or [''])[0].split('\n')[0][:160]) for f in data['testResults'] for a in f['assertionResults'] if a['status'] == 'failed']
     broken = [f['message'][:300] for f in data['testResults'] if f['status'] == 'failed' and not f['assertionResults']]
     return p.returncode, failed, broken
