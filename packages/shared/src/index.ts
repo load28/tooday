@@ -111,5 +111,6 @@ export {
   taskStatusSchema,
   updateTaskRequestSchema,
 } from './task';
+export { storableTextSchema } from './text';
 export type { User } from './user';
 export { userSchema } from './user';
