@@ -73,8 +73,13 @@ export const documentErrors = ({ expectedStatus, response, html, bffPublicUrl }:
 
 export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200);
 
+const killedExitCode = 137;
+
+export const describeExit = (exitCode: unknown): string =>
+  `종료 코드 ${String(exitCode)}${exitCode === killedExitCode ? ', SIGKILL로 강제 종료됐다' : ''}`;
+
 export const exitErrors = (exitCode: unknown): readonly string[] =>
-  exitCode === 0 ? [] : [`종료 코드가 0이어야 한다(지금: ${String(exitCode)})`];
+  exitCode === 0 ? [] : [`종료 코드가 0이어야 한다(지금: ${describeExit(exitCode)}). 이유는 아래 컨테이너 로그에 있다`];
 
 const jsonLine = (line: string): Fields | undefined => {
   try {

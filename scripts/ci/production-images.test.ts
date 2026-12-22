@@ -103,9 +103,14 @@ test('정적 파일은 200이고 공통 헤더가 모두 있어야 한다', () =
   expect(staticFileErrors(new Response(null))).toHaveLength(Object.keys(commonHeaders).length);
 });
 
-test.each([1, 137, undefined, Number.NaN])('종료 코드가 0이 아니면 실패한다: %p', (exitCode) => {
+test.each([
+  { exitCode: 1, now: '종료 코드 1' },
+  { exitCode: 137, now: '종료 코드 137, SIGKILL로 강제 종료됐다' },
+  { exitCode: undefined, now: '종료 코드 undefined' },
+  { exitCode: Number.NaN, now: '종료 코드 NaN' },
+])('종료 코드가 0이 아니면 실패한다: %j', ({ exitCode, now }) => {
   expect(exitErrors(0)).toEqual([]);
-  expect(exitErrors(exitCode)).toEqual([`종료 코드가 0이어야 한다(지금: ${exitCode})`]);
+  expect(exitErrors(exitCode)).toEqual([`종료 코드가 0이어야 한다(지금: ${now}). 이유는 아래 컨테이너 로그에 있다`]);
 });
 
 describe('웹 로그', () => {

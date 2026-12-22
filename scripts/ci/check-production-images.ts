@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   bffServer,
   containerLimits,
+  describeExit,
   documentErrors,
   exitErrors,
   migrateCommand,
@@ -73,10 +74,12 @@ const waitUntilReady = async (name: string, server: Server): Promise<Response> =
     if (response instanceof Response && response.status === 200) return response;
     last = response instanceof Response ? `HTTP ${response.status}` : response.message;
     const { Running, ExitCode } = stateOf(name);
-    if (Running !== true) throw new Error(`${url}이 200을 주기 전에 컨테이너가 끝났다(종료 코드 ${String(ExitCode)})`);
+    if (Running !== true) {
+      throw new Error(`${url}: 200을 받기 전에 컨테이너가 끝났다(${describeExit(ExitCode)}). 이유는 아래 컨테이너 로그에 있다`);
+    }
     await Bun.sleep(readyPollMs);
   }
-  throw new Error(`${url}이 ${readyTimeoutMs / 1000}초 안에 200을 주지 않았다(마지막: ${last})`);
+  throw new Error(`${url}: ${readyTimeoutMs / 1000}초 안에 200을 받지 못했다(마지막: ${last})`);
 };
 
 const openLogin = async (expectedStatus: number): Promise<Outcome> => {
@@ -111,7 +114,7 @@ const createdContainers = (): readonly string[] =>
 
 const printContainer = (name: string): void => {
   const { Status, ExitCode, OOMKilled } = stateOf(name);
-  console.log(`::group::${name}: ${String(Status)}, 종료 코드 ${String(ExitCode)}, OOMKilled ${String(OOMKilled)}`);
+  console.log(`::group::${name}: ${String(Status)}, ${describeExit(ExitCode)}, OOMKilled ${String(OOMKilled)}`);
   Bun.spawnSync(['docker', 'logs', name], { stdout: 'inherit', stderr: 'inherit', timeout: dockerTimeoutMs });
   console.log('::endgroup::');
 };
@@ -144,7 +147,7 @@ const stages: readonly Stage[] = [
     run: () => {
       start(migrate);
       const exitCode = Number(docker(['wait', migrate.name]).stdout);
-      return { saw: `종료 코드 ${exitCode}`, errors: exitErrors(exitCode) };
+      return { saw: describeExit(exitCode), errors: exitErrors(exitCode) };
     },
   },
   {
@@ -170,7 +173,7 @@ const stages: readonly Stage[] = [
       const startedAt = Date.now();
       const exitCode = stop(bff.name, bffServer);
       const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-      return { saw: `${seconds}초 뒤 종료 코드 ${String(exitCode)}`, errors: exitErrors(exitCode) };
+      return { saw: `${seconds}초 뒤 ${describeExit(exitCode)}`, errors: exitErrors(exitCode) };
     },
   },
   { name: 'BFF가 꺼져 있을 때 /login을 연다', run: () => openLogin(500) },
@@ -180,7 +183,7 @@ const stages: readonly Stage[] = [
       const exitCode = stop(web.name, webServer);
       const { stdout, stderr } = docker(['logs', web.name]);
       return {
-        saw: `ssr_route_failed 1줄(/_public), 웹 종료 코드 ${String(exitCode)}`,
+        saw: `ssr_route_failed 1줄(/_public), 웹 ${describeExit(exitCode)}`,
         errors: routeFailureErrors(`${stdout}\n${stderr}`, ['/_public']),
       };
     },
