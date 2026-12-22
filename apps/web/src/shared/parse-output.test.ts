@@ -37,7 +37,9 @@ describe('parseOutput (T240)', () => {
   });
 
   it('틀린 칸이 여럿이면 모두 적는다', () => {
-    expect(() => parseOutput('task', taskSchema, { ...task, date: 'x', version: 0 })).toThrow('date: iso_date, version: min_value');
+    expect(() => parseOutput('task', taskSchema, { ...task, date: 'x', version: 0 })).toThrow(
+      'date: iso_date, version: min_value',
+    );
   });
 
   it('값 전체가 틀리면 칸 대신 전체라고 적는다', () => {
