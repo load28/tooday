@@ -20,9 +20,7 @@ export async function blockAppLogin(db: Kysely<DatabaseSchema>, user: AppLoginNa
 
 export async function dropAppLogin(db: Kysely<DatabaseSchema>, user: AppLoginName): Promise<{ endedSessions: number }> {
   const blocked = await blockAppLogin(db, user);
-  await db.transaction().execute(async (tx) => {
-    await sql`drop owned by ${sql.id(user)}`.execute(tx);
-    await sql`drop role ${sql.id(user)}`.execute(tx);
-  });
+  await sql`drop owned by ${sql.id(user)}`.execute(db);
+  await sql`drop role ${sql.id(user)}`.execute(db);
   return blocked;
 }

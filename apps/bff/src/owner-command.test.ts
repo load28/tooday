@@ -59,6 +59,11 @@ const canConnect = async (user: string, password: string): Promise<boolean> => {
   }
 };
 
+const canLogIn = async (user: string): Promise<unknown[]> => {
+  const { rows } = await sql`select rolcanlogin from pg_roles where rolname = ${user}`.execute(await ownerDatabase());
+  return rows;
+};
+
 const dropRoles = async () => {
   const db = await ownerDatabase();
   for (const role of [leaked, current, MASTER]) {
@@ -152,8 +157,7 @@ describe('소유자 운영 명령', () => {
       ]);
       expect(exitCode).toBe(0);
       await expect(attacker.query('select 1')).rejects.toThrow();
-      const { rows } = await sql`select from pg_roles where rolname = ${leaked}`.execute(await ownerDatabase());
-      expect(rows).toEqual([]);
+      expect(await canLogIn(leaked)).toEqual([]);
       expect((await working.query('select count(*)::int as n from users')).rows).toEqual([{ n: 0 }]);
       await working.end();
       await ensureAppLogin(await ownerDatabase(), { user: leaked, password: 'again' });
@@ -195,11 +199,30 @@ describe('소유자 운영 명령', () => {
       ]);
       expect(exitCode).toBe(0);
       await expect(attacker.query('select 1')).rejects.toThrow();
+      expect(await canLogIn(current)).toEqual([{ rolcanlogin: false }]);
       expect(await canConnect(current, 'current')).toBe(false);
       expect(await canConnect(leaked, 'leaked')).toBe(true);
       await ensureAppLogin(await ownerDatabase(), { user: current, password: 'current' });
       expect(await canConnect(current, 'current')).toBe(true);
     });
+
+    it('끝나지 않는 세션이 있으면 계정을 지우지 않고 실패한다', async () => {
+      await createLogins(false);
+      const attacker = await connectAs(leaked, 'leaked');
+      const { rows } = await attacker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const signal = async (name: 'STOP' | 'CONT') =>
+        sql`copy (select 1) to program ${sql.lit(`cat > /dev/null; kill -${name} ${rows[0]?.pid}`)}`.execute(await ownerDatabase());
+      await signal('STOP');
+      try {
+        expect(await run(['drop-app-login', leaked])).toMatchObject({
+          exitCode: 1,
+          logs: [{ message: 'owner_command_failed', field_message: `${leaked}의 세션 1개가 끝나지 않았다` }],
+        });
+        expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
+      } finally {
+        await signal('CONT');
+      }
+    }, 20_000);
 
     it('없는 계정이면 실패한다', async () => {
       expect(await run(['drop-app-login', leaked])).toMatchObject({

@@ -2,15 +2,14 @@ import subprocess, re, sys
 C='src/platform/db/close-app-login.ts'; O='src/owner-command.ts'; A='src/platform/db/app-login.ts'
 M=[
  ('세션을 끝낸 뒤 grant',C,[("  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n",""),("  const remaining","  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n  const remaining")],None),
- ('트랜잭션 빼기',C,"  await db.transaction().execute(async (tx) => {","  await (async (tx) => {"),
  ('소유자 대신 앱의 주소로 붙기',O,"url: loadDatabaseUrl()","url: process.env.APP_DATABASE_URL ?? loadDatabaseUrl()"),
  ('nologin 빼기',C,"  await sql`alter role ${sql.id(user)} nologin`.execute(db);\n",""),
  ('grant 빼기',C,"  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n",""),
  ('세션을 끝내지 않기',C,"select pg_terminate_backend(pid, ${sql.lit(SESSION_END_TIMEOUT_MS)}) as ended","select true as ended"),
  ('모든 앱 계정의 세션 끝내기',C,"where usename = ${user}","where usename like 'tooday_app%'"),
  ('끝나지 않은 세션 무시',C,"  if (remaining > 0) throw","  if (remaining < 0) throw"),
- ('drop owned 빼기',C,"    await sql`drop owned by ${sql.id(user)}`.execute(tx);\n",""),
- ('drop role 빼기',C,"    await sql`drop role ${sql.id(user)}`.execute(tx);\n",""),
+ ('drop owned 빼기',C,"  await sql`drop owned by ${sql.id(user)}`.execute(db);\n",""),
+ ('drop role 빼기',C,"  await sql`drop role ${sql.id(user)}`.execute(db);\n",""),
  ('막지 않고 지우기만',C,"const blocked = await blockAppLogin(db, user);","const blocked = { endedSessions: 1 };"),
  ('앱이 쓰는 계정 검사 빼기',O,"if (loadAppLogin()?.user === target)","if (loadAppLogin()?.user === '')"),
  ('tooday_app도 받기',A,"['tooday_app_1', 'tooday_app_2'] as const","['tooday_app_1', 'tooday_app_2', 'tooday_app'] as const"),
@@ -27,6 +26,7 @@ def run():
     r=subprocess.run("bun test src/owner-command.test.ts",shell=True,capture_output=True,text=True); o=r.stdout+r.stderr
     p=re.search(r'(\d+) pass',o); f=re.search(r'(\d+) fail',o)
     return r.returncode,(p and p[1]),(f and f[1])
+M=[m for m in M if m[0] in ['끝나지 않은 세션 무시', 'drop owned 빼기', 'drop role 빼기', 'block이 drop까지', '세션을 끝내지 않기']]
 print('base',run())
 for n,f,a,b in M:
     s=open(f).read()
@@ -34,5 +34,4 @@ for n,f,a,b in M:
     for x,y in (a if isinstance(a,list) else [(a,b)]):
         if x not in t: print('MISS',n)
         t=t.replace(x,y,1)
-    if n=='트랜잭션 빼기': t=t.replace("    await sql`drop role ${sql.id(user)}`.execute(tx);\n  });","    await sql`drop role ${sql.id(user)}`.execute(tx);\n  })(db);")
     open(f,'w').write(t); print(n,run(),flush=True); open(f,'w').write(s)

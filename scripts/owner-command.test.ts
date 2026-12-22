@@ -15,7 +15,7 @@ describe('Job 틀', () => {
   test('마이그레이션 Job과 같은 제한으로 돌고, 두 비밀만 받는다', () => {
     const { containers, ...pod } = podOf(template);
     const { containers: migrateContainers, ...migratePod } = podOf(migrate);
-    const [{ envFrom: _, name: __, command: ___, ...migrateContainer } = {}] = migrateContainers;
+    const [{ envFrom: _, name: __, command: ___, ...migrateContainer } = {} as Fields] = migrateContainers;
     expect(pod).toEqual(migratePod);
     expect(containers).toEqual([
       {
@@ -30,7 +30,7 @@ describe('Job 틀', () => {
 
   test('이름을 새로 받고, 실패해도 다시 돌지 않고, 한 시간 뒤 지워진다', () => {
     const { template: _, ...spec } = (template as Job).spec;
-    expect({ ...template, spec }).toEqual({
+    expect<Fields>({ ...template, spec }).toEqual({
       apiVersion: 'batch/v1',
       kind: 'Job',
       metadata: {
