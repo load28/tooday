@@ -8,21 +8,15 @@ defaults:
   run:
     shell: bash
 jobs:
-  messages:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - run: |
-          curl -sSfL -o /tmp/g.tgz "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/g.tgz" | sha256sum -c -
-          tar -xzf /tmp/g.tgz -C /tmp gitleaks && sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
-      - run: bash scripts/measure-messages.sh 2>&1
   role:
+    name: ${{ matrix.revoke }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        revoke: [none, 'select on users', 'insert on users', 'update on users', 'delete on users', 'select on projects', 'insert on projects', 'update on projects', 'delete on projects', 'select on tasks', 'insert on tasks', 'update on tasks', 'delete on tasks', 'select on refresh_tokens', 'insert on refresh_tokens', 'update on refresh_tokens', 'delete on refresh_tokens', 'truncate on refresh_tokens', 'select on sync_counters', 'insert on sync_counters', 'update on sync_counters', 'insert on audit_events', 'select on kysely_migration', 'usage on schema public']
     services:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -44,29 +38,23 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: rds
-        run: bash scripts/measure-rds.sh 2>&1
       - name: tests
-        if: always()
         env:
           PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
           REDIS_TEST_URL: redis://localhost:6379
-        run: scripts/ci/bff-test-no-skip.sh
-      - name: types
-        if: always()
-        run: cd apps/bff && bun run typecheck || true
-      - name: narrower grants
-        if: always()
-        env:
-          PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-          REDIS_TEST_URL: redis://localhost:6379
+          REVOKE: ${{ matrix.revoke }}
         run: |
           cd apps/bff
-          fails() { bun test src 2>&1 | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)$' | sed 's/\[.*ms\]//' | sort | uniq -c | sort -rn > /tmp/o; echo "::group::$1: $(grep -cE '\(fail\)' /tmp/o)"; head -25 /tmp/o; echo "::endgroup::"; }
-          f=src/platform/db/migrations.ts
-          for spec in 'users:select' 'users:insert' 'users:update' 'users:delete' 'projects:update' 'projects:delete' 'tasks:delete' 'refresh_tokens:truncate' 'refresh_tokens:update' 'refresh_tokens:delete' 'sync_counters:update' 'sync_counters:insert' 'sync_counters:select' 'audit_events:insert' 'kysely_migration:select' 'refresh_tokens:select' 'refresh_tokens:insert' 'projects:select' 'projects:insert' 'tasks:select' 'tasks:insert' 'tasks:update'; do
-            t=${spec%%:*}; p=${spec##*:}
-            PGPASSWORD=postgres psql -h localhost -U postgres -d tooday_test -q -c "revoke $p on $t from tooday_app"
-            fails "$spec revoked"
-            PGPASSWORD=postgres psql -h localhost -U postgres -d tooday_test -q -c "grant $p on $t to tooday_app"
-          done
+          if [ "$REVOKE" != none ]; then
+            python3 - "$REVOKE" <<'P'
+          import sys
+          p='src/platform/db/migrations.ts'; s=open(p).read()
+          a="    await sql`grant select on kysely_migration to tooday_app`.execute(db);\n"
+          assert a in s
+          open(p,'w').write(s.replace(a, a+"    await sql`revoke %s from tooday_app`.execute(db);\n" % sys.argv[1]))
+          P
+          fi
+          bun test src/modules src/platform/db src/revoke-user-sessions.test.ts src/app.test.ts src/change-password.test.ts > /tmp/o 2>&1 || true
+          grep -E '^ *[0-9]+ (pass|fail|skip|error)' /tmp/o; echo "FAILS outside migrations.test:"; grep -E '^\(fail\)' /tmp/o | grep -v '앱 역할 tooday_app' | sed 's/ \[.*ms\]$//' | sort -u | head -12
+          grep -oE '(permission denied[^"]*|severity: .*)' /tmp/o | sort | uniq -c | sort -rn | head -5
+          if [ "$REVOKE" = none ]; then grep -E 'object|^\S.*\{"code|null$' /tmp/o | head -40; bun run typecheck 2>&1 | tail -20; grep -B30 '^(fail)' /tmp/o | head -200; fi
