@@ -21,11 +21,23 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5000 | 풀에서 연결을 얻기까지 기다리는 상한 |
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
 
-## 앱의 권한 (T249)
+## 앱의 권한 (T249·T253)
 
-마이그레이션 `0012_app_role`이 앱에 필요한 권한만 가진 역할 `tooday_app`을 만든다. 이 역할로는 로그인할 수 없다. 앱이 쓸 로그인 계정을 이 역할에 넣어 쓴다.
+마이그레이션 `0012_app_role`이 앱에 필요한 권한만 가진 역할 `tooday_app`을 만든다. 이 역할로는 로그인할 수 없다. 앱은 이 역할에만 속한 로그인 계정으로 붙는다.
 
-**아직 운영의 앱은 이 역할을 쓰지 않는다.** 앱과 마이그레이션 Job이 같은 `DATABASE_URL`(RDS 마스터, 모든 표의 소유자)로 붙는다. 지금 이 권한으로 붙는 것은 BFF 테스트뿐이다.
+| 계정 | 만드는 곳 | 쓰는 곳 |
+| --- | --- | --- |
+| 표의 소유자. 운영은 RDS 마스터 `tooday` | Terraform(운영), docker compose(개발) | 마이그레이션 Job, 개발 서버(`bun run dev`), 테스트의 준비 |
+| `tooday_app_1`, `tooday_app_2` | 마이그레이션 Job | 운영과 로컬 클러스터의 앱, 앱 Pod에서 도는 운영 명령(`revoke-sessions`). 회전할 때 둘을 번갈아 쓴다 |
+| `tooday_app_test` | BFF 테스트 | BFF 테스트 |
+
+앱의 계정은 `ensureAppLogin`(`apps/bff/src/platform/db/app-login.ts`)이 만든다. 테스트도 같은 함수를 쓴다.
+
+- 계정이 없으면 만들고, 있으면 비밀번호를 주어진 값으로 맞춘다. 그래서 Job은 몇 번 돌아도 된다.
+- 이미 있는 계정이 `tooday_app`에만 속하고 다른 권한, 속성, 소유와 그 역할을 남에게 줄 권한(admin option)이 없을 때만 받아들인다. 아니면 비밀번호도 권한도 바꾸지 않고 실패한다. 앱의 비밀에 소유자 계정을 적어 두면 여기서 배포가 멈춘다.
+- 비밀번호는 원문이 아니라 SCRAM-SHA-256 검증값으로 보낸다. 원문을 보내면 DB 로그에 남을 수 있다([CREATE ROLE](https://www.postgresql.org/docs/16/sql-createrole.html)).
+
+역할 `tooday_app`의 권한:
 
 | 표 | 권한 |
 | --- | --- |

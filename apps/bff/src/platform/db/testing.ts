@@ -2,6 +2,7 @@ import { afterAll } from 'bun:test';
 import type { Kysely, RawBuilder } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
+import { ensureAppLogin } from '#bff/platform/db/app-login';
 import type { AuditEvent } from '#bff/platform/db/audit';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
@@ -80,18 +81,6 @@ async function ensureTestDatabase(url: string): Promise<void> {
   }
 }
 
-async function ensureAppLogin(owner: Kysely<DatabaseSchema>): Promise<void> {
-  const password = decodeURIComponent(new URL(pgTestUrl).password);
-  await sql`
-    do $$ begin
-      create role ${sql.ref(APP_LOGIN)};
-    exception when duplicate_object then null;
-    end $$
-  `.execute(owner);
-  await sql`alter role ${sql.ref(APP_LOGIN)} login password ${sql.lit(password)}`.execute(owner);
-  await sql`grant tooday_app to ${sql.ref(APP_LOGIN)}`.execute(owner);
-}
-
 function testConnections(): Promise<TestConnections> {
   shared ??= (async () => {
     await ensureTestDatabase(pgTestUrl);
@@ -104,7 +93,7 @@ function testConnections(): Promise<TestConnections> {
     const connect = (url: string, poolSize: number) =>
       createPostgresDatabase({ url, poolSize, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
     const owner = connect(pgTestUrl, 2);
-    await ensureAppLogin(owner);
+    await ensureAppLogin(owner, { user: APP_LOGIN, password: decodeURIComponent(new URL(pgTestUrl).password) });
     return { owner, app: connect(pgAppTestUrl, 10) };
   })();
   return shared;

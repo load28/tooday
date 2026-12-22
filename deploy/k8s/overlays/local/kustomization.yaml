@@ -45,8 +45,11 @@ configMapGenerator:
 secretGenerator:
   - name: bff-secrets
     literals:
-      - DATABASE_URL=postgres://tooday:tooday@postgres:5432/tooday
+      - DATABASE_URL=postgres://tooday_app_1:tooday@postgres:5432/tooday
       - REDIS_URL=redis://redis:6379
+  - name: bff-migrate-secrets
+    literals:
+      - DATABASE_URL=postgres://tooday:tooday@postgres:5432/tooday
 patches:
   # 로컬은 자원 요청을 줄여 노트북에서도 3+3 Pod가 뜨게 한다
   - target:

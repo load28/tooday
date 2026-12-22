@@ -1,4 +1,5 @@
 import { ConfigError } from '#bff/platform/config-error';
+import type { AppLogin } from '#bff/platform/db/app-login';
 import { loadLogFormat } from '#bff/platform/log-format';
 import type { LogFormat } from '#bff/platform/logging';
 import { loadNodeEnv } from '#bff/platform/node-env';
@@ -150,6 +151,30 @@ export function loadDatabaseUrl(env: Record<string, string | undefined> = proces
   }
   return DEV_DATABASE_URL;
 }
+
+function readLogin(url: string): AppLogin | null {
+  try {
+    const { username, password } = new URL(url);
+    return { user: decodeURIComponent(username), password: decodeURIComponent(password) };
+  } catch {
+    return null;
+  }
+}
+
+export function loadAppLogin(env: Record<string, string | undefined> = process.env): AppLogin | null {
+  const isProduction = loadNodeEnv(env) === 'production';
+  const value = nonEmpty(env.APP_DATABASE_URL);
+  if (value === null) {
+    if (isProduction) throw new ConfigError('APP_DATABASE_URL은 프로덕션에서 필수다 (마이그레이션이 앱의 로그인 계정을 만든다).');
+    return null;
+  }
+  const login = readLogin(value);
+  if (login === null || login.user === '' || !/^[!-~]+$/.test(login.password)) {
+    throw new ConfigError('APP_DATABASE_URL에 사용자와 공백 없는 ASCII 비밀번호가 있어야 한다.');
+  }
+  return login;
+}
+
 const DEFAULT_BODY_LIMIT_BYTES = 100 * 1024;
 
 /**
