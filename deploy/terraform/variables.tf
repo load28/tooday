@@ -64,12 +64,6 @@ variable "redis_auth_token_version" {
   default     = 1
 }
 
-variable "db_owner_password_version" {
-  description = "소유자의 DB 비밀번호 번호. 하나 올려 apply하면 새 비밀번호를 만들어 Secrets Manager의 db-owner, RDS, bff-migrate에 쓴다(docs/operations/deployment.md)"
-  type        = number
-  default     = 1
-}
-
 variable "github_repository" {
   description = "이미지를 푸시할 GitHub 저장소(owner/name) — OIDC 역할의 신뢰 조건"
   type        = string
@@ -79,16 +73,6 @@ variable "github_repository" {
 variable "web_origin" {
   description = "웹 공개 주소(https://...). BFF CORS·쿠키 Origin 검사에 쓴다(참고용 출력)"
   type        = string
-}
-
-variable "operations_alert_emails" {
-  description = "운영 경보를 받을 메일 주소. 주소마다 AWS가 보내는 확인 메일의 링크를 눌러야 경보가 온다(docs/operations/deployment.md)"
-  type        = set(string)
-
-  validation {
-    condition     = length(var.operations_alert_emails) > 0
-    error_message = "operations_alert_emails가 비어 있다. 경보가 울려도 받는 사람이 없다."
-  }
 }
 
 variable "argocd_chart_version" {

@@ -67,14 +67,6 @@ export class RefreshUnavailableError extends Error {
   }
 }
 
-export const BFF_REQUEST_TIMEOUT_MS = 30_000;
-
-function fetchBff(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const deadline = AbortSignal.timeout(BFF_REQUEST_TIMEOUT_MS);
-  const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
-  return fetch(input, { ...init, credentials: 'include', signal });
-}
-
 // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
 let inflightRefresh: Promise<boolean> | null = null;
 
@@ -118,10 +110,11 @@ export function refreshSession(): Promise<boolean> {
     if (lastRefreshedAt() >= requestedAt) return true;
     let res: Response;
     try {
-      res = await fetchBff(refreshUrl(), {
+      res = await fetch(refreshUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
+        credentials: 'include',
       });
     } catch (error) {
       throw new RefreshUnavailableError({ cause: error });
@@ -158,7 +151,7 @@ async function fetchWithRefresh(
   init: RequestInit | undefined,
   onSessionLost: () => void,
 ): Promise<Response> {
-  const res = await fetchBff(input, init);
+  const res = await fetch(input, { ...init, credentials: 'include' });
   if (res.status !== 401 || typeof window === 'undefined' || isAuthEndpoint(input)) {
     return res;
   }
@@ -177,7 +170,7 @@ async function fetchWithRefresh(
     onSessionLost();
     return res;
   }
-  return fetchBff(input, init);
+  return fetch(input, { ...init, credentials: 'include' });
 }
 
 export interface TrpcContext {

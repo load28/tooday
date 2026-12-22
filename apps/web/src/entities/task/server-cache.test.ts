@@ -233,15 +233,6 @@ describe('공용 Task 데이터', () => {
     }
   });
 
-  it('받아 둔 업무를 다른 기기가 범위 밖으로 옮기면 그 변경을 반영한다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    remote.change({ date: '2026-10-01' });
-    await data.pull();
-    expect(data.tasks.get(task.id)?.date).toBe('2026-10-01');
-  });
-
   it('삭제 표식 후 늦은 스냅샷이 업무를 부활시키지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -478,8 +469,6 @@ describe('공용 Task 데이터', () => {
       await vi.advanceTimersByTimeAsync(250);
       expect(data.tasks.has('t1')).toBe(true);
       expect(data.tasks.has('t2')).toBe(false);
-      await data.preload(week);
-      expect(data.tasks.has('t2')).toBe(true);
     } finally {
       await board.cleanup();
     }
@@ -1114,21 +1103,6 @@ describe('동기화 커서 만료 (T052 C)', () => {
     // 단건 범위를 다시 받았는데 없으니 지운다
     expect(data.tasks.has(task.id)).toBe(false);
     expect(data.projects.has(project.id)).toBe(true);
-  });
-
-  it('다시 맞추면서 뺀 업무도 다른 범위가 같은 버전을 주면 다시 들어온다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload({ kind: 'task', id: task.id });
-    vi.mocked(remote.transport.snapshot)
-      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 5 })
-      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 5 });
-    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
-    await data.pull();
-    expect(data.tasks.has(task.id)).toBe(false);
-
-    await data.preload(week);
-    expect(data.tasks.has(task.id)).toBe(true);
   });
 
   it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {

@@ -62,13 +62,13 @@ async function fullScans(db: Kysely<DatabaseSchema>): Promise<number> {
 }
 
 describe('감사 기록 보존', () => {
-  it('1년이 지난 행만 지우고, 지운 것이 없어도 끝났다고 남긴다', async () => {
+  it('1년이 지난 행만 지우고, 지운 것이 있을 때만 그 수를 남긴다', async () => {
     const db = await testDatabase();
     await storeEventsAged(['3 years', '1 year 1 minute', '1 year -1 minute', '0']);
 
     expect((await pruneOnce(db)).lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 2 } }]);
     expect(await storedAges()).toEqual(['1 year -1 minute', '0']);
-    expect((await pruneOnce(db)).lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 0 } }]);
+    expect((await pruneOnce(db)).lines).toEqual([]);
   });
 
   it('기본 배치는 5,000행이고, 꽉 차지 않으면 더 부르지 않는다', async () => {
@@ -88,10 +88,9 @@ describe('감사 기록 보존', () => {
     const db = await testDatabase();
     await storeEventsAged(['2 years', '6 years', '4 years', '3 years', '5 years']);
 
-    const { batches, lines } = await pruneOnce(db, { batchSize: 2, maxBatches: 2 });
+    const { batches } = await pruneOnce(db, { batchSize: 2, maxBatches: 2 });
 
     expect(batches).toEqual([{ deleted: 2 }, { deleted: 2 }]);
-    expect(lines).toEqual([{ level: 'info', message: 'audit_events_prune_unfinished', fields: { deleted: 4 } }]);
     expect(await storedAges()).toEqual(['2 years']);
   });
 

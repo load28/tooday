@@ -1,5 +1,5 @@
 # cp backend.hcl.example backend.hcl 후 채우고: terraform init -backend-config=backend.hcl
-# 상태 버킷은 미리 만든다(버전 관리·암호화 켜기). 비밀은 상태에 들어가지 않지만 인프라의 구조가 모두 들어간다.
+# 상태 버킷은 미리 만든다(버전 관리·암호화 켜기). 상태에 DB 소유자의 비밀번호가 들어간다(앱의 비밀은 들어가지 않는다).
 bucket       = "<STATE_BUCKET>"
 key          = "tooday/production/terraform.tfstate"
 region       = "ap-northeast-2"

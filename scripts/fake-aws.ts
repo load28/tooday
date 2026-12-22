@@ -1,7 +1,6 @@
 const accountId = '111122223333';
 const region = 'ap-northeast-2';
 const redisHost = 'redis.example.com';
-const databaseHost = 'db.example.com';
 
 type SecretVersion = { readonly id: string; readonly value: string };
 type SecretsManagerInput = {
@@ -69,9 +68,6 @@ const xmlOf = (values: Readonly<Record<string, string | number | boolean>>): str
     .map(([tag, value]) => xml(tag, String(value)))
     .join('');
 
-const xmlResponse = (body: string, status = 200): Response =>
-  new Response(body, { status, headers: { 'content-type': 'text/xml' } });
-
 const replicationGroup = (id: string): string =>
   xml(
     'ReplicationGroup',
@@ -99,7 +95,8 @@ const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParam
   const token = form.get('AuthToken');
   if (token !== null) tokens.splice(0, tokens.length, ...acceptedTokens(tokens, token, form.get('AuthTokenUpdateStrategy')));
   if (action === 'CreateReplicationGroup') groups.add(id);
-  const succeeded = (result: string) => xmlResponse(xml(`${action}Response`, xml(`${action}Result`, result)));
+  const answer = (result: string, status = 200) => new Response(result, { status, headers: { 'content-type': 'text/xml' } });
+  const succeeded = (result: string) => answer(xml(`${action}Response`, xml(`${action}Result`, result)));
   switch (action) {
     case 'CreateReplicationGroup':
     case 'ModifyReplicationGroup':
@@ -110,93 +107,30 @@ const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParam
     case 'DescribeReplicationGroups':
       return groups.has(id)
         ? succeeded(xml('ReplicationGroups', replicationGroup(id)))
-        : xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'ReplicationGroupNotFoundFault' }))), 404);
+        : answer(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'ReplicationGroupNotFoundFault' }))), 404);
     default:
-      return xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'InvalidAction', Message: action }))), 400);
+      return answer(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'InvalidAction', Message: action }))), 400);
   }
 };
-
-const dbInstance = (settings: ReadonlyMap<string, string>): string => {
-  const setting = (name: string) => settings.get(name) ?? '';
-  return xml(
-    'DBInstance',
-    [...settings].map(([name, value]) => (name.includes('.') || name === 'MasterUserPassword' ? '' : xml(name, value))).join('') +
-      xmlOf({
-        DbiResourceId: 'db-TESTRESOURCEID',
-        DBInstanceStatus: 'available',
-        PerformanceInsightsEnabled: setting('EnablePerformanceInsights'),
-      }) +
-      xml('Endpoint', xmlOf({ Address: databaseHost, Port: 5432 })) +
-      xml('DBSubnetGroup', xmlOf({ DBSubnetGroupName: setting('DBSubnetGroupName') })) +
-      xml(
-        'DBParameterGroups',
-        xml(
-          'DBParameterGroup',
-          xmlOf({ DBParameterGroupName: setting('DBParameterGroupName'), ParameterApplyStatus: 'in-sync' }),
-        ),
-      ) +
-      xml(
-        'VpcSecurityGroups',
-        xml(
-          'VpcSecurityGroupMembership',
-          xmlOf({ VpcSecurityGroupId: setting('VpcSecurityGroupIds.VpcSecurityGroupId.1'), Status: 'active' }),
-        ),
-      ),
-  );
-};
-
-const rds = (settings: Map<string, string>, passwords: string[], form: URLSearchParams): Response => {
-  const action = form.get('Action') ?? '';
-  const password = form.get('MasterUserPassword');
-  const succeeded = (result: string) => xmlResponse(xml(`${action}Response`, xml(`${action}Result`, result)));
-  const notFound = xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'DBInstanceNotFound' }))), 404);
-  if (password !== null) passwords.push(password);
-  switch (action) {
-    case 'CreateDBInstance':
-    case 'ModifyDBInstance':
-      for (const [name, value] of form) settings.set(name, value);
-      return succeeded(dbInstance(settings));
-    case 'DescribeDBInstances':
-      return settings.size > 0 ? succeeded(xml('DBInstances', dbInstance(settings))) : notFound;
-    case 'DeleteDBInstance':
-      return notFound;
-    default:
-      return xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'InvalidAction', Message: action }))), 400);
-  }
-};
-
-const signedService = (request: Request): string | undefined =>
-  /\/([a-z]+)\/aws4_request/.exec(request.headers.get('authorization') ?? '')?.[1];
 
 export const startFakeAws = () => {
   const secrets = new Map<string, SecretVersion[]>();
   const secretWrites: SecretWrite[] = [];
   const groups = new Set<string>();
   const redisTokens: string[] = [];
-  const databaseSettings = new Map<string, string>();
-  const ownerPasswords: string[] = [];
   const server = Bun.serve({
     port: 0,
     async fetch(request) {
-      switch (signedService(request)) {
-        case 'secretsmanager': {
-          const action = request.headers.get('x-amz-target')?.split('.')[1] ?? '';
-          return secretsManager(secrets, secretWrites, action, (await request.json()) as SecretsManagerInput);
-        }
-        case 'elasticache':
-          return elastiCache(groups, redisTokens, new URLSearchParams(await request.text()));
-        case 'rds':
-          return rds(databaseSettings, ownerPasswords, new URLSearchParams(await request.text()));
-        default:
-          return new Response(`모르는 서비스: ${request.headers.get('authorization')}`, { status: 400 });
-      }
+      const [service, action = ''] = (request.headers.get('x-amz-target') ?? '').split('.');
+      return service === 'secretsmanager'
+        ? secretsManager(secrets, secretWrites, action, (await request.json()) as SecretsManagerInput)
+        : elastiCache(groups, redisTokens, new URLSearchParams(await request.text()));
     },
   });
   return {
     url: `http://127.0.0.1:${server.port}`,
     writesTo: (name: string): readonly string[] => secretWrites.filter((write) => write.name === name).map(({ value }) => value),
     redisTokens: redisTokens as readonly string[],
-    ownerPasswords: ownerPasswords as readonly string[],
     stop: () => server.stop(true),
   };
 };

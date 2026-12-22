@@ -1,6 +1,5 @@
 variables {
-  web_origin              = "https://app.example.com"
-  operations_alert_emails = ["operator@example.com"]
+  web_origin = "https://app.example.com"
 }
 
 provider "aws" {
@@ -38,6 +37,20 @@ override_module {
 }
 
 override_resource {
+  target = aws_db_instance.postgres
+  values = {
+    address = "db.example.com"
+  }
+}
+
+override_resource {
+  target = random_password.db
+  values = {
+    result = "owner-password-from-test"
+  }
+}
+
+override_resource {
   target = aws_security_group.postgres
 }
 
@@ -57,19 +70,19 @@ override_resource {
   target = aws_elasticache_subnet_group.redis
 }
 
-run "apply_stops_after_the_generated_values_are_written" {
+run "apply_stops_after_the_redis_token_is_written" {
   command = apply
 
   plan_options {
-    target = [aws_secretsmanager_secret_version.redis_auth, aws_secretsmanager_secret_version.db_owner]
+    target = [aws_secretsmanager_secret_version.redis_auth]
   }
 }
 
-run "next_apply_stops_after_the_data_stores_are_created" {
+run "next_apply_stops_after_redis_is_created" {
   command = apply
 
   plan_options {
-    target = [aws_elasticache_replication_group.redis, aws_db_instance.postgres]
+    target = [aws_elasticache_replication_group.redis]
   }
 }
 
@@ -81,12 +94,11 @@ run "last_apply_writes_the_secrets" {
   }
 }
 
-run "new_versions_rotate_the_redis_token_and_the_owner_password" {
+run "new_version_rotates_the_redis_token" {
   command = apply
 
   variables {
-    redis_auth_token_version  = 2
-    db_owner_password_version = 2
+    redis_auth_token_version = 2
   }
 
   plan_options {
