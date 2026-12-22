@@ -28,8 +28,14 @@ const task: Task = {
   version: 1,
 };
 const project: Project = { id: 'p1', name: '앱', color: 'blue' };
-const week: TaskScope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
-const seed: TaskHydration = { userId: 'u1', cursor: 10, tasks: [task], projects: [project], scopes: [{ kind: 'projects' }, week] };
+const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies TaskScope;
+const seed: TaskHydration = {
+  userId: 'u1',
+  cursor: 10,
+  tasks: [task],
+  projects: [project],
+  scopes: [{ kind: 'projects' }, week],
+};
 const resources: TaskServerCache[] = [];
 function deferred<T>() {
   let resolve!: (value: T) => void;
