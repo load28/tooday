@@ -25,6 +25,8 @@
   `InferInput`으로 파생 타입을 쓴다. tRPC가 라우터 타입을 클라이언트까지 흘려보낸다.
 - **DB 접근** (`apps/bff/src/platform/db/`): Kysely 타입드 SQL — 스키마 타입과
   어긋난 쿼리는 컴파일 에러다.
+- **CI 스크립트** (`scripts/`): `scripts/tsconfig.json`이 BFF와 같은 컴파일러 옵션으로 검사한다.
+  YAML·JSON 같은 외부 입력은 `unknown`에서 시작해 `fields()`(`scripts/ci/rendered-manifest.ts`)로 확인하며 읽는다.
 
 새 코드를 쓸 때 이 목록의 패턴을 우회하는 지름길(수동 replace, 캐스팅으로 통과시키기,
 스키마 없이 문자열 하드코딩)을 추가하지 않는다.

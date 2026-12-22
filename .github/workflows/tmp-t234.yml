@@ -12,7 +12,7 @@ defaults:
     shell: bash
 
 jobs:
-  measure:
+  wrong-file:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -20,16 +20,41 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Installed versions
-        run: |
-          node_modules/.bin/tsc --version
-          cat node_modules/@types/bun/package.json | grep '"version"'
-          git status --porcelain
-      - name: Type errors
-        if: always()
-        run: bun run typecheck
-      - name: Biome
-        if: always()
-        run: bunx biome check .
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: rm -r scripts/ci/tmp-t234
+      - run: bun install --frozen-lockfile
+      - run: bun test ./scripts/typecheck.test.ts
+      - run: bun run typecheck
+      - run: bun run typecheck --filter=@tooday/shared
+      - run: bunx biome check .
+      - run: git status --porcelain
+  scripts-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: rm -r scripts/ci/tmp-t234
+      - run: bun install --frozen-lockfile
+      - run: bun test ./scripts/local-cluster.test.ts ./scripts/ci/check-terraform-version-floor.test.ts ./scripts/ci/check-workload-config-references.test.ts
+  production-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --production --ignore-scripts --filter '@tooday/bff'
+      - run: test ! -e node_modules/@types/bun

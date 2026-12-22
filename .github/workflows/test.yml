@@ -123,6 +123,9 @@ jobs:
       - name: Local cluster tests (same versions as production)
         run: bun test ./scripts/local-cluster.test.ts
 
+      - name: Typecheck tests (scripts and workspaces)
+        run: bun test ./scripts/typecheck.test.ts
+
       - name: Typecheck
         run: bun run typecheck
 

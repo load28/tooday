@@ -20,14 +20,15 @@ const readRequiredCore = (text: string): { constraint: string } | { error: strin
   if (!Array.isArray(requiredCore) || !requiredCore.every((item) => typeof item === 'string')) {
     return { error: `required_core가 문자열 배열이 아니다: ${JSON.stringify(requiredCore)}` };
   }
-  if (requiredCore.length !== 1) {
+  const [constraint, ...otherConstraints] = requiredCore;
+  if (constraint === undefined || otherConstraints.length > 0) {
     return {
       error:
         `required_version이 정확히 하나여야 한다(지금 ${requiredCore.length}개: ${JSON.stringify(requiredCore)}) — ` +
         '여러 제약은 Terraform이 모두 만족하기를 요구하므로 하한 하나로 볼 수 없다',
     };
   }
-  return { constraint: requiredCore[0] };
+  return { constraint };
 };
 
 const readFloor = (constraint: string): Line | { error: string } => {
