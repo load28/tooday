@@ -20,5 +20,5 @@ jobs:
       - run: |
           git fetch -q --depth=1 origin d1f9234a709643aa1f38473583924e2e0770299e
           git show FETCH_HEAD:apps/web/src/entities/task/server-cache.ts > apps/web/src/entities/task/server-cache-old.ts
-      - run: cd apps/web && (bun run test src/entities/task/review-differential 2>&1 | tail -150 | cut -c1-3000) || true
+      - run: cd apps/web && (bun run test --reporter=verbose src/entities/task/review-differential src/entities/task/review-proposed 2>&1 | grep -E "DIFF|GHOST|✓|×|Tests " | cut -c1-600) || true
       - run: python3 tmp-review/run.py
