@@ -11,7 +11,7 @@ use() {
   sed -i 's/aws_security_group.postgres.id/"sg-0123456789abcdef0"/; s/aws_db_parameter_group.postgres.name/"tooday-production-pg16"/' data-stores.tf
   echo "  [code: $1]"
 }
-only=-target=aws_secretsmanager_secret_version.bff_migrate
+only="-target=aws_secretsmanager_secret_version.bff_migrate -target=random_password.db"
 apply() {
   terraform plan -input=false -out=p $only "$@" > plan.txt 2>&1; echo "  plan $* -> $(grep -hE '^(Plan:|No changes)|^Error' plan.txt | tr '\n' ' ')"
   [ -s p ] || { cat plan.txt; exit 1; }
@@ -30,7 +30,8 @@ case $1 in
   migrate-refuses-then-same) number 1; fail PutSecretValue~bff-migrate; number 2; fail ''; number 2;;
   first-create-cut) fail PutSecretValue~bff-migrate; number 1; fail ''; number 1;;
   first-rds-refused) fail CreateDBInstance; number 1; fail ''; number 1;;
-  move-in-and-back) use old; apply; use new; number 1; use old; apply; apply; apply -replace=random_password.db;;
+  move-in-and-back) use old; apply; use new; number 1; use old; apply; apply;;
+  back-then-replace) use new; number 1; use old; apply; apply -replace=random_password.db; apply;;
   move-in-refused) use old; apply; use new; fail ModifyDBInstance; number 1; fail ''; number 1; number 2;;
 esac
 kill $proxy

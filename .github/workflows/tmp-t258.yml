@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [rotate, rds-refuses-then-same, rds-refuses-then-next, migrate-refuses-then-same, first-create-cut, first-rds-refused, move-in-and-back, move-in-refused]
+        scenario: [move-in-and-back, back-then-replace, move-in-refused]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -57,6 +57,7 @@ jobs:
           bun install --frozen-lockfile > /dev/null
           cd apps/bff
           export NODE_ENV=production DATABASE_URL=$PG_TEST_URL
+          export APP_DATABASE_URL=postgres://tooday_app_1:local@localhost:5432/tooday_test
           bun src/migrate.ts | tail -1
           bun src/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo "exit $?"
           DATABASE_URL=postgres://postgres:wrong@localhost:5432/tooday_test bun src/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo "exit $?"
