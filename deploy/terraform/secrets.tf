@@ -44,8 +44,7 @@ resource "aws_secretsmanager_secret" "bff_migrate" {
 
 resource "aws_secretsmanager_secret_version" "bff_migrate" {
   secret_id = aws_secretsmanager_secret.bff_migrate.id
-  secret_string_wo = jsonencode({
-    DATABASE_URL = "postgres://${aws_db_instance.postgres.username}:${ephemeral.aws_secretsmanager_secret_version.db_owner.secret_string}@${local.database_location}"
+  secret_string = jsonencode({
+    DATABASE_URL = "postgres://${aws_db_instance.postgres.username}:${random_password.db.result}@${local.database_location}"
   })
-  secret_string_wo_version = aws_db_instance.postgres.password_wo_version
 }

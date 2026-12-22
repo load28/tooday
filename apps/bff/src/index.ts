@@ -19,7 +19,6 @@ import { startProcessLogger } from '#bff/platform/process-start';
 import { createRateLimiters } from '#bff/platform/rate-limit/create';
 import { createReadiness } from '#bff/platform/readiness';
 import { createRedisConnections } from '#bff/platform/redis/client';
-import { assertRedisCredentials } from '#bff/platform/redis/credentials';
 import { createSyncBroker } from '#bff/platform/redis-sync-broker';
 import { loadRuntimeConfig } from '#bff/platform/runtime-config';
 import { createShutdown } from '#bff/platform/shutdown';
@@ -60,8 +59,6 @@ const passwordHasher = createBoundedPasswordHasher({
   queueLimit: config.passwordHash.queueLimit,
   logger,
 });
-
-await assertRedisCredentials(config.redisUrl, { logger });
 
 // T179: 연 쪽이 닫는다 — 저장소·리미터가 쓰는 Redis 명령 연결은 여기서 열고 종료 때 닫는다. REDIS_URL이 없으면 null.
 const redisConnections = createRedisConnections(config.redisUrl, { logger });

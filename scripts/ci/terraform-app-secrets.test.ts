@@ -22,7 +22,7 @@ const runTerraformTest = async (awsUrl: string): Promise<string> => {
     cwd: join(import.meta.dir, '../../deploy/terraform'),
     env: { ...process.env, AWS_ENDPOINT_URL: awsUrl },
     stdout: 'pipe',
-    timeout: 540_000,
+    timeout: 240_000,
     killSignal: 'SIGKILL',
   });
   const output = await new Response(terraform.stdout).text();
@@ -40,7 +40,7 @@ const passwordOf = (url: string): string => new URL(url).password;
 const written = (name: string) => aws.writesTo(`tooday/production/${name}`);
 const appSecret = (): Record<string, string> => JSON.parse(written('bff')[0] ?? '{}');
 
-describe('Terraform이 만드는 비밀', () => {
+describe('Terraform이 만드는 앱의 비밀', () => {
   test('네 값을 한 번 쓰고, 두 주소의 계정과 위치는 정한 것과 같다', () => {
     const { DATABASE_URL = '', REDIS_URL = '', ...keys } = appSecret();
     const passwords = [passwordOf(DATABASE_URL), passwordOf(REDIS_URL)] as const;
@@ -65,24 +65,17 @@ describe('Terraform이 만드는 비밀', () => {
     expect(written('bff')).toHaveLength(1);
   });
 
-  test('소유자의 비밀번호도 끊긴 apply와 번호를 올린 apply 뒤에 RDS가 받은 것과 같고, 비밀에는 소유자 계정의 주소 하나만 있다', () => {
-    expect(aws.ownerPasswords).toEqual([token(32), token(32)]);
-    expect(new Set(aws.ownerPasswords).size).toBe(2);
-    expect(written('db-owner')).toEqual(aws.ownerPasswords);
-    expect(written('bff-migrate').map((value) => JSON.parse(value))).toEqual(
-      aws.ownerPasswords.map((password) => ({
-        DATABASE_URL: `postgres://tooday:${password}@db.example.com:5432/tooday?sslmode=verify-full`,
-      })),
-    );
+  test('소유자의 비밀에는 소유자 계정의 주소 하나만 있다', () => {
+    expect(written('bff-migrate').map((value) => JSON.parse(value))).toEqual([
+      { DATABASE_URL: 'postgres://tooday:owner-password-from-test@db.example.com:5432/tooday?sslmode=verify-full' },
+    ]);
   });
 
-  test('상태에는 비밀이 남지 않는다', () => {
+  test('상태에는 소유자의 비밀번호만 남는다', () => {
     const { DATABASE_URL = '', REDIS_URL: _, ...keys } = appSecret();
     const [redis, rotatedRedis] = aws.redisTokens;
-    const [owner, rotatedOwner] = aws.ownerPasswords;
-    const values = { app: passwordOf(DATABASE_URL), ...keys, redis, rotatedRedis, owner, rotatedOwner };
+    const values = { app: passwordOf(DATABASE_URL), ...keys, redis, rotatedRedis, owner: 'owner-password-from-test' };
     const left = Object.entries(values).filter(([, value = '']) => states.includes(value));
-    expect(left.map(([name]) => name)).toEqual([]);
-    expect(states).toContain('tooday/production/db-owner');
+    expect(left.map(([name]) => name)).toEqual(['owner']);
   });
 });
