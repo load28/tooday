@@ -50,11 +50,7 @@ resource "helm_release" "metrics_server" {
   chart      = "metrics-server"
   version    = "3.14.0"
 
-  values = [yamlencode({
-    image = {
-      tag = "v0.9.2"
-    }
-  })]
+  values = [file("${path.module}/metrics-server-values.yaml")]
 
   depends_on = [module.eks]
 }

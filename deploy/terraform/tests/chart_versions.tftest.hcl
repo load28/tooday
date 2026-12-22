@@ -89,6 +89,11 @@ run "metrics_server_values_only_pin_image_tag" {
   }
 
   assert {
+    condition     = helm_release.metrics_server.values[0] == file("${path.module}/metrics-server-values.yaml")
+    error_message = "metrics-server 릴리스의 values가 metrics-server-values.yaml과 다르다 — 로컬 클러스터(scripts/local-cluster.sh)는 metrics-server-values.yaml을 읽는다"
+  }
+
+  assert {
     condition     = yamldecode(helm_release.metrics_server.values[0]) == { image = { tag = yamldecode(helm_release.metrics_server.values[0]).image.tag } }
     error_message = "metrics-server 릴리스의 values에 image.tag 말고 다른 값이 있다: ${helm_release.metrics_server.values[0]}"
   }

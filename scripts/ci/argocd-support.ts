@@ -1,11 +1,11 @@
+import { type ImageTag, type Minor, readOnlyImageTag } from './image-tag.ts';
 import { type Read, readTable, type TableRow } from './markdown-table.ts';
 import type { ArgoCdReleaseScheduleSource } from './pinned-argocd-release-schedule.ts';
 import { commitShaError } from './pinned-download.ts';
-import { type Fields, fields } from './rendered-manifest.ts';
+import type { Fields } from './rendered-manifest.ts';
 import { isoDate, utcDay, weekdayOf } from './utc-date.ts';
 
-export type Minor = { readonly major: number; readonly minor: number };
-export type ImageTag = { readonly tag: string; readonly minor: Minor };
+export type { ImageTag, Minor };
 export type Release = Minor & { readonly generalAvailability: number };
 
 export const supportLevels = ['eol', 'oldest'] as const;
@@ -20,7 +20,6 @@ const scheduleDatePattern = new RegExp(
   `^(${weekdays.join('|')}), +(${months.join('|')})\\.? +([1-9]|[12][0-9]|3[01]), +([0-9]{4})$`,
 );
 const releasePattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const imageTagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 export const commitErrors = ({ commit }: Pick<ArgoCdReleaseScheduleSource, 'commit'>): string[] => {
   const error = commitShaError(commit);
@@ -94,32 +93,13 @@ export const readReleaseSchedule = (markdown: string): Read<readonly Release[]> 
   return duplicate === undefined ? { value: releases } : { error: duplicate };
 };
 
-const hasOnlyKey = (value: unknown, key: string): boolean => {
-  const object = fields(value);
-  return object !== undefined && Object.keys(object).length === 1 && key in object;
-};
-
-export const readImageTag = (documents: readonly Fields[]): Read<ImageTag> => {
-  const [values, ...otherDocuments] = documents;
-  if (values === undefined || otherDocuments.length > 0) {
-    return { error: `객체 문서가 정확히 하나여야 한다(지금: ${documents.length}개)` };
-  }
-  const image = fields(values.global)?.image;
-  if (!hasOnlyKey(values, 'global') || !hasOnlyKey(values.global, 'image') || !hasOnlyKey(image, 'tag')) {
-    return {
-      error:
-        `values가 정확히 global.image.tag 하나만 가져야 한다(지금: ${JSON.stringify(values)}) — ` +
-        '차트는 컴포넌트별 image.tag(예: server.image.tag)를 global.image.tag보다 먼저 써서, 다른 값이 있으면 이 파일의 태그와 실제 설치 버전이 갈라질 수 있다',
-    };
-  }
-  const tag = fields(image)?.tag;
-  const match = typeof tag === 'string' ? imageTagPattern.exec(tag) : null;
-  return match === null
-    ? {
-        error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag)})`,
-      }
-    : { value: { tag: match[0], minor: { major: Number(match[1]), minor: Number(match[2]) } } };
-};
+export const readImageTag = (documents: readonly Fields[]): Read<ImageTag> =>
+  readOnlyImageTag(documents, {
+    path: ['global', 'image', 'tag'],
+    product: 'Argo CD',
+    reason:
+      '차트는 컴포넌트별 image.tag(예: server.image.tag)를 global.image.tag보다 먼저 써서, 다른 값이 있으면 이 파일의 태그와 실제 설치 버전이 갈라질 수 있다',
+  });
 
 export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> => {
   const image = readImageTag(documents);
