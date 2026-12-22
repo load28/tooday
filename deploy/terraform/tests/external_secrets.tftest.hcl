@@ -164,19 +164,19 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
   }
 
   assert {
-    condition = false
+    condition = jsonencode(aws_iam_role.external_secrets) == "PROBE"
     error_message = "PROBE-ROLE ${jsonencode(aws_iam_role.external_secrets)}"
   }
   assert {
-    condition = false
+    condition = jsonencode(aws_iam_role_policy.external_secrets_read) == "PROBE"
     error_message = "PROBE-POLICY ${jsonencode(aws_iam_role_policy.external_secrets_read)}"
   }
   assert {
-    condition = false
+    condition = jsonencode(aws_eks_pod_identity_association.external_secrets) == "PROBE"
     error_message = "PROBE-ASSOC ${jsonencode(aws_eks_pod_identity_association.external_secrets)}"
   }
   assert {
-    condition = false
+    condition = jsonencode(aws_secretsmanager_secret.bff) == "PROBE"
     error_message = "PROBE-SECRET ${jsonencode(aws_secretsmanager_secret.bff)}"
   }
 }
