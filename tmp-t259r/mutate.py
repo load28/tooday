@@ -16,18 +16,23 @@ NEWT=[(RT,"  it('지우지 못하면 오류를 남기고 행은 그대로다'","
   it('지우지 못하면 오류를 남기고 행은 그대로다'""")]
 KMS=[(A,'  name = "${local.name}-operations-alerts"\n','  name              = "${local.name}-operations-alerts"\n  kms_master_key_id = "alias/aws/sns"\n')]
 FIL=[(A,'  endpoint  = each.value\n','  endpoint  = each.value\n  filter_policy = jsonencode({ severity = ["high"] })\n')]
-NEWA=[(AT,'''  assert {
+NEWA=[(AT,"""  assert {
     condition = {
-      for key, subscription in''','''  assert {
-    condition     = aws_sns_topic.operations_alerts.kms_master_key_id == null
-    error_message = "KMS"
+      for key, subscription in""","""  assert {
+    condition     = aws_sns_topic.operations_alerts.kms_master_key_id == null && aws_sns_topic_policy.operations_alerts.arn == aws_sns_topic.operations_alerts.arn
+    error_message = "TOPIC ${jsonencode(aws_sns_topic.operations_alerts)}"
+  }
+
+  assert {
+    condition     = alltrue([for s in aws_sns_topic_subscription.operations_alerts_email : s.filter_policy == null])
+    error_message = "FILTER ${jsonencode(aws_sns_topic_subscription.operations_alerts_email)}"
   }
 
   assert {
     condition = {
-      for key, subscription in'''),
- (AT,'key => [subscription.topic_arn, subscription.protocol, subscription.endpoint]','key => [subscription.topic_arn, subscription.protocol, subscription.endpoint, subscription.filter_policy]'),
- (AT,'"email", "first@example.com"]','"email", "first@example.com", null]'),(AT,'"email", "second@example.com"]','"email", "second@example.com", null]')]
+      for key, subscription in"""),
+ (AT,"      every_day_counts    = aws_cloud","      unit                = aws_cloudwatch_metric_alarm.audit_retention_overdue.unit == null\n      every_day_counts    = aws_cloud"),
+ (AT,"      every_day_counts    = true","      unit                = true\n      every_day_counts    = true")]
 BFF=[('base',[]),('fixed-base',NEWT),
  ('건너뛴 Pod도 끝났다고 남기기',SKIP),('건너뛴 Pod도 끝났다고 남기기 + 제안 테스트',SKIP+NEWT),
  ('첫 배치 뒤 언제나 끝났다고 보기',[(R,'deletedInBatch < batchSize','deletedInBatch <= batchSize')]),
@@ -35,17 +40,9 @@ BFF=[('base',[]),('fixed-base',NEWT),
  ('지우기 전에 끝났다고 남기기',[(R,'      const { deleted, finished } = await pruneInBatches();\n',"      logger.info('audit_events_pruned', { deleted: 0 });\n      const { deleted, finished } = await pruneInBatches();\n")]),
  ('0건이면 warn',[(R,'logger.info(finished',"logger[deleted > 0 ? 'info' : 'warn'](finished")]),
 ]
-TF=[('base',[]),('fixed-base',NEWA),
- ('토픽을 AWS 관리 키로 암호화',KMS),('토픽을 AWS 관리 키로 암호화 + 제안',KMS+NEWA),
- ('구독에 필터',FIL),('구독에 필터 + 제안',FIL+NEWA),
- ('토픽 정책을 다른 토픽에',[(A,'  arn    = aws_sns_topic.operations_alerts.arn\n','  arn    = "${aws_sns_topic.operations_alerts.arn}-other"\n')]),
- ('경보에 단위 Count',[(A,'  statistic           = "Sum"\n','  statistic           = "Sum"\n  unit                = "Count"\n')]),
- ('정책의 경보를 와일드카드로',[(A,'ArnEquals','ArnLike'),(A,'values   = [aws_cloudwatch_metric_alarm.audit_retention_overdue.arn]','values   = ["*"]')]),
- ('정책의 동작을 모두로',[(A,'"sns:Publish"','"sns:*"')]),
- ('이하로 비교',[(A,'"LessThanThreshold"','"LessThanOrEqualToThreshold"')]),
- ('반나절 여섯 번',[(A,'period              = 86400','period              = 43200'),(A,'evaluation_periods  = 3','evaluation_periods  = 6')]),
- ('데이터 없음도 알리기',[(A,'  ok_actions    = [','  insufficient_data_actions = [aws_sns_topic.operations_alerts.arn]\n  ok_actions    = [')]),
-]
+ARN=[(A,'  arn    = aws_sns_topic.operations_alerts.arn\n','  arn    = "${aws_sns_topic.operations_alerts.arn}-other"\n')]
+UNIT=[(A,'  statistic           = "Sum"\n','  statistic           = "Sum"\n  unit                = "Count"\n')]
+TF=[('fixed-base',NEWA),('KMS',KMS+NEWA),('FILTER',FIL+NEWA),('ARN',ARN+NEWA),('UNIT',UNIT+NEWA)]
 M,cmd={'bff':(BFF,'cd apps/bff && bun test src/platform/db/audit-retention.test.ts src/index.test.ts'),
  'tf':(TF,'cd deploy/terraform && terraform test -no-color -filter=tests/alarms.tftest.hcl')}[sys.argv[1]]
 for name,edits in M:
@@ -58,4 +55,4 @@ for name,edits in M:
     for f,s in saved.items(): open(f,'w').write(s)
     fails=re.findall(r'\(fail\) (.{0,110})',o)+re.findall(r'(Error: .{0,120})',o)
     print(f'[{name}] {"PASS(survived)" if r.returncode==0 else "FAIL(caught)"} {list(dict.fromkeys(fails))[:5]}',flush=True)
-    if 'base' in name: print(o[-3000:] if r.returncode else o[-300:])
+    if 'base' in name: print(o[-9000:] if r.returncode else o[-300:])
