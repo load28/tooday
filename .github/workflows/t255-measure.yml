@@ -1,0 +1,51 @@
+name: T255 measure
+on:
+  push:
+    branches: [claude/t255-external-secrets-read-policy-bc82io]
+permissions:
+  contents: read
+jobs:
+  head:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      TFLINT_VERSION: 0.66.0
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      CHECKPOINT_DISABLE: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Terraform
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+          terraform version
+
+      - name: Install TFLint
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o tflint.zip \
+            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
+          unzip -o tflint.zip tflint
+          sudo install -m 0755 tflint /usr/local/bin/tflint
+          tflint --version
+
+      - name: Install TFLint plugins (tflint --init)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tflint --init
+
+      - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+      - run: terraform test -no-color -filter=tests/external_secrets.tftest.hcl || true
+      - run: terraform providers schema -json | jq -c '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas | with_entries(select(.key|IN("aws_iam_role","aws_iam_role_policy","aws_eks_pod_identity_association","aws_secretsmanager_secret"))) | map_values(.block | {a:(.attributes|map_values([.optional,.computed,.required,.deprecated])), b:(.block_types|keys? // [])})'

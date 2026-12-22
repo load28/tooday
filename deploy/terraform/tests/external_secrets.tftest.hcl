@@ -143,4 +143,40 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
     condition     = helm_release.external_secrets.set == null && helm_release.external_secrets.set_list == null && helm_release.external_secrets.set_sensitive == null
     error_message = "External Secrets 릴리스에 set·set_list·set_sensitive가 있다 — values 위에 값을 덮어 이 테스트가 본 ServiceAccount와 실제 설치 값이 갈라질 수 있다"
   }
+
+  assert {
+    condition = {
+      for name, resource in {
+        role           = aws_iam_role.external_secrets
+        policy         = aws_iam_role_policy.external_secrets_read
+        association    = aws_eks_pod_identity_association.external_secrets
+        bff_secret     = aws_secretsmanager_secret.bff
+        migrate_secret = aws_secretsmanager_secret.bff_migrate
+      } : name => toset([for attribute, value in resource : attribute if !contains(["null", "\"\"", "[]", "{}"], jsonencode(value))])
+      } == {
+      role           = toset(["arn"])
+      policy         = toset(["id"])
+      association    = toset(["id"])
+      bff_secret     = toset(["arn"])
+      migrate_secret = toset(["arn"])
+    }
+    error_message = "PROBE"
+  }
+
+  assert {
+    condition = false
+    error_message = "PROBE-ROLE ${jsonencode(aws_iam_role.external_secrets)}"
+  }
+  assert {
+    condition = false
+    error_message = "PROBE-POLICY ${jsonencode(aws_iam_role_policy.external_secrets_read)}"
+  }
+  assert {
+    condition = false
+    error_message = "PROBE-ASSOC ${jsonencode(aws_eks_pod_identity_association.external_secrets)}"
+  }
+  assert {
+    condition = false
+    error_message = "PROBE-SECRET ${jsonencode(aws_secretsmanager_secret.bff)}"
+  }
 }
