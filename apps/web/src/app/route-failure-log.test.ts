@@ -211,6 +211,7 @@ async function close(server: Server): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
+const TASK_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
 const USER = { id: 'mark-user', email: 'mark-email@example.com', name: 'mark-name' };
 
 const brokenTaskBff: RequestListener = (request, response) => {
@@ -239,9 +240,11 @@ async function openScreen(bffUrl: string, path: string) {
 
 describe('앱 화면이 BFF 때문에 실패했을 때의 로그 (T243)', () => {
   it('BFF가 답한 실패는 HTTP 상태와 요청 id를 남긴다', async () => {
-    const router = await openScreen(await listen(brokenTaskBff), '/tasks/mark-task?q=mark-query');
+    const router = await openScreen(await listen(brokenTaskBff), `/tasks/${TASK_ID}?q=mark-query`);
+    const record = recordFor(router);
 
-    expect(recordFor(router)).toStrictEqual({
+    expect(JSON.stringify(record)).not.toContain(TASK_ID);
+    expect(record).toStrictEqual({
       level: 'error',
       time: TIME,
       message: 'ssr_route_failed',

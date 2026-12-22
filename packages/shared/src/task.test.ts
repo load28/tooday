@@ -3,7 +3,7 @@ import * as v from 'valibot';
 import {
   createProjectRequestSchema,
   createTaskRequestSchema,
-  ID_MAX_LENGTH,
+  isEntityId,
   PROJECT_NAME_MAX_LENGTH,
   projectDetailRequestSchema,
   SYNC_CHANGES_LIMIT_MAX,
@@ -20,6 +20,7 @@ import {
 
 const ok = (schema: v.GenericSchema, input: unknown) => v.safeParse(schema, input).success;
 
+const ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
 const validTask = { title: 't', date: '2026-01-01', startAt: '09:00', durationMin: 30 };
 
 describe('태스크 제목 상한', () => {
@@ -29,7 +30,7 @@ describe('태스크 제목 상한', () => {
   });
 
   it('수정 patch의 제목에도 같은 상한이 걸린다', () => {
-    const patch = (title: string) => ({ id: 'x', patch: { title } });
+    const patch = (title: string) => ({ id: ID, patch: { title } });
     expect(ok(updateTaskRequestSchema, patch('a'.repeat(TASK_TITLE_MAX_LENGTH)))).toBe(true);
     expect(ok(updateTaskRequestSchema, patch('a'.repeat(TASK_TITLE_MAX_LENGTH + 1)))).toBe(false);
   });
@@ -51,39 +52,58 @@ describe('프로젝트 이름 상한', () => {
   });
 });
 
-describe('id 상한', () => {
-  const id = (n: number) => 'a'.repeat(n);
+describe('id 형식 (T245)', () => {
+  const REQUEST_IDS: { name: string; schema: v.GenericSchema; input: (id: string) => object }[] = [
+    { name: '태스크 단건의 id', schema: taskIdRequestSchema, input: (id) => ({ id }) },
+    { name: '태스크 수정의 id', schema: updateTaskRequestSchema, input: (id) => ({ id, patch: { status: 'done' } }) },
+    {
+      name: '태스크 수정의 projectId',
+      schema: updateTaskRequestSchema,
+      input: (id) => ({ id: ID, patch: { projectId: id } }),
+    },
+    { name: '태스크 생성의 id', schema: createTaskRequestSchema, input: (id) => ({ ...validTask, id }) },
+    { name: '태스크 생성의 projectId', schema: createTaskRequestSchema, input: (id) => ({ ...validTask, projectId: id }) },
+    { name: '프로젝트 생성의 id', schema: createProjectRequestSchema, input: (id) => ({ id, name: 'p', color: 'blue' }) },
+    { name: '프로젝트 상세의 projectId', schema: projectDetailRequestSchema, input: (id) => ({ projectId: id }) },
+    { name: '컬렉션 scope의 태스크 id', schema: taskScopeSchema, input: (id) => ({ kind: 'task', id }) },
+    { name: '컬렉션 scope의 projectId', schema: taskScopeSchema, input: (id) => ({ kind: 'project', projectId: id }) },
+  ];
+  const WELL_FORMED = [ID, Bun.randomUUIDv7(), '00000000-0000-0000-0000-000000000000', ID.toUpperCase()];
+  const MALFORMED = [
+    'secret-input',
+    ID.replaceAll('-', ''),
+    `{${ID}}`,
+    ` ${ID}`,
+    `${ID} `,
+    `${ID}\n`,
+    `${ID}0`,
+    ID.replace('3', 'g'),
+    '',
+  ];
 
-  it('태스크 id (단건 조회·삭제)', () => {
-    expect(ok(taskIdRequestSchema, { id: id(ID_MAX_LENGTH) })).toBe(true);
-    expect(ok(taskIdRequestSchema, { id: id(ID_MAX_LENGTH + 1) })).toBe(false);
+  it.each(REQUEST_IDS)('$name: UUID는 버전과 상관없이 받아 소문자로 내보낸다', ({ schema, input }) => {
+    for (const id of WELL_FORMED) {
+      expect(v.parse(schema, input(id))).toMatchObject(input(id.toLowerCase()));
+    }
   });
 
-  it('수정 요청의 id', () => {
-    const patch = { durationMin: 10 };
-    expect(ok(updateTaskRequestSchema, { id: id(ID_MAX_LENGTH), patch })).toBe(true);
-    expect(ok(updateTaskRequestSchema, { id: id(ID_MAX_LENGTH + 1), patch })).toBe(false);
+  it.each(REQUEST_IDS)('$name: UUID가 아니면 입력을 싣지 않은 문구 하나로 거부한다', ({ schema, input }) => {
+    for (const id of MALFORMED) {
+      const messages = v.safeParse(schema, input(id)).issues?.map((issue) => issue.message);
+      expect({ id, messages }).toEqual({ id, messages: ['id는 UUID 형식이어야 합니다'] });
+    }
   });
 
-  it('생성·수정의 projectId', () => {
-    expect(ok(createTaskRequestSchema, { ...validTask, projectId: id(ID_MAX_LENGTH) })).toBe(true);
-    expect(ok(createTaskRequestSchema, { ...validTask, projectId: id(ID_MAX_LENGTH + 1) })).toBe(false);
-    expect(ok(createTaskRequestSchema, { ...validTask, projectId: null })).toBe(true);
-    expect(ok(updateTaskRequestSchema, { id: 'x', patch: { projectId: id(ID_MAX_LENGTH) } })).toBe(true);
-    expect(ok(updateTaskRequestSchema, { id: 'x', patch: { projectId: id(ID_MAX_LENGTH + 1) } })).toBe(false);
-    expect(ok(updateTaskRequestSchema, { id: 'x', patch: { projectId: null } })).toBe(true);
+  it('프로젝트가 없는 태스크의 projectId는 null로 보내거나 생략한다', () => {
+    expect(v.parse(createTaskRequestSchema, { ...validTask, projectId: null })).toEqual({ ...validTask, projectId: null });
+    expect(v.parse(createTaskRequestSchema, validTask)).toEqual({ ...validTask, projectId: null });
+    const removal = { id: ID, patch: { projectId: null } };
+    expect(v.parse(updateTaskRequestSchema, removal)).toEqual(removal);
   });
 
-  it('프로젝트 상세 요청의 projectId', () => {
-    expect(ok(projectDetailRequestSchema, { projectId: id(ID_MAX_LENGTH) })).toBe(true);
-    expect(ok(projectDetailRequestSchema, { projectId: id(ID_MAX_LENGTH + 1) })).toBe(false);
-  });
-
-  it('컬렉션 scope의 task·project id', () => {
-    expect(ok(taskScopeSchema, { kind: 'task', id: id(ID_MAX_LENGTH) })).toBe(true);
-    expect(ok(taskScopeSchema, { kind: 'task', id: id(ID_MAX_LENGTH + 1) })).toBe(false);
-    expect(ok(taskScopeSchema, { kind: 'project', projectId: id(ID_MAX_LENGTH) })).toBe(true);
-    expect(ok(taskScopeSchema, { kind: 'project', projectId: id(ID_MAX_LENGTH + 1) })).toBe(false);
+  it('isEntityId는 요청과 같은 규칙으로 답한다', () => {
+    expect(WELL_FORMED.filter((id) => !isEntityId(id))).toEqual([]);
+    expect(MALFORMED.filter(isEntityId)).toEqual([]);
   });
 });
 
@@ -91,8 +111,8 @@ describe('durationMin 상한', () => {
   it(`${TASK_DURATION_MAX_MIN}은 통과하고 ${TASK_DURATION_MAX_MIN + 1}은 거부한다 (생성·수정)`, () => {
     expect(ok(createTaskRequestSchema, { ...validTask, durationMin: TASK_DURATION_MAX_MIN })).toBe(true);
     expect(ok(createTaskRequestSchema, { ...validTask, durationMin: TASK_DURATION_MAX_MIN + 1 })).toBe(false);
-    expect(ok(updateTaskRequestSchema, { id: 'x', patch: { durationMin: TASK_DURATION_MAX_MIN } })).toBe(true);
-    expect(ok(updateTaskRequestSchema, { id: 'x', patch: { durationMin: TASK_DURATION_MAX_MIN + 1 } })).toBe(false);
+    expect(ok(updateTaskRequestSchema, { id: ID, patch: { durationMin: TASK_DURATION_MAX_MIN } })).toBe(true);
+    expect(ok(updateTaskRequestSchema, { id: ID, patch: { durationMin: TASK_DURATION_MAX_MIN + 1 } })).toBe(false);
   });
 
   it('하한(1)은 그대로다', () => {

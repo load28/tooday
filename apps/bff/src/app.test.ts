@@ -5,7 +5,6 @@ import {
   CLIENT_KIND_HEADER,
   changePasswordResponseSchema,
   currentUserResponseSchema,
-  ID_MAX_LENGTH,
   NATIVE_CLIENT_KIND,
   PROJECT_NAME_MAX_LENGTH,
   projectSchema,
@@ -120,6 +119,30 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
 }
 
 type TestApp = ReturnType<typeof setup>['app'];
+
+async function setupSql(logger?: Logger) {
+  const { config } = setup();
+  const db = await testDatabase();
+  const limiter = new MemoryRateLimiter();
+  const app = createApp({
+    config,
+    users: new SqlUserStore(db),
+    userReader: new SqlUserReader(db),
+    refreshTokens: new SqlRefreshTokenStore({
+      db,
+      idleTtlMs: config.refreshIdleTtlMs,
+      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+    }),
+    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+    tasks: new SqlTaskStore(db),
+    projects: new SqlProjectStore(db),
+    taskSync: new SqlTaskSyncReader(db),
+    sync: new InMemorySyncBroker(),
+    rateLimiters: { memory: limiter, open: limiter },
+    logger,
+  });
+  return { app, config, db };
+}
 
 const SIGNUP_BODY = { email: 'test@tooday.app', password: 'tooday-pass-123', name: '테스터' };
 
@@ -535,16 +558,6 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect((await create('a'.repeat(PROJECT_NAME_MAX_LENGTH + 1))).status).toBe(400);
     });
 
-    it('id 64자는 통과(404)하고 65자는 400이다', async () => {
-      const { app } = setup();
-      const { token } = await signup(app);
-
-      const atLimit = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH), patch: { status: 'done' } });
-      expect(atLimit.status).toBe(404);
-      const over = await updateTask(app, token, { id: 'a'.repeat(ID_MAX_LENGTH + 1), patch: { status: 'done' } });
-      expect(over.status).toBe(400);
-    });
-
     it('durationMin 1440은 생성되고 1441은 400이다', async () => {
       const { app } = setup();
       const { token } = await signup(app);
@@ -573,6 +586,96 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
       expect((await get(SYNC_CURSOR_MAX)).status).toBe(200);
       expect((await get(SYNC_CURSOR_MAX + 1)).status).toBe(400);
+    });
+  });
+
+  describe.each([
+    { store: '메모리 저장소', open: async (logger: Logger) => setup({}, logger).app },
+    { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql(logger)).app },
+  ])('요청에 실리는 id (T245) — $store', ({ open }) => {
+    const UNKNOWN_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
+
+    async function openSignedIn() {
+      const errors: string[] = [];
+      const app = await open({ info: () => {}, warn: () => {}, error: (message) => errors.push(message) });
+      const { token } = await signup(app);
+      const query = (procedure: string, input: object) =>
+        app.request(`${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`, { headers: authHeader(token) });
+      const mutate = (procedure: string, input: object) =>
+        app.request(trpcPath(procedure), postJson({ input, headers: authHeader(token) }));
+      return { errors, query, mutate };
+    }
+
+    it('형식이 틀리면 모든 자리에서 입력을 싣지 않은 400이고 내부 오류를 남기지 않는다', async () => {
+      const { errors, query, mutate } = await openSignedIn();
+      const id = 'secret-input';
+      const responses = {
+        'snapshot 태스크': await query('task.snapshot', { kind: 'task', id }),
+        'snapshot 프로젝트': await query('task.snapshot', { kind: 'project', projectId: id }),
+        byId: await query('task.byId', { id }),
+        project: await query('task.project', { projectId: id }),
+        'create id': await mutate('task.create', { ...TASK_INPUT, id }),
+        'create projectId': await mutate('task.create', { ...TASK_INPUT, projectId: id }),
+        'createProject id': await mutate('task.createProject', { id, name: 'p', color: 'blue' }),
+        'update id': await mutate('task.update', { id, patch: { status: 'done' } }),
+        'update projectId': await mutate('task.update', { id: UNKNOWN_ID, patch: { projectId: id } }),
+        delete: await mutate('task.delete', { id }),
+      };
+
+      for (const [name, res] of Object.entries(responses)) {
+        const body = await res.text();
+        expect({ name, status: res.status, echoed: body.includes(id) }).toEqual({ name, status: 400, echoed: false });
+        expect(body).toContain('id는 UUID 형식이어야 합니다');
+      }
+      expect(errors).toEqual([]);
+    });
+
+    it('형식이 맞고 없는 id는 404이고, 스냅샷은 빈 목록이다', async () => {
+      const { errors, query, mutate } = await openSignedIn();
+      const id = UNKNOWN_ID;
+      const statuses = {
+        byId: (await query('task.byId', { id })).status,
+        project: (await query('task.project', { projectId: id })).status,
+        create: (await mutate('task.create', { ...TASK_INPUT, projectId: id })).status,
+        update: (await mutate('task.update', { id, patch: { status: 'done' } })).status,
+        delete: (await mutate('task.delete', { id })).status,
+      };
+      expect(statuses).toEqual({ byId: 404, project: 404, create: 404, update: 404, delete: 404 });
+
+      const snapshot = await query('task.snapshot', { kind: 'task', id });
+      expect(await unwrapTrpcData({ res: snapshot, schema: taskRangeResponseSchema })).toMatchObject({ tasks: [], projects: [] });
+      expect(errors).toEqual([]);
+    });
+
+    it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
+      const { query, mutate } = await openSignedIn();
+      const projectId = UNKNOWN_ID;
+      const taskId = 'a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d';
+
+      const { project } = await unwrapTrpcData({
+        res: await mutate('task.createProject', { id: projectId.toUpperCase(), name: 'p', color: 'blue' }),
+        schema: createProjectResponseSchema,
+      });
+      const { task } = await unwrapTrpcData({
+        res: await mutate('task.create', {
+          ...TASK_INPUT,
+          id: taskId.toUpperCase(),
+          projectId: projectId.toUpperCase(),
+        }),
+        schema: v.object({ task: taskSchema }),
+      });
+      expect(project.id).toBe(projectId);
+      expect(task).toMatchObject({ id: taskId, projectId });
+
+      const delta = await unwrapTrpcData({
+        res: await query('task.changes', { cursor: 0 }),
+        schema: syncChangesResponseSchema,
+      });
+      expect(delta.projects.map(({ id }) => id)).toEqual([projectId]);
+      expect(delta.tasks.map(({ id }) => id)).toEqual([taskId]);
+
+      const found = await query('task.byId', { id: taskId.toUpperCase() });
+      expect(await unwrapTrpcData({ res: found, schema: v.object({ task: taskSchema }) })).toEqual({ task });
     });
   });
 
@@ -1288,27 +1391,7 @@ describe('계정 보호 (T051 D)', () => {
     });
 
     it('삭제 후 데이터 0건(SQL cascade), 기존 액세스 401, 같은 계정으로 로그인 불가', async () => {
-      const { config } = setup();
-      const db = await testDatabase();
-      const sync = new InMemorySyncBroker();
-      const users = new SqlUserStore(db);
-      const limiter = new MemoryRateLimiter();
-      const app = createApp({
-        config,
-        users,
-        userReader: new SqlUserReader(db),
-        refreshTokens: new SqlRefreshTokenStore({
-          db,
-          idleTtlMs: config.refreshIdleTtlMs,
-          absoluteTtlMs: config.refreshAbsoluteTtlMs,
-        }),
-        accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-        tasks: new SqlTaskStore(db),
-        projects: new SqlProjectStore(db),
-        taskSync: new SqlTaskSyncReader(db),
-        sync,
-        rateLimiters: { memory: limiter, open: limiter },
-      });
+      const { app, config, db } = await setupSql();
       const { token, user } = await signup(app);
       const project = await app.request(
         trpcPath('task.createProject'),
