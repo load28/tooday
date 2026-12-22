@@ -28,7 +28,7 @@ export const commitErrors = ({ commit }: Pick<ArgoCdReleaseScheduleSource, 'comm
   const error = commitShaError(commit);
   return error === undefined
     ? []
-    : [`${error} — 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없어 커밋으로 고정한다`];
+    : [`${error} — 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없을 수 있어 커밋으로 고정한다`];
 };
 
 export const scheduleUrl = ({ commit, path }: Pick<ArgoCdReleaseScheduleSource, 'commit' | 'path'>): string =>

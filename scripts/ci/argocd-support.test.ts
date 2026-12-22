@@ -351,7 +351,7 @@ describe('고정한 출처 데이터', () => {
     ['태그', 'v3.5.13'],
   ])('커밋 %s는 오류', (_, commit) => {
     expect(commitErrors({ commit })).toEqual([
-      `commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)}) — 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없어 커밋으로 고정한다`,
+      `commit이 소문자 hex 40자 커밋 SHA여야 한다(지금: ${JSON.stringify(commit)}) — 일정표는 기본 브랜치에서 고쳐지고 릴리스 태그의 사본에는 그 뒤 마이너 일정이 없을 수 있어 커밋으로 고정한다`,
     ]);
   });
 
