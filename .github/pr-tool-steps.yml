@@ -68,9 +68,12 @@ secrets.yml:
         env:
           SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha }}
         run: |
-          errors="$(git log -p -U0 --no-renames "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"
+          options=(--no-renames --text --remerge-diff "$SCAN_RANGE")
+          errors="$(git log -p -U0 "${options[@]}" 2>&1 > /dev/null || echo "git log: exit $?")"
           if [ -n "$errors" ]; then echo "$errors"; exit 1; fi
-          gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose
+          gitleaks detect --source . --log-opts="${options[*]}" --redact --no-banner --verbose
+          octopus="$(git rev-list --min-parents=3 "$SCAN_RANGE")"
+          if [ -n "$octopus" ]; then echo "부모가 셋 이상인 머지 커밋은 검사하지 못한다: $octopus"; exit 1; fi
 
       - uses: oven-sh/setup-bun
         with:
