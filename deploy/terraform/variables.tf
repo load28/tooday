@@ -75,6 +75,16 @@ variable "web_origin" {
   type        = string
 }
 
+variable "operations_alert_emails" {
+  description = "운영 경보를 받을 메일 주소. 주소마다 AWS가 보내는 확인 메일의 링크를 48시간 안에 눌러야 경보가 온다(docs/operations/deployment.md)"
+  type        = set(string)
+
+  validation {
+    condition     = length(var.operations_alert_emails) > 0
+    error_message = "operations_alert_emails가 비어 있다. 경보가 울려도 받는 사람이 없다."
+  }
+}
+
 variable "argocd_chart_version" {
   description = "Argo CD Helm 차트(argo-cd) 버전. 바꾸면 argocd-values.yaml의 Argo CD 이미지 태그(global.image.tag), scripts/ci/pinned-helm-charts.json의 version·sha256, CI의 kustomize 버전을 함께 맞춘다(docs/operations/deployment.md)"
   type        = string

@@ -1,0 +1,155 @@
+variables {
+  web_origin              = "https://app.example.com"
+  operations_alert_emails = ["operator@example.com"]
+}
+
+provider "aws" {
+  region                      = "ap-northeast-2"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+}
+
+mock_provider "helm" {}
+
+override_data {
+  target = data.aws_availability_zones.available
+  values = {
+    names = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
+  }
+}
+
+override_module {
+  target = module.vpc
+}
+
+override_module {
+  target = module.eks
+}
+
+override_resource {
+  target = aws_cloudwatch_log_group.containers
+}
+
+override_resource {
+  target = aws_cloudwatch_log_metric_filter.audit_retention_finished
+}
+
+override_resource {
+  target = aws_cloudwatch_metric_alarm.audit_retention_overdue
+  values = {
+    arn = "arn:aws:cloudwatch:ap-northeast-2:111122223333:alarm:tooday-production-audit-retention-overdue"
+  }
+}
+
+override_resource {
+  target = aws_sns_topic.operations_alerts
+  values = {
+    arn = "arn:aws:sns:ap-northeast-2:111122223333:tooday-production-operations-alerts"
+  }
+}
+
+override_resource {
+  target = aws_sns_topic_policy.operations_alerts
+}
+
+override_resource {
+  target = aws_sns_topic_subscription.operations_alerts_email
+}
+
+run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+  command = apply
+
+  plan_options {
+    target = [aws_sns_topic_policy.operations_alerts, aws_sns_topic_subscription.operations_alerts_email]
+  }
+
+  assert {
+    condition = {
+      log_group_name = aws_cloudwatch_log_metric_filter.audit_retention_finished.log_group_name
+      pattern        = aws_cloudwatch_log_metric_filter.audit_retention_finished.pattern
+      value          = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].value
+      default_value  = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].default_value
+      } == {
+      log_group_name = "/tooday-production/containers"
+      pattern        = "{ $.message = \"audit_events_pruned\" }"
+      value          = "1"
+      default_value  = "0"
+    }
+    error_message = "지표가 로그 그룹의 audit_events_pruned 줄을 세지 않는다."
+  }
+
+  assert {
+    condition = {
+      namespace           = aws_cloudwatch_metric_alarm.audit_retention_overdue.namespace
+      metric_name         = aws_cloudwatch_metric_alarm.audit_retention_overdue.metric_name
+      statistic           = aws_cloudwatch_metric_alarm.audit_retention_overdue.statistic
+      period              = aws_cloudwatch_metric_alarm.audit_retention_overdue.period
+      evaluation_periods  = aws_cloudwatch_metric_alarm.audit_retention_overdue.evaluation_periods
+      comparison_operator = aws_cloudwatch_metric_alarm.audit_retention_overdue.comparison_operator
+      threshold           = aws_cloudwatch_metric_alarm.audit_retention_overdue.threshold
+      treat_missing_data  = aws_cloudwatch_metric_alarm.audit_retention_overdue.treat_missing_data
+      evaluation_window   = aws_cloudwatch_metric_alarm.audit_retention_overdue.evaluation_window
+      actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled != false
+      alarm_actions       = aws_cloudwatch_metric_alarm.audit_retention_overdue.alarm_actions
+      ok_actions          = aws_cloudwatch_metric_alarm.audit_retention_overdue.ok_actions
+      warm_up             = aws_cloudwatch_metric_alarm.audit_retention_overdue.warm_up_configuration
+      } == {
+      namespace           = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].namespace
+      metric_name         = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].name
+      statistic           = "Sum"
+      period              = 86400
+      evaluation_periods  = 3
+      comparison_operator = "LessThanThreshold"
+      threshold           = 1
+      treat_missing_data  = "breaching"
+      evaluation_window   = tolist([{ wall_clock_window = tolist([{ timezone = "UTC" }]) }])
+      actions_enabled     = true
+      alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
+      ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
+      warm_up = tolist([{
+        only_start_evaluating_after_warm_up_period_ends = true
+        warm_up_period_duration_in_minutes              = 2880
+      }])
+    }
+    error_message = "경보의 조건이나 알릴 곳이 바뀌었다."
+  }
+
+  assert {
+    condition = jsondecode(aws_sns_topic_policy.operations_alerts.policy).Statement == [{
+      Sid       = "PublishAlarms"
+      Effect    = "Allow"
+      Principal = { Service = "cloudwatch.amazonaws.com" }
+      Action    = "sns:Publish"
+      Resource  = aws_sns_topic.operations_alerts.arn
+      Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
+    }]
+    error_message = "알림 토픽에는 이 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
+  }
+
+  assert {
+    condition = {
+      for key, subscription in aws_sns_topic_subscription.operations_alerts_email :
+      key => [subscription.topic_arn, subscription.protocol, subscription.endpoint]
+      } == {
+      "operator@example.com" = [aws_sns_topic.operations_alerts.arn, "email", "operator@example.com"]
+    }
+    error_message = "받을 메일 주소마다 구독이 하나씩 있어야 한다."
+  }
+}
+
+run "someone_must_receive_the_alarm" {
+  command = plan
+
+  plan_options {
+    target = [aws_sns_topic_subscription.operations_alerts_email]
+  }
+
+  variables {
+    operations_alert_emails = []
+  }
+
+  expect_failures = [var.operations_alert_emails]
+}
