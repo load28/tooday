@@ -36,6 +36,13 @@ async function queryAs(user: string, password: string, text: string): Promise<un
   }
 }
 
+async function membershipsOf(user: string): Promise<unknown[]> {
+  const { rows } = await sql`
+    select roleid::regrole::text as role, admin_option from pg_auth_members where member = ${user}::regrole
+  `.execute(await ownerDatabase());
+  return rows;
+}
+
 const wrongPassword = { code: '28P01' };
 
 afterEach(async () => {
@@ -72,6 +79,7 @@ describe('ensureAppLogin', () => {
     ['replication 속성', (user: string) => sql`alter role ${sql.id(user)} replication`],
     ['bypassrls 속성', (user: string) => sql`alter role ${sql.id(user)} bypassrls`],
     ['다른 역할', (user: string) => sql`grant pg_monitor to ${sql.id(user)}`],
+    ['앱 역할을 남에게 줄 권한', (user: string) => sql`grant tooday_app to ${sql.id(user)} with admin option`],
     ['직접 받은 권한', (user: string) => sql`grant select on audit_events to ${sql.id(user)}`],
     ['다른 DB의 접속 권한', (user: string) => sql`grant connect on database postgres to ${sql.id(user)}`],
     ['소유한 스키마', (user: string) => sql`create schema ${sql.id(user)} authorization ${sql.id(user)}`],
@@ -80,14 +88,12 @@ describe('ensureAppLogin', () => {
     const user = newRoleName();
     await sql`create role ${sql.id(user)} login password 'before'`.execute(db);
     await widen(user).execute(db);
+    const memberships = await membershipsOf(user);
 
     await expect(ensureAppLogin(db, { user, password: 'after' })).rejects.toThrow(user);
 
     expect(await queryAs(user, 'before', 'select 1 as ok')).toEqual([{ ok: 1 }]);
-    const { rows } = await sql`
-      select from pg_auth_members where roleid = 'tooday_app'::regrole and member = ${user}::regrole
-    `.execute(db);
-    expect(rows).toHaveLength(0);
+    expect(await membershipsOf(user)).toEqual(memberships);
   });
 
   it('슈퍼유저가 아니고 CREATEROLE과 앱 역할의 관리 권한만 있는 소유자도 계정을 만들고 바꾸지만, 자기 자신은 거절한다', async () => {

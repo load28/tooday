@@ -34,7 +34,7 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 앱의 계정은 `ensureAppLogin`(`apps/bff/src/platform/db/app-login.ts`)이 만든다. 테스트도 같은 함수를 쓴다.
 
 - 계정이 없으면 만들고, 있으면 비밀번호를 주어진 값으로 맞춘다. 그래서 Job은 몇 번 돌아도 된다.
-- 이미 있는 계정이 `tooday_app`에만 속하고 다른 권한, 속성, 소유가 없을 때만 받아들인다. 아니면 비밀번호도 권한도 바꾸지 않고 실패한다. 앱의 비밀에 소유자 계정을 적어 두면 여기서 배포가 멈춘다.
+- 이미 있는 계정이 `tooday_app`에만 속하고 다른 권한, 속성, 소유와 그 역할을 남에게 줄 권한(admin option)이 없을 때만 받아들인다. 아니면 비밀번호도 권한도 바꾸지 않고 실패한다. 앱의 비밀에 소유자 계정을 적어 두면 여기서 배포가 멈춘다.
 - 비밀번호는 원문이 아니라 SCRAM-SHA-256 검증값으로 보낸다. 원문을 보내면 DB 로그에 남을 수 있다([CREATE ROLE](https://www.postgresql.org/docs/16/sql-createrole.html)).
 
 역할 `tooday_app`의 권한:

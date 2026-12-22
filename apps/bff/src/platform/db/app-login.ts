@@ -23,6 +23,7 @@ async function assertOnlyAppRole(db: Kysely<DatabaseSchema>, user: string): Prom
   const { rows } = await sql<{ onlyAppRole: boolean }>`
     select not (r.rolsuper or r.rolcreaterole or r.rolcreatedb or r.rolreplication or r.rolbypassrls)
       and array(select distinct m.roleid::regrole::text from pg_auth_members m where m.member = r.oid) = array['tooday_app']
+      and not exists (select from pg_auth_members m where m.member = r.oid and m.admin_option)
       and not exists (
         select from pg_shdepend d where d.refclassid = 'pg_authid'::regclass and d.refobjid = r.oid
       ) as "onlyAppRole"

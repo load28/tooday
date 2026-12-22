@@ -131,14 +131,20 @@ Terraform이 Secrets Manager에 비밀 둘을 만들고, External Secrets가 쿠
 앱의 비밀번호는 한 곳에만 적는다. Job이 앱과 같은 키를 읽어 DB의 계정을 그 값에 맞추므로 둘이 어긋나지 않는다. 계정의 뜻과 규칙은 [database.md](database.md)의 "앱의 권한", 회전은 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)에 있다.
 앱의 비밀번호는 공백 없는 ASCII여야 한다. URL에서 뜻이 있는 글자(`@`, `/`, `%` 등)는 퍼센트로 적는다.
 
-`production-images.test.ts`가 두 워크로드가 받는 환경 전체와 두 비밀의 이름을, `terraform test`가 두 주소의 계정과 위치를 고정한다.
-External Secrets의 읽기 권한(`main.tf`의 ARN 목록)에 새 비밀이 들어 있는지는 CI가 보지 못한다. 빠지면 ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
+CI가 이 나눔을 지킨다.
+
+- `scripts/ci/check-workload-secrets.ts`: 렌더한 production overlay에서 워크로드마다 비밀을 받는 자리 전체(모든 컨테이너와 initContainer의 환경, 볼륨, `imagePullSecrets`)가 정해 둔 목록과 같다. 워크로드나 비밀을 더하면 이 목록도 고친다.
+- `scripts/ci/production-images.test.ts`: `base`의 앱 컨테이너와 Job 컨테이너의 `env`·`envFrom`, 두 ExternalSecret이 읽는 이름, 로컬 클러스터의 두 비밀.
+- `terraform test`: 두 주소의 계정과 위치.
+
+External Secrets의 읽기 권한(`main.tf`의 ARN 목록)에 새 비밀이 들어 있는지는 지금 CI가 보지 않는다. 빠지면 ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
 
 **비밀이 하나였을 때(T253 전) 배포한 환경을 옮길 때**
 
 1. `terraform apply`. `bff-migrate`가 생긴다. `bff`의 값은 `ignore_changes`라 소유자 주소 그대로다.
 2. Secrets Manager `tooday/production/bff`의 `DATABASE_URL`에서 사용자를 `tooday_app_1`로, 비밀번호를 새 값으로 바꾼다.
 3. `bff-secrets`를 새로 읽게 하고(아래 "JWT 서명 키 회전" 절의 `force-sync`) T253이 든 이미지를 배포한다. Job이 계정을 만든 뒤 앱이 뜬다.
+4. 옛 Pod가 모두 끝나면 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)의 표대로 소유자의 비밀번호를 회전한다. 옮기기 전까지 앱의 비밀에 들어 있던 값이다.
 
 - 2를 빼고 새 이미지를 배포하면 Job이 넓은 계정이라 거절하고 앱은 배포되지 않는다. 2를 하면 풀린다.
 - 2 뒤에 T253 전 이미지가 동기화되면 그 Job은 계정을 만들지 않는다. 새 Pod는 붙지 못하고 옛 Pod가 남는다. 새 이미지가 오면 풀린다.
