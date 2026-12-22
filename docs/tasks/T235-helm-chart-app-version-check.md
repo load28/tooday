@@ -55,7 +55,7 @@ Terraform은 Argo CD와 metrics-server를 차트로 깔면서 이미지 태그�
 - [x] 실제 두 묶음으로 통과하고, 태그를 바꾸면 실패한다
 - [x] 새 테스트 통과, `local-cluster.test.ts`는 고치지 않고 통과
 - [x] 변이가 모두 테스트를 실패시킨다(작업 로그)
-- [ ] CI 실측: terraform 값 변이 넷이 새 run에서 실패
+- [x] CI 실측: terraform 값 변이 여섯이 새 run에서 실패
 - [ ] T234를 받은 뒤 `bun run typecheck` 통과
 
 CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건이다.
@@ -76,3 +76,7 @@ CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건�
 - 2026-12-22: 로컬 변이 57개(아키텍처 30개, 개발 27개)가 모두 테스트를 실패시켰다. 개발 쪽은 한쪽 차트만 검사, `Chart.yaml`·`appVersion`·태그를 읽지 못했는데 통과, 다른 차트인데 통과, 종료 코드 0,
   고정 값 바뀜, CI 단계 삭제·순서 바꿈·실패 무시를 포함한다.
 - 2026-12-22: 로컬 `bun test ./scripts/`는 1,235개 통과, 6개 실패. 실패 6개는 이 환경에 tflint가 없어 돌 수 없는 `helm-release-version-policy.test.ts`이고 CI terraform job이 돌린다.
+- 2026-12-22: CI 임시 커밋으로 terraform 값 변이 여섯을 쟀다. `addons.tf` metrics-server 차트 `3.13.1`, `variables.tf` Argo CD 기본값 `10.20.11`, 고정 파일의 Argo CD 버전만, 고정 파일의 metrics-server 버전만,
+  Argo CD `repository`, metrics-server `chart`. 여섯 모두 `helm_releases_match_pinned_charts`만 실패했고 바꾸지 않은 상태는 통과했다. 첫 측정에서는 앞 변이가 고정 파일에 남아 뒤 셋의 결과가 섞여,
+  변이마다 모든 파일을 되돌리게 고쳐 그 셋을 다시 쟀다. 임시 단계는 지웠다.
+- 2026-12-22: 같은 CI에서 진짜 `@types/bun`으로 scripts를 타입 검사했다. 이 태스크의 파일에는 오류가 없었고, 나온 오류 7개는 T234가 고치는 세 파일에 있었다. Biome이 두 테스트 파일의 줄바꿈을 지적해 고쳤다.
