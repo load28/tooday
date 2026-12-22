@@ -1,6 +1,13 @@
 import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
-import type { CreateUserInput, SessionCutoff, UserStore } from '#bff/modules/auth/ports';
+import type {
+  CreateUserInput,
+  ReplacedPassword,
+  SessionCutoff,
+  UserStore,
+  VerifiedCredentials,
+  VerifiedPassword,
+} from '#bff/modules/auth/ports';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, type Logger } from '#bff/platform/logging';
 import { redisScript } from '#bff/platform/redis/script';
@@ -215,7 +222,7 @@ const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: ()
 
 /**
  * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(replacePassword,
- * setSessionsValidAfter, deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
+ * setSessionsValidAfter, deleteAccount)가 실제로 바꾼 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
  *
  * - 읽기: 캐시 → 미스면 DB 값을 바로 돌려주고 fill(NX)은 기다리지 않는다. 캐시 조회가 실패·타임아웃이면 DB로 폴백한다.
  *   DB까지 실패하면 그대로 던져 verifyLiveSession이 401로 거부한다(fail-closed).
@@ -241,23 +248,29 @@ export class CachedSessionCutoffUserStore implements UserStore {
     return this.inner.create(input);
   }
 
-  verifyCredentials(input: { email: string; password: string }): Promise<User | null> {
+  verifyCredentials(input: { email: string; password: string }): Promise<VerifiedCredentials | null> {
     return this.inner.verifyCredentials(input);
   }
 
-  verifyPasswordById(input: { userId: string; password: string }): Promise<boolean> {
+  verifyPasswordById(input: { userId: string; password: string }): Promise<VerifiedPassword | null> {
     return this.inner.verifyPasswordById(input);
   }
 
-  async replacePassword(input: { userId: string; newPassword: string }): Promise<SessionCutoff> {
-    const cutoff = await this.inner.replacePassword(input);
-    await this.writeThrough(input.userId, cutoff);
-    return cutoff;
+  isPasswordCurrent(verified: VerifiedPassword): Promise<boolean> {
+    return this.inner.isPasswordCurrent(verified);
   }
 
-  async deleteById(userId: string): Promise<boolean> {
-    const deleted = await this.inner.deleteById(userId);
-    await this.writeThrough(userId, { exists: false, validAfterSeconds: null });
+  async replacePassword(input: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
+    const replaced = await this.inner.replacePassword(input);
+    if (replaced) {
+      await this.writeThrough(replaced.verified.userId, { exists: true, validAfterSeconds: replaced.validAfterSeconds });
+    }
+    return replaced;
+  }
+
+  async deleteAccount(verified: VerifiedPassword): Promise<boolean> {
+    const deleted = await this.inner.deleteAccount(verified);
+    if (deleted) await this.writeThrough(verified.userId, { exists: false, validAfterSeconds: null });
     return deleted;
   }
 

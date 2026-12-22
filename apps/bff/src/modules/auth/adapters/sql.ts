@@ -7,9 +7,12 @@ import type {
   CreateUserInput,
   RefreshToken,
   RefreshTokenStore,
+  ReplacedPassword,
   RotateHooks,
   SessionCutoff,
   UserStore,
+  VerifiedCredentials,
+  VerifiedPassword,
 } from '#bff/modules/auth/ports';
 import {
   hashRefreshToken,
@@ -27,6 +30,8 @@ import { newId } from '#bff/platform/ids';
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof DatabaseError && error.code === '23505';
 }
+
+const passwordVersion = sql<string>`encode(sha256(convert_to(password_hash, 'UTF8')), 'hex')`;
 
 export class SqlUserStore implements UserStore {
   /** hasher — argon2 동시성 제한(T052 C). 운영 조립은 제한된 구현을 넣는다 */
@@ -55,39 +60,63 @@ export class SqlUserStore implements UserStore {
     return user;
   }
 
-  async verifyCredentials({ email, password }: { email: string; password: string }): Promise<User | null> {
+  async verifyCredentials({ email, password }: { email: string; password: string }): Promise<VerifiedCredentials | null> {
     const row = await this.db
       .selectFrom('users')
-      .select(['id', 'email', 'name', 'password_hash'])
+      .select(['id', 'email', 'name', 'password_hash', passwordVersion.as('version')])
       .where('email', '=', normalizeEmail(email))
       .executeTakeFirst();
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
     const valid = await verifyPasswordUniformly(password, row?.password_hash ?? null, this.hasher);
-    return valid && row ? { id: row.id, email: row.email, name: row.name } : null;
+    if (!valid || !row) return null;
+    return { user: { id: row.id, email: row.email, name: row.name }, verified: { userId: row.id, version: row.version } };
   }
 
-  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
-    const row = await this.db.selectFrom('users').select('password_hash').where('id', '=', userId).executeTakeFirst();
-    if (!row) return false;
-    return this.hasher.verify(password, row.password_hash);
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<VerifiedPassword | null> {
+    const row = await this.db
+      .selectFrom('users')
+      .select(['password_hash', passwordVersion.as('version')])
+      .where('id', '=', userId)
+      .executeTakeFirst();
+    if (!row || !(await this.hasher.verify(password, row.password_hash))) return null;
+    return { userId, version: row.version };
   }
 
-  async replacePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<SessionCutoff> {
+  async isPasswordCurrent({ userId, version }: VerifiedPassword): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('users')
+      .select('id')
+      .where('id', '=', userId)
+      .where(passwordVersion, '=', version)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
+  async replacePassword({
+    verified: { userId, version },
+    newPassword,
+  }: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
     const updated = await this.db
       .updateTable('users')
       .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000) })
       .where('id', '=', userId)
-      .returning('id')
+      .where(passwordVersion, '=', version)
+      .returning(passwordVersion.as('version'))
       .executeTakeFirst();
-    return updated ? { exists: true, validAfterSeconds } : { exists: false, validAfterSeconds: null };
+    return updated ? { verified: { userId, version: updated.version }, validAfterSeconds } : null;
   }
 
-  async deleteById(userId: string): Promise<boolean> {
+  async deleteAccount({ userId, version }: VerifiedPassword): Promise<boolean> {
     // tasks·projects·sync_counters·refresh_tokens는 users FK on delete cascade로 함께 지워진다.
-    const rows = await this.db.deleteFrom('users').where('id', '=', userId).returning('id').execute();
-    return rows.length > 0;
+    const deleted = await this.db
+      .deleteFrom('users')
+      .where('id', '=', userId)
+      .where(passwordVersion, '=', version)
+      .returning('id')
+      .executeTakeFirst();
+    return deleted !== undefined;
   }
 
   async getSessionCutoff(userId: string): Promise<SessionCutoff> {

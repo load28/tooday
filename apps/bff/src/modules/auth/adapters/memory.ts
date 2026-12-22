@@ -5,9 +5,12 @@ import type {
   CreateUserInput,
   RefreshToken,
   RefreshTokenStore,
+  ReplacedPassword,
   RotateHooks,
   SessionCutoff,
   UserStore,
+  VerifiedCredentials,
+  VerifiedPassword,
 } from '#bff/modules/auth/ports';
 import { isRefreshTokenExpired, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
@@ -23,6 +26,10 @@ interface UserRecord extends User {
 
 function toUser({ id, email, name }: UserRecord): User {
   return { id, email, name };
+}
+
+function passwordVersion(passwordHash: string): string {
+  return new Bun.CryptoHasher('sha256').update(passwordHash).digest('hex');
 }
 
 export class InMemoryUserStore implements UserStore {
@@ -53,34 +60,43 @@ export class InMemoryUserStore implements UserStore {
     return toUser(record);
   }
 
-  async verifyCredentials({ email, password }: { email: string; password: string }): Promise<User | null> {
+  async verifyCredentials({ email, password }: { email: string; password: string }): Promise<VerifiedCredentials | null> {
     const id = this.idByEmail.get(normalizeEmail(email));
     const record = id ? this.byId.get(id) : undefined;
+    const passwordHash = record?.passwordHash ?? null;
     // 사용자가 없어도 더미 해시로 같은 비용의 검증을 수행한다(T051 타이밍 균일화)
-    const valid = await verifyPasswordUniformly(password, record?.passwordHash ?? null, this.hasher);
-    return valid && record ? toUser(record) : null;
+    const valid = await verifyPasswordUniformly(password, passwordHash, this.hasher);
+    if (!valid || !record || passwordHash === null) return null;
+    return { user: toUser(record), verified: { userId: record.id, version: passwordVersion(passwordHash) } };
   }
 
-  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<boolean> {
-    const record = this.byId.get(userId);
-    if (!record) return false;
-    return this.hasher.verify(password, record.passwordHash);
+  async verifyPasswordById({ userId, password }: { userId: string; password: string }): Promise<VerifiedPassword | null> {
+    const passwordHash = this.byId.get(userId)?.passwordHash;
+    if (passwordHash === undefined || !(await this.hasher.verify(password, passwordHash))) return null;
+    return { userId, version: passwordVersion(passwordHash) };
   }
 
-  async replacePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<SessionCutoff> {
+  async isPasswordCurrent(verified: VerifiedPassword): Promise<boolean> {
+    return this.findVerified(verified) !== undefined;
+  }
+
+  async replacePassword({
+    verified,
+    newPassword,
+  }: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
-    const record = this.byId.get(userId);
-    if (!record) return { exists: false, validAfterSeconds: null };
+    const record = this.findVerified(verified);
+    if (!record) return null;
     record.passwordHash = passwordHash;
     record.sessionsValidAfter = validAfterSeconds;
-    return { exists: true, validAfterSeconds };
+    return { verified: { userId: record.id, version: passwordVersion(passwordHash) }, validAfterSeconds };
   }
 
-  async deleteById(userId: string): Promise<boolean> {
-    const record = this.byId.get(userId);
+  async deleteAccount(verified: VerifiedPassword): Promise<boolean> {
+    const record = this.findVerified(verified);
     if (!record) return false;
-    this.byId.delete(userId);
+    this.byId.delete(record.id);
     this.idByEmail.delete(record.email);
     return true;
   }
@@ -94,6 +110,11 @@ export class InMemoryUserStore implements UserStore {
   async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
     const record = this.byId.get(userId);
     if (record) record.sessionsValidAfter = validAfterSeconds;
+  }
+
+  private findVerified({ userId, version }: VerifiedPassword): UserRecord | undefined {
+    const record = this.byId.get(userId);
+    return record && passwordVersion(record.passwordHash) === version ? record : undefined;
   }
 
   /**

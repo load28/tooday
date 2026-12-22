@@ -6,10 +6,25 @@ export interface CreateUserInput {
   name: string;
 }
 
-/** getSessionCutoff·replacePassword의 결과 — 캐시가 그대로 담는 값 */
+/** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
 export interface SessionCutoff {
   exists: boolean;
   validAfterSeconds: number | null;
+}
+
+export interface VerifiedPassword {
+  userId: string;
+  version: string;
+}
+
+export interface VerifiedCredentials {
+  user: User;
+  verified: VerifiedPassword;
+}
+
+export interface ReplacedPassword {
+  verified: VerifiedPassword;
+  validAfterSeconds: number;
 }
 
 /**
@@ -18,14 +33,21 @@ export interface SessionCutoff {
  */
 export interface UserStore {
   create(input: CreateUserInput): Promise<User>;
-  verifyCredentials(input: { email: string; password: string }): Promise<User | null>;
+  verifyCredentials(input: { email: string; password: string }): Promise<VerifiedCredentials | null>;
   // --- 계정 보호 (T051 D) ---
-  /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 false */
-  verifyPasswordById(input: { userId: string; password: string }): Promise<boolean>;
-  /** 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다) 저장한 시각을 돌려준다 */
-  replacePassword(input: { userId: string; newPassword: string }): Promise<SessionCutoff>;
-  /** users 행 삭제 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade. 없으면 false */
-  deleteById(userId: string): Promise<boolean>;
+  /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 null */
+  verifyPasswordById(input: { userId: string; password: string }): Promise<VerifiedPassword | null>;
+  isPasswordCurrent(verified: VerifiedPassword): Promise<boolean>;
+  /**
+   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다)
+   * 새 비밀번호의 확인 결과와 저장한 시각을 돌려준다. 그새 바뀌었거나 사용자가 없으면 null
+   */
+  replacePassword(input: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null>;
+  /**
+   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 users 행을 삭제한다 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade.
+   * 그새 바뀌었거나 사용자가 없으면 false
+   */
+  deleteAccount(verified: VerifiedPassword): Promise<boolean>;
   /**
    * 세션 전역 무효화 시각(unix 초). 사용자가 없으면 exists: false.
    * changePassword·logoutAll이 찍은 값보다 이른 세션·액세스는 거부한다 (T051 D v1.7).

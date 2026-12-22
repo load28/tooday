@@ -2,7 +2,7 @@ import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { PasswordHasher } from '#bff/modules/auth/password';
-import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
@@ -44,17 +44,34 @@ const IMPLEMENTATIONS: Implementation[] = [
 const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어' };
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 const NEW_PASSWORD = 'new-password-1';
+const THIRD_PASSWORD = 'new-password-2';
+const MISSING_ID = '00000000-0000-7000-8000-0000000000ff';
 
 function hookedHasher() {
-  const hook: { onHash: () => unknown } = { onHash: () => {} };
+  const hook: { onHash: () => unknown; onVerify: () => unknown } = { onHash: () => {}, onVerify: () => {} };
   const hasher: PasswordHasher = {
     hash: async (password) => {
       await hook.onHash();
-      return `plain:${password}`;
+      return `plain:${password}:${crypto.randomUUID()}`;
     },
-    verify: async (password, hash) => hash === `plain:${password}`,
+    verify: async (password, hash) => {
+      await hook.onVerify();
+      return hash.startsWith(`plain:${password}:`);
+    },
   };
   return { hook, hasher };
+}
+
+async function verifiedPassword(users: UserStore, userId: string, password = INPUT.password): Promise<VerifiedPassword> {
+  const verified = await users.verifyPasswordById({ userId, password });
+  if (!verified) throw new Error('비밀번호 확인이 실패했다');
+  return verified;
+}
+
+async function replaced(users: UserStore, verified: VerifiedPassword, newPassword: string) {
+  const result = await users.replacePassword({ verified, newPassword });
+  if (!result) throw new Error('비밀번호 교체가 거절됐다');
+  return result;
 }
 
 for (const { name, make } of IMPLEMENTATIONS) {
@@ -82,7 +99,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
     it('자격 증명 검증도 이메일을 정규화해 찾는다', async () => {
       const { users } = await make(LONG);
       const created = await users.create(INPUT);
-      expect(await users.verifyCredentials({ email: ' Store@Tooday.App ', password: INPUT.password })).toEqual(created);
+      const credentials = await users.verifyCredentials({ email: ' Store@Tooday.App ', password: INPUT.password });
+      expect(credentials?.user).toEqual(created);
     });
 
     it('같은 이메일로 동시에 가입하면 하나만 성공하고 나머지는 EMAIL_TAKEN (T066)', async () => {
@@ -98,7 +116,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const { users } = await make(LONG);
       const created = await users.create(INPUT);
 
-      expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toEqual(created);
+      expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toEqual({
+        user: created,
+        verified: await verifiedPassword(users, created.id),
+      });
       expect(await users.verifyCredentials({ email: INPUT.email, password: 'wrong-password' })).toBeNull();
       expect(await users.verifyCredentials({ email: 'nobody@tooday.app', password: INPUT.password })).toBeNull();
     });
@@ -373,14 +394,13 @@ for (const { name, make } of IMPLEMENTATIONS) {
       it('verifyPasswordById·replacePassword — 새 비밀번호만 통과한다', async () => {
         const { users } = await make(LONG);
         const user = await users.create(INPUT);
-        expect(await users.verifyPasswordById({ userId: user.id, password: INPUT.password })).toBe(true);
-        expect(await users.verifyPasswordById({ userId: user.id, password: 'wrong-password' })).toBe(false);
-        expect(await users.verifyPasswordById({ userId: '00000000-0000-7000-8000-0000000000ff', password: INPUT.password })).toBe(
-          false,
-        );
+        const verified = await users.verifyPasswordById({ userId: user.id, password: INPUT.password });
+        expect(verified).toEqual({ userId: user.id, version: expect.stringMatching(/^[0-9a-f]{64}$/) });
+        expect(await users.verifyPasswordById({ userId: user.id, password: 'wrong-password' })).toBeNull();
+        expect(await users.verifyPasswordById({ userId: MISSING_ID, password: INPUT.password })).toBeNull();
 
-        await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD });
-        expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).toBe(true);
+        await replaced(users, await verifiedPassword(users, user.id), NEW_PASSWORD);
+        expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).not.toBeNull();
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
       });
 
@@ -389,11 +409,12 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const me = await users.create(INPUT);
         const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
 
-        const cutoff = await users.replacePassword({ userId: me.id, newPassword: NEW_PASSWORD });
+        const { verified, validAfterSeconds } = await replaced(users, await verifiedPassword(users, me.id), NEW_PASSWORD);
 
-        expect(cutoff).toEqual({ exists: true, validAfterSeconds: expect.any(Number) });
-        expect(await users.getSessionCutoff(me.id)).toEqual(cutoff);
-        expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).toBe(true);
+        expect(verified).toEqual(await verifiedPassword(users, me.id, NEW_PASSWORD));
+        expect(validAfterSeconds).toEqual(expect.any(Number));
+        expect(await users.getSessionCutoff(me.id)).toEqual({ exists: true, validAfterSeconds });
+        expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).not.toBeNull();
         expect(await users.getSessionCutoff(other.id)).toEqual({ exists: true, validAfterSeconds: null });
       });
 
@@ -401,13 +422,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const { hook, hasher } = hookedHasher();
         const { users } = await make({ ...LONG, hasher });
         const user = await users.create(INPUT);
+        const verified = await verifiedPassword(users, user.id);
         const start = Date.UTC(2026, 10, 16, 0, 0, 0, 900);
         hook.onHash = () => setSystemTime(new Date(start + 5_000));
         try {
           setSystemTime(new Date(start));
-          const cutoff = await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD });
-          expect(cutoff).toEqual({ exists: true, validAfterSeconds: Date.UTC(2026, 10, 16, 0, 0, 5) / 1000 });
-          expect(await users.getSessionCutoff(user.id)).toEqual(cutoff);
+          const { validAfterSeconds } = await replaced(users, verified, NEW_PASSWORD);
+          expect(validAfterSeconds).toBe(Date.UTC(2026, 10, 16, 0, 0, 5) / 1000);
+          expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds });
         } finally {
           setSystemTime();
         }
@@ -417,32 +439,125 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const { hook, hasher } = hookedHasher();
         const { users } = await make({ ...LONG, hasher });
         const user = await users.create(INPUT);
+        const verified = await verifiedPassword(users, user.id);
         hook.onHash = () => Promise.reject(new Error('hash down'));
 
-        await expect(users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD })).rejects.toThrow('hash down');
+        await expect(users.replacePassword({ verified, newPassword: NEW_PASSWORD })).rejects.toThrow('hash down');
 
-        expect(await users.verifyPasswordById({ userId: user.id, password: INPUT.password })).toBe(true);
+        expect(await users.isPasswordCurrent(verified)).toBe(true);
         expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
       });
 
-      it('replacePassword는 사용자가 없거나 해시하는 동안 지워졌으면 exists: false를 돌려준다', async () => {
+      it('비밀번호를 바꾸면 앞선 확인 결과로는 바꾸거나 지울 수 없고, 돌려준 확인 결과로는 할 수 있다', async () => {
+        const { users } = await make(LONG);
+        const user = await users.create(INPUT);
+        const old = await verifiedPassword(users, user.id);
+        expect(await users.isPasswordCurrent(old)).toBe(true);
+
+        const { verified, validAfterSeconds } = await replaced(users, old, NEW_PASSWORD);
+
+        expect(await users.isPasswordCurrent(old)).toBe(false);
+        expect(await users.replacePassword({ verified: old, newPassword: THIRD_PASSWORD })).toBeNull();
+        expect(await users.deleteAccount(old)).toBe(false);
+        expect(await users.isPasswordCurrent(verified)).toBe(true);
+        expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).toEqual(verified);
+        expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds });
+        expect(await users.deleteAccount(verified)).toBe(true);
+      });
+
+      it('비밀번호를 확인하는 동안 바뀌면, 확인 결과는 확인한 옛 비밀번호의 것이라 더는 유효하지 않다', async () => {
         const { hook, hasher } = hookedHasher();
         const { users } = await make({ ...LONG, hasher });
         const user = await users.create(INPUT);
-        const missing = { exists: false, validAfterSeconds: null };
+        const changeDuringNextVerify = (current: VerifiedPassword, newPassword: string) => {
+          hook.onVerify = async () => {
+            hook.onVerify = () => {};
+            await replaced(users, current, newPassword);
+          };
+        };
 
-        expect(
-          await users.replacePassword({ userId: '00000000-0000-7000-8000-0000000000ff', newPassword: NEW_PASSWORD }),
-        ).toEqual(missing);
-        hook.onHash = () => users.deleteById(user.id);
-        expect(await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD })).toEqual(missing);
+        changeDuringNextVerify(await verifiedPassword(users, user.id), NEW_PASSWORD);
+        const byId = await verifiedPassword(users, user.id);
+        expect(await users.isPasswordCurrent(byId)).toBe(false);
+
+        changeDuringNextVerify(await verifiedPassword(users, user.id, NEW_PASSWORD), THIRD_PASSWORD);
+        const byEmail = await users.verifyCredentials({ email: INPUT.email, password: NEW_PASSWORD });
+        if (!byEmail) throw new Error('자격 증명 확인이 실패했다');
+        expect(byEmail.user).toEqual(user);
+        expect(await users.isPasswordCurrent(byEmail.verified)).toBe(false);
       });
 
-      it('deleteById는 사용자를 지우고 같은 이메일로 다시 가입할 수 있다', async () => {
+      it('replacePassword가 해시하는 동안 다른 변경이 끝나면 null이고, 먼저 끝난 비밀번호와 무효화 시각이 그대로다', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const user = await users.create(INPUT);
+        const verified = await verifiedPassword(users, user.id);
+        const start = Date.UTC(2026, 10, 16);
+        hook.onHash = async () => {
+          hook.onHash = () => {};
+          await replaced(users, verified, NEW_PASSWORD);
+          setSystemTime(new Date(start + 5_000));
+        };
+        try {
+          setSystemTime(new Date(start));
+          expect(await users.replacePassword({ verified, newPassword: THIRD_PASSWORD })).toBeNull();
+        } finally {
+          setSystemTime();
+        }
+
+        expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).not.toBeNull();
+        expect(await users.verifyPasswordById({ userId: user.id, password: THIRD_PASSWORD })).toBeNull();
+        expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: start / 1000 });
+      });
+
+      it('사용자가 없거나 해시하는 동안 지워졌으면 아무것도 바꾸지 않고 null·false를 돌려준다', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const user = await users.create(INPUT);
+        const verified = await verifiedPassword(users, user.id);
+        const missing = { ...verified, userId: MISSING_ID };
+
+        expect(await users.isPasswordCurrent(missing)).toBe(false);
+        expect(await users.replacePassword({ verified: missing, newPassword: NEW_PASSWORD })).toBeNull();
+        expect(await users.deleteAccount(missing)).toBe(false);
+        expect(await users.isPasswordCurrent(verified)).toBe(true);
+        hook.onHash = () => users.deleteAccount(verified);
+        expect(await users.replacePassword({ verified, newPassword: NEW_PASSWORD })).toBeNull();
+        expect(await users.isPasswordCurrent(verified)).toBe(false);
+      });
+
+      it('같은 비밀번호를 쓰는 다른 사용자의 확인 결과로는 바꾸거나 지울 수 없다', async () => {
+        const { users } = await make(LONG);
+        const me = await users.create(INPUT);
+        const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
+        const mine = await verifiedPassword(users, me.id);
+        const forged = { userId: other.id, version: mine.version };
+
+        expect(mine.version).not.toBe((await verifiedPassword(users, other.id)).version);
+        expect(await users.isPasswordCurrent(forged)).toBe(false);
+        expect(await users.replacePassword({ verified: forged, newPassword: NEW_PASSWORD })).toBeNull();
+        expect(await users.deleteAccount(forged)).toBe(false);
+        expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).not.toBeNull();
+      });
+
+      it('비밀번호를 바꿨다가 처음 비밀번호로 되돌려도 처음 확인 결과는 유효하지 않다', async () => {
         const { users } = await make(LONG);
         const user = await users.create(INPUT);
-        expect(await users.deleteById(user.id)).toBe(true);
-        expect(await users.deleteById(user.id)).toBe(false);
+        const first = await verifiedPassword(users, user.id);
+
+        const second = await replaced(users, first, NEW_PASSWORD);
+        const third = await replaced(users, second.verified, INPUT.password);
+
+        expect(await users.isPasswordCurrent(first)).toBe(false);
+        expect(await users.isPasswordCurrent(third.verified)).toBe(true);
+      });
+
+      it('deleteAccount는 사용자를 지우고 같은 이메일로 다시 가입할 수 있다', async () => {
+        const { users } = await make(LONG);
+        const user = await users.create(INPUT);
+        const verified = await verifiedPassword(users, user.id);
+        expect(await users.deleteAccount(verified)).toBe(true);
+        expect(await users.deleteAccount(verified)).toBe(false);
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
         expect((await users.create(INPUT)).email).toBe(INPUT.email);
       });
@@ -451,7 +566,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const { users, refreshTokens } = await make(LONG);
         const user = await users.create(INPUT);
         expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
-        expect(await users.getSessionCutoff('00000000-0000-7000-8000-0000000000ff')).toEqual({
+        expect(await users.getSessionCutoff(MISSING_ID)).toEqual({
           exists: false,
           validAfterSeconds: null,
         });
