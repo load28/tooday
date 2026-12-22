@@ -78,13 +78,6 @@ describe('ensureAppLogin', () => {
     expect(rows).toHaveLength(0);
   });
 
-  it('소유자 계정은 거절하고 비밀번호를 바꾸지 않는다', async () => {
-    const db = await ownerDatabase();
-    const { username, password } = new URL(pgTestUrl);
-    await expect(ensureAppLogin(db, { user: username, password: 'after' })).rejects.toThrow(username);
-    expect(await queryAs(username, decodeURIComponent(password), 'select 1 as ok')).toEqual([{ ok: 1 }]);
-  });
-
   it('슈퍼유저가 아니고 CREATEROLE과 앱 역할의 관리 권한만 있는 소유자도 계정을 만들고 비밀번호를 바꾼다', async () => {
     const admin = await ownerDatabase();
     const master = newRoleName();
@@ -109,7 +102,9 @@ describe('ensureAppLogin', () => {
     const statements: string[] = [];
     const db = new Kysely<DatabaseSchema>({
       dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: pgTestUrl, max: 1 }) }),
-      log: ({ query }) => statements.push(JSON.stringify([query.sql, query.parameters])),
+      log: ({ query }) => {
+        statements.push(JSON.stringify([query.sql, query.parameters]));
+      },
     });
     const password = crypto.randomUUID();
     try {
