@@ -1,34 +1,108 @@
 # T233 — 로컬 클러스터를 운영 설정이 가리키는 쿠버네티스 마이너와 metrics-server·Argo CD 버전으로 띄운다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-22
-- 완료: -
+- 완료: 2026-12-22
 
 ## 배경
 
-왜 이 작업이 필요한가. 근거가 되는 파일 경로(`path:line`)와 증거를 남겨,
-이 파일만 읽어도 조사 없이 착수할 수 있게 한다.
+`scripts/local-cluster.sh`는 운영과 같은 구조를 로컬에서 재현한다고 하지만 버전은 운영과 상관없이 정해졌다(main 7927718).
+
+- 쿠버네티스: `deploy/local/kind.yaml`에 노드 이미지가 없어, 설치한 kind의 기본 이미지로 떴다.
+- metrics-server: `releases/latest/download/components.yaml`, Argo CD: `stable` 브랜치의 `install.yaml`. 둘 다 실행한 날의 최신이다.
+
+그래서 운영 버전을 바꿔도 로컬은 따라가지 않았고, 어긋나도 알려 주는 것이 없었다. 77회차 아키텍처 설계가 이 태스크를 정했다
+(아키텍처 노트 `.task-notes/cmsg_01XfLSSnCN2beYXJeMJZBGRE7xMGkbkDpHUsEUxjtrAFJg/working-notes.md`). 같은 회차의 T232와 동시에 진행했다.
+
+같은 스크립트의 `up`은 배포에 성공해도 항상 종료 코드 1로 끝났다. docker·kind·kubectl을 빈 명령으로 바꿔 돌리면 "준비 완료" 뒤에 `manifest: unbound variable`이 나온다(bash 5.2.21).
+`deploy`가 건 `RETURN` trap이 `deploy`가 끝난 뒤에도 남아 `up`이 끝날 때 한 번 더 돌고, 그때는 `deploy`의 지역 변수 `manifest`가 없다. 종료 코드가 늘 1이면 "운영 버전으로 끝까지 뜬다"를
+테스트도 실측도 확인할 수 없어 이 태스크에서 함께 고친다.
+
+근거 원문(2026-12-22에 직접 받아 확인):
+
+| 대상 | 원문 | 내용 |
+| --- | --- | --- |
+| kind 노드 이미지 | kind `v0.33.0` `site/content/docs/user/configuration.md` 276행 | 노드의 이미지로 쿠버네티스 버전을 정하고 "Please include the `@sha256:` image digest … from the image in the release notes" |
+| v1.37.0 이미지 | 같은 태그 `pkg/apis/config/defaults/image.go` | 기본 이미지가 `kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` |
+| YAML 앵커 | 같은 태그 `pkg/internal/apis/config/encoding/load.go` 23·89~93행 | `go.yaml.in/yaml/v3` 디코더와 `KnownFields(true)`로 읽는다 |
+| metrics-server | `releases/download/v0.9.2/components.yaml`(sha256 `2c8b89d7…f504`) | 이미지가 `registry.k8s.io/metrics-server/metrics-server:v0.9.2` |
+| Argo CD | argo-cd `v3.6.7` `docs/operator-manual/upgrading/overview.md` 23행, `docs/getting_started.md` 19행 | 버전 고정 주소는 `argo-cd/<version>/manifests/install.yaml`. "Using a pinned version (like `v3.2.0`) is recommended for production" |
+
+kind 릴리스 페이지는 이 작업 환경에서 열리지 않아(403) 노드 이미지는 위 소스의 기본값으로 확인했다.
 
 ## 작업 내용
 
-무엇을 어떻게 바꾸는가. 결정된 방향과 기각한 대안(이유 포함).
+목적 하나: 로컬 클러스터가 운영 설정이 가리키는 쿠버네티스 마이너와 metrics-server·Argo CD 버전으로 뜨고, 어긋나면 CI가 실패한다.
+
+1. 버전의 원천은 운영 설정 하나다. Argo CD는 `deploy/terraform/argocd-values.yaml`, metrics-server는 새 `deploy/terraform/metrics-server-values.yaml`에서 실행할 때 읽는다.
+   metrics-server 태그는 `addons.tf`의 HCL 리터럴이라 로컬이 읽을 수 없어 Argo CD와 같은 구조(파일 하나를 values로)로 옮겼다. 값은 `v0.9.2` 그대로다.
+   쿠버네티스는 패치와 다이제스트를 kind 릴리스가 정해 같은 값을 읽을 수 없으므로 `kind.yaml`에 이미지를 적고 마이너를 `scripts/ci/pinned-kubernetes-openapi.ts`와 비교한다.
+2. `scripts/local-cluster-version.ts <node|metrics-server|argocd> <파일>`(새): 버전을 stdout에, 오류를 stderr에 쓴다. 셸이 stdout을 변수로 받으므로 오류를 stdout에 쓰면 사라진다.
+3. `scripts/ci/image-tag.ts`(새): `argocd-support.ts`의 "정확히 이 경로의 태그 하나" 읽기를 경로를 받는 `readOnlyImageTag`로 옮겨 두 values 파일이 함께 쓴다. Argo CD 쪽 문구와 기존 테스트는 그대로다.
+4. `scripts/local-cluster.sh`:
+   - `up`은 이미 있는 클러스터의 모든 노드 버전이 `kind.yaml`과 다르면 설치하지 않고 멈춘다. 지우면 로컬 DB가 사라지므로 자동으로 지우지 않는다.
+   - `deploy`는 서브셸 함수와 `EXIT` trap을 쓴다. 정리의 범위가 함수와 같아 `up`에서 다시 돌지 않고, 중간에 실패해도 임시 파일을 지운다. `trap - RETURN`을 더하는 방법은 실패 경로를 못 막는다.
+   - 버전 변수는 `local` 선언과 대입을 나눈다. `local x="$(…)"`는 명령이 실패해도 멈추지 않는다.
+5. `tests/chart_versions.tftest.hcl`: metrics-server 릴리스의 values가 `metrics-server-values.yaml`과 같다는 assert. 없으면 `addons.tf`를 리터럴로 되돌렸을 때 로컬만 옛 파일을 읽는다.
+6. `scripts/local-cluster.test.ts`(새)와 checks job 단계. 아키텍처 시안에 버전 읽기 실패, 배포 중간 실패 때의 임시 파일, CI 단계 연결 테스트를 더했다.
+   버전 읽기 실패 테스트는 구성요소마다 돈다. 대입을 하나만 합친 변이도 잡아야 하기 때문이다.
+7. `docs/operations/deployment.md`: 로컬 버전의 원천·멈추는 조건·운영과 같지 않은 것, metrics-server 태그의 새 자리와 덮어쓰기를 남기는 이유, 쿠버네티스 버전을 올릴 때 함께 바꾸는 노드 이미지.
+
+고르지 않은 것:
+
+- 로컬도 Helm 차트로 설치: 로컬에 helm이 새로 필요하고, metrics-server 차트 버전은 `addons.tf` 리터럴이라 읽을 수 없다.
+- 로컬용 버전 파일을 따로 두고 CI로 묶기: 원천이 둘이 되어 올릴 때마다 두 곳을 고친다.
+- `kind create cluster --image`: 이미지가 셸에 들어가고 `kind.yaml`만 보고는 버전을 알 수 없다.
+
+하지 않은 것: 버전 값 변경, metrics-server patch의 `|| true`, 매니페스트와 이미지의 다이제스트 고정, `deploy`·`argocd`의 노드 버전 확인.
 
 ## 완료 기준
 
-- [ ] 체크 가능한 구체적 조건
-- [ ] 검증 방법 (lint:deps / typecheck / test 등)
+- [x] 새 테스트 통과, 기존 argocd-support·components 테스트는 고치지 않고 통과
+- [x] 코드 변이가 모두 테스트를 실패시킨다(작업 로그)
+- [x] CI 임시 클러스터에서 `up` 두 번과 `argocd` 성공, 다른 버전의 클러스터에서 `up`이 멈춤
+- [x] 임시 커밋 되돌림(모든 job이 초록인지는 PR 검사로 확인한다)
 
 ## 대화 기록
 
-이 태스크를 만들었거나 방향을 바꾼 대화를 기록한다. **요약하지 않는다 —
-사용자 발화와 어시스턴트 응답 모두 원문 그대로** 넣는다 (해당 태스크와 무관한
-부분만 `[중략]`으로 표시하고 생략 가능). 태스크 진행 중 관련 대화가 생기면
-아래에 이어서 추가한다 — 기존 기록은 수정하지 않는다.
-
-> **사용자**: …
+> **사용자**: 주간한도 85프로까지 회차를 계속해라
 >
-> **Claude**: …
+> **Claude(개발)**: 설계 동의합니다. 바로 구현합니다.
+>
+> - **원문:** 노드 이미지 v1.37.0 다이제스트는 kind v0.33.0 소스의 기본값과 같습니다. metrics-server v0.9.2와 Argo CD v3.6.7 매니페스트의 이미지 태그와 sha256도 노트와 같습니다. CI 러너에는 kind 0.33.0과 kubectl 1.37.3이 있습니다.
+> - **확인 못 한 것:** kind 릴리스 페이지는 이 환경에서 403으로 막힙니다. 실측 4번에 쓰는 v1.36.4 다이제스트는 CI에서 그 이미지로 뜬 노드의 버전을 보고 확인하겠습니다.
+>
+> 시안에서 두 가지를 더합니다.
+>
+> 1. **버전 읽기 실패 테스트:** 버전을 읽지 못하면 up과 argocd가 아무것도 만들지 않고 멈추는지 고정합니다. 시안에는 `local x="$(…)"`로 합쳐 실패가 숨는 변이를 잡는 테스트가 없습니다.
+> 2. **노트에 있지만 시안에 빠진 테스트:** 배포가 중간에 실패할 때의 임시 파일 정리와 CI 단계 연결도 고정합니다.
+
+> **Claude(개발)**: 실측 네 가지 중 세 번째(Argo CD)에서 파드 하나가 뜨지 않아 원인을 먼저 보고합니다. 버전 변경 때문은 아닌 것으로 보이며, 나머지 실측은 통과했습니다.
+>
+> - **원인:** argocd-redis 파드가 public.ecr.aws에서 이미지를 받지 못했습니다. 이 작업 환경에서 같은 이미지를 요청해도 429 "Data limit exceeded"가 나와, 익명 다운로드 한도로 추정합니다.
+> - **Argo CD 결과:** 명령은 종료 코드 0으로 끝났고, Argo CD 이미지는 모두 v3.6.7입니다.
+> - **나머지 실측:** 새 클러스터와 두 번째 up은 종료 코드 0이고 노드 셋이 v1.37.0입니다. v1.36.4 클러스터에서는 up이 멈췄습니다.
+>
+> Argo CD만 새 러너에서 다시 돌리고 있습니다. HPA가 지표를 읽는지도 함께 확인합니다.
 
 ## 작업 로그
 
-- YYYY-MM-DD: 무엇을 했고 어떻게 검증했는지.
+- 2026-12-22: 위 근거 원문을 직접 받아 확인하고, main의 스크립트로 `up`의 종료 코드 1을 재현했다.
+- 2026-12-22: 코드 변이 23개(주소를 `latest`·`stable`로 되돌림, 다른 values 파일을 읽음, 노드 버전 확인 삭제·첫 노드만·달라도 계속, `--config` 삭제, `local`과 대입 합침 셋,
+  `RETURN` trap 되돌림 둘, 임시 파일 정리 삭제, 워커 하나만 이미지 삭제, 다른 마이너, 다이제스트 삭제, 비교 규칙 약화 넷, 오류를 stdout으로, 운영 태그 `latest`, CI 단계 삭제)가 모두 테스트를 실패시켰다.
+  `pinned-kubernetes-openapi.ts`의 버전만 `1.36`으로 바꿔도 로컬 클러스터 테스트가 실패한다.
+- 2026-12-22: CI 임시 커밋(되돌림)으로 러너 안의 임시 kind 클러스터에서 쟀다. 러너의 도구는 kind v0.33.0, kubectl v1.37.4다.
+
+  | 실측 | 결과 |
+  | --- | --- |
+  | `up`(새 클러스터) | 종료 코드 0, 남은 임시 파일 없음. 노드 셋이 v1.37.0, metrics-server 이미지 v0.9.2, `kubectl top nodes`가 세 노드의 값을 줬다 |
+  | `up`(이미 있는 같은 버전) | 종료 코드 0 |
+  | HPA(다른 러너의 새 클러스터) | bff·web 모두 CPU 지표를 읽었다(15%/70%, 17%/70%) |
+  | `argocd` | 종료 코드 0. Argo CD 이미지를 쓰는 파드 다섯이 v3.6.7이고 Dex·Redis까지 파드 일곱이 모두 준비됐다 |
+  | `kindest/node:v1.36.4` 클러스터에서 `up` | 종료 코드 1, "노드 버전이 v1.37.0여야 한다(지금: v1.36.4)", metrics-server는 설치되지 않았다 |
+
+  `argocd`의 첫 실측에서는 Redis 파드가 public.ecr.aws의 429(Too Many Requests)로 이미지를 받지 못했다. 다른 러너에서 다시 돌려 위 결과를 얻었다.
+  이 명령은 `argocd-server`의 롤아웃만 기다리므로 첫 실측에서도 종료 코드는 0이었다. Application 동기화 결과는 보지 않았다.
+- 2026-12-22: 같은 임시 커밋에서 `terraform test`를 돌렸다. 바꾸지 않으면 9개 run이 통과하고, `addons.tf`를 `v0.9.1` 리터럴, `v0.9.2` 리터럴, `argocd-values.yaml`로 바꾼 변이 셋은
+  모두 `metrics_server_values_only_pin_image_tag`를 실패시켰다.
+- 2026-12-22: T232가 머지된 main을 머지 커밋으로 받았다. 충돌은 없었다.
