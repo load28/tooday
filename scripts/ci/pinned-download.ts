@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 
 export type PinnedFile = { readonly url: string; readonly sha256: string };
 
-export type Download = { readonly content: Uint8Array } | { readonly error: string };
+export type PinnedOutput = PinnedFile & { readonly output: string };
+
+export type Saved = { readonly messages: readonly string[] } | { readonly errors: readonly string[] };
+
+type Download = { readonly content: Uint8Array } | { readonly error: string };
 
 const commitShaPattern = /^[0-9a-f]{40}$/;
 
@@ -21,8 +26,20 @@ const contentOf = async (response: Response, { url, sha256 }: PinnedFile): Promi
   return error === undefined ? { content } : { error: `${url}: ${error} — 고정한 원문과 다른 파일은 쓰지 않는다` };
 };
 
-export const downloadPinned = (file: PinnedFile): Promise<Download> =>
+const downloadPinned = (file: PinnedFile): Promise<Download> =>
   fetch(file.url).then(
     (response) => contentOf(response, file),
     (error: Error) => ({ error: `${file.url}: 받을 수 없다: ${error.message}` }),
   );
+
+const save = ({ url, sha256, output }: PinnedOutput, content: Uint8Array): string => {
+  writeFileSync(output, content);
+  return `${url}: sha256 ${sha256}이 일치하는 ${content.length}바이트를 ${output}에 저장했다`;
+};
+
+export const savePinned = async (files: readonly PinnedOutput[]): Promise<Saved> => {
+  const downloads = await Promise.all(files.map(async (file) => ({ file, download: await downloadPinned(file) })));
+  const errors = downloads.flatMap(({ download }) => ('error' in download ? [download.error] : []));
+  if (errors.length > 0) return { errors };
+  return { messages: downloads.flatMap(({ file, download }) => ('content' in download ? [save(file, download.content)] : [])) };
+};
