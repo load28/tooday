@@ -74,10 +74,10 @@ export type {
 export {
   createProjectRequestSchema,
   createTaskRequestSchema,
-  ID_MAX_LENGTH,
   INSIGHT_KINDS,
   INSIGHT_PERIODS,
   insightSchema,
+  isEntityId,
   PROJECT_COLORS,
   PROJECT_NAME_MAX_LENGTH,
   projectChangeSchema,

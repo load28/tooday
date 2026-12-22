@@ -14,8 +14,6 @@ const isoTimeSchema = v.pipe(v.string(), v.isoTime());
 // ── 입력 상한 (T051) — 저장소·CPU 남용을 막는 요청 스키마 경계값. 응답 스키마에는 걸지 않는다 ──
 export const TASK_TITLE_MAX_LENGTH = 200;
 export const PROJECT_NAME_MAX_LENGTH = 50;
-/** 요청에 실리는 모든 id·projectId 문자열의 최대 길이 */
-export const ID_MAX_LENGTH = 64;
 /** 태스크 소요 시간 상한(분) — 하루 24시간 */
 export const TASK_DURATION_MAX_MIN = 1440;
 /** 날짜 범위 조회 상한 — `to - from`이 이 일수 이하여야 한다 */
@@ -24,7 +22,9 @@ export const TASK_RANGE_MAX_DAYS = 62;
 export const SYNC_CURSOR_MAX = Number.MAX_SAFE_INTEGER;
 export const SYNC_CHANGES_LIMIT_MAX = 1000;
 
-const idRequestSchema = v.pipe(v.string(), v.maxLength(ID_MAX_LENGTH));
+const idRequestSchema = v.pipe(v.string(), v.uuid('id는 UUID 형식이어야 합니다'), v.toLowerCase());
+export const isEntityId = (value: string): boolean => v.is(idRequestSchema, value);
+
 const taskTitleRequestSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
 const durationMinRequestSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(TASK_DURATION_MAX_MIN));
 
@@ -77,14 +77,12 @@ export const taskRangeResponseSchema = v.object({
   cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
 
-/**
- * 생성 요청의 클라이언트 발급 ID(T066). 같은 ID로 다시 보내면 서버는 새로 만들지 않고 기존 행을 돌려준다 —
- * 커밋 뒤 응답 전에 Pod가 죽어 재시도해도 중복이 생기지 않는다. 생략하면 서버가 ID를 만든다.
- */
-const clientIdSchema = v.pipe(v.string(), v.uuid());
-
 export const createTaskRequestSchema = v.object({
-  id: v.optional(clientIdSchema),
+  /**
+   * 생성 요청의 클라이언트 발급 ID(T066). 같은 ID로 다시 보내면 서버는 새로 만들지 않고 기존 행을 돌려준다 —
+   * 커밋 뒤 응답 전에 Pod가 죽어 재시도해도 중복이 생기지 않는다. 생략하면 서버가 ID를 만든다.
+   */
+  id: v.optional(idRequestSchema),
   title: taskTitleRequestSchema,
   projectId: v.optional(v.nullable(idRequestSchema), null),
   date: isoDateSchema,
@@ -151,7 +149,7 @@ export const taskIdRequestSchema = v.object({
 });
 
 export const createProjectRequestSchema = v.object({
-  id: v.optional(clientIdSchema),
+  id: v.optional(idRequestSchema),
   name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
   color: projectColorSchema,
 });
