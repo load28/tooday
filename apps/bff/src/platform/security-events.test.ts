@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { REQUEST_ID_HEADER } from '@tooday/shared';
 import { Hono } from 'hono';
-import { REQUEST_ID_HEADER, type RequestIdVariables } from '#bff/platform/logging';
+import type { RequestIdVariables } from '#bff/platform/logging';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 
 describe('logSecurityEvent', () => {

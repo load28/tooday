@@ -27,6 +27,7 @@ import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+import { parseOutput } from '@/shared/parse-output';
 
 export const TASK_GC_MS = 5 * 60_000;
 const PULL_RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
@@ -584,8 +585,8 @@ export function createTaskServerCache(
         userId,
         cursor,
         summaries: summaries.dehydrate(),
-        tasks: [...tasks.values()].map((task) => v.parse(taskSchema, task)),
-        projects: [...projects.values()].map((project) => v.parse(projectSchema, project)),
+        tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
+        projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
         scopes: [...scopes.values()].filter((entry) => entry.loaded).map((entry) => entry.scope),
       };
     },
