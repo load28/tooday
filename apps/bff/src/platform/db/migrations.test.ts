@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 import { DEFAULT_MIGRATION_LOCK_TABLE, DEFAULT_MIGRATION_TABLE } from 'kysely/migration';
 import pg from 'pg';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { ownerDatabase, pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { rejectionOf } from '#bff/platform/testing';
 
 type ColumnNullability<Row> = { [Column in keyof Row]-?: null extends Row[Column] ? 'YES' : 'NO' };
@@ -117,7 +117,7 @@ const SCHEMA_CONSTRAINTS = {
 
 describe('마이그레이션을 끝까지 적용한 스키마', () => {
   it('테이블·컬럼·NULL 허용 여부는 DatabaseSchema 타입과 같다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql<{ table_name: string; column_name: string; is_nullable: string }>`
       select table_name, column_name, is_nullable from information_schema.columns
       where table_schema = current_schema()
@@ -131,7 +131,7 @@ describe('마이그레이션을 끝까지 적용한 스키마', () => {
   });
 
   it('인덱스는 이름과 정의까지 목록과 같다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql<{ indexname: string; indexdef: string }>`
       select indexname, indexdef from pg_indexes
       where schemaname = current_schema()
@@ -141,7 +141,7 @@ describe('마이그레이션을 끝까지 적용한 스키마', () => {
   });
 
   it('CHECK·외래 키 제약은 정의까지 목록과 같고, 값 목록 CHECK는 @tooday/shared의 허용값과 같다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql<{ conname: string; definition: string }>`
       select conname, pg_get_constraintdef(oid) as definition from pg_constraint
       where connamespace = current_schema()::regnamespace and contype in ('c', 'f')
@@ -182,7 +182,7 @@ const STATEMENTS_BEYOND_APP_ROLE = [
 
 describe('앱 역할 tooday_app', () => {
   it('public 스키마의 모든 관계에서 역할과 PUBLIC이 받은 권한은 열 단위와 grant option까지 목록과 같다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql<{ relation: string; privileges: string[] }>`
       select c.relname as relation, array(
         select concat_ws(' ', privilege_type, column_name, case when is_grantable then 'with grant option' end)
@@ -201,7 +201,7 @@ describe('앱 역할 tooday_app', () => {
   });
 
   it('권한을 받은 대상은 public 스키마와 그 표뿐이고, 소유한 것은 없다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql<{ object: string; deptype: string }>`
       select pg_describe_object(classid, objid, objsubid) as object, deptype from pg_shdepend
       where refclassid = 'pg_authid'::regclass and refobjid = 'tooday_app'::regrole
@@ -215,7 +215,7 @@ describe('앱 역할 tooday_app', () => {
   });
 
   it('public 스키마에 실행할 수 있는 함수가 없다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql`
       select oid::regprocedure::text as signature from pg_proc
       where pronamespace = 'public'::regnamespace and has_function_privilege('tooday_app', oid, 'execute')
@@ -224,7 +224,7 @@ describe('앱 역할 tooday_app', () => {
   });
 
   it('로그인할 수 없고, 특별한 속성도 속한 역할도 없으며, public 스키마에 만들 수 없다', async () => {
-    const db = await testDatabase();
+    const db = await ownerDatabase();
     const { rows } = await sql`
       select rolsuper, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls,
         array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of,
