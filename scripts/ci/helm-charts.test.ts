@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { appVersionResult, archiveFile, helmCharts, type PinnedHelmChart, readChart } from './helm-charts.ts';
+import pinnedHelmCharts from './pinned-helm-charts.json';
 
 const pin: PinnedHelmChart = { repository: 'https://charts.example.com', chart: 'app', version: '1.2.3', sha256: '' };
 const metadata = (appVersion: unknown, rest: Record<string, unknown> = {}) => ({
@@ -101,6 +102,10 @@ describe('readChart', () => {
   test.each(unreadable)('그 파일이 없거나 객체 문서 하나가 아니면 오류: %j', async (files) => {
     expect(await readChart(await archive(files), pin)).toEqual(missing);
   });
+});
+
+test('저장소 값: 고정 파일의 모든 차트를 검사 표가 다룬다', () => {
+  expect<readonly string[]>(helmCharts.map(({ release }) => release)).toEqual(Object.keys(pinnedHelmCharts));
 });
 
 test('저장소 값: 릴리스마다 제 차트를 고정하고, 주소는 그 버전의 릴리스 자산이고, 저장할 이름이 겹치지 않는다', () => {

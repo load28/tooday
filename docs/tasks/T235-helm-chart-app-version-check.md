@@ -61,8 +61,12 @@ T234가 머지된 main을 받은 뒤 `bun run typecheck`가 이 태스크의 파
 
 ### 리뷰 반영
 
-- S1(아키텍처 대조): terraform job의 `terraform test` 단계를 지우거나, 다른 폴더에서 돌리거나, `-filter`로 좁혀도 테스트가 모두 통과했다. 고정한 차트가 실제로 까는 차트와 같은지는 이 단계만 본다.
+- R1(리뷰 필수, 아키텍처 대조 S1과 같은 지적): terraform job의 `terraform test` 단계를 지우거나, 다른 폴더에서 돌리거나, `-filter`로 좁혀도 테스트가 모두 통과했다. 고정한 차트가 실제로 까는 차트와 같은지는 이 단계만 본다.
   이 PR 전부터 있던 빈칸이지만 이번 검사의 전제라 `check-helm-charts.test.ts`의 CI 연결 테스트에서 그 단계 전체를 비교한다.
+- S1(리뷰 권장): 묶음 주소는 고정 파일의 `repository`와 이어져 있지 않아, `addons.tf`와 고정 파일의 `repository`를 똑같이 바꾸면 검사는 여전히 전 저장소의 묶음을 본다. `deployment.md`의 확인하지 않는 것에 적었다.
+  고정 값만으로 막는 규칙은 세울 근거가 없다. Helm은 `repository`의 `index.yaml`에서 그 버전의 `urls` 첫 주소를 쓰고(helm v3.20.2 `pkg/repo/chartrepo.go` 271~282행), 그 주소는 다른 호스트일 수 있다.
+  지금 두 저장소도 `repository`는 github.io, 묶음은 github.com이다. CI가 `index.yaml`을 받아 비교하면 알 수 있지만, 내용이 계속 바뀌어 sha256으로 고정할 수 없는 입력을 CI에 들이는 일이라 이 태스크에서는 하지 않는다.
+- S2(리뷰 권장): 고정 파일에만 차트를 더하고 검사 표에서 빠뜨려도 로컬 테스트가 통과했다. 표의 릴리스가 고정 파일의 키와 같은 것을 테스트로 고정했다.
 
 ## 대화 기록
 
@@ -77,12 +81,12 @@ T234가 머지된 main을 받은 뒤 `bun run typecheck`가 이 태스크의 파
 ## 작업 로그
 
 - 2026-12-22: 실제 두 묶음을 받아 통과를 확인했다. 같은 묶음으로 Argo CD 태그를 `v3.6.5`·`v3.7.0`으로, metrics-server 태그를 `v0.8.1`로 바꾸면 각각 실패했다.
-- 2026-12-22: 로컬 변이 57개(아키텍처 30개, 개발 27개)가 모두 테스트를 실패시켰다. 개발 쪽은 한쪽 차트만 검사, `Chart.yaml`·`appVersion`·태그를 읽지 못했는데 통과, 다른 차트인데 통과, 종료 코드 0,
+- 2026-12-22: 첫 구현에서 로컬 변이 57개(아키텍처 30개, 개발 27개)가 모두 테스트를 실패시켰다. 개발 쪽은 한쪽 차트만 검사, `Chart.yaml`·`appVersion`·태그를 읽지 못했는데 통과, 다른 차트인데 통과, 종료 코드 0,
   고정 값 바뀜, CI 단계 삭제·순서 바꿈·실패 무시를 포함한다.
 - 2026-12-22: 로컬 `bun test ./scripts/`는 1,235개 통과, 6개 실패. 실패 6개는 이 환경에 tflint가 없어 돌 수 없는 `helm-release-version-policy.test.ts`이고 CI terraform job이 돌린다.
 - 2026-12-22: CI 임시 커밋으로 terraform 값 변이 여섯을 쟀다. `addons.tf` metrics-server 차트 `3.13.1`, `variables.tf` Argo CD 기본값 `10.20.11`, 고정 파일의 Argo CD 버전만, 고정 파일의 metrics-server 버전만,
   Argo CD `repository`, metrics-server `chart`. 여섯 모두 `helm_releases_match_pinned_charts`만 실패했고 바꾸지 않은 상태는 통과했다. 첫 측정에서는 앞 변이가 고정 파일에 남아 뒤 셋의 결과가 섞여,
   변이마다 모든 파일을 되돌리게 고쳐 그 셋을 다시 쟀다. 임시 단계는 지웠다.
 - 2026-12-22: 같은 CI에서 진짜 `@types/bun`으로 scripts를 타입 검사했다. 이 태스크의 파일에는 오류가 없었고, 나온 오류 7개는 T234가 고치는 세 파일에 있었다. Biome이 두 테스트 파일의 줄바꿈을 지적해 고쳤다.
-- 2026-12-22: 아키텍처 S1 반영. `terraform test` 단계 삭제, `working-directory` 추가, `-filter` 추가, `|| true` 추가 변이 넷이 모두 새 테스트를 실패시켰다.
 - 2026-12-22: T234가 머지된 main을 머지 커밋으로 받았다. 충돌은 `index.md` 행뿐이었다.
+- 2026-12-22: 리뷰 R1·S1·S2 반영. 변이 여섯(`terraform test` 단계 삭제, 저장소 루트에서 실행, `apps/bff`에서 실행, `-filter`로 좁힘, `|| true`, 고정 파일에만 차트 추가)을 더해 로컬 변이 63개를 합친 상태에서 모두 다시 돌렸고, 모두 테스트를 실패시켰다.
