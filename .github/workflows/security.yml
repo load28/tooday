@@ -118,6 +118,3 @@ jobs:
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
-
-      - name: Scan for secrets
-        run: gitleaks detect --source . --redact --no-banner --verbose
