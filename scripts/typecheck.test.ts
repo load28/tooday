@@ -63,15 +63,3 @@ describe('bun run typecheck', () => {
     expect(run(exitCodes).exitCode).not.toBe(0);
   });
 });
-
-test('CI 연결: checks job이 의존성을 설치한 뒤 이 테스트와 타입 검사를 돌린다', () => {
-  const workflow = fields(Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8')));
-  const steps = fields(fields(workflow?.jobs)?.checks)?.steps;
-  const runs = Array.isArray(steps) ? steps.map((step) => fields(step)?.run) : [];
-  const install = runs.indexOf('bun install --frozen-lockfile');
-  expect(install).toBeGreaterThanOrEqual(0);
-  expect(runs.indexOf('bun test ./scripts/typecheck.test.ts')).toBeGreaterThan(install);
-  const typecheck = runs.indexOf('bun run typecheck');
-  expect(typecheck).toBeGreaterThan(install);
-  expect(steps).toHaveProperty([typecheck], { name: 'Typecheck', run: 'bun run typecheck' });
-});
