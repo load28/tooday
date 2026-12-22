@@ -24,9 +24,10 @@ const env = {
 
 const gitIn =
   (dir: string) =>
-  (...args: readonly string[]): void => {
-    const { exitCode, stderr } = Bun.spawnSync(['git', ...args], { cwd: dir, env });
+  (...args: readonly string[]): string => {
+    const { exitCode, stdout, stderr } = Bun.spawnSync(['git', ...args], { cwd: dir, env });
     if (exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${stderr.toString()}`);
+    return stdout.toString().trim();
   };
 
 type Change = (dir: string) => void;
@@ -44,6 +45,11 @@ const link =
   (file: string, target: string): Change =>
   (dir) =>
     symlinkSync(target, join(dir, file));
+const all =
+  (...changes: readonly Change[]): Change =>
+  (dir) => {
+    for (const change of changes) change(dir);
+  };
 
 type Place = 'main' | 'other' | 'tag' | 'work';
 
@@ -94,7 +100,7 @@ const checkouts = {
 } as const;
 type Event = keyof typeof checkouts;
 
-const checkOut = (origin: string, event: Event): string => {
+const checkOut = (origin: string, event: Event) => {
   const { refspecs, target } = checkouts[event];
   const dir = mkdtempSync(join(workDir, 'checkout-'));
   const git = gitIn(dir);
@@ -102,7 +108,7 @@ const checkOut = (origin: string, event: Event): string => {
   git('remote', 'add', 'origin', origin);
   git('fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*', ...refspecs);
   git('checkout', '--quiet', ...target);
-  return dir;
+  return { dir, commit: git('rev-parse', 'HEAD') };
 };
 
 const scan = (dir: string, range: string) => {
@@ -119,57 +125,87 @@ type History = {
   readonly place: Place;
   readonly changes: readonly Change[];
   readonly leakedFile?: string;
-  readonly foundIn: readonly string[];
+  readonly foundIn: readonly ('commit' | 'all')[];
 };
 const histories: readonly History[] = [
   { name: '비밀값이 없다', place: 'work', changes: [], foundIn: [] },
-  { name: '내 커밋의 새 파일', place: 'work', changes: [leak], foundIn: ['HEAD', '--all'] },
+  { name: '내 커밋의 새 파일', place: 'work', changes: [leak], foundIn: ['commit', 'all'] },
   {
     name: '내 커밋이 기존 파일에 더한 줄',
     place: 'work',
     changes: [write('existing.txt', `base\n${fakeSecret}\n`)],
     leakedFile: 'existing.txt',
-    foundIn: ['HEAD', '--all'],
+    foundIn: ['commit', 'all'],
   },
   {
     name: '내 브랜치에서 넣었다가 지웠다',
     place: 'work',
     changes: [leak, remove('leak.txt')],
-    foundIn: ['HEAD', '--all'],
+    foundIn: ['commit', 'all'],
   },
   {
     name: '심볼릭 링크를 일반 파일로 바꾸며 넣었다',
     place: 'work',
     changes: [link('leak.txt', 'existing.txt'), leak],
-    foundIn: ['HEAD', '--all'],
+    foundIn: ['commit', 'all'],
   },
-  { name: 'main에 이미 있다', place: 'main', changes: [leak], foundIn: ['HEAD', '--all'] },
-  { name: '다른 브랜치에만 있다', place: 'other', changes: [leak], foundIn: ['--all'] },
-  { name: '태그에만 있다', place: 'tag', changes: [leak], foundIn: ['--all'] },
+  { name: 'main에 이미 있다', place: 'main', changes: [leak], foundIn: ['commit', 'all'] },
+  { name: '다른 브랜치에만 있다', place: 'other', changes: [leak], foundIn: ['all'] },
+  { name: '태그에만 있다', place: 'tag', changes: [leak], foundIn: ['all'] },
 ];
 
-const cases = histories.flatMap(({ name, place, changes, leakedFile = 'leak.txt', foundIn }) =>
-  (['push', 'pull_request'] as const).flatMap((event) =>
-    ['HEAD', '--all'].map((range) => ({ name, place, changes, leakedFile, event, range, found: foundIn.includes(range) })),
-  ),
-);
-
 describe('Scan for secrets 단계의 명령', () => {
-  test.each(cases)('$name: $event, $range → 찾는다 $found', ({ place, changes, leakedFile, event, range, found }) => {
-    const { exitCode, output } = scan(checkOut(createOrigin(place, changes), event), range);
-    expect(output).toMatch(/[1-9]\d* commits scanned/);
-    expect(output).not.toContain(fakeSecret);
-    expect(output.includes(leakedFile)).toBe(found);
-    expect(exitCode).toBe(found ? 1 : 0);
+  describe.each(histories)('$name', ({ place, changes, leakedFile = 'leak.txt', foundIn }) => {
+    const origin = createOrigin(place, changes);
+    describe.each(['push', 'pull_request'] as const)('%s', (event) => {
+      const { dir, commit } = checkOut(origin, event);
+      const ranges = { commit, all: '--all' };
+      test.each(['commit', 'all'] as const)('%s', (range) => {
+        const found = foundIn.includes(range);
+        const { exitCode, output } = scan(dir, ranges[range]);
+        expect(output).toMatch(/[1-9]\d* commits scanned/);
+        expect(output).not.toContain(fakeSecret);
+        expect(output.includes(leakedFile)).toBe(found);
+        expect(exitCode).toBe(found ? 1 : 0);
+      });
+    });
   });
 
-  test.each([
-    { reason: '없는 범위', changes: [], range: 'refs/heads/missing' },
-    { reason: '범위와 이름이 같은 파일', changes: [write('HEAD', 'file\n')], range: 'HEAD' },
-  ])('git이 이력을 읽지 못하면 실패한다: $reason', ({ changes, range }) => {
-    const { exitCode, output } = scan(checkOut(createOrigin('work', changes), 'push'), range);
-    expect(output).toContain('fatal: ambiguous argument');
-    expect(exitCode).not.toBe(0);
+  test.each(['commit', 'all'] as const)('HEAD라는 파일과 태그가 있어도 찾는다: %s', (range) => {
+    const { dir, commit } = checkOut(createOrigin('work', [leak, write('HEAD', 'file\n')]), 'push');
+    gitIn(dir)('update-ref', 'refs/tags/HEAD', commit);
+    const { exitCode, output } = scan(dir, { commit, all: '--all' }[range]);
+    expect(output).toContain('leak.txt');
+    expect(exitCode).toBe(1);
+  });
+
+  test('git log가 실패하면 이유를 찍고 실패한다', () => {
+    const { exitCode, output } = scan(checkOut(createOrigin('work', []), 'push').dir, '0'.repeat(40));
+    expect(output).toContain('fatal: bad object');
+    expect(output).toContain('git log: exit 128');
+    expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
+  });
+
+  test('git log가 경고만 내고 끝나도 이유를 찍고 실패한다', () => {
+    const { dir, commit } = checkOut(createOrigin('work', [write('.gitattributes', '*.txt foo!bar\n')]), 'push');
+    const { exitCode, output } = scan(dir, commit);
+    expect(output).toContain('foo!bar is not a valid attribute name');
+    expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
+  });
+
+  test('이름을 바꾼 파일이 git의 한도보다 많아도 검사한다', () => {
+    const body = 'same line\n'.repeat(20);
+    const add = all(write('a.txt', `${body}a\n`), write('b.txt', `${body}b\n`));
+    const rename = all(remove('a.txt'), remove('b.txt'), write('c.txt', `${body}c\n`), write('d.txt', `${body}d\n`));
+    const { dir, commit } = checkOut(createOrigin('work', [add, rename, leak]), 'push');
+    gitIn(dir)('config', 'diff.renameLimit', '1');
+    const { exitCode, output } = scan(dir, commit);
+    expect(output).toContain('rename detection was skipped');
+    expect(output).toMatch(/[1-9]\d* commits scanned/);
+    expect(output).toContain('leak.txt');
+    expect(exitCode).toBe(1);
   });
 });
 
@@ -189,7 +225,7 @@ describe('CI 연결', () => {
 
   test('push와 PR은 그 커밋까지의 이력을, 매주와 수동 실행은 모든 브랜치와 태그를 본다', () => {
     expect(scanStep.env).toEqual({
-      SCAN_RANGE: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD' }}",
+      SCAN_RANGE: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha }}",
     });
   });
 });
