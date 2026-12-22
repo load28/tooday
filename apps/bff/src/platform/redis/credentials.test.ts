@@ -4,12 +4,34 @@ import { redisTestUrl } from '#bff/platform/redis/testing';
 import { rejectionOf } from '#bff/platform/testing';
 
 const servers: { stop(closeActive?: boolean): void }[] = [];
-afterEach(() => {
+let openConnections = 0;
+afterEach(async () => {
+  await Bun.sleep(20);
+  const left = openConnections;
   for (const server of servers.splice(0)) server.stop(true);
+  openConnections = 0;
+  expect(left).toBe(0);
 });
 
-function redisAnswering(reply: string): string {
-  const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: (socket) => void socket.write(reply) } });
+function redisAnswering(reply: string, { closesFirst = 0 } = {}): string {
+  let accepted = 0;
+  const server = Bun.listen({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open() {
+        accepted += 1;
+        openConnections += 1;
+      },
+      close() {
+        openConnections -= 1;
+      },
+      data(socket) {
+        if (accepted <= closesFirst) socket.end();
+        else socket.write(reply);
+      },
+    },
+  });
   servers.push(server);
   return `redis://:token@127.0.0.1:${server.port}`;
 }
@@ -46,6 +68,11 @@ describe('기동할 때 Redis의 인증 확인', () => {
       outcome: 'passed',
       warnings: [['redis_credentials_unverified', reply]],
     });
+  });
+
+  it('첫 연결이 끊겨도 제한 시간 안에 다시 붙어 거절을 알아낸다', async () => {
+    const { outcome } = await check(redisAnswering('-WRONGPASS invalid\r\n', { closesFirst: 1 }), 2_000);
+    expect(outcome).toContain('WRONGPASS invalid');
   });
 
   it('Redis에 붙지 못하거나 답이 없으면 제한 시간까지만 기다리고 지나간다', async () => {
