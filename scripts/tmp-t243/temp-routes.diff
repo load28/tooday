@@ -1,0 +1,134 @@
+diff --git a/apps/web/src/routes/t239-head.tsx b/apps/web/src/routes/t239-head.tsx
+new file mode 100644
+index 0000000..491ca05
+--- /dev/null
++++ b/apps/web/src/routes/t239-head.tsx
+@@ -0,0 +1,20 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++let caught: unknown;
++
++export const Route = createFileRoute('/t239-head')({
++  loader: async ({ context }) => {
++    caught = undefined;
++    try {
++      await context.auth.resolveUser();
++    } catch (error) {
++      caught = error;
++    }
++    return null;
++  },
++  head: () => {
++    if (caught) throw caught;
++    return {};
++  },
++  component: () => null,
++});
+diff --git a/apps/web/src/routes/t239-loader.tsx b/apps/web/src/routes/t239-loader.tsx
+new file mode 100644
+index 0000000..29971b8
+--- /dev/null
++++ b/apps/web/src/routes/t239-loader.tsx
+@@ -0,0 +1,8 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++export const Route = createFileRoute('/t239-loader')({
++  loader: () => {
++    throw new Error('MARKCONTROL loader');
++  },
++  component: () => null,
++});
+diff --git a/apps/web/src/routes/t239-render.tsx b/apps/web/src/routes/t239-render.tsx
+new file mode 100644
+index 0000000..b3c2ea6
+--- /dev/null
++++ b/apps/web/src/routes/t239-render.tsx
+@@ -0,0 +1,7 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++export const Route = createFileRoute('/t239-render')({
++  component: () => {
++    throw new Error('MARKCONTROL render');
++  },
++});
+diff --git a/apps/web/src/routes/t239-rethrow.tsx b/apps/web/src/routes/t239-rethrow.tsx
+new file mode 100644
+index 0000000..07a126c
+--- /dev/null
++++ b/apps/web/src/routes/t239-rethrow.tsx
+@@ -0,0 +1,19 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++let caught: unknown;
++
++export const Route = createFileRoute('/t239-rethrow')({
++  loader: async ({ context }) => {
++    caught = undefined;
++    try {
++      await context.auth.resolveUser();
++    } catch (error) {
++      caught = error;
++    }
++    return null;
++  },
++  component: () => {
++    if (caught) throw caught;
++    return null;
++  },
++});
+diff --git a/apps/web/src/routes/t243-stack.tsx b/apps/web/src/routes/t243-stack.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/routes/t243-stack.tsx
+@@ -0,0 +1,8 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++export const Route = createFileRoute('/t243-stack')({
++  loader: () => {
++    throw Object.defineProperty(new Error('MARKCONTROL stack'), 'stack', { value: 1n });
++  },
++  component: () => null,
++});
+diff --git a/apps/web/src/routes/t243-circular.tsx b/apps/web/src/routes/t243-circular.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/routes/t243-circular.tsx
+@@ -0,0 +1,10 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++export const Route = createFileRoute('/t243-circular')({
++  loader: () => {
++    const stack: Record<string, unknown> = {};
++    stack.self = stack;
++    throw Object.defineProperty(new Error('MARKCONTROL circular'), 'stack', { value: stack });
++  },
++  component: () => null,
++});
+diff --git a/apps/web/src/routes/t243-cause.tsx b/apps/web/src/routes/t243-cause.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/routes/t243-cause.tsx
+@@ -0,0 +1,8 @@
++import { createFileRoute } from '@tanstack/react-router';
++
++export const Route = createFileRoute('/t243-cause')({
++  loader: () => {
++    throw new Error('MARKCONTROL cause', { cause: Object.defineProperty(new TypeError('x'), 'name', { value: 1n }) });
++  },
++  component: () => null,
++});
+diff --git a/apps/web/src/routes/t243-search.tsx b/apps/web/src/routes/t243-search.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/routes/t243-search.tsx
+@@ -0,0 +1,10 @@
++import { createFileRoute } from '@tanstack/react-router';
++import * as v from 'valibot';
++import { parseOutput } from '@/shared/parse-output';
++
++const searchSchema = v.object({ email: v.pipe(v.string(), v.minLength(999)) });
++
++export const Route = createFileRoute('/t243-search')({
++  validateSearch: (search) => parseOutput('search', searchSchema, search),
++  component: () => null,
++});
