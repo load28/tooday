@@ -1,0 +1,35 @@
+name: tmp T234 measure
+
+on:
+  push:
+    branches: [claude/project-thread-2ob9n7]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Installed versions
+        run: |
+          node_modules/.bin/tsc --version
+          cat node_modules/@types/bun/package.json | grep '"version"'
+          git status --porcelain
+      - name: Type errors
+        if: always()
+        run: bun run typecheck
+      - name: Biome
+        if: always()
+        run: bunx biome check .
