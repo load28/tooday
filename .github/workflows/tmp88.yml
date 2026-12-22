@@ -31,16 +31,11 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with: { bun-version-file: package.json }
       - run: bun install --frozen-lockfile
+      - run: cd apps/bff && bun test src/index.test.ts
+      - run: |
+          sed -i 's/^const stopAuditRetention = .*/const stopAuditRetention = () => {};/' apps/bff/src/index.ts
+          (cd apps/bff && bun test src/index.test.ts 2>&1 | tail -12) || true
+          git checkout apps/bff/src/index.ts
       - run: bun run typecheck
       - run: bunx biome check apps/bff
       - run: bun run lint:deps
-  mutate0:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services: *backends
-    env: *urls
-    steps:
-      - *checkout
-      - *bun
-      - run: bun install --frozen-lockfile
-      - run: python3 .tmp88/T248-mutations.py 0 1
