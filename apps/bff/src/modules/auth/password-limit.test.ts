@@ -46,6 +46,8 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
     const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
     const users = new InMemoryUserStore(hasher);
     const user = await users.create({ email: 'limit@tooday.app', password: 'correct-horse-battery', name: '테스터' });
+    const verified = await users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' });
+    if (!verified) throw new Error('비밀번호 확인이 실패했다');
 
     held.arm();
     const occupying = users.verifyCredentials({ email: 'limit@tooday.app', password: 'correct-horse-battery' }); // 실행 1
@@ -53,14 +55,14 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
     await Bun.sleep(0);
 
     await expect(users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).rejects.toMatchObject(busy);
-    await expect(users.replacePassword({ userId: user.id, newPassword: 'another-password-123' })).rejects.toMatchObject(busy);
+    await expect(users.replacePassword({ verified, newPassword: 'another-password-123' })).rejects.toMatchObject(busy);
     await expect(users.verifyCredentials({ email: 'nobody@tooday.app', password: 'x' })).rejects.toMatchObject(busy);
     expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
 
     held.release();
-    expect(await occupying).toMatchObject({ id: user.id });
-    expect(await queued).toBe(false);
-    expect(await users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).toBe(true);
+    expect(await occupying).toEqual({ user, verified });
+    expect(await queued).toBeNull();
+    expect(await users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).toEqual(verified);
   });
 });
 

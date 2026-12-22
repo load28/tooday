@@ -53,7 +53,9 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
 
   it('사용자가 없으면 세션이 살아 있어도 거부', async () => {
     const { users, user, refreshTokens, accessTokens, token } = await setup();
-    await users.deleteById(user.id);
+    const verified = await users.verifyPasswordById({ userId: user.id, password: INPUT.password });
+    if (!verified) throw new Error('비밀번호 확인이 실패했다');
+    await users.deleteAccount(verified);
     expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
   });
 

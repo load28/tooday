@@ -260,3 +260,4 @@
 | T237 | [Argo CD·metrics-server 이미지를 다이제스트로 고정하고 태그와 같은 이미지인지 CI가 지킨다](T237-image-digest-pinning.md) | 중간 | ✅ 완료 |
 | T238 | [비밀번호 교체와 세션 무효화 시각을 한 UPDATE 문으로 쓴다](T238-atomic-password-replacement.md) | 높음 | ✅ 완료 |
 | T240 | [웹이 던지는 오류에 BFF 응답과 검증한 값을 싣지 않는다](T240-web-errors-without-response.md) | 높음 | ✅ 완료 |
+| T241 | [확인한 비밀번호가 지금도 유효할 때만 결과를 내준다](T241-current-password-only.md) | 높음 | ✅ 완료 |
