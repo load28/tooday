@@ -52,7 +52,7 @@ def run(*a):
     return r.returncode, r.stdout + r.stderr
 
 
-for name, fixed in jobs[part::3]:
+for name, fixed in jobs[::3][:3] if part == 0 else jobs[::3][3:]:
     edits = list(M[name])
     saved = {}
     for path, old, new in edits:

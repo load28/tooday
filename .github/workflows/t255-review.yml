@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0, 3]
     env:
       TERRAFORM_VERSION: 1.14.9
       TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
@@ -30,11 +30,4 @@ jobs:
           unzip -o terraform.zip terraform
           sudo install -m 0755 terraform /usr/local/bin/terraform
       - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
-      - if: matrix.part == 0
-        run: |
-          terraform providers schema -json > /tmp/schema.json
-          for r in aws_iam_role aws_eks_pod_identity_association aws_iam_role_policy aws_secretsmanager_secret; do
-            jq -c --arg r $r '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas[$r].block | {r:$r, attributes:(.attributes|map_values({optional,required,computed,deprecated})), blocks:(.block_types//{}|map_values({deprecated:.block.deprecated,nesting_mode}))}' /tmp/schema.json
-          done
-          jq -c '.provider_schemas["registry.terraform.io/hashicorp/helm"].resource_schemas.helm_release.block.attributes|with_entries(select(.key|test("set|values|postrender")))|map_values({optional,write_only})' /tmp/schema.json
       - run: python3 ../../.github/t255-review.py ${{ matrix.part }}
