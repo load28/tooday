@@ -26,13 +26,15 @@ export const renderedManifestArgument = (): string => {
   return input;
 };
 
-export const readResources = (file: string): Fields[] => {
+export const parseResources = (yaml: string): Fields[] => {
   let parsed: unknown;
   try {
-    parsed = Bun.YAML.parse(readFileSync(file, 'utf8'));
+    parsed = Bun.YAML.parse(yaml);
   } catch (error) {
     throw new Error(`YAML로 읽을 수 없다: ${(error as Error).message}`);
   }
   const documents = Array.isArray(parsed) ? parsed : [parsed];
   return documents.map(fields).filter((resource) => resource !== undefined);
 };
+
+export const readResources = (file: string): Fields[] => parseResources(readFileSync(file, 'utf8'));

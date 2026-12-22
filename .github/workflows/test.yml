@@ -69,6 +69,17 @@ jobs:
       - name: Argo CD components (kustomize and Kubernetes versions of the installed release)
         run: bun scripts/ci/check-argocd-components.ts deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/argocd-tool-versions.sh" "$RUNNER_TEMP/argocd-tested-kubernetes-versions.md" "$(kustomize version)"
 
+      - name: Helm chart tests
+        run: bun test ./scripts/ci/helm-charts.test.ts ./scripts/ci/check-helm-charts.test.ts
+
+      - name: Helm charts (pinned version and sha256)
+        run: |
+          mkdir "$RUNNER_TEMP/helm-charts"
+          bun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"
+
+      - name: Helm charts (appVersion and overridden image tag)
+        run: bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform
+
       - name: Argo CD render source tests
         run: bun test ./scripts/ci/check-argocd-render-source.test.ts
 

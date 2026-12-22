@@ -109,6 +109,21 @@ run "metrics_server_values_only_pin_image_tag" {
   }
 }
 
+run "helm_releases_match_pinned_charts" {
+  command = plan
+
+  assert {
+    condition = {
+      for name, release in { argocd = helm_release.argocd, metrics_server = helm_release.metrics_server } :
+      name => { repository = release.repository, chart = release.chart, version = release.version }
+      } == {
+      for name, pin in jsondecode(file("${path.module}/../../scripts/ci/pinned-helm-charts.json")) :
+      name => { repository = pin.repository, chart = pin.chart, version = pin.version }
+    }
+    error_message = "argo-cd·metrics-server 릴리스의 repository·chart·version이 scripts/ci/pinned-helm-charts.json과 다르다 — CI는 그 파일이 고정한 차트의 appVersion을 이미지 태그와 비교한다. 차트를 바꾸면 그 파일의 version과 sha256도 함께 바꾼다"
+  }
+}
+
 run "exact_prerelease_with_build_metadata_plans" {
   command = plan
 
