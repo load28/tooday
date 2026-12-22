@@ -1,0 +1,31 @@
+import subprocess, re, sys
+C='src/platform/db/close-app-login.ts'; O='src/owner-command.ts'; A='src/platform/db/app-login.ts'
+M=[
+ ('nologin 빼기',C,"  await sql`alter role ${sql.id(user)} nologin`.execute(db);\n",""),
+ ('grant 빼기',C,"  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n",""),
+ ('세션을 끝내지 않기',C,"select pg_terminate_backend(pid, ${sql.lit(SESSION_END_TIMEOUT_MS)}) as ended","select true as ended"),
+ ('모든 앱 계정의 세션 끝내기',C,"where usename = ${user}","where usename like 'tooday_app%'"),
+ ('끝나지 않은 세션 무시',C,"  if (remaining > 0) throw","  if (remaining < 0) throw"),
+ ('drop owned 빼기',C,"    await sql`drop owned by ${sql.id(user)}`.execute(tx);\n",""),
+ ('drop role 빼기',C,"    await sql`drop role ${sql.id(user)}`.execute(tx);\n",""),
+ ('막지 않고 지우기만',C,"const blocked = await blockAppLogin(db, user);","const blocked = { endedSessions: 1 };"),
+ ('앱이 쓰는 계정 검사 빼기',O,"if (loadAppLogin()?.user === target)","if (loadAppLogin()?.user === '')"),
+ ('tooday_app도 받기',A,"['tooday_app_1', 'tooday_app_2'] as const","['tooday_app_1', 'tooday_app_2', 'tooday_app'] as const"),
+ ('모든 사용자의 기록',O,"    .where('user_id', '=', userId)\n",""),
+ ('시간순 빼기',O,"    .orderBy('occurred_at')\n",""),
+ ('조회 기록 안 남기기',O,"  logSecurityEvent(logger, 'audit_events_read_by_operator'","  if (!events) logSecurityEvent(logger, 'audit_events_read_by_operator'"),
+ ('id를 넣은 글자 그대로',O,"userId.toLowerCase()","userId"),
+ ('실패해도 0',O,"  process.exitCode = 1;\n",""),
+ ('쓰임 오류에도 계속',O,"  process.exit(1);\n","  process.exit(0);\n"),
+ ('block이 drop까지',O,"await blockAppLogin(db, target)","await dropAppLogin(db, target)"),
+ ('인자 수를 보지 않기',O,"v.strictTuple([v.literal('drop-app-login')","v.tuple([v.literal('drop-app-login')"),
+]
+def run():
+    r=subprocess.run("bun test src/owner-command.test.ts",shell=True,capture_output=True,text=True); o=r.stdout+r.stderr
+    p=re.search(r'(\d+) pass',o); f=re.search(r'(\d+) fail',o)
+    return r.returncode,(p and p[1]),(f and f[1])
+print('base',run())
+for n,f,a,b in M:
+    s=open(f).read()
+    if s.count(a)<1: print('MISS',n); continue
+    open(f,'w').write(s.replace(a,b,1)); print(n,run(),flush=True); open(f,'w').write(s)

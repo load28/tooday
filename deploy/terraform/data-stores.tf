@@ -102,7 +102,7 @@ resource "aws_secretsmanager_secret" "redis_auth" {
 resource "aws_secretsmanager_secret_version" "redis_auth" {
   secret_id                = aws_secretsmanager_secret.redis_auth.id
   secret_string_wo         = ephemeral.random_password.redis.result
-  secret_string_wo_version = 1
+  secret_string_wo_version = var.redis_auth_token_version
 }
 
 ephemeral "aws_secretsmanager_secret_version" "redis_auth" {

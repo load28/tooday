@@ -30,21 +30,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: owner command tests
+      - name: mutations
         working-directory: apps/bff
-        run: bun test src/owner-command.test.ts src/platform/db/app-login.test.ts src/platform/db/migrations.test.ts 2>&1 | tail -150 || true
-      - run: bun run typecheck 2>&1 | tail -40 || true
-      - run: bunx biome check apps/bff scripts deploy 2>&1 | tail -80 || true
-      - run: bun run lint:deps 2>&1 | tail -20 || true
-      - run: bun test ./scripts/ci/production-images.test.ts ./scripts/local-cluster.test.ts 2>&1 | tail -20 || true
-  kind:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: kind version; kubectl version --client
-      - run: scripts/local-cluster.sh up 2>&1 | tail -30
-      - run: bash tmp-t257/kind.sh 2>&1
+        run: python3 ../../tmp-t257/mutations.py

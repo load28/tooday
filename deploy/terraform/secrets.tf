@@ -25,6 +25,7 @@ resource "aws_secretsmanager_secret" "bff" {
   recovery_window_in_days = 7
 }
 
+# 네 값은 만들 때 한 번 쓴다. 키 회전(JWT 3단계 회전 등)은 콘솔·CLI로 값을 바꾼다 — 버전을 올리면 네 값이 모두 새로 바뀐다
 resource "aws_secretsmanager_secret_version" "bff" {
   secret_id = aws_secretsmanager_secret.bff.id
   secret_string_wo = jsonencode({

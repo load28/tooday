@@ -46,7 +46,7 @@ override_resource {
 override_resource {
   target = random_password.db
   values = {
-    result = "owner-password-in-state"
+    result = "owner-password-from-test"
   }
 }
 
@@ -70,8 +70,28 @@ override_resource {
   target = aws_elasticache_subnet_group.redis
 }
 
-run "generated_values_reach_the_secrets" {
+run "redis_is_created_before_the_apply_stops" {
   command = apply
+
+  plan_options {
+    target = [aws_elasticache_replication_group.redis]
+  }
+}
+
+run "next_apply_writes_the_secrets" {
+  command = apply
+
+  plan_options {
+    target = [aws_secretsmanager_secret_version.bff, aws_secretsmanager_secret_version.bff_migrate]
+  }
+}
+
+run "new_version_rotates_the_redis_token" {
+  command = apply
+
+  variables {
+    redis_auth_token_version = 2
+  }
 
   plan_options {
     target = [aws_secretsmanager_secret_version.bff, aws_secretsmanager_secret_version.bff_migrate]

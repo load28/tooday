@@ -5,60 +5,56 @@ import { startFakeAws } from '../fake-aws.ts';
 const aws = startFakeAws();
 afterAll(() => aws.stop());
 
-let output = '';
-let created: Record<string, string[]> = {};
-
+let state = '';
 beforeAll(async () => {
-  const child = Bun.spawn(['terraform', 'test', '-json', '-verbose', '-test-directory=tests/with-fake-aws'], {
+  const terraform = Bun.spawn(['terraform', 'test', '-json', '-verbose', '-test-directory=tests/with-fake-aws'], {
     cwd: join(import.meta.dir, '../../deploy/terraform'),
     env: { ...process.env, AWS_ENDPOINT_URL: aws.url },
     stdout: 'pipe',
-    stderr: 'inherit',
   });
-  output = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0) throw new Error(output);
-  created = Object.fromEntries([...aws.writes].map(([name, values]) => [name, values]));
+  state = await new Response(terraform.stdout).text();
+  if ((await terraform.exited) !== 0) throw new Error(state);
 }, 300_000);
 
-const alphanumeric = (length: number) => new RegExp(`^[0-9A-Za-z]{${length}}$`);
-const only = (name: string): string => {
-  const values = created[name] ?? [];
-  expect(values).toHaveLength(1);
-  return values[0] ?? '';
-};
+const token = (length: number) => expect.stringMatching(new RegExp(`^[0-9A-Za-z]{${length}}$`));
+const passwordOf = (url: string): string => new URL(url).password;
+const written = (name: string) => aws.writesTo(`tooday/production/${name}`);
+const appSecret = (): Record<string, string> => JSON.parse(written('bff')[0] ?? '{}');
 
-describe('Terraform이 만드는 비밀', () => {
-  test('앱의 비밀은 네 값이고 주소의 계정과 위치가 정한 것과 같다', () => {
-    const secret = JSON.parse(only('tooday/production/bff'));
-    expect(Object.keys(secret).sort()).toEqual(['BFF_EMAIL_HASH_SECRET', 'BFF_JWT_SECRET', 'DATABASE_URL', 'REDIS_URL']);
-    const database = new URL(secret.DATABASE_URL);
-    const redis = new URL(secret.REDIS_URL);
-    expect(secret.DATABASE_URL).toBe(`postgres://tooday_app_1:${database.password}@db.example.com:5432/tooday?sslmode=verify-full`);
-    expect(secret.REDIS_URL).toBe(`rediss://:${redis.password}@redis.example.com:6379`);
-    expect([database.password, redis.password]).toEqual([
-      expect.stringMatching(alphanumeric(32)),
-      expect.stringMatching(alphanumeric(32)),
+describe('Terraform이 만드는 앱의 비밀', () => {
+  test('네 값을 한 번 쓰고, 두 주소의 계정과 위치는 정한 것과 같다', () => {
+    const { DATABASE_URL = '', REDIS_URL = '', ...keys } = appSecret();
+    expect(written('bff')).toHaveLength(1);
+    expect(DATABASE_URL.replace(passwordOf(DATABASE_URL), '<비밀번호>')).toBe(
+      'postgres://tooday_app_1:<비밀번호>@db.example.com:5432/tooday?sslmode=verify-full',
+    );
+    expect(REDIS_URL.replace(passwordOf(REDIS_URL), '<토큰>')).toBe('rediss://:<토큰>@redis.example.com:6379');
+    expect([passwordOf(DATABASE_URL), passwordOf(REDIS_URL)]).toEqual([token(32), token(32)]);
+    expect(keys).toEqual({ BFF_JWT_SECRET: token(64), BFF_EMAIL_HASH_SECRET: token(64) });
+    expect(new Set([passwordOf(DATABASE_URL), passwordOf(REDIS_URL), ...Object.values(keys)]).size).toBe(4);
+  });
+
+  test('Redis를 먼저 만들고 apply가 끊겨도, 다음 apply가 Redis가 받은 토큰을 앱의 비밀에 쓴다', () => {
+    expect(passwordOf(appSecret().REDIS_URL ?? '')).toBe(aws.redisTokens[0] ?? '없음');
+  });
+
+  test('버전을 올리면 새 토큰을 비밀과 Redis에 함께 쓰고, 앱의 비밀은 그대로 둔다', () => {
+    expect(aws.redisTokens).toEqual([token(32), token(32)]);
+    expect(new Set(aws.redisTokens).size).toBe(2);
+    expect(written('redis-auth')).toEqual(aws.redisTokens);
+    expect(written('bff')).toHaveLength(1);
+  });
+
+  test('소유자의 비밀에는 소유자 계정의 주소 하나만 있다', () => {
+    expect(written('bff-migrate').map((value) => JSON.parse(value))).toEqual([
+      { DATABASE_URL: 'postgres://tooday:owner-password-from-test@db.example.com:5432/tooday?sslmode=verify-full' },
     ]);
-    expect(secret.BFF_JWT_SECRET).toMatch(alphanumeric(64));
-    expect(secret.BFF_EMAIL_HASH_SECRET).toMatch(alphanumeric(64));
-    expect(new Set([database.password, redis.password, secret.BFF_JWT_SECRET, secret.BFF_EMAIL_HASH_SECRET]).size).toBe(4);
   });
 
-  test('ElastiCache가 받은 토큰이 앱의 주소에 든 것과 같다', () => {
-    const { REDIS_URL } = JSON.parse(only('tooday/production/bff'));
-    expect(aws.redisTokens).toEqual([new URL(REDIS_URL).password]);
-  });
-
-  test('계획과 상태에는 소유자의 비밀번호만 남는다', () => {
-    const { BFF_JWT_SECRET, BFF_EMAIL_HASH_SECRET, DATABASE_URL, REDIS_URL } = JSON.parse(only('tooday/production/bff'));
-    const owner = JSON.parse(only('tooday/production/bff-migrate'));
-    const values = {
-      jwt: BFF_JWT_SECRET,
-      emailHash: BFF_EMAIL_HASH_SECRET,
-      app: new URL(DATABASE_URL).password,
-      redis: new URL(REDIS_URL).password,
-      owner: new URL(owner.DATABASE_URL).password,
-    };
-    expect(Object.entries(values).flatMap(([name, value]) => (output.includes(value) ? [name] : []))).toEqual(['owner']);
+  test('상태에는 소유자의 비밀번호만 남는다', () => {
+    const { DATABASE_URL = '', REDIS_URL: _, ...keys } = appSecret();
+    const generated = { app: passwordOf(DATABASE_URL), ...keys, redis: aws.redisTokens[0], rotatedRedis: aws.redisTokens[1] };
+    const values = Object.entries({ ...generated, owner: 'owner-password-from-test' });
+    expect(values.filter(([, value]) => value !== undefined && state.includes(value)).map(([name]) => name)).toEqual(['owner']);
   });
 });
