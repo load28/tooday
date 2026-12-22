@@ -1,0 +1,231 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fields, readResources } from './rendered-manifest.ts';
+
+const workDir = mkdtempSync(join(tmpdir(), 'secret-scan-'));
+afterAll(() => rmSync(workDir, { recursive: true, force: true }));
+
+const [workflow = {}] = readResources(join(import.meta.dir, '../../.github/workflows/secrets.yml'));
+const job = fields(fields(workflow.jobs)?.secrets) ?? {};
+const steps = Array.isArray(job.steps) ? job.steps.map((step) => fields(step) ?? {}) : [];
+const scanStep = steps.find(({ name }) => name === 'Scan for secrets') ?? {};
+
+const env = {
+  PATH: process.env.PATH,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+};
+
+const gitIn =
+  (dir: string) =>
+  (...args: readonly string[]): string => {
+    const { exitCode, stdout, stderr } = Bun.spawnSync(['git', ...args], { cwd: dir, env });
+    if (exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${stderr.toString()}`);
+    return stdout.toString().trim();
+  };
+
+type Change = (dir: string) => void;
+const remove =
+  (file: string): Change =>
+  (dir) =>
+    rmSync(join(dir, file), { force: true });
+const write =
+  (file: string, content: string): Change =>
+  (dir) => {
+    remove(file)(dir);
+    writeFileSync(join(dir, file), content);
+  };
+const link =
+  (file: string, target: string): Change =>
+  (dir) =>
+    symlinkSync(target, join(dir, file));
+const all =
+  (...changes: readonly Change[]): Change =>
+  (dir) => {
+    for (const change of changes) change(dir);
+  };
+
+type Place = 'main' | 'other' | 'tag' | 'work';
+
+const createOrigin = (place: Place, changes: readonly Change[]): string => {
+  const dir = mkdtempSync(join(workDir, 'origin-'));
+  const git = gitIn(dir);
+  const commit = (change: Change): void => {
+    change(dir);
+    git('add', '--all');
+    git('commit', '--quiet', '--message', 'change');
+  };
+  const commitChangesOf = (current: Place): void => {
+    if (current === place) changes.forEach(commit);
+  };
+
+  git('init', '--quiet', '--initial-branch=main');
+  commit(write('existing.txt', 'base\n'));
+  commitChangesOf('main');
+
+  git('checkout', '--quiet', '-b', 'other');
+  commit(write('other.txt', 'other\n'));
+  commitChangesOf('other');
+
+  git('checkout', '--quiet', '--detach', 'main');
+  commit(write('tag.txt', 'tag\n'));
+  commitChangesOf('tag');
+  git('tag', 'v1');
+
+  git('checkout', '--quiet', '-b', 'work', 'main');
+  commit(write('work.txt', 'work\n'));
+  commitChangesOf('work');
+
+  git('checkout', '--quiet', 'main');
+  commit(write('main.txt', 'main\n'));
+
+  git('checkout', '--quiet', 'work');
+  git('merge', '--quiet', '--no-edit', 'main');
+
+  git('checkout', '--quiet', '--detach', 'main');
+  git('merge', '--quiet', '--no-ff', '--no-edit', 'work');
+  git('update-ref', 'refs/pull/1/merge', 'HEAD');
+  return dir;
+};
+
+const checkouts = {
+  push: { refspecs: [], target: ['-B', 'work', 'refs/remotes/origin/work'] },
+  pull_request: { refspecs: ['+refs/pull/1/merge:refs/remotes/pull/1/merge'], target: ['refs/remotes/pull/1/merge'] },
+} as const;
+type Event = keyof typeof checkouts;
+
+const checkOut = (origin: string, event: Event) => {
+  const { refspecs, target } = checkouts[event];
+  const dir = mkdtempSync(join(workDir, 'checkout-'));
+  const git = gitIn(dir);
+  git('init', '--quiet');
+  git('remote', 'add', 'origin', origin);
+  git('fetch', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*', ...refspecs);
+  git('checkout', '--quiet', ...target);
+  return { dir, commit: git('rev-parse', 'HEAD') };
+};
+
+const scan = (dir: string, range: string) => {
+  const command = ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', String(scanStep.run)];
+  const { exitCode, stdout, stderr } = Bun.spawnSync(command, { cwd: dir, env: { ...env, SCAN_RANGE: range } });
+  return { exitCode, output: `${stdout.toString()}${stderr.toString()}` };
+};
+
+const fakeSecret = `ghp_${Array.from({ length: 36 }, (_, index) => ((index * 7) % 36).toString(36)).join('')}`;
+const leak = write('leak.txt', `${fakeSecret}\n`);
+
+type History = {
+  readonly name: string;
+  readonly place: Place;
+  readonly changes: readonly Change[];
+  readonly leakedFile?: string;
+  readonly foundIn: readonly ('commit' | 'all')[];
+};
+const histories: readonly History[] = [
+  { name: '비밀값이 없다', place: 'work', changes: [], foundIn: [] },
+  { name: '내 커밋의 새 파일', place: 'work', changes: [leak], foundIn: ['commit', 'all'] },
+  {
+    name: '내 커밋이 기존 파일에 더한 줄',
+    place: 'work',
+    changes: [write('existing.txt', `base\n${fakeSecret}\n`)],
+    leakedFile: 'existing.txt',
+    foundIn: ['commit', 'all'],
+  },
+  {
+    name: '내 브랜치에서 넣었다가 지웠다',
+    place: 'work',
+    changes: [leak, remove('leak.txt')],
+    foundIn: ['commit', 'all'],
+  },
+  {
+    name: '심볼릭 링크를 일반 파일로 바꾸며 넣었다',
+    place: 'work',
+    changes: [link('leak.txt', 'existing.txt'), leak],
+    foundIn: ['commit', 'all'],
+  },
+  { name: 'main에 이미 있다', place: 'main', changes: [leak], foundIn: ['commit', 'all'] },
+  { name: '다른 브랜치에만 있다', place: 'other', changes: [leak], foundIn: ['all'] },
+  { name: '태그에만 있다', place: 'tag', changes: [leak], foundIn: ['all'] },
+];
+
+describe('Scan for secrets 단계의 명령', () => {
+  describe.each(histories)('$name', ({ place, changes, leakedFile = 'leak.txt', foundIn }) => {
+    const origin = createOrigin(place, changes);
+    describe.each(['push', 'pull_request'] as const)('%s', (event) => {
+      const { dir, commit } = checkOut(origin, event);
+      const ranges = { commit, all: '--all' };
+      test.each(['commit', 'all'] as const)('%s', (range) => {
+        const found = foundIn.includes(range);
+        const { exitCode, output } = scan(dir, ranges[range]);
+        expect(output).toMatch(/[1-9]\d* commits scanned/);
+        expect(output).not.toContain(fakeSecret);
+        expect(output.includes(leakedFile)).toBe(found);
+        expect(exitCode).toBe(found ? 1 : 0);
+      });
+    });
+  });
+
+  test.each(['commit', 'all'] as const)('HEAD라는 파일과 태그가 있어도 찾는다: %s', (range) => {
+    const { dir, commit } = checkOut(createOrigin('work', [leak, write('HEAD', 'file\n')]), 'push');
+    gitIn(dir)('update-ref', 'refs/tags/HEAD', commit);
+    const { exitCode, output } = scan(dir, { commit, all: '--all' }[range]);
+    expect(output).toContain('leak.txt');
+    expect(exitCode).toBe(1);
+  });
+
+  test('git log가 실패하면 이유를 찍고 실패한다', () => {
+    const { exitCode, output } = scan(checkOut(createOrigin('work', []), 'push').dir, '0'.repeat(40));
+    expect(output).toContain('fatal: bad object');
+    expect(output).toContain('git log: exit 128');
+    expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
+  });
+
+  test('git log가 경고만 내고 끝나도 이유를 찍고 실패한다', () => {
+    const { dir, commit } = checkOut(createOrigin('work', [write('.gitattributes', '*.txt foo!bar\n')]), 'push');
+    const { exitCode, output } = scan(dir, commit);
+    expect(output).toContain('foo!bar is not a valid attribute name');
+    expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
+  });
+
+  test('이름을 바꾼 파일이 git의 한도보다 많아도 검사한다', () => {
+    const body = 'same line\n'.repeat(20);
+    const add = all(write('a.txt', `${body}a\n`), write('b.txt', `${body}b\n`));
+    const rename = all(remove('a.txt'), remove('b.txt'), write('c.txt', `${body}c\n`), write('d.txt', `${body}d\n`));
+    const { dir, commit } = checkOut(createOrigin('work', [add, rename, leak]), 'push');
+    gitIn(dir)('config', 'diff.renameLimit', '1');
+    const { exitCode, output } = scan(dir, commit);
+    expect(output).toContain('rename detection was skipped');
+    expect(output).toMatch(/[1-9]\d* commits scanned/);
+    expect(output).toContain('leak.txt');
+    expect(exitCode).toBe(1);
+  });
+});
+
+describe('CI 연결', () => {
+  test('모든 push와 PR, 매주, 수동으로 돈다', () => {
+    expect(workflow.on).toEqual({
+      push: null,
+      pull_request: null,
+      schedule: [{ cron: '0 0 * * 1' }],
+      workflow_dispatch: null,
+    });
+  });
+
+  test('도는 중인 검사를 취소하지 않는다', () => {
+    expect(workflow.concurrency).toBeUndefined();
+  });
+
+  test('push와 PR은 그 커밋까지의 이력을, 매주와 수동 실행은 모든 브랜치와 태그를 본다', () => {
+    expect(scanStep.env).toEqual({
+      SCAN_RANGE: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha }}",
+    });
+  });
+});

@@ -70,14 +70,14 @@ const wrongShells: readonly (readonly [string, unknown, string])[] = [
 ];
 
 describe('통과', () => {
-  test('지금 저장소의 test.yml·security.yml', () => {
+  test('지금 저장소의 test.yml·security.yml·secrets.yml', () => {
     caseCount += 1;
     const dir = join(workDir, `case-${caseCount}`);
     mkdirSync(dir);
-    for (const name of ['test.yml', 'security.yml']) copyFileSync(join(workflowsDir, name), join(dir, name));
+    for (const name of ['test.yml', 'security.yml', 'secrets.yml']) copyFileSync(join(workflowsDir, name), join(dir, name));
     const result = Bun.spawnSync([process.execPath, script, dir]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)의 job 7개');
+    expect(result.stdout.toString()).toContain('검사한 워크플로 3개(secrets.yml, security.yml, test.yml)의 job 7개');
   });
 
   test.each([
@@ -254,8 +254,8 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
     expect(exitCode).toBe(0);
   });
 
-  test('저장소 test.yml·security.yml은 워크플로 최상위 defaults가 정확히 run.shell: bash 하나다', () => {
-    for (const name of ['test.yml', 'security.yml']) {
+  test('저장소 test.yml·security.yml·secrets.yml은 워크플로 최상위 defaults가 정확히 run.shell: bash 하나다', () => {
+    for (const name of ['test.yml', 'security.yml', 'secrets.yml']) {
       const parsed = Bun.YAML.parse(readFileSync(join(workflowsDir, name), 'utf8')) as Fields;
       expect(parsed.defaults).toEqual({ run: { shell: 'bash' } });
     }
@@ -468,10 +468,10 @@ describe('CI 배선', () => {
     expect(tests).toBeLessThan(checks[0]?.index ?? -1);
   });
 
-  test('저장소 워크플로 디렉터리는 통과하고 test.yml·security.yml을 검사하며 images.yml·deploy-pages.yml만 뺀다', () => {
+  test('저장소 워크플로 디렉터리는 통과하고 test.yml·security.yml·secrets.yml을 검사하며 images.yml·deploy-pages.yml만 뺀다', () => {
     const result = Bun.spawnSync([process.execPath, script, '.github/workflows'], { cwd: repo });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('검사한 워크플로 2개(security.yml, test.yml)');
+    expect(result.stdout.toString()).toContain('검사한 워크플로 3개(secrets.yml, security.yml, test.yml)');
     expect(result.stdout.toString()).toContain('워크플로 2개(deploy-pages.yml, images.yml)는 검사하지 않았다');
   });
 });
