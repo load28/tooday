@@ -50,7 +50,7 @@ security.yml:
 
 secrets.yml:
   secrets:
-    env: [GITLEAKS_VERSION, GITLEAKS_SHA256]
+    env: [GITLEAKS_VERSION, GITLEAKS_SHA256, SCAN_RANGE]
     steps:
       - uses: actions/checkout
         with:
@@ -65,8 +65,6 @@ secrets.yml:
           sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
 
       - name: Scan for secrets
-        env:
-          SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha }}
         run: |
           options=(--no-renames --text --remerge-diff "$SCAN_RANGE")
           errors="$(git log -p -U0 "${options[@]}" 2>&1 > /dev/null || echo "git log: exit $?")"
@@ -74,6 +72,18 @@ secrets.yml:
           gitleaks detect --source . --log-opts="${options[*]}" --redact --no-banner --verbose
           octopus="$(git rev-list --min-parents=3 "$SCAN_RANGE")"
           if [ -n "$octopus" ]; then echo "부모가 셋 이상인 머지 커밋은 검사하지 못한다: $octopus"; exit 1; fi
+
+      - name: Scan commit and tag objects for secrets
+        run: |
+          repo="$PWD"
+          objects="$(git rev-list --objects --filter=tree:0 --no-object-names "$SCAN_RANGE")"
+          copies="$(mktemp -d)"
+          for object in $objects; do git cat-file -p "$object" > "$copies/$object"; done
+          cd "$copies"
+          bytes="$(cat ./* | wc -c)"
+          log="$(mktemp)"
+          gitleaks dir . --gitleaks-ignore-path "$repo" --redact --no-banner --verbose 2>&1 | tee "$log"
+          if ! grep -qF "scanned ~$bytes bytes " "$log"; then echo "gitleaks가 커밋과 태그 객체 ${bytes}바이트를 다 읽지 않았다"; exit 1; fi
 
       - uses: oven-sh/setup-bun
         with:
