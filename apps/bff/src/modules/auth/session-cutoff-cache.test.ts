@@ -383,6 +383,33 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     expect(await cache.get(user.id)).toBeUndefined();
   });
 
+  it('replacePassword는 캐시 쓰기가 끝난 뒤에 돌아온다', async () => {
+    const { db, user } = await seedUser();
+    const started = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    const heldWrite: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: async () => {},
+      set: () => {
+        started.resolve();
+        return written.promise;
+      },
+    };
+    const users = new CachedSessionCutoffUserStore(db, heldWrite);
+    let returned = false;
+    const replacing = users.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' }).then(() => {
+      returned = true;
+    });
+
+    await started.promise;
+    await Bun.sleep(0);
+    expect(returned).toBe(false);
+    written.resolve();
+    await replacing;
+    expect(returned).toBe(true);
+  });
+
   it('replacePassword 뒤 캐시 쓰기가 실패해도 저장한 값을 돌려주고, DB 최신 값으로 재시도한다', async () => {
     const { db, user } = await seedUser();
     const retried = Promise.withResolvers<SessionCutoff>();
