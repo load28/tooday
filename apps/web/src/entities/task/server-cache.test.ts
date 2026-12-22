@@ -7,6 +7,7 @@ import {
   type SyncChangesResponse,
   type Task,
   type TaskChange,
+  type TaskRangeResponse,
   type TaskScope,
 } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -233,6 +234,15 @@ describe('공용 Task 데이터', () => {
     }
   });
 
+  it('받아 둔 업무를 다른 기기가 범위 밖으로 옮기면 그 변경을 반영한다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.change({ date: '2026-10-01' });
+    await data.pull();
+    expect(data.tasks.get(task.id)?.date).toBe('2026-10-01');
+  });
+
   it('삭제 표식 후 늦은 스냅샷이 업무를 부활시키지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -254,6 +264,56 @@ describe('공용 Task 데이터', () => {
     await restored.preload(week);
     expect(restored.tasks.get(task.id)).toMatchObject(task);
     expect(other.transport.snapshot).not.toHaveBeenCalled();
+  });
+
+  it('서버 초기 데이터로 복원한 행을 더 이른 스냅샷이 되돌리지 않는다', async () => {
+    const remote = server();
+    const latest = { task: { ...task, title: '최신 제목', version: 3 }, project: { ...project, name: '최신 이름' } };
+    const data = make(remote.transport, {
+      initial: { userId: 'u1', cursor: 5, tasks: [latest.task], projects: [latest.project], scopes: [{ kind: 'projects' }, week] },
+    });
+    await data.preload({ kind: 'task', id: task.id });
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+    expect(data.tasks.get(task.id)).toMatchObject(latest.task);
+    expect(data.projects.get(project.id)).toMatchObject(latest.project);
+  });
+
+  it('프로젝트 원본이 끝난 뒤 늦게 온 스냅샷은 다시 연 원본에 들어가지 않는다', async () => {
+    const remote = server();
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot)
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 2 });
+    const data = make(remote.transport);
+    void data.projects.preload().catch(() => {});
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+    await data.projects.cleanup();
+    const reopened = data.projects.preload();
+    late.resolve({ tasks: [], projects: [project], cursor: 1 });
+    await reopened;
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(2);
+    expect(data.projects.has(project.id)).toBe(false);
+    expect(data.dehydrate().cursor).toBe(2);
+  });
+
+  it('업무 원본이 끝난 뒤 늦게 온 범위 스냅샷은 다시 연 원본에 들어가지 않는다', async () => {
+    const remote = server();
+    const late = deferred<TaskRangeResponse>();
+    const data = make(remote.transport);
+    await data.preload({ kind: 'projects' });
+    vi.mocked(remote.transport.snapshot)
+      .mockClear()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 2 });
+    void data.preload(week).catch(() => {});
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+    await data.taskView(week).cleanup();
+    await data.tasks.cleanup();
+    const reopened = data.preload(week);
+    late.resolve({ tasks: [task], projects: [project], cursor: 1 });
+    await reopened;
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(2);
+    expect(data.tasks.has(task.id)).toBe(false);
   });
 
   it('세션 종료 후 늦은 응답을 거부하고 새 사용자 데이터와 격리한다', async () => {
@@ -469,6 +529,32 @@ describe('공용 Task 데이터', () => {
       await vi.advanceTimersByTimeAsync(250);
       expect(data.tasks.has('t1')).toBe(true);
       expect(data.tasks.has('t2')).toBe(false);
+      await data.preload(week);
+      expect(data.tasks.has('t2')).toBe(true);
+    } finally {
+      await board.cleanup();
+    }
+  });
+
+  it('액션이 도는 동안 만료한 범위의 업무는 액션이 끝난 뒤에 해제한다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    remote.rows.set('t2', { ...task, id: 't2', projectId: null, syncSeq: 1, deleted: false });
+    const response = deferred<{ task: Task }>();
+    remote.transport.create = () => response.promise;
+    const data = make(remote.transport, { gcTime: 100 });
+    await data.preload(week);
+    const board = createLiveQueryCollection({ query: taskQuery(data, { kind: 'project', projectId: 'p1' }), startSync: true });
+    try {
+      await board.preload();
+      const created: Task = { ...task, id: 't3' };
+      const creating = data.commands.createTask(created);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(data.tasks.has('t2')).toBe(true);
+      response.resolve({ task: created });
+      await creating;
+      expect(data.tasks.has('t2')).toBe(false);
+      expect(data.tasks.has('t3')).toBe(true);
     } finally {
       await board.cleanup();
     }
@@ -1102,6 +1188,23 @@ describe('동기화 커서 만료 (T052 C)', () => {
     await data.pull();
     // 단건 범위를 다시 받았는데 없으니 지운다
     expect(data.tasks.has(task.id)).toBe(false);
+    expect(data.projects.has(project.id)).toBe(true);
+  });
+
+  it('다시 맞추면서 뺀 행은 다른 범위의 스냅샷에 있으면 다시 들어온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload({ kind: 'task', id: task.id });
+    vi.mocked(remote.transport.snapshot)
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 5 })
+      .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 5 });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    expect(data.tasks.has(task.id)).toBe(false);
+    expect(data.projects.has(project.id)).toBe(false);
+
+    await data.preload(week);
+    expect(data.tasks.has(task.id)).toBe(true);
     expect(data.projects.has(project.id)).toBe(true);
   });
 
