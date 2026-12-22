@@ -230,11 +230,15 @@ describe('migrateToLatest', () => {
   });
 });
 
-describe('0010_tasks_user_id_position', () => {
-  it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
-    const db = await migrationDatabase();
-    try {
-      await migrateToLatest(db, { provider: await migrationsThrough('0009_drop_task_completed_at') });
+const CONCURRENT_INDEXES = [
+  {
+    migration: '0010_tasks_user_id_position',
+    previous: '0009_drop_task_completed_at',
+    table: 'tasks',
+    index: 'tasks_user_id_position',
+    columns: 'user_id, position',
+    definition: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
+    insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
       await sql`
         insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
       `.execute(db);
@@ -242,62 +246,82 @@ describe('0010_tasks_user_id_position', () => {
         insert into tasks (id, user_id, title, date, start_at, duration_min, status, position)
         select gen_random_uuid(), id, 't', '2026-01-01', '09:00', 30, 'todo', 'a0' from users cross join generate_series(1, 2)
       `.execute(db);
-      await expect(
-        sql`create unique index concurrently tasks_user_id_position on tasks (user_id, position)`.execute(db),
-      ).rejects.toThrow();
+    },
+  },
+  {
+    migration: '0013_audit_events_occurred_at',
+    previous: '0012_app_role',
+    table: 'audit_events',
+    index: 'audit_events_occurred_at',
+    columns: 'occurred_at',
+    definition: 'CREATE INDEX audit_events_occurred_at ON public.audit_events USING btree (occurred_at)',
+    insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
+      await sql`
+        insert into audit_events (id, event, user_id, occurred_at)
+        select gen_random_uuid(), 'auth_signup', gen_random_uuid(), '2026-01-01' from generate_series(1, 2)
+      `.execute(db);
+    },
+  },
+];
 
-      const { applied } = await migrateToLatest(db, { provider: await migrationsThrough('0010_tasks_user_id_position') });
+for (const { migration, previous, table, index, columns, definition, insertDuplicates } of CONCURRENT_INDEXES) {
+  describe(migration, () => {
+    it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
+      const db = await migrationDatabase();
+      try {
+        await migrateToLatest(db, { provider: await migrationsThrough(previous) });
+        await insertDuplicates(db);
+        await expect(sql.raw(`create unique index concurrently ${index} on ${table} (${columns})`).execute(db)).rejects.toThrow(
+          'could not create unique index',
+        );
 
-      expect(applied).toEqual(['0010_tasks_user_id_position']);
-      expect(await indexState(db, 'tasks_user_id_position')).toEqual([
-        {
-          indisvalid: true,
-          indisunique: false,
-          definition: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
-        },
-      ]);
-    } finally {
-      await db.destroy();
-    }
-  });
+        const { applied } = await migrateToLatest(db, { provider: await migrationsThrough(migration) });
 
-  it('tasks 쓰기를 막지 않도록 CREATE INDEX CONCURRENTLY로 만든다', async () => {
-    const url = await scratchDatabaseUrl();
-    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-    const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-    const olderSnapshot = new pg.Client({ connectionString: url });
-    try {
-      await migrateToLatest(db, { provider: await migrationsThrough('0009_drop_task_completed_at') });
-      await olderSnapshot.connect();
-      await olderSnapshot.query('begin isolation level repeatable read');
-      await olderSnapshot.query('select 1');
-
-      const through0010 = await migrationsThrough('0010_tasks_user_id_position');
-      let settled = false;
-      const run = migrateToLatest(db, { provider: through0010 }).finally(() => {
-        settled = true;
-      });
-      let command: string | undefined;
-      while (!settled && command === undefined) {
-        const { rows } = await sql<{ command: string }>`
-          select command from pg_stat_progress_create_index where relid = 'tasks'::regclass
-        `.execute(observer);
-        command = rows[0]?.command;
-        if (command === undefined) await Bun.sleep(10);
+        expect(applied).toEqual([migration]);
+        expect(await indexState(db, index)).toEqual([{ indisvalid: true, indisunique: false, definition }]);
+      } finally {
+        await db.destroy();
       }
-      await olderSnapshot.query('commit');
+    });
 
-      expect(command).toBe('CREATE INDEX CONCURRENTLY');
-      expect(await run).toEqual({ applied: ['0010_tasks_user_id_position'] });
-    } finally {
-      await olderSnapshot.end();
-      await Promise.all([db.destroy(), observer.destroy()]);
-    }
+    it(`${table} 쓰기를 막지 않도록 CREATE INDEX CONCURRENTLY로 만든다`, async () => {
+      const url = await scratchDatabaseUrl();
+      const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+      const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+      const olderSnapshot = new pg.Client({ connectionString: url });
+      try {
+        await migrateToLatest(db, { provider: await migrationsThrough(previous) });
+        await olderSnapshot.connect();
+        await olderSnapshot.query('begin isolation level repeatable read');
+        await olderSnapshot.query('select 1');
+
+        const throughIndex = await migrationsThrough(migration);
+        let settled = false;
+        const run = migrateToLatest(db, { provider: throughIndex }).finally(() => {
+          settled = true;
+        });
+        let command: string | undefined;
+        while (!settled && command === undefined) {
+          const { rows } = await sql<{ command: string }>`
+            select command from pg_stat_progress_create_index where relid = ${table}::regclass
+          `.execute(observer);
+          command = rows[0]?.command;
+          if (command === undefined) await Bun.sleep(10);
+        }
+        await olderSnapshot.query('commit');
+
+        expect(command).toBe('CREATE INDEX CONCURRENTLY');
+        expect(await run).toEqual({ applied: [migration] });
+      } finally {
+        await olderSnapshot.end();
+        await Promise.all([db.destroy(), observer.destroy()]);
+      }
+    });
   });
-});
+}
 
-describe('0012_app_role', () => {
-  it('앱 역할이 이미 있는 서버의 다른 DB에도 모든 마이그레이션을 적용한다', async () => {
+describe('역할을 만드는 마이그레이션', () => {
+  it('역할이 이미 있는 서버의 다른 DB에도 모든 마이그레이션을 적용한다', async () => {
     const databases = [await migrationDatabase(), await migrationDatabase()];
     try {
       for (const db of databases) expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
@@ -311,8 +335,11 @@ describe('0012_app_role', () => {
     const url = new URL(await scratchDatabaseUrl());
     const name = url.pathname.slice(1);
     const password = pg.escapeLiteral(decodeURIComponent(url.password));
+    const alreadyMigrated = await migrationDatabase();
+    await migrateToLatest(alreadyMigrated).finally(() => alreadyMigrated.destroy());
     await withAdmin(async (client) => {
       await client.query(`create role ${master} login createrole password ${password}`);
+      await client.query(`grant tooday_audit_retention to ${master} with admin true, inherit false, set false`);
       await client.query(`alter database ${name} owner to ${master}`);
     });
     url.username = master;
