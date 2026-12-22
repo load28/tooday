@@ -247,7 +247,7 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
       hash: async (password) => {
         const { rows } = await sql<{ open: number }>`
           select count(*)::int as open from pg_stat_activity
-          where datname = current_database() and pid <> pg_backend_pid() and xact_start is not null
+          where datname = current_database() and state = 'idle in transaction'
         `.execute(db);
         openDuringHash.push(...rows.map((row) => row.open));
         return unboundedPasswordHasher.hash(password);
