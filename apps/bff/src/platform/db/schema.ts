@@ -1,5 +1,6 @@
 import type { ProjectColor, TaskStatus } from '@tooday/shared';
 import type { Generated } from 'kysely';
+import type { AuditEventName } from '#bff/platform/security-events';
 
 export interface UsersTable {
   id: string;
@@ -75,6 +76,14 @@ export interface SyncCountersTable {
   seq: number;
 }
 
+export interface AuditEventsTable {
+  id: string;
+  event: AuditEventName;
+  user_id: string;
+  request_id: string | null;
+  occurred_at: Generated<Date>;
+}
+
 /** Kysely가 컴파일 타임에 쿼리를 검증하는 기준 스키마 */
 export interface DatabaseSchema {
   users: UsersTable;
@@ -82,4 +91,5 @@ export interface DatabaseSchema {
   projects: ProjectsTable;
   tasks: TasksTable;
   sync_counters: SyncCountersTable;
+  audit_events: AuditEventsTable;
 }

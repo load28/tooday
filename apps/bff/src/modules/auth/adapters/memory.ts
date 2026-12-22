@@ -3,18 +3,21 @@ import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type {
   CreateUserInput,
+  DeleteAccountInput,
   RefreshToken,
   RefreshTokenStore,
   ReplacedPassword,
   ReplacePasswordInput,
   RotateHooks,
   SessionCutoff,
+  SetSessionsValidAfterInput,
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
 } from '#bff/modules/auth/ports';
 import { isRefreshTokenExpired, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
+import type { AuditEvent } from '#bff/platform/db/audit';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -36,11 +39,12 @@ function passwordVersion(passwordHash: string): string {
 export class InMemoryUserStore implements UserStore {
   private readonly byId = new Map<string, UserRecord>();
   private readonly idByEmail = new Map<string, string>();
+  readonly auditEvents: AuditEvent[] = [];
 
   /** hasher — argon2 동시성 제한(T052 C). 기본은 제한 없음 */
   constructor(private readonly hasher: PasswordHasher = unboundedPasswordHasher) {}
 
-  async create({ email, password, name }: CreateUserInput): Promise<User> {
+  async create({ email, password, name, requestId }: CreateUserInput): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
     if (this.idByEmail.has(normalizedEmail)) {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
@@ -58,6 +62,7 @@ export class InMemoryUserStore implements UserStore {
     }
     this.byId.set(record.id, record);
     this.idByEmail.set(normalizedEmail, record.id);
+    this.auditEvents.push({ event: 'auth_signup', userId: record.id, requestId });
     return toUser(record);
   }
 
@@ -81,21 +86,23 @@ export class InMemoryUserStore implements UserStore {
     return this.findVerified(verified) !== undefined;
   }
 
-  async replacePassword({ verified, newPassword }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
+  async replacePassword({ verified, newPassword, requestId }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
     const record = this.findVerified(verified);
     if (!record) return null;
     record.passwordHash = passwordHash;
     record.sessionsValidAfter = validAfterSeconds;
+    this.auditEvents.push({ event: 'auth_password_changed', userId: record.id, requestId });
     return { verified: { userId: record.id, version: passwordVersion(passwordHash) }, validAfterSeconds };
   }
 
-  async deleteAccount(verified: VerifiedPassword): Promise<boolean> {
+  async deleteAccount({ verified, requestId }: DeleteAccountInput): Promise<boolean> {
     const record = this.findVerified(verified);
     if (!record) return false;
     this.byId.delete(record.id);
     this.idByEmail.delete(record.email);
+    this.auditEvents.push({ event: 'auth_account_deleted', userId: record.id, requestId });
     return true;
   }
 
@@ -105,9 +112,11 @@ export class InMemoryUserStore implements UserStore {
     return { exists: true, validAfterSeconds: record.sessionsValidAfter };
   }
 
-  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
+  async setSessionsValidAfter({ userId, validAfterSeconds, event, requestId }: SetSessionsValidAfterInput): Promise<void> {
     const record = this.byId.get(userId);
-    if (record) record.sessionsValidAfter = validAfterSeconds;
+    if (!record) return;
+    record.sessionsValidAfter = validAfterSeconds;
+    this.auditEvents.push({ event, userId, requestId });
   }
 
   private findVerified({ userId, version }: VerifiedPassword): UserRecord | undefined {

@@ -24,6 +24,10 @@ export type SecurityEventName =
   | 'auth_sessions_revoked_by_operator'
   | 'auth_all_sessions_revoked_by_operator';
 
+export type SessionCutoffEvent = 'auth_logout_all' | 'auth_account_delete_started' | 'auth_sessions_revoked_by_operator';
+
+export type AuditEventName = 'auth_signup' | 'auth_password_changed' | 'auth_account_deleted' | SessionCutoffEvent;
+
 export interface SecurityEventFields {
   requestId?: string;
   ip?: string;

@@ -17,8 +17,18 @@ async function setup() {
   const projects = new SqlProjectStore(db);
   const reader = new SqlTaskSyncReader(db);
   const pruner = new SqlTombstonePruner(db);
-  const user = await users.create({ email: 'prune@tooday.app', password: 'correct-horse-battery', name: '정리' });
-  const other = await users.create({ email: 'other@tooday.app', password: 'correct-horse-battery', name: '다른' });
+  const user = await users.create({
+    email: 'prune@tooday.app',
+    password: 'correct-horse-battery',
+    name: '정리',
+    requestId: null,
+  });
+  const other = await users.create({
+    email: 'other@tooday.app',
+    password: 'correct-horse-battery',
+    name: '다른',
+    requestId: null,
+  });
   /** 태스크를 만들고 지운 뒤 삭제 시각을 deletedAt으로 옮긴다 — 삭제 seq를 돌려준다 */
   const tombstone = async (userId: string, deletedAt: number) => {
     const task = await tasks.create({ userId, title: '지울 일', ...TASK });

@@ -1,9 +1,11 @@
 import type { User } from '@tooday/shared';
+import type { SessionCutoffEvent } from '#bff/platform/security-events';
 
 export interface CreateUserInput {
   email: string;
   password: string;
   name: string;
+  requestId: string | null;
 }
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
@@ -25,6 +27,19 @@ export interface VerifiedCredentials {
 export interface ReplacePasswordInput {
   verified: VerifiedPassword;
   newPassword: string;
+  requestId: string | null;
+}
+
+export interface DeleteAccountInput {
+  verified: VerifiedPassword;
+  requestId: string | null;
+}
+
+export interface SetSessionsValidAfterInput {
+  userId: string;
+  validAfterSeconds: number;
+  event: SessionCutoffEvent;
+  requestId: string | null;
 }
 
 export interface ReplacedPassword {
@@ -52,14 +67,14 @@ export interface UserStore {
    * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 users 행을 삭제한다 — 태스크·프로젝트·sync 카운터·리프레시 행은 FK cascade.
    * 그새 바뀌었거나 사용자가 없으면 false
    */
-  deleteAccount(verified: VerifiedPassword): Promise<boolean>;
+  deleteAccount(input: DeleteAccountInput): Promise<boolean>;
   /**
    * 세션 전역 무효화 시각(unix 초). 사용자가 없으면 exists: false.
    * changePassword·logoutAll이 찍은 값보다 이른 세션·액세스는 거부한다 (T051 D v1.7).
    */
   getSessionCutoff(userId: string): Promise<SessionCutoff>;
   /** 초 단위로 절삭한 시각을 저장한다 — 이후 발급분은 이 시각 이상이라 유효하다 */
-  setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void>;
+  setSessionsValidAfter(input: SetSessionsValidAfterInput): Promise<void>;
 }
 
 export interface RefreshToken {

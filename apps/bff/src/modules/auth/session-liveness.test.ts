@@ -5,7 +5,7 @@ import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/
 import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
 
 const SECRET = 'secret';
-const INPUT = { email: 'one@tooday.app', password: 'password123', name: '하나' };
+const INPUT = { email: 'one@tooday.app', password: 'password123', name: '하나', requestId: null };
 
 function deferred() {
   let resolve!: () => void;
@@ -30,7 +30,7 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
     const { users, user, refreshTokens, issued } = await setup();
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const cutoff = Math.floor(Date.now() / 1000) - 10;
-    await users.setSessionsValidAfter(user.id, cutoff);
+    await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: cutoff, event: 'auth_logout_all', requestId: null });
 
     const mint = (iat: number) =>
       sign({ sub: user.id, sid: issued.sessionId, iat, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
@@ -47,7 +47,12 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
     const legacy = await sign({ sub: user.id, sid: issued.sessionId, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
     const deps = { accessTokens, refreshTokens, users };
     expect(await verifyLiveSession({ token: legacy, ...deps })).toBe(user.id);
-    await users.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000));
+    await users.setSessionsValidAfter({
+      userId: user.id,
+      validAfterSeconds: Math.floor(Date.now() / 1000),
+      event: 'auth_logout_all',
+      requestId: null,
+    });
     expect(await verifyLiveSession({ token: legacy, ...deps })).toBeNull();
   });
 
@@ -55,7 +60,7 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
     const { users, user, refreshTokens, accessTokens, token } = await setup();
     const verified = await users.verifyPasswordById({ userId: user.id, password: INPUT.password });
     if (!verified) throw new Error('비밀번호 확인이 실패했다');
-    await users.deleteAccount(verified);
+    await users.deleteAccount({ verified, requestId: null });
     expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
   });
 

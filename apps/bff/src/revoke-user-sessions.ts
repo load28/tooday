@@ -53,7 +53,7 @@ async function revokeOneUser(userId: string): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    await endUserSessions({ users, refreshTokens, userId });
+    await endUserSessions({ users, refreshTokens, userId, event: 'auth_sessions_revoked_by_operator', requestId: null });
     logSecurityEvent(logger, 'auth_sessions_revoked_by_operator', { userId });
   } catch (error) {
     failed('revoke_user_sessions_failed', { userId }, error);

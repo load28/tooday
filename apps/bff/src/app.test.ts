@@ -46,12 +46,13 @@ import {
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '#bff/platform/config';
-import { testDatabase } from '#bff/platform/db/testing';
+import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { silentLogger } from '#bff/platform/testing';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
 
 function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore, readiness?: Readiness) {
@@ -120,19 +121,20 @@ function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshToken
 
 type TestApp = ReturnType<typeof setup>['app'];
 
-async function setupSql(logger?: Logger) {
-  const { config } = setup();
+async function setupSql(logger?: Logger, overrides: Partial<BffConfig> = {}) {
+  const { config } = setup(overrides);
   const db = await testDatabase();
   const limiter = new MemoryRateLimiter();
+  const refreshTokens = new SqlRefreshTokenStore({
+    db,
+    idleTtlMs: config.refreshIdleTtlMs,
+    absoluteTtlMs: config.refreshAbsoluteTtlMs,
+  });
   const app = createApp({
     config,
     users: new SqlUserStore(db),
     userReader: new SqlUserReader(db),
-    refreshTokens: new SqlRefreshTokenStore({
-      db,
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
+    refreshTokens,
     accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
     tasks: new SqlTaskStore(db),
     projects: new SqlProjectStore(db),
@@ -141,7 +143,7 @@ async function setupSql(logger?: Logger) {
     rateLimiters: { memory: limiter, open: limiter },
     logger,
   });
-  return { app, config, db };
+  return { app, config, db, refreshTokens };
 }
 
 const SIGNUP_BODY = { email: 'test@tooday.app', password: 'tooday-pass-123', name: '테스터' };
@@ -946,7 +948,13 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     it('열린 SSE는 핑 차례에 sessions_valid_after도 다시 확인해, 그보다 먼저 발급된 액세스의 스트림을 닫는다', async () => {
       const { app, users } = setup();
       const { token, user } = await signup(app);
-      const cutOff = () => users.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+      const cutOff = () =>
+        users.setSessionsValidAfter({
+          userId: user.id,
+          validAfterSeconds: Math.floor(Date.now() / 1000) + 1,
+          event: 'auth_logout_all',
+          requestId: null,
+        });
       expect(await pingOrCloseAfterRevision(app, token, cutOff)).toBe('closed');
     });
 
@@ -1605,5 +1613,91 @@ describe('계정 보호 (T051 D)', () => {
       expect(dump).not.toContain(SIGNUP_BODY.email);
       expect(dump).not.toContain(token);
     });
+  });
+
+  describe('감사 기록 (PostgreSQL)', () => {
+    const NEW_PASSWORD = 'brand-new-password-9';
+    const changePassword = {
+      path: 'auth.changePassword',
+      input: { currentPassword: SIGNUP_BODY.password, newPassword: NEW_PASSWORD },
+    };
+    const logoutAll = { path: 'auth.logoutAll', input: undefined };
+    const deleteAccount = { path: 'auth.deleteAccount', input: { password: SIGNUP_BODY.password } };
+
+    async function auditedApp() {
+      const { app, db, refreshTokens } = await setupSql(silentLogger, { logRequests: true, trustedProxyHops: 1 });
+      const signedUp = await signup(app);
+      const signupEvent = {
+        event: 'auth_signup' as const,
+        userId: signedUp.user.id,
+        requestId: signedUp.res.headers.get('x-request-id'),
+      };
+      const call = ({ path, input }: { path: string; input: unknown }, token = signedUp.token) =>
+        app.request(
+          trpcPath(path),
+          postJson({ input, headers: { ...bearer(token), ...NATIVE_CLIENT_HEADERS, 'X-Forwarded-For': '203.0.113.60' } }),
+        );
+      return { db, refreshTokens, signedUp, signupEvent, call };
+    }
+
+    it('비밀번호 변경·모두 로그아웃·계정 삭제는 그 응답의 요청 id로 남고, 이메일·비밀번호·토큰·IP는 없다', async () => {
+      const { db, signedUp, signupEvent, call } = await auditedApp();
+      const userId = signedUp.user.id;
+
+      const changed = await call(changePassword);
+      expect(changed.status).toBe(200);
+      const { tokens } = await unwrapTrpcData({ res: changed, schema: changePasswordResponseSchema });
+      const deleted = await call({ ...deleteAccount, input: { password: NEW_PASSWORD } }, tokens?.accessToken ?? '');
+      expect(deleted.status).toBe(200);
+
+      const rows = await db.selectFrom('audit_events').selectAll().orderBy('occurred_at').execute();
+      expect(rows.map((row) => ({ event: row.event, userId: row.user_id, requestId: row.request_id }))).toEqual([
+        signupEvent,
+        { event: 'auth_password_changed', userId, requestId: changed.headers.get('x-request-id') },
+        { event: 'auth_account_delete_started', userId, requestId: deleted.headers.get('x-request-id') },
+        { event: 'auth_account_deleted', userId, requestId: deleted.headers.get('x-request-id') },
+      ]);
+      const dump = JSON.stringify(rows);
+      const secrets = [
+        SIGNUP_BODY.email,
+        SIGNUP_BODY.password,
+        NEW_PASSWORD,
+        signedUp.token,
+        signedUp.refreshToken,
+        tokens?.accessToken ?? 'x-none',
+        tokens?.refreshToken ?? 'x-none',
+        '203.0.113.60',
+      ];
+      for (const secret of secrets) expect(dump).not.toContain(secret);
+    });
+
+    it('모든 기기에서 로그아웃은 auth_logout_all 하나로 남는다', async () => {
+      const { db, signedUp, signupEvent, call } = await auditedApp();
+      const res = await call(logoutAll);
+      expect(res.status).toBe(200);
+      expect(await storedAuditEvents(db)).toEqual([
+        signupEvent,
+        { event: 'auth_logout_all', userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
+      ]);
+    });
+
+    for (const { request, event } of [
+      { request: changePassword, event: 'auth_password_changed' as const },
+      { request: logoutAll, event: 'auth_logout_all' as const },
+      { request: deleteAccount, event: 'auth_account_delete_started' as const },
+    ]) {
+      it(`${request.path}가 users를 바꾼 뒤 세션 폐기에서 실패해 500이어도 ${event}는 남는다`, async () => {
+        const { db, refreshTokens, signedUp, signupEvent, call } = await auditedApp();
+        refreshTokens.revokeAllForUser = () => Promise.reject(new Error('redis down'));
+
+        const res = await call(request);
+
+        expect(res.status).toBe(500);
+        expect(await storedAuditEvents(db)).toEqual([
+          signupEvent,
+          { event, userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
+        ]);
+      });
+    }
   });
 });

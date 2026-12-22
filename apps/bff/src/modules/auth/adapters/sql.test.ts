@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { type Kysely, sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { unboundedPasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshToken, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
+import { storedAuditEvents, testDatabase, withFailingAuditInsert, withFailingUserUpdate } from '#bff/platform/db/testing';
+import { newId } from '#bff/platform/ids';
 
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
@@ -23,7 +25,12 @@ describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
     const db = await testDatabase();
     const users = new SqlUserStore(db);
     const refreshTokens = new SqlRefreshTokenStore({ db, ...LONG });
-    const user = await users.create({ email: 'revoke-all@tooday.app', password: 'password123', name: '전체 폐기' });
+    const user = await users.create({
+      email: 'revoke-all@tooday.app',
+      password: 'password123',
+      name: '전체 폐기',
+      requestId: null,
+    });
     const deviceA = await refreshTokens.issue(user.id);
     const deviceB = await refreshTokens.issue(user.id);
 
@@ -54,7 +61,12 @@ describe('SqlRefreshTokenStore — 세션 폐기와 회전', () => {
     const db = await testDatabase();
     const users = new SqlUserStore(db);
     const refreshTokens = new SqlRefreshTokenStore({ db, ...LONG });
-    const user = await users.create({ email: 'revoke-one@tooday.app', password: 'password123', name: '세션 폐기' });
+    const user = await users.create({
+      email: 'revoke-one@tooday.app',
+      password: 'password123',
+      name: '세션 폐기',
+      requestId: null,
+    });
     const issued = await refreshTokens.issue(user.id);
 
     let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
@@ -83,7 +95,12 @@ describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
     const db = await testDatabase();
     const users = new SqlUserStore(db);
     const refreshTokens = new SqlRefreshTokenStore({ db, ...LONG });
-    const user = await users.create({ email: 'revoke-everyone@tooday.app', password: 'password123', name: '모두 폐기' });
+    const user = await users.create({
+      email: 'revoke-everyone@tooday.app',
+      password: 'password123',
+      name: '모두 폐기',
+      requestId: null,
+    });
     const issued = await refreshTokens.issue(user.id);
 
     let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
@@ -110,13 +127,20 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
     it(`${column} 쓰기가 실패하면 비밀번호와 무효화 시각이 모두 그대로다`, async () => {
       const db = await testDatabase();
       const users = new SqlUserStore(db);
-      const user = await users.create({ email: 'replace@tooday.app', password: 'password123', name: '교체' });
+      const user = await users.create({ email: 'replace@tooday.app', password: 'password123', name: '교체', requestId: null });
       const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
       if (!verified) throw new Error('비밀번호 확인이 실패했다');
-      await users.setSessionsValidAfter(user.id, 1_700_000_000);
+      await users.setSessionsValidAfter({
+        userId: user.id,
+        validAfterSeconds: 1_700_000_000,
+        event: 'auth_logout_all',
+        requestId: null,
+      });
+
+      const recorded = await storedAuditEvents(db);
 
       await withFailingUserUpdate(db, column, async () => {
-        await expect(users.replacePassword({ verified, newPassword: 'new-password-1' })).rejects.toThrow(
+        await expect(users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null })).rejects.toThrow(
           'injected users update failure',
         );
       });
@@ -124,8 +148,101 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
       expect(await users.isPasswordCurrent(verified)).toBe(true);
       expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBeNull();
       expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
+      expect(await storedAuditEvents(db)).toEqual(recorded);
     });
   }
+});
+
+describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
+  async function accountWithData() {
+    const db = await testDatabase();
+    const users = new SqlUserStore(db);
+    const user = await users.create({ email: 'audit@tooday.app', password: 'password123', name: '감사', requestId: null });
+    const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
+    if (!verified) throw new Error('비밀번호 확인이 실패했다');
+    const projectId = newId();
+    await db
+      .insertInto('projects')
+      .values({ id: projectId, user_id: user.id, name: '프로젝트', color: 'blue', position: 'a0' })
+      .execute();
+    await db
+      .insertInto('tasks')
+      .values({
+        id: newId(),
+        user_id: user.id,
+        project_id: projectId,
+        title: '할 일',
+        date: '2026-07-04',
+        start_at: '10:00',
+        duration_min: 30,
+        status: 'todo',
+        position: 'a0',
+      })
+      .execute();
+    const stored = async () => ({
+      users: await db.selectFrom('users').selectAll().execute(),
+      projects: await db.selectFrom('projects').selectAll().execute(),
+      tasks: await db.selectFrom('tasks').selectAll().execute(),
+      auditEvents: await storedAuditEvents(db),
+    });
+    return { db, users, verified, stored };
+  }
+
+  const writes: { name: string; write: (users: UserStore, verified: VerifiedPassword) => Promise<unknown> }[] = [
+    {
+      name: 'create',
+      write: (users) => users.create({ email: 'second@tooday.app', password: 'password123', name: '둘째', requestId: null }),
+    },
+    {
+      name: 'replacePassword',
+      write: (users, verified) => users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null }),
+    },
+    {
+      name: 'setSessionsValidAfter',
+      write: (users, { userId }) =>
+        users.setSessionsValidAfter({
+          userId,
+          validAfterSeconds: 1_700_000_000,
+          event: 'auth_logout_all',
+          requestId: null,
+        }),
+    },
+    { name: 'deleteAccount', write: (users, verified) => users.deleteAccount({ verified, requestId: null }) },
+  ];
+  for (const { name, write } of writes) {
+    it(`감사 기록이 실패하면 ${name}도 실패하고 사용자·프로젝트·태스크가 모두 그대로다`, async () => {
+      const { db, users, verified, stored } = await accountWithData();
+      const before = await stored();
+
+      await withFailingAuditInsert(db, async () => {
+        await expect(write(users, verified)).rejects.toThrow('injected audit insert failure');
+      });
+
+      expect(await stored()).toEqual(before);
+    });
+  }
+
+  it('비밀번호를 해시하는 동안에는 트랜잭션을 열어 두지 않는다', async () => {
+    const db = await testDatabase();
+    const openDuringHash: number[] = [];
+    const users = new SqlUserStore(db, {
+      ...unboundedPasswordHasher,
+      hash: async (password) => {
+        const { rows } = await sql<{ open: number }>`
+          select count(*)::int as open from pg_stat_activity
+          where datname = current_database() and pid <> pg_backend_pid() and xact_start is not null
+        `.execute(db);
+        openDuringHash.push(...rows.map((row) => row.open));
+        return unboundedPasswordHasher.hash(password);
+      },
+    });
+    const user = await users.create({ email: 'hash@tooday.app', password: 'password123', name: '해시', requestId: null });
+    const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
+    if (!verified) throw new Error('비밀번호 확인이 실패했다');
+    expect(await users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null })).not.toBeNull();
+
+    expect(openDuringHash).toEqual([0, 0]);
+  });
 });
 
 interface PasswordGuardedWrite {
@@ -138,16 +255,16 @@ describe('SqlUserStore — 아직 커밋되지 않은 비밀번호 변경과 겹
   const writes: PasswordGuardedWrite[] = [
     {
       name: 'replacePassword',
-      write: (users, verified) => users.replacePassword({ verified, newPassword: 'new-password-1' }),
+      write: (users, verified) => users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null }),
       refused: null,
     },
-    { name: 'deleteAccount', write: (users, verified) => users.deleteAccount(verified), refused: false },
+    { name: 'deleteAccount', write: (users, verified) => users.deleteAccount({ verified, requestId: null }), refused: false },
   ];
   for (const { name, write, refused } of writes) {
     it(`${name}는 앞선 변경이 커밋되기를 기다린 뒤, 바뀐 비밀번호를 보고 쓰지 않는다`, async () => {
       const db = await testDatabase();
       const users = new SqlUserStore(db);
-      const user = await users.create({ email: 'overlap@tooday.app', password: 'password123', name: '겹침' });
+      const user = await users.create({ email: 'overlap@tooday.app', password: 'password123', name: '겹침', requestId: null });
       const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
       if (!verified) throw new Error('비밀번호 확인이 실패했다');
 

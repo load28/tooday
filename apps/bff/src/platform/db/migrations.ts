@@ -342,6 +342,28 @@ const migration0010TasksUserIdPosition: AppMigration = {
   },
 };
 
+const migration0011AuditEvents: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema
+      .createTable('audit_events')
+      .addColumn('id', 'uuid', (col) => col.primaryKey())
+      .addColumn('event', 'text', (col) => col.notNull())
+      .addColumn('user_id', 'uuid', (col) => col.notNull())
+      .addColumn('request_id', 'text')
+      .addColumn('occurred_at', 'timestamptz', (col) => col.notNull().defaultTo(sql`clock_timestamp()`))
+      .execute();
+    await db.schema
+      .createIndex('audit_events_user_id_occurred_at')
+      .on('audit_events')
+      .columns(['user_id', 'occurred_at'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.dropTable('audit_events').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -354,6 +376,7 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0008_tombstone_prune': migration0008TombstonePrune,
   '0009_drop_task_completed_at': migration0009DropTaskCompletedAt,
   '0010_tasks_user_id_position': migration0010TasksUserIdPosition,
+  '0011_audit_events': migration0011AuditEvents,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

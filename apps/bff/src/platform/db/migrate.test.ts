@@ -78,8 +78,10 @@ async function indexState(
   return rows;
 }
 
-const migrationsBefore0010 = async (): Promise<Record<string, AppMigration>> =>
-  Object.fromEntries(Object.entries(await new StaticMigrationProvider().getMigrations()).filter(([name]) => name < '0010'));
+const migrationsThrough = async (last: string) =>
+  provider(
+    Object.fromEntries(Object.entries(await new StaticMigrationProvider().getMigrations()).filter(([name]) => name <= last)),
+  );
 
 describe('migrateToLatest', () => {
   it('마이그레이션마다 자기 트랜잭션에서 돌아, 실패한 것만 되돌리고 앞서 성공한 것은 남긴다', async () => {
@@ -230,7 +232,7 @@ describe('0010_tasks_user_id_position', () => {
   it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
     const db = await migrationDatabase();
     try {
-      await migrateToLatest(db, { provider: provider(await migrationsBefore0010()) });
+      await migrateToLatest(db, { provider: await migrationsThrough('0009_drop_task_completed_at') });
       await sql`
         insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
       `.execute(db);
@@ -242,7 +244,7 @@ describe('0010_tasks_user_id_position', () => {
         sql`create unique index concurrently tasks_user_id_position on tasks (user_id, position)`.execute(db),
       ).rejects.toThrow();
 
-      const { applied } = await migrateToLatest(db);
+      const { applied } = await migrateToLatest(db, { provider: await migrationsThrough('0010_tasks_user_id_position') });
 
       expect(applied).toEqual(['0010_tasks_user_id_position']);
       expect(await indexState(db, 'tasks_user_id_position')).toEqual([
@@ -263,13 +265,14 @@ describe('0010_tasks_user_id_position', () => {
     const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
     const olderSnapshot = new pg.Client({ connectionString: url });
     try {
-      await migrateToLatest(db, { provider: provider(await migrationsBefore0010()) });
+      await migrateToLatest(db, { provider: await migrationsThrough('0009_drop_task_completed_at') });
       await olderSnapshot.connect();
       await olderSnapshot.query('begin isolation level repeatable read');
       await olderSnapshot.query('select 1');
 
+      const through0010 = await migrationsThrough('0010_tasks_user_id_position');
       let settled = false;
-      const run = migrateToLatest(db).finally(() => {
+      const run = migrateToLatest(db, { provider: through0010 }).finally(() => {
         settled = true;
       });
       let command: string | undefined;

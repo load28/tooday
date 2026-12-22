@@ -83,12 +83,12 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () 
     verifyPasswordById: (input) => inner.verifyPasswordById(input),
     replacePassword: (input) => inner.replacePassword(input),
     isPasswordCurrent: (verified) => inner.isPasswordCurrent(verified),
-    deleteAccount: (verified) => inner.deleteAccount(verified),
+    deleteAccount: (input) => inner.deleteAccount(input),
     getSessionCutoff: (userId) => {
       reads += 1;
       return inner.getSessionCutoff(userId);
     },
-    setSessionsValidAfter: (userId, seconds) => inner.setSessionsValidAfter(userId, seconds),
+    setSessionsValidAfter: (input) => inner.setSessionsValidAfter(input),
   };
   return { store, reads: () => reads };
 }
@@ -96,7 +96,7 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () 
 async function seedUser() {
   const db = new InMemoryUserStore();
   const password = 'correct-horse-battery';
-  const user = await db.create({ email: 'cache@tooday.app', password, name: '캐시' });
+  const user = await db.create({ email: 'cache@tooday.app', password, name: '캐시', requestId: null });
   const verified = await db.verifyPasswordById({ userId: user.id, password });
   if (!verified) throw new Error('비밀번호 확인이 실패했다');
   return { db, user, verified };
@@ -180,11 +180,11 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     for (let i = 0; i < 5; i += 1) await users.getSessionCutoff(user.id);
     expect(reads()).toBe(1); // 적중 — DB 조회 0회 추가
 
-    await users.setSessionsValidAfter(user.id, 1234);
+    await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: 1234, event: 'auth_logout_all', requestId: null });
     expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1234 });
     expect(reads()).toBe(1);
 
-    expect(await users.deleteAccount(verified)).toBe(true);
+    expect(await users.deleteAccount({ verified, requestId: null })).toBe(true);
     expect(await users.getSessionCutoff(user.id)).toEqual({ exists: false, validAfterSeconds: null });
     expect(reads()).toBe(1);
   });
@@ -201,7 +201,12 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
 
     expect(await onB()).toBe(user.id); // B 캐시에 cutoff 없음이 채워진다
-    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    await instanceA.setSessionsValidAfter({
+      userId: user.id,
+      validAfterSeconds: Math.floor(Date.now() / 1000) + 1,
+      event: 'auth_logout_all',
+      requestId: null,
+    });
     now = TTL_MS - 1;
     expect(await onB()).toBe(user.id); // 잔여 지연(완화) — TTL 이내
     now = TTL_MS;
@@ -349,7 +354,13 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const { lines, logger } = recordingLogger();
     const users = new CachedSessionCutoffUserStore(db, flaky, { logger, writeRetryDelaysMs: [5, 5, 5] });
     await users.getSessionCutoff(user.id); // 옛 값(cutoff 없음)으로 데워 둔다
-    await users.setSessionsValidAfter(user.id, 1_700_000_500); // DB 쓰기는 성공, 캐시 쓰기 실패
+    // DB 쓰기는 성공, 캐시 쓰기 실패
+    await users.setSessionsValidAfter({
+      userId: user.id,
+      validAfterSeconds: 1_700_000_500,
+      event: 'auth_logout_all',
+      requestId: null,
+    });
     expect(lines.filter((line) => line.message === 'session_cutoff_cache_write_failed')).toEqual([
       {
         level: 'error',
@@ -371,7 +382,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const stored: ReplacedPassword = { verified: { userId: user.id, version: 'next' }, validAfterSeconds: 1_700_000_500 };
     const replacing: UserStore = { ...store, replacePassword: async () => stored };
     const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
-    expect(await users.replacePassword({ verified, newPassword: 'brand-new-password-9' })).toEqual(stored);
+    expect(await users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).toEqual(stored);
     expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
     expect(reads()).toBe(0);
   });
@@ -389,11 +400,38 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const stale: VerifiedPassword = { userId: user.id, version: 'stale' };
 
     expect(await users.isPasswordCurrent(stale)).toBe(false);
-    expect(await users.replacePassword({ verified: stale, newPassword: 'brand-new-password-9' })).toBeNull();
-    expect(await users.deleteAccount(stale)).toBe(false);
+    expect(await users.replacePassword({ verified: stale, newPassword: 'brand-new-password-9', requestId: null })).toBeNull();
+    expect(await users.deleteAccount({ verified: stale, requestId: null })).toBe(false);
 
     expect(writes).toEqual([]);
     expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+  });
+
+  it('감사 기록에 남을 이벤트 이름과 요청 id를 바꾸지 않고 저장소에 넘긴다', async () => {
+    const db = new InMemoryUserStore();
+    const users = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const user = await users.create({
+      email: 'audit@tooday.app',
+      password: 'old-password-1',
+      name: '기록',
+      requestId: 'req-signup',
+    });
+    const cutoffEvents = ['auth_logout_all', 'auth_sessions_revoked_by_operator', 'auth_account_delete_started'] as const;
+    for (const event of cutoffEvents) {
+      await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: 1_700_000_500, event, requestId: `req-${event}` });
+    }
+    const verified = await users.verifyPasswordById({ userId: user.id, password: 'old-password-1' });
+    if (!verified) throw new Error('비밀번호 확인이 실패했다');
+    const replaced = await users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: 'req-change' });
+    if (!replaced) throw new Error('비밀번호 교체가 거절됐다');
+    await users.deleteAccount({ verified: replaced.verified, requestId: 'req-delete' });
+
+    expect(db.auditEvents).toEqual([
+      { event: 'auth_signup', userId: user.id, requestId: 'req-signup' },
+      ...cutoffEvents.map((event) => ({ event, userId: user.id, requestId: `req-${event}` })),
+      { event: 'auth_password_changed', userId: user.id, requestId: 'req-change' },
+      { event: 'auth_account_deleted', userId: user.id, requestId: 'req-delete' },
+    ]);
   });
 
   it('replacePassword가 실패하면 캐시에 쓰지 않는다', async () => {
@@ -402,7 +440,9 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
     const failing: UserStore = { ...store, replacePassword: () => Promise.reject(new Error('db down')) };
     const users = new CachedSessionCutoffUserStore(failing, cache);
-    await expect(users.replacePassword({ verified, newPassword: 'brand-new-password-9' })).rejects.toThrow('db down');
+    await expect(users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).rejects.toThrow(
+      'db down',
+    );
     expect(await cache.get(user.id)).toBeUndefined();
   });
 
@@ -421,7 +461,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     };
     const users = new CachedSessionCutoffUserStore(db, heldWrite);
     let returned = false;
-    const replacing = users.replacePassword({ verified, newPassword: 'brand-new-password-9' }).then(() => {
+    const replacing = users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }).then(() => {
       returned = true;
     });
 
@@ -450,7 +490,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const { lines, logger } = recordingLogger();
     const users = new CachedSessionCutoffUserStore(db, failsOnce, { logger, writeRetryDelaysMs: [5] });
 
-    const replaced = await users.replacePassword({ verified, newPassword: 'brand-new-password-9' });
+    const replaced = await users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null });
 
     const cutoff = await db.getSessionCutoff(user.id);
     expect(cutoff).toEqual({ exists: true, validAfterSeconds: replaced?.validAfterSeconds ?? null });
@@ -492,7 +532,12 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     expect(await onB()).toBe(user.id);
     expect(readsOfB()).toBe(1);
 
-    await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
+    await instanceA.setSessionsValidAfter({
+      userId: user.id,
+      validAfterSeconds: Math.floor(Date.now() / 1000) + 1,
+      event: 'auth_logout_all',
+      requestId: null,
+    });
     expect(await onB()).toBeNull();
     expect(readsOfB()).toBe(1); // DB가 아니라 Redis에서 새 값을 읽었다
   });
@@ -515,7 +560,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
       expect(readsOfB()).toBe(1);
 
       setSystemTime(new Date(start + 1_000));
-      await instanceA.replacePassword({ verified, newPassword: 'brand-new-password-9' });
+      await instanceA.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null });
       expect(await onB()).toBeNull();
       expect(readsOfB()).toBe(1);
     } finally {

@@ -60,9 +60,19 @@ const SCHEMA_COLUMNS = {
     user_id: 'NO',
     seq: 'NO',
   },
+  audit_events: {
+    id: 'NO',
+    event: 'NO',
+    user_id: 'NO',
+    request_id: 'YES',
+    occurred_at: 'NO',
+  },
 } satisfies { [Table in keyof DatabaseSchema]: ColumnNullability<Selectable<DatabaseSchema[Table]>> };
 
 const SCHEMA_INDEXES = {
+  audit_events_pkey: 'CREATE UNIQUE INDEX audit_events_pkey ON public.audit_events USING btree (id)',
+  audit_events_user_id_occurred_at:
+    'CREATE INDEX audit_events_user_id_occurred_at ON public.audit_events USING btree (user_id, occurred_at)',
   projects_deleted_at:
     'CREATE INDEX projects_deleted_at ON public.projects USING btree (deleted_at) WHERE (deleted_at IS NOT NULL)',
   projects_pkey: 'CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)',

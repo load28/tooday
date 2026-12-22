@@ -16,7 +16,7 @@ import {
 import { SqlTaskStore } from '#bff/modules/task/adapters/sql';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig } from '#bff/platform/config';
-import { testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
+import { storedAuditEvents, testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
@@ -109,7 +109,7 @@ async function cluster() {
     };
   };
 
-  const { id: userId } = await new SqlUserStore(db).create({ email: EMAIL, password: PASSWORD, name: '변경' });
+  const { id: userId } = await new SqlUserStore(db).create({ email: EMAIL, password: PASSWORD, name: '변경', requestId: null });
   const storedPasswordVersion = async () => {
     const { password_hash: passwordHash } = await db
       .selectFrom('users')
@@ -413,6 +413,11 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
       tasks: [{ title: task.title }],
     });
     expect(a.messages).not.toContain('auth_account_deleted');
+    expect((await storedAuditEvents(db)).map((row) => row.event)).toEqual([
+      'auth_signup',
+      'auth_password_changed',
+      'auth_account_delete_started',
+    ]);
     const sessions = [await loggedIn(a, NEW_PASSWORD), await loggedIn(b, NEW_PASSWORD)];
     expect(await accessStatuses([a, b], sessions)).toEqual([200, 200, 200, 200]);
     for (const version of [oldVersion, await storedPasswordVersion()]) expect(exposed.join('\n')).not.toContain(version);
@@ -432,7 +437,7 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
 
   it('로그인하는 사이 다른 사용자가 비밀번호를 바꿔도 로그인은 성공한다', async () => {
     const { db, a, b } = await cluster();
-    await new SqlUserStore(db).create({ email: OTHER_EMAIL, password: PASSWORD, name: '다른 사용자' });
+    await new SqlUserStore(db).create({ email: OTHER_EMAIL, password: PASSWORD, name: '다른 사용자', requestId: null });
     const mine = await loggedIn(b);
 
     const { late } = await overlapping(

@@ -38,6 +38,7 @@ export type TrpcContext = {
   sseConnections: SseConnectionRegistry;
   /** T051-A: 레이트 리밋 키에 쓰는 클라이언트 IP (`BFF_TRUSTED_PROXY_HOPS` 기준) */
   clientIp: string;
+  requestId: string | null;
   /**
    * T051-A: 규칙 한도를 1회 소모한다. 넘으면 `Retry-After`(초) 헤더를 싣고
    * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일.
@@ -93,6 +94,7 @@ export function createContextFactory({
       isNativeClient: c.req.header(CLIENT_KIND_HEADER) === NATIVE_CLIENT_KIND,
       sseConnections,
       clientIp,
+      requestId: requestId ?? null,
       securityEvent,
       rateLimit: async (rule, subject, path) => {
         const { limit, windowMs } = config.rateLimits[rule];
