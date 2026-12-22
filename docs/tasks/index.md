@@ -254,4 +254,5 @@
 | T231 | [설치하는 Argo CD 태그의 원문이 적은 kustomize·쿠버네티스 버전과 저장소 값이 맞는지 CI가 지킨다](T231-argocd-release-components-check.md) | 중간 | ✅ 완료 |
 | T232 | [고정한 원문은 sha256을 비교한 뒤에만 저장된다는 것을 받기 스크립트 넷 모두에서 CI가 지킨다](T232-save-pinned-sources.md) | 중간 | ✅ 완료 |
 | T233 | [로컬 클러스터를 운영 설정이 가리키는 쿠버네티스 마이너와 metrics-server·Argo CD 버전으로 띄운다](T233-local-cluster-production-versions.md) | 중간 | ✅ 완료 |
+| T234 | [`bun run typecheck`가 scripts 아래의 TypeScript도 BFF와 같은 규칙으로 검사한다](T234-scripts-typecheck.md) | 중간 | ✅ 완료 |
 | T235 | [Argo CD·metrics-server 차트의 appVersion과 덮은 이미지 태그가 맞는지 CI가 지킨다](T235-helm-chart-app-version-check.md) | 중간 | ✅ 완료 |

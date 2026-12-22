@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { kubernetesOpenApi } from './ci/pinned-kubernetes-openapi.ts';
+import { fields } from './ci/rendered-manifest.ts';
 
 const repo = join(import.meta.dir, '..');
 const kindConfig = join(repo, 'deploy/local/kind.yaml');
@@ -21,6 +22,13 @@ const versionOf = (...args: readonly string[]) =>
   outcomeOf(Bun.spawnSync([process.execPath, join(import.meta.dir, 'local-cluster-version.ts'), ...args], { stderr: 'pipe' }));
 
 const yaml = (path: string) => Bun.YAML.parse(readFileSync(path, 'utf8'));
+const textAt = (file: string, ...keys: readonly string[]): string => {
+  const value = keys.reduce<unknown>((parent, key) => fields(parent)?.[key], yaml(file));
+  if (typeof value !== 'string') throw new Error(`${file}: ${keys.join('.')}가 문자열이 아니다(지금: ${JSON.stringify(value)})`);
+  return value;
+};
+const metricsServerTag = textAt(metricsServerValues, 'image', 'tag');
+const argoCdTag = textAt(argoCdValues, 'global', 'image', 'tag');
 
 describe('local-cluster-version.ts', () => {
   const fileOf = (content: string): string => {
@@ -36,8 +44,8 @@ describe('local-cluster-version.ts', () => {
   test('저장소 값: 노드는 운영 클러스터와 같은 마이너, metrics-server와 Argo CD는 운영 values 파일의 태그다', () => {
     const node = versionOf('node', kindConfig);
     expect(node).toEqual(passed(expect.stringMatching(new RegExp(`^v${minor.replace('.', '\\.')}\\.[0-9]+$`))));
-    expect(versionOf('metrics-server', metricsServerValues)).toEqual(passed(yaml(metricsServerValues).image.tag));
-    expect(versionOf('argocd', argoCdValues)).toEqual(passed(yaml(argoCdValues).global.image.tag));
+    expect(versionOf('metrics-server', metricsServerValues)).toEqual(passed(metricsServerTag));
+    expect(versionOf('argocd', argoCdValues)).toEqual(passed(argoCdTag));
   });
 
   const nodeError = (images: string) =>
@@ -139,7 +147,7 @@ describe('local-cluster.sh', () => {
   };
 
   const manifests = (lines: readonly string[]) => lines.flatMap((line) => line.match(/https:\S+/g) ?? []);
-  const metricsServer = `https://github.com/kubernetes-sigs/metrics-server/releases/download/${yaml(metricsServerValues).image.tag}/components.yaml`;
+  const metricsServer = `https://github.com/kubernetes-sigs/metrics-server/releases/download/${metricsServerTag}/components.yaml`;
   const create = `kind create cluster --config ${kindConfig}`;
 
   test('up은 클러스터가 없으면 kind.yaml로 만들고 운영 태그의 metrics-server만 받는다', () => {
@@ -183,7 +191,7 @@ describe('local-cluster.sh', () => {
     const argocd = run('argocd');
     expect(argocd).toMatchObject({ exitCode: 0, stderr: '' });
     expect(manifests(argocd.calls)).toEqual([
-      `https://raw.githubusercontent.com/argoproj/argo-cd/${yaml(argoCdValues).global.image.tag}/manifests/install.yaml`,
+      `https://raw.githubusercontent.com/argoproj/argo-cd/${argoCdTag}/manifests/install.yaml`,
     ]);
   });
 
@@ -212,8 +220,9 @@ describe('local-cluster.sh', () => {
 
 describe('CI 연결', () => {
   test('checks job이 이 테스트를 돌린다', () => {
-    const workflow = yaml(join(repo, '.github/workflows/test.yml'));
-    const commands = workflow.jobs.checks.steps.map((step: { readonly run?: string }) => step.run);
-    expect(commands).toContain('bun test ./scripts/local-cluster.test.ts');
+    const step = expect.objectContaining({ run: 'bun test ./scripts/local-cluster.test.ts' });
+    expect(yaml(join(repo, '.github/workflows/test.yml'))).toMatchObject({
+      jobs: { checks: { steps: expect.arrayContaining([step]) } },
+    });
   });
 });

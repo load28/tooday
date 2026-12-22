@@ -56,9 +56,8 @@ Terraform은 Argo CD와 metrics-server를 차트로 깔면서 이미지 태그�
 - [x] 새 테스트 통과, `local-cluster.test.ts`는 고치지 않고 통과
 - [x] 변이가 모두 테스트를 실패시킨다(작업 로그)
 - [x] CI 실측: terraform 값 변이 여섯이 새 run에서 실패
-- [ ] T234를 받은 뒤 `bun run typecheck` 통과
 
-CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건이다.
+T234가 머지된 main을 받은 뒤 `bun run typecheck`가 이 태스크의 파일까지 통과하는지와 CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건이다.
 
 ### 리뷰 반영
 
@@ -85,3 +84,5 @@ CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건�
   Argo CD `repository`, metrics-server `chart`. 여섯 모두 `helm_releases_match_pinned_charts`만 실패했고 바꾸지 않은 상태는 통과했다. 첫 측정에서는 앞 변이가 고정 파일에 남아 뒤 셋의 결과가 섞여,
   변이마다 모든 파일을 되돌리게 고쳐 그 셋을 다시 쟀다. 임시 단계는 지웠다.
 - 2026-12-22: 같은 CI에서 진짜 `@types/bun`으로 scripts를 타입 검사했다. 이 태스크의 파일에는 오류가 없었고, 나온 오류 7개는 T234가 고치는 세 파일에 있었다. Biome이 두 테스트 파일의 줄바꿈을 지적해 고쳤다.
+- 2026-12-22: 아키텍처 S1 반영. `terraform test` 단계 삭제, `working-directory` 추가, `-filter` 추가, `|| true` 추가 변이 넷이 모두 새 테스트를 실패시켰다.
+- 2026-12-22: T234가 머지된 main을 머지 커밋으로 받았다. 충돌은 `index.md` 행뿐이었다.

@@ -110,7 +110,7 @@ const errorsOf = (stdout: string) =>
     .filter((line) => line.startsWith('::error'))
     .map((line) => line.replace(/^::error file=[^:]*::/, ''));
 const expectErrors = (result: Result, messages: readonly string[]) => {
-  expect(errorsOf(result.stdout)).toEqual(messages);
+  expect(errorsOf(result.stdout)).toEqual([...messages]);
   expect(result.exitCode).toBe(1);
 };
 const expectPassed = (result: Result) => {
