@@ -95,7 +95,7 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
   그 버전이 저장소 index에 실제로 있는지. index에 같은 문자열이 없으면 Helm은 그 값을 `=` 제약으로 풀고, SemVer 우선순위는 빌드 메타데이터를
   무시하므로 `1.2.3+b1` 같은 다른 빌드가 깔릴 수 있다(helm v3.20.2 `pkg/repo/index.go` 183~223행, semver.org 10항). 지금 네 값은 index에 정확히 있다.
 - 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
-  `kubernetes_version`(지금 1.36)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에,
+  `kubernetes_version`(지금 1.37)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에,
   metrics-server는 [T229](../tasks/T229-metrics-server-0-9-upgrade.md)에 있다.
 - 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 `addons.tf`의 `values` 리터럴로 덮는다.
   차트 문서가 이미지 태그 덮어쓰기를 안내하고, appVersion 태그와 덮을 태그 사이의 배포 매니페스트 차이가 이미지(이름·태그)뿐이고, 그 이미지가
@@ -183,11 +183,11 @@ CI(`scripts/ci/check-workload-config-references.ts`)는 같은 렌더에서 모�
 ExternalSecret이 가져올 Secret 키, 클러스터에서 따로 만든 객체, ServiceAccount 참조는 확인하지 않는다.
 
 같은 검사는 파드 템플릿의 키가 클러스터 쿠버네티스 버전의 스키마 안에 있는지도 확인한다(T223).
-허용하는 키는 kubernetes v1.36.8 `api/openapi-spec/v3/api__v1_openapi.json`의 `io.k8s.api.core.v1.PodSpec`(파드 spec)·`io.k8s.api.core.v1.Container`(`containers`·`initContainers` 항목) `properties` 키이고, 대소문자·공백까지 같아야 한다.
+허용하는 키는 kubernetes v1.37.4 `api/openapi-spec/v3/api__v1_openapi.json`의 `io.k8s.api.core.v1.PodSpec`(파드 spec)·`io.k8s.api.core.v1.Container`(`containers`·`initContainers` 항목) `properties` 키이고, 대소문자·공백까지 같아야 한다.
 checks job은 `scripts/ci/pinned-kubernetes-openapi.ts`의 태그와 sha256으로 고정한 이 파일을 받아(`scripts/ci/fetch-kubernetes-openapi.ts`) sha256이 정확히 같을 때만 쓴다.
-`ephemeralContainers`는 없거나 빈 배열이어야 한다. 쿠버네티스 1.36은 비지 않은 `ephemeralContainers`를 Deployment·ReplicaSet·DaemonSet·Job·CronJob·ReplicationController에서는 템플릿 검증(`ValidatePodTemplateSpec`)으로 거부한다.
-StatefulSet은 템플릿 검증을 하지 않아 객체는 받아들이지만, 컨트롤러가 템플릿을 복사해 만드는 파드를 Pod와 마찬가지로 파드 생성 검증(`ValidatePodCreate`)이 거부한다.
-terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 `pinned-kubernetes-openapi.ts`의 버전(`1.36`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 `pinned-kubernetes-openapi.ts`의 태그와 sha256도 그 버전의 원문으로 함께 바꾼다(아래 "클러스터 쿠버네티스 버전 올리기" 절).
+`ephemeralContainers`는 없거나 빈 배열이어야 한다. 쿠버네티스 1.37은 비지 않은 `ephemeralContainers`를 Deployment·ReplicaSet·DaemonSet·StatefulSet·Job·CronJob·ReplicationController에서는 템플릿 검증(`ValidatePodTemplateSpec`)으로, Pod에서는 생성 검증(`ValidatePodCreate`)으로 거부한다.
+StatefulSet을 수정할 때는 저장된 객체의 spec이 이미 검증에 맞지 않으면 템플릿 검증을 건너뛴다. 그래도 컨트롤러가 그 템플릿으로 만드는 파드는 생성 검증이 거부한다.
+terraform job(`scripts/ci/check-kubernetes-version-binding.ts`)은 `kubernetes_version` 변수의 기본값이 `pinned-kubernetes-openapi.ts`의 버전(`1.37`)과 정확히 같은지 확인한다. 클러스터 버전을 바꾸면 `pinned-kubernetes-openapi.ts`의 태그와 sha256도 그 버전의 원문으로 함께 바꾼다(아래 "클러스터 쿠버네티스 버전 올리기" 절).
 tfvars로 덮어쓴 버전, 키의 값(타입·허용 값), 기능 게이트로 켜고 끄는 필드의 동작은 확인하지 않는다.
 
 ## 클러스터 쿠버네티스 버전 지원 기간 (T225)
@@ -196,7 +196,7 @@ Amazon EKS는 쿠버네티스 마이너 버전을 EKS 출시 후 14개월 표준
 연장 지원 종료일부터는 그 버전으로 새 클러스터를 만들 수 없으며 기존 제어 평면은 알림 없이 가장 오래된 지원 버전으로 자동으로 올라간다.
 AWS는 표준 지원 종료일을 최소 60일 전에 알린다. 출처는 EKS 사용자 가이드 "Understand the Kubernetes version lifecycle on EKS"이다.
 
-Security 워크플로의 `EKS version support` job(`scripts/ci/check-eks-version-support.ts`)이 `scripts/ci/pinned-kubernetes-openapi.ts`의 버전(지금 `1.36`, terraform job이 `kubernetes_version` 기본값과 같은지 확인한다)을
+Security 워크플로의 `EKS version support` job(`scripts/ci/check-eks-version-support.ts`)이 `scripts/ci/pinned-kubernetes-openapi.ts`의 버전(지금 `1.37`, terraform job이 `kubernetes_version` 기본값과 같은지 확인한다)을
 그 가이드의 원본 파일 릴리스 달력 표에서 찾아 두 종료일을 읽는다. 원본은 `scripts/ci/pinned-eks-kubernetes-versions.ts`에 커밋 SHA와 sha256으로 고정한
 awsdocs/amazon-eks-user-guide `latest/ug/versioning/kubernetes-versions.adoc`이고, job이 받아(`scripts/ci/fetch-eks-kubernetes-versions.ts`) sha256이 정확히 같을 때만 쓴다.
 
@@ -206,17 +206,23 @@ awsdocs/amazon-eks-user-guide `latest/ug/versioning/kubernetes-versions.adoc`이
   정확히 하나가 아니거나, 그 표의 속성 줄이 정확히 `[%header,cols="5"]`가 아니거나, 칸이 `|`로 시작하고 다른 `|`가 없는 한 줄이 아니거나,
   칸 수가 5의 배수가 아니거나, 버전 칸이 정확히 역따옴표로 감싼 그 버전(`kubernetes_version` 기본값과 같은 값)인 행이 하나가 아니거나, 그 행의 두 종료일이 "Month D, YYYY" 꼴의 실제 날짜가 아닐 때(월·연도만 있는 근사값 포함).
 
-지금 1.36은 표준 지원이 2027-08-02에, 연장 지원이 2028-08-02에 끝난다. 그래서 PR 검사와 주간 실행이 모두 통과하고, 주간 실행은 2027-06-03(표준 지원 종료 60일 전)부터 실패한다.
+지금 1.37은 표준 지원이 2027-12-01에, 연장 지원이 2028-12-01에 끝난다. 그래서 PR 검사와 주간 실행이 모두 통과하고, 주간 실행은 2027-10-02(표준 지원 종료 60일 전)부터 실패한다.
 고정한 원본은 AWS가 날짜를 바꿔도 따라가지 않는다. 원본의 새 커밋을 고를 때는 그 커밋의 표가 게시된 페이지와 같은지 확인하고 커밋 SHA와 sha256을 함께 바꾼다.
 tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네티스 호환, 클러스터의 업그레이드 정책(`EXTENDED`가 기본값) 설정은 확인하지 않는다.
 
-## 클러스터 쿠버네티스 버전 올리기 (T226)
+## 클러스터 쿠버네티스 버전 올리기 (T226·T230)
 
-`kubernetes_version` 기본값(지금 `1.36`)은 아래 조건을 모두 만족하는 가장 새 마이너로 고른다. 지금 버전을 고른 근거 표와 매니페스트 대조는 [T226](../tasks/T226-kubernetes-1-36-upgrade.md)에 있다.
+`kubernetes_version` 기본값(지금 `1.37`)은 아래 조건을 모두 만족하는 가장 새 마이너로 고른다. 지금 버전을 고른 근거 표와 매니페스트 대조는 [T230](../tasks/T230-kubernetes-1-37-upgrade.md)에, 1.34~1.36의 대조는 [T226](../tasks/T226-kubernetes-1-36-upgrade.md)에 있다.
 
 1. EKS 릴리스 달력(위 절의 고정 원본)에서 표준 지원 중이다.
 2. 지금 Argo CD 마이너의 Tested versions 표(argo-cd `docs/operator-manual/tested-kubernetes-versions.md`, 지금 설치한 태그)의 행에 있다.
 3. 애드온 차트(AWS Load Balancer Controller·External Secrets Operator·metrics-server)의 프로젝트 문서 호환표와 차트 `kubeVersion`이 허용한다.
+4. helm 공급자(`deploy/terraform/.terraform.lock.hcl`)가 담은 Helm의 지원 범위(Helm 문서 "Version Support Policy") 안이다. 1~3을 만족하는 버전이 범위 밖이고
+   그 버전을 범위에 넣는 공급자 릴리스가 없으면, 그 공급자로 그 버전의 임시 클러스터에 네 차트를 설치하고 그중 하나 이상을 값을 바꿔 업그레이드해 통과했을 때만 고르고 결과를 태스크 문서에 남긴다.
+   임시 클러스터에는 AWS가 없으므로 AWS Load Balancer Controller의 통과 기준은 API 서버가 차트 객체를 받아들이는 것까지다.
+   1~3을 먼저 보는 이유는 그 구성요소들은 클러스터 안에서 계속 돌지만 공급자는 apply할 때만 도는 클라이언트이기 때문이다.
+   지금 공급자 3.3.0은 Helm 3.20.2를 담아(terraform-provider-helm v3.3.0 `go.mod`) 범위가 1.32~1.35이고 1.37은 범위 밖이라, 실측 결과를 [T230](../tasks/T230-kubernetes-1-37-upgrade.md)에 남겼다.
+   클러스터 버전을 범위에 넣는 공급자 릴리스가 나오면 lock을 올린다. 이 조건은 CI가 아니라 사람이 확인한다.
 
 버전을 바꾸는 PR은 `variables.tf` 기본값과 `scripts/ci/pinned-kubernetes-openapi.ts`(버전·그 마이너의 프리릴리스 아닌 최신 태그·그 태그의 `api__v1_openapi.json` sha256)를 함께 바꾼다.
 CI 테스트의 버전 문자열은 이 고정 파일에서 읽으므로 따로 고치지 않는다. 이 문서의 "지금" 값은 함께 고친다.
@@ -225,12 +231,13 @@ CI 테스트의 버전 문자열은 이 고정 파일에서 읽으므로 따로 
 
 새 클러스터는 기본값 그대로 한 번의 `terraform apply`로 만든다. 이미 만든 클러스터는 한 번에 한 마이너씩만 올릴 수 있다
 ("you can update only one minor version at a time", EKS 사용자 가이드 "Update existing cluster to new Kubernetes version" — awsdocs `latest/ug/clusters/update-cluster.adoc` 98행).
-그래서 지금 클러스터 버전부터 목표까지 사이 마이너를 하나씩 지정해 apply한다. 이전 기본값 1.33으로 만든 클러스터는 다음 순서다.
+그래서 지금 클러스터 버전부터 목표까지 사이 마이너를 하나씩 지정해 apply한다. 1.33으로 만든 클러스터는 다음 순서이고, 그보다 새 버전이면 그 버전 다음 줄부터 한다.
 
 ```bash
 terraform apply -var kubernetes_version=1.34
 terraform apply -var kubernetes_version=1.35
-terraform apply   # 기본값 1.36
+terraform apply -var kubernetes_version=1.36
+terraform apply   # 기본값 1.37
 ```
 
 - 각 apply는 제어 평면을 먼저 올리고, 관리형 애드온(coredns·kube-proxy·eks-pod-identity-agent·vpc-cni)과 관리형 노드 그룹이 그 버전을 따라온다.
