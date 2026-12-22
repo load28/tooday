@@ -29,7 +29,7 @@ describe('parseOutput (T240)', () => {
     { field: 'date', value: 'mark-date', problem: 'date: iso_date' },
     { field: 'status', value: 'mark-status', problem: 'status: picklist' },
     { field: 'title', value: { text: 'mark-title' }, problem: 'title: string' },
-  ])('$field가 틀리면 칸과 규칙 이름만 담아 던진다', ({ field, value, problem }) => {
+  ])('틀린 칸 $field: 칸과 규칙 이름만 담아 던진다', ({ field, value, problem }) => {
     const error = thrownBy(() => parseOutput('task', taskSchema, { ...task, title: 'mark-title', [field]: value }));
 
     expect(error).toHaveProperty('message', `task 스키마에 맞지 않습니다: ${problem}`);

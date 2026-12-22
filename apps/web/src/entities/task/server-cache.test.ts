@@ -485,7 +485,7 @@ describe('공용 Task 데이터', () => {
   it.each([
     { name: 'task', row: { ...task, title: 'mark-title', startAt: 'mark-start' }, problem: 'startAt: iso_time' },
     { name: 'project', row: { ...project, name: 'mark-name', color: 'mark-color' }, problem: 'color: picklist' },
-  ])('SSR로 넘길 $name이 스키마에 맞지 않으면 값 없이 칸과 규칙만 알린다', async ({ name, row, problem }) => {
+  ])('SSR로 넘길 값이 스키마에 맞지 않으면 값 없이 칸과 규칙만 알린다 ($name)', async ({ name, row, problem }) => {
     const remote = server();
     remote.transport.snapshot = async () => ({
       tasks: name === 'task' ? [row as Task] : [task],

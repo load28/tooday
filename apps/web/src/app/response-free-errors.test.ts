@@ -111,7 +111,7 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
       handler: respond(302, '', { location: 'http://[mark-header' }),
       cause: 'TypeError ← TypeError(ERR_INVALID_URL)',
     },
-  ])('$name이면 원인의 이름과 코드만 남긴다', async ({ handler, cause }) => {
+  ])('$name: 원인의 이름과 코드만 남긴다', async ({ handler, cause }) => {
     const { rpc, plain } = clientsFor(await listen(handler));
 
     expect(marksIn(printed(await thrownBy(plain.task.snapshot.query(INPUT))))).not.toEqual([]);
