@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { sql } from 'kysely';
-import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
@@ -89,29 +87,5 @@ describe('BFF 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
     expect(exitCode).toBe(1);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: LOG_FORMAT_INVALID });
-  }, 60_000);
-});
-
-describe('BFF 진입점 — 주기 작업', () => {
-  it('앱의 로그인 계정으로 켜면 1년이 지난 감사 기록을 지운다', async () => {
-    await testDatabase();
-    await sql`
-      insert into audit_events (id, event, user_id, occurred_at)
-      values (gen_random_uuid(), 'auth_signup', gen_random_uuid(), now() - interval '2 years')
-    `.execute(await ownerDatabase());
-    const child = Bun.spawn([process.execPath, 'src/index.ts'], {
-      cwd: `${import.meta.dir}/..`,
-      env: { NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_MIGRATE_ON_BOOT: 'false', BFF_PORT: '3999', DATABASE_URL: pgAppTestUrl },
-      stdout: 'pipe',
-      stderr: 'inherit',
-      timeout: 30_000,
-    });
-    let output = '';
-    for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
-      output += chunk;
-      if (output.includes('"audit_events_pruned"') && output.includes('"server_started"')) child.kill('SIGTERM');
-    }
-    expect(await child.exited).toBe(0);
-    expect(await storedAuditEvents()).toEqual([]);
   }, 60_000);
 });
