@@ -131,28 +131,29 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await users.verifyCredentials({ email: 'nobody@tooday.app', password: INPUT.password })).toBeNull();
     });
 
-    it('없는 이메일은 더미 해시를, 있는 이메일은 저장된 해시를 한 번씩 검증한다', async () => {
-      const verified: Array<{ password: string; hash: string }> = [];
+    it('없는 이메일은 더미 해시를, 틀린 비밀번호는 저장된 해시를 한 번씩 검증한다', async () => {
+      const calls: string[][] = [];
       const { users } = await make({
         ...LONG,
         hasher: {
-          hash: async () => 'stored-hash',
+          hash: async (password) => {
+            calls.push(['hash', password]);
+            return 'stored-hash';
+          },
           verify: async (password, hash) => {
-            verified.push({ password, hash });
-            return true;
+            calls.push(['verify', password, hash]);
+            return password === INPUT.password;
           },
         },
       });
-      const created = await users.create(INPUT);
+      await users.create(INPUT);
 
-      const missing = await users.verifyCredentials({ email: 'nobody@tooday.app', password: 'guessed-password' });
-      const found = await users.verifyCredentials({ email: INPUT.email, password: INPUT.password });
-
-      expect(missing).toBeNull();
-      expect(found?.user).toEqual(created);
-      expect(verified).toEqual([
-        { password: 'guessed-password', hash: DUMMY_PASSWORD_HASH },
-        { password: INPUT.password, hash: 'stored-hash' },
+      expect(await users.verifyCredentials({ email: 'nobody@tooday.app', password: INPUT.password })).toBeNull();
+      expect(await users.verifyCredentials({ email: INPUT.email, password: 'wrong-password' })).toBeNull();
+      expect(calls).toEqual([
+        ['hash', INPUT.password],
+        ['verify', INPUT.password, DUMMY_PASSWORD_HASH],
+        ['verify', 'wrong-password', 'stored-hash'],
       ]);
     });
 
