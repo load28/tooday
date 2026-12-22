@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type Kysely, sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
-import type { RefreshToken } from '#bff/modules/auth/ports';
+import type { RefreshToken, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
 
@@ -111,17 +111,57 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
       const db = await testDatabase();
       const users = new SqlUserStore(db);
       const user = await users.create({ email: 'replace@tooday.app', password: 'password123', name: '교체' });
+      const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
+      if (!verified) throw new Error('비밀번호 확인이 실패했다');
       await users.setSessionsValidAfter(user.id, 1_700_000_000);
 
       await withFailingUserUpdate(db, column, async () => {
-        await expect(users.replacePassword({ userId: user.id, newPassword: 'new-password-1' })).rejects.toThrow(
+        await expect(users.replacePassword({ verified, newPassword: 'new-password-1' })).rejects.toThrow(
           'injected users update failure',
         );
       });
 
-      expect(await users.verifyPasswordById({ userId: user.id, password: 'password123' })).toBe(true);
-      expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBe(false);
+      expect(await users.isPasswordCurrent(verified)).toBe(true);
+      expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBeNull();
       expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
+    });
+  }
+});
+
+interface PasswordGuardedWrite {
+  name: string;
+  write: (users: UserStore, verified: VerifiedPassword) => Promise<unknown>;
+  refused: unknown;
+}
+
+describe('SqlUserStore — 아직 커밋되지 않은 비밀번호 변경과 겹친 쓰기', () => {
+  const writes: PasswordGuardedWrite[] = [
+    {
+      name: 'replacePassword',
+      write: (users, verified) => users.replacePassword({ verified, newPassword: 'new-password-1' }),
+      refused: null,
+    },
+    { name: 'deleteAccount', write: (users, verified) => users.deleteAccount(verified), refused: false },
+  ];
+  for (const { name, write, refused } of writes) {
+    it(`${name}는 앞선 변경이 커밋되기를 기다린 뒤, 바뀐 비밀번호를 보고 쓰지 않는다`, async () => {
+      const db = await testDatabase();
+      const users = new SqlUserStore(db);
+      const user = await users.create({ email: 'overlap@tooday.app', password: 'password123', name: '겹침' });
+      const verified = await users.verifyPasswordById({ userId: user.id, password: 'password123' });
+      if (!verified) throw new Error('비밀번호 확인이 실패했다');
+
+      let writing: Promise<unknown> = Promise.resolve();
+      await db.transaction().execute(async (holder) => {
+        await holder.updateTable('users').set({ password_hash: 'committed-first' }).where('id', '=', user.id).execute();
+        writing = write(users, verified);
+        await waitForLockWaiters(db, 1);
+      });
+
+      expect(await writing).toBe(refused);
+      expect(await db.selectFrom('users').select(['password_hash', 'sessions_valid_after']).execute()).toEqual([
+        { password_hash: 'committed-first', sessions_valid_after: null },
+      ]);
     });
   }
 });

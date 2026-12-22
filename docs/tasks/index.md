@@ -261,3 +261,4 @@
 | T238 | [비밀번호 교체와 세션 무효화 시각을 한 UPDATE 문으로 쓴다](T238-atomic-password-replacement.md) | 높음 | ✅ 완료 |
 | T239 | [앱 컨테이너 로그를 CloudWatch Logs에 모은다](T239-container-logs-to-cloudwatch.md) | 높음 | 🚧 진행중 |
 | T240 | [웹이 던지는 오류에 BFF 응답과 검증한 값을 싣지 않는다](T240-web-errors-without-response.md) | 높음 | ✅ 완료 |
+| T241 | [확인한 비밀번호가 지금도 유효할 때만 결과를 내준다](T241-current-password-only.md) | 높음 | ✅ 완료 |

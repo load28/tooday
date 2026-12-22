@@ -17,8 +17,9 @@ import {
 } from '@tooday/shared';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { endUserSessions } from '#bff/modules/auth/end-user-sessions';
+import { issueVerifiedSession } from '#bff/modules/auth/issue-verified-session';
 import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
-import type { RefreshToken, RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { RefreshToken, RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import { isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
@@ -42,21 +43,18 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     refreshToken: token,
   });
 
-  // 로그인/회원가입 공통 — 세션(리프레시) 발급 + 그 세션의 sid로 액세스 서명.
-  const issueTokens = async (userId: string): Promise<TokenPair> => tokenPairFor(await refreshTokens.issue(userId));
-
   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
   const reauthenticate = async (
     ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
     password: string,
     path: string,
-  ): Promise<void> => {
+  ): Promise<VerifiedPassword> => {
     // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
     await ctx.rateLimit('reauthUser', ctx.userId, path);
-    if (!(await users.verifyPasswordById({ userId: ctx.userId, password }))) {
-      throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
-    }
+    const verified = await users.verifyPasswordById({ userId: ctx.userId, password });
+    if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+    return verified;
   };
 
   const endAllSessions = async (ctx: { userId: string; sseConnections: SseConnectionRegistry }): Promise<void> => {
@@ -89,7 +87,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       assertPasswordAllowed({ password: input.password, email: input.email });
       const user = await users.create(input);
       ctx.securityEvent('auth_signup', { userId: user.id, emailHash: hashEmail(input.email) });
-      const tokens = await issueTokens(user.id);
+      const tokens = await tokenPairFor(await refreshTokens.issue(user.id));
       ctx.setAuthCookies(tokens);
       return ctx.isNativeClient ? { user, ...tokens } : { user };
     }),
@@ -101,13 +99,15 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       await ctx.rateLimit('loginIp', ipSubject, 'auth.login');
       await ctx.rateLimit('loginEmailIp', loginEmailIpSubject(emailHash, ctx.clientIp), 'auth.login');
       await ctx.rateLimit('loginEmail', emailHash, 'auth.login');
-      const user = await users.verifyCredentials(input);
-      if (!user) {
+      const credentials = await users.verifyCredentials(input);
+      const session = credentials && (await issueVerifiedSession({ users, refreshTokens, verified: credentials.verified }));
+      if (!credentials || !session) {
         ctx.securityEvent('auth_login_failed', { emailHash });
         throw new DomainError(DOMAIN_ERROR_CODES.INVALID_CREDENTIALS);
       }
+      const { user } = credentials;
       ctx.securityEvent('auth_login_succeeded', { userId: user.id, emailHash });
-      const tokens = await issueTokens(user.id);
+      const tokens = await tokenPairFor(session);
       ctx.setAuthCookies(tokens);
       return ctx.isNativeClient ? { user, ...tokens } : { user };
     }),
@@ -159,7 +159,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     changePassword: protectedProcedure
       .input(changePasswordRequestSchema)
       .mutation(async ({ ctx, input }): Promise<ChangePasswordResponse> => {
-        await reauthenticate(ctx, input.currentPassword, 'auth.changePassword');
+        const verified = await reauthenticate(ctx, input.currentPassword, 'auth.changePassword');
         if (input.newPassword === input.currentPassword) {
           throw new DomainError(DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED);
         }
@@ -167,12 +167,18 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         const current = await findUserById(ctx.userId);
         assertPasswordAllowed({ password: input.newPassword, email: current?.email ?? null });
         // 절삭한 시각을 비밀번호와 함께 저장한 뒤 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
-        await users.replacePassword({ userId: ctx.userId, newPassword: input.newPassword });
+        const replaced = await users.replacePassword({ verified, newPassword: input.newPassword });
+        if (!replaced) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
         await refreshTokens.revokeAllForUser(ctx.userId);
         ctx.sseConnections.closeAllForUser(ctx.userId);
-        const tokens = await issueTokens(ctx.userId);
-        ctx.setAuthCookies(tokens);
         ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
+        const session = await issueVerifiedSession({ users, refreshTokens, verified: replaced.verified });
+        if (!session) {
+          ctx.clearAuthCookies();
+          throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+        }
+        const tokens = await tokenPairFor(session);
+        ctx.setAuthCookies(tokens);
         return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
       }),
 
@@ -189,9 +195,9 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
      * 세션을 먼저 폐기해 삭제 도중 실패해도 탈취 세션이 남지 않게 한다. 남은 액세스 토큰은 라이브니스로 401.
      */
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
-      await reauthenticate(ctx, input.password, 'auth.deleteAccount');
+      const verified = await reauthenticate(ctx, input.password, 'auth.deleteAccount');
       await endAllSessions(ctx);
-      await users.deleteById(ctx.userId);
+      if (!(await users.deleteAccount(verified))) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
       ctx.clearAuthCookies();
       // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
       ctx.securityEvent('auth_account_deleted', { userId: ctx.userId });
