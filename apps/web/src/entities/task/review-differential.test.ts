@@ -210,7 +210,7 @@ async function run(create: Create, seed: number, projectDeletes: boolean) {
         `create${step}`,
         data.commands.createTask({ id: `t${fresh++}`, projectId: null, title: 'n', date, startAt: '10:00', durationMin: 30 }),
       );
-    else if (roll < 0.77) watch(`project${step}`, data.commands.createProject({ id: pid, name: `c${step}`, color: 'mint' }));
+    else if (roll < 0.77) watch(`project${step}`, data.commands.createProject({ id: `n${step}`, name: `c${step}`, color: 'mint' }));
     else if (roll < 0.8) api.prune();
     else if (roll < 0.85) {
       const views = SCOPES.flatMap((item) => (item.kind === 'projects' ? [] : [data.taskView(item).cleanup()]));
