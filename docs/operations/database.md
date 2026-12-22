@@ -78,7 +78,7 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 
 - 보존 기간은 함수 안에만 있고 인자로 받지 않는다. 앱은 기간을 줄일 수 없고, 바꾸려면 마이그레이션을 더한다.
 - 함수는 소유자의 권한으로 돈다(`security definer`). 소유자는 `audit_events`의 SELECT와 DELETE만 가진 역할 `tooday_audit_retention`이다. 이 역할로는 로그인할 수 없고, 이 역할의 권한을 쓸 수 있는 멤버도 없다. 실행할 수 있는 것은 이 역할과 `tooday_app`뿐이다.
-- 부르는 곳은 BFF의 주기 작업이다(`apps/bff/src/platform/db/audit-retention.ts`). Pod마다 켜질 때와 하루에 한 번 시도하고, 때가 겹치면 한 곳만 돈다. 한 번 돌 때 5,000행씩 최대 100번 부르고, 남은 행은 다음 번에 지운다.
+- 부르는 곳은 BFF의 주기 작업이다(`apps/bff/src/platform/db/audit-retention.ts`). Pod마다 켜질 때와 하루에 한 번 시도하고, 때가 겹치면 한 곳만 돈다. 한 번 돌 때 5,000행씩 최대 100번 부르고, 남은 행은 다음 번에 지운다. 사흘 동안 한 번도 끝내지 못하면 메일로 알린다([런북의 "감사 기록 정리 경보"](../security/incident-response.md#감사-기록-정리-경보-t259)).
 - 다른 계정이 만든 이 역할이 이미 있는 서버에서는 마이그레이션을 돌리는 계정에 이 역할의 ADMIN이 있어야 한다. 없으면 `0014`가 `permission denied to grant role`로 멈춘다.
 
 DB 하나만 다른 서버로 옮길 때(`pg_dump`)는 함수의 소유자가 따라오지 않는다. 역할만 먼저 만들고 복원하면 `must be able to SET ROLE "tooday_audit_retention"` 오류가 나고, 함수는 표의 소유자 것으로 남아 소유자의 권한으로 돈다. 이력에는 `0014`가 적용된 것으로 옮겨지므로 다음 배포도 고치지 않는다. 표를 소유할 계정으로 아래 순서를 따른다(로컬 PostgreSQL 16에서 확인했다).

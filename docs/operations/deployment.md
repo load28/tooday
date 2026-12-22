@@ -96,13 +96,14 @@ scripts/local-cluster.sh down
 2. **인프라**: Terraform 1.14 이상(`versions.tf`의 `required_version`. CI는 1.14.9로 검사하고, 그 버전이 하한과 같은 줄인지도
    CI가 확인한다(T213))으로 `deploy/terraform`에서
    ```bash
-   cp terraform.tfvars.example terraform.tfvars   # web_origin 등
+   cp terraform.tfvars.example terraform.tfvars   # web_origin, 경보를 받을 메일(operations_alert_emails) 등
    terraform init -backend-config=backend.hcl
    terraform plan -out tfplan && terraform apply tfplan
    aws eks update-kubeconfig --name "$(terraform output -raw cluster_name)" --region "$(terraform output -raw region)"
    ```
    비용이 드는 리소스: EKS 컨트롤 플레인, NAT 게이트웨이 3개, RDS(Multi-AZ), ElastiCache 2노드, 노드 그룹,
    CloudWatch Logs(컨테이너 로그를 모으고 보관하고 조회한 양). 로그가 NAT 게이트웨이를 지나는 양에도 비용이 붙는다.
+   apply가 끝나면 적은 주소마다 AWS가 확인 메일을 보낸다. 48시간 안에 링크를 누른다(아래 "운영 경보").
 3. **자리표시자**: `deploy/k8s/overlays/production`의 `<ACCOUNT_ID>`·`<REGION>`·`<WEB_HOST>`·`<API_HOST>`·
    `<VPC_CIDR>`·`<ACM_CERTIFICATE_ARN>`·`<ALB_ACCESS_LOG_BUCKET>`(= `terraform output alb_access_log_bucket`)을
    Terraform 출력과 도메인 값으로 바꿔 커밋한다.
@@ -721,7 +722,37 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려면 ExternalSecret에
 `force-sync` 어노테이션을 바꾸고 `kubectl rollout restart deployment/bff`로 Pod를 다시 띄운다.
 
+## 운영 경보 (T259)
+
+켜 둔 경보는 하나다. 설정은 `deploy/terraform/alarms.tf`에 있고, 받으면 [런북의 "감사 기록 정리 경보"](../security/incident-response.md#감사-기록-정리-경보-t259)를 따른다.
+
+```
+BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지표 AuditRetentionFinished
+                                                          │ UTC 날짜로 사흘 내내 없음
+                                                          ▼
+                              메일 ◀─ SNS 토픽 tooday-<environment>-operations-alerts ◀─ 경보
+```
+
+- **끝났다는 줄이 없는 것을 본다.** 실패한 것, 돌지 않은 것, 로그가 모이지 않는 것이 모두 이 경보 하나로 온다.
+- **받는 사람**: `terraform.tfvars`의 `operations_alert_emails`에 적는다. 이 파일은 저장소에 올리지 않는다. 비우면 plan이 거절한다. 적은 주소는 Terraform 상태에 남는다.
+  주소마다 확인 메일의 링크를 눌러야 경보가 온다. 48시간 안에 누르지 않으면 AWS가 구독을 지우고, 다시 apply하면 확인 메일이 새로 온다([SNS 문서](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)). 메일 아래의 구독 취소 링크를 누르면 그 주소로는 오지 않는다.
+- **받는 곳을 더할 때**: 같은 토픽에 구독을 더한다. 경보는 고치지 않는다. 경보를 더할 때는 토픽 정책의 `aws:SourceArn`에 그 경보를 넣는다. 넣지 않으면 알림이 막힌다.
+- **적용 순서**: T259가 든 앱을 먼저 배포하고, 로그 그룹에 `audit_events_pruned`가 보이면 `terraform apply`를 한다. 옛 이미지는 지운 것이 있을 때만 이 줄을 남기므로, 거꾸로 하면 정리가 잘 돌아도 경보가 울릴 수 있다. 앱만 T259 전으로 되돌려도 같다.
+- **첫 배포**: Terraform이 먼저다. 경보는 만들고 48시간 동안 판단하지 않는다. apply한 다음 날(UTC)이 끝나기 전에 앱이 뜨면 울리지 않는다. 더 늦으면 한 번 울리고, 앱이 뜬 날이 지나면 풀린다.
+- **메일이 오는지 확인**: 먼저 구독이 확인됐는지 본다. `PendingConfirmation`이면 아직 링크를 누르지 않은 것이다.
+  ```sh
+  aws sns list-subscriptions --query "Subscriptions[?ends_with(TopicArn, ':tooday-production-operations-alerts')].[Endpoint, SubscriptionArn]" --output text
+  ```
+  apply하고 48시간이 지난 뒤 경보를 한 번 울려 본다. 메일이 오고, 곧 원래 상태로 돌아가며 풀렸다는 메일이 온다.
+  ```sh
+  aws cloudwatch set-alarm-state --alarm-name tooday-production-audit-retention-overdue --state-value ALARM --state-reason "메일 확인"
+  ```
+- **CI**: `deploy/terraform/tests/alarms.tftest.hcl`이 지표 필터, 경보의 조건, 토픽 정책, 구독을 고정한다. `apps/bff/src/index.test.ts`는 BFF를 켜서 나온 로그에 `alarms.tf`가 세는 줄이 있는지 본다. 한쪽의 이름만 바꾸면 실패한다.
+- **실제 AWS에서는 확인하지 못했다.** 첫 배포에서 위의 확인을 한다.
+
 ## 경보 권장
+
+아직 켜지 않은 것이다.
 
 - 컨테이너 로그가 끊김: `AWS/Logs`의 `IncomingLogEvents`(차원 `LogGroupName`, 통계 Sum)가 5분 동안 1 미만. 값이 없는 구간은 `breaching`으로 둔다(위 "컨테이너 로그" 절)
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
