@@ -68,3 +68,10 @@ CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건�
 - 2026-12-22: 테스트의 판정을 반만 고친 변이 12개가 모두 테스트를 실패시켰다.
   저장소와 비교하는 단언 자체를 느슨하게 한 변이 6개는 저장소가 정상이라 통과한다. 그 단언이 하는 일은 위의 워크플로 변이로 쟀다.
 - 2026-12-22: scripts의 스크립트를 부르는 단계의 인자를 하나씩 다른 값으로 바꾼 변이 36개를 연결 테스트와 새 테스트가 모두 잡았다.
+- 2026-12-22: CI에서 임시 커밋 셋으로 쟀다. 이 환경에서는 `workflow_dispatch`를 부를 수 없어(403) 초안 PR #253에서 돌리고 되돌렸다.
+
+  | 임시 변경 | 실패한 단계 |
+  | --- | --- |
+  | `test.yml` checks job에 `if: false` | Security의 "PR workflow keys"(실행 50954495543). checks job은 건너뛰었다 |
+  | `security.yml`의 "Scan for secrets" 삭제 | Test와 Security의 "PR check steps"(50954686848, 50954686569). 오류에 표 파일과 빠진 단계가 나온다 |
+  | `test.yml` checks job 삭제 | Security의 "PR check steps"(50954842935) |
