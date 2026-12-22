@@ -100,7 +100,7 @@ packages/shared/src/  # web ↔ bff 계약만 — 도메인별 파일 (auth, use
 bun install        # 워크스페이스 설치
 bun run dev        # web(3000)·bff(3002)·design-guide(3001) 개발 서버
 bun run build      # 프로덕션 빌드
-bun run typecheck  # 타입체크(scripts와 모든 워크스페이스)
+bun run typecheck  # 타입체크(scripts의 TypeScript와 모든 워크스페이스)
 bun run test       # 전체 테스트
 bun run lint       # Biome lint
 bun run lint:deps  # dependency-cruiser 경계 검사
