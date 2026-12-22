@@ -218,7 +218,8 @@ tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네
 2. 지금 Argo CD 마이너의 Tested versions 표(argo-cd `docs/operator-manual/tested-kubernetes-versions.md`, 지금 설치한 태그)의 행에 있다.
 3. 애드온 차트(AWS Load Balancer Controller·External Secrets Operator·metrics-server)의 프로젝트 문서 호환표와 차트 `kubeVersion`이 허용한다.
 4. helm 공급자(`deploy/terraform/.terraform.lock.hcl`)가 담은 Helm의 지원 범위(Helm 문서 "Version Support Policy") 안이다. 1~3을 만족하는 버전이 범위 밖이고
-   그 버전을 범위에 넣는 공급자 릴리스가 없으면, 그 공급자로 네 차트를 그 버전의 임시 클러스터에 설치하고 업그레이드해 통과했을 때만 고르고 결과를 태스크 문서에 남긴다.
+   그 버전을 범위에 넣는 공급자 릴리스가 없으면, 그 공급자로 그 버전의 임시 클러스터에 네 차트를 설치하고 그중 하나 이상을 값을 바꿔 업그레이드해 통과했을 때만 고르고 결과를 태스크 문서에 남긴다.
+   임시 클러스터에는 AWS가 없으므로 AWS Load Balancer Controller의 통과 기준은 API 서버가 차트 객체를 받아들이는 것까지다.
    1~3을 먼저 보는 이유는 그 구성요소들은 클러스터 안에서 계속 돌지만 공급자는 apply할 때만 도는 클라이언트이기 때문이다.
    지금 공급자 3.3.0은 Helm 3.20.2를 담아(terraform-provider-helm v3.3.0 `go.mod`) 범위가 1.32~1.35이고 1.37은 범위 밖이라, 실측 결과를 [T230](../tasks/T230-kubernetes-1-37-upgrade.md)에 남겼다.
    클러스터 버전을 범위에 넣는 공급자 릴리스가 나오면 lock을 올린다. 이 조건은 CI가 아니라 사람이 확인한다.

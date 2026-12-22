@@ -67,11 +67,14 @@ T228에서 Argo CD가 3.6이 되어 `docs/operations/deployment.md` "클러스�
 | 같은 설정으로 두 번째 `terraform plan -detailed-exitcode` | 변경 없음 |
 | metrics-server `replicas` 1 → 2 apply | 제자리 업그레이드 성공(릴리스 revision 2, 준비된 파드 2개), 이어진 plan에 변경 없음 |
 | production 렌더(자리표시자를 올바른 꼴의 값으로 채움)를 `kubectl apply --server-side --dry-run=server --validate=strict` | 리소스 15개를 모두 받아들였다 |
-| AWS Load Balancer Controller 3.8.0 설치 | 1.37 API 서버가 차트 객체(CRD·웹훅·Deployment 등)를 받아들였다. 이어진 plan에 변경 없음 |
+| AWS Load Balancer Controller 3.8.0 설치 | 1.37 API 서버가 차트 객체(CRD·웹훅·Deployment 등)를 받아들였다. 이어진 plan에 변경 없음. AWS 없이도 파드 2개가 Ready가 됐고, 로그에 리소스 감시(`Starting EventSource`)와 웹훅 서버(`Starting webhook server`)가 시작한 기록이 있다. AWS를 부르는 동작은 확인하지 않았다 |
 | `ephemeralContainers`가 있는 객체를 `kubectl create --dry-run=server` | Deployment·ReplicaSet·DaemonSet·StatefulSet·Job·CronJob·ReplicationController는 "ephemeral containers not allowed in pod template", Pod는 "cannot be set on create"로 거부. 그 필드를 뺀 같은 객체는 모두 받아들였다 |
 
-확인하지 않은 것: 실제 EKS와 관리형 애드온·노드 그룹, ALB를 만들고 맞추는 동작, ESO가 AWS Secrets Manager에서 값을 가져오는 동작, 1.36에서 1.37로 올리는 과정,
-차트 버전을 바꾸는 업그레이드(값 하나만 바꿨다), 1.37.0이 아닌 1.37 패치.
+확인하지 않은 것: 실제 EKS와 관리형 애드온·노드 그룹, ALB를 만들고 맞추는 동작, ESO가 AWS Secrets Manager에서 값을 가져오는 동작, 1.36에서 1.37로 올리는 과정, 1.37.0이 아닌 1.37 패치.
+Helm 업그레이드는 metrics-server의 값 하나를 바꾼 것만 확인했다. ESO·Argo CD·AWS Load Balancer Controller 릴리스의 업그레이드와 차트 버전을 바꾸는 업그레이드는 확인하지 않았다.
+
+폐지 예정 API: 실측 끝에 API 서버 지표가 `apiserver_requested_deprecated_apis{group="",removed_release="",resource="endpoints",subresource="",version="v1"} 1`을 냈다.
+제거 예정 버전이 비어 있어 1.37을 막지 않는다. 이 지표로는 무엇이 요청했는지 알 수 없다. 다음 마이너로 올릴 때 다시 본다.
 
 ### deployment.md의 StatefulSet 문장 정정
 
@@ -97,7 +100,7 @@ kubernetes `v1.37.4`에서 종류마다 확인한 행이다. 검사 코드와 �
 3. `docs/operations/deployment.md`
    - "지금" 버전과 태그, 1.37의 두 종료일과 주간 실패 시작일(2027-10-02).
    - `ephemeralContainers` 거부 문장을 위 표대로 고친다.
-   - "클러스터 쿠버네티스 버전 올리기"에 조건 4(helm 공급자가 담은 Helm의 지원 범위, 범위 밖이면 실측을 통과할 때만)를 더한다. 사람이 확인하는 조건이다.
+   - "클러스터 쿠버네티스 버전 올리기"에 조건 4(helm 공급자가 담은 Helm의 지원 범위, 범위 밖이면 임시 클러스터에서 네 차트 설치와 하나 이상의 업그레이드가 통과할 때만)를 더한다. 사람이 확인하는 조건이다.
    - 단계 apply 예에 1.36을 더하고, 1.33보다 새 클러스터는 그 버전 다음 줄부터 하도록 적는다.
 
 하지 않은 것: `scripts/ci`의 검사와 테스트(T226에서 버전을 고정 파일에서 읽게 해 고칠 곳이 없다), `pinned-eks-kubernetes-versions.ts`, `addons.tf`, `versions.tf`와 lock, Argo CD 파일(같은 회차 T231), 로컬 kind 설정.
@@ -108,7 +111,7 @@ CI가 잡지 못하는 것: 조건 3(애드온 차트 호환)과 조건 4(Helm �
 
 - [x] kind 1.37 실측 통과, 결과를 이 문서에 기록
 - [x] CI 임시 커밋: 변이 4개가 모두 기대한 이유로 실패
-- [ ] CI: PR에 걸리는 모든 job 초록, 임시 커밋 되돌림
+- [x] CI: PR에 걸리는 모든 job 초록, 임시 커밋 되돌림
 - [x] deployment.md에 1.36이 "지금" 값으로 남지 않음
 
 ## 대화 기록
@@ -124,6 +127,15 @@ CI가 잡지 못하는 것: 조건 3(애드온 차트 호환)과 조건 4(Helm �
 >
 > 실측은 저장소의 `addons.tf`를 그대로 복사하고 AWS 모듈만 임시 값으로 바꿔 돌립니다. 버전과 values를 옮겨 적다가 어긋나는 일을 막기 위해서입니다. `ephemeralContainers`를 종류마다 거부하는지도 1.37 API 서버에서 함께 확인합니다.
 
+> **Claude(코디네이터, 아키텍처 전달)**: 아키텍처 대조에서 #246은 설계와 일치하고 막을 지적은 없습니다. 권장 1건(A1): 실측 로그에서 ALB 컨트롤러 파드 2개도 1.37에서 정상으로 떴고 감시와 웹훅 서버가 시작됐으니, T230 문서의 실측 표에 적으면 좋겠다고 합니다. 로그로 직접 확인해 주세요. 리뷰가 도는 중이니 지금 커밋하지 말고, 곧 전할 리뷰 지적과 함께 한 번에 반영해 주세요.
+
+> **Claude(코디네이터, 리뷰 전달)**: #246 리뷰 결과입니다(근거는 PR 리뷰 코멘트). 필수 2건, 권장 2건이고 모두 문서입니다.
+> - R1(필수): deployment.md 조건 4가 네 차트를 모두 설치하고 업그레이드해야 한다고 읽히는데, 실제로 업그레이드한 것은 metrics-server 하나라는 지적입니다. 문장을 실측 범위에 맞추고, T230의 "확인하지 않은 것"에 나머지 차트의 업그레이드를 적어 달라고 합니다.
+> - R2(필수): T230 문서의 상태는 "완료"인데 CI 완료 기준이 체크되지 않았습니다(이미 준비하신 내용).
+> - S1(권장): ALB 컨트롤러 파드 2개가 kind에서 Ready였다는 관찰 적기(A1과 같음).
+> - S2(권장): 실측에서 폐지 예정인 endpoints v1 요청이 1건 나왔다는 기록 남기기.
+> 각 지적에 동의나 이견을 보고해 주세요. 동의한 것은 A1과 함께 한 커밋으로 반영하고, 무엇을 왜 반영했는지 PR 코멘트로 남긴 뒤 head 커밋과 CI 상태를 보고하면 됩니다.
+
 ## 작업 로그
 
 - 2026-12-22: 위 근거 원문을 공개 저장소에서 받아 확인했다. OpenAPI 파일은 v1.37.4 태그에서 받아 sha256을 직접 계산했다.
@@ -137,3 +149,8 @@ CI가 잡지 못하는 것: 조건 3(애드온 차트 호환)과 조건 4(Helm �
   | 고정 파일만 1.37, `variables.tf`는 1.36 | 바인딩 검사 |
   | 고정 파일의 버전은 1.37, 태그는 v1.36.8 | 받기 전 태그 검사(`tagErrors`) |
   | 고정 파일의 태그는 v1.37.4, sha256은 v1.36.8의 값 | 받은 파일의 sha256 비교 |
+- 2026-12-22: CI(PR #246, 커밋 5a03cca)에서 확인한 것
+  - checks job: v1.37.4 `api__v1_openapi.json`을 sha256이 일치하는 2,135,483바이트로 받았고, 렌더한 production 매니페스트의 파드 템플릿 3개의 키가 쿠버네티스 1.37 스키마 안에 있었다.
+  - terraform job: 기본값 `"1.37"`이 고정 스키마의 버전과 같았고, validate 성공, `terraform test` 13개 통과.
+  - EKS version support: 1.37의 표준 지원 종료 2027-12-01, 연장 지원 종료 2028-12-01, 기준 extended의 마감 전이다.
+- 2026-12-22: 리뷰 R1·R2·S1·S2와 아키텍처 A1을 실측 로그와 대조해 모두 동의하고 반영했다. 문서만 바꿨다.
