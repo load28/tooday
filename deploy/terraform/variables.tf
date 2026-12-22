@@ -90,3 +90,14 @@ variable "alb_access_log_retention_days" {
     error_message = "alb_access_log_retention_days는 92 이상의 정수여야 한다. 연속한 3개월의 최장 길이가 92일이라 이보다 짧으면 3개월을 채우지 못하는 기간이 생긴다."
   }
 }
+
+variable "container_log_retention_days" {
+  description = "컨테이너 로그 보관 일수. CloudWatch Logs가 이 일수가 지난 로그를 지운다. CloudWatch Logs가 받는 값 가운데 92일 이상인 것만 받는다"
+  type        = number
+  default     = 120
+
+  validation {
+    condition     = contains([120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.container_log_retention_days)
+    error_message = "container_log_retention_days는 CloudWatch Logs가 받는 보관 일수 가운데 92 이상인 값(120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653)이어야 한다. 연속한 3개월의 최장 길이가 92일이라 이보다 짧으면 3개월을 채우지 못하는 기간이 생긴다."
+  }
+}

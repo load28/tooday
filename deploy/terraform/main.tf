@@ -72,7 +72,7 @@ module "eks" {
   }
 }
 
-# Pod Identity — 컨트롤러가 쓸 AWS 권한
+# Pod Identity — 컨트롤러와 로그 수집기가 쓸 AWS 권한
 module "aws_lb_controller_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
   version = "2.12.0"
@@ -103,6 +103,23 @@ module "external_secrets_identity" {
       cluster_name    = module.eks.cluster_name
       namespace       = "external-secrets"
       service_account = "external-secrets"
+    }
+  }
+}
+
+module "container_log_collector_identity" {
+  source  = "terraform-aws-modules/eks-pod-identity/aws"
+  version = "2.12.0"
+
+  name                    = "${local.name}-container-logs"
+  attach_custom_policy    = true
+  source_policy_documents = [data.aws_iam_policy_document.container_logs_write.json]
+
+  associations = {
+    this = {
+      cluster_name    = module.eks.cluster_name
+      namespace       = local.container_log_collector.namespace
+      service_account = local.container_log_collector.service_account
     }
   }
 }

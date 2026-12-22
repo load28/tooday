@@ -259,4 +259,5 @@
 | T236 | [PR마다 도는 검사 단계가 빠지거나 다르게 바뀌면 CI가 실패한다](T236-pr-check-steps.md) | 중간 | ✅ 완료 |
 | T237 | [Argo CD·metrics-server 이미지를 다이제스트로 고정하고 태그와 같은 이미지인지 CI가 지킨다](T237-image-digest-pinning.md) | 중간 | ✅ 완료 |
 | T238 | [비밀번호 교체와 세션 무효화 시각을 한 UPDATE 문으로 쓴다](T238-atomic-password-replacement.md) | 높음 | ✅ 완료 |
+| T239 | [앱 컨테이너 로그를 CloudWatch Logs에 모은다](T239-container-logs-to-cloudwatch.md) | 높음 | 🚧 진행중 |
 | T240 | [웹이 던지는 오류에 BFF 응답과 검증한 값을 싣지 않는다](T240-web-errors-without-response.md) | 높음 | ✅ 완료 |

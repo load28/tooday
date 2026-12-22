@@ -1,4 +1,4 @@
-# 클러스터 애드온 — ALB 컨트롤러, External Secrets, metrics-server(HPA), Argo CD.
+# 클러스터 애드온 — ALB 컨트롤러, External Secrets, metrics-server(HPA), Argo CD, Fluent Bit(컨테이너 로그 수집).
 # 앱 자체는 Argo CD가 deploy/argocd/*.yaml로 배포한다(이 Terraform 밖).
 
 locals {
@@ -66,4 +66,29 @@ resource "helm_release" "argocd" {
   values = [file("${path.module}/argocd-values.yaml")]
 
   depends_on = [module.eks]
+}
+
+resource "helm_release" "fluent_bit_collector" {
+  name       = "fluent-bit-collector"
+  namespace  = local.container_log_collector.namespace
+  repository = "oci://ghcr.io/fluent/helm-charts"
+  chart      = "fluent-bit-collector"
+  version    = "1.2.1"
+
+  values = [
+    file("${path.module}/fluent-bit-collector-values.yaml"),
+    yamlencode({
+      serviceAccount = {
+        name = local.container_log_collector.service_account
+      }
+      config = {
+        env = {
+          LOG_REGION     = var.region
+          LOG_GROUP_NAME = aws_cloudwatch_log_group.containers.name
+        }
+      }
+    }),
+  ]
+
+  depends_on = [module.container_log_collector_identity]
 }
