@@ -12,7 +12,7 @@ defaults:
     shell: bash
 
 jobs:
-  login:
+  before:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services: &backends
@@ -49,9 +49,47 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 scripts/tmp-t253-mutations.py
-      - run: bun run typecheck
-      - run: bunx biome check .
+      - name: main tests against mutations
+        run: |
+          cp scripts/tmp-t254-mutations.py "$RUNNER_TEMP/mutations.py"
+          git checkout --detach 326f93e
+          python3 "$RUNNER_TEMP/mutations.py"
+
+  after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services: *backends
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - name: prototype tests against mutations
+        run: python3 scripts/tmp-t254-mutations.py
+      - name: typecheck
+        run: bun run typecheck
+      - name: biome
+        run: bunx biome check .
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: docker build -f apps/bff/Dockerfile -t tooday-bff .
+      - run: docker build -f apps/web/Dockerfile -t tooday-web .
+      - run: bun scripts/ci/check-production-images.ts tooday-bff tooday-web
 
   terraform:
     runs-on: ubuntu-latest

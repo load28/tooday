@@ -50,13 +50,6 @@ override_resource {
   }
 }
 
-override_resource {
-  target = random_password.redis
-  values = {
-    result = "0123456789abcdef"
-  }
-}
-
 run "app_and_migration_use_different_accounts" {
   command = apply
 
