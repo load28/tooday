@@ -205,6 +205,9 @@ jobs:
           docker exec "${{ job.services.postgres.id }}" postgres --version
           docker exec "${{ job.services.redis.id }}" redis-server --version
 
+      - name: T238 mutations (temporary)
+        run: python3 scripts/t238-mutations.py
+
       # skip·todo가 1건이라도 있으면 실패한다 — Postgres·Redis 통합 테스트가 실제로 돌았다는 기록
       - name: bff tests (skip 0)
         run: scripts/ci/bff-test-no-skip.sh
