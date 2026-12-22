@@ -262,4 +262,4 @@
 | T239 | [앱 컨테이너 로그를 CloudWatch Logs에 모은다](T239-container-logs-to-cloudwatch.md) | 높음 | ✅ 완료 |
 | T240 | [웹이 던지는 오류에 BFF 응답과 검증한 값을 싣지 않는다](T240-web-errors-without-response.md) | 높음 | ✅ 완료 |
 | T241 | [확인한 비밀번호가 지금도 유효할 때만 결과를 내준다](T241-current-password-only.md) | 높음 | ✅ 완료 |
-| T243 | [화면을 준비하다 난 500의 이유를 웹 로그에 한 줄로 남긴다](T243-web-route-failure-log.md) | 중간 | 🚧 진행중 |
+| T243 | [화면을 준비하다 난 500의 이유를 웹 로그에 한 줄로 남긴다](T243-web-route-failure-log.md) | 중간 | ✅ 완료 |
