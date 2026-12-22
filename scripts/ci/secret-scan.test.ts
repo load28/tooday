@@ -205,6 +205,12 @@ const histories: readonly History[] = [
     changes: [leak, write('bytes.dat', everyByte)],
     foundIn: ['commit', 'all'],
   },
+  {
+    name: 'gitleaks가 건너뛰는 이름으로 넣은 뒤에 이름을 바꿨다',
+    place: 'work',
+    changes: [write('leak.bin', `${fakeSecret}\n`), all(remove('leak.bin'), leak)],
+    foundIn: ['commit', 'all'],
+  },
   { name: '예외로 적은 뒤에 main을 머지했다', place: 'work', changes: [leak, ignoreLeakOfLastCommit], foundIn: [] },
   { name: 'main에 이미 있다', place: 'main', changes: [leak], foundIn: ['commit', 'all'] },
   { name: '다른 브랜치에만 있다', place: 'other', changes: [leak], foundIn: ['all'] },
@@ -244,10 +250,13 @@ describe('Scan for secrets 단계의 명령', () => {
     expect(exitCode).toBe(1);
   });
 
-  test('git log가 경고만 내고 끝나도 이유를 찍고 실패한다', () => {
-    const { dir, commit } = checkOut(createOrigin('work', [write('.gitattributes', '*.txt foo!bar\n')]), 'push');
+  test.each([
+    { when: '이력을 읽을 때', attribute: 'foo!bar', warning: 'foo!bar is not a valid attribute name' },
+    { when: '머지를 다시 합칠 때만', attribute: 'conflict-marker-size=abc', warning: "invalid marker-size 'abc'" },
+  ])('git log가 경고만 내고 끝나도 이유를 찍고 실패한다: $when', ({ attribute, warning }) => {
+    const { dir, commit } = checkOut(createOrigin('work', [write('.gitattributes', `*.txt ${attribute}\n`)]), 'push');
     const { exitCode, output } = scan(dir, commit);
-    expect(output).toContain('foo!bar is not a valid attribute name');
+    expect(output).toContain(warning);
     expect(output).not.toContain('commits scanned');
     expect(exitCode).toBe(1);
   });
@@ -281,7 +290,7 @@ describe('Scan for secrets 단계의 명령', () => {
     const { dir, commit } = checkOut(createOrigin('work', [add, rename, leak]), 'push');
     gitIn(dir)('config', 'diff.renameLimit', '1');
     const { exitCode, output } = scan(dir, commit);
-    expect(output).toContain('rename detection was skipped');
+    expect(output).not.toContain('rename detection was skipped');
     expect(output).toMatch(/[1-9]\d* commits scanned/);
     expect(output).toContain('leak.txt');
     expect(exitCode).toBe(1);
