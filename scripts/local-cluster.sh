@@ -8,7 +8,7 @@
 #   scripts/local-cluster.sh argocd    Argo CD 설치 + 로컬 Application 등록(GitHub 저장소를 동기화)
 #   scripts/local-cluster.sh down      클러스터 삭제
 #
-# 필요: docker, kind, kubectl. 브라우저: http://localhost:3000 (BFF는 http://localhost:3002).
+# 필요: docker, kind, kubectl, bun. 브라우저: http://localhost:3000 (BFF는 http://localhost:3002).
 # 호스트의 docker compose 인프라(infra:up)와 포트 3000·3002가 겹치는 dev 서버는 먼저 끈다.
 set -euo pipefail
 
@@ -29,23 +29,39 @@ require() {
 
 cluster_exists() { kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; }
 
+version_of() { bun "$ROOT/scripts/local-cluster-version.ts" "$@"; }
+
+require_node_version() {
+  local expected="$1" actual
+  actual="$("${KUBECTL[@]}" get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion}{"\n"}{end}' | sort -u)"
+  if [[ "$actual" != "$expected" ]]; then
+    echo "클러스터 $CLUSTER의 노드 버전이 $expected여야 한다(지금: ${actual//$'\n'/, }). deploy/local/kind.yaml 노드 이미지의 태그와 다이제스트가 같은 이미지의 것인지 확인하고, down으로 지운 뒤 up으로 다시 만든다." >&2
+    exit 1
+  fi
+}
+
 up() {
-  require docker kind kubectl
+  require docker kind kubectl bun
+  local node_version metrics_server_version
+  node_version="$(version_of node "$ROOT/deploy/local/kind.yaml")"
+  metrics_server_version="$(version_of metrics-server "$ROOT/deploy/terraform/metrics-server-values.yaml")"
   if cluster_exists; then
     log "클러스터 $CLUSTER가 이미 있다."
   else
-    log "kind 클러스터 생성"
+    log "kind 클러스터 생성(쿠버네티스 $node_version)"
     kind create cluster --config "$ROOT/deploy/local/kind.yaml"
   fi
-  log "metrics-server 설치(HPA용)"
-  "${KUBECTL[@]}" apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml >/dev/null
+  require_node_version "$node_version"
+  log "metrics-server $metrics_server_version 설치(HPA용)"
+  "${KUBECTL[@]}" apply \
+    -f "https://github.com/kubernetes-sigs/metrics-server/releases/download/${metrics_server_version}/components.yaml" >/dev/null
   # kind 노드의 kubelet 인증서는 자체 서명이다
   "${KUBECTL[@]}" -n kube-system patch deployment metrics-server --type=json \
     -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null 2>&1 || true
   deploy
 }
 
-deploy() {
+deploy() (
   require docker kind kubectl
   cluster_exists || { echo "클러스터가 없다. 먼저 up을 실행한다." >&2; exit 1; }
   log "이미지 빌드"
@@ -54,9 +70,8 @@ deploy() {
   log "kind에 이미지 적재"
   kind load docker-image --name "$CLUSTER" tooday-bff:local tooday-web:local >/dev/null
 
-  local manifest
   manifest="$(mktemp)"
-  trap 'rm -f "$manifest"' RETURN
+  trap 'rm -f "$manifest"' EXIT
   "${KUBECTL[@]}" kustomize "$OVERLAY" >"$manifest"
 
   # Argo CD의 sync wave 순서를 흉내 낸다: 인프라·설정(-1) → 마이그레이션 Job(0) → 앱(1)
@@ -79,7 +94,7 @@ deploy() {
   "${KUBECTL[@]}" -n "$NAMESPACE" rollout status deployment/web --timeout=300s
   status
   log "준비 완료 — 웹 http://localhost:3000, BFF http://localhost:3002/ready"
-}
+)
 
 status() {
   "${KUBECTL[@]}" -n "$NAMESPACE" get pods -o wide
@@ -110,11 +125,13 @@ rollout() {
 }
 
 argocd() {
-  require kubectl
-  log "Argo CD 설치"
+  require kubectl bun
+  local argocd_version
+  argocd_version="$(version_of argocd "$ROOT/deploy/terraform/argocd-values.yaml")"
+  log "Argo CD $argocd_version 설치"
   "${KUBECTL[@]}" create namespace argocd --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f - >/dev/null
   "${KUBECTL[@]}" apply -n argocd --server-side --force-conflicts \
-    -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml >/dev/null
+    -f "https://raw.githubusercontent.com/argoproj/argo-cd/${argocd_version}/manifests/install.yaml" >/dev/null
   "${KUBECTL[@]}" -n argocd rollout status deployment/argocd-server --timeout=300s
   "${KUBECTL[@]}" apply -f "$ROOT/deploy/argocd/local.yaml"
   log "관리자 비밀번호: $("${KUBECTL[@]}" -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
