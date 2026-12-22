@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fields, readResources } from './rendered-manifest.ts';
@@ -147,6 +147,7 @@ const scan = scanWith(lineScanStep);
 const scanObjects = scanWith(objectScanStep);
 
 const fakeSecret = `ghp_${Array.from({ length: 36 }, (_, index) => ((index * 7) % 36).toString(36)).join('')}`;
+const visiblePartOfSecret = fakeSecret.slice(0, 'ghp_'.length + 1);
 const leak = write('leak.txt', `${fakeSecret}\n`);
 const ignoreLeakOfLastCommit: Change = (dir) =>
   write('.gitleaksignore', `${gitIn(dir)('rev-parse', 'HEAD')}:leak.txt:github-pat:1\n`)(dir);
@@ -242,7 +243,7 @@ describe('Scan for secrets 단계의 명령', () => {
         const found = foundIn.includes(range);
         const { exitCode, output } = scan(dir, ranges[range]);
         expect(output).toMatch(/[1-9]\d* commits scanned/);
-        expect(output).not.toContain(fakeSecret);
+        expect(output).not.toContain(visiblePartOfSecret);
         expect(output.includes(leakedFile)).toBe(found);
         expect(exitCode).toBe(found ? 1 : 0);
       });
@@ -324,6 +325,14 @@ const objectFingerprint = (dir: string, revision: string): string => {
 };
 const ignoreMessageOfLastCommit: Change = (dir) => write('.gitleaksignore', `${objectFingerprint(dir, 'HEAD')}\n`)(dir);
 
+const bytesOf = (dir: string, objects: readonly string[]): number =>
+  objects.reduce((sum, object) => sum + Number(gitIn(dir)('cat-file', '-s', object)), 0);
+const pathWith = (command: string, script: string): string => {
+  const bin = mkdtempSync(join(workDir, 'bin-'));
+  writeFileSync(join(bin, command), `#!/bin/bash\n${script}\nPATH='${env.PATH}' exec ${command} "$@"\n`, { mode: 0o755 });
+  return `${bin}:${env.PATH}`;
+};
+
 type ObjectHistory = {
   readonly name: string;
   readonly origin: string;
@@ -398,7 +407,7 @@ describe('Scan commit and tag objects for secrets 단계의 명령', () => {
         const { exitCode, output } = scanObjects(dir, ranges[range]);
         const found = foundIn.includes(range) && leakedIn !== undefined ? [objectFingerprint(origin, leakedIn)] : [];
         expect([...output.matchAll(/^Fingerprint: (.+)$/gm)].map(([, fingerprint]) => fingerprint)).toEqual(found);
-        expect(output).not.toContain(fakeSecret);
+        expect(output).not.toContain(visiblePartOfSecret);
         expect(output).toContain(found.length > 0 ? `leaks found: ${found.length}` : 'no leaks found');
         expect(exitCode).toBe(found.length > 0 ? 1 : 0);
       });
@@ -412,16 +421,15 @@ describe('Scan commit and tag objects for secrets 단계의 명령', () => {
       commit: git('rev-list', commit).split('\n'),
       all: [...git('rev-list', '--all').split('\n'), git('rev-parse', 'v2')],
     }[range];
-    const bytes = objects.reduce((sum, object) => sum + Number(git('cat-file', '-s', object)), 0);
     const { exitCode, output } = scanObjects(dir, { commit, all: '--all' }[range]);
-    expect(output).toContain(`scanned ~${bytes} bytes`);
+    expect(output).toContain(`scanned ~${bytesOf(dir, objects)} bytes`);
     expect(exitCode).toBe(0);
   });
 
-  test('여러 조각으로 나눠 읽는 긴 메시지도 바이트 수가 맞는다', () => {
+  test('여러 조각으로 나눠 읽는 긴 메시지도 끝까지 읽는다', () => {
     const { dir, commit } = checkOut(createOrigin('work', [saying('긴 메시지\n'.repeat(8_000))]), 'push');
     const { exitCode, output } = scanObjects(dir, commit);
-    expect(output).toContain('no leaks found');
+    expect(output).toContain(`scanned ~${bytesOf(dir, gitIn(dir)('rev-list', commit).split('\n'))} bytes`);
     expect(exitCode).toBe(0);
   });
 
@@ -432,13 +440,17 @@ describe('Scan commit and tag objects for secrets 단계의 명령', () => {
     expect(exitCode).toBe(128);
   });
 
-  test('gitleaks가 객체 하나를 읽지 않고 0으로 끝나도 실패한다', () => {
-    const bin = join(workDir, 'bin');
-    mkdirSync(bin);
-    const skipOneObject = `#!/bin/bash\nrm "$(ls | head -n 1)"\nPATH='${env.PATH}' exec gitleaks "$@"\n`;
-    writeFileSync(join(bin, 'gitleaks'), skipOneObject, { mode: 0o755 });
+  test('git이 객체를 꺼내지 못하면 실패한다', () => {
     const { dir, commit } = checkOut(createOrigin('work', []), 'push');
-    const { exitCode, output } = scanObjects(dir, commit, `${bin}:${env.PATH}`);
+    const path = pathWith('git', 'if [ "$1" = cat-file ]; then exit 128; fi');
+    const { exitCode, output } = scanObjects(dir, commit, path);
+    expect(output).not.toContain('scanned');
+    expect(exitCode).toBe(128);
+  });
+
+  test('gitleaks가 객체 하나를 읽지 않고 0으로 끝나도 실패한다', () => {
+    const { dir, commit } = checkOut(createOrigin('work', []), 'push');
+    const { exitCode, output } = scanObjects(dir, commit, pathWith('gitleaks', 'rm "$(ls | head -n 1)"'));
     expect(output).toContain('no leaks found');
     expect(output).toContain('다 읽지 않았다');
     expect(exitCode).toBe(1);
