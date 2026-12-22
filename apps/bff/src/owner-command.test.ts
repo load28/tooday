@@ -66,6 +66,7 @@ const canLogIn = async (user: string): Promise<unknown[]> => {
 const dropRoles = async () => {
   const db = await ownerDatabase();
   for (const role of [leaked, current, MASTER]) {
+    await sql`select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = ${role}`.execute(db);
     await sql`
       do $$ begin
         drop owned by ${sql.id(role)};
@@ -243,9 +244,14 @@ describe('소유자 운영 명령', () => {
       const blocked = run(['block-app-login', leaked]);
       await untilNologinWaits();
       const newcomer = await connectAs(leaked, 'leaked');
-      await expect(holdPasswordChange(newcomer)).rejects.toThrow();
+      const newcomerEnded = holdPasswordChange(newcomer).then(
+        () => false,
+        () => true,
+      );
+      const endedInTime = await Promise.race([newcomerEnded, Bun.sleep(10_000).then(() => false)]);
       await notOurs.query('commit');
       await notOurs.end();
+      expect(endedInTime).toBe(true);
       expect(await blocked).toMatchObject({ exitCode: 0 });
       expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
     }, 20_000);
