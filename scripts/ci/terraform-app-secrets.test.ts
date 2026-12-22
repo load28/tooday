@@ -13,7 +13,9 @@ beforeAll(async () => {
     stdout: 'pipe',
   });
   state = await new Response(terraform.stdout).text();
-  if ((await terraform.exited) !== 0) throw new Error(state);
+  if ((await terraform.exited) === 0) return;
+  const errors = state.split('\n').filter((line) => line.includes('"@level":"error"'));
+  throw new Error(errors.join('\n'));
 }, 300_000);
 
 const token = (length: number) => expect.stringMatching(new RegExp(`^[0-9A-Za-z]{${length}}$`));

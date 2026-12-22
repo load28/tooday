@@ -103,7 +103,13 @@ describe('소유자 운영 명령', () => {
       const { exitCode, logs } = await run(['audit-events', id]);
       expect(logs).toEqual([
         { level: 'info', message: 'audit_event', occurredAt: '1970-01-01T00:00:01.000Z', event: 'auth_signup', requestId: null },
-        { level: 'info', message: 'audit_event', occurredAt: '1970-01-01T00:00:02.000Z', event: 'auth_logout_all', requestId: 'r2' },
+        {
+          level: 'info',
+          message: 'audit_event',
+          occurredAt: '1970-01-01T00:00:02.000Z',
+          event: 'auth_logout_all',
+          requestId: 'r2',
+        },
         { level: 'warn', message: 'audit_events_read_by_operator', category: 'security', userId: USER, count: 2 },
       ]);
       expect(exitCode).toBe(0);
@@ -211,7 +217,9 @@ describe('소유자 운영 명령', () => {
       const attacker = await connectAs(leaked, 'leaked');
       const { rows } = await attacker.query<{ pid: number }>('select pg_backend_pid() as pid');
       const signal = async (name: 'STOP' | 'CONT') =>
-        sql`copy (select 1) to program ${sql.lit(`cat > /dev/null; kill -${name} ${rows[0]?.pid}`)}`.execute(await ownerDatabase());
+        sql`copy (select 1) to program ${sql.lit(`cat > /dev/null; kill -${name} ${rows[0]?.pid}`)}`.execute(
+          await ownerDatabase(),
+        );
       await signal('STOP');
       try {
         expect(await run(['drop-app-login', leaked])).toMatchObject({

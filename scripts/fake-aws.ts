@@ -75,14 +75,23 @@ const encryption = xmlOf({
 const replicationGroup = (id: string): string =>
   xml(
     'ReplicationGroup',
-    xmlOf({ ReplicationGroupId: id, Status: 'available', AutomaticFailover: 'enabled', MultiAZ: 'enabled', ClusterEnabled: false }) +
+    xmlOf({
+      ReplicationGroupId: id,
+      Status: 'available',
+      AutomaticFailover: 'enabled',
+      MultiAZ: 'enabled',
+      ClusterEnabled: false,
+    }) +
       encryption +
-      xml('MemberClusters', xml('ClusterId', `${id}-001`)) +
+      xml('MemberClusters', xml('ClusterId', `${id}-001`) + xml('ClusterId', `${id}-002`)) +
       xml('NodeGroups', xml('NodeGroup', xml('PrimaryEndpoint', xmlOf({ Address: redisHost, Port: 6379 })))),
   );
 
 const cacheCluster = (id: string): string =>
-  xml('CacheCluster', xmlOf({ CacheClusterId: id, CacheClusterStatus: 'available', Engine: 'redis', EngineVersion: '7.1.0' }) + encryption);
+  xml(
+    'CacheCluster',
+    xmlOf({ CacheClusterId: id, CacheClusterStatus: 'available', Engine: 'redis', EngineVersion: '7.1.0' }) + encryption,
+  );
 
 const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParams): Response => {
   const action = form.get('Action') ?? '';
@@ -90,8 +99,7 @@ const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParam
   const token = form.get('AuthToken');
   if (token !== null) tokens.push(token);
   if (action === 'CreateReplicationGroup') groups.add(id);
-  const answer = (result: string, status = 200) =>
-    new Response(result, { status, headers: { 'content-type': 'text/xml' } });
+  const answer = (result: string, status = 200) => new Response(result, { status, headers: { 'content-type': 'text/xml' } });
   const succeeded = (result: string) => answer(xml(`${action}Response`, xml(`${action}Result`, result)));
   switch (action) {
     case 'CreateReplicationGroup':
@@ -129,8 +137,7 @@ export const startFakeAws = () => {
   });
   return {
     url: `http://127.0.0.1:${server.port}`,
-    writesTo: (name: string): readonly string[] => 
-      secretWrites.filter((write) => write.name === name).map(({ value }) => value),
+    writesTo: (name: string): readonly string[] => secretWrites.filter((write) => write.name === name).map(({ value }) => value),
     redisTokens: redisTokens as readonly string[],
     stop: () => server.stop(true),
   };

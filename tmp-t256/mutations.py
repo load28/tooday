@@ -33,9 +33,9 @@ def one(i):
     t=time.time(); r=subprocess.run('bun test ./scripts/ci/terraform-app-secrets.test.ts',shell=True,cwd=w,capture_output=True,text=True); o=r.stdout+r.stderr
     fails=[x[:70] for x in re.findall(r'\(fail\) .*? > (.*?) \[',o)]
     msg=re.findall(r'"summary":"([^"]{0,120})"',o)
-    if n=='base' or not fails: open(f'/tmp/base{i}.txt','w').write(o[-3000:])
+    if n=='base' or not fails: open(f'/tmp/base{i}.txt','w').write(o[:9000])
     return f'{n}: exit {r.returncode} {time.time()-t:.0f}s {re.findall(r"(\d+) pass",o)} {re.findall(r"(\d+) fail",o)} {fails} {msg[:2] if r.returncode else ""}'
 shard,of=int(sys.argv[1]),int(sys.argv[2])
 with ThreadPoolExecutor(3) as e:
     for r in e.map(one,[i for i in range(len(M)) if i%of==shard]): print(r,flush=True)
-os.system('cat /tmp/base*.txt 2>/dev/null | cut -c1-600')
+os.system('cat /tmp/base*.txt 2>/dev/null | cut -c1-6000')

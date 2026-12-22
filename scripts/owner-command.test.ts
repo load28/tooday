@@ -70,7 +70,10 @@ esac
     const { exitCode, stdout } = Bun.spawnSync([process.execPath, join(import.meta.dir, 'owner-command.ts'), ...args], {
       env: { PATH: `${work}:${process.env.PATH}`, FAIL },
     });
-    const verbs = readFileSync(calls, 'utf8').trim().split('\n').map((call) => call.split(' ')[2]);
+    const verbs = readFileSync(calls, 'utf8')
+      .trim()
+      .split('\n')
+      .map((call) => call.split(' ')[2]);
     return { exitCode, stdout: stdout.toString(), verbs };
   };
 
