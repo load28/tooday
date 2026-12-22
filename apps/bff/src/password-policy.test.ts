@@ -138,7 +138,7 @@ describe('가입 — 흔한 비밀번호 차단 (T052 A)', () => {
 describe('로그인 — 정책을 적용하지 않는다 (T052 A)', () => {
   it('정책 도입 전에 흔한 비밀번호로 가입한 기존 사용자는 그대로 로그인된다', async () => {
     const { app, users } = setup();
-    await users.create({ email: 'legacy@tooday.app', password: 'password1', name: '기존' });
+    await users.create({ email: 'legacy@tooday.app', password: 'password1', name: '기존', requestId: null });
     const res = await app.request(`${TRPC_ENDPOINT}/auth.login`, post({ email: 'legacy@tooday.app', password: 'password1' }));
     expect(res.status).toBe(200);
   });

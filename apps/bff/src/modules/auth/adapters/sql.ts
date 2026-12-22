@@ -5,12 +5,14 @@ import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
 import type {
   CreateUserInput,
+  DeleteAccountInput,
   RefreshToken,
   RefreshTokenStore,
   ReplacedPassword,
   ReplacePasswordInput,
   RotateHooks,
   SessionCutoff,
+  SetSessionsValidAfterInput,
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
@@ -22,6 +24,7 @@ import {
   rotatedRefreshToken,
 } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
+import { withAuditEvent } from '#bff/platform/db/audit';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -41,18 +44,22 @@ export class SqlUserStore implements UserStore {
     private readonly hasher: PasswordHasher = unboundedPasswordHasher,
   ) {}
 
-  async create({ email, password, name }: CreateUserInput): Promise<User> {
+  async create({ email, password, name, requestId }: CreateUserInput): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
     const existing = await this.db.selectFrom('users').select('id').where('email', '=', normalizedEmail).executeTakeFirst();
     if (existing) {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
     }
     const user: User = { id: newId(), email: normalizedEmail, name };
+    const passwordHash = await this.hasher.hash(password);
     try {
-      await this.db
-        .insertInto('users')
-        .values({ ...user, password_hash: await this.hasher.hash(password), sessions_valid_after: null })
-        .execute();
+      await withAuditEvent(this.db, { event: 'auth_signup', userId: user.id, requestId }, (tx) =>
+        tx
+          .insertInto('users')
+          .values({ ...user, password_hash: passwordHash, sessions_valid_after: null })
+          .returning('id')
+          .executeTakeFirst(),
+      );
     } catch (error) {
       // T066: 같은 이메일 동시 가입 — 둘 다 위 조회를 통과하면 늦은 쪽이 유니크 제약에 걸린다. 500 대신 EMAIL_TAKEN.
       if (isUniqueViolation(error)) throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
@@ -93,27 +100,30 @@ export class SqlUserStore implements UserStore {
     return row !== undefined;
   }
 
-  async replacePassword({ verified: { userId, version }, newPassword }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
+  async replacePassword({
+    verified: { userId, version },
+    newPassword,
+    requestId,
+  }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
-    const updated = await this.db
-      .updateTable('users')
-      .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000) })
-      .where('id', '=', userId)
-      .where(passwordVersion, '=', version)
-      .returning(passwordVersion.as('version'))
-      .executeTakeFirst();
+    const updated = await withAuditEvent(this.db, { event: 'auth_password_changed', userId, requestId }, (tx) =>
+      tx
+        .updateTable('users')
+        .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000) })
+        .where('id', '=', userId)
+        .where(passwordVersion, '=', version)
+        .returning(passwordVersion.as('version'))
+        .executeTakeFirst(),
+    );
     return updated ? { verified: { userId, version: updated.version }, validAfterSeconds } : null;
   }
 
-  async deleteAccount({ userId, version }: VerifiedPassword): Promise<boolean> {
+  async deleteAccount({ verified: { userId, version }, requestId }: DeleteAccountInput): Promise<boolean> {
     // tasks·projects·sync_counters·refresh_tokens는 users FK on delete cascade로 함께 지워진다.
-    const deleted = await this.db
-      .deleteFrom('users')
-      .where('id', '=', userId)
-      .where(passwordVersion, '=', version)
-      .returning('id')
-      .executeTakeFirst();
+    const deleted = await withAuditEvent(this.db, { event: 'auth_account_deleted', userId, requestId }, (tx) =>
+      tx.deleteFrom('users').where('id', '=', userId).where(passwordVersion, '=', version).returning('id').executeTakeFirst(),
+    );
     return deleted !== undefined;
   }
 
@@ -124,12 +134,15 @@ export class SqlUserStore implements UserStore {
     return { exists: true, validAfterSeconds: at ? Math.floor(at.getTime() / 1000) : null };
   }
 
-  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
-    await this.db
-      .updateTable('users')
-      .set({ sessions_valid_after: new Date(validAfterSeconds * 1000) })
-      .where('id', '=', userId)
-      .execute();
+  async setSessionsValidAfter({ userId, validAfterSeconds, event, requestId }: SetSessionsValidAfterInput): Promise<void> {
+    await withAuditEvent(this.db, { event, userId, requestId }, (tx) =>
+      tx
+        .updateTable('users')
+        .set({ sessions_valid_after: new Date(validAfterSeconds * 1000) })
+        .where('id', '=', userId)
+        .returning('id')
+        .executeTakeFirst(),
+    );
   }
 }
 

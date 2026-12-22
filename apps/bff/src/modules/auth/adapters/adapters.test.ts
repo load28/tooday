@@ -3,12 +3,14 @@ import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
-import { testDatabase } from '#bff/platform/db/testing';
+import type { AuditEvent } from '#bff/platform/db/audit';
+import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 interface Stores {
   users: UserStore;
   refreshTokens: RefreshTokenStore;
+  auditEvents: () => Promise<AuditEvent[]>;
 }
 
 interface Implementation {
@@ -24,10 +26,14 @@ interface Implementation {
 const IMPLEMENTATIONS: Implementation[] = [
   {
     name: 'memory',
-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => ({
-      users: new InMemoryUserStore(hasher),
-      refreshTokens: new InMemoryRefreshTokenStore({ idleTtlMs, absoluteTtlMs, reuseGraceMs }),
-    }),
+    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
+      const users = new InMemoryUserStore(hasher);
+      return {
+        users,
+        refreshTokens: new InMemoryRefreshTokenStore({ idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+        auditEvents: async () => users.auditEvents,
+      };
+    },
   },
   {
     name: 'sql(postgres)',
@@ -36,12 +42,13 @@ const IMPLEMENTATIONS: Implementation[] = [
       return {
         users: new SqlUserStore(db, hasher),
         refreshTokens: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+        auditEvents: () => storedAuditEvents(db),
       };
     },
   },
 ];
 
-const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어' };
+const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 const NEW_PASSWORD = 'new-password-1';
 const THIRD_PASSWORD = 'new-password-2';
@@ -69,7 +76,7 @@ async function verifiedPassword(users: UserStore, userId: string, password = INP
 }
 
 async function replaced(users: UserStore, verified: VerifiedPassword, newPassword: string) {
-  const result = await users.replacePassword({ verified, newPassword });
+  const result = await users.replacePassword({ verified, newPassword, requestId: null });
   if (!result) throw new Error('비밀번호 교체가 거절됐다');
   return result;
 }
@@ -442,7 +449,9 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const verified = await verifiedPassword(users, user.id);
         hook.onHash = () => Promise.reject(new Error('hash down'));
 
-        await expect(users.replacePassword({ verified, newPassword: NEW_PASSWORD })).rejects.toThrow('hash down');
+        await expect(users.replacePassword({ verified, newPassword: NEW_PASSWORD, requestId: null })).rejects.toThrow(
+          'hash down',
+        );
 
         expect(await users.isPasswordCurrent(verified)).toBe(true);
         expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
@@ -457,12 +466,12 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const { verified, validAfterSeconds } = await replaced(users, old, NEW_PASSWORD);
 
         expect(await users.isPasswordCurrent(old)).toBe(false);
-        expect(await users.replacePassword({ verified: old, newPassword: THIRD_PASSWORD })).toBeNull();
-        expect(await users.deleteAccount(old)).toBe(false);
+        expect(await users.replacePassword({ verified: old, newPassword: THIRD_PASSWORD, requestId: null })).toBeNull();
+        expect(await users.deleteAccount({ verified: old, requestId: null })).toBe(false);
         expect(await users.isPasswordCurrent(verified)).toBe(true);
         expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).toEqual(verified);
         expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds });
-        expect(await users.deleteAccount(verified)).toBe(true);
+        expect(await users.deleteAccount({ verified, requestId: null })).toBe(true);
       });
 
       it('비밀번호를 확인하는 동안 바뀌면, 확인 결과는 확인한 옛 비밀번호의 것이라 더는 유효하지 않다', async () => {
@@ -500,7 +509,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         };
         try {
           setSystemTime(new Date(start));
-          expect(await users.replacePassword({ verified, newPassword: THIRD_PASSWORD })).toBeNull();
+          expect(await users.replacePassword({ verified, newPassword: THIRD_PASSWORD, requestId: null })).toBeNull();
         } finally {
           setSystemTime();
         }
@@ -518,11 +527,11 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const missing = { ...verified, userId: MISSING_ID };
 
         expect(await users.isPasswordCurrent(missing)).toBe(false);
-        expect(await users.replacePassword({ verified: missing, newPassword: NEW_PASSWORD })).toBeNull();
-        expect(await users.deleteAccount(missing)).toBe(false);
+        expect(await users.replacePassword({ verified: missing, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
+        expect(await users.deleteAccount({ verified: missing, requestId: null })).toBe(false);
         expect(await users.isPasswordCurrent(verified)).toBe(true);
-        hook.onHash = () => users.deleteAccount(verified);
-        expect(await users.replacePassword({ verified, newPassword: NEW_PASSWORD })).toBeNull();
+        hook.onHash = () => users.deleteAccount({ verified, requestId: null });
+        expect(await users.replacePassword({ verified, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
         expect(await users.isPasswordCurrent(verified)).toBe(false);
       });
 
@@ -535,8 +544,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
         expect(mine.version).not.toBe((await verifiedPassword(users, other.id)).version);
         expect(await users.isPasswordCurrent(forged)).toBe(false);
-        expect(await users.replacePassword({ verified: forged, newPassword: NEW_PASSWORD })).toBeNull();
-        expect(await users.deleteAccount(forged)).toBe(false);
+        expect(await users.replacePassword({ verified: forged, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
+        expect(await users.deleteAccount({ verified: forged, requestId: null })).toBe(false);
         expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).not.toBeNull();
       });
 
@@ -556,8 +565,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const { users } = await make(LONG);
         const user = await users.create(INPUT);
         const verified = await verifiedPassword(users, user.id);
-        expect(await users.deleteAccount(verified)).toBe(true);
-        expect(await users.deleteAccount(verified)).toBe(false);
+        expect(await users.deleteAccount({ verified, requestId: null })).toBe(true);
+        expect(await users.deleteAccount({ verified, requestId: null })).toBe(false);
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
         expect((await users.create(INPUT)).email).toBe(INPUT.email);
       });
@@ -570,12 +579,62 @@ for (const { name, make } of IMPLEMENTATIONS) {
           exists: false,
           validAfterSeconds: null,
         });
-        await users.setSessionsValidAfter(user.id, 1_700_000_000);
+        await users.setSessionsValidAfter({
+          userId: user.id,
+          validAfterSeconds: 1_700_000_000,
+          event: 'auth_logout_all',
+          requestId: null,
+        });
         expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
 
         const issued = await refreshTokens.issue(user.id);
         const rotated = await refreshTokens.rotate(issued.token);
         expect(rotated?.sessionCreatedAt).toBe(issued.sessionCreatedAt);
+      });
+
+      it('users를 바꾼 쓰기마다 감사 기록이 하나씩 남고, 계정을 지운 뒤에도 그대로다', async () => {
+        const { users, auditEvents } = await make(LONG);
+        const { id: userId } = await users.create(INPUT);
+        const cutoffEvents = ['auth_logout_all', 'auth_sessions_revoked_by_operator', 'auth_account_delete_started'] as const;
+        for (const event of cutoffEvents) {
+          await users.setSessionsValidAfter({ userId, validAfterSeconds: 1_700_000_000, event, requestId: `req-${event}` });
+        }
+        const old = await verifiedPassword(users, userId);
+        const changed = await users.replacePassword({ verified: old, newPassword: NEW_PASSWORD, requestId: 'req-change' });
+        if (!changed) throw new Error('비밀번호 교체가 거절됐다');
+        expect(await users.deleteAccount({ verified: changed.verified, requestId: null })).toBe(true);
+
+        expect(await auditEvents()).toEqual([
+          { event: 'auth_signup', userId, requestId: 'req-signup' },
+          ...cutoffEvents.map((event) => ({ event, userId, requestId: `req-${event}` })),
+          { event: 'auth_password_changed', userId, requestId: 'req-change' },
+          { event: 'auth_account_deleted', userId, requestId: null },
+        ]);
+      });
+
+      it('users를 바꾸지 않은 쓰기는 감사 기록을 남기지 않는다', async () => {
+        const { users, auditEvents } = await make(LONG);
+        const signups = await Promise.allSettled([users.create(INPUT), users.create(INPUT), users.create(INPUT)]);
+        expect(signups.filter((signup) => signup.status === 'fulfilled')).toHaveLength(1);
+        await expect(users.create(INPUT)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
+        const [signedUp, ...rest] = await auditEvents();
+        expect(signedUp).toMatchObject({ event: 'auth_signup', requestId: 'req-signup' });
+        expect(rest).toEqual([]);
+
+        const stale = { userId: signedUp?.userId ?? '', version: 'stale' };
+        const missing = { userId: MISSING_ID, version: 'stale' };
+        for (const verified of [stale, missing]) {
+          expect(await users.replacePassword({ verified, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
+          expect(await users.deleteAccount({ verified, requestId: null })).toBe(false);
+        }
+        await users.setSessionsValidAfter({
+          userId: MISSING_ID,
+          validAfterSeconds: 1_700_000_000,
+          event: 'auth_logout_all',
+          requestId: null,
+        });
+
+        expect(await auditEvents()).toEqual([{ event: 'auth_signup', userId: signedUp?.userId ?? '', requestId: 'req-signup' }]);
       });
     });
   });

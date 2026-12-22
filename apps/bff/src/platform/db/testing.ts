@@ -1,7 +1,8 @@
 import { afterAll } from 'bun:test';
-import type { Kysely } from 'kysely';
+import type { Kysely, RawBuilder } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
+import type { AuditEvent } from '#bff/platform/db/audit';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
@@ -79,26 +80,50 @@ export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
     return createPostgresDatabase({ url, poolSize: 10, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
   })();
   const db = await shared;
-  await sql`truncate table tasks, projects, refresh_tokens, users cascade`.execute(db);
+  await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(db);
   return db;
 }
 
-export async function withFailingUserUpdate<T>(
+export async function storedAuditEvents(db: Kysely<DatabaseSchema>): Promise<AuditEvent[]> {
+  return db
+    .selectFrom('audit_events')
+    .select(['event', 'user_id as userId', 'request_id as requestId'])
+    .orderBy('occurred_at')
+    .execute();
+}
+
+async function withFailingTrigger<T>(
+  db: Kysely<DatabaseSchema>,
+  { trigger, message }: { trigger: RawBuilder<unknown>; message: string },
+  run: () => Promise<T>,
+): Promise<T> {
+  await sql`
+    create function fail_write() returns trigger language plpgsql
+    as $$ begin raise exception ${sql.lit(message)}; end $$
+  `.execute(db);
+  try {
+    await sql`create ${trigger} for each row execute function fail_write()`.execute(db);
+    return await run();
+  } finally {
+    await sql`drop function fail_write() cascade`.execute(db);
+  }
+}
+
+export function withFailingUserUpdate<T>(
   db: Kysely<DatabaseSchema>,
   column: 'password_hash' | 'sessions_valid_after',
   run: () => Promise<T>,
 ): Promise<T> {
-  await sql`
-    create function fail_user_update() returns trigger language plpgsql
-    as $$ begin raise exception 'injected users update failure'; end $$
-  `.execute(db);
-  try {
-    await sql`
-      create trigger fail_user_update before update of ${sql.ref(column)} on users
-      for each row execute function fail_user_update()
-    `.execute(db);
-    return await run();
-  } finally {
-    await sql`drop function fail_user_update() cascade`.execute(db);
-  }
+  const trigger = sql`trigger fail_write before update of ${sql.ref(column)} on users`;
+  return withFailingTrigger(db, { trigger, message: 'injected users update failure' }, run);
+}
+
+export function withFailingAuditInsert<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
+  const trigger = sql`trigger fail_write before insert on audit_events`;
+  return withFailingTrigger(db, { trigger, message: 'injected audit insert failure' }, run);
+}
+
+export function withFailingUserCommit<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
+  const trigger = sql`constraint trigger fail_write after insert or update or delete on users deferrable initially deferred`;
+  return withFailingTrigger(db, { trigger, message: 'injected commit failure' }, run);
 }

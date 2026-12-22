@@ -96,7 +96,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 - **운영 로그의 위치**: CloudWatch Logs의 로그 그룹 하나에 120일 동안 있다. 그룹 이름은 `deploy/terraform`에서 `terraform output -raw container_log_group`이 알려 준다. BFF의 스트림 이름은 `tooday.<Pod 이름>.bff`이다. Pod 이름이 `bff-migrate-`로 시작하는 스트림은 마이그레이션이다.
   무엇이 모이고 무엇이 빠지는지는 [배포 문서의 "컨테이너 로그"](../operations/deployment.md#컨테이너-로그-t239)에 있다.
 - **로컬 kind의 로그**: 모으지 않는다. `kubectl logs -n tooday -l app.kubernetes.io/name=bff --tail=-1 > bff.log`로 파일을 만들어 아래 `jq` 예를 쓴다.
-- **운영자 도구의 기록은 로그 그룹에 없다.** 2.1·2.2의 `kubectl exec` 명령이 찍는 줄(`auth_sessions_revoked_by_operator`, `auth_all_sessions_revoked_by_operator`와 실패 로그)은 실행한 터미널에만 나온다. 실행한 사람이 그 출력을 사고 이슈에 남긴다.
+- **운영자 도구의 기록은 로그 그룹에 없다.** 2.1·2.2의 `kubectl exec` 명령이 찍는 줄(`auth_sessions_revoked_by_operator`, `auth_all_sessions_revoked_by_operator`와 실패 로그)은 실행한 터미널에만 나온다. 실행한 사람이 그 출력을 사고 이슈에 남긴다. 2.1이 세션 무효화 시각을 바꾼 사실은 `audit_events`에도 남고, 2.2는 터미널에만 나온다.
 
 | 이벤트 | 의미 | 주요 필드 |
 | --- | --- | --- |
@@ -181,6 +181,36 @@ jq -r 'select(.message == "auth_login_failed") | .ip' bff.log | sort | uniq -c |
 ```
 
 - 한 요청의 전체 흐름은 `requestId`(응답 헤더 `X-Request-Id`)로 일반 로그와 이어서 본다.
+
+### 감사 기록 (`audit_events`)
+
+계정을 바꾼 사실은 PostgreSQL의 표 `audit_events`에도 남는다(T246). 바꾼 행과 한 트랜잭션으로 커밋되므로, 요청이 그 뒤에 500으로 끝나거나 로그가 모이지 않아도 있다.
+계정이 언제 바뀌었는지는 이 표로 본다. 이 표에는 IP, 이메일, 이름, 세션 id가 없다.
+
+IP는 같은 `request_id`의 보안 이벤트 줄에 있다(로그 120일). 요청이 그 줄을 찍기 전에 실패했으면 BFF 로그에는 IP가 없다. 이때는 [ALB 액세스 로그](../operations/deployment.md#alb-액세스-로그)(92일)에서 시각과 경로로 찾는다.
+ALB 로그에는 요청 id가 없고 빠지는 줄이 있을 수 있어, 같은 때 같은 경로의 요청이 여럿이면 하나로 좁히지 못할 수 있다. 두 기간이 지나면 어디서 온 요청인지 알 수 없다.
+
+| `event` | DB에서 바뀐 것 |
+| --- | --- |
+| `auth_signup` | 가입해 계정이 생겼다 |
+| `auth_password_changed` | 비밀번호와 세션 무효화 시각이 바뀌었다 |
+| `auth_logout_all` | 모든 기기에서 로그아웃해 세션 무효화 시각이 바뀌었다 |
+| `auth_account_delete_started` | 계정 삭제가 세션을 끊으려고 세션 무효화 시각을 바꿨다. 로그에는 없는 이름이다 |
+| `auth_account_deleted` | 계정과 데이터가 지워졌다. 앞에 `request_id`가 같은 `auth_account_delete_started`가 있다. 그 행만 있고 이 행이 없으면 삭제는 거절됐거나 실패했고 계정이 남아 있다 |
+| `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)가 세션 무효화 시각을 바꿨다. `request_id`는 비어 있고 누가 실행했는지는 남지 않는다 |
+
+한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다.
+
+```sql
+select occurred_at, event, request_id from audit_events where user_id = '<USER_ID>' order by occurred_at;
+```
+
+- 행이 없다고 바뀌지 않은 것은 아니다. T246 배포가 끝나기 전과 옛 이미지로 되돌린 동안의 변경은 행이 없으니 위 로그(120일)의 보안 이벤트에서 찾는다. 그 변경이 요청 도중 500으로 끝났으면 로그에도 없을 수 있다.
+- 행은 DB의 변경이 커밋됐다는 뜻이다. 요청이 성공했다거나 Redis의 세션까지 지워졌다는 뜻은 아니다.
+- 로그인, 리프레시 재사용, 전체 폐기(2.2)는 `users`를 바꾸지 않으므로 여기 없다. 로그에서 찾는다.
+- `request_id`는 형식이 맞으면 클라이언트가 보낸 값을 그대로 쓴다. 유일하다는 보장이 없으니 시각과 함께 본다.
+- 보존 기간은 1년이다. 지난 행을 지우는 작업은 아직 없다(T248에서 만든다).
+- 앱의 DB 계정이 이 표의 소유자라 행을 고치거나 지울 수 있다. DB 비밀번호가 샜다면 이 표도 그대로 믿지 않는다.
 
 **대응 기준 예**
 

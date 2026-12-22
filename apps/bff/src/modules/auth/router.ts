@@ -25,6 +25,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
+import type { SessionCutoffEvent } from '#bff/platform/security-events';
 import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
 
 export interface AuthRouterDeps {
@@ -57,8 +58,11 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     return verified;
   };
 
-  const endAllSessions = async (ctx: { userId: string; sseConnections: SseConnectionRegistry }): Promise<void> => {
-    await endUserSessions({ users, refreshTokens, userId: ctx.userId });
+  const endAllSessions = async (
+    ctx: { userId: string; requestId: string | null; sseConnections: SseConnectionRegistry },
+    event: SessionCutoffEvent,
+  ): Promise<void> => {
+    await endUserSessions({ users, refreshTokens, userId: ctx.userId, event, requestId: ctx.requestId });
     ctx.sseConnections.closeAllForUser(ctx.userId);
   };
 
@@ -85,7 +89,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       await ctx.rateLimit('signupIp', rateLimitIpSubject(ctx.clientIp), 'auth.signup');
       // 흔한 비밀번호·이메일 로컬파트와 같은 비밀번호는 해시 전에 거른다(T052 A)
       assertPasswordAllowed({ password: input.password, email: input.email });
-      const user = await users.create(input);
+      const user = await users.create({ ...input, requestId: ctx.requestId });
       ctx.securityEvent('auth_signup', { userId: user.id, emailHash: hashEmail(input.email) });
       const tokens = await tokenPairFor(await refreshTokens.issue(user.id));
       ctx.setAuthCookies(tokens);
@@ -167,7 +171,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         const current = await findUserById(ctx.userId);
         assertPasswordAllowed({ password: input.newPassword, email: current?.email ?? null });
         // 절삭한 시각을 비밀번호와 함께 저장한 뒤 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
-        const replaced = await users.replacePassword({ verified, newPassword: input.newPassword });
+        const replaced = await users.replacePassword({ verified, newPassword: input.newPassword, requestId: ctx.requestId });
         if (!replaced) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
         await refreshTokens.revokeAllForUser(ctx.userId);
         ctx.sseConnections.closeAllForUser(ctx.userId);
@@ -184,7 +188,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
 
     /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {
-      await endAllSessions(ctx);
+      await endAllSessions(ctx, 'auth_logout_all');
       ctx.clearAuthCookies();
       ctx.securityEvent('auth_logout_all', { userId: ctx.userId });
       return { ok: true };
@@ -196,8 +200,9 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
      */
     deleteAccount: protectedProcedure.input(deleteAccountRequestSchema).mutation(async ({ ctx, input }): Promise<OkResponse> => {
       const verified = await reauthenticate(ctx, input.password, 'auth.deleteAccount');
-      await endAllSessions(ctx);
-      if (!(await users.deleteAccount(verified))) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+      await endAllSessions(ctx, 'auth_account_delete_started');
+      const deleted = await users.deleteAccount({ verified, requestId: ctx.requestId });
+      if (!deleted) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
       ctx.clearAuthCookies();
       // 삭제 뒤에도 userId만 남긴다(이메일 등 개인정보는 남기지 않는다)
       ctx.securityEvent('auth_account_deleted', { userId: ctx.userId });

@@ -2,9 +2,11 @@ import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import type {
   CreateUserInput,
+  DeleteAccountInput,
   ReplacedPassword,
   ReplacePasswordInput,
   SessionCutoff,
+  SetSessionsValidAfterInput,
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
@@ -269,9 +271,9 @@ export class CachedSessionCutoffUserStore implements UserStore {
     return replaced;
   }
 
-  async deleteAccount(verified: VerifiedPassword): Promise<boolean> {
-    const deleted = await this.inner.deleteAccount(verified);
-    if (deleted) await this.writeThrough(verified.userId, { exists: false, validAfterSeconds: null });
+  async deleteAccount(input: DeleteAccountInput): Promise<boolean> {
+    const deleted = await this.inner.deleteAccount(input);
+    if (deleted) await this.writeThrough(input.verified.userId, { exists: false, validAfterSeconds: null });
     return deleted;
   }
 
@@ -287,9 +289,9 @@ export class CachedSessionCutoffUserStore implements UserStore {
     return fresh;
   }
 
-  async setSessionsValidAfter(userId: string, validAfterSeconds: number): Promise<void> {
-    await this.inner.setSessionsValidAfter(userId, validAfterSeconds);
-    await this.writeThrough(userId, { exists: true, validAfterSeconds });
+  async setSessionsValidAfter(input: SetSessionsValidAfterInput): Promise<void> {
+    await this.inner.setSessionsValidAfter(input);
+    await this.writeThrough(input.userId, { exists: true, validAfterSeconds: input.validAfterSeconds });
   }
 
   private async writeThrough(userId: string, cutoff: SessionCutoff): Promise<void> {
