@@ -196,7 +196,7 @@ ALB 로그에는 요청 id가 없고 빠지는 줄이 있을 수 있어, 같은 
 | `auth_password_changed` | 비밀번호와 세션 무효화 시각이 바뀌었다 |
 | `auth_logout_all` | 모든 기기에서 로그아웃해 세션 무효화 시각이 바뀌었다 |
 | `auth_account_delete_started` | 계정 삭제가 세션을 끊으려고 세션 무효화 시각을 바꿨다. 로그에는 없는 이름이다 |
-| `auth_account_deleted` | 계정과 데이터가 지워졌다. 바로 앞의 `auth_account_delete_started`와 `request_id`가 같다. 이 줄이 없으면 삭제는 거절됐거나 실패했고 계정이 남아 있다 |
+| `auth_account_deleted` | 계정과 데이터가 지워졌다. 앞에 `request_id`가 같은 `auth_account_delete_started`가 있다. 그 행만 있고 이 행이 없으면 삭제는 거절됐거나 실패했고 계정이 남아 있다 |
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)가 세션 무효화 시각을 바꿨다. `request_id`는 비어 있고 누가 실행했는지는 남지 않는다 |
 
 한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다.
@@ -205,6 +205,7 @@ ALB 로그에는 요청 id가 없고 빠지는 줄이 있을 수 있어, 같은 
 select occurred_at, event, request_id from audit_events where user_id = '<USER_ID>' order by occurred_at;
 ```
 
+- 행이 없다고 바뀌지 않은 것은 아니다. T246 배포가 끝나기 전과 옛 이미지로 되돌린 동안의 변경은 행이 없으니 위 로그(120일)의 보안 이벤트에서 찾는다. 그 변경이 요청 도중 500으로 끝났으면 로그에도 없을 수 있다.
 - 행은 DB의 변경이 커밋됐다는 뜻이다. 요청이 성공했다거나 Redis의 세션까지 지워졌다는 뜻은 아니다.
 - 로그인, 리프레시 재사용, 전체 폐기(2.2)는 `users`를 바꾸지 않으므로 여기 없다. 로그에서 찾는다.
 - `request_id`는 형식이 맞으면 클라이언트가 보낸 값을 그대로 쓴다. 유일하다는 보장이 없으니 시각과 함께 본다.
