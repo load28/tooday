@@ -672,7 +672,7 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 ### Redis 토큰 회전 (T256)
 
 1. `deploy/terraform/variables.tf`의 `redis_auth_token_version` 기본값을 하나 올려 커밋하고 apply한다. 새 토큰이 `tooday/production/redis-auth`에 쓰이고 ElastiCache에 더해진다. 옛 토큰도 아직 통하므로 떠 있는 Pod는 그대로 돈다. 계획에 `bff`의 버전이 나오면 멈춘다(위 "Terraform 상태에 남는 비밀" 절).
-2. **새 토큰으로 Redis에 붙는지 확인한다.** `PONG`이 나와야 다음으로 간다. 떠 있는 Pod 안에서 토큰만 바꿔 붙어 본다. 토큰은 표준 입력으로 넘긴다. 명령의 인자에 적으면 셸 기록과 쿠버네티스 감사 로그에 남는다.
+2. **새 토큰으로 Redis에 붙는지 확인한다.** `PONG`이 나와야 다음으로 간다. 떠 있는 Pod 안에서 토큰만 바꿔 붙어 본다. 토큰은 표준 입력으로 넘긴다. 명령의 인자에 적으면 셸 기록과 쿠버네티스 감사 로그에 남는다. 이 명령은 로컬 kind에서 확인했고 ElastiCache에서는 확인하지 못했다.
    ```bash
    aws secretsmanager get-secret-value --secret-id tooday/production/redis-auth --query SecretString --output text |
      kubectl exec -i -n tooday deploy/bff -- bun -e '
