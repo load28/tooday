@@ -304,22 +304,5 @@ jobs:
       - name: Validate (terraform validate)
         run: terraform validate
 
-      - name: TEMP chart pin mutations
-        run: |
-          pin=../../scripts/ci/pinned-helm-charts.json
-          try() {
-            echo "=== $1"
-            sed -i "$3" "$2"
-            git diff --stat
-            code=0; terraform test -no-color -filter=tests/chart_versions.tftest.hcl > "$RUNNER_TEMP/out.txt" 2>&1 || code=$?
-            echo "exit=$code"; grep -E 'run ".*(fail|error)|^(Success|Failure)' "$RUNNER_TEMP/out.txt" || tail -40 "$RUNNER_TEMP/out.txt"
-            git checkout -q -- :/
-            git diff --exit-code
-          }
-          try baseline addons.tf ''
-          try pin-metrics-version "$pin" 's/"3.14.0"/"3.13.1"/'
-          try repository addons.tf 's#https://argoproj.github.io/argo-helm#https://charts.example.com#'
-          try chart-name addons.tf 's/chart      = "metrics-server"/chart      = "metrics-server-x"/'
-
       - name: Test (terraform test)
         run: terraform test
