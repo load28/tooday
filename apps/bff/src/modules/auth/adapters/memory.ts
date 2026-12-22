@@ -1,8 +1,16 @@
 import type { User } from '@tooday/shared';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
+import type {
+  CreateUserInput,
+  RefreshToken,
+  RefreshTokenStore,
+  RotateHooks,
+  SessionCutoff,
+  UserStore,
+} from '#bff/modules/auth/ports';
 import { isRefreshTokenExpired, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
+import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -59,9 +67,14 @@ export class InMemoryUserStore implements UserStore {
     return this.hasher.verify(password, record.passwordHash);
   }
 
-  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
+  async replacePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<SessionCutoff> {
+    const passwordHash = await this.hasher.hash(newPassword);
+    const validAfterSeconds = currentSessionCutoffSeconds();
     const record = this.byId.get(userId);
-    if (record) record.passwordHash = await this.hasher.hash(newPassword);
+    if (!record) return { exists: false, validAfterSeconds: null };
+    record.passwordHash = passwordHash;
+    record.sessionsValidAfter = validAfterSeconds;
+    return { exists: true, validAfterSeconds };
   }
 
   async deleteById(userId: string): Promise<boolean> {
@@ -72,7 +85,7 @@ export class InMemoryUserStore implements UserStore {
     return true;
   }
 
-  async getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }> {
+  async getSessionCutoff(userId: string): Promise<SessionCutoff> {
     const record = this.byId.get(userId);
     if (!record) return { exists: false, validAfterSeconds: null };
     return { exists: true, validAfterSeconds: record.sessionsValidAfter };
