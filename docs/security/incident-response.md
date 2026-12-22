@@ -60,7 +60,10 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
 - `block-app-login`은 급히 막는 것이다. 앱의 비밀이 그 계정을 가리키는 채로 다음 배포의 Job이 돌면 샌 비밀번호 그대로 다시 열린다. 그래서 1에서 다른 계정으로 옮긴다.
 - 두 계정이 모두 샜을 수 있으면 쓰지 않는 계정에 2를 먼저 하고 1로 간다. 그대로 옮기면 그 계정에 열려 있던 연결이 남는다.
 - `drop-app-login`은 앱의 비밀(`bff-secrets`)이 가리키는 계정이면 거절하고 아무것도 바꾸지 않는다. 지워도 다음 Job이 샌 비밀번호로 다시 만들기 때문이다. 1을 먼저 한다. 떠 있는 Pod가 어느 계정으로 붙어 있는지는 보지 않는다. 비밀만 바꾸고 재시작(회전의 4)을 하기 전에 지우면 떠 있는 Pod의 DB 연결이 끊긴다.
-- 명령이 실패하면(종료 코드 1) 로그 `owner_command_failed`의 `field_message`를 본다. 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다. `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
+- 명령이 실패하면(종료 코드 1) 로그 `owner_command_failed`의 `field_message`를 본다.
+  - `lock timeout`이나 `tuple concurrently updated`면 **로그인이 아직 열려 있다.** 샌 계정의 연결이 막는 것을 방해하는 중이다. 같은 명령을 바로 다시 돌린다.
+  - 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다.
+  - `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
 
 **소유자 운영 명령 (T257)**
 
@@ -78,8 +81,12 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
 - **1로 끝났는데 로그가 없으면** Pod가 5분 안에 뜨지 못해 지워졌거나, 명령은 됐는데 로그를 읽지 못한 것이다. 처음에 찍힌 Job 이름으로 `kubectl describe -n tooday <Job 이름>`에서 조건과 이벤트를 보고, `kubectl logs -n tooday <Job 이름>`을 다시 부른다. 세 명령 모두 다시 돌려도 된다. 이미 지운 계정이면 `role … does not exist`로 끝난다.
 - **배포된 이미지가 T257 전이면**(되돌린 배포) Job이 `Module not found`로 끝나고 DB는 그대로다. T257이 든 이미지를 배포한 뒤 돌린다. 기다릴 수 없으면 소유자의 비밀(`tooday/production/bff-migrate`)로 운영 DB에 직접 붙어 아래 순서대로 한다. 이름은 `tooday_app_1`이나 `tooday_app_2`만 쓴다.
   ```sql
-  alter role tooday_app_1 nologin;
+  set lock_timeout = '3s';
   grant tooday_app_1 to current_user;
+  do $$ begin
+    perform pg_terminate_backend(pid) from pg_stat_activity where usename = 'tooday_app_1';
+    alter role tooday_app_1 nologin;
+  end $$; -- 오류가 나면 로그인이 아직 열려 있다. 성공할 때까지 이 블록을 다시 돌린다
   select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = 'tooday_app_1';
   select pid from pg_stat_activity where usename = 'tooday_app_1'; -- 0줄이어야 다음으로 간다
   drop owned by tooday_app_1;
@@ -174,7 +181,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_all_sessions_revoked_by_operator` | 운영자 도구(2.2)로 모든 사용자의 세션을 폐기 | — |
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
 | `audit_events_read_by_operator` | 소유자 운영 명령(1.2)으로 한 사용자의 감사 기록을 읽음. `count`는 읽은 행 수다 | `userId`, `count` |
-| `app_login_blocked_by_operator` | 소유자 운영 명령(1.2)으로 앱의 DB 계정을 막음. `endedSessions`는 끝낸 세션 수다 | `user`, `endedSessions` |
+| `app_login_blocked_by_operator` | 소유자 운영 명령(1.2)으로 앱의 DB 계정을 막음. `endedSessions`는 명령을 시작할 때 열려 있던 세션 수다. 명령이 끝나면 모두 끊겨 있다 | `user`, `endedSessions` |
 | `app_login_dropped_by_operator` | 소유자 운영 명령(1.2)으로 앱의 DB 계정을 지움 | `user`, `endedSessions` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403). IP는 남지 않는다 | `origin`, `method`, `path`, `requestId` |
 

@@ -30,7 +30,7 @@
 | `drop-app-login <계정>` | 막고, 세션을 끝내고, 그 계정의 것과 계정을 지운다 | `app_login_dropped_by_operator` |
 
 1. `apps/bff/src/owner-command.ts`: 인자 검사와 명령 셋. 셋이 아니면 DB에 붙지 않고 `owner_command_usage`와 1로 끝난다. 실패하면 `owner_command_failed`와 1이다.
-2. `platform/db/close-app-login.ts`: 막기는 `nologin` → `grant` → 세션 끝내기 → 남은 세션 확인이다. 지우기는 그 뒤에 `drop owned by` → `drop role`이다.
+2. `platform/db/close-app-login.ts`: 막기는 `grant` → 한 `do` 블록에서 세션에 종료 신호를 보내고 곧바로 `nologin`(실패하면 최대 10번 다시) → 세션이 끝나기를 기다리기 → 남은 세션 확인이다. 지우기는 그 뒤에 `drop owned by` → `drop role`이다.
 3. `deploy/k8s/operations/owner-command-job.yaml`: 한 번짜리 Job의 틀. 마이그레이션 Job과 같은 제한으로 돌고 같은 두 비밀만 받는다. overlay에 넣지 않는다.
 4. `scripts/owner-command.ts`: 지금 배포된 이미지와 인자를 틀에 넣어 Job을 만들고, 끝나기를 기다려 로그를 보여 주고, Job의 결과로 끝난다.
 5. `scripts/ci/check-workload-secrets.ts`: 렌더한 overlay와 함께 `deploy/k8s/operations`의 모든 파일도 본다.
@@ -44,7 +44,7 @@
 | 대상 계정 | `tooday_app_1`, `tooday_app_2`뿐(상수 `APP_LOGINS`) | 역할 `tooday_app`과 소유자는 인자 검사에서 떨어진다 |
 | 앱이 쓰는 계정을 지울 때 | 앱의 비밀이 가리키는 계정이면 아무것도 하지 않고 거절한다 | 지워도 다음 Job이 샌 비밀번호 그대로 다시 만든다 |
 | 급히 막기 | 이름이 다른 명령 `block-app-login`. 쓰는 계정도 막는다 | 런북이 이미 허용하던 일이다 |
-| 트랜잭션 | 묶지 않는다 | `nologin`이 먼저 커밋되어야 새 연결이 막힌다. 중간에 실패하면 막힌 채 남고 같은 명령을 다시 돌린다 |
+| 트랜잭션 | 묶지 않는다 | `nologin`이 먼저 커밋되어야 새 연결이 막힌다. 로그인 막기 전에 실패하면 로그인이 열린 채 남고, 그 뒤에 실패하면 막힌 채 남는다. 어느 쪽이든 같은 명령을 다시 돌린다 |
 | 도는 곳 | overlay 밖의 한 번짜리 Job | 소유자의 비밀은 명령이 도는 동안만 그 Pod에 있고, 결과가 로그 그룹에 남는다 |
 
 기각한 대안:
@@ -64,6 +64,9 @@
   Pod가 뜨지 못하면 Job의 기한(5분)까지 기다린다. 시안은 2분 뒤에 포기했고, 그 뒤에 Job이 돌 수 있었다.
 - **비밀 검사가 overlay 밖의 Job도 본다.** 설계는 `check-workload-secrets.ts`를 그대로 두었다. 그러면 `deploy/k8s/operations`에 파일을 더해 소유자의 비밀을 받아도 알리는 검사가 없다. 이제 이 폴더의 모든 파일을 보고, 소유자의 비밀 이름을 적은 매니페스트가 정해 둔 넷뿐인 것도 테스트한다. 정해 둔 목록은 렌더와 폴더가 따로 갖는다. 이 Job을 overlay에 넣으면 비밀 검사와 동기화 순서 검사(훅이 아닌 Job)가 모두 실패한다.
 - 감사 기록을 읽은 사용자 id는 인자 검사에서 소문자로 바꾼다.
+- **로그인 막기를 맨 앞에 두지 않는다(리뷰 R1).** 설계의 순서는 `nologin` → `grant` → 세션 끝내기였다. 샌 계정은 자기 비밀번호를 바꿀 수 있어서, 연결 하나가 그 변경을 커밋하지 않고 쥐고 있으면 `nologin`이 그 뒤에서 기다리다 `lock_timeout`(3초)으로 끝난다. 세션을 끊는 단계에는 가지도 못한다. 이제 끊는 신호와 `nologin`을 한 `do` 블록에 둔다. 아래 "막기를 방해하는 공격자"에 쟀다.
+- 다시 시도하는 까닭: 로그인을 막는 것은 `pg_authid`의 행을 고치는 일이고 샌 계정도 같은 행을 고칠 수 있다. 신호와 `nologin` 사이에 새로 붙은 연결이 먼저 커밋하면 `tuple concurrently updated`로 끝난다. 막기 전에는 새로 붙는 것도 막을 수 없으니 이 경합은 순서로 없앨 수 없다. 이 오류의 코드 `XX000`은 내부 오류 전체의 코드라 골라내지 않고 모든 오류를 되풀이한다. 한 번의 시도는 트랜잭션 하나라 되풀이해도 결과가 같다.
+- `endedSessions`는 신호를 보내기 전에 센다. 블록 뒤에 세면 이미 끊긴 세션이 빠진다.
 
 ## 확인한 것
 
@@ -117,7 +120,7 @@ BFF에서 24개를 하나씩 쟀고 23개를 잡았다(`owner-command.test.ts` 2
 - `tooday` 네임스페이스에 Pod를 띄울 수 있는 사람은 이 명령 없이도 소유자의 비밀을 읽는다. 이 PR은 길을 정하고 실수를 막는다. 권한을 새로 막지는 않는다.
 - 쿠버네티스 감사 로그가 켜져 있는 것은 EKS 모듈의 기본값이다. 우리 코드가 고정하지 않는다.
 - 다른 DB에 그 계정의 것이 있으면 `drop role`이 실패한다. 이때 로그인은 막힌 채 남는다. 앱의 DB는 하나지만 서버에는 관리용 DB `postgres`도 있고, 기본 권한이면 앱의 계정이 거기에 붙을 수 있다. 그 DB에서 `drop owned by`를 하는 명령은 없다. 다음 후보다.
-- 샌 계정이 DB의 연결 자리를 다 쓰면 소유자도 붙지 못해 명령이 시작되지 않는다(리뷰가 로컬에서 봤다). RDS가 마스터의 자리를 따로 남기는지는 확인하지 못했다. 로그인 계정에 `connection limit`을 주는 것은 계정을 만드는 마이그레이션 Job의 일이라 다음 후보다.
+- 샌 계정이 DB의 연결 자리를 다 쓰면 소유자도 붙지 못해 명령이 시작되지 않는다(리뷰가 로컬에서 봤다). RDS가 관리자의 자리를 남기던 `rds.rds_superuser_reserved_connections`는 PostgreSQL 15까지만 있어([문서](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html)) 16인 우리는 기댈 수 없다. 로그인 계정에 `connection limit`을 주는 것과 PostgreSQL 16의 `reserved_connections`가 다음 후보다.
 - `drop-app-login`이 보는 것은 앱의 비밀이다. 비밀을 바꾼 뒤 재시작하기 전에는 떠 있는 Pod가 옛 계정으로 도는데도 거절하지 않는다. 런북이 순서를 정한다.
 - 소유자의 비밀이 샜을 때는 이 명령으로 끝나지 않는다.
 - 비밀 검사는 `deploy` 아래의 파일만 본다. 콘솔이나 손으로 만든 Pod는 보지 못한다.

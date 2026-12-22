@@ -210,6 +210,38 @@ describe('소유자 운영 명령', () => {
       expect(await canConnect(current, 'current')).toBe(true);
     });
 
+    const holdPasswordChange = async (client: pg.Client) => {
+      await client.query('begin');
+      await client.query(`alter role ${leaked} password 'taken'`);
+    };
+
+    describe.each(owners)('샌 계정이 비밀번호 변경을 커밋하지 않고 쥐고 있어도 된다: $owner', ({ master }) => {
+      it.each([
+        ['block-app-login', [{ rolcanlogin: false }]],
+        ['drop-app-login', []],
+      ])('%s', async (name, login) => {
+        const DATABASE_URL = await createLogins(master);
+        const attacker = await connectAs(leaked, 'leaked');
+        await holdPasswordChange(attacker);
+        expect(await run([name, leaked], { DATABASE_URL })).toMatchObject({ exitCode: 0, logs: [{ endedSessions: 1 }] });
+        await expect(attacker.query('select 1')).rejects.toThrow();
+        expect(await canLogIn(leaked)).toEqual(login);
+      });
+    });
+
+    it('끊을 수 없는 다른 연결이 계정의 행을 잠갔다가 고쳐도 다시 시도해 막는다', async () => {
+      await createLogins(false);
+      const url = new URL(pgTestUrl);
+      const other = await connectAs(decodeURIComponent(url.username), decodeURIComponent(url.password));
+      await holdPasswordChange(other);
+      const blocked = run(['block-app-login', leaked]);
+      await Bun.sleep(5_000);
+      await other.query('commit');
+      await other.end();
+      expect(await blocked).toMatchObject({ exitCode: 0 });
+      expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
+    }, 20_000);
+
     async function connectLeaked() {
       await createLogins(false);
       const attacker = await connectAs(leaked, 'leaked');
