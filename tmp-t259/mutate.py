@@ -51,7 +51,10 @@ TF=[
  ('받는 사람 검사 빼기',[(V,'length(var.operations_alert_emails) > 0','length(var.operations_alert_emails) >= 0')]),
  ('받는 사람 기본값을 비우기',[(V,'  type        = set(string)\n','  type        = set(string)\n  default     = []\n')]),
 ]
-M,cmd={'bff':(BFF,'cd apps/bff && bun test src/platform/db/audit-retention.test.ts src/index.test.ts'),
+TF2=[TF[0]]+[t for t in TF if t[0] in ('사흘 중 하루만 없어도 울리기','있지도 않은 차원을 붙이기','한 사람에게만 보내기','미끄러지는 창으로 보기','기다리는 기간을 일찍 끝내기')]
+TF2.append(('다른 다른 값 세기',[(A,'value         = "1"','value         = "$.deleted"')]))
+M,cmd={'tf2':(TF2,'cd deploy/terraform && terraform test -no-color -filter=tests/alarms.tftest.hcl'),
+ 'bff':(BFF,'cd apps/bff && bun test src/platform/db/audit-retention.test.ts src/index.test.ts'),
  'tf':(TF,'cd deploy/terraform && terraform test -no-color -filter=tests/alarms.tftest.hcl')}[sys.argv[1]]
 shard,of=int(sys.argv[2]),int(sys.argv[3])
 for i,(name,edits) in enumerate(M):
