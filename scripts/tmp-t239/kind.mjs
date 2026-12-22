@@ -18,6 +18,8 @@ const REPO_VALUES = 'deploy/terraform/fluent-bit-collector-values.yaml';
 const INPUT = '.config.pipeline.inputs[0]';
 const OUTPUT = '.config.pipeline.outputs[0]';
 const MUTATIONS = {
+  memory512: ['.resources.limits.memory = "512Mi"'],
+  chunks8: ['.config.service."storage.max_chunks_up" = 8'],
   debug: ['.config.service.log_level = "debug"'],
   none: [],
   head: [`${INPUT}.read_from_head = false`],
@@ -148,9 +150,12 @@ const observe = async () => {
   const metric = (key) => Number(new RegExp(`^${key}\\{[^}]*cloudwatch[^}]*\\} (\\S+)`, 'm').exec(metrics)?.[1] ?? Number.NaN);
   const node = current.spec.nodeName;
   const stats = JSON.parse(await sh('kubectl', 'get', '--raw', `/api/v1/nodes/${node}/proxy/stats/summary`));
-  const memory = stats.pods.find((item) => item.podRef.name === name)?.containers?.[0]?.memory?.workingSetBytes;
+  const memoryStats = stats.pods.find((item) => item.podRef.name === name)?.containers?.[0]?.memory;
+  const memory = memoryStats?.workingSetBytes;
+  const id = current.status.containerStatuses[0].containerID?.replace('containerd://', '');
+  const cgroup = await quiet('docker', 'exec', 'kind-control-plane', 'sh', '-c', `d=$(find /sys/fs/cgroup -type d -name "*${id}*" | head -1); grep -E '^(anon|file|file_mapped|file_dirty) ' $d/memory.stat | tr '\\n' ' '; tr '\\n' ' ' < $d/memory.events; cat $d/memory.max; du -sm /var/fluent-bit/data | cut -f1`);
   const status = current.status.containerStatuses[0];
-  return { ready: status.ready, restarts: status.restartCount, lastState: status.lastState, health: health.trim().slice(0, 160), retries: metric('fluentbit_output_retries_total'), retriesFailed: metric('fluentbit_output_retries_failed_total'), dropped: metric('fluentbit_output_dropped_records_total'), errors: metric('fluentbit_output_errors_total'), memoryMiB: Math.round((memory ?? 0) / 1048576) };
+  return { ready: status.ready, restarts: status.restartCount, lastState: status.lastState, health: health.trim().slice(0, 160), retries: metric('fluentbit_output_retries_total'), retriesFailed: metric('fluentbit_output_retries_failed_total'), dropped: metric('fluentbit_output_dropped_records_total'), errors: metric('fluentbit_output_errors_total'), memoryMiB: Math.round((memory ?? 0) / 1048576), rssMiB: Math.round((memoryStats?.rssBytes ?? 0) / 1048576), cgroup: cgroup.replace(/(\d{7,})/g, (value) => `${Math.round(Number(value) / 1048576)}Mi`).trim() };
 };
 const healthy = (seen) => seen.ready && seen.health.includes('"ok"');
 const untilComplete = async (writers, limitSeconds) => {
@@ -329,7 +334,38 @@ async function debug() {
   log('streams', [...store.streams.keys()].join());
 }
 
+async function full() {
+  const writers = Array.from({ length: 20 }, (_, index) => ({ name: `w-${index}`, count: 34_000, perTick: 100, tick: 0.4, pad: 1000 }));
+  await install();
+  await apply(writers.map(writer));
+  await waitPods('tooday', ...writers.map(({ name }) => name));
+  for (let i = 0; i < 40 && store.puts === 0; i += 1) await sleep(500);
+  if (store.puts === 0) throw new Error('nothing arrived before the outage');
+  await stopServer();
+  const seen = [];
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(9000);
+    seen.push(await observe());
+    log('down', JSON.stringify(seen.at(-1)));
+  }
+  check('full buffer drops the oldest', seen.at(-1).dropped > 0, String(seen.at(-1).dropped));
+  check('full no restart and ready', seen.every((item) => item.restarts === 0 && healthy(item)), JSON.stringify(seen.at(-1).lastState));
+  await startServer();
+  let previous = -1;
+  for (let i = 0; i < 24; i += 1) {
+    await sleep(5000);
+    const total = [...store.numbers.values()].reduce((sum, numbers) => sum + numbers.size, 0);
+    if (total === previous && i > 14) break;
+    previous = total;
+  }
+  log('after', JSON.stringify(await observe()));
+  check('full newest arrive', writers.every(({ name, count }) => !missing(name, count).includes(count)), lossReport(writers));
+}
+
 const parts = {
+  full: [full, 'none', []],
+  'full-512': [full, 'memory512', []],
+  'full-chunks8': [full, 'chunks8', []],
   debug: [debug, 'debug', []],
   basic: [basic, 'none', []],
   'basic-head': [basic, 'head', ['d first line of an earlier pod']],
