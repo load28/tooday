@@ -68,13 +68,6 @@ const xmlOf = (values: Readonly<Record<string, string | number | boolean>>): str
     .map(([tag, value]) => xml(tag, String(value)))
     .join('');
 
-const encryption = xmlOf({
-  AuthTokenEnabled: true,
-  TransitEncryptionEnabled: true,
-  TransitEncryptionMode: 'required',
-  AtRestEncryptionEnabled: true,
-});
-
 const replicationGroup = (id: string): string =>
   xml(
     'ReplicationGroup',
@@ -84,16 +77,13 @@ const replicationGroup = (id: string): string =>
       AutomaticFailover: 'enabled',
       MultiAZ: 'enabled',
       ClusterEnabled: false,
+      AuthTokenEnabled: true,
+      TransitEncryptionEnabled: true,
+      TransitEncryptionMode: 'required',
+      AtRestEncryptionEnabled: true,
     }) +
-      encryption +
       xml('MemberClusters', xml('ClusterId', `${id}-001`) + xml('ClusterId', `${id}-002`)) +
       xml('NodeGroups', xml('NodeGroup', xml('PrimaryEndpoint', xmlOf({ Address: redisHost, Port: 6379 })))),
-  );
-
-const cacheCluster = (id: string): string =>
-  xml(
-    'CacheCluster',
-    xmlOf({ CacheClusterId: id, CacheClusterStatus: 'available', Engine: 'redis', EngineVersion: '7.1.0' }) + encryption,
   );
 
 const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParams): Response => {
@@ -115,10 +105,6 @@ const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParam
       return groups.has(id)
         ? succeeded(xml('ReplicationGroups', replicationGroup(id)))
         : answer(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'ReplicationGroupNotFoundFault' }))), 404);
-    case 'DescribeCacheClusters':
-      return succeeded(xml('CacheClusters', cacheCluster(form.get('CacheClusterId') ?? '')));
-    case 'ListTagsForResource':
-      return succeeded(xml('TagList', ''));
     default:
       return answer(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'InvalidAction', Message: action }))), 400);
   }

@@ -7,6 +7,7 @@ type LogLine = { readonly '@level'?: string; readonly '@message'?: string; reado
 const linesOf = (output: string): readonly LogLine[] =>
   output
     .split('\n')
+    .slice(0, -1)
     .filter((line) => line.startsWith('{'))
     .map((line) => JSON.parse(line) as LogLine);
 
