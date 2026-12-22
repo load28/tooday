@@ -35,7 +35,7 @@
 4. `scripts/owner-command.ts`: 지금 배포된 이미지와 인자를 틀에 넣어 Job을 만들고, 끝나기를 기다려 로그를 보여 주고, Job의 결과로 끝난다.
 5. `scripts/ci/check-workload-secrets.ts`: 렌더한 overlay와 함께 `deploy/k8s/operations`의 모든 파일도 본다.
 6. `overlays/local`: 두 비밀의 이름에 해시를 붙이지 않는다. 운영은 이름이 고정이고 로컬만 달라서 로컬에서 이 명령을 돌릴 수 없었다.
-7. `incident-response.md`의 절차, 이벤트 표, 조회 예와 `database.md`의 계정 표.
+7. `incident-response.md`의 절차, 이벤트 표, 조회 예와 `database.md`의 계정 표, `deployment.md`에서 소유자의 비밀을 받는 곳과 비밀 검사의 범위, 저장소 구성.
 
 정한 것과 이유:
 
@@ -122,7 +122,6 @@ BFF에서 24개를 하나씩 쟀고 23개를 잡았다(`owner-command.test.ts` 2
 - 이미지 검사(`check-production-images.ts`)는 이 명령을 돌리지 않는다. 명령의 파일이 저장소에 있는지만 테스트가 본다.
 - 로컬 kind에서 비밀의 이름에 해시가 없어져, 로컬 비밀의 값을 고치면 마이그레이션 Job과 Pod를 직접 다시 돌려야 한다. 운영도 원래 그렇다.
 - BFF 테스트는 테스트 서버에서 `tooday_app_1`과 `tooday_app_2`를 만들고 지운다. 같은 서버의 그 계정을 쓰던 것이 있으면 끊긴다.
-- `docs/operations/deployment.md`는 고치지 않았다. T256이 만지는 파일이다. "앱과 마이그레이션의 비밀" 표가 소유자의 비밀을 "마이그레이션 Job만" 받는다고 적은 줄, 비밀 검사가 렌더한 overlay만 본다고 적은 줄, 저장소 구성 표에 `deploy/k8s/operations`가 없는 것이 남는다.
 
 ## 완료 기준
 
@@ -157,3 +156,4 @@ BFF에서 24개를 하나씩 쟀고 23개를 잡았다(`owner-command.test.ts` 2
 
 - 2026-12-22: 태스크를 만들고 시안을 바탕으로 구현, 테스트, 문서를 작성했다. 작업 환경에는 `node_modules`가 없어 BFF 테스트와 타입 검사는 CI에서 한다. scripts의 테스트와 PostgreSQL 16의 SQL 순서는 로컬에서 돌렸다.
 - 2026-12-22: CI 임시 커밋으로 kind 실행, BFF 변이 24개, 전체 테스트를 재고 되돌렸다. 살아남은 변이 하나는 위에 이유를 적었다. Biome 형식과 테스트의 타입 오류 하나를 고쳤다.
+- 2026-12-22: 이 PR로 사실과 달라지는 `deployment.md`의 네 줄을 고쳤다. T256과 겹치는 파일이라 처음에는 남겼다가, 먼저 머지하는 이 PR에서 고치기로 했다.
