@@ -42,17 +42,17 @@ it('probe', async () => {
     for (const [kind, client] of [['before', plain], ['after', createTrpc().rpc]] as const) {
       const error = await thrown(client.task.projects.query());
       const text = show(error);
-      lines.push(`${name} | ${kind} | message=${(error as Error).message} | status ${text.includes(`status: ${status}`) || text.includes(`httpStatus: ${status}`)} | requestId ${text.includes('request-id-sample')} | bffCode ${/FORBIDDEN_ORIGIN|INTERNAL_ERROR/.test(text)}`);
+      lines.push(`${name} | ${kind} | meta=${kind === 'after' ? JSON.stringify((error as { meta?: unknown }).meta) : '-'} | message=${(error as Error).message} | status ${text.includes(`status: ${status}`) || text.includes(`httpStatus: ${status}`)} | requestId ${text.includes('request-id-sample')} | bffCode ${/FORBIDDEN_ORIGIN|INTERNAL_ERROR/.test(text)}`);
     }
     server.closeAllConnections();
     server.close();
   }
   vi.stubEnv('BFF_INTERNAL_URL', 'http://localhost:45999');
-  lines.push(`localhost refused | after | ${((await thrown(createTrpc().rpc.task.projects.query())) as Error).message}`);
+  lines.push(`localhost refused | after | ${show(await thrown(createTrpc().rpc.task.projects.query())).replace(/\n/g, ' ').slice(-260)}`);
   const cyclic = new Error('a');
   cyclic.cause = cyclic;
   vi.stubGlobal('fetch', () => Promise.reject(cyclic));
-  lines.push(`cyclic cause | after | ${show(await thrown(createTrpc().rpc.task.projects.query())).slice(0, 200)}`);
+  lines.push(`cyclic cause | after | ${show(await thrown(createTrpc().rpc.task.projects.query())).replace(/\n/g, ' ').slice(-200)}`);
   vi.stubGlobal('fetch', () => Promise.reject('mark-string'));
   lines.push(`string reject | after | ${show(await thrown(createTrpc().rpc.task.projects.query())).split('\n')[0]}`);
   console.log(`PROBE\n${lines.join('\n')}\nPROBE END`);

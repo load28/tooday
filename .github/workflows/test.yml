@@ -12,21 +12,32 @@ defaults:
     shell: bash
 
 jobs:
-  checks:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - if: always()
-        run: bun run --cwd apps/web test src/app/review255.test.ts
-      - if: always()
-        run: |
-          rm apps/web/src/app/review255.test.ts
-          python3 scripts/tmp-review255/mutations.py
+      - run: bun run --cwd apps/web test src/app/review255.test.ts
+
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: rm apps/web/src/app/review255.test.ts
+      - run: python3 scripts/tmp-review255/mutations.py ${{ matrix.part }}
 
   html:
     runs-on: ubuntu-latest
@@ -34,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [before, after]
+        version: [after]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
