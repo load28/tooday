@@ -116,7 +116,7 @@ const missing = (name, count) => {
 const helmValues = async (mutation) => {
   const gateway = (await sh('docker', 'network', 'inspect', 'kind', '-f', '{{range .IPAM.Config}}{{.Gateway}} {{end}}')).split(/\s+/).find((address) => /^\d+\./.test(address));
   const expression = [
-    `${OUTPUT} += {"endpoint": "${gateway}", "port": ${PORT}, "tls": true, "tls.verify": false}`,
+    `${OUTPUT} += {"endpoint": "${gateway}", "port": ${PORT}, "tls.verify": false}`,
     '.env = [{"name": "AWS_ACCESS_KEY_ID", "value": "test"}, {"name": "AWS_SECRET_ACCESS_KEY", "value": "test"}]',
     ...MUTATIONS[mutation],
   ].join(' | ');
@@ -126,7 +126,7 @@ const helmValues = async (mutation) => {
 const chart = ['fluent-bit-collector', 'oci://ghcr.io/fluent/helm-charts/fluent-bit-collector', '--version', '1.2.1', '-n', NS, '-f', '/tmp/values.yaml', '-f', '/tmp/names.yaml'];
 const collectorPod = async () => JSON.parse(await sh('kubectl', 'get', 'pods', '-n', NS, '-l', 'app.kubernetes.io/name=fluent-bit-collector', '-o', 'json')).items.find((item) => !item.metadata.deletionTimestamp);
 const waitCollector = async () => {
-  for (let i = 0; i < 90; i += 1) {
+  for (let i = 0; i < 60; i += 1) {
     const current = await collectorPod();
     if (current?.status.conditions?.some((condition) => condition.type === 'Ready' && condition.status === 'True')) return current;
     await sleep(1000);
@@ -137,7 +137,7 @@ const install = async () => {
   await sh('helm', 'install', ...chart);
   const ready = await waitCollector();
   check('collector ready', Boolean(ready));
-  if (!ready) log(await quiet('kubectl', 'logs', '-n', NS, '-l', 'app.kubernetes.io/name=fluent-bit-collector', '--tail=40'));
+  if (!ready) throw new Error('collector is not ready');
 };
 const observe = async () => {
   const current = await collectorPod();
@@ -245,7 +245,9 @@ async function outage({ writers, downSeconds, restart = false, limitSeconds = 42
   await install();
   await apply(writers.map(writer));
   await waitPods('tooday', ...writers.map(({ name }) => name));
-  await sleep(8000);
+  for (let i = 0; i < 40 && store.puts === 0; i += 1) await sleep(500);
+  if (store.puts === 0) throw new Error('nothing arrived before the outage');
+  await sleep(3000);
   log('before', lossReport(writers));
   await stopServer();
   log('server stopped');
@@ -286,7 +288,8 @@ async function overflow() {
   await install();
   await apply(writers.map(writer));
   await waitPods('tooday', 'w-0');
-  await sleep(6000);
+  for (let i = 0; i < 40 && store.puts === 0; i += 1) await sleep(500);
+  if (store.puts === 0) throw new Error('nothing arrived before the outage');
   await stopServer();
   const seen = [];
   for (let i = 0; i < 9; i += 1) {
