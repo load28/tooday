@@ -42,7 +42,7 @@ const IMPLEMENTATIONS: Implementation[] = [
       return {
         users: new SqlUserStore(db, hasher),
         refreshTokens: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
-        auditEvents: () => storedAuditEvents(db),
+        auditEvents: () => storedAuditEvents(),
       };
     },
   },

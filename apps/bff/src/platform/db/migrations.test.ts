@@ -147,3 +147,86 @@ describe('마이그레이션을 끝까지 적용한 스키마', () => {
     expect(Object.fromEntries(rows.map((row) => [row.conname, row.definition]))).toEqual(SCHEMA_CONSTRAINTS);
   });
 });
+
+const APP_PRIVILEGES = {
+  users: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  refresh_tokens: ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'],
+  projects: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  tasks: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+  sync_counters: ['SELECT', 'INSERT', 'UPDATE'],
+  audit_events: ['INSERT'],
+  [DEFAULT_MIGRATION_TABLE]: ['SELECT'],
+  [DEFAULT_MIGRATION_LOCK_TABLE]: [],
+} satisfies Record<keyof DatabaseSchema | typeof DEFAULT_MIGRATION_TABLE | typeof DEFAULT_MIGRATION_LOCK_TABLE, readonly string[]>;
+
+describe('앱 역할 tooday_app', () => {
+  it('표마다 가진 권한은 목록과 같다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql<{ relation: string; privileges: string[] }>`
+      select c.relname as relation, array(
+        select privilege from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'])
+          with ordinality as p(privilege, position)
+        where has_table_privilege('tooday_app', c.oid, privilege) order by position
+      ) as privileges
+      from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind not in ('i', 'I', 'c', 't')
+    `.execute(db);
+    expect(Object.fromEntries(rows.map((row) => [row.relation, row.privileges]))).toEqual(APP_PRIVILEGES);
+  });
+
+  it('권한을 받은 대상은 public 스키마와 그 표뿐이고 가진 것은 없다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql<{ object: string; deptype: string }>`
+      select pg_describe_object(classid, objid, objsubid) as object, deptype from pg_shdepend
+      where refclassid = 'pg_authid'::regclass and refobjid = 'tooday_app'::regrole
+        and dbid in (0, (select oid from pg_database where datname = current_database()))
+      order by object
+    `.execute(db);
+    console.log(JSON.stringify(rows));
+    const tables = Object.entries(APP_PRIVILEGES).filter(([, privileges]) => privileges.length > 0);
+    expect(rows).toEqual(
+      ['schema public', ...tables.map(([table]) => `table ${table}`)].sort().map((object) => ({ object, deptype: 'a' })),
+    );
+  });
+
+  it('로그인하지 못하고 다른 역할에 속하지 않는다', async () => {
+    const db = await testDatabase();
+    const { rows } = await sql`
+      select rolsuper, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls,
+        array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of,
+        has_schema_privilege(oid, 'public', 'create') as can_create
+      from pg_roles r where rolname = 'tooday_app'
+    `.execute(db);
+    expect(rows).toEqual([
+      {
+        rolsuper: false,
+        rolcreaterole: false,
+        rolcreatedb: false,
+        rolcanlogin: false,
+        rolreplication: false,
+        rolbypassrls: false,
+        member_of: [],
+        can_create: false,
+      },
+    ]);
+  });
+
+  it.each([
+    'select * from audit_events',
+    'update audit_events set event = event',
+    'delete from audit_events',
+    'truncate audit_events',
+    'drop table audit_events',
+    'alter table audit_events disable trigger all',
+    'truncate users cascade',
+    'create table planted (id int)',
+    'delete from kysely_migration',
+    'grant delete on audit_events to tooday_app',
+    'set role postgres',
+    'create role planted',
+  ])('거부된다: %s', async (statement) => {
+    const db = await testDatabase();
+    const failure = await sql.raw(statement).execute(db).then(() => null, (error) => ({ code: error.code, message: error.message }));
+    console.log(statement, JSON.stringify(failure));
+    expect(failure?.code).toBe('42501');
+  });
+});

@@ -143,9 +143,9 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
         requestId: null,
       });
 
-      const recorded = await storedAuditEvents(db);
+      const recorded = await storedAuditEvents();
 
-      await withFailingUserUpdate(db, column, async () => {
+      await withFailingUserUpdate(column, async () => {
         await expect(users.replacePassword({ verified, newPassword: 'new-password-1', requestId: null })).rejects.toThrow(
           'injected users update failure',
         );
@@ -154,7 +154,7 @@ describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () =
       expect(await users.isPasswordCurrent(verified)).toBe(true);
       expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBeNull();
       expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
-      expect(await storedAuditEvents(db)).toEqual(recorded);
+      expect(await storedAuditEvents()).toEqual(recorded);
     });
   }
 });
@@ -189,7 +189,7 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
       users: await db.selectFrom('users').selectAll().execute(),
       projects: await db.selectFrom('projects').selectAll().execute(),
       tasks: await db.selectFrom('tasks').selectAll().execute(),
-      auditEvents: await storedAuditEvents(db),
+      auditEvents: await storedAuditEvents(),
     });
     return { db, users, verified, stored };
   }
@@ -220,7 +220,7 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
       const { db, users, verified, stored } = await accountWithData();
       const before = await stored();
 
-      await withFailingAuditInsert(db, async () => {
+      await withFailingAuditInsert(async () => {
         await expect(write(users, verified)).rejects.toThrow('injected audit insert failure');
       });
 
@@ -231,7 +231,7 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
       const { db, users, verified, stored } = await accountWithData();
       const before = await stored();
 
-      await withFailingUserCommit(db, async () => {
+      await withFailingUserCommit(async () => {
         await expect(write(users, verified)).rejects.toThrow('injected commit failure');
       });
 
