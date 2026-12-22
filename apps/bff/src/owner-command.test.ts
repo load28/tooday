@@ -229,15 +229,23 @@ describe('소유자 운영 명령', () => {
       });
     });
 
-    it('끊을 수 없는 다른 연결이 계정의 행을 잠갔다가 고쳐도 다시 시도해 막는다', async () => {
+    const untilNologinWaits = async () => {
+      const db = await ownerDatabase();
+      const waiting = sql`select pid from pg_stat_activity where wait_event_type = 'Lock' and query like '%nologin%'`;
+      while ((await waiting.execute(db)).rows.length === 0) await Bun.sleep(50);
+    };
+
+    it('막기가 밀리면 다시 시도하고, 그 사이 새로 붙은 세션도 끊는다', async () => {
       await createLogins(false);
       const url = new URL(pgTestUrl);
-      const other = await connectAs(decodeURIComponent(url.username), decodeURIComponent(url.password));
-      await holdPasswordChange(other);
+      const notOurs = await connectAs(decodeURIComponent(url.username), decodeURIComponent(url.password));
+      await holdPasswordChange(notOurs);
       const blocked = run(['block-app-login', leaked]);
-      await Bun.sleep(5_000);
-      await other.query('commit');
-      await other.end();
+      await untilNologinWaits();
+      const newcomer = await connectAs(leaked, 'leaked');
+      await expect(holdPasswordChange(newcomer)).rejects.toThrow();
+      await notOurs.query('commit');
+      await notOurs.end();
       expect(await blocked).toMatchObject({ exitCode: 0 });
       expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
     }, 20_000);
