@@ -272,4 +272,4 @@
 | T250 | [세션 폐기 명령은 저장된 사용자 id로 세션을 끊는다](T250-revoke-by-stored-user-id.md) | 높음 | ✅ 완료 |
 | T251 | [비밀값 검사가 이력에 더해진 모든 줄을 본다](T251-secret-scan-every-added-line.md) | 높음 | ✅ 완료 |
 | T252 | [비밀값 검사가 커밋과 태그 객체도 본다](T252-secret-scan-commit-objects.md) | 높음 | ✅ 완료 |
-| T253 | [앱과 마이그레이션의 DB 계정을 나눈다](T253-separate-app-database-login.md) | 높음 | 🔄 진행중 |
+| T253 | [앱과 마이그레이션의 DB 계정을 나눈다](T253-separate-app-database-login.md) | 높음 | ✅ 완료 |
