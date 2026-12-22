@@ -57,6 +57,9 @@ jobs:
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
 
+      - name: Pinned source download tests
+        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/fetch-pinned-sources.test.ts
+
       - name: Argo CD components tests
         run: bun test ./scripts/ci/markdown-table.test.ts ./scripts/ci/argocd-components.test.ts ./scripts/ci/fetch-argocd-release-files.test.ts ./scripts/ci/check-argocd-components.test.ts
 
