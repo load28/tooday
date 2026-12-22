@@ -43,7 +43,10 @@ const passedOperations = '<운영>: 워크로드 1개(Job tooday/bff-owner-comma
 const toYaml = (resources: readonly Fields[]): string => resources.map((item) => JSON.stringify(item)).join('\n---\n');
 
 let caseCount = 0;
-const run = (resources: readonly Fields[], operations: Readonly<Record<string, readonly Fields[]>> = { 'a.yaml': [ownerCommand()] }) => {
+const run = (
+  resources: readonly Fields[],
+  operations: Readonly<Record<string, readonly Fields[]>> = { 'a.yaml': [ownerCommand()] },
+) => {
   caseCount += 1;
   const file = join(workDir, `rendered-${caseCount}.yaml`);
   const directory = join(workDir, `operations-${caseCount}`);

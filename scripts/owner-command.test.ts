@@ -8,7 +8,7 @@ const repo = join(import.meta.dir, '..');
 type Pod = Fields & { readonly containers: readonly [Fields] };
 type Job = Fields & { readonly spec: Fields & { readonly template: Fields & { readonly spec: Pod } } };
 const readJob = (file: string): Job => {
-  const jobs = readResources(join(repo, 'deploy/k8s', file)) as readonly Job[];
+  const jobs = readResources(join(repo, 'deploy/k8s', file)) as Job[];
   expect(jobs).toHaveLength(1);
   return jobs[0] as Job;
 };
@@ -94,7 +94,10 @@ esac
     const created = JSON.parse(readFileSync(job, 'utf8')) as Job;
     const [container] = template.spec.template.spec.containers;
     const pod = { ...template.spec.template.spec, containers: [{ ...container, image, args }] };
-    expect<Fields>(created).toEqual({ ...template, spec: { ...template.spec, template: { ...template.spec.template, spec: pod } } });
+    expect<Fields>(created).toEqual({
+      ...template,
+      spec: { ...template.spec, template: { ...template.spec.template, spec: pod } },
+    });
   });
 
   test.each(['FailureTarget', 'Failed', ''])('Job이 실패하면(%j) 로그를 보여 주고 1로 끝난다', (OUTCOME) => {

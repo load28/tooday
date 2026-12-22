@@ -224,7 +224,9 @@ describe('소유자 운영 명령', () => {
       try {
         expect(await run(['drop-app-login', leaked])).toMatchObject({
           exitCode: 1,
-          logs: [{ message: 'owner_command_failed', field_message: `${leaked}의 세션 1개가 남아 있다. 같은 명령을 다시 실행한다` }],
+          logs: [
+            { message: 'owner_command_failed', field_message: `${leaked}의 세션 1개가 남아 있다. 같은 명령을 다시 실행한다` },
+          ],
         });
         expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
       } finally {

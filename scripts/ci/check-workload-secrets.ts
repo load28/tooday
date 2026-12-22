@@ -34,7 +34,9 @@ const usesOf = (workload: Fields): readonly SecretUse[] =>
 const shown = (uses: readonly SecretUse[] | undefined): string => (uses === undefined ? '없음' : JSON.stringify(uses));
 
 const readDirectory = (directory: string): readonly Fields[] =>
-  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })].sort().flatMap((file) => readResources(join(directory, file)));
+  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })]
+    .sort()
+    .flatMap((file) => readResources(join(directory, file)));
 
 const check = ({ path, read, allowed }: Source): boolean => {
   const found = read()
