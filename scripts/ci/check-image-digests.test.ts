@@ -157,7 +157,9 @@ test('CI 연결: checks job이 차트 묶음을 받은 뒤 테스트와 검사�
     jobs: { checks: { steps: { readonly run?: string }[] } };
   };
   const runs = workflow.jobs.checks.steps.map(({ run: command }) => command?.trim() ?? '');
-  const fetchStep = runs.findIndex((command) => command.includes('bun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"'));
+  const fetchStep = runs.findIndex((command) =>
+    command.includes('bun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"'),
+  );
   const testStep = runs.indexOf('bun test ./scripts/ci/check-image-digests.test.ts');
   const checkStep = runs.indexOf('bun scripts/ci/check-image-digests.ts "$RUNNER_TEMP/helm-charts" deploy/terraform');
   expect(fetchStep).toBeGreaterThanOrEqual(0);

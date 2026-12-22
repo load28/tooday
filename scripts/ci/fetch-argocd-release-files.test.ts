@@ -38,7 +38,9 @@ test('values 파일의 태그가 틀리면 받지 않고 그 파일을 붙여 �
   const values = fileOf('bad-values.yaml', 'global:\n  image:\n    tag: latest\n');
   expect(run([values, toolVersions, testedVersions])).toEqual({
     exitCode: 1,
-    lines: [`::error::${values}: global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: "latest")`],
+    lines: [
+      `::error::${values}: global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: "latest")`,
+    ],
   });
 });
 

@@ -80,7 +80,9 @@ export const readImageRepository = async (
   const repository = imageRepositoryPath.reduce<unknown>((parent, key) => fields(parent)?.[key], defaults.value);
   const [, registry, name] = (typeof repository === 'string' ? imageRepositoryPattern.exec(repository) : null) ?? [];
   return registry === undefined || name === undefined
-    ? { error: `${path}의 ${imageRepositoryPath.join('.')}가 <레지스트리 호스트>/<이름> 꼴이어야 한다(지금: ${JSON.stringify(repository)})` }
+    ? {
+        error: `${path}의 ${imageRepositoryPath.join('.')}가 <레지스트리 호스트>/<이름> 꼴이어야 한다(지금: ${JSON.stringify(repository)})`,
+      }
     : { value: { registry, name } };
 };
 

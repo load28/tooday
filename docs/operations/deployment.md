@@ -248,7 +248,7 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 태그를 바꿀 때는 `docker buildx imagetools inspect <이미지>:<태그>`가 맨 위에 보이는 `Digest`를 함께 적는다. 그 아래 `Manifests`에 나오는 아키텍처별 다이제스트가 아니다.
 
 Argo CD 차트는 태그를 `app.kubernetes.io/version` 라벨에도 쓴다. 라벨에 쓸 수 없는 글자를 `-`로 바꾸고 63자로 잘라 `v3.6.7-sha256-a7a33ec4…`로 보인다(`templates/_common.tpl`).
-POD_SENTENCE
+이 값을 처음 적용할 때와 다이제스트를 바꿀 때 Argo CD Pod 전부(이미지가 그대로인 Dex·Redis 포함, 라벨이 Pod 템플릿에도 들어간다)와 metrics-server Pod가 한 번 다시 뜬다. Service와 Deployment의 셀렉터는 이 라벨을 쓰지 않는다.
 
 확인하지 않는 것: 다이제스트를 적을 때 이미 바뀐 태그였는지(서명을 확인하지 않는다), Dex·Redis 이미지와 ALB 컨트롤러·External Secrets 이미지(차트가 고른 태그 그대로다), 클러스터에 실제로 뜬 이미지, 로컬 클러스터의 이미지.
 레지스트리에서 그 이미지가 지워지면 새 노드는 받지 못한다.

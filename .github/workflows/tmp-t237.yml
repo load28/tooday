@@ -20,46 +20,12 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - name: Pod templates that change
-        run: |
-          set +e
-          mkdir charts; bun scripts/ci/fetch-helm-charts.ts charts > /dev/null
-          for v in argocd metrics-server; do sed 's/@sha256:.*//' deploy/terraform/$v-values.yaml > $v.old; done
-          r() { helm template "$1" "charts/$2.tgz" -n "$3" -f "$4" --kube-version 1.37.0 --include-crds > "$5"; }
-          r argo-cd argocd argocd argocd.old a0; r argo-cd argocd argocd deploy/terraform/argocd-values.yaml a1
-          r metrics-server metrics_server kube-system metrics-server.old m0; r metrics-server metrics_server kube-system deploy/terraform/metrics-server-values.yaml m1
-          cat > pods.ts <<'TS'
-          const read = async (f: string) => (Bun.YAML.parse(await Bun.file(f).text()) as any[]).filter(Boolean);
-          for (const x of ['a', 'm']) {
-            const [before, after] = [await read(`${x}0`), await read(`${x}1`)];
-            after.forEach((d, i) => {
-              if (JSON.stringify(d) === JSON.stringify(before[i])) return;
-              const pod = d.spec?.template;
-              if (pod) console.log(d.kind, d.metadata.name, 'pod template changed:', JSON.stringify(pod) !== JSON.stringify(before[i].spec.template), 'selector changed:', JSON.stringify(d.spec.selector) !== JSON.stringify(before[i].spec.selector));
-            });
-            for (const d of after) if (d.spec?.template) console.log('all:', d.kind, d.metadata.name);
-          }
-          TS
-          bun pods.ts
-      - name: Real registries through the check script
-        run: |
-          set +e
-          c() { echo "=== $1"; bun scripts/ci/check-image-digests.ts charts deploy/terraform; echo "exit $?"; git checkout -q -- deploy; }
-          A=deploy/terraform/argocd-values.yaml; M=deploy/terraform/metrics-server-values.yaml
-          c 'as pinned'
-          sed -i 's/910$/911/' $A; c 'argocd one character'
-          sed -i 's/eadbd1$/eadbd2/' $M; c 'metrics-server one character'
-          sed -i 's/sha256:.*/sha256:8072bb32c65a4a95321c0fbb987924acdfe5ac7b5c4f00895e7ab7bd200e00f2/' $A; c 'argocd amd64 digest'
-          sed -i 's/sha256:.*/sha256:fadfeac6aa2a2d8f18c40e01e49086d56242493054cb3d8b19dbd1d2a936475f/' $M; c 'metrics-server amd64 digest'
-          sed -i 's/v3\.6\.7/v3.6.6/' $A; c 'argocd tag only v3.6.6'
-          sed -i 's/v0\.9\.2/v0.9.1/' $M; c 'metrics-server tag only v0.9.1'
-          sed -i 's/v3\.6\.7/v3.6.99/' $A; sed -i 's/v0\.9\.2/v0.9.99/' $M; c 'missing tags'
-          a=$(sed -n 's/.*sha256://p' $A); m=$(sed -n 's/.*sha256://p' $M); sed -i "s/$a/$m/" $A; sed -i "s/$m/$a/" $M; c 'digests swapped'
       - run: bun install --frozen-lockfile
       - name: Typecheck and Biome
         run: |
           set +e
           bun run typecheck 2>&1 | tail -30; echo "typecheck ${PIPESTATUS[0]}"
+          bun test ./scripts/ci/check-image-digests.test.ts ./scripts/ci/fetch-argocd-release-files.test.ts ./scripts/local-cluster.test.ts 2>&1 | tail -5
           bunx biome check . 2>&1 | tail -80; echo "biome ${PIPESTATUS[0]}"
 
   terraform:
@@ -86,7 +52,7 @@ jobs:
           M=metrics-server-values.yaml
           t 'as pinned'
           sed -i 's/@sha256.*//' $M; t 'no digest'
-          sed -i 's/.$//' $M; t '63 characters'
-          sed -i 's/$/0/' $M; t '65 characters'
+          sed -i '/tag:/s/.$//' $M; t '63 characters'
+          sed -i '/tag:/s/$/0/' $M; t '65 characters'
           sed -i 's/sha256:4d9d1c/sha256:4D9D1C/' $M; t 'upper case'
           sed -i 's/tag: v/tag: /' $M; t 'no v'
