@@ -1,0 +1,40 @@
+name: T255 review measure
+on:
+  push:
+    branches: [claude/project-thread-8jdz1d]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    env:
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      CHECKPOINT_DISABLE: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Terraform
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+      - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+      - if: matrix.part == 0
+        run: |
+          terraform providers schema -json > /tmp/schema.json
+          for r in aws_iam_role aws_eks_pod_identity_association aws_iam_role_policy aws_secretsmanager_secret; do
+            jq -c --arg r $r '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas[$r].block | {r:$r, attributes:(.attributes|map_values({optional,required,computed,deprecated})), blocks:(.block_types//{}|map_values({deprecated:.block.deprecated,nesting_mode}))}' /tmp/schema.json
+          done
+          jq -c '.provider_schemas["registry.terraform.io/hashicorp/helm"].resource_schemas.helm_release.block.attributes|with_entries(select(.key|test("set|values|postrender")))|map_values({optional,write_only})' /tmp/schema.json
+      - run: python3 ../../.github/t255-review.py ${{ matrix.part }}
