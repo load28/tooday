@@ -6,7 +6,7 @@ CMD = 'gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner 
 L1 = '          errors="$(git log -p -U0 --no-renames "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"\n'
 L2 = '          if [ -n "$errors" ]; then echo "$errors"; exit 1; fi\n'
 PRE = L1 + L2
-WEEK = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD'"
+WEEK = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha"
 SETUP = "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n        with:\n          bun-version-file: package.json\n"
 
 def rep(a, b):
@@ -29,16 +29,20 @@ def drop_step(name):
         return s[:i] + (s[i + m.end():] if m else '')
     return f
 
+def commit_as(x): return '$([ "$SCAN_RANGE" = --all ] && echo --all || echo "' + x + '")'
 BAD = {
  '01 log-opts 없음': cmd(CMD.replace(' --log-opts="$SCAN_RANGE"', '')),
- '02 두 값 맞바꿈': rep("'--all' || 'HEAD'", "'HEAD' || '--all'"),
- '03 항상 HEAD': rep('${{ ' + WEEK + ' }}', 'HEAD'),
+ '02 두 값 맞바꿈': rep("'--all' || github.sha", "github.sha || '--all'"),
+ '03 항상 커밋': rep('${{ ' + WEEK + ' }}', '${{ github.sha }}'),
  '03b 항상 --all': rep('${{ ' + WEEK + ' }}', '--all'),
- '04 수동만 HEAD': rep(WEEK, "github.event_name == 'schedule' && '--all' || 'HEAD'"),
- '04b 주간만 HEAD': rep(WEEK, "github.event_name == 'workflow_dispatch' && '--all' || 'HEAD'"),
- '05 HEAD~1..HEAD(식)': rep("|| 'HEAD'", "|| 'HEAD~1..HEAD'"),
- '05b HEAD~1..HEAD(명령)': opts('${SCAN_RANGE/HEAD/HEAD~1..HEAD}'),
- '06 origin/main..HEAD(명령)': opts('${SCAN_RANGE/HEAD/origin/main..HEAD}'.replace('origin/main', 'origin\\/main')),
+ '04 수동만 커밋': rep(WEEK, "github.event_name == 'schedule' && '--all' || github.sha"),
+ '04b 주간만 커밋': rep(WEEK, "github.event_name == 'workflow_dispatch' && '--all' || github.sha"),
+ '05 before..sha(식)': rep("|| github.sha", "|| format('{0}..{1}', github.event.before, github.sha)"),
+ '05b 커밋 하나만(명령)': opts(commit_as('$SCAN_RANGE~1..$SCAN_RANGE')),
+ '06 origin/main..커밋(명령)': opts(commit_as('origin/main..$SCAN_RANGE')),
+ '06b HEAD라는 이름(식)': rep("|| github.sha", "|| 'HEAD'"),
+ '06c HEAD라는 이름(gitleaks만)': opts(commit_as('HEAD')),
+ '06d HEAD라는 이름(명령 둘 다)': lambda s: opts(commit_as('HEAD'))(rep('--no-renames "$SCAN_RANGE"', '--no-renames "' + commit_as('HEAD') + '"')(s)),
  '07 --first-parent': opts('--first-parent $SCAN_RANGE'),
  '08 --diff-filter=A': opts('--diff-filter=A $SCAN_RANGE'),
  '09 --diff-filter=tuxdb': opts('--full-history --diff-filter=tuxdb $SCAN_RANGE'),

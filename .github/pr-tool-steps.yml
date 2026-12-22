@@ -66,7 +66,7 @@ secrets.yml:
 
       - name: Scan for secrets
         env:
-          SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD' }}
+          SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || github.sha }}
         run: |
           errors="$(git log -p -U0 --no-renames "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"
           if [ -n "$errors" ]; then echo "$errors"; exit 1; fi
