@@ -11,7 +11,10 @@ import { SyncCursorExpiredError } from '@/entities/task/ports';
 import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
+import { parseOutput } from '@/shared/parse-output';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
+
+const hydrationSchema = v.object({ taskData: v.nullable(taskHydrationSchema), auth: authHydrationSchema });
 
 function NotFound() {
   const t = useT();
@@ -92,7 +95,7 @@ export function getRouter() {
     context: { taskCacheSession, auth, endSession },
     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
     hydrate: (state) => {
-      const parsed = v.parse(v.object({ taskData: v.nullable(taskHydrationSchema), auth: authHydrationSchema }), state);
+      const parsed = parseOutput('hydration', hydrationSchema, state);
       auth.hydrate(parsed.auth);
       if (parsed.taskData) taskCacheSession.hydrate(parsed.taskData);
     },
