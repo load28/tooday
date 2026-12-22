@@ -38,12 +38,12 @@ test('values 파일의 태그가 틀리면 받지 않고 그 파일을 붙여 �
   const values = fileOf('bad-values.yaml', 'global:\n  image:\n    tag: latest\n');
   expect(run([values, toolVersions, testedVersions])).toEqual({
     exitCode: 1,
-    lines: [`::error::${values}: global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: "latest")`],
+    lines: [`::error::${values}: global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: "latest")`],
   });
 });
 
 describe('원문을 쓸 수 없을 때', () => {
-  const values = fileOf('values.yaml', 'global:\n  image:\n    tag: v3.5.13\n');
+  const values = fileOf('values.yaml', `global:\n  image:\n    tag: v3.5.13@sha256:${'a'.repeat(64)}\n`);
   const urlOf = (path: string) => `https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.13/${path}`;
   const hint = `${values}의 태그를 바꿨으면 새 태그의 원문을 읽고 scripts/ci/pinned-argocd-release-files.ts의 값을 그 원문에 맞춘다`;
 

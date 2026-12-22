@@ -99,8 +99,8 @@ run "metrics_server_values_only_pin_image_tag" {
   }
 
   assert {
-    condition     = can(regex("^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$", yamldecode(helm_release.metrics_server.values[0]).image.tag))
-    error_message = "metrics-server 릴리스의 image.tag가 v<주>.<부>.<패치> 꼴이 아니다 — 차트는 덮은 태그에 v를 붙이지 않고 그대로 쓴다: ${yamldecode(helm_release.metrics_server.values[0]).image.tag}"
+    condition     = can(regex("^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)@sha256:[0-9a-f]{64}$", yamldecode(helm_release.metrics_server.values[0]).image.tag))
+    error_message = "metrics-server 릴리스의 image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴이 아니다 — 차트는 덮은 태그에 v를 붙이지 않고 그대로 쓴다: ${yamldecode(helm_release.metrics_server.values[0]).image.tag}"
   }
 
   assert {

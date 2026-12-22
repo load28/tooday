@@ -48,8 +48,8 @@ scripts/local-cluster.sh down
 | 구성요소 | 버전의 원천 | 로컬이 쓰는 방법 |
 | --- | --- | --- |
 | 쿠버네티스 | `scripts/ci/pinned-kubernetes-openapi.ts`의 버전(terraform job이 `kubernetes_version` 기본값과 같은지 확인한다) | `deploy/local/kind.yaml`의 노드 이미지. 마이너가 원천과 같아야 한다 |
-| metrics-server | `deploy/terraform/metrics-server-values.yaml`의 `image.tag` | `up`이 이 태그의 릴리스 `components.yaml`을 설치한다 |
-| Argo CD | `deploy/terraform/argocd-values.yaml`의 `global.image.tag` | `argocd`가 이 태그의 `manifests/install.yaml`을 설치한다 |
+| metrics-server | `deploy/terraform/metrics-server-values.yaml`의 `image.tag`에서 다이제스트를 뺀 태그 | `up`이 이 태그의 릴리스 `components.yaml`을 설치한다 |
+| Argo CD | `deploy/terraform/argocd-values.yaml`의 `global.image.tag`에서 다이제스트를 뺀 태그 | `argocd`가 이 태그의 `manifests/install.yaml`을 설치한다 |
 
 - 노드 이미지는 kind 릴리스가 만든 것을 태그와 다이제스트로 적는다. 지금 값은 kind v0.33.0의 v1.37.0 이미지다. 모든 노드가 같은 이미지여야 하고,
   다르거나 태그의 마이너가 원천과 다르면 `up`이 아무것도 만들지 않고 멈춘다.
@@ -59,7 +59,7 @@ scripts/local-cluster.sh down
 - CI checks job의 `scripts/local-cluster.test.ts`는 저장소 값을 읽은 결과와, docker·kind·kubectl을 대역으로 바꿔 돌린 `up`·`deploy`·`argocd`의 설치 주소·종료 코드·임시 파일 정리를 확인한다.
   실제 클러스터는 띄우지 않는다.
 - 클러스터 구성요소 가운데 운영과 같지 않은 것: 쿠버네티스 패치(노드 이미지는 kind가 만든 패치다), 설치 방법(Helm 차트가 아니라 릴리스 매니페스트), Argo CD의 Dex·Redis 이미지(매니페스트가 정한다).
-  AWS Load Balancer Controller와 External Secrets는 로컬에 없다. 다이제스트로 고정한 것은 노드 이미지뿐이고 매니페스트와 그 안의 이미지는 태그로만 정한다.
+  AWS Load Balancer Controller와 External Secrets는 로컬에 없다. 로컬에서 다이제스트로 고정한 것은 노드 이미지뿐이고 매니페스트와 그 안의 이미지는 태그로만 정한다.
   tfvars·`-var`로 운영의 `kubernetes_version`을 덮으면 로컬은 따라가지 않는다.
 
 확인한 동작(2026-12-05): BFF 3 Pod 중 한 Pod에 연 SSE가 다른 Pod에서 만든 태스크 신호를 받는다(Redis pub/sub).
@@ -119,15 +119,16 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
 - 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 values 파일로 덮는다.
   차트 문서가 이미지 태그 덮어쓰기를 안내하고, appVersion 태그와 덮을 태그 사이의 배포 매니페스트 차이가 이미지(이름·태그)뿐이고, 그 이미지가
   공개 레지스트리에 올라가 있어야 한다. 지금은 metrics-server가 그렇다(차트 3.14.0의 appVersion은 0.9.0, 덮은 태그는 `v0.9.2`).
+  태그 뒤에는 그 이미지의 다이제스트를 붙인다(아래 "이미지 다이제스트 고정" 절).
   `addons.tf`는 `deploy/terraform/metrics-server-values.yaml` 하나를 values로 넘기고, 태그는 이 파일에만 적는다. 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
   고른 차트의 appVersion이 그 마이너의 최신 패치와 같아도 이 파일과 태그는 남긴다. 로컬 클러스터가 이 태그를 읽는다("로컬 분산 환경" 절).
   Argo CD는 아래 "Argo CD 버전" 절의 규칙을 따른다.
 - 위 세 조건은 사람이 확인한다. 차트 appVersion과 덮은 태그의 마이너가 같고 태그의 패치가 더 낮지 않은지는 아래 "차트 appVersion과 이미지 태그 맞춤" 절의 검사가 확인한다. 덮은 값에 대해 `terraform test`는 metrics-server의 `values`가 `metrics-server-values.yaml`과 같고 `image.tag` 하나뿐이며
-  그 태그가 `v<주>.<부>.<패치>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
+  그 태그가 `v<주>.<부>.<패치>@sha256:<64자>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
 
 ### Argo CD 버전 (T224·T228)
 
-Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.20.12)과 이미지 태그(`deploy/terraform/argocd-values.yaml`의 `global.image.tag`, 지금 `v3.6.7`) 두 값으로 정한다.
+Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.20.12)과 이미지 태그(`deploy/terraform/argocd-values.yaml`의 `global.image.tag`, 지금 `v3.6.7`과 그 다이제스트) 두 값으로 정한다.
 `addons.tf` `helm_release.argocd`는 이 파일 하나를 values로 넘긴다. 태그는 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
 차트에서 Argo CD 이미지(`quay.io/argoproj/argocd`)를 쓰는 컨테이너와 `app.kubernetes.io/version` 라벨은 컴포넌트별 태그가 없으면 `global.image.tag`를 쓰고,
 그것도 비었을 때만 차트 `appVersion`을 쓴다(차트 10.20.12 `templates/_common.tpl` `argo-cd.defaultTag`). Dex·Redis는 각자의 이미지 값을 쓴다.
@@ -137,7 +138,7 @@ CI는 아래 규칙 가운데 규칙 1의 지원 기간(아래 "Argo CD 지원 �
 
 1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
    그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
-2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 `argocd-values.yaml`의 `global.image.tag`에 적는다.
+2. 이미지 태그: 그 마이너의 최신 패치 태그(argo-cd 저장소 `v<마이너>.<패치>`, 프리릴리스 제외)를 그 이미지의 다이제스트와 함께 `argocd-values.yaml`의 `global.image.tag`에 적는다(아래 "이미지 다이제스트 고정" 절).
 3. 차트: argo-helm `index.yaml`에서 `appVersion`이 그 마이너이고 프리릴리스가 아닌 차트 중 가장 새 것. 차트 `appVersion`은 그 마이너의 최신 패치보다 낮을 수 있다.
    최신 마이너는 argo-helm이 새 차트를 계속 내지만 패치보다 늦을 수 있고(차트 10.20.12는 v3.6.6, 최신 패치는 v3.6.7), 최신이 아닌 마이너는 argo-helm이 upstream 최신 버전만 지원하고
    "we do not provide bug fixes or security patches for older versions"(argo-helm `README.md` "Version Support Policy")라 마지막 차트에서 멈춘다(3.5의 마지막 차트 10.11.7은 v3.5.7).
@@ -163,7 +164,7 @@ Argo CD는 최신 마이너 세 개에만 패치를 낸다. 그보다 오래된 
 ("Only the three most recent minor versions are eligible for patch releases. Versions older than the three most recent minor versions are considered EOL and will not receive bug fixes or security updates.").
 마이너는 분기마다 하나 나온다("A minor Argo CD release occurs four times a year, once every three months"). 출처는 argo-cd `docs/developer-guide/release-process-and-cadence.md`이다.
 
-Security 워크플로의 `Argo CD version support` job(`scripts/ci/check-argocd-support.ts`)이 `deploy/terraform/argocd-values.yaml`의 `global.image.tag`(정확히 `v<주>.<부>.<패치>`)에서 지금 마이너를 읽는다.
+Security 워크플로의 `Argo CD version support` job(`scripts/ci/check-argocd-support.ts`)이 `deploy/terraform/argocd-values.yaml`의 `global.image.tag`(정확히 `v<주>.<부>.<패치>@sha256:<64자>`)에서 지금 마이너를 읽는다.
 이 파일은 정확히 `global.image.tag` 하나만 가져야 한다. 차트는 컴포넌트별 태그(예: `server.image.tag`, `controller.image.tag`)를 `global.image.tag`보다 먼저 쓰므로(차트 10.20.12 `templates/argocd-server/deployment.yaml` 73행, `templates/argocd-application-controller/statefulset.yaml` 82행),
 다른 값이 있으면 이 검사가 읽은 마이너와 실제로 깔리는 버전이 갈라질 수 있기 때문이다. Argo CD 설정 값이 더 필요해지면 이 검사의 범위부터 다시 정한다.
 그리고 그 문서 "Schedule" 표에서 지금 마이너보다 새 마이너들의 General Availability 예정일을 읽는다. 원본은 `scripts/ci/pinned-argocd-release-schedule.ts`에 커밋 SHA와 sha256으로 고정한
@@ -215,7 +216,7 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 - 이미지 태그는 `argocd-values.yaml`의 `global.image.tag`와 `metrics-server-values.yaml`의 `image.tag`에서 읽는다.
 - 고정 파일의 `repository`·`chart`·`version`이 Terraform이 까는 두 릴리스와 같은지는 terraform job의 `tests/chart_versions.tftest.hcl` `helm_releases_match_pinned_charts` run이 plan에서 확인한다.
 - 다음 경우에는 판정하지 않고 실패한다: 묶음에 객체 문서 하나로 된 `<차트>/Chart.yaml`이 없거나, 그 `name`·`version`이 고정 값과 다르거나, `appVersion`이 `<주>.<부>.<패치>`(앞의 `v`는 있어도 없어도 된다)가 아니거나
-  (프리릴리스·빌드 메타데이터·앞자리 0 포함), values 파일이 그 태그 하나만 가진 객체 문서 하나가 아니거나, 태그가 `v<주>.<부>.<패치>`가 아닐 때.
+  (프리릴리스·빌드 메타데이터·앞자리 0 포함), values 파일이 그 태그 하나만 가진 객체 문서 하나가 아니거나, 태그가 `v<주>.<부>.<패치>@sha256:<64자>` 꼴이 아닐 때. `appVersion`과는 다이제스트를 뺀 태그를 비교한다.
 
 차트를 바꿀 때는 저장소 `index.yaml`에서 그 버전의 `digest`를 찾고, `urls`의 묶음을 받아 sha256이 그 `digest`와 같은지 확인한 뒤 고정 파일의 `version`과 `sha256`을 함께 바꾼다.
 한쪽만 바꾸면 terraform job이나 받기 단계가 실패한다.
@@ -223,6 +224,34 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 확인하지 않는 것: tfvars·`-var`로 덮은 차트 버전, Helm이 apply할 때 받는 묶음이 고정한 묶음과 같은지(저장소·차트·버전의 이름이 같은 것까지만 본다),
 고정한 묶음의 주소(`scripts/ci/helm-charts.ts`)가 그 `repository`의 `index.yaml`이 가리키는 주소인지(차트를 바꿀 때 위 절차로 사람이 확인한다), 그 마이너의 최신 패치·최신 차트인지, 두 태그 사이의 매니페스트 차이.
 다른 릴리스의 이미지 태그를 새로 덮으면 고정 파일, `scripts/ci/helm-charts.ts`의 표, 위 run에 그 릴리스를 직접 더해야 한다. 고정 파일에만 더하고 표나 run에서 빠뜨리면 CI가 실패한다. ALB 컨트롤러와 External Secrets는 태그를 덮지 않아 대상이 아니다.
+
+### 이미지 다이제스트 고정 (T237)
+
+태그는 나중에 다른 이미지를 가리킬 수 있고 다이제스트는 바뀌지 않는다("Tags can be moved to point to different images, but digests are fixed", kubernetes/website `content/en/docs/concepts/containers/images.md`).
+그래서 이미지 태그를 덮는 두 릴리스(Argo CD, metrics-server)는 values 파일의 태그 한 줄에 `v<주>.<부>.<패치>@sha256:<64자>`로 둘을 함께 적는다. 노드는 이미지를 받을 때 다이제스트만 쓴다("Only the digest will be used for pulling", 같은 문서).
+두 차트에는 다이제스트를 따로 받는 값이 없고 `<저장소>:<태그>`로 그대로 잇는다(argo-cd 10.20.12 `templates/argocd-server/deployment.yaml`, metrics-server 3.14.0 `templates/_helpers.tpl` `metrics-server.image`).
+
+실제로 깔리는 것은 다이제스트의 이미지라, 태그만 올리고 다이제스트를 그대로 두면 옛 이미지가 깔린다. Test 워크플로의 checks job(`scripts/ci/check-image-digests.ts`)이 둘이 같은 이미지인지 확인한다.
+
+| 값 | 원천 |
+| --- | --- |
+| 태그와 다이제스트 | `argocd-values.yaml`의 `global.image.tag`, `metrics-server-values.yaml`의 `image.tag`. 다이제스트가 없거나 꼴이 틀리면 이 파일을 읽는 CI 검사가 모두 실패한다 |
+| 이미지 저장소 | sha256으로 고정한 차트 묶음의 `<차트>/values.yaml`. values 파일은 태그 하나만 가질 수 있어 저장소를 덮지 못한다 |
+| 태그가 가리키는 이미지 | 레지스트리의 `/v2/<이름>/manifests/<태그>`. 토큰 없이 이미지마다 한 번 받는다 |
+
+받은 내용의 sha256이 적은 다이제스트와 정확히 같아야 통과한다. 매니페스트의 다이제스트는 그 내용의 sha256이다. 두 태그 모두 여러 아키텍처를 묶은 목록을 가리키므로 한 아키텍처의 다이제스트를 적으면 실패한다.
+실패하면 두 이미지의 오류를 모두 보인다. 재시도하거나 건너뛰지 않는다.
+
+- `sha256이 정확히 …이어야 한다(지금: …)`: 태그와 다이제스트가 다른 이미지의 것이거나 레지스트리의 태그가 옮겨졌다. 태그가 옮겨지면 관계없는 PR도 실패한다. 다이제스트를 새 값으로 바꾸기 전에 왜 옮겨졌는지부터 확인한다.
+- `HTTP <상태>로 받지 못했다`·`받을 수 없다`: 비교하지 못했다. 404면 태그가 레지스트리에 있는지 확인하고, 그 밖에는 레지스트리 장애나 요청 한도이니 실패한 job을 다시 돌린다.
+
+태그를 바꿀 때는 `docker buildx imagetools inspect <이미지>:<태그>`가 맨 위에 보이는 `Digest`를 함께 적는다. 그 아래 `Manifests`에 나오는 아키텍처별 다이제스트가 아니다.
+
+Argo CD 차트는 태그를 `app.kubernetes.io/version` 라벨에도 쓴다. 라벨에 쓸 수 없는 글자를 `-`로 바꾸고 63자로 잘라 `v3.6.7-sha256-a7a33ec4…`로 보인다(`templates/_common.tpl`).
+POD_SENTENCE
+
+확인하지 않는 것: 다이제스트를 적을 때 이미 바뀐 태그였는지(서명을 확인하지 않는다), Dex·Redis 이미지와 ALB 컨트롤러·External Secrets 이미지(차트가 고른 태그 그대로다), 클러스터에 실제로 뜬 이미지, 로컬 클러스터의 이미지.
+레지스트리에서 그 이미지가 지워지면 새 노드는 받지 못한다.
 
 ## 동기화 순서
 

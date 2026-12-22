@@ -55,7 +55,7 @@ describe('check-helm-charts.ts', () => {
     const { chart: name, version } = chart.pin;
     const metadata = JSON.stringify({ name, version, appVersion });
     await Bun.Archive.write(join(archives, archiveFile(chart)), { [`${name}/Chart.yaml`]: metadata }, { compress: 'gzip' });
-    writeFileSync(join(terraform, chart.valuesFile), values[chart.release](tag));
+    writeFileSync(join(terraform, chart.valuesFile), values[chart.release](`${tag}@sha256:${'a'.repeat(64)}`));
   };
   const check = async (appVersions: Record<HelmChart['release'], string>) => {
     for (const chart of helmCharts) await write(chart, appVersions[chart.release], tags[chart.release]);
@@ -116,8 +116,8 @@ describe('check-helm-charts.ts', () => {
     const { exitCode, lines: errors } = run('check-helm-charts.ts', [archives, terraform]);
     expect(exitCode).toBe(1);
     expect(errors).toEqual([
-      `::error::${join(terraform, 'argocd-values.yaml')}: global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: "latest")`,
-      `::error::${join(terraform, 'metrics-server-values.yaml')}: image.tag가 v<주>.<부>.<패치> 꼴의 정확한 metrics-server 릴리스 태그여야 한다(지금: "latest")`,
+      `::error::${join(terraform, 'argocd-values.yaml')}: global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: "latest")`,
+      `::error::${join(terraform, 'metrics-server-values.yaml')}: image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 metrics-server 릴리스 태그와 다이제스트여야 한다(지금: "latest")`,
     ]);
   });
 });

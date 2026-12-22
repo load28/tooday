@@ -2,10 +2,10 @@ import type { Read } from './markdown-table.ts';
 import { type Fields, fields } from './rendered-manifest.ts';
 
 export type Minor = { readonly major: number; readonly minor: number };
-export type ImageTag = { readonly tag: string; readonly minor: Minor };
+export type ImageTag = { readonly tag: string; readonly digest: string; readonly minor: Minor };
 export type ImageTagRule = { readonly path: readonly string[]; readonly product: string; readonly reason: string };
 
-const imageTagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const imageTagPattern = /^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))@sha256:([0-9a-f]{64})$/;
 
 const hasOnlyPath = (value: unknown, [key, ...rest]: readonly string[]): boolean => {
   if (key === undefined) return true;
@@ -25,9 +25,12 @@ export const readOnlyImageTag = (documents: readonly Fields[], { path, product, 
   if (!hasOnlyPath(values, path)) {
     return { error: `values가 정확히 ${name} 하나만 가져야 한다(지금: ${JSON.stringify(values)}) — ${reason}` };
   }
-  const tag = valueAt(values, path);
-  const match = typeof tag === 'string' ? imageTagPattern.exec(tag) : null;
-  return match === null
-    ? { error: `${name}가 v<주>.<부>.<패치> 꼴의 정확한 ${product} 릴리스 태그여야 한다(지금: ${JSON.stringify(tag)})` }
-    : { value: { tag: match[0], minor: { major: Number(match[1]), minor: Number(match[2]) } } };
+  const value = valueAt(values, path);
+  const match = typeof value === 'string' ? imageTagPattern.exec(value) : null;
+  const [, tag, major, minor, digest] = match ?? [];
+  return tag === undefined || digest === undefined
+    ? {
+        error: `${name}가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 ${product} 릴리스 태그와 다이제스트여야 한다(지금: ${JSON.stringify(value)})`,
+      }
+    : { value: { tag, digest, minor: { major: Number(major), minor: Number(minor) } } };
 };
