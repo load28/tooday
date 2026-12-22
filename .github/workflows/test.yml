@@ -143,11 +143,14 @@ jobs:
       - name: Workload secrets tests
         run: bun test ./scripts/ci/check-workload-secrets.test.ts
 
-      - name: Workload secrets (rendered production overlay)
-        run: bun scripts/ci/check-workload-secrets.ts "$RUNNER_TEMP/production.yaml"
+      - name: Workload secrets (rendered production overlay and operations)
+        run: bun scripts/ci/check-workload-secrets.ts "$RUNNER_TEMP/production.yaml" deploy/k8s/operations
 
       - name: Local cluster tests (same versions as production)
         run: bun test ./scripts/local-cluster.test.ts
+
+      - name: Owner command tests
+        run: bun test ./scripts/owner-command.test.ts
 
       - name: Production images tests
         run: bun test ./scripts/ci/production-images.test.ts
