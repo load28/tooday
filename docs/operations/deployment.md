@@ -77,7 +77,7 @@ scripts/local-cluster.sh down
 4. `/login`을 연다. 200이고, 공통 보안 헤더와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
 5. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
 6. `/login`을 다시 연다. 500이고, 오류 문서의 헤더와 CSP도 4와 같다.
-7. 웹을 끄고 로그를 본다. `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.
+7. 웹을 SIGTERM으로 끄고 로그를 본다. 종료 코드가 0이고, `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.
 
 컨테이너는 `deploy/k8s/base`와 같은 사용자·읽기 전용 루트·권한으로 켠다. 포트, 준비 확인 경로, 종료 유예 시간, 마이그레이션 명령도 같다.
 이 값과 `images.yml`의 빌드 입력이 어긋나면 `scripts/ci/production-images.test.ts`가 실패한다.

@@ -162,32 +162,34 @@ describe('CI 연결', () => {
 
   test('images.yml이 같은 Dockerfile을 다른 입력 없이 만들어 올린다', () => {
     const job = jobOf('images.yml', 'build');
-    const build = listOf(job.steps).find(({ uses }) => String(uses).startsWith('docker/build-push-action@'));
+    const builds = listOf(job.steps).filter(({ uses }) => String(uses).startsWith('docker/build-push-action@'));
     expect(fields(fields(job.strategy)?.matrix)).toEqual({ app: apps });
-    expect(build?.with).toEqual({
-      context: '.',
-      file: 'apps/${{ matrix.app }}/Dockerfile',
-      platforms: 'linux/amd64',
-      push: true,
-      tags: expect.any(String),
-      'cache-from': expect.any(String),
-      'cache-to': expect.any(String),
-    });
+    expect(builds.map((step) => step.with)).toEqual([
+      {
+        context: '.',
+        file: 'apps/${{ matrix.app }}/Dockerfile',
+        platforms: 'linux/amd64',
+        push: true,
+        tags: expect.stringContaining('/tooday-${{ matrix.app }}:'),
+        'cache-from': expect.any(String),
+        'cache-to': expect.any(String),
+      },
+    ]);
   });
 });
 
 describe('운영 매니페스트(deploy/k8s/base)', () => {
-  const podOf = (file: string, kind: string, name: string) => {
+  const podOf = (file: string, kind: string, name: string, image: string) => {
     const resource = readResources(join(repo, 'deploy/k8s/base', file)).find(
       (candidate) => candidate.kind === kind && metadataOf(candidate).name === name,
     );
     const spec = fields(fields(fields(resource?.spec)?.template)?.spec) ?? {};
-    const [container = {}] = listOf(spec.containers);
+    const container = listOf(spec.containers).find((candidate) => candidate.image === image) ?? {};
     return { spec, container };
   };
-  const bff = podOf('bff.yaml', 'Deployment', 'bff');
-  const web = podOf('web.yaml', 'Deployment', 'web');
-  const migrate = podOf('bff-migrate-job.yaml', 'Job', 'bff-migrate');
+  const bff = podOf('bff.yaml', 'Deployment', 'bff', 'tooday-bff');
+  const web = podOf('web.yaml', 'Deployment', 'web', 'tooday-web');
+  const migrate = podOf('bff-migrate-job.yaml', 'Job', 'bff-migrate', 'tooday-bff');
 
   test.each([
     { name: 'bff', pod: bff },
@@ -195,18 +197,26 @@ describe('운영 매니페스트(deploy/k8s/base)', () => {
     { name: 'bff-migrate', pod: migrate },
   ])('$name과 같은 제한으로 켠다', ({ pod: { spec, container } }) => {
     const { runAsUser, runAsGroup } = fields(spec.securityContext) ?? {};
-    const { readOnlyRootFilesystem, allowPrivilegeEscalation, capabilities } = fields(container.securityContext) ?? {};
-    const emptyDirs = listOf(spec.volumes).flatMap(({ name, emptyDir }) => (emptyDir === undefined ? [] : [name]));
-    expect(capabilities).toEqual({ drop: ['ALL'] });
-    expect([
+    expect(spec.securityContext).toEqual({
+      runAsNonRoot: true,
+      runAsUser,
+      runAsGroup,
+      seccompProfile: { type: 'RuntimeDefault' },
+    });
+    expect(container.securityContext).toEqual({
+      allowPrivilegeEscalation: false,
+      readOnlyRootFilesystem: true,
+      capabilities: { drop: ['ALL'] },
+    });
+    expect(spec.volumes).toEqual([{ name: 'tmp', emptyDir: {} }]);
+    expect(container.volumeMounts).toEqual([{ name: 'tmp', mountPath: '/tmp' }]);
+    expect([...containerLimits]).toEqual([
       `--user=${String(runAsUser)}:${String(runAsGroup)}`,
-      ...(readOnlyRootFilesystem === true ? ['--read-only'] : []),
-      ...listOf(container.volumeMounts).map(({ name, mountPath }) =>
-        emptyDirs.includes(name) ? `--tmpfs=${String(mountPath)}` : `${String(name)}: ${String(mountPath)}`,
-      ),
+      '--read-only',
+      '--tmpfs=/tmp',
       '--cap-drop=ALL',
-      ...(allowPrivilegeEscalation === false ? ['--security-opt=no-new-privileges'] : []),
-    ]).toEqual([...containerLimits]);
+      '--security-opt=no-new-privileges',
+    ]);
   });
 
   test.each([
@@ -220,10 +230,9 @@ describe('운영 매니페스트(deploy/k8s/base)', () => {
   });
 
   test('마이그레이션은 Job의 명령을, 서버는 이미지의 기본 명령을 쓴다', () => {
-    expect(migrate.container.command).toEqual([...migrateCommand]);
-    for (const { container } of [bff, web]) {
-      expect(container.command).toBeUndefined();
-      expect(container.args).toBeUndefined();
-    }
+    const commandOf = ({ container: { command, args, workingDir } }: { container: Fields }) => ({ command, args, workingDir });
+    const imageDefault = { command: undefined, args: undefined, workingDir: undefined };
+    expect(commandOf(migrate)).toEqual({ ...imageDefault, command: [...migrateCommand] });
+    expect([bff, web].map(commandOf)).toEqual([imageDefault, imageDefault]);
   });
 });
