@@ -3,7 +3,7 @@ repo = os.getcwd()
 W = '.github/workflows/secrets.yml'
 T = '.github/pr-tool-steps.yml'
 CMD = 'gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose'
-L1 = '          errors="$(git log -p -U0 "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"\n'
+L1 = '          errors="$(git log -p -U0 --no-renames "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"\n'
 L2 = '          if [ -n "$errors" ]; then echo "$errors"; exit 1; fi\n'
 PRE = L1 + L2
 WEEK = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD'"
@@ -62,8 +62,9 @@ BAD = {
  '21d exit 0': rep('exit 1; fi', 'exit 0; fi'),
  '21e 알리기만 하고 계속': rep('echo "$errors"; exit 1; fi', 'echo "$errors"; fi'),
  '21f stderr를 버림': rep('2>&1 > /dev/null', '> /dev/null 2>&1'),
- '22 git log가 HEAD만': rep('-U0 "$SCAN_RANGE" 2>', '-U0 HEAD 2>'),
- '22b git log가 --all만': rep('-U0 "$SCAN_RANGE" 2>', '-U0 --all 2>'),
+ '22 git log가 HEAD만': rep('--no-renames "$SCAN_RANGE"', '--no-renames HEAD'),
+ '22b git log가 --all만': rep('--no-renames "$SCAN_RANGE"', '--no-renames --all'),
+ '22c --no-renames 없음': rep(' --no-renames', ''),
  '23 테스트 단계 없음': drop_step('Secret scan tests'),
  '24 키 검사 단계 없음': drop_step('PR workflow keys'),
  '25 단계 검사 없음': lambda s: s[:s.index('\n      - name: PR check steps')],
@@ -103,36 +104,6 @@ def measure(item):
 
 def clean(s):
     return re.sub(r'      - name: Mutations \(temporary\)\n.*?\n\n', '', s, flags=re.S)
-
-def tool(dir, *extra):
-    r = subprocess.run(['gitleaks', 'detect', '--source', '.', *extra, '--redact', '--no-banner', '--no-color'], cwd=dir, capture_output=True, text=True)
-    n = re.search(r'(\d+) commits scanned', r.stderr)
-    return r.returncode, int(n[1]) if n else None, r.stderr
-
-ref = {name: tool(repo, '--log-opts=' + name)[:2] for name in ('HEAD', '--all')}
-print('[real] 이 저장소:', ref)
-open('.gitattributes', 'w').write('*.txt foo!bar\n')
-for name in ref:
-    runs = [tool(repo, '--log-opts=' + name) for _ in range(10)]
-    print(f'[real] 틀린 .gitattributes, {name}: 종료 코드 {sorted({r[0] for r in runs})}, 검사한 커밋 {sorted(r[1] for r in runs)}')
-print(runs[-1][2])
-os.remove('.gitattributes')
-
-genv = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.com'}
-fake = 'ghp_' + ''.join('0123456789abcdefghijklmnopqrstuvwxyz'[i * 7 % 36] for i in range(36))
-for size in (5, 300):
-    dir = tempfile.mkdtemp()
-    g = lambda *a: subprocess.run(['git', *a], cwd=dir, env=genv, check=True, capture_output=True)
-    g('init', '-q', '-b', 'main')
-    def commit(file, text):
-        open(os.path.join(dir, file), 'w').write(text); g('add', file); g('commit', '-qm', 'c')
-    commit('leak.txt', fake + '\n')
-    for i in range(size): commit(f'f{i}.txt', f'line {i}\n' * 50)
-    before = tool(dir, '--log-opts=HEAD')[:2]
-    commit('.gitattributes', '*.txt foo!bar\n')
-    runs = [tool(dir, '--log-opts=HEAD') for _ in range(10)]
-    print(f'[temp] 맨 처음 커밋의 비밀값, 뒤 커밋 {size}개: 경고 없음 {before}, 경고 있음 10번 중 놓침 {sum(r[0] == 0 for r in runs)}, 검사한 커밋 {sorted(r[1] for r in runs)}')
-    shutil.rmtree(dir)
 
 bad_result = 0
 with cf.ThreadPoolExecutor(4) as pool:

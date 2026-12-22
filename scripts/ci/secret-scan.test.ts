@@ -44,6 +44,11 @@ const link =
   (file: string, target: string): Change =>
   (dir) =>
     symlinkSync(target, join(dir, file));
+const all =
+  (...changes: readonly Change[]): Change =>
+  (dir) => {
+    for (const change of changes) change(dir);
+  };
 
 type Place = 'main' | 'other' | 'tag' | 'work';
 
@@ -148,19 +153,20 @@ const histories: readonly History[] = [
   { name: '태그에만 있다', place: 'tag', changes: [leak], foundIn: ['--all'] },
 ];
 
-const cases = histories.flatMap(({ name, place, changes, leakedFile = 'leak.txt', foundIn }) =>
-  (['push', 'pull_request'] as const).flatMap((event) =>
-    ['HEAD', '--all'].map((range) => ({ name, place, changes, leakedFile, event, range, found: foundIn.includes(range) })),
-  ),
-);
-
 describe('Scan for secrets 단계의 명령', () => {
-  test.each(cases)('$name: $event, $range → 찾는다 $found', ({ place, changes, leakedFile, event, range, found }) => {
-    const { exitCode, output } = scan(checkOut(createOrigin(place, changes), event), range);
-    expect(output).toMatch(/[1-9]\d* commits scanned/);
-    expect(output).not.toContain(fakeSecret);
-    expect(output.includes(leakedFile)).toBe(found);
-    expect(exitCode).toBe(found ? 1 : 0);
+  describe.each(histories)('$name', ({ place, changes, leakedFile = 'leak.txt', foundIn }) => {
+    const origin = createOrigin(place, changes);
+    describe.each(['push', 'pull_request'] as const)('%s', (event) => {
+      const dir = checkOut(origin, event);
+      test.each(['HEAD', '--all'])('%s', (range) => {
+        const found = foundIn.includes(range);
+        const { exitCode, output } = scan(dir, range);
+        expect(output).toMatch(/[1-9]\d* commits scanned/);
+        expect(output).not.toContain(fakeSecret);
+        expect(output.includes(leakedFile)).toBe(found);
+        expect(exitCode).toBe(found ? 1 : 0);
+      });
+    });
   });
 
   test.each([
@@ -186,6 +192,19 @@ describe('Scan for secrets 단계의 명령', () => {
     const { exitCode, output } = scan(checkOut(createOrigin('work', changes), 'push'), range);
     for (const message of messages) expect(output).toContain(message);
     expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
+  });
+
+  test('이름을 바꾼 파일이 git의 한도보다 많아도 검사한다', () => {
+    const body = 'same line\n'.repeat(20);
+    const add = all(write('a.txt', `${body}a\n`), write('b.txt', `${body}b\n`));
+    const rename = all(remove('a.txt'), remove('b.txt'), write('c.txt', `${body}c\n`), write('d.txt', `${body}d\n`));
+    const dir = checkOut(createOrigin('work', [add, rename, leak]), 'push');
+    gitIn(dir)('config', 'diff.renameLimit', '1');
+    const { exitCode, output } = scan(dir, 'HEAD');
+    expect(output).toContain('rename detection was skipped');
+    expect(output).toMatch(/[1-9]\d* commits scanned/);
+    expect(output).toContain('leak.txt');
     expect(exitCode).toBe(1);
   });
 });
