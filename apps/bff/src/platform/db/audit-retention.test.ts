@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { type Kysely, sql } from 'kysely';
+import { sql } from 'kysely';
 import { startAuditRetention } from '#bff/platform/db/audit-retention';
-import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
 
@@ -23,13 +22,6 @@ async function storeEvents(ages: string[]): Promise<void> {
       values (gen_random_uuid(), ${age}, gen_random_uuid(), now() - ${age}::interval)
     `.execute(db);
   }
-}
-
-async function fullScansOf(db: Kysely<DatabaseSchema>): Promise<number> {
-  const { rows } = await sql<{ scans: number }>`
-    select seq_scan::int as scans from pg_stat_xact_user_tables where relid = 'audit_events'::regclass
-  `.execute(db);
-  return rows[0]?.scans ?? 0;
 }
 
 const storedAges = async () => (await storedAuditEvents()).map(({ event }) => String(event));
@@ -71,11 +63,13 @@ describe('감사 기록 보존', () => {
       select gen_random_uuid(), 'x', gen_random_uuid(), now() - n * interval '2 hours' from generate_series(1, 10000) n
     `.execute(db);
     await sql`analyze audit_events`.execute(db);
-    const fullScans = await db.transaction().execute(async (tx) => {
-      const before = await fullScansOf(tx);
+    const scans = await db.transaction().execute(async (tx) => {
       await sql`select prune_audit_events(10)`.execute(tx);
-      return (await fullScansOf(tx)) - before;
+      const { rows } = await sql`
+        select seq_scan::int as full_scans, n_tup_del::int as deleted from pg_stat_xact_user_tables where relname = 'audit_events'
+      `.execute(tx);
+      return rows;
     });
-    expect(fullScans).toBe(0);
+    expect(scans).toEqual([{ full_scans: 0, deleted: 10 }]);
   });
 });
