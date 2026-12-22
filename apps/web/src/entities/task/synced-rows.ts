@@ -55,7 +55,6 @@ export function createSyncedRows<T extends Row>() {
       await commit(takeOut(newer.map(({ id }) => id)));
     },
     async forget(ids: readonly string[]): Promise<void> {
-      if (!sink) return;
       const held = ids.filter((id) => present.has(id));
       for (const id of held) stamps.delete(id);
       await commit(takeOut(held));

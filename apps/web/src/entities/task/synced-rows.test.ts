@@ -13,7 +13,9 @@ function recordingSink() {
       writes = [];
     },
     write: (message) => {
-      writes.push('value' in message ? `${message.type} ${message.value.id}=${message.value.title}` : `${message.type} ${message.key}`);
+      writes.push(
+        'value' in message ? `${message.type} ${message.value.id}=${message.value.title}` : `${message.type} ${message.key}`,
+      );
     },
     commit: () => {
       commits.push(writes);
@@ -85,7 +87,7 @@ describe('createSyncedRows', () => {
     { name: 'apply', change: (rows: Rows) => rows.apply([at(2, 'a')]) },
     { name: 'remove', change: (rows: Rows) => rows.remove([{ id: 'a', stamp: 2 }]) },
     { name: 'forget', change: (rows: Rows) => rows.forget(['a']) },
-  ])('$name은 컬렉션이 반영을 마친 뒤에 끝난다', async ({ change }) => {
+  ])('컬렉션이 반영을 마친 뒤에 끝난다 ($name)', async ({ change }) => {
     const rows = createSyncedRows<Row>();
     const { sink } = recordingSink();
     rows.attach(sink, [at(1, 'a')]);

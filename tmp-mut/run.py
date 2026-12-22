@@ -14,7 +14,6 @@ M=[
  ('떼어 낼 때 sink 남기기',S,'      sink = undefined;\n',''),
  ('떼어 낸 뒤 apply가 기억하기',S,'async apply(rows: readonly Stamped<T>[]): Promise<void> {\n      if (!sink) return;','async apply(rows: readonly Stamped<T>[]): Promise<void> {'),
  ('떼어 낸 뒤 remove가 기억하기',S,'async remove(refs: readonly StampedId[]): Promise<void> {\n      if (!sink) return;','async remove(refs: readonly StampedId[]): Promise<void> {'),
- ('떼어 낸 뒤 forget도 돌기',S,'async forget(ids: readonly string[]): Promise<void> {\n      if (!sink) return;','async forget(ids: readonly string[]): Promise<void> {'),
  ('언제나 insert',S,"present.has(row.id) ? 'update' : 'insert'","'insert'"),
  ('행마다 따로 commit',S,'    sink.begin();\n    for (const write of writes) sink.write(write);\n    return sink.commit();','    let last: ReturnType<typeof sink.commit> | undefined;\n    for (const write of writes) {\n      sink.begin();\n      sink.write(write);\n      last = sink.commit();\n    }\n    return last;'),
  ('시드를 넣지 않기',S,'commit(seed.map(put));','void seed;'),
