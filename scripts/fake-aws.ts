@@ -11,7 +11,14 @@ type SecretsManagerInput = {
   readonly VersionId?: string;
 };
 
-const secretsManager = (secrets: Map<string, SecretVersion[]>, action: string, input: SecretsManagerInput): Response => {
+type SecretWrite = { readonly name: string; readonly value: string };
+
+const secretsManager = (
+  secrets: Map<string, SecretVersion[]>,
+  writes: SecretWrite[],
+  action: string,
+  input: SecretsManagerInput,
+): Response => {
   const prefix = `arn:aws:secretsmanager:${region}:${accountId}:secret:`;
   const name = (input.Name ?? input.SecretId ?? '').replace(prefix, '');
   if (action === 'CreateSecret') secrets.set(name, []);
@@ -28,9 +35,12 @@ const secretsManager = (secrets: Map<string, SecretVersion[]>, action: string, i
     case 'DescribeSecret':
     case 'GetResourcePolicy':
       return Response.json(secret);
-    case 'PutSecretValue':
-      versions.push({ id: input.ClientRequestToken ?? '', value: input.SecretString ?? '' });
-      return Response.json({ ...secret, VersionId: input.ClientRequestToken });
+    case 'PutSecretValue': {
+      const { ClientRequestToken: id = '', SecretString: value = '' } = input;
+      versions.push({ id, value });
+      writes.push({ name, value });
+      return Response.json({ ...secret, VersionId: id });
+    }
     case 'ListSecretVersionIds':
       return Response.json({
         ...secret,
@@ -42,6 +52,7 @@ const secretsManager = (secrets: Map<string, SecretVersion[]>, action: string, i
       return Response.json({ ...secret, VersionId: version.id, SecretString: version.value, VersionStages: stagesOf(version) });
     }
     case 'DeleteSecret':
+      secrets.delete(name);
       return Response.json(secret);
     default:
       return Response.json({ __type: 'InvalidAction', message: action }, { status: 400 });
@@ -104,6 +115,7 @@ const elastiCache = (groups: Set<string>, tokens: string[], form: URLSearchParam
 
 export const startFakeAws = () => {
   const secrets = new Map<string, SecretVersion[]>();
+  const secretWrites: SecretWrite[] = [];
   const groups = new Set<string>();
   const redisTokens: string[] = [];
   const server = Bun.serve({
@@ -111,13 +123,14 @@ export const startFakeAws = () => {
     async fetch(request) {
       const [service, action = ''] = (request.headers.get('x-amz-target') ?? '').split('.');
       return service === 'secretsmanager'
-        ? secretsManager(secrets, action, (await request.json()) as SecretsManagerInput)
+        ? secretsManager(secrets, secretWrites, action, (await request.json()) as SecretsManagerInput)
         : elastiCache(groups, redisTokens, new URLSearchParams(await request.text()));
     },
   });
   return {
     url: `http://127.0.0.1:${server.port}`,
-    writesTo: (name: string): readonly string[] => (secrets.get(name) ?? []).map(({ value }) => value),
+    writesTo: (name: string): readonly string[] => 
+      secretWrites.filter((write) => write.name === name).map(({ value }) => value),
     redisTokens: redisTokens as readonly string[],
     stop: () => server.stop(true),
   };
