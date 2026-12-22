@@ -3,6 +3,7 @@ import type { RedisClient } from 'bun';
 import type {
   CreateUserInput,
   ReplacedPassword,
+  ReplacePasswordInput,
   SessionCutoff,
   UserStore,
   VerifiedCredentials,
@@ -260,7 +261,7 @@ export class CachedSessionCutoffUserStore implements UserStore {
     return this.inner.isPasswordCurrent(verified);
   }
 
-  async replacePassword(input: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
+  async replacePassword(input: ReplacePasswordInput): Promise<ReplacedPassword | null> {
     const replaced = await this.inner.replacePassword(input);
     if (replaced) {
       await this.writeThrough(replaced.verified.userId, { exists: true, validAfterSeconds: replaced.validAfterSeconds });

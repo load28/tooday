@@ -8,6 +8,7 @@ import type {
   RefreshToken,
   RefreshTokenStore,
   ReplacedPassword,
+  ReplacePasswordInput,
   RotateHooks,
   SessionCutoff,
   UserStore,
@@ -92,10 +93,7 @@ export class SqlUserStore implements UserStore {
     return row !== undefined;
   }
 
-  async replacePassword({
-    verified: { userId, version },
-    newPassword,
-  }: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
+  async replacePassword({ verified: { userId, version }, newPassword }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
     const updated = await this.db

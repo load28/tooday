@@ -6,6 +6,7 @@ import type {
   RefreshToken,
   RefreshTokenStore,
   ReplacedPassword,
+  ReplacePasswordInput,
   RotateHooks,
   SessionCutoff,
   UserStore,
@@ -80,10 +81,7 @@ export class InMemoryUserStore implements UserStore {
     return this.findVerified(verified) !== undefined;
   }
 
-  async replacePassword({
-    verified,
-    newPassword,
-  }: { verified: VerifiedPassword; newPassword: string }): Promise<ReplacedPassword | null> {
+  async replacePassword({ verified, newPassword }: ReplacePasswordInput): Promise<ReplacedPassword | null> {
     const passwordHash = await this.hasher.hash(newPassword);
     const validAfterSeconds = currentSessionCutoffSeconds();
     const record = this.findVerified(verified);

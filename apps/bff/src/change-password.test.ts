@@ -362,10 +362,10 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
   }
 
   for (const [point, moment] of [
-    ['before', '직전에'],
-    ['after', '직후에'],
+    ['before', '발급하기 직전에'],
+    ['after', '발급한 직후에'],
   ] as const) {
-    it(`비밀번호를 바꾸고 새 세션을 발급한 ${moment} 비밀번호가 또 바뀌면 401이고, 이 기기의 세션은 남지 않는다`, async () => {
+    it(`비밀번호를 바꾸고 새 세션을 ${moment} 비밀번호가 또 바뀌면 401이고, 이 기기의 세션은 남지 않는다`, async () => {
       const { a, b, sessionCount } = await cluster();
       const mine = await loggedIn(a);
 
