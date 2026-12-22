@@ -1,0 +1,114 @@
+# T257 — 소유자 계정이 필요한 운영 일을 정해 둔 명령으로 한다
+
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
+- 생성: 2026-12-22
+- 완료: 2026-12-22
+
+## 배경
+
+`docs/security/incident-response.md`는 감사 기록 조회와 샌 DB 계정 지우기를 "표의 소유자 계정으로 붙어" 하라고 적는다. 그런데 붙는 길이 저장소에 없다([T253](T253-separate-app-database-login.md)의 한계). 소유자의 비밀은 마이그레이션 Job만 받고 DB는 사설망에 있다. 사고가 난 자리에서 비밀을 콘솔에서 복사해 임시 Pod에 붙여 넣게 된다.
+
+- 붙은 뒤에는 아무 SQL이나 된다. `<샌 계정>` 자리에 `tooday_app`을 넣으면 `drop owned by`가 앱의 권한을 모두 거두고, `0012`는 다시 돌지 않아 앱이 멈춘다.
+- 런북의 순서는 세션을 먼저 끝내고 그 뒤에 `grant`한다. `CREATEROLE`만 있는 소유자로 돌리면 `permission denied to terminate process`다. 지금은 RDS 마스터가 `pg_signal_backend`를 가져 된다.
+- 세션이 남은 채 `drop role`이 성공한다. 그 연결은 계속 열려 있다.
+
+표준:
+
+- NIST SP 800-53 Rev. 5 [AU-9(4)](https://csf.tools/reference/nist-sp-800-53/r5/au/au-9/au-9-4/): "Authorize access to management of audit logging functionality to only [특권 사용자나 역할의 일부]".
+- [PostgreSQL 16 서버 신호 함수](https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL): `pg_terminate_backend`는 부르는 역할이 그 백엔드의 역할의 멤버이거나 `pg_signal_backend`의 권한이 있으면 된다.
+
+89회차 아키텍처 설계가 정했다. 같은 회차의 T256(Terraform 상태의 비밀)과 동시에 진행한다.
+
+## 작업 내용
+
+목적 하나: 운영에서 소유자 계정이 필요한 일 셋을 정해 둔 명령으로만 한다. SQL을 받지 않는다.
+
+| 명령 | 하는 일 | 남기는 로그 |
+| --- | --- | --- |
+| `audit-events <USER_ID>` | 한 사용자의 감사 기록을 시간순으로 찍는다 | 행마다 `audit_event`, 끝에 `audit_events_read_by_operator` |
+| `block-app-login <계정>` | 로그인을 막고 열린 세션을 끝낸다 | `app_login_blocked_by_operator` |
+| `drop-app-login <계정>` | 막고, 세션을 끝내고, 그 계정의 것과 계정을 지운다 | `app_login_dropped_by_operator` |
+
+1. `apps/bff/src/owner-command.ts`: 인자 검사와 명령 셋. 셋이 아니면 DB에 붙지 않고 `owner_command_usage`와 1로 끝난다. 실패하면 `owner_command_failed`와 1이다.
+2. `platform/db/close-app-login.ts`: 막기는 `nologin` → `grant` → 세션 끝내기 → 남은 세션 확인이다. 지우기는 그 뒤에 `drop owned by` → `drop role`이다.
+3. `deploy/k8s/operations/owner-command-job.yaml`: 한 번짜리 Job의 틀. 마이그레이션 Job과 같은 제한으로 돌고 같은 두 비밀만 받는다. overlay에 넣지 않는다.
+4. `scripts/owner-command.ts`: 지금 배포된 이미지와 인자를 틀에 넣어 Job을 만들고, 끝나기를 기다려 로그를 보여 주고, Job의 결과로 끝난다.
+5. `scripts/ci/check-workload-secrets.ts`: 렌더한 overlay와 함께 `deploy/k8s/operations`의 모든 파일도 본다.
+6. `overlays/local`: 두 비밀의 이름에 해시를 붙이지 않는다. 운영은 이름이 고정이고 로컬만 달라서 로컬에서 이 명령을 돌릴 수 없었다.
+7. `incident-response.md`의 절차, 이벤트 표, 조회 예와 `database.md`의 계정 표.
+
+정한 것과 이유:
+
+| 정할 것 | 고른 것 | 이유 |
+| --- | --- | --- |
+| 대상 계정 | `tooday_app_1`, `tooday_app_2`뿐(상수 `APP_LOGINS`) | 역할 `tooday_app`과 소유자는 인자 검사에서 떨어진다 |
+| 앱이 쓰는 계정을 지울 때 | 앱의 비밀이 가리키는 계정이면 아무것도 하지 않고 거절한다 | 지워도 다음 Job이 샌 비밀번호 그대로 다시 만든다 |
+| 급히 막기 | 이름이 다른 명령 `block-app-login`. 쓰는 계정도 막는다 | 런북이 이미 허용하던 일이다 |
+| 트랜잭션 | 묶지 않는다 | `nologin`이 먼저 커밋되어야 새 연결이 막힌다. 중간에 실패하면 막힌 채 남고 같은 명령을 다시 돌린다 |
+| 도는 곳 | overlay 밖의 한 번짜리 Job | 소유자의 비밀은 명령이 도는 동안만 그 Pod에 있고, 결과가 로그 그룹에 남는다 |
+
+기각한 대안:
+
+- 앱 Pod에서 `kubectl exec`: 앱 Pod에는 소유자의 비밀이 없다. T253이 막은 것이다.
+- overlay에 멈춰 둔 CronJob과 `kubectl create job --from`: 인자를 줄 수 없고 동기화 순서 검사(T218)의 단계 표를 넓혀야 한다.
+- 정적 매니페스트만 두고 `kubectl apply`: 이미지 태그를 손으로 적어 배포된 것과 다른 이미지가 돌 수 있다.
+- 늘 떠 있는 관리 Pod: 가장 센 비밀이 늘 열려 있다.
+- 앱이 부르는 `security definer` 조회 함수: 앱이 감사 기록을 읽게 된다. T249가 막은 것이다.
+- 돌린 사람의 이름을 인자로 받기: 확인할 수 없는 이름이 기록처럼 보인다. 확인된 이름은 쿠버네티스 감사 로그에 있다.
+
+### 설계와 다른 점
+
+- **남은 세션은 다시 조회해서 본다.** 시안은 `pg_terminate_backend`가 돌려준 값이 거짓이면 세션이 남은 것으로 봤다. PostgreSQL 16은 이미 끝난 pid에도 경고와 함께 거짓을 준다(로컬에서 확인했다). 그 사이 스스로 끝난 세션이 있으면 남은 세션이 없는데도 실패한다. 반대로 목록을 읽은 뒤에 나타난 세션은 놓친다.
+- **실행기는 Job이 끝난 뒤에 로그를 읽는다.** 시안은 `kubectl logs --follow`를 먼저 불렀다. 컨테이너가 아직 뜨지 않았을 때 다시 시도하는 코드는 kubectl 1.36부터 있다(1.30~1.35와 1.36, 1.37의 `logs.go`를 읽었다). 그보다 옛 kubectl이면 명령은 돌고 있는데 실행기가 실패로 끝난다.
+  Job은 끝이 정해지면 조건 `SuccessCriteriaMet`이나 `FailureTarget`을 먼저 붙인다([Job 문서](https://kubernetes.io/docs/concepts/workloads/controllers/job/#termination-of-job-pods)). 첫 조건을 기다려 그 종류를 읽으므로, 실패해도 바로 끝난다. 시안은 실패할 때마다 15초를 더 기다렸다. `kubectl wait`의 여러 조건은 "AND'ed to each other"라 둘 중 하나를 기다리는 데 쓰지 못한다([문서](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/)).
+  Pod가 뜨지 못하면 Job의 기한(5분)까지 기다린다. 시안은 2분 뒤에 포기했고, 그 뒤에 Job이 돌 수 있었다.
+- **비밀 검사가 overlay 밖의 Job도 본다.** 설계는 `check-workload-secrets.ts`를 그대로 두었다. 그러면 `deploy/k8s/operations`에 파일을 더해 소유자의 비밀을 받아도 알리는 검사가 없다. 이제 이 폴더의 모든 파일을 보고, 소유자의 비밀 이름을 적은 매니페스트가 정해 둔 넷뿐인 것도 테스트한다. 정해 둔 목록은 렌더와 폴더가 따로 갖는다. 이 Job을 overlay에 넣으면 비밀 검사와 동기화 순서 검사(훅이 아닌 Job)가 모두 실패한다.
+- 감사 기록을 읽은 사용자 id는 인자 검사에서 소문자로 바꾼다.
+
+## 확인한 것
+
+## 한계
+
+- 진짜 RDS, EKS, Argo CD에서는 돌리지 않았다. 슈퍼유저가 아닌 소유자는 `CREATEROLE`만 있는 계정으로 확인했다. 쿠버네티스 감사 로그에 누가 돌렸는지 남는 모양은 문서로만 확인했다.
+- `tooday` 네임스페이스에 Pod를 띄울 수 있는 사람은 이 명령 없이도 소유자의 비밀을 읽는다. 이 PR은 길을 정하고 실수를 막는다. 권한을 새로 막지는 않는다.
+- 쿠버네티스 감사 로그가 켜져 있는 것은 EKS 모듈의 기본값이다. 우리 코드가 고정하지 않는다.
+- 다른 DB에 그 계정의 것이 있으면 `drop role`이 실패한다. 이때 로그인은 막힌 채 남는다. 운영에는 DB가 하나다.
+- 소유자의 비밀이 샜을 때는 이 명령으로 끝나지 않는다.
+- 비밀 검사는 `deploy` 아래의 파일만 본다. 콘솔이나 손으로 만든 Pod는 보지 못한다.
+- 이미지 검사(`check-production-images.ts`)는 이 명령을 돌리지 않는다. 명령의 파일이 저장소에 있는지만 테스트가 본다.
+- 로컬 kind에서 비밀의 이름에 해시가 없어져, 로컬 비밀의 값을 고치면 마이그레이션 Job과 Pod를 직접 다시 돌려야 한다. 운영도 원래 그렇다.
+- BFF 테스트는 테스트 서버에서 `tooday_app_1`과 `tooday_app_2`를 만들고 지운다. 같은 서버의 그 계정을 쓰던 것이 있으면 끊긴다.
+- `docs/operations/deployment.md`는 고치지 않았다. T256이 만지는 파일이다. "앱과 마이그레이션의 비밀" 표가 소유자의 비밀을 "마이그레이션 Job만" 받는다고 적은 줄, 비밀 검사가 렌더한 overlay만 본다고 적은 줄, 저장소 구성 표에 `deploy/k8s/operations`가 없는 것이 남는다.
+
+## 완료 기준
+
+- [ ] 정해 둔 셋이 아닌 인자는 DB에 붙지 않고 1로 끝난다
+- [ ] `audit-events`는 그 사용자의 행만 시간순으로 찍고 표를 바꾸지 않는다. 앱의 계정으로는 실패한다
+- [ ] `drop-app-login`은 열린 연결을 끊고 계정을 지우며, 다른 계정의 연결과 역할의 권한은 그대로다. 슈퍼유저가 아닌 소유자로도 된다
+- [ ] 앱의 비밀이 가리키는 계정은 지우지 않고 아무것도 바꾸지 않는다
+- [ ] 끝나지 않는 세션이 있으면 계정을 지우지 않고 실패한다
+- [ ] `block-app-login` 뒤 `ensureAppLogin`이 계정을 다시 연다
+- [ ] Job의 틀 전체와 받는 비밀이 정해 둔 것과 같고, overlay 밖의 워크로드도 비밀 검사를 지난다
+- [ ] 실행기는 배포된 이미지를 쓰고 인자를 그대로 넘기며, `kubectl`의 어느 단계나 Job이 실패해도 1로 끝난다
+- [ ] 로컬 kind에서 운영 이미지로 세 명령을 끝까지 돌린다
+- [ ] 변이를 실측한다(살아남은 것은 이유를 적는다)
+- [ ] BFF 전체 테스트가 skip 0으로 통과한다. 임시 커밋을 되돌린다
+
+## 대화 기록
+
+> **사용자**: 한 회차르루더 해보자
+
+> **사용자**: 주간한도 85프로까지 회차를 계속해라
+
+> **Claude(코디네이터, 설계 전달)**: tooday(github.com/load28/tooday) 89회차 개선의 PR2, T257 "소유자 계정이 필요한 운영 일을 정해 둔 명령으로 한다"의 개발을 맡습니다. PR 하나를 열고 CI가 초록인 것을 확인한 뒤 멈춥니다. 리뷰와 머지는 별도 세션이 합니다. [중략]
+>
+> - "개발에게 넘길 확인 사항" 전부. 실행 스크립트(scripts/owner-command.ts)의 변이는 설계에서 재지 않았으니 여기서 잽니다.
+> - 막기와 지우기의 순서(nologin → grant → 세션 끝내기 → 남은 세션 확인 → drop owned → drop role), 앱이 쓰는 계정은 지우기를 거절하는 것, tooday_app과 소유자가 인자 검사에서 떨어지는 것.
+> - 저장소 전체의 비밀 검사(check-workload-secrets)와 동기화 순서 검사가 overlay 밖의 이 Job을 어떻게 보는지. 소유자 비밀을 받는 곳이 검사 밖에 생기지 않게 합니다.
+> - 진짜 EKS와 RDS에서 확인하지 않았다는 것을 태스크 문서의 한계에 적습니다. [중략]
+
+> **Claude(개발)**: 설계에 동의합니다. 명령 셋, 순서, 거절 조건, 한 번짜리 Job을 그대로 구현합니다. 남은 세션을 보는 방법, 실행기가 기다리는 방법, 비밀 검사의 범위는 근거를 적고 다르게 합니다.
+
+## 작업 로그
+
+- 2026-12-22: 태스크를 만들고 시안을 바탕으로 구현, 테스트, 문서를 작성했다. 작업 환경에는 `node_modules`가 없어 BFF 테스트와 타입 검사는 CI에서 한다. scripts의 테스트와 PostgreSQL 16의 SQL 순서는 로컬에서 돌렸다.

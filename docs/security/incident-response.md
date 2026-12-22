@@ -51,18 +51,39 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
 비밀번호만 바꾸면 공격자가 남는다. PostgreSQL의 계정은 자기 비밀번호와 자기 설정을 바꿀 수 있어서([ALTER ROLE](https://www.postgresql.org/docs/16/sql-alterrole.html)), 이미 열린 연결 하나로 새 비밀번호를 다시 바꿀 수 있다. 그래서 앱을 다른 계정으로 옮기고 샌 계정을 지운다.
 
 1. 샌 것이 앱이 지금 쓰는 계정이면 위 회전을 하고, `kubectl rollout status -n tooday deployment/bff`가 성공한 뒤 `terminationGracePeriodSeconds`(지금 40초)를 기다린다. 쓰지 않는 계정이면 2만 한다.
-2. 표의 소유자 계정으로 운영 DB에 붙어, 샌 계정의 로그인을 막고 세션을 끝낸 뒤 지운다. 다음 회전 때 Job이 다시 만든다.
-   ```sql
-   alter role <샌 계정> nologin;
-   select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = '<샌 계정>';
-   grant <샌 계정> to current_user;
-   drop owned by <샌 계정>;
-   drop role <샌 계정>;
+2. 샌 계정을 지운다. 아래는 `tooday_app_1`이 샜을 때다. 다음 회전 때 Job이 다시 만든다.
+   ```sh
+   bun scripts/owner-command.ts drop-app-login tooday_app_1
    ```
 
-- 2를 하기 전에는 샌 비밀번호로 새로 붙을 수 있다. 바로 막아야 하면 2의 첫 두 줄을 먼저 한다. 그때부터 1이 끝날 때까지 앱도 DB에 붙지 못한다.
+- 2를 하기 전에는 샌 비밀번호로 새로 붙을 수 있다. **바로 막아야 하면** 1보다 먼저 `bun scripts/owner-command.ts block-app-login tooday_app_1`을 돌린다. 로그인을 막고 열린 세션을 끝낸다. 앱이 그 계정을 쓰고 있으면 1이 끝날 때까지 앱도 DB에 붙지 못한다.
+- `block-app-login`은 급히 막는 것이다. 앱의 비밀이 그 계정을 가리키는 채로 다음 배포의 Job이 돌면 샌 비밀번호 그대로 다시 열린다. 그래서 1에서 다른 계정으로 옮긴다.
 - 두 계정이 모두 샜을 수 있으면 쓰지 않는 계정에 2를 먼저 하고 1로 간다. 그대로 옮기면 그 계정에 열려 있던 연결이 남는다.
-- `grant`와 `drop owned by`는 샌 계정이 만들어 둔 것(라지 오브젝트, 기본 권한)을 지운다. 남아 있으면 `drop role`이 실패한다. `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 붙어 `drop owned by`를 한 번 더 한다.
+- `drop-app-login`은 앱의 비밀(`bff-secrets`)이 가리키는 계정이면 거절하고 아무것도 바꾸지 않는다. 지워도 다음 Job이 샌 비밀번호로 다시 만들기 때문이다. 1을 먼저 한다.
+- 명령이 실패하면(종료 코드 1) 로그 `owner_command_failed`의 `field_message`를 본다. 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다. `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
+
+**소유자 운영 명령 (T257)**
+
+표의 소유자 계정이 필요한 일은 저장소의 `scripts/owner-command.ts`로만 한다. DB에 직접 붙어 SQL을 치지 않는다. 역할 `tooday_app`을 샌 계정으로 잘못 적으면 앱의 권한이 모두 사라진다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `bun scripts/owner-command.ts audit-events <USER_ID>` | 한 사용자의 감사 기록을 시간순으로 찍는다(4절) |
+| `bun scripts/owner-command.ts block-app-login tooday_app_1` | 로그인을 막고 열린 세션을 끝낸다. 대상은 `tooday_app_1`이나 `tooday_app_2`다 |
+| `bun scripts/owner-command.ts drop-app-login tooday_app_1` | 막고, 세션을 끝내고, 그 계정의 것과 계정을 지운다. 대상은 위와 같다 |
+
+- `kubectl`이 지금 가리키는 클러스터에서 돈다. 먼저 `kubectl config current-context`로 운영 클러스터인지 본다.
+- 지금 배포된 BFF 이미지로 한 번짜리 Job(`deploy/k8s/operations/owner-command-job.yaml`)을 만들고, 끝나면 로그를 보여 준다. 성공하면 0, 명령이나 `kubectl`이 실패하면 1로 끝난다. Job은 5분 안에 끝나고 다시 돌지 않으며, 한 시간 뒤 지워진다.
+- 정해 둔 셋이 아니면 DB에 붙지 않고 `owner_command_usage`를 남긴다.
+- **배포된 이미지가 T257 전이면**(되돌린 배포) Job이 `Module not found`로 끝나고 DB는 그대로다. T257이 든 이미지를 배포한 뒤 돌린다. 기다릴 수 없으면 소유자의 비밀(`tooday/production/bff-migrate`)로 운영 DB에 직접 붙어 아래 순서대로 한다. 이름은 `tooday_app_1`이나 `tooday_app_2`만 쓴다.
+  ```sql
+  alter role tooday_app_1 nologin;
+  grant tooday_app_1 to current_user;
+  select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = 'tooday_app_1';
+  select pid from pg_stat_activity where usename = 'tooday_app_1'; -- 0줄이어야 다음으로 간다
+  drop owned by tooday_app_1;
+  drop role tooday_app_1;
+  ```
 
 시크릿이 git 히스토리에 커밋된 것이 확인되면 **즉시 회전**한다. 히스토리를 고쳐 쓰는 것은 회전의 대신이 아니다.
 CI의 gitleaks(`secrets.yml`)가 모든 push와 PR에서 그 커밋까지의 이력을, 매주 월요일에는 모든 브랜치와 태그를 검사한다(T242).
@@ -136,6 +157,8 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
   무엇이 모이고 무엇이 빠지는지는 [배포 문서의 "컨테이너 로그"](../operations/deployment.md#컨테이너-로그-t239)에 있다.
 - **로컬 kind의 로그**: 모으지 않는다. `kubectl logs -n tooday -l app.kubernetes.io/name=bff --tail=-1 > bff.log`로 파일을 만들어 아래 `jq` 예를 쓴다.
 - **운영자 도구의 기록은 로그 그룹에 없다.** 2.1·2.2의 `kubectl exec` 명령이 찍는 줄(`auth_sessions_revoked_by_operator`, `auth_all_sessions_revoked_by_operator`와 실패 로그)은 실행한 터미널에만 나온다. 실행한 사람이 그 출력을 사고 이슈에 남긴다. 2.1이 세션 무효화 시각을 바꾼 사실은 `audit_events`에도 남고, 2.2는 터미널에만 나온다.
+- **소유자 운영 명령(1.2)의 기록은 로그 그룹에 있다.** Job으로 돌기 때문이다. 스트림 이름은 `tooday.<Pod 이름>.owner-command`이고 Pod 이름은 `bff-owner-command-`로 시작한다. `audit-events`로 찍은 감사 기록의 사본도 여기에 120일 남는다.
+  이 로그에는 누가 돌렸는지 없다. 쿠버네티스 감사 로그(로그 그룹 `/aws/eks/tooday-production/cluster`)에서 찾는다. EKS 모듈의 기본값이 이 로그를 켜고 90일 보관한다. **실제 EKS에서는 확인하지 못했다.** 처음 쓸 때 아래 조회로 이름이 나오는지 본다.
 
 | 이벤트 | 의미 | 주요 필드 |
 | --- | --- | --- |
@@ -149,6 +172,9 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)로 한 사용자의 세션을 모두 폐기 | `userId` |
 | `auth_all_sessions_revoked_by_operator` | 운영자 도구(2.2)로 모든 사용자의 세션을 폐기 | — |
 | `auth_account_deleted` | 계정 삭제(하드 삭제). 삭제 후에도 `userId`만 남는다 | `userId`, `requestId` |
+| `audit_events_read_by_operator` | 소유자 운영 명령(1.2)으로 한 사용자의 감사 기록을 읽음. `count`는 읽은 행 수다 | `userId`, `count` |
+| `app_login_blocked_by_operator` | 소유자 운영 명령(1.2)으로 앱의 DB 계정을 막음. `endedSessions`는 끝낸 세션 수다 | `user`, `endedSessions` |
+| `app_login_dropped_by_operator` | 소유자 운영 명령(1.2)으로 앱의 DB 계정을 지움 | `user`, `endedSessions` |
 | `forbidden_origin` | 허용되지 않은 Origin의 변경 요청(403). IP는 남지 않는다 | `origin`, `method`, `path`, `requestId` |
 
 운영 로그(보안 이벤트 아님) 중 다중 인스턴스 동작(T052 A)과 관련된 것:
@@ -186,9 +212,9 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 콘솔의 Logs Insights에서 위 로그 그룹과 기간을 고르고 실행한다. 같은 줄이 두 번 모일 수 있으므로 수가 중요하면 `requestId`로 겹친 줄을 확인한다.
 
 ```
-# 보안 이벤트 전부
-fields @timestamp, message, userId, ip, requestId
-| filter @logStream like /^tooday\.bff-.+\.bff$/ and category = "security"
+# 보안 이벤트 전부(소유자 운영 명령 포함)
+fields @timestamp, message, userId, user, ip, requestId
+| filter @logStream like /^tooday\.bff-.+\.(bff|owner-command)$/ and category = "security"
 | sort @timestamp desc
 
 # 한 사용자 관련 이벤트
@@ -211,6 +237,11 @@ filter @logStream like /^tooday\.bff-.+\.bff$/ and message = "auth_login_failed"
 filter @logStream like /^tooday\.web-.+\.web$/ and message = "ssr_route_failed"
 | stats count(*) as failures by routeId, httpStatus, causes
 | sort failures desc
+
+# 소유자 운영 명령을 누가 돌렸나(로그 그룹 /aws/eks/tooday-production/cluster, 명령은 @message에 있다)
+fields @timestamp, user.username, @message
+| filter @logStream like /^kube-apiserver-audit/ and objectRef.resource = "jobs" and verb = "create" and @message like /bff-owner-command-/
+| sort @timestamp desc
 ```
 
 **같은 조회** (로컬, JSON 로그 파일 + `jq`)
@@ -246,11 +277,13 @@ ALB 로그에는 요청 id가 없고 빠지는 줄이 있을 수 있어, 같은 
 | `auth_account_deleted` | 계정과 데이터가 지워졌다. 앞에 `request_id`가 같은 `auth_account_delete_started`가 있다. 그 행만 있고 이 행이 없으면 삭제는 거절됐거나 실패했고 계정이 남아 있다 |
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)가 세션 무효화 시각을 바꿨다. `request_id`는 비어 있고 누가 실행했는지는 남지 않는다 |
 
-한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다. 앱의 DB 계정은 이 표를 읽을 수 없으므로 표의 소유자 계정(`tooday/production/bff-migrate`)으로 붙는다.
+한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다. 앱의 DB 계정은 이 표를 읽을 수 없으므로 소유자 운영 명령(1.2)을 쓴다.
 
-```sql
-select occurred_at, event, request_id from audit_events where user_id = '<USER_ID>' order by occurred_at;
+```sh
+bun scripts/owner-command.ts audit-events <USER_ID>
 ```
+
+- 행마다 `audit_event` 한 줄(`occurredAt`, `event`, `requestId`)을 찍고, 끝에 `audit_events_read_by_operator`로 행 수를 남긴다. `<USER_ID>`의 대소문자는 가리지 않는다. 없는 사용자면 행 수가 0이다.
 
 - 행이 없다고 바뀌지 않은 것은 아니다. T246 배포가 끝나기 전과 옛 이미지로 되돌린 동안의 변경은 행이 없으니 위 로그(120일)의 보안 이벤트에서 찾는다. 그 변경이 요청 도중 500으로 끝났으면 로그에도 없을 수 있다.
 - 행은 DB의 변경이 커밋됐다는 뜻이다. 요청이 성공했다거나 Redis의 세션까지 지워졌다는 뜻은 아니다.

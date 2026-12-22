@@ -21,13 +21,13 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5000 | 풀에서 연결을 얻기까지 기다리는 상한 |
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
 
-## 앱의 권한 (T248·T249·T253)
+## 앱의 권한 (T248·T249·T253·T257)
 
 마이그레이션 `0012_app_role`이 앱에 필요한 권한만 가진 역할 `tooday_app`을 만든다. 이 역할로는 로그인할 수 없다. 앱은 이 역할에만 속한 로그인 계정으로 붙는다.
 
 | 계정 | 만드는 곳 | 쓰는 곳 |
 | --- | --- | --- |
-| 표의 소유자. 운영은 RDS 마스터 `tooday` | Terraform(운영), docker compose(개발) | 마이그레이션 Job, 개발 서버(`bun run dev`), 테스트의 준비 |
+| 표의 소유자. 운영은 RDS 마스터 `tooday` | Terraform(운영), docker compose(개발) | 마이그레이션 Job, 소유자 운영 명령(아래), 개발 서버(`bun run dev`), 테스트의 준비 |
 | `tooday_app_1`, `tooday_app_2` | 마이그레이션 Job | 운영과 로컬 클러스터의 앱, 앱 Pod에서 도는 운영 명령(`revoke-sessions`). 회전할 때 둘을 번갈아 쓴다 |
 | `tooday_app_test` | BFF 테스트 | BFF 테스트 |
 
@@ -53,6 +53,21 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 - 스키마 `public`에는 USAGE만 있다. 표를 만들거나 바꾸거나 지울 수 없다. 감사 기록은 넣을 수 있고, 읽거나 고칠 수 없고, 아래 함수로 보존 기간이 지난 행만 지울 수 있다.
 - `projects`의 UPDATE는 정리 작업의 `for update`가, `refresh_tokens`의 TRUNCATE는 PostgreSQL 세션 저장소에서 모든 사용자를 끊는 폐기(`revoke-sessions --all-users`)가, `kysely_migration`의 SELECT는 기동 때 빠진 마이그레이션을 찾는 검사가 쓴다.
 - 역할은 DB가 아니라 서버(클러스터)에 하나다. `pg_dump`로 DB 하나만 다른 서버에 옮길 때는 받는 서버에 이 역할을 먼저 만들어야 GRANT가 들어간다.
+
+### 소유자 운영 명령 (T257)
+
+운영에서 소유자 계정이 필요한 일은 셋이고, 정해 둔 명령으로만 한다(`apps/bff/src/owner-command.ts`). SQL을 받지 않고, 셋이 아니면 DB에 붙지 않는다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `audit-events <USER_ID>` | 한 사용자의 감사 기록을 읽는다 |
+| `block-app-login <계정>` | 로그인을 막고 열린 세션을 끝낸다. 다음 배포의 Job이 그 계정을 쓰면 다시 연다 |
+| `drop-app-login <계정>` | 막고, 세션을 끝내고, 그 계정의 것과 계정을 지운다. 앱의 비밀이 가리키는 계정이면 거절한다 |
+
+- `<계정>`은 `tooday_app_1`과 `tooday_app_2`뿐이다. 역할 `tooday_app`이나 소유자를 넣으면 거절한다.
+- `bun scripts/owner-command.ts`가 지금 배포된 이미지로 한 번짜리 Job을 만든다. Job은 마이그레이션 Job과 같은 두 비밀만 받는다. 쓰는 때와 절차는 [침해 대응 런북](../security/incident-response.md#12-그-밖의-시크릿)에 있다.
+- 순서는 로그인 막기, 자신을 그 계정의 멤버로 넣기, 세션 끝내기, 남은 세션 확인, 지우기다. 멤버가 되어야 슈퍼유저나 `pg_signal_backend`가 아닌 소유자도 세션을 끝낼 수 있다. 세션이 남은 채 계정을 지우면 그 연결이 계속 열려 있으므로, 남아 있으면 지우지 않고 실패한다.
+- 로컬 클러스터에서도 같은 명령이 된다. BFF 테스트는 테스트 서버에서 두 계정을 만들었다 지운다.
 
 ### 감사 기록을 지우는 함수 (T248)
 
