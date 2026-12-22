@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [debug]
+        part: [basic, basic-head, basic-json, basic-reserve, basic-refresh, outage, outage-defaultcap, overflow, short, short-retry, short-memory, short-nostorage]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - working-directory: ${{ runner.temp }}

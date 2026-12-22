@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
-import http from 'node:http';
+import { readFileSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import { promisify } from 'node:util';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -36,7 +36,7 @@ let server;
 let sockets = new Set();
 const startServer = () =>
   new Promise((resolve) => {
-    server = http.createServer((req, res) => {
+    server = https.createServer({ key: readFileSync('/tmp/tls.key'), cert: readFileSync('/tmp/tls.crt') }, (req, res) => {
       const chunks = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
@@ -116,7 +116,7 @@ const missing = (name, count) => {
 const helmValues = async (mutation) => {
   const gateway = (await sh('docker', 'network', 'inspect', 'kind', '-f', '{{range .IPAM.Config}}{{.Gateway}} {{end}}')).split(/\s+/).find((address) => /^\d+\./.test(address));
   const expression = [
-    `${OUTPUT} += {"endpoint": "${gateway}", "port": ${PORT}, "tls": false}`,
+    `${OUTPUT} += {"endpoint": "${gateway}", "port": ${PORT}, "tls": true, "tls.verify": false}`,
     '.env = [{"name": "AWS_ACCESS_KEY_ID", "value": "test"}, {"name": "AWS_SECRET_ACCESS_KEY", "value": "test"}]',
     ...MUTATIONS[mutation],
   ].join(' | ');
@@ -343,6 +343,7 @@ const parts = {
 };
 const [scenario, mutation, expected] = parts[process.argv[2]];
 await helmValues(mutation);
+await sh('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=fake-logs', '-keyout', '/tmp/tls.key', '-out', '/tmp/tls.crt');
 await apply(['tooday', 'tooday-x', 'other'].map((name) => ({ apiVersion: 'v1', kind: 'Namespace', metadata: { name } })));
 for (const name of ['tooday', 'tooday-x', 'other']) for (let i = 0; i < 60; i += 1) { if (!(await quiet('kubectl', 'get', 'serviceaccount', 'default', '-n', name)).startsWith('ERR')) break; await sleep(500); }
 await startServer();

@@ -98,7 +98,7 @@ run "collector_can_only_write_to_the_log_group" {
 
   plan_options {
     target = [
-      module.container_log_collector_identity,
+      helm_release.fluent_bit_collector,
       data.aws_iam_policy_document.container_logs_write,
     ]
   }
