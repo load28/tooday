@@ -34,6 +34,11 @@
   BFF 테스트의 `testDatabase()`는 이 역할의 권한으로 붙으므로, 빠진 권한은 그 표를 쓰는 테스트에서 `permission denied`로 드러난다.
 - 준 권한은 `migrations.test.ts`의 `APP_PRIVILEGES`에도 적는다. 표나 권한이 목록과 다르면 테스트가 실패한다. 표마다의 권한은 [database.md](../operations/database.md)에 있다.
 - `grant ... on all tables`와 `alter default privileges`는 쓰지 않는다. 감사 기록처럼 좁게 줘야 하는 표까지 말없이 같은 권한을 받는다.
+- 함수를 만드는 마이그레이션은 같은 트랜잭션에서 PUBLIC의 실행 권한을 거두고(`revoke execute ... from public`), 필요한 역할에만 준다. PostgreSQL은 새 함수의 실행 권한을 PUBLIC에 기본으로 준다.
+  `migrations.test.ts`의 함수 목록에 소유자, 실행할 수 있는 역할, 정의를 적는다. 목록과 다르면 테스트가 실패한다.
+- `security definer` 함수는 소유자의 권한으로 돈다. 표의 소유자 것으로 두지 않고, 필요한 권한만 가진 로그인할 수 없는 역할의 것으로 둔다. `search_path`를 함수에 고정하고 `pg_temp`를 끝에 둔다([CREATE FUNCTION](https://www.postgresql.org/docs/16/sql-createfunction.html)의 "Writing `SECURITY DEFINER` Functions Safely").
+  소유자를 바꾸려면 자신에게 그 역할을, 그 역할에 스키마의 CREATE를 잠시 주고, 바꾼 뒤 둘 다 거둔다. `0014_prune_audit_events`의 마지막 다섯 문장이 그 순서다. 슈퍼유저로 도는 테스트는 이 두 권한이 빠져도 통과하고, 아래 `CREATEROLE`만 있는 소유자의 테스트가 잡는다.
+  이렇게 만든 함수를 고칠 때는 새 마이그레이션에서 지우고 다시 만든다. 표의 소유자는 함수의 소유자가 아니라서 `create or replace`가 `must be owner of function`으로 거부된다.
 - 마이그레이션을 돌리는 계정에는 역할을 만들 권한(`CREATEROLE`)이 있어야 한다. RDS 마스터에는 있다. 슈퍼유저여야만 되는 문장은 쓰지 않는다(`migrate.test.ts`가 `CREATEROLE`만 있는 소유자로 모두 적용해 본다).
 
 ## 트랜잭션
