@@ -122,7 +122,7 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
   `addons.tf`는 `deploy/terraform/metrics-server-values.yaml` 하나를 values로 넘기고, 태그는 이 파일에만 적는다. 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
   고른 차트의 appVersion이 그 마이너의 최신 패치와 같아도 이 파일과 태그는 남긴다. 로컬 클러스터가 이 태그를 읽는다("로컬 분산 환경" 절).
   Argo CD는 아래 "Argo CD 버전" 절의 규칙을 따른다.
-- 위 세 조건과, 차트와 덮은 태그의 마이너가 같은지는 사람이 확인한다. CI(`terraform test`)는 metrics-server의 `values`가 `metrics-server-values.yaml`과 같고 `image.tag` 하나뿐이며
+- 위 세 조건은 사람이 확인한다. 차트 appVersion과 덮은 태그의 마이너가 같고 태그의 패치가 더 낮지 않은지는 아래 "차트 appVersion과 이미지 태그 맞춤" 절의 검사가 확인한다. 덮은 값에 대해 `terraform test`는 metrics-server의 `values`가 `metrics-server-values.yaml`과 같고 `image.tag` 하나뿐이며
   그 태그가 `v<주>.<부>.<패치>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
 
 ### Argo CD 버전 (T224·T228)
@@ -131,8 +131,9 @@ Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.20.12)과 이미지 �
 `addons.tf` `helm_release.argocd`는 이 파일 하나를 values로 넘긴다. 태그는 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
 차트에서 Argo CD 이미지(`quay.io/argoproj/argocd`)를 쓰는 컨테이너와 `app.kubernetes.io/version` 라벨은 컴포넌트별 태그가 없으면 `global.image.tag`를 쓰고,
 그것도 비었을 때만 차트 `appVersion`을 쓴다(차트 10.20.12 `templates/_common.tpl` `argo-cd.defaultTag`). Dex·Redis는 각자의 이미지 값을 쓴다.
-CI는 아래 규칙 가운데 규칙 1의 지원 기간(아래 "Argo CD 지원 기간" 절)과 Tested versions에 `kubernetes_version`이 있는지, 규칙 5의 kustomize 버전(아래 "Argo CD 릴리스 원문과 버전 맞춤" 절)을 확인한다.
-조건을 만족하는 더 새 마이너가 있는지(규칙 1), 이미지 태그가 최신 패치인지(규칙 2), 차트 `appVersion`과 이미지 태그의 관계(규칙 3·4), 업그레이드 노트(규칙 6)는 사람이 확인한다.
+CI는 아래 규칙 가운데 규칙 1의 지원 기간(아래 "Argo CD 지원 기간" 절)과 Tested versions에 `kubernetes_version`이 있는지, 규칙 5의 kustomize 버전(아래 "Argo CD 릴리스 원문과 버전 맞춤" 절),
+차트 `appVersion`과 이미지 태그의 마이너가 같고 태그의 패치가 더 낮지 않은지(규칙 3·4의 일부, 아래 "차트 appVersion과 이미지 태그 맞춤" 절)를 확인한다.
+조건을 만족하는 더 새 마이너가 있는지(규칙 1), 이미지 태그가 최신 패치인지(규칙 2), 그 마이너의 가장 새 차트인지(규칙 3), 두 태그 사이 매니페스트 차이(규칙 4), 업그레이드 노트(규칙 6)는 사람이 확인한다.
 
 1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
    그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
@@ -152,6 +153,7 @@ CI는 아래 규칙 가운데 규칙 1의 지원 기간(아래 "Argo CD 지원 �
 6. 지금 마이너부터 목표 마이너까지 argo-cd `docs/operator-manual/upgrading/`의 마이너 노트를 모두 읽는다. 여러 마이너를 건너뛸 때도 사이의 노트를 모두 본다(같은 폴더 `overview.md`).
 
 `argocd_chart_version`만 tfvars로 덮으면 이미지 태그는 `argocd-values.yaml` 값 그대로라 차트와 이미지가 어긋난다. 세 값(차트·이미지 태그·kustomize)은 함께 바꾼다.
+차트를 바꾸면 `scripts/ci/pinned-helm-charts.json`의 `version`·`sha256`도 함께 바꾼다(아래 "차트 appVersion과 이미지 태그 맞춤" 절).
 이미 배포된 클러스터는 같은 `terraform apply`(helm 공급자의 Helm 업그레이드)로 올린다. 3.2→3.3 노트의 ApplicationSet CRD 크기 문제는 Helm으로 올리는 경우 해당하지 않는다
 ("Users upgrading Argo CD manually using `helm upgrade` are not impacted by this change"). 지금 버전을 고른 근거와 3.5→3.6 노트 대조는 [T228](../tasks/T228-argocd-3-6-upgrade.md), 3.2→3.5 노트 대조는 [T224](../tasks/T224-argocd-3-5-upgrade.md)에 있다.
 
@@ -202,6 +204,24 @@ Test 워크플로의 checks job(`scripts/ci/check-argocd-components.ts`)은 설�
 태그를 바꿨을 때 두 원문이 그대로면 고정 파일은 고칠 것이 없다. 원문이 달라졌으면 받기 단계가 실패한다. 그때는 새 태그의 원문을 읽고, kustomize 버전(규칙 5)과 `kubernetes_version`(규칙 1)을 맞춘 뒤 고정 파일의 sha256을 새 원문의 값으로 바꾼다.
 
 tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 깔린 Argo CD·쿠버네티스 버전은 확인하지 않는다.
+
+### 차트 appVersion과 이미지 태그 맞춤 (T235)
+
+이미지 태그를 덮는 두 릴리스(Argo CD, metrics-server)는 차트 템플릿과 이미지의 버전이 따로 정해진다. Test 워크플로가 둘이 맞는지 확인한다.
+차트 `appVersion`과 덮은 이미지 태그의 주·부 번호가 같고, 태그의 패치가 `appVersion`보다 낮지 않아야 한다. 패치는 숫자로 비교한다(9 < 10). 하나라도 틀리면 실패하고, 두 차트의 판정 오류를 모두 보인다.
+
+- `appVersion`은 차트 저장소의 `index.yaml`이 가리키는 차트 묶음(`.tgz`)의 `<차트>/Chart.yaml`에서 읽는다. checks job이 차트 프로젝트의 GitHub 릴리스에서 묶음을 받고(`scripts/ci/fetch-helm-charts.ts`),
+  `scripts/ci/pinned-helm-charts.json`에 고정한 sha256과 정확히 같을 때만 쓴다. 판정은 `scripts/ci/check-helm-charts.ts`가 한다.
+- 이미지 태그는 `argocd-values.yaml`의 `global.image.tag`와 `metrics-server-values.yaml`의 `image.tag`에서 읽는다.
+- 고정 파일의 `repository`·`chart`·`version`이 Terraform이 까는 두 릴리스와 같은지는 terraform job의 `tests/chart_versions.tftest.hcl` `helm_releases_match_pinned_charts` run이 plan에서 확인한다.
+- 다음 경우에는 판정하지 않고 실패한다: 묶음에 객체 문서 하나로 된 `<차트>/Chart.yaml`이 없거나, 그 `name`·`version`이 고정 값과 다르거나, `appVersion`이 `<주>.<부>.<패치>`(앞의 `v`는 있어도 없어도 된다)가 아니거나
+  (프리릴리스·빌드 메타데이터·앞자리 0 포함), values 파일이 그 태그 하나만 가진 객체 문서 하나가 아니거나, 태그가 `v<주>.<부>.<패치>`가 아닐 때.
+
+차트를 바꿀 때는 저장소 `index.yaml`에서 그 버전의 `digest`를 찾고, `urls`의 묶음을 받아 sha256이 그 `digest`와 같은지 확인한 뒤 고정 파일의 `version`과 `sha256`을 함께 바꾼다.
+한쪽만 바꾸면 terraform job이나 받기 단계가 실패한다.
+
+확인하지 않는 것: tfvars·`-var`로 덮은 차트 버전, Helm이 apply할 때 받는 묶음이 고정한 묶음과 같은지(같은 저장소·차트·버전이라는 것까지만 본다), 그 마이너의 최신 패치·최신 차트인지, 두 태그 사이의 매니페스트 차이.
+다른 릴리스의 이미지 태그를 새로 덮으면 고정 파일, `scripts/ci/helm-charts.ts`의 표, 위 run에 그 릴리스를 직접 더해야 한다. ALB 컨트롤러와 External Secrets는 태그를 덮지 않아 대상이 아니다.
 
 ## 동기화 순서
 

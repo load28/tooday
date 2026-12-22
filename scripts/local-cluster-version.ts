@@ -1,6 +1,7 @@
 import { readImageTag } from './ci/argocd-support.ts';
-import { type ImageTag, readOnlyImageTag } from './ci/image-tag.ts';
+import type { ImageTag } from './ci/image-tag.ts';
 import type { Read } from './ci/markdown-table.ts';
+import { readMetricsServerImageTag } from './ci/metrics-server-image-tag.ts';
 import { kubernetesOpenApi } from './ci/pinned-kubernetes-openapi.ts';
 import { type Fields, fields, readResources } from './ci/rendered-manifest.ts';
 
@@ -23,14 +24,7 @@ const readNodeVersion = ([config]: readonly Fields[]): Read<string> => {
 
 const tagOf = (image: Read<ImageTag>): Read<string> => ('error' in image ? image : { value: image.value.tag });
 
-const readMetricsServerVersion = (documents: readonly Fields[]): Read<string> =>
-  tagOf(
-    readOnlyImageTag(documents, {
-      path: ['image', 'tag'],
-      product: 'metrics-server',
-      reason: '로컬 클러스터는 이 태그의 릴리스 매니페스트만 설치해서, 다른 값이 있으면 운영과 갈라진다',
-    }),
-  );
+const readMetricsServerVersion = (documents: readonly Fields[]): Read<string> => tagOf(readMetricsServerImageTag(documents));
 
 const readArgoCdVersion = (documents: readonly Fields[]): Read<string> => tagOf(readImageTag(documents));
 
