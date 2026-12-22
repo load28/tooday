@@ -83,6 +83,11 @@ run "log_group_keeps_logs_for_120_days_and_blocks_deletion" {
   }
 
   assert {
+    condition     = aws_cloudwatch_log_group.containers.log_group_class == "STANDARD"
+    error_message = "로그 그룹의 클래스가 STANDARD가 아니다. 다른 클래스는 지표 필터와 일부 조회를 쓸 수 없고, 만든 뒤에는 바꿀 수 없다."
+  }
+
+  assert {
     condition     = aws_cloudwatch_log_group.containers.retention_in_days == 120
     error_message = "보관 일수가 120일이 아니다: ${aws_cloudwatch_log_group.containers.retention_in_days}"
   }
@@ -248,20 +253,24 @@ run "collector_reads_only_tooday_logs_and_never_gives_up_sending" {
 
   assert {
     condition = {
-      rbac           = yamldecode(helm_release.fluent_bit_collector.values[0]).rbac
-      serviceAccount = yamldecode(helm_release.fluent_bit_collector.values[0]).serviceAccount
-      storage        = yamldecode(helm_release.fluent_bit_collector.values[0]).storage
-      hostVolumes    = yamldecode(helm_release.fluent_bit_collector.values[0]).hostVolumes
+      for key, value in yamldecode(helm_release.fluent_bit_collector.values[0]) :
+      key => value if key != "config"
       } == {
-      rbac           = { create = false }
-      serviceAccount = { automountToken = false }
-      storage        = { enabled = true }
+      rbac              = { create = false }
+      serviceAccount    = { automountToken = false }
+      priorityClassName = "system-node-critical"
+      tolerations       = [{ operator = "Exists" }]
+      resources = {
+        requests = { cpu = "50m", memory = "64Mi" }
+        limits   = { memory = "256Mi" }
+      }
+      storage = { enabled = true }
       hostVolumes = [
         { name = "container-logs", hostPath = { path = "/var/log/containers", type = "Directory" }, mountPath = "/var/log/containers" },
         { name = "pod-logs", hostPath = { path = "/var/log/pods", type = "Directory" }, mountPath = "/var/log/pods" },
       ]
     }
-    error_message = "수집기가 쿠버네티스 API 권한이나 토큰을 갖거나, 컨테이너 로그 말고 다른 폴더를 읽거나, 디스크 버퍼를 쓰지 않는다."
+    error_message = "config 밖의 수집기 값(API 권한·토큰, 우선순위, 뜨는 노드, 자원, 디스크 버퍼, 읽는 폴더)이 바뀌었다. 근거는 docs/operations/deployment.md의 컨테이너 로그 절과 docs/tasks/T239-container-logs-to-cloudwatch.md에 있다."
   }
 }
 

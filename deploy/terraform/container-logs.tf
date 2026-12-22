@@ -7,6 +7,7 @@ locals {
 
 resource "aws_cloudwatch_log_group" "containers" {
   name                        = "/${local.name}/containers"
+  log_group_class             = "STANDARD"
   retention_in_days           = var.container_log_retention_days
   deletion_protection_enabled = true
 }
