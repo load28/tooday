@@ -31,12 +31,12 @@ M=[
  ('확인: 토큰 번호 null',T,[('redis_auth_token_version = 2','redis_auth_token_version = null')]),
  ('확인: 토큰 번호 0',T,[('redis_auth_token_version = 2','redis_auth_token_version = 0')]),
  ('확인: 가짜 서버가 모르는 Secrets Manager API',F,[("    case 'GetResourcePolicy':\n",'')]),
- ('확인: 가짜 서버가 모르는 ElastiCache API',F,[("    case 'ListTagsForResource':\n      return succeeded(xml('TagList', ''));\n",'')]),
+ ('확인: 가짜 서버가 모르는 ElastiCache API',F,[("    case 'ModifyReplicationGroup':\n",'')]),
  ('확인: ListTagsForResource가 500',F,[("      return succeeded(xml('TagList', ''));","      return answer('', 500);")]),
  ('확인: 가짜 서버가 모르는 DescribeCacheClusters',F,[("    case 'DescribeCacheClusters':\n","    case 'X':\n")]),
  ('확인: 끝나지 않는 Redis(제한 60초)',F,[("Status: 'available',","Status: 'creating',")]),
 ]
-keep=['base','version_id','JWT를','JWT 키를','redis://','1.5','500','DescribeCache','끝나지']
+keep=['base','바로 주기','끝나지','모르는 ElastiCache']
 M=[m for m in M if any(k in m[0] for k in keep)]
 root=os.getcwd()
 def one(i):

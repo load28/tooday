@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1]
     env:
       CHECKPOINT_DISABLE: '1'
       TERRAFORM_VERSION: 1.14.9
@@ -33,4 +33,4 @@ jobs:
           sudo install -m 0755 terraform /usr/local/bin/terraform
       - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
         working-directory: deploy/terraform
-      - run: python3 tmp-t256/mutations.py ${{ matrix.shard }} 3
+      - run: python3 tmp-t256/mutations.py ${{ matrix.shard }} 2
