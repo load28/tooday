@@ -65,6 +65,7 @@ BFF가 보낸 tRPC 오류의 문구와 BFF에 연결하지 못했을 때 SSR의 
 | --- | --- | --- |
 | JSON이 아닌 응답, 빈 응답 | `Unexpected token …`(본문 앞부분 포함), `Unexpected end of JSON input` | `fetch failed` |
 | 응답을 읽는 중 연결이 끊김 | `terminated` | `fetch failed` |
+| 읽을 수 없는 BFF 주소 | `Failed to parse URL from …`(URL과 조회 입력 포함) | `fetch failed` |
 | BFF가 tRPC 밖에서 보낸 403·500, 앞단의 JSON 오류 | `Unable to transform response from server` | `fetch failed` |
 | `message`가 문자열이 아니거나 `data`가 없는 오류 JSON | `Unknown error`나 응답의 문구 | `fetch failed` |
 | 브라우저에서 연결 실패·취소 | 브라우저마다 다른 문구 | `fetch failed` |
