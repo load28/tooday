@@ -35,7 +35,7 @@ require_node_version() {
   local expected="$1" actual
   actual="$("${KUBECTL[@]}" get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion}{"\n"}{end}' | sort -u)"
   if [[ "$actual" != "$expected" ]]; then
-    echo "클러스터 $CLUSTER의 노드 버전이 $expected여야 한다(지금: ${actual//$'\n'/, }). down으로 지우고 up으로 다시 만든다." >&2
+    echo "클러스터 $CLUSTER의 노드 버전이 $expected여야 한다(지금: ${actual//$'\n'/, }). deploy/local/kind.yaml 노드 이미지의 태그와 다이제스트가 같은 이미지의 것인지 확인하고, down으로 지운 뒤 up으로 다시 만든다." >&2
     exit 1
   fi
 }
@@ -46,12 +46,12 @@ up() {
   node_version="$(version_of node "$ROOT/deploy/local/kind.yaml")"
   metrics_server_version="$(version_of metrics-server "$ROOT/deploy/terraform/metrics-server-values.yaml")"
   if cluster_exists; then
-    require_node_version "$node_version"
-    log "클러스터 $CLUSTER가 이미 있다(쿠버네티스 $node_version)."
+    log "클러스터 $CLUSTER가 이미 있다."
   else
     log "kind 클러스터 생성(쿠버네티스 $node_version)"
     kind create cluster --config "$ROOT/deploy/local/kind.yaml"
   fi
+  require_node_version "$node_version"
   log "metrics-server $metrics_server_version 설치(HPA용)"
   "${KUBECTL[@]}" apply \
     -f "https://github.com/kubernetes-sigs/metrics-server/releases/download/${metrics_server_version}/components.yaml" >/dev/null

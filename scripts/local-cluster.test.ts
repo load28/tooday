@@ -63,6 +63,7 @@ describe('local-cluster-version.ts', () => {
     ],
     ['다이제스트 없음', nodes(`kindest/node:v${minor}.2`), `["kindest/node:v${minor}.2"]`],
     ['짧은 다이제스트', nodes(image.slice(0, -1)), `["${image.slice(0, -1)}"]`],
+    ['긴 다이제스트', nodes(`${image}a`), `["${image}a"]`],
     ['다른 저장소', nodes(`example/${image}`), `["example/${image}"]`],
   ])('노드 이미지: %s', (_, config, images) => {
     const file = fileOf(config);
@@ -114,7 +115,13 @@ describe('local-cluster.sh', () => {
   writeCommand(brokenBun, 'bun', '[[ "$2" != "$UNREADABLE" ]] || { echo "$2 버전을 읽지 못했다" >&2; exit 1; }\necho v0.0.0');
   beforeEach(() => writeFileSync(calls, ''));
 
-  const run = (command: string, { clusters = '', nodeVersions = '', failingKubectl = 'none', unreadable = '' } = {}) => {
+  const nodeVersion = versionOf('node', kindConfig).stdout;
+  const sameVersions = `${nodeVersion}\\n${nodeVersion}\\n`;
+  const existingCluster = 'tooday\n';
+  const run = (
+    command: string,
+    { clusters = '', nodeVersions = sameVersions, failingKubectl = 'none', unreadable = '' } = {},
+  ) => {
     writeFileSync(clustersFile, clusters);
     const env = {
       PATH: `${bin}:${unreadable === '' ? dirname(process.execPath) : brokenBun}:/usr/bin:/bin`,
@@ -131,7 +138,6 @@ describe('local-cluster.sh', () => {
     return { exitCode, stderr, leftovers: readdirSync(tmp), calls: readFileSync(calls, 'utf8').split('\n').filter(Boolean) };
   };
 
-  const nodeVersion = versionOf('node', kindConfig).stdout;
   const manifests = (lines: readonly string[]) => lines.flatMap((line) => line.match(/https:\S+/g) ?? []);
   const metricsServer = `https://github.com/kubernetes-sigs/metrics-server/releases/download/${yaml(metricsServerValues).image.tag}/components.yaml`;
   const create = `kind create cluster --config ${kindConfig}`;
@@ -144,22 +150,33 @@ describe('local-cluster.sh', () => {
   });
 
   test('up은 이미 있는 클러스터의 모든 노드가 kind.yaml의 버전이면 다시 만들지 않고 이어서 설치한다', () => {
-    const up = run('up', { clusters: 'tooday\n', nodeVersions: `${nodeVersion}\\n${nodeVersion}\\n` });
+    const up = run('up', { clusters: existingCluster });
     expect(up).toMatchObject({ exitCode: 0, stderr: '', leftovers: [] });
     expect(up.calls).not.toContain(create);
     expect(manifests(up.calls)).toEqual([metricsServer]);
   });
 
   test.each([
-    ['모두 다름', 'v1.9.0\\nv1.9.0\\n', 'v1.9.0'],
-    ['하나만 다름', `v1.9.0\\n${nodeVersion}\\n`, `${nodeVersion}, v1.9.0`],
-  ])('up은 이미 있는 클러스터의 노드 버전이 다르면(%s) 아무것도 설치하지 않고 멈춘다', (_, nodeVersions, actual) => {
-    const up = run('up', { clusters: 'tooday\n', nodeVersions });
+    ['새로 만든', '', '하나도 보이지 않으면', '', ''],
+    ['새로 만든', '', '모두 다르면', 'v1.9.0\\nv1.9.0\\n', 'v1.9.0'],
+    ['새로 만든', '', '하나만 다르면', `v1.9.0\\n${nodeVersion}\\n`, `${nodeVersion}, v1.9.0`],
+    ['이미 있는', existingCluster, '모두 다르면', 'v1.9.0\\nv1.9.0\\n', 'v1.9.0'],
+    ['이미 있는', existingCluster, '하나만 다르면', `v1.9.0\\n${nodeVersion}\\n`, `${nodeVersion}, v1.9.0`],
+  ])('up은 %s 클러스터(%j)의 노드 버전이 %s 아무것도 설치하지 않고 멈춘다', (_, clusters, _case, nodeVersions, actual) => {
+    const up = run('up', { clusters, nodeVersions });
     expect(up.exitCode).toBe(1);
     expect(up.stderr).toBe(
-      `클러스터 tooday의 노드 버전이 ${nodeVersion}여야 한다(지금: ${actual}). down으로 지우고 up으로 다시 만든다.`,
+      `클러스터 tooday의 노드 버전이 ${nodeVersion}여야 한다(지금: ${actual}). ` +
+        'deploy/local/kind.yaml 노드 이미지의 태그와 다이제스트가 같은 이미지의 것인지 확인하고, down으로 지운 뒤 up으로 다시 만든다.',
     );
-    expect(up.calls.filter((call) => /apply|create|docker/.test(call))).toEqual([]);
+    expect(up.calls.filter((call) => /apply|docker/.test(call))).toEqual([]);
+    expect(up.calls.includes(create)).toBe(clusters === '');
+  });
+
+  test.each(['', existingCluster])('up은 노드 버전을 조회하지 못하면 아무것도 설치하지 않고 멈춘다(클러스터 %j)', (clusters) => {
+    const up = run('up', { clusters, failingKubectl: 'get nodes' });
+    expect(up.exitCode).toBe(7);
+    expect(up.calls.filter((call) => /apply|docker/.test(call))).toEqual([]);
   });
 
   test('argocd는 운영 태그의 Argo CD 매니페스트만 받는다', () => {
@@ -185,8 +202,7 @@ describe('local-cluster.sh', () => {
 
   test.each(['up', 'deploy'])('%s는 배포 중간에 실패하면 그 종료 코드로 멈추고 임시 파일을 남기지 않는다', (command) => {
     const failed = run(command, {
-      clusters: 'tooday\n',
-      nodeVersions: `${nodeVersion}\\n`,
+      clusters: existingCluster,
       failingKubectl: 'rollout status statefulset/postgres',
     });
     expect(failed).toMatchObject({ exitCode: 7, leftovers: [] });

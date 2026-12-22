@@ -51,10 +51,11 @@ scripts/local-cluster.sh down
 | metrics-server | `deploy/terraform/metrics-server-values.yaml`의 `image.tag` | `up`이 이 태그의 릴리스 `components.yaml`을 설치한다 |
 | Argo CD | `deploy/terraform/argocd-values.yaml`의 `global.image.tag` | `argocd`가 이 태그의 `manifests/install.yaml`을 설치한다 |
 
-- 노드 이미지는 kind 릴리스가 만든 것을 다이제스트까지 적는다. 지금 값은 kind v0.33.0의 v1.37.0 이미지다. 모든 노드가 같은 이미지여야 하고,
-  다르거나 원천과 마이너가 다르면 `up`이 아무것도 만들지 않고 멈춘다.
-- 이미 있는 클러스터의 노드 버전이 `kind.yaml`과 다르면 `up`은 아무것도 설치하지 않고 멈춘다. `down`으로 지우고 `up`으로 다시 만든다. 로컬 DB는 클러스터와 함께 사라진다.
-  `deploy`·`argocd`는 노드 버전을 확인하지 않는다.
+- 노드 이미지는 kind 릴리스가 만든 것을 태그와 다이제스트로 적는다. 지금 값은 kind v0.33.0의 v1.37.0 이미지다. 모든 노드가 같은 이미지여야 하고,
+  다르거나 태그의 마이너가 원천과 다르면 `up`이 아무것도 만들지 않고 멈춘다.
+- 실제로 뜨는 버전은 태그가 아니라 다이제스트가 정한다. 다이제스트가 태그의 버전과 같은지는 CI가 확인하지 않고, `up`이 뜬 노드의 버전을 태그와 비교한다.
+  새로 만든 클러스터든 이미 있는 클러스터든 다르면 아무것도 설치하지 않고 멈춘다. `kind.yaml`의 태그와 다이제스트가 같은 이미지의 것인지 확인하고 `down`으로 지운 뒤 `up`으로 다시 만든다.
+  로컬 DB는 클러스터와 함께 사라진다. `deploy`·`argocd`는 노드 버전을 확인하지 않는다.
 - CI checks job의 `scripts/local-cluster.test.ts`는 저장소 값을 읽은 결과와, docker·kind·kubectl을 대역으로 바꿔 돌린 `up`·`deploy`·`argocd`의 설치 주소·종료 코드·임시 파일 정리를 확인한다.
   실제 클러스터는 띄우지 않는다.
 - 클러스터 구성요소 가운데 운영과 같지 않은 것: 쿠버네티스 패치(노드 이미지는 kind가 만든 패치다), 설치 방법(Helm 차트가 아니라 릴리스 매니페스트), Argo CD의 Dex·Redis 이미지(매니페스트가 정한다).
@@ -265,7 +266,7 @@ tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네
 
 - `variables.tf` 기본값
 - `scripts/ci/pinned-kubernetes-openapi.ts`: 버전·그 마이너의 프리릴리스 아닌 최신 태그·그 태그의 `api__v1_openapi.json` sha256
-- `deploy/local/kind.yaml`의 노드 이미지: kind 릴리스 노트에 있는 그 마이너의 이미지를 다이제스트까지. 마이너가 다르면 로컬 클러스터 테스트가 실패한다("로컬 분산 환경" 절)
+- `deploy/local/kind.yaml`의 노드 이미지: kind 릴리스 노트에 있는 그 마이너 이미지의 태그와 다이제스트를 함께. 태그의 마이너가 다르면 로컬 클러스터 테스트가 실패한다("로컬 분산 환경" 절)
 
 CI 테스트의 버전 문자열은 이 고정 파일에서 읽으므로 따로 고치지 않는다. 이 문서의 "지금" 값은 함께 고친다.
 사이 마이너(지금 버전 다음부터 목표까지)마다 EKS 사용자 가이드 "Review release notes for Kubernetes versions on standard support"(awsdocs `latest/ug/versioning/kubernetes-versions-standard.adoc`)의
@@ -289,7 +290,7 @@ terraform apply   # 기본값 1.37
 - 각 단계 뒤 다음으로 가기 전에 클러스터 버전과 노드 그룹 버전이 그 단계 값인지, 관리형 애드온이 모두 `ACTIVE`인지, Argo CD 애플리케이션이 `Synced`·`Healthy`인지 확인한다.
 - 제어 평면은 올린 뒤 7일 안에 이전 버전으로 되돌릴 수 있다(같은 가이드 23행).
 
-CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마의 버전과 같은지(T223 바인딩), `kind.yaml` 노드 이미지의 마이너가 그 버전과 같은지("로컬 분산 환경" 절), 그 버전이 설치하는 Argo CD 태그의 Tested versions에 있는지(조건 2, "Argo CD 릴리스 원문과 버전 맞춤" 절)만 확인한다.
+CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마의 버전과 같은지(T223 바인딩), `kind.yaml` 노드 이미지 태그의 마이너가 그 버전과 같은지("로컬 분산 환경" 절), 그 버전이 설치하는 Argo CD 태그의 Tested versions에 있는지(조건 2, "Argo CD 릴리스 원문과 버전 맞춤" 절)만 확인한다.
 조건 3의 호환, 조건 4의 Helm 지원 범위, 조건을 만족하는 더 새 마이너가 있는지, tfvars·`-var`로 준 버전, 이미 만든 클러스터의 실제 버전과 한 단계씩 올렸는지는 확인하지 않는다.
 
 ## BFF Pod 종료 시간 (T209)
