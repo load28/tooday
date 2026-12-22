@@ -4,13 +4,17 @@ import { startFakeAws } from '../fake-aws.ts';
 
 type LogLine = { readonly '@level'?: string; readonly '@message'?: string; readonly diagnostic?: { readonly detail?: string } };
 
-const errorsIn = (output: string): readonly string[] =>
+const linesOf = (output: string): readonly LogLine[] =>
   output
     .split('\n')
     .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line) as LogLine)
-    .filter((line) => line['@level'] === 'error')
-    .map((line) => [line['@message'], line.diagnostic?.detail].filter(Boolean).join('\n'));
+    .map((line) => JSON.parse(line) as LogLine);
+
+const failureIn = (output: string): readonly string[] => {
+  const lines = linesOf(output);
+  const errors = lines.filter((line) => line['@level'] === 'error');
+  return (errors.length > 0 ? errors : lines.slice(-1)).map((line) => `${line['@message']}\n${line.diagnostic?.detail ?? ''}`);
+};
 
 const runTerraformTest = async (awsUrl: string): Promise<string> => {
   const terraform = Bun.spawn(['terraform', 'test', '-json', '-verbose', '-test-directory=tests/with-fake-aws'], {
@@ -18,11 +22,12 @@ const runTerraformTest = async (awsUrl: string): Promise<string> => {
     env: { ...process.env, AWS_ENDPOINT_URL: awsUrl },
     stdout: 'pipe',
     timeout: 240_000,
+    killSignal: 'SIGKILL',
   });
   const output = await new Response(terraform.stdout).text();
   const exitCode = await terraform.exited;
   if (exitCode === 0) return output;
-  throw new Error([`terraform test가 ${terraform.signalCode ?? exitCode}로 끝났다`, ...errorsIn(output)].join('\n\n'));
+  throw new Error([`terraform test가 ${terraform.signalCode ?? exitCode}로 끝났다`, ...failureIn(output)].join('\n\n'));
 };
 
 const aws = startFakeAws();
