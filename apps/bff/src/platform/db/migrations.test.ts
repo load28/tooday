@@ -164,11 +164,16 @@ const APP_PRIVILEGES = {
   readonly string[]
 >;
 
+const DATABASE_AND_SCHEMA_PRIVILEGES = {
+  database: ['PUBLIC CONNECT', 'PUBLIC TEMPORARY'],
+  'schema public': ['PUBLIC USAGE', 'USAGE'],
+};
+
 const OWNER = pg.escapeIdentifier(decodeURIComponent(new URL(pgTestUrl).username));
 
 const STATEMENTS_BEYOND_APP_ROLE = [
   'select * from audit_events',
-  'update audit_events set event = event',
+  "update audit_events set event = 'planted'",
   'delete from audit_events',
   'truncate audit_events',
   'drop table audit_events',
@@ -176,6 +181,7 @@ const STATEMENTS_BEYOND_APP_ROLE = [
   'truncate users cascade',
   'delete from kysely_migration',
   'create table planted (id int)',
+  'create schema planted',
   'create role planted',
   `set role ${OWNER}`,
 ];
@@ -198,6 +204,27 @@ describe('앱 역할 tooday_app', () => {
       where c.relnamespace = 'public'::regnamespace and c.relkind not in ('i', 'I', 'c', 't')
     `.execute(db);
     expect(Object.fromEntries(rows.map((row) => [row.relation, row.privileges]))).toEqual(APP_PRIVILEGES);
+  });
+
+  it('DB와 모든 사용자 스키마에서 역할과 PUBLIC이 받은 권한은 grant option까지 목록과 같고, 다른 스키마는 없다', async () => {
+    const db = await ownerDatabase();
+    const { rows } = await sql<{ object: string; privileges: string[] }>`
+      select object, array(
+        select concat_ws(
+          ' ', case grantee when 0 then 'PUBLIC' end, privilege_type, case when is_grantable then 'with grant option' end
+        )
+        from aclexplode(acl) where grantee in (0, 'tooday_app'::regrole)
+        order by 1
+      ) as privileges
+      from (
+        select 'database' as object, coalesce(datacl, acldefault('d', datdba)) as acl
+        from pg_database where datname = current_database()
+        union all
+        select 'schema ' || nspname, nspacl from pg_namespace
+        where nspname !~ '^pg_' and nspname <> 'information_schema'
+      ) objects
+    `.execute(db);
+    expect(Object.fromEntries(rows.map((row) => [row.object, row.privileges]))).toEqual(DATABASE_AND_SCHEMA_PRIVILEGES);
   });
 
   it('권한을 받은 대상은 public 스키마와 그 표뿐이고, 소유한 것은 없다', async () => {
@@ -223,12 +250,11 @@ describe('앱 역할 tooday_app', () => {
     expect(rows).toEqual([]);
   });
 
-  it('로그인할 수 없고, 특별한 속성도 속한 역할도 없으며, public 스키마에 만들 수 없다', async () => {
+  it('로그인할 수 없고, 특별한 속성도 속한 역할도 없다', async () => {
     const db = await ownerDatabase();
     const { rows } = await sql`
       select rolsuper, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls,
-        array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of,
-        has_schema_privilege(oid, 'public', 'create') as can_create
+        array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of
       from pg_roles r where rolname = 'tooday_app'
     `.execute(db);
     expect(rows).toEqual([
@@ -240,7 +266,6 @@ describe('앱 역할 tooday_app', () => {
         rolreplication: false,
         rolbypassrls: false,
         member_of: [],
-        can_create: false,
       },
     ]);
   });
