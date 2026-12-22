@@ -28,7 +28,7 @@ const testedOf = (versions: Record<string, string>): string =>
     '',
   ].join('\n');
 
-const values = fileOf('values.yaml', 'global:\n  image:\n    tag: v3.5.13\n');
+const values = fileOf('values.yaml', `global:\n  image:\n    tag: v3.5.13@sha256:${'a'.repeat(64)}\n`);
 const toolVersions = fileOf('tool-versions.sh', '#!/bin/sh\nKUSTOMIZE_VERSION=5.8.3\n');
 const testedVersions = fileOf('tested.md', testedOf({ 3.6: otherVersion, 3.5: `${otherVersion}, ${cluster}` }));
 const untestedVersions = fileOf('untested.md', testedOf({ 3.6: cluster, 3.5: otherVersion }));
@@ -112,7 +112,7 @@ describe('판정', () => {
   });
 
   test('지금 main 모양: 저장소의 argocd-values.yaml에서 태그를 읽어 출처에 적는다', () => {
-    const tag = /tag: (v\S+)/.exec(readFileSync(repoValues, 'utf8'))?.[1];
+    const tag = /tag: (v[^@\s]+)@/.exec(readFileSync(repoValues, 'utf8'))?.[1];
     const minor = tag?.split('.').slice(0, 2).join('.').slice(1) ?? '';
     const tested = fileOf('main-tested.md', testedOf({ [minor]: cluster }));
     const { exitCode, lines } = run(repoValues, toolVersions, tested, 'v5.8.3');

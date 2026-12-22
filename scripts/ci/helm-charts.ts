@@ -3,7 +3,7 @@ import type { ImageTag } from './image-tag.ts';
 import type { Read } from './markdown-table.ts';
 import { readMetricsServerImageTag } from './metrics-server-image-tag.ts';
 import pinnedHelmCharts from './pinned-helm-charts.json';
-import { type Fields, parseResources } from './rendered-manifest.ts';
+import { type Fields, fields, parseResources } from './rendered-manifest.ts';
 
 export type PinnedHelmChart = {
   readonly repository: string;
@@ -17,8 +17,11 @@ export type HelmChart = {
   readonly pin: PinnedHelmChart;
   readonly archiveUrl: string;
   readonly valuesFile: string;
+  readonly imageRepositoryPath: readonly string[];
   readonly readImageTag: (documents: readonly Fields[]) => Read<ImageTag>;
 };
+
+export type ImageRepository = { readonly registry: string; readonly name: string };
 
 export type Result = { readonly pass: string } | { readonly error: string };
 
@@ -32,6 +35,7 @@ export const helmCharts: readonly HelmChart[] = [
     pin: argocd,
     archiveUrl: `https://github.com/argoproj/argo-helm/releases/download/argo-cd-${argocd.version}/argo-cd-${argocd.version}.tgz`,
     valuesFile: 'argocd-values.yaml',
+    imageRepositoryPath: ['global', 'image', 'repository'],
     readImageTag,
   },
   {
@@ -39,11 +43,14 @@ export const helmCharts: readonly HelmChart[] = [
     pin: metricsServer,
     archiveUrl: `https://github.com/kubernetes-sigs/metrics-server/releases/download/metrics-server-helm-chart-${metricsServer.version}/metrics-server-${metricsServer.version}.tgz`,
     valuesFile: 'metrics-server-values.yaml',
+    imageRepositoryPath: ['image', 'repository'],
     readImageTag: readMetricsServerImageTag,
   },
 ];
 
 export const archiveFile = ({ release }: Pick<HelmChart, 'release'>): string => `${release}.tgz`;
+
+const imageRepositoryPattern = /^([a-z0-9-]+(?:\.[a-z0-9-]+)+)\/([a-z0-9][a-z0-9._/-]*)$/;
 
 const versionPattern = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
@@ -52,13 +59,31 @@ const readVersion = (value: unknown): Version | undefined => {
   return match === null ? undefined : { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) };
 };
 
-export const readChart = async (archive: Uint8Array, { chart }: Pick<PinnedHelmChart, 'chart'>): Promise<Read<Fields>> => {
-  const path = `${chart}/Chart.yaml`;
+const readArchived = async (archive: Uint8Array, path: string): Promise<Read<Fields>> => {
   const file = (await new Bun.Archive(archive).files()).get(path);
-  const [metadata, ...otherDocuments] = file === undefined ? [] : parseResources(await file.text());
-  return metadata === undefined || otherDocuments.length > 0
+  const [document, ...otherDocuments] = file === undefined ? [] : parseResources(await file.text());
+  return document === undefined || otherDocuments.length > 0
     ? { error: `차트 묶음에 객체 문서 하나로 된 ${path}이 있어야 한다` }
-    : { value: metadata };
+    : { value: document };
+};
+
+export const readChart = (archive: Uint8Array, { chart }: Pick<PinnedHelmChart, 'chart'>): Promise<Read<Fields>> =>
+  readArchived(archive, `${chart}/Chart.yaml`);
+
+export const readImageRepository = async (
+  archive: Uint8Array,
+  { pin, imageRepositoryPath }: Pick<HelmChart, 'pin' | 'imageRepositoryPath'>,
+): Promise<Read<ImageRepository>> => {
+  const path = `${pin.chart}/values.yaml`;
+  const defaults = await readArchived(archive, path);
+  if ('error' in defaults) return defaults;
+  const repository = imageRepositoryPath.reduce<unknown>((parent, key) => fields(parent)?.[key], defaults.value);
+  const [, registry, name] = (typeof repository === 'string' ? imageRepositoryPattern.exec(repository) : null) ?? [];
+  return registry === undefined || name === undefined
+    ? {
+        error: `${path}의 ${imageRepositoryPath.join('.')}가 <레지스트리 호스트>/<이름> 꼴이어야 한다(지금: ${JSON.stringify(repository)})`,
+      }
+    : { value: { registry, name } };
 };
 
 export const appVersionResult = (metadata: Fields, pin: PinnedHelmChart, imageTag: string): Result => {

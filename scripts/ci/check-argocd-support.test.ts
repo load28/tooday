@@ -36,7 +36,8 @@ const schedule = fileOf(
     'Actual release dates might differ from the plan by a few days.',
   ].join('\n'),
 );
-const values = fileOf('values.yaml', 'global:\n  image:\n    tag: v3.5.13\n');
+const digest = `sha256:${'a'.repeat(64)}`;
+const values = fileOf('values.yaml', `global:\n  image:\n    tag: v3.5.13@${digest}\n`);
 
 const run = (...args: readonly string[]) => {
   const result = Bun.spawnSync([process.execPath, script, ...args]);
@@ -73,7 +74,7 @@ describe('입력', () => {
     const bad = fileOf('bad-values.yaml', 'global:\n  image:\n    tag: latest\n');
     expect(run(schedule, bad, '2026-12-21', 'eol')).toEqual({
       exitCode: 1,
-      stdout: `::error::${bad}: global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: "latest")\n`,
+      stdout: `::error::${bad}: global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: "latest")\n`,
     });
   });
 
@@ -133,7 +134,7 @@ describe('판정', () => {
   });
 
   test('values 파일의 마이너로 판정한다', () => {
-    const newer = fileOf('newer-values.yaml', 'global:\n  image:\n    tag: v3.6.7\n');
+    const newer = fileOf('newer-values.yaml', `global:\n  image:\n    tag: v3.6.7@${digest}\n`);
     expect(run(schedule, newer, '2027-05-04', 'eol').exitCode).toBe(0);
     expect(run(schedule, newer, '2027-08-03', 'eol').exitCode).toBe(1);
   });

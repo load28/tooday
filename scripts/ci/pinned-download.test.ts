@@ -100,6 +100,48 @@ describe('savePinned', () => {
   });
 });
 
+describe('savePinned의 요청과 끊긴 응답', () => {
+  const body = 'accept';
+  const accepts: (string | null)[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ headers }) => {
+      accepts.push(headers.get('accept'));
+      return new Response(body);
+    },
+  });
+  const cutOff = Bun.listen({
+    hostname: 'localhost',
+    port: 0,
+    socket: {
+      data: (socket) => {
+        socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length + 1}\r\n\r\n${body}`);
+      },
+    },
+  });
+  const outputDir = mkdtempSync(join(tmpdir(), 'save-pinned-request-'));
+  afterAll(() => {
+    server.stop(true);
+    cutOff.stop(true);
+    rmSync(outputDir, { recursive: true, force: true });
+  });
+  const file = { url: server.url.href, sha256: sha256Of(new TextEncoder().encode(body)), output: join(outputDir, 'file') };
+
+  test('accept를 준 파일만 그 형식을 요청하고, 주지 않으면 형식을 가리지 않는다', async () => {
+    await savePinned([file]);
+    await savePinned([{ ...file, accept: 'application/json' }]);
+    expect(accepts).toEqual(['*/*', 'application/json']);
+  });
+
+  test('본문을 받는 도중 연결이 끊기면 받을 수 없다는 오류이고 저장하지 않는다', async () => {
+    const url = `http://localhost:${cutOff.port}/`;
+    const output = join(outputDir, 'cut-off');
+    const saved = await savePinned([{ ...file, url, output }]);
+    expect(saved).toEqual({ errors: [expect.stringMatching(new RegExp(`^${url}: 받을 수 없다: .`))] });
+    expect(readdirSync(outputDir)).not.toContain('cut-off');
+  });
+});
+
 describe('commitShaError', () => {
   test('소문자 hex 40자는 통과', () => {
     expect(commitShaError('c61503c21e927d3fd9152f329cdc932a0e5c810d')).toBeUndefined();

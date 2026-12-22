@@ -169,27 +169,34 @@ describe('readReleaseSchedule', () => {
 });
 
 describe('readInstalledMinor', () => {
+  const digest = `@sha256:${'a'.repeat(64)}`;
   const valuesOf = (tag: unknown) => [{ global: { image: { tag } } }];
 
   test('global.image.tag의 주·부 버전을 읽는다', () => {
-    expect(readInstalledMinor(valuesOf('v3.5.13'))).toEqual({ value: { major: 3, minor: 5 } });
-    expect(readInstalledMinor(valuesOf('v10.0.0'))).toEqual({ value: { major: 10, minor: 0 } });
+    expect(readInstalledMinor(valuesOf(`v3.5.13${digest}`))).toEqual({ value: { major: 3, minor: 5 } });
+    expect(readInstalledMinor(valuesOf(`v10.0.0${digest}`))).toEqual({ value: { major: 10, minor: 0 } });
   });
 
   const tagError = (shown: string) => ({
-    error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${shown})`,
+    error: `global.image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 Argo CD 릴리스 태그와 다이제스트여야 한다(지금: ${shown})`,
   });
 
   test.each([
-    ['3.5.13'],
-    ['v3.5'],
-    ['v3.5.13-rc1'],
-    ['v3.5.13+build'],
-    ['v03.5.13'],
-    ['v3.5.013'],
-    ['latest'],
-    [' v3.5.13'],
-    ['v3.5.13 '],
+    [`3.5.13${digest}`],
+    [`v3.5${digest}`],
+    [`v3.5.13-rc1${digest}`],
+    [`v3.5.13+build${digest}`],
+    [`v03.5.13${digest}`],
+    [`v3.5.013${digest}`],
+    [`latest${digest}`],
+    [` v3.5.13${digest}`],
+    [`v3.5.13${digest} `],
+    ['v3.5.13'],
+    [digest.slice(1)],
+    [`v3.5.13${digest.slice(0, -1)}`],
+    [`v3.5.13${digest}a`],
+    [`v3.5.13${digest.toUpperCase()}`],
+    [`v3.5.13${digest.replace('sha256', 'sha512')}`],
     [''],
   ])('태그 %j는 오류', (tag) => {
     expect(readInstalledMinor(valuesOf(tag))).toEqual(tagError(JSON.stringify(tag)));

@@ -83,6 +83,12 @@ jobs:
       - name: Helm charts (appVersion and overridden image tag)
         run: bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform
 
+      - name: Image digest tests
+        run: bun test ./scripts/ci/check-image-digests.test.ts
+
+      - name: Image digests (tag in the registry and pinned digest)
+        run: bun scripts/ci/check-image-digests.ts "$RUNNER_TEMP/helm-charts" deploy/terraform
+
       - name: Argo CD render source tests
         run: bun test ./scripts/ci/check-argocd-render-source.test.ts
 

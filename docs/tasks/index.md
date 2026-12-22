@@ -257,3 +257,4 @@
 | T234 | [`bun run typecheck`가 scripts 아래의 TypeScript도 BFF와 같은 규칙으로 검사한다](T234-scripts-typecheck.md) | 중간 | ✅ 완료 |
 | T235 | [Argo CD·metrics-server 차트의 appVersion과 덮은 이미지 태그가 맞는지 CI가 지킨다](T235-helm-chart-app-version-check.md) | 중간 | ✅ 완료 |
 | T236 | [PR마다 도는 검사 단계가 빠지거나 다르게 바뀌면 CI가 실패한다](T236-pr-check-steps.md) | 중간 | ✅ 완료 |
+| T237 | [Argo CD·metrics-server 이미지를 다이제스트로 고정하고 태그와 같은 이미지인지 CI가 지킨다](T237-image-digest-pinning.md) | 중간 | ✅ 완료 |

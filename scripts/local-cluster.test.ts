@@ -27,8 +27,9 @@ const textAt = (file: string, ...keys: readonly string[]): string => {
   if (typeof value !== 'string') throw new Error(`${file}: ${keys.join('.')}가 문자열이 아니다(지금: ${JSON.stringify(value)})`);
   return value;
 };
-const metricsServerTag = textAt(metricsServerValues, 'image', 'tag');
-const argoCdTag = textAt(argoCdValues, 'global', 'image', 'tag');
+const withoutDigest = (tag: string): string => tag.replace(/@sha256:[0-9a-f]{64}$/, '');
+const metricsServerTag = withoutDigest(textAt(metricsServerValues, 'image', 'tag'));
+const argoCdTag = withoutDigest(textAt(argoCdValues, 'global', 'image', 'tag'));
 
 describe('local-cluster-version.ts', () => {
   const fileOf = (content: string): string => {
@@ -91,7 +92,9 @@ describe('local-cluster-version.ts', () => {
   test.each(['latest', 'v0.9', '0.9.2'])('metrics-server: 정확한 릴리스 태그가 아니면 오류(%s)', (tag) => {
     const file = fileOf(`image:\n  tag: "${tag}"\n`);
     expect(versionOf('metrics-server', file)).toEqual(
-      failed(`${file}: image.tag가 v<주>.<부>.<패치> 꼴의 정확한 metrics-server 릴리스 태그여야 한다(지금: "${tag}")`),
+      failed(
+        `${file}: image.tag가 v<주>.<부>.<패치>@sha256:<64자> 꼴의 정확한 metrics-server 릴리스 태그와 다이제스트여야 한다(지금: "${tag}")`,
+      ),
     );
   });
 
