@@ -266,4 +266,4 @@
 | T243 | [화면을 준비하다 난 500의 이유를 웹 로그에 한 줄로 남긴다](T243-web-route-failure-log.md) | 중간 | ✅ 완료 |
 | T244 | [PR마다 운영 이미지를 만들어 켜 본다](T244-production-image-check.md) | 높음 | ✅ 완료 |
 | T245 | [요청에 실리는 id의 계약을 UUID 하나로 모은다](T245-uuid-id-contract.md) | 중간 | ✅ 완료 |
-| T246 | [계정을 바꾸는 쓰기와 감사 기록을 한 트랜잭션에 넣는다](T246-account-audit-events.md) | 높음 | 🚧 진행중 |
+| T246 | [계정을 바꾸는 쓰기와 감사 기록을 한 트랜잭션에 넣는다](T246-account-audit-events.md) | 높음 | ✅ 완료 |
