@@ -71,8 +71,8 @@ scripts/local-cluster.sh down
 `test.yml`의 `images` job이 `apps/bff/Dockerfile`과 `apps/web/Dockerfile`로 이미지를 만들고, `scripts/ci/check-production-images.ts`가
 배포와 같은 순서로 켜서 응답을 확인한다. 앞 단계가 실패하면 멈추고, 이유와 켠 컨테이너의 상태·로그를 찍는다.
 
-1. BFF 이미지로 마이그레이션을 적용한다. 종료 코드가 0이다.
-2. BFF를 켠다. `/ready`가 200이다.
+1. BFF 이미지로 마이그레이션을 적용하고 앱의 로그인 계정 `tooday_app_1`을 만든다. 종료 코드가 0이다. 이 컨테이너는 소유자의 주소와 앱의 주소만 받는다.
+2. BFF를 앱의 로그인 계정으로 켠다. `/ready`가 200이다. 소유자의 주소는 받지 않는다.
 3. 웹을 켠다. `/robots.txt`가 200이고 공통 보안 헤더가 있다.
 4. `/login`을 연다. 200이고, 공통 보안 헤더와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
 5. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
@@ -118,6 +118,36 @@ scripts/local-cluster.sh down
    비공개 저장소면 Argo CD에 저장소 자격 증명을 먼저 등록한다.
 
 이후 배포는 main 병합만으로 이어진다: 이미지 빌드 → 태그 커밋 → Argo CD 동기화.
+
+## 앱과 마이그레이션의 비밀 (T253)
+
+Terraform이 Secrets Manager에 비밀 둘을 만들고, External Secrets가 쿠버네티스 Secret으로 옮긴다. 첫 배포에서 따로 할 일은 없다.
+
+| Secrets Manager | Secret | 받는 곳 | `DATABASE_URL`의 계정 |
+| --- | --- | --- | --- |
+| `tooday/production/bff` | `bff-secrets` | 앱은 전부. 마이그레이션 Job은 `DATABASE_URL`만 `APP_DATABASE_URL`이라는 이름으로 | 앱의 로그인 계정 `tooday_app_1` |
+| `tooday/production/bff-migrate` | `bff-migrate-secrets` | 마이그레이션 Job만 | 표의 소유자(RDS 마스터) |
+
+앱의 비밀번호는 한 곳에만 적는다. Job이 앱과 같은 키를 읽어 DB의 계정을 그 값에 맞추므로 둘이 어긋나지 않는다. 계정의 뜻과 규칙은 [database.md](database.md)의 "앱의 권한", 회전은 [침해 대응 런북 1.2](../security/incident-response.md#12-그-밖의-시크릿)에 있다.
+앱의 비밀번호는 공백 없는 ASCII여야 한다. URL에서 뜻이 있는 글자(`@`, `/`, `%` 등)는 퍼센트로 적는다.
+
+`production-images.test.ts`가 두 워크로드가 받는 환경 전체와 두 비밀의 이름을, `terraform test`가 두 주소의 계정과 위치를 고정한다.
+External Secrets의 읽기 권한(`main.tf`의 ARN 목록)에 새 비밀이 들어 있는지는 CI가 보지 못한다. 빠지면 ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
+
+**비밀이 하나였을 때(T253 전) 배포한 환경을 옮길 때**
+
+1. `terraform apply`. `bff-migrate`가 생긴다. `bff`의 값은 `ignore_changes`라 소유자 주소 그대로다.
+2. Secrets Manager `tooday/production/bff`의 `DATABASE_URL`에서 사용자를 `tooday_app_1`로, 비밀번호를 새 값으로 바꾼다.
+3. `bff-secrets`를 새로 읽게 하고(아래 "JWT 서명 키 회전" 절의 `force-sync`) T253이 든 이미지를 배포한다. Job이 계정을 만든 뒤 앱이 뜬다.
+
+- 2를 빼고 새 이미지를 배포하면 Job이 넓은 계정이라 거절하고 앱은 배포되지 않는다. 2를 하면 풀린다.
+- 2 뒤에 T253 전 이미지가 동기화되면 그 Job은 계정을 만들지 않는다. 새 Pod는 붙지 못하고 옛 Pod가 남는다. 새 이미지가 오면 풀린다.
+- 비밀이 바뀐 뒤 Job이 끝나기 전에 새로 뜨는 Pod(HPA, 재시작)는 붙지 못한다. 떠 있는 Pod는 옛 값을 그대로 쓴다.
+
+**되돌릴 때**
+
+- 이미지 태그만 되돌리면 할 일이 없다. 옛 앱도 `tooday_app_1`로 뜨고, 필요한 권한은 T249가 정한 권한 안에 있다. 다만 옛 이미지의 Job은 계정을 맞추지 않으므로 이때는 회전하지 않는다.
+- 매니페스트까지 되돌리면(T253 전체) Job이 `bff-secrets`로 돌아 앱의 계정으로 마이그레이션한다. 그래서 **먼저** `tooday/production/bff`의 `DATABASE_URL`을 `tooday/production/bff-migrate`의 값으로 바꾸고 `bff-secrets`를 새로 읽게 한 뒤 되돌린다. 바꾸지 않으면 밀린 마이그레이션이 있을 때 `permission denied`로 멈춘다.
 
 ## 클러스터 애드온 차트 버전 (T222)
 
@@ -623,5 +653,5 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함), `auth_refresh_reuse_detected`,
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
-  `loadDatabaseUrl`은 T194부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
+  `loadDatabaseUrl`은 T194부터, `loadAppLogin`은 T253부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
 - RDS 연결 수(`DatabaseConnections`)가 예산의 80% 이상

@@ -29,9 +29,25 @@
 
 | 시크릿 | 회전 방법 | 영향 |
 | --- | --- | --- |
-| `DATABASE_URL` 비밀번호 | DB에서 새 비밀번호 설정 → env 교체 → 재배포 → 옛 비밀번호 폐기 | 재배포 동안 짧은 연결 오류 |
+| 앱의 DB 계정(`tooday/production/bff`의 `DATABASE_URL`) | 아래 "앱의 DB 계정 회전" | 계획된 회전은 없음. 유출이면 재시작이 끝날 때까지 옛 Pod의 새 연결이 실패한다 |
+| 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | `deploy/terraform`에서 `terraform apply -replace=random_password.db` → `kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite` | 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다 |
 | `REDIS_URL` 비밀번호/ACL | Redis ACL에 새 사용자·비밀번호 추가 → env 교체 → 재배포 → 옛 계정 삭제 | 없음(순서를 지킬 때) |
 | GitHub Actions 시크릿 | 저장소 Settings → Secrets에서 교체 | 다음 워크플로부터 적용 |
+
+**앱의 DB 계정 회전 (T253)**
+
+DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 바꾸고 마이그레이션 Job을 돌리면 Job이 DB의 계정을 그 값에 맞춘다.
+
+1. `tooday/production/bff`의 `DATABASE_URL`에서 비밀번호를 새 값으로 바꾼다. 사용자는 아래처럼 고른다.
+   - **계획된 회전**: 지금 쓰지 않는 쪽으로 바꾼다(`tooday_app_1` ↔ `tooday_app_2`). 떠 있는 Pod는 옛 계정으로 계속 돈다.
+   - **유출**: 그대로 둔다. Job이 끝나는 순간 샌 비밀번호로는 새로 붙을 수 없다.
+2. `kubectl annotate es -n tooday bff-secrets force-sync=$(date +%s) --overwrite`로 Secret을 새로 읽는다.
+3. Argo CD에서 `tooday-production` 앱 전체를 수동으로 동기화한다. 비밀만 바뀌면 자동 동기화가 돌지 않고, 리소스를 골라 동기화하면 Job(훅)이 돌지 않는다. Job의 로그에서 `app_login_ready`의 `user`를 확인한다.
+4. `kubectl rollout restart -n tooday deployment/bff`로 Pod가 새 값을 읽게 한다.
+
+- 2와 3 사이에 새로 뜨는 Pod(HPA, 재시작)는 Job이 끝날 때까지 DB에 붙지 못한다. 떠 있는 Pod는 옛 값을 그대로 쓴다.
+- 이미 열린 연결은 비밀번호를 바꿔도 끊기지 않는다. 유출이면 4가 끝난 뒤 소유자 계정으로 붙어 샌 계정의 세션을 끝낸다: `select pg_terminate_backend(pid) from pg_stat_activity where usename = '<샌 계정>'`. 앱의 연결도 함께 끊기고 앱은 새로 붙는다.
+- 계획된 회전 뒤에도 옛 계정의 비밀번호는 다음 회전까지 살아 있다. AWS의 [번갈아 쓰는 두 사용자 방식](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotation-strategy.html)도 같다. 샌 것이 지금 쓰지 않는 계정의 비밀번호면 계획된 회전을 한다. 그 계정의 비밀번호가 새 값이 된다.
 
 시크릿이 git 히스토리에 커밋된 것이 확인되면 **즉시 회전**한다. 히스토리를 고쳐 쓰는 것은 회전의 대신이 아니다.
 CI의 gitleaks(`secrets.yml`)가 모든 push와 PR에서 그 커밋까지의 이력을, 매주 월요일에는 모든 브랜치와 태그를 검사한다(T242).
@@ -208,7 +224,7 @@ ALB 로그에는 요청 id가 없고 빠지는 줄이 있을 수 있어, 같은 
 | `auth_account_deleted` | 계정과 데이터가 지워졌다. 앞에 `request_id`가 같은 `auth_account_delete_started`가 있다. 그 행만 있고 이 행이 없으면 삭제는 거절됐거나 실패했고 계정이 남아 있다 |
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)가 세션 무효화 시각을 바꿨다. `request_id`는 비어 있고 누가 실행했는지는 남지 않는다 |
 
-한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다.
+한 사용자의 기록을 시간순으로 본다. 계정을 지운 뒤에도 남아 있다. 앱의 DB 계정은 이 표를 읽을 수 없으므로 표의 소유자 계정(`tooday/production/bff-migrate`)으로 붙는다.
 
 ```sql
 select occurred_at, event, request_id from audit_events where user_id = '<USER_ID>' order by occurred_at;
@@ -219,7 +235,7 @@ select occurred_at, event, request_id from audit_events where user_id = '<USER_I
 - 로그인, 리프레시 재사용, 전체 폐기(2.2)는 `users`를 바꾸지 않으므로 여기 없다. 로그에서 찾는다.
 - `request_id`는 형식이 맞으면 클라이언트가 보낸 값을 그대로 쓴다. 유일하다는 보장이 없으니 시각과 함께 본다.
 - 보존 기간은 1년이다. 지난 행을 지우는 작업은 아직 없다(T248에서 만든다).
-- 앱의 DB 계정이 이 표의 소유자라 행을 고치거나 지울 수 있다. DB 비밀번호가 샜다면 이 표도 그대로 믿지 않는다.
+- 앱의 DB 계정은 이 표에 넣기만 하고 읽거나 고치거나 지울 수 없다(T253). 앱의 비밀이 샜다면 있던 행은 믿을 수 있지만 거짓 행이 더해졌을 수 있다. 소유자의 비밀이 샜다면 행을 고치고 지울 수 있으므로 이 표도 그대로 믿지 않는다.
 
 **대응 기준 예**
 

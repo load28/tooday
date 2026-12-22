@@ -5,6 +5,7 @@ import {
   DEV_DATABASE_URL,
   DEV_EMAIL_HASH_SECRET,
   databaseUrlRequiresTls,
+  loadAppLogin,
   loadConfig,
   loadDatabaseUrl,
   PRODUCTION_ACCESS_COOKIE,
@@ -424,6 +425,38 @@ describe('loadDatabaseUrl (T057)', () => {
 
   it.each([undefined, '', '   ', '\t\n'])('프로덕션 DATABASE_URL %p는 loadConfig와 같은 메시지로 거부', (value) => {
     expect(() => loadDatabaseUrl({ NODE_ENV: 'production', DATABASE_URL: value })).toThrow(DATABASE_URL_REQUIRED);
+  });
+});
+
+describe('loadAppLogin (T253)', () => {
+  const appUrl = (credentials: string) => `postgres://${credentials}@db.internal:5432/tooday?sslmode=verify-full`;
+
+  it('주소에서 사용자와 비밀번호만 꺼내고, 퍼센트로 적은 글자를 푼다', () => {
+    expect(loadAppLogin({ APP_DATABASE_URL: appUrl('app:pw') })).toEqual({ user: 'app', password: 'pw' });
+    expect(loadAppLogin({ APP_DATABASE_URL: ` ${appUrl('app%5F1:%21p%40%2F%7E')}\n` })).toEqual({ user: 'app_1', password: '!p@/~' });
+  });
+
+  it.each([undefined, '', '   ', '\t\n'])('APP_DATABASE_URL이 %p이면 개발은 계정을 만들지 않고, 프로덕션은 거부한다', (value) => {
+    expect(loadAppLogin({ APP_DATABASE_URL: value })).toBeNull();
+    expect(() => loadAppLogin({ NODE_ENV: 'production', APP_DATABASE_URL: value })).toThrow(
+      new ConfigError('APP_DATABASE_URL은 프로덕션에서 필수다 (마이그레이션이 앱의 로그인 계정을 만든다).'),
+    );
+  });
+
+  it.each([
+    ['주소가 아님', 'app:pw'],
+    ['사용자 없음', appUrl(':pw')],
+    ['비밀번호 없음', appUrl('app')],
+    ['비밀번호에 공백', appUrl('app:p%20w')],
+    ['비밀번호에 제어 문자', appUrl('app:pw%0A')],
+    ['비밀번호에 ASCII가 아닌 글자', appUrl('app:%C3%A9')],
+    ['풀 수 없는 퍼센트', appUrl('app:%zz')],
+  ])('%s이면 환경과 상관없이 거부하고 값은 메시지에 찍지 않는다', (_label, value) => {
+    for (const NODE_ENV of ['production', 'development']) {
+      expect(() => loadAppLogin({ NODE_ENV, APP_DATABASE_URL: value })).toThrow(
+        new ConfigError('APP_DATABASE_URL에 사용자와 공백 없는 ASCII 비밀번호가 있어야 한다.'),
+      );
+    }
   });
 });
 
