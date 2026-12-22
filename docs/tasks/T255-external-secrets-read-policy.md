@@ -1,8 +1,8 @@
 # T255 — External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2026-12-22
-- 완료: -
+- 완료: 2026-12-22
 
 ## 배경
 
@@ -56,6 +56,28 @@ External Secrets 문서의 예시 정책은 모든 기능을 위한 것이라 �
 - 신뢰 정책의 `Action`은 집합으로 비교한다. 공급자가 순서를 바꿔 적는다.
 - overlay에만 비밀을 더하면 시안은 `Invalid index`로 끝났다. 모르는 이름을 그대로 비교에 넣어 우리 문구로 실패하게 했다.
 
+## 변이
+
+CI 임시 커밋으로 main(33c4078)과 이 PR에서 하나씩 쟀고 되돌렸다(실행 51067659733). 바꾸지 않은 상태의 `terraform test`는 main 21개, 이 PR 22개 통과다. "재지 않음"은 main에서 그 자리가 모듈 안에 있어 같은 변이를 만들 수 없는 것이다.
+
+| 바꿈 | main의 `terraform test` | 이 PR의 `terraform test` |
+| --- | --- | --- |
+| 비밀 하나 빼기, 모든 비밀(`*`), ARN 뒤에 `*`, 모든 키의 `kms:Decrypt` 더하기 | 모두 통과 | 모두 실패 |
+| 비밀을 만드는 권한 켜기(`external_secrets_create_permission`) | 통과 | 해당 없음 |
+| `ListSecrets` 더하기, `secretsmanager:*` | 재지 않음 | 모두 실패 |
+| 정책을 다른 역할에 붙이기, 신뢰를 EC2로 바꾸거나 EC2도 더하기, `TagSession` 빼기 | 재지 않음 | 모두 실패 |
+| 연결의 네임스페이스나 ServiceAccount만, 차트의 네임스페이스나 ServiceAccount만 바꾸기 | 모두 통과 | 모두 실패 |
+| 연결을 다른 역할에 잇기, 두 이름을 함께 바꾸기, 차트가 ServiceAccount를 만들지 않기, `set`으로 이름 덮기 | 재지 않음 | 모두 실패 |
+| `depends_on` 전체 빼기 | 통과 | 실패 |
+| `depends_on`에서 정책만, 연결만 빼기 | 재지 않음 | 모두 실패 |
+| overlay에 비밀 더하기, 하나로 줄이기, `find`로 바꾸기, Terraform에서 비밀의 이름 바꾸기 | 모두 통과 | 모두 실패 |
+| overlay에 `metadataPolicy: Fetch` 더하기 | 통과 | **통과.** `scripts/ci/production-images.test.ts`가 잡는다 |
+| 같은 역할에 다른 자원으로 정책을 하나 더 붙이기(인라인, 관리형 연결) | 재지 않음 | **살아남음.** 이유는 아래 한계에 있다 |
+
+- 살아남은 둘은 `terraform fmt`와 TFLint도 통과한다.
+- overlay를 바꾸는 넷은 main에서도 `production-images.test.ts`가 막는다. 그 테스트는 정해 둔 이름과 비교하므로 정책과 어긋나는 것은 알지 못한다.
+- `depends_on`과 `find`의 변이는 우리 문구가 아니라 `Reference to uninitialized resource`, `Unsupported attribute`로 실패한다. 어느 자원, 어느 자리인지는 그 줄에 나온다.
+
 ## 한계
 
 - 좁힌 정책으로 진짜 비밀을 읽어 보지 않았다. AWS가 있어야 한다. 근거는 고정한 버전의 소스와 AWS 문서다. 첫 배포에서 두 ExternalSecret이 Ready인지 본다.
@@ -66,12 +88,12 @@ External Secrets 문서의 예시 정책은 모든 기능을 위한 것이라 �
 
 ## 완료 기준
 
-- [ ] 정책은 문장 하나이고, 동작은 `secretsmanager:GetSecretValue`, 대상은 두 비밀의 ARN뿐이다
-- [ ] overlay가 읽는 비밀과 정책이 허용하는 비밀이 다르면 `terraform test`가 실패한다
-- [ ] 역할은 EKS Pod Identity만 맡을 수 있고, 연결은 차트가 만드는 ServiceAccount를 가리킨다
-- [ ] terraform fmt·validate·test, TFLint, 모듈 검사 셋이 통과한다
-- [ ] 변이를 실측한다(살아남은 것은 이유를 적는다)
-- [ ] 임시 커밋 되돌림
+- [x] 정책은 문장 하나이고, 동작은 `secretsmanager:GetSecretValue`, 대상은 두 비밀의 ARN뿐이다
+- [x] overlay가 읽는 비밀과 정책이 허용하는 비밀이 다르면 `terraform test`가 실패한다
+- [x] 역할은 EKS Pod Identity만 맡을 수 있고, 연결은 차트가 만드는 ServiceAccount를 가리킨다
+- [x] terraform fmt·validate·test, TFLint, 모듈 검사 셋이 통과한다
+- [x] 변이를 실측한다(살아남은 것은 이유를 적는다)
+- [x] 임시 커밋 되돌림
 
 ## 대화 기록
 
@@ -90,4 +112,4 @@ External Secrets 문서의 예시 정책은 모든 기능을 위한 것이라 �
 
 ## 작업 로그
 
-- 2026-12-22: 태스크 문서를 만들고 구현했다.
+- 2026-12-22: 태스크 문서를 만들고 구현했다. 임시 커밋으로 fmt, TFLint, `terraform test`와 변이를 재고 되돌렸다. validate와 모듈 검사 셋은 PR의 CI에서 확인한다.

@@ -274,4 +274,4 @@
 | T252 | [비밀값 검사가 커밋과 태그 객체도 본다](T252-secret-scan-commit-objects.md) | 높음 | ✅ 완료 |
 | T253 | [앱과 마이그레이션의 DB 계정을 나눈다](T253-separate-app-database-login.md) | 높음 | ✅ 완료 |
 | T254 | [없는 이메일의 로그인도 같은 검증을 거친다는 저장소 계약](T254-unknown-email-login-contract.md) | 높음 | ✅ 완료 |
-| T255 | [External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다](T255-external-secrets-read-policy.md) | 높음 | 🚧 진행중 |
+| T255 | [External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다](T255-external-secrets-read-policy.md) | 높음 | ✅ 완료 |
