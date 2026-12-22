@@ -272,4 +272,4 @@
 | T250 | [세션 폐기 명령은 저장된 사용자 id로 세션을 끊는다](T250-revoke-by-stored-user-id.md) | 높음 | ✅ 완료 |
 | T251 | [비밀값 검사가 이력에 더해진 모든 줄을 본다](T251-secret-scan-every-added-line.md) | 높음 | ✅ 완료 |
 | T252 | [비밀값 검사가 커밋과 태그 객체도 본다](T252-secret-scan-commit-objects.md) | 높음 | ✅ 완료 |
-| T254 | [없는 이메일의 로그인도 같은 검증을 거친다는 저장소 계약](T254-unknown-email-login-contract.md) | 높음 | 🚧 진행중 |
+| T254 | [없는 이메일의 로그인도 같은 검증을 거친다는 저장소 계약](T254-unknown-email-login-contract.md) | 높음 | ✅ 완료 |
