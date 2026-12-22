@@ -133,7 +133,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
   const respond =
     (status: number, body: string): RequestListener =>
     (_request, response) => {
-      response.writeHead(status, { 'content-type': 'application/json' });
+      response.writeHead(status, { 'content-type': 'application/json', 'x-request-id': `req-status-${status}` });
       response.end(body);
     };
   const unauthorized = respond(
@@ -145,10 +145,10 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
   const refreshed = respond(200, '{"result":{"data":{"ok":true}}}');
 
   const sessionLost = vi.fn();
-  const readChanges = () => {
+  const readChanges = (signal = new AbortController().signal) => {
     const { rpc, onSessionLost } = createTrpc();
     onSessionLost(sessionLost);
-    return rpc.task.changes.query({ cursor: 0 }, { signal: new AbortController().signal }).catch((error: unknown) => error);
+    return rpc.task.changes.query({ cursor: 0 }, { signal }).catch((error: unknown) => error);
   };
 
   afterEach(async () => {
@@ -161,7 +161,8 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     }
   });
 
-  it('BFF가 답하지 않으면 상한에서 끝낸다', async () => {
+  it.each(['브라우저', 'SSR'])('%s: BFF가 답하지 않으면 상한에서 끝낸다', async (side) => {
+    if (side === 'SSR') vi.unstubAllGlobals();
     const { timeout, expire } = controlDeadlines();
     const { received } = await startBff(noAnswer);
     const failure = readChanges();
@@ -219,8 +220,26 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
 
   it('갱신이 거절되면 세션 상실을 알리고 처음 받은 401을 돌려준다', async () => {
     await startBff(unauthorized, unauthorized);
-    expect(await readChanges()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401, causes: undefined } });
+    expect(await readChanges()).toMatchObject({
+      data: { code: 'UNAUTHORIZED' },
+      meta: { httpStatus: 401, requestId: 'req-status-401', causes: undefined },
+    });
     expect(sessionLost).toHaveBeenCalledTimes(1);
+  });
+
+  it('갱신이 한도(429)에 걸리면 세션을 끝내지 않고 처음 받은 401을 돌려준다', async () => {
+    await startBff(unauthorized, respond(429, '{}'));
+    expect(await readChanges()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401 } });
+    expect(sessionLost).not.toHaveBeenCalled();
+  });
+
+  it('다시 보내는 요청도 부른 쪽이 취소하면 상한을 기다리지 않는다', async () => {
+    const { received } = await startBff(unauthorized, refreshed, noAnswer);
+    const caller = new AbortController();
+    const failure = readChanges(caller.signal);
+    await received(3);
+    caller.abort();
+    expect(await failure).toMatchObject({ meta: { causes: 'AbortError' } });
   });
 
   it('갱신을 기다리는 사이 첫 요청의 상한이 지나도 세션을 끝내지 않고 처음 받은 401을 돌려준다', async () => {
@@ -230,7 +249,10 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     await received(2);
     expire(1);
     expire(2);
-    expect(await failure).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401, causes: undefined } });
+    expect(await failure).toMatchObject({
+      data: { code: 'UNAUTHORIZED' },
+      meta: { httpStatus: 401, requestId: 'req-status-401', causes: undefined },
+    });
     expect(sessionLost).not.toHaveBeenCalled();
   });
 });
