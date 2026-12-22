@@ -41,6 +41,7 @@ export type { AppErrorCode } from './errors';
 export { APP_ERROR_CODES, isAppErrorCode } from './errors';
 export type { AppConfigResponse } from './pub';
 export { appConfigResponseSchema } from './pub';
+export { acceptRequestId, REQUEST_ID_HEADER } from './request-id';
 export type {
   CreateProjectRequest,
   CreateTaskRequest,

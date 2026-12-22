@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import { REQUEST_ID_HEADER } from '@tooday/shared';
 import { Hono } from 'hono';
 import {
   buildLogRecord,
   createRequestLogger,
   errorMessage,
   type Logger,
-  REQUEST_ID_HEADER,
   renderPrettyLine,
   resolveRequestId,
 } from '#bff/platform/logging';

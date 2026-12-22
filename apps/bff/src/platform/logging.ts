@@ -1,3 +1,4 @@
+import { acceptRequestId, REQUEST_ID_HEADER } from '@tooday/shared';
 import { createMiddleware } from 'hono/factory';
 
 export type LogFormat = 'json' | 'pretty';
@@ -80,14 +81,6 @@ export function createLogger(format: LogFormat): Logger {
     warn: (message, fields) => write('warn', message, fields),
     error: (message, fields) => write('error', message, fields),
   };
-}
-
-export const REQUEST_ID_HEADER = 'X-Request-Id';
-
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
-
-export function acceptRequestId(incoming: string | undefined): string | undefined {
-  return incoming !== undefined && REQUEST_ID_PATTERN.test(incoming) ? incoming : undefined;
 }
 
 /** 클라이언트가 보낸 request id는 안전한 형식일 때만 이어받는다 — 로그 위조·주입·과대 헤더 방지. */
