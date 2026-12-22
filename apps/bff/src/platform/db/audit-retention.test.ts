@@ -65,14 +65,17 @@ describe('감사 기록 보존', () => {
     expect((await pruneOnce(db)).lines).toEqual([]);
   });
 
-  it('배치가 꽉 차지 않으면 더 부르지 않는다', async () => {
+  it('기본 배치는 5,000행이고, 꽉 차지 않으면 더 부르지 않는다', async () => {
     const db = await testDatabase();
-    await storeEventsAged(['2 years', '3 years', '4 years']);
+    await sql`
+      insert into audit_events (id, event, user_id, occurred_at)
+      select gen_random_uuid(), 'x', gen_random_uuid(), now() - interval '2 years' from generate_series(1, 5001)
+    `.execute(await ownerDatabase());
 
-    const { lines, batches } = await pruneOnce(db, { batchSize: 2 });
+    const { lines, batches } = await pruneOnce(db);
 
-    expect(batches).toEqual([{ deleted: 2 }, { deleted: 1 }]);
-    expect(lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 3 } }]);
+    expect(batches).toEqual([{ deleted: 5_000 }, { deleted: 1 }]);
+    expect(lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 5_001 } }]);
   });
 
   it('오래된 것부터 지우고, 한 번에 정한 배치 수까지만 돈다', async () => {

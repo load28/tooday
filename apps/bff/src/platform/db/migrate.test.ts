@@ -271,9 +271,9 @@ for (const { migration, previous, table, index, columns, definition, insertDupli
       try {
         await migrateToLatest(db, { provider: await migrationsThrough(previous) });
         await insertDuplicates(db);
-        await expect(
-          sql.raw(`create unique index concurrently ${index} on ${table} (${columns})`).execute(db),
-        ).rejects.toThrow('could not create unique index');
+        await expect(sql.raw(`create unique index concurrently ${index} on ${table} (${columns})`).execute(db)).rejects.toThrow(
+          'could not create unique index',
+        );
 
         const { applied } = await migrateToLatest(db, { provider: await migrationsThrough(migration) });
 
