@@ -128,7 +128,9 @@ test('CI 연결: checks job이 테스트, 받기, 검사를 차례로 돌린다'
   };
   const runs = workflow.jobs.checks.steps.map(({ run: command }) => command?.trim() ?? '');
   const testStep = runs.indexOf('bun test ./scripts/ci/helm-charts.test.ts ./scripts/ci/check-helm-charts.test.ts');
-  const fetchStep = runs.indexOf('mkdir "$RUNNER_TEMP/helm-charts"\nbun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"');
+  const fetchStep = runs.indexOf(
+    'mkdir "$RUNNER_TEMP/helm-charts"\nbun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"',
+  );
   const checkStep = runs.indexOf('bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform');
   expect(testStep).toBeGreaterThanOrEqual(0);
   expect(fetchStep).toBeGreaterThan(testStep);

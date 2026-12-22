@@ -44,20 +44,34 @@ describe('appVersionResult', () => {
     });
   });
 
-  test.each([undefined, null, 3.6, '', '3.6', 'v3.6.6-rc1', 'v3.6.6+b1', 'vv3.6.6', ' v3.6.6', 'v3.6.6\n', 'v03.6.6', 'v3.06.6', 'v3.6.06'])(
-    'appVersion %j: 정확한 버전이 아니면 판정하지 않는다',
-    (appVersion) => {
-      expect(appVersionResult(metadata(appVersion), pin, 'v3.6.7')).toEqual({
-        error: `appVersion과 이미지 태그가 [v]<주>.<부>.<패치> 꼴이어야 한다(지금: ${JSON.stringify(appVersion)}, "v3.6.7") — 판정하지 않는다`,
+  test.each([
+    undefined,
+    null,
+    3.6,
+    '',
+    '3.6',
+    'v3.6.6-rc1',
+    'v3.6.6+b1',
+    'vv3.6.6',
+    ' v3.6.6',
+    'v3.6.6\n',
+    'v03.6.6',
+    'v3.06.6',
+    'v3.6.06',
+  ])('appVersion %j: 정확한 버전이 아니면 판정하지 않는다', (appVersion) => {
+    expect(appVersionResult(metadata(appVersion), pin, 'v3.6.7')).toEqual({
+      error: `appVersion과 이미지 태그가 [v]<주>.<부>.<패치> 꼴이어야 한다(지금: ${JSON.stringify(appVersion)}, "v3.6.7") — 판정하지 않는다`,
+    });
+  });
+
+  test.each(['', 'latest', 'v3.6', 'v3.6.7-rc1', 'v3.6.7@sha256:0'])(
+    '이미지 태그 %j: 정확한 버전이 아니면 판정하지 않는다',
+    (tag) => {
+      expect(appVersionResult(metadata('v3.6.6'), pin, tag)).toEqual({
+        error: `appVersion과 이미지 태그가 [v]<주>.<부>.<패치> 꼴이어야 한다(지금: "v3.6.6", ${JSON.stringify(tag)}) — 판정하지 않는다`,
       });
     },
   );
-
-  test.each(['', 'latest', 'v3.6', 'v3.6.7-rc1', 'v3.6.7@sha256:0'])('이미지 태그 %j: 정확한 버전이 아니면 판정하지 않는다', (tag) => {
-    expect(appVersionResult(metadata('v3.6.6'), pin, tag)).toEqual({
-      error: `appVersion과 이미지 태그가 [v]<주>.<부>.<패치> 꼴이어야 한다(지금: "v3.6.6", ${JSON.stringify(tag)}) — 판정하지 않는다`,
-    });
-  });
 
   test.each([{ name: 'other' }, { name: undefined }, { version: '1.2.4' }, { version: undefined }])(
     '묶음 안의 차트가 고정한 차트가 아니면 오류: %j',
@@ -93,7 +107,9 @@ test('저장소 값: 릴리스마다 제 차트를 고정하고, 주소는 그 �
   const [argocd, metricsServer] = helmCharts;
   expect(helmCharts.map(archiveFile)).toEqual(['argocd.tgz', 'metrics_server.tgz']);
   expect(helmCharts.map(({ pin: { chart } }) => chart)).toEqual(['argo-cd', 'metrics-server']);
-  expect(argocd?.archiveUrl).toEndWith(`/argoproj/argo-helm/releases/download/argo-cd-${argocd?.pin.version}/argo-cd-${argocd?.pin.version}.tgz`);
+  expect(argocd?.archiveUrl).toEndWith(
+    `/argoproj/argo-helm/releases/download/argo-cd-${argocd?.pin.version}/argo-cd-${argocd?.pin.version}.tgz`,
+  );
   expect(metricsServer?.archiveUrl).toEndWith(
     `/kubernetes-sigs/metrics-server/releases/download/metrics-server-helm-chart-${metricsServer?.pin.version}/metrics-server-${metricsServer?.pin.version}.tgz`,
   );
