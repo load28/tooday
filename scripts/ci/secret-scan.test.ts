@@ -316,11 +316,13 @@ describe('Scan for secrets 단계의 명령', () => {
 const objectFingerprint = (dir: string, revision: string): string => {
   const git = gitIn(dir);
   const object = git('rev-parse', revision);
-  const line = git('cat-file', '-p', object).split('\n').findIndex((text) => text.includes(fakeSecret)) + 1;
+  const line =
+    git('cat-file', '-p', object)
+      .split('\n')
+      .findIndex((text) => text.includes(fakeSecret)) + 1;
   return `${object}:github-pat:${line}`;
 };
-const ignoreMessageOfLastCommit: Change = (dir) =>
-  write('.gitleaksignore', `${objectFingerprint(dir, 'HEAD')}\n`)(dir);
+const ignoreMessageOfLastCommit: Change = (dir) => write('.gitleaksignore', `${objectFingerprint(dir, 'HEAD')}\n`)(dir);
 
 type ObjectHistory = {
   readonly name: string;
