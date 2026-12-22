@@ -38,13 +38,17 @@ X={
 '38-member-of':add("grant pg_read_all_data to tooday_app"),
 '39-view':add("create view extra as select id from users"),
 }
+def seq(*qs):
+    def f():
+        for q in reversed(qs): add(q)()
+    return f
 X.update({
 '40a-db-create-public':add("do $x$ begin execute format('grant create on database %I to public', current_database()); end $x$"),
 '40b-db-create-role':add("do $x$ begin execute format('grant create on database %I to tooday_app', current_database()); end $x$"),
 '41-other-schema':add("create schema other"),
-'42a-other-schema-table':lambda:(add("create schema other")(),add("create table other.t (id int)")(),add("grant usage on schema other to public")(),add("grant select on other.t to public")()),
-'42b-other-schema-definer':lambda:(add("create schema other")(),add("grant usage on schema other to public")(),add("create function other.f() returns void language sql security definer as 'delete from public.audit_events'")()),
-'43-other-schema-create':lambda:(add("create schema other")(),add("grant create on schema other to public")()),
+'42a-other-schema-table':seq("create schema other","create table other.t (id int)","grant usage on schema other to public","grant select on other.t to public"),
+'42b-other-schema-definer':seq("create schema other","grant usage on schema other to public","create function other.f() returns void language sql security definer as 'delete from public.audit_events'"),
+'43-other-schema-create':seq("create schema other","grant create on schema other to public"),
 '44-schema-grant-option':lambda:sub(M,"grant usage on schema public to tooday_app","grant usage on schema public to tooday_app with grant option"),
 '45-public-schema-create-public':add("grant create on schema public to public"),
 '46-db-temp-revoked':add("do $x$ begin execute format('revoke temporary on database %I from public', current_database()); end $x$"),
@@ -55,5 +59,5 @@ def revoke(t,p): return add("revoke %s on %s from tooday_app"%(p,t))
 for t,ps in LINES.items():
     for p in ps: X['01-minus-%s-%s'%(t,p)]=revoke(t,p)
 X['01-minus-schema-usage']=lambda:sub(M,"    await sql`grant usage on schema public to tooday_app`.execute(db);\n","")
-if len(sys.argv)<2: print('\n'.join(k for k in sorted(X) if k[:2] in ('00','24','29','32','35','40','41','42','43','44','45','46')))
+if len(sys.argv)<2: print('\n'.join(k for k in sorted(X) if k[:2] in ('00','42','43')))
 else: X[sys.argv[1]]()
