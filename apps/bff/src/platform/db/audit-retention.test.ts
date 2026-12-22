@@ -4,6 +4,7 @@ import { startAuditRetention } from '#bff/platform/db/audit-retention';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
+import type { JobRunner } from '#bff/platform/periodic-job';
 
 function recordingLogger() {
   const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
@@ -27,7 +28,10 @@ function recordingResults() {
   return { plugin, results };
 }
 
-async function pruneOnce(db: Kysely<DatabaseSchema>, options: { batchSize?: number; maxBatches?: number } = {}) {
+async function pruneOnce(
+  db: Kysely<DatabaseSchema>,
+  options: { runJob?: JobRunner; batchSize?: number; maxBatches?: number } = {},
+) {
   const { logger, lines } = recordingLogger();
   const { plugin, results } = recordingResults();
   const job = startAuditRetention({
@@ -103,6 +107,10 @@ describe('감사 기록 보존', () => {
       { level: 'error', message: 'audit_events_prune_failed', fields: { message: 'LIMIT must not be negative' } },
     ]);
     expect(await storedAges()).toEqual(['2 years']);
+  });
+
+  it('다른 Pod가 돌고 있어 건너뛰면 끝났다고 남기지 않는다', async () => {
+    expect((await pruneOnce(await testDatabase(), { runJob: async () => {} })).lines).toEqual([]);
   });
 
   it('지울 행을 찾을 때 표 전체를 읽지 않는다', async () => {
