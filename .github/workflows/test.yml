@@ -7,35 +7,20 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
-env:
-  KIND_VERSION: 0.33.0
-  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-  NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-  TERRAFORM_VERSION: 1.14.9
-  TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
-  TFLINT_VERSION: 0.66.0
-  TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
-  CHECKPOINT_DISABLE: '1'
-
 jobs:
-  kind:
+  measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [full, full-512, full-chunks8]
+        part: [bff, real]
+    env:
+      PG_IMAGE: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+      REDIS_IMAGE: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  kind" | sha256sum -c -
-          sudo install -m 0755 kind /usr/local/bin/kind
-          kind create cluster --image "$NODE_IMAGE" --wait 180s
-          kubectl version; helm version; yq --version; node --version
-      - run: node scripts/tmp-t239/kind.mjs ${{ matrix.part }}
+      - run: docker build -q -f apps/web/Dockerfile -t web .
+      - run: docker build -q -f apps/bff/Dockerfile -t bff .
+        if: matrix.part != 'web'
+      - run: node scripts/tmp-t239/measure.mjs ${{ matrix.part }}
