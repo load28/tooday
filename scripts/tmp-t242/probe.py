@@ -29,27 +29,17 @@ def small(leak):
     d = tempfile.mkdtemp(); git(d, 'init', '-q', '-b', 'main'); ci(d, 'a.txt', 'a\n')
     if leak: ci(d, 'leak.txt', fake + '\n')
     ci(d, 'b.txt', 'b\n'); return d
-print('git', git(repo, '--version'))
-d = small(True); show('small, plain', d, 5)
-d = small(True); git(d, 'update-ref', 'refs/tags/HEAD', 'HEAD~2'); show('small, tag named HEAD', d, 20)
-d = small(True); git(d, 'update-ref', 'refs/remotes/origin/HEAD', 'HEAD~2'); show('small, remote branch named HEAD', d, 5)
-d = small(True); ci(d, '.gitattributes', '*.md foo!bar\n'); show('small, .gitattributes invalid name', d, 20)
-d = small(True); ci(d, '.gitattributes', '*.txt -diff\n'); show('small, .gitattributes -diff', d, 3)
-d = small(False); git(d, 'checkout', '-q', '-b', 'x', 'HEAD~1'); ci(d, 'a.txt', 'x\n'); git(d, 'checkout', '-q', 'main'); ci(d, 'a.txt', 'm\n')
-subprocess.run(['git', 'merge', '-q', 'x'], cwd=d, env=env, capture_output=True); w(d, 'leak.txt', fake + '\n'); w(d, 'a.txt', 'r\n'); git(d, 'add', '--all'); git(d, 'commit', '-q', '-m', 'm'); show('small, only in merge commit', d, 3)
-
-def real(pos):
+def real(depth_date):
     d = tempfile.mkdtemp(); shutil.rmtree(d); subprocess.run(['git', 'clone', '-q', '--no-local', repo, d], env=env, check=True)
-    if pos == 'newest': ci(d, 'leak.txt', fake + '\n')
-    else:
-        root = git(d, 'rev-list', '--max-parents=0', 'HEAD').split('\n')[-1]
-        git(d, 'checkout', '-q', '--orphan', 'old'); git(d, 'rm', '-rfq', '.')
-        env.update(GIT_COMMITTER_DATE='2020-01-01T00:00:00Z', GIT_AUTHOR_DATE='2020-01-01T00:00:00Z'); ci(d, 'leak.txt', fake + '\n'); env.pop('GIT_COMMITTER_DATE'); env.pop('GIT_AUTHOR_DATE')
-        git(d, 'checkout', '-q', '-'); 
-        branch = [b for b in git(d, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n') if b != 'old'][0]
-        git(d, 'checkout', '-q', branch); git(d, 'merge', '-q', '--allow-unrelated-histories', '--no-edit', 'old')
+    top = git(d, 'rev-parse', 'HEAD')
+    w(d, 'leak.txt', fake + '\n'); blob = git(d, 'hash-object', '-w', 'leak.txt'); os.remove(os.path.join(d, 'leak.txt'))
+    tree = subprocess.run(['git', 'mktree'], cwd=d, env=env, input=f'100644 blob {blob}\tleak.txt\n', check=True, capture_output=True, text=True).stdout.strip()
+    e = {**env, 'GIT_COMMITTER_DATE': depth_date, 'GIT_AUTHOR_DATE': depth_date}
+    side = subprocess.run(['git', 'commit-tree', tree, '-m', 'side'], cwd=d, env=e, check=True, capture_output=True, text=True).stdout.strip()
+    merge = git(d, 'commit-tree', top + '^{tree}', '-p', top, '-p', side, '-m', 'merge'); git(d, 'reset', '-q', '--hard', merge)
     return d
-for pos in ('newest', 'oldest'):
-    d = real(pos); show(f'real, {pos}, plain', d, 3, ('HEAD', 'before'))
-    git(d, 'update-ref', 'refs/tags/HEAD', 'HEAD~2'); show(f'real, {pos}, tag named HEAD', d, 20, ('HEAD', 'before', 'fix'))
+for label, date in (('old commit', '2020-01-01T00:00:00Z'), ('new commit', '2026-12-22T07:00:00Z')):
+    d = real(date); show(f'real, {label}, plain', d, 2, ('HEAD', 'before'))
+    git(d, 'update-ref', 'refs/tags/HEAD', 'HEAD'); show(f'real, {label}, tag named HEAD', d, 15, ('HEAD', 'before', 'fix'))
+    git(d, 'update-ref', '-d', 'refs/tags/HEAD'); ci(d, '.gitattributes', '*.md foo!bar\n'); show(f'real, {label}, invalid attribute', d, 15, ('HEAD', 'before', 'fix'))
 show('this repo', repo, 1, ('HEAD', '--all', 'before', 'fix', 'fix--all'))
