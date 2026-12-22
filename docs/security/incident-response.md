@@ -30,7 +30,7 @@
 | 시크릿 | 회전 방법 | 영향 |
 | --- | --- | --- |
 | 앱의 DB 계정(`tooday/production/bff`의 `DATABASE_URL`) | 아래 "앱의 DB 계정 회전" | 떠 있는 Pod에는 없음. 유출이면 아래 "앱의 DB 계정이 샜을 때"까지 한다 |
-| 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | `deploy/terraform`에서 `terraform apply -replace=random_password.db` → `kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite` | 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다. 유출이면 회전으로 끝나지 않는다. 이미 열린 연결은 남고, 소유자는 비밀번호를 다시 바꾸거나 다른 계정을 만들 수 있다 |
+| 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | 아래 "소유자의 비밀번호 회전" | 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다. 유출이면 회전으로 끝나지 않는다. 이미 열린 연결은 남고, 소유자는 비밀번호를 다시 바꾸거나 다른 계정을 만들 수 있다 |
 | `REDIS_URL`의 토큰 | [배포 문서의 "Redis 토큰 회전"](../operations/deployment.md#redis-토큰-회전-t256) | 없음(순서를 지킬 때). 유출이면 4(옛 토큰 거두기)까지 한다 |
 | GitHub Actions 시크릿 | 저장소 Settings → Secrets에서 교체 | 다음 워크플로부터 적용 |
 
@@ -64,6 +64,28 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
   - `lock timeout`이나 `tuple concurrently updated`면 **로그인이 아직 열려 있다.** 샌 계정의 연결이 막는 것을 방해하는 중이다. 같은 명령을 바로 다시 돌린다.
   - 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다.
   - `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
+
+**소유자의 비밀번호 회전 (T258)**
+
+`tooday/production/bff-migrate`나 RDS를 손으로 바꾸지 않는다. 번호를 올리면 Terraform이 새 비밀번호를 만들어 `tooday/production/db-owner`, RDS, `bff-migrate`에 쓴다.
+
+1. `deploy/terraform/variables.tf`의 `db_owner_password_version` 기본값을 하나 올려 커밋하고 apply한다. 계획에 `aws_secretsmanager_secret_version.bff`가 나오면 멈춘다. **apply가 실패하면 그대로 다시 apply하지 않는다. 번호를 하나 더 올려 apply한다.** 성공할 때까지 이렇게 한다.
+2. Secret을 새로 읽는다. `refreshTime`(UTC)이 방금 시각으로 바뀔 때까지 다시 본다.
+   ```sh
+   kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite
+   kubectl get es -n tooday bff-migrate-secrets -o jsonpath='{.status.refreshTime}'
+   ```
+3. **새 비밀번호로 RDS에 붙는지 확인한다.** 종료 코드가 0이어야 끝난 것이다. 없는 사용자의 감사 기록을 찾는 명령이라 찍히는 기록은 없고, 조회했다는 로그(`audit_events_read_by_operator`)만 남는다.
+   ```sh
+   bun scripts/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo $?
+   ```
+   `password authentication failed`와 1이면 1~2분 뒤 2부터 다시 한다. RDS는 새 비밀번호를 [비동기로 적용하고](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html), Secrets Manager도 바뀐 값이 늦게 보일 수 있다. 그래도 1이면 번호를 하나 더 올려 1부터 한다.
+
+- **실패한 apply를 그대로 다시 하면 성공으로 끝나는데 비밀번호가 어긋난다.** RDS를 바꾸다 실패해도 aws 공급자(6.75.0)가 새 번호를 상태에 적기 때문이다. 다음 apply는 RDS를 건너뛰고 `bff-migrate`에만 새 값을 쓴다. 가짜 AWS에서 쟀다([T258](../tasks/T258-owner-password-out-of-terraform-state.md)).
+- **1의 apply가 성공하기 전에는 3이 통과해도 회전된 것이 아니다.** RDS와 비밀이 모두 옛 값일 수 있다.
+- **샌 비밀번호는 3이 0으로 끝나야 막힌다.** RDS의 비밀번호는 하나라, 새 값으로 붙었으면 옛 값은 통하지 않는다. 어긋난 채 두면 RDS가 샌 비밀번호를 계속 받는다.
+- 어긋나 있어도 앱은 그대로 돈다. 다음 배포의 마이그레이션 Job이 인증에 실패해 배포가 멈춘다.
+- 실제 RDS에서는 확인하지 못했다.
 
 **소유자 운영 명령 (T257)**
 

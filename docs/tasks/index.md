@@ -278,3 +278,4 @@
 | T255 | [External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다](T255-external-secrets-read-policy.md) | 높음 | ✅ 완료 |
 | T256 | [앱의 비밀을 Terraform 상태에 남기지 않는다](T256-app-secrets-out-of-terraform-state.md) | 높음 | ✅ 완료 |
 | T257 | [소유자 계정이 필요한 운영 일을 정해 둔 명령으로 한다](T257-owner-account-commands.md) | 높음 | ✅ 완료 |
+| T258 | [소유자의 DB 비밀번호를 Terraform 상태에 남기지 않는다](T258-owner-password-out-of-terraform-state.md) | 높음 | ✅ 완료 |
