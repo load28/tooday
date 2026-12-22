@@ -37,13 +37,7 @@ spec:
             - configMapRef:
                 name: bff-config
             - secretRef:
-                name: bff-migrate-secrets
-          env:
-            - name: APP_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: bff-secrets
-                  key: DATABASE_URL
+                name: bff-secrets
           resources:
             requests:
               cpu: 50m

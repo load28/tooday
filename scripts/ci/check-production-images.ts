@@ -125,19 +125,15 @@ const { DATABASE_URL, REDIS_URL } = process.env;
 if (!DATABASE_URL || !REDIS_URL) fail('DATABASE_URL과 REDIS_URL 환경 변수로 비어 있는 PostgreSQL과 Redis의 주소를 준다');
 
 const newSecret = (): string => randomBytes(32).toString('hex');
-const appDatabaseUrl = new URL(DATABASE_URL);
-appDatabaseUrl.username = 'tooday_app_1';
-appDatabaseUrl.password = newSecret();
-const migrateEnv: Env = { DATABASE_URL, APP_DATABASE_URL: appDatabaseUrl.toString() };
 const bffEnv: Env = {
-  DATABASE_URL: appDatabaseUrl.toString(),
+  DATABASE_URL,
   REDIS_URL,
   BFF_ALLOWED_ORIGINS: 'https://web.example.com',
   BFF_TRUSTED_PROXY_HOPS: '1',
   BFF_JWT_SECRET: newSecret(),
   BFF_EMAIL_HASH_SECRET: newSecret(),
 };
-const migrate: Container = { name: 'tooday-check-migrate', image: bffImage, env: migrateEnv, command: migrateCommand };
+const migrate: Container = { name: 'tooday-check-migrate', image: bffImage, env: bffEnv, command: migrateCommand };
 const bff: Container = { name: 'tooday-check-bff', image: bffImage, env: bffEnv };
 const web: Container = {
   name: 'tooday-check-web',

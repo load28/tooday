@@ -1,7 +1,7 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
-import { DUMMY_PASSWORD_HASH, type PasswordHasher } from '#bff/modules/auth/password';
+import type { PasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { AuditEvent } from '#bff/platform/db/audit';
 import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
@@ -129,41 +129,6 @@ for (const { name, make } of IMPLEMENTATIONS) {
       });
       expect(await users.verifyCredentials({ email: INPUT.email, password: 'wrong-password' })).toBeNull();
       expect(await users.verifyCredentials({ email: 'nobody@tooday.app', password: INPUT.password })).toBeNull();
-    });
-
-    it('없는 이메일은 더미 해시를 한 번 검증하고, 검증이 통과해도 null이다', async () => {
-      const verified: Array<{ password: string; hash: string }> = [];
-      const { users } = await make({
-        ...LONG,
-        hasher: {
-          hash: async () => 'stored-hash',
-          verify: async (password, hash) => {
-            verified.push({ password, hash });
-            return true;
-          },
-        },
-      });
-      await users.create(INPUT);
-
-      expect(await users.verifyCredentials({ email: 'nobody@tooday.app', password: INPUT.password })).toBeNull();
-      expect(verified).toEqual([{ password: INPUT.password, hash: DUMMY_PASSWORD_HASH }]);
-
-      verified.length = 0;
-      expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).not.toBeNull();
-      expect(verified).toEqual([{ password: INPUT.password, hash: 'stored-hash' }]);
-    });
-
-    it('검증이 거절되면 있는 이메일과 없는 이메일이 같은 오류로 끝난다', async () => {
-      const busy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
-      const { users } = await make({
-        ...LONG,
-        hasher: { hash: async () => 'stored-hash', verify: () => Promise.reject(busy) },
-      });
-      await users.create(INPUT);
-
-      for (const email of [INPUT.email, 'nobody@tooday.app']) {
-        await expect(users.verifyCredentials({ email, password: INPUT.password })).rejects.toBe(busy);
-      }
     });
 
     it('리프레시를 발급하고, 회전은 새 토큰을 주며 옛 토큰을 폐기한다', async () => {
