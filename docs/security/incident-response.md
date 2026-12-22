@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | 앱의 DB 계정(`tooday/production/bff`의 `DATABASE_URL`) | 아래 "앱의 DB 계정 회전" | 떠 있는 Pod에는 없음. 유출이면 아래 "앱의 DB 계정이 샜을 때"까지 한다 |
 | 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | `deploy/terraform`에서 `terraform apply -replace=random_password.db` → `kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite` | 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다. 유출이면 회전으로 끝나지 않는다. 이미 열린 연결은 남고, 소유자는 비밀번호를 다시 바꾸거나 다른 계정을 만들 수 있다 |
-| `REDIS_URL` 비밀번호/ACL | Redis ACL에 새 사용자·비밀번호 추가 → env 교체 → 재배포 → 옛 계정 삭제 | 없음(순서를 지킬 때) |
+| `REDIS_URL`의 토큰 | [배포 문서의 "Redis 토큰 회전"](../operations/deployment.md#redis-토큰-회전-t256) | 없음(순서를 지킬 때). 유출이면 4(옛 토큰 거두기)까지 한다 |
 | GitHub Actions 시크릿 | 저장소 Settings → Secrets에서 교체 | 다음 워크플로부터 적용 |
 
 **앱의 DB 계정 회전 (T253)**

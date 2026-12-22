@@ -354,3 +354,7 @@ jobs:
 
       - name: Test (terraform test)
         run: terraform test
+
+      - name: App secrets (terraform test with a fake AWS)
+        working-directory: .
+        run: bun test ./scripts/ci/terraform-app-secrets.test.ts
