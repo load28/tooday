@@ -589,25 +589,27 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     });
   });
 
-  describe.each([
+  const STORES = [
     { store: '메모리 저장소', open: async (logger: Logger) => setup({}, logger).app },
     { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql(logger)).app },
-  ])('요청에 실리는 id (T245) — $store', ({ open }) => {
+  ];
+
+  async function openSignedIn(open: (logger: Logger) => Promise<TestApp>) {
+    const errors: string[] = [];
+    const app = await open({ info: () => {}, warn: () => {}, error: (message) => errors.push(message) });
+    const { token } = await signup(app);
+    const query = (procedure: string, input: object) =>
+      app.request(`${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`, { headers: authHeader(token) });
+    const mutate = (procedure: string, input: object) =>
+      app.request(trpcPath(procedure), postJson({ input, headers: authHeader(token) }));
+    return { errors, query, mutate };
+  }
+
+  describe.each(STORES)('요청에 실리는 id (T245) — $store', ({ open }) => {
     const UNKNOWN_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
 
-    async function openSignedIn() {
-      const errors: string[] = [];
-      const app = await open({ info: () => {}, warn: () => {}, error: (message) => errors.push(message) });
-      const { token } = await signup(app);
-      const query = (procedure: string, input: object) =>
-        app.request(`${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`, { headers: authHeader(token) });
-      const mutate = (procedure: string, input: object) =>
-        app.request(trpcPath(procedure), postJson({ input, headers: authHeader(token) }));
-      return { errors, query, mutate };
-    }
-
     it('형식이 틀리면 모든 자리에서 입력을 싣지 않은 400이고 내부 오류를 남기지 않는다', async () => {
-      const { errors, query, mutate } = await openSignedIn();
+      const { errors, query, mutate } = await openSignedIn(open);
       const id = 'secret-input';
       const responses = {
         'snapshot 태스크': await query('task.snapshot', { kind: 'task', id }),
@@ -631,7 +633,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     });
 
     it('형식이 맞고 없는 id는 404이고, 스냅샷은 빈 목록이다', async () => {
-      const { errors, query, mutate } = await openSignedIn();
+      const { errors, query, mutate } = await openSignedIn(open);
       const id = UNKNOWN_ID;
       const statuses = {
         byId: (await query('task.byId', { id })).status,
@@ -648,7 +650,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
     });
 
     it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
-      const { query, mutate } = await openSignedIn();
+      const { query, mutate } = await openSignedIn(open);
       const projectId = UNKNOWN_ID;
       const taskId = 'a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d';
 
@@ -676,6 +678,75 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
       const found = await query('task.byId', { id: taskId.toUpperCase() });
       expect(await unwrapTrpcData({ res: found, schema: v.object({ task: taskSchema }) })).toEqual({ task });
+    });
+  });
+
+  describe.each(STORES)('저장하거나 찾는 글자 (T247) — $store', ({ open }) => {
+    const errorMessageSchema = v.object({ error: v.object({ message: v.string() }) });
+    const createdTaskSchema = v.object({ task: taskSchema });
+
+    it.each([
+      { place: '글자 사이', text: 'secret\u0000input' },
+      { place: '한 글자뿐', text: '\u0000' },
+      { place: '앞뒤 공백 사이', text: ' \u0000 ' },
+      { place: '상한을 넘긴 글자 뒤', text: `${'x'.repeat(300)}\u0000` },
+    ])('U+0000이 있으면($place) 모든 자리에서 입력을 싣지 않은 400이고 내부 오류를 남기지 않는다', async ({ text }) => {
+      const { errors, mutate } = await openSignedIn(open);
+      const { task } = await unwrapTrpcData({ res: await mutate('task.create', TASK_INPUT), schema: createdTaskSchema });
+      const responses = {
+        'task.create title': await mutate('task.create', { ...TASK_INPUT, title: text }),
+        'task.update title': await mutate('task.update', { id: task.id, patch: { title: text } }),
+        'task.createProject name': await mutate('task.createProject', { name: text, color: 'blue' }),
+        'auth.signup email': await mutate('auth.signup', { ...SIGNUP_BODY, email: text }),
+        'auth.signup name': await mutate('auth.signup', { ...SIGNUP_BODY, email: 'other@tooday.app', name: text }),
+        'auth.login email': await mutate('auth.login', { email: text, password: SIGNUP_BODY.password }),
+      };
+
+      const echoed = JSON.stringify(text).slice(1, -1);
+      const results = [];
+      for (const [name, res] of Object.entries(responses)) {
+        const body = await res.text();
+        const { message } = v.parse(errorMessageSchema, JSON.parse(body)).error;
+        results.push({ name, status: res.status, message, echoed: body.includes(echoed) });
+      }
+      const rejected = { status: 400, message: '저장할 수 없는 글자(U+0000)가 들어 있습니다', echoed: false };
+      expect({ results, errors }).toEqual({
+        results: Object.keys(responses).map((name) => ({ name, ...rejected })),
+        errors: [],
+      });
+    });
+
+    it('줄바꿈, 탭, 다른 제어 문자, 이모지, 글자 그대로의 \\u0000은 저장되고 같은 값으로 돌아온다', async () => {
+      const { errors, query, mutate } = await openSignedIn(open);
+      const text = '줄\n바꿈\t탭 \u0001 😀 \\u0000';
+
+      await mutate('task.createProject', { name: text, color: 'blue' });
+      await mutate('task.create', { ...TASK_INPUT, title: text });
+      const { task } = await unwrapTrpcData({ res: await mutate('task.create', TASK_INPUT), schema: createdTaskSchema });
+      await mutate('task.update', { id: task.id, patch: { title: text } });
+
+      const delta = await unwrapTrpcData({ res: await query('task.changes', { cursor: 0 }), schema: syncChangesResponseSchema });
+      expect(delta.projects.map(({ name }) => name)).toEqual([text]);
+      expect(delta.tasks.map(({ title }) => title)).toEqual([text, text]);
+
+      const other = { ...SIGNUP_BODY, email: 'other@tooday.app', name: text };
+      expect((await mutate('auth.signup', other)).status).toBe(200);
+      const login = await mutate('auth.login', { email: other.email, password: other.password });
+      expect((await unwrapTrpcData({ res: login, schema: authResponseSchema })).user.name).toBe(text);
+      expect((await mutate('auth.login', { email: text, password: other.password })).status).toBe(401);
+      expect(errors).toEqual([]);
+    });
+
+    it('비밀번호는 해시로만 저장하므로 U+0000을 받고 그 뒤까지 구분한다', async () => {
+      const { errors, mutate } = await openSignedIn(open);
+      const email = 'other@tooday.app';
+      const login = async (password: string) => (await mutate('auth.login', { email, password })).status;
+
+      expect((await mutate('auth.signup', { ...SIGNUP_BODY, email, password: 'tooday-pass\u0000one' })).status).toBe(200);
+      expect(await login('tooday-pass\u0000one')).toBe(200);
+      expect(await login('tooday-pass\u0000two')).toBe(401);
+      expect(await login('tooday-pass')).toBe(401);
+      expect(errors).toEqual([]);
     });
   });
 

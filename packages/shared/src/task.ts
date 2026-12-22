@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { storableTextSchema } from './text';
 
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
 export const taskStatusSchema = v.picklist(TASK_STATUSES);
@@ -25,7 +26,7 @@ export const SYNC_CHANGES_LIMIT_MAX = 1000;
 const idRequestSchema = v.pipe(v.string(), v.uuid('id는 UUID 형식이어야 합니다'), v.toLowerCase());
 export const isEntityId = (value: string): boolean => v.is(idRequestSchema, value);
 
-const taskTitleRequestSchema = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
+const taskTitleRequestSchema = v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
 const durationMinRequestSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(TASK_DURATION_MAX_MIN));
 
 const MS_PER_DAY = 86_400_000;
@@ -150,7 +151,7 @@ export const taskIdRequestSchema = v.object({
 
 export const createProjectRequestSchema = v.object({
   id: v.optional(idRequestSchema),
-  name: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
+  name: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
   color: projectColorSchema,
 });
 
