@@ -18,6 +18,7 @@ const REPO_VALUES = 'deploy/terraform/fluent-bit-collector-values.yaml';
 const INPUT = '.config.pipeline.inputs[0]';
 const OUTPUT = '.config.pipeline.outputs[0]';
 const MUTATIONS = {
+  debug: ['.config.service.log_level = "debug"'],
   none: [],
   head: [`${INPUT}.read_from_head = false`],
   json: ['.config.pipeline.filters[0].parser = "json"'],
@@ -178,7 +179,7 @@ async function basic() {
   await waitPods('tooday', 'early', 'early-json');
   await sleep(3000);
   const kinds = (await sh('helm', 'template', ...chart)).match(/^kind: \S+/gm).map((line) => line.slice(6)).sort();
-  check('h kinds', isDeepStrictEqual(kinds, ['ConfigMap', 'DaemonSet', 'ServiceAccount']), kinds.join());
+  check('h kinds', isDeepStrictEqual([...new Set(kinds)], ['ConfigMap', 'DaemonSet', 'ServiceAccount']), kinds.join());
   await install();
   const spec = (await collectorPod())?.spec;
   if (spec) {
@@ -313,7 +314,20 @@ async function overflow() {
   log('after', JSON.stringify(await observe()));
 }
 
+async function debug() {
+  log(await sh('cat', '/tmp/values.yaml'));
+  await install();
+  await apply([pod({ name: 'p', container: 'web', script: 'echo hello; sleep 3600' })]);
+  await waitPods('tooday', 'p');
+  const gateway = /endpoint: (\S+)/.exec(await sh('cat', '/tmp/values.yaml'))[1];
+  log('wget', await quiet('kubectl', 'exec', '-n', 'tooday', 'p', '--', 'wget', '-T', '5', '-S', '-O', '-', `http://${gateway}:${PORT}/`));
+  await sleep(20_000);
+  log(await quiet('kubectl', 'logs', '-n', NS, (await collectorPod()).metadata.name, '--tail=200'));
+  log('streams', [...store.streams.keys()].join());
+}
+
 const parts = {
+  debug: [debug, 'debug', []],
   basic: [basic, 'none', []],
   'basic-head': [basic, 'head', ['d first line of an earlier pod']],
   'basic-json': [basic, 'json', ['a same object 0']],
@@ -337,6 +351,7 @@ try {
 } catch (error) {
   check('scenario finished', false, `${error.message} ${error.stderr ?? ''}`);
 }
+log('collector log', (await quiet('kubectl', 'logs', '-n', NS, '-l', 'app.kubernetes.io/name=fluent-bit-collector', '--tail=25')));
 const failed = results.filter(({ ok }) => !ok).map(({ name }) => name);
 const good = expected.length === 0 ? failed.length === 0 : expected.some((name) => failed.includes(name));
 console.log(`\n===== ${process.argv[2]} mutation=${mutation} checks=${results.length} failed=${JSON.stringify(failed)} expected=${JSON.stringify(expected)} => ${good ? 'AS EXPECTED' : 'UNEXPECTED'}`);

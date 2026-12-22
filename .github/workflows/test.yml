@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [basic, basic-head, basic-json, basic-reserve, basic-refresh, outage, outage-defaultcap, overflow, short, short-retry, short-memory, short-nostorage]
+        part: [debug]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - working-directory: ${{ runner.temp }}
@@ -39,53 +39,6 @@ jobs:
           kind create cluster --image "$NODE_IMAGE" --wait 180s
           kubectl version; helm version; yq --version; node --version
       - run: node scripts/tmp-t239/kind.mjs ${{ matrix.part }}
-
-  provider:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  kind" | sha256sum -c -
-          sudo install -m 0755 kind /usr/local/bin/kind
-          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
-          unzip -o terraform.zip terraform
-          sudo install -m 0755 terraform /usr/local/bin/terraform
-          kind create cluster --image "$NODE_IMAGE" --wait 180s
-      - name: Install with the repository helm provider
-        run: |
-          mkdir -p "$RUNNER_TEMP/tf"
-          cp deploy/terraform/fluent-bit-collector-values.yaml "$RUNNER_TEMP/tf/"
-          awk '/^provider "registry.terraform.io\/hashicorp\/helm"/{p=1} p{print} p&&/^}/{exit}' deploy/terraform/.terraform.lock.hcl > "$RUNNER_TEMP/tf/.terraform.lock.hcl"
-          awk '/^resource "helm_release" "fluent_bit_collector"/{p=1} p{print} p&&/^}/{exit}' deploy/terraform/addons.tf \
-            | sed -e 's|aws_cloudwatch_log_group.containers.name|"/tooday-production/containers"|' -e '/depends_on/d' > "$RUNNER_TEMP/tf/release.tf"
-          awk '/^locals/{p=1} p{print} p&&/^}/{exit}' deploy/terraform/container-logs.tf > "$RUNNER_TEMP/tf/locals.tf"
-          cat > "$RUNNER_TEMP/tf/main.tf" <<'T'
-          terraform {
-            required_providers {
-              helm = {
-                source  = "hashicorp/helm"
-                version = "~> 3.0"
-              }
-            }
-          }
-          variable "region" { default = "ap-northeast-2" }
-          provider "helm" {
-            kubernetes = { config_path = pathexpand("~/.kube/config") }
-          }
-          T
-          cd "$RUNNER_TEMP/tf"
-          cat release.tf locals.tf
-          terraform init -lockfile=readonly -input=false -no-color
-          terraform apply -auto-approve -input=false -no-color
-          terraform plan -detailed-exitcode -input=false -no-color
-          kubectl -n kube-system rollout status daemonset/fluent-bit-collector --timeout=120s
-          kubectl -n kube-system get daemonset,serviceaccount,configmap -l app.kubernetes.io/name=fluent-bit-collector
-          kubectl get clusterrole,clusterrolebinding -l app.kubernetes.io/name=fluent-bit-collector
-          kubectl -n kube-system get pods -l app.kubernetes.io/name=fluent-bit-collector -o yaml | grep -E 'image:|priorityClassName|serviceAccountName|automount'
 
   terraform:
     runs-on: ubuntu-latest

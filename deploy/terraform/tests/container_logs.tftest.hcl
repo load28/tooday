@@ -13,6 +13,22 @@ provider "aws" {
 
 mock_provider "helm" {}
 
+override_data {
+  target = data.aws_availability_zones.available
+  values = {
+    names = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
+  }
+}
+
+override_module {
+  target = module.vpc
+  outputs = {
+    vpc_id                     = "vpc-0123456789abcdef0"
+    private_subnets            = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1", "subnet-0123456789abcdef2"]
+    database_subnet_group_name = "tooday-production"
+  }
+}
+
 override_module {
   target = module.eks
   outputs = {

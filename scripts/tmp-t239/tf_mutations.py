@@ -47,6 +47,11 @@ M = [
     ('built-in json parser', V, '        parser: json-object', '        parser: json', T),
     ('reserve_data', V, '        parser: json-object', '        parser: json-object\n        reserve_data: true', T),
 ]
+baseline = subprocess.run(['terraform', 'test', '-no-color', '-filter=tests/container_logs.tftest.hcl'], capture_output=True, text=True)
+print('BASELINE', baseline.returncode)
+if baseline.returncode != 0:
+    print(baseline.stdout[-6000:], baseline.stderr[-3000:])
+    sys.exit(1)
 wrong = []
 for index, (name, file, old, new, tool) in enumerate(M):
     if index % shards != shard:
