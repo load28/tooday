@@ -14,9 +14,10 @@ use() {
 only=-target=aws_secretsmanager_secret_version.bff_migrate
 apply() {
   terraform plan -input=false -out=p $only "$@" > plan.txt 2>&1; echo "  plan $* -> $(grep -hE '^(Plan:|No changes)|^Error' plan.txt | tr '\n' ' ')"
+  [ -s p ] || { cat plan.txt; exit 1; }
   grep -E '^  # ' plan.txt | sed 's/^/     /'
   terraform apply -input=false p > apply.txt 2>&1; echo "  apply exit $? $(grep -hE '^Apply complete|Error: ' apply.txt | cut -c1-230 | tr '\n' ' ')"
-  bun "$here/report.ts"
+  bun "$here/report.ts"; rm p
 }
 number() { apply -var "db_owner_password_version=$1"; }
 fail() { curl -s "$AWS_ENDPOINT_URL/_/fail?action=$1" > /dev/null; echo "  [refuse: ${1:-none}]"; }

@@ -33,20 +33,6 @@ jobs:
           unzip -o terraform.zip terraform
           sudo install -m 0755 terraform /usr/local/bin/terraform
       - run: bash tmp-t258/lab.sh ${{ matrix.scenario }}
-  mutants:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - *bun
-      - *terraform
-      - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
-        working-directory: deploy/terraform
-      - run: python3 tmp-t258/mutants.py ${{ matrix.shard }} 6
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -66,22 +52,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - *bun
-      - *terraform
       - run: |
           set +e
-          terraform init -backend=false -lockfile=readonly -input=false > /dev/null
-          terraform fmt -check -recursive -diff; echo "fmt $?"
-          terraform validate; echo "validate $?"
-          terraform test -no-color 2>&1 | tail -4
-        working-directory: deploy/terraform
-      - run: |
-          set +e
-          rm -rf tmp-t258
           bun install --frozen-lockfile > /dev/null
-          bunx tsc --noEmit -p scripts; echo "tsc scripts $?"
-          bunx biome check scripts apps/bff/src; echo "biome $?"
           cd apps/bff
-          bunx tsc --noEmit; echo "tsc bff $?"
-          bun test src/owner-command.test.ts 2>&1 | tail -60
-          sed -i 's/  process.exitCode = 1;/  process.exitCode = 0;/' src/owner-command.ts
-          bun test src/owner-command.test.ts 2>&1 | grep -E '^\(fail\)|pass$|fail$'
+          export NODE_ENV=production DATABASE_URL=$PG_TEST_URL
+          bun src/migrate.ts | tail -1
+          bun src/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo "exit $?"
+          DATABASE_URL=postgres://postgres:wrong@localhost:5432/tooday_test bun src/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo "exit $?"
