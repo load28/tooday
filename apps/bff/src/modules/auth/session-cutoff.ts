@@ -1,4 +1,4 @@
-/** endUserSessions(비밀번호 변경·모든 기기 로그아웃·계정 삭제·운영자 도구)가 sessions_valid_after에 쓰는 값 — now를 초 단위로 절삭한다 (T051 D v1.7) */
+/** replacePassword(비밀번호 변경)와 endUserSessions(모든 기기 로그아웃·계정 삭제·운영자 도구)가 sessions_valid_after에 쓰는 값 — now를 초 단위로 절삭한다 (T051 D v1.7) */
 export function currentSessionCutoffSeconds(nowMs = Date.now()): number {
   return Math.floor(nowMs / 1000);
 }

@@ -3,13 +3,21 @@ import { type Kysely, sql, type Transaction } from 'kysely';
 import { DatabaseError } from 'pg';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
-import type { CreateUserInput, RefreshToken, RefreshTokenStore, RotateHooks, UserStore } from '#bff/modules/auth/ports';
+import type {
+  CreateUserInput,
+  RefreshToken,
+  RefreshTokenStore,
+  RotateHooks,
+  SessionCutoff,
+  UserStore,
+} from '#bff/modules/auth/ports';
 import {
   hashRefreshToken,
   isRefreshTokenExpired,
   newSessionRefreshToken,
   rotatedRefreshToken,
 } from '#bff/modules/auth/refresh-token';
+import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { normalizeEmail } from '#bff/platform/email';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -64,12 +72,16 @@ export class SqlUserStore implements UserStore {
     return this.hasher.verify(password, row.password_hash);
   }
 
-  async updatePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<void> {
-    await this.db
+  async replacePassword({ userId, newPassword }: { userId: string; newPassword: string }): Promise<SessionCutoff> {
+    const passwordHash = await this.hasher.hash(newPassword);
+    const validAfterSeconds = currentSessionCutoffSeconds();
+    const updated = await this.db
       .updateTable('users')
-      .set({ password_hash: await this.hasher.hash(newPassword) })
+      .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000) })
       .where('id', '=', userId)
-      .execute();
+      .returning('id')
+      .executeTakeFirst();
+    return updated ? { exists: true, validAfterSeconds } : { exists: false, validAfterSeconds: null };
   }
 
   async deleteById(userId: string): Promise<boolean> {
@@ -78,7 +90,7 @@ export class SqlUserStore implements UserStore {
     return rows.length > 0;
   }
 
-  async getSessionCutoff(userId: string): Promise<{ exists: boolean; validAfterSeconds: number | null }> {
+  async getSessionCutoff(userId: string): Promise<SessionCutoff> {
     const row = await this.db.selectFrom('users').select('sessions_valid_after').where('id', '=', userId).executeTakeFirst();
     if (!row) return { exists: false, validAfterSeconds: null };
     const at = row.sessions_valid_after;

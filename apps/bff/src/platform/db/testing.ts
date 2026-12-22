@@ -82,3 +82,23 @@ export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
   await sql`truncate table tasks, projects, refresh_tokens, users cascade`.execute(db);
   return db;
 }
+
+export async function withFailingUserUpdate<T>(
+  db: Kysely<DatabaseSchema>,
+  column: 'password_hash' | 'sessions_valid_after',
+  run: () => Promise<T>,
+): Promise<T> {
+  await sql`
+    create function fail_user_update() returns trigger language plpgsql
+    as $$ begin raise exception 'injected users update failure'; end $$
+  `.execute(db);
+  try {
+    await sql`
+      create trigger fail_user_update before update of ${sql.ref(column)} on users
+      for each row execute function fail_user_update()
+    `.execute(db);
+    return await run();
+  } finally {
+    await sql`drop function fail_user_update() cascade`.execute(db);
+  }
+}

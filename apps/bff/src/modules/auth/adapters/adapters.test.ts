@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { PasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -12,23 +13,28 @@ interface Stores {
 
 interface Implementation {
   name: string;
-  make: (options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) => Promise<Stores>;
+  make: (options: {
+    idleTtlMs: number;
+    absoluteTtlMs: number;
+    reuseGraceMs?: number;
+    hasher?: PasswordHasher;
+  }) => Promise<Stores>;
 }
 
 const IMPLEMENTATIONS: Implementation[] = [
   {
     name: 'memory',
-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs }) => ({
-      users: new InMemoryUserStore(),
+    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => ({
+      users: new InMemoryUserStore(hasher),
       refreshTokens: new InMemoryRefreshTokenStore({ idleTtlMs, absoluteTtlMs, reuseGraceMs }),
     }),
   },
   {
     name: 'sql(postgres)',
-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs }) => {
+    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
       const db = await testDatabase();
       return {
-        users: new SqlUserStore(db),
+        users: new SqlUserStore(db, hasher),
         refreshTokens: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
       };
     },
@@ -37,6 +43,19 @@ const IMPLEMENTATIONS: Implementation[] = [
 
 const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어' };
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+const NEW_PASSWORD = 'new-password-1';
+
+function hookedHasher() {
+  const hook: { onHash: () => unknown } = { onHash: () => {} };
+  const hasher: PasswordHasher = {
+    hash: async (password) => {
+      await hook.onHash();
+      return `plain:${password}`;
+    },
+    verify: async (password, hash) => hash === `plain:${password}`,
+  };
+  return { hook, hasher };
+}
 
 for (const { name, make } of IMPLEMENTATIONS) {
   describe(`스토어 포트 계약 — ${name}`, () => {
@@ -351,7 +370,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         }
       });
 
-      it('verifyPasswordById·updatePassword — 새 비밀번호만 통과한다', async () => {
+      it('verifyPasswordById·replacePassword — 새 비밀번호만 통과한다', async () => {
         const { users } = await make(LONG);
         const user = await users.create(INPUT);
         expect(await users.verifyPasswordById({ userId: user.id, password: INPUT.password })).toBe(true);
@@ -360,9 +379,63 @@ for (const { name, make } of IMPLEMENTATIONS) {
           false,
         );
 
-        await users.updatePassword({ userId: user.id, newPassword: 'new-password-1' });
-        expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBe(true);
+        await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD });
+        expect(await users.verifyPasswordById({ userId: user.id, password: NEW_PASSWORD })).toBe(true);
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
+      });
+
+      it('replacePassword는 그 사용자의 비밀번호와 무효화 시각만 바꾸고, 저장한 시각을 돌려준다', async () => {
+        const { users } = await make(LONG);
+        const me = await users.create(INPUT);
+        const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
+
+        const cutoff = await users.replacePassword({ userId: me.id, newPassword: NEW_PASSWORD });
+
+        expect(cutoff).toEqual({ exists: true, validAfterSeconds: expect.any(Number) });
+        expect(await users.getSessionCutoff(me.id)).toEqual(cutoff);
+        expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).toBe(true);
+        expect(await users.getSessionCutoff(other.id)).toEqual({ exists: true, validAfterSeconds: null });
+      });
+
+      it('replacePassword의 무효화 시각은 해시가 끝난 뒤의 앱 시각을 초 단위로 내린 값이다', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const user = await users.create(INPUT);
+        const start = Date.UTC(2026, 10, 16, 0, 0, 0, 900);
+        hook.onHash = () => setSystemTime(new Date(start + 5_000));
+        try {
+          setSystemTime(new Date(start));
+          const cutoff = await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD });
+          expect(cutoff).toEqual({ exists: true, validAfterSeconds: Date.UTC(2026, 10, 16, 0, 0, 5) / 1000 });
+          expect(await users.getSessionCutoff(user.id)).toEqual(cutoff);
+        } finally {
+          setSystemTime();
+        }
+      });
+
+      it('replacePassword에서 해시가 실패하면 비밀번호와 무효화 시각이 모두 그대로다', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const user = await users.create(INPUT);
+        hook.onHash = () => Promise.reject(new Error('hash down'));
+
+        await expect(users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD })).rejects.toThrow('hash down');
+
+        expect(await users.verifyPasswordById({ userId: user.id, password: INPUT.password })).toBe(true);
+        expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
+      });
+
+      it('replacePassword는 사용자가 없거나 해시하는 동안 지워졌으면 exists: false를 돌려준다', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const user = await users.create(INPUT);
+        const missing = { exists: false, validAfterSeconds: null };
+
+        expect(
+          await users.replacePassword({ userId: '00000000-0000-7000-8000-0000000000ff', newPassword: NEW_PASSWORD }),
+        ).toEqual(missing);
+        hook.onHash = () => users.deleteById(user.id);
+        expect(await users.replacePassword({ userId: user.id, newPassword: NEW_PASSWORD })).toEqual(missing);
       });
 
       it('deleteById는 사용자를 지우고 같은 이메일로 다시 가입할 수 있다', async () => {

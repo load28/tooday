@@ -3,7 +3,7 @@ import { type Kysely, sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { RefreshToken } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { testDatabase } from '#bff/platform/db/testing';
+import { testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
 
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
@@ -103,4 +103,25 @@ describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
     expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
     expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
   });
+});
+
+describe('SqlUserStore — 비밀번호 교체와 세션 무효화 시각', () => {
+  for (const column of ['password_hash', 'sessions_valid_after'] as const) {
+    it(`${column} 쓰기가 실패하면 비밀번호와 무효화 시각이 모두 그대로다`, async () => {
+      const db = await testDatabase();
+      const users = new SqlUserStore(db);
+      const user = await users.create({ email: 'replace@tooday.app', password: 'password123', name: '교체' });
+      await users.setSessionsValidAfter(user.id, 1_700_000_000);
+
+      await withFailingUserUpdate(db, column, async () => {
+        await expect(users.replacePassword({ userId: user.id, newPassword: 'new-password-1' })).rejects.toThrow(
+          'injected users update failure',
+        );
+      });
+
+      expect(await users.verifyPasswordById({ userId: user.id, password: 'password123' })).toBe(true);
+      expect(await users.verifyPasswordById({ userId: user.id, password: 'new-password-1' })).toBe(false);
+      expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: 1_700_000_000 });
+    });
+  }
 });

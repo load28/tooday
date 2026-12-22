@@ -40,7 +40,7 @@ function warnings() {
 const busy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
 
 describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
-  it('포화 시 재확인(verifyPasswordById)·교체(updatePassword)·로그인 검증 모두 SERVER_BUSY, 풀리면 정상', async () => {
+  it('포화 시 재확인(verifyPasswordById)·교체(replacePassword)·로그인 검증 모두 SERVER_BUSY, 풀리면 정상', async () => {
     const held = holdable();
     const { lines, logger } = warnings();
     const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
@@ -53,7 +53,7 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
     await Bun.sleep(0);
 
     await expect(users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).rejects.toMatchObject(busy);
-    await expect(users.updatePassword({ userId: user.id, newPassword: 'another-password-123' })).rejects.toMatchObject(busy);
+    await expect(users.replacePassword({ userId: user.id, newPassword: 'another-password-123' })).rejects.toMatchObject(busy);
     await expect(users.verifyCredentials({ email: 'nobody@tooday.app', password: 'x' })).rejects.toMatchObject(busy);
     expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
 

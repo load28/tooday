@@ -166,9 +166,10 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         // T052 A: 새 비밀번호도 가입과 같은 정책 — 이메일은 현재 사용자 프로필에서 읽는다
         const current = await findUserById(ctx.userId);
         assertPasswordAllowed({ password: input.newPassword, email: current?.email ?? null });
-        await users.updatePassword({ userId: ctx.userId, newPassword: input.newPassword });
-        // 절삭한 시각을 먼저 찍고 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
-        await endAllSessions(ctx);
+        // 절삭한 시각을 비밀번호와 함께 저장한 뒤 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
+        await users.replacePassword({ userId: ctx.userId, newPassword: input.newPassword });
+        await refreshTokens.revokeAllForUser(ctx.userId);
+        ctx.sseConnections.closeAllForUser(ctx.userId);
         const tokens = await issueTokens(ctx.userId);
         ctx.setAuthCookies(tokens);
         ctx.securityEvent('auth_password_changed', { userId: ctx.userId });

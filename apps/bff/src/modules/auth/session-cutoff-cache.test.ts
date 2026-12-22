@@ -1,7 +1,7 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
-import type { UserStore } from '#bff/modules/auth/ports';
+import type { SessionCutoff, UserStore } from '#bff/modules/auth/ports';
 import {
   CachedSessionCutoffUserStore,
   DEFAULT_SESSION_CUTOFF_REDIS_TIMEOUT_MS,
@@ -10,7 +10,6 @@ import {
   LruSessionCutoffCache,
   RedisSessionCutoffCache,
   SESSION_CUTOFF_KEY_PREFIX,
-  type SessionCutoff,
   type SessionCutoffCache,
   shouldReplaceCutoff,
 } from '#bff/modules/auth/session-cutoff-cache';
@@ -82,7 +81,7 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () 
     create: (input) => inner.create(input),
     verifyCredentials: (input) => inner.verifyCredentials(input),
     verifyPasswordById: (input) => inner.verifyPasswordById(input),
-    updatePassword: (input) => inner.updatePassword(input),
+    replacePassword: (input) => inner.replacePassword(input),
     deleteById: (userId) => inner.deleteById(userId),
     getSessionCutoff: (userId) => {
       reads += 1;
@@ -361,6 +360,79 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
     expect(failures).toBe(0);
   });
+
+  it('replacePassword는 저장소가 돌려준 값을 그대로 캐시에 쓰고 돌려준다', async () => {
+    const { db, user } = await seedUser();
+    const { store, reads } = countingStore(db);
+    for (const stored of [at(1_700_000_500), DELETED]) {
+      const replacing: UserStore = { ...store, replacePassword: async () => stored };
+      const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+      expect(await users.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' })).toEqual(stored);
+      expect(await users.getSessionCutoff(user.id)).toEqual(stored);
+    }
+    expect(reads()).toBe(0);
+  });
+
+  it('replacePassword가 실패하면 캐시에 쓰지 않는다', async () => {
+    const { db, user } = await seedUser();
+    const { store } = countingStore(db);
+    const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
+    const failing: UserStore = { ...store, replacePassword: () => Promise.reject(new Error('db down')) };
+    const users = new CachedSessionCutoffUserStore(failing, cache);
+    await expect(users.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' })).rejects.toThrow('db down');
+    expect(await cache.get(user.id)).toBeUndefined();
+  });
+
+  it('replacePassword는 캐시 쓰기가 끝난 뒤에 돌아온다', async () => {
+    const { db, user } = await seedUser();
+    const started = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    const heldWrite: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: async () => {},
+      set: () => {
+        started.resolve();
+        return written.promise;
+      },
+    };
+    const users = new CachedSessionCutoffUserStore(db, heldWrite);
+    let returned = false;
+    const replacing = users.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' }).then(() => {
+      returned = true;
+    });
+
+    await started.promise;
+    await Bun.sleep(0);
+    expect(returned).toBe(false);
+    written.resolve();
+    await replacing;
+    expect(returned).toBe(true);
+  });
+
+  it('replacePassword 뒤 캐시 쓰기가 실패해도 저장한 값을 돌려주고, DB 최신 값으로 재시도한다', async () => {
+    const { db, user } = await seedUser();
+    const retried = Promise.withResolvers<SessionCutoff>();
+    let writes = 0;
+    const failsOnce: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: async () => {},
+      set: async (_id, value) => {
+        writes += 1;
+        if (writes === 1) throw new Error('redis down');
+        retried.resolve(value);
+      },
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(db, failsOnce, { logger, writeRetryDelaysMs: [5] });
+
+    const cutoff = await users.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' });
+
+    expect(await db.getSessionCutoff(user.id)).toEqual(cutoff);
+    expect(await retried.promise).toEqual(cutoff);
+    expect(lines.map((line) => line.message)).toEqual(['session_cutoff_cache_write_failed']);
+  });
 });
 
 describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 — Redis 필요)', () => {
@@ -398,6 +470,32 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     await instanceA.setSessionsValidAfter(user.id, Math.floor(Date.now() / 1000) + 1);
     expect(await onB()).toBeNull();
     expect(readsOfB()).toBe(1); // DB가 아니라 Redis에서 새 값을 읽었다
+  });
+
+  it('한 인스턴스의 비밀번호 교체 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
+    const redis = await testRedis();
+    const { db, user } = await seedUser();
+    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
+    const { store: dbOfB, reads: readsOfB } = countingStore(db);
+    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
+    const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const issued = await refreshTokens.issue(user.id);
+    const start = Date.now();
+    try {
+      setSystemTime(new Date(start));
+      const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+      const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+      expect(await onB()).toBe(user.id);
+      expect(readsOfB()).toBe(1);
+
+      setSystemTime(new Date(start + 1_000));
+      await instanceA.replacePassword({ userId: user.id, newPassword: 'brand-new-password-9' });
+      expect(await onB()).toBeNull();
+      expect(readsOfB()).toBe(1);
+    } finally {
+      setSystemTime();
+    }
   });
 
   it('fill은 NX라 방금 덮어쓴 새 값을 옛 값으로 되돌리지 않고, 삭제 표시는 유지된다', async () => {

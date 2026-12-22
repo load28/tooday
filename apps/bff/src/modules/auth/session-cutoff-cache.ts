@@ -1,16 +1,10 @@
 import type { User } from '@tooday/shared';
 import type { RedisClient } from 'bun';
-import type { CreateUserInput, UserStore } from '#bff/modules/auth/ports';
+import type { CreateUserInput, SessionCutoff, UserStore } from '#bff/modules/auth/ports';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, type Logger } from '#bff/platform/logging';
 import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
-
-/** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
-export interface SessionCutoff {
-  exists: boolean;
-  validAfterSeconds: number | null;
-}
 
 /**
  * sessions_valid_after 캐시 (T052 C, v1.1). 인증 요청마다 하던 users 조회를 줄인다.
@@ -220,8 +214,8 @@ export interface CachedSessionCutoffUserStoreOptions {
 const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: () => {} };
 
 /**
- * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(setSessionsValidAfter,
- * deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
+ * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(replacePassword,
+ * setSessionsValidAfter, deleteById) 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
  *
  * - 읽기: 캐시 → 미스면 DB 값을 바로 돌려주고 fill(NX)은 기다리지 않는다. 캐시 조회가 실패·타임아웃이면 DB로 폴백한다.
  *   DB까지 실패하면 그대로 던져 verifyLiveSession이 401로 거부한다(fail-closed).
@@ -255,8 +249,10 @@ export class CachedSessionCutoffUserStore implements UserStore {
     return this.inner.verifyPasswordById(input);
   }
 
-  updatePassword(input: { userId: string; newPassword: string }): Promise<void> {
-    return this.inner.updatePassword(input);
+  async replacePassword(input: { userId: string; newPassword: string }): Promise<SessionCutoff> {
+    const cutoff = await this.inner.replacePassword(input);
+    await this.writeThrough(input.userId, cutoff);
+    return cutoff;
   }
 
   async deleteById(userId: string): Promise<boolean> {
