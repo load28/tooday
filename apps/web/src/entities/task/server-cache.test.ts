@@ -15,7 +15,7 @@ import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope } from '@/entities/task/scope';
-import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
+import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
 
 const task: Task = {
   id: 't1',
@@ -29,6 +29,7 @@ const task: Task = {
 };
 const project: Project = { id: 'p1', name: '앱', color: 'blue' };
 const week: TaskScope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
+const seed: TaskHydration = { userId: 'u1', cursor: 10, tasks: [task], projects: [project], scopes: [{ kind: 'projects' }, week] };
 const resources: TaskServerCache[] = [];
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -39,9 +40,9 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-function server() {
-  let cursor = 1;
-  const rows = new Map<string, TaskChange>([[task.id, { ...task, syncSeq: 1, deleted: false }]]);
+function server(initialCursor = 1) {
+  let cursor = initialCursor;
+  const rows = new Map<string, TaskChange>([[task.id, { ...task, syncSeq: cursor, deleted: false }]]);
   const close = vi.fn();
   const transport: TaskTransport = {
     snapshot: vi.fn(async (scope) => ({
@@ -98,6 +99,10 @@ function make(transport: TaskTransport, options: Parameters<typeof createTaskSer
   const data = createTaskServerCache('u1', transport, { realtime: false, ...options });
   resources.push(data);
   return data;
+}
+async function closeSources(data: TaskServerCache) {
+  await Promise.all([data.taskView(week).cleanup(), data.projectView().cleanup()]);
+  await Promise.all([data.tasks.cleanup(), data.projects.cleanup()]);
 }
 
 afterEach(async () => {
@@ -371,13 +376,22 @@ describe('공용 Task 데이터', () => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
-    await Promise.all([data.taskView(week).cleanup(), data.projectView().cleanup()]);
-    await Promise.all([data.tasks.cleanup(), data.projects.cleanup()]);
+    await closeSources(data);
     expect(data.tasks.size).toBe(0);
     expect(data.projects.size).toBe(0);
     await data.preload(week);
     expect(data.tasks.get(task.id)).toMatchObject(task);
     expect(data.projects.get(project.id)).toMatchObject(project);
+  });
+  it('서버 초기 데이터로 시작한 원본을 정리하고 다시 열면 서버에 지금 있는 행만 보인다', async () => {
+    const remote = server(10);
+    const data = make(remote.transport, { initial: seed });
+    await data.preload(week);
+    await closeSources(data);
+    remote.transport.snapshot = async () => ({ tasks: [], projects: [], cursor: 12 });
+    await data.preload(week);
+    expect(data.tasks.size).toBe(0);
+    expect(data.projects.size).toBe(0);
   });
   it('첫 로드 이후 동기화 실패를 알리고 재시도가 성공하면 지운다', async () => {
     vi.useFakeTimers();
@@ -615,6 +629,22 @@ describe('공용 Task 데이터', () => {
     const dehydrate = vi.fn(data.dehydrate);
     expect(dehydrate).toThrow(`${name} 스키마에 맞지 않습니다: ${problem}`);
     expect(inspect(dehydrate.mock.results[0]?.value, { depth: null, showHidden: true })).not.toContain('mark-');
+  });
+
+  it.each([
+    { source: '스냅샷', initial: undefined, remoteChange: false },
+    { source: '델타', initial: undefined, remoteChange: true },
+    { source: '서버 초기 데이터', initial: seed, remoteChange: false },
+  ])('커서가 버전보다 커도 내 수정의 응답을 반영한다 (받은 길: $source)', async ({ initial, remoteChange }) => {
+    const remote = server(10);
+    const data = make(remote.transport, { initial });
+    await data.preload(week);
+    if (remoteChange) {
+      remote.change({ title: '다른 기기의 제목' });
+      await data.pull();
+    }
+    await data.commands.renameTask({ taskId: task.id, title: '내 제목' });
+    expect(data.tasks.get(task.id)?.title).toBe('내 제목');
   });
 
   it('늦은 저장 응답보다 새 원격 버전을 우선한다', async () => {

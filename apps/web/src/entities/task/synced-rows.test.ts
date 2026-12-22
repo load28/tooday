@@ -68,6 +68,7 @@ describe('createSyncedRows', () => {
     await rows.apply([at(1, 'a'), at(2, 'b')]);
     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
     expect(rows.ids()).toEqual(['a']);
+    expect(rows.has('b')).toBe(false);
   });
 
   it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {
