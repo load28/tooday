@@ -2,6 +2,7 @@ import { createIsomorphicFn } from '@tanstack/react-start';
 import type { AppRouter } from '@tooday/bff';
 import { TRPC_ENDPOINT } from '@tooday/shared';
 import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client';
+import { responseFreeErrors } from '@/app/response-free-errors';
 import { requestBffUrl } from '@/app/runtime-config';
 
 /**
@@ -184,6 +185,7 @@ export function createTrpc(): TrpcContext {
   };
   const rpc = createTRPCClient<AppRouter>({
     links: [
+      responseFreeErrors,
       httpLink({
         url: bffUrl(TRPC_ENDPOINT),
         fetch: (input, init) => fetchWithRefresh(input, init, dropSessionUser),

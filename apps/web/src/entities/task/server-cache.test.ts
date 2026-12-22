@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { createLiveQueryCollection } from '@tanstack/react-db';
 import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
 import {
@@ -481,6 +482,23 @@ describe('공용 Task 데이터', () => {
     expect(restored.projects.get(project.id)).toMatchObject(project);
     expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    { name: 'task', row: { ...task, title: 'mark-title', startAt: 'mark-start' }, problem: 'startAt: iso_time' },
+    { name: 'project', row: { ...project, name: 'mark-name', color: 'mark-color' }, problem: 'color: picklist' },
+  ])('SSR로 넘길 $name이 스키마에 맞지 않으면 값 없이 칸과 규칙만 알린다', async ({ name, row, problem }) => {
+    const remote = server();
+    remote.transport.snapshot = async () => ({
+      tasks: name === 'task' ? [row as Task] : [task],
+      projects: name === 'project' ? [row as Project] : [project],
+      cursor: 1,
+    });
+    const data = make(remote.transport);
+    await data.preload(week);
+    const dehydrate = vi.fn(data.dehydrate);
+    expect(dehydrate).toThrow(`${name} 스키마에 맞지 않습니다: ${problem}`);
+    expect(inspect(dehydrate.mock.results[0]?.value, { depth: null, showHidden: true })).not.toContain('mark-');
+  });
+
   it('늦은 저장 응답보다 새 원격 버전을 우선한다', async () => {
     const remote = server();
     const response = deferred<{ task: Task }>();
