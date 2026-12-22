@@ -7,7 +7,7 @@ import { createTRPCClient, httpLink, TRPCClientError } from '@trpc/client';
 import { observable } from '@trpc/server/observable';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { retryIdempotent } from '@/app/idempotent-retry';
-import { responseFreeErrors } from '@/app/response-free-errors';
+import { responseFreeErrors, withoutResponse } from '@/app/response-free-errors';
 import { createTrpc } from '@/app/trpc';
 import type { TaskTransport } from '@/entities/task/ports';
 import { createTaskServerCache } from '@/entities/task/server-cache';
@@ -15,7 +15,13 @@ import { appErrorCodeOf, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trp
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
-const RESPONSE_HEADERS = { 'content-type': 'application/json', 'set-cookie': 'sample=mark-cookie', 'x-sample': 'mark-header' };
+const REQUEST_ID = 'req-sample-0001';
+const RESPONSE_HEADERS = {
+  'content-type': 'application/json',
+  'set-cookie': 'sample=mark-cookie',
+  'x-sample': 'mark-header',
+  'x-request-id': REQUEST_ID,
+};
 const INPUT = { kind: 'project', projectId: 'mark-input' } as const;
 const MARK = /mark-[a-z]+/g;
 
@@ -73,6 +79,7 @@ const marksIn = (text: string): string[] => [...new Set(text.match(MARK) ?? [])]
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   await Promise.all(servers.splice(0).map(close));
 });
 
@@ -81,7 +88,7 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
     { code: 'INTERNAL_SERVER_ERROR', httpStatus: 500, appCode: undefined },
     { code: 'UNAUTHORIZED', httpStatus: 401, appCode: APP_ERROR_CODES.UNAUTHENTICATED },
     { code: 'PRECONDITION_FAILED', httpStatus: 412, appCode: APP_ERROR_CODES.SYNC_CURSOR_EXPIRED },
-  ])('BFF의 $httpStatus 오류는 메시지와 정해진 코드만 남긴다', async ({ code, httpStatus, appCode }) => {
+  ])('BFF의 $httpStatus 오류는 메시지, 정해진 코드, 상태와 요청 id만 남긴다', async ({ code, httpStatus, appCode }) => {
     const bffUrl = await listen(respond(httpStatus, trpcFailure(code, httpStatus, appCode)));
     const { rpc, plain } = clientsFor(bffUrl);
 
@@ -98,20 +105,55 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
       shape: { message: 'BFF가 보낸 문구', code: -32000 },
       data: { code, httpStatus, path: 'task.snapshot', appCode },
     });
+    expect(error).toHaveProperty('meta', { httpStatus, requestId: REQUEST_ID, causes: undefined });
+  });
+
+  it('요청 id의 형식이 틀리면 남기지 않는다', async () => {
+    const headers = { ...RESPONSE_HEADERS, 'x-request-id': 'mark-request id' };
+    const { rpc } = clientsFor(await listen(respond(500, trpcFailure('INTERNAL_SERVER_ERROR', 500), headers)));
+
+    const error = await thrownBy(rpc.task.snapshot.query(INPUT));
+    expect(marksIn(printed(error))).toEqual([]);
+    expect(error).toHaveProperty('meta', { httpStatus: 500, requestId: undefined, causes: undefined });
+  });
+
+  it('브라우저에서도 같은 것만 남긴다', async () => {
+    vi.stubGlobal('window', {});
+    const { rpc } = clientsFor(await listen(respond(500, trpcFailure('INTERNAL_SERVER_ERROR', 500))));
+
+    const error = await thrownBy(rpc.task.snapshot.query(INPUT));
+    expect(marksIn(printed(error))).toEqual([]);
+    expect(error).toHaveProperty('message', 'BFF가 보낸 문구');
   });
 
   it.each([
-    { name: 'JSON이 아닌 200의 짧은 본문', handler: respond(200, 'mark-body'), cause: 'SyntaxError' },
-    { name: 'JSON이 아닌 502의 긴 본문', handler: respond(502, `mark-body ${'x'.repeat(200)}`), cause: 'SyntaxError' },
-    { name: 'tRPC 꼴이 아닌 JSON', handler: respond(503, '{"message":"mark-body"}'), cause: 'Error' },
-    { name: '메시지가 문자열이 아닌 오류 JSON', handler: respond(500, '{"error":{"code":1,"message":{"text":"mark-body"}}}') },
-    { name: 'data가 없는 오류 JSON', handler: respond(403, '{"error":{"code":403,"message":"mark-body"}}') },
+    { name: 'JSON이 아닌 200의 짧은 본문', handler: respond(200, 'mark-body'), causes: 'SyntaxError' },
+    { name: 'JSON이 아닌 502의 긴 본문', handler: respond(502, `mark-body ${'x'.repeat(200)}`), causes: 'SyntaxError' },
+    {
+      name: 'BFF가 tRPC 밖에서 보낸 403',
+      handler: respond(403, '{"error":{"code":"FORBIDDEN_ORIGIN","message":"mark-body"}}'),
+      httpStatus: 403,
+      causes: 'Error',
+    },
+    {
+      name: 'BFF가 tRPC 밖에서 보낸 500',
+      handler: respond(500, '{"error":{"code":"INTERNAL","message":"mark-body"}}'),
+      httpStatus: 500,
+      causes: 'Error',
+    },
+    { name: '앞단이 보낸 JSON 503', handler: respond(503, '{"message":"mark-body"}'), httpStatus: 503, causes: 'Error' },
+    {
+      name: '메시지가 문자열이 아닌 오류 JSON',
+      handler: respond(500, '{"error":{"code":1,"message":{"text":"mark-body"}}}'),
+      httpStatus: 500,
+    },
+    { name: 'data가 없는 오류 JSON', handler: respond(403, '{"error":{"code":403,"message":"mark-body"}}'), httpStatus: 403 },
     {
       name: '주소로 읽을 수 없는 리다이렉트',
       handler: respond(302, '', { location: 'http://[mark-header' }),
-      cause: 'TypeError ← TypeError(ERR_INVALID_URL)',
+      causes: 'TypeError ← TypeError(ERR_INVALID_URL)',
     },
-  ])('$name: 원인의 이름과 코드만 남긴다', async ({ handler, cause }) => {
+  ])('$name: 정해진 문구와 상태, 요청 id, 원인만 남긴다', async ({ handler, httpStatus, causes }) => {
     const { rpc, plain } = clientsFor(await listen(handler));
 
     expect(marksIn(printed(await thrownBy(plain.task.snapshot.query(INPUT))))).not.toEqual([]);
@@ -119,8 +161,9 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
     const error = await thrownBy(rpc.task.snapshot.query(INPUT));
     expect(marksIn(printed(error))).toEqual([]);
     expect(error).toBeInstanceOf(TRPCClientError);
-    expect(error).toHaveProperty('message', ['BFF 응답을 읽지 못했습니다', cause].filter(Boolean).join(' ← '));
+    expect(error).toHaveProperty('message', 'fetch failed');
     expect(error).toHaveProperty('data', undefined);
+    expect(error).toHaveProperty('meta', { httpStatus, requestId: httpStatus && REQUEST_ID, causes });
   });
 
   it('BFF 주소를 읽을 수 없으면 주소와 조회 입력을 남기지 않는다', async () => {
@@ -130,7 +173,8 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
 
     const error = await thrownBy(rpc.task.snapshot.query(INPUT));
     expect(marksIn(printed(error))).toEqual([]);
-    expect(error).toHaveProperty('message', expect.stringContaining('ERR_INVALID_URL'));
+    expect(error).toHaveProperty('message', 'fetch failed');
+    expect(error).toHaveProperty('meta.causes', 'TypeError ← TypeError(ERR_INVALID_URL)');
   });
 
   it('BFF에 연결하지 못하면 연결 오류 코드를 남긴다', async () => {
@@ -138,7 +182,14 @@ describe('웹이 던지는 tRPC 오류 (T240)', () => {
     await Promise.all(servers.splice(0).map(close));
 
     const error = await thrownBy(rpc.task.snapshot.query(INPUT));
-    expect(error).toHaveProperty('message', expect.stringContaining('ECONNREFUSED'));
+    expect(error).toHaveProperty('message', 'fetch failed');
+    expect(error).toHaveProperty('meta.causes', 'TypeError ← Error(ECONNREFUSED)');
+  });
+
+  it('원인이 자기 자신을 가리켜도 두 단계만 읽고 끝난다', () => {
+    const cause = new Error('mark-cause');
+    cause.cause = cause;
+    expect(withoutResponse(new TRPCClientError('mark-message', { cause }))).toHaveProperty('meta.causes', 'Error ← Error');
   });
 });
 
@@ -169,6 +220,8 @@ describe('라이브러리가 찍는 오류 (T240)', () => {
     expect(output).toContain('QueryCollection');
     expect(output).toContain('BFF가 보낸 문구');
     expect(output).toContain('INTERNAL_SERVER_ERROR');
+    expect(output).toContain('httpStatus: 500');
+    expect(output).toContain(REQUEST_ID);
     expect(marksIn(output)).toEqual([]);
   });
 });
@@ -217,7 +270,7 @@ describe('오류를 받아 갈라지는 동작은 그대로다 (T240)', () => {
     );
 
     const error = await thrownBy(rpc.task.snapshot.query(INPUT, { signal: abort.signal }));
-    expect(error).toHaveProperty('message', 'BFF 응답을 읽지 못했습니다 ← AbortError');
+    expect(error).toHaveProperty('meta.causes', 'AbortError');
     await vi.waitFor(() => expect(disconnected).toHaveBeenCalledTimes(1));
   });
 
