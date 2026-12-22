@@ -1,5 +1,8 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { commitShaError, digestError, downloadPinned } from './pinned-download.ts';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { commitShaError, digestError, savePinned } from './pinned-download.ts';
 
 const sha256Of = (content: Uint8Array): string => new Bun.CryptoHasher('sha256').update(content).digest('hex');
 
@@ -27,39 +30,73 @@ describe('digestError', () => {
   });
 });
 
-describe('downloadPinned', () => {
+describe('savePinned', () => {
   const body = new TextEncoder().encode('|===\n|`1.33`\n|===\n');
+  const other = new TextEncoder().encode('| Release |\n');
+  const missing = new TextEncoder().encode('없음');
+  const bodies: Record<string, Uint8Array<ArrayBuffer>> = { '/file': body, '/other': other };
   const server = Bun.serve({
     port: 0,
-    fetch: (request) => (new URL(request.url).pathname === '/file' ? new Response(body) : new Response('없음', { status: 404 })),
+    fetch: (request) => {
+      const content = bodies[new URL(request.url).pathname];
+      return content === undefined ? new Response(missing, { status: 404 }) : new Response(content);
+    },
   });
-  afterAll(() => server.stop(true));
+  const outputDir = mkdtempSync(join(tmpdir(), 'save-pinned-'));
+  afterAll(() => {
+    server.stop(true);
+    rmSync(outputDir, { recursive: true, force: true });
+  });
+  beforeEach(() => {
+    for (const name of readdirSync(outputDir)) rmSync(join(outputDir, name));
+  });
   const url = (path: string): string => new URL(path, server.url).href;
+  const output = (name: string): string => join(outputDir, name);
+  const file = { url: url('/file'), sha256: sha256Of(body), output: output('file') };
+  const otherFile = { url: url('/other'), sha256: sha256Of(other), output: output('other') };
+  const wrong = '0'.repeat(64);
 
-  test('sha256이 같으면 받은 바이트를 그대로 준다', async () => {
-    expect(await downloadPinned({ url: url('/file'), sha256: sha256Of(body) })).toEqual({ content: body });
-  });
-
-  test('sha256이 다르면 오류', async () => {
-    const expected = '0'.repeat(64);
-    expect(await downloadPinned({ url: url('/file'), sha256: expected })).toEqual({
-      error: `${url('/file')}: sha256이 정확히 ${expected}이어야 한다(지금: ${sha256Of(body)}) — 고정한 원문과 다른 파일은 쓰지 않는다`,
+  test('모두 고정한 원문이면 받은 바이트를 각 경로에 그대로 저장하고 파일마다 한 줄을 준다', async () => {
+    expect(await savePinned([file, otherFile])).toEqual({
+      messages: [
+        `${file.url}: sha256 ${file.sha256}이 일치하는 ${body.length}바이트를 ${file.output}에 저장했다`,
+        `${otherFile.url}: sha256 ${otherFile.sha256}이 일치하는 ${other.length}바이트를 ${otherFile.output}에 저장했다`,
+      ],
     });
+    expect([readFileSync(file.output), readFileSync(otherFile.output)]).toEqual([Buffer.from(body), Buffer.from(other)]);
   });
 
-  test('HTTP 오류 상태면 본문 sha256이 같아도 오류', async () => {
-    const missing = new TextEncoder().encode('없음');
-    expect(await downloadPinned({ url: url('/missing'), sha256: sha256Of(missing) })).toEqual({
-      error: `${url('/missing')}: HTTP 404로 받지 못했다`,
+  test.each([
+    ['앞', [{ ...file, sha256: wrong }, otherFile], file],
+    ['뒤', [file, { ...otherFile, sha256: wrong }], otherFile],
+  ])('%s 파일의 sha256만 다르면 오류이고 맞는 파일도 저장하지 않는다', async (_, files, changed) => {
+    expect(await savePinned(files)).toEqual({
+      errors: [
+        `${changed.url}: sha256이 정확히 ${wrong}이어야 한다(지금: ${changed.sha256}) — 고정한 원문과 다른 파일은 쓰지 않는다`,
+      ],
     });
+    expect(readdirSync(outputDir)).toEqual([]);
   });
 
-  test('연결할 수 없으면 오류', async () => {
+  test('HTTP 오류 상태면 본문 sha256이 같아도 오류이고 저장하지 않는다', async () => {
+    const target = { ...file, url: url('/missing'), sha256: sha256Of(missing) };
+    expect(await savePinned([target])).toEqual({ errors: [`${target.url}: HTTP 404로 받지 못했다`] });
+    expect(readdirSync(outputDir)).toEqual([]);
+  });
+
+  test('sha256이 다른 파일과 연결할 수 없는 파일의 오류를 받은 순서가 아니라 준 순서대로 모두 준다', async () => {
     const closed = Bun.serve({ port: 0, fetch: () => new Response(body) });
     const closedUrl = new URL('/file', closed.url).href;
     await closed.stop(true);
-    const download = await downloadPinned({ url: closedUrl, sha256: sha256Of(body) });
-    expect('error' in download && download.error).toStartWith(`${closedUrl}: 받을 수 없다: `);
+    const saved = await savePinned([
+      { ...file, sha256: wrong },
+      { ...otherFile, url: closedUrl },
+    ]);
+    const errors = 'errors' in saved ? saved.errors : [];
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toStartWith(`${file.url}: sha256이 정확히 ${wrong}`);
+    expect(errors[1]).toStartWith(`${closedUrl}: 받을 수 없다: `);
+    expect(readdirSync(outputDir)).toEqual([]);
   });
 });
 

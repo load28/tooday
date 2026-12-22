@@ -252,3 +252,4 @@
 | T229 | [metrics-server를 의존성 CVE 수정이 든 0.9.2로 올린다](T229-metrics-server-0-9-upgrade.md) | 중간 | ✅ 완료 |
 | T230 | [EKS 클러스터 쿠버네티스 버전을 클러스터 구성요소 문서가 모두 허용하는 1.37로 올린다](T230-kubernetes-1-37-upgrade.md) | 중간 | ✅ 완료 |
 | T231 | [설치하는 Argo CD 태그의 원문이 적은 kustomize·쿠버네티스 버전과 저장소 값이 맞는지 CI가 지킨다](T231-argocd-release-components-check.md) | 중간 | ✅ 완료 |
+| T232 | [고정한 원문은 sha256을 비교한 뒤에만 저장된다는 것을 받기 스크립트 넷 모두에서 CI가 지킨다](T232-save-pinned-sources.md) | 중간 | ✅ 완료 |
