@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { sql } from 'kysely';
 import pg from 'pg';
-import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
+import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runMigrate(env: Record<string, string>) {

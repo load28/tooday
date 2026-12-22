@@ -433,7 +433,10 @@ describe('loadAppLogin (T253)', () => {
 
   it('주소에서 사용자와 비밀번호만 꺼내고, 퍼센트로 적은 글자를 푼다', () => {
     expect(loadAppLogin({ APP_DATABASE_URL: appUrl('app:pw') })).toEqual({ user: 'app', password: 'pw' });
-    expect(loadAppLogin({ APP_DATABASE_URL: ` ${appUrl('app%5F1:%21p%40%2F%7E')}\n` })).toEqual({ user: 'app_1', password: '!p@/~' });
+    expect(loadAppLogin({ APP_DATABASE_URL: ` ${appUrl('app%5F1:%21p%40%2F%7E')}\n` })).toEqual({
+      user: 'app_1',
+      password: '!p@/~',
+    });
   });
 
   it.each([undefined, '', '   ', '\t\n'])('APP_DATABASE_URL이 %p이면 개발은 계정을 만들지 않고, 프로덕션은 거부한다', (value) => {
