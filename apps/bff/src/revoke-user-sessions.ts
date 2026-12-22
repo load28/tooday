@@ -46,17 +46,18 @@ function failed(event: string, fields: Record<string, string | number>, error: u
   process.exitCode = 1;
 }
 
-async function revokeOneUser(userId: string): Promise<void> {
+async function revokeOneUser(targetId: string): Promise<void> {
   try {
-    if (!(await userReader.findById(userId))) {
-      logger.error('revoke_user_sessions_user_not_found', { userId });
+    const user = await userReader.findById(targetId);
+    if (!user) {
+      logger.error('revoke_user_sessions_user_not_found', { userId: targetId });
       process.exitCode = 1;
       return;
     }
-    await endUserSessions({ users, refreshTokens, userId, event: 'auth_sessions_revoked_by_operator', requestId: null });
-    logSecurityEvent(logger, 'auth_sessions_revoked_by_operator', { userId });
+    await endUserSessions({ users, refreshTokens, userId: user.id, event: 'auth_sessions_revoked_by_operator', requestId: null });
+    logSecurityEvent(logger, 'auth_sessions_revoked_by_operator', { userId: user.id });
   } catch (error) {
-    failed('revoke_user_sessions_failed', { userId }, error);
+    failed('revoke_user_sessions_failed', { userId: targetId }, error);
   }
 }
 

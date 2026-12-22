@@ -12,6 +12,11 @@ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
+const ID_SPELLINGS = [
+  { spelling: '저장된 글자 그대로', spell: (id: string) => id },
+  { spelling: '대문자로', spell: (id: string) => id.toUpperCase() },
+];
+
 async function runRevokeSessions(args: string[], redisUrl: string | null, envOverrides: Record<string, string | undefined> = {}) {
   const child = Bun.spawn(['bun', 'src/revoke-user-sessions.ts', ...args], {
     cwd: `${import.meta.dir}/..`,
@@ -55,7 +60,7 @@ function describeRevokeSessions(
       refreshTokens = await storeFor(db);
     });
 
-    it('그 사용자의 세션을 모두 끝내고 sessions_valid_after를 찍는다. 다른 사용자의 세션은 그대로다', async () => {
+    it.each(ID_SPELLINGS)('id를 $spelling 넣으면 그 사용자의 세션만 모두 끝내고 무효화 시각을 찍는다', async ({ spell }) => {
       const target = await signedUpUser(db, 'target@test.dev');
       const other = await signedUpUser(db, 'other@test.dev');
       const targetSessions = [await refreshTokens.issue(target), await refreshTokens.issue(target)];
@@ -63,7 +68,7 @@ function describeRevokeSessions(
       const before = Math.floor(Date.now() / 1000);
       const signups = await storedAuditEvents(db);
 
-      const { exitCode, logs } = await runRevokeSessions([target], redisUrl());
+      const { exitCode, logs } = await runRevokeSessions([spell(target)], redisUrl());
 
       expect(exitCode).toBe(0);
       expect(logs.find((log) => log.message === 'auth_sessions_revoked_by_operator')?.userId).toBe(target);
@@ -218,7 +223,7 @@ describe.skipIf(!redisTestUrl)('운영자 세션 폐기 도구 — Redis 저장�
     async () => new RedisRefreshTokenStore({ redis: await testRedis(), ...TTL }),
   );
 
-  it('다른 인스턴스가 읽는 sessions_valid_after 캐시도 새 값으로 바꾼다', async () => {
+  it.each(ID_SPELLINGS)('id를 $spelling 넣으면 다른 인스턴스가 읽는 무효화 시각 캐시도 새 값으로 바꾼다', async ({ spell }) => {
     const db = await testDatabase();
     const redis = await testRedis();
     const target = await signedUpUser(db, 'target@test.dev');
@@ -226,7 +231,7 @@ describe.skipIf(!redisTestUrl)('운영자 세션 폐기 도구 — Redis 저장�
     await cache.fill(target, { exists: true, validAfterSeconds: null });
     const before = Math.floor(Date.now() / 1000);
 
-    expect((await runRevokeSessions([target], redisTestUrl)).exitCode).toBe(0);
+    expect((await runRevokeSessions([spell(target)], redisTestUrl)).exitCode).toBe(0);
 
     expect((await cache.get(target))?.validAfterSeconds).toBeGreaterThanOrEqual(before);
   });
