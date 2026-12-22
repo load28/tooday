@@ -21,7 +21,7 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5000 | 풀에서 연결을 얻기까지 기다리는 상한 |
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
 
-## 앱의 권한 (T249·T253)
+## 앱의 권한 (T248·T249·T253)
 
 마이그레이션 `0012_app_role`이 앱에 필요한 권한만 가진 역할 `tooday_app`을 만든다. 이 역할로는 로그인할 수 없다. 앱은 이 역할에만 속한 로그인 계정으로 붙는다.
 
@@ -48,16 +48,38 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `kysely_migration` | SELECT |
 | `kysely_migration_lock` | 없음 |
 
-- 스키마 `public`에는 USAGE만 있다. 표를 만들거나 바꾸거나 지울 수 없고, 감사 기록은 넣기만 하고 읽거나 고칠 수 없다.
+함수는 `prune_audit_events(integer)` 하나를 실행할 수 있다.
+
+- 스키마 `public`에는 USAGE만 있다. 표를 만들거나 바꾸거나 지울 수 없다. 감사 기록은 넣을 수 있고, 읽거나 고칠 수 없고, 아래 함수로 보존 기간이 지난 행만 지울 수 있다.
 - `projects`의 UPDATE는 정리 작업의 `for update`가, `refresh_tokens`의 TRUNCATE는 PostgreSQL 세션 저장소에서 모든 사용자를 끊는 폐기(`revoke-sessions --all-users`)가, `kysely_migration`의 SELECT는 기동 때 빠진 마이그레이션을 찾는 검사가 쓴다.
 - 역할은 DB가 아니라 서버(클러스터)에 하나다. `pg_dump`로 DB 하나만 다른 서버에 옮길 때는 받는 서버에 이 역할을 먼저 만들어야 GRANT가 들어간다.
+
+### 감사 기록을 지우는 함수 (T248)
+
+마이그레이션 `0014_prune_audit_events`가 함수 `prune_audit_events(batch_size)`를 만든다. 보존 기간(1년)이 지난 `audit_events` 행을 오래된 것부터 `batch_size`개까지 지우고 지운 수를 돌려준다.
+
+- 보존 기간은 함수 안에만 있고 인자로 받지 않는다. 앱은 기간을 줄일 수 없고, 바꾸려면 마이그레이션을 더한다.
+- 함수는 소유자의 권한으로 돈다(`security definer`). 소유자는 `audit_events`의 SELECT와 DELETE만 가진 역할 `tooday_audit_retention`이다. 이 역할로는 로그인할 수 없고, 이 역할의 권한을 쓸 수 있는 멤버도 없다. 실행할 수 있는 것은 이 역할과 `tooday_app`뿐이다.
+- 부르는 곳은 BFF의 주기 작업이다(`apps/bff/src/platform/db/audit-retention.ts`). Pod마다 켜질 때와 하루에 한 번 시도하고, 때가 겹치면 한 곳만 돈다. 한 번 돌 때 5,000행씩 최대 100번 부르고, 남은 행은 다음 번에 지운다.
+- 다른 계정이 만든 이 역할이 이미 있는 서버에서는 마이그레이션을 돌리는 계정에 이 역할의 ADMIN이 있어야 한다. 없으면 `0014`가 `permission denied to grant role`로 멈춘다.
+
+DB 하나만 다른 서버로 옮길 때(`pg_dump`)는 함수의 소유자가 따라오지 않는다. 역할만 먼저 만들고 복원하면 `must be able to SET ROLE "tooday_audit_retention"` 오류가 나고, 함수는 표의 소유자 것으로 남아 소유자의 권한으로 돈다. 이력에는 `0014`가 적용된 것으로 옮겨지므로 다음 배포도 고치지 않는다. 표를 소유할 계정으로 아래 순서를 따른다(로컬 PostgreSQL 16에서 확인했다).
+
+1. 받는 서버에 역할 `tooday_app`과 `tooday_audit_retention`을 만든다.
+2. 복원한다. 위 오류 하나가 난다. 이 오류를 피하려고 복원 전에 `0014`가 잠시 주는 권한을 미리 주지 않는다. 함수의 소유자가 먼저 바뀌어 PUBLIC의 실행 권한을 거두지 못한다.
+3. `0014_prune_audit_events`의 마지막 다섯 문장을 한 트랜잭션으로 돌린다.
+4. 함수의 소유자가 `tooday_audit_retention`이고, 실행 권한이 이 역할과 `tooday_app`에만 있는지 본다.
+
+```sql
+select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_events';
+```
 
 ## RDS Proxy
 
 Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 - 사용자별 쓰기 잠금은 트랜잭션 단위(`pg_advisory_xact_lock`)라 연결 고정(pinning)을 일으키지 않는다.
-- 주기 작업 잠금(T059)은 세션 잠금이라 작업 동안 연결 하나가 고정된다. 6시간·1시간에 한 번이라 영향이 작다.
+- 주기 작업 잠금(T059)은 세션 잠금이라 작업 동안 연결 하나가 고정된다. 하루·6시간·1시간에 한 번이라 영향이 작다.
 - 세션 파라미터(`statement_timeout` 등)를 연결 시작 옵션으로 보내므로, Proxy에서는 연결 고정이 생긴다.
   Proxy를 쓸 때는 RDS 파라미터 그룹에 같은 값을 두고 BFF 쪽 옵션을 끄는 것을 검토한다.
 

@@ -163,7 +163,11 @@ External Secrets의 역할은 위 두 비밀의 `secretsmanager:GetSecretValue`�
 - **External Secrets 차트를 올릴 때** 비밀을 읽으며 부르는 API가 그대로인지 그 버전의 소스에서 확인한다. 지금 버전(3.0.0)에서 확인한 내용은 [T255](../tasks/T255-external-secrets-read-policy.md)에 있다.
 - **권한이 모자라면** ExternalSecret이 Ready가 되지 않아 웨이브 -1에서 멈추고 옛 앱이 그대로 돈다.
 - **실제 AWS에서는 확인하지 못했다.** 첫 배포에서 `kubectl get externalsecret -n tooday`로 두 ExternalSecret이 Ready인지 본다.
-- **CI가 보지 못하는 것**: 이 역할에 다른 자원이나 콘솔로 정책을 하나 더 붙이는 것, `external-secret.yaml`이 아닌 파일에 더한 ExternalSecret.
+- **aws 공급자를 올린 뒤** 이 테스트가 속성 목록에서 실패하면, 늘어난 속성이 권한을 바꾸는지 보고 아니면 목록에 적는다. 역할, 정책, 연결, 두 비밀에 값이 있는 속성을 모두 비교하기 때문이다.
+- **지금 CI가 보지 않는 것**
+  - 이 역할에 다른 자원이나 콘솔로 정책을 하나 더 붙이는 것.
+  - `external-secret.yaml`이 아닌 파일에 더한 ExternalSecret.
+  - `deploy/k8s/cluster/cluster-secret-store.yaml`. 여기에 `prefix`를 넣으면 읽는 비밀의 이름이, `role`을 넣으면 필요한 권한이 달라진다.
 
 ## 클러스터 애드온 차트 버전 (T222)
 

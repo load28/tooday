@@ -42,14 +42,16 @@ override_module {
 override_resource {
   target = aws_secretsmanager_secret.bff
   values = {
-    arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-AbCdEf"
+    arn    = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-AbCdEf"
+    policy = ""
   }
 }
 
 override_resource {
   target = aws_secretsmanager_secret.bff_migrate
   values = {
-    arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-migrate-GhIjKl"
+    arn    = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-migrate-GhIjKl"
+    policy = ""
   }
 }
 
@@ -132,6 +134,26 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
       role_arn        = "arn:aws:iam::111122223333:role/external-secrets"
     }
     error_message = "Pod Identity 연결이 External Secrets의 ServiceAccount와 역할을 잇지 않는다"
+  }
+
+  assert {
+    condition = {
+      for name, resource in {
+        role           = aws_iam_role.external_secrets
+        read_policy    = aws_iam_role_policy.external_secrets_read
+        association    = aws_eks_pod_identity_association.external_secrets
+        bff_secret     = aws_secretsmanager_secret.bff
+        migrate_secret = aws_secretsmanager_secret.bff_migrate
+      } :
+      name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
+      } == {
+      role           = toset(["arn", "assume_role_policy", "create_date", "id", "name", "name_prefix", "unique_id"])
+      read_policy    = toset(["id", "name", "name_prefix", "policy", "role"])
+      association    = toset(["association_arn", "association_id", "cluster_name", "external_id", "id", "namespace", "region", "role_arn", "service_account"])
+      bff_secret     = toset(["arn", "id", "name", "name_prefix", "recovery_window_in_days", "region"])
+      migrate_secret = toset(["arn", "id", "name", "name_prefix", "recovery_window_in_days", "region"])
+    }
+    error_message = "External Secrets의 권한을 정하는 자원에 값이 있는 속성이 정해 둔 것과 다르다. 권한이 바뀌지 않는 속성이면 이 목록에 적는다"
   }
 
   assert {

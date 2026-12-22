@@ -11,6 +11,7 @@ import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig, productionConfigWarnings } from '#bff/platform/config';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import { startAuditRetention } from '#bff/platform/db/audit-retention';
 import { lockedJobRunner } from '#bff/platform/db/job-lock';
 import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
@@ -92,6 +93,7 @@ const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store:
 
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
 const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
+const stopAuditRetention = startAuditRetention({ db, logger, runJob }).stop;
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
   redis: redisConnections.open('rate-limit'),
@@ -153,7 +155,7 @@ const shutdown = createShutdown({
   readiness,
   server,
   sseConnections,
-  stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep],
+  stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep, stopAuditRetention],
   closeConnections: [closeSyncBroker, () => db.destroy()],
   closeRedis: () => redisConnections.closeAll(),
   drainDelayMs: runtime.shutdownDrainDelayMs,
