@@ -52,6 +52,12 @@ variable "db_multi_az" {
   default     = true
 }
 
+variable "db_owner_password_version" {
+  description = "소유자 DB 비밀번호의 번호. 하나 올려 apply하면 새 비밀번호를 만들어 Secrets Manager의 db-owner와 bff-migrate, RDS에 쓴다(docs/security/incident-response.md)"
+  type        = number
+  default     = 1
+}
+
 variable "redis_node_type" {
   description = "ElastiCache Redis 노드 타입. 복제 그룹의 노드 2개에 같이 쓴다"
   type        = string
