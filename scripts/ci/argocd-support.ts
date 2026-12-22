@@ -1,15 +1,15 @@
+import { type Read, readTable, type TableRow } from './markdown-table.ts';
 import type { ArgoCdReleaseScheduleSource } from './pinned-argocd-release-schedule.ts';
 import { commitShaError } from './pinned-download.ts';
 import { type Fields, fields } from './rendered-manifest.ts';
 import { isoDate, utcDay, weekdayOf } from './utc-date.ts';
 
 export type Minor = { readonly major: number; readonly minor: number };
+export type ImageTag = { readonly tag: string; readonly minor: Minor };
 export type Release = Minor & { readonly generalAvailability: number };
 
 export const supportLevels = ['eol', 'oldest'] as const;
 export type SupportLevel = (typeof supportLevels)[number];
-
-type Read<T> = { readonly value: T } | { readonly error: string };
 
 const scheduleHeader: readonly string[] = ['Release', 'Release Candidate 1', 'General Availability'];
 const releaseColumn = 0;
@@ -21,8 +21,6 @@ const scheduleDatePattern = new RegExp(
 );
 const releasePattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const imageTagPattern = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const delimiterCellPattern = /^:?-+:?$/;
-const unescapedPipe = /(?<!\\)\|/;
 
 export const commitErrors = ({ commit }: Pick<ArgoCdReleaseScheduleSource, 'commit'>): string[] => {
   const error = commitShaError(commit);
@@ -37,27 +35,11 @@ export const scheduleUrl = ({ commit, path }: Pick<ArgoCdReleaseScheduleSource, 
 export const scheduleSource = ({ commit, path }: Pick<ArgoCdReleaseScheduleSource, 'commit' | 'path'>): string =>
   `argoproj/argo-cd ${commit} ${path}`;
 
-const minorName = ({ major, minor }: Minor): string => `${major}.${minor}`;
+export const minorName = ({ major, minor }: Minor): string => `${major}.${minor}`;
 
 const shown = (value: string | undefined): string => (value === undefined ? '없음' : JSON.stringify(value));
 
-const cellsOf = (line: string): readonly string[] =>
-  line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/(?<!\\)\|$/, '')
-    .split(unescapedPipe)
-    .map((cell) => cell.trim());
-
-const isScheduleHeader = (line: string): boolean => {
-  const cells = cellsOf(line);
-  return scheduleHeader.every((name, index) => cells[index] === name);
-};
-
-const isDelimiterRow = (line: string | undefined, columns: number): boolean => {
-  const cells = line === undefined ? [] : cellsOf(line);
-  return cells.length === columns && cells.every((cell) => delimiterCellPattern.test(cell));
-};
+const isScheduleHeader = (cells: readonly string[]): boolean => scheduleHeader.every((name, index) => cells[index] === name);
 
 const readScheduleDate = (location: string, cell: string): Read<number> => {
   const match = scheduleDatePattern.exec(cell);
@@ -73,8 +55,7 @@ const readScheduleDate = (location: string, cell: string): Read<number> => {
       };
 };
 
-const readRelease = (line: string, lineNumber: number): Read<Release> => {
-  const cells = cellsOf(line);
+const readRelease = ({ lineNumber, line, cells }: TableRow): Read<Release> => {
   if (cells.length < scheduleHeader.length) {
     return {
       error: `${lineNumber}행 일정표 행의 칸이 ${scheduleHeader.length}개보다 적다(지금: ${cells.length}개, ${shown(line)}) — 판정에 쓰는 칸이 비어 있다`,
@@ -100,24 +81,12 @@ const duplicateError = (releases: readonly Release[]): string | undefined => {
 };
 
 export const readReleaseSchedule = (markdown: string): Read<readonly Release[]> => {
-  const lines = markdown.split('\n');
-  const headers = lines.flatMap((line, index) => (isScheduleHeader(line) ? [index] : []));
-  const [header, ...otherHeaders] = headers;
-  if (header === undefined || otherHeaders.length > 0) {
-    return {
-      error: `앞 세 머리 칸이 ${scheduleHeader.join(' / ')}인 일정표가 정확히 하나여야 한다(지금: ${headers.length}개)`,
-    };
-  }
-  const columns = cellsOf(lines[header] ?? '').length;
-  if (!isDelimiterRow(lines[header + 1], columns)) {
-    return {
-      error: `${header + 2}행이 머리 행과 칸 수(${columns})가 같은 구분 행이어야 한다(지금: ${shown(lines[header + 1])})`,
-    };
-  }
-  const bodyStart = header + 2;
-  const blank = lines.findIndex((line, index) => index >= bodyStart && line.trim() === '');
-  const body = lines.slice(bodyStart, blank === -1 ? lines.length : blank);
-  const rows = body.map((line, offset) => readRelease(line, bodyStart + offset + 1));
+  const table = readTable(markdown, {
+    name: `앞 세 머리 칸이 ${scheduleHeader.join(' / ')}인 일정표`,
+    isHeader: isScheduleHeader,
+  });
+  if ('error' in table) return table;
+  const rows = table.value.map(readRelease);
   const [rowError] = rows.flatMap((row) => ('error' in row ? [row.error] : []));
   if (rowError !== undefined) return { error: rowError };
   const releases = rows.flatMap((row) => ('value' in row ? [row.value] : []));
@@ -130,7 +99,7 @@ const hasOnlyKey = (value: unknown, key: string): boolean => {
   return object !== undefined && Object.keys(object).length === 1 && key in object;
 };
 
-export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> => {
+export const readImageTag = (documents: readonly Fields[]): Read<ImageTag> => {
   const [values, ...otherDocuments] = documents;
   if (values === undefined || otherDocuments.length > 0) {
     return { error: `객체 문서가 정확히 하나여야 한다(지금: ${documents.length}개)` };
@@ -149,7 +118,12 @@ export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> =>
     ? {
         error: `global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: ${JSON.stringify(tag)})`,
       }
-    : { value: { major: Number(match[1]), minor: Number(match[2]) } };
+    : { value: { tag: match[0], minor: { major: Number(match[1]), minor: Number(match[2]) } } };
+};
+
+export const readInstalledMinor = (documents: readonly Fields[]): Read<Minor> => {
+  const image = readImageTag(documents);
+  return 'error' in image ? image : { value: image.value.minor };
 };
 
 export const isSupportLevel = (value: string): value is SupportLevel => (supportLevels as readonly string[]).includes(value);

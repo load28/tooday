@@ -57,6 +57,15 @@ jobs:
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
 
+      - name: Argo CD components tests
+        run: bun test ./scripts/ci/markdown-table.test.ts ./scripts/ci/argocd-components.test.ts ./scripts/ci/fetch-argocd-release-files.test.ts ./scripts/ci/check-argocd-components.test.ts
+
+      - name: Argo CD release files (installed tag and sha256)
+        run: bun scripts/ci/fetch-argocd-release-files.ts deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/argocd-tool-versions.sh" "$RUNNER_TEMP/argocd-tested-kubernetes-versions.md"
+
+      - name: Argo CD components (kustomize and Kubernetes versions of the installed release)
+        run: bun scripts/ci/check-argocd-components.ts deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/argocd-tool-versions.sh" "$RUNNER_TEMP/argocd-tested-kubernetes-versions.md" "$(kustomize version)"
+
       - name: Argo CD render source tests
         run: bun test ./scripts/ci/check-argocd-render-source.test.ts
 

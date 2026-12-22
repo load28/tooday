@@ -111,7 +111,8 @@ Argo CD는 차트 버전(`argocd_chart_version`, 지금 10.20.12)과 이미지 �
 `addons.tf` `helm_release.argocd`는 이 파일 하나를 values로 넘긴다. 태그는 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
 차트에서 Argo CD 이미지(`quay.io/argoproj/argocd`)를 쓰는 컨테이너와 `app.kubernetes.io/version` 라벨은 컴포넌트별 태그가 없으면 `global.image.tag`를 쓰고,
 그것도 비었을 때만 차트 `appVersion`을 쓴다(차트 10.20.12 `templates/_common.tpl` `argo-cd.defaultTag`). Dex·Redis는 각자의 이미지 값을 쓴다.
-CI는 아래 규칙 가운데 규칙 1의 지원 기간만 확인한다(아래 "Argo CD 지원 기간" 절). 차트·이미지·kustomize 버전이 서로 맞는지, Tested versions에 `kubernetes_version`이 있는지는 사람이 확인한다.
+CI는 아래 규칙 가운데 규칙 1의 지원 기간(아래 "Argo CD 지원 기간" 절)과 Tested versions에 `kubernetes_version`이 있는지, 규칙 5의 kustomize 버전(아래 "Argo CD 릴리스 원문과 버전 맞춤" 절)을 확인한다.
+조건을 만족하는 더 새 마이너가 있는지(규칙 1), 이미지 태그가 최신 패치인지(규칙 2), 차트 `appVersion`과 이미지 태그의 관계(규칙 3·4), 업그레이드 노트(규칙 6)는 사람이 확인한다.
 
 1. 마이너: Argo CD는 최신 마이너 세 개에만 패치를 낸다("Only the three most recent minor versions are eligible for patch releases", argo-cd `docs/developer-guide/release-process-and-cadence.md`).
    그 셋 중 설치 문서 Tested versions 표(`docs/operator-manual/tested-kubernetes-versions.md`)의 행에 `kubernetes_version`이 있는 마이너 가운데 가장 새 마이너를 고른다.
@@ -127,6 +128,7 @@ CI는 아래 규칙 가운데 규칙 1의 지원 기간만 확인한다(아래 "
    argo-helm도 이 방법에 대해 "This doesn't work all the time"이라고 적는다(같은 절).
 5. kustomize: 그 이미지 태그의 argo-cd `hack/tool-versions.sh`가 적은 kustomize 버전(v3.6.7은 `KUSTOMIZE_VERSION`)과 kustomize 릴리스 `checksums.txt`의
    `linux_amd64` sha256으로 `.github/workflows/test.yml`의 `KUSTOMIZE_VERSION`·`KUSTOMIZE_SHA256`을 바꾼다(아래 "BFF Pod 종료 시간" 절).
+   버전이 맞는지는 아래 "Argo CD 릴리스 원문과 버전 맞춤" 절의 검사가, 받은 바이너리의 sha256은 checks job의 kustomize 설치 단계가 확인한다.
 6. 지금 마이너부터 목표 마이너까지 argo-cd `docs/operator-manual/upgrading/`의 마이너 노트를 모두 읽는다. 여러 마이너를 건너뛸 때도 사이의 노트를 모두 본다(같은 폴더 `overview.md`).
 
 `argocd_chart_version`만 tfvars로 덮으면 이미지 태그는 `argocd-values.yaml` 값 그대로라 차트와 이미지가 어긋난다. 세 값(차트·이미지 태그·kustomize)은 함께 바꾼다.
@@ -163,7 +165,23 @@ argoproj/argo-cd 파일이고, job이 받아(`scripts/ci/fetch-argocd-release-sc
 terraform job의 `tests/chart_versions.tftest.hcl` `argocd_values_come_only_from_values_file` run은 plan에서 `helm_release.argocd`의 values가 하나뿐이고
 그 `global.image.tag`가 `argocd-values.yaml`과 같으며 `set`·`set_list`·`set_sensitive`가 없는지(null) 확인한다. 셋은 values 위에 값을 덮어 파일과 실제 설치 값을 가르기 때문이다
 (terraform-provider-helm v3.3.0 `docs/resources/release.md` 52·55·56행). 쓰기 전용 `set_wo`는 Terraform이 plan과 state에 값을 남기지 않아,
-`postrender`는 렌더 결과를 외부 명령이 고쳐 plan에서 효과를 알 수 없어 확인하지 않는다. 차트·Dex·Redis 버전, Tested versions, 클러스터에 실제로 깔린 버전도 확인하지 않는다.
+`postrender`는 렌더 결과를 외부 명령이 고쳐 plan에서 효과를 알 수 없어 확인하지 않는다. 차트·Dex·Redis 버전, Tested versions, 클러스터에 실제로 깔린 버전도 확인하지 않는다. Tested versions는 다음 절의 검사가 본다.
+
+### Argo CD 릴리스 원문과 버전 맞춤 (T231)
+
+Test 워크플로의 checks job(`scripts/ci/check-argocd-components.ts`)은 설치하는 Argo CD 태그의 원문이 적은 버전과 저장소 값이 맞는지 확인한다. 하나라도 다르면 실패하고, 두 판정의 오류를 모두 보인다.
+
+- kustomize: argo-cd `hack/tool-versions.sh`의 `KUSTOMIZE_VERSION` 앞에 `v`를 붙인 값이, 같은 job이 production overlay 렌더에 쓰는 바이너리의 `kustomize version` 출력과 정확히 같아야 한다.
+- 쿠버네티스: argo-cd `docs/operator-manual/tested-kubernetes-versions.md` 표에서 설치한 마이너와 정확히 같은 행에 `scripts/ci/pinned-kubernetes-openapi.ts`의 버전이 있어야 한다.
+  terraform job이 이 버전과 `kubernetes_version` 기본값이 같은지 확인한다(T223).
+- 다음 경우에는 판정하지 않고 실패한다: `KUSTOMIZE_VERSION=`으로 시작하는 줄이 하나가 아니거나 그 줄 전체가 `KUSTOMIZE_VERSION=<주>.<부>.<패치>`가 아닐 때(이름이 다른 태그 포함),
+  머리 칸이 `Argo CD version` / `Kubernetes versions` 둘뿐인 표가 하나가 아니거나, 머리 다음 줄이 칸 수가 같은 구분 행이 아니거나, 설치한 마이너 행이 하나가 아니거나, 그 행의 칸이 둘이 아니거나,
+  둘째 칸이 쉼표로 나눈 `v<주>.<부>` 목록이 아닐 때.
+
+태그는 `argocd-values.yaml`에만 적는다. job은 이 태그로 두 원문의 주소를 만들어 받고(`scripts/ci/fetch-argocd-release-files.ts`), `scripts/ci/pinned-argocd-release-files.ts`에 고정한 sha256과 정확히 같을 때만 쓴다.
+태그를 바꿨을 때 두 원문이 그대로면 고정 파일은 고칠 것이 없다. 원문이 달라졌으면 받기 단계가 실패한다. 그때는 새 태그의 원문을 읽고, kustomize 버전(규칙 5)과 `kubernetes_version`(규칙 1)을 맞춘 뒤 고정 파일의 sha256을 새 원문의 값으로 바꾼다.
+
+tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 깔린 Argo CD·쿠버네티스 버전은 확인하지 않는다.
 
 ## 동기화 순서
 
@@ -240,7 +258,8 @@ terraform apply   # 기본값 1.36
 - 각 단계 뒤 다음으로 가기 전에 클러스터 버전과 노드 그룹 버전이 그 단계 값인지, 관리형 애드온이 모두 `ACTIVE`인지, Argo CD 애플리케이션이 `Synced`·`Healthy`인지 확인한다.
 - 제어 평면은 올린 뒤 7일 안에 이전 버전으로 되돌릴 수 있다(같은 가이드 23행).
 
-CI는 고정 버전의 EKS 지원 기간(앞 절)과 기본값이 고정 스키마의 버전과 같은지(T223 바인딩)만 확인한다. 2·3번 호환, tfvars·`-var`로 준 버전, 이미 만든 클러스터의 실제 버전과 한 단계씩 올렸는지는 확인하지 않는다.
+CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마의 버전과 같은지(T223 바인딩), 그 버전이 설치하는 Argo CD 태그의 Tested versions에 있는지(조건 2, "Argo CD 릴리스 원문과 버전 맞춤" 절)만 확인한다.
+조건 3의 호환, 조건을 만족하는 더 새 마이너가 있는지, tfvars·`-var`로 준 버전, 이미 만든 클러스터의 실제 버전과 한 단계씩 올렸는지는 확인하지 않는다.
 
 ## BFF Pod 종료 시간 (T209)
 
@@ -254,7 +273,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 `NODE_ENV`는 이미지 `ENV`에도 있지만 렌더 결과로 확정할 수 없으므로 매니페스트에 있어야 한다(없으면 실패). 남는 시간(지금 15초)은 정리 단계 몫이고,
 앱은 이 단계에 상한을 두지 않는다. `bff-secrets`(Secret)의 값은 저장소에 없어 보지 않으므로 Secrets Manager에 종료 키를 넣지 않는다.
 렌더는 Argo CD가 쓰는 kustomize 버전(지금 5.8.3, Argo CD v3.6.7)으로 한다. Argo CD 이미지 태그(`global.image.tag`)를 바꾸면 그 태그의 argo-cd
-`hack/tool-versions.sh` `KUSTOMIZE_VERSION`으로 CI 버전과 sha256을 맞춘다("Argo CD 버전" 절).
+`hack/tool-versions.sh` `KUSTOMIZE_VERSION`으로 CI 버전과 sha256을 맞춘다("Argo CD 버전" 절). 버전이 다르면 checks job이 렌더 앞에서 실패한다("Argo CD 릴리스 원문과 버전 맞춤" 절).
 
 ## 필수 운영 설정 (production overlay)
 
@@ -283,7 +302,7 @@ CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay
 이 렌더가 Argo CD가 적용하는 결과와 같다는 전제 중 저장소 안 Application 쪽은 렌더 앞에서 CI(`scripts/ci/check-argocd-render-source.ts`)가 확인한다(T212):
 `deploy/argocd/production.yaml`의 `spec`에 `sources`·`sourceHydrator`가 없고, `spec.source`는 `repoURL`·`targetRevision`·`path`만 가지며
 `path`가 CI 렌더 경로와 정확히 같고, 그 경로에 `.argocd-source`로 시작하는 파일이 없다.
-`argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, Argo CD가 쓰는 kustomize 버전, 클러스터에서 바꾼 Application 값,
+`argocd-cm`의 kustomize 설정(`kustomize.buildOptions`·`kustomize.path.<버전>`·`kustomize.enable`)·설정 관리 플러그인, 클러스터에 실제로 깔린 Argo CD가 쓰는 kustomize 버전(CI는 `argocd-values.yaml` 태그의 원문과만 맞춰 본다, T231), 클러스터에서 바꾼 Application 값,
 `repoURL`·`targetRevision`이 이 저장소·`main`인지, Application 파일 안 같은 키 중복은 확인하지 않는다.
 Argo CD가 이 렌더 값을 그대로 적용하고 클러스터에서 바뀐 값·Git에서 지운 리소스를 되돌린다는 전제 중 같은 Application의 동기화 설정은 CI(`scripts/ci/check-argocd-sync-policy.ts`)가 허용 목록으로 확인한다(T214):
 Application 주석(`metadata.annotations`)은 허용하지 않는다(`argocd.argoproj.io/skip-reconcile`은 이 Application 처리를 멈추고, `argocd.argoproj.io/manifest-generate-paths`는 그 경로 밖 파일만 바뀐 커밋을 다시 렌더하지 않는다).
