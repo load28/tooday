@@ -79,7 +79,6 @@ jobs:
       REDIS_TEST_URL: redis://localhost:6379
       PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
       LAB_DATABASE_URL: postgres://postgres:postgres@localhost:5432/lab
-      REDIS_ID: ${{ job.services.redis.id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -88,7 +87,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: |
+      - env:
+          REDIS_ID: ${{ job.services.redis.id }}
+        run: |
           PGPASSWORD=postgres psql -h localhost -U postgres -c 'create database lab'
           (cd apps/bff && NODE_ENV=production DATABASE_URL=$LAB_DATABASE_URL APP_DATABASE_URL=postgres://tooday_app_1:localonly@localhost:5432/lab bun src/migrate.ts | tail -2)
           run_all() {
