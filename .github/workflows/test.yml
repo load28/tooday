@@ -47,14 +47,6 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: TEMP typecheck and biome
-        run: |
-          printf '{"extends":"../tsconfig.base.json","compilerOptions":{"types":["bun"],"typeRoots":["../node_modules/@types","../apps/bff/node_modules/@types"]}}' > scripts/tsconfig.json
-          node_modules/.bin/tsc -p scripts > "$RUNNER_TEMP/tsc.txt" || true
-          cat "$RUNNER_TEMP/tsc.txt"
-          rm scripts/tsconfig.json
-          node_modules/.bin/biome check --max-diagnostics=50 scripts || true
-
       - name: Install kustomize
         working-directory: ${{ runner.temp }}
         run: |
@@ -321,12 +313,10 @@ jobs:
             git diff --stat
             code=0; terraform test -no-color -filter=tests/chart_versions.tftest.hcl > "$RUNNER_TEMP/out.txt" 2>&1 || code=$?
             echo "exit=$code"; grep -E 'run ".*(fail|error)|^(Success|Failure)' "$RUNNER_TEMP/out.txt" || tail -40 "$RUNNER_TEMP/out.txt"
-            git checkout -q -- . 
+            git checkout -q -- :/
+            git diff --exit-code
           }
           try baseline addons.tf ''
-          try metrics-chart addons.tf 's/"3.14.0"/"3.13.1"/'
-          try argocd-chart variables.tf 's/"10.20.12"/"10.20.11"/'
-          try pin-argocd-version "$pin" 's/"10.20.12"/"10.20.11"/'
           try pin-metrics-version "$pin" 's/"3.14.0"/"3.13.1"/'
           try repository addons.tf 's#https://argoproj.github.io/argo-helm#https://charts.example.com#'
           try chart-name addons.tf 's/chart      = "metrics-server"/chart      = "metrics-server-x"/'
