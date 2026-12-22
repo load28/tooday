@@ -1,0 +1,239 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { type Kysely, sql } from 'kysely';
+import pg from 'pg';
+import { APP_LOGINS, ensureAppLogin } from '#bff/platform/db/app-login';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { ownerDatabase, pgAppTestUrl, pgTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+
+const USER = '0190a000-0000-7000-8000-00000000000a';
+const OTHER = '0190a000-0000-7000-8000-00000000000b';
+const MASTER = 'tooday_owner_command_test';
+const [leaked, current] = APP_LOGINS;
+
+const urlOf = (user: string, password: string): string => {
+  const url = new URL(pgTestUrl);
+  url.username = user;
+  url.password = password;
+  return url.toString();
+};
+
+async function run(args: readonly string[], env: Record<string, string> = {}) {
+  const child = Bun.spawn(['bun', 'src/owner-command.ts', ...args], {
+    cwd: `${import.meta.dir}/..`,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      DATABASE_URL: pgTestUrl,
+      APP_DATABASE_URL: urlOf(current, 'current'),
+      ...env,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  const logs = `${stdout}${stderr}`
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  return { exitCode, logs: logs.map(({ timestamp, time, instance, ...rest }) => rest) };
+}
+
+const connectAs = async (user: string, password: string): Promise<pg.Client> => {
+  const client = new pg.Client({ connectionString: urlOf(user, password) });
+  client.on('error', () => {});
+  await client.connect();
+  return client;
+};
+
+const canConnect = async (user: string, password: string): Promise<boolean> => {
+  try {
+    await (await connectAs(user, password)).end();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const dropRoles = async () => {
+  const db = await ownerDatabase();
+  for (const role of [...APP_LOGINS, MASTER]) {
+    await sql`
+      do $$ begin
+        drop owned by ${sql.id(role)};
+        drop role ${sql.id(role)};
+      exception when undefined_object then null;
+      end $$
+    `.execute(db);
+  }
+};
+
+describe('소유자 운영 명령', () => {
+  let app: Kysely<DatabaseSchema>;
+  beforeEach(async () => {
+    app = await testDatabase();
+    await dropRoles();
+  });
+  afterEach(dropRoles);
+
+  describe('audit-events', () => {
+    beforeEach(async () => {
+      const db = await ownerDatabase();
+      await db
+        .insertInto('audit_events')
+        .values([
+          { id: crypto.randomUUID(), event: 'auth_logout_all', user_id: USER, request_id: 'r2', occurred_at: new Date(2_000) },
+          { id: crypto.randomUUID(), event: 'auth_signup', user_id: USER, request_id: null, occurred_at: new Date(1_000) },
+          { id: crypto.randomUUID(), event: 'auth_signup', user_id: OTHER, request_id: 'r3', occurred_at: new Date(1_500) },
+        ])
+        .execute();
+    });
+
+    it.each([USER, USER.toUpperCase()])('한 사용자의 기록만 시간순으로 찍는다: %s', async (id) => {
+      const stored = await storedAuditEvents();
+      const { exitCode, logs } = await run(['audit-events', id]);
+      expect(logs).toEqual([
+        { level: 'info', message: 'audit_event', occurredAt: '1970-01-01T00:00:01.000Z', event: 'auth_signup', requestId: null },
+        { level: 'info', message: 'audit_event', occurredAt: '1970-01-01T00:00:02.000Z', event: 'auth_logout_all', requestId: 'r2' },
+        { level: 'warn', message: 'audit_events_read_by_operator', category: 'security', userId: USER, count: 2 },
+      ]);
+      expect(exitCode).toBe(0);
+      expect(await storedAuditEvents()).toEqual(stored);
+    });
+
+    it('앱의 계정으로는 읽지 못한다', async () => {
+      const { exitCode, logs } = await run(['audit-events', USER], { DATABASE_URL: pgAppTestUrl });
+      expect(exitCode).toBe(1);
+      expect(logs).toEqual([
+        {
+          level: 'error',
+          message: 'owner_command_failed',
+          command: 'audit-events',
+          field_message: 'permission denied for table audit_events',
+        },
+      ]);
+    });
+  });
+
+  describe('앱의 로그인 계정', () => {
+    const owners = [
+      { owner: '테스트 서버의 소유자', master: false },
+      { owner: '슈퍼유저가 아니고 CREATEROLE만 있는 소유자', master: true },
+    ];
+
+    async function createLogins(master: boolean): Promise<string> {
+      const db = await ownerDatabase();
+      if (master) {
+        await sql`create role ${sql.id(MASTER)} login createrole password 'master'`.execute(db);
+        await sql`grant tooday_app to ${sql.id(MASTER)} with admin option`.execute(db);
+        for (const user of APP_LOGINS) {
+          await sql`create role ${sql.id(user)}`.execute(db);
+          await sql`grant ${sql.id(user)} to ${sql.id(MASTER)} with admin true, inherit false, set false`.execute(db);
+        }
+      }
+      await ensureAppLogin(db, { user: leaked, password: 'leaked' });
+      await ensureAppLogin(db, { user: current, password: 'current' });
+      return master ? urlOf(MASTER, 'master') : pgTestUrl;
+    }
+
+    it.each(owners)('drop-app-login은 열린 연결을 끊고 계정을 지운다: $owner', async ({ master }) => {
+      const DATABASE_URL = await createLogins(master);
+      const attacker = await connectAs(leaked, 'leaked');
+      const working = await connectAs(current, 'current');
+
+      const { exitCode, logs } = await run(['drop-app-login', leaked], { DATABASE_URL });
+
+      expect(logs).toEqual([
+        { level: 'warn', message: 'app_login_dropped_by_operator', category: 'security', user: leaked, endedSessions: 1 },
+      ]);
+      expect(exitCode).toBe(0);
+      await expect(attacker.query('select 1')).rejects.toThrow();
+      const { rows } = await sql`select from pg_roles where rolname = ${leaked}`.execute(await ownerDatabase());
+      expect(rows).toEqual([]);
+      expect((await working.query('select count(*)::int as n from users')).rows).toEqual([{ n: 0 }]);
+      await working.end();
+      await ensureAppLogin(await ownerDatabase(), { user: leaked, password: 'again' });
+      expect(await canConnect(leaked, 'again')).toBe(true);
+    });
+
+    it('drop-app-login은 샌 계정이 만들어 둔 것도 지운다', async () => {
+      await createLogins(false);
+      const attacker = await connectAs(leaked, 'leaked');
+      await attacker.query('select lo_create(0)');
+      await attacker.query('alter default privileges grant select on tables to public');
+      expect(await run(['drop-app-login', leaked])).toMatchObject({ exitCode: 0 });
+    });
+
+    it('drop-app-login은 앱의 비밀이 가리키는 계정이면 아무것도 하지 않는다', async () => {
+      await createLogins(false);
+      const working = await connectAs(current, 'current');
+      const { exitCode, logs } = await run(['drop-app-login', current]);
+      expect(exitCode).toBe(1);
+      expect(logs).toEqual([
+        {
+          level: 'error',
+          message: 'owner_command_failed',
+          command: 'drop-app-login',
+          field_message: `${current}는 앱의 비밀(bff-secrets)이 가리키는 계정이다. 앱을 다른 계정으로 옮긴 뒤 지운다`,
+        },
+      ]);
+      expect((await working.query('select 1 as ok')).rows).toEqual([{ ok: 1 }]);
+      await working.end();
+      expect(await canConnect(current, 'current')).toBe(true);
+    });
+
+    it.each(owners)('block-app-login은 로그인을 막고 열린 연결을 끊으며, 다음 배포가 다시 연다: $owner', async ({ master }) => {
+      const DATABASE_URL = await createLogins(master);
+      const attacker = await connectAs(current, 'current');
+      const { exitCode, logs } = await run(['block-app-login', current], { DATABASE_URL });
+      expect(logs).toEqual([
+        { level: 'warn', message: 'app_login_blocked_by_operator', category: 'security', user: current, endedSessions: 1 },
+      ]);
+      expect(exitCode).toBe(0);
+      await expect(attacker.query('select 1')).rejects.toThrow();
+      expect(await canConnect(current, 'current')).toBe(false);
+      expect(await canConnect(leaked, 'leaked')).toBe(true);
+      await ensureAppLogin(await ownerDatabase(), { user: current, password: 'current' });
+      expect(await canConnect(current, 'current')).toBe(true);
+    });
+
+    it('없는 계정이면 실패한다', async () => {
+      expect(await run(['drop-app-login', leaked])).toMatchObject({
+        exitCode: 1,
+        logs: [{ message: 'owner_command_failed', field_message: `role "${leaked}" does not exist` }],
+      });
+    });
+  });
+
+  it.each([
+    [[]],
+    [['audit-events']],
+    [['audit-events', 'not-a-uuid']],
+    [['audit-events', USER, OTHER]],
+    [['drop-app-login']],
+    [['drop-app-login', 'tooday_app']],
+    [['drop-app-login', 'tooday_app_test']],
+    [['drop-app-login', ...APP_LOGINS]],
+    [['block-app-login', 'tooday_app']],
+    [['block-app-login', new URL(pgTestUrl).username]],
+    [['select 1']],
+  ])('정해 둔 명령이 아니면 DB에 붙지 않고 1로 끝난다: %j', async (args) => {
+    const { exitCode, logs } = await run(args, { DATABASE_URL: 'postgres://x:x@127.0.0.1:1/x' });
+    expect(exitCode).toBe(1);
+    expect(logs).toEqual([
+      {
+        level: 'error',
+        message: 'owner_command_usage',
+        usage:
+          'audit-events <USER_ID> | block-app-login <tooday_app_1|tooday_app_2> | drop-app-login <tooday_app_1|tooday_app_2>',
+      },
+    ]);
+  });
+
+  it('앱 역할의 권한은 그대로다', async () => {
+    expect(await app.selectFrom('users').selectAll().execute()).toEqual([]);
+  });
+});

@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "migrate": "bun src/migrate.ts",
     "revoke-sessions": "bun src/revoke-user-sessions.ts",
+    "owner-command": "bun src/owner-command.ts",
     "start": "bun src/index.ts"
   },
   "dependencies": {
