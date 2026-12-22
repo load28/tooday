@@ -42,14 +42,16 @@ override_module {
 override_resource {
   target = aws_secretsmanager_secret.bff
   values = {
-    arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-AbCdEf"
+    arn    = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-AbCdEf"
+    policy = ""
   }
 }
 
 override_resource {
   target = aws_secretsmanager_secret.bff_migrate
   values = {
-    arn = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-migrate-GhIjKl"
+    arn    = "arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:tooday/production/bff-migrate-GhIjKl"
+    policy = ""
   }
 }
 
@@ -135,6 +137,26 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
   }
 
   assert {
+    condition = {
+      for name, resource in {
+        role           = aws_iam_role.external_secrets
+        read_policy    = aws_iam_role_policy.external_secrets_read
+        association    = aws_eks_pod_identity_association.external_secrets
+        bff_secret     = aws_secretsmanager_secret.bff
+        migrate_secret = aws_secretsmanager_secret.bff_migrate
+      } :
+      name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
+      } == {
+      role           = toset(["arn", "assume_role_policy", "create_date", "id", "name", "name_prefix", "unique_id"])
+      read_policy    = toset(["id", "name", "name_prefix", "policy", "role"])
+      association    = toset(["association_arn", "association_id", "cluster_name", "external_id", "id", "namespace", "region", "role_arn", "service_account"])
+      bff_secret     = toset(["arn", "id", "name", "name_prefix", "recovery_window_in_days", "region"])
+      migrate_secret = toset(["arn", "id", "name", "name_prefix", "recovery_window_in_days", "region"])
+    }
+    error_message = "External Secrets의 권한을 정하는 자원에 값이 있는 속성이 정해 둔 것과 다르다. 권한이 바뀌지 않는 속성이면 이 목록에 적는다"
+  }
+
+  assert {
     condition     = yamldecode(one(helm_release.external_secrets.values)) == { serviceAccount = { create = true, name = "external-secrets" } }
     error_message = "차트가 만드는 ServiceAccount가 Pod Identity 연결의 것과 다르다: ${one(helm_release.external_secrets.values)}"
   }
@@ -142,41 +164,5 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
   assert {
     condition     = helm_release.external_secrets.set == null && helm_release.external_secrets.set_list == null && helm_release.external_secrets.set_sensitive == null
     error_message = "External Secrets 릴리스에 set·set_list·set_sensitive가 있다 — values 위에 값을 덮어 이 테스트가 본 ServiceAccount와 실제 설치 값이 갈라질 수 있다"
-  }
-
-  assert {
-    condition = {
-      for name, resource in {
-        role           = aws_iam_role.external_secrets
-        policy         = aws_iam_role_policy.external_secrets_read
-        association    = aws_eks_pod_identity_association.external_secrets
-        bff_secret     = aws_secretsmanager_secret.bff
-        migrate_secret = aws_secretsmanager_secret.bff_migrate
-      } : name => toset([for attribute, value in resource : attribute if !contains(["null", "\"\"", "[]", "{}"], jsonencode(value))])
-      } == {
-      role           = toset(["arn"])
-      policy         = toset(["id"])
-      association    = toset(["id"])
-      bff_secret     = toset(["arn"])
-      migrate_secret = toset(["arn"])
-    }
-    error_message = "PROBE"
-  }
-
-  assert {
-    condition = jsonencode(aws_iam_role.external_secrets) == "PROBE"
-    error_message = "PROBE-ROLE ${jsonencode(aws_iam_role.external_secrets)}"
-  }
-  assert {
-    condition = jsonencode(aws_iam_role_policy.external_secrets_read) == "PROBE"
-    error_message = "PROBE-POLICY ${jsonencode(aws_iam_role_policy.external_secrets_read)}"
-  }
-  assert {
-    condition = jsonencode(aws_eks_pod_identity_association.external_secrets) == "PROBE"
-    error_message = "PROBE-ASSOC ${jsonencode(aws_eks_pod_identity_association.external_secrets)}"
-  }
-  assert {
-    condition = jsonencode(aws_secretsmanager_secret.bff) == "PROBE"
-    error_message = "PROBE-SECRET ${jsonencode(aws_secretsmanager_secret.bff)}"
   }
 }

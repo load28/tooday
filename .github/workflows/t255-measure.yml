@@ -8,6 +8,10 @@ jobs:
   head:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       TERRAFORM_VERSION: 1.14.9
       TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
@@ -47,5 +51,6 @@ jobs:
         run: tflint --init
 
       - run: terraform init -backend=false -lockfile=readonly -input=false > /dev/null
-      - run: terraform test -no-color -filter=tests/external_secrets.tftest.hcl || true
-      - run: terraform providers schema -json | jq -c '.provider_schemas["registry.terraform.io/hashicorp/aws"].resource_schemas | with_entries(select(.key|IN("aws_iam_role","aws_iam_role_policy","aws_eks_pod_identity_association","aws_secretsmanager_secret"))) | map_values(.block | {a:(.attributes|map_values([.optional,.computed,.required,.deprecated])), b:(.block_types|keys? // [])})'
+      - run: terraform fmt -check -recursive -diff || true
+      - run: tflint --format=compact || true
+      - run: cp t255-mutations.py /tmp/m.py && rm t255-mutations.py && SHARD=${{ matrix.shard }}/6 python3 /tmp/m.py head
