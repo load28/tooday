@@ -45,5 +45,7 @@
   적용하고, 호환되지 않는 변경은 확장 → 배포 → 축소 두 번으로 나눈다.
 - [test-time.md](docs/conventions/test-time.md) — vitest 가짜 타이머 테스트는 `vi.waitFor` 대신 시간을
   직접 움직이고(`vi.waitFor`는 타이머를 앞당긴다), 무작위 지연은 `Math.random`을 고정한다.
+- [ci-steps.md](docs/conventions/ci-steps.md) — PR마다 도는 단계가 빠지거나 바뀌면 CI가 실패한다. scripts의 검사는
+  한 줄 단계로 두고, 도구를 직접 부르는 단계를 더하거나 바꾸면 `.github/pr-tool-steps.yml`에도 적는다.
 
 새 컨벤션이 생기면 docs/conventions/에 문서를 추가하고 여기 인덱스에 한 줄로 등록한다.

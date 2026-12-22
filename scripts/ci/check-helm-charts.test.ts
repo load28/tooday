@@ -123,9 +123,9 @@ describe('check-helm-charts.ts', () => {
 });
 
 describe('CI 연결', () => {
-  const { checks, terraform: terraformJob } = (
+  const { checks } = (
     Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8')) as {
-      jobs: { checks: { steps: { readonly run?: string }[] }; terraform: { steps: unknown[] } };
+      jobs: { checks: { steps: { readonly run?: string }[] } };
     }
   ).jobs;
 
@@ -139,9 +139,5 @@ describe('CI 연결', () => {
     expect(testStep).toBeGreaterThanOrEqual(0);
     expect(fetchStep).toBeGreaterThan(testStep);
     expect(checkStep).toBeGreaterThan(fetchStep);
-  });
-
-  test('terraform job이 고정한 차트와 까는 차트를 비교하는 terraform test를 폴더나 범위를 바꾸지 않고 돌린다', () => {
-    expect(terraformJob.steps).toContainEqual({ name: 'Test (terraform test)', run: 'terraform test' });
   });
 });
