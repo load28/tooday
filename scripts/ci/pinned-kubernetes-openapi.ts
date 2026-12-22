@@ -6,8 +6,8 @@ export type KubernetesOpenApiSource = {
 };
 
 export const kubernetesOpenApi: KubernetesOpenApiSource = {
-  kubernetesVersion: '1.36',
-  tag: 'v1.36.8',
+  kubernetesVersion: '1.37',
+  tag: 'v1.37.4',
   path: 'api/openapi-spec/v3/api__v1_openapi.json',
-  sha256: 'a3cbb14c08e7832e80776e717a5658a178dccb3562cc5c1238193634b6985ff8',
+  sha256: 'd09ab224a98fb9c0e7fd128b6f395f66b23d43b6635272109dcaaafc4a3dd9c9',
 };
