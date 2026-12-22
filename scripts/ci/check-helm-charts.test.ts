@@ -122,17 +122,26 @@ describe('check-helm-charts.ts', () => {
   });
 });
 
-test('CI 연결: checks job이 테스트, 받기, 검사를 차례로 돌린다', () => {
-  const workflow = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8')) as {
-    jobs: { checks: { steps: { readonly run?: string }[] } };
-  };
-  const runs = workflow.jobs.checks.steps.map(({ run: command }) => command?.trim() ?? '');
-  const testStep = runs.indexOf('bun test ./scripts/ci/helm-charts.test.ts ./scripts/ci/check-helm-charts.test.ts');
-  const fetchStep = runs.indexOf(
-    'mkdir "$RUNNER_TEMP/helm-charts"\nbun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"',
-  );
-  const checkStep = runs.indexOf('bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform');
-  expect(testStep).toBeGreaterThanOrEqual(0);
-  expect(fetchStep).toBeGreaterThan(testStep);
-  expect(checkStep).toBeGreaterThan(fetchStep);
+describe('CI 연결', () => {
+  const { checks, terraform: terraformJob } = (
+    Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/test.yml'), 'utf8')) as {
+      jobs: { checks: { steps: { readonly run?: string }[] }; terraform: { steps: unknown[] } };
+    }
+  ).jobs;
+
+  test('checks job이 테스트, 받기, 검사를 차례로 돌린다', () => {
+    const runs = checks.steps.map(({ run: command }) => command?.trim() ?? '');
+    const testStep = runs.indexOf('bun test ./scripts/ci/helm-charts.test.ts ./scripts/ci/check-helm-charts.test.ts');
+    const fetchStep = runs.indexOf(
+      'mkdir "$RUNNER_TEMP/helm-charts"\nbun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"',
+    );
+    const checkStep = runs.indexOf('bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform');
+    expect(testStep).toBeGreaterThanOrEqual(0);
+    expect(fetchStep).toBeGreaterThan(testStep);
+    expect(checkStep).toBeGreaterThan(fetchStep);
+  });
+
+  test('terraform job이 고정한 차트와 까는 차트를 비교하는 terraform test를 폴더나 범위를 바꾸지 않고 돌린다', () => {
+    expect(terraformJob.steps).toContainEqual({ name: 'Test (terraform test)', run: 'terraform test' });
+  });
 });
