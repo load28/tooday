@@ -76,7 +76,7 @@ async function verifiedPassword(users: UserStore, userId: string, password = INP
 }
 
 async function replaced(users: UserStore, verified: VerifiedPassword, newPassword: string) {
-  const result = await users.replacePassword({ verified, newPassword });
+  const result = await users.replacePassword({ verified, newPassword, requestId: null });
   if (!result) throw new Error('비밀번호 교체가 거절됐다');
   return result;
 }

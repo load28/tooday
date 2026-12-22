@@ -1573,8 +1573,8 @@ describe('계정 보호 (T051 D)', () => {
 
     it('logoutAll → auth_logout_all', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({ trustedProxyHops: 1 }, logger);
-      const { token } = await signup(app);
+      const { app, users } = setup({ trustedProxyHops: 1 }, logger);
+      const { token, user } = await signup(app);
       const clientIp = '203.0.113.51';
       const res = await app.request(
         trpcPath('auth.logoutAll'),
@@ -1589,6 +1589,11 @@ describe('계정 보호 (T051 D)', () => {
       expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
       expect(events[0]?.fields.ip).toBe(clientIp);
       expect(JSON.stringify(entries)).not.toContain(token);
+      expect(security().find((e) => e.message === 'auth_signup')?.fields).not.toHaveProperty('requestId');
+      expect(users.auditEvents).toEqual([
+        { event: 'auth_signup', userId: user.id, requestId: null },
+        { event: 'auth_logout_all', userId: user.id, requestId: REQUEST_ID },
+      ]);
     });
 
     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {

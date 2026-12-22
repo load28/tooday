@@ -4,7 +4,13 @@ import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/s
 import { unboundedPasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshToken, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { storedAuditEvents, testDatabase, withFailingAuditInsert, withFailingUserUpdate } from '#bff/platform/db/testing';
+import {
+  storedAuditEvents,
+  testDatabase,
+  withFailingAuditInsert,
+  withFailingUserCommit,
+  withFailingUserUpdate,
+} from '#bff/platform/db/testing';
 import { newId } from '#bff/platform/ids';
 
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
@@ -216,6 +222,17 @@ describe('SqlUserStore — 계정을 바꾸는 쓰기와 감사 기록', () => {
 
       await withFailingAuditInsert(db, async () => {
         await expect(write(users, verified)).rejects.toThrow('injected audit insert failure');
+      });
+
+      expect(await stored()).toEqual(before);
+    });
+
+    it(`${name}의 커밋이 실패하면 감사 기록도 남지 않는다`, async () => {
+      const { db, users, verified, stored } = await accountWithData();
+      const before = await stored();
+
+      await withFailingUserCommit(db, async () => {
+        await expect(write(users, verified)).rejects.toThrow('injected commit failure');
       });
 
       expect(await stored()).toEqual(before);

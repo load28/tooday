@@ -92,9 +92,9 @@ export async function storedAuditEvents(db: Kysely<DatabaseSchema>): Promise<Aud
     .execute();
 }
 
-async function withFailingWrite<T>(
+async function withFailingTrigger<T>(
   db: Kysely<DatabaseSchema>,
-  { on, message }: { on: RawBuilder<unknown>; message: string },
+  { trigger, message }: { trigger: RawBuilder<unknown>; message: string },
   run: () => Promise<T>,
 ): Promise<T> {
   await sql`
@@ -102,7 +102,7 @@ async function withFailingWrite<T>(
     as $$ begin raise exception ${sql.lit(message)}; end $$
   `.execute(db);
   try {
-    await sql`create trigger fail_write before ${on} for each row execute function fail_write()`.execute(db);
+    await sql`create ${trigger} for each row execute function fail_write()`.execute(db);
     return await run();
   } finally {
     await sql`drop function fail_write() cascade`.execute(db);
@@ -114,9 +114,16 @@ export function withFailingUserUpdate<T>(
   column: 'password_hash' | 'sessions_valid_after',
   run: () => Promise<T>,
 ): Promise<T> {
-  return withFailingWrite(db, { on: sql`update of ${sql.ref(column)} on users`, message: 'injected users update failure' }, run);
+  const trigger = sql`trigger fail_write before update of ${sql.ref(column)} on users`;
+  return withFailingTrigger(db, { trigger, message: 'injected users update failure' }, run);
 }
 
 export function withFailingAuditInsert<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
-  return withFailingWrite(db, { on: sql`insert on audit_events`, message: 'injected audit insert failure' }, run);
+  const trigger = sql`trigger fail_write before insert on audit_events`;
+  return withFailingTrigger(db, { trigger, message: 'injected audit insert failure' }, run);
+}
+
+export function withFailingUserCommit<T>(db: Kysely<DatabaseSchema>, run: () => Promise<T>): Promise<T> {
+  const trigger = sql`constraint trigger fail_write after insert or update or delete on users deferrable initially deferred`;
+  return withFailingTrigger(db, { trigger, message: 'injected commit failure' }, run);
 }
