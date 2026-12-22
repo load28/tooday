@@ -22,7 +22,7 @@ const runTerraformTest = async (awsUrl: string): Promise<string> => {
     cwd: join(import.meta.dir, '../../deploy/terraform'),
     env: { ...process.env, AWS_ENDPOINT_URL: awsUrl },
     stdout: 'pipe',
-    timeout: 240_000,
+    timeout: 480_000,
     killSignal: 'SIGKILL',
   });
   const output = await new Response(terraform.stdout).text();
@@ -38,6 +38,7 @@ const states = await runTerraformTest(aws.url);
 const token = (length: number) => expect.stringMatching(new RegExp(`^[0-9A-Za-z]{${length}}$`));
 const passwordOf = (url: string): string => new URL(url).password;
 const written = (name: string) => aws.writesTo(`tooday/production/${name}`);
+const ownerUrls = () => written('bff-migrate').map((value): string => JSON.parse(value).DATABASE_URL);
 const appSecret = (): Record<string, string> => JSON.parse(written('bff')[0] ?? '{}');
 
 describe('Terraform이 만드는 앱의 비밀', () => {
@@ -54,8 +55,9 @@ describe('Terraform이 만드는 앱의 비밀', () => {
     expect(new Set([...passwords, ...Object.values(keys)]).size).toBe(4);
   });
 
-  test('토큰을 쓴 뒤나 Redis를 만든 뒤에 apply가 끊겨도, 앱의 비밀에는 Redis가 받은 토큰이 들어간다', () => {
+  test('값을 쓴 뒤나 Redis와 DB를 만든 뒤에 apply가 끊겨도, 비밀에는 Redis와 DB가 받은 값이 들어간다', () => {
     expect(passwordOf(appSecret().REDIS_URL ?? '')).toBe(aws.redisTokens[0] ?? '없음');
+    expect(passwordOf(ownerUrls()[0] ?? '')).toBe(aws.ownerPasswords[0] ?? '없음');
   });
 
   test('토큰의 번호를 올리면 Redis가 옛 토큰과 새 토큰을 함께 받고, 앱의 비밀은 그대로다', () => {
@@ -65,17 +67,22 @@ describe('Terraform이 만드는 앱의 비밀', () => {
     expect(written('bff')).toHaveLength(1);
   });
 
-  test('소유자의 비밀에는 소유자 계정의 주소 하나만 있다', () => {
-    expect(written('bff-migrate').map((value) => JSON.parse(value))).toEqual([
-      { DATABASE_URL: 'postgres://tooday:owner-password-from-test@db.example.com:5432/tooday?sslmode=verify-full' },
-    ]);
+  test('소유자의 비밀에는 DB가 받은 비밀번호로 붙는 소유자 계정의 주소 하나만 있다', () => {
+    expect(aws.ownerPasswords).toEqual([token(32), token(32)]);
+    expect(new Set(aws.ownerPasswords).size).toBe(2);
+    expect(written('db-owner')).toEqual(aws.ownerPasswords);
+    expect(written('bff-migrate').map((value) => JSON.parse(value))).toEqual(
+      aws.ownerPasswords.map((password) => ({
+        DATABASE_URL: `postgres://tooday:${password}@db.example.com:5432/tooday?sslmode=verify-full`,
+      })),
+    );
   });
 
-  test('상태에는 소유자의 비밀번호만 남는다', () => {
+  test('상태에는 비밀이 하나도 남지 않는다', () => {
     const { DATABASE_URL = '', REDIS_URL: _, ...keys } = appSecret();
-    const [redis, rotatedRedis] = aws.redisTokens;
-    const values = { app: passwordOf(DATABASE_URL), ...keys, redis, rotatedRedis, owner: 'owner-password-from-test' };
-    const left = Object.entries(values).filter(([, value = '']) => states.includes(value));
-    expect(left.map(([name]) => name)).toEqual(['owner']);
+    const secrets = [passwordOf(DATABASE_URL), ...Object.values(keys), ...aws.redisTokens, ...aws.ownerPasswords];
+    expect(secrets).toHaveLength(7);
+    expect(secrets.filter((value) => states.includes(value))).toEqual([]);
+    expect(states).toContain('"db.example.com"');
   });
 });
