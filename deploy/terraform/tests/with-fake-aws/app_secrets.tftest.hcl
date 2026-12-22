@@ -70,7 +70,15 @@ override_resource {
   target = aws_elasticache_subnet_group.redis
 }
 
-run "redis_is_created_before_the_apply_stops" {
+run "apply_stops_after_the_redis_token_is_written" {
+  command = apply
+
+  plan_options {
+    target = [aws_secretsmanager_secret_version.redis_auth]
+  }
+}
+
+run "next_apply_stops_after_redis_is_created" {
   command = apply
 
   plan_options {
@@ -78,7 +86,7 @@ run "redis_is_created_before_the_apply_stops" {
   }
 }
 
-run "next_apply_writes_the_secrets" {
+run "last_apply_writes_the_secrets" {
   command = apply
 
   plan_options {

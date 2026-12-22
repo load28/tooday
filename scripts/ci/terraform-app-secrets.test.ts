@@ -36,7 +36,7 @@ describe('Terraform이 만드는 앱의 비밀', () => {
     expect(new Set([passwordOf(DATABASE_URL), passwordOf(REDIS_URL), ...Object.values(keys)]).size).toBe(4);
   });
 
-  test('Redis를 먼저 만들고 apply가 끊겨도, 다음 apply가 Redis가 받은 토큰을 앱의 비밀에 쓴다', () => {
+  test('토큰을 쓴 뒤나 Redis를 만든 뒤에 apply가 끊겨도, 앱의 비밀에는 Redis가 받은 토큰이 들어간다', () => {
     expect(passwordOf(appSecret().REDIS_URL ?? '')).toBe(aws.redisTokens[0] ?? '없음');
   });
 

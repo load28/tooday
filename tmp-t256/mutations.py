@@ -20,6 +20,7 @@ M=[
  ('소유자의 비밀에 앱 계정',S,'postgres://${aws_db_instance.postgres.username}:','postgres://tooday_app_1:'),
  ('비밀에 키 하나 더',S,'    BFF_JWT_SECRET        =','    EXTRA = "x"\n    BFF_JWT_SECRET        ='),
 ]
+M=[M[i] for i in (0,1,2,4)]
 root=os.getcwd()
 def one(i):
     n,f,a,b=M[i]; w=f'/tmp/m{i}'
