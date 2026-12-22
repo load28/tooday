@@ -1,0 +1,60 @@
+name: tmp T237 measure
+
+on:
+  push:
+    branches: [claude/project-thread-fagndn]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Registry responses (no token)
+        run: |
+          set +e
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+          for ref in quay.io/argoproj/argocd:v3.6.7 registry.k8s.io/metrics-server/metrics-server:v0.9.2; do
+            repo="${ref%:*}"; tag="${ref##*:}"; host="${repo%%/*}"; name="${repo#*/}"
+            echo "=== $ref"
+            curl -sSL -D headers -o body -H "Accept: $accept" "https://$host/v2/$name/manifests/$tag"
+            tr -d '\r' < headers | grep -iE '^(HTTP|content-type|docker-content-digest|location|www-authenticate|retry-after|x-ratelimit)' | cut -c1-200
+            echo "body sha256: $(sha256sum < body)"
+            jq -c '{mediaType, schemaVersion, manifests: [.manifests[]? | {digest, p: .platform}]}' body || head -c 300 body
+            echo "--- imagetools"
+            docker buildx imagetools inspect "$ref" | head -40
+          done
+      - name: Render before and after
+        run: |
+          set +e
+          helm version
+          mkdir charts
+          bun scripts/ci/fetch-helm-charts.ts charts
+          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
+          a="$(digest quay.io/argoproj/argocd:v3.6.7)"; m="$(digest registry.k8s.io/metrics-server/metrics-server:v0.9.2)"
+          sed "s/v3\.6\.7/v3.6.7@$a/" deploy/terraform/argocd-values.yaml > a.yaml
+          sed "s/v0\.9\.2/v0.9.2@$m/" deploy/terraform/metrics-server-values.yaml > m.yaml
+          cat a.yaml m.yaml
+          r() { helm template "$1" "charts/$2.tgz" -n "$3" -f "$4" --kube-version 1.37.0 --include-crds > "$5"; echo "render $5 exit $? lines $(wc -l < "$5")"; }
+          r argo-cd argocd argocd deploy/terraform/argocd-values.yaml a0
+          r argo-cd argocd argocd a.yaml a1
+          r metrics-server metrics_server kube-system deploy/terraform/metrics-server-values.yaml m0
+          r metrics-server metrics_server kube-system m.yaml m1
+          for x in a m; do
+            echo "=== $x diff kinds"
+            diff ${x}0 ${x}1 | grep '^[<>]' | sed 's/  */ /g' | sort | uniq -c
+          done
+          echo "=== version labels"
+          grep -h 'app.kubernetes.io/version' a1 m1 | sort | uniq -c
+          grep -ho 'app.kubernetes.io/version: .*' a1 | sed 's/.*: //; s/"//g' | sort -u | awk '{print length($0), $0}'
+          grep -h 'checksum/' a0 | sort > c0; grep -h 'checksum/' a1 | sort > c1; cmp c0 c1 && echo checksum same
