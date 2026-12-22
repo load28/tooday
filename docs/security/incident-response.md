@@ -125,6 +125,14 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 1분 창 하나를 같이 써서, Redis가 멈추면 먼저 난 이름만 보였다(보통 발행 실패에 구독 실패가 가려졌다). 점검 실패(`sync_broker_heartbeat_failed`)는
 T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남는다.
 
+웹이 화면을 준비하다 실패했을 때의 로그(T243). BFF 스트림이 아니라 웹 스트림(`tooday.<Pod 이름>.web`)에 있다:
+
+| 로그 | 의미 |
+| --- | --- |
+| `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
+
+같은 실패에 라이브러리가 찍은 줄(`QueryCollection …`, `TanStack DB error …`)이 함께 남을 수 있다. 실패한 화면 수는 `ssr_route_failed`로 센다. `TanStack DB error …` 줄에는 `projects:<사용자 id>`처럼 사용자 id가 든 컬렉션 이름이 있을 수 있어 개인정보로 다룬다.
+
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
 
 **자주 쓰는 조회 예** (운영, CloudWatch Logs Insights)
@@ -152,6 +160,11 @@ filter @logStream like /^tooday\.bff-.+\.bff$/ and message = "auth_login_failed"
 | stats count(*) as failures by ip
 | sort failures desc
 | limit 20
+
+# 화면별 준비 실패(웹)
+filter @logStream like /^tooday\.web-.+\.web$/ and message = "ssr_route_failed"
+| stats count(*) as failures by routeId, httpStatus, causes
+| sort failures desc
 ```
 
 **같은 조회** (로컬, JSON 로그 파일 + `jq`)
