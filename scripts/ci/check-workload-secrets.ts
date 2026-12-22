@@ -22,7 +22,7 @@ const secretUsesIn = (value: unknown, at: string): readonly SecretUse[] => {
 };
 
 const usesOf = (workload: Fields): readonly SecretUse[] =>
-  secretUsesIn(workload.spec, 'spec').toSorted((a, b) => a.at.localeCompare(b.at));
+  [...secretUsesIn(workload.spec, 'spec')].sort((a, b) => a.at.localeCompare(b.at));
 
 const shown = (uses: readonly SecretUse[] | undefined): string => (uses === undefined ? '없음' : JSON.stringify(uses));
 

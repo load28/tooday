@@ -22,6 +22,7 @@ const appUrl = {
   name: 'APP_DATABASE_URL',
   valueFrom: { secretKeyRef: { key: 'DATABASE_URL', name: 'bff-secrets' } },
 };
+const keyOf = (secret: string, key: string) => ({ name: 'X', valueFrom: { secretKeyRef: { name: secret, key } } });
 const bffContainer = { name: 'bff', envFrom: [configRef, appSecret] };
 const migrateContainer = { name: 'migrate', env: [appUrl], envFrom: [configRef, ownerSecret] };
 
@@ -58,14 +59,7 @@ describe('앱이 소유자의 비밀을 받으면 실패한다', () => {
     ['같은 컨테이너', { containers: [{ ...bffContainer, envFrom: [configRef, appSecret, ownerSecret] }] }],
     ['두 번째 컨테이너', { containers: [bffContainer, { name: 'side', envFrom: [ownerSecret] }] }],
     ['initContainer', { initContainers: [{ name: 'init', envFrom: [ownerSecret] }] }],
-    [
-      '키 하나',
-      {
-        containers: [
-          { ...bffContainer, env: [{ name: 'X', valueFrom: { secretKeyRef: { name: 'bff-migrate-secrets', key: 'DATABASE_URL' } } }] },
-        ],
-      },
-    ],
+    ['키 하나', { containers: [{ ...bffContainer, env: [keyOf('bff-migrate-secrets', 'DATABASE_URL')] }] }],
     ['볼륨', { volumes: [{ name: 'owner', secret: { secretName: 'bff-migrate-secrets' } }] }],
     ['projected 볼륨', { volumes: [{ name: 'owner', projected: { sources: [{ secret: { name: 'bff-migrate-secrets' } }] } }] }],
     ['앱의 비밀 대신', { containers: [{ ...bffContainer, envFrom: [configRef, ownerSecret] }] }],
@@ -77,13 +71,7 @@ describe('앱이 소유자의 비밀을 받으면 실패한다', () => {
 describe('Job이 앱의 비밀을 더 받으면 실패한다', () => {
   test.each<[string, Fields]>([
     ['비밀 전체', { ...migrateContainer, envFrom: [configRef, appSecret, ownerSecret] }],
-    [
-      '다른 키',
-      {
-        ...migrateContainer,
-        env: [appUrl, { name: 'X', valueFrom: { secretKeyRef: { name: 'bff-secrets', key: 'BFF_JWT_SECRET' } } }],
-      },
-    ],
+    ['다른 키', { ...migrateContainer, env: [appUrl, keyOf('bff-secrets', 'BFF_JWT_SECRET')] }],
   ])('%s', (_label, container) => {
     expectWrong([bff(), web(), migrate(container)], 'Job tooday/bff-migrate');
   });
