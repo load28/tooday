@@ -264,4 +264,5 @@
 | T241 | [확인한 비밀번호가 지금도 유효할 때만 결과를 내준다](T241-current-password-only.md) | 높음 | ✅ 완료 |
 | T242 | [비밀값 검사가 모든 push를 그 커밋까지의 이력만으로 검사한다](T242-secret-scan-range.md) | 높음 | ✅ 완료 |
 | T243 | [화면을 준비하다 난 500의 이유를 웹 로그에 한 줄로 남긴다](T243-web-route-failure-log.md) | 중간 | ✅ 완료 |
+| T244 | [PR마다 운영 이미지를 만들어 켜 본다](T244-production-image-check.md) | 높음 | ✅ 완료 |
 | T245 | [요청에 실리는 id의 계약을 UUID 하나로 모은다](T245-uuid-id-contract.md) | 중간 | ✅ 완료 |
