@@ -90,12 +90,20 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
   `can(regex(local.chart_version_pattern, var.<이름>))` validation을 둔다(지금은 `argocd_chart_version` 하나).
 - helm 공급자는 세 경우에 `version`을 Helm에 넘기지 않는다: `chart`가 URL일 때(OCI 제외), 작업 폴더에 `chart` 값과 같은 경로의
   파일·폴더가 있을 때, `repository`가 로컬 경로일 때(terraform-provider-helm v3.3.0 `helm/resource_helm_release.go` 1343~1359행
-  `useChartVersion`). 예를 들어 `deploy/terraform/metrics-server/`가 생기면 `version = "3.13.1"`이 조용히 무시된다. 정책은 이 경우를 보지 않는다.
+  `useChartVersion`). 예를 들어 `deploy/terraform/metrics-server/`가 생기면 metrics-server 릴리스의 `version`이 조용히 무시된다. 정책은 이 경우를 보지 않는다.
 - 그 밖에 보지 않는 것: 하위 모듈의 `helm_release`(지금 없다), 차트 서명·digest(`verify`를 쓰지 않는다), 클러스터 쿠버네티스 버전과 맞는지,
   그 버전이 저장소 index에 실제로 있는지. index에 같은 문자열이 없으면 Helm은 그 값을 `=` 제약으로 풀고, SemVer 우선순위는 빌드 메타데이터를
   무시하므로 `1.2.3+b1` 같은 다른 빌드가 깔릴 수 있다(helm v3.20.2 `pkg/repo/index.go` 183~223행, semver.org 10항). 지금 네 값은 index에 정확히 있다.
 - 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
-  `kubernetes_version`(지금 1.36)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에 있다.
+  `kubernetes_version`(지금 1.36)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에,
+  metrics-server는 [T229](../tasks/T229-metrics-server-0-9-upgrade.md)에 있다.
+- 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 `addons.tf`의 `values` 리터럴로 덮는다.
+  차트 문서가 이미지 태그 덮어쓰기를 안내하고, appVersion 태그와 덮을 태그 사이의 배포 매니페스트 차이가 이미지(이름·태그)뿐이고, 그 이미지가
+  공개 레지스트리에 올라가 있어야 한다. 지금은 metrics-server가 그렇다(차트 3.14.0의 appVersion은 0.9.0, 덮은 태그는 `v0.9.2`).
+  고른 차트의 appVersion이 그 마이너의 최신 패치와 같으면 덮어쓰기와 `tests/chart_versions.tftest.hcl`의 `metrics_server_values_only_pin_image_tag`를 지운다.
+  Argo CD는 아래 "Argo CD 버전" 절의 규칙을 따른다.
+- 위 세 조건과, 차트와 덮은 태그의 마이너가 같은지는 사람이 확인한다. CI(`terraform test`)는 metrics-server의 `values`가 `image.tag` 하나뿐이고
+  그 태그가 `v<주>.<부>.<패치>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
 
 ### Argo CD 버전 (T224)
 

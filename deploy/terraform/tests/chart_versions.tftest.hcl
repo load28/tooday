@@ -80,6 +80,30 @@ run "argocd_values_come_only_from_values_file" {
   }
 }
 
+run "metrics_server_values_only_pin_image_tag" {
+  command = plan
+
+  assert {
+    condition     = length(helm_release.metrics_server.values) == 1
+    error_message = "metrics-server 릴리스의 values가 하나가 아니다: ${length(helm_release.metrics_server.values)}개"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.metrics_server.values[0]) == { image = { tag = yamldecode(helm_release.metrics_server.values[0]).image.tag } }
+    error_message = "metrics-server 릴리스의 values에 image.tag 말고 다른 값이 있다: ${helm_release.metrics_server.values[0]}"
+  }
+
+  assert {
+    condition     = can(regex("^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$", yamldecode(helm_release.metrics_server.values[0]).image.tag))
+    error_message = "metrics-server 릴리스의 image.tag가 v<주>.<부>.<패치> 꼴이 아니다 — 차트는 덮은 태그에 v를 붙이지 않고 그대로 쓴다: ${yamldecode(helm_release.metrics_server.values[0]).image.tag}"
+  }
+
+  assert {
+    condition     = helm_release.metrics_server.set == null && helm_release.metrics_server.set_list == null && helm_release.metrics_server.set_sensitive == null
+    error_message = "metrics-server 릴리스에 set·set_list·set_sensitive가 있다 — values 위에 값을 덮어 이 테스트가 본 image.tag와 실제 설치 값이 갈라질 수 있다"
+  }
+}
+
 run "exact_prerelease_with_build_metadata_plans" {
   command = plan
 
