@@ -271,3 +271,4 @@
 | T249 | [앱에 필요한 DB 권한을 역할 하나로 정하고 BFF 테스트를 그 권한으로 돌린다](T249-app-database-role.md) | 높음 | ✅ 완료 |
 | T250 | [세션 폐기 명령은 저장된 사용자 id로 세션을 끊는다](T250-revoke-by-stored-user-id.md) | 높음 | ✅ 완료 |
 | T251 | [비밀값 검사가 이력에 더해진 모든 줄을 본다](T251-secret-scan-every-added-line.md) | 높음 | ✅ 완료 |
+| T252 | [비밀값 검사가 커밋과 태그 객체도 본다](T252-secret-scan-commit-objects.md) | 높음 | ✅ 완료 |
