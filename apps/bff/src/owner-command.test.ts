@@ -115,6 +115,20 @@ describe('소유자 운영 명령', () => {
       expect(await storedAuditEvents()).toEqual(stored);
     });
 
+    it('비밀번호가 다르면 1로 끝난다', async () => {
+      const { username } = new URL(pgTestUrl);
+      const { exitCode, logs } = await run(['audit-events', USER], { DATABASE_URL: urlOf(username, 'wrong') });
+      expect(exitCode).toBe(1);
+      expect(logs).toEqual([
+        {
+          level: 'error',
+          message: 'owner_command_failed',
+          command: 'audit-events',
+          field_message: `password authentication failed for user "${username}"`,
+        },
+      ]);
+    });
+
     it('앱의 계정으로는 읽지 못한다', async () => {
       const { exitCode, logs } = await run(['audit-events', USER], { DATABASE_URL: pgAppTestUrl });
       expect(exitCode).toBe(1);
