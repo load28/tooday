@@ -20,15 +20,16 @@ M=[
  ('mutations without deadline',[(SIG,"const signal = init.method === 'POST' ? init.signal : init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;")]),
  ('limit value x10',[('= 30_000','= 300_000')]),
 ]
+M=[m for m in M if m[0] in ('base','SSR no deadline','401 loses headers','429 refresh returns consumed res','429 refresh rethrows','resend drops caller cancel')]
 shard=int(sys.argv[1])
 for i,(n,edits) in enumerate(M):
-    if i%5!=shard: continue
+    if i%6!=shard: continue
     s=open(T).read(); m=s
     miss=[a for a,_ in edits if m.count(a)!=1]
     if miss: print('MISS',n,miss,flush=True); continue
     for a,b in edits: m=m.replace(a,b)
     open(T,'w').write(m)
-    r=subprocess.run('cd apps/web && bunx vitest run src/app src/entities/auth src/features/auth',shell=True,capture_output=True,text=True)
+    r=subprocess.run('cd apps/web && bunx vitest run src/app/trpc.test.ts src/app/response-free-errors.test.ts',shell=True,capture_output=True,text=True)
     t=subprocess.run('cd apps/web && bunx tsc --noEmit',shell=True,capture_output=True,text=True)
     open(T,'w').write(s)
     o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
