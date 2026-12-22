@@ -288,7 +288,7 @@ Argo CD 3.6부터 `ServerSideApply=true`인 Application은 Server-Side Diff로 �
 dry-run에는 검증 웹훅이 돈다. 웹훅이 거부하거나 `failurePolicy: Fail`인 웹훅이 응답하지 않아 dry-run이 하나라도 실패하면 Application에 `ComparisonError`가 붙고 동기화 상태가 `Unknown`이 된다. `Unknown`인 동안 자동 동기화와 selfHeal이 돌지 않는다
 (같은 태그 `controller/state.go` 1004~1009·1119~1120행, `controller/appcontroller.go` 2689~2691행). `Unknown`이면 비교마다 모든 리소스를 다시 확인하므로, 웹훅이 살아나면 다음 비교에서 풀린다.
 지금 렌더에서 해당하는 것은 `ExternalSecret`(External Secrets 웹훅)과 `Ingress`(ALB 컨트롤러 웹훅)이고 둘 다 `Fail`이다. 웹훅이 멈춰도 그 리소스에 dry-run을 보낼 때까지는 `Synced`로 남는다.
-`Ingress`는 바뀌지 않으면 다음 배포 커밋에서 처음 드러날 수 있다. `ExternalSecret`은 External Secrets 컨트롤러가 `refreshInterval`(운영 1시간)마다 상태를 고쳐 `resourceVersion`이 바뀌므로, 새 커밋 없이도 약 1시간 안에 드러날 수 있다([T228](../tasks/T228-argocd-3-6-upgrade.md)).
+`Ingress`는 바뀌지 않으면 다음 배포 커밋에서 처음 드러날 수 있다. `ExternalSecret`은 웹훅만 멈추고 External Secrets 컨트롤러는 살아 있으면, 컨트롤러가 `refreshInterval`(운영 1시간)마다 상태를 고쳐 `resourceVersion`이 바뀌므로 새 커밋 없이도 약 1시간 안에 드러날 수 있다. 둘 다 멈추면 `Ingress`와 같다([T228](../tasks/T228-argocd-3-6-upgrade.md)).
 `argocd-cm`의 `resource.customizations.ignoreDifferences.<group_kind>`·`resource.customizations.ignoreDifferences.all`·`resource.compareoptions`,
 `resource.exclusions`·`resource.inclusions`(제외 목록에 있거나 포함 목록에 없는 리소스 종류는 Argo CD가 모르는 리소스가 되어 동기화되지 않는다),
 AppProject `spec.syncWindows`·리소스 목록(`clusterResourceWhitelist`·`clusterResourceBlacklist`·`namespaceResourceWhitelist`·`namespaceResourceBlacklist`, 허용되지 않은 리소스 종류는 동기화되지 않는다),

@@ -141,8 +141,9 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 - 새 커밋·새로고침: 이미 있는 리소스 전부에 dry-run을 보내 `Unknown`이 되고, 그동안 tooday-production의 자동 배포와 selfHeal이 멈춘다.
 - 새 커밋 없이 Deployment만 클러스터에서 바뀜: Deployment만 dry-run을 받는다. 그 비교는 `OutOfSync`가 되고 selfHeal이 돈다.
 - ALB 컨트롤러 웹훅: `Ingress`가 바뀌지 않으면 `Synced`로 남아 있다가 다음 배포 커밋에서 처음 드러날 수 있다.
-- External Secrets 웹훅: 새 커밋이 없어도 약 1시간 안에 드러날 수 있다. 컨트롤러가 `refreshInterval`(우리는 1시간)마다 `ExternalSecret`의 `status.refreshTime`을 고쳐 `resourceVersion`이 바뀐다
+- External Secrets 웹훅만 멈추고 컨트롤러는 살아 있음(차트가 둘을 다른 Deployment로 띄운다): 새 커밋이 없어도 약 1시간 안에 드러날 수 있다. 컨트롤러가 `refreshInterval`(우리는 1시간)마다 `ExternalSecret`의 `status.refreshTime`을 고쳐 `resourceVersion`이 바뀐다
   (external-secrets `helm-chart-3.0.0` `pkg/controllers/externalsecret/externalsecret_controller.go` 412·827행). 웹훅 규칙은 `externalsecrets`만 보고 `externalsecrets/status`는 보지 않아 이 갱신은 웹훅이 멈춰도 된다.
+- External Secrets 웹훅과 컨트롤러가 모두 멈춤: `status.refreshTime`이 바뀌지 않아 ALB 컨트롤러 웹훅과 같이 다음 배포 커밋에서 처음 드러날 수 있다.
 - 웹훅이 살아난 뒤: `Unknown`에서는 캐시를 쓰지 않으므로 다음 비교에서 풀린다.
 
 이미 떠 있는 파드에는 영향이 없다. `deployment.md`에 이 증상을 적는다.
@@ -211,6 +212,8 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
 > - 이유: ESO 컨트롤러가 refreshInterval(운영 1시간)마다 ExternalSecret 상태에 갱신 시각을 써 resourceVersion이 바뀌고, Argo CD가 다음 주기 비교에서 다시 확인합니다.
 > - 아키텍처가 든 근거: external-secrets helm-chart-3.0.0 externalsecret_controller.go 412·827행, argo-cd v3.6.7 util/argo/diff/diff.go diffArrayCached, deploy/k8s/overlays/production/external-secret.yaml 11행. 코드로 판단했고 재현은 하지 않았습니다.
 > 원문으로 확인해 맞으면 R1과 함께 반영하고, 이견이 있으면 보고해 주세요.
+
+> **Claude(코디네이터)**: 리뷰가 아키텍처의 보충(ExternalSecret은 약 1시간 안에 Unknown이 될 수 있음)을 원문과 맞다고 확인했고, 조건 하나를 함께 적어 달라고 했습니다. ESO 컨트롤러는 살아 있고 웹훅만 멈춘 경우라는 조건입니다. 둘 다 멈추면 갱신 시각이 바뀌지 않아 Ingress처럼 다음 배포 커밋에서 드러날 수 있습니다. 리뷰가 든 근거: External Secrets 3.0.0 externalsecret_controller.go 412·827행, argo-cd v3.6.7 gitops-engine/pkg/cache/cluster.go 1801~1806행. 확인해 R1과 함께 반영해 주세요.
 
 ## 작업 로그
 
