@@ -91,6 +91,10 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 
 - 보안 이벤트는 `category: "security"` 필드가 붙은 warn 레벨 구조화 로그다. 프로덕션은 JSON(`BFF_LOG_FORMAT=json`)이다.
 - 이벤트 이름이 곧 `message`다.
+- **운영 로그의 위치**: CloudWatch Logs의 로그 그룹 하나에 120일 동안 있다. 그룹 이름은 `deploy/terraform`에서 `terraform output -raw container_log_group`이 알려 준다. BFF의 스트림 이름은 `tooday.bff-`로 시작한다.
+  무엇이 모이고 무엇이 빠지는지는 [배포 문서의 "컨테이너 로그"](../operations/deployment.md#컨테이너-로그-t239)에 있다.
+- **로컬 kind의 로그**: 모으지 않는다. `kubectl logs -n tooday -l app.kubernetes.io/name=bff --tail=-1 > bff.log`로 파일을 만들어 아래 `jq` 예를 쓴다.
+- **운영자 도구의 기록은 로그 그룹에 없다.** 2.1·2.2의 `kubectl exec` 명령이 찍는 줄(`auth_sessions_revoked_by_operator`, `auth_all_sessions_revoked_by_operator`와 실패 로그)은 실행한 터미널에만 나온다. 실행한 사람이 그 출력을 사고 이슈에 남긴다.
 
 | 이벤트 | 의미 | 주요 필드 |
 | --- | --- | --- |
@@ -121,7 +125,34 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
 
-**자주 쓰는 조회 예** (JSON 로그 + `jq`)
+**자주 쓰는 조회 예** (운영, CloudWatch Logs Insights)
+
+콘솔의 Logs Insights에서 위 로그 그룹과 기간을 고르고 실행한다. 같은 줄이 두 번 모일 수 있으므로 수가 중요하면 `requestId`로 겹친 줄을 확인한다.
+
+```
+# 보안 이벤트 전부
+fields @timestamp, message, userId, ip, requestId
+| filter @logStream like /^tooday\.bff-/ and category = "security"
+| sort @timestamp desc
+
+# 한 사용자 관련 이벤트
+fields @timestamp, message, ip, requestId
+| filter @logStream like /^tooday\.bff-/ and category = "security" and userId = "<USER_ID>"
+| sort @timestamp desc
+
+# 리프레시 재사용(탈취 신호)
+fields @timestamp, userId, ip, requestId
+| filter @logStream like /^tooday\.bff-/ and message = "auth_refresh_reuse_detected"
+| sort @timestamp desc
+
+# IP별 로그인 실패 상위
+filter @logStream like /^tooday\.bff-/ and message = "auth_login_failed"
+| stats count(*) as failures by ip
+| sort failures desc
+| limit 20
+```
+
+**같은 조회** (로컬, JSON 로그 파일 + `jq`)
 
 ```bash
 # 보안 이벤트 전부
