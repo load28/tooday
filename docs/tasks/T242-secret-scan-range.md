@@ -19,6 +19,7 @@
 목적 하나: 비밀값 검사가 도는 때와 보는 범위를 값을 올린 push에 맞춘다.
 
 1. `.github/workflows/secrets.yml`(새): `security.yml`의 `secrets` job을 옮겼다. 모든 push와 PR은 `HEAD`(그 커밋까지의 이력), 매주 월요일과 수동 실행은 `--all`(모든 브랜치와 태그)을 본다.
+   gitleaks에 앞서 같은 범위의 `git log`를 한 번 돌린다. gitleaks는 git이 실패해도 오류만 적고 종료 코드 0으로 끝나기 때문이다(작업 로그).
    검사 단계를 테스트보다 앞에 둔다. 도는 중인 검사를 취소하지 않도록 `concurrency`를 두지 않는다.
 2. `.github/workflows/security.yml`: `secrets` job과 `GITLEAKS_*` env를 지웠다. 나머지 job과 트리거는 그대로다.
 3. `.github/pr-tool-steps.yml`: 옮긴 job을 `secrets.yml` 아래에 적었다.
@@ -33,6 +34,11 @@
 - `security.yml`의 `push` 필터만 없애기: 의존성 감사와 지원 기간 검사까지 모든 브랜치 push마다 돈다.
 - push는 `before..after`, PR은 `base..HEAD`만 보기: 새 브랜치와 force-push의 `before`를 따로 다뤄야 하고, 범위가 비면 0건으로 통과한다.
 - `.gitleaksignore`에 남의 브랜치의 지문을 넣기: 실패를 예외로 덮는다.
+
+아키텍처 시안에서 고친 것:
+
+- 시안은 git 오류 때 gitleaks의 종료 코드가 1이라고 봤지만 CI 실측은 0이었다. 그대로면 저장소 맨 위에 `HEAD`라는 파일을 두는 것만으로 `git log HEAD`가 "ambiguous argument"로 실패하고, 검사는 0건으로 초록이 된다. 전의 `--all`에는 없던 구멍이다.
+  파일 이름을 막는 대신 `git log`를 먼저 돌려, 이유와 상관없이 git이 이력을 읽지 못하면 단계가 실패하게 했다.
 
 ### 한계
 
@@ -65,4 +71,5 @@ CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건�
 
 ## 작업 로그
 
-- 2026-12-22: 구현하고 PR을 열었다. CI 실측을 이어서 적는다.
+- 2026-12-22: PR 없이 브랜치에 push만 해 새 검사가 도는 것을 확인했다(실행 50995167617). 커밋 377개를 보고 비밀값 0건이다.
+  같은 실행에서 가짜 비밀값 경우 32개가 모두 예상대로였고, 없는 범위를 주면 gitleaks가 종료 코드 0으로 끝나는 것을 찾았다.

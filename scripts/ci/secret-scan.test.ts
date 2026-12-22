@@ -163,9 +163,13 @@ describe('Scan for secrets 단계의 명령', () => {
     expect(exitCode).toBe(found ? 1 : 0);
   });
 
-  test('검사할 이력을 읽지 못하면 실패한다', () => {
-    const { exitCode } = scan(checkOut(createOrigin('work', []), 'push'), 'refs/heads/missing');
-    expect(exitCode).toBe(1);
+  test.each([
+    { reason: '없는 범위', changes: [], range: 'refs/heads/missing' },
+    { reason: '범위와 이름이 같은 파일', changes: [write('HEAD', 'file\n')], range: 'HEAD' },
+  ])('git이 이력을 읽지 못하면 실패한다: $reason', ({ changes, range }) => {
+    const { exitCode, output } = scan(checkOut(createOrigin('work', changes), 'push'), range);
+    expect(output).toContain('fatal: ambiguous argument');
+    expect(exitCode).not.toBe(0);
   });
 });
 

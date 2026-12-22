@@ -67,7 +67,9 @@ secrets.yml:
       - name: Scan for secrets
         env:
           SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD' }}
-        run: gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose
+        run: |
+          git log -p -U0 "$SCAN_RANGE" > /dev/null
+          gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose
 
       - uses: oven-sh/setup-bun
         with:
