@@ -72,7 +72,6 @@ const SCHEMA_COLUMNS = {
 } satisfies { [Table in keyof DatabaseSchema]: ColumnNullability<Selectable<DatabaseSchema[Table]>> };
 
 const SCHEMA_INDEXES = {
-  audit_events_occurred_at: 'CREATE INDEX audit_events_occurred_at ON public.audit_events USING btree (occurred_at)',
   audit_events_pkey: 'CREATE UNIQUE INDEX audit_events_pkey ON public.audit_events USING btree (id)',
   audit_events_user_id_occurred_at:
     'CREATE INDEX audit_events_user_id_occurred_at ON public.audit_events USING btree (user_id, occurred_at)',
@@ -185,9 +184,6 @@ const STATEMENTS_BEYOND_APP_ROLE = [
   'create schema planted',
   'create role planted',
   `set role ${OWNER}`,
-  'set role tooday_audit_retention',
-  'alter function prune_audit_events(integer) reset all',
-  'drop function prune_audit_events(integer)',
 ];
 
 describe('앱 역할 tooday_app', () => {
@@ -239,32 +235,19 @@ describe('앱 역할 tooday_app', () => {
         and dbid in (0, (select oid from pg_database where datname = current_database()))
     `.execute(db);
     const tables = Object.entries(APP_PRIVILEGES).flatMap(([table, privileges]) => (privileges.length > 0 ? [table] : []));
-    const objects = ['schema public', 'function prune_audit_events(integer)', ...tables.map((table) => `table ${table}`)];
+    const objects = ['schema public', ...tables.map((table) => `table ${table}`)];
     expect(Object.fromEntries(rows.map((row) => [row.object, row.deptype]))).toEqual(
       Object.fromEntries(objects.map((object) => [object, 'a'])),
     );
   });
 
-  it('public 스키마의 함수는 목록과 같고, 소유자와 실행할 수 있는 역할, 설정까지 같다', async () => {
+  it('public 스키마에 실행할 수 있는 함수가 없다', async () => {
     const db = await ownerDatabase();
     const { rows } = await sql`
-      select oid::regprocedure::text as signature, proowner::regrole::text as owner, prosecdef as security_definer,
-        proconfig as config, prosqlbody is not null as parsed_body,
-        array(select concat_ws(' ', case grantee when 0 then 'PUBLIC' else grantee::regrole::text end, privilege_type,
-          case when is_grantable then 'with grant option' end)
-          from aclexplode(coalesce(proacl, acldefault('f', proowner))) order by 1) as privileges
-      from pg_proc where pronamespace = 'public'::regnamespace
+      select oid::regprocedure::text as signature from pg_proc
+      where pronamespace = 'public'::regnamespace and has_function_privilege('tooday_app', oid, 'execute')
     `.execute(db);
-    expect(rows).toEqual([
-      {
-        signature: 'prune_audit_events(integer)',
-        owner: 'tooday_audit_retention',
-        security_definer: true,
-        config: ['search_path=pg_catalog, pg_temp', 'TimeZone=UTC'],
-        parsed_body: true,
-        privileges: ['tooday_app EXECUTE', 'tooday_audit_retention EXECUTE'],
-      },
-    ]);
+    expect(rows).toEqual([]);
   });
 
   it('로그인할 수 없고, 특별한 속성도 속한 역할도 없다', async () => {
@@ -297,49 +280,4 @@ describe('앱 역할 tooday_app', () => {
       expect(await rejectionOf(attempt)).toMatchObject({ code: '42501' });
     });
   }
-});
-
-describe('감사 기록을 지우는 역할 tooday_audit_retention', () => {
-  it('로그인할 수 없고, 속성도 속한 역할도 없고, 쓸 수 있는 멤버도 없다', async () => {
-    const db = await ownerDatabase();
-    const { rows } = await sql`
-      select rolsuper, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication, rolbypassrls,
-        array(select roleid::regrole::text from pg_auth_members where member = r.oid) as member_of,
-        array(select member::regrole::text from pg_auth_members where roleid = r.oid and (set_option or inherit_option)) as members
-      from pg_roles r where rolname = 'tooday_audit_retention'
-    `.execute(db);
-    expect(rows).toEqual([
-      {
-        rolsuper: false,
-        rolcreaterole: false,
-        rolcreatedb: false,
-        rolcanlogin: false,
-        rolreplication: false,
-        rolbypassrls: false,
-        member_of: [],
-        members: [],
-      },
-    ]);
-  });
-
-  it('가진 것은 감사 표의 SELECT와 DELETE, 지우는 함수뿐이다', async () => {
-    const db = await ownerDatabase();
-    const { rows } = await sql<{ object: string; deptype: string }>`
-      select pg_describe_object(classid, objid, objsubid) as object, deptype from pg_shdepend
-      where refclassid = 'pg_authid'::regclass and refobjid = 'tooday_audit_retention'::regrole
-        and dbid in (0, (select oid from pg_database where datname = current_database()))
-    `.execute(db);
-    expect(Object.fromEntries(rows.map((row) => [row.object, row.deptype]))).toEqual({
-      'table audit_events': 'a',
-      'function prune_audit_events(integer)': 'o',
-    });
-    const { rows: privileges } = await sql`
-      select privilege_type, is_grantable from pg_class c, aclexplode(c.relacl)
-      where c.oid = 'audit_events'::regclass and grantee = 'tooday_audit_retention'::regrole order by 1
-    `.execute(db);
-    expect(privileges).toEqual([
-      { privilege_type: 'DELETE', is_grantable: false },
-      { privilege_type: 'SELECT', is_grantable: false },
-    ]);
-  });
 });

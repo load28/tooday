@@ -311,11 +311,8 @@ describe('0012_app_role', () => {
     const url = new URL(await scratchDatabaseUrl());
     const name = url.pathname.slice(1);
     const password = pg.escapeLiteral(decodeURIComponent(url.password));
-    const creator = await migrationDatabase();
-    await migrateToLatest(creator).finally(() => creator.destroy());
     await withAdmin(async (client) => {
       await client.query(`create role ${master} login createrole password ${password}`);
-      await client.query(`grant tooday_audit_retention to ${master} with admin true, inherit false, set false`);
       await client.query(`alter database ${name} owner to ${master}`);
     });
     url.username = master;
