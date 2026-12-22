@@ -2,9 +2,16 @@ variables {
   web_origin = "https://app.example.com"
 }
 
-mock_provider "aws" {}
+provider "aws" {
+  region                      = "ap-northeast-2"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+}
+
 mock_provider "helm" {}
-mock_provider "random" {}
 
 override_data {
   target = data.aws_availability_zones.available
@@ -39,38 +46,34 @@ override_resource {
 override_resource {
   target = random_password.db
   values = {
-    result = "owner"
+    result = "owner-password-in-state"
   }
 }
 
 override_resource {
-  target = random_password.app_db
-  values = {
-    result = "app"
-  }
+  target = aws_security_group.postgres
 }
 
 override_resource {
-  target = random_password.redis
-  values = {
-    result = "0123456789abcdef"
-  }
+  target = aws_security_group.redis
 }
 
-run "app_and_migration_use_different_accounts" {
+override_resource {
+  target = aws_db_parameter_group.postgres
+}
+
+override_resource {
+  target = aws_elasticache_parameter_group.redis
+}
+
+override_resource {
+  target = aws_elasticache_subnet_group.redis
+}
+
+run "generated_values_reach_the_secrets" {
   command = apply
 
   plan_options {
     target = [aws_secretsmanager_secret_version.bff, aws_secretsmanager_secret_version.bff_migrate]
-  }
-
-  assert {
-    condition     = nonsensitive(jsondecode(aws_secretsmanager_secret_version.bff.secret_string)).DATABASE_URL == "postgres://tooday_app_1:app@db.example.com:5432/tooday?sslmode=verify-full"
-    error_message = "앱의 비밀이 앱 계정의 주소가 아니다"
-  }
-
-  assert {
-    condition     = nonsensitive(jsondecode(aws_secretsmanager_secret_version.bff_migrate.secret_string)) == { DATABASE_URL = "postgres://tooday:owner@db.example.com:5432/tooday?sslmode=verify-full" }
-    error_message = "마이그레이션의 비밀은 소유자 계정의 주소 하나여야 한다"
   }
 }

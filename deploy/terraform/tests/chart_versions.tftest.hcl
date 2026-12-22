@@ -2,18 +2,26 @@ variables {
   web_origin = "https://app.example.com"
 }
 
-mock_provider "aws" {
-  mock_data "aws_iam_policy_document" {
-    defaults = {
-      json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}"
-    }
-  }
+provider "aws" {
+  region                      = "ap-northeast-2"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+}
 
-  override_data {
-    target = data.aws_availability_zones.available
-    values = {
-      names = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
-    }
+override_data {
+  target = data.aws_availability_zones.available
+  values = {
+    names = ["ap-northeast-2a", "ap-northeast-2b", "ap-northeast-2c"]
+  }
+}
+
+override_data {
+  target = data.aws_caller_identity.current
+  values = {
+    account_id = "111122223333"
   }
 }
 
@@ -45,8 +53,6 @@ override_module {
 override_module {
   target = module.container_log_collector_identity
 }
-
-mock_provider "random" {}
 
 run "exact_chart_version_plans" {
   command = plan

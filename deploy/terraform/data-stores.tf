@@ -89,9 +89,24 @@ resource "aws_elasticache_parameter_group" "redis" {
   }
 }
 
-resource "random_password" "redis" {
+ephemeral "random_password" "redis" {
   length  = 32
   special = false
+}
+
+resource "aws_secretsmanager_secret" "redis_auth" {
+  name                    = "tooday/${var.environment}/redis-auth"
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "redis_auth" {
+  secret_id                = aws_secretsmanager_secret.redis_auth.id
+  secret_string_wo         = ephemeral.random_password.redis.result
+  secret_string_wo_version = 1
+}
+
+ephemeral "aws_secretsmanager_secret_version" "redis_auth" {
+  secret_id = aws_secretsmanager_secret_version.redis_auth.secret_id
 }
 
 # 클러스터 모드 비활성(단일 샤드) — BFF의 Lua 스크립트가 한 번에 여러 키를 다룬다(T063)
@@ -113,7 +128,8 @@ resource "aws_elasticache_replication_group" "redis" {
 
   at_rest_encryption_enabled = true
   transit_encryption_enabled = true
-  auth_token                 = random_password.redis.result
+  auth_token_wo              = ephemeral.aws_secretsmanager_secret_version.redis_auth.secret_string
+  auth_token_wo_version      = aws_secretsmanager_secret_version.redis_auth.secret_string_wo_version
 
   snapshot_retention_limit = 3
 }
