@@ -461,13 +461,13 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 - **설정 위치**: 로그 그룹과 권한은 `deploy/terraform/container-logs.tf`, 수집기 릴리스는 `addons.tf`의 `fluent_bit_collector`, 수집기 설정은 `fluent-bit-collector-values.yaml`이다.
   그룹 이름은 `terraform output container_log_group`이 알려 준다. 조회 방법은 [침해 대응 런북 4절](../security/incident-response.md#4-로그에서-이벤트-찾기)에 있다. 로컬 kind에는 수집기를 띄우지 않는다.
 - **레코드 모양**: 앱이 찍은 JSON 줄은 그 JSON 그대로 들어간다. JSON 객체가 아닌 줄은 `log`에 원문이, `stream`에 `stdout`이나 `stderr`가 들어간다. 이벤트 시각은 노드가 그 줄을 적은 시각이다.
-  한글은 저장된 원문(`@message`)에 `\uXXXX`로 들어간다. JSON 객체 뒤에 다른 글자가 붙은 줄은 객체만 남고 뒤 글자는 버려진다. 지금 앱이 찍는 줄에는 그런 꼴이 없다.
+  한글은 저장된 원문(`@message`)에 `\uXXXX`로 들어간다. JSON 객체 뒤에 다른 글자가 붙은 줄은 객체만 남고 뒤 글자는 버려진다. 로그를 잰 111개 상황에서 `{`로 시작한 줄 366개에는 그런 꼴이 없었다.
 - **보관**: 120일(`container_log_retention_days`) 뒤 CloudWatch Logs가 지운다. ALB 액세스 로그와 같은 하한(연속한 3개월의 최장 92일)을 따르고, CloudWatch Logs는 정해진 일수만 받아서 그 가운데 92 이상인 가장 작은 값을 쓴다.
   기한이 지난 로그는 보통 72시간 안에 지워지고 더 걸릴 수도 있다(PutRetentionPolicy API). 저장은 서비스 기본 암호화, 전송은 TLS다. 고객 관리 KMS 키는 쓰지 않는다.
 - **권한**: 수집기는 이 그룹에 스트림을 만들고 쓰는 것만 할 수 있다(Pod Identity 역할의 `logs:CreateLogStream`·`logs:PutLogEvents`). 그룹을 만들거나 지우거나 읽거나 보관 기간을 바꾸지 못한다.
   쿠버네티스 API 토큰과 권한은 없고, 노드에서는 두 로그 폴더를 읽기 전용으로 보고 자기 버퍼 폴더(`/var/fluent-bit/data`)에만 쓴다. 로그를 읽는 것은 계정의 IAM 권한으로만 한다.
-- **담기는 것**: BFF 보안 이벤트의 IP·`userId`·`emailHash`, 요청 로그의 경로(쿼리 문자열 없음)·상태·시간, 운영 로그와 오류의 문구·스택이다. IP와 `userId`는 개인정보로 다룬다.
-  오류 문구에는 요청한 사람이 id나 경로 자리에 넣은 글자와 설정 파일의 경로가 남을 수 있다. 비밀번호·토큰·쿠키·원문 이메일·태스크 제목은 정해 둔 111개 상황을 재서 하나도 남지 않는 것을 확인했다.
+- **담기는 것**: BFF 보안 이벤트의 IP·`userId`·`emailHash`·`origin`, 요청 로그의 경로(쿼리 문자열 없음)·상태·시간, 운영 로그와 오류의 문구·스택이다. IP와 `userId`는 개인정보로 다룬다.
+  요청한 사람이 고른 글자도 남는다. 허용되지 않은 출처를 막은 이벤트(`forbidden_origin`)의 `origin`, 형식이 맞으면 그대로 이어받는 `X-Request-Id` 값(`requestId`), 요청 경로, 오류 문구에 실린 id가 그렇다. 오류 문구에는 설정 파일의 경로도 남을 수 있다. 비밀번호·토큰·쿠키·원문 이메일·사용자 이름·태스크 제목·프로젝트 이름은 정해 둔 111개 상황을 재서 하나도 남지 않는 것을 확인했다.
   계정을 지운 사용자의 `userId`와 IP도 보관 기간 동안 남는다.
   로그를 찍는 라이브러리를 더하거나 올리면 다시 잰다(방법과 결과는 [T239](../tasks/T239-container-logs-to-cloudwatch.md)). 비밀값이 나오면 수집기에서 거르지 않고 찍는 쪽을 고친다. 노드 파일과 `kubectl logs`에는 그대로 남기 때문이다.
 - **지울 때**: 로그 그룹은 삭제 보호가 켜져 있다. `deletion_protection_enabled = false`를 먼저 apply한 뒤 지운다. 인자를 빼는 것으로는 꺼지지 않는다(aws provider `aws_cloudwatch_log_group` 문서).
@@ -483,15 +483,17 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 | --- | --- | --- | --- |
 | AWS에 닿지 못함, 권한 거부, 요청 제한 | 버퍼에 두고 약 1분 안의 간격으로 계속 재시도한다(`scheduler.cap: 60`) | Ready | `failed to flush chunk … retry in … seconds` |
 | 버퍼 500M이 참 | 가장 오래된 묶음부터 버린다 | Ready | `evicted from output queue to make room` |
+| 로그 그룹이 없음 | 이미 쓰던 스트림마다 묶음 하나를 재시도 없이 버리고, 그 뒤 로그는 버퍼에 두고 계속 재시도한다. 그룹이 다시 생기면 보낸다 | Ready | ``Log Group … not found and `auto_create_group` disabled`` |
 | 로그 스트림이 지워짐 | 그 스트림으로 가던 묶음을 재시도 없이 버리고, 다음 묶음부터 스트림을 다시 만든다 | 60초에 5개를 넘게 버리면 NotReady | `Rejecting the chunk without retry` |
 
-표의 첫 줄은 연결이 끊긴 경우만 실측했고, 권한 거부와 요청 제한은 Fluent Bit 소스로 확인했다.
+모두 임시 클러스터에서 가짜 CloudWatch Logs 서버를 끄거나 그 오류를 답하게 해서 확인했다. 권한 거부·요청 제한·로그 그룹 없음은 90초 동안 쟀고, 실제 AWS의 응답은 아니다. NotReady가 되는 조건은 Fluent Bit 소스로 확인했다.
 
 - 모든 노드에서 멈춘 것은 로그 그룹의 지표 `IncomingLogEvents`가 끊기는 것으로 안다(아래 "경보 권장"). BFF는 probe 요청(5초·10초마다)도 로그로 남기므로 정상이면 끊기지 않는다.
 - 노드 하나만 막힌 것은 이 지표로 보이지 않는다. 의심되면 두 단계로 확인한다.
   1. Logs Insights에서 BFF 스트림마다 마지막 로그가 도착한 시각을 보고, 떠 있는 BFF Pod의 노드(`kubectl get pods -n tooday -o wide`)와 비교한다. BFF Pod가 없는 노드는 이 방법으로 알 수 없다.
+     지워진 Pod의 스트림도 함께 나오므로, 떠 있는 Pod의 스트림만 본다.
      ```
-     filter @logStream like /^tooday\.bff-/
+     filter @logStream like /^tooday\.bff-.+\.bff$/
      | stats max(@timestamp) as last by @logStream
      | sort last asc
      ```
@@ -499,16 +501,20 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 
 ### 확인한 것과 한계
 
-- **CI 고정**: 로그 그룹의 이름·보관·삭제 보호, 수집기 권한, Pod Identity 연결, 릴리스 버전, 수집기 설정(`config`)과 읽는 폴더를 `deploy/terraform/tests/container_logs.tftest.hcl`이 `terraform test`로 고정한다.
-  `main.tf`가 수집기 역할에 다른 정책 문서를 넘기는 것은 보지 못한다. 역할 모듈이 정책 내용을 출력하지 않기 때문이다.
+- **CI 고정**: 로그 그룹의 이름·클래스·보관·삭제 보호, 수집기 권한, Pod Identity 연결, 릴리스 버전, `fluent-bit-collector-values.yaml`의 값 전체(수집 설정, 읽는 폴더, 우선순위, 뜨는 노드, 자원)를 `deploy/terraform/tests/container_logs.tftest.hcl`이 `terraform test`로 고정한다.
+  두 가지는 보지 못한다. 하나는 `main.tf`가 수집기 역할에 다른 정책 문서를 넘기거나 더하는 것이다. 역할 모듈이 정책 내용을 출력하지 않는다.
+  다른 하나는 `addons.tf`의 릴리스가 `depends_on`으로 Pod Identity 연결을 기다리는 것이다. `terraform test`는 `depends_on`을 읽지 못한다. EKS는 연결이 있는 ServiceAccount의 Pod를 새로 띄울 때 자격 증명 설정을 넣으므로(EKS 사용자 가이드 "How EKS Pod Identity works"), 연결보다 먼저 뜬 수집기 Pod는 다시 띄워야 한다.
   설정한 대로 로그가 모이는지는 CI가 보지 않는다. 쿠버네티스 1.37 임시 클러스터와 가짜 CloudWatch Logs 서버로 한 번 실측했다([T239](../tasks/T239-container-logs-to-cloudwatch.md)). 차트 버전이나 수집기 설정을 바꾸면 다시 실측한다.
 - **실제 AWS에서는 확인하지 못했다.** Pod Identity 자격 증명, IAM 판정, 실제 `PutLogEvents` 응답이 그렇다. 첫 배포 때 런북의 조회 예로 로그가 들어오는지 확인한다.
 - 전송이 막힌 상황은 3분, 노드 하나에 약 680MB까지만 쟀다. 그보다 긴 장애의 동작은 재지 않았다. 막힌 동안 수집기의 메모리 사용량이 한도(256Mi) 가까이 보이는 것은 버퍼 파일의 페이지 캐시 때문이고, 잰 범위에서는 재시작하지 않았다.
+- 디스크 버퍼는 CI 러너의 디스크에서만 쟀다. 노드의 EBS 볼륨처럼 더 느릴 수 있는 디스크에서 버퍼 쓰기가 밀리는 경우는 재지 않았다.
 - 최소 한 번 보내는 방식이라 같은 줄이 두 번 있을 수 있다. 노드가 갑자기 사라지면 아직 보내지 않은 줄을 잃는다.
+- JSON이 아닌 여러 줄 오류(웹의 스택)는 한 줄이 이벤트 하나로 나뉜다. 같은 스트림을 시각 순서로 이어 읽는다.
 - 새 로그 파일은 10초마다 찾는다(`refresh_interval`). 그보다 짧게 살다 지워진 Pod의 로그는 놓칠 수 있다.
 - 노드 하나만 막히거나 버퍼가 넘쳐 로그를 버리는 것을 자동으로 알리는 신호는 없다. 수집기의 지표(`fluentbit_output_retries_total`, `fluentbit_output_dropped_records_total`)에는 나오지만 지금은 지표를 모으는 곳이 없다.
 - 모으지 않는 것: `tooday` 밖의 컨테이너, 노드와 kubelet, `kubectl exec`로 실행한 명령의 출력. 웹은 화면을 준비하다 난 오류를 찍지 않는 경우가 있어, 500이 났어도 로그가 없을 수 있다.
 - 클러스터에서 `tooday`에 Pod를 띄울 수 있는 사람은 가짜 줄을 남길 수 있다. 계정에서 보관 기간이나 삭제 보호를 바꿀 권한이 있는 사람은 로그를 일찍 지울 수 있다.
+  삭제 보호가 로그 스트림을 하나씩 지우는 것까지 막는지는 AWS 문서에 분명하지 않다. API 문서(PutLogGroupDeletionProtection)는 "blocks all deletion operations"라고만 적는다.
 - 수집기의 상태·지표 포트(2020)는 클러스터 안에서 열려 있다. 로그 내용은 그 포트로 나가지 않는다.
 - 차트 서명과 수집기 이미지의 다이제스트는 확인하지 않는다.
 
