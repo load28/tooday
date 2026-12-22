@@ -2,9 +2,16 @@ import type { AppRouter } from '@tooday/bff';
 import { acceptRequestId, REQUEST_ID_HEADER } from '@tooday/shared';
 import { TRPCClientError, type TRPCLink } from '@trpc/client';
 import { observable } from '@trpc/server/observable';
+import * as v from 'valibot';
 
 type AppClientError = TRPCClientError<AppRouter>;
-type ErrorTrace = { httpStatus: number | undefined; requestId: string | undefined; causes: string | undefined };
+
+const errorTraceSchema = v.object({
+  httpStatus: v.optional(v.number()),
+  requestId: v.optional(v.string()),
+  causes: v.optional(v.string()),
+});
+type ErrorTrace = v.InferOutput<typeof errorTraceSchema>;
 
 const UNREADABLE_RESPONSE_MESSAGE = 'fetch failed';
 
@@ -23,6 +30,12 @@ function traceOf({ meta, cause }: AppClientError): ErrorTrace {
     requestId: acceptRequestId(response?.headers.get(REQUEST_ID_HEADER) ?? undefined),
     causes: causesOf(cause),
   };
+}
+
+export function errorTraceOf(error: unknown): ErrorTrace {
+  const trace = v.safeParse(errorTraceSchema, error instanceof TRPCClientError ? error.meta : undefined);
+  if (trace.success) return trace.output;
+  return { causes: error instanceof Error ? causesOf(error.cause) : undefined };
 }
 
 export function withoutResponse(error: AppClientError): AppClientError {
