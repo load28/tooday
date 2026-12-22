@@ -56,7 +56,11 @@ describe('local-cluster-version.ts', () => {
     ['뒤 노드에만 이미지가 없다', nodes(image, undefined), `["${image}",null]`],
     ['뒤 노드만 이미지가 다르다', nodes(image, image.replace('.2@', '.3@')), `["${image}","${image.replace('.2@', '.3@')}"]`],
     ['다른 마이너', nodes(image.replace(`v${minor}.`, 'v1.9.')), `["${image.replace(`v${minor}.`, 'v1.9.')}"]`],
-    ['앞부분만 같은 마이너', nodes(image.replace(`v${minor}.`, `v${minor}0.`)), `["${image.replace(`v${minor}.`, `v${minor}0.`)}"]`],
+    [
+      '앞부분만 같은 마이너',
+      nodes(image.replace(`v${minor}.`, `v${minor}0.`)),
+      `["${image.replace(`v${minor}.`, `v${minor}0.`)}"]`,
+    ],
     ['다이제스트 없음', nodes(`kindest/node:v${minor}.2`), `["kindest/node:v${minor}.2"]`],
     ['짧은 다이제스트', nodes(image.slice(0, -1)), `["${image.slice(0, -1)}"]`],
     ['다른 저장소', nodes(`example/${image}`), `["example/${image}"]`],

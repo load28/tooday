@@ -43,6 +43,24 @@ scripts/local-cluster.sh down
   Argo CD는 GitHub의 main을 읽으므로 로컬 변경은 푸시해야 반영된다. 이미지는 `deploy`가 kind에 미리 적재한다.
 - 로컬은 http라 `NODE_ENV=development`로 돈다. 대신 종료 drain·배포 전 마이그레이션·Redis 공유는 운영과 같게 켠다.
 
+필요한 도구는 docker·kind·kubectl·bun이다(`rollout`은 curl도 쓴다). 쿠버네티스 마이너와 metrics-server·Argo CD 버전은 운영 설정을 따른다(T233).
+
+| 구성요소 | 버전의 원천 | 로컬이 쓰는 방법 |
+| --- | --- | --- |
+| 쿠버네티스 | `scripts/ci/pinned-kubernetes-openapi.ts`의 버전(terraform job이 `kubernetes_version` 기본값과 같은지 확인한다) | `deploy/local/kind.yaml`의 노드 이미지. 마이너가 원천과 같아야 한다 |
+| metrics-server | `deploy/terraform/metrics-server-values.yaml`의 `image.tag` | `up`이 이 태그의 릴리스 `components.yaml`을 설치한다 |
+| Argo CD | `deploy/terraform/argocd-values.yaml`의 `global.image.tag` | `argocd`가 이 태그의 `manifests/install.yaml`을 설치한다 |
+
+- 노드 이미지는 kind 릴리스가 만든 것을 다이제스트까지 적는다. 지금 값은 kind v0.33.0의 v1.37.0 이미지다. 모든 노드가 같은 이미지여야 하고,
+  다르거나 원천과 마이너가 다르면 `up`이 아무것도 만들지 않고 멈춘다.
+- 이미 있는 클러스터의 노드 버전이 `kind.yaml`과 다르면 `up`은 아무것도 설치하지 않고 멈춘다. `down`으로 지우고 `up`으로 다시 만든다. 로컬 DB는 클러스터와 함께 사라진다.
+  `deploy`·`argocd`는 노드 버전을 확인하지 않는다.
+- CI checks job의 `scripts/local-cluster.test.ts`는 저장소 값을 읽은 결과와, docker·kind·kubectl을 대역으로 바꿔 돌린 `up`·`deploy`·`argocd`의 설치 주소·종료 코드·임시 파일 정리를 확인한다.
+  실제 클러스터는 띄우지 않는다.
+- 클러스터 구성요소 가운데 운영과 같지 않은 것: 쿠버네티스 패치(노드 이미지는 kind가 만든 패치다), 설치 방법(Helm 차트가 아니라 릴리스 매니페스트), Argo CD의 Dex·Redis 이미지(매니페스트가 정한다).
+  AWS Load Balancer Controller와 External Secrets는 로컬에 없다. 다이제스트로 고정한 것은 노드 이미지뿐이고 매니페스트와 그 안의 이미지는 태그로만 정한다.
+  tfvars·`-var`로 운영의 `kubernetes_version`을 덮으면 로컬은 따라가지 않는다.
+
 확인한 동작(2026-12-05): BFF 3 Pod 중 한 Pod에 연 SSE가 다른 Pod에서 만든 태스크 신호를 받는다(Redis pub/sub).
 롤링 재시작 동안 초당 약 20개 요청 216개 중 실패 0개.
 
@@ -97,12 +115,13 @@ helm 공급자는 `version`이 없으면 저장소의 최신 차트를, `1.2`·`
 - 버전을 올릴 때: 저장소 `index.yaml`에서 프리릴리스가 아닌 버전을 고르고, 그 프로젝트 문서의 쿠버네티스 호환표와 차트 `kubeVersion`이
   `kubernetes_version`(지금 1.37)을 허용하는지 확인한다. 지금 버전을 고른 근거는 [T222](../tasks/T222-helm-release-exact-chart-versions.md)에,
   metrics-server는 [T229](../tasks/T229-metrics-server-0-9-upgrade.md)에 있다.
-- 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 `addons.tf`의 `values` 리터럴로 덮는다.
+- 고른 차트의 appVersion이 그 마이너의 최신 패치보다 낮으면, 아래 세 조건을 모두 확인한 뒤 이미지 태그를 values 파일로 덮는다.
   차트 문서가 이미지 태그 덮어쓰기를 안내하고, appVersion 태그와 덮을 태그 사이의 배포 매니페스트 차이가 이미지(이름·태그)뿐이고, 그 이미지가
   공개 레지스트리에 올라가 있어야 한다. 지금은 metrics-server가 그렇다(차트 3.14.0의 appVersion은 0.9.0, 덮은 태그는 `v0.9.2`).
-  고른 차트의 appVersion이 그 마이너의 최신 패치와 같으면 덮어쓰기와 `tests/chart_versions.tftest.hcl`의 `metrics_server_values_only_pin_image_tag`를 지운다.
+  `addons.tf`는 `deploy/terraform/metrics-server-values.yaml` 하나를 values로 넘기고, 태그는 이 파일에만 적는다. 변수가 아니라 파일의 리터럴이라 tfvars로 덮을 수 없다.
+  고른 차트의 appVersion이 그 마이너의 최신 패치와 같아도 이 파일과 태그는 남긴다. 로컬 클러스터가 이 태그를 읽는다("로컬 분산 환경" 절).
   Argo CD는 아래 "Argo CD 버전" 절의 규칙을 따른다.
-- 위 세 조건과, 차트와 덮은 태그의 마이너가 같은지는 사람이 확인한다. CI(`terraform test`)는 metrics-server의 `values`가 `image.tag` 하나뿐이고
+- 위 세 조건과, 차트와 덮은 태그의 마이너가 같은지는 사람이 확인한다. CI(`terraform test`)는 metrics-server의 `values`가 `metrics-server-values.yaml`과 같고 `image.tag` 하나뿐이며
   그 태그가 `v<주>.<부>.<패치>` 꼴이며 `set`·`set_list`·`set_sensitive`가 null인지만 본다. `set_wo`와 `postrender`는 아래 "Argo CD 지원 기간" 절과 같은 이유로 확인하지 않는다.
 
 ### Argo CD 버전 (T224·T228)
@@ -242,7 +261,12 @@ tfvars로 덮어쓴 버전, 노드 그룹 버전, 애드온·차트의 쿠버네
    지금 공급자 3.3.0은 Helm 3.20.2를 담아(terraform-provider-helm v3.3.0 `go.mod`) 범위가 1.32~1.35이고 1.37은 범위 밖이라, 실측 결과를 [T230](../tasks/T230-kubernetes-1-37-upgrade.md)에 남겼다.
    클러스터 버전을 범위에 넣는 공급자 릴리스가 나오면 lock을 올린다. 이 조건은 CI가 아니라 사람이 확인한다.
 
-버전을 바꾸는 PR은 `variables.tf` 기본값과 `scripts/ci/pinned-kubernetes-openapi.ts`(버전·그 마이너의 프리릴리스 아닌 최신 태그·그 태그의 `api__v1_openapi.json` sha256)를 함께 바꾼다.
+버전을 바꾸는 PR은 다음 셋을 함께 바꾼다.
+
+- `variables.tf` 기본값
+- `scripts/ci/pinned-kubernetes-openapi.ts`: 버전·그 마이너의 프리릴리스 아닌 최신 태그·그 태그의 `api__v1_openapi.json` sha256
+- `deploy/local/kind.yaml`의 노드 이미지: kind 릴리스 노트에 있는 그 마이너의 이미지를 다이제스트까지. 마이너가 다르면 로컬 클러스터 테스트가 실패한다("로컬 분산 환경" 절)
+
 CI 테스트의 버전 문자열은 이 고정 파일에서 읽으므로 따로 고치지 않는다. 이 문서의 "지금" 값은 함께 고친다.
 사이 마이너(지금 버전 다음부터 목표까지)마다 EKS 사용자 가이드 "Review release notes for Kubernetes versions on standard support"(awsdocs `latest/ug/versioning/kubernetes-versions-standard.adoc`)의
 중요 변경과 쿠버네티스 "Deprecated API Migration Guide"의 제거 API를 읽고 매니페스트·노드 설정을 대조한다.
@@ -265,7 +289,7 @@ terraform apply   # 기본값 1.37
 - 각 단계 뒤 다음으로 가기 전에 클러스터 버전과 노드 그룹 버전이 그 단계 값인지, 관리형 애드온이 모두 `ACTIVE`인지, Argo CD 애플리케이션이 `Synced`·`Healthy`인지 확인한다.
 - 제어 평면은 올린 뒤 7일 안에 이전 버전으로 되돌릴 수 있다(같은 가이드 23행).
 
-CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마의 버전과 같은지(T223 바인딩), 그 버전이 설치하는 Argo CD 태그의 Tested versions에 있는지(조건 2, "Argo CD 릴리스 원문과 버전 맞춤" 절)만 확인한다.
+CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마의 버전과 같은지(T223 바인딩), `kind.yaml` 노드 이미지의 마이너가 그 버전과 같은지("로컬 분산 환경" 절), 그 버전이 설치하는 Argo CD 태그의 Tested versions에 있는지(조건 2, "Argo CD 릴리스 원문과 버전 맞춤" 절)만 확인한다.
 조건 3의 호환, 조건 4의 Helm 지원 범위, 조건을 만족하는 더 새 마이너가 있는지, tfvars·`-var`로 준 버전, 이미 만든 클러스터의 실제 버전과 한 단계씩 올렸는지는 확인하지 않는다.
 
 ## BFF Pod 종료 시간 (T209)
