@@ -22,7 +22,7 @@ describe('scripts 타입 검사의 범위와 규칙', () => {
 
   test('파일 전체의 검사를 끄는 주석이 없다', () => {
     const unchecked = typeScriptFiles.filter((file) =>
-      /^\s*\/\/\/?\s*@ts-nocheck/m.test(readFileSync(join(import.meta.dir, file), 'utf8')),
+      /\/\/\/?\s*@ts-nocheck/i.test(readFileSync(join(import.meta.dir, file), 'utf8')),
     );
     expect(unchecked).toEqual([]);
   });
