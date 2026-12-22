@@ -184,7 +184,7 @@ const stages: readonly Stage[] = [
       const { stdout, stderr } = docker(['logs', web.name]);
       return {
         saw: `ssr_route_failed 1줄(/_public), 웹 ${describeExit(exitCode)}`,
-        errors: routeFailureErrors(`${stdout}\n${stderr}`, ['/_public']),
+        errors: [...exitErrors(exitCode), ...routeFailureErrors(`${stdout}\n${stderr}`, ['/_public'])],
       };
     },
   },
