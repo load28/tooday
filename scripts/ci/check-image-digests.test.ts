@@ -16,7 +16,7 @@ const accept = 'application/vnd.oci.image.index.v1+json, application/vnd.docker.
 const sha256Of = (content: string): string => createHash('sha256').update(content).digest('hex');
 
 const registry = join(workDir, 'registry.ts');
-writeFileSync(registry, 'globalThis.fetch = async (url, { headers }) => new Response(`${url} ${headers.Accept}`);\n');
+writeFileSync(registry, 'globalThis.fetch = async (url, { headers }) => new Response(url + " " + headers.Accept);\n');
 const limited = join(workDir, 'limited.ts');
 writeFileSync(limited, 'globalThis.fetch = async () => new Response("", { status: 429 });\n');
 const cutOff = join(workDir, 'cut-off.ts');
