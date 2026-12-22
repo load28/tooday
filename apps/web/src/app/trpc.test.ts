@@ -1,5 +1,10 @@
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
+import { retryIdempotent } from '@/app/idempotent-retry';
+import { BFF_REQUEST_TIMEOUT_MS, createTrpc, RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
+
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
 function mockFetch(status: number) {
   const fetchMock = vi.fn(async () => new Response(null, { status }));
@@ -96,5 +101,136 @@ describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)'
   it('403은 세션 상실(false)', async () => {
     mockFetch(403);
     await expect(refreshSession()).resolves.toBe(false);
+  });
+});
+
+describe('BFF 요청의 응답 상한 (T260)', () => {
+  const servers: Server[] = [];
+
+  async function startBff(...answers: RequestListener[]) {
+    const handler = vi.fn<RequestListener>();
+    for (const answer of answers) handler.mockImplementationOnce(answer);
+    const server = createServer(handler);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    vi.stubEnv('BFF_INTERNAL_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const received = (count: number) => vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(count));
+    return { received };
+  }
+
+  function controlDeadlines() {
+    const deadlines: AbortController[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const deadline = new AbortController();
+      deadlines.push(deadline);
+      return deadline.signal;
+    });
+    const expire = (request: number) => deadlines[request - 1]?.abort(new DOMException('timed out', 'TimeoutError'));
+    return { timeout, expire };
+  }
+
+  const noAnswer: RequestListener = () => {};
+  const respond =
+    (status: number, body: string): RequestListener =>
+    (_request, response) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(body);
+    };
+  const unauthorized = respond(
+    401,
+    JSON.stringify({
+      error: { message: '로그인이 필요합니다.', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } },
+    }),
+  );
+  const refreshed = respond(200, '{"result":{"data":{"ok":true}}}');
+
+  const sessionLost = vi.fn();
+  const readChanges = () => {
+    const { rpc, onSessionLost } = createTrpc();
+    onSessionLost(sessionLost);
+    return rpc.task.changes.query({ cursor: 0 }, { signal: new AbortController().signal }).catch((error: unknown) => error);
+  };
+
+  afterEach(async () => {
+    sessionLost.mockReset();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const server of servers.splice(0)) {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('BFF가 답하지 않으면 상한에서 끝낸다', async () => {
+    const { timeout, expire } = controlDeadlines();
+    const { received } = await startBff(noAnswer);
+    const failure = readChanges();
+    await received(1);
+    expire(1);
+    expect(await failure).toMatchObject({ meta: { httpStatus: undefined, causes: 'TimeoutError' } });
+    expect(timeout).toHaveBeenCalledWith(BFF_REQUEST_TIMEOUT_MS);
+  });
+
+  it('BFF가 본문을 끝내지 않아도 상한에서 끝낸다', async () => {
+    const { expire } = controlDeadlines();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await startBff((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.write('{');
+    });
+    const failure = readChanges();
+    await vi.waitFor(async () => expect(await fetchSpy.mock.results[0]?.value).toHaveProperty('bodyUsed', true));
+    expire(1);
+    expect(await failure).toMatchObject({ meta: { httpStatus: 200, causes: 'TimeoutError' } });
+  });
+
+  it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고, 모두 쿠키를 싣는다', async () => {
+    const { timeout, expire } = controlDeadlines();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const { received } = await startBff(unauthorized, refreshed, noAnswer);
+    const failure = readChanges();
+    await received(3);
+    expire(3);
+    expect(await failure).toMatchObject({ meta: { httpStatus: undefined, causes: 'TimeoutError' } });
+    expect(timeout.mock.calls).toEqual([[BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS]]);
+    expect(fetchSpy.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'include', 'include']);
+  });
+
+  it('갱신이 상한을 넘기면 세션 상실이 아니라 RefreshUnavailableError이고, 다음 갱신은 다시 보낸다', async () => {
+    const { expire } = controlDeadlines();
+    const { received } = await startBff(noAnswer, refreshed);
+    const failure = refreshSession().catch((error: unknown) => error);
+    await received(1);
+    expire(1);
+    expect(await failure).toBeInstanceOf(RefreshUnavailableError);
+    await expect(refreshSession()).resolves.toBe(true);
+    await received(2);
+  });
+
+  it('상한에서 끝난 멱등 쓰기는 다시 보내 성공 값을 받는다', async () => {
+    const { expire } = controlDeadlines();
+    const { received } = await startBff(noAnswer, respond(200, '{"result":{"data":{"syncSeq":7}}}'));
+    const { rpc } = createTrpc();
+    const created = retryIdempotent(() => rpc.task.createProject.mutate({ name: '앱', color: 'blue' }), { baseDelayMs: 1 });
+    await received(1);
+    expire(1);
+    await expect(created).resolves.toEqual({ syncSeq: 7 });
+  });
+
+  it('갱신이 거절되면 세션 상실을 알리고 처음 받은 401을 돌려준다', async () => {
+    await startBff(unauthorized, unauthorized);
+    expect(await readChanges()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401, causes: undefined } });
+    expect(sessionLost).toHaveBeenCalledTimes(1);
+  });
+
+  it('갱신을 기다리는 사이 첫 요청의 상한이 지나도 세션을 끝내지 않고 처음 받은 401을 돌려준다', async () => {
+    const { expire } = controlDeadlines();
+    const { received } = await startBff(unauthorized, noAnswer);
+    const failure = readChanges();
+    await received(2);
+    expire(1);
+    expire(2);
+    expect(await failure).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401, causes: undefined } });
+    expect(sessionLost).not.toHaveBeenCalled();
   });
 });
