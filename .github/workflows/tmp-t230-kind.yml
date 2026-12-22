@@ -1,0 +1,142 @@
+name: tmp T230 kind 1.37
+
+on:
+  push:
+    branches: [t230-kubernetes-1-37-8zs520]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      KIND_VERSION: 0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      KUSTOMIZE_VERSION: 5.8.3
+      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+      CHECKPOINT_DISABLE: '1'
+      TF_IN_AUTOMATION: '1'
+      TF_VAR_web_origin: https://web.example.com
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          sudo install -m 0755 kind /usr/local/bin/kind
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+          curl -sSfL -o kustomize.tar.gz "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          echo "${KUSTOMIZE_SHA256}  kustomize.tar.gz" | sha256sum -c -
+          tar -xzf kustomize.tar.gz kustomize
+          sudo install -m 0755 kustomize /usr/local/bin/kustomize
+
+      - name: Create cluster
+        run: |
+          kind create cluster --image "$NODE_IMAGE" --wait 180s
+          kubectl version
+          kubectl get nodes -o wide
+
+      - name: Prepare Terraform (repository addons.tf, stubbed AWS modules)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tf/stub"
+          cp deploy/terraform/addons.tf deploy/terraform/variables.tf deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/tf/"
+          cp tmp-t230/stub.tf tmp-t230/kind_override.tf "$RUNNER_TEMP/tf/"
+          cp tmp-t230/stub_module.tf "$RUNNER_TEMP/tf/stub/main.tf"
+          awk '/^provider "registry.terraform.io\/hashicorp\/helm"/{p=1} p{print} p&&/^}/{exit}' deploy/terraform/.terraform.lock.hcl > "$RUNNER_TEMP/tf/.terraform.lock.hcl"
+          cd "$RUNNER_TEMP/tf"
+          terraform init -lockfile=readonly -input=false -no-color
+          terraform version
+          terraform validate -no-color
+
+      - name: Install ESO, metrics-server, Argo CD
+        working-directory: ${{ runner.temp }}/tf
+        run: terraform apply -auto-approve -input=false -no-color -var install_lbc=false -var metrics_server_replicas=1
+
+      - name: Pods Ready
+        run: |
+          for ns in external-secrets argocd; do
+            kubectl wait -n "$ns" --for=condition=Ready pod --all --field-selector=status.phase!=Succeeded --timeout=180s
+          done
+          kubectl wait -n kube-system --for=condition=Ready pod -l app.kubernetes.io/name=metrics-server --timeout=180s
+          kubectl get pods -A -o wide
+          kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.spec.containers[*].image}{"\n"}{end}' | sort -u
+
+      - name: Metrics API
+        run: |
+          kubectl api-versions | grep metrics.k8s.io
+          for _ in $(seq 1 30); do
+            count="$(kubectl get --raw /apis/metrics.k8s.io/v1beta1/pods | jq '.items | length')"
+            [ "$count" -gt 0 ] && break
+            sleep 5
+          done
+          echo "pods with metrics: $count"
+          [ "$count" -gt 0 ]
+          kubectl get --raw /apis/metrics.k8s.io/v1beta1/pods | jq -c '.items[0]'
+
+      - name: Second plan has no changes
+        working-directory: ${{ runner.temp }}/tf
+        run: terraform plan -detailed-exitcode -input=false -no-color -var install_lbc=false -var metrics_server_replicas=1
+
+      - name: Upgrade in place (metrics-server replicas 1 to 2)
+        working-directory: ${{ runner.temp }}/tf
+        run: |
+          terraform apply -auto-approve -input=false -no-color -var install_lbc=false -var metrics_server_replicas=2
+          kubectl -n kube-system get deployment metrics-server
+          [ "$(kubectl -n kube-system get deployment metrics-server -o jsonpath='{.status.readyReplicas}')" = 2 ]
+          kubectl -n kube-system get secret -l owner=helm,name=metrics-server
+          terraform plan -detailed-exitcode -input=false -no-color -var install_lbc=false -var metrics_server_replicas=2
+
+      - name: Production render, server-side dry run
+        run: |
+          kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
+          sed -i \
+            -e 's|<ACM_CERTIFICATE_ARN>|arn:aws:acm:ap-northeast-2:123456789012:certificate/00000000-0000-0000-0000-000000000000|g' \
+            -e 's|<ALB_ACCESS_LOG_BUCKET>|tooday-alb-access-logs|g' \
+            -e 's|<WEB_HOST>|web.example.com|g' \
+            -e 's|<API_HOST>|api.example.com|g' \
+            -e 's|<ACCOUNT_ID>|123456789012|g' \
+            -e 's|<REGION>|ap-northeast-2|g' \
+            -e 's|<VPC_CIDR>|10.0.0.0/16|g' \
+            "$RUNNER_TEMP/production.yaml"
+          if grep -nE '<[A-Z_]+>' "$RUNNER_TEMP/production.yaml"; then exit 1; fi
+          kubectl create namespace tooday
+          kubectl apply --server-side --dry-run=server --validate=strict -f "$RUNNER_TEMP/production.yaml"
+
+      - name: ephemeralContainers rejection per kind
+        run: python3 tmp-t230/ephemeral.py
+
+      - name: Install AWS Load Balancer Controller
+        working-directory: ${{ runner.temp }}/tf
+        run: |
+          terraform apply -auto-approve -input=false -no-color -var install_lbc=true -var metrics_server_replicas=2
+          terraform plan -detailed-exitcode -input=false -no-color -var install_lbc=true -var metrics_server_replicas=2
+          kubectl -n kube-system get deployment,service,serviceaccount -l app.kubernetes.io/name=aws-load-balancer-controller
+          kubectl get validatingwebhookconfiguration,mutatingwebhookconfiguration
+          kubectl get crd | grep -E 'elbv2|gateway|aga' || true
+          kubectl get ingressclass
+
+      - name: LBC pods
+        run: |
+          sleep 20
+          kubectl -n kube-system get pods -l app.kubernetes.io/name=aws-load-balancer-controller
+          kubectl -n kube-system logs -l app.kubernetes.io/name=aws-load-balancer-controller --tail=20 || true
+
+      - name: Releases and warnings
+        working-directory: ${{ runner.temp }}/tf
+        run: |
+          terraform show -json | jq -r '.values.root_module.resources[] | select(.type=="helm_release") | [.values.name, .values.version, .values.status, (.values.metadata.revision|tostring), .values.metadata.app_version] | @tsv'
+          kubectl get --raw /metrics | grep '^apiserver_requested_deprecated_apis' || echo 'no deprecated API requests'
