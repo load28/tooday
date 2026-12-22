@@ -24,7 +24,9 @@ const run = (args: readonly string[], env: Record<string, string> = {}) => {
 test.each([[[]], [['values.yaml']], [['values.yaml', toolVersions]]])('인자 %j가 모자라면 오류', (args) => {
   expect(run(args)).toEqual({
     exitCode: 1,
-    lines: ['::error::Argo CD values 파일 경로, 받은 도구 버전 파일을 저장할 경로, 받은 Tested versions 문서를 저장할 경로를 인자로 준다'],
+    lines: [
+      '::error::Argo CD values 파일 경로, 받은 도구 버전 파일을 저장할 경로, 받은 Tested versions 문서를 저장할 경로를 인자로 준다',
+    ],
   });
 });
 
@@ -32,9 +34,7 @@ test('values 파일의 태그가 틀리면 받지 않고 그 파일을 붙여 �
   const values = fileOf('bad-values.yaml', 'global:\n  image:\n    tag: latest\n');
   expect(run([values, toolVersions, testedVersions])).toEqual({
     exitCode: 1,
-    lines: [
-      `::error::${values}: global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: "latest")`,
-    ],
+    lines: [`::error::${values}: global.image.tag가 v<주>.<부>.<패치> 꼴의 정확한 Argo CD 릴리스 태그여야 한다(지금: "latest")`],
   });
 });
 

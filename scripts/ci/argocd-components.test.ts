@@ -129,21 +129,16 @@ describe('kustomizeResult', () => {
     });
   });
 
-  test.each([
-    ['v5.7.0'],
-    ['v5.8.30'],
-    ['v5.8'],
-    ['5.8.3'],
-    ['v5.8.3 '],
-    ['{Version:kustomize/v5.8.3}'],
-    [''],
-  ])('kustomize version 출력 %j는 오류', (rendererVersion) => {
-    expect(kustomizeResult(toolVersions, '원문', rendererVersion)).toEqual({
-      error:
-        `CI가 렌더에 쓰는 kustomize version 출력이 정확히 "v5.8.3"이어야 한다(지금: ${JSON.stringify(rendererVersion)}, 원문) — ` +
-        '.github/workflows/test.yml의 KUSTOMIZE_VERSION과 KUSTOMIZE_SHA256을 그 버전의 값으로 바꾼다',
-    });
-  });
+  test.each([['v5.7.0'], ['v5.8.30'], ['v5.8'], ['5.8.3'], ['v5.8.3 '], ['{Version:kustomize/v5.8.3}'], ['']])(
+    'kustomize version 출력 %j는 오류',
+    (rendererVersion) => {
+      expect(kustomizeResult(toolVersions, '원문', rendererVersion)).toEqual({
+        error:
+          `CI가 렌더에 쓰는 kustomize version 출력이 정확히 "v5.8.3"이어야 한다(지금: ${JSON.stringify(rendererVersion)}, 원문) — ` +
+          '.github/workflows/test.yml의 KUSTOMIZE_VERSION과 KUSTOMIZE_SHA256을 그 버전의 값으로 바꾼다',
+      });
+    },
+  );
 
   test('원문에서 버전을 읽지 못하면 출처를 붙여 판정하지 않는다', () => {
     const read = readKustomizeVersion('');
