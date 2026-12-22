@@ -22,39 +22,6 @@ env:
   CHECKPOINT_DISABLE: '1'
 
 jobs:
-  kind:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [refused-denied, refused-throttled, refused-nogroup]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o kind "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
-          echo "${KIND_SHA256}  kind" | sha256sum -c -
-          sudo install -m 0755 kind /usr/local/bin/kind
-          kind create cluster --image "$NODE_IMAGE" --wait 180s
-          kubectl version; helm version; yq --version; node --version
-      - run: node scripts/tmp-t239-review/kind.mjs ${{ matrix.part }}
-
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: |
-          V=deploy/terraform/fluent-bit-collector-values.yaml
-          render() { helm template fluent-bit-collector oci://ghcr.io/fluent/helm-charts/fluent-bit-collector --version 1.2.1 -n kube-system -f "$1"; }
-          render "$V" > /tmp/base.yaml
-          cat /tmp/base.yaml
-          printf 'automountServiceAccountToken: true\nsecurityContext:\n  privileged: true\n  allowPrivilegeEscalation: true\n  readOnlyRootFilesystem: false\n' | cat "$V" - > /tmp/mutated-values.yaml
-          render /tmp/mutated-values.yaml > /tmp/mutated.yaml
-          echo ==== DIFF
-          diff /tmp/base.yaml /tmp/mutated.yaml || true
-
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 20
