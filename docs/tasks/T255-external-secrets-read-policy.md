@@ -1,0 +1,93 @@
+# T255 — External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다
+
+- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 생성: 2026-12-22
+- 완료: -
+
+## 배경
+
+External Secrets가 쓰는 AWS 역할의 정책을 `terraform-aws-modules/eks-pod-identity` 2.12.0의 기본값이 만든다(`deploy/terraform/main.tf`의 `external_secrets_identity`). 정책이 우리 코드에 보이지 않고, 필요한 것보다 넓다.
+
+- 실제 정책에는 모든 키의 `kms:Decrypt`, 모든 자원의 `secretsmanager:ListSecrets`·`BatchGetSecretValue`와 `ssm:DescribeParameters`가 있다(87회차 CI 실행 51055151353의 계획에서 읽었다). KMS는 키 정책도 함께 보므로 이 권한만으로 모든 키가 풀리지는 않는다.
+- 읽을 비밀을 빠뜨리거나 `*`로 넓혀도 `terraform test`가 모두 통과한다. T253이 살아남은 변이로 적었고 `docs/operations/deployment.md`도 CI가 보지 않는다고 적었다.
+- 이 역할은 클러스터 안에서 두 비밀을 읽는 하나뿐인 AWS 역할이라 가장 좁아야 한다.
+
+### External Secrets가 부르는 API
+
+고정한 차트 3.0.0(앱 v3.0.0, 커밋 `64eaa86d7dbd`)의 `providers/v1/aws/secretsmanager/secretsmanager.go`를 읽었다.
+
+| 우리 설정 | 부르는 길 | API |
+| --- | --- | --- |
+| `dataFrom.extract` | `GetSecretMap` → `GetSecret` → `fetch` → `constructSecretValue` | `GetSecretValue` 하나 |
+| ClusterSecretStore의 상태 확인 | `Validate` | 자격 증명만 얻는다. Secrets Manager를 부르지 않는다 |
+
+`DescribeSecret`은 읽을 때 `metadataPolicy: Fetch`에서만, `ListSecrets`와 `BatchGetSecretValue`는 `dataFrom.find`에서만, `GetResourcePolicy`는 `PushSecret`에서만 부른다. 우리는 셋 다 쓰지 않는다.
+External Secrets 문서의 예시 정책은 모든 기능을 위한 것이라 이보다 넓다.
+
+### AWS 문서
+
+- [GetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html): "Required permissions: `secretsmanager:GetSecretValue`. If the secret is encrypted using a customer-managed key instead of the AWS managed key `aws/secretsmanager`, then you also need `kms:Decrypt` permissions for that key." 우리 비밀은 `kms_key_id`가 없어 관리형 키를 쓴다.
+- [EKS Pod Identity 역할](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-role.html): 신뢰 정책은 `pods.eks.amazonaws.com`에 `sts:AssumeRole`과 `sts:TagSession`을 허용한다.
+
+## 작업 내용
+
+목적 하나: External Secrets의 역할이 할 수 있는 일을 두 비밀의 `GetSecretValue`로 좁히고, 그 정책 전체를 CI가 보게 한다.
+
+1. `external-secrets.tf`(새): 네임스페이스와 ServiceAccount의 이름, 신뢰 정책, 읽기 정책, 역할, Pod Identity 연결.
+2. `main.tf`: `module "external_secrets_identity"`를 지운다.
+3. `addons.tf`: 이름 둘을 1에서 읽고, 릴리스가 정책과 연결을 기다린다.
+4. `tests/external_secrets.tftest.hcl`(새): 정책의 문장 전체를 production overlay의 ExternalSecret이 읽는 비밀의 ARN과 비교한다. 정책이 붙는 역할, 신뢰 정책, 연결, 차트가 만드는 ServiceAccount도 본다.
+   `target`에 역할과 정책을 적지 않는다. 릴리스의 `depends_on`에서 하나만 빠져도 그 자원이 만들어지지 않아 실패한다.
+5. `tests/chart_versions.tftest.hcl`: 지운 모듈의 대역을 뺀다.
+6. `docs/operations/deployment.md`: "External Secrets의 AWS 권한" 절.
+
+| 안 | 판정 |
+| --- | --- |
+| **역할, 정책, 연결을 루트에 직접 쓴다** | **고름.** 붙는 정책까지 `terraform test`가 본다. 모듈의 기본 정책이 다시 켜질 자리가 없다 |
+| 모듈에 우리 정책 문서를 넘긴다(로그 수집기의 방식) | 모듈이 정책의 내용을 출력하지 않아, 다른 문서를 넘기거나 기본 정책을 함께 켜도 테스트가 모른다 |
+| 모듈을 두고 `terraform test -json -verbose`를 읽는 스크립트 | 보이기는 하지만 넓은 권한이 그대로다 |
+| 이름 앞부분(`tooday/*`)으로 허용 | 새 비밀이 말없이 열린다 |
+
+비밀의 이름과 값, ExternalSecret, 차트 버전, 다른 두 역할(ALB 컨트롤러, 로그 수집기), 워크플로는 바꾸지 않는다.
+
+### 설계와 다른 점
+
+- 차트가 받는 값은 ServiceAccount의 이름만이 아니라 전체를 비교하고, `set` 계열이 비어 있는지도 본다. 이름만 보면 `create = false`나 `set`으로 덮은 이름을 놓친다. 다른 릴리스의 테스트도 `set`을 이렇게 본다.
+- 신뢰 정책의 `Action`은 집합으로 비교한다. 공급자가 순서를 바꿔 적는다.
+- overlay에만 비밀을 더하면 시안은 `Invalid index`로 끝났다. 모르는 이름을 그대로 비교에 넣어 우리 문구로 실패하게 했다.
+
+## 한계
+
+- 좁힌 정책으로 진짜 비밀을 읽어 보지 않았다. AWS가 있어야 한다. 근거는 고정한 버전의 소스와 AWS 문서다. 첫 배포에서 두 ExternalSecret이 Ready인지 본다.
+- 이 역할에 다른 자원으로 정책을 하나 더 붙이면 CI가 모른다. `terraform test`는 이름을 적은 자원만 볼 수 있다. 공급자에는 역할의 정책을 목록으로 묶는 `aws_iam_role_policies_exclusive`와 `aws_iam_role_policy_attachments_exclusive`가 있다. 이 자원은 더 붙는 것을 막지 않고 apply할 때 목록에 없는 정책을 떼어 낸다. CI가 놓치는 것은 그대로이고 다른 두 역할에도 같은 문제가 있어 여기서는 넣지 않았다.
+- 비교하는 overlay는 `external-secret.yaml` 파일 하나다. 다른 파일에 ExternalSecret을 더하면 이 테스트는 모르고, 배포가 웨이브 -1에서 멈춘다.
+- 같은 네임스페이스에서 External Secrets의 ServiceAccount로 Pod를 띄울 수 있는 사람은 두 비밀을 읽는다.
+- 이미 배포한 환경이 있다면 자원의 주소가 바뀌어 역할과 연결을 새로 만든다. 한 ServiceAccount의 연결은 하나뿐이라 옛것을 지우기 전에 만들면 실패할 수 있고, 그때는 `terraform state mv`로 옮긴다. 배포한 환경이 없어 돌려 보지 않았고 `moved`도 넣지 않았다.
+
+## 완료 기준
+
+- [ ] 정책은 문장 하나이고, 동작은 `secretsmanager:GetSecretValue`, 대상은 두 비밀의 ARN뿐이다
+- [ ] overlay가 읽는 비밀과 정책이 허용하는 비밀이 다르면 `terraform test`가 실패한다
+- [ ] 역할은 EKS Pod Identity만 맡을 수 있고, 연결은 차트가 만드는 ServiceAccount를 가리킨다
+- [ ] terraform fmt·validate·test, TFLint, 모듈 검사 셋이 통과한다
+- [ ] 변이를 실측한다(살아남은 것은 이유를 적는다)
+- [ ] 임시 커밋 되돌림
+
+## 대화 기록
+
+> **사용자**: 한 회차르루더 해보자
+
+> **사용자**: 주간한도 85프로까지 회차를 계속해라
+
+> **Claude(코디네이터, 설계 전달)**: tooday(github.com/load28/tooday) 88회차 개선의 PR2, T255 "External Secrets의 AWS 권한을 두 비밀 읽기로 좁힌다"의 개발을 맡습니다. PR 하나를 열고 CI가 초록인 것을 확인한 뒤 멈춥니다. 리뷰와 머지는 별도 세션이 합니다. [중략]
+>
+> - "개발에게 넘길 확인 사항" 전부(신뢰 정책의 Action은 집합으로 비교 등).
+> - 시안은 fmt, validate, test까지만 통과했습니다. TFLint와 Terraform 모듈 검사는 여기서 처음 돕니다.
+> - main에서 "재지 않음"인 변이 가운데 CI에서 잴 수 있는 것, 그리고 같은 역할에 정책을 하나 더 붙이는 변이를 잡을 길이 있는지.
+> - 진짜 AWS에서 확인하지 않았다는 한계를 문서에 적습니다. [중략]
+
+> **Claude(개발)**: 설계에 동의합니다. 역할, 정책, 연결을 루트에 직접 쓰고 정책의 문장 전체를 overlay가 읽는 비밀과 비교하는 구조를 그대로 구현합니다. 테스트는 차트가 받는 값 전체와 `set` 계열까지 보도록 넓힙니다.
+
+## 작업 로그
+
+- 2026-12-22: 태스크 문서를 만들고 구현했다.
