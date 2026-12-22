@@ -178,7 +178,7 @@ describe('CI 연결', () => {
   });
 });
 
-describe('운영 매니페스트(deploy/k8s/base)', () => {
+describe('운영 매니페스트(deploy/k8s)', () => {
   const podOf = (file: string, kind: string, name: string, image: string) => {
     const resource = readResources(join(repo, 'deploy/k8s/base', file)).find(
       (candidate) => candidate.kind === kind && metadataOf(candidate).name === name,
@@ -227,6 +227,40 @@ describe('운영 매니페스트(deploy/k8s/base)', () => {
     expect(ports).toEqual([{ name: 'http', containerPort: server.port }]);
     expect(fields(container.readinessProbe)?.httpGet).toEqual({ path: server.readyPath, port: 'http' });
     expect(spec.terminationGracePeriodSeconds).toBe(server.stopTimeoutSeconds);
+  });
+
+  test('앱은 앱의 비밀만, 마이그레이션 Job은 소유자의 비밀과 앱의 DB 주소만 받는다', () => {
+    const environmentOf = ({ container: { env, envFrom } }: { container: Fields }) => ({ env, envFrom });
+    expect(environmentOf(bff)).toEqual({
+      env: undefined,
+      envFrom: [{ configMapRef: { name: 'bff-config' } }, { secretRef: { name: 'bff-secrets' } }],
+    });
+    expect(environmentOf(migrate)).toEqual({
+      env: [{ name: 'APP_DATABASE_URL', valueFrom: { secretKeyRef: { name: 'bff-secrets', key: 'DATABASE_URL' } } }],
+      envFrom: [{ configMapRef: { name: 'bff-config' } }, { secretRef: { name: 'bff-migrate-secrets' } }],
+    });
+  });
+
+  test('운영의 비밀마다 Secrets Manager의 이름이 정해져 있다', () => {
+    const secrets = readResources(join(repo, 'deploy/k8s/overlays/production/external-secret.yaml')).map(({ spec }) => {
+      const { target, data, dataFrom } = fields(spec) ?? {};
+      return { name: fields(target)?.name, data, dataFrom };
+    });
+    expect(secrets).toEqual([
+      { name: 'bff-secrets', data: undefined, dataFrom: [{ extract: { key: 'tooday/production/bff' } }] },
+      { name: 'bff-migrate-secrets', data: undefined, dataFrom: [{ extract: { key: 'tooday/production/bff-migrate' } }] },
+    ]);
+  });
+
+  test('로컬 클러스터도 같은 두 비밀로 앱과 소유자의 계정을 나눈다', () => {
+    const [kustomization = {}] = readResources(join(repo, 'deploy/k8s/overlays/local/kustomization.yaml'));
+    expect(kustomization.secretGenerator).toEqual([
+      {
+        name: 'bff-secrets',
+        literals: ['DATABASE_URL=postgres://tooday_app_1:tooday@postgres:5432/tooday', 'REDIS_URL=redis://redis:6379'],
+      },
+      { name: 'bff-migrate-secrets', literals: ['DATABASE_URL=postgres://tooday:tooday@postgres:5432/tooday'] },
+    ]);
   });
 
   test('마이그레이션은 Job의 명령을, 서버는 이미지의 기본 명령을 쓴다', () => {

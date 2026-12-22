@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import { sql } from 'kysely';
+import pg from 'pg';
+import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 async function runMigrate(env: Record<string, string>) {
-  const { DATABASE_URL: _inheritedUrl, BFF_LOG_FORMAT: _inheritedFormat, ...base } = process.env;
+  const { DATABASE_URL: _url, APP_DATABASE_URL: _appUrl, BFF_LOG_FORMAT: _format, ...base } = process.env;
   const child = Bun.spawn(['bun', 'src/migrate.ts'], {
     cwd: `${import.meta.dir}/..`,
     env: { ...base, ...env },
@@ -41,6 +44,78 @@ describe('마이그레이션 진입점 — 로거를 만든 뒤 설정 오류', 
       message: 'process_fatal_error',
       field_message: 'DATABASE_URL은 프로덕션에서 필수다 (미설정 시 개발용 로컬 DB로 붙는 것을 막는다).',
     });
+  });
+});
+
+describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () => {
+  it('프로덕션에서 APP_DATABASE_URL이 없으면 DB에 붙기 전에 1로 끝난다', async () => {
+    const { exitCode, lines } = await runMigrate({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:1/tooday',
+    });
+
+    expect(exitCode).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      level: 'error',
+      message: 'process_fatal_error',
+      field_message: 'APP_DATABASE_URL은 프로덕션에서 필수다 (마이그레이션이 앱의 로그인 계정을 만든다).',
+    });
+  });
+
+  it('마이그레이션 뒤에 계정을 만들고 이름만 남기며, 앱은 그 주소로 붙는다', async () => {
+    const db = await ownerDatabase();
+    const user = `tooday_job_${crypto.randomUUID().replaceAll('-', '')}`;
+    const appUrl = new URL(pgTestUrl);
+    appUrl.username = user;
+    appUrl.password = crypto.randomUUID();
+    try {
+      const { exitCode, lines } = await runMigrate({
+        NODE_ENV: 'production',
+        DATABASE_URL: pgTestUrl,
+        APP_DATABASE_URL: appUrl.toString(),
+      });
+
+      expect(exitCode).toBe(0);
+      expect(lines.map((line) => JSON.parse(line))).toEqual([
+        expect.objectContaining({ level: 'info', message: 'migrations_applied', applied: [] }),
+        expect.objectContaining({ level: 'info', message: 'app_login_ready', user }),
+      ]);
+      expect(lines.filter((line) => line.includes(appUrl.password))).toEqual([]);
+
+      const client = new pg.Client({ connectionString: appUrl.toString() });
+      await client.connect();
+      try {
+        expect((await client.query('select current_user as name')).rows).toEqual([{ name: user }]);
+      } finally {
+        await client.end();
+      }
+    } finally {
+      await sql`drop role if exists ${sql.id(user)}`.execute(db);
+    }
+  });
+
+  it('넓은 계정이면 migrations_failed를 남기고 1로 끝난다', async () => {
+    const db = await ownerDatabase();
+    const user = `tooday_wide_${crypto.randomUUID().replaceAll('-', '')}`;
+    const appUrl = new URL(pgTestUrl);
+    appUrl.username = user;
+    await sql`create role ${sql.id(user)} createdb`.execute(db);
+    try {
+      const { exitCode, lines } = await runMigrate({
+        NODE_ENV: 'test',
+        DATABASE_URL: pgTestUrl,
+        APP_DATABASE_URL: appUrl.toString(),
+      });
+
+      expect(exitCode).toBe(1);
+      expect(lines).toEqual([
+        '[info] migrations_applied applied=[]',
+        `[error] migrations_failed message=앱의 로그인 계정(${user})은 역할 tooday_app에만 속하고 다른 권한이나 소유가 없어야 한다`,
+      ]);
+    } finally {
+      await sql`drop role if exists ${sql.id(user)}`.execute(db);
+    }
   });
 });
 

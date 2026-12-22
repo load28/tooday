@@ -35,6 +35,11 @@ output "bff_secret_name" {
   value       = aws_secretsmanager_secret.bff.name
 }
 
+output "bff_migrate_secret_name" {
+  description = "마이그레이션 Job의 비밀을 담은 Secrets Manager 이름. environment가 production이면 production ExternalSecret의 extract key와 같다"
+  value       = aws_secretsmanager_secret.bff_migrate.name
+}
+
 output "web_origin" {
   description = "입력 변수 web_origin 그대로(참고용)"
   value       = var.web_origin
