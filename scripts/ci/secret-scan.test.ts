@@ -164,12 +164,29 @@ describe('Scan for secrets 단계의 명령', () => {
   });
 
   test.each([
-    { reason: '없는 범위', changes: [], range: 'refs/heads/missing' },
-    { reason: '범위와 이름이 같은 파일', changes: [write('HEAD', 'file\n')], range: 'HEAD' },
-  ])('git이 이력을 읽지 못하면 실패한다: $reason', ({ changes, range }) => {
+    {
+      reason: '없는 범위',
+      changes: [],
+      range: 'refs/heads/missing',
+      messages: ['fatal: ambiguous argument', 'git log: exit 128'],
+    },
+    {
+      reason: '범위와 이름이 같은 파일',
+      changes: [write('HEAD', 'file\n')],
+      range: 'HEAD',
+      messages: ['fatal: ambiguous argument', 'git log: exit 128'],
+    },
+    {
+      reason: '종료 코드 0으로 끝나는 경고',
+      changes: [write('.gitattributes', '*.txt foo!bar\n')],
+      range: 'HEAD',
+      messages: ['foo!bar is not a valid attribute name'],
+    },
+  ])('git log가 오류나 경고를 내면 이유를 찍고 실패한다: $reason', ({ changes, range, messages }) => {
     const { exitCode, output } = scan(checkOut(createOrigin('work', changes), 'push'), range);
-    expect(output).toContain('fatal: ambiguous argument');
-    expect(exitCode).not.toBe(0);
+    for (const message of messages) expect(output).toContain(message);
+    expect(output).not.toContain('commits scanned');
+    expect(exitCode).toBe(1);
   });
 });
 

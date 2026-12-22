@@ -3,7 +3,9 @@ repo = os.getcwd()
 W = '.github/workflows/secrets.yml'
 T = '.github/pr-tool-steps.yml'
 CMD = 'gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose'
-PRE = '          git log -p -U0 "$SCAN_RANGE" > /dev/null\n'
+L1 = '          errors="$(git log -p -U0 "$SCAN_RANGE" 2>&1 > /dev/null || echo "git log: exit $?")"\n'
+L2 = '          if [ -n "$errors" ]; then echo "$errors"; exit 1; fi\n'
+PRE = L1 + L2
 WEEK = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD'"
 SETUP = "      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0\n        with:\n          bun-version-file: package.json\n"
 
@@ -54,9 +56,14 @@ BAD = {
  '18 --exit-code 0': cmd(CMD + ' --exit-code 0'),
  '19 검사를 테스트 뒤로': move_scan,
  '20 git log 없음(시안)': rep(PRE, ''),
- '21 git log || true': rep(PRE, PRE.replace('> /dev/null', '> /dev/null || true')),
- '22 git log가 HEAD만': rep(PRE, PRE.replace('$SCAN_RANGE', 'HEAD')),
- '22b git log가 --all만': rep(PRE, PRE.replace('$SCAN_RANGE', '--all')),
+ '21 종료 코드만 보기(9f1106a)': rep(PRE, '          git log -p -U0 "$SCAN_RANGE" > /dev/null\n'),
+ '21b 표준 오류만 보기': rep(' || echo "git log: exit $?"', ' || true'),
+ '21c errors를 찍지 않기': rep('echo "$errors"; ', ''),
+ '21d exit 0': rep('exit 1; fi', 'exit 0; fi'),
+ '21e 알리기만 하고 계속': rep('echo "$errors"; exit 1; fi', 'echo "$errors"; fi'),
+ '21f stderr를 버림': rep('2>&1 > /dev/null', '> /dev/null 2>&1'),
+ '22 git log가 HEAD만': rep('-U0 "$SCAN_RANGE" 2>', '-U0 HEAD 2>'),
+ '22b git log가 --all만': rep('-U0 "$SCAN_RANGE" 2>', '-U0 --all 2>'),
  '23 테스트 단계 없음': drop_step('Secret scan tests'),
  '24 키 검사 단계 없음': drop_step('PR workflow keys'),
  '25 단계 검사 없음': lambda s: s[:s.index('\n      - name: PR check steps')],
@@ -97,12 +104,35 @@ def measure(item):
 def clean(s):
     return re.sub(r'      - name: Mutations \(temporary\)\n.*?\n\n', '', s, flags=re.S)
 
-def real(label, *extra):
-    t = time.time()
-    r = subprocess.run(['gitleaks', 'detect', '--source', '.', *extra, '--redact', '--no-banner', '--no-color'], capture_output=True, text=True)
-    print(f'[real] {label}: exit {r.returncode}, {time.time() - t:.1f}s'); print(r.stderr)
-real('--all', '--log-opts=--all'); real('HEAD', '--log-opts=HEAD'); real('옵션 없음(전 상태)'); real('없는 범위', '--log-opts=refs/heads/missing')
-open('HEAD', 'w').write('x\n'); real('HEAD라는 파일', '--log-opts=HEAD'); os.remove('HEAD')
+def tool(dir, *extra):
+    r = subprocess.run(['gitleaks', 'detect', '--source', '.', *extra, '--redact', '--no-banner', '--no-color'], cwd=dir, capture_output=True, text=True)
+    n = re.search(r'(\d+) commits scanned', r.stderr)
+    return r.returncode, int(n[1]) if n else None, r.stderr
+
+ref = {name: tool(repo, '--log-opts=' + name)[:2] for name in ('HEAD', '--all')}
+print('[real] 이 저장소:', ref)
+open('.gitattributes', 'w').write('*.txt foo!bar\n')
+for name in ref:
+    runs = [tool(repo, '--log-opts=' + name) for _ in range(10)]
+    print(f'[real] 틀린 .gitattributes, {name}: 종료 코드 {sorted({r[0] for r in runs})}, 검사한 커밋 {sorted(r[1] for r in runs)}')
+print(runs[-1][2])
+os.remove('.gitattributes')
+
+genv = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.com'}
+fake = 'ghp_' + ''.join('0123456789abcdefghijklmnopqrstuvwxyz'[i * 7 % 36] for i in range(36))
+for size in (5, 300):
+    dir = tempfile.mkdtemp()
+    g = lambda *a: subprocess.run(['git', *a], cwd=dir, env=genv, check=True, capture_output=True)
+    g('init', '-q', '-b', 'main')
+    def commit(file, text):
+        open(os.path.join(dir, file), 'w').write(text); g('add', file); g('commit', '-qm', 'c')
+    commit('leak.txt', fake + '\n')
+    for i in range(size): commit(f'f{i}.txt', f'line {i}\n' * 50)
+    before = tool(dir, '--log-opts=HEAD')[:2]
+    commit('.gitattributes', '*.txt foo!bar\n')
+    runs = [tool(dir, '--log-opts=HEAD') for _ in range(10)]
+    print(f'[temp] 맨 처음 커밋의 비밀값, 뒤 커밋 {size}개: 경고 없음 {before}, 경고 있음 10번 중 놓침 {sum(r[0] == 0 for r in runs)}, 검사한 커밋 {sorted(r[1] for r in runs)}')
+    shutil.rmtree(dir)
 
 bad_result = 0
 with cf.ThreadPoolExecutor(4) as pool:
