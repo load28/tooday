@@ -1,0 +1,119 @@
+name: tmp T233 measure
+
+on:
+  push:
+    branches: [t233-local-cluster-versions-w1czys]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: |
+          kind version
+          kubectl version --client
+      - name: 1. up (new cluster)
+        run: |
+          code=0; TMPDIR=$(mktemp -d); export TMPDIR
+          scripts/local-cluster.sh up || code=$?
+          echo "RESULT up1 exit=$code leftovers=$(ls "$TMPDIR" | wc -l)"
+          exit "$code"
+      - name: versions and metrics
+        run: |
+          k="kubectl --context kind-tooday"
+          $k get nodes -o wide
+          $k -n kube-system get deployment metrics-server -o jsonpath='RESULT metrics-server image={.spec.template.spec.containers[0].image}{"\n"}'
+          $k -n kube-system rollout status deployment/metrics-server --timeout=180s
+          for _ in $(seq 24); do $k top nodes && break; sleep 5; done
+          $k top nodes
+          $k -n tooday get hpa
+      - name: 2. up (same cluster)
+        run: |
+          code=0
+          scripts/local-cluster.sh up || code=$?
+          echo "RESULT up2 exit=$code"
+          exit "$code"
+      - name: 3. argocd
+        run: |
+          code=0
+          scripts/local-cluster.sh argocd >/dev/null || code=$?
+          echo "RESULT argocd exit=$code"
+          k="kubectl --context kind-tooday -n argocd"
+          $k get deployments,statefulsets -o jsonpath='{range .items[*]}RESULT {.metadata.name} {.spec.template.spec.containers[*].image}{"\n"}{end}'
+          $k wait --for=condition=Ready pod --all --timeout=300s
+          $k get pods -o jsonpath='{range .items[*]}RESULT pod {.metadata.name} {.status.containerStatuses[*].image}{"\n"}{end}'
+          exit "$code"
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl --context kind-tooday get pods -A -o wide
+          kubectl --context kind-tooday get events -A --sort-by=.lastTimestamp | tail -40
+
+  old-cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: 4. up on a v1.36.4 cluster
+        run: |
+          sed 's|kindest/node:.*|kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed|' deploy/local/kind.yaml > "$RUNNER_TEMP/old.yaml"
+          kind create cluster --config "$RUNNER_TEMP/old.yaml"
+          kubectl --context kind-tooday get nodes
+          code=0
+          scripts/local-cluster.sh up || code=$?
+          echo "RESULT old exit=$code metrics-server=$(kubectl --context kind-tooday -n kube-system get deployment metrics-server --ignore-not-found -o name | wc -l)"
+          [[ "$code" == 1 ]]
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      CHECKPOINT_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+      - name: baseline and mutations
+        working-directory: deploy/terraform
+        run: |
+          terraform fmt -check -recursive -diff
+          terraform init -backend=false -lockfile=readonly -input=false >/dev/null
+          t() { code=0; terraform test -no-color -filter=tests/chart_versions.tftest.hcl >out.txt 2>&1 || code=$?; echo "RESULT $1 exit=$code"; grep -E '\.\.\. fail|^[0-9 ]*(Success|Failure)|다르다|다른 값|하나가 아니다' out.txt || true; rm out.txt; }
+          t baseline
+          line='values = [file("${path.module}/metrics-server-values.yaml")]'
+          mutate() { MUT_LINE="$line" MUT_NEW="$2" perl -0pi -e 's/\Q$ENV{MUT_LINE}\E/$ENV{MUT_NEW}/' addons.tf; git diff --stat -- addons.tf; t "$1"; git checkout -q addons.tf; }
+          mutate 'literal v0.9.1' 'values = [yamlencode({ image = { tag = "v0.9.1" } })]'
+          mutate 'literal v0.9.2' 'values = [yamlencode({ image = { tag = "v0.9.2" } })]'
+          mutate 'argocd file' 'values = [file("${path.module}/argocd-values.yaml")]'
+
+  biome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx biome check .
+      - run: bun test ./scripts/local-cluster.test.ts
