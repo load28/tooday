@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'bun:test';
+import { sql } from 'kysely';
+import { startAuditRetention } from '#bff/platform/db/audit-retention';
+import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import type { Logger } from '#bff/platform/logging';
+
+function recordingLogger() {
+  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+  const logger: Logger = {
+    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+  };
+  return { logger, lines };
+}
+
+async function storeEvents(ages: string[]): Promise<void> {
+  const db = await ownerDatabase();
+  for (const age of ages) {
+    await sql`
+      insert into audit_events (id, event, user_id, occurred_at)
+      values (gen_random_uuid(), ${age}, gen_random_uuid(), now() - ${age}::interval)
+    `.execute(db);
+  }
+}
+
+const storedAges = async () => (await storedAuditEvents()).map(({ event }) => String(event));
+
+async function runOnce(options: { batchSize?: number; maxBatches?: number } = {}) {
+  const { logger, lines } = recordingLogger();
+  const job = startAuditRetention({ db: await testDatabaseWithoutTruncate(), logger, intervalMs: 60_000, ...options });
+  await job.runNow();
+  job.stop();
+  return lines;
+}
+
+let app: Awaited<ReturnType<typeof testDatabase>>;
+const testDatabaseWithoutTruncate = async () => app;
+
+describe('감사 기록 보존', () => {
+  it('1년이 지난 행만 지우고 지운 수를 남긴다', async () => {
+    app = await testDatabase();
+    await storeEvents(['3 years', '1 year 1 minute', '1 year -1 minute', '0']);
+    expect(await runOnce()).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 2 } }]);
+    expect(await storedAges()).toEqual(['1 year -1 minute', '0']);
+    expect(await runOnce()).toEqual([]);
+  });
+
+  it('배치가 차는 동안 오래된 것부터 지우고, 한 번에 정한 배치 수까지만 돈다', async () => {
+    app = await testDatabase();
+    await storeEvents(['2 years', '6 years', '4 years', '3 years', '5 years']);
+    expect(await runOnce({ batchSize: 2, maxBatches: 2 })).toEqual([
+      { level: 'info', message: 'audit_events_pruned', fields: { deleted: 4 } },
+    ]);
+    expect(await storedAges()).toEqual(['2 years']);
+  });
+});

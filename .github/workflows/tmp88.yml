@@ -1,0 +1,107 @@
+name: tmp88
+on:
+  push:
+    branches: [claude/project-thread-tk4n9g]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  bff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: &backends
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: tooday_test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres -d tooday_test" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env: &urls
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with: { bun-version-file: package.json }
+      - run: bun install --frozen-lockfile
+      - run: scripts/ci/bff-test-no-skip.sh
+      - run: bun run typecheck
+      - run: bunx biome check apps/bff scripts
+      - run: bun run lint:deps
+  mutate0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env: *urls
+    steps:
+      - *checkout
+      - *bun
+      - run: bun install --frozen-lockfile
+      - run: python3 .tmp88/T248-mutations.py 0 2
+  mutate1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env: *urls
+    steps:
+      - *checkout
+      - *bun
+      - run: bun install --frozen-lockfile
+      - run: python3 .tmp88/T248-mutations.py 1 2
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - *checkout
+      - *bun
+      - run: docker build -f apps/bff/Dockerfile -t tooday-bff .
+      - run: docker build -f apps/web/Dockerfile -t tooday-web .
+      - run: bun scripts/ci/check-production-images.ts tooday-bff tooday-web
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      CHECKPOINT_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { fetch-depth: 0 }
+      - working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+      - working-directory: deploy/terraform
+        run: |
+          terraform fmt -recursive -diff
+          terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+          terraform validate
+      - name: baseline and mutations
+        working-directory: deploy/terraform
+        run: python3 ../../.tmp88/T255-mutations.py
+      - name: all tests
+        working-directory: deploy/terraform
+        run: terraform test -no-color
+      - name: main survivors
+        run: |
+          git worktree add -q "$RUNNER_TEMP/main" origin/main
+          cd "$RUNNER_TEMP/main/deploy/terraform"
+          terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+          sed -i 's/, aws_secretsmanager_secret.bff_migrate.arn\]/]/' main.tf; git diff --stat
+          terraform test -no-color | tail -3 || true
+          git checkout -q main.tf
+          sed -i 's/= \[aws_secretsmanager_secret.bff.arn, aws_secretsmanager_secret.bff_migrate.arn\]/= ["*"]/' main.tf; git diff --stat
+          terraform test -no-color | tail -3 || true

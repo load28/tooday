@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { SQL } from 'bun';
 import {
   bffServer,
   containerLimits,
@@ -155,6 +156,18 @@ const stages: readonly Stage[] = [
     },
   },
   {
+    name: '1년이 지난 감사 기록을 하나 넣는다',
+    run: async () => {
+      const owner = new SQL(DATABASE_URL);
+      await owner`
+        insert into audit_events (id, event, user_id, occurred_at)
+        values (gen_random_uuid(), 'auth_signup', gen_random_uuid(), now() - interval '1 year 1 day')
+      `;
+      await owner.close();
+      return { saw: '행 1개', errors: [] };
+    },
+  },
+  {
     name: `BFF를 켜고 ${bffServer.readyPath}를 기다린다`,
     run: async () => {
       start(bff);
@@ -177,7 +190,10 @@ const stages: readonly Stage[] = [
       const startedAt = Date.now();
       const exitCode = stop(bff.name, bffServer);
       const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-      return { saw: `${seconds}초 뒤 ${describeExit(exitCode)}`, errors: exitErrors(exitCode) };
+      const { stdout, stderr } = docker(['logs', bff.name]);
+      const pruned = `${stdout}\n${stderr}`.split('\n').filter((line) => line.includes('"audit_events_pruned"'));
+      const errors = pruned.length === 1 && pruned[0]?.includes('"deleted":1') ? [] : [`audit_events_pruned 1줄(deleted 1)이 있어야 한다(지금: ${JSON.stringify(pruned)})`];
+      return { saw: `${seconds}초 뒤 ${describeExit(exitCode)}, 감사 기록 1개를 지웠다`, errors: [...exitErrors(exitCode), ...errors] };
     },
   },
   { name: 'BFF가 꺼져 있을 때 /login을 연다', run: () => openLogin(500) },
