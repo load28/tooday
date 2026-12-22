@@ -40,18 +40,23 @@ async function listen(handler: RequestListener): Promise<string> {
 }
 
 function bffFor(user: User | null) {
-  const snapshots: TaskScope[] = [];
-  const answer = (url: URL): unknown => {
-    if (url.pathname === `${TRPC_ENDPOINT}/auth.getCurrentUser`) return { user };
-    const scope = v.parse(taskScopeSchema, JSON.parse(url.searchParams.get('input') ?? 'null'));
-    snapshots.push(scope);
+  const snapshots: unknown[] = [];
+  const answer = (url: URL): { status: number; body: object } => {
+    if (url.pathname === `${TRPC_ENDPOINT}/auth.getCurrentUser`) return { status: 200, body: { result: { data: { user } } } };
+    const input: unknown = JSON.parse(url.searchParams.get('input') ?? 'null');
+    snapshots.push(input);
+    const { success, output: scope } = v.safeParse(taskScopeSchema, input);
+    if (!success) {
+      const data = { code: 'BAD_REQUEST', httpStatus: 400, path: 'task.snapshot' };
+      return { status: 400, body: { error: { message: '형식이 틀린 조회', code: -32600, data } } };
+    }
     const tasks = scope.kind === 'task' && scope.id === TASK.id ? [TASK] : [];
-    return { tasks, projects: [PROJECT], cursor: 1 };
+    return { status: 200, body: { result: { data: { tasks, projects: [PROJECT], cursor: 1 } } } };
   };
   const handler: RequestListener = (request, response) => {
-    const data = answer(new URL(request.url ?? '/', 'http://bff'));
-    response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ result: { data } }));
+    const { status, body } = answer(new URL(request.url ?? '/', 'http://bff'));
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
   };
   return { handler, snapshots };
 }
