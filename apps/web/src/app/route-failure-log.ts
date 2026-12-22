@@ -1,25 +1,29 @@
 import type { AnyRouteMatch } from '@tanstack/react-router';
 import { buildLogRecord, errorMessage, type LogFields } from '@tooday/shared';
-import { errorTraceOf } from '@/app/response-free-errors';
+import * as v from 'valibot';
+import { errorTraceOf, errorTraceSchema } from '@/app/response-free-errors';
 
 type RouteMatch = Pick<AnyRouteMatch, 'routeId' | 'status' | 'error'>;
 
-function detailsOf(error: unknown): LogFields {
+function readAs<const TSchema extends v.GenericSchema>(schema: TSchema, read: () => unknown): v.InferOutput<TSchema> | undefined {
   try {
-    return { stack: error instanceof Error ? error.stack : undefined, ...errorTraceOf(error) };
+    const result = v.safeParse(schema, read());
+    return result.success ? result.output : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
 function routeFailureOf(matches: readonly RouteMatch[]): LogFields | undefined {
   const failed = matches.find(({ status }) => status === 'error');
   if (!failed) return undefined;
+  const { error } = failed;
   return {
     routeId: matches.at(-1)?.routeId,
     failedRouteId: failed.routeId,
-    message: errorMessage(failed.error),
-    ...detailsOf(failed.error),
+    message: errorMessage(error),
+    stack: readAs(v.string(), () => (error instanceof Error ? error.stack : undefined)),
+    ...readAs(errorTraceSchema, () => errorTraceOf(error)),
   };
 }
 

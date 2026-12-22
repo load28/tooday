@@ -6,10 +6,10 @@ import * as v from 'valibot';
 
 type AppClientError = TRPCClientError<AppRouter>;
 
-const errorTraceSchema = v.object({
-  httpStatus: v.optional(v.number()),
-  requestId: v.optional(v.string()),
-  causes: v.optional(v.string()),
+export const errorTraceSchema = v.object({
+  httpStatus: v.fallback(v.optional(v.number()), undefined),
+  requestId: v.fallback(v.optional(v.string()), undefined),
+  causes: v.fallback(v.optional(v.string()), undefined),
 });
 type ErrorTrace = v.InferOutput<typeof errorTraceSchema>;
 
@@ -32,9 +32,8 @@ function traceOf({ meta, cause }: AppClientError): ErrorTrace {
   };
 }
 
-export function errorTraceOf(error: unknown): ErrorTrace {
-  const trace = v.safeParse(errorTraceSchema, error instanceof TRPCClientError ? error.meta : undefined);
-  if (trace.success) return trace.output;
+export function errorTraceOf(error: unknown): unknown {
+  if (error instanceof TRPCClientError && error.meta) return error.meta;
   return { causes: error instanceof Error ? causesOf(error.cause) : undefined };
 }
 
