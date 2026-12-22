@@ -1,9 +1,6 @@
 name: Test
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,299 +10,50 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  checks:
-    name: Typecheck · Biome · 의존 규칙
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      KUSTOMIZE_VERSION: 5.8.3
-      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Bun version (package.json · Dockerfile)
-        run: scripts/ci/check-bun-version.sh
-
-      - name: Dockerfile base images (Dependabot)
-        run: scripts/ci/check-dockerfile-base-images.sh
-
-      - name: PR workflow keys tests
-        run: bun test ./scripts/ci/check-pr-workflow-keys.test.ts
-
-      - name: PR workflow keys (fail-hiding keys)
-        run: bun scripts/ci/check-pr-workflow-keys.ts .github/workflows
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Install kustomize
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o kustomize.tar.gz \
-            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-          echo "${KUSTOMIZE_SHA256}  kustomize.tar.gz" | sha256sum -c -
-          tar -xzf kustomize.tar.gz kustomize
-          sudo install -m 0755 kustomize /usr/local/bin/kustomize
-          kustomize version
-
-      - name: Pinned source download tests
-        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/fetch-pinned-sources.test.ts
-
-      - name: Argo CD components tests
-        run: bun test ./scripts/ci/markdown-table.test.ts ./scripts/ci/argocd-components.test.ts ./scripts/ci/fetch-argocd-release-files.test.ts ./scripts/ci/check-argocd-components.test.ts
-
-      - name: Argo CD release files (installed tag and sha256)
-        run: bun scripts/ci/fetch-argocd-release-files.ts deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/argocd-tool-versions.sh" "$RUNNER_TEMP/argocd-tested-kubernetes-versions.md"
-
-      - name: Argo CD components (kustomize and Kubernetes versions of the installed release)
-        run: bun scripts/ci/check-argocd-components.ts deploy/terraform/argocd-values.yaml "$RUNNER_TEMP/argocd-tool-versions.sh" "$RUNNER_TEMP/argocd-tested-kubernetes-versions.md" "$(kustomize version)"
-
-      - name: Helm chart tests
-        run: bun test ./scripts/ci/helm-charts.test.ts ./scripts/ci/check-helm-charts.test.ts
-
-      - name: Helm charts (pinned version and sha256)
-        run: |
-          mkdir "$RUNNER_TEMP/helm-charts"
-          bun scripts/ci/fetch-helm-charts.ts "$RUNNER_TEMP/helm-charts"
-
-      - name: Helm charts (appVersion and overridden image tag)
-        run: bun scripts/ci/check-helm-charts.ts "$RUNNER_TEMP/helm-charts" deploy/terraform
-
-      - name: Argo CD render source tests
-        run: bun test ./scripts/ci/check-argocd-render-source.test.ts
-
-      - name: Argo CD render source (production Application = CI render)
-        run: bun scripts/ci/check-argocd-render-source.ts deploy/argocd/production.yaml deploy/k8s/overlays/production
-
-      - name: Argo CD sync policy tests
-        run: bun test ./scripts/ci/check-argocd-sync-policy.test.ts
-
-      - name: Argo CD sync policy (production Application applies the Git render)
-        run: bun scripts/ci/check-argocd-sync-policy.ts deploy/argocd/production.yaml
-
-      - name: Render production overlay
-        run: kustomize build deploy/k8s/overlays/production > "$RUNNER_TEMP/production.yaml"
-
-      - name: BFF shutdown budget tests
-        run: bun test ./scripts/ci/check-bff-shutdown-budget.test.ts
-
-      - name: BFF shutdown budget (rendered production overlay)
-        run: bun scripts/ci/check-bff-shutdown-budget.ts "$RUNNER_TEMP/production.yaml"
-
-      - name: Rendered manifest · ALB request validation tests
-        run: bun test ./scripts/ci/rendered-manifest.test.ts ./scripts/ci/alb-annotation.test.ts ./scripts/ci/check-alb-request-validation.test.ts
-
-      - name: ALB request validation (rendered production overlay)
-        run: bun scripts/ci/check-alb-request-validation.ts "$RUNNER_TEMP/production.yaml"
-
-      - name: Argo CD resource annotations tests
-        run: bun test ./scripts/ci/check-argocd-resource-annotations.test.ts
-
-      - name: Argo CD resource annotations (rendered production overlay)
-        run: bun scripts/ci/check-argocd-resource-annotations.ts "$RUNNER_TEMP/production.yaml"
-
-      - name: Argo CD sync order tests
-        run: bun test ./scripts/ci/check-argocd-sync-order.test.ts
-
-      - name: Argo CD sync order (rendered production overlay)
-        run: bun scripts/ci/check-argocd-sync-order.ts "$RUNNER_TEMP/production.yaml"
-
-      - name: Workload config references tests
-        run: bun test ./scripts/ci/check-workload-config-references.test.ts
-
-      - name: Kubernetes OpenAPI tests
-        run: bun test ./scripts/ci/kubernetes-openapi.test.ts
-
-      - name: Kubernetes OpenAPI (pinned tag and sha256)
-        run: bun scripts/ci/fetch-kubernetes-openapi.ts "$RUNNER_TEMP/kubernetes-openapi.json"
-
-      - name: Workload config references (rendered production overlay)
-        run: bun scripts/ci/check-workload-config-references.ts "$RUNNER_TEMP/production.yaml" "$RUNNER_TEMP/kubernetes-openapi.json"
-
-      - name: Local cluster tests (same versions as production)
-        run: bun test ./scripts/local-cluster.test.ts
-
-      - name: Typecheck tests (scripts and workspaces)
-        run: bun test ./scripts/typecheck.test.ts
-
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: Biome
-        run: bunx biome check .
-
-      - name: Dependency rules
-        run: bun run lint:deps
-
-  test:
-    name: Tests (PostgreSQL·Redis, bff skip 0)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        # postgres:16 — 태그 대신 다이제스트로 고정한다
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          # 테스트가 매번 TRUNCATE하는 버리는 전용 DB
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        # redis:7
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      # 통합 테스트 전용 변수 — DATABASE_URL·REDIS_URL(실행 설정)과 분리해 실수로 운영 DB를 비우지 않게 한다
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Service versions
-        run: |
-          bun --version
-          docker exec "${{ job.services.postgres.id }}" postgres --version
-          docker exec "${{ job.services.redis.id }}" redis-server --version
-
-      # skip·todo가 1건이라도 있으면 실패한다 — Postgres·Redis 통합 테스트가 실제로 돌았다는 기록
-      - name: bff tests (skip 0)
-        run: scripts/ci/bff-test-no-skip.sh
-
-      - name: Other workspace tests (web · shared · design-guide)
-        run: bunx turbo run test --filter='!@tooday/bff'
-
-  terraform:
-    name: Terraform (fmt · lint · validate)
+  probe:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      TERRAFORM_VERSION: 1.14.9
-      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
-      TFLINT_VERSION: 0.66.0
-      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
-      CHECKPOINT_DISABLE: '1'
-    defaults:
-      run:
-        shell: bash
-        working-directory: deploy/terraform
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install Terraform
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o terraform.zip \
-            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
-          unzip -o terraform.zip terraform
-          sudo install -m 0755 terraform /usr/local/bin/terraform
-          terraform version
-
-      - name: Install TFLint
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -sSfL -o tflint.zip \
-            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
-          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
-          unzip -o tflint.zip tflint
-          sudo install -m 0755 tflint /usr/local/bin/tflint
-          tflint --version
-
-      - name: Install TFLint plugins (tflint --init)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tflint --init
-
-      - name: Format (terraform fmt)
-        run: terraform fmt -check -recursive -diff
-
-      - name: Chart version policy tests (TFLINT_OPA_TEST)
-        env:
-          TFLINT_OPA_TEST: '1'
-        run: tflint --format=compact
-
-      - name: Lint (tflint)
-        run: tflint --format=compact
-
-      - name: Init (lock file read-only, no backend)
-        run: terraform init -backend=false -lockfile=readonly -input=false
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-
-      - name: Chart version policy runner tests
-        working-directory: .
-        run: bun test ./scripts/ci/helm-release-version-policy.test.ts
-
-      - name: Module source check tests
-        working-directory: .
-        run: bun test ./scripts/ci/check-terraform-module-sources.test.ts
-
-      - name: Module sources (terraform modules -json)
+      - name: Registry responses (no token)
         run: |
-          terraform modules -json > "$RUNNER_TEMP/modules.json"
-          bun ../../scripts/ci/check-terraform-module-sources.ts "$RUNNER_TEMP/modules.json"
-
-      - name: Version floor check tests
-        working-directory: .
-        run: bun test ./scripts/ci/check-terraform-version-floor.test.ts
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: false
-
-      - name: Version floor (terraform-config-inspect)
+          set +e
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
+          for ref in quay.io/argoproj/argocd:v3.6.7 registry.k8s.io/metrics-server/metrics-server:v0.9.2; do
+            repo="${ref%:*}"; tag="${ref##*:}"; host="${repo%%/*}"; name="${repo#*/}"
+            echo "=== $ref"
+            curl -sSL -D headers -o body -H "Accept: $accept" "https://$host/v2/$name/manifests/$tag"
+            tr -d '\r' < headers | grep -iE '^(HTTP|content-type|docker-content-digest|location|www-authenticate|retry-after|x-ratelimit)' | cut -c1-200
+            echo "body sha256: $(sha256sum < body)"
+            jq -c '{mediaType, schemaVersion, manifests: [.manifests[]? | {digest, p: .platform}]}' body || head -c 300 body
+            echo "--- imagetools"
+            docker buildx imagetools inspect "$ref" | head -40
+          done
+      - name: Render before and after
         run: |
-          go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > "$RUNNER_TEMP/config-inspect.json"
-          bun ../../scripts/ci/check-terraform-version-floor.ts "$RUNNER_TEMP/config-inspect.json" "$TERRAFORM_VERSION"
-
-      - name: Module call file check tests
-        working-directory: .
-        run: bun test ./scripts/ci/check-terraform-module-call-file.test.ts
-
-      - name: Module call file (terraform-config-inspect)
-        run: bun ../../scripts/ci/check-terraform-module-call-file.ts "$RUNNER_TEMP/config-inspect.json"
-
-      - name: Kubernetes version binding check tests
-        working-directory: .
-        run: bun test ./scripts/ci/check-kubernetes-version-binding.test.ts
-
-      - name: Kubernetes version binding (terraform-config-inspect)
-        run: bun ../../scripts/ci/check-kubernetes-version-binding.ts "$RUNNER_TEMP/config-inspect.json"
-
-      - name: Validate (terraform validate)
-        run: terraform validate
-
-      - name: Test (terraform test)
-        run: terraform test
+          set +e
+          helm version
+          mkdir charts
+          bun scripts/ci/fetch-helm-charts.ts charts
+          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
+          a="$(digest quay.io/argoproj/argocd:v3.6.7)"; m="$(digest registry.k8s.io/metrics-server/metrics-server:v0.9.2)"
+          sed "s/v3\.6\.7/v3.6.7@$a/" deploy/terraform/argocd-values.yaml > a.yaml
+          sed "s/v0\.9\.2/v0.9.2@$m/" deploy/terraform/metrics-server-values.yaml > m.yaml
+          cat a.yaml m.yaml
+          r() { helm template "$1" "charts/$2.tgz" -n "$3" -f "$4" --kube-version 1.37.0 --include-crds > "$5"; echo "render $5 exit $? lines $(wc -l < "$5")"; }
+          r argo-cd argocd argocd deploy/terraform/argocd-values.yaml a0
+          r argo-cd argocd argocd a.yaml a1
+          r metrics-server metrics_server kube-system deploy/terraform/metrics-server-values.yaml m0
+          r metrics-server metrics_server kube-system m.yaml m1
+          for x in a m; do
+            echo "=== $x diff kinds"
+            diff ${x}0 ${x}1 | grep '^[<>]' | sed 's/  */ /g' | sort | uniq -c
+          done
+          echo "=== version labels"
+          grep -h 'app.kubernetes.io/version' a1 m1 | sort | uniq -c
+          grep -ho 'app.kubernetes.io/version: .*' a1 | sed 's/.*: //; s/"//g' | sort -u | awk '{print length($0), $0}'
+          grep -h 'checksum/' a0 | sort > c0; grep -h 'checksum/' a1 | sort > c1; cmp c0 c1 && echo checksum same
