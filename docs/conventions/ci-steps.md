@@ -1,6 +1,6 @@
 # PR 검사 단계 — 빠지거나 바뀌면 CI가 실패한다
 
-PR마다 도는 워크플로(`test.yml`, `security.yml`)의 모든 단계는 아래 둘 중 하나다.
+PR마다 도는 워크플로(`test.yml`, `security.yml`, `secrets.yml`)의 모든 단계는 아래 둘 중 하나다.
 [`scripts/ci/pr-check-steps.test.ts`](../../scripts/ci/pr-check-steps.test.ts)가 둘을 모두 비교하므로,
 단계를 지우거나 다르게 돌게 바꾸면 "PR check steps" 단계가 실패하고 무엇을 고칠지 알려 준다.
 
@@ -37,7 +37,7 @@ PR마다 도는 워크플로(`test.yml`, `security.yml`)의 모든 단계는 아
 없는지를 본다. 검사가 든 job이 없어지거나 건너뛰면 그 job 안의 검사는 스스로 알리지 못한다. GitHub은 조건 때문에
 건너뛴 job을 성공으로 보고한다
 ([jobs.\<job_id\>.if](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
-그래서 두 검사를 두 워크플로에 함께 두어 한쪽이 빠져도 다른 쪽이 알리게 한다.
+그래서 두 검사를 모든 PR 워크플로에 함께 두어 한쪽이 빠져도 다른 쪽이 알리게 한다.
 
 세는 워크플로는 `on`의 `pull_request`에 필터가 없는 것뿐이다. `paths`·`branches`·`types`를 더하면 그 워크플로의
 job이 모두 빠진 것으로 보고 실패한다.
@@ -45,12 +45,12 @@ job이 모두 빠진 것으로 보고 실패한다.
 ## 보지 않는 것
 
 - 같은 PR이 단계와 표를 함께 지우면 통과한다. 표의 차이를 리뷰에서 보게 하는 것까지가 이 검사의 몫이다.
-  두 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
+  모든 PR 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
   이것을 막는 것은 GitHub의 필수 검사(저장소 설정)이고, 2026-12-22 현재 main에 켜져 있지 않다.
 - 여러 단계가 부르는 파일이 그중 한 단계에서 빠지는 것(`utc-date.test.ts`, `pinned-download.test.ts`).
   다른 단계가 부르는 동안은 그 파일이 PR마다 돈다.
 - `push`·`schedule` 트리거, `permissions`, `concurrency`의 변경. `security.yml`의 `schedule`을 지우면 주간 감시가
-  사라지지만 알리지 않는다.
+  사라지지만 알리지 않는다. `secrets.yml`의 트리거와 `concurrency`는 `secret-scan.test.ts`가 본다.
 - 처음부터 `pull_request`에 필터를 두거나 다른 이벤트로만 도는 새 워크플로의 단계. 워크플로 파일이 늘어난 것은
   `check-pr-workflow-keys.test.ts`가 파일 이름과 수를 비교해 알린다.
 - 워크플로 파일이 GitHub 문법에 맞지 않아 시작하지 못하는 경우.

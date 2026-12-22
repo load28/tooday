@@ -1,6 +1,6 @@
 security.yml:
   audit:
-    env: [GITLEAKS_VERSION, GITLEAKS_SHA256]
+    env: []
     steps:
       - uses: actions/checkout
 
@@ -17,7 +17,7 @@ security.yml:
         run: bun audit --prod --audit-level="$AUDIT_LEVEL"
 
   eks-version-support:
-    env: [GITLEAKS_VERSION, GITLEAKS_SHA256]
+    env: []
     steps:
       - uses: actions/checkout
 
@@ -33,7 +33,7 @@ security.yml:
           bun scripts/ci/check-eks-version-support.ts "$RUNNER_TEMP/eks-kubernetes-versions.adoc" "$today" "$SUPPORT_LEVEL"
 
   argocd-version-support:
-    env: [GITLEAKS_VERSION, GITLEAKS_SHA256]
+    env: []
     steps:
       - uses: actions/checkout
 
@@ -48,6 +48,7 @@ security.yml:
           today="$(date -u +%Y-%m-%d)"
           bun scripts/ci/check-argocd-support.ts "$RUNNER_TEMP/argocd-release-schedule.md" deploy/terraform/argocd-values.yaml "$today" "$SUPPORT_LEVEL"
 
+secrets.yml:
   secrets:
     env: [GITLEAKS_VERSION, GITLEAKS_SHA256]
     steps:
@@ -64,7 +65,13 @@ security.yml:
           sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
 
       - name: Scan for secrets
-        run: gitleaks detect --source . --redact --no-banner --verbose
+        env:
+          SCAN_RANGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all' || 'HEAD' }}
+        run: gitleaks detect --source . --log-opts="$SCAN_RANGE" --redact --no-banner --verbose
+
+      - uses: oven-sh/setup-bun
+        with:
+          bun-version-file: package.json
 
 test.yml:
   checks:
