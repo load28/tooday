@@ -386,6 +386,63 @@ const migration0012AppRole: Migration = {
   },
 };
 
+const migration0013AuditEventsOccurredAt: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists audit_events_occurred_at`.execute(db);
+    await sql`create index concurrently audit_events_occurred_at on audit_events (occurred_at)`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists audit_events_occurred_at`.execute(db);
+  },
+};
+
+const migration0014PruneAuditEvents: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`
+      do $$ begin
+        create role tooday_audit_retention;
+      exception when duplicate_object or unique_violation then null;
+      end $$
+    `.execute(db);
+    await sql`grant select, delete on audit_events to tooday_audit_retention`.execute(db);
+    await sql`
+      create function prune_audit_events(batch_size integer) returns integer
+      language sql security definer
+      set search_path = pg_catalog, pg_temp
+      set timezone = 'UTC'
+      begin atomic
+        with removed as (
+          delete from audit_events
+          where id = any(array(
+            select id from audit_events
+            where occurred_at < now() - interval '1 year'
+            order by occurred_at
+            limit batch_size
+          ))
+          returning id
+        )
+        select count(*)::integer from removed;
+      end
+    `.execute(db);
+    await sql`revoke execute on function prune_audit_events(integer) from public`.execute(db);
+    await sql`grant execute on function prune_audit_events(integer) to tooday_app`.execute(db);
+
+    await sql`grant tooday_audit_retention to current_user with set true, inherit false`.execute(db);
+    await sql`grant create on schema public to tooday_audit_retention`.execute(db);
+    await sql`alter function prune_audit_events(integer) owner to tooday_audit_retention`.execute(db);
+    await sql`revoke create on schema public from tooday_audit_retention`.execute(db);
+    await sql`revoke tooday_audit_retention from current_user`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop function prune_audit_events(integer)`.execute(db);
+    await sql`revoke all on audit_events from tooday_audit_retention`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -400,6 +457,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0010_tasks_user_id_position': migration0010TasksUserIdPosition,
   '0011_audit_events': migration0011AuditEvents,
   '0012_app_role': migration0012AppRole,
+  '0013_audit_events_occurred_at': migration0013AuditEventsOccurredAt,
+  '0014_prune_audit_events': migration0014PruneAuditEvents,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {
