@@ -93,7 +93,7 @@ const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store:
 
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
 const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
-const stopAuditRetention = startAuditRetention({ db, logger }).stop;
+const stopAuditRetention = startAuditRetention({ db, logger, runJob }).stop;
 
 const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
   redis: redisConnections.open('rate-limit'),
