@@ -1,6 +1,9 @@
 import subprocess, re, sys
 C='src/platform/db/close-app-login.ts'; O='src/owner-command.ts'; A='src/platform/db/app-login.ts'
 M=[
+ ('세션을 끝낸 뒤 grant',C,[("  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n",""),("  const remaining","  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n  const remaining")],None),
+ ('트랜잭션 빼기',C,"  await db.transaction().execute(async (tx) => {","  await (async (tx) => {"),
+ ('소유자 대신 앱의 주소로 붙기',O,"url: loadDatabaseUrl()","url: process.env.APP_DATABASE_URL ?? loadDatabaseUrl()"),
  ('nologin 빼기',C,"  await sql`alter role ${sql.id(user)} nologin`.execute(db);\n",""),
  ('grant 빼기',C,"  await sql`grant ${sql.id(user)} to current_user`.execute(db);\n",""),
  ('세션을 끝내지 않기',C,"select pg_terminate_backend(pid, ${sql.lit(SESSION_END_TIMEOUT_MS)}) as ended","select true as ended"),
@@ -27,5 +30,9 @@ def run():
 print('base',run())
 for n,f,a,b in M:
     s=open(f).read()
-    if s.count(a)<1: print('MISS',n); continue
-    open(f,'w').write(s.replace(a,b,1)); print(n,run(),flush=True); open(f,'w').write(s)
+    t=s
+    for x,y in (a if isinstance(a,list) else [(a,b)]):
+        if x not in t: print('MISS',n)
+        t=t.replace(x,y,1)
+    if n=='트랜잭션 빼기': t=t.replace("    await sql`drop role ${sql.id(user)}`.execute(tx);\n  });","    await sql`drop role ${sql.id(user)}`.execute(tx);\n  })(db);")
+    open(f,'w').write(t); print(n,run(),flush=True); open(f,'w').write(s)

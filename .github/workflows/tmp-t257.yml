@@ -33,3 +33,5 @@ jobs:
       - name: mutations
         working-directory: apps/bff
         run: python3 ../../tmp-t257/mutations.py
+      - run: bun test ./scripts/owner-command.test.ts ./scripts/ci/production-images.test.ts 2>&1 | tail -15
+      - run: bunx tsc --noEmit -p scripts; (cd apps/bff && bunx tsc --noEmit); bunx biome check apps/bff scripts deploy | tail -60

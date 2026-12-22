@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type Kysely, sql } from 'kysely';
 import pg from 'pg';
-import { APP_LOGINS, ensureAppLogin } from '#bff/platform/db/app-login';
+import { ensureAppLogin } from '#bff/platform/db/app-login';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, pgTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 
 const USER = '0190a000-0000-7000-8000-00000000000a';
 const OTHER = '0190a000-0000-7000-8000-00000000000b';
 const MASTER = 'tooday_owner_command_test';
-const [leaked, current] = APP_LOGINS;
+const leaked = 'tooday_app_1';
+const current = 'tooday_app_2';
 
 const urlOf = (user: string, password: string): string => {
   const url = new URL(pgTestUrl);
@@ -60,7 +61,7 @@ const canConnect = async (user: string, password: string): Promise<boolean> => {
 
 const dropRoles = async () => {
   const db = await ownerDatabase();
-  for (const role of [...APP_LOGINS, MASTER]) {
+  for (const role of [leaked, current, MASTER]) {
     await sql`
       do $$ begin
         drop owned by ${sql.id(role)};
@@ -129,7 +130,7 @@ describe('소유자 운영 명령', () => {
       if (master) {
         await sql`create role ${sql.id(MASTER)} login createrole password 'master'`.execute(db);
         await sql`grant tooday_app to ${sql.id(MASTER)} with admin option`.execute(db);
-        for (const user of APP_LOGINS) {
+        for (const user of [leaked, current]) {
           await sql`create role ${sql.id(user)}`.execute(db);
           await sql`grant ${sql.id(user)} to ${sql.id(MASTER)} with admin true, inherit false, set false`.execute(db);
         }
@@ -216,7 +217,7 @@ describe('소유자 운영 명령', () => {
     [['drop-app-login']],
     [['drop-app-login', 'tooday_app']],
     [['drop-app-login', 'tooday_app_test']],
-    [['drop-app-login', ...APP_LOGINS]],
+    [['drop-app-login', leaked, current]],
     [['block-app-login', 'tooday_app']],
     [['block-app-login', new URL(pgTestUrl).username]],
     [['select 1']],
