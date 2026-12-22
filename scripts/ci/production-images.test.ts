@@ -257,14 +257,9 @@ describe('운영 매니페스트(deploy/k8s)', () => {
     expect(kustomization.secretGenerator).toEqual([
       {
         name: 'bff-secrets',
-        options: { disableNameSuffixHash: true },
         literals: ['DATABASE_URL=postgres://tooday_app_1:tooday@postgres:5432/tooday', 'REDIS_URL=redis://redis:6379'],
       },
-      {
-        name: 'bff-migrate-secrets',
-        options: { disableNameSuffixHash: true },
-        literals: ['DATABASE_URL=postgres://tooday:tooday@postgres:5432/tooday'],
-      },
+      { name: 'bff-migrate-secrets', literals: ['DATABASE_URL=postgres://tooday:tooday@postgres:5432/tooday'] },
     ]);
   });
 

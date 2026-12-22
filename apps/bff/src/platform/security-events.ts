@@ -22,10 +22,7 @@ export type SecurityEventName =
   | 'auth_logout_all'
   | 'auth_account_deleted'
   | 'auth_sessions_revoked_by_operator'
-  | 'auth_all_sessions_revoked_by_operator'
-  | 'audit_events_read_by_operator'
-  | 'app_login_blocked_by_operator'
-  | 'app_login_dropped_by_operator';
+  | 'auth_all_sessions_revoked_by_operator';
 
 export type SessionCutoffEvent = 'auth_logout_all' | 'auth_account_delete_started' | 'auth_sessions_revoked_by_operator';
 

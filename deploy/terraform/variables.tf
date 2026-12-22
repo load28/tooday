@@ -58,12 +58,6 @@ variable "redis_node_type" {
   default     = "cache.t4g.small"
 }
 
-variable "redis_auth_token_version" {
-  description = "Redis 토큰의 번호. 하나 올리면 Terraform이 새 토큰을 만들어 Secrets Manager와 ElastiCache에 쓴다(docs/operations/deployment.md)"
-  type        = number
-  default     = 1
-}
-
 variable "github_repository" {
   description = "이미지를 푸시할 GitHub 저장소(owner/name) — OIDC 역할의 신뢰 조건"
   type        = string

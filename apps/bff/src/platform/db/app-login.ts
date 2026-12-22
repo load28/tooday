@@ -7,8 +7,6 @@ export interface AppLogin {
   readonly password: string;
 }
 
-export const APP_LOGINS = ['tooday_app_1', 'tooday_app_2'] as const;
-
 const SCRAM_ITERATIONS = 4096;
 const SCRAM_SALT_BYTES = 16;
 const SCRAM_KEY_BYTES = 32;
