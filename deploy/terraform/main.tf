@@ -95,7 +95,7 @@ module "external_secrets_identity" {
 
   name                                  = "${local.name}-external-secrets"
   attach_external_secrets_policy        = true
-  external_secrets_secrets_manager_arns = [aws_secretsmanager_secret.bff.arn]
+  external_secrets_secrets_manager_arns = [aws_secretsmanager_secret.bff.arn, aws_secretsmanager_secret.bff_migrate.arn]
   external_secrets_create_permission    = false
 
   associations = {
