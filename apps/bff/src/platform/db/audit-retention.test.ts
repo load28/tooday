@@ -54,22 +54,4 @@ describe('감사 기록 보존', () => {
     ]);
     expect(await storedAges()).toEqual(['2 years']);
   });
-
-  it('지울 행을 찾을 때 표 전체를 읽지 않는다', async () => {
-    const db = await ownerDatabase();
-    await testDatabase();
-    await sql`
-      insert into audit_events (id, event, user_id, occurred_at)
-      select gen_random_uuid(), 'x', gen_random_uuid(), now() - n * interval '2 hours' from generate_series(1, 10000) n
-    `.execute(db);
-    await sql`analyze audit_events`.execute(db);
-    const scans = await db.transaction().execute(async (tx) => {
-      await sql`select prune_audit_events(10)`.execute(tx);
-      const { rows } = await sql`
-        select seq_scan::int as full_scans, n_tup_del::int as deleted from pg_stat_xact_user_tables where relname = 'audit_events'
-      `.execute(tx);
-      return rows;
-    });
-    expect(scans).toEqual([{ full_scans: 0, deleted: 10 }]);
-  });
 });

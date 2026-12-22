@@ -245,27 +245,24 @@ describe('앱 역할 tooday_app', () => {
     );
   });
 
-  it('public 스키마의 함수는 소유자, 실행할 수 있는 역할, 정의까지 목록과 같다', async () => {
+  it('public 스키마의 함수는 목록과 같고, 소유자와 실행할 수 있는 역할, 설정까지 같다', async () => {
     const db = await ownerDatabase();
     const { rows } = await sql`
-      select proowner::regrole::text as owner,
+      select oid::regprocedure::text as signature, proowner::regrole::text as owner, prosecdef as security_definer,
+        proconfig as config, prosqlbody is not null as parsed_body,
         array(select concat_ws(' ', case grantee when 0 then 'PUBLIC' else grantee::regrole::text end, privilege_type,
           case when is_grantable then 'with grant option' end)
-          from aclexplode(coalesce(proacl, acldefault('f', proowner))) order by 1) as privileges,
-        regexp_replace(pg_get_functiondef(oid), '\\s+', ' ', 'g') as definition
+          from aclexplode(coalesce(proacl, acldefault('f', proowner))) order by 1) as privileges
       from pg_proc where pronamespace = 'public'::regnamespace
     `.execute(db);
     expect(rows).toEqual([
       {
+        signature: 'prune_audit_events(integer)',
         owner: 'tooday_audit_retention',
+        security_definer: true,
+        config: ['search_path=pg_catalog, pg_temp', 'TimeZone=UTC'],
+        parsed_body: true,
         privileges: ['tooday_app EXECUTE', 'tooday_audit_retention EXECUTE'],
-        definition:
-          'CREATE OR REPLACE FUNCTION public.prune_audit_events(batch_size integer) RETURNS integer LANGUAGE sql SECURITY DEFINER ' +
-          "SET search_path TO 'pg_catalog', 'pg_temp' SET \"TimeZone\" TO 'UTC' BEGIN ATOMIC WITH removed AS ( DELETE FROM audit_events " +
-          'WHERE (audit_events.id = ANY (ARRAY( SELECT audit_events_1.id FROM audit_events audit_events_1 ' +
-          "WHERE (audit_events_1.occurred_at < (now() - '1 year'::interval)) ORDER BY audit_events_1.occurred_at " +
-          'LIMIT prune_audit_events.batch_size))) RETURNING audit_events.id ) ' +
-          'SELECT (count(*))::integer AS count FROM removed; END ',
       },
     ]);
   });

@@ -72,11 +72,7 @@ run "external_secrets_reads_only_the_secrets_the_overlay_names" {
   command = apply
 
   plan_options {
-    target = [
-      helm_release.external_secrets,
-      aws_secretsmanager_secret.bff,
-      aws_secretsmanager_secret.bff_migrate,
-    ]
+    target = [helm_release.external_secrets]
   }
 
   assert {

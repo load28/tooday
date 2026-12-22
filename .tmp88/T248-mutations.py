@@ -44,9 +44,6 @@ def clean():
     for r in psql("select rolname from pg_roles where rolname like 'tooday%'").stdout.split(): 
         e=psql(f'drop role "{r}"').stderr
         if e: print('clean',e)
-KEEP={'baseline','365-days','in-instead-of-any','no-search-path','no-timezone','no-security-definer','keep-public-execute','owner-stays','no-index'}
-MUT['no-index']=(M,"  '0013_audit_events_occurred_at': migration0013AuditEventsOccurredAt,\n",'')
-MUT={k:v for k,v in MUT.items() if k in KEEP}
 part,parts=int(sys.argv[1]),int(sys.argv[2])
 for i,(name,change) in enumerate(MUT.items()):
     if i%parts!=part: continue

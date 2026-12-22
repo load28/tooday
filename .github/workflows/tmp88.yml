@@ -44,7 +44,30 @@ jobs:
       - *checkout
       - *bun
       - run: bun install --frozen-lockfile
-      - run: python3 .tmp88/T248-mutations.py 0 1
+      - run: python3 .tmp88/T248-mutations.py 0 2
+  mutate1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env: *urls
+    steps:
+      - *checkout
+      - *bun
+      - run: bun install --frozen-lockfile
+      - run: python3 .tmp88/T248-mutations.py 1 2
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - *checkout
+      - *bun
+      - run: docker build -f apps/bff/Dockerfile -t tooday-bff .
+      - run: docker build -f apps/web/Dockerfile -t tooday-web .
+      - run: bun scripts/ci/check-production-images.ts tooday-bff tooday-web
   terraform:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -72,3 +95,13 @@ jobs:
       - name: all tests
         working-directory: deploy/terraform
         run: terraform test -no-color
+      - name: main survivors
+        run: |
+          git worktree add -q "$RUNNER_TEMP/main" origin/main
+          cd "$RUNNER_TEMP/main/deploy/terraform"
+          terraform init -backend=false -lockfile=readonly -input=false > /dev/null
+          sed -i 's/, aws_secretsmanager_secret.bff_migrate.arn\]/]/' main.tf; git diff --stat
+          terraform test -no-color | tail -3 || true
+          git checkout -q main.tf
+          sed -i 's/= \[aws_secretsmanager_secret.bff.arn, aws_secretsmanager_secret.bff_migrate.arn\]/= ["*"]/' main.tf; git diff --stat
+          terraform test -no-color | tail -3 || true
