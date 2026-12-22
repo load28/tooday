@@ -367,12 +367,12 @@ describe('공용 Task 데이터', () => {
     expect(data.tasks.get(task.id)?.title).toBe('GC 이후 최신 제목');
     expect(remote.transport.subscribe).toHaveBeenCalledTimes(2);
   });
-  it('GC로 정리한 뒤 서버에 바뀐 것이 없어도 다시 열면 같은 행이 돌아온다', async () => {
-    vi.useFakeTimers();
+  it('원본을 정리한 뒤 서버에 바뀐 것이 없어도 다시 열면 같은 행이 돌아온다', async () => {
     const remote = server();
-    const data = make(remote.transport, { gcTime: 100 });
+    const data = make(remote.transport);
     await data.preload(week);
-    await vi.advanceTimersByTimeAsync(350);
+    await Promise.all([data.taskView(week).cleanup(), data.projectView().cleanup()]);
+    await Promise.all([data.tasks.cleanup(), data.projects.cleanup()]);
     expect(data.tasks.size).toBe(0);
     expect(data.projects.size).toBe(0);
     await data.preload(week);
