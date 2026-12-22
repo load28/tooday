@@ -14,7 +14,9 @@ PR마다 도는 워크플로(`test.yml`, `security.yml`)의 모든 단계는 아
 - scripts에 테스트나 검사를 더하면 PR 워크플로에 한 줄 단계를 둔다. 표는 고치지 않는다.
 - 도구를 직접 부르는 단계를 더하거나 바꾸면 `.github/pr-tool-steps.yml`에도 같은 단계를 같은 순서로 적는다.
   `uses`는 `@` 뒤 버전을 빼고 적는다. 그래서 액션 버전을 올리는 Dependabot PR은 표를 고치지 않아도 된다.
-- 워크플로나 job의 `env`는 이름만 적는다. 값(도구 버전, sha256)을 바꿀 때는 표를 고치지 않는다.
+- 워크플로나 job의 `env`는 이름만 적는다. 그 값(도구 버전, sha256)을 바꿀 때는 표를 고치지 않는다.
+  단계 안에 적은 버전(`setup-go`의 `go-version`, `terraform-config-inspect`)을 바꿀 때는 표도 함께 고친다.
+  `env`를 `${{ fromJSON(…) }}`처럼 표현식 하나로 주면 이름을 읽을 수 없어 실패한다. 이름마다 나눠 적는다.
   이름을 보는 것은 `BUN_OPTIONS`나 `TF_CLI_ARGS_test`처럼 명령의 인자를 바꾸는 변수가 있어서다
   ([Bun](https://bun.sh/docs/runtime/environment-variables),
   [Terraform](https://developer.hashicorp.com/terraform/cli/config/environment-variables)).
@@ -45,6 +47,10 @@ job이 모두 빠진 것으로 보고 실패한다.
 - 같은 PR이 단계와 표를 함께 지우면 통과한다. 표의 차이를 리뷰에서 보게 하는 것까지가 이 검사의 몫이다.
   두 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
   이것을 막는 것은 GitHub의 필수 검사(저장소 설정)이고, 2026-12-22 현재 main에 켜져 있지 않다.
+- 여러 단계가 부르는 파일이 그중 한 단계에서 빠지는 것(`utc-date.test.ts`, `pinned-download.test.ts`).
+  다른 단계가 부르는 동안은 그 파일이 PR마다 돈다.
+- `push`·`schedule` 트리거, `permissions`, `concurrency`의 변경. `security.yml`의 `schedule`을 지우면 주간 감시가
+  사라지지만 알리지 않는다.
 - 처음부터 `pull_request`에 필터를 두거나 다른 이벤트로만 도는 새 워크플로의 단계. 워크플로 파일이 늘어난 것은
   `check-pr-workflow-keys.test.ts`가 파일 이름과 수를 비교해 알린다.
 - 워크플로 파일이 GitHub 문법에 맞지 않아 시작하지 못하는 경우.

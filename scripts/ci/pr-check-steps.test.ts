@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 const repo = join(import.meta.dir, '../..');
@@ -34,8 +34,13 @@ const stepsOf = ({ steps }: Fields): readonly Fields[] => (Array.isArray(steps) 
 const withoutActionVersion = (step: Fields): Fields =>
   typeof step.uses === 'string' ? { ...step, uses: step.uses.replace(/@.*$/, '') } : step;
 
+const envNames = (env: unknown): readonly unknown[] => {
+  const variables = fields(env);
+  return variables === undefined ? [env] : Object.keys(variables);
+};
+
 const toolJob = (workflow: Fields, job: Fields): Fields => ({
-  env: [workflow.env, job.env].flatMap((env) => Object.keys(fields(env) ?? {})),
+  env: [workflow.env, job.env].filter((env) => env !== undefined).flatMap(envNames),
   ...(job.defaults === undefined ? {} : { defaults: job.defaults }),
   steps: stepsOf(job)
     .filter((step) => !isOwnStep(step))
@@ -47,6 +52,7 @@ const runsOnEveryPullRequest = ({ on }: Fields): boolean =>
 
 const workflows = Object.fromEntries(
   readdirSync(workflowsDir)
+    .filter((file) => ['.yml', '.yaml'].includes(extname(file)))
     .sort()
     .flatMap((file) => readResources(join(workflowsDir, file)).map((workflow) => [file, workflow] as const))
     .filter(([, workflow]) => runsOnEveryPullRequest(workflow)),
@@ -109,6 +115,15 @@ test('PR마다 도는 워크플로는 pull_request에 필터가 없다', () => {
   expect(runsOnEveryPullRequest({ on: ['push', 'pull_request'] })).toBe(true);
   expect(runsOnEveryPullRequest({ on: { pull_request: { paths: ['apps/**'] } } })).toBe(false);
   expect(runsOnEveryPullRequest({ on: { push: null } })).toBe(false);
+});
+
+test.each([
+  { workflow: { env: { A: '1' } }, job: { env: { B: '2' } }, env: ['A', 'B'] },
+  { workflow: {}, job: {}, env: [] },
+  { workflow: { env: '${{ fromJSON(vars.A) }}' }, job: {}, env: ['${{ fromJSON(vars.A) }}'] },
+  { workflow: { env: { A: '1' } }, job: { env: '${{ fromJSON(vars.B) }}' }, env: ['A', '${{ fromJSON(vars.B) }}'] },
+])('env는 이름을, 이름을 읽을 수 없는 값이면 그 값을 표와 비교한다: %j', ({ workflow, job, env }) => {
+  expect(toolJob(workflow, job).env).toEqual(env);
 });
 
 describe('PR 검사 단계', () => {
@@ -175,7 +190,7 @@ describe('PR 검사 단계', () => {
     expect(
       actual.get(name),
       `${name} job(+)이 ${toolStepsFile}(-)과 다르다. 의도한 변경이면 표에도 같은 내용을 같은 순서로 적는다. ` +
-        'uses는 @ 뒤 버전을 빼고, env는 워크플로와 job이 주는 이름만 적는다. ' +
+        'uses는 @ 뒤 버전을 빼고, env는 워크플로와 job이 주는 이름만 적는다(표현식이면 워크플로에서 이름마다 나눠 적는다). ' +
         'scripts의 파일만 부르는 단계는 env 없이 한 줄로 적으면 표에 없어도 된다',
     ).toEqual(fields(expected.get(name)));
   });
