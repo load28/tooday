@@ -35,7 +35,7 @@ Terraform은 Argo CD와 metrics-server 이미지를 values 파일의 태그(`v3.
 목적 하나: Terraform이 까는 두 이미지를 다이제스트로 고정하고, 적은 태그와 다이제스트가 같은 이미지인 것을 CI가 확인한다.
 
 1. 두 values 파일의 태그 한 줄을 `v<주>.<부>.<패치>@sha256:<64자>`로 바꾼다. 버전은 그대로다.
-2. `scripts/ci/image-tag.ts`: 태그와 다이제스트를 나눠 읽는다. `tag`는 지금처럼 `v3.6.7`만 주므로 지원 기간 검사, 릴리스 원문 받기, appVersion 비교, 로컬 클러스터 버전 읽기는 코드를 고치지 않았다. 다이제스트가 없으면 모두 실패한다.
+2. `scripts/ci/image-tag.ts`: 태그와 다이제스트를 나눠 읽는다. `tag`는 지금처럼 `v3.6.7`만 주므로 지원 기간 검사, 릴리스 원문 받기, appVersion 비교, 로컬 클러스터 버전 읽기는 코드를 고치지 않았다. 다이제스트가 없으면 이 네 곳과 새 검사가 모두 실패한다.
 3. `scripts/ci/check-image-digests.ts`(새): 레지스트리에서 그 태그의 매니페스트를 받아 sha256을 적은 다이제스트와 비교한다. 이미지 저장소는 고정한 차트 묶음의 `values.yaml`에서 읽는다(`helm-charts.ts`의 `readImageRepository`).
 4. `scripts/ci/pinned-download.ts`: 한 파일을 받아 비교하는 `downloadPinned`를 내보내고, 받을 형식(`accept`)과 실패 종류(`unavailable`·`mismatch`)를 더한다.
 5. `.github/workflows/test.yml` checks job: 테스트와 검사 단계 둘.
@@ -62,6 +62,13 @@ Terraform은 Argo CD와 metrics-server 이미지를 values 파일의 태그(`v3.
 - [x] terraform fmt·test, 타입 검사, Biome 통과(CI)
 
 T236이 머지된 main을 받은 뒤 T236의 새 테스트와 CI의 모든 job이 초록인지는 PR 체크에서 확인한다. 머지 조건이다.
+
+### 리뷰 반영
+
+- 아키텍처 S1, 리뷰 R1의 2번: `deployment.md`의 "이 파일을 읽는 CI 검사가 모두 실패한다"가 실제보다 넓었다. `argocd-values.yaml`을 읽는 terraform test는 릴리스와 파일의 값이 같은지만 봐서 다이제스트가 없어도 통과한다. `image-tag.ts`로 읽는 검사로 좁혔다.
+- 리뷰 R1의 1번: Dex를 이미지가 그대로인 Pod로 적었지만 init 컨테이너가 Argo CD 이미지를 쓴다(차트 10.20.12 `templates/dex/deployment.yaml` 195행). 라벨만으로 다시 뜨는 것은 Redis뿐이라고 고쳤다.
+- 리뷰 S1: `accept`를 주지 않은 요청에도 목록 형식을 보내는 변이가 통과했다. `savePinned`의 요청 형식과 끊긴 본문을 `pinned-download.test.ts`에서 고정했다.
+- 리뷰 S2: 컴포넌트별 이미지 저장소·태그의 차트 기본값은 보지 않는다는 한계를 `deployment.md`에 적었다.
 
 ## 대화 기록
 

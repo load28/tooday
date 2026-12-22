@@ -235,7 +235,7 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 
 | 값 | 원천 |
 | --- | --- |
-| 태그와 다이제스트 | `argocd-values.yaml`의 `global.image.tag`, `metrics-server-values.yaml`의 `image.tag`. 다이제스트가 없거나 꼴이 틀리면 이 파일을 읽는 CI 검사가 모두 실패한다 |
+| 태그와 다이제스트 | `argocd-values.yaml`의 `global.image.tag`, `metrics-server-values.yaml`의 `image.tag`. 다이제스트가 없거나 꼴이 틀리면 이 태그를 `scripts/ci/image-tag.ts`로 읽는 CI 검사가 실패한다. terraform test는 metrics-server의 꼴만 본다 |
 | 이미지 저장소 | sha256으로 고정한 차트 묶음의 `<차트>/values.yaml`. values 파일은 태그 하나만 가질 수 있어 저장소를 덮지 못한다 |
 | 태그가 가리키는 이미지 | 레지스트리의 `/v2/<이름>/manifests/<태그>`. 토큰 없이 이미지마다 한 번 받는다 |
 
@@ -248,9 +248,10 @@ tfvars·`-var`로 덮어쓴 쿠버네티스 버전과 클러스터에 실제로 
 태그를 바꿀 때는 `docker buildx imagetools inspect <이미지>:<태그>`가 맨 위에 보이는 `Digest`를 함께 적는다. 그 아래 `Manifests`에 나오는 아키텍처별 다이제스트가 아니다.
 
 Argo CD 차트는 태그를 `app.kubernetes.io/version` 라벨에도 쓴다. 라벨에 쓸 수 없는 글자를 `-`로 바꾸고 63자로 잘라 `v3.6.7-sha256-a7a33ec4…`로 보인다(`templates/_common.tpl`).
-이 값을 처음 적용할 때와 다이제스트를 바꿀 때 Argo CD Pod 전부(이미지가 그대로인 Dex·Redis 포함, 라벨이 Pod 템플릿에도 들어간다)와 metrics-server Pod가 한 번 다시 뜬다. Service와 Deployment의 셀렉터는 이 라벨을 쓰지 않는다.
+이 값을 처음 적용할 때와 다이제스트를 바꿀 때 Argo CD Pod 전부와 metrics-server Pod가 한 번 다시 뜬다. Dex Pod는 init 컨테이너가 Argo CD 이미지를 쓰고, 이미지가 그대로인 Redis Pod도 라벨이 Pod 템플릿에 들어가 다시 뜬다. Service와 Deployment의 셀렉터는 이 라벨을 쓰지 않는다.
 
 확인하지 않는 것: 다이제스트를 적을 때 이미 바뀐 태그였는지(서명을 확인하지 않는다), Dex·Redis 이미지와 ALB 컨트롤러·External Secrets 이미지(차트가 고른 태그 그대로다), 클러스터에 실제로 뜬 이미지, 로컬 클러스터의 이미지.
+검사는 Argo CD 차트의 저장소를 `global.image.repository`에서만 읽는다. 템플릿은 컴포넌트별 `image.repository`·`image.tag`의 기본값이 있으면 그것을 먼저 쓴다. 차트 10.20.12에서는 Argo CD 이미지를 쓰는 컴포넌트의 두 값이 모두 비어 있다. 차트를 바꿀 때 사람이 확인한다.
 레지스트리에서 그 이미지가 지워지면 새 노드는 받지 못한다.
 
 ## 동기화 순서
