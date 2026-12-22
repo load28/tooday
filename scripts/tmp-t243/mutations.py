@@ -24,17 +24,17 @@ M = [
  ('7d 쿼리를 더함', L, "    failedRouteId:", "    search: JSON.stringify((failed as any).search),\n    failedRouteId:", [WEB]),
  ('8 오류를 inspect해 실음', L, "stack: error instanceof Error ? error.stack : undefined", "stack: inspect(error)", [WEB]),
  ('8b 오류를 JSON으로 실음', L, "stack: error instanceof Error ? error.stack : undefined", "stack: JSON.stringify(error)", [WEB]),
- ('8c 오류 객체를 통째로(typecheck)', L, "    message: errorMessage(error),", "    message: errorMessage(error),\n    error,", [TYPES]),
+ ('8c 오류 객체를 통째로(typecheck)', L, "    message: errorMessage(failed.error),", "    message: errorMessage(failed.error),\n    error: failed.error,", [TYPES]),
  ('9 meta를 스키마 없이', T, "if (trace.success) return trace.output;", "if (error instanceof TRPCClientError) return error.meta as ErrorTrace;", [WEB]),
  ('9b 모르는 칸을 남기는 스키마', T, "errorTraceSchema = v.object(", "errorTraceSchema = v.looseObject(", [WEB]),
  ('10 httpStatus를 뺌', T, "  httpStatus: v.optional(v.number()),\n", "", [WEB]),
  ('10b requestId를 뺌', T, "  requestId: v.optional(v.string()),\n", "", [WEB]),
  ('10c causes를 뺌', T, "  causes: v.optional(v.string()),\n", "", [WEB]),
- ('10d 세 칸을 모두 뺌', L, "    ...errorTraceOf(error),\n", "", [WEB]),
+ ('10d 세 칸을 모두 뺌', L, ", ...errorTraceOf(error)", "", [WEB]),
  ('11 tRPC가 아닌 오류의 causes를 뺌', T, "return { causes: error instanceof Error ? causesOf(error.cause) : undefined };", "return {};", [WEB]),
  ('12 causes에 원인의 문구', T, "`${error.name}(${error.code})` : error.name", "`${error.name}(${error.code}) ${error.message}` : `${error.name} ${error.message}`", [WEB]),
- ('13 error.message', L, "errorMessage(error)", "(error as Error).message", [WEB]),
- ('13b String(error)', L, "errorMessage(error)", "String(error)", [WEB]),
+ ('13 error.message', L, "errorMessage(failed.error)", "(failed.error as Error).message", [WEB]),
+ ('13b String(error)', L, "errorMessage(failed.error)", "String(failed.error)", [WEB]),
  ('14 여러 줄 JSON', L, "new Date().toISOString())))", "new Date().toISOString()), null, 2))", [WEB]),
  ('14b JSON이 아님', L, "console.error(JSON.stringify(buildLogRecord('error', 'ssr_route_failed', failure, new Date().toISOString())))", "console.error('ssr_route_failed', failure)", [WEB]),
  ('15 console.log', L, "console.error(", "console.log(", [WEB]),
@@ -44,15 +44,21 @@ M = [
  ('17 실패가 없어도 찍음', L, "if (!failed) return undefined;", "if (!failed) return { routeId: matches.at(-1)?.routeId };", [WEB]),
  ('18 warn으로', L, "'error', 'ssr_route_failed'", "'warn', 'ssr_route_failed'", [WEB]),
  ('18b 다른 이름', L, "'ssr_route_failed'", "'ssr_failed'", [WEB]),
- ('19 stack을 뺌', L, "    stack: error instanceof Error ? error.stack : undefined,\n", "", [WEB]),
+ ('19 stack을 뺌', L, "stack: error instanceof Error ? error.stack : undefined, ", "", [WEB]),
  ('20 failedRouteId를 뺌', L, "    failedRouteId: failed.routeId,\n", "", [WEB]),
  ('21 errorMessage가 던짐', R, "return `[unprintable ${typeof error}]`;", "throw new Error('x');", [WEB, BFF]),
+ ('21b 스택·원인을 읽다 던짐', L, "    return {};", "    throw error;", [WEB]),
+ ('21c 원인을 읽다 던지면 문구도 잃음', L, "  if (!failure) return;", "  if (!failure || !('causes' in failure || 'stack' in failure)) return;", [WEB]),
  ('22 시각 대신 빈 값', L, "new Date().toISOString()", "''", [WEB]),
  ('23 칸 순서를 바꿈(BFF 줄)', R, "return { level, time, message, ...", "return { time, level, message, ...", [SHARED, BFF]),
  ('23b instance를 맨 뒤로(BFF 줄)', R, "...(instance === undefined ? {} : { instance }), ...safe }", "...safe, ...(instance === undefined ? {} : { instance }) }", [SHARED]),
  ('24 줄마다 instance 자리(없을 때도)', R, "...(instance === undefined ? {} : { instance })", "instance: instance ?? null", [WEB, SHARED, BFF]),
 ]
 bad = 0
+for cwd, command in [WEB, TYPES, SHARED, BFF]:
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    print('baseline', cwd, command[-1], result.returncode, flush=True)
+    if result.returncode != 0: print(result.stdout[-3000:], result.stderr[-3000:]); sys.exit(1)
 for name, file, before, after, runs in M:
     source = open(file).read()
     assert before in source, name

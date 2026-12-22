@@ -16,7 +16,11 @@ it('화면을 그리기 전에 실패를 찍고, 받은 요청과 기본 렌더 
   expect(entry.fetch).toBe(handleRequest);
 
   const matches = [{ routeId: '/today', status: 'error', error: new Error('읽지 못했다') }];
-  const context = { request: new Request('http://localhost/today'), router: { state: { matches } }, responseHeaders: new Headers() };
+  const context = {
+    request: new Request('http://localhost/today'),
+    router: { state: { matches } },
+    responseHeaders: new Headers(),
+  };
   const streamHandler = start.createStartHandler.mock.calls[0]?.[0];
 
   expect(await streamHandler(context)).toBe(response);

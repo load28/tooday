@@ -61,6 +61,13 @@ function recordFor(router: AnyRouter): unknown {
   return JSON.parse(line);
 }
 
+const throwing = (error: Error, field: 'message' | 'cause'): Error =>
+  Object.defineProperty(error, field, {
+    get() {
+      throw new Error('mark-getter');
+    },
+  });
+
 type Step = () => Promise<void>;
 type Steps = { beforeLoad?: Step; parentLoader?: Step; loader?: Step };
 
@@ -152,16 +159,9 @@ describe('화면 준비 실패 로그 (T243)', () => {
     { name: 'undefined', value: undefined, text: 'undefined' },
     { name: '문자열', value: '읽지 못했다', text: '읽지 못했다' },
     { name: '프로토타입 없는 객체', value: Object.create(null), text: '[unprintable object]' },
-    {
-      name: '문구를 읽으면 던지는 Error',
-      value: Object.defineProperty(new Error(), 'message', {
-        get() {
-          throw new Error('mark-getter');
-        },
-      }),
-      text: '[unprintable object]',
-    },
-  ])('$name 던져도 한 줄을 남긴다', async ({ value, text }) => {
+    { name: '문구를 읽으면 던지는 Error', value: throwing(new Error(), 'message'), text: '[unprintable object]' },
+    { name: '원인을 읽으면 던지는 Error', value: throwing(new Error('읽지 못했다'), 'cause'), text: '읽지 못했다' },
+  ])('$name: 무엇을 던져도 한 줄을 남긴다', async ({ value, text }) => {
     expect(recordFor(await openItem({ loader: fail(value) }))).toMatchObject({ failedRouteId: ITEM, field_message: text });
   });
 });
