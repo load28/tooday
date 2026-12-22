@@ -72,13 +72,13 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       pattern        = aws_cloudwatch_log_metric_filter.audit_retention_finished.pattern
       value          = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].value
       default_value  = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].default_value
-      unit           = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].unit
+      without_unit   = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].unit == null
       } == {
       log_group_name = "/tooday-production/containers"
       pattern        = "{ $.message = \"audit_events_pruned\" }"
       value          = "1"
       default_value  = "0"
-      unit           = "None"
+      without_unit   = true
     }
     error_message = "지표가 로그 그룹의 audit_events_pruned 줄을 세지 않는다."
   }
