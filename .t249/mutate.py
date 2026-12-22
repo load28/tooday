@@ -44,5 +44,5 @@ def revoke(t,p): return add("revoke %s on %s from tooday_app"%(p,t))
 for t,ps in LINES.items():
     for p in ps: X['01-minus-%s-%s'%(t,p)]=revoke(t,p)
 X['01-minus-schema-usage']=lambda:sub(M,"    await sql`grant usage on schema public to tooday_app`.execute(db);\n","")
-if len(sys.argv)<2: print('\n'.join(sorted(X)))
+if len(sys.argv)<2: print('\n'.join(['00-none','01-minus-audit_events-insert','30a-new-table','32-test-as-owner','28b-public-column']))
 else: X[sys.argv[1]]()

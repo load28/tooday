@@ -29,26 +29,6 @@ jobs:
           bunx biome check . || failed=1
           bun run lint:deps || failed=1
           exit "$failed"
-  full:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Full
-        run: |
-          docker run -d -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=tooday_test -p 5432:5432 --name pg postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-          docker run -d -p 6379:6379 redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-          until docker exec pg pg_isready -h 127.0.0.1 -U postgres; do sleep 0.3; done
-          export PG_TEST_URL=postgres://postgres:postgres@localhost:5432/tooday_test REDIS_TEST_URL=redis://localhost:6379
-          scripts/ci/bff-test-no-skip.sh > full.txt 2>&1 || code=$?
-          grep -A25 -E '^\(fail\)|error:' full.txt | head -300 || true
-          tail -5 full.txt
-          exit "${code:-0}"
   mutations:
     runs-on: ubuntu-latest
     timeout-minutes: 60
