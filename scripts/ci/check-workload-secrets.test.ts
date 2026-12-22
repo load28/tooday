@@ -112,6 +112,7 @@ describe('overlay 밖에서 만드는 워크로드(deploy/k8s/operations)', () =
     ['앱의 비밀 전체를 더 받는다', { 'a.yaml': [appSecretToo] }, label],
     ['같은 이름의 두 번째 Job이 더 받는다', { 'a.yaml': [appSecretToo], 'b.yaml': [ownerCommand()] }, label],
     ['하위 폴더의 새 워크로드가 받는다', { 'a.yaml': [ownerCommand()], 'debug/b.yaml': [migrate()] }, 'Job tooday/bff-migrate'],
+    ['숨은 파일의 새 워크로드가 받는다', { 'a.yaml': [ownerCommand()], '.b.yaml': [migrate()] }, 'Job tooday/bff-migrate'],
     ['정해 둔 Job이 없다', { 'a.yaml': [service] }, label],
   ])('%s', (_label, operations, wrongLabel) => {
     const { exitCode, lines } = run(deployed, operations);

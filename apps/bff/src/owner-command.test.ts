@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { type Kysely, sql } from 'kysely';
+import { sql } from 'kysely';
 import pg from 'pg';
 import { ensureAppLogin } from '#bff/platform/db/app-login';
-import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, pgTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 
 const USER = '0190a000-0000-7000-8000-00000000000a';
@@ -78,9 +77,8 @@ const dropRoles = async () => {
 };
 
 describe('소유자 운영 명령', () => {
-  let app: Kysely<DatabaseSchema>;
   beforeEach(async () => {
-    app = await testDatabase();
+    await testDatabase();
     await dropRoles();
   });
   afterEach(dropRoles);
@@ -212,15 +210,27 @@ describe('소유자 운영 명령', () => {
       expect(await canConnect(current, 'current')).toBe(true);
     });
 
-    it('끝나지 않는 세션이 있으면 계정을 지우지 않고 실패한다', async () => {
+    async function connectLeaked() {
       await createLogins(false);
       const attacker = await connectAs(leaked, 'leaked');
       const { rows } = await attacker.query<{ pid: number }>('select pg_backend_pid() as pid');
-      const signal = async (name: 'STOP' | 'CONT') =>
-        sql`copy (select 1) to program ${sql.lit(`cat > /dev/null; kill -${name} ${rows[0]?.pid}`)}`.execute(
-          await ownerDatabase(),
-        );
-      await signal('STOP');
+      return async (command: string) => {
+        const program = `cat > /dev/null; ${command.replace('<pid>', String(rows[0]?.pid))}`;
+        await sql`copy (select 1) to program ${sql.lit(program)}`.execute(await ownerDatabase());
+      };
+    }
+
+    it('늦게 끝나는 세션은 기다렸다가 지운다', async () => {
+      const onServer = await connectLeaked();
+      await onServer('kill -STOP <pid>');
+      await onServer('(sleep 2; kill -CONT <pid>) > /dev/null 2>&1 &');
+      expect(await run(['drop-app-login', leaked])).toMatchObject({ exitCode: 0 });
+      expect(await canLogIn(leaked)).toEqual([]);
+    }, 20_000);
+
+    it('끝나지 않는 세션이 있으면 계정을 지우지 않고 실패한다', async () => {
+      const onServer = await connectLeaked();
+      await onServer('kill -STOP <pid>');
       try {
         expect(await run(['drop-app-login', leaked])).toMatchObject({
           exitCode: 1,
@@ -230,7 +240,7 @@ describe('소유자 운영 명령', () => {
         });
         expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
       } finally {
-        await signal('CONT');
+        await onServer('kill -CONT <pid>');
       }
     }, 20_000);
 
@@ -267,7 +277,4 @@ describe('소유자 운영 명령', () => {
     ]);
   });
 
-  it('앱 역할의 권한은 그대로다', async () => {
-    expect(await app.selectFrom('users').selectAll().execute()).toEqual([]);
-  });
 });

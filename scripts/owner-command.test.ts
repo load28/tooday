@@ -55,7 +55,7 @@ describe('실행', () => {
     join(work, 'kubectl'),
     `#!/usr/bin/env bash
 echo "$*" >>"${calls}"
-[ "$3" = "$FAIL" ] && exit 1
+[ "$3" = "$FAIL" ] && { echo "$3 거절" >&2; exit 1; }
 case "$3" in
   get) echo "${image}" ;;
   create) cat >"${job}"; echo ${name} ;;
@@ -70,11 +70,16 @@ esac
     rmSync(job, { force: true });
   });
   const run = (args: readonly string[], { FAIL = '', OUTCOME = 'SuccessCriteriaMet' } = {}) => {
-    const { exitCode, stdout } = Bun.spawnSync([process.execPath, join(import.meta.dir, 'owner-command.ts'), ...args], {
+    const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, join(import.meta.dir, 'owner-command.ts'), ...args], {
       env: { PATH: `${work}:${process.env.PATH}`, FAIL, OUTCOME },
       stderr: 'pipe',
     });
-    return { exitCode, stdout: stdout.toString(), calls: readFileSync(calls, 'utf8').trim().split('\n') };
+    return {
+      exitCode,
+      stdout: stdout.toString(),
+      stderr: stderr.toString(),
+      calls: readFileSync(calls, 'utf8').trim().split('\n'),
+    };
   };
   const getCall =
     '--namespace tooday get deployment bff --output jsonpath={.spec.template.spec.containers[?(@.name=="bff")].image}';
@@ -89,6 +94,7 @@ esac
     expect(run(args)).toEqual({
       exitCode: 0,
       stdout: '{"message":"audit_event"}\n',
+      stderr: `${name}\n`,
       calls: [getCall, createCall, waitCall, logsCall],
     });
     const created = JSON.parse(readFileSync(job, 'utf8')) as Job;
@@ -108,11 +114,16 @@ esac
   });
 
   test.each([
-    ['get', [getCall]],
-    ['create', [getCall, createCall]],
-    ['wait', [getCall, createCall, waitCall]],
-    ['logs', [getCall, createCall, waitCall, logsCall]],
-  ])('kubectl %s이 실패하면 거기서 1로 끝난다', (FAIL, expected) => {
-    expect(run(['drop-app-login', 'tooday_app_1'], { FAIL })).toEqual({ exitCode: 1, stdout: '', calls: expected });
+    ['get', '', [getCall]],
+    ['create', '', [getCall, createCall]],
+    ['wait', `${name}\n`, [getCall, createCall, waitCall]],
+    ['logs', `${name}\n`, [getCall, createCall, waitCall, logsCall]],
+  ])('kubectl %s이 실패하면 만든 Job의 이름과 그 오류를 보여 주고 1로 끝난다', (FAIL, shownName, expected) => {
+    expect(run(['drop-app-login', 'tooday_app_1'], { FAIL })).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `${shownName}${FAIL} 거절\n`,
+      calls: expected,
+    });
   });
 });
