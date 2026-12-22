@@ -23,7 +23,7 @@ M=[
  ('막지 않고 지우기만',C,"const blocked = await blockAppLogin(db, user);","const blocked = { endedSessions: 1 };"),
 ]
 def run():
-    r=subprocess.run("bun test src/owner-command.test.ts",shell=True,capture_output=True,text=True); o=r.stdout+r.stderr
+    r=subprocess.run("timeout 170 bun test src/owner-command.test.ts",shell=True,capture_output=True,text=True); o=r.stdout+r.stderr
     p=re.search(r'(\d+) pass',o); f=re.search(r'(\d+) fail',o)
     return r.returncode,(p and p[1]),(f and f[1])
 print('base',run())
