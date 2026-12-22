@@ -233,7 +233,11 @@ describe('소유자 운영 명령', () => {
     const untilNologinWaits = async () => {
       const db = await ownerDatabase();
       const waiting = sql`select pid from pg_stat_activity where wait_event_type = 'Lock' and query like '%nologin%'`;
-      while ((await waiting.execute(db)).rows.length === 0) await Bun.sleep(50);
+      for (let checks = 0; checks < 100; checks += 1) {
+        if ((await waiting.execute(db)).rows.length > 0) return;
+        await Bun.sleep(50);
+      }
+      throw new Error('로그인 막기가 잠금을 기다리지 않는다');
     };
 
     it('막기가 밀리면 다시 시도하고, 그 사이 새로 붙은 세션도 끊는다', async () => {
@@ -242,16 +246,14 @@ describe('소유자 운영 명령', () => {
       const notOurs = await connectAs(decodeURIComponent(url.username), decodeURIComponent(url.password));
       await holdPasswordChange(notOurs);
       const blocked = run(['block-app-login', leaked]);
-      await untilNologinWaits();
-      const newcomer = await connectAs(leaked, 'leaked');
-      const newcomerEnded = holdPasswordChange(newcomer).then(
-        () => false,
-        () => true,
-      );
-      const endedInTime = await Promise.race([newcomerEnded, Bun.sleep(10_000).then(() => false)]);
-      await notOurs.query('commit');
-      await notOurs.end();
-      expect(endedInTime).toBe(true);
+      try {
+        await untilNologinWaits();
+        const newcomer = await connectAs(leaked, 'leaked');
+        await expect(Promise.race([holdPasswordChange(newcomer), Bun.sleep(10_000)])).rejects.toThrow();
+      } finally {
+        await notOurs.query('commit');
+        await notOurs.end();
+      }
       expect(await blocked).toMatchObject({ exitCode: 0 });
       expect(await canLogIn(leaked)).toEqual([{ rolcanlogin: false }]);
     }, 20_000);
