@@ -16,7 +16,8 @@ WEB=[
  ('시드를 넣지 않기',S,'void commit(seed.map(put));','void seed;'),
  ('범위 밖 새 태스크도 넣기',C,'!change.deleted && (taskRows.has(change.id) || wanted(change))','!change.deleted'),
  ('받아 둔 태스크의 변경을 버리기',C,'(taskRows.has(change.id) || wanted(change))','wanted(change)'),
- ('프로젝트 stamp를 자기 syncSeq로',C,'bySeq(seq)(project)),','bySeq(_seq)(project)),'),
+ ('프로젝트 삭제의 stamp 버리기',C,'({ id, stamp: syncSeq })','({ id, stamp: 0 })'),
+ ('프로젝트 변경의 stamp 버리기',C,'bySeq(syncSeq)(project)),','bySeq(0)(project)),'),
  ('프로젝트: 정리 뒤 늦은 스냅샷 받기',C,'if (!active) return;',''),
  ('태스크: 정리 뒤 늦은 스냅샷 받기',C,'if (scopes.get(scopeKey(entry.scope)) !== entry) return;\n      await','await'),
  ('resync에서 없는 태스크 안 빼기',C,'await taskRows.forget(staleTasks.map((row) => row.id));',''),
@@ -38,6 +39,16 @@ BFF=[
  ('끝나도 밀렸다고 남기기',R,'return { deleted, finished: true }','return { deleted, finished: false }'),
  ('이벤트 이름 바꾸기',R,"'audit_events_pruned'","'audit_events_prune_finished'"),
 ]
+D='deploy/terraform/data-stores.tf'; X='deploy/terraform/secrets.tf'
+READ='ephemeral.aws_secretsmanager_secret_version.db_owner.secret_string'; MADE='ephemeral.random_password.db_owner.result'; NUM='aws_secretsmanager_secret_version.db_owner.secret_string_wo_version'
+OWNER=[
+ ('RDS에 만든 값을 바로 주기',D,'password_wo         = '+READ,'password_wo         = '+MADE),
+ ('bff-migrate에 만든 값을 바로 주기',X,READ,MADE),
+ ('RDS의 번호 고정',D,'password_wo_version = '+NUM,'password_wo_version = 1'),
+ ('bff-migrate의 번호 고정',X,'secret_string_wo_version = '+NUM,'secret_string_wo_version = 1'),
+ ('읽을 버전을 정하지 않기',D,'  version_id = aws_secretsmanager_secret_version.db_owner.version_id\n',''),
+ ('db-owner의 번호 고정',D,'secret_string_wo_version = var.db_owner_password_version','secret_string_wo_version = 1'),
+]
 TF=[
  ('base',A,'',''),
  ('실패 이벤트를 세기',A,'audit_events_pruned','audit_events_prune_failed'),
@@ -53,15 +64,17 @@ TF=[
       identifiers = ["*"]
     }'''),
  ('다른 로그 그룹',A,'aws_cloudwatch_log_group.containers.name','"other"'),
- ('받는 사람 검사 빼기',V,'length(var.operations_alert_emails) > 0','true'),
+ ('받는 사람 검사 빼기',V,'length(var.operations_alert_emails) > 0','length(var.operations_alert_emails) >= 0'),
  ('기다리는 기간 빼기',A,'''
   warm_up_configuration {
     warm_up_period_duration_in_minutes = 2880
   }
 ''',''),
 ]
-suite={'web':(WEB,'cd apps/web && bunx vitest run src/entities/task src/app/trpc.test.ts && bunx tsc --noEmit'),
+suite={'main':([('base',S,'','')],'cp tmp-mut/server-cache.main.ts '+C+' && cd apps/web && bunx vitest run src/entities/task/server-cache.test.ts'),
+ 'web':(WEB,'cd apps/web && bunx vitest run src/entities/task src/app/trpc.test.ts && bunx tsc --noEmit'),
  'bff':(BFF,'cd apps/bff && bun test src/platform/db/audit-retention.test.ts src/index.test.ts'),
+ 'owner':(OWNER,'bun test ./scripts/ci/terraform-app-secrets.test.ts'),
  'tf':(TF,'cd deploy/terraform && terraform test -no-color -filter=tests/alarms.tftest.hcl')}[sys.argv[1]]
 M,cmd=suite; shard,of=int(sys.argv[2]),int(sys.argv[3])
 for i,(n,f,a,b) in enumerate(M):

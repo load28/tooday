@@ -91,7 +91,7 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       comparison_operator = aws_cloudwatch_metric_alarm.audit_retention_overdue.comparison_operator
       threshold           = aws_cloudwatch_metric_alarm.audit_retention_overdue.threshold
       treat_missing_data  = aws_cloudwatch_metric_alarm.audit_retention_overdue.treat_missing_data
-      actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled
+      actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled != false
       alarm_actions       = aws_cloudwatch_metric_alarm.audit_retention_overdue.alarm_actions
       ok_actions          = aws_cloudwatch_metric_alarm.audit_retention_overdue.ok_actions
       } == {

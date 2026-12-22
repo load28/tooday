@@ -47,8 +47,8 @@ type ScopeEntry = {
 
 const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
 const bySeq =
-  (seq: number) =>
-  (project: Project): Stamped<Project> => ({ row: project, stamp: seq });
+  (syncSeq: number) =>
+  (project: Project): Stamped<Project> => ({ row: project, stamp: syncSeq });
 
 export function createTaskServerCache(
   userId: string,
@@ -133,10 +133,10 @@ export function createTaskServerCache(
     );
   }
 
-  async function applyProjectChanges(changes: readonly ProjectChange[], seq: number): Promise<void> {
-    await projectRows.remove(changes.filter((change) => change.deleted).map(({ id }) => ({ id, stamp: seq })));
+  async function applyProjectChanges(changes: readonly ProjectChange[]): Promise<void> {
+    await projectRows.remove(changes.filter((change) => change.deleted).map(({ id, syncSeq }) => ({ id, stamp: syncSeq })));
     await projectRows.apply(
-      changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...project }) => bySeq(seq)(project)),
+      changes.filter((change) => !change.deleted).map(({ syncSeq, deleted: _deleted, ...project }) => bySeq(syncSeq)(project)),
     );
   }
 
@@ -201,7 +201,7 @@ export function createTaskServerCache(
           assertActive();
           changed ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
           await applyTaskChanges(delta.tasks);
-          await applyProjectChanges(delta.projects, delta.cursor);
+          await applyProjectChanges(delta.projects);
           // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
           cursor = delta.cursor;
           pullPending ||= delta.hasMore;

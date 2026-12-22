@@ -19,7 +19,7 @@ function attached(seed: { row: Row; stamp: number }[] = []) {
     },
   };
   rows.attach(sink as unknown as Parameters<typeof rows.attach>[0], seed);
-  return { rows, commits };
+  return { rows, commits, sink: sink as unknown as Parameters<typeof rows.attach>[0] };
 }
 const at = (stamp: number, id: string, title = 'v') => ({ row: { id, title: `${title}${stamp}` }, stamp });
 
@@ -60,10 +60,12 @@ describe('createSyncedRows', () => {
   });
 
   it('떼어 낸 뒤에는 쓰지 않고, 다시 붙이면 기억 없이 시작한다', async () => {
-    const { rows, commits } = attached([at(3, 'a')]);
+    const { rows, commits, sink } = attached([at(3, 'a')]);
     rows.detach();
     await rows.apply([at(9, 'a')]);
     expect(rows.has('a')).toBe(false);
-    expect(commits).toHaveLength(1);
+    rows.attach(sink);
+    await rows.apply([at(1, 'a')]);
+    expect(commits).toEqual([['insert a=v3'], ['insert a=v1']]);
   });
 });
