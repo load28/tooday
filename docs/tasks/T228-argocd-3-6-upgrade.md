@@ -230,3 +230,4 @@ Application CRD의 3.5.13→3.6.7 차이는 `directory.disableExtensionFilter` �
   | `addons.tf` `helm_release.argocd`에 `set`으로 `global.image.tag = v3.6.6` | terraform 테스트 `argocd_values_come_only_from_values_file` 실패, 나머지 11개 통과(CI). 되돌리면 12개 통과 |
   | `commitErrors` 문구를 "일정이 없어"로 되돌림 | bun 테스트 3개 실패(로컬) |
 - 2026-12-22: 리뷰(PR #244 리뷰 코멘트) R1·S1·S2 반영. 비교 캐시(`useDiffCache`·`diffArrayCached`), 알림 컨트롤러 Role·RoleBinding, `ExternalSecret` 상태 갱신을 원문에서 확인했다. 문서만 바꿨다.
+- 2026-12-22: T229(#243)가 먼저 머지되어 main을 머지 커밋으로 받았다. 충돌은 `index.md` 행뿐이고 T228·T229 순서로 두 행을 남겼다. `deployment.md`는 합친 문장을 읽어, metrics-server의 "차트가 따라오면 덮어쓰기를 지운다"는 규칙이 Argo CD에는 걸리지 않음을 확인했다(그 문단이 Argo CD는 "Argo CD 버전" 절을 따른다고 적고, 그 절의 규칙 2는 태그를 항상 적는다).
