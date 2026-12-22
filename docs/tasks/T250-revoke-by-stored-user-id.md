@@ -80,7 +80,7 @@ main의 명령에 새 테스트를 돌리면 대문자 경우 셋이 모두 실�
 | 9 | 인자의 UUID 검사를 빼기 | 살아남음 |
 
 - 8은 기각한 대안이다. PostgreSQL이 언제나 소문자로 내보내므로 결과가 같다.
-- 9는 이 태스크가 바꾸지 않는 인자 검사이고, 설계에 없던 것을 더해 봤다. 틀린 id는 PostgreSQL이 거부해 여전히 1로 끝나고 바뀌는 것이 없다. 로그의 이름만 `revoke_user_sessions_usage`에서 `revoke_user_sessions_failed`로 달라지는데, 기존 테스트는 종료 코드만 본다.
+- 9는 이 태스크가 바꾸지 않는 인자 검사이고, 설계에 없던 것을 더해 봤다. 테스트가 넣는 틀린 인자는 PostgreSQL이 uuid로 읽지 못해 여전히 1로 끝나고 바뀌는 것이 없다. 코드로 읽으면 남는 로그가 `revoke_user_sessions_usage` 대신 `revoke_user_sessions_failed`가 되고, 중괄호로 감싼 UUID처럼 PostgreSQL만 받는 표기도 통과한다. 기존 테스트는 이 둘을 보지 않는다.
 
 ## 한계
 
