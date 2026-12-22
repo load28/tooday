@@ -364,28 +364,6 @@ const migration0011AuditEvents: Migration = {
   },
 };
 
-const migration0012AppRole: Migration = {
-  async up(db: Kysely<unknown>): Promise<void> {
-    await sql`
-      do $$ begin
-        create role tooday_app;
-      exception when duplicate_object or unique_violation then null;
-      end $$
-    `.execute(db);
-    await sql`grant usage on schema public to tooday_app`.execute(db);
-    await sql`grant select, insert, update, delete on users, projects, tasks to tooday_app`.execute(db);
-    await sql`grant select, insert, update, delete, truncate on refresh_tokens to tooday_app`.execute(db);
-    await sql`grant select, insert, update on sync_counters to tooday_app`.execute(db);
-    await sql`grant insert on audit_events to tooday_app`.execute(db);
-    await sql`grant select on kysely_migration to tooday_app`.execute(db);
-  },
-
-  async down(db: Kysely<unknown>): Promise<void> {
-    await sql`revoke all on all tables in schema public from tooday_app`.execute(db);
-    await sql`revoke all on schema public from tooday_app`.execute(db);
-  },
-};
-
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -399,7 +377,6 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0009_drop_task_completed_at': migration0009DropTaskCompletedAt,
   '0010_tasks_user_id_position': migration0010TasksUserIdPosition,
   '0011_audit_events': migration0011AuditEvents,
-  '0012_app_role': migration0012AppRole,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

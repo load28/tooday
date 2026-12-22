@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { withJobLock } from '#bff/platform/db/job-lock';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
-import { pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { silentLogger } from '#bff/platform/testing';
 
 const timeouts = {
@@ -13,8 +13,8 @@ const timeouts = {
 
 // 두 Pod를 흉내 낸다 — 각자 풀을 가진 두 연결.
 describe('withJobLock (T059, PostgreSQL)', () => {
-  const podA = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts, logger: silentLogger });
-  const podB = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts, logger: silentLogger });
+  const podA = createPostgresDatabase({ url: pgTestUrl, poolSize: 2, timeouts, logger: silentLogger });
+  const podB = createPostgresDatabase({ url: pgTestUrl, poolSize: 2, timeouts, logger: silentLogger });
   beforeAll(() => testDatabase().then(() => {}));
   afterAll(async () => {
     await podA.destroy();

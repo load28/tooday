@@ -293,27 +293,3 @@ describe('0010_tasks_user_id_position', () => {
     }
   });
 });
-
-describe('슈퍼유저가 아닌 소유자 (RDS 마스터처럼 CREATEROLE만 있다)', () => {
-  it('모든 마이그레이션을 적용한다', async () => {
-    const master = `tooday_master_${crypto.randomUUID().slice(0, 8)}`;
-    const url = new URL(await scratchDatabaseUrl());
-    const name = url.pathname.slice(1);
-    await withAdmin(async (client) => {
-      await client.query(`create role ${master} login createrole createdb password ${pg.escapeLiteral(url.password)}`);
-      await client.query(`alter database ${name} owner to ${master}`);
-    });
-    url.username = master;
-    const db = createPostgresMigrationDatabase({ url: url.toString(), timeouts: TIMEOUTS, logger: silentLogger });
-    try {
-      const { applied } = await migrateToLatest(db);
-      expect(applied).toEqual(Object.keys(await new StaticMigrationProvider().getMigrations()));
-    } finally {
-      await db.destroy();
-      await withAdmin(async (client) => {
-        await client.query(`drop database ${name} with (force)`);
-        await client.query(`drop role ${master}`);
-      });
-    }
-  });
-});

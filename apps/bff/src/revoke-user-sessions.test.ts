@@ -5,7 +5,7 @@ import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/s
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import { pgTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
@@ -24,7 +24,7 @@ async function runRevokeSessions(args: string[], redisUrl: string | null, envOve
       ...process.env,
       NODE_ENV: 'test',
       BFF_LOG_FORMAT: 'json',
-      DATABASE_URL: pgAppTestUrl,
+      DATABASE_URL: pgTestUrl,
       REDIS_URL: redisUrl ?? '',
       ...envOverrides,
     },
@@ -66,7 +66,7 @@ function describeRevokeSessions(
       const targetSessions = [await refreshTokens.issue(target), await refreshTokens.issue(target)];
       const otherSession = await refreshTokens.issue(other);
       const before = Math.floor(Date.now() / 1000);
-      const signups = await storedAuditEvents();
+      const signups = await storedAuditEvents(db);
 
       const { exitCode, logs } = await runRevokeSessions([spell(target)], redisUrl());
 
@@ -79,7 +79,7 @@ function describeRevokeSessions(
       expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
       expect(await refreshTokens.isSessionLive(otherSession.sessionId)).toBe(true);
       expect(await new SqlUserStore(db).getSessionCutoff(other)).toEqual({ exists: true, validAfterSeconds: null });
-      expect(await storedAuditEvents()).toEqual([
+      expect(await storedAuditEvents(db)).toEqual([
         ...signups,
         { event: 'auth_sessions_revoked_by_operator', userId: target, requestId: null },
       ]);
@@ -88,7 +88,7 @@ function describeRevokeSessions(
     it('--all-users는 모든 사용자의 세션을 끝내고 sessions_valid_after는 그대로 둔다', async () => {
       const users = [await signedUpUser(db, 'a@test.dev'), await signedUpUser(db, 'b@test.dev')];
       const sessions = [await refreshTokens.issue(users[0] ?? ''), await refreshTokens.issue(users[1] ?? '')];
-      const signups = await storedAuditEvents();
+      const signups = await storedAuditEvents(db);
 
       const { exitCode, messages } = await runRevokeSessions(['--all-users'], redisUrl());
 
@@ -101,20 +101,20 @@ function describeRevokeSessions(
       for (const userId of users) {
         expect(await new SqlUserStore(db).getSessionCutoff(userId)).toEqual({ exists: true, validAfterSeconds: null });
       }
-      expect(await storedAuditEvents()).toEqual(signups);
+      expect(await storedAuditEvents(db)).toEqual(signups);
     });
 
     it('인자가 UUID 하나나 --all-users 하나가 아니면 아무것도 바꾸지 않고 1로 끝난다', async () => {
       const target = await signedUpUser(db, 'target@test.dev');
       const session = await refreshTokens.issue(target);
-      const signups = await storedAuditEvents();
+      const signups = await storedAuditEvents(db);
 
       for (const args of [[], ['not-a-uuid'], [target, target], ['--all'], ['--all-users', target], [target, '--all-users']]) {
         expect((await runRevokeSessions(args, redisUrl())).exitCode).toBe(1);
       }
       expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
       expect(await new SqlUserStore(db).getSessionCutoff(target)).toEqual({ exists: true, validAfterSeconds: null });
-      expect(await storedAuditEvents()).toEqual(signups);
+      expect(await storedAuditEvents(db)).toEqual(signups);
     });
 
     it('없는 사용자면 1로 끝난다', async () => {
@@ -122,7 +122,7 @@ function describeRevokeSessions(
 
       expect(exitCode).toBe(1);
       expect(messages).toEqual(['revoke_user_sessions_user_not_found']);
-      expect(await storedAuditEvents()).toEqual([]);
+      expect(await storedAuditEvents(db)).toEqual([]);
     });
   });
 }
@@ -143,7 +143,7 @@ describe('운영자 세션 폐기 도구 — Redis에 닿지 않을 때', () => 
       field_message: 'redis smembers timed out after 1000ms',
     });
     expect((await new SqlUserStore(db).getSessionCutoff(target)).validAfterSeconds).toBeGreaterThanOrEqual(before);
-    expect((await storedAuditEvents()).map((row) => row.event)).toEqual(['auth_signup', 'auth_sessions_revoked_by_operator']);
+    expect((await storedAuditEvents(db)).map((row) => row.event)).toEqual(['auth_signup', 'auth_sessions_revoked_by_operator']);
   });
 });
 

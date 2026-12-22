@@ -7,7 +7,7 @@ import { MIGRATION_LOCK_NAME, pendingMigrations } from '#bff/platform/db/migrate
 import { DatabaseResponseTimeoutError } from '#bff/platform/db/pool-lease';
 import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { ownerDatabase, pgAppTestUrl, pgTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { rejectionOf, silentLogger } from '#bff/platform/testing';
 
 describe('buildPoolConfig — DB 풀 가드', () => {
@@ -157,7 +157,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
   });
 
   it('마이그레이션 전용 연결은 다른 트랜잭션이 쥔 잠금을 lock_timeout까지만 기다린다', async () => {
-    const db = await ownerDatabase();
+    const db = await testDatabase();
     const migration = createPostgresMigrationDatabase({
       url: pgTestUrl,
       timeouts: { statementTimeoutMs: 200, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
@@ -177,7 +177,7 @@ describe('createPostgresDatabase (통합 — PostgreSQL)', () => {
   }, 10_000);
 
   it('마이그레이션 실행기가 문장 도중 죽으면 서버가 그 세션을 끝내 마이그레이션 잠금을 푼다', async () => {
-    const db = await ownerDatabase();
+    const db = await testDatabase();
     const runner = Bun.spawn(
       [
         'bun',
@@ -310,7 +310,7 @@ async function runDisconnectScenario(createDatabase: string, scenario: string): 
     };
   } finally {
     child.kill('SIGKILL');
-    const db = await ownerDatabase();
+    const db = await testDatabase();
     for (const line of lines) {
       if (typeof line.backend === 'number') await sql`select pg_terminate_backend(${line.backend})`.execute(db);
     }
@@ -413,7 +413,7 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   beforeAll(() => testDatabase().then(() => {}));
 
   it('요청 풀: 응답 상한을 넘긴 쿼리는 DatabaseResponseTimeoutError로 끝나고, 그 연결은 버려져 다음 쿼리는 새 연결로 한다', async () => {
-    const admin = await ownerDatabase();
+    const admin = await testDatabase();
     const db = createPostgresDatabase({
       url: pgTestUrl,
       poolSize: 1,
@@ -439,7 +439,7 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   }, 10_000);
 
   it('요청 풀: 트랜잭션 안에서 응답 상한을 넘기면 트랜잭션도 같은 DatabaseResponseTimeoutError로 끝나고, 다음 쿼리는 새 연결로 한다', async () => {
-    const admin = await ownerDatabase();
+    const admin = await testDatabase();
     const db = createPostgresDatabase({
       url: pgTestUrl,
       poolSize: 1,
@@ -464,7 +464,7 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
   }, 10_000);
 
   it('요청 풀: 도는 쿼리의 세션이 끝나면 오류는 severity FATAL·57P01이고, 소켓 닫힘을 기다리지 않고 반납해도 연결은 버려진다', async () => {
-    const admin = await ownerDatabase();
+    const admin = await testDatabase();
     const db = createPostgresDatabase({
       url: pgTestUrl,
       poolSize: 1,
@@ -515,7 +515,7 @@ describe('pendingMigrations (T057)', () => {
 
   it('모두 적용된 DB에서는 빈 목록', async () => {
     const db = createPostgresDatabase({
-      url: pgAppTestUrl,
+      url: pgTestUrl,
       poolSize: 1,
       timeouts: {
         statementTimeoutMs: 10_000,

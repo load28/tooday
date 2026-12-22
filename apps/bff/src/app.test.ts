@@ -46,7 +46,7 @@ import {
   DEFAULT_USER_QUOTAS,
   MAX_SESSION_CUTOFF_CACHE_TTL_MS,
 } from '#bff/platform/config';
-import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
@@ -1726,7 +1726,7 @@ describe('계정 보호 (T051 D)', () => {
       const deleted = await call({ ...deleteAccount, input: { password: NEW_PASSWORD } }, tokens?.accessToken ?? '');
       expect(deleted.status).toBe(200);
 
-      const rows = await (await ownerDatabase()).selectFrom('audit_events').selectAll().orderBy('occurred_at').execute();
+      const rows = await db.selectFrom('audit_events').selectAll().orderBy('occurred_at').execute();
       expect(rows.map((row) => ({ event: row.event, userId: row.user_id, requestId: row.request_id }))).toEqual([
         signupEvent,
         { event: 'auth_password_changed', userId, requestId: changed.headers.get('x-request-id') },
@@ -1751,7 +1751,7 @@ describe('계정 보호 (T051 D)', () => {
       const { db, signedUp, signupEvent, call } = await auditedApp();
       const res = await call(logoutAll);
       expect(res.status).toBe(200);
-      expect(await storedAuditEvents()).toEqual([
+      expect(await storedAuditEvents(db)).toEqual([
         signupEvent,
         { event: 'auth_logout_all', userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
       ]);
@@ -1769,7 +1769,7 @@ describe('계정 보호 (T051 D)', () => {
         const res = await call(request);
 
         expect(res.status).toBe(500);
-        expect(await storedAuditEvents()).toEqual([
+        expect(await storedAuditEvents(db)).toEqual([
           signupEvent,
           { event, userId: signedUp.user.id, requestId: res.headers.get('x-request-id') },
         ]);
