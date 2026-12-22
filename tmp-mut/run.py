@@ -42,6 +42,7 @@ BFF=[
 D='deploy/terraform/data-stores.tf'; X='deploy/terraform/secrets.tf'
 READ='ephemeral.aws_secretsmanager_secret_version.db_owner.secret_string'; MADE='ephemeral.random_password.db_owner.result'; NUM='aws_secretsmanager_secret_version.db_owner.secret_string_wo_version'
 OWNER=[
+ ('base',D,'',''),
  ('RDS에 만든 값을 바로 주기',D,'password_wo         = '+READ,'password_wo         = '+MADE),
  ('bff-migrate에 만든 값을 바로 주기',X,READ,MADE),
  ('RDS의 번호 고정',D,'password_wo_version = '+NUM,'password_wo_version = 1'),
@@ -78,7 +79,7 @@ suite={'main':([('base',S,'','')],'cp tmp-mut/server-cache.main.ts '+C+' && cd a
  'tf':(TF,'cd deploy/terraform && terraform test -no-color -filter=tests/alarms.tftest.hcl')}[sys.argv[1]]
 M,cmd=suite; shard,of=int(sys.argv[2]),int(sys.argv[3])
 for i,(n,f,a,b) in enumerate(M):
-    if i%of!=shard and n!='base': continue
+    if i%of!=shard: continue
     s=open(f).read()
     if n!='base':
         if a not in s: print('MISS',n); continue

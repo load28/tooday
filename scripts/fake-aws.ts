@@ -69,7 +69,8 @@ const xmlOf = (values: Readonly<Record<string, string | number | boolean>>): str
     .map(([tag, value]) => xml(tag, String(value)))
     .join('');
 
-const xmlResponse = (body: string, status = 200): Response => new Response(body, { status, headers: { 'content-type': 'text/xml' } });
+const xmlResponse = (body: string, status = 200): Response =>
+  new Response(body, { status, headers: { 'content-type': 'text/xml' } });
 
 const replicationGroup = (id: string): string =>
   xml(
@@ -127,10 +128,19 @@ const dbInstance = (settings: ReadonlyMap<string, string>): string => {
       }) +
       xml('Endpoint', xmlOf({ Address: databaseHost, Port: 5432 })) +
       xml('DBSubnetGroup', xmlOf({ DBSubnetGroupName: setting('DBSubnetGroupName') })) +
-      xml('DBParameterGroups', xml('DBParameterGroup', xmlOf({ DBParameterGroupName: setting('DBParameterGroupName'), ParameterApplyStatus: 'in-sync' }))) +
+      xml(
+        'DBParameterGroups',
+        xml(
+          'DBParameterGroup',
+          xmlOf({ DBParameterGroupName: setting('DBParameterGroupName'), ParameterApplyStatus: 'in-sync' }),
+        ),
+      ) +
       xml(
         'VpcSecurityGroups',
-        xml('VpcSecurityGroupMembership', xmlOf({ VpcSecurityGroupId: setting('VpcSecurityGroupIds.VpcSecurityGroupId.1'), Status: 'active' })),
+        xml(
+          'VpcSecurityGroupMembership',
+          xmlOf({ VpcSecurityGroupId: setting('VpcSecurityGroupIds.VpcSecurityGroupId.1'), Status: 'active' }),
+        ),
       ),
   );
 };
@@ -139,6 +149,7 @@ const rds = (settings: Map<string, string>, passwords: string[], form: URLSearch
   const action = form.get('Action') ?? '';
   const password = form.get('MasterUserPassword');
   const succeeded = (result: string) => xmlResponse(xml(`${action}Response`, xml(`${action}Result`, result)));
+  const notFound = xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'DBInstanceNotFound' }))), 404);
   if (password !== null) passwords.push(password);
   switch (action) {
     case 'CreateDBInstance':
@@ -146,20 +157,16 @@ const rds = (settings: Map<string, string>, passwords: string[], form: URLSearch
       for (const [name, value] of form) settings.set(name, value);
       return succeeded(dbInstance(settings));
     case 'DescribeDBInstances':
-      return settings.size > 0
-        ? succeeded(xml('DBInstances', dbInstance(settings)))
-        : xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'DBInstanceNotFound' }))), 404);
-    case 'DeleteDBInstance': {
-      const deleted = dbInstance(settings);
-      settings.clear();
-      return succeeded(deleted);
-    }
+      return settings.size > 0 ? succeeded(xml('DBInstances', dbInstance(settings))) : notFound;
+    case 'DeleteDBInstance':
+      return notFound;
     default:
       return xmlResponse(xml('ErrorResponse', xml('Error', xmlOf({ Code: 'InvalidAction', Message: action }))), 400);
   }
 };
 
-const signedService = (request: Request): string | undefined => /\/([a-z]+)\/aws4_request/.exec(request.headers.get('authorization') ?? '')?.[1];
+const signedService = (request: Request): string | undefined =>
+  /\/([a-z]+)\/aws4_request/.exec(request.headers.get('authorization') ?? '')?.[1];
 
 export const startFakeAws = () => {
   const secrets = new Map<string, SecretVersion[]>();
