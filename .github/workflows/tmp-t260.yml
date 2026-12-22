@@ -26,41 +26,6 @@ jobs:
           set +e
           bunx biome check apps/web 2>&1 | tail -60
           bun run lint:deps 2>&1 | tail -5
+          for _ in $(seq 10); do (cd apps/web && bunx vitest run src/app/trpc.test.ts 2>&1 | grep -E '^ +Tests '); done
+          (cd apps/web && bunx vitest run 2>&1 | tail -8)
       - run: python3 tmp-lab/run.py ${{ matrix.shard }} 4
-  ssr:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [main, t260]
-    env:
-      NITRO_PRESET: node-server
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile > /dev/null
-      - if: matrix.code == 'main'
-        run: git checkout d1f9234 -- apps/web/src/app/trpc.ts
-      - run: cd apps/web && bun run build > /tmp/build.log 2>&1 || (tail -40 /tmp/build.log; exit 1)
-      - name: Node 24 garbage collection
-        run: docker run --rm -v "$PWD/tmp-lab:/lab:ro" "$(sed -n 's/^FROM \(node:[^ ]*\) AS runtime/\1/p' apps/web/Dockerfile)" node --expose-gc /lab/gc.mjs
-      - name: SSR against a BFF that never answers
-        env:
-          BFF_PUBLIC_URL: http://127.0.0.1:3902
-          BFF_INTERNAL_URL: http://127.0.0.1:3902
-          PORT: '3901'
-          HOST: 127.0.0.1
-        run: |
-          node --version
-          node tmp-lab/silent-bff.mjs > /tmp/bff.log 2>&1 &
-          (cd apps/web && node .output/server/index.mjs > /tmp/web.log 2>&1 &)
-          for _ in $(seq 40); do (exec 3<>/dev/tcp/127.0.0.1/3901) 2>/dev/null && break; sleep 0.5; done
-          set +e
-          curl -s -o /dev/null -w 'status %{http_code} time %{time_total}\n' --max-time 70 http://127.0.0.1:3901/today
-          echo "--- bff"; cat /tmp/bff.log
-          echo "--- web"; cut -c1-900 /tmp/web.log

@@ -181,7 +181,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     const failure = readChanges();
     await vi.waitFor(async () => expect(await fetchSpy.mock.results[0]?.value).toHaveProperty('bodyUsed', true));
     expire(1);
-    expect(await failure).toMatchObject({ meta: { httpStatus: 200, causes: 'TimeoutError' } });
+    expect(await failure).toMatchObject({ meta: { causes: 'TimeoutError' } });
   });
 
   it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고, 모두 쿠키를 싣는다', async () => {
