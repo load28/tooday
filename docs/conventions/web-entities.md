@@ -31,6 +31,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/task/status.ts` | 순수 표시 상수 |
 | `entities/task/ports.ts` | 인증 구현을 모르는 통신 인터페이스 |
 | `entities/task/server-cache.ts` | 사용자별 DB·범위 로딩·커서 동기화·정리 |
+| `entities/task/synced-rows.ts` | 서버에서 받은 행과 그 순서를 기억하고 컬렉션에 반영 |
 | `entities/task/commands.ts` | 업무 의도, 낙관적 트랜잭션, 서버 응답 확정 |
 | `entities/task/scope.ts` | 서버 범위와 DB 필터의 매핑 |
 | `entities/task/queries.ts` | 공용 Task 조회식 |
@@ -52,6 +53,7 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
 ## 이름과 제한된 책임
 
 - `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어난 행은 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
 - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
 - `cache-session.ts` / `createTaskCacheSession`: 사용자 변경 시 Task 서버 캐시 교체·정리. 로그인 세션 자체를 관리하지 않는다.
 - `date-navigation-store.tsx`, `status-filter-store.tsx`, `detail-sheet-store.tsx`: 각 페이지의 날짜 선택·프로젝트 상태 필터·상세 시트 선택만 소유한다. `command-mutation.ts`는 DB 명령 실행을 mutation으로 감쌀 뿐 결과 데이터를 보관하지 않는다 — 대기·오류는 mutation 상태가 소유한다.
