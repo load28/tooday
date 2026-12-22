@@ -143,6 +143,9 @@ jobs:
       - name: Local cluster tests (same versions as production)
         run: bun test ./scripts/local-cluster.test.ts
 
+      - name: Production images tests
+        run: bun test ./scripts/ci/production-images.test.ts
+
       - name: Typecheck tests (scripts and workspaces)
         run: bun test ./scripts/typecheck.test.ts
 
@@ -159,7 +162,7 @@ jobs:
     name: Tests (PostgreSQL·Redis, bff skip 0)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
+    services: &backends
       postgres:
         # postgres:16 — 태그 대신 다이제스트로 고정한다
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -211,6 +214,30 @@ jobs:
 
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'
+
+  images:
+    name: 운영 이미지 (빌드 · 기동)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: *backends
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Build BFF image
+        run: docker build -f apps/bff/Dockerfile -t tooday-bff .
+
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile -t tooday-web .
+
+      - name: Production images (migrate, start, respond)
+        run: bun scripts/ci/check-production-images.ts tooday-bff tooday-web
 
   terraform:
     name: Terraform (fmt · lint · validate)

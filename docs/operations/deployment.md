@@ -25,6 +25,7 @@ GitHub main ──(images.yml)──▶ ECR 이미지(커밋 SHA) ──▶ over
 | `deploy/argocd` | Argo CD 프로젝트·Application |
 | `deploy/terraform` | AWS 인프라(VPC·EKS·RDS·ElastiCache·ECR·OIDC·Secrets Manager·애드온) |
 | `.github/workflows/images.yml` | 이미지 빌드·푸시 + 운영 overlay 태그 갱신 |
+| `.github/workflows/test.yml`의 `images` job | PR마다 같은 Dockerfile로 두 이미지를 만들고 켜 본다("PR마다 운영 이미지 켜 보기" 절) |
 | `scripts/local-cluster.sh` | 로컬 kind 환경 |
 
 ## 로컬 분산 환경 (kind)
@@ -64,6 +65,29 @@ scripts/local-cluster.sh down
 
 확인한 동작(2026-12-05): BFF 3 Pod 중 한 Pod에 연 SSE가 다른 Pod에서 만든 태스크 신호를 받는다(Redis pub/sub).
 롤링 재시작 동안 초당 약 20개 요청 216개 중 실패 0개.
+
+## PR마다 운영 이미지 켜 보기 (T244)
+
+`test.yml`의 `images` job이 `apps/bff/Dockerfile`과 `apps/web/Dockerfile`로 이미지를 만들고, `scripts/ci/check-production-images.ts`가
+배포와 같은 순서로 켜서 응답을 확인한다. 앞 단계가 실패하면 멈추고, 이유와 켠 컨테이너의 상태·로그를 찍는다.
+
+1. BFF 이미지로 마이그레이션을 적용한다. 종료 코드가 0이다.
+2. BFF를 켠다. `/ready`가 200이다.
+3. 웹을 켠다. `/robots.txt`가 200이고 공통 보안 헤더가 있다.
+4. `/login`을 연다. 200이고, 공통 보안 헤더와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
+5. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
+6. `/login`을 다시 연다. 500이고, 오류 문서의 헤더와 CSP도 4와 같다.
+7. 웹을 SIGTERM으로 끄고 로그를 본다. 종료 코드가 0이고, `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.
+
+컨테이너는 `deploy/k8s/base`와 같은 사용자·읽기 전용 루트·권한으로 켠다. 포트, 준비 확인 경로, 종료 유예 시간, 마이그레이션 명령도 같다.
+이 값과 `images.yml`의 빌드 입력이 어긋나면 `scripts/ci/production-images.test.ts`가 실패한다.
+
+보지 않는 것:
+
+- ECR에 올라가는 이미지. 같은 Dockerfile로 `images.yml`이 다시 만든다.
+- 브라우저에서 도는 것(하이드레이션, 스크립트의 내용)과 로그인한 화면.
+- Redis가 준비됐는지. `/ready`는 DB만 본다. Redis 동작은 bff 테스트가 본다.
+- RDS·ElastiCache의 TLS 연결, 메모리 제한, seccomp.
 
 ## AWS 첫 배포
 

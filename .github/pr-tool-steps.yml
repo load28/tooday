@@ -137,6 +137,21 @@ test.yml:
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'
 
+  images:
+    env: [DATABASE_URL, REDIS_URL]
+    steps:
+      - uses: actions/checkout
+
+      - uses: oven-sh/setup-bun
+        with:
+          bun-version-file: package.json
+
+      - name: Build BFF image
+        run: docker build -f apps/bff/Dockerfile -t tooday-bff .
+
+      - name: Build web image
+        run: docker build -f apps/web/Dockerfile -t tooday-web .
+
   terraform:
     env: [TERRAFORM_VERSION, TERRAFORM_SHA256, TFLINT_VERSION, TFLINT_SHA256, CHECKPOINT_DISABLE]
     defaults:
