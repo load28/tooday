@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  mainweb:
+  last:
     runs-on: ubuntu-latest
     timeout-minutes: 28
     services:
@@ -45,4 +45,5 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git worktree add ../main 03b1f4a && (cd ../main && bun install --frozen-lockfile) && WEB_REPO=$(cd ../main && pwd) HOSTS=diff bash tmp314/run.sh 모른채뒤사람,한꺼번에
+      - run: SSE_LIFE=20000 bash tmp314/run.sh 만료뒤가만히
+      - run: python3 tmp314/mut.py 0 1
