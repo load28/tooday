@@ -30,6 +30,11 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     ['t2', { task: { ...base, id: 't2', date: OUT }, seq: 2, dead: false }],
   ]);
   const calls: Call[] = [];
+  let clock = 0;
+  const diedAt = new Map<string, number>();
+  const sentAt = new Map<Call, number>();
+  const early = new Map<string, Set<string>>([[scopeKey(W), new Set()], [scopeKey(B), new Set()]]);
+  const saved = new Set<string>();
   let auto = false;
   const seen = new Map<string, Set<string>>();
   const busy = new Map<string, number>();
@@ -42,12 +47,13 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     const row = rows.get(id);
     if (!row || row.dead) throw new Error('TASK_NOT_FOUND');
     rows.set(id, { task: { ...row.task, ...patch, version: row.task.version + 1 }, seq: ++s.seq, dead });
+    if (dead) diedAt.set(id, clock);
     wrote(id);
     return { task: (rows.get(id) as { task: Task }).task };
   };
   const call = <T,>(kind: Call['kind'], work: () => T): Promise<T> => {
     if (auto) return Promise.resolve().then(work);
-    return new Promise<T>((ok, no) => calls.push({ kind, work, settle: ok as (x: unknown) => void, fail: no }));
+    return new Promise<T>((ok, no) => { const c: Call = { kind, work, settle: ok as (x: unknown) => void, fail: no }; calls.push(c); sentAt.set(c, clock); });
   };
   const snapshot = (scope: TaskScope): TaskRangeResponse => ({ tasks: live().filter((t) => matchesScope(t, scope)), projects: PROJECTS, cursor: s.seq });
   const transport: TaskTransport = {
@@ -93,11 +99,14 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
       const before = seen.get(k);
       if (!before || !subs.has(k)) continue;
       const shown = new Set([...data.taskView(v).values()].map((t) => t.id));
+      const on = early.get(k) as Set<string>;
+      for (const id of on) if (!busy.get(id)) { on.delete(id); if (saved.has(id) && !shown.has(id) && live().some((t) => t.id === id && matchesScope(t, v))) { bad.add('flicker'); if (trace) out(`  저장했는데 안 보임 ${id}@${k} ${at}`); } }
+      for (const id of shown) if (busy.get(id)) on.add(id);
       for (const id of before) if (!shown.has(id) && !busy.get(id)) { bad.add('vanish'); before.delete(id); if (trace) out(`  사라짐 ${id}@${k} ${at}`); }
       for (const id of shown) if (!busy.get(id) && live().some((t) => t.id === id && matchesScope(t, v))) before.add(id);
     }
   };
-  const act = (id: string, p: Promise<unknown>) => { busy.set(id, (busy.get(id) ?? 0) + 1); void p.catch(() => {}).finally(() => busy.set(id, (busy.get(id) ?? 1) - 1)); };
+  const act = (id: string, p: Promise<unknown>) => { busy.set(id, (busy.get(id) ?? 0) + 1); saved.delete(id); void p.then(() => saved.add(id), () => saved.delete(id)).finally(() => busy.set(id, (busy.get(id) ?? 1) - 1)); };
   const first = (kind: Call['kind'], served: boolean) => calls.find((c) => c.kind === kind && !!c.served === served);
   const serve = (c: Call) => { try { c.served = { value: structuredClone(c.work()) }; } catch (error) { c.served = { error }; } };
   const answer = (c: Call) => { calls.splice(calls.indexOf(c), 1); const r = c.served; if (!r) return; if ('error' in r) c.fail(r.error); else c.settle(r.value); };
@@ -110,8 +119,8 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     del1: () => alive('t1') && !!write('t1', {}, true),
     move2: () => alive('t2') && !used.has('move2') && !!write('t2', { date: FAR }),
     del2: () => alive('t2') && !!write('t2', {}, true),
-    known1: () => { if (used.has('known1')) return false; act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done', task: known[0] as Task })); return true; },
-    known2: () => { if (used.has('known2')) return false; act('t2', data.commands.moveTaskToDate({ taskId: 't2', date: IN, task: known[1] as Task })); return true; },
+    known1: () => { if (used.has('known1') && !skip) return false; act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done', task: known[0] as Task })); return true; },
+    known2: () => { if (used.has('known2') && !skip) return false; act('t2', data.commands.moveTaskToDate({ taskId: 't2', date: IN, task: known[1] as Task })); return true; },
     make: () => { if (used.has('make')) return false; act('t3', data.commands.createTask({ id: 't3', title: 'n', projectId: 'p1', date: IN, startAt: '10:00', durationMin: 30 })); return true; },
     rm1: () => { if (used.has('rm1') || !data.tasks.has('t1')) return false; act('t1', data.commands.deleteTask({ taskId: 't1' })); return true; },
     serveR: () => { const c = first('read', false); if (!c) return false; serve(c); return true; },
@@ -122,8 +131,9 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     failS: () => { const c = calls.find((x) => x.kind === 'save'); if (!c) return false; calls.splice(calls.indexOf(c), 1); c.fail(new Error('503')); return true; },
     pull: () => { if (calls.some((c) => c.kind === 'read')) return false; void data.pull().catch(() => {}); return true; },
     prune: () => {
-      const dead = [...rows].filter(([, x]) => x.dead);
-      if (dead.length === 0 || calls.some((c) => c.kind === 'save')) return false;
+      const oldest = Math.min(...calls.filter((c) => c.kind === 'save').map((c) => sentAt.get(c) ?? 0));
+      const dead = [...rows].filter(([id, x]) => x.dead && (diedAt.get(id) ?? 0) < oldest);
+      if (dead.length === 0) return false;
       s.pruned = Math.max(...dead.map(([, x]) => x.seq));
       for (const [id] of dead) rows.delete(id);
       return true;
@@ -132,6 +142,7 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
   look('처음');
   let applied = 0;
   for (const op of path) {
+    clock += 1;
     if (!steps[op]()) { if (skip) { applied += 1; continue; } break; }
     used.add(op); applied += 1;
     await flush(); await flush();
@@ -139,7 +150,7 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     look(op);
   }
   if (applied === path.length) {
-    for (let i = 0; i < 40 && calls.length; i++) { const c = calls[0] as Call; if (!c.served) serve(c); answer(c); await flush(); look('끝'); }
+    for (let i = 0; i < 80 && calls.length; i++) { const c = (process.env.LATE ? calls.find((x) => x.kind === 'read') ?? calls[0] : calls[0]) as Call; if (!c.served) serve(c); answer(c); await flush(); look('끝'); }
     auto = true;
     await flush(40_000);
     for (let i = 0; i < 2; i++) { await data.pull().catch(() => bad.add('pull')); await flush(); look('끝'); }
@@ -172,9 +183,10 @@ it('전수', async () => {
     let a = Number(process.env.RAND) >>> 0;
     const r = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     const total: Record<string, number> = { n: 0 }; const eg: Record<string, string[]> = {};
+    const pool: readonly Op[] = process.env.LATE ? [...OPS.filter((op) => op !== 'answerS' && op !== 'failS'), 'known1', 'known2', 'serveS', 'pull', 'serveR', 'answerR', 'answerR'] : OPS;
     while (hr() - started < budget) {
       const start = (['plain', 'missed', 'ssr'] as const)[Math.floor(r() * 3)] as Start;
-      const path = Array.from({ length: 8 + Math.floor(r() * 17) }, () => OPS[Math.floor(r() * OPS.length)] as Op);
+      const path = Array.from({ length: 8 + Math.floor(r() * 17) }, () => pool[Math.floor(r() * pool.length)] as Op);
       const { bad } = await walk(start, path, false, true);
       total.n = (total.n ?? 0) + 1;
       for (const kind of bad) { total[kind] = (total[kind] ?? 0) + 1; eg[kind] ??= []; if ((eg[kind]?.length ?? 0) < 6) eg[kind]?.push(`${start}:${path.join()}`); }

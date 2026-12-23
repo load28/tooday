@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/entities/task/change-feed.test.ts b/apps/web/src/entities/task/change-feed.test.ts
-index f8cbf04..19e09d5 100644
+index f8cbf04..c245cca 100644
 --- a/apps/web/src/entities/task/change-feed.test.ts
 +++ b/apps/web/src/entities/task/change-feed.test.ts
 @@ -13,12 +13,12 @@ function setup() {
@@ -27,7 +27,7 @@ index f8cbf04..19e09d5 100644
      readPage.mockResolvedValueOnce({ hasMore: true });
      readPage.mockImplementationOnce(async () => {
        signal();
-@@ -69,7 +69,35 @@ describe('createChangeFeed', () => {
+@@ -69,7 +69,17 @@ describe('createChangeFeed', () => {
      feed.connect();
      await settle();
      expect(readPage).toHaveBeenCalledTimes(3);
@@ -43,29 +43,11 @@ index f8cbf04..19e09d5 100644
 +    readPage.mockImplementationOnce(answer);
 +    await feed.pull().catch(() => {});
 +    expect(onPulled).toHaveBeenCalledTimes(1);
-+  });
-+
-+  it('붙어 있을 때만 따라잡고, 실패하면 다시 시도한다 (T306)', async () => {
-+    const { feed, readPage } = setup();
-+    feed.catchUp();
-+    await settle();
-+    expect(readPage).not.toHaveBeenCalled();
-+
-+    feed.connect();
-+    await settle();
-+    readPage.mockRejectedValueOnce(new Error('503'));
-+    feed.catchUp();
-+    await settle();
-+    expect(readPage).toHaveBeenCalledTimes(2);
-+    expect(feed.error.get()).toEqual(new Error('503'));
-+    await vi.advanceTimersByTimeAsync(3000);
-+    expect(readPage).toHaveBeenCalledTimes(3);
-+    expect(feed.error.get()).toBeNull();
    });
  
    it('도는 중에 부른 pull은 그 부름 뒤에 읽은 쪽까지 기다린다', async () => {
 diff --git a/apps/web/src/entities/task/change-feed.ts b/apps/web/src/entities/task/change-feed.ts
-index 8f51c27..b94ccda 100644
+index 7f444a3..99ee20f 100644
 --- a/apps/web/src/entities/task/change-feed.ts
 +++ b/apps/web/src/entities/task/change-feed.ts
 @@ -8,10 +8,10 @@ interface ChangeFeedSource {
@@ -91,16 +73,6 @@ index 8f51c27..b94ccda 100644
        .then(clearFailure)
        .finally(() => {
          pulling = undefined;
-@@ -64,6 +65,9 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
-   return {
-     error: error as ReadonlyAtom<unknown>,
-     pull,
-+    catchUp() {
-+      if (unsubscribe) pullOrRetry();
-+    },
-     connect() {
-       if (unsubscribe || !canPull()) return;
-       unsubscribe = subscribe(pullOrRetry);
 diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
 index 7f94b2f..563ce9f 100644
 --- a/apps/web/src/entities/task/held-scopes.test.ts
@@ -220,7 +192,7 @@ index a15fcd3..511ac38 100644
        expireLater(entry);
      });
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 4cf71da..140dfb5 100644
+index dabee92..f8d0510 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
@@ -259,7 +231,7 @@ index 4cf71da..140dfb5 100644
      });
  
      it('다시 여는 중에 세션이 끝나면 거절하고 더 요청하지 않는다', async () => {
-@@ -1881,6 +1861,173 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -2094,6 +2074,187 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
    });
  });
  
@@ -330,6 +302,20 @@ index 4cf71da..140dfb5 100644
 +    await vi.waitFor(() => expect(data.taskView(board).size).toBe(0));
 +    await vi.waitFor(() => expect(data.dehydrate().cursor).toBe(3));
 +    expect(askedFrom(remote.transport)).toEqual([1, 1, 1]);
++  });
++
++  it('물러난 자리부터 다시 당기기가 실패하면 다시 시도한다', async () => {
++    vi.useFakeTimers();
++    const remote = server(5);
++    const data = make(remote.transport, { realtime: true });
++    await data.preload(week);
++    await vi.advanceTimersByTimeAsync(0);
++    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new Error('503'));
++    await data.preload(board);
++    await vi.advanceTimersByTimeAsync(3000);
++    expect(askedFrom(remote.transport)).toEqual([5, 3, 3]);
++    expect(data.dehydrate().cursor).toBe(5);
 +  });
 +
 +  it('델타를 받는 중에 들어온 스냅샷보다 커서가 앞서지 않고, 그 자리부터 이어 당긴다', async () => {
@@ -434,46 +420,26 @@ index 4cf71da..140dfb5 100644
    it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
      const remote = server();
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 65b449d..4a965cc 100644
+index 37d44b6..78f690c 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
-@@ -21,7 +21,8 @@ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
- import { openCollection } from '@/entities/task/open-collection';
+@@ -22,6 +22,7 @@ import { openCollection } from '@/entities/task/open-collection';
  import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
  import { taskQuery } from '@/entities/task/queries';
--import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
-+import { matchesAny, matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+ import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 +import { createSyncCursor } from '@/entities/task/sync-cursor';
  import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
  import { parseOutput } from '@/shared/parse-output';
  
-@@ -38,18 +39,17 @@ export const taskHydrationSchema = v.object({
- });
- export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
- 
--interface ScopesAnswer {
--  snapshots: readonly TaskRangeResponse[];
--  gone: { tasks: StampedId[]; projects: StampedId[] };
-+interface ScopeAnswer {
-+  scope: TaskScope;
-+  snapshot: TaskRangeResponse;
-+  held: { tasks: StampedId[]; projects: StampedId[] };
- }
- 
--function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
--  const ids = new Set(answered.map(({ id }) => id));
--  return held.filter(({ id }) => !ids.has(id));
-+function without(refs: readonly StampedId[], kept: readonly { id: string }[]): StampedId[] {
-+  const ids = new Set(kept.map(({ id }) => id));
-+  return refs.filter(({ id }) => !ids.has(id));
- }
- 
--const earliestCursor = ({ snapshots }: ScopesAnswer): number => Math.min(...snapshots.map((snapshot) => snapshot.cursor));
--
- const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
- 
- export function createTaskServerCache(
-@@ -72,20 +72,19 @@ export function createTaskServerCache(
+@@ -56,6 +57,7 @@ export function createTaskServerCache(
+   options: { gcTime?: number; initial?: TaskHydration; realtime?: boolean } = {},
+ ) {
+   const gcTime = options.gcTime ?? TASK_GC_MS;
++  const realtime = options.realtime !== false;
+   const db = new DbClient();
+   const abort = new AbortController();
+   const aggregates = createTaskAggregates({
+@@ -70,22 +72,21 @@ export function createTaskServerCache(
    const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
    const taskRows = createSyncedRows<Task>();
    const projectRows = createSyncedRows<Project>();
@@ -483,7 +449,9 @@ index 65b449d..4a965cc 100644
    let taskSeed = options.initial?.tasks;
    let sourceCount = 0;
 -  let reads: Promise<unknown> = Promise.resolve();
-   const acting = new Set<{ id: string }>();
+   const acting = new Set<Action>();
+   const overtaken = new Set<Action>();
+   let resyncs = 0;
    const feed = createChangeFeed({
 -    canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
 +    canPull: () => !abort.signal.aborted && cursor.current() !== null && sourceCount > 0,
@@ -493,12 +461,12 @@ index 65b449d..4a965cc 100644
 +    onPulled: aggregates.refreshIfOutdated,
    });
    const scopes = createHeldScopes(
--    { gcTime, signal: abort.signal, read, fetch: (scope) => fetchScopes([scope]), install: installScopes, onExpire: prune },
-+    { gcTime, signal: abort.signal, fetch: ask, install, onExpire: prune },
+-    { gcTime, signal: abort.signal, read, fetch: fetchScope, install: installScope, onExpire: prune },
++    { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
      options.initial?.scopes,
    );
  
-@@ -93,16 +92,6 @@ export function createTaskServerCache(
+@@ -93,16 +94,6 @@ export function createTaskServerCache(
      if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
    };
  
@@ -515,34 +483,19 @@ index 65b449d..4a965cc 100644
    const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
  
    async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
-@@ -123,9 +112,20 @@ export function createTaskServerCache(
-     );
+@@ -151,7 +142,7 @@ export function createTaskServerCache(
+ 
+   // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+   function connect() {
+-    if (options.realtime !== false) feed.connect();
++    if (realtime) feed.connect();
    }
  
--  async function applyAnswer({ gone, snapshots }: ScopesAnswer): Promise<void> {
--    await taskRows.forget(gone.tasks);
--    await projectRows.forget(gone.projects);
-+  async function applyAnswers(answers: readonly ScopeAnswer[]): Promise<void> {
-+    const snapshots = answers.map(({ snapshot }) => snapshot);
-+    const others = scopes.loaded().filter((scope) => !answers.some((answer) => answer.scope === scope));
-+    const elsewhere = taskRows.refs((task) => matchesAny(task, others));
-+    const answered = {
-+      tasks: snapshots.flatMap(({ tasks }) => tasks),
-+      projects: snapshots.flatMap(({ projects }) => projects),
-+    };
-+    const held = {
-+      tasks: answers.flatMap(({ held: { tasks } }) => tasks),
-+      projects: answers.flatMap(({ held: { projects } }) => projects),
-+    };
-+    await taskRows.forget(without(held.tasks, [...answered.tasks, ...elsewhere]));
-+    await projectRows.forget(without(held.projects, answered.projects));
-     for (const snapshot of snapshots) {
-       await taskRows.apply(snapshot.tasks.map(byVersion));
-       await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
-@@ -143,67 +143,59 @@ export function createTaskServerCache(
-   }
+   function releaseSource() {
+@@ -173,38 +164,43 @@ export function createTaskServerCache(
  
    async function readChangePage(): Promise<{ hasMore: boolean }> {
+     await recheckOvertaken();
 -    let delta: SyncChangesResponse;
 -    try {
 -      delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
@@ -586,64 +539,51 @@ index 65b449d..4a965cc 100644
     */
 -  async function resync(): Promise<void> {
 -    const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
--    const answer = await fetchScopes([{ kind: 'projects' }, ...taskScopes]);
--    await applyAnswer(answer);
--    cursor = earliestCursor(answer);
-+  async function resync(): Promise<number> {
-+    const answers = [await ask({ kind: 'projects' })];
-+    const unasked = () =>
-+      scopes.loaded().find((scope) => scope.kind !== 'projects' && !answers.some((answer) => answer.scope === scope));
-+    for (let scope = unasked(); scope; scope = unasked()) answers.push(await ask(scope));
-+    await applyAnswers(answers);
-     aggregates.invalidate();
-+    return Math.min(...answers.map(({ snapshot }) => snapshot.cursor));
-   }
- 
-   /**
--   * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
-+   * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 답에 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
-    * 원본에서 뺀다(삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다). 묻지 않은 범위가 이미 받아 둔 행은
-    * 그 범위에 남아 있을 수 있으므로 빼지 않고 델타에 맡긴다.
-    */
--  async function fetchScopes(asked: readonly TaskScope[]): Promise<ScopesAnswer> {
--    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
--    const held = {
--      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
--      projects: projectRows.refs(),
--    };
 -    const snapshots: TaskRangeResponse[] = [];
--    for (const scope of asked) {
--      snapshots.push(await transport.snapshot(scope, abort.signal));
--      assertActive();
--    }
--    const answered = {
--      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
--      projects: snapshots.flatMap((snapshot) => snapshot.projects),
--    };
--    return {
--      snapshots,
--      gone: { tasks: missingFrom(answered.tasks, held.tasks), projects: missingFrom(answered.projects, held.projects) },
--    };
-+  async function ask(scope: TaskScope): Promise<ScopeAnswer> {
-+    const held = { tasks: taskRows.refs((task) => matchesScope(task, scope)), projects: projectRows.refs() };
-+    const snapshot = await transport.snapshot(scope, abort.signal);
-+    assertActive();
-+    return { scope, snapshot, held };
+-    for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
++  async function resync(): Promise<number> {
++    const snapshots = [await fetchSnapshot({ kind: 'projects' })];
++    const asked: TaskScope[] = [];
++    const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
++    for (let scope = unasked(); scope; scope = unasked()) {
++      asked.push(scope);
+       snapshots.push(await fetchSnapshot(scope));
+     }
+     resyncs += 1;
+-    await applySnapshots(snapshots, heldIn(taskScopes));
+-    cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
++    await applySnapshots(snapshots, heldIn(asked));
+     aggregates.invalidate();
++    return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
    }
  
--  async function installScopes(answer: ScopesAnswer): Promise<void> {
--    await applyAnswer(answer);
-+  async function install(answer: ScopeAnswer): Promise<void> {
-+    await applyAnswers([answer]);
+   async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+@@ -213,17 +209,19 @@ export function createTaskServerCache(
+     return snapshot;
+   }
+ 
+-  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다.
++  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다. 그사이 다른 범위로도 받은 행은 넣을 때 거른다.
+   async function fetchScope(scope: TaskScope) {
+     const held = heldIn([scope]);
+-    return { held, snapshot: await fetchSnapshot(scope) };
++    return { scope, held, snapshot: await fetchSnapshot(scope) };
+   }
+ 
+-  async function installScope({ held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
+-    await applySnapshots([snapshot], held);
++  async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
++    const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
++    await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
      // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
--    cursor ??= earliestCursor(answer);
-+    const rewinds = cursor.installed(answer.snapshot.cursor);
+-    cursor ??= snapshot.cursor;
++    const rewinds = cursor.installed(snapshot.cursor);
      connect();
-+    if (rewinds) feed.catchUp();
++    if (rewinds && realtime) feed.pullOrRetry();
    }
  
    function prune() {
-@@ -258,7 +250,7 @@ export function createTaskServerCache(
+@@ -278,7 +276,7 @@ export function createTaskServerCache(
            let active = true;
            projectRows.attach(
              params,
@@ -652,24 +592,22 @@ index 65b449d..4a965cc 100644
            );
            sourceCount++;
            if (projectSeed) {
-@@ -266,12 +258,12 @@ export function createTaskServerCache(
+@@ -286,12 +284,12 @@ export function createTaskServerCache(
              params.markReady();
              connect();
            } else {
 -            void read(async () => {
--              const answer = await fetchScopes([{ kind: 'projects' }]);
 +            void (async () => {
-+              const answer = await ask({ kind: 'projects' });
+               const answer = await fetchScope({ kind: 'projects' });
                if (!active) return;
--              await installScopes(answer);
-+              await install(answer);
+               await installScope(answer);
                params.markReady();
 -            }).catch((error: unknown) => {
 +            })().catch((error: unknown) => {
                if (active) params.fail(error);
              });
            }
-@@ -388,7 +380,7 @@ export function createTaskServerCache(
+@@ -405,7 +403,7 @@ export function createTaskServerCache(
      dehydrate(): TaskHydration {
        return {
          userId,
