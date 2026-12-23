@@ -6,7 +6,11 @@ const OTHER_KEY = 'o'.repeat(43);
 const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
 interface RefreshKeyContractOptions {
-  makeStore(options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs: number }): Promise<{ store: RefreshTokenStore; userId: string }>;
+  makeStore(options: {
+    idleTtlMs: number;
+    absoluteTtlMs: number;
+    reuseGraceMs: number;
+  }): Promise<{ store: RefreshTokenStore; userId: string }>;
 }
 
 async function renewed(rotation: Promise<RefreshToken | null>): Promise<RefreshToken> {
