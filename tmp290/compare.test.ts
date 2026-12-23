@@ -243,6 +243,7 @@ const total: Record<string, number> = { 순서: 0, 다름: 0 };
 const count = (name: string, n: number) => { total[name] = (total[name] ?? 0) + n; };
 const seen = new Set<string>();
 let sample = '';
+const kinds = new Map<string, number>();
 
 function measure(log: string[]) {
   const lines = log.map((line) => line.replace(/^\S+ /, ''));
@@ -298,6 +299,13 @@ async function compare(steps: readonly Step[], seeded: boolean) {
   for (const state of before.states) if (seen.size < 2_000_000) seen.add(state);
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   count('다름', 1);
+  {
+    const i = before.log.findIndex((line, k) => line !== after.log[k]);
+    const j = before.states.findIndex((line, k) => line !== after.states[k]);
+    const strip = (line?: string) => line?.replace(/^\S+ /, '');
+    const x = i >= 0 || after.log.length !== before.log.length ? `log 옛 ${strip(before.log[i])} / 새 ${strip(after.log[i])}` : `state ${j}/${before.states.length} ${before.states[j]?.slice(-60)} / ${after.states[j]?.slice(-60)}`;
+    kinds.set(x, (kinds.get(x) ?? 0) + 1);
+  }
   if (sample) return;
   const at = before.log.findIndex((line, i) => line !== after.log[i]);
   const st = before.states.findIndex((line, i) => line !== after.states[i]);
@@ -305,6 +313,7 @@ async function compare(steps: readonly Step[], seeded: boolean) {
 }
 function report(name: string) {
   console.log(`RESULT ${name} ${process.env.SHARD ?? ''} ${JSON.stringify(total)} 다른 상태 ${seen.size}`);
+  console.log(`DIFF KINDS ${[...kinds].map(([k, n]) => `${n}x ${k}`).join('\n')}`);
   if (sample) console.log(`DIFF ${sample}`);
 }
 
