@@ -602,6 +602,18 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).project.name).toBe('c');
       });
 
+      it('쿼터가 찼어도 다른 사용자의 ID는 NOT_FOUND다', async () => {
+        const { tasks, projects } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+        const task = await tasks.create({ ...TASK_INPUT, userId: USER_B });
+        const { project } = await projects.create({ userId: USER_B, name: 'b', color: 'blue' });
+        await tasks.create(TASK_INPUT);
+        await projects.create({ userId: USER_A, name: 'a', color: 'blue' });
+        expect(await rejectionOf(tasks.create({ ...TASK_INPUT, id: task.id }))).toMatchObject({ code: DOMAIN_ERROR_CODES.TASK_NOT_FOUND });
+        expect(await rejectionOf(projects.create({ userId: USER_A, id: project.id, name: 'a', color: 'blue' }))).toMatchObject({
+          code: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND,
+        });
+      });
+
       // PostgreSQL 풀에서는 withUserSyncLock이 검사·삽입을 직렬화하는지 여기서 검증된다.
       it('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
         const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
@@ -716,10 +728,12 @@ describe('새 행의 자리(position) (sql)', () => {
     await create[table === 'tasks' ? 'projects' : 'tasks'](USER_A);
     await create[table](USER_A);
     await create[table](USER_A);
+    await create[table](USER_A);
 
     const rows = await db.selectFrom(table).select('position').where('user_id', '=', USER_A).orderBy('sync_seq').execute();
     const first = orderKeyAfter(null);
-    expect(rows.map(({ position }) => position)).toEqual([first, orderKeyAfter(first)]);
+    const second = orderKeyAfter(first);
+    expect(rows.map(({ position }) => position)).toEqual([first, second, orderKeyAfter(second)]);
   });
 });
 
