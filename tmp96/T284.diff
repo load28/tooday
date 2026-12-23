@@ -1,0 +1,72 @@
+diff --git a/apps/bff/src/platform/db/sync.ts b/apps/bff/src/platform/db/sync.ts
+index 1963900..dde06d3 100644
+--- a/apps/bff/src/platform/db/sync.ts
++++ b/apps/bff/src/platform/db/sync.ts
+@@ -1,6 +1,7 @@
+ import type { Kysely, Transaction } from 'kysely';
+ import { sql } from 'kysely';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
++import { createKeyedQueue, type KeyedQueue } from '#bff/platform/keyed-queue';
+ 
+ /*
+  * 위치 근거(platform 유지): 현재 유일한 호출처는 task 어댑터이지만, 유저별 단조증가 seq 발급은
+@@ -9,6 +10,16 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
+  * 재사용될 설계이므로(docs/task-sharing-architecture.md) platform에 둔다.
+  */
+ 
++export const USER_WRITE_MAX_WAIT_MS = 5_000;
++
++const userWriteQueues = new WeakMap<Kysely<DatabaseSchema>, KeyedQueue>();
++
++function userWriteQueue(db: Kysely<DatabaseSchema>): KeyedQueue {
++  const queue = userWriteQueues.get(db) ?? createKeyedQueue({ maxWaitMs: USER_WRITE_MAX_WAIT_MS });
++  userWriteQueues.set(db, queue);
++  return queue;
++}
++
+ /**
+  * 동기화 seq 발급 하에 쓰기를 실행한다.
+  *
+@@ -22,10 +33,12 @@ export async function withUserSyncLock<T>(
+   userId: string,
+   fn: (trx: Transaction<DatabaseSchema>, issueSeq: () => Promise<number>) => Promise<T>,
+ ): Promise<T> {
+-  return db.transaction().execute(async (trx) => {
+-    await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
+-    return fn(trx, () => nextSyncSeq(trx, userId));
+-  });
++  return userWriteQueue(db)(userId, () =>
++    db.transaction().execute(async (trx) => {
++      await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
++      return fn(trx, () => nextSyncSeq(trx, userId));
++    }),
++  );
+ }
+ 
+ export function withUserSyncSeq<T>(
+diff --git a/apps/bff/src/platform/keyed-queue.ts b/apps/bff/src/platform/keyed-queue.ts
+new file mode 100644
+index 0000000..dc15f16
+--- /dev/null
++++ b/apps/bff/src/platform/keyed-queue.ts
+@@ -0,0 +1,20 @@
++import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++
++export type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
++
++export function createKeyedQueue({ maxWaitMs }: { maxWaitMs: number }): KeyedQueue {
++  const queues = new Map<string, BoundedSemaphore>();
++  return async (key, task) => {
++    const queue = queues.get(key) ?? new BoundedSemaphore({ concurrency: 1, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
++    queues.set(key, queue);
++    try {
++      return await queue.run(task);
++    } catch (error) {
++      if (error instanceof SemaphoreRejectedError) throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
++      throw error;
++    } finally {
++      if (queue.activeCount === 0) queues.delete(key);
++    }
++  };
++}
