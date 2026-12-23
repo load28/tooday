@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  leak:
+  re:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,8 +19,28 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: |
-          . tmp307/lib.sh; prepare
-          for i in 0 1 2 3; do (cd apps/web && LEAK=1 IMPL=old N=4000 SHARD=$i/4 BASE=300000 NO_COLOR=1 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1) & done; wait
-          grep -ahE '^LEAK|Tests ' /tmp/l*.log | cut -c1-7000
-      - run: grep -rn "mount()" apps/web/node_modules/@tanstack/query-db-collection/src apps/web/node_modules/@tanstack/react-query/src | grep -v test | head; Q=$(readlink -f apps/web/node_modules/@tanstack/query-db-collection); sed -n '/UNSUBSCRIBED_GC_FLOOR_MS =/,+3p;95,130p' $(readlink -f $Q/../db || true)/src/live-query-options.ts
+      - run: python3 tmp307/re.py
+  big-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: N=5000 bash tmp307/big.sh 0
+  big-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: N=5000 bash tmp307/big.sh 4
