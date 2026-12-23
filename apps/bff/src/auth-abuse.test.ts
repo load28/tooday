@@ -5,15 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import type { BffConfig } from '#bff/platform/config';
 import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
 import { testConfig } from '#bff/platform/config/testing';
@@ -25,6 +16,7 @@ import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
+import { memoryStores, testApp } from '#bff/testing';
 
 const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
@@ -62,24 +54,11 @@ function setup({
     warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
     error: (message, fields) => lines.push({ level: 'error', message, fields }),
   };
-  const users = new InMemoryUserStore();
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
   const limiter = new MemoryRateLimiter();
   const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
-  const app = createApp({
+  const app = testApp({
     config,
-    users,
-    userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+    ...memoryStores(config),
     sync: sync ?? new InMemorySyncBroker(),
     logger,
     rateLimiters: { memory: limiter, open: limiter },

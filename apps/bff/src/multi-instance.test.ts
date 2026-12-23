@@ -5,24 +5,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { RedisClient } from 'bun';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import { testConfig } from '#bff/platform/config/testing';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
-import type { Logger } from '#bff/platform/logging';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { RedisSyncBroker } from '#bff/platform/redis-sync-broker';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { silentLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
+import { memoryStores, testApp } from '#bff/testing';
 
 const config = testConfig();
 
@@ -30,27 +21,17 @@ const PASSWORD = 'tooday-multi-instance-pass';
 const NEW_PASSWORD = 'tooday-multi-instance-next';
 const NATIVE = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
 const TASK_INPUT = { title: '다중 인스턴스', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 };
-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-/** DB 역할 — 두 인스턴스가 공유하는 저장소 */
-const newDb = () => new InMemoryUserStore();
-
 async function cluster() {
   const redis = await testRedis(); // 테스트 DB를 비운다
   const channel = `sync-test-${crypto.randomUUID()}`;
-  const db = newDb();
-  const sharedRefresh = new InMemoryRefreshTokenStore({
-    idleTtlMs: config.refreshIdleTtlMs,
-    absoluteTtlMs: config.refreshAbsoluteTtlMs,
-  });
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  // 두 인스턴스가 공유하는 저장소(DB 역할)
+  const stores = memoryStores(config);
 
   const instance = async () => {
     const broker = new RedisSyncBroker({
@@ -62,26 +43,17 @@ async function cluster() {
     await broker.start();
     cleanups.push(() => broker.close());
     const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
-    const limiter = new MemoryRateLimiter();
-    const app = createApp({
+    const app = testApp({
       config,
-      users: db,
-      userReader: db,
-      refreshTokens: sharedRefresh,
-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-      tasks,
-      projects,
-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
+      ...stores,
       sync: broker,
       revocations: broker,
-      logger: silentLogger,
-      rateLimiters: { memory: limiter, open: limiter },
       sseConnections,
       sseSlots: new RedisSseSlotStore(redis),
     });
     return { app, broker, sseConnections };
   };
-  return { a: await instance(), b: await instance(), db };
+  return { a: await instance(), b: await instance(), db: stores.users };
 }
 
 type TestApp = Awaited<ReturnType<typeof cluster>>['a']['app'];
@@ -222,31 +194,9 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
 
 describe('Redis 없음 — 인메모리 브로커 (T052 A)', () => {
   function single() {
-    const db = newDb();
     const broker = new InMemorySyncBroker();
     const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
-    const counter = new InMemorySyncCounter();
-    const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-    const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-    const limiter = new MemoryRateLimiter();
-    const app = createApp({
-      config,
-      users: db,
-      userReader: db,
-      refreshTokens: new InMemoryRefreshTokenStore({
-        idleTtlMs: config.refreshIdleTtlMs,
-        absoluteTtlMs: config.refreshAbsoluteTtlMs,
-      }),
-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-      tasks,
-      projects,
-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
-      sync: broker,
-      revocations: broker,
-      logger: silentLogger,
-      rateLimiters: { memory: limiter, open: limiter },
-      sseConnections,
-    });
+    const app = testApp({ config, ...memoryStores(config), sync: broker, revocations: broker, sseConnections });
     return { app, sseConnections };
   }
 
