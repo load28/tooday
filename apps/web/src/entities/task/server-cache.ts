@@ -401,8 +401,8 @@ export function createTaskServerCache(
     async dispose() {
       abort.abort();
       feed.disconnect();
-      scopes.clear();
       await db.cleanup();
+      scopes.clear();
       summaries.clear();
       insights.clear();
     },
