@@ -13,7 +13,11 @@ async function setup({ reuseGraceMs = 0 } = {}) {
   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: MINUTE_MS, absoluteTtlMs: 2 * MINUTE_MS, reuseGraceMs });
   const session = await refreshTokens.issue('user-1');
   const reused: Array<{ userId: string; sessionId: string }> = [];
-  const renew = (presented: string, getSessionCutoff: (userId: string) => Promise<SessionCutoff>, refreshKey?: string) =>
+  const renew = (
+    presented: string,
+    getSessionCutoff: (userId: string) => Promise<SessionCutoff>,
+    refreshKey: string = crypto.randomUUID(),
+  ) =>
     renewSession({
       users: { getSessionCutoff },
       refreshTokens,

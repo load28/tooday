@@ -330,3 +330,4 @@
 | T307 | [세션은 필요한 요청에서만 확인한다](T307-session-check-where-needed.md) | 높음 | ✅ 완료 |
 | T308 | [공통 계약의 task.ts를 주제마다 나눈다](T308-shared-contract-files.md) | 중간 | ✅ 완료 |
 | T309 | [쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다](T309-one-cookie-change-at-a-time.md) | 높음 | ✅ 완료 |
+| T311 | [저장소가 잠깐 멈춰도 토큰 갱신이 이어진다](T311-refresh-survives-short-stalls.md) | 높음 | ✅ 완료 |
