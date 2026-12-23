@@ -10,6 +10,7 @@ import {
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config/limits';
+import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { currentSyncSeq } from '#bff/platform/db/sync';
 import { testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
@@ -594,7 +595,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect((await projects.create({ userId: USER_B, name: 'c', color: 'blue' })).project.name).toBe('c');
       });
 
-      // PostgreSQL 풀에서는 withUserSyncLock의 잠금이 검사·삽입을 직렬화하는지 여기서 검증된다.
+      // PostgreSQL 풀에서는 withUserSyncLock이 검사·삽입을 직렬화하는지 여기서 검증된다.
       it('동시 생성 경합에서도 쿼터를 넘지 않는다', async () => {
         const { tasks } = await setup({ tasksPerUser: 3, projectsPerUser: 200 });
         const results = await Promise.allSettled(Array.from({ length: 8 }, () => tasks.create(TASK_INPUT)));
@@ -626,7 +627,7 @@ const RACED_CREATES = [
           sync_seq: 1,
         })
         .execute(),
-    create: (db: Kysely<DatabaseSchema>, name: string) =>
+    create: (db: RequestDatabase, name: string) =>
       new SqlTaskStore(db).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('tasks').select(['user_id as userId', 'title as name']).execute(),
   },
@@ -638,7 +639,7 @@ const RACED_CREATES = [
         .insertInto('projects')
         .values({ id: RACED_ID, user_id: USER_A, name: '먼저', color: 'blue', position: 'a0', sync_seq: 1 })
         .execute(),
-    create: (db: Kysely<DatabaseSchema>, name: string) =>
+    create: (db: RequestDatabase, name: string) =>
       new SqlProjectStore(db).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('projects').select(['user_id as userId', 'name']).execute(),
   },
@@ -744,8 +745,9 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () 
       },
       transformResult: async ({ result }) => result,
     });
+    const countedStore = new SqlTaskStore(Object.assign(counted, { userWriteTurns: db.userWriteTurns }));
 
-    const overdue = await new SqlTaskStore(counted).listOverdue({ userId: USER_A, before: '2026-07-06', limit: 1 });
+    const overdue = await countedStore.listOverdue({ userId: USER_A, before: '2026-07-06', limit: 1 });
 
     expect(overdue.tasks.map((task) => task.date)).toEqual(['2026-07-01']);
     expect(overdue.count).toBe(2);

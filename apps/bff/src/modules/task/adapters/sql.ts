@@ -23,6 +23,7 @@ import type {
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
 import {
   currentSyncSeq,
@@ -122,7 +123,7 @@ function toTaskChange(row: TaskRow & { sync_seq: number; deleted_at: Date | null
 export class SqlProjectStore implements ProjectStore {
   /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C). 기본값은 스펙 값 */
   constructor(
-    private readonly db: Kysely<DatabaseSchema>,
+    private readonly db: RequestDatabase,
     private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
   ) {}
 
@@ -208,7 +209,7 @@ export class SqlProjectStore implements ProjectStore {
 export class SqlTaskStore implements TaskStore {
   /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C). 기본값은 스펙 값 */
   constructor(
-    private readonly db: Kysely<DatabaseSchema>,
+    private readonly db: RequestDatabase,
     private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
   ) {}
 
