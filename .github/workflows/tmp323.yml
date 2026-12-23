@@ -18,7 +18,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp323/run.sh trace:new:10000735,20003102
+      - run: bash tmp323/run.sh trace:new:15012018,25006008,25012876
   j1:
     name: review 1
     runs-on: ubuntu-latest
@@ -29,4 +29,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp323/run.sh trace:main:10000735,20003102 walk:main:30
+      - run: bash tmp323/run.sh trace:main:15012018,25006008,25012876
