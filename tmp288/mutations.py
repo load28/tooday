@@ -1,9 +1,10 @@
+import os
 from harness import *
 JOB=bff(['src/platform/db/job-lock.test.ts']); IDX=bff(['src/index.test.ts','-t','"주기 작업"']); PJ=bff(['src/platform/periodic-job.test.ts'])
 ST=bff(['src/modules/auth/refresh-token-store.test.ts'])
 L=B+'platform/db/job-lock.ts'; I=B+'index.ts'; P=B+'platform/periodic-job.ts'; S=B+'modules/auth/refresh-token-store.ts'
 LOCKED="    if (!(await tryJobLock(conn, name))) return { ran: false } as const;\n"
-run([
+MUTS=[
  ('일에 풀을 건넨다(withJobLock)',[(L,'await work(conn)','await work(db)')],JOB),
  ('도구를 풀 위에 만든다(러너), 진입점',[(L,'toolOn(conn.withPlugin','toolOn(db.withPlugin')],IDX),
  ('토큰 정리만 풀',[(I,'lockedJobRunner(db, expiredTokensOn)','lockedJobRunner(db, () => expiredTokensOn(db))')],IDX),
@@ -29,4 +30,6 @@ run([
  ('감사 정리에 풀을 넘기면 타입이 막나',[(I,'startAuditRetention({ logger,','startAuditRetention({ db, logger,')],TYPE),
  ('삭제 표식 정리에 저장소를 넘기면 타입이 막나',[(I,'startTombstoneSweep({\n','startTombstoneSweep({\n  pruner: new SqlTombstonePruner(db),\n')],TYPE),
  ('토큰 정리에 저장소를 넘기면 타입이 막나',[(I,'startRefreshTokenSweep({ logger,','startRefreshTokenSweep({ store: refreshTokens, logger,')],TYPE),
-])
+]
+idx=[x for x in MUTS if x[2]==IDX]
+run({'job':[x for x in MUTS if x[2]!=IDX],'idx1':idx[::2],'idx2':idx[1::2]}[os.environ['PART']])
