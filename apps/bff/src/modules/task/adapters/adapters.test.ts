@@ -7,7 +7,13 @@ import {
   InMemoryTaskSyncReader,
   InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskReader, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import {
+  SqlProjectStore,
+  SqlTaskReader,
+  SqlTaskStore,
+  SqlTaskSyncReader,
+  SqlTombstonePruner,
+} from '#bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config/limits';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
