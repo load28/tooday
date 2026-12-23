@@ -191,6 +191,16 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
+  async findUnrotatedUserId(token: string): Promise<string | null> {
+    const row = await this.db
+      .selectFrom('refresh_tokens')
+      .select('user_id')
+      .where('token_hash', '=', hashRefreshToken(token))
+      .where('superseded_at', 'is', null)
+      .executeTakeFirst();
+    return row?.user_id ?? null;
+  }
+
   /**
    * T063: 회전은 세션 단위 advisory lock 안에서 한다. 같은 세션의 회전·폐기가 서로를 기다리므로
    * 동시 회전 둘이 모두 성공하지 않고, 폐기 직후 회전이 새 토큰을 써서 세션을 되살리지 않는다.

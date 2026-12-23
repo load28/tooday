@@ -167,6 +167,11 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
+  async findUnrotatedUserId(token: string): Promise<string | null> {
+    const stored = this.tokens.get(token);
+    return stored && stored.supersededAt === null ? stored.userId : null;
+  }
+
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const current = this.tokens.get(token);
