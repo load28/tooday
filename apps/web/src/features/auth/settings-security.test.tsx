@@ -153,6 +153,25 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     });
   });
 
+  it('재확인 비밀번호가 1024자를 넘으면 보내지 않고 상한을 알린다', async () => {
+    const reentryTooLong = t.auth.password.tooLong({ max: 1024 });
+    const { transport } = renderSecurity();
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'a'.repeat(1025));
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    expect(await screen.findByText(reentryTooLong)).toBeTruthy();
+    expect(transport.changePassword).not.toHaveBeenCalled();
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+
+    await openDelete();
+    await type(copy.currentPassword, 'a'.repeat(1025));
+    await click(copy.deleteAccount.confirm);
+    expect(await screen.findByText(reentryTooLong)).toBeTruthy();
+    expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
   it('비밀번호의 앞뒤 공백을 그대로 보낸다', async () => {
     const { transport } = renderSecurity();
     await click(copy.changePassword.action);
