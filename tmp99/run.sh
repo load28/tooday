@@ -7,7 +7,7 @@ start() {
   for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && curl -s -o /dev/null localhost:3000/login && break; sleep 0.5; done
 }
 stop() { pkill -f src/index.ts; pkill -f server/index.mjs; sleep 1; }
-round() { echo "=== $1 web=$2 api=$3"; start $1 $2 $3; timeout 170 bun tmp99/switch.ts http://$2:3000 http://$3:3002 || echo FAILED
+round() { echo "=== $1 web=$2 api=$3"; start $1 $2 $3; timeout 170 bun tmp99/switch.ts http://$2:3000 http://$3:3002 ${ONLY:-} || echo FAILED
   echo "BFF가 받은 요청:"; grep '"message":"request"' /tmp/bff.log | jq -r '.method+" "+.path+" "+(.status|tostring)' | sort | uniq -c | sort -rn | head -40; stop; }
 commit() { git -c user.name=t -c user.email=t@t commit -qam "$1"; }
 checks() {
@@ -44,6 +44,8 @@ open(p,'w').write(s)
 P
   echo "=== 새 테스트 없이"; bun test ./scripts/signed-in-screens.test.ts -t "모든 기기에서 로그아웃하면" 2>&1 | grep -E "^\((pass|fail)|STEP"
   echo "=== 새 테스트와 함께"; bun test ./scripts/signed-in-screens.test.ts -t "같을 때.*(다른 탭이 계정을|모든 기기에서 로그아웃하면)" 2>&1 | grep -E "^\((pass|fail)|STEP|\"request\"" | tail -60 ;;
+draftmain) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; build main; round main app.tooday.test api.tooday.test ;;
+draftnew) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new app.tooday.test api.tooday.test ;;
 check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
 esac
 exit 0

@@ -67,6 +67,22 @@ const scenes: Record<string, () => Promise<void>> = {
     await click(tab, '만들기'); await sleep(3000);
     console.log('액세스 만료 뒤 저장: 화면', await tab.path(), await kept(tab), '| 뒤 계정의 업무:', await titles(other), '| 요청', tab.requests.join(', '));
   },
+  async 쓰다가_로그아웃만_저장() {
+    const { tab, other } = await tabs('/tasks/new'); await type(tab, '쓰던 글'); await other.call(api, 'auth.logout', {}); tab.requests.length = 0;
+    await click(tab, '만들기'); await sleep(2500);
+    console.log('다른 탭에서 로그아웃만, 저장: 화면', await tab.path(), '| 쓰던 제목:', await typed(tab), '|', await text(tab), '| 요청', tab.requests.join(', '));
+    await tab.run('history.back()'); await sleep(1500); console.log('  뒤로 가면', await tab.path(), '| 쓰던 제목:', await typed(tab));
+  },
+  async 쓰다가_로그아웃만_가만히() {
+    const { tab, other } = await tabs('/tasks/new'); await type(tab, '쓰던 글'); await other.call(api, 'auth.logout', {}); const at = Date.now();
+    while (Date.now() - at < 40000 && (await typed(tab)) === '쓰던 글') await sleep(250);
+    console.log('다른 탭에서 로그아웃만, 가만히:', Math.round((Date.now() - at) / 1000), '초 뒤', await tab.path(), '| 쓰던 제목:', await typed(tab));
+  },
+  async 쓰다가_계정바뀜_가만히() {
+    const { tab, change } = await tabs('/tasks/new'); await type(tab, '쓰던 글'); await change(); const at = Date.now();
+    while (Date.now() - at < 40000 && (await typed(tab)) === '쓰던 글') await sleep(250);
+    await sleep(1000); console.log('다른 탭이 계정을 바꿈, 가만히:', Math.round((Date.now() - at) / 1000), '초 뒤', await tab.path(), await kept(tab), '| 쓰던 제목:', await typed(tab));
+  },
   async 같은계정다시로그인() {
     const { tab, other, first } = await tabs('/tasks/new');
     await type(tab, '내 업무'); await other.call(api, 'auth.logout', {}); await other.call(api, 'auth.login', { email: first.email, password: first.password }); tab.requests.length = 0;
