@@ -275,7 +275,13 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   await flush();
   probe();
   const advance = async (until: number, steps: number) => {
-    for (let i = 0; i < steps && vi.getTimerCount() > 0 && Date.now() - born < until; i++) { vi.advanceTimersToNextTimer(); await flush(); probe(); }
+    for (let i = 0; i < steps && vi.getTimerCount() > 0 && Date.now() - born < until; i++) {
+      const before = Date.now();
+      vi.advanceTimersToNextTimer();
+      if (Date.now() === before && i % 5 === 4) vi.advanceTimersByTime(1);
+      await flush();
+      probe();
+    }
   };
   await advance(45_000, 700);
   focusManager.setFocused(undefined);
@@ -295,6 +301,10 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   vi.restoreAllMocks();
   await new Promise((resolve) => realImmediate(resolve));
   if (unhandled.length > 0) count('처리되지 않은 거절');
+  for (const reason of unhandled) count(`거절: ${reason}`);
+  const tail = trace.slice(trace.findIndex((line) => line.endsWith('세션 끝')));
+  const again = tail.some((line) => /\* (summaryEnter|insightsEnter|insights7|viewEnter|viewAfter|preloadSummaries)$/.test(line));
+  count(`끝낸 뒤 다시 구독 ${again} ${left}`);
   trace.push(`거절 ${JSON.stringify(unhandled.splice(0))}`);
   count('줄');
   return { trace, left };

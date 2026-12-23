@@ -35,7 +35,7 @@ it('화면을 둔 채 세션을 끝낸다', { timeout: 60_000 }, async () => {
       subscribe: () => () => {},
       summaries: async (signal) => { asked.push(`summaries ${signal.aborted}`); return { projects: [{ ...project, totalCount: 7, doneCount: 0 }] }; },
       insights: async (input) => emptyInsights(input),
-    }, seeded ? { realtime: true, initial: { userId: 'u1', cursor: 1, tasks: [], projects: [project], scopes: [{ kind: 'projects' }], summaries: [{ ...project, totalCount: 99, doneCount: 0 }] } } : { realtime: true });
+    }, seeded ? { realtime: true, initial: { userId: 'u1', cursor: 1, tasks: [], projects: [project], scopes: [{ kind: 'projects' }], summaries: [{ ...project, totalCount: 99, doneCount: 0 }] }, gcTime: 1500 } : { realtime: true, gcTime: 1500 });
     await data.preload({ kind: 'projects' });
     await data.preloadSummaries();
     const ui = (extra: number) => <Guard><Suspense fallback={<b>기다림</b>}><TaskServerCacheProvider cache={data}><Projects extra={extra} /></TaskServerCacheProvider></Suspense></Guard>;
@@ -56,6 +56,8 @@ it('화면을 둔 채 세션을 끝낸다', { timeout: 60_000 }, async () => {
     view.unmount();
     await wait(50);
     console.log(`SCREEN ${process.env.IMPL} seeded=${seeded} rerender=${rerender} 화면 ${JSON.stringify(seen)} 끝낸 뒤 요청 ${JSON.stringify(asked.slice(n))} | 있는 동안 ${during} | 떠난 뒤 긴 타이머 ${[...long.values()].map((ms) => Math.round(ms))} 창 ${focusManager.hasListeners()}`);
+    await new Promise((r) => set(r, 3500));
+    console.log(`SCREEN   보관 시간이 지난 뒤 긴 타이머 ${[...long.values()]} 창 ${focusManager.hasListeners()}`);
     globalThis.setTimeout = set; globalThis.clearTimeout = clear;
   }
   vi.restoreAllMocks();
