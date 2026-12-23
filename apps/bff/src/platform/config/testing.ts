@@ -32,7 +32,6 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
     databaseUrl: '',
     pgPoolSize: 1,
     redisUrl: null,
-    logFormat: 'pretty',
     logRequests: false,
     isProduction: false,
     bodyLimitBytes: 100 * 1024,

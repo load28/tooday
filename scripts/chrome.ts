@@ -22,7 +22,13 @@ interface Message {
   method?: string;
   params?: { frame?: { parentId?: string; loaderId: string }; exceptionDetails?: ExceptionDetails };
   error?: { message: string };
-  result?: { loaderId?: string; errorText?: string; result?: { value?: unknown }; exceptionDetails?: ExceptionDetails };
+  result?: {
+    loaderId?: string;
+    errorText?: string;
+    result?: { value?: unknown };
+    exceptionDetails?: ExceptionDetails;
+    cookies?: { name: string }[];
+  };
 }
 
 interface ExceptionDetails {
@@ -134,6 +140,19 @@ async function connectPage(url: string) {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
     deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
+    async cookieNames(address: string) {
+      const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
+      return cookies.map(({ name }) => name);
+    },
+    press: (label: string) =>
+      waitFor(() =>
+        evaluate(`{
+          const label = ${JSON.stringify(label)};
+          const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
+          if (!button) throw new Error(label + ' 단추가 없다');
+          button.click();
+        }`),
+      ),
   };
 }
 

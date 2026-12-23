@@ -49,7 +49,7 @@ function setup(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, '
 
 type TestApp = ReturnType<typeof setup>['app'];
 
-async function setupSql(overrides: Partial<BffConfig> = {}, deps: Pick<AppDeps, 'logger'> = {}) {
+async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, 'logger'>> = {}) {
   const config = testConfig(overrides);
   const db = await testDatabase();
   const refreshTokens = new SqlRefreshTokenStore({

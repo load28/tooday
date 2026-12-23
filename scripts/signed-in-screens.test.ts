@@ -1,17 +1,25 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { type Page, startChrome, waitFor } from './chrome.ts';
+import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
-const WEB_PORT = 3000;
-const BFF_PORT = 3002;
 const ACCESS_COOKIE = 'tooday_access';
+const REFRESH_COOKIE = 'tooday_refresh';
 
 interface Server {
   command: string[];
   cwd: string;
   env: Record<string, string>;
   readyUrl: string;
+}
+
+function freePorts() {
+  const holdPort = () => Bun.listen({ hostname: '0.0.0.0', port: 0, socket: { data() {} } });
+  const holders = { web: holdPort(), bff: holdPort() };
+  const ports = { web: holders.web.port, bff: holders.bff.port };
+  holders.web.stop();
+  holders.bff.stop();
+  return ports;
 }
 
 beforeAll(async () => {
@@ -28,9 +36,9 @@ describe.each([
   { hosts: '같을 때', webHost: 'localhost', apiHost: 'localhost', serverSeesCookies: true },
   { hosts: '다를 때(운영)', webHost: 'app.tooday.test', apiHost: 'api.tooday.test', serverSeesCookies: false },
 ])('웹과 API의 호스트가 $hosts, 화면을 새로 열면', ({ webHost, apiHost, serverSeesCookies }) => {
-  const web = `http://${webHost}:${WEB_PORT}`;
-  const api = `http://${apiHost}:${BFF_PORT}`;
   const stops: (() => Promise<unknown>)[] = [];
+  let web: string;
+  let api: string;
   let page: Page;
 
   async function start({ command, cwd, env, readyUrl }: Server) {
@@ -57,32 +65,38 @@ describe.each([
       body: '${JSON.stringify(input)}',
     }).then(({ status }) => status)`);
 
-  async function openAndRead(path: string, text: string) {
-    await page.open(`${web}${path}`);
-    return waitFor(async () => {
+  const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
+    waitFor(async () => {
       const screen = await page.read();
-      if (!screen.text.includes(text)) throw new Error(`${path}에 "${text}"가 보이지 않는다: ${JSON.stringify(screen)}`);
+      if (!holds(screen)) throw new Error(`${expected}: 그렇지 않다. ${JSON.stringify(screen)}`);
       return screen;
     });
+
+  async function openAndRead(path: string, text: string) {
+    await page.open(`${web}${path}`);
+    return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
   }
 
   beforeAll(async () => {
+    const ports = freePorts();
+    web = `http://${webHost}:${ports.web}`;
+    api = `http://${apiHost}:${ports.bff}`;
     await start({
-      command: ['bun', 'src/index.ts'],
+      command: ['bun', '--no-env-file', 'src/index.ts'],
       cwd: join(repo, 'apps/bff'),
       env: {
         DATABASE_URL: process.env.PG_TEST_URL ?? '',
         REDIS_URL: process.env.REDIS_TEST_URL ?? '',
-        BFF_PORT: String(BFF_PORT),
+        BFF_PORT: String(ports.bff),
         BFF_ALLOWED_ORIGINS: web,
       },
-      readyUrl: `http://localhost:${BFF_PORT}/ready`,
+      readyUrl: `http://localhost:${ports.bff}/ready`,
     });
     await start({
       command: ['node', '.output/server/index.mjs'],
       cwd: join(repo, 'apps/web'),
-      env: { PORT: String(WEB_PORT), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: `http://localhost:${BFF_PORT}` },
-      readyUrl: `http://localhost:${WEB_PORT}/login`,
+      env: { PORT: String(ports.web), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: `http://localhost:${ports.bff}` },
+      readyUrl: `http://localhost:${ports.web}/login`,
     });
     const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
     stops.push(chrome.close);
@@ -104,10 +118,11 @@ describe.each([
   );
 
   describe('로그인한 사람은', () => {
+    const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID() };
+
     beforeAll(async () => {
       await openAndRead('/login', '가입하기');
-      const email = `${crypto.randomUUID()}@tooday.app`;
-      expect(await callApi('auth.signup', { email, name: '하나', password: crypto.randomUUID() })).toBe(200);
+      expect(await callApi('auth.signup', { ...account, name: '하나' })).toBe(200);
     }, 30_000);
 
     test.each([
@@ -118,7 +133,10 @@ describe.each([
     ])(
       '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
       async ({ path, arrives, accessExpired }) => {
-        if (accessExpired) await page.deleteCookie(ACCESS_COOKIE, api);
+        if (accessExpired) {
+          await page.deleteCookie(ACCESS_COOKIE, api);
+          expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
+        }
         const screen = await openAndRead(path, '인사이트');
         expect(screen).toMatchObject({ path: arrives, errors: [] });
         expect(screen.seen.join()).not.toContain('가입하기');
@@ -152,6 +170,23 @@ describe.each([
       await openAndRead('/projects', '인사이트');
       expect(await callApi('auth.logoutAll', {})).toBe(200);
       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+    }, 60_000);
+
+    test('다른 탭에서 로그아웃한 것을 알게 된 설정 화면에서 단추를 누르면 로그인 화면으로 간다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/settings', account.email);
+      expect(await callApi('auth.logout', {})).toBe(200);
+      await page.evaluate(`{
+        const later = Date.now() + 16 * 60_000;
+        Date.now = () => later;
+        window.dispatchEvent(new Event('visibilitychange'));
+      }`);
+      const signedOut = await readWhen('설정에서 이메일이 사라진다', ({ text }) => !text.includes(account.email));
+      expect(signedOut.path).toBe('/settings');
+
+      await page.press('모든 기기에서 로그아웃');
+      await page.press('모두 로그아웃');
+      await readWhen('로그인 화면으로 간다', ({ path, text }) => path === '/login' && text.includes('가입하기'));
     }, 60_000);
   });
 });
