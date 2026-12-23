@@ -1,19 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import type { Logger } from '#bff/platform/logging';
 import { startPeriodicJob } from '#bff/platform/periodic-job';
-import { runWithoutLock, silentLogger } from '#bff/platform/testing';
+import { recordingLogger, runWithoutLock, silentLogger } from '#bff/platform/testing';
 
 const INTERVAL = 60_000;
-
-function recordingLogger() {
-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
-  return { logger, lines };
-}
 
 function gate() {
   let open = () => {};

@@ -36,6 +36,7 @@ import type { Logger } from '#bff/platform/logging';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { recordingLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
 
@@ -164,9 +165,7 @@ describe('ready (T056)', () => {
 
 describe('처리되지 않은 오류 (onError)', () => {
   it('500으로 답하고 경로·오류 message·stack을 남긴다 — message에 오류 이름은 넣지 않는다', async () => {
-    const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
-    const push = (level: string) => (message: string, fields?: Record<string, unknown>) => lines.push({ level, message, fields });
-    const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+    const { lines, logger } = recordingLogger();
     const failure = new TypeError('ready boom');
     const readiness: Readiness = { markDraining: () => {}, draining: false, check: () => Promise.reject(failure) };
     const { app } = setup({}, { logger, readiness });
@@ -210,12 +209,6 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
   const INPUT = { ...SIGNUP_BODY, signupKey: crypto.randomUUID() };
   const OTHER_KEY = crypto.randomUUID();
 
-  function recordingLogger() {
-    const messages: string[] = [];
-    const push = (message: string) => void messages.push(message);
-    return { messages, logger: { info: () => {}, warn: push, error: () => {} } satisfies Logger };
-  }
-
   const STORES = [
     {
       store: 'memory',
@@ -233,7 +226,8 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
 
   describe.each(STORES)('$store', ({ open }) => {
     async function start() {
-      const { messages, logger } = recordingLogger();
+      const { lines, logger } = recordingLogger();
+      const logged = () => lines.map(({ level, message }) => `${level} ${message}`);
       const { app, refreshTokens, auditEvents } = await open(logger);
       const send = (input: object) => app.request(trpcPath('auth.signup'), postJson({ input, headers: NATIVE_CLIENT_HEADERS }));
       const accepted = async (res: Response) => {
@@ -249,21 +243,22 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
         const res = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${token}` } });
         return (await unwrapTrpcData({ res, schema: currentUserResponseSchema })).user;
       };
-      return { app, refreshTokens, auditEvents, messages, send, accepted, expectRefused, currentUserOf };
+      return { app, refreshTokens, auditEvents, logged, send, accepted, expectRefused, currentUserOf };
     }
 
     it('세션을 저장하지 못해 실패한 가입을 다시 보내면 그 계정으로 로그인된다', async () => {
-      const { refreshTokens, auditEvents, messages, send, accepted, currentUserOf } = await start();
+      const { refreshTokens, auditEvents, logged, send, accepted, currentUserOf } = await start();
       const issue = spyOn(refreshTokens, 'issue').mockRejectedValue(new Error('redis down'));
       expect((await send(INPUT)).status).toBe(500);
       expect((await send(INPUT)).status).toBe(500);
-      expect(messages).toEqual(['auth_signup']);
+      const failed = ['warn auth_signup', 'error trpc_internal_error', 'error trpc_internal_error'];
+      expect(logged()).toEqual(failed);
       issue.mockRestore();
 
       const { user, accessToken } = await accepted(await send(INPUT));
       expect(user).toMatchObject({ email: INPUT.email, name: INPUT.name });
       expect(await currentUserOf(accessToken)).toEqual(user);
-      expect(messages).toEqual(['auth_signup', 'auth_login_succeeded']);
+      expect(logged()).toEqual([...failed, 'warn auth_login_succeeded']);
       expect(await auditEvents()).toMatchObject([{ event: 'auth_signup', userId: user.id }]);
     });
 
@@ -279,20 +274,20 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
     });
 
     it('같은 가입이 겹쳐 와도 모두 같은 계정을 받는다', async () => {
-      const { messages, send, accepted } = await start();
+      const { logged, send, accepted } = await start();
       const answers = await Promise.all((await Promise.all([send(INPUT), send(INPUT), send(INPUT)])).map(accepted));
       expect(new Set(answers.map(({ user }) => user.id)).size).toBe(1);
-      expect([...messages].sort()).toEqual(['auth_login_succeeded', 'auth_login_succeeded', 'auth_signup']);
+      expect(logged().sort()).toEqual(['warn auth_login_succeeded', 'warn auth_login_succeeded', 'warn auth_signup']);
     });
 
     it('키나 비밀번호가 다르면 이미 가입된 이메일이다', async () => {
-      const { messages, send, accepted, expectRefused } = await start();
+      const { logged, send, accepted, expectRefused } = await start();
       await accepted(await send(INPUT));
       const { signupKey: _key, ...withoutKey } = INPUT;
       await expectRefused(withoutKey);
       await expectRefused({ ...INPUT, signupKey: OTHER_KEY });
       await expectRefused({ ...INPUT, password: 'another-password' });
-      expect(messages).toEqual(['auth_signup']);
+      expect(logged()).toEqual(['warn auth_signup']);
     });
 
     it('이름만 다르게 다시 보내면 처음 이름의 계정으로 답한다', async () => {
@@ -702,8 +697,9 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   ];
 
   async function openSignedIn(open: (logger: Logger) => Promise<TestApp>) {
-    const errors: string[] = [];
-    const app = await open({ info: () => {}, warn: () => {}, error: (message) => errors.push(message) });
+    const { lines, logger } = recordingLogger();
+    const errors = () => lines.filter(({ level }) => level === 'error');
+    const app = await open(logger);
     const { token } = await signup(app);
     const query = (procedure: string, input: object) =>
       app.request(`${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`, { headers: authHeader(token) });
@@ -736,7 +732,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
         expect({ name, status: res.status, echoed: body.includes(id) }).toEqual({ name, status: 400, echoed: false });
         expect(body).toContain('id는 UUID 형식이어야 합니다');
       }
-      expect(errors).toEqual([]);
+      expect(errors()).toEqual([]);
     });
 
     it('형식이 맞고 없는 id는 404이고, 스냅샷은 빈 목록이다', async () => {
@@ -753,7 +749,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
 
       const snapshot = await query('task.snapshot', { kind: 'task', id });
       expect(await unwrapTrpcData({ res: snapshot, schema: taskRangeResponseSchema })).toMatchObject({ tasks: [], projects: [] });
-      expect(errors).toEqual([]);
+      expect(errors()).toEqual([]);
     });
 
     it('지운 태스크를 만들었던 생성 요청이 다시 오면 404 TASK_NOT_FOUND다', async () => {
@@ -767,7 +763,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(await again.json()).toMatchObject({ error: { data: { appCode: 'TASK_NOT_FOUND' } } });
       const delta = await unwrapTrpcData({ res: await query('task.changes', { cursor: 0 }), schema: syncChangesResponseSchema });
       expect(delta).toMatchObject({ tasks: [{ id: UNKNOWN_ID, deleted: true, version: 2 }], cursor: 2 });
-      expect(errors).toEqual([]);
+      expect(errors()).toEqual([]);
     });
 
     it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
@@ -831,7 +827,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
         results.push({ name, status: res.status, message, echoed: body.includes(echoed) });
       }
       const rejected = { status: 400, message: '저장할 수 없는 글자(U+0000)가 들어 있습니다', echoed: false };
-      expect({ results, errors }).toEqual({
+      expect({ results, errors: errors() }).toEqual({
         results: Object.keys(responses).map((name) => ({ name, ...rejected })),
         errors: [],
       });
@@ -855,7 +851,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       const login = await mutate('auth.login', { email: other.email, password: other.password });
       expect((await unwrapTrpcData({ res: login, schema: authResponseSchema })).user.name).toBe(text);
       expect((await mutate('auth.login', { email: text, password: other.password })).status).toBe(401);
-      expect(errors).toEqual([]);
+      expect(errors()).toEqual([]);
     });
 
     it('비밀번호는 해시로만 저장하므로 U+0000을 받고 그 뒤까지 구분한다', async () => {
@@ -867,7 +863,7 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(await login('tooday-pass\u0000one')).toBe(200);
       expect(await login('tooday-pass\u0000two')).toBe(401);
       expect(await login('tooday-pass')).toBe(401);
-      expect(errors).toEqual([]);
+      expect(errors()).toEqual([]);
     });
   });
 
@@ -1784,20 +1780,14 @@ describe('계정 보호 (T051 D)', () => {
   });
 
   describe('보안 이벤트 로그 (T051 D, v1.6)', () => {
-    type Entry = { level: string; message: string; fields: Record<string, unknown> };
     const capture = () => {
-      const entries: Entry[] = [];
-      const push =
-        (level: string) =>
-        (message: string, fields: Record<string, unknown> = {}) =>
-          void entries.push({ level, message, fields });
-      const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
-      return { entries, logger, security: () => entries.filter((e) => e.fields.category === 'security') };
+      const { lines, logger } = recordingLogger();
+      return { lines, logger, security: () => lines.filter(({ fields }) => fields?.category === 'security') };
     };
     const REQUEST_ID = 'req-d-0001-abcdef';
 
     it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
-      const { entries, logger, security } = capture();
+      const { lines, logger, security } = capture();
       const { app } = setup({ trustedProxyHops: 1 }, { logger });
       const { token } = await signup(app);
       const clientIp = '203.0.113.50';
@@ -1811,12 +1801,12 @@ describe('계정 보호 (T051 D)', () => {
       expect(res.status).toBe(200);
       const events = security().filter((e) => e.message === 'auth_password_changed');
       expect(events).toHaveLength(1);
-      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
-      expect(typeof events[0]?.fields.userId).toBe('string');
-      expect(events[0]?.fields.ip).toBe(clientIp);
+      expect(events[0]?.fields?.requestId).toBe(REQUEST_ID);
+      expect(typeof events[0]?.fields?.userId).toBe('string');
+      expect(events[0]?.fields?.ip).toBe(clientIp);
 
       const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
-      const dump = JSON.stringify(entries);
+      const dump = JSON.stringify(lines);
       for (const secret of [
         SIGNUP_BODY.password,
         'brand-new-password-9',
@@ -1849,7 +1839,7 @@ describe('계정 보호 (T051 D)', () => {
     });
 
     it('logoutAll → auth_logout_all', async () => {
-      const { entries, logger, security } = capture();
+      const { lines, logger, security } = capture();
       const { app, users } = setup({ trustedProxyHops: 1 }, { logger });
       const { token, user } = await signup(app);
       const clientIp = '203.0.113.51';
@@ -1863,9 +1853,9 @@ describe('계정 보호 (T051 D)', () => {
       expect(res.status).toBe(200);
       const events = security().filter((e) => e.message === 'auth_logout_all');
       expect(events).toHaveLength(1);
-      expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
-      expect(events[0]?.fields.ip).toBe(clientIp);
-      expect(JSON.stringify(entries)).not.toContain(token);
+      expect(events[0]?.fields?.requestId).toBe(REQUEST_ID);
+      expect(events[0]?.fields?.ip).toBe(clientIp);
+      expect(JSON.stringify(lines)).not.toContain(token);
       expect(security().find((e) => e.message === 'auth_signup')?.fields).not.toHaveProperty('requestId');
       expect(users.auditEvents).toEqual([
         { event: 'auth_signup', userId: user.id, requestId: null },
@@ -1874,7 +1864,7 @@ describe('계정 보호 (T051 D)', () => {
     });
 
     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
-      const { entries, logger, security } = capture();
+      const { lines, logger, security } = capture();
       const { app } = setup({ trustedProxyHops: 1 }, { logger });
       const { token } = await signup(app);
       const clientIp = '203.0.113.52';
@@ -1889,8 +1879,8 @@ describe('계정 보호 (T051 D)', () => {
       const events = security().filter((e) => e.message === 'auth_account_deleted');
       expect(events).toHaveLength(1);
       expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID, ip: clientIp });
-      expect(typeof events[0]?.fields.userId).toBe('string');
-      const dump = JSON.stringify(entries);
+      expect(typeof events[0]?.fields?.userId).toBe('string');
+      const dump = JSON.stringify(lines);
       expect(dump).not.toContain(SIGNUP_BODY.password);
       expect(dump).not.toContain(SIGNUP_BODY.email);
       expect(dump).not.toContain(token);
