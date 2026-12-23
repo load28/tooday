@@ -1,0 +1,105 @@
+import { focusManager, onlineManager } from '@tanstack/react-query';
+import { expect, it, vi } from 'vitest';
+import { resetManagers, rng, tick, type Version, world } from '@/tmp315/world';
+
+const hr = process.hrtime.bigint.bind(process.hrtime);
+const out = (...cells: unknown[]) => process.stdout.write(`##${cells.join(' | ')}\n`);
+const WAITS = [0, 0, 5, 20, 50, 100, 300, 700, 1000, 1500, 3000, 10_000, 40_000];
+
+async function run(version: Version, seed: number, steps: number) {
+  const next = rng(seed);
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(next() * xs.length)] as T;
+  vi.spyOn(Math, 'random').mockImplementation(rng(seed ^ 0x5bd1e995));
+  resetManagers();
+  const w = world(version);
+  const keep = w.data.projectView().subscribeChanges(() => {});
+  await tick(50);
+  const makers = { S: () => w.watchSummary(), A: () => w.watchInsight(7), B: () => w.watchInsight(7), C: () => w.watchInsight(28) };
+  type Name = keyof typeof makers;
+  const on = new Map<Name, ReturnType<(typeof makers)['S']>>();
+  const toggle = (name: Name) => {
+    const watch = on.get(name);
+    if (watch) {
+      watch.leave();
+      on.delete(name);
+    } else on.set(name, makers[name]());
+  };
+  toggle('S');
+  toggle('A');
+  let errorSamples = 0;
+  for (let i = 0; i < steps; i++) {
+    const op = next();
+    if (op < 0.34) void w.save(pick(['t1', 't2', 't3']));
+    else if (op < 0.46) w.change(pick(['t1', 't2', 't3']));
+    else if (op < 0.5) {
+      w.lost.next = true;
+      void w.save(pick(['t1', 't2', 't3']));
+    } else if (op < 0.68) w.s.mode = pick([{ kind: 'ok', ms: 0 }, { kind: 'ok', ms: 20 }, { kind: 'ok', ms: 400 }, { kind: 'ok', ms: 1000 }, { kind: 'fail', ms: 0 }, { kind: 'fail', ms: 300 }, { kind: 'hang' }] as const);
+    else if (op < 0.84) toggle(pick(['S', 'A', 'A', 'B', 'C', 'C']));
+    else if (op < 0.89) onlineManager.setOnline(!onlineManager.isOnline());
+    else if (op < 0.94) focusManager.setFocused(!focusManager.isFocused());
+    else if (op < 0.97) w.s.expire = true;
+    else w.s.saveMs = pick([0, 100, 600]);
+    await tick(pick(WAITS));
+    for (const watch of on.values()) if (watch.status() === 'error') errorSamples += 1;
+  }
+  w.s.mode = { kind: 'ok', ms: 50 };
+  w.s.saveMs = 0;
+  resetManagers();
+  for (const name of Object.keys(makers) as Name[]) if (!on.has(name)) toggle(name);
+  await tick(60_000);
+  for (const watch of on.values()) if (watch.status() === 'error') watch.refetch();
+  await tick(60_000);
+  const wrong = [...on.values()].filter((x) => x.status() !== 'error' && x.count() !== w.s.done).map((x) => `${x.key}:${x.count()}/${w.s.done}`);
+  const failed = [...on.values()].filter((x) => x.status() === 'error').length;
+  const quiet = w.reads.length;
+  await tick(300_000);
+  const result = { reads: quiet, extraQuiet: w.reads.length - quiet, live: w.maxLive(), wrong, failed, stale: w.stale.length, errorSamples };
+  for (const watch of on.values()) watch.leave();
+  keep.unsubscribe();
+  await w.data.dispose();
+  const atEnd = w.reads.length;
+  await tick(120_000);
+  return { ...result, afterDispose: w.reads.length - atEnd };
+}
+
+it('무작위 순서를 옛 코드와 견준다', async () => {
+  vi.useFakeTimers();
+  const from = Number(process.env.SEED_FROM ?? 0);
+  const steps = Number(process.env.STEPS ?? 25);
+  const until = hr() + BigInt(process.env.BUDGET_S ?? 60) * 1_000_000_000n;
+  const zero = () => ({ reads: 0, extraQuiet: 0, live: 0, wrong: 0, failed: 0, stale: 0, errorSamples: 0, afterDispose: 0 });
+  const sum = { main: zero(), pr: zero() };
+  let more = 0;
+  let less = 0;
+  let onlyPrWrong = 0;
+  let onlyMainWrong = 0;
+  let n = 0;
+  for (let seed = from; hr() < until; seed++) {
+    const r = { main: await run('main', seed, steps), pr: await run('pr', seed, steps) };
+    n += 1;
+    for (const v of ['main', 'pr'] as const) {
+      const { wrong, live, ...rest } = r[v];
+      for (const [k, value] of Object.entries(rest)) sum[v][k as keyof typeof rest] += value;
+      sum[v].wrong += wrong.length ? 1 : 0;
+      sum[v].live = Math.max(sum[v].live, live);
+    }
+    if (r.pr.reads > r.main.reads) more += 1;
+    if (r.pr.reads < r.main.reads) less += 1;
+    if (r.pr.wrong.length && !r.main.wrong.length) {
+      onlyPrWrong += 1;
+      if (onlyPrWrong < 10) out('ONLY-PR-WRONG', seed, r.pr.wrong.join(','));
+    }
+    if (!r.pr.wrong.length && r.main.wrong.length) {
+      onlyMainWrong += 1;
+      if (onlyMainWrong < 5) out('ONLY-MAIN-WRONG', seed, r.main.wrong.join(','));
+    }
+    if (r.pr.wrong.length && r.main.wrong.length && sum.pr.wrong < 6) out('BOTH-WRONG', seed, r.pr.wrong.join(','), r.main.wrong.join(','));
+    if (r.pr.stale > r.main.stale && r.pr.stale - r.main.stale > 1) out('MORE-STALE', seed, r.pr.stale, r.main.stale);
+  }
+  out('fuzz', `steps ${steps}`, `seeds ${from}+${n}`, `more ${more}`, `less ${less}`, `onlyPrWrong ${onlyPrWrong}`, `onlyMainWrong ${onlyMainWrong}`);
+  out('fuzz main', JSON.stringify(sum.main));
+  out('fuzz pr', JSON.stringify(sum.pr));
+  vi.useRealTimers();
+  expect(n).toBeGreaterThan(0);
+}, 1_500_000);

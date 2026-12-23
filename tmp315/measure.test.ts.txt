@@ -1,0 +1,204 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { type Mode, resetManagers, rng, tick, type Version, world } from '@/tmp315/world';
+
+const VERSIONS: Version[] = ['main', 'pr'];
+const out = (...cells: unknown[]) => process.stdout.write(`##${cells.join(' | ')}\n`);
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+afterEach(() => {
+  resetManagers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const okAfter = (ms: number): Mode => ({ kind: 'ok', ms });
+
+async function open(version: Version, key: 'S' | 'I7', options = {}) {
+  const w = world(version, { realtime: false, ...options });
+  void w.data.preload({ kind: 'projects' });
+  await tick();
+  const watch = key === 'S' ? w.watchSummary() : w.watchInsight(7);
+  return { ...w, watch };
+}
+
+it('steady: 바뀜 간격이 읽기보다 조금 길 때 중간 값', async () => {
+  out('steady', 'key', 'version', 'read', 'gap', 'saves', 'shown updates during', 'longest without update', 'reads');
+  for (const key of ['I7', 'S'] as const)
+    for (const gap of [900, 1050, 1100, 1300, 2000])
+      for (const version of VERSIONS) {
+        const w = await open(version, key);
+        await tick(10);
+        w.s.mode = okAfter(1000);
+        w.reads.length = 0;
+        const start = Date.now();
+        void w.save('t1');
+        await tick(100);
+        w.shows.length = 0;
+        for (let i = 0; i < 20; i++) {
+          void w.save(['t1', 't2', 't3'][i % 3]);
+          await tick(gap);
+        }
+        const during = w.shows.map((x) => x.at);
+        const edges = [start, ...during, Date.now()];
+        const longest = Math.max(...edges.slice(1).map((at, i) => at - (edges[i] as number)));
+        const readsDuring = w.reads.length;
+        await tick(60_000);
+        expect(w.watch.count()).toBe(21);
+        out('steady', key, version, 1000, gap, 21, during.length, longest, readsDuring);
+        await w.data.dispose();
+      }
+});
+
+it('first: 처음 읽는 중 저장 뒤 짧은 장애', async () => {
+  out('first', 'key', 'version', 'read', 'outage length', 'outage kind', 'cases', 'first read failed', 'both ok but later(ms avg)');
+  for (const key of ['I7', 'S'] as const)
+    for (const readMs of [100, 300, 1000])
+      for (const length of [500, 1500, 3000])
+        for (const kind of ['fail0', 'fail300'] as const) {
+          for (const version of VERSIONS) {
+            let cases = 0;
+            let failed = 0;
+            let total = 0;
+            for (let saveAt = 0.1; saveAt < 1; saveAt += 0.2)
+              for (let outageAt = -0.5; outageAt <= 2; outageAt += 0.25) {
+                const w = world(version, { realtime: false });
+                void w.data.preload({ kind: 'projects' });
+                await tick();
+                const t0 = Date.now();
+                const from = t0 + (saveAt + outageAt) * readMs;
+                w.s.modeAt = (now) =>
+                  now >= from && now < from + length ? { kind: 'fail', ms: kind === 'fail0' ? 1 : 300 } : okAfter(readMs);
+                const watch = key === 'S' ? w.watchSummary() : w.watchInsight(7);
+                await tick(saveAt * readMs);
+                void w.save();
+                for (let i = 0; i < 400 && watch.count() !== 1 && watch.status() !== 'error'; i++) await tick(25);
+                cases += 1;
+                if (watch.count() !== 1) failed += 1;
+                else total += Date.now() - t0;
+                await w.data.dispose();
+              }
+            out('first', key, version, readMs, length, kind, cases, failed, Math.round(total / Math.max(1, cases - failed)));
+          }
+        }
+}, 300_000);
+
+it('blip: 다시 읽는 중 짧은 장애, 끝값까지', async () => {
+  out('blip', 'version', 'read', 'outage length', 'kind', 'cases', 'avg to final', 'p95', 'max', 'reads avg', 'pr worse/better than main');
+  for (const readMs of [100, 1000])
+    for (const length of [500, 1500, 3000, 8000])
+      for (const kind of ['fail', 'failslow', 'freeze'] as const) {
+        const all: Record<Version, number[]> = { main: [], pr: [] };
+        const count: Record<Version, number> = { main: 0, pr: 0 };
+        for (const version of VERSIONS)
+          for (let seed = 0; seed < 150; seed++) {
+            const next = rng(seed);
+            vi.spyOn(Math, 'random').mockImplementation(rng(seed + 9999));
+            const w = await open(version, 'I7');
+            await tick(10);
+            w.reads.length = 0;
+            const t0 = Date.now();
+            const saves = [0, 1, 2, 3].map(() => t0 + next() * 3000).sort((a, b) => a - b);
+            const from = t0 + next() * 3500;
+            w.s.modeAt = (now) => {
+              const inside = now >= from && now < from + length;
+              if (!inside) return okAfter(readMs);
+              if (kind === 'freeze') return okAfter(from + length - now + readMs);
+              return { kind: 'fail', ms: kind === 'fail' ? 1 : 700 };
+            };
+            for (const at of saves) {
+              await tick(Math.max(0, at - Date.now()));
+              void w.save();
+            }
+            await tick();
+            const last = Date.now();
+            for (let i = 0; i < 4000 && w.watch.count() !== 4; i++) await tick(25);
+            all[version].push(Date.now() - last);
+            count[version] += w.reads.length;
+            await w.data.dispose();
+          }
+        const worse = all.pr.filter((ms, i) => ms > (all.main[i] as number) + 50).length;
+        const better = all.pr.filter((ms, i) => ms < (all.main[i] as number) - 50).length;
+        for (const version of VERSIONS) {
+          const sorted = [...all[version]].sort((a, b) => a - b);
+          const avg = Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length);
+          out('blip', version, readMs, length, kind, sorted.length, avg, sorted[Math.floor(sorted.length * 0.95)], sorted.at(-1), (count[version] / 150).toFixed(2), `${worse}/${better}`);
+        }
+      }
+}, 600_000);
+
+it('hang: 답 없는 읽기 하나 뒤의 저장', async () => {
+  out('hang', 'key', 'version', 'second save after', 'to final');
+  for (const key of ['I7', 'S'] as const)
+    for (const after of [1000, 15_000])
+      for (const version of VERSIONS) {
+        const w = await open(version, key);
+        await tick(10);
+        w.s.mode = { kind: 'hang' };
+        void w.save();
+        await tick();
+        w.s.mode = okAfter(100);
+        await tick(after);
+        void w.save();
+        const t0 = Date.now();
+        for (let i = 0; i < 4000 && w.watch.count() !== 2; i++) await tick(25);
+        out('hang', key, version, after, Date.now() - t0);
+        await w.data.dispose();
+      }
+});
+
+it('ssr: SSR로 받은 집계', async () => {
+  const initial = {
+    userId: 'u1',
+    cursor: 1,
+    tasks: [],
+    projects: [{ id: 'p1', name: '앱', color: 'blue' as const }],
+    scopes: [{ kind: 'projects' as const }],
+    summaries: [{ id: 'p1', name: '앱', color: 'blue' as const, totalCount: 9, doneCount: 0 }],
+  };
+  for (const version of VERSIONS) {
+    const a = world(version, { realtime: false, initial });
+    await tick();
+    await a.save();
+    await tick(100);
+    const first = a.watchSummary();
+    await tick(5000);
+    out('ssr', version, 'before first watch', 'server', a.s.done, 'shown', first.count(), 'reads', a.reads.length);
+    await a.data.dispose();
+    for (const away of [60_000, 6 * 60_000, 11 * 60_000, 16 * 60_000, 60 * 60_000]) {
+      const b = world(version, { realtime: false, initial });
+      const keep = b.data.projectView().subscribeChanges(() => {});
+      const seen = b.watchSummary();
+      await tick(100);
+      seen.leave();
+      await tick(1000);
+      await b.save();
+      await tick(away);
+      const back = b.watchSummary();
+      await tick(5000);
+      out('ssr', version, `watched, left, saved, back after ${away / 60_000}min`, 'server', b.s.done, 'shown', back.count(), 'reads', b.reads.length);
+      keep.unsubscribe();
+      await b.data.dispose();
+    }
+  }
+});
+
+it('dispose: 세션을 끝내는 틈의 변경과 읽기', async () => {
+  for (const version of VERSIONS)
+    for (const key of ['I7', 'S'] as const) {
+      const w = await open(version, key, { honorsAbort: false });
+      await tick(10);
+      w.s.mode = okAfter(100);
+      void w.save();
+      await tick(10);
+      void w.save('t2');
+      await tick(10);
+      w.s.saveMs = 50;
+      void w.save('t3');
+      await tick(10);
+      const before = w.reads.length;
+      await w.data.dispose();
+      await tick(600_000);
+      out('dispose', version, key, 'reads before', before, 'after', w.reads.length);
+    }
+});

@@ -1,0 +1,42 @@
+import { expect, it, vi } from 'vitest';
+import { BFF_REQUEST_TIMEOUT_MS, createTrpc } from '@/app/trpc';
+
+it('요청 하나가 붙잡는 시간: 401 → 갱신 → 다시 보냄', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis.window ?? globalThis);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(new DOMException('timeout', 'TimeoutError')), ms);
+    return c.signal;
+  });
+  const t0 = Date.now();
+  const calls: string[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = String(input);
+    const n = calls.push(`${Date.now() - t0}ms ${url.replace(/^.*\/trpc\//, '').slice(0, 24)}`);
+    const wait = n === 1 ? 4000 : n === 2 ? 25_000 : Number.POSITIVE_INFINITY;
+    return new Promise((resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      if (Number.isFinite(wait))
+        setTimeout(
+          () =>
+            resolve(
+              n === 1
+                ? new Response('{"error":{"message":"x","code":-32001,"data":{"code":"UNAUTHORIZED","httpStatus":401}}}', { status: 401 })
+                : new Response('{"result":{"data":{"ok":true}}}', { status: 200 }),
+            ),
+          wait,
+        );
+    });
+  });
+  const { rpc } = createTrpc();
+  let ended: number | undefined;
+  const done = rpc.task.changes.query({ cursor: 0 }).catch(() => {
+    ended = Date.now() - t0;
+  });
+  for (let i = 0; i < 200 && ended === undefined; i++) await vi.advanceTimersByTimeAsync(1000);
+  await done;
+  process.stdout.write(`##deadline | limit ${BFF_REQUEST_TIMEOUT_MS} | ended ${ended} | ${calls.join(' , ')}\n`);
+  expect(calls).toHaveLength(3);
+  vi.useRealTimers();
+});
