@@ -565,6 +565,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
 - **담기는 것**: 요청마다 클라이언트 IP·포트, 요청 줄, User-Agent, 응답 코드, 분류(`classification`, `classification_reason`)가
   남는다. AWS 문서는 요청 줄에 클라이언트가 보낸 URL을 그대로 남긴다고 적으므로, GET URL에 실리는 tRPC query 입력(id·날짜 범위·커서)도
   담긴다고 보고 다룬다. 필드 목록에 쿠키·요청 본문 필드는 없다.
+  요청이 어느 계정의 화면에서 왔는지 밝히면(`?account=`, T296) 그 사용자 id의 끝 8자리도 담긴다. 이것만으로는 누구인지 알 수 없지만,
+  DB나 컨테이너 로그의 `userId`와 이을 수 있으므로 익명 값으로 다루지 않는다.
 - **한계**: ELB는 로그를 best-effort로 남긴다 — 모든 요청의 완전한 기록이 아니다. 막힌 요청 수 자체는 지표
   `DesyncMitigationMode_NonCompliant_Request_Count`로 본다. 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체,
   관리자, 루트)는 거부 문장을 지우거나 만료 일수를 줄여 로그를 일찍 지울 수 있다(거부는 수명 규칙 만료를 막지 않는다). 그 변경은

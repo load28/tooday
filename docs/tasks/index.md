@@ -316,3 +316,4 @@
 | T293 | [세션을 확인하지 못한 것을 "로그인 안 됨"으로 답하지 않는다](T293-unverifiable-session-503.md) | 높음 | ✅ 완료 |
 | T294 | [`createApp`에 빠뜨린 의존성은 타입 검사가 막는다](T294-required-app-deps.md) | 중간 | ✅ 완료 |
 | T295 | [BFF 테스트가 로그를 적는 로거를 하나로 모은다](T295-one-recording-logger.md) | 중간 | ✅ 완료 |
+| T296 | [다른 계정의 것이라고 밝힌 요청을 거절한다](T296-reject-other-account.md) | 높음 | ✅ 완료 |
