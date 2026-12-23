@@ -1,19 +1,26 @@
 import { appendFileSync } from 'node:fs';
-import { hashKey, type Query, QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query';
+import { hashKey, onlineManager, type Query, QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { fullJitterDelayMs } from '@/shared/backoff';
 import { RETRY_BACKOFF } from '@/entities/task/change-feed';
 
 const log = (line: string) => appendFileSync('/tmp/race.txt', `${line}\n`);
 interface Reading { queryHash: string; signal: AbortSignal; outdated: boolean }
-type Kind = 'main' | '시안' | '개발안(1)' | '개발안(2)' | '개발안(1+2)';
+type Kind = 'main' | '시안' | '개발안(1)' | '개발안(2)' | '개발안(1+2)' | '미룸';
 function reads(client: QueryClient, rootKey: QueryKey, kind: Kind) {
   const readings = new Set<Reading>();
   const others = { queryKey: rootKey, predicate: ({ queryHash }: Query) => ![...readings].some((r) => r.queryHash === queryHash && !r.signal.aborted) };
-  const rereadFailed = kind.includes('1'), cancelOthers = kind.includes('2');
+  const rereadFailed = kind.includes('1'), cancelOthers = kind.includes('2') || kind === '미룸';
+  const reread = (filters: object) => { void client.cancelQueries(filters); void client.invalidateQueries(filters).catch(() => {}); };
   return {
     async read<T>(queryKey: QueryKey, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
       if (kind === 'main') { const result = await request(); signal.throwIfAborted(); return result; }
+      if (kind === '미룸') {
+        const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
+        readings.add(reading);
+        try { const result = await request(); signal.throwIfAborted(); return result; }
+        finally { readings.delete(reading); if (reading.outdated && !signal.aborted) reread({ queryKey, exact: true }); }
+      }
       const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
       readings.add(reading);
       try {
@@ -35,7 +42,7 @@ function reads(client: QueryClient, rootKey: QueryKey, kind: Kind) {
     },
   };
 }
-const KINDS: Kind[] = ['main', '시안', '개발안(1)', '개발안(2)', '개발안(1+2)'];
+const KINDS: Kind[] = ['main', '개발안(1+2)', '미룸'];
 const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => { vi.useFakeTimers(); vi.spyOn(Math, 'random').mockReturnValue(0.5); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -45,8 +52,8 @@ function open(kind: Kind, wrap: number, request: () => Promise<number>) {
   const queryKey = ['a', 'x']; const r = reads(client, ['a'], kind);
   const observer = new QueryObserver(client, { queryKey, retry: () => client.getQueryData(queryKey) !== undefined, retryDelay: (n: number) => fullJitterDelayMs(n, RETRY_BACKOFF),
     queryFn: async ({ signal }) => { let v = await r.read(queryKey, AbortSignal.any([signal]), request); for (let i = 0; i < wrap; i++) v = await Promise.resolve(v); return v; } });
-  observer.subscribe(() => {});
-  return { r, observer };
+  let leave = observer.subscribe(() => {});
+  return { r, observer, client, leave: () => leave(), back: () => { leave = observer.subscribe(() => {}); } };
 }
 it('답이 온 뒤 캐시에 적히기 전의 무효화', async () => {
   for (const first of [true, false]) for (const wrap of [0, 1, 3]) for (const kind of KINDS) {
@@ -101,3 +108,60 @@ it('마지막 저장이 실패하는 읽기에 걸렸을 때', async () => {
     observer.destroy();
   }
 }, 60_000);
+
+it('처음 읽는 중에 바뀌고 연결이 끊김, 간격', async () => {
+  for (const kind of KINDS) {
+    let version = 0, online = true, sent = 0; const times: number[] = [];
+    onlineManager.setOnline(true);
+    const o = open(kind, 0, async () => { sent++; times.push(Date.now()); const seen = version; await new Promise((resolve) => setTimeout(resolve, 100)); if (!online) throw new Error('offline'); return seen; });
+    await vi.advanceTimersByTimeAsync(10); version++; o.r.invalidate(); online = false; onlineManager.setOnline(false);
+    await vi.advanceTimersByTimeAsync(5000); const r = o.observer.getCurrentResult(); const during = `${r.status}/${r.fetchStatus}`;
+    online = true; onlineManager.setOnline(true); await vi.advanceTimersByTimeAsync(1000);
+    log(`연결 끊김 ${kind}: 끊긴 동안 ${during}, 이어진 뒤 ${o.observer.getCurrentResult().status} 값 ${o.observer.getCurrentResult().data}/${version}, 요청 ${sent}`);
+    o.observer.destroy(); online = true;
+    let healthy = true; version = 0; const at: number[] = [];
+    const q = open(kind, 0, async () => { at.push(Date.now()); const seen = version; await new Promise((resolve) => setTimeout(resolve, 100)); if (!healthy) throw new Error('503'); return seen; });
+    await vi.advanceTimersByTimeAsync(1000); healthy = false; version++; q.r.invalidate();
+    while (q.observer.getCurrentResult().failureCount < 4) await vi.advanceTimersByTimeAsync(10);
+    const n = at.length; while (at.length === n) await vi.advanceTimersByTimeAsync(10);
+    version++; q.r.invalidate(); const from = Date.now(); await vi.advanceTimersByTimeAsync(20_000);
+    log(`간격 ${kind}: 네 번 실패 뒤 읽는 중의 저장부터 요청까지 ${at.slice(n + 1).map((t) => ((t - from) / 1000).toFixed(1)).join(', ')}초`);
+    q.observer.destroy();
+  }
+});
+it('무작위 순서', async () => {
+  let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const count: Record<string, { stale: number; error: number; most: number; over: number; sample: string }> = {};
+  const N = 4000; const scripts = Array.from({ length: N }, () => Array.from({ length: 12 }, () => { const x = rnd(); return x < 0.34 ? 'save' : x < 0.5 ? 'ok' : x < 0.62 ? 'fail' : x < 0.7 ? 'leave' : x < 0.78 ? 'back' : x < 0.84 ? 'off' : x < 0.9 ? 'on' : x < 0.95 ? 'tick' : 'wait'; }));
+  const base: { sent: number; stale: boolean; error: boolean }[] = [];
+  for (const kind of KINDS) {
+    const c = { stale: 0, error: 0, most: 0, over: 0, sample: '' }; count[kind] = c;
+    for (const [i, script] of scripts.entries()) {
+      onlineManager.setOnline(true); let version = 0, sent = 0, watching = true, online = true, most = 0;
+      const live: { end(ok: boolean): void; signal?: AbortSignal; done: boolean }[] = [];
+      const o = open(kind, i % 3, () => { sent++; const seen = version; const p = new Promise<number>((resolve, reject) => { const one = { done: false, end: (ok: boolean) => { one.done = true; ok && online ? resolve(seen) : reject(new Error('x')); } }; live.push(one); }); return p; });
+      const flying = () => live.filter((l) => !l.done);
+      await settle();
+      for (const step of script) {
+        if (step === 'save') { version++; o.r.invalidate(); }
+        if (step === 'ok' || step === 'fail') flying()[0]?.end(step === 'ok');
+        if (step === 'leave' && watching) { watching = false; o.leave(); }
+        if (step === 'back' && !watching) { watching = true; o.back(); }
+        if (step === 'off') { online = false; onlineManager.setOnline(false); }
+        if (step === 'on') { online = true; onlineManager.setOnline(true); }
+        if (step === 'wait') await vi.advanceTimersByTimeAsync(2000);
+        if (step === 'tick') await Promise.resolve(); else if (rnd() < 0.8) await settle();
+        most = Math.max(most, flying().length);
+      }
+      const requests = sent; online = true; onlineManager.setOnline(true); if (!watching) o.back();
+      const drain = async () => { for (let k = 0; k < 30; k++) { await settle(); for (const l of flying()) l.end(true); await settle(); } };
+      await drain(); await vi.advanceTimersByTimeAsync(60_000); await drain();
+      const r = o.observer.getCurrentResult(); const stale = r.status === 'success' && r.data !== version, error = r.status === 'error';
+      if (kind === 'main') base[i] = { sent: requests, stale, error };
+      if (stale) c.stale++; if (error) c.error++; c.most = Math.max(c.most, most); if (requests > (base[i]?.sent ?? 0)) c.over++;
+      if ((stale && !base[i]?.stale) || (error && !base[i]?.error)) c.sample ||= `${stale ? '옛 값' : '오류'} wrap=${i % 3}: ${script.join(' ')}`;
+      o.observer.destroy(); o.client.clear();
+    }
+    log(`무작위 ${N}개 ${kind}: 끝에 옛 값 ${c.stale}, 끝에 오류 ${c.error}, 함께 많아야 ${c.most}, main보다 요청이 많은 것 ${c.over}${c.sample && ` | main은 아닌데 ${c.sample}`}`);
+  }
+}, 120_000);
