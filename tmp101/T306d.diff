@@ -192,7 +192,7 @@ index a15fcd3..511ac38 100644
        expireLater(entry);
      });
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index c337332..0998857 100644
+index c337332..31ea9cf 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
@@ -231,7 +231,33 @@ index c337332..0998857 100644
      });
  
      it('다시 여는 중에 세션이 끝나면 거절하고 더 요청하지 않는다', async () => {
-@@ -2096,6 +2076,187 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -2081,6 +2061,25 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+       await data.pull();
+       expect(remote.transport.snapshot).toHaveBeenCalledTimes(asked);
+     });
++
++    it('다시 읽지 못해도 밀린 델타는 마지막 쪽까지 받는다 (T306)', async () => {
++      const { remote, data } = await opened();
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      await resyncing;
++      remote.change({ title: '다른 기기의 제목' });
++      vi.mocked(remote.transport.changes).mockImplementationOnce(async ({ cursor }) => ({
++        tasks: [],
++        projects: [],
++        cursor,
++        hasMore: true,
++      }));
++      vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++      answer.resolve({ task: saved });
++      await saving;
++      await vi.advanceTimersByTimeAsync(0);
++      expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
++      expect(data.syncError.get()).toBeInstanceOf(Error);
++    });
+   });
+ 
+   it('다시 맞춘 뒤에 시작한 저장은 답만 넣고 다시 읽지 않는다', async () => {
+@@ -2096,6 +2095,187 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
    });
  });
  
