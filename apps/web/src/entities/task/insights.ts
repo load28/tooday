@@ -1,5 +1,6 @@
 import { QueryClient, queryOptions } from '@tanstack/react-query';
 import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
+import { createAggregateReads } from '@/entities/task/aggregate-reads';
 import { retryRefetch } from '@/entities/task/aggregate-retry';
 import type { TaskTransport } from '@/entities/task/ports';
 
@@ -20,6 +21,7 @@ export function createTaskInsights(
   });
   queryClient.mount();
   const rootKey = ['task-insights', userId] as const;
+  const reads = createAggregateReads(queryClient, rootKey);
   return {
     client: queryClient,
     /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
@@ -28,19 +30,15 @@ export function createTaskInsights(
       return queryOptions({
         ...retryRefetch(queryClient, queryKey),
         queryKey,
-        queryFn: async (context): Promise<TaskInsightsResponse> => {
+        queryFn: (context): Promise<TaskInsightsResponse> => {
           const combined = AbortSignal.any([signal, context.signal]);
-          const result = await transport.insights({ today, days }, combined);
-          combined.throwIfAborted();
-          return result;
+          return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));
         },
       });
     },
-    /** 진행 중인 요청은 버리고 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 즉시 다시 불러온다. */
+    /** 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 다시 불러온다. 받는 중인 것은 끝난 뒤 한 번만 더 받는다. */
     invalidate() {
-      if (signal.aborted) return;
-      void queryClient.cancelQueries({ queryKey: rootKey });
-      void queryClient.invalidateQueries({ queryKey: rootKey }).catch(() => {});
+      if (!signal.aborted) reads.invalidate();
     },
     clear: () => {
       queryClient.clear();
