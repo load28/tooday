@@ -1,0 +1,37 @@
+// @vitest-environment jsdom
+import { useLiveSuspenseQuery } from '@tanstack/react-db';
+import { render } from '@testing-library/react';
+import { Suspense } from 'react';
+import { it } from 'vitest';
+import { createTaskServerCache as createOld } from '@/entities/task/old-server-cache';
+import { createTaskServerCache as createNew } from '@/entities/task/server-cache';
+
+const task = { id: 't1', projectId: null, title: '회의', date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo' as const, version: 1 };
+const scope = { kind: 'task', id: 't1' } as const;
+for (const [name, create] of [['옛', createOld], ['새', createNew]] as const)
+  for (const abortable of [true, false])
+    for (const busy of [true, false])
+      it(`${name} ${abortable} ${busy}`, async () => {
+        const wait = (_: unknown, signal: AbortSignal) => new Promise<never>((_r, no) => { if (abortable) signal.addEventListener('abort', () => no(new DOMException('끊음', 'AbortError'))); });
+        const data = create('u1', {
+          snapshot: async () => ({ tasks: [task], projects: [], cursor: 1 }), changes: async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }),
+          create: wait, update: wait, remove: wait, createProject: wait, subscribe: () => () => {}, summaries: async () => ({ projects: [] }), insights: async () => { throw new Error('x'); },
+        } as never, { initial: { userId: 'u1', cursor: 1, tasks: [task], projects: [], scopes: [scope] } });
+        const seen: string[] = [];
+        function View() {
+          const { data: rows } = useLiveSuspenseQuery(data.taskView(scope));
+          seen.push(`렌더 ${rows.length}`);
+          return <p>{rows[0]?.title ?? '업무를 찾을 수 없음'}</p>;
+        }
+        const { container, unmount } = render(<Suspense fallback={<p>불러오는 중</p>}><View /></Suspense>);
+        new MutationObserver(() => seen.push(`화면 ${container.textContent}`)).observe(container, { childList: true, subtree: true, characterData: true });
+        await new Promise((r) => setTimeout(r, 20));
+        data.taskView(scope).subscribeChanges((c) => seen.push(`행 ${c.map((x) => x.type)}`));
+        if (busy) void data.commands.setTaskStatus({ taskId: 't1', status: 'done' }).catch(() => {});
+        await new Promise((r) => setTimeout(r, 20));
+        seen.push('끝내기');
+        await data.dispose().then(() => seen.push('끝남'), (e) => seen.push(`실패 ${e}`));
+        await new Promise((r) => setTimeout(r, 50));
+        console.log(`RENDER ${name} 요청끊김=${abortable} 저장중=${busy}: ${seen.join(' > ')}`);
+        unmount();
+      });

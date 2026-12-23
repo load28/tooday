@@ -15,6 +15,11 @@ case "$1" in
   oldold) cp $E/old-server-cache.ts $E/server-cache.ts; many oldold 300 40 60 7; many oldoldrace 1500 40 6 5003
     (cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts 2>&1 | tail -8) ;;
   mutations) rm $E/cmp.test.ts; python3 tmp-t274r/mutate.py ;;
+  render) cp tmp-t274r/render.test.tsx.txt $E/probe.test.tsx; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.tsx 2>&1 | grep -E 'RENDER|Error|Tests' | cut -c1-600)
+    bash tmp-t274r/fix.sh; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.tsx 2>&1 | grep -E 'RENDER 새|Tests' | cut -c1-600) ;;
+  fixed) bash tmp-t274r/fix.sh; git diff $E/server-cache.ts; many fixed 1500 40 60 7; (cd apps/web && node_modules/.bin/vitest run src/entities/task 2>&1 | tail -6) ;;
+  fixed80) bash tmp-t274r/fix.sh; many fixed80 700 80 60 1009 ;;
+  fixedrace) bash tmp-t274r/fix.sh; many fixedrace 1500 40 6 5003 ;;
   source)
     f=$(find -L node_modules apps/web/node_modules -path '*@tanstack/db/src/collection/subscription.ts' 2>/dev/null | head -1); d=$(dirname "$f"); cat "$d/../../package.json" | grep '"version"'
     grep -n -i 'release\|unloadSubset\|acquisition' "$f"; grep -rn 'unloadSubset' "$d/.." | grep -v '^.*:\s*\*' | cut -c1-220 | head -40

@@ -119,7 +119,7 @@ function world(create: any, start: any) {
     Object.keys(SCOPES).map((k) => views[k] && [views[k].status, [...views[k].values()].map((t: any) => t.id)]),
     cache.dehydrate().scopes, cache.dehydrate().cursor, String(cache.syncError.get())]);
   return {
-    run, log, rest,
+    run, log, rest, waiting: () => JSON.stringify([log, pending.map((p) => p.name)]),
     state: () => JSON.stringify([log, pending.map((p) => p.name)]) + rest(),
     dispose: async () => { keep?.unsubscribe(); await cache.dispose(); for (const v of Object.values(views)) void v?.cleanup(); },
     async drain() { for (let i = 0; i < 60 && pending.length; i++) { pending.shift()!.ok(); await ticks(60); } },
@@ -165,10 +165,11 @@ it('옛 캐시와 같다', async () => {
       }
       used[name] = (used[name] ?? 0) + 1; steps++;
       await ticks(RACE ? Math.floor(next() * TICKS) : 60);
-      if (RACE) continue;
+      if (RACE) { for (let k = 0; k < 60 && o.waiting() !== w.waiting(); k++) await null; continue; }
       const a = o.state(); const b = w.state(); seen.add(o.rest());
       if (a !== b) { failed = true; different.push(`${done.join(' ')}\n  옛 ${a.slice(-900)}\n  새 ${b.slice(-900)}`); break; }
     }
+    if (failed && !done.some((d) => d.startsWith('dispose'))) console.log(`DIFF 세션 끝 없이 다름 ${done.join(' ')}`);
     if (RACE || failed) {
       await ticks(60); await o.drain(); await w.drain(); jest.advanceTimersByTime(4000); await ticks(60); await o.drain(); await w.drain();
       if (o.rest() !== w.rest()) { outcomes++; if (RACE) different.push(`${done.join(' ')}\n  옛 ${o.rest()}\n  새 ${w.rest()}`); }
