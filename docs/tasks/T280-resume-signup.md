@@ -38,7 +38,7 @@
 
 ### 시안에서 달라진 것
 
-- 웹이 이름과 이메일의 앞뒤 공백을 떼고 보낸다. `useSubmitOnce`는 다듬은 뒤의 요청을 견주기로 했는데([web-cache-policy.md](../conventions/web-cache-policy.md)) 시안은 화면의 값을 그대로 보내, 이름 뒤에 공백만 붙어도 다른 가입이 됐다. 서버가 전부터 같은 공백을 떼므로 저장되는 값은 같다. 비밀번호는 다듬지 않는다.
+- 웹이 이름의 앞뒤 공백을 떼고 보낸다. `useSubmitOnce`는 다듬은 뒤의 요청을 견주기로 했는데([web-cache-policy.md](../conventions/web-cache-policy.md)) 시안은 화면의 값을 그대로 보내, 이름 뒤에 공백만 붙어도 다른 가입이 됐다. 서버가 전부터 같은 공백을 떼므로 저장되는 값은 같다. 이메일은 `type="email"` 칸이 이미 떼고([HTML 표준](https://html.spec.whatwg.org/multipage/input.html#email-state-(type=email))의 value sanitization algorithm), 비밀번호는 다듬지 않는다.
 - 테스트를 더했다. 이어 갈 수 있는지 읽다가 DB가 실패하면 409가 아니라 500인 것, 이어 가도 감사 기록이 하나인 것, 로그에 가입 키가 없는 것이다.
 - 라우터는 새로 만든 경우를 먼저 적는다. 동작은 같다.
 

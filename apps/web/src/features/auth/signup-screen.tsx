@@ -26,7 +26,7 @@ const signupFormSchema = v.omit(signupRequestSchema, ['signupKey']);
 type SignupFormValues = v.InferInput<typeof signupFormSchema>;
 
 function toSignupRequest({ name, email, password }: SignupFormValues): SignupRequest {
-  return { name: name.trim(), email: email.trim(), password };
+  return { name: name.trim(), email, password };
 }
 
 export function SignupScreen() {

@@ -23,11 +23,12 @@ const rejected = (httpStatus: number, appCode?: AppErrorCode) =>
   TRPCClientError.from({ error: { code: -32000, message: 'x', data: { code: 'x', httpStatus, appCode } } } as never);
 
 function open() {
-  const { container } = render(
+  const screenOf = () => (
     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
       <SignupScreen />
-    </I18nProvider>,
+    </I18nProvider>
   );
+  const { container, rerender } = render(screenOf());
   const fill = (content: Partial<typeof CONTENT>) => {
     for (const [name, value] of Object.entries(content)) {
       fireEvent.change(container.querySelector(`input[name="${name}"]`) as HTMLInputElement, { target: { value } });
@@ -41,7 +42,7 @@ function open() {
     else await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/today' }));
   };
   fill(CONTENT);
-  return { fill, submit };
+  return { fill, submit, redraw: () => rerender(screenOf()) };
 }
 
 const sent = (): SignupInput[] => mocks.mutateAsync.mock.calls.map(([input]) => input);
@@ -61,9 +62,10 @@ describe('답을 잃은 가입을 다시 누르기 (T280)', () => {
     { name: '429', error: rejected(429, APP_ERROR_CODES.RATE_LIMITED), message: t.auth.rateLimited },
   ])('$name 뒤에 그대로 다시 누르면 같은 가입 키를 보내고 들어간다', async ({ error, message }) => {
     mocks.mutateAsync.mockRejectedValueOnce(error).mockResolvedValue({});
-    const { submit } = open();
+    const { submit, redraw } = open();
     await submit(message);
     expect(mocks.navigate).not.toHaveBeenCalled();
+    redraw();
     await submit();
     expect(sent()).toEqual([
       { ...CONTENT, signupKey: expect.any(String) },
