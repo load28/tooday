@@ -173,6 +173,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' })).toEqual(project);
       });
 
+      it('쿼터가 찬 사용자가 남의 ID로 만들면 QUOTA_EXCEEDED가 아니라 NOT_FOUND다', async () => {
+        const { tasks, projects } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+        for (const { userId, id } of [{ userId: USER_A, id: CLIENT_ID }, { userId: USER_B }]) {
+          await tasks.create({ ...TASK_INPUT, userId, id });
+          await projects.create({ userId, id, name: '계획', color: 'blue' });
+        }
+        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+        await expect(projects.create({ userId: USER_B, id: CLIENT_ID, name: '계획', color: 'blue' })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND),
+        );
+      });
+
       it('프로젝트도 같은 ID 재시도는 기존 행을 돌려준다', async () => {
         const { projects } = await setup();
         const first = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
@@ -716,10 +730,12 @@ describe('새 행의 자리(position) (sql)', () => {
     await create[table === 'tasks' ? 'projects' : 'tasks'](USER_A);
     await create[table](USER_A);
     await create[table](USER_A);
+    await create[table](USER_A);
 
     const rows = await db.selectFrom(table).select('position').where('user_id', '=', USER_A).orderBy('sync_seq').execute();
     const first = orderKeyAfter(null);
-    expect(rows.map(({ position }) => position)).toEqual([first, orderKeyAfter(first)]);
+    const second = orderKeyAfter(first);
+    expect(rows.map(({ position }) => position)).toEqual([first, second, orderKeyAfter(second)]);
   });
 });
 
