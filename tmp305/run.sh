@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -uo pipefail
+T=apps/web/src/entities/task
+use() { case $1 in
+  main) git fetch -q --depth 1 origin 640bb33f || git fetch -q --depth 200 origin main; git checkout -q 640bb33 -- $T ;;
+  arch) use main; git apply tmp305/arch.diff --include="$T/*" ;;
+  mine) ;; esac; }
+web() { (cd apps/web && timeout ${LIMIT:-300} bunx --no-install vitest run "$@" 2>&1); }
+brief() { grep -E 'Tests|FAIL|Error:|❯ src' | sort -u | head -60; }
+case $1 in
+check)
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"
+  bunx --no-install biome check --diagnostic-level=error apps packages scripts docs 2>&1 | tail -60
+  bun run lint:deps 2>&1 | grep -E "✘|error|no dep"
+  web | brief
+  echo '## 새 테스트를 main과 시안의 제품 코드로'
+  for v in main arch; do
+    cp $T/*.test.ts* /tmp/ ; use $v; cp /tmp/server-cache.test.ts /tmp/held-scopes.test.ts $T/
+    [ $v = arch ] && cp /tmp/synced-rows.test.ts $T/
+    echo "== $v"; web $T/server-cache.test.ts src/entities/task | brief; git checkout -q HEAD -- $T; done ;;
+walk)
+  use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; cp tmp305/fuzz.test.ts $T/tmp305.fuzz.test.ts
+  export BUDGET=${3:-200} DEPTH=${4:-5} LIMIT=900
+  for i in 0 1; do OUT=/tmp/w$i PART=$i/2 web src/entities/task/tmp305.walk.test.ts > /tmp/lw$i & done
+  for i in 1 2; do OUT=/tmp/f$i FROM=$((i * 10000000)) STEPS=25 web src/entities/task/tmp305.fuzz.test.ts > /tmp/lf$i & done
+  wait; for f in w0 w1 f1 f2; do echo "--- $f"; brief < /tmp/l$f; cut -c1-1500 /tmp/$f; done ;;
+trace) use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; cp tmp305/fuzz.test.ts $T/tmp305.fuzz.test.ts
+  [ -n "${PATHS:-}" ] && { OUT=/tmp/w web src/entities/task/tmp305.walk.test.ts | brief; cat /tmp/w; }
+  [ -n "${TRACE:-}" ] && { OUT=/tmp/f web src/entities/task/tmp305.fuzz.test.ts | brief; cut -c1-400 /tmp/f; } ;;
+mut) python3 tmp305/mut.py $2 ;;
+esac
+exit 0

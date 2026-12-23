@@ -1735,6 +1735,148 @@ describe('델타 이어받기 (T142)', () => {
   });
 });
 
+describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+  const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
+  const outside: Task = { ...task, id: 't2', date: '2026-08-01' };
+  const asChange = (row: Task, syncSeq: number): TaskChange => ({ ...row, syncSeq, deleted: false });
+  const idsOn = (data: TaskServerCache, scope: typeof board | typeof week) =>
+    [...data.taskView(scope).values()].map(({ id }) => id).sort();
+
+  async function boardFailedButHeard(remote: ReturnType<typeof server>) {
+    const data = make(remote.transport);
+    await data.preload(week);
+    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
+    await expect(data.preload(board)).rejects.toThrow('503');
+    remote.rows.set(outside.id, asChange(outside, 2));
+    await data.pull();
+    expect(data.tasks.has(outside.id)).toBe(true);
+    return data;
+  }
+
+  it('못 받은 범위의 업무가 지워진 것을 델타로 알 수 없게 돼도, 그 범위를 받으면 뺀다', async () => {
+    const remote = server();
+    const data = await boardFailedButHeard(remote);
+    remote.rows.delete(outside.id);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    await data.preload(board);
+    expect(idsOn(data, board)).toEqual([task.id]);
+  });
+
+  it('범위를 받는 사이에 저장하거나 만든 업무는 앞서 만든 답에 없어도 남긴다', async () => {
+    const remote = server();
+    const data = await boardFailedButHeard(remote);
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+    const opening = data.preload(board);
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(4));
+    await data.commands.renameTask({ taskId: outside.id, title: '새 이름' });
+    const created = await data.commands.createTask({ ...outside, id: 'new' });
+    late.resolve({ tasks: [], projects: [project], cursor: 1 });
+    await opening;
+    expect(idsOn(data, board)).toEqual([created.id, task.id, outside.id].sort());
+  });
+
+  it('새로 받은 범위에 없는 업무도 이미 받아 둔 범위의 것이면 델타가 올 때까지 남긴다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.change({ projectId: 'p2', title: '옮긴 회의' });
+    await data.preload(board);
+    expect(idsOn(data, week)).toEqual([task.id]);
+    await data.pull();
+    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
+    expect(idsOn(data, board)).toEqual([]);
+  });
+
+  it('다시 맞출 때 한 범위를 떠났어도 다른 범위에 있는 업무는 잠깐도 사라지지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(board);
+    await data.preload(week);
+    const seen: string[] = [];
+    const watching = data.taskView(week).subscribeChanges((changes) => seen.push(...changes.map(({ type }) => type)));
+    remote.change({ projectId: 'p2', title: '옮긴 회의' });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    expect(seen).toEqual(['update']);
+    expect(idsOn(data, board)).toEqual([]);
+    watching.unsubscribe();
+  });
+
+  it('범위를 받을 때 그 범위 밖의 업무는 남기고, 답에 없는 프로젝트는 뺀다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [], cursor: 1 });
+    await data.preload({ kind: 'project', projectId: 'p2' });
+    expect(idsOn(data, week)).toEqual([task.id]);
+    expect([...data.projects.keys()]).toEqual([]);
+  });
+
+  it('화면이 넘긴 업무가 이미 지워졌으면 저장이 실패한 뒤 어느 화면에도 남지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    remote.rows.delete(task.id);
+    await data.preload(week);
+    const answer = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.waitFor(() => expect(data.taskView(week).get(task.id)?.status).toBe('done'));
+    answer.reject(new Error('TASK_NOT_FOUND'));
+    await expect(saving).rejects.toThrow('TASK_NOT_FOUND');
+    expect(idsOn(data, week)).toEqual([]);
+    expect(data.tasks.has(task.id)).toBe(false);
+  });
+
+  it('화면이 넘긴 업무가 원본의 업무보다 옛것이면 원본의 값에 저장을 얹는다', async () => {
+    const remote = server();
+    remote.change({ title: '새 이름' });
+    const data = make(remote.transport);
+    await data.preload(week);
+    const answer = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.waitFor(() => expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름' }));
+    answer.resolve({ task: { ...task, title: '새 이름', status: 'done', version: 3 } });
+    await saving;
+    expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름', version: 3 });
+  });
+
+  it.each<{ name: string; act: (data: TaskServerCache, remote: ReturnType<typeof server>, answer: Promise<{ task: Task }>) => Promise<unknown> }>([
+    {
+      name: '화면이 넘긴 업무의 저장',
+      act: (data, remote, answer) => {
+        vi.mocked(remote.transport.update).mockReturnValueOnce(answer);
+        return data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
+      },
+    },
+    {
+      name: '만들기',
+      act: (data, remote, answer) => {
+        vi.mocked(remote.transport.create).mockReturnValueOnce(answer);
+        return data.commands.createTask({ ...outside, date: task.date });
+      },
+    },
+  ])('$name: 답이 늦는 사이 다른 기기가 범위 밖으로 옮겼으면, 늦게 온 답이 옛 날짜로 되돌리지 않는다', async ({ act }) => {
+    vi.useFakeTimers();
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const answer = deferred<{ task: Task }>();
+    const acting = act(data, remote, answer.promise);
+    await vi.advanceTimersByTimeAsync(0);
+    remote.rows.set(outside.id, asChange({ ...outside, date: '2026-10-01', version: 3 }, 3));
+    const pulling = data.pull();
+    await vi.advanceTimersByTimeAsync(0);
+    answer.resolve({ task: { ...outside, date: task.date, version: 2 } });
+    await Promise.all([acting, pulling]);
+    expect(idsOn(data, week)).toEqual([task.id]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(data.tasks.has(outside.id)).toBe(false);
+  });
+});
+
 describe('동기화 커서 만료 (T052 C)', () => {
   it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
     const remote = server();

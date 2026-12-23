@@ -27,6 +27,10 @@ export function matchesScope(task: Task, scope: TaskScope): boolean {
   }
 }
 
+export function matchesAny(task: Task, scopes: readonly TaskScope[]): boolean {
+  return scopes.some((scope) => matchesScope(task, scope));
+}
+
 /** 허용한 조회 계약만 번역한다. 지원하지 않는 식을 전체 다운로드로 조용히 바꾸지 않는다. */
 export function scopeFromSubset(options: LoadSubsetOptions): TaskScope {
   const comparisons = extractSimpleComparisons(options.where);

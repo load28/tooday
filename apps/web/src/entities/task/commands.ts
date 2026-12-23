@@ -8,8 +8,7 @@ type TaskCommandDependencies = {
   projects: Collection<Project, string>;
   transport: TaskTransport;
   signal: AbortSignal;
-  retain(): Promise<() => void>;
-  applyTask(task: Task): Promise<void>;
+  retain(id: string): Promise<() => void>;
   confirmTask(task: Task): Promise<void>;
   confirmRemoval(id: string): Promise<void>;
   confirmProject(project: Project, syncSeq: number): Promise<void>;
@@ -38,8 +37,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
     return result;
   }
 
-  async function whileRetained<T>(work: () => Promise<T>): Promise<T> {
-    const release = await deps.retain();
+  async function whileRetained<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const release = await deps.retain(id);
     try {
       return await work();
     } finally {
@@ -49,12 +48,10 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
 
   /**
    * `known`은 화면 범위 밖에서 집계 Query로 얻은 태스크(예: 인사이트의 밀린 일)다. 컬렉션에 행이 없으면
-   * 낙관적 변경을 걸 수 없으므로 서버가 준 행을 먼저 원본에 넣는다. 액션이 끝나면 범위 밖 행은 prune이 정리한다.
+   * 낙관적 변경을 걸 수 없으므로 그 행도 이 트랜잭션이 낙관적으로 넣는다. 원본에는 서버의 응답만 들어간다.
    */
   function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
-    return whileRetained(async () => {
-      check();
-      if (known && !tasks.has(id)) await deps.applyTask(known);
+    return whileRetained(id, async () => {
       check();
       const transaction = db.createTransaction({
         mutationFn: async () => {
@@ -66,6 +63,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       });
       try {
         transaction.mutate(() => {
+          if (known && !tasks.has(id)) tasks.insert(known);
           tasks.update(id, (draft) => {
             Object.assign(draft, patch);
           });
@@ -100,7 +98,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       durationMin: number;
     }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
     createTask: (input: CreateTaskInput): Promise<Task> =>
-      whileRetained(async () => {
+      whileRetained(input.id, async () => {
         check();
         // T066: id는 부르는 쪽이 정한다. 같은 id로 다시 보내면 서버는 살아 있는 행을 돌려주고, 지워졌으면 TASK_NOT_FOUND로 거절한다(T276).
         const { task } = await transport.create(input, signal);
@@ -109,7 +107,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         return task;
       }),
     createProject: (input: CreateProjectInput): Promise<Project> =>
-      whileRetained(async () => {
+      whileRetained(input.id, async () => {
         check();
         const { project, syncSeq } = await transport.createProject(input, signal);
         check();
@@ -117,7 +115,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         return project;
       }),
     deleteTask: ({ taskId }: { taskId: string }): Promise<void> =>
-      whileRetained(async () => {
+      whileRetained(taskId, async () => {
         check();
         // 상세 화면에서 성공 전 갑자기 대상이 사라지지 않도록 삭제는 서버 확인 후 반영한다.
         await send(taskId, () => transport.remove(taskId, signal));

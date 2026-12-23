@@ -1,4 +1,4 @@
-import type { Task, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type { Task, TaskScope } from '@tooday/shared';
 import { matchesScope, scopeKey } from '@/entities/task/scope';
 
 interface HeldScope {
@@ -9,12 +9,12 @@ interface HeldScope {
   expiry?: ReturnType<typeof setTimeout>;
 }
 
-interface HeldScopesSource {
+interface HeldScopesSource<Answer> {
   gcTime: number;
   signal: AbortSignal;
   read(operation: () => Promise<void>): Promise<void>;
-  fetch(scope: TaskScope): Promise<TaskRangeResponse>;
-  install(snapshot: TaskRangeResponse): Promise<void>;
+  fetch(scope: TaskScope): Promise<Answer>;
+  install(answer: Answer): Promise<void>;
   onExpire(): void;
 }
 
@@ -23,8 +23,8 @@ export interface ScopeHold {
   release(): void;
 }
 
-export function createHeldScopes(
-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource,
+export function createHeldScopes<Answer>(
+  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
   initial: readonly TaskScope[] = [],
 ) {
   const held = new Map<string, HeldScope>();
