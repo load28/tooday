@@ -1,5 +1,6 @@
 import { ConfigError } from '#bff/platform/config-error';
 import type { AppLogin } from '#bff/platform/db/app-login';
+import { nonEmpty, readBooleanFlag, readInteger, readSecret } from '#bff/platform/env';
 import { loadLogFormat } from '#bff/platform/log-format';
 import type { LogFormat } from '#bff/platform/logging';
 import { loadNodeEnv } from '#bff/platform/node-env';
@@ -81,7 +82,7 @@ export const MAX_SESSION_CUTOFF_CACHE_TTL_MS = 30_000;
 
 function readSessionCutoffCacheTtl(env: Record<string, string | undefined>): number {
   const name = 'BFF_SESSION_CUTOFF_CACHE_TTL_MS';
-  const value = readPositiveNumber(env, name, MAX_SESSION_CUTOFF_CACHE_TTL_MS);
+  const value = readInteger(env, name, { fallback: MAX_SESSION_CUTOFF_CACHE_TTL_MS, min: 1 });
   if (value > MAX_SESSION_CUTOFF_CACHE_TTL_MS) {
     throw new ConfigError(
       `${name}는 ${MAX_SESSION_CUTOFF_CACHE_TTL_MS} 이하여야 한다 (비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간).`,
@@ -120,17 +121,6 @@ export interface UserQuotas {
 }
 
 export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsPerUser: 200 };
-
-/** 쿼터 env — 양의 정수가 아니면 기동 실패(값은 메시지에 넣지 않는다). */
-function readQuota(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = nonEmpty(env[name]);
-  if (raw === null) return fallback;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    throw new ConfigError(`${name}는 1 이상의 정수여야 한다.`);
-  }
-  return value;
-}
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -197,42 +187,6 @@ function readPreviousJwtSecret(
 
 const SECOND_MS = 1000;
 
-/** 숫자 env 파싱 — 비어 있으면 기본값, NaN·Infinity·음수면 기동 실패. */
-export function readNonNegativeNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = nonEmpty(env[name]);
-  if (raw === null) return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) {
-    throw new ConfigError(`${name}는 0 이상의 유한한 숫자여야 한다.`);
-  }
-  return value;
-}
-
-/**
- * 0이 방어를 끄거나 서비스를 깨는 숫자 env 파싱 — 비어 있으면 기본값, 1 미만·NaN·Infinity면 기동 실패.
- * (예: Postgres `statement_timeout=0`은 타임아웃 해제, 바디 상한·TTL·풀 크기 0은 모든 요청 실패)
- */
-export function readPositiveNumber(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const value = readNonNegativeNumber(env, name, fallback);
-  if (value < 1) {
-    throw new ConfigError(`${name}는 1 이상의 유한한 숫자여야 한다.`);
-  }
-  return value;
-}
-
-/**
- * 불리언 env — 비어 있으면 false, 'true'/'false'만 허용한다.
- * 'yes'·'1' 같은 오타가 조용히 false로 읽혀 방어가 꺼진 채 뜨지 않게 기동을 실패시킨다.
- */
-export function readBooleanFlag(env: Record<string, string | undefined>, name: string, fallback = false): boolean {
-  const raw = nonEmpty(env[name]);
-  if (raw === null) return fallback;
-  const flag = raw.toLowerCase();
-  if (flag === 'false') return false;
-  if (flag === 'true') return true;
-  throw new ConfigError(`${name}는 true 또는 false여야 한다.`);
-}
-
 export const MIN_SECRET_BYTES = 32;
 
 function assertStrongSecret(name: string, value: string, devDefault: string): void {
@@ -242,21 +196,6 @@ function assertStrongSecret(name: string, value: string, devDefault: string): vo
   if (new TextEncoder().encode(value).byteLength < MIN_SECRET_BYTES) {
     throw new ConfigError(`${name}는 ${MIN_SECRET_BYTES}바이트 이상이어야 한다.`);
   }
-}
-
-function readSecret(env: Record<string, string | undefined>, name: string): string | null {
-  const raw = env[name];
-  const value = nonEmpty(raw);
-  if (value !== null && value !== raw) {
-    throw new ConfigError(`${name}의 앞뒤에 공백·줄바꿈이 있다. 값을 그대로 키로 쓰므로 떼고 다시 넣어야 한다.`);
-  }
-  return value;
-}
-
-/** 비어 있지 않은 env 값 — 공백만 있으면 미설정으로 본다. */
-function nonEmpty(value: string | undefined): string | null {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : null;
 }
 
 // ── 전송 암호화 (T052 B) ──
@@ -442,12 +381,11 @@ function loadEmailHashSecret(env: Record<string, string | undefined>, isProducti
 export const DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS = 30 * SECOND_MS;
 
 function loadPgTimeouts(env: Record<string, string | undefined>): PgTimeoutsConfig {
-  const statementTimeoutMs = readPositiveNumber(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', 10 * SECOND_MS);
-  const queryResponseTimeoutMs = readPositiveNumber(
-    env,
-    'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS',
-    DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,
-  );
+  const statementTimeoutMs = readInteger(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 });
+  const queryResponseTimeoutMs = readInteger(env, 'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS', {
+    fallback: DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,
+    min: 1,
+  });
   if (queryResponseTimeoutMs <= statementTimeoutMs) {
     throw new ConfigError(
       'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS는 BFF_PG_STATEMENT_TIMEOUT_MS보다 커야 한다 (서버가 문장을 끊기 전에 연결을 버리지 않게).',
@@ -455,11 +393,11 @@ function loadPgTimeouts(env: Record<string, string | undefined>): PgTimeoutsConf
   }
   return {
     statementTimeoutMs,
-    idleInTransactionTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', 10 * SECOND_MS),
-    connectTimeoutMs: readPositiveNumber(env, 'BFF_PG_CONNECT_TIMEOUT_MS', 5 * SECOND_MS),
+    idleInTransactionTimeoutMs: readInteger(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 }),
+    connectTimeoutMs: readInteger(env, 'BFF_PG_CONNECT_TIMEOUT_MS', { fallback: 5 * SECOND_MS, min: 1 }),
     queryResponseTimeoutMs,
-    idleTimeoutMs: readPositiveNumber(env, 'BFF_PG_IDLE_TIMEOUT_MS', DEFAULT_PG_IDLE_TIMEOUT_MS),
-    maxLifetimeSeconds: readPositiveNumber(env, 'BFF_PG_MAX_LIFETIME_SECONDS', DEFAULT_PG_MAX_LIFETIME_SECONDS),
+    idleTimeoutMs: readInteger(env, 'BFF_PG_IDLE_TIMEOUT_MS', { fallback: DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1 }),
+    maxLifetimeSeconds: readInteger(env, 'BFF_PG_MAX_LIFETIME_SECONDS', { fallback: DEFAULT_PG_MAX_LIFETIME_SECONDS, min: 1 }),
   };
 }
 
@@ -477,38 +415,44 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     assertProductionConfig({ env, jwtSecret, allowedOrigins, databaseUrl, redisUrl });
   }
   return {
-    port: readNonNegativeNumber(env, 'BFF_PORT', 3002),
+    port: readInteger(env, 'BFF_PORT', { fallback: 3002, min: 0 }),
     allowedOrigins,
     ...loadCookieNames(env, isProduction),
     // ── T051-A ──
-    trustedProxyHops: readNonNegativeNumber(env, 'BFF_TRUSTED_PROXY_HOPS', 0),
+    trustedProxyHops: readInteger(env, 'BFF_TRUSTED_PROXY_HOPS', { fallback: 0, min: 0 }),
     rateLimits: loadRateLimits(env),
-    sseMaxConnectionsPerUser: readPositiveNumber(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', DEFAULT_SSE_MAX_CONNECTIONS_PER_USER),
-    sseMaxLifetimeMs: readPositiveNumber(env, 'BFF_SSE_MAX_LIFETIME_MS', DEFAULT_SSE_MAX_LIFETIME_MS),
+    sseMaxConnectionsPerUser: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', {
+      fallback: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+      min: 1,
+    }),
+    sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', { fallback: DEFAULT_SSE_MAX_LIFETIME_MS, min: 1 }),
     emailHashSecret: loadEmailHashSecret(env, isProduction),
     cookieSecure: isProduction,
     jwtSecret: jwtSecret ?? DEV_JWT_SECRET,
-    accessTtlMs: readPositiveNumber(env, 'BFF_ACCESS_TTL_MS', 15 * MINUTE_MS),
-    refreshIdleTtlMs: readPositiveNumber(env, 'BFF_REFRESH_IDLE_TTL_MS', 14 * DAY_MS),
-    refreshAbsoluteTtlMs: readPositiveNumber(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', 90 * DAY_MS),
-    refreshReuseGraceMs: readNonNegativeNumber(env, 'BFF_REFRESH_REUSE_GRACE_MS', 20 * SECOND_MS),
+    accessTtlMs: readInteger(env, 'BFF_ACCESS_TTL_MS', { fallback: 15 * MINUTE_MS, min: 1 }),
+    refreshIdleTtlMs: readInteger(env, 'BFF_REFRESH_IDLE_TTL_MS', { fallback: 14 * DAY_MS, min: 1 }),
+    refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', { fallback: 90 * DAY_MS, min: 1 }),
+    refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0 }),
     databaseUrl,
-    pgPoolSize: readPositiveNumber(env, 'BFF_PG_POOL_SIZE', 10),
+    pgPoolSize: readInteger(env, 'BFF_PG_POOL_SIZE', { fallback: 10, min: 1 }),
     redisUrl,
     logFormat: loadLogFormat(env),
     logRequests: nodeEnv !== 'test',
     isProduction,
-    bodyLimitBytes: readPositiveNumber(env, 'BFF_BODY_LIMIT_BYTES', DEFAULT_BODY_LIMIT_BYTES),
+    bodyLimitBytes: readInteger(env, 'BFF_BODY_LIMIT_BYTES', { fallback: DEFAULT_BODY_LIMIT_BYTES, min: 1 }),
     pgTimeouts: loadPgTimeouts(env),
     quotas: {
-      tasksPerUser: readQuota(env, 'BFF_QUOTA_TASKS_PER_USER', DEFAULT_USER_QUOTAS.tasksPerUser),
-      projectsPerUser: readQuota(env, 'BFF_QUOTA_PROJECTS_PER_USER', DEFAULT_USER_QUOTAS.projectsPerUser),
+      tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.tasksPerUser, min: 1 }),
+      projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.projectsPerUser, min: 1 }),
     },
     jwtSecretPrevious: readPreviousJwtSecret(env, isProduction, jwtSecret ?? DEV_JWT_SECRET),
     // ── T052 C ──
     passwordHash: {
-      concurrency: readPositiveNumber(env, 'BFF_PASSWORD_HASH_CONCURRENCY', DEFAULT_PASSWORD_HASH_LIMITS.concurrency),
-      queueLimit: readPositiveNumber(env, 'BFF_PASSWORD_HASH_QUEUE', DEFAULT_PASSWORD_HASH_LIMITS.queueLimit),
+      concurrency: readInteger(env, 'BFF_PASSWORD_HASH_CONCURRENCY', {
+        fallback: DEFAULT_PASSWORD_HASH_LIMITS.concurrency,
+        min: 1,
+      }),
+      queueLimit: readInteger(env, 'BFF_PASSWORD_HASH_QUEUE', { fallback: DEFAULT_PASSWORD_HASH_LIMITS.queueLimit, min: 1 }),
     },
     sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
   };
@@ -563,8 +507,8 @@ function loadRateLimits(env: Record<string, string | undefined>): RateLimitsConf
     const prefix = rateLimitEnvPrefix(name);
     const fallback = DEFAULT_RATE_LIMITS[name];
     const rule: RateLimitRule = {
-      limit: readPositiveNumber(env, prefix, fallback.limit),
-      windowMs: readPositiveNumber(env, `${prefix}_WINDOW_MS`, fallback.windowMs),
+      limit: readInteger(env, prefix, { fallback: fallback.limit, min: 1 }),
+      windowMs: readInteger(env, `${prefix}_WINDOW_MS`, { fallback: fallback.windowMs, min: 1 }),
     };
     return [name, rule] as const;
   });

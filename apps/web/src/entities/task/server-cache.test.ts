@@ -418,6 +418,26 @@ describe('공용 Task 데이터', () => {
     expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
   });
 
+  it('저장하는 중에 세션이 끝나면 낙관적 변경만 되돌리고, 보던 업무를 원본에서 빼지 않는다 (T274)', async () => {
+    const remote = server();
+    vi.mocked(remote.transport.update).mockImplementationOnce(
+      (_input, signal) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+    );
+    const data = make(remote.transport, { initial: seed });
+    const view = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await view.preload();
+    const changes: string[] = [];
+    view.subscribeChanges((batch) => changes.push(...batch.map(({ type }) => type)));
+    const saving = expect(data.commands.setTaskStatus({ taskId: task.id, status: 'done' })).rejects.toThrow();
+    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+    changes.length = 0;
+    await data.dispose();
+    await saving;
+    expect(changes).toEqual(['update']);
+    await view.cleanup();
+  });
+
   it('업무 원본을 열지 않은 채 세션을 끝내도 초기 범위의 타이머가 남지 않는다 (T274)', async () => {
     vi.useFakeTimers();
     const data = make(server().transport, { initial: { ...seed, tasks: [], scopes: [{ kind: 'projects' }] } });

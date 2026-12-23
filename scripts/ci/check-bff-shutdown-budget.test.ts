@@ -356,7 +356,7 @@ describe('거부: 계산할 수 없는 입력', () => {
   test('ConfigMap 값의 $( 는 펼쳐지지 않으므로 거부하지 않는다(앱 규칙으로만 판단)', () => {
     const { exitCode, stdout } = run(productionConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '$(TIMEOUT)' }), deployment());
     expect(exitCode).toBe(1);
-    expect(errorOf(stdout)).toContain('BFF_SHUTDOWN_TIMEOUT_MS는 0 이상의 숫자여야 한다');
+    expect(errorOf(stdout)).toContain('BFF_SHUTDOWN_TIMEOUT_MS는 0 이상의 정수여야 한다');
   });
 
   test('유효 env에 NODE_ENV가 없다(이미지 ENV는 렌더 결과로 확정할 수 없다)', () => {

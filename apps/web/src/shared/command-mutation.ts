@@ -8,7 +8,7 @@ export type CommandMutation<F extends Command> = UseMutationResult<Awaited<Retur
 /** 결과 데이터는 DB 명령이 DB에 반영한다. mutation은 그 실행의 대기·오류 상태만 소유한다. */
 export function useCommandMutation<F extends Command>(command: F, client: QueryClient): CommandMutation<F> {
   return useMutation<Awaited<ReturnType<F>>, Error, CommandInput<F>>(
-    { mutationFn: (input) => command(input) as Promise<Awaited<ReturnType<F>>> },
+    { networkMode: 'always', mutationFn: (input) => command(input) as Promise<Awaited<ReturnType<F>>> },
     client,
   );
 }

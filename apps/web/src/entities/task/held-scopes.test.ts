@@ -72,6 +72,17 @@ describe('createHeldScopes', () => {
     expect(scopes.hold(week).ready).toBe(true);
   });
 
+  it('읽기 차례가 오기 전에는 받지 않는다', async () => {
+    const { scopes, fetch, read } = setup();
+    const turn = Promise.withResolvers<void>();
+    read.mockImplementationOnce((operation) => turn.promise.then(operation));
+    scopes.hold(week);
+    expect(fetch).not.toHaveBeenCalled();
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
     const { scopes, install, succeed } = setup();
     const installing = Promise.withResolvers<void>();
@@ -165,6 +176,15 @@ describe('createHeldScopes', () => {
     expect(onExpire).toHaveBeenCalledTimes(1);
   });
 
+  it('받는 동안 놓았다 다시 잡은 범위는 버리지 않는다', async () => {
+    const { scopes, onExpire } = setup();
+    scopes.hold(week).release();
+    scopes.hold(week);
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(scopes.covers(inWeek)).toBe(true);
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+
   it('비운 뒤에 온 답은 쓰지 않고, 같은 범위를 다시 잡으면 새로 받는다. 옛 놓기는 새 범위에 닿지 않는다', async () => {
     const { scopes, fetch, install, onExpire, succeed } = setup();
     const old = scopes.hold(week);
@@ -211,6 +231,13 @@ describe('createHeldScopes', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('받는 동안 놓은 범위도 비우면 타이머가 남지 않는다', () => {
+    const { scopes } = setup();
+    scopes.hold(week).release();
+    scopes.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('세션이 끝나면 답을 쓰지 않고, 놓아도 버리기를 기다리지 않는다', async () => {
     const { scopes, install, session, succeed } = setup();
     const { ready, release } = scopes.hold(week);
@@ -230,6 +257,17 @@ describe('createHeldScopes', () => {
     expect(scopes.loaded()).toEqual([week]);
     expect(onExpire).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('놓은 범위도 버리기 전까지는 그 업무를 덮는다', async () => {
+    const { scopes, succeed } = setup();
+    const { release } = scopes.hold(week);
+    await succeed();
+    release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    expect(scopes.covers(inWeek)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scopes.covers(inWeek)).toBe(false);
   });
 
   it('받는 중인 범위도 그 업무를 덮고, 잡지 않은 범위의 업무는 덮지 않는다', () => {
