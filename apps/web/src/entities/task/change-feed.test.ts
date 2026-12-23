@@ -143,13 +143,15 @@ describe('createChangeFeed', () => {
     expect(readPage).toHaveBeenCalledTimes(2);
   });
 
-  it('재시도를 기다리는 중에 온 신호가 실패해도 재시도는 하나다', async () => {
+  it('재시도를 기다리는 중에 온 신호가 실패하면 마지막 실패를 남기고, 재시도는 하나다', async () => {
     const { feed, readPage, signal } = setup();
-    readPage.mockRejectedValue(new Error('실패'));
+    const last = new Error('마지막 실패');
+    readPage.mockRejectedValueOnce(new Error('첫 실패')).mockRejectedValue(last);
     feed.connect();
     await settle();
     signal();
     await settle();
+    expect(feed.error.get()).toBe(last);
     readPage.mockClear();
     await vi.advanceTimersByTimeAsync(3000);
     expect(readPage).toHaveBeenCalledTimes(1);
