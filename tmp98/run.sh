@@ -20,5 +20,19 @@ bff293) git apply tmp98/T293.diff || exit 1
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:" | head -30; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests |AssertionError" | head -20)
   python3 tmp98/mut293.py ;;
 web293) git apply tmp98/T292.diff && git apply tmp98/T293.diff || exit 1; build new; round new localhost localhost 900000 outage; round new app.tooday.test api.tooday.test 900000 outage ;;
+main294) python3 tmp98/mut294.py main
+  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -8
+  sed -i '/^const app = createApp/,/^});/{/^  readiness,$/d}' apps/bff/src/index.ts
+  for case in 뺌 그대로; do
+    (cd apps/bff && NODE_ENV=development DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL exec bun src/index.ts > /tmp/bff.log 2>&1) &
+    for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && break; sleep 0.5; done
+    pg=$(docker ps -q --filter publish=5432); docker pause $pg > /dev/null
+    echo "readiness $case, DB 멈춤: $(curl -s -m 5 -w ' %{http_code}' localhost:3002/ready)"; docker unpause $pg > /dev/null
+    pkill -f src/index.ts; sleep 2; git checkout -q -- apps/bff/src/index.ts
+  done ;;
+new294) git apply tmp98/T294.diff || exit 1
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -40; bun run lint:deps 2>&1 | grep -E "✘|error"
+  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
+  python3 tmp98/mut294.py new ;;
 esac
 exit 0

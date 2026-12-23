@@ -295,10 +295,10 @@ index 0000000..6803e1b
 +}
 diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
 new file mode 100644
-index 0000000..8f9e5e5
+index 0000000..1418825
 --- /dev/null
 +++ b/scripts/signed-in-screens.test.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,120 @@
 +import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 +import { join } from 'node:path';
 +import { openChrome, waitFor } from './chrome.ts';
@@ -351,7 +351,8 @@ index 0000000..8f9e5e5
 +  async function openAndRead(path: string, text: string) {
 +    await chrome.open(`${web}${path}`);
 +    await waitFor(async () => {
-+      if (!(await chrome.evaluate(`document.body.innerText.includes('${text}')`))) throw new Error(`${path}: ${text}가 보이지 않는다`);
++      if (!(await chrome.evaluate(`document.body.innerText.includes('${text}')`)))
++        throw new Error(`${path}: ${text}가 보이지 않는다`);
 +    });
 +    return { path: await chrome.evaluate('location.pathname'), seen: await chrome.evaluate('window.seenTexts.join()') };
 +  }
@@ -406,7 +407,9 @@ index 0000000..8f9e5e5
 +  }, 60_000);
 +
 +  test(`서버는 쿠키를 받은 요청의 화면${serverSeesCookies ? '을' : '만'} 그려 보낸다`, async () => {
-+    const drawnByServer = await chrome.evaluate(`fetch('/projects').then((page) => page.text()).then((html) => html.includes('인사이트'))`);
++    const drawnByServer = await chrome.evaluate(
++      `fetch('/projects').then((page) => page.text()).then((html) => html.includes('인사이트'))`,
++    );
 +    expect(drawnByServer).toBe(serverSeesCookies);
 +  });
 +

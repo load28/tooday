@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  bff293:
+  main294:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh bff293
-  web293:
+      - run: bash tmp98/run.sh main294
+  new294:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -69,4 +69,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh web293
+      - run: bash tmp98/run.sh new294

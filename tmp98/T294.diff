@@ -1,0 +1,298 @@
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index e7d5cb6..7aed418 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -49,7 +49,7 @@ function setup(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, '
+ 
+ type TestApp = ReturnType<typeof setup>['app'];
+ 
+-async function setupSql(overrides: Partial<BffConfig> = {}, deps: Pick<AppDeps, 'logger'> = {}) {
++async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, 'logger'>> = {}) {
+   const config = testConfig(overrides);
+   const db = await testDatabase();
+   const refreshTokens = new SqlRefreshTokenStore({
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index ef2807e..8e444f5 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -8,11 +8,11 @@ import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+ import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+ import type { UserReader } from '#bff/modules/user/ports';
+ import type { BffConfig } from '#bff/platform/config';
+-import { ConnectionLimiter, type SseConnectionRegistry } from '#bff/platform/connection-limiter';
++import type { ConnectionLimiter, SseConnectionRegistry } from '#bff/platform/connection-limiter';
+ import { errorResponse } from '#bff/platform/http';
+ import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '#bff/platform/http-guards';
+ import type { Logger } from '#bff/platform/logging';
+-import { createLogger, createRequestLogger, errorMessage } from '#bff/platform/logging';
++import { createRequestLogger, errorMessage } from '#bff/platform/logging';
+ import type { RateLimiters } from '#bff/platform/rate-limit/ports';
+ import type { Readiness } from '#bff/platform/readiness';
+ import { createEmailHasher } from '#bff/platform/security-events';
+@@ -34,26 +34,25 @@ export interface AppDeps {
+   projects: ProjectStore;
+   sync: SyncBroker;
+   taskSync: TaskSyncReader;
+-  logger?: Logger;
++  logger: Logger;
+   /** T051-A: 레이트 리미터(장애 모드별). index.ts가 Redis/메모리 중에서 골라 넣는다. */
+   rateLimiters: RateLimiters;
+-  /** T051-A: SSE 연결 레지스트리. 미지정이면 createApp이 만든다. D는 closeAllForUser를 쓴다. */
+-  sseConnections?: ConnectionLimiter;
++  /** T051-A: SSE 연결 레지스트리. 종료할 때 같은 것을 닫는다. D는 closeAllForUser를 쓴다. */
++  sseConnections: ConnectionLimiter;
+   /**
+-   * T052-A: 세션 폐기 브로드캐스트. 주면 changePassword·logoutAll·deleteAccount가 모든 인스턴스의
+-   * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다). 없으면 이 인스턴스만 끊는다.
++   * T052-A: 세션 폐기 브로드캐스트. changePassword·logoutAll·deleteAccount가 모든 인스턴스의
++   * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다).
+    */
+-  revocations?: SessionRevocationBus;
+-  /** T060: 모든 Pod 공유 SSE 슬롯(Redis). 없으면 인스턴스 로컬 상한만 쓴다. */
+-  sseSlots?: SseSlotStore;
+-  /** T056: `/ready` 판단. 없으면 항상 준비됨(테스트). */
+-  readiness?: Readiness;
++  revocations: SessionRevocationBus;
++  /** T060: 모든 Pod 공유 SSE 슬롯(Redis). null이면 인스턴스 로컬 상한만 쓴다. */
++  sseSlots: SseSlotStore | null;
++  /** T056: `/ready` 판단. */
++  readiness: Readiness;
+ }
+ 
+ export function createApp(deps: AppDeps) {
+-  const log = deps.logger ?? createLogger(deps.config.logFormat);
++  const { logger: log, sseConnections } = deps;
+   const hashEmail = createEmailHasher(deps.config.emailHashSecret);
+-  const sseConnections = deps.sseConnections ?? new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
+   const sessionRevocations = withRevocationBroadcast(sseConnections, deps.revocations);
+   const readTurns = createUserTurns({
+     concurrency: deps.config.readsPerUser,
+@@ -113,7 +112,7 @@ export function createApp(deps: AppDeps) {
+     trpcServer({
+       endpoint: TRPC_ENDPOINT,
+       router: createAppRouter({ ...deps, hashEmail }),
+-      createContext: createContextFactory({ ...deps, logger: log, sseConnections: sessionRevocations, readTurns }),
++      createContext: createContextFactory({ ...deps, sseConnections: sessionRevocations, readTurns }),
+       responseMeta: bffResponseMeta,
+       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
+       onError: ({ error, path }) => {
+@@ -144,7 +143,6 @@ export function createApp(deps: AppDeps) {
+   app.get('/health', (c) => c.json({ status: 'ok' }));
+   // T056: readiness — 종료 중이거나 DB에 닿지 못하면 503으로 트래픽에서 빠진다.
+   return app.get('/ready', async (c) => {
+-    if (!deps.readiness) return c.json({ ready: true, draining: false, checks: {} });
+     const report = await deps.readiness.check();
+     c.header('Cache-Control', 'no-store');
+     return c.json(report, report.ready ? 200 : 503);
+@@ -156,11 +154,7 @@ export function createApp(deps: AppDeps) {
+  * 이 인스턴스는 그 자리에서 동기로 끊고(응답 전에), 다른 인스턴스에는 `revoked` 메시지를 발행한다.
+  * 모든 인스턴스는 받은 `revoked`로 자기 레지스트리의 연결을 끊는다. 라우터는 바꾸지 않는다.
+  */
+-export function withRevocationBroadcast(
+-  local: SseConnectionRegistry,
+-  revocations: SessionRevocationBus | undefined,
+-): SseConnectionRegistry {
+-  if (!revocations) return local;
++export function withRevocationBroadcast(local: SseConnectionRegistry, revocations: SessionRevocationBus): SseConnectionRegistry {
+   revocations.onSessionsRevoked((userId) => {
+     local.closeAllForUser(userId);
+   });
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index 639657a..0493c31 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -5,6 +5,7 @@
+  */
+ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
++import type { AppDeps } from '#bff/app';
+ import type { BffConfig } from '#bff/platform/config';
+ import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
+ import { testConfig } from '#bff/platform/config/testing';
+@@ -33,12 +34,12 @@ function setup({
+   rateLimits = {},
+   overrides = {},
+   sync,
+-  sseSlots,
++  sseSlots = null,
+ }: {
+   rateLimits?: Partial<RateLimitsConfig>;
+   overrides?: Partial<BffConfig>;
+   sync?: SyncBroker;
+-  sseSlots?: SseSlotStore;
++  sseSlots?: AppDeps['sseSlots'];
+ } = {}) {
+   const config = testConfig({
+     jwtSecret: JWT_SECRET,
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 8a1904a..331ef11 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -121,7 +121,7 @@ logger.info('sync_broker_ready', { backend: syncBackend });
+ const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+ // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
+ const sseSlotRedis = redisConnections.open('sse-slots');
+-const sseSlots = sseSlotRedis ? new RedisSseSlotStore(sseSlotRedis) : undefined;
++const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);
+ const readiness = createReadiness([
+   {
+     name: 'database',
+diff --git a/apps/bff/src/platform/config.test.ts b/apps/bff/src/platform/config.test.ts
+index c9d44f8..3619901 100644
+--- a/apps/bff/src/platform/config.test.ts
++++ b/apps/bff/src/platform/config.test.ts
+@@ -6,7 +6,7 @@ import { redisUrlUsesTls } from '#bff/platform/config/redis';
+ import { DEV_EMAIL_HASH_SECRET } from '#bff/platform/config/secrets';
+ import { PRODUCTION_ACCESS_COOKIE, PRODUCTION_REFRESH_COOKIE } from '#bff/platform/config/session';
+ import { ConfigError } from '#bff/platform/config-error';
+-import { LOG_FORMAT_INVALID, loadLogFormat, readLogFormat } from '#bff/platform/log-format';
++import { readLogFormat } from '#bff/platform/log-format';
+ import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+ 
+ const STRONG_SECRET = 'q'.repeat(32);
+@@ -114,7 +114,6 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
+ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)', () => {
+   const DEVELOPMENT_DEFAULTS: BffConfig = {
+     isProduction: false,
+-    logFormat: 'pretty',
+     logRequests: true,
+     port: 3002,
+     allowedOrigins: ['http://localhost:3000'],
+@@ -167,7 +166,6 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
+     expect(loadConfig(PROD_BASE)).toEqual({
+       ...DEVELOPMENT_DEFAULTS,
+       isProduction: true,
+-      logFormat: 'json',
+       allowedOrigins: ['https://tooday.app', 'https://www.tooday.app'],
+       trustedProxyHops: 1,
+       databaseUrl: PROD_BASE.DATABASE_URL,
+@@ -581,39 +579,6 @@ describe('DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다 (T198
+   });
+ });
+ 
+-describe('loadLogFormat (T197·T205)', () => {
+-  const cases: [Record<string, string>, 'json' | 'pretty'][] = [
+-    [{}, 'pretty'],
+-    [{ NODE_ENV: 'development' }, 'pretty'],
+-    [{ NODE_ENV: 'production' }, 'json'],
+-    [{ BFF_LOG_FORMAT: 'json' }, 'json'],
+-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'json' }, 'json'],
+-    [{ BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
+-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
+-  ];
+-  const rejected: Record<string, string>[] = [
+-    { BFF_LOG_FORMAT: '' },
+-    { NODE_ENV: 'production', BFF_LOG_FORMAT: '' },
+-    { BFF_LOG_FORMAT: 'yaml' },
+-    { NODE_ENV: 'production', BFF_LOG_FORMAT: 'yaml' },
+-    { BFF_LOG_FORMAT: 'JSON' },
+-  ];
+-  const fullEnv = (env: Record<string, string>) => (env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env);
+-
+-  it.each(cases)('%o → %s', (env, expected) => {
+-    expect(loadLogFormat(env)).toBe(expected);
+-  });
+-
+-  it.each(cases)('loadConfig도 같은 규칙을 쓴다: %o', (env) => {
+-    expect(loadConfig(fullEnv(env)).logFormat).toBe(loadLogFormat(fullEnv(env)));
+-  });
+-
+-  it.each(rejected)('규칙 밖 %o는 loadLogFormat도 loadConfig도 거부한다', (env) => {
+-    expect(() => loadLogFormat(env)).toThrow(LOG_FORMAT_INVALID);
+-    expect(loadError(fullEnv(env)).message).toBe(LOG_FORMAT_INVALID);
+-  });
+-});
+-
+ describe('NODE_ENV는 정확한 값만 받는다 (T202)', () => {
+   it('규칙 밖 값이면 loadConfig는 기동하지 않는다', () => {
+     expect(loadError({ ...PROD_BASE, NODE_ENV: 'production\n' }).message).toBe(NODE_ENV_INVALID);
+diff --git a/apps/bff/src/platform/config.ts b/apps/bff/src/platform/config.ts
+index f206347..0cf9e9e 100644
+--- a/apps/bff/src/platform/config.ts
++++ b/apps/bff/src/platform/config.ts
+@@ -6,14 +6,11 @@ import { loadSecretsConfig, type SecretsConfig } from '#bff/platform/config/secr
+ import { loadSessionConfig, type SessionConfig } from '#bff/platform/config/session';
+ import { ConfigError } from '#bff/platform/config-error';
+ import { type Env, readBooleanFlag } from '#bff/platform/env';
+-import { loadLogFormat } from '#bff/platform/log-format';
+-import type { LogFormat } from '#bff/platform/logging';
+ import { loadNodeEnv } from '#bff/platform/node-env';
+ 
+ export interface BffConfig extends HttpConfig, DatabaseConfig, RedisConfig, SecretsConfig, SessionConfig, LimitsConfig {
+   /** 실행 환경이 production(platform/node-env.ts 규칙). HSTS 등 프로덕션 전용 방어를 켠다. */
+   isProduction: boolean;
+-  logFormat: LogFormat;
+   /** 요청 로거를 붙일지 — 테스트에서는 로그 소음을 없애려 끈다. */
+   logRequests: boolean;
+ }
+@@ -32,7 +29,6 @@ export function loadConfig(env: Env = process.env): BffConfig {
+   const isProduction = nodeEnv === 'production';
+   const config: BffConfig = {
+     isProduction,
+-    logFormat: loadLogFormat(env),
+     logRequests: nodeEnv !== 'test',
+     ...loadDatabaseConfig(env),
+     ...loadHttpConfig(env, isProduction),
+diff --git a/apps/bff/src/platform/config/testing.ts b/apps/bff/src/platform/config/testing.ts
+index 060e968..0ade208 100644
+--- a/apps/bff/src/platform/config/testing.ts
++++ b/apps/bff/src/platform/config/testing.ts
+@@ -32,7 +32,6 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
+     databaseUrl: '',
+     pgPoolSize: 1,
+     redisUrl: null,
+-    logFormat: 'pretty',
+     logRequests: false,
+     isProduction: false,
+     bodyLimitBytes: 100 * 1024,
+diff --git a/apps/bff/src/platform/sse-seat.ts b/apps/bff/src/platform/sse-seat.ts
+index 99855b6..b8b5665 100644
+--- a/apps/bff/src/platform/sse-seat.ts
++++ b/apps/bff/src/platform/sse-seat.ts
+@@ -13,7 +13,7 @@ export interface TakeSseSeatInput {
+   userId: string;
+   maxPerUser: number;
+   connections: ConnectionLimiter;
+-  slots?: SseSlotStore;
++  slots: SseSlotStore | null;
+   logger: Logger;
+ }
+ 
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index 2d151cc..c505d34 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -23,7 +23,7 @@ export interface SyncEventsDeps {
+   config: BffConfig;
+   sync: SyncBroker;
+   connections: ConnectionLimiter;
+-  slots?: SseSlotStore;
++  slots: SseSlotStore | null;
+   logger: Logger;
+ }
+ 
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index ca8212b..ca3898a 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -8,7 +8,9 @@ import {
+   InMemoryTaskSyncReader,
+ } from '#bff/modules/task/adapters/memory';
+ import type { BffConfig } from '#bff/platform/config';
++import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
++import { createReadiness } from '#bff/platform/readiness';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+ import { silentLogger } from '#bff/platform/testing';
+ 
+@@ -42,6 +44,10 @@ export function testApp(deps: TestAppDeps) {
+     sync: new InMemorySyncBroker(),
+     rateLimiters: { memory: limiter, open: limiter },
+     logger: silentLogger,
++    sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
++    revocations: new InMemorySyncBroker(),
++    sseSlots: null,
++    readiness: createReadiness([]),
+     ...deps,
+   });
+ }
