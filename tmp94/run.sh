@@ -1,7 +1,7 @@
 T=$1; status=0
 git apply tmp94/$T.diff || exit 1
 case $T in
-T278) FILES="src/platform src/modules src/app.test.ts"
+T278) FILES="src"
   mkdir -p apps/bff/src/old94
   git show origin/main:apps/bff/src/modules/auth/refresh-token-sweeper.ts > apps/bff/src/old94/refresh-token-sweeper.ts
   git show origin/main:apps/bff/src/modules/task/tombstone-sweeper.ts > apps/bff/src/old94/tombstone-sweeper.ts

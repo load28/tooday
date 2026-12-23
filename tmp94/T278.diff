@@ -149,19 +149,41 @@ index 7f0ff3b..9ac782e 100644
      const { rows } = await sql<{ count: number }>`select count(*)::int as count from tasks where deleted_at is not null`.execute(
        db,
 diff --git a/apps/bff/src/modules/task/tombstone-sweeper.test.ts b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
-index 9987dd6..c6ac659 100644
+index 9987dd6..4891115 100644
 --- a/apps/bff/src/modules/task/tombstone-sweeper.test.ts
 +++ b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
 @@ -1,6 +1,6 @@
 -import { describe, expect, it } from 'bun:test';
-+import { describe, expect, it, spyOn } from 'bun:test';
- import type { PruneTombstonesInput } from '#bff/modules/task/ports';
+-import type { PruneTombstonesInput } from '#bff/modules/task/ports';
 -import { startTombstoneSweep, TOMBSTONE_PRUNE_BATCH_SIZE, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
++import { describe, expect, it, spyOn } from 'bun:test';
++import type { PruneTombstonesInput, PruneTombstonesResult } from '#bff/modules/task/ports';
 +import { startTombstoneSweep, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
  import type { Logger } from '#bff/platform/logging';
  
  function recordingLogger() {
-@@ -31,10 +31,66 @@ describe('startTombstoneSweep (T052 C)', () => {
+@@ -13,6 +13,20 @@ function recordingLogger() {
+   return { logger, lines };
+ }
+ 
++const OUTCOMES: { name: string; result: PruneTombstonesResult; expected: ReturnType<typeof recordingLogger>['lines'] }[] = [
++  { name: '지운 것이 없으면 남기지 않는다', result: { tasks: 0, projects: 0 }, expected: [] },
++  {
++    name: '프로젝트만 지워도 남긴다',
++    result: { tasks: 0, projects: 1 },
++    expected: [{ level: 'info', message: 'tombstones_pruned', fields: { tasks: 0, projects: 1 } }],
++  },
++  {
++    name: '배치 수에 닿으면 끝나지 않았다고 남긴다',
++    result: { tasks: 2, projects: 0 },
++    expected: [{ level: 'info', message: 'tombstone_prune_unfinished', fields: { tasks: 6, projects: 0 } }],
++  },
++];
++
+ describe('startTombstoneSweep (T052 C)', () => {
+   it('부팅 직후 1회 정리하고(30일 기준, 배치 5,000) 결과를 로그로 남긴다', async () => {
+     const { logger, lines } = recordingLogger();
+@@ -31,10 +45,54 @@ describe('startTombstoneSweep (T052 C)', () => {
      });
      await job.runNow();
      job.stop();
@@ -170,19 +192,7 @@ index 9987dd6..c6ac659 100644
      expect(lines).toEqual([{ level: 'info', message: 'tombstones_pruned', fields: { tasks: 3, projects: 1 } }]);
    });
  
-+  it.each([
-+    { name: '지운 것이 없으면 남기지 않는다', result: { tasks: 0, projects: 0 }, expected: [] },
-+    {
-+      name: '프로젝트만 지워도 남긴다',
-+      result: { tasks: 0, projects: 1 },
-+      expected: [{ level: 'info', message: 'tombstones_pruned', fields: { tasks: 0, projects: 1 } }],
-+    },
-+    {
-+      name: '배치 수에 닿으면 끝나지 않았다고 남긴다',
-+      result: { tasks: 2, projects: 0 },
-+      expected: [{ level: 'info', message: 'tombstone_prune_unfinished', fields: { tasks: 6, projects: 0 } }],
-+    },
-+  ])('$name', async ({ result, expected }) => {
++  it.each(OUTCOMES)('$name', async ({ result, expected }) => {
 +    const { logger, lines } = recordingLogger();
 +    const job = startTombstoneSweep({
 +      logger,
@@ -294,7 +304,7 @@ index 5dc2a0c..b60d720 100644
    });
  }
 diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
-index 6b33ce6..4cd0be5 100644
+index 6b33ce6..05661b1 100644
 --- a/apps/bff/src/platform/db/audit-retention.test.ts
 +++ b/apps/bff/src/platform/db/audit-retention.test.ts
 @@ -1,8 +1,9 @@
@@ -308,16 +318,19 @@ index 6b33ce6..4cd0be5 100644
  import type { Logger } from '#bff/platform/logging';
  import type { JobRunner } from '#bff/platform/periodic-job';
  
-@@ -30,7 +31,7 @@ function recordingResults() {
+@@ -28,10 +29,7 @@ function recordingResults() {
+   return { plugin, results };
+ }
  
- async function pruneOnce(
-   db: Kysely<DatabaseSchema>,
+-async function pruneOnce(
+-  db: Kysely<DatabaseSchema>,
 -  options: { runJob?: JobRunner; batchSize?: number; maxBatches?: number } = {},
-+  options: { runJob?: JobRunner; limits?: BatchLimits } = {},
- ) {
+-) {
++async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner; limits?: BatchLimits } = {}) {
    const { logger, lines } = recordingLogger();
    const { plugin, results } = recordingResults();
-@@ -92,7 +93,7 @@ describe('감사 기록 보존', () => {
+   const job = startAuditRetention({
+@@ -92,7 +90,7 @@ describe('감사 기록 보존', () => {
      const db = await testDatabase();
      await storeEventsAged(['2 years', '6 years', '4 years', '3 years', '5 years']);
  
@@ -326,7 +339,7 @@ index 6b33ce6..4cd0be5 100644
  
      expect(batches).toEqual([{ deleted: 2 }, { deleted: 2 }]);
      expect(lines).toEqual([{ level: 'info', message: 'audit_events_prune_unfinished', fields: { deleted: 4 } }]);
-@@ -103,12 +104,20 @@ describe('감사 기록 보존', () => {
+@@ -103,12 +101,20 @@ describe('감사 기록 보존', () => {
      const db = await testDatabase();
      await storeEventsAged(['2 years']);
  
@@ -416,12 +429,12 @@ index b825ead..1254302 100644
  }
 diff --git a/apps/bff/src/platform/delete-in-batches.test.ts b/apps/bff/src/platform/delete-in-batches.test.ts
 new file mode 100644
-index 0000000..39b4309
+index 0000000..97002ba
 --- /dev/null
 +++ b/apps/bff/src/platform/delete-in-batches.test.ts
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,77 @@
 +import { describe, expect, it } from 'bun:test';
-+import { type DeletedCounts, deleteInBatches, hasDeleted } from '#bff/platform/delete-in-batches';
++import { type BatchedDeletion, type DeletedCounts, deleteInBatches, hasDeleted } from '#bff/platform/delete-in-batches';
 +
 +function scripted(batches: DeletedCounts[]) {
 +  const limits: number[] = [];
@@ -434,17 +447,35 @@ index 0000000..39b4309
 +  return { deleteBatch, limits };
 +}
 +
++const CASES: ({ name: string; batches: DeletedCounts[] } & BatchedDeletion)[] = [
++  { name: '지울 것이 없다', batches: [{ a: 0 }], deleted: { a: 0 }, finished: true },
++  { name: '덜 찬 배치에서 끝난다', batches: [{ a: 2 }, { a: 1 }], deleted: { a: 3 }, finished: true },
++  { name: '딱 차면 빈 배치를 한 번 더 본다', batches: [{ a: 2 }, { a: 0 }], deleted: { a: 2 }, finished: true },
++  { name: '배치 수에 닿으면 끝나지 않은 것이다', batches: [{ a: 2 }, { a: 2 }, { a: 2 }], deleted: { a: 6 }, finished: false },
++  { name: '마지막 배치가 덜 차면 끝난 것이다', batches: [{ a: 2 }, { a: 2 }, { a: 1 }], deleted: { a: 5 }, finished: true },
++  {
++    name: '뒤 종류만 차도 계속한다',
++    batches: [
++      { a: 0, b: 2 },
++      { a: 1, b: 1 },
++    ],
++    deleted: { a: 1, b: 3 },
++    finished: true,
++  },
++  {
++    name: '앞 종류만 차도 계속한다',
++    batches: [
++      { a: 2, b: 0 },
++      { a: 0, b: 0 },
++    ],
++    deleted: { a: 2, b: 0 },
++    finished: true,
++  },
++];
++
 +describe('deleteInBatches', () => {
-+  it.each([
-+    { name: '지울 것이 없다', batches: [{ a: 0 }], deleted: { a: 0 }, finished: true },
-+    { name: '덜 찬 배치에서 끝난다', batches: [{ a: 2 }, { a: 1 }], deleted: { a: 3 }, finished: true },
-+    { name: '딱 차면 빈 배치를 한 번 더 본다', batches: [{ a: 2 }, { a: 0 }], deleted: { a: 2 }, finished: true },
-+    { name: '배치 수에 닿으면 끝나지 않은 것이다', batches: [{ a: 2 }, { a: 2 }, { a: 2 }], deleted: { a: 6 }, finished: false },
-+    { name: '마지막 배치가 덜 차면 끝난 것이다', batches: [{ a: 2 }, { a: 2 }, { a: 1 }], deleted: { a: 5 }, finished: true },
-+    { name: '뒤 종류만 차도 계속한다', batches: [{ a: 0, b: 2 }, { a: 1, b: 1 }], deleted: { a: 1, b: 3 }, finished: true },
-+    { name: '앞 종류만 차도 계속한다', batches: [{ a: 2, b: 0 }, { a: 0, b: 0 }], deleted: { a: 2, b: 0 }, finished: true },
-+  ])('$name', async ({ batches, deleted, finished }) => {
-+    const { deleteBatch, limits } = scripted(batches as DeletedCounts[]);
++  it.each(CASES)('$name', async ({ batches, deleted, finished }) => {
++    const { deleteBatch, limits } = scripted(batches);
 +    expect(await deleteInBatches(deleteBatch, { batchSize: 2, maxBatches: 3 })).toEqual({ deleted, finished });
 +    expect(limits).toEqual(batches.map(() => 2));
 +  });
@@ -474,7 +505,9 @@ index 0000000..39b4309
 +  });
 +
 +  it('hasDeleted는 한 종류라도 지웠는지 본다', () => {
-+    expect([{ a: 0, b: 0 }, { a: 1, b: 0 }, { a: 0, b: 1 }].map(hasDeleted)).toEqual([false, true, true]);
++    expect(hasDeleted({ a: 0, b: 0 })).toBe(false);
++    expect(hasDeleted({ a: 1, b: 0 })).toBe(true);
++    expect(hasDeleted({ a: 0, b: 1 })).toBe(true);
 +  });
 +});
 diff --git a/apps/bff/src/platform/delete-in-batches.ts b/apps/bff/src/platform/delete-in-batches.ts
@@ -517,3 +550,27 @@ index 0000000..b220f7b
 +  }
 +  return { deleted, finished: false };
 +}
+diff --git a/apps/bff/src/resource-protection.test.ts b/apps/bff/src/resource-protection.test.ts
+index 34c43ab..6f54083 100644
+--- a/apps/bff/src/resource-protection.test.ts
++++ b/apps/bff/src/resource-protection.test.ts
+@@ -241,7 +241,7 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
+     // 31일 전에 지운 것으로 옮기고 정리
+     tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS - 24 * 60 * 60 * 1000);
+     const pruned = await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) });
+-    expect(pruned).toEqual({ tasks: 1, projects: 0 });
++    expect(pruned).toEqual({ deleted: { tasks: 1, projects: 0 }, finished: true });
+ 
+     for (const cursor of [1, 2]) {
+       const res = await changes(cursor);
+@@ -259,8 +259,8 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
+     tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS + 60_000);
+ 
+     expect(await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) })).toEqual({
+-      tasks: 0,
+-      projects: 0,
++      deleted: { tasks: 0, projects: 0 },
++      finished: true,
+     });
+     expect((await changes(1)).status).toBe(200);
+   });
