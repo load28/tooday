@@ -2042,6 +2042,22 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
+    it('델타를 끝까지 받은 뒤에 다시 읽어, 다시 읽지 못해도 남은 쪽의 변경까지 보인다 (T306)', async () => {
+      const { remote, data } = await opened();
+      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+      await resyncing;
+      remote.change({ title: '다른 기기의 제목' });
+      vi.mocked(remote.transport.changes).mockResolvedValueOnce({ tasks: [], projects: [], cursor: 1, hasMore: true });
+      vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
+      answer.resolve({ task: saved });
+      await saving;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
+      expect(data.syncError.get()).toBeInstanceOf(Error);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(idsOn(data, week)).toEqual([task.id]);
+    });
+
     it('다시 읽지 못하는 동안에도 저장한 값과 새 델타를 보이고, 읽을 수 있게 되면 스스로 맞춘다', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);

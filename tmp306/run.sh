@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 T=apps/web/src/entities/task
-BASE=b80053b36
+BASE=10daa25
 use() { [ "$1" = new ] && return; git checkout -q ${BASE:0:7} -- $T || exit 1; git rm -qf --cached $T/sync-cursor.ts $T/sync-cursor.test.ts; rm $T/sync-cursor*; }
 web() { (cd apps/web && timeout ${LIMIT:-300} bunx --no-install vitest run "$@" 2>&1); }
 brief() { grep -E 'Tests|FAIL|Error:|❯ src' | sort -u | head -60; }
