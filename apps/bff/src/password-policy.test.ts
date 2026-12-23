@@ -1,18 +1,8 @@
 /** T052 A: 흔한 비밀번호 차단이 가입·비밀번호 변경 경계에서 422로 동작하는지 (로그인은 영향 없음) */
 import { describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import { testConfig } from '#bff/platform/config/testing';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { memoryStores, testApp } from '#bff/testing';
 
 const config = testConfig();
 
@@ -20,27 +10,8 @@ const GOOD_PASSWORD = 'correct-horse-battery';
 const NATIVE = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
 
 function setup() {
-  const users = new InMemoryUserStore();
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-  const limiter = new MemoryRateLimiter();
-  const app = createApp({
-    config,
-    users,
-    userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-    sync: new InMemorySyncBroker(),
-    rateLimiters: { memory: limiter, open: limiter },
-  });
-  return { app, users };
+  const stores = memoryStores(config);
+  return { app: testApp({ config, ...stores }), users: stores.users };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];

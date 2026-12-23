@@ -22,87 +22,50 @@ import {
 } from '@tooday/shared';
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import type { AppDeps } from '#bff/app';
+import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
-import type { RefreshTokenStore } from '#bff/modules/auth/ports';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
-import { silentLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
 
-function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore, readiness?: Readiness) {
+function setup(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, 'logger' | 'refreshTokens' | 'readiness'>> = {}) {
   const config = testConfig(overrides);
-  const users = new InMemoryUserStore();
-  const refreshTokenStore =
-    refreshTokens ??
-    new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    });
-  const counter = new InMemorySyncCounter();
+  const stores = memoryStores(config);
   const sync = new InMemorySyncBroker();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-  const limiter = new MemoryRateLimiter();
-  const app = createApp({
-    config,
-    users,
-    // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
-    userReader: users,
-    refreshTokens: refreshTokenStore,
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-    sync,
-    rateLimiters: { memory: limiter, open: limiter },
-    logger,
-    readiness,
-  });
-  return { app, config, sync, users };
+  const app = testApp({ config, ...stores, sync, ...deps });
+  return { app, config, sync, users: stores.users };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];
 
-async function setupSql(logger?: Logger, overrides: Partial<BffConfig> = {}) {
-  const { config } = setup(overrides);
+async function setupSql(overrides: Partial<BffConfig> = {}, deps: Pick<AppDeps, 'logger'> = {}) {
+  const config = testConfig(overrides);
   const db = await testDatabase();
-  const limiter = new MemoryRateLimiter();
   const refreshTokens = new SqlRefreshTokenStore({
     db,
     idleTtlMs: config.refreshIdleTtlMs,
     absoluteTtlMs: config.refreshAbsoluteTtlMs,
   });
-  const app = createApp({
+  const app = testApp({
     config,
     users: new SqlUserStore(db),
     userReader: new SqlUserReader(db),
     refreshTokens,
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
     tasks: new SqlTaskStore(db),
     projects: new SqlProjectStore(db),
     taskSync: new SqlTaskSyncReader(db),
-    sync: new InMemorySyncBroker(),
-    rateLimiters: { memory: limiter, open: limiter },
-    logger,
+    ...deps,
   });
   return { app, config, db, refreshTokens };
 }
@@ -183,7 +146,7 @@ describe('health', () => {
 describe('ready (T056)', () => {
   it('점검이 통과하면 200', async () => {
     const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
-    const { app } = setup({}, undefined, undefined, readiness);
+    const { app } = setup({}, { readiness });
     const res = await app.request('/ready');
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
@@ -192,7 +155,7 @@ describe('ready (T056)', () => {
 
   it('종료 중이면 503 — liveness(/health)는 그대로 200', async () => {
     const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
-    const { app } = setup({}, undefined, undefined, readiness);
+    const { app } = setup({}, { readiness });
     readiness.markDraining();
     expect((await app.request('/ready')).status).toBe(503);
     expect((await app.request('/health')).status).toBe(200);
@@ -206,7 +169,7 @@ describe('처리되지 않은 오류 (onError)', () => {
     const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
     const failure = new TypeError('ready boom');
     const readiness: Readiness = { markDraining: () => {}, draining: false, check: () => Promise.reject(failure) };
-    const { app } = setup({}, logger, undefined, readiness);
+    const { app } = setup({}, { logger, readiness });
 
     expect((await app.request('/ready')).status).toBe(500);
     expect(lines).toEqual([
@@ -258,11 +221,14 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
       store: 'memory',
       open: async (logger: Logger) => {
         const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-        const { app, users } = setup({}, logger, refreshTokens);
+        const { app, users } = setup({}, { logger, refreshTokens });
         return { app, refreshTokens, auditEvents: async () => users.auditEvents };
       },
     },
-    { store: 'sql(postgres)', open: async (logger: Logger) => ({ ...(await setupSql(logger)), auditEvents: storedAuditEvents }) },
+    {
+      store: 'sql(postgres)',
+      open: async (logger: Logger) => ({ ...(await setupSql({}, { logger })), auditEvents: storedAuditEvents }),
+    },
   ];
 
   describe.each(STORES)('$store', ({ open }) => {
@@ -372,7 +338,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
 
   it('이어 주는 사이 비밀번호가 바뀌면 새 세션을 거두고 이미 가입된 이메일로 답한다', async () => {
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const { app, users } = setup({}, silentLogger, refreshTokens);
+    const { app, users } = setup({}, { refreshTokens });
     const send = () => app.request(trpcPath('auth.signup'), postJson({ input: INPUT }));
     expect((await send()).status).toBe(200);
     const issue = spyOn(refreshTokens, 'issue');
@@ -395,7 +361,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
   });
 
   it('DB가 실패하면 이어 가기를 묻지 않고 500이다', async () => {
-    const { app, users } = setup({}, silentLogger);
+    const { app, users } = setup();
     spyOn(users, 'create').mockRejectedValue(new Error('db down'));
     const verifySignup = spyOn(users, 'verifySignup');
     expect((await app.request(trpcPath('auth.signup'), postJson({ input: INPUT }))).status).toBe(500);
@@ -403,7 +369,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
   });
 
   it('이어 줄 수 있는지 묻다가 DB가 실패하면 이미 가입된 이메일이 아니라 500이고, 다시 보내면 이어진다', async () => {
-    const { app, users } = setup({}, silentLogger);
+    const { app, users } = setup();
     const send = () => app.request(trpcPath('auth.signup'), postJson({ input: INPUT }));
     expect((await send()).status).toBe(200);
     const verifySignup = spyOn(users, 'verifySignup').mockRejectedValue(new Error('db down'));
@@ -731,8 +697,8 @@ describe('task — 메인(오늘) 화면 데이터', () => {
   });
 
   const STORES = [
-    { store: '메모리 저장소', open: async (logger: Logger) => setup({}, logger).app },
-    { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql(logger)).app },
+    { store: '메모리 저장소', open: async (logger: Logger) => setup({}, { logger }).app },
+    { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql({}, { logger })).app },
   ];
 
   async function openSignedIn(open: (logger: Logger) => Promise<TestApp>) {
@@ -1781,7 +1747,7 @@ describe('계정 보호 (T051 D)', () => {
 
     it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
       const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-      const { app, config } = setup({}, undefined, refreshTokens);
+      const { app, config } = setup({}, { refreshTokens });
       const device = await signup(app);
       const profile = await unwrapTrpcData({
         res: await me(app, device.token),
@@ -1832,7 +1798,7 @@ describe('계정 보호 (T051 D)', () => {
 
     it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({ trustedProxyHops: 1 }, logger);
+      const { app } = setup({ trustedProxyHops: 1 }, { logger });
       const { token } = await signup(app);
       const clientIp = '203.0.113.50';
       const res = await app.request(
@@ -1865,7 +1831,7 @@ describe('계정 보호 (T051 D)', () => {
 
     it('재확인 실패(403)에는 성공 이벤트가 남지 않는다', async () => {
       const { logger, security } = capture();
-      const { app } = setup({}, logger);
+      const { app } = setup({}, { logger });
       const { token } = await signup(app);
       await app.request(
         trpcPath('auth.changePassword'),
@@ -1884,7 +1850,7 @@ describe('계정 보호 (T051 D)', () => {
 
     it('logoutAll → auth_logout_all', async () => {
       const { entries, logger, security } = capture();
-      const { app, users } = setup({ trustedProxyHops: 1 }, logger);
+      const { app, users } = setup({ trustedProxyHops: 1 }, { logger });
       const { token, user } = await signup(app);
       const clientIp = '203.0.113.51';
       const res = await app.request(
@@ -1909,7 +1875,7 @@ describe('계정 보호 (T051 D)', () => {
 
     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
       const { entries, logger, security } = capture();
-      const { app } = setup({ trustedProxyHops: 1 }, logger);
+      const { app } = setup({ trustedProxyHops: 1 }, { logger });
       const { token } = await signup(app);
       const clientIp = '203.0.113.52';
       const res = await app.request(
@@ -1941,7 +1907,7 @@ describe('계정 보호 (T051 D)', () => {
     const deleteAccount = { path: 'auth.deleteAccount', input: { password: SIGNUP_BODY.password } };
 
     async function auditedApp() {
-      const { app, refreshTokens } = await setupSql(silentLogger, { logRequests: true, trustedProxyHops: 1 });
+      const { app, refreshTokens } = await setupSql({ logRequests: true, trustedProxyHops: 1 });
       const signedUp = await signup(app);
       const signupEvent = {
         event: 'auth_signup' as const,
