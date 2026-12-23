@@ -2,6 +2,7 @@ import { queryCollectionOptions } from '@tanstack/query-db-collection';
 import { collectionOptions, type DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
 import { QueryClient } from '@tanstack/react-query';
 import { type ProjectSummary, projectSummarySchema } from '@tooday/shared';
+import { createAggregateReads } from '@/entities/task/aggregate-reads';
 import { retryRefetch } from '@/entities/task/aggregate-retry';
 import type { TaskTransport } from '@/entities/task/ports';
 
@@ -20,6 +21,7 @@ export function createProjectSummaries(
   });
   queryClient.mount();
   const queryKey = ['project-summaries', userId] as const;
+  const reads = createAggregateReads(queryClient, queryKey);
   const rows = db.collection(
     collectionOptions(
       queryCollectionOptions({
@@ -31,9 +33,8 @@ export function createProjectSummaries(
           const combined = AbortSignal.any([signal, context.signal]);
           await untilCursor();
           combined.throwIfAborted();
-          const result = await transport.summaries(combined);
-          combined.throwIfAborted();
-          return result.projects;
+          const { projects } = await reads.read(queryKey, combined, () => transport.summaries(combined));
+          return projects;
         },
         initialData: initial,
         schema: projectSummarySchema,
@@ -57,9 +58,7 @@ export function createProjectSummaries(
     view,
     preload: () => view().preload(),
     invalidate() {
-      if (signal.aborted) return;
-      void queryClient.cancelQueries({ queryKey });
-      void queryClient.invalidateQueries({ queryKey }).catch(() => {});
+      if (!signal.aborted) reads.invalidate();
     },
     dehydrate: () => queryClient.getQueryData<ProjectSummary[]>(queryKey),
     clear: () => {

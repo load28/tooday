@@ -34,7 +34,7 @@ async function open() {
   const { transport } = createOnlineOnlyTransport();
   const rows = new Map([report, call].map((row) => [row.id, row]));
   const changes: TaskChange[] = [];
-  const server = { insightsHealthy: true, saveMs: 0, losesAnswer: false };
+  const server = { insightsHealthy: true, insightsMs: 0, saveMs: 0, losesAnswer: false };
   const put = (id: string, patch: Partial<Task>, deleted = false) => {
     const row = rows.get(id) as Task;
     const saved: Task = { ...row, ...patch, version: row.version + 1 };
@@ -60,6 +60,7 @@ async function open() {
   transport.insights = async (input) => {
     if (!server.insightsHealthy) throw new Error('503');
     const tasks = [...rows.values()].filter((row) => row.status !== 'done' && row.date < TODAY);
+    if (server.insightsMs) await new Promise((resolve) => setTimeout(resolve, server.insightsMs));
     return { ...emptyInsights(input), overdue: { count: tasks.length, tasks } };
   };
   const cache = createTaskServerCache('u1', transport, { realtime: false });
@@ -176,6 +177,20 @@ describe('바뀌었지만 집계를 아직 다시 읽지 못한 행', () => {
     await complete(call);
     expect(lockOf(report)).toEqual(LOCKED);
     expect(lockOf(call)).toEqual(LOCKED);
+    await cache.dispose();
+  });
+
+  it('집계를 읽는 중에 다른 행을 저장하면, 둘 다 담은 집계가 올 때까지 둘 다 잠겨 있다', async () => {
+    const { cache, server, complete } = await open();
+    server.insightsMs = 1000;
+    await complete(report);
+    await complete(call);
+    await step(1000);
+    expect(lockOf(report)).toEqual(LOCKED);
+    expect(lockOf(call)).toEqual(LOCKED);
+    await step(1000);
+    expect(lockOf(report)).toEqual(GONE);
+    expect(lockOf(call)).toEqual(GONE);
     await cache.dispose();
   });
 
