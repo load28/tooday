@@ -30,6 +30,20 @@ if (which === 'settings') {
   await t.run(`[...document.querySelectorAll('[role=dialog] button')][0]?.click()`); await t.settle(1500);
   console.log('RESULT 모든 기기에서 로그아웃 →', await t.path(), '|', (await text(t)).slice(0, 300), '|', t.requests.join(', '));
 }
+if (which === 'known-null') {
+  const [t, o] = [await newTab(), await newTab()];
+  const look = async (label: string) => { console.log(label, await t.path(), '|', (await text(t)).slice(0, 110), '| 앞 이메일', (await text(t)).includes('@tooday.app'), '|', t.requests.join(', ')); t.requests.length = 0; };
+  const back = async (min: number) => { await t.front(); await t.run(`window.__skew = ${min} * 60_000; window.dispatchEvent(new Event('visibilitychange'))`); await t.settle(1000); };
+  await t.go(`${web}/login`); await signUp(t, '가'); await t.go(`${web}/settings`); await o.go(`${web}/login`); t.requests.length = 0;
+  await o.call(api, 'auth.logoutAll', {}); await back(16); await look('1 로그아웃을 알게 됨');
+  await signUp(o, '나'); const dead = await o.cookies(); await o.call(api, 'auth.logoutAll', {}); await o.setCookies(dead); await back(33); await look('2 다시 로그인했다 폐기되고 창으로 돌아옴');
+  await t.run(`document.querySelector('button[aria-label="뒤로"], button')?.click()`); await t.settle(800); await look('3 뒤로 단추');
+  await t.go(`${web}/login`); await signUp(t, '다'); await t.go(`${web}/settings`); const dead2 = await t.cookies(); t.requests.length = 0;
+  await o.call(api, 'auth.logoutAll', {}); await o.setCookies(dead2); await back(16); await look('4 설정을 오래 열어 둔 사이 폐기되고 돌아옴');
+  await t.go(`${web}/login`); await signUp(t, '라'); await t.go(`${web}/settings`); const dead3 = await t.cookies(); t.requests.length = 0;
+  await o.call(api, 'auth.logoutAll', {}); await o.setCookies(dead3); await click(t, '모든 기기에서 로그아웃'); await sleep(500); await click(t, '모두 로그아웃'); await t.settle(1000); await look('5 폐기된 뒤 바로 누름');
+  await t.setCookies(dead3); await t.go(`${web}/login`); t.requests.length = 0; await click(t, '가입하기'); await t.settle(1200); await look('6 폐기된 쿠키로 가입하기');
+}
 if (which === 'switch') {
   for (const when of ['새로 여는 틈(이 PR)', '다 연 뒤(전에도)']) {
     const [t, o] = [await newTab(), await newTab()];

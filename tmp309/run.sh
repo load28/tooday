@@ -31,6 +31,13 @@ robust)
   flush; echo '=== 개발 서버가 3000·3002에 이미 떠 있을 때'; build; docker exec $(docker ps -q --filter publish=5432) psql -qU postgres -c 'create database dev'
   T0=$PG_TEST_URL; PG_TEST_URL=${PG_TEST_URL%/*}/dev; start localhost localhost; export PG_TEST_URL=$T0
   bun test $T 2>&1 | grep -vE '^ +at' | tail -40 | cut -c1-300; echo "개발 DB에 생긴 사용자 $(docker exec $(docker ps -q --filter publish=5432) psql -tU postgres -d dev -c 'select count(*) from users')"; stop; pgrep -af 'chrome|index.mjs|src/index.ts' | cut -c1-100 | head ;;
+again)
+  for h in "localhost localhost" "app.tooday.test api.tooday.test"; do set -- $h; [ -d apps/web/.output ] || build; flush; start $1 $2; echo "== $h"; for s in settings known-null; do timeout 100 bun tmp309/scenarios.ts http://$1:3000 http://$2:3002 $s; done; stop; done ;;
+apart)
+  T=./scripts/signed-in-screens.test.ts; build; docker exec $(docker ps -q --filter publish=5432) psql -qU postgres -c 'create database dev'; T0=$PG_TEST_URL; PG_TEST_URL=${PG_TEST_URL%/*}/dev; start localhost localhost; export PG_TEST_URL=$T0
+  printf 'BFF_ACCESS_COOKIE=tooday_dev\n' > apps/bff/.env; bun test $T 2>&1 | summary; echo "개발 DB 사용자 $(docker exec $(docker ps -q --filter publish=5432) psql -tU postgres -d dev -c 'select count(*) from users')"; rm apps/bff/.env; stop
+  for i in $(seq $(( $(nproc) * 2 ))); do (while :; do :; done) & done; hogs=$(jobs -p); flush; bun test $T 2>&1 | summary; kill $hogs ;;
+cells) python3 tmp309/cells.py ;;
 root) build; for h in "localhost localhost" "app.tooday.test api.tooday.test"; do set -- $h; flush; start $1 $2; echo "== $h"; timeout 100 bun tmp309/root.ts http://$1:3000 http://$2:3002; stop; done ;;
 fix)
   python3 tmp309/fix.py; git diff --stat -- apps; (cd apps/web; bunx tsc --noEmit | head); cp tmp309/lost.test.ts apps/web/src/app/tmp-lost.test.ts
