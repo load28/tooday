@@ -28,6 +28,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/auth/context.tsx` | 인증 서버 조회와 변경 명령만 별도로 공급 |
 | `entities/task/summaries.ts` | 서버 전체 집계 DB·캐시 갱신 |
 | `shared/command-mutation.ts` | DB 명령을 mutation으로 감싸는 공용 훅 (`useCommandMutation`) |
+| `shared/submit-once.ts` | 생성 폼이 보내는 내용마다 id를 하나씩 기억하는 공용 훅 (`useSubmitOnce`) |
 | `entities/task/status.ts` | 순수 표시 상수 |
 | `entities/task/ports.ts` | 인증 구현을 모르는 통신 인터페이스 |
 | `entities/task/server-cache.ts` | 사용자별 DB·커서 동기화·정리와 아래 모듈의 조립 |
@@ -59,5 +60,6 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
 - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
 - `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
 - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+- `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
 - `cache-session.ts` / `createTaskCacheSession`: 사용자 변경 시 Task 서버 캐시 교체·정리. 로그인 세션 자체를 관리하지 않는다.
 - `date-navigation-store.tsx`, `status-filter-store.tsx`, `detail-sheet-store.tsx`: 각 페이지의 날짜 선택·프로젝트 상태 필터·상세 시트 선택만 소유한다. `command-mutation.ts`는 DB 명령 실행을 mutation으로 감쌀 뿐 결과 데이터를 보관하지 않는다 — 대기·오류는 mutation 상태가 소유한다.

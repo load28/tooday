@@ -35,21 +35,18 @@ describe('createSubmitOnce', () => {
     expect(await press({ ...milk })).toBe(first);
   });
 
-  it.each([
-    { title: '빵' },
-    { projectId: 'p1' },
-    { date: '2026-09-17' },
-    { startAt: '10:00' },
-    { durationMin: 60 },
-  ])('%j 하나만 달라도 다른 id이고, 처음 내용으로 돌아오면 처음 id다', async (edit) => {
-    const { press } = setup();
-    const edited = { ...milk, ...edit };
-    const first = await press(milk, lost);
-    const second = await press(edited, lost);
-    expect(second).not.toBe(first);
-    expect(await press(milk, lost)).toBe(first);
-    expect(await press(edited, lost)).toBe(second);
-  });
+  it.each([{ title: '빵' }, { projectId: 'p1' }, { date: '2026-09-17' }, { startAt: '10:00' }, { durationMin: 60 }])(
+    '%j 하나만 달라도 다른 id이고, 처음 내용으로 돌아오면 처음 id다',
+    async (edit) => {
+      const { press } = setup();
+      const edited = { ...milk, ...edit };
+      const first = await press(milk, lost);
+      const second = await press(edited, lost);
+      expect(second).not.toBe(first);
+      expect(await press(milk, lost)).toBe(first);
+      expect(await press(edited, lost)).toBe(second);
+    },
+  );
 
   it('성공한 뒤 같은 내용은 새 id이고, 다른 내용의 id는 그대로다', async () => {
     const { press } = setup();
@@ -68,7 +65,7 @@ describe('createSubmitOnce', () => {
       expect(await press(milk)).not.toBe(first);
     });
 
-    it.each(Object.values(APP_ERROR_CODES).filter((code) => code !== spentIdCode))('%s에는 id를 버리지 않는다', async (code) => {
+    it.each(Object.values(APP_ERROR_CODES).filter((code) => code !== spentIdCode))('%s: id를 버리지 않는다', async (code) => {
       const { press } = setup(spentIdCode);
       const first = await press(milk, rejected(400, code));
       expect(await press(milk)).toBe(first);
@@ -81,7 +78,7 @@ describe('createSubmitOnce', () => {
         name: `코드 없는 ${status}`,
         failure: rejected(status),
       })),
-    ])('$name에는 id를 버리지 않는다', async ({ failure }) => {
+    ])('$name: id를 버리지 않는다', async ({ failure }) => {
       const { press } = setup(spentIdCode);
       const first = await press(milk, failure);
       expect(await press(milk)).toBe(first);
