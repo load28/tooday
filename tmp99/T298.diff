@@ -36,6 +36,118 @@ index 0000000..d5af8ff
 +    },
 +  };
 +}
+diff --git a/apps/web/src/entities/task/aggregate-retry.test.ts b/apps/web/src/entities/task/aggregate-retry.test.ts
+index 5a579cd..922e5aa 100644
+--- a/apps/web/src/entities/task/aggregate-retry.test.ts
++++ b/apps/web/src/entities/task/aggregate-retry.test.ts
+@@ -155,3 +155,107 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
+     await data.dispose();
+   });
+ });
++
++describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', ({ watch }) => {
++  async function open() {
++    const { transport } = createOnlineOnlyTransport();
++    const server = { done: 0 };
++    const answers: { succeed(): void; fail(): void; signal: AbortSignal }[] = [];
++    const read = vi.fn((signal: AbortSignal) => {
++      const seen = server.done;
++      return new Promise<number>((resolve, reject) => {
++        answers.push({ succeed: () => resolve(seen), fail: () => reject(new Error('503')), signal });
++        signal.addEventListener('abort', () => reject(signal.reason));
++      });
++    });
++    transport.summaries = async (signal) => ({ projects: [{ ...project, totalCount: 9, doneCount: await read(signal) }] });
++    transport.insights = async (_input, signal) => ({
++      ...EMPTY_INSIGHTS,
++      summary: { ...EMPTY_INSIGHTS.summary, doneCount: await read(signal) },
++    });
++    const data = createTaskServerCache('u1', transport, { realtime: false });
++    void data.preload({ kind: 'projects' });
++    await settle();
++    const shown = watch(data);
++    await settle();
++    const save = async () => {
++      server.done += 1;
++      await Promise.all([data.commands.setTaskStatus({ taskId: 't1', status: 'done', task }), settle()]);
++      await settle();
++    };
++    const answer = async (how: 'succeed' | 'fail' = 'succeed') => {
++      answers.at(-1)?.[how]();
++      await settle();
++    };
++    await answer();
++    read.mockClear();
++    return { data, read, shown, save, answer, answers };
++  }
++
++  it('저장이 몇 번이든 한 번에 하나만 읽고, 끝난 뒤 한 번만 더 읽어 마지막 저장까지 보여 준다', async () => {
++    const { data, read, shown, save, answer, answers } = await open();
++    for (let i = 0; i < 5; i++) await save();
++    expect(read).toHaveBeenCalledTimes(1);
++    expect(answers.at(-1)?.signal.aborted).toBe(false);
++    await answer();
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(5);
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(read).toHaveBeenCalledTimes(2);
++    await data.dispose();
++  });
++
++  it('읽기가 끝난 뒤의 저장은 바로 새로 읽는다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    for (const count of [1, 2]) {
++      await save();
++      expect(read).toHaveBeenCalledTimes(count);
++      await answer();
++      expect(shown.count()).toBe(count);
++    }
++    await data.dispose();
++  });
++
++  it('실패해 다시 읽기를 기다리는 동안의 저장은 기다리지 않고 바로 읽는다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    await save();
++    await answer('fail');
++    expect(read).toHaveBeenCalledTimes(1);
++    await save();
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(2);
++    await data.dispose();
++  });
++
++  it('더 읽어야 하는 읽기가 실패해도 다시 읽은 값에는 마지막 저장이 들어 있다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    await save();
++    await save();
++    await answer('fail');
++    await vi.advanceTimersByTimeAsync(1500);
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(2);
++    expect(read).toHaveBeenCalledTimes(2);
++    await data.dispose();
++  });
++
++  it('읽는 중에 화면을 떠났다 돌아와도 마지막 저장까지 보여 준다', async () => {
++    const { data, shown, save, answers } = await open();
++    await save();
++    await save();
++    shown.leave();
++    await settle();
++    const back = watch(data);
++    await settle();
++    await save();
++    for (let answered = 0; answered < answers.length; answered++) {
++      answers[answered]?.succeed();
++      await settle();
++    }
++    expect(back.count()).toBe(3);
++    await data.dispose();
++  });
++});
 diff --git a/apps/web/src/entities/task/insights.ts b/apps/web/src/entities/task/insights.ts
 index be3ed14..156e712 100644
 --- a/apps/web/src/entities/task/insights.ts

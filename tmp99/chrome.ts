@@ -34,6 +34,7 @@ export async function openChrome(insecure: string[]) {
         for (let i = 0; i < 400 && quiet * 100 < settleMs; i++) { await sleep(100); if (requests.length === count) quiet++; else { quiet = 0; count = requests.length; } }
       },
       seen: async () => (await run('window.__seen')) as { t: string; at: number; path: string }[],
+      shut: () => json(`/close/${target.id}`).catch(() => {}),
       path: () => run('location.pathname + location.search'),
       latency: (ms: number) => cdp('Network.emulateNetworkConditions', { offline: false, latency: ms, downloadThroughput: -1, uploadThroughput: -1 }),
       call: (api: string, procedure: string, body: unknown) => run(`fetch(${JSON.stringify(`${api}/trpc/${procedure}`)}, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`),

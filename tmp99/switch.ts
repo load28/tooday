@@ -5,6 +5,8 @@ const task = (title: string) => ({ id: crypto.randomUUID(), title, projectId: nu
 const user = (name: string) => ({ email: `${name}-${crypto.randomUUID().slice(0, 8)}@tooday.app`, name, password: crypto.randomUUID() });
 const chrome = await openChrome([web, api]);
 type Tab = Awaited<ReturnType<typeof chrome.tab>>;
+const opened: Tab[] = [];
+const openTab = async () => { const tab = await chrome.tab(); opened.push(tab); return tab; };
 const read = (tab: Tab, procedure: string, input?: object) => tab.run(`fetch('${api}/trpc/${procedure}${input ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ''}', { credentials: 'include' }).then((r) => r.text())`);
 const titles = async (tab: Tab) => [...String(await read(tab, 'task.changes', { cursor: 0 })).matchAll(/"title":"([^"]+)"/g)].map(([, t]) => t).join(', ') || '(없음)';
 const email = async (tab: Tab) => /"email":"([a-z]+)-/.exec(String(await read(tab, 'auth.getCurrentUser')))?.[1] ?? '없음';
@@ -16,11 +18,11 @@ const mark = (tab: Tab) => tab.run('window.__mark = 1');
 const kept = async (tab: Tab) => ((await tab.run('window.__mark')) === 1 ? '그대로' : '새로 열림');
 
 async function tabs(path: string) {
-  const other = await chrome.tab(); await other.go(`${web}/login`);
+  const other = await openTab(); await other.go(`${web}/login`);
   await other.call(api, 'auth.logout', {});
   const first = user('first');
   await other.call(api, 'auth.signup', first); await other.call(api, 'task.create', task('앞사람 업무')); await other.call(api, 'task.createProject', { id: crypto.randomUUID(), name: '앞사람 프로젝트', color: 'blue' });
-  const tab = await chrome.tab(); await tab.cdp('Page.bringToFront'); await tab.go(`${web}${path}`); await mark(tab);
+  const tab = await openTab(); await tab.cdp('Page.bringToFront'); await tab.go(`${web}${path}`); await mark(tab);
   const change = async () => {
     await other.call(api, 'auth.logout', {}); await other.call(api, 'auth.signup', user('second'));
     await other.call(api, 'task.create', task('뒷사람 업무')); await other.call(api, 'task.createProject', { id: crypto.randomUUID(), name: '뒷사람 프로젝트', color: 'mint' });
@@ -78,7 +80,7 @@ const scenes: Record<string, () => Promise<void>> = {
     console.log('보통 쓰기:', await kept(tab), await text(tab), '| 요청', tab.requests.join(', '), '| 오류', tab.problems.join(' ## ')); void other;
   },
 };
-for (const [name, run] of Object.entries(scenes)) if (!only || only.split(',').includes(name)) await run().catch((e) => console.log(name, 'FAILED', e));
+for (const [name, run] of Object.entries(scenes)) if (!only || only.split(',').includes(name)) { await run().catch((e) => console.log(name, 'FAILED', e)); for (const tab of opened.splice(0)) await tab.shut(); await sleep(300); }
 if (!only) {
   const probe = await chrome.tab(); await probe.go(`${web}/login`);
   await probe.run(`Promise.all([1, 2, 3].map((n) => fetch('${api}/trpc/pub.appConfig?probe=' + n, { credentials: 'include', headers: { 'x-account': 'a' } }).catch(() => {})))`);

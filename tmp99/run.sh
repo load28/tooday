@@ -31,6 +31,9 @@ reads) cp tmp99/reads.ts apps/web/tmp-reads.ts; [ "${2:-}" ] && git apply $2
   (cd apps/bff && NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL exec bun src/index.ts > /tmp/bff.log 2>&1) &
   for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && break; sleep 0.5; done
   (cd apps/web && timeout 200 bun tmp-reads.ts 2>&1 | tail -40); grep -c '"path":"/trpc/task.insights"' /tmp/bff.log; grep '"message":"request"' /tmp/bff.log | jq -r 'select(.path|test("insights|projects"))|.durationMs' | awk '{s+=$1;n++} END {print "BFF가 집계에 쓴 시간", s, "ms", n, "번"}'; grep '"level":"error"' /tmp/bff.log | head -3 ;;
+mut296) git apply --index tmp99/T296.diff && python3 tmp99/mut.py 296 ;;
+mut297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff && python3 tmp99/mut.py 297 ;;
+again) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; for i in 1 2; do round new localhost localhost; done ;;
 check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
 esac
 exit 0
