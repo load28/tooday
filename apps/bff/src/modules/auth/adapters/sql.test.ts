@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { type Kysely, sql } from 'kysely';
+import { sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { unboundedPasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshToken, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
-import type { DatabaseSchema } from '#bff/platform/db/schema';
 import {
   storedAuditEvents,
   testDatabase,
+  waitForLockWaiters,
   withFailingAuditInsert,
   withFailingUserCommit,
   withFailingUserUpdate,
@@ -14,17 +14,6 @@ import {
 import { newId } from '#bff/platform/ids';
 
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
-
-async function waitForLockWaiters(db: Kysely<DatabaseSchema>, count: number): Promise<void> {
-  for (;;) {
-    const { rows } = await sql<{ waiting: number }>`
-      select count(*)::int as waiting from pg_stat_activity
-      where datname = current_database() and wait_event_type = 'Lock'
-    `.execute(db);
-    if ((rows[0]?.waiting ?? 0) >= count) return;
-    await Bun.sleep(5);
-  }
-}
 
 describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
   it('회전이 새 토큰을 쓰는 도중에 전체 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {
