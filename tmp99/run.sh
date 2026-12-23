@@ -15,7 +15,14 @@ checks() {
   (cd packages/shared && bun test src 2>&1 | tail -5) & (cd apps/web && bunx vitest run 2>&1 | grep -E "FAIL|Tests |AssertionError|Error:|❯ src" | head -60) & wait
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
 }
+take() { git fetch -q --depth=1 origin $1 && git rm -rq apps/web/src && git checkout -q FETCH_HEAD -- apps packages && git log -1 --format=%H FETCH_HEAD; }
+recover() { cp tmp99/recover298.test.ts apps/web/src/entities/task/tmp99.test.ts; (cd apps/web && bunx --no-install vitest run src/entities/task/tmp99.test.ts 2>&1 | grep -E 'Tests|FAIL|Error'); cat /tmp/recover.txt; }
 case $1 in
+recovermain) take refs/heads/main; recover ;;
+recovernew) take refs/pull/315/head; recover ;;
+mutfinal) take refs/pull/315/head; python3 tmp99/mutfinal.py ;;
+slowmain) take refs/heads/main; exec bash tmp99/run.sh slowreads ;;
+slownew) take refs/pull/315/head; exec bash tmp99/run.sh slowreads ;;
 src) cd apps/web; f=$(grep -lr "function getUrl" node_modules/@trpc/client/dist/ --include=*.mjs | head -1); echo $f; grep -n "function getUrl" -A28 $f; grep -n "contentTypeHeader" -B3 -A6 $f | head -60; grep -rn "function tap" -A22 node_modules/@trpc/server/dist/ --include=*.mjs | head -30; cd ../bff; grep -n "maxAge\|Access-Control-Max" node_modules/hono/dist/middleware/cors/index.js ;;
 main) build main; round main localhost localhost; round main app.tooday.test api.tooday.test ;;
 new) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new localhost localhost; round new app.tooday.test api.tooday.test ;;
