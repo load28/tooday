@@ -3,6 +3,7 @@ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT
 import { decode } from 'hono/jwt';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { domainErrorMessage } from '#bff/platform/errors';
@@ -12,9 +13,10 @@ import { memoryStores, testApp } from '#bff/testing';
 
 const CREDENTIALS = { email: 'one@tooday.app', password: 'tooday-pass-123' };
 const TASK = { title: '회의', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 };
+const BRIEF_RETRY = { everyMs: 5, withinMs: 1_000 };
 
-async function open() {
-  const config = testConfig();
+async function open(overrides: Partial<BffConfig> = {}) {
+  const config = testConfig(overrides);
   const stores = memoryStores(config);
   const { lines, logger } = recordingLogger();
   const causes = () => lines.filter(({ message }) => message === 'session_check_failed');
@@ -27,6 +29,7 @@ async function open() {
     });
   const { data } = (await (await post('auth.signup', { ...CREDENTIALS, name: '하나' })).json()).result;
   const signedIn = { Authorization: `Bearer ${data.accessToken}` };
+  const isSessionLive = stores.refreshTokens.isSessionLive.bind(stores.refreshTokens);
   return {
     config,
     stores,
@@ -37,8 +40,13 @@ async function open() {
     accessToken: data.accessToken as string,
     refreshToken: data.refreshToken as string,
     get: (path: string, headers: Record<string, string> = signedIn) => app.request(path, { headers }),
-    breakSessionStore() {
-      stores.refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
+    breakSessionStore(times = Number.POSITIVE_INFINITY) {
+      let left = times;
+      stores.refreshTokens.isSessionLive = async (sessionId) => {
+        if (left === 0) return isSessionLive(sessionId);
+        left -= 1;
+        throw new Error('session store down');
+      };
     },
   };
 }
@@ -98,6 +106,34 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     expect(causes()).toHaveLength(1);
     expect((await get(CHANGES)).status).toBe(503);
     expect(causes()).toHaveLength(1);
+  });
+
+  it('잠깐 멈췄다 돌아오면 조회, 쓰기, SSE 입장이 요청 하나로 이어지고 쓰기는 한 번만 된다', async () => {
+    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    const id = crypto.randomUUID();
+    breakSessionStore(2);
+    expect((await post('task.create', { ...TASK, id }, signedIn)).status).toBe(200);
+    breakSessionStore(2);
+    const updated = await post('task.update', { id, patch: { title: '새 이름' } }, signedIn);
+    expect(await updated.json()).toMatchObject({ result: { data: { task: { id, title: '새 이름', version: 2 } } } });
+    for (const path of [CURRENT_USER, CHANGES, SYNC_EVENTS_PATH]) {
+      breakSessionStore(2);
+      expect((await get(path)).status).toBe(200);
+    }
+    expect(causes()).toEqual([]);
+  });
+
+  it('핑 때 잠깐 멈췄다 돌아오면 열려 있던 SSE를 닫지 않는다', async () => {
+    const { get, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    jest.useFakeTimers();
+    const events = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
+    expect((await events?.read())?.value).toStartWith('event: change');
+    await settle();
+    breakSessionStore(2);
+    jest.advanceTimersByTime(25_000);
+    jest.useRealTimers();
+    expect((await events?.read())?.value).toStartWith('event: ping');
+    await events?.cancel();
   });
 
   it('자격 증명이 없거나 틀리면 저장소와 상관없이 전과 같다', async () => {

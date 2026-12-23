@@ -19,6 +19,7 @@ import { recordingLogger, rejectionOf } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const warnThrottled = () => {};
+const retryWindow = { everyMs: 0, withinMs: 0 };
 const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
@@ -183,7 +184,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
     expect(await onB()).toHaveProperty('status', 'live'); // B 캐시에 cutoff 없음이 채워진다
     await instanceA.setSessionsValidAfter({
@@ -519,7 +520,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
     expect(await onB()).toHaveProperty('status', 'live');
     expect(await onB()).toHaveProperty('status', 'live');
@@ -548,7 +549,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     try {
       setSystemTime(new Date(start));
       const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-      const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+      const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
       expect(await onB()).toHaveProperty('status', 'live');
       expect(readsOfB()).toBe(1);
 

@@ -67,6 +67,7 @@ export function createContextFactory({
   refreshTokens,
   users,
   warnThrottled,
+  retryWindow,
   rateLimiters,
   logger,
   sseConnections,
@@ -75,7 +76,7 @@ export function createContextFactory({
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
-    const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled });
+    const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
     const userId = session.status === 'live' ? session.claims.userId : null;
     const refreshToken = readAuthCookie({ c, cookieName: config.refreshCookieName });
     const clientIp = getClientIp(c, config);
