@@ -39,6 +39,10 @@ trace) use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; cp tmp305/fuzz.tes
 chrome) use $2; (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
   timeout 200 bun tmp305/chrome.ts localhost localhost || echo FAILED; pkill -f src/index.ts; pkill -f server/index.mjs; pkill chrome; sleep 1
   timeout 200 bun tmp305/chrome.ts app.tooday.test api.tooday.test || echo FAILED ;;
+hang) python3 - <<'P'
+p='apps/web/src/entities/task/server-cache.ts'; s=open(p).read(); assert s.count('    cursor = Math.min(')==1; open(p,'w').write(s.replace('    cursor = Math.min(','    cursor ??= Math.min('))
+P
+  LIMIT=100 web src/entities/task/server-cache.test.ts | tail -25; echo "exit ${PIPESTATUS[0]}" ;;
 mut) python3 tmp305/mut.py $2 ;;
 esac
 exit 0
