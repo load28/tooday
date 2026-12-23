@@ -208,6 +208,8 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await click(copy.changePassword.action);
     await screen.findByLabelText(copy.newPassword);
     expect([input(copy.currentPassword).value, input(copy.newPassword).value]).toEqual(['', '']);
+    await type(copy.newPassword, 'x');
+    expect(screen.queryByText(tooShort)).toBeNull();
   });
 
   it('비밀번호 변경: 누른 직후의 두 번째 제출, 취소, Escape는 요청을 늘리거나 시트를 닫지 않는다', async () => {
@@ -342,6 +344,8 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
     expect(input(copy.currentPassword).value).toBe('');
+    await type(copy.currentPassword, 'x');
+    await type(copy.currentPassword, '');
     expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
   });
 
