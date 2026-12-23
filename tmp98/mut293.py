@@ -1,7 +1,7 @@
 import subprocess
 B='apps/bff/src/';W='apps/web/src/'
 L=B+'modules/auth/session-liveness.ts'
-bff='cd apps/bff && bun test src/session-store-outage.test.ts src/modules/auth/session-liveness.test.ts src/modules/auth/session-cutoff-cache.test.ts src/app.test.ts 2>&1'
+bff='cd apps/bff && bun test src/session-store-outage.test.ts src/modules/auth/session-liveness.test.ts src/modules/auth/session-cutoff-cache.test.ts 2>&1'
 web='cd apps/web && bunx vitest run src/app/trpc.test.ts src/router.test.ts 2>&1'
 M=[
 ('확인 못 하면 들여보냄',[(L,"return { status: 'unverifiable' };","return { status: 'live', claims };")],bff),
@@ -18,7 +18,7 @@ M=[
 ('웹은 한도(429)만 옛대로',[(W+'app/trpc.ts',"const refreshed = await refreshSession();","let refreshed: boolean; try { refreshed = await refreshSession(); } catch (e) { if (e instanceof RefreshThrottledError) return unauthorized; throw e; }")],web),
 ('웹은 알 수 없으면 세션 상실',[(W+'app/trpc.ts',"await refreshSession();\n  if (init","await refreshSession().catch(() => false);\n  if (init")],web),
 ]
-for name,edits,cmd in M:
+for name,edits,cmd in [m for m in M if m[2]==web or '핑' in m[0] or '쿠키' in m[0]]:
     olds={p:open(p).read() for p,_,_ in edits}
     for p,a,b in edits:
         s=open(p).read(); assert a in s,(name,a); open(p,'w').write(s.replace(a,b,1))

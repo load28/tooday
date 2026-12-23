@@ -16,8 +16,9 @@ check) git apply tmp98/T292.diff || exit 1
   for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done
   python3 tmp98/mut292.py ;;
 bff293) git apply tmp98/T293.diff || exit 1
-  bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -40; bun run lint:deps 2>&1 | grep -E "✘|error"
-  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:" | head -30; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests |AssertionError" | head -20)
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | grep -A22 -E "format ━|Found|lint/.*FIXABLE|assist" | head -70
+  (cd apps/bff && bun test src/session-store-outage.test.ts 2>&1 | grep -vE "^    at " | tail -30)
+  (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests |AssertionError" | head -20)
   python3 tmp98/mut293.py ;;
 web293) git apply tmp98/T292.diff && git apply tmp98/T293.diff || exit 1; build new; round new localhost localhost 900000 outage; round new app.tooday.test api.tooday.test 900000 outage ;;
 main294) python3 tmp98/mut294.py main

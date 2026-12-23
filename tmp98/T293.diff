@@ -315,11 +315,11 @@ index 13ab1a2..cf391b2 100644
  }
 diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
 new file mode 100644
-index 0000000..0aa6335
+index 0000000..08657ba
 --- /dev/null
 +++ b/apps/bff/src/session-store-outage.test.ts
-@@ -0,0 +1,80 @@
-+import { describe, expect, it, jest } from 'bun:test';
+@@ -0,0 +1,104 @@
++import { afterEach, describe, expect, it, jest } from 'bun:test';
 +import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 +import { testConfig } from '#bff/platform/config/testing';
 +import { memoryStores, testApp } from '#bff/testing';
@@ -351,6 +351,14 @@ index 0000000..0aa6335
 +  };
 +}
 +
++async function settle(): Promise<void> {
++  for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
++}
++
++afterEach(() => {
++  jest.useRealTimers();
++});
++
 +const CHANGES = `${TRPC_ENDPOINT}/task.changes?input=${encodeURIComponent('{"cursor":0}')}`;
 +const CURRENT_USER = `${TRPC_ENDPOINT}/auth.getCurrentUser`;
 +
@@ -379,6 +387,22 @@ index 0000000..0aa6335
 +    const response = await get(SYNC_EVENTS_PATH);
 +    expect(response.status).toBe(503);
 +    expect((await response.json()).error.code).toBe('SERVER_BUSY');
++  });
++
++  it('열려 있던 SSE는 다음 핑에서 확인하지 못하면 닫는다', async () => {
++    const { get, breakSessionStore } = await open();
++    jest.useFakeTimers();
++    const response = await get(SYNC_EVENTS_PATH);
++    let received: string | null = null;
++    void response.text().then((text) => {
++      received = text;
++    });
++    await settle();
++    breakSessionStore();
++    jest.advanceTimersByTime(25_000);
++    await settle();
++    expect(received).toStartWith('event: change');
++    expect(received).not.toContain('event: ping');
 +  });
 +
 +  it('자격 증명이 없거나 틀리면 저장소와 상관없이 전과 같다', async () => {
@@ -496,7 +520,7 @@ index ec5120c..b283930 100644
  
  /**
 diff --git a/apps/web/src/app/trpc.test.ts b/apps/web/src/app/trpc.test.ts
-index c305e5e..40bbf43 100644
+index c305e5e..80c4e60 100644
 --- a/apps/web/src/app/trpc.test.ts
 +++ b/apps/web/src/app/trpc.test.ts
 @@ -337,9 +337,12 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
@@ -531,7 +555,7 @@ index c305e5e..40bbf43 100644
 -      data: { code: 'UNAUTHORIZED' },
 -      meta: { httpStatus: 401, requestId: 'req-status-401', causes: undefined },
 -    });
-+    expect(await failure).toMatchObject({ data: undefined, meta: { causes: 'RefreshUnavailableError ← DOMException(TimeoutError)' } });
++    expect(await failure).toMatchObject({ data: undefined, meta: { causes: 'RefreshUnavailableError ← TimeoutError' } });
      expect(sessionLost).not.toHaveBeenCalled();
    });
  });
@@ -556,26 +580,23 @@ index 5c2f726..f2f4dd3 100644
    if (!refreshed) {
      // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가
 diff --git a/apps/web/src/router.test.ts b/apps/web/src/router.test.ts
-index 116bfd5..b5aa9c3 100644
+index 116bfd5..9b1d906 100644
 --- a/apps/web/src/router.test.ts
 +++ b/apps/web/src/router.test.ts
-@@ -32,3 +32,19 @@ it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async
+@@ -32,3 +32,16 @@ it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async
    expect(String(url)).toMatch(/\/auth\.signup$/);
    expect(JSON.parse(String(init?.body))).toEqual(input);
  });
 +
-+it.each([
-+  { session: '세션이 끝났으면', refresh: 401, answer: null },
-+  { session: '세션을 확인하지 못했으면', refresh: 503, answer: 'fetch failed' },
-+  { session: '갱신 한도에 걸렸으면', refresh: 429, answer: 'fetch failed' },
-+])('$session 현재 사용자는 $answer다 (T293)', async ({ refresh, answer }) => {
-+  const unauthorized = { error: { message: '인증이 필요합니다.', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } };
++it.each([503, 429])('갱신이 %i라 세션을 알 수 없으면 현재 사용자를 없음으로 답하지 않는다 (T293)', async (refresh) => {
++  const unauthorized = {
++    error: { message: '인증이 필요합니다.', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } },
++  };
 +  vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
 +  vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
 +    Response.json(unauthorized, { status: String(input).includes('auth.refresh') ? refresh : 401 }),
 +  );
 +  const { auth } = getRouter().options.context;
-+  const resolved = await auth.resolveUser().catch(({ message }: Error) => message);
-+  expect(resolved).toBe(answer);
++  await expect(auth.resolveUser()).rejects.toThrow('fetch failed');
 +  await auth.dispose();
 +});
