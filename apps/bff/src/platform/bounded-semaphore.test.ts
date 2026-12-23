@@ -133,6 +133,24 @@ describe('BoundedSemaphore (T052 C)', () => {
     }
   });
 
+  it('자리를 넘겨받고 시작하기 전에 취소된 작업도 돌고, 자리를 돌려준다 (T302)', async () => {
+    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 1_000 });
+    const gate = deferred();
+    const left = new AbortController();
+    let started = false;
+    const running = semaphore.run(() => gate.promise);
+    const granted = semaphore.run(async () => {
+      started = true;
+    }, left.signal);
+    gate.resolve();
+    while (semaphore.queuedCount > 0) await Promise.resolve();
+    expect(started).toBe(false);
+    left.abort();
+    await Promise.all([running, granted]);
+    expect(started).toBe(true);
+    expect(semaphore.activeCount).toBe(0);
+  });
+
   it('취소로 빠진 작업의 대기 상한이 뒤늦게 와도 남은 대기는 그대로다 (T302)', async () => {
     jest.useFakeTimers();
     try {

@@ -160,6 +160,19 @@ describe('한 사용자의 조회 차례 (T289)', () => {
     expect(errorsIn(lines)).toEqual([]);
   });
 
+  it('도는 중에 끊긴 조회가 자기 AbortError로 실패하면 서버 오류로 남긴다 (T302)', async () => {
+    const { gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1 });
+    const busy = await signup('busy');
+    held.userId = busy.id;
+    const left = new AbortController();
+    const running = busy.read('task.range', RANGE, left.signal);
+    await untilRunning(1);
+    left.abort();
+    gate.reject(new DOMException('조회 실패', 'AbortError'));
+    expect((await running).status).toBe(500);
+    expect(errorsIn(lines).map(({ message }) => message)).toEqual(['trpc_internal_error']);
+  });
+
   it('클라이언트가 연결을 끊으면 기다리던 조회가 499로 빠진다 (T302)', async () => {
     const { app, gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1, logRequests: true });
     const busy = await signup('busy');
