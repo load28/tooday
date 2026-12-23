@@ -22,6 +22,7 @@ describe('readInteger (T275)', () => {
     ['0', 0],
     [' 7\n', 7],
     ['1e3', 1000],
+    ['0x10', 16],
   ])('정수면(%j) 앞뒤 공백을 떼고 읽는다', (value, expected) => {
     expect(read(value)).toBe(expected);
   });
@@ -130,5 +131,57 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
       refreshReuseGraceMs: 20_000,
       pgPoolSize: 10,
     });
+  });
+
+  it('저마다 제 이름의 값을 읽는다', () => {
+    const config = loadConfig({
+      BFF_RATE_LIMIT_LOGIN_IP: '11',
+      BFF_RATE_LIMIT_LOGIN_IP_WINDOW_MS: '12',
+      BFF_SSE_MAX_CONNECTIONS_PER_USER: '13',
+      BFF_SSE_MAX_LIFETIME_MS: '14',
+      BFF_ACCESS_TTL_MS: '15',
+      BFF_REFRESH_IDLE_TTL_MS: '16',
+      BFF_REFRESH_ABSOLUTE_TTL_MS: '17',
+      BFF_REFRESH_REUSE_GRACE_MS: '18',
+      BFF_PG_POOL_SIZE: '19',
+      BFF_PG_IDLE_IN_TX_TIMEOUT_MS: '20',
+      BFF_PG_CONNECT_TIMEOUT_MS: '21',
+      BFF_PG_IDLE_TIMEOUT_MS: '22',
+    });
+    expect(config).toMatchObject({
+      rateLimits: { loginIp: { limit: 11, windowMs: 12 } },
+      sseMaxConnectionsPerUser: 13,
+      sseMaxLifetimeMs: 14,
+      accessTtlMs: 15,
+      refreshIdleTtlMs: 16,
+      refreshAbsoluteTtlMs: 17,
+      refreshReuseGraceMs: 18,
+      pgPoolSize: 19,
+      pgTimeouts: { idleInTransactionTimeoutMs: 20, connectTimeoutMs: 21, idleTimeoutMs: 22 },
+    });
+  });
+
+  it('설정이 읽는 이름마다 소수를 넣으면, 거절하거나 숫자를 바꾸지 않는다', () => {
+    const names = new Set<string>();
+    const recorder = new Proxy<Env>(
+      {},
+      {
+        get: (_, name) => {
+          names.add(String(name));
+          return undefined;
+        },
+      },
+    );
+    const numbersOf = (env: Env) =>
+      JSON.stringify({ ...loadConfig(env), ...loadRuntimeConfig(env) }, (_, value) =>
+        typeof value === 'number' || (typeof value === 'object' && value !== null) ? value : undefined,
+      );
+    const defaults = numbersOf(recorder);
+    const changed = [...names].filter((name) => {
+      const env = { [name]: '7.5' };
+      return errorOf(env) === null && numbersOf(env) !== defaults;
+    });
+    expect([...names]).toEqual(expect.arrayContaining([...ZERO_ALLOWED, ...AT_LEAST_ONE]));
+    expect(changed).toEqual([]);
   });
 });
