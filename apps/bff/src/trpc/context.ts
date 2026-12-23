@@ -4,8 +4,7 @@ import type { FetchCreateContextFnOptions } from '@trpc/server/adapters/fetch';
 import type { Context as HonoContext } from 'hono';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
-import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
-import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import { checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
 import { extractAccessToken, readAuthCookie } from '#bff/modules/auth/token';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
@@ -22,6 +21,7 @@ import type { UserTurns } from '#bff/platform/user-turns';
 export type TrpcContext = {
   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
   userId: string | null;
+  sessionUnverifiable: boolean;
   /**
    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
    * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
@@ -51,11 +51,9 @@ export type TrpcContext = {
   securityEvent: (event: SecurityEventName, fields?: Omit<SecurityEventFields, 'ip' | 'requestId'>) => void;
 };
 
-export interface TrpcContextDeps {
+export interface TrpcContextDeps extends SessionLivenessDeps {
   config: BffConfig;
   accessTokens: AccessTokenService;
-  refreshTokens: RefreshTokenStore;
-  users: Pick<UserStore, 'getSessionCutoff'>;
   rateLimiters: RateLimiters;
   /** T051-A: 보안 이벤트를 남길 로거 */
   logger: Logger;
@@ -68,6 +66,7 @@ export function createContextFactory({
   accessTokens,
   refreshTokens,
   users,
+  warnThrottled,
   rateLimiters,
   logger,
   sseConnections,
@@ -76,7 +75,8 @@ export function createContextFactory({
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
-    const userId = await verifyLiveSession({ token: accessToken, accessTokens, refreshTokens, users });
+    const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled });
+    const userId = session.status === 'live' ? session.claims.userId : null;
     const refreshToken = readAuthCookie({ c, cookieName: config.refreshCookieName });
     const clientIp = getClientIp(c, config);
     const requestId = requestIdOf(c);
@@ -85,6 +85,7 @@ export function createContextFactory({
 
     return {
       userId,
+      sessionUnverifiable: session.status === 'unverifiable',
       hasCredential: accessToken !== null || refreshToken !== null,
       refreshToken,
       setAuthCookies: (tokens) => {

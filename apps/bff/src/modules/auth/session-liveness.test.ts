@@ -2,9 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { sign } from 'hono/jwt';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
-import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import { checkSession } from '#bff/modules/auth/session-liveness';
 
 const SECRET = 'secret';
+const warnThrottled = () => {};
 const INPUT = { email: 'one@tooday.app', password: 'password123', name: '하나', requestId: null };
 
 function deferred() {
@@ -25,7 +26,7 @@ async function setup() {
   return { users, user, refreshTokens, accessTokens, issued, token };
 }
 
-describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
+describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
   it('컷오프보다 이른 iat는 세션이 살아 있어도 거부, 같은 초·이후는 통과', async () => {
     const { users, user, refreshTokens, issued } = await setup();
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
@@ -35,25 +36,25 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
     const mint = (iat: number) =>
       sign({ sub: user.id, sid: issued.sessionId, iat, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
 
-    const deps = { accessTokens, refreshTokens, users };
-    expect(await verifyLiveSession({ token: await mint(cutoff - 1), ...deps })).toBeNull();
-    expect(await verifyLiveSession({ token: await mint(cutoff), ...deps })).toBe(user.id);
-    expect(await verifyLiveSession({ token: await mint(cutoff + 1), ...deps })).toBe(user.id);
+    const deps = { accessTokens, refreshTokens, users, warnThrottled };
+    expect(await checkSession({ token: await mint(cutoff - 1), ...deps })).toHaveProperty('status', 'rejected');
+    expect(await checkSession({ token: await mint(cutoff), ...deps })).toHaveProperty('status', 'live');
+    expect(await checkSession({ token: await mint(cutoff + 1), ...deps })).toHaveProperty('status', 'live');
   });
 
   it('iat가 없는 옛 토큰은 cutoff가 찍히면 거부(같은 초 엣지·배포 전 토큰)', async () => {
     const { users, user, refreshTokens, issued } = await setup();
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const legacy = await sign({ sub: user.id, sid: issued.sessionId, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
-    const deps = { accessTokens, refreshTokens, users };
-    expect(await verifyLiveSession({ token: legacy, ...deps })).toBe(user.id);
+    const deps = { accessTokens, refreshTokens, users, warnThrottled };
+    expect(await checkSession({ token: legacy, ...deps })).toHaveProperty('status', 'live');
     await users.setSessionsValidAfter({
       userId: user.id,
       validAfterSeconds: Math.floor(Date.now() / 1000),
       event: 'auth_logout_all',
       requestId: null,
     });
-    expect(await verifyLiveSession({ token: legacy, ...deps })).toBeNull();
+    expect(await checkSession({ token: legacy, ...deps })).toHaveProperty('status', 'rejected');
   });
 
   it('사용자가 없으면 세션이 살아 있어도 거부', async () => {
@@ -61,7 +62,7 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
     const verified = await users.verifyPasswordById({ userId: user.id, password: INPUT.password });
     if (!verified) throw new Error('비밀번호 확인이 실패했다');
     await users.deleteAccount({ verified, requestId: null });
-    expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
+    expect(await checkSession({ token, accessTokens, refreshTokens, users, warnThrottled })).toHaveProperty('status', 'rejected');
   });
 
   it('세션 라이브니스와 cutoff 조회를 차례로 기다리지 않고 함께 시작한다', async () => {
@@ -84,22 +85,30 @@ describe('verifyLiveSession + sessions_valid_after (T051 D v1.7)', () => {
       return getSessionCutoff(userId);
     };
 
-    const verified = verifyLiveSession({ token, accessTokens, refreshTokens, users });
+    const verified = checkSession({ token, accessTokens, refreshTokens, users, warnThrottled });
     await firstLookup.promise;
     expect([...asked].sort()).toEqual(['cutoff', 'live']);
     release.resolve();
-    expect(await verified).toBe(user.id);
+    expect(await verified).toHaveProperty('claims.userId', user.id);
   });
 
-  it('라이브니스 조회가 실패하면 cutoff가 통과해도 거부한다', async () => {
+  it('라이브니스 조회가 실패하면 cutoff가 통과해도 들여보내지 않고, 폐기된 세션과 구분한다', async () => {
     const { users, refreshTokens, accessTokens, token } = await setup();
     refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
-    expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
+    expect(await checkSession({ token, accessTokens, refreshTokens, users, warnThrottled })).toEqual({ status: 'unverifiable' });
   });
 
-  it('cutoff 조회가 실패하면 세션이 살아 있어도 거부한다', async () => {
+  it('cutoff 조회가 실패하면 세션이 살아 있어도 들여보내지 않고, 폐기된 세션과 구분한다', async () => {
     const { users, refreshTokens, accessTokens, token } = await setup();
     users.getSessionCutoff = () => Promise.reject(new Error('db down'));
-    expect(await verifyLiveSession({ token, accessTokens, refreshTokens, users })).toBeNull();
+    expect(await checkSession({ token, accessTokens, refreshTokens, users, warnThrottled })).toEqual({ status: 'unverifiable' });
+  });
+
+  it('저장소가 답하지 못해도 없거나 틀린 토큰은 거절이다', async () => {
+    const { users, refreshTokens, accessTokens, token } = await setup();
+    refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
+    for (const invalid of [null, `${token}x`]) {
+      expect(await checkSession({ token: invalid, accessTokens, refreshTokens, users, warnThrottled })).toEqual({ status: 'rejected' });
+    }
   });
 });

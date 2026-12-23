@@ -337,9 +337,12 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     expect(sessionLost).toHaveBeenCalledTimes(1);
   });
 
-  it('갱신이 한도(429)에 걸리면 세션을 끝내지 않고 처음 받은 401을 돌려준다', async () => {
-    await startBff(unauthorized, respond(429, '{}'));
-    expect(await readChanges()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401 } });
+  it.each([
+    { refresh: 429, causes: 'RefreshThrottledError' },
+    { refresh: 503, causes: 'RefreshUnavailableError' },
+  ])('갱신이 $refresh라 세션을 알 수 없으면 세션을 끝내지도, 로그인하지 않은 것(401)으로 알리지도 않는다 (T293)', async ({ refresh, causes }) => {
+    await startBff(unauthorized, respond(refresh, '{}'));
+    expect(await readChanges()).toMatchObject({ data: undefined, meta: { httpStatus: undefined, causes } });
     expect(sessionLost).not.toHaveBeenCalled();
   });
 
@@ -352,17 +355,14 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     expect(await failure).toMatchObject({ meta: { causes: 'AbortError' } });
   });
 
-  it('갱신을 기다리는 사이 첫 요청의 상한이 지나도 세션을 끝내지 않고 처음 받은 401을 돌려준다', async () => {
+  it('갱신을 기다리는 사이 첫 요청의 상한이 지나도 세션을 끝내지 않는다', async () => {
     const { expire } = controlDeadlines();
     const { received } = await startBff(unauthorized, noAnswer);
     const failure = readChanges();
     await received(2);
     expire(1);
     expire(2);
-    expect(await failure).toMatchObject({
-      data: { code: 'UNAUTHORIZED' },
-      meta: { httpStatus: 401, requestId: 'req-status-401', causes: undefined },
-    });
+    expect(await failure).toMatchObject({ data: undefined, meta: { causes: 'RefreshUnavailableError ← TimeoutError' } });
     expect(sessionLost).not.toHaveBeenCalled();
   });
 });

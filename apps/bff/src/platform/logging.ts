@@ -4,6 +4,14 @@ import { createMiddleware } from 'hono/factory';
 export type { LogFields } from '@tooday/shared';
 export { buildLogRecord, errorMessage } from '@tooday/shared';
 
+export function errorStack(error: unknown): string | undefined {
+  try {
+    return error instanceof Error ? error.stack : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type LogFormat = 'json' | 'pretty';
 
 export interface Logger {

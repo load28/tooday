@@ -32,3 +32,65 @@ it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async
   expect(String(url)).toMatch(/\/auth\.signup$/);
   expect(JSON.parse(String(init?.body))).toEqual(input);
 });
+
+it.each([503, 429])('갱신이 %i라 세션을 알 수 없으면 현재 사용자를 없음으로 답하지 않는다 (T293)', async (refresh) => {
+  const unauthorized = {
+    error: { message: '인증이 필요합니다.', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } },
+  };
+  vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+    Response.json(unauthorized, { status: String(input).includes('auth.refresh') ? refresh : 401 }),
+  );
+  const { auth } = getRouter().options.context;
+  await expect(auth.resolveUser()).rejects.toThrow('fetch failed');
+  await auth.dispose();
+});
+
+it.each([
+  { when: '세션 확인이 503', first: 503, refresh: 200 },
+  { when: '액세스가 만료되고 갱신이 503', first: 401, refresh: 503 },
+  { when: '액세스가 만료되고 갱신이 429', first: 401, refresh: 429 },
+])('$when면 id로 멱등한 생성만 세 번까지 보내고 나머지 쓰기는 한 번만 보낸다 (T293)', async ({ first, refresh }) => {
+  const week = { kind: 'range', from: '2026-12-21', to: '2026-12-27' } as const;
+  const draft = { id: 't2', projectId: null, title: '회의', date: '2026-12-23', startAt: '09:00', durationMin: 30 } as const;
+  const task = { ...draft, id: 't1', status: 'todo', version: 1 };
+  const failure = { error: { message: '실패', code: -32_603, data: { code: 'INTERNAL_SERVER_ERROR', httpStatus: first } } };
+  const sent: Record<string, number> = {};
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const procedure = new URL(String(input)).pathname.split('/').at(-1) ?? '';
+    if (procedure === 'task.snapshot') return Response.json({ result: { data: { tasks: [task], projects: [], cursor: 1 } } });
+    if (procedure === 'auth.refresh') return Response.json({}, { status: refresh });
+    sent[procedure] = (sent[procedure] ?? 0) + 1;
+    return Response.json(failure, { status: first });
+  });
+  const { auth, taskCacheSession } = getRouter().options.context;
+  const { commands, preload } = taskCacheSession.get('u1');
+  await preload(week);
+  vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+  vi.useFakeTimers();
+
+  const writes = Promise.allSettled([
+    commands.createTask(draft),
+    commands.createProject({ id: 'p1', name: '앱', color: 'blue' }),
+    commands.renameTask({ taskId: 't1', title: '새 이름' }),
+    commands.deleteTask({ taskId: 't1' }),
+    auth.commands.changePassword({ currentPassword: 'before', newPassword: 'after' }),
+    auth.commands.logoutAll(),
+    auth.commands.deleteAccount({ password: 'before' }),
+  ]);
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  expect((await writes).map(({ status }) => status)).toEqual(Array(7).fill('rejected'));
+  expect(sent).toEqual({
+    'task.create': 3,
+    'task.createProject': 3,
+    'task.update': 1,
+    'task.delete': 1,
+    'auth.changePassword': 1,
+    'auth.logoutAll': 1,
+    'auth.deleteAccount': 1,
+  });
+  vi.useRealTimers();
+  await taskCacheSession.clear();
+  await auth.dispose();
+});

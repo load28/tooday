@@ -165,14 +165,7 @@ async function fetchWithRefresh(
     return res;
   }
   const unauthorized = new Response(await res.text(), res);
-  let refreshed: boolean;
-  try {
-    refreshed = await refreshSession();
-  } catch (error) {
-    // 리프레시 한도(429)·서버 장애(5xx·네트워크): 세션 상실이 아니므로 게이트를 비우지 않고 원래 401을 돌려준다
-    if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) return unauthorized;
-    throw error;
-  }
+  const refreshed = await refreshSession();
   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');
   if (!refreshed) {
     // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가
