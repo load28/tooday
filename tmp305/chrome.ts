@@ -82,8 +82,8 @@ for (const outage of [false, true]) {
   await fresh(); const t = task('늦은 답', today, null); await other('task.create', t);
   await page.open(`${web}/today`); const shown = await has('늦은 답'); await Bun.sleep(1500);
   let release!: () => void; held = new Promise<void>((ok) => { release = ok; });
-  const pressed = await click('완료 토글'); await Bun.sleep(700);
-  blocked.add('task.changes'); if (!outage) await other('task.delete', { id: t.id }); else { const x = task('다른 업무', day(-40), null); await other('task.create', x); await other('task.delete', { id: x.id }); }
+  blocked.add('task.changes'); const pressed = await click('완료 토글'); await Bun.sleep(700);
+  if (!outage) await other('task.delete', { id: t.id }); else { const x = task('다른 업무', day(-40), null); await other('task.create', x); await other('task.delete', { id: x.id }); }
   await prune(); await Bun.sleep(300); blocked.delete('task.changes'); log.length = 0; await Bun.sleep(9000);
   const again = `다시 맞춤 ${count('task.snapshot(range)')}번`;
   if (outage) blocked.add('task.snapshot(task)');

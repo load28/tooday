@@ -161,7 +161,7 @@ export function createTaskServerCache(
 
   /**
    * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르는데 델타로도 오지 않으므로,
-   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타와 함께 다시 시도한다.
+   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타의 재시도가 이어서 읽는다.
    */
   async function recheckOvertaken(): Promise<void> {
     for (const action of overtaken) {
@@ -172,7 +172,6 @@ export function createTaskServerCache(
   }
 
   async function readChangePage(): Promise<{ hasMore: boolean }> {
-    await recheckOvertaken();
     let delta: SyncChangesResponse;
     try {
       delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
@@ -188,6 +187,7 @@ export function createTaskServerCache(
     await applyProjectChanges(delta.projects);
     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
     cursor = delta.cursor;
+    await recheckOvertaken();
     return { hasMore: delta.hasMore };
   }
 

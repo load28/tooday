@@ -17,6 +17,7 @@ M=[
 ('당기되 실패하면 그만둠',C,"        feed.pullOrRetry();\n","        void feed.pull().catch(() => {});\n"),
 ('다시 읽은 것을 안 지움',C,"      overtaken.delete(action);\n",""),
 ('다시 읽기 전에 지움',C,"    for (const action of overtaken) {\n","    for (const action of overtaken) {\n      overtaken.delete(action);\n"),
+('다시 읽기를 델타보다 먼저',C,None,None),
 ('id로만 적음',C,None,None),
 ('다시 읽을 때 있던 행을 안 고름',C,"taskRows.refs(({ id }) => id === action.id)","[]"),
 ('늘 다시 읽음',C,"      if (action.resyncs !== resyncs) {","      if (action.resyncs <= resyncs) {"),
@@ -51,6 +52,9 @@ def change(s,n,a,b):
     if n=='다시 맞출 때 뺄 업무를 미리 고름':
         x="    const snapshots: TaskRangeResponse[] = [];\n"; assert s.count(x)==1 and s.count("applySnapshots(snapshots, heldIn(taskScopes))")==1
         return s.replace(x,"    const early = heldIn(taskScopes);\n"+x).replace("applySnapshots(snapshots, heldIn(taskScopes))","applySnapshots(snapshots, early)")
+    if n=='다시 읽기를 델타보다 먼저':
+        x="    await recheckOvertaken();\n"; assert s.count(x)==1
+        return s.replace(x,"").replace("    let delta: SyncChangesResponse;\n",x+"    let delta: SyncChangesResponse;\n")
     if n=='id로만 적음':
         return s.replace("new Set<Action>();\n  let resyncs","new Map<string, Action>();\n  let resyncs").replace("overtaken.add(action)","overtaken.set(action.id, action)").replace("of overtaken) {","of overtaken.values()) {").replace("overtaken.delete(action)","overtaken.delete(action.id)")
     if n=='답을 받은 뒤에 고름':
