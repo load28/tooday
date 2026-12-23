@@ -72,7 +72,7 @@ index 0000000..58d2c69
 +  };
 +}
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 33cd4a2..60c6546 100644
+index 33cd4a2..5699881 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
 @@ -20,6 +20,7 @@ import { type Action, createTaskCommands } from '@/entities/task/commands';
@@ -92,15 +92,19 @@ index 33cd4a2..60c6546 100644
      signal: abort.signal,
      gcTime,
      initialSummaries: options.initial?.summaries,
-@@ -89,6 +90,7 @@ export function createTaskServerCache(
+@@ -89,6 +90,11 @@ export function createTaskServerCache(
      { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
      options.initial?.scopes,
    );
-+  const projectLoad = createProjectLoad({ carried: scopes.reading, fetch: () => fetchScope({ kind: 'projects' }), install: installScope });
++  const projectLoad = createProjectLoad({
++    carried: scopes.reading,
++    fetch: () => fetchScope({ kind: 'projects' }),
++    install: installScope,
++  });
  
    const assertActive = () => {
      if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
-@@ -187,14 +189,15 @@ export function createTaskServerCache(
+@@ -187,14 +193,15 @@ export function createTaskServerCache(
    }
  
    /**
@@ -119,7 +123,7 @@ index 33cd4a2..60c6546 100644
        asked.push(scope);
        snapshots.push(await fetchSnapshot(scope));
      }
-@@ -219,12 +222,14 @@ export function createTaskServerCache(
+@@ -219,12 +226,14 @@ export function createTaskServerCache(
    }
  
    async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
@@ -134,7 +138,7 @@ index 33cd4a2..60c6546 100644
    }
  
    function prune() {
-@@ -276,7 +281,6 @@ export function createTaskServerCache(
+@@ -276,7 +285,6 @@ export function createTaskServerCache(
        gcTime,
        sync: {
          sync(params) {
@@ -142,7 +146,7 @@ index 33cd4a2..60c6546 100644
            projectRows.attach(
              params,
              projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
-@@ -287,18 +291,10 @@ export function createTaskServerCache(
+@@ -287,18 +295,10 @@ export function createTaskServerCache(
              params.markReady();
              connect();
            } else {
@@ -163,7 +167,7 @@ index 33cd4a2..60c6546 100644
              projectRows.detach();
              releaseSource();
            };
-@@ -324,18 +320,25 @@ export function createTaskServerCache(
+@@ -324,18 +324,25 @@ export function createTaskServerCache(
      );
    }
  
@@ -194,7 +198,7 @@ index 33cd4a2..60c6546 100644
    }
  
    // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
-@@ -360,7 +363,7 @@ export function createTaskServerCache(
+@@ -360,7 +367,7 @@ export function createTaskServerCache(
        const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
        acting.add(action);
        try {

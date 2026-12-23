@@ -1,0 +1,144 @@
+diff --git a/apps/bff/src/modules/auth/renew-session.test.ts b/apps/bff/src/modules/auth/renew-session.test.ts
+index da176f0..646f552 100644
+--- a/apps/bff/src/modules/auth/renew-session.test.ts
++++ b/apps/bff/src/modules/auth/renew-session.test.ts
+@@ -13,7 +13,11 @@ async function setup({ reuseGraceMs = 0 } = {}) {
+   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: MINUTE_MS, absoluteTtlMs: 2 * MINUTE_MS, reuseGraceMs });
+   const session = await refreshTokens.issue('user-1');
+   const reused: Array<{ userId: string; sessionId: string }> = [];
+-  const renew = (presented: string, getSessionCutoff: (userId: string) => Promise<SessionCutoff>, refreshKey?: string) =>
++  const renew = (
++    presented: string,
++    getSessionCutoff: (userId: string) => Promise<SessionCutoff>,
++    refreshKey: string = crypto.randomUUID(),
++  ) =>
+     renewSession({
+       users: { getSessionCutoff },
+       refreshTokens,
+diff --git a/apps/bff/src/modules/auth/renew-session.ts b/apps/bff/src/modules/auth/renew-session.ts
+index 9d0fbc9..55df023 100644
+--- a/apps/bff/src/modules/auth/renew-session.ts
++++ b/apps/bff/src/modules/auth/renew-session.ts
+@@ -5,6 +5,7 @@ export interface RenewSessionDeps extends RotateOptions {
+   users: Pick<UserStore, 'getSessionCutoff'>;
+   refreshTokens: Pick<RefreshTokenStore, 'findRenewableUserId' | 'rotate' | 'revoke'>;
+   presented: string;
++  refreshKey: string;
+ }
+ 
+ export async function renewSession({
+diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
+index 40d8ea7..6865415 100644
+--- a/apps/bff/src/modules/auth/router.ts
++++ b/apps/bff/src/modules/auth/router.ts
+@@ -146,14 +146,13 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+     refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
+       await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
+       const presented = input.refreshToken ?? ctx.refreshToken;
++      const refreshKey = input.refreshKey ?? crypto.randomUUID();
++      const onReuseDetected = ({ userId }: { userId: string }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId });
+       const session = presented
+-        ? await renewSession({
+-            users,
+-            refreshTokens,
+-            presented,
+-            refreshKey: input.refreshKey,
+-            onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
+-          })
++        ? await retryIdempotent(
++            () => renewSession({ users, refreshTokens, presented, refreshKey, onReuseDetected }),
++            retryWindow,
++          )
+         : null;
+       if (!session) {
+         ctx.clearAuthCookies();
+diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
+index 66e9411..31f613e 100644
+--- a/apps/bff/src/session-store-outage.test.ts
++++ b/apps/bff/src/session-store-outage.test.ts
+@@ -223,6 +223,85 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
+   });
+ });
+ 
++describe('저장소가 멈췄을 때의 갱신 (T311)', () => {
++  const KEYS = [
++    { client: '갱신 키를 보내는', key: { refreshKey: 'k'.repeat(43) } },
++    { client: '갱신 키를 보내지 않는', key: {} },
++  ];
++  const RENEWING = ['findRenewableUserId', 'getSessionCutoff', 'rotate'] as const;
++  const renewals = RENEWING.flatMap((step) => KEYS.map((from) => ({ step, ...from })));
++
++  async function failing(step: (typeof RENEWING)[number] | 'revoke', times: number, { afterDone = false } = {}) {
++    const context = await open({ sessionStoreRetry: BRIEF_RETRY });
++    const { users, refreshTokens } = context.stores;
++    let left = times;
++    const fails = <Args extends unknown[], Result>(work: (...args: Args) => Promise<Result>) =>
++      jest.fn(async (...args: Args) => {
++        if (left === 0) return work(...args);
++        left -= 1;
++        if (afterDone) await work(...args);
++        throw new Error('session store down');
++      });
++    if (step === 'getSessionCutoff') users.getSessionCutoff = fails(users.getSessionCutoff.bind(users));
++    if (step === 'findRenewableUserId') refreshTokens.findRenewableUserId = fails(refreshTokens.findRenewableUserId.bind(refreshTokens));
++    if (step === 'rotate') refreshTokens.rotate = fails(refreshTokens.rotate.bind(refreshTokens));
++    if (step === 'revoke') refreshTokens.revoke = fails(refreshTokens.revoke.bind(refreshTokens));
++    const reused = () => context.lines.filter(({ message }) => message === 'auth_refresh_reuse_detected').length;
++    return { ...context, reused };
++  }
++
++  const renewed = async (response: Response) => {
++    expect(response.status).toBe(200);
++    return (await response.json()).result.data as { accessToken: string; refreshToken: string };
++  };
++
++  it.each(renewals)('잠깐 멈췄다 돌아오면 요청 하나로 이어진다: $client 클라이언트, $step', async ({ step, key }) => {
++    const { get, post, refreshToken, reused } = await failing(step, 2);
++    const next = await renewed(await post('auth.refresh', { refreshToken, ...key }));
++    expect((await get(CURRENT_USER, { Authorization: `Bearer ${next.accessToken}` })).status).toBe(200);
++    await renewed(await post('auth.refresh', { refreshToken: next.refreshToken }));
++    expect(reused()).toBe(0);
++  });
++
++  it.each(KEYS)('토큰은 바뀌었는데 답을 잃었으면 그때의 새 토큰으로 이어진다: $client 클라이언트', async ({ key }) => {
++    const { get, post, refreshToken, reused } = await failing('rotate', 1, { afterDone: true });
++    const next = await renewed(await post('auth.refresh', { refreshToken, ...key }));
++    expect((await get(CURRENT_USER)).status).toBe(200);
++    await renewed(await post('auth.refresh', { refreshToken: next.refreshToken }));
++    expect(reused()).toBe(0);
++  });
++
++  it('계속 멈춰 있으면 실패로 답하고 쿠키를 지우지 않으며, 돌아온 뒤 같은 토큰으로 갱신된다', async () => {
++    const { stores, post, refreshToken } = await failing('rotate', 0);
++    const rotate = stores.refreshTokens.rotate;
++    stores.refreshTokens.rotate = () => Promise.reject(new Error('session store down'));
++    const response = await post('auth.refresh', { refreshToken });
++    expect(response.status).toBe(500);
++    expect(response.headers.getSetCookie()).toEqual([]);
++    stores.refreshTokens.rotate = rotate;
++    await renewed(await post('auth.refresh', { refreshToken }));
++  });
++
++  it('거절할 세션의 폐기가 잠깐 실패해도 폐기한 뒤 401로 답한다', async () => {
++    const { stores, get, post, refreshToken } = await failing('revoke', 2);
++    const cutoff = jest.spyOn(stores.users, 'getSessionCutoff').mockResolvedValue({ exists: false, validAfterSeconds: null });
++    expect((await post('auth.refresh', { refreshToken })).status).toBe(401);
++    cutoff.mockRestore();
++    expect((await get(CURRENT_USER)).status).toBe(401);
++  });
++
++  it('재사용으로 거절한 갱신은 다시 묻지 않고 한 번만 알린다', async () => {
++    const { stores, post, refreshToken, reused } = await failing('rotate', 0);
++    const next = await renewed(await post('auth.refresh', { refreshToken }));
++    await renewed(await post('auth.refresh', { refreshToken: next.refreshToken }));
++    const rotate = jest.mocked(stores.refreshTokens.rotate);
++    rotate.mockClear();
++    expect((await post('auth.refresh', { refreshToken })).status).toBe(401);
++    expect(rotate).toHaveBeenCalledTimes(1);
++    expect(reused()).toBe(1);
++  });
++});
++
+ describe('세션을 확인하는 요청 (T307)', () => {
+   async function counted() {
+     const context = await open();
