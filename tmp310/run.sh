@@ -8,6 +8,13 @@ bff() { local dir=$1 log=$2; shift 2
 stop() { pkill -f src/index.ts; pkill -f server/index.mjs; sleep 1; }
 git fetch -q --depth=1 origin a22bf1507e69047b6f812096dfbe50cb63305afb && git worktree add -q /tmp/old FETCH_HEAD && (cd /tmp/old && bun install --frozen-lockfile > /dev/null 2>&1)
 case $1 in
+recheck-blip) git apply tmp310/recheck.diff || exit 1; cp tmp310/blip.test.ts apps/web/src/blip.test.ts; flush; bff $root /tmp/b.log BFF_RATE_LIMIT_TRPC_ANON=100000
+  (cd apps/web && BFF_INTERNAL_URL=http://localhost:3002 LABEL='한 번 더 확인' bunx vitest run src/blip.test.ts 2>&1 | grep -E 'FAIL|Error:|Tests'); cat /tmp/blip.txt ;;
+recheck-chrome) git apply tmp310/recheck.diff && git apply tmp310/309-on-pr.diff || exit 1
+  (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
+  for hosts in 'localhost localhost' 'app.tooday.test api.tooday.test'; do set -- $hosts; flush; bff $root /tmp/bff-c.log BFF_ALLOWED_ORIGINS=http://$1:3000
+    (cd apps/web/.output && PORT=3000 BFF_PUBLIC_URL=http://$2:3002 BFF_INTERNAL_URL=http://localhost:3002 exec node server/index.mjs > /tmp/web.log 2>&1) & sleep 3
+    timeout 300 bun tmp310/screens.ts http://$1:3000 http://$2:3002 "한 번 더 확인 $1" || echo FAILED; docker unpause $(docker ps -aq --filter publish=6379) 2> /dev/null; stop; done ;;
 blip)
   for v in old new; do d=$root; [ $v = old ] && d=/tmp/old
     cp tmp310/blip.test.ts $d/apps/web/src/blip.test.ts

@@ -1,0 +1,15 @@
+--- a/apps/bff/src/modules/auth/session-liveness.ts
++++ b/apps/bff/src/modules/auth/session-liveness.ts
+@@ -39,10 +39,8 @@
+   warnThrottled,
+ }: SessionLivenessDeps & { claims: AccessTokenClaims }): Promise<SessionCheck> {
+   try {
+-    const [live, cutoff] = await Promise.all([
+-      refreshTokens.isSessionLive(claims.sessionId),
+-      users.getSessionCutoff(claims.userId),
+-    ]);
++    const read = () => Promise.all([refreshTokens.isSessionLive(claims.sessionId), users.getSessionCutoff(claims.userId)]);
++    const [live, cutoff] = await read().catch(read);
+     const valid = live && cutoff.exists && !isIssuedBeforeCutoff(claims.iat, cutoff.validAfterSeconds);
+     return valid ? { status: 'live', claims } : { status: 'rejected' };
+   } catch (error) {
