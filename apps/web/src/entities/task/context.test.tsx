@@ -18,8 +18,8 @@ const inputs: { [K in CommandName]: CommandInput<Commands[K]> } = {
   moveTaskToDate: { taskId, date: '2026-09-17' },
   moveTaskToProject: { taskId, projectId: null },
   rescheduleTask: { taskId, startAt: '10:00', durationMin: 60 },
-  createTask: draft,
-  createProject: { name: '새 프로젝트', color: 'mint' },
+  createTask: { ...draft, id: 't2' },
+  createProject: { id: 'p2', name: '새 프로젝트', color: 'mint' },
   deleteTask: { taskId },
 };
 const names = Object.keys(inputs) as CommandName[];

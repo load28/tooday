@@ -675,6 +675,7 @@ describe('공용 Task 데이터', () => {
     const data = make(remote.transport, { gcTime: 100 });
     await data.preload(week);
     const mutation = data.commands.createTask({
+      id: 't2',
       projectId: null,
       title: '새 일',
       date: '2026-09-16',
@@ -932,7 +933,7 @@ describe('프로젝트 집계', () => {
     await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
     const { unsubscribe } = watchSummaries(data);
     try {
-      const created = await data.commands.createProject({ name: '새 프로젝트', color: 'mint' });
+      const created = await data.commands.createProject({ id: 'p2', name: '새 프로젝트', color: 'mint' });
       await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(2));
       remote.transport.changes = vi.fn(async () => ({
         tasks: [],
