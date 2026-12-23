@@ -1,0 +1,966 @@
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index 30fcba3..74cec5f 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -57,14 +57,15 @@ async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<A
+     db,
+     idleTtlMs: config.refreshIdleTtlMs,
+     absoluteTtlMs: config.refreshAbsoluteTtlMs,
++    reuseGraceMs: config.refreshReuseGraceMs,
+   });
+   const app = testApp({
+     config,
+     users: new SqlUserStore(db),
+     userReader: new SqlUserReader(db),
+     refreshTokens,
+-    tasks: new SqlTaskStore(db),
+-    projects: new SqlProjectStore(db),
++    tasks: new SqlTaskStore(db, config.quotas.tasksPerUser),
++    projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
+     taskSync: new SqlTaskSyncReader(db),
+     ...deps,
+   });
+@@ -1742,7 +1743,7 @@ describe('계정 보호 (T051 D)', () => {
+     });
+ 
+     it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
+-      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
++      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
+       const { app, config } = setup({}, { refreshTokens });
+       const device = await signup(app);
+       const profile = await unwrapTrpcData({
+diff --git a/apps/bff/src/change-password.test.ts b/apps/bff/src/change-password.test.ts
+index 6597ea7..86542aa 100644
+--- a/apps/bff/src/change-password.test.ts
++++ b/apps/bff/src/change-password.test.ts
+@@ -48,6 +48,7 @@ async function cluster() {
+       redis,
+       idleTtlMs: config.refreshIdleTtlMs,
+       absoluteTtlMs: config.refreshAbsoluteTtlMs,
++      reuseGraceMs: config.refreshReuseGraceMs,
+     });
+     const hasher: PasswordHasher = { ...unboundedPasswordHasher };
+     const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, hasher), cutoffCache, { logger, writeRetryDelaysMs: [] });
+@@ -384,7 +385,7 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요
+     const { mine, other } = await twoDevices({ a, b });
+     const oldVersion = await storedPasswordVersion();
+     const task = { title: '남아야 할 일', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 };
+-    await new SqlTaskStore(db).create({ userId, ...task });
++    await new SqlTaskStore(db, config.quotas.tasksPerUser).create({ userId, ...task });
+     const { late } = await overlapping(
+       holdHasher(a, 'verify'),
+       () => a.deleteAccount(mine),
+diff --git a/apps/bff/src/modules/auth/access-token.test.ts b/apps/bff/src/modules/auth/access-token.test.ts
+index bdd0ae4..9b5c214 100644
+--- a/apps/bff/src/modules/auth/access-token.test.ts
++++ b/apps/bff/src/modules/auth/access-token.test.ts
+@@ -5,30 +5,30 @@ const CLAIMS = { userId: '00000000-0000-0000-0000-000000000001', sessionId: '000
+ 
+ describe('createAccessTokenService', () => {
+   it('서명한 토큰을 검증하면 클레임(userId+sid)을 돌려준다', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', ttlMs: 60_000 });
++    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
+     const token = await service.sign(CLAIMS);
+     expect(token.split('.')).toHaveLength(3); // JWT 형태
+     expect(await service.verify(token)).toMatchObject(CLAIMS);
+   });
+ 
+   it('만료된 토큰은 null', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', ttlMs: -60_000 });
++    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: -60_000 });
+     expect(await service.verify(await service.sign(CLAIMS))).toBeNull();
+   });
+ 
+   it('다른 시크릿으로 서명된 토큰은 null (변조 방지)', async () => {
+-    const signer = createAccessTokenService({ secret: 'secret-a', ttlMs: 60_000 });
+-    const verifier = createAccessTokenService({ secret: 'secret-b', ttlMs: 60_000 });
++    const signer = createAccessTokenService({ secret: 'secret-a', previousSecret: null, ttlMs: 60_000 });
++    const verifier = createAccessTokenService({ secret: 'secret-b', previousSecret: null, ttlMs: 60_000 });
+     expect(await verifier.verify(await signer.sign(CLAIMS))).toBeNull();
+   });
+ 
+   it('토큰이 아닌 문자열은 null', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', ttlMs: 60_000 });
++    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
+     expect(await service.verify('not-a-jwt')).toBeNull();
+   });
+ 
+   it('서명한 토큰에 iat(초)를 넣고 검증으로 돌려준다', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', ttlMs: 60_000 });
++    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
+     const before = Math.floor(Date.now() / 1000);
+     const claims = await service.verify(await service.sign(CLAIMS));
+     const after = Math.floor(Date.now() / 1000);
+@@ -36,30 +36,35 @@ describe('createAccessTokenService', () => {
+     expect(claims?.iat).toBeLessThanOrEqual(after);
+   });
+ 
++  it('이전 키를 빠뜨리면 타입 오류다 — 없으면 null이라고 쓴다', () => {
++    // @ts-expect-error
++    expect(createAccessTokenService({ secret: 'secret', ttlMs: 60_000 })).toBeDefined();
++  });
++
+   describe('키 회전 (T051 D) — 이전 키는 검증에만', () => {
+     it('이전 키로 서명된 토큰은 회전 중 검증 통과, 이전 키를 빼면 실패', async () => {
+-      const oldService = createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 });
++      const oldService = createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: 60_000 });
+       const tokenFromOldKey = await oldService.sign(CLAIMS);
+ 
+       const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+       expect(await rotating.verify(tokenFromOldKey)).toMatchObject(CLAIMS);
+ 
+-      const afterRotation = createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 });
++      const afterRotation = createAccessTokenService({ secret: 'new-secret', previousSecret: null, ttlMs: 60_000 });
+       expect(await afterRotation.verify(tokenFromOldKey)).toBeNull();
+     });
+ 
+     it('서명은 항상 현재 키 — 이전 키만 아는 검증기는 새 토큰을 거부한다', async () => {
+       const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+       const fresh = await rotating.sign(CLAIMS);
+-      expect(await createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 }).verify(fresh)).toMatchObject(CLAIMS);
+-      expect(await createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 }).verify(fresh)).toBeNull();
++      expect(await createAccessTokenService({ secret: 'new-secret', previousSecret: null, ttlMs: 60_000 }).verify(fresh)).toMatchObject(CLAIMS);
++      expect(await createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: 60_000 }).verify(fresh)).toBeNull();
+     });
+ 
+     it('이전 키로도 만료 토큰은 거부, 어느 키와도 안 맞으면 거부', async () => {
+-      const expiredOld = await createAccessTokenService({ secret: 'old-secret', ttlMs: -60_000 }).sign(CLAIMS);
++      const expiredOld = await createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: -60_000 }).sign(CLAIMS);
+       const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
+       expect(await rotating.verify(expiredOld)).toBeNull();
+-      const foreign = await createAccessTokenService({ secret: 'other-secret', ttlMs: 60_000 }).sign(CLAIMS);
++      const foreign = await createAccessTokenService({ secret: 'other-secret', previousSecret: null, ttlMs: 60_000 }).sign(CLAIMS);
+       expect(await rotating.verify(foreign)).toBeNull();
+     });
+   });
+@@ -69,23 +74,23 @@ describe('createAccessTokenService', () => {
+     const at = (ms: number) => () => ms;
+ 
+     it('시계가 몇 초 앞선 Pod가 발급한 토큰도 받아들인다', async () => {
+-      const podA = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 2_000) });
+-      const podB = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
++      const podA = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 2_000) });
++      const podB = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
+       const token = await podA.sign({ userId: 'u1', sessionId: 's1' });
+       expect(await podB.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
+     });
+ 
+     it('허용 오차보다 먼 미래에 발급된 토큰은 거절한다', async () => {
+-      const future = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 30_000) });
+-      const present = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
++      const future = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 30_000) });
++      const present = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
+       expect(await present.verify(await future.sign({ userId: 'u1', sessionId: 's1' }))).toBeNull();
+     });
+ 
+     it('만료는 오차 안이면 받아들이고, 오차를 넘으면 거절한다', async () => {
+-      const signer = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0) });
++      const signer = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
+       const token = await signer.sign({ userId: 'u1', sessionId: 's1' });
+-      const slightlyLate = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 62_000) });
+-      const late = createAccessTokenService({ secret: 's', ttlMs: 60_000, now: at(T0 + 70_000) });
++      const slightlyLate = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 62_000) });
++      const late = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 70_000) });
+       expect(await slightlyLate.verify(token)).not.toBeNull();
+       expect(await late.verify(token)).toBeNull();
+     });
+diff --git a/apps/bff/src/modules/auth/access-token.ts b/apps/bff/src/modules/auth/access-token.ts
+index 6f306ba..48aea68 100644
+--- a/apps/bff/src/modules/auth/access-token.ts
++++ b/apps/bff/src/modules/auth/access-token.ts
+@@ -35,13 +35,13 @@ export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
+  */
+ export function createAccessTokenService({
+   secret,
+-  previousSecret = null,
++  previousSecret,
+   ttlMs,
+   clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
+   now = () => Date.now(),
+ }: {
+   secret: string;
+-  previousSecret?: string | null;
++  previousSecret: string | null;
+   ttlMs: number;
+   /** T064: 시계 오차 허용(초) */
+   clockSkewSeconds?: number;
+diff --git a/apps/bff/src/modules/auth/adapters/adapters.test.ts b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+index 05381b9..cc8d1a5 100644
+--- a/apps/bff/src/modules/auth/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+@@ -29,7 +29,7 @@ interface Implementation {
+ const IMPLEMENTATIONS: Implementation[] = [
+   {
+     name: 'memory',
+-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
++    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs = 0, hasher }) => {
+       const users = new InMemoryUserStore(hasher);
+       return {
+         users,
+@@ -40,7 +40,7 @@ const IMPLEMENTATIONS: Implementation[] = [
+   },
+   {
+     name: 'sql(postgres)',
+-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
++    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs = 0, hasher }) => {
+       const db = await testDatabase();
+       return {
+         users: new SqlUserStore(db, hasher),
+@@ -54,7 +54,7 @@ const IMPLEMENTATIONS: Implementation[] = [
+ const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
+ const SIGNUP_KEY = crypto.randomUUID();
+ const OTHER_SIGNUP_KEY = crypto.randomUUID();
+-const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
++const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+ const NEW_PASSWORD = 'new-password-1';
+ const THIRD_PASSWORD = 'new-password-2';
+ const MISSING_ID = '00000000-0000-7000-8000-0000000000ff';
+diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
+index 9bffda9..b2fb0b4 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.test.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
+@@ -16,7 +16,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+         return ['missing', '', ''];
+       },
+     };
+-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
+     expect(await store.rotate('token')).toBeNull();
+     expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
+   });
+@@ -33,7 +33,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+         return 1;
+       },
+     };
+-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
+     await store.revoke('token');
+     expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
+   });
+@@ -45,7 +45,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+         return ['0', []];
+       },
+     };
+-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
+     await store.revokeAll();
+     expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*']);
+   });
+@@ -62,7 +62,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+   const make = ({
+     idleTtlMs,
+     absoluteTtlMs,
+-    reuseGraceMs,
++    reuseGraceMs = 0,
+   }: {
+     idleTtlMs: number;
+     absoluteTtlMs: number;
+@@ -229,8 +229,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+       redis,
+       idleTtlMs: 60_000,
+       absoluteTtlMs: 120_000,
++      reuseGraceMs: 0,
+       onAfterReadUserSessions: async () => {
+-        concurrent = await new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
++        concurrent = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+       },
+     });
+ 
+diff --git a/apps/bff/src/modules/auth/adapters/redis.ts b/apps/bff/src/modules/auth/adapters/redis.ts
+index c820f87..de3e25a 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.ts
+@@ -93,9 +93,6 @@ if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', us
+ return { 'rotated', raw, tostring(px) }
+ `);
+ 
+-/** T063: 동시 갱신 유예 기본값(ms). 같은 브라우저의 두 탭이 거의 동시에 회전해도 세션을 폐기하지 않는다. */
+-export const DEFAULT_REFRESH_REUSE_GRACE_MS = 20_000;
+-
+ const TOKEN_PREFIX = 'refresh:';
+ const SESSION_PREFIX = 'session:';
+ /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
+@@ -126,14 +123,14 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+     redis,
+     idleTtlMs,
+     absoluteTtlMs,
+-    reuseGraceMs = 0,
++    reuseGraceMs,
+     onAfterReadUserSessions,
+   }: {
+     redis: RedisClient;
+     idleTtlMs: number;
+     absoluteTtlMs: number;
+-    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
+-    reuseGraceMs?: number;
++    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
++    reuseGraceMs: number;
+     onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
+   }) {
+     this.redis = redis;
+diff --git a/apps/bff/src/modules/auth/adapters/sql.test.ts b/apps/bff/src/modules/auth/adapters/sql.test.ts
+index d312700..3c4c851 100644
+--- a/apps/bff/src/modules/auth/adapters/sql.test.ts
++++ b/apps/bff/src/modules/auth/adapters/sql.test.ts
+@@ -13,7 +13,7 @@ import {
+ } from '#bff/platform/db/testing';
+ import { newId } from '#bff/platform/ids';
+ 
+-const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
++const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+ 
+ describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
+   it('회전이 새 토큰을 쓰는 도중에 전체 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {
+diff --git a/apps/bff/src/modules/auth/adapters/sql.ts b/apps/bff/src/modules/auth/adapters/sql.ts
+index 2ca42a2..4db9263 100644
+--- a/apps/bff/src/modules/auth/adapters/sql.ts
++++ b/apps/bff/src/modules/auth/adapters/sql.ts
+@@ -181,13 +181,13 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
+     db,
+     idleTtlMs,
+     absoluteTtlMs,
+-    reuseGraceMs = 0,
++    reuseGraceMs,
+   }: {
+     db: Kysely<DatabaseSchema>;
+     idleTtlMs: number;
+     absoluteTtlMs: number;
+-    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
+-    reuseGraceMs?: number;
++    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
++    reuseGraceMs: number;
+   }) {
+     this.db = db;
+     this.idleTtlMs = idleTtlMs;
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.test.ts b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+index 37117f2..683c1d1 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+@@ -6,7 +6,7 @@ import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+ import { testDatabase } from '#bff/platform/db/testing';
+ 
+ describe('createRefreshTokenStore — 백엔드 선택', () => {
+-  const base = async () => ({ db: await testDatabase(), idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
++  const base = async () => ({ db: await testDatabase(), idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
+ 
+   it('Redis 클라이언트가 있으면 Redis 백엔드 + 스윕 불필요', async () => {
+     // RedisClient는 첫 명령 전까지 접속하지 않으므로 서버 없이 구성만 검증한다.
+@@ -24,4 +24,12 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
+     expect(bundle.expiredTokenCleanerOn).toBeFunction();
+     expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
+   });
++
++  it('동시 갱신 유예를 빠뜨리면 타입 오류다', async () => {
++    const { db, idleTtlMs, absoluteTtlMs } = await base();
++    // @ts-expect-error
++    expect(createRefreshTokenStore({ redis: null, db, idleTtlMs, absoluteTtlMs })).toBeDefined();
++    // @ts-expect-error
++    expect(new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs })).toBeDefined();
++  });
+ });
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.ts b/apps/bff/src/modules/auth/refresh-token-store.ts
+index 99ad8dd..9195035 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.ts
+@@ -1,6 +1,6 @@
+ import type { RedisClient } from 'bun';
+ import type { Kysely } from 'kysely';
+-import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
++import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+ import type { ExpiredTokenCleaner, RefreshTokenStore } from '#bff/modules/auth/ports';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+@@ -25,7 +25,7 @@ export interface CreateRefreshTokenStoreDeps {
+   idleTtlMs: number;
+   absoluteTtlMs: number;
+   /** T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 세션을 폐기하지 않는다. */
+-  reuseGraceMs?: number;
++  reuseGraceMs: number;
+ }
+ 
+ /**
+@@ -37,7 +37,7 @@ export function createRefreshTokenStore({
+   db,
+   idleTtlMs,
+   absoluteTtlMs,
+-  reuseGraceMs = DEFAULT_REFRESH_REUSE_GRACE_MS,
++  reuseGraceMs,
+ }: CreateRefreshTokenStoreDeps): RefreshTokenStoreBundle {
+   if (redis) {
+     return {
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+index f357c2c..96c9b75 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+@@ -15,10 +15,11 @@ import {
+ } from '#bff/modules/auth/session-cutoff-cache';
+ import { checkSession } from '#bff/modules/auth/session-liveness';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+-import { recordingLogger, rejectionOf } from '#bff/platform/testing';
++import { recordingLogger, rejectionOf, silentLogger } from '#bff/platform/testing';
+ 
+ const SECRET = 'test-only-not-a-secret-cutoff-cache';
+ const warnThrottled = () => {};
++const quiet = { logger: silentLogger };
+ const retryWindow = { everyMs: 0, withinMs: 0 };
+ const TTL_MS = 30_000;
+ const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
+@@ -156,10 +157,16 @@ describe('세션 cutoff 인코딩·단조 규칙', () => {
+ });
+ 
+ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
++  it('로거를 빠뜨리면 타입 오류다', () => {
++    const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
++    // @ts-expect-error
++    expect(new CachedSessionCutoffUserStore(new InMemoryUserStore(), cache, {})).toBeDefined();
++  });
++
+   it('캐시 적중이면 DB 조회 0회, 같은 인스턴스 변경은 즉시 반영된다', async () => {
+     const { db, user, verified } = await seedUser();
+     const { store, reads } = countingStore(db);
+-    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
++    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
+ 
+     expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
+     expect(reads()).toBe(1);
+@@ -178,10 +185,10 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+   it('다른 인스턴스(별도 LRU)는 TTL 안에서만 옛 값을 쓴다 — TTL이 지나면 옛 토큰 401', async () => {
+     const { db, user } = await seedUser();
+     let now = 0;
+-    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+-    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
++    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
++    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
+@@ -276,7 +283,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+     };
+     const failingDb = countingStore(db).store;
+     failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+-    const users = new CachedSessionCutoffUserStore(failingDb, broken);
++    const users = new CachedSessionCutoffUserStore(failingDb, broken, quiet);
+     await expect(users.getSessionCutoff(user.id)).rejects.toThrow('db down');
+   });
+ 
+@@ -292,7 +299,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+       },
+       set: async () => {},
+     };
+-    const users = new CachedSessionCutoffUserStore(db, slowFill);
++    const users = new CachedSessionCutoffUserStore(db, slowFill, quiet);
+     const answered = await Promise.race([users.getSessionCutoff(user.id), Bun.sleep(0).then(() => 'waited for fill')]);
+     expect(answered).toEqual(NONE);
+     expect(fills).toEqual([[user.id, NONE]]);
+@@ -367,7 +374,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+     const { store, reads } = countingStore(db);
+     const stored: ReplacedPassword = { verified: { userId: user.id, version: 'next' }, validAfterSeconds: 1_700_000_500 };
+     const replacing: UserStore = { ...store, replacePassword: async () => stored };
+-    const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
++    const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
+     expect(await users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).toEqual(stored);
+     expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
+     expect(reads()).toBe(0);
+@@ -382,7 +389,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+       fill: async () => {},
+       set: async (_id, value) => void writes.push(value),
+     };
+-    const users = new CachedSessionCutoffUserStore(db, recording);
++    const users = new CachedSessionCutoffUserStore(db, recording, quiet);
+     const stale: VerifiedPassword = { userId: user.id, version: 'stale' };
+ 
+     expect(await users.isPasswordCurrent(stale)).toBe(false);
+@@ -394,7 +401,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+   });
+ 
+   it('가입 키의 확인을 저장소에 그대로 넘긴다 (T280)', async () => {
+-    const users = new CachedSessionCutoffUserStore(new InMemoryUserStore(), new LruSessionCutoffCache({ ttlMs: TTL_MS }));
++    const users = new CachedSessionCutoffUserStore(new InMemoryUserStore(), new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
+     const input = { email: 'resume@tooday.app', password: 'old-password-1', signupKey: crypto.randomUUID() };
+     const user = await users.create({ ...input, name: '이어 가기', requestId: null });
+     expect((await users.verifySignup(input))?.user).toEqual(user);
+@@ -403,7 +410,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+ 
+   it('감사 기록에 남을 이벤트 이름과 요청 id를 바꾸지 않고 저장소에 넘긴다', async () => {
+     const db = new InMemoryUserStore();
+-    const users = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
++    const users = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
+     const user = await users.create({
+       email: 'audit@tooday.app',
+       password: 'old-password-1',
+@@ -433,7 +440,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+     const { store } = countingStore(db);
+     const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
+     const failing: UserStore = { ...store, replacePassword: () => Promise.reject(new Error('db down')) };
+-    const users = new CachedSessionCutoffUserStore(failing, cache);
++    const users = new CachedSessionCutoffUserStore(failing, cache, quiet);
+     await expect(users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).rejects.toThrow(
+       'db down',
+     );
+@@ -453,7 +460,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+         return written.promise;
+       },
+     };
+-    const users = new CachedSessionCutoffUserStore(db, heldWrite);
++    const users = new CachedSessionCutoffUserStore(db, heldWrite, quiet);
+     let returned = false;
+     const replacing = users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }).then(() => {
+       returned = true;
+@@ -499,7 +506,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 
+     const redis = await testRedis();
+     const { db, user } = await seedUser();
+     const { store, reads } = countingStore(db);
+-    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS));
++    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+ 
+     await users.getSessionCutoff(user.id);
+     await users.getSessionCutoff(user.id);
+@@ -513,11 +520,11 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 
+   it('한 인스턴스의 변경 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
+     const redis = await testRedis();
+     const { db, user } = await seedUser();
+-    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
++    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const { store: dbOfB, reads: readsOfB } = countingStore(db);
+-    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
++    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
+@@ -539,11 +546,11 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 
+   it('한 인스턴스의 비밀번호 교체 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
+     const redis = await testRedis();
+     const { db, user, verified } = await seedUser();
+-    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
++    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const { store: dbOfB, reads: readsOfB } = countingStore(db);
+-    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
++    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const start = Date.now();
+     try {
+@@ -619,7 +626,7 @@ describe('RedisSessionCutoffCache 타임아웃 (T052 v1.3)', () => {
+ 
+     const failingDb = countingStore(db).store;
+     failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
+-    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging);
++    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging, quiet);
+     await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
+   });
+ });
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache.ts b/apps/bff/src/modules/auth/session-cutoff-cache.ts
+index 6918646..bf30cfd 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache.ts
+@@ -217,13 +217,11 @@ export function createSessionCutoffCache({ redis, ttlMs }: { redis: RedisClient
+ }
+ 
+ export interface CachedSessionCutoffUserStoreOptions {
+-  logger?: Pick<Logger, 'warn' | 'error'>;
++  logger: Pick<Logger, 'warn' | 'error'>;
+   /** 테스트에서 재시도 간격을 줄이기 위한 주입점 */
+   writeRetryDelaysMs?: readonly number[];
+ }
+ 
+-const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: () => {} };
+-
+ /**
+  * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(replacePassword,
+  * setSessionsValidAfter, deleteAccount)가 실제로 바꾼 뒤에는 새 값을 단조 규칙으로 덮어쓴다. 나머지 메서드는 그대로 위임한다. (T052 C, v1.3)
+@@ -240,10 +238,10 @@ export class CachedSessionCutoffUserStore implements UserStore {
+   private readonly retryDelays: readonly number[];
+   private readonly warnThrottled: ThrottledWarn<'session_cutoff_cache_error'>;
+ 
+-  constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions = {}) {
++  constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions) {
+     this.inner = inner;
+     this.cache = cache;
+-    this.logger = options.logger ?? silentLogger;
++    this.logger = options.logger;
+     this.retryDelays = options.writeRetryDelaysMs ?? SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS;
+     this.warnThrottled = createThrottledWarn({ logger: this.logger });
+   }
+diff --git a/apps/bff/src/modules/auth/session-liveness.test.ts b/apps/bff/src/modules/auth/session-liveness.test.ts
+index 9ac9f23..021461f 100644
+--- a/apps/bff/src/modules/auth/session-liveness.test.ts
++++ b/apps/bff/src/modules/auth/session-liveness.test.ts
+@@ -22,7 +22,7 @@ async function setup() {
+   const user = await users.create(INPUT);
+   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+   const issued = await refreshTokens.issue(user.id);
+-  const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 60_000 });
++  const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 60_000 });
+   const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+   return { users, user, refreshTokens, accessTokens, issued, token };
+ }
+@@ -30,7 +30,7 @@ async function setup() {
+ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
+   it('컷오프보다 이른 iat는 세션이 살아 있어도 거부, 같은 초·이후는 통과', async () => {
+     const { users, user, refreshTokens, issued } = await setup();
+-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+     const cutoff = Math.floor(Date.now() / 1000) - 10;
+     await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: cutoff, event: 'auth_logout_all', requestId: null });
+ 
+@@ -45,7 +45,7 @@ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
+ 
+   it('iat가 없는 옛 토큰은 cutoff가 찍히면 거부(같은 초 엣지·배포 전 토큰)', async () => {
+     const { users, user, refreshTokens, issued } = await setup();
+-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+     const legacy = await sign({ sub: user.id, sid: issued.sessionId, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
+     const deps = { accessTokens, refreshTokens, users, warnThrottled, retryWindow };
+     expect(await checkSession({ token: legacy, ...deps })).toHaveProperty('status', 'live');
+diff --git a/apps/bff/src/modules/task/adapters/adapters.test.ts b/apps/bff/src/modules/task/adapters/adapters.test.ts
+index a36149f..375fc30 100644
+--- a/apps/bff/src/modules/task/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/task/adapters/adapters.test.ts
+@@ -634,7 +634,7 @@ const RACED_CREATES = [
+         })
+         .execute(),
+     create: (db: RequestDatabase, name: string) =>
+-      new SqlTaskStore(db).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
++      new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
+     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('tasks').select(['user_id as userId', 'title as name']).execute(),
+   },
+   {
+@@ -646,7 +646,7 @@ const RACED_CREATES = [
+         .values({ id: RACED_ID, user_id: USER_A, name: '먼저', color: 'blue', position: 'a0', sync_seq: 1 })
+         .execute(),
+     create: (db: RequestDatabase, name: string) =>
+-      new SqlProjectStore(db).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
++      new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
+     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('projects').select(['user_id as userId', 'name']).execute(),
+   },
+ ];
+@@ -696,11 +696,21 @@ describe.each(RACED_CREATES)('두 사용자가 같은 ID로 동시에 만들기
+   });
+ });
+ 
++describe('사용자당 상한을 빠뜨린 저장소 (sql)', () => {
++  it('타입 오류다', async () => {
++    const db = await testDatabase();
++    // @ts-expect-error
++    expect(new SqlTaskStore(db)).toBeDefined();
++    // @ts-expect-error
++    expect(new SqlProjectStore(db)).toBeDefined();
++  });
++});
++
+ describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
+   it('주인에게도 다른 사용자에게도 PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
+     const db = await testDatabase();
+     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+-    const projects = new SqlProjectStore(db);
++    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+     const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
+     await projects.create(input);
+     await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', input.id).execute();
+@@ -720,7 +730,7 @@ describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은
+   it('같은 seq의 행들은 한 페이지에 함께 오고 limit은 seq 수로 센다', async () => {
+     const db = await testDatabase();
+     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+-    const tasks = new SqlTaskStore(db);
++    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+     const taskSync = new SqlTaskSyncReader(db);
+     const a = await tasks.create(TASK_INPUT); // seq 1
+     const b = await tasks.create(TASK_INPUT); // seq 2 → 1
+@@ -740,7 +750,7 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
+   it('listOverdue는 limit개 목록과 limit 무관 전체 개수를 한 쿼리로 읽는다', async () => {
+     const db = await testDatabase();
+     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+-    const tasks = new SqlTaskStore(db);
++    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+     await tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
+     await tasks.create({ ...TASK_INPUT, date: '2026-07-02' });
+     const queries: string[] = [];
+diff --git a/apps/bff/src/modules/task/adapters/sql.ts b/apps/bff/src/modules/task/adapters/sql.ts
+index 89ff4ac..1d770e3 100644
+--- a/apps/bff/src/modules/task/adapters/sql.ts
++++ b/apps/bff/src/modules/task/adapters/sql.ts
+@@ -22,7 +22,6 @@ import type {
+   TombstonePruner,
+   UpdateTaskInput,
+ } from '#bff/modules/task/ports';
+-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+ import type { RequestDatabase } from '#bff/platform/db/postgres';
+ import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
+ import {
+@@ -165,10 +164,10 @@ class SqlProjectReader {
+ }
+ 
+ export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
+-  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C). 기본값은 스펙 값 */
++  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C) */
+   constructor(
+     protected override readonly db: RequestDatabase,
+-    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
++    private readonly quota: number,
+   ) {
+     super(db);
+   }
+@@ -316,10 +315,10 @@ export class SqlTaskReader {
+ }
+ 
+ export class SqlTaskStore extends SqlTaskReader implements TaskStore {
+-  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C). 기본값은 스펙 값 */
++  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C) */
+   constructor(
+     protected override readonly db: RequestDatabase,
+-    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
++    private readonly quota: number,
+   ) {
+     super(db);
+   }
+diff --git a/apps/bff/src/modules/task/adapters/tombstone.test.ts b/apps/bff/src/modules/task/adapters/tombstone.test.ts
+index d1d9f12..cecfad0 100644
+--- a/apps/bff/src/modules/task/adapters/tombstone.test.ts
++++ b/apps/bff/src/modules/task/adapters/tombstone.test.ts
+@@ -3,6 +3,7 @@ import { sql } from 'kysely';
+ import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+ import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
++import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+ import { testDatabase } from '#bff/platform/db/testing';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+@@ -13,8 +14,8 @@ const TASK = { projectId: null, date: '2026-11-29', startAt: '09:00', durationMi
+ async function setup() {
+   const db = await testDatabase();
+   const users = new SqlUserStore(db);
+-  const tasks = new SqlTaskStore(db);
+-  const projects = new SqlProjectStore(db);
++  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
++  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+   const reader = new SqlTaskSyncReader(db);
+   const pruner = new SqlTombstonePruner(db);
+   const user = await users.create({
+diff --git a/apps/bff/src/platform/config-secrets.test.ts b/apps/bff/src/platform/config-secrets.test.ts
+index 2e7975b..a46e2b3 100644
+--- a/apps/bff/src/platform/config-secrets.test.ts
++++ b/apps/bff/src/platform/config-secrets.test.ts
+@@ -148,7 +148,7 @@ describe('회전 연속성 — 같은 값은 현재 키로도 이전 키로도 
+     const after = loadConfig({ ...PROD_BASE, BFF_JWT_SECRET: JWT_SECRET, BFF_JWT_SECRET_PREVIOUS: KEY_BODY });
+     expect(after.jwtSecretPrevious).toBe(before.jwtSecret);
+ 
+-    const token = await createAccessTokenService({ secret: before.jwtSecret, ttlMs: 60_000 }).sign({
++    const token = await createAccessTokenService({ secret: before.jwtSecret, previousSecret: null, ttlMs: 60_000 }).sign({
+       userId: 'u1',
+       sessionId: 's1',
+     });
+diff --git a/apps/bff/src/platform/config/secrets.ts b/apps/bff/src/platform/config/secrets.ts
+index 851160b..baf1379 100644
+--- a/apps/bff/src/platform/config/secrets.ts
++++ b/apps/bff/src/platform/config/secrets.ts
+@@ -4,8 +4,8 @@ import { type Env, readSecret } from '#bff/platform/env';
+ export interface SecretsConfig {
+   /** 액세스 JWT 서명 시크릿(HS256). 프로덕션에서는 필수. */
+   jwtSecret: string;
+-  /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null/생략. */
+-  jwtSecretPrevious?: string | null;
++  /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null. */
++  jwtSecretPrevious: string | null;
+   /** 이메일 HMAC 시크릿(로그인 한도 키·보안 로그 emailHash). JWT 시크릿과 분리(스펙 v1.5). */
+   emailHashSecret: string;
+ }
+diff --git a/apps/bff/src/platform/config/session.ts b/apps/bff/src/platform/config/session.ts
+index 78dbb8b..f4e890a 100644
+--- a/apps/bff/src/platform/config/session.ts
++++ b/apps/bff/src/platform/config/session.ts
+@@ -14,9 +14,9 @@ export interface SessionConfig {
+   refreshAbsoluteTtlMs: number;
+   /**
+    * T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절).
+-   * 같은 브라우저의 여러 탭·롤링 배포 뒤 재접속이 동시에 갱신해도 로그아웃되지 않게 한다. 생략하면 저장소 기본값(20초).
++   * 같은 브라우저의 여러 탭·롤링 배포 뒤 재접속이 동시에 갱신해도 로그아웃되지 않게 한다.
+    */
+-  refreshReuseGraceMs?: number;
++  refreshReuseGraceMs: number;
+   /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
+   sessionCutoffCacheTtlMs: number;
+   sessionCheckRetry: ReadRetryWindow;
+diff --git a/apps/bff/src/platform/config/testing.ts b/apps/bff/src/platform/config/testing.ts
+index 5cd8e0b..f87df9f 100644
+--- a/apps/bff/src/platform/config/testing.ts
++++ b/apps/bff/src/platform/config/testing.ts
+@@ -25,10 +25,12 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
+     sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+     sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
+     jwtSecret: 'test-only-not-a-secret-jwt',
++    jwtSecretPrevious: null,
+     emailHashSecret: 'test-only-not-a-secret-email-hash',
+     accessTtlMs: 60_000,
+     refreshIdleTtlMs: 60_000,
+     refreshAbsoluteTtlMs: 120_000,
++    refreshReuseGraceMs: 0,
+     databaseUrl: '',
+     pgPoolSize: 1,
+     redisUrl: null,
+diff --git a/apps/bff/src/platform/db/user-write-turns.test.ts b/apps/bff/src/platform/db/user-write-turns.test.ts
+index 30db9aa..ff87743 100644
+--- a/apps/bff/src/platform/db/user-write-turns.test.ts
++++ b/apps/bff/src/platform/db/user-write-turns.test.ts
+@@ -1,6 +1,7 @@
+ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+ import { type Kysely, sql } from 'kysely';
+ import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
++import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+ import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ import { ownerDatabase, pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
+@@ -42,9 +43,9 @@ describe('createPostgresDatabase가 여는 줄', () => {
+   it('줄이 없는 마이그레이션 DB는 저장소에 넘길 수 없다', async () => {
+     const db = createPostgresMigrationDatabase({ url: pgAppTestUrl, timeouts: TIMEOUTS, logger: silentLogger });
+     // @ts-expect-error
+-    expect(() => new SqlTaskStore(db)).not.toThrow();
++    expect(() => new SqlTaskStore(db, 1)).not.toThrow();
+     // @ts-expect-error
+-    expect(() => new SqlProjectStore(db)).not.toThrow();
++    expect(() => new SqlProjectStore(db, 1)).not.toThrow();
+     await db.destroy();
+   });
+ });
+@@ -52,7 +53,7 @@ describe('createPostgresDatabase가 여는 줄', () => {
+ describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
+   const pools: Kysely<DatabaseSchema>[] = [];
+ 
+-  function openPod(quota?: number) {
++  function openPod(quota = DEFAULT_USER_QUOTAS.tasksPerUser) {
+     const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts: TIMEOUTS, logger: silentLogger });
+     pools.push(db);
+     return { tasks: new SqlTaskStore(db, quota), projects: new SqlProjectStore(db, quota) };
+diff --git a/apps/bff/src/platform/rate-limit/create.test.ts b/apps/bff/src/platform/rate-limit/create.test.ts
+index cf1d1b1..60c85f9 100644
+--- a/apps/bff/src/platform/rate-limit/create.test.ts
++++ b/apps/bff/src/platform/rate-limit/create.test.ts
+@@ -8,7 +8,7 @@ const silent = { warn() {} };
+ 
+ describe('createRateLimiters (T179)', () => {
+   it('Redis 연결이 없으면 두 모드 모두 같은 메모리 리미터다', () => {
+-    const { limiters, backend } = createRateLimiters({ redis: null, logger: silent });
++    const { limiters, backend } = createRateLimiters({ redis: null, logger: silent, expectedReplicas: 1 });
+     expect(backend).toBe('memory');
+     expect(limiters.memory).toBeInstanceOf(MemoryRateLimiter);
+     expect(limiters.open).toBe(limiters.memory);
+@@ -16,10 +16,22 @@ describe('createRateLimiters (T179)', () => {
+ 
+   it.skipIf(!redisTestUrl)('받은 Redis 연결로 센다 — 연결을 따로 열지 않는다', async () => {
+     const redis = await testRedis();
+-    const { limiters, backend } = createRateLimiters({ redis, logger: silent });
++    const { limiters, backend } = createRateLimiters({ redis, logger: silent, expectedReplicas: 1 });
+     expect(backend).toBe('redis');
+     await limiters.memory.hit('t179', 5, 60_000);
+     await limiters.open.hit('t179', 5, 60_000);
+     expect(await redis.send('GET', [`${RATE_LIMIT_KEY_PREFIX}t179`])).toBe('2');
+   });
++
++  it('Redis가 멈추면 예상 Pod 수로 나눈 한도로 센다', async () => {
++    const down = { send: () => Promise.reject(new Error('ECONNREFUSED')) };
++    const { limiters } = createRateLimiters({ redis: down, logger: silent, expectedReplicas: 3 });
++    for (let i = 0; i < 3; i += 1) expect((await limiters.memory.hit('loginIp:1.1.1.1', 10, 60_000)).allowed).toBe(true);
++    expect((await limiters.memory.hit('loginIp:1.1.1.1', 10, 60_000)).allowed).toBe(false);
++  });
++
++  it('예상 Pod 수를 빠뜨리면 타입 오류다', () => {
++    // @ts-expect-error
++    expect(createRateLimiters({ redis: null, logger: silent })).toBeDefined();
++  });
+ });
+diff --git a/apps/bff/src/platform/rate-limit/create.ts b/apps/bff/src/platform/rate-limit/create.ts
+index 21d8354..741308f 100644
+--- a/apps/bff/src/platform/rate-limit/create.ts
++++ b/apps/bff/src/platform/rate-limit/create.ts
+@@ -40,12 +40,12 @@ export interface RateLimitersBundle {
+ export function createRateLimiters({
+   redis,
+   logger,
+-  expectedReplicas = 1,
++  expectedReplicas,
+ }: {
+   redis: Pick<RedisClient, 'send'> | null;
+   logger: Pick<Logger, 'warn'>;
+   /** T065: Redis 장애 때 메모리 대체 한도를 나눌 예상 Pod 수 */
+-  expectedReplicas?: number;
++  expectedReplicas: number;
+ }): RateLimitersBundle {
+   if (!redis) {
+     const memory = new MemoryRateLimiter();
+diff --git a/apps/bff/src/platform/rate-limit/failover.test.ts b/apps/bff/src/platform/rate-limit/failover.test.ts
+index 6bf7ffe..50a0d4c 100644
+--- a/apps/bff/src/platform/rate-limit/failover.test.ts
++++ b/apps/bff/src/platform/rate-limit/failover.test.ts
+@@ -92,7 +92,7 @@ describe('throttleBackendErrorLog — 경고 로그 1분 1회', () => {
+   it('memory·open 두 리미터는 경고 창 하나를 같이 쓴다 — 원인이 같은 Redis라 1분에 한 줄', async () => {
+     const { lines, logger } = recordingLogger();
+     const down = { send: () => Promise.reject(new Error('ECONNREFUSED')) };
+-    const { limiters } = createRateLimiters({ redis: down, logger });
++    const { limiters } = createRateLimiters({ redis: down, logger, expectedReplicas: 1 });
+     expect((await limiters.memory.hit('loginIp:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+     expect((await limiters.open.hit('trpcAnon:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+     expect(lines).toEqual([
+diff --git a/apps/bff/src/revoke-user-sessions.test.ts b/apps/bff/src/revoke-user-sessions.test.ts
+index 103af91..4a9587c 100644
+--- a/apps/bff/src/revoke-user-sessions.test.ts
++++ b/apps/bff/src/revoke-user-sessions.test.ts
+@@ -10,7 +10,7 @@ import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
+ import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ 
+-const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
++const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+ 
+ const ID_SPELLINGS = [
+   { spelling: '저장된 글자 그대로', spell: (id: string) => id },
+diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
+index 79f8ee6..d2132d6 100644
+--- a/apps/bff/src/session-store-outage.test.ts
++++ b/apps/bff/src/session-store-outage.test.ts
+@@ -220,7 +220,7 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
+     });
+     const unreachable = {
+       Redis: () => {
+-        const sessions = new RedisRefreshTokenStore({ redis, idleTtlMs: 1000, absoluteTtlMs: 1000 });
++        const sessions = new RedisRefreshTokenStore({ redis, idleTtlMs: 1000, absoluteTtlMs: 1000, reuseGraceMs: 0 });
+         stores.refreshTokens.isSessionLive = (id) => sessions.isSessionLive(id);
+       },
+       PostgreSQL: () => {
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index ca3898a..f5d77ca 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -40,7 +40,11 @@ export function testApp(deps: TestAppDeps) {
+   const { config } = deps;
+   const limiter = new MemoryRateLimiter();
+   return createApp({
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
++    accessTokens: createAccessTokenService({
++      secret: config.jwtSecret,
++      previousSecret: config.jwtSecretPrevious,
++      ttlMs: config.accessTtlMs,
++    }),
+     sync: new InMemorySyncBroker(),
+     rateLimiters: { memory: limiter, open: limiter },
+     logger: silentLogger,
+diff --git a/docs/conventions/type-safety.md b/docs/conventions/type-safety.md
+index 49d7d41..23523d5 100644
+--- a/docs/conventions/type-safety.md
++++ b/docs/conventions/type-safety.md
+@@ -12,6 +12,9 @@
+   같은 넓은 타입으로 좁은 계약을 뭉개지 않는다. 캐스팅이 필요해 보이면 설계를 의심한다.
+ - **문자열보다 리터럴/브랜드**: 허용값이 정해진 곳은 `string`이 아니라 리터럴 유니온,
+   `satisfies`, 브랜드 타입으로 선언해 오타가 컴파일 에러가 되게 한다.
++- **설정의 기본값은 설정에만 둔다**: 환경 변수에서 읽어 넘기는 값과 로거를 받는 인자에는 기본값을 두지 않는다.
++  받는 쪽에도 기본값이 있으면, 조립하는 곳이 한 줄을 빠뜨려도 운영자가 바꾼 설정이 조용히 무시된다.
++  없을 수 있는 값은 생략이 아니라 `null`로 넘긴다.
+ 
+ ## 코드베이스의 실례
+ 

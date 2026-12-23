@@ -23,7 +23,10 @@ function open(delayMs: number) {
   const rpc = createTRPCClient<AppRouter>({ links: [httpLink({ url: `${api}/trpc`, headers: { authorization: `Bearer ${accessToken}` }, fetch: async (input, init) => {
     const aggregate = /task\.(insights|projects)/.test(String(input));
     if (aggregate) { stats.sent++; stats.now++; stats.most = Math.max(stats.most, stats.now); }
-    try { await sleep(delayMs / 2); const answer = await fetch(input as string, init as RequestInit); const body = await answer.text(); await sleep(delayMs / 2); return new Response(body, answer); } finally { if (aggregate) stats.now--; }
+    const { signal, ...rest } = (init ?? {}) as RequestInit;
+    const travel = (async () => { await sleep(delayMs / 2); const answer = await fetch(input as string, rest); const body = await answer.text(); await sleep(delayMs / 2); return new Response(body, answer); })();
+    const aborted = new Promise<never>((_, reject) => { if (signal?.aborted) reject(signal.reason); signal?.addEventListener('abort', () => reject(signal.reason)); });
+    try { return await Promise.race([travel, aborted]); } finally { if (aggregate) stats.now--; }
   } })] });
   const cache = createTaskServerCache(user.id, {
     snapshot: (scope, signal) => rpc.task.snapshot.query(scope, { signal }), changes: (request, signal) => rpc.task.changes.query(request, { signal }),
@@ -32,7 +35,8 @@ function open(delayMs: number) {
   }, { realtime: false });
   return { cache, stats, rpc };
 }
-for (const delayMs of [0, 100]) for (const [saves, gapMs] of [[1, 0], [30, 0], [30, 50], [20, 300]] as const) {
+const bffReads = async () => { await sleep(300); return (await Bun.file('/tmp/bff.log').text()).split('\n').filter((l) => /"path":"\/trpc\/task\.(insights|projects)"/.test(l)).map((l) => JSON.parse(l).durationMs as number); };
+for (const delayMs of [0, 100, 300]) for (const [saves, gapMs] of [[1, 0], [5, 150], [30, 0], [20, 300]] as const) {
   const { cache, stats } = open(delayMs);
   await cache.preload({ kind: 'range', from: day(-30), to: day(0) }); await cache.preloadSummaries();
   const insights = new QueryObserver(cache.insights.client, cache.insights.options({ today: day(0), days: 28 })); insights.subscribe(() => {});
@@ -41,12 +45,13 @@ for (const delayMs of [0, 100]) for (const [saves, gapMs] of [[1, 0], [30, 0], [
   await sleep(300);
   const done = () => insights.getCurrentResult().data!.summary.doneCount; const total = () => [...summary.values()].reduce((sum, row) => sum + row.doneCount, 0);
   const goal = done() + saves, goalTotal = total() + saves; const targets = [...cache.tasks.values()].filter((t) => t.status === 'todo' && t.date < day(0) && t.date > day(-25)).slice(0, saves);
-  stats.sent = 0; stats.most = 0; changes = 0; const from = performance.now(); let first = 0; const start = done(); const watch = setInterval(() => { if (!first && done() !== start) first = performance.now() - from; }, 2);
+  const before = (await bffReads()).length; stats.sent = 0; stats.most = 0; changes = 0; const from = performance.now(); let first = 0; const start = done(); const watch = setInterval(() => { if (!first && done() !== start) first = performance.now() - from; }, 2);
   await Promise.all(targets.map(async ({ id }, i) => { await sleep(i * gapMs); await cache.commands.setTaskStatus({ taskId: id, status: 'done' }); }));
   const saved = performance.now() - from;
   while ((done() !== goal || total() !== goalTotal) && performance.now() - from < 20000) await sleep(2);
   const shown = performance.now() - from; clearInterval(watch); await sleep(400);
-  console.log(`왕복 +${delayMs}ms 저장 ${saves}번(${gapMs}ms 간격): 집계 요청 ${stats.sent}, 함께 떠 있던 것 많아야 ${stats.most}, 첫 새 값 ${first.toFixed(0)}ms, 저장 끝 ${saved.toFixed(0)}ms, 마지막 값 ${shown.toFixed(0)}ms (저장 뒤 ${(shown - saved).toFixed(0)}ms)${done() === goal ? '' : ' 값이 틀림 ' + done() + '/' + goal}`);
+  const reads = (await bffReads()).slice(before);
+  console.log(`왕복 +${delayMs}ms 저장 ${saves}번(${gapMs}ms 간격): 집계 요청 ${stats.sent}(BFF ${reads.length}번 ${reads.reduce((a, b) => a + b, 0).toFixed(0)}ms), 함께 떠 있던 것 많아야 ${stats.most}, 첫 새 값 ${first.toFixed(0)}ms, 저장 끝 ${saved.toFixed(0)}ms, 마지막 값 ${shown.toFixed(0)}ms (저장 뒤 ${(shown - saved).toFixed(0)}ms)${done() === goal ? '' : ' 값이 틀림 ' + done() + '/' + goal}`);
   await cache.dispose();
 }
 process.exit(0);
