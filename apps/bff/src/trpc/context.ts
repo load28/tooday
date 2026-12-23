@@ -17,6 +17,7 @@ import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import { RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '#bff/platform/rate-limit/rules';
 import type { SecurityEventFields, SecurityEventName } from '#bff/platform/security-events';
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
+import type { UserTurns } from '#bff/platform/user-turns';
 
 export type TrpcContext = {
   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
@@ -45,6 +46,7 @@ export type TrpcContext = {
    * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일.
    */
   rateLimit: (rule: RateLimitRuleName, subject: string, path: string) => Promise<void>;
+  readTurns: UserTurns;
   /** T051-A: 보안 이벤트 로그 — ip·requestId는 자동으로 채운다. */
   securityEvent: (event: SecurityEventName, fields?: Omit<SecurityEventFields, 'ip' | 'requestId'>) => void;
 };
@@ -58,6 +60,7 @@ export interface TrpcContextDeps {
   /** T051-A: 보안 이벤트를 남길 로거 */
   logger: Logger;
   sseConnections: SseConnectionRegistry;
+  readTurns: UserTurns;
 }
 
 export function createContextFactory({
@@ -68,6 +71,7 @@ export function createContextFactory({
   rateLimiters,
   logger,
   sseConnections,
+  readTurns,
 }: TrpcContextDeps) {
   return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
@@ -94,6 +98,7 @@ export function createContextFactory({
       },
       isNativeClient: c.req.header(CLIENT_KIND_HEADER) === NATIVE_CLIENT_KIND,
       sseConnections,
+      readTurns,
       clientIp,
       requestId: requestId ?? null,
       securityEvent,
