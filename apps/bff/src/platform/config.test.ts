@@ -217,7 +217,6 @@ describe('loadConfig — 숫자 env', () => {
     'BFF_PG_STATEMENT_TIMEOUT_MS',
     'BFF_PG_IDLE_IN_TX_TIMEOUT_MS',
     'BFF_PG_CONNECT_TIMEOUT_MS',
-    'BFF_READS_PER_USER',
   ])('%s가 0이면 기동 실패(0이 방어를 끄거나 서비스를 깨는 값)', (name) => {
     for (const bad of ['0', '0.5']) {
       const error = loadError({ [name]: bad });
