@@ -27,6 +27,8 @@ export interface RefreshTokensTable {
   absolute_expires_at: Date;
   /** 회전으로 폐기된 시각. NULL이면 활성 토큰. 재사용 탐지를 위해 만료까지 보존한다 */
   superseded_at: Date | null;
+  /** 갱신 키로 회전했을 때, 같은 키의 재시도에 같은 새 토큰을 다시 만드는 무작위 값. NULL이면 다시 만들지 않는다 */
+  successor_seed: Generated<string | null>;
   /** 세션(패밀리) 최초 발급 시각 — 회전해도 바뀌지 않는다. sessions_valid_after 비교에 쓴다 */
   session_created_at: Date;
   created_at: Generated<Date>;

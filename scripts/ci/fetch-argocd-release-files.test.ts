@@ -51,8 +51,7 @@ describe('원문을 쓸 수 없을 때', () => {
 
   test('받지 못하면 values 파일의 태그로 만든 두 주소의 오류를 모두 보이고 파일을 남기지 않는다', () => {
     const env = { HTTPS_PROXY: 'http://127.0.0.1:1', https_proxy: 'http://127.0.0.1:1' };
-    const preload = fileOf('no-wait.ts', 'Bun.sleep = async () => {};\n');
-    const { exitCode, lines } = run([values, toolVersions, testedVersions], { env, bunArgs: ['--preload', preload] });
+    const { exitCode, lines } = run([values, toolVersions, testedVersions], { env });
     expect(exitCode).toBe(1);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toStartWith(`::error::${urlOf('hack/tool-versions.sh')}: 받을 수 없다: `);
