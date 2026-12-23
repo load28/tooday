@@ -1,0 +1,135 @@
+diff --git a/apps/web/src/app/trpc.ts b/apps/web/src/app/trpc.ts
+index f2f4dd3..aac3eb9 100644
+--- a/apps/web/src/app/trpc.ts
++++ b/apps/web/src/app/trpc.ts
+@@ -152,8 +152,8 @@ export function refreshSession(): Promise<boolean> {
+ /**
+  * 액세스 토큰(짧은 JWT)이 만료되면 요청이 401로 돌아온다. 클라이언트에서만,
+  * refresh(회전)를 한 번 시도해 새 액세스 쿠키를 받은 뒤 원요청을 재시도한다.
+- * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않고, beforeLoad가
+- * 401을 로그인 리다이렉트로 처리한다.
++ * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않는다. 사용자를 찾지 못한
++ * 화면은 브라우저가 이어서 확인한다(T292).
+  */
+ async function fetchWithRefresh(
+   input: RequestInfo | URL,
+@@ -168,8 +168,7 @@ async function fetchWithRefresh(
+   const refreshed = await refreshSession();
+   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');
+   if (!refreshed) {
+-    // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가
+-    // 곧바로 로그인 리다이렉트하게 한다 — 폴링 주기를 기다리지 않는다.
++    // refresh까지 실패 = 세션이 죽었다. 알던 사용자가 있으면 라우터가 비우고 로그인 화면으로 옮긴다 — 폴링 주기를 기다리지 않는다.
+     onSessionLost();
+     return unauthorized;
+   }
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 8ad58d4..0d9136f 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -131,7 +131,7 @@ export function createAuthServerCache(transport: AuthTransport) {
+     clear,
+     dehydrate(): AuthHydration {
+       return {
+-        rows: queryClient.getQueryData<SessionRow[]>(queryKey) ?? [],
++        rows: (queryClient.getQueryData<SessionRow[]>(queryKey) ?? []).filter(({ user }) => user !== null),
+         updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0,
+       };
+     },
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index 1a1c490..4c138ac 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -108,6 +108,7 @@ export function getRouter() {
+   });
+ 
+   transport.onSessionLost(() => {
++    if (!taskCacheSession.userId) return;
+     void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+   });
+   // 요청 중 리다이렉트나 렌더 중단도 서버 컬렉션·타이머를 남기지 않는다.
+diff --git a/apps/web/src/routes/-known-user.ts b/apps/web/src/routes/-known-user.ts
+new file mode 100644
+index 0000000..7de7686
+--- /dev/null
++++ b/apps/web/src/routes/-known-user.ts
+@@ -0,0 +1,6 @@
++import { getRouterInstance } from '@tanstack/react-start';
++
++export async function isUserKnownToServer(): Promise<boolean> {
++  const router = await getRouterInstance();
++  return (await router.options.context.auth.resolveUser()) !== null;
++}
+diff --git a/apps/web/src/routes/-session-check.tsx b/apps/web/src/routes/-session-check.tsx
+new file mode 100644
+index 0000000..0e0fc4a
+--- /dev/null
++++ b/apps/web/src/routes/-session-check.tsx
+@@ -0,0 +1,23 @@
++import * as stylex from '@stylexjs/stylex';
++import { Screen, Spinner } from '@/shared/ui';
++import { color, size, space } from '@/styles/tokens.stylex';
++
++const styles = stylex.create({
++  center: {
++    display: 'flex',
++    justifyContent: 'center',
++    paddingBlock: space.emptyStateY,
++    fontSize: size['4xl'],
++    color: color.primary,
++  },
++});
++
++export function SessionCheck() {
++  return (
++    <Screen>
++      <div {...stylex.props(styles.center)}>
++        <Spinner />
++      </div>
++    </Screen>
++  );
++}
+diff --git a/apps/web/src/routes/_app/route.tsx b/apps/web/src/routes/_app/route.tsx
+index 3672100..d97aefc 100644
+--- a/apps/web/src/routes/_app/route.tsx
++++ b/apps/web/src/routes/_app/route.tsx
+@@ -1,8 +1,11 @@
+ import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
+ import { TaskServerCacheProvider } from '@/entities/task/context';
+ import { SyncErrorNotice } from '@/features/sync/sync-error-notice';
++import { isUserKnownToServer } from '@/routes/-known-user';
++import { SessionCheck } from '@/routes/-session-check';
+ 
+ export const Route = createFileRoute('/_app')({
++  ssr: isUserKnownToServer,
+   beforeLoad: async ({ context }) => {
+     const user = await context.auth.resolveUser();
+     if (!user) {
+@@ -13,6 +16,8 @@ export const Route = createFileRoute('/_app')({
+     context.taskCacheSession.get(user.id);
+     return { user };
+   },
++  pendingComponent: SessionCheck,
++  pendingMinMs: 0,
+   component: AuthenticatedApp,
+ });
+ 
+diff --git a/apps/web/src/routes/index.tsx b/apps/web/src/routes/index.tsx
+index 8b2adaa..577a417 100644
+--- a/apps/web/src/routes/index.tsx
++++ b/apps/web/src/routes/index.tsx
+@@ -1,10 +1,14 @@
+ import { createFileRoute, redirect } from '@tanstack/react-router';
++import { isUserKnownToServer } from '@/routes/-known-user';
++import { SessionCheck } from '@/routes/-session-check';
+ import type { FileRouteTypes } from '@/routeTree.gen.ts';
+ 
+ export const Route = createFileRoute('/')({
++  ssr: isUserKnownToServer,
+   beforeLoad: async ({ context }) => {
+     const user = await context.auth.resolveUser();
+     const segment = (user ? '/today' : '/login') satisfies FileRouteTypes['to'];
+     throw redirect({ to: segment });
+   },
++  pendingComponent: SessionCheck,
+ });
