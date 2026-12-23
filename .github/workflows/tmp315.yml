@@ -19,24 +19,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp315/prep.sh
-      - run: cd apps/web && timeout 400 bun run test src/tmp315/second.test.ts src/tmp315/deadline.test.ts
-      - run: cd apps/web && SEED_FROM=100000 STEPS=25 BUDGET_S=90 timeout 300 bun run test src/tmp315/fuzz.test.ts
-  tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - name: new tests on old code
-        run: |
-          B=ffb0fd1
-          git checkout "$B" -- apps/web/src/entities/task/insights.ts apps/web/src/entities/task/summaries.ts
-          (cd apps/web && bun run test src/entities/task/aggregate-reads.test.ts src/entities/task/aggregate-retry.test.ts src/features/insights/insights-row-lock.test.tsx) | grep -E "FAIL|Tests|×" | sort -u || true
-          git checkout HEAD -- apps/web/src/entities/task/insights.ts apps/web/src/entities/task/summaries.ts
-      - run: cd apps/web && bun run test
+      - run: bash tmp315/mut2.sh
