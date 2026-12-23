@@ -16,6 +16,7 @@ mutk) ap $3; python3 tmp101/mut${3#T}.py $2 ;;
 fmt) shift; ap "$@"; LEFTHOOK=0 git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -2; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 walk) export RAND=$2 OUT=/tmp/out.txt BUDGET=100; [ $3 = main ] || { shift 2; ap "$@"; }; probe walk ;;
 exh) export PART=$2/1 DEPTH=5 OUT=/tmp/out.txt BUDGET=60; shift 2; ap "$@"; probe walk ;;
+tracet) export TURNS=1 TRACE=$2; shift 2; ap "$@"; probe fuzz ;;
 trace) export TRACE=$2; shift 2; ap "$@"; probe fuzz ;;
 path) export PATHS="$(cat tmp101/paths.txt)" OUT=/tmp/out.txt; shift; [ $1 = main ] || ap "$@"; probe walk ;;
 blip) l=$2; shift 2; ap "$@"; (cd apps/bff && exec env NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_ALLOWED_ORIGINS=http://localhost:3000 BFF_RATE_LIMIT_SIGNUP_IP=100000 BFF_RATE_LIMIT_LOGIN_IP=100000 BFF_RATE_LIMIT_TRPC_ANON=100000 BFF_RATE_LIMIT_REFRESH_IP=100000 bun src/index.ts > /tmp/b.log 2>&1) & for i in $(seq 60); do curl -sf localhost:3002/ready > /dev/null && break; sleep 0.5; done; docker update --restart=no $(docker ps -q) > /dev/null; timeout 300 bun --no-install tmp101/blip.ts $l; tail -c 600 /tmp/b.log ;;
