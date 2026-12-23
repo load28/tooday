@@ -68,12 +68,11 @@ function DiagnosisCard({ insight, onGoToOverdue, onOpenProject }: DiagnosisCardP
   const t = useT();
   const { title, action, detail } = describeInsight(t, insight);
 
-  const projectId = insight.kind === 'stalledProject' ? String(insight.params.projectId ?? '') : '';
   const onTap =
     insight.kind === 'overdue'
       ? onGoToOverdue
-      : insight.kind === 'stalledProject' && projectId !== ''
-        ? () => onOpenProject(projectId)
+      : insight.kind === 'stalledProject'
+        ? () => onOpenProject(insight.params.projectId)
         : undefined;
 
   const body = (

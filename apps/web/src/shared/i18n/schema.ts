@@ -249,8 +249,7 @@ export interface MessageSchema {
       kind: {
         overdue: { title: Msg<'count'>; action: Msg };
         overload: { title: Msg<'hours' | 'rate'>; action: Msg<'hours'>; detail: Msg<'hours' | 'days' | 'rate'> };
-        // bestBucket을 모르면 actionFallback을 쓴다
-        weakTime: { title: Msg<'bucket' | 'rate'>; action: Msg<'bestBucket'>; actionFallback: Msg; detail: Msg<'rate'> };
+        weakTime: { title: Msg<'bucket' | 'rate'>; action: Msg<'bestBucket'>; detail: Msg<'rate'> };
         weakWeekday: { title: Msg<'weekday' | 'rate'>; action: Msg; detail: Msg<'rate'> };
         longTask: { title: Msg<'minutes' | 'rate'>; action: Msg; detail: Msg<'minutes' | 'rate'> };
         stalledProject: { title: Msg<'name' | 'rate'>; action: Msg };

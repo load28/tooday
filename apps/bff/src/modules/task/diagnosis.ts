@@ -32,7 +32,7 @@ export interface TaskPatterns
   overallRate: number;
 }
 
-type Diagnosis<K extends InsightKind> = Insight & { kind: K };
+type Diagnosis<K extends InsightKind> = Extract<Insight, { kind: K }>;
 type PatternRules = { [K in Exclude<InsightKind, 'overdue'>]: (patterns: TaskPatterns) => Diagnosis<K> | null };
 
 function hasEnoughSample<T extends { plannedCount: number; completionRate: number | null }>(
