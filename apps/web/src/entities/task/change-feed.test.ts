@@ -1,7 +1,12 @@
+import { APP_ERROR_CODES } from '@tooday/shared';
+import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChangeFeed } from '@/entities/task/change-feed';
 
 const LAST = { hasMore: false };
+const ACCOUNT_CHANGED = TRPCClientError.from({
+  error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } },
+} as never);
 
 function setup() {
   let open = true;
@@ -140,6 +145,19 @@ describe('createChangeFeed', () => {
     await vi.advanceTimersByTimeAsync(2999);
     expect(readPage).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
+    expect(readPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('계정이 바뀌어 거절되면 알리되 스스로 다시 시도하지 않고, 다음 신호에는 다시 당긴다 (T297)', async () => {
+    const { feed, readPage, signal } = setup();
+    readPage.mockRejectedValue(ACCOUNT_CHANGED);
+    feed.connect();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(readPage).toHaveBeenCalledTimes(1);
+    expect(feed.error.get()).toBe(ACCOUNT_CHANGED);
+
+    signal();
+    await settle();
     expect(readPage).toHaveBeenCalledTimes(2);
   });
 

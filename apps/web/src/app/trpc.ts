@@ -1,12 +1,12 @@
 import { createIsomorphicFn } from '@tanstack/react-start';
 import type { AppRouter } from '@tooday/bff';
-import { ACCOUNT_PARAM, APP_ERROR_CODES, accountTag, TRPC_ENDPOINT } from '@tooday/shared';
+import { ACCOUNT_PARAM, accountTag, TRPC_ENDPOINT } from '@tooday/shared';
 import { createTRPCClient, httpLink, type TRPCClient, type TRPCLink } from '@trpc/client';
 import { tap } from '@trpc/server/observable';
 import { discardRefreshKey, pendingRefreshKey } from '@/app/refresh-key';
 import { responseFreeErrors } from '@/app/response-free-errors';
 import { requestBffUrl } from '@/app/runtime-config';
-import { hasAppErrorCode } from '@/shared/trpc-error';
+import { isAccountChanged } from '@/shared/trpc-error';
 
 /**
  * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
@@ -219,7 +219,7 @@ export function createTrpc(): TrpcContext {
       next(op).pipe(
         tap({
           error: (error) => {
-            if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged.notify();
+            if (isAccountChanged(error)) accountChanged.notify();
           },
         }),
       );

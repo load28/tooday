@@ -108,7 +108,7 @@ it('업무 요청과 변경 신호는 모두 화면의 계정을 밝힌다', asy
 it.each<{ how: string; enter: (auth: AuthServerCache) => Promise<User> }>([
   { how: '로그인', enter: (auth) => auth.commands.login(CREDENTIALS) },
   { how: '가입', enter: (auth) => auth.commands.signup({ ...CREDENTIALS, name: USER.name, signupKey: crypto.randomUUID() }) },
-])('$how한 직후의 요청은 들어온 계정을 밝히고, 화면을 새로 열지 않는다', async ({ enter }) => {
+])('$how 직후의 요청은 들어온 계정을 밝히고, 화면을 새로 열지 않는다', async ({ enter }) => {
   const { router, cookie, auth, names, requests } = await openTab('/login', null);
   expect(router.state.location.pathname).toBe('/login');
   cookie.user = USER;

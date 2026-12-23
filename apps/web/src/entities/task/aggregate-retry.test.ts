@@ -1,9 +1,14 @@
 import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
+import { APP_ERROR_CODES } from '@tooday/shared';
+import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import { createTaskServerCache, TASK_GC_MS, type TaskServerCache } from '@/entities/task/server-cache';
 
+const ACCOUNT_CHANGED = TRPCClientError.from({
+  error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } },
+} as never);
 const INPUT = { today: '2026-09-16', days: 7 } as const;
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -50,9 +55,9 @@ afterEach(() => {
 describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
   async function open({ healthy = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
-    const server = { healthy, done: 0 };
+    const server = { healthy, done: 0, failure: new Error('503') };
     const read = vi.fn(async () => {
-      if (!server.healthy) throw new Error('503');
+      if (!server.healthy) throw server.failure;
       return server.done;
     });
     transport.summaries = async () => ({ projects: [{ ...project, totalCount: 9, doneCount: await read() }] });
@@ -99,6 +104,17 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
     read.mockClear();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(read).not.toHaveBeenCalled();
+    await data.dispose();
+  });
+
+  it('계정이 바뀌어 거절되면 스스로 다시 읽지 않는다 (T297)', async () => {
+    const { data, server, read, complete } = await open();
+    server.healthy = false;
+    server.failure = ACCOUNT_CHANGED;
+    read.mockClear();
+    await complete();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(read).toHaveBeenCalledTimes(1);
     await data.dispose();
   });
 

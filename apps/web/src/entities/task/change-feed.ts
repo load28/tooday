@@ -1,5 +1,6 @@
 import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+import { isAccountChanged } from '@/shared/trpc-error';
 
 export const RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
 
@@ -47,7 +48,7 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
   function retryLater(reason: unknown) {
     if (!canPull()) return;
     error.set(() => reason);
-    if (retryTimer) return;
+    if (retryTimer || isAccountChanged(reason)) return;
     const delayMs = fullJitterDelayMs(failures, RETRY_BACKOFF);
     failures += 1;
     retryTimer = setTimeout(() => {
