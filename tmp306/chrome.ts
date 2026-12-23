@@ -41,6 +41,7 @@ const task = (title: string, date: string, projectId: string | null) => ({ id: c
 const go = (to: string, params: object = {}, p: Page = page) => p.evaluate(`(window.__TSR_ROUTER__.navigate({ to: '${to}', params: ${JSON.stringify(params)} }), 0)`);
 const hold = (...names: string[]) => { const p = Promise.withResolvers<void>(); for (const n of names) holds.set(n, p.promise); return () => { holds.clear(); p.resolve(); }; };
 const said = () => log.map(({ n, status }) => `${n.replace('task.', '')}${status === 200 ? '' : `!${status}`}`).join(' ');
+const crowd: { page: Page; close(): Promise<void> }[] = [];
 async function fresh() {
   await redis.send('FLUSHALL', []); await slow(0); rtt = 0;
   const user = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' };
@@ -48,6 +49,7 @@ async function fresh() {
   await page.evaluate(`fetch('${api}/trpc/auth.signup', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify(user)}) }).then((r) => r.status)`);
   const login = await fetch('http://localhost:3012/trpc/auth.login', { method: 'POST', headers: { 'content-type': 'application/json', origin: web }, body: JSON.stringify({ email: user.email, password: user.password }) });
   session = { cookie: login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') };
+  for (const { page: p } of crowd) { await p.open(`${web}/login`); await until('가입하기', 8000, p); await p.evaluate(`fetch('${api}/trpc/auth.login', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify({ email: user.email, password: user.password })}) }).then((r) => r.status)`); }
   const projects = Array.from({ length: 5 }, (_, i) => ({ id: crypto.randomUUID(), name: `앱${i}`, color: 'blue' }));
   for (const p of projects) await other('task.createProject', p);
   const here = task('오늘 업무', today, projects[0]!.id), away = task('먼 업무', day(-40), projects[0]!.id);
@@ -83,16 +85,19 @@ if (what === 'all' || what === 'open') {
     const during = most; release(); out(`SSE 1 + 델타 1 + 프로젝트 ${n}이 답을 못 받는 동안 업무 상세: ${took < 0 ? '6초 안에 안 열림' : `${took}ms`} (함께 열린 요청 ${during}), 풀린 뒤 ${await until('먼 업무', 6000)}ms`);
   }
 }
-if (what === 'all' || what === 'tabs') {
-  await fresh();
-  const pages = [page]; for (let i = 1; i < 5; i++) pages.push(await chrome.openPage());
+if (what === 'all' || what === 'tabs' || what === 'profiles') {
+  const pages = [page];
+  for (let i = 1; i < 5; i++) {
+    if (what !== 'profiles') { pages.push(await chrome.openPage()); continue; }
+    const one = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' }); const p = await one.openPage(); pages.push(p); crowd.push({ page: p, close: one.close });
+  }
   for (const ms of [0, 1000, 2000, 2500, 3000, 4000, 6000]) {
     await fresh(); await Promise.all(pages.map((p) => p.open('about:blank').catch(() => {}))); await Bun.sleep(500); await slow(ms); log = []; most = open = 0;
     const t0 = performance.now(); await Promise.all(pages.map((p) => p.evaluate(`(location.href = '${web}/today', 0)`)));
     const got = await Promise.all(pages.map(async (p) => { const took = await until(/오늘 업무|Something went wrong/, 45_000, p); const x = await text(p); return `${x.includes('오늘 업무') ? '열림' : x.includes('Something went wrong') ? '오류' : `그대로(${x.slice(0, 40)})`}@${took < 0 ? '45초+' : Math.round(took / 100) / 10}`; }));
     const drawn = Math.round(performance.now() - t0); await Bun.sleep(ms * 3 + 500);
     const refused = log.filter((x) => x.status === 503).map((x) => `${x.n.replace('task.', '')}@${Math.round((x.at + x.took - t0) / 100) / 10}초`);
-    let line = `조회 ${ms}ms, 탭 다섯: ${got.join(' ')} | 모두 ${drawn}ms, 503 ${refused.length} ${refused.join(' ')} | 요청 ${log.length}, 함께 ${most}, 가장 오래 ${Math.max(...log.map((x) => x.took))}ms`;
+    let line = `조회 ${ms}ms, ${what === 'profiles' ? '브라우저 다섯' : '탭 다섯'}: ${got.join(' ')} | 모두 ${drawn}ms, 503 ${refused.length} ${refused.join(' ')} | 요청 ${log.length}, 함께 ${most}, 가장 오래 ${Math.max(...log.map((x) => x.took))}ms`;
     const broken = got.flatMap((x, i) => (x.startsWith('오류') ? [i] : []));
     if (broken.length) {
       await slow(0); await Bun.sleep(12_000);
@@ -107,4 +112,4 @@ if (what === 'all' || what === 'tabs') {
   }
 }
 out(`화면 오류 ${JSON.stringify((await page.read()).errors.slice(0, 3))}`);
-await chrome.close(); server.kill(); bff.kill(); process.exit(0);
+for (const { close } of crowd) await close(); await chrome.close(); server.kill(); bff.kill(); process.exit(0);
