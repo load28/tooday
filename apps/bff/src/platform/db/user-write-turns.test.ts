@@ -1,12 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import { type Kysely, sql } from 'kysely';
 import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+import { testConfig } from '#bff/platform/config/testing';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { rejectionOf, silentLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
 
 const serverBusy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
 
@@ -98,6 +101,34 @@ describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () 
       return { crowd };
     });
     expect(await statuses(crowd)).toEqual(Array(4).fill('fulfilled'));
+  });
+
+  it('클라이언트가 끊은 쓰기도 줄에서 빠지지 않고 모두 저장된다 (T302)', async () => {
+    const { tasks, projects } = openPod();
+    const createTask = tasks.create.bind(tasks);
+    const creates = spyOn(tasks, 'create').mockImplementation((input) => createTask({ ...input, userId: BUSY }));
+    const config = testConfig();
+    const app = testApp({ config, ...memoryStores(config), tasks, projects });
+    const post = (path: string, input: unknown, init: { signal?: AbortSignal; headers?: Record<string, string> } = {}) =>
+      app.request(`${TRPC_ENDPOINT}/${path}`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+        signal: init.signal,
+        headers: { 'Content-Type': 'application/json', [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND, ...init.headers },
+      });
+    const signup = await post('auth.signup', { email: 'left@tooday.app', password: 'tooday-pass-123', name: '떠난 사람' });
+    const headers = { Authorization: `Bearer ${(await signup.json()).result.data.accessToken}` };
+    const left = new AbortController();
+    const { writes } = await whileBusyIsLocked(async (owner) => {
+      const writes = Array.from({ length: 3 }, () => post('task.create', TASK, { signal: left.signal, headers }));
+      await waitForLockWaiters(owner, 1);
+      while (creates.mock.calls.length < 3) await Bun.sleep(1);
+      left.abort();
+      return { writes };
+    });
+    expect((await Promise.all(writes)).map(({ status }) => status)).toEqual([200, 200, 200]);
+    const db = await ownerDatabase();
+    expect(await db.selectFrom('tasks').select('title').where('user_id', '=', BUSY).execute()).toHaveLength(3);
   });
 
   it('Pod가 둘이면 둘 다 DB 잠금을 기다린 뒤에 쿼터를 센다', async () => {

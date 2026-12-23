@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
+import { recordingLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
@@ -12,12 +13,13 @@ function open(overrides: Partial<BffConfig> = {}) {
   const config = testConfig(overrides);
   const stores = memoryStores(config);
   const gate = Promise.withResolvers<void>();
-  const held = { userId: '', running: 0, most: 0 };
+  const held = { userId: '', running: 0, most: 0, started: 0 };
 
   function hold<Input extends { userId: string }, Output>(read: (input: Input) => Promise<Output>) {
     return async (input: Input): Promise<Output> => {
       if (input.userId === held.userId) {
         held.running += 1;
+        held.started += 1;
         held.most = Math.max(held.most, held.running);
         await gate.promise;
         held.running -= 1;
@@ -28,7 +30,8 @@ function open(overrides: Partial<BffConfig> = {}) {
   stores.taskSync.range = hold(stores.taskSync.range.bind(stores.taskSync));
   stores.taskSync.changes = hold(stores.taskSync.changes.bind(stores.taskSync));
   stores.tasks.findById = hold(stores.tasks.findById.bind(stores.tasks));
-  const app = testApp({ config, ...stores });
+  const { logger, lines } = recordingLogger();
+  const app = testApp({ config, ...stores, logger });
 
   async function untilRunning(count: number) {
     while (held.running < count) await Bun.sleep(1);
@@ -44,10 +47,11 @@ function open(overrides: Partial<BffConfig> = {}) {
     const headers = { Authorization: `Bearer ${data.accessToken}` };
     return {
       id: data.user.id as string,
-      read: async (path: string, input?: unknown): Promise<Response> => {
+      headers,
+      read: async (path: string, input?: unknown, signal?: AbortSignal): Promise<Response> => {
         const query =
           input === undefined ? '' : `${path.includes('?') ? '&' : '?'}input=${encodeURIComponent(JSON.stringify(input))}`;
-        return app.request(`${TRPC_ENDPOINT}/${path}${query}`, { headers });
+        return app.request(`${TRPC_ENDPOINT}/${path}${query}`, { headers, signal });
       },
       write: async (path: string, input: unknown): Promise<Response> =>
         app.request(`${TRPC_ENDPOINT}/${path}`, {
@@ -57,7 +61,7 @@ function open(overrides: Partial<BffConfig> = {}) {
         }),
     };
   }
-  return { gate, held, signup, untilRunning };
+  return { app, gate, held, lines, signup, untilRunning };
 }
 
 const waitingAtMost = (statementTimeoutMs: number): Partial<BffConfig> => ({
@@ -112,6 +116,82 @@ describe('한 사용자의 조회 차례 (T289)', () => {
     gate.resolve();
     expect(await statuses(running)).toEqual([200, 200]);
     expect(held.most).toBe(2);
+  });
+
+  it('차례를 기다리다 끊긴 조회는 읽지 않고 빠지고, 서버 오류로 남기지 않는다 (T302)', async () => {
+    const { gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1 });
+    const busy = await signup('busy');
+    held.userId = busy.id;
+    const running = busy.read('task.range', RANGE);
+    await untilRunning(1);
+    const left = new AbortController();
+    const abandoned = busy.read('task.range', RANGE, left.signal);
+    const next = busy.read('task.range', RANGE);
+    await busy.read('auth.getCurrentUser');
+    left.abort();
+    expect((await abandoned).status).toBe(499);
+    gate.resolve();
+    expect(await statuses([running, next])).toEqual([200, 200]);
+    expect(held.started).toBe(2);
+    expect(lines).toEqual([]);
+  });
+
+  it('끊긴 배치에서 이미 도는 조회는 끝까지 읽어 제 결과로 끝나고, 기다리던 조회만 빠진다 (T302)', async () => {
+    const { gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1 });
+    const busy = await signup('busy');
+    held.userId = busy.id;
+    const left = new AbortController();
+    const batch = busy.read(
+      'task.byId,task.changes,task.range?batch=1',
+      { 0: { id: crypto.randomUUID() }, 1: { cursor: 0 }, 2: RANGE },
+      left.signal,
+    );
+    await untilRunning(1);
+    const next = busy.read('task.changes', { cursor: 0 });
+    await busy.read('auth.getCurrentUser');
+    left.abort();
+    gate.resolve();
+    const answers: { error?: { data: { httpStatus: number } } }[] = await (await batch).json();
+    expect(answers.map(({ error }) => error?.data.httpStatus)).toEqual([404, 499, 499]);
+    expect((await next).status).toBe(200);
+    expect(held.started).toBe(2);
+    expect(lines).toEqual([]);
+  });
+
+  it('클라이언트가 연결을 끊으면 기다리던 조회가 499로 빠진다 (T302)', async () => {
+    const { app, gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1, logRequests: true });
+    const busy = await signup('busy');
+    held.userId = busy.id;
+    let arrived = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        arrived += 1;
+        return app.fetch(request);
+      },
+    });
+    const abandonedCount = () => lines.filter(({ message, fields }) => message === 'request' && fields?.status === 499).length;
+    try {
+      const read = (signal?: AbortSignal) =>
+        fetch(new URL(`${TRPC_ENDPOINT}/task.changes?input=${encodeURIComponent('{"cursor":0}')}`, server.url), {
+          headers: busy.headers,
+          signal,
+        });
+      const running = read();
+      await untilRunning(1);
+      const left = new AbortController();
+      const abandoned = Promise.allSettled(Array.from({ length: 5 }, () => read(left.signal)));
+      while (arrived < 6) await Bun.sleep(1);
+      left.abort();
+      await abandoned;
+      while (abandonedCount() < 5) await Bun.sleep(1);
+      gate.resolve();
+      expect(await statuses([running, read()])).toEqual([200, 200]);
+      expect(held.started).toBe(2);
+      expect(lines.filter(({ level }) => level === 'error')).toEqual([]);
+    } finally {
+      await server.stop(true);
+    }
   });
 
   it('요청 한도를 먼저 세어, 한도를 넘긴 조회는 차례를 기다리지 않고 429를 받는다', async () => {

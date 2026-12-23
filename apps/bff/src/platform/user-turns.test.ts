@@ -145,4 +145,24 @@ describe('createUserTurns', () => {
     await Promise.all(rest);
     expect(most).toBe(2);
   });
+
+  it('차례를 기다리다 떠난 것은 그 까닭으로 끝나고 시작하지 않으며, 줄도 남기지 않는다 (T302)', async () => {
+    const turns = createUserTurns({ concurrency: 1, maxWaitMs: 1_000 });
+    const { promise: opened, resolve: open } = Promise.withResolvers<void>();
+    const running = turns.run('a', () => opened);
+    const left = new AbortController();
+    let started = false;
+    const abandoned = turns.run(
+      'a',
+      async () => {
+        started = true;
+      },
+      left.signal,
+    );
+    left.abort(new Error('떠남'));
+    expect(await rejectionOf(abandoned)).toEqual(new Error('떠남'));
+    open();
+    await running;
+    expect([started, turns.userCount]).toEqual([false, 0]);
+  });
 });
