@@ -41,6 +41,6 @@ for n, p, a, b in ms:
     open(p, 'w').write(s.replace(a, b, 1))
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True)
     open(p, 'w').write(s)
-    f = [l.strip()[:120] for l in r.stdout.splitlines() if l.startswith('(fail)')]
+    f = sorted({l.split('>')[-1].strip()[:60] for l in r.stdout.splitlines() if l.startswith('(fail)')})
     ok = [l.strip() for l in r.stdout.splitlines() if l.strip().endswith(' pass')]
-    print('CAUGHT  ' if r.returncode else 'SURVIVED', n, '|', ok, len(f), '|', ' ## '.join(f[:4]), flush=True)
+    print('CAUGHT  ' if r.returncode else 'SURVIVED', n, '|', ok, len(f), '|', ' ## '.join(f), flush=True)
