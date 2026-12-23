@@ -1,4 +1,4 @@
-name: tmp96
+name: tmp96web
 on:
   push:
     branches: [claude/project-thread-eeowbl]
@@ -38,4 +38,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp96/run.sh
+      - run: bash tmp96/run285.sh
