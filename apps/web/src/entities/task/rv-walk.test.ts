@@ -131,6 +131,10 @@ const DEPTH = Number(process.env.DEPTH ?? 3);
 const WALK_MS = Number(process.env.WALK_MS ?? 5000);
 const total = { runs: 0, changes: 0, errors: 0, subscribes: 0, retries: 0, different: 0 };
 let first: unknown;
+const groups = new Map<string, number>();
+const samples = new Map<string, { events: readonly Event[]; flushes: readonly boolean[]; before: Trace; after: Trace }>();
+type Trace = { calls: string[]; errors: string[]; states: string[] };
+const part0 = (kinds: string[]) => kinds.join(' ;; ');
 async function compare(events: readonly Event[], flushes: readonly boolean[] = []) {
   const before = await run(createOld as unknown as Create, events, flushes);
   const after = await run(createNew, events, flushes);
@@ -140,7 +144,20 @@ async function compare(events: readonly Event[], flushes: readonly boolean[] = [
   total.errors += before.errors.length;
   if (JSON.stringify(before) !== JSON.stringify(after)) {
     total.different++;
-    first ??= { events, flushes, before, after };
+    const kinds: string[] = [];
+    const strip = (lines: string[]) => lines.map((line) => line.replace(/^-?\d+@/, ''));
+    for (const part of ['calls', 'errors', 'states'] as const) {
+      const [x, y] = [before[part], after[part]];
+      const same = JSON.stringify(x) === JSON.stringify(y);
+      if (same) continue;
+      const sorted = JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+      const at = x.findIndex((line, i) => line !== y[i]);
+      const word = (line?: string) => String(line).replace(/^-?\d+@/, '').replace(/\d+/g, 'n').slice(0, 60);
+      kinds.push(`${part}${sorted ? ' order' : JSON.stringify(strip(x)) === JSON.stringify(strip(y)) ? ' step' : ''}: ${word(x[at])} | ${word(y[at])}`);
+    }
+    const kind = part0(kinds);
+    groups.set(kind, (groups.get(kind) ?? 0) + 1);
+    if (!samples.has(kind) || JSON.stringify(events).length < JSON.stringify(samples.get(kind)?.events).length) samples.set(kind, { events, flushes, before, after });
   }
 }
 
@@ -164,10 +181,20 @@ it('긴 순서를 무작위로, 일부는 한 틱에 겹쳐 넣는다', { timeou
   const rnd = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   Object.assign(total, { runs: 0, changes: 0, errors: 0, subscribes: 0, different: 0 });
   first = undefined;
+  groups.clear();
+  samples.clear();
+  const LEN = Number(process.env.LEN ?? 25);
   const until = performance.now() + WALK_MS;
   while (performance.now() < until) {
-    const events = Array.from({ length: 25 }, () => EVENTS[Math.floor(rnd() * EVENTS.length)] as Event);
+    const events = Array.from({ length: LEN }, () => EVENTS[Math.floor(rnd() * EVENTS.length)] as Event);
     await compare(events, events.map(() => rnd() < 0.7));
+  }
+  for (const [kind, count] of [...groups].sort((x, y) => y[1] - x[1]).slice(0, 12)) {
+    const sample = samples.get(kind);
+    if (!sample) continue;
+    const { events, flushes, before, after } = sample;
+    const at = Math.max(0, before.calls.findIndex((line, i) => line !== after.calls[i]));
+    console.log(`GROUP ${count} ${kind}\nEV ${events.map((event, i) => event + (flushes[i] ? '' : '+')).join(' ')}\nCB ${JSON.stringify(before.calls.slice(Math.max(0, at - 5), at + 5))}\nCA ${JSON.stringify(after.calls.slice(Math.max(0, at - 5), at + 5))}\nEB ${JSON.stringify(before.errors)}\nEA ${JSON.stringify(after.errors)}`);
   }
   console.log(`WALK ${JSON.stringify({ shard: SHARD, ...total })}`);
   if (first) console.log(`FIRST ${JSON.stringify(first).slice(0, 6000)}`);
