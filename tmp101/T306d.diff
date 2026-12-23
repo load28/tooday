@@ -422,7 +422,7 @@ index 4cf71da..7aa87bb 100644
    it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
      const remote = server();
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 65b449d..de8c125 100644
+index 65b449d..4a965cc 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
 @@ -21,7 +21,8 @@ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
@@ -503,26 +503,31 @@ index 65b449d..de8c125 100644
    const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
  
    async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
-@@ -123,10 +112,14 @@ export function createTaskServerCache(
+@@ -123,9 +112,20 @@ export function createTaskServerCache(
      );
    }
  
 -  async function applyAnswer({ gone, snapshots }: ScopesAnswer): Promise<void> {
 -    await taskRows.forget(gone.tasks);
 -    await projectRows.forget(gone.projects);
--    for (const snapshot of snapshots) {
 +  async function applyAnswers(answers: readonly ScopeAnswer[]): Promise<void> {
++    const snapshots = answers.map(({ snapshot }) => snapshot);
 +    const others = scopes.loaded().filter((scope) => !answers.some((answer) => answer.scope === scope));
 +    const elsewhere = taskRows.refs((task) => matchesAny(task, others));
-+    const tasksHeld = answers.flatMap(({ held }) => held.tasks);
-+    const projectsHeld = answers.flatMap(({ held }) => held.projects);
-+    await taskRows.forget(without(tasksHeld, [...answers.flatMap(({ snapshot }) => snapshot.tasks), ...elsewhere]));
-+    await projectRows.forget(without(projectsHeld, answers.flatMap(({ snapshot }) => snapshot.projects)));
-+    for (const { snapshot } of answers) {
++    const answered = {
++      tasks: snapshots.flatMap(({ tasks }) => tasks),
++      projects: snapshots.flatMap(({ projects }) => projects),
++    };
++    const held = {
++      tasks: answers.flatMap(({ held: { tasks } }) => tasks),
++      projects: answers.flatMap(({ held: { projects } }) => projects),
++    };
++    await taskRows.forget(without(held.tasks, [...answered.tasks, ...elsewhere]));
++    await projectRows.forget(without(held.projects, answered.projects));
+     for (const snapshot of snapshots) {
        await taskRows.apply(snapshot.tasks.map(byVersion));
        await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
-     }
-@@ -143,67 +136,59 @@ export function createTaskServerCache(
+@@ -143,67 +143,59 @@ export function createTaskServerCache(
    }
  
    async function readChangePage(): Promise<{ hasMore: boolean }> {
@@ -626,7 +631,7 @@ index 65b449d..de8c125 100644
    }
  
    function prune() {
-@@ -258,7 +243,7 @@ export function createTaskServerCache(
+@@ -258,7 +250,7 @@ export function createTaskServerCache(
            let active = true;
            projectRows.attach(
              params,
@@ -635,7 +640,7 @@ index 65b449d..de8c125 100644
            );
            sourceCount++;
            if (projectSeed) {
-@@ -266,12 +251,12 @@ export function createTaskServerCache(
+@@ -266,12 +258,12 @@ export function createTaskServerCache(
              params.markReady();
              connect();
            } else {
@@ -652,7 +657,7 @@ index 65b449d..de8c125 100644
                if (active) params.fail(error);
              });
            }
-@@ -388,7 +373,7 @@ export function createTaskServerCache(
+@@ -388,7 +380,7 @@ export function createTaskServerCache(
      dehydrate(): TaskHydration {
        return {
          userId,
