@@ -15,6 +15,7 @@ mut306) ap T305d T306d; python3 tmp101/mut306.py $2 ;;
 mutk) ap $3; python3 tmp101/mut${3#T}.py $2 ;;
 fmt) shift; ap "$@"; LEFTHOOK=0 git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -2; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 walk) export RAND=$2 OUT=/tmp/out.txt BUDGET=100; [ $3 = main ] || { shift 2; ap "$@"; }; probe walk ;;
+late) export LATE=1 RAND=$2 OUT=/tmp/out.txt BUDGET=100; shift 2; ap "$@"; probe walk ;;
 exh) export PART=$2/1 DEPTH=5 OUT=/tmp/out.txt BUDGET=60; shift 2; ap "$@"; probe walk ;;
 tracet) export TURNS=1 TRACE=$2; shift 2; ap "$@"; probe fuzz ;;
 trace) export TRACE=$2; shift 2; ap "$@"; probe fuzz ;;

@@ -27,6 +27,6 @@ if k==0: mut305.run('기준')
 for n,p,a,b in M[k::3]:
     s=open(R+p).read(); assert s.count(a)==1,(n,s.count(a))
     t=s.replace(a,b)
-    if n=='다시 한 줄로': t=t.replace("  const acting = new Set<{ id: string }>();","  const acting = new Set<{ id: string }>();\n  let line: Promise<unknown> = Promise.resolve();",1)
+    if n=='다시 한 줄로': t=t.replace("  const acting = new Set<Action>();","  const acting = new Set<Action>();\n  let line: Promise<unknown> = Promise.resolve();",1)
     if n=='새로 받은 범위를 다시 안 물음': t=t.replace("scopes.loaded().find((scope) => scope.kind","known.find((scope) => scope.kind")
     open(R+p,'w').write(t); mut305.run(n); open(R+p,'w').write(s)
