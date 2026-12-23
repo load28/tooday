@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+import { PROJECT_COLORS, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { recordingLogger } from '#bff/platform/testing';
@@ -59,7 +59,7 @@ describe('끊긴 쓰기는 끝까지', () => {
     const first = await data(await o.post('auth.login', { email, password: pw }));
     expect(await o.cut('auth.refresh', { refreshToken: first.refreshToken })).toBe(200);
     const auth = { Authorization: `Bearer ${first.accessToken}` };
-    expect(await o.cut('task.createProject', { name: '끊긴 프로젝트' }, auth)).toBe(200);
+    expect(await o.cut('task.createProject', { id: crypto.randomUUID(), name: '끊긴 프로젝트', color: PROJECT_COLORS[0] }, auth)).toBe(200);
     expect(await o.cut('auth.changePassword', { currentPassword: pw, newPassword: pw2 }, auth)).toBe(200);
     expect(await o.stores.users.verifyCredentials({ email, password: pw2 })).not.toBeNull();
     const again = await data(await o.post('auth.login', { email, password: pw2 }));
