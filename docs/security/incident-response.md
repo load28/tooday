@@ -312,7 +312,7 @@ bun scripts/owner-command.ts audit-events <USER_ID>
 ### 감사 기록 정리 경보 (T259)
 
 메일의 제목에 `tooday-production-audit-retention-overdue`가 있으면 이 경보다. UTC 날짜로 사흘을 꽉 채우는 동안 정리가 한 번도 끝나지 않았다는 뜻이다. 마지막으로 끝난 날이 1일이면 5일 0시(UTC, 한국 시각 오전 9시) 무렵에 울린다.
-급한 침해 신호는 아니다. 고칠 때까지 1년이 지난 감사 기록이 더 남는다.
+급한 침해 신호는 아니다. 고칠 때까지 1년이 지난 감사 기록이 더 남는다. 메일은 울릴 때 한 통뿐이고, 고칠 때까지 다시 오지 않는다.
 
 Logs Insights에서 최근 7일을 본다.
 

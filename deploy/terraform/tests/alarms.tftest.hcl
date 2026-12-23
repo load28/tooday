@@ -72,11 +72,13 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       pattern        = aws_cloudwatch_log_metric_filter.audit_retention_finished.pattern
       value          = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].value
       default_value  = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].default_value
+      without_unit   = aws_cloudwatch_log_metric_filter.audit_retention_finished.metric_transformation[0].unit == null
       } == {
       log_group_name = "/tooday-production/containers"
       pattern        = "{ $.message = \"audit_events_pruned\" }"
       value          = "1"
       default_value  = "0"
+      without_unit   = true
     }
     error_message = "지표가 로그 그룹의 audit_events_pruned 줄을 세지 않는다."
   }
@@ -92,8 +94,6 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       threshold           = aws_cloudwatch_metric_alarm.audit_retention_overdue.threshold
       treat_missing_data  = aws_cloudwatch_metric_alarm.audit_retention_overdue.treat_missing_data
       evaluation_window   = aws_cloudwatch_metric_alarm.audit_retention_overdue.evaluation_window
-      every_day_counts    = aws_cloudwatch_metric_alarm.audit_retention_overdue.datapoints_to_alarm == null
-      whole_metric        = aws_cloudwatch_metric_alarm.audit_retention_overdue.dimensions == null
       actions_enabled     = aws_cloudwatch_metric_alarm.audit_retention_overdue.actions_enabled != false
       alarm_actions       = aws_cloudwatch_metric_alarm.audit_retention_overdue.alarm_actions
       ok_actions          = aws_cloudwatch_metric_alarm.audit_retention_overdue.ok_actions
@@ -108,8 +108,6 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       threshold           = 1
       treat_missing_data  = "breaching"
       evaluation_window   = tolist([{ wall_clock_window = tolist([{ timezone = "UTC" }]) }])
-      every_day_counts    = true
-      whole_metric        = true
       actions_enabled     = true
       alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
       ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
@@ -122,14 +120,20 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
   }
 
   assert {
-    condition = jsondecode(aws_sns_topic_policy.operations_alerts.policy).Statement == [{
-      Sid       = "PublishAlarms"
-      Effect    = "Allow"
-      Principal = { Service = "cloudwatch.amazonaws.com" }
-      Action    = "sns:Publish"
-      Resource  = aws_sns_topic.operations_alerts.arn
-      Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
-    }]
+    condition = {
+      topic      = aws_sns_topic_policy.operations_alerts.arn
+      statements = jsondecode(aws_sns_topic_policy.operations_alerts.policy).Statement
+      } == {
+      topic = aws_sns_topic.operations_alerts.arn
+      statements = [{
+        Sid       = "PublishAlarms"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.operations_alerts.arn
+        Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
+      }]
+    }
     error_message = "알림 토픽에는 이 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
   }
 
@@ -142,6 +146,33 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
       "second@example.com" = [aws_sns_topic.operations_alerts.arn, "email", "second@example.com"]
     }
     error_message = "받을 메일 주소마다 구독이 하나씩 있어야 한다."
+  }
+
+  assert {
+    condition = {
+      for name, resource in merge(aws_sns_topic_subscription.operations_alerts_email, {
+        topic         = aws_sns_topic.operations_alerts
+        topic_policy  = aws_sns_topic_policy.operations_alerts
+        metric_filter = aws_cloudwatch_log_metric_filter.audit_retention_finished
+        alarm         = aws_cloudwatch_metric_alarm.audit_retention_overdue
+      }) :
+      name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
+      } == {
+      "first@example.com"  = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      "second@example.com" = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      topic = toset([
+        "arn", "beginning_archive_time", "fifo_throughput_scope", "id", "maximum_message_size", "name", "name_prefix", "owner",
+        "policy", "region", "signature_version", "tracing_config",
+      ])
+      topic_policy  = toset(["arn", "id", "owner", "policy", "region"])
+      metric_filter = toset(["id", "log_group_name", "metric_transformation", "name", "pattern", "region"])
+      alarm = toset([
+        "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "evaluate_low_sample_count_percentiles",
+        "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
+        "threshold", "treat_missing_data", "warm_up_configuration",
+      ])
+    }
+    error_message = "알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 알림이 막히지 않는 속성이면 이 목록에 적는다"
   }
 }
 

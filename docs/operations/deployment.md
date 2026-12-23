@@ -734,8 +734,13 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
 ```
 
 - **끝났다는 줄이 없는 것을 본다.** 실패한 것, 돌지 않은 것, 로그가 모이지 않는 것이 모두 이 경보 하나로 온다.
-- **받는 사람**: `terraform.tfvars`의 `operations_alert_emails`에 적는다. 이 파일은 저장소에 올리지 않는다. 비우면 plan이 거절한다. 적은 주소는 Terraform 상태에 남는다.
+- **받는 사람**: `terraform.tfvars`의 `operations_alert_emails`에 적는다. 이 파일은 저장소에 올리지 않는다. 비우면 plan이 거절한다. 적은 주소는 Terraform 상태와 계획 파일(`tfplan`)에 남고 plan과 apply의 화면에도 나온다.
   주소마다 확인 메일의 링크를 눌러야 경보가 온다. 48시간 안에 누르지 않으면 AWS가 구독을 지우고, 다시 apply하면 확인 메일이 새로 온다([SNS 문서](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)). 메일 아래의 구독 취소 링크를 누르면 그 주소로는 오지 않는다.
+- **메일은 상태가 바뀔 때만 온다.** 울릴 때 한 통, 풀릴 때 한 통이다. 고치지 않아도 다시 오지 않는다([CloudWatch 문서](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html)).
+  구독을 확인하기 전에 울렸으면 그 메일은 나중에 확인해도 오지 않는다. 그래서 구독을 확인할 때마다(첫 배포, 주소를 더할 때, 확인 메일을 다시 받았을 때) 지금 상태를 본다. `ALARM`이면 런북을 따른다.
+  ```sh
+  aws cloudwatch describe-alarms --alarm-names tooday-production-audit-retention-overdue --query "MetricAlarms[].StateValue" --output text
+  ```
 - **받는 곳을 더할 때**: 같은 토픽에 구독을 더한다. 경보는 고치지 않는다. 경보를 더할 때는 토픽 정책의 `aws:SourceArn`에 그 경보를 넣는다. 넣지 않으면 알림이 막힌다.
 - **적용 순서**: T259가 든 앱을 먼저 배포하고, 로그 그룹에 `audit_events_pruned`가 보이면 `terraform apply`를 한다. 옛 이미지는 지운 것이 있을 때만 이 줄을 남기므로, 거꾸로 하면 정리가 잘 돌아도 경보가 울릴 수 있다. 앱만 T259 전으로 되돌려도 같다.
 - **첫 배포**: Terraform이 먼저다. 경보는 만들고 48시간 동안 판단하지 않는다. apply한 다음 날(UTC)이 끝나기 전에 앱이 뜨면 울리지 않는다. 더 늦으면 한 번 울리고, 앱이 뜬 날이 지나면 풀린다.
@@ -743,7 +748,8 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
   ```sh
   aws sns list-subscriptions --query "Subscriptions[?ends_with(TopicArn, ':tooday-production-operations-alerts')].[Endpoint, SubscriptionArn]" --output text
   ```
-  apply하고 48시간이 지난 뒤 경보를 한 번 울려 본다. 메일이 오고, 곧 원래 상태로 돌아가며 풀렸다는 메일이 온다.
+  만들고 48시간이 지나 정상으로 바뀔 때도 풀렸다는 메일이 한 통 온다(AWS 문서로 따진 것이고 재지 않았다). 오지 않았거나 주소를 더했으면 경보를 한 번 울려 본다.
+  메일이 오고, 원래 상태로 돌아가면 풀렸다는 메일이 온다. 돌아가는 데 한 시간쯤 걸릴 수 있다. 여러 날을 보는 경보는 [한 시간에 한 번 평가한다](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarm-evaluation.html). 이미 `ALARM`이면 상태가 바뀌지 않아 이 명령으로는 메일이 오지 않는다.
   ```sh
   aws cloudwatch set-alarm-state --alarm-name tooday-production-audit-retention-overdue --state-value ALARM --state-reason "메일 확인"
   ```
