@@ -14,6 +14,7 @@ await waitFor(async () => { const r = await fetch('http://localhost:3012/ready')
 const webServer = Bun.spawn(['node', '.output/server/index.mjs'], { cwd: join(repo, 'apps/web'), env: { PATH: process.env.PATH, PORT: '3000', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3000/login'); if (!r.ok) throw new Error('x'); });
 const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
+const redis = new Bun.RedisClient(process.env.REDIS_TEST_URL!); await redis.send('FLUSHALL', []);
 const page = await chrome.openPage();
 const text = async () => (await page.read()).text.replace(/\s+/g, ' ').trim().slice(0, 90);
 const until = async (t: string, ms = 8000) => { try { await waitFor(async () => { if (!(await text()).includes(t)) throw new Error('no'); }, ms); return '열림'; } catch { return `안 열림(${await text()})`; } };
@@ -22,19 +23,19 @@ const go = (to: string) => page.evaluate(`(window.__TSR_ROUTER__.navigate({ to: 
 const take = () => { const c = new Map<string, number>(); for (const x of P.log.splice(0)) c.set(x, (c.get(x) ?? 0) + 1); return `${[...c.values()].reduce((a, b) => a + b, 0)} [${[...c].map(([k, n]) => `${k}×${n}`).join(' ')}]`; };
 const focus = () => page.evaluate(`(document.dispatchEvent(new Event('visibilitychange', { bubbles: true })), window.dispatchEvent(new Event('visibilitychange')), 0)`);
 const user = () => ({ email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' });
-async function fresh() { await page.open(`${web}/login`); await until('가입하기'); await call('auth.signup', user()); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(700); }
+async function fresh() { await redis.send('FLUSHALL', []); await page.open(`${web}/login`); await until('가입하기'); await call('auth.signup', user()); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(700); }
 const PROJ = '한 곳에서 모아보기';
-for (const mode of ['503', 'cut'] as const) {
+for (const mode of ['503', 'cut'] as const) for (const back of [false, true]) {
   await fresh(); P.mode = mode; take(); const opens: string[] = [];
   for (let i = 0; i < 4; i++) { await go('/projects'); await until('Something went wrong', 6000); await Bun.sleep(400); opens.push(take()); await page.evaluate('history.back()'); await Bun.sleep(900); take(); }
   console.log(`[${mode}] 장애 중 프로젝트 화면을 네 번 열 때 요청: ${opens.join(' / ')}`);
   await go('/projects'); await until('Something went wrong', 6000); P.mode = 'up'; take(); await Bun.sleep(8000); console.log(`[${mode}] 살아나고 8초 가만히(오류 화면): 요청 ${take()} | ${await text()}`);
-  await focus(); await Bun.sleep(2500); console.log(`[${mode}] 창으로 돌아옴: 요청 ${take()} | ${await text()}`);
+  if (back) await focus(); await Bun.sleep(2500); console.log(`[${mode}] ${back ? '창으로 돌아옴' : '그대로'}: 요청 ${take()} | ${await text()}`);
   await page.evaluate('history.back()'); await Bun.sleep(1200); take(); await go('/projects'); console.log(`[${mode}] 다시 열기: ${await until(PROJ, 5000)}`); await Bun.sleep(1000); console.log(`[${mode}]   요청 ${take()}`);
   await page.open(`${web}/projects`); const again = await until(PROJ, 6000); await Bun.sleep(1500); console.log(`[${mode}] 새로 고침: ${again}, 요청 ${take()}`);
 }
 await fresh(); P.mode = '503'; await go('/projects'); await until('Something went wrong', 6000); await page.evaluate('history.back()'); await Bun.sleep(900); P.mode = 'up';
-console.log('다른 계정으로 바뀜:', await call('auth.logout', {}), await call('auth.signup', user()), await call('task.createProject', { id: crypto.randomUUID(), name: '뒷사람 프로젝트', color: 'blue' })); take();
+await redis.send('FLUSHALL', []); console.log('다른 계정으로 바뀜:', await call('auth.logout', {}), await call('auth.signup', user()), await call('task.createProject', { id: crypto.randomUUID(), name: '뒷사람 프로젝트', color: 'blue' })); take();
 await go('/projects'); await Bun.sleep(5000); console.log(`[409] 다시 열기 5초 뒤: ${(await page.read()).path} | ${await text()} | 요청 ${take()}`);
 await go('/projects'); console.log(`[409] 새 계정으로 프로젝트: ${await until('뒷사람 프로젝트', 5000)} | 요청 ${take()}`);
 await chrome.close(); webServer.kill(); bff.kill(); process.exit(0);

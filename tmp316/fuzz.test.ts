@@ -42,7 +42,7 @@ function world(r: () => number) {
       else if (t) tasks.set(t.id, { row: { ...t, version: t.version + 1 }, seq: ++seq, deleted: true });
       w.signal();
     },
-    prune() { pruned = seq; for (const m of [tasks, projects]) for (const [id, x] of m) if (x.deleted) m.delete(id); },
+    prune() { (w as any).onPrune?.(); pruned = seq; for (const m of [tasks, projects]) for (const [id, x] of m) if (x.deleted) m.delete(id); },
   };
   w.addProject('p1'); w.addProject(); w.addTask('t1'); w.addTask(); w.addTask(); w.addTask();
   async function call<T>(name: string, make: () => T, signal?: AbortSignal): Promise<T> {
@@ -78,35 +78,36 @@ const SCREENS: [string, (d: TaskServerCache) => Promise<unknown>][] = [
 const norm = (rows: any[], keys: string[]) => JSON.stringify(rows.map((x) => keys.map((k) => x[k])).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
 const T = ['id', 'projectId', 'title', 'date', 'status', 'version'], P = ['id', 'name', 'color'], S = ['id', 'name', 'totalCount', 'doneCount'];
 const COUNT = Number(process.env.FUZZ ?? 1500);
-for (const kind of ['짧게(요청 하나의 종류만)', '서버 전체', '서버 전체, 돌던 요청 끊김', '연결 끊김'] as const)
+const ONLY = process.env.ONLY?.split(',').map(Number);
+for (const kind of (['짧게(요청 하나의 종류만)', '서버 전체', '서버 전체, 돌던 요청 끊김', '연결 끊김'] as const).filter((k) => !process.env.KIND || k === process.env.KIND))
   it(`fuzz ${kind}`, async () => {
-    let stuck = 0, stale = 0, failed = 0, saves = 0, savesFailed = 0, rejectedUp = 0, maxSummaries = 0; const why = new Map<string, number>(); const first: string[] = []; const began = performance.now(); let ran = 0;
+    let stuck = 0, stale = 0, failed = 0, saves = 0, savesFailed = 0, rejectedUp = 0, maxSummaries = 0, again = 0; const why = new Map<string, number>(); const first: string[] = []; const began = performance.now(); let ran = 0;
     const note = (k: string, seed: number) => { why.set(k, (why.get(k) ?? 0) + 1); if (first.length < 6) first.push(`${k}@${seed}`); };
     for (let seed = 1; seed <= COUNT && performance.now() - began < 200_000; seed++) {
-      ran++; const r = rng(seed * 7919); vi.spyOn(Math, 'random').mockImplementation(rng(seed)); const { w, transport, pick } = world(r); const log: string[] = [];
+      if (ONLY && !ONLY.includes(seed)) continue; ran++; const r = rng(seed * 7919); vi.spyOn(Math, 'random').mockImplementation(rng(seed)); const { w, transport, pick } = world(r); const log: string[] = [];
       const data = createTaskServerCache('u1', transport, { realtime: true });
-      const release: (() => void)[] = [];
+      const release: (() => void)[] = []; const trace = (m: string) => { if (ONLY) out(`  ${seed} ${Date.now() % 1e7}ms ${m}`); }; if (ONLY) { const sn = transport.snapshot; transport.snapshot = async (a, b) => { trace(`→ ${a.kind}`); try { const v = await sn(a, b); trace(`← ${a.kind} 커서${v.cursor} [${v.tasks.map((t) => t.id)}]`); return v; } catch (e) { trace(`x ${a.kind} ${(e as Error).message}`); throw e; } }; const ch = transport.changes; transport.changes = async (a, b) => { try { const v = await ch(a, b); trace(`← 델타 ${a.cursor}→${v.cursor} [${v.tasks.map((t) => `${t.id}${t.deleted ? '삭제' : ''}`)}]`); return v; } catch (e) { trace(`x 델타 ${a.cursor} ${(e as Error).name}`); throw e; } }; }
       const act = async () => {
         const k = r();
         if (k < 0.4) { const [name, open] = pick(SCREENS)!; log.push(name); let is = '-'; open(data).then(() => { is = 'ok'; }, () => { is = 'x'; failed++; }); void is; }
         else if (k < 0.52) { saves++; const t = pick(w.tasks()); if (t) data.commands.setTaskStatus({ taskId: t.id, status: pick(['todo', 'done'] as const)!, task: t }).catch(() => { savesFailed++; }); }
         else if (k < 0.56) { saves++; const id = `c${seed}-${Math.floor(r() * 1e6)}`; (r() < 0.5 ? data.commands.createProject({ id, name: '새', color: 'blue' }) : data.commands.createTask({ id, title: '새', projectId: null, date: '2026-09-16', startAt: '09:00', durationMin: 30 })).catch(() => { savesFailed++; }); }
         else if (k < 0.6) { saves++; const t = pick(w.tasks()); if (t) data.commands.deleteTask({ taskId: t.id }).catch(() => { savesFailed++; }); }
-        else if (k < 0.8) w.other(); else if (k < 0.84) w.prune();
+        else if (k < 0.8) w.other(); else if (k < 0.84) { if (process.env.PRUNE !== '0') w.prune(); }
         else if (k < 0.9) { focusManager.setFocused(false); focusManager.setFocused(true); }
         else if (k < 0.95) { const v = data.projectView().subscribeChanges(() => {}); release.push(() => v.unsubscribe()); } else release.pop()?.();
       };
       const downNow = () => { if (kind === '연결 끊김') { onlineManager.setOnline(false); w.epoch++; } else w.fail(true, kind.startsWith('짧게') ? pick(['projects', 'summaries', 'range', 'project', 'task', 'changes']) : undefined, kind.includes('끊김')); };
       const upNow = () => { if (kind === '연결 끊김') onlineManager.setOnline(true); w.fail(false); };
       const steps = 6 + Math.floor(r() * 14); let isDown = r() < 0.6; if (isDown) downNow();
-      for (let i = 0; i < steps; i++) { if (r() < 0.25) { isDown = !isDown; if (isDown) downNow(); else upNow(); } await act(); await go(r() < 0.06 ? 330_000 : r() < 0.5 ? r() * 300 : r() * 3000); }
+      for (let i = 0; i < steps; i++) { if (r() < 0.25) { isDown = !isDown; if (isDown) downNow(); else upNow(); } await act(); trace(`행 [${[...data.tasks.keys()]}] 범위 ${data.dehydrate().scopes.map((x) => x.kind)} 서버 [${w.tasks().map((t) => t.id)}] ${log.at(-1) ?? ''}`); await go(r() < 0.06 ? 330_000 : r() < 0.5 ? r() * 300 : r() * 3000); }
       if (isDown) upNow();
       await go(r() < 0.3 ? 0 : 70_000);
       const order = [...SCREENS].sort(() => r() - 0.5); const together = r() < 0.5; const res: string[] = [];
       const openOne = ([name, open]: (typeof SCREENS)[number]) => { let is = '응답 없음'; open(data).then(() => { is = '열림'; }, (e: Error) => { is = `거절 ${e?.message?.slice(0, 40)}`; }); return () => { if (is !== '열림') res.push(`${name}:${is}`); }; };
       if (r() < 0.5) w.other();
       const checks: (() => void)[] = []; for (const x of order) { checks.push(openOne(x)); if (!together) await go(r() * 1500); }
-      await go(20_000); for (const c of checks) c();
+      await go(20_000); for (const c of checks) c(); if (res.length) { const was = res.splice(0); again += 1; for (const x of order) checks.push(openOne(x)); await go(20_000); for (const c of checks.splice(order.length)) c(); void was; }
       if (res.length) { stuck++; for (const x of res) note(`안 열림 ${x}`, seed); }
       else {
         await go(70_000); let bad = false; const cmp = (name: string, a: any[], b: any[], keys: string[]) => { if (norm(a, keys) !== norm(b, keys)) { bad = true; note(`옛 값 ${name}`, seed); if (first.length < 4) first.push(`${norm(a, keys)} ≠ ${norm(b, keys)}`); } };
@@ -116,5 +117,5 @@ for (const kind of ['짧게(요청 하나의 종류만)', '서버 전체', '서�
       }
       maxSummaries = Math.max(maxSummaries, w.maxSummaries); for (const f of release) f(); await data.dispose(); vi.clearAllTimers(); onlineManager.setOnline(true); void rejectedUp; void log;
     }
-    out(`fuzz | ${kind} | 순서 ${ran}, 도중 화면 열기 실패 ${failed}, 저장 ${saves}(실패 ${savesFailed}) | 끝에 안 열림 ${stuck} | 열렸는데 옛 값 ${stale} | 서버가 함께 센 집계 최대 ${maxSummaries} | ${JSON.stringify([...why].sort((a, b) => b[1] - a[1]).slice(0, 8))} | ${first.join(' ;; ').slice(0, 900)} | 처리 안 한 거절 ${unhandled.length} ${String(unhandled[0] ?? '').slice(0, 120)}`);
+    out(`fuzz | ${kind} | 순서 ${ran}, 도중 화면 열기 실패 ${failed}, 저장 ${saves}(실패 ${savesFailed}) | 살아난 뒤 첫 열기 실패 ${again}, 한 번 더 열어도 안 열림 ${stuck} | 열렸는데 옛 값 ${stale} | 서버가 함께 센 집계 최대 ${maxSummaries} | ${JSON.stringify([...why].sort((a, b) => b[1] - a[1]).slice(0, 8))} | ${first.join(' ;; ').slice(0, 900)} | 처리 안 한 거절 ${unhandled.length} ${String(unhandled[0] ?? '').slice(0, 120)}`);
   }, 280_000);
