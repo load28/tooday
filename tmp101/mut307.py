@@ -15,6 +15,8 @@ M=[
 ('로그에 사용자 없음(재확인)','modules/auth/router.ts',"ctx.userId, path, ctx.userId)","ctx.userId, path, '')"),
 ('확인 못 함을 401로','trpc/init.ts',"unverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED","unverifiable && !unverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED"),
 ('다른 계정 검사 뺌','trpc/context.ts',"accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId })","accountChanged: false"),
+('로그아웃을 다시 안 함','modules/auth/router.ts',"await retryIdempotent(() => refreshTokens.revoke(presented), retryWindow)","await refreshTokens.revoke(presented); void retryIdempotent; void retryWindow"),
+('폐기 실패를 성공으로','modules/auth/router.ts',"refreshTokens.revoke(presented), retryWindow)","refreshTokens.revoke(presented), retryWindow).catch(() => {})"),
 ('프로브가 폐기를 익명으로','trpc/init.ts',"if (!ctx.userId && ctx.hasCredential)","if (!ctx.userId && ctx.hasCredential && ctx.unverifiable)"),
 ]
 import sys

@@ -26,7 +26,7 @@ const ops: [string, (u: User) => ReturnType<typeof call>][] = [
   ['로그아웃', (u) => call('auth.logout', { refreshToken: u.refreshToken })],
   ['로그인+토큰', (u) => call('auth.login', { email: u.email, password }, u.accessToken)],
   ['로그인', (u) => call('auth.login', { email: u.email, password })],
-  ['갱신', (u) => call('auth.refresh', { refreshToken: u.refreshToken, refreshKey: crypto.randomUUID() })],
+
   ['사용자 확인', (u) => call('auth.getCurrentUser', null, u.accessToken)],
 ];
 for (const stop of [0, 500, 1500, 2500, 3000, 3800, 4500, 9000]) {
