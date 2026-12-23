@@ -166,7 +166,7 @@ describe.skipIf(!redisTestUrl)('BFF 진입점 — 기동할 때 Redis', () => {
       port: 0,
       socket: {
         async data(socket) {
-          served ??= await accepts(port);
+          served = (await accepts(port)) || served === true;
           socket.write('-WRONGPASS invalid username-password pair or user is disabled.\r\n');
         },
       },

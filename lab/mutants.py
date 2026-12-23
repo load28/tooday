@@ -3,7 +3,7 @@ L='apps/bff/src/platform/db/app-login.ts'; G='apps/bff/src/migrate.ts'; K='scrip
 SUITES={
 'limit':([
  ('한도를 걸지 않기',L,'        connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}\n',''),
- ('새 계정에만 걸기',L,'if (rows.length === 0) await sql`create role ${sql.id(user)}`.execute(tx);','if (rows.length === 0) await sql`create role ${sql.id(user)} connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}`.execute(tx); if (rows.length === 0) await sql`select 1 as x`.execute(tx);'),
+ ('새 계정에만 걸기',L,'await sql`create role ${sql.id(user)}`.execute(tx);','await sql`create role ${sql.id(user)} connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}`.execute(tx);'),
  ('한도 없음을 걸기',L,'${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}\n','-1\n'),
  ('다른 한도를 걸기',L,'${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}\n','${sql.lit(APP_LOGIN_CONNECTION_LIMIT - 1)}\n'),
  ('로그에 한도 빼기',G,'      connectionLimit: APP_LOGIN_CONNECTION_LIMIT,\n',''),
