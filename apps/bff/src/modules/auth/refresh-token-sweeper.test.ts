@@ -1,5 +1,4 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
 import type { Logger } from '#bff/platform/logging';
 import { runWithoutLock } from '#bff/platform/testing';
@@ -19,22 +18,6 @@ function fakeLogger() {
   return { logger, calls };
 }
 
-/** deleteExpired만 의미 있게 채운 RefreshTokenStore 스텁 — 스윕은 이 포트 하나만 쓴다. */
-function fakeStore(deleteExpired: RefreshTokenStore['deleteExpired']): RefreshTokenStore {
-  return {
-    issue: async () => {
-      throw new Error('unused');
-    },
-    findRenewableUserId: async () => null,
-    rotate: async () => null,
-    revoke: async () => {},
-    revokeAllForUser: async () => {},
-    revokeAll: async () => {},
-    isSessionLive: async () => false,
-    deleteExpired,
-  };
-}
-
 describe('startRefreshTokenSweep', () => {
   // intervalMs는 크게 둬 인터벌이 테스트 중 뜨지 않게 하고, 반환된 작업의 stop으로 타이머를 즉시 정리한다.
   const INTERVAL = 60_000;
@@ -47,13 +30,14 @@ describe('startRefreshTokenSweep', () => {
     });
     let count = 0;
     const job = startRefreshTokenSweep({
-      store: fakeStore(async () => {
-        count += 1;
-        await released;
-        return 0;
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async () => {
+          count += 1;
+          await released;
+          return 0;
+        },
+      }),
       intervalMs: INTERVAL,
     });
     expect(job).not.toBeInstanceOf(Promise);
@@ -69,12 +53,13 @@ describe('startRefreshTokenSweep', () => {
     const { logger, calls } = fakeLogger();
     let count = 0;
     const job = startRefreshTokenSweep({
-      store: fakeStore(async () => {
-        count += 1;
-        return 3;
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async () => {
+          count += 1;
+          return 3;
+        },
+      }),
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -85,7 +70,7 @@ describe('startRefreshTokenSweep', () => {
 
   it('주기를 주지 않으면 1시간마다 돈다', () => {
     const timer = spyOn(globalThis, 'setInterval');
-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob: runWithoutLock }).stop();
+    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob: runWithoutLock({ deleteExpired: async () => 0 }) }).stop();
     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
     timer.mockRestore();
   });
@@ -93,9 +78,10 @@ describe('startRefreshTokenSweep', () => {
   it('지운 게 없으면 로그를 남기지 않는다', async () => {
     const { logger, calls } = fakeLogger();
     const job = startRefreshTokenSweep({
-      store: fakeStore(async () => 0),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async () => 0,
+      }),
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -108,12 +94,13 @@ describe('startRefreshTokenSweep', () => {
     const batches = [2, 2, 1, 0];
     const limits: number[] = [];
     const job = startRefreshTokenSweep({
-      store: fakeStore(async (limit) => {
-        limits.push(limit);
-        return batches.shift() ?? 0;
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async (limit) => {
+          limits.push(limit);
+          return batches.shift() ?? 0;
+        },
+      }),
       intervalMs: INTERVAL,
       limits: { batchSize: 2, maxBatches: 10 },
     });
@@ -127,13 +114,14 @@ describe('startRefreshTokenSweep', () => {
     const { logger, calls } = fakeLogger();
     let count = 0;
     const job = startRefreshTokenSweep({
-      store: fakeStore(async (limit) => {
-        count += 1;
-        if (count > 10) throw new Error('maxBatches를 넘겼다');
-        return limit;
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async (limit) => {
+          count += 1;
+          if (count > 10) throw new Error('maxBatches를 넘겼다');
+          return limit;
+        },
+      }),
       intervalMs: INTERVAL,
       limits: { batchSize: 2, maxBatches: 3 },
     });
@@ -147,12 +135,13 @@ describe('startRefreshTokenSweep', () => {
     const { logger, calls } = fakeLogger();
     const limits: number[] = [];
     const job = startRefreshTokenSweep({
-      store: fakeStore(async (limit) => {
-        limits.push(limit);
-        return limit;
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async (limit) => {
+          limits.push(limit);
+          return limit;
+        },
+      }),
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -164,11 +153,12 @@ describe('startRefreshTokenSweep', () => {
   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
     const { logger, calls } = fakeLogger();
     const job = startRefreshTokenSweep({
-      store: fakeStore(async () => {
-        throw new Error('boom');
-      }),
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({
+        deleteExpired: async () => {
+          throw new Error('boom');
+        },
+      }),
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -181,12 +171,12 @@ describe('startRefreshTokenSweep', () => {
     const runJob = async (name: string) => {
       names.push(name);
     };
-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob }).stop();
+    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob }).stop();
     expect(names).toEqual(['refresh-token-sweep']);
   });
 
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
-    const options = { store: fakeStore(async () => 0), logger: fakeLogger().logger };
+    const options = { logger: fakeLogger().logger };
     // @ts-expect-error
     const start = () => startRefreshTokenSweep(options);
     expect(start).toBeFunction();
