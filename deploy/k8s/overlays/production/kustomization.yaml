@@ -9,6 +9,7 @@ resources:
   - ../../base
   - ingress.yaml
   - external-secret.yaml
+  - data-store-egress.yaml
 images:
   - name: tooday-bff
     newName: <ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/tooday-bff
@@ -39,7 +40,7 @@ configMapGenerator:
     literals:
       - BFF_PUBLIC_URL=https://<API_HOST>
       # SSR은 클러스터 내부 서비스로 바로 부른다(T058)
-      - BFF_INTERNAL_URL=http://bff
+      - BFF_INTERNAL_URL=http://bff:3002
 patches:
   # ALB 대상 그룹 헬스체크 — BFF는 readiness와 같은 /ready, 웹은 정적 파일
   - target:

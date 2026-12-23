@@ -152,6 +152,12 @@ jobs:
       - name: Workload secrets (rendered production overlay and operations)
         run: bun scripts/ci/check-workload-secrets.ts "$RUNNER_TEMP/production.yaml" deploy/k8s/operations
 
+      - name: Egress policies tests
+        run: bun test ./scripts/ci/check-egress-policies.test.ts
+
+      - name: Egress policies (rendered production overlay and operations)
+        run: bun scripts/ci/check-egress-policies.ts "$RUNNER_TEMP/production.yaml" deploy/k8s/operations
+
       - name: Local cluster tests (same versions as production)
         run: bun test ./scripts/local-cluster.test.ts
 

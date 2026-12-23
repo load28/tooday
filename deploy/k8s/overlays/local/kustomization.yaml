@@ -8,6 +8,7 @@ resources:
   - ../../base
   - infra.yaml
   - node-ports.yaml
+  - data-store-egress.yaml
 images:
   - name: tooday-bff
     newName: tooday-bff
@@ -41,7 +42,7 @@ configMapGenerator:
   - name: web-config
     literals:
       - BFF_PUBLIC_URL=http://localhost:3002
-      - BFF_INTERNAL_URL=http://bff
+      - BFF_INTERNAL_URL=http://bff:3002
 secretGenerator:
   - name: bff-secrets
     options:
