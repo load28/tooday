@@ -1,0 +1,23 @@
+import { appendFileSync } from 'node:fs';
+import { focusManager, onlineManager } from '@tanstack/react-query';
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+import { createTaskServerCache } from '@/entities/task/server-cache';
+const go = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+beforeEach(() => { vi.useFakeTimers(); }); afterEach(() => { focusManager.setFocused(undefined); onlineManager.setOnline(true); vi.useRealTimers(); });
+const DAY = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
+const NEXT = { kind: 'range', from: '2026-09-21', to: '2026-09-27' } as const;
+const result = async (work: () => Promise<unknown>) => { let r = '응답 없음'; try { work().then(() => { r = '열림'; }, (e: Error) => { r = `거절(${e.name})`; }); } catch (e) { r = `던짐(${(e as Error).name})`; } await go(3000); return r; };
+for (const first of ['projects', 'range'] as const) for (const wait of [1000, 6 * 60_000]) it(`${first} ${wait}`, async () => {
+  const { transport } = createOnlineOnlyTransport(); let bad = true; const sent: string[] = [];
+  transport.snapshot = async (scope) => { sent.push(scope.kind); if (bad && (scope.kind === first)) throw new Error('503'); return { tasks: scope.kind === 'range' && scope.from === DAY.from ? [task] : [], projects: [project], cursor: 1 }; };
+  const data = createTaskServerCache('u1', transport, { realtime: false });
+  const one = await result(() => data.preload(first === 'projects' ? { kind: 'projects' } : DAY)); bad = false; const before = sent.length;
+  await go(wait);
+  const lines = [`처음 ${one}`];
+  lines.push(`같은 화면 다시 ${await result(() => data.preload(first === 'projects' ? { kind: 'projects' } : DAY))}`);
+  lines.push(`다른 주 ${await result(() => data.preload(NEXT))}`);
+  lines.push(`업무 완료 저장 ${await result(async () => data.commands.setTaskStatus({ taskId: task.id, status: 'done', task }))}`);
+  appendFileSync('/tmp/first.txt', `${first} 스냅샷이 한 번 503, ${wait / 1000}초 뒤 서버 회복 상태에서: ${lines.join(', ')}; 회복 뒤 스냅샷 요청 ${sent.length - before}\n`);
+  await data.dispose();
+});

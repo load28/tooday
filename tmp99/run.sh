@@ -19,6 +19,7 @@ take() { git fetch -q --depth=1 origin $1 && git rm -rq apps/web/src && git chec
 recover() { cp tmp99/recover298.test.ts apps/web/src/entities/task/tmp99.test.ts; (cd apps/web && bunx --no-install vitest run src/entities/task/tmp99.test.ts 2>&1 | grep -E 'Tests|FAIL|Error'); cat /tmp/recover.txt; }
 case $1 in
 mixfinal) take refs/pull/315/head; git apply --index tmp99/mixfinal.diff || exit 1; (cd apps/web && bunx --no-install tsc --noEmit -p . 2>&1 | head; bunx --no-install vitest run 2>&1 | grep -E 'Tests|FAIL|Error:' | head -30); cp tmp99/mixfinal.test.ts apps/web/src/entities/task/tmp99.test.ts; (cd apps/web && bunx --no-install vitest run src/entities/task/tmp99.test.ts 2>&1 | grep -E 'Tests|FAIL|Error'); cat /tmp/mix.txt ;;
+first) take refs/heads/main; cp tmp99/first298.test.ts apps/web/src/entities/task/tmp99.test.ts; (cd apps/web && bunx --no-install vitest run src/entities/task/tmp99.test.ts 2>&1 | grep -E 'Tests|FAIL|Error' | head -20); cat /tmp/first.txt ;;
 recovermain) take refs/heads/main; recover ;;
 recovernew) take refs/pull/315/head; recover ;;
 mutfinal) take refs/pull/315/head; python3 tmp99/mutfinal.py ;;
