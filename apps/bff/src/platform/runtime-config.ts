@@ -1,4 +1,5 @@
-import { ConfigError, readBooleanFlag } from '#bff/platform/config';
+import { ConfigError } from '#bff/platform/config-error';
+import { readBooleanFlag, readInteger } from '#bff/platform/env';
 import { loadNodeEnv } from '#bff/platform/node-env';
 
 /**
@@ -33,27 +34,17 @@ export interface RuntimeConfig {
 export const MAX_IDLE_TIMEOUT_SECONDS = 255;
 export const DEFAULT_IDLE_TIMEOUT_SECONDS = 75;
 
-function readNumber(env: Record<string, string | undefined>, name: string, fallback: number, min: number): number {
-  const raw = env[name]?.trim();
-  if (!raw) return fallback;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < min) {
-    throw new ConfigError(`${name}는 ${min} 이상의 숫자여야 한다: ${raw}`);
-  }
-  return value;
-}
-
 export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
   const isProduction = loadNodeEnv(env) === 'production';
-  const idleTimeoutSeconds = readNumber(env, 'BFF_IDLE_TIMEOUT_SECONDS', DEFAULT_IDLE_TIMEOUT_SECONDS, 1);
+  const idleTimeoutSeconds = readInteger(env, 'BFF_IDLE_TIMEOUT_SECONDS', { fallback: DEFAULT_IDLE_TIMEOUT_SECONDS, min: 1 });
   if (idleTimeoutSeconds > MAX_IDLE_TIMEOUT_SECONDS) {
     throw new ConfigError(`BFF_IDLE_TIMEOUT_SECONDS는 ${MAX_IDLE_TIMEOUT_SECONDS} 이하여야 한다(Bun 제약).`);
   }
   return {
     idleTimeoutSeconds,
-    shutdownDrainDelayMs: readNumber(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', isProduction ? 5_000 : 0, 0),
-    shutdownTimeoutMs: readNumber(env, 'BFF_SHUTDOWN_TIMEOUT_MS', 20_000, 0),
+    shutdownDrainDelayMs: readInteger(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', { fallback: isProduction ? 5_000 : 0, min: 0 }),
+    shutdownTimeoutMs: readInteger(env, 'BFF_SHUTDOWN_TIMEOUT_MS', { fallback: 20_000, min: 0 }),
     migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
-    expectedReplicas: readNumber(env, 'BFF_EXPECTED_REPLICAS', 1, 1),
+    expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1 }),
   };
 }

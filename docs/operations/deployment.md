@@ -498,6 +498,8 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | ALB `access_logs.s3.enabled=true`, `access_logs.s3.bucket=<ALB_ACCESS_LOG_BUCKET>` | 액세스 로그는 기본 꺼짐이다. 막힌 요청의 분류 이유(`classification_reason`)는 액세스 로그에만 남는다(T199). 버킷은 Terraform `alb-access-logs.tf`가 만든다 |
 | 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
 
+BFF의 숫자 설정은 모두 정수다. 정수가 아니거나 최솟값보다 작으면 설정 이름과 최솟값을 알리고 기동하지 않는다. 오류에 받은 값은 싣지 않는다(T275).
+
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
 CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay(`kustomize build`)의 모든 Ingress에서
 `load-balancer-attributes` 값을 읽어 정확한 값으로 확인한다. 오버레이 패치로 주석을 덮어도 적용되는 값을 본다(T211).
