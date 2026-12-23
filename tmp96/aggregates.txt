@@ -1,0 +1,58 @@
+import { focusManager, QueryObserver } from '@tanstack/react-query';
+import type { Project, ProjectSummary } from '@tooday/shared';
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+import { createTaskServerCache } from '@/entities/task/server-cache';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+const step = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+it('aggregates', async () => {
+  const { transport } = createOnlineOnlyTransport();
+  let done = 0;
+  let failing = false;
+  transport.update = async ({ patch }) => {
+    done = 1;
+    return { task: { ...task, ...patch, version: 2 } };
+  };
+  const summaries = vi.fn(async (): Promise<{ projects: ProjectSummary[] }> => {
+    if (failing) throw new Error('503');
+    return { projects: [{ ...(project as Project), totalCount: 1, doneCount: done }] };
+  });
+  const insights = vi.fn(async () => {
+    if (failing) throw new Error('503');
+    return EMPTY_INSIGHTS;
+  });
+  transport.summaries = summaries;
+  transport.insights = insights;
+  const data = createTaskServerCache('u1', transport, { realtime: true });
+  const range = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
+  void data.preload(range);
+  void data.preloadSummaries();
+  await step(10);
+  const view = data.summaryView();
+  view.subscribeChanges(() => {});
+  const observer = new QueryObserver(data.insights.client, data.insights.options({ today: '2026-09-16', days: 7 }));
+  observer.subscribe(() => {});
+  await step(10);
+  const show = (at: string) =>
+    console.log(`RESULT ${at} done=${[...view.values()][0]?.doneCount} viewStatus=${view.status} summaryCalls=${summaries.mock.calls.length} insights=${observer.getCurrentResult().status} data=${observer.getCurrentResult().data !== undefined} insightCalls=${insights.mock.calls.length}`);
+  show('loaded');
+  failing = true;
+  void data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+  await step(100);
+  show('after action, aggregates 503');
+  failing = false;
+  await step(10 * 60_000);
+  show('10 minutes later, server healthy');
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  await step(100);
+  show('after focus');
+  await data.dispose();
+});

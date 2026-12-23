@@ -1,0 +1,85 @@
+import { beforeAll, it } from 'bun:test';
+import { sql } from 'kysely';
+import { SqlTaskStore } from '#bff/modules/task/adapters/sql';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
+
+const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
+const A = crypto.randomUUID();
+const B = crypto.randomUUID();
+beforeAll(async () => {
+  await testDatabase();
+  const owner = await ownerDatabase();
+  for (const id of [A, B]) await sql`insert into users (id, email, name, password_hash) values (${id}, ${id + '@example.com'}, 'x', 'x')`.execute(owner);
+});
+function delayed(delayMs: number): { url: string; stop: () => void } {
+  const target = new URL(pgAppTestUrl);
+  if (delayMs === 0) return { url: pgAppTestUrl, stop: () => {} };
+  const later = (fn: () => void) => setTimeout(fn, delayMs);
+  const server = Bun.listen<{ peer: Promise<any> }>({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open(s) {
+        s.data = {
+          peer: Bun.connect({
+            hostname: target.hostname,
+            port: Number(target.port),
+            socket: { data: (_p, d) => void later(() => s.write(d)), close: () => void later(() => s.end()), error: () => {} },
+          }),
+        };
+      },
+      data(s, d) {
+        void s.data.peer.then((p) => later(() => p.write(d)));
+      },
+      close(s) {
+        void s.data.peer.then((p) => p.end());
+      },
+    },
+  });
+  target.hostname = '127.0.0.1';
+  target.port = String(server.port);
+  return { url: target.toString(), stop: () => server.stop(true) };
+}
+const input = (userId: string) => ({ userId, id: crypto.randomUUID(), title: 't', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 });
+async function scenario(name: string, { delayMs = 0, count, op }: { delayMs?: number; count: number; op: (s: SqlTaskStore) => Promise<unknown> }) {
+  const proxy = delayed(delayMs);
+  const db = createPostgresDatabase({ url: proxy.url, poolSize: 10, timeouts, logger: silentLogger });
+  const store = new SqlTaskStore(db);
+  await Promise.all(Array.from({ length: 10 }, () => sql`select pg_sleep(0.05)`.execute(db)));
+  const t0 = performance.now();
+  const crowd = Promise.all(Array.from({ length: count }, () => op(store).then(() => 'ok', (e) => e.message as string)));
+  await Bun.sleep(10);
+  const victims = Array.from({ length: 5 }, async () => {
+    const t = performance.now();
+    const r = await store.findById({ userId: B, id: crypto.randomUUID() }).then(() => 'ok', (e) => e.message as string);
+    return `${r}:${Math.round(performance.now() - t)}ms`;
+  });
+  const v = await Promise.all(victims);
+  const outcomes: Record<string, number> = {};
+  for (const r of await crowd) outcomes[r] = (outcomes[r] ?? 0) + 1;
+  console.log(`RESULT ${name} n=${count} delay=${delayMs} crowd=${Math.round(performance.now() - t0)}ms ${JSON.stringify(outcomes)} other_user=${v.join(',')}`);
+  await db.destroy();
+  proxy.stop();
+}
+const write = (s: SqlTaskStore) => s.create(input(A));
+const read = (s: SqlTaskStore) => s.findById({ userId: A, id: crypto.randomUUID() });
+it('scenarios', async () => {
+  for (const delayMs of [0, 1]) {
+    await scenario('read', { delayMs, count: 600, op: read });
+    await scenario('write', { delayMs, count: 100, op: write });
+    await scenario('write', { delayMs, count: 600, op: write });
+  }
+  const owner = await ownerDatabase();
+  await sql`insert into tasks (id, user_id, title, date, start_at, duration_min, status, position, sync_seq) select gen_random_uuid()::text, ${A}, 't', '2026-12-01', '09:00', 30, 'todo', 'a' || lpad(g::text, 6, '0'), 1 from generate_series(1, 7000) g`.execute(owner);
+  await scenario('write-7000rows', { delayMs: 0, count: 600, op: write });
+  await scenario('write-7000rows', { delayMs: 1, count: 600, op: write });
+  const held = owner.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtext(${A}))`.execute(trx);
+    await Bun.sleep(8000);
+  });
+  await Bun.sleep(100);
+  await scenario('lock-held-8s', { count: 10, op: write });
+  await held;
+}, 180_000);
