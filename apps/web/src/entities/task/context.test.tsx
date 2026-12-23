@@ -1,29 +1,16 @@
 // @vitest-environment jsdom
 import { onlineManager } from '@tanstack/react-query';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import type { Project, Task } from '@tooday/shared';
 import type { PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider, useTaskAction } from '@/entities/task/context';
-import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
-import type { TaskTransport } from '@/entities/task/ports';
+import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
 import type { CommandInput } from '@/shared/command-mutation';
 
 type Commands = TaskServerCache['commands'];
 type CommandName = keyof Commands;
 
-const task: Task = {
-  id: 't1',
-  projectId: 'p1',
-  title: '회의',
-  date: '2026-09-16',
-  startAt: '09:00',
-  durationMin: 30,
-  status: 'todo',
-  version: 1,
-};
-const project: Project = { id: 'p1', name: '앱', color: 'blue' };
 const { id: taskId, version: _version, ...draft } = task;
 const inputs: { [K in CommandName]: CommandInput<Commands[K]> } = {
   renameTask: { taskId, title: '새 제목' },
@@ -40,32 +27,7 @@ const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const caches: TaskServerCache[] = [];
 
 async function setup<K extends CommandName>(name: K) {
-  const send = vi.fn(async () => {
-    if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
-  });
-  const transport: TaskTransport = {
-    snapshot: async () => ({ tasks: [task], projects: [project], cursor: 1 }),
-    changes: async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }),
-    update: async ({ patch }) => {
-      await send();
-      return { task: { ...task, ...patch, version: 2 } };
-    },
-    create: async (input) => {
-      await send();
-      return { task: { ...task, ...input, id: 't2' } };
-    },
-    remove: async (id) => {
-      await send();
-      return { id };
-    },
-    createProject: async (input) => {
-      await send();
-      return { project: { ...input, id: 'p2' }, syncSeq: 2 };
-    },
-    subscribe: () => () => {},
-    summaries: async () => ({ projects: [] }),
-    insights: async () => EMPTY_INSIGHTS,
-  };
+  const { transport, send } = createOnlineOnlyTransport();
   const cache = createTaskServerCache('u1', transport, { realtime: false });
   caches.push(cache);
   await cache.preload({ kind: 'task', id: taskId });
