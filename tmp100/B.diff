@@ -1,0 +1,115 @@
+diff --git a/apps/bff/src/platform/bounded-semaphore.ts b/apps/bff/src/platform/bounded-semaphore.ts
+index 57a0281..d0b3df3 100644
+--- a/apps/bff/src/platform/bounded-semaphore.ts
++++ b/apps/bff/src/platform/bounded-semaphore.ts
+@@ -43,8 +43,8 @@ export class BoundedSemaphore {
+     return this.waiters.length;
+   }
+ 
+-  async run<T>(task: () => Promise<T>): Promise<T> {
+-    await this.acquire();
++  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
++    await this.acquire(signal);
+     try {
+       return await task();
+     } finally {
+@@ -52,7 +52,8 @@ export class BoundedSemaphore {
+     }
+   }
+ 
+-  private acquire(): Promise<void> {
++  private acquire(signal?: AbortSignal): Promise<void> {
++    if (signal?.aborted) return Promise.reject(signal.reason);
+     if (this.active < this.options.concurrency && this.waiters.length === 0) {
+       this.active += 1;
+       return Promise.resolve();
+@@ -61,17 +62,24 @@ export class BoundedSemaphore {
+       return Promise.reject(new SemaphoreRejectedError('queue_full'));
+     }
+     return new Promise<void>((resolve, reject) => {
++      const stopWaiting = () => {
++        clearTimeout(timer);
++        signal?.removeEventListener('abort', leave);
++      };
++      const giveUp = (reason: unknown) => {
++        stopWaiting();
++        this.waiters.splice(this.waiters.indexOf(waiter), 1);
++        reject(reason);
++      };
++      const leave = () => giveUp(signal?.reason);
+       const waiter: Waiter = {
+         grant: () => {
+-          clearTimeout(timer);
++          stopWaiting();
+           resolve();
+         },
+       };
+-      const timer = setTimeout(() => {
+-        const index = this.waiters.indexOf(waiter);
+-        if (index >= 0) this.waiters.splice(index, 1);
+-        reject(new SemaphoreRejectedError('wait_timeout'));
+-      }, this.options.maxWaitMs);
++      const timer = setTimeout(() => giveUp(new SemaphoreRejectedError('wait_timeout')), this.options.maxWaitMs);
++      signal?.addEventListener('abort', leave, { once: true });
+       this.waiters.push(waiter);
+     });
+   }
+diff --git a/apps/bff/src/platform/user-turns.ts b/apps/bff/src/platform/user-turns.ts
+index 94fc64b..bc9c731 100644
+--- a/apps/bff/src/platform/user-turns.ts
++++ b/apps/bff/src/platform/user-turns.ts
+@@ -7,18 +7,18 @@ export interface UserTurnsOptions {
+ }
+ 
+ export interface UserTurns {
+-  run<T>(userId: string, work: () => Promise<T>): Promise<T>;
++  run<T>(userId: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+   readonly userCount: number;
+ }
+ 
+ export function createUserTurns({ concurrency, maxWaitMs }: UserTurnsOptions): UserTurns {
+   const turns = new Map<string, BoundedSemaphore>();
+   return {
+-    run: async (userId, work) => {
++    run: async (userId, work, signal) => {
+       const turn = turns.get(userId) ?? new BoundedSemaphore({ concurrency, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
+       turns.set(userId, turn);
+       try {
+-        return await turn.run(work);
++        return await turn.run(work, signal);
+       } catch (error) {
+         if (error instanceof SemaphoreRejectedError) throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
+         throw error;
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index cef585a..c780bee 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -29,9 +29,12 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
+ } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
+ 
+ /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */
+-const domainErrorMapper = t.middleware(async ({ next }) => {
++const domainErrorMapper = t.middleware(async ({ next, signal }) => {
+   const result = await next();
+   if (!result.ok) {
++    if (signal?.aborted && result.error.cause === signal.reason) {
++      throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', cause: signal.reason });
++    }
+     const domainError = findDomainError(result.error);
+     if (domainError) {
+       throw new TRPCError({
+@@ -71,12 +74,12 @@ export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRate
+ const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
+   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+ 
+-export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
++export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal }) => {
+   const { userId, accountChanged, readTurns } = ctx;
+   if (!userId) throw noLiveSessionError(ctx);
+   if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
+   const proceed = () => next({ ctx: { userId } });
+-  return type === 'query' ? readTurns.run(userId, proceed) : proceed();
++  return type === 'query' ? readTurns.run(userId, proceed, signal) : proceed();
+ });
+ 
+ /**
