@@ -1,0 +1,388 @@
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index 1b12da7..80b73e8 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -1,5 +1,6 @@
+ import { describe, expect, it } from 'bun:test';
+ import { sql } from 'kysely';
++import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
+ import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+ import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
+ import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+@@ -25,7 +26,12 @@ async function runIndex(env: Record<string, string>) {
+   return { exitCode, records };
+ }
+ 
+-async function runIndexUntilLogged(message: string, env: Record<string, string>) {
++async function runIndexUntilLogged(
++  messages: string | string[],
++  env: Record<string, string>,
++  signal: 'SIGKILL' | 'SIGTERM' = 'SIGKILL',
++) {
++  const awaited = [messages].flat().map((message) => `"message":"${message}"`);
+   const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+     cwd: `${import.meta.dir}/..`,
+     env: { NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_PORT: '0', ...env },
+@@ -36,7 +42,7 @@ async function runIndexUntilLogged(message: string, env: Record<string, string>)
+   let output = '';
+   for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+     output += chunk;
+-    if (output.includes(`"message":"${message}"`)) child.kill('SIGKILL');
++    if (awaited.every((line) => output.includes(line))) child.kill(signal);
+   }
+   await child.exited;
+   return output;
+@@ -180,4 +186,43 @@ describe('BFF 진입점 — 주기 작업', () => {
+       .map((line) => JSON.parse(line));
+     expect(records.filter((record) => record[field] === value)).toEqual([expect.objectContaining({ deleted: 0 })]);
+   }, 60_000);
++
++  it('다른 Pod가 잠금을 쥐고 있으면 세 정리 모두 하지 않는다 (T282)', async () => {
++    const db = await testDatabase();
++    const owner = await ownerDatabase();
++    const userId = crypto.randomUUID();
++    await sql`insert into users (id, email, name, password_hash) values (${userId}, 'lock@tooday.app', '잠금', 'x')`.execute(owner);
++    await sql`
++      insert into refresh_tokens (token_hash, user_id, session_id, expires_at, absolute_expires_at, session_created_at)
++      values ('expired', ${userId}, gen_random_uuid(), now() - interval '1 day', now() - interval '1 day', now() - interval '2 days')
++    `.execute(owner);
++    await sql`
++      insert into projects (id, user_id, name, color, position, sync_seq, deleted_at)
++      values (gen_random_uuid(), ${userId}, '지운 프로젝트', 'blue', 'a0', 1, now() - interval '31 days')
++    `.execute(owner);
++    await sql`
++      insert into audit_events (id, event, user_id, occurred_at)
++      values (gen_random_uuid(), 'auth_signup', ${userId}, now() - interval '2 years')
++    `.execute(owner);
++    const remaining = async () => {
++      const { rows } = await sql<{ tokens: number; projects: number; events: number }>`
++        select (select count(*)::int from refresh_tokens) as tokens,
++               (select count(*)::int from projects) as projects,
++               (select count(*)::int from audit_events) as events
++      `.execute(owner);
++      return rows[0];
++    };
++    const env = { BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl };
++    const jobs = ['refresh-token-sweep', 'tombstone-sweep', 'audit-retention'];
++
++    await db.connection().execute(async (otherPod) => {
++      for (const job of jobs) expect(await tryJobLock(otherPod, job)).toBe(true);
++      await runIndexUntilLogged('server_started', env, 'SIGTERM');
++      expect(await remaining()).toEqual({ tokens: 1, projects: 1, events: 1 });
++      for (const job of jobs) await releaseJobLock(otherPod, job);
++    });
++
++    await runIndexUntilLogged(['refresh_tokens_swept', 'tombstones_pruned', 'audit_events_pruned'], env);
++    expect(await remaining()).toEqual({ tokens: 0, projects: 0, events: 0 });
++  }, 60_000);
+ });
+diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+index c762888..a624bc2 100644
+--- a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
+ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+ import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+ import type { Logger } from '#bff/platform/logging';
++import { runWithoutLock } from '#bff/platform/testing';
+ 
+ interface LogCall {
+   level: 'info' | 'warn' | 'error';
+@@ -52,6 +53,7 @@ describe('startRefreshTokenSweep', () => {
+         return 0;
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+     });
+     expect(job).not.toBeInstanceOf(Promise);
+@@ -72,6 +74,7 @@ describe('startRefreshTokenSweep', () => {
+         return 3;
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -82,14 +85,19 @@ describe('startRefreshTokenSweep', () => {
+ 
+   it('주기를 주지 않으면 1시간마다 돈다', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger }).stop();
++    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob: runWithoutLock }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
+     timer.mockRestore();
+   });
+ 
+   it('지운 게 없으면 로그를 남기지 않는다', async () => {
+     const { logger, calls } = fakeLogger();
+-    const job = startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
++    const job = startRefreshTokenSweep({
++      store: fakeStore(async () => 0),
++      logger,
++      runJob: runWithoutLock,
++      intervalMs: INTERVAL,
++    });
+     await job.runNow();
+     job.stop();
+     expect(calls).toHaveLength(0);
+@@ -105,6 +113,7 @@ describe('startRefreshTokenSweep', () => {
+         return batches.shift() ?? 0;
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+       limits: { batchSize: 2, maxBatches: 10 },
+     });
+@@ -124,6 +133,7 @@ describe('startRefreshTokenSweep', () => {
+         return limit;
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+       limits: { batchSize: 2, maxBatches: 3 },
+     });
+@@ -142,6 +152,7 @@ describe('startRefreshTokenSweep', () => {
+         return limit;
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -157,10 +168,18 @@ describe('startRefreshTokenSweep', () => {
+         throw new Error('boom');
+       }),
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+     job.stop();
+     expect(calls).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
+   });
++
++  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
++    const options = { store: fakeStore(async () => 0), logger: fakeLogger().logger };
++    // @ts-expect-error
++    const start = () => startRefreshTokenSweep(options);
++    expect(start).toBeFunction();
++  });
+ });
+diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.ts
+index 260efc7..53b6d87 100644
+--- a/apps/bff/src/modules/auth/refresh-token-sweeper.ts
++++ b/apps/bff/src/modules/auth/refresh-token-sweeper.ts
+@@ -10,8 +10,8 @@ export interface StartRefreshTokenSweepOptions {
+   logger: Logger;
+   intervalMs?: number;
+   limits?: BatchLimits;
+-  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
+-  runJob?: JobRunner;
++  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
++  runJob: JobRunner;
+ }
+ 
+ /**
+diff --git a/apps/bff/src/modules/task/tombstone-sweeper.test.ts b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+index a693f89..ed7e3f2 100644
+--- a/apps/bff/src/modules/task/tombstone-sweeper.test.ts
++++ b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
+ import type { PruneTombstonesInput, PruneTombstonesResult } from '#bff/modules/task/ports';
+ import { startTombstoneSweep, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+ import type { Logger } from '#bff/platform/logging';
++import { runWithoutLock } from '#bff/platform/testing';
+ 
+ function recordingLogger() {
+   const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+@@ -34,6 +35,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const now = Date.parse('2026-11-29T00:00:00Z');
+     const job = startTombstoneSweep({
+       logger,
++      runJob: runWithoutLock,
+       now: () => now,
+       intervalMs: 60_000,
+       pruner: {
+@@ -54,6 +56,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const limits: number[] = [];
+     const job = startTombstoneSweep({
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: 60_000,
+       pruner: {
+         pruneTombstones: async ({ limit }) => {
+@@ -72,6 +75,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const { logger, lines } = recordingLogger();
+     const job = startTombstoneSweep({
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: 60_000,
+       limits: { batchSize: 2, maxBatches: 3 },
+       pruner: { pruneTombstones: async () => result },
+@@ -85,6 +89,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+     startTombstoneSweep({
+       logger: recordingLogger().logger,
++      runJob: runWithoutLock,
+       pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) },
+     }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([6 * 60 * 60 * 1000]);
+@@ -97,6 +102,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const cutoffs: string[] = [];
+     const job = startTombstoneSweep({
+       logger,
++      runJob: runWithoutLock,
+       now: () => (now += 1_000),
+       intervalMs: 60_000,
+       limits: { batchSize: 2, maxBatches: 3 },
+@@ -116,6 +122,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const { logger, lines } = recordingLogger();
+     const job = startTombstoneSweep({
+       logger,
++      runJob: runWithoutLock,
+       intervalMs: 60_000,
+       pruner: { pruneTombstones: () => Promise.reject(new Error('db down')) },
+     });
+@@ -123,4 +130,11 @@ describe('startTombstoneSweep (T052 C)', () => {
+     job.stop();
+     expect(lines).toEqual([{ level: 'error', message: 'tombstone_prune_failed', fields: { message: 'db down' } }]);
+   });
++
++  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
++    const options = { logger: recordingLogger().logger, pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) } };
++    // @ts-expect-error
++    const start = () => startTombstoneSweep(options);
++    expect(start).toBeFunction();
++  });
+ });
+diff --git a/apps/bff/src/modules/task/tombstone-sweeper.ts b/apps/bff/src/modules/task/tombstone-sweeper.ts
+index b60d720..41bc0b8 100644
+--- a/apps/bff/src/modules/task/tombstone-sweeper.ts
++++ b/apps/bff/src/modules/task/tombstone-sweeper.ts
+@@ -31,8 +31,8 @@ export async function pruneTombstonesOnce({
+ export interface StartTombstoneSweepOptions extends PruneOnceOptions {
+   logger: Logger;
+   intervalMs?: number;
+-  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
+-  runJob?: JobRunner;
++  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
++  runJob: JobRunner;
+ }
+ 
+ /**
+diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
+index be61020..2e58a12 100644
+--- a/apps/bff/src/platform/db/audit-retention.test.ts
++++ b/apps/bff/src/platform/db/audit-retention.test.ts
+@@ -6,6 +6,7 @@ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db
+ import type { BatchLimits } from '#bff/platform/delete-in-batches';
+ import type { Logger } from '#bff/platform/logging';
+ import type { JobRunner } from '#bff/platform/periodic-job';
++import { runWithoutLock } from '#bff/platform/testing';
+ 
+ function recordingLogger() {
+   const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+@@ -35,7 +36,7 @@ async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunn
+   const job = startAuditRetention({
+     db: db.withPlugin(plugin),
+     logger,
+-    runJob: (_name, work) => work(),
++    runJob: runWithoutLock,
+     intervalMs: 60_000,
+     ...options,
+   });
+diff --git a/apps/bff/src/platform/periodic-job.test.ts b/apps/bff/src/platform/periodic-job.test.ts
+index df88ea4..5752154 100644
+--- a/apps/bff/src/platform/periodic-job.test.ts
++++ b/apps/bff/src/platform/periodic-job.test.ts
+@@ -1,6 +1,7 @@
+ import { describe, expect, it } from 'bun:test';
+ import type { Logger } from '#bff/platform/logging';
+ import { startPeriodicJob } from '#bff/platform/periodic-job';
++import { runWithoutLock, silentLogger } from '#bff/platform/testing';
+ 
+ const INTERVAL = 60_000;
+ 
+@@ -32,6 +33,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
++      runJob: runWithoutLock,
+       work: async () => {
+         runs += 1;
+         await opened;
+@@ -53,6 +55,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
++      runJob: runWithoutLock,
+       work: async () => {
+         runs += 1;
+         await opened;
+@@ -77,6 +80,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
++      runJob: runWithoutLock,
+       work: async () => {
+         runs += 1;
+         const failure = failures.shift();
+@@ -97,6 +101,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
++      runJob: runWithoutLock,
+       work: () => Promise.reject(Object.create(null)),
+     });
+     await expect(job.runNow()).resolves.toBeUndefined();
+@@ -122,4 +127,11 @@ describe('startPeriodicJob', () => {
+     job.stop();
+     expect(names).toEqual(['nightly']);
+   });
++
++  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
++    const options = { name: 'job', intervalMs: INTERVAL, logger: silentLogger, failureEvent: 'job_failed', work: async () => {} };
++    // @ts-expect-error
++    const start = () => startPeriodicJob(options);
++    expect(start).toBeFunction();
++  });
+ });
+diff --git a/apps/bff/src/platform/periodic-job.ts b/apps/bff/src/platform/periodic-job.ts
+index d73ecfd..f88c3d3 100644
+--- a/apps/bff/src/platform/periodic-job.ts
++++ b/apps/bff/src/platform/periodic-job.ts
+@@ -8,7 +8,7 @@ export interface PeriodicJobOptions {
+   work: () => Promise<void>;
+   logger: Logger;
+   failureEvent: string;
+-  runJob?: JobRunner;
++  runJob: JobRunner;
+ }
+ 
+ export interface PeriodicJob {
+@@ -22,7 +22,7 @@ export function startPeriodicJob({
+   work,
+   logger,
+   failureEvent,
+-  runJob = (_name, job) => job(),
++  runJob,
+ }: PeriodicJobOptions): PeriodicJob {
+   let running: Promise<void> | undefined;
+   const attempt = async (): Promise<void> => {
+diff --git a/apps/bff/src/platform/testing.ts b/apps/bff/src/platform/testing.ts
+index fd2a407..3f5a8c9 100644
+--- a/apps/bff/src/platform/testing.ts
++++ b/apps/bff/src/platform/testing.ts
+@@ -1,8 +1,11 @@
+ import type { Logger } from '#bff/platform/logging';
++import type { JobRunner } from '#bff/platform/periodic-job';
+ 
+ /** 아무것도 찍지 않는 로거 — 로그를 보지 않는 테스트가 필수 logger 인자에 넘긴다. */
+ export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+ 
++export const runWithoutLock: JobRunner = (_name, work) => work();
++
+ export async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+   try {
+     await promise;
