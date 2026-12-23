@@ -12,7 +12,7 @@ it('race', async () => {
   for (const id of [A, B]) await db.insertInto('users').values({ id, email: `${id}@t.app`, name: id, password_hash: 'x' }).execute();
   const tasks = new SqlTaskStore(db, 100000);
   const projects = new SqlProjectStore(db, 100000);
-  const t = { title: 't', projectId: null, date: '2026-07-04', startAt: null, durationMin: null } as const;
+  const t = { title: 't', projectId: null, date: '2026-07-04', startAt: '13:30', durationMin: 120 } as const;
   const count: Record<string, number> = {};
   const again: Record<string, number> = {};
   for (let i = 0; i < 200; i += 1) {
