@@ -123,4 +123,26 @@ describe('createUserTurns', () => {
     expect(started).toEqual([0, 1, 2, 3]);
     expect(turns.userCount).toBe(0);
   });
+
+  it('하나가 먼저 끝난 뒤에 온 것도 남은 하나와 합쳐 concurrency까지만 돈다 (T289)', async () => {
+    const turns = createUserTurns({ concurrency: 2, maxWaitMs: 1_000 });
+    const { promise: opened, resolve: open } = Promise.withResolvers<void>();
+    let running = 0;
+    let most = 0;
+    const work = async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await opened;
+      running -= 1;
+    };
+    const first = turns.run('a', async () => {});
+    const rest = [turns.run('a', work)];
+    await first;
+    rest.push(turns.run('a', work), turns.run('a', work));
+    await Bun.sleep(0);
+    expect(most).toBe(2);
+    open();
+    await Promise.all(rest);
+    expect(most).toBe(2);
+  });
 });

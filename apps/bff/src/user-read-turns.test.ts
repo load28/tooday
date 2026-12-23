@@ -114,6 +114,24 @@ describe('한 사용자의 조회 차례 (T289)', () => {
     expect(held.most).toBe(2);
   });
 
+  it('요청 한도를 먼저 세어, 한도를 넘긴 조회는 차례를 기다리지 않고 429를 받는다', async () => {
+    const { rateLimits } = testConfig();
+    const { gate, held, signup, untilRunning } = open({
+      ...waitingAtMost(30),
+      readsPerUser: 1,
+      rateLimits: { ...rateLimits, trpcUser: { limit: 2, windowMs: 60_000 } },
+    });
+    const busy = await signup('busy');
+    held.userId = busy.id;
+    const running = busy.read('task.range', RANGE);
+    await untilRunning(1);
+    const waited = await busy.read('task.range', RANGE);
+    const overLimit = await busy.read('task.range', RANGE);
+    expect([waited.status, overLimit.status]).toEqual([503, 429]);
+    gate.resolve();
+    expect((await running).status).toBe(200);
+  });
+
   it('라우터의 모든 조회 가운데 차례를 서지 않는 것은 세션 확인과 공개 조회뿐이다', async () => {
     const { gate, held, signup, untilRunning } = open({ ...waitingAtMost(1), readsPerUser: 1 });
     const busy = await signup('busy');
