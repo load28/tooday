@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
-index c34ed90..6c43622 100644
+index c34ed90..49f9f26 100644
 --- a/apps/bff/src/app.test.ts
 +++ b/apps/bff/src/app.test.ts
 @@ -282,6 +282,162 @@ describe('auth.signup', () => {
@@ -7,8 +7,8 @@ index c34ed90..6c43622 100644
  });
  
 +describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
-+  const INPUT = { ...SIGNUP_BODY, signupKey: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b' };
-+  const OTHER_KEY = '9c2b7a10-1f3d-4c5e-8b6a-7d8e9f0a1b2c';
++  const INPUT = { ...SIGNUP_BODY, signupKey: crypto.randomUUID() };
++  const OTHER_KEY = crypto.randomUUID();
 +
 +  function recordingLogger() {
 +    const messages: string[] = [];
@@ -166,15 +166,15 @@ index c34ed90..6c43622 100644
    it('올바른 자격증명이면 쿠키와 토큰 쌍을 내려준다', async () => {
      const { app, config } = setup();
 diff --git a/apps/bff/src/modules/auth/adapters/adapters.test.ts b/apps/bff/src/modules/auth/adapters/adapters.test.ts
-index cae0f65..ee4e839 100644
+index cae0f65..44872a1 100644
 --- a/apps/bff/src/modules/auth/adapters/adapters.test.ts
 +++ b/apps/bff/src/modules/auth/adapters/adapters.test.ts
 @@ -52,6 +52,8 @@ const IMPLEMENTATIONS: Implementation[] = [
  ];
  
  const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
-+const SIGNUP_KEY = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
-+const OTHER_SIGNUP_KEY = '9c2b7a10-1f3d-4c5e-8b6a-7d8e9f0a1b2c';
++const SIGNUP_KEY = crypto.randomUUID();
++const OTHER_SIGNUP_KEY = crypto.randomUUID();
  const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
  const NEW_PASSWORD = 'new-password-1';
  const THIRD_PASSWORD = 'new-password-2';
@@ -545,7 +545,7 @@ index 227bd57..020953c 100644
    sync_pruned_seq: Generated<number>;
    created_at: Generated<Date>;
 diff --git a/apps/web/src/entities/auth/context.test.tsx b/apps/web/src/entities/auth/context.test.tsx
-index 154b86a..f858d4f 100644
+index 154b86a..ec2f222 100644
 --- a/apps/web/src/entities/auth/context.test.tsx
 +++ b/apps/web/src/entities/auth/context.test.tsx
 @@ -15,7 +15,12 @@ const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
@@ -557,7 +557,7 @@ index 154b86a..f858d4f 100644
 +    email: user.email,
 +    password: 'password',
 +    name: user.name,
-+    signupKey: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b',
++    signupKey: crypto.randomUUID(),
 +  },
    logout: undefined,
    changePassword: { currentPassword: 'old-password', newPassword: 'new-password' },
