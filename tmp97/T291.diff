@@ -1,0 +1,206 @@
+diff --git a/deploy/k8s/base/bff.yaml b/deploy/k8s/base/bff.yaml
+index ddca7f5..3bcc5e8 100644
+--- a/deploy/k8s/base/bff.yaml
++++ b/deploy/k8s/base/bff.yaml
+@@ -105,8 +105,9 @@ spec:
+   selector:
+     app.kubernetes.io/name: bff
+   ports:
++    # 컨테이너 포트와 같아야 한다 — VPC CNI의 NetworkPolicy는 둘이 다른 서비스를 지원하지 않는다(T291)
+     - name: http
+-      port: 80
++      port: 3002
+       targetPort: http
+ ---
+ apiVersion: policy/v1
+diff --git a/deploy/k8s/base/network-policy.yaml b/deploy/k8s/base/network-policy.yaml
+index 02e25d7..d4422f8 100644
+--- a/deploy/k8s/base/network-policy.yaml
++++ b/deploy/k8s/base/network-policy.yaml
+@@ -17,3 +17,51 @@ spec:
+               app.kubernetes.io/name: web
+       ports:
+         - port: 3002
++---
++# 나가는 트래픽(T291). 네임스페이스의 모든 Pod는 아래에서 연 곳에만 닿는다. PostgreSQL·Redis로 나가는 길은
++# 저장소가 있는 자리를 아는 overlay가 연다(data-store-egress.yaml) — 빠뜨리면 열리지 않고 막힌다.
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: default-deny-egress
++spec:
++  podSelector: {}
++  policyTypes: ["Egress"]
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: dns-egress
++spec:
++  podSelector: {}
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - namespaceSelector:
++            matchLabels:
++              kubernetes.io/metadata.name: kube-system
++          podSelector:
++            matchLabels:
++              k8s-app: kube-dns
++      ports:
++        - port: 53
++          protocol: UDP
++        - port: 53
++          protocol: TCP
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: web-egress
++spec:
++  podSelector:
++    matchLabels:
++      app.kubernetes.io/name: web
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - podSelector:
++            matchLabels:
++              app.kubernetes.io/name: bff
++      ports:
++        - port: 3002
+diff --git a/deploy/k8s/overlays/local/data-store-egress.yaml b/deploy/k8s/overlays/local/data-store-egress.yaml
+new file mode 100644
+index 0000000..42ea9f9
+--- /dev/null
++++ b/deploy/k8s/overlays/local/data-store-egress.yaml
+@@ -0,0 +1,42 @@
++# 클러스터 안 PostgreSQL·Redis로 나가는 길(T291) — 운영 overlay의 data-store-egress.yaml과 같은 Pod에 연다.
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: bff-egress
++spec:
++  podSelector:
++    matchLabels:
++      app.kubernetes.io/name: bff
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - podSelector:
++            matchLabels:
++              app.kubernetes.io/name: postgres
++      ports:
++        - port: 5432
++    - to:
++        - podSelector:
++            matchLabels:
++              app.kubernetes.io/name: redis
++      ports:
++        - port: 6379
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: bff-job-egress
++spec:
++  podSelector:
++    matchExpressions:
++      - key: app.kubernetes.io/name
++        operator: In
++        values: [bff-migrate, bff-owner-command]
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - podSelector:
++            matchLabels:
++              app.kubernetes.io/name: postgres
++      ports:
++        - port: 5432
+diff --git a/deploy/k8s/overlays/local/kustomization.yaml b/deploy/k8s/overlays/local/kustomization.yaml
+index 947c058..fbd91a3 100644
+--- a/deploy/k8s/overlays/local/kustomization.yaml
++++ b/deploy/k8s/overlays/local/kustomization.yaml
+@@ -8,6 +8,7 @@ resources:
+   - ../../base
+   - infra.yaml
+   - node-ports.yaml
++  - data-store-egress.yaml
+ images:
+   - name: tooday-bff
+     newName: tooday-bff
+@@ -41,7 +42,7 @@ configMapGenerator:
+   - name: web-config
+     literals:
+       - BFF_PUBLIC_URL=http://localhost:3002
+-      - BFF_INTERNAL_URL=http://bff
++      - BFF_INTERNAL_URL=http://bff:3002
+ secretGenerator:
+   - name: bff-secrets
+     options:
+diff --git a/deploy/k8s/overlays/production/data-store-egress.yaml b/deploy/k8s/overlays/production/data-store-egress.yaml
+new file mode 100644
+index 0000000..471e239
+--- /dev/null
++++ b/deploy/k8s/overlays/production/data-store-egress.yaml
+@@ -0,0 +1,39 @@
++# RDS·ElastiCache로 나가는 길(T291) — BFF와 DB만 쓰는 Job에만 연다. 웹과 그 밖의 Pod는 base의 default-deny-egress가 막는다.
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: bff-egress
++spec:
++  podSelector:
++    matchLabels:
++      app.kubernetes.io/name: bff
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - ipBlock:
++            cidr: <VPC_CIDR>
++      ports:
++        - port: 5432
++    - to:
++        - ipBlock:
++            cidr: <VPC_CIDR>
++      ports:
++        - port: 6379
++---
++apiVersion: networking.k8s.io/v1
++kind: NetworkPolicy
++metadata:
++  name: bff-job-egress
++spec:
++  podSelector:
++    matchExpressions:
++      - key: app.kubernetes.io/name
++        operator: In
++        values: [bff-migrate, bff-owner-command]
++  policyTypes: ["Egress"]
++  egress:
++    - to:
++        - ipBlock:
++            cidr: <VPC_CIDR>
++      ports:
++        - port: 5432
+diff --git a/deploy/k8s/overlays/production/kustomization.yaml b/deploy/k8s/overlays/production/kustomization.yaml
+index e4f789a..2a766fc 100644
+--- a/deploy/k8s/overlays/production/kustomization.yaml
++++ b/deploy/k8s/overlays/production/kustomization.yaml
+@@ -9,6 +9,7 @@ resources:
+   - ../../base
+   - ingress.yaml
+   - external-secret.yaml
++  - data-store-egress.yaml
+ images:
+   - name: tooday-bff
+     newName: <ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/tooday-bff
+@@ -39,7 +40,7 @@ configMapGenerator:
+     literals:
+       - BFF_PUBLIC_URL=https://<API_HOST>
+       # SSR은 클러스터 내부 서비스로 바로 부른다(T058)
+-      - BFF_INTERNAL_URL=http://bff
++      - BFF_INTERNAL_URL=http://bff:3002
+ patches:
+   # ALB 대상 그룹 헬스체크 — BFF는 readiness와 같은 /ready, 웹은 정적 파일
+   - target:
