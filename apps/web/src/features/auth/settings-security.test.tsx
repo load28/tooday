@@ -271,7 +271,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(screen.queryByText(copy.error.invalidPassword)).toBeNull();
   });
 
-  it('계정 삭제: 보내는 동안에는 취소로 닫히지 않는다', async () => {
+  it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫힌다', async () => {
     const { settle, wait } = pendingUntil();
     const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
     await openDelete();
@@ -282,6 +282,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(input(copy.currentPassword).value).toBe('password');
     settle();
     await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
 
