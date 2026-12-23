@@ -1,0 +1,49 @@
+import type { BffConfig } from '#bff/platform/config';
+import {
+  DEFAULT_PASSWORD_HASH_LIMITS,
+  DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+  DEFAULT_SSE_MAX_LIFETIME_MS,
+  DEFAULT_USER_QUOTAS,
+} from '#bff/platform/config/limits';
+import {
+  DEVELOPMENT_ACCESS_COOKIE,
+  DEVELOPMENT_REFRESH_COOKIE,
+  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+} from '#bff/platform/config/session';
+
+export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
+  return {
+    port: 0,
+    allowedOrigins: ['http://localhost:3000'],
+    accessCookieName: DEVELOPMENT_ACCESS_COOKIE,
+    refreshCookieName: DEVELOPMENT_REFRESH_COOKIE,
+    cookieSecure: false,
+    trustedProxyHops: 0,
+    rateLimits: DEFAULT_RATE_LIMITS,
+    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
+    jwtSecret: 'test-only-not-a-secret-jwt',
+    emailHashSecret: 'test-only-not-a-secret-email-hash',
+    accessTtlMs: 60_000,
+    refreshIdleTtlMs: 60_000,
+    refreshAbsoluteTtlMs: 120_000,
+    databaseUrl: '',
+    pgPoolSize: 1,
+    redisUrl: null,
+    logFormat: 'pretty',
+    logRequests: false,
+    isProduction: false,
+    bodyLimitBytes: 100 * 1024,
+    pgTimeouts: {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+    },
+    quotas: DEFAULT_USER_QUOTAS,
+    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+    ...overrides,
+  };
+}

@@ -1,0 +1,94 @@
+# T283 — BFF 테스트의 설정을 한 곳에서 만든다
+
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
+- 생성: 2026-12-23
+- 완료: 2026-12-23
+
+## 배경
+
+앱을 띄우는 BFF 테스트 일곱 파일이 `BffConfig`의 필드 25개를 저마다 적는다(main 58c9c93 기준, 모두 `apps/bff/src/`).
+
+`app.test.ts:59`, `app.security.test.ts:46`, `auth-abuse.test.ts:58`, `auth-cookie-prefix.test.ts:40`, `multi-instance.test.ts:35`, `password-policy.test.ts:25`, `resource-protection.test.ts:66`
+
+- 필수 설정 하나를 더하면 타입 오류가 9곳에서 난다. 그중 7곳이 이 파일들이다.
+- 테스트가 기대는 값(프록시 단계, 보안 쿠키)이 기대지 않는 20여 줄에 묻힌다.
+
+## 작업 내용
+
+목적 하나: 테스트용 설정을 `apps/bff/src/platform/config/testing.ts`의 `testConfig(overrides)`에 한 번만 적는다. 테스트에는 기대는 값만 남긴다. 제품 코드는 바꾸지 않는다.
+
+파일의 자리와 함수 이름은 `platform/db/testing.ts`의 `testDatabase`와 같은 꼴이다.
+
+| 파일 | 남는 덮어쓰기 |
+| --- | --- |
+| `app` | 테스트가 넘기는 값 |
+| `app.security` | origin(`WEB_ORIGIN`), 테스트가 넘기는 값 |
+| `auth-abuse` | 비밀값 둘, 프록시 1단계, 요청 한도, 테스트가 넘기는 값 |
+| `auth-cookie-prefix` | origin, 운영 쿠키 이름 둘, `cookieSecure` |
+| `multi-instance`, `password-policy` | 없음 |
+| `resource-protection` | 프록시 1단계 |
+
+### 기각한 대안
+
+`loadConfig({ NODE_ENV: 'test' })`로 만들기: 토큰 수명이 테스트가 기대는 1분이 아니라 제품의 기본값이 된다. 설정 읽기가 틀리면 앱 테스트까지 함께 실패한다.
+
+### 바뀐 값
+
+옛 설정과 새 설정을 필드마다 견주니 다른 것은 셋이다.
+
+| 필드 | 달라진 파일 | 영향 |
+| --- | --- | --- |
+| `jwtSecret` | `app`, `app.security`, `auth-cookie-prefix`, `multi-instance`, `password-policy` | 값에 기대는 테스트가 없다 |
+| `emailHashSecret` | `app`, `app.security` | 값에 기대는 테스트가 없다 |
+| `logFormat` (`json` → `pretty`) | `auth-abuse`, `multi-instance`, `password-policy`, `resource-protection` | 로거를 넘기지 않은 앱의 출력 모양에만 쓰인다. 넷 가운데 그런 것은 `password-policy`뿐이고, 출력을 검사하지 않는다 |
+
+`config.test.ts`가 적은 개발 기본값 전체는 기본값을 고정하는 것이라 그대로 둔다.
+
+## 확인한 것
+
+작업 환경에 `node_modules`가 없어, 테스트를 돌리는 측정은 설계 때 CI에서 했다(실행 51261140007). 그때 잰 코드와 이 변경의 코드는 같다.
+
+- **일곱 파일의 테스트가 앞뒤 모두 205개 통과한다.** BFF 전체 1,462개, 타입 검사, Biome, 의존 규칙도 통과한다.
+- **필수 설정 하나를 더할 때의 타입 오류가 9곳에서 3곳으로 준다.** 남은 셋은 설정을 읽는 곳, `config.test.ts`, `testConfig`다.
+- **덮어쓰기를 하나씩 뺐다.** 테스트가 넘기는 값을 합치는 것까지 13개다.
+  - CI에서 11개를 쟀고 10개가 실패한다. 통과하는 하나는 `app.security`의 origin이다. 지금 기본값과 글자가 같아서다. 그 파일의 요청이 `WEB_ORIGIN`으로 나가므로 남긴다.
+  - `auth-cookie-prefix`의 갱신 쿠키 이름과 `auth-abuse`의 `jwtSecret`은 돌려 보지 않고 코드로만 봤다. 쿠키 이름을 빼면 로그아웃이 지우는 쿠키 이름을 글자대로 견주는 테스트가 실패한다. `jwtSecret`은 빼도 통과한다. 그래도 남긴다. "이메일 해시가 JWT 비밀값으로 만든 것이 아니다"라는 검사가 실제 설정의 값을 견주게 하려는 것이다.
+- **제품 코드는 `testing.ts`를 가져오지 않는다.** 가져오는 것은 테스트 일곱 파일뿐이다.
+
+## 한계
+
+- 제품 코드가 `testing.ts`를 가져오는 것을 막는 규칙은 없다. 전부터 있던 `platform/testing.ts`, `platform/db/testing.ts`, `platform/redis/testing.ts`도 같다. BFF 이미지는 `src`를 통째로 담으므로 파일은 이미지에 들어가지만 실행되지 않는다.
+- `createApp`에 메모리 저장소를 끼우는 코드도 테스트 파일마다 되풀이된다. 이 태스크에서는 다루지 않는다.
+
+## 완료 기준
+
+- [x] 테스트용 `BffConfig` 전체를 적는 곳이 `testConfig` 하나다(기본값을 고정하는 `config.test.ts` 제외)
+- [x] 옛 설정과의 비교에서 다른 것이 "바뀐 값"의 셋뿐이다
+- [x] 일곱 파일의 테스트 수와 결과가 그대로다
+- [x] 타입 검사, Biome, 의존 규칙이 통과한다(PR의 CI에서 다시 확인한다)
+
+## 대화 기록
+
+> **사용자**: 주간한도 90프로까지 진행해보자
+
+> **사용자**: 회차에 4개를 수향하도록하고 3,4번같은 내용도 골고르 포함시키도록하자 지금은 너무 편향됨
+
+> **Claude(코디네이터, 설계 전달)**: load28/tooday의 95회차 T283을 구현하는 개발 세션입니다. [중략]
+>
+> 할 일: BFF 테스트 일곱 파일이 따로 적는 BffConfig 25개 필드를 apps/bff/src/platform/config/testing.ts의 testConfig(overrides) 하나로 모으고, 테스트에는 기대는 값만 남깁니다. 제품 코드는 바꾸지 않습니다. [중략]
+> - 그대로여야 할 것: 일곱 파일의 테스트 수와 결과(앞뒤 205개 통과), 기본값을 고정하는 config.test.ts의 기대값, auth-abuse의 기존 주석. testing.ts가 제품 번들이나 제품 코드에서 쓰이지 않는지도 봐 주세요.
+> - 개발에 맡긴 것: 함수 이름. createApp에 메모리 저장소를 끼우는 반복은 다른 PR의 일입니다. [중략]
+
+> **Claude(개발)**: **T283 설계에 동의하고, 바로 구현합니다.** 시안은 main 58c9c93에 그대로 적용되고, 제품 코드에서 `testing.ts`를 가져오는 곳은 없습니다.
+>
+> 설계 문서의 숫자 하나는 고쳐서 적겠습니다.
+>
+> - **덮어쓰기 변이:** "12개 가운데 11개 실패"의 12개에는 "필수 설정 더하기"가 들어 있습니다. 덮어쓰기를 뺀 것은 11개이고, 그중 10개가 실패합니다.
+> - **빠진 변이 둘:** `auth-abuse`의 `jwtSecret`과 `auth-cookie-prefix`의 갱신 쿠키 이름은 재지 않았습니다. 둘을 더해 13개로 다시 재겠습니다.
+> - **`auth-abuse`의 `jwtSecret`:** 빼도 테스트는 통과할 것으로 봅니다. 그래도 남깁니다. 빼면 "이메일 해시가 JWT 비밀값으로 만든 것이 아니다"라는 검사가 실제 설정과 상관없는 값을 견주게 됩니다.
+>
+> 함수 이름은 `testDatabase`와 같은 꼴인 `testConfig`로 둡니다.
+
+## 작업 로그
+
+- 2026-12-23: `testConfig`를 만들고 테스트 일곱 파일의 설정을 바꾸고, 옛 설정과 필드마다 견주었다.

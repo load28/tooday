@@ -17,15 +17,7 @@ import {
   InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
 import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
-import type { BffConfig } from '#bff/platform/config';
-import {
-  DEFAULT_PASSWORD_HASH_LIMITS,
-  DEFAULT_RATE_LIMITS,
-  DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
-  DEFAULT_SSE_MAX_LIFETIME_MS,
-  DEFAULT_USER_QUOTAS,
-} from '#bff/platform/config/limits';
-import { MAX_SESSION_CUTOFF_CACHE_TTL_MS } from '#bff/platform/config/session';
+import { testConfig } from '#bff/platform/config/testing';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { silentLogger } from '#bff/platform/testing';
@@ -63,38 +55,7 @@ function gatedHasher() {
 }
 
 function setup(users = new InMemoryUserStore()) {
-  const config: BffConfig = {
-    port: 0,
-    allowedOrigins: ['http://localhost:3000'],
-    accessCookieName: 'tooday_access',
-    refreshCookieName: 'tooday_refresh',
-    cookieSecure: false,
-    jwtSecret: 'test-only-not-a-secret-jwt',
-    emailHashSecret: 'test-only-not-a-secret-email-hash',
-    accessTtlMs: 60_000,
-    refreshIdleTtlMs: 60_000,
-    refreshAbsoluteTtlMs: 120_000,
-    databaseUrl: '',
-    pgPoolSize: 1,
-    redisUrl: null,
-    logFormat: 'json',
-    logRequests: false,
-    trustedProxyHops: 1,
-    rateLimits: DEFAULT_RATE_LIMITS,
-    sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
-    sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
-    isProduction: false,
-    bodyLimitBytes: 100 * 1024,
-    pgTimeouts: {
-      statementTimeoutMs: 10_000,
-      idleInTransactionTimeoutMs: 10_000,
-      connectTimeoutMs: 5_000,
-      queryResponseTimeoutMs: 30_000,
-    },
-    quotas: DEFAULT_USER_QUOTAS,
-    passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
-    sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
-  };
+  const config = testConfig({ trustedProxyHops: 1 });
   const counter = new InMemorySyncCounter();
   const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
   const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
