@@ -1,5 +1,6 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { BFF_REQUEST_TIMEOUT_MS, createTrpc, RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
@@ -256,9 +257,11 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
 
   const sessionLost = vi.fn();
   const readChanges = (signal = new AbortController().signal) => {
-    const { rpc, onSessionLost } = createTrpc();
+    const { rpcFor, onSessionLost } = createTrpc();
     onSessionLost(sessionLost);
-    return rpc.task.changes.query({ cursor: 0 }, { signal }).catch((error: unknown) => error);
+    return rpcFor('u1')
+      .task.changes.query({ cursor: 0 }, { signal })
+      .catch((error: unknown) => error);
   };
 
   afterEach(async () => {
@@ -295,7 +298,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     expect(await failure).toMatchObject({ meta: { causes: 'TimeoutError' } });
   });
 
-  it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고, 모두 쿠키를 싣는다', async () => {
+  it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고 모두 쿠키를 실으며, 다시 보내는 요청도 계정을 밝힌다', async () => {
     const { timeout, expire } = controlDeadlines();
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const { received } = await startBff(unauthorized, refreshed, noAnswer);
@@ -305,6 +308,8 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     expect(await failure).toMatchObject({ meta: { httpStatus: undefined, causes: 'TimeoutError' } });
     expect(timeout.mock.calls).toEqual([[BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS]]);
     expect(fetchSpy.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'include', 'include']);
+    const accounts = fetchSpy.mock.calls.map(([input]) => new URL(String(input)).searchParams.get(ACCOUNT_PARAM));
+    expect(accounts).toEqual(['u1', null, 'u1']);
   });
 
   it('갱신이 상한을 넘기면 세션 상실이 아니라 RefreshUnavailableError이고, 다음 갱신은 다시 보낸다', async () => {
@@ -321,7 +326,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
   it('상한에서 끝난 멱등 쓰기는 다시 보내 성공 값을 받는다', async () => {
     const { expire } = controlDeadlines();
     const { received } = await startBff(noAnswer, respond(200, '{"result":{"data":{"syncSeq":7}}}'));
-    const { rpc } = createTrpc();
+    const rpc = createTrpc().rpcFor('u1');
     const created = retryIdempotent(() => rpc.task.createProject.mutate({ name: '앱', color: 'blue' }), { baseDelayMs: 1 });
     await received(1);
     expire(1);

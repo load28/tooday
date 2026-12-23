@@ -42,7 +42,7 @@ async function close(server: Server): Promise<void> {
 function clientsFor(bffUrl: string) {
   vi.stubEnv('BFF_INTERNAL_URL', bffUrl);
   return {
-    rpc: createTrpc().rpc,
+    rpc: createTrpc().rpcFor('u1'),
     plain: createTRPCClient<AppRouter>({ links: [httpLink({ url: `${bffUrl}/trpc` })] }),
   };
 }

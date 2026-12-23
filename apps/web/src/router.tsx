@@ -3,11 +3,12 @@ import { APP_ERROR_CODES } from '@tooday/shared';
 import * as v from 'valibot';
 import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
+import { reopenPage } from '@/app/reopen-page';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
 import { createTaskCacheSession } from '@/entities/task/cache-session';
-import { SyncCursorExpiredError } from '@/entities/task/ports';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
@@ -27,14 +28,15 @@ function NotFound() {
 }
 
 export function getRouter() {
-  const transport = createTrpc();
-  const { rpc } = transport;
-  const taskCacheSession = createTaskCacheSession(
-    {
-      snapshot: (scope, signal) => rpc.task.snapshot.query(scope, { signal }),
+  const { sessionRpc, rpcFor, onSessionLost, onAccountChanged } = createTrpc();
+
+  function taskTransportFor(userId: string): TaskTransport {
+    const { task } = rpcFor(userId);
+    return {
+      snapshot: (scope, signal) => task.snapshot.query(scope, { signal }),
       changes: async (request, signal) => {
         try {
-          return await rpc.task.changes.query(request, { signal });
+          return await task.changes.query(request, { signal });
         } catch (error) {
           // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
           if (
@@ -46,48 +48,51 @@ export function getRouter() {
           throw error;
         }
       },
-      update: (input, signal) => rpc.task.update.mutate(input, { signal }),
+      update: (input, signal) => task.update.mutate(input, { signal }),
       // T066: 생성은 클라이언트 ID를 실어 멱등이므로, 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
-      create: (input, signal) => retryIdempotent(() => rpc.task.create.mutate(input, { signal }), { signal }),
-      remove: (id, signal) => rpc.task.delete.mutate({ id }, { signal }),
-      createProject: (input, signal) => retryIdempotent(() => rpc.task.createProject.mutate(input, { signal }), { signal }),
-      subscribe: (listener) =>
-        subscribeTaskEvents(listener, () => {
-          void endSession().then(() => router.navigate({ to: '/login', replace: true }));
-        }),
-      summaries: (signal) => rpc.task.projects.query(undefined, { signal }),
-      insights: (input, signal) => rpc.task.insights.query(input, { signal }),
-    },
-    typeof window !== 'undefined',
-  );
+      create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
+      remove: (id, signal) => task.delete.mutate({ id }, { signal }),
+      createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
+      subscribe: (onChange) =>
+        subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
+      summaries: (signal) => task.projects.query(undefined, { signal }),
+      insights: (input, signal) => task.insights.query(input, { signal }),
+    };
+  }
+
+  const taskCacheSession = createTaskCacheSession(taskTransportFor, typeof window !== 'undefined');
   const auth = createAuthServerCache({
     getCurrentUser: async (signal) => {
       try {
-        return await rpc.auth.getCurrentUser.query(undefined, { signal });
+        return await sessionRpc.getCurrentUser.query(undefined, { signal });
       } catch (error) {
         if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.unauthorized)) return { user: null };
         throw error;
       }
     },
-    login: async (input, signal) => (await rpc.auth.login.mutate(input, { signal })).user,
-    signup: async (input, signal) => (await rpc.auth.signup.mutate(input, { signal })).user,
+    login: async (input, signal) => (await sessionRpc.login.mutate(input, { signal })).user,
+    signup: async (input, signal) => (await sessionRpc.signup.mutate(input, { signal })).user,
     logout: async (signal) => {
       // 웹은 리프레시 쿠키로 폐기한다 — body는 비운다(네이티브만 refreshToken을 싣는다)
-      await rpc.auth.logout.mutate({}, { signal });
+      await sessionRpc.logout.mutate({}, { signal });
     },
-    changePassword: async (input, signal) => {
-      await rpc.auth.changePassword.mutate(input, { signal });
+    changePassword: async (userId, input, signal) => {
+      await rpcFor(userId).auth.changePassword.mutate(input, { signal });
     },
-    logoutAll: async (signal) => {
-      await rpc.auth.logoutAll.mutate(undefined, { signal });
+    logoutAll: async (userId, signal) => {
+      await rpcFor(userId).auth.logoutAll.mutate(undefined, { signal });
     },
-    deleteAccount: async (input, signal) => {
-      await rpc.auth.deleteAccount.mutate(input, { signal });
+    deleteAccount: async (userId, input, signal) => {
+      await rpcFor(userId).auth.deleteAccount.mutate(input, { signal });
     },
     clearUserData: () => taskCacheSession.clear(),
+    accountChanged: reopenPage,
   });
   async function endSession() {
     await auth.clear();
+  }
+  function leaveForLogin() {
+    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
   }
 
   const router = createTanStackRouter({
@@ -107,10 +112,11 @@ export function getRouter() {
     ssr: { nonce: getCspNonce() },
   });
 
-  transport.onSessionLost(({ checkingUser }) => {
+  onSessionLost(({ checkingUser }) => {
     if (checkingUser && !auth.hasUser()) return;
-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+    leaveForLogin();
   });
+  onAccountChanged(reopenPage);
   // 요청 중 리다이렉트나 렌더 중단도 서버 컬렉션·타이머를 남기지 않는다.
   router.serverSsrLifecycle = {
     ...router.serverSsrLifecycle,

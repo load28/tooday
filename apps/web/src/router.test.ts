@@ -1,4 +1,5 @@
 import { inspect } from 'node:util';
+import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getRouter } from '@/router';
 
@@ -100,4 +101,23 @@ it.each([
   vi.useRealTimers();
   await taskCacheSession.clear();
   await auth.dispose();
+});
+
+it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 자기 계정을 밝힌다 (T297)', async () => {
+  const accountByDate: Record<string, string | null> = {};
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const { searchParams } = new URL(String(input));
+    const { from } = JSON.parse(searchParams.get('input') ?? '{}') as { from: string };
+    accountByDate[from] = searchParams.get(ACCOUNT_PARAM);
+    return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
+  });
+  const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
+  const sessions = [getRouter(), getRouter()].map(({ options }) => options.context.taskCacheSession);
+  const [first, second] = [sessions[0]?.get('u1'), sessions[1]?.get('u2')];
+
+  await Promise.all([first?.preload(day('2026-12-21')), second?.preload(day('2026-12-22'))]);
+  await first?.preload(day('2026-12-23'));
+
+  expect(accountByDate).toEqual({ '2026-12-21': 'u1', '2026-12-22': 'u2', '2026-12-23': 'u1' });
+  for (const session of sessions) await session.clear();
 });
