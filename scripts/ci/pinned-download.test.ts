@@ -243,24 +243,26 @@ describe('savePinned의 다시 받기', () => {
     expect(connections).toBe(2);
   });
 
-  test('기본값은 한 번에 30초까지, 2·4·8·16초를 기다려 다섯 번 받고, 다시 받을 때마다 이유를 남긴다', async () => {
+  test('기본값은 한 번에 30초까지, 2초부터 두 배씩 64초까지 기다려 일곱 번 받고, 다시 받을 때마다 이유를 남긴다', async () => {
     const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
     const timeout = spyOn(AbortSignal, 'timeout');
     const log = spyOn(console, 'error').mockReturnValue(undefined);
     cleanups.push(() => {
       for (const spy of [sleep, timeout, log]) spy.mockRestore();
     });
-    const { file, requests } = answering([status(503), status(503), status(503), status(503), status(503)]);
+    const { file, requests } = answering(Array(7).fill(status(503)));
     const reason = `${file.url}: HTTP 503로 받지 못했다`;
     expect(await savePinned([file])).toEqual({ errors: [reason] });
-    expect(requests()).toBe(5);
-    expect(timeout.mock.calls).toEqual(Array(5).fill([30_000]));
-    expect(sleep.mock.calls).toEqual([[2_000], [4_000], [8_000], [16_000]]);
+    expect(requests()).toBe(7);
+    expect(timeout.mock.calls).toEqual(Array(7).fill([30_000]));
+    expect(sleep.mock.calls).toEqual([[2_000], [4_000], [8_000], [16_000], [32_000], [64_000]]);
     expect(log.mock.calls).toEqual([
-      [`2초 뒤에 다시 받는다(남은 횟수 4): ${reason}`],
-      [`4초 뒤에 다시 받는다(남은 횟수 3): ${reason}`],
-      [`8초 뒤에 다시 받는다(남은 횟수 2): ${reason}`],
-      [`16초 뒤에 다시 받는다(남은 횟수 1): ${reason}`],
+      [`2초 뒤에 다시 받는다(남은 횟수 6): ${reason}`],
+      [`4초 뒤에 다시 받는다(남은 횟수 5): ${reason}`],
+      [`8초 뒤에 다시 받는다(남은 횟수 4): ${reason}`],
+      [`16초 뒤에 다시 받는다(남은 횟수 3): ${reason}`],
+      [`32초 뒤에 다시 받는다(남은 횟수 2): ${reason}`],
+      [`64초 뒤에 다시 받는다(남은 횟수 1): ${reason}`],
     ]);
   });
 });

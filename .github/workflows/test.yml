@@ -257,7 +257,7 @@ jobs:
   terraform:
     name: Terraform (fmt · lint · validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       TERRAFORM_VERSION: 1.14.9
       TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63

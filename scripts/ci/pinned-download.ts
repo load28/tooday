@@ -15,7 +15,7 @@ type Attempt = { readonly download: Download; readonly transient: boolean };
 
 export type RetryPolicy = { readonly delaysMs: readonly number[]; readonly timeoutMs: number };
 
-const defaultPolicy: RetryPolicy = { delaysMs: [2_000, 4_000, 8_000, 16_000], timeoutMs: 30_000 };
+const defaultPolicy: RetryPolicy = { delaysMs: [2_000, 4_000, 8_000, 16_000, 32_000, 64_000], timeoutMs: 30_000 };
 
 const transientStatuses: readonly number[] = [408, 429, 500, 502, 503, 504];
 

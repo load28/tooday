@@ -17,6 +17,17 @@ const sha256Of = (content: string): string => createHash('sha256').update(conten
 
 const registry = join(workDir, 'registry.ts');
 writeFileSync(registry, 'globalThis.fetch = async (url, { headers }) => new Response(url + " " + headers.Accept);\n');
+const unavailableOnce = join(workDir, 'unavailable-once.ts');
+writeFileSync(
+  unavailableOnce,
+  `const seen = new Set();
+Bun.sleep = async () => {};
+globalThis.fetch = async (url, { headers }) => {
+  if (seen.has(url)) return new Response(url + " " + headers.Accept);
+  seen.add(url);
+  return new Response("", { status: 503 });
+};\n`,
+);
 const limited = join(workDir, 'limited.ts');
 writeFileSync(limited, 'Bun.sleep = async () => {}; globalThis.fetch = async () => new Response("", { status: 429 });\n');
 const cutOff = join(workDir, 'cut-off.ts');
@@ -88,6 +99,10 @@ describe('check-image-digests.ts', () => {
         `registry.example.org/metrics-server:v0.9.2: 레지스트리의 태그가 ${join(terraform, 'metrics-server-values.yaml')}에 적은 다이제스트를 가리킨다(sha256:${digests.metrics_server})`,
       ],
     });
+  });
+
+  test('레지스트리의 첫 답이 503이면 같은 형식을 다시 요청해 통과한다', async () => {
+    expect((await check(digests, images, unavailableOnce)).exitCode).toBe(0);
   });
 
   test.each(releases)('%s 태그만 다른 다이제스트를 가리켜도 실패한다', async (release) => {

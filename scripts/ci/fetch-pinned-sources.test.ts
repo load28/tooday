@@ -18,8 +18,15 @@ const actual = createHash('sha256').update(content).digest('hex');
 const preload = join(workDir, 'other-content.ts');
 writeFileSync(preload, `globalThis.fetch = async () => new Response(${JSON.stringify(content)});\n`);
 
-const run = (script: string, args: readonly string[]) => {
-  const result = Bun.spawnSync([process.execPath, '--preload', preload, join(import.meta.dir, script), ...args], { env: {} });
+const unavailableOnce = join(workDir, 'unavailable-once.ts');
+writeFileSync(
+  unavailableOnce,
+  `const answers = [new Response("", { status: 503 }), new Response(${JSON.stringify(content)})];
+Bun.sleep = async () => {}; globalThis.fetch = async () => answers.shift();\n`,
+);
+
+const run = (script: string, args: readonly string[], preloaded = preload) => {
+  const result = Bun.spawnSync([process.execPath, '--preload', preloaded, join(import.meta.dir, script), ...args], { env: {} });
   return { exitCode: result.exitCode, lines: result.stdout.toString().trimEnd().split('\n') };
 };
 
@@ -78,6 +85,12 @@ describe('fetch-pinned-file.ts', () => {
     expect(run('fetch-pinned-file.ts', [url, actual, output]).exitCode).toBe(0);
     expect(readFileSync(output, 'utf8')).toBe(content);
   });
+
+  test('첫 요청이 503이면 다시 받아 저장한다', () => {
+    const output = join(workDir, 'retried.tar.gz');
+    expect(run('fetch-pinned-file.ts', [url, actual, output], unavailableOnce).exitCode).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe(content);
+  });
 });
 
 test('CI 연결: 워크플로의 단계는 바깥 파일을 스스로 받지 않고, 다시 받을 줄 아는 스크립트로 받는다', () => {
@@ -87,7 +100,7 @@ test('CI 연결: 워크플로의 단계는 바깥 파일을 스스로 받지 않
       jobs: Record<string, { steps: { readonly run?: string }[] }>;
     };
     return Object.values(jobs)
-      .flatMap(({ steps }) => steps.flatMap(({ run: command = '' }) => command.split('\n')))
+      .flatMap(({ steps }) => steps.flatMap(({ run: command = '' }) => command.replaceAll('\\\n', ' ').split('\n')))
       .filter((line) => /\b(?:curl|wget)\b|\btflint\b.*--init\b/.test(line))
       .map((line) => `${file}: ${line.trim()}`);
   });
