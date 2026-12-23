@@ -5,7 +5,7 @@ cp tmp-t274r/cmp.test.ts.txt $E/cmp.test.ts
 many() { # 이름 ORDERS LEN TICKS
   for i in 1 2 3 4; do (cd apps/web && VERBOSE=1 ORDERS=$2 LEN=$3 TICKS=$4 RSEED=$((i * 131 + $5)) bun test src/entities/task/cmp.test.ts > "/tmp/$1-$i" 2>&1; echo "exit $?" >> "/tmp/$1-$i") & done
   wait
-  for i in 1 2 3 4; do echo "== $1 $i"; grep -vE '^(bun test|$)' "/tmp/$1-$i" | cut -c1-2600 | head -30; done
+  for i in 1 2 3 4; do echo "== $1 $i"; grep -E '^(무작위|DIFF|  옛|  새|exit|[{]|error)' "/tmp/$1-$i" | cut -c1-2400 | head -16; done
 }
 case "$1" in
   len40) many len40 1500 40 60 7 ;;
