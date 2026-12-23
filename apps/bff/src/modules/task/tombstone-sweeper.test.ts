@@ -35,15 +35,14 @@ describe('startTombstoneSweep (T052 C)', () => {
     const now = Date.parse('2026-11-29T00:00:00Z');
     const job = startTombstoneSweep({
       logger,
-      runJob: runWithoutLock,
-      now: () => now,
-      intervalMs: 60_000,
-      pruner: {
+      runJob: runWithoutLock({
         pruneTombstones: async (input) => {
           inputs.push(input);
           return { tasks: 3, projects: 1 };
         },
-      },
+      }),
+      now: () => now,
+      intervalMs: 60_000,
     });
     await job.runNow();
     job.stop();
@@ -56,14 +55,13 @@ describe('startTombstoneSweep (T052 C)', () => {
     const limits: number[] = [];
     const job = startTombstoneSweep({
       logger,
-      runJob: runWithoutLock,
-      intervalMs: 60_000,
-      pruner: {
+      runJob: runWithoutLock({
         pruneTombstones: async ({ limit }) => {
           limits.push(limit);
           return { tasks: limit, projects: 0 };
         },
-      },
+      }),
+      intervalMs: 60_000,
     });
     await job.runNow();
     job.stop();
@@ -75,10 +73,9 @@ describe('startTombstoneSweep (T052 C)', () => {
     const { logger, lines } = recordingLogger();
     const job = startTombstoneSweep({
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({ pruneTombstones: async () => result }),
       intervalMs: 60_000,
       limits: { batchSize: 2, maxBatches: 3 },
-      pruner: { pruneTombstones: async () => result },
     });
     await job.runNow();
     job.stop();
@@ -89,8 +86,7 @@ describe('startTombstoneSweep (T052 C)', () => {
     const timer = spyOn(globalThis, 'setInterval');
     startTombstoneSweep({
       logger: recordingLogger().logger,
-      runJob: runWithoutLock,
-      pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) },
+      runJob: runWithoutLock({ pruneTombstones: async () => ({ tasks: 0, projects: 0 }) }),
     }).stop();
     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([6 * 60 * 60 * 1000]);
     timer.mockRestore();
@@ -102,16 +98,15 @@ describe('startTombstoneSweep (T052 C)', () => {
     const cutoffs: string[] = [];
     const job = startTombstoneSweep({
       logger,
-      runJob: runWithoutLock,
-      now: () => (now += 1_000),
-      intervalMs: 60_000,
-      limits: { batchSize: 2, maxBatches: 3 },
-      pruner: {
+      runJob: runWithoutLock({
         pruneTombstones: async ({ deletedBefore }) => {
           cutoffs.push(deletedBefore.toISOString());
           return { tasks: 2, projects: 0 };
         },
-      },
+      }),
+      now: () => (now += 1_000),
+      intervalMs: 60_000,
+      limits: { batchSize: 2, maxBatches: 3 },
     });
     await job.runNow();
     job.stop();
@@ -122,9 +117,8 @@ describe('startTombstoneSweep (T052 C)', () => {
     const { logger, lines } = recordingLogger();
     const job = startTombstoneSweep({
       logger,
-      runJob: runWithoutLock,
+      runJob: runWithoutLock({ pruneTombstones: () => Promise.reject(new Error('db down')) }),
       intervalMs: 60_000,
-      pruner: { pruneTombstones: () => Promise.reject(new Error('db down')) },
     });
     await job.runNow();
     job.stop();
@@ -136,13 +130,12 @@ describe('startTombstoneSweep (T052 C)', () => {
     const runJob = async (name: string) => {
       names.push(name);
     };
-    const pruner = { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) };
-    startTombstoneSweep({ pruner, logger: recordingLogger().logger, runJob }).stop();
+    startTombstoneSweep({ logger: recordingLogger().logger, runJob }).stop();
     expect(names).toEqual(['tombstone-sweep']);
   });
 
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
-    const options = { logger: recordingLogger().logger, pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) } };
+    const options = { logger: recordingLogger().logger };
     // @ts-expect-error
     const start = () => startTombstoneSweep(options);
     expect(start).toBeFunction();

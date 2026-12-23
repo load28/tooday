@@ -28,11 +28,11 @@ export async function pruneTombstonesOnce({
   return deleteInBatches(async (limit) => ({ ...(await pruner.pruneTombstones({ deletedBefore, limit })) }), limits);
 }
 
-export interface StartTombstoneSweepOptions extends PruneOnceOptions {
+export interface StartTombstoneSweepOptions extends Omit<PruneOnceOptions, 'pruner'> {
   logger: Logger;
   intervalMs?: number;
   /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
-  runJob: JobRunner;
+  runJob: JobRunner<TombstonePruner>;
 }
 
 /**
@@ -53,8 +53,8 @@ export function startTombstoneSweep({
     logger,
     failureEvent: 'tombstone_prune_failed',
     runJob,
-    work: async () => {
-      const { deleted, finished } = await pruneTombstonesOnce(options);
+    work: async (pruner) => {
+      const { deleted, finished } = await pruneTombstonesOnce({ ...options, pruner });
       if (!finished) logger.info('tombstone_prune_unfinished', deleted);
       else if (hasDeleted(deleted)) logger.info('tombstones_pruned', deleted);
     },

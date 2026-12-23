@@ -133,3 +133,5 @@ export interface RefreshTokenStore {
   /** 만료(idle/absolute) 토큰 청소 배치 — 최대 limit개를 지우고 지운 행 수를 반환한다 */
   deleteExpired(limit: number): Promise<number>;
 }
+
+export type ExpiredTokenCleaner = Pick<RefreshTokenStore, 'deleteExpired'>;
