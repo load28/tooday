@@ -218,7 +218,7 @@ async function walk(seed: number, trace = false) {
   while (w.reqs.length && turns++ < 400) { w.s.clock += 1; const q = (late ? w.reqs.find((x) => x.kind === 'read') : undefined) ?? pick(w.reqs); log('SERVE+ANSWER', q.name); w.serve(q); w.answer(q); await tick(); look(); }
   if (w.reqs.length) flag('endless', w.reqs.map((q) => q.name));
   w.s.auto = true;
-  w.wake();
+  if (process.env.QUIET) w.deliver(); else w.wake();
   await tick(40_000);
   if (running.size) flag('hang');
   const readsAt = w.s.reads;

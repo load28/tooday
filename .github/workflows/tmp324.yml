@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: trace new 10022581,30001916,30005044,10001910
+    name: review main 240 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,9 +20,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh trace new 10022581,30001916,30005044,10001910
+      - run: bash tmp324/run.sh review main 240 quiet
   j1:
-    name: trace main 10022581,30001916,30005044,10001910
+    name: review new 240 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -33,9 +33,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh trace main 10022581,30001916,30005044,10001910
+      - run: bash tmp324/run.sh review new 240 quiet
   j2:
-    name: trace new 10018356,20001193,30000686,40000619
+    name: review one 240 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -46,9 +46,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh trace new 10018356,20001193,30000686,40000619
+      - run: bash tmp324/run.sh review one 240 quiet
   j3:
-    name: trace main 20001193,30000686,40000619
+    name: review norewind 120 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -59,4 +59,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh trace main 20001193,30000686,40000619
+      - run: bash tmp324/run.sh review norewind 120 quiet
