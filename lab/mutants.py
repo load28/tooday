@@ -1,3 +1,4 @@
+W='apps/bff/src/modules/auth/renew-session.ts'; Q='apps/bff/src/modules/auth/adapters/sql.ts'; D='apps/bff/src/modules/auth/adapters/redis.ts'; M='apps/bff/src/modules/auth/adapters/memory.ts'; U='apps/bff/src/modules/auth/router.ts'
 F='apps/web/src/entities/task/change-feed.ts'; C='apps/web/src/entities/task/server-cache.ts'
 L='apps/bff/src/platform/db/app-login.ts'; G='apps/bff/src/migrate.ts'; K='scripts/ci/check-app-connection-limit.ts'; I='apps/bff/src/index.ts'
 SUITES={
@@ -50,4 +51,19 @@ SUITES={
  ('cache: 끝낼 때 끊지 않기',C,'      feed.disconnect();\n      for','      for'),
 ],'cd apps/web && bunx vitest run src/entities/task && bunx tsc --noEmit'),
 'webmain':([],'cp lab/server-cache.main.txt '+C+' && cd apps/web && bunx vitest run src/entities/task/server-cache.test.ts src/entities/task/server-cache-render.test.tsx; r=$?; cd ../.. && git checkout '+C+'; exit $r'),
+'refresh':([
+ ('바꾼 뒤에 무효화 시각 읽기(지금 코드)',W,'  const cutoff = await users.getSessionCutoff(userId);\n\n  const rotated = await refreshTokens.rotate(presented, { onReuseDetected });\n  if (!rotated) return null;\n','  const rotated = await refreshTokens.rotate(presented, { onReuseDetected });\n  if (!rotated) return null;\n  const cutoff = await users.getSessionCutoff(userId);\n'),
+ ('둘을 함께 시작하기',W,'  const cutoff = await users.getSessionCutoff(userId);\n\n  const rotated = await refreshTokens.rotate(presented, { onReuseDetected });','  const [cutoff, rotated] = await Promise.all([users.getSessionCutoff(userId), refreshTokens.rotate(presented, { onReuseDetected })]);'),
+ ('무효화를 보지 않기',W,'cutoff.exists && !isIssuedBeforeCutoff(Math.floor(rotated.sessionCreatedAt / 1000), cutoff.validAfterSeconds)','cutoff.exists'),
+ ('사용자가 없어도 주기',W,'cutoff.exists && ',''),
+ ('거절해도 폐기하지 않기',W,'  await refreshTokens.revoke(rotated.token);\n',''),
+ ('재사용을 알리지 않기',W,'rotate(presented, { onReuseDetected })','rotate(presented)'),
+ ('무효화된 세션이면 회전 전에 끝내기',W,'  const rotated =','  if (isIssuedBeforeCutoff(0, cutoff.validAfterSeconds)) { await refreshTokens.revoke(presented); return null; }\n  const rotated ='),
+ ('모르는 토큰도 진행하기',W,'  if (userId === null) return null;\n  const cutoff = await users.getSessionCutoff(userId);','  const cutoff = await users.getSessionCutoff(userId ?? \'\');'),
+ ('밀리초와 초를 섞기',W,'Math.floor(rotated.sessionCreatedAt / 1000)','rotated.sessionCreatedAt'),
+ ('SQL: 회전된 토큰은 못 찾기',Q,"      .select(['user_id', 'session_id'])\n      .where(","      .select(['user_id', 'session_id'])\n      .where('superseded_at', 'is', null)\n      .where("),
+ ('Redis: 회전된 토큰은 못 찾기',D,'return (await this.read(token))?.userId ?? null;','const stored = await this.read(token); return stored && !stored.superseded ? stored.userId : null;'),
+ ('메모리: 회전된 토큰은 못 찾기',M,'return this.tokens.get(token)?.userId ?? null;','const found = this.tokens.get(token); return found && found.supersededAt === null ? found.userId : null;'),
+ ('실패를 401로 바꾸기',U,'        ? await renewSession({','        ? await (async (deps: Parameters<typeof renewSession>[0]) => { try { return await renewSession(deps); } catch { return null; } })({'),
+],'cd apps/bff && bun test src/modules/auth src/app.test.ts src/change-password.test.ts src/auth-abuse.test.ts'),
 }

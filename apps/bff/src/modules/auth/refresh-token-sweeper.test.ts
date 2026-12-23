@@ -24,6 +24,7 @@ function fakeStore(deleteExpired: RefreshTokenStore['deleteExpired']): RefreshTo
     issue: async () => {
       throw new Error('unused');
     },
+    findUserId: async () => null,
     rotate: async () => null,
     revoke: async () => {},
     revokeAllForUser: async () => {},

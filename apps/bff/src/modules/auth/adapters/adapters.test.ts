@@ -219,6 +219,18 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });
 
+    it('findUserId는 지금 토큰과 이미 회전된 토큰의 사용자를 돌려주고, 폐기된 토큰과 모르는 토큰은 null이다', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const issued = await refreshTokens.issue(user.id);
+      const rotated = await refreshTokens.rotate(issued.token);
+      const find = () => Promise.all([issued.token, rotated?.token ?? '', 'unknown'].map((token) => refreshTokens.findUserId(token)));
+      expect(await find()).toEqual([user.id, user.id, null]);
+
+      await refreshTokens.revoke(issued.token);
+      expect(await find()).toEqual([null, null, null]);
+    });
+
     it('모르는 토큰은 회전하면 null이고, 폐기해도 다른 세션을 건드리지 않는다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);

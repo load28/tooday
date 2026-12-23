@@ -128,6 +128,8 @@ describe('createChangeFeed', () => {
     readPage.mockClear();
     await vi.advanceTimersByTimeAsync(3000);
     expect(readPage).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(readPage).toHaveBeenCalledTimes(1);
   });
 
   it('직접 부른 pull의 실패는 부른 쪽에만 알린다', async () => {
