@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [T278, T279, 'mut T278 0', 'mut T278 1', 'mut T278 2']
+        job: [T277, T278, 'mut T277 0', 'mut T277 1', 'mut T277 2', 'mut T278 0', 'mut T278 1', 'mut T278 2']
     timeout-minutes: 25
     services:
       postgres:

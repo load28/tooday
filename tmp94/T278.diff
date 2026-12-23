@@ -1,8 +1,28 @@
 diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
-index efc6acd..53b50ea 100644
+index efc6acd..388a6f2 100644
 --- a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
 +++ b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
-@@ -99,8 +99,7 @@ describe('startRefreshTokenSweep', () => {
+@@ -1,4 +1,4 @@
+-import { describe, expect, it } from 'bun:test';
++import { describe, expect, it, spyOn } from 'bun:test';
+ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+ import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+ import type { Logger } from '#bff/platform/logging';
+@@ -80,6 +80,13 @@ describe('startRefreshTokenSweep', () => {
+     expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 3 } });
+   });
+ 
++  it('주기를 주지 않으면 1시간마다 돈다', () => {
++    const timer = spyOn(globalThis, 'setInterval');
++    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger }).stop();
++    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
++    timer.mockRestore();
++  });
++
+   it('지운 게 없으면 로그를 남기지 않는다', async () => {
+     const { logger, calls } = fakeLogger();
+     const job = startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
+@@ -99,8 +106,7 @@ describe('startRefreshTokenSweep', () => {
        }),
        logger,
        intervalMs: INTERVAL,
@@ -12,7 +32,7 @@ index efc6acd..53b50ea 100644
      });
      await job.runNow();
      job.stop();
-@@ -119,13 +118,12 @@ describe('startRefreshTokenSweep', () => {
+@@ -119,13 +125,12 @@ describe('startRefreshTokenSweep', () => {
        }),
        logger,
        intervalMs: INTERVAL,
@@ -129,18 +149,19 @@ index 7f0ff3b..9ac782e 100644
      const { rows } = await sql<{ count: number }>`select count(*)::int as count from tasks where deleted_at is not null`.execute(
        db,
 diff --git a/apps/bff/src/modules/task/tombstone-sweeper.test.ts b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
-index 9987dd6..7b9b945 100644
+index 9987dd6..c6ac659 100644
 --- a/apps/bff/src/modules/task/tombstone-sweeper.test.ts
 +++ b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
 @@ -1,6 +1,6 @@
- import { describe, expect, it } from 'bun:test';
+-import { describe, expect, it } from 'bun:test';
++import { describe, expect, it, spyOn } from 'bun:test';
  import type { PruneTombstonesInput } from '#bff/modules/task/ports';
 -import { startTombstoneSweep, TOMBSTONE_PRUNE_BATCH_SIZE, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
 +import { startTombstoneSweep, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
  import type { Logger } from '#bff/platform/logging';
  
  function recordingLogger() {
-@@ -31,10 +31,56 @@ describe('startTombstoneSweep (T052 C)', () => {
+@@ -31,10 +31,66 @@ describe('startTombstoneSweep (T052 C)', () => {
      });
      await job.runNow();
      job.stop();
@@ -172,6 +193,16 @@ index 9987dd6..7b9b945 100644
 +    await job.runNow();
 +    job.stop();
 +    expect(lines).toEqual(expected);
++  });
++
++  it('주기를 주지 않으면 6시간마다 돈다', () => {
++    const timer = spyOn(globalThis, 'setInterval');
++    startTombstoneSweep({
++      logger: recordingLogger().logger,
++      pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) },
++    }).stop();
++    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([6 * 60 * 60 * 1000]);
++    timer.mockRestore();
 +  });
 +
 +  it('기준 시각은 시작할 때 하나로 고정한다', async () => {
@@ -263,10 +294,13 @@ index 5dc2a0c..b60d720 100644
    });
  }
 diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
-index 6b33ce6..93d390a 100644
+index 6b33ce6..4cd0be5 100644
 --- a/apps/bff/src/platform/db/audit-retention.test.ts
 +++ b/apps/bff/src/platform/db/audit-retention.test.ts
-@@ -3,6 +3,7 @@ import { type Kysely, type KyselyPlugin, sql } from 'kysely';
+@@ -1,8 +1,9 @@
+-import { describe, expect, it } from 'bun:test';
++import { describe, expect, it, spyOn } from 'bun:test';
+ import { type Kysely, type KyselyPlugin, sql } from 'kysely';
  import { startAuditRetention } from '#bff/platform/db/audit-retention';
  import type { DatabaseSchema } from '#bff/platform/db/schema';
  import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
@@ -292,7 +326,7 @@ index 6b33ce6..93d390a 100644
  
      expect(batches).toEqual([{ deleted: 2 }, { deleted: 2 }]);
      expect(lines).toEqual([{ level: 'info', message: 'audit_events_prune_unfinished', fields: { deleted: 4 } }]);
-@@ -103,7 +104,7 @@ describe('감사 기록 보존', () => {
+@@ -103,12 +104,20 @@ describe('감사 기록 보존', () => {
      const db = await testDatabase();
      await storeEventsAged(['2 years']);
  
@@ -301,6 +335,19 @@ index 6b33ce6..93d390a 100644
        { level: 'error', message: 'audit_events_prune_failed', fields: { message: 'LIMIT must not be negative' } },
      ]);
      expect(await storedAges()).toEqual(['2 years']);
+   });
+ 
++  it('주기를 주지 않으면 하루마다 돈다', async () => {
++    const db = await testDatabase();
++    const timer = spyOn(globalThis, 'setInterval');
++    startAuditRetention({ db, logger: recordingLogger().logger, runJob: async () => {} }).stop();
++    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([24 * 60 * 60 * 1000]);
++    timer.mockRestore();
++  });
++
+   it('다른 Pod가 돌고 있어 건너뛰면 끝났다고 남기지 않는다', async () => {
+     expect((await pruneOnce(await testDatabase(), { runJob: async () => {} })).lines).toEqual([]);
+   });
 diff --git a/apps/bff/src/platform/db/audit-retention.ts b/apps/bff/src/platform/db/audit-retention.ts
 index b825ead..1254302 100644
 --- a/apps/bff/src/platform/db/audit-retention.ts
