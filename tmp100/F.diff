@@ -1,8 +1,51 @@
+diff --git a/scripts/chrome.ts b/scripts/chrome.ts
+index ef27e0c..97411ba 100644
+--- a/scripts/chrome.ts
++++ b/scripts/chrome.ts
+@@ -154,14 +154,16 @@ async function connectPage(url: string) {
+           input.dispatchEvent(new Event('input', { bubbles: true }));
+         }`),
+       ),
+-    press: (label: string) =>
++    press: (label: string, { rightAfter = 'undefined' }: { rightAfter?: string } = {}) =>
+       waitFor(() =>
+-        evaluate(`{
++        evaluate(`(async () => {
+           const label = ${JSON.stringify(label)};
+           const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
+           if (!button || button.disabled) throw new Error(label + ' 단추를 누를 수 없다');
++          const result = await ${rightAfter};
+           button.click();
+-        }`),
++          return result;
++        })()`),
+       ),
+   };
+ }
 diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
-index 6708014..bee11eb 100644
+index 6708014..da5de33 100644
 --- a/scripts/signed-in-screens.test.ts
 +++ b/scripts/signed-in-screens.test.ts
-@@ -81,6 +81,12 @@ describe.each([
+@@ -57,13 +57,15 @@ describe.each([
+     await Promise.race([ready, stopped]);
+   }
+ 
+-  const callApi = (procedure: string, input: object) =>
+-    page.evaluate(`fetch('${api}/trpc/${procedure}', {
++  const writeApi = (procedure: string, input: object) =>
++    `fetch('${api}/trpc/${procedure}', {
+       method: 'POST',
+       credentials: 'include',
+       headers: { 'content-type': 'application/json' },
+       body: '${JSON.stringify(input)}',
+-    }).then(({ status }) => status)`);
++    }).then(({ status }) => status)`;
++
++  const callApi = (procedure: string, input: object) => page.evaluate(writeApi(procedure, input));
+ 
+   const readApi = (procedure: string, input: object) =>
+     `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
+@@ -81,6 +83,12 @@ describe.each([
      return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
    }
  
@@ -15,7 +58,7 @@ index 6708014..bee11eb 100644
    beforeAll(async () => {
      const ports = freePorts();
      web = `http://${webHost}:${ports.web}`;
-@@ -137,10 +143,7 @@ describe.each([
+@@ -137,10 +145,7 @@ describe.each([
      ])(
        '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
        async ({ path, arrives, accessExpired }) => {
@@ -27,3 +70,14 @@ index 6708014..bee11eb 100644
          const screen = await openAndRead(path, '인사이트');
          expect(screen).toMatchObject({ path: arrives, errors: [] });
          expect(screen.seen.join()).not.toContain('가입하기');
+@@ -174,9 +179,8 @@ describe.each([
+       expect(await callApi('auth.login', account)).toBe(200);
+       await openAndRead('/tasks/new', '새 태스크');
+       const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
+-      expect(await callApi('auth.signup', other)).toBe(200);
+       await page.type('title', '앞사람이 쓴 업무');
+-      await page.press('만들기');
++      expect(await page.press('만들기', { rightAfter: writeApi('auth.signup', other) })).toBe(200);
+       const reopened = await readWhen(
+         '첫 화면이 새로 열린다',
+         ({ path, text }) => path === '/today' && text.includes('인사이트'),
