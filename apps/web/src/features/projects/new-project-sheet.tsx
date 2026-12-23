@@ -14,6 +14,7 @@ import { styles } from '@/features/projects/new-project-sheet.styles';
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
+import { useSubmitOnce } from '@/shared/submit-once';
 import { hasAppErrorCode } from '@/shared/trpc-error';
 import { BottomSheet, Button, ColorSwatchGroup, Stack, Text, TextField } from '@/shared/ui';
 
@@ -54,6 +55,7 @@ export function NewProjectSheet({ open, onClose, onCreated }: NewProjectSheetPro
 
 function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }) {
   const createProject = useTaskAction('createProject');
+  const submitOnce = useSubmitOnce(APP_ERROR_CODES.PROJECT_NOT_FOUND);
   const t = useT();
 
   const messages = useFormMessages(projectFormSchema, (t) => ({
@@ -70,7 +72,7 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
       onDynamic: projectFormSchema,
       onSubmitAsync: async ({ value }) => {
         try {
-          const project = await createProject.mutateAsync(toCreateProjectRequest(value));
+          const project = await submitOnce(toCreateProjectRequest(value), createProject.mutateAsync);
           onCreated(project);
         } catch (error) {
           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
