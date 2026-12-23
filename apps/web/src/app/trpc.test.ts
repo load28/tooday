@@ -341,7 +341,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     { refresh: 429, causes: 'RefreshThrottledError' },
     { refresh: 503, causes: 'RefreshUnavailableError' },
   ])(
-    '갱신이 $refresh라 세션을 알 수 없으면 세션을 끝내지도, 로그인하지 않은 것(401)으로 알리지도 않는다 (T293)',
+    '갱신으로 세션을 알 수 없으면 세션을 끝내지도, 로그인하지 않은 것(401)으로 알리지도 않는다: $refresh (T293)',
     async ({ refresh, causes }) => {
       await startBff(unauthorized, respond(refresh, '{}'));
       expect(await readChanges()).toMatchObject({ data: undefined, meta: { httpStatus: undefined, causes } });

@@ -104,6 +104,18 @@ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
     expect(await checkSession({ token, accessTokens, refreshTokens, users, warnThrottled })).toEqual({ status: 'unverifiable' });
   });
 
+  it('한쪽이 폐기됐다고 해도 다른 쪽을 읽지 못했으면 확인 못 함이다', async () => {
+    const revoked = await setup();
+    await revoked.refreshTokens.revoke(revoked.issued.token);
+    revoked.users.getSessionCutoff = () => Promise.reject(new Error('db down'));
+    expect(await checkSession({ ...revoked, warnThrottled })).toEqual({ status: 'unverifiable' });
+
+    const unknownUser = await setup();
+    unknownUser.users.getSessionCutoff = async () => ({ exists: false, validAfterSeconds: null });
+    unknownUser.refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
+    expect(await checkSession({ ...unknownUser, warnThrottled })).toEqual({ status: 'unverifiable' });
+  });
+
   it('저장소가 답하지 못해도 없거나 틀린 토큰은 거절이다', async () => {
     const { users, refreshTokens, accessTokens, token } = await setup();
     refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));

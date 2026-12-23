@@ -5,6 +5,7 @@ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { testConfig } from '#bff/platform/config/testing';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { domainErrorMessage } from '#bff/platform/errors';
 import type { LogFields } from '#bff/platform/logging';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { silentLogger } from '#bff/platform/testing';
@@ -79,7 +80,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     breakSessionStore();
     const response = await get(SYNC_EVENTS_PATH);
     expect(response.status).toBe(503);
-    expect((await response.json()).error.code).toBe('SERVER_BUSY');
+    expect((await response.json()).error).toEqual({ code: 'SERVER_BUSY', message: domainErrorMessage('SERVER_BUSY') });
   });
 
   it('열려 있던 SSE는 다음 핑에서 확인하지 못하면 닫는다', async () => {
@@ -132,6 +133,13 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
         suppressed: 0,
       },
     ]);
+  });
+
+  it.each([CHANGES, CURRENT_USER, SYNC_EVENTS_PATH])('%s에서 처음 실패해도 까닭이 남는다', async (path) => {
+    const { causes, get, breakSessionStore } = await open();
+    breakSessionStore();
+    await get(path);
+    expect(causes).toEqual([expect.objectContaining({ message: 'session store down' })]);
   });
 
   it('확인할 수 있으면 살아 있든 폐기됐든 남기지 않는다', async () => {
