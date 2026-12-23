@@ -1,4 +1,6 @@
-import subprocess
+import os, subprocess, sys
+os.environ['NO_COLOR']='1'
+PART=int(sys.argv[1])
 E='apps/web/src/entities/task/'; F=E+'aggregate-retry.ts'; S=E+'summaries.ts'; I=E+'insights.ts'; C=E+'change-feed.ts'; V=E+'server-cache.ts'
 D='client.getQueryData(queryKey) !== undefined'; DL='fullJitterDelayMs(failures, RETRY_BACKOFF)'
 SR='...retryRefetch(queryClient, queryKey),'
@@ -25,13 +27,15 @@ M=[
  ('캐시 정리가 끊지도 비우지도 않음',V,'      abort.abort();\n      feed.disconnect();\n      await db.cleanup();\n      scopes.clear();\n      summaries.clear();\n      insights.clear();\n','      feed.disconnect();\n'),
 ]
 T='node_modules/.bin/vitest run src/entities/task/aggregate-retry.test.ts src/entities/task/change-feed.test.ts src/features/insights/insights-screen.test.tsx'
-c=0
+def run():
+    r=subprocess.run(T,shell=True,cwd='apps/web',capture_output=True,text=True)
+    return r.returncode,[l.strip()[:60] for l in r.stdout.splitlines() if l.strip().startswith('×')],r.stdout+r.stderr
+code,f,out=run(); print('BASE RESULT',code,f)
+if code: print(out[-3000:])
+c=0; M=M[PART::3]
 for name,p,a,b in M:
     s=open(p).read(); assert s.count(a)==1,(name,s.count(a))
-    open(p,'w').write(s.replace(a,b))
-    r=subprocess.run(T,shell=True,cwd='apps/web',capture_output=True,text=True)
-    open(p,'w').write(s)
-    f=[l.strip()[:80] for l in r.stdout.splitlines() if l.strip().startswith('×')]
-    c+=r.returncode!=0
-    print('CAUGHT' if r.returncode else 'SURVIVED',name,'|',len(f),'|',' ## '.join(f[:6]),flush=True)
+    open(p,'w').write(s.replace(a,b)); code,f,_=run(); open(p,'w').write(s)
+    c+=bool(f)
+    print('CAUGHT' if f else 'SURVIVED',code,name,'|',len(f),'|',' ## '.join(f[:7]),flush=True)
 print(f'RESULT {c}/{len(M)}')
