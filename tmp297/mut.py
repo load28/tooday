@@ -1,7 +1,7 @@
 import subprocess,sys
 B='apps/bff/src/';W='apps/web/src/';S='packages/shared/src/'
 #bff='(cd packages/shared && bun test src/user.test.ts 2>&1) && cd apps/bff && bun test src/account-mismatch.test.ts 2>&1'
-web='cd apps/web && bunx vitest run src/app src/entities/auth src/features/auth src/router.test.ts 2>&1'
+web='cd apps/web && NO_COLOR=1 bunx vitest run src/app src/entities/auth src/features/auth src/router.test.ts 2>&1'
 T297=[
 ('요청이 계정을 밝히지 않음',[(W+'app/trpc.ts',"clientAt(accountUrl(TRPC_ENDPOINT, userId))","clientAt(bffUrl(TRPC_ENDPOINT))")]),
 ('SSE가 계정을 밝히지 않음',[(W+'app/task-events.ts',"accountUrl(SYNC_EVENTS_PATH, userId)","accountUrl(SYNC_EVENTS_PATH, '')")]),
@@ -28,6 +28,8 @@ T297=[
 ('마지막에 안 계정을 모두가 나눠 씀(SSR 누설)',[(W+'app/trpc.ts',"export function createTrpc(): TrpcContext {","let shared = '';\nexport function createTrpc(): TrpcContext {"),(W+'app/trpc.ts',"rpcFor: (userId) => clientAt(accountUrl(TRPC_ENDPOINT, userId)),","rpcFor: (userId) => { shared = userId; return createTRPCClient<AppRouter>({ links: [reportAccountChanged, responseFreeErrors, httpLink({ url: bffUrl(TRPC_ENDPOINT), fetch: (input, init) => fetchWithRefresh(String(input).replace('?', '?' + ACCOUNT_PARAM + '=' + accountTag(shared) + '&'), init, sessionLost.notify) })] }); },")]),
 ('첫 사용자의 캐시가 다음 계정에도 앞 계정을 밝힘',[(W+'entities/task/cache-session.ts',"createTaskServerCache(userId, transportFor(userId), { realtime })","createTaskServerCache(userId, transportFor(''), { realtime })")]),
 ('서버 렌더로 이어받은 캐시가 계정을 밝히지 않음',[(W+'entities/task/cache-session.ts',"transportFor(initial.userId)","transportFor('')")]),
+('새로 열기를 거절마다 되풀이',[(W+'app/reopen-page.ts',"  if (reopening) return;\n","")]),
+('새로 열지 않음',[(W+'app/reopen-page.ts',"  window.location.reload();\n","")]),
 ]
 k,n=map(int,sys.argv[1:3]); M,cmd=T297[k::n],web
 r=subprocess.run(cmd,shell=True,capture_output=True,text=True); print('바꾸기 전','통과' if r.returncode==0 else '실패'+r.stdout[-3500:],flush=True)
@@ -37,5 +39,5 @@ for name,edits in M:
         s=open(p).read(); assert a in s,(name,a); open(p,'w').write(s.replace(a,b,1))
     r=subprocess.run(cmd,shell=True,capture_output=True,text=True)
     for p,s in olds.items(): open(p,'w').write(s)
-    f=[l.strip()[:110] for l in r.stdout.splitlines() if l.startswith('(fail)') or l.strip().startswith('FAIL')]
-    print('CAUGHT' if r.returncode else 'SURVIVED',name,'|',len(f),'|',' ## '.join(f[:2]),flush=True)
+    f=[l.strip()[:200] for l in r.stdout.splitlines() if l.startswith('(fail)') or l.strip().startswith('FAIL')]
+    print('CAUGHT' if r.returncode else 'SURVIVED',name,'|',len(f),'|',' ## '.join(sorted(set(f))[:3]),flush=True)
