@@ -184,17 +184,12 @@ if (part === 'finish') {
   const built = await Bun.build({ entrypoints: [join(repo, 'apps/web/src/app/session-cookies.ts')], format: 'esm', target: 'browser' });
   const code = (await built.outputs[0]!.text()).replace(/export\s*\{([^}]*)\};?/, (_m, names: string) => `return {${names}};`);
   await A.open(`${web}/login`); await B.open(`${web}/login`); await sees(A, '가입하기'); await sees(B, '가입하기');
-  for (const gap of [0, 25]) {
+  for (const [kind, body] of [['바로 끝나는 일(이미 새 쿠키)', 'done++; return true;'], ['다음 작업에서 끝나는 일', 'await new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = r; ch.port2.postMessage(0); }); done++; return true;']]) {
+    const gap = 0;
     const holder = A.evaluate(`(async () => { const m = (() => { ${code} })(); const c = { 성공: 0, 답을받았는데오류: 0, 다른오류: 0, 다시보냄: 0 }; const names = {}; const end = performance.now() + 14000;
-      while (performance.now() < end) { let done = 0, sends = 0; try { await m.renewCookies(async (taken) => { sends++; await fetch('/login?n=' + sends, { signal: taken, method: 'HEAD' }); done++; return true; }); c.성공++; } catch (e) { names[e.name] = (names[e.name] ?? 0) + 1; done ? c.답을받았는데오류++ : c.다른오류++; } if (sends > 1) c.다시보냄++; } return JSON.stringify({ ...c, names }); })()`);
+      while (performance.now() < end) { let done = 0, sends = 0; try { await m.renewCookies(async (taken) => { sends++; ${body} }); c.성공++; } catch (e) { names[e.name] = (names[e.name] ?? 0) + 1; done ? c.답을받았는데오류++ : c.다른오류++; } if (sends > 1) c.다시보냄++; } return JSON.stringify({ ...c, names }); })()`);
     const thief = B.evaluate(`(async () => { const m = (() => { ${code} })(); const tick = (ms) => new Promise((r) => { const end = performance.now() + ms; const ch = new MessageChannel(); ch.port1.onmessage = () => (performance.now() < end ? ch.port2.postMessage(0) : r()); ch.port2.postMessage(0); }); let n = 0; const end = performance.now() + 13500; while (performance.now() < end) { await m.replaceCookies(async () => { n++; }).catch(() => {}); await tick(${gap} + Math.random() * 10); } return n; })()`);
-    out(`실제 session-cookies.ts, 빼앗는 간격 ${gap}~${gap + 10}ms: 갱신 ${await holder}, 빼앗은 수 ${await thief}`);
-  }
-  for (const good of [false, true]) {
-    const { one, other } = await screens(true); await fill(B, good ? other : wrong(one));
-    await A.evaluate(`(() => { const real = navigator.locks.request.bind(navigator.locks); navigator.locks.request = (name, options, run) => real(name, options, async () => { const r = await run(); await new Promise((ok) => setTimeout(ok, 1500)); return r; }); })()`);
-    await go(A, '/projects'); await arrived('refresh'); await Bun.sleep(300); await B.press('로그인'); await arrived('login'); await Bun.sleep(3000);
-    out(`갱신이 끝난 직후(잠금이 풀리기 전) 빼앗김, 다른 탭의 로그인은 ${good ? '성공' : '실패'}: 앞 탭 ${await path(A)} "${await line(A)}", 쿠키 주인 "${await who(B)}" | ${log.join(' / ')}`);
+    out(`실제 session-cookies.ts, ${kind}: 갱신 ${await holder}, 빼앗은 수 ${await thief}`);
   }
 }
 await chrome.close(); server.kill(); bff.kill(); process.exit(0);
