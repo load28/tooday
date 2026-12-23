@@ -894,6 +894,23 @@ it('세션을 끝내면 받는 중이던 집계 요청을 바로 끊는다 (T290
   expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
 });
 
+it('세션을 끝내는 동안 화면의 집계를 SSR로 받은 값으로 되돌리지 않는다 (T290)', async () => {
+  const remote = server();
+  remote.transport.summaries = async () => ({ projects: [{ ...project, totalCount: 1, doneCount: 1 }] });
+  const data = make(remote.transport, { initial: { ...seed, summaries: [{ ...project, totalCount: 1, doneCount: 0 }] } });
+  await data.preloadSummaries();
+  const view = data.summaryView();
+  const shown: number[] = [];
+  const subscription = view.subscribeChanges(() => {
+    for (const { doneCount } of view.values()) shown.push(doneCount);
+  });
+  await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+  await vi.waitFor(() => expect(shown).toEqual([1]));
+  await data.dispose();
+  expect(shown).toEqual([1]);
+  subscription.unsubscribe();
+});
+
 describe('프로젝트 집계', () => {
   function countingSummaries(remote: ReturnType<typeof server>) {
     const summaries = vi.fn(async () => ({
