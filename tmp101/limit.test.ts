@@ -30,11 +30,11 @@ async function until(p: Promise<unknown>, max = 120_000) { const t0 = Date.now()
 it('BFF 줄', async () => {
   vi.useFakeTimers(); vi.spyOn(Math, 'random').mockReturnValue(0.5);
   process.on('unhandledRejection', () => {});
-  for (const ms of [5, 300, 1000, 3000, 6000]) for (const tabs of [1, 5]) {
+  for (const ms of [1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000]) for (const tabs of [5]) for (const free of [false, true]) {
     const b = bff(() => ms);
     const make = () => {
       const { transport } = createOnlineOnlyTransport(); let signal = () => {};
-      transport.snapshot = (_s, sig) => b.serve(sig, () => ({ tasks: [task], projects: [project], cursor: 1 }));
+      transport.snapshot = (_s, sig) => free && _s.kind === 'projects' ? new Promise((ok) => setTimeout(() => ok({ tasks: [], projects: [project], cursor: 1 }), ms + RTT)) : b.serve(sig, () => ({ tasks: [task], projects: [project], cursor: 1 }));
       transport.changes = (_c, sig) => b.serve(sig, () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }));
       transport.summaries = (sig) => b.serve(sig, () => ({ projects: [] }));
       transport.subscribe = (cb) => { signal = cb; return () => {}; };
@@ -47,7 +47,7 @@ it('BFF 줄', async () => {
     const c = all[0] as ReturnType<typeof make>;
     c.signal(); await vi.advanceTimersByTimeAsync(5);
     const burst = await until(Promise.all([c.data.preload({ kind: 'task', id: 't1' }), c.data.preload({ kind: 'project', projectId: 'p1' }), c.data.preload({ kind: 'project', projectId: 'p2' }), c.data.preloadSummaries()]));
-    out(`BFF 일 ${ms}ms 탭 ${tabs}: 첫 화면 ${first} (요청 ${boot.sent}, 함께 ${boot.mostOpen}, 줄 ${boot.most}, 기다림 ${boot.waited}, 503 ${boot.refused}) / 화면 넷 함께 ${burst} (함께 ${b.s.mostOpen}, 기다림 ${b.s.waited}, 503 ${b.s.refused - boot.refused})`);
+    out(`BFF 일 ${ms}ms 탭 ${tabs} ${free ? '프로젝트 요청 없음' : '그대로'}: 첫 화면 ${first} (요청 ${boot.sent}, 함께 ${boot.mostOpen}, 줄 ${boot.most}, 기다림 ${boot.waited}, 503 ${boot.refused}) / 화면 넷 함께 ${burst} (함께 ${b.s.mostOpen}, 기다림 ${b.s.waited}, 503 ${b.s.refused - boot.refused})`);
     for (const { data } of all) await data.dispose();
     await vi.advanceTimersByTimeAsync(60_000);
   }
