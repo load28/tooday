@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChangeFeed } from '@/entities/task/change-feed';
+import { AccountChangedError } from '@/entities/task/ports';
 
 const LAST = { hasMore: false };
 
@@ -140,6 +141,20 @@ describe('createChangeFeed', () => {
     await vi.advanceTimersByTimeAsync(2999);
     expect(readPage).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
+    expect(readPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('계정이 바뀌어 거절되면 알리되 스스로 다시 시도하지 않고, 다음 신호에는 다시 당긴다 (T297)', async () => {
+    const { feed, readPage, signal } = setup();
+    const accountChanged = new AccountChangedError();
+    readPage.mockRejectedValue(accountChanged);
+    feed.connect();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(readPage).toHaveBeenCalledTimes(1);
+    expect(feed.error.get()).toBe(accountChanged);
+
+    signal();
+    await settle();
     expect(readPage).toHaveBeenCalledTimes(2);
   });
 

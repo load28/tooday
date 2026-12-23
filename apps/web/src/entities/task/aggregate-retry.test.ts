@@ -2,6 +2,7 @@ import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-quer
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+import { AccountChangedError } from '@/entities/task/ports';
 import { createTaskServerCache, TASK_GC_MS, type TaskServerCache } from '@/entities/task/server-cache';
 
 const INPUT = { today: '2026-09-16', days: 7 } as const;
@@ -50,9 +51,9 @@ afterEach(() => {
 describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
   async function open({ healthy = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
-    const server = { healthy, done: 0 };
+    const server = { healthy, done: 0, failure: new Error('503') };
     const read = vi.fn(async () => {
-      if (!server.healthy) throw new Error('503');
+      if (!server.healthy) throw server.failure;
       return server.done;
     });
     transport.summaries = async () => ({ projects: [{ ...project, totalCount: 9, doneCount: await read() }] });
@@ -99,6 +100,19 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
     read.mockClear();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(read).not.toHaveBeenCalled();
+    await data.dispose();
+  });
+
+  it('계정이 바뀌어 거절되면 스스로 다시 읽지 않고, 값은 남지만 인사이트의 상태는 오류가 된다 (T297)', async () => {
+    const { data, server, read, shown, complete } = await open();
+    server.healthy = false;
+    server.failure = new AccountChangedError();
+    read.mockClear();
+    await complete();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(shown.count()).toBe(0);
+    if (shown.status) expect(shown.status()).toBe('error');
     await data.dispose();
   });
 
@@ -160,11 +174,11 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
   async function open({ stopsWhenAborted = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
     const server = { done: 0 };
-    const answers: { succeed(): void; fail(): void; signal: AbortSignal }[] = [];
+    const answers: { succeed(): void; fail(error?: Error): void; signal: AbortSignal }[] = [];
     const read = vi.fn((signal: AbortSignal) => {
       const seen = server.done;
       return new Promise<number>((resolve, reject) => {
-        answers.push({ succeed: () => resolve(seen), fail: () => reject(new Error('503')), signal });
+        answers.push({ succeed: () => resolve(seen), fail: (error = new Error('503')) => reject(error), signal });
         if (stopsWhenAborted) signal.addEventListener('abort', () => reject(signal.reason));
       });
     });
@@ -240,6 +254,24 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     expect(shown.count()).toBe(2);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(2);
+    await data.dispose();
+  });
+
+  it('계정이 바뀌어 거절된 읽기에 미룬 것이 있으면 한 번만 더 읽고, 또 거절되면 멈춘다', async () => {
+    const { data, read, shown, save, answers } = await open();
+    const refuse = async () => {
+      answers.at(-1)?.fail(new AccountChangedError());
+      await settle();
+    };
+    await save();
+    await save();
+    await refuse();
+    expect(read).toHaveBeenCalledTimes(2);
+    await refuse();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shown.count()).toBe(0);
+    if (shown.status) expect(shown.status()).toBe('error');
     await data.dispose();
   });
 

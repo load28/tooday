@@ -65,6 +65,10 @@ describe.each([
       body: '${JSON.stringify(input)}',
     }).then(({ status }) => status)`);
 
+  const readApi = (procedure: string, input: object) =>
+    `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
+      .then((answer) => answer.json())`;
+
   const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
     waitFor(async () => {
       const screen = await page.read();
@@ -165,6 +169,23 @@ describe.each([
         });
       },
     );
+
+    test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정의 첫 화면으로 다시 열린다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/tasks/new', '새 태스크');
+      const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
+      expect(await callApi('auth.signup', other)).toBe(200);
+      await page.type('title', '앞사람이 쓴 업무');
+      await page.press('만들기');
+      const reopened = await readWhen(
+        '첫 화면이 새로 열린다',
+        ({ path, text }) => path === '/today' && text.includes('인사이트'),
+      );
+      expect(reopened.seen.join()).not.toContain('만들기');
+
+      expect(await page.evaluate(readApi('task.changes', { cursor: 0 }))).toMatchObject({ result: { data: { tasks: [] } } });
+      await openAndRead('/settings', other.email);
+    }, 60_000);
 
     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
       await openAndRead('/projects', '인사이트');
