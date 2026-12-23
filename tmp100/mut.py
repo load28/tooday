@@ -25,7 +25,7 @@ S={
  ('기준(그대로)',D+'summaries.ts','queryKey','queryKey'),
  ('원본보다 먼저 비움',D+'server-cache.ts',"      await db.cleanup();\n      scopes.clear();\n      aggregates.clear();","      aggregates.clear();\n      await db.cleanup();\n      scopes.clear();"),
 ]),
-'B':('cd apps/bff && timeout 100 bun test src/platform/bounded-semaphore.test.ts src/platform/user-turns.test.ts src/user-read-turns.test.ts src/platform/db/user-write-turns.test.ts 2>&1',[
+'B':('cd apps/bff && timeout 100 bun test src/platform/bounded-semaphore.test.ts src/platform/user-turns.test.ts src/user-read-turns.test.ts src/platform/db/user-write-turns.test.ts src/modules/auth/password-limit.test.ts 2>&1',[
  ('기준(그대로)',P+'user-turns.ts','signal','signal'),
  ('조회가 신호를 넘기지 않음','apps/bff/src/trpc/init.ts',"proceed, signal)","proceed)"),
  ('499로 바꾸지 않음','apps/bff/src/trpc/init.ts',"signal?.aborted && result.error.cause === signal.reason","false"),
@@ -34,6 +34,9 @@ S={
  ('취소돼도 줄에 남음',P+'bounded-semaphore.ts',"        this.waiters.splice(this.waiters.indexOf(waiter), 1);\n",""),
  ('취소된 뒤 상한 타이머를 끄지 않음',P+'bounded-semaphore.ts',"      const giveUp = (reason: unknown) => {\n        stopWaiting();","      const giveUp = (reason: unknown) => {"),
  ('차례를 받은 뒤 취소를 계속 들음',P+'bounded-semaphore.ts',"        signal?.removeEventListener('abort', leave);\n",""),
+ ('차례를 받은 뒤 상한 타이머를 끄지 않음',P+'bounded-semaphore.ts',"          stopWaiting();\n          resolve();","          signal?.removeEventListener('abort', leave);\n          resolve();"),
+ ('끊긴 뒤의 오류를 모두 499로','apps/bff/src/trpc/init.ts',"signal?.aborted && result.error.cause === signal.reason","signal?.aborted"),
+ ('이미 끊긴 것을 자리가 없을 때만 확인',P+'bounded-semaphore.ts',"    if (signal?.aborted) return Promise.reject(signal.reason);\n    if (this.active < this.options.concurrency && this.waiters.length === 0) {\n      this.active += 1;\n      return Promise.resolve();\n    }\n","    if (this.active < this.options.concurrency && this.waiters.length === 0) {\n      this.active += 1;\n      return Promise.resolve();\n    }\n    if (signal?.aborted) return Promise.reject(signal.reason);\n"),
  ('취소를 듣지 않음',P+'bounded-semaphore.ts',"      signal?.addEventListener('abort', leave, { once: true });\n",""),
 ]),
 }

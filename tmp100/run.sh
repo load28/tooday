@@ -21,6 +21,8 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
+prmut2) ap PR2; python3 tmp100/mut.py B ;;
+all4) ap PR T301 T303; git apply --3way --index tmp100/PR2.diff; git status --short | grep -E '^(U|A)A?U? '; checks; web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E '^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail)' ;;
 prrec) ap PR; probe recover ;;
 prmut) ap PR; sed -i 's/target.begin/next.begin/g' tmp100/mut.py; python3 tmp100/mut.py A ;;
 cbchk) ap PR T301; checks; web ;;
