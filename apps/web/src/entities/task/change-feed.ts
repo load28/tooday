@@ -1,7 +1,7 @@
 import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 
-const RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
+export const RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
 
 interface ChangeFeedSource {
   canPull(): boolean;
