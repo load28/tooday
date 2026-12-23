@@ -1241,6 +1241,20 @@ describe('auth.refresh', () => {
     expect((await refresh('o'.repeat(43))).status).toBe(401);
   });
 
+  it('본문으로 토큰을 보내는 네이티브도 같은 갱신 키로 다시 보내면 같은 새 토큰을 받는다', async () => {
+    const { app } = setup();
+    const { refreshToken } = await signup(app);
+    const refresh = async () => {
+      const input = { refreshToken, refreshKey: 'k'.repeat(43) };
+      const res = await app.request(trpcPath('auth.refresh'), postJson({ input, headers: NATIVE_CLIENT_HEADERS }));
+      return (await unwrapTrpcData({ res, schema: nativeRefreshResponseSchema })).refreshToken;
+    };
+
+    const lost = await refresh();
+    expect(await refresh()).toBe(lost);
+    expect(lost).not.toBe(refreshToken);
+  });
+
   it.each([
     ['auth.logout', {}],
     ['auth.logoutAll', undefined],

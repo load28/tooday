@@ -134,9 +134,13 @@ describe('refreshSession — 갱신 키 (T267)', () => {
 
   it.each([
     ['네트워크 오류', new TypeError('Failed to fetch')],
+    ['30초 상한', new DOMException('timed out', 'TimeoutError')],
     ['5xx', 503],
     ['429', 429],
-  ])('답을 받지 못하면(%s) 다음 갱신이 같은 키를 보내고, 성공한 뒤에는 새 키를 보낸다', async (_name, unanswered) => {
+    ['400', 400],
+    ['403', 403],
+    ['413', 413],
+  ])('성공이나 401을 받지 못하면(%s) 다음 갱신이 같은 키를 보내고, 성공한 뒤에는 새 키를 보낸다', async (_name, unanswered) => {
     const keys = answers(unanswered, 200, 200);
     await settle();
     await settle();
@@ -145,7 +149,7 @@ describe('refreshSession — 갱신 키 (T267)', () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
-  it('거절되면 키를 버린다', async () => {
+  it('401이면 키를 버린다', async () => {
     const keys = answers(401, 200);
     await settle();
     await settle();

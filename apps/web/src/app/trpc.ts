@@ -131,7 +131,7 @@ export function refreshSession(): Promise<boolean> {
     if (res.status === 429) throw new RefreshThrottledError();
     // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
     if (res.status >= 500) throw new RefreshUnavailableError();
-    discardRefreshKey();
+    if (res.ok || res.status === 401) discardRefreshKey();
     if (res.ok) {
       markRefreshed();
       return true;
