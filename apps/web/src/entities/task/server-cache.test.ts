@@ -180,7 +180,9 @@ describe('공용 Task 데이터', () => {
     const late = deferred<TaskRangeResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const loading = data.preload({ kind: 'task', id: 'missing' });
-    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: 'missing' }, expect.any(AbortSignal)));
+    await vi.waitFor(() =>
+      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: 'missing' }, expect.any(AbortSignal)),
+    );
 
     const pulling = data.pull();
     await new Promise((resolve) => setTimeout(resolve));

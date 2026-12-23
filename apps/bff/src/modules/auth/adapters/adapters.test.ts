@@ -224,7 +224,8 @@ for (const { name, make } of IMPLEMENTATIONS) {
       const user = await users.create(INPUT);
       const issued = await refreshTokens.issue(user.id);
       const rotated = await refreshTokens.rotate(issued.token);
-      const find = () => Promise.all([issued.token, rotated?.token ?? '', 'unknown'].map((token) => refreshTokens.findUserId(token)));
+      const find = () =>
+        Promise.all([issued.token, rotated?.token ?? '', 'unknown'].map((token) => refreshTokens.findUserId(token)));
       expect(await find()).toEqual([user.id, user.id, null]);
 
       await refreshTokens.revoke(issued.token);
