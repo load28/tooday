@@ -1001,7 +1001,7 @@ describe('프로젝트 집계', () => {
   it.each([
     { order: '뒤', otherSeq: 4 },
     { order: '앞', otherSeq: 2 },
-  ])('한 델타에서 다른 기기의 변경이 내 프로젝트의 $order에 와도 다시 부른다 (T290)', async ({ otherSeq }) => {
+  ])('한 델타에서 다른 기기의 변경이 내 프로젝트의 $order 쪽에 와도 다시 부른다 (T290)', async ({ otherSeq }) => {
     const remote = server();
     const summaries = countingSummaries(remote);
     vi.mocked(remote.transport.createProject).mockImplementation(async (input) => ({ project: input, syncSeq: 3 }));
@@ -1235,7 +1235,7 @@ describe('패턴 인사이트 집계', () => {
   it.each([
     { order: '뒤', otherSeq: 4 },
     { order: '앞', otherSeq: 2 },
-  ])('한 델타에서 다른 기기의 변경이 내 변경의 $order에 와도 다시 불러온다 (T290)', async ({ otherSeq }) => {
+  ])('한 델타에서 다른 기기의 변경이 내 변경의 $order 쪽에 와도 다시 불러온다 (T290)', async ({ otherSeq }) => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
