@@ -7,7 +7,7 @@ async function call(token: string, p: string, input: unknown, signal?: AbortSign
   try {
     const deadline = signal ?? AbortSignal.timeout(30_000);
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-client': 'native' };
-    const r = p.startsWith('task.create')
+    const r = /^task\.(create|update)/.test(p)
       ? await fetch(`${B}/trpc/${p}`, { method: 'POST', headers, body: JSON.stringify(input), signal: deadline })
       : await fetch(q(p, input), { headers, signal: deadline });
     const body = await r.text();
@@ -43,9 +43,12 @@ if (mode === 'setup') {
   const users = await Bun.file('/tmp/users.json').json() as { id: string; token: string }[];
   if (mode === 'crowd') {
     const [ui, op, n] = rest;
-    if (op!.startsWith('create')) {
+    if (/^(create|update)/.test(op!)) {
       const made = JSON.parse((await call(users[Number(ui)]!.token, 'task.createProject', { name: 'p', color: 'blue' })).body as string);
       const task = { title: 't', date: '2026-12-01', startAt: '09:00', durationMin: 30 };
+      const mine = JSON.parse((await call(users[Number(ui)]!.token, 'task.create', { ...task, projectId: null })).body as string).result.data.task;
+      OPS['update'] = ['task.update', { id: mine.id, patch: { title: 'u' } }];
+      OPS['update-in-project'] = ['task.update', { id: mine.id, patch: { projectId: made.result.data.project.id } }];
       OPS['create'] = ['task.create', { ...task, projectId: null }];
       OPS['create-in-project'] = ['task.create', { ...task, projectId: made.result.data.project.id }];
     }

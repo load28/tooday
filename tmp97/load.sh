@@ -29,16 +29,8 @@ round() {
   popd > /dev/null; rm -f apps/bff/src/tmp97-*.ts
 }
 all() {
-  round $1 10000 probe "range 600" "insights 600"
-  DELAY=2ms round $1 10000 screen "range 600"
-  DELAY=2ms round $1 50 screen
-  DELAY=2ms round $1 1100 "create 590" "create-in-project 590"
-  CPUS=0.5 round $1 1100 "create 590" "create-in-project 590"
-  CPUS=0.5 round $1 10000 "range 600" "insights 600"
-  round $1 10000 "abort insights 20" "abort insights 100" "abort range 500"
-  CPUS=0.5 round $1 10000 "abort insights 20" "abort insights 100"
-  DELAY=2ms SQL_SESSIONS=1 round $1 10000 "range 600"
-  READ_SECONDS=3 round $1 50 "range 12" "range 20" "range 30"
+  DELAY=2ms round $1 1100 "update 590" "update-in-project 590" "create 590" "create-in-project 590"
+  CPUS=0.5 round $1 1100 "update 590" "update-in-project 590" "create 590" "create-in-project 590"
 }
 HEAD_SRC=$(git rev-parse HEAD)
 git fetch -q --depth=1 origin main
