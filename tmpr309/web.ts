@@ -161,15 +161,28 @@ if (part === 'lock') {
   const thief = B.evaluate(`(async () => { let n = 0, early = 0; const end = performance.now() + 24000; while (performance.now() < end) { await Promise.all([0, 1].map(async () => { let s = false; await navigator.locks.request('s', { steal: true }, async () => { s = true; n++; }).catch(() => { if (!s) early++; }); })); await new Promise((r) => setTimeout(r, Math.random() * 4)); } return n + '번 빼앗음, 시작 전에 거절 ' + early; })()`);
   out(`쥔 쪽 ${await holder} / 빼앗은 쪽 ${await thief}`);
 }
+if (part === 'pw') for (let k = 0; k < REPS; k++) for (const [how, slow, key] of [['마우스 두 번', 1, false], ['마우스 두 번, CPU 20배 느림', 20, false], ['Enter 두 번', 1, true], ['Enter 두 번, CPU 20배 느림', 20, true]] as const) {
+  const { one } = await screens(false, '/settings'); await post(B, 'auth.refresh', {}); await A.open('about:blank'); await B.press('비밀번호 변경'); await B.type('current-password', one.password); await B.type('new-password', crypto.randomUUID()); await Bun.sleep(800);
+  await B.send('Page.bringToFront');
+  const box = (await B.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === '변경하기'); b.scrollIntoView({ block: 'center' }); document.querySelector('input[name="new-password"]').focus(); const r = b.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, hit: b.contains(document.elementFromPoint(x, y)) }; })()`)) as { x: number; y: number; hit: boolean };
+  await B.send('Emulation.setCPUThrottlingRate', { rate: slow }); begin(); const all: Promise<unknown>[] = [];
+  for (const c of [1, 2]) {
+    if (key) { all.push(B.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }), B.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })); }
+    else for (const type of ['mousePressed', 'mouseReleased']) all.push(B.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: c }));
+    await Bun.sleep(80);
+  }
+  await Promise.all(all); await Bun.sleep(slow > 1 ? 5000 : 2000); await B.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  out(`비밀번호 변경, ${how}(단추 위 ${box.hit}): 주인 "${await who(B)}", "${await alertOf(B)}" | ${log.join(' / ')}`);
+}
 if (part === 'finish') {
   const built = await Bun.build({ entrypoints: [join(repo, 'apps/web/src/app/session-cookies.ts')], format: 'esm', target: 'browser' });
   const code = (await built.outputs[0]!.text()).replace(/export\s*\{([^}]*)\};?/, (_m, names: string) => `return {${names}};`);
   await A.open(`${web}/login`); await B.open(`${web}/login`); await sees(A, '가입하기'); await sees(B, '가입하기');
-  for (const gap of [0, 20]) {
-    const holder = A.evaluate(`(async () => { const m = (() => { ${code} })(); const c = { 성공: 0, 끝까지간일의답을오류로: 0, 다른오류: 0, 다시보냄: 0 }; const end = performance.now() + 14000;
-      while (performance.now() < end) { let done = 0, sends = 0; const ms = 1 + Math.random() * 6; try { await m.renewCookies(async (taken) => { sends++; await new Promise((ok, no) => { const t = setTimeout(ok, ms); taken.addEventListener('abort', () => { clearTimeout(t); no(taken.reason); }); }); done++; return true; }); c.성공++; } catch (e) { e.name === 'AbortError' && done ? c.끝까지간일의답을오류로++ : c.다른오류++; } if (sends > 1) c.다시보냄++; } return JSON.stringify(c); })()`);
-    const thief = B.evaluate(`(async () => { const m = (() => { ${code} })(); let n = 0; const end = performance.now() + 13500; while (performance.now() < end) { await m.replaceCookies(async () => { n++; }).catch(() => {}); await new Promise((r) => setTimeout(r, ${gap} + Math.random() * 4)); } return n; })()`);
-    out(`실제 session-cookies.ts, 빼앗는 간격 ${gap}ms+: 갱신 ${await holder}, 빼앗은 수 ${await thief}`);
+  for (const gap of [0, 25]) {
+    const holder = A.evaluate(`(async () => { const m = (() => { ${code} })(); const c = { 성공: 0, 답을받았는데오류: 0, 다른오류: 0, 다시보냄: 0 }; const names = {}; const end = performance.now() + 14000;
+      while (performance.now() < end) { let done = 0, sends = 0; try { await m.renewCookies(async (taken) => { sends++; await fetch('/login?n=' + sends, { signal: taken, method: 'HEAD' }); done++; return true; }); c.성공++; } catch (e) { names[e.name] = (names[e.name] ?? 0) + 1; done ? c.답을받았는데오류++ : c.다른오류++; } if (sends > 1) c.다시보냄++; } return JSON.stringify({ ...c, names }); })()`);
+    const thief = B.evaluate(`(async () => { const m = (() => { ${code} })(); const tick = (ms) => new Promise((r) => { const end = performance.now() + ms; const ch = new MessageChannel(); ch.port1.onmessage = () => (performance.now() < end ? ch.port2.postMessage(0) : r()); ch.port2.postMessage(0); }); let n = 0; const end = performance.now() + 13500; while (performance.now() < end) { await m.replaceCookies(async () => { n++; }).catch(() => {}); await tick(${gap} + Math.random() * 10); } return n; })()`);
+    out(`실제 session-cookies.ts, 빼앗는 간격 ${gap}~${gap + 10}ms: 갱신 ${await holder}, 빼앗은 수 ${await thief}`);
   }
   for (const good of [false, true]) {
     const { one, other } = await screens(true); await fill(B, good ? other : wrong(one));
