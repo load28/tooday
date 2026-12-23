@@ -86,39 +86,58 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+function DoneCount({ data }: { data: TaskServerCache }) {
+  const { data: rows } = useLiveSuspenseQuery(data.summaryView());
+  return <p>{`${rows[0]?.doneCount}/${rows[0]?.totalCount}`}</p>;
+}
+const screenOf = (data: TaskServerCache) => (
+  <Suspense fallback={<p>loading</p>}>
+    <DoneCount data={data} />
+  </Suspense>
+);
+
+async function drawnByServer() {
+  const { data } = openedByServer(undefined);
+  await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+  return { html: renderToString(screenOf(data)), hydration: data.dehydrate() };
+}
+
+async function hydrateInBrowser(html: string, data: TaskServerCache) {
+  const container = document.createElement('div');
+  container.innerHTML = html;
+  const shown = [container.textContent];
+  const errors: unknown[] = [];
+  const redraws = new MutationObserver(() => shown.push(container.textContent));
+  redraws.observe(container, { childList: true, characterData: true, subtree: true });
+  const root = hydrateRoot(container, screenOf(data), { onRecoverableError: (error) => errors.push(error) });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  redraws.disconnect();
+  await act(async () => root.unmount());
+  return { shown, errors };
+}
+
 describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
   it('첫 HTML을 브라우저가 고쳐 그리거나 다시 읽지 않는다', async () => {
-    const screenOf = (data: TaskServerCache) => {
-      function View() {
-        const { data: rows } = useLiveSuspenseQuery(data.summaryView());
-        return <p>{`${rows[0]?.doneCount}/${rows[0]?.totalCount}`}</p>;
-      }
-      return (
-        <Suspense fallback={<p>loading</p>}>
-          <View />
-        </Suspense>
-      );
-    };
-    const server = openedByServer(undefined);
-    await Promise.all([server.data.preload({ kind: 'projects' }), server.data.preloadSummaries()]);
-    const container = document.createElement('div');
-    container.innerHTML = renderToString(screenOf(server.data));
-    expect(container.textContent).toBe('0/1');
-    const browser = openedByServer(server.data.dehydrate());
-    const redrawn: Array<string | null> = [];
-    const observer = new MutationObserver(() => redrawn.push(container.textContent));
-    observer.observe(container, { childList: true, characterData: true, subtree: true });
-    const onRecoverableError = vi.fn();
-    const root = hydrateRoot(container, screenOf(browser.data), { onRecoverableError });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(container.textContent).toBe('0/1');
-    expect(redrawn).toEqual([]);
-    expect(onRecoverableError).not.toHaveBeenCalled();
-    expect(browser.readSummaries).not.toHaveBeenCalled();
-    observer.disconnect();
-    await act(async () => root.unmount());
+    const { html, hydration } = await drawnByServer();
+    expect(html).toContain('0/1');
+    const { data, readSummaries } = openedByServer(hydration);
+    const { shown, errors } = await hydrateInBrowser(html, data);
+    expect(shown).toEqual(['0/1']);
+    expect(errors).toEqual([]);
+    expect(readSummaries).not.toHaveBeenCalled();
+  });
+
+  it('브라우저가 처음 그리기 전에 온 변경은 첫 HTML을 그대로 그린 뒤에 보인다', async () => {
+    const { html, hydration } = await drawnByServer();
+    const { data, readSummaries, finish } = openedByServer(hydration);
+    finish();
+    await data.pull();
+    const { shown, errors } = await hydrateInBrowser(html, data);
+    expect(shown).toEqual(['0/1', '1/1']);
+    expect(errors).toEqual([]);
+    expect(readSummaries).toHaveBeenCalledTimes(1);
   });
 
   it.each(changes)('화면을 처음 열기 전의 변경도 센다: %s', async (change) => {
@@ -152,9 +171,9 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
   });
 
   it.each([
-    { visited: '연 적이 없고', minutes: 6, visit: async () => {} },
-    { visited: '열었다 떠났고', minutes: 11, visit: async (open: Open) => (await open()).leave() },
-  ])('$visited $minutes분이 지나 버려졌으면 바뀐 것이 없어도 다시 열 때 한 번 읽는다', async ({ minutes, visit }) => {
+    { left: '연 적이 없고 6분', minutes: 6, visit: async () => {} },
+    { left: '열었다 떠나고 11분', minutes: 11, visit: async (open: Open) => (await open()).leave() },
+  ])('$left 뒤에는 버려져서, 바뀐 것이 없어도 다시 열 때 한 번 읽는다', async ({ minutes, visit }) => {
     const { open, readSummaries } = openedThenBrowsing();
     await visit(open);
     await vi.advanceTimersByTimeAsync(minutes * MINUTE);

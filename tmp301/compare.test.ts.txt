@@ -23,7 +23,7 @@ const OPS: Record<string, (a: Actor) => Promise<unknown> | unknown> = {
   '1': () => tick(MIN),
   '6': () => tick(6 * MIN),
   E: () => tick(11 * MIN),
-  r: (a) => { a.w.s.mode = a.w.s.mode.kind === 'ok' && a.w.s.mode.ms === 0 ? { kind: 'ok', ms: 700 } : { kind: 'ok', ms: 0 }; },
+  r: (a) => { a.w.s.mode = a.w.s.mode.kind === 'ok' && a.w.s.mode.ms < 700 ? { kind: 'ok', ms: 700 } : { kind: 'ok', ms: Number(process.env.BASE_MS ?? 0) }; },
   f: (a) => { a.w.s.mode = { kind: 'fail', ms: 100 }; },
   k: (a) => { a.w.s.mode = { kind: 'ok', ms: 0 }; },
   l: (a) => { a.w.lost.next = true; void a.w.save('t3'); },
@@ -34,7 +34,9 @@ const OPS: Record<string, (a: Actor) => Promise<unknown> | unknown> = {
 async function run(version: Version, ops: string, seed: number, seeded = true) {
   vi.spyOn(Math, 'random').mockImplementation(rng(seed));
   resetManagers();
+  const baseMs = Number(process.env.BASE_MS ?? 0);
   const w = world(version, { initial: seeded ? initial : { ...initial, summaries: undefined } });
+  w.s.mode = { kind: 'ok', ms: baseMs };
   let leaveScreen: undefined | (() => void);
   let leaveOther: undefined | (() => void);
   let watch: ReturnType<World['watchSummary']> | undefined;
@@ -80,18 +82,26 @@ async function run(version: Version, ops: string, seed: number, seeded = true) {
   const reads = w.reads.length;
   const changed = w.s.done > 0;
   const live = w.maxLive();
+  let reopened = true;
+  if (failed) {
+    actor.screen();
+    await tick(1);
+    actor.screen();
+    await tick(2_000);
+    reopened = watch?.count() === w.s.done;
+  }
   const value = `${watch?.count()}/${w.s.done} ${watch?.status()}`;
   leaveScreen?.(); leaveOther?.();
   await w.data.dispose();
-  return { wrong, failed, reads, drops, waiting: ticksWaiting, changed, live, value };
+  return { wrong, failed, reads, drops, waiting: ticksWaiting, changed, live, value, reopened };
 }
 
 async function compare(name: string, sequences: Iterable<readonly [string, number]>, budgetMs: number) {
   vi.useFakeTimers();
   const until = clock() + BigInt(budgetMs) * 1_000_000n;
-  const zero = () => ({ wrong: 0, failed: 0, reads: 0, drops: 0, waiting: 0, live: 0 });
+  const zero = () => ({ wrong: 0, notReopened: 0, failed: 0, reads: 0, drops: 0, waiting: 0, live: 0 });
   const sum = { main: zero(), pr: zero() };
-  const rel = { onlyMainWrong: 0, onlyPrWrong: 0, onlyMainFailed: 0, onlyPrFailed: 0, moreReads: 0, fewerReads: 0, moreReadsMax: 0, moreDrops: 0, moreWaiting: 0, unchangedMoreReads: 0 };
+  const rel = { wrongUnlikeOrdinary: 0, failedUnlikeOrdinary: 0, onlyMainWrong: 0, onlyPrWrong: 0, onlyMainFailed: 0, onlyPrFailed: 0, moreReads: 0, fewerReads: 0, moreReadsMax: 0, moreDrops: 0, moreWaiting: 0, unchangedMoreReads: 0 };
   const shown: Record<string, number> = {};
   const show = (kind: string, ...cells: unknown[]) => { shown[kind] = (shown[kind] ?? 0) + 1; if ((shown[kind] as number) <= 6) out(kind, ...cells); };
   let n = 0;
@@ -101,15 +111,15 @@ async function compare(name: string, sequences: Iterable<readonly [string, numbe
     const r = { main: await run('main', ops, seed), pr: await run('pr', ops, seed) };
     n += 1;
     for (const v of ['main', 'pr'] as const) {
-      sum[v].wrong += Number(r[v].wrong); sum[v].failed += Number(r[v].failed); sum[v].reads += r[v].reads;
+      sum[v].wrong += Number(r[v].wrong); sum[v].failed += Number(r[v].failed); sum[v].notReopened += Number(!r[v].reopened); sum[v].reads += r[v].reads;
       sum[v].drops += Number(r[v].drops > 0); sum[v].waiting += r[v].waiting; sum[v].live = Math.max(sum[v].live, r[v].live);
     }
     const { main, pr } = r;
     if (main.wrong && !pr.wrong) { rel.onlyMainWrong += 1; show('ONLY-MAIN-WRONG', ops, seed, main.value, pr.value); }
-    if (pr.wrong && !main.wrong) { rel.onlyPrWrong += 1; show('ONLY-PR-WRONG', ops, seed, main.value, pr.value); }
+    if (pr.wrong && !main.wrong) { rel.onlyPrWrong += 1; if (!(await run('main', ops, seed, false)).wrong) { rel.wrongUnlikeOrdinary += 1; show('UNLIKE-ORDINARY-WRONG', ops, seed, main.value, pr.value); } show('ONLY-PR-WRONG', ops, seed, main.value, pr.value); }
     if (pr.wrong && main.wrong) show('BOTH-WRONG', ops, seed, main.value, pr.value);
     if (main.failed && !pr.failed) { rel.onlyMainFailed += 1; show('ONLY-MAIN-FAILED', ops, seed); }
-    if (pr.failed && !main.failed) { rel.onlyPrFailed += 1; show('ONLY-PR-FAILED', ops, seed); }
+    if (pr.failed && !main.failed) { rel.onlyPrFailed += 1; if (!(await run('main', ops, seed, false)).failed) { rel.failedUnlikeOrdinary += 1; show('UNLIKE-ORDINARY-FAILED', ops, seed); } show('ONLY-PR-FAILED', ops, seed); }
     if (pr.reads > main.reads) { rel.moreReads += 1; rel.moreReadsMax = Math.max(rel.moreReadsMax, pr.reads - main.reads); if (!pr.changed) rel.unchangedMoreReads += 1; show('MORE-READS', ops, seed, main.reads, pr.reads); }
     if (pr.reads < main.reads) { rel.fewerReads += 1; show('FEWER-READS', ops, seed, main.reads, pr.reads); }
     if (pr.drops > main.drops) { rel.moreDrops += 1; show('MORE-DROPS', ops, seed, main.drops, pr.drops); }
@@ -141,17 +151,3 @@ function* random(): Generator<readonly [string, number]> {
 it('short', () => compare('short', words('SOmdx6Erfq', Number(process.env.LEN ?? 4)), 400_000), 1_500_000);
 it('long', () => compare('long', random(), Number(process.env.LONG_MS ?? 90_000)), 1_500_000);
 
-it('shrink', async () => {
-  vi.useFakeTimers();
-  for (const [ops, seed] of [['6xSSm6xxdSfrSfS6kOSqqkOEmkSmSq', 18502], ['nE6EnrnEOSnqk11kklrqSOqEmSmk6S', 2935], ['SOEmqSOEdOmrlkxOEEEqmSmEOrqnql', 6435]] as const) {
-    let now: string = ops;
-    const bad = async (o: string) => (await run('pr', o, seed)).wrong;
-    out('shrink from', ops, (await run('pr', ops, seed)).value, `main ${(await run('main', ops, seed)).value}`, `main without SSR ${(await run('main', ops, seed, false)).value}`);
-    for (let i = 0; i < now.length; ) {
-      const shorter = now.slice(0, i) + now.slice(i + 1);
-      if (await bad(shorter)) { now = shorter; i = 0; } else i += 1;
-    }
-    out('shrunk', now, (await run('pr', now, seed)).value, `main ${(await run('main', now, seed)).value}`, `main without SSR ${(await run('main', now, seed, false)).value}`);
-  }
-  vi.useRealTimers();
-}, 1_500_000);

@@ -17,8 +17,8 @@ main)
 compare)
   bash tmp301/prep.sh
   cd apps/web
-  bunx --no-install vitest run --environment jsdom src/tmp301/compare.test.ts -t shrink 2>&1 | grep '^##shr'
-  for i in 0 1 2 3; do LEN=5 PART=$i/4 bunx --no-install vitest run --environment jsdom src/tmp301/compare.test.ts -t 'short|long' > /tmp/p$i.log 2>&1 & done; wait
+  export BASE_MS=${2:-0}
+  for i in 0 1 2 3; do LEN=5 LONG_MS=60000 PART=$i/4 bunx --no-install vitest run --environment jsdom src/tmp301/compare.test.ts -t 'short|long' > /tmp/p$i.log 2>&1 & done; wait
   for i in 0 1 2 3; do echo "=== $i"; grep '^##' /tmp/p$i.log; tail -25 /tmp/p$i.log; done;;
 esac
 exit 0
