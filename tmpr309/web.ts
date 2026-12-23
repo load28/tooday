@@ -161,6 +161,12 @@ if (part === 'lock') {
   const thief = B.evaluate(`(async () => { let n = 0, early = 0; const end = performance.now() + 24000; while (performance.now() < end) { await Promise.all([0, 1].map(async () => { let s = false; await navigator.locks.request('s', { steal: true }, async () => { s = true; n++; }).catch(() => { if (!s) early++; }); })); await new Promise((r) => setTimeout(r, Math.random() * 4)); } return n + '번 빼앗음, 시작 전에 거절 ' + early; })()`);
   out(`쥔 쪽 ${await holder} / 빼앗은 쪽 ${await thief}`);
 }
+if (part === 'again') for (let k = 0; k < 2; k++) {
+  const { one } = await screens(false); holdNext('auth.refresh', 60_000, 60_000, 60_000, 60_000, 60_000); await go(A, '/projects'); await arrived('refresh');
+  for (let i = 0; i < 5; i++) { await Bun.sleep(5300); if (i === 4) hold.clear(); await login(B, { email: one.email, password: `wrong-${i}` }); await arrived('login', i + 1); }
+  await Bun.sleep(1500); const mid = await who(A); const where = await path(A); await A.deleteCookie('tooday_access', api); await go(A, '/insights'); await Bun.sleep(1500);
+  out(`27초 동안 다섯 번 빼앗긴 갱신: 뒤 주인 "${mid}" ${where}, 다음 갱신 뒤 주인 "${await who(A)}" ${await path(A)}, 재사용 탐지 ${reuse}, 앞 탭 오류 [${await errors(A)}] | ${log.join(' / ')}`);
+}
 if (part === 'pw') for (let k = 0; k < REPS; k++) for (const [how, slow, key] of [['마우스 두 번', 1, false], ['마우스 두 번, CPU 20배 느림', 20, false], ['Enter 두 번', 1, true], ['Enter 두 번, CPU 20배 느림', 20, true]] as const) {
   const { one } = await screens(false, '/settings'); await post(B, 'auth.refresh', {}); await A.open('about:blank'); await B.press('비밀번호 변경'); await B.type('current-password', one.password); await B.type('new-password', crypto.randomUUID()); await Bun.sleep(800);
   await B.send('Page.bringToFront');
