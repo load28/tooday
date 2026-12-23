@@ -136,8 +136,12 @@ export function createTaskServerCache(
    * held에 넣지 않는다. 그 행은 델타가 맡는다.
    */
   async function applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
-    await taskRows.forget(missingFrom(snapshots.flatMap((snapshot) => snapshot.tasks), held.tasks));
-    await projectRows.forget(missingFrom(snapshots.flatMap((snapshot) => snapshot.projects), held.projects));
+    const answered = {
+      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
+      projects: snapshots.flatMap((snapshot) => snapshot.projects),
+    };
+    await taskRows.forget(missingFrom(answered.tasks, held.tasks));
+    await projectRows.forget(missingFrom(answered.projects, held.projects));
     for (const snapshot of snapshots) {
       await taskRows.apply(snapshot.tasks.map(byVersion));
       await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));

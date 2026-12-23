@@ -794,6 +794,24 @@ describe('공용 Task 데이터', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
   });
+  it('다른 저장이 도는 동안 만들면, 만든 업무가 보일 때 끝난다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const response = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(response.promise);
+    const data = make(remote.transport);
+    await data.preload(week);
+    const saving = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
+    const finished = vi.fn();
+    const creating = data.commands.createTask({ ...task, id: 'new' }).then(finished);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote.transport.create).toHaveBeenCalledTimes(1);
+    expect(finished).not.toHaveBeenCalled();
+    response.resolve({ task: { ...task, title: '저장 중', version: 2 } });
+    await Promise.all([saving, creating]);
+    expect(data.tasks.has('new')).toBe(true);
+  });
+
   it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
     const remote = server();
     const first = deferred<{ task: Task }>();
@@ -829,6 +847,7 @@ describe('공용 Task 데이터', () => {
     await mutation;
     await vi.advanceTimersByTimeAsync(150);
     expect(data.tasks.size).toBe(0);
+    expect(data.tasks.status).toBe('cleaned-up');
   });
 
   it('실패한 수정 액션도 끝나면 GC를 막지 않는다', async () => {
@@ -846,6 +865,7 @@ describe('공용 Task 데이터', () => {
     await rejected;
     await vi.advanceTimersByTimeAsync(150);
     expect(data.tasks.size).toBe(0);
+    expect(data.tasks.status).toBe('cleaned-up');
   });
 
   it('실패한 생성 액션도 끝나면 GC를 막지 않는다', async () => {
@@ -870,6 +890,7 @@ describe('공용 Task 데이터', () => {
     await rejected;
     await vi.advanceTimersByTimeAsync(150);
     expect(data.tasks.size).toBe(0);
+    expect(data.tasks.status).toBe('cleaned-up');
   });
 
   it('프로젝트를 보는 동안 만료한 주간 전용 데이터만 해제한다', async () => {
@@ -1789,19 +1810,20 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     expect(idsOn(data, board)).toEqual([]);
   });
 
-  it('다시 맞출 때 한 범위를 떠났어도 다른 범위에 있는 업무는 잠깐도 사라지지 않는다', async () => {
+  it('다시 맞출 때 어느 한 범위에라도 있는 업무는 잠깐도 사라지지 않는다', async () => {
     const remote = server();
+    remote.rows.set(outside.id, asChange(outside, 1));
     const data = make(remote.transport);
     await data.preload(board);
     await data.preload(week);
     const seen: string[] = [];
-    const watching = data.taskView(week).subscribeChanges((changes) => seen.push(...changes.map(({ type }) => type)));
+    const watching = data.tasks.subscribeChanges((changes) => seen.push(...changes.map(({ type }) => type)));
     remote.change({ projectId: 'p2', title: '옮긴 회의' });
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     await data.pull();
     expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
+    expect(idsOn(data, board)).toEqual([outside.id]);
     expect(seen).not.toContain('delete');
-    expect(idsOn(data, board)).toEqual([]);
     watching.unsubscribe();
   });
 
@@ -1886,6 +1908,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       const acting = act(data, remote, answer.promise);
       await vi.advanceTimersByTimeAsync(0);
       remote.rows.set(moved.id, moved);
+      remote.rows.set('unrelated', { ...moved, id: 'unrelated' });
       const pulling = data.pull();
       await vi.advanceTimersByTimeAsync(0);
       return { data, answer, acting, pulling };
@@ -1907,6 +1930,18 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       await pulling;
       await vi.advanceTimersByTimeAsync(0);
       expect(data.tasks.has(outside.id)).toBe(false);
+    });
+
+    it('그사이 다른 범위를 받아도 옮긴 것을 기억하고, 도는 액션의 것이 아닌 범위 밖 업무는 받지 않는다', async () => {
+      const create = acts[1];
+      if (!create) throw new Error('missing fixture');
+      const { data, answer, acting, pulling } = await movedWhileActing(create.act);
+      await pulling;
+      expect([...data.tasks.keys()].sort()).toEqual([task.id, outside.id]);
+      await data.preload({ kind: 'project', projectId: 'p2' });
+      answer.resolve({ task: { ...outside, date: task.date, version: 2 } });
+      await acting;
+      expect(idsOn(data, week)).toEqual([task.id]);
     });
 
     it('프로젝트를 못 읽어 보내지도 못한 저장이어도 원본에 남지 않는다', async () => {
@@ -1959,9 +1994,20 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     it('그사이 지워진 업무를 늦게 온 답이 도로 넣지 않는다', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+      await resyncing;
+      answer.resolve({ task: saved });
+      await saving;
+      expect(idsOn(data, week)).toEqual([task.id]);
+    });
+
+    it('다시 맞춘 것이 저장이 끝나기를 기다려 아직 보이지 않아도 마찬가지다', async () => {
+      const { remote, data } = await opened();
+      remote.rows.delete(task.id);
+      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+      expect(data.tasks.has(task.id)).toBe(true);
       answer.resolve({ task: saved });
       await Promise.all([saving, resyncing]);
-      expect(idsOn(data, week)).toEqual([task.id]);
+      expect(idsOn(data, week)).toEqual([]);
     });
 
     it('다시 맞추는 도중에 온 답도 도로 넣지 않는다', async () => {
@@ -2156,6 +2202,21 @@ describe('동기화 커서 만료 (T052 C)', () => {
     });
     summaries.unsubscribe();
     leaveInsights();
+  });
+
+  it('다시 맞춘 뒤에는 가장 이른 스냅샷의 커서부터 이어 받는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    vi.mocked(remote.transport.snapshot)
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 5 })
+      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 7 });
+    await data.pull();
+    expect(remote.transport.changes).toHaveBeenLastCalledWith(
+      { cursor: 5, limit: SYNC_CHANGES_LIMIT_MAX },
+      expect.any(AbortSignal),
+    );
   });
 
   it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {

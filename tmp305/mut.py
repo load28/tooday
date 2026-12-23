@@ -6,8 +6,8 @@ M=[
 ('잊을 때 stamp를 남김','synced-rows.ts',"      for (const id of unchanged) stamps.delete(id);\n",""),
 ('refs가 고르지 않음','synced-rows.ts',"[...present.values()].filter(matches)","[...present.values()]"),
 ('고친 행을 기억 안 함','synced-rows.ts',"    present.set(row.id, row);\n","    if (!present.has(row.id)) present.set(row.id, row);\n"),
-('업무를 안 뺌',C,"    await taskRows.forget(missingFrom(snapshots.flatMap((snapshot) => snapshot.tasks), held.tasks));\n",""),
-('프로젝트를 안 뺌',C,"    await projectRows.forget(missingFrom(snapshots.flatMap((snapshot) => snapshot.projects), held.projects));\n",""),
+('업무를 안 뺌',C,"    await taskRows.forget(missingFrom(answered.tasks, held.tasks));\n",""),
+('프로젝트를 안 뺌',C,"    await projectRows.forget(missingFrom(answered.projects, held.projects));\n",""),
 ('다시 맞추기를 안 셈',C,"    resyncs += 1;\n",""),
 ('다시 맞추기를 넣은 뒤에 셈',C,"    resyncs += 1;\n    await applySnapshots(snapshots, heldIn(taskScopes));\n","    await applySnapshots(snapshots, heldIn(taskScopes));\n    resyncs += 1;\n"),
 ('다시 맞출 때 뺄 업무를 미리 고름',C,None,None),
@@ -53,7 +53,7 @@ def change(s,n,a,b):
 def run(name):
     o=subprocess.run('cd apps/web && timeout 120 bunx --no-install vitest run src/entities/task src/features/insights 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
     o=re.sub(r'\x1b\[[0-9;]*m','',o); f=sorted({l.strip()[:200] for l in o.splitlines() if 'FAIL' in l})
-    print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {f[0] if f else re.findall(r"[0-9]+ passed",o)[-1:]}',flush=True)
+    print(f'## {"잡음" if f else "살아남음" if "Duration" in o else "끝나지 않음(120초)"} {name}: {len(f)} {f[0] if f else re.findall(r"[0-9]+ passed",o)[-1:]}',flush=True)
 i,n=map(int,sys.argv[1].split('/'))
 for k,(name,p,a,b) in enumerate(M):
     if k%n!=i: 
