@@ -109,10 +109,12 @@ describe('답을 잃은 가입을 다시 누르기 (T280)', () => {
     expect(keys()[1]).not.toBe(keys()[0]);
   });
 
-  it('이미 가입된 이메일이면 그 문구를 보이고, 다시 누르면 새 키를 보낸다', async () => {
+  it('이미 가입된 이메일이면 그 문구를 보이고, 이메일을 고쳤다 되돌려 보내면 새 키다', async () => {
     mocks.mutateAsync.mockRejectedValue(rejected(409, APP_ERROR_CODES.EMAIL_TAKEN));
-    const { submit } = open();
+    const { fill, submit } = open();
     await submit(t.auth.signup.emailTaken);
+    fill({ email: 'c@d.co' });
+    fill({ email: CONTENT.email });
     await submit(t.auth.signup.emailTaken);
     expect(keys()[1]).not.toBe(keys()[0]);
   });
