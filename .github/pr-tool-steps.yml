@@ -141,6 +141,7 @@ test.yml:
           bun --version
           docker exec "${{ job.services.postgres.id }}" postgres --version
           docker exec "${{ job.services.redis.id }}" redis-server --version
+          google-chrome --version
 
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'

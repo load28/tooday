@@ -44,9 +44,11 @@ const refreshUrl = (): string => authProcedureUrl('refresh');
 /** 401을 refresh로 자동 복구하지 않을 프로시저 — refresh 자체(재귀 방지) + 로그인/회원가입(401이 정상 응답) */
 const NON_REFRESHABLE = ['refresh', 'login', 'signup'] satisfies AuthProcedure[];
 
-function isAuthEndpoint(input: RequestInfo | URL): boolean {
+const USER_CHECK = 'getCurrentUser' satisfies AuthProcedure;
+
+function isAuthRequest(input: RequestInfo | URL, procedures: readonly AuthProcedure[]): boolean {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  return NON_REFRESHABLE.some((procedure) => url.includes(`auth.${procedure}`));
+  return procedures.some((procedure) => url.includes(`auth.${procedure}`));
 }
 
 /** 리프레시가 레이트 리밋(429)에 걸림 — 세션은 살아 있을 수 있으니 로그아웃 처리하지 않는다. */
@@ -152,16 +154,16 @@ export function refreshSession(): Promise<boolean> {
 /**
  * 액세스 토큰(짧은 JWT)이 만료되면 요청이 401로 돌아온다. 클라이언트에서만,
  * refresh(회전)를 한 번 시도해 새 액세스 쿠키를 받은 뒤 원요청을 재시도한다.
- * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않고, beforeLoad가
- * 401을 로그인 리다이렉트로 처리한다.
+ * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않는다. 사용자를 찾지 못한
+ * 화면은 브라우저가 이어서 확인한다(T292).
  */
 async function fetchWithRefresh(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-  onSessionLost: () => void,
+  onSessionLost: SessionLostListener,
 ): Promise<Response> {
   const res = await fetchBff(input, init);
-  if (res.status !== 401 || typeof window === 'undefined' || isAuthEndpoint(input)) {
+  if (res.status !== 401 || typeof window === 'undefined' || isAuthRequest(input, NON_REFRESHABLE)) {
     return res;
   }
   const unauthorized = new Response(await res.text(), res);
@@ -175,23 +177,25 @@ async function fetchWithRefresh(
   }
   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');
   if (!refreshed) {
-    // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가
-    // 곧바로 로그인 리다이렉트하게 한다 — 폴링 주기를 기다리지 않는다.
-    onSessionLost();
+    // refresh까지 실패 = 세션이 죽었다. 라우터가 비우고 로그인 화면으로 옮긴다 — 폴링 주기를 기다리지 않는다.
+    // 사용자를 모르는 채 보낸 확인만 옮기지 않는다. 그 401은 "없음"이라는 답이다(T292).
+    onSessionLost({ checkingUser: isAuthRequest(input, [USER_CHECK]) });
     return unauthorized;
   }
   return fetchBff(input, init);
 }
 
+export type SessionLostListener = (lost: { checkingUser: boolean }) => void;
+
 export interface TrpcContext {
   rpc: TRPCClient<AppRouter>;
-  onSessionLost(listener: () => void): () => void;
+  onSessionLost(listener: SessionLostListener): () => void;
 }
 
 export function createTrpc(): TrpcContext {
-  const sessionLostListeners = new Set<() => void>();
-  const dropSessionUser = (): void => {
-    for (const listener of sessionLostListeners) listener();
+  const sessionLostListeners = new Set<SessionLostListener>();
+  const dropSessionUser: SessionLostListener = (lost) => {
+    for (const listener of sessionLostListeners) listener(lost);
   };
   const rpc = createTRPCClient<AppRouter>({
     links: [
