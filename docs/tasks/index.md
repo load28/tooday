@@ -312,3 +312,4 @@
 | T289 | [한 사용자의 조회가 몰려도 다른 사용자가 바로 읽는다](T289-user-read-turns.md) | 높음 | ✅ 완료 |
 | T290 | [웹 집계를 언제 다시 읽을지를 한 모듈이 정한다](T290-task-aggregates-module.md) | 중간 | ✅ 완료 |
 | T291 | [DB·Redis와 바깥으로 나가는 길을 좁힌다](T291-narrow-egress.md) | 높음 | ✅ 완료 |
+| T292 | [화면을 새로 열어도 로그인이 유지된다](T292-keep-signed-in-on-reload.md) | 높음 | ✅ 완료 |
