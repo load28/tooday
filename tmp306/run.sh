@@ -21,5 +21,13 @@ fuzz) use $2; probe fuzz; export BUDGET=${4:-420} STEPS=25 MID=1; four fuzz "FRO
 fuzzn) use $2; probe fuzz; export BUDGET=600 STEPS=25 MID=1 N=$4 VARY=1; four fuzz "FROM=\$((i*10000000+$3))" ;;
 trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X=1} ${5:-X=1} bash -c "cd apps/web && bunx --no-install vitest run src/entities/task/tmp306.fuzz.test.ts" 2>&1 | brief; cut -c1-500 /tmp/f ;;
 limit) use $2; probe limit; probe open; export OUT=/tmp/o; web src/entities/task/tmp306 | brief; cat /tmp/o ;;
+mut) python3 tmp306/mut.py $2 ;;
+chrome) use $2; python3 - <<'Q'
+p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1
+open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await Bun.sleep(Number(await Bun.file('/tmp/slow').text())); return work(); }, signal)"))
+Q
+  (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
+  if [ "$3" = same ]; then H="localhost localhost"; else H="app.tooday.test api.tooday.test"; fi
+  timeout 600 bun tmp306/chrome.ts $2 $H ${4:-all} || echo FAILED ;;
 esac
 exit 0
