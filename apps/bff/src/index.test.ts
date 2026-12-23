@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+import { redisTestUrl } from '#bff/platform/redis/testing';
 
 async function runIndex(env: Record<string, string>) {
   const child = Bun.spawn([process.execPath, 'src/index.ts'], {
@@ -113,6 +114,42 @@ describe('BFF 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
     expect(exitCode).toBe(1);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: LOG_FORMAT_INVALID });
+  }, 60_000);
+});
+
+describe('BFF 진입점 — 기동할 때 Redis (T263)', () => {
+  it.skipIf(!redisTestUrl)('Redis가 인증을 거절하면 포트를 열기 전에 이유를 남기고 1로 끝난다', async () => {
+    await testDatabase();
+    const url = new URL(redisTestUrl ?? '');
+    url.username = 'nobody';
+    url.password = 'wrong';
+    const portHolder = Bun.serve({ port: 0, fetch: () => new Response() });
+
+    const { exitCode, records } = await runIndex({
+      NODE_ENV: 'test',
+      BFF_LOG_FORMAT: 'json',
+      BFF_PORT: String(portHolder.port),
+      BFF_MIGRATE_ON_BOOT: 'false',
+      DATABASE_URL: pgAppTestUrl,
+      REDIS_URL: url.href,
+    }).finally(() => portHolder.stop(true));
+
+    expect(exitCode).toBe(1);
+    expect(records.at(-1)).toMatchObject({
+      message: 'process_fatal_error',
+      field_message: expect.stringContaining('Redis가 REDIS_URL의 계정이나 비밀번호를 거절했다: WRONGPASS '),
+    });
+  }, 60_000);
+
+  it('Redis에 붙지 못하면 이유를 남기고 서버를 켠다', async () => {
+    await testDatabase();
+    const output = await runIndexUntilLogged('server_started', {
+      BFF_MIGRATE_ON_BOOT: 'false',
+      DATABASE_URL: pgAppTestUrl,
+      REDIS_URL: 'redis://:token@127.0.0.1:1',
+    });
+    expect(output).toContain('"message":"redis_credentials_unverified"');
+    expect(output).toContain('"message":"server_started"');
   }, 60_000);
 });
 
