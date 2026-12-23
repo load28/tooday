@@ -1,0 +1,2421 @@
+diff --git a/apps/bff/src/account-mismatch.test.ts b/apps/bff/src/account-mismatch.test.ts
+new file mode 100644
+index 0000000..476abce
+--- /dev/null
++++ b/apps/bff/src/account-mismatch.test.ts
+@@ -0,0 +1,208 @@
++import { describe, expect, it } from 'bun:test';
++import {
++  ACCOUNT_PARAM,
++  APP_ERROR_CODES,
++  accountTag,
++  CLIENT_KIND_HEADER,
++  NATIVE_CLIENT_KIND,
++  SYNC_ACCOUNT_CHANGED_EVENT,
++  SYNC_CHANGE_EVENT,
++  SYNC_EVENTS_PATH,
++  TRPC_ENDPOINT,
++} from '@tooday/shared';
++import type { BffConfig } from '#bff/platform/config';
++import { testConfig } from '#bff/platform/config/testing';
++import { memoryStores, testApp } from '#bff/testing';
++import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
++
++const TASK = { title: '회의', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 };
++const PROCEDURES = createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<string, { _def: { type: string } }>;
++
++interface SignedIn {
++  user: { id: string };
++  accessToken: string;
++  refreshToken: string;
++}
++
++type ClientKind = 'browser' | 'native';
++
++interface Sent {
++  client?: ClientKind;
++  input?: object;
++  account?: string;
++  token?: string;
++  refreshToken?: string;
++}
++
++async function twoAccounts(overrides: Partial<BffConfig> = {}) {
++  const config = testConfig({ sseMaxLifetimeMs: 30, sseMaxConnectionsPerUser: 1, ...overrides });
++  const stores = memoryStores(config);
++  const app = testApp({ config, ...stores });
++
++  function browserHeaders({ token, refreshToken }: Sent): Record<string, string> {
++    const cookies = Object.entries({ [config.accessCookieName]: token, [config.refreshCookieName]: refreshToken })
++      .filter(([, value]) => value !== undefined)
++      .map(([name, value]) => `${name}=${value}`);
++    return { Origin: 'http://localhost:3000', Cookie: cookies.join('; ') };
++  }
++
++  function nativeHeaders({ token }: Sent): Record<string, string> {
++    return { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND, ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) };
++  }
++
++  function request(path: string, sent: Sent, init: { method: string; body?: string }) {
++    const url = new URL(path, 'http://bff');
++    if (sent.account !== undefined) url.searchParams.set(ACCOUNT_PARAM, sent.account);
++    const clientHeaders = sent.client === 'native' ? nativeHeaders(sent) : browserHeaders(sent);
++    return app.request(url.pathname + url.search, {
++      ...init,
++      headers: { 'Content-Type': 'application/json', ...clientHeaders },
++    });
++  }
++
++  async function call(procedure: string, sent: Sent) {
++    const input = JSON.stringify(sent.input ?? {});
++    const path = `${TRPC_ENDPOINT}/${procedure}`;
++    const response =
++      PROCEDURES[procedure]?._def.type === 'query'
++        ? await request(`${path}?input=${encodeURIComponent(input)}`, sent, { method: 'GET' })
++        : await request(path, sent, { method: 'POST', body: input });
++    const { result, error } = (await response.json()) as {
++      result?: { data: unknown };
++      error?: { data: { appCode?: string } };
++    };
++    return { status: response.status, appCode: error?.data.appCode, data: result?.data };
++  }
++
++  async function openEvents(sent: Sent) {
++    const response = await request(SYNC_EVENTS_PATH, sent, { method: 'GET' });
++    return {
++      status: response.status,
++      untilClosed: async () => [...(await response.text()).matchAll(/^event: (.+)$/gm)].map(([, name]) => name),
++    };
++  }
++
++  async function events(sent: Sent) {
++    const { status, untilClosed } = await openEvents(sent);
++    return { status, names: await untilClosed() };
++  }
++
++  async function signUp(name: string) {
++    const input = { email: `${name}@tooday.app`, password: 'tooday-pass-123', name };
++    return (await call('auth.signup', { client: 'native', input })).data as SignedIn;
++  }
++  const [before, now] = [await signUp('before'), await signUp('now')];
++  return { stores, call, openEvents, events, before, now, token: now.accessToken, otherAccount: accountTag(before.user.id) };
++}
++
++const REJECTED = { status: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED, data: undefined };
++const CLOSED_AS_CHANGED = { status: 200, names: [SYNC_ACCOUNT_CHANGED_EVENT] };
++
++describe('세션의 사용자와 다른 계정을 밝힌 요청 (T296)', () => {
++  it.each<ClientKind>(['browser', 'native'])('업무를 저장하지 않고 거절한다: %s', async (client) => {
++    const { call, token, otherAccount } = await twoAccounts();
++    expect(await call('task.create', { client, input: TASK, account: otherAccount, token })).toEqual(REJECTED);
++    expect(await call('task.changes', { input: { cursor: 0 }, token })).toMatchObject({ status: 200, data: { tasks: [] } });
++  });
++
++  it('라우터의 모든 프로시저 가운데 거절하지 않는 것은 공개 조회와 세션을 묻고 열고 닫는 다섯뿐이다', async () => {
++    const { call, token, otherAccount } = await twoAccounts();
++    const passed: string[] = [];
++    for (const procedure of Object.keys(PROCEDURES)) {
++      const answer = await call(procedure, { account: otherAccount, token });
++      if (!Bun.deepEquals(answer, REJECTED)) passed.push(procedure);
++    }
++    expect(passed.sort()).toEqual([
++      'auth.getCurrentUser',
++      'auth.login',
++      'auth.logout',
++      'auth.refresh',
++      'auth.signup',
++      'pub.appConfig',
++    ]);
++  });
++
++  it('조회는 읽기 차례를 기다리지 않고 거절한다', async () => {
++    const pgTimeouts = { ...testConfig().pgTimeouts, statementTimeoutMs: 30 };
++    const { stores, call, token, otherAccount } = await twoAccounts({ readsPerUser: 1, pgTimeouts });
++    const [started, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
++    const readChanges = stores.taskSync.changes.bind(stores.taskSync);
++    stores.taskSync.changes = async (input) => {
++      started.resolve();
++      await gate.promise;
++      return readChanges(input);
++    };
++    const running = call('task.changes', { input: { cursor: 0 }, token });
++    await started.promise;
++    expect(await call('task.projects', { account: otherAccount, token })).toEqual(REJECTED);
++    gate.resolve();
++    expect(await running).toMatchObject({ status: 200 });
++  });
++
++  it('아무 계정도 모른다고 밝힌 것도 거절해, 모든 기기 로그아웃이 다른 계정에 닿지 않는다', async () => {
++    const { call, events, token } = await twoAccounts();
++    expect(await call('auth.logoutAll', { account: '', token })).toEqual(REJECTED);
++    expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 200 });
++    expect(await events({ account: '', token })).toEqual(CLOSED_AS_CHANGED);
++  });
++
++  it('이 브라우저의 로그아웃은 막지 않는다', async () => {
++    const { call, now, token, otherAccount } = await twoAccounts();
++    const { refreshToken } = now;
++    expect(await call('auth.logout', { account: otherAccount, token, refreshToken })).toMatchObject({ status: 200 });
++    expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 401 });
++  });
++
++  it('SSE는 계정이 바뀌었다는 신호만 보내고 닫으며 연결 자리를 쓰지 않는다', async () => {
++    const { openEvents, events, token, otherAccount } = await twoAccounts();
++    const onlySeat = await openEvents({ token });
++    expect(await events({ account: otherAccount, token })).toEqual(CLOSED_AS_CHANGED);
++    expect(await onlySeat.untilClosed()).toEqual([SYNC_CHANGE_EVENT]);
++    expect(await events({ account: otherAccount, token })).toEqual(CLOSED_AS_CHANGED);
++    expect(await events({ token })).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
++  });
++
++  it('이미 열린 SSE는 연 계정의 변경만 알린다', async () => {
++    const { call, openEvents, before, token, otherAccount } = await twoAccounts();
++    const opened = await openEvents({ account: otherAccount, token: before.accessToken });
++    expect(await call('task.create', { input: TASK, token })).toMatchObject({ status: 200 });
++    expect(await opened.untilClosed()).toEqual([SYNC_CHANGE_EVENT]);
++  });
++});
++
++describe('세션이 없거나 확인하지 못하면 계정보다 먼저 답한다 (T296)', () => {
++  it('로그인이 끝난 요청에는 전처럼 401로 답한다', async () => {
++    const { call, events, otherAccount } = await twoAccounts();
++    const unauthenticated = { status: 401, appCode: APP_ERROR_CODES.UNAUTHENTICATED };
++    expect(await call('task.projects', { account: otherAccount })).toMatchObject(unauthenticated);
++    expect(await call('task.create', { input: TASK, account: otherAccount })).toMatchObject(unauthenticated);
++    expect(await events({ account: otherAccount })).toEqual({ status: 401, names: [] });
++  });
++
++  it('세션을 확인하지 못한 요청에는 전처럼 503으로 답한다', async () => {
++    const { stores, call, events, token, otherAccount } = await twoAccounts();
++    stores.refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
++    const unverifiable = { status: 503, appCode: APP_ERROR_CODES.SERVER_BUSY };
++    expect(await call('task.projects', { account: otherAccount, token })).toMatchObject(unverifiable);
++    expect(await call('task.create', { input: TASK, account: otherAccount, token })).toMatchObject(unverifiable);
++    expect(await events({ account: otherAccount, token })).toEqual({ status: 503, names: [] });
++  });
++});
++
++describe('세션의 사용자를 밝혔거나 아무것도 밝히지 않은 요청 (T296)', () => {
++  it.each<{ name: string; client: ClientKind; accountOf: (signedIn: SignedIn) => string | undefined }>([
++    { name: '브라우저가 밝힘', client: 'browser', accountOf: ({ user }) => accountTag(user.id) },
++    { name: '브라우저가 밝히지 않음(옛 웹)', client: 'browser', accountOf: () => undefined },
++    { name: '네이티브가 밝히지 않음', client: 'native', accountOf: () => undefined },
++  ])('전처럼 처리한다: $name', async ({ client, accountOf }) => {
++    const { call, events, now, token } = await twoAccounts();
++    const from = { client, account: accountOf(now), token };
++    expect(await call('task.create', { ...from, input: TASK })).toMatchObject({ status: 200 });
++    expect(await call('task.changes', { ...from, input: { cursor: 0 } })).toMatchObject({
++      status: 200,
++      data: { tasks: [{ title: TASK.title }] },
++    });
++    expect(await events(from)).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
++    expect(await call('auth.logoutAll', from)).toMatchObject({ status: 200 });
++  });
++});
+diff --git a/apps/bff/src/modules/auth/token.ts b/apps/bff/src/modules/auth/token.ts
+index 12b8b5e..81f80ee 100644
+--- a/apps/bff/src/modules/auth/token.ts
++++ b/apps/bff/src/modules/auth/token.ts
+@@ -1,3 +1,4 @@
++import { ACCOUNT_PARAM, accountTag } from '@tooday/shared';
+ import type { Context } from 'hono';
+ import { getCookie } from 'hono/cookie';
+ 
+@@ -17,3 +18,8 @@ export function extractAccessToken({ c, cookieName }: { c: Context; cookieName:
+   }
+   return readAuthCookie({ c, cookieName });
+ }
++
++export function isMeantForAnotherAccount({ c, userId }: { c: Context; userId: string }): boolean {
++  const meantFor = c.req.query(ACCOUNT_PARAM);
++  return meantFor !== undefined && meantFor !== accountTag(userId);
++}
+diff --git a/apps/bff/src/platform/errors.ts b/apps/bff/src/platform/errors.ts
+index 0d74f87..b32c387 100644
+--- a/apps/bff/src/platform/errors.ts
++++ b/apps/bff/src/platform/errors.ts
+@@ -18,6 +18,7 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
+   SERVER_BUSY: '요청이 몰려 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+   PASSWORD_TOO_COMMON: '너무 흔하거나 추측하기 쉬운 비밀번호입니다.',
+   SYNC_CURSOR_EXPIRED: '동기화 기준이 만료되었습니다. 전체 데이터를 다시 받아 주세요.',
++  ACCOUNT_CHANGED: '다른 계정으로 로그인되어 있습니다.',
+ };
+ 
+ /** 도메인 에러 코드의 표준 사용자 메시지. 메시지 테이블을 노출하지 않고 코드로만 조회하게 한다. */
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index c505d34..3fa8e32 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -1,7 +1,8 @@
+-import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
++import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+ import type { Context } from 'hono';
+ import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
+ import type { AuthedEnv } from '#bff/modules/auth/middleware';
++import { isMeantForAnotherAccount } from '#bff/modules/auth/token';
+ import { getClientIp } from '#bff/platform/client-ip';
+ import type { BffConfig } from '#bff/platform/config';
+ import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
+@@ -34,6 +35,9 @@ export interface SyncEventsDeps {
+ export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
+   return async (c: Context<AuthedEnv>): Promise<Response> => {
+     const { userId, isSessionStillLive } = c.get('auth');
++    if (isMeantForAnotherAccount({ c, userId })) {
++      return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
++    }
+     const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
+     if ('fullScope' in taken) {
+       logSecurityEvent(logger, 'rate_limited', {
+diff --git a/apps/bff/src/trpc/context.ts b/apps/bff/src/trpc/context.ts
+index aef4173..137bdac 100644
+--- a/apps/bff/src/trpc/context.ts
++++ b/apps/bff/src/trpc/context.ts
+@@ -5,7 +5,7 @@ import type { Context as HonoContext } from 'hono';
+ import type { AccessTokenService } from '#bff/modules/auth/access-token';
+ import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
+ import { checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
+-import { extractAccessToken, readAuthCookie } from '#bff/modules/auth/token';
++import { extractAccessToken, isMeantForAnotherAccount, readAuthCookie } from '#bff/modules/auth/token';
+ import { getClientIp } from '#bff/platform/client-ip';
+ import type { BffConfig } from '#bff/platform/config';
+ import type { RateLimitRuleName } from '#bff/platform/config/limits';
+@@ -22,6 +22,7 @@ export type TrpcContext = {
+   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
+   userId: string | null;
+   sessionUnverifiable: boolean;
++  accountChanged: boolean;
+   /**
+    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
+    * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
+@@ -87,6 +88,7 @@ export function createContextFactory({
+     return {
+       userId,
+       sessionUnverifiable: session.status === 'unverifiable',
++      accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
+       hasCredential: accessToken !== null || refreshToken !== null,
+       refreshToken,
+       setAuthCookies: (tokens) => {
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index 0c23547..cef585a 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -25,6 +25,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
+   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
+   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
+   [DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED]: 'PRECONDITION_FAILED',
++  [DOMAIN_ERROR_CODES.ACCOUNT_CHANGED]: 'CONFLICT',
+ } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
+ 
+ /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */
+@@ -71,8 +72,9 @@ const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =
+   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+ 
+ export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
+-  const { userId, readTurns } = ctx;
++  const { userId, accountChanged, readTurns } = ctx;
+   if (!userId) throw noLiveSessionError(ctx);
++  if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
+   const proceed = () => next({ ctx: { userId } });
+   return type === 'query' ? readTurns.run(userId, proceed) : proceed();
+ });
+diff --git a/apps/web/src/app/account-changed.test.ts b/apps/web/src/app/account-changed.test.ts
+new file mode 100644
+index 0000000..fdc5164
+--- /dev/null
++++ b/apps/web/src/app/account-changed.test.ts
+@@ -0,0 +1,148 @@
++// @vitest-environment jsdom
++import { createMemoryHistory } from '@tanstack/react-router';
++import {
++  ACCOUNT_PARAM,
++  accountTag,
++  SYNC_ACCOUNT_CHANGED_EVENT,
++  SYNC_EVENTS_PATH,
++  TRPC_ENDPOINT,
++  type User,
++} from '@tooday/shared';
++import { afterEach, expect, it, vi } from 'vitest';
++import { reopenPage } from '@/app/reopen-page';
++import type { AuthServerCache } from '@/entities/auth/server-cache';
++import { getRouter } from '@/router';
++
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++vi.mock('@/app/reopen-page', () => ({ reopenPage: vi.fn() }));
++
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const OTHER_USER: User = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'two@example.com', name: '둘' };
++const CREDENTIALS = { email: USER.email, password: crypto.randomUUID() };
++const NEW_TASK = {
++  id: '9b2f7c1e-0d6a-4c55-8f0e-2a4f5b6c7d8e',
++  title: '회의',
++  projectId: null,
++  date: '2026-12-23',
++  startAt: '09:00',
++  durationMin: 30,
++};
++const ACCOUNT_CHANGED = {
++  message: '다른 계정으로 로그인되어 있습니다.',
++  code: -32009,
++  data: { code: 'CONFLICT', httpStatus: 409, appCode: 'ACCOUNT_CHANGED' },
++};
++const USER_PROCEDURES = ['auth.getCurrentUser', 'auth.login', 'auth.signup'];
++
++type StatedRequest = { name: string; account: string | null };
++
++const answers: Record<string, object> = {
++  'task.snapshot': { tasks: [], projects: [], cursor: 1 },
++  'task.changes': { tasks: [], projects: [], cursor: 1, hasMore: false },
++  'task.projects': { projects: [] },
++  'task.create': { task: { ...NEW_TASK, status: 'todo', version: 1 } },
++  'auth.logoutAll': { ok: true },
++};
++
++const cleanups: (() => Promise<unknown>)[] = [];
++
++afterEach(async () => {
++  for (const cleanup of cleanups.splice(0)) await cleanup();
++  vi.unstubAllGlobals();
++  vi.mocked(reopenPage).mockClear();
++});
++
++async function openTab(path: string, signedInAs: User | null = USER) {
++  const cookie = { user: signedInAs };
++  const requests: StatedRequest[] = [];
++  const sources: EventTarget[] = [];
++  const note = (address: string) => {
++    const url = new URL(address);
++    const request = { name: url.pathname.replace(`${TRPC_ENDPOINT}/`, ''), account: url.searchParams.get(ACCOUNT_PARAM) };
++    requests.push(request);
++    return request;
++  };
++  vi.stubGlobal(
++    'fetch',
++    vi.fn(async (input: RequestInfo | URL) => {
++      const { name, account } = note(String(input));
++      if (USER_PROCEDURES.includes(name)) return Response.json({ result: { data: { user: cookie.user } } });
++      if (account !== accountTag(cookie.user?.id ?? '')) {
++        return Response.json({ error: ACCOUNT_CHANGED }, { status: 409 });
++      }
++      return Response.json({ result: { data: answers[name] } });
++    }),
++  );
++  vi.stubGlobal(
++    'EventSource',
++    class extends EventTarget {
++      constructor(url: string) {
++        super();
++        note(url);
++        sources.push(this);
++      }
++      close() {}
++    },
++  );
++  const router = getRouter();
++  const { auth, taskCacheSession } = router.options.context;
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
++  await router.load();
++  const save = () => taskCacheSession.get(USER.id).commands.createTask(NEW_TASK);
++  const names = () => requests.map(({ name }) => name);
++  return { router, cookie, requests, names, sources, save, auth };
++}
++
++const statedAccounts = (requests: StatedRequest[]) =>
++  new Set(requests.filter(({ name }) => !USER_PROCEDURES.includes(name)).map(({ account }) => account));
++
++it('업무 요청과 변경 신호는 모두 화면의 계정을 밝힌다', async () => {
++  const { save, names, requests } = await openTab('/projects');
++  await save();
++  await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(['task.create', 'task.changes', SYNC_EVENTS_PATH])));
++  expect(statedAccounts(requests)).toEqual(new Set([accountTag(USER.id)]));
++  expect(reopenPage).not.toHaveBeenCalled();
++});
++
++it.each<{ how: string; enter: (auth: AuthServerCache) => Promise<User> }>([
++  { how: '로그인', enter: (auth) => auth.commands.login(CREDENTIALS) },
++  { how: '가입', enter: (auth) => auth.commands.signup({ ...CREDENTIALS, name: USER.name, signupKey: crypto.randomUUID() }) },
++])('$how 직후의 요청은 들어온 계정을 밝히고, 화면을 새로 열지 않는다', async ({ enter }) => {
++  const { router, cookie, auth, names, requests } = await openTab('/login', null);
++  expect(router.state.location.pathname).toBe('/login');
++  cookie.user = USER;
++  await enter(auth);
++  await router.navigate({ to: '/projects' });
++  await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(['task.changes', SYNC_EVENTS_PATH])));
++  expect(statedAccounts(requests)).toEqual(new Set([accountTag(USER.id)]));
++  expect(reopenPage).not.toHaveBeenCalled();
++});
++
++it('다른 탭이 계정을 바꾼 뒤의 저장은 다시 보내지 않고, 로그인 화면 대신 화면을 새로 연다', async () => {
++  const { router, cookie, save, names, requests } = await openTab('/projects');
++  await vi.waitFor(() => expect(names()).toContain('task.changes'));
++  cookie.user = OTHER_USER;
++  requests.length = 0;
++  await expect(save()).rejects.toMatchObject({ data: { appCode: 'ACCOUNT_CHANGED' } });
++  expect(names()).toEqual(['task.create']);
++  expect(reopenPage).toHaveBeenCalledTimes(1);
++  expect(router.state.location.pathname).toBe('/projects');
++});
++
++it('변경 신호가 계정이 바뀌었다고 하면 화면을 새로 연다', async () => {
++  const { sources, names } = await openTab('/projects');
++  await vi.waitFor(() => expect(names()).toContain(SYNC_EVENTS_PATH));
++  sources.at(-1)?.dispatchEvent(new Event(SYNC_ACCOUNT_CHANGED_EVENT));
++  expect(reopenPage).toHaveBeenCalledTimes(1);
++});
++
++it('다른 탭이 계정을 바꾼 뒤의 모든 기기 로그아웃은 새 계정에 닿지 않고, 이 탭의 세션도 그대로 둔다', async () => {
++  const { cookie, auth, requests } = await openTab('/settings');
++  cookie.user = OTHER_USER;
++  requests.length = 0;
++  await expect(auth.commands.logoutAll()).rejects.toMatchObject({ data: { appCode: 'ACCOUNT_CHANGED' } });
++  expect(requests).toEqual([{ name: 'auth.logoutAll', account: accountTag(USER.id) }]);
++  expect(auth.hasUser()).toBe(true);
++  expect(reopenPage).toHaveBeenCalledTimes(1);
++});
+diff --git a/apps/web/src/app/create-replay.test.ts b/apps/web/src/app/create-replay.test.ts
+index ed9a5e4..263299b 100644
+--- a/apps/web/src/app/create-replay.test.ts
++++ b/apps/web/src/app/create-replay.test.ts
+@@ -49,7 +49,7 @@ async function openAfterLostAnswer(replay: Answer) {
+   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+   vi.stubEnv('BFF_INTERNAL_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+ 
+-  const { rpc } = createTrpc();
++  const rpc = createTrpc().rpcFor('u1');
+   const changes = vi.fn<TaskTransport['changes']>(async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }));
+   const transport: TaskTransport = {
+     snapshot: async () => ({ tasks: [], projects: [], cursor: 1 }),
+diff --git a/apps/web/src/app/reopen-page.ts b/apps/web/src/app/reopen-page.ts
+new file mode 100644
+index 0000000..e95c42e
+--- /dev/null
++++ b/apps/web/src/app/reopen-page.ts
+@@ -0,0 +1 @@
++export const reopenPage = (): void => window.location.reload();
+diff --git a/apps/web/src/app/response-free-errors.test.ts b/apps/web/src/app/response-free-errors.test.ts
+index 0f99d72..ccd20d1 100644
+--- a/apps/web/src/app/response-free-errors.test.ts
++++ b/apps/web/src/app/response-free-errors.test.ts
+@@ -42,7 +42,7 @@ async function close(server: Server): Promise<void> {
+ function clientsFor(bffUrl: string) {
+   vi.stubEnv('BFF_INTERNAL_URL', bffUrl);
+   return {
+-    rpc: createTrpc().rpc,
++    rpc: createTrpc().rpcFor('u1'),
+     plain: createTRPCClient<AppRouter>({ links: [httpLink({ url: `${bffUrl}/trpc` })] }),
+   };
+ }
+diff --git a/apps/web/src/app/session-lost.test.ts b/apps/web/src/app/session-lost.test.ts
+index d92f0d5..4f2b3d5 100644
+--- a/apps/web/src/app/session-lost.test.ts
++++ b/apps/web/src/app/session-lost.test.ts
+@@ -2,10 +2,12 @@
+ import { createMemoryHistory } from '@tanstack/react-router';
+ import { TRPC_ENDPOINT, type User } from '@tooday/shared';
+ import { afterEach, expect, it, vi } from 'vitest';
++import { reopenPage } from '@/app/reopen-page';
+ import type { AuthServerCache } from '@/entities/auth/server-cache';
+ import { getRouter } from '@/router';
+ 
+ vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++vi.mock('@/app/reopen-page', () => ({ reopenPage: vi.fn() }));
+ 
+ const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
+ const OTHER_USER: User = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'two@example.com', name: '둘' };
+@@ -39,6 +41,7 @@ afterEach(async () => {
+   for (const cleanup of cleanups.splice(0)) await cleanup();
+   vi.useRealTimers();
+   vi.unstubAllGlobals();
++  vi.mocked(reopenPage).mockClear();
+ });
+ 
+ function openBrowser(state: Session['state']) {
+@@ -120,6 +123,7 @@ it('설정을 열어 둔 사이 계정이 바뀐 것을 알게 된 뒤 세션이
+   comeBackLater();
+   await vi.waitFor(() => expect(shownUser()).toEqual(OTHER_USER));
+   expect(arrived()).toBe('/settings');
++  expect(reopenPage).toHaveBeenCalledTimes(1);
+ 
+   session.state = 'revoked';
+   comeBackLater();
+diff --git a/apps/web/src/app/task-events.test.ts b/apps/web/src/app/task-events.test.ts
+index 7615bde..f6d2730 100644
+--- a/apps/web/src/app/task-events.test.ts
++++ b/apps/web/src/app/task-events.test.ts
+@@ -1,10 +1,10 @@
+-import { SYNC_CHANGE_EVENT } from '@tooday/shared';
++import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { subscribeTaskEvents } from '@/app/task-events';
+ import { refreshSession } from '@/app/trpc';
+ 
+ vi.mock('@/app/trpc', () => ({
+-  bffUrl: (path: string) => path,
++  accountUrl: (path: string, userId: string) => `${path}?account=${userId}`,
+   refreshSession: vi.fn(async () => true),
+ }));
+ 
+@@ -15,9 +15,14 @@ class FakeEventSource {
+   static instances: FakeEventSource[] = [];
+   readyState = FakeEventSource.CONNECTING;
+   readonly createdAt = Date.now();
++  readonly withCredentials: boolean;
+   private readonly listeners = new Map<string, (() => void)[]>();
+ 
+-  constructor(readonly url: string) {
++  constructor(
++    readonly url: string,
++    { withCredentials = false }: EventSourceInit = {},
++  ) {
++    this.withCredentials = withCredentials;
+     FakeEventSource.instances.push(this);
+   }
+ 
+@@ -53,6 +58,9 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
++const subscribe = (listeners: Partial<Parameters<typeof subscribeTaskEvents>[0]> = {}) =>
++  subscribeTaskEvents({ userId: 'u1', onChange: () => {}, onSessionLost: () => {}, onAccountChanged: () => {}, ...listeners });
++
+ async function failLatestAndWait() {
+   const source = latestSource();
+   source.readyState = FakeEventSource.CLOSED;
+@@ -80,7 +88,7 @@ function pendingRefresh() {
+ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
+   it('접속이 열린 것만으로는 부르지 않고, 서버의 변경 신호마다 부른다', () => {
+     const listener = vi.fn();
+-    const stop = subscribeTaskEvents(listener, () => {});
++    const stop = subscribe({ onChange: listener });
+     const source = latestSource();
+ 
+     source.emit('open');
+@@ -94,7 +102,7 @@ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
+ 
+   it('브라우저 재접속과 리프레시 뒤 새 연결도 접속 직후 신호 한 번만 부른다', async () => {
+     const listener = vi.fn();
+-    const stop = subscribeTaskEvents(listener, () => {});
++    const stop = subscribe({ onChange: listener });
+     const first = latestSource();
+     first.emit('open');
+     first.emit(SYNC_CHANGE_EVENT);
+@@ -117,15 +125,27 @@ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
+   });
+ });
+ 
++describe('subscribeTaskEvents — 계정 (T297)', () => {
++  it('구독한 계정을 쿠키와 함께 밝히고, 계정이 바뀌었다는 신호를 받으면 닫고 한 번 알린다', () => {
++    const listeners = { onChange: vi.fn(), onSessionLost: vi.fn(), onAccountChanged: vi.fn() };
++    subscribe(listeners);
++    const source = latestSource();
++    expect(source).toMatchObject({ url: `${SYNC_EVENTS_PATH}?account=u1`, withCredentials: true });
++    source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
++    expect(source.readyState).toBe(FakeEventSource.CLOSED);
++    expect(listeners.onAccountChanged).toHaveBeenCalledTimes(1);
++    expect(listeners.onChange).not.toHaveBeenCalled();
++    expect(listeners.onSessionLost).not.toHaveBeenCalled();
++    expect(FakeEventSource.instances).toHaveLength(1);
++  });
++});
++
+ describe('subscribeTaskEvents — 다시 붙기', () => {
+   it('세션 갱신이 서버 장애로 실패하면 30초에서 두 배씩 60초 상한까지, 매번 새로 뽑은 지터만큼 기다렸다 다시 붙는다', async () => {
+     vi.useFakeTimers({ now: 0 });
+     vi.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValueOnce(0.25).mockReturnValueOnce(0.75).mockReturnValue(0.5);
+     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
+-    const stop = subscribeTaskEvents(
+-      () => {},
+-      () => {},
+-    );
++    const stop = subscribe();
+ 
+     for (let i = 0; i < 4; i++) await failLatestAndWait();
+ 
+@@ -137,7 +157,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
+     vi.useFakeTimers({ now: 0 });
+     vi.spyOn(Math, 'random').mockReturnValue(0.5);
+     const listener = vi.fn();
+-    const stop = subscribeTaskEvents(listener, () => {});
++    const stop = subscribe({ onChange: listener });
+ 
+     for (let i = 0; i < 4; i++) await failLatestAndWait();
+     latestSource().emit(SYNC_CHANGE_EVENT);
+@@ -152,10 +172,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
+     vi.useFakeTimers({ now: 0 });
+     vi.spyOn(Math, 'random').mockReturnValue(0.5);
+     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
+-    const stop = subscribeTaskEvents(
+-      () => {},
+-      () => {},
+-    );
++    const stop = subscribe();
+ 
+     await failLatestAndWait();
+     await failLatestAndWait();
+@@ -169,10 +186,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
+   it('구독을 끝내면 기다리던 재접속을 취소한다', async () => {
+     vi.useFakeTimers({ now: 0 });
+     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
+-    const stop = subscribeTaskEvents(
+-      () => {},
+-      () => {},
+-    );
++    const stop = subscribe();
+     const source = latestSource();
+     source.readyState = FakeEventSource.CLOSED;
+     source.emit('error');
+@@ -192,10 +206,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
+   ])('세션 갱신이 끝나기 전에 구독을 끝내면 갱신이 %s해도 다시 붙지 않는다', async (_, settle) => {
+     vi.useFakeTimers({ now: 0 });
+     const refresh = pendingRefresh();
+-    const stop = subscribeTaskEvents(
+-      () => {},
+-      () => {},
+-    );
++    const stop = subscribe();
+     const source = latestSource();
+     source.readyState = FakeEventSource.CLOSED;
+     source.emit('error');
+diff --git a/apps/web/src/app/task-events.ts b/apps/web/src/app/task-events.ts
+index 5e5a537..d4ab51c 100644
+--- a/apps/web/src/app/task-events.ts
++++ b/apps/web/src/app/task-events.ts
+@@ -1,11 +1,18 @@
+-import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+-import { bffUrl, refreshSession } from '@/app/trpc';
++import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
++import { accountUrl, refreshSession } from '@/app/trpc';
+ import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+ 
+ const RECONNECT_BACKOFF: Backoff = { baseMs: 30_000, capMs: 60_000 };
+ 
++interface TaskEventsSubscription {
++  userId: string;
++  onChange: () => void;
++  onSessionLost: () => void;
++  onAccountChanged: () => void;
++}
++
+ /** SSE는 사용자별 변경 힌트만 전달한다. 수명은 호출한 컬렉션 동기화가 소유한다. */
+-export function subscribeTaskEvents(listener: () => void, onSessionLost: () => void): () => void {
++export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccountChanged }: TaskEventsSubscription): () => void {
+   let closed = false;
+   let refreshedOnce = false;
+   let failures = 0;
+@@ -22,11 +29,15 @@ export function subscribeTaskEvents(listener: () => void, onSessionLost: () => v
+     failures += 1;
+   };
+   const connect = () => {
+-    source = new EventSource(bffUrl(SYNC_EVENTS_PATH), { withCredentials: true });
++    source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId), { withCredentials: true });
+     source.addEventListener(SYNC_CHANGE_EVENT, () => {
+       refreshedOnce = false;
+       failures = 0;
+-      listener();
++      onChange();
++    });
++    source.addEventListener(SYNC_ACCOUNT_CHANGED_EVENT, () => {
++      source.close();
++      onAccountChanged();
+     });
+     source.addEventListener('error', () => {
+       if (closed || source.readyState !== EventSource.CLOSED) return;
+diff --git a/apps/web/src/app/trpc.test.ts b/apps/web/src/app/trpc.test.ts
+index dcb6e9d..93f60d3 100644
+--- a/apps/web/src/app/trpc.test.ts
++++ b/apps/web/src/app/trpc.test.ts
+@@ -1,5 +1,6 @@
+ import { createServer, type RequestListener, type Server } from 'node:http';
+ import type { AddressInfo } from 'node:net';
++import { ACCOUNT_PARAM } from '@tooday/shared';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { retryIdempotent } from '@/app/idempotent-retry';
+ import { BFF_REQUEST_TIMEOUT_MS, createTrpc, RefreshThrottledError, RefreshUnavailableError, refreshSession } from '@/app/trpc';
+@@ -256,9 +257,11 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+ 
+   const sessionLost = vi.fn();
+   const readChanges = (signal = new AbortController().signal) => {
+-    const { rpc, onSessionLost } = createTrpc();
++    const { rpcFor, onSessionLost } = createTrpc();
+     onSessionLost(sessionLost);
+-    return rpc.task.changes.query({ cursor: 0 }, { signal }).catch((error: unknown) => error);
++    return rpcFor('u1')
++      .task.changes.query({ cursor: 0 }, { signal })
++      .catch((error: unknown) => error);
+   };
+ 
+   afterEach(async () => {
+@@ -295,7 +298,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+     expect(await failure).toMatchObject({ meta: { causes: 'TimeoutError' } });
+   });
+ 
+-  it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고, 모두 쿠키를 싣는다', async () => {
++  it('갱신과 다시 보내는 요청은 저마다 새 상한을 갖고 모두 쿠키를 실으며, 다시 보내는 요청도 계정을 밝힌다', async () => {
+     const { timeout, expire } = controlDeadlines();
+     const fetchSpy = vi.spyOn(globalThis, 'fetch');
+     const { received } = await startBff(unauthorized, refreshed, noAnswer);
+@@ -305,6 +308,8 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+     expect(await failure).toMatchObject({ meta: { httpStatus: undefined, causes: 'TimeoutError' } });
+     expect(timeout.mock.calls).toEqual([[BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS], [BFF_REQUEST_TIMEOUT_MS]]);
+     expect(fetchSpy.mock.calls.map(([, init]) => init?.credentials)).toEqual(['include', 'include', 'include']);
++    const accounts = fetchSpy.mock.calls.map(([input]) => new URL(String(input)).searchParams.get(ACCOUNT_PARAM));
++    expect(accounts).toEqual(['u1', null, 'u1']);
+   });
+ 
+   it('갱신이 상한을 넘기면 세션 상실이 아니라 RefreshUnavailableError이고, 다음 갱신은 다시 보낸다', async () => {
+@@ -321,7 +326,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+   it('상한에서 끝난 멱등 쓰기는 다시 보내 성공 값을 받는다', async () => {
+     const { expire } = controlDeadlines();
+     const { received } = await startBff(noAnswer, respond(200, '{"result":{"data":{"syncSeq":7}}}'));
+-    const { rpc } = createTrpc();
++    const rpc = createTrpc().rpcFor('u1');
+     const created = retryIdempotent(() => rpc.task.createProject.mutate({ name: '앱', color: 'blue' }), { baseDelayMs: 1 });
+     await received(1);
+     expire(1);
+diff --git a/apps/web/src/app/trpc.ts b/apps/web/src/app/trpc.ts
+index 39c4a85..0de4683 100644
+--- a/apps/web/src/app/trpc.ts
++++ b/apps/web/src/app/trpc.ts
+@@ -1,10 +1,12 @@
+ import { createIsomorphicFn } from '@tanstack/react-start';
+ import type { AppRouter } from '@tooday/bff';
+-import { TRPC_ENDPOINT } from '@tooday/shared';
+-import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client';
++import { ACCOUNT_PARAM, accountTag, TRPC_ENDPOINT } from '@tooday/shared';
++import { createTRPCClient, httpLink, type TRPCClient, type TRPCLink } from '@trpc/client';
++import { tap } from '@trpc/server/observable';
+ import { discardRefreshKey, pendingRefreshKey } from '@/app/refresh-key';
+ import { responseFreeErrors } from '@/app/response-free-errors';
+ import { requestBffUrl } from '@/app/runtime-config';
++import { isAccountChanged } from '@/shared/trpc-error';
+ 
+ /**
+  * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
+@@ -14,6 +16,10 @@ export function bffUrl(path: string): string {
+   return `${requestBffUrl()}${path}`;
+ }
+ 
++export function accountUrl(path: string, userId: string): string {
++  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId) })}`;
++}
++
+ // T058: SSR이 BFF로 넘기는 요청 헤더. 쿠키 외에 상관관계 ID와 클라이언트 IP 경로를 넘긴다.
+ // X-Forwarded-For는 웹이 받은 값 그대로 넘긴다 — 맨 오른쪽은 로드밸런서가 붙인 실제 클라이언트 IP라,
+ // BFF(신뢰 홉 1)가 SSR 요청도 사용자 IP로 레이트 리밋한다. 넘기지 않으면 모든 익명 SSR이 웹 Pod IP 하나로 묶인다.
+@@ -180,33 +186,59 @@ async function fetchWithRefresh(
+ 
+ export type SessionLostListener = (lost: { checkingUser: boolean }) => void;
+ 
++type BffClient = TRPCClient<AppRouter>;
++
+ export interface TrpcContext {
+-  rpc: TRPCClient<AppRouter>;
++  sessionRpc: Pick<BffClient['auth'], 'getCurrentUser' | 'login' | 'signup' | 'logout'>;
++  rpcFor(userId: string): BffClient;
+   onSessionLost(listener: SessionLostListener): () => void;
++  onAccountChanged(listener: () => void): () => void;
+ }
+ 
+-export function createTrpc(): TrpcContext {
+-  const sessionLostListeners = new Set<SessionLostListener>();
+-  const dropSessionUser: SessionLostListener = (lost) => {
+-    for (const listener of sessionLostListeners) listener(lost);
+-  };
+-  const rpc = createTRPCClient<AppRouter>({
+-    links: [
+-      responseFreeErrors,
+-      httpLink({
+-        url: bffUrl(TRPC_ENDPOINT),
+-        fetch: (input, init) => fetchWithRefresh(input, init, dropSessionUser),
+-        headers: () => resolveSsrCookieHeaders(),
+-      }),
+-    ],
+-  });
++function createListeners<Args extends unknown[]>() {
++  const listeners = new Set<(...args: Args) => void>();
+   return {
+-    rpc,
+-    onSessionLost: (listener) => {
+-      sessionLostListeners.add(listener);
++    add(listener: (...args: Args) => void) {
++      listeners.add(listener);
+       return () => {
+-        sessionLostListeners.delete(listener);
++        listeners.delete(listener);
+       };
+     },
++    notify(...args: Args) {
++      for (const listener of listeners) listener(...args);
++    },
++  };
++}
++
++export function createTrpc(): TrpcContext {
++  const sessionLost = createListeners<Parameters<SessionLostListener>>();
++  const accountChanged = createListeners<[]>();
++  const reportAccountChanged: TRPCLink<AppRouter> =
++    () =>
++    ({ op, next }) =>
++      next(op).pipe(
++        tap({
++          error: (error) => {
++            if (isAccountChanged(error)) accountChanged.notify();
++          },
++        }),
++      );
++  const clientAt = (url: string): BffClient =>
++    createTRPCClient<AppRouter>({
++      links: [
++        reportAccountChanged,
++        responseFreeErrors,
++        httpLink({
++          url,
++          fetch: (input, init) => fetchWithRefresh(input, init, sessionLost.notify),
++          headers: () => resolveSsrCookieHeaders(),
++        }),
++      ],
++    });
++  return {
++    sessionRpc: clientAt(bffUrl(TRPC_ENDPOINT)).auth,
++    rpcFor: (userId) => clientAt(accountUrl(TRPC_ENDPOINT, userId)),
++    onSessionLost: sessionLost.add,
++    onAccountChanged: accountChanged.add,
+   };
+ }
+diff --git a/apps/web/src/entities/auth/context.test.tsx b/apps/web/src/entities/auth/context.test.tsx
+index ec2f222..dac867e 100644
+--- a/apps/web/src/entities/auth/context.test.tsx
++++ b/apps/web/src/entities/auth/context.test.tsx
+@@ -47,6 +47,7 @@ function setup<K extends CommandName>(name: K) {
+     logoutAll: send,
+     deleteAccount: send,
+     clearUserData,
++    accountChanged: () => {},
+   };
+   const cache = createAuthServerCache(transport);
+   cache.hydrate({ rows: [session], updatedAt: Date.now() });
+diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
+index 32ddc6b..2ee1780 100644
+--- a/apps/web/src/entities/auth/server-cache.test.ts
++++ b/apps/web/src/entities/auth/server-cache.test.ts
+@@ -14,6 +14,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
+     logoutAll: vi.fn(async () => {}),
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
++    accountChanged: vi.fn(),
+     ...overrides,
+   };
+   const data = createAuthServerCache(transport);
+@@ -109,6 +110,7 @@ describe('계정 보호 명령 (T051 D)', () => {
+     vi.mocked(transport.clearUserData).mockClear();
+     await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
+     expect(transport.changePassword).toHaveBeenCalledWith(
++      user.id,
+       { currentPassword: 'old-password', newPassword: 'new-password' },
+       expect.any(AbortSignal),
+     );
+@@ -142,3 +144,66 @@ describe('계정 보호 명령 (T051 D)', () => {
+     expect(transport.clearUserData).not.toHaveBeenCalled();
+   });
+ });
++
++describe('이 탭이 아는 계정 (T297)', () => {
++  const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
++  const credentials = { email: user.email, password: 'password' };
++  const statedAccount = async ({ data, transport }: ReturnType<typeof setup>) => {
++    await data.commands.logoutAll();
++    return vi.mocked(transport.logoutAll).mock.calls.at(-1)?.[0];
++  };
++
++  it.each<{ how: string; know: (context: ReturnType<typeof setup>) => unknown }>([
++    { how: '서버에 물어서', know: ({ data }) => data.resolveUser() },
++    { how: '로그인해서', know: ({ data }) => data.commands.login(credentials) },
++    { how: '서버 렌더에서', know: ({ data }) => data.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() }) },
++  ])('$how 알게 된 계정을 밝히고, 알고 있다고 답한다', async ({ know }) => {
++    const context = setup({ getCurrentUser: async () => ({ user }) });
++    expect(context.data.hasUser()).toBe(false);
++    await know(context);
++    expect(context.data.hasUser()).toBe(true);
++    expect(await statedAccount(context)).toBe(user.id);
++  });
++
++  it('비밀번호 변경, 계정 삭제, 모든 기기에서 로그아웃이 모두 아는 계정을 밝힌다', async () => {
++    const { data, transport } = setup();
++    await data.commands.login(credentials);
++    await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
++    await data.commands.deleteAccount({ password: 'new-password' });
++    await data.commands.login(credentials);
++    await data.commands.logoutAll();
++    for (const command of [transport.changePassword, transport.deleteAccount, transport.logoutAll]) {
++      expect(vi.mocked(command).mock.calls.map(([stated]) => stated)).toEqual([user.id]);
++    }
++  });
++
++  it.each<{ how: string; forget: (context: ReturnType<typeof setup>) => unknown }>([
++    { how: '세션을 비우면', forget: ({ data }) => data.clear() },
++    { how: '로그아웃하면', forget: ({ data }) => data.commands.logout() },
++  ])('$how 앞 계정을 밝히지 않는다', async ({ forget }) => {
++    const context = setup();
++    await context.data.commands.login(credentials);
++    await forget(context);
++    expect(context.data.hasUser()).toBe(false);
++    expect(await statedAccount(context)).toBe('');
++  });
++
++  it.each([
++    { answer: other, told: 1 },
++    { answer: user, told: 0 },
++    { answer: null, told: 0 },
++  ])('다시 물은 답이 다른 계정일 때만 계정이 바뀌었다고 알린다: $answer.id', async ({ answer, told }) => {
++    vi.useFakeTimers({ toFake: ['Date'] });
++    try {
++      const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
++      await data.commands.login(credentials);
++      vi.setSystemTime(Date.now() + 16 * 60_000);
++      await data.resolveUser();
++      await vi.waitFor(() => expect(transport.getCurrentUser).toHaveBeenCalledTimes(1));
++      await vi.waitFor(() => expect([...data.sessionView().values()][0]?.user).toEqual(answer));
++      expect(transport.accountChanged).toHaveBeenCalledTimes(told);
++    } finally {
++      vi.useRealTimers();
++    }
++  });
++});
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 65fd00a..28a2fb6 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -24,12 +24,15 @@ export interface AuthTransport {
+   signup(input: SignupInput, signal: AbortSignal): Promise<User>;
+   logout(signal: AbortSignal): Promise<void>;
+   // 계정 보호 (T051 D)
+-  changePassword(input: ChangePasswordRequest, signal: AbortSignal): Promise<void>;
+-  logoutAll(signal: AbortSignal): Promise<void>;
+-  deleteAccount(input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
++  changePassword(userId: string, input: ChangePasswordRequest, signal: AbortSignal): Promise<void>;
++  logoutAll(userId: string, signal: AbortSignal): Promise<void>;
++  deleteAccount(userId: string, input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
+   clearUserData(): Promise<void>;
++  accountChanged(): void;
+ }
+ 
++const NO_USER_ID = '';
++
+ /** router / SSR 요청별 인증 환경. UI와 가드 모두 같은 DB 원본을 사용한다. */
+ export function createAuthServerCache(transport: AuthTransport) {
+   const db = new DbClient();
+@@ -47,6 +50,7 @@ export function createAuthServerCache(transport: AuthTransport) {
+       const combined = AbortSignal.any([abort.signal, signal]);
+       const { user } = await transport.getCurrentUser(combined);
+       combined.throwIfAborted();
++      if (userId && user && userId !== user.id) transport.accountChanged();
+       if (userId !== user?.id) await transport.clearUserData();
+       combined.throwIfAborted();
+       userId = user?.id;
+@@ -116,16 +120,16 @@ export function createAuthServerCache(transport: AuthTransport) {
+       },
+       /** 비밀번호 변경 — 같은 사용자로 남는다(서버가 이 기기 쿠키를 새로 심음). 다른 기기 세션만 끊긴다 */
+       async changePassword(input: ChangePasswordRequest) {
+-        await transport.changePassword(input, abort.signal);
++        await transport.changePassword(userId ?? NO_USER_ID, input, abort.signal);
+       },
+       /** 모든 기기에서 로그아웃 — 이 기기도 로그아웃되므로 세션·사용자 데이터를 비운다 */
+       async logoutAll() {
+-        await transport.logoutAll(abort.signal);
++        await transport.logoutAll(userId ?? NO_USER_ID, abort.signal);
+         await clear();
+       },
+       /** 계정 삭제 — 성공하면 세션·사용자 데이터를 비운다. 실패(비밀번호 오류 등)면 그대로 둔다 */
+       async deleteAccount(input: DeleteAccountRequest) {
+-        await transport.deleteAccount(input, abort.signal);
++        await transport.deleteAccount(userId ?? NO_USER_ID, input, abort.signal);
+         await clear();
+       },
+     },
+diff --git a/apps/web/src/entities/task/aggregate-reads.test.ts b/apps/web/src/entities/task/aggregate-reads.test.ts
+new file mode 100644
+index 0000000..ec9f020
+--- /dev/null
++++ b/apps/web/src/entities/task/aggregate-reads.test.ts
+@@ -0,0 +1,99 @@
++import { QueryClient, QueryObserver } from '@tanstack/react-query';
++import { afterEach, beforeEach, expect, it, vi } from 'vitest';
++import { createAggregateReads } from '@/entities/task/aggregate-reads';
++
++const settle = () => vi.advanceTimersByTimeAsync(0);
++
++beforeEach(() => {
++  vi.useFakeTimers();
++});
++afterEach(() => {
++  vi.useRealTimers();
++});
++
++function setup() {
++  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } } });
++  const reads = createAggregateReads(client, ['aggregate']);
++  const server = { version: 0 };
++  const pending: { period: string; signal: AbortSignal; answer(): Promise<void> }[] = [];
++
++  function watch(period: string) {
++    const queryKey = ['aggregate', period];
++    const observer = new QueryObserver(client, {
++      queryKey,
++      queryFn: ({ signal }) =>
++        reads.read(queryKey, signal, () => {
++          const seen = server.version;
++          return new Promise<number>((resolve) => {
++            pending.push({
++              period,
++              signal,
++              answer: async () => {
++                resolve(seen);
++                await settle();
++              },
++            });
++          });
++        }),
++    });
++    const leave = observer.subscribe(() => {});
++    return { shown: () => observer.getCurrentResult().data, leave };
++  }
++
++  async function change() {
++    server.version += 1;
++    reads.invalidate();
++    await settle();
++  }
++
++  const answerAll = async () => {
++    await settle();
++    for (let next = pending.shift(); next; next = pending.shift()) await next.answer();
++  };
++
++  return { watch, change, pending, answerAll };
++}
++
++it('한 기간을 읽는 중에 바뀌어도 읽지 않던 다른 기간은 바로 다시 읽는다', async () => {
++  const { watch, change, pending, answerAll } = setup();
++  const week = watch('7일');
++  await answerAll();
++  const month = watch('28일');
++  await settle();
++  await change();
++  expect(pending.map(({ period }) => period)).toEqual(['28일', '7일']);
++  await answerAll();
++  expect([week.shown(), month.shown()]).toEqual([1, 1]);
++});
++
++it('더 읽는 동안 또 바뀌면 그것이 끝난 뒤 한 번 더 읽는다', async () => {
++  const { watch, change, pending } = setup();
++  const { shown } = watch('7일');
++  await settle();
++  for (const reads of [1, 2, 3]) {
++    expect(pending).toHaveLength(reads);
++    if (reads < 3) await change();
++    await pending.at(-1)?.answer();
++  }
++  expect(shown()).toBe(2);
++  expect(pending).toHaveLength(3);
++});
++
++it('떠난 화면의 읽기가 답 없이 남아 있어도 돌아온 화면은 뒤의 변경을 바로 다시 읽고, 떠난 읽기는 더 읽지 않는다', async () => {
++  const { watch, change, pending, answerAll } = setup();
++  const left = watch('7일');
++  await answerAll();
++  await change();
++  await change();
++  left.leave();
++  const unanswered = pending.shift();
++  expect(unanswered?.signal.aborted).toBe(true);
++  const back = watch('7일');
++  await answerAll();
++  expect(back.shown()).toBe(2);
++  await change();
++  await answerAll();
++  expect(back.shown()).toBe(3);
++  await unanswered?.answer();
++  expect(pending).toEqual([]);
++});
+diff --git a/apps/web/src/entities/task/aggregate-reads.ts b/apps/web/src/entities/task/aggregate-reads.ts
+new file mode 100644
+index 0000000..14a255b
+--- /dev/null
++++ b/apps/web/src/entities/task/aggregate-reads.ts
+@@ -0,0 +1,36 @@
++import { hashKey, type Query, type QueryClient, type QueryFilters, type QueryKey } from '@tanstack/react-query';
++
++interface Reading {
++  queryHash: string;
++  signal: AbortSignal;
++  outdated: boolean;
++}
++
++export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
++  const readings = new Set<Reading>();
++  const isReading = ({ queryHash }: Query) =>
++    [...readings].some((reading) => reading.queryHash === queryHash && !reading.signal.aborted);
++  const readAgain = (filters: QueryFilters) => {
++    void client.cancelQueries(filters);
++    void client.invalidateQueries(filters).catch(() => {});
++  };
++
++  return {
++    async read<T>(queryKey: QueryKey, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
++      const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
++      readings.add(reading);
++      try {
++        const result = await request();
++        signal.throwIfAborted();
++        return result;
++      } finally {
++        readings.delete(reading);
++        if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });
++      }
++    },
++    invalidate(): void {
++      for (const reading of readings) reading.outdated = true;
++      readAgain({ queryKey: rootKey, predicate: (query) => !isReading(query) });
++    },
++  };
++}
+diff --git a/apps/web/src/entities/task/aggregate-retry.test.ts b/apps/web/src/entities/task/aggregate-retry.test.ts
+index 5a579cd..2c8f646 100644
+--- a/apps/web/src/entities/task/aggregate-retry.test.ts
++++ b/apps/web/src/entities/task/aggregate-retry.test.ts
+@@ -1,9 +1,14 @@
+ import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
++import { APP_ERROR_CODES } from '@tooday/shared';
++import { TRPCClientError } from '@trpc/client';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+ import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+ import { createTaskServerCache, TASK_GC_MS, type TaskServerCache } from '@/entities/task/server-cache';
+ 
++const ACCOUNT_CHANGED = TRPCClientError.from({
++  error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } },
++} as never);
+ const INPUT = { today: '2026-09-16', days: 7 } as const;
+ const settle = () => vi.advanceTimersByTimeAsync(0);
+ 
+@@ -50,9 +55,9 @@ afterEach(() => {
+ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
+   async function open({ healthy = true } = {}) {
+     const { transport } = createOnlineOnlyTransport();
+-    const server = { healthy, done: 0 };
++    const server = { healthy, done: 0, failure: new Error('503') };
+     const read = vi.fn(async () => {
+-      if (!server.healthy) throw new Error('503');
++      if (!server.healthy) throw server.failure;
+       return server.done;
+     });
+     transport.summaries = async () => ({ projects: [{ ...project, totalCount: 9, doneCount: await read() }] });
+@@ -102,6 +107,17 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
+     await data.dispose();
+   });
+ 
++  it('계정이 바뀌어 거절되면 스스로 다시 읽지 않는다 (T297)', async () => {
++    const { data, server, read, complete } = await open();
++    server.healthy = false;
++    server.failure = ACCOUNT_CHANGED;
++    read.mockClear();
++    await complete();
++    await vi.advanceTimersByTimeAsync(10 * 60_000);
++    expect(read).toHaveBeenCalledTimes(1);
++    await data.dispose();
++  });
++
+   it.each([
+     { away: '화면이 가려진', setHere: (here: boolean) => focusManager.setFocused(here) },
+     { away: '연결이 끊긴', setHere: (here: boolean) => onlineManager.setOnline(here) },
+@@ -155,3 +171,107 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
+     await data.dispose();
+   });
+ });
++
++describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', ({ watch }) => {
++  async function open() {
++    const { transport } = createOnlineOnlyTransport();
++    const server = { done: 0 };
++    const answers: { succeed(): void; fail(): void; signal: AbortSignal }[] = [];
++    const read = vi.fn((signal: AbortSignal) => {
++      const seen = server.done;
++      return new Promise<number>((resolve, reject) => {
++        answers.push({ succeed: () => resolve(seen), fail: () => reject(new Error('503')), signal });
++        signal.addEventListener('abort', () => reject(signal.reason));
++      });
++    });
++    transport.summaries = async (signal) => ({ projects: [{ ...project, totalCount: 9, doneCount: await read(signal) }] });
++    transport.insights = async (_input, signal) => ({
++      ...EMPTY_INSIGHTS,
++      summary: { ...EMPTY_INSIGHTS.summary, doneCount: await read(signal) },
++    });
++    const data = createTaskServerCache('u1', transport, { realtime: false });
++    void data.preload({ kind: 'projects' });
++    await settle();
++    const shown = watch(data);
++    await settle();
++    const save = async () => {
++      server.done += 1;
++      await Promise.all([data.commands.setTaskStatus({ taskId: 't1', status: 'done', task }), settle()]);
++      await settle();
++    };
++    const answer = async (how: 'succeed' | 'fail' = 'succeed') => {
++      answers.at(-1)?.[how]();
++      await settle();
++    };
++    await answer();
++    read.mockClear();
++    return { data, read, shown, save, answer, answers };
++  }
++
++  it('저장이 몇 번이든 한 번에 하나만 읽고, 끝난 뒤 한 번만 더 읽어 마지막 저장까지 보여 준다', async () => {
++    const { data, read, shown, save, answer, answers } = await open();
++    for (let i = 0; i < 5; i++) await save();
++    expect(read).toHaveBeenCalledTimes(1);
++    expect(answers.at(-1)?.signal.aborted).toBe(false);
++    await answer();
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(5);
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(read).toHaveBeenCalledTimes(2);
++    await data.dispose();
++  });
++
++  it('읽기가 끝난 뒤의 저장은 바로 새로 읽는다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    for (const count of [1, 2]) {
++      await save();
++      expect(read).toHaveBeenCalledTimes(count);
++      await answer();
++      expect(shown.count()).toBe(count);
++    }
++    await data.dispose();
++  });
++
++  it('실패해 다시 읽기를 기다리는 동안의 저장은 기다리지 않고 바로 읽는다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    await save();
++    await answer('fail');
++    expect(read).toHaveBeenCalledTimes(1);
++    await save();
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(2);
++    await data.dispose();
++  });
++
++  it('더 읽어야 하는 읽기가 실패해도 다시 읽은 값에는 마지막 저장이 들어 있다', async () => {
++    const { data, read, shown, save, answer } = await open();
++    await save();
++    await save();
++    await answer('fail');
++    await vi.advanceTimersByTimeAsync(1500);
++    expect(read).toHaveBeenCalledTimes(2);
++    await answer();
++    expect(shown.count()).toBe(2);
++    expect(read).toHaveBeenCalledTimes(2);
++    await data.dispose();
++  });
++
++  it('읽는 중에 화면을 떠났다 돌아와도 마지막 저장까지 보여 준다', async () => {
++    const { data, shown, save, answers } = await open();
++    await save();
++    await save();
++    shown.leave();
++    await settle();
++    const back = watch(data);
++    await settle();
++    await save();
++    for (let answered = 0; answered < answers.length; answered++) {
++      answers[answered]?.succeed();
++      await settle();
++    }
++    expect(back.count()).toBe(3);
++    await data.dispose();
++  });
++});
+diff --git a/apps/web/src/entities/task/aggregate-retry.ts b/apps/web/src/entities/task/aggregate-retry.ts
+index c27bca0..dd18ea8 100644
+--- a/apps/web/src/entities/task/aggregate-retry.ts
++++ b/apps/web/src/entities/task/aggregate-retry.ts
+@@ -1,10 +1,11 @@
+ import type { QueryClient, QueryKey } from '@tanstack/react-query';
+ import { RETRY_BACKOFF } from '@/entities/task/change-feed';
+ import { fullJitterDelayMs } from '@/shared/backoff';
++import { isAccountChanged } from '@/shared/trpc-error';
+ 
+ export function retryRefetch(client: QueryClient, queryKey: QueryKey) {
+   return {
+-    retry: () => client.getQueryData(queryKey) !== undefined,
++    retry: (_failures: number, error: Error) => client.getQueryData(queryKey) !== undefined && !isAccountChanged(error),
+     retryDelay: (failures: number) => fullJitterDelayMs(failures, RETRY_BACKOFF),
+   };
+ }
+diff --git a/apps/web/src/entities/task/cache-session.ts b/apps/web/src/entities/task/cache-session.ts
+index bef5068..b40d4e0 100644
+--- a/apps/web/src/entities/task/cache-session.ts
++++ b/apps/web/src/entities/task/cache-session.ts
+@@ -2,7 +2,7 @@ import type { TaskTransport } from '@/entities/task/ports';
+ import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
+ 
+ /** 브라우저 router 또는 SSR 요청 하나가 소유한다. 모듈 전역 사용자 레지스트리는 두지 않는다. */
+-export function createTaskCacheSession(transport: TaskTransport, realtime: boolean) {
++export function createTaskCacheSession(transportFor: (userId: string) => TaskTransport, realtime: boolean) {
+   let current: TaskServerCache | undefined;
+   return {
+     get userId() {
+@@ -11,7 +11,7 @@ export function createTaskCacheSession(transport: TaskTransport, realtime: boole
+     get(userId: string): TaskServerCache {
+       if (current?.userId !== userId) {
+         const previous = current;
+-        current = createTaskServerCache(userId, transport, { realtime });
++        current = createTaskServerCache(userId, transportFor(userId), { realtime });
+         // dispose는 첫 await 전에 abort하므로 이전 응답이 새 세션으로 들어오지 않는다.
+         void previous?.dispose().catch(() => {});
+       }
+@@ -19,7 +19,7 @@ export function createTaskCacheSession(transport: TaskTransport, realtime: boole
+     },
+     hydrate(initial: TaskHydration) {
+       if (current) throw new Error('Task 세션의 초기 복원은 한 번만 수행합니다.');
+-      current = createTaskServerCache(initial.userId, transport, { initial, realtime });
++      current = createTaskServerCache(initial.userId, transportFor(initial.userId), { initial, realtime });
+     },
+     dehydrate() {
+       return current?.dehydrate() ?? null;
+diff --git a/apps/web/src/entities/task/change-feed.test.ts b/apps/web/src/entities/task/change-feed.test.ts
+index eae5bb8..84a5a6f 100644
+--- a/apps/web/src/entities/task/change-feed.test.ts
++++ b/apps/web/src/entities/task/change-feed.test.ts
+@@ -1,7 +1,12 @@
++import { APP_ERROR_CODES } from '@tooday/shared';
++import { TRPCClientError } from '@trpc/client';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { createChangeFeed } from '@/entities/task/change-feed';
+ 
+ const LAST = { hasMore: false };
++const ACCOUNT_CHANGED = TRPCClientError.from({
++  error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } },
++} as never);
+ 
+ function setup() {
+   let open = true;
+@@ -143,6 +148,19 @@ describe('createChangeFeed', () => {
+     expect(readPage).toHaveBeenCalledTimes(2);
+   });
+ 
++  it('계정이 바뀌어 거절되면 알리되 스스로 다시 시도하지 않고, 다음 신호에는 다시 당긴다 (T297)', async () => {
++    const { feed, readPage, signal } = setup();
++    readPage.mockRejectedValue(ACCOUNT_CHANGED);
++    feed.connect();
++    await vi.advanceTimersByTimeAsync(10 * 60_000);
++    expect(readPage).toHaveBeenCalledTimes(1);
++    expect(feed.error.get()).toBe(ACCOUNT_CHANGED);
++
++    signal();
++    await settle();
++    expect(readPage).toHaveBeenCalledTimes(2);
++  });
++
+   it('재시도를 기다리는 중에 온 신호가 실패하면 마지막 실패를 남기고, 재시도는 하나다', async () => {
+     const { feed, readPage, signal } = setup();
+     const last = new Error('마지막 실패');
+diff --git a/apps/web/src/entities/task/change-feed.ts b/apps/web/src/entities/task/change-feed.ts
+index f8e99ea..8629f22 100644
+--- a/apps/web/src/entities/task/change-feed.ts
++++ b/apps/web/src/entities/task/change-feed.ts
+@@ -1,5 +1,6 @@
+ import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
+ import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
++import { isAccountChanged } from '@/shared/trpc-error';
+ 
+ export const RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
+ 
+@@ -47,7 +48,7 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
+   function retryLater(reason: unknown) {
+     if (!canPull()) return;
+     error.set(() => reason);
+-    if (retryTimer) return;
++    if (retryTimer || isAccountChanged(reason)) return;
+     const delayMs = fullJitterDelayMs(failures, RETRY_BACKOFF);
+     failures += 1;
+     retryTimer = setTimeout(() => {
+diff --git a/apps/web/src/entities/task/insights.ts b/apps/web/src/entities/task/insights.ts
+index be3ed14..f7d9a02 100644
+--- a/apps/web/src/entities/task/insights.ts
++++ b/apps/web/src/entities/task/insights.ts
+@@ -1,5 +1,6 @@
+ import { QueryClient, queryOptions } from '@tanstack/react-query';
+ import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
++import { createAggregateReads } from '@/entities/task/aggregate-reads';
+ import { retryRefetch } from '@/entities/task/aggregate-retry';
+ import type { TaskTransport } from '@/entities/task/ports';
+ 
+@@ -20,6 +21,7 @@ export function createTaskInsights(
+   });
+   queryClient.mount();
+   const rootKey = ['task-insights', userId] as const;
++  const reads = createAggregateReads(queryClient, rootKey);
+   return {
+     client: queryClient,
+     /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
+@@ -28,19 +30,15 @@ export function createTaskInsights(
+       return queryOptions({
+         ...retryRefetch(queryClient, queryKey),
+         queryKey,
+-        queryFn: async (context): Promise<TaskInsightsResponse> => {
++        queryFn: (context): Promise<TaskInsightsResponse> => {
+           const combined = AbortSignal.any([signal, context.signal]);
+-          const result = await transport.insights({ today, days }, combined);
+-          combined.throwIfAborted();
+-          return result;
++          return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));
+         },
+       });
+     },
+-    /** 진행 중인 요청은 버리고 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 즉시 다시 불러온다. */
++    /** 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 다시 불러온다. 받는 중인 것은 끝난 뒤 한 번만 더 받는다. */
+     invalidate() {
+-      if (signal.aborted) return;
+-      void queryClient.cancelQueries({ queryKey: rootKey });
+-      void queryClient.invalidateQueries({ queryKey: rootKey }).catch(() => {});
++      if (!signal.aborted) reads.invalidate();
+     },
+     clear: () => {
+       queryClient.clear();
+diff --git a/apps/web/src/entities/task/mix.test.ts b/apps/web/src/entities/task/mix.test.ts
+new file mode 100644
+index 0000000..b50600c
+--- /dev/null
++++ b/apps/web/src/entities/task/mix.test.ts
+@@ -0,0 +1,25 @@
++import { appendFileSync } from 'node:fs';
++import { QueryObserver } from '@tanstack/react-query';
++import { APP_ERROR_CODES } from '@tooday/shared';
++import { TRPCClientError } from '@trpc/client';
++import { afterEach, beforeEach, it, vi } from 'vitest';
++import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
++import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
++import { createTaskServerCache } from '@/entities/task/server-cache';
++const CHANGED = TRPCClientError.from({ error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } } } as never);
++beforeEach(() => { vi.useFakeTimers(); }); afterEach(() => { vi.useRealTimers(); });
++it.each([0, 1, 5])('읽는 중에 저장 %i번, 그 뒤 거절', async (during) => {
++  const { transport } = createOnlineOnlyTransport(); let failure: unknown = null; const sent = { summaries: 0, insights: 0 };
++  const answer = async (name: keyof typeof sent) => { sent[name]++; await new Promise((r) => setTimeout(r, 200)); if (failure) throw failure; return 0; };
++  transport.summaries = async () => ({ projects: [{ ...project, totalCount: 9, doneCount: await answer('summaries') }] });
++  transport.insights = async () => ({ ...EMPTY_INSIGHTS, summary: { ...EMPTY_INSIGHTS.summary, doneCount: await answer('insights') } });
++  const data = createTaskServerCache('u1', transport, { realtime: false });
++  void data.preload({ kind: 'projects' }); await vi.advanceTimersByTimeAsync(500);
++  data.summaryView().subscribeChanges(() => {}); const o = new QueryObserver(data.insights.client, data.insights.options({ today: '2026-09-16', days: 7 })); o.subscribe(() => {});
++  await vi.advanceTimersByTimeAsync(500); sent.summaries = sent.insights = 0;
++  const save = () => data.commands.setTaskStatus({ taskId: 't1', status: 'done', task });
++  void save(); await vi.advanceTimersByTimeAsync(20); for (let i = 0; i < during; i++) { void save(); await vi.advanceTimersByTimeAsync(10); }
++  failure = CHANGED; await vi.advanceTimersByTimeAsync(10 * 60_000);
++  appendFileSync('/tmp/mix.txt', `읽는 중 저장 ${during}번 뒤 거절: 거절된 읽기 프로젝트 ${sent.summaries}, 인사이트 ${sent.insights}; 인사이트 상태 ${o.getCurrentResult().status}, 값 ${o.getCurrentResult().data ? '있음' : '없음'}, 프로젝트 행 ${[...data.summaryView().values()].length}\n`);
++  await data.dispose();
++});
+diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
+index 01bec22..04ca924 100644
+--- a/apps/web/src/entities/task/server-cache-render.test.tsx
++++ b/apps/web/src/entities/task/server-cache-render.test.tsx
+@@ -125,6 +125,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
+     logoutAll: async () => {},
+     deleteAccount: async () => {},
+     clearUserData: async () => {},
++    accountChanged: () => {},
+   });
+   auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
+   await auth.resolveUser();
+diff --git a/apps/web/src/entities/task/summaries.ts b/apps/web/src/entities/task/summaries.ts
+index 70dbd83..b63fc71 100644
+--- a/apps/web/src/entities/task/summaries.ts
++++ b/apps/web/src/entities/task/summaries.ts
+@@ -2,6 +2,7 @@ import { queryCollectionOptions } from '@tanstack/query-db-collection';
+ import { collectionOptions, type DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
+ import { QueryClient } from '@tanstack/react-query';
+ import { type ProjectSummary, projectSummarySchema } from '@tooday/shared';
++import { createAggregateReads } from '@/entities/task/aggregate-reads';
+ import { retryRefetch } from '@/entities/task/aggregate-retry';
+ import type { TaskTransport } from '@/entities/task/ports';
+ 
+@@ -20,6 +21,7 @@ export function createProjectSummaries(
+   });
+   queryClient.mount();
+   const queryKey = ['project-summaries', userId] as const;
++  const reads = createAggregateReads(queryClient, queryKey);
+   const rows = db.collection(
+     collectionOptions(
+       queryCollectionOptions({
+@@ -31,9 +33,8 @@ export function createProjectSummaries(
+           const combined = AbortSignal.any([signal, context.signal]);
+           await untilCursor();
+           combined.throwIfAborted();
+-          const result = await transport.summaries(combined);
+-          combined.throwIfAborted();
+-          return result.projects;
++          const { projects } = await reads.read(queryKey, combined, () => transport.summaries(combined));
++          return projects;
+         },
+         initialData: initial,
+         schema: projectSummarySchema,
+@@ -57,9 +58,7 @@ export function createProjectSummaries(
+     view,
+     preload: () => view().preload(),
+     invalidate() {
+-      if (signal.aborted) return;
+-      void queryClient.cancelQueries({ queryKey });
+-      void queryClient.invalidateQueries({ queryKey }).catch(() => {});
++      if (!signal.aborted) reads.invalidate();
+     },
+     dehydrate: () => queryClient.getQueryData<ProjectSummary[]>(queryKey),
+     clear: () => {
+diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
+index 7596346..40381b5 100644
+--- a/apps/web/src/features/auth/settings-screen.test.tsx
++++ b/apps/web/src/features/auth/settings-screen.test.tsx
+@@ -34,6 +34,7 @@ function renderSettings() {
+     logoutAll: send,
+     deleteAccount: send,
+     clearUserData: async () => {},
++    accountChanged: () => {},
+   };
+   const cache = createAuthServerCache(transport);
+   caches.push(cache);
+diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
+index b53aa63..736ca2f 100644
+--- a/apps/web/src/features/auth/settings-security.test.tsx
++++ b/apps/web/src/features/auth/settings-security.test.tsx
+@@ -32,6 +32,7 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+     logoutAll: vi.fn(async () => {}),
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
++    accountChanged: vi.fn(),
+     ...overrides,
+   };
+   const cache = createAuthServerCache(transport);
+@@ -180,13 +181,16 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await click(copy.changePassword.submit);
+     await waitFor(() => expect(transport.changePassword).toHaveBeenCalledTimes(1));
+     expect(transport.changePassword).toHaveBeenCalledWith(
++      expect.any(String),
+       { currentPassword: ' old ', newPassword: '  new-pw  ' },
+       expect.any(AbortSignal),
+     );
+     await openDelete();
+     await type(copy.currentPassword, '   ');
+     await click(copy.deleteAccount.confirm);
+-    await waitFor(() => expect(transport.deleteAccount).toHaveBeenCalledWith({ password: '   ' }, expect.any(AbortSignal)));
++    await waitFor(() =>
++      expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: '   ' }, expect.any(AbortSignal)),
++    );
+   });
+ 
+   it('비밀번호 변경: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
+@@ -377,6 +381,7 @@ describe('설정 > 보안 (T051 D)', () => {
+     await click(t.settings.security.changePassword.submit);
+     await waitFor(() => expect(onDone).toHaveBeenCalledWith(t.settings.security.changePassword.done));
+     expect(transport.changePassword).toHaveBeenCalledWith(
++      expect.any(String),
+       { currentPassword: 'old-password', newPassword: 'new-password' },
+       expect.any(AbortSignal),
+     );
+@@ -430,6 +435,6 @@ describe('설정 > 보안 (T051 D)', () => {
+     await type(t.settings.security.currentPassword, 'password');
+     await click(t.settings.security.deleteAccount.confirm);
+     await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
+-    expect(transport.deleteAccount).toHaveBeenCalledWith({ password: 'password' }, expect.any(AbortSignal));
++    expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
+   });
+ });
+diff --git a/apps/web/src/router.test.ts b/apps/web/src/router.test.ts
+index 6cddba7..ae777a9 100644
+--- a/apps/web/src/router.test.ts
++++ b/apps/web/src/router.test.ts
+@@ -1,4 +1,5 @@
+ import { inspect } from 'node:util';
++import { ACCOUNT_PARAM } from '@tooday/shared';
+ import { afterEach, expect, it, vi } from 'vitest';
+ import { getRouter } from '@/router';
+ 
+@@ -101,3 +102,40 @@ it.each([
+   await taskCacheSession.clear();
+   await auth.dispose();
+ });
++
++it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 자기 계정을 밝힌다 (T297)', async () => {
++  const accountByDate: Record<string, string | null> = {};
++  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
++    const { searchParams } = new URL(String(input));
++    const { from } = JSON.parse(searchParams.get('input') ?? '{}') as { from?: string };
++    if (from) accountByDate[from] = searchParams.get(ACCOUNT_PARAM);
++    return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
++  });
++  const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
++  const sessions = [getRouter(), getRouter()].map(({ options }) => options.context.taskCacheSession);
++  const [first, second] = [sessions[0]?.get('u1'), sessions[1]?.get('u2')];
++
++  await Promise.all([first?.preload(day('2026-12-21')), second?.preload(day('2026-12-22'))]);
++  await first?.preload(day('2026-12-23'));
++
++  expect(accountByDate).toEqual({ '2026-12-21': 'u1', '2026-12-22': 'u2', '2026-12-23': 'u1' });
++  for (const session of sessions) await session.clear();
++});
++
++it('서버가 그린 화면을 이어받은 브라우저도 업무 요청에 그 계정을 밝힌다 (T297)', async () => {
++  const accounts: (string | null)[] = [];
++  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
++    accounts.push(new URL(String(input)).searchParams.get(ACCOUNT_PARAM));
++    return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
++  });
++  const { hydrate, context } = getRouter().options;
++  const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
++  const taskData = { userId: user.id, cursor: 1, tasks: [], projects: [], scopes: [] };
++  await hydrate?.({ taskData, auth: { rows: [{ id: 'current', user }], updatedAt: Date.now() } });
++
++  await context.taskCacheSession.get(user.id).preload({ kind: 'range', from: '2026-12-21', to: '2026-12-27' });
++
++  expect(accounts).toEqual([user.id]);
++  await context.taskCacheSession.clear();
++  await context.auth.dispose();
++});
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index fcddfc3..52cce48 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -3,11 +3,12 @@ import { APP_ERROR_CODES } from '@tooday/shared';
+ import * as v from 'valibot';
+ import { getCspNonce } from '@/app/csp-nonce';
+ import { retryIdempotent } from '@/app/idempotent-retry';
++import { reopenPage } from '@/app/reopen-page';
+ import { subscribeTaskEvents } from '@/app/task-events';
+ import { createTrpc } from '@/app/trpc.ts';
+ import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
+ import { createTaskCacheSession } from '@/entities/task/cache-session';
+-import { SyncCursorExpiredError } from '@/entities/task/ports';
++import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+ import { taskHydrationSchema } from '@/entities/task/server-cache';
+ import { routeTree } from '@/routeTree.gen.ts';
+ import { useT } from '@/shared/i18n';
+@@ -27,14 +28,15 @@ function NotFound() {
+ }
+ 
+ export function getRouter() {
+-  const transport = createTrpc();
+-  const { rpc } = transport;
+-  const taskCacheSession = createTaskCacheSession(
+-    {
+-      snapshot: (scope, signal) => rpc.task.snapshot.query(scope, { signal }),
++  const { sessionRpc, rpcFor, onSessionLost, onAccountChanged } = createTrpc();
++
++  function taskTransportFor(userId: string): TaskTransport {
++    const { task } = rpcFor(userId);
++    return {
++      snapshot: (scope, signal) => task.snapshot.query(scope, { signal }),
+       changes: async (request, signal) => {
+         try {
+-          return await rpc.task.changes.query(request, { signal });
++          return await task.changes.query(request, { signal });
+         } catch (error) {
+           // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
+           if (
+@@ -46,49 +48,52 @@ export function getRouter() {
+           throw error;
+         }
+       },
+-      update: (input, signal) => rpc.task.update.mutate(input, { signal }),
++      update: (input, signal) => task.update.mutate(input, { signal }),
+       // T066: 생성은 클라이언트 ID를 실어 멱등이므로, 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
+-      create: (input, signal) => retryIdempotent(() => rpc.task.create.mutate(input, { signal }), { signal }),
+-      remove: (id, signal) => rpc.task.delete.mutate({ id }, { signal }),
+-      createProject: (input, signal) => retryIdempotent(() => rpc.task.createProject.mutate(input, { signal }), { signal }),
+-      subscribe: (listener) =>
+-        subscribeTaskEvents(listener, () => {
+-          void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+-        }),
+-      summaries: (signal) => rpc.task.projects.query(undefined, { signal }),
+-      insights: (input, signal) => rpc.task.insights.query(input, { signal }),
+-    },
+-    typeof window !== 'undefined',
+-  );
++      create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
++      remove: (id, signal) => task.delete.mutate({ id }, { signal }),
++      createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
++      subscribe: (onChange) =>
++        subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
++      summaries: (signal) => task.projects.query(undefined, { signal }),
++      insights: (input, signal) => task.insights.query(input, { signal }),
++    };
++  }
++
++  const taskCacheSession = createTaskCacheSession(taskTransportFor, typeof window !== 'undefined');
+   const auth = createAuthServerCache({
+     getCurrentUser: async (signal) => {
+       try {
+-        return await rpc.auth.getCurrentUser.query(undefined, { signal });
++        return await sessionRpc.getCurrentUser.query(undefined, { signal });
+       } catch (error) {
+         if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.unauthorized)) return { user: null };
+         throw error;
+       }
+     },
+-    login: async (input, signal) => (await rpc.auth.login.mutate(input, { signal })).user,
+-    signup: async (input, signal) => (await rpc.auth.signup.mutate(input, { signal })).user,
++    login: async (input, signal) => (await sessionRpc.login.mutate(input, { signal })).user,
++    signup: async (input, signal) => (await sessionRpc.signup.mutate(input, { signal })).user,
+     logout: async (signal) => {
+       // 웹은 리프레시 쿠키로 폐기한다 — body는 비운다(네이티브만 refreshToken을 싣는다)
+-      await rpc.auth.logout.mutate({}, { signal });
++      await sessionRpc.logout.mutate({}, { signal });
+     },
+-    changePassword: async (input, signal) => {
+-      await rpc.auth.changePassword.mutate(input, { signal });
++    changePassword: async (userId, input, signal) => {
++      await rpcFor(userId).auth.changePassword.mutate(input, { signal });
+     },
+-    logoutAll: async (signal) => {
+-      await rpc.auth.logoutAll.mutate(undefined, { signal });
++    logoutAll: async (userId, signal) => {
++      await rpcFor(userId).auth.logoutAll.mutate(undefined, { signal });
+     },
+-    deleteAccount: async (input, signal) => {
+-      await rpc.auth.deleteAccount.mutate(input, { signal });
++    deleteAccount: async (userId, input, signal) => {
++      await rpcFor(userId).auth.deleteAccount.mutate(input, { signal });
+     },
+     clearUserData: () => taskCacheSession.clear(),
++    accountChanged: reopenPage,
+   });
+   async function endSession() {
+     await auth.clear();
+   }
++  function leaveForLogin() {
++    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
++  }
+ 
+   const router = createTanStackRouter({
+     routeTree,
+@@ -107,10 +112,11 @@ export function getRouter() {
+     ssr: { nonce: getCspNonce() },
+   });
+ 
+-  transport.onSessionLost(({ checkingUser }) => {
++  onSessionLost(({ checkingUser }) => {
+     if (checkingUser && !auth.hasUser()) return;
+-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
++    leaveForLogin();
+   });
++  onAccountChanged(reopenPage);
+   // 요청 중 리다이렉트나 렌더 중단도 서버 컬렉션·타이머를 남기지 않는다.
+   router.serverSsrLifecycle = {
+     ...router.serverSsrLifecycle,
+diff --git a/apps/web/src/shared/trpc-error.ts b/apps/web/src/shared/trpc-error.ts
+index a666852..b4f0110 100644
+--- a/apps/web/src/shared/trpc-error.ts
++++ b/apps/web/src/shared/trpc-error.ts
+@@ -1,5 +1,5 @@
+ import type { AppRouter } from '@tooday/bff';
+-import { type AppErrorCode, isAppErrorCode } from '@tooday/shared';
++import { APP_ERROR_CODES, type AppErrorCode, isAppErrorCode } from '@tooday/shared';
+ import { isTRPCClientError } from '@trpc/client';
+ 
+ /** BFF가 DomainError를 tRPC로 매핑해 내려주는 전송 코드 중 화면이 분기하는 것들 */
+@@ -32,3 +32,5 @@ export function appErrorCodeOf(error: unknown): AppErrorCode | undefined {
+ export function hasAppErrorCode(error: unknown, code: AppErrorCode): boolean {
+   return appErrorCodeOf(error) === code;
+ }
++
++export const isAccountChanged = (error: unknown): boolean => hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED);
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index 9957498..523ddac 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -338,7 +338,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ |----------|------|--------|-------------|------|------|
+ | `publicProcedure` | 없음(가드 없음) | `null` 허용 | — | `pub.*`면 public, 아니면 private | 공개 리드(`pub.*`) · auth 확립 뮤테이션(login/signup/refresh) |
+ | `sessionProcedure` | **선택** | `null` 허용 | 익명 → 통과(200), 무효 자격증명 → 401, 확인 못 함 → 503 | private | 세션 프로브(누구냐를 강제 없이 물음) |
+-| `protectedProcedure` | 필수 | `string` 보장 | 미인증 → 401, 확인 못 함 → 503 | private | 유저 데이터/동작 |
++| `protectedProcedure` | 필수 | `string` 보장 | 미인증 → 401, 확인 못 함 → 503. 다른 계정을 밝혔으면 → 409([아래](#어느-계정의-요청인가-t296)) | private | 유저 데이터/동작 |
+ 
+ **어떤 프로시저를 쓸지 — 판단 규칙**: "응답이 요청자에 따라 달라지는가?"
+ 
+@@ -354,6 +354,40 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 캐시)에 두지 않는다. 미래의 공유 태스크/프로젝트 뷰(`docs/task-sharing-architecture.md`)가
+ 같은 자리다 — 익명은 공개 스냅샷, 로그인 협업자는 편집권한까지.
+ 
++### 어느 계정의 요청인가 (T296)
++
++한 브라우저의 탭은 쿠키를 나눠 쓴다. 한 탭이 계정을 바꾸면, 앞 계정의 화면을 띄운 다른 탭도 새 계정의 쿠키로 요청한다.
++쿠키만 보면 둘을 가릴 수 없으므로, 요청은 어느 계정의 화면에서 왔는지를 주소의 쿼리로 밝힐 수 있다.
++
++- **계약은 `packages/shared`에 있다.** 이름은 `ACCOUNT_PARAM`(`account`), 값은 `accountTag(userId)`(사용자 id의 끝 8자리)다.
++  id를 그대로 싣지 않는 것은 주소가 ALB 액세스 로그에 남기 때문이다. 비밀이 아니라 표시이고, 위조 요청은 전처럼 Origin 검사가 막는다.
++- **밝힌 값이 세션의 사용자와 다르면 처리기에 닿기 전에 거절한다.** 답은 409 `ACCOUNT_CHANGED`다. 빈 값은 "아는 계정이 없다"는 뜻이라 언제나 거절한다.
++- **밝히지 않은 요청은 전처럼 처리한다.** 네이티브 클라이언트는 토큰을 스스로 들고 있어 다른 탭이 바꿀 수 없고, 이미 열려 있던 옛 웹은 이 값을 모른다.
++- **보는 곳은 둘이다.** `protectedProcedure`와 `/sync/events`가 `isMeantForAnotherAccount`(`modules/auth/token.ts`)를 함께 쓴다.
++  세션이 없으면 401, 확인하지 못하면 503이 먼저다.
++  `protectedProcedure`로 만든 프로시저는 저절로 걸리지만, `requireAuth`를 쓰는 새 HTTP 경로는 처리기에서 이 함수를 직접 불러야 한다.
++- **보지 않는 프로시저는 여섯이다.** 공개 조회(`pub.appConfig`), 로그인, 가입, 갱신, 사용자 확인, 로그아웃이다. `account-mismatch.test.ts`가
++  라우터의 모든 프로시저를 불러 이 목록을 고정한다. 로그아웃은 "이 브라우저에서 나가기"이고 브라우저의 세션은 하나라 막지 않는다.
++  "모든 기기에서 로그아웃"은 다른 기기까지 끊으므로 막는다.
++- **SSE는 200으로 `account-changed` 이벤트 하나를 보내고 닫는다.** `EventSource`는 실패한 응답의 상태 코드를 알려 주지 않기 때문이다.
++  연결 자리를 잡기 전에 답한다. `EventSource`는 닫히면 스스로 다시 붙으므로, 이 이벤트를 받은 쪽이 닫아야 한다.
++- **이미 열린 SSE는 연 계정의 변경만 알린다.** 앞 세션이 로그아웃으로 끝났으면 다음 핑(25초)에 닫히고, 살아 있으면 최대 수명(기본 15분)에 닫힌다.
++  다시 붙을 때 새 쿠키와 견준다.
++
++**웹은 화면의 계정을 밝히고, 거절되면 화면을 새로 연다(T297).**
++
++- **계정 없이 부를 수 있는 것은 넷뿐이다.** `createTrpc`는 사용자 확인, 로그인, 가입, 로그아웃만 `sessionRpc`로 내주고, 나머지는 `rpcFor(userId)`를
++  거쳐야 부를 수 있다. 그래서 업무 요청과 비밀번호 변경, 모든 기기에서 로그아웃, 계정 삭제가 계정을 빠뜨리면 컴파일되지 않는다. SSE도 `userId`가 필수다.
++  아는 계정이 없으면 빈 값을 밝혀 거절된다. 갱신은 계정을 밝히지 않는다.
++- **거절을 아는 곳은 셋이고 하는 일은 `reopenPage` 하나다.** tRPC의 409 `ACCOUNT_CHANGED`, SSE의 `account-changed`, 사용자 확인의 답이 아는 계정과 다른 때다.
++  답이 "없음"이거나 처음 안 계정이면 새로 열지 않는다. SSE는 알리기 전에 스스로 닫는다.
++- **상태를 비우지 않고 문서를 새로 연다.** 앞 계정의 상태는 업무 캐시, 집계, 인증 캐시, 폼에 흩어져 있어, 하나씩 비우면 새 상태가 생길 때마다 빠뜨릴 수 있다.
++  새 문서는 [새로 연 화면의 확인](#새로-연-화면의-확인--서버는-없음을-단정하지-않는다-t292)으로 지금 쿠키의 계정을 찾는다.
++- **거절된 읽기는 스스로 다시 시도하지 않는다.** 변경 피드와 집계의 재시도도 거절될 뿐이고, 그때마다 새로 열면 여는 중인 문서 요청이 끊겨 처음부터 시작된다.
++  "이미 여는 중"이라고 기억해 두지는 않는다. 여는 중에 뒤로 가기를 누르면 브라우저가 새로 열기를 취소해, 기억이 남은 화면은 다시 열리지 않는다.
++  기억하지 않으므로 다음 거절이 다시 연다.
++- **쓰던 글은 사라진다.** 앞 계정이 쓴 글을 뒤 계정의 화면에 옮기지 않는다. 까닭을 알리는 문구도 없다.
++
+ ## 근거 출처
+ 
+ - TanStack Start 공식 문서 (authentication-overview.md, authentication.md, middleware.md, server-functions.md)
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index a20e73f..88c1b85 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -84,9 +84,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   읽어야 한다. 인사이트 화면은 프로젝트 원본을 읽은 뒤 인사이트를 부른다. 프로젝트 집계는 요청 함수가 프로젝트
+   원본 준비(`projects.preload()`, 커서 생성)를 기다린 뒤 읽는다. SSR도 같은 순서라, 함께 싣는 커서 뒤의 변경은
+   브라우저가 델타로 받는다.
+-- 두 집계의 무효화는 진행 중인 요청을 먼저 취소한다(`cancelQueries` 뒤 `invalidateQueries`). TanStack은 데이터가
+-  있는 Query의 진행 중 요청만 재조회 때 취소하고, 처음 불러오는 중인 요청은 그대로 받아 오래됨 표시를 지운다.
+-  그 요청은 변경 전 집계일 수 있으므로, 무효화 뒤에 보이는 결과는 무효화 뒤에 시작한 요청의 것이어야 한다.
++- 두 집계는 **한 번에 하나만 읽는다**(`aggregate-reads.ts`, T298). 읽는 중에 무효화되면 취소하지 않고, 끝난 뒤 그 결과를 버리고
++  한 번 더 읽는다. 그사이 몇 번이 바뀌었어도 한 번이다. 읽는 중이 아니면 바로 읽는다. 그래서 무효화 뒤에 보이는 결과는
++  언제나 무효화 뒤에 시작한 요청의 것이다. 브라우저가 취소한 요청도 BFF는 끝까지 처리하므로, 바뀔 때마다 취소하고 새로 읽으면
++  답이 느릴수록 요청이 쌓인다.
+ - 두 집계는 **보여 줄 값이 이미 있는 다시 읽기만** 실패하면 될 때까지 다시 시도한다(`aggregate-retry.ts`의 `retryRefetch`, T285).
+   무효화가 바뀜을 알리는 것은 한 번뿐이라, 그 다시 읽기가 실패한 채로 끝나면 옛 값이 남기 때문이다. 다시 시도하는 동안
+   Query는 `success`로 남아 읽어 둔 값을 보인다. 처음 읽기는 다시 시도하지 않고 바로 오류를 보인다.
+@@ -131,6 +132,7 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   무작위로 고른 시간 뒤 재시도한다(지수 백오프 + 전체 지터). 동기화가 성공하거나 원본이 모두 정리되면
+   남은 재시도를 취소하고 상한을 3초로 되돌린다.
+   `syncError`는 다음 동기화 성공이나 원본 정리 시 지운다.
++  계정이 바뀌어 거절된 것(`ACCOUNT_CHANGED`)은 델타도 집계도 스스로 다시 시도하지 않는다(T297).
+   DB 0.9는 `ready` 이후 컬렉션을 오류 상태로 두면 쓰기가 막히므로 컬렉션 status로 표현하지 않는다.
+ - BFF로 가는 요청은 모두 `app/trpc.ts`의 `fetchBff`를 지나고, 저마다 30초(`BFF_REQUEST_TIMEOUT_MS`) 안에 본문까지
+   받지 못하면 실패한다. 상한이 없으면 답 없는 요청 하나가 한 줄로 도는 범위 읽기와 델타, 다른 탭의 세션 갱신을 막고
+@@ -142,6 +144,8 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   Context로 공급하는 것만으로 연결을 유지하지 않는다.
+ - 로그아웃·세션 상실·사용자 변경은 AbortController로 이전 요청·대기 액션을 차단하고,
+   DB와 Query를 명시적으로 비운다. GC는 보안 경계를 대체하지 않는다.
++- 다른 탭이 계정을 바꾼 것을 알게 되면 캐시를 골라 비우지 않고 문서를 새로 연다
++  ([어느 계정의 요청인가](../authentication-architecture.md#어느-계정의-요청인가-t296)).
+ 
+ ## UI 경계와 컬렉션 내부 Query
+ 
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index 4a0221e..da9e235 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -43,7 +43,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 
+ | `entities/task/context.tsx` | 서버 조회와 변경 명령만 별도로 공급 |
+ | `features/*/*-store.tsx` | 페이지 UI Atom의 생성·공급 |
+ | `features/sync/sync-error-notice.tsx` | 첫 로드 이후 동기화 실패 안내 (`useTaskSyncError`) |
+-| `app/trpc.ts`, `app/task-events.ts` | 기존 인증을 통한 tRPC·SSE 전송 |
++| `app/trpc.ts`, `app/task-events.ts` | 기존 인증을 통한 tRPC·SSE 전송. 업무와 계정 보호 요청은 화면의 계정을 밝힌다(T297) |
+ | `router.tsx`, `routes/_app` | 포트 주입·인증 경계·SSR 복원 |
+ 
+ 페이지 Context에는 안정적인 Atom 객체를 넣는다. DB 데이터는 페이지 Atom에 복제하지
+@@ -59,7 +59,7 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ - `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+ - `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어난 행은 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+ - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+-- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
++- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
+ - `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 화면의 집계가 SSR로 받은 값으로 되돌아갔다 사라진다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+ - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 7aad980..8d5c351 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -79,7 +79,7 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 
+ - 세션 확인(`auth.getCurrentUser`)과 `pub.*`, SSE, `/health`, `/ready`는 차례를 서지 않는다. 요청마다 하는 세션 유효성 확인도 차례보다 먼저 한다.
+   - Redis가 있으면 이 확인은 풀을 채우지 않는다. 조회 590개가 몰려도 열린 연결은 4~8개였다(캐시가 비었을 때도 같다).
+   - Redis가 없으면(`BFF_SINGLE_INSTANCE=true`나 개발 환경) 요청마다 `refresh_tokens`를 읽는다(`isSessionLive`). 몰리면 풀 열이 다 차지만 짧은 조회라 곧 빈다.
+-- 클라이언트가 끊은 조회도 차례가 오면 끝까지 돈다. 같은 사용자의 다음 조회는 그 뒤에 선다. 웹은 저장할 때마다 보고 있는 집계를 끊고 다시 읽으므로, 잇따라 저장하면 끊긴 조회가 줄에 쌓인다.
++- 클라이언트가 끊은 조회도 차례가 오면 끝까지 돈다. 같은 사용자의 다음 조회는 그 뒤에 선다. 웹은 읽는 중인 집계를 끊지 않고 끝난 뒤 한 번 더 읽으므로(T298), 잇따라 저장해도 집계가 줄에 쌓이지 않는다.
+ - 줄은 Pod마다 있다. Pod가 열이면 한 사용자가 모두 스물까지 함께 돌린다.
+ 
+ 조회 하나는 차례(10초), 풀의 연결(5초), 자기 문장(10초)을 합쳐 기본값에서 25초까지 걸린다. 웹의 요청 상한(30초) 안이지만 종료 때 요청을 기다리는 상한(20초)은 넘을 수 있다. 문장이 여럿인 조회는 문장마다 상한이 있어 더 길 수 있다.
+diff --git a/docs/operations/deployment.md b/docs/operations/deployment.md
+index cd9371f..e0fe53f 100644
+--- a/docs/operations/deployment.md
++++ b/docs/operations/deployment.md
+@@ -565,6 +565,8 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 
+ - **담기는 것**: 요청마다 클라이언트 IP·포트, 요청 줄, User-Agent, 응답 코드, 분류(`classification`, `classification_reason`)가
+   남는다. AWS 문서는 요청 줄에 클라이언트가 보낸 URL을 그대로 남긴다고 적으므로, GET URL에 실리는 tRPC query 입력(id·날짜 범위·커서)도
+   담긴다고 보고 다룬다. 필드 목록에 쿠키·요청 본문 필드는 없다.
++  요청이 어느 계정의 화면에서 왔는지 밝히면(`?account=`, T296) 그 사용자 id의 끝 8자리도 담긴다. 이것만으로는 누구인지 알 수 없지만,
++  DB나 컨테이너 로그의 `userId`와 이을 수 있으므로 익명 값으로 다루지 않는다.
+ - **한계**: ELB는 로그를 best-effort로 남긴다 — 모든 요청의 완전한 기록이 아니다. 막힌 요청 수 자체는 지표
+   `DesyncMitigationMode_NonCompliant_Request_Count`로 본다. 버킷 정책이나 수명 규칙을 바꿀 권한이 있는 주체(Terraform 실행 주체,
+   관리자, 루트)는 거부 문장을 지우거나 만료 일수를 줄여 로그를 일찍 지울 수 있다(거부는 수명 규칙 만료를 막지 않는다). 그 변경은
+diff --git a/docs/tasks/T296-reject-other-account.md b/docs/tasks/T296-reject-other-account.md
+new file mode 100644
+index 0000000..c4ec1f6
+--- /dev/null
++++ b/docs/tasks/T296-reject-other-account.md
+@@ -0,0 +1,137 @@
++# T296 — 다른 계정의 것이라고 밝힌 요청을 거절한다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-23
++- 완료: 2026-12-23
++
++## 배경
++
++한 브라우저의 탭은 쿠키를 나눠 쓴다. 한 탭이 계정을 바꾸면 다른 탭은 앞 계정의 화면을 띄운 채 새 계정의 쿠키로 요청한다. BFF는 쿠키만 보므로 누구의 화면에서 온 요청인지 모른다.
++
++설계가 main(a87aba0)에서 실제 Chrome으로 쟀다([CI](https://github.com/load28/tooday/actions/runs/51350861276)). 웹과 API의 호스트가 같을 때와 다를 때가 같았다.
++
++| 앞 계정의 화면에서 한 일 | 전 |
++| --- | --- |
++| 쓰던 업무를 저장 | 뒤 계정에 저장된다 |
++| 액세스 토큰이 만료된 뒤 저장 | 갱신까지 뒤 계정으로 하고 뒤 계정에 저장된다 |
++| 설정에서 "모든 기기에서 로그아웃" | 뒤 계정의 모든 기기가 로그아웃된다 |
++
++## 작업 내용
++
++**요청이 어느 계정의 화면에서 왔는지를 주소로 밝히면, BFF가 세션의 사용자와 견줘 다르면 처리하지 않고 거절한다.**
++
++이 PR은 계약과 BFF다. **웹이 계정을 밝히기 전(T297)에는 아무것도 달라지지 않는다.**
++
++- **계약(`packages/shared`):** `ACCOUNT_PARAM`(`account`), `accountTag(userId)`(id의 끝 8자리), 오류 코드 `ACCOUNT_CHANGED`, SSE 이벤트 `SYNC_ACCOUNT_CHANGED_EVENT`(`account-changed`).
++- **tRPC:** `protectedProcedure`가 처리기 앞에서 409 `ACCOUNT_CHANGED`로 거절한다. 새 프로시저도 여기로 만들면 따로 넣지 않아도 걸린다.
++- **SSE:** `/sync/events`는 연결 자리를 잡기 전에 200으로 `account-changed` 하나를 보내고 닫는다. `EventSource`는 실패한 응답의 상태 코드를 알려 주지 않는다. 한도 초과를 200 스트림으로 알리는 것(T051)과 같은 모양이다.
++- 둘은 `modules/auth/token.ts`의 `isMeantForAnotherAccount`를 함께 쓴다.
++
++409는 [RFC 9110 15.5.10](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.10)의 "자원의 지금 상태와 부딪침"이다. 401이면 웹이 갱신을 부르고, 412는 웹이 커서 만료로 읽고, 5xx는 웹이 생성을 다시 보낸다.
++
++### 막지 않는 프로시저
++
++여섯이다. 라우터의 모든 프로시저를 부르는 테스트가 이 목록을 고정한다.
++
++| 프로시저 | 까닭 |
++| --- | --- |
++| `auth.getCurrentUser` | 프로필을 읽지만 "지금 누구인가"를 묻는 요청이다. 막으면 웹이 계정이 바뀐 것을 확인할 수 없다 |
++| `auth.login`, `auth.signup`, `auth.refresh` | 세션을 열거나 잇는다. 업무 자료에 닿지 않는다 |
++| `auth.logout` | "이 브라우저에서 나가기"이고 브라우저의 세션은 하나다. 막으면 나갔다고 믿은 사람 뒤에 뒤 계정이 열린 채 남는다 |
++| `pub.appConfig` | 누구에게나 같은 답이다 |
++
++### 이미 열린 SSE
++
++이 PR은 열린 스트림을 바꾸지 않는다. 스트림은 연 계정의 변경만 알리므로 뒤 계정의 신호는 오지 않는다(테스트로 고정). 앞 세션이 로그아웃으로 끝났으면 다음 핑(25초)에 닫히고, 로그아웃 없이 다른 계정으로 로그인해 앞 세션이 살아 있으면 최대 수명(기본 15분)에 닫힌다. 다시 붙을 때 새 쿠키와 견줘 `account-changed`를 받는다. 닫히는 때는 이미 있던 규칙이고 코드로 확인했다.
++
++그동안 앞 계정의 신호를 받은 화면이 계정을 밝히고 읽는 델타는 tRPC에서 409로 거절된다.
++
++### 설계의 시안과 다른 점
++
++코드는 시안 그대로다. 테스트에 다음을 더했다.
++
++- 라우터의 모든 프로시저를 부르는 것. 시안은 조회 둘과 쓰기 둘만 봐서 `changePassword`나 `task.update`가 빠져도 통과한다.
++- 세션을 확인하지 못하면 계정이 달라도 503인 것(T293의 순서). SSE의 401과 503도 본다.
++- SSE의 거절이 연결 자리를 쓰지 않는 것과, 열린 SSE가 연 계정의 변경만 알리는 것.
++- 거절을 쿠키와 `Origin`으로 보내는 것(리뷰 R1). 지키려는 것이 쿠키를 나눠 쓰는 브라우저인데 시안과 처음 구현의 요청은 모두 Bearer였다. 네이티브의 Bearer 요청은 저장의 거절과 "밝히지 않으면 전과 같다"에 남겼다.
++- SSE의 빈 값(리뷰 S1)과, 조회를 읽기 차례보다 먼저 거절하는 것(리뷰 S2). 차례 뒤로 밀리면 바쁜 계정에서 409 대신 503이 될 수 있다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 새 요청 헤더 | 조회마다 CORS 사전 요청이 붙는다. 헤더를 허용하지 않는 옛 BFF에 새 웹이 닿으면 모든 요청이 막힌다. `EventSource`는 헤더를 못 싣는다 |
++| id를 그대로 싣기 | ALB 액세스 로그에 남는다. UUIDv7의 앞부분은 만든 때라 가입 시각까지 드러난다 |
++| 해시를 싣기 | DB를 가진 사람이 이을 수 있는 것은 같고, 브라우저의 해시 함수는 비동기에 보안 문맥에서만 된다 |
++| 세션 번호를 싣기 | 같은 사람이 다시 로그인해도 거절된다. 웹은 httpOnly 토큰 안의 값을 모른다 |
++| 응답에 사용자를 싣고 웹이 견주기 | 저장된 뒤에 안다 |
++| 탭 사이의 알림만 쓰기 | 이미 나간 요청과 얼어 있던 탭을 못 막는다 |
++
++## 확인한 것
++
++작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다([검사와 변이](https://github.com/load28/tooday/actions/runs/51353293812), [리뷰를 반영한 뒤](https://github.com/load28/tooday/actions/runs/51355506917)).
++
++- 타입 검사, Biome, 의존 규칙, shared 65개, 웹 532개가 통과했다. BFF 전체는 PR의 CI에서 본다.
++- 새 테스트 파일은 변이를 재기 전과 뒤에 모두 열여섯 번 돌려 모두 통과했다.
++- **변이 28개를 모두 잡았다.** 처음 스물하나와, 리뷰에서 살아남은 다섯에 둘을 더한 일곱이다.
++  - 절반만 고친 것: 조회만, 쓰기만, tRPC만, 비밀번호 변경이나 모든 기기 로그아웃, 계정 삭제, 업무 수정, 프로젝트 조회 하나가 빠진 것.
++  - 순서: tRPC나 SSE가 세션보다 계정을 먼저 봄, 확인하지 못한 세션만 계정을 먼저 봄, SSE가 자리를 잡은 뒤에 거절.
++  - 리뷰 뒤에 더한 것: 쿠키 요청을 견주지 않음(통째로, 네이티브일 때만 견줌, tRPC만, SSE만), Bearer 요청을 견주지 않음, SSE만 빈 값을 통과시킴, 조회의 거절이 읽기 차례 뒤로 밀림.
++  - 그 밖에: 거절하지 않음, 밝히지 않아도 거절, 빈 값을 밝히지 않은 것으로 봄, 401로 답함, 로그아웃도 막음, 신호 이름이 틀림, 열린 SSE가 모두의 변경을 알림, id를 통째로나 앞자리로 실음.
++
++설계의 시안과 함께 잰 것(다시 재지 않았다): T297의 시안을 붙인 실제 Chrome에서 위 표의 셋이 모두 409로 끝나고 뒤 계정의 자료는 그대로였다. 새 웹과 옛 BFF, 옛 웹과 새 BFF는 전과 같았다.
++
++## 한계
++
++- 밝히지 않은 요청은 전처럼 처리한다. 열려 있던 옛 웹의 탭은 새로 열 때까지 전과 같다. 옛 웹이 사라진 뒤 "쿠키로 인증했는데 밝히지 않은 요청"을 거절하는 축소는 따로 한다.
++- 두 계정의 끝 8자리가 우연히 같으면 가리지 못한다. 무작위 32비트라 한 쌍에 43억분의 1이다.
++- 끝 8자리는 ALB 액세스 로그에 92일 남는다. DB나 컨테이너 로그의 `userId`를 가진 사람은 이을 수 있다. BFF의 요청 로그는 경로만 남기므로 여기에는 남지 않는다.
++- 거절한 요청도 지금 세션의 사용자 몫으로 요청 한도를 센다.
++- `account-changed`를 받고 스트림을 닫지 않는 클라이언트는 `EventSource`가 스스로 다시 붙기를 되풀이한다. 계정을 밝히는 쪽이 닫는 것까지가 계약이다.
++- 실제 ALB와 S3 로그, Safari와 Firefox, 네이티브 WebView로는 재지 않았다.
++
++## 배포와 되돌리기
++
++웹과 BFF의 순서를 가리지 않는다. 계약을 이 PR이 더하므로 머지는 T297보다 먼저다. 되돌리면 전의 동작으로 돌아간다. 저장된 데이터는 바뀌지 않는다.
++
++## 완료 기준
++
++- [x] 다른 계정을 밝힌 조회와 쓰기는 409 `ACCOUNT_CHANGED`이고 저장되지 않으며 자료가 실리지 않는다
++- [x] 라우터의 프로시저 가운데 거절하지 않는 것은 위 여섯뿐이다
++- [x] 빈 값도 거절해 "모든 기기에서 로그아웃"이 다른 계정에 닿지 않는다(SSE도 빈 값을 거절한다)
++- [x] 쿠키로 온 요청과 Bearer로 온 요청을 모두 거절한다
++- [x] 조회는 읽기 차례를 기다리지 않고 거절한다
++- [x] 같은 계정을 밝히거나 밝히지 않은 요청과 로그아웃은 전과 같다
++- [x] 세션이 없으면 401, 확인하지 못하면 503이 계정보다 먼저다(tRPC와 SSE)
++- [x] SSE는 `account-changed`만 보내고 닫으며 연결 자리를 쓰지 않는다
++- [x] 임시 파일을 지웠다(PR의 CI 결과는 PR에서 확인한다)
++
++## 대화 기록
++
++> **사용자**: 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 저장소의 99회차 T296(다른 계정의 것이라고 밝힌 요청을 거절한다, BFF)을 개발해 주세요. PR을 열고 CI 결과를 알린 뒤 멈춥니다. [중략]
++>
++> - 사용자의 자료를 읽거나 바꾸는 프로시저가 정말 모두 protectedProcedure를 지나는지.
++> - 저장소 장애(503)와 세션 없음(401)의 순서가 #310의 동작 그대로인지.
++> - 이미 열려 있는 SSE가 계정이 바뀐 뒤 어떻게 되는지. [중략]
++
++> **Claude(개발)**: T296 **설계 동의**합니다. 최신 main(a87aba0)과 대조했고 바로 구현합니다.
++>
++> - **프로시저:** `task.*` 전부와 비밀번호 변경, 모든 기기 로그아웃, 계정 삭제가 `protectedProcedure`입니다. 거치지 않는 것은 로그인, 가입, 갱신, 로그아웃, 사용자 확인, 공개 설정 여섯입니다. 사용자 확인은 프로필을 읽지만 "지금 누구인가"를 묻는 요청이라 막지 않는 것이 맞습니다.
++> - **401과 503:** 세션을 먼저 보고 계정은 그 뒤에 보므로 #310의 순서 그대로입니다.
++> - **이미 열린 SSE:** 연 사람의 신호만 계속 받고, 뒤 계정의 신호는 오지 않습니다. 앞 세션이 끝났으면 다음 핑(25초)에, 아니면 최대 수명(15분)에 닫히고, 다시 붙을 때 `account-changed`를 받습니다.
++>
++> 테스트 둘을 시안에 더합니다. 하나는 라우터의 모든 프로시저를 돌며 위 여섯만 지나가는지 보는 것이고, 다른 하나는 세션을 확인하지 못하면 계정이 달라도 503인지 보는 것입니다. `packages/shared`의 이름과 값은 설계 그대로입니다.
++
++> **Claude(코디네이터, 리뷰를 전달)**: #312 리뷰 결과입니다. 아키텍처 대조는 통과했고, 제품 코드에는 고칠 것이 없습니다. 테스트 하나를 고쳐야 머지합니다. [중략]
++>
++> - R1 (고쳐야 머지): 새 테스트가 Bearer로만 요청해, 쿠키를 쓰는 브라우저에서만 보호가 사라지는 변이 셋을 못 잡습니다. 거절을 보는 테스트를 쿠키와 Origin으로 보내 주세요. [중략] 네이티브 방식이 전과 같다는 테스트는 남겨 주세요.
++> - S1 (제안): SSE에 빈 값을 보내는 테스트.
++> - S2 (제안): 조회의 거절이 읽기 차례를 기다린 뒤로 밀려도 테스트가 못 잡음.
++> - S3 (제안): requireAuth로 만드는 새 경로는 저절로 걸리지 않으니 인증 문서에 한 줄. [중략]
++
++## 작업 로그
++
++- 2026-12-23: 계약과 BFF의 거절을 더하고 구조 문서와 운영 문서를 고쳤다. 타입 검사, Biome, 의존 규칙, 테스트, 변이를 CI에서 재고 임시 커밋을 되돌렸다.
++- 2026-12-23: 리뷰를 반영했다. 테스트의 요청을 쿠키와 `Origin`으로 보내고, SSE의 빈 값과 읽기 차례 앞의 거절을 더했다. `requireAuth`를 쓰는 새 경로의 규칙을 구조 문서에 적었다. 변이를 다시 재고 임시 커밋을 되돌렸다.
+diff --git a/docs/tasks/T297-state-the-account.md b/docs/tasks/T297-state-the-account.md
+new file mode 100644
+index 0000000..bb91993
+--- /dev/null
++++ b/docs/tasks/T297-state-the-account.md
+@@ -0,0 +1,148 @@
++# T297 — 열린 탭은 자기 계정을 밝히고, 거절되면 새로 연다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-23
++- 완료: 2026-12-23
++
++## 배경
++
++한 브라우저의 탭은 쿠키를 나눠 쓴다. 다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장이 뒤 계정에 들어가고, "모든 기기에서 로그아웃"이 뒤 계정을 끊는다. 실측은 [T296](T296-reject-other-account.md)의 표에 있다. T296이 BFF에 거절할 길을 냈고, 이 PR이 웹에서 계정을 밝혀 실제로 막는다.
++
++## 작업 내용
++
++**웹은 화면의 계정을 아는 채로만 자료를 요청하고, 다른 계정이라고 거절되면 문서를 새로 연다.**
++
++```ts
++interface TrpcContext {
++  sessionRpc: Pick<BffClient['auth'], 'getCurrentUser' | 'login' | 'signup' | 'logout'>;
++  rpcFor(userId: string): BffClient;
++  onSessionLost(…); onAccountChanged(…);
++}
++```
++
++- **빠뜨리면 컴파일되지 않는다.** 계정 없이 부를 수 있는 것은 위 넷뿐이다. `task.*`와 비밀번호 변경, 모든 기기에서 로그아웃, 계정 삭제는 `rpcFor(userId)`를 거쳐야 부를 수 있다. SSE도 `userId`가 필수다. 아는 계정이 없으면 빈 값을 밝혀 거절된다.
++- **거절을 아는 곳은 셋이고 하는 일은 `reopenPage` 하나다.** tRPC의 409 `ACCOUNT_CHANGED`, SSE의 `account-changed`, 사용자 확인의 답이 아는 계정과 다른 때다. 답이 "없음"이거나 처음 안 계정이면 새로 열지 않는다.
++- **SSE는 알리기 전에 닫는다.** 닫지 않으면 `EventSource`가 스스로 다시 붙는다(T296의 계약).
++- **상태를 하나씩 비우지 않고 새로 연다.** 앞 계정의 상태는 업무 캐시, 집계, 인증 캐시, 폼에 흩어져 있다. 새 문서는 이미 있는 첫 화면의 확인(T292)으로 지금 쿠키의 계정을 찾는다.
++- **거절된 읽기는 스스로 다시 시도하지 않는다**(변경 피드와 집계). 다음 신호나 누르기에는 다시 요청한다.
++- `scripts/chrome.ts`: 글자 넣기를 더하고, 못 누르는 단추는 누르지 않게 하고, bfcache를 끈다(아래).
++
++### 쓰던 글이 사라진다
++
++이 PR의 가장 큰 대가다. 설계가 실제 Chrome에서 업무 제목을 쓰던 탭으로 견줬다([CI](https://github.com/load28/tooday/actions/runs/51352787268), 호스트가 다를 때).
++
++| 다른 탭에서 한 일 | 쓰던 탭에서 | 전 | 후 |
++| --- | --- | --- | --- |
++| 로그아웃만 | 저장을 누름 | 로그인 화면으로 간다. 글이 사라진다 | 같다 |
++| 로그아웃만 | 가만히 둠 | 27초 뒤 로그인 화면. 글이 사라진다 | 26초 뒤, 같다 |
++| 계정을 바꿈 | 저장을 누름 | **뒤 계정에 저장된다** | 새로 열린다. **글이 사라진다** |
++| 계정을 바꿈 | 가만히 둠 | 글이 남는다(41초까지 봤다) | 29초 뒤 새로 열린다. **글이 사라진다** |
++
++- 화면은 아무 말 없이 뒤 계정의 빈 폼으로 바뀐다. 뒤 계정이라는 것은 자료와 설정의 이메일로만 알 수 있다.
++- 전에 글이 남은 것은 뒤 계정에 저장될 수 있는 채로 남은 것이다. 남의 계정에 들어가는 것보다 사라지는 쪽을 골랐다.
++- 글을 옮겨 주지 않는다. 앞 계정이 쓴 것을 뒤 계정의 화면에 채우는 일이라 막으려던 것과 같다. 알리는 문구는 화면이 바뀌므로 이 PR의 범위가 아니다.
++
++### 새로 열기가 되풀이되지 않는 까닭
++
++| 경우 | 무엇이 막나 | 잰 것(실제 Chrome) |
++| --- | --- | --- |
++| 새 문서가 늦게 온다 | 거절된 읽기가 스스로 다시 시도하지 않는다 | 문서가 12초 걸리게 했을 때 문서 요청 하나, 12.1초에 열렸다 |
++| 여러 요청이 잇달아 거절된다 | 뒤의 새로 열기는 여는 중인 문서 요청을 끊고 갈아 끼운다. 새 문서가 오면 앞 문서의 요청은 모두 사라진다 | 2초 사이를 두고 둘이 거절되자 문서 요청은 둘, 열린 문서는 하나 |
++| 새로 연 뒤 | 새 문서는 지금 쿠키로 계정을 다시 찾는다. 사용자 확인과 업무 요청이 같은 액세스 토큰을 읽으므로 서로 다른 계정을 답하지 않는다 | 저장, 모든 기기 로그아웃, 뒤로 가기 모두 문서 요청 하나로 끝났다 |
++
++새 문서에서도 거절되려면 여는 사이 쿠키가 또 바뀌어야 한다. 그때는 한 번 더 열려 마지막 계정에 닿는다.
++
++### 설계의 시안과 다른 점
++
++- **재시도를 멈췄다.** 시안은 거절될 때마다 새로 열기를 불렀다. 문서가 12초 걸리게 하고 앞 계정이 휴대폰에서 업무를 더하면, 변경 피드의 재시도가 거절될 때마다 여는 중인 문서 요청이 끊겨 15~23초가 걸렸다(네 번, [CI](https://github.com/load28/tooday/actions/runs/51357945190)).
++- **"이미 여는 중"이라고 기억하는 방법은 버렸다.** 위의 12초는 지켜졌지만, 여는 중에 뒤로 가기나 멈춤을 누르면 Chrome이 새로 열기를 취소하고 기억만 남았다([CI](https://github.com/load28/tooday/actions/runs/51359821380)). 그 화면은 저장이 모두 거절되는데 다시 열리지 않는다.
++- 테스트를 더했다: SSE의 쿠키, 갱신 뒤 다시 보내는 요청의 계정, 로그인과 가입 직후, SSR 요청 둘이 섞이지 않는 것, 서버가 그린 화면을 이어받은 업무 캐시, 재시도를 멈추는 것.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 로그인 화면으로 보내기 | 뒤 계정이 로그인되어 있어 곧바로 앱으로 되돌아온다. 앞 계정의 상태를 하나씩 비워야 하는 것도 그대로다 |
++| 화면은 두고 오류만 보이기 | 앞 계정의 자료를 계속 보여 주고, 다시 눌러도 계속 실패한다 |
++| 요청마다 인자로 계정을 넘기기 | 부르는 곳마다 실어야 하고 하나가 빠져도 컴파일된다 |
++| 탭 사이의 알림(BroadcastChannel)을 더하기 | 이미 나간 요청과 얼어 있던 탭에는 이 방식이 어차피 필요하다 |
++
++### Chrome 테스트에서 bfcache를 끈 까닭
++
++장면을 하나 더하자 그다음 테스트가 0.2초에서 32~59초로 늘었다(설계의 측정). Chrome은 떠난 페이지를 뒤로 가기용으로 얼려 두는데 그 페이지의 SSE 연결도 남고, 테스트의 HTTP/1.1은 한 호스트에 연결이 여섯까지다. 한 탭에서 페이지를 여러 번 여는 테스트의 조건 탓이라 끈다([CI](https://github.com/load28/tooday/actions/runs/51353951256)).
++
++이 때문에 가려지는 것이 없는지, bfcache를 켜고 따로 쟀다. 앞 계정의 화면을 얼려 두고 계정을 바꾼 뒤 뒤로 가기를 누르면 쓰던 제목까지 그대로 되살아난다. 거기서 저장을 누르면 409로 거절되고, 뒤 계정의 업무는 비어 있고, 한 번 새로 열린다. 이 장면은 저장소의 테스트에는 없다.
++
++## 확인한 것
++
++작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다([마지막 실행](https://github.com/load28/tooday/actions/runs/51360580437)).
++
++- 타입 검사, Biome, 의존 규칙, shared 65개, 웹 553개가 통과했다.
++- 실제 Chrome 테스트 스물둘이 통과했다(두 번, 웹 빌드를 포함해 19초와 11초).
++- **변이 스물아홉을 모두 잡았다.** 계정을 빠뜨린 것(통째로, SSE만, 갱신 뒤 다시 보낼 때만, 명령 셋 가운데 하나만, 이어받은 캐시만), SSR 요청이 값을 나눠 쓴 것, SSE와 다시 보내는 요청이 쿠키를 싣지 않은 것, 거절을 듣지 않거나 로그인 화면으로 보낸 것, "없음"이나 처음 안 계정에도 새로 연 것, 거절된 뒤에도 다시 시도한 것(변경 피드만, 집계만)이 들어 있다.
++- 실제 Chrome으로 호스트가 같을 때와 다를 때를 따로 쟀다. 두 구성의 결과는 뒤로 가기 말고는 같았다. 뒤로 가기는 같을 때 다시 열렸고, 다를 때 요청이 없어 남았다.
++
++  | 한 일 | 결과 |
++  | --- | --- |
++  | 같은 사람이 다른 탭에서 로그아웃하고 다시 로그인한 뒤 저장 | 쓰던 화면 그대로 저장된다. 거절 0, 새로 열기 0 |
++  | 화면에서 가입하고, 로그인하기 | 거절 0, 새로 열기 0 |
++  | 계정이 바뀐 뒤 설정에서 "모든 기기에서 로그아웃" | 409. 뒤 계정은 로그인된 채이고 설정이 뒤 계정으로 다시 열린다 |
++  | 새로 여는 중에 앱 안에서 다른 화면으로 옮김 | 새로 열기는 이어지고 끝난다. 옮긴 화면의 요청이 거절되면 그 화면으로 다시 연다 |
++  | 새로 여는 중에 뒤로 가기 | 새로 열기가 취소된다. 그 뒤 요청이 나가면 거절되고 다시 열린다. 이미 받아 둔 화면으로 옮겨 요청이 없던 때는 10초가 지나도 앞 계정의 화면이 남았다 |
++  | 새로 여는 중에 멈춤(`window.stop`) | 새로 열기가 취소되지만 바로 다시 열린다. 더해진 409가 없어, 함께 끊긴 SSE가 다시 붙으며 `account-changed`를 받은 것으로 본다 |
++
++- SSR의 업무 요청도 그 요청의 사용자를 밝힌다. 클라이언트는 요청마다 만드는 라우터가 갖고, 모듈에 남는 값은 없다. 두 라우터를 섞어 부르는 테스트로 고정했다.
++- #309의 "새로 열어도 로그인 유지"와 "모든 기기에서 로그아웃 뒤 로그인 화면"은 있던 테스트가 그대로 통과한다. `session-lost.test.ts`에서 달라진 기대는 계정이 바뀐 것을 알게 되면 새로 연다는 한 줄뿐이다.
++
++설계의 시안으로 잰 것(다시 재지 않았다): 새 웹과 옛 BFF, 옛 웹과 새 BFF는 전과 같았고, 조회의 사전 요청은 늘지 않았다.
++
++## 한계
++
++- **가만히 둔 탭이 29초쯤 뒤 새로 열리는 것은 앞 계정이 로그아웃했을 때다.** 로그아웃하지 않고 다른 계정으로 로그인했으면 열린 SSE가 최대 수명(기본 15분)까지 간다. 그 전이라도 무엇을 누르거나 읽어 요청이 나가면 거절되고 새로 열린다. 이미 받아 둔 자료만 보는 동안은 앞 계정의 화면이 남는다.
++- 새로 열기가 취소된 화면은 다음 요청이 거절될 때까지 앞 계정의 화면으로 남는다.
++- 다른 탭에서 로그아웃한 것을 알게 된 설정 화면은 아는 계정이 없다. 그 뒤 같은 사람이 다시 로그인했어도, 거기서 누른 명령은 거절되고 새로 열린다. 재지 않고 코드로 봤다.
++- 이 배포 전에 열린 탭은 새로 열 때까지 전과 같다.
++- 답을 기다리던 저장이 있을 때 새로 열리면 그 결과를 화면에서 못 본다.
++- 얼린 페이지가 SSE 연결을 쥐는 것은 전에도 그렇다. 여섯 상한은 HTTP/1.1의 것이고, 운영의 ALB는 HTTP/2라 다르다고 보지만 재지 않았다.
++- Safari, Firefox, React Native WebView, 실제 ALB, 배포 중의 섞인 Pod로는 재지 않았다.
++
++## 배포와 되돌리기
++
++T296 다음에 머지한다. 배포는 웹과 BFF의 순서를 가리지 않는다. 되돌리면 전의 동작으로 돌아가고, 저장된 데이터는 바뀌지 않는다.
++
++## 완료 기준
++
++- [x] 업무 요청, 계정 보호 명령 셋, SSE가 모두 화면의 계정을 밝히고, 모르면 빈 값이라 거절된다
++- [x] 액세스 토큰이 만료돼 다시 보내는 요청도 계정을 밝힌다
++- [x] 거절된 저장은 다시 보내지 않고, 로그인 화면으로 가지 않고, 새로 연다
++- [x] 다시 물은 사용자가 다른 계정일 때만 새로 연다
++- [x] 실제 Chrome에서 앞 계정의 저장이 뒤 계정에 남지 않고, 그 탭이 뒤 계정으로 다시 열린다(호스트가 같을 때와 다를 때)
++- [x] 로그인과 가입 직후, 같은 사람이 다시 로그인한 탭은 새로 열리지 않는다
++- [x] 새 문서가 늦어도 문서 요청이 되풀이되지 않고, 취소돼도 다음 거절이 다시 연다
++- [x] 임시 파일을 지웠다(PR의 CI 결과는 PR에서 확인한다)
++
++## 대화 기록
++
++> **사용자**: 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 저장소의 99회차 T297(열린 탭은 자기 계정을 밝히고, 거절되면 새로 연다, 웹)을 개발해 주세요. PR을 열고 CI 결과를 알린 뒤 멈춥니다. [중략]
++>
++> - 새로 열기가 되풀이될 길이 없는지(답이 늦게 오거나, 여러 요청이 한꺼번에 거절되거나, 새로 연 뒤에도 거절되는 경우).
++> - 같은 사람이 다시 로그인한 탭, 로그인과 가입 직후, #309의 "새로 열어도 로그인 유지"와 "모든 기기에서 로그아웃 뒤 로그인 화면"이 그대로인지.
++> - SSR에서 만든 클라이언트가 계정을 어떻게 싣는지, 사용자 사이에 값이 새지 않는지.
++> - Chrome 테스트에서 bfcache를 끄는 것이 제품의 문제를 가리지 않는지. 뒤로 가기로 앞 계정의 얼린 페이지가 되살아났을 때도 저장이 거절되는지 한 번 재 주세요. [중략]
++
++> **Claude(코디네이터)**: 아키텍처가 T297 시안의 테스트에서 빈칸 둘을 찾았습니다. [중략]
++>
++> 1. SSE의 쿠키: EventSource의 withCredentials를 지워도 단위 테스트가 모릅니다(가짜 EventSource가 옵션을 받지 않음). [중략]
++> 2. 갱신 뒤 다시 보내는 요청: 액세스 토큰이 만료돼 다시 보낼 때도 계정을 싣는지입니다. [중략]
++
++> **Claude(개발)**: 99회차 T297 **설계 동의**합니다. [중략]
++>
++> - **시안에 더할 것 하나:** 새로 여는 문서가 늦게 오면 그사이 변경 읽기와 집계의 재시도도 거절되고, 그때마다 새로 열기를 다시 부릅니다. 여는 중인 요청이 매번 처음부터 다시 시작되는지 실제 Chrome에서 재고, 그렇다면 한 문서에서 한 번만 열게 합니다. [중략]
++
++> **Claude(코디네이터)**: 설계 동의 확인했습니다. 새로 열기를 한 문서에서 한 번만 하게 하는 것도 실측으로 필요하면 넣어 주세요. [중략]
++
++## 작업 로그
++
++- 2026-12-23: 설계의 시안을 구현하고 테스트를 더했다. 새로 열기가 되풀이되는 것을 실제 Chrome으로 재, 처음에는 한 문서에서 한 번만 열게 했다가 취소된 화면이 멈추는 것을 보고 거절된 읽기의 재시도를 멈추는 것으로 바꿨다. 타입 검사, Biome, 의존 규칙, 테스트, 변이를 CI에서 재고 임시 커밋을 되돌렸다.
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index 3aee7ba..b2e0e96 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -316,3 +316,5 @@
+ | T293 | [세션을 확인하지 못한 것을 "로그인 안 됨"으로 답하지 않는다](T293-unverifiable-session-503.md) | 높음 | ✅ 완료 |
+ | T294 | [`createApp`에 빠뜨린 의존성은 타입 검사가 막는다](T294-required-app-deps.md) | 중간 | ✅ 완료 |
+ | T295 | [BFF 테스트가 로그를 적는 로거를 하나로 모은다](T295-one-recording-logger.md) | 중간 | ✅ 완료 |
++| T296 | [다른 계정의 것이라고 밝힌 요청을 거절한다](T296-reject-other-account.md) | 높음 | ✅ 완료 |
++| T297 | [열린 탭은 자기 계정을 밝히고, 거절되면 새로 연다](T297-state-the-account.md) | 높음 | ✅ 완료 |
+diff --git a/packages/shared/src/errors.ts b/packages/shared/src/errors.ts
+index e8e0b2c..f563adc 100644
+--- a/packages/shared/src/errors.ts
++++ b/packages/shared/src/errors.ts
+@@ -15,6 +15,7 @@ export const APP_ERROR_CODES = {
+   SERVER_BUSY: 'SERVER_BUSY',
+   PASSWORD_TOO_COMMON: 'PASSWORD_TOO_COMMON',
+   SYNC_CURSOR_EXPIRED: 'SYNC_CURSOR_EXPIRED',
++  ACCOUNT_CHANGED: 'ACCOUNT_CHANGED',
+ } as const;
+ 
+ export type AppErrorCode = (typeof APP_ERROR_CODES)[keyof typeof APP_ERROR_CODES];
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 8eb4a92..70c8253 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -86,6 +86,7 @@ export {
+   projectListResponseSchema,
+   projectSchema,
+   projectSummarySchema,
++  SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
+   SYNC_CHANGES_LIMIT_MAX,
+   SYNC_CURSOR_MAX,
+@@ -112,4 +113,4 @@ export {
+ } from './task';
+ export { storableTextSchema } from './text';
+ export type { User } from './user';
+-export { userSchema } from './user';
++export { ACCOUNT_PARAM, accountTag, userSchema } from './user';
+diff --git a/packages/shared/src/task.ts b/packages/shared/src/task.ts
+index 42b99a9..85b7038 100644
+--- a/packages/shared/src/task.ts
++++ b/packages/shared/src/task.ts
+@@ -144,6 +144,7 @@ export const syncChangesResponseSchema = v.object({
+ export const SYNC_EVENTS_PATH = '/sync/events';
+ 
+ export const SYNC_CHANGE_EVENT = 'change';
++export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
+ 
+ /** 단건 조회·삭제 요청 — 태스크 id만 */
+ export const taskIdRequestSchema = v.object({
+diff --git a/packages/shared/src/user.test.ts b/packages/shared/src/user.test.ts
+new file mode 100644
+index 0000000..b195996
+--- /dev/null
++++ b/packages/shared/src/user.test.ts
+@@ -0,0 +1,8 @@
++import { expect, test } from 'bun:test';
++import { accountTag } from './user';
++
++test('계정 표시는 주소에 사용자 id를 드러내지 않고, 거의 같은 때 만든 계정도 가른다 (T296)', () => {
++  const [one, other] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
++  expect(accountTag(one)).toMatch(/^[0-9a-f]{8}$/);
++  expect(accountTag(one)).not.toBe(accountTag(other));
++});
+diff --git a/packages/shared/src/user.ts b/packages/shared/src/user.ts
+index c9b6575..5234182 100644
+--- a/packages/shared/src/user.ts
++++ b/packages/shared/src/user.ts
+@@ -6,4 +6,7 @@ export const userSchema = v.object({
+   name: v.string(),
+ });
+ 
++export const ACCOUNT_PARAM = 'account';
++export const accountTag = (userId: string): string => userId.slice(-8);
++
+ export type User = v.InferOutput<typeof userSchema>;
+diff --git a/scripts/chrome.ts b/scripts/chrome.ts
+index 8076bff..ef27e0c 100644
+--- a/scripts/chrome.ts
++++ b/scripts/chrome.ts
+@@ -57,6 +57,7 @@ export function startChrome({ origins, hostsOnThisMachine }: ChromeOptions) {
+       'google-chrome',
+       '--headless=new',
+       '--no-sandbox',
++      '--disable-features=BackForwardCache',
+       '--remote-debugging-port=0',
+       `--user-data-dir=${profile}`,
+       `--host-resolver-rules=MAP ${hostsOnThisMachine} 127.0.0.1`,
+@@ -144,12 +145,21 @@ async function connectPage(url: string) {
+       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
+       return cookies.map(({ name }) => name);
+     },
++    type: (name: string, text: string) =>
++      waitFor(() =>
++        evaluate(`{
++          const input = document.querySelector('input[name="${name}"]');
++          if (!Object.keys(input).some((key) => key.startsWith('__reactProps'))) throw new Error('${name} 칸이 아직 입력을 받지 않는다');
++          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
++          input.dispatchEvent(new Event('input', { bubbles: true }));
++        }`),
++      ),
+     press: (label: string) =>
+       waitFor(() =>
+         evaluate(`{
+           const label = ${JSON.stringify(label)};
+           const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
+-          if (!button) throw new Error(label + ' 단추가 없다');
++          if (!button || button.disabled) throw new Error(label + ' 단추를 누를 수 없다');
+           button.click();
+         }`),
+       ),
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index 431a1f3..1c51225 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -5,6 +5,7 @@ import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts'
+ const repo = join(import.meta.dir, '..');
+ const ACCESS_COOKIE = 'tooday_access';
+ const REFRESH_COOKIE = 'tooday_refresh';
++const TYPED_TITLE = `document.querySelector('input[name="title"]').value`;
+ 
+ interface Server {
+   command: string[];
+@@ -65,6 +66,10 @@ describe.each([
+       body: '${JSON.stringify(input)}',
+     }).then(({ status }) => status)`);
+ 
++  const readApi = (procedure: string, input: object) =>
++    `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
++      .then((answer) => answer.json())`;
++
+   const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
+     waitFor(async () => {
+       const screen = await page.read();
+@@ -166,6 +171,22 @@ describe.each([
+       },
+     );
+ 
++    test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정으로 다시 열린다', async () => {
++      expect(await callApi('auth.login', account)).toBe(200);
++      await openAndRead('/tasks/new', '새 태스크');
++      const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
++      expect(await callApi('auth.signup', other)).toBe(200);
++      await page.type('title', '앞사람이 쓴 업무');
++      await page.press('만들기');
++      await waitFor(async () => {
++        if ((await page.evaluate(TYPED_TITLE)) !== '') throw new Error('쓰던 화면이 새로 열리지 않았다');
++      });
++
++      expect((await page.read()).path).toBe('/tasks/new');
++      expect(await page.evaluate(readApi('task.changes', { cursor: 0 }))).toMatchObject({ result: { data: { tasks: [] } } });
++      await openAndRead('/settings', other.email);
++    }, 60_000);
++
+     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
+       await openAndRead('/projects', '인사이트');
+       expect(await callApi('auth.logoutAll', {})).toBe(200);
