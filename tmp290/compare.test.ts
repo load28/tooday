@@ -26,7 +26,15 @@ type Step = { event: Event; flush: boolean };
 const micro = async () => { for (let i = 0; i < 40; i++) await null; };
 const settle = async () => { for (let i = 0; i < 3; i++) { await micro(); vi.advanceTimersByTime(i === 0 ? 0 : 1); } await micro(); };
 
+const listenersOf = (manager: unknown) => (manager as { listeners: Set<unknown> }).listeners;
+const immediate = globalThis.setImmediate;
+const rejected: string[] = [];
+process.on('unhandledRejection', (reason) => void rejected.push(String(reason)));
+
 async function run(create: Create, steps: readonly Step[], seeded: boolean) {
+  listenersOf(focusManager).clear();
+  listenersOf(onlineManager).clear();
+  rejected.length = 0;
   vi.useFakeTimers({ now: 1_800_000_000_000 });
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const began = Date.now();
@@ -199,7 +207,7 @@ async function run(create: Create, steps: readonly Step[], seeded: boolean) {
       cursor, scopes, summaries, [...data.tasks.values()], [...data.projects.values()], [...view.values()], view.status,
       [...data.reportedVersions.get()], String(data.syncError.get()), data.insights.client.isFetching(),
       data.insights.client.getQueryCache().getAll().map((q) => [q.queryKey, q.state.status, q.state.isInvalidated, q.state.dataUpdateCount]),
-      deltas.length, aggregates.length, writes.length, snaps.length, vi.getTimerCount(), focusManager.hasListeners(), onlineManager.hasListeners(),
+      deltas.length, aggregates.length, writes.length, snaps.length, vi.getTimerCount(), listenersOf(focusManager).size, listenersOf(onlineManager).size,
     ]);
   };
   for (const [index, { event, flush }] of steps.entries()) {
@@ -219,12 +227,14 @@ async function run(create: Create, steps: readonly Step[], seeded: boolean) {
   versions.unsubscribe(); summary?.unsubscribe(); insights?.stop(); days7?.stop();
   vi.advanceTimersByTime(700_000);
   await settle();
-  states.push(`${vi.getTimerCount()} ${listeners.size} ${focusManager.hasListeners()} ${onlineManager.hasListeners()}`);
+  const left = `${vi.getTimerCount()} ${listeners.size} ${listenersOf(focusManager).size} ${listenersOf(onlineManager).size}`;
   focusManager.setFocused(undefined);
   onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
-  return { log, states };
+  await new Promise((resolve) => immediate(resolve));
+  states.push(left, JSON.stringify(rejected));
+  return { log, states, left, rejected: rejected.length };
 }
 
 const [shard, shards] = (process.env.SHARD ?? '0/1').split('/').map(Number) as [number, number];
@@ -278,6 +288,10 @@ async function compare(steps: readonly Step[], seeded: boolean) {
   const after = await run(createNew, steps, seeded);
   count('순서', 1);
   measure(before.log);
+  if (before.left !== '0 0 0 0') count('옛 코드에 남은 것', 1);
+  if (after.left !== '0 0 0 0') count('새 코드에 남은 것', 1);
+  count('옛 코드의 처리되지 않은 거절', before.rejected);
+  count('새 코드의 처리되지 않은 거절', after.rejected);
   for (const state of before.states) if (seen.size < 2_000_000) seen.add(state);
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   count('다름', 1);
