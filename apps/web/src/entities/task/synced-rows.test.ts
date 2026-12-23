@@ -1,0 +1,108 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
+
+type Row = { id: string; title: string };
+type Rows = ReturnType<typeof createSyncedRows<Row>>;
+type Sink = Parameters<Rows['attach']>[0];
+
+function recordingSink() {
+  const commits: string[][] = [];
+  let writes: string[] = [];
+  const sink: Sink = {
+    begin: () => {
+      writes = [];
+    },
+    write: (message) => {
+      writes.push(
+        'value' in message ? `${message.type} ${message.value.id}=${message.value.title}` : `${message.type} ${message.key}`,
+      );
+    },
+    commit: () => {
+      commits.push(writes);
+      return true;
+    },
+  };
+  return { sink, commits };
+}
+
+function attached(seed?: Stamped<Row>[]) {
+  const rows = createSyncedRows<Row>();
+  const { sink, commits } = recordingSink();
+  rows.attach(sink, seed);
+  return { rows, commits };
+}
+
+const at = (stamp: number, id: string): Stamped<Row> => ({ row: { id, title: `v${stamp}` }, stamp });
+
+describe('createSyncedRows', () => {
+  it('처음 온 행은 넣고, 더 새 행은 고치고, 같거나 옛 행은 버린다. 함께 받은 행은 한 번에 반영한다', async () => {
+    const { rows, commits } = attached();
+    await rows.apply([at(1, 'a'), at(0, 'b')]);
+    await rows.apply([at(2, 'a'), at(0, 'b')]);
+    await rows.apply([at(1, 'a')]);
+    expect(commits).toEqual([['insert a=v1', 'insert b=v0'], ['update a=v2']]);
+  });
+
+  it('지운 행은 늦게 온 옛 행으로 되살아나지 않고, 아직 받지 않은 행의 삭제도 기억한다', async () => {
+    const { rows, commits } = attached([at(1, 'a')]);
+    await rows.remove([
+      { id: 'a', stamp: 3 },
+      { id: 'b', stamp: 3 },
+    ]);
+    await rows.apply([at(2, 'a'), at(2, 'b')]);
+    await rows.apply([at(4, 'a')]);
+    expect(commits).toEqual([['insert a=v1'], ['delete a'], ['insert a=v4']]);
+  });
+
+  it('옛 삭제는 더 새 행을 지우지 않는다', async () => {
+    const { rows, commits } = attached([at(5, 'a')]);
+    await rows.remove([{ id: 'a', stamp: 4 }]);
+    expect(rows.has('a')).toBe(true);
+    expect(commits).toEqual([['insert a=v5']]);
+  });
+
+  it('잊은 행은 같은 stamp로도 다시 들어오고, 지운 행의 기억은 잊지 않는다', async () => {
+    const { rows, commits } = attached([at(1, 'a'), at(1, 'b')]);
+    await rows.remove([{ id: 'b', stamp: 3 }]);
+    await rows.forget(['a', 'b']);
+    await rows.apply([at(1, 'a'), at(2, 'b')]);
+    expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
+    expect(rows.ids()).toEqual(['a']);
+    expect(rows.has('b')).toBe(false);
+  });
+
+  it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {
+    const { rows, commits } = attached([at(3, 'a')]);
+    rows.detach();
+    await rows.apply([at(9, 'a')]);
+    await rows.remove([{ id: 'a', stamp: 9 }]);
+    expect(rows.has('a')).toBe(false);
+    const next = recordingSink();
+    rows.attach(next.sink);
+    await rows.apply([at(1, 'a')]);
+    expect(commits).toEqual([['insert a=v3']]);
+    expect(next.commits).toEqual([['insert a=v1']]);
+  });
+
+  it.each([
+    { name: 'apply', change: (rows: Rows) => rows.apply([at(2, 'a')]) },
+    { name: 'remove', change: (rows: Rows) => rows.remove([{ id: 'a', stamp: 2 }]) },
+    { name: 'forget', change: (rows: Rows) => rows.forget(['a']) },
+  ])('컬렉션이 반영을 마친 뒤에 끝난다 ($name)', async ({ change }) => {
+    const rows = createSyncedRows<Row>();
+    const { sink } = recordingSink();
+    rows.attach(sink, [at(1, 'a')]);
+    let settle = () => {};
+    sink.commit = () =>
+      new Promise((resolve) => {
+        settle = () => resolve();
+      });
+    const done = vi.fn();
+    const changing = change(rows).then(done);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(done).not.toHaveBeenCalled();
+    settle();
+    await changing;
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+});
