@@ -9,6 +9,7 @@ M=[
 ('server_started 뒤에 확인',I,[(call,''),('const shutdown = createShutdown',call+'const shutdown = createShutdown')]),
 ('기다리지 않고 시작해 서버를 켠 뒤에 결과를 봄',I,[(call,call.replace('await','const checked =')),("logger.info('server_started'","await checked;\nlogger.info('server_started'")]),
 ('다른 연결을 연 뒤, 서버를 켜기 전에 확인',I,[(call,''),('const server = Bun.serve(',call+'const server = Bun.serve(')]),
+('확인하기 전에 포트를 먼저 열기',I,[(call,'Bun.serve({ port: config.port, fetch: () => new Response() });\n'+call)]),
 ('상한을 30초로',C,[('= 5_000','= 30_000')]),
 ]
 for n,f,rs in M:
