@@ -7,11 +7,13 @@ start() { # 빌드, 웹 호스트, API 호스트, 액세스 수명
   for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && curl -s -o /dev/null localhost:3000/login && break; sleep 0.5; done
 }
 stop() { pkill -f src/index.ts; pkill -f /server/index.mjs; pkill -f server/index.mjs; sleep 1; }
-round() { echo "=== $1 web=$2 api=$3 액세스=$4ms"; docker exec $(docker ps -q --filter publish=6379) redis-cli flushall > /dev/null; start $1 $2 $3 $4; timeout 170 bun tmp98/scenarios.ts http://$2:3000 http://$3:3002 $4 || echo FAILED; grep -v Listening /tmp/web.log | head -c 1200; stop; }
-if [ "$1" = new ]; then git apply tmp98/T292.diff || exit 1; (cd apps/web; bunx tsc --noEmit | head -20; bunx vitest run 2>&1 | tail -60); bunx biome check apps/web 2>&1 | tail -30; node scripts/lint-deps.mjs 2>&1 | tail -5; fi
-build $1
-round $1 localhost localhost 900000
-round $1 app.tooday.test api.tooday.test 900000
-round $1 localhost localhost 4000
-round $1 app.tooday.test api.tooday.test 4000
+round() { echo "=== $1 web=$2 api=$3 액세스=$4ms"; docker exec $(docker ps -q --filter publish=6379) redis-cli flushall > /dev/null; start $1 $2 $3 $4; timeout 170 bun tmp98/scenarios.ts http://$2:3000 http://$3:3002 $4 ${5:-} || echo FAILED; grep -v Listening /tmp/web.log | head -c 1200; stop; }
+case $1 in
+old) build old; round old localhost localhost 900000 time; round old app.tooday.test api.tooday.test 900000 time ;;
+new) git apply tmp98/T292.diff || exit 1; build new; round new localhost localhost 900000 time; round new app.tooday.test api.tooday.test 900000 ;;
+check) git apply tmp98/T292.diff || exit 1
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests|❯ src|Error" | head -40); bunx biome check . 2>&1 | tail -30; bun run lint:deps 2>&1 | grep -E "✘|error|no dep"; bun test ./scripts/ci/pr-check-steps.test.ts 2>&1 | tail -5
+  for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | tail -40; done
+  python3 tmp98/mut292.py ;;
+esac
 exit 0

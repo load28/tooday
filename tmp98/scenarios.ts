@@ -17,6 +17,7 @@ const show = async (label: string, tab: Tab) => {
   console.log(`- ${label}: ${await tab.path()} | 보인 것 ${seen.map((s) => `${s.at}ms ${s.path} "${s.t.slice(0, 24)}"`).join(' → ')} | 요청 ${tab.requests.join(', ')}${tab.problems.length ? ` | 오류 ${[...new Set(tab.problems)].join(' ## ')}` : ''}`);
 };
 const wait = () => (short ? sleep(Number(ttl) + 1500) : Promise.resolve());
+if (process.argv[5] !== 'time') {
 {
   const { chrome, tab } = await signedIn();
   for (const path of ['/today', '/', '/tasks/new', '/projects', '/insights', '/settings', '/login']) { await wait(); await tab.go(web + path); await show(`로그인한 사용자가 ${path}`, tab); }
@@ -47,17 +48,31 @@ const wait = () => (short ? sleep(Number(ttl) + 1500) : Promise.resolve());
   for (const path of ['/', '/today', '/projects/bad-id', '/login']) { await tab.go(web + path); await show(`처음 온 사람이 ${path}`, tab); }
   chrome.close();
 }
-if (!short) {
+}
+if (process.argv[5] !== 'walk') {
   const { chrome, tab } = await signedIn('l'); const guest = await openChrome([web, api]); const gtab = await guest.tab();
   await tab.go(`${web}/today`); await gtab.go(`${web}/`);
-  for (const ms of [0, 50, 150, 300]) for (const [who, t, path, want] of [['로그인', tab, '/today', '남았어요'], ['처음', gtab, '/', '로그인']] as const) {
+  const same = new URL(web).hostname === new URL(api).hostname;
+  for (const ms of [0, 50, 150, 300]) for (const [who, t, path, want, expired] of [['로그인', tab, '/today', '남았어요', false], ['액세스 만료', tab, '/today', '남았어요', true], ['처음', gtab, '/', '로그인', false]] as const) {
     const first: number[] = [], done: number[] = [];
     for (let i = 0; i < 5; i++) {
-      await t.latency(ms); await t.go(web + path, 800); await t.latency(0);
+      if (expired) await t.cdp('Network.deleteCookies', { name: 'tooday_access', url: api });
+      await t.latency(ms); await t.go(web + path, 700); await t.latency(0);
       const seen = await t.seen(); first.push(seen[0]?.at ?? -1); done.push(seen.find((s) => s.t.includes(want))?.at ?? -1);
     }
     const mid = (l: number[]) => l.sort((a, b) => a - b)[2];
     console.log(`시간 지연=${ms}ms ${who} ${path}: 처음 보임 ${mid(first)}ms, "${want}" ${mid(done)}ms`);
+  }
+  if (!same) {
+    await tab.cdp('Network.setBlockedURLs', { urls: [`${api}/*`] });
+    await tab.go(`${web}/today`, 4000); await show('브라우저가 API에 닿지 못함', tab);
+    await tab.cdp('Network.setBlockedURLs', { urls: [] });
+    await tab.go(`${web}/today`); await show('다시 닿은 뒤 새로 열기', tab);
+    const { execSync } = await import('node:child_process');
+    const redis = execSync('docker ps -q --filter publish=6379').toString().trim();
+    execSync(`docker pause ${redis}`); await tab.go(`${web}/today`, 5000); await show('Redis가 멈춘 채', tab);
+    await tab.cdp('Network.deleteCookies', { name: 'tooday_access', url: api }); await tab.go(`${web}/today`, 5000); await show('Redis가 멈추고 액세스도 만료', tab);
+    execSync(`docker unpause ${redis}`); await sleep(3000); await tab.go(`${web}/today`); await show('Redis가 돌아온 뒤 새로 열기', tab);
   }
   chrome.close(); guest.close();
 }
