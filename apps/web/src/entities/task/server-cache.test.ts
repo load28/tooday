@@ -2325,6 +2325,20 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     expect(data.taskView(board).size).toBe(0);
   });
 
+  it('받는 중이던 범위의 답이 오지 않아도, 커서가 만료되면 열린 화면은 다시 맞춘다', async () => {
+    const remote = server();
+    const { snapshot } = remote.transport;
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.transport.snapshot = vi.fn((scope, signal) => (scope.kind === 'project' ? never() : snapshot(scope, signal)));
+    void data.preload(board).catch(() => {});
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledWith(board, expect.any(AbortSignal)));
+    remote.change({ title: '새 이름' });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    expect(data.taskView(week).get(task.id)?.title).toBe('새 이름');
+  });
+
   it('묻는 사이에 다른 범위로도 받은 업무는, 답에 없어도 델타가 올 때까지 그 범위에 남긴다', async () => {
     const remote = server();
     const data = make(remote.transport);
