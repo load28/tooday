@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { appendFileSync } from 'node:fs';
 import { afterEach, it, vi } from 'vitest';
 import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';

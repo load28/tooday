@@ -24,7 +24,7 @@ checkA) ap A; checks; web ;;
 mutcmain) python3 tmp100/mutc.py main ;;
 mutcnew) ap C; python3 tmp100/mutc.py new ;;
 ssrmain) probe ssr ;;
-ssrnew) ap A E; probe ssr ;;
+ssrnew) ap A E; probe ssr; for f in server-cache synced-rows; do echo "$f jsdom"; web src/entities/task/$f.test.ts --environment jsdom; done ;;
 clearmain) python3 tmp100/mut.py D ;;
 clearnew) ap A E; python3 tmp100/mut.py D ;;
 mut) shift; m=$1; shift; ap "$@"; python3 tmp100/mut.py $m ;;
