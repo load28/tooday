@@ -68,21 +68,25 @@ const link = (page: Page, label: string) => waitFor(() => page.evaluate(`{ const
 
 const scenes: Record<string, (open: () => Promise<Page>, w: World) => Promise<object>> = {
   async 늦은문서(open, w) {
+    const first = newUser('first');
     const other = await open(); await other.open(`${w.webOrigin}/login`);
-    await call(other, w, 'auth.signup', newUser('first')); await call(other, w, 'task.create', task('앞'));
+    await call(other, w, 'auth.signup', first);
+    const native = { 'content-type': 'application/json', 'X-Client': 'native' };
+    const { result } = await (await fetch('http://localhost:3102/trpc/auth.login', { method: 'POST', headers: native, body: JSON.stringify({ email: first.email, password: first.password }) })).json();
+    const phone = () => fetch('http://localhost:3102/trpc/task.create', { method: 'POST', headers: { ...native, Authorization: `Bearer ${result.data.accessToken}` }, body: JSON.stringify(task('앞사람이 휴대폰에서 더한 업무')) }).then((r) => r.status);
     const tab = await open(); await tab.open(`${w.webOrigin}/today`); await until(tab, '오늘', `document.body.innerText.includes('인사이트')`);
     await link(tab, '프로젝트'); await Bun.sleep(1500);
     await tab.evaluate('window.mark = 1');
-    await call(other, w, 'auth.logout', {}); await call(other, w, 'auth.signup', newUser('second'));
-    w.docs.length = 0; w.state.docDelayMs = 8000;
+    await call(other, w, 'auth.signup', newUser('second'));
+    w.docs.length = 0; w.state.docDelayMs = 12_000;
     const from = Date.now();
-    await link(tab, '오늘'); await Bun.sleep(300); await link(tab, '인사이트');
-    const samples: string[] = [];
-    await until(tab, '새 문서', 'window.mark !== 1', 90_000).catch((e) => samples.push(String(e)));
+    const added = await phone();
+    const 실패: string[] = [];
+    await until(tab, '새 문서', 'window.mark !== 1', 60_000).catch((e) => 실패.push(String(e)));
     const took = Date.now() - from;
     w.state.docDelayMs = 0;
-    await Bun.sleep(4000);
-    return { '새 문서까지(ms)': took, '문서 요청': w.docs.map(({ at, cut }) => `${at - from}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 실패: samples };
+    await Bun.sleep(3000);
+    return { added, '새 문서까지(ms)': took, '문서 요청': w.docs.map(({ at, cut }) => `${at - from}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 실패 };
   },
   async 뒤로가기(open, w) {
     const other = await open(); await other.open(`${w.webOrigin}/login`);
