@@ -18,9 +18,9 @@ measure() {
 }
 case $1 in
 main-only) for i in 1; do bun test ./scripts/signed-in-screens.test.ts; done ;;
-old) SCRIPT=flash; git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- apps/web/src || exit 1; grep -c isUserKnown apps/web/src/routes/_app/route.tsx; measure "$2" ;;
+old) SCRIPT=back; git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- apps/web/src || exit 1; grep -c isUserKnown apps/web/src/routes/_app/route.tsx; measure "$2" ;;
 design) git apply tmp98/product.diff; measure ;;
-fixed) SCRIPT=flash; measure "$2" ;;
+fixed) SCRIPT=back; measure "$2" ;;
 suite) git apply tmp98/product.diff; python3 tmp98/fix.py
   bunx biome check apps packages scripts 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bun run lint:deps 2>&1 | tail -4; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests|Error" | head -30)
   for i in 1 2 3; do redis flushall >/dev/null; bun test ./scripts/signed-in-screens.test.ts; done

@@ -140,7 +140,11 @@ describe.each([
             checking: html.includes('aria-label="로딩 중"'),
           };
         })`);
-        expect(sent).toEqual({ path: serverSeesCookies ? arrives : path, screen: serverSeesCookies, checking: !serverSeesCookies });
+        expect(sent).toEqual({
+          path: serverSeesCookies ? arrives : path,
+          screen: serverSeesCookies,
+          checking: !serverSeesCookies,
+        });
       },
     );
 
