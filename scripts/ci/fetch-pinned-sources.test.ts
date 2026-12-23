@@ -59,6 +59,27 @@ describe.each(sources)('$script', ({ script, url, sha256, usage }) => {
   });
 });
 
+describe('fetch-pinned-file.ts', () => {
+  const url = 'https://example.com/tool.tar.gz';
+  const usage = '::error::받을 주소, 고정한 sha256, 저장할 파일 경로를 차례로 인자로 준다';
+
+  test.each([[[]], [[url]], [[url, actual]]])('인자 %j가 모자라면 오류', (args) => {
+    expect(run('fetch-pinned-file.ts', args)).toEqual({ exitCode: 1, lines: [usage] });
+  });
+
+  test('sha256이 같으면 그대로 저장하고, 다르면 저장하지 않고 실패한다', () => {
+    const output = join(workDir, 'tool.tar.gz');
+    const wrong = '0'.repeat(64);
+    expect(run('fetch-pinned-file.ts', [url, wrong, output])).toEqual({
+      exitCode: 1,
+      lines: [`::error::${url}: sha256이 정확히 ${wrong}이어야 한다(지금: ${actual}) — 고정한 원문과 다른 파일은 쓰지 않는다`],
+    });
+    expect(existsSync(output)).toBe(false);
+    expect(run('fetch-pinned-file.ts', [url, actual, output]).exitCode).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe(content);
+  });
+});
+
 test('CI 연결: checks job이 원문을 처음 받기 전에 받기 테스트를 돌린다', () => {
   const workflow = Bun.YAML.parse(readFileSync(join(import.meta.dir, '../../.github/workflows/test.yml'), 'utf8')) as {
     jobs: { checks: { steps: { readonly run?: string }[] } };
