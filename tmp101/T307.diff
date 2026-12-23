@@ -1,5 +1,18 @@
+diff --git a/README.md b/README.md
+index 2b84d94..76f0b76 100644
+--- a/README.md
++++ b/README.md
+@@ -27,7 +27,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
+   접근은 Kysely(타입드 SQL + 다이얼렉트), 스키마 변경은 버전드 마이그레이션
+   (`platform/db/migrations.ts`, 부팅 시 Kysely Migrator가 적용)로만 한다.
+   스토어(포트) ↔ Kysely ↔ 다이얼렉트 계층 분리로 엔진 교체 시 코어 무변경.
+-  인증은 무상태 액세스 JWT(`hono/jwt`, `sid` 클레임) + 회전 리프레시 토큰 — 매 요청은
++  인증은 무상태 액세스 JWT(`hono/jwt`, `sid` 클레임) + 회전 리프레시 토큰 — 사용자를 확인하는 요청은
+   서명·만료 검증 + 세션 라이브니스 체크 1회(유저 조회는 안 탐)로 즉시 무효화까지 얻는다.
+   리프레시는 `RefreshTokenStore` 포트에 저장하고, 회전 시 idle 슬라이딩 + absolute 하드캡 +
+   재사용 탐지(세션 무효화)를 건다. 로그아웃·재사용 탐지가 세션을 폐기하면 액세스도 즉시 무효.
 diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
-index c5f5823..4508660 100644
+index c5f5823..f4b8933 100644
 --- a/apps/bff/src/auth-abuse.test.ts
 +++ b/apps/bff/src/auth-abuse.test.ts
 @@ -6,6 +6,7 @@
@@ -10,10 +23,27 @@ index c5f5823..4508660 100644
  import type { BffConfig } from '#bff/platform/config';
  import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
  import { testConfig } from '#bff/platform/config/testing';
-@@ -244,6 +245,67 @@ describe('그 외 tRPC 전역 한도', () => {
+@@ -242,6 +243,82 @@ describe('그 외 tRPC 전역 한도', () => {
+     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.2'))).status).toBe(200);
+     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.3'))).status).toBe(429);
    });
- });
- 
++
++  it('비밀번호 재확인 한도에 걸리면 누구였는지 남는다', async () => {
++    const { app, lines } = setup({ rateLimits: { reauthUser: { limit: 1, windowMs: 60_000 } } });
++    const { accessToken, user } = await nativeSignup(app);
++    const attempt = () =>
++      app.request(
++        path('auth.deleteAccount'),
++        post({ password: 'wrong-password' }, { headers: { Authorization: `Bearer ${accessToken}` } }),
++      );
++    expect((await attempt()).status).toBe(403);
++    expect((await attempt()).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
++      expect.objectContaining({ rule: 'reauthUser', path: 'auth.deleteAccount', userId: user.id }),
++    ]);
++  });
++});
++
 +describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
 +  const ONE_IP = '6.6.6.6';
 +  const logout = (accessToken: string) => post({}, { ip: ONE_IP, headers: { Authorization: `Bearer ${accessToken}` } });
@@ -73,11 +103,9 @@ index c5f5823..4508660 100644
 +      userId: user.id,
 +    });
 +  });
-+});
-+
+ });
+ 
  describe('토큰 응답 분기 (스펙 v1.2)', () => {
-   it('웹(헤더 없음) login·signup은 본문에 user만, 토큰은 쿠키로만', async () => {
-     const { app } = setup();
 diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
 index 8ecb9be..991e840 100644
 --- a/apps/bff/src/modules/auth/router.ts
@@ -97,6 +125,19 @@ index 8ecb9be..991e840 100644
      const verified = await users.verifyPasswordById({ userId: ctx.userId, password });
      if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
      return verified;
+diff --git a/apps/bff/src/platform/rate-limit/rules.ts b/apps/bff/src/platform/rate-limit/rules.ts
+index 50625be..429a614 100644
+--- a/apps/bff/src/platform/rate-limit/rules.ts
++++ b/apps/bff/src/platform/rate-limit/rules.ts
+@@ -25,7 +25,7 @@ export function rateLimitKey(rule: RateLimitRuleName, subject: string): string {
+ 
+ /**
+  * 전역 익명 IP 한도(trpcAnon)에서 뺄 프로시저 — 웹 SSR이 서버 IP 하나로 부르므로,
+- * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 인증 사용자 한도(trpcUser)는 그대로 건다.
++ * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 세션을 확인하는 프로시저에는 인증 사용자 한도(trpcUser)를 그대로 건다.
+  */
+ export function isExemptFromAnonymousLimit(path: string): boolean {
+   return path.startsWith('pub.') || path === 'auth.getCurrentUser';
 diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
 index d2132d6..6f674b8 100644
 --- a/apps/bff/src/session-store-outage.test.ts
@@ -337,3 +378,91 @@ index c780bee..90a4060 100644
    if (!ctx.userId && ctx.hasCredential) throw noLiveSessionError(ctx);
    return next();
  });
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index 161ff08..d34a673 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -48,7 +48,7 @@
+ | 수명 | 짧다 (기본 15분) | idle 14일(슬라이딩) / absolute 90일(하드캡) |
+ | 쓰임 | 매 요청 인증 | 액세스 만료 시 재발급 |
+ 
+-- **핫패스가 유저 조회를 안 탄다** — 매 요청은 액세스 JWT 서명·만료 검증(`AccessTokenService`)
++- **핫패스가 유저 조회를 안 탄다** — 사용자를 확인하는 요청은 액세스 JWT 서명·만료 검증(`AccessTokenService`)
+   + 세션 라이브니스 체크 1회(아래)만 한다. 유저 프로필은 JWT에 담지 않고 `auth.getCurrentUser`에서만
+   지연 조회한다(프로필 변경이 토큰 만료까지 지연되지 않게).
+ - **두 토큰 모두 httpOnly 쿠키**(`tooday_access`, `tooday_refresh`)로 내린다. 웹과 API의 호스트가
+@@ -107,8 +107,8 @@
+ ### 즉시 무효화 — 세션 라이브니스 체크 (session liveness)
+ 
+ 무상태 JWT는 그 자체로는 만료 전 무효화가 불가하다. 그래서 액세스 JWT에 **`sid`(OIDC
+-세션 id 클레임)**를 심고, 매 요청 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
+-(`session-liveness.ts` — tRPC 컨텍스트와 SSE 미들웨어가 공유). 로그아웃·
++세션 id 클레임)**를 심고, 사용자를 확인하는 요청마다 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
++(`session-liveness.ts` — `sessionProcedure`·`protectedProcedure`와 SSE 미들웨어가 공유). 로그아웃·
+ 재사용 탐지가 세션을 폐기하면 아직 만료 안 된 액세스도 **다음 요청에서 곧바로 거부**된다.
+ 열린 SSE는 핑(25초)마다 이 세션 확인(`isSessionStillLive`, 라이브니스·`sessions_valid_after`)을 다시 해, 폐기된 세션의 스트림을 닫는다.
+ 
+@@ -117,7 +117,8 @@
+ - **fail-closed**: 라이브니스나 `sessions_valid_after`를 확인하지 못하면 들여보내지 않는다(가용성보다 보안 우선).
+ - **거절과 확인 못 함을 다르게 답한다**(T293). 토큰이 없거나 틀리거나 세션이 폐기됐으면 401이고, 저장소가 답하지 못해 알 수 없으면
+   503(`SERVER_BUSY`, tRPC는 `Retry-After: 1`)이다. 401은 "로그인하지 않았다"는 뜻이라 웹이 로그인 화면으로 보내기 때문이다.
+-  503에서는 쿠키를 지우지 않는다. 세션 확인이 필요 없는 공개 조회, 로그인, 갱신, 로그아웃은 확인 결과로 막지 않는다.
++  503에서는 쿠키를 지우지 않는다. 공개 조회, 로그인, 가입, 갱신, 로그아웃은 세션을 확인하지 않으므로(T307) 라이브니스 조회의 실패나 기다림을 겪지 않는다.
++  다만 자기 일로 저장소를 읽고 쓰는 로그인·가입·갱신·로그아웃은 그 저장소가 멈추면 실패한다.
+   확인하지 못한 까닭은 `session_check_failed`(warn, Pod마다 분당 한 줄)에 남는다.
+ - **잠깐 멈춘 저장소는 기다린다**(T293). 실패한 조회만 1초 간격으로 다시 묻고, 4초가 지나면 묻지 않는다(`platform/retry-read.ts`).
+   그 안에 돌아오면 요청이 그대로 이어지고 로그도 남지 않는다. 돌아온 답이 폐기면 401이다. 처리기보다 앞의 읽기라 쓰기가 두 번 되지 않는다.
+@@ -309,7 +310,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ - BFF는 **액세스 토큰**을 두 경로로 받는다: `Authorization: Bearer <jwt>` 헤더(우선), httpOnly 액세스 쿠키(폴백)
+ - 로그인/회원가입 응답은 Set-Cookie(웹용)를 내려주고, `X-Client: native` 요청에만 body의 `accessToken`/`refreshToken`(네이티브 브릿지용)을 함께 싣는다(T051)
+-- tRPC 컨텍스트가 요청마다 액세스 JWT를 검증하고 세션 라이브니스(`sid`)를 확인해 `ctx.userId`를 채운다 — 유저 프로필 조회는 안 탄다
++- `ctx.userId`는 `sessionProcedure`와 `protectedProcedure`에만 있다(T307). 두 프로시저가 `ctx.session()`으로 액세스 JWT를 검증하고 세션 라이브니스(`sid`)를 확인해 채운다 — 유저 프로필 조회는 안 탄다. 배치 요청은 안에 든 프로시저가 여럿이어도 한 번만 확인한다
+ 
+ ### 노배치가 기본
+ 
+@@ -324,7 +325,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ | `pub.*` | 유저와 무관한 공개 데이터 | `public, max-age, s-maxage, stale-while-revalidate` |
+ | `auth.*`, `task.*` 등 나머지 | 프라이빗 (유저 데이터, 인증) | `private, no-store` |
+ 
+-- 규칙: `pub.*` 프로시저는 `ctx.user`를 절대 참조하지 않는다 (공유 캐시 오염 방지)
++- 규칙: `pub.*` 프로시저는 요청한 사람을 절대 보지 않는다 (공유 캐시 오염 방지). `publicProcedure`에는 `ctx.userId`가 없어 읽으면 타입 오류다
+ - 뮤테이션, 에러 응답, `pub.*` 외 경로가 섞인 배치 요청은 전부 `no-store`
+ - 경로별 TTL 오버라이드는 `apps/bff/src/trpc/cache.ts`에서 관리
+ 
+@@ -336,7 +337,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ | 프로시저 | 인증 | userId | 미인증 응답 | 캐시 | 용도 |
+ |----------|------|--------|-------------|------|------|
+-| `publicProcedure` | 없음(가드 없음) | `null` 허용 | — | `pub.*`면 public, 아니면 private | 공개 리드(`pub.*`) · auth 확립 뮤테이션(login/signup/refresh) |
++| `publicProcedure` | 확인하지 않음 | 없음(타입 오류) | — | `pub.*`면 public, 아니면 private | 공개 리드(`pub.*`) · 로그아웃. 로그인·가입·갱신은 자기 한도만 거는 `authEntryProcedure` |
+ | `sessionProcedure` | **선택** | `null` 허용 | 익명 → 통과(200), 무효 자격증명 → 401, 확인 못 함 → 503 | private | 세션 프로브(누구냐를 강제 없이 물음) |
+ | `protectedProcedure` | 필수 | `string` 보장 | 미인증 → 401, 확인 못 함 → 503. 다른 계정을 밝혔으면 → 409([아래](#어느-계정의-요청인가-t296)) | private | 유저 데이터/동작 |
+ 
+@@ -354,6 +355,10 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 캐시)에 두지 않는다. 미래의 공유 태스크/프로젝트 뷰(`docs/task-sharing-architecture.md`)가
+ 같은 자리다 — 익명은 공개 스냅샷, 로그인 협업자는 편집권한까지.
+ 
++로그아웃의 요청 한도는 `trpcAnon`(기본 분당 300번)이다(T307). 서명이 맞고 만료되지 않은 액세스 토큰이 오면 그 사용자마다, 아니면 IP마다 센다.
++그래서 그런 토큰을 가진 사람의 로그아웃은 같은 IP의 다른 사람이나 익명 요청이 한도를 다 써도 막히지 않는다. 토큰이 없거나 만료됐으면
++IP의 한도를 나눠 쓴다. 세션이 폐기됐는지는 보지 않으므로 이 값(`ctx.signedUserId()`)은 한도를 나누는 데만 쓰고 사용자를 확인하는 데 쓰지 않는다.
++
+ ### 어느 계정의 요청인가 (T296)
+ 
+ 한 브라우저의 탭은 쿠키를 나눠 쓴다. 한 탭이 계정을 바꾸면, 앞 계정의 화면을 띄운 다른 탭도 새 계정의 쿠키로 요청한다.
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 3b5a05f..3b4ee9b 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -76,9 +76,9 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 
+ - 차례를 `BFF_PG_STATEMENT_TIMEOUT_MS`까지 얻지 못하면 읽지 않고 503(`SERVER_BUSY`, `Retry-After: 1`)으로 답한다. 이 503은 오류 로그를 남기지 않는다. 요청 로그의 상태와 경로로 찾는다.
+ - **하나에 t초 걸리는 조회를 한꺼번에 보내면 t초마다 둘씩 끝난다.** N번째는 `⌊(N−1)/2⌋ × t`초를 기다리고, 이것이 상한을 넘으면 503이다. 3초짜리면 아홉째부터다.
+ - 배치 요청은 안에 든 조회마다 따로 차례를 선다.
+-- 세션 확인(`auth.getCurrentUser`)과 `pub.*`, SSE, `/health`, `/ready`는 차례를 서지 않는다. 요청마다 하는 세션 유효성 확인도 차례보다 먼저 한다.
++- 세션 확인(`auth.getCurrentUser`)과 `pub.*`, SSE, `/health`, `/ready`는 차례를 서지 않는다. 조회가 하는 세션 유효성 확인도 차례보다 먼저 한다.
+   - Redis가 있으면 이 확인은 풀을 채우지 않는다. 조회 590개가 몰려도 열린 연결은 4~8개였다(캐시가 비었을 때도 같다).
+-  - Redis가 없으면(`BFF_SINGLE_INSTANCE=true`나 개발 환경) 요청마다 `refresh_tokens`를 읽는다(`isSessionLive`). 몰리면 풀 열이 다 차지만 짧은 조회라 곧 빈다.
++  - Redis가 없으면(`BFF_SINGLE_INSTANCE=true`나 개발 환경) 사용자를 확인하는 요청마다 `refresh_tokens`를 읽는다(`isSessionLive`). 몰리면 풀 열이 다 차지만 짧은 조회라 곧 빈다.
+ - **줄에서 기다리다 클라이언트가 끊은 조회는 바로 줄에서 빠진다**(T302). 웹에서는 새로 고치거나, 인사이트 화면을 떠나거나 그 기간을 바꾸거나, 세션이 끝날 때 끊는다. 업무 읽기는 화면을 떠나도 끊지 않는다. 빠진 조회는 읽지 않고 499로 끝나며 오류 로그를 남기지 않는다.
+   - 이미 차례를 받은 조회는 끊겨도 끝까지 돌고, 같은 사용자의 다음 조회는 그 뒤에 선다. 웹의 30초 상한을 넘겨 끊은 것은 기본값에서 이쪽이다. 줄에서는 10초까지만 기다리기 때문이다.
+   - 쓰기는 끊겨도 줄에서 빠지지 않고 저장된다.

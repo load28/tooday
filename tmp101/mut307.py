@@ -25,7 +25,7 @@ def run(name):
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {f[0][:140] if f else re.findall(r"[0-9]+ pass",o)}',flush=True)
 run('기준')
 k=int(sys.argv[1]) if len(sys.argv)>1 else 0
-for n,p,a,b in M[k::3]:
+for n,p,a,b in M[k::(int(sys.argv[2]) if len(sys.argv)>2 else 3)]:
     s=open(R+p).read(); assert s.count(a)==1,(n,s.count(a))
     t=s.replace(a,b)
     if n.startswith('늘 확인'): t=t.replace("return (opts: FetchCreateContextFnOptions, c: HonoContext): TrpcContext =>","return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> =>")
