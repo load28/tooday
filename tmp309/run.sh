@@ -31,6 +31,20 @@ robust)
   flush; echo '=== 개발 서버가 3000·3002에 이미 떠 있을 때'; build; docker exec $(docker ps -q --filter publish=5432) psql -qU postgres -c 'create database dev'
   T0=$PG_TEST_URL; PG_TEST_URL=${PG_TEST_URL%/*}/dev; start localhost localhost; export PG_TEST_URL=$T0
   bun test $T 2>&1 | grep -vE '^ +at' | tail -40 | cut -c1-300; echo "개발 DB에 생긴 사용자 $(docker exec $(docker ps -q --filter publish=5432) psql -tU postgres -d dev -c 'select count(*) from users')"; stop; pgrep -af 'chrome|index.mjs|src/index.ts' | cut -c1-100 | head ;;
+fix)
+  python3 tmp309/fix.py; git diff --stat -- apps; (cd apps/web; bunx tsc --noEmit | head); cp tmp309/lost.test.ts apps/web/src/app/tmp-lost.test.ts
+  (cd apps/web; bunx vitest run 2>&1 | grep -E 'FAIL|Tests|RESULT|Error:' | head -30); rm apps/web/src/app/tmp-lost.test.ts
+  build; for h in "localhost localhost" "app.tooday.test api.tooday.test"; do set -- $h; flush; start $1 $2; timeout 200 bun tmp309/scenarios.ts http://$1:3000 http://$2:3002 settings; stop; done
+  flush; bun test ./scripts/signed-in-screens.test.ts 2>&1 | summary ;;
+devmut) python3 tmp309/devmut.py unit; python3 tmp309/devmut.py chrome ;;
+headers)
+  build; flush; start localhost localhost; echo '=== 새 코드'; bun tmp309/headers.ts > /tmp/new.txt; kill $bffpid; wait $bffpid 2>/dev/null; for p in / /projects /login /nope; do echo "BFF 꺼짐 $p $(curl -s -o /dev/null -w '%{http_code}' localhost:3000$p)" >> /tmp/new.txt; done; echo "ssr_route_failed $(grep -c ssr_route_failed /tmp/web.log)" >> /tmp/new.txt; cat /tmp/new.txt; kill $webpid
+  echo '=== 개발용 .env'; printf 'BFF_ACCESS_COOKIE=tooday_dev\n' > apps/bff/.env; sed -i "s/await page.deleteCookie(ACCESS_COOKIE, api);/{ const d = await page.deleteCookie(ACCESS_COOKIE, api); console.log('지우기', JSON.stringify(d)); }/" scripts/signed-in-screens.test.ts
+  sed -i "s/deleteCookie: (name: string, address: string) => send(/deleteCookie: async (name: string, address: string) => (console.log('쿠키', ((await send('Network.getCookies', { urls: [address] })) as any).cookies.map((c: any) => c.name).join(',')), send)(/" scripts/chrome.ts
+  flush; bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E '^쿠키|pass|fail' | sort | uniq -c; rm apps/bff/.env
+  git checkout -q scripts; old; echo '=== main에 새 Chrome 테스트만'; flush; bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E '^\((pass|fail)|^ *[0-9]+ (pass|fail)' | cut -c1-200
+  build; flush; start localhost localhost; bun tmp309/headers.ts > /tmp/old.txt; kill $bffpid; wait $bffpid 2>/dev/null; for p in / /projects /login /nope; do echo "BFF 꺼짐 $p $(curl -s -o /dev/null -w '%{http_code}' localhost:3000$p)" >> /tmp/old.txt; done; echo "ssr_route_failed $(grep -c ssr_route_failed /tmp/web.log)" >> /tmp/old.txt; kill $webpid
+  echo '=== main과 다른 줄'; diff /tmp/old.txt /tmp/new.txt ;;
 mut) python3 tmp309/mut.py ;;
 esac
 exit 0
