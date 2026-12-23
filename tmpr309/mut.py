@@ -18,28 +18,21 @@ BOTH=[
 ('single-flight 없음',T,'inflightRefresh ??= ','inflightRefresh = '),
 ('SSE가 갱신하지 않음',E,'refreshSession()','Promise.resolve(true)'),
 ]
+BOTH=[]
 NEW=[
+('바꾸지 않음(살아남아야 함)',C,'cookies taken','cookies taken!'),
 ('누른 것만 다른 이름의 잠금',C,'request(COOKIE_LOCK_NAME, options','request(options.steal ? "other" : COOKIE_LOCK_NAME, options'),
-('잠금 이름을 바꿈(옛 화면과 다름)',C,"'tooday:refresh';","'tooday:cookies';"),
-('빼앗긴 갱신이 키를 버림',T,'    } catch (error) {\n      throw new RefreshUnavailableError({ cause: error });','    } catch (error) {\n      if (taken.aborted) discardRefreshKey();\n      throw new RefreshUnavailableError({ cause: error });'),
-('다시 줄 설 때마다 시각을 새로 잼',T,'if (cookiesRenewedAt() >= requestedAt) return true;','if (cookiesRenewedAt() >= Date.now()) return true;'),
-('누른 것을 보낼 때 이미 받았다고 적음',T,'    const res = await fetchBff(input, init, taken);',"    if (effect === 'renewed') markCookiesRenewed();\n    const res = await fetchBff(input, init, taken);"),
-('끝남을 성공에만 적음',C,'''    try {
-      return await work(taken.signal);
-    } finally {
-      finished = true;
-    }''','''    const done = await work(taken.signal);
-    finished = true;
-    return done;'''),
-('두 번 빼앗기면 그만둠',C,'  for (;;) {','  for (let turn = 0; turn < 2; turn += 1) {'),
-('잠금을 못 얻으면 갱신만 보내고 누른 것은 실패',C,'if (!started) return run();','if (!started && options.steal) throw error;\n    if (!started) return run();'),
-('잠금을 못 얻으면 누른 것만 보내고 갱신은 실패',C,'if (!started) return run();','if (!started && !options.steal) throw error;\n    if (!started) return run();'),
-('빼앗긴 요청이 끊기지만 잠금 없이 다시 보냄',C,'    throw new CookiesTakenError();','    return work(new AbortController().signal);'),
-('작업 전체를 잠금: 401 뒤의 갱신이 안에 있음',T,'  const res = await sendBff(input, init);\n','  const res = await sendBff(input, init);\n  if (res.status === 401 && COOKIE_EFFECT[procedure ?? "getCurrentUser"] !== "kept") return replaceCookies(async () => { await refreshSession(); return res; });\n'),
-('로그인한 답의 401을 갱신함',T,"new Set(['refresh', 'login', 'signup'])","new Set(['refresh'])"),
-('쓰기 성공이면 지운 것도 적음',T,"if (res.ok && effect === 'renewed')",'if (res.ok)'),
-('빼앗김을 갱신 실패로 알림',C,'      if (!(error instanceof CookiesTakenError)) throw error;','      throw error;'),
 ('줄을 서되 잠겨 있으면 그냥 보냄',C,'holdCookies(work, {})','holdCookies(work, { ifAvailable: true })'),
+('잠금 이름을 바꿈',C,"'tooday:refresh';","'tooday:cookies';"),
+('빼앗긴 갱신이 키를 버림',T,'    } catch (error) {\n      throw new RefreshUnavailableError({ cause: error });','    } catch (error) {\n      if (taken.aborted) discardRefreshKey();\n      throw new RefreshUnavailableError({ cause: error });'),
+('시각을 차례 때 잼',T,'if (cookiesRenewedAt() >= requestedAt) return true;','if (cookiesRenewedAt() >= Date.now()) return true;'),
+('전의 코드: 끝났으면 잠금의 오류를 던짐',C,'  } catch {\n    if (!result) return run();\n    if (finished) return result;','  } catch (error) {\n    if (!result) return run();\n    if (finished) throw error;'),
+('끝난 일도 끊고 답은 씀',C,'    if (finished) return result;\n    taken.abort();','    taken.abort();\n    if (finished) return result;'),
+('끝난 일을 다시 함',C,'if (finished) return result;','if (finished) return run();'),
+('끝남을 성공에만 적음',C,'result = work(taken.signal).finally(() => {\n      finished = true;\n    });','result = work(taken.signal).then((value) => {\n      finished = true;\n      return value;\n    });'),
+('돌고 있어도 답을 기다림',C,'if (finished) return result;','return result;'),
+('안 끊음',C,'    taken.abort();\n',''),
+('갱신만 끝난 답을 씀',C,'if (finished) return result;','if (finished && options.steal) throw new CookiesTakenError();\n    if (finished) return result;'),
 ]
 for i, (name, file, old, new) in enumerate(BOTH + (NEW if arm == 'new' else [])):
     if i % n != k: continue

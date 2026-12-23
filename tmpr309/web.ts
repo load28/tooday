@@ -6,6 +6,7 @@ const REPS = Number(process.argv[4] ?? 3);
 const web = 'http://app.tooday.test:3000', api = 'http://api.tooday.test:3002';
 const out = (x: string) => console.log(`## [${arm}/${part}] ${x}`);
 type Hold = (aborted: () => boolean) => Promise<unknown>;
+const bodyLate = new Map<string, number[]>();
 const hold = new Map<string, Hold[]>(); const onArrive = new Map<string, () => void>();
 const holdNext = (n: string, ...hs: (number | Hold)[]) => hold.set(n, hs.map((h) => (typeof h === 'number' ? () => Bun.sleep(h) : h)));
 let log: string[] = []; let t0 = performance.now();
@@ -23,6 +24,9 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
     const h = hold.get(n)?.shift();
     if (h) { await h(() => req.signal.aborted); log.push(`${n.slice(5)} 답@${at()}${req.signal.aborted ? '(끊김)' : ''}`); }
   }
+  const lateBody = watched ? bodyLate.get(n)?.shift() : undefined;
+  if (lateBody) { const h = new Headers(r.headers); h.delete('content-length'); const bytes = new Uint8Array(body); log.push(`${n.slice(5)} 머리@${at()}`);
+    return new Response(new ReadableStream({ async start(c) { c.enqueue(bytes.slice(0, 1)); await Bun.sleep(lateBody); try { c.enqueue(bytes.slice(1)); c.close(); } catch {} log.push(`${n.slice(5)} 본문@${at()}${req.signal.aborted ? '(끊김)' : ''}`); } }), { status: r.status, headers: h }); }
   return new Response(body, { status: r.status, headers: r.headers });
 } });
 const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web }, stdout: 'pipe', stderr: 'inherit' });
@@ -160,6 +164,15 @@ if (part === 'lock') {
     while (performance.now() < end) { let started = false, finished = false; const ms = Math.random() * 4; try { await navigator.locks.request('s', async () => { started = true; try { const until = performance.now() + ms; while (performance.now() < until) await fetch('data:,x'); if (Math.random() < 0.3) throw new Error('일'); } finally { finished = true; } }); c.끝남++; } catch (e) { if (!started) c.안시작하고거절++; else if (e.name === 'AbortError') finished ? c.끝났는데거절++ : c.빼앗김++; else c.끝남++; } } return JSON.stringify(c); })()`);
   const thief = B.evaluate(`(async () => { let n = 0, early = 0; const end = performance.now() + 24000; while (performance.now() < end) { await Promise.all([0, 1].map(async () => { let s = false; await navigator.locks.request('s', { steal: true }, async () => { s = true; n++; }).catch(() => { if (!s) early++; }); })); await new Promise((r) => setTimeout(r, Math.random() * 4)); } return n + '번 빼앗음, 시작 전에 거절 ' + early; })()`);
   out(`쥔 쪽 ${await holder} / 빼앗은 쪽 ${await thief}`);
+}
+if (part === 'body') for (let k = 0; k < 3; k++) for (const wide of [false, true]) {
+  await fresh(); bodyLate.clear(); const one = user('하나'), other = user('둘'); await native('auth.signup', one); await native('auth.signup', other);
+  await A.open(`${web}/login`); await sees(A, '가입하기'); await B.open(`${web}/login`); await sees(B, '가입하기'); await fill(A, one);
+  if (wide) await A.evaluate(`(() => { const real = navigator.locks.request.bind(navigator.locks); navigator.locks.request = (name, options, run) => real(name, options, async () => { const r = await run(); await new Promise((ok) => setTimeout(ok, 1500)); return r; }); })()`);
+  await fill(B, wrong(one)); begin(); bodyLate.set('auth.login', [2000]); await A.press('로그인'); await until(async () => log.some((l) => l.startsWith('login 머리'))); await Bun.sleep(300);
+  await B.press('로그인'); await arrived('login', 2); await Bun.sleep(3500);
+  out(`로그인의 머리는 왔고 본문이 2초 늦음, ${wide ? '잠금이 풀리기 전에' : '잠금이 풀린 뒤에'} 다른 탭의 틀린 로그인: 앞 탭 ${await path(A)}, 주인 "${await who(A)}", 앞 탭 오류 [${await errors(A)}] | ${log.join(' / ')}`);
+  await A.open(`${web}/login`); 
 }
 if (part === 'again') for (let k = 0; k < 2; k++) {
   const { one } = await screens(false); holdNext('auth.refresh', 60_000, 60_000, 60_000, 60_000, 60_000); await go(A, '/projects'); await arrived('refresh');
