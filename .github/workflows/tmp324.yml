@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: review norewind 100 quiet
+    name: trace new 10024328,10029828,20010378,20013723,20019065,30030750,30031342,30046032
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,9 +20,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review norewind 100 quiet
+      - run: bash tmp324/run.sh trace new 10024328,10029828,20010378,20013723,20019065,30030750,30031342,30046032
   j1:
-    name: review new 300 quiet
+    name: trace new 10005207,10023835,20022147,30004367,30022762,30029031,40004686,40026336,40037039 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -33,30 +33,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review new 300 quiet
-  j2:
-    name: review main 200 quiet
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review main 200 quiet
-  j3:
-    name: review onlyone 300 quiet
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review onlyone 300 quiet
+      - run: bash tmp324/run.sh trace new 10005207,10023835,20022147,30004367,30022762,30029031,40004686,40026336,40037039 quiet

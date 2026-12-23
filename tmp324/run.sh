@@ -15,7 +15,7 @@ four() { for i in 1 2 3 4; do env OUT=/tmp/r$i FROM=$((i * 10000000 + ${SEED:-0}
 probe() { cp tmp324/$1.test.ts $T/tmp324.$1.test.ts; }
 case $1 in
 review) use $2; probe review; [ -n "${4:-}" ] && export QUIET=1; four review BUDGET=$3 ;;
-trace) use $2; probe review; OUT=/tmp/t TRACE=$3 web src/entities/task/tmp324.review.test.ts | brief; cut -c1-300 /tmp/t ;;
+trace) use $2; probe review; [ -n "${4:-}" ] && export QUIET=1; OUT=/tmp/t TRACE=$3 web src/entities/task/tmp324.review.test.ts | brief; cut -c1-300 /tmp/t ;;
 storm) use $2; probe timed; export TRACE=1; [ "$3" = prune ] && export PRUNE=1; four timed "N=$4 BUDGET=700" ;;
 tests) use $2; web src/entities/task src/app src/features | brief 40 ;;
 line) use $2; probe line; OUT=/tmp/ln web src/entities/task/tmp324.line.test.ts | brief; cat /tmp/ln ;;
