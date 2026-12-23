@@ -171,13 +171,41 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
     return context;
   }
 
+  const fromBrowser = (cookies: Record<string, string>) => ({
+    [CLIENT_KIND_HEADER]: 'browser',
+    Origin: 'http://localhost:3000',
+    Cookie: Object.entries(cookies)
+      .map(([name, value]) => `${name}=${value}`)
+      .join('; '),
+  });
+
   it.each([
-    { name: '액세스 토큰이 살아 있어도', headers: (signedIn: Record<string, string>) => signedIn },
-    { name: '액세스 토큰이 없어도', headers: () => ({}) },
-  ])('잠깐 멈췄다 돌아오면 $name 요청 하나로 끝난다', async ({ headers }) => {
-    const { get, post, signedIn, refreshToken } = await failingRevoke(2);
-    expect((await post('auth.logout', { refreshToken }, headers(signedIn))).status).toBe(200);
-    expect((await get(CURRENT_USER)).status).toBe(401);
+    {
+      from: '네이티브, 액세스 토큰 있음',
+      logout: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn),
+    },
+    {
+      from: '네이티브, 액세스 토큰 없음',
+      logout: ({ post, refreshToken }: Context) => post('auth.logout', { refreshToken }),
+    },
+    {
+      from: '브라우저, 액세스 쿠키 있음',
+      logout: ({ post, config, accessToken, refreshToken }: Context) =>
+        post(
+          'auth.logout',
+          {},
+          fromBrowser({ [config.accessCookieName]: accessToken, [config.refreshCookieName]: refreshToken }),
+        ),
+    },
+    {
+      from: '브라우저, 액세스 쿠키 없음',
+      logout: ({ post, config, refreshToken }: Context) =>
+        post('auth.logout', {}, fromBrowser({ [config.refreshCookieName]: refreshToken })),
+    },
+  ])('잠깐 멈췄다 돌아오면 요청 하나로 끝난다: $from', async ({ logout }) => {
+    const context = await failingRevoke(2);
+    expect((await logout(context)).status).toBe(200);
+    expect((await context.get(CURRENT_USER)).status).toBe(401);
   });
 
   it('폐기는 됐는데 답을 잃었으면 다시 폐기해도 성공이다', async () => {
