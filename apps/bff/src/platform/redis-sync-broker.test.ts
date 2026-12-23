@@ -369,19 +369,111 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(signals).toBe(0);
   });
 
-  it('기동 때 구독이 실패해도 던지지 않고, 점검 주기에 다시 건다(첫 구독은 신호를 보내지 않음)', async () => {
+  it('기동 때 구독이 실패해도 던지지 않고, 점검 주기에 구독이 걸리면 그 사이 붙은 구독자에게 신호를 1회 보낸다 (T272)', async () => {
+    jest.useFakeTimers();
     const subscriber = new FakeSubscriber();
     subscriber.failNext = 1;
-    const { broker } = fakeBroker({ subscriber, interval: 10 });
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ subscriber, logger });
+    await broker.start();
+    expect(broker.isSubscribed).toBe(false);
     let signals = 0;
     broker.subscribe('u1', () => {
       signals += 1;
     });
-    await broker.start();
+    spyOn(Math, 'random').mockReturnValue(0.5);
+
+    await elapse(9_999);
     expect(broker.isSubscribed).toBe(false);
-    await Bun.sleep(40);
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
+    await elapse(1);
     expect(broker.isSubscribed).toBe(true);
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed', 'info:sync_broker_resubscribed']);
+    await elapse(2_499);
     expect(signals).toBe(0);
+    await elapse(1);
+    expect(signals).toBe(1);
+    await elapse(60_000);
+    expect(signals).toBe(1);
+  });
+
+  it('구독을 다시 거는 사이 닫으면 늦은 답이 와도 신호와 로그를 남기지 않는다 (T272)', async () => {
+    const { logs, logger } = recordingLogger();
+    const { broker, subscriber } = fakeBroker({ logger });
+    await broker.start();
+    let signals = 0;
+    broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    jest.useFakeTimers();
+    subscriber.subscribeResponds = false;
+    subscriber.reconnect();
+    await settle();
+    await broker.close();
+    subscriber.allowSubscribe();
+    await elapse(60_000);
+    expect(broker.isSubscribed).toBe(false);
+    expect(signals).toBe(0);
+    expect(logs).toEqual([]);
+  });
+
+  it('첫 SUBSCRIBE가 답하지 않으면 5초 뒤 실패를 남기고 기동을 마치며, 다음 점검에 앞선 구독을 비우고 다시 건다 (T272)', async () => {
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    subscriber.subscribeResponds = false;
+    const { warnings, logger } = fieldRecordingLogger();
+    const { broker } = fakeBroker({ subscriber, interval: 6_000, logger });
+    let started = false;
+    void broker.start().then(() => {
+      started = true;
+    });
+
+    await elapse(4_999);
+    expect(started).toBe(false);
+    expect(warnings).toEqual([]);
+    await elapse(1);
+    expect(started).toBe(true);
+    expect(broker.isSubscribed).toBe(false);
+    expect(warnings).toEqual([
+      { event: 'sync_broker_subscribe_failed', fields: { message: 'redis subscribe timeout (5000ms)', suppressed: 0 } },
+    ]);
+
+    subscriber.allowSubscribe();
+    await settle();
+    expect(broker.isSubscribed).toBe(false);
+    await elapse(1_000);
+    expect(broker.isSubscribed).toBe(true);
+    expect(subscriber.events.filter((event) => event !== 'ping')).toEqual(['subscribe', 'unsubscribe', 'subscribe']);
+  });
+
+  it('처음부터 구독이 걸린 기동은 SUBSCRIBE 하나만 보내고 로그를 남기지 않는다 (T272)', async () => {
+    const { logs, logger } = recordingLogger();
+    const subscriber = new FakeSubscriber();
+    subscriber.connected = false;
+    const { broker } = fakeBroker({ subscriber, logger });
+    await broker.start();
+    await settle();
+    expect(broker.isSubscribed).toBe(true);
+    expect(subscriber.events).toEqual(['connect', 'subscribe']);
+    expect(logs).toEqual([]);
+  });
+
+  it('첫 구독이 걸리기 전에 붙은 구독자도 구독이 걸리면 신호를 1회 받는다 (T272)', async () => {
+    jest.useFakeTimers();
+    const { logs, logger } = recordingLogger();
+    const { broker } = fakeBroker({ logger });
+    let signals = 0;
+    broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    spyOn(Math, 'random').mockReturnValue(0.5);
+    await broker.start();
+    expect(broker.isSubscribed).toBe(true);
+    await elapse(2_499);
+    expect(signals).toBe(0);
+    await elapse(60_000);
+    expect(signals).toBe(1);
+    expect(logs).toEqual([]);
   });
 
   it('발행이 실패해도 로컬 전달은 이미 끝났고 예외가 새지 않는다', async () => {
@@ -672,7 +764,7 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     ]);
   });
 
-  it('기동 때 구독 시도가 상한으로 끝난 뒤 다음 점검 전에 연결되면 다음 점검 주기에 구독을 건다(재구독 아님)', async () => {
+  it('기동 때 구독 시도가 상한으로 끝난 뒤 다음 점검 전에 연결되면 붙는 즉시 구독을 건다 (T272)', async () => {
     jest.useFakeTimers();
     const subscriber = new FakeSubscriber();
     subscriber.connected = false;
@@ -685,27 +777,23 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     await started;
     expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
 
-    // 5.5초: 3초 heartbeat의 connect만 기다리는 중(구독 시도 없음) — 붙어도 첫 구독 전이라 onconnect는 다시 걸지 않는다.
+    // 5.5초: 3초 heartbeat의 connect만 기다리는 중(구독 시도 없음) — 붙으면 onconnect가 구독을 건다.
     // heartbeat는 붙은 연결에 같은 점검에서 PING을 보낸다(T190)
     await elapse(500);
     subscriber.allowConnect();
     await settle();
     expect(subscriber.connected).toBe(true);
-    expect(broker.isSubscribed).toBe(false);
-    expect(subscriber.events).toEqual(['connect', 'ping']);
-
-    await elapse(499);
-    expect(broker.isSubscribed).toBe(false);
-    await elapse(1);
     expect(broker.isSubscribed).toBe(true);
-    // 같은 6초에 heartbeat도 붙은 연결에 PING을 보낸다
-    expect(subscriber.events.slice(0, 2)).toEqual(['connect', 'ping']);
-    expect(subscriber.events.slice(2).sort()).toEqual(['ping', 'subscribe']);
-    // heartbeat는 상한(8초) 전에 붙어 멈춤·회복 줄이 없고, 첫 구독이라 재구독 줄도 없다
-    expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
+    expect(subscriber.events[0]).toBe('connect');
+    expect(subscriber.events.slice(1).sort()).toEqual(['ping', 'subscribe', 'unsubscribe']);
+
+    // 6초 점검은 살아 있는 구독을 다시 걸지 않는다. heartbeat는 상한(8초) 전에 붙어 멈춤·회복 줄이 없다
+    await elapse(500);
+    expect(subscriber.subscribeCalls).toBe(1);
+    expect(logs).toEqual(['warn:sync_broker_subscribe_failed', 'info:sync_broker_resubscribed']);
   });
 
-  it('기동 때 연결이 없으면 구독 실패와 멈춤을 한 줄씩 남기고, 연결되면 구독을 걸고 회복을 남긴다(첫 구독은 재구독 아님)', async () => {
+  it('기동 때 연결이 없으면 구독 실패와 멈춤을 한 줄씩 남기고, 연결되면 구독을 걸고 구독과 연결의 회복을 한 줄씩 남긴다', async () => {
     jest.useFakeTimers();
     const subscriber = new FakeSubscriber();
     subscriber.connected = false;
@@ -735,12 +823,10 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     await settle();
     expect(broker.isSubscribed).toBe(true);
     expect(subscriber.events[0]).toBe('connect');
-    expect(subscriber.events.slice(1).sort()).toEqual(['ping', 'subscribe']);
-    expect(logs).toEqual([
-      'warn:sync_broker_subscribe_failed',
-      'warn:redis_connection_unresponsive',
-      'info:redis_connection_recovered',
-    ]);
+    expect(subscriber.events.slice(1).sort()).toEqual(['ping', 'subscribe', 'unsubscribe']);
+    expect(subscriber.subscribeCalls).toBe(1);
+    expect(logs.slice(0, 2)).toEqual(['warn:sync_broker_subscribe_failed', 'warn:redis_connection_unresponsive']);
+    expect(logs.slice(2).sort()).toEqual(['info:redis_connection_recovered', 'info:sync_broker_resubscribed']);
   });
 });
 
@@ -992,6 +1078,36 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     a.notify('u1');
     expect(await waitFor(() => bSignals === 2)).toBe(true);
   });
+
+  it('첫 SUBSCRIBE의 답을 받지 못해 새로 붙어 다시 건 구독도 메시지를 한 번만 받는다 (T272)', async () => {
+    const channel = `sync-test-${crypto.randomUUID()}`;
+    const proxy = startFreezableProxy(redisTestUrl ?? '');
+    const subscriber = new RedisClient(proxy.url);
+    await subscriber.connect();
+    const broker = new RedisSyncBroker({
+      publisher: new RedisClient(redisTestUrl ?? ''),
+      subscriber,
+      logger: silent,
+      channel,
+      resubscribeCheckIntervalMs: 1_000,
+      resubscribeSignalSpreadMs: 1,
+    });
+    cleanups.push(() => broker.close());
+    cleanups.push(async () => proxy.stop());
+
+    proxy.holdExisting();
+    await broker.start();
+    expect(broker.isSubscribed).toBe(false);
+    const revoked: string[] = [];
+    broker.onSessionsRevoked((userId) => revoked.push(userId));
+    expect(await waitFor(() => broker.isSubscribed, 8_000)).toBe(true);
+
+    const admin = await testRedis();
+    await admin.publish(channel, JSON.stringify({ v: 1, type: 'revoked', userId: 'u1', origin: 'instance-other' }));
+    expect(await waitFor(() => revoked.length > 0)).toBe(true);
+    await Bun.sleep(100);
+    expect(revoked).toEqual(['u1']);
+  }, 15_000);
 
   it('구독 연결이 응답하지 않으면(반쯤 열린 연결) PING으로 알아차리고 새로 붙어 구독을 복구한다 (T183·T189)', async () => {
     const channel = `sync-test-${crypto.randomUUID()}`;
