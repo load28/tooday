@@ -21,7 +21,7 @@ check)
   scripts/ci/bff-test-no-skip.sh > /tmp/bff.txt 2>&1; grep -E "^\(fail\)|^bff:|error:| pass$| fail$" /tmp/bff.txt | head -40
   for i in $(seq 15); do (cd apps/bff && bun test src/session-store-outage.test.ts src/platform/retry-read.test.ts src/modules/auth/session-liveness.test.ts 2>&1 | grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)"); done | sort | uniq -c
   echo "--- 시간 제한"; for p in srvx nitro @tanstack/router-core @tanstack/start-server-core @tanstack/react-router; do for d in $(find node_modules/.bun node_modules apps/web/node_modules -maxdepth 6 -type d -path "*node_modules/$p" 2> /dev/null | head -1); do echo "== $d"; grep -rnoE ".{0,80}(requestTimeout|headersTimeout|keepAliveTimeout|idleTimeout|imeoutMs|TIMEOUT|LIFETIME)[^;]{0,80}" $d/dist --include=*.mjs --include=*.js 2> /dev/null | grep -v "\.map" | cut -c1-260 | sort -u -t: -k3 | head -25; done; done ;;
-mut*) python3 tmp293/mut.py ${1#mut} 3 ;;
+mut*) for i in $(seq 30); do (cd apps/bff && bun test src/platform/retry-read.test.ts 2>&1 | grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)"); done | sort | uniq -c; python3 tmp293/mut.py ;;
 blip-*) cp $T/blip.test.ts $dir/apps/web/src/blip.test.ts; flush; bff $dir /tmp/b.log BFF_RATE_LIMIT_REFRESH_IP=100000
   (cd $dir/apps/web && BFF_INTERNAL_URL=http://localhost:3002 LABEL=$v bunx vitest run src/blip.test.ts 2>&1 | grep -E 'FAIL|Error:|Tests'); cat /tmp/blip.txt; grep -o '"message":"[a-z_]*"' /tmp/b.log | sort | uniq -c ;;
 chrome-*) build

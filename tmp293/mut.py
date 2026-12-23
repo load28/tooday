@@ -63,7 +63,8 @@ M+=[
     ])""","""await retryRead(() => Promise.all([refreshTokens.isSessionLive(claims.sessionId), users.getSessionCutoff(claims.userId)]), retryWindow)""")],bff),
 ]
 import sys
-if len(sys.argv)>2: M=M[int(sys.argv[1])::int(sys.argv[2])]
+M=[m for m in M if any(p==R for p,_,_ in m[1])]
+assert len(M)==7,len(M)
 for name,cmd in (('BFF',bff),('웹',web)):
     r=subprocess.run(cmd,shell=True,capture_output=True,text=True); print('바꾸기 전',name,'통과' if r.returncode==0 else '실패'+r.stdout[-3000:],flush=True)
 for name,edits,cmd in M:
