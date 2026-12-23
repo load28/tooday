@@ -33,7 +33,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: |
-          cp tmp303/m.test.ts apps/bff/src/tmp303.test.ts
-      - run: |
-          cd apps/bff && for p in sum; do TAG=new PART=slow bun test ./src/tmp303.test.ts 2>&1 | grep -v "^$" || true; done
+      - run: bash tmp303/re.sh
