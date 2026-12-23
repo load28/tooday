@@ -23,6 +23,7 @@ trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X
 limit) use $2; probe limit; probe open; export OUT=/tmp/o; web src/entities/task/tmp306 | brief; cat /tmp/o ;;
 crossrand) use $2; probe cross; export BUDGET=${4:-60}; [ -n "${5:-}" ] && export OPS=$5; four cross "RAND=\$((i*7919+$3))" ;;
 crossexh) use $2; probe cross; export OPS=${5:-open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune} DEPTH=$3 BUDGET=${4:-60} STARTS=${6:-plain,missed,ssr}; four cross 'PART=$((i-1))/4' | grep -v '길이 [1-5]까지' ;;
+seedrand) python3 tmp306/mut.py 0/0 "$2" || exit 1; probe cross; export BUDGET=$4 OPS=$3; four cross 'RAND=$((i*7919))' ;;
 seeded) python3 tmp306/mut.py 0/0 "$2" || exit 1; probe cross; probe fuzz; export BUDGET=60; four cross 'RAND=$((i*7919))' | grep -E '긴|Error' | cut -c1-700; export OPS=open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune DEPTH=7; four cross 'PART=$((i-1))/4' | grep -E '끝|중단' | cut -c1-500; unset OPS; export STEPS=25 MID=1 VARY=1; four fuzz 'FROM=$((i*10000000))' | grep -E '"n"' ;;
 mut) python3 tmp306/mut.py $2 ${3:-} ;;
 chrome) use $2; python3 - <<'Q'
