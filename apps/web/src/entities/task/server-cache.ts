@@ -1,11 +1,11 @@
 import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
+import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
   type ProjectChange,
   projectSchema,
   projectSummarySchema,
   SYNC_CHANGES_LIMIT_MAX,
-  type SyncChangesResponse,
   type Task,
   type TaskChange,
   type TaskRangeResponse,
@@ -14,7 +14,6 @@ import {
   taskScopeSchema,
 } from '@tooday/shared';
 import * as v from 'valibot';
-import { createChangeFeed } from '@/entities/task/change-feed';
 import { createTaskCommands } from '@/entities/task/commands';
 import { createTaskInsights } from '@/entities/task/insights';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
@@ -22,9 +21,11 @@ import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createProjectSummaries } from '@/entities/task/summaries';
 import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
+import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 import { parseOutput } from '@/shared/parse-output';
 
 export const TASK_GC_MS = 5 * 60_000;
+const PULL_RETRY_BACKOFF: Backoff = { baseMs: 3000, capMs: 30_000 };
 
 /** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
 export const taskHydrationSchema = v.object({
@@ -79,15 +80,15 @@ export function createTaskServerCache(
   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
   let taskSeed = options.initial?.tasks;
   let sourceCount = 0;
+  let stopStream: (() => void) | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempts = 0;
+  let pullPending = false;
+  let pulling: Promise<void> | undefined;
   let reads: Promise<unknown> = Promise.resolve();
   let pendingActions = 0;
-  let aggregatesOutdated = false;
-  const feed = createChangeFeed({
-    canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
-    subscribe: (onSignal) => transport.subscribe(onSignal),
-    readPage: readChangePage,
-    runPull: (readPages) => read(() => readPages().finally(refreshOutdatedAggregates)),
-  });
+  // 첫 로드 이후 델타 동기화 실패. DB 0.9는 ready 이후 오류 상태를 두면 쓰기가 막혀 컬렉션 밖에 둔다.
+  const syncError = createAtom<unknown>(null);
 
   const assertActive = () => {
     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
@@ -143,39 +144,76 @@ export function createTaskServerCache(
     await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
   }
 
-  // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
   function connect() {
-    if (options.realtime !== false) feed.connect();
+    if (options.realtime === false || abort.signal.aborted || sourceCount === 0 || cursor === null || stopStream) return;
+    stopStream = transport.subscribe(() => {
+      void pull().catch(scheduleRetry);
+    });
+    void pull().catch(scheduleRetry); // 초기 스냅샷과 SSE 연결 사이의 변경도 회수한다.
   }
 
-  function releaseSource() {
-    sourceCount--;
-    if (sourceCount === 0) feed.disconnect();
+  function scheduleRetry(error: unknown) {
+    if (abort.signal.aborted || sourceCount === 0) return;
+    syncError.set(() => error);
+    if (retryTimer) return;
+    const delayMs = fullJitterDelayMs(retryAttempts, PULL_RETRY_BACKOFF);
+    retryAttempts += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void pull().catch(scheduleRetry);
+    }, delayMs);
   }
 
-  async function readChangePage(): Promise<{ hasMore: boolean }> {
-    let delta: SyncChangesResponse;
-    try {
-      delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
-    } catch (error) {
-      if (!(error instanceof SyncCursorExpiredError)) throw error;
-      // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
-      await resync();
-      return { hasMore: true };
-    }
-    assertActive();
-    aggregatesOutdated ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
-    await applyTaskChanges(delta.tasks);
-    await applyProjectChanges(delta.projects);
-    // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
-    cursor = delta.cursor;
-    return { hasMore: delta.hasMore };
+  function resetRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    retryAttempts = 0;
   }
 
-  function refreshOutdatedAggregates() {
-    if (!aggregatesOutdated) return;
-    aggregatesOutdated = false;
-    invalidateAggregates();
+  function stopIfIdle() {
+    if (sourceCount > 0) return;
+    stopStream?.();
+    stopStream = undefined;
+    resetRetry();
+    syncError.set(() => null);
+  }
+
+  function pull(): Promise<void> {
+    if (abort.signal.aborted || cursor === null || sourceCount === 0) return Promise.resolve();
+    pullPending = true;
+    if (pulling) return pulling;
+    pulling = read(async () => {
+      let changed = false;
+      try {
+        do {
+          pullPending = false;
+          let delta: Awaited<ReturnType<TaskTransport['changes']>>;
+          try {
+            delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
+          } catch (error) {
+            if (!(error instanceof SyncCursorExpiredError)) throw error;
+            // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+            await resync();
+            pullPending = true;
+            continue;
+          }
+          assertActive();
+          changed ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
+          await applyTaskChanges(delta.tasks);
+          await applyProjectChanges(delta.projects);
+          // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+          cursor = delta.cursor;
+          pullPending ||= delta.hasMore;
+        } while (pullPending && !abort.signal.aborted && sourceCount > 0);
+      } finally {
+        if (changed) invalidateAggregates();
+      }
+      resetRetry();
+      syncError.set(() => null);
+    }).finally(() => {
+      pulling = undefined;
+    });
+    return pulling;
   }
 
   /**
@@ -292,9 +330,10 @@ export function createTaskServerCache(
             },
             cleanup() {
               taskRows.detach();
+              sourceCount--;
               for (const entry of scopes.values()) clearTimeout(entry.timer);
               scopes.clear();
-              releaseSource();
+              stopIfIdle();
             },
           };
         },
@@ -333,7 +372,8 @@ export function createTaskServerCache(
           return () => {
             active = false;
             projectRows.detach();
-            releaseSource();
+            sourceCount--;
+            stopIfIdle();
           };
         },
       },
@@ -432,15 +472,14 @@ export function createTaskServerCache(
     tasks,
     projects,
     commands,
-    // 첫 로드 이후 델타 동기화 실패. DB 0.9는 ready 이후 오류 상태를 두면 쓰기가 막혀 컬렉션 밖에 둔다.
-    syncError: feed.error,
+    syncError: syncError as ReadonlyAtom<unknown>,
     taskView,
     projectView,
     summaryView: summaries.view,
     insights,
     preloadSummaries: summaries.preload,
     preload,
-    pull: feed.pull,
+    pull,
     dehydrate(): TaskHydration {
       return {
         userId,
@@ -453,7 +492,9 @@ export function createTaskServerCache(
     },
     async dispose() {
       abort.abort();
-      feed.disconnect();
+      stopStream?.();
+      stopStream = undefined;
+      clearTimeout(retryTimer);
       for (const entry of scopes.values()) clearTimeout(entry.timer);
       await db.cleanup();
       summaries.clear();
