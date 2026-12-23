@@ -19,7 +19,9 @@ it('서버가 넘긴 상태가 스키마에 맞지 않으면 값 없이 칸과 �
 
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {
   const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ result: { data: { user } } }));
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+    Response.json({ result: { data: { user } } }),
+  );
   vi.stubGlobal('fetch', fetchMock);
   const input = { email: user.email, name: user.name, password: 'password123', signupKey: crypto.randomUUID() };
 
