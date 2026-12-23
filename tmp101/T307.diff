@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
-index c5f5823..869c8bc 100644
+index c5f5823..4508660 100644
 --- a/apps/bff/src/auth-abuse.test.ts
 +++ b/apps/bff/src/auth-abuse.test.ts
 @@ -6,6 +6,7 @@
@@ -10,7 +10,7 @@ index c5f5823..869c8bc 100644
  import type { BffConfig } from '#bff/platform/config';
  import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
  import { testConfig } from '#bff/platform/config/testing';
-@@ -244,6 +245,65 @@ describe('그 외 tRPC 전역 한도', () => {
+@@ -244,6 +245,67 @@ describe('그 외 tRPC 전역 한도', () => {
    });
  });
  
@@ -62,7 +62,9 @@ index c5f5823..869c8bc 100644
 +      expect.objectContaining({ rule: 'trpcAnon', path: 'auth.logout', userId: user.id }),
 +    ]);
 +
-+    const back = await data(await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE })));
++    const back = await data(
++      await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE })),
++    );
 +    const read = () => app.request(path('task.projects'), { headers: { Authorization: `Bearer ${back.accessToken}` } });
 +    expect((await read()).status).toBe(200);
 +    expect((await read()).status).toBe(429);
@@ -96,10 +98,10 @@ index 8ecb9be..991e840 100644
      if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
      return verified;
 diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
-index d2132d6..910959f 100644
+index d2132d6..6f674b8 100644
 --- a/apps/bff/src/session-store-outage.test.ts
 +++ b/apps/bff/src/session-store-outage.test.ts
-@@ -155,6 +155,44 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+@@ -155,6 +155,53 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
    });
  });
  
@@ -115,14 +117,23 @@ index d2132d6..910959f 100644
 +
 +  it.each([
 +    { name: 'pub.appConfig', send: ({ get }: Context) => get(`${TRPC_ENDPOINT}/pub.appConfig`) },
-+    { name: 'auth.signup', send: ({ post, signedIn }: Context) => post('auth.signup', { ...CREDENTIALS, email: 'two@tooday.app', name: '둘' }, signedIn) },
++    {
++      name: 'auth.signup',
++      send: ({ post, signedIn }: Context) =>
++        post('auth.signup', { ...CREDENTIALS, email: 'two@tooday.app', name: '둘' }, signedIn),
++    },
 +    { name: 'auth.login', send: ({ post, signedIn }: Context) => post('auth.login', CREDENTIALS, signedIn) },
-+    { name: 'auth.refresh', send: ({ post, signedIn, refreshToken }: Context) => post('auth.refresh', { refreshToken }, signedIn) },
 +    { name: 'auth.logout', send: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn) },
-+  ])('$name은 살아 있는 토큰이 실려도 세션 저장소에 묻지 않는다', async ({ send }) => {
++  ])('$name은 살아 있는 토큰이 실려도 그 세션을 확인하지 않는다', async ({ send }) => {
 +    const context = await counted();
 +    expect((await send(context)).status).toBe(200);
 +    expect(context.checks()).toEqual({ live: 0, cutoff: 0 });
++  });
++
++  it('auth.refresh는 갱신할 세션의 무효화 시각만 읽고, 실려 온 액세스 토큰의 세션은 확인하지 않는다', async () => {
++    const { post, signedIn, refreshToken, checks } = await counted();
++    expect((await post('auth.refresh', { refreshToken }, signedIn)).status).toBe(200);
++    expect(checks()).toEqual({ live: 0, cutoff: 1 });
 +  });
 +
 +  it.each([

@@ -62,7 +62,7 @@ index 0000000..bef4b27
 +export const idRequestSchema = v.pipe(v.string(), v.uuid('id는 UUID 형식이어야 합니다'), v.toLowerCase());
 +export const isEntityId = (value: string): boolean => v.is(idRequestSchema, value);
 diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
-index 2b2e1d8..d0d097d 100644
+index 2b2e1d8..9679b26 100644
 --- a/packages/shared/src/index.ts
 +++ b/packages/shared/src/index.ts
 @@ -3,7 +3,6 @@ export {
@@ -97,6 +97,9 @@ index 2b2e1d8..d0d097d 100644
  } from './auth';
  export type { AppErrorCode } from './errors';
  export { APP_ERROR_CODES, isAppErrorCode } from './errors';
++export { isEntityId } from './fields';
++export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
++export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
  export type { LogFields, LogLevel } from './log-record';
  export { buildLogRecord, errorMessage } from './log-record';
 -export type { AppConfigResponse } from './pub';
@@ -149,9 +152,6 @@ index 2b2e1d8..d0d097d 100644
 +export type { AppConfigResponse } from './pub';
 +export { appConfigResponseSchema } from './pub';
 +export { acceptRequestId, REQUEST_ID_HEADER } from './request-id';
-+export { isEntityId } from './fields';
-+export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
-+export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
 +export type { ProjectChange, SyncChangesRequest, SyncChangesResponse, TaskChange, TaskRangeResponse, TaskScope } from './sync';
 +export {
    SYNC_ACCOUNT_CHANGED_EVENT,

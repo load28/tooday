@@ -17,13 +17,15 @@ M=[
 ('다른 계정 검사 뺌','trpc/context.ts',"accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId })","accountChanged: false"),
 ('프로브가 폐기를 익명으로','trpc/init.ts',"if (!ctx.userId && ctx.hasCredential)","if (!ctx.userId && ctx.hasCredential && ctx.unverifiable)"),
 ]
+import sys
 T='src/session-store-outage.test.ts src/auth-abuse.test.ts src/app.test.ts src/account-mismatch.test.ts src/app.security.test.ts src/trpc'
 def run(name):
     o=subprocess.run(f'cd apps/bff && bun test {T} 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
     f=[l for l in o.splitlines() if l.startswith('(fail)')]
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {f[0][:140] if f else re.findall(r"[0-9]+ pass",o)}',flush=True)
 run('기준')
-for n,p,a,b in M:
+k=int(sys.argv[1]) if len(sys.argv)>1 else 0
+for n,p,a,b in M[k::3]:
     s=open(R+p).read(); assert s.count(a)==1,(n,s.count(a))
     t=s.replace(a,b)
     if n.startswith('늘 확인'): t=t.replace("return (opts: FetchCreateContextFnOptions, c: HonoContext): TrpcContext =>","return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> =>")
