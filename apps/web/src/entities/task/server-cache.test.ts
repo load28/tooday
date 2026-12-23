@@ -1405,6 +1405,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     const pulling = data.pull();
     const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
     saved.resolve({ task: { ...task, status: 'done', version: 2 } });
     await Promise.all([action, pulling, back.preload()]);
     expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
