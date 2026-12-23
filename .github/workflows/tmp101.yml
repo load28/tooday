@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  pathv_M323_T324_none:
+  web_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh pathv M323 T324 none
-  pathv_M323_T324:
+      - run: bash tmp101/run.sh web M323 T324 one
+  chk_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,7 +27,17 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh pathv M323 T324
+      - run: bash tmp101/run.sh chk M323 T324 one
+  web_M323_T324_onemut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp101/run.sh web M323 T324 onemut
   pathv_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -38,7 +48,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp101/run.sh pathv M323 T324 one
-  walkb_71_M323_T324_none:
+  walkb_72_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -47,8 +57,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walkb 71 M323 T324 none
-  walkb_71_M323_T324:
+      - run: bash tmp101/run.sh walkb 72 M323 T324 one
+  walkb_72_M323_T324:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -57,8 +67,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walkb 71 M323 T324
-  walkb_71_M323_T324_one:
+      - run: bash tmp101/run.sh walkb 72 M323 T324
+  walk_62_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -67,8 +77,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walkb 71 M323 T324 one
-  fuzz_810000_M323_T324:
+      - run: bash tmp101/run.sh walk 62 M323 T324 one
+  late_63_M323_T324_one:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -77,24 +87,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 810000 M323 T324
-  fuzz_810000_M323_T324_one:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 810000 M323 T324 one
-  fuzzi_820000_M323_T324_one:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzzi 820000 M323 T324 one
+      - run: bash tmp101/run.sh late 63 M323 T324 one
