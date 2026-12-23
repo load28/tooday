@@ -443,6 +443,16 @@ const migration0014PruneAuditEvents: Migration = {
   },
 };
 
+const migration0015RefreshTokenSuccessorSeed: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('refresh_tokens').addColumn('successor_seed', 'text').execute();
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('refresh_tokens').dropColumn('successor_seed').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -459,6 +469,7 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0012_app_role': migration0012AppRole,
   '0013_audit_events_occurred_at': migration0013AuditEventsOccurredAt,
   '0014_prune_audit_events': migration0014PruneAuditEvents,
+  '0015_refresh_token_successor_seed': migration0015RefreshTokenSuccessorSeed,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

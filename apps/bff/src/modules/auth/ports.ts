@@ -91,8 +91,9 @@ export interface RefreshToken {
   sessionCreatedAt: number;
 }
 
-/** 회전 중 관찰 지점 — 저장소는 요청 문맥(IP·요청 ID)을 모르므로 호출자가 로그를 남기게 알린다. */
-export interface RotateHooks {
+export interface RotateOptions {
+  refreshKey?: string;
+  /** 회전 중 관찰 지점 — 저장소는 요청 문맥(IP·요청 ID)을 모르므로 호출자가 로그를 남기게 알린다. */
   onReuseDetected?: (session: { userId: string; sessionId: string }) => void;
 }
 
@@ -103,11 +104,14 @@ export interface RefreshTokenStore {
    * 회전 — 유효하면 옛 토큰을 supersede하고 같은 세션의 새 토큰을 발급한다
    * (idle 슬라이딩, absolute 유지). 없거나 idle/absolute 만료면 null.
    *
-   * 재사용 탐지: 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
-   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 hooks.onReuseDetected로 알린다(보안 이벤트 로그, T051).
+   * 같은 갱신 키로 다시 온 옛 토큰에는, 그때 만든 새 토큰이 아직 쓰이지 않았으면 그 토큰을 그대로 돌려준다.
+   *
+   * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
+   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
    */
-  rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null>;
-  findUnrotatedUserId(token: string): Promise<string | null>;
+  rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
+  /** 아직 회전되지 않았거나 같은 갱신 키로 회전된 토큰의 사용자. rotate가 성공할 수 없는 토큰이면 null */
+  findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
   /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
   revoke(token: string): Promise<void>;
   /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */

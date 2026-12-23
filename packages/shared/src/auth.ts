@@ -58,8 +58,11 @@ export const authResponseSchema = v.object({
  * 리프레시 회전 요청. 웹은 body 없이 리프레시 쿠키로 인증하고, 네이티브/웹뷰
  * 브릿지는 쿠키를 못 쓰므로 refreshToken을 body로 넘긴다 — 둘 다 지원하도록 optional.
  */
+export const refreshKeySchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9._~-]{43,128}$/));
+
 export const refreshRequestSchema = v.object({
   refreshToken: v.optional(v.pipe(v.string(), v.maxLength(MAX_REFRESH_TOKEN_LENGTH))),
+  refreshKey: v.optional(refreshKeySchema),
 });
 
 /**
