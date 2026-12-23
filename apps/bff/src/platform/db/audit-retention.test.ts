@@ -30,7 +30,10 @@ function recordingResults() {
   return { plugin, results };
 }
 
-async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner<Kysely<DatabaseSchema>>; limits?: BatchLimits } = {}) {
+async function pruneOnce(
+  db: Kysely<DatabaseSchema>,
+  options: { runJob?: JobRunner<Kysely<DatabaseSchema>>; limits?: BatchLimits } = {},
+) {
   const { logger, lines } = recordingLogger();
   const { plugin, results } = recordingResults();
   const job = startAuditRetention({
