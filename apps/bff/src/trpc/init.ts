@@ -1,3 +1,4 @@
+import { BoundedSemaphore } from '#bff/platform/bounded-semaphore';
 import { initTRPC, TRPCError } from '@trpc/server';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { DomainErrorCode } from '#bff/platform/errors';
@@ -67,11 +68,17 @@ export const authEntryProcedure = t.procedure.use(domainErrorMapper);
 
 export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
 
-export const protectedProcedure = publicProcedure.use(({ ctx, next }) => {
+const tmpLimit = Number(process.env.READ_TURNS ?? 0);
+const tmpTurns = new Map<string, BoundedSemaphore>();
+export const protectedProcedure = publicProcedure.use(async ({ ctx, next, type }) => {
   if (!ctx.userId) {
     throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
   }
-  return next({ ctx: { userId: ctx.userId } });
+  const userId = ctx.userId;
+  if (type !== 'query' || tmpLimit === 0) return next({ ctx: { userId } });
+  const turn = tmpTurns.get(userId) ?? new BoundedSemaphore({ concurrency: tmpLimit, queueLimit: 1e9, maxWaitMs: 1e6 });
+  tmpTurns.set(userId, turn);
+  return turn.run(() => next({ ctx: { userId } }));
 });
 
 /**
