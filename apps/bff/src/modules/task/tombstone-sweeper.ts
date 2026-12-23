@@ -31,8 +31,8 @@ export async function pruneTombstonesOnce({
 export interface StartTombstoneSweepOptions extends PruneOnceOptions {
   logger: Logger;
   intervalMs?: number;
-  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
-  runJob?: JobRunner;
+  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
+  runJob: JobRunner;
 }
 
 /**

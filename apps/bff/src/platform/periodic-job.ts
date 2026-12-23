@@ -8,7 +8,7 @@ export interface PeriodicJobOptions {
   work: () => Promise<void>;
   logger: Logger;
   failureEvent: string;
-  runJob?: JobRunner;
+  runJob: JobRunner;
 }
 
 export interface PeriodicJob {
@@ -16,14 +16,7 @@ export interface PeriodicJob {
   stop(): void;
 }
 
-export function startPeriodicJob({
-  name,
-  intervalMs,
-  work,
-  logger,
-  failureEvent,
-  runJob = (_name, job) => job(),
-}: PeriodicJobOptions): PeriodicJob {
+export function startPeriodicJob({ name, intervalMs, work, logger, failureEvent, runJob }: PeriodicJobOptions): PeriodicJob {
   let running: Promise<void> | undefined;
   const attempt = async (): Promise<void> => {
     try {

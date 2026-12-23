@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { Logger } from '#bff/platform/logging';
 import { startPeriodicJob } from '#bff/platform/periodic-job';
+import { runWithoutLock, silentLogger } from '#bff/platform/testing';
 
 const INTERVAL = 60_000;
 
@@ -32,6 +33,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
+      runJob: runWithoutLock,
       work: async () => {
         runs += 1;
         await opened;
@@ -53,6 +55,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
+      runJob: runWithoutLock,
       work: async () => {
         runs += 1;
         await opened;
@@ -77,6 +80,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
+      runJob: runWithoutLock,
       work: async () => {
         runs += 1;
         const failure = failures.shift();
@@ -97,6 +101,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
+      runJob: runWithoutLock,
       work: () => Promise.reject(Object.create(null)),
     });
     await expect(job.runNow()).resolves.toBeUndefined();
@@ -121,5 +126,12 @@ describe('startPeriodicJob', () => {
     await job.runNow();
     job.stop();
     expect(names).toEqual(['nightly']);
+  });
+
+  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+    const options = { name: 'job', intervalMs: INTERVAL, logger: silentLogger, failureEvent: 'job_failed', work: async () => {} };
+    // @ts-expect-error
+    const start = () => startPeriodicJob(options);
+    expect(start).toBeFunction();
   });
 });
