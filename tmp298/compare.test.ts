@@ -128,34 +128,63 @@ it.runIf(MODE === 'long')('긴 무작위', { timeout: 3_000_000 }, async () => {
   expect(true).toBe(true);
 });
 
-const ONE = [
-  '빈:w500 hide w10+19 save summary hide+16 relogin w10+9 instant w500+23 remote slow summary w10 save settle w500+22 lost w50 hang w50 w500 w500 w31000+6 w10 save+16 w500 w10 heal save',
-  '빈:save hang w500 insights w10 heal w5000 save offline w10 save fail w50 save+5 slow period save w5000 lost w10 w50 period insights summary hide insights offline+22 w50 w31000 remote',
-  '빈:period settle+23 remote+22 offline instant w50 w10 w31000 w10 save save w10 insights+18 w31000 remote w500 w50+1 save heal+20 offline hide save fail summary w10+19 fail+9 fail save hang w50',
-  'SSR:save+22 w500 lost w50+14 settle heal save save w500 w500 lost+21 slow w10 save lost+11 w500 fail w31000+5 w5000 save+22 summary+15 offline+3 instant insights w50 hang+21 lost period settle w10',
-];
+type Script = { name: string; ticks: number }[];
+const stale = (x: any) => [x.insights, x.summary, x.other].some((value) => value !== undefined && value !== x.seq);
+const blank = (x: any) => [x.insights, x.summary, x.other].includes(undefined);
+const KINDS: Record<string, (main: any, now: any) => boolean> = {
+  'main도 끝에 옛 값': (main) => stale(main),
+  '새 것만 끝에 옛 값': (main, now) => stale(now) && !stale(main),
+  '알린 변경보다 옛 결과를 main보다 더 보임': (main, now) => now.unreportedShown > main.unreportedShown,
+  '새 것만 처음 읽기가 실패해 빔': (main, now) => blank(now) && !blank(main),
+  'main만 처음 읽기가 실패해 빔': (main, now) => blank(main) && !blank(now),
+  '요청이 넷 넘게 많음': (main, now) => now.sent > main.sent + 3,
+  '오류가 더 오래 보임': (main, now) => now.errorSamples > main.errorSamples,
+};
 it.runIf(MODE === 'one')('골라 보기', { timeout: 3_000_000 }, async () => {
-  for (const text of ONE) {
-    const [start, rest] = [text.slice(0, text.indexOf(':')), text.slice(text.indexOf(':') + 1)];
-    let script = rest.split(' ').map((part) => ({ name: part.split('+')[0] as string, ticks: Number(part.split('+')[1] ?? 0) }));
-    const differs = async (candidate: typeof script) => {
-      const main = await run('main', start === 'SSR', candidate);
-      const now = await run('new', start === 'SSR', candidate);
-      const wrong = (x: any) => x.insights !== x.seq || x.summary !== x.seq || x.other !== x.seq;
-      return text === ONE[3] ? now.sent - main.sent >= 3 : wrong(now) && !wrong(main);
-    };
-    if (!(await differs(script))) {
-      console.log('다시 나오지 않음', text);
-      continue;
+  const from = real();
+  let state = 1000 + PART * 7919;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  const weighted = [...NAMES, 'save', 'save', 'save', 'save', 'remote', 'w10', 'w50', 'w50', 'w500', 'w500'];
+  const found = new Map<string, Set<string>>();
+  const lines: string[] = [];
+  const both = async (hydrated: boolean, script: Script) => [await run('main', hydrated, script), await run('new', hydrated, script)] as const;
+  while (real() - from < LIMIT_MS) {
+    let script: Script = Array.from({ length: 30 }, () => ({ name: weighted[Math.floor(next() * weighted.length)] as string, ticks: next() < 0.3 ? Math.floor(next() * 24) : 0 }));
+    const hydrated = next() < 0.5;
+    const original = script;
+    const results = await both(hydrated, script);
+    for (const [kind, matches] of Object.entries(KINDS)) {
+      const seen = found.get(kind) ?? new Set<string>();
+      found.set(kind, seen);
+      if (seen.size >= 5 || !matches(...results)) continue;
+      script = original;
+      for (let again = true; again; ) {
+        again = false;
+        for (let i = 0; i < script.length; ) {
+          const shorter = script.filter((_, index) => index !== i);
+          if (matches(...(await both(hydrated, shorter)))) {
+            script = shorter;
+            again = true;
+          } else i++;
+        }
+        for (let i = 0; i < script.length; i++) {
+          if (script[i]?.ticks === 0) continue;
+          const plain = script.map((event, index) => (index === i ? { ...event, ticks: 0 } : event));
+          if (matches(...(await both(hydrated, plain)))) script = plain;
+        }
+      }
+      const text = `${hydrated ? 'SSR' : '빈'}:${script.map(({ name, ticks }) => (ticks ? `${name}+${ticks}` : name)).join(' ')}`;
+      if (seen.has(text)) continue;
+      seen.add(text);
+      const [main, now] = await both(hydrated, script);
+      const brief = (x: any) => `값 ${x.insights}/${x.summary}/${x.other}/${x.seq} 요청 ${x.sent} 오류 ${x.errorSamples} 옛 ${x.unreportedShown} 때 ${x.sentAt.map((t: number) => t - x.sentAt[0]).join(',')}`;
+      lines.push(`[${kind}] ${text}`, `    main ${brief(main)}`, `    new  ${brief(now)}`);
     }
-    for (let i = 0; i < script.length; ) {
-      const shorter = script.filter((_, index) => index !== i);
-      if (await differs(shorter)) script = shorter;
-      else i++;
-    }
-    console.log('줄인 것', start, script.map(({ name, ticks }) => (ticks ? `${name}+${ticks}` : name)).join(' '));
-    for (const version of ALL) console.log('  ', version, JSON.stringify(await run(version, start === 'SSR', script)));
   }
+  writeFileSync(`/tmp/report-one-${PART}.txt`, lines.join('\n'));
 });
 
 it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {

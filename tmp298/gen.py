@@ -6,5 +6,5 @@ jobs={}
 R='          run() { (cd apps/web && env CMP_MODE=$1 CMP_PART=$2 CMP_PARTS=4 CMP_LIMIT_MS=$3 timeout 600 ./node_modules/.bin/vitest run src/tmp298 --disable-console-intercept > /tmp/o-$1-$2.txt 2>&1) || true; grep -vE "^ +at |QueryCollection|Live Query|Sync transaction|❯" /tmp/o-$1-$2.txt | tail -70 | cut -c1-700 > /tmp/s-$1-$2.txt; }\n'
 SET='          bash tmp298/setup.sh\n'+R
 SHOW='          for f in /tmp/s-*.txt; do echo "=== $f"; cat $f; done; for f in /tmp/report-*.txt; do echo "=== $f"; cut -c1-500 $f; echo; done\n'
-jobs['long']=SET+'          for i in 0 1 2 3; do run long $i 240000 & done; wait\n'+SHOW
+jobs['one']=SET+'          for i in 0 1 2 3; do run one $i 60000 & done; wait\n'+SHOW
 open('.github/workflows/tmp298.yml','w').write(HEAD+''.join(JOB%(n,main,r) for n,r in jobs.items()))
