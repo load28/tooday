@@ -6,6 +6,7 @@ W=('bunx vitest run src/features/auth/signup-lost-answer.test.tsx','apps/web'); 
 SS='apps/web/src/features/auth/signup-screen.tsx'; SO='apps/web/src/shared/submit-once.ts'
 KEY="          await submitOnce(toSignupRequest(value), ({ id, ...request }) => signup.mutateAsync({ ...request, signupKey: id }));\n"
 ALL=([
+ ('먼저 묻고 나중에 만들기(겹치면 409)',[(R,"      const user = await users.create({ ...input, requestId: ctx.requestId }).catch(nullIfEmailTaken);\n      if (!user) {\n        const resumed = await signInWith(ctx, await users.verifySignup(input), emailHash);\n        if (!resumed) throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);\n        return resumed;\n      }\n","      const resumed = await signInWith(ctx, await users.verifySignup(input), emailHash);\n      if (resumed) return resumed;\n      const user = await users.create({ ...input, requestId: ctx.requestId });\n")],T),
  ('이어 주지 않음(옛 동작)',[(R,'await users.verifySignup(input)','null')],T),
  ('SQL: 키를 안 봄',[(S,"      .where('signup_key', '=', signupKey)\n",'')],T),
  ('메모리: 키를 안 봄',[(M,' || record.signupKey !== signupKey','')],T),
@@ -33,4 +34,4 @@ ALL=([
  ('웹: 오류마다 키를 버림',[(SO,'if (hasAppErrorCode(error, spentIdCode)) settle();','settle();')],W),
  ('웹: 키를 빠뜨림',[(SS,KEY,"          await signup.mutateAsync(toSignupRequest(value));\n")],WT),
 ])
-k=int(sys.argv[1]); run(ALL[k::5])
+run([m for m in ALL if m[0].startswith(('먼저 묻고','캐시 저장소'))] if sys.argv[1]=='m' else ALL[int(sys.argv[1])::5])
