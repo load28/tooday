@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  t286:
+  t284:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -38,4 +38,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp96/run286.sh
+      - run: bash tmp96/run284.sh

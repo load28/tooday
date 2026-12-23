@@ -37,10 +37,10 @@ index 1963900..5d2cca3 100644
  export function withUserSyncSeq<T>(
 diff --git a/apps/bff/src/platform/db/user-write-turns.test.ts b/apps/bff/src/platform/db/user-write-turns.test.ts
 new file mode 100644
-index 0000000..ca4f167
+index 0000000..cebfe07
 --- /dev/null
 +++ b/apps/bff/src/platform/db/user-write-turns.test.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,147 @@
 +import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 +import { type Kysely, sql } from 'kysely';
 +import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
@@ -75,6 +75,23 @@ index 0000000..ca4f167
 +    open();
 +    expect(await Promise.all(all)).toEqual(['a1', 'a2', 'a3', 'b1']);
 +    expect(started).toEqual(['a1', 'b1', 'a2', 'a3']);
++  });
++
++  it('앞의 쓰기가 끝난 뒤에 온 쓰기도 지금 도는 쓰기를 기다린다', async () => {
++    const turns = createUserWriteTurns({ maxWaitMs: 1_000 });
++    const { opened, open } = gate();
++    const first = turns('a', async () => 'a1');
++    const second = turns('a', () => opened);
++    expect(await first).toBe('a1');
++    let started = false;
++    const third = turns('a', async () => {
++      started = true;
++    });
++    await Bun.sleep(0);
++    expect(started).toBe(false);
++    open();
++    await Promise.all([second, third]);
++    expect(started).toBe(true);
 +  });
 +
 +  it('차례를 maxWaitMs까지 얻지 못하면 SERVER_BUSY이고 쓰기를 시작하지 않는다', async () => {
