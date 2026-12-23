@@ -47,6 +47,10 @@ def run(name):
     print(f'## {"잡음" if f or not done else "살아남음"} {name}: {len(f)}{"" if done else " (멈춤)"} | {" ‖ ".join(x.split(" > ",1)[-1] for x in f[:4])}',flush=True)
 k,n=map(int,sys.argv[1].split('/')); pick=sys.argv[2] if len(sys.argv)>2 else ''
 M=[m for m in M if re.search(pick,m[0])]
+if n==0:
+    name,p,edits=M[0]; s=open(R+p).read()
+    for a,b in edits: assert s.count(a)==1; s=s.replace(a,b)
+    open(R+p,'w').write(s); print('## 심은 변이',name); sys.exit()
 if k==0: run('기준')
 for name,p,edits in M[k::n]:
     s=open(R+p).read(); t=s
