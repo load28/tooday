@@ -403,6 +403,29 @@ describe('공용 Task 데이터', () => {
     expect(data.tasks.size).toBe(0);
   });
 
+  it('다시 맞추는 도중 세션이 끝나면 남은 범위를 더 요청하지 않는다 (T274)', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = expect(data.pull()).rejects.toThrow('인증 세션이 종료되었습니다.');
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+    await data.dispose();
+    late.resolve({ tasks: [], projects: [project], cursor: 5 });
+    await pulling;
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('업무 원본을 열지 않은 채 세션을 끝내도 초기 범위의 타이머가 남지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const data = make(server().transport, { initial: { ...seed, tasks: [], scopes: [{ kind: 'projects' }] } });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await data.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('마지막 구독이 끝나면 GC가 데이터와 SSE를 정리한다', async () => {
     vi.useFakeTimers();
     const remote = server();

@@ -1,0 +1,244 @@
+import type { Task, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHeldScopes } from '@/entities/task/held-scopes';
+
+const GC_MS = 100;
+const week: TaskScope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
+const board: TaskScope = { kind: 'project', projectId: 'p1' };
+const inWeek: Task = {
+  id: 't1',
+  projectId: null,
+  title: '회의',
+  date: '2026-09-16',
+  startAt: '09:00',
+  durationMin: 30,
+  status: 'todo',
+  version: 1,
+};
+const snapshot: TaskRangeResponse = { tasks: [], projects: [], cursor: 1 };
+type Answer = ReturnType<typeof Promise.withResolvers<TaskRangeResponse>>;
+
+function setup(initial?: TaskScope[]) {
+  const session = new AbortController();
+  const answers: Answer[] = [];
+  const fetch = vi.fn((_scope: TaskScope) => {
+    const answer = Promise.withResolvers<TaskRangeResponse>();
+    answers.push(answer);
+    return answer.promise;
+  });
+  const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
+  const onExpire = vi.fn();
+  const read = vi.fn((operation: () => Promise<void>) => operation());
+  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, read, fetch, install, onExpire }, initial);
+  const answer = async (settle: (pending: Answer) => void) => {
+    const pending = answers.shift();
+    if (!pending) throw new Error('기다리는 요청이 없습니다.');
+    settle(pending);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  return {
+    scopes,
+    fetch,
+    install,
+    onExpire,
+    read,
+    session,
+    succeed: () => answer((pending) => pending.resolve(snapshot)),
+    fail: () => answer((pending) => pending.reject(new Error('끊김'))),
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('createHeldScopes', () => {
+  it('처음 잡으면 한 번 받아 넣고, 받는 동안 또 잡아도 같은 요청을 기다리며, 받은 뒤에는 바로 준비돼 있다', async () => {
+    const { scopes, fetch, install, read, succeed } = setup();
+    const first = scopes.hold(week);
+    const second = scopes.hold(week);
+    expect(first.ready).toBe(second.ready);
+    expect(scopes.loaded()).toEqual([]);
+
+    await succeed();
+    await first.ready;
+    expect(fetch.mock.calls).toEqual([[week]]);
+    expect(install.mock.calls).toEqual([[snapshot]]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(scopes.loaded()).toEqual([week]);
+    expect(scopes.hold(week).ready).toBe(true);
+  });
+
+  it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
+    const { scopes, install, succeed } = setup();
+    const installing = Promise.withResolvers<void>();
+    install.mockReturnValueOnce(installing.promise);
+    const { ready } = scopes.hold(week);
+    await succeed();
+    expect(scopes.loaded()).toEqual([]);
+    installing.resolve();
+    await ready;
+    expect(scopes.loaded()).toEqual([week]);
+  });
+
+  it('받았다는 표시는 읽기 차례가 끝나기 전에 남겨, 다음 차례가 그 범위를 빠뜨리지 않는다', async () => {
+    const { scopes, read, succeed } = setup();
+    let loadedAtTurnEnd: TaskScope[] = [];
+    read.mockImplementationOnce((operation) =>
+      operation().then(() => {
+        loadedAtTurnEnd = scopes.loaded();
+      }),
+    );
+    const { ready } = scopes.hold(week);
+    await succeed();
+    await ready;
+    expect(loadedAtTurnEnd).toEqual([week]);
+  });
+
+  it('모두 놓은 뒤 gcTime이 지나면 버리고 한 번 알린다. 하나라도 잡고 있으면 버리지 않는다', async () => {
+    const { scopes, onExpire, succeed } = setup();
+    const first = scopes.hold(week);
+    const second = scopes.hold(week);
+    await succeed();
+    first.release();
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(scopes.loaded()).toEqual([week]);
+
+    second.release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    expect(scopes.loaded()).toEqual([week]);
+    expect(onExpire).not.toHaveBeenCalled();
+    onExpire.mockImplementation(() => expect(scopes.covers(inWeek)).toBe(false));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scopes.loaded()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it('버리기 전에 다시 잡으면 다시 받지 않고, 놓은 때부터 새로 센다', async () => {
+    const { scopes, fetch, onExpire, succeed } = setup();
+    const first = scopes.hold(week);
+    await succeed();
+    first.release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    const again = scopes.hold(week);
+    expect(again.ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(onExpire).not.toHaveBeenCalled();
+
+    again.release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    expect(onExpire).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('받기에 실패하면 잡은 쪽에 알리고, 다음에 잡을 때 다시 받는다', async () => {
+    const { scopes, fetch, install, succeed, fail } = setup();
+    const failed = scopes.hold(week);
+    const rejected = expect(failed.ready).rejects.toThrow('끊김');
+    await fail();
+    await rejected;
+    expect(scopes.loaded()).toEqual([]);
+    expect(install).not.toHaveBeenCalled();
+
+    const retried = scopes.hold(week);
+    await succeed();
+    await retried.ready;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(scopes.loaded()).toEqual([week]);
+  });
+
+  it('받는 동안 놓은 범위는 받은 때부터 gcTime 동안 둔다', async () => {
+    const { scopes, onExpire, succeed } = setup();
+    scopes.hold(week).release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    await succeed();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    expect(scopes.loaded()).toEqual([week]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scopes.loaded()).toEqual([]);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+  });
+
+  it('비운 뒤에 온 답은 쓰지 않고, 같은 범위를 다시 잡으면 새로 받는다. 옛 놓기는 새 범위에 닿지 않는다', async () => {
+    const { scopes, fetch, install, onExpire, succeed } = setup();
+    const old = scopes.hold(week);
+    scopes.clear();
+    const fresh = scopes.hold(week);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await succeed();
+    await old.ready;
+    expect(install).not.toHaveBeenCalled();
+    expect(scopes.loaded()).toEqual([]);
+
+    await succeed();
+    await fresh.ready;
+    expect(install).toHaveBeenCalledTimes(1);
+    old.release();
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(scopes.loaded()).toEqual([week]);
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+
+  it('넣는 사이에 비우고 다시 잡은 범위는 제 답을 넣을 때까지 받아 둔 것이 아니다', async () => {
+    const { scopes, install, succeed } = setup();
+    const installing = Promise.withResolvers<void>();
+    install.mockReturnValueOnce(installing.promise);
+    const old = scopes.hold(week);
+    await succeed();
+    scopes.clear();
+    const fresh = scopes.hold(week);
+    installing.resolve();
+    await old.ready;
+    expect(scopes.loaded()).toEqual([]);
+
+    await succeed();
+    await fresh.ready;
+    expect(scopes.loaded()).toEqual([week]);
+  });
+
+  it('비우면 버리기를 기다리던 것도 멈춘다', async () => {
+    const { scopes, onExpire } = setup([week]);
+    scopes.clear();
+    expect(scopes.loaded()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(onExpire).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('세션이 끝나면 답을 쓰지 않고, 놓아도 버리기를 기다리지 않는다', async () => {
+    const { scopes, install, session, succeed } = setup();
+    const { ready, release } = scopes.hold(week);
+    session.abort();
+    await succeed();
+    await ready;
+    expect(install).not.toHaveBeenCalled();
+    release();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('처음부터 받은 범위는 다시 받지 않고, 아무도 잡지 않으면 gcTime 뒤에 버린다', async () => {
+    const { scopes, fetch, onExpire } = setup([week, board]);
+    expect(scopes.loaded()).toEqual([week, board]);
+    expect(scopes.hold(week).ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(GC_MS);
+    expect(scopes.loaded()).toEqual([week]);
+    expect(onExpire).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('받는 중인 범위도 그 업무를 덮고, 잡지 않은 범위의 업무는 덮지 않는다', () => {
+    const { scopes } = setup();
+    expect(scopes.covers(inWeek)).toBe(false);
+    scopes.hold(week);
+    expect(scopes.covers(inWeek)).toBe(true);
+    expect(scopes.covers({ ...inWeek, date: '2026-10-01' })).toBe(false);
+    scopes.hold(board);
+    expect(scopes.covers({ ...inWeek, date: '2026-10-01', projectId: 'p1' })).toBe(true);
+  });
+});
