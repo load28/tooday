@@ -10,3 +10,11 @@ esac
 case $1 in
 mut) ap $2; timeout 660 python3 tmp310/mut.py $2 ${3:-0/1} ;;
 esac
+case $1 in
+limit) ap $2; LV=$3 probe limit | sed "s/^/## [$2] /" | cut -c1-330 ;;
+chrome) l=$2; ap $l; python3 - <<'Q'
+p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1
+open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await Bun.sleep(Number(await Bun.file('/tmp/slow').text())); return work(); }, signal)"))
+Q
+buildweb; timeout 500 bun --no-install tmp310/chrome.ts $l app.tooday.test api.tooday.test ${3:-all} ${4:-} ;;
+esac
