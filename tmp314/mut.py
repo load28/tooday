@@ -31,14 +31,9 @@ mine=[
 ('알린 뒤 앞 계정으로 남김(기억을 안 바꿈)',[(A,"      if (userId && user && userId !== user.id) transport.accountChanged();","      if (userId && user && userId !== user.id) {\n        transport.accountChanged();\n        return [{ id: 'current', user }];\n      }")]),
 ]
 again=[
-('스냅샷의 거절을 바꾸지 않음',[(R,"readTasks(task.snapshot.query(scope, { signal }))","task.snapshot.query(scope, { signal })")]),
-('인사이트의 거절을 바꾸지 않음',[(R,"readTasks(task.insights.query(input, { signal }))","task.insights.query(input, { signal })")]),
-('프로젝트 집계의 거절을 바꾸지 않음',[(R,"readTasks(task.projects.query(undefined, { signal }))","task.projects.query(undefined, { signal })")]),
-('집계가 거절된 뒤에도 다시 시도',[(G," && !(error instanceof AccountChangedError)","")]),
-('캐시 세션: 사용자가 바뀌어도 앞 전송을 씀(새 head)',[x for x in mine if x[0].startswith('캐시 세션')][0][1]),
-('가입의 이메일 중복도 계정이 바뀐 것으로(새 head)',[(T,"if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged","if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED) || hasAppErrorCode(error, APP_ERROR_CODES.EMAIL_TAKEN)) accountChanged")]),
-('라우터: 비밀번호 변경만 계정을 안 밝힘(새 head)',[(R,"rpcFor(userId).auth.changePassword","rpcFor('').auth.changePassword")]),
-('라우터: 계정 삭제만 계정을 안 밝힘(새 head)',[(R,"rpcFor(userId).auth.deleteAccount","rpcFor('').auth.deleteAccount")]),
+('SSE: 갱신 뒤 다시 붙을 때만 계정을 안 밝힘(주소에서 뺌)',[(E,"  const connect = () => {\n    source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId)","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n    const url = accountUrl(SYNC_EVENTS_PATH, userId);\n    source = new EventSource(opened > 1 ? (url.split('?')[0] ?? url) : url")]),
+('SSE: 갱신 뒤 다시 붙을 때만 쿠키를 안 실음',[(E,"  const connect = () => {\n","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n"),(E,"{ withCredentials: true }","{ withCredentials: opened === 1 }")]),
+('SSE: 갱신 뒤 다시 붙으면 계정 신호를 듣지 않음',[(E,"  const connect = () => {\n","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n"),(E,"      source.close();\n      onAccountChanged();","      source.close();\n      if (opened === 1) onAccountChanged();")]),
 ]
 k,n=int(sys.argv[1]),int(sys.argv[2]); M=again[k::n]
 def run():

@@ -141,6 +141,13 @@ const scenes: Record<string, Scene> = {
     w.calls.length = 0; w.docs.length = 0; const from = Date.now(); await tab.press('만들기'); await Bun.sleep(5000);
     return { 앞: await a.rows(), 뒤: await b.rows(), 문서: docsOf(w, from), 첫요청들: w.calls.slice(0, 4).map((c) => `${c.name} ${c.status} ${c.account === b.tag ? '뒤' : c.account === a.tag ? '앞' : c.account}`), 그대로: await same(tab), 화면: await screen(tab) };
   },
+  async 만료뒤가만히(open, w) {
+    const [a, b] = [await person('first'), await person('second')]; await a.addTask('앞업무');
+    const { other, tab } = await signedInTab(open, w, a, '/today', '앞업무');
+    await login(other, w, b); await tab.deleteCookie('tooday_access', w.api); w.calls.length = 0; w.docs.length = 0; const from = Date.now();
+    const took = await until(tab, '새 문서', 'window.mark !== 1', 60_000).then(() => Date.now() - from, () => '60초 안에 열리지 않음'); await Bun.sleep(4000);
+    return { ms: took, 문서: docsOf(w, from), 요청들: w.calls.slice(0, 5).map((c) => `${c.name} ${c.status} ${c.account === b.tag ? '뒤' : c.account === a.tag ? '앞' : c.account}`), 앞업무보임: await tab.evaluate(has('앞업무')) };
+  },
   async 상세화면(open, w) {
     const out: Record<string, unknown> = {};
     for (const kind of ['업무', '프로젝트']) {
