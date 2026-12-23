@@ -8,6 +8,6 @@ shards() {
     (cd apps/web && SAME=${SAME:-} FLIP=${FLIP:-} KIND290=$mode SHARD=$i/$of NO_COLOR=1 timeout 900 bun run test $T/compare.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > "/tmp/$mode-$i.log" 2>&1) & pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p" || bad=1; done
-  for ((i = from; i < to; i++)); do grep -aE -A5 '^(RESULT|DIFF)|Duration|Tests |Unhandled' "/tmp/$mode-$i.log" | cut -c1-1800 | head -14 || true; grep -aq '^RESULT' "/tmp/$mode-$i.log" || { bad=1; tail -40 "/tmp/$mode-$i.log"; }; done
+  for ((i = from; i < to; i++)); do grep -aE -A5 '^(RESULT|DIFF)|Duration|Tests ' "/tmp/$mode-$i.log" | grep -aE '^(RESULT|DIFF| 상태|  \[)|Duration|Tests ' | cut -c1-1800 || true; grep -aq "^RESULT $mode" "/tmp/$mode-$i.log" || { bad=1; tail -40 "/tmp/$mode-$i.log"; }; done
   return $bad
 }

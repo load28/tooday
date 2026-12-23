@@ -19,7 +19,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: . tmp290/lib.sh; prepare; shards long 0 4 10
+      - run: . tmp290/lib.sh; prepare; export RAND=2; shards long 0 4 10
   long-b:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -31,4 +31,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: . tmp290/lib.sh; prepare; shards long 4 8 10
+      - run: . tmp290/lib.sh; prepare; export RAND=2; shards long 4 8 10
