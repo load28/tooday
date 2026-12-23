@@ -44,7 +44,7 @@ async function run(seed: number, steps: number, trace = false) {
   const log = (...xs: unknown[]) => {
     if (trace) out(`${Date.now() - t0} ${xs.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`);
   };
-  const s = { seq: 5, pruned: 0, mode: 'ok' as Mode, lat: 20, sse: true, reads: 0, resyncs: 0 };
+  const s = { seq: 5, pruned: 0, mode: 'ok' as Mode, lat: 20, sse: true, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
   const rows = new Map<string, { task: Task; seq: number; deletedAt?: number }>();
   for (let i = 1; i <= 5; i++) rows.set(`t${i}`, { task: { id: `t${i}`, projectId: pick(PIDS), title: 'x', date: pick(DATES), startAt: '09:00', durationMin: 30, status: 'todo', version: 1 }, seq: i });
   let signal: (() => void) | undefined;
@@ -80,11 +80,21 @@ async function run(seed: number, steps: number, trace = false) {
     await wait(s.lat / 2 + jitter, sig);
     const bad = s.mode === 'all' || (s.mode === 'reads' && kind !== 'save') || s.mode === kind;
     if (bad) { log('fail', name); throw new Error('503'); }
+    let turn = false;
+    if (process.env.TURNS && kind !== 'save') {
+      const from = Date.now();
+      while (busy >= 2 || lineUp[0] !== undefined && lineUp[0] !== name + from) { if (!lineUp.includes(name + from)) lineUp.push(name + from); await wait(5, sig).catch((e) => { lineUp.splice(lineUp.indexOf(name + from), 1); throw e; }); if (Date.now() - from > 10_000) { lineUp.splice(lineUp.indexOf(name + from), 1); s.refused += 1; throw new Error('503 busy'); } }
+      const i = lineUp.indexOf(name + from); if (i >= 0) lineUp.splice(i, 1);
+      busy += 1; turn = true;
+    }
     const value = structuredClone(work());
+    if (turn) { await new Promise((ok) => setTimeout(ok, s.lat)); busy -= 1; }
     log('served', name, value as object);
     await wait(s.lat / 2 + Math.floor(r() * 3) * 11, sig);
     return value;
   }
+  let busy = 0;
+  const lineUp: string[] = [];
   const transport: TaskTransport = {
     snapshot: (scope, sig) => call('snap', `snap ${scopeKey(scope)}`, sig, () => ({ tasks: live().map((x) => x.task).filter((t) => matchesScope(t, scope)), projects: PROJECTS, cursor: s.seq })),
     changes: ({ cursor, limit }, sig) =>
@@ -107,13 +117,16 @@ async function run(seed: number, steps: number, trace = false) {
     summaries: (sig) => call('agg', 'sum', sig, () => ({ projects: [] })),
     insights: async () => EMPTY_INSIGHTS,
   };
-  const data = createTaskServerCache('u1', transport, {});
+  const w0 = VIEWS[0] as View;
+  const initial = process.env.INIT ? { userId: 'u1', cursor: s.seq, tasks: live().map((x) => structuredClone(x.task)).filter((t) => matchesScope(t, w0)), projects: PROJECTS, scopes: [{ kind: 'projects' as const }, w0] } : undefined;
+  const data = createTaskServerCache('u1', transport, { initial });
   const mounted = new Map<string, () => void>();
   const inFlight = new Set<Promise<unknown>>();
   const open = async (v: View) => {
     const k = scopeKey(v);
     if (mounted.has(k)) return true;
-    try { await data.preload(v); } catch { return false; }
+    s.opens += 1; const at = Date.now();
+    try { await data.preload(v); s.openMs += Date.now() - at; } catch { s.openFail += 1; return false; }
     if (!mounted.has(k)) { const sub = data.taskView(v).subscribeChanges(() => {}); mounted.set(k, () => sub.unsubscribe()); }
     return true;
   };
@@ -167,7 +180,7 @@ async function run(seed: number, steps: number, trace = false) {
   }
   for (const leave of mounted.values()) leave();
   await data.dispose();
-  return { bad, reads: s.reads, resyncs: s.resyncs };
+  return { bad, reads: s.reads, resyncs: s.resyncs, opens: s.opens, openFail: s.openFail, refused: s.refused, openMs: s.openMs };
 }
 
 it('무작위', async () => {
@@ -181,11 +194,12 @@ it('무작위', async () => {
     return;
   }
   const started = hr();
-  const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, reads: 0, resyncs: 0 };
+  const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
   const seeds: Record<string, string[]> = { ghost: [], missing: [], stale: [], shut: [] };
-  for (let seed = from; hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
-    const { bad, reads, resyncs } = await run(seed, Number(process.env.STEPS ?? 25));
-    total.n += 1; total.reads += reads; total.resyncs += resyncs;
+  const until = Number(process.env.N ?? 1e9);
+  for (let seed = from; seed < from + until && hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
+    const { bad, ...counts } = await run(seed, Number(process.env.STEPS ?? 25));
+    total.n += 1; for (const k of ['reads', 'resyncs', 'opens', 'openFail', 'refused', 'openMs'] as const) total[k] += counts[k];
     for (const k of ['ghost', 'missing', 'stale', 'shut'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }
   }
   out(JSON.stringify(total)); out(JSON.stringify(seeds)); out(`rejected ${rejected.length} ${rejected.slice(0, 3).join(' / ')}`);
