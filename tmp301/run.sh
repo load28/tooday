@@ -14,6 +14,8 @@ main)
   sed -i '/if (initial) queryClient.setQueryData/d; s/^        schema: projectSummarySchema,/        initialData: initial,\n&/' apps/web/src/entities/task/summaries.ts
   git diff apps
   (cd apps/web && bunx --no-install vitest run src/entities/task 2>&1 | tail -150);;
+trace)
+  bash tmp301/prep.sh > /dev/null; cd apps/web; bunx --no-install vitest run --environment jsdom src/tmp301/compare.test.ts -t trace 2>&1 | grep -E '^##|Error|Tests';;
 compare)
   bash tmp301/prep.sh
   cd apps/web
