@@ -29,5 +29,7 @@ testsA) ap A E; git apply -R --include='*/summaries.ts' tmp100/E.diff; web src/e
 abmain) abandoned ;;
 abnew) ap B; abandoned ;;
 checkB) ap B; checks; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30 ;;
+chmain) (cd apps/web && bun run build > /tmp/b.log 2>&1) || tail /tmp/b.log; timeout 240 bun --no-install tmp100/chrome.ts ;;
+chnew) ap A E; (cd apps/web && bun run build > /tmp/b.log 2>&1) || tail /tmp/b.log; timeout 240 bun --no-install tmp100/chrome.ts ;;
 esac
 exit 0
