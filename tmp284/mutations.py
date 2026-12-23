@@ -36,8 +36,8 @@ muts=[
  ('상한을 응답 상한에서',[(P,'maxWaitMs: options.timeouts.statementTimeoutMs','maxWaitMs: options.timeouts.queryResponseTimeoutMs')],T),
  ('DB 잠금을 뺌',[(S,'      await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);\n','')],T),
  ('타입: 줄을 안 붙임',[(P,'return Object.assign(db, { userWriteTurns: createUserWriteTurns({ maxWaitMs: options.timeouts.statementTimeoutMs }) });','return db;')],TY),
- ('타입: 업무 저장소가 줄 없는 DB도 받음',[(Q,'@2private readonly db: RequestDatabase','private readonly db: Kysely<DatabaseSchema>')],TY),
- ('타입: 프로젝트 저장소가 줄 없는 DB도 받음',[(Q,'private readonly db: RequestDatabase','private readonly db: Kysely<DatabaseSchema>')],TY),
+ ('타입: 업무 저장소가 줄 없는 DB도 받음',[(Q,'@2protected override readonly db: RequestDatabase','protected override readonly db: Kysely<DatabaseSchema>')],TY),
+ ('타입: 프로젝트 저장소가 줄 없는 DB도 받음',[(Q,'protected override readonly db: RequestDatabase','protected override readonly db: Kysely<DatabaseSchema>')],TY),
 ]
 caught=0
 for name,edits,cmd in muts:
