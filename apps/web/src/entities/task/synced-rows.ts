@@ -9,10 +9,11 @@ export type StampedId = { id: string; stamp: number };
 
 export function createSyncedRows<T extends Row>() {
   let sink: Sink<T> | undefined;
-  const present = new Set<string>();
+  const present = new Map<string, T>();
   const stamps = new Map<string, number>();
 
   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
+  const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
 
   function commit(writes: readonly Write<T>[]) {
     if (!sink || writes.length === 0) return;
@@ -23,7 +24,7 @@ export function createSyncedRows<T extends Row>() {
 
   function put({ row, stamp }: Stamped<T>): Write<T> {
     const type = present.has(row.id) ? 'update' : 'insert';
-    present.add(row.id);
+    present.set(row.id, row);
     stamps.set(row.id, stamp);
     return { type, value: row };
   }
@@ -34,7 +35,8 @@ export function createSyncedRows<T extends Row>() {
 
   return {
     has: (id: string): boolean => present.has(id),
-    ids: (): string[] => [...present],
+    refs: (matches: (row: T) => boolean = () => true): StampedId[] =>
+      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
       sink = next;
       next.begin({ snapshot: true });
@@ -56,10 +58,10 @@ export function createSyncedRows<T extends Row>() {
       for (const { id, stamp } of newer) stamps.set(id, stamp);
       await commit(takeOut(newer.map(({ id }) => id)));
     },
-    async forget(ids: readonly string[]): Promise<void> {
-      const held = ids.filter((id) => present.has(id));
-      for (const id of held) stamps.delete(id);
-      await commit(takeOut(held));
+    async forget(refs: readonly StampedId[]): Promise<void> {
+      const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
+      for (const id of unchanged) stamps.delete(id);
+      await commit(takeOut(unchanged));
     },
   };
 }

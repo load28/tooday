@@ -64,11 +64,31 @@ describe('createSyncedRows', () => {
   it('잊은 행은 같은 stamp로도 다시 들어오고, 지운 행의 기억은 잊지 않는다', async () => {
     const { rows, commits } = attached([at(1, 'a'), at(1, 'b')]);
     await rows.remove([{ id: 'b', stamp: 3 }]);
-    await rows.forget(['a', 'b']);
+    await rows.forget([
+      { id: 'a', stamp: 1 },
+      { id: 'b', stamp: 3 },
+    ]);
     await rows.apply([at(1, 'a'), at(2, 'b')]);
     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
-    expect(rows.ids()).toEqual(['a']);
+    expect(rows.refs()).toEqual([{ id: 'a', stamp: 1 }]);
     expect(rows.has('b')).toBe(false);
+  });
+
+  it('고른 뒤에 바뀌었거나 나갔다 다시 들어온 새 행은 잊지 않는다 (T305)', async () => {
+    const { rows } = attached([at(1, 'a'), at(1, 'b'), at(1, 'c')]);
+    const picked = rows.refs(({ id }) => id !== 'c');
+    await rows.apply([at(2, 'a')]);
+    await rows.forget(picked);
+    expect(rows.refs()).toEqual([
+      { id: 'a', stamp: 2 },
+      { id: 'c', stamp: 1 },
+    ]);
+  });
+
+  it('고를 때는 마지막으로 받은 값을 본다 (T305)', async () => {
+    const { rows } = attached([at(1, 'a'), at(1, 'b')]);
+    await rows.apply([at(2, 'a')]);
+    expect(rows.refs(({ title }) => title === 'v2')).toEqual([{ id: 'a', stamp: 2 }]);
   });
 
   it('붙일 때마다 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다', () => {
@@ -97,7 +117,7 @@ describe('createSyncedRows', () => {
   it.each([
     { name: 'apply', change: (rows: Rows) => rows.apply([at(2, 'a')]) },
     { name: 'remove', change: (rows: Rows) => rows.remove([{ id: 'a', stamp: 2 }]) },
-    { name: 'forget', change: (rows: Rows) => rows.forget(['a']) },
+    { name: 'forget', change: (rows: Rows) => rows.forget([{ id: 'a', stamp: 1 }]) },
   ])('컬렉션이 반영을 마친 뒤에 끝난다 ($name)', async ({ change }) => {
     const rows = createSyncedRows<Row>();
     const { sink } = recordingSink();
