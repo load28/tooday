@@ -12,6 +12,7 @@ type Commands = AuthServerCache['commands'];
 type CommandName = keyof Commands;
 
 const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
+const session = { id: 'current' as const, user };
 const inputs: { [K in CommandName]: CommandInput<Commands[K]> } = {
   login: { email: user.email, password: 'password' },
   signup: { email: user.email, password: 'password', name: user.name },
@@ -31,6 +32,7 @@ function setup<K extends CommandName>(name: K) {
     await send();
     return user;
   };
+  const clearUserData = vi.fn(async () => {});
   const transport: AuthTransport = {
     getCurrentUser: async () => ({ user }),
     login: sendUser,
@@ -39,14 +41,15 @@ function setup<K extends CommandName>(name: K) {
     changePassword: send,
     logoutAll: send,
     deleteAccount: send,
-    clearUserData: async () => {},
+    clearUserData,
   };
   const cache = createAuthServerCache(transport);
+  cache.hydrate({ rows: [session], updatedAt: Date.now() });
   const wrapper = ({ children }: PropsWithChildren) => (
     <AuthServerCacheProvider cache={cache}>{children}</AuthServerCacheProvider>
   );
   const { result } = renderHook(() => useAuthAction(name), { wrapper });
-  return { send, result, run: () => act(() => result.current.mutate(inputs[name])) };
+  return { cache, clearUserData, send, result, run: () => act(() => result.current.mutate(inputs[name])) };
 }
 
 beforeEach(() => {
@@ -60,23 +63,28 @@ afterEach(() => {
 });
 
 describe('오프라인에서 누른 인증 명령 (T273)', () => {
-  it.each(names)('%s: 멈추지 않고 실패로 끝나고, 온라인이 돼도 저절로 나가지 않으며, 다시 누르면 간다', async (name) => {
-    const { send, result, run } = setup(name);
-    onlineManager.setOnline(false);
-    run();
-    await advance(100);
-    expect(result.current.status).toBe('error');
-    expect(result.current.isPaused).toBe(false);
-    expect(send).toHaveBeenCalledTimes(1);
+  it.each(names)(
+    '%s: 멈추지 않고 실패로 끝나 로그인이 그대로 남고, 온라인이 돼도 저절로 나가지 않으며, 다시 누르면 간다',
+    async (name) => {
+      const { cache, clearUserData, send, result, run } = setup(name);
+      onlineManager.setOnline(false);
+      run();
+      await advance(100);
+      expect(result.current.status).toBe('error');
+      expect(result.current.isPaused).toBe(false);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(cache.dehydrate().rows).toEqual([session]);
+      expect(clearUserData).not.toHaveBeenCalled();
 
-    act(() => onlineManager.setOnline(true));
-    await advance(60_000);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(result.current.status).toBe('error');
+      act(() => onlineManager.setOnline(true));
+      await advance(60_000);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(result.current.status).toBe('error');
 
-    run();
-    await advance(100);
-    expect(result.current.status).toBe('success');
-    expect(send).toHaveBeenCalledTimes(2);
-  });
+      run();
+      await advance(100);
+      expect(result.current.status).toBe('success');
+      expect(send).toHaveBeenCalledTimes(2);
+    },
+  );
 });

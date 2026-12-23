@@ -1,0 +1,41 @@
+name: tmp-t273
+on:
+  push:
+    branches: [claude/project-thread-m552wl]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          status=0
+          (cd apps/web && NO_COLOR=1 node_modules/.bin/vitest run) || status=1
+          bunx --no-install biome check . || status=1
+          (cd apps/web && bun run typecheck) || status=1
+          bun run lint:deps || status=1
+          exit $status
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        shard: [0, 1, 2]
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmp-t273/mutate.py
