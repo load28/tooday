@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  fuzzmain_0:
+  fuzz_0_T305rows:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzzmain 0
-  fuzz_0_T305:
+      - run: bash tmp101/run.sh fuzz 0 T305rows
+  fuzz_0_T305known:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,8 +27,39 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 0 T305
-  fuzz_0_T305_T306:
+      - run: bash tmp101/run.sh fuzz 0 T305known
+  bffchk_T307:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tooday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp101/run.sh bffchk T307
+  outage_T307:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,8 +68,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 0 T305 T306
-  web_T305_T306:
+      - run: bash tmp101/run.sh outage T307
+  outage:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -47,24 +78,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh web T305 T306
-  chk_T305_T306:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh chk T305 T306
-  open_T305_T306:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh open T305 T306
+      - run: bash tmp101/run.sh outage
