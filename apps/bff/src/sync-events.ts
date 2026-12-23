@@ -1,7 +1,8 @@
-import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
 import type { Context } from 'hono';
 import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
 import type { AuthedEnv } from '#bff/modules/auth/middleware';
+import { isMeantForAnotherAccount } from '#bff/modules/auth/token';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
@@ -34,6 +35,9 @@ export interface SyncEventsDeps {
 export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
   return async (c: Context<AuthedEnv>): Promise<Response> => {
     const { userId, isSessionStillLive } = c.get('auth');
+    if (isMeantForAnotherAccount({ c, userId })) {
+      return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
+    }
     const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
     if ('fullScope' in taken) {
       logSecurityEvent(logger, 'rate_limited', {

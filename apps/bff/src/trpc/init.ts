@@ -25,6 +25,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
   [DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED]: 'PRECONDITION_FAILED',
+  [DOMAIN_ERROR_CODES.ACCOUNT_CHANGED]: 'CONFLICT',
 } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
 
 /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */
@@ -71,8 +72,9 @@ const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =
   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
 
 export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
-  const { userId, readTurns } = ctx;
+  const { userId, accountChanged, readTurns } = ctx;
   if (!userId) throw noLiveSessionError(ctx);
+  if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
   const proceed = () => next({ ctx: { userId } });
   return type === 'query' ? readTurns.run(userId, proceed) : proceed();
 });

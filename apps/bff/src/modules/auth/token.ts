@@ -1,3 +1,4 @@
+import { ACCOUNT_PARAM, accountTag } from '@tooday/shared';
 import type { Context } from 'hono';
 import { getCookie } from 'hono/cookie';
 
@@ -16,4 +17,9 @@ export function extractAccessToken({ c, cookieName }: { c: Context; cookieName: 
     if (scheme?.toLowerCase() === 'bearer' && token) return token;
   }
   return readAuthCookie({ c, cookieName });
+}
+
+export function isMeantForAnotherAccount({ c, userId }: { c: Context; userId: string }): boolean {
+  const meantFor = c.req.query(ACCOUNT_PARAM);
+  return meantFor !== undefined && meantFor !== accountTag(userId);
 }
