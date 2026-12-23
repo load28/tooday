@@ -1,4 +1,5 @@
 import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
+import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
   type ProjectChange,
@@ -66,7 +67,7 @@ export function createTaskServerCache(
   const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
   const taskRows = createSyncedRows<Task>();
   const projectRows = createSyncedRows<Project>();
-  const reportedVersions = new Map<string, number>();
+  const reportedVersions = createAtom<ReadonlyMap<string, number>>(new Map());
   const reportedProjectSeqs = new Map<string, number>();
   let cursor = options.initial?.cursor ?? null;
   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
@@ -101,15 +102,25 @@ export function createTaskServerCache(
   }
 
   function isUnreported({ id, version }: { id: string; version: number }): boolean {
-    return version > (reportedVersions.get(id) ?? 0);
+    return version > (reportedVersions.get().get(id) ?? 0);
   }
 
   function isUnreportedProject({ id, syncSeq }: ProjectChange): boolean {
     return syncSeq > (reportedProjectSeqs.get(id) ?? 0);
   }
 
-  function report({ id, version }: { id: string; version: number }) {
-    reportedVersions.set(id, version);
+  function recordVersions(changes: readonly { id: string; version: number }[]) {
+    const unreported = changes.filter(isUnreported);
+    if (unreported.length === 0) return;
+    reportedVersions.set((versions) => {
+      const next = new Map(versions);
+      for (const { id, version } of unreported) next.set(id, version);
+      return next;
+    });
+  }
+
+  function report(change: { id: string; version: number }) {
+    recordVersions([change]);
     invalidateAggregates();
   }
 
@@ -158,6 +169,7 @@ export function createTaskServerCache(
     }
     assertActive();
     aggregatesOutdated ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
+    recordVersions(delta.tasks);
     await applyTaskChanges(delta.tasks);
     await applyProjectChanges(delta.projects);
     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
@@ -385,6 +397,7 @@ export function createTaskServerCache(
     projectView,
     summaryView: summaries.view,
     insights,
+    reportedVersions: reportedVersions as ReadonlyAtom<ReadonlyMap<string, number>>,
     preloadSummaries: summaries.preload,
     preload,
     pull: feed.pull,

@@ -1,5 +1,6 @@
 import { QueryClient, queryOptions } from '@tanstack/react-query';
 import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
+import { retryRefetch } from '@/entities/task/aggregate-retry';
 import type { TaskTransport } from '@/entities/task/ports';
 
 /**
@@ -15,23 +16,26 @@ export function createTaskInsights(
   gcTime: number,
 ) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime, staleTime: Number.POSITIVE_INFINITY } },
+    defaultOptions: { queries: { gcTime, staleTime: Number.POSITIVE_INFINITY } },
   });
   queryClient.mount();
   const rootKey = ['task-insights', userId] as const;
   return {
     client: queryClient,
     /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
-    options: ({ today, days }: TaskInsightsRequest) =>
-      queryOptions({
-        queryKey: [...rootKey, today, days] as const,
+    options: ({ today, days }: TaskInsightsRequest) => {
+      const queryKey = [...rootKey, today, days] as const;
+      return queryOptions({
+        ...retryRefetch(queryClient, queryKey),
+        queryKey,
         queryFn: async (context): Promise<TaskInsightsResponse> => {
           const combined = AbortSignal.any([signal, context.signal]);
           const result = await transport.insights({ today, days }, combined);
           combined.throwIfAborted();
           return result;
         },
-      }),
+      });
+    },
     /** 진행 중인 요청은 버리고 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 즉시 다시 불러온다. */
     invalidate() {
       if (signal.aborted) return;

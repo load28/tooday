@@ -3,7 +3,7 @@ import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
+import { useOutdatedTaskIds, useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
 import { styles } from '@/features/insights/insights-screen.styles';
 import { useInsightsScreenStore } from '@/features/insights/insights-screen-store';
 import { InsightsView } from '@/features/insights/insights-view';
@@ -57,12 +57,6 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
   dismissErrorRef.current = dismissError;
   // 실행 중인 행. mutation은 마지막 실행만 기억하므로 여러 행의 진행 상태는 여기서 모은다.
   const [running, setRunning] = useState<IdSet>(new Set());
-  // 서버에는 반영됐지만 집계 재조회가 끝나기 전의 행 — 같은 행을 다시 누르지 못하게 한다.
-  const [settling, setSettling] = useState<IdSet>(new Set());
-
-  useEffect(() => {
-    if (!insights.isFetching && settling.size > 0) setSettling(new Set());
-  }, [insights.isFetching, settling]);
 
   useEffect(() => {
     if (!actionFailed) return;
@@ -76,7 +70,6 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
     setRunning((ids) => withId(ids, taskId));
     try {
       await run();
-      setSettling((ids) => withId(ids, taskId));
     } catch {
       // 행은 그대로 두어 다시 시도할 수 있다. 알림은 몇 초 뒤 자동으로 내린다.
       setActionFailed(true);
@@ -87,12 +80,8 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
 
   // 밀린 일은 보통 화면 범위 밖이라 로컬 컬렉션에 없다 — 서버가 준 행을 액션에 같이 넘겨 낙관적 변경이 걸리게 한다.
   const overdueTask = (taskId: string) => data?.overdue.tasks.find((task) => task.id === taskId);
-  const pendingTaskIds = useMemo<IdSet>(() => {
-    if (running.size === 0 && settling.size === 0) return running;
-    const present = new Set(data?.overdue.tasks.map((task) => task.id));
-    const stillListed = [...settling].filter((id) => present.has(id));
-    return new Set([...running, ...stillListed]);
-  }, [running, settling, data]);
+  const outdatedTaskIds = useOutdatedTaskIds(data?.overdue.tasks ?? []);
+  const pendingTaskIds: IdSet = new Set([...running, ...outdatedTaskIds]);
 
   return (
     <>
