@@ -13,11 +13,8 @@ jobs['checks']='''          bun run typecheck 2>&1 | grep -E "error|Tasks:" || t
 jobs['oldcode']='''          for f in insights.ts summaries.ts; do git show "$MAIN:apps/web/src/entities/task/$f" > apps/web/src/entities/task/$f; done
           (cd apps/web && ./node_modules/.bin/vitest run src/entities/task src/features/insights 2>&1 | grep -E "FAIL|Tests " | sort -u | head -80)
 '''
-jobs['querycore']='''          D=$(find node_modules -path "*query-core@5.108.4*/build/modern" -maxdepth 8 -type d | head -1); echo $D
-          ls $D | head -40; grep -n "cancel = \|onCancel\|continueRetry\|canStart\|pause" -A 8 $D/retryer.js | head -150; grep -n "fetch(" -A 60 $D/query.js | head -260
-'''
-jobs['table']=SET+V%'CMP_MODE=table'
 for i in range(3): jobs[f'mut{i}']=f'          python3 tmp298/mut.py {i} 3\n'
-for i in range(4): jobs[f'short{i}']=SET+V%f'CMP_MODE=short CMP_PART={i} CMP_PARTS=4 CMP_LIMIT_MS=1500000'
-for i in range(4): jobs[f'long{i}']=SET+V%f'CMP_MODE=long CMP_PART={i} CMP_LIMIT_MS=600000'
+T='          cd apps/web && (%s timeout 900 ./node_modules/.bin/vitest run src/tmp298 --disable-console-intercept > /tmp/o.txt 2> /tmp/e.txt || true); grep -vE "^ +at |QueryCollection|Live Query" /tmp/o.txt | tail -150 | cut -c1-600; tail -3 /tmp/e.txt | cut -c1-600\n'
+for i in range(4): jobs[f'short{i}']=SET+T%f'CMP_TRACE=1 CMP_MODE=short CMP_PART={i} CMP_PARTS=4 CMP_LIMIT_MS=800000'
+for i in range(4): jobs[f'long{i}']=SET+T%f'CMP_TRACE=1 CMP_MODE=long CMP_PART={i} CMP_LIMIT_MS=480000'
 open('.github/workflows/tmp298.yml','w').write(HEAD+''.join(JOB%(n,main,r) for n,r in jobs.items()))

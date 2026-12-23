@@ -10,6 +10,14 @@ export type Version = 'main' | 'draft' | 'new';
 const IDS = ['a', 'b', 'c'];
 const project = { id: 'p1', name: '앱', color: 'blue' };
 const at = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+async function until(work: Promise<unknown>, onStuck: () => void) {
+  let done = false;
+  void work.catch(() => {}).finally(() => {
+    done = true;
+  });
+  for (let i = 0; i < 700 && !done; i++) await at(i < 20 ? 0 : 100);
+  if (!done) onStuck();
+}
 
 export async function createWorld(version: Version, hydrated: boolean, latency = 20, healthy = true) {
   const server = { seq: 1, latency, healthy, hangs: 0 };
@@ -18,7 +26,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
   const history = new Map<number, Map<string, number>>();
   const remember = () => history.set(server.seq, new Map([...rows.values()].map((row) => [row.id, row.version])));
   remember();
-  const stats = { sent: 0, most: 0, afterDispose: 0, backwards: 0, unreportedShown: 0, errorSamples: 0, staleSamples: 0, samples: 0, saves: 0, tight: 0, sentAt: [] as number[] };
+  const stats = { stuck: 0, sent: 0, most: 0, afterDispose: 0, backwards: 0, unreportedShown: 0, errorSamples: 0, staleSamples: 0, samples: 0, saves: 0, tight: 0, sentAt: [] as number[] };
   const commit = (id: string) => {
     const row = { ...rows.get(id), version: rows.get(id).version + 1, status: rows.get(id).version % 2 ? 'done' : 'todo' };
     rows.set(id, row);
@@ -204,8 +212,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
       leaveInsights();
       leaveSummary();
       const ending = disconnect();
-      await at(0);
-      await ending;
+      await until(ending, () => stats.stuck++);
       disconnect = connect();
       if (watching[0]) enterInsights();
       if (watching[1]) enterSummary();
@@ -219,7 +226,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
     if (!observer) enterInsights();
     if (!summary) enterSummary();
     await at(20);
-    await cache.pull().catch(() => {});
+    await until(cache.pull(), () => stats.stuck++);
     const from = Date.now();
     let settledMs = -1;
     for (let i = 0; i < 700 && settledMs < 0; i++) {
@@ -234,11 +241,10 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
     leaveInsights();
     leaveSummary();
     const ending = disconnect();
-    await at(0);
-    await ending;
+    await until(ending, () => stats.stuck++);
     await at(11 * 60_000);
     ended = true;
-    return { ...result, afterDispose: stats.afterDispose };
+    return { ...result, afterDispose: stats.afterDispose, stuck: stats.stuck };
   }
   const bump = () => {
     commit('a');

@@ -28,6 +28,7 @@ M=[
 ('무효화 때 읽지 않는 것을 다시 읽지 않음',R,"      readAgain({ queryKey: rootKey, predicate: (query) => !isReading(query) });\n",""),
 ('실패를 삼킴',R,"      if (answer.status === 'rejected') throw answer.reason;\n      return answer.value;","      return (answer as PromiseFulfilledResult<T>).value;"),
 ('취소를 보지 않고 결과를 돌려줌',R,"      signal.throwIfAborted();\n",""),
+('취소를 보기 전에 실패를 던짐',R,"      signal.throwIfAborted();\n      if (answer.status === 'rejected') throw answer.reason;\n","      if (answer.status === 'rejected') throw answer.reason;\n      signal.throwIfAborted();\n"),
 ('인사이트만 옛 방식',I,CALL,OLD%(': rootKey',': rootKey')),
 ('프로젝트 집계만 옛 방식',S,CALL,OLD%('','')),
 ('인사이트가 읽는 중임을 알리지 않음',I,"return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));","return transport.insights({ today, days }, combined);"),

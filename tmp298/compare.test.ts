@@ -45,6 +45,7 @@ let worstSent = { more: 0, script: '' };
 
 async function compare(hydrated: boolean, script: { name: string; ticks: number }[]) {
   const label = `${hydrated ? 'SSR' : '빈'}:${script.map(({ name, ticks }) => (ticks ? `${name}+${ticks}` : name)).join(' ')}`;
+  if (process.env.CMP_TRACE) process.stderr.write(`${label}\n`);
   const results: Record<string, any> = {};
   for (const version of ALL) {
     const r = await run(version, hydrated, script);
@@ -53,6 +54,7 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
     if (r.settledMs < 0) note(`${version} 마지막 값에 닿지 못함`, label);
     if (r.insights !== r.seq || r.summary !== r.seq || r.other !== r.seq) note(`${version} 마지막 값이 서버와 다름`, `${label} ${r.insights}/${r.summary}/${r.other}/${r.seq}`);
     if (r.afterDispose) note(`${version} 세션을 끝낸 뒤 요청`, label);
+    if (r.stuck) note(`${version} 끝나지 않는 일이 있음`, label);
     if (r.backwards) note(`${version} 값이 뒤로 감`, label);
     if (r.unreportedShown) note(`${version} 알린 변경보다 옛 결과를 보임`, label);
     if (r.most > 1) note(`${version} 한 집계에 산 요청이 둘 이상`, label);
