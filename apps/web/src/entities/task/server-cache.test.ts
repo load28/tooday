@@ -2172,6 +2172,24 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     expect(data.dehydrate().cursor).toBe(5);
   });
 
+  it('저장이 끝나기를 기다리느라 델타가 아직 보이지 않으면 커서도 나아가지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const answer = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+    remote.change({ title: '다른 기기의 제목' });
+    const pulling = data.pull();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(askedFrom(remote.transport)).toEqual([1]);
+    expect(data.dehydrate().cursor).toBe(1);
+    answer.resolve({ task: { ...task, status: 'done', title: '다른 기기의 제목', version: 3 } });
+    await Promise.all([saving, pulling]);
+    expect(data.dehydrate().cursor).toBe(2);
+  });
+
   it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);

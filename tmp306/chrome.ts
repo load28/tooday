@@ -77,6 +77,12 @@ if (what === 'all' || what === 'open') {
     }
     out(`${stuck[0]} 답이 안 오는 동안 업무 상세: ${times.map((x) => (x < 0 ? '6초 안에 안 열림' : `${x}ms`)).join(' / ')} | ${after}`);
   }
+  {
+    const { away } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1200);
+    const release = hold('task.update'); const pressed = await page.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '완료 토글'); if (!b) return '단추 없음'; b.click(); return '누름'; })()`);
+    await Bun.sleep(400); await go('/tasks/$taskId', { taskId: away.id }); const took = await until('먼 업무', 6000); release();
+    out(`저장(${pressed})의 답이 안 오는 동안 업무 상세: ${took < 0 ? '6초 안에 안 열림' : `${took}ms`}, 풀린 뒤 ${await until('먼 업무', 6000)}ms`);
+  }
   for (const n of [2, 3, 4]) {
     const { projects, here, away } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1200);
     const release = hold('task.changes', 'task.snapshot(project)'); most = open; await other('task.update', { id: here.id, patch: { title: '바뀐 업무' } }); await Bun.sleep(300);

@@ -27,7 +27,10 @@ M=[
 ('새로 받은 범위를 묻지만 비우지 않음',SV,[("applySnapshots(snapshots, heldIn(asked))","applySnapshots(snapshots, heldIn(asked.slice(0, 1)))")]),
 ('다른 범위를 물을 때만 봄',SV,[("filter(({ id }) => onlyHere.has(id))","filter(() => onlyHere.size >= 0)")]),
 ('있던 행을 넣을 때만 고름',SV,[("{ ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) }","{ ...held, tasks: heldIn([scope]).tasks.filter(({ id }) => onlyHere.has(id)) }")]),
-('델타를 넣기 전에 커서를 전진',SV,[("    aggregates.noteDelta(delta);\n    await","    aggregates.noteDelta(delta);\n    void")]),
+('업무 델타를 넣기 전에 커서를 전진',SV,[("    await applyTaskChanges(delta.tasks);","    void applyTaskChanges(delta.tasks);")]),
+('프로젝트 델타를 넣기 전에 커서를 전진',SV,[("    await applyProjectChanges(delta.projects);","    void applyProjectChanges(delta.projects);")]),
+('스냅샷을 넣기 전에 커서를 알림',SV,[("    await applySnapshots([snapshot], {","    void applySnapshots([snapshot], {")]),
+('집계를 델타의 업무로만 봄',SV,[("    aggregates.noteDelta(delta);","    aggregates.noteDelta({ ...delta, tasks: [] });")]),
 ('당기기가 실패하면 집계를 안 고침',CF,[(".finally(onPulled)",".then(onPulled)")]),
 ('쪽마다 집계를 고침',CF,[("      const { hasMore } = await readPage();","      const { hasMore } = await readPage();\n      onPulled();")]),
 ('델타를 겹쳐 당김',CF,[("pulling ??= readPages()","pulling = readPages()")]),
@@ -42,7 +45,8 @@ def run(name):
     f=sorted({re.sub(r'\x1b\[[0-9;]*m','',l).strip()[:200] for l in o.splitlines() if 'FAIL' in l})
     done='Tests' in o
     print(f'## {"잡음" if f or not done else "살아남음"} {name}: {len(f)}{"" if done else " (멈춤)"} | {" ‖ ".join(x.split(" > ",1)[-1] for x in f[:4])}',flush=True)
-k,n=map(int,sys.argv[1].split('/'))
+k,n=map(int,sys.argv[1].split('/')); pick=sys.argv[2] if len(sys.argv)>2 else ''
+M=[m for m in M if re.search(pick,m[0])]
 if k==0: run('기준')
 for name,p,edits in M[k::n]:
     s=open(R+p).read(); t=s
