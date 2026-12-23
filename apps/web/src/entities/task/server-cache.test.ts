@@ -427,10 +427,11 @@ describe('공용 Task 데이터', () => {
     const data = make(remote.transport, { initial: seed });
     const view = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
     await view.preload();
-    const saving = expect(data.commands.setTaskStatus({ taskId: task.id, status: 'done' })).rejects.toThrow();
-    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
     const changes: string[] = [];
     view.subscribeChanges((batch) => changes.push(...batch.map(({ type }) => type)));
+    const saving = expect(data.commands.setTaskStatus({ taskId: task.id, status: 'done' })).rejects.toThrow();
+    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+    changes.length = 0;
     await data.dispose();
     await saving;
     expect(changes).toEqual(['update']);
