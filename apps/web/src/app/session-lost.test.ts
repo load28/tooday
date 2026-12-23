@@ -37,9 +37,12 @@ afterEach(async () => {
 function openBrowser(session: { alive: boolean }) {
   const { paths, fetchFromBff } = bffWith(session);
   vi.stubGlobal('fetch', vi.fn(fetchFromBff));
-  vi.stubGlobal('EventSource', class extends EventTarget {
-    close() {}
-  });
+  vi.stubGlobal(
+    'EventSource',
+    class extends EventTarget {
+      close() {}
+    },
+  );
   const router = getRouter();
   const { auth, taskCacheSession } = router.options.context;
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
