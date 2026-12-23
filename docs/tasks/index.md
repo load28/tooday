@@ -324,3 +324,4 @@
 | T301 | [서버가 그려 보낸 프로젝트 집계는 한 번만 쓴다](T301-ssr-summary-does-not-return.md) | 중간 | ✅ 완료 |
 | T302 | [기다리다 끊긴 조회는 차례 줄에서 바로 뺀다](T302-drop-abandoned-reads.md) | 중간 | ✅ 완료 |
 | T303 | [인사이트 진단의 값은 종류마다 이름과 타입이 정해진다](T303-insight-params-per-kind.md) | 중간 | ✅ 완료 |
+| T304 | [로그인 화면 테스트가 열어 둔 앞 화면과 다투지 않는다](T304-tests-do-not-race-the-open-screen.md) | 높음 | ✅ 완료 |

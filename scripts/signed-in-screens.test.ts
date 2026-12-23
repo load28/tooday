@@ -57,13 +57,15 @@ describe.each([
     await Promise.race([ready, stopped]);
   }
 
-  const callApi = (procedure: string, input: object) =>
-    page.evaluate(`fetch('${api}/trpc/${procedure}', {
+  const writeApi = (procedure: string, input: object) =>
+    `fetch('${api}/trpc/${procedure}', {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/json' },
       body: '${JSON.stringify(input)}',
-    }).then(({ status }) => status)`);
+    }).then(({ status }) => status)`;
+
+  const callApi = (procedure: string, input: object) => page.evaluate(writeApi(procedure, input));
 
   const readApi = (procedure: string, input: object) =>
     `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
@@ -79,6 +81,12 @@ describe.each([
   async function openAndRead(path: string, text: string) {
     await page.open(`${web}${path}`);
     return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
+  }
+
+  async function expireAccess() {
+    await page.open('about:blank');
+    await page.deleteCookie(ACCESS_COOKIE, api);
+    expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
   }
 
   beforeAll(async () => {
@@ -137,10 +145,7 @@ describe.each([
     ])(
       '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
       async ({ path, arrives, accessExpired }) => {
-        if (accessExpired) {
-          await page.deleteCookie(ACCESS_COOKIE, api);
-          expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
-        }
+        if (accessExpired) await expireAccess();
         const screen = await openAndRead(path, '인사이트');
         expect(screen).toMatchObject({ path: arrives, errors: [] });
         expect(screen.seen.join()).not.toContain('가입하기');
@@ -174,9 +179,8 @@ describe.each([
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/tasks/new', '새 태스크');
       const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
-      expect(await callApi('auth.signup', other)).toBe(200);
       await page.type('title', '앞사람이 쓴 업무');
-      await page.press('만들기');
+      expect(await page.press('만들기', { rightAfter: writeApi('auth.signup', other) })).toBe(200);
       const reopened = await readWhen(
         '첫 화면이 새로 열린다',
         ({ path, text }) => path === '/today' && text.includes('인사이트'),
