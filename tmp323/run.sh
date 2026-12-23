@@ -23,7 +23,7 @@ walk() { rm -f /tmp/r?; for i in 1 2 3 4; do OUT=/tmp/r$i FROM=$((i * 10000000 +
 reset() { git checkout -q HEAD -- $T; }
 for step in "$@"; do echo "##### $step"; IFS=: read -r kind a b <<< "$step"; case $kind in
   walk) use $a; walk $b; reset ;;
-  trace) use $a; rm -f /tmp/t; OUT=/tmp/t TRACE=$b web src/entities/task/tmp323.review.test.ts | brief; cut -c1-300 /tmp/t; reset ;;
+  trace) use $a; rm -f /tmp/t; OUT=/tmp/t TRACE=$b web src/entities/task/tmp323.review.test.ts | brief; cut -c1-260 /tmp/t; reset ;;
   probe) use $a; rm -f /tmp/p; OUT=/tmp/p web src/entities/task/tmp323.probe.test.ts | brief; cat /tmp/p; reset ;;
   mut) rm -f $T/tmp323*; python3 tmp323/mut.py $a ;;
   hang) rm -f $T/tmp323*; sed -i 's/^    cursor = Math.min(/    cursor ??= Math.min(/' $T/server-cache.ts; git diff --stat; (cd apps/web && bun run test > /tmp/h 2>&1; echo "exit $?"); grep -vE '✓' /tmp/h | tail -25 | cut -c1-300; reset ;;

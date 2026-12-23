@@ -219,7 +219,7 @@ async function walk(seed: number, trace = false) {
   await data.dispose();
   return { bad: [...bad], resyncs: res };
 }
-const sorted = (t: Task | undefined) => t && Object.entries(t).filter(([k]) => k !== 'title' || true).sort(([a], [b]) => (a < b ? -1 : 1));
+const sorted = (t: Task | undefined) => t && [t.id, t.projectId, t.title, t.date, t.startAt, t.durationMin, t.status, t.version];
 
 it('검토', async () => {
   vi.useFakeTimers();
