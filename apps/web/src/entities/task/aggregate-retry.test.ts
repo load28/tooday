@@ -1,14 +1,10 @@
 import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
-import { APP_ERROR_CODES } from '@tooday/shared';
-import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+import { AccountChangedError } from '@/entities/task/ports';
 import { createTaskServerCache, TASK_GC_MS, type TaskServerCache } from '@/entities/task/server-cache';
 
-const ACCOUNT_CHANGED = TRPCClientError.from({
-  error: { code: -32009, message: 'x', data: { code: 'CONFLICT', httpStatus: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED } },
-} as never);
 const INPUT = { today: '2026-09-16', days: 7 } as const;
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -107,14 +103,16 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
     await data.dispose();
   });
 
-  it('계정이 바뀌어 거절되면 스스로 다시 읽지 않는다 (T297)', async () => {
-    const { data, server, read, complete } = await open();
+  it('계정이 바뀌어 거절되면 스스로 다시 읽지 않고, 값은 남지만 인사이트의 상태는 오류가 된다 (T297)', async () => {
+    const { data, server, read, shown, complete } = await open();
     server.healthy = false;
-    server.failure = ACCOUNT_CHANGED;
+    server.failure = new AccountChangedError();
     read.mockClear();
     await complete();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(read).toHaveBeenCalledTimes(1);
+    expect(shown.count()).toBe(0);
+    if (shown.status) expect(shown.status()).toBe('error');
     await data.dispose();
   });
 

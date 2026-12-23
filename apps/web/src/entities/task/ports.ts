@@ -24,6 +24,13 @@ export class SyncCursorExpiredError extends Error {
   }
 }
 
+export class AccountChangedError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('세션의 계정이 바뀌었습니다.', options);
+    this.name = 'AccountChangedError';
+  }
+}
+
 export type CreateTaskInput = CreateTaskRequest & { id: string };
 export type CreateProjectInput = CreateProjectRequest & { id: string };
 

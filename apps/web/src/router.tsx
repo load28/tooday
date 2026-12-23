@@ -8,7 +8,7 @@ import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
 import { createTaskCacheSession } from '@/entities/task/cache-session';
-import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
@@ -27,27 +27,32 @@ function NotFound() {
   );
 }
 
+function toTaskReadError(error: unknown): unknown {
+  // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
+  if (
+    hasAppErrorCode(error, APP_ERROR_CODES.SYNC_CURSOR_EXPIRED) ||
+    hasTrpcErrorCode(error, TRPC_ERROR_CODES.preconditionFailed)
+  ) {
+    return new SyncCursorExpiredError({ cause: error });
+  }
+  if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) return new AccountChangedError({ cause: error });
+  return error;
+}
+
+function readTasks<T>(request: Promise<T>): Promise<T> {
+  return request.catch((error: unknown) => {
+    throw toTaskReadError(error);
+  });
+}
+
 export function getRouter() {
   const { sessionRpc, rpcFor, onSessionLost, onAccountChanged } = createTrpc();
 
   function taskTransportFor(userId: string): TaskTransport {
     const { task } = rpcFor(userId);
     return {
-      snapshot: (scope, signal) => task.snapshot.query(scope, { signal }),
-      changes: async (request, signal) => {
-        try {
-          return await task.changes.query(request, { signal });
-        } catch (error) {
-          // T052 v1.2: SYNC_CURSOR_EXPIRED(appCode) 또는 옛 412 응답 → 캐시가 스냅샷부터 다시 받는다
-          if (
-            hasAppErrorCode(error, APP_ERROR_CODES.SYNC_CURSOR_EXPIRED) ||
-            hasTrpcErrorCode(error, TRPC_ERROR_CODES.preconditionFailed)
-          ) {
-            throw new SyncCursorExpiredError({ cause: error });
-          }
-          throw error;
-        }
-      },
+      snapshot: (scope, signal) => readTasks(task.snapshot.query(scope, { signal })),
+      changes: (request, signal) => readTasks(task.changes.query(request, { signal })),
       update: (input, signal) => task.update.mutate(input, { signal }),
       // T066: 생성은 클라이언트 ID를 실어 멱등이므로, 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
       create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
@@ -55,8 +60,8 @@ export function getRouter() {
       createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
       subscribe: (onChange) =>
         subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
-      summaries: (signal) => task.projects.query(undefined, { signal }),
-      insights: (input, signal) => task.insights.query(input, { signal }),
+      summaries: (signal) => readTasks(task.projects.query(undefined, { signal })),
+      insights: (input, signal) => readTasks(task.insights.query(input, { signal })),
     };
   }
 
