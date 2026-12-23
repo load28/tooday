@@ -6,6 +6,7 @@ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db
 import type { BatchLimits } from '#bff/platform/delete-in-batches';
 import type { Logger } from '#bff/platform/logging';
 import type { JobRunner } from '#bff/platform/periodic-job';
+import { runWithoutLock } from '#bff/platform/testing';
 
 function recordingLogger() {
   const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
@@ -35,7 +36,7 @@ async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunn
   const job = startAuditRetention({
     db: db.withPlugin(plugin),
     logger,
-    runJob: (_name, work) => work(),
+    runJob: runWithoutLock,
     intervalMs: 60_000,
     ...options,
   });
@@ -138,5 +139,12 @@ describe('감사 기록 보존', () => {
     });
 
     expect(added).toBe(0);
+  });
+
+  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+    const start = (db: Kysely<DatabaseSchema>) =>
+      // @ts-expect-error
+      startAuditRetention({ db, logger: recordingLogger().logger });
+    expect(start).toBeFunction();
   });
 });

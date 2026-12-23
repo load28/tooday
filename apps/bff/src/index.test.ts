@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { sql } from 'kysely';
+import { type Kysely, sql } from 'kysely';
+import { JOB_LOCK_NAMESPACE } from '#bff/platform/db/job-lock';
+import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
@@ -47,6 +49,27 @@ async function countedByRetentionAlarm() {
   const [, field, value] = /"audit_retention_finished" \{[^}]*pattern\s+= "\{ \$\.(\w+) = \\"(\w+)\\" \}"/.exec(alarms) ?? [];
   if (!field || !value) throw new Error('alarms.tf에서 audit_retention_finished가 세는 줄의 필드와 값을 읽지 못했다');
   return { field, value };
+}
+
+async function tablesWaitedFor(db: Kysely<DatabaseSchema>): Promise<string[]> {
+  const { rows } = await sql<{ name: string }>`
+    select relation::regclass::text as name from pg_locks
+    where locktype = 'relation' and not granted
+      and database = (select oid from pg_database where datname = current_database())
+    order by name
+  `.execute(db);
+  return rows.map(({ name }) => name);
+}
+
+async function heldJobLocks(db: Kysely<DatabaseSchema>): Promise<string[]> {
+  const { rows } = await sql<{ name: string }>`
+    select name from unnest(array['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']) as name
+    join pg_locks on objid = hashtext(name)::oid
+    where locktype = 'advisory' and granted and classid = ${JOB_LOCK_NAMESPACE}
+      and database = (select oid from pg_database where datname = current_database())
+    order by name
+  `.execute(db);
+  return rows.map(({ name }) => name);
 }
 
 describe('BFF 진입점 — 기동 중 DB에 닿지 않을 때', () => {
@@ -179,5 +202,32 @@ describe('BFF 진입점 — 주기 작업', () => {
       .slice(0, -1)
       .map((line) => JSON.parse(line));
     expect(records.filter((record) => record[field] === value)).toEqual([expect.objectContaining({ deleted: 0 })]);
+  }, 60_000);
+
+  it('세 정리는 저마다 자기 이름의 잠금을 쥔 채 지운다 (T282)', async () => {
+    await testDatabase();
+    const owner = await ownerDatabase();
+    await owner.transaction().execute(async (blocker) => {
+      await sql`lock table refresh_tokens, tasks, audit_events in exclusive mode`.execute(blocker);
+      const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+        cwd: `${import.meta.dir}/..`,
+        env: { NODE_ENV: 'test', BFF_PORT: '0', BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      });
+      try {
+        const deadline = Date.now() + 20_000;
+        let tables = await tablesWaitedFor(blocker);
+        while (tables.length < 3 && Date.now() < deadline) {
+          await Bun.sleep(20);
+          tables = await tablesWaitedFor(blocker);
+        }
+        expect(tables).toEqual(['audit_events', 'refresh_tokens', 'tasks']);
+        expect(await heldJobLocks(blocker)).toEqual(['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']);
+      } finally {
+        child.kill('SIGKILL');
+        await child.exited;
+      }
+    });
   }, 60_000);
 });

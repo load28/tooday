@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
 import type { Logger } from '#bff/platform/logging';
+import { runWithoutLock } from '#bff/platform/testing';
 
 interface LogCall {
   level: 'info' | 'warn' | 'error';
@@ -52,6 +53,7 @@ describe('startRefreshTokenSweep', () => {
         return 0;
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
     });
     expect(job).not.toBeInstanceOf(Promise);
@@ -72,6 +74,7 @@ describe('startRefreshTokenSweep', () => {
         return 3;
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -82,14 +85,19 @@ describe('startRefreshTokenSweep', () => {
 
   it('주기를 주지 않으면 1시간마다 돈다', () => {
     const timer = spyOn(globalThis, 'setInterval');
-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger }).stop();
+    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob: runWithoutLock }).stop();
     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
     timer.mockRestore();
   });
 
   it('지운 게 없으면 로그를 남기지 않는다', async () => {
     const { logger, calls } = fakeLogger();
-    const job = startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
+    const job = startRefreshTokenSweep({
+      store: fakeStore(async () => 0),
+      logger,
+      runJob: runWithoutLock,
+      intervalMs: INTERVAL,
+    });
     await job.runNow();
     job.stop();
     expect(calls).toHaveLength(0);
@@ -105,6 +113,7 @@ describe('startRefreshTokenSweep', () => {
         return batches.shift() ?? 0;
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
       limits: { batchSize: 2, maxBatches: 10 },
     });
@@ -124,6 +133,7 @@ describe('startRefreshTokenSweep', () => {
         return limit;
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
       limits: { batchSize: 2, maxBatches: 3 },
     });
@@ -142,6 +152,7 @@ describe('startRefreshTokenSweep', () => {
         return limit;
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
     });
     await job.runNow();
@@ -157,10 +168,18 @@ describe('startRefreshTokenSweep', () => {
         throw new Error('boom');
       }),
       logger,
+      runJob: runWithoutLock,
       intervalMs: INTERVAL,
     });
     await job.runNow();
     job.stop();
     expect(calls).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
+  });
+
+  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+    const options = { store: fakeStore(async () => 0), logger: fakeLogger().logger };
+    // @ts-expect-error
+    const start = () => startRefreshTokenSweep(options);
+    expect(start).toBeFunction();
   });
 });
