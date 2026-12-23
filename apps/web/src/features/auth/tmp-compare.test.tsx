@@ -139,14 +139,15 @@ async function run(sheets: typeof next, steps: Step[], tally: boolean) {
   );
   const trace: string[] = [];
   const button = (name: string) => screen.queryByRole('button', { name, hidden: true });
+  const dialog = () => document.querySelector('[role=dialog]');
   const field = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
   for (const s of steps) {
     step += 1;
     await act(async () => {
       const target =
-        s.kind === 'open-change'
+        s.kind === 'open-change' && !dialog()
           ? button(c.changePassword.action)
-          : s.kind === 'open-delete'
+          : s.kind === 'open-delete' && !dialog()
             ? button(c.deleteAccount.action)
             : s.kind === 'continue'
               ? button(c.deleteAccount.continue)
