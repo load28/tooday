@@ -22,7 +22,13 @@ interface Message {
   method?: string;
   params?: { frame?: { parentId?: string; loaderId: string }; exceptionDetails?: ExceptionDetails };
   error?: { message: string };
-  result?: { loaderId?: string; errorText?: string; result?: { value?: unknown }; exceptionDetails?: ExceptionDetails };
+  result?: {
+    loaderId?: string;
+    errorText?: string;
+    result?: { value?: unknown };
+    exceptionDetails?: ExceptionDetails;
+    cookies?: { name: string }[];
+  };
 }
 
 interface ExceptionDetails {
@@ -133,7 +139,21 @@ async function connectPage(url: string) {
     async read(): Promise<ScreenRecord> {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
-    deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
+    async deleteCookie(name: string, address: string) {
+      const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
+      const names = cookies.map((cookie) => cookie.name);
+      if (!names.includes(name)) throw new Error(`${address}에 ${name} 쿠키가 없다. 있는 쿠키: ${names.join(', ')}`);
+      await send('Network.deleteCookies', { name, url: address });
+    },
+    press: (label: string) =>
+      waitFor(() =>
+        evaluate(`{
+          const label = ${JSON.stringify(label)};
+          const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
+          if (!button) throw new Error(label + ' 단추가 없다');
+          button.click();
+        }`),
+      ),
   };
 }
 
