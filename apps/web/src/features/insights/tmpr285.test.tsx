@@ -112,3 +112,40 @@ for (const kind of ['leave and return', 'period switch'] as const) {
     console.log(`RESULT ${kind} timers 30s later ${vi.getTimerCount()} reads=${server.reads}`);
   });
 }
+for (const [away, set] of [
+  ['hidden', (here: boolean) => focusManager.setFocused(here)],
+  ['offline', (here: boolean) => onlineManager.setOnline(here)],
+] as const) {
+  it(`row lock after ${away}`, async () => {
+    const { cache, server, update, row } = await open();
+    const log = (at: string) => console.log(`RESULT lock/${away} ${at}: ${state()} reads=${server.reads} server=${row().status},${row().date}`);
+    log('loaded');
+    server.healthy = false;
+    const button1 = done();
+    if (button1) fireEvent.click(button1);
+    await step(100);
+    log('completed, insights 503');
+    await step(20_000);
+    log('+20s');
+    act(() => set(false));
+    await step(40_000);
+    log('away 40s');
+    act(() => set(true));
+    await step(100);
+    log('back, still 503');
+    await step(30_000);
+    log('back +30s, still 503');
+    const again = move();
+    if (again && !again.disabled) {
+      fireEvent.click(again);
+      await step(100);
+      log('pressed the other button');
+    }
+    console.log(`RESULT lock/${away} writes=${JSON.stringify(update.mock.calls.map(([input]) => input.patch))}`);
+    server.healthy = true;
+    await step(31_000);
+    log('server back +31s');
+    await cache.dispose();
+  });
+}
+

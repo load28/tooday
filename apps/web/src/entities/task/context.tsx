@@ -5,7 +5,7 @@ import { createContext, type PropsWithChildren, useContext, useMemo } from 'reac
 import type { TaskServerCache } from '@/entities/task/server-cache';
 import { type CommandMutation, useCommandMutation } from '@/shared/command-mutation';
 
-type TaskServerQueries = Pick<TaskServerCache, 'taskView' | 'projectView' | 'summaryView' | 'insights' | 'syncError'>;
+type TaskServerQueries = Pick<TaskServerCache, 'taskView' | 'projectView' | 'summaryView' | 'insights' | 'isOutdated' | 'syncError'>;
 type TaskCommands = TaskServerCache['commands'];
 type TaskActions = { commands: TaskCommands; client: QueryClient };
 const QueriesContext = createContext<TaskServerQueries | null>(null);
@@ -19,6 +19,7 @@ export function TaskServerCacheProvider({ cache, children }: PropsWithChildren<{
       projectView: cache.projectView,
       summaryView: cache.summaryView,
       insights: cache.insights,
+      isOutdated: cache.isOutdated,
       syncError: cache.syncError,
     }),
     [cache],

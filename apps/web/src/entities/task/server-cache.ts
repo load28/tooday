@@ -104,6 +104,10 @@ export function createTaskServerCache(
     return version > (reportedVersions.get(id) ?? 0);
   }
 
+  function isOutdated({ id, version }: Pick<Task, 'id' | 'version'>): boolean {
+    return version < (reportedVersions.get(id) ?? 0);
+  }
+
   function isUnreportedProject({ id, syncSeq }: ProjectChange): boolean {
     return syncSeq > (reportedProjectSeqs.get(id) ?? 0);
   }
@@ -385,6 +389,7 @@ export function createTaskServerCache(
     projectView,
     summaryView: summaries.view,
     insights,
+    isOutdated,
     preloadSummaries: summaries.preload,
     preload,
     pull: feed.pull,
