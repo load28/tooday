@@ -1,11 +1,14 @@
 import { QueryClient, type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useSelector } from '@tanstack/react-store';
-import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
+import type { Task, TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
 import { createContext, type PropsWithChildren, useContext, useMemo } from 'react';
 import type { TaskServerCache } from '@/entities/task/server-cache';
 import { type CommandMutation, useCommandMutation } from '@/shared/command-mutation';
 
-type TaskServerQueries = Pick<TaskServerCache, 'taskView' | 'projectView' | 'summaryView' | 'insights' | 'isOutdated' | 'syncError'>;
+type TaskServerQueries = Pick<
+  TaskServerCache,
+  'taskView' | 'projectView' | 'summaryView' | 'insights' | 'reportedVersions' | 'syncError'
+>;
 type TaskCommands = TaskServerCache['commands'];
 type TaskActions = { commands: TaskCommands; client: QueryClient };
 const QueriesContext = createContext<TaskServerQueries | null>(null);
@@ -19,7 +22,7 @@ export function TaskServerCacheProvider({ cache, children }: PropsWithChildren<{
       projectView: cache.projectView,
       summaryView: cache.summaryView,
       insights: cache.insights,
-      isOutdated: cache.isOutdated,
+      reportedVersions: cache.reportedVersions,
       syncError: cache.syncError,
     }),
     [cache],
@@ -59,4 +62,9 @@ export function useTaskSyncError(): unknown {
 export function useTaskInsights(input: TaskInsightsRequest): UseQueryResult<TaskInsightsResponse, Error> {
   const { insights } = useTaskServerQueries();
   return useQuery(insights.options(input), insights.client);
+}
+
+export function useOutdatedTaskIds(tasks: readonly Pick<Task, 'id' | 'version'>[]): string[] {
+  const reportedVersions = useSelector(useTaskServerQueries().reportedVersions);
+  return tasks.filter(({ id, version }) => version < (reportedVersions.get(id) ?? 0)).map(({ id }) => id);
 }

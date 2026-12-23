@@ -19,4 +19,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp-r285/run2.sh
+      - run: bash tmp-r285/run3.sh

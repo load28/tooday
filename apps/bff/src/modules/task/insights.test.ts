@@ -246,9 +246,9 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
 
   describe('overload — 계획 > 480분인 날 ≥ 2일, 완료율이 나머지 날보다 20%p 이상 낮음', () => {
     // 7일 창: 07-22(수)·07-23(목)이 과부하 날(각 81분 × 6 = 486분), 나머지 5일은 하루 1개
-    function scenario({ minutes = 81, overloadDays = ['2026-07-22', '2026-07-23'] } = {}) {
+    function scenario({ minutes = 81, overloadDays = ['2026-07-22', '2026-07-23'], done = [2, 1] } = {}) {
       const heavy = overloadDays.flatMap((date, d) =>
-        Array.from({ length: 6 }, (_, i) => task({ date, durationMin: minutes, done: i < (d === 0 ? 2 : 1) })),
+        Array.from({ length: 6 }, (_, i) => task({ date, durationMin: minutes, done: i < (done[d] ?? 0) })),
       );
       const light = ['2026-07-24', '2026-07-25', '2026-07-26', '2026-07-27', '2026-07-28'].map((date, i) =>
         task({ date, done: i < 3 }),
@@ -264,6 +264,10 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
           params: { thresholdHours: 8, overloadRate: 0.25, normalRate: 0.6, days: 2 },
         },
       ]);
+    });
+
+    it('격차가 20%p 미만이면 미발동 — 과부하 5/12(≈41.7%) vs 보통 60%', () => {
+      expect(kinds(scenario({ done: [3, 2] }))).toEqual([]);
     });
 
     it('정확히 480분인 날은 과부하가 아니다', () => {
@@ -302,6 +306,21 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
     it('격차가 20%p 미만이면 미발동 — 저녁 40% vs 전체 50%', () => {
       const tasks = [...spread(5, 3, { startAt: '09:00' }), ...spread(5, 2, { startAt: '19:00' }, '2026-07-10')];
       expect(kinds(analyze({ tasks }))).toEqual([]);
+    });
+
+    it('비율이 같은 시간대가 여럿이면 이른 시간대를 고른다', () => {
+      const worstTie = [
+        ...spread(5, 1, { startAt: '09:00' }),
+        ...spread(5, 1, { startAt: '19:00' }, '2026-07-06'),
+        ...spread(5, 5, { startAt: '13:00' }, '2026-07-11'),
+      ];
+      expect(analyze({ tasks: worstTie }).insights[0]?.params).toMatchObject({ bucket: 'morning', bestBucket: 'afternoon' });
+      const bestTie = [
+        ...spread(5, 5, { startAt: '03:00' }),
+        ...spread(5, 1, { startAt: '19:00' }, '2026-07-06'),
+        ...spread(5, 5, { startAt: '13:00' }, '2026-07-11'),
+      ];
+      expect(analyze({ tasks: bestTie }).insights[0]?.params).toMatchObject({ bucket: 'evening', bestBucket: 'dawn' });
     });
 
     it('최고가 전체보다 낮으면 미발동 — morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4', () => {
@@ -350,6 +369,19 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       expect(kinds(result)).toEqual([]);
     });
 
+    it('최고-최저만 20%p에 못 미쳐도 미발동 — 2/17 vs 13/41은 19.9%p, 전체 대비는 20%p', () => {
+      const tasks = [
+        ...spread(17, 2, { startAt: '09:00' }),
+        ...spread(21, 13, { startAt: '13:00' }),
+        ...spread(20, 0, { startAt: '13:00' }),
+        ...spread(4, 4, { startAt: '03:00' }),
+        ...spread(1, 1, { startAt: '19:00' }),
+      ];
+      const result = analyze({ tasks });
+      expect(result.summary.completionRate).toBe(20 / 63);
+      expect(kinds(result)).not.toContain('weakTime');
+    });
+
     it('표본 충분 시간대 완료율이 모두 같으면 bucket === bestBucket가 되어 미발동', () => {
       // morning 1/5, afternoon 1/5, dawn 4/4, evening 4/4 → 최고·최저가 둘 다 20%, overall 10/18.
       // (2) 격차 0, (3) bucket === bestBucket. (전체 55.6%라 (1)은 충족, (4)는 미충족)
@@ -374,6 +406,13 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       ]);
     });
 
+    it('표본이 충분한 요일이 여럿이면 가장 낮은 요일을 고른다 — 월 0/5, 화 5/5', () => {
+      const tasks = [0, 1, 2, 3, 4].flatMap(() => [task({ date: '2026-07-06' }), task({ date: '2026-07-07', done: true })]);
+      expect(analyze({ tasks }).insights).toEqual([
+        { kind: 'weakWeekday', severity: 'warning', params: { weekday: 0, rate: 0, overallRate: 0.5 } },
+      ]);
+    });
+
     it('월요일 표본이 4개면 미발동', () => {
       const mondays = MONDAYS.map((date) => task({ date }));
       expect(kinds(analyze({ tasks: [...mondays, ...spread(6, 6, {}, '2026-07-07')] }))).toEqual([]);
@@ -386,6 +425,20 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       expect(analyze({ tasks }).insights).toEqual([
         { kind: 'longTask', severity: 'warning', params: { minutes: 90, longRate: 0.4, shortRate: 0.6 } },
       ]);
+    });
+
+    it('격차가 20%p 미만이면 미발동 — 2/5(40%) vs 13/22(≈59.1%)', () => {
+      const tasks = [...spread(5, 2, { durationMin: 90 }), ...spread(22, 13, { durationMin: 30 }, '2026-07-06')];
+      expect(kinds(analyze({ tasks }))).toEqual([]);
+    });
+
+    it('직전 기간의 긴 일정은 세지 않는다', () => {
+      const tasks = [
+        ...spread(5, 3, { durationMin: 90 }),
+        ...spread(5, 3, { durationMin: 30 }, '2026-07-10'),
+        ...spread(5, 0, { durationMin: 90 }, '2026-06-03'),
+      ];
+      expect(kinds(analyze({ tasks }))).toEqual(['improving']);
     });
 
     it('89분은 긴 일정이 아니다', () => {
@@ -425,6 +478,11 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       ];
       expect(kinds(analyze({ tasks, projects }))).toEqual([]);
     });
+
+    it('이름을 모르는 프로젝트는 고르지 않는다', () => {
+      const tasks = [...spread(5, 0, { projectId: 'p-gone' }), ...spread(5, 5, {}, '2026-07-06')];
+      expect(kinds(analyze({ tasks, projects }))).toEqual([]);
+    });
   });
 
   describe('improving / declining — 직전 기간 대비 ±10%p', () => {
@@ -445,6 +503,13 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       const result = analyze({ tasks: [...spread(11, 6), ...prev] }); // 54.5%
       expect(result.summary.completionRateDelta).toBe(4.5);
       expect(kinds(result)).toEqual([]);
+    });
+
+    it('±10%p 바로 아래(9.1%p)도 미발동', () => {
+      const up = analyze({ tasks: [...spread(22, 13), ...prev] });
+      const down = analyze({ tasks: [...spread(22, 9), ...prev] });
+      expect([up, down].map((result) => result.summary.completionRateDelta)).toEqual([9.1, -9.1]);
+      expect([up, down].map(kinds)).toEqual([[], []]);
     });
 
     it('직전 기간 표본 < 5면 delta는 null이고 추세 룰은 미발동', () => {
@@ -486,6 +551,13 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
       ['weakWeekday', 'warning'],
       ['longTask', 'warning'],
     ]);
+  });
+
+  it('warning끼리는 룰 표 순서 — 밀린 일이 맨 앞, 하락 추세가 맨 뒤', () => {
+    const projects: Project[] = [{ id: 'p-a', name: '알파', color: 'blue' }];
+    const tasks = [...spread(5, 1, { projectId: 'p-a' }), ...spread(5, 5, {}, '2026-07-06')]; // 60%
+    const result = analyze({ tasks: [...tasks, ...spread(10, 10, {}, '2026-06-03')], projects, overdueCount: 1 });
+    expect(kinds(result)).toEqual(['overdue', 'stalledProject', 'declining']);
   });
 
   it('positive는 warning 뒤에 온다', () => {

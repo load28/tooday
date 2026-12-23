@@ -3,7 +3,7 @@ import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
+import { useOutdatedTaskIds, useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
 import { styles } from '@/features/insights/insights-screen.styles';
 import { useInsightsScreenStore } from '@/features/insights/insights-screen-store';
 import { InsightsView } from '@/features/insights/insights-view';
@@ -57,6 +57,7 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
   dismissErrorRef.current = dismissError;
   // 실행 중인 행. mutation은 마지막 실행만 기억하므로 여러 행의 진행 상태는 여기서 모은다.
   const [running, setRunning] = useState<IdSet>(new Set());
+
   useEffect(() => {
     if (!actionFailed) return;
     const timer = setTimeout(() => dismissErrorRef.current(), ACTION_ERROR_NOTICE_MS);
@@ -79,10 +80,8 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
 
   // 밀린 일은 보통 화면 범위 밖이라 로컬 컬렉션에 없다 — 서버가 준 행을 액션에 같이 넘겨 낙관적 변경이 걸리게 한다.
   const overdueTask = (taskId: string) => data?.overdue.tasks.find((task) => task.id === taskId);
-  const pendingTaskIds = useMemo<IdSet>(() => {
-    const outdated = data?.overdue.tasks.filter(taskQueries.isOutdated) ?? [];
-    return new Set([...running, ...outdated.map((task) => task.id)]);
-  }, [running, data, taskQueries]);
+  const outdatedTaskIds = useOutdatedTaskIds(data?.overdue.tasks ?? []);
+  const pendingTaskIds: IdSet = new Set([...running, ...outdatedTaskIds]);
 
   return (
     <>

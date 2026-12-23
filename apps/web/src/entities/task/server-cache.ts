@@ -1,4 +1,5 @@
 import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
+import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
   type ProjectChange,
@@ -66,7 +67,7 @@ export function createTaskServerCache(
   const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
   const taskRows = createSyncedRows<Task>();
   const projectRows = createSyncedRows<Project>();
-  const reportedVersions = new Map<string, number>();
+  const reportedVersions = createAtom<ReadonlyMap<string, number>>(new Map());
   const reportedProjectSeqs = new Map<string, number>();
   let cursor = options.initial?.cursor ?? null;
   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
@@ -101,11 +102,7 @@ export function createTaskServerCache(
   }
 
   function isUnreported({ id, version }: { id: string; version: number }): boolean {
-    return version > (reportedVersions.get(id) ?? 0);
-  }
-
-  function isOutdated({ id, version }: Pick<Task, 'id' | 'version'>): boolean {
-    return version < (reportedVersions.get(id) ?? 0);
+    return version > (reportedVersions.get().get(id) ?? 0);
   }
 
   function isUnreportedProject({ id, syncSeq }: ProjectChange): boolean {
@@ -113,7 +110,7 @@ export function createTaskServerCache(
   }
 
   function report({ id, version }: { id: string; version: number }) {
-    reportedVersions.set(id, version);
+    reportedVersions.set((versions) => new Map(versions).set(id, version));
     invalidateAggregates();
   }
 
@@ -389,7 +386,7 @@ export function createTaskServerCache(
     projectView,
     summaryView: summaries.view,
     insights,
-    isOutdated,
+    reportedVersions: reportedVersions as ReadonlyAtom<ReadonlyMap<string, number>>,
     preloadSummaries: summaries.preload,
     preload,
     pull: feed.pull,
