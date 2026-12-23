@@ -40,10 +40,12 @@ it('답을 받으면 더 묻지 않는다 (T293)', async () => {
   expect(await retried(answerThird)).toEqual({ askedAt: [0, 1_000, 2_000], outcome: '답' });
 });
 
-it.each([
+const FAILURES = [
   { when: '바로 실패하면 간격마다', takesMs: 0, askedAt: [0, 1_000, 2_000, 3_000], outcome: '4번째 실패' },
   { when: '간격보다 늦게 실패하면 더 기다리지 않고', takesMs: 1_500, askedAt: [0, 1_500, 3_000], outcome: '3번째 실패' },
   { when: '기간이 지나서 실패하면 한 번만', takesMs: 4_500, askedAt: [0], outcome: '1번째 실패' },
-])('$when 묻고 마지막 오류를 던진다 (T293)', async ({ takesMs, askedAt, outcome }) => {
+];
+
+it.each(FAILURES)('$when 묻고 마지막 오류를 던진다 (T293)', async ({ takesMs, askedAt, outcome }) => {
   expect(await retried(failAfter(takesMs))).toEqual({ askedAt, outcome });
 });
