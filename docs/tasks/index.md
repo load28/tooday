@@ -330,3 +330,4 @@
 | T307 | [세션은 필요한 요청에서만 확인한다](T307-session-check-where-needed.md) | 높음 | ✅ 완료 |
 | T308 | [공통 계약의 task.ts를 주제마다 나눈다](T308-shared-contract-files.md) | 중간 | ✅ 완료 |
 | T310 | [첫 화면은 프로젝트를 따로 묻지 않는다](T310-first-screen-asks-once.md) | 높음 | ✅ 완료 |
+| T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | ✅ 완료 |
