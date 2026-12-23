@@ -105,6 +105,7 @@ async function run(seed: number, length: number) {
     },
     drop: () => void data.commands.deleteTask({ taskId: IDS[pick(3)] as string }).catch(() => {}),
     broken: () => {
+      if (process.env.NOBROKEN) return;
       server.broken = !server.broken;
     },
     remote: () => {
@@ -119,7 +120,7 @@ async function run(seed: number, length: number) {
       server.changesOk = !server.changesOk;
     },
     expire: () => {
-      server.expired = pick(3) === 0;
+      server.expired = pick(3) === 0 && !process.env.NOEXPIRE;
     },
     page: () => {
       server.page = [1, 2, 10][pick(3)] as number;
@@ -133,7 +134,14 @@ async function run(seed: number, length: number) {
     await step([0, 3, 12, 500][pick(4)] as number);
     log.push(`${name}:${reads}`);
     await step(20);
+    const from = problems.length;
     check(`#${n} ${name}`);
+    if (process.env.DETAIL && problems.length > from) {
+      const first = problems.splice(from);
+      await step(500); // 늦은 저장 하나(400ms)가 끝날 시간
+      check(`#${n} ${name} +500ms`);
+      problems.push(...first.map((p) => `TRANSIENT ${p}`));
+    }
   }
   server.insightsOk = true;
   server.changesOk = true;
@@ -160,6 +168,7 @@ it('model', async () => {
     counts.push(reads);
     for (const p of problems) {
       const kind = p.split(' ')[0] as string;
+      if (process.env.DETAIL) console.log('RESULT all', seed, p);
       if (!kinds.has(kind)) examples.push(`seed ${seed}: ${p}`);
       kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
     }
