@@ -35,6 +35,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/task/held-scopes.ts` | 화면이 잡은 범위: 처음 받기, 함께 쓰기, 놓은 뒤 버리기 |
 | `entities/task/synced-rows.ts` | 서버에서 받은 행과 그 순서를 기억하고 컬렉션에 반영 |
 | `entities/task/change-feed.ts` | 변경을 언제 받아 올지: 구독, 신호 모으기, 이어 읽기, 재시도, 마지막 실패 |
+| `entities/task/aggregates.ts` | 두 집계(프로젝트 집계, 인사이트)를 언제 다시 읽을지: 이미 알린 변경의 기록, 무효화, 정리 |
 | `entities/task/commands.ts` | 업무 의도, 낙관적 트랜잭션, 서버 응답 확정 |
 | `entities/task/scope.ts` | 서버 범위와 DB 필터의 매핑 |
 | `entities/task/queries.ts` | 공용 Task 조회식 |
@@ -59,6 +60,7 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
 - `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어난 행은 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
 - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
 - `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
+- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 화면의 집계가 SSR로 받은 값으로 되돌아갔다 사라진다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
 - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
 - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
 - `cache-session.ts` / `createTaskCacheSession`: 사용자 변경 시 Task 서버 캐시 교체·정리. 로그인 세션 자체를 관리하지 않는다.

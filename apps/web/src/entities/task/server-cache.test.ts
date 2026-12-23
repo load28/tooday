@@ -870,6 +870,47 @@ it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다', 
   }
 });
 
+it('세션을 끝내면 집계가 걸어 둔 창 복귀·재연결 구독을 남기지 않는다 (T290)', async () => {
+  const data = make(server().transport);
+  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([true, true]);
+  await data.dispose();
+  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([false, false]);
+});
+
+it('세션을 끝내면 받는 중이던 집계 요청을 바로 끊는다 (T290)', async () => {
+  const remote = server();
+  const signals: AbortSignal[] = [];
+  const unanswered = (signal: AbortSignal) => {
+    signals.push(signal);
+    return new Promise<never>(() => {});
+  };
+  remote.transport.summaries = unanswered;
+  remote.transport.insights = (_input, signal) => unanswered(signal);
+  const data = make(remote.transport);
+  void data.preloadSummaries().catch(() => {});
+  void data.insights.client.prefetchQuery(data.insights.options({ today: '2026-09-16', days: 28 }));
+  await vi.waitFor(() => expect(signals.map(({ aborted }) => aborted)).toEqual([false, false]));
+  void data.dispose();
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+});
+
+it('세션을 끝내는 동안 화면의 집계를 SSR로 받은 값으로 되돌리지 않는다 (T290)', async () => {
+  const remote = server();
+  remote.transport.summaries = async () => ({ projects: [{ ...project, totalCount: 1, doneCount: 1 }] });
+  const data = make(remote.transport, { initial: { ...seed, summaries: [{ ...project, totalCount: 1, doneCount: 0 }] } });
+  await data.preloadSummaries();
+  const view = data.summaryView();
+  const shown: number[] = [];
+  const subscription = view.subscribeChanges(() => {
+    for (const { doneCount } of view.values()) shown.push(doneCount);
+  });
+  await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+  await vi.waitFor(() => expect(shown).toEqual([1]));
+  await data.dispose();
+  expect(shown).toEqual([1]);
+  subscription.unsubscribe();
+});
+
 describe('프로젝트 집계', () => {
   function countingSummaries(remote: ReturnType<typeof server>) {
     const summaries = vi.fn(async () => ({
@@ -950,6 +991,34 @@ describe('프로젝트 집계', () => {
         cursor: 3,
         hasMore: false,
       }));
+      await data.pull();
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(3));
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it.each([
+    { order: '뒤', otherSeq: 4 },
+    { order: '앞', otherSeq: 2 },
+  ])('한 델타에서 다른 기기의 변경이 내 프로젝트의 $order 쪽에 와도 다시 부른다 (T290)', async ({ otherSeq }) => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    vi.mocked(remote.transport.createProject).mockImplementation(async (input) => ({ project: input, syncSeq: 3 }));
+    const data = make(remote.transport);
+    await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+    const { unsubscribe } = watchSummaries(data);
+    try {
+      const created = await data.commands.createProject({ id: 'p2', name: '새 프로젝트', color: 'mint' });
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(2));
+      const mine = { ...created, syncSeq: 3, deleted: false };
+      const other = { ...project, name: '다른 기기의 이름', syncSeq: otherSeq, deleted: false };
+      vi.mocked(remote.transport.changes).mockResolvedValueOnce({
+        tasks: [],
+        projects: [mine, other].sort((a, b) => a.syncSeq - b.syncSeq),
+        cursor: 4,
+        hasMore: false,
+      });
       await data.pull();
       await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(3));
     } finally {
@@ -1161,6 +1230,29 @@ describe('패턴 인사이트 집계', () => {
       expect.objectContaining({ tasks: [expect.objectContaining({ id: 't1', version: 2 })] }),
     );
     expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { order: '뒤', otherSeq: 4 },
+    { order: '앞', otherSeq: 2 },
+  ])('한 델타에서 다른 기기의 변경이 내 변경의 $order 쪽에 와도 다시 불러온다 (T290)', async ({ otherSeq }) => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    const mine = { ...task, status: 'done' as const, version: 2, syncSeq: 3, deleted: false };
+    const other = { ...overdue, title: '다른 기기의 제목', version: 2, syncSeq: otherSeq, deleted: false };
+    vi.mocked(remote.transport.changes).mockResolvedValueOnce({
+      tasks: [mine, other].sort((a, b) => a.syncSeq - b.syncSeq),
+      projects: [],
+      cursor: 4,
+      hasMore: false,
+    });
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(3));
   });
 
   function holdAnswers(remote: ReturnType<typeof server>) {
@@ -1573,6 +1665,31 @@ describe('동기화 커서 만료 (T052 C)', () => {
     await data.preload(week);
     expect(data.tasks.has(task.id)).toBe(true);
     expect(data.projects.has(project.id)).toBe(true);
+  });
+
+  it('다시 맞춘 뒤에는 보고 있는 프로젝트 집계와 인사이트를 다시 불러온다 (T290)', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const summaries = data.summaryView().subscribeChanges(() => {});
+    const leaveInsights = new QueryObserver(
+      data.insights.client,
+      data.insights.options({ today: '2026-09-16', days: 28 }),
+    ).subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(remote.transport.summaries).toHaveBeenCalledTimes(1);
+      expect(remote.transport.insights).toHaveBeenCalledTimes(1);
+    });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+
+    await data.pull();
+
+    await vi.waitFor(() => {
+      expect(remote.transport.summaries).toHaveBeenCalledTimes(2);
+      expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+    });
+    summaries.unsubscribe();
+    leaveInsights();
   });
 
   it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {

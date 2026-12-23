@@ -1,5 +1,4 @@
 import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
-import { createAtom, type ReadonlyAtom } from '@tanstack/react-store';
 import {
   type Project,
   type ProjectChange,
@@ -15,14 +14,13 @@ import {
   taskScopeSchema,
 } from '@tooday/shared';
 import * as v from 'valibot';
+import { createTaskAggregates } from '@/entities/task/aggregates';
 import { createChangeFeed } from '@/entities/task/change-feed';
 import { createTaskCommands } from '@/entities/task/commands';
 import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
-import { createTaskInsights } from '@/entities/task/insights';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
-import { createProjectSummaries } from '@/entities/task/summaries';
 import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
 import { parseOutput } from '@/shared/parse-output';
 
@@ -49,38 +47,29 @@ export function createTaskServerCache(
   const gcTime = options.gcTime ?? TASK_GC_MS;
   const db = new DbClient();
   const abort = new AbortController();
-  const summaries = createProjectSummaries(
+  const aggregates = createTaskAggregates({
     db,
     userId,
     transport,
-    () => projects.preload(),
-    abort.signal,
+    untilCursor: () => projects.preload(),
+    signal: abort.signal,
     gcTime,
-    options.initial?.summaries,
-  );
-  // 패턴 인사이트도 서버가 계산한 집계다. 입력(today, days)별로 캐시하고 SSR에는 싣지 않는다.
-  const insights = createTaskInsights(userId, transport, abort.signal, gcTime);
-  const invalidateAggregates = () => {
-    summaries.invalidate();
-    insights.invalidate();
-  };
+    initialSummaries: options.initial?.summaries,
+  });
   const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
   const taskRows = createSyncedRows<Task>();
   const projectRows = createSyncedRows<Project>();
-  const reportedVersions = createAtom<ReadonlyMap<string, number>>(new Map());
-  const reportedProjectSeqs = new Map<string, number>();
   let cursor = options.initial?.cursor ?? null;
   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
   let taskSeed = options.initial?.tasks;
   let sourceCount = 0;
   let reads: Promise<unknown> = Promise.resolve();
   let pendingActions = 0;
-  let aggregatesOutdated = false;
   const feed = createChangeFeed({
     canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
     subscribe: (onSignal) => transport.subscribe(onSignal),
     readPage: readChangePage,
-    runPull: (readPages) => read(() => readPages().finally(refreshOutdatedAggregates)),
+    runPull: (readPages) => read(() => readPages().finally(aggregates.refreshIfOutdated)),
   });
   const scopes = createHeldScopes(
     { gcTime, signal: abort.signal, read, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
@@ -99,29 +88,6 @@ export function createTaskServerCache(
     });
     reads = next.catch(() => {});
     return next;
-  }
-
-  function isUnreported({ id, version }: { id: string; version: number }): boolean {
-    return version > (reportedVersions.get().get(id) ?? 0);
-  }
-
-  function isUnreportedProject({ id, syncSeq }: ProjectChange): boolean {
-    return syncSeq > (reportedProjectSeqs.get(id) ?? 0);
-  }
-
-  function recordVersions(changes: readonly { id: string; version: number }[]) {
-    const unreported = changes.filter(isUnreported);
-    if (unreported.length === 0) return;
-    reportedVersions.set((versions) => {
-      const next = new Map(versions);
-      for (const { id, version } of unreported) next.set(id, version);
-      return next;
-    });
-  }
-
-  function report(change: { id: string; version: number }) {
-    recordVersions([change]);
-    invalidateAggregates();
   }
 
   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
@@ -168,19 +134,12 @@ export function createTaskServerCache(
       return { hasMore: true };
     }
     assertActive();
-    aggregatesOutdated ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
-    recordVersions(delta.tasks);
+    aggregates.noteDelta(delta);
     await applyTaskChanges(delta.tasks);
     await applyProjectChanges(delta.projects);
     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
     cursor = delta.cursor;
     return { hasMore: delta.hasMore };
-  }
-
-  function refreshOutdatedAggregates() {
-    if (!aggregatesOutdated) return;
-    aggregatesOutdated = false;
-    invalidateAggregates();
   }
 
   /**
@@ -203,7 +162,7 @@ export function createTaskServerCache(
     await projectRows.forget(projectRows.ids().filter((id) => !liveProjects.has(id)));
     for (const snapshot of snapshots) await applySnapshot(snapshot);
     cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
-    invalidateAggregates();
+    aggregates.invalidate();
   }
 
   async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
@@ -370,18 +329,17 @@ export function createTaskServerCache(
     applyTask: (task) => taskRows.apply([byVersion(task)]),
     confirmTask(task) {
       const applied = taskRows.apply([byVersion(task)]);
-      report(task);
+      aggregates.reportTask(task);
       return applied;
     },
     async confirmRemoval(id) {
       await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
-      report({ id, version: Number.POSITIVE_INFINITY });
+      aggregates.reportTask({ id, version: Number.POSITIVE_INFINITY });
     },
     // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
     confirmProject(project, syncSeq) {
       const applied = projectRows.apply([{ row: project, stamp: syncSeq }]);
-      reportedProjectSeqs.set(project.id, syncSeq);
-      invalidateAggregates();
+      aggregates.reportProject({ id: project.id, syncSeq });
       return applied;
     },
   });
@@ -395,17 +353,17 @@ export function createTaskServerCache(
     syncError: feed.error,
     taskView,
     projectView,
-    summaryView: summaries.view,
-    insights,
-    reportedVersions: reportedVersions as ReadonlyAtom<ReadonlyMap<string, number>>,
-    preloadSummaries: summaries.preload,
+    summaryView: aggregates.summaries.view,
+    insights: aggregates.insights,
+    reportedVersions: aggregates.reportedVersions,
+    preloadSummaries: aggregates.summaries.preload,
     preload,
     pull: feed.pull,
     dehydrate(): TaskHydration {
       return {
         userId,
         cursor,
-        summaries: summaries.dehydrate(),
+        summaries: aggregates.summaries.dehydrate(),
         tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
         projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
         scopes: scopes.loaded(),
@@ -416,8 +374,7 @@ export function createTaskServerCache(
       feed.disconnect();
       await db.cleanup();
       scopes.clear();
-      summaries.clear();
-      insights.clear();
+      aggregates.clear();
     },
   };
 }
