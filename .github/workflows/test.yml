@@ -228,6 +228,7 @@ jobs:
           bun --version
           docker exec "${{ job.services.postgres.id }}" postgres --version
           docker exec "${{ job.services.redis.id }}" redis-server --version
+          google-chrome --version
 
       # skip·todo가 1건이라도 있으면 실패한다 — Postgres·Redis 통합 테스트가 실제로 돌았다는 기록
       - name: bff tests (skip 0)
@@ -235,6 +236,9 @@ jobs:
 
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'
+
+      - name: Signed-in screens in Chrome (built web and BFF)
+        run: bun test ./scripts/signed-in-screens.test.ts
 
   images:
     name: 운영 이미지 (빌드 · 기동)

@@ -81,16 +81,16 @@ describe('인증 DB와 업무 액션', () => {
     expect([...client.data.sessionView().values()][0]?.user).toEqual(user);
     expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
   });
-  it('익명 결과를 재사용하고 SSR 복원 후에도 추가 요청하지 않는다', async () => {
+  it('익명 결과를 재사용하지만 브라우저로 넘기지 않아, 브라우저가 한 번 스스로 확인한다 (T292)', async () => {
     const server = setup();
     expect(await server.data.resolveUser()).toBeNull();
     expect(await server.data.resolveUser()).toBeNull();
     expect(server.transport.getCurrentUser).toHaveBeenCalledTimes(1);
-    const client = setup();
+    const client = setup({ getCurrentUser: vi.fn(async () => ({ user })) });
     client.data.hydrate(server.data.dehydrate());
-    expect(await client.data.resolveUser()).toBeNull();
-    expect(await client.data.resolveUser()).toBeNull();
-    expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
+    expect(await client.data.resolveUser()).toEqual(user);
+    expect(await client.data.resolveUser()).toEqual(user);
+    expect(client.transport.getCurrentUser).toHaveBeenCalledTimes(1);
   });
   it('네트워크 실패를 익명 사용자로 오인하지 않고 호출자에게 전달한다', async () => {
     const { data } = setup({

@@ -16,6 +16,11 @@ import { logRouteFailure } from '@/app/route-failure-log';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+const request = vi.hoisted(() => ({ router: undefined as unknown }));
+vi.mock('@tanstack/react-start', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getRouterInstance: () => request.router,
+}));
 
 const REQUEST_ID = 'req-sample-0001';
 const TIME = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -232,6 +237,7 @@ const brokenTaskBff: RequestListener = (request, response) => {
 async function openScreen(bffUrl: string, path: string) {
   vi.stubEnv('BFF_INTERNAL_URL', bffUrl);
   const router = getRouter();
+  request.router = router;
   const { auth, taskCacheSession } = router.options.context;
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
