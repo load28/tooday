@@ -50,18 +50,18 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Pinned source download tests
+        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/fetch-pinned-sources.test.ts
+
+      - name: Download kustomize (pinned sha256)
+        run: bun scripts/ci/fetch-pinned-file.ts "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" "$KUSTOMIZE_SHA256" "$RUNNER_TEMP/kustomize.tar.gz"
+
       - name: Install kustomize
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o kustomize.tar.gz \
-            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-          echo "${KUSTOMIZE_SHA256}  kustomize.tar.gz" | sha256sum -c -
           tar -xzf kustomize.tar.gz kustomize
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
-
-      - name: Pinned source download tests
-        run: bun test ./scripts/ci/pinned-download.test.ts ./scripts/ci/fetch-pinned-sources.test.ts
 
       - name: Argo CD components tests
         run: bun test ./scripts/ci/markdown-table.test.ts ./scripts/ci/argocd-components.test.ts ./scripts/ci/fetch-argocd-release-files.test.ts ./scripts/ci/check-argocd-components.test.ts
@@ -257,13 +257,16 @@ jobs:
   terraform:
     name: Terraform (fmt · lint · validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       TERRAFORM_VERSION: 1.14.9
       TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
       TFLINT_VERSION: 0.66.0
       TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      TFLINT_OPA_VERSION: 0.12.0
+      TFLINT_OPA_SHA256: ede6acc411522d658040d61c5f30a562c9f4ba74579665ef38602512d3d482f7
       CHECKPOINT_DISABLE: '1'
+      TF_REGISTRY_DISCOVERY_RETRY: '4'
     defaults:
       run:
         shell: bash
@@ -271,30 +274,41 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Download Terraform (pinned sha256)
+        working-directory: .
+        run: bun scripts/ci/fetch-pinned-file.ts "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "$TERRAFORM_SHA256" "$RUNNER_TEMP/terraform.zip"
+
       - name: Install Terraform
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o terraform.zip \
-            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
           unzip -o terraform.zip terraform
           sudo install -m 0755 terraform /usr/local/bin/terraform
           terraform version
 
+      - name: Download TFLint (pinned sha256)
+        working-directory: .
+        run: bun scripts/ci/fetch-pinned-file.ts "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip" "$TFLINT_SHA256" "$RUNNER_TEMP/tflint.zip"
+
       - name: Install TFLint
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o tflint.zip \
-            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
-          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
           unzip -o tflint.zip tflint
           sudo install -m 0755 tflint /usr/local/bin/tflint
           tflint --version
 
-      - name: Install TFLint plugins (tflint --init)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tflint --init
+      - name: Download TFLint OPA ruleset (pinned sha256)
+        working-directory: .
+        run: bun scripts/ci/fetch-pinned-file.ts "https://github.com/terraform-linters/tflint-ruleset-opa/releases/download/v${TFLINT_OPA_VERSION}/tflint-ruleset-opa_linux_amd64.zip" "$TFLINT_OPA_SHA256" "$RUNNER_TEMP/tflint-ruleset-opa.zip"
+
+      - name: Install TFLint OPA ruleset
+        working-directory: ${{ runner.temp }}
+        run: |
+          unzip -o tflint-ruleset-opa.zip tflint-ruleset-opa
+          install -D -m 0755 tflint-ruleset-opa "$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-opa/${TFLINT_OPA_VERSION}/tflint-ruleset-opa"
 
       - name: Format (terraform fmt)
         run: terraform fmt -check -recursive -diff
@@ -309,10 +323,6 @@ jobs:
 
       - name: Init (lock file read-only, no backend)
         run: terraform init -backend=false -lockfile=readonly -input=false
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
 
       - name: Chart version policy runner tests
         working-directory: .
