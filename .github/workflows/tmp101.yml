@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  web_T305d_T306d:
+  fuzz_5000000_T305d:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh web T305d T306d
-  chk_T305d_T306d:
+      - run: bash tmp101/run.sh fuzz 5000000 T305d
+  fuzz_6000000_T305d:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh chk T305d T306d
-  fuzz_5000000_T305d_T306d:
+      - run: bash tmp101/run.sh fuzz 6000000 T305d
+  trace_5003062_5003223_T305d_T306d:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 5000000 T305d T306d
-  fuzz_6000000_T305d_T306d:
+      - run: bash tmp101/run.sh trace 5003062,5003223 T305d T306d
+  trace_5003062_5003223_T305d:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -47,8 +47,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz 6000000 T305d T306d
-  fuzzi_7000000_T305d_T306d:
+      - run: bash tmp101/run.sh trace 5003062,5003223 T305d
+  trace_6001073_6001811_5007824_T305d_T306d:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -57,84 +57,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzzi 7000000 T305d T306d
-  walk_1_T305d_T306d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walk 1 T305d T306d
-  walk_2_T305d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walk 2 T305d
-  walk_3_T305d_T306d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walk 3 T305d T306d
-  walk_4_main:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh walk 4 main
-  exh_0_T305d_T306d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh exh 0 T305d T306d
-  mut306_0:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh mut306 0
-  mut306_1:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh mut306 1
-  mut306_2:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh mut306 2
+      - run: bash tmp101/run.sh trace 6001073,6001811,5007824 T305d T306d
