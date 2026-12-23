@@ -57,7 +57,7 @@ async function world(page: number) {
   let signal: (() => void) | undefined;
   let owed = false;
   const reqs: Req[] = [];
-  const wrote = () => { owed = true; if (s.auto) deliver(); };
+  const wrote = () => { owed = true; if (s.auto || process.env.QUIET) deliver(); };
   function deliver() { if (!owed) return false; owed = false; setTimeout(() => signal?.(), 0); return true; }
   const server = {
     create: async (input: { id: string; title: string; projectId: string | null; date: string }) => { const last = history.get(input.id)?.at(-1); const had = !!last && !last.dead; const t = await tasks.create({ userId: U, startAt: '09:00', durationMin: 30, ...input }); if (!had) { note(t); wrote(); } return t; },

@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: review main 240 quiet
+    name: review norewind 100 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,9 +20,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review main 240 quiet
+      - run: bash tmp324/run.sh review norewind 100 quiet
   j1:
-    name: review new 240 quiet
+    name: review new 300 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -33,9 +33,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review new 240 quiet
+      - run: bash tmp324/run.sh review new 300 quiet
   j2:
-    name: review one 240 quiet
+    name: review main 200 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -46,9 +46,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review one 240 quiet
+      - run: bash tmp324/run.sh review main 200 quiet
   j3:
-    name: review norewind 120 quiet
+    name: review onlyone 300 quiet
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -59,4 +59,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh review norewind 120 quiet
+      - run: bash tmp324/run.sh review onlyone 300 quiet

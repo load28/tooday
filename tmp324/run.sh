@@ -7,7 +7,7 @@ brief() { sed 's/\x1b\[[0-9;]*m//g' | grep -E 'Tests|FAIL|Error:|❯ src' | sort
 use() { case $1 in new) ;; one) git apply tmp324/one-rule.patch || exit 1 ;; main) git checkout -q $BASE -- $T; git rm -qf --cached $T/sync-cursor.ts $T/sync-cursor.test.ts; rm $T/sync-cursor* ;; *) python3 - "$1" <<'P'
 import sys
 T='apps/web/src/entities/task/'
-E={'noagain':('server-cache.ts','    scopes.readPendingAgain();\n',''),'norewind':('server-cache.ts','    if (rewinds && realtime) feed.pullOrRetry();\n',''),'ahead':('sync-cursor.ts','cursor = Math.min(pulled.cursor, earliestInstalled);','cursor = pulled.cursor;'),'known':('server-cache.ts','{ ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) }','held')}
+E={'onlyone':('held-scopes.ts','if (entry.pending) entry.outdated = true;','if (entry.pending) { entry.outdated = true; break; }'),'noagain':('server-cache.ts','    scopes.readPendingAgain();\n',''),'norewind':('server-cache.ts','    if (rewinds && realtime) feed.pullOrRetry();\n',''),'ahead':('sync-cursor.ts','cursor = Math.min(pulled.cursor, earliestInstalled);','cursor = pulled.cursor;'),'known':('server-cache.ts','{ ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) }','held')}
 p,a,b=E[sys.argv[1]]; s=open(T+p).read(); assert s.count(a)==1; open(T+p,'w').write(s.replace(a,b))
 P
 esac; }
