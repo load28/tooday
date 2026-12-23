@@ -282,4 +282,5 @@
 | T259 | [감사 기록 정리가 사흘 동안 끝나지 않으면 메일로 알린다](T259-audit-retention-alarm.md) | 높음 | ✅ 완료 |
 | T260 | [웹의 BFF 요청은 30초 안에 끝난다](T260-web-bff-request-deadline.md) | 높음 | ✅ 완료 |
 | T261 | [웹 태스크 캐시의 행 저장을 한 모듈로 뗀다](T261-web-synced-rows.md) | 중간 | ✅ 완료 |
+| T263 | [Redis가 인증을 거절하면 BFF가 뜨지 않는다](T263-redis-credentials-at-boot.md) | 높음 | ✅ 완료 |
 | T264 | [웹 태스크 캐시의 변경 받아 오기를 한 모듈로 뗀다](T264-web-task-change-feed.md) | 중간 | ✅ 완료 |
