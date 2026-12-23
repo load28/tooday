@@ -79,7 +79,7 @@ const applySchedule = async () => {
 
 type Form = {
   name: string;
-  ui: ReactNode;
+  ui: (open: boolean) => ReactNode;
   label: string;
   submit: string;
   content: object;
@@ -89,11 +89,12 @@ type Form = {
 const forms: Form[] = [
   {
     name: '새 태스크',
-    ui: (
-      <NewTaskSheetStoreProvider>
-        <NewTaskScreen now={now} renderNewProjectSheet={() => null} />
-      </NewTaskSheetStoreProvider>
-    ),
+    ui: (open) =>
+      open ? (
+        <NewTaskSheetStoreProvider>
+          <NewTaskScreen now={now} renderNewProjectSheet={() => null} />
+        </NewTaskSheetStoreProvider>
+      ) : null,
     label: t.taskNew.titlePlaceholder,
     submit: t.taskNew.create,
     content: { title: '우유', projectId: null, date: '2026-09-16', startAt: '09:00', durationMin: 30 },
@@ -130,7 +131,7 @@ const forms: Form[] = [
   },
   {
     name: '새 프로젝트',
-    ui: <NewProjectSheet open onClose={() => {}} onCreated={() => {}} />,
+    ui: (open) => <NewProjectSheet open={open} onClose={() => {}} onCreated={() => {}} />,
     label: t.projectNew.nameLabel,
     submit: t.projectNew.create,
     content: { name: '우유', color: 'blue' },
@@ -155,15 +156,19 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
     const server = createServer();
     const cache = createTaskServerCache('u1', server.transport, { realtime: false });
     caches.push(cache);
-    const open = () =>
-      render(
-        <I18nProvider value={{ locale: 'ko', dictionary: t }}>
-          <TaskServerCacheProvider cache={cache}>
-            <Suspense fallback={null}>{ui}</Suspense>
-          </TaskServerCacheProvider>
-        </I18nProvider>,
-      );
-    const { unmount } = open();
+    const view = (open: boolean) => (
+      <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+        <TaskServerCacheProvider cache={cache}>
+          <Suspense fallback={null}>{ui(open)}</Suspense>
+        </TaskServerCacheProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(true));
+    const closeAndReopen = async () => {
+      rerender(view(false));
+      await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull());
+      rerender(view(true));
+    };
     const write = (value: string) => type(label, value);
     const button = () => screen.findByRole('button', { name: submit });
     const finished = async (sent: number) => {
@@ -188,7 +193,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
       await write('우유');
       await pressAndFail();
     };
-    return { server, open, unmount, write, button, finished, pressAndFail, pressAndSucceed, loseAnswer };
+    return { server, closeAndReopen, write, button, finished, pressAndFail, pressAndSucceed, loseAnswer };
   }
 
   it('그대로 다시 누르면 하나만 남는다', async () => {
@@ -233,11 +238,10 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
     expect(server.saved()).toEqual([content]);
   });
 
-  it('화면을 나갔다 와서 같은 내용을 쓰면 하나 더 만든다', async () => {
-    const { server, open, unmount, write, loseAnswer, pressAndSucceed } = setup();
+  it('닫았다 다시 열어 같은 내용을 쓰면 하나 더 만든다', async () => {
+    const { server, closeAndReopen, write, loseAnswer, pressAndSucceed } = setup();
     await loseAnswer();
-    unmount();
-    open();
+    await closeAndReopen();
     await write('우유');
     await pressAndSucceed();
     expect(server.saved()).toEqual([content, content]);
