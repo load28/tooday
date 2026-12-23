@@ -12,12 +12,12 @@ const jar = (res: Response) => res.headers.getSetCookie().map((c) => c.split(';'
 for (let i = 0; i < USERS; i += 20) cookies.push(...(await Promise.all(Array.from({ length: 20 }, async (_, j) => jar(await fetch(`${api}/auth.signup`, { method: 'POST', headers: head, body: JSON.stringify({ email: `l${Date.now()}x${i + j}@tooday.app`, name: '하나', password: `correct-horse-${Date.now()}`, signupKey: crypto.randomUUID() }) }))))));
 const rss = () => Math.round(Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1]) / 1024);
 const active = () => execSync(`docker exec ${pg} psql -U postgres -d tooday_test -Atc "select count(*) filter (where state='active'), count(*), (select sum(calls) from (select 0 calls) x) from pg_stat_activity where application_name <> 'psql' and datname='tooday_test'"`).toString().trim();
-for (const [mode, stop] of [['돌아옴', 2500], ['계속 멈춤', 20_000]] as const) {
+for (const [mode, stop] of [['돌아옴', 2500], ['계속 멈춤', 90_000]] as const) {
   await sleep(8000);
   execSync(`docker exec ${redis} redis-cli config resetstat`); Bun.gc(true);
   const before = rss(); let peak = before; let waiting = 0; let most = 0; const dbs: string[] = [];
   const timer = setInterval(() => { peak = Math.max(peak, rss()); most = Math.max(most, waiting); }, 50);
-  execSync(`docker pause ${redis}`); const back = setTimeout(() => execSync(`docker unpause ${redis}`), stop);
+  execSync(`docker pause ${redis}`); const back = setTimeout(() => { try { execSync(`docker unpause ${redis}`); } catch {} }, stop);
   const from = performance.now(); const tally = new Map<string, number>(); const times: number[] = [];
   const call = async (path: string, init: RequestInit) => { waiting++; try { const r = await fetch(`${api}/${path}`, init); await r.text(); tally.set(`${path.split('?')[0]} ${r.status}`, (tally.get(`${path.split('?')[0]} ${r.status}`) ?? 0) + 1); return r; } finally { waiting--; } };
   const db = sleep(700).then(() => dbs.push(active()));
@@ -26,7 +26,7 @@ for (const [mode, stop] of [['돌아옴', 2500], ['계속 멈춤', 20_000]] as c
     await Promise.all(Array.from({ length: EACH }, async () => {
       const get = () => call('task.projects', { headers: { ...head, cookie: mine } });
       const res = await get();
-      if (res.status === 401) { refresh ??= call('auth.refresh', { method: 'POST', headers: { ...head, cookie: mine }, body: JSON.stringify({ refreshKey: crypto.randomUUID() }) }).then((r) => { if (r.ok) { mine = jar(r); cookies[i] = mine; } return r.ok; }); if (await refresh) await get(); }
+      if (res.status === 401) { refresh ??= call('auth.refresh', { method: 'POST', headers: { ...head, cookie: mine }, body: JSON.stringify({ refreshKey: (crypto.randomUUID() + crypto.randomUUID()).replaceAll("-", "") }) }).then((r) => { if (r.ok) { mine = jar(r); cookies[i] = mine; } return r.ok; }); if (await refresh) await get(); }
       times.push(performance.now() - from);
     }));
   }));

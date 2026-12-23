@@ -14,7 +14,7 @@ check-new) bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check app
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -12; python3 $T/mut.py ;;
 blip-*) cp $T/blip.test.ts apps/web/src/blip.test.ts; flush; bff /tmp/b.log
   (cd apps/web && BFF_INTERNAL_URL=http://localhost:3002 LABEL=$v bunx vitest run src/blip.test.ts 2>&1 | grep -E 'FAIL|Error:|Tests'); cat /tmp/blip.txt; grep -v '"message":"request"' /tmp/b.log | grep -o '"message":"[a-z_]*"' | sort | uniq -c ;;
-load-*) flush; bff /tmp/b.log BFF_RATE_LIMIT_TRPC_USER=100000; timeout 500 bun $T/load.ts $v $(pgrep -f 'bun src/index.ts' | head -1); grep -o '"message":"[a-z_]*"' /tmp/b.log | sort | uniq -c ;;
+load-*) flush; bff /tmp/b.log BFF_RATE_LIMIT_TRPC_USER=100000 BUN_CONFIG_MAX_HTTP_REQUESTS=5000; BUN_CONFIG_MAX_HTTP_REQUESTS=5000 timeout 500 bun $T/load.ts $v $(pgrep -f 'bun src/index.ts' | head -1); grep -o '"message":"[a-z_]*"' /tmp/b.log | sort | uniq -c ;;
 chrome-*) (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
   for hosts in 'localhost localhost' 'app.tooday.test api.tooday.test'; do set -- $hosts; flush; bff /tmp/bff-c.log BFF_ALLOWED_ORIGINS=http://$1:3000
     (cd apps/web/.output && PORT=3000 BFF_PUBLIC_URL=http://$2:3002 BFF_INTERNAL_URL=http://localhost:3002 exec node server/index.mjs > /tmp/web.log 2>&1) & sleep 3
