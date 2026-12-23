@@ -14,11 +14,13 @@ M=[
 ('범위를 받을 때마다 당김','server-cache.ts',"if (rewinds) feed.catchUp()","feed.catchUp()"),
 ('서버 렌더도 당김','change-feed.ts',"if (unsubscribe) pullOrRetry();","pullOrRetry();"),
 ('따라잡기 실패를 버림','change-feed.ts',"if (unsubscribe) pullOrRetry();","if (unsubscribe) void pull().catch(() => {});"),
-('다시 맞춘 뒤 가장 늦은 커서','server-cache.ts',"Math.min(...snapshots","Math.max(...snapshots"),
+('다시 맞춘 뒤 가장 늦은 커서','server-cache.ts',"Math.min(...answers","Math.max(...answers"),
 ('실패하면 집계를 안 고침','change-feed.ts',".finally(onPulled)",".then(onPulled)"),
-('다시 한 줄로','server-cache.ts',"      snapshots.push(await transport.snapshot(scope, abort.signal));","    const turn = line; let end = () => {}; line = new Promise((r) => { end = () => r(undefined); }); await turn;\n      snapshots.push(await transport.snapshot(scope, abort.signal).finally(end));"),
-('다른 범위를 물을 때 고름','server-cache.ts',"      tasks: taskRows.refs((task) => matchesAny(task, asked)),","      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, asOf)),"),
-('다른 범위를 안 봄','server-cache.ts',"filter(({ id }) => !elsewhere.has(id))","filter(({ id }) => !elsewhere.has(id) || true)"),
+('다시 한 줄로','server-cache.ts',"    const snapshot = await transport.snapshot(scope, abort.signal);","    const turn = line; let end = () => {}; line = new Promise((r) => { end = () => r(undefined); }); await turn;\n    const snapshot = await transport.snapshot(scope, abort.signal).finally(end);"),
+('다른 범위를 물을 때 고름','server-cache.ts',"taskRows.refs((task) => matchesScope(task, scope))","taskRows.refs((task) => matchesScope(task, scope) && !matchesAny(task, scopes.loaded().filter((other) => other !== scope)))"),
+('다른 범위를 안 봄','server-cache.ts',", ...elsewhere]","]"),
+('새로 받은 범위를 다시 안 물음','server-cache.ts',"  async function resync(): Promise<number> {\n","  async function resync(): Promise<number> {\n    const known = scopes.loaded();\n"),
+('다시 맞춘 뒤 집계 그대로','server-cache.ts',"    await applyAnswers(answers);\n    aggregates.invalidate();","    await applyAnswers(answers);"),
 ]
 k=int(sys.argv[1])
 if k==0: mut305.run('기준')
@@ -26,5 +28,6 @@ for n,p,a,b in M[k::3]:
     s=open(R+p).read(); assert s.count(a)==1,(n,s.count(a))
     t=s.replace(a,b)
     if n=='다시 한 줄로': t=t.replace("  const acting = new Set<{ id: string }>();","  const acting = new Set<{ id: string }>();\n  let line: Promise<unknown> = Promise.resolve();",1)
-    if n=='다른 범위를 물을 때 고름': t=t.replace("    const held = {","    const asOf = scopes.loaded().filter((scope) => !asked.includes(scope));\n    const held = {",1).replace("filter(({ id }) => !elsewhere.has(id))","filter(({ id }) => id !== '' || elsewhere.has(id))")
+    if n=='다른 범위를 물을 때 고름': t=t.replace(", ...elsewhere]","]")
+    if n=='새로 받은 범위를 다시 안 물음': t=t.replace("scopes.loaded().find((scope) => scope.kind","known.find((scope) => scope.kind")
     open(R+p,'w').write(t); mut305.run(n); open(R+p,'w').write(s)

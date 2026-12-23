@@ -220,7 +220,7 @@ index a15fcd3..511ac38 100644
        expireLater(entry);
      });
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 4cf71da..fac720a 100644
+index 4cf71da..7aa87bb 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
@@ -259,7 +259,7 @@ index 4cf71da..fac720a 100644
      });
  
      it('다시 여는 중에 세션이 끝나면 거절하고 더 요청하지 않는다', async () => {
-@@ -1881,6 +1861,141 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -1881,6 +1861,161 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
    });
  });
  
@@ -356,13 +356,32 @@ index 4cf71da..fac720a 100644
 +    vi.mocked(remote.transport.snapshot)
 +      .mockReturnValueOnce(projects.promise)
 +      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
-+      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 });
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 })
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 9 });
 +    const pulling = data.pull();
 +    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
 +    await data.preload(board);
 +    projects.resolve({ tasks: [], projects: [project], cursor: 9 });
 +    await pulling;
 +    expect(askedFrom(remote.transport)).toEqual([1, 6]);
++  });
++
++  it('다시 맞추는 사이에 새로 받은 범위도 다시 물어, 두 범위에 걸친 지워진 업무를 남기지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    remote.rows.delete(task.id);
++    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise).mockResolvedValue(answer);
++    const pulling = data.pull();
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await data.preload(board);
++    late.resolve(answer);
++    await pulling;
++    expect(data.taskView(week).size).toBe(0);
++    expect(data.taskView(board).size).toBe(0);
 +  });
 +
 +  it('묻는 사이에 다른 범위로도 받은 업무는, 답에 없어도 델타가 올 때까지 그 범위에 남긴다', async () => {
@@ -376,6 +395,7 @@ index 4cf71da..fac720a 100644
 +    const late = deferred<TaskRangeResponse>();
 +    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
 +    const opening = data.preload(board);
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
 +    await data.preload(week);
 +    remote.change({ projectId: 'p2' });
 +    late.resolve({ tasks: [], projects: [project], cursor: 3 });
@@ -402,29 +422,46 @@ index 4cf71da..fac720a 100644
    it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
      const remote = server();
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 65b449d..caee73f 100644
+index 65b449d..de8c125 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
-@@ -22,6 +22,7 @@ import { openCollection } from '@/entities/task/open-collection';
+@@ -21,7 +21,8 @@ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+ import { openCollection } from '@/entities/task/open-collection';
  import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
  import { taskQuery } from '@/entities/task/queries';
- import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+-import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
++import { matchesAny, matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 +import { createSyncCursor } from '@/entities/task/sync-cursor';
  import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
  import { parseOutput } from '@/shared/parse-output';
  
-@@ -39,8 +40,9 @@ export const taskHydrationSchema = v.object({
+@@ -38,18 +39,17 @@ export const taskHydrationSchema = v.object({
+ });
  export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
  
- interface ScopesAnswer {
-+  asked: readonly TaskScope[];
-   snapshots: readonly TaskRangeResponse[];
+-interface ScopesAnswer {
+-  snapshots: readonly TaskRangeResponse[];
 -  gone: { tasks: StampedId[]; projects: StampedId[] };
-+  missing: { tasks: StampedId[]; projects: StampedId[] };
++interface ScopeAnswer {
++  scope: TaskScope;
++  snapshot: TaskRangeResponse;
++  held: { tasks: StampedId[]; projects: StampedId[] };
  }
  
- function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
-@@ -72,20 +74,19 @@ export function createTaskServerCache(
+-function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
+-  const ids = new Set(answered.map(({ id }) => id));
+-  return held.filter(({ id }) => !ids.has(id));
++function without(refs: readonly StampedId[], kept: readonly { id: string }[]): StampedId[] {
++  const ids = new Set(kept.map(({ id }) => id));
++  return refs.filter(({ id }) => !ids.has(id));
+ }
+ 
+-const earliestCursor = ({ snapshots }: ScopesAnswer): number => Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+-
+ const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
+ 
+ export function createTaskServerCache(
+@@ -72,20 +72,19 @@ export function createTaskServerCache(
    const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
    const taskRows = createSyncedRows<Task>();
    const projectRows = createSyncedRows<Project>();
@@ -445,11 +482,11 @@ index 65b449d..caee73f 100644
    });
    const scopes = createHeldScopes(
 -    { gcTime, signal: abort.signal, read, fetch: (scope) => fetchScopes([scope]), install: installScopes, onExpire: prune },
-+    { gcTime, signal: abort.signal, fetch: (scope) => fetchScopes([scope]), install: installScopes, onExpire: prune },
++    { gcTime, signal: abort.signal, fetch: ask, install, onExpire: prune },
      options.initial?.scopes,
    );
  
-@@ -93,16 +94,6 @@ export function createTaskServerCache(
+@@ -93,16 +92,6 @@ export function createTaskServerCache(
      if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
    };
  
@@ -466,22 +503,26 @@ index 65b449d..caee73f 100644
    const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
  
    async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
-@@ -123,9 +114,11 @@ export function createTaskServerCache(
+@@ -123,10 +112,14 @@ export function createTaskServerCache(
      );
    }
  
 -  async function applyAnswer({ gone, snapshots }: ScopesAnswer): Promise<void> {
 -    await taskRows.forget(gone.tasks);
 -    await projectRows.forget(gone.projects);
-+  async function applyAnswer({ asked, missing, snapshots }: ScopesAnswer): Promise<void> {
-+    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
-+    const elsewhere = new Set(taskRows.refs((task) => matchesAny(task, others)).map(({ id }) => id));
-+    await taskRows.forget(missing.tasks.filter(({ id }) => !elsewhere.has(id)));
-+    await projectRows.forget(missing.projects);
-     for (const snapshot of snapshots) {
+-    for (const snapshot of snapshots) {
++  async function applyAnswers(answers: readonly ScopeAnswer[]): Promise<void> {
++    const others = scopes.loaded().filter((scope) => !answers.some((answer) => answer.scope === scope));
++    const elsewhere = taskRows.refs((task) => matchesAny(task, others));
++    const tasksHeld = answers.flatMap(({ held }) => held.tasks);
++    const projectsHeld = answers.flatMap(({ held }) => held.projects);
++    await taskRows.forget(without(tasksHeld, [...answers.flatMap(({ snapshot }) => snapshot.tasks), ...elsewhere]));
++    await projectRows.forget(without(projectsHeld, answers.flatMap(({ snapshot }) => snapshot.projects)));
++    for (const { snapshot } of answers) {
        await taskRows.apply(snapshot.tasks.map(byVersion));
        await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
-@@ -143,45 +136,47 @@ export function createTaskServerCache(
+     }
+@@ -143,67 +136,59 @@ export function createTaskServerCache(
    }
  
    async function readChangePage(): Promise<{ hasMore: boolean }> {
@@ -527,51 +568,65 @@ index 65b449d..caee73f 100644
     * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
     */
 -  async function resync(): Promise<void> {
-+  async function resync(): Promise<number> {
-     const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
-     const answer = await fetchScopes([{ kind: 'projects' }, ...taskScopes]);
-     await applyAnswer(answer);
+-    const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
+-    const answer = await fetchScopes([{ kind: 'projects' }, ...taskScopes]);
+-    await applyAnswer(answer);
 -    cursor = earliestCursor(answer);
++  async function resync(): Promise<number> {
++    const answers = [await ask({ kind: 'projects' })];
++    const unasked = () =>
++      scopes.loaded().find((scope) => scope.kind !== 'projects' && !answers.some((answer) => answer.scope === scope));
++    for (let scope = unasked(); scope; scope = unasked()) answers.push(await ask(scope));
++    await applyAnswers(answers);
      aggregates.invalidate();
-+    return earliestCursor(answer);
++    return Math.min(...answers.map(({ snapshot }) => snapshot.cursor));
    }
  
    /**
-    * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
+-   * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
++   * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 답에 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
     * 원본에서 뺀다(삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다). 묻지 않은 범위가 이미 받아 둔 행은
--   * 그 범위에 남아 있을 수 있으므로 빼지 않고 델타에 맡긴다.
-+   * 그 범위에 남아 있을 수 있으므로 빼지 않고 델타에 맡긴다. 묻는 사이에 다른 범위를 받을 수 있어 그것은 넣을 때 본다.
+    * 그 범위에 남아 있을 수 있으므로 빼지 않고 델타에 맡긴다.
     */
-   async function fetchScopes(asked: readonly TaskScope[]): Promise<ScopesAnswer> {
+-  async function fetchScopes(asked: readonly TaskScope[]): Promise<ScopesAnswer> {
 -    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
-     const held = {
+-    const held = {
 -      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
-+      tasks: taskRows.refs((task) => matchesAny(task, asked)),
-       projects: projectRows.refs(),
-     };
-     const snapshots: TaskRangeResponse[] = [];
-@@ -194,16 +189,18 @@ export function createTaskServerCache(
-       projects: snapshots.flatMap((snapshot) => snapshot.projects),
-     };
-     return {
-+      asked,
-       snapshots,
+-      projects: projectRows.refs(),
+-    };
+-    const snapshots: TaskRangeResponse[] = [];
+-    for (const scope of asked) {
+-      snapshots.push(await transport.snapshot(scope, abort.signal));
+-      assertActive();
+-    }
+-    const answered = {
+-      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
+-      projects: snapshots.flatMap((snapshot) => snapshot.projects),
+-    };
+-    return {
+-      snapshots,
 -      gone: { tasks: missingFrom(answered.tasks, held.tasks), projects: missingFrom(answered.projects, held.projects) },
-+      missing: { tasks: missingFrom(answered.tasks, held.tasks), projects: missingFrom(answered.projects, held.projects) },
-     };
+-    };
++  async function ask(scope: TaskScope): Promise<ScopeAnswer> {
++    const held = { tasks: taskRows.refs((task) => matchesScope(task, scope)), projects: projectRows.refs() };
++    const snapshot = await transport.snapshot(scope, abort.signal);
++    assertActive();
++    return { scope, snapshot, held };
    }
  
-   async function installScopes(answer: ScopesAnswer): Promise<void> {
-     await applyAnswer(answer);
+-  async function installScopes(answer: ScopesAnswer): Promise<void> {
+-    await applyAnswer(answer);
++  async function install(answer: ScopeAnswer): Promise<void> {
++    await applyAnswers([answer]);
      // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
 -    cursor ??= earliestCursor(answer);
-+    const rewinds = cursor.installed(earliestCursor(answer));
++    const rewinds = cursor.installed(answer.snapshot.cursor);
      connect();
 +    if (rewinds) feed.catchUp();
    }
  
    function prune() {
-@@ -258,7 +255,7 @@ export function createTaskServerCache(
+@@ -258,7 +243,7 @@ export function createTaskServerCache(
            let active = true;
            projectRows.attach(
              params,
@@ -580,22 +635,24 @@ index 65b449d..caee73f 100644
            );
            sourceCount++;
            if (projectSeed) {
-@@ -266,12 +263,12 @@ export function createTaskServerCache(
+@@ -266,12 +251,12 @@ export function createTaskServerCache(
              params.markReady();
              connect();
            } else {
 -            void read(async () => {
+-              const answer = await fetchScopes([{ kind: 'projects' }]);
 +            void (async () => {
-               const answer = await fetchScopes([{ kind: 'projects' }]);
++              const answer = await ask({ kind: 'projects' });
                if (!active) return;
-               await installScopes(answer);
+-              await installScopes(answer);
++              await install(answer);
                params.markReady();
 -            }).catch((error: unknown) => {
 +            })().catch((error: unknown) => {
                if (active) params.fail(error);
              });
            }
-@@ -388,7 +385,7 @@ export function createTaskServerCache(
+@@ -388,7 +373,7 @@ export function createTaskServerCache(
      dehydrate(): TaskHydration {
        return {
          userId,
@@ -684,16 +741,17 @@ index 0000000..c973d6c
 +  };
 +}
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index d1ac297..5adf030 100644
+index d1ac297..648745a 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
-@@ -76,6 +76,9 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+@@ -76,6 +76,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
    모든 액션이 낙관적일 필요는 없다.
  - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
    건너뛰지 않도록 커서는 `task.changes` 전체 적용 후에만 전진시킨다.
 +- **읽기는 서로 기다리지 않는다**(T306). 순서를 세우는 대신 커서 하나로 지킨다(`sync-cursor.ts`). 커서는 원본에 든 답 가운데 가장 이른
 +  자리다. 이미 지나온 자리의 스냅샷이 늦게 오면 그 자리로 물러나 다시 당기고, 당기는 사이에 스냅샷이 들어오면 그보다 앞서 가지 않는다.
 +  같은 변경을 두 번 받아도 버전이 걸러 준다. 델타는 전처럼 한 번에 하나만 당긴다.
++  커서가 만료돼 다시 맞출 때는 그사이 새로 받은 범위도 다시 묻는다. 커서가 삭제 표식의 자리를 건너뛰어, 묻지 않은 범위의 삭제는 델타로도 오지 않는다.
  - 프로젝트 집계는 액션과 원격 변경에서 invalidate한다. 원격 변경은 델타에 액션 응답이나 앞의 델타가 알리지
    않은 Task 버전, 또는 액션 응답이 알리지 않은 프로젝트 seq가 있을 때만이다. 자기 액션이 SSE로 돌아온 델타는 액션이 이미
    invalidate했으므로 다시 부르지 않는다. 원본이 가진 버전(스냅샷으로 받은 버전 포함)은 집계가 센

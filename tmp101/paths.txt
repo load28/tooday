@@ -1,0 +1,1 @@
+plain:pull,del2,del2,failS,serveS,prune,make,failS,failS,known1,prune,known2,rm1,serveS,serveR,open,del1,known1,prune,serveR,rm1 ssr:answerS,rm1,make,failS,del1,pull,answerS,open,open,failS,pull,prune,pull,make,del1,pull,known2,del1,prune,del1,serveS,del2,del1 plain:del1,prune,pull,open
