@@ -1402,7 +1402,7 @@ describe('auth.refresh', () => {
   it.each([
     ['auth.logout', {}],
     ['auth.logoutAll', undefined],
-    ['auth.changePassword', { currentPassword: SIGNUP_BODY.password, newPassword: 'another-password' }],
+    ['auth.changePassword', { currentPassword: SIGNUP_BODY.password, newPassword: 'another-pass-456' }],
     ['auth.deleteAccount', { password: SIGNUP_BODY.password }],
   ])('답을 잃은 뒤 %s로 세션이 끝났으면 같은 갱신 키로 다시 보내도 401이고 새 토큰이 나가지 않는다', async (procedure, input) => {
     const { app, config } = setup();
