@@ -302,11 +302,12 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
       const { data, read, save, answer } = await open({ stopsWhenAborted: false });
       await save();
       await save();
+      read.mockClear();
       const ending = data.dispose();
       await answer(how);
       await ending;
       await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).not.toHaveBeenCalled();
     },
   );
 });

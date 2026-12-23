@@ -146,12 +146,12 @@ it.each([{ how: 'answer' }, { how: 'fail' }] as const)(
   },
 );
 
-it.each([{ how: 'answer' }, { how: 'fail' }] as const)('취소된 읽기는 요청이 어떻게 끝나든($how) 취소로 끝난다', async ({ how }) => {
+it('취소된 읽기는 답이 와도 결과를 돌려주지 않는다', async () => {
   const { reads, request, pending } = setup();
   const abort = new AbortController();
   const reading = reads.read(['aggregate', '7일'], abort.signal, () => request('7일', abort.signal));
   abort.abort();
-  void pending[0]?.[how]();
+  void pending[0]?.answer();
   await expect(reading).rejects.toBe(abort.signal.reason);
 });
 

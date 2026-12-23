@@ -20,12 +20,14 @@ export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
     async read<T>(queryKey: QueryKey, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
       const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
       readings.add(reading);
-      const [answer] = await Promise.allSettled([request()]);
-      readings.delete(reading);
-      if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });
-      signal.throwIfAborted();
-      if (answer.status === 'rejected') throw answer.reason;
-      return answer.value;
+      try {
+        const result = await request();
+        signal.throwIfAborted();
+        return result;
+      } finally {
+        readings.delete(reading);
+        if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });
+      }
     },
     invalidate(): void {
       for (const reading of readings) reading.outdated = true;
