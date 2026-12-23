@@ -1,3 +1,20 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index 9c894b2..015a4a1 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -152,6 +152,12 @@ jobs:
+       - name: Workload secrets (rendered production overlay and operations)
+         run: bun scripts/ci/check-workload-secrets.ts "$RUNNER_TEMP/production.yaml" deploy/k8s/operations
+ 
++      - name: Egress policies tests
++        run: bun test ./scripts/ci/check-egress-policies.test.ts
++
++      - name: Egress policies (rendered production overlay and operations)
++        run: bun scripts/ci/check-egress-policies.ts "$RUNNER_TEMP/production.yaml" deploy/k8s/operations
++
+       - name: Local cluster tests (same versions as production)
+         run: bun test ./scripts/local-cluster.test.ts
+ 
 diff --git a/deploy/k8s/base/bff.yaml b/deploy/k8s/base/bff.yaml
 index ddca7f5..3bcc5e8 100644
 --- a/deploy/k8s/base/bff.yaml
@@ -204,3 +221,385 @@ index e4f789a..2a766fc 100644
  patches:
    # ALB 대상 그룹 헬스체크 — BFF는 readiness와 같은 /ready, 웹은 정적 파일
    - target:
+diff --git a/scripts/ci/check-egress-policies.test.ts b/scripts/ci/check-egress-policies.test.ts
+new file mode 100644
+index 0000000..8d2ddc8
+--- /dev/null
++++ b/scripts/ci/check-egress-policies.test.ts
+@@ -0,0 +1,183 @@
++import { afterAll, describe, expect, test } from 'bun:test';
++import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++
++const script = join(import.meta.dir, 'check-egress-policies.ts');
++const workDir = mkdtempSync(join(tmpdir(), 'egress-policies-'));
++const operations = join(workDir, 'operations');
++mkdirSync(operations);
++afterAll(() => rmSync(workDir, { recursive: true, force: true }));
++
++const nameLabel = 'app.kubernetes.io/name';
++const labelled = (name: string) => ({ podSelector: { matchLabels: { [nameLabel]: name } } });
++const vpc = { ipBlock: { cidr: '10.0.0.0/16' } };
++
++const workload = (apiVersion: string, kind: string, name: string, labels: object = { [nameLabel]: name }) => ({
++  apiVersion,
++  kind,
++  metadata: { name, namespace: 'tooday' },
++  spec: { template: { metadata: { labels }, spec: { containers: [{ ports: [{ name: 'http', containerPort: 3002 }] }] } } },
++});
++const policy = (name: string, spec: object, namespace = 'tooday') => ({
++  apiVersion: 'networking.k8s.io/v1',
++  kind: 'NetworkPolicy',
++  metadata: { name, namespace },
++  spec,
++});
++const egress = (name: string, selector: object, rules: readonly object[]) =>
++  policy(name, { ...selector, policyTypes: ['Egress'], egress: rules });
++
++const everyPod = { podSelector: {} };
++const jobs = {
++  podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff-migrate', 'bff-owner-command'] }] },
++};
++const kubeDns = {
++  namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'kube-system' } },
++  podSelector: { matchLabels: { 'k8s-app': 'kube-dns' } },
++};
++const dnsPorts = [{ port: 53, protocol: 'UDP' }, { port: 53, protocol: 'TCP' }];
++
++const good = {
++  bff: workload('apps/v1', 'Deployment', 'bff'),
++  web: workload('apps/v1', 'Deployment', 'web'),
++  migrate: workload('batch/v1', 'Job', 'bff-migrate'),
++  service: {
++    apiVersion: 'v1',
++    kind: 'Service',
++    metadata: { name: 'bff', namespace: 'tooday' },
++    spec: { selector: { [nameLabel]: 'bff' }, ports: [{ port: 3002, targetPort: 'http' }] },
++  } as object,
++  ingress: policy('bff-ingress', { ...labelled('bff'), policyTypes: ['Ingress'], ingress: [{ from: [labelled('web')] }, { from: [vpc] }] }),
++  deny: policy('default-deny-egress', { ...everyPod, policyTypes: ['Egress'] }),
++  dns: egress('dns-egress', everyPod, [{ to: [kubeDns], ports: dnsPorts }]),
++  webEgress: egress('web-egress', labelled('web'), [{ to: [labelled('bff')], ports: [{ port: 3002 }] }]),
++  bffEgress: egress('bff-egress', labelled('bff'), [
++    { to: [vpc], ports: [{ port: 5432 }] },
++    { to: [vpc], ports: [{ port: 6379 }] },
++  ]),
++  jobEgress: egress('bff-job-egress', jobs, [{ to: [vpc], ports: [{ port: 5432 }] }]),
++};
++const ownerCommand = workload('batch/v1', 'Job', 'bff-owner-command');
++
++const run = (changes: Record<string, object | undefined> = {}, operation: object = ownerCommand) => {
++  const resources = Object.values({ ...good, ...changes }).filter((resource) => resource !== undefined);
++  const file = join(workDir, 'rendered.yaml');
++  writeFileSync(file, resources.map((resource) => JSON.stringify(resource)).join('\n---\n'));
++  writeFileSync(join(operations, 'job.yaml'), JSON.stringify(operation));
++  const result = Bun.spawnSync([process.execPath, script, file, operations]);
++  return { exitCode: result.exitCode, lines: result.stdout.toString().replaceAll(file, 'FILE').trim().split('\n') };
++};
++
++const dnsText = 'Pod kube-system/k8s-app=kube-dns:53/TCP, Pod kube-system/k8s-app=kube-dns:53/UDP';
++const error = (message: string) => `::error file=FILE::${message}`;
++const differs = (name: string, expected: string, actual: string) =>
++  error(`${name}: 나갈 수 있는 곳이 정해 둔 것과 같아야 한다(정한 것: ${expected} / 지금: ${actual})`);
++const webAllowed = `${dnsText}, Pod app.kubernetes.io/name=bff:3002/TCP`.split(', ').sort().join(', ');
++const bffAllowed = `${dnsText}, VPC 대역:5432/TCP, VPC 대역:6379/TCP`;
++const jobAllowed = `${dnsText}, VPC 대역:5432/TCP`;
++
++describe('나갈 수 있는 곳', () => {
++  test('정해 둔 곳에만 나가면 통과한다', () => {
++    expect(run()).toEqual({
++      exitCode: 0,
++      lines: ['FILE: 워크로드 4개(bff, web, bff-migrate, bff-owner-command)가 정해 둔 곳에만 나간다'],
++    });
++  });
++
++  test('DB로 가는 규칙을 빠뜨리면 실패한다', () => {
++    expect(run({ bffEgress: undefined })).toEqual({ exitCode: 1, lines: [differs('bff', bffAllowed, dnsText)] });
++    expect(run({ jobEgress: undefined }).lines).toEqual([
++      differs('bff-migrate', jobAllowed, dnsText),
++      differs('bff-owner-command', jobAllowed, dnsText),
++    ]);
++  });
++
++  test.each([
++    ['대역이 다르다', { to: [{ ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 5432 }] }, '{"cidr":"0.0.0.0/0"}:5432/TCP'],
++    ['목적지가 없다', { ports: [{ port: 5432 }] }, '모든 곳:5432/TCP'],
++    ['목적지가 비었다', { to: [], ports: [{ port: 5432 }] }, '모든 곳:5432/TCP'],
++    ['포트가 없다', { to: [vpc] }, 'VPC 대역:모든 포트'],
++    ['포트가 범위다', { to: [vpc], ports: [{ port: 5432, endPort: 6000 }] }, 'VPC 대역:5432-6000/TCP'],
++    ['프로토콜이 다르다', { to: [vpc], ports: [{ port: 5432, protocol: 'UDP' }] }, 'VPC 대역:5432/UDP'],
++    ['다른 네임스페이스의 모든 Pod다', { to: [{ namespaceSelector: {} }], ports: [{ port: 5432 }] }, 'Pod 전부/전부:5432/TCP'],
++  ] as const)('규칙이 다르면 실패한다: %s', (_label, rule, text) => {
++    expect(run({ jobEgress: egress('bff-job-egress', jobs, [rule]) }).lines).toEqual(
++      ['bff-migrate', 'bff-owner-command'].map((name) =>
++        differs(name, jobAllowed, `${dnsText}, ${text}`.split(', ').sort().join(', ')),
++      ),
++    );
++  });
++
++  test('웹에 DB로 가는 길을 열면 실패한다', () => {
++    const lines = run({ extra: egress('extra', labelled('web'), [{ to: [vpc], ports: [{ port: 5432 }] }]) }).lines;
++    expect(lines).toEqual([differs('web', webAllowed, `${webAllowed}, VPC 대역:5432/TCP`)]);
++  });
++
++  test('기본으로 막는 규칙이 이름표가 있는 Pod만 고르면 실패한다', () => {
++    const named = { podSelector: { matchExpressions: [{ key: nameLabel, operator: 'Exists' }] } };
++    const dns = egress('dns-egress', named, [{ to: [kubeDns], ports: dnsPorts }]);
++    expect(run({ deny: egress('default-deny-egress', named, []), dns }).lines).toEqual([
++      error('tooday: 이름표가 없는 Pod도 DNS 말고는 나가지 못해야 한다'),
++    ]);
++  });
++
++  test('규칙이 다른 네임스페이스에 있으면 없는 것으로 본다', () => {
++    const webEgress = policy('web-egress', good.webEgress.spec, 'other');
++    expect(run({ webEgress }).lines).toEqual([differs('web', webAllowed, dnsText)]);
++  });
++
++  test('들어오는 쪽만 다루는 규칙의 egress는 세지 않는다', () => {
++    const webEgress = policy('web-egress', { ...good.webEgress.spec, policyTypes: ['Ingress'] });
++    expect(run({ webEgress }).lines).toEqual([differs('web', webAllowed, dnsText)]);
++  });
++
++  test('표에 없는 워크로드는 실패한다', () => {
++    expect(run({ extra: workload('batch/v1', 'Job', 'report') }).lines).toEqual([differs('report', '없음', dnsText)]);
++    expect(run({ extra: workload('apps/v1', 'Deployment', 'debug', {}) }).lines).toEqual([
++      differs('tooday/debug', '없음', dnsText),
++    ]);
++  });
++
++  test('표에 적은 워크로드가 없으면 실패한다', () => {
++    expect(run({ web: undefined }).lines).toEqual([error('web: 이 이름의 워크로드가 없다')]);
++  });
++
++  test('읽을 수 없는 operator면 실패한다', () => {
++    const selector = { podSelector: { matchExpressions: [{ key: nameLabel, operator: 'Gt', values: ['1'] }] } };
++    expect(run({ extra: egress('extra', selector, []) })).toEqual({
++      exitCode: 1,
++      lines: [error('matchExpressions의 operator를 읽을 수 없다: "Gt"')],
++    });
++  });
++
++  test.each([
++    ['NotIn', ['bff', 'bff-migrate', 'bff-owner-command'], 'web'],
++    ['In', ['web'], 'web'],
++  ] as const)('%s로 고른 Pod에 규칙을 더한다', (operator, values, name) => {
++    const selector = { podSelector: { matchExpressions: [{ key: nameLabel, operator, values }] } };
++    const { lines } = run({ extra: egress('extra', selector, [{ to: [vpc], ports: [{ port: 5432 }] }]) });
++    expect(lines.at(-1)).toBe(differs(name, webAllowed, `${webAllowed}, VPC 대역:5432/TCP`));
++  });
++});
++
++describe('웹이 부르는 BFF 서비스의 포트', () => {
++  const service = (port: object) => ({ ...good.service, spec: { selector: { [nameLabel]: 'bff' }, ports: [port] } });
++
++  test.each([
++    ['숫자 targetPort', { port: 3002, targetPort: 3002 }],
++    ['targetPort 없음', { port: 3002 }],
++  ])('컨테이너 포트와 같으면 통과한다: %s', (_label, port) => {
++    expect(run({ service: service(port) }).exitCode).toBe(0);
++  });
++
++  test.each([
++    ['이름 targetPort', { port: 80, targetPort: 'http' }],
++    ['숫자 targetPort', { port: 80, targetPort: 3002 }],
++  ])('컨테이너 포트와 다르면 실패한다: %s', (_label, port) => {
++    expect(run({ service: service(port) })).toEqual({
++      exitCode: 1,
++      lines: [error('Service tooday/bff: 포트 80가 bff의 컨테이너 포트와 같아야 한다')],
++    });
++  });
++});
+diff --git a/scripts/ci/check-egress-policies.ts b/scripts/ci/check-egress-policies.ts
+new file mode 100644
+index 0000000..e13c05e
+--- /dev/null
++++ b/scripts/ci/check-egress-policies.ts
+@@ -0,0 +1,145 @@
++import { type Fields, fields, isKind, metadataOf, nameOf, readDirectory, readResources } from './rendered-manifest.ts';
++import { workloads } from './workloads.ts';
++
++type Pod = { readonly name: string; readonly namespace: unknown; readonly labels: Fields; readonly ports: readonly Fields[] };
++
++const networkPolicy = { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' };
++const service = { apiVersion: 'v1', kind: 'Service' };
++
++const dns = ['Pod kube-system/k8s-app=kube-dns:53/TCP', 'Pod kube-system/k8s-app=kube-dns:53/UDP'];
++const allowedEgress: Readonly<Record<string, readonly string[]>> = {
++  web: [...dns, 'Pod app.kubernetes.io/name=bff:3002/TCP'],
++  bff: [...dns, 'VPC 대역:5432/TCP', 'VPC 대역:6379/TCP'],
++  'bff-migrate': [...dns, 'VPC 대역:5432/TCP'],
++  'bff-owner-command': [...dns, 'VPC 대역:5432/TCP'],
++};
++
++const items = (value: unknown): readonly Fields[] =>
++  Array.isArray(value) ? value.map(fields).filter((item) => item !== undefined) : [];
++
++const at = (resource: Fields, path: readonly string[]): Fields =>
++  path.reduce<Fields>((value, key) => fields(value[key]) ?? {}, resource);
++
++const podOf = (resource: Fields): readonly Pod[] => {
++  const workload = workloads.find((candidate) => isKind(resource, candidate));
++  if (workload === undefined) return [];
++  const labels = at(resource, [...workload.podSpecPath.slice(0, -1), 'metadata', 'labels']);
++  const { containers } = at(resource, workload.podSpecPath);
++  return [
++    {
++      name: String(labels['app.kubernetes.io/name'] ?? nameOf(resource)),
++      namespace: metadataOf(resource).namespace,
++      labels,
++      ports: items(containers).flatMap((container) => items(container.ports)),
++    },
++  ];
++};
++
++const matches = (labels: Fields, { key, operator, values }: Fields): boolean => {
++  const value = labels[String(key)];
++  const listed = Array.isArray(values) && values.includes(value);
++  if (operator === 'In') return listed;
++  if (operator === 'NotIn') return !listed;
++  if (operator === 'Exists') return value !== undefined;
++  if (operator === 'DoesNotExist') return value === undefined;
++  throw new Error(`matchExpressions의 operator를 읽을 수 없다: ${JSON.stringify(operator)}`);
++};
++
++const selects = (selector: Fields, labels: Fields): boolean =>
++  Object.entries(fields(selector.matchLabels) ?? {}).every(([key, value]) => labels[key] === value) &&
++  items(selector.matchExpressions).every((expression) => matches(labels, expression));
++
++const selectorText = (selector: unknown): string => {
++  const { matchLabels, ...rest } = fields(selector) ?? {};
++  const labels = Object.entries(fields(matchLabels) ?? {}).map(([key, value]) => `${key}=${String(value)}`);
++  return [...labels, ...(Object.keys(rest).length > 0 ? [JSON.stringify(rest)] : [])].join(',') || '전부';
++};
++
++const namespaceText = (selector: unknown): string =>
++  selectorText(selector).replace(/^kubernetes\.io\/metadata\.name=/, '');
++
++const peerText = ({ ipBlock, namespaceSelector, podSelector }: Fields, vpc: unknown): string => {
++  if (ipBlock !== undefined) return Bun.deepEquals(ipBlock, vpc) ? 'VPC 대역' : JSON.stringify(ipBlock);
++  const pods = selectorText(podSelector);
++  return `Pod ${namespaceSelector === undefined ? pods : `${namespaceText(namespaceSelector)}/${pods}`}`;
++};
++
++const portText = ({ port, protocol = 'TCP', endPort }: Fields): string =>
++  `${String(port)}${endPort === undefined ? '' : `-${String(endPort)}`}/${String(protocol)}`;
++
++const ruleTexts = (rule: Fields, vpc: unknown): readonly string[] => {
++  const to = items(rule.to).map((peer) => peerText(peer, vpc));
++  const ports = items(rule.ports).map(portText);
++  return (to.length > 0 ? to : ['모든 곳']).flatMap((peer) =>
++    (ports.length > 0 ? ports : ['모든 포트']).map((port) => `${peer}:${port}`),
++  );
++};
++
++const vpcBlock = (policies: readonly Fields[]): unknown =>
++  policies
++    .filter((policy) => metadataOf(policy).name === 'bff-ingress')
++    .flatMap((policy) => items(at(policy, ['spec']).ingress))
++    .flatMap((rule) => items(rule.from))
++    .find(({ ipBlock }) => ipBlock !== undefined)?.ipBlock;
++
++const egressOf = (pod: Pod, policies: readonly Fields[]): readonly string[] => {
++  const applied = policies
++    .filter((policy) => metadataOf(policy).namespace === pod.namespace)
++    .map((policy) => at(policy, ['spec']))
++    .filter(({ policyTypes }) => Array.isArray(policyTypes) && policyTypes.includes('Egress'))
++    .filter(({ podSelector }) => selects(fields(podSelector) ?? {}, pod.labels));
++  if (applied.length === 0) return ['막는 규칙 없음'];
++  const vpc = vpcBlock(policies);
++  return [...new Set(applied.flatMap(({ egress }) => items(egress).flatMap((rule) => ruleTexts(rule, vpc))))].sort();
++};
++
++const deniesUnlistedPods = (policies: readonly Fields[], namespace: unknown): boolean =>
++  egressOf({ name: '', namespace, labels: {}, ports: [] }, policies).join() === [...dns].sort().join();
++
++const egressError = (pod: Pod, policies: readonly Fields[]): readonly string[] => {
++  const allowed = [...(allowedEgress[pod.name] ?? [])].sort();
++  const actual = egressOf(pod, policies);
++  if (Bun.deepEquals(actual, allowed)) return [];
++  return [`${pod.name}: 나갈 수 있는 곳이 정해 둔 것과 같아야 한다(정한 것: ${allowed.join(', ') || '없음'} / 지금: ${actual.join(', ')})`];
++};
++
++const servicePortErrors = (pod: Pod, resources: readonly Fields[]): readonly string[] =>
++  resources
++    .filter((resource) => isKind(resource, service))
++    .filter((resource) => selects({ matchLabels: at(resource, ['spec']).selector }, pod.labels))
++    .flatMap((resource) =>
++      items(at(resource, ['spec']).ports)
++        .filter(({ port, targetPort = port }) => {
++          const named = pod.ports.find(({ name }) => name === targetPort)?.containerPort;
++          return port !== (named ?? targetPort);
++        })
++        .map(({ port }) => `Service ${nameOf(resource)}: 포트 ${String(port)}가 ${pod.name}의 컨테이너 포트와 같아야 한다`),
++    );
++
++const [rendered, operations] = process.argv.slice(2);
++if (rendered === undefined || operations === undefined) {
++  console.log('::error::렌더한 매니페스트와, overlay 밖에서 만드는 워크로드의 폴더(deploy/k8s/operations)를 인자로 준다');
++  process.exit(1);
++}
++
++try {
++  const resources = [...readResources(rendered), ...readDirectory(operations)];
++  const policies = resources.filter((resource) => isKind(resource, networkPolicy));
++  const pods = resources.flatMap(podOf);
++  const errors = [
++    ...Object.keys(allowedEgress)
++      .filter((name) => !pods.some((pod) => pod.name === name))
++      .map((name) => `${name}: 이 이름의 워크로드가 없다`),
++    ...[...new Set(pods.map(({ namespace }) => namespace))]
++      .filter((namespace) => !deniesUnlistedPods(policies, namespace))
++      .map((namespace) => `${String(namespace)}: 이름표가 없는 Pod도 DNS 말고는 나가지 못해야 한다`),
++    ...pods.flatMap((pod) => egressError(pod, policies)),
++    ...pods.filter(({ name }) => name === 'bff').flatMap((pod) => servicePortErrors(pod, resources)),
++  ];
++  for (const error of errors) console.log(`::error file=${rendered}::${error}`);
++  if (errors.length > 0) process.exit(1);
++  console.log(`${rendered}: 워크로드 ${pods.length}개(${pods.map(({ name }) => name).join(', ')})가 정해 둔 곳에만 나간다`);
++} catch (error) {
++  console.log(`::error file=${rendered}::${(error as Error).message}`);
++  process.exit(1);
++}
+diff --git a/scripts/ci/check-workload-secrets.ts b/scripts/ci/check-workload-secrets.ts
+index a64084d..267e4b5 100644
+--- a/scripts/ci/check-workload-secrets.ts
++++ b/scripts/ci/check-workload-secrets.ts
+@@ -1,5 +1,4 @@
+-import { join } from 'node:path';
+-import { type Fields, fields, isKind, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
++import { type Fields, fields, isKind, nameOf, readDirectory, readResources, renderedManifestArgument } from './rendered-manifest.ts';
+ import { workloads } from './workloads.ts';
+ 
+ type SecretUse = { readonly at: string; readonly value: unknown };
+@@ -33,11 +32,6 @@ const usesOf = (workload: Fields): readonly SecretUse[] =>
+ 
+ const shown = (uses: readonly SecretUse[] | undefined): string => (uses === undefined ? '없음' : JSON.stringify(uses));
+ 
+-const readDirectory = (directory: string): readonly Fields[] =>
+-  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })]
+-    .sort()
+-    .flatMap((file) => readResources(join(directory, file)));
+-
+ const check = ({ path, read, allowed }: Source): boolean => {
+   const found = read()
+     .filter((resource) => workloads.some((kind) => isKind(resource, kind)))
+diff --git a/scripts/ci/rendered-manifest.ts b/scripts/ci/rendered-manifest.ts
+index 5e67d5a..6e55f39 100644
+--- a/scripts/ci/rendered-manifest.ts
++++ b/scripts/ci/rendered-manifest.ts
+@@ -1,4 +1,5 @@
+ import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
+ 
+ export type Fields = Record<string, unknown>;
+ 
+@@ -39,3 +40,8 @@ export const parseResources = (yaml: string): Fields[] => {
+ };
+ 
+ export const readResources = (file: string): Fields[] => parseResources(readFileSync(file, 'utf8'));
++
++export const readDirectory = (directory: string): readonly Fields[] =>
++  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })]
++    .sort()
++    .flatMap((file) => readResources(join(directory, file)));
