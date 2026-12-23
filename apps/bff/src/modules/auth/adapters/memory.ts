@@ -109,6 +109,7 @@ export class InMemoryUserStore implements UserStore {
     if (!record) return null;
     record.passwordHash = passwordHash;
     record.sessionsValidAfter = validAfterSeconds;
+    record.signupKey = null;
     this.auditEvents.push({ event: 'auth_password_changed', userId: record.id, requestId });
     return { verified: { userId: record.id, version: passwordVersion(passwordHash) }, validAfterSeconds };
   }

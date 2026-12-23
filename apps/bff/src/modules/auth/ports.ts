@@ -63,7 +63,7 @@ export interface UserStore {
   verifyPasswordById(input: { userId: string; password: string }): Promise<VerifiedPassword | null>;
   isPasswordCurrent(verified: VerifiedPassword): Promise<boolean>;
   /**
-   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다)
+   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다) 가입 키를 비운 뒤,
    * 새 비밀번호의 확인 결과와 저장한 시각을 돌려준다. 그새 바뀌었거나 사용자가 없으면 null
    */
   replacePassword(input: ReplacePasswordInput): Promise<ReplacedPassword | null>;

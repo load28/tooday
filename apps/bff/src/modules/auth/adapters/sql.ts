@@ -125,7 +125,7 @@ export class SqlUserStore implements UserStore {
     const updated = await withAuditEvent(this.db, { event: 'auth_password_changed', userId, requestId }, (tx) =>
       tx
         .updateTable('users')
-        .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000) })
+        .set({ password_hash: passwordHash, sessions_valid_after: new Date(validAfterSeconds * 1000), signup_key: null })
         .where('id', '=', userId)
         .where(passwordVersion, '=', version)
         .returning(passwordVersion.as('version'))

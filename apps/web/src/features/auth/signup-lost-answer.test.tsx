@@ -17,7 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/entities/auth/context', () => ({ useAuthAction: () => ({ mutateAsync: mocks.mutateAsync }) }));
 
 const t = getDictionary('ko');
-const CONTENT = { name: '이름', email: 'a@b.co', password: 'password123' };
+const CONTENT = { name: '홍 길동', email: 'a@b.co', password: 'password123' };
 
 const rejected = (httpStatus: number, appCode?: AppErrorCode) =>
   TRPCClientError.from({ error: { code: -32000, message: 'x', data: { code: 'x', httpStatus, appCode } } } as never);
@@ -109,8 +109,11 @@ describe('답을 잃은 가입을 다시 누르기 (T280)', () => {
     expect(keys()[1]).not.toBe(keys()[0]);
   });
 
-  it('이미 가입된 이메일이면 그 문구를 보인다', async () => {
+  it('이미 가입된 이메일이면 그 문구를 보이고, 다시 누르면 새 키를 보낸다', async () => {
     mocks.mutateAsync.mockRejectedValue(rejected(409, APP_ERROR_CODES.EMAIL_TAKEN));
-    await open().submit(t.auth.signup.emailTaken);
+    const { submit } = open();
+    await submit(t.auth.signup.emailTaken);
+    await submit(t.auth.signup.emailTaken);
+    expect(keys()[1]).not.toBe(keys()[0]);
   });
 });

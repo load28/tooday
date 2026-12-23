@@ -516,7 +516,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
       });
 
-      it('replacePassword는 그 사용자의 비밀번호와 무효화 시각만 바꾸고, 저장한 시각을 돌려준다', async () => {
+      it('replacePassword는 그 사용자의 비밀번호와 무효화 시각을 바꾸고, 저장한 시각을 돌려준다', async () => {
         const { users } = await make(LONG);
         const me = await users.create(INPUT);
         const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
@@ -528,6 +528,35 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await users.getSessionCutoff(me.id)).toEqual({ exists: true, validAfterSeconds });
         expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).not.toBeNull();
         expect(await users.getSessionCutoff(other.id)).toEqual({ exists: true, validAfterSeconds: null });
+      });
+
+      it('비밀번호를 바꾸면 그 사용자의 가입 키만 지워져, 새 비밀번호로도 견주지 않고 거절한다 (T280)', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const me = { ...INPUT, signupKey: SIGNUP_KEY };
+        const other = { ...INPUT, email: 'other@tooday.app', signupKey: OTHER_SIGNUP_KEY };
+        const { id } = await users.create(me);
+        await users.create(other);
+        await replaced(users, await verifiedPassword(users, id), NEW_PASSWORD);
+        let verifications = 0;
+        hook.onVerify = () => {
+          verifications += 1;
+        };
+
+        expect(await users.verifySignup(me)).toBeNull();
+        expect(await users.verifySignup({ ...me, password: NEW_PASSWORD })).toBeNull();
+        expect(verifications).toBe(0);
+        expect(await users.verifySignup(other)).not.toBeNull();
+      });
+
+      it('비밀번호 변경이 거절되거나 무효화 시각만 바뀌면 가입 키는 그대로다 (T280)', async () => {
+        const { users } = await make(LONG);
+        const input = { ...INPUT, signupKey: SIGNUP_KEY };
+        const { id } = await users.create(input);
+        const stale = { userId: id, version: 'stale' };
+        expect(await users.replacePassword({ verified: stale, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
+        await users.setSessionsValidAfter({ userId: id, validAfterSeconds: 1, event: 'auth_logout_all', requestId: null });
+        expect(await users.verifySignup(input)).not.toBeNull();
       });
 
       it('replacePassword의 무효화 시각은 해시가 끝난 뒤의 앱 시각을 초 단위로 내린 값이다', async () => {
