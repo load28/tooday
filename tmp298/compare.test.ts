@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { focusManager, onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createWorld, type Version } from './world';
@@ -65,6 +66,7 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
     add(`${version} 끝값까지 ms 합`, Math.max(0, r.settledMs));
   }
   const { main, draft, new: now } = results;
+  if (process.env.CMP_ONE) for (const version of ALL) console.log(version, JSON.stringify(results[version]));
   for (const [name, r] of [['draft', draft], ['new', now]] as const) {
     const wrong = (x: any) => x.insights !== x.seq || x.summary !== x.seq || x.other !== x.seq;
     if (wrong(r) !== wrong(main)) note(`${name} 마지막 값의 맞고 틀림이 main과 다름(${wrong(r) ? '틀려짐' : '맞아짐'})`, label);
@@ -77,14 +79,17 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
     if (r.settledMs > main.settledMs) note(`${name} 끝값이 main보다 늦음`, `${label} ${main.settledMs}→${r.settledMs}`);
     if (r.settledMs > main.settledMs + 1100) note(`${name} 끝값이 main보다 1.1초 넘게 늦음`, `${label} ${main.settledMs}→${r.settledMs}`);
   }
+  if (main.sent > now.sent) add('new 요청이 main보다 적음');
+  if (main.settledMs > now.settledMs) add('new 끝값이 main보다 빠름');
+  if (main.errorSamples > now.errorSamples) add('new 오류가 main보다 짧게 보임');
   if (now.settledMs - main.settledMs > worst.settle) worst = { settle: now.settledMs - main.settledMs, script: label };
   if (now.sent - main.sent > worstSent.more) worstSent = { more: now.sent - main.sent, script: label };
 }
 const report = () => {
-  for (const [key, value] of [...totals].sort()) console.log(`${key}: ${value}`);
-  for (const [key, list] of samples) for (const text of list) console.log(`  예 [${key}] ${text}`);
-  console.log('가장 늦어진 것', JSON.stringify(worst));
-  console.log('요청이 가장 늘어난 것', JSON.stringify(worstSent));
+  const lines = [...totals].sort().map(([key, value]) => `${key}: ${value}`);
+  for (const [key, list] of samples) if (!key.startsWith('draft')) for (const text of list) lines.push(`  예 [${key}] ${text}`);
+  lines.push(`가장 늦어진 것 ${JSON.stringify(worst)}`, `요청이 가장 늘어난 것 ${JSON.stringify(worstSent)}`);
+  writeFileSync('/tmp/report.txt', lines.join('\n'));
 };
 
 it.runIf(MODE === 'short')('짧은 전수', { timeout: 3_000_000 }, async () => {
@@ -117,6 +122,36 @@ it.runIf(MODE === 'long')('긴 무작위', { timeout: 3_000_000 }, async () => {
   }
   report();
   expect(true).toBe(true);
+});
+
+const ONE = [
+  '빈:w500 hide w10+19 save summary hide+16 relogin w10+9 instant w500+23 remote slow summary w10 save settle w500+22 lost w50 hang w50 w500 w500 w31000+6 w10 save+16 w500 w10 heal save',
+  '빈:save hang w500 insights w10 heal w5000 save offline w10 save fail w50 save+5 slow period save w5000 lost w10 w50 period insights summary hide insights offline+22 w50 w31000 remote',
+  '빈:period settle+23 remote+22 offline instant w50 w10 w31000 w10 save save w10 insights+18 w31000 remote w500 w50+1 save heal+20 offline hide save fail summary w10+19 fail+9 fail save hang w50',
+  'SSR:save+22 w500 lost w50+14 settle heal save save w500 w500 lost+21 slow w10 save lost+11 w500 fail w31000+5 w5000 save+22 summary+15 offline+3 instant insights w50 hang+21 lost period settle w10',
+];
+it.runIf(MODE === 'one')('골라 보기', { timeout: 3_000_000 }, async () => {
+  for (const text of ONE) {
+    const [start, rest] = [text.slice(0, text.indexOf(':')), text.slice(text.indexOf(':') + 1)];
+    let script = rest.split(' ').map((part) => ({ name: part.split('+')[0] as string, ticks: Number(part.split('+')[1] ?? 0) }));
+    const differs = async (candidate: typeof script) => {
+      const main = await run('main', start === 'SSR', candidate);
+      const now = await run('new', start === 'SSR', candidate);
+      const wrong = (x: any) => x.insights !== x.seq || x.summary !== x.seq || x.other !== x.seq;
+      return text === ONE[3] ? now.sent - main.sent >= 3 : wrong(now) && !wrong(main);
+    };
+    if (!(await differs(script))) {
+      console.log('다시 나오지 않음', text);
+      continue;
+    }
+    for (let i = 0; i < script.length; ) {
+      const shorter = script.filter((_, index) => index !== i);
+      if (await differs(shorter)) script = shorter;
+      else i++;
+    }
+    console.log('줄인 것', start, script.map(({ name, ticks }) => (ticks ? `${name}+${ticks}` : name)).join(' '));
+    for (const version of ALL) console.log('  ', version, JSON.stringify(await run(version, start === 'SSR', script)));
+  }
 });
 
 it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {
