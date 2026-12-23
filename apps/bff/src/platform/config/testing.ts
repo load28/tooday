@@ -2,6 +2,7 @@ import type { BffConfig } from '#bff/platform/config';
 import {
   DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
+  DEFAULT_READS_PER_USER,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
@@ -41,6 +42,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
       connectTimeoutMs: 5_000,
       queryResponseTimeoutMs: 30_000,
     },
+    readsPerUser: DEFAULT_READS_PER_USER,
     quotas: DEFAULT_USER_QUOTAS,
     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
