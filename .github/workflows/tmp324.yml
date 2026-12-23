@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: storm main x 60
+    name: review one 420
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,9 +20,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh storm main x 60
+      - run: bash tmp324/run.sh review one 420
   j1:
-    name: storm new x 60
+    name: storm one prune 60
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -33,9 +33,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh storm new x 60
+      - run: bash tmp324/run.sh storm one prune 60
   j2:
-    name: storm main prune 60
+    name: storm one x 60
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -46,9 +46,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh storm main prune 60
+      - run: bash tmp324/run.sh storm one x 60
   j3:
-    name: storm new prune 60
+    name: tests one
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -59,4 +59,43 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp324/run.sh storm new prune 60
+      - run: bash tmp324/run.sh tests one
+  j4:
+    name: review ahead 200
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp324/run.sh review ahead 200
+  j5:
+    name: review known 200
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp324/run.sh review known 200
+  j6:
+    name: review norewind 200
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp324/run.sh review norewind 200

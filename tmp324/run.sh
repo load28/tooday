@@ -4,7 +4,7 @@ T=apps/web/src/entities/task
 BASE=ed2bfdc4b13277a5f68339690cd565840523d6a6
 web() { (cd apps/web && timeout ${LIMIT:-800} bunx --no-install vitest run "$@" 2>&1); }
 brief() { sed 's/\x1b\[[0-9;]*m//g' | grep -E 'Tests|FAIL|Error:|❯ src' | sort -u | head -${1:-20}; }
-use() { case $1 in new) ;; main) git checkout -q $BASE -- $T; git rm -qf --cached $T/sync-cursor.ts $T/sync-cursor.test.ts; rm $T/sync-cursor* ;; *) python3 - "$1" <<'P'
+use() { case $1 in new) ;; one) git apply tmp324/one-rule.patch || exit 1 ;; main) git checkout -q $BASE -- $T; git rm -qf --cached $T/sync-cursor.ts $T/sync-cursor.test.ts; rm $T/sync-cursor* ;; *) python3 - "$1" <<'P'
 import sys
 T='apps/web/src/entities/task/'
 E={'noagain':('server-cache.ts','    scopes.readPendingAgain();\n',''),'norewind':('server-cache.ts','    if (rewinds && realtime) feed.pullOrRetry();\n',''),'ahead':('sync-cursor.ts','cursor = Math.min(pulled.cursor, earliestInstalled);','cursor = pulled.cursor;'),'known':('server-cache.ts','{ ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) }','held')}
@@ -17,6 +17,7 @@ case $1 in
 review) use $2; probe review; four review BUDGET=$3 ;;
 trace) use $2; probe review; OUT=/tmp/t TRACE=$3 web src/entities/task/tmp324.review.test.ts | brief; cut -c1-300 /tmp/t ;;
 storm) use $2; probe timed; export TRACE=1; [ "$3" = prune ] && export PRUNE=1; four timed "N=$4 BUDGET=700" ;;
+tests) use $2; web src/entities/task src/app src/features | brief 40 ;;
 line) use $2; probe line; OUT=/tmp/ln web src/entities/task/tmp324.line.test.ts | brief; cat /tmp/ln ;;
 mut) python3 tmp324/mut.py $2 ;;
 mut2) python3 tmp324/mut2.py $2 ;;
