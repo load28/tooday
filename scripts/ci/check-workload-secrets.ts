@@ -1,5 +1,12 @@
-import { join } from 'node:path';
-import { type Fields, fields, isKind, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
+import {
+  type Fields,
+  fields,
+  isKind,
+  nameOf,
+  readDirectory,
+  readResources,
+  renderedManifestArgument,
+} from './rendered-manifest.ts';
 import { workloads } from './workloads.ts';
 
 type SecretUse = { readonly at: string; readonly value: unknown };
@@ -32,11 +39,6 @@ const usesOf = (workload: Fields): readonly SecretUse[] =>
   [...secretUsesIn(workload.spec, 'spec')].sort((a, b) => a.at.localeCompare(b.at));
 
 const shown = (uses: readonly SecretUse[] | undefined): string => (uses === undefined ? '없음' : JSON.stringify(uses));
-
-const readDirectory = (directory: string): readonly Fields[] =>
-  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })]
-    .sort()
-    .flatMap((file) => readResources(join(directory, file)));
 
 const check = ({ path, read, allowed }: Source): boolean => {
   const found = read()

@@ -7,8 +7,8 @@ GitHub main ──(images.yml)──▶ ECR 이미지(커밋 SHA) ──▶ over
                                                           │
                                          Argo CD가 동기화 ◀┘
                                                           ▼
- ALB ─┬─ app 호스트 ─▶ web Pod ×N ──(내부 http://bff)──┐
-      └─ api 호스트 ─▶ bff Pod ×N ◀──────────────────────┘
+ ALB ─┬─ app 호스트 ─▶ web Pod ×N ──(내부 http://bff:3002)──┐
+      └─ api 호스트 ─▶ bff Pod ×N ◀───────────────────────────┘
                          │            │
                    RDS PostgreSQL   ElastiCache Redis(세션·레이트 리밋·SSE 신호·SSE 슬롯)
 ```
@@ -106,7 +106,7 @@ scripts/local-cluster.sh down
    apply가 끝나면 적은 주소마다 AWS가 확인 메일을 보낸다. 48시간 안에 링크를 누른다(아래 "운영 경보").
 3. **자리표시자**: `deploy/k8s/overlays/production`의 `<ACCOUNT_ID>`·`<REGION>`·`<WEB_HOST>`·`<API_HOST>`·
    `<VPC_CIDR>`·`<ACM_CERTIFICATE_ARN>`·`<ALB_ACCESS_LOG_BUCKET>`(= `terraform output alb_access_log_bucket`)을
-   Terraform 출력과 도메인 값으로 바꿔 커밋한다.
+   Terraform 출력과 도메인 값으로 바꿔 커밋한다. `<VPC_CIDR>`은 `kustomization.yaml`과 `data-store-egress.yaml` 두 파일에 있다.
    ACM 인증서(두 호스트)와 DNS 레코드(ALB를 가리키는 CNAME/ALIAS)는 이 Terraform 밖에서 만든다.
 4. **CI 변수**: GitHub 저장소 Variables에 `AWS_REGION`, `AWS_ACCOUNT_ID`,
    `AWS_IMAGE_PUSH_ROLE_ARN`(= `terraform output github_image_push_role_arn`)을 넣는다.
@@ -119,6 +119,7 @@ scripts/local-cluster.sh down
    ```
    비공개 저장소면 Argo CD에 저장소 자격 증명을 먼저 등록한다.
 7. **DB 연결 한도**: 마이그레이션 Job의 로그 `app_login_ready`에서 `connectionLimit × 2 + 11`이 `maxConnections × 0.8` 이하인지 본다([database.md](database.md)의 "연결 한도").
+8. **나가는 길**: 아래 "Pod가 나갈 수 있는 곳" 절의 확인을 한다. 정책이 꺼져 있으면 오류 없이 모두 열려 있어, 해 보지 않으면 드러나지 않는다.
 
 이후 배포는 main 병합만으로 이어진다: 이미지 빌드 → 태그 커밋 → Argo CD 동기화.
 
@@ -571,6 +572,75 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
 - **CI 고정**: 버킷 정책 네 문장(전체), 수명 규칙(버킷 전체 92일 만료, 다른 동작 없음), 보관 일수 검증(91·92.5 거부)을
   `deploy/terraform/tests/alb_access_logs.tftest.hcl`이 `terraform test`로 고정한다. 실제 aws provider를 가짜 키로 쓰고 target·override로
   AWS를 부르지 않는다. provider가 만든 JSON을 비교할 뿐, AWS가 정책을 어떻게 평가하는지는 보지 않는다(T208).
+
+## Pod가 나갈 수 있는 곳 (T291)
+
+`tooday` 네임스페이스의 Pod는 기본으로 어디로도 나가지 못한다. 일에 필요한 길만 NetworkPolicy로 연다.
+
+| 워크로드 | 갈 수 있는 곳 |
+| --- | --- |
+| 모두 | DNS(`kube-system`의 `k8s-app=kube-dns`, 53) |
+| 웹 | BFF Pod 3002 |
+| BFF | PostgreSQL 5432, Redis 6379 |
+| 마이그레이션 Job, 소유자 운영 명령의 Job | PostgreSQL 5432 |
+
+- 기본으로 막는 규칙과 DNS, 웹의 길은 `deploy/k8s/base/network-policy.yaml`에 있다. DB와 Redis의 자리는 환경마다 달라 overlay의 `data-store-egress.yaml`이 연다. 이 파일을 빠뜨리면 새 BFF Pod가 준비되지 않아 롤아웃이 멈추고 옛 Pod가 남는다.
+- **BFF가 새로운 곳에 붙어야 하면(메일, 외부 API, AWS API) 길을 먼저 연다.** 잊으면 그 연결이 시간 초과로 실패한다. overlay의 `data-store-egress.yaml` 옆에 규칙을 더하고 `scripts/ci/check-egress-policies.ts`의 표도 고친다.
+- `tooday`에 직접 띄운 디버깅용 Pod도 DNS 말고는 나가지 못한다. DB나 Redis를 볼 때는 BFF Pod에서 `kubectl exec`로 한다.
+- 웹은 BFF를 `http://bff:3002`로 부른다. VPC CNI에서 서비스 주소로 나가는 길은 [서비스의 포트가 컨테이너의 포트와 같고, 서비스의 selector가 규칙의 라벨을 모두 담아야](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html) 열린다.
+
+### 정책이 켜져 있는지 확인하기
+
+첫 배포 뒤와, VPC CNI를 올리거나 설정을 바꾼 뒤에 한다. 같은 DB 주소에 BFF와 웹에서 함께 붙어 본다. 주소는 BFF Pod에서 읽어 표준 입력으로만 넘기고 화면에 찍지 않는다. 명령의 인자에 적으면 쿠버네티스 감사 로그에 남는다.
+
+```bash
+probe='
+  const [host, port] = require("node:fs").readFileSync(0, "utf8").trim().split(" ");
+  const socket = require("node:net").connect(Number(port), host);
+  const end = (result) => { console.log(result); process.exit(); };
+  socket.on("connect", () => end("열림"));
+  socket.on("error", (error) => end("확인하지 못함 " + error.code));
+  setTimeout(() => end("막힘"), 3000);'
+database() {
+  kubectl exec -n tooday deploy/bff -- bun -e '
+    const { hostname, port } = new URL(process.env.DATABASE_URL);
+    console.log(hostname, port || 5432);'
+}
+for app in bff:bun web:node; do
+  for pod in $(kubectl get pod -n tooday -l "app.kubernetes.io/name=${app%:*}" -o name); do
+    echo "$pod $(database | kubectl exec -i -n tooday "$pod" -- "${app#*:}" -e "$probe")"
+  done
+done
+```
+
+| BFF | 웹 | 뜻 |
+| --- | --- | --- |
+| 열림 | 막힘 | 정상이다 |
+| 열림 | 열림 | 규칙이 걸리지 않는다. 아래를 본다 |
+| 막힘 | 막힘 | 이것으로는 알 수 없다. DB나 네트워크가 원래 막혔거나 `data-store-egress.yaml`의 대역이 틀렸다. BFF부터 고치고 다시 한다 |
+
+`확인하지 못함`이 나오면 DNS나 DB부터 본다. Pod마다 결과가 다르면 그 Pod의 노드를 본다. 규칙은 노드마다 도는 `aws-node`가 건다.
+규칙이 걸리지 않으면 두 가지를 본다. 네트워크 정책은 `deploy/terraform/main.tf`의 `enableNetworkPolicy`가 켠다.
+
+- `kubectl get policyendpoints -n tooday`에 규칙이 [있는지](https://docs.aws.amazon.com/eks/latest/userguide/network-policies-troubleshooting.html).
+- `kubectl get daemonset aws-node -n kube-system -o yaml`에서 `aws-eks-nodeagent` 컨테이너의 인자가 `--enable-network-policy=true`인지.
+
+### CI가 보는 것과 한계
+
+`scripts/ci/check-egress-policies.ts`가 렌더한 production overlay와 `deploy/k8s/operations`의 워크로드마다 나갈 수 있는 곳을 계산해 표와 비교한다. 규칙의 글자가 아니라 결과를 본다.
+
+- 워크로드를 더하고 표에 적지 않거나, 규칙이 고르는 Pod나 대역, 포트가 달라지면 실패한다. `policyTypes`를 적지 않은 규칙, `hostNetwork`를 쓰는 Pod, 검사가 모르는 키도 실패한다.
+- 웹의 `BFF_INTERNAL_URL`이 가리키는 Service가 BFF Pod의 같은 포트로 이어지는지 본다. 어긋나면 두 앱의 상태 확인은 통과하고 SSR만 실패하기 때문이다.
+- VPC CNI는 [Pod 이름의 마지막 `-` 앞부분이 같으면 같은 규칙을 건다](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html). 매니페스트의 워크로드끼리 겹치면 실패한다. `kubectl run`으로 띄우는 Pod는 보지 못하니 `bff-migrate-debug`처럼 Job의 이름으로 시작하는 이름을 쓰지 않는다.
+
+막지 못하는 것과 보지 않는 것:
+
+- VPC CNI의 기본(standard) 모드에서 새 Pod는 규칙이 걸리기 전까지 [모두 나갈 수 있다](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html).
+- DB와 Redis의 길은 VPC 대역으로 연다. 5432와 6379 포트라면 VPC 안의 다른 주소에도 닿는다.
+- CI는 이 대역이 `bff-ingress`가 여는 대역과 같은지만 본다. 둘을 함께 넓히면 통과한다.
+- Pod가 도는 노드와의 통신은 [규칙과 상관없이 열려 있다](https://kubernetes.io/docs/concepts/services-networking/network-policies/). DNS로 데이터를 실어 내보내는 것도 막지 못한다.
+- 지금 없는 이름표를 고르는 규칙은 보지 않는다. 로컬 overlay도 보지 않는다.
+- **실제 EKS에서는 확인하지 못했다.** kind에서 확인했다([T291](../tasks/T291-narrow-egress.md)).
 
 ## 컨테이너 로그 (T239)
 

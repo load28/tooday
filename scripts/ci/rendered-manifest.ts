@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 export type Fields = Record<string, unknown>;
 
@@ -39,3 +40,8 @@ export const parseResources = (yaml: string): Fields[] => {
 };
 
 export const readResources = (file: string): Fields[] => parseResources(readFileSync(file, 'utf8'));
+
+export const readDirectory = (directory: string): readonly Fields[] =>
+  [...new Bun.Glob('**/*').scanSync({ cwd: directory, dot: true })]
+    .sort()
+    .flatMap((file) => readResources(join(directory, file)));
