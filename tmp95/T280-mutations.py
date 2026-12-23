@@ -1,10 +1,11 @@
 from harness import *
+import sys
 A=B+'modules/auth/'; R=A+'router.ts'; S=A+'adapters/sql.ts'; M=A+'adapters/memory.ts'
 T=bff(['src/app.test.ts','src/modules/auth/adapters/adapters.test.ts','src/modules/auth/session-cutoff-cache.test.ts'])
 W=('bunx vitest run src/features/auth/signup-lost-answer.test.tsx','apps/web'); WT=('bunx tsc --noEmit','apps/web')
 SS='apps/web/src/features/auth/signup-screen.tsx'; SO='apps/web/src/shared/submit-once.ts'
 KEY="          await submitOnce(toSignupRequest(value), ({ id, ...request }) => signup.mutateAsync({ ...request, signupKey: id }));\n"
-run([
+ALL=([
  ('이어 주지 않음(옛 동작)',[(R,'await users.verifySignup(input)','null')],T),
  ('SQL: 키를 안 봄',[(S,"      .where('signup_key', '=', signupKey)\n",'')],T),
  ('메모리: 키를 안 봄',[(M,' || record.signupKey !== signupKey','')],T),
@@ -32,3 +33,4 @@ run([
  ('웹: 오류마다 키를 버림',[(SO,'if (hasAppErrorCode(error, spentIdCode)) settle();','settle();')],W),
  ('웹: 키를 빠뜨림',[(SS,KEY,"          await signup.mutateAsync(toSignupRequest(value));\n")],WT),
 ])
+k=int(sys.argv[1]); run(ALL[k::5])
