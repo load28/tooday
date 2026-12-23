@@ -1,0 +1,141 @@
+import { onlineManager } from '@tanstack/react-query';
+import { expect, it, vi } from 'vitest';
+import { project } from '@/entities/task/offline.fixture';
+import type { TaskHydration } from '@/entities/task/server-cache';
+import { type Mode, resetManagers, rng, tick, type Version, world } from '@/tmp301/world';
+
+const out = (...cells: unknown[]) => process.stdout.write(`##${cells.join(' | ')}\n`);
+const clock = process.hrtime.bigint.bind(process.hrtime);
+const MIN = 60_000;
+const [PART, PARTS] = (process.env.PART ?? '0/1').split('/').map(Number) as [number, number];
+const initial: TaskHydration = {
+  userId: 'u1', cursor: 1, tasks: [], projects: [project], scopes: [{ kind: 'projects' }],
+  summaries: [{ ...project, totalCount: 9, doneCount: 0 }],
+};
+type World = ReturnType<typeof world>;
+interface Actor { w: World; screen(): void; other(): void; }
+const OPS: Record<string, (a: Actor) => Promise<unknown> | unknown> = {
+  S: (a) => a.screen(),
+  O: (a) => a.other(),
+  m: (a) => void a.w.save('t1'),
+  d: (a) => a.w.change('t2'),
+  x: (a) => { a.w.s.expire = true; a.w.change('t2'); },
+  '1': () => tick(MIN),
+  '6': () => tick(6 * MIN),
+  E: () => tick(11 * MIN),
+  r: (a) => { a.w.s.mode = a.w.s.mode.kind === 'ok' && a.w.s.mode.ms === 0 ? { kind: 'ok', ms: 700 } : { kind: 'ok', ms: 0 }; },
+  f: (a) => { a.w.s.mode = { kind: 'fail', ms: 100 }; },
+  k: (a) => { a.w.s.mode = { kind: 'ok', ms: 0 }; },
+  l: (a) => { a.w.lost.next = true; void a.w.save('t3'); },
+  n: () => onlineManager.setOnline(!onlineManager.isOnline()),
+  q: () => tick(300),
+};
+
+async function run(version: Version, ops: string, seed: number) {
+  vi.spyOn(Math, 'random').mockImplementation(rng(seed));
+  resetManagers();
+  const w = world(version, { initial });
+  let leaveScreen: undefined | (() => void);
+  let leaveOther: undefined | (() => void);
+  let watch: ReturnType<World['watchSummary']> | undefined;
+  let drops = 0;
+  let last = -1;
+  let ticksWaiting = 0;
+  const look = () => {
+    const c = watch?.count();
+    if (c === undefined) return;
+    if (c < last) drops += 1;
+    last = c;
+  };
+  const actor: Actor = {
+    w,
+    screen() {
+      if (leaveScreen) { leaveScreen(); leaveScreen = undefined; watch = undefined; return; }
+      const p = w.data.projectView().subscribeChanges(() => {});
+      watch = w.watchSummary();
+      const s = w.data.summaryView().subscribeChanges(look);
+      void w.data.preloadSummaries().catch(() => {});
+      const leave = watch.leave;
+      leaveScreen = () => { p.unsubscribe(); s.unsubscribe(); leave(); };
+    },
+    other() {
+      if (leaveOther) { leaveOther(); leaveOther = undefined; return; }
+      const p = w.data.projectView().subscribeChanges(() => {});
+      leaveOther = () => p.unsubscribe();
+    },
+  };
+  for (const op of ops) {
+    await OPS[op]?.(actor);
+    await tick(1);
+    look();
+    if (watch && watch.count() === undefined && watch.status() !== 'error') ticksWaiting += 1;
+  }
+  w.s.mode = { kind: 'ok', ms: 0 };
+  resetManagers();
+  if (!leaveScreen) actor.screen();
+  await tick(40_000);
+  look();
+  const failed = watch?.status() === 'error';
+  const wrong = !failed && watch?.count() !== w.s.done;
+  const reads = w.reads.length;
+  const changed = w.s.done > 0;
+  const live = w.maxLive();
+  leaveScreen?.(); leaveOther?.();
+  await w.data.dispose();
+  return { wrong, failed, reads, drops, waiting: ticksWaiting, changed, live, value: `${watch?.count()}/${w.s.done}` };
+}
+
+async function compare(name: string, sequences: Iterable<readonly [string, number]>, budgetMs: number) {
+  vi.useFakeTimers();
+  const until = clock() + BigInt(budgetMs) * 1_000_000n;
+  const zero = () => ({ wrong: 0, failed: 0, reads: 0, drops: 0, waiting: 0, live: 0 });
+  const sum = { main: zero(), pr: zero() };
+  const rel = { onlyMainWrong: 0, onlyPrWrong: 0, onlyMainFailed: 0, onlyPrFailed: 0, moreReads: 0, fewerReads: 0, moreReadsMax: 0, moreDrops: 0, moreWaiting: 0, unchangedMoreReads: 0 };
+  const shown: Record<string, number> = {};
+  const show = (kind: string, ...cells: unknown[]) => { shown[kind] = (shown[kind] ?? 0) + 1; if ((shown[kind] as number) <= 6) out(kind, ...cells); };
+  let n = 0;
+  let complete = true;
+  for (const [ops, seed] of sequences) {
+    if (clock() > until) { complete = false; break; }
+    const r = { main: await run('main', ops, seed), pr: await run('pr', ops, seed) };
+    n += 1;
+    for (const v of ['main', 'pr'] as const) {
+      sum[v].wrong += Number(r[v].wrong); sum[v].failed += Number(r[v].failed); sum[v].reads += r[v].reads;
+      sum[v].drops += Number(r[v].drops > 0); sum[v].waiting += r[v].waiting; sum[v].live = Math.max(sum[v].live, r[v].live);
+    }
+    const { main, pr } = r;
+    if (main.wrong && !pr.wrong) { rel.onlyMainWrong += 1; show('ONLY-MAIN-WRONG', ops, seed, main.value, pr.value); }
+    if (pr.wrong && !main.wrong) { rel.onlyPrWrong += 1; show('ONLY-PR-WRONG', ops, seed, main.value, pr.value); }
+    if (pr.wrong && main.wrong) show('BOTH-WRONG', ops, seed, main.value, pr.value);
+    if (main.failed && !pr.failed) { rel.onlyMainFailed += 1; show('ONLY-MAIN-FAILED', ops, seed); }
+    if (pr.failed && !main.failed) { rel.onlyPrFailed += 1; show('ONLY-PR-FAILED', ops, seed); }
+    if (pr.reads > main.reads) { rel.moreReads += 1; rel.moreReadsMax = Math.max(rel.moreReadsMax, pr.reads - main.reads); if (!pr.changed) rel.unchangedMoreReads += 1; show('MORE-READS', ops, seed, main.reads, pr.reads); }
+    if (pr.reads < main.reads) { rel.fewerReads += 1; show('FEWER-READS', ops, seed, main.reads, pr.reads); }
+    if (pr.drops > main.drops) { rel.moreDrops += 1; show('MORE-DROPS', ops, seed, main.drops, pr.drops); }
+    if (pr.waiting > main.waiting) rel.moreWaiting += 1;
+  }
+  out(name, `part ${PART}/${PARTS}`, `n ${n}`, `complete ${complete}`, JSON.stringify(rel));
+  out(`${name} main`, JSON.stringify(sum.main));
+  out(`${name} pr`, JSON.stringify(sum.pr));
+  vi.useRealTimers();
+  expect(n).toBeGreaterThan(0);
+}
+
+function* words(alphabet: string, max: number): Generator<readonly [string, number]> {
+  let i = 0;
+  let level = [''];
+  for (let len = 1; len <= max; len++) {
+    level = level.flatMap((w) => [...alphabet].map((c) => w + c));
+    for (const w of level) if (i++ % PARTS === PART) yield [w, 1];
+  }
+}
+function* random(): Generator<readonly [string, number]> {
+  const alphabet = 'SSSOOmmddxx166EErrfkklnnqqq';
+  for (let seed = PART + 1; ; seed += PARTS) {
+    const next = rng(seed);
+    yield [Array.from({ length: 30 }, () => alphabet[Math.floor(next() * alphabet.length)]).join(''), seed];
+  }
+}
+
+it('short', () => compare('short', words('SOmdx6Erfq', Number(process.env.LEN ?? 4)), 400_000), 1_500_000);
+it('long', () => compare('long', random(), Number(process.env.LONG_MS ?? 90_000)), 1_500_000);

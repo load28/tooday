@@ -21,6 +21,7 @@ export function createProjectSummaries(
   });
   queryClient.mount();
   const queryKey = ['project-summaries', userId] as const;
+  if (initial) queryClient.setQueryData(queryKey, initial);
   const reads = createAggregateReads(queryClient, queryKey);
   const rows = db.collection(
     collectionOptions(
@@ -36,7 +37,6 @@ export function createProjectSummaries(
           const { projects } = await reads.read(queryKey, combined, () => transport.summaries(combined));
           return projects;
         },
-        initialData: initial,
         schema: projectSummarySchema,
         getKey: (row) => row.id,
         gcTime,
