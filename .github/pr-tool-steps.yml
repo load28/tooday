@@ -56,11 +56,13 @@ secrets.yml:
         with:
           fetch-depth: 0
 
+      - uses: oven-sh/setup-bun
+        with:
+          bun-version-file: package.json
+
       - name: Install gitleaks
+        working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
 
@@ -85,10 +87,6 @@ secrets.yml:
           gitleaks dir . --gitleaks-ignore-path "$repo" --redact --no-banner --verbose 2>&1 | tee "$log"
           if ! grep -qF "scanned ~$bytes bytes " "$log"; then echo "gitleaks가 커밋과 태그 객체 ${bytes}바이트를 다 읽지 않았다"; exit 1; fi
 
-      - uses: oven-sh/setup-bun
-        with:
-          bun-version-file: package.json
-
 test.yml:
   checks:
     env: [KUSTOMIZE_VERSION, KUSTOMIZE_SHA256]
@@ -105,9 +103,6 @@ test.yml:
       - name: Install kustomize
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o kustomize.tar.gz \
-            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
-          echo "${KUSTOMIZE_SHA256}  kustomize.tar.gz" | sha256sum -c -
           tar -xzf kustomize.tar.gz kustomize
           sudo install -m 0755 kustomize /usr/local/bin/kustomize
           kustomize version
@@ -166,7 +161,7 @@ test.yml:
         run: docker build -f apps/web/Dockerfile -t tooday-web .
 
   terraform:
-    env: [TERRAFORM_VERSION, TERRAFORM_SHA256, TFLINT_VERSION, TFLINT_SHA256, CHECKPOINT_DISABLE]
+    env: [TERRAFORM_VERSION, TERRAFORM_SHA256, TFLINT_VERSION, TFLINT_SHA256, TFLINT_OPA_VERSION, TFLINT_OPA_SHA256, CHECKPOINT_DISABLE, TF_REGISTRY_DISCOVERY_RETRY]
     defaults:
       run:
         shell: bash
@@ -174,12 +169,13 @@ test.yml:
     steps:
       - uses: actions/checkout
 
+      - uses: oven-sh/setup-bun
+        with:
+          bun-version-file: package.json
+
       - name: Install Terraform
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o terraform.zip \
-            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
-          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
           unzip -o terraform.zip terraform
           sudo install -m 0755 terraform /usr/local/bin/terraform
           terraform version
@@ -187,17 +183,15 @@ test.yml:
       - name: Install TFLint
         working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL -o tflint.zip \
-            "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
-          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
           unzip -o tflint.zip tflint
           sudo install -m 0755 tflint /usr/local/bin/tflint
           tflint --version
 
-      - name: Install TFLint plugins (tflint --init)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tflint --init
+      - name: Install TFLint OPA ruleset
+        working-directory: ${{ runner.temp }}
+        run: |
+          unzip -o tflint-ruleset-opa.zip tflint-ruleset-opa
+          install -D -m 0755 tflint-ruleset-opa "$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-opa/${TFLINT_OPA_VERSION}/tflint-ruleset-opa"
 
       - name: Format (terraform fmt)
         run: terraform fmt -check -recursive -diff
@@ -212,10 +206,6 @@ test.yml:
 
       - name: Init (lock file read-only, no backend)
         run: terraform init -backend=false -lockfile=readonly -input=false
-
-      - uses: oven-sh/setup-bun
-        with:
-          bun-version-file: package.json
 
       - name: Module sources (terraform modules -json)
         run: |

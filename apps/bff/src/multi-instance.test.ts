@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { RedisClient } from 'bun';
-import { createApp } from '#bff/app';
+import { createApp, SSE_LIMIT_RETRY_MS } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
@@ -30,7 +30,6 @@ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { RedisSyncBroker } from '#bff/platform/redis-sync-broker';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
-import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 
 const config: BffConfig = {
   port: 0,
