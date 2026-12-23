@@ -28,7 +28,6 @@ const SCHEMA_COLUMNS = {
     expires_at: 'NO',
     absolute_expires_at: 'NO',
     superseded_at: 'YES',
-    successor_seed: 'YES',
     session_created_at: 'NO',
     created_at: 'NO',
   },

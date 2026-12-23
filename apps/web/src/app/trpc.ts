@@ -2,7 +2,6 @@ import { createIsomorphicFn } from '@tanstack/react-start';
 import type { AppRouter } from '@tooday/bff';
 import { TRPC_ENDPOINT } from '@tooday/shared';
 import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client';
-import { discardRefreshKey, pendingRefreshKey } from '@/app/refresh-key';
 import { responseFreeErrors } from '@/app/response-free-errors';
 import { requestBffUrl } from '@/app/runtime-config';
 
@@ -122,7 +121,7 @@ export function refreshSession(): Promise<boolean> {
       res = await fetchBff(refreshUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
+        body: JSON.stringify({}), // 웹은 리프레시 쿠키로 인증 — body는 비운다
       });
     } catch (error) {
       throw new RefreshUnavailableError({ cause: error });
@@ -131,7 +130,6 @@ export function refreshSession(): Promise<boolean> {
     if (res.status === 429) throw new RefreshThrottledError();
     // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
     if (res.status >= 500) throw new RefreshUnavailableError();
-    discardRefreshKey();
     if (res.ok) {
       markRefreshed();
       return true;
