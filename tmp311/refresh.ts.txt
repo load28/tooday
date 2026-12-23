@@ -21,12 +21,13 @@ async function user() {
   return r.body.result.data as { accessToken: string; refreshToken: string };
 }
 const key = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex');
-for (const [what, box] of [['Redis', id], ['DB', pg]] as const) for (const stop of what === 'Redis' ? [0, 500, 1500, 2500, 3000, 3800, 4500, 9000] : [500, 1500, 3000]) {
+for (const what of ['DB 재시작', 'DB 멈춤'] as const) for (const stop of what === 'DB 재시작' ? [500, 1500, 2500, 6000] : [2500, 6000]) {
+  const [down, up] = what === 'DB 재시작' ? [`docker kill ${pg}`, `docker start ${pg}`] : [`docker pause ${pg}`, `docker unpause ${pg}`];
   const got: Record<string, string[]> = { '키 있음': [], '키 없음': [], '다음 갱신(같은 키)': [] };
   for (let k = 0; k < 3; k += 1) {
     const [a, b] = [await user(), await user()];
-    if (stop) sh(`docker pause ${box}`);
-    const timer = sleep(stop).then(() => stop && sh(`docker unpause ${box}`));
+    sh(down);
+    const timer = sleep(stop).then(() => sh(up));
     const refreshKey = key();
     const [x, y] = await Promise.all([call('auth.refresh', { refreshToken: a.refreshToken, refreshKey }), call('auth.refresh', { refreshToken: b.refreshToken })]);
     got['키 있음']!.push(`${x.status}@${x.ms}`); got['키 없음']!.push(`${y.status}@${y.ms}`);
