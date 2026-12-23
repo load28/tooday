@@ -106,7 +106,7 @@ spec:
     app.kubernetes.io/name: bff
   ports:
     - name: http
-      port: 80
+      port: 3002
       targetPort: http
 ---
 apiVersion: policy/v1
