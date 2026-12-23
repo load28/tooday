@@ -219,6 +219,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });
 
+    it('findUnrotatedUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const issued = await refreshTokens.issue(user.id);
+      expect(await refreshTokens.findUnrotatedUserId(issued.token)).toBe(user.id);
+      expect(await refreshTokens.findUnrotatedUserId('unknown-token')).toBeNull();
+
+      const rotated = await refreshTokens.rotate(issued.token);
+      if (!rotated) throw new Error('회전이 실패했다');
+      expect(await refreshTokens.findUnrotatedUserId(issued.token)).toBeNull();
+      expect(await refreshTokens.findUnrotatedUserId(rotated.token)).toBe(user.id);
+
+      await refreshTokens.revoke(rotated.token);
+      expect(await refreshTokens.findUnrotatedUserId(rotated.token)).toBeNull();
+    });
+
     it('모르는 토큰은 회전하면 null이고, 폐기해도 다른 세션을 건드리지 않는다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);

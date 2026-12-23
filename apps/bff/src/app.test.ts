@@ -1185,6 +1185,9 @@ describe('auth.refresh', () => {
       postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
     );
     expect(reused.status).toBe(401);
+    for (const removal of serializeAuthCookieRemovals(config)) {
+      expect(reused.headers.getSetCookie()).toContain(removal);
+    }
 
     // 재사용 탐지로 방금 회전된 새 리프레시(rotated)까지 함께 죽는다
     const afterReuse = await app.request(
@@ -1192,6 +1195,25 @@ describe('auth.refresh', () => {
       postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: rotated }) } }),
     );
     expect(afterReuse.status).toBe(401);
+  });
+
+  it('무효화 시각을 읽다 DB가 실패하면 500이고 쿠키를 지우지 않으며, 같은 쿠키로 다시 갱신된다', async () => {
+    const { app, config, users } = setup();
+    const { refreshToken } = await signup(app);
+    const refresh = () =>
+      app.request(
+        trpcPath('auth.refresh'),
+        postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      );
+    const cutoff = spyOn(users, 'getSessionCutoff').mockRejectedValueOnce(new Error('DB에 닿지 않는다'));
+    try {
+      const failed = await refresh();
+      expect(failed.status).toBe(500);
+      expect(failed.headers.getSetCookie()).toEqual([]);
+    } finally {
+      cutoff.mockRestore();
+    }
+    expect((await refresh()).status).toBe(200);
   });
 
   it('리프레시 토큰이 없으면 401을 반환한다', async () => {
