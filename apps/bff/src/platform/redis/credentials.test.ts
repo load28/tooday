@@ -57,6 +57,7 @@ describe('기동할 때 Redis의 인증 확인 (T263)', () => {
     'ERR max number of clients reached',
     'LOADING Redis is loading the dataset in memory',
     'MASTERDOWN Link with MASTER is down',
+    "NOPERM this user has no permissions to run the 'ping' command",
   ])('Redis가 "%s"로 답하면 확인하지 못했다고 남기고 지나간다', async (reply) => {
     expect(await check(redisAnswering(`-${reply}\r\n`).url)).toEqual({
       outcome: 'passed',
