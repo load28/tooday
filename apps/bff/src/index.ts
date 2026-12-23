@@ -81,7 +81,7 @@ const accessTokens = createAccessTokenService({
 const {
   store: refreshTokens,
   backend,
-  expiredTokensOn,
+  expiredTokenCleanerOn,
 } = createRefreshTokenStore({
   redis: redisConnections.open('refresh-tokens'),
   db,
@@ -91,8 +91,8 @@ const {
 });
 logger.info('refresh_token_store_ready', { backend });
 // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.
-const stopRefreshTokenSweep = expiredTokensOn
-  ? startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, expiredTokensOn) }).stop
+const stopRefreshTokenSweep = expiredTokenCleanerOn
+  ? startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, expiredTokenCleanerOn) }).stop
   : () => {};
 
 // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)

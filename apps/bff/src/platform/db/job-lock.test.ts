@@ -108,7 +108,7 @@ describe('withJobLock (T059, PostgreSQL)', () => {
     expect(steps).toEqual(['B']);
   });
 
-  it('멈추라고 하면 열린 트랜잭션은 커밋하고 다음 문장부터 거절하며, 잠금을 푼다 (T288)', async () => {
+  it('멈추라고 하면 돌던 문장과 그 트랜잭션은 마치고 다음 문장부터 거절하며, 잠금을 푼다 (T288)', async () => {
     await testDatabase();
     const stopping = new AbortController();
     const reason = new Error('stopped');
@@ -116,8 +116,9 @@ describe('withJobLock (T059, PostgreSQL)', () => {
       'stopped-job',
       async (conn) => {
         await conn.transaction().execute(async (tx) => {
-          await insertEvent(tx, 'before stop');
+          const inserting = insertEvent(tx, 'before stop');
           stopping.abort(reason);
+          await inserting;
         });
         await conn.transaction().execute((tx) => insertEvent(tx, 'after stop'));
       },
