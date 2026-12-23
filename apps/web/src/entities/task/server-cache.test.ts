@@ -877,6 +877,23 @@ it('세션을 끝내면 집계가 걸어 둔 창 복귀·재연결 구독을 남
   expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([false, false]);
 });
 
+it('세션을 끝내면 받는 중이던 집계 요청을 바로 끊는다 (T290)', async () => {
+  const remote = server();
+  const signals: AbortSignal[] = [];
+  const unanswered = (signal: AbortSignal) => {
+    signals.push(signal);
+    return new Promise<never>(() => {});
+  };
+  remote.transport.summaries = unanswered;
+  remote.transport.insights = (_input, signal) => unanswered(signal);
+  const data = make(remote.transport);
+  void data.preloadSummaries().catch(() => {});
+  void data.insights.client.prefetchQuery(data.insights.options({ today: '2026-09-16', days: 28 }));
+  await vi.waitFor(() => expect(signals.map(({ aborted }) => aborted)).toEqual([false, false]));
+  void data.dispose();
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+});
+
 describe('프로젝트 집계', () => {
   function countingSummaries(remote: ReturnType<typeof server>) {
     const summaries = vi.fn(async () => ({
