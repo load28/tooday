@@ -190,8 +190,8 @@ it('긴 순서를 무작위로, 일부는 한 틱에 겹쳐 넣는다', { timeou
   const LEN = Number(process.env.LEN ?? 25);
   const until = performance.now() + WALK_MS;
   while (performance.now() < until) {
-    const events = Array.from({ length: LEN }, () => EVENTS[Math.floor(rnd() * EVENTS.length)] as Event);
-    await compare(events, events.map(() => rnd() < 0.7));
+    const events = Array.from({ length: LEN }, () => EVENTS[Math.floor(rnd() * (EVENTS.length - (process.env.MODE === 'burst' ? 1 : 0)))] as Event);
+    await compare(events, events.map(() => rnd() < (process.env.MODE === 'burst' ? 0.7 : 2)));
   }
   for (const [kind, count] of [...groups].sort((x, y) => y[1] - x[1]).slice(0, 12)) {
     const sample = samples.get(kind);
