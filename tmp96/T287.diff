@@ -1,0 +1,785 @@
+diff --git a/apps/bff/src/app.security.test.ts b/apps/bff/src/app.security.test.ts
+index 09dce04..1cb1fa4 100644
+--- a/apps/bff/src/app.security.test.ts
++++ b/apps/bff/src/app.security.test.ts
+@@ -1,22 +1,13 @@
+ import { afterEach, describe, expect, it } from 'bun:test';
+ import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+ import * as v from 'valibot';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import type { UserReader } from '#bff/modules/user/ports';
+ import type { BffConfig } from '#bff/platform/config';
+ import { testConfig } from '#bff/platform/config/testing';
+ import type { Logger } from '#bff/platform/logging';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
++import { memoryStores, testApp } from '#bff/testing';
+ import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
+ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
+ 
+@@ -25,8 +16,6 @@ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
+ const WEB_ORIGIN = 'http://localhost:3000';
+ const EVIL_ORIGIN = 'https://evil.example';
+ 
+-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+-
+ function setup({
+   config: overrides = {},
+   userReader,
+@@ -37,27 +26,8 @@ function setup({
+   logger?: Logger;
+ } = {}) {
+   const config = testConfig({ allowedOrigins: [WEB_ORIGIN], bodyLimitBytes: 100 * 1024, ...overrides });
+-  const users = new InMemoryUserStore();
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-  const limiter = new MemoryRateLimiter();
+-  const app = createApp({
+-    config,
+-    users,
+-    userReader: userReader ?? users,
+-    refreshTokens: new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    }),
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-    sync: new InMemorySyncBroker(),
+-    rateLimiters: { memory: limiter, open: limiter },
+-    logger,
+-  });
++  const stores = memoryStores(config);
++  const app = testApp({ config, ...stores, userReader: userReader ?? stores.userReader, logger });
+   return { app, config };
+ }
+ 
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index f7c4002..53b3bc5 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -22,87 +22,51 @@ import {
+ } from '@tooday/shared';
+ import type { RedisClient } from 'bun';
+ import * as v from 'valibot';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
++import type { AppDeps } from '#bff/app';
++import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
+ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+ import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
+ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
+ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+ import type { BffConfig } from '#bff/platform/config';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+ import type { Logger } from '#bff/platform/logging';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import { createReadiness, type Readiness } from '#bff/platform/readiness';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+-import { silentLogger } from '#bff/platform/testing';
++import { memoryStores, testApp } from '#bff/testing';
+ import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
+ 
+-function setup(overrides: Partial<BffConfig> = {}, logger?: Logger, refreshTokens?: RefreshTokenStore, readiness?: Readiness) {
++function setup(overrides: Partial<BffConfig> = {}, deps: Partial<AppDeps> = {}) {
+   const config = testConfig(overrides);
+-  const users = new InMemoryUserStore();
+-  const refreshTokenStore =
+-    refreshTokens ??
+-    new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    });
+-  const counter = new InMemorySyncCounter();
++  const stores = memoryStores(config);
+   const sync = new InMemorySyncBroker();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-  const limiter = new MemoryRateLimiter();
+-  const app = createApp({
+-    config,
+-    users,
+-    // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
+-    userReader: users,
+-    refreshTokens: refreshTokenStore,
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-    sync,
+-    rateLimiters: { memory: limiter, open: limiter },
+-    logger,
+-    readiness,
+-  });
+-  return { app, config, sync, users };
++  const app = testApp({ config, ...stores, sync, ...deps });
++  return { app, config, sync, users: stores.users };
+ }
+ 
+ type TestApp = ReturnType<typeof setup>['app'];
+ 
+-async function setupSql(logger?: Logger, overrides: Partial<BffConfig> = {}) {
+-  const { config } = setup(overrides);
++async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial<AppDeps> = {}) {
++  const config = testConfig(overrides);
+   const db = await testDatabase();
+-  const limiter = new MemoryRateLimiter();
+   const refreshTokens = new SqlRefreshTokenStore({
+     db,
+     idleTtlMs: config.refreshIdleTtlMs,
+     absoluteTtlMs: config.refreshAbsoluteTtlMs,
+   });
+-  const app = createApp({
++  const app = testApp({
+     config,
+     users: new SqlUserStore(db),
+     userReader: new SqlUserReader(db),
+     refreshTokens,
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+     tasks: new SqlTaskStore(db),
+     projects: new SqlProjectStore(db),
+     taskSync: new SqlTaskSyncReader(db),
+-    sync: new InMemorySyncBroker(),
+-    rateLimiters: { memory: limiter, open: limiter },
+-    logger,
++    ...deps,
+   });
+   return { app, config, db, refreshTokens };
+ }
+@@ -183,7 +147,7 @@ describe('health', () => {
+ describe('ready (T056)', () => {
+   it('점검이 통과하면 200', async () => {
+     const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+-    const { app } = setup({}, undefined, undefined, readiness);
++    const { app } = setup({}, { readiness });
+     const res = await app.request('/ready');
+     expect(res.status).toBe(200);
+     expect(res.headers.get('Cache-Control')).toBe('no-store');
+@@ -192,7 +156,7 @@ describe('ready (T056)', () => {
+ 
+   it('종료 중이면 503 — liveness(/health)는 그대로 200', async () => {
+     const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+-    const { app } = setup({}, undefined, undefined, readiness);
++    const { app } = setup({}, { readiness });
+     readiness.markDraining();
+     expect((await app.request('/ready')).status).toBe(503);
+     expect((await app.request('/health')).status).toBe(200);
+@@ -206,7 +170,7 @@ describe('처리되지 않은 오류 (onError)', () => {
+     const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+     const failure = new TypeError('ready boom');
+     const readiness: Readiness = { markDraining: () => {}, draining: false, check: () => Promise.reject(failure) };
+-    const { app } = setup({}, logger, undefined, readiness);
++    const { app } = setup({}, { logger, readiness });
+ 
+     expect((await app.request('/ready')).status).toBe(500);
+     expect(lines).toEqual([
+@@ -258,11 +222,11 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+       store: 'memory',
+       open: async (logger: Logger) => {
+         const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-        const { app, users } = setup({}, logger, refreshTokens);
++        const { app, users } = setup({}, { logger, refreshTokens });
+         return { app, refreshTokens, auditEvents: async () => users.auditEvents };
+       },
+     },
+-    { store: 'sql(postgres)', open: async (logger: Logger) => ({ ...(await setupSql(logger)), auditEvents: storedAuditEvents }) },
++    { store: 'sql(postgres)', open: async (logger: Logger) => ({ ...(await setupSql({}, { logger })), auditEvents: storedAuditEvents }) },
+   ];
+ 
+   describe.each(STORES)('$store', ({ open }) => {
+@@ -372,7 +336,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+ 
+   it('이어 주는 사이 비밀번호가 바뀌면 새 세션을 거두고 이미 가입된 이메일로 답한다', async () => {
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const { app, users } = setup({}, silentLogger, refreshTokens);
++    const { app, users } = setup({}, { refreshTokens });
+     const send = () => app.request(trpcPath('auth.signup'), postJson({ input: INPUT }));
+     expect((await send()).status).toBe(200);
+     const issue = spyOn(refreshTokens, 'issue');
+@@ -395,7 +359,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+   });
+ 
+   it('DB가 실패하면 이어 가기를 묻지 않고 500이다', async () => {
+-    const { app, users } = setup({}, silentLogger);
++    const { app, users } = setup();
+     spyOn(users, 'create').mockRejectedValue(new Error('db down'));
+     const verifySignup = spyOn(users, 'verifySignup');
+     expect((await app.request(trpcPath('auth.signup'), postJson({ input: INPUT }))).status).toBe(500);
+@@ -403,7 +367,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+   });
+ 
+   it('이어 줄 수 있는지 묻다가 DB가 실패하면 이미 가입된 이메일이 아니라 500이고, 다시 보내면 이어진다', async () => {
+-    const { app, users } = setup({}, silentLogger);
++    const { app, users } = setup();
+     const send = () => app.request(trpcPath('auth.signup'), postJson({ input: INPUT }));
+     expect((await send()).status).toBe(200);
+     const verifySignup = spyOn(users, 'verifySignup').mockRejectedValue(new Error('db down'));
+@@ -731,8 +695,8 @@ describe('task — 메인(오늘) 화면 데이터', () => {
+   });
+ 
+   const STORES = [
+-    { store: '메모리 저장소', open: async (logger: Logger) => setup({}, logger).app },
+-    { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql(logger)).app },
++    { store: '메모리 저장소', open: async (logger: Logger) => setup({}, { logger }).app },
++    { store: 'PostgreSQL', open: async (logger: Logger) => (await setupSql({}, { logger })).app },
+   ];
+ 
+   async function openSignedIn(open: (logger: Logger) => Promise<TestApp>) {
+@@ -1781,7 +1745,7 @@ describe('계정 보호 (T051 D)', () => {
+ 
+     it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
+       const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-      const { app, config } = setup({}, undefined, refreshTokens);
++      const { app, config } = setup({}, { refreshTokens });
+       const device = await signup(app);
+       const profile = await unwrapTrpcData({
+         res: await me(app, device.token),
+@@ -1832,7 +1796,7 @@ describe('계정 보호 (T051 D)', () => {
+ 
+     it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
+       const { entries, logger, security } = capture();
+-      const { app } = setup({ trustedProxyHops: 1 }, logger);
++      const { app } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token } = await signup(app);
+       const clientIp = '203.0.113.50';
+       const res = await app.request(
+@@ -1865,7 +1829,7 @@ describe('계정 보호 (T051 D)', () => {
+ 
+     it('재확인 실패(403)에는 성공 이벤트가 남지 않는다', async () => {
+       const { logger, security } = capture();
+-      const { app } = setup({}, logger);
++      const { app } = setup({}, { logger });
+       const { token } = await signup(app);
+       await app.request(
+         trpcPath('auth.changePassword'),
+@@ -1884,7 +1848,7 @@ describe('계정 보호 (T051 D)', () => {
+ 
+     it('logoutAll → auth_logout_all', async () => {
+       const { entries, logger, security } = capture();
+-      const { app, users } = setup({ trustedProxyHops: 1 }, logger);
++      const { app, users } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token, user } = await signup(app);
+       const clientIp = '203.0.113.51';
+       const res = await app.request(
+@@ -1909,7 +1873,7 @@ describe('계정 보호 (T051 D)', () => {
+ 
+     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
+       const { entries, logger, security } = capture();
+-      const { app } = setup({ trustedProxyHops: 1 }, logger);
++      const { app } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token } = await signup(app);
+       const clientIp = '203.0.113.52';
+       const res = await app.request(
+@@ -1941,7 +1905,7 @@ describe('계정 보호 (T051 D)', () => {
+     const deleteAccount = { path: 'auth.deleteAccount', input: { password: SIGNUP_BODY.password } };
+ 
+     async function auditedApp() {
+-      const { app, refreshTokens } = await setupSql(silentLogger, { logRequests: true, trustedProxyHops: 1 });
++      const { app, refreshTokens } = await setupSql({ logRequests: true, trustedProxyHops: 1 });
+       const signedUp = await signup(app);
+       const signupEvent = {
+         event: 'auth_signup' as const,
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index 68fdbae..639657a 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -5,15 +5,6 @@
+  */
+ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import type { BffConfig } from '#bff/platform/config';
+ import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
+ import { testConfig } from '#bff/platform/config/testing';
+@@ -25,6 +16,7 @@ import type { SseSlotStore } from '#bff/platform/sse-slots';
+ import type { SyncBroker } from '#bff/platform/sync-broker';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+ import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ const JWT_SECRET = 'test-secret';
+ const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
+@@ -62,24 +54,11 @@ function setup({
+     warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+     error: (message, fields) => lines.push({ level: 'error', message, fields }),
+   };
+-  const users = new InMemoryUserStore();
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+   const limiter = new MemoryRateLimiter();
+   const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+-  const app = createApp({
++  const app = testApp({
+     config,
+-    users,
+-    userReader: users,
+-    refreshTokens: new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    }),
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
++    ...memoryStores(config),
+     sync: sync ?? new InMemorySyncBroker(),
+     logger,
+     rateLimiters: { memory: limiter, open: limiter },
+diff --git a/apps/bff/src/auth-cookie-prefix.test.ts b/apps/bff/src/auth-cookie-prefix.test.ts
+index 6dd8fe8..f4c787c 100644
+--- a/apps/bff/src/auth-cookie-prefix.test.ts
++++ b/apps/bff/src/auth-cookie-prefix.test.ts
+@@ -1,16 +1,7 @@
+ import { describe, expect, it } from 'bun:test';
+ import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import * as v from 'valibot';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import {
+   DEVELOPMENT_ACCESS_COOKIE,
+   DEVELOPMENT_REFRESH_COOKIE,
+@@ -18,14 +9,11 @@ import {
+   PRODUCTION_REFRESH_COOKIE,
+ } from '#bff/platform/config/session';
+ import { testConfig } from '#bff/platform/config/testing';
+-import type { Logger } from '#bff/platform/logging';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ // T052 B — `__Host-` 쿠키: 프로덕션은 접두사 이름으로만 쓰고 읽는다(T162).
+ 
+ const WEB_ORIGIN = 'https://tooday.app';
+-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+ 
+ /** 프로덕션과 같은 쿠키 설정(Secure + `__Host-`). HSTS 등 나머지는 테스트 기본값. */
+ function setup() {
+@@ -37,27 +25,7 @@ function setup() {
+     accessTtlMs: 60_000,
+     refreshAbsoluteTtlMs: 120_000,
+   });
+-  const users = new InMemoryUserStore();
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-  const limiter = new MemoryRateLimiter();
+-  const app = createApp({
+-    config,
+-    users,
+-    userReader: users,
+-    refreshTokens: new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    }),
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-    sync: new InMemorySyncBroker(),
+-    rateLimiters: { memory: limiter, open: limiter },
+-    logger: silentLogger,
+-  });
++  const app = testApp({ config, ...memoryStores(config) });
+   return { app, config };
+ }
+ 
+diff --git a/apps/bff/src/change-password.test.ts b/apps/bff/src/change-password.test.ts
+index 2f4acd2..6597ea7 100644
+--- a/apps/bff/src/change-password.test.ts
++++ b/apps/bff/src/change-password.test.ts
+@@ -1,26 +1,18 @@
+ import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+ import type { PasswordHasher } from '#bff/modules/auth/password';
+ import { unboundedPasswordHasher } from '#bff/modules/auth/password';
+ import { CachedSessionCutoffUserStore, RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import { SqlTaskStore } from '#bff/modules/task/adapters/sql';
+ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+ import { loadConfig } from '#bff/platform/config';
+ import { storedAuditEvents, testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
+ import type { Logger } from '#bff/platform/logging';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ const config = loadConfig({ NODE_ENV: 'test' });
+ const EMAIL = 'change-password@tooday.app';
+@@ -40,9 +32,7 @@ async function cluster() {
+   const broker = new InMemorySyncBroker();
+   const sseClosures: string[] = [];
+   broker.onSessionsRevoked((userId) => void sseClosures.push(userId));
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
++  const { tasks, projects, taskSync } = memoryStores(config);
+ 
+   const exposed: string[] = [];
+ 
+@@ -59,22 +49,19 @@ async function cluster() {
+       idleTtlMs: config.refreshIdleTtlMs,
+       absoluteTtlMs: config.refreshAbsoluteTtlMs,
+     });
+-    const limiter = new MemoryRateLimiter();
+     const hasher: PasswordHasher = { ...unboundedPasswordHasher };
+     const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, hasher), cutoffCache, { logger, writeRetryDelaysMs: [] });
+-    const app = createApp({
++    const app = testApp({
+       config,
+       users,
+       userReader: new SqlUserReader(db),
+       refreshTokens,
+-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+       tasks,
+       projects,
+-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
++      taskSync,
+       sync: broker,
+       revocations: broker,
+       logger,
+-      rateLimiters: { memory: limiter, open: limiter },
+     });
+     const post = async (procedure: string, input: unknown, accessToken?: string) => {
+       const res = await app.request(`${TRPC_ENDPOINT}/${procedure}`, {
+diff --git a/apps/bff/src/multi-instance.test.ts b/apps/bff/src/multi-instance.test.ts
+index a1cf878..3087bb1 100644
+--- a/apps/bff/src/multi-instance.test.ts
++++ b/apps/bff/src/multi-instance.test.ts
+@@ -5,24 +5,15 @@
+ import { afterEach, describe, expect, it } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import { RedisClient } from 'bun';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+-import type { Logger } from '#bff/platform/logging';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ import { RedisSyncBroker } from '#bff/platform/redis-sync-broker';
+ import { RedisSseSlotStore } from '#bff/platform/sse-slots';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
+ import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ const config = testConfig();
+ 
+@@ -30,27 +21,17 @@ const PASSWORD = 'tooday-multi-instance-pass';
+ const NEW_PASSWORD = 'tooday-multi-instance-next';
+ const NATIVE = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
+ const TASK_INPUT = { title: '다중 인스턴스', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 };
+-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+ 
+ const cleanups: (() => Promise<void>)[] = [];
+ afterEach(async () => {
+   for (const cleanup of cleanups.splice(0)) await cleanup();
+ });
+ 
+-/** DB 역할 — 두 인스턴스가 공유하는 저장소 */
+-const newDb = () => new InMemoryUserStore();
+-
+ async function cluster() {
+   const redis = await testRedis(); // 테스트 DB를 비운다
+   const channel = `sync-test-${crypto.randomUUID()}`;
+-  const db = newDb();
+-  const sharedRefresh = new InMemoryRefreshTokenStore({
+-    idleTtlMs: config.refreshIdleTtlMs,
+-    absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-  });
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
++  // 두 인스턴스가 공유하는 저장소(DB 역할)
++  const stores = memoryStores(config);
+ 
+   const instance = async () => {
+     const broker = new RedisSyncBroker({
+@@ -62,26 +43,17 @@ async function cluster() {
+     await broker.start();
+     cleanups.push(() => broker.close());
+     const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+-    const limiter = new MemoryRateLimiter();
+-    const app = createApp({
++    const app = testApp({
+       config,
+-      users: db,
+-      userReader: db,
+-      refreshTokens: sharedRefresh,
+-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-      tasks,
+-      projects,
+-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
++      ...stores,
+       sync: broker,
+       revocations: broker,
+-      logger: silentLogger,
+-      rateLimiters: { memory: limiter, open: limiter },
+       sseConnections,
+       sseSlots: new RedisSseSlotStore(redis),
+     });
+     return { app, broker, sseConnections };
+   };
+-  return { a: await instance(), b: await instance(), db };
++  return { a: await instance(), b: await instance(), db: stores.users };
+ }
+ 
+ type TestApp = Awaited<ReturnType<typeof cluster>>['a']['app'];
+@@ -222,31 +194,9 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
+ 
+ describe('Redis 없음 — 인메모리 브로커 (T052 A)', () => {
+   function single() {
+-    const db = newDb();
+     const broker = new InMemorySyncBroker();
+     const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+-    const counter = new InMemorySyncCounter();
+-    const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-    const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-    const limiter = new MemoryRateLimiter();
+-    const app = createApp({
+-      config,
+-      users: db,
+-      userReader: db,
+-      refreshTokens: new InMemoryRefreshTokenStore({
+-        idleTtlMs: config.refreshIdleTtlMs,
+-        absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-      }),
+-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-      tasks,
+-      projects,
+-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-      sync: broker,
+-      revocations: broker,
+-      logger: silentLogger,
+-      rateLimiters: { memory: limiter, open: limiter },
+-      sseConnections,
+-    });
++    const app = testApp({ config, ...memoryStores(config), sync: broker, revocations: broker, sseConnections });
+     return { app, sseConnections };
+   }
+ 
+diff --git a/apps/bff/src/password-policy.test.ts b/apps/bff/src/password-policy.test.ts
+index 6af9af6..cd499be 100644
+--- a/apps/bff/src/password-policy.test.ts
++++ b/apps/bff/src/password-policy.test.ts
+@@ -1,18 +1,8 @@
+ /** T052 A: 흔한 비밀번호 차단이 가입·비밀번호 변경 경계에서 422로 동작하는지 (로그인은 영향 없음) */
+ import { describe, expect, it } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-} from '#bff/modules/task/adapters/memory';
+ import { testConfig } from '#bff/platform/config/testing';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ const config = testConfig();
+ 
+@@ -20,27 +10,8 @@ const GOOD_PASSWORD = 'correct-horse-battery';
+ const NATIVE = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
+ 
+ function setup() {
+-  const users = new InMemoryUserStore();
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-  const limiter = new MemoryRateLimiter();
+-  const app = createApp({
+-    config,
+-    users,
+-    userReader: users,
+-    refreshTokens: new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    }),
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-    sync: new InMemorySyncBroker(),
+-    rateLimiters: { memory: limiter, open: limiter },
+-  });
+-  return { app, users };
++  const stores = memoryStores(config);
++  return { app: testApp({ config, ...stores }), users: stores.users };
+ }
+ 
+ type TestApp = ReturnType<typeof setup>['app'];
+diff --git a/apps/bff/src/resource-protection.test.ts b/apps/bff/src/resource-protection.test.ts
+index 83f7d4b..d9f5399 100644
+--- a/apps/bff/src/resource-protection.test.ts
++++ b/apps/bff/src/resource-protection.test.ts
+@@ -4,23 +4,14 @@
+  */
+ import { describe, expect, it } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+-import { createApp } from '#bff/app';
+-import { createAccessTokenService } from '#bff/modules/auth/access-token';
+-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
++import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import type { PasswordHasher } from '#bff/modules/auth/password';
+ import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
+-import {
+-  InMemoryProjectStore,
+-  InMemorySyncCounter,
+-  InMemoryTaskStore,
+-  InMemoryTaskSyncReader,
+-  InMemoryTombstonePruner,
+-} from '#bff/modules/task/adapters/memory';
++import { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory';
+ import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+ import { testConfig } from '#bff/platform/config/testing';
+-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+ import { silentLogger } from '#bff/platform/testing';
++import { memoryStores, testApp } from '#bff/testing';
+ 
+ const PASSWORD = 'correct-horse-battery';
+ 
+@@ -56,27 +47,8 @@ function gatedHasher() {
+ 
+ function setup(users = new InMemoryUserStore()) {
+   const config = testConfig({ trustedProxyHops: 1 });
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+-  const limiter = new MemoryRateLimiter();
+-  const app = createApp({
+-    config,
+-    users,
+-    userReader: users,
+-    refreshTokens: new InMemoryRefreshTokenStore({
+-      idleTtlMs: config.refreshIdleTtlMs,
+-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-    }),
+-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-    sync: new InMemorySyncBroker(),
+-    logger: silentLogger,
+-    rateLimiters: { memory: limiter, open: limiter },
+-  });
+-  return { app, tasks, projects };
++  const stores = memoryStores(config, users);
++  return { app: testApp({ config, ...stores }), tasks: stores.tasks, projects: stores.projects };
+ }
+ 
+ type TestApp = ReturnType<typeof setup>['app'];
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+new file mode 100644
+index 0000000..8461b04
+--- /dev/null
++++ b/apps/bff/src/testing.ts
+@@ -0,0 +1,47 @@
++import { type AppDeps, createApp } from '#bff/app';
++import { createAccessTokenService } from '#bff/modules/auth/access-token';
++import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
++import {
++  InMemoryProjectStore,
++  InMemorySyncCounter,
++  InMemoryTaskStore,
++  InMemoryTaskSyncReader,
++} from '#bff/modules/task/adapters/memory';
++import type { BffConfig } from '#bff/platform/config';
++import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
++import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
++
++type StoreDeps = 'users' | 'userReader' | 'refreshTokens' | 'tasks' | 'projects' | 'taskSync';
++
++export type TestAppDeps = Pick<AppDeps, 'config' | StoreDeps> & Partial<AppDeps>;
++
++export function memoryStores(config: BffConfig, users = new InMemoryUserStore()) {
++  const counter = new InMemorySyncCounter();
++  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
++  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
++  return {
++    users,
++    // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
++    userReader: users,
++    refreshTokens: new InMemoryRefreshTokenStore({
++      idleTtlMs: config.refreshIdleTtlMs,
++      absoluteTtlMs: config.refreshAbsoluteTtlMs,
++    }),
++    tasks,
++    projects,
++    taskSync: new InMemoryTaskSyncReader(tasks, projects),
++  } satisfies Pick<AppDeps, StoreDeps>;
++}
++
++export function testApp(deps: TestAppDeps) {
++  const { config } = deps;
++  const limiter = new MemoryRateLimiter();
++  return createApp({
++    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
++    sync: new InMemorySyncBroker(),
++    rateLimiters: { memory: limiter, open: limiter },
++    logger: silentLogger,
++    ...deps,
++  });
++}
