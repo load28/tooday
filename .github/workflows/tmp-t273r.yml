@@ -1,0 +1,43 @@
+name: tmp-t273r
+on:
+  push:
+    branches: [claude/project-thread-xagc7g]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          set +e
+          D=$(find node_modules/@tanstack node_modules/.bun -type d -path '*query-core/src' 2>/dev/null | head -1)
+          echo "SRC $D"; grep version "$D/../package.json" | head -1
+          cat "$D/retryer.ts" "$D/onlineManager.ts"; sed -n 150,420p "$D/mutation.ts"; grep -n "resumePausedMutations\|mount()\|unmount()" -A14 "$D/queryClient.ts"
+      - run: |
+          set +e
+          cd apps/web
+          F=src/shared/command-mutation.ts
+          cp $F /tmp/orig
+          for c in always offlineFirst online; do
+            sed "s/networkMode: 'always'/networkMode: '$c'/" /tmp/orig > $F
+            CASE=$c NO_COLOR=1 timeout 200 node_modules/.bin/vitest run --reporter=verbose src/review > /tmp/$c.log 2>&1
+            grep -h "WIRE\|SCREEN\|✓\|×\|Tests \|Error:" /tmp/$c.log | cut -c1-400 | head -120
+          done
+          tail -80 /tmp/always.log | cut -c1-300
+          cp /tmp/orig $F
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmp-t273r/mutate.py
