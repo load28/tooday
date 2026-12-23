@@ -33,16 +33,23 @@ it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async
   expect(JSON.parse(String(init?.body))).toEqual(input);
 });
 
-it.each([503, 429])('갱신이 %i라 세션을 알 수 없으면 현재 사용자를 없음으로 답하지 않는다 (T293)', async (refresh) => {
-  const unauthorized = {
-    error: { message: '인증이 필요합니다.', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } },
-  };
+it.each([
+  { answers: '503', check: 503, refresh: undefined },
+  { answers: '401 뒤 갱신이 503', check: 401, refresh: 503 },
+  { answers: '401 뒤 갱신이 429', check: 401, refresh: 429 },
+])('세션을 알 수 없으면 현재 사용자를 없음으로 답하지 않는다: $answers (T293)', async ({ check, refresh }) => {
+  const code = check === 503 ? 'SERVICE_UNAVAILABLE' : 'UNAUTHORIZED';
+  const failure = { error: { message: '실패', code: -32_001, data: { code, httpStatus: check } } };
+  const refreshes: string[] = [];
   vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
-    Response.json(unauthorized, { status: String(input).includes('auth.refresh') ? refresh : 401 }),
-  );
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    if (!String(input).includes('auth.refresh')) return Response.json(failure, { status: check });
+    refreshes.push(String(input));
+    return Response.json({}, { status: refresh });
+  });
   const { auth } = getRouter().options.context;
-  await expect(auth.resolveUser()).rejects.toThrow('fetch failed');
+  await expect(auth.resolveUser()).rejects.toThrow(check === 503 ? '실패' : 'fetch failed');
+  expect(refreshes).toHaveLength(check === 503 ? 0 : 1);
   await auth.dispose();
 });
 
@@ -50,7 +57,7 @@ it.each([
   { when: '세션 확인이 503', first: 503, refresh: 200 },
   { when: '액세스가 만료되고 갱신이 503', first: 401, refresh: 503 },
   { when: '액세스가 만료되고 갱신이 429', first: 401, refresh: 429 },
-])('$when면 id로 멱등한 생성만 세 번까지 보내고 나머지 쓰기는 한 번만 보낸다 (T293)', async ({ first, refresh }) => {
+])('id로 멱등한 생성만 세 번까지 보내고 나머지 쓰기는 한 번만 보낸다: $when (T293)', async ({ first, refresh }) => {
   const week = { kind: 'range', from: '2026-12-21', to: '2026-12-27' } as const;
   const draft = { id: 't2', projectId: null, title: '회의', date: '2026-12-23', startAt: '09:00', durationMin: 30 } as const;
   const task = { ...draft, id: 't1', status: 'todo', version: 1 };

@@ -67,12 +67,12 @@ export const authEntryProcedure = t.procedure.use(domainErrorMapper);
 
 export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
 
-const notSignedIn = ({ sessionUnverifiable }: TrpcContext): DomainError =>
+const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
 
 export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
   const { userId, readTurns } = ctx;
-  if (!userId) throw notSignedIn(ctx);
+  if (!userId) throw noLiveSessionError(ctx);
   const proceed = () => next({ ctx: { userId } });
   return type === 'query' ? readTurns.run(userId, proceed) : proceed();
 });
@@ -84,6 +84,6 @@ export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
  * pub.*(공유 캐시)로 두면 안 되고 private 네임스페이스에서만 쓴다.
  */
 export const sessionProcedure = publicProcedure.use(({ ctx, next }) => {
-  if (!ctx.userId && ctx.hasCredential) throw notSignedIn(ctx);
+  if (!ctx.userId && ctx.hasCredential) throw noLiveSessionError(ctx);
   return next();
 });

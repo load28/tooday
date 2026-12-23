@@ -64,6 +64,7 @@ export function createApp(deps: AppDeps) {
     refreshTokens: deps.refreshTokens,
     users: deps.users,
     warnThrottled: createThrottledWarn({ logger: log }),
+    retryWindow: deps.config.sessionCheckRetry,
   };
   const app = new Hono();
 

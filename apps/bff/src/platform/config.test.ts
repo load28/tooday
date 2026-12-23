@@ -141,6 +141,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
     refreshAbsoluteTtlMs: 7_776_000_000,
     refreshReuseGraceMs: 20_000,
     sessionCutoffCacheTtlMs: 30_000,
+    sessionCheckRetry: { everyMs: 1_000, withinMs: 4_000 },
     rateLimits: {
       loginIp: { limit: 20, windowMs: 60_000 },
       loginEmailIp: { limit: 10, windowMs: 900_000 },

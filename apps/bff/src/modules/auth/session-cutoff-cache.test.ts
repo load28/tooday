@@ -14,32 +14,16 @@ import {
   shouldReplaceCutoff,
 } from '#bff/modules/auth/session-cutoff-cache';
 import { checkSession } from '#bff/modules/auth/session-liveness';
-import type { Logger } from '#bff/platform/logging';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
-import { rejectionOf } from '#bff/platform/testing';
+import { recordingLogger, rejectionOf } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const warnThrottled = () => {};
+const retryWindow = { everyMs: 0, withinMs: 0 };
 const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
 const at = (validAfterSeconds: number): SessionCutoff => ({ exists: true, validAfterSeconds });
-
-interface LogLine {
-  level: string;
-  message: string;
-  fields?: Record<string, unknown>;
-}
-
-function recordingLogger() {
-  const lines: LogLine[] = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
-  return { lines, logger };
-}
 
 /** LRU·Redis 공통 계약 — 늦은 fill이 새 값을 되돌리지 않고, set은 단조(이른 값·삭제 표시 유지)다 */
 function cacheContract(name: string, make: () => Promise<SessionCutoffCache>, { skip = false } = {}) {
@@ -200,7 +184,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
     expect(await onB()).toHaveProperty('status', 'live'); // B 캐시에 cutoff 없음이 채워진다
     await instanceA.setSessionsValidAfter({
@@ -536,7 +520,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
     expect(await onB()).toHaveProperty('status', 'live');
     expect(await onB()).toHaveProperty('status', 'live');
@@ -565,7 +549,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     try {
       setSystemTime(new Date(start));
       const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-      const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled });
+      const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
       expect(await onB()).toHaveProperty('status', 'live');
       expect(readsOfB()).toBe(1);
 

@@ -45,6 +45,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
     quotas: DEFAULT_USER_QUOTAS,
     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+    sessionCheckRetry: { everyMs: 0, withinMs: 0 },
     ...overrides,
   };
 }
