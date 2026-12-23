@@ -38,8 +38,9 @@ new294) git apply tmp98/T294.diff || exit 1
 main295) python3 tmp98/mut295.py main ;;
 new295) git apply tmp98/T295.diff || exit 1
   bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -60; bun run lint:deps 2>&1 | grep -E "✘|error"
-  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
   python3 tmp98/mut295.py new ;;
+full295) scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\((pass|fail)\)" | sed -E 's/ \[[0-9.]+m?s\]$//' | sort > /tmp/a; git apply tmp98/T295.diff
+  scripts/ci/bff-test-no-skip.sh 2>&1 | tee /tmp/l | grep -E "^\((pass|fail)\)" | sed -E 's/ \[[0-9.]+m?s\]$//' | sort > /tmp/b; tail -3 /tmp/l; wc -l /tmp/a /tmp/b; diff /tmp/a /tmp/b && echo 이름과 결과가 같다 ;;
 out292) git apply tmp98/T292.diff || exit 1; build new; round new localhost localhost 900000 outage; round new app.tooday.test api.tooday.test 900000 outage ;;
 esac
 exit 0
