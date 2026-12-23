@@ -87,7 +87,7 @@ scripts/local-cluster.sh down
 
 - ECR에 올라가는 이미지. 같은 Dockerfile로 `images.yml`이 다시 만든다.
 - 브라우저에서 도는 것(하이드레이션, 스크립트의 내용)과 로그인한 화면.
-- Redis가 준비됐는지. `/ready`는 DB만 본다. Redis 동작은 bff 테스트가 본다.
+- Redis가 준비됐는지. `/ready`는 DB만 본다. Redis가 인증을 거절하면 BFF가 뜨지 않아 2에서 드러나지만(T263), 붙지 못하는 것은 드러나지 않는다. Redis 동작은 bff 테스트가 본다.
 - RDS·ElastiCache의 TLS 연결, 메모리 제한, seccomp.
 
 ## AWS 첫 배포
@@ -649,6 +649,13 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
   CloudWatch `DatabaseMemoryUsagePercentage` 80% 경보를 둔다.
 - Redis 장애 동안: 인증 확인이 실패해 요청이 401이 되지만 웹은 로그아웃하지 않고 다시 시도한다(T065).
   레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
+- BFF는 포트를 열기 전에 `REDIS_URL`로 PING을 한 번 보낸다(T263).
+  - Redis가 계정이나 비밀번호를 거절하면(`WRONGPASS`, `NOAUTH`) 뜨지 않는다. 마지막 로그가 `process_fatal_error`이고 거절한 이유가 있다.
+    롤링 배포는 멈추고 옛 Pod가 남는다. 그동안 HPA나 노드 교체로 새로 만드는 Pod도 뜨지 못한다.
+    `REDIS_URL`을 고친 뒤 `kubectl rollout restart -n tooday deployment/bff`로 다시 띄운다.
+  - 그 밖의 실패(붙지 못함, 답 없음, 연결 수 초과, 데이터를 읽는 중)는 5초까지만 기다리고 이유를 `redis_credentials_unverified`(warn)에 남기고 뜬다.
+    Redis에 붙지 못하면 뒤이은 동기화 구독도 5초를 기다려 약 10초 늦게 뜬다.
+  - 떠 있는 Pod에서는 이 확인을 하지 않는다. 도는 중에 Redis가 인증을 거절해도 Pod는 끝나지 않는다.
 - 각 Pod의 동기화 구독 연결(Pod 사이 변경 신호·세션 폐기 알림)도 아래 명령 연결과 같은 점검을 쓴다. 5초마다 PING을 보내고,
   5초 안에 답하지 않거나 오류로 답하면 그 연결을 닫고 새로 붙는다(연결이 멈춘 뒤 늦어도 약 10초 안에 알아차린다).
   닫는 것은 그 PING을 보낸 연결이 아직 열려 있을 때뿐이다. 기다리는 사이 이미 끊겼거나 다른 연결로 바뀌었으면 멈춤만 남기고 닫지 않으며,
@@ -712,12 +719,12 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 3. `tooday/production/bff`의 `REDIS_URL`에서 비밀번호를 `redis-auth`의 값으로 바꾸고, `bff-secrets`를 새로 읽게 한 뒤(아래 "JWT 서명 키 회전" 절의 `force-sync`) `kubectl rollout restart -n tooday deployment/bff`로 Pod를 다시 띄운다.
 4. `kubectl rollout status -n tooday deployment/bff`가 성공하고 `terminationGracePeriodSeconds`(지금 40초)가 지나면, 2의 `modify-replication-group`을 `ROTATE` 대신 `SET`으로 돌려 옛 토큰을 거둔다.
 
-- **2를 건너뛰지 않는다.** apply가 Redis를 바꾸다 실패해도 공급자는 새 번호를 상태에 적는다(aws 공급자 6.75.0). 다시 apply하면 `No changes`로 끝나는데 Redis는 새 토큰을 모를 수 있다. `/ready`는 DB만 봐서 그 토큰을 받은 Pod도 Ready로 보인다.
+- **2를 건너뛰지 않는다.** apply가 Redis를 바꾸다 실패해도 공급자는 새 번호를 상태에 적는다(aws 공급자 6.75.0). 다시 apply하면 `No changes`로 끝나는데 Redis는 새 토큰을 모를 수 있다. 그 토큰을 받은 새 Pod는 뜨지 않고 옛 Pod가 남아(위 "Redis" 절, T263) 3의 배포가 멈춘다. BFF가 기동할 때 5초 안에 Redis에 물어보지 못하면 틀린 토큰으로도 뜨므로, 이 확인이 2를 대신하지 않는다.
 - ROTATE는 옛 토큰을 남기고 새 토큰을 더한다. 1의 apply도 이 방식이다. SET 뒤에는 토큰 하나만 통한다([AWS 문서](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth.html)).
 - **토큰이 샜으면 4까지 해야 옛 토큰이 막힌다.** 이미 열린 연결을 SET이 끊는지는 AWS 문서에 없다.
 - 3을 마치기 전에 1을 다시 하지 않는다. ElastiCache는 최근 토큰 둘만 받으므로 Pod가 쓰는 토큰이 없어진다.
 - 4는 Terraform으로 하지 않는다. 공급자는 번호가 바뀔 때만 쓰기 전용 토큰을 읽어서, 전략만 `SET`으로 바꾸면 빈 토큰을 보낸다(`replication_group.go`를 읽은 판단이다).
-- `REDIS_URL`의 토큰만 콘솔에서 바꾸지 않는다. Redis가 모르는 값이면 새 Pod가 인증에 실패하는데, `/ready`는 DB만 봐서 Ready로 보인다.
+- `REDIS_URL`의 토큰만 콘솔에서 바꾸지 않는다. Redis가 모르는 값이면 새 Pod가 뜨지 않는다(T263). 옛 Pod는 남지만 배포가 멈추고 Pod를 늘리지 못한다.
 
 ## JWT 서명 키 회전 (3단계)
 
@@ -783,7 +790,8 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
-  `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함), `auth_refresh_reuse_detected`,
+  `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함),
+  `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
   `loadDatabaseUrl`은 T194부터, `loadAppLogin`은 T253부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
