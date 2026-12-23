@@ -1,0 +1,75 @@
+name: T265 tmp
+on:
+  push:
+    branches: [claude/t265-app-login-connection-limit-i9p6yl]
+permissions:
+  contents: read
+jobs:
+  bff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services: &b
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres -d tooday_test" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports: ['6379:6379']
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [mut, probe]
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - if: matrix.task == 'mut'
+        working-directory: apps/bff
+        run: python3 t265probe/mut.py
+      - if: matrix.task == 'probe'
+        working-directory: apps/bff
+        run: DATABASE_URL="$PG_TEST_URL" REDIS_URL="$REDIS_TEST_URL" timeout 100 bun t265probe/probe.ts
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUSTOMIZE_VERSION: 5.8.3
+      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx biome check scripts apps/bff/src .github || true
+      - run: bun run typecheck
+      - run: bun run lint:deps
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: drift
+        run: |
+          curl -sSfL -o /tmp/k.tgz "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          echo "${KUSTOMIZE_SHA256}  /tmp/k.tgz" | sha256sum -c - && tar -xzf /tmp/k.tgz -C /tmp kustomize
+          set +e
+          one() { /tmp/kustomize build deploy/k8s/overlays/production > /tmp/p.yaml; echo "== $1"; bun scripts/ci/check-app-connection-limit.ts /tmp/p.yaml; echo "exit $?"; git checkout -q deploy; }
+          one 기준
+          sed -i 's/maxReplicas: 10/maxReplicas: 15/' deploy/k8s/base/bff.yaml; one 'Pod 15'
+          sed -i 's/maxSurge: 1/maxSurge: 6/' deploy/k8s/base/bff.yaml; one 'surge 6'
+          sed -i 's/BFF_PG_POOL_SIZE=10/BFF_PG_POOL_SIZE=14/' deploy/k8s/overlays/production/kustomization.yaml; one 'pool 14'
+          cd deploy/terraform
+          two() { go run github.com/hashicorp/terraform-config-inspect@v0.0.0-20260904064934-75d64de68c31 --json . > /tmp/c.json; echo "== $1"; bun ../../scripts/ci/check-database-connection-capacity.ts /tmp/c.json; echo "exit $?"; git checkout -q .; }
+          two 기준
+          sed -i 's/db.t4g.medium/db.t4g.small/' variables.tf; two small
+          sed -i 's/db.t4g.medium/db.r8g.large/' variables.tf; two r8g

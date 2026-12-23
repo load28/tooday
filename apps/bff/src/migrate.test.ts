@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { sql } from 'kysely';
 import pg from 'pg';
+import { APP_LOGINS } from '#bff/platform/db/app-login-accounts';
 import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
@@ -69,6 +70,8 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
     const appUrl = new URL(pgTestUrl);
     appUrl.username = user;
     appUrl.password = crypto.randomUUID();
+    const { rows } = await sql<{ max_connections: string }>`show max_connections`.execute(db);
+    const maxConnections = Number(rows[0]?.max_connections);
     try {
       const { exitCode, lines } = await runMigrate({
         NODE_ENV: 'production',
@@ -79,7 +82,7 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
       expect(exitCode).toBe(0);
       expect(lines.map((line) => JSON.parse(line))).toEqual([
         expect.objectContaining({ level: 'info', message: 'migrations_applied', applied: [] }),
-        expect.objectContaining({ level: 'info', message: 'app_login_ready', user }),
+        expect.objectContaining({ level: 'info', message: 'app_login_ready', user, connectionLimit: 150, maxConnections }),
       ]);
       expect(lines.filter((line) => line.includes(appUrl.password))).toEqual([]);
 
@@ -92,6 +95,28 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
       }
     } finally {
       await sql`drop role if exists ${sql.id(user)}`.execute(db);
+    }
+  });
+
+  it('앱이 지금 쓰지 않는 계정에도 연결 한도를 건다', async () => {
+    const db = await ownerDatabase();
+    const appUrl = new URL(pgTestUrl);
+    appUrl.username = APP_LOGINS[0];
+    await sql`create role ${sql.id(APP_LOGINS[1])} login`.execute(db);
+    try {
+      const { exitCode } = await runMigrate({
+        NODE_ENV: 'test',
+        DATABASE_URL: pgTestUrl,
+        APP_DATABASE_URL: appUrl.toString(),
+      });
+
+      expect(exitCode).toBe(0);
+      const { rows } = await sql`
+        select rolname, rolconnlimit from pg_roles where rolname in (${sql.join(APP_LOGINS)}) order by rolname
+      `.execute(db);
+      expect(rows).toEqual(APP_LOGINS.map((rolname) => ({ rolname, rolconnlimit: 150 })));
+    } finally {
+      for (const user of APP_LOGINS) await sql`drop role if exists ${sql.id(user)}`.execute(db);
     }
   });
 

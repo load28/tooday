@@ -1,5 +1,5 @@
 import { type Kysely, sql } from 'kysely';
-import type { AppLoginName } from '#bff/platform/db/app-login';
+import type { AppLoginName } from '#bff/platform/db/app-login-accounts';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 const DENY_LOGIN_ATTEMPTS = 10;
