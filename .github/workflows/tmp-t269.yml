@@ -49,15 +49,23 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
+        target: [fixed]
+        include:
+          - { shard: 6, target: prev }
+          - { shard: 7, target: old }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
+      - run: |
+          f=$(find node_modules apps/web/node_modules -path '*form-core/src/FormApi.ts' | head -1)
+          grep -nE 'canSubmit =|isSubmitting|submissionAttempts' $f; grep -n 'const canSubmit' -A8 $f; grep -n 'handleSubmit(' $f; awk '/_handleSubmit = |async handleSubmit\(/,/^  }/' $f | head -170
       - name: compare
         working-directory: apps/web
         env:
+          CMP_TARGET: ${{ matrix.target }}
           CMP_COUNT: '250'
           CMP_SEED: ${{ matrix.shard }}000
           CMP_AFTER_LEAVE: ${{ matrix.shard == 5 && '1' || '' }}

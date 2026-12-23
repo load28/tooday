@@ -61,12 +61,14 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
     validationLogic: revalidateLogic(),
     validators: { onDynamic: changePasswordRequestSchema },
     onSubmit: ({ value }) =>
-      changePassword.mutate(value, {
-        onSuccess: () => {
-          resetAndClose();
-          onDone(t.settings.security.changePassword.done);
-        },
-      }),
+      changePassword
+        .mutateAsync(value, {
+          onSuccess: () => {
+            resetAndClose();
+            onDone(t.settings.security.changePassword.done);
+          },
+        })
+        .catch(() => undefined),
   });
 
   const resetAndClose = () => {
@@ -75,7 +77,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
     setOpen(false);
   };
   const close = () => {
-    if (!changePassword.isPending) resetAndClose();
+    if (!form.state.isSubmitting) resetAndClose();
   };
 
   return (
@@ -198,12 +200,14 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
     validationLogic: revalidateLogic(),
     validators: { onDynamic: deleteAccountRequestSchema },
     onSubmit: ({ value }) =>
-      deleteAccount.mutate(value, {
-        onSuccess: () => {
-          resetAndClose();
-          return navigateToLogin();
-        },
-      }),
+      deleteAccount
+        .mutateAsync(value, {
+          onSuccess: () => {
+            resetAndClose();
+            return navigateToLogin();
+          },
+        })
+        .catch(() => undefined),
   });
 
   const resetAndClose = () => {
@@ -212,7 +216,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
     setStep('closed');
   };
   const close = () => {
-    if (!deleteAccount.isPending) resetAndClose();
+    if (!form.state.isSubmitting) resetAndClose();
   };
   const copy = t.settings.security.deleteAccount;
 

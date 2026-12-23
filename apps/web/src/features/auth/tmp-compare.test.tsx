@@ -4,7 +4,8 @@ import { TRPCClientError } from '@trpc/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthServerCacheProvider } from '@/entities/auth/context';
 import { createAuthServerCache } from '@/entities/auth/server-cache';
-import * as next from '@/features/auth/settings-security';
+import * as fixed from '@/features/auth/settings-security';
+import * as prev from '@/features/auth/tmp-prev-security';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import * as old from '@/features/auth/tmp-old-security';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
@@ -12,11 +13,12 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
 const t = getDictionary('ko');
 const c = t.settings.security;
 const env = (globalThis as any).process.env;
+const next = env.CMP_TARGET === 'prev' ? (prev as unknown as typeof fixed) : env.CMP_TARGET === 'old' ? (old as unknown as typeof fixed) : fixed;
 const SEED = Number(env.CMP_SEED ?? 0);
 const COUNT = Number(env.CMP_COUNT ?? 40);
 const STEPS = Number(env.CMP_STEPS ?? 14);
 
-type Step = { kind: string; arg?: string };
+type Step = { kind: string; arg?: string; quick?: boolean };
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
   let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -135,12 +137,13 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
     </I18nProvider>,
   );
   const trace: string[] = [];
+  const early: string[] = [];
   const button = (name: string) => screen.queryByRole('button', { name, hidden: true });
   const dialog = () => document.querySelector('[role=dialog]');
   const field = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
   const total = typeof given === 'function' ? STEPS : given.length;
   while (steps.length < total) {
-    const s = typeof given === 'function' ? choose(given, waiting.length) : (given[steps.length] as Step);
+    const s = typeof given === 'function' ? { ...choose(given, waiting.length), quick: given() < 0.3 } : (given[steps.length] as Step);
     steps.push(s);
     step += 1;
     await act(async () => {
@@ -177,7 +180,8 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
           );
       await realTick();
     });
-    trace.push(`== ${step} ${s.kind} ${s.arg?.slice(0, 20) ?? ''} (t+0)\n${snapshot()}`);
+    early.push(snapshot());
+    if (s.quick && steps.length < total) continue;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
@@ -197,7 +201,7 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
   }
   cleanup();
   document.body.innerHTML = '';
-  return { trace, steps };
+  return { trace, steps, early };
 }
 
 beforeEach(() => {
@@ -211,18 +215,22 @@ afterEach(() => {
 it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요청을 낸다', async () => {
   const different: string[] = [];
   let screens = 0;
+  let earlyScreens = 0;
+  let lateLoading = 0;
   for (let seed = SEED; seed < SEED + COUNT; seed += 1) {
-    const { trace: a, steps } = await run(old as typeof next, rng(seed * 7919 + 13), true);
-    const { trace: b } = await run(next, steps, false);
+    const { trace: a, steps, early: ea } = await run(old as typeof next, rng(seed * 7919 + 13), true);
+    const { trace: b, early: eb } = await run(next, steps, false);
     screens += a.length;
+    lateLoading += ea.filter((x, i) => x !== eb[i]).length;
+    earlyScreens += ea.length;
     const at = a.findIndex((x, i) => x !== b[i]);
     if (at >= 0) {
-      const [x, y] = [a[at]!.split('\n'), b[at]!.split('\n')];
+      const [x, y] = [a[at]!.split('\n'), (b[at] ?? '').split('\n')];
       const line = x.findIndex((l, i) => l !== y[i]);
-      different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.slice(0, Math.floor(at / 2) + 1).map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}`).join(' > ')}`);
+      different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}${s.quick ? '!' : ''}`).join(' > ')}`);
     }
   }
-  console.log(`COMPARE seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length}\n${JSON.stringify(seen)}\n${different.slice(0, 4).join('\n')}`);
+  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\n${different.slice(0, 4).join('\n')}`);
   if (!env.CMP_AFTER_LEAVE) expect(different.length).toBe(0);
 }, 170_000);
 
