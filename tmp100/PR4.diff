@@ -1,0 +1,276 @@
+diff --git a/apps/web/src/entities/task/server-summaries.test.tsx b/apps/web/src/entities/task/server-summaries.test.tsx
+new file mode 100644
+index 0000000..512ff98
+--- /dev/null
++++ b/apps/web/src/entities/task/server-summaries.test.tsx
+@@ -0,0 +1,224 @@
++// @vitest-environment jsdom
++import { useLiveSuspenseQuery } from '@tanstack/react-db';
++import type { TaskChange } from '@tooday/shared';
++import { act, Suspense } from 'react';
++import { hydrateRoot } from 'react-dom/client';
++import { renderToString } from 'react-dom/server';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { createTaskCacheSession } from '@/entities/task/cache-session';
++import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
++import { AccountChangedError, SyncCursorExpiredError } from '@/entities/task/ports';
++import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
++
++const MINUTE = 60_000;
++const summary = { ...project, totalCount: 1, doneCount: 0 };
++const initial: TaskHydration = {
++  userId: 'u1',
++  cursor: 1,
++  tasks: [task],
++  projects: [project],
++  scopes: [{ kind: 'projects' }, { kind: 'task', id: task.id }],
++  summaries: [summary],
++};
++const closers: Array<() => Promise<void>> = [];
++
++function openedByServer(hydration: TaskHydration | undefined) {
++  let remote: TaskChange = { ...task, syncSeq: 1, deleted: false };
++  const finish = () => {
++    remote = { ...remote, status: 'done', version: remote.version + 1, syncSeq: remote.syncSeq + 1 };
++  };
++  const { transport } = createOnlineOnlyTransport();
++  const readSummaries = vi.fn(async () => ({ projects: [{ ...summary, doneCount: remote.status === 'done' ? 1 : 0 }] }));
++  const readChanges = vi.fn<typeof transport.changes>(async ({ cursor }) => ({
++    tasks: remote.syncSeq > cursor ? [remote] : [],
++    projects: [],
++    cursor: remote.syncSeq,
++    hasMore: false,
++  }));
++  transport.summaries = readSummaries;
++  transport.changes = readChanges;
++  transport.update = async () => {
++    finish();
++    const { syncSeq: _seq, deleted: _deleted, ...saved } = remote;
++    return { task: saved };
++  };
++  const data = createTaskServerCache('u1', transport, { realtime: false, initial: hydration });
++  closers.push(data.dispose);
++  return { data, readSummaries, readChanges, finish };
++}
++
++function openedThenBrowsing() {
++  vi.useFakeTimers();
++  const server = openedByServer(initial);
++  const { data, readChanges, finish } = server;
++  const otherScreen = data.projectView().subscribeChanges(() => {});
++  closers.unshift(async () => otherScreen.unsubscribe());
++  return {
++    ...server,
++    async open() {
++      await Promise.all([data.preloadSummaries(), vi.advanceTimersByTimeAsync(0)]);
++      const view = data.summaryView();
++      const subscription = view.subscribeChanges(() => {});
++      await vi.advanceTimersByTimeAsync(0);
++      return { doneCount: () => view.toArray[0]?.doneCount, leave: () => subscription.unsubscribe() };
++    },
++    changes: {
++      '내가 끝냄': () => data.commands.setTaskStatus({ taskId: task.id, status: 'done' }),
++      '다른 기기가 끝냄': () => {
++        finish();
++        return data.pull();
++      },
++      '다른 기기가 끝냈고 커서가 만료됨': () => {
++        finish();
++        readChanges.mockRejectedValueOnce(new SyncCursorExpiredError());
++        return data.pull();
++      },
++    },
++  };
++}
++type Open = ReturnType<typeof openedThenBrowsing>['open'];
++type Change = keyof ReturnType<typeof openedThenBrowsing>['changes'];
++const CHANGES = ['내가 끝냄', '다른 기기가 끝냄', '다른 기기가 끝냈고 커서가 만료됨'] as const satisfies readonly Change[];
++
++afterEach(async () => {
++  for (const close of closers.splice(0)) await close();
++  vi.useRealTimers();
++});
++
++function DoneCount({ data }: { data: TaskServerCache }) {
++  const { data: rows } = useLiveSuspenseQuery(data.summaryView());
++  return <p>{`${rows[0]?.doneCount}/${rows[0]?.totalCount}`}</p>;
++}
++const screenOf = (data: TaskServerCache) => (
++  <Suspense fallback={<p>loading</p>}>
++    <DoneCount data={data} />
++  </Suspense>
++);
++
++async function drawnByServer() {
++  const { data } = openedByServer(undefined);
++  await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
++  return { html: renderToString(screenOf(data)), hydration: data.dehydrate() };
++}
++
++async function hydrateInBrowser(html: string, data: TaskServerCache) {
++  const container = document.createElement('div');
++  container.innerHTML = html;
++  const shown = [container.textContent];
++  const errors: unknown[] = [];
++  const redraws = new MutationObserver(() => shown.push(container.textContent));
++  redraws.observe(container, { childList: true, characterData: true, subtree: true });
++  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
++  const root = hydrateRoot(container, screenOf(data), { onRecoverableError: (error) => errors.push(error) });
++  closers.unshift(async () => {
++    redraws.disconnect();
++    await act(async () => root.unmount());
++  });
++  await settle();
++  return { shown, errors, settle };
++}
++
++describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
++  it('첫 HTML을 브라우저가 고쳐 그리거나 다시 읽지 않는다', async () => {
++    const { html, hydration } = await drawnByServer();
++    expect(html).toContain('0/1');
++    const { data, readSummaries } = openedByServer(hydration);
++    const { shown, errors } = await hydrateInBrowser(html, data);
++    expect(shown).toEqual(['0/1']);
++    expect(errors).toEqual([]);
++    expect(readSummaries).not.toHaveBeenCalled();
++  });
++
++  it('브라우저가 처음 그리기 전에 온 변경은 첫 HTML을 그대로 그린 뒤에 보인다', async () => {
++    const { html, hydration } = await drawnByServer();
++    const { data, readSummaries, finish } = openedByServer(hydration);
++    const read = readSummaries.getMockImplementation();
++    let answer = () => {};
++    readSummaries.mockImplementation(async () => {
++      await new Promise<void>((resolve) => {
++        answer = resolve;
++      });
++      return read?.() ?? { projects: [] };
++    });
++    finish();
++    await data.pull();
++    const { shown, errors, settle } = await hydrateInBrowser(html, data);
++    expect(shown).toEqual(['0/1']);
++    answer();
++    await settle();
++    expect(shown).toEqual(['0/1', '1/1']);
++    expect(errors).toEqual([]);
++    expect(readSummaries).toHaveBeenCalledTimes(1);
++  });
++
++  it.each(CHANGES)('화면을 처음 열기 전의 변경도 센다: %s', async (change) => {
++    const { changes, open } = openedThenBrowsing();
++    await changes[change]();
++    expect((await open()).doneCount()).toBe(1);
++  });
++
++  describe.each(CHANGES)('화면을 떠난 사이: %s', (change) => {
++    it.each([1, 6, 11, 60])('%i분 뒤 돌아와도 옛 값으로 되돌아가지 않는다', async (minutes) => {
++      const { changes, open } = openedThenBrowsing();
++      (await open()).leave();
++      await changes[change]();
++      await vi.advanceTimersByTimeAsync(minutes * MINUTE);
++      const screen = await open();
++      expect(screen.doneCount()).toBe(1);
++      await vi.advanceTimersByTimeAsync(minutes * MINUTE);
++      expect(screen.doneCount()).toBe(1);
++    });
++  });
++
++  it('바뀐 것이 없으면 계속 보고 있거나 잠깐 떠났다 돌아와도 다시 읽지 않는다', async () => {
++    const { open, readSummaries } = openedThenBrowsing();
++    await vi.advanceTimersByTimeAsync(4 * MINUTE);
++    const screen = await open();
++    await vi.advanceTimersByTimeAsync(60 * MINUTE);
++    screen.leave();
++    await vi.advanceTimersByTimeAsync(9 * MINUTE);
++    expect((await open()).doneCount()).toBe(0);
++    expect(readSummaries).not.toHaveBeenCalled();
++  });
++
++  it('버려진 뒤 장애 중에 열다 실패해도, 서버가 살아난 뒤 다시 열면 맞는 값이 보인다', async () => {
++    const { changes, open, readSummaries } = openedThenBrowsing();
++    (await open()).leave();
++    await changes['내가 끝냄']();
++    await vi.advanceTimersByTimeAsync(11 * MINUTE);
++    readSummaries.mockRejectedValueOnce(new Error('503'));
++    await expect(open()).rejects.toThrow('503');
++    expect((await open()).doneCount()).toBe(1);
++  });
++
++  it('계정이 바뀌어 다시 읽기가 거절되면 보던 값을 두고 되풀이해 읽지 않는다', async () => {
++    const { changes, open, readSummaries } = openedThenBrowsing();
++    const screen = await open();
++    readSummaries.mockRejectedValue(new AccountChangedError());
++    await changes['내가 끝냄']();
++    await vi.advanceTimersByTimeAsync(60 * MINUTE);
++    expect(screen.doneCount()).toBe(0);
++    expect(readSummaries).toHaveBeenCalledTimes(1);
++  });
++
++  it('다른 계정의 화면에는 앞 계정이 받은 집계를 쓰지 않는다', async () => {
++    const { transport } = createOnlineOnlyTransport();
++    const session = createTaskCacheSession(() => transport, false);
++    closers.push(session.clear);
++    session.hydrate(initial);
++    const next = session.get('u2');
++    await next.preloadSummaries();
++    expect(next.summaryView().toArray).toEqual([]);
++  });
++
++  it.each([
++    { left: '연 적이 없고 6분', minutes: 6, visit: async () => {} },
++    { left: '열었다 떠나고 11분', minutes: 11, visit: async (open: Open) => (await open()).leave() },
++  ])('$left 뒤에는 버려져서, 바뀐 것이 없어도 다시 열 때 한 번 읽는다', async ({ minutes, visit }) => {
++    const { open, readSummaries } = openedThenBrowsing();
++    await visit(open);
++    await vi.advanceTimersByTimeAsync(minutes * MINUTE);
++    expect((await open()).doneCount()).toBe(0);
++    expect(readSummaries).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/apps/web/src/entities/task/summaries.ts b/apps/web/src/entities/task/summaries.ts
+index bc4be12..37baf57 100644
+--- a/apps/web/src/entities/task/summaries.ts
++++ b/apps/web/src/entities/task/summaries.ts
+@@ -22,6 +22,7 @@ export function createProjectSummaries(
+   });
+   queryClient.mount();
+   const queryKey = ['project-summaries', userId] as const;
++  if (initial) queryClient.setQueryData(queryKey, initial);
+   const reads = createAggregateReads(queryClient, queryKey);
+   const rows = db.collection(
+     collectionOptions(
+@@ -37,7 +38,6 @@ export function createProjectSummaries(
+           const { projects } = await reads.read(queryKey, combined, () => transport.summaries(combined));
+           return projects;
+         },
+-        initialData: initial,
+         schema: projectSummarySchema,
+         getKey: (row) => row.id,
+         gcTime,
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index eefdf4f..8a33866 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -84,6 +84,8 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   읽어야 한다. 인사이트 화면은 프로젝트 원본을 읽은 뒤 인사이트를 부른다. 프로젝트 집계는 요청 함수가 프로젝트
+   원본 준비(커서 생성)를 기다린 뒤 읽는다. SSR도 같은 순서라, 함께 싣는 커서 뒤의 변경은
+   브라우저가 델타로 받는다.
++- SSR로 받은 프로젝트 집계는 읽어 둔 답으로 캐시에 한 번 넣는다(T301). `initialData`로 주지 않는다. TanStack Query는 버려진 Query를
++  다시 만들 때마다 `initialData`를 쓰므로, 떠났다 돌아오면 그사이의 변경이 사라진 처음 값이 최신으로 남는다.
+ - 두 집계는 **한 번에 하나만 읽는다**(`aggregate-reads.ts`, T298). 읽는 중에 무효화되면 그 읽기를 끊지 않고 끝날 때까지 미룬다.
+   끝나면 성공이든 실패든 그 결과를 버리고 다시 읽는다. 그사이 몇 번이 바뀌었어도 한 번이다. 읽는 중이 아니면 바로 읽는다.
+   브라우저가 끊은 요청도 BFF는 끝까지 처리하므로, 바뀔 때마다 끊고 새로 읽으면 답이 느릴수록 요청이 쌓인다.
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index 81eec43..b5c17fb 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -62,7 +62,7 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ - `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어난 행은 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+ - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+ - `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
+-- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 화면의 집계가 SSR로 받은 값으로 되돌아갔다 사라진다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
++- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
+ - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+ - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
