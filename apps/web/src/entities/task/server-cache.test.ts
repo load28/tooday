@@ -1816,15 +1816,22 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     const data = make(remote.transport);
     await data.preload(board);
     await data.preload(week);
-    const seen: string[] = [];
-    const watching = data.tasks.subscribeChanges((changes) => seen.push(...changes.map(({ type }) => type)));
+    const removed: string[] = [];
+    const watch = (scope: typeof board | typeof week) =>
+      data.taskView(scope).subscribeChanges(
+        (changes) => {
+          for (const { type, value } of changes) if (type === 'delete') removed.push(`${scope.kind} ${value.id}`);
+        },
+        { includeInitialState: true },
+      );
+    const watching = [watch(board), watch(week)];
     remote.change({ projectId: 'p2', title: '옮긴 회의' });
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     await data.pull();
     expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
     expect(idsOn(data, board)).toEqual([outside.id]);
-    expect(seen).not.toContain('delete');
-    watching.unsubscribe();
+    expect(removed).toEqual([`project ${task.id}`]);
+    for (const subscription of watching) subscription.unsubscribe();
   });
 
   it('이미 받아 둔 범위의 것이라 남긴 업무가 지워진 것이면, 그 삭제를 델타로 알 수 없게 돼도 다시 맞출 때 뺀다', async () => {
@@ -2037,11 +2044,12 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     it('같은 업무의 답이 다시 읽는 사이 또 오면 그 답도 맞춘다', async () => {
       const { remote, data } = await opened();
       const second = deferred<{ task: Task }>();
-      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
-      vi.mocked(remote.transport.update).mockReturnValueOnce(second.promise);
-      const savingAgain = data.commands.setTaskStatus({ taskId: outside.id, status: 'done' });
+      const answer = deferred<{ task: Task }>();
+      vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise).mockReturnValueOnce(second.promise);
+      const saving = data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
+      const savingAgain = data.commands.setTaskStatus({ taskId: outside.id, status: 'done', task: outside });
       await vi.advanceTimersByTimeAsync(0);
-      await resyncing;
+      await expire(remote, data);
       const late = deferred<TaskRangeResponse>();
       vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
       answer.resolve({ task: saved });
