@@ -18,7 +18,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp323/run.sh trace:new:20000601,20001661,20009681,30001307,30009229,40006108,20003832 trace:new:10001563,20000983
+      - run: SEED=5000000 bash tmp323/run.sh walk:new:75
   j1:
     name: review 1
     runs-on: ubuntu-latest
@@ -29,4 +29,15 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp323/run.sh walk:new:60 walk:main:30
+      - run: bash tmp323/run.sh walk:first:35 walk:create:35
+  j2:
+    name: review 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp323/run.sh tests

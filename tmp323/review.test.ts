@@ -60,7 +60,7 @@ async function world(page: number) {
   const wrote = () => { owed = true; if (s.auto) deliver(); };
   function deliver() { if (!owed) return false; owed = false; setTimeout(() => signal?.(), 0); return true; }
   const server = {
-    create: async (input: { id: string; title: string; projectId: string | null; date: string }) => { const had = history.has(input.id); const t = await tasks.create({ userId: U, startAt: '09:00', durationMin: 30, ...input }); if (!had) { note(t); wrote(); } return t; },
+    create: async (input: { id: string; title: string; projectId: string | null; date: string }) => { const last = history.get(input.id)?.at(-1); const had = !!last && !last.dead; const t = await tasks.create({ userId: U, startAt: '09:00', durationMin: 30, ...input }); if (!had) { note(t); wrote(); } return t; },
     update: async (id: string, patch: object) => { const t = await tasks.update({ userId: U, id, patch }); note(t); wrote(); return t; },
     remove: async (id: string) => { const last = history.get(id)?.at(-1)?.task as Task; await tasks.remove({ userId: U, id }); note({ ...last, version: last.version + 1 }, true); diedAt.set(id, s.clock); wrote(); },
     prune: async (ids: readonly string[]) => { for (const id of ids) tasks.backdateDeletion(id, 0); await pruner.pruneTombstones({ deletedBefore: new Date(1), limit: 100 }); },
