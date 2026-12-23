@@ -1,9 +1,12 @@
-import { describe, expect, it, setSystemTime } from 'bun:test';
+import { describe, expect, it, setSystemTime, spyOn } from 'bun:test';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { createBoundedPasswordHasher, DUMMY_PASSWORD_HASH, unboundedPasswordHasher } from '#bff/modules/auth/password';
+import { testConfig } from '#bff/platform/config/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { recordingLogger, rejectionOf } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
 
 /** arm() 뒤 첫 호출을 release()까지 붙잡는 해시 — 슬롯을 점유해 포화 상태를 만든다 */
 function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => void } {
@@ -63,6 +66,37 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
     expect(await occupying).toEqual({ user, verified });
     expect(await queued).toBeNull();
     expect(await users.verifyPasswordById({ userId: user.id, password: 'correct-horse-battery' })).toEqual(verified);
+  });
+
+  it('해시를 기다리다 클라이언트가 끊은 가입도 끝까지 처리한다 (T302)', async () => {
+    const held = holdable();
+    const hasher = createBoundedPasswordHasher({
+      concurrency: 1,
+      queueLimit: 1,
+      inner: held.hasher,
+      logger: recordingLogger().logger,
+    });
+    const hashes = spyOn(hasher, 'hash');
+    const users = new InMemoryUserStore(hasher);
+    const config = testConfig();
+    const app = testApp({ config, ...memoryStores(config, users) });
+    const signup = async (email: string, signal?: AbortSignal) =>
+      app.request(`${TRPC_ENDPOINT}/auth.signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND },
+        body: JSON.stringify({ email, password: 'tooday-pass-123', name: '테스터' }),
+        signal,
+      });
+    held.arm();
+    const occupying = signup('first@tooday.app');
+    while (hashes.mock.calls.length < 1) await Bun.sleep(1);
+    const left = new AbortController();
+    const abandoned = signup('left@tooday.app', left.signal);
+    while (hashes.mock.calls.length < 2) await Bun.sleep(1);
+    left.abort();
+    held.release();
+    expect([(await occupying).status, (await abandoned).status]).toEqual([200, 200]);
+    expect(await users.verifyCredentials({ email: 'left@tooday.app', password: 'tooday-pass-123' })).not.toBeNull();
   });
 });
 

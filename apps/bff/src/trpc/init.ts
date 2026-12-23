@@ -29,9 +29,12 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
 } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
 
 /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */
-const domainErrorMapper = t.middleware(async ({ next }) => {
+const domainErrorMapper = t.middleware(async ({ next, signal }) => {
   const result = await next();
   if (!result.ok) {
+    if (signal?.aborted && result.error.cause === signal.reason) {
+      throw new TRPCError({ code: 'CLIENT_CLOSED_REQUEST', cause: signal.reason });
+    }
     const domainError = findDomainError(result.error);
     if (domainError) {
       throw new TRPCError({
@@ -71,12 +74,12 @@ export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRate
 const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
 
-export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
+export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal }) => {
   const { userId, accountChanged, readTurns } = ctx;
   if (!userId) throw noLiveSessionError(ctx);
   if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
   const proceed = () => next({ ctx: { userId } });
-  return type === 'query' ? readTurns.run(userId, proceed) : proceed();
+  return type === 'query' ? readTurns.run(userId, proceed, signal) : proceed();
 });
 
 /**
