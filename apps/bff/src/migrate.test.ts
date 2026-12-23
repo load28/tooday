@@ -69,6 +69,8 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
     const appUrl = new URL(pgTestUrl);
     appUrl.username = user;
     appUrl.password = crypto.randomUUID();
+    const { rows } = await sql<{ max_connections: string }>`show max_connections`.execute(db);
+    const maxConnections = Number(rows[0]?.max_connections);
     try {
       const { exitCode, lines } = await runMigrate({
         NODE_ENV: 'production',
@@ -79,7 +81,7 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
       expect(exitCode).toBe(0);
       expect(lines.map((line) => JSON.parse(line))).toEqual([
         expect.objectContaining({ level: 'info', message: 'migrations_applied', applied: [] }),
-        expect.objectContaining({ level: 'info', message: 'app_login_ready', user }),
+        expect.objectContaining({ level: 'info', message: 'app_login_ready', user, connectionLimit: 150, maxConnections }),
       ]);
       expect(lines.filter((line) => line.includes(appUrl.password))).toEqual([]);
 

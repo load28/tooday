@@ -9,6 +9,7 @@ export interface AppLogin {
 
 export const APP_LOGINS = ['tooday_app_1', 'tooday_app_2'] as const;
 export type AppLoginName = (typeof APP_LOGINS)[number];
+export const APP_LOGIN_CONNECTION_LIMIT = 150;
 
 const SCRAM_ITERATIONS = 4096;
 const SCRAM_SALT_BYTES = 16;
@@ -43,6 +44,15 @@ export async function ensureAppLogin(db: Kysely<DatabaseSchema>, { user, passwor
     if (rows.length === 0) await sql`create role ${sql.id(user)}`.execute(tx);
     await sql`grant tooday_app to ${sql.id(user)}`.execute(tx);
     await assertOnlyAppRole(tx, user);
-    await sql`alter role ${sql.id(user)} login password ${sql.lit(scramVerifier(password))}`.execute(tx);
+    await sql`
+      alter role ${sql.id(user)} login
+        connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}
+        password ${sql.lit(scramVerifier(password))}
+    `.execute(tx);
   });
+}
+
+export async function serverConnectionLimit(db: Kysely<DatabaseSchema>): Promise<number | undefined> {
+  const { rows } = await sql<{ limit: number }>`select current_setting('max_connections')::int as "limit"`.execute(db);
+  return rows[0]?.limit;
 }

@@ -110,6 +110,12 @@ jobs:
       - name: BFF shutdown budget (rendered production overlay)
         run: bun scripts/ci/check-bff-shutdown-budget.ts "$RUNNER_TEMP/production.yaml"
 
+      - name: App connection limit tests
+        run: bun test ./scripts/ci/check-app-connection-limit.test.ts
+
+      - name: App connection limit (rendered production overlay)
+        run: bun scripts/ci/check-app-connection-limit.ts "$RUNNER_TEMP/production.yaml"
+
       - name: Rendered manifest · ALB request validation tests
         run: bun test ./scripts/ci/rendered-manifest.test.ts ./scripts/ci/alb-annotation.test.ts ./scripts/ci/check-alb-request-validation.test.ts
 

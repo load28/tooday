@@ -4,7 +4,7 @@
  * 성공하면 0, 실패하면 1로 끝난다.
  */
 import { loadAppLogin, loadDatabaseUrl } from '#bff/platform/config';
-import { ensureAppLogin } from '#bff/platform/db/app-login';
+import { APP_LOGIN_CONNECTION_LIMIT, ensureAppLogin, serverConnectionLimit } from '#bff/platform/db/app-login';
 import { migrateToLatest } from '#bff/platform/db/migrate';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import { errorMessage } from '#bff/platform/logging';
@@ -23,7 +23,11 @@ try {
   logger.info('migrations_applied', { applied });
   if (appLogin) {
     await ensureAppLogin(db, appLogin);
-    logger.info('app_login_ready', { user: appLogin.user });
+    logger.info('app_login_ready', {
+      user: appLogin.user,
+      connectionLimit: APP_LOGIN_CONNECTION_LIMIT,
+      maxConnections: await serverConnectionLimit(db),
+    });
   }
 } catch (error) {
   logger.error('migrations_failed', { message: errorMessage(error) });
