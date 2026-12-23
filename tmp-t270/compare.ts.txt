@@ -1,0 +1,226 @@
+import { Hono } from 'hono';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { createSyncEventsHandler as createNew } from '#bff/sync-events';
+import { createSyncEventsHandler as createOld } from '#bff/tmp-old-sync-events';
+
+type Create = (deps: any) => any;
+const realSetTimeout = globalThis.setTimeout;
+const realNow = Date.now;
+const realRandom = Math.random;
+const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Step { at: number; kind: string; who: number; mode: number }
+interface Scenario {
+  seed: number; max: number; lifetime: number; slots: boolean; hops: number; steps: Step[]; tight: boolean;
+  acquireFail: number; acquireDelay: number; liveFail: number; liveThrow: number; liveDelay: number; renewFail: number; releaseFail: number;
+  subscribeFail: number; globalMax: number;
+}
+
+const KINDS = ['connect', 'connect', 'connect', 'cancel', 'cancel', 'closeUser', 'closeAll', 'notify', 'notify', 'revoke', 'revive'];
+function scenario(seed: number, tight: boolean): Scenario {
+  const r = rng(seed);
+  const pick = <T>(list: T[]): T => list[Math.floor(r() * list.length)] as T;
+  const lifetime = pick([30, 1_000, 25_000, 25_001, 27_000, 60_000, 130_000]);
+  const count = 3 + Math.floor(r() * 12);
+  const steps: Step[] = [{ at: 0, kind: 'connect', who: 0, mode: r() }];
+  for (let i = 0; i < count; i += 1) {
+    const near = r() < 0.5;
+    const at = near ? Math.floor(r() * 40) : pick([25_000, 50_000, 75_000, Math.floor(r() * 140_000)]) + pick([0, 0, 1, -1, 5]);
+    steps.push({ at: Math.max(0, at), kind: pick(KINDS), who: Math.floor(r() * 6), mode: r() });
+  }
+  steps.sort((x, y) => x.at - y.at);
+  const chance = () => pick([0, 0, 0, 0.3, 1]);
+  return {
+    seed, tight, max: 1 + Math.floor(r() * 3), lifetime, slots: r() < 0.8, hops: pick([0, 1, 2]), steps,
+    acquireFail: chance(), acquireDelay: pick([0, 0, 5, 20]), liveFail: chance(), liveThrow: pick([0, 0, 0, 0.3]), liveDelay: pick([0, 0, 7]),
+    renewFail: chance(), releaseFail: chance(), subscribeFail: pick([0, 0, 0, 0.4]), globalMax: 1 + Math.floor(r() * 4),
+  };
+}
+
+async function run(create: Create, s: Scenario): Promise<{ trace: string[]; end: string[]; stats: Record<string, number> }> {
+  const trace: string[] = [];
+  const stats: Record<string, number> = {};
+  const count = (name: string) => { stats[name] = (stats[name] ?? 0) + 1; };
+  let now = 1_700_000_000_000;
+  const start = now;
+  const say = (line: string) => { trace.push(`${now - start} ${line}`); };
+  const timers: { at: number; order: number; fn: () => void }[] = [];
+  let order = 0;
+  Date.now = () => now;
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => { timers.push({ at: now + ms, order: order++, fn }); return order; }) as never;
+  Math.random = rng(s.seed ^ 0x5bd1e995);
+  const later = (ms: number) => (ms === 0 ? Promise.resolve() : new Promise<void>((resolve) => { globalThis.setTimeout(resolve, ms); }));
+  const streams = new Map<string, () => number>();
+  const roll = (key: string) => {
+    let stream = streams.get(key);
+    if (!stream) {
+      let hash = 7;
+      for (const ch of key) hash = Math.imul(hash, 31) + ch.charCodeAt(0);
+      stream = rng(s.seed ^ hash);
+      streams.set(key, stream);
+    }
+    return stream();
+  };
+  const ids = new Map<string, string>();
+  const idOf = (id: string) => { if (!ids.has(id)) ids.set(id, `slot${ids.size}`); return ids.get(id) as string; };
+  const held = new Map<string, Set<string>>();
+  const slots = {
+    async acquire(user: string, id: string, max: number) {
+      const fail = roll(`acquire ${user}`) < s.acquireFail;
+      say(`acquire ${user} ${idOf(id)} ${max}`);
+      await later(s.acquireDelay);
+      if (fail) { count('acquireFail'); throw new Error('slots down'); }
+      const set = held.get(user) ?? new Set();
+      held.set(user, set);
+      if (set.size >= Math.min(max, s.globalMax)) { count('globalFull'); return false; }
+      set.add(id);
+      return true;
+    },
+    async renew(user: string, id: string) {
+      count('renew'); say(`renew ${user} ${idOf(id)} held=${held.get(user)?.has(id)}`);
+      if (roll(`renew ${idOf(id)}`) < s.renewFail) throw new Error('renew down');
+    },
+    async release(user: string, id: string) {
+      count('release'); say(`release ${user} ${idOf(id)} held=${held.get(user)?.delete(id)}`);
+      if (roll(`release ${idOf(id)}`) < s.releaseFail) throw new Error('release down');
+    },
+  };
+  const broker = new InMemorySyncBroker();
+  let subs = 0;
+  const sync = {
+    subscribe(user: string, listener: () => void) {
+      const n = subs++;
+      if (roll(`subscribe ${user}`) < s.subscribeFail) { count('subscribeFail'); say(`subscribe ${n} ${user} throws`); throw new Error('broker down'); }
+      say(`subscribe ${n} ${user}`);
+      const off = broker.subscribe(user, listener);
+      return () => { count('unsubscribe'); say(`unsubscribe ${n}`); off(); };
+    },
+    notify: (user: string) => broker.notify(user),
+  };
+  const logger = Object.fromEntries(['info', 'warn', 'error'].map((level) => [level, (message: string, fields: unknown) => { count(message); say(`log ${level} ${message} ${JSON.stringify(fields)}`); }]));
+  const connections = new ConnectionLimiter(s.max);
+  const dead = new Set<string>();
+  const app = new Hono<any>();
+  app.use('*', async (c, next) => {
+    const userId = c.req.header('x-user') as string;
+    const conn = c.req.header('x-conn') as string;
+    c.set('auth', {
+      userId,
+      isSessionStillLive: async () => {
+        const live = !dead.has(userId) && !(roll(`live ${conn}`) < s.liveFail * 0.4);
+        const boom = roll(`boom ${conn}`) < s.liveThrow;
+        say(`live? ${conn} ${live} ${boom}`);
+        await later(s.liveDelay);
+        if (boom) { count('liveThrow'); throw new Error('db down'); }
+        if (!live) count('dead');
+        return live;
+      },
+    });
+    await next();
+  });
+  app.get('/sync/events', create({ config: { sseMaxConnectionsPerUser: s.max, sseMaxLifetimeMs: s.lifetime, trustedProxyHops: s.hops }, sync, connections, slots: s.slots ? slots : undefined, logger }));
+
+  const conns: { cancel: () => void; user: string }[] = [];
+  const connect = (step: Step) => {
+    const n = conns.length;
+    const user = `u${step.who % 2}`;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let cancelled = false;
+    conns.push({ user, cancel: () => { cancelled = true; say(`cancel ${n} opened=${reader !== null}`); reader?.cancel().catch(() => {}); } });
+    const headers: Record<string, string> = { 'x-user': user, 'x-conn': String(n), 'x-forwarded-for': '9.9.9.9, 7.7.7.7' };
+    if (step.mode < 0.7) headers['x-request-id'] = `req-0000-0000-000${n}`;
+    void Promise.resolve(app.request('/sync/events', { headers })).then(async (res) => {
+      say(`response ${n} ${res.status} ${JSON.stringify([...res.headers].sort())}`);
+      reader = (res.body as ReadableStream<Uint8Array>).getReader();
+      if (cancelled) { void reader.cancel().catch(() => {}); return; }
+      const stopAfter = step.mode > 0.85 && !process.env.NOSTALL ? 1 : Number.POSITIVE_INFINITY;
+      const decoder = new TextDecoder();
+      for (let chunk = 0; chunk < stopAfter; chunk += 1) {
+        const got = await reader.read().catch((error) => ({ done: true, value: undefined, error }));
+        if (got.done) { count('closed'); say(`body ${n} end`); return; }
+        const text = decoder.decode(got.value);
+        count(text.includes('ping') ? 'ping' : text.includes('retry: 30000') ? 'deferred' : 'change');
+        say(`body ${n} ${JSON.stringify(text)}`);
+      }
+    });
+  };
+  const act = (step: Step) => {
+    if (step.kind === 'connect') connect(step);
+    if (step.kind === 'cancel' && conns.length) conns[step.who % conns.length]?.cancel();
+    if (step.kind === 'closeUser') say(`closeUser ${connections.closeAllForUser(`u${step.who % 2}`)}`);
+    if (step.kind === 'closeAll') say(`closeAll ${connections.closeAll()}`);
+    if (step.kind === 'notify') broker.notify(`u${step.who % 2}`);
+    if (step.kind === 'revoke') dead.add(`u${step.who % 2}`);
+    if (step.kind === 'revive') dead.delete(`u${step.who % 2}`);
+  };
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) await macrotask();
+    trace.push(`  counts ${connections.count('u0')} ${connections.count('u1')} held ${held.get('u0')?.size ?? 0} ${held.get('u1')?.size ?? 0} timers ${timers.map((t) => t.at - now).sort((x, y) => x - y).join(',')}`);
+  };
+  const queue = [...s.steps];
+  try {
+    for (let guard = 0; guard < 400; guard += 1) {
+      const next = Math.min(queue[0] ? start + queue[0].at : Number.POSITIVE_INFINITY, ...timers.map((t) => t.at));
+      if (next === Number.POSITIVE_INFINITY) break;
+      now = Math.max(now, next);
+      const due = timers.filter((t) => t.at <= now).sort((x, y) => x.at - y.at || x.order - y.order);
+      for (const t of due) timers.splice(timers.indexOf(t), 1);
+      const steps: Step[] = [];
+      while (queue[0] && start + queue[0].at <= now) steps.push(queue.shift() as Step);
+      if (s.tight) {
+        for (const t of due) { t.fn(); if (s.seed % 3 === 0) await Promise.resolve(); }
+        for (const step of steps) { act(step); for (let i = 0; i < Math.floor(step.mode * 5) * (s.seed % 4); i += 1) await Promise.resolve(); }
+        await settle();
+      } else {
+        for (const t of due) { t.fn(); await settle(); }
+        for (const step of steps) { act(step); await settle(); }
+      }
+    }
+    await settle();
+  } finally {
+    Date.now = realNow; globalThis.setTimeout = realSetTimeout; Math.random = realRandom;
+  }
+  const end = [trace.at(-1) ?? '', ...[...trace].map((l) => l).sort()];
+  return { trace, end, stats };
+}
+
+const unhandled: string[] = [];
+process.on('unhandledRejection', (error) => { unhandled.push(String(error)); });
+
+const [from = '0', to = '2000', mode = 'settled'] = process.argv.slice(2);
+const total: Record<string, number> = {};
+let different = 0; let mild = 0; let orderOnly = 0; let lines = 0; let leaked = 0;
+for (let seed = Number(from); seed < Number(to); seed += 1) {
+  const s = scenario(seed, mode === 'tight');
+  const before = unhandled.length;
+  const old = await run(createOld, s);
+  const middle = unhandled.length;
+  const fresh = await run(createNew, s);
+  if (unhandled.length - middle !== middle - before) { console.log('unhandled differs', seed); different += 1; }
+  for (const [k, v] of Object.entries(old.stats)) total[k] = (total[k] ?? 0) + v;
+  lines += old.trace.length;
+  if (!/counts 0 0 held 0 0 timers $/.test(old.trace.at(-1) ?? '')) { leaked += 1; if (process.env.SHOW && leaked < 3) console.log('notclean', seed, JSON.stringify(s), '\n' + old.trace.slice(-14).join('\n')); }
+  if (JSON.stringify(old.trace) !== JSON.stringify(fresh.trace)) {
+    if (JSON.stringify(old.end) === JSON.stringify(fresh.end)) { orderOnly += 1; if (process.env.SHOW) { const i = old.trace.findIndex((l, k) => l !== fresh.trace[k]); console.log(`order ${seed} line ${i}\n  old: ${old.trace.slice(Math.max(0, i - 2), i + 4).join('\n       ')}\n  new: ${fresh.trace.slice(Math.max(0, i - 2), i + 4).join('\n       ')}`); } continue; }
+    const calm = (list: string[]) => JSON.stringify(list.map((l) => l.replace(/ timers .*/, '')).filter((l) => !l.endsWith('"event: change\\ndata: \\n\\n"')).sort());
+    if (calm(old.trace) === calm(fresh.trace)) { mild += 1; continue; }
+    different += 1;
+    if (different <= 3) {
+      const i = old.trace.findIndex((l, k) => l !== fresh.trace[k]);
+      console.log(`seed ${seed} line ${i}\n  old: ${old.trace.slice(Math.max(0, i - 3), i + 4).join('\n       ')}\n  new: ${fresh.trace.slice(Math.max(0, i - 3), i + 4).join('\n       ')}`);
+    }
+  }
+}
+console.log(JSON.stringify({ mode, scenarios: Number(to) - Number(from), lines, different, orderOnly, mild, oldEndsNotClean: leaked, unhandled: unhandled.length, total }));
+process.exit(different ? 1 : 0);
