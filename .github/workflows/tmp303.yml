@@ -36,7 +36,7 @@ jobs:
       - run: |
           cp tmp303/m.test.ts apps/bff/src/tmp303.test.ts
       - run: |
-          cd apps/bff && for p in order http slow; do TAG=new PART=$p bun test ./src/tmp303.test.ts 2>&1 | grep -v "^$" || true; done
+          cd apps/bff && for p in sum; do TAG=new PART=slow bun test ./src/tmp303.test.ts 2>&1 | grep -v "^$" || true; done
   old:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -67,7 +67,9 @@ jobs:
       - run: |
           cp tmp303/m.test.ts apps/bff/src/tmp303.test.ts
       - run: |
-          cd apps/bff && for p in order http slow; do TAG=old PART=$p bun test ./src/tmp303.test.ts 2>&1 | grep -v "^$" || true; done
+          TAG=old bash tmp303/lock.sh
+      - run: |
+          cd apps/bff && for p in sum; do TAG=old PART=slow bun test ./src/tmp303.test.ts 2>&1 | grep -v "^$" || true; done
   mut:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -96,4 +98,4 @@ jobs:
       - run: |
           cp tmp303/m.test.ts apps/bff/src/tmp303.test.ts
       - run: |
-          bash tmp303/mut.sh
+          TAG=new bash tmp303/lock.sh

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, it } from 'bun:test';
+import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { sql } from 'kysely';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
@@ -41,7 +41,7 @@ async function slowBurst(count: number, seconds: number, pods = 1) {
 }
 if (process.env.PART === 'slow') {
   // 저마다 다른 사용자·풀이라 함께 돌려도 서로 기다리지 않는다
-  it('slow', () => Promise.all([slowBurst(20, 1.2), slowBurst(30, 0.6), slowBurst(60, 0.3), slowBurst(10, 1.2), slowBurst(10, 1.2, 2), slowBurst(5, 1.2, 2)]), 90_000);
+  if (process.env.SLOW) it('slow', () => Promise.all([slowBurst(20, 1.2), slowBurst(30, 0.6), slowBurst(60, 0.3), slowBurst(10, 1.2), slowBurst(10, 1.2, 2), slowBurst(5, 1.2, 2)]), 90_000);
 
   it('sum', async () => {
     // 줄에서 9초, 풀에서 4.5초, 다른 Pod의 잠금에서 9초, 문장 하나에 8초
@@ -63,7 +63,7 @@ if (process.env.PART === 'slow') {
     const second = store.create({ ...input(u), title: 'slow:8' }).then(() => `ok:${at() - start}`, (e) => `${msg(e)}:${at() - start}`);
     await Bun.sleep(8500);
     const h2 = hold(13.4);
-    const busy = Array.from({ length: 6 }, () => sql`select pg_sleep(4.5)`.execute(db).then(() => 0, () => 1));
+    const busy = Array.from({ length: 3 }, () => sql`select pg_sleep(4.7)`.execute(db).then(() => 0, () => 1));
     say('sum of waits(ms from request)', { first: await first, second: await second });
     await Promise.allSettled([h1, h2, ...busy]);
     const { rows } = await sql`select title from tasks where user_id = ${u}`.execute(await ownerDatabase());
@@ -174,4 +174,15 @@ if (process.env.PART === 'http') {
     say('http logs', lines.filter((l) => !l.includes('signup')).map((l) => l.slice(0, 200)));
     await db.destroy();
   }, 30_000);
+}
+
+if (process.env.PART === 'quota') {
+  for (let round = 0; round < 5; round += 1)
+    it(`Pod 둘이 함께 만들어도 쿼터를 넘지 않는다 ${round}`, async () => {
+      const u = await user();
+      const pods = [open(4), open(4)];
+      const r = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => new SqlTaskStore(pods[i % 2] as never, 3).create(input(u))));
+      await Promise.all(pods.map((db) => db.destroy()));
+      expect(r.filter((x) => x.status === 'fulfilled').length).toBe(3);
+    });
 }
