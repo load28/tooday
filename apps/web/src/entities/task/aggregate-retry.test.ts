@@ -328,6 +328,19 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     await data.dispose();
   });
 
+  it('화면을 떠나면 나가 있는 요청을 끊는다. 인사이트는 바로, 프로젝트 집계는 조회가 정리되는 5분 뒤다', async () => {
+    const { data, shown, save, answers } = await open({ stopsWhenAborted: false });
+    await save();
+    const request = answers.at(-1);
+    expect(request?.signal.aborted).toBe(false);
+    shown.leave();
+    await settle();
+    if (shown.status) expect(request?.signal.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(TASK_GC_MS + 1000);
+    expect(request?.signal.aborted).toBe(true);
+    await data.dispose();
+  });
+
   it.each([{ how: 'succeed' }, { how: 'fail' }] as const)(
     '읽는 중에 저장하고 세션을 끝내면, 그 읽기가 끝나도($how) 더 읽지 않는다',
     async ({ how }) => {
