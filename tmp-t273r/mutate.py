@@ -18,6 +18,7 @@ QC = 'client: new QueryClient() }'
 ALW = "client: new QueryClient({ defaultOptions: { mutations: { networkMode: 'always' } } }) }"
 IMP = ('import { type QueryClient,', 'import { onlineManager, type QueryClient,')
 M = [
+ ('대조: 바꾸지 않음', []),
  ('반만: 인증 클라이언트에만', [(F, A + ' ', ''), (AC, QC, ALW)]),
  ('반만: 업무 클라이언트에만', [(F, A + ' ', ''), (TC, QC, ALW)]),
  ('같은 뜻: 두 클라이언트의 기본값으로', [(F, A + ' ', ''), (AC, QC, ALW), (TC, QC, ALW)]),
@@ -42,6 +43,9 @@ M = [
  ('새 프로젝트 시트가 오류를 감춤', [(NP, '<FormSubmitError form={form} />', '')]),
  ('생성의 다시 시도를 뺌', [(RT, 'retryIdempotent(() => rpc.task.create.mutate(input, { signal }), { signal })', 'rpc.task.create.mutate(input, { signal })')]),
 ]
+import sys
+k, n = int(sys.argv[1]), int(sys.argv[2])
+M = M[k::n]
 root = os.getcwd(); base = os.path.dirname(root) + '/mut'; os.makedirs(base)
 def one(arg):
     i, (name, edits) = arg
@@ -52,13 +56,13 @@ def one(arg):
         if src.count(old) != 1: return name, None, [f'옛 문자열 {src.count(old)}개: {old}']
         os.unlink(p); open(p, 'w').write(src.replace(old, new))
     subprocess.run(['rm', '-rf', f'{d}/apps/web/src/review'], check=True)
-    r = subprocess.run('timeout 280 node_modules/.bin/vitest run', shell=True, cwd=f'{d}/apps/web', capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, 'NO_COLOR': '1'})
+    r = subprocess.run('timeout 100 node_modules/.bin/vitest run', shell=True, cwd=f'{d}/apps/web', capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, 'NO_COLOR': '1'})
     out = r.stdout + r.stderr
     marks = sorted({l.strip() for l in out.splitlines() if l.strip().startswith('FAIL')})
     tail = [l.strip() for l in out.splitlines() if l.strip().startswith(('Tests', 'Test Files', 'Errors'))]
     return name, r.returncode, tail + marks
 alive = []
-with ThreadPoolExecutor(3) as ex:
+with ThreadPoolExecutor(1) as ex:
     for name, code, lines in ex.map(one, enumerate(M)):
         print('MUT', '잡음' if code else '살음' if code == 0 else '오류', '|', name, flush=True)
         for l in lines[:8]: print('MUT     ', l[:190], flush=True)
