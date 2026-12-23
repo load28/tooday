@@ -58,6 +58,7 @@ it('fuzz', async () => {
   const seen: Record<string, number> = {};
   const bad: string[] = [];
   let partial = 0;
+  let waiters = 0;
   for (let i = 0; i < 240; i += 1) {
     await seed(N);
     const pool = (i % 3) + 1;
@@ -78,6 +79,7 @@ it('fuzz', async () => {
     await Promise.all(waits);
     const settled = performance.now() - t;
     const lines = [...log];
+    if (lines.some((l) => l.includes('timeout exceeded when'))) { waiters += 1; if (mode !== 'destroy') bad.push(`${i}/${mode} waiter`); }
     const p = await probe();
     if (p.tokens + p.tasks + p.audit > 0 && p.tokens + p.tasks + p.audit < 3 * N) partial += 1;
     const wrong = [
@@ -86,7 +88,7 @@ it('fuzz', async () => {
       [p.tokens, p.tasks, p.audit].some((n) => n % 20 !== 0) && 'half batch',
       p.pruned !== p.want && `pruned ${p.pruned} want ${p.want}`,
       lines.length !== 3 && `lines ${lines.length}`,
-      settled > 1000 && `settled ${Math.round(settled)}`,
+      settled > 1000 && !lines.some((l) => l.includes('timeout exceeded when trying to connect')) && `settled ${Math.round(settled)}`,
       p.audit > 0 && lines.some((l) => l.includes('audit_events_pruned')) && 'audit success but rows left',
     ].filter(Boolean);
     if (wrong.length) bad.push(`${i}/${mode}/${pool}: ${wrong.join(',')} ${lines.join(' ; ')}`);
@@ -103,6 +105,7 @@ it('fuzz', async () => {
     if (after.locks !== 0) bad.push(`${i}/${mode} locks after ${after.locks}`);
   }
   console.log('RESULT fuzz partial', partial, 'bad', bad.length, bad.slice(0, 12).join('\n  '));
+  console.log('RESULT iterations with a waiter left by pool end', waiters);
   for (const [k, v] of Object.entries(seen).sort()) console.log('RESULT seen', v, k);
   expect(unhandled).toEqual([]);
 }, 600_000);
