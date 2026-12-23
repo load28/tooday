@@ -79,8 +79,13 @@ const pending = (during: string) => async (open: () => Promise<Page>, w: World) 
   await tab.press('만들기');
   const opened = await until(tab, '새 문서', 'window.mark !== 1', 12_000).then(() => Date.now() - from, () => '열리지 않음');
   w.state.docDelayMs = 0; await Bun.sleep(2000);
+  let 다시눌러 = '-';
+  if (opened === '열리지 않음') {
+    다시눌러 = await (Number(await tab.evaluate(`Number(location.pathname === '/tasks/new')`)) ? tab.press('만들기') : link(tab, '프로젝트')).then(() => until(tab, '다시 열림', 'window.mark !== 1', 10_000)).then(() => '새로 열림', (e) => String(e).slice(0, 150));
+    await Bun.sleep(1500);
+  }
   const did = await tab.evaluate(`sessionStorage.getItem('did')`);
-  return { did, '새 문서까지(ms)': opened, 문서: w.docs.map(({ at, path, cut }) => `${at - from} ${path}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 지금: await tab.evaluate('[location.pathname, window.mark]'), 뒤계정의업무: await titles(other, w) };
+  return { did, 다시눌러, '새 문서까지(ms)': opened, 문서: w.docs.map(({ at, path, cut }) => `${at - from} ${path}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 지금: await tab.evaluate('[location.pathname, window.mark]'), 뒤계정의업무: await titles(other, w) };
 };
 
 const scenes: Record<string, (open: () => Promise<Page>, w: World) => Promise<object>> = {
