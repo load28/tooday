@@ -1,0 +1,152 @@
+import { afterAll, expect, it } from 'bun:test';
+import { sql } from 'kysely';
+import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+import { SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
+import { startAuditRetention } from '#bff/platform/db/audit-retention';
+import { lockedJobRunner, releaseJobLock, withJobLock } from '#bff/platform/db/job-lock';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
+
+const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
+const unhandled: unknown[] = [];
+process.on('unhandledRejection', (e) => unhandled.push(e));
+afterAll(() => console.log('RESULT unhandled', unhandled.length));
+const N = 600;
+const limits = { batchSize: 20, maxBatches: 100 };
+const open = (poolSize: number, app = `rv304`) =>
+  createPostgresDatabase({ url: `${pgAppTestUrl}?application_name=${app}`, poolSize, timeouts, logger: silentLogger });
+
+async function seed(n: number) {
+  await testDatabase();
+  const owner = await ownerDatabase();
+  const u = crypto.randomUUID();
+  await sql`insert into users (id, email, name, password_hash) values (${u}, ${`${u}@example.com`}, 'x', 'x')`.execute(owner);
+  await sql`insert into refresh_tokens (token_hash, user_id, session_id, expires_at, absolute_expires_at, session_created_at)
+    select 'h' || g, ${u}, gen_random_uuid(), now() - interval '1 day', now() - interval '1 day', now() from generate_series(1, ${n}::int) g`.execute(owner);
+  await sql`insert into tasks (id, user_id, title, date, start_at, duration_min, status, position, sync_seq, deleted_at)
+    select gen_random_uuid(), ${u}, 't', '2026-01-01', '09:00', 30, 'todo', 'b' || g, g, now() - interval '40 days' from generate_series(1, ${n}::int) g`.execute(owner);
+  await sql`insert into audit_events (id, event, user_id, occurred_at) select gen_random_uuid(), 'x', ${u}, now() - interval '2 years' from generate_series(1, ${n}::int) g`.execute(owner);
+}
+function jobs(db: ReturnType<typeof open>, log: string[]) {
+  const add = (level: string) => (m: string, f?: Record<string, unknown>) => void log.push(`${level}:${m}${f?.message ? `(${f.message})` : ''}`);
+  const logger = { info: add('info'), warn: add('warn'), error: add('error') };
+  const auth = { idleTtlMs: 1000, absoluteTtlMs: 1000, reuseGraceMs: 1000 };
+  return [
+    startRefreshTokenSweep({ logger, limits, runJob: lockedJobRunner(db, (c) => new SqlRefreshTokenStore({ db: c, ...auth })) }),
+    startTombstoneSweep({ logger, limits, runJob: lockedJobRunner(db, (c) => new SqlTombstonePruner(c)) }),
+    startAuditRetention({ logger, limits, runJob: lockedJobRunner(db, (c) => c) }),
+  ];
+}
+const probe = async () => {
+  const owner = await ownerDatabase();
+  const { rows } = await sql<Record<string, number>>`select
+    (select count(*)::int from pg_locks where locktype='advisory' and classid=7001 and database=(select oid from pg_database where datname=current_database())) as locks,
+    (select count(*)::int from pg_stat_activity where datname=current_database() and application_name='rv304') as sessions,
+    (select count(*)::int from pg_stat_activity where datname=current_database() and application_name='rv304' and state like 'idle in transaction%') as intx,
+    (select count(*)::int from refresh_tokens) as tokens, (select count(*)::int from tasks) as tasks, (select count(*)::int from audit_events) as audit,
+    (select sync_pruned_seq::int from users limit 1) as pruned,
+    (select coalesce(max(g),0)::int from generate_series(1,${N}::int) g where not exists (select from tasks where sync_seq=g)) as want`.execute(owner);
+  const [r] = rows;
+  if (!r) throw new Error('no row');
+  return r as { locks: number; sessions: number; intx: number; tokens: number; tasks: number; audit: number; pruned: number; want: number };
+};
+
+it('fuzz', async () => {
+  const seen: Record<string, number> = {};
+  const bad: string[] = [];
+  let partial = 0;
+  for (let i = 0; i < 240; i += 1) {
+    await seed(N);
+    const pool = (i % 3) + 1;
+    const mode = ['stop', 'cut', 'both', 'destroy'][i % 4] ?? 'stop';
+    const db = open(pool);
+    const log: string[] = [];
+    const running = jobs(db, log);
+    const waits = running.map((j) => j.runNow());
+    await Bun.sleep(Math.random() * 90);
+    const cut = async () => {
+      await sql`select pg_terminate_backend(pid) from pg_stat_activity where application_name='rv304' and datname=current_database()`.execute(await ownerDatabase());
+    };
+    if (mode === 'cut') await cut();
+    if (mode === 'both') { const c = cut(); await Bun.sleep(Math.random() * 3); for (const j of running) j.stop(); await c; }
+    if (mode === 'stop') for (const j of running) j.stop();
+    if (mode === 'destroy') { for (const j of running) j.stop(); await db.destroy(); }
+    const t = performance.now();
+    await Promise.all(waits);
+    const settled = performance.now() - t;
+    const lines = [...log];
+    const p = await probe();
+    if (p.tokens + p.tasks + p.audit > 0 && p.tokens + p.tasks + p.audit < 3 * N) partial += 1;
+    const wrong = [
+      p.locks !== 0 && mode !== 'cut' && mode !== 'both' && `locks ${p.locks}`,
+      p.intx !== 0 && `intx ${p.intx}`,
+      [p.tokens, p.tasks, p.audit].some((n) => n % 20 !== 0) && 'half batch',
+      p.pruned !== p.want && `pruned ${p.pruned} want ${p.want}`,
+      lines.length !== 3 && `lines ${lines.length}`,
+      settled > 1000 && `settled ${Math.round(settled)}`,
+      p.audit > 0 && lines.some((l) => l.includes('audit_events_pruned')) && 'audit success but rows left',
+    ].filter(Boolean);
+    if (wrong.length) bad.push(`${i}/${mode}/${pool}: ${wrong.join(',')} ${lines.join(' ; ')}`);
+    for (const l of lines) seen[`${mode} ${l}`] = (seen[`${mode} ${l}`] ?? 0) + 1;
+    for (const j of running) j.stop();
+    if (mode !== 'destroy') {
+      const { rows } = await sql<{ n: number }>`select 1 as n`.execute(db).catch(() => sql<{ n: number }>`select 1 as n`.execute(db));
+      if (rows[0]?.n !== 1) bad.push(`${i} pool unusable`);
+      const free = await withJobLock(db, 'audit-retention', async () => 1);
+      if (!free.ran) bad.push(`${i} lock still held`);
+      await db.destroy();
+    }
+    const after = await probe();
+    if (after.locks !== 0) bad.push(`${i}/${mode} locks after ${after.locks}`);
+  }
+  console.log('RESULT fuzz partial', partial, 'bad', bad.length, bad.slice(0, 12).join('\n  '));
+  for (const [k, v] of Object.entries(seen).sort()) console.log('RESULT seen', v, k);
+  expect(unhandled).toEqual([]);
+}, 600_000);
+
+it('pools: sweeps against requests', async () => {
+  for (const pool of [1, 2, 3]) {
+    await seed(N);
+    const db = open(pool);
+    await Promise.all(Array.from({ length: pool }, () => sql`select 1`.execute(db)));
+    const log: string[] = [];
+    const t = performance.now();
+    const running = jobs(db, log);
+    let done = false;
+    const all = Promise.all(running.map((j) => j.runNow())).then(() => { done = true; return Math.round(performance.now() - t); });
+    const waits: number[] = [];
+    let failed = 0;
+    while (!done) {
+      const s = performance.now();
+      await sql`select 1`.execute(db).then(() => waits.push(performance.now() - s), () => { failed += 1; });
+      await Bun.sleep(2);
+    }
+    console.log('RESULT pool', pool, 'sweeps ms', await all, 'requests', waits.length, 'failed', failed, 'max wait', Math.round(Math.max(...waits)), log.join(' ; '));
+    for (const j of running) j.stop();
+    await db.destroy();
+  }
+}, 120_000);
+
+it('unlock statement fails while the session lives', async () => {
+  await seed(1);
+  const db = open(2);
+  const flaky = (fail: () => boolean) => db.withPlugin({
+    transformQuery: ({ node }) => { if (fail()) throw new Error('unlock failed'); return node; },
+    transformResult: async ({ result }) => result,
+  });
+  for (const outcome of ['ok', 'fails']) {
+    let finished = false;
+    const first = await withJobLock(flaky(() => finished), 'left', async () => { finished = true; if (outcome === 'fails') throw new Error('job'); }).then(() => 'resolved', (e) => String(e.message));
+    const p = await probe();
+    const sameConn = await withJobLock(db, 'left', async () => 1);
+    const other = open(1, 'other');
+    const otherPod = await withJobLock(other, 'left', async () => 1);
+    await other.destroy();
+    console.log('RESULT unlock', outcome, first, 'locks', p.locks, 'same pool runs', sameConn.ran, 'other pod runs', otherPod.ran, 'locks after', (await probe()).locks);
+    await db.connection().execute(async (c) => { await releaseJobLock(c, 'left'); });
+  }
+  await db.destroy();
+}, 60_000);

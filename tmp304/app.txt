@@ -1,0 +1,108 @@
+import { it } from 'bun:test';
+import { sql } from 'kysely';
+import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+
+const label = process.env.LABEL;
+const only = process.env.ONLY?.split(',');
+const test = (name: string, run: () => Promise<void>) => { if (!only || only.includes(name)) it(name, run, 400_000); };
+const count = async (t: string) => Number((await sql<{ n: number }>`select count(*)::int n from ${sql.table(t)}`.execute(await ownerDatabase())).rows[0]?.n);
+const held = async () => {
+  const { rows } = await sql<{ n: number }>`select count(*)::int n from pg_locks where locktype='advisory' and granted and classid=7001 and database=(select oid from pg_database where datname=current_database())`.execute(await ownerDatabase());
+  return rows[0]?.n ?? 0;
+};
+function start() {
+  const child = Bun.spawn([process.execPath, '--no-env-file', 'src/index.ts'], {
+    env: { NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_PORT: '0', BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl },
+    stdout: 'pipe', stderr: 'pipe',
+  });
+  const lines: string[] = [];
+  const read = async (s: ReadableStream<Uint8Array>) => {
+    let buf = '';
+    for await (const chunk of s.pipeThrough(new TextDecoderStream())) {
+      buf += chunk;
+      const parts = buf.split('\n');
+      buf = parts.pop() ?? '';
+      for (const p of parts) { const r = JSON.parse(p); lines.push(`${r.level}:${r.message}${r.field_message ? `(${r.field_message})` : ''}${r.deleted !== undefined ? `[${r.deleted}]` : ''}`); }
+    }
+  };
+  const reading = Promise.all([read(child.stdout), read(child.stderr)]);
+  return { child, lines, reading };
+}
+const until = async (ok: () => boolean | Promise<boolean>) => { while (!(await ok())) await Bun.sleep(5); };
+async function term(app: ReturnType<typeof start>, waitMs = 40_000) {
+  const t = performance.now();
+  app.child.kill('SIGTERM');
+  const code = await Promise.race([app.child.exited, Bun.sleep(waitMs).then(() => `still running after ${waitMs}ms`)]);
+  const took = Math.round(performance.now() - t);
+  app.child.kill('SIGKILL');
+  await app.child.exited;
+  await app.reading;
+  return `exit=${code} took=${took}ms`;
+}
+async function audit(rows: number, sleep: number) {
+  await testDatabase();
+  const owner = await ownerDatabase();
+  await owner.connection().execute(async (c) => {
+    await sql`set statement_timeout = 0`.execute(c);
+    await sql`insert into audit_events (id, event, user_id, occurred_at) select gen_random_uuid(), 'x', gen_random_uuid(), now() - interval '2 years' from generate_series(1, ${rows}::int) g`.execute(c);
+    await sql`create or replace function tmp_slow() returns trigger language plpgsql as $$ begin perform pg_catalog.pg_sleep(${sql.lit(sleep)}); return null; end $$`.execute(c);
+    if (sleep > 0) await sql`create trigger tmp_slow after delete on audit_events for each statement execute function tmp_slow()`.execute(c);
+    await sql`set statement_timeout = 10000`.execute(c);
+  });
+}
+const jobLines = (lines: string[]) => lines.filter((l) => /prune|swept|sweep|error|warn/.test(l)).join(' | ');
+const clean = async () => { await sql`drop function if exists tmp_slow() cascade`.execute(await ownerDatabase()); };
+
+test('idle', async () => {
+  await audit(0, 0);
+  const app = start();
+  await until(() => app.lines.some((l) => l.includes('audit_events_pruned')) && app.lines.some((l) => l.includes('server_started')));
+  await Bun.sleep(300);
+  console.log(`RESULT ${label} idle ${await term(app)} ${jobLines(app.lines)}`);
+  await clean();
+});
+test('sleep4', async () => {
+  await audit(60_000, 4);
+  const app = start();
+  await until(async () => (await held()) > 0);
+  await Bun.sleep(700);
+  console.log(`RESULT ${label} sleep4 ${await term(app)} left=${await count('audit_events')} ${jobLines(app.lines)}`);
+  await clean();
+});
+test('sleep20', async () => {
+  await audit(15_000, 20);
+  const app = start();
+  await until(async () => (await held()) > 0);
+  await Bun.sleep(700);
+  console.log(`RESULT ${label} sleep20 ${await term(app)} left=${await count('audit_events')} ${jobLines(app.lines)}`);
+  await clean();
+});
+test('frequent', async () => {
+  await audit(400_000, 0);
+  const left: number[] = [];
+  let finished = false;
+  while (!finished && left.length < 40) {
+    const app = start();
+    await until(async () => (await held()) > 0 || app.lines.some((l) => l.includes('audit_events_pruned')));
+    await Bun.sleep(150);
+    await term(app);
+    finished = app.lines.some((l) => l.includes('audit_events_pruned'));
+    left.push(await count('audit_events'));
+  }
+  console.log(`RESULT ${label} frequent boots=${left.length} finished=${finished} left=${left.join(',')}`);
+  await clean();
+});
+test('overlap', async () => {
+  await audit(60_000, 1);
+  const a = start();
+  await until(async () => (await held()) > 0);
+  const b = start();
+  await until(() => b.lines.some((l) => l.includes('server_started')));
+  await Bun.sleep(500);
+  const stopped = await term(a);
+  const atStop = await count('audit_events');
+  await Bun.sleep(4_000);
+  console.log(`RESULT ${label} overlap A ${stopped} left=${atStop} after4s=${await count('audit_events')} A: ${jobLines(a.lines)} B: ${jobLines(b.lines)}`);
+  await term(b);
+  await clean();
+});
