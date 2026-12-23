@@ -20,7 +20,7 @@ const kinds = (c: C[]) => c.map((x) => x.kind + (x.aborted ? '(끊긴 뒤)' : ''
 it('probe', async () => {
   const rej: string[] = []; process.on('unhandledRejection', (e) => rej.push(String(e)));
   { const { transport, calls } = hand(); const d = createTaskServerCache('u1', transport); const a = how(d.preload(week)), b = how(d.preload({ kind: 'projects' })); await flush();
-    calls.find((c) => c.kind === 'projects')?.no(); await flush(); const mid = st(d); const mb = b.s; calls.find((c) => c.kind === 'range')?.ok(); await flush();
+    calls.find((c) => c.kind === 'projects')?.no(); await flush(); const mid = st(d); const mb = b.s; calls.find((c) => c.kind === 'range')?.ok(); await flush(); const z = kinds(calls), zs = st(d); for (const c of calls) c.ok(); await flush(); out(`A0 범위만 답했을 때 [${zs}] 요청 ${z}`);
     out(`A 프로젝트 요청이 실패한 뒤 범위가 옴: 실패 직후 [${mid}] 목록 ${mb} → 오늘 ${a.s} [${st(d)}] 요청 ${kinds(calls)}`);
     const n = calls.length; const again = how(d.preload({ kind: 'projects' })); await flush(); for (const c of calls.slice(n)) c.ok(); await flush(); out(`A2 다시 목록 ${again.s} [${st(d)}] 요청 ${kinds(calls)}`);
     const e = how(d.commands.createProject({ id: 'p9', name: '새', color: 'blue' } as never)); await flush(); out(`A3 만들기 ${e.s} [${st(d)}]`); await d.dispose(); }

@@ -46,6 +46,8 @@ async function run(seed: number, steps: number, trace: boolean) {
   let openedAt = 0, readyNow = false;
   const nameAt = (x: Row, at: number) => x.names.filter((n) => n < at).length - 1;
   data.projects.on('status:change', ({ status }) => { log(`projects ${status}`); if (status === 'loading') openedAt = tick; if (status === 'ready') readyNow = true; });
+  const again = data.projects.reload.bind(data.projects); let reloading = false;
+  (data.projects as { reload: () => Promise<void> }).reload = () => { if (!reloading) { reloading = true; openedAt = tick; log('reload'); } const p = again(); const end = () => { reloading = false; }; void p.then(end, end); return p; };
   const seen = () => {
     if (data.projects.status !== 'ready' || !readyNow) return; readyNow = false;
     for (const x of ps.values()) {

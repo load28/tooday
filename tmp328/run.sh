@@ -13,6 +13,6 @@ chrome) ap $2; python3 - <<'Q'
 p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1
 open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await Bun.sleep(Number(await Bun.file('/tmp/slow').text())); return work(); }, signal)"))
 Q
-(cd apps/web && NODE_ENV=production bun run build 2>&1 | tail -2); timeout 560 bun --no-install tmp328/${5:-chrome}.ts $2 app.tooday.test api.tooday.test $3 ${4:-} ;;
+(cd apps/web && NODE_ENV=production bun run build 2>&1 | tail -2); timeout 560 bun --no-install tmp328/${5:-chrome}.ts $2 $([ "$3" = same ] && echo localhost localhost leave || echo app.tooday.test api.tooday.test $3) ${4:-} ;;
 esac
 exit 0

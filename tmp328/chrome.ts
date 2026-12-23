@@ -4,6 +4,7 @@ const repo = join(import.meta.dir, '..');
 const [arm = '', webHost = 'localhost', apiHost = 'localhost', what = 'all', levels = '0,1000,2000,2500,3000,4000,6000'] = process.argv.slice(2);
 const web = `http://${webHost}:3000`, api = `http://${apiHost}:3002`;
 const out = (x: string) => console.log(`## [${arm} ${webHost === apiHost ? '같은 호스트' : '다른 호스트'}] ${x}`);
+const faults = new Set<string>();
 const holds = new Map<string, Promise<void>>();
 let log: { n: string; at: number; took: number; status: number }[] = [];
 let rtt = 0, open = 0, most = 0;
@@ -19,6 +20,7 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   await Bun.sleep(rtt / 2);
   const r = await fetch(`http://localhost:3012${u.pathname}${u.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' ? undefined : await req.arrayBuffer(), redirect: 'manual', signal: req.signal, decompress: false } as RequestInit).catch(() => undefined);
   if (n.startsWith('sync') || u.pathname.includes('events')) { log.push({ n: 'SSE', at, took: 0, status: r?.status ?? 0 }); return r ? new Response(r.body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors }); }
+  if (count && [...faults].some((x) => n.startsWith(x))) { await Bun.sleep(rtt); leave(); log.push({ n, at, took: 0, status: 503 }); return Response.json({ error: { message: 'x', code: -32603, data: { code: 'SERVICE_UNAVAILABLE', httpStatus: 503 } } }, { status: 503, headers: cors }); }
   const body = r ? await r.arrayBuffer() : null;
   await holds.get(n); await Bun.sleep(rtt / 2); leave();
   if (count) log.push({ n, at, took: Math.round(performance.now() - at), status: r?.status ?? 0 });
@@ -89,6 +91,25 @@ if (what === 'all' || what === 'open') {
     for (const p of projects.slice(0, n)) { await go('/projects/$projectId', { projectId: p.id }); await Bun.sleep(150); }
     await go('/tasks/$taskId', { taskId: away.id }); const took = await until('먼 업무', 6000);
     const during = most; release(); out(`SSE 1 + 델타 1 + 프로젝트 ${n}이 답을 못 받는 동안 업무 상세: ${took < 0 ? '6초 안에 안 열림' : `${took}ms`} (함께 열린 요청 ${during}), 풀린 뒤 ${await until('먼 업무', 6000)}ms`);
+  }
+}
+if (what === 'leave') {
+  const press = (label: string) => page.evaluate(`(() => { const b = [...document.querySelectorAll('button')].filter((x) => x.innerText.trim() === '${label}').at(-1); if (!b) return '없음'; b.click(); return '누름'; })()`);
+  const bad = async () => JSON.stringify((await page.read()).errors.map((e) => e.slice(0, 80)));
+  { await fresh(); log = []; await page.open(`${web}/today`); const t = await until('오늘 업무'); const x = await text(); await Bun.sleep(800); out(`문서로 오늘: ${t}ms, 프로젝트 이름 ${x.includes('앱0')}, 요청 ${said()}, 오류 ${await bad()}`); }
+  for (const how of ['로그아웃', '계정 바꾸기']) {
+    await fresh(); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(500); log = []; const release = hold('task.snapshot(range)');
+    await go('/today'); await Bun.sleep(300); await go('/settings'); await until('로그아웃'); const first = said(); log = []; const pressed = await press('로그아웃'); const t = await until('가입하기'); const n = said(); 
+    if (how === '계정 바꾸기') { const user = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' }; await page.evaluate(`fetch('${api}/trpc/auth.signup', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify(user)}) }).then((r) => r.status)`); await go('/today'); await Bun.sleep(300); }
+    release(); await Bun.sleep(1500); out(`범위를 받는 중에 ${how}(${pressed}): 로그인 화면 ${t}ms, 누르기 전 ${first || '답 온 것 없음'}, 누른 뒤 ${n}, 풀린 뒤 ${said()}, 화면 ${(await text()).slice(0, 80)}, 오류 ${await bad()}`);
+  }
+  for (const stuck of ['멈춤', '503', '모두 503']) {
+    const { projects, away } = await fresh(); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(500); log = [];
+    const release = stuck === '멈춤' ? hold('task.snapshot(range)') : () => faults.clear(); if (stuck === '503') faults.add('task.snapshot(range)'); if (stuck === '모두 503') faults.add('task.');
+    const t: string[] = []; const see = async (name: string, to: string, params: object, want: string | RegExp) => { await go(to, params); const ms = await until(want, 3000); t.push(`${name} ${ms < 0 ? `안 열림(${(await text()).slice(0, 30)})` : `${ms}ms`}`); };
+    await go('/today'); await Bun.sleep(400); t.push(`오늘 ${(await text()).includes('Something went wrong') ? '오류' : '기다림'}`);
+    await see('목록', '/projects', {}, '앱3'); await see('새 업무', '/tasks/new', {}, '앱3'); await see('인사이트', '/insights', {}, /인사이트.*(완료|업무)/); await see('프로젝트 상세', '/projects/$projectId', { projectId: projects[0]!.id }, '먼 업무'); await see('업무 상세', '/tasks/$taskId', { taskId: away.id }, '먼 업무');
+    const n = said(); release(); await go('/settings'); await until('로그아웃'); await see('풀린 뒤 오늘', '/today', {}, '오늘 업무'); await see('풀린 뒤 목록', '/projects', {}, '앱3'); out(`오늘의 범위가 ${stuck}: ${t.join(', ')} | 요청 ${n} | 오류 ${await bad()}`);
   }
 }
 if (what === 'all' || what === 'tabs' || what === 'profiles') {
