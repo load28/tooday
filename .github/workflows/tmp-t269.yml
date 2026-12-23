@@ -1,0 +1,78 @@
+name: tmp T269
+on:
+  push:
+    branches: [claude/project-thread-dbfvqg]
+permissions:
+  contents: read
+jobs:
+  old:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - name: old code, pinned tests
+        run: |
+          set -o pipefail
+          git checkout -q 0fa3357d0ec270cf96530d8abe98dbc32479dd3d -- packages/shared/src apps/web/src/features/auth
+          git diff --stat origin/main 0fa3357d0ec270cf96530d8abe98dbc32479dd3d
+          (cd apps/web && bunx vitest run src/features/auth/settings-security.test.tsx) 2>&1 | tail -60
+          (cd packages/shared && bun test src) 2>&1 | tail -30
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - run: rm -r apps/web/src/features/auth/tmp-* tmp-t269
+      - if: always()
+        run: bunx biome check apps packages 2>&1 | tail -60
+      - if: always()
+        run: bunx turbo run typecheck 2>&1 | grep -E "error|Tasks|Failed" | head -40
+      - if: always()
+        run: bun run lint:deps 2>&1 | tail -15
+      - if: always()
+        name: new code
+        run: bunx turbo run test --filter='!@tooday/bff' 2>&1 | grep -vE "✓|\(pass\)" | tail -80
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - name: compare
+        working-directory: apps/web
+        env:
+          CMP_COUNT: '80'
+          CMP_SEED: ${{ matrix.shard }}000
+          CMP_AFTER_LEAVE: ${{ matrix.shard == 5 && '1' || '' }}
+        run: bunx vitest run src/features/auth/tmp-compare.test.tsx 2>&1 | cut -c1-900 | tail -60
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - run: python3 tmp-t269/mutate.py ${{ matrix.shard }} 8
