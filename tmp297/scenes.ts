@@ -66,7 +66,7 @@ const who = (page: Page, { api }: World) => page.evaluate(`fetch('${api}/trpc/au
 const until = (page: Page, label: string, expression: string, ms = 60_000) => waitFor(async () => { if (!(await page.evaluate(expression))) throw new Error(`기다림: ${label} ${JSON.stringify(await page.evaluate('[location.pathname, document.body.innerText.slice(0,120)]'))}`); }, ms);
 const link = (page: Page, label: string) => waitFor(() => page.evaluate(`{ const a = [...document.querySelectorAll('a, button')].find((e) => e.textContent.trim().includes('${label}')); if (!a) throw new Error('${label} 없음'); a.click(); }`));
 
-const pending = (during: (tab: Page) => Promise<unknown>) => async (open: () => Promise<Page>, w: World) => {
+const pending = (during: string) => async (open: () => Promise<Page>, w: World) => {
   const other = await open(); await other.open(`${w.webOrigin}/login`); await call(other, w, 'auth.signup', newUser('first'));
   const tab = await open(); await tab.open(`${w.webOrigin}/today`); await until(tab, '오늘', `document.body.innerText.includes('인사이트')`);
   await link(tab, '프로젝트'); await Bun.sleep(800); await link(tab, '오늘'); await Bun.sleep(500);
@@ -75,13 +75,12 @@ const pending = (during: (tab: Page) => Promise<unknown>) => async (open: () => 
   await tab.evaluate('window.mark = 1');
   await call(other, w, 'auth.signup', newUser('second'));
   w.docs.length = 0; w.state.docDelayMs = 6000; const from = Date.now();
-  await tab.press('만들기'); await Bun.sleep(2000);
-  const did = await during(tab).then(() => '했음', (e) => String(e).slice(0, 200));
-  await Bun.sleep(300);
-  const 그사이 = await tab.evaluate('[location.pathname, window.mark]');
+  await tab.evaluate(`sessionStorage.setItem('did', '못함'); setTimeout(() => { ${during}; setTimeout(() => sessionStorage.setItem('did', JSON.stringify([window.mark, location.pathname])), 300); }, 2000)`);
+  await tab.press('만들기');
   const opened = await until(tab, '새 문서', 'window.mark !== 1', 12_000).then(() => Date.now() - from, () => '열리지 않음');
   w.state.docDelayMs = 0; await Bun.sleep(2000);
-  return { did, 그사이, '새 문서까지(ms)': opened, 문서: w.docs.map(({ at, path, cut }) => `${at - from} ${path}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 지금: await tab.evaluate('[location.pathname, window.mark]'), 뒤계정의업무: await titles(other, w) };
+  const did = await tab.evaluate(`sessionStorage.getItem('did')`);
+  return { did, '새 문서까지(ms)': opened, 문서: w.docs.map(({ at, path, cut }) => `${at - from} ${path}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 지금: await tab.evaluate('[location.pathname, window.mark]'), 뒤계정의업무: await titles(other, w) };
 };
 
 const scenes: Record<string, (open: () => Promise<Page>, w: World) => Promise<object>> = {
@@ -141,9 +140,9 @@ const scenes: Record<string, (open: () => Promise<Page>, w: World) => Promise<ob
     }
     return out;
   },
-  여는중_앱안에서옮김: pending((tab) => tab.evaluate(`{ const a = document.createElement('a'); history.pushState({}, '', '/projects'); window.dispatchEvent(new PopStateEvent('popstate', { state: {} })); }`)),
-  여는중_뒤로: pending((tab) => tab.evaluate('history.back()')),
-  여는중_멈춤: pending((tab) => tab.evaluate('window.stop()')),
+  여는중_앱안에서옮김: pending(`history.pushState({}, '', '/projects'); window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))`),
+  여는중_뒤로: pending('history.back()'),
+  여는중_멈춤: pending('window.stop()'),
   async 모든기기(open, w) {
     const second = newUser('second');
     const other = await open(); await other.open(`${w.webOrigin}/login`); await call(other, w, 'auth.signup', newUser('first'));
