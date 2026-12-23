@@ -59,6 +59,7 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
     if (r.backwards) note(`${version} 값이 뒤로 감`, label);
     if (r.unreportedShown) note(`${version} 알린 변경보다 옛 결과를 보임`, label);
     if (r.most > 1) note(`${version} 한 집계에 산 요청이 둘 이상`, label);
+    if ([r.insights, r.summary, r.other].some((value) => value !== undefined && value !== r.seq)) add(`${version} 끝에 옛 값`);
     add(`${version} 요청`, r.sent);
     add(`${version} 오류로 보인 표본`, r.errorSamples);
     add(`${version} 옛 값으로 보인 표본`, r.staleSamples);
@@ -68,8 +69,11 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
   const { main, draft, new: now } = results;
   if (process.env.CMP_ONE) for (const version of ALL) console.log(version, JSON.stringify(results[version]));
   for (const [name, r] of [['draft', draft], ['new', now]] as const) {
-    const wrong = (x: any) => x.insights !== x.seq || x.summary !== x.seq || x.other !== x.seq;
-    if (wrong(r) !== wrong(main)) note(`${name} 마지막 값의 맞고 틀림이 main과 다름(${wrong(r) ? '틀려짐' : '맞아짐'})`, label);
+    const old = (x: any) => [x.insights, x.summary, x.other].some((value) => value !== undefined && value !== x.seq);
+    const empty = (x: any) => [x.insights, x.summary, x.other].includes(undefined);
+    if (old(r)) note(`${name} 끝에 옛 값으로 남음`, label);
+    if (empty(r) !== empty(main)) note(`${name} 처음 읽기가 실패해 빈 채 끝남이 main과 다름(${empty(r) ? '이쪽만 빔' : 'main만 빔'})`, label);
+    if (r.afterDispose > main.afterDispose) note(`${name} 세션을 끝낸 뒤 요청이 main보다 많음`, label);
     if (r.unreportedShown > main.unreportedShown) note(`${name} 옛 결과를 main보다 더 보임`, label);
     if (r.backwards > main.backwards) note(`${name} 값이 main보다 더 뒤로 감`, label);
   }
@@ -89,7 +93,7 @@ const report = () => {
   const lines = [...totals].sort().map(([key, value]) => `${key}: ${value}`);
   for (const [key, list] of samples) if (!key.startsWith('draft')) for (const text of list) lines.push(`  예 [${key}] ${text}`);
   lines.push(`가장 늦어진 것 ${JSON.stringify(worst)}`, `요청이 가장 늘어난 것 ${JSON.stringify(worstSent)}`);
-  writeFileSync('/tmp/report.txt', lines.join('\n'));
+  writeFileSync(`/tmp/report-${MODE}-${PART}.txt`, lines.join('\n'));
 };
 
 it.runIf(MODE === 'short')('짧은 전수', { timeout: 3_000_000 }, async () => {

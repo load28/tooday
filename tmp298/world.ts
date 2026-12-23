@@ -44,6 +44,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
     let disposed = false;
     const live = new Map<string, number>();
     const aggregate = (key: string, signal: AbortSignal) => {
+      if (signal.aborted) return Promise.reject<number>(signal.reason);
       stats.sent++;
       stats.sentAt.push(Date.now());
       if (disposed) stats.afterDispose++;
