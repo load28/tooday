@@ -56,6 +56,7 @@ describe('withJobLock (T059, PostgreSQL)', () => {
       }),
     ).rejects.toThrow('boom');
     expect(await withJobLock(podB, 'test-job-2', async () => 'ok')).toEqual({ ran: true, value: 'ok' });
+    expect(await withJobLock(podA, 'test-job-2', async () => 'again')).toEqual({ ran: true, value: 'again' });
   });
 
   it('연결이 하나뿐인 풀에서도 작업을 끝낸다 (T288)', async () => {
@@ -81,12 +82,12 @@ describe('withJobLock (T059, PostgreSQL)', () => {
     expect(rows).toEqual([{ answer: 1 }]);
   });
 
-  it('잠금을 쥔 연결이 끊기면 작업도 멈춰, 다른 Pod와 겹치지 않는다 (T288)', async () => {
+  it('잠금을 쥔 연결이 끊기면 작업도 끊긴 까닭으로 멈춰, 다른 Pod와 겹치지 않는다 (T288)', async () => {
     const steps: string[] = [];
     const cut = rejectionOf(
       withJobLock(podA, 'cut-job', async (conn) => {
         for (const seconds of [0, 2, 0]) {
-          await sql`select pg_sleep(${seconds})`.execute(conn);
+          await conn.transaction().execute((tx) => sql`select pg_sleep(${seconds})`.execute(tx));
           steps.push('A');
         }
       }),
@@ -100,7 +101,7 @@ describe('withJobLock (T059, PostgreSQL)', () => {
     const takeOver = () => withJobLock(podB, 'cut-job', async () => steps.push('B'));
     while (!(await takeOver()).ran) await Bun.sleep(5);
 
-    expect(await cut).toBeInstanceOf(Error);
+    expect(await cut).toMatchObject({ code: '57P01', message: 'terminating connection due to administrator command' });
     expect(steps).toEqual(['A', 'B']);
   });
 

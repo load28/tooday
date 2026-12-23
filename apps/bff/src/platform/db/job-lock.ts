@@ -35,11 +35,15 @@ export function withJobLock<T>(
 ): Promise<JobLockResult<T>> {
   return db.connection().execute(async (conn) => {
     if (!(await tryJobLock(conn, name))) return { ran: false } as const;
+    let value: T;
     try {
-      return { ran: true, value: await work(conn) } as const;
-    } finally {
-      await releaseJobLock(conn, name);
+      value = await work(conn);
+    } catch (error) {
+      await releaseJobLock(conn, name).catch(() => {});
+      throw error;
     }
+    await releaseJobLock(conn, name);
+    return { ran: true, value } as const;
   });
 }
 

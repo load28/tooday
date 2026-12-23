@@ -133,6 +133,25 @@ describe('startPeriodicJob', () => {
     expect(lines).toEqual([{ level: 'error', message: 'job_failed', fields: { message: 'job stopped before it finished' } }]);
   });
 
+  it('멈추면 주기가 와도 새로 돌지 않는다 (T288)', async () => {
+    let runs = 0;
+    const job = startPeriodicJob({
+      name: 'job',
+      intervalMs: 1,
+      logger: silentLogger,
+      failureEvent: 'job_failed',
+      runJob: runWithoutLock(undefined),
+      work: async () => {
+        runs += 1;
+      },
+    });
+    while (runs < 2) await Bun.sleep(1);
+    job.stop();
+    const runsWhenStopped = runs;
+    await Bun.sleep(20);
+    expect(runs).toBe(runsWhenStopped);
+  });
+
   it('실행 래퍼에 작업 이름을 넘긴다', async () => {
     const { logger } = recordingLogger();
     const names: string[] = [];
