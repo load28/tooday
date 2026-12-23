@@ -3,6 +3,7 @@ import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { RefreshTokenStore, RotateOptions, UserStore } from '#bff/modules/auth/ports';
+import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { testConfig } from '#bff/platform/config/testing';
 import { testDatabase } from '#bff/platform/db/testing';
 import { testRedis } from '#bff/platform/redis/testing';
@@ -18,7 +19,7 @@ const ACTORS = ['same', 'same', 'sameThenNext', 'sameThenNext', 'otherKey', 'noK
 const ENDS = ['logout', 'logoutAll', 'password', 'delete'];
 const nap = (ms: number) => (ms < 0.5 ? Promise.resolve() : Bun.sleep(ms));
 
-for (const backend of ['memory', 'redis', 'sql'] as const) it(backend, async () => {
+for (const backend of (process.env.ONLY ?? 'memory,redis,sql').split(',')) it(backend, async () => {
   const db = backend === 'sql' ? await testDatabase() : null;
   const redis = backend === 'redis' ? await testRedis() : null;
   const tally: Record<string, number> = {}; const bad: string[] = [];
@@ -58,7 +59,7 @@ for (const backend of ['memory', 'redis', 'sql'] as const) it(backend, async () 
     let slow = false;
     const users = new Proxy(inner, { get: (t, p) => p === 'getSessionCutoff' ? (id: string) => (slow ? cutoff(id) : t.getSessionCutoff(id)) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as Function).bind(t) : Reflect.get(t, p) }) as UserStore;
     const { lines, logger } = recordingLogger();
-    const app = testApp({ config, ...memoryStores(config), users, userReader: inner as never, refreshTokens, logger });
+    const app = testApp({ config, ...memoryStores(config), users, userReader: db ? new SqlUserReader(db) : (inner as never), refreshTokens, logger });
     const post = async (p: string, input: object, token?: string) => {
       const res = await app.request(`/trpc/${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': 'native', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(input) });
       const body = await res.json(); return { status: res.status, cleared: res.headers.getSetCookie().length > 0, data: body.result?.data };
