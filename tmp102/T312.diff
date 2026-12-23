@@ -539,10 +539,10 @@ index 1d770e3..437c87c 100644
 +export { SqlTombstonePruner } from '#bff/modules/task/adapters/sql/tombstones';
 diff --git a/apps/bff/src/modules/task/adapters/sql/create-row.ts b/apps/bff/src/modules/task/adapters/sql/create-row.ts
 new file mode 100644
-index 0000000..6283e8c
+index 0000000..39ccb9a
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/sql/create-row.ts
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +import type { Transaction } from 'kysely';
 +import { assertReplayable } from '#bff/modules/task/create-replay';
 +import type { RequestDatabase } from '#bff/platform/db/postgres';
@@ -589,6 +589,7 @@ index 0000000..6283e8c
 +}
 +
 +interface NewRowColumns {
++  id: string;
 +  user_id: string;
 +  position: string;
 +  sync_seq: number;
@@ -602,7 +603,7 @@ index 0000000..6283e8c
 +  id: string | undefined;
 +  quota: number;
 +  find(trx: Transaction<DatabaseSchema>, id: string): Promise<(Row & { user_id: string; deleted_at: Date | null }) | undefined>;
-+  insert(trx: Transaction<DatabaseSchema>, columns: NewRowColumns & { id: string }): Promise<Row | undefined>;
++  insert(trx: Transaction<DatabaseSchema>, columns: NewRowColumns): Promise<Row | undefined>;
 +}
 +
 +export function createRow<Row>(
@@ -1139,3 +1140,81 @@ index 20c0a63..8e40423 100644
  | 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
  
  핵심 성질:
+diff --git a/docs/tasks/T312-sql-stores-by-topic.md b/docs/tasks/T312-sql-stores-by-topic.md
+new file mode 100644
+index 0000000..7c5628c
+--- /dev/null
++++ b/docs/tasks/T312-sql-stores-by-topic.md
+@@ -0,0 +1,63 @@
++# T312 — 업무의 SQL 저장소를 하는 일마다 나눈다
++
++- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: -
++
++## 배경
++
++`apps/bff/src/modules/task/adapters/sql.ts`는 530줄이고 클래스 여섯이 있다. 프로젝트의 읽기와 쓰기, 업무의 읽기와 쓰기, 동기화 읽기, 삭제 표식 정리다. 하나를 고치려면 나머지를 지나가야 한다.
++
++**행을 만드는 순서도 두 번 적혀 있다.** `SqlProjectStore.create`와 `SqlTaskStore.create`는 사용자 잠금, 같은 id의 재시도 확인, 쿼터, 마지막 자리, 순번 발급, 넣기, 겹친 id의 거절을 같은 순서로 한다. 이 순서는 규칙이다. 재시도를 쿼터보다 먼저 봐야 상한에 닿은 사용자의 재시도가 거절되지 않고, 순번은 새 행을 넣을 때만 받는다. T066, T276, T281을 고칠 때마다 두 곳을 같이 고쳤다.
++
++## 작업 내용
++
++목적 하나: 업무의 SQL 저장소를 주제마다 한 파일로 나누고, 행을 만드는 순서를 한 곳에 적는다.
++
++| 파일 | 하는 일 | 줄 |
++| --- | --- | --- |
++| `sql/tasks.ts` | 업무의 열, 읽기, 쓰기 | 248 |
++| `sql/projects.ts` | 프로젝트의 열, 읽기, 쓰기 | 87 |
++| `sql/create-row.ts` | 행을 만드는 순서(재시도, 쿼터, 자리, 순번) | 87 |
++| `sql/sync-reader.ts` | 한 스냅샷에서 읽기(스냅샷, 델타) | 79 |
++| `sql/tombstones.ts` | 삭제 표식 정리 | 59 |
++| `sql.ts` | 밖에 내보내는 이름 다섯 | 4 |
++
++- **밖에서 부르는 경로는 그대로다.** `index.ts`와 테스트는 한 줄도 바뀌지 않는다. `platform/config.ts`와 `platform/config/`의 짜임과 같다(T279).
++- **`createRow`는 표마다 다른 둘(`find`, `insert`)만 받는다.** 나머지 순서는 고를 수 없다.
++- 있던 주석은 옮긴 코드와 함께 둔다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 옮기기만 하고 `create` 둘을 그대로 두기 | 두 파일로 떨어지면 같은 순서라는 것을 더 알기 어렵다 |
++| `sql.ts`를 없애고 부르는 곳을 모두 고치기 | 여섯 파일이 함께 바뀌는데 얻는 것이 없다 |
++| 표 이름으로 갈라지는 저장소 하나로 합치기 | 열과 값이 달라 타입이 느슨해진다 |
++| 제품이 부르지 않는 메서드 함께 빼기 | 포트와 메모리 저장소까지 바뀐다. 따로 한다 |
++
++## 바뀌는 동작
++
++없다. PostgreSQL에 가는 문장도 하나만 다르다. 프로젝트를 넣는 문장이 `id`만 돌려받던 것을 이름, 색, 순번까지 돌려받는다.
++
++같은 일 49가지(만들기, 재시도, 남의 id, 쿼터, 고치기, 지우기, 스냅샷 다섯, 델타 넷, 집계, 정리)를 전후의 저장소에 시키고, 보낸 문장과 값과 답을 한 줄씩 적어 견줬다. 410줄 가운데 다른 것은 이 문장이 나온 네 줄이다. 넣는 문장의 열은 순서가 달라져 이름으로 맞춰 견줬다.
++
++## 완료 기준
++
++- [ ] 있던 테스트를 고치지 않고 통과한다
++- [ ] 같은 일을 시켰을 때 문장의 순서와 결과가 전과 같다
++- [ ] typecheck / test / lint:deps / biome
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++>
++> **사용자**(2026-12-23): 덧붙임도 개선하자 브랸치 지우는것 빼고
++>
++> **사용자**(2026-12-23): 회차에 4개를 수향하도록하고 3,4번같은 내용도 골고르 포함시키도록하자 지금은 너무 편향됨
++
++## 작업 로그
++
++- 2026-12-24: 시안을 만들고 전후의 문장을 견줬다. 실행 [51458370155](https://github.com/load28/tooday/actions/runs/51458370155).
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index 32a9f3c..ab2bf30 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -329,3 +329,4 @@
+ | T306 | [읽기는 서로 기다리지 않는다](T306-reads-do-not-wait-in-line.md) | 높음 | ✅ 완료 |
+ | T307 | [세션은 필요한 요청에서만 확인한다](T307-session-check-where-needed.md) | 높음 | ✅ 완료 |
+ | T308 | [공통 계약의 task.ts를 주제마다 나눈다](T308-shared-contract-files.md) | 중간 | ✅ 완료 |
++| T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | 🚧 진행중 |
