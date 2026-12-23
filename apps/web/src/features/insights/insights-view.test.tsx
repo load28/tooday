@@ -10,6 +10,7 @@ import {
 } from '@/features/insights/insights.fixtures';
 import { InsightsView, type InsightsViewProps } from '@/features/insights/insights-view';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
+import { ProgressBar } from '@/shared/ui';
 
 function renderView(overrides: Partial<InsightsViewProps> = {}) {
   const props: InsightsViewProps = {
@@ -139,6 +140,29 @@ describe('InsightsView', () => {
     expect(screen.getByRole('img', { name: /^금요일 완료율 31%|^금 완료율 31%/ })).toBeTruthy();
     expect(screen.getAllByRole('img', { name: /계획 \d+개 중 \d+개 완료/ })).toHaveLength(28);
     expect(screen.getByRole('img', { name: '새벽 일정 없음' })).toBeTruthy();
+  });
+
+  it('진단이 짚은 시간대와 요일의 막대만 강조색이다', () => {
+    const { container } = render(<ProgressBar value={1} tone="danger" />);
+    const emphasis = container.firstElementChild?.firstElementChild?.className;
+    renderView({
+      data: {
+        ...sufficientFixture,
+        insights: [
+          {
+            kind: 'weakTime',
+            severity: 'warning',
+            params: { bucket: 'evening', rate: 0.18, overallRate: 0.62, bestBucket: 'morning' },
+          },
+          { kind: 'weakWeekday', severity: 'warning', params: { weekday: 4, rate: 0.31, overallRate: 0.62 } },
+        ],
+      },
+    });
+
+    const emphasized = screen
+      .getAllByRole('img')
+      .filter((row) => [...row.querySelectorAll('div')].some((bar) => bar.className === emphasis));
+    expect(emphasized.map((row) => row.firstElementChild?.textContent)).toEqual(['저녁', '금']);
   });
 
   it('7일 창이면 일별 막대가 7개다', () => {
