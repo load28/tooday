@@ -270,8 +270,9 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 | 로그 | 의미 |
 | --- | --- |
-| `audit_events_pruned` (info, `deleted`) | 보존 기간이 지난 감사 기록을 지웠다. `deleted`는 지운 행 수다. 지운 것이 없으면 찍지 않는다 |
-| `audit_events_prune_failed` (error, `message`) | 지우다 실패했다. 하루 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다. 이 줄이 이어지면 기록이 보존 기간보다 오래 남는다. 알리는 경보는 없다 |
+| `audit_events_pruned` (info, `deleted`) | 보존 기간이 지난 감사 기록을 모두 지웠다. `deleted`는 지운 행 수이고, 지울 것이 없었으면 0이다. 아래 "감사 기록 정리 경보"가 이 줄을 센다. T259 전 이미지는 지운 것이 있을 때만 찍는다 |
+| `audit_events_prune_unfinished` (info, `deleted`) | 한 번에 지울 수 있는 만큼(5,000행씩 100번) 지웠고 남은 행이 있을 수 있다. 다음 번에 이어서 지운다. 경보는 이 줄을 끝난 것으로 세지 않는다(T259) |
+| `audit_events_prune_failed` (error, `message`) | 지우다 실패했다. 하루 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다. 이 줄이 이어지면 기록이 보존 기간보다 오래 남고, 사흘이 지나면 아래 "감사 기록 정리 경보"가 울린다 |
 
 웹이 화면을 준비하다 실패했을 때의 로그(T243). BFF 스트림이 아니라 웹 스트림(`tooday.<Pod 이름>.web`)에 있다:
 
@@ -365,7 +366,7 @@ bun scripts/owner-command.ts audit-events <USER_ID>
 - 행은 DB의 변경이 커밋됐다는 뜻이다. 요청이 성공했다거나 Redis의 세션까지 지워졌다는 뜻은 아니다.
 - 로그인, 리프레시 재사용, 전체 폐기(2.2)는 `users`를 바꾸지 않으므로 여기 없다. 로그에서 찾는다.
 - `request_id`는 형식이 맞으면 클라이언트가 보낸 값을 그대로 쓴다. 유일하다는 보장이 없으니 시각과 함께 본다.
-- 보존 기간은 1년이다. 앱의 Pod마다 켜질 때와 그 뒤 하루에 한 번 지난 행을 지운다(T248). 앱이 켜져 있어도 하루쯤 더 남을 수 있고, 앱이 꺼져 있거나 지우기가 실패하는 동안은 계속 남는다.
+- 보존 기간은 1년이다. 앱의 Pod마다 켜질 때와 그 뒤 하루에 한 번 지난 행을 지운다(T248). 앱이 켜져 있어도 하루쯤 더 남을 수 있고, 앱이 꺼져 있거나 지우기가 실패하는 동안은 계속 남는다. 사흘 동안 끝나지 않으면 메일로 알린다(아래 "감사 기록 정리 경보").
 - 지운 행은 RDS 자동 백업에 7일 더 남는다. 손으로 만든 스냅샷과 DB를 지울 때 만든 마지막 스냅샷에는 그 스냅샷을 지울 때까지 남는다.
 - 앱의 DB 계정은 이 표에 넣고, 1년이 지난 행을 지우는 함수를 부를 수만 있다. 읽거나 고치거나 1년이 지나지 않은 행을 지울 수 없다(T253, T248). 앱의 비밀이 샜다면 1년 안의 행은 있던 그대로 믿을 수 있지만 거짓 행이 더해졌을 수 있다. 소유자의 비밀이 샜다면 행을 고치고 지울 수 있으므로 이 표도 그대로 믿지 않는다.
 
@@ -375,3 +376,27 @@ bun scripts/owner-command.ts audit-events <USER_ID>
 - 여러 사용자에게 동시에 나왔다 → 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
 - 한 IP에서 `auth_login_failed`가 몰린다 → 크리덴셜 스터핑이다. 레이트 리밋이 막는지(`rate_limited`) 확인하고, 필요하면 인프라(WAF)에서 차단한다.
 - `session_cutoff_cache_error`(warn, 분당 1회로 제한)가 5분 넘게 이어진다 → Redis가 느리거나 멈춘 상태다. 인증 요청마다 최대 250ms가 더해지고 `sessions_valid_after` DB 조회가 늘어난다. Redis 상태와 DB 부하를 확인하고, 복구가 늦어지면 Redis를 재시작하거나 교체한다. `session_cutoff_cache_write_gave_up`(error)이 나왔다면 그 사용자의 옛 토큰이 최대 30초 남을 수 있으니, 필요하면 2.1로 세션을 다시 폐기한다.
+
+### 감사 기록 정리 경보 (T259)
+
+메일의 제목에 `tooday-production-audit-retention-overdue`가 있으면 이 경보다. UTC 날짜로 사흘을 꽉 채우는 동안 정리가 한 번도 끝나지 않았다는 뜻이다. 마지막으로 끝난 날이 1일이면 5일 0시(UTC, 한국 시각 오전 9시) 무렵에 울린다.
+급한 침해 신호는 아니다. 고칠 때까지 1년이 지난 감사 기록이 더 남는다. 메일은 울릴 때 한 통뿐이고, 고칠 때까지 다시 오지 않는다.
+
+Logs Insights에서 최근 7일을 본다.
+
+```
+fields @timestamp, message, deleted, field_message
+| filter @logStream like /^tooday\.bff-.+\.bff$/ and message like /^audit_events_prune/
+| sort @timestamp desc
+```
+
+| 최근 사흘에 보이는 줄 | 뜻 | 할 일 |
+| --- | --- | --- |
+| `audit_events_prune_failed` | 돌았지만 실패했다 | `field_message`의 DB 오류를 고친다 |
+| `audit_events_prune_unfinished` | 지울 것이 한 번에 지우는 양보다 많다 | `deleted`가 날마다 최대(500,000)면 `apps/bff/src/platform/db/audit-retention.ts`의 배치 수를 올린다 |
+| 아무것도 없고 BFF의 다른 줄은 있다 | 정리가 돌지 않았거나, T259 전 이미지로 되돌렸다 | 배포된 이미지의 커밋을 본다. T259가 든 이미지면 아래처럼 다시 띄운다 |
+| BFF의 줄이 하나도 없다 | 앱이 꺼져 있거나 로그가 모이지 않는다 | Pod가 떠 있으면 [배포 문서의 "수집이 멈췄을 때"](../operations/deployment.md#수집이-멈췄을-때)를 따른다. 정리는 됐을 수 있다 |
+| `audit_events_pruned` | 이미 다시 끝났거나, 경보가 이 줄을 세지 못한다 | 오늘 처음 나왔으면 기다린다. 날마다 있는데 울렸으면 `deploy/terraform/alarms.tf`의 지표 필터를 본다 |
+
+- 고친 뒤 바로 돌려 보려면 `kubectl rollout restart -n tooday deployment/bff`를 한다. Pod가 켜질 때 한 번 돈다. `audit_events_pruned`가 나오면 된 것이다.
+- 풀렸다는 메일은 다시 끝난 날이 지난 뒤(다음 날 0시 UTC 무렵)에 온다. 경보는 다 지난 날만 센다.
