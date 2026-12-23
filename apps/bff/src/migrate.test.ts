@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { sql } from 'kysely';
 import pg from 'pg';
+import { ensureAppLogin } from '#bff/platform/db/app-login';
 import { APP_LOGINS } from '#bff/platform/db/app-login-accounts';
 import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
@@ -98,11 +99,11 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
     }
   });
 
-  it.each([-1, 200])('앱이 지금 쓰지 않는 계정의 연결 한도도 맞춘다: 전에는 %d', async (before) => {
+  it.each([-1, 200])('쓰지 않는 계정은 연결 한도만 맞추고 막힌 로그인은 열지 않는다: 전에는 %d', async (before) => {
     const db = await ownerDatabase();
     const appUrl = new URL(pgTestUrl);
     appUrl.username = APP_LOGINS[0];
-    await sql`create role ${sql.id(APP_LOGINS[1])} login connection limit ${sql.lit(before)}`.execute(db);
+    await sql`create role ${sql.id(APP_LOGINS[1])} nologin connection limit ${sql.lit(before)}`.execute(db);
     try {
       const { exitCode } = await runMigrate({
         NODE_ENV: 'test',
@@ -112,11 +113,44 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
 
       expect(exitCode).toBe(0);
       const { rows } = await sql`
-        select rolname, rolconnlimit from pg_roles where rolname in (${sql.join(APP_LOGINS)}) order by rolname
+        select rolname, rolconnlimit, rolcanlogin from pg_roles where rolname in (${sql.join(APP_LOGINS)}) order by rolname
       `.execute(db);
-      expect(rows).toEqual(APP_LOGINS.map((rolname) => ({ rolname, rolconnlimit: 150 })));
+      expect(rows).toEqual([
+        { rolname: APP_LOGINS[0], rolconnlimit: 150, rolcanlogin: true },
+        { rolname: APP_LOGINS[1], rolconnlimit: 150, rolcanlogin: false },
+      ]);
     } finally {
       for (const user of APP_LOGINS) await sql`drop role if exists ${sql.id(user)}`.execute(db);
+    }
+  });
+
+  it('한도가 이미 맞는 계정은 건드리지 않아, 그 계정이 자기 변경을 쥐고 있어도 끝난다', async () => {
+    const db = await ownerDatabase();
+    const [used, unused] = APP_LOGINS;
+    const appUrl = new URL(pgTestUrl);
+    appUrl.username = used;
+    const unusedUrl = new URL(pgTestUrl);
+    unusedUrl.username = unused;
+    await ensureAppLogin(db, { user: unused, password: decodeURIComponent(unusedUrl.password) });
+    const holder = new pg.Client({ connectionString: unusedUrl.toString() });
+    try {
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query(`alter role ${unused} password 'held'`);
+
+      const { exitCode } = await runMigrate({
+        NODE_ENV: 'test',
+        DATABASE_URL: pgTestUrl,
+        APP_DATABASE_URL: appUrl.toString(),
+      });
+
+      expect(exitCode).toBe(0);
+    } finally {
+      await holder.end();
+      for (const user of APP_LOGINS) {
+        await sql`select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = ${user}`.execute(db);
+        await sql`drop role if exists ${sql.id(user)}`.execute(db);
+      }
     }
   });
 

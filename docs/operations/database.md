@@ -20,9 +20,10 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | 두 계정이 가득 차도 소유자의 자리가 남는다 | 2 × 한도 + Job 1 + 운영 여유 10 ≤ max_connections × 0.8 | 311 ≤ 320 | `scripts/ci/check-database-connection-capacity.ts`(`db_instance_class`의 기본값) |
 
 - **max_connections 약 400은 계산한 값이다.** RDS의 기본값은 [`DBInstanceClassMemory / 9531392`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이고, 이 메모리는 표시된 크기보다 작다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB에 189, 8GiB에 823이다. 4GiB는 그 사이를 메모리로 나눠 약 400으로 본다.
-- **진짜 값은 Job의 로그 `app_login_ready`에 있다.** `connectionLimit × 2 + 11`이 `maxConnections × 0.8`보다 크면 한도를 낮추거나 인스턴스를 키운다. CI는 tfvars나 `-var`로 바꾼 인스턴스를 보지 않으므로, 인스턴스를 바꾼 뒤에도 이 줄을 본다. CI의 표에 없는 인스턴스는 이 값을 표에 적는다.
+- **진짜 값은 Job의 로그 `app_login_ready`에 있다.** `connectionLimit × 2 + 11`이 `maxConnections × 0.8`보다 크면 한도를 낮추거나 인스턴스를 키운다. 인스턴스를 바꾼 뒤에도 이 줄을 본다. CI의 표에 없는 인스턴스는 이 값을 표에 적는다.
+- **CI가 보지 않는 것이 둘이다.** tfvars나 `-var`로 바꾼 인스턴스와, 컨테이너의 `env`로 덮은 풀 크기다. 풀 크기는 ConfigMap(`bff-config`)에서만 바꾼다.
 - **한도를 낮춰도 이미 열린 연결은 끊기지 않는다.** 새 연결만 거절된다.
-- 배포 중에 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod 열다섯까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
+- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod 열다섯까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
 - 한도는 로그인을 마친 연결만 센다. 비밀번호 없이 연결만 열어 두는 것은 막지 못한다([런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때").
 - 로컬 클러스터와 테스트의 PostgreSQL은 `max_connections`가 100이라 한도가 뜻이 없다.
 

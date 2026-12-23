@@ -42,7 +42,7 @@ PostgreSQL은 계정마다 동시 연결 수를 제한한다. [CREATE ROLE](http
 ### 한도 150의 근거
 
 - **위쪽.** 2 × 150 + Job 1 + 운영 여유 10 = 311. `db.t4g.medium`의 `max_connections`를 약 400으로 보면 80%인 320 안이다. 한도는 154까지 올릴 수 있다.
-- **약 400의 근거.** RDS 기본값은 [`LEAST({DBInstanceClassMemory/9531392}, 5000)`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이다. 4GiB를 그대로 넣으면 450이지만, 이 메모리는 "memory reserved for the operating system and RDS management processes"를 뺀 값이다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB(1 ACU)에 189, 8GiB(4 ACU)에 823이다. 그 사이를 메모리로 나누면 4GiB는 400이고, 2GiB의 두 배로 낮게 잡아도 378이다.
+- **약 400의 근거.** RDS 기본값은 [`LEAST({DBInstanceClassMemory/9531392}, 5000)`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이다. 4GiB를 그대로 넣으면 450이지만, 이 메모리는 "memory reserved for the operating system and RDS management processes"를 뺀 값이다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB(1 ACU)에 189, 8GiB(4 ACU)에 823이다. 그 사이를 메모리로 나누면 4GiB는 400이고, 2GiB의 두 배로 낮게 잡아도 378이다. AWS 문서는 아니지만, RDS for PostgreSQL 17.10의 `db.t3.medium`(4GiB)에서 [잰 값](https://dev.classmethod.jp/articles/rds-postgresql-max-connections-instance-class/)은 402다. 계산과 맞는지 보려고 적은 것이고 근거로 쓰지 않는다.
 - **예약 자리를 빼도 남는다.** `superuser_reserved_connections`의 기본값은 [3](https://www.postgresql.org/docs/16/runtime-config-connection.html)이다. RDS가 `rds_superuser` 몫으로 두던 자리의 기본값은 [2](https://aws.amazon.com/premiumsupport/knowledge-center/rds-postgresql-error-connection-slots/)이고, 16부터는 `reserved_connections`가 그 자리를 맡는다. 378에서 5와 300을 빼도 73이 남는다. RDS 자신의 연결 수는 문서에 없다.
 - **아래쪽.** HPA 최대 10 + `maxSurge` 1, 풀 10이면 110이다. 끝나 가는 옛 Pod 넷까지 풀이 모두 차도 된다. 옛 Pod 열이 풀을 채운 채 겹치면(210) 넘는다. 그때는 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
 
@@ -67,14 +67,29 @@ CI에서 앱 계정의 한도를 6으로 낮추고 켠 BFF에 요청을 보냈�
 | 계정의 자리를 다른 연결이 모두 쥔 동안 `/ready` | 503. 풀리면 다시 켜지 않아도 200 |
 | 그동안 새로 뜨는 Pod | `process_fatal_error`에 같은 문구를 남기고 1로 끝난다 |
 
+### 한도에 닿은 것이 우리 Pod인지 가르기
+
+배포가 아니어도 정상으로 한도에 닿을 수 있다. 노드를 비우면 여러 Pod가 한꺼번에 끝나 가고, 노드가 갑자기 사라지면 서버가 그 세션을 약 60초 더 센다([T178](T178-server-side-dead-connection-detection.md)). 그래서 런북은 막기 전에 Pod를 센다. Pod 하나가 10개까지만 여므로, 열넷 이하로 2분이 지났는데도 150이 차 있으면 우리 Pod가 연 것이 아니다. DB에 붙지 않고 판단할 수 있다.
+
+`pg_stat_activity`의 `client_addr`로도 가를 수 있다. 로컬 PostgreSQL 16에서 주소 둘로 붙어 쟀다.
+
+| 보는 계정 | 결과 |
+| --- | --- |
+| `pg_monitor`가 있는 소유자(RDS의 `rds_superuser`가 [가진다](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.View.html)) | 주소마다 연결 수가 나온다 |
+| `pg_monitor`가 없는 다른 계정 | 연결 수는 나오고 주소는 비어 있다 |
+| 한도에 닿은 계정 자신 | 붙지 못한다 |
+
+EKS의 Pod는 VPC 안으로 자기 IP를 [그대로 쓰므로](https://docs.aws.amazon.com/eks/latest/userguide/external-snat.html) 주소로 Pod를 찾을 수 있다. 런북에는 넣지 않았다. 운영에서 이것을 보는 정해 둔 명령이 없고, T257은 소유자로 SQL을 직접 치지 않기로 했다. 명령을 더하는 것은 따로 할 일이다.
+
 ### 변이
 
-모두 바꾸지 않은 상태가 통과한 실행이다. 40개 가운데 39개를 잡았다. BFF 쪽은 CI 임시 커밋(실행 51213677313, 51214326044), 검사 스크립트 쪽은 로컬에서 쟀다.
+모두 바꾸지 않은 상태가 통과한 실행이다. 42개 가운데 41개를 잡았다. BFF 쪽은 CI 임시 커밋(실행 51213677313, 51214326044, RUN3), 검사 스크립트 쪽은 로컬에서 쟀다.
 
 | 바꿈 | 결과 |
 | --- | --- |
 | 걸기: 걸지 않기, 새 계정에만, -1로, 1 작게 | 잡힘 |
 | 쓰지 않는 계정: 빼기, 한도가 없는 것만 맞추기, 첫 계정만 맞추기 | 잡힘. "한도가 없는 것만"은 처음에 살아남아 한도가 200이던 계정을 테스트에 더했다 |
+| 쓰지 않는 계정: 막아 둔 로그인을 다시 열기, 한도가 이미 맞아도 다시 쓰기 | 잡힘. 둘 다 리뷰가 찾았다 |
 | 로그: 한도 빼기, 서버 값 대신 한도 남기기 | 잡힘 |
 | 상수: 한도를 109, 110, 140, 155로, 계정을 하나 더 | 잡힘 |
 | 앱의 몫 검사: `maxSurge` 빼기, 풀 크기 빼기, 같을 때 실패, 이름을 보지 않기, 둘이면 첫째 쓰기, 실패해도 0으로 끝내기 | 잡힘 |
@@ -102,6 +117,7 @@ Job이 앱보다 먼저 돌고, 도는 옛 Pod의 연결은 끊기지 않는다.
 ## 완료 기준
 
 - [x] 새 계정, 한도가 없거나 다르던 계정, 앱이 쓰지 않는 계정이 모두 150이 되고, 계정은 자기 한도를 못 바꾼다
+- [x] 막아 둔 계정은 Job 뒤에도 막혀 있고, 한도가 이미 맞는 계정은 건드리지 않는다
 - [x] `app_login_ready`에 한도와 서버의 `max_connections`가 있다
 - [x] Pod 최대 수, `maxSurge`, 풀 크기, 한도, 인스턴스 가운데 하나만 바꿔 식이 깨지면 CI가 실패하고, 지금 값은 통과한다
 - [x] 변이를 실측하고 임시 커밋을 되돌린다(PR의 CI 결과는 PR에서 확인한다)
@@ -123,6 +139,17 @@ Job이 앱보다 먼저 돌고, 도는 옛 Pod의 연결은 끊기지 않는다.
 
 > **Claude(개발)**: 설계의 방향과 한도 150에 동의합니다. 쓰지 않는 계정에도 한도를 걸고, 인스턴스 크기를 보는 검사를 더합니다.
 
+> **Claude(코디네이터, 리뷰와 아키텍처 대조 전달)**: #280(T265) 리뷰와 설계 대조 결과를 전합니다. 한도를 거는 코드와 150은 맞고, 설계와 달라진 두 점에는 아키텍처도 동의했습니다. [중략]
+>
+> - R1(필수, 아키텍처 제안과 같음): block-app-login으로 막아 둔 계정이 마이그레이션 Job 뒤에도 막혀 있는지 테스트로 고정합니다. 지금은 다시 열리는 변이가 살아남습니다.
+> - R2(필수): 런북이 배포 중이 아닌데 한도에 닿으면 샌 것으로 보고 계정부터 막으라고 합니다. 노드를 비우거나 노드가 사라져도 닿을 수 있어, 곧 풀릴 일이 앱 전체 중단이 될 수 있습니다. 막기 전에 연결의 출처를 확인해 우리 Pod인지 가르는 순서로 고치는 방향을 권합니다. 실제로 가를 수 있는 근거(pg_stat_activity의 client_addr 등)를 로컬에서 확인해 주세요. 더 나은 방법이 있으면 근거와 함께 이견을 주세요.
+> - S1(제안): 한도가 이미 맞는 계정은 건너뛴다는 조건도 테스트로 고정합니다.
+> - S2(제안): db.t3.medium에서 잰 402를 근거에 더합니다. 블로그 값이므로, 넣는다면 AWS 문서가 아니라고 적고 계산의 근거로는 쓰지 않습니다. 빼도 됩니다.
+> - S3(제안): 컨테이너 env로 덮은 풀 크기는 CI가 보지 못한다고 database.md에 적습니다. [중략]
+
+> **Claude(개발)**: 다섯에 모두 동의합니다. R2는 `client_addr` 대신 Pod를 세어 가릅니다. DB에 붙지 않고 되고, 운영에서 주소를 보는 정해 둔 명령이 없기 때문입니다.
+
 ## 작업 로그
 
 - 2026-12-23: AWS와 PostgreSQL 문서로 한도의 근거를 확인하고, 로컬 PostgreSQL 16과 CI에서 동작을 재고, 구현, 테스트, 문서를 작성했다. 작업 환경에는 `node_modules`가 없어 CI 임시 커밋으로 타입 검사, Biome, BFF 테스트와 변이를 재고 되돌렸다.
+- 2026-12-23: 리뷰와 아키텍처 대조를 반영했다. 막아 둔 계정과 이미 맞는 계정을 테스트로 고정하고, 런북이 막기 전에 우리 Pod인지 가르게 고쳤다.

@@ -71,8 +71,18 @@ BFF 로그 `trpc_internal_error`(요청)와 `process_fatal_error`(새로 뜨는 
 
 | 문구 | 뜻 | 할 일 |
 | --- | --- | --- |
-| `too many connections for role "tooday_app_1"` | 그 계정이 한도(150)를 다 썼다. 소유자는 붙는다 | 배포 중이면 옛 Pod가 끝나기를 기다린다. 아니면 샌 것으로 보고 위 "앱의 DB 계정이 샜을 때"를 한다. 앱이 쓰는 계정이면 `block-app-login`부터 한다 |
+| `too many connections for role "tooday_app_1"` | 그 계정이 한도(150)를 다 썼다. 소유자는 붙는다 | **계정을 막기 전에** 아래 순서로 우리 Pod가 쓴 것인지 가른다. 곧 풀릴 일에 앱이 쓰는 계정을 막으면 앱이 모두 멈춘다 |
 | `sorry, too many clients already`, `remaining connection slots are reserved …` | 서버의 자리가 다 찼다. **앱 계정을 막아도 풀리지 않을 수 있다** | 소유자 명령을 다시 돌려 본다. 계속 안 되면 아래 "가"로 DB로 가는 길을 막고 "나"로 재부팅한 뒤, 연결을 열던 Pod나 노드를 찾아 없애고 apply로 길을 연다. 그동안 앱도 멈춘다 |
+
+계정의 한도에 닿았을 때의 순서다. Pod 하나는 연결을 10개까지만 열어, 열넷까지는 150개를 채울 수 없다.
+
+1. Pod를 센다. 끝나 가는 것도 함께 센다.
+   ```sh
+   kubectl get pods -n tooday -l app.kubernetes.io/name=bff --field-selector=status.phase=Running -o wide
+   ```
+   열다섯 이상이면 배포나 노드 비우기로 옛 Pod가 겹친 것이다. 끝나기를 기다린다.
+2. 열넷 이하면 2분 뒤에 다시 센다. 갑자기 사라진 노드의 연결은 서버가 약 60초 뒤에 끊는다. `kubectl get nodes`에서 `NotReady`인 노드의 Pod는 이때부터 세지 않는다.
+3. 그래도 열넷 이하인데 같은 문구가 새로 찍히면 샌 것으로 본다. 위 "앱의 DB 계정이 샜을 때"를 한다. 앱이 쓰는 계정이면 `block-app-login`부터 한다.
 
 - 한도는 로그인을 마친 연결만 센다. 로그인하지 않고 연결만 열어 둔 것은 비밀번호 없이도 할 수 있고, 서버가 1분 뒤 끊어도 다시 열 수 있다.
 - 실제 RDS에서는 확인하지 못했다.

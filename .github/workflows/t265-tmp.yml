@@ -1,0 +1,33 @@
+name: T265 tmp
+on:
+  push:
+    branches: [claude/t265-app-login-connection-limit-i9p6yl]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  bff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres -d tooday_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx biome check apps/bff/src
+      - working-directory: apps/bff
+        run: python3 t265probe/mut.py
