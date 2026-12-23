@@ -157,7 +157,7 @@ describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
 });
 
 describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', ({ watch }) => {
-  async function open() {
+  async function open({ stopsWhenAborted = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
     const server = { done: 0 };
     const answers: { succeed(): void; fail(): void; signal: AbortSignal }[] = [];
@@ -165,7 +165,7 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
       const seen = server.done;
       return new Promise<number>((resolve, reject) => {
         answers.push({ succeed: () => resolve(seen), fail: () => reject(new Error('503')), signal });
-        signal.addEventListener('abort', () => reject(signal.reason));
+        if (stopsWhenAborted) signal.addEventListener('abort', () => reject(signal.reason));
       });
     });
     transport.summaries = async (signal) => ({ projects: [{ ...project, totalCount: 9, doneCount: await read(signal) }] });
@@ -199,6 +199,7 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     expect(answers.at(-1)?.signal.aborted).toBe(false);
     await answer();
     expect(read).toHaveBeenCalledTimes(2);
+    expect(shown.count()).toBe(0);
     await answer();
     expect(shown.count()).toBe(5);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -278,4 +279,34 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     expect(back.count()).toBe(3);
     await data.dispose();
   });
+
+  it('떠난 읽기가 끊기지 않고 남아 있어도, 돌아온 화면은 뒤의 저장을 바로 읽는다', async () => {
+    const { data, read, shown, save, answer } = await open({ stopsWhenAborted: false });
+    await save();
+    shown.leave();
+    await settle();
+    const back = watch(data);
+    await settle();
+    await answer();
+    read.mockClear();
+    await save();
+    expect(read).toHaveBeenCalledTimes(1);
+    await answer();
+    expect(back.count()).toBe(2);
+    await data.dispose();
+  });
+
+  it.each([{ how: 'succeed' }, { how: 'fail' }] as const)(
+    '읽는 중에 저장하고 세션을 끝내면, 그 읽기가 끝나도($how) 더 읽지 않는다',
+    async ({ how }) => {
+      const { data, read, save, answer } = await open({ stopsWhenAborted: false });
+      await save();
+      await save();
+      const ending = data.dispose();
+      await answer(how);
+      await ending;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -64,7 +64,7 @@ function setup() {
     for (let next = pending.shift(); next; next = pending.shift()) await next.answer();
   };
 
-  return { watch, change, pending, answerAll };
+  return { reads, request, watch, change, pending, answerAll };
 }
 
 it('한 기간을 읽는 중에 바뀌어도 읽지 않던 다른 기간은 바로 다시 읽는다', async () => {
@@ -75,6 +75,23 @@ it('한 기간을 읽는 중에 바뀌어도 읽지 않던 다른 기간은 바�
   await settle();
   await change();
   expect(pending.map(({ period }) => period)).toEqual(['28일', '7일']);
+  await answerAll();
+  expect([week.shown(), month.shown()]).toEqual([1, 1]);
+});
+
+it('두 기간을 함께 읽는 중에 바뀌면, 하나가 끝나도 다른 읽기를 끊지 않고 저마다 한 번씩 더 읽는다', async () => {
+  const { watch, change, pending, answerAll } = setup();
+  const week = watch('7일');
+  const month = watch('28일');
+  await settle();
+  await change();
+  await pending.shift()?.answer();
+  expect(pending.map(({ period, signal }) => [period, signal.aborted])).toEqual([
+    ['28일', false],
+    ['7일', false],
+  ]);
+  await pending.shift()?.answer();
+  expect(pending.map(({ period }) => period)).toEqual(['7일', '28일']);
   await answerAll();
   expect([week.shown(), month.shown()]).toEqual([1, 1]);
 });
@@ -109,6 +126,33 @@ it('떠난 화면의 읽기가 답 없이 남아 있어도 돌아온 화면은 �
   expect(back.shown()).toBe(3);
   await unanswered?.answer();
   expect(pending).toEqual([]);
+});
+
+it.each([{ how: 'answer' }, { how: 'fail' }] as const)(
+  '읽는 중에 바뀌고 화면을 떠나면 그 읽기가 끝나도($how) 더 읽지 않고, 돌아오면 읽는다',
+  async ({ how }) => {
+    const { watch, change, pending, answerAll } = setup();
+    const left = watch('7일');
+    await answerAll();
+    await change();
+    await change();
+    left.leave();
+    await pending.shift()?.[how]();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(pending).toEqual([]);
+    const back = watch('7일');
+    await answerAll();
+    expect(back.shown()).toBe(2);
+  },
+);
+
+it.each([{ how: 'answer' }, { how: 'fail' }] as const)('취소된 읽기는 요청이 어떻게 끝나든($how) 취소로 끝난다', async ({ how }) => {
+  const { reads, request, pending } = setup();
+  const abort = new AbortController();
+  const reading = reads.read(['aggregate', '7일'], abort.signal, () => request('7일', abort.signal));
+  abort.abort();
+  void pending[0]?.[how]();
+  await expect(reading).rejects.toBe(abort.signal.reason);
 });
 
 it('처음 읽는 중에 바뀌면 그 읽기가 실패해도 오류를 보이지 않고 한 번 더 읽는다', async () => {
