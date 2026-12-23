@@ -30,7 +30,7 @@
 | 시크릿 | 회전 방법 | 영향 |
 | --- | --- | --- |
 | 앱의 DB 계정(`tooday/production/bff`의 `DATABASE_URL`) | 아래 "앱의 DB 계정 회전" | 떠 있는 Pod에는 없음. 유출이면 아래 "앱의 DB 계정이 샜을 때"까지 한다 |
-| 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | `deploy/terraform`에서 `terraform apply -replace=random_password.db` → `kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite` | 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다. 유출이면 회전으로 끝나지 않는다. 이미 열린 연결은 남고, 소유자는 비밀번호를 다시 바꾸거나 다른 계정을 만들 수 있다 |
+| 표의 소유자(`tooday/production/bff-migrate`의 `DATABASE_URL`) | 아래 "소유자의 비밀번호 회전". 유출이면 "소유자의 비밀번호가 샜을 때" | 회전은 앱에는 없음. Secret을 새로 읽기 전에 배포가 겹치면 마이그레이션 Job이 실패하고 다시 시도한다. |
 | `REDIS_URL`의 토큰 | [배포 문서의 "Redis 토큰 회전"](../operations/deployment.md#redis-토큰-회전-t256) | 없음(순서를 지킬 때). 유출이면 4(옛 토큰 거두기)까지 한다 |
 | GitHub Actions 시크릿 | 저장소 Settings → Secrets에서 교체 | 다음 워크플로부터 적용 |
 
@@ -64,6 +64,74 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
   - `lock timeout`이나 `tuple concurrently updated`면 **로그인이 아직 열려 있다.** 샌 계정의 연결이 막는 것을 방해하는 중이다. 같은 명령을 바로 다시 돌린다.
   - 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다.
   - `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
+
+**소유자의 비밀번호 회전 (T258)**
+
+`tooday/production/bff-migrate`나 RDS를 손으로 바꾸지 않는다. 번호를 올리면 Terraform이 새 비밀번호를 만들어 `tooday/production/db-owner`, RDS, `bff-migrate`에 쓴다.
+
+1. `deploy/terraform/variables.tf`의 `db_owner_password_version` 기본값을 하나 올려 커밋하고 apply한다. apply가 실패하면 번호를 하나 더 올려 다시 한다. apply하기 전에 언제나 계획을 본다.
+   - `aws_secretsmanager_secret_version.bff`가 있으면 멈춘다. 앱의 네 값이 바뀐다는 뜻이다.
+   - **`aws_secretsmanager_secret_version.bff_migrate`가 있는데 `aws_db_instance.postgres`가 없으면 apply하지 않는다. 번호를 하나 더 올려 다시 계획한다.** 앞의 apply가 실패한 뒤에 나오는 모양이다.
+2. Secret을 새로 읽는다. `refreshTime`(UTC)이 방금 시각으로 바뀔 때까지 다시 본다.
+   ```sh
+   kubectl annotate es -n tooday bff-migrate-secrets force-sync=$(date +%s) --overwrite
+   kubectl get es -n tooday bff-migrate-secrets -o jsonpath='{.status.refreshTime}'
+   ```
+3. **새 비밀번호로 RDS에 붙는지 확인한다.** 종료 코드가 0이어야 끝난 것이다. 없는 사용자의 감사 기록을 찾는 명령이라 찍히는 기록은 없고, 조회했다는 로그(`audit_events_read_by_operator`)만 남는다.
+   ```sh
+   bun scripts/owner-command.ts audit-events 00000000-0000-0000-0000-000000000000; echo $?
+   ```
+   `password authentication failed`와 1이면 1~2분 뒤 2부터 다시 한다. RDS는 새 비밀번호를 [비동기로 적용하고](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.Settings.html), Secrets Manager도 바뀐 값이 늦게 보일 수 있다. 그래도 1이면 번호를 하나 더 올려 1부터 한다.
+
+- **1의 두 번째 규칙은 회전이 아닌 apply에서도 지킨다.** RDS를 바꾸다 실패해도 aws 공급자(6.75.0)가 새 번호를 상태에 적는다. 그대로 다시 apply하면 `bff-migrate`에만 새 값이 쓰이고, 성공으로 끝나는데 비밀번호가 어긋난다. 가짜 AWS에서 쟀다([T258](../tasks/T258-owner-password-out-of-terraform-state.md)). T258을 되돌린 코드에서는 반대다([배포 문서](../operations/deployment.md)의 "T258을 되돌리면").
+- **1의 apply가 성공하기 전에는 3이 통과해도 회전된 것이 아니다.** RDS와 비밀이 모두 옛 값일 수 있다.
+- 어긋나 있어도 앱은 그대로 돈다. 다음 배포의 마이그레이션 Job이 인증에 실패해 배포가 멈춘다.
+- 실제 RDS에서는 확인하지 못했다.
+
+**소유자의 비밀번호가 샜을 때 (T258)**
+
+회전만으로는 막히지 않는다. 이미 열린 연결은 남고, 그 연결로 새 비밀번호를 다시 바꿀 수 있다. 재부팅하는 동안 앱도 DB에 붙지 못한다.
+
+1. 위 "소유자의 비밀번호 회전"을 3까지 한다. 확인: 3이 0으로 끝난다.
+2. RDS를 재부팅해 열린 연결을 모두 끊는다. 확인: 두 번째 명령이 끝난다.
+   ```sh
+   aws rds reboot-db-instance --db-instance-identifier tooday-production
+   aws rds wait db-instance-available --db-instance-identifier tooday-production
+   ```
+3. 새 비밀번호로 다시 붙어 본다(회전의 3). 확인: 0으로 끝난다. 샌 비밀번호와 열려 있던 연결은 여기서 막힌다.
+
+1이나 3이 되풀이해 실패하면 공격자가 비밀번호를 다시 바꾸고 있는 것으로 본다. 번호만 더 올리지 않고 아래로 간다.
+
+**샌 비밀번호로 버티는 공격자를 끊을 때 (T258)**
+
+DB로 가는 길을 막은 채 비밀번호를 바꾼다. **가부터 라의 apply가 끝날 때까지 앱도 DB에 붙지 못한다.**
+
+- **가.** 인바운드 규칙을 뺀다. 확인: 마지막 명령이 `[]`를 찍는다.
+  ```sh
+  SG=$(aws ec2 describe-security-groups --filters Name=group-name,Values=tooday-production-postgres --query 'SecurityGroups[0].GroupId' --output text)
+  aws ec2 revoke-security-group-ingress --group-id $SG --ip-permissions "$(aws ec2 describe-security-groups --group-ids $SG --query 'SecurityGroups[0].IpPermissions' --output json)"
+  aws ec2 describe-security-groups --group-ids $SG --query 'SecurityGroups[0].IpPermissions' --output json
+  ```
+- **나.** RDS를 재부팅해 남은 연결을 끊는다. 확인: 두 번째 명령이 끝난다.
+  ```sh
+  aws rds reboot-db-instance --db-instance-identifier tooday-production
+  aws rds wait db-instance-available --db-instance-identifier tooday-production
+  ```
+- **다.** 버릴 비밀번호를 넣는다. 확인: 두 번째 명령에 방금 시각(UTC)의 `Reset master credentials`가 나온다.
+  ```sh
+  aws rds modify-db-instance --db-instance-identifier tooday-production --master-user-password "$(openssl rand -hex 16)" --query DBInstance.DBInstanceStatus
+  aws rds describe-events --source-type db-instance --source-identifier tooday-production --duration 10 --query 'Events[].[Date,Message]' --output text
+  ```
+- **라.** `db_owner_password_version`을 하나 올려 apply한다. 뺀 인바운드 규칙도 이때 돌아온다. 확인: 계획에 `aws_security_group.postgres`, `aws_db_instance.postgres`, `bff_migrate`가 모두 있고 apply가 성공한다.
+- **마.** 회전의 2와 3을 하고, "샜을 때"의 2와 3을 한다. 확인: 붙어 보는 명령이 두 번 모두 0으로 끝난다.
+
+두 절차가 이 순서인 이유와 한계다.
+
+- **재부팅 전에도 붙어 본다.** RDS는 비밀번호를 비동기로 바꾼다. 바뀌기 전에 재부팅하면 공격자가 샌 비밀번호로 다시 붙고, 그 연결이 남은 채 마지막 확인이 통과한다.
+- **인바운드 규칙만 빼면 열린 연결은 남는다.** "When you change a security group rule, its tracked connections are not immediately interrupted."([EC2 문서](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-connection-tracking.html)) 그래서 재부팅한다. RDS 재부팅은 데이터베이스 서비스를 멈췄다가 켠다([RDS 문서](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_RebootInstance.html)).
+- **버릴 비밀번호를 건너뛰지 않는다.** apply는 RDS가 기대는 인바운드 규칙을 먼저 되돌리고 비밀번호를 나중에 바꾼다. 그 사이 공격자가 아는 비밀번호로 다시 붙는다.
+- **끝까지 해도 공격자가 미리 만든 다른 로그인 계정, 권한, 함수는 남는다.** 지금 있는 명령으로는 찾지도 지우지도 못한다. 샌 비밀번호를 누가 쓴 흔적이 있으면 사고를 닫지 않는다.
+- 순서는 로컬 PostgreSQL 16에서, 비밀번호를 되풀이해 바꾸는 공격자를 두고 쟀다([T258](../tasks/T258-owner-password-out-of-terraform-state.md)). AWS 명령은 문서로만 확인했고 실제 RDS에서는 돌리지 않았다.
 
 **소유자 운영 명령 (T257)**
 
@@ -173,7 +241,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_login_failed` | 로그인 실패 | `ip`, `emailHash`, `requestId` |
 | `auth_login_succeeded` | 로그인 성공 | `ip`, `userId` |
 | `auth_signup` | 가입 | `ip`, `userId` |
-| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다 | `ip`, `userId` |
+| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. 탈취가 아니어도, 서버가 토큰을 바꾼 뒤 그 답이 끊기거나 웹의 요청 상한을 넘기면 다음 갱신이 옛 토큰을 보내 나올 수 있다 | `ip`, `userId` |
 | `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
@@ -210,7 +278,7 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 | 로그 | 의미 |
 | --- | --- |
-| `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
+| `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). `causes`가 `TimeoutError`면 BFF가 웹의 요청 상한(`BFF_REQUEST_TIMEOUT_MS`) 안에 답을 끝내지 않은 것이다. BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
 
 같은 실패에 라이브러리가 찍은 줄(`QueryCollection …`, `TanStack DB error …`)이 함께 남을 수 있다. 실패한 화면 수는 `ssr_route_failed`로 센다. `TanStack DB error …` 줄에는 `projects:<사용자 id>`처럼 사용자 id가 든 컬렉션 이름이 있을 수 있어 개인정보로 다룬다.
 
