@@ -223,28 +223,33 @@ export const taskInsightsRequestSchema = v.object({
   days: v.picklist(INSIGHT_PERIODS),
 });
 
-const rate = v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(1))); // 표본 0이면 null
+const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+const rate = v.nullable(ratio); // 표본 0이면 null
+const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
 
 export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
 // dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
+const timeBucket = v.picklist(TIME_BUCKETS);
 
-export const INSIGHT_KINDS = [
-  'overdue',
-  'overload',
-  'weakTime',
-  'weakWeekday',
-  'longTask',
-  'stalledProject',
-  'improving',
-  'declining',
-] as const;
+function insightOf<Kind extends string, Params extends v.ObjectEntries>(kind: Kind, params: Params) {
+  return v.object({
+    kind: v.literal(kind),
+    severity: v.picklist(['critical', 'warning', 'positive']),
+    params: v.object(params),
+  });
+}
 
-export const insightSchema = v.object({
-  kind: v.picklist(INSIGHT_KINDS),
-  severity: v.picklist(['critical', 'warning', 'positive']),
-  // 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
-  params: v.record(v.string(), v.union([v.string(), v.number()])),
-});
+// 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
+export const insightSchema = v.variant('kind', [
+  insightOf('overdue', { count: int0 }),
+  insightOf('overload', { thresholdHours: v.number(), overloadRate: ratio, normalRate: ratio, days: int0 }),
+  insightOf('weakTime', { bucket: timeBucket, rate: ratio, overallRate: ratio, bestBucket: timeBucket }),
+  insightOf('weakWeekday', { weekday, rate: ratio, overallRate: ratio }),
+  insightOf('longTask', { minutes: int0, longRate: ratio, shortRate: ratio }),
+  insightOf('stalledProject', { projectId: v.string(), name: v.string(), rate: ratio }),
+  insightOf('improving', { delta: v.number() }),
+  insightOf('declining', { delta: v.number() }),
+]);
 
 export const taskInsightsResponseSchema = v.object({
   period: v.object({ from: isoDateSchema, to: isoDateSchema, days: v.picklist(INSIGHT_PERIODS) }),
@@ -264,16 +269,14 @@ export const taskInsightsResponseSchema = v.object({
   /** 0=월 … 6=일, 길이 7 */
   byWeekday: v.array(
     v.object({
-      weekday: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)),
+      weekday,
       plannedCount: int0,
       doneCount: int0,
       completionRate: rate,
     }),
   ),
   /** 길이 4, TIME_BUCKETS 순서 */
-  byTimeBucket: v.array(
-    v.object({ bucket: v.picklist(TIME_BUCKETS), plannedCount: int0, doneCount: int0, completionRate: rate }),
-  ),
+  byTimeBucket: v.array(v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate })),
   /** plannedCount desc, 프로젝트 없음은 projectId null */
   byProject: v.array(
     v.object({
@@ -294,6 +297,6 @@ export const taskInsightsResponseSchema = v.object({
 export type TaskInsightsRequest = v.InferOutput<typeof taskInsightsRequestSchema>;
 export type TaskInsightsResponse = v.InferOutput<typeof taskInsightsResponseSchema>;
 export type Insight = v.InferOutput<typeof insightSchema>;
-export type InsightKind = (typeof INSIGHT_KINDS)[number];
+export type InsightKind = Insight['kind'];
 export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
 export type TimeBucket = (typeof TIME_BUCKETS)[number];

@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import type { TaskInsightsResponse } from '@tooday/shared';
 import type { ReactNode } from 'react';
 import { styles } from '@/features/insights/evidence-charts.styles';
-import { isTimeBucket, timeBucketLabel, toPercent, weekdayKey } from '@/features/insights/insight-text';
+import { timeBucketLabel, toPercent, weekdayKey } from '@/features/insights/insight-text';
 import { styles as pageStyles } from '@/features/insights/insights-view.styles';
 import { type Messages, useLocale, useT } from '@/shared/i18n';
 import { formatDateLabel, parseIsoDate } from '@/shared/time';
@@ -162,7 +162,7 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
     rate: row.completionRate,
     doneCount: row.doneCount,
     plannedCount: row.plannedCount,
-    weak: isTimeBucket(weakBucket) && weakBucket === row.bucket,
+    weak: weakBucket === row.bucket,
   }));
   return <RateBars title={t.insights.charts.timeBucket.title} rows={rows} />;
 }
@@ -170,8 +170,7 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
 /** ③ 요일별 */
 function WeekdayChart({ data }: EvidenceChartsProps) {
   const t = useT();
-  const weakParam = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
-  const weakWeekday = weakParam === undefined ? null : Number(weakParam);
+  const weakWeekday = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
   const rows = (data.byWeekday ?? []).map((row) => ({
     key: String(row.weekday),
     label: t.insights.weekday.short[weekdayKey(row.weekday)],
