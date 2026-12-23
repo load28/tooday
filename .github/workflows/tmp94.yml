@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [T277, T278]
+        job: [web, join]
     timeout-minutes: 25
     services:
       postgres:
@@ -42,7 +42,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git fetch --depth 1 origin main:refs/remotes/origin/main
-      - run: |
-          set -- ${{ matrix.job }}
-          if [ "$1" = mut ]; then git apply "tmp94/$2.diff"; SHARD=$3 python3 "tmp94/${2,,}.py"; else bash tmp94/run.sh "$1"; fi
+      - run: bash tmp94/run.sh "${{ matrix.job }}"
