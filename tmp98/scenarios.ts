@@ -48,7 +48,7 @@ for (const [label, act] of [
   await act(other); if (!same) await tab.letGo(); await tab.settle(1500);
   await show(`${at} 답(${held})이 오는 사이 ${label}`, tab);
   const seen = JSON.stringify(await tab.seen()); console.log(`  본 이름: 가 ${seen.includes('프로젝트-가')} / 나 ${seen.includes('프로젝트-나')}`);
-  await tab.run(`[...document.querySelectorAll('a')].find((e) => e.textContent.trim() === '오늘')?.click()`); await tab.settle(); await tab.run(`document.querySelector('button[aria-label*="설정"]')?.click()`); await tab.settle(); console.log(`  설정의 이메일 ${JSON.stringify(await tab.run('document.body.innerText.match(/\\S+@tooday.app/)?.[0]'))}`);
+  await tab.run(`[...document.querySelectorAll('button')].find((e) => e.textContent.trim() === '오늘')?.click()`); await tab.settle(); await tab.run(`document.querySelector('button[aria-label*="설정"]')?.click()`); await tab.settle(); console.log(`  설정의 이메일 ${JSON.stringify(await tab.run('document.body.innerText.match(/\\S+@tooday.app/)?.[0]'))}`);
 }
 for (const flags of [[], ['--disable-features=BackForwardCache']]) { // 뒤로 가기
   const c = await openChrome([web, api], flags); const t = await c.tab(); const o = await c.tab();
@@ -74,7 +74,7 @@ for (const flags of [[], ['--disable-features=BackForwardCache']]) { // 뒤로 �
 { // 쓰던 중 폐기
   await tab.go(`${web}/login`); await signUp(tab, '가'); await tab.go(`${web}/projects`);
   const other = await chrome.tab(); await other.go(`${web}/projects`); const dead = await other.cookies(); await other.call(api, 'auth.logoutAll', {}); await other.setCookies(dead); await tab.front();
-  tab.requests.length = 0; await tab.run(`[...document.querySelectorAll('a')].find((e) => e.textContent.trim() === '인사이트').click()`); await tab.settle(2500); await show('쓰던 중 폐기되고 인사이트로 옮기기', tab);
+  tab.requests.length = 0; await tab.run(`[...document.querySelectorAll('button')].find((e) => e.textContent.trim() === '인사이트').click()`); await tab.settle(2500); await show('쓰던 중 폐기되고 인사이트로 옮기기', tab);
 }
 { // 손님이 로그인에서 가입으로
   const guest = await openChrome([web, api]); const g = await guest.tab();

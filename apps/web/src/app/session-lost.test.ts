@@ -12,7 +12,7 @@ const UNAUTHORIZED = { message: '로그인이 필요합니다.', code: -32001, d
 const answers: Record<string, object> = {
   'auth.getCurrentUser': { user: USER },
   'task.snapshot': { tasks: [], projects: [], cursor: 1 },
-  'task.projects': [],
+  'task.projects': { projects: [] },
 };
 
 function bffWith(session: { alive: boolean }) {

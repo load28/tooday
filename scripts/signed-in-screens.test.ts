@@ -126,13 +126,23 @@ describe.each([
       30_000,
     );
 
-    test(`서버는 ${serverSeesCookies ? '쿠키를 받아 화면을' : '쿠키를 받지 못해 확인 중 표시만'} 그려 보낸다`, async () => {
-      const html = await page.evaluate(`fetch('/projects').then((answer) => answer.text())`);
-      expect({ screen: String(html).includes('인사이트'), checking: String(html).includes('aria-label="로딩 중"') }).toEqual({
-        screen: serverSeesCookies,
-        checking: !serverSeesCookies,
-      });
-    });
+    test.each([
+      { path: '/', arrives: '/today' },
+      { path: '/projects', arrives: '/projects' },
+    ])(
+      `서버는 ${serverSeesCookies ? '쿠키를 받아 화면을' : '쿠키를 받지 못해 확인 중 표시만'} 그려 보낸다: $path`,
+      async ({ path, arrives }) => {
+        const sent = await page.evaluate(`fetch('${path}').then(async (answer) => {
+          const html = await answer.text();
+          return {
+            path: new URL(answer.url).pathname,
+            screen: html.includes('인사이트'),
+            checking: html.includes('aria-label="로딩 중"'),
+          };
+        })`);
+        expect(sent).toEqual({ path: serverSeesCookies ? arrives : path, screen: serverSeesCookies, checking: !serverSeesCookies });
+      },
+    );
 
     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
       await openAndRead('/projects', '인사이트');

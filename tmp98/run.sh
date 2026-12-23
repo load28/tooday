@@ -11,16 +11,16 @@ measure() {
   (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
   for hosts in "$1"; do set -- $hosts
     echo "=== web=$1 api=$2"; redis flushall > /dev/null; start $1 $2
-    timeout 400 bun tmp98/scenarios.ts http://$1:3000 http://$2:3002 || echo FAILED
+    timeout 400 bun tmp98/${SCRIPT:-scenarios}.ts http://$1:3000 http://$2:3002 || echo FAILED
     if [ $1 = localhost ]; then echo '--- BFF를 끔'; kill $bffpid; wait $bffpid 2>/dev/null; for p in / /projects /login /nope; do echo "$p $(curl -s -o /dev/null -w '%{http_code}' localhost:3000$p)"; done; fi
     echo '--- 웹 로그'; grep -v Listening /tmp/web.log | cut -c1-200 | head -12; stop 2>/dev/null
   done
 }
 case $1 in
 main-only) for i in 1; do bun test ./scripts/signed-in-screens.test.ts; done ;;
-old) git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- apps/web/src || exit 1; grep -c isUserKnown apps/web/src/routes/_app/route.tsx; measure "$2" ;;
+old) SCRIPT=flash; git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- apps/web/src || exit 1; grep -c isUserKnown apps/web/src/routes/_app/route.tsx; measure "$2" ;;
 design) git apply tmp98/product.diff; measure ;;
-fixed) measure "$2" ;;
+fixed) SCRIPT=flash; measure "$2" ;;
 suite) git apply tmp98/product.diff; python3 tmp98/fix.py
   bunx biome check apps packages scripts 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bun run lint:deps 2>&1 | tail -4; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests|Error" | head -30)
   for i in 1 2 3; do redis flushall >/dev/null; bun test ./scripts/signed-in-screens.test.ts; done
