@@ -264,7 +264,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_login_failed` | 로그인 실패 | `ip`, `emailHash`, `requestId` |
 | `auth_login_succeeded` | 로그인 성공 | `ip`, `userId` |
 | `auth_signup` | 가입 | `ip`, `userId` |
-| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. 탈취가 아니어도, 서버가 토큰을 바꾼 뒤 그 답이 끊기거나 웹의 요청 상한을 넘기면 다음 갱신이 옛 토큰을 보내 나올 수 있다 | `ip`, `userId` |
+| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. T267부터 웹은 답이 끊긴 갱신을 갱신 키로 이어 가므로 그 때문에는 나오지 않는다. 갱신 키를 보내지 않는 클라이언트(T267 전에 열어 둔 화면 포함)와 `localStorage`를 못 쓰는 창을 닫거나 새로 고친 경우, T267 전의 이미지가 섞인 배포 중에는 탈취가 아니어도 나올 수 있다 | `ip`, `userId` |
 | `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |

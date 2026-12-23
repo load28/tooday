@@ -5,8 +5,10 @@ import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/s
 import { DUMMY_PASSWORD_HASH, type PasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { AuditEvent } from '#bff/platform/db/audit';
-import { storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { silentLogger } from '#bff/platform/testing';
 
 interface Stores {
   users: UserStore;
@@ -718,4 +720,28 @@ it('PostgreSQL에는 새 토큰과 갱신 키의 원문이 없고, 키 없이 �
   expect(rows.filter((row) => row.successor_seed !== null).map((row) => row.session_id)).toEqual([keyed.sessionId]);
   const stored = JSON.stringify(rows);
   for (const secret of [refreshKey, keyed.token, next.token]) expect(stored).not.toContain(secret);
+});
+
+it('PostgreSQL의 재시도는 연결 하나로 끝나, 연결 풀이 차도 서로 기다리지 않는다', async () => {
+  const { id: userId } = await new SqlUserStore(await testDatabase()).create(INPUT);
+  const db = createPostgresDatabase({
+    url: pgAppTestUrl,
+    poolSize: 1,
+    timeouts: {
+      statementTimeoutMs: 1_000,
+      idleInTransactionTimeoutMs: 5_000,
+      connectTimeoutMs: 1_000,
+      queryResponseTimeoutMs: 5_000,
+    },
+    logger: silentLogger,
+  });
+  try {
+    const store = new SqlRefreshTokenStore({ db, ...LONG });
+    const refreshKey = 'k'.repeat(43);
+    const old = await store.issue(userId);
+    const next = await store.rotate(old.token, { refreshKey });
+    expect((await store.rotate(old.token, { refreshKey }))?.token).toBe(next?.token ?? '');
+  } finally {
+    await db.destroy();
+  }
 });
