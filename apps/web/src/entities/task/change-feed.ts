@@ -64,6 +64,7 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
   return {
     error: error as ReadonlyAtom<unknown>,
     pull,
+    pullOrRetry,
     connect() {
       if (unsubscribe || !canPull()) return;
       unsubscribe = subscribe(pullOrRetry);
