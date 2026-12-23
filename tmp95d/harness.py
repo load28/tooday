@@ -5,6 +5,7 @@ B='apps/bff/src/'
 def bff(tests): return ('bun test '+' '.join(tests),'apps/bff')
 TYPE=('bunx tsc --noEmit','apps/bff')
 def run(muts):
+    muts=muts[int(sys.argv[1])::int(sys.argv[2])]
     caught=0
     for name,edits,(cmd,cwd) in muts:
         olds={}
