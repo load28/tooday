@@ -56,9 +56,7 @@ function openedThenBrowsing() {
   return {
     ...server,
     async open() {
-      const opening = data.preloadSummaries();
-      await vi.advanceTimersByTimeAsync(0);
-      await opening;
+      await Promise.all([data.preloadSummaries(), vi.advanceTimersByTimeAsync(0)]);
       const view = data.summaryView();
       const subscription = view.subscribeChanges(() => {});
       await vi.advanceTimersByTimeAsync(0);
@@ -183,12 +181,21 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).not.toHaveBeenCalled();
   });
 
-  it('떠난 사이 바뀌었는데 계정이 바뀌어 거절되면, 보던 값을 두고 되풀이해 읽지 않는다', async () => {
+  it('버려진 뒤 장애 중에 열다 실패해도, 서버가 살아난 뒤 다시 열면 맞는 값이 보인다', async () => {
     const { changes, open, readSummaries } = openedThenBrowsing();
     (await open()).leave();
     await changes['내가 끝냄']();
-    readSummaries.mockRejectedValue(new AccountChangedError());
+    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    readSummaries.mockRejectedValueOnce(new Error('503'));
+    await expect(open()).rejects.toThrow('503');
+    expect((await open()).doneCount()).toBe(1);
+  });
+
+  it('계정이 바뀌어 다시 읽기가 거절되면 보던 값을 두고 되풀이해 읽지 않는다', async () => {
+    const { changes, open, readSummaries } = openedThenBrowsing();
     const screen = await open();
+    readSummaries.mockRejectedValue(new AccountChangedError());
+    await changes['내가 끝냄']();
     await vi.advanceTimersByTimeAsync(60 * MINUTE);
     expect(screen.doneCount()).toBe(0);
     expect(readSummaries).toHaveBeenCalledTimes(1);
