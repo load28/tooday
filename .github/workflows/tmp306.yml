@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: seeded '더 이른 스냅샷 무시'
+    name: trace new 22002901 VARY=1 X=1 60
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,56 +20,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '더 이른 스냅샷 무시'
-  j1:
-    name: seeded '당기는 사이의 스냅샷 무시'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '당기는 사이의 스냅샷 무시'
-  j2:
-    name: seeded '다시 안 물음'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '다시 안 물음'
-  j3:
-    name: seeded '다른 범위를 물을 때만'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '다른 범위를 물을 때만'
-  j4:
-    name: seeded '물러난 뒤 안 당김'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '물러난 뒤 안 당김'
+      - run: bash tmp306/run.sh trace new 22002901 VARY=1 X=1 60
