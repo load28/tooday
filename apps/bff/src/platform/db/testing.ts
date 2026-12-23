@@ -123,6 +123,17 @@ export async function storedAuditEvents(): Promise<AuditEvent[]> {
     .execute();
 }
 
+export async function waitForLockWaiters(db: Kysely<DatabaseSchema>, count: number): Promise<void> {
+  for (;;) {
+    const { rows } = await sql<{ waiting: number }>`
+      select count(*)::int as waiting from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'
+    `.execute(db);
+    if ((rows[0]?.waiting ?? 0) >= count) return;
+    await Bun.sleep(5);
+  }
+}
+
 async function withFailingTrigger<T>(
   { trigger, message }: { trigger: RawBuilder<unknown>; message: string },
   run: () => Promise<T>,
