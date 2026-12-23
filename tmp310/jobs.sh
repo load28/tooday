@@ -7,3 +7,6 @@ case $1 in
 pf) ap $2; [ "${3:-0}" != 0 ] && python3 tmp310/pm.py $3; cp tmp310/pfuzz.test.ts apps/web/src/entities/task/tmp310.test.ts; for i in 1 2 3 4; do (cd apps/web; FROM=$((i*10000000+${5:-0})) STEPS=$((12+i*4)) BUDGET=${4:-60} OUT=/tmp/w$i timeout 600 bunx --no-install vitest run src/entities/task/tmp310.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$2 ${3:-}] $i $(cut -c1-900 /tmp/w$i | tr '\n' ' ')"; [ -s /tmp/w$i ] || tail -c 1500 /tmp/l$i; done ;;
 pt) ap $2; [ "${3:-0}" != 0 ] && python3 tmp310/pm.py $3; cp tmp310/pfuzz.test.ts apps/web/src/entities/task/tmp310.test.ts; for x in ${4//,/ }; do (cd apps/web; TRACE=${x%:*} STEPS=${x#*:} OUT=/tmp/t bunx --no-install vitest run src/entities/task/tmp310.test.ts > /tmp/l 2>&1); done; cat /tmp/t ;;
 esac
+case $1 in
+mut) ap $2; timeout 660 python3 tmp310/mut.py $2 ${3:-0/1} ;;
+esac

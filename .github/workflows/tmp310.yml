@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  chk_b:
+  mut_b_0of4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh chk b
-  web_b:
+      - run: bash tmp310/run.sh mut b 0/4
+  mut_b_1of4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,7 +27,37 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh web b
+      - run: bash tmp310/run.sh mut b 1/4
+  mut_b_2of4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh mut b 2/4
+  mut_b_3of4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh mut b 3/4
+  pt_main_0_20001609_20:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh pt main 0 20001609:20
   pf_main_0_60:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -58,7 +88,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp310/run.sh pf b 0 60
-  pf_b_newready_40:
+  pf_b_noask_45:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -67,8 +97,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf b newready 40
-  pf_b_nosettle_40:
+      - run: bash tmp310/run.sh pf b noask 45
+  pf_b_newready_45_5000000:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -77,34 +107,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf b nosettle 40
-  pf_b_noask_40:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf b noask 40
-  pf_b_norewind_40:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf b norewind 40
-  pf_b_nocursor_40:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf b nocursor 40
+      - run: bash tmp310/run.sh pf b newready 45 5000000

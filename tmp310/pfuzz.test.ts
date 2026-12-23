@@ -97,7 +97,7 @@ async function run(seed: number, steps: number, trace = false) {
   const watch = (k: string, c: { subscribeChanges(f: () => void): { unsubscribe(): void } }) => { if (!subs.has(k)) { const x = c.subscribeChanges(() => {}); subs.set(k, () => x.unsubscribe()); } };
   const running: { what: string; at: number; hook: boolean; only: boolean; clean: boolean; done: boolean }[] = [];
   const track = (what: string, p: Promise<unknown>, how: { hook?: boolean; only?: boolean } = {}) => {
-    const x = { what, at: Date.now(), hook: !!how.hook, only: !!how.only, clean: s.fail === '' && !s.hang.startsWith('agg') && s.hang !== 'snap projects' && s.lat === 20, done: false };
+    const x = { what, at: Date.now(), hook: !!how.hook, only: !!how.only, clean: s.fail === '' && !s.hang.startsWith('agg') && s.hang !== 'snap projects' && s.hang !== 'save' && s.lat === 20, done: false };
     running.push(x); const end = () => { x.done = true; };
     void p.then(end, end);
     return x;
@@ -125,6 +125,7 @@ async function run(seed: number, steps: number, trace = false) {
     for (const [id, n] of want) if (!got.has(id)) flag(kinds[0], id); else if (got.get(id) !== n) flag(kinds[2], `${got.get(id)} ${n}`);
     for (const id of got.keys()) if (!want.has(id)) flag(kinds[1], id);
   };
+  const dirty = () => { for (const x of running) x.clean = false; };
   let next = 3;
   for (let i = 0; i < steps; i++) {
     const op = r();
@@ -139,9 +140,9 @@ async function run(seed: number, steps: number, trace = false) {
     else if (op < 0.66) { const id = `p${next++}`; log('R-NEW', id); ps.set(id, { p: { id, name: `${id}#0`, color: 'mint' }, seq: ++s.seq, n: 0, born: Date.now(), renamed: [Date.now()] }); notify(); }
     else if (op < 0.75) { const x = pick(live()); if (x) { x.n += 1; x.p = { ...x.p, name: `${x.p.id}#${x.n}` }; x.seq = ++s.seq; x.renamed.push(Date.now()); log('R-NAME', x.p.name); notify(); } }
     else if (op < 0.79) { const x = pick(live()); if (x && x.p.id !== 'p1') { x.dead = Date.now(); x.seq = ++s.seq; log('R-DEL', x.p.id); notify(); } }
-    else if (op < 0.85) { s.fail = pick(['', '', 'all', 'snap ["range', 'snap ["project"', 'snap projects', 'delta', 'snap']); log('FAIL', s.fail); }
-    else if (op < 0.9) { s.hang = pick(['', '', 'snap ["range', 'snap ["project"', 'snap ["task"', 'snap projects', 'delta', 'save']); log('HANG', s.hang); }
-    else if (op < 0.94) { s.lat = pick([20, 300]); log('LAT', s.lat); }
+    else if (op < 0.85) { dirty(); s.fail = pick(['', '', 'all', 'snap ["range', 'snap ["project"', 'snap projects', 'delta', 'snap']); log('FAIL', s.fail); }
+    else if (op < 0.9) { dirty(); s.hang = pick(['', '', 'snap ["range', 'snap ["project"', 'snap ["task"', 'snap projects', 'delta', 'save']); log('HANG', s.hang); }
+    else if (op < 0.94) { dirty(); s.lat = pick([20, 300]); log('LAT', s.lat); }
     else if (op < 0.96) { s.sse = !s.sse; if (s.sse) signal?.(); log('SSE', s.sse); }
     else if (op < 0.98) { await go(3_000); }
     else { const old = [...ps.values()].filter((x) => x.dead !== undefined); if (old.length) { s.pruned = Math.max(s.pruned, ...old.map((x) => x.seq)); for (const x of old) ps.delete(x.p.id); log('PRUNE', s.pruned); } }
