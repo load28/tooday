@@ -19,13 +19,14 @@ import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { endUserSessions } from '#bff/modules/auth/end-user-sessions';
 import { issueVerifiedSession } from '#bff/modules/auth/issue-verified-session';
 import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
-import type { RefreshToken, RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
+import type { RefreshToken, RefreshTokenStore, UserStore, VerifiedCredentials, VerifiedPassword } from '#bff/modules/auth/ports';
 import { renewSession } from '#bff/modules/auth/renew-session';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
 import type { SessionCutoffEvent } from '#bff/platform/security-events';
+import type { TrpcContext } from '#bff/trpc/context';
 import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
 
 export interface AuthRouterDeps {
@@ -38,11 +39,35 @@ export interface AuthRouterDeps {
   hashEmail(email: string): string;
 }
 
+type SessionResponder = Pick<TrpcContext, 'isNativeClient' | 'setAuthCookies' | 'securityEvent'>;
+
+function nullIfEmailTaken(error: unknown): null {
+  if (error instanceof DomainError && error.code === DOMAIN_ERROR_CODES.EMAIL_TAKEN) return null;
+  throw error;
+}
+
 export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
   const tokenPairFor = async ({ userId, sessionId, token }: RefreshToken): Promise<TokenPair> => ({
     accessToken: await accessTokens.sign({ userId, sessionId }),
     refreshToken: token,
   });
+
+  const respondWithSession = async (ctx: SessionResponder, user: User, session: RefreshToken): Promise<AuthResponse> => {
+    const tokens = await tokenPairFor(session);
+    ctx.setAuthCookies(tokens);
+    return ctx.isNativeClient ? { user, ...tokens } : { user };
+  };
+
+  const signInWith = async (
+    ctx: SessionResponder,
+    credentials: VerifiedCredentials | null,
+    emailHash: string,
+  ): Promise<AuthResponse | null> => {
+    const session = credentials && (await issueVerifiedSession({ users, refreshTokens, verified: credentials.verified }));
+    if (!credentials || !session) return null;
+    ctx.securityEvent('auth_login_succeeded', { userId: credentials.user.id, emailHash });
+    return respondWithSession(ctx, credentials.user, session);
+  };
 
   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
@@ -89,11 +114,15 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       await ctx.rateLimit('signupIp', rateLimitIpSubject(ctx.clientIp), 'auth.signup');
       // 흔한 비밀번호·이메일 로컬파트와 같은 비밀번호는 해시 전에 거른다(T052 A)
       assertPasswordAllowed({ password: input.password, email: input.email });
-      const user = await users.create({ ...input, requestId: ctx.requestId });
-      ctx.securityEvent('auth_signup', { userId: user.id, emailHash: hashEmail(input.email) });
-      const tokens = await tokenPairFor(await refreshTokens.issue(user.id));
-      ctx.setAuthCookies(tokens);
-      return ctx.isNativeClient ? { user, ...tokens } : { user };
+      const emailHash = hashEmail(input.email);
+      const created = await users.create({ ...input, requestId: ctx.requestId }).catch(nullIfEmailTaken);
+      if (created) {
+        ctx.securityEvent('auth_signup', { userId: created.id, emailHash });
+        return respondWithSession(ctx, created, await refreshTokens.issue(created.id));
+      }
+      const resumed = await signInWith(ctx, await users.verifySignup(input), emailHash);
+      if (!resumed) throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
+      return resumed;
     }),
 
     // IP당 20/분 + (이메일,IP) 쌍 10/15분 + 이메일 단독 100/15분 — 하나라도 넘으면 429 (스펙 v1.5).
@@ -103,17 +132,10 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
       await ctx.rateLimit('loginIp', ipSubject, 'auth.login');
       await ctx.rateLimit('loginEmailIp', loginEmailIpSubject(emailHash, ctx.clientIp), 'auth.login');
       await ctx.rateLimit('loginEmail', emailHash, 'auth.login');
-      const credentials = await users.verifyCredentials(input);
-      const session = credentials && (await issueVerifiedSession({ users, refreshTokens, verified: credentials.verified }));
-      if (!credentials || !session) {
-        ctx.securityEvent('auth_login_failed', { emailHash });
-        throw new DomainError(DOMAIN_ERROR_CODES.INVALID_CREDENTIALS);
-      }
-      const { user } = credentials;
-      ctx.securityEvent('auth_login_succeeded', { userId: user.id, emailHash });
-      const tokens = await tokenPairFor(session);
-      ctx.setAuthCookies(tokens);
-      return ctx.isNativeClient ? { user, ...tokens } : { user };
+      const signedIn = await signInWith(ctx, await users.verifyCredentials(input), emailHash);
+      if (signedIn) return signedIn;
+      ctx.securityEvent('auth_login_failed', { emailHash });
+      throw new DomainError(DOMAIN_ERROR_CODES.INVALID_CREDENTIALS);
     }),
 
     // 액세스 만료 시 재발급 경로 — 리프레시를 회전(idle 슬라이딩 + absolute 캡)한다.

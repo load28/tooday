@@ -52,6 +52,8 @@ const IMPLEMENTATIONS: Implementation[] = [
 ];
 
 const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
+const SIGNUP_KEY = crypto.randomUUID();
+const OTHER_SIGNUP_KEY = crypto.randomUUID();
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 const NEW_PASSWORD = 'new-password-1';
 const THIRD_PASSWORD = 'new-password-2';
@@ -120,6 +122,44 @@ for (const { name, make } of IMPLEMENTATIONS) {
       for (const r of results) {
         if (r.status === 'rejected') expect(r.reason).toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
       }
+    });
+
+    it('가입 키와 비밀번호가 모두 맞으면 그 계정과 지금의 비밀번호 버전을 돌려준다 (T280)', async () => {
+      const { users } = await make(LONG);
+      const user = await users.create({ ...INPUT, signupKey: SIGNUP_KEY });
+      expect(await users.verifySignup({ ...INPUT, email: ' Store@Tooday.App ', signupKey: SIGNUP_KEY })).toEqual({
+        user,
+        verified: await verifiedPassword(users, user.id),
+      });
+    });
+
+    it.each([
+      { name: '키가 없다', stored: SIGNUP_KEY, sent: {} },
+      { name: '키가 다르다', stored: SIGNUP_KEY, sent: { signupKey: OTHER_SIGNUP_KEY } },
+      { name: '비밀번호가 틀리다', stored: SIGNUP_KEY, sent: { signupKey: SIGNUP_KEY, password: NEW_PASSWORD } },
+      { name: '이메일이 다르다', stored: SIGNUP_KEY, sent: { signupKey: SIGNUP_KEY, email: 'other@tooday.app' } },
+      { name: '키 없이 만든 계정이다', stored: undefined, sent: { signupKey: SIGNUP_KEY } },
+      { name: '키 없이 만든 계정에 키 없이 묻는다', stored: undefined, sent: {} },
+    ])('가입을 이어 주지 않는다: $name (T280)', async ({ stored, sent }) => {
+      const { users } = await make(LONG);
+      await users.create({ ...INPUT, signupKey: stored });
+      await users.create({ ...INPUT, email: 'other@tooday.app', signupKey: OTHER_SIGNUP_KEY });
+      expect(await users.verifySignup({ ...INPUT, ...sent })).toBeNull();
+    });
+
+    it('키가 맞지 않으면 비밀번호를 견주지 않는다 (T280)', async () => {
+      const { hook, hasher } = hookedHasher();
+      const { users } = await make({ ...LONG, hasher });
+      await users.create({ ...INPUT, signupKey: SIGNUP_KEY });
+      let verifications = 0;
+      hook.onVerify = () => {
+        verifications += 1;
+      };
+      await users.verifySignup(INPUT);
+      await users.verifySignup({ ...INPUT, signupKey: OTHER_SIGNUP_KEY });
+      expect(verifications).toBe(0);
+      await users.verifySignup({ ...INPUT, signupKey: SIGNUP_KEY });
+      expect(verifications).toBe(1);
     });
 
     it('자격 증명을 검증한다', async () => {

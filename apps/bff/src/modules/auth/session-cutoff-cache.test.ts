@@ -79,6 +79,7 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () 
   let reads = 0;
   const store: UserStore = {
     create: (input) => inner.create(input),
+    verifySignup: (input) => inner.verifySignup(input),
     verifyCredentials: (input) => inner.verifyCredentials(input),
     verifyPasswordById: (input) => inner.verifyPasswordById(input),
     replacePassword: (input) => inner.replacePassword(input),
@@ -405,6 +406,14 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
 
     expect(writes).toEqual([]);
     expect(await users.getSessionCutoff(user.id)).toEqual(NONE);
+  });
+
+  it('가입 키의 확인을 저장소에 그대로 넘긴다 (T280)', async () => {
+    const users = new CachedSessionCutoffUserStore(new InMemoryUserStore(), new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const input = { email: 'resume@tooday.app', password: 'old-password-1', signupKey: crypto.randomUUID() };
+    const user = await users.create({ ...input, name: '이어 가기', requestId: null });
+    expect((await users.verifySignup(input))?.user).toEqual(user);
+    expect(await users.verifySignup({ ...input, signupKey: crypto.randomUUID() })).toBeNull();
   });
 
   it('감사 기록에 남을 이벤트 이름과 요청 id를 바꾸지 않고 저장소에 넘긴다', async () => {

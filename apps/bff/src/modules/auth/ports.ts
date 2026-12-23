@@ -5,8 +5,11 @@ export interface CreateUserInput {
   email: string;
   password: string;
   name: string;
+  signupKey?: string;
   requestId: string | null;
 }
+
+export type VerifySignupInput = Pick<CreateUserInput, 'email' | 'password' | 'signupKey'>;
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
 export interface SessionCutoff {
@@ -53,6 +56,7 @@ export interface ReplacedPassword {
  */
 export interface UserStore {
   create(input: CreateUserInput): Promise<User>;
+  verifySignup(input: VerifySignupInput): Promise<VerifiedCredentials | null>;
   verifyCredentials(input: { email: string; password: string }): Promise<VerifiedCredentials | null>;
   // --- 계정 보호 (T051 D) ---
   /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 null */

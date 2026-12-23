@@ -23,6 +23,7 @@ export const signupRequestSchema = v.object({
   email: v.pipe(storableTextSchema, v.trim(), v.email(), v.maxLength(MAX_EMAIL_LENGTH)),
   password: newPasswordSchema,
   name: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(MAX_NAME_LENGTH)),
+  signupKey: v.optional(v.pipe(v.string(), v.uuid(), v.toLowerCase())),
 });
 
 export const loginRequestSchema = v.object({

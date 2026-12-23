@@ -453,6 +453,16 @@ const migration0015RefreshTokenSuccessorSeed: Migration = {
   },
 };
 
+const migration0016UserSignupKey: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('users').addColumn('signup_key', 'uuid').execute();
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('users').dropColumn('signup_key').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -470,6 +480,7 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0013_audit_events_occurred_at': migration0013AuditEventsOccurredAt,
   '0014_prune_audit_events': migration0014PruneAuditEvents,
   '0015_refresh_token_successor_seed': migration0015RefreshTokenSuccessorSeed,
+  '0016_user_signup_key': migration0016UserSignupKey,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

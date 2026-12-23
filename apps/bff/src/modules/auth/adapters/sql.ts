@@ -16,6 +16,7 @@ import type {
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
+  VerifySignupInput,
 } from '#bff/modules/auth/ports';
 import {
   deriveSuccessorToken,
@@ -46,7 +47,7 @@ export class SqlUserStore implements UserStore {
     private readonly hasher: PasswordHasher = unboundedPasswordHasher,
   ) {}
 
-  async create({ email, password, name, requestId }: CreateUserInput): Promise<User> {
+  async create({ email, password, name, signupKey, requestId }: CreateUserInput): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
     const existing = await this.db.selectFrom('users').select('id').where('email', '=', normalizedEmail).executeTakeFirst();
     if (existing) {
@@ -58,7 +59,7 @@ export class SqlUserStore implements UserStore {
       await withAuditEvent(this.db, { event: 'auth_signup', userId: user.id, requestId }, (tx) =>
         tx
           .insertInto('users')
-          .values({ ...user, password_hash: passwordHash, sessions_valid_after: null })
+          .values({ ...user, password_hash: passwordHash, sessions_valid_after: null, signup_key: signupKey ?? null })
           .returning('id')
           .executeTakeFirst(),
       );
@@ -68,6 +69,18 @@ export class SqlUserStore implements UserStore {
       throw error;
     }
     return user;
+  }
+
+  async verifySignup({ email, password, signupKey }: VerifySignupInput): Promise<VerifiedCredentials | null> {
+    if (signupKey === undefined) return null;
+    const row = await this.db
+      .selectFrom('users')
+      .select(['id', 'email', 'name', 'password_hash', passwordVersion.as('version')])
+      .where('email', '=', normalizeEmail(email))
+      .where('signup_key', '=', signupKey)
+      .executeTakeFirst();
+    if (!row || !(await this.hasher.verify(password, row.password_hash))) return null;
+    return { user: { id: row.id, email: row.email, name: row.name }, verified: { userId: row.id, version: row.version } };
   }
 
   async verifyCredentials({ email, password }: { email: string; password: string }): Promise<VerifiedCredentials | null> {

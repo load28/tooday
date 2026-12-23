@@ -17,6 +17,7 @@ const SCHEMA_COLUMNS = {
     name: 'NO',
     password_hash: 'NO',
     sessions_valid_after: 'YES',
+    signup_key: 'YES',
     sync_pruned_seq: 'NO',
     created_at: 'NO',
     updated_at: 'NO',

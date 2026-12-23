@@ -16,10 +16,12 @@ const sessionRowSchema = v.object({ id: v.literal('current'), user: v.nullable(u
 export const authHydrationSchema = v.object({ rows: v.array(sessionRowSchema), updatedAt: v.number() });
 type SessionRow = v.InferOutput<typeof sessionRowSchema>;
 type AuthHydration = v.InferOutput<typeof authHydrationSchema>;
+export type SignupInput = SignupRequest & { signupKey: string };
+
 export interface AuthTransport {
   getCurrentUser(signal: AbortSignal): Promise<CurrentUserResponse>;
   login(input: LoginRequest, signal: AbortSignal): Promise<User>;
-  signup(input: SignupRequest, signal: AbortSignal): Promise<User>;
+  signup(input: SignupInput, signal: AbortSignal): Promise<User>;
   logout(signal: AbortSignal): Promise<void>;
   // 계정 보호 (T051 D)
   changePassword(input: ChangePasswordRequest, signal: AbortSignal): Promise<void>;
@@ -106,7 +108,7 @@ export function createAuthServerCache(transport: AuthTransport) {
     },
     commands: {
       login: (input: LoginRequest) => authenticate((signal) => transport.login(input, signal)),
-      signup: (input: SignupRequest) => authenticate((signal) => transport.signup(input, signal)),
+      signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),
       async logout() {
         await transport.logout(abort.signal);
         await clear();
