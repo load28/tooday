@@ -1,79 +1,49 @@
 diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
-index 1b12da7..80b73e8 100644
+index 1b12da7..f226e45 100644
 --- a/apps/bff/src/index.test.ts
 +++ b/apps/bff/src/index.test.ts
 @@ -1,5 +1,6 @@
  import { describe, expect, it } from 'bun:test';
  import { sql } from 'kysely';
-+import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
++import { JOB_LOCK_NAMESPACE } from '#bff/platform/db/job-lock';
  import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
  import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
  import { NODE_ENV_INVALID } from '#bff/platform/node-env';
-@@ -25,7 +26,12 @@ async function runIndex(env: Record<string, string>) {
-   return { exitCode, records };
- }
- 
--async function runIndexUntilLogged(message: string, env: Record<string, string>) {
-+async function runIndexUntilLogged(
-+  messages: string | string[],
-+  env: Record<string, string>,
-+  signal: 'SIGKILL' | 'SIGTERM' = 'SIGKILL',
-+) {
-+  const awaited = [messages].flat().map((message) => `"message":"${message}"`);
-   const child = Bun.spawn([process.execPath, 'src/index.ts'], {
-     cwd: `${import.meta.dir}/..`,
-     env: { NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_PORT: '0', ...env },
-@@ -36,7 +42,7 @@ async function runIndexUntilLogged(message: string, env: Record<string, string>)
-   let output = '';
-   for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
-     output += chunk;
--    if (output.includes(`"message":"${message}"`)) child.kill('SIGKILL');
-+    if (awaited.every((line) => output.includes(line))) child.kill(signal);
-   }
-   await child.exited;
-   return output;
-@@ -180,4 +186,43 @@ describe('BFF 진입점 — 주기 작업', () => {
+@@ -180,4 +181,36 @@ describe('BFF 진입점 — 주기 작업', () => {
        .map((line) => JSON.parse(line));
      expect(records.filter((record) => record[field] === value)).toEqual([expect.objectContaining({ deleted: 0 })]);
    }, 60_000);
 +
-+  it('다른 Pod가 잠금을 쥐고 있으면 세 정리 모두 하지 않는다 (T282)', async () => {
-+    const db = await testDatabase();
++  it('세 정리는 저마다 자기 이름의 잠금을 쥔 채 지운다 (T282)', async () => {
++    await testDatabase();
 +    const owner = await ownerDatabase();
-+    const userId = crypto.randomUUID();
-+    await sql`insert into users (id, email, name, password_hash) values (${userId}, 'lock@tooday.app', '잠금', 'x')`.execute(owner);
-+    await sql`
-+      insert into refresh_tokens (token_hash, user_id, session_id, expires_at, absolute_expires_at, session_created_at)
-+      values ('expired', ${userId}, gen_random_uuid(), now() - interval '1 day', now() - interval '1 day', now() - interval '2 days')
-+    `.execute(owner);
-+    await sql`
-+      insert into projects (id, user_id, name, color, position, sync_seq, deleted_at)
-+      values (gen_random_uuid(), ${userId}, '지운 프로젝트', 'blue', 'a0', 1, now() - interval '31 days')
-+    `.execute(owner);
-+    await sql`
-+      insert into audit_events (id, event, user_id, occurred_at)
-+      values (gen_random_uuid(), 'auth_signup', ${userId}, now() - interval '2 years')
-+    `.execute(owner);
-+    const remaining = async () => {
-+      const { rows } = await sql<{ tokens: number; projects: number; events: number }>`
-+        select (select count(*)::int from refresh_tokens) as tokens,
-+               (select count(*)::int from projects) as projects,
-+               (select count(*)::int from audit_events) as events
++    const heldLocks = async () => {
++      const { rows } = await sql<{ name: string }>`
++        select name from unnest(array['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']) as name
++        join pg_locks on objid = hashtext(name)::oid
++        where locktype = 'advisory' and classid = ${JOB_LOCK_NAMESPACE} and granted
++        order by name
 +      `.execute(owner);
-+      return rows[0];
++      return rows.map(({ name }) => name);
 +    };
-+    const env = { BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl };
-+    const jobs = ['refresh-token-sweep', 'tombstone-sweep', 'audit-retention'];
 +
-+    await db.connection().execute(async (otherPod) => {
-+      for (const job of jobs) expect(await tryJobLock(otherPod, job)).toBe(true);
-+      await runIndexUntilLogged('server_started', env, 'SIGTERM');
-+      expect(await remaining()).toEqual({ tokens: 1, projects: 1, events: 1 });
-+      for (const job of jobs) await releaseJobLock(otherPod, job);
++    const blocker = await owner.startTransaction().execute();
++    await sql`lock table refresh_tokens, tasks, projects, audit_events in exclusive mode`.execute(blocker);
++    const child = Bun.spawn([process.execPath, 'src/index.ts'], {
++      cwd: `${import.meta.dir}/..`,
++      env: { NODE_ENV: 'test', BFF_PORT: '0', BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl },
++      stdout: 'ignore',
++      stderr: 'inherit',
 +    });
-+
-+    await runIndexUntilLogged(['refresh_tokens_swept', 'tombstones_pruned', 'audit_events_pruned'], env);
-+    expect(await remaining()).toEqual({ tokens: 0, projects: 0, events: 0 });
++    try {
++      const deadline = Date.now() + 20_000;
++      while ((await heldLocks()).length < 3 && Date.now() < deadline) await Bun.sleep(20);
++      expect(await heldLocks()).toEqual(['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']);
++    } finally {
++      child.kill('SIGKILL');
++      await child.exited;
++      await blocker.rollback().execute();
++    }
 +  }, 60_000);
  });
 diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
@@ -272,7 +242,7 @@ index b60d720..41bc0b8 100644
  
  /**
 diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
-index be61020..2e58a12 100644
+index be61020..e1c24e6 100644
 --- a/apps/bff/src/platform/db/audit-retention.test.ts
 +++ b/apps/bff/src/platform/db/audit-retention.test.ts
 @@ -6,6 +6,7 @@ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db
@@ -292,6 +262,18 @@ index be61020..2e58a12 100644
      intervalMs: 60_000,
      ...options,
    });
+@@ -139,4 +140,11 @@ describe('감사 기록 보존', () => {
+ 
+     expect(added).toBe(0);
+   });
++
++  it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
++    const start = (db: Kysely<DatabaseSchema>) =>
++      // @ts-expect-error
++      startAuditRetention({ db, logger: recordingLogger().logger });
++    expect(start).toBeFunction();
++  });
+ });
 diff --git a/apps/bff/src/platform/periodic-job.test.ts b/apps/bff/src/platform/periodic-job.test.ts
 index df88ea4..5752154 100644
 --- a/apps/bff/src/platform/periodic-job.test.ts
@@ -349,7 +331,7 @@ index df88ea4..5752154 100644
 +  });
  });
 diff --git a/apps/bff/src/platform/periodic-job.ts b/apps/bff/src/platform/periodic-job.ts
-index d73ecfd..f88c3d3 100644
+index d73ecfd..d54191b 100644
 --- a/apps/bff/src/platform/periodic-job.ts
 +++ b/apps/bff/src/platform/periodic-job.ts
 @@ -8,7 +8,7 @@ export interface PeriodicJobOptions {
@@ -361,15 +343,22 @@ index d73ecfd..f88c3d3 100644
  }
  
  export interface PeriodicJob {
-@@ -22,7 +22,7 @@ export function startPeriodicJob({
-   work,
-   logger,
-   failureEvent,
+@@ -16,14 +16,7 @@ export interface PeriodicJob {
+   stop(): void;
+ }
+ 
+-export function startPeriodicJob({
+-  name,
+-  intervalMs,
+-  work,
+-  logger,
+-  failureEvent,
 -  runJob = (_name, job) => job(),
-+  runJob,
- }: PeriodicJobOptions): PeriodicJob {
+-}: PeriodicJobOptions): PeriodicJob {
++export function startPeriodicJob({ name, intervalMs, work, logger, failureEvent, runJob }: PeriodicJobOptions): PeriodicJob {
    let running: Promise<void> | undefined;
    const attempt = async (): Promise<void> => {
+     try {
 diff --git a/apps/bff/src/platform/testing.ts b/apps/bff/src/platform/testing.ts
 index fd2a407..3f5a8c9 100644
 --- a/apps/bff/src/platform/testing.ts
