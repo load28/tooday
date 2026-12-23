@@ -284,4 +284,5 @@
 | T261 | [웹 태스크 캐시의 행 저장을 한 모듈로 뗀다](T261-web-synced-rows.md) | 중간 | ✅ 완료 |
 | T262 | [마이그레이션 테스트의 임시 DB는 그 테스트가 끝날 때 지운다](T262-scratch-database-lifetime.md) | 높음 | ✅ 완료 |
 | T263 | [Redis가 인증을 거절하면 BFF가 뜨지 않는다](T263-redis-credentials-at-boot.md) | 높음 | ✅ 완료 |
+| T265 | [앱 DB 계정마다 연결 한도를 건다](T265-app-login-connection-limit.md) | 높음 | ✅ 완료 |
 | T266 | [세션 무효화 시각을 읽지 못해도 갱신 토큰을 잃지 않는다](T266-read-cutoff-before-rotating.md) | 높음 | ✅ 완료 |

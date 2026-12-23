@@ -118,6 +118,7 @@ scripts/local-cluster.sh down
    kubectl apply -f deploy/argocd/project.yaml -f deploy/argocd/production.yaml
    ```
    비공개 저장소면 Argo CD에 저장소 자격 증명을 먼저 등록한다.
+7. **DB 연결 한도**: 마이그레이션 Job의 로그 `app_login_ready`에서 `connectionLimit × 2 + 11`이 `maxConnections × 0.8` 이하인지 본다([database.md](database.md)의 "연결 한도").
 
 이후 배포는 main 병합만으로 이어진다: 이미지 빌드 → 태그 커밋 → Argo CD 동기화.
 
@@ -533,7 +534,7 @@ Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스
 `argocd.argoproj.io/sync-options`(`Prune=false`·`Delete=false`면 Git에서 지운 리소스가 남는다)·`compare-options`·`helm.sh/resource-policy` 등은 값과 무관하게 실패한다.
 클러스터에서 붙인 주석(`Prune=false`는 클러스터의 객체 주석을 읽는다), 레이블, `deploy/k8s/overlays/local`은 확인하지 않는다(웨이브 사이 순서는 위 동기화 순서 절, T218).
 
-DB 연결 수는 [database.md](database.md)의 예산 식으로 확인한다.
+DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 확인한다. Pod 수, 풀 크기, 계정의 한도, RDS 인스턴스 가운데 하나를 바꿔 식이 깨지면 CI가 실패한다(T265). CI가 보지 않는 것은 그 문서의 "연결 한도"에 있다.
 
 ### ALB 액세스 로그
 

@@ -1,14 +1,12 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { type Kysely, sql } from 'kysely';
+import { APP_LOGIN_CONNECTION_LIMIT, APP_LOGINS } from '#bff/platform/db/app-login-accounts';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 export interface AppLogin {
   readonly user: string;
   readonly password: string;
 }
-
-export const APP_LOGINS = ['tooday_app_1', 'tooday_app_2'] as const;
-export type AppLoginName = (typeof APP_LOGINS)[number];
 
 const SCRAM_ITERATIONS = 4096;
 const SCRAM_SALT_BYTES = 16;
@@ -43,6 +41,27 @@ export async function ensureAppLogin(db: Kysely<DatabaseSchema>, { user, passwor
     if (rows.length === 0) await sql`create role ${sql.id(user)}`.execute(tx);
     await sql`grant tooday_app to ${sql.id(user)}`.execute(tx);
     await assertOnlyAppRole(tx, user);
-    await sql`alter role ${sql.id(user)} login password ${sql.lit(scramVerifier(password))}`.execute(tx);
+    await sql`
+      alter role ${sql.id(user)} login
+        connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}
+        password ${sql.lit(scramVerifier(password))}
+    `.execute(tx);
   });
+}
+
+export async function limitExistingAppLogins(db: Kysely<DatabaseSchema>): Promise<void> {
+  const { rows } = await sql<{ user: string }>`
+    select rolname as "user" from pg_roles
+    where rolname in (${sql.join(APP_LOGINS)}) and rolconnlimit <> ${APP_LOGIN_CONNECTION_LIMIT}
+  `.execute(db);
+  for (const { user } of rows) {
+    await sql`alter role ${sql.id(user)} connection limit ${sql.lit(APP_LOGIN_CONNECTION_LIMIT)}`.execute(db);
+  }
+}
+
+export async function serverMaxConnections(db: Kysely<DatabaseSchema>): Promise<number | undefined> {
+  const { rows } = await sql<{ maxConnections: number }>`
+    select current_setting('max_connections')::int as "maxConnections"
+  `.execute(db);
+  return rows[0]?.maxConnections;
 }

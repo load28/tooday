@@ -10,6 +10,23 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 
 예: Pod 최대 10, 풀 10 → 100 + 1 + 10 = 111. `db.t4g.medium`(max_connections 약 400) 안에 든다.
 
+## 연결 한도 (T265)
+
+앱의 로그인 계정 `tooday_app_1`과 `tooday_app_2`는 연결을 각각 150개까지만 연다(`APP_LOGIN_CONNECTION_LIMIT`, `apps/bff/src/platform/db/app-login-accounts.ts`). 샌 계정 하나가 연결을 모두 쥐어, 그 계정을 막을 소유자까지 붙지 못하는 일을 막는다. 마이그레이션 Job이 돌 때마다 두 계정에 맞춘다.
+
+| 봐야 할 것 | 식 | 지금 | CI가 보는 곳 |
+| --- | --- | --- | --- |
+| 앱이 한도에 걸리지 않는다 | (HPA 최대 Pod 수 + `maxSurge`) × `BFF_PG_POOL_SIZE` ≤ 한도 | (10 + 1) × 10 = 110 ≤ 150 | `scripts/ci/check-app-connection-limit.ts`(렌더한 production overlay) |
+| 두 계정이 가득 차도 소유자의 자리가 남는다 | 2 × 한도 + Job 1 + 운영 여유 10 ≤ max_connections × 0.8 | 311 ≤ 320 | `scripts/ci/check-database-connection-capacity.ts`(`db_instance_class`의 기본값) |
+
+- **max_connections 약 400은 계산한 값이다.** RDS의 기본값은 [`DBInstanceClassMemory / 9531392`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이고, 이 메모리는 표시된 크기보다 작다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB에 189, 8GiB에 823이다. 4GiB는 그 사이를 메모리로 나눠 약 400으로 본다.
+- **진짜 값은 Job의 로그 `app_login_ready`에 있다.** `connectionLimit × 2 + 11`이 `maxConnections × 0.8`보다 크면 한도를 낮추거나 인스턴스를 키운다. 인스턴스를 바꾼 뒤에도 이 줄을 본다. CI의 표에 없는 인스턴스는 이 값을 표에 적는다.
+- **CI가 보지 않는 것이 둘이다.** tfvars나 `-var`로 바꾼 인스턴스와, 컨테이너의 `env`로 덮은 풀 크기다. 풀 크기는 ConfigMap(`bff-config`)에서만 바꾼다.
+- **한도를 낮춰도 이미 열린 연결은 끊기지 않는다.** 새 연결만 거절된다.
+- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod 열다섯까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
+- 한도는 로그인을 마친 연결만 센다. 비밀번호 없이 연결만 열어 두는 것은 막지 못한다([런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때").
+- 로컬 클러스터와 테스트의 PostgreSQL은 `max_connections`가 100이라 한도가 뜻이 없다.
+
 ## 풀 설정
 
 | 환경 변수 | 기본값 | 뜻 |
@@ -35,6 +52,7 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 
 - 계정이 없으면 만들고, 있으면 비밀번호를 주어진 값으로 맞춘다. 그래서 Job은 몇 번 돌아도 된다.
 - 이미 있는 계정이 `tooday_app`에만 속하고 다른 권한, 속성, 소유와 그 역할을 남에게 줄 권한(admin option)이 없을 때만 받아들인다. 아니면 비밀번호도 권한도 바꾸지 않고 실패한다. 앱의 비밀에 소유자 계정을 적어 두면 여기서 배포가 멈춘다.
+- 연결 한도도 함께 건다(위 "연결 한도"). 계정은 자기 한도를 바꾸지 못한다.
 - 비밀번호는 원문이 아니라 SCRAM-SHA-256 검증값으로 보낸다. 원문을 보내면 DB 로그에 남을 수 있다([CREATE ROLE](https://www.postgresql.org/docs/16/sql-createrole.html)).
 
 역할 `tooday_app`의 권한:
