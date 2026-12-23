@@ -326,4 +326,5 @@
 | T303 | [인사이트 진단의 값은 종류마다 이름과 타입이 정해진다](T303-insight-params-per-kind.md) | 중간 | ✅ 완료 |
 | T304 | [로그인 화면 테스트가 열어 둔 앞 화면과 다투지 않는다](T304-tests-do-not-race-the-open-screen.md) | 높음 | ✅ 완료 |
 | T305 | [지워진 업무와 옛 값이 화면에 남지 않는다](T305-only-what-the-server-has.md) | 높음 | ✅ 완료 |
+| T307 | [세션은 필요한 요청에서만 확인한다](T307-session-check-where-needed.md) | 높음 | ✅ 완료 |
 | T308 | [공통 계약의 task.ts를 주제마다 나눈다](T308-shared-contract-files.md) | 중간 | ✅ 완료 |

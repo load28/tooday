@@ -262,6 +262,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });
 
+    it('폐기를 다시 해도 성공이고, 폐기 앞뒤로 로그인한 다른 세션은 살아 있다 (T307)', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const old = await refreshTokens.issue(user.id);
+      const before = await refreshTokens.issue(user.id);
+      await refreshTokens.revoke(old.token);
+      const after = await refreshTokens.issue(user.id);
+
+      await refreshTokens.revoke(old.token);
+      expect(await refreshTokens.isSessionLive(old.sessionId)).toBe(false);
+      for (const other of [before, after]) {
+        expect(await refreshTokens.isSessionLive(other.sessionId)).toBe(true);
+        expect(await refreshTokens.rotate(other.token)).not.toBeNull();
+      }
+    });
+
     it('findRenewableUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);

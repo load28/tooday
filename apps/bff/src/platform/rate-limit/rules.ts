@@ -25,7 +25,7 @@ export function rateLimitKey(rule: RateLimitRuleName, subject: string): string {
 
 /**
  * 전역 익명 IP 한도(trpcAnon)에서 뺄 프로시저 — 웹 SSR이 서버 IP 하나로 부르므로,
- * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 인증 사용자 한도(trpcUser)는 그대로 건다.
+ * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 세션을 확인하는 프로시저에는 인증 사용자 한도(trpcUser)를 그대로 건다.
  */
 export function isExemptFromAnonymousLimit(path: string): boolean {
   return path.startsWith('pub.') || path === 'auth.getCurrentUser';
