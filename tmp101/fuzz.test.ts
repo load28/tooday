@@ -118,7 +118,8 @@ async function run(seed: number, steps: number, trace = false) {
   };
   let overdue: Task[] = live().map((x) => structuredClone(x.task));
   const cmd = (p: Promise<unknown>) => { const q = p.catch(() => {}); inFlight.add(q); void q.finally(() => inFlight.delete(q)); };
-  await open(VIEWS[0] as View);
+  const settled = async (p: Promise<unknown>, ms = 90_000) => { let done = false; void p.finally(() => { done = true; }); for (let t = 0; t < ms && !done; t += 500) await tick(500); return done; };
+  await settled(open(VIEWS[0] as View));
   for (let i = 0; i < steps; i++) {
     const op = r();
     const patch = (): TaskPatch => pick([{ status: 'done' as const }, { status: 'todo' as const }, { date: pick(DATES) }, { projectId: pick(PIDS) }]);
@@ -144,13 +145,11 @@ async function run(seed: number, steps: number, trace = false) {
   }
   s.mode = 'ok'; s.lat = 20; s.sse = true; signal?.();
   await tick(120_000);
-  await Promise.all([...inFlight]);
-  const bad = { ghost: [] as string[], missing: [] as string[], stale: [] as string[], shut: [] as string[] };
+  const stuckSave = !(await settled(Promise.all([...inFlight])));
+  const bad = { ghost: [] as string[], missing: [] as string[], stale: [] as string[], shut: stuckSave ? ['save'] : ([] as string[]) };
   for (const v of VIEWS) {
     let ok = false;
-    const p = open(v).then((x) => { ok = x; });
-    await tick(3000); await p;
-    if (!ok) { const p2 = open(v).then((x) => { ok = x; }); await tick(3000); await p2; }
+    for (let again = 0; again < 2 && !ok; again++) await settled(open(v).then((x) => { ok = x; }), 60_000);
     if (!ok) bad.shut.push(scopeKey(v));
   }
   await tick(5000);
