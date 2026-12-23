@@ -6,7 +6,7 @@ import { redisUrlUsesTls } from '#bff/platform/config/redis';
 import { DEV_EMAIL_HASH_SECRET } from '#bff/platform/config/secrets';
 import { PRODUCTION_ACCESS_COOKIE, PRODUCTION_REFRESH_COOKIE } from '#bff/platform/config/session';
 import { ConfigError } from '#bff/platform/config-error';
-import { LOG_FORMAT_INVALID, loadLogFormat, readLogFormat } from '#bff/platform/log-format';
+import { readLogFormat } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
 const STRONG_SECRET = 'q'.repeat(32);
@@ -114,7 +114,6 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
 describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)', () => {
   const DEVELOPMENT_DEFAULTS: BffConfig = {
     isProduction: false,
-    logFormat: 'pretty',
     logRequests: true,
     port: 3002,
     allowedOrigins: ['http://localhost:3000'],
@@ -167,7 +166,6 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
     expect(loadConfig(PROD_BASE)).toEqual({
       ...DEVELOPMENT_DEFAULTS,
       isProduction: true,
-      logFormat: 'json',
       allowedOrigins: ['https://tooday.app', 'https://www.tooday.app'],
       trustedProxyHops: 1,
       databaseUrl: PROD_BASE.DATABASE_URL,
@@ -578,39 +576,6 @@ describe('DB·Redis 주소는 한 번 읽은 값으로 검사하고 쓴다 (T198
     const config = loadConfig({ ...PROD_BASE, REDIS_URL: ' rediss://r.internal:6380\n' });
     expect(config.redisUrl).toBe('rediss://r.internal:6380');
     expect(productionConfigWarnings(config)).toEqual([]);
-  });
-});
-
-describe('loadLogFormat (T197·T205)', () => {
-  const cases: [Record<string, string>, 'json' | 'pretty'][] = [
-    [{}, 'pretty'],
-    [{ NODE_ENV: 'development' }, 'pretty'],
-    [{ NODE_ENV: 'production' }, 'json'],
-    [{ BFF_LOG_FORMAT: 'json' }, 'json'],
-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'json' }, 'json'],
-    [{ BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
-    [{ NODE_ENV: 'production', BFF_LOG_FORMAT: 'pretty' }, 'pretty'],
-  ];
-  const rejected: Record<string, string>[] = [
-    { BFF_LOG_FORMAT: '' },
-    { NODE_ENV: 'production', BFF_LOG_FORMAT: '' },
-    { BFF_LOG_FORMAT: 'yaml' },
-    { NODE_ENV: 'production', BFF_LOG_FORMAT: 'yaml' },
-    { BFF_LOG_FORMAT: 'JSON' },
-  ];
-  const fullEnv = (env: Record<string, string>) => (env.NODE_ENV === 'production' ? { ...PROD_BASE, ...env } : env);
-
-  it.each(cases)('%o → %s', (env, expected) => {
-    expect(loadLogFormat(env)).toBe(expected);
-  });
-
-  it.each(cases)('loadConfig도 같은 규칙을 쓴다: %o', (env) => {
-    expect(loadConfig(fullEnv(env)).logFormat).toBe(loadLogFormat(fullEnv(env)));
-  });
-
-  it.each(rejected)('규칙 밖 %o는 loadLogFormat도 loadConfig도 거부한다', (env) => {
-    expect(() => loadLogFormat(env)).toThrow(LOG_FORMAT_INVALID);
-    expect(loadError(fullEnv(env)).message).toBe(LOG_FORMAT_INVALID);
   });
 });
 

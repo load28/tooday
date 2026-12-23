@@ -23,7 +23,7 @@ export interface SyncEventsDeps {
   config: BffConfig;
   sync: SyncBroker;
   connections: ConnectionLimiter;
-  slots?: SseSlotStore;
+  slots: SseSlotStore | null;
   logger: Logger;
 }
 
