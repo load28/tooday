@@ -22,8 +22,10 @@ def edit(name,p,cmds,f):
     try: run(name,cmds)
     finally: open(p,'w').write(s)
 rep=lambda x,y:(lambda s:s.replace(x,y,1))
-if sys.argv[1]=='same':
+if sys.argv[1] in ('same','marks'):
     w=[TW,XW]; b=[TB,XB]
+    if sys.argv[1]=='marks':
+        import shutil; shutil.copy('tmp318/marks.test.tsx','apps/web/src/features/insights/marks.test.tsx')
     run('기준',w+b)
     for n,x,y in [('차트 시간대: bucket 대신 bestBucket',"?.params.bucket;","?.params.bestBucket;"),('차트 요일: weekday 대신 rate',"?.params.weekday;","?.params.rate;"),
       ('차트 요일: weekday 대신 overallRate',"?.params.weekday;","?.params.overallRate;"),
@@ -31,6 +33,7 @@ if sys.argv[1]=='same':
       ('차트 시간대 강조 거꾸로','weak: weakBucket === row.bucket','weak: weakBucket !== row.bucket'),('차트 요일 강조 거꾸로','weak: weakWeekday === row.weekday','weak: weakWeekday !== row.weekday'),
       ('차트 시간대 다른 종류를 찾음',"insight.kind === 'weakTime'","insight.kind === 'weakWeekday'"),('차트 요일 다른 종류를 찾음',"insight.kind === 'weakWeekday'","insight.kind === 'weakTime'")]:
         edit(n,E,w,rep(x,y))
+    if sys.argv[1]=='marks': sys.exit()
     edit('목록: overdue와 stalledProject 뒤바꿈',L,w,lambda s:s.replace("insight.kind === 'stalledProject'","insight.kind === 'weakTime'"))
     edit('목록: 프로젝트 카드를 누를 수 없게',L,w,rep("() => onOpenProject(insight.params.projectId)","undefined"))
     for n,x,y in [('improving과 declining 문구 뒤바꿈',"k.improving.title","k.declining.title"),('요일 0→1',"weekdayKey(params.weekday)","weekdayKey(params.weekday + 1)"),('비율을 두 번 안 곱함',"toPercent(params.rate) }),\n        action: k.stalled","Math.round(params.rate) }),\n        action: k.stalled")]:
