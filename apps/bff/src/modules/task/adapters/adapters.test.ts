@@ -21,6 +21,7 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { currentSyncSeq } from '#bff/platform/db/sync';
 import { testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { orderKeyAfter } from '#bff/platform/ordering';
 import { rejectionOf } from '#bff/platform/testing';
 
 interface Stores {
@@ -693,6 +694,32 @@ describe.each(RACED_CREATES)('두 사용자가 같은 ID로 동시에 만들기 
     const db = await open();
     expect(await rejectionOf(create(db, ''))).toMatchObject({ code: '23514' });
     expect(await rows(db)).toEqual([]);
+  });
+});
+
+describe('새 행의 자리(position) (sql)', () => {
+  it.each(['tasks', 'projects'] as const)('%s의 새 행은 그 유저가 그 표에 둔 마지막 행 뒤에 붙는다', async (table) => {
+    const db = await testDatabase();
+    for (const id of [USER_A, USER_B]) {
+      await db
+        .insertInto('users')
+        .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
+        .execute();
+    }
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+    const create = {
+      tasks: (userId: string) => tasks.create({ ...TASK_INPUT, userId }),
+      projects: (userId: string) => projects.create({ userId, name: '계획', color: 'blue' }),
+    };
+    await create[table](USER_B);
+    await create[table === 'tasks' ? 'projects' : 'tasks'](USER_A);
+    await create[table](USER_A);
+    await create[table](USER_A);
+
+    const rows = await db.selectFrom(table).select('position').where('user_id', '=', USER_A).orderBy('sync_seq').execute();
+    const first = orderKeyAfter(null);
+    expect(rows.map(({ position }) => position)).toEqual([first, orderKeyAfter(first)]);
   });
 });
 
