@@ -1,4 +1,5 @@
 from harness import *
+import sys
 A=B+'modules/auth/'; R=A+'router.ts'; S=A+'adapters/sql.ts'; M=A+'adapters/memory.ts'
 T=bff(['src/app.test.ts','src/auth-abuse.test.ts','src/resource-protection.test.ts','src/password-policy.test.ts','src/modules/auth','src/platform/db/migrations.test.ts'])
 W=('bunx tsc --noEmit && bunx vitest run','apps/web')
@@ -6,7 +7,7 @@ SS='apps/web/src/features/auth/signup-screen.tsx'; SC='apps/web/src/entities/aut
 LIMIT="      await ctx.rateLimit('signupIp', rateLimitIpSubject(ctx.clientIp), 'auth.signup');\n"
 EVENT="    ctx.securityEvent('auth_login_succeeded', { userId: credentials.user.id, emailHash });"
 SIGN="signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),"
-run([
+ALL=([
  ('고치지 않은 코드(기준)',[(R,'Promise<AuthResponse | null> => {','Promise<AuthResponse | null> => {')],T),
  ('도메인 오류는 모두 이미 가입으로 봄(503도 409)',[(R,' && error.code === DOMAIN_ERROR_CODES.EMAIL_TAKEN) return null;',') return null;')],T),
  ('이어 가기가 가입 한도를 세지 않음',[(R,LIMIT,"      const early = await signInWith(ctx, await users.verifySignup(input), hashEmail(input.email));\n      if (early) return early;\n"+LIMIT)],T),
@@ -29,3 +30,5 @@ run([
  ('웹: 이름 안쪽의 공백도 줄임',[(SS,'name: name.trim()',"name: name.trim().replace(/\\s+/g, '')")],W),
  ('웹: 이메일을 소문자로 바꿔 보냄',[(SS,'name: name.trim(), email,','name: name.trim(), email: email.toLowerCase(),')],W),
 ])
+pick,part,parts=sys.argv[1],int(sys.argv[2]),int(sys.argv[3])
+run([m for m in ALL if m[0].startswith('웹')==(pick=='web')][part::parts])
