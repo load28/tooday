@@ -1,0 +1,59 @@
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index a1d17aa..6bc9d29 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -203,8 +203,8 @@ async function unwrapTrpcData<TSchema extends v.BaseSchema<unknown, unknown, v.B
+   return data;
+ }
+ 
+-async function signup(app: TestApp) {
+-  const res = await app.request(trpcPath('auth.signup'), postJson({ input: SIGNUP_BODY, headers: NATIVE_CLIENT_HEADERS }));
++async function signup(app: TestApp, input = SIGNUP_BODY) {
++  const res = await app.request(trpcPath('auth.signup'), postJson({ input, headers: NATIVE_CLIENT_HEADERS }));
+   const { user, accessToken, refreshToken } = await unwrapTrpcData({ res, schema: nativeAuthResponseSchema });
+   // token = 액세스 JWT(Bearer 인증용). refreshToken = 회전용 불투명 토큰.
+   return { res, user, token: accessToken, refreshToken, setCookies: res.headers.getSetCookie() };
+@@ -665,6 +665,43 @@ describe('task — 메인(오늘) 화면 데이터', () => {
+       expect(errors).toEqual([]);
+     });
+ 
++    it('REVIEW292 real answers', async () => {
++      const proto = InMemorySyncBroker.prototype;
++      const spy = spyOn(proto, 'notify');
++      const app = await open({ info: () => {}, warn: () => {}, error: (m) => console.log('ERRLOG', m) });
++      const { token } = await signup(app);
++      const other = await signup(app, { ...SIGNUP_BODY, email: 'other@tooday.app' });
++      const as = (t: string) => async (p: string, input: object) => {
++        const before = spy.mock.calls.length;
++        const res = await app.request(trpcPath(p), postJson({ input, headers: authHeader(t) }));
++        const body = await res.json();
++        if (body.error?.data?.stack) body.error.data.stack = '<stack>';
++        return { status: res.status, body, notified: spy.mock.calls.length - before };
++      };
++      const [a, b] = [as(token), as(other.token)];
++      const input = { ...TASK_INPUT, id: UNKNOWN_ID };
++      const P2 = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7c';
++      const out: Record<string, unknown> = {};
++      out.created = await a('task.create', input);
++      out.replay = await a('task.create', input);
++      out.foreignLive = await b('task.create', input);
++      out.removed = await a('task.delete', { id: UNKNOWN_ID });
++      out.mineDeleted = await a('task.create', input);
++      out.foreignDeleted = await b('task.create', input);
++      out.project = await a('task.createProject', { id: P2, name: 'p', color: 'blue' });
++      out.projectReplay = await a('task.createProject', { id: P2, name: 'p', color: 'blue' });
++      out.projectForeign = await b('task.createProject', { id: P2, name: 'p', color: 'blue' });
++      out.inForeignProject = await b('task.create', { ...TASK_INPUT, id: crypto.randomUUID(), projectId: P2 });
++      out.inUnknownProject = await b('task.create', { ...TASK_INPUT, id: crypto.randomUUID(), projectId: UNKNOWN_ID });
++      out.deletedIdInForeignProject = await a('task.create', { ...input, projectId: crypto.randomUUID() });
++      for (const [k, v] of Object.entries(out)) console.log('HTTP', k, JSON.stringify(v));
++      expect(out.mineDeleted).toEqual(out.foreignLive);
++      expect(out.mineDeleted).toEqual(out.foreignDeleted);
++      expect(out.inForeignProject).toEqual(out.inUnknownProject);
++      await Bun.write('/tmp/real404.json', JSON.stringify({ task: out.mineDeleted, project: out.projectForeign }));
++      spy.mockRestore();
++    });
++
+     it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
+       const { query, mutate } = await openSignedIn(open);
+       const projectId = UNKNOWN_ID;
