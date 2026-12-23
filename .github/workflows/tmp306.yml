@@ -9,30 +9,9 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: chrome new diff open
+    name: trace new 30001742 VARY=1 X=1 200
     runs-on: ubuntu-latest
     timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -41,32 +20,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new diff open
+      - run: bash tmp306/run.sh trace new 30001742 VARY=1 X=1 200
   j1:
-    name: chrome base diff open
+    name: trace new 30003433 VARY=1 X=1 200
     runs-on: ubuntu-latest
     timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -75,32 +33,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome base diff open
+      - run: bash tmp306/run.sh trace new 30003433 VARY=1 X=1 200
   j2:
-    name: chrome new diff tabs
+    name: trace new 30001277 VARY=1 X=1 200
     runs-on: ubuntu-latest
     timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -109,32 +46,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new diff tabs
+      - run: bash tmp306/run.sh trace new 30001277 VARY=1 X=1 200
   j3:
-    name: chrome base diff tabs
+    name: trace new 30008579 VARY=1
     runs-on: ubuntu-latest
     timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -143,9 +59,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome base diff tabs
+      - run: bash tmp306/run.sh trace new 30008579 VARY=1
   j4:
-    name: mut 0/4
+    name: trace new 10017604 X=1
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -156,9 +72,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh mut 0/4
+      - run: bash tmp306/run.sh trace new 10017604 X=1
   j5:
-    name: mut 1/4
+    name: trace base 30023222 VARY=1
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -169,9 +85,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh mut 1/4
+      - run: bash tmp306/run.sh trace base 30023222 VARY=1
   j6:
-    name: mut 2/4
+    name: trace new 20034185 INIT=1
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -182,69 +98,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh mut 2/4
-  j7:
-    name: mut 3/4
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh mut 3/4
-  j8:
-    name: walkrand new 0
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh walkrand new 0
-  j9:
-    name: walkrand base 0
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh walkrand base 0
-  j10:
-    name: walklate new 0
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh walklate new 0
-  j11:
-    name: walklate base 0
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh walklate base 0
+      - run: bash tmp306/run.sh trace new 20034185 INIT=1

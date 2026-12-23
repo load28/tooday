@@ -2111,7 +2111,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
         void data.preload(board).catch(() => {});
       },
     },
-  ])('$stuck의 답이 오지 않아도 다른 화면이 열린다', async ({ stop }) => {
+  ])('답이 오지 않아도 다른 화면이 열린다: $stuck', async ({ stop }) => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);

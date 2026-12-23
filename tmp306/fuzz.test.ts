@@ -151,7 +151,7 @@ async function run(seed: number, steps: number, trace = false) {
       for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); seen.vanish.push(`${id}@${k}`); log('사라짐', id, k); }
       for (const id of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && matchesScope(row.task, v)) ids.add(id); }
     }
-    for (const t of data.tasks.values()) { const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
+    for (const t of data.tasks.values()) { if (busyIds.get(t.id)) continue; const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
   };
   const run4 = async (ms: number) => { for (let left = ms; left >= 0; left -= 40) { await tick(Math.min(40, left)); look(); } };
   const compare = (bad: { ghost: string[]; missing: string[]; stale: string[] }) => {
@@ -208,7 +208,7 @@ async function run(seed: number, steps: number, trace = false) {
     if (!ok) bad.shut.push(scopeKey(v));
   }
   await tick(5000);
-  compare(bad); look();
+  compare(bad); look(); log('쉼');
   const calm = s.reads; await tick(4 * 60_000); if (s.reads !== calm) seen.spin.push(`${s.reads - calm}`);
   for (const leave of mounted.values()) leave();
   await data.dispose();

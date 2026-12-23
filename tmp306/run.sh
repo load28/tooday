@@ -19,7 +19,7 @@ walkrand) use $2; probe walk; export BUDGET=${4:-420}; four walk "RAND=\$((i*791
 walklate) use $2; probe walk; export LATE=1 BUDGET=${4:-420}; four walk "RAND=\$((i*7919+$3))" ;;
 fuzz) use $2; probe fuzz; export BUDGET=${4:-420} STEPS=25 MID=1; four fuzz "FROM=\$((i*10000000+$3)) \$([ \$i -gt 2 ] && echo VARY=1) \$([ \$((i%2)) = 0 ] && echo INIT=1)" ;;
 fuzzn) use $2; probe fuzz; export BUDGET=600 STEPS=25 MID=1 N=$4 VARY=1; four fuzz "FROM=\$((i*10000000+$3))" ;;
-trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X=1} ${5:-X=1} bash -c "cd apps/web && bunx --no-install vitest run src/entities/task/tmp306.fuzz.test.ts" 2>&1 | brief; cut -c1-500 /tmp/f ;;
+trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X=1} ${5:-X=1} bash -c "cd apps/web && bunx --no-install vitest run src/entities/task/tmp306.fuzz.test.ts" 2>&1 | brief; cut -c1-420 /tmp/f | tail -${6:-400} ;;
 limit) use $2; probe limit; probe open; export OUT=/tmp/o; web src/entities/task/tmp306 | brief; cat /tmp/o ;;
 mut) python3 tmp306/mut.py $2 ;;
 chrome) use $2; python3 - <<'Q'
