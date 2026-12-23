@@ -32,6 +32,7 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
     logoutAll: vi.fn(async () => {}),
     deleteAccount: vi.fn(async () => {}),
     clearUserData: vi.fn(async () => {}),
+    accountChanged: vi.fn(),
     ...overrides,
   };
   const cache = createAuthServerCache(transport);
@@ -180,13 +181,16 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await click(copy.changePassword.submit);
     await waitFor(() => expect(transport.changePassword).toHaveBeenCalledTimes(1));
     expect(transport.changePassword).toHaveBeenCalledWith(
+      expect.any(String),
       { currentPassword: ' old ', newPassword: '  new-pw  ' },
       expect.any(AbortSignal),
     );
     await openDelete();
     await type(copy.currentPassword, '   ');
     await click(copy.deleteAccount.confirm);
-    await waitFor(() => expect(transport.deleteAccount).toHaveBeenCalledWith({ password: '   ' }, expect.any(AbortSignal)));
+    await waitFor(() =>
+      expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: '   ' }, expect.any(AbortSignal)),
+    );
   });
 
   it('비밀번호 변경: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
@@ -377,6 +381,7 @@ describe('설정 > 보안 (T051 D)', () => {
     await click(t.settings.security.changePassword.submit);
     await waitFor(() => expect(onDone).toHaveBeenCalledWith(t.settings.security.changePassword.done));
     expect(transport.changePassword).toHaveBeenCalledWith(
+      expect.any(String),
       { currentPassword: 'old-password', newPassword: 'new-password' },
       expect.any(AbortSignal),
     );
@@ -430,6 +435,6 @@ describe('설정 > 보안 (T051 D)', () => {
     await type(t.settings.security.currentPassword, 'password');
     await click(t.settings.security.deleteAccount.confirm);
     await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
-    expect(transport.deleteAccount).toHaveBeenCalledWith({ password: 'password' }, expect.any(AbortSignal));
+    expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
   });
 });

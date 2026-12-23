@@ -14,6 +14,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
     logoutAll: vi.fn(async () => {}),
     deleteAccount: vi.fn(async () => {}),
     clearUserData: vi.fn(async () => {}),
+    accountChanged: vi.fn(),
     ...overrides,
   };
   const data = createAuthServerCache(transport);
@@ -109,6 +110,7 @@ describe('계정 보호 명령 (T051 D)', () => {
     vi.mocked(transport.clearUserData).mockClear();
     await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
     expect(transport.changePassword).toHaveBeenCalledWith(
+      user.id,
       { currentPassword: 'old-password', newPassword: 'new-password' },
       expect.any(AbortSignal),
     );
@@ -140,5 +142,68 @@ describe('계정 보호 명령 (T051 D)', () => {
     await expect(data.commands.deleteAccount({ password: 'wrong' })).rejects.toThrow('forbidden');
     expect(await data.resolveUser()).toEqual(user);
     expect(transport.clearUserData).not.toHaveBeenCalled();
+  });
+});
+
+describe('이 탭이 아는 계정 (T297)', () => {
+  const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
+  const credentials = { email: user.email, password: 'password' };
+  const statedAccount = async ({ data, transport }: ReturnType<typeof setup>) => {
+    await data.commands.logoutAll();
+    return vi.mocked(transport.logoutAll).mock.calls.at(-1)?.[0];
+  };
+
+  it.each<{ how: string; know: (context: ReturnType<typeof setup>) => unknown }>([
+    { how: '서버에 물어서', know: ({ data }) => data.resolveUser() },
+    { how: '로그인해서', know: ({ data }) => data.commands.login(credentials) },
+    { how: '서버 렌더에서', know: ({ data }) => data.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() }) },
+  ])('$how 알게 된 계정을 밝히고, 알고 있다고 답한다', async ({ know }) => {
+    const context = setup({ getCurrentUser: async () => ({ user }) });
+    expect(context.data.hasUser()).toBe(false);
+    await know(context);
+    expect(context.data.hasUser()).toBe(true);
+    expect(await statedAccount(context)).toBe(user.id);
+  });
+
+  it('비밀번호 변경, 계정 삭제, 모든 기기에서 로그아웃이 모두 아는 계정을 밝힌다', async () => {
+    const { data, transport } = setup();
+    await data.commands.login(credentials);
+    await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
+    await data.commands.deleteAccount({ password: 'new-password' });
+    await data.commands.login(credentials);
+    await data.commands.logoutAll();
+    for (const command of [transport.changePassword, transport.deleteAccount, transport.logoutAll]) {
+      expect(vi.mocked(command).mock.calls.map(([stated]) => stated)).toEqual([user.id]);
+    }
+  });
+
+  it.each<{ how: string; forget: (context: ReturnType<typeof setup>) => unknown }>([
+    { how: '세션을 비우면', forget: ({ data }) => data.clear() },
+    { how: '로그아웃하면', forget: ({ data }) => data.commands.logout() },
+  ])('$how 앞 계정을 밝히지 않는다', async ({ forget }) => {
+    const context = setup();
+    await context.data.commands.login(credentials);
+    await forget(context);
+    expect(context.data.hasUser()).toBe(false);
+    expect(await statedAccount(context)).toBe('');
+  });
+
+  it.each([
+    { answer: other, told: 1 },
+    { answer: user, told: 0 },
+    { answer: null, told: 0 },
+  ])('다시 물은 답이 다른 계정일 때만 계정이 바뀌었다고 알린다: $answer.id', async ({ answer, told }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
+      await data.commands.login(credentials);
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      await data.resolveUser();
+      await vi.waitFor(() => expect(transport.getCurrentUser).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect([...data.sessionView().values()][0]?.user).toEqual(answer));
+      expect(transport.accountChanged).toHaveBeenCalledTimes(told);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

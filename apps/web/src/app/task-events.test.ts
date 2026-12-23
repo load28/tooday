@@ -1,10 +1,10 @@
-import { SYNC_CHANGE_EVENT } from '@tooday/shared';
+import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { refreshSession } from '@/app/trpc';
 
 vi.mock('@/app/trpc', () => ({
-  bffUrl: (path: string) => path,
+  accountUrl: (path: string, userId: string) => `${path}?account=${userId}`,
   refreshSession: vi.fn(async () => true),
 }));
 
@@ -15,9 +15,14 @@ class FakeEventSource {
   static instances: FakeEventSource[] = [];
   readyState = FakeEventSource.CONNECTING;
   readonly createdAt = Date.now();
+  readonly withCredentials: boolean;
   private readonly listeners = new Map<string, (() => void)[]>();
 
-  constructor(readonly url: string) {
+  constructor(
+    readonly url: string,
+    { withCredentials = false }: EventSourceInit = {},
+  ) {
+    this.withCredentials = withCredentials;
     FakeEventSource.instances.push(this);
   }
 
@@ -53,11 +58,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function failLatestAndWait() {
+const subscribe = (listeners: Partial<Parameters<typeof subscribeTaskEvents>[0]> = {}) =>
+  subscribeTaskEvents({ userId: 'u1', onChange: () => {}, onSessionLost: () => {}, onAccountChanged: () => {}, ...listeners });
+
+async function failLatest() {
   const source = latestSource();
   source.readyState = FakeEventSource.CLOSED;
   source.emit('error');
   await vi.advanceTimersByTimeAsync(0);
+}
+
+async function failLatestAndWait() {
+  await failLatest();
   await vi.advanceTimersToNextTimerAsync();
 }
 
@@ -80,7 +92,7 @@ function pendingRefresh() {
 describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
   it('접속이 열린 것만으로는 부르지 않고, 서버의 변경 신호마다 부른다', () => {
     const listener = vi.fn();
-    const stop = subscribeTaskEvents(listener, () => {});
+    const stop = subscribe({ onChange: listener });
     const source = latestSource();
 
     source.emit('open');
@@ -94,7 +106,7 @@ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
 
   it('브라우저 재접속과 리프레시 뒤 새 연결도 접속 직후 신호 한 번만 부른다', async () => {
     const listener = vi.fn();
-    const stop = subscribeTaskEvents(listener, () => {});
+    const stop = subscribe({ onChange: listener });
     const first = latestSource();
     first.emit('open');
     first.emit(SYNC_CHANGE_EVENT);
@@ -117,15 +129,41 @@ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
   });
 });
 
+describe('subscribeTaskEvents — 계정 (T297)', () => {
+  it.each<{ connection: string; reach: () => Promise<void> }>([
+    { connection: '처음 붙은', reach: async () => {} },
+    { connection: '갱신한 뒤 다시 붙은', reach: () => failLatest() },
+    {
+      connection: '갱신하지 못해 기다렸다 다시 붙은',
+      reach: () => {
+        vi.mocked(refreshSession).mockRejectedValueOnce(new Error('503'));
+        return failLatestAndWait();
+      },
+    },
+  ])('$connection 연결도 계정을 쿠키와 함께 밝히고, 계정이 바뀌었다는 신호를 받으면 닫고 한 번 알린다', async ({ reach }) => {
+    vi.useFakeTimers({ now: 0 });
+    const listeners = { onChange: vi.fn(), onSessionLost: vi.fn(), onAccountChanged: vi.fn() };
+    subscribe(listeners);
+    await reach();
+    const connections = FakeEventSource.instances.length;
+    const source = latestSource();
+    expect(source).toMatchObject({ url: `${SYNC_EVENTS_PATH}?account=u1`, withCredentials: true });
+    source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
+    expect(source.readyState).toBe(FakeEventSource.CLOSED);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(listeners.onAccountChanged).toHaveBeenCalledTimes(1);
+    expect(listeners.onChange).not.toHaveBeenCalled();
+    expect(listeners.onSessionLost).not.toHaveBeenCalled();
+    expect(FakeEventSource.instances).toHaveLength(connections);
+  });
+});
+
 describe('subscribeTaskEvents — 다시 붙기', () => {
   it('세션 갱신이 서버 장애로 실패하면 30초에서 두 배씩 60초 상한까지, 매번 새로 뽑은 지터만큼 기다렸다 다시 붙는다', async () => {
     vi.useFakeTimers({ now: 0 });
     vi.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValueOnce(0.25).mockReturnValueOnce(0.75).mockReturnValue(0.5);
     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
-    const stop = subscribeTaskEvents(
-      () => {},
-      () => {},
-    );
+    const stop = subscribe();
 
     for (let i = 0; i < 4; i++) await failLatestAndWait();
 
@@ -137,7 +175,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
     vi.useFakeTimers({ now: 0 });
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const listener = vi.fn();
-    const stop = subscribeTaskEvents(listener, () => {});
+    const stop = subscribe({ onChange: listener });
 
     for (let i = 0; i < 4; i++) await failLatestAndWait();
     latestSource().emit(SYNC_CHANGE_EVENT);
@@ -152,10 +190,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
     vi.useFakeTimers({ now: 0 });
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
-    const stop = subscribeTaskEvents(
-      () => {},
-      () => {},
-    );
+    const stop = subscribe();
 
     await failLatestAndWait();
     await failLatestAndWait();
@@ -169,10 +204,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
   it('구독을 끝내면 기다리던 재접속을 취소한다', async () => {
     vi.useFakeTimers({ now: 0 });
     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
-    const stop = subscribeTaskEvents(
-      () => {},
-      () => {},
-    );
+    const stop = subscribe();
     const source = latestSource();
     source.readyState = FakeEventSource.CLOSED;
     source.emit('error');
@@ -192,10 +224,7 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
   ])('세션 갱신이 끝나기 전에 구독을 끝내면 갱신이 %s해도 다시 붙지 않는다', async (_, settle) => {
     vi.useFakeTimers({ now: 0 });
     const refresh = pendingRefresh();
-    const stop = subscribeTaskEvents(
-      () => {},
-      () => {},
-    );
+    const stop = subscribe();
     const source = latestSource();
     source.readyState = FakeEventSource.CLOSED;
     source.emit('error');

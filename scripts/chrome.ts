@@ -57,6 +57,7 @@ export function startChrome({ origins, hostsOnThisMachine }: ChromeOptions) {
       'google-chrome',
       '--headless=new',
       '--no-sandbox',
+      '--disable-features=BackForwardCache',
       '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
       `--host-resolver-rules=MAP ${hostsOnThisMachine} 127.0.0.1`,
@@ -144,12 +145,21 @@ async function connectPage(url: string) {
       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
       return cookies.map(({ name }) => name);
     },
+    type: (name: string, text: string) =>
+      waitFor(() =>
+        evaluate(`{
+          const input = document.querySelector('input[name="${name}"]');
+          if (!Object.keys(input).some((key) => key.startsWith('__reactProps'))) throw new Error('${name} 칸이 아직 입력을 받지 않는다');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }`),
+      ),
     press: (label: string) =>
       waitFor(() =>
         evaluate(`{
           const label = ${JSON.stringify(label)};
           const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
-          if (!button) throw new Error(label + ' 단추가 없다');
+          if (!button || button.disabled) throw new Error(label + ' 단추를 누를 수 없다');
           button.click();
         }`),
       ),
