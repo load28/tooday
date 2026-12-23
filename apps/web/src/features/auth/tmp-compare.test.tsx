@@ -143,7 +143,8 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
   const field = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
   const total = typeof given === 'function' ? STEPS : given.length;
   while (steps.length < total) {
-    const s = typeof given === 'function' ? { ...choose(given, waiting.length), quick: given() < 0.3 } : (given[steps.length] as Step);
+    const s = typeof given === 'function' ? { ...choose(given, waiting.length), quick: given() < 0.35 } : (given[steps.length] as Step);
+    if (['cancel', 'escape', 'ok', 'fail'].includes(s.kind)) s.quick = false;
     steps.push(s);
     step += 1;
     await act(async () => {
@@ -214,6 +215,7 @@ afterEach(() => {
 
 it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요청을 낸다', async () => {
   const different: string[] = [];
+  const kinds: Record<string, number> = {};
   let screens = 0;
   let earlyScreens = 0;
   let lateLoading = 0;
@@ -226,11 +228,13 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
     const at = a.findIndex((x, i) => x !== b[i]);
     if (at >= 0) {
       const [x, y] = [a[at]!.split('\n'), (b[at] ?? '').split('\n')];
+      const kind = `${steps[Number(x[0]!.split(' ')[1])]!.kind} | ${x.at(-1) === y.at(-1) ? 'same requests' : 'requests differ'}`;
+      kinds[kind] = (kinds[kind] ?? 0) + 1;
       const line = x.findIndex((l, i) => l !== y[i]);
       different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}${s.quick ? '!' : ''}`).join(' > ')}`);
     }
   }
-  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\n${different.slice(0, 4).join('\n')}`);
+  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nKINDS ${JSON.stringify(kinds)}\n${different.slice(0, 4).join('\n')}`);
   if (!env.CMP_AFTER_LEAVE) expect(different.length).toBe(0);
 }, 170_000);
 

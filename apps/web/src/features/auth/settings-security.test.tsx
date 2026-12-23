@@ -210,6 +210,23 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect([input(copy.currentPassword).value, input(copy.newPassword).value]).toEqual(['', '']);
   });
 
+  it('비밀번호 변경: 누른 직후의 두 번째 제출과 취소는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+    const { wait } = pendingUntil();
+    renderSecurity({ changePassword: wait });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'old-password');
+    await type(copy.newPassword, 'new-password');
+    const submit = screen.getByRole('button', { name: copy.changePassword.submit });
+    const cancel = screen.getByRole('button', { name: copy.cancel });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(wait).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(input(copy.newPassword).value).toBe('new-password');
+  });
+
   it('서버 오류는 다시 입력하는 동안 남고, 취소하고 다시 열면 값과 오류가 모두 없다', async () => {
     renderSecurity({
       changePassword: async () => {
@@ -269,6 +286,39 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
     expect(screen.queryByText(copy.error.invalidPassword)).toBeNull();
+  });
+
+  it('계정 삭제: 누른 직후의 두 번째 제출과 취소는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+    const { wait } = pendingUntil();
+    renderSecurity({ deleteAccount: wait });
+    await openDelete();
+    await type(copy.currentPassword, 'password');
+    const confirm = screen.getByRole('button', { name: copy.deleteAccount.confirm });
+    const cancel = screen.getByRole('button', { name: copy.cancel });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(wait).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(input(copy.currentPassword).value).toBe('password');
+  });
+
+  it('서버 오류를 받은 뒤 다시 낼 때도 한 번만 보낸다', async () => {
+    const changePassword = vi.fn(async () => {
+      throw trpcError('FORBIDDEN');
+    });
+    renderSecurity({ changePassword });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'wrong-password');
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    await screen.findByRole('alert');
+    const submit = await screen.findByRole('button', { name: copy.changePassword.submit });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await screen.findByRole('alert');
+    await waitFor(() => expect(changePassword).toHaveBeenCalledTimes(2));
   });
 
   it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫힌다', async () => {

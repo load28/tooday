@@ -1,4 +1,4 @@
-import { revalidateLogic, useForm } from '@tanstack/react-form';
+import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form';
 import { useAtom } from '@tanstack/react-store';
 import {
   changePasswordRequestSchema,
@@ -70,6 +70,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
         })
         .catch(() => undefined),
   });
+  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
 
   const resetAndClose = () => {
     changePassword.reset();
@@ -77,7 +78,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
     setOpen(false);
   };
   const close = () => {
-    if (!form.state.isSubmitting) resetAndClose();
+    if (!isSubmitting) resetAndClose();
   };
 
   return (
@@ -131,10 +132,10 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
               {accountErrorMessage(changePassword.error, t)}
             </Text>
           ) : null}
-          <Button type="submit" tone="brand" size="xl" fullWidth loading={changePassword.isPending}>
+          <Button type="submit" tone="brand" size="xl" fullWidth loading={isSubmitting}>
             {t.settings.security.changePassword.submit}
           </Button>
-          <Button type="button" tone="ghost" size="xl" fullWidth disabled={changePassword.isPending} onClick={close}>
+          <Button type="button" tone="ghost" size="xl" fullWidth disabled={isSubmitting} onClick={close}>
             {t.settings.security.cancel}
           </Button>
         </Stack>
@@ -209,6 +210,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
         })
         .catch(() => undefined),
   });
+  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
 
   const resetAndClose = () => {
     deleteAccount.reset();
@@ -216,7 +218,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
     setStep('closed');
   };
   const close = () => {
-    if (!form.state.isSubmitting) resetAndClose();
+    if (!isSubmitting) resetAndClose();
   };
   const copy = t.settings.security.deleteAccount;
 
@@ -257,10 +259,10 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
                   {accountErrorMessage(deleteAccount.error, t)}
                 </Text>
               ) : null}
-              <Button type="submit" tone="danger" size="xl" fullWidth loading={deleteAccount.isPending}>
+              <Button type="submit" tone="danger" size="xl" fullWidth loading={isSubmitting}>
                 {copy.confirm}
               </Button>
-              <Button type="button" tone="ghost" size="xl" fullWidth disabled={deleteAccount.isPending} onClick={close}>
+              <Button type="button" tone="ghost" size="xl" fullWidth disabled={isSubmitting} onClick={close}>
                 {t.settings.security.cancel}
               </Button>
             </Stack>

@@ -20,8 +20,8 @@ jobs:
         run: |
           set -o pipefail
           git checkout -q 0fa3357d0ec270cf96530d8abe98dbc32479dd3d -- packages/shared/src apps/web/src/features/auth
-          git show d3c83dc98d08e4afd62358ae29708dae63843593:apps/web/src/features/auth/settings-security.test.tsx > apps/web/src/features/auth/settings-security.test.tsx
-          (cd apps/web && bunx vitest run src/features/auth/settings-security.test.tsx) 2>&1 | tail -60
+          git show ${{ github.sha }}:apps/web/src/features/auth/settings-security.test.tsx > apps/web/src/features/auth/settings-security.test.tsx
+          (cd apps/web && bunx vitest run src/features/auth/settings-security.test.tsx) 2>&1 | grep -E '✓|×|Tests|FAIL' || true
           (cd packages/shared && bun test src) 2>&1 | tail -30
   check:
     runs-on: ubuntu-latest
@@ -59,9 +59,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: |
-          f=$(find node_modules apps/web/node_modules -path '*form-core/src/FormApi.ts' | head -1)
-          grep -nE 'canSubmit =|isSubmitting|submissionAttempts' $f; grep -n 'const canSubmit' -A8 $f; grep -n 'handleSubmit(' $f; awk '/_handleSubmit = |async handleSubmit\(/,/^  }/' $f | head -170
       - name: compare
         working-directory: apps/web
         env:
@@ -71,7 +68,7 @@ jobs:
           CMP_AFTER_LEAVE: ${{ matrix.shard == 5 && '1' || '' }}
         run: |
           set -o pipefail
-          bunx vitest run src/features/auth/tmp-compare.test.tsx 2>&1 | cut -c1-900 | grep -aE -A16 'COMPARE|TICKS|Tests|Error|✗|×' | head -120
+          bunx vitest run src/features/auth/tmp-compare.test.tsx 2>&1 | cut -c1-900 | grep -aE -A18 'COMPARE|TICKS|Tests|Error|✗|×' | head -120
   mutations:
     runs-on: ubuntu-latest
     timeout-minutes: 12
