@@ -1,9 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { BFF_REQUEST_TIMEOUT_MS, createTrpc } from '@/app/trpc';
 
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+
 it('요청 하나가 붙잡는 시간: 401 → 갱신 → 다시 보냄', async () => {
   vi.useFakeTimers();
-  vi.stubGlobal('window', globalThis.window ?? globalThis);
+  const items = new Map<string, string>();
+  vi.stubGlobal('window', { localStorage: { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) } });
+  vi.stubEnv('BFF_INTERNAL_URL', 'http://127.0.0.1:9');
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
     const c = new AbortController();
     setTimeout(() => c.abort(new DOMException('timeout', 'TimeoutError')), ms);
@@ -29,9 +33,10 @@ it('요청 하나가 붙잡는 시간: 401 → 갱신 → 다시 보냄', async 
         );
     });
   });
-  const { rpc } = createTrpc();
+  const rpc = createTrpc().rpcFor('u1');
   let ended: number | undefined;
-  const done = rpc.task.changes.query({ cursor: 0 }).catch(() => {
+  const done = rpc.task.changes.query({ cursor: 0 }).catch((error: unknown) => {
+    process.stdout.write(`##deadline-error ${String(error)}\n`);
     ended = Date.now() - t0;
   });
   for (let i = 0; i < 200 && ended === undefined; i++) await vi.advanceTimersByTimeAsync(1000);

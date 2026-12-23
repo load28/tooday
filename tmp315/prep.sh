@@ -1,5 +1,5 @@
 set -euo pipefail
-BASE=725dd99a1171b1eb46ef55bbdef1ee77c243aa64
+BASE=ffb0fd1
 D=apps/web/src/entities/task
 mkdir -p apps/web/src/tmp315/old
 for f in insights summaries; do git show "$BASE:$D/$f.ts" > "apps/web/src/tmp315/old/$f.ts"; done

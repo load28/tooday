@@ -48,10 +48,10 @@ async function run(version: Version, seed: number, steps: number) {
   resetManagers();
   for (const name of Object.keys(makers) as Name[]) if (!on.has(name)) toggle(name);
   await tick(60_000);
+  const failed = [...on.values()].filter((x) => x.status() === 'error').length;
   for (const watch of on.values()) if (watch.status() === 'error') watch.refetch();
   await tick(60_000);
   const wrong = [...on.values()].filter((x) => x.status() !== 'error' && x.count() !== w.s.done).map((x) => `${x.key}:${x.count()}/${w.s.done}`);
-  const failed = [...on.values()].filter((x) => x.status() === 'error').length;
   const quiet = w.reads.length;
   await tick(300_000);
   const result = { reads: quiet, extraQuiet: w.reads.length - quiet, live: w.maxLive(), wrong, failed, stale: w.stale.length, errorSamples };
@@ -75,6 +75,9 @@ it('무작위 순서를 옛 코드와 견준다', async () => {
   let onlyPrWrong = 0;
   let onlyMainWrong = 0;
   let n = 0;
+  let moreStale = 0;
+  let prFailedMore = 0;
+  let mainFailedMore = 0;
   for (let seed = from; hr() < until; seed++) {
     const r = { main: await run('main', seed, steps), pr: await run('pr', seed, steps) };
     n += 1;
@@ -95,9 +98,12 @@ it('무작위 순서를 옛 코드와 견준다', async () => {
       if (onlyMainWrong < 5) out('ONLY-MAIN-WRONG', seed, r.main.wrong.join(','));
     }
     if (r.pr.wrong.length && r.main.wrong.length && sum.pr.wrong < 6) out('BOTH-WRONG', seed, r.pr.wrong.join(','), r.main.wrong.join(','));
-    if (r.pr.stale > r.main.stale && r.pr.stale - r.main.stale > 1) out('MORE-STALE', seed, r.pr.stale, r.main.stale);
+    if (r.pr.stale > r.main.stale) moreStale += 1;
+    if (r.pr.stale > r.main.stale && moreStale < 8) out('MORE-STALE', seed, r.pr.stale, r.main.stale);
+    if (r.pr.failed > r.main.failed) prFailedMore += 1;
+    if (r.pr.failed < r.main.failed) mainFailedMore += 1;
   }
-  out('fuzz', `steps ${steps}`, `seeds ${from}+${n}`, `more ${more}`, `less ${less}`, `onlyPrWrong ${onlyPrWrong}`, `onlyMainWrong ${onlyMainWrong}`);
+  out('fuzz', `steps ${steps}`, `seeds ${from}+${n}`, `more ${more}`, `less ${less}`, `onlyPrWrong ${onlyPrWrong}`, `onlyMainWrong ${onlyMainWrong}`, `moreStale ${moreStale}`, `firstFail pr>main ${prFailedMore} main>pr ${mainFailedMore}`);
   out('fuzz main', JSON.stringify(sum.main));
   out('fuzz pr', JSON.stringify(sum.pr));
   vi.useRealTimers();

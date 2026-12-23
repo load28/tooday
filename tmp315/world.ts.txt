@@ -41,6 +41,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
     saveMs: 0,
     expire: false,
     known: 0,
+    saveFails: (_now: number) => false,
   };
   const rows = new Map(['t1', 't2', 't3'].map((id) => [id, { ...task, id, version: 1 }]));
   const doneOf = new Map<string, number>();
@@ -110,6 +111,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
   const lost = { next: false };
   transport.update = async ({ id }) => {
     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
+    if (s.saveFails(Date.now())) throw new Error('503');
     const next = change(id);
     const done = s.done;
     const isLost = lost.next;
@@ -124,9 +126,10 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
   const errors = { samples: 0 };
   const stale: { key: string; value: number; known: number; at: number }[] = [];
   const shows: { key: string; value: number; at: number }[] = [];
-  function note(key: string, value: number | undefined, last: { value?: number }) {
-    if (value === undefined || value === last.value) return;
-    last.value = value;
+  const lastShown = new Map<string, number>();
+  function note(key: string, value: number | undefined, _last?: unknown) {
+    if (value === undefined || value === lastShown.get(key)) return;
+    lastShown.set(key, value);
     shows.push({ key, value, at: Date.now() });
     if (value < s.known) stale.push({ key, value, known: s.known, at: Date.now() });
   }

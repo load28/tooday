@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { type Mode, resetManagers, tick, type Version, world } from '@/tmp315/world';
+
+const VERSIONS: Version[] = ['main', 'pr'];
+const out = (...cells: unknown[]) => process.stdout.write(`##${cells.join(' | ')}\n`);
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+afterEach(() => {
+  resetManagers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('outage: 장애가 고르게 놓일 때 처음 읽기의 실패', { timeout: 600_000 }, async () => {
+  out('outage', 'saves in outage', 'in-flight', 'read', 'length', 'saves done', 'main failed', 'pr failed', 'only pr', 'only main');
+  for (const saves of ['succeed', 'fail'] as const)
+    for (const inflight of ['answered', 'dropped'] as const)
+      for (const readMs of [300, 1000])
+        for (const length of [500, 1500, 3000]) {
+          const failed = { main: 0, pr: 0 };
+          let cases = 0;
+          let onlyPr = 0;
+          let onlyMain = 0;
+          for (let saveAt = 0.1; saveAt < 1; saveAt += 0.2)
+            for (let start = -length - 100; start <= 3 * readMs; start += 75) {
+              const bad = { main: false, pr: false };
+              let saved = false;
+              for (const version of VERSIONS) {
+                const w = world(version, { realtime: false });
+                void w.data.preload({ kind: 'projects' });
+                await tick();
+                const t0 = Date.now();
+                const from = t0 + start;
+                const inside = (now: number) => now >= from && now < from + length;
+                w.s.modeAt = (now): Mode => {
+                  if (inside(now)) return { kind: 'fail', ms: 1 };
+                  if (inflight === 'dropped' && now < from && now + readMs > from) return { kind: 'fail', ms: from - now };
+                  return { kind: 'ok', ms: readMs };
+                };
+                w.s.saveFails = (now) => saves === 'fail' && inside(now);
+                const watch = w.watchInsight(7);
+                await tick(saveAt * readMs);
+                void w.save();
+                await tick(3 * readMs + 100);
+                saved = w.s.done === 1;
+                bad[version] = watch.status() === 'error';
+                await w.data.dispose();
+              }
+              if (!saved) continue;
+              cases += 1;
+              if (bad.main) failed.main += 1;
+              if (bad.pr) failed.pr += 1;
+              if (bad.pr && !bad.main) onlyPr += 1;
+              if (bad.main && !bad.pr) onlyMain += 1;
+            }
+          out('outage', saves, inflight, readMs, length, cases, failed.main, failed.pr, onlyPr, onlyMain);
+        }
+});
+
+it('recover: 처음 읽기가 실패한 뒤 무엇이 되살리나', async () => {
+  for (const version of VERSIONS)
+    for (const key of ['S', 'I7'] as const)
+      for (const how of ['wait', 'save', 'return', 'preload', 'return after 11min'] as const) {
+        const w = world(version, { realtime: false });
+        const keep = w.data.projectView().subscribeChanges(() => {});
+        await tick(10);
+        w.s.mode = { kind: 'fail', ms: 1 };
+        const open = () => (key === 'S' ? w.watchSummary() : w.watchInsight(7));
+        if (key === 'S') w.data.preloadSummaries().catch(() => {});
+        let watch = open();
+        await tick(50);
+        const first = watch.status();
+        w.s.mode = { kind: 'ok', ms: 10 };
+        w.reads.length = 0;
+        let preload = '-';
+        if (how === 'save') await w.save();
+        if (how.startsWith('return')) {
+          watch.leave();
+          await tick(how === 'return' ? 1000 : 11 * 60_000);
+          if (key === 'S')
+            w.data.preloadSummaries().then(
+              () => {
+                preload = 'ok';
+              },
+              () => {
+                preload = 'rejected';
+              },
+            );
+          watch = open();
+        }
+        if (how === 'preload' && key === 'S')
+          w.data.preloadSummaries().then(
+            () => {
+              preload = 'ok';
+            },
+            () => {
+              preload = 'rejected';
+            },
+          );
+        await tick(60_000);
+        out('recover', version, key, how, 'first', first, 'then', watch.status(), watch.count(), 'server', w.s.done, 'reads', w.reads.length, 'preload', preload);
+        keep.unsubscribe();
+        await w.data.dispose();
+      }
+});
