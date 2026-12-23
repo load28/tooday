@@ -4,23 +4,14 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-  InMemoryTombstonePruner,
-} from '#bff/modules/task/adapters/memory';
+import { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory';
 import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
 import { testConfig } from '#bff/platform/config/testing';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { silentLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
 
 const PASSWORD = 'correct-horse-battery';
 
@@ -56,27 +47,8 @@ function gatedHasher() {
 
 function setup(users = new InMemoryUserStore()) {
   const config = testConfig({ trustedProxyHops: 1 });
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-  const limiter = new MemoryRateLimiter();
-  const app = createApp({
-    config,
-    users,
-    userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-    sync: new InMemorySyncBroker(),
-    logger: silentLogger,
-    rateLimiters: { memory: limiter, open: limiter },
-  });
-  return { app, tasks, projects };
+  const stores = memoryStores(config, users);
+  return { app: testApp({ config, ...stores }), tasks: stores.tasks, projects: stores.projects };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];

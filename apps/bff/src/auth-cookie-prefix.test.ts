@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import * as v from 'valibot';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import {
   DEVELOPMENT_ACCESS_COOKIE,
   DEVELOPMENT_REFRESH_COOKIE,
@@ -18,14 +9,11 @@ import {
   PRODUCTION_REFRESH_COOKIE,
 } from '#bff/platform/config/session';
 import { testConfig } from '#bff/platform/config/testing';
-import type { Logger } from '#bff/platform/logging';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { memoryStores, testApp } from '#bff/testing';
 
 // T052 B — `__Host-` 쿠키: 프로덕션은 접두사 이름으로만 쓰고 읽는다(T162).
 
 const WEB_ORIGIN = 'https://tooday.app';
-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 /** 프로덕션과 같은 쿠키 설정(Secure + `__Host-`). HSTS 등 나머지는 테스트 기본값. */
 function setup() {
@@ -37,27 +25,7 @@ function setup() {
     accessTtlMs: 60_000,
     refreshAbsoluteTtlMs: 120_000,
   });
-  const users = new InMemoryUserStore();
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-  const limiter = new MemoryRateLimiter();
-  const app = createApp({
-    config,
-    users,
-    userReader: users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-    sync: new InMemorySyncBroker(),
-    rateLimiters: { memory: limiter, open: limiter },
-    logger: silentLogger,
-  });
+  const app = testApp({ config, ...memoryStores(config) });
   return { app, config };
 }
 
