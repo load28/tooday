@@ -2,10 +2,12 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { TRPC_ENDPOINT, type User } from '@tooday/shared';
 import { afterEach, expect, it, vi } from 'vitest';
+import { reopenPage } from '@/app/reopen-page';
 import type { AuthServerCache } from '@/entities/auth/server-cache';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+vi.mock('@/app/reopen-page', () => ({ reopenPage: vi.fn() }));
 
 const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
 const OTHER_USER: User = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'two@example.com', name: '둘' };
@@ -39,6 +41,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.mocked(reopenPage).mockClear();
 });
 
 function openBrowser(state: Session['state']) {
@@ -120,6 +123,7 @@ it('설정을 열어 둔 사이 계정이 바뀐 것을 알게 된 뒤 세션이
   comeBackLater();
   await vi.waitFor(() => expect(shownUser()).toEqual(OTHER_USER));
   expect(arrived()).toBe('/settings');
+  expect(reopenPage).toHaveBeenCalledTimes(1);
 
   session.state = 'revoked';
   comeBackLater();

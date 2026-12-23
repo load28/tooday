@@ -34,6 +34,7 @@ function renderSettings() {
     logoutAll: send,
     deleteAccount: send,
     clearUserData: async () => {},
+    accountChanged: () => {},
   };
   const cache = createAuthServerCache(transport);
   caches.push(cache);

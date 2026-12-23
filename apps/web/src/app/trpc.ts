@@ -1,17 +1,23 @@
 import { createIsomorphicFn } from '@tanstack/react-start';
 import type { AppRouter } from '@tooday/bff';
-import { TRPC_ENDPOINT } from '@tooday/shared';
-import { createTRPCClient, httpLink, type TRPCClient } from '@trpc/client';
+import { ACCOUNT_PARAM, APP_ERROR_CODES, accountTag, TRPC_ENDPOINT } from '@tooday/shared';
+import { createTRPCClient, httpLink, type TRPCClient, type TRPCLink } from '@trpc/client';
+import { tap } from '@trpc/server/observable';
 import { discardRefreshKey, pendingRefreshKey } from '@/app/refresh-key';
 import { responseFreeErrors } from '@/app/response-free-errors';
 import { requestBffUrl } from '@/app/runtime-config';
+import { hasAppErrorCode } from '@/shared/trpc-error';
 
 /**
  * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
  * T058: 주소는 실행 시 설정에서 읽는다(서버는 내부 주소, 브라우저는 공개 주소).
  */
-export function bffUrl(path: string): string {
+function bffUrl(path: string): string {
   return `${requestBffUrl()}${path}`;
+}
+
+export function accountUrl(path: string, userId: string): string {
+  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId) })}`;
 }
 
 // T058: SSR이 BFF로 넘기는 요청 헤더. 쿠키 외에 상관관계 ID와 클라이언트 IP 경로를 넘긴다.
@@ -180,33 +186,59 @@ async function fetchWithRefresh(
 
 export type SessionLostListener = (lost: { checkingUser: boolean }) => void;
 
+type BffClient = TRPCClient<AppRouter>;
+
 export interface TrpcContext {
-  rpc: TRPCClient<AppRouter>;
+  sessionRpc: Pick<BffClient['auth'], 'getCurrentUser' | 'login' | 'signup' | 'logout'>;
+  rpcFor(userId: string): BffClient;
   onSessionLost(listener: SessionLostListener): () => void;
+  onAccountChanged(listener: () => void): () => void;
+}
+
+function createListeners<Args extends unknown[]>() {
+  const listeners = new Set<(...args: Args) => void>();
+  return {
+    add(listener: (...args: Args) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    notify(...args: Args) {
+      for (const listener of listeners) listener(...args);
+    },
+  };
 }
 
 export function createTrpc(): TrpcContext {
-  const sessionLostListeners = new Set<SessionLostListener>();
-  const dropSessionUser: SessionLostListener = (lost) => {
-    for (const listener of sessionLostListeners) listener(lost);
-  };
-  const rpc = createTRPCClient<AppRouter>({
-    links: [
-      responseFreeErrors,
-      httpLink({
-        url: bffUrl(TRPC_ENDPOINT),
-        fetch: (input, init) => fetchWithRefresh(input, init, dropSessionUser),
-        headers: () => resolveSsrCookieHeaders(),
-      }),
-    ],
-  });
+  const sessionLost = createListeners<Parameters<SessionLostListener>>();
+  const accountChanged = createListeners<[]>();
+  const reportAccountChanged: TRPCLink<AppRouter> =
+    () =>
+    ({ op, next }) =>
+      next(op).pipe(
+        tap({
+          error: (error) => {
+            if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged.notify();
+          },
+        }),
+      );
+  const clientAt = (url: string): BffClient =>
+    createTRPCClient<AppRouter>({
+      links: [
+        reportAccountChanged,
+        responseFreeErrors,
+        httpLink({
+          url,
+          fetch: (input, init) => fetchWithRefresh(input, init, sessionLost.notify),
+          headers: () => resolveSsrCookieHeaders(),
+        }),
+      ],
+    });
   return {
-    rpc,
-    onSessionLost: (listener) => {
-      sessionLostListeners.add(listener);
-      return () => {
-        sessionLostListeners.delete(listener);
-      };
-    },
+    sessionRpc: clientAt(bffUrl(TRPC_ENDPOINT)).auth,
+    rpcFor: (userId) => clientAt(accountUrl(TRPC_ENDPOINT, userId)),
+    onSessionLost: sessionLost.add,
+    onAccountChanged: accountChanged.add,
   };
 }

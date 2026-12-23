@@ -49,7 +49,7 @@ async function openAfterLostAnswer(replay: Answer) {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   vi.stubEnv('BFF_INTERNAL_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
 
-  const { rpc } = createTrpc();
+  const rpc = createTrpc().rpcFor('u1');
   const changes = vi.fn<TaskTransport['changes']>(async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }));
   const transport: TaskTransport = {
     snapshot: async () => ({ tasks: [], projects: [], cursor: 1 }),
