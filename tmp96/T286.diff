@@ -1,10 +1,10 @@
 diff --git a/apps/bff/src/modules/task/diagnosis.ts b/apps/bff/src/modules/task/diagnosis.ts
 new file mode 100644
-index 0000000..665d7a3
+index 0000000..da691a5
 --- /dev/null
 +++ b/apps/bff/src/modules/task/diagnosis.ts
-@@ -0,0 +1,166 @@
-+import { INSIGHT_KINDS, type Insight, type InsightKind, type Task, type TaskInsightsResponse } from '@tooday/shared';
+@@ -0,0 +1,174 @@
++import type { Insight, InsightKind, Task, TaskInsightsResponse } from '@tooday/shared';
 +import { pointsBetween, rateOf, type Tally, tally } from '#bff/modules/task/tally';
 +
 +// ── 진단 룰 상수 (T050 스펙 4절) ───────────────────────────────────────
@@ -75,6 +75,10 @@ index 0000000..665d7a3
 +  return rows.reduce<T | null>((best, row) => (best && best.completionRate >= row.completionRate ? best : row), null);
 +}
 +
++function isOverloaded(day: Daily): boolean {
++  return day.plannedMinutes > OVERLOAD_MINUTES;
++}
++
 +function tallyDays(days: readonly Daily[]): Tally {
 +  return {
 +    planned: days.reduce((sum, day) => sum + day.plannedCount, 0),
@@ -85,8 +89,8 @@ index 0000000..665d7a3
 +const PATTERN_RULES: PatternRules = {
 +  /** 계획 분 합 > 480인 날 ≥ 2일, 그 날들의 완료율이 나머지 날(태스크 있는 날)보다 20%p 이상 낮음 */
 +  overload({ daily }) {
-+    const overloadDays = daily.filter((day) => day.plannedMinutes > OVERLOAD_MINUTES);
-+    const normalDays = daily.filter((day) => day.plannedCount > 0 && day.plannedMinutes <= OVERLOAD_MINUTES);
++    const overloadDays = daily.filter(isOverloaded);
++    const normalDays = daily.filter((day) => day.plannedCount > 0 && !isOverloaded(day));
 +    const overloadRate = sampledRate(tallyDays(overloadDays));
 +    const normalRate = sampledRate(tallyDays(normalDays));
 +    if (overloadDays.length < MIN_OVERLOAD_DAYS || overloadRate === null || normalRate === null) return null;
@@ -111,14 +115,22 @@ index 0000000..665d7a3
 +    const rate = worst.completionRate;
 +    const bestRate = best.completionRate;
 +    if (!isWeakerBy(rate, overallRate) || !isWeakerBy(rate, bestRate) || !isAtLeast(bestRate, overallRate)) return null;
-+    return { kind: 'weakTime', severity: 'warning', params: { bucket: worst.bucket, rate, overallRate, bestBucket: best.bucket } };
++    return {
++      kind: 'weakTime',
++      severity: 'warning',
++      params: { bucket: worst.bucket, rate, overallRate, bestBucket: best.bucket },
++    };
 +  },
 +
 +  /** 표본 충분한 요일 중 최저가 전체보다 20%p 이상 낮음 */
 +  weakWeekday({ byWeekday, overallRate }) {
 +    const worst = weakest(byWeekday.filter(hasEnoughSample));
 +    if (!worst || !isWeakerBy(worst.completionRate, overallRate)) return null;
-+    return { kind: 'weakWeekday', severity: 'warning', params: { weekday: worst.weekday, rate: worst.completionRate, overallRate } };
++    return {
++      kind: 'weakWeekday',
++      severity: 'warning',
++      params: { weekday: worst.weekday, rate: worst.completionRate, overallRate },
++    };
 +  },
 +
 +  /** duration ≥ 90 그룹이 < 90 그룹보다 20%p 이상 낮음 */
@@ -158,18 +170,63 @@ index 0000000..665d7a3
 +
 +const SEVERITY_ORDER = { critical: 0, warning: 1, positive: 2 } as const satisfies Record<Insight['severity'], number>;
 +
-+function bySeverityThenKind(a: Insight, b: Insight): number {
-+  return SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || INSIGHT_KINDS.indexOf(a.kind) - INSIGHT_KINDS.indexOf(b.kind);
-+}
-+
-+/** 밀린 일은 늘 보고, 나머지는 표본이 충분할 때(patterns가 있을 때)만 본다. */
++/** 밀린 일은 늘 보고, 나머지는 표본이 충분할 때(patterns가 있을 때)만 본다. severity가 같으면 규칙을 적은 순서다. */
 +export function diagnose({ overdueCount, patterns }: { overdueCount: number; patterns: TaskPatterns | null }): Insight[] {
 +  const found = [diagnoseOverdue(overdueCount), ...(patterns ? Object.values(PATTERN_RULES).map((rule) => rule(patterns)) : [])];
 +  return found
 +    .filter((insight) => insight !== null)
-+    .sort(bySeverityThenKind)
++    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 +    .slice(0, MAX_INSIGHTS);
 +}
+diff --git a/apps/bff/src/modules/task/insights.test.ts b/apps/bff/src/modules/task/insights.test.ts
+index 7f37b05..7bd00e6 100644
+--- a/apps/bff/src/modules/task/insights.test.ts
++++ b/apps/bff/src/modules/task/insights.test.ts
+@@ -246,9 +246,9 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
+ 
+   describe('overload — 계획 > 480분인 날 ≥ 2일, 완료율이 나머지 날보다 20%p 이상 낮음', () => {
+     // 7일 창: 07-22(수)·07-23(목)이 과부하 날(각 81분 × 6 = 486분), 나머지 5일은 하루 1개
+-    function scenario({ minutes = 81, overloadDays = ['2026-07-22', '2026-07-23'] } = {}) {
++    function scenario({ minutes = 81, overloadDays = ['2026-07-22', '2026-07-23'], done = [2, 1] } = {}) {
+       const heavy = overloadDays.flatMap((date, d) =>
+-        Array.from({ length: 6 }, (_, i) => task({ date, durationMin: minutes, done: i < (d === 0 ? 2 : 1) })),
++        Array.from({ length: 6 }, (_, i) => task({ date, durationMin: minutes, done: i < (done[d] ?? 0) })),
+       );
+       const light = ['2026-07-24', '2026-07-25', '2026-07-26', '2026-07-27', '2026-07-28'].map((date, i) =>
+         task({ date, done: i < 3 }),
+@@ -266,6 +266,10 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
+       ]);
+     });
+ 
++    it('격차가 20%p 미만이면 미발동 — 과부하 5/12(≈41.7%) vs 보통 60%', () => {
++      expect(kinds(scenario({ done: [3, 2] }))).toEqual([]);
++    });
++
+     it('정확히 480분인 날은 과부하가 아니다', () => {
+       expect(kinds(scenario({ minutes: 80 }))).toEqual([]);
+     });
+@@ -304,6 +308,21 @@ describe('analyzeTaskPatterns — 진단 룰', () => {
+       expect(kinds(analyze({ tasks }))).toEqual([]);
+     });
+ 
++    it('비율이 같은 시간대가 여럿이면 이른 시간대를 고른다', () => {
++      const worstTie = [
++        ...spread(5, 1, { startAt: '09:00' }),
++        ...spread(5, 1, { startAt: '19:00' }, '2026-07-06'),
++        ...spread(5, 5, { startAt: '13:00' }, '2026-07-11'),
++      ];
++      expect(analyze({ tasks: worstTie }).insights[0]?.params).toMatchObject({ bucket: 'morning', bestBucket: 'afternoon' });
++      const bestTie = [
++        ...spread(5, 5, { startAt: '03:00' }),
++        ...spread(5, 1, { startAt: '19:00' }, '2026-07-06'),
++        ...spread(5, 5, { startAt: '13:00' }, '2026-07-11'),
++      ];
++      expect(analyze({ tasks: bestTie }).insights[0]?.params).toMatchObject({ bucket: 'evening', bestBucket: 'dawn' });
++    });
++
+     it('최고가 전체보다 낮으면 미발동 — morning 1/5, afternoon 2/5, dawn 4/4, evening 4/4', () => {
+       // afternoon 40% < overall 11/18(≈61%). (1)(2)(3)은 충족하지만 (4) best ≥ overall 이 아니다.
+       const tasks = [
 diff --git a/apps/bff/src/modules/task/insights.ts b/apps/bff/src/modules/task/insights.ts
 index 1bb9030..6400413 100644
 --- a/apps/bff/src/modules/task/insights.ts
