@@ -1,0 +1,280 @@
+import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
+import type { ProjectChange, SyncChangesResponse, Task, TaskChange, TaskScope } from '@tooday/shared';
+import { expect, it, vi } from 'vitest';
+import { emptyInsights } from '@/entities/task/insights.fixture';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import { matchesScope } from '@/entities/task/scope';
+import { createTaskServerCache as createNew } from '@/entities/task/server-cache';
+
+type Create = typeof createNew;
+const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies TaskScope;
+const next = { kind: 'range', from: '2026-09-21', to: '2026-09-27' } as const satisfies TaskScope;
+const task = (id: string, date: string): Task => ({
+  id, projectId: 'p1', title: id, date, startAt: '09:00', durationMin: 30, status: 'todo', version: 1,
+});
+const SHORT = [
+  'save', 'remove', 'project', 'writeOk', 'writeFail', 'remoteTask', 'remoteProject', 'pull',
+  'page', 'all', 'deltaFail', 'expired', 'broken', 'aggOk', 'aggFail', 'long', 'holdSnap', 'snapOk', 'dispose',
+] as const;
+const LONG = [
+  ...SHORT, 'saveLate', 'create', 'writeLastOk', 'remoteOutside', 'remoteDelete', 'signal', 'snapFail', 'half', 'hide', 'offline',
+  'leaveSummary', 'enterSummary', 'leaveInsights', 'enterInsights', 'enterDays7', 'scope', 'saveOutside', 'pull', 'page', 'remoteTask',
+] as const;
+type Event = (typeof LONG)[number];
+type Step = { event: Event; flush: boolean };
+const micro = async () => { for (let i = 0; i < 40; i++) await null; };
+const settle = async () => { for (let i = 0; i < 3; i++) { await micro(); vi.advanceTimersByTime(i === 0 ? 0 : 1); } await micro(); };
+
+const listenersOf = (manager: unknown) => (manager as { listeners: Set<unknown> }).listeners;
+const immediate = globalThis.setImmediate;
+const rejected: string[] = [];
+process.on('unhandledRejection', (reason) => void rejected.push(String(reason)));
+
+const trace: string[] = [];
+let livePtr = new Map<unknown, string>();
+let subsPtr = new Map<unknown, string>();
+const where = () => (new Error().stack ?? '').split('\n').slice(2).map((l) => l.replace(/^.*node_modules\//, '').replace(/^.*entities\/task\//, '').replace(/\?.*?:/, ':').trim()).filter((l) => !l.startsWith('at ') || !l.includes('tmp97')).slice(0, 7).join(' < ');
+const show = (label: string, view: { status: string }) => {
+  console.log(`DIAG ${label} view=${view.status} timers=${vi.getTimerCount()} focus=${listenersOf(focusManager).size} online=${listenersOf(onlineManager).size}`);
+  for (const v of livePtr.values()) console.log(`DIAG    타이머 ${v}`);
+  for (const v of subsPtr.values()) console.log(`DIAG    포커스 ${v}`);
+};
+async function run(create: Create, steps: readonly Step[], seeded: boolean) {
+  listenersOf(focusManager).clear();
+  listenersOf(onlineManager).clear();
+  rejected.length = 0;
+  vi.useFakeTimers({ now: 1_800_000_000_000 });
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  trace.length = 0;
+  const fake = globalThis.setTimeout;
+  const fakeClear = globalThis.clearTimeout;
+  const live0 = new Map<unknown, string>();
+  livePtr = live0;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    const id = (fake as any)(() => { live0.delete(id); fn(); }, ms, ...rest);
+    live0.set(id, `${ms}ms ${where()}`);
+    return id;
+  }) as any;
+  globalThis.clearTimeout = ((id: any) => { live0.delete(id); fakeClear(id); }) as any;
+  const subs = new Map<unknown, string>();
+  subsPtr = subs;
+  const base = focusManager.subscribe;
+  focusManager.subscribe = (fn: any) => { const off = base(fn); subs.set(fn, where()); return () => { subs.delete(fn); off(); }; };
+  const began = Date.now();
+  const log: string[] = [];
+  const states: string[] = [];
+  let step = 'start';
+  const note = (line: string) => void log.push(`${step}@${Date.now() - began} ${line}`);
+  let seq = 1;
+  let made = 0;
+  let auto = true;
+  let holdSnap = false;
+  let hidden = false;
+  let offline = false;
+  let disposed = false;
+  const rows = new Map<string, TaskChange>();
+  for (const row of [task('t1', '2026-09-16'), task('t2', '2026-09-17'), task('n1', '2026-09-22'), task('old', '2026-08-01')])
+    rows.set(row.id, { ...row, syncSeq: 1, deleted: false });
+  const projects = new Map<string, ProjectChange>([['p1', { id: 'p1', name: 'p1', color: 'blue', syncSeq: 1, deleted: false }]]);
+  const bump = (id: string, patch: Partial<TaskChange>) => {
+    const row = rows.get(id) as TaskChange;
+    const changed = { ...row, ...patch, version: row.version + 1, syncSeq: ++seq };
+    rows.set(id, changed);
+    const { syncSeq: _s, deleted: _d, ...value } = changed;
+    return value;
+  };
+  type Pending = { ok(): void; no(reason: unknown): void };
+  type Delta = { items: Array<{ task?: TaskChange; project?: ProjectChange; syncSeq: number }>; since: number; top: number; ok(v: SyncChangesResponse): void; no(reason: unknown): void };
+  const writes: Pending[] = [];
+  const deltas: Delta[] = [];
+  const snaps: Pending[] = [];
+  const aggregates: Pending[] = [];
+  const listeners = new Set<() => void>();
+  const later = <T>(queue: Pending[], value: () => T) => new Promise<T>((resolve, reject) => queue.push({ ok: () => resolve(value()), no: reject }));
+  const answer = <T>(name: string, value: T, signal: AbortSignal): Promise<T> => {
+    note(name);
+    if (auto) return Promise.resolve(value);
+    signal.addEventListener('abort', () => note(`${name} 취소`));
+    return later(aggregates, () => value);
+  };
+  const live = () => [...rows.values()].filter((row) => !row.deleted);
+  const transport: TaskTransport = {
+    snapshot: (scope) => {
+      note(`snapshot ${JSON.stringify(scope)}`);
+      const value = {
+        tasks: live().filter((row) => matchesScope(row, scope)).map(({ syncSeq: _s, deleted: _d, ...row }) => row),
+        projects: [...projects.values()].filter((row) => !row.deleted).map(({ syncSeq: _s, deleted: _d, ...row }) => row),
+        cursor: seq,
+      };
+      if (!holdSnap) return Promise.resolve(value);
+      return later(snaps, () => value);
+    },
+    changes: ({ cursor: since }) => {
+      note(`changes ${since}`);
+      const items = [
+        ...[...rows.values()].map((row) => ({ task: row, syncSeq: row.syncSeq })),
+        ...[...projects.values()].map((row) => ({ project: row, syncSeq: row.syncSeq })),
+      ].filter((item) => item.syncSeq > since).sort((a, b) => a.syncSeq - b.syncSeq);
+      return new Promise((ok, no) => deltas.push({ items, since, top: seq, ok, no }));
+    },
+    update: ({ id, patch }) => {
+      note(`update ${id} ${JSON.stringify(patch)}`);
+      if (patch.title === 'late') return later(writes, () => ({ task: bump(id, patch) }));
+      const saved = { task: bump(id, patch) };
+      return later(writes, () => saved);
+    },
+    create: (input) => {
+      note(`create ${input.id}`);
+      const row = { ...task(input.id, input.date), ...input };
+      rows.set(input.id, { ...row, syncSeq: ++seq, deleted: false });
+      return later(writes, () => ({ task: row }));
+    },
+    remove: (id) => { note(`remove ${id}`); bump(id, { deleted: true }); return later(writes, () => ({ id })); },
+    createProject: (input) => {
+      note(`createProject ${input.id}`);
+      const syncSeq = ++seq;
+      projects.set(input.id, { ...input, syncSeq, deleted: false });
+      return later(writes, () => ({ project: { ...input }, syncSeq }));
+    },
+    subscribe: (listener) => { note('subscribe'); listeners.add(listener); return () => { note('unsubscribe'); listeners.delete(listener); }; },
+    summaries: (signal) => answer('summaries', {
+      projects: [...projects.values()].filter((row) => !row.deleted).map(({ syncSeq: _s, deleted: _d, ...row }) => ({
+        ...row, totalCount: live().length, doneCount: live().filter((t) => t.status === 'done').length,
+      })),
+    }, signal),
+    insights: (input, signal) => answer(`insights ${input.days}`, { ...emptyInsights(input), overdue: { count: seq, tasks: [] } }, signal),
+  };
+  const watch = (name: string, promise: Promise<unknown>) =>
+    void promise.then(() => note(`= ${name} ok`), (error: unknown) => note(`= ${name} ${(error as Error).name} ${(error as Error).message}`));
+
+  const { syncSeq: _s, deleted: _d, ...first } = rows.get('t1') as TaskChange;
+  const data = create('u1', transport, {
+    realtime: true,
+    initial: seeded ? {
+      userId: 'u1', cursor: 1, tasks: [first], projects: [{ id: 'p1', name: 'p1', color: 'blue' }], scopes: [{ kind: 'projects' }, week],
+      summaries: [{ id: 'p1', name: 'p1', color: 'blue', totalCount: 4, doneCount: 0 }],
+    } : undefined,
+  });
+  const versions = data.reportedVersions.subscribe(() => note(`versions ${JSON.stringify([...data.reportedVersions.get()])}`));
+  const view = data.summaryView();
+  const observe = (days: 7 | 28) => {
+    const observer = new QueryObserver(data.insights.client, data.insights.options({ today: '2026-09-16', days }));
+    return { observer, stop: observer.subscribe((result) => note(`insights화면 ${days} ${result.status} ${result.fetchStatus} ${result.data?.overdue.count} ${result.failureCount}`)) };
+  };
+  const enterSummary = () => view.subscribeChanges(() => note(`집계화면 ${JSON.stringify([...view.values()].map((r) => [r.id, r.totalCount, r.doneCount]))}`));
+  watch('first', data.preload(week));
+  watch('firstSummaries', data.preloadSummaries());
+  let summary: ReturnType<typeof enterSummary> | undefined = enterSummary();
+  let insights: ReturnType<typeof observe> | undefined = observe(28);
+  let days7: ReturnType<typeof observe> | undefined;
+  await settle();
+  for (const { ok, items, top } of deltas.splice(0)) ok({ tasks: items.flatMap((i) => i.task ?? []), projects: items.flatMap((i) => i.project ?? []), cursor: top, hasMore: false });
+  await settle();
+  auto = false;
+
+  function reply(kind: 'page' | 'all' | 'broken') {
+    const delta = deltas.shift();
+    if (!delta) return;
+    const items = kind === 'page' ? delta.items.slice(0, 1) : delta.items;
+    const hasMore = items.length < delta.items.length;
+    const broken = { id: 'p1', color: 'blue' as const, syncSeq: 0, deleted: false, get name(): string { throw new Error('반영 실패'); } };
+    note(`델타 ${kind} 업무 ${items.filter((i) => i.task).length} 프로젝트 ${items.filter((i) => i.project).length} 더 ${hasMore}`);
+    delta.ok({
+      tasks: items.flatMap((i) => i.task ?? []), projects: [...items.flatMap((i) => i.project ?? []), ...(kind === 'broken' ? [broken] : [])],
+      cursor: hasMore ? (items.at(-1)?.syncSeq ?? delta.since) : delta.top, hasMore,
+    });
+  }
+  const known = (id: string) => { const { syncSeq: _q, deleted: _x, ...row } = rows.get(id) as TaskChange; return row; };
+  const toggle = (id: string) => (rows.get(id)?.status === 'done' ? 'todo' : 'done');
+  const acts: Record<Event, () => void> = {
+    save: () => watch('save', data.commands.setTaskStatus({ taskId: 't1', status: toggle('t1') })),
+    saveLate: () => watch('saveLate', data.commands.renameTask({ taskId: 't2', title: 'late' })),
+    saveOutside: () => watch('saveOutside', data.commands.setTaskStatus({ taskId: 'old', status: toggle('old'), task: known('old') })),
+    remove: () => watch('remove', data.commands.deleteTask({ taskId: 't2' })),
+    create: () => { const id = `c${++made}`; watch('create', data.commands.createTask({ id, projectId: 'p1', title: id, date: '2026-09-18', startAt: '10:00', durationMin: 30 })); },
+    project: () => { const id = `q${++made}`; watch('project', data.commands.createProject({ id, name: id, color: 'mint' })); },
+    writeOk: () => writes.shift()?.ok(),
+    writeLastOk: () => writes.pop()?.ok(),
+    writeFail: () => writes.shift()?.no(new Error('저장 실패')),
+    remoteTask: () => void bump('t1', { title: `r${seq}` }),
+    remoteOutside: () => void bump('old', { title: `r${seq}` }),
+    remoteDelete: () => void bump('t2', { deleted: true }),
+    remoteProject: () => { const row = projects.get('p1') as ProjectChange; projects.set('p1', { ...row, name: `r${seq}`, syncSeq: ++seq }); },
+    signal: () => { for (const listener of [...listeners]) listener(); },
+    pull: () => watch('pull', data.pull()),
+    page: () => reply('page'),
+    all: () => reply('all'),
+    broken: () => reply('broken'),
+    deltaFail: () => { if (deltas.length) note('델타 실패'); deltas.shift()?.no(new Error('네트워크')); },
+    expired: () => { if (deltas.length) note('델타 만료'); deltas.shift()?.no(new SyncCursorExpiredError()); },
+    holdSnap: () => { holdSnap = true; },
+    snapOk: () => { holdSnap = false; for (const snap of snaps.splice(0)) snap.ok(); },
+    snapFail: () => { holdSnap = false; for (const snap of snaps.splice(0)) snap.no(new Error('스냅샷 실패')); },
+    scope: () => watch('scope', data.preload(next)),
+    aggOk: () => { for (const one of aggregates.splice(0)) one.ok(); },
+    aggFail: () => { for (const one of aggregates.splice(0)) one.no(new Error('503')); },
+    half: () => void vi.advanceTimersByTime(1499),
+    long: () => void vi.advanceTimersByTime(31_000),
+    hide: () => { hidden = !hidden; focusManager.setFocused(!hidden); },
+    offline: () => { offline = !offline; onlineManager.setOnline(!offline); },
+    leaveSummary: () => { summary?.unsubscribe(); summary = undefined; },
+    enterSummary: () => { summary ??= enterSummary(); },
+    leaveInsights: () => { insights?.stop(); insights = undefined; days7?.stop(); days7 = undefined; },
+    enterInsights: () => { insights ??= observe(28); },
+    enterDays7: () => { days7 ??= observe(7); },
+    dispose: () => { if (disposed) return; disposed = true; note('세션 끝'); watch('dispose', data.dispose()); },
+  };
+  const state = () => {
+    const { cursor, scopes, summaries } = data.dehydrate();
+    return JSON.stringify([
+      cursor, scopes, summaries, [...data.tasks.values()], [...data.projects.values()], [...view.values()], view.status,
+      [...data.reportedVersions.get()], String(data.syncError.get()), data.insights.client.isFetching(),
+      data.insights.client.getQueryCache().getAll().map((q) => [q.queryKey, q.state.status, q.state.isInvalidated, q.state.dataUpdateCount]),
+      deltas.length, aggregates.length, writes.length, snaps.length, vi.getTimerCount(), listenersOf(focusManager).size, listenersOf(onlineManager).size,
+    ]);
+  };
+  for (const [index, { event, flush }] of steps.entries()) {
+    step = `${index}`;
+    try { acts[event](); } catch (error) { note(`! ${event} ${(error as Error).message}`); }
+    if (flush) { await settle(); states.push(state()); show(event, view as any); }
+  }
+  step = 'end';
+  await settle();
+  states.push(state());
+  if (!disposed) watch('dispose', data.dispose());
+  await settle();
+  acts.snapOk(); acts.aggOk(); for (const w of writes.splice(0)) w.ok(); for (const d of deltas.splice(0)) d.no(new Error('늦음'));
+  await settle();
+  vi.advanceTimersByTime(100_000);
+  await settle();
+  versions.unsubscribe(); summary?.unsubscribe(); insights?.stop(); days7?.stop();
+  vi.advanceTimersByTime(700_000);
+  await settle();
+  show('끝(700초 뒤)', view as any); console.log('DIAG 로그 ' + log.slice(-8).join(' | '));
+  focusManager.subscribe = base;
+  const left = `${vi.getTimerCount()} ${listeners.size} ${listenersOf(focusManager).size} ${listenersOf(onlineManager).size}`;
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
+  globalThis.setTimeout = fake; globalThis.clearTimeout = fakeClear;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await new Promise((resolve) => immediate(resolve));
+  states.push(left, JSON.stringify(rejected));
+  return { log, states, left, rejected: rejected.length };
+}
+
+
+const S = (...events: Event[]) => events.map((event) => ({ event, flush: true }));
+const CASES: Record<string, Step[][]> = {
+  normal: [S('dispose'), S('dispose')],
+  leave: [S('leaveSummary', 'dispose'), S('leaveSummary', 'dispose')],
+  back: [S('leaveSummary', 'dispose', 'enterSummary'), S('leaveSummary', 'dispose', 'enterSummary'), S('dispose')],
+  back2: [S('dispose', 'leaveSummary', 'enterSummary'), S('dispose')],
+};
+it('진단', { timeout: 60_000 }, async () => {
+  for (const seeded of [true]) for (const steps of CASES[process.env.CASE ?? 'normal'] ?? []) {
+    console.log(`DIAG ==== ${steps.map((s) => s.event).join(' ')}`);
+    const r = await run(createNew as unknown as Create, steps, seeded);
+    console.log(`DIAG left ${r.left} rejected ${r.rejected}`);
+  }
+});

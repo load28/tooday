@@ -8,9 +8,9 @@ defaults:
   run:
     shell: bash
 jobs:
-  t291:
+  t290d:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -38,5 +38,5 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp97/t291.sh
+      - run: bash tmp97/t290d.sh
 
