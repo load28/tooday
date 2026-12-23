@@ -10,7 +10,7 @@ import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
-const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
 
 const ID_SPELLINGS = [
   { spelling: '저장된 글자 그대로', spell: (id: string) => id },

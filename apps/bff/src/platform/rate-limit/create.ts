@@ -40,12 +40,12 @@ export interface RateLimitersBundle {
 export function createRateLimiters({
   redis,
   logger,
-  expectedReplicas = 1,
+  expectedReplicas,
 }: {
   redis: Pick<RedisClient, 'send'> | null;
   logger: Pick<Logger, 'warn'>;
   /** T065: Redis 장애 때 메모리 대체 한도를 나눌 예상 Pod 수 */
-  expectedReplicas?: number;
+  expectedReplicas: number;
 }): RateLimitersBundle {
   if (!redis) {
     const memory = new MemoryRateLimiter();

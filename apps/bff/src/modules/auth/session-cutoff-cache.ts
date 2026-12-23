@@ -217,12 +217,10 @@ export function createSessionCutoffCache({ redis, ttlMs }: { redis: RedisClient 
 }
 
 export interface CachedSessionCutoffUserStoreOptions {
-  logger?: Pick<Logger, 'warn' | 'error'>;
+  logger: Pick<Logger, 'warn' | 'error'>;
   /** 테스트에서 재시도 간격을 줄이기 위한 주입점 */
   writeRetryDelaysMs?: readonly number[];
 }
-
-const silentLogger: Pick<Logger, 'warn' | 'error'> = { warn: () => {}, error: () => {} };
 
 /**
  * UserStore 데코레이터 — getSessionCutoff를 캐시로 감싸고, cutoff를 바꾸는 쓰기(replacePassword,
@@ -240,10 +238,10 @@ export class CachedSessionCutoffUserStore implements UserStore {
   private readonly retryDelays: readonly number[];
   private readonly warnThrottled: ThrottledWarn<'session_cutoff_cache_error'>;
 
-  constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions = {}) {
+  constructor(inner: UserStore, cache: SessionCutoffCache, options: CachedSessionCutoffUserStoreOptions) {
     this.inner = inner;
     this.cache = cache;
-    this.logger = options.logger ?? silentLogger;
+    this.logger = options.logger;
     this.retryDelays = options.writeRetryDelaysMs ?? SESSION_CUTOFF_WRITE_RETRY_DELAYS_MS;
     this.warnThrottled = createThrottledWarn({ logger: this.logger });
   }

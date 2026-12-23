@@ -92,7 +92,7 @@ describe('throttleBackendErrorLog — 경고 로그 1분 1회', () => {
   it('memory·open 두 리미터는 경고 창 하나를 같이 쓴다 — 원인이 같은 Redis라 1분에 한 줄', async () => {
     const { lines, logger } = recordingLogger();
     const down = { send: () => Promise.reject(new Error('ECONNREFUSED')) };
-    const { limiters } = createRateLimiters({ redis: down, logger });
+    const { limiters } = createRateLimiters({ redis: down, logger, expectedReplicas: 1 });
     expect((await limiters.memory.hit('loginIp:3.3.3.3', 5, 60_000)).allowed).toBe(true);
     expect((await limiters.open.hit('trpcAnon:3.3.3.3', 5, 60_000)).allowed).toBe(true);
     expect(lines).toEqual([

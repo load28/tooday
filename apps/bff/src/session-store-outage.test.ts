@@ -220,7 +220,7 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
     });
     const unreachable = {
       Redis: () => {
-        const sessions = new RedisRefreshTokenStore({ redis, idleTtlMs: 1000, absoluteTtlMs: 1000 });
+        const sessions = new RedisRefreshTokenStore({ redis, idleTtlMs: 1000, absoluteTtlMs: 1000, reuseGraceMs: 0 });
         stores.refreshTokens.isSessionLive = (id) => sessions.isSessionLive(id);
       },
       PostgreSQL: () => {

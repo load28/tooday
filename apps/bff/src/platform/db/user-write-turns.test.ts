@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type Kysely, sql } from 'kysely';
 import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
@@ -42,9 +43,9 @@ describe('createPostgresDatabase가 여는 줄', () => {
   it('줄이 없는 마이그레이션 DB는 저장소에 넘길 수 없다', async () => {
     const db = createPostgresMigrationDatabase({ url: pgAppTestUrl, timeouts: TIMEOUTS, logger: silentLogger });
     // @ts-expect-error
-    expect(() => new SqlTaskStore(db)).not.toThrow();
+    expect(() => new SqlTaskStore(db, 1)).not.toThrow();
     // @ts-expect-error
-    expect(() => new SqlProjectStore(db)).not.toThrow();
+    expect(() => new SqlProjectStore(db, 1)).not.toThrow();
     await db.destroy();
   });
 });
@@ -52,7 +53,7 @@ describe('createPostgresDatabase가 여는 줄', () => {
 describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
   const pools: Kysely<DatabaseSchema>[] = [];
 
-  function openPod(quota?: number) {
+  function openPod(quota = DEFAULT_USER_QUOTAS.tasksPerUser) {
     const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts: TIMEOUTS, logger: silentLogger });
     pools.push(db);
     return { tasks: new SqlTaskStore(db, quota), projects: new SqlProjectStore(db, quota) };
