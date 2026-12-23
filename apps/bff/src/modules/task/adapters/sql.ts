@@ -169,7 +169,7 @@ export class SqlProjectStore implements ProjectStore {
       const last = await lastPosition(trx, 'projects', userId);
       const seq = await issueSeq();
       const project: Project = { id: id ?? newId(), name, color };
-      await trx
+      const inserted = await trx
         .insertInto('projects')
         .values({
           ...project,
@@ -178,7 +178,10 @@ export class SqlProjectStore implements ProjectStore {
           sync_seq: seq,
           deleted_at: null,
         })
-        .execute();
+        .onConflict((conflict) => conflict.column('id').doNothing())
+        .returning('id')
+        .executeTakeFirst();
+      if (!inserted) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
       return { project, syncSeq: seq };
     });
   }
@@ -327,8 +330,10 @@ export class SqlTaskStore implements TaskStore {
           sync_seq: seq,
           deleted_at: null,
         })
+        .onConflict((conflict) => conflict.column('id').doNothing())
         .returning(TASK_COLUMNS)
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
+      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
       return toTask(row);
     });
   }
