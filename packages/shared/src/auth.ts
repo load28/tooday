@@ -12,7 +12,7 @@ export const MAX_EMAIL_LENGTH = 254;
 /** 이름 상한(T051). */
 export const MAX_NAME_LENGTH = 50;
 /** refresh/logout 요청 body의 refreshToken 상한(T051 v1.5). */
-export const MAX_REFRESH_TOKEN_LENGTH = 256;
+const MAX_REFRESH_TOKEN_LENGTH = 256;
 
 export const newPasswordSchema = v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH), v.maxLength(MAX_PASSWORD_LENGTH));
 export const existingPasswordSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_LOGIN_PASSWORD_LENGTH));
@@ -89,8 +89,6 @@ export const refreshResponseSchema = v.object({
 
 export type SignupRequest = v.InferOutput<typeof signupRequestSchema>;
 export type LoginRequest = v.InferOutput<typeof loginRequestSchema>;
-export type RefreshRequest = v.InferOutput<typeof refreshRequestSchema>;
-export type LogoutRequest = v.InferOutput<typeof logoutRequestSchema>;
 export type TokenPair = v.InferOutput<typeof tokenPairSchema>;
 export type AuthResponse = v.InferOutput<typeof authResponseSchema>;
 export type RefreshResponse = v.InferOutput<typeof refreshResponseSchema>;
