@@ -11,6 +11,7 @@ const IDS = ['a', 'b', 'c'];
 const step = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -30,7 +31,7 @@ async function run(seed: number, length: number) {
   );
   const heard = new Map<string, number>(); // 응답이나 델타로 클라이언트가 들은 가장 높은 버전
   const hear = (id: string, version: number) => heard.set(id, Math.max(heard.get(id) ?? 0, version));
-  const server = { insightsOk: true, changesOk: true, expired: false, answer: 'now' as 'now' | 'late' | 'lost', page: 10 };
+  const server = { insightsOk: true, changesOk: true, expired: false, broken: false, answer: 'now' as 'now' | 'late' | 'lost', page: 10 };
   const write = (id: string, patch: Partial<Task>, deleted = false) => {
     const row = rows.get(id) as TaskChange;
     const next = { ...row, ...patch, deleted, version: row.version + 1, syncSeq: ++cursor } as TaskChange;
@@ -51,7 +52,8 @@ async function run(seed: number, length: number) {
     const rest = [...rows.values()].filter((r) => r.syncSeq > since).sort((x, y) => x.syncSeq - y.syncSeq);
     const page = rest.slice(0, server.page);
     for (const r of page) hear(r.id, r.version);
-    return { tasks: page, projects: [], cursor: page.at(-1)?.syncSeq ?? Math.max(since, cursor), hasMore: rest.length > page.length };
+    const unreadable = { ...project, syncSeq: 0, deleted: false, get name(): string { throw new Error('apply'); } };
+    return { tasks: page, projects: server.broken ? [unreadable] : [], cursor: page.at(-1)?.syncSeq ?? Math.max(since, cursor), hasMore: rest.length > page.length };
   };
   transport.update = async ({ id, patch }) => {
     const answer = server.answer;
@@ -61,6 +63,12 @@ async function run(seed: number, length: number) {
     if (answer === 'lost') throw new Error('network');
     hear(id, saved.version);
     return { task: bare(saved) };
+  };
+  transport.remove = async (id) => {
+    if (server.answer === 'lost') throw new Error('network');
+    if (!rows.get(id)?.deleted) write(id, {}, true);
+    hear(id, Number.POSITIVE_INFINITY);
+    return { id };
   };
   transport.insights = async (input) => {
     reads++;
@@ -95,6 +103,10 @@ async function run(seed: number, length: number) {
       const status = (['todo', 'doing', 'done'] as const)[pick(3)] as Task['status'];
       void data.commands.setTaskStatus({ taskId: id, status, task: shown ?? bare(rows.get(id) as TaskChange) }).catch(() => {});
     },
+    drop: () => void data.commands.deleteTask({ taskId: IDS[pick(3)] as string }).catch(() => {}),
+    broken: () => {
+      server.broken = !server.broken;
+    },
     remote: () => {
       const id = IDS[pick(3)] as string;
       if (!rows.get(id)?.deleted) write(id, { status: (['todo', 'doing', 'done'] as const)[pick(3)] } as Partial<Task>, pick(8) === 0);
@@ -114,7 +126,7 @@ async function run(seed: number, length: number) {
     },
     wait: () => {},
   };
-  const names = ['own', 'own', 'remote', 'remote', 'pull', 'pull', 'pull', 'insights', 'changes', 'expire', 'page', 'wait'];
+  const names = ['own', 'own', 'remote', 'remote', 'pull', 'pull', 'pull', 'insights', 'changes', 'expire', 'page', 'wait', 'drop', 'broken'];
   for (let n = 0; n < length; n++) {
     const name = names[pick(names.length)] as string;
     act[name]?.();
@@ -125,6 +137,7 @@ async function run(seed: number, length: number) {
   }
   server.insightsOk = true;
   server.changesOk = true;
+  server.broken = false;
   server.answer = 'now';
   await step(1000);
   await Promise.all([data.pull().catch(() => {}), step(200)]);
@@ -141,8 +154,8 @@ it('model', async () => {
   let total = 0;
   const counts: number[] = [];
   const examples: string[] = [];
-  for (let seed = 0; seed < 600; seed++) {
-    const { problems, reads } = await run(seed, 6 + (seed % 25));
+  for (let seed = 0; seed < 1500; seed++) {
+    const { problems, reads } = await run(seed, 6 + (seed % 40));
     total += reads;
     counts.push(reads);
     for (const p of problems) {

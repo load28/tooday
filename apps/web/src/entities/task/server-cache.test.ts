@@ -1163,6 +1163,70 @@ describe('패턴 인사이트 집계', () => {
     expect(remote.transport.insights).toHaveBeenCalledTimes(2);
   });
 
+  function holdAnswers(remote: ReturnType<typeof server>) {
+    const answer = deferred<void>();
+    const save = vi.mocked(remote.transport.update);
+    remote.transport.update = async (request, signal) => {
+      const saved = await save(request, signal);
+      await answer.promise;
+      return saved;
+    };
+    return { save, release: () => answer.resolve() };
+  }
+
+  it('저장의 답보다 델타가 먼저 와도, 답이 온 뒤에 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    const { save, release } = holdAnswers(remote);
+    const saving = data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(data.reportedVersions.get().get('t1')).toBe(2));
+    vi.mocked(remote.transport.insights).mockClear();
+    release();
+    await Promise.all([saving, pulling]);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalled());
+  });
+
+  it('저장의 답이 다른 기기의 더 새로운 변경보다 늦게 와도 알린 버전을 낮추지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const { save, release } = holdAnswers(remote);
+    const saving = data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    remote.change({ title: '다른 기기의 제목' });
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(data.reportedVersions.get().get('t1')).toBe(3));
+    release();
+    await Promise.all([saving, pulling]);
+    expect(data.reportedVersions.get().get('t1')).toBe(3);
+  });
+
+  it('내 저장보다 먼저 읽은 델타가 저장의 답보다 늦게 와도 알린 버전을 낮추지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.change({ title: '다른 기기의 제목' });
+    const arrival = deferred<void>();
+    const readDelta = vi.mocked(remote.transport.changes);
+    remote.transport.changes = async (request, signal) => {
+      const delta = await readDelta(request, signal);
+      await arrival.promise;
+      return delta;
+    };
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(readDelta).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    expect(data.reportedVersions.get().get('t1')).toBe(3);
+    arrival.resolve();
+    await pulling;
+    expect(data.reportedVersions.get().get('t1')).toBe(3);
+  });
+
   it('내가 지운 업무가 델타로 돌아오면 인사이트를 다시 불러오지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -1238,6 +1302,40 @@ describe('패턴 인사이트 집계', () => {
 
     expect(data.tasks.get(task.id)?.status).toBe('done');
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('델타를 반영하다 실패해도 인사이트를 다시 불러오고, 같은 델타를 다시 받으면 반영만 한다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.change({ status: 'done' });
+    const failure = new Error('반영 실패');
+    const unreadable = {
+      ...project,
+      syncSeq: 0,
+      deleted: false,
+      get name(): string {
+        throw failure;
+      },
+    };
+    const readDelta = remote.transport.changes;
+    remote.transport.changes = async (request, signal) => ({
+      ...(await readDelta(request, signal)),
+      projects: [unreadable],
+    });
+
+    await expect(data.pull()).rejects.toBe(failure);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    expect(data.reportedVersions.get().get('t1')).toBe(2);
+
+    remote.transport.changes = readDelta;
+    await data.pull();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(readDelta).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 1 }), expect.any(AbortSignal));
+    expect(data.tasks.get('t1')?.status).toBe('done');
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
   });
 
   it('델타에 프로젝트 변경이 있으면 인사이트를 다시 불러온다', async () => {

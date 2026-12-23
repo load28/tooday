@@ -8,10 +8,10 @@ defaults:
   run:
     shell: bash
 jobs:
-  measure:
+  now:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
+    timeout-minutes: 10
+    steps: &steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
@@ -19,4 +19,20 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp-r285/run3.sh
+      - run: bash tmp-r285/go.sh "$GITHUB_JOB"
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *steps
+  swapped:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *steps
+  lowered:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *steps
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *steps

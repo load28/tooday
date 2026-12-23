@@ -109,8 +109,18 @@ export function createTaskServerCache(
     return syncSeq > (reportedProjectSeqs.get(id) ?? 0);
   }
 
-  function report({ id, version }: { id: string; version: number }) {
-    reportedVersions.set((versions) => new Map(versions).set(id, version));
+  function recordVersions(changes: readonly { id: string; version: number }[]) {
+    const unreported = changes.filter(isUnreported);
+    if (unreported.length === 0) return;
+    reportedVersions.set((versions) => {
+      const next = new Map(versions);
+      for (const { id, version } of unreported) next.set(id, version);
+      return next;
+    });
+  }
+
+  function report(change: { id: string; version: number }) {
+    recordVersions([change]);
     invalidateAggregates();
   }
 
@@ -159,6 +169,7 @@ export function createTaskServerCache(
     }
     assertActive();
     aggregatesOutdated ||= delta.projects.some(isUnreportedProject) || delta.tasks.some(isUnreported);
+    recordVersions(delta.tasks);
     await applyTaskChanges(delta.tasks);
     await applyProjectChanges(delta.projects);
     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
