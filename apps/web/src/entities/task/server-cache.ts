@@ -20,6 +20,7 @@ import { type Action, createTaskCommands } from '@/entities/task/commands';
 import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
 import { openCollection } from '@/entities/task/open-collection';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import { createProjectLoad } from '@/entities/task/project-load';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
 import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
@@ -38,6 +39,8 @@ export const taskHydrationSchema = v.object({
   summaries: v.optional(v.array(projectSummarySchema)),
 });
 export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+
+type TaskViewScope = Exclude<TaskScope, { kind: 'projects' }>;
 
 interface HeldRows {
   tasks: StampedId[];
@@ -64,7 +67,7 @@ export function createTaskServerCache(
     db,
     userId,
     transport,
-    untilCursor: () => openCollection(projects),
+    untilCursor: openProjectSource,
     signal: abort.signal,
     gcTime,
     initialSummaries: options.initial?.summaries,
@@ -89,6 +92,11 @@ export function createTaskServerCache(
     { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
     options.initial?.scopes,
   );
+  const projectLoad = createProjectLoad({
+    carrying: scopes.reading,
+    fetch: () => fetchScope({ kind: 'projects' }),
+    install: installScope,
+  });
 
   const assertActive = () => {
     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
@@ -219,12 +227,14 @@ export function createTaskServerCache(
   }
 
   async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
+    const projectsArrived = projectLoad.arriving();
     const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
     await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
     const rewinds = cursor.installed(snapshot.cursor);
     connect();
     if (rewinds && realtime) feed.pullOrRetry();
+    projectsArrived();
   }
 
   function prune() {
@@ -276,7 +286,6 @@ export function createTaskServerCache(
       gcTime,
       sync: {
         sync(params) {
-          let active = true;
           projectRows.attach(
             params,
             projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
@@ -287,18 +296,10 @@ export function createTaskServerCache(
             params.markReady();
             connect();
           } else {
-            void fetchScope({ kind: 'projects' })
-              .then(async (answer) => {
-                if (!active) return;
-                await installScope(answer);
-                params.markReady();
-              })
-              .catch((error: unknown) => {
-                if (active) params.fail(error);
-              });
+            projectLoad.wait(params);
           }
           return () => {
-            active = false;
+            projectLoad.stop();
             projectRows.detach();
             releaseSource();
           };
@@ -309,7 +310,7 @@ export function createTaskServerCache(
 
   // 원본뿐 아니라 파생 조회도 DbClient가 소유해야 SSR 종료·로그아웃 때
   // 파생 조회를 먼저 정리하고 원본을 정리할 수 있다.
-  function taskView(scope: Exclude<TaskScope, { kind: 'projects' }>) {
+  function taskView(scope: TaskViewScope) {
     return db.collection(
       collectionOptions(`task-view:${userId}:${scopeKey(scope)}`, () =>
         liveQueryCollectionOptions({ id: `task-view:${userId}:${scopeKey(scope)}`, query: taskQuery({ tasks }, scope), gcTime }),
@@ -324,18 +325,27 @@ export function createTaskServerCache(
     );
   }
 
+  function openProjectSource(): Promise<void> {
+    const opened = openCollection(projects);
+    projectLoad.askNow();
+    return opened;
+  }
+
   async function openProjects() {
-    await openCollection(projects);
+    await openProjectSource();
     await openCollection(projectView());
+  }
+
+  function openTasksCarryingProjects(scope: TaskViewScope): Promise<void> {
+    const opened = openCollection(taskView(scope));
+    void openCollection(projects).catch(() => {});
+    return opened;
   }
 
   async function preload(scope: TaskScope) {
     assertActive();
-    if (scope.kind === 'projects') {
-      await openProjects();
-      return;
-    }
-    await Promise.all([openCollection(taskView(scope)), openProjects()]);
+    if (scope.kind !== 'projects') await openTasksCarryingProjects(scope);
+    await openProjects();
   }
 
   // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
@@ -360,7 +370,7 @@ export function createTaskServerCache(
       const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
       acting.add(action);
       try {
-        await openCollection(projects);
+        await openProjectSource();
         return await work(action);
       } finally {
         acting.delete(action);
