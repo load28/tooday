@@ -13,6 +13,8 @@ ms=[
 ('삭제: 성공 때 시트만 닫기',F,DEL,DEL.replace("resetAndClose()","setStep('closed')"),WEB),
 ('삭제: 성공 때 요청만 비우기',F,DEL,DEL.replace("resetAndClose()","deleteAccount.reset();\n            setStep('closed')"),WEB),
 ('삭제: 성공 때 값만 비우기',F,DEL,DEL.replace("resetAndClose()","deleteAccount.reset();\n            form.setFieldValue('password', '');\n            setStep('closed')"),WEB),
+('변경: 성공 때 값만 비우기',F,"            resetAndClose();\n            onDone","            changePassword.reset();\n            form.setFieldValue('currentPassword', '');\n            form.setFieldValue('newPassword', '');\n            setOpen(false);\n            onDone",WEB),
+('변경: 성공 때 시트만 닫기',F,"            resetAndClose();\n            onDone","            setOpen(false);\n            onDone",WEB),
 ('삭제: 제출 전 change 검증',F,DV,mode(DV,'change'),WEB),
 ('삭제: 제출 전 blur 검증',F,DV,mode(DV,'blur'),WEB),
 ('변경: 제출 전 change 검증',F,CV,mode(CV,'change'),WEB),
