@@ -131,7 +131,7 @@ export function createAuthServerCache(transport: AuthTransport) {
     clear,
     dehydrate(): AuthHydration {
       return {
-        rows: queryClient.getQueryData<SessionRow[]>(queryKey) ?? [],
+        rows: (queryClient.getQueryData<SessionRow[]>(queryKey) ?? []).filter(({ user }) => user !== null),
         updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0,
       };
     },

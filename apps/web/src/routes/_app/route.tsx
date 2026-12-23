@@ -1,8 +1,11 @@
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
 import { TaskServerCacheProvider } from '@/entities/task/context';
 import { SyncErrorNotice } from '@/features/sync/sync-error-notice';
+import { isUserKnownToServer } from '@/routes/-known-user';
+import { SessionCheck } from '@/routes/-session-check';
 
 export const Route = createFileRoute('/_app')({
+  ssr: isUserKnownToServer,
   beforeLoad: async ({ context }) => {
     const user = await context.auth.resolveUser();
     if (!user) {
@@ -13,6 +16,8 @@ export const Route = createFileRoute('/_app')({
     context.taskCacheSession.get(user.id);
     return { user };
   },
+  pendingComponent: SessionCheck,
+  pendingMinMs: 0,
   component: AuthenticatedApp,
 });
 

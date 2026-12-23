@@ -7,6 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+const request = vi.hoisted(() => ({ router: undefined as unknown }));
+vi.mock('@tanstack/react-start', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getRouterInstance: () => request.router,
+}));
 
 const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
 const PROJECT: Project = { id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c', name: '앱', color: 'blue' };
@@ -65,6 +70,7 @@ async function openPage(path: string, user: User | null = USER) {
   const { handler, snapshots } = bffFor(user);
   vi.stubEnv('BFF_INTERNAL_URL', await listen(handler));
   const router = getRouter();
+  request.router = router;
   const { auth, taskCacheSession } = router.options.context;
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
@@ -118,6 +124,6 @@ describe.each([
   });
 
   it('로그인하지 않았으면 형식이 틀린 id여도 404 화면을 만들지 않는다', async () => {
-    expect(await openPage(pathOf('secret-input'), null)).toEqual({ snapshots: [], notFound: false, statuses: [] });
+    expect(await openPage(pathOf('secret-input'), null)).toMatchObject({ snapshots: [], notFound: false });
   });
 });

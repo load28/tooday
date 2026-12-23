@@ -152,8 +152,8 @@ export function refreshSession(): Promise<boolean> {
 /**
  * 액세스 토큰(짧은 JWT)이 만료되면 요청이 401로 돌아온다. 클라이언트에서만,
  * refresh(회전)를 한 번 시도해 새 액세스 쿠키를 받은 뒤 원요청을 재시도한다.
- * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않고, beforeLoad가
- * 401을 로그인 리다이렉트로 처리한다.
+ * SSR은 쿠키를 브라우저로 되돌릴 수 없어 여기서 refresh하지 않는다. 사용자를 찾지 못한
+ * 화면은 브라우저가 이어서 확인한다(T292).
  */
 async function fetchWithRefresh(
   input: RequestInfo | URL,
@@ -175,8 +175,7 @@ async function fetchWithRefresh(
   }
   if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');
   if (!refreshed) {
-    // refresh까지 실패 = 세션이 죽었다. 게이트 캐시를 버려 다음 beforeLoad가
-    // 곧바로 로그인 리다이렉트하게 한다 — 폴링 주기를 기다리지 않는다.
+    // refresh까지 실패 = 세션이 죽었다. 알던 사용자가 있으면 라우터가 비우고 로그인 화면으로 옮긴다 — 폴링 주기를 기다리지 않는다.
     onSessionLost();
     return unauthorized;
   }

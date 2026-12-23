@@ -108,6 +108,7 @@ export function getRouter() {
   });
 
   transport.onSessionLost(() => {
+    if (!taskCacheSession.userId) return;
     void endSession().then(() => router.navigate({ to: '/login', replace: true }));
   });
   // 요청 중 리다이렉트나 렌더 중단도 서버 컬렉션·타이머를 남기지 않는다.

@@ -103,33 +103,41 @@ describe.each([
     30_000,
   );
 
-  test('로그인한 사람은 액세스 쿠키가 사라졌어도 열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다', async () => {
-    await openAndRead('/login', '가입하기');
-    const email = `${crypto.randomUUID()}@tooday.app`;
-    expect(await callApi('auth.signup', { email, name: '하나', password: crypto.randomUUID() })).toBe(200);
-    for (const accessCookie of ['있을 때', '사라졌을 때']) {
-      for (const { path, arrives } of [
-        { path: '/', arrives: '/today' },
-        { path: '/projects', arrives: '/projects' },
-      ]) {
-        if (accessCookie === '사라졌을 때') await page.deleteCookie(ACCESS_COOKIE, api);
-        const { path: arrived, seen, errors } = await openAndRead(path, '인사이트');
-        expect({ accessCookie, path, arrived, errors }).toEqual({ accessCookie, path, arrived: arrives, errors: [] });
-        expect(seen.join()).not.toContain('가입하기');
-      }
-    }
-  }, 90_000);
+  describe('로그인한 사람은', () => {
+    beforeAll(async () => {
+      await openAndRead('/login', '가입하기');
+      const email = `${crypto.randomUUID()}@tooday.app`;
+      expect(await callApi('auth.signup', { email, name: '하나', password: crypto.randomUUID() })).toBe(200);
+    }, 30_000);
 
-  test(`서버는 쿠키를 받은 요청의 화면${serverSeesCookies ? '을' : '만'} 그려 보낸다`, async () => {
-    const drawnByServer = await page.evaluate(
-      `fetch('/projects').then((answer) => answer.text()).then((html) => html.includes('인사이트'))`,
+    test.each([
+      { path: '/', arrives: '/today', accessExpired: false },
+      { path: '/projects', arrives: '/projects', accessExpired: false },
+      { path: '/', arrives: '/today', accessExpired: true },
+      { path: '/projects', arrives: '/projects', accessExpired: true },
+    ])(
+      '$path에서 열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다 (액세스 만료: $accessExpired)',
+      async ({ path, arrives, accessExpired }) => {
+        if (accessExpired) await page.deleteCookie(ACCESS_COOKIE, api);
+        const screen = await openAndRead(path, '인사이트');
+        expect(screen).toMatchObject({ path: arrives, errors: [] });
+        expect(screen.seen.join()).not.toContain('가입하기');
+      },
+      30_000,
     );
-    expect(drawnByServer).toBe(serverSeesCookies);
-  });
 
-  test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
-    await openAndRead('/projects', '인사이트');
-    expect(await callApi('auth.logoutAll', {})).toBe(200);
-    expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
-  }, 60_000);
+    test(`서버는 ${serverSeesCookies ? '쿠키를 받아 화면을' : '쿠키를 받지 못해 확인 중 표시만'} 그려 보낸다`, async () => {
+      const html = await page.evaluate(`fetch('/projects').then((answer) => answer.text())`);
+      expect({ screen: String(html).includes('인사이트'), checking: String(html).includes('aria-label="로딩 중"') }).toEqual({
+        screen: serverSeesCookies,
+        checking: !serverSeesCookies,
+      });
+    });
+
+    test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
+      await openAndRead('/projects', '인사이트');
+      expect(await callApi('auth.logoutAll', {})).toBe(200);
+      expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+    }, 60_000);
+  });
 });

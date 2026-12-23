@@ -236,6 +236,9 @@ jobs:
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'
 
+      - name: Signed-in screens in Chrome (built web and BFF)
+        run: bun test ./scripts/signed-in-screens.test.ts
+
   images:
     name: 운영 이미지 (빌드 · 기동)
     runs-on: ubuntu-latest
