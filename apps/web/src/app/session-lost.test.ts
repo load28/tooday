@@ -4,6 +4,8 @@ import { TRPC_ENDPOINT, type User } from '@tooday/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getRouter } from '@/router';
 
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+
 const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
 const UNAUTHORIZED = { message: '로그인이 필요합니다.', code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } };
 

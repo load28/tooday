@@ -27,5 +27,5 @@ cmd='cd apps/web && bunx vitest run src/app/session-lost.test.ts src/entities/au
 for n,(name,p,a,b) in enumerate(UNIT if unit else C):
     if not unit and n%3!=part: continue
     old=open(p).read(); assert old.count(a)==1,(name,old.count(a)); open(p,'w').write(old.replace(a,b))
-    r=subprocess.run(cmd,shell=True,capture_output=True,text=True); open(p,'w').write(old)
+    r=subprocess.run(cmd,shell=True,capture_output=True,text=True,errors='replace'); open(p,'w').write(old)
     print('CAUGHT' if r.returncode else 'SURVIVED',name,'|',' ## '.join(l.strip()[:150] for l in r.stdout.splitlines() if l.startswith('(fail)') or 'FAIL ' in l)[:1200],flush=True)
