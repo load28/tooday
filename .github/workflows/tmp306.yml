@@ -9,9 +9,30 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
+    name: chrome base same profiles 6000,6000,6000
     runs-on: ubuntu-latest
     timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tooday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -20,87 +41,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
+      - run: bash tmp306/run.sh chrome base same profiles 6000,6000,6000
   j1:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
-  j2:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-  j3:
-    name: crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
-  j4:
-    name: crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-  j5:
-    name: seedrand '받는 중인 범위를 다시 안 읽음' open,del1,out1,serveR,answerR,serveR2,answerR2,serveS,answerS,prune,failR 200
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seedrand '받는 중인 범위를 다시 안 읽음' open,del1,out1,serveR,answerR,serveR2,answerR2,serveS,answerS,prune,failR 200
-  j6:
-    name: crossrand new 0 200 open,del1,out1,serveR,answerR,serveR2,answerR2,serveS,answerS,prune,failR
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossrand new 0 200 open,del1,out1,serveR,answerR,serveR2,answerR2,serveS,answerS,prune,failR
-  j7:
-    name: chrome new diff profiles
+    name: chrome new same profiles 6000,6000,6000
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -132,208 +75,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new diff profiles
-  j8:
-    name: chrome new same profiles
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new same profiles
-  j9:
-    name: chrome base same profiles
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome base same profiles
-  j10:
-    name: chrome new diff tabs
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new diff tabs
-  j11:
-    name: chrome new same tabs
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome new same tabs
-  j12:
-    name: chrome base diff tabs
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome base diff tabs
-  j13:
-    name: chrome base same tabs
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh chrome base same tabs
+      - run: bash tmp306/run.sh chrome new same profiles 6000,6000,6000

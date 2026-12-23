@@ -112,6 +112,7 @@ if (what === 'all' || what === 'tabs' || what === 'profiles') {
       await go('/settings', {}, p).catch(() => {}); await until('로그아웃', 4000, p); await go('/today', {}, p).catch(() => {}); const again = await until('오늘 업무', 6000, p);
       let reload = '';
       if (broken[1] !== undefined) { const q = pages[broken[1]]!; await q.open(`${web}/today`); reload = `, 새로 고침 ${await until('오늘 업무', 6000, q)}ms`; }
+      out(`오류였던 화면의 오류 ${JSON.stringify((await p.read()).errors.map((e) => e.slice(0, 40)))}`);
       line += ` | 서버가 빨라지고 12초 가만히: ${idle ? '열림' : '오류 그대로'}, 나갔다 다시 열기 ${again}ms${reload}`;
     }
     const notice = await Promise.all(pages.map((p) => p.evaluate(`document.querySelector('[role=alert]')?.innerText ?? ''`).catch(() => '')));
