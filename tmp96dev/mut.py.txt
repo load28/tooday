@@ -1,0 +1,113 @@
+import subprocess,sys,re
+S='apps/bff/src/modules/task/'
+F='diagnosis.ts';I='insights.ts';T='tally.ts'
+def rule_block(s,name):
+    # 규칙 하나(앞 주석 포함)의 범위
+    i=re.search(r'\n(  /\*\*(?:(?!\*/).)*\*/\n)?  '+name+r'\(\{',s,re.S).start()+1
+    j=s.index('\n  },\n',i)+6
+    while s[j]=='\n': j+=1
+    return i,j
+NAMES=['overload','weakTime','weakWeekday','longTask','stalledProject','improving','declining']
+def swap(a,b):
+    def f(s):
+        i,j=rule_block(s,a); k,l=rule_block(s,b); assert i<j<=k<l
+        return s[:i]+s[k:l]+s[j:k]+s[i:j]+s[l:]
+    return f
+def front(n):
+    def f(s):
+        i,j=rule_block(s,n); k,_=rule_block(s,NAMES[0]); return s[:k]+s[i:j]+s[k:i]+s[j:]
+    return f
+def back(n):
+    def f(s):
+        i,j=rule_block(s,n); _,l=rule_block(s,NAMES[-1]); return s[:i]+s[j:l]+s[i:j]+s[l:]
+    return f
+def r(a,b):
+    def f(s): assert s.count(a)==1,(a,s.count(a)); return s.replace(a,b)
+    return f
+M=[]
+def m(n,f,file=F): M.append((n,file,f))
+# 상수
+for c,vals in dict(MIN_GROUP_SAMPLE=(5,4,6),GAP_POINTS=(20,19,21),OVERLOAD_MINUTES=(480,479,486),MIN_OVERLOAD_DAYS=(2,1,3),LONG_TASK_MINUTES=(90,89,91),TREND_POINTS=(10,9,11),OVERDUE_CRITICAL_COUNT=(5,4,6),MAX_INSIGHTS=(5,4,6)).items():
+    for v in vals[1:]: m(f'{c} {v}',r(f'const {c} = {vals[0]};',f'const {c} = {v};'))
+m('STALLED .39',r('STALLED_RATE = 0.4;','STALLED_RATE = 0.2;')); m('STALLED .41',r('STALLED_RATE = 0.4;','STALLED_RATE = 0.41;'))
+m('INSUFFICIENT 9',r('INSUFFICIENT_SAMPLE = 10;','INSUFFICIENT_SAMPLE = 9;'),I); m('INSUFFICIENT 11',r('INSUFFICIENT_SAMPLE = 10;','INSUFFICIENT_SAMPLE = 11;'),I)
+m('MIN_PREV 4',r('MIN_PREV_SAMPLE = 5;','MIN_PREV_SAMPLE = 4;'),I); m('MIN_PREV 6',r('MIN_PREV_SAMPLE = 5;','MIN_PREV_SAMPLE = 6;'),I)
+# 경계
+m('sampledRate <=',r('group.planned < MIN_GROUP_SAMPLE','group.planned <= MIN_GROUP_SAMPLE'))
+m('sampledRate 표본 안 봄(절반)',r('group.planned < MIN_GROUP_SAMPLE ? null : rateOf(group)','rateOf(group)'))
+m('hasEnoughSample 표본 안 봄(절반)',r('row.plannedCount >= MIN_GROUP_SAMPLE && row','row'))
+m('hasEnoughSample >',r('row.plannedCount >= MIN','row.plannedCount > MIN'))
+m('gap >',r('>= GAP_POINTS','> GAP_POINTS'))
+m('isWeakerBy 거꾸로',r('pointsBetween(baseRate, groupRate)','pointsBetween(groupRate, baseRate)'))
+m('isWeakerBy 반올림 없음',r('pointsBetween(baseRate, groupRate)','(baseRate - groupRate) * 100'))
+m('isAtLeast >',r('pointsBetween(rate, baseRate) >= 0','pointsBetween(rate, baseRate) > 0'))
+m('isOverloaded >=',r('> OVERLOAD_MINUTES','>= OVERLOAD_MINUTES'))
+m('trend + 경계',r('delta < TREND_POINTS','delta <= TREND_POINTS')); m('trend - 경계',r('delta > -TREND_POINTS','delta >= -TREND_POINTS'))
+m('critical 경계',r('count >= OVERDUE_CRITICAL_COUNT','count > OVERDUE_CRITICAL_COUNT'))
+m('overdue 0개',r('count < 1','count < 0')); m('overdue 1개',r('count < 1','count <= 1'))
+m('stalled 경계',r('worst.completionRate >= STALLED_RATE','worst.completionRate > STALLED_RATE'))
+# 절반만 옮김
+m('overload: 날 수 안 봄',r('overloadDays.length < MIN_OVERLOAD_DAYS || ',''))
+m('overload: 격차 안 봄',r('    if (!isWeakerBy(overloadRate, normalRate)) return null;\n',''))
+m('overload: 보통 날에 과부하 날도',r(' && !isOverloaded(day)',''))
+m('overload: 보통 날에 빈 날도',r('day.plannedCount > 0 && !','!'))
+m('overload: 과부하 비율 맞바꿈',r('overloadRate, normalRate, days','overloadRate: normalRate, normalRate: overloadRate, days'))
+m('overload: days를 보통 날로',r('days: overloadDays.length','days: normalDays.length'))
+m('overload: 시간 대신 분',r('OVERLOAD_MINUTES / 60','OVERLOAD_MINUTES'))
+m('tallyDays done을 planned로',r('sum + day.doneCount','sum + day.plannedCount'))
+m('weakTime(1) 없음',r('!isWeakerBy(rate, overallRate) || ',''))
+m('weakTime(2) 없음',r('!isWeakerBy(rate, bestRate) || ',''))
+m('weakTime(3) 없음',r(' || worst.bucket === best.bucket',''))
+m('weakTime(4) 없음',r(' || !isAtLeast(bestRate, overallRate)',''))
+m('weakTime(1)(4) 없음',r('!isWeakerBy(rate, overallRate) || !isWeakerBy(rate, bestRate) || !isAtLeast(bestRate, overallRate)','!isWeakerBy(rate, bestRate)'))
+m('weakTime 표본 안 거름',r('byTimeBucket.filter(hasEnoughSample)','byTimeBucket.filter((row): row is typeof row & { completionRate: number } => row.completionRate !== null)'))
+m('weakTime 최고 자리에 최저',r('bestBucket: best.bucket','bestBucket: worst.bucket'))
+m('weakWeekday 격차 안 봄',r('!worst || !isWeakerBy(worst.completionRate, overallRate)','!worst'))
+m('weakWeekday 표본 안 거름',r('byWeekday.filter(hasEnoughSample)','byWeekday.filter((row): row is typeof row & { completionRate: number } => row.completionRate !== null)'))
+m('weakWeekday 가장 강한 요일',r('weakest(byWeekday','strongest(byWeekday'))
+m('longTask 긴쪽 >',r('durationMin >= LONG','durationMin > LONG')); m('longTask 짧은쪽 <=',r('durationMin < LONG','durationMin <= LONG'))
+m('longTask 짧은쪽 거르지 않음',r('tally(tasks.filter((task) => task.durationMin < LONG_TASK_MINUTES))','tally(tasks)'))
+m('longTask 격차 안 봄',r(' || !isWeakerBy(longRate, shortRate)',''))
+m('stalled 이름 안 거름',r('.filter(isNamedProject)',''))
+m('stalled projectId만 봄',r('row.projectId !== null && row.name !== null','row.projectId !== null'))
+m('stalled name만 봄(같은 뜻)',r('row.projectId !== null && row.name !== null','row.name !== null'))
+m('stalled 표본 안 거름',r('.filter(hasEnoughSample).filter(isNamedProject)','.filter(isNamedProject)'))
+m('stalled 40% 안 봄',r('!worst || worst.completionRate >= STALLED_RATE','!worst'))
+m('stalled 가장 강한 것',r('weakest(byProject','strongest(byProject'))
+m('weakest 동률 뒤',r('worst.completionRate <= row','worst.completionRate < row')); m('strongest 동률 뒤',r('best.completionRate >= row','best.completionRate > row'))
+m('improving 안 봄',r('delta < TREND_POINTS','true')); m('declining 안 봄',r('delta > -TREND_POINTS','true'))
+m('declining이 절댓값으로',r('delta > -TREND_POINTS','Math.abs(delta) < TREND_POINTS'))
+m('improving이 절댓값으로',r('delta < TREND_POINTS','Math.abs(delta) < TREND_POINTS'))
+m('declining positive',r("kind: 'declining', severity: 'warning'","kind: 'declining', severity: 'positive'"))
+m('improving warning',r("kind: 'improving', severity: 'positive'","kind: 'improving', severity: 'warning'"))
+for k in ['overload','weakTime','weakWeekday','stalledProject']:
+    m(k+' critical',r(f"kind: '{k}',\n      severity: 'warning'",f"kind: '{k}',\n      severity: 'critical'"))
+m('longTask critical',r("kind: 'longTask', severity: 'warning'","kind: 'longTask', severity: 'critical'"))
+# 순서
+for a,b in zip(NAMES,NAMES[1:]): m(f'순서 {a}<->{b}',swap(a,b))
+m('순서 overload<->longTask',swap('overload','longTask')); m('순서 weakTime<->stalled',swap('weakTime','stalledProject'))
+for n in NAMES[1:]: m('순서 맨 앞 '+n,front(n))
+for n in NAMES[:-1]: m('순서 맨 뒤 '+n,back(n))
+m('순서 reverse',r('Object.values(PATTERN_RULES)','Object.values(PATTERN_RULES).reverse()'))
+m('overdue를 맨 뒤로',r('[diagnoseOverdue(overdueCount), ...(patterns ? Object.values(PATTERN_RULES).map((rule) => rule(patterns)) : [])]','[...(patterns ? Object.values(PATTERN_RULES).map((rule) => rule(patterns)) : []), diagnoseOverdue(overdueCount)]'))
+m('정렬 없음(같은 뜻)',r('    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])\n',''))
+m('정렬 거꾸로',r('SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]','SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]'))
+m('자르기 없음',r('\n    .slice(0, MAX_INSIGHTS)',''))
+m('자르고 정렬',lambda s:r('.filter((insight) => insight !== null)','.filter((insight) => insight !== null).slice(0, MAX_INSIGHTS)')(r('\n    .slice(0, MAX_INSIGHTS)','')(s)))
+# 조립
+m('insufficient 안 봄',r('insufficient || overallRate === null','overallRate === null'),I)
+m('부족하면 밀린 일도 안 봄',r('diagnose({ overdueCount, patterns })','patterns ? diagnose({ overdueCount, patterns }) : []'),I)
+m('기간 밖 업무까지 넘김',r('          tasks,\n          overallRate','          tasks: input.tasks,\n          overallRate'),I)
+m('추세를 안 넘김',r('completionRateDelta: summary.completionRateDelta','completionRateDelta: null'),I)
+m('밀린 일 개수를 목록 길이로',r('diagnose({ overdueCount, patterns })','diagnose({ overdueCount: input.overdue.length, patterns })'),I)
+m('tally doing도 완료',r("task.status === 'done'","task.status !== 'todo'"),T)
+m('반올림 없음',r('Math.round((a - b) * 1000) / 10','(a - b) * 100'),T); m('정수로 반올림',r('Math.round((a - b) * 1000) / 10','Math.round((a - b) * 100)'),T)
+sv=[]
+for n,file,f in M:
+    s=open(S+file).read(); t=f(s); assert t!=s,n
+    open(S+file,'w').write(t)
+    p=subprocess.run(['bun','test']+sys.argv[1:],cwd='apps/bff',capture_output=True,text=True)
+    open(S+file,'w').write(s)
+    if 'SyntaxError' in p.stderr or 'error: Expected' in p.stderr or 'Ran ' not in p.stderr+p.stdout: print('BROKEN',n,p.stderr[-300:])
+    if p.returncode==0: sv.append(n)
+print(len(M),'변이, 살아남음',len(sv)); print('\n'.join(sv))
