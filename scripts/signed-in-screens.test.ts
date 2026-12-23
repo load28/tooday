@@ -177,7 +177,10 @@ describe.each([
       expect(await callApi('auth.signup', other)).toBe(200);
       await page.type('title', '앞사람이 쓴 업무');
       await page.press('만들기');
-      const reopened = await readWhen('첫 화면이 새로 열린다', ({ path, text }) => path === '/today' && text.includes('인사이트'));
+      const reopened = await readWhen(
+        '첫 화면이 새로 열린다',
+        ({ path, text }) => path === '/today' && text.includes('인사이트'),
+      );
       expect(reopened.seen.join()).not.toContain('만들기');
 
       expect(await page.evaluate(readApi('task.changes', { cursor: 0 }))).toMatchObject({ result: { data: { tasks: [] } } });
