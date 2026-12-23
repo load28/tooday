@@ -1,5 +1,6 @@
 import type { Kysely, Transaction } from 'kysely';
 import { sql } from 'kysely';
+import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /*
@@ -15,21 +16,23 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
  * 유저 단위 advisory lock으로 같은 유저의 쓰기를 직렬화한다 — seq 발급 순서와
  * 커밋 순서가 일치해야, 델타를 당기는 클라이언트가 "커서 사이에 낀 미커밋 행"을
  * 영영 놓치는 구멍이 안 생긴다. 잠금은 트랜잭션 커밋 시 자동 해제된다.
- * (한 유저의 쓰기 빈도는 사람 손 속도라 직렬화 비용은 사실상 0이다.)
+ * 같은 Pod의 쓰기는 연결을 빌리기 전에 차례를 기다린다(`userWriteTurns`, T284). 그래서 잠금을 기다리며 연결을 쥐는 쓰기는 유저마다 Pod에 하나다.
  */
 export async function withUserSyncLock<T>(
-  db: Kysely<DatabaseSchema>,
+  db: RequestDatabase,
   userId: string,
   fn: (trx: Transaction<DatabaseSchema>, issueSeq: () => Promise<number>) => Promise<T>,
 ): Promise<T> {
-  return db.transaction().execute(async (trx) => {
-    await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
-    return fn(trx, () => nextSyncSeq(trx, userId));
-  });
+  return db.userWriteTurns.run(userId, () =>
+    db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
+      return fn(trx, () => nextSyncSeq(trx, userId));
+    }),
+  );
 }
 
 export function withUserSyncSeq<T>(
-  db: Kysely<DatabaseSchema>,
+  db: RequestDatabase,
   userId: string,
   fn: (trx: Transaction<DatabaseSchema>, seq: number) => Promise<T>,
 ): Promise<T> {
