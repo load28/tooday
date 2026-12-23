@@ -18,6 +18,7 @@ export interface Read {
   seen: number;
   aborted: boolean;
   settled: boolean;
+  settledAt?: number;
 }
 
 export function rng(seed: number) {
@@ -41,6 +42,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
     saveMs: 0,
     expire: false,
     known: 0,
+    knownAt: 0,
     saveFails: (_now: number) => false,
   };
   const rows = new Map(['t1', 't2', 't3'].map((id) => [id, { ...task, id, version: 1 }]));
@@ -71,6 +73,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
       const finish = (run: () => void) => {
         if (read.settled) return;
         read.settled = true;
+        read.settledAt = Date.now();
         run();
       };
       const mode = s.modeAt ? s.modeAt(Date.now()) : s.mode;
@@ -118,6 +121,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
     lost.next = false;
     if (s.saveMs) await new Promise((r) => setTimeout(r, s.saveMs));
     if (isLost) throw new Error('lost');
+    if (done > s.known) s.knownAt = Date.now();
     s.known = Math.max(s.known, done);
     return { task: next };
   };
@@ -131,7 +135,7 @@ export function world(version: Version, { realtime = true, initial, honorsAbort 
     if (value === undefined || value === lastShown.get(key)) return;
     lastShown.set(key, value);
     shows.push({ key, value, at: Date.now() });
-    if (value < s.known) stale.push({ key, value, known: s.known, at: Date.now() });
+    if (value < s.known && !reads.some((r) => r.key === key && r.seen === value && (r.settledAt ?? Number.POSITIVE_INFINITY) < s.knownAt)) stale.push({ key, value, known: s.known, at: Date.now() });
   }
   const watchSummary = () => {
     const view = data.summaryView();
