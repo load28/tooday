@@ -151,6 +151,11 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return this.write({ userId, sessionId: newId(), absoluteExpiresAt: now + this.absoluteTtlMs, sessionCreatedAt: now, now });
   }
 
+  async findUnrotatedUserId(token: string): Promise<string | null> {
+    const stored = await this.read(token);
+    return stored && !stored.superseded ? stored.userId : null;
+  }
+
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const now = Date.now();
     const next = generateRefreshToken();
@@ -190,10 +195,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const raw = await this.redis.get(this.tokenKey(token));
-    if (!raw) return;
-    const { sessionId } = v.parse(storedTokenSchema, JSON.parse(raw));
-    await this.revokeSession(sessionId);
+    const stored = await this.read(token);
+    if (stored) await this.revokeSession(stored.sessionId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -223,6 +226,11 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   async deleteExpired(): Promise<number> {
     // 네이티브 TTL이 idle 만료 키를 자동 evict하고, PX를 absolute로 캡하므로 청소 대상이 없다.
     return 0;
+  }
+
+  private async read(token: string): Promise<StoredToken | null> {
+    const raw = await this.redis.get(this.tokenKey(token));
+    return raw ? v.parse(storedTokenSchema, JSON.parse(raw)) : null;
   }
 
   /** SCAN은 순회 내내 있던 키를 빠짐없이 돌려준다. 클러스터 모드 비활성(단일 샤드)을 전제로 한다. */

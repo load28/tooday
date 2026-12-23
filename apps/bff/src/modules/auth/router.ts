@@ -20,7 +20,7 @@ import { endUserSessions } from '#bff/modules/auth/end-user-sessions';
 import { issueVerifiedSession } from '#bff/modules/auth/issue-verified-session';
 import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
 import type { RefreshToken, RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
-import { isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
+import { renewSession } from '#bff/modules/auth/renew-session';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -122,23 +122,19 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
       await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
       const presented = input.refreshToken ?? ctx.refreshToken;
-      const rotated = presented
-        ? await refreshTokens.rotate(presented, {
+      const session = presented
+        ? await renewSession({
+            users,
+            refreshTokens,
+            presented,
             onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
           })
         : null;
-      if (!rotated) {
+      if (!session) {
         ctx.clearAuthCookies();
         throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
       }
-      // 세션 패밀리 생성 시각이 sessions_valid_after보다 이르면 거부 (인덱스에 없어 폐기되지 않은 토큰 포함)
-      const cutoff = await users.getSessionCutoff(rotated.userId);
-      if (!cutoff.exists || isIssuedBeforeCutoff(Math.floor(rotated.sessionCreatedAt / 1000), cutoff.validAfterSeconds)) {
-        await refreshTokens.revoke(rotated.token);
-        ctx.clearAuthCookies();
-        throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
-      }
-      const tokens = await tokenPairFor(rotated);
+      const tokens = await tokenPairFor(session);
       ctx.setAuthCookies(tokens);
       return ctx.isNativeClient ? { ok: true, ...tokens } : { ok: true };
     }),
