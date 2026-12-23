@@ -15,14 +15,16 @@ afterEach(() => {
 const step = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 async function open() {
   const { transport } = createOnlineOnlyTransport();
-  const server = { healthy: true, done: 0, summaries: 0, insights: 0 };
+  const server = { healthy: true, done: 0, delay: 0, summaries: 0, insights: 0 };
   transport.summaries = async () => {
     server.summaries++;
+    if (server.delay) await new Promise((r) => setTimeout(r, server.delay));
     if (!server.healthy) throw new Error('503');
     return { projects: [{ ...project, totalCount: 9, doneCount: server.done }] };
   };
   transport.insights = async () => {
     server.insights++;
+    if (server.delay) await new Promise((r) => setTimeout(r, server.delay));
     if (!server.healthy) throw new Error('503');
     return { ...EMPTY_INSIGHTS, summary: { ...EMPTY_INSIGHTS.summary, doneCount: server.done } };
   };
@@ -44,29 +46,20 @@ async function open() {
   const calls = () => `summaries=${server.summaries} insights=${server.insights}`;
   return { data, server, enter, complete, calls };
 }
-it('leave', async () => {
+it.each([['watching', false], ['left', true]] as const)('logout while a request is open: %s', async (name, left) => {
   const { data, server, enter, complete, calls } = await open();
   const screen = enter();
   await step(0);
   server.healthy = false;
+  server.delay = 5000;
   await complete();
-  console.log('RESULT leave: before', calls(), screen.counts());
-  screen.leave();
-  for (const min of [1, 2, 3, 4, 5, 6, 8, 10, 11, 15, 20]) {
-    await step(min * 60_000 - (Date.now() - t0(data)));
-    console.log(`RESULT leave: ${min}min`, calls());
-  }
-  server.healthy = true;
-  const again = enter();
-  await step(0);
-  console.log('RESULT reenter after 20min', calls(), again.counts());
+  await step(1000);
+  if (left) screen.leave();
+  const before = calls();
   await data.dispose();
+  await step(20 * 60_000);
+  console.log(`RESULT logout ${name}:`, before, '->', calls());
 });
-const starts = new WeakMap<object, number>();
-function t0(key: object) {
-  if (!starts.has(key)) starts.set(key, Date.now());
-  return starts.get(key) as number;
-}
 it('leave briefly', async () => {
   const { data, server, enter, complete, calls } = await open();
   const screen = enter();

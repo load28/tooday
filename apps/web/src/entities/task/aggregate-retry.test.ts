@@ -1,8 +1,8 @@
 import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
-import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';
-import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
+import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+import { createTaskServerCache, TASK_GC_MS, type TaskServerCache } from '@/entities/task/server-cache';
 
 const INPUT = { today: '2026-09-16', days: 7 } as const;
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -10,6 +10,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 interface Shown {
   count(): number | undefined;
   status?(): string;
+  leave(): void;
 }
 
 const AGGREGATES: { name: string; watch(data: TaskServerCache): Shown }[] = [
@@ -17,18 +18,19 @@ const AGGREGATES: { name: string; watch(data: TaskServerCache): Shown }[] = [
     name: '프로젝트 집계',
     watch(data: TaskServerCache) {
       const view = data.summaryView();
-      view.subscribeChanges(() => {});
-      return { count: () => [...view.values()][0]?.doneCount };
+      const subscription = view.subscribeChanges(() => {});
+      return { count: () => [...view.values()][0]?.doneCount, leave: () => subscription.unsubscribe() };
     },
   },
   {
     name: '인사이트',
     watch(data: TaskServerCache) {
       const observer = new QueryObserver(data.insights.client, data.insights.options(INPUT));
-      observer.subscribe(() => {});
+      const leave = observer.subscribe(() => {});
       return {
         count: () => observer.getCurrentResult().data?.summary.doneCount,
         status: () => observer.getCurrentResult().status,
+        leave,
       };
     },
   },
@@ -45,7 +47,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(AGGREGATES)('$name를 다시 읽다 실패했을 때', ({ watch }) => {
+describe.each(AGGREGATES)('다시 읽다 실패한 $name', ({ watch }) => {
   async function open({ healthy = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
     const server = { healthy, done: 0 };
@@ -62,21 +64,11 @@ describe.each(AGGREGATES)('$name를 다시 읽다 실패했을 때', ({ watch })
     await settle();
     const complete = async () => {
       server.done += 1;
-      await Promise.all([data.commands.setTaskStatus({ taskId: 't1', status: 'done', task: known }), settle()]);
+      await Promise.all([data.commands.setTaskStatus({ taskId: 't1', status: 'done', task }), settle()]);
       await settle();
     };
     return { data, server, read, shown, complete };
   }
-  const known = {
-    id: 't1',
-    projectId: 'p1',
-    title: '회의',
-    date: '2026-09-16',
-    startAt: '09:00',
-    durationMin: 30,
-    status: 'todo',
-    version: 1,
-  } as const;
 
   it('보던 값을 둔 채 다시 읽어, 서버가 살아나면 새 값이 된다', async () => {
     const { data, server, shown, complete } = await open();
@@ -128,13 +120,29 @@ describe.each(AGGREGATES)('$name를 다시 읽다 실패했을 때', ({ watch })
     await data.dispose();
   });
 
-  it('캐시를 정리하면 다시 읽지 않는다', async () => {
-    const { data, server, read, complete } = await open();
+  it('화면을 떠나면 늦어도 조회가 정리되는 5분 뒤부터는 다시 읽지 않는다', async () => {
+    const { data, server, read, shown, complete } = await open();
     server.healthy = false;
     await complete();
+    shown.leave();
+    await vi.advanceTimersByTimeAsync(TASK_GC_MS);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(read).not.toHaveBeenCalled();
+    await data.dispose();
+  });
+
+  it.each([
+    { when: '보고 있을 때', leaveFirst: false },
+    { when: '화면을 떠난 뒤', leaveFirst: true },
+  ])('$when 캐시를 정리하면 바로 멈춘다', async ({ leaveFirst }) => {
+    const { data, server, read, shown, complete } = await open();
+    server.healthy = false;
+    await complete();
+    if (leaveFirst) shown.leave();
     await data.dispose();
     read.mockClear();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(read).not.toHaveBeenCalled();
   });
 
