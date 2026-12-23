@@ -20,19 +20,26 @@ const wait = () => (short ? sleep(Number(ttl) + 1500) : Promise.resolve());
 if (process.argv[5] === 'outage') {
   const { execSync } = await import('node:child_process');
   const redis = execSync('docker ps -q --filter publish=6379').toString().trim();
-  const { chrome, tab } = await signedIn('o'); const open2 = await chrome.tab(); const guest = await openChrome([web, api]); const gtab = await guest.tab();
-  await tab.go(`${web}/today`); await open2.go(`${web}/today`);
+  const last = async (label: string, tab: Tab) => { await show(label, tab); console.log(`    지금 화면: "${String(await tab.run("document.body.innerText.replace(/\\s+/g, ' ')")).slice(0, 110)}"`); };
+  const people = await Promise.all(['o', 'p', 'i', 'l'].map((name) => signedIn(name))); const [reopen, mover, idle, login] = people.map(({ tab }) => tab) as [Tab, Tab, Tab, Tab];
+  const guest = await openChrome([web, api]); const gtab = await guest.tab();
+  for (const tab of [reopen, mover, idle]) await tab.go(`${web}/today`);
+  await login.go(`${web}/login`); 
   execSync(`docker pause ${redis}`);
-  for (const path of ['/today', '/', '/login']) { await tab.go(web + path, 4000); await show(`Redis 멈춤 ${path}`, tab); }
-  console.log('화면에서 도는 조회', await tab.run(`fetch(${JSON.stringify(`${api}/trpc/auth.getCurrentUser`)}, { credentials: 'include' }).then(async (r) => r.status + ' ' + r.headers.get('retry-after'))`));
-  await gtab.go(`${web}/today`, 4000); await show('Redis 멈춤, 처음 온 사람 /today', gtab);
-  open2.requests.length = 0; await open2.run(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('프로젝트'))?.click()`); await sleep(4000); await show('열려 있던 화면에서 프로젝트 탭', open2);
-  await sleep(27000); await show('열려 있던 화면, 30초 뒤', open2);
-  await tab.cdp('Network.deleteCookies', { name: 'tooday_access', url: api }); await tab.go(`${web}/today`, 5000); await show('Redis 멈춤 + 액세스 만료 /today', tab);
-  execSync(`docker unpause ${redis}`); await sleep(3000);
-  await tab.go(`${web}/today`); await show('Redis가 돌아온 뒤 새로 열기', tab);
-  open2.requests.length = 0; await sleep(35000); await show('열려 있던 화면, 돌아온 뒤 35초', open2);
-  chrome.close(); guest.close(); process.exit(0);
+  const click = (tab: Tab, text: string) => tab.run(`[...document.querySelectorAll('button, a')].find((b) => b.textContent.includes('${text}'))?.click()`);
+  mover.requests.length = 0; idle.requests.length = 0; login.requests.length = 0;
+  await Promise.all([
+    (async () => { for (const path of ['/today', '/', '/login']) { await reopen.go(web + path, 4500); await last(`Redis 멈춤 ${path}`, reopen); } })(),
+    (async () => { await click(mover, '프로젝트'); await sleep(4500); await last('열려 있던 화면에서 프로젝트 탭', mover); })(),
+    (async () => { await click(login, '가입'); await sleep(4500); await last('쿠키가 남은 사람이 로그인 화면에서 가입으로', login); })(),
+    (async () => { await gtab.go(`${web}/today`, 4500); await last('처음 온 사람 /today', gtab); })(),
+  ]);
+  await sleep(16000); await last('가만히 둔 화면', idle);
+  await reopen.cdp('Network.deleteCookies', { name: 'tooday_access', url: api }); await reopen.go(`${web}/today`, 4500); await last('액세스 만료 /today', reopen);
+  execSync(`docker unpause ${redis}`); mover.requests.length = 0; idle.requests.length = 0; await sleep(3000);
+  await reopen.go(`${web}/today`); await last('Redis가 돌아온 뒤 새로 열기', reopen);
+  await sleep(30000); await last('돌아온 뒤 35초: 프로젝트 탭을 누른 화면', mover); await last('돌아온 뒤 35초: 가만히 둔 화면', idle);
+  for (const { chrome } of people) chrome.close(); guest.close(); process.exit(0);
 }
 if (process.argv[5] !== 'time') {
 {
