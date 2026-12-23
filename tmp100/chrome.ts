@@ -21,16 +21,22 @@ async function fresh() {
 }
 const tabs = { 오늘: '오늘', 프로젝트: '프로젝트', 인사이트: '인사이트' } as const;
 const press = (label: string) => page.press(label).catch((e) => console.log('누르지 못함', label, String(e).slice(0, 120)));
-for (const [name, first] of [['프로젝트 탭', '프로젝트'], ['새 업무(+)', '+']] as const) {
-  await fresh(); await down();
-  if (first === '+') await page.evaluate(`document.querySelector('button[aria-label="태스크 추가"], button[aria-label*="추가"]').click()`).catch((e) => console.log(String(e).slice(0, 100)));
-  else await press(tabs[first]);
-  await Bun.sleep(4000); console.log(`[${name}] 멈춘 동안: ${await path()} | ${await text()}`);
-  await up(); await Bun.sleep(4000); console.log(`[${name}] 살아나고 4초 가만히: ${await path()} | ${await text()}`);
-  if (first === '+') { await page.evaluate('history.back()'); } else await press('프로젝트');
-  await Bun.sleep(3000); console.log(`[${name}] ${first === '+' ? '뒤로' : '같은 탭 다시 누름'}: ${await path()} | ${await text()}`);
-  await press('오늘'); await Bun.sleep(2000); console.log(`[${name}] 오늘 탭: ${await path()} | ${await text()}`);
-  await press('프로젝트'); await Bun.sleep(3000); console.log(`[${name}] 다시 프로젝트 탭: ${await path()} | ${await text()}`);
+const go = (to: string) => page.evaluate(`(window.__TSR_ROUTER__.navigate({ to: '${to}' }), 0)`);
+for (const [name, start, target, expected] of [
+  ['프로젝트 탭', '/today', '/projects', '한 곳에서 모아보기'],
+  ['설정에서 오늘로', '/settings', '/today', '할 일'],
+] as const) {
+  await fresh();
+  if (start === '/settings') { await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(500); }
+  await down();
+  if (target === '/projects') await press('프로젝트'); else await go(target);
+  await until('Something went wrong', 8000); console.log(`[${name}] 멈춘 동안 누름: ${await path()} | ${await text()}`);
+  await up(); await Bun.sleep(1500); console.log(`[${name}] 살아나고 가만히: ${await path()} | ${await text()}`);
+  for (const n of [1, 2]) {
+    await page.evaluate('history.back()'); await Bun.sleep(1200); console.log(`[${name}] 뒤로 ${n}: ${await path()} | ${await text()}`);
+    await go(target); const ok = await until(expected, 4000); console.log(`[${name}] 다시 열기 ${n}: ${ok ? '열림' : '안 열림'} ${await path()} | ${await text()}`);
+  }
+  await page.open(`${web}${target}`); console.log(`[${name}] 새로 고침: ${(await until(expected, 5000)) ? '열림' : '안 열림'}`);
 }
-await fresh(); await page.evaluate(`fetch('${api}/trpc/auth.logout', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })`);
+await page.evaluate(`fetch('${api}/trpc/auth.logout', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })`);
 await chrome.close(); webServer.kill(); await down(); process.exit(0);

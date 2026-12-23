@@ -9,11 +9,94 @@ index 0000000..31c8b37
 +export function openCollection(collection: Pick<Collection, 'status' | 'reload' | 'preload'>): Promise<void> {
 +  return collection.status === 'error' ? collection.reload() : collection.preload();
 +}
+diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
+index 04ca924..062339c 100644
+--- a/apps/web/src/entities/task/server-cache-render.test.tsx
++++ b/apps/web/src/entities/task/server-cache-render.test.tsx
+@@ -2,12 +2,13 @@
+ import { useLiveSuspenseQuery } from '@tanstack/react-db';
+ import { useAtom } from '@tanstack/react-store';
+ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+-import { Suspense } from 'react';
++import { Component, type PropsWithChildren, Suspense } from 'react';
+ import { hydrateRoot } from 'react-dom/client';
+ import { renderToString } from 'react-dom/server';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { TaskServerCacheProvider, useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
++import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';
+ import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
+ import { TodayDateNavigationStoreProvider, useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
+ 
+@@ -30,7 +31,10 @@ const initial: TaskHydration = {
+   scopes: [{ kind: 'task', id: 't1' }],
+ };
+ 
+-afterEach(cleanup);
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++});
+ 
+ function Selection({ name }: { name: string }) {
+   const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
+@@ -42,6 +46,16 @@ function Selection({ name }: { name: string }) {
+   );
+ }
+ 
++class ShowError extends Component<PropsWithChildren, { error?: Error }> {
++  override state: { error?: Error } = {};
++  static getDerivedStateFromError(error: Error) {
++    return { error };
++  }
++  override render() {
++    return this.state.error ? <p>실패: {this.state.error.message}</p> : this.props.children;
++  }
++}
++
+ describe('페이지 상태와 초기 렌더링', () => {
+   it('SSR 데이터가 첫 HTML과 브라우저 hydration에 동일하게 표시된다', async () => {
+     const unexpected = vi.fn(async (): Promise<never> => {
+@@ -89,6 +103,34 @@ describe('페이지 상태와 초기 렌더링', () => {
+     await data.dispose();
+   });
+ 
++  it('그리다 처음 읽기가 실패한 화면도 서버가 살아난 뒤 다시 열면 그려진다 (T300)', async () => {
++    const { transport } = createOnlineOnlyTransport();
++    const snapshot = vi.spyOn(transport, 'snapshot').mockRejectedValueOnce(new Error('503'));
++    const data = createTaskServerCache('u1', transport, { realtime: false });
++    // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
++    function View() {
++      const { data: rows } = useLiveSuspenseQuery(data.projectView());
++      return <p>{rows[0]?.name}</p>;
++    }
++    const screenOf = (visit: number) => (
++      <ShowError key={visit}>
++        <Suspense fallback="loading">
++          <View />
++        </Suspense>
++      </ShowError>
++    );
++    vi.spyOn(console, 'error').mockImplementation(() => {});
++    const view = render(screenOf(1));
++    expect(await screen.findByText('실패: 503')).toBeDefined();
++
++    await act(() => data.preload({ kind: 'projects' }));
++    view.rerender(screenOf(2));
++    expect(screen.getByText(project.name)).toBeDefined();
++    expect(snapshot).toHaveBeenCalledTimes(2);
++    view.unmount();
++    await data.dispose();
++  });
++
+   it('같은 페이지를 두 번 열어도 Atom을 공유하지 않고 다시 마운트하면 초기화된다', () => {
+     const tree = (
+       <>
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 2efd029..6315aa1 100644
+index 2efd029..a88a756 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
-@@ -388,6 +388,111 @@ describe('공용 Task 데이터', () => {
+@@ -388,6 +388,125 @@ describe('공용 Task 데이터', () => {
      expect(data.tasks.has(task.id)).toBe(false);
    });
  
@@ -83,6 +166,20 @@ index 2efd029..6315aa1 100644
 +      restore();
 +      await Promise.all([data.preload(week), data.preloadSummaries()]);
 +      expect(data.projectView().toArray).toHaveLength(1);
++    });
++
++    it.each([0, 6])('loader보다 먼저 그려진 화면이 열다 실패했어도 %i분 뒤 다시 열면 열린다', async (minutes) => {
++      vi.useFakeTimers();
++      const { data, restore } = shortOutage();
++      const drawn = Promise.allSettled([data.projectView().preload(), data.summaryView().preload()]);
++      await vi.advanceTimersByTimeAsync(0);
++      expect((await drawn).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
++      await vi.advanceTimersByTimeAsync(minutes * 60_000);
++      restore();
++      const opened = Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
++      await vi.advanceTimersByTimeAsync(0);
++      await opened;
++      expect([data.projectView().size, data.summaryView().size]).toEqual([1, 1]);
 +    });
 +
 +    it('여러 곳이 함께 다시 열어도 프로젝트는 한 번만 읽고, 다 열린 뒤에는 다시 읽지 않는다', async () => {

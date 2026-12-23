@@ -1,8 +1,8 @@
 diff --git a/apps/bff/src/platform/bounded-semaphore.test.ts b/apps/bff/src/platform/bounded-semaphore.test.ts
-index cd34b52..cde939a 100644
+index cd34b52..88e3754 100644
 --- a/apps/bff/src/platform/bounded-semaphore.test.ts
 +++ b/apps/bff/src/platform/bounded-semaphore.test.ts
-@@ -77,4 +77,66 @@ describe('BoundedSemaphore (T052 C)', () => {
+@@ -77,4 +77,67 @@ describe('BoundedSemaphore (T052 C)', () => {
      expect(semaphore.activeCount).toBe(0);
      expect(await semaphore.run(async () => 'ok')).toBe('ok');
    });
@@ -37,18 +37,19 @@ index cd34b52..cde939a 100644
 +    expect([started, semaphore.activeCount]).toEqual([false, 0]);
 +  });
 +
-+  it('돌기 시작한 작업은 취소돼도 끝까지 돌고, 끝난 뒤에 자리를 돌려준다 (T302)', async () => {
++  it('차례를 받은 작업은 취소돼도 끝까지 돌고, 뒤에 선 것은 그대로 기다린다 (T302)', async () => {
 +    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 1_000 });
 +    const [first, second] = [deferred(), deferred()];
 +    const left = new AbortController();
 +    const running = semaphore.run(() => first.promise);
 +    const granted = semaphore.run(() => second.promise.then(() => 'done'), left.signal);
++    const waiting = semaphore.run(async () => 'next');
 +    first.resolve();
 +    await running;
 +    left.abort();
-+    expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 0]);
++    expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 1]);
 +    second.resolve();
-+    expect(await granted).toBe('done');
++    expect(await Promise.all([granted, waiting])).toEqual(['done', 'next']);
 +    expect(semaphore.activeCount).toBe(0);
 +  });
 +
