@@ -6,7 +6,7 @@
 
 ## 배경
 
-한 사용자의 조회는 Pod마다 둘씩 돌고 나머지는 줄을 선다(T289). 브라우저는 화면을 떠나거나 인사이트의 기간을 바꾸면 요청을 끊는다. 그런데 **BFF는 끊긴 것을 모르고 차례가 오면 끝까지 읽는다**(main d89185b의 `docs/operations/database.md:82`). 받을 사람이 없는 조회가 줄을 채워, 지금 보는 화면이 그 뒤에서 기다린다. T298은 저장할 때 쌓이는 집계만 막았다.
+한 사용자의 조회는 Pod마다 둘씩 돌고 나머지는 줄을 선다(T289). 브라우저는 새로 고치거나, 인사이트 화면을 떠나거나 그 기간을 바꾸면 요청을 끊는다. 업무 읽기는 화면을 떠나도 끊지 않는다(`apps/web/src/entities/task/server-cache.ts`의 `fetchSnapshot`이 세션의 신호만 넘긴다). 그런데 **BFF는 끊긴 것을 모르고 차례가 오면 끝까지 읽는다**(main d89185b의 `docs/operations/database.md:82`). 받을 사람이 없는 조회가 줄을 채워, 지금 보는 화면이 그 뒤에서 기다린다. T298은 저장할 때 쌓이는 집계만 막았다.
 
 까닭은 `apps/bff/src/trpc/init.ts`의 `protectedProcedure`가 요청이 끊겼다는 신호를 줄에 넘기지 않는 것이다.
 
@@ -17,7 +17,7 @@
 1. `BoundedSemaphore.run(task, signal?)`: 이미 끊겼으면 자리가 비어 있어도 시작하지 않는다. 기다리다 끊기면 줄에서 빠지고 `signal.reason`으로 끝난다. 차례를 받으면 더 듣지 않는다.
 2. `UserTurns.run(userId, work, signal?)`은 그대로 넘긴다.
 3. `protectedProcedure`는 조회일 때만 신호를 넘긴다.
-4. `domainErrorMapper`는 끊긴 까닭으로 끝난 것을 499(`CLIENT_CLOSED_REQUEST`)로 바꾼다. 바꾸지 않으면 500이 되어, 사용자가 화면을 넘길 때마다 `trpc_internal_error`가 거짓으로 쌓인다.
+4. `domainErrorMapper`는 끊긴 까닭으로 끝난 것을 499(`CLIENT_CLOSED_REQUEST`)로 바꾼다. 바꾸지 않으면 500이 되어, 조회가 끊길 때마다 `trpc_internal_error`가 거짓으로 쌓인다.
 
 쓰기의 줄(`userWriteTurns`)과 비밀번호 해시도 같은 부품을 쓰지만 신호를 넘기지 않아 그대로다.
 
