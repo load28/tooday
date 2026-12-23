@@ -1,0 +1,97 @@
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 8ad58d4..0d9136f 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -131,7 +131,7 @@ export function createAuthServerCache(transport: AuthTransport) {
+     clear,
+     dehydrate(): AuthHydration {
+       return {
+-        rows: queryClient.getQueryData<SessionRow[]>(queryKey) ?? [],
++        rows: (queryClient.getQueryData<SessionRow[]>(queryKey) ?? []).filter(({ user }) => user !== null),
+         updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0,
+       };
+     },
+diff --git a/apps/web/src/routes/-known-user.ts b/apps/web/src/routes/-known-user.ts
+new file mode 100644
+index 0000000..7de7686
+--- /dev/null
++++ b/apps/web/src/routes/-known-user.ts
+@@ -0,0 +1,6 @@
++import { getRouterInstance } from '@tanstack/react-start';
++
++export async function isUserKnownToServer(): Promise<boolean> {
++  const router = await getRouterInstance();
++  return (await router.options.context.auth.resolveUser()) !== null;
++}
+diff --git a/apps/web/src/routes/-session-check.tsx b/apps/web/src/routes/-session-check.tsx
+new file mode 100644
+index 0000000..0e0fc4a
+--- /dev/null
++++ b/apps/web/src/routes/-session-check.tsx
+@@ -0,0 +1,23 @@
++import * as stylex from '@stylexjs/stylex';
++import { Screen, Spinner } from '@/shared/ui';
++import { color, size, space } from '@/styles/tokens.stylex';
++
++const styles = stylex.create({
++  center: {
++    display: 'flex',
++    justifyContent: 'center',
++    paddingBlock: space.emptyStateY,
++    fontSize: size['4xl'],
++    color: color.primary,
++  },
++});
++
++export function SessionCheck() {
++  return (
++    <Screen>
++      <div {...stylex.props(styles.center)}>
++        <Spinner />
++      </div>
++    </Screen>
++  );
++}
+diff --git a/apps/web/src/routes/_app/route.tsx b/apps/web/src/routes/_app/route.tsx
+index 3672100..04b2257 100644
+--- a/apps/web/src/routes/_app/route.tsx
++++ b/apps/web/src/routes/_app/route.tsx
+@@ -1,8 +1,11 @@
+ import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
+ import { TaskServerCacheProvider } from '@/entities/task/context';
+ import { SyncErrorNotice } from '@/features/sync/sync-error-notice';
++import { isUserKnownToServer } from '@/routes/-known-user';
++import { SessionCheck } from '@/routes/-session-check';
+ 
+ export const Route = createFileRoute('/_app')({
++  ssr: isUserKnownToServer,
+   beforeLoad: async ({ context }) => {
+     const user = await context.auth.resolveUser();
+     if (!user) {
+@@ -13,6 +16,7 @@ export const Route = createFileRoute('/_app')({
+     context.taskCacheSession.get(user.id);
+     return { user };
+   },
++  pendingComponent: SessionCheck,
+   component: AuthenticatedApp,
+ });
+ 
+diff --git a/apps/web/src/routes/index.tsx b/apps/web/src/routes/index.tsx
+index 8b2adaa..587c7e3 100644
+--- a/apps/web/src/routes/index.tsx
++++ b/apps/web/src/routes/index.tsx
+@@ -1,10 +1,14 @@
+ import { createFileRoute, redirect } from '@tanstack/react-router';
+ import type { FileRouteTypes } from '@/routeTree.gen.ts';
++import { isUserKnownToServer } from '@/routes/-known-user';
++import { SessionCheck } from '@/routes/-session-check';
+ 
+ export const Route = createFileRoute('/')({
++  ssr: isUserKnownToServer,
+   beforeLoad: async ({ context }) => {
+     const user = await context.auth.resolveUser();
+     const segment = (user ? '/today' : '/login') satisfies FileRouteTypes['to'];
+     throw redirect({ to: segment });
+   },
++  pendingComponent: SessionCheck,
+ });
