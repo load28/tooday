@@ -18,6 +18,7 @@ import { createTaskAggregates } from '@/entities/task/aggregates';
 import { createChangeFeed } from '@/entities/task/change-feed';
 import { createTaskCommands } from '@/entities/task/commands';
 import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+import { openCollection } from '@/entities/task/open-collection';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
@@ -51,7 +52,7 @@ export function createTaskServerCache(
     db,
     userId,
     transport,
-    untilCursor: () => projects.preload(),
+    untilCursor: () => openCollection(projects),
     signal: abort.signal,
     gcTime,
     initialSummaries: options.initial?.summaries,
@@ -275,27 +276,26 @@ export function createTaskServerCache(
     );
   }
 
+  async function openProjects() {
+    await openCollection(projects);
+    await openCollection(projectView());
+  }
+
   async function preload(scope: TaskScope) {
     assertActive();
     if (scope.kind === 'projects') {
-      await projectView().preload();
+      await openProjects();
       return;
     }
-    await Promise.all([taskView(scope).preload(), projectView().preload()]);
+    await Promise.all([openCollection(taskView(scope)), openProjects()]);
   }
 
   // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
   // 첫 렌더 전에 준비해 서버 HTML과 브라우저 hydration이 같은 내용을 그리게 한다.
   if (options.initial) {
-    if (projectSeed)
-      void projectView()
-        .preload()
-        .catch(() => {});
+    if (projectSeed) void openCollection(projectView()).catch(() => {});
     for (const scope of options.initial.scopes) {
-      if (scope.kind !== 'projects')
-        void taskView(scope)
-          .preload()
-          .catch(() => {});
+      if (scope.kind !== 'projects') void openCollection(taskView(scope)).catch(() => {});
     }
   }
 
@@ -312,7 +312,7 @@ export function createTaskServerCache(
       const b = projects.subscribeChanges(() => {});
       pendingActions++;
       try {
-        await projects.preload();
+        await openCollection(projects);
       } catch (error) {
         a.unsubscribe();
         b.unsubscribe();
