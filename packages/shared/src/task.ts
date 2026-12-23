@@ -276,9 +276,7 @@ export const taskInsightsResponseSchema = v.object({
     }),
   ),
   /** 길이 4, TIME_BUCKETS 순서 */
-  byTimeBucket: v.array(
-    v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate }),
-  ),
+  byTimeBucket: v.array(v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate })),
   /** plannedCount desc, 프로젝트 없음은 projectId null */
   byProject: v.array(
     v.object({
