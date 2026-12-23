@@ -747,7 +747,8 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 - 클러스터 모드 비활성(단일 샤드). 리프레시 회전 Lua가 여러 키를 한 번에 다룬다(T063).
 - `maxmemory-policy noeviction`. 세션 키가 메모리 압박에 밀려나지 않는 대신, 메모리가 차면 쓰기가 실패한다.
   CloudWatch `DatabaseMemoryUsagePercentage` 80% 경보를 둔다.
-- Redis 장애 동안: 세션을 확인하지 못해 로그인한 사용자의 요청이 503(`SERVER_BUSY`)이 된다(T293). 액세스 토큰이 만료된 요청은 401이고
+- Redis 장애 동안: 세션을 확인하지 못해 로그인한 사용자의 요청이 503(`SERVER_BUSY`)이 된다(T293). BFF가 4초 안에서 다시 물으므로
+  약 3.8초까지의 멈춤은 요청이 늦어질 뿐 이어지고, 그보다 길면 요청마다 3.3~4.3초 뒤에 503이다. 액세스 토큰이 만료된 요청은 401이고
   뒤이은 갱신이 500이다. 웹은 두 경우 모두 로그아웃하지 않는다(T065). 열어 둔 채 가만히 둔 화면은 스스로 다시 읽는다. 장애 중에 새로 열거나 옮긴 화면은
   오류 화면에 남아 Redis가 돌아온 뒤 새로 고쳐야 한다. 까닭은 `session_check_failed`에 남는다. T293 전에는 401이어서 새로 연 화면이 로그인 화면이었다.
   레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
@@ -895,7 +896,7 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함),
   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
-  `session_check_failed`(T293부터 — 세션을 확인하지 못해 503으로 답함. Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
+  `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함. Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
   건너뛴 수는 `suppressed`다. 첫 실패의 까닭만 남으므로 장애 중에는 다른 까닭이 가려질 수 있다),
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
