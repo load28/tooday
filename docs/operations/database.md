@@ -34,9 +34,37 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_POOL_SIZE` | 10 | Pod 하나의 최대 연결 수 |
 | `BFF_PG_IDLE_TIMEOUT_MS` | 30000 | 쓰지 않는 연결을 닫는 시간 |
 | `BFF_PG_MAX_LIFETIME_SECONDS` | 1800 | 연결 최대 수명. 장애 조치 뒤 새 노드로 연결이 다시 퍼진다 |
-| `BFF_PG_STATEMENT_TIMEOUT_MS` | 10000 | 문장 하나의 최대 실행 시간 |
+| `BFF_PG_STATEMENT_TIMEOUT_MS` | 10000 | 문장 하나의 최대 실행 시간. 한 사용자의 쓰기가 Pod 안에서 차례를 기다리는 상한이기도 하다 (T284) |
 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5000 | 풀에서 연결을 얻기까지 기다리는 상한 |
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
+
+## 한 사용자의 쓰기 (T284)
+
+업무와 프로젝트의 쓰기는 사용자마다 한 번에 하나씩 한다. 줄은 두 곳에 있다.
+
+| 줄 | 자리 | 기다리는 동안 쥐는 연결 | 기다리는 상한 |
+| --- | --- | --- | --- |
+| 같은 Pod | 프로세스 안(`apps/bff/src/platform/db/user-write-turns.ts`) | 없음 | `BFF_PG_STATEMENT_TIMEOUT_MS` |
+| Pod 사이 | DB 잠금(`pg_advisory_xact_lock`) | Pod마다 하나 | `BFF_PG_STATEMENT_TIMEOUT_MS` |
+
+- 한 사용자가 쓰기를 아무리 몰아 보내도 Pod 하나에서 쓰기로 쥐는 연결은 하나다. 나머지 연결은 다른 사용자가 쓴다.
+- Pod 안의 줄에서 상한을 넘기면 쓰기를 시작하지 않고 503(`SERVER_BUSY`, `Retry-After: 1`)으로 답한다.
+- 이 503은 오류 로그를 남기지 않는다. 요청 로그의 상태와 경로로 찾는다.
+- Pod 안의 줄은 요청이 줄에 선 때부터 센다. 줄이 길면 앞의 쓰기가 모두 정상이어도 상한을 넘긴 뒤의 쓰기는 503이다.
+- 차례가 온 뒤에 연결을 빌린다. 그때 다른 요청이 풀을 채우고 있으면 `BFF_PG_CONNECT_TIMEOUT_MS`까지 기다리고, 넘기면 500이다.
+- 종료 상한을 넘기면 연결을 얻은 쓰기 하나만 마무리되고, 줄에 남은 쓰기는 시작하지 않는다. 그때 `trpc_internal_error`(`driver has already been destroyed`)가 남은 수만큼 찍힌다.
+- 읽기는 줄을 서지 않는다.
+
+쓰기 하나가 기다릴 수 있는 시간은 세 상한의 합이다. 이 뒤에 쓰기 자신의 문장이 돈다.
+
+| 차례로 기다리는 것 | 상한 | 기본값 |
+| --- | --- | --- |
+| Pod 안의 줄 | `BFF_PG_STATEMENT_TIMEOUT_MS` | 10초 |
+| 풀의 연결 | `BFF_PG_CONNECT_TIMEOUT_MS` | 5초 |
+| 다른 Pod가 쥔 DB 잠금 | `BFF_PG_STATEMENT_TIMEOUT_MS` | 10초 |
+
+- **기본값에서도 합이 25초다.** 셋이 겹치면 종료 때 요청을 기다리는 상한(20초, `BFF_SHUTDOWN_TIMEOUT_MS`)을 넘는다. 쓰기 자신의 문장까지 느리면 웹의 요청 상한(30초, `BFF_REQUEST_TIMEOUT_MS`)도 넘는다. 웹은 실패로 보지만 행은 남는다.
+- `BFF_PG_STATEMENT_TIMEOUT_MS`를 올리면 합은 그 두 배만큼 오른다.
 
 ## 앱의 권한 (T248·T249·T253·T257)
 

@@ -5,7 +5,7 @@ import pg from 'pg';
 import { ensureAppLogin } from '#bff/platform/db/app-login';
 import type { AuditEvent } from '#bff/platform/db/audit';
 import { migrateToLatest } from '#bff/platform/db/migrate';
-import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { createPostgresDatabase, createPostgresMigrationDatabase, type RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { silentLogger } from '#bff/platform/testing';
 
@@ -37,7 +37,7 @@ export const pgAppTestUrl: string = appLoginUrl();
 
 interface TestConnections {
   owner: Kysely<DatabaseSchema>;
-  app: Kysely<DatabaseSchema>;
+  app: RequestDatabase;
 }
 
 let shared: Promise<TestConnections> | null = null;
@@ -108,7 +108,7 @@ export async function ownerDatabase(): Promise<Kysely<DatabaseSchema>> {
  * (마이그레이션은 처음 한 번), 테스트 간 격리는 소유자 연결의 TRUNCATE로 한다. 동시 트랜잭션이 별도 세션에서 돌아
  * advisory lock 직렬화 같은 동시성 계약도 검증할 수 있다.
  */
-export async function testDatabase(): Promise<Kysely<DatabaseSchema>> {
+export async function testDatabase(): Promise<RequestDatabase> {
   const { owner, app } = await testConnections();
   await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(owner);
   return app;

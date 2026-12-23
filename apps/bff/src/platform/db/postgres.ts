@@ -7,6 +7,7 @@ import {
 } from '#bff/platform/config/database';
 import { leasingPool } from '#bff/platform/db/pool-lease';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { createUserWriteTurns, type UserWriteTurns } from '#bff/platform/db/user-write-turns';
 import type { Logger } from '#bff/platform/logging';
 
 /** 풀 설정에 싣는 타임아웃 — 응답 상한은 풀 설정이 아니라 연결을 빌려 주는 쪽(`leasingPool`)이 건다. */
@@ -71,17 +72,20 @@ export function buildPoolConfig({
   };
 }
 
+export type RequestDatabase = Kysely<DatabaseSchema> & { readonly userWriteTurns: UserWriteTurns };
+
 /** 배포 경로 — 커넥션 풀 기반 PostgreSQL. DATABASE_URL로 선택된다. */
 export function createPostgresDatabase(options: {
   url: string;
   poolSize: number;
   timeouts: PgTimeoutsConfig;
   logger: Logger;
-}): Kysely<DatabaseSchema> {
-  return databaseFromPool(buildPoolConfig(options), {
+}): RequestDatabase {
+  const db = databaseFromPool(buildPoolConfig(options), {
     logger: options.logger,
     responseTimeoutMs: options.timeouts.queryResponseTimeoutMs,
   });
+  return Object.assign(db, { userWriteTurns: createUserWriteTurns({ maxWaitMs: options.timeouts.statementTimeoutMs }) });
 }
 
 /**
