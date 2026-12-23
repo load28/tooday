@@ -77,6 +77,292 @@ describe('accountErrorMessage', () => {
   });
 });
 
+describe('비밀번호 폼의 규칙 (T269)', () => {
+  const copy = t.settings.security;
+  const tooShort = copy.changePassword.newTooShort({ min: 8 });
+  const tooLong = copy.changePassword.newTooLong({ max: 128 });
+  const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const pendingUntil = () => {
+    const pending = Promise.withResolvers<void>();
+    return { settle: pending.resolve, wait: vi.fn(() => pending.promise) };
+  };
+  const openDelete = async () => {
+    await click(copy.deleteAccount.action);
+    await click(copy.deleteAccount.continue);
+  };
+
+  it('비밀번호 변경: 제출하기 전에는 오류를 보이지 않고, 제출한 뒤에는 입력할 때마다 다시 본다', async () => {
+    const { transport } = renderSecurity();
+    await click(copy.changePassword.action);
+    await type(copy.newPassword, 'short');
+    fireEvent.blur(input(copy.newPassword));
+    expect(screen.queryByText(tooShort)).toBeNull();
+
+    await click(copy.changePassword.submit);
+    expect(await screen.findByText(tooShort)).toBeTruthy();
+    expect(screen.getByText(copy.changePassword.currentRequired)).toBeTruthy();
+
+    await type(copy.newPassword, '1234567');
+    expect(screen.getByText(tooShort)).toBeTruthy();
+    await type(copy.newPassword, '12345678');
+    await waitFor(() => expect(screen.queryByText(tooShort)).toBeNull());
+    expect(screen.getByText(copy.changePassword.currentRequired)).toBeTruthy();
+    await type(copy.newPassword, 'a'.repeat(129));
+    expect(await screen.findByText(tooLong)).toBeTruthy();
+    await type(copy.newPassword, 'a'.repeat(128));
+    await waitFor(() => expect(screen.queryByText(tooLong)).toBeNull());
+    await type(copy.currentPassword, 'x');
+    await waitFor(() => expect(screen.queryByText(copy.changePassword.currentRequired)).toBeNull());
+    expect(transport.changePassword).not.toHaveBeenCalled();
+  });
+
+  it('입력의 길이 상한, 이름, 자동 완성 이름이 비밀번호의 종류와 맞는다', async () => {
+    const attributes = (label: string) => {
+      const element = input(label);
+      return {
+        type: element.type,
+        name: element.name,
+        autoComplete: element.getAttribute('autocomplete'),
+        maxLength: element.maxLength,
+      };
+    };
+    renderSecurity();
+    await click(copy.changePassword.action);
+    await screen.findByLabelText(copy.newPassword);
+    expect(attributes(copy.currentPassword)).toEqual({
+      type: 'password',
+      name: 'current-password',
+      autoComplete: 'current-password',
+      maxLength: 1024,
+    });
+    expect(attributes(copy.newPassword)).toEqual({
+      type: 'password',
+      name: 'new-password',
+      autoComplete: 'new-password',
+      maxLength: 128,
+    });
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(attributes(copy.currentPassword)).toEqual({
+      type: 'password',
+      name: 'password',
+      autoComplete: 'current-password',
+      maxLength: 1024,
+    });
+  });
+
+  it('재확인 비밀번호가 1024자를 넘으면 보내지 않고 상한을 알린다', async () => {
+    const reentryTooLong = t.auth.password.tooLong({ max: 1024 });
+    const { transport } = renderSecurity();
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'a'.repeat(1025));
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    expect(await screen.findByText(reentryTooLong)).toBeTruthy();
+    expect(transport.changePassword).not.toHaveBeenCalled();
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+
+    await openDelete();
+    await type(copy.currentPassword, 'a'.repeat(1025));
+    await click(copy.deleteAccount.confirm);
+    expect(await screen.findByText(reentryTooLong)).toBeTruthy();
+    expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it('비밀번호의 앞뒤 공백을 그대로 보낸다', async () => {
+    const { transport } = renderSecurity();
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, ' old ');
+    await type(copy.newPassword, '  new-pw  ');
+    await click(copy.changePassword.submit);
+    await waitFor(() => expect(transport.changePassword).toHaveBeenCalledTimes(1));
+    expect(transport.changePassword).toHaveBeenCalledWith(
+      { currentPassword: ' old ', newPassword: '  new-pw  ' },
+      expect.any(AbortSignal),
+    );
+    await openDelete();
+    await type(copy.currentPassword, '   ');
+    await click(copy.deleteAccount.confirm);
+    await waitFor(() => expect(transport.deleteAccount).toHaveBeenCalledWith({ password: '   ' }, expect.any(AbortSignal)));
+  });
+
+  it('비밀번호 변경: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
+    const { settle, wait } = pendingUntil();
+    const { onDone } = renderSecurity({ changePassword: wait });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'old-password');
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    await waitFor(() => expect(wait).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
+    expect(input(copy.newPassword).value).toBe('new-password');
+    expect(onDone).not.toHaveBeenCalled();
+
+    settle();
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await click(copy.changePassword.action);
+    await screen.findByLabelText(copy.newPassword);
+    expect([input(copy.currentPassword).value, input(copy.newPassword).value]).toEqual(['', '']);
+    await type(copy.newPassword, 'x');
+    expect(screen.queryByText(tooShort)).toBeNull();
+  });
+
+  it('비밀번호 변경: 누른 직후의 두 번째 제출, 취소, Escape는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+    const { wait } = pendingUntil();
+    renderSecurity({ changePassword: wait });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'old-password');
+    await type(copy.newPassword, 'new-password');
+    const submit = screen.getByRole('button', { name: copy.changePassword.submit });
+    const cancel = screen.getByRole('button', { name: copy.cancel });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
+    await waitFor(() => expect(wait).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(input(copy.newPassword).value).toBe('new-password');
+  });
+
+  it('서버 오류는 다시 입력하는 동안 남고, 취소하고 다시 열면 값과 오류가 모두 없다', async () => {
+    renderSecurity({
+      changePassword: async () => {
+        throw trpcError('FORBIDDEN');
+      },
+    });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'wrong-password');
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    await screen.findByRole('alert');
+    await type(copy.currentPassword, 'wrong-passwor');
+    await type(copy.newPassword, 'short');
+    expect(await screen.findByText(tooShort)).toBeTruthy();
+    expect(screen.getByText(copy.error.invalidPassword)).toBeTruthy();
+
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await click(copy.changePassword.action);
+    await screen.findByLabelText(copy.newPassword);
+    expect([input(copy.currentPassword).value, input(copy.newPassword).value]).toEqual(['', '']);
+    expect(screen.queryByText(tooShort)).toBeNull();
+    expect(screen.queryByText(copy.error.invalidPassword)).toBeNull();
+    await type(copy.newPassword, 'x');
+    expect(screen.queryByText(tooShort)).toBeNull();
+  });
+
+  it('계정 삭제: 제출하기 전에는 오류가 없고, 입력하면 오류가 사라지며, 취소하고 다시 열면 경고 단계부터 비어 있다', async () => {
+    const { transport } = renderSecurity();
+    await openDelete();
+    await type(copy.currentPassword, 'x');
+    await type(copy.currentPassword, '');
+    fireEvent.blur(input(copy.currentPassword));
+    expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
+    await click(copy.deleteAccount.confirm);
+    expect(await screen.findByText(copy.deleteAccount.passwordRequired)).toBeTruthy();
+    await type(copy.currentPassword, 'x');
+    await waitFor(() => expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull());
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
+
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(input(copy.currentPassword).value).toBe('');
+    expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
+    expect(transport.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it('계정 삭제: 서버 오류를 받고 취소한 뒤 다시 열면 그 오류가 없다', async () => {
+    renderSecurity({
+      deleteAccount: async () => {
+        throw trpcError('FORBIDDEN');
+      },
+    });
+    await openDelete();
+    await type(copy.currentPassword, 'wrong-password');
+    await click(copy.deleteAccount.confirm);
+    expect((await screen.findByRole('alert')).textContent).toBe(copy.error.invalidPassword);
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(screen.queryByText(copy.error.invalidPassword)).toBeNull();
+  });
+
+  it('계정 삭제: 누른 직후의 두 번째 제출, 취소, Escape는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+    const { wait } = pendingUntil();
+    renderSecurity({ deleteAccount: wait });
+    await openDelete();
+    await type(copy.currentPassword, 'password');
+    const confirm = screen.getByRole('button', { name: copy.deleteAccount.confirm });
+    const cancel = screen.getByRole('button', { name: copy.cancel });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    fireEvent.click(cancel);
+    fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+    await waitFor(() => expect(wait).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(input(copy.currentPassword).value).toBe('password');
+  });
+
+  it('서버 오류를 받은 뒤 다시 낼 때도 한 번만 보낸다', async () => {
+    const changePassword = vi.fn(async () => {
+      throw trpcError('FORBIDDEN');
+    });
+    renderSecurity({ changePassword });
+    await click(copy.changePassword.action);
+    await type(copy.currentPassword, 'wrong-password');
+    await type(copy.newPassword, 'new-password');
+    await click(copy.changePassword.submit);
+    await screen.findByRole('alert');
+    const submit = await screen.findByRole('button', { name: copy.changePassword.submit });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await screen.findByRole('alert');
+    await waitFor(() => expect(changePassword).toHaveBeenCalledTimes(2));
+  });
+
+  it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
+    const { settle, wait } = pendingUntil();
+    const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
+    await openDelete();
+    await type(copy.currentPassword, 'password');
+    await click(copy.deleteAccount.confirm);
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+    expect(input(copy.currentPassword).value).toBe('password');
+    settle();
+    await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(input(copy.currentPassword).value).toBe('');
+    await type(copy.currentPassword, 'x');
+    await type(copy.currentPassword, '');
+    expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
+  });
+
+  it('두 폼 모두 브라우저의 기본 제출을 막아 비밀번호를 주소에 싣지 않는다', async () => {
+    const submit = (label: string) => fireEvent.submit(input(label).form as HTMLFormElement);
+    renderSecurity();
+    await click(copy.changePassword.action);
+    await screen.findByLabelText(copy.newPassword);
+    expect(submit(copy.newPassword)).toBe(false);
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(submit(copy.currentPassword)).toBe(false);
+  });
+});
+
 describe('설정 > 보안 (T051 D)', () => {
   it('비밀번호 변경: 짧은 새 비밀번호는 클라이언트에서 막고, 유효하면 전송 후 안내한다', async () => {
     const { transport, onDone } = renderSecurity();
