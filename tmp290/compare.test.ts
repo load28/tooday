@@ -284,8 +284,11 @@ function measure(log: string[]) {
 }
 
 async function compare(steps: readonly Step[], seeded: boolean) {
-  const before = await run(createOld as unknown as Create, steps, seeded);
-  const after = await run(createNew, steps, seeded);
+  const old = createOld as unknown as Create;
+  const other = process.env.SAME ? old : createNew;
+  const flip = process.env.FLIP ? await run(other, steps, seeded) : undefined;
+  const before = await run(old, steps, seeded);
+  const after = flip ?? (await run(other, steps, seeded));
   count('순서', 1);
   measure(before.log);
   if (before.left !== '0 0 0 0') count('옛 코드에 남은 것', 1);
