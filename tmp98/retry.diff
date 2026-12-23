@@ -179,28 +179,17 @@ index 55ac209..2cacef4 100644
      const valid = live && cutoff.exists && !isIssuedBeforeCutoff(claims.iat, cutoff.validAfterSeconds);
      return valid ? { status: 'live', claims } : { status: 'rejected' };
 diff --git a/apps/bff/src/platform/config.test.ts b/apps/bff/src/platform/config.test.ts
-index 3619901..0bc359f 100644
+index 3619901..d657722 100644
 --- a/apps/bff/src/platform/config.test.ts
 +++ b/apps/bff/src/platform/config.test.ts
-@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
- import { type BffConfig, loadConfig, productionConfigWarnings } from '#bff/platform/config';
- import { DEV_DATABASE_URL, databaseUrlRequiresTls, loadAppLogin, loadDatabaseUrl } from '#bff/platform/config/database';
- import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
-+import { DEFAULT_REDIS_COMMAND_TIMEOUT_MS } from '#bff/platform/redis/client';
- import { redisUrlUsesTls } from '#bff/platform/config/redis';
- import { DEV_EMAIL_HASH_SECRET } from '#bff/platform/config/secrets';
- import { PRODUCTION_ACCESS_COOKIE, PRODUCTION_REFRESH_COOKIE } from '#bff/platform/config/session';
-@@ -249,6 +250,10 @@ describe('loadConfig — 숫자 env', () => {
-     expect(loadConfig({ BFF_PG_MAX_LIFETIME_SECONDS: '600' }).pgTimeouts.maxLifetimeSeconds).toBe(600);
-   });
- 
-+  it('세션 확인은 Redis 명령이 상한에 걸릴 때마다, 4초 안에서 다시 묻는다 (T293)', () => {
-+    expect(loadConfig({}).sessionCheckRetry).toEqual({ everyMs: DEFAULT_REDIS_COMMAND_TIMEOUT_MS, withinMs: 4_000 });
-+  });
-+
-   it('DB 응답 상한(T182)은 기본 30초, env로 조정하고 statement 상한 이하면 기동하지 않는다', () => {
-     expect(loadConfig({ BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: '45000' }).pgTimeouts.queryResponseTimeoutMs).toBe(45_000);
-     expect(
+@@ -141,6 +141,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
+     refreshAbsoluteTtlMs: 7_776_000_000,
+     refreshReuseGraceMs: 20_000,
+     sessionCutoffCacheTtlMs: 30_000,
++    sessionCheckRetry: { everyMs: 1_000, withinMs: 4_000 },
+     rateLimits: {
+       loginIp: { limit: 20, windowMs: 60_000 },
+       loginEmailIp: { limit: 10, windowMs: 900_000 },
 diff --git a/apps/bff/src/platform/config/session.ts b/apps/bff/src/platform/config/session.ts
 index c0ffe36..ae9fc07 100644
 --- a/apps/bff/src/platform/config/session.ts
