@@ -1,7 +1,7 @@
 import subprocess
 B='apps/bff/src/';W='apps/web/src/';L=B+'modules/auth/session-liveness.ts'
-bff='cd apps/bff && bun test src 2>&1'
-web='cd apps/web && bunx vitest run 2>&1'
+bff='cd apps/bff && bun test src/session-store-outage.test.ts src/modules/auth/session-liveness.test.ts src/app.test.ts src/platform/fatal-errors.test.ts 2>&1'
+web='cd apps/web && NO_COLOR=1 bunx vitest run src/app src/router.test.ts src/entities/auth 2>&1'
 M=[
 ('확인 못 한 503을 웹이 로그인 안 됨으로 읽음',[(W+'router.tsx',"if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.unauthorized)) return { user: null };","if (hasTrpcErrorCode(error, TRPC_ERROR_CODES.unauthorized) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.serviceUnavailable)) return { user: null };")],web),
 ('폐기됨과 실패가 겹치면 401(폐기를 먼저 봄)',[(L,"const [live, cutoff] = await Promise.all([\n      refreshTokens.isSessionLive(claims.sessionId),\n      users.getSessionCutoff(claims.userId),\n    ]);","const [a, b] = await Promise.allSettled([refreshTokens.isSessionLive(claims.sessionId), users.getSessionCutoff(claims.userId)]);\n    if (a.status === 'fulfilled' && !a.value) return { status: 'rejected' };\n    if (a.status === 'rejected') throw a.reason;\n    if (b.status === 'rejected') throw b.reason;\n    const live = a.value; const cutoff = b.value;")],bff),
