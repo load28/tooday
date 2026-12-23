@@ -4,6 +4,8 @@ OC="        .onConflict((conflict) => conflict.column('id').doNothing())\n"
 P=OC+"        .returning('id')\n"; K=OC+"        .returning(TASK_COLUMNS)\n"
 PT="      if (!inserted) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);\n"
 KT="      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);\n"
+KF=K+"        .executeTakeFirst();\n"+KT
+KB=K+"        .executeTakeFirst();\n"
 LOCK="    await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);\n"
 KEEP=("  return db.transaction().execute(async (trx) => {\n","  const out = await db.transaction().execute(async (trx) => {\n")
 FN="    return fn(trx, () => nextSyncSeq(trx, userId));\n  });\n"
@@ -13,9 +15,9 @@ M=[
  ('half: only project fixed',[(S,K,K.replace(OC,''))]),
  ('half: only task fixed',[(S,P,P.replace(OC,''))]),
  ('project: throw removed',[(S,PT,'')]),
- ('task: answers with sent values when it lost',[(S,KT+"      return toTask(row);","      return row ? toTask(row) : { id: id ?? '', projectId, title, date, startAt, durationMin, status: 'todo' as const, version: 1 };")]),
+ ('task: answers with sent values when it lost',[(S,KF+"      return toTask(row);",KB+"      return row ? toTask(row) : { id: id ?? '', projectId, title, date, startAt, durationMin, status: 'todo' as const, version: 1 };")]),
  ('project: raw Error instead of DomainError',[(S,PT,"      if (!inserted) throw new Error('lost');\n")]),
- ('task: raw Error instead of DomainError',[(S,KT,"      if (!row) throw new Error('lost');\n")]),
+ ('task: raw Error instead of DomainError',[(S,KF,KB+"      if (!row) throw new Error('lost');\n")]),
  ('project: throws even when inserted',[(S,PT,PT.replace('!inserted','inserted'))]),
  ('rejected writes commit their seq',[(Y,*KEEP),(Y,FN,FNK)]),
  ('per-user lock removed',[(Y,LOCK,'')]),
