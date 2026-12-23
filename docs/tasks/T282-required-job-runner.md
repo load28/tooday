@@ -44,7 +44,7 @@ BFF에는 오래된 행을 지우는 주기 작업이 셋 있다. 여러 Pod 가
 ### 기각한 대안
 
 - 다른 연결이 잠금을 쥔 채 앱을 켰다 끄고 행이 남았는지 보기: 앱이 지우기 전에 꺼져 삭제 표식과 감사 기록의 변이를 놓쳤다(설계에서 확인).
-- 인증 테스트의 `waitForLockWaiters` 쓰기: 이 도우미는 `pg_stat_activity`를 읽는다. 한 트랜잭션 안에서는 처음 읽은 값이 끝까지 그대로라([PostgreSQL 16 통계 보기](https://www.postgresql.org/docs/16/monitoring-stats.html)), 표를 잠근 트랜잭션에서 부르면 뒤에 온 대기를 보지 못한다. PostgreSQL 16에서 그대로 확인했다. 상한 없이 기다리는 것도 다르다. 앱이 켜지지 않으면 자식 프로세스를 끄지 못한다.
+- `platform/db/testing.ts`의 `waitForLockWaiters`(T281) 쓰기: 이 도우미는 `pg_stat_activity`를 읽는다. 한 트랜잭션 안에서는 처음 읽은 값이 끝까지 그대로라([PostgreSQL 16 통계 보기](https://www.postgresql.org/docs/16/monitoring-stats.html)), 표를 잠근 트랜잭션에서 부르면 뒤에 온 대기를 보지 못한다. PostgreSQL 16에서 그대로 확인했다. 상한 없이 기다리는 것도 다르다. 앱이 켜지지 않으면 자식 프로세스를 끄지 못한다.
 
 근거: [PostgreSQL 16 pg_locks](https://www.postgresql.org/docs/16/view-pg-locks.html)(두 정수 키는 `classid`와 `objid`에 있고, advisory lock은 DB마다 따로다), [명시적 잠금](https://www.postgresql.org/docs/16/explicit-locking.html)(`EXCLUSIVE`는 `FOR UPDATE`가 잡는 `ROW SHARE`와 부딪힌다), [idle_in_transaction_session_timeout](https://www.postgresql.org/docs/16/runtime-config-client.html).
 
@@ -102,3 +102,4 @@ BFF에는 오래된 행을 지우는 주기 작업이 셋 있다. 여러 Pod 가
 ## 작업 로그
 
 - 2026-12-23: 실행기를 필수 인자로 바꾸고 테스트를 고쳤다. 변이와 반복 실행을 CI에서 재고 임시 커밋을 되돌렸다. BFF 테스트, 타입 검사, Biome, 의존 규칙이 통과했다.
+- 2026-12-23: T281이 머지되어 main을 받고 인덱스를 번호순으로 맞췄다. `waitForLockWaiters`를 쓰지 않는 까닭은 그대로다.
