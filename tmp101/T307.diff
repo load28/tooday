@@ -1,29 +1,154 @@
-diff --git a/apps/bff/src/platform/rate-limit/rules.ts b/apps/bff/src/platform/rate-limit/rules.ts
-index 50625be..a405331 100644
---- a/apps/bff/src/platform/rate-limit/rules.ts
-+++ b/apps/bff/src/platform/rate-limit/rules.ts
-@@ -18,6 +18,10 @@ export const RATE_LIMIT_FAILURE_MODES = {
-   trpcAnon: 'open',
- } as const satisfies Record<RateLimitRuleName, RateLimitFailureMode>;
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index c5f5823..869c8bc 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -6,6 +6,7 @@
+ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import type { AppDeps } from '#bff/app';
++import { createAccessTokenService } from '#bff/modules/auth/access-token';
+ import type { BffConfig } from '#bff/platform/config';
+ import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
+ import { testConfig } from '#bff/platform/config/testing';
+@@ -244,6 +245,65 @@ describe('그 외 tRPC 전역 한도', () => {
+   });
+ });
  
-+const USER_RULES: ReadonlySet<RateLimitRuleName> = new Set(['reauthUser', 'trpcUser']);
++describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
++  const ONE_IP = '6.6.6.6';
++  const logout = (accessToken: string) => post({}, { ip: ONE_IP, headers: { Authorization: `Bearer ${accessToken}` } });
++  const signup = async (app: TestApp, email: string) =>
++    data(await app.request(path('auth.signup'), post({ email, password: PASSWORD, name: 'n' }, { headers: NATIVE }))) as Promise<{
++      accessToken: string;
++      refreshToken: string;
++      user: { id: string };
++    }>;
 +
-+export const isUserRule = (rule: RateLimitRuleName): boolean => USER_RULES.has(rule);
++  it('같은 IP의 익명 요청이나 다른 사람이 한도를 다 써도 로그아웃된다', async () => {
++    const { app } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
++    const one = await signup(app, 'one@tooday.app');
++    const two = await signup(app, 'two@tooday.app');
++    const anonymous = { headers: { 'X-Forwarded-For': ONE_IP } };
++    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(401);
++    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(429);
++    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(200);
++    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(429);
++    expect((await app.request(path('auth.logout'), logout(two.accessToken))).status).toBe(200);
++  });
 +
- /** 저장소 키 — 규칙별 네임스페이스. subject는 IP·userId·해시된 이메일. */
- export function rateLimitKey(rule: RateLimitRuleName, subject: string): string {
-   return `${rule}:${subject}`;
++  it.each([
++    { how: '서명이 틀린', forge: (token: string) => `${token.slice(0, -4)}AAAA` },
++    { how: '만료된', forge: (_token: string, expired: string) => expired },
++  ])('$how 토큰은 IP로 센다', async ({ forge }) => {
++    const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
++    const { accessToken, user } = await signup(app, EMAIL);
++    const expired = await createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: -60_000 }).sign({
++      userId: user.id,
++      sessionId: 's',
++    });
++    expect((await app.request(path('auth.logout'), logout(forge(accessToken, expired)))).status).toBe(200);
++    expect((await app.request(path('auth.logout'), post({}, { ip: ONE_IP }))).status).toBe(429);
++  });
++
++  it('폐기된 토큰으로 한도를 다 써도 그 사용자의 다른 요청은 막히지 않고, 누구의 한도였는지 남는다', async () => {
++    const { app, lines } = setup({
++      rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 }, trpcUser: { limit: 1, windowMs: 60_000 } },
++    });
++    const { accessToken, refreshToken, user } = await signup(app, EMAIL);
++    const revoked = { Authorization: `Bearer ${accessToken}` };
++    expect((await app.request(path('auth.logout'), post({ refreshToken }, { headers: revoked }))).status).toBe(200);
++    expect((await app.request(path('auth.logout'), post({}, { headers: revoked }))).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
++      expect.objectContaining({ rule: 'trpcAnon', path: 'auth.logout', userId: user.id }),
++    ]);
++
++    const back = await data(await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE })));
++    const read = () => app.request(path('task.projects'), { headers: { Authorization: `Bearer ${back.accessToken}` } });
++    expect((await read()).status).toBe(200);
++    expect((await read()).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').at(-1)?.fields).toMatchObject({
++      rule: 'trpcUser',
++      userId: user.id,
++    });
++  });
++});
++
+ describe('토큰 응답 분기 (스펙 v1.2)', () => {
+   it('웹(헤더 없음) login·signup은 본문에 user만, 토큰은 쿠키로만', async () => {
+     const { app } = setup();
+diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
+index 8ecb9be..991e840 100644
+--- a/apps/bff/src/modules/auth/router.ts
++++ b/apps/bff/src/modules/auth/router.ts
+@@ -72,12 +72,12 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
+   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
+   const reauthenticate = async (
+-    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
++    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string, userId: string) => Promise<void> },
+     password: string,
+     path: string,
+   ): Promise<VerifiedPassword> => {
+     // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
+-    await ctx.rateLimit('reauthUser', ctx.userId, path);
++    await ctx.rateLimit('reauthUser', ctx.userId, path, ctx.userId);
+     const verified = await users.verifyPasswordById({ userId: ctx.userId, password });
+     if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+     return verified;
+diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
+index d2132d6..910959f 100644
+--- a/apps/bff/src/session-store-outage.test.ts
++++ b/apps/bff/src/session-store-outage.test.ts
+@@ -155,6 +155,44 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+   });
+ });
+ 
++describe('세션을 확인하는 요청 (T307)', () => {
++  async function counted() {
++    const context = await open();
++    const { stores } = context;
++    const live = jest.spyOn(stores.refreshTokens, 'isSessionLive');
++    const cutoff = jest.spyOn(stores.users, 'getSessionCutoff');
++    const checks = () => ({ live: live.mock.calls.length, cutoff: cutoff.mock.calls.length });
++    return { ...context, checks };
++  }
++
++  it.each([
++    { name: 'pub.appConfig', send: ({ get }: Context) => get(`${TRPC_ENDPOINT}/pub.appConfig`) },
++    { name: 'auth.signup', send: ({ post, signedIn }: Context) => post('auth.signup', { ...CREDENTIALS, email: 'two@tooday.app', name: '둘' }, signedIn) },
++    { name: 'auth.login', send: ({ post, signedIn }: Context) => post('auth.login', CREDENTIALS, signedIn) },
++    { name: 'auth.refresh', send: ({ post, signedIn, refreshToken }: Context) => post('auth.refresh', { refreshToken }, signedIn) },
++    { name: 'auth.logout', send: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn) },
++  ])('$name은 살아 있는 토큰이 실려도 세션 저장소에 묻지 않는다', async ({ send }) => {
++    const context = await counted();
++    expect((await send(context)).status).toBe(200);
++    expect(context.checks()).toEqual({ live: 0, cutoff: 0 });
++  });
++
++  it.each([
++    { name: '조회 하나', path: CHANGES },
++    { name: '세션 프로브', path: CURRENT_USER },
++    {
++      name: '한 요청에 묶은 조회 셋',
++      path: `${TRPC_ENDPOINT}/task.changes,task.projects,auth.getCurrentUser?batch=1&input=${encodeURIComponent('{"0":{"cursor":0}}')}`,
++    },
++  ])('$name는 한 번만 묻는다', async ({ path }) => {
++    const { get, checks } = await counted();
++    expect((await get(path)).status).toBe(200);
++    expect(checks()).toEqual({ live: 1, cutoff: 1 });
++  });
++});
++
++type Context = Awaited<ReturnType<typeof open>>;
++
+ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
+   it('tRPC와 SSE를 합쳐 한 줄이고, 저장소의 실패인지 코드의 오류인지 문구와 스택으로 가린다', async () => {
+     const { stores, causes, get } = await open();
 diff --git a/apps/bff/src/trpc/context.ts b/apps/bff/src/trpc/context.ts
-index 137bdac..1779b7f 100644
+index 137bdac..673df55 100644
 --- a/apps/bff/src/trpc/context.ts
 +++ b/apps/bff/src/trpc/context.ts
-@@ -13,19 +13,23 @@ import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
- import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
- import type { Logger } from '#bff/platform/logging';
- import type { RateLimiters } from '#bff/platform/rate-limit/ports';
--import { RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '#bff/platform/rate-limit/rules';
-+import { isUserRule, RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '#bff/platform/rate-limit/rules';
- import type { SecurityEventFields, SecurityEventName } from '#bff/platform/security-events';
+@@ -18,14 +18,20 @@ import type { SecurityEventFields, SecurityEventName } from '#bff/platform/secur
  import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
  import type { UserTurns } from '#bff/platform/user-turns';
  
@@ -39,6 +164,8 @@ index 137bdac..1779b7f 100644
 +export type TrpcContext = {
 +  /** 액세스 JWT와 세션 저장소로 확인한다. 부르는 프로시저만 저장소에 묻고, 한 요청(배치)에서는 한 번만 묻는다. */
 +  session: () => Promise<RequestSession>;
++  /** 액세스 JWT의 서명과 만료만 본 userId. 세션이 폐기됐는지는 모르므로 한도를 나누는 데만 쓴다. */
++  signedUserId: () => Promise<string | null>;
    /**
     * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
 -   * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
@@ -46,7 +173,19 @@ index 137bdac..1779b7f 100644
     */
    hasCredential: boolean;
    /** 리프레시 쿠키 — auth.refresh(회전)와 logout(폐기)용 */
-@@ -74,11 +78,19 @@ export function createContextFactory({
+@@ -44,9 +50,9 @@ export type TrpcContext = {
+   requestId: string | null;
+   /**
+    * T051-A: 규칙 한도를 1회 소모한다. 넘으면 `Retry-After`(초) 헤더를 싣고
+-   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일.
++   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일이고, userId는 보안 이벤트에 남긴다.
+    */
+-  rateLimit: (rule: RateLimitRuleName, subject: string, path: string) => Promise<void>;
++  rateLimit: (rule: RateLimitRuleName, subject: string, path: string, userId?: string | null) => Promise<void>;
+   readTurns: UserTurns;
+   /** T051-A: 보안 이벤트 로그 — ip·requestId는 자동으로 채운다. */
+   securityEvent: (event: SecurityEventName, fields?: Omit<SecurityEventFields, 'ip' | 'requestId'>) => void;
+@@ -74,11 +80,19 @@ export function createContextFactory({
    sseConnections,
    readTurns,
  }: TrpcContextDeps) {
@@ -70,7 +209,7 @@ index 137bdac..1779b7f 100644
      const refreshToken = readAuthCookie({ c, cookieName: config.refreshCookieName });
      const clientIp = getClientIp(c, config);
      const requestId = requestIdOf(c);
-@@ -86,9 +98,10 @@ export function createContextFactory({
+@@ -86,9 +100,11 @@ export function createContextFactory({
        logSecurityEvent(logger, event, { ...fields, ip: clientIp, requestId });
  
      return {
@@ -81,20 +220,41 @@ index 137bdac..1779b7f 100644
 +        checked ??= readSession();
 +        return checked;
 +      },
++      signedUserId: async () => (accessToken && (await accessTokens.verify(accessToken))?.userId) || null,
        hasCredential: accessToken !== null || refreshToken !== null,
        refreshToken,
        setAuthCookies: (tokens) => {
-@@ -112,7 +125,7 @@ export function createContextFactory({
+@@ -106,7 +122,7 @@ export function createContextFactory({
+       clientIp,
+       requestId: requestId ?? null,
+       securityEvent,
+-      rateLimit: async (rule, subject, path) => {
++      rateLimit: async (rule, subject, path, userId) => {
+         const { limit, windowMs } = config.rateLimits[rule];
+         const limiter = rateLimiters[RATE_LIMIT_FAILURE_MODES[rule]];
          const result = await limiter.hit(rateLimitKey(rule, subject), limit, windowMs);
-         if (result.allowed) return;
-         opts.resHeaders.set('retry-after', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
--        securityEvent('rate_limited', { rule, path, userId: userId ?? undefined });
-+        securityEvent('rate_limited', { rule, path, userId: isUserRule(rule) ? subject : undefined });
-         throw new DomainError(DOMAIN_ERROR_CODES.RATE_LIMITED);
-       },
-     };
+diff --git a/apps/bff/src/trpc/init.test.ts b/apps/bff/src/trpc/init.test.ts
+new file mode 100644
+index 0000000..6c5dac1
+--- /dev/null
++++ b/apps/bff/src/trpc/init.test.ts
+@@ -0,0 +1,14 @@
++import { expect, it } from 'bun:test';
++import { authEntryProcedure, protectedProcedure, publicProcedure, sessionProcedure } from '#bff/trpc/init';
++
++it('세션을 확인하지 않는 프로시저에서 userId를 읽으면 타입 오류다', () => {
++  const procedures = [
++    // @ts-expect-error
++    publicProcedure.query(({ ctx }) => ctx.userId),
++    // @ts-expect-error
++    authEntryProcedure.query(({ ctx }) => ctx.userId),
++    sessionProcedure.query(({ ctx }): string | null => ctx.userId),
++    protectedProcedure.query(({ ctx }): string => ctx.userId),
++  ];
++  expect(procedures).toHaveLength(4);
++});
 diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
-index c780bee..29bd2a4 100644
+index c780bee..90a4060 100644
 --- a/apps/bff/src/trpc/init.ts
 +++ b/apps/bff/src/trpc/init.ts
 @@ -3,7 +3,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
@@ -106,36 +266,39 @@ index c780bee..29bd2a4 100644
  import { formatTrpcError, isProductionEnv } from '#bff/trpc/error-formatter';
  
  const t = initTRPC.context<TrpcContext>().create({ isDev: !isProductionEnv(), errorFormatter: formatTrpcError });
-@@ -52,15 +52,22 @@ const domainErrorMapper = t.middleware(async ({ next, signal }) => {
-  * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당.
+@@ -49,16 +49,26 @@ const domainErrorMapper = t.middleware(async ({ next, signal }) => {
+ 
+ // ── T051-A 전역 레이트 리밋 ──
+ /**
+- * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당.
++ * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당. 세션을 확인하지 않는 프로시저는 서명된 토큰이 있으면
++ * 그 userId로 따로 센다 — 같은 IP의 다른 사람이나 폐기된 토큰을 쥔 사람이 인증 사용자의 한도를 쓰지 못한다.
   * 익명 IP 한도는 SSR이 서버 IP 하나로 부르는 pub.*·auth.getCurrentUser에는 걸지 않는다(스펙 v1.1).
   */
 -const globalRateLimit = t.middleware(async ({ ctx, path, next }) => {
 -  if (ctx.userId) {
 -    await ctx.rateLimit('trpcUser', ctx.userId, path);
--  } else if (!isExemptFromAnonymousLimit(path)) {
--    await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
--  }
-+async function limitAnonymous(ctx: TrpcContext, path: string): Promise<void> {
-+  if (!isExemptFromAnonymousLimit(path)) await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
-+}
-+
 +const withoutSession = t.middleware(async ({ ctx, path, next }) => {
-+  await limitAnonymous(ctx, path);
-   return next();
- });
- 
-+const withSession = t.middleware(async ({ ctx, path, next }) => {
-+  const session = await ctx.session();
-+  if (session.userId) await ctx.rateLimit('trpcUser', session.userId, path);
-+  else await limitAnonymous(ctx, path);
-+  return next({ ctx: session });
++  if (!isExemptFromAnonymousLimit(path)) {
++    const userId = await ctx.signedUserId();
++    await ctx.rateLimit('trpcAnon', userId ?? rateLimitIpSubject(ctx.clientIp), path, userId);
++  }
++  return next();
 +});
 +
- export const router = t.router;
++const withSession = t.middleware(async ({ ctx, path, next }) => {
++  const session = await ctx.session();
++  if (session.userId) {
++    await ctx.rateLimit('trpcUser', session.userId, path, session.userId);
+   } else if (!isExemptFromAnonymousLimit(path)) {
+     await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
+   }
+-  return next();
++  return next({ ctx: session });
+ });
  
- /**
-@@ -69,12 +76,14 @@ export const router = t.router;
+ export const router = t.router;
+@@ -69,12 +79,14 @@ export const router = t.router;
   */
  export const authEntryProcedure = t.procedure.use(domainErrorMapper);
  
@@ -154,7 +317,7 @@ index c780bee..29bd2a4 100644
    const { userId, accountChanged, readTurns } = ctx;
    if (!userId) throw noLiveSessionError(ctx);
    if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
-@@ -88,7 +97,7 @@ export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal
+@@ -88,7 +100,7 @@ export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal
   * `!ctx.userId`는 "무효"가 아니라 "익명"만 뜻한다. 응답이 요청자에 따라 달라지므로
   * pub.*(공유 캐시)로 두면 안 되고 private 네임스페이스에서만 쓴다.
   */
