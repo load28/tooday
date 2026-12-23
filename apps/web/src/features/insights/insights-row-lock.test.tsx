@@ -217,6 +217,17 @@ describe('바뀌었지만 집계를 아직 다시 읽지 못한 행', () => {
     await cache.dispose();
   });
 
+  it('한 델타에 온 여러 변경의 행을 모두 잠근다', async () => {
+    const { cache, server, put, pull } = await open();
+    server.insightsHealthy = false;
+    put('report', { status: 'done' });
+    put('call', { status: 'done' });
+    await pull();
+    expect(lockOf(report)).toEqual(LOCKED);
+    expect(lockOf(call)).toEqual(LOCKED);
+    await cache.dispose();
+  });
+
   it('저장이 실패한 행은 잠그지 않는다', async () => {
     const { cache, server, complete } = await open();
     server.insightsHealthy = false;

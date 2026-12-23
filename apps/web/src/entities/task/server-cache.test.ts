@@ -1206,6 +1206,27 @@ describe('패턴 인사이트 집계', () => {
     expect(data.reportedVersions.get().get('t1')).toBe(3);
   });
 
+  it('내 저장보다 먼저 읽은 델타가 저장의 답보다 늦게 와도 알린 버전을 낮추지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.change({ title: '다른 기기의 제목' });
+    const arrival = deferred<void>();
+    const readDelta = vi.mocked(remote.transport.changes);
+    remote.transport.changes = async (request, signal) => {
+      const delta = await readDelta(request, signal);
+      await arrival.promise;
+      return delta;
+    };
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(readDelta).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    expect(data.reportedVersions.get().get('t1')).toBe(3);
+    arrival.resolve();
+    await pulling;
+    expect(data.reportedVersions.get().get('t1')).toBe(3);
+  });
+
   it('내가 지운 업무가 델타로 돌아오면 인사이트를 다시 불러오지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);

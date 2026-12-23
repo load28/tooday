@@ -13,3 +13,4 @@ echo "=== new tests on f422215"; git show f422215:$E/server-cache.ts > $E/server
 echo "=== lock tests on settling (0b998d5)"
 for f in $I/insights-screen.tsx $E/server-cache.ts $E/context.tsx; do git show 0b998d5:$f > $f; done
 (cd apps/web && $V run src/features/insights/insights-row-lock.test.tsx 2>&1 | grep -E "×|Tests ")
+exit 0
