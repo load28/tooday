@@ -30,5 +30,8 @@ cp $T /tmp/mine.ts; slow; repeat 1 "앱이 12초 늦게 켜짐(새 테스트)"
 git show HEAD:$T > /dev/null; git show 58c9c93:$T > $T; git apply --include=$T tmp95d/draft.diff; slow; repeat 1 "앱이 12초 늦게 켜짐(시안의 테스트)"
 cp /tmp/mine.ts $T; git status --short
 ;;
+late)
+  git show 58c9c93:$T > $T; git apply --include=$T tmp95d/draft.diff; repeat 1 "시안의 테스트, 늦지 않게 켜짐"
+  slow; repeat 1 "시안의 테스트, 앱이 12초 늦게 켜짐" ;;
 mutations) PYTHONPATH=tmp95d python3 tmp95d/mutations.py "$2" 4 ;;
 esac
