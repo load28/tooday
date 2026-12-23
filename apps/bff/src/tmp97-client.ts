@@ -19,7 +19,7 @@ const OPS: Record<string, [string, unknown]> = {
   byId: ['task.byId', { id: crypto.randomUUID() }],
 };
 if (mode === 'setup') {
-  const users = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map(async (n) => {
+  const users = await Promise.all(['a', 'b', 'c', 'd', 'e'].map(async (n) => {
     const r = await fetch(`${B}/trpc/auth.signup`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-client': 'native', origin: 'http://localhost:3000' }, body: JSON.stringify({ email: `${n}@example.com`, password: 'long-walk-3-hills', name: n }) });
     const j = await r.json() as any;
     if (!r.ok) throw new Error(JSON.stringify(j));
@@ -40,8 +40,8 @@ if (mode === 'setup') {
     const rs = await Promise.all(Array.from({ length: Number(n) }, () => call(users[Number(ui)]!.token, p, input)));
     console.log(`  crowd ${op}x${n} total=${Math.round(performance.now() - t)}ms ${tally(rs)} p50=${pct(rs.map((r) => r.ms), 0.5)} max=${pct(rs.map((r) => r.ms), 1)}`);
   } else if (mode === 'other') {
-    const token = users.at(-1)!.token; const until = performance.now() + Number(rest[0]); const rs: { s: string; ms: number }[] = [];
-    while (performance.now() < until) { rs.push(await call(token, 'task.range', { from: '2026-12-01', to: '2026-12-31' })); await Bun.sleep(50); }
+    const token = users.at(-1)!.token; const rs: { s: string; ms: number }[] = [];
+    while (!(await Bun.file('/tmp/stop').exists())) { rs.push(await call(token, 'task.range', { from: '2026-12-01', to: '2026-12-31' })); await Bun.sleep(50); }
     console.log(`  other n=${rs.length} ${tally(rs)} p50=${pct(rs.map((r) => r.ms), 0.5)} p95=${pct(rs.map((r) => r.ms), 0.95)} max=${pct(rs.map((r) => r.ms), 1)}`);
   }
 }
