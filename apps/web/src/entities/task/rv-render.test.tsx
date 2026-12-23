@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
-import { Profiler, Suspense } from 'react';
+import { Profiler, Suspense, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider, useTaskServerQueries } from '@/entities/task/context';
@@ -9,6 +9,7 @@ import type { TaskTransport } from '@/entities/task/ports';
 import { createTaskServerCache as createNew } from '@/entities/task/server-cache';
 import { createTaskServerCache as createOld } from '@/entities/task/server-cache-old';
 import { SyncErrorNotice } from '@/features/sync/sync-error-notice';
+import { getDictionary, I18nProvider } from '@/shared/i18n';
 
 const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
 const macro = () => new Promise<void>((resolve) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); resolve(); }; c.port2.postMessage(0); });
@@ -16,7 +17,15 @@ function Rows() {
   const { data } = useLiveSuspenseQuery(useTaskServerQueries().taskView(week));
   return <p>{data.length} rows</p>;
 }
-async function trace(create: typeof createNew, end: 'dispose' | 'recover') {
+async function trace(create: typeof createNew, end: 'dispose' | 'recover' | 'render') {
+  let flip = (_: boolean) => {};
+  function Switch() {
+    const [on, set] = useState(false);
+    flip = set;
+    if (on && !ended) ended = data.dispose();
+    return null;
+  }
+  let ended: Promise<void> | undefined;
   const unused = async (): Promise<never> => { throw new Error('unused'); };
   let fail = true;
   let signal = () => {};
@@ -31,6 +40,7 @@ async function trace(create: typeof createNew, end: 'dispose' | 'recover') {
     update: unused, create: unused, remove: unused, createProject: unused,
   };
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await Promise.resolve();
   const data = create('u1', transport, { realtime: true });
   await data.preload(week);
   const box = document.createElement('div');
@@ -38,18 +48,19 @@ async function trace(create: typeof createNew, end: 'dispose' | 'recover') {
   const root = createRoot(box);
   let commits = 0;
   root.render(
-    <Profiler id="app" onRender={() => { commits++; }}>
+    <I18nProvider value={{ locale: 'ko', dictionary: getDictionary('ko') }}><Profiler id="app" onRender={() => { commits++; }}>
+      <Switch />
       <TaskServerCacheProvider cache={data}>
         <Suspense fallback={<p>loading</p>}><Rows /></Suspense>
         <SyncErrorNotice />
       </TaskServerCacheProvider>
-    </Profiler>,
+    </Profiler></I18nProvider>,
   );
   for (let i = 0; i < 20; i++) await macro();
   const shown = box.textContent;
   commits = 0;
-  let ended: Promise<void> | undefined;
   if (end === 'dispose') ended = data.dispose();
+  else if (end === 'render') flip(true);
   else { fail = false; signal(); }
   const micro: string[] = [`sync:${box.textContent}`];
   for (let i = 1; i <= 80; i++) {
@@ -67,7 +78,7 @@ async function trace(create: typeof createNew, end: 'dispose' | 'recover') {
   return result;
 }
 it('오류 표시가 지워지는 때', async () => {
-  for (const end of ['dispose', 'recover'] as const)
+  for (const end of ['dispose', 'recover', 'render'] as const)
     for (const [name, create] of [['old', createOld as unknown as typeof createNew], ['new', createNew]] as const)
       console.log(`RENDER ${end} ${name} ${JSON.stringify(await trace(create, end))}`);
   expect(true).toBe(true);

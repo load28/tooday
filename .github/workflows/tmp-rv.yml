@@ -8,22 +8,6 @@ defaults:
   run:
     shell: bash
 jobs:
-  walk:
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && SHARD=${{ matrix.shard }} OF=8 DEPTH=3 WALK_MS=240000 bun run test src/entities/task/rv-walk 2>&1 | cut -c1-7000 | grep -a 'EXHAUSTIVE\|WALK\|FIRST\|Tests \|rror' | head -60
   window:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -36,44 +20,3 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
       - run: cd apps/web && bun run test src/entities/task/rv-window src/entities/task/rv-render 2>&1 | cut -c1-3000 | grep -a -A8 'WINDOW\|RENDER\|Tests \|rror' | head -150
-  mutants:
-    runs-on: ubuntu-latest
-    timeout-minutes: 28
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile > /dev/null
-      - run: DEPTH=2 WALK_MS=8000 python3 tmp-rv/mutate.py
-  hang:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: new-signal, base: '', file: change-feed.ts, from: '      pullAgain = false;\n' }
-          - { name: new-cursor, base: '', file: server-cache.ts, from: '    cursor = delta.cursor;\n' }
-          - { name: old-signal, base: old, file: server-cache.ts, from: '          pullPending = false;\n' }
-          - { name: old-cursor, base: old, file: server-cache.ts, from: '          cursor = delta.cursor;\n' }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile > /dev/null
-      - run: |
-          cd apps/web/src/entities/task
-          rm rv-*
-          if [ "${{ matrix.base }}" = old ]; then git show 6ab3502d644dc1773505506eff7b4d2242f8136c:apps/web/src/entities/task/server-cache.test.ts > server-cache.test.ts; cp server-cache-old.ts server-cache.ts; rm change-feed.ts change-feed.test.ts; fi
-          rm server-cache-old.ts
-          FROM="$(printf '${{ matrix.from }}x')" FILE=${{ matrix.file }} python3 -c "
-          import os
-          f=os.environ['FILE']; a=os.environ['FROM'][:-1]; s=open(f).read(); assert s.count(a)==1,(a,s.count(a)); open(f,'w').write(s.replace(a,''))"
-          git diff --stat
-      - run: bunx --no-install turbo run test --filter='@tooday/web'
