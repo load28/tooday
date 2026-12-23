@@ -10,12 +10,12 @@ const signup = async () => {
   return (await answer.json()).result.data as { user: { id: string }; accessToken: string };
 };
 const { user, accessToken } = await signup();
-const COUNT = 1500;
+const COUNT = 1500; const projectId = crypto.randomUUID();
 {
   const { SQL } = await import('bun'); const sql = new SQL(process.env.PG_TEST_URL!);
-  await sql.unsafe(`insert into projects (id, user_id, name, color, position, sync_seq) select 'p1-${user.id.slice(-8)}', '${user.id}', '앱', 'blue', 'a', 1`).catch((e) => console.log(String(e)));
-  await sql.unsafe(`insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, sync_seq) select gen_random_uuid()::text, '${user.id}', 'p1-${user.id.slice(-8)}', 'x', to_char(now() - ((n % 40) || ' days')::interval, 'YYYY-MM-DD'), '09:00', 30, 'todo', 'a' || n, 1 from generate_series(1, ${COUNT}) n`).catch((e) => console.log(String(e)));
-  await sql.unsafe(`update users set sync_seq = 1 where id = '${user.id}'`).catch((e) => console.log(String(e)));
+  await sql.unsafe(`insert into projects (id, user_id, name, color, position, sync_seq) select '${projectId}', '${user.id}', '앱', 'blue', 'a', 1`).catch((e) => console.log(String(e)));
+  await sql.unsafe(`insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, sync_seq) select gen_random_uuid(), '${user.id}', '${projectId}', 'x', to_char(now() - ((n % 40) || ' days')::interval, 'YYYY-MM-DD'), '09:00', 30, 'todo', 'a' || n, 1 from generate_series(1, ${COUNT}) n`).catch((e) => console.log(String(e)));
+  await sql.unsafe(`insert into sync_counters (user_id, seq) values ('${user.id}', 1) on conflict (user_id) do update set seq = 1`).catch((e) => console.log(String(e)));
   await sql.close();
 }
 function open(delayMs: number) {

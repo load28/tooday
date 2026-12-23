@@ -34,6 +34,16 @@ reads) cp tmp99/reads.ts apps/web/tmp-reads.ts; [ "${2:-}" ] && git apply $2
 mut296) git apply --index tmp99/T296.diff && python3 tmp99/mut.py 296 ;;
 mut297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff && python3 tmp99/mut.py 297 ;;
 again) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; for i in 1 2; do round new localhost localhost; done ;;
+slow) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1
+  python3 - <<'P'
+p='scripts/signed-in-screens.test.ts'; s=open(p).read()
+s=s.replace("stdout: 'ignore', stderr: 'inherit' });\n    stops","stdout: 'inherit', stderr: 'inherit' });\n    stops").replace("BFF_PORT: String","BFF_LOG_FORMAT: 'json', BFF_PORT: String")
+s=s.replace("      expect(await callApi('auth.logoutAll', {})).toBe(200);\n      expect(await openAndRead","      console.log('STEP opened', new Date().toISOString());\n      expect(await callApi('auth.logoutAll', {})).toBe(200);\n      console.log('STEP loggedout', new Date().toISOString(), JSON.stringify(await page.read()).slice(0, 300));\n      expect(await openAndRead")
+s=s.replace("test('모든 기기에서 로그아웃하면 다시","test('모든 기기에서 로그아웃하면 다시")
+open(p,'w').write(s)
+P
+  echo "=== 새 테스트 없이"; bun test ./scripts/signed-in-screens.test.ts -t "모든 기기에서 로그아웃하면" 2>&1 | grep -E "^\((pass|fail)|STEP"
+  echo "=== 새 테스트와 함께"; bun test ./scripts/signed-in-screens.test.ts -t "같을 때.*(다른 탭이 계정을|모든 기기에서 로그아웃하면)" 2>&1 | grep -E "^\((pass|fail)|STEP|\"request\"" | tail -60 ;;
 check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
 esac
 exit 0

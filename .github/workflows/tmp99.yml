@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  mut296:
+  slow:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp99/run.sh mut296
-  mut297:
+      - run: bash tmp99/run.sh slow
+  reads:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp99/run.sh mut297
-  again:
+      - run: bash tmp99/run.sh reads
+  readsnew:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -100,4 +100,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp99/run.sh again
+      - run: bash tmp99/run.sh reads tmp99/T298.diff
