@@ -1,0 +1,22 @@
+name: tmp298
+on:
+  push:
+    branches: [claude/project-thread-hzdoi3]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          python3 tmp298/mut.py
+          ./node_modules/.bin/biome check apps/web 2>&1 | tail -30
