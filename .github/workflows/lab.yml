@@ -52,3 +52,28 @@ jobs:
       - *bun
       - *install
       - run: python3 lab/mutate.py redisboot 0 1
+  web0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *bun
+      - *install
+      - run: python3 lab/mutate.py web 0 3
+      - run: python3 lab/mutate.py webmain 0 1
+  web1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *bun
+      - *install
+      - run: python3 lab/mutate.py web 1 3
+  web2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *bun
+      - *install
+      - run: python3 lab/mutate.py web 2 3

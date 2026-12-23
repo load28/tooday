@@ -1,3 +1,4 @@
+F='apps/web/src/entities/task/change-feed.ts'; C='apps/web/src/entities/task/server-cache.ts'
 L='apps/bff/src/platform/db/app-login.ts'; G='apps/bff/src/migrate.ts'; K='scripts/ci/check-app-connection-limit.ts'; I='apps/bff/src/index.ts'
 SUITES={
 'limit':([
@@ -17,4 +18,36 @@ SUITES={
 'redisboot':([
  ('서버를 켠 뒤 server_started 전에 확인',I,"await assertRedisCredentials(config.redisUrl, { logger });\n",''),
 ],'cd apps/bff && bun test src/index.test.ts'),
+'web':([
+ ('도는 중 신호를 덮어쓰기',F,'const { hasMore } = await readPage();\n      if (hasMore) pullAgain = true;','pullAgain ||= (await readPage()).hasMore;'),
+ ('더 있어도 멈추기',F,'if (hasMore) pullAgain = true;',''),
+ ('당길 수 없어도 이어 읽기',F,'while (pullAgain && canPull())','while (pullAgain)'),
+ ('한꺼번에 여러 번 당기기',F,'pulling ??=','pulling ='),
+ ('끝나도 pulling을 남기기',F,'        pulling = undefined;\n',''),
+ ('성공해도 실패를 지우지 않기',F,'      .then(clearFailure)\n',''),
+ ('성공해도 횟수를 남기기',F,'    failures = 0;\n    error.set',"    error.set"),
+ ('성공해도 재시도를 남기기',F,'    clearTimeout(retryTimer);\n    retryTimer = undefined;\n    failures = 0;','    failures = 0;'),
+ ('재시도 여럿 걸기',F,'    if (retryTimer) return;\n',''),
+ ('닫힌 뒤에도 실패 알리기',F,'    if (!canPull()) return;\n    error.set','    error.set'),
+ ('재시도 뒤 타이머를 남기기',F,'    retryTimer = setTimeout(() => {\n      retryTimer = undefined;','    retryTimer = setTimeout(() => {'),
+ ('상한 바꾸기',F,'capMs: 30_000','capMs: 60_000'),
+ ('두 번 구독하기',F,'if (unsubscribe || !canPull()) return;','if (!canPull()) return;'),
+ ('못 당겨도 구독하기',F,'if (unsubscribe || !canPull()) return;','if (unsubscribe) return;'),
+ ('구독하고 당기지 않기',F,'      unsubscribe = subscribe(pullOrRetry);\n      pullOrRetry();','      unsubscribe = subscribe(pullOrRetry);'),
+ ('끊고 다시 잇지 못하기',F,'      unsubscribe = undefined;\n',''),
+ ('끊어도 재시도 남기기',F,'      unsubscribe = undefined;\n      clearFailure();','      unsubscribe = undefined;'),
+ ('직접 부른 실패도 다시 시도하기',F,'    pull,\n','    pull: () => { const p = pull(); p.catch(retryLater); return p; },\n'),
+ ('cache: 읽기 줄 밖에서 당기기',C,'read(() => readPages().finally(refreshOutdatedAggregates))','readPages().finally(refreshOutdatedAggregates)'),
+ ('cache: 실패하면 집계를 미루기',C,'readPages().finally(refreshOutdatedAggregates)','readPages().then(refreshOutdatedAggregates)'),
+ ('cache: 쪽마다 집계 부르기',C,'    cursor = delta.cursor;\n    return','    cursor = delta.cursor;\n    refreshOutdatedAggregates();\n    return'),
+ ('cache: 집계 표시를 남기기',C,'    aggregatesOutdated = false;\n    invalidate','    invalidate'),
+ ('cache: 다시 맞춘 뒤 당기지 않기',C,'return { hasMore: true };','return { hasMore: false };'),
+ ('cache: 원본이 남아도 끊기',C,'if (sourceCount === 0) feed.disconnect();','feed.disconnect();'),
+ ('cache: 원본이 없어도 당기기',C,' && sourceCount > 0,',','),
+ ('cache: 커서 없이 당기기',C,' && cursor !== null',''),
+ ('cache: 끝난 세션에서 당기기',C,'!abort.signal.aborted && cursor','cursor'),
+ ('cache: SSR에서도 잇기',C,'if (options.realtime !== false) feed.connect();','feed.connect();'),
+ ('cache: 끝낼 때 끊지 않기',C,'      feed.disconnect();\n      for','      for'),
+],'cd apps/web && bunx vitest run src/entities/task && bunx tsc --noEmit'),
+'webmain':([],'cp lab/server-cache.main.txt '+C+' && cd apps/web && bunx vitest run src/entities/task/server-cache.test.ts src/entities/task/server-cache-render.test.tsx; r=$?; cd ../.. && git checkout '+C+'; exit $r'),
 }
