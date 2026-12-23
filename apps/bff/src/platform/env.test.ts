@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
+import { loadConfig } from '#bff/platform/config';
 import {
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
-  loadConfig,
-} from '#bff/platform/config';
+} from '#bff/platform/config/limits';
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, nonEmpty, readBooleanFlag, readInteger, readSecret } from '#bff/platform/env';
 import { loadRuntimeConfig } from '#bff/platform/runtime-config';

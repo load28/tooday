@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ConfigError } from '#bff/platform/config';
+import { ConfigError } from '#bff/platform/config-error';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { DEFAULT_IDLE_TIMEOUT_SECONDS, loadRuntimeConfig } from '#bff/platform/runtime-config';
 

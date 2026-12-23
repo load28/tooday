@@ -4,7 +4,7 @@ import { taskInsightsResponseSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import type { AnalyzeTaskPatternsInput } from '#bff/modules/task/insights';
 import { addDays, analyzeTaskPatterns, insightWindows, timeBucketOf, weekdayOf } from '#bff/modules/task/insights';
-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 
 // 오늘 = 2026-07-29(수). 28일 창 = 07-01(수) ~ 07-28(화), 7일 창 = 07-22(수) ~ 07-28(화)
 const TODAY = '2026-07-29';

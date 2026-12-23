@@ -1,18 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  ConfigError,
-  DEFAULT_USER_QUOTAS,
-  DEV_DATABASE_URL,
-  DEV_EMAIL_HASH_SECRET,
-  databaseUrlRequiresTls,
-  loadAppLogin,
-  loadConfig,
-  loadDatabaseUrl,
-  PRODUCTION_ACCESS_COOKIE,
-  PRODUCTION_REFRESH_COOKIE,
-  productionConfigWarnings,
-  redisUrlUsesTls,
-} from '#bff/platform/config';
+import { type BffConfig, loadConfig, productionConfigWarnings } from '#bff/platform/config';
+import { DEV_DATABASE_URL, databaseUrlRequiresTls, loadAppLogin, loadDatabaseUrl } from '#bff/platform/config/database';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+import { redisUrlUsesTls } from '#bff/platform/config/redis';
+import { DEV_EMAIL_HASH_SECRET } from '#bff/platform/config/secrets';
+import { PRODUCTION_ACCESS_COOKIE, PRODUCTION_REFRESH_COOKIE } from '#bff/platform/config/session';
+import { ConfigError } from '#bff/platform/config-error';
 import { LOG_FORMAT_INVALID, loadLogFormat, readLogFormat } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 
@@ -115,6 +108,85 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
     const config = loadConfig({ NODE_ENV: 'development' });
     expect(config.isProduction).toBe(false);
     expect(config.allowedOrigins).toEqual(['http://localhost:3000']);
+  });
+});
+
+describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)', () => {
+  const DEVELOPMENT_DEFAULTS: BffConfig = {
+    isProduction: false,
+    logFormat: 'pretty',
+    logRequests: true,
+    port: 3002,
+    allowedOrigins: ['http://localhost:3000'],
+    trustedProxyHops: 0,
+    bodyLimitBytes: 102_400,
+    databaseUrl: 'postgres://tooday:tooday@127.0.0.1:5432/tooday',
+    pgPoolSize: 10,
+    pgTimeouts: {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+      idleTimeoutMs: 30_000,
+      maxLifetimeSeconds: 1_800,
+    },
+    redisUrl: null,
+    jwtSecret: 'tooday-dev-insecure-jwt-secret-change-me',
+    jwtSecretPrevious: null,
+    emailHashSecret: 'tooday-dev-insecure-email-hash-secret-change-me',
+    accessCookieName: 'tooday_access',
+    refreshCookieName: 'tooday_refresh',
+    cookieSecure: false,
+    accessTtlMs: 900_000,
+    refreshIdleTtlMs: 1_209_600_000,
+    refreshAbsoluteTtlMs: 7_776_000_000,
+    refreshReuseGraceMs: 20_000,
+    sessionCutoffCacheTtlMs: 30_000,
+    rateLimits: {
+      loginIp: { limit: 20, windowMs: 60_000 },
+      loginEmailIp: { limit: 10, windowMs: 900_000 },
+      loginEmail: { limit: 100, windowMs: 900_000 },
+      signupIp: { limit: 5, windowMs: 3_600_000 },
+      refreshIp: { limit: 60, windowMs: 60_000 },
+      reauthUser: { limit: 5, windowMs: 900_000 },
+      trpcUser: { limit: 600, windowMs: 60_000 },
+      trpcAnon: { limit: 300, windowMs: 60_000 },
+    },
+    sseMaxConnectionsPerUser: 5,
+    sseMaxLifetimeMs: 900_000,
+    quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
+    passwordHash: { concurrency: 4, queueLimit: 64 },
+  };
+
+  it('아무것도 설정하지 않으면 개발 기본값 전체가 이것이다', () => {
+    expect(loadConfig({})).toEqual(DEVELOPMENT_DEFAULTS);
+  });
+
+  it('필수값만 넣은 운영 설정은 개발 기본값에서 이것만 다르다', () => {
+    expect(loadConfig(PROD_BASE)).toEqual({
+      ...DEVELOPMENT_DEFAULTS,
+      isProduction: true,
+      logFormat: 'json',
+      allowedOrigins: ['https://tooday.app', 'https://www.tooday.app'],
+      trustedProxyHops: 1,
+      databaseUrl: PROD_BASE.DATABASE_URL,
+      redisUrl: PROD_BASE.REDIS_URL,
+      jwtSecret: PROD_BASE.BFF_JWT_SECRET,
+      emailHashSecret: PROD_BASE.BFF_EMAIL_HASH_SECRET,
+      accessCookieName: '__Host-tooday_at',
+      refreshCookieName: '__Host-tooday_rt',
+      cookieSecure: true,
+    });
+  });
+
+  it('BFF_ALLOWED_ORIGINS는 항목마다 앞뒤 공백을 떼고 빈 항목을 버린다', () => {
+    const { allowedOrigins } = loadConfig({ ...PROD_BASE, BFF_ALLOWED_ORIGINS: ' https://a.example , ,https://b.example, ' });
+    expect(allowedOrigins).toEqual(['https://a.example', 'https://b.example']);
+  });
+
+  it('개발에서는 BFF_REQUIRE_TLS_BACKENDS=true여도 평문 DB·Redis로 기동한다', () => {
+    const config = loadConfig({ BFF_REQUIRE_TLS_BACKENDS: 'true', REDIS_URL: 'redis://127.0.0.1:6379' });
+    expect(config.redisUrl).toBe('redis://127.0.0.1:6379');
   });
 });
 
@@ -358,10 +430,11 @@ describe('전송 암호화 검증 (T052 B)', () => {
       expect(error.message).not.toContain('u:p@');
     });
 
-    it('Redis가 평문이면 기동 실패', () => {
-      const error = loadError({ ...STRICT, REDIS_URL: 'redis://r:6379' });
+    it('Redis가 평문이면 기동 실패(주소는 메시지에 없다)', () => {
+      const error = loadError({ ...STRICT, REDIS_URL: 'redis://:pw@r:6379' });
       expect(error).toBeInstanceOf(ConfigError);
       expect(error.message).toContain('REDIS_URL');
+      expect(error.message).not.toContain('pw@');
     });
 
     it('단일 인스턴스(Redis 없음)는 DB TLS만 보면 된다', () => {

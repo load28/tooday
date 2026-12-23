@@ -14,16 +14,16 @@ import {
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
 } from '#bff/modules/task/adapters/memory';
+import type { BffConfig } from '#bff/platform/config';
 import {
-  type BffConfig,
   DEFAULT_PASSWORD_HASH_LIMITS,
   DEFAULT_RATE_LIMITS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
-  MAX_SESSION_CUTOFF_CACHE_TTL_MS,
   type RateLimitsConfig,
-} from '#bff/platform/config';
+} from '#bff/platform/config/limits';
+import { MAX_SESSION_CUTOFF_CACHE_TTL_MS } from '#bff/platform/config/session';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
