@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..295b382
 --- /dev/null
 +++ b/apps/web/src/entities/task/aggregate-retry.test.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,145 @@
 +import { focusManager, QueryObserver } from '@tanstack/react-query';
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 +import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
@@ -13,7 +13,12 @@ index 0000000..295b382
 +const INPUT = { today: '2026-09-16', days: 7 } as const;
 +const settle = () => vi.advanceTimersByTimeAsync(0);
 +
-+const AGGREGATES = [
++interface Shown {
++  count(): number | undefined;
++  status?(): string;
++}
++
++const AGGREGATES: { name: string; watch(data: TaskServerCache): Shown }[] = [
 +  {
 +    name: '프로젝트 집계',
 +    watch(data: TaskServerCache) {

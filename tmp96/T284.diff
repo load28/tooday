@@ -37,14 +37,15 @@ index 1963900..5d2cca3 100644
  export function withUserSyncSeq<T>(
 diff --git a/apps/bff/src/platform/db/user-write-turns.test.ts b/apps/bff/src/platform/db/user-write-turns.test.ts
 new file mode 100644
-index 0000000..fc2797a
+index 0000000..ca4f167
 --- /dev/null
 +++ b/apps/bff/src/platform/db/user-write-turns.test.ts
-@@ -0,0 +1,97 @@
-+import { describe, expect, it } from 'bun:test';
-+import { sql } from 'kysely';
+@@ -0,0 +1,130 @@
++import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
++import { type Kysely, sql } from 'kysely';
 +import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
 +import { createPostgresDatabase } from '#bff/platform/db/postgres';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
 +import { ownerDatabase, pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
 +import { createUserWriteTurns } from '#bff/platform/db/user-write-turns';
 +import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -101,41 +102,73 @@ index 0000000..fc2797a
 +  });
 +});
 +
++const BUSY = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
++const OTHER = '550e8400-e29b-41d4-a716-446655440000';
++const TASK = { title: '몰린 쓰기', projectId: null, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
++
 +describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
-+  it('업무와 프로젝트를 합쳐 연결 하나만 쥐어, 다른 사용자가 읽고 쓴다', async () => {
-+    const setup = await testDatabase();
-+    for (const id of ['busy', 'other']) {
-+      await setup
++  const pools: Kysely<DatabaseSchema>[] = [];
++
++  function openPod() {
++    const db = createPostgresDatabase({
++      url: pgAppTestUrl,
++      poolSize: 2,
++      timeouts: {
++        statementTimeoutMs: 10_000,
++        idleInTransactionTimeoutMs: 10_000,
++        connectTimeoutMs: 1_000,
++        queryResponseTimeoutMs: 30_000,
++      },
++      logger: silentLogger,
++    });
++    pools.push(db);
++    return { tasks: new SqlTaskStore(db), projects: new SqlProjectStore(db) };
++  }
++
++  beforeEach(async () => {
++    const db = await testDatabase();
++    for (const id of [BUSY, OTHER]) {
++      await db
 +        .insertInto('users')
 +        .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
 +        .execute();
 +    }
-+    const db = createPostgresDatabase({
-+      url: pgAppTestUrl,
-+      poolSize: 2,
-+      timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 1_000, queryResponseTimeoutMs: 30_000 },
-+      logger: silentLogger,
-+    });
-+    const tasks = new SqlTaskStore(db);
-+    const projects = new SqlProjectStore(db);
-+    const input = { title: '몰린 쓰기', projectId: null, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
++  });
++  afterEach(async () => {
++    await Promise.all(pools.splice(0).map((db) => db.destroy()));
++  });
++
++  async function whileBusyIsLocked(run: (owner: Kysely<DatabaseSchema>) => Promise<void>) {
 +    const owner = await ownerDatabase();
-+    const elsewhere = await owner.startTransaction().execute();
-+    try {
-+      await sql`select pg_advisory_xact_lock(hashtext('busy'))`.execute(elsewhere);
-+      const crowd = [
-+        ...Array.from({ length: 5 }, () => tasks.create({ ...input, userId: 'busy' })),
-+        ...Array.from({ length: 5 }, () => projects.create({ userId: 'busy', name: '몰린 쓰기', color: 'blue' })),
++    await owner.transaction().execute(async (elsewhere) => {
++      await sql`select pg_advisory_xact_lock(hashtext(${BUSY}))`.execute(elsewhere);
++      await run(owner);
++    });
++  }
++
++  it('업무와 프로젝트를 합쳐 연결 하나만 쥐어, 다른 사용자가 읽고 쓴다', async () => {
++    const { tasks, projects } = openPod();
++    let crowd: Promise<unknown>[] = [];
++    await whileBusyIsLocked(async (owner) => {
++      crowd = [
++        ...Array.from({ length: 5 }, () => tasks.create({ ...TASK, userId: BUSY })),
++        ...Array.from({ length: 5 }, () => projects.create({ userId: BUSY, name: '몰린 쓰기', color: 'blue' })),
 +      ];
 +      await waitForLockWaiters(owner, 1);
-+      const created = await tasks.create({ ...input, userId: 'other' });
-+      expect(await tasks.findById({ userId: 'other', id: created.id })).toEqual(created);
-+      await elsewhere.commit().execute();
-+      expect(await Promise.all(crowd)).toHaveLength(10);
-+    } finally {
-+      if (!elsewhere.isCommitted) await elsewhere.rollback().execute();
-+      await db.destroy();
-+    }
++      const created = await tasks.create({ ...TASK, userId: OTHER });
++      expect(await tasks.findById({ userId: OTHER, id: created.id })).toEqual(created);
++    });
++    expect(await Promise.all(crowd)).toHaveLength(10);
++  });
++
++  it('Pod가 둘이면 둘 다 DB 잠금을 기다린다', async () => {
++    const pods = [openPod(), openPod()];
++    let writes: Promise<unknown>[] = [];
++    await whileBusyIsLocked(async (owner) => {
++      writes = pods.map(({ tasks }) => tasks.create({ ...TASK, userId: BUSY }));
++      await waitForLockWaiters(owner, 2);
++    });
++    expect(await Promise.all(writes)).toHaveLength(2);
 +  });
 +});
 diff --git a/apps/bff/src/platform/db/user-write-turns.ts b/apps/bff/src/platform/db/user-write-turns.ts
