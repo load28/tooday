@@ -1,0 +1,1141 @@
+diff --git a/apps/bff/src/modules/task/adapters/sql.ts b/apps/bff/src/modules/task/adapters/sql.ts
+index 1d770e3..437c87c 100644
+--- a/apps/bff/src/modules/task/adapters/sql.ts
++++ b/apps/bff/src/modules/task/adapters/sql.ts
+@@ -1,530 +1,4 @@
+-import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
+-import type { Kysely, NotNull, RawBuilder, Transaction, Updateable } from 'kysely';
+-import { sql } from 'kysely';
+-import { assertReplayable } from '#bff/modules/task/create-replay';
+-import type {
+-  ChangeWindow,
+-  CreateProjectInput,
+-  CreateTaskInput,
+-  ListChangesInput,
+-  ListOverdueInput,
+-  ListTasksByProjectInput,
+-  ListTasksForInsightsInput,
+-  ListTasksRangeInput,
+-  OverdueTasks,
+-  ProjectStore,
+-  ProjectTaskCounts,
+-  PruneTombstonesInput,
+-  PruneTombstonesResult,
+-  TaskRefInput,
+-  TaskStore,
+-  TaskSyncReader,
+-  TombstonePruner,
+-  UpdateTaskInput,
+-} from '#bff/modules/task/ports';
+-import type { RequestDatabase } from '#bff/platform/db/postgres';
+-import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
+-import {
+-  currentSyncSeq,
+-  isSyncCursorExpired,
+-  prunedSyncSeq,
+-  syncPageEnd,
+-  withUserSyncLock,
+-  withUserSyncSeq,
+-} from '#bff/platform/db/sync';
+-import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+-import { newId } from '#bff/platform/ids';
+-import { orderKeyAfter } from '#bff/platform/ordering';
+-
+-/**
+- * 사용자별 쿼터 검사(T051 C). withUserSyncLock의 유저 advisory lock 안에서 호출되므로
+- * 같은 유저의 동시 생성이 검사와 삽입 사이에 끼어들 수 없다 — 경합으로 상한을 넘지 않는다.
+- */
+-async function assertBelowQuota(
+-  trx: Transaction<DatabaseSchema>,
+-  table: 'tasks' | 'projects',
+-  userId: string,
+-  quota: number,
+-): Promise<void> {
+-  const { count } = await trx
+-    .selectFrom(table)
+-    .select((eb) => eb.fn.countAll().as('count'))
+-    .where('user_id', '=', userId)
+-    .where('deleted_at', 'is', null)
+-    .executeTakeFirstOrThrow();
+-  if (Number(count) >= quota) {
+-    throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
+-  }
+-}
+-
+-async function lastPosition(
+-  trx: Transaction<DatabaseSchema>,
+-  table: 'tasks' | 'projects',
+-  userId: string,
+-): Promise<string | null> {
+-  const last = await trx
+-    .selectFrom(table)
+-    .select('position')
+-    .where('user_id', '=', userId)
+-    .orderBy('position', 'desc')
+-    .limit(1)
+-    .executeTakeFirst();
+-  return last?.position ?? null;
+-}
+-
+-const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
+-const TASK_CHANGE_COLUMNS = [...TASK_COLUMNS, 'sync_seq', 'deleted_at'] as const;
+-
+-interface TaskRow {
+-  id: string;
+-  project_id: string | null;
+-  title: string;
+-  date: string;
+-  start_at: string;
+-  duration_min: number;
+-  status: Task['status'];
+-  version: number;
+-}
+-
+-const TASK_PATCH_COLUMNS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Updateable<TasksTable> } = {
+-  title: ({ title }) => (title === undefined ? {} : { title }),
+-  projectId: ({ projectId }) => (projectId === undefined ? {} : { project_id: projectId }),
+-  date: ({ date }) => (date === undefined ? {} : { date }),
+-  startAt: ({ startAt }) => (startAt === undefined ? {} : { start_at: startAt }),
+-  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { duration_min: durationMin }),
+-  status: ({ status }) => (status === undefined ? {} : { status }),
+-};
+-
+-function toTaskColumns(patch: TaskPatch): Updateable<TasksTable> {
+-  return Object.values(TASK_PATCH_COLUMNS).reduce<Updateable<TasksTable>>(
+-    (columns, toColumns) => Object.assign(columns, toColumns(patch)),
+-    {},
+-  );
+-}
+-
+-function toTask(row: TaskRow): Task {
+-  return {
+-    id: row.id,
+-    projectId: row.project_id,
+-    title: row.title,
+-    date: row.date,
+-    startAt: row.start_at,
+-    durationMin: row.duration_min,
+-    status: row.status,
+-    version: row.version,
+-  };
+-}
+-
+-function toTaskChange(row: TaskRow & { sync_seq: number; deleted_at: Date | null }): TaskChange {
+-  return { ...toTask(row), syncSeq: row.sync_seq, deleted: row.deleted_at !== null };
+-}
+-
+-class SqlProjectReader {
+-  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
+-
+-  async listByUser(userId: string): Promise<Project[]> {
+-    return this.db
+-      .selectFrom('projects')
+-      .select(['id', 'name', 'color'])
+-      .where('user_id', '=', userId)
+-      .where('deleted_at', 'is', null)
+-      .orderBy('position')
+-      .orderBy('id')
+-      .execute();
+-  }
+-
+-  async findById({ userId, id }: { userId: string; id: string }): Promise<Project | null> {
+-    const row = await this.db
+-      .selectFrom('projects')
+-      .select(['id', 'name', 'color'])
+-      .where('user_id', '=', userId)
+-      .where('id', '=', id)
+-      .where('deleted_at', 'is', null)
+-      .executeTakeFirst();
+-    return row ?? null;
+-  }
+-
+-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
+-    const rows = await this.db
+-      .selectFrom('projects')
+-      .select(['id', 'name', 'color', 'sync_seq', 'deleted_at'])
+-      .where('user_id', '=', userId)
+-      .where('sync_seq', '>', cursor)
+-      .where('sync_seq', '<=', upTo)
+-      .orderBy('sync_seq')
+-      .execute();
+-    return rows.map((row) => ({
+-      id: row.id,
+-      name: row.name,
+-      color: row.color,
+-      syncSeq: row.sync_seq,
+-      deleted: row.deleted_at !== null,
+-    }));
+-  }
+-}
+-
+-export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
+-  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C) */
+-  constructor(
+-    protected override readonly db: RequestDatabase,
+-    private readonly quota: number,
+-  ) {
+-    super(db);
+-  }
+-
+-  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
+-    return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
+-      // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+-      if (id !== undefined) {
+-        const existing = await trx
+-          .selectFrom('projects')
+-          .select(['id', 'name', 'color', 'user_id', 'sync_seq', 'deleted_at'])
+-          .where('id', '=', id)
+-          .executeTakeFirst();
+-        if (existing) {
+-          assertReplayable(
+-            { userId: existing.user_id, deleted: existing.deleted_at !== null },
+-            { userId, notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND },
+-          );
+-          return { project: { id: existing.id, name: existing.name, color: existing.color }, syncSeq: existing.sync_seq };
+-        }
+-      }
+-      await assertBelowQuota(trx, 'projects', userId, this.quota);
+-      const last = await lastPosition(trx, 'projects', userId);
+-      const seq = await issueSeq();
+-      const project: Project = { id: id ?? newId(), name, color };
+-      const inserted = await trx
+-        .insertInto('projects')
+-        .values({
+-          ...project,
+-          user_id: userId,
+-          position: orderKeyAfter(last),
+-          sync_seq: seq,
+-          deleted_at: null,
+-        })
+-        .onConflict((conflict) => conflict.column('id').doNothing())
+-        .returning('id')
+-        .executeTakeFirst();
+-      if (!inserted) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+-      return { project, syncSeq: seq };
+-    });
+-  }
+-}
+-
+-export class SqlTaskReader {
+-  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
+-
+-  async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
+-    const rows = await this.db
+-      .selectFrom('tasks')
+-      .select(TASK_COLUMNS)
+-      .where('user_id', '=', userId)
+-      .where('deleted_at', 'is', null)
+-      .where('date', '>=', from)
+-      .where('date', '<=', to)
+-      .orderBy('date')
+-      .orderBy('start_at')
+-      .execute();
+-    return rows.map(toTask);
+-  }
+-
+-  async findById({ userId, id }: TaskRefInput): Promise<Task | null> {
+-    const row = await this.db
+-      .selectFrom('tasks')
+-      .select(TASK_COLUMNS)
+-      .where('user_id', '=', userId)
+-      .where('id', '=', id)
+-      .where('deleted_at', 'is', null)
+-      .executeTakeFirst();
+-    return row ? toTask(row) : null;
+-  }
+-
+-  async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
+-    const rows = await this.db
+-      .selectFrom('tasks')
+-      .select(TASK_COLUMNS)
+-      .where('user_id', '=', userId)
+-      .where('project_id', '=', projectId)
+-      .where('deleted_at', 'is', null)
+-      .orderBy('date')
+-      .orderBy('start_at')
+-      .execute();
+-    return rows.map(toTask);
+-  }
+-
+-  async countsByProject(userId: string): Promise<ProjectTaskCounts[]> {
+-    const rows = await this.db
+-      .selectFrom('tasks')
+-      .select((eb) => [
+-        'project_id',
+-        eb.fn.countAll().as('total'),
+-        // COUNT은 NULL을 세지 않으므로 done 행만 1로 남겨 센다
+-        eb.fn.count(eb.case().when('status', '=', 'done').then(eb.val(1)).end()).as('done'),
+-      ])
+-      .where('user_id', '=', userId)
+-      .where('deleted_at', 'is', null)
+-      .where('project_id', 'is not', null)
+-      .groupBy('project_id')
+-      .$narrowType<{ project_id: NotNull }>()
+-      .execute();
+-    // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
+-    return rows.map((row) => ({
+-      projectId: row.project_id,
+-      total: Number(row.total),
+-      done: Number(row.done),
+-    }));
+-  }
+-
+-  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
+-    return this.listRange({ userId, from, to });
+-  }
+-
+-  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+-    const rows = await this.db
+-      .selectFrom('tasks')
+-      .select(TASK_COLUMNS)
+-      .select((eb) => eb.fn.countAll().over().as('count'))
+-      .where('user_id', '=', userId)
+-      .where('deleted_at', 'is', null)
+-      .where('date', '<', before)
+-      .where('status', '!=', 'done')
+-      .orderBy('date')
+-      .orderBy('start_at')
+-      .orderBy('id')
+-      .limit(limit)
+-      .execute();
+-    // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
+-    return { tasks: rows.map(toTask), count: Number(rows[0]?.count ?? 0) };
+-  }
+-
+-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
+-    const rows = await this.db
+-      .selectFrom('tasks')
+-      .select(TASK_CHANGE_COLUMNS)
+-      .where('user_id', '=', userId)
+-      .where('sync_seq', '>', cursor)
+-      .where('sync_seq', '<=', upTo)
+-      .orderBy('sync_seq')
+-      .execute();
+-    return rows.map(toTaskChange);
+-  }
+-
+-  async syncCursor(userId: string): Promise<number> {
+-    return currentSyncSeq(this.db, userId);
+-  }
+-}
+-
+-export class SqlTaskStore extends SqlTaskReader implements TaskStore {
+-  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C) */
+-  constructor(
+-    protected override readonly db: RequestDatabase,
+-    private readonly quota: number,
+-  ) {
+-    super(db);
+-  }
+-
+-  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+-    return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
+-      // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+-      if (id !== undefined) {
+-        const existing = await trx
+-          .selectFrom('tasks')
+-          .select([...TASK_COLUMNS, 'user_id', 'deleted_at'])
+-          .where('id', '=', id)
+-          .executeTakeFirst();
+-        if (existing) {
+-          assertReplayable(
+-            { userId: existing.user_id, deleted: existing.deleted_at !== null },
+-            { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND },
+-          );
+-          return toTask(existing);
+-        }
+-      }
+-      await assertBelowQuota(trx, 'tasks', userId, this.quota);
+-      const last = await lastPosition(trx, 'tasks', userId);
+-      const seq = await issueSeq();
+-      const row = await trx
+-        .insertInto('tasks')
+-        .values({
+-          id: id ?? newId(),
+-          user_id: userId,
+-          project_id: projectId,
+-          title,
+-          date,
+-          start_at: startAt,
+-          duration_min: durationMin,
+-          status: 'todo',
+-          position: orderKeyAfter(last),
+-          sync_seq: seq,
+-          deleted_at: null,
+-        })
+-        .onConflict((conflict) => conflict.column('id').doNothing())
+-        .returning(TASK_COLUMNS)
+-        .executeTakeFirst();
+-      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+-      return toTask(row);
+-    });
+-  }
+-
+-  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
+-    return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+-      const now = new Date();
+-      const row = await trx
+-        .updateTable('tasks')
+-        .set((eb) => ({
+-          ...toTaskColumns(patch),
+-          version: eb('version', '+', 1),
+-          updated_at: now,
+-          sync_seq: seq,
+-        }))
+-        .where('user_id', '=', userId)
+-        .where('id', '=', id)
+-        .where('deleted_at', 'is', null)
+-        .returning(TASK_COLUMNS)
+-        .executeTakeFirst();
+-      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+-      return toTask(row);
+-    });
+-  }
+-
+-  async remove({ userId, id }: TaskRefInput): Promise<void> {
+-    return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+-      const now = new Date();
+-      const row = await trx
+-        .updateTable('tasks')
+-        .set((eb) => ({ deleted_at: now, updated_at: now, sync_seq: seq, version: eb('version', '+', 1) }))
+-        .where('user_id', '=', userId)
+-        .where('id', '=', id)
+-        .where('deleted_at', 'is', null)
+-        .returning('id')
+-        .executeTakeFirst();
+-      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+-    });
+-  }
+-}
+-
+-async function nextChangeSeqs(
+-  trx: Transaction<DatabaseSchema>,
+-  { userId, cursor, count }: { userId: string; cursor: number; count: number },
+-): Promise<number[]> {
+-  const seqsAfter = (table: 'tasks' | 'projects') =>
+-    trx
+-      .selectFrom(table)
+-      .select('sync_seq')
+-      .distinct()
+-      .where('user_id', '=', userId)
+-      .where('sync_seq', '>', cursor)
+-      .orderBy('sync_seq')
+-      .limit(count)
+-      .execute();
+-  const rows = [...(await seqsAfter('tasks')), ...(await seqsAfter('projects'))];
+-  return rows.map((row) => row.sync_seq);
+-}
+-
+-/** 커서가 데이터보다 앞서는 것을 막기 위해 하나의 REPEATABLE READ 연결을 사용한다. */
+-export class SqlTaskSyncReader implements TaskSyncReader {
+-  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+-
+-  private inOneSnapshot<T>(read: (trx: Transaction<DatabaseSchema>) => Promise<T>): Promise<T> {
+-    return this.db.transaction().setIsolationLevel('repeatable read').execute(read);
+-  }
+-
+-  snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
+-    return this.inOneSnapshot(async (trx) => {
+-      const store = new SqlTaskReader(trx);
+-      let tasks: Task[] = [];
+-      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
+-      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
+-      if (scope.kind === 'task') {
+-        const task = await store.findById({ userId, id: scope.id });
+-        if (task) tasks = [task];
+-      }
+-      const projects = await new SqlProjectReader(trx).listByUser(userId);
+-      const cursor = await currentSyncSeq(trx, userId);
+-      return { tasks, projects, cursor };
+-    });
+-  }
+-
+-  range(input: ListTasksRangeInput) {
+-    return this.inOneSnapshot(async (trx) => {
+-      const tasks = await new SqlTaskReader(trx).listRange(input);
+-      const projects = await new SqlProjectReader(trx).listByUser(input.userId);
+-      const cursor = await currentSyncSeq(trx, input.userId);
+-      return { tasks, projects, cursor };
+-    });
+-  }
+-
+-  changes({ userId, cursor, limit }: ListChangesInput) {
+-    return this.inOneSnapshot(async (trx) => {
+-      // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
+-      const prunedSeq = await prunedSyncSeq(trx, userId);
+-      if (isSyncCursorExpired(cursor, prunedSeq)) {
+-        throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+-      }
+-      const pageStart = Math.max(cursor, prunedSeq);
+-      const pageEnd =
+-        limit === undefined
+-          ? undefined
+-          : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
+-      const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
+-      const tasks = await new SqlTaskReader(trx).changesSince(window);
+-      const projects = await new SqlProjectReader(trx).changesSince(window);
+-      return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
+-    });
+-  }
+-}
+-
+-/**
+- * tombstone 정리 (T052 C). 테이블별 한 트랜잭션에서
+- * 1) deletedBefore 이전 tombstone을 최대 limit개 고르고(SKIP LOCKED — 여러 인스턴스가 같이 돌아도 겹치지 않음)
+- * 2) 하드 삭제하고 3) 사용자별 최대 seq로 users.sync_pruned_seq를 올린다(GREATEST — 뒤로 가지 않음).
+- *
+- * 프로젝트는 살아 있는 태스크가 참조하지 않는 것만 지운다 — FK(on delete set null)가 seq 증가 없이
+- * 태스크의 project_id를 바꾸면 델타에 실리지 않는 변경이 생기기 때문이다.
+- */
+-export class SqlTombstonePruner implements TombstonePruner {
+-  constructor(private readonly db: Kysely<DatabaseSchema>) {}
+-
+-  async pruneTombstones({ deletedBefore, limit }: PruneTombstonesInput): Promise<PruneTombstonesResult> {
+-    const tasks = await this.removeVictims(
+-      'tasks',
+-      sql`
+-        select id from tasks
+-        where deleted_at is not null and deleted_at < ${deletedBefore}
+-        order by deleted_at
+-        limit ${limit}
+-        for update skip locked
+-      `,
+-    );
+-    const projects = await this.removeVictims(
+-      'projects',
+-      sql`
+-        select p.id from projects p
+-        where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
+-          and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
+-        order by p.deleted_at
+-        limit ${limit}
+-        for update of p skip locked
+-      `,
+-    );
+-    return { tasks, projects };
+-  }
+-
+-  private removeVictims(table: 'tasks' | 'projects', victims: RawBuilder<unknown>): Promise<number> {
+-    return this.db.transaction().execute(async (trx) => {
+-      const { rows } = await sql<{ count: number }>`
+-        with victims as (${victims}), removed as (
+-          delete from ${sql.table(table)} r using victims v where r.id = v.id
+-          returning r.user_id, r.sync_seq
+-        ), bumped as (
+-          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
+-          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
+-          where u.id = m.user_id
+-          returning u.id
+-        )
+-        select count(*)::int as count from removed
+-      `.execute(trx);
+-      return rows[0]?.count ?? 0;
+-    });
+-  }
+-}
++export { SqlProjectStore } from '#bff/modules/task/adapters/sql/projects';
++export { SqlTaskSyncReader } from '#bff/modules/task/adapters/sql/sync-reader';
++export { SqlTaskReader, SqlTaskStore } from '#bff/modules/task/adapters/sql/tasks';
++export { SqlTombstonePruner } from '#bff/modules/task/adapters/sql/tombstones';
+diff --git a/apps/bff/src/modules/task/adapters/sql/create-row.ts b/apps/bff/src/modules/task/adapters/sql/create-row.ts
+new file mode 100644
+index 0000000..6283e8c
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/create-row.ts
+@@ -0,0 +1,86 @@
++import type { Transaction } from 'kysely';
++import { assertReplayable } from '#bff/modules/task/create-replay';
++import type { RequestDatabase } from '#bff/platform/db/postgres';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
++import { withUserSyncLock } from '#bff/platform/db/sync';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++import { newId } from '#bff/platform/ids';
++import { orderKeyAfter } from '#bff/platform/ordering';
++
++/**
++ * 사용자별 쿼터 검사(T051 C). withUserSyncLock의 유저 advisory lock 안에서 호출되므로
++ * 같은 유저의 동시 생성이 검사와 삽입 사이에 끼어들 수 없다 — 경합으로 상한을 넘지 않는다.
++ */
++async function assertBelowQuota(
++  trx: Transaction<DatabaseSchema>,
++  table: 'tasks' | 'projects',
++  userId: string,
++  quota: number,
++): Promise<void> {
++  const { count } = await trx
++    .selectFrom(table)
++    .select((eb) => eb.fn.countAll().as('count'))
++    .where('user_id', '=', userId)
++    .where('deleted_at', 'is', null)
++    .executeTakeFirstOrThrow();
++  if (Number(count) >= quota) {
++    throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
++  }
++}
++
++async function lastPosition(
++  trx: Transaction<DatabaseSchema>,
++  table: 'tasks' | 'projects',
++  userId: string,
++): Promise<string | null> {
++  const last = await trx
++    .selectFrom(table)
++    .select('position')
++    .where('user_id', '=', userId)
++    .orderBy('position', 'desc')
++    .limit(1)
++    .executeTakeFirst();
++  return last?.position ?? null;
++}
++
++interface NewRowColumns {
++  user_id: string;
++  position: string;
++  sync_seq: number;
++  deleted_at: null;
++}
++
++interface CreateRowInput<Row> {
++  table: 'tasks' | 'projects';
++  notFound: Parameters<typeof assertReplayable>[1]['notFound'];
++  userId: string;
++  id: string | undefined;
++  quota: number;
++  find(trx: Transaction<DatabaseSchema>, id: string): Promise<(Row & { user_id: string; deleted_at: Date | null }) | undefined>;
++  insert(trx: Transaction<DatabaseSchema>, columns: NewRowColumns & { id: string }): Promise<Row | undefined>;
++}
++
++export function createRow<Row>(
++  db: RequestDatabase,
++  { table, notFound, userId, id, quota, find, insert }: CreateRowInput<Row>,
++): Promise<Row> {
++  return withUserSyncLock(db, userId, async (trx, issueSeq) => {
++    // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
++    const existing = id === undefined ? undefined : await find(trx, id);
++    if (existing) {
++      assertReplayable({ userId: existing.user_id, deleted: existing.deleted_at !== null }, { userId, notFound });
++      return existing;
++    }
++    await assertBelowQuota(trx, table, userId, quota);
++    const position = orderKeyAfter(await lastPosition(trx, table, userId));
++    const inserted = await insert(trx, {
++      id: id ?? newId(),
++      user_id: userId,
++      position,
++      sync_seq: await issueSeq(),
++      deleted_at: null,
++    });
++    if (!inserted) throw new DomainError(notFound);
++    return inserted;
++  });
++}
+diff --git a/apps/bff/src/modules/task/adapters/sql/projects.ts b/apps/bff/src/modules/task/adapters/sql/projects.ts
+new file mode 100644
+index 0000000..71934fc
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/projects.ts
+@@ -0,0 +1,87 @@
++import type { Project, ProjectChange } from '@tooday/shared';
++import type { Kysely } from 'kysely';
++import { createRow } from '#bff/modules/task/adapters/sql/create-row';
++import type { ChangeWindow, CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
++import type { RequestDatabase } from '#bff/platform/db/postgres';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
++import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
++
++const PROJECT_COLUMNS = ['id', 'name', 'color'] as const;
++
++export class SqlProjectReader {
++  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
++
++  async listByUser(userId: string): Promise<Project[]> {
++    return this.db
++      .selectFrom('projects')
++      .select(PROJECT_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('deleted_at', 'is', null)
++      .orderBy('position')
++      .orderBy('id')
++      .execute();
++  }
++
++  async findById({ userId, id }: { userId: string; id: string }): Promise<Project | null> {
++    const row = await this.db
++      .selectFrom('projects')
++      .select(PROJECT_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('id', '=', id)
++      .where('deleted_at', 'is', null)
++      .executeTakeFirst();
++    return row ?? null;
++  }
++
++  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
++    const rows = await this.db
++      .selectFrom('projects')
++      .select([...PROJECT_COLUMNS, 'sync_seq', 'deleted_at'])
++      .where('user_id', '=', userId)
++      .where('sync_seq', '>', cursor)
++      .where('sync_seq', '<=', upTo)
++      .orderBy('sync_seq')
++      .execute();
++    return rows.map((row) => ({
++      id: row.id,
++      name: row.name,
++      color: row.color,
++      syncSeq: row.sync_seq,
++      deleted: row.deleted_at !== null,
++    }));
++  }
++}
++
++export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
++  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C) */
++  constructor(
++    protected override readonly db: RequestDatabase,
++    private readonly quota: number,
++  ) {
++    super(db);
++  }
++
++  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
++    const { sync_seq, ...row } = await createRow(this.db, {
++      table: 'projects',
++      notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND,
++      userId,
++      id,
++      quota: this.quota,
++      find: (trx, existingId) =>
++        trx
++          .selectFrom('projects')
++          .select([...PROJECT_COLUMNS, 'user_id', 'sync_seq', 'deleted_at'])
++          .where('id', '=', existingId)
++          .executeTakeFirst(),
++      insert: (trx, columns) =>
++        trx
++          .insertInto('projects')
++          .values({ ...columns, name, color })
++          .onConflict((conflict) => conflict.column('id').doNothing())
++          .returning([...PROJECT_COLUMNS, 'sync_seq'])
++          .executeTakeFirst(),
++    });
++    return { project: { id: row.id, name: row.name, color: row.color }, syncSeq: sync_seq };
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
+new file mode 100644
+index 0000000..00d5e9c
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
+@@ -0,0 +1,79 @@
++import type { Task, TaskScope } from '@tooday/shared';
++import type { Kysely, Transaction } from 'kysely';
++import { SqlProjectReader } from '#bff/modules/task/adapters/sql/projects';
++import { SqlTaskReader } from '#bff/modules/task/adapters/sql/tasks';
++import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
++import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, syncPageEnd } from '#bff/platform/db/sync';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++
++async function nextChangeSeqs(
++  trx: Transaction<DatabaseSchema>,
++  { userId, cursor, count }: { userId: string; cursor: number; count: number },
++): Promise<number[]> {
++  const seqsAfter = (table: 'tasks' | 'projects') =>
++    trx
++      .selectFrom(table)
++      .select('sync_seq')
++      .distinct()
++      .where('user_id', '=', userId)
++      .where('sync_seq', '>', cursor)
++      .orderBy('sync_seq')
++      .limit(count)
++      .execute();
++  const rows = [...(await seqsAfter('tasks')), ...(await seqsAfter('projects'))];
++  return rows.map((row) => row.sync_seq);
++}
++
++/** 커서가 데이터보다 앞서는 것을 막기 위해 하나의 REPEATABLE READ 연결을 사용한다. */
++export class SqlTaskSyncReader implements TaskSyncReader {
++  constructor(private readonly db: Kysely<DatabaseSchema>) {}
++
++  private inOneSnapshot<T>(read: (trx: Transaction<DatabaseSchema>) => Promise<T>): Promise<T> {
++    return this.db.transaction().setIsolationLevel('repeatable read').execute(read);
++  }
++
++  snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
++    return this.inOneSnapshot(async (trx) => {
++      const store = new SqlTaskReader(trx);
++      let tasks: Task[] = [];
++      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
++      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
++      if (scope.kind === 'task') {
++        const task = await store.findById({ userId, id: scope.id });
++        if (task) tasks = [task];
++      }
++      const projects = await new SqlProjectReader(trx).listByUser(userId);
++      const cursor = await currentSyncSeq(trx, userId);
++      return { tasks, projects, cursor };
++    });
++  }
++
++  range(input: ListTasksRangeInput) {
++    return this.inOneSnapshot(async (trx) => {
++      const tasks = await new SqlTaskReader(trx).listRange(input);
++      const projects = await new SqlProjectReader(trx).listByUser(input.userId);
++      const cursor = await currentSyncSeq(trx, input.userId);
++      return { tasks, projects, cursor };
++    });
++  }
++
++  changes({ userId, cursor, limit }: ListChangesInput) {
++    return this.inOneSnapshot(async (trx) => {
++      // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
++      const prunedSeq = await prunedSyncSeq(trx, userId);
++      if (isSyncCursorExpired(cursor, prunedSeq)) {
++        throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
++      }
++      const pageStart = Math.max(cursor, prunedSeq);
++      const pageEnd =
++        limit === undefined
++          ? undefined
++          : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
++      const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
++      const tasks = await new SqlTaskReader(trx).changesSince(window);
++      const projects = await new SqlProjectReader(trx).changesSince(window);
++      return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
++    });
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.ts b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+new file mode 100644
+index 0000000..67b6c24
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+@@ -0,0 +1,248 @@
++import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
++import type { Kysely, NotNull, Updateable } from 'kysely';
++import { createRow } from '#bff/modules/task/adapters/sql/create-row';
++import type {
++  ChangeWindow,
++  CreateTaskInput,
++  ListOverdueInput,
++  ListTasksByProjectInput,
++  ListTasksForInsightsInput,
++  ListTasksRangeInput,
++  OverdueTasks,
++  ProjectTaskCounts,
++  TaskRefInput,
++  TaskStore,
++  UpdateTaskInput,
++} from '#bff/modules/task/ports';
++import type { RequestDatabase } from '#bff/platform/db/postgres';
++import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
++import { currentSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++
++const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
++const TASK_CHANGE_COLUMNS = [...TASK_COLUMNS, 'sync_seq', 'deleted_at'] as const;
++
++interface TaskRow {
++  id: string;
++  project_id: string | null;
++  title: string;
++  date: string;
++  start_at: string;
++  duration_min: number;
++  status: Task['status'];
++  version: number;
++}
++
++const TASK_PATCH_COLUMNS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Updateable<TasksTable> } = {
++  title: ({ title }) => (title === undefined ? {} : { title }),
++  projectId: ({ projectId }) => (projectId === undefined ? {} : { project_id: projectId }),
++  date: ({ date }) => (date === undefined ? {} : { date }),
++  startAt: ({ startAt }) => (startAt === undefined ? {} : { start_at: startAt }),
++  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { duration_min: durationMin }),
++  status: ({ status }) => (status === undefined ? {} : { status }),
++};
++
++function toTaskColumns(patch: TaskPatch): Updateable<TasksTable> {
++  return Object.values(TASK_PATCH_COLUMNS).reduce<Updateable<TasksTable>>(
++    (columns, toColumns) => Object.assign(columns, toColumns(patch)),
++    {},
++  );
++}
++
++function toTask(row: TaskRow): Task {
++  return {
++    id: row.id,
++    projectId: row.project_id,
++    title: row.title,
++    date: row.date,
++    startAt: row.start_at,
++    durationMin: row.duration_min,
++    status: row.status,
++    version: row.version,
++  };
++}
++
++function toTaskChange(row: TaskRow & { sync_seq: number; deleted_at: Date | null }): TaskChange {
++  return { ...toTask(row), syncSeq: row.sync_seq, deleted: row.deleted_at !== null };
++}
++
++export class SqlTaskReader {
++  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
++
++  async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
++    const rows = await this.db
++      .selectFrom('tasks')
++      .select(TASK_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('deleted_at', 'is', null)
++      .where('date', '>=', from)
++      .where('date', '<=', to)
++      .orderBy('date')
++      .orderBy('start_at')
++      .execute();
++    return rows.map(toTask);
++  }
++
++  async findById({ userId, id }: TaskRefInput): Promise<Task | null> {
++    const row = await this.db
++      .selectFrom('tasks')
++      .select(TASK_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('id', '=', id)
++      .where('deleted_at', 'is', null)
++      .executeTakeFirst();
++    return row ? toTask(row) : null;
++  }
++
++  async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
++    const rows = await this.db
++      .selectFrom('tasks')
++      .select(TASK_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('project_id', '=', projectId)
++      .where('deleted_at', 'is', null)
++      .orderBy('date')
++      .orderBy('start_at')
++      .execute();
++    return rows.map(toTask);
++  }
++
++  async countsByProject(userId: string): Promise<ProjectTaskCounts[]> {
++    const rows = await this.db
++      .selectFrom('tasks')
++      .select((eb) => [
++        'project_id',
++        eb.fn.countAll().as('total'),
++        // COUNT은 NULL을 세지 않으므로 done 행만 1로 남겨 센다
++        eb.fn.count(eb.case().when('status', '=', 'done').then(eb.val(1)).end()).as('done'),
++      ])
++      .where('user_id', '=', userId)
++      .where('deleted_at', 'is', null)
++      .where('project_id', 'is not', null)
++      .groupBy('project_id')
++      .$narrowType<{ project_id: NotNull }>()
++      .execute();
++    // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
++    return rows.map((row) => ({
++      projectId: row.project_id,
++      total: Number(row.total),
++      done: Number(row.done),
++    }));
++  }
++
++  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
++    return this.listRange({ userId, from, to });
++  }
++
++  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
++    const rows = await this.db
++      .selectFrom('tasks')
++      .select(TASK_COLUMNS)
++      .select((eb) => eb.fn.countAll().over().as('count'))
++      .where('user_id', '=', userId)
++      .where('deleted_at', 'is', null)
++      .where('date', '<', before)
++      .where('status', '!=', 'done')
++      .orderBy('date')
++      .orderBy('start_at')
++      .orderBy('id')
++      .limit(limit)
++      .execute();
++    // pg의 count는 bigint를 문자열로 돌려주므로 여기서 number로 정규화한다
++    return { tasks: rows.map(toTask), count: Number(rows[0]?.count ?? 0) };
++  }
++
++  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
++    const rows = await this.db
++      .selectFrom('tasks')
++      .select(TASK_CHANGE_COLUMNS)
++      .where('user_id', '=', userId)
++      .where('sync_seq', '>', cursor)
++      .where('sync_seq', '<=', upTo)
++      .orderBy('sync_seq')
++      .execute();
++    return rows.map(toTaskChange);
++  }
++
++  async syncCursor(userId: string): Promise<number> {
++    return currentSyncSeq(this.db, userId);
++  }
++}
++
++export class SqlTaskStore extends SqlTaskReader implements TaskStore {
++  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C) */
++  constructor(
++    protected override readonly db: RequestDatabase,
++    private readonly quota: number,
++  ) {
++    super(db);
++  }
++
++  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
++    const row = await createRow(this.db, {
++      table: 'tasks',
++      notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND,
++      userId,
++      id,
++      quota: this.quota,
++      find: (trx, existingId) =>
++        trx
++          .selectFrom('tasks')
++          .select([...TASK_COLUMNS, 'user_id', 'deleted_at'])
++          .where('id', '=', existingId)
++          .executeTakeFirst(),
++      insert: (trx, columns) =>
++        trx
++          .insertInto('tasks')
++          .values({
++            ...columns,
++            project_id: projectId,
++            title,
++            date,
++            start_at: startAt,
++            duration_min: durationMin,
++            status: 'todo',
++          })
++          .onConflict((conflict) => conflict.column('id').doNothing())
++          .returning(TASK_COLUMNS)
++          .executeTakeFirst(),
++    });
++    return toTask(row);
++  }
++
++  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
++    return withUserSyncSeq(this.db, userId, async (trx, seq) => {
++      const now = new Date();
++      const row = await trx
++        .updateTable('tasks')
++        .set((eb) => ({
++          ...toTaskColumns(patch),
++          version: eb('version', '+', 1),
++          updated_at: now,
++          sync_seq: seq,
++        }))
++        .where('user_id', '=', userId)
++        .where('id', '=', id)
++        .where('deleted_at', 'is', null)
++        .returning(TASK_COLUMNS)
++        .executeTakeFirst();
++      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
++      return toTask(row);
++    });
++  }
++
++  async remove({ userId, id }: TaskRefInput): Promise<void> {
++    return withUserSyncSeq(this.db, userId, async (trx, seq) => {
++      const now = new Date();
++      const row = await trx
++        .updateTable('tasks')
++        .set((eb) => ({ deleted_at: now, updated_at: now, sync_seq: seq, version: eb('version', '+', 1) }))
++        .where('user_id', '=', userId)
++        .where('id', '=', id)
++        .where('deleted_at', 'is', null)
++        .returning('id')
++        .executeTakeFirst();
++      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
++    });
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/sql/tombstones.ts b/apps/bff/src/modules/task/adapters/sql/tombstones.ts
+new file mode 100644
+index 0000000..7cafade
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/tombstones.ts
+@@ -0,0 +1,59 @@
++import type { Kysely, RawBuilder } from 'kysely';
++import { sql } from 'kysely';
++import type { PruneTombstonesInput, PruneTombstonesResult, TombstonePruner } from '#bff/modules/task/ports';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
++
++/**
++ * tombstone 정리 (T052 C). 테이블별 한 트랜잭션에서
++ * 1) deletedBefore 이전 tombstone을 최대 limit개 고르고(SKIP LOCKED — 여러 인스턴스가 같이 돌아도 겹치지 않음)
++ * 2) 하드 삭제하고 3) 사용자별 최대 seq로 users.sync_pruned_seq를 올린다(GREATEST — 뒤로 가지 않음).
++ *
++ * 프로젝트는 살아 있는 태스크가 참조하지 않는 것만 지운다 — FK(on delete set null)가 seq 증가 없이
++ * 태스크의 project_id를 바꾸면 델타에 실리지 않는 변경이 생기기 때문이다.
++ */
++export class SqlTombstonePruner implements TombstonePruner {
++  constructor(private readonly db: Kysely<DatabaseSchema>) {}
++
++  async pruneTombstones({ deletedBefore, limit }: PruneTombstonesInput): Promise<PruneTombstonesResult> {
++    const tasks = await this.removeVictims(
++      'tasks',
++      sql`
++        select id from tasks
++        where deleted_at is not null and deleted_at < ${deletedBefore}
++        order by deleted_at
++        limit ${limit}
++        for update skip locked
++      `,
++    );
++    const projects = await this.removeVictims(
++      'projects',
++      sql`
++        select p.id from projects p
++        where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
++          and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
++        order by p.deleted_at
++        limit ${limit}
++        for update of p skip locked
++      `,
++    );
++    return { tasks, projects };
++  }
++
++  private removeVictims(table: 'tasks' | 'projects', victims: RawBuilder<unknown>): Promise<number> {
++    return this.db.transaction().execute(async (trx) => {
++      const { rows } = await sql<{ count: number }>`
++        with victims as (${victims}), removed as (
++          delete from ${sql.table(table)} r using victims v where r.id = v.id
++          returning r.user_id, r.sync_seq
++        ), bumped as (
++          update users u set sync_pruned_seq = greatest(u.sync_pruned_seq, m.max_seq)
++          from (select user_id, max(sync_seq) as max_seq from removed group by user_id) m
++          where u.id = m.user_id
++          returning u.id
++        )
++        select count(*)::int as count from removed
++      `.execute(trx);
++      return rows[0]?.count ?? 0;
++    });
++  }
++}
+diff --git a/docs/task-sharing-architecture.md b/docs/task-sharing-architecture.md
+index 20c0a63..8e40423 100644
+--- a/docs/task-sharing-architecture.md
++++ b/docs/task-sharing-architecture.md
+@@ -18,7 +18,7 @@
+ |------|------|---------|
+ | scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncLock` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
+ | scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `platform/db/schema.ts` `TasksTable.sync_seq`·`ProjectsTable.sync_seq` | "몇 번째 변경인지"를 행에 박음 |
+-| 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
++| 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql/tasks.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
+ | 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
+ 
+ 핵심 성질:

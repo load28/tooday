@@ -7,4 +7,12 @@ bff) shift; ap "$1"; shift; (cd apps/bff && NO_COLOR=1 timeout 400 bun test "$@"
 mut) l=$2; ap $l; timeout 660 python3 tmp102/mut.py $l ${3:-0/1} ;;
 order) probe order ;;
 refresh) l=$2; ap $l; (cd apps/bff && exec env NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_ALLOWED_ORIGINS=http://localhost:3000 BFF_RATE_LIMIT_SIGNUP_IP=100000 BFF_RATE_LIMIT_REFRESH_IP=100000 bun src/index.ts > /tmp/b.log 2>&1) & for i in $(seq 60); do curl -sf localhost:3002/ready > /dev/null && break; sleep 0.5; done; docker update --restart=no $(docker ps -q) > /dev/null; timeout 400 bun --no-install tmp102/refresh.ts $l; tail -c 600 /tmp/b.log ;;
+sqlcmp) for a in main $2; do ap $a; cp tmp102/sqlcmp.test.ts apps/bff/src/tmp102.test.ts; rm -f /tmp/$a.txt; (cd apps/bff && OUT=/tmp/$a.txt bun test src/tmp102.test.ts 2>&1 | grep -E "pass|fail|error"); done; wc -l /tmp/main.txt /tmp/$2.txt; diff /tmp/main.txt /tmp/$2.txt | cut -c1-400 | head -80; echo "##"; grep -A6 "^# 프로젝트$" /tmp/main.txt | cut -c1-300 ;;
+fuzz) l=$2; ap $l; cp tmp102/fuzz.test.ts apps/web/src/entities/task/tmp102.test.ts; export STEPS=25 MID=1 BUDGET=${4:-90}; for i in 1 2 3 4; do (cd apps/web; [ $i -gt 2 ] && export VARY=1; [ $((i%2)) = 0 ] && export INIT=1; FROM=$((i*10000000+$3)) OUT=/tmp/w$i timeout 400 bunx --no-install vitest run src/entities/task/tmp102.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$l] $i $(cut -c1-700 /tmp/w$i | tr '\n' ' ')"; done ;;
+time) l=$2; ap $l; for t in limit open; do probe $t | sed "s/^/## [$l $t] /" | cut -c1-330; done ;;
+chrome) l=$2; ap $l; python3 - <<'Q'
+p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1
+open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await Bun.sleep(Number(await Bun.file('/tmp/slow').text())); return work(); }, signal)"))
+Q
+buildweb; if [ $3 = same ]; then H="localhost localhost"; else H="app.tooday.test api.tooday.test"; fi; timeout 500 bun --no-install tmp102/chrome.ts $l $H ${4:-all} ${5:-} ;;
 esac

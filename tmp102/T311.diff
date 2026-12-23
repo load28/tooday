@@ -28,10 +28,10 @@ index 9d0fbc9..55df023 100644
  
  export async function renewSession({
 diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
-index 40d8ea7..6865415 100644
+index 40d8ea7..8600551 100644
 --- a/apps/bff/src/modules/auth/router.ts
 +++ b/apps/bff/src/modules/auth/router.ts
-@@ -146,14 +146,13 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+@@ -146,14 +146,10 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
      refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
        await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
        const presented = input.refreshToken ?? ctx.refreshToken;
@@ -45,18 +45,15 @@ index 40d8ea7..6865415 100644
 -            refreshKey: input.refreshKey,
 -            onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
 -          })
-+        ? await retryIdempotent(
-+            () => renewSession({ users, refreshTokens, presented, refreshKey, onReuseDetected }),
-+            retryWindow,
-+          )
++        ? await retryIdempotent(() => renewSession({ users, refreshTokens, presented, refreshKey, onReuseDetected }), retryWindow)
          : null;
        if (!session) {
          ctx.clearAuthCookies();
 diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
-index 66e9411..a7fcb36 100644
+index 66e9411..53eced1 100644
 --- a/apps/bff/src/session-store-outage.test.ts
 +++ b/apps/bff/src/session-store-outage.test.ts
-@@ -223,6 +223,84 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
+@@ -223,6 +223,85 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
    });
  });
  
@@ -80,7 +77,8 @@ index 66e9411..a7fcb36 100644
 +        throw new Error('session store down');
 +      });
 +    if (step === 'getSessionCutoff') users.getSessionCutoff = fails(users.getSessionCutoff.bind(users));
-+    if (step === 'findRenewableUserId') refreshTokens.findRenewableUserId = fails(refreshTokens.findRenewableUserId.bind(refreshTokens));
++    if (step === 'findRenewableUserId')
++      refreshTokens.findRenewableUserId = fails(refreshTokens.findRenewableUserId.bind(refreshTokens));
 +    if (step === 'rotate') refreshTokens.rotate = fails(refreshTokens.rotate.bind(refreshTokens));
 +    if (step === 'revoke') refreshTokens.revoke = fails(refreshTokens.revoke.bind(refreshTokens));
 +    const reused = () => context.lines.filter(({ message }) => message === 'auth_refresh_reuse_detected').length;
