@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  left-old:
+  leak:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -21,37 +21,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: |
           . tmp307/lib.sh; prepare
-          for i in 0 1 2 3; do (cd apps/web && IMPL=old N=4000 SHARD=$i/4 BASE=300000 NO_COLOR=1 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1) & done; wait
-          grep -ahE '^RESULT|Tests ' /tmp/l*.log; sha1sum /tmp/rv-old-*.txt | sed 's/^/HASH /'
-  left-new:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 60
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: |
-          . tmp307/lib.sh; prepare
-          for i in 0 1 2 3; do (cd apps/web && IMPL=new N=4000 SHARD=$i/4 BASE=300000 NO_COLOR=1 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1) & done; wait
-          grep -ahE '^RESULT|Tests ' /tmp/l*.log; sha1sum /tmp/rv-new-*.txt | sed 's/^/HASH /'
-  screen:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 60
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: |
-          . tmp307/lib.sh; prepare; cp tmp307/screen.test.tsx apps/web/src/entities/task/rvscreen.test.tsx
-          for i in old new; do IMPL=$i one rvscreen.test.tsx | grep -aE '^SCREEN|Tests ' | cut -c1-700; done
-      - run: |
-          rm apps/web/src/entities/task/rv*; sed -i 's/    aggregates.invalidate();/    aggregates.summaries.invalidate();/' apps/web/src/entities/task/server-cache.ts; rm apps/web/src/entities/task/server-cache-old.ts
-          (cd apps/web && bun run typecheck && echo "HALF 타입 검사가 한쪽 무효화를 막지 않음")
+          for i in 0 1 2 3; do (cd apps/web && LEAK=1 IMPL=old N=4000 SHARD=$i/4 BASE=300000 NO_COLOR=1 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1) & done; wait
+          grep -ahE '^LEAK|Tests ' /tmp/l*.log | cut -c1-7000
+      - run: grep -rn "mount()" apps/web/node_modules/@tanstack/query-db-collection/src apps/web/node_modules/@tanstack/react-query/src | grep -v test | head; Q=$(readlink -f apps/web/node_modules/@tanstack/query-db-collection); sed -n '/UNSUBSCRIBED_GC_FLOOR_MS =/,+3p;95,130p' $(readlink -f $Q/../db || true)/src/live-query-options.ts

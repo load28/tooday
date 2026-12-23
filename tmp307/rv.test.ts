@@ -42,6 +42,7 @@ const EVENTS = [
 export const seenCounts: Record<string, number> = {};
 const count = (name: string) => { seenCounts[name] = (seenCounts[name] ?? 0) + 1; };
 
+let leakNote = '';
 async function run(create: typeof createTaskServerCache, seed: number) {
   const counters = new Map<Kind, number>();
   const draw = (kind: Kind, below: number): number => {
@@ -63,6 +64,12 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   vi.useFakeTimers({ now: 1_800_000_000_000 });
   vi.spyOn(Math, 'random').mockImplementation(() => draw('random', 1_000_000) / 1_000_000);
   const born = Date.now();
+  const open = new Map<unknown, string>();
+  if (process.env.LEAK) {
+    const set = globalThis.setTimeout; const clear = globalThis.clearTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => { const id = set(() => { open.delete(id); fn(); }, ms); open.set(id, `${ms}ms@${Date.now() - born} ${(new Error().stack ?? '').split('\n').slice(2, 7).map((l) => l.trim().replace(/\(?\/.*\/(packages|src|dist|build)\//, '')).join(' < ')}`); return id; }) as never;
+    globalThis.clearTimeout = ((id: never) => { open.delete(id); clear(id); }) as never;
+  }
   let tick = 0;
   let mine = 0;
   const trace: string[] = [];
@@ -302,6 +309,11 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   await new Promise((resolve) => realImmediate(resolve));
   if (unhandled.length > 0) count('처리되지 않은 거절');
   for (const reason of unhandled) count(`거절: ${reason}`);
+  if (process.env.LEAK) {
+    const rest = [...open.values()];
+    const more = `창 구독 ${(focusManager as unknown as { listeners: Set<unknown> }).listeners.size} 남은 ${rest.map((r) => r.slice(0, 500)).join(' ## ')}`;
+    leakNote = more;
+  }
   const tail = trace.slice(trace.findIndex((line) => line.endsWith('세션 끝')));
   const again = tail.some((line) => /\* (summaryEnter|insightsEnter|insights7|viewEnter|viewAfter|preloadSummaries)$/.test(line));
   count(`끝낸 뒤 다시 구독 ${again} ${left}`);
@@ -316,6 +328,7 @@ it('비교', { timeout: 1_500_000 }, async () => {
     : (await import('@/entities/task/server-cache')).createTaskServerCache;
   const out: string[] = [];
   let lines = 0;
+  let leaks = 0;
   const lefts: Record<string, number> = {};
   const began = performance.now();
   for (let i = 0; i < N; i++) {
@@ -323,6 +336,7 @@ it('비교', { timeout: 1_500_000 }, async () => {
     const { trace, left } = await run(create, seed);
     lines += trace.length;
     lefts[left] = (lefts[left] ?? 0) + 1;
+    if (process.env.LEAK && left.endsWith('true true')) { const cut = trace.findIndex((l) => l.endsWith('세션 끝')); const re = trace.slice(cut).some((l) => /\* (summaryEnter|insightsEnter|insights7|viewEnter|viewAfter|preloadSummaries)$/.test(l)); if (!re || leaks++ < 3) console.log(`LEAK ${seed} 다시구독=${re} ${left} ${leakNote}\nLEAK   앞 ${trace.slice(Math.max(0, cut - 12), cut + 30).map((l) => l.slice(0, 170)).join(' || ')}\nLEAK   끝 ${trace.slice(-5).map((l) => l.slice(0, 500)).join(' || ')}`); }
     if (process.env.LEFT && !left.startsWith('타이머 0')) console.log(`LEFT ${seed} ${left} || ${trace.slice(trace.findIndex((line) => line.endsWith('세션 끝'))).map((line) => line.slice(0, 260)).slice(0, 25).join(' || ')} ... ${trace.slice(-4).join(' || ').slice(0, 900)}`);
     out.push(`${seed} ${createHash('sha1').update(trace.join('\n')).digest('hex')}`);
     if (seed === DUMP) writeFileSync(`/tmp/dump-${IMPL}-${seed}.txt`, trace.join('\n'));
