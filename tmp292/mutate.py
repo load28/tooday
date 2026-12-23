@@ -26,7 +26,8 @@ web=[('web: retry 404 too',sub(I,"status >= 500","status >= 404")),('web: no ret
 ('web: task 404 shown as success',sub(C,"const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal);","const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal).catch(() => ({ task: { ...input, projectId: null, id: input.id ?? '', status: 'todo' as const, version: 1 } }));")),
 ]
 kind=sys.argv[1]; items=bff if kind=='bff' else web
-cmd="cd apps/bff && bun test src/modules/task/adapters/adapters.test.ts src/app.test.ts" if kind=='bff' else "cd apps/web && ../../node_modules/.bin/vitest run src/app/create-replay.test.ts"
+if len(sys.argv)>2 and sys.argv[2].isdigit(): items=items[int(sys.argv[2])::4]
+cmd="cd apps/bff && bun test src/modules/task/adapters/adapters.test.ts src/app.test.ts" if kind=='bff' else "cd apps/web && bun run test src/app/create-replay.test.ts"
 def run():
     r=subprocess.run(cmd,shell=True,capture_output=True,text=True);o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
     f=re.findall(r'^\(fail\) (.*?)(?: \[.*)?$',o,re.M) or sorted(set(re.findall(r'^\s*(?:FAIL|×)\s+(.*)$',o,re.M)))
