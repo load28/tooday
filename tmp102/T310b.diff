@@ -1,0 +1,205 @@
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index faea1b7..8cc66ab 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -79,6 +79,7 @@ export function createHeldScopes<Answer>(
+   return {
+     covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
+     loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
++    reading: (): boolean => [...held.values()].some((entry) => entry.pending !== undefined),
+     hold(scope: TaskScope): ScopeHold {
+       const entry = entryFor(scope);
+       entry.refs++;
+diff --git a/apps/web/src/entities/task/project-load.ts b/apps/web/src/entities/task/project-load.ts
+new file mode 100644
+index 0000000..58d2c69
+--- /dev/null
++++ b/apps/web/src/entities/task/project-load.ts
+@@ -0,0 +1,55 @@
++import type { SyncConfig } from '@tanstack/react-db';
++import type { Project } from '@tooday/shared';
++
++type Source = Pick<Parameters<SyncConfig<Project, string>['sync']>[0], 'markReady' | 'fail'>;
++
++interface ProjectLoad {
++  source: Source;
++  asked: boolean;
++}
++
++interface ProjectLoadSource<Answer> {
++  carried(): boolean;
++  fetch(): Promise<Answer>;
++  install(answer: Answer): Promise<void>;
++}
++
++export function createProjectLoad<Answer>({ carried, fetch, install }: ProjectLoadSource<Answer>) {
++  let waiting: ProjectLoad | undefined;
++
++  async function read(load: ProjectLoad): Promise<void> {
++    try {
++      const answer = await fetch();
++      if (waiting === load) await install(answer);
++    } catch (error) {
++      if (waiting !== load) return;
++      waiting = undefined;
++      load.source.fail(error);
++    }
++  }
++
++  function ask(): void {
++    if (!waiting || waiting.asked) return;
++    waiting.asked = true;
++    void read(waiting);
++  }
++
++  return {
++    ask,
++    wait(source: Source): void {
++      waiting = { source, asked: false };
++      if (!carried()) ask();
++    },
++    stop(): void {
++      waiting = undefined;
++    },
++    arriving(): () => void {
++      const load = waiting;
++      return () => {
++        if (!load || waiting !== load) return;
++        waiting = undefined;
++        load.source.markReady();
++      };
++    },
++  };
++}
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index 33cd4a2..60c6546 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -20,6 +20,7 @@ import { type Action, createTaskCommands } from '@/entities/task/commands';
+ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
++import { createProjectLoad } from '@/entities/task/project-load';
+ import { taskQuery } from '@/entities/task/queries';
+ import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+ import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
+@@ -64,7 +65,7 @@ export function createTaskServerCache(
+     db,
+     userId,
+     transport,
+-    untilCursor: () => openCollection(projects),
++    untilCursor: openProjectSource,
+     signal: abort.signal,
+     gcTime,
+     initialSummaries: options.initial?.summaries,
+@@ -89,6 +90,7 @@ export function createTaskServerCache(
+     { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
+     options.initial?.scopes,
+   );
++  const projectLoad = createProjectLoad({ carried: scopes.reading, fetch: () => fetchScope({ kind: 'projects' }), install: installScope });
+ 
+   const assertActive = () => {
+     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
+@@ -187,14 +189,15 @@ export function createTaskServerCache(
+   }
+ 
+   /**
+-   * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
++   * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 받아 둔 범위를 모두 다시 받는다.
++   * 프로젝트는 스냅샷마다 실려 오므로 받아 둔 범위가 없을 때만 따로 묻는다.
+    * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+    */
+   async function resync(): Promise<number> {
+-    const snapshots = [await fetchSnapshot({ kind: 'projects' })];
++    const snapshots: TaskRangeResponse[] = [];
+     const asked: TaskScope[] = [];
+     const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
+-    for (let scope = unasked(); scope; scope = unasked()) {
++    for (let scope: TaskScope | undefined = unasked() ?? { kind: 'projects' }; scope; scope = unasked()) {
+       asked.push(scope);
+       snapshots.push(await fetchSnapshot(scope));
+     }
+@@ -219,12 +222,14 @@ export function createTaskServerCache(
+   }
+ 
+   async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
++    const projectsArrived = projectLoad.arriving();
+     const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
+     await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+     const rewinds = cursor.installed(snapshot.cursor);
+     connect();
+     if (rewinds && realtime) feed.pullOrRetry();
++    projectsArrived();
+   }
+ 
+   function prune() {
+@@ -276,7 +281,6 @@ export function createTaskServerCache(
+       gcTime,
+       sync: {
+         sync(params) {
+-          let active = true;
+           projectRows.attach(
+             params,
+             projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
+@@ -287,18 +291,10 @@ export function createTaskServerCache(
+             params.markReady();
+             connect();
+           } else {
+-            void fetchScope({ kind: 'projects' })
+-              .then(async (answer) => {
+-                if (!active) return;
+-                await installScope(answer);
+-                params.markReady();
+-              })
+-              .catch((error: unknown) => {
+-                if (active) params.fail(error);
+-              });
++            projectLoad.wait(params);
+           }
+           return () => {
+-            active = false;
++            projectLoad.stop();
+             projectRows.detach();
+             releaseSource();
+           };
+@@ -324,18 +320,25 @@ export function createTaskServerCache(
+     );
+   }
+ 
++  function openProjectSource(): Promise<void> {
++    const opened = openCollection(projects);
++    projectLoad.ask();
++    return opened;
++  }
++
+   async function openProjects() {
+-    await openCollection(projects);
++    await openProjectSource();
+     await openCollection(projectView());
+   }
+ 
+   async function preload(scope: TaskScope) {
+     assertActive();
+-    if (scope.kind === 'projects') {
+-      await openProjects();
+-      return;
++    if (scope.kind !== 'projects') {
++      const view = openCollection(taskView(scope));
++      void openCollection(projects).catch(() => {});
++      await view;
+     }
+-    await Promise.all([openCollection(taskView(scope)), openProjects()]);
++    await openProjects();
+   }
+ 
+   // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
+@@ -360,7 +363,7 @@ export function createTaskServerCache(
+       const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
+       acting.add(action);
+       try {
+-        await openCollection(projects);
++        await openProjectSource();
+         return await work(action);
+       } finally {
+         acting.delete(action);
