@@ -22,7 +22,7 @@ import type {
   TombstonePruner,
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
 import {
   currentSyncSeq,

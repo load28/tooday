@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { DEV_EMAIL_HASH_SECRET, loadConfig, MIN_SECRET_BYTES } from '#bff/platform/config';
+import { loadConfig } from '#bff/platform/config';
+import { DEV_EMAIL_HASH_SECRET, MIN_SECRET_BYTES } from '#bff/platform/config/secrets';
 
 const PROD = {
   NODE_ENV: 'production',
