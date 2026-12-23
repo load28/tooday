@@ -98,11 +98,11 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
     }
   });
 
-  it('앱이 지금 쓰지 않는 계정에도 연결 한도를 건다', async () => {
+  it.each([-1, 200])('앱이 지금 쓰지 않는 계정의 연결 한도도 맞춘다: 전에는 %d', async (before) => {
     const db = await ownerDatabase();
     const appUrl = new URL(pgTestUrl);
     appUrl.username = APP_LOGINS[0];
-    await sql`create role ${sql.id(APP_LOGINS[1])} login`.execute(db);
+    await sql`create role ${sql.id(APP_LOGINS[1])} login connection limit ${sql.lit(before)}`.execute(db);
     try {
       const { exitCode } = await runMigrate({
         NODE_ENV: 'test',

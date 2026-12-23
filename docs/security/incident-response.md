@@ -65,6 +65,18 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 �
   - 세션이 남아 있다고 하면 로그인은 막혔고 계정은 남아 있다. 같은 명령을 다시 돌린다.
   - `drop role`이 다른 DB의 것이 있다고 하면 그 DB에도 소유자로 붙어 `drop owned by`를 한 번 한 뒤 다시 돌린다.
 
+**DB에 붙지 못할 때 (T265)**
+
+BFF 로그 `trpc_internal_error`(요청)와 `process_fatal_error`(새로 뜨는 Pod)의 `field_message`, 실패한 명령의 문구로 가른다. `/ready`는 503만 답하고 로그를 남기지 않는다.
+
+| 문구 | 뜻 | 할 일 |
+| --- | --- | --- |
+| `too many connections for role "tooday_app_1"` | 그 계정이 한도(150)를 다 썼다. 소유자는 붙는다 | 배포 중이면 옛 Pod가 끝나기를 기다린다. 아니면 샌 것으로 보고 위 "앱의 DB 계정이 샜을 때"를 한다. 앱이 쓰는 계정이면 `block-app-login`부터 한다 |
+| `sorry, too many clients already`, `remaining connection slots are reserved …` | 서버의 자리가 다 찼다. **앱 계정을 막아도 풀리지 않을 수 있다** | 소유자 명령을 다시 돌려 본다. 계속 안 되면 아래 "가"로 DB로 가는 길을 막고 "나"로 재부팅한 뒤, 연결을 열던 Pod나 노드를 찾아 없애고 apply로 길을 연다. 그동안 앱도 멈춘다 |
+
+- 한도는 로그인을 마친 연결만 센다. 로그인하지 않고 연결만 열어 둔 것은 비밀번호 없이도 할 수 있고, 서버가 1분 뒤 끊어도 다시 열 수 있다.
+- 실제 RDS에서는 확인하지 못했다.
+
 **소유자의 비밀번호 회전 (T258)**
 
 `tooday/production/bff-migrate`나 RDS를 손으로 바꾸지 않는다. 번호를 올리면 Terraform이 새 비밀번호를 만들어 `tooday/production/db-owner`, RDS, `bff-migrate`에 쓴다.
