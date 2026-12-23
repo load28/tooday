@@ -1,7 +1,6 @@
 import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
 import type { Kysely, NotNull, Updateable } from 'kysely';
-import { assertBelowQuota, lastPosition } from '#bff/modules/task/adapters/sql/create-row';
-import { assertReplayable } from '#bff/modules/task/create-replay';
+import { createRow } from '#bff/modules/task/adapters/sql/create-row';
 import type {
   ChangeWindow,
   CreateTaskInput,
@@ -17,10 +16,8 @@ import type {
 } from '#bff/modules/task/ports';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
-import { currentSyncSeq, withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
+import { currentSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
-import { newId } from '#bff/platform/ids';
-import { orderKeyAfter } from '#bff/platform/ordering';
 
 const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
 const TASK_CHANGE_COLUMNS = [...TASK_COLUMNS, 'sync_seq', 'deleted_at'] as const;
@@ -182,46 +179,34 @@ export class SqlTaskStore extends SqlTaskReader implements TaskStore {
   }
 
   async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
-    return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
-      // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
-      if (id !== undefined) {
-        const existing = await trx
+    const row = await createRow(this.db, {
+      table: 'tasks',
+      userId,
+      id,
+      quota: this.quota,
+      find: (trx, clientId) =>
+        trx
           .selectFrom('tasks')
           .select([...TASK_COLUMNS, 'user_id', 'deleted_at'])
-          .where('id', '=', id)
-          .executeTakeFirst();
-        if (existing) {
-          assertReplayable(
-            { userId: existing.user_id, deleted: existing.deleted_at !== null },
-            { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND },
-          );
-          return toTask(existing);
-        }
-      }
-      await assertBelowQuota(trx, 'tasks', userId, this.quota);
-      const last = await lastPosition(trx, 'tasks', userId);
-      const seq = await issueSeq();
-      const row = await trx
-        .insertInto('tasks')
-        .values({
-          id: id ?? newId(),
-          user_id: userId,
-          project_id: projectId,
-          title,
-          date,
-          start_at: startAt,
-          duration_min: durationMin,
-          status: 'todo',
-          position: orderKeyAfter(last),
-          sync_seq: seq,
-          deleted_at: null,
-        })
-        .onConflict((conflict) => conflict.column('id').doNothing())
-        .returning(TASK_COLUMNS)
-        .executeTakeFirst();
-      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
-      return toTask(row);
+          .where('id', '=', clientId)
+          .executeTakeFirst(),
+      insert: (trx, columns) =>
+        trx
+          .insertInto('tasks')
+          .values({
+            ...columns,
+            project_id: projectId,
+            title,
+            date,
+            start_at: startAt,
+            duration_min: durationMin,
+            status: 'todo',
+          })
+          .onConflict((conflict) => conflict.column('id').doNothing())
+          .returning(TASK_COLUMNS)
+          .executeTakeFirst(),
     });
+    return toTask(row);
   }
 
   async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
