@@ -32,7 +32,7 @@ function entryClosure(version: string) {
   };
 }
 
-const SHORTEN = `{ const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms >= 60000 ? ms / 100 : ms, ...a); }`;
+const SHORTEN = `{ const st = window.setTimeout; const real = Date.now; const base = real(); Date.now = () => base + (real() - base) * 60; window.setTimeout = (f, ms, ...a) => st(f, ms >= 60000 ? ms / 60 : ms, ...a); }`;
 
 async function session(version: string, webPort: number, hosts: { web: string; api: string }, shorten: boolean) {
   const web = `http://${hosts.web}:${webPort}`;
@@ -116,7 +116,7 @@ async function comeBack(version: 'main' | 'pr', outage: Outage, hosts = SAME) {
   await s.page.press('오늘');
   await waitFor(async () => { const r = await s.page.read(); if (r.path !== '/today') throw new Error(r.path); });
   await s.finish(0);
-  await Bun.sleep(14_000);
+  await Bun.sleep(11_500);
   let reads = 0; let fail = outage === '집계만 503';
   const stop = s.page.listen((method, p) => {
     if (method === 'Network.requestWillBeSent' && p.request.url.includes('task.projects') && p.request.method === 'GET') reads += 1;
@@ -174,9 +174,9 @@ async function deletedCookie(leaveFirst: boolean) {
 async function step(name: string, run: () => Promise<void>) {
   try { await run(); } catch (error) { out('실패', name, String(error).slice(0, 400)); }
 }
-for (const v of ['main', 'pr'] as const) await step(`paint ${v}`, () => beforePaint(v));
-for (const leave of [false, true]) await step(`cookie ${leave}`, () => deletedCookie(leave));
-for (const o of ['없음', '집계만 503', '서버 꺼짐', '1.5초 멈춤', '서버 꺼졌다 바로 켜짐'] as const) for (const v of ['main', 'pr'] as const) await step(`${o} ${v}`, () => comeBack(v, o));
-for (const v of ['main', 'pr'] as const) await step(`apart ${v}`, () => comeBack(v, '없음', APART));
+const v = process.argv[2] as 'main' | 'pr';
+for (const o of ['없음', '집계만 503', '서버 꺼짐', '1.5초 멈춤', '서버 꺼졌다 바로 켜짐'] as const) await step(`${o} ${v}`, () => comeBack(v, o));
+await step(`apart ${v}`, () => comeBack(v, '없음', APART));
+await step(`apart ${v} 503`, () => comeBack(v, '집계만 503', APART));
 backend.kill();
 process.exit(0);
