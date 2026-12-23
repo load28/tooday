@@ -21,7 +21,9 @@ fuzz) use $2; probe fuzz; export BUDGET=${4:-420} STEPS=25 MID=1; four fuzz "FRO
 fuzzn) use $2; probe fuzz; export BUDGET=600 STEPS=25 MID=1 N=$4 VARY=1; four fuzz "FROM=\$((i*10000000+$3))" ;;
 trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X=1} ${5:-X=1} bash -c "cd apps/web && bunx --no-install vitest run src/entities/task/tmp306.fuzz.test.ts" 2>&1 | brief; cut -c1-420 /tmp/f | tail -${6:-400} ;;
 limit) use $2; probe limit; probe open; export OUT=/tmp/o; web src/entities/task/tmp306 | brief; cat /tmp/o ;;
-seeded) python3 tmp306/mut.py 0/0 "$2" || exit 1; probe walk; probe fuzz; export BUDGET=80 STEPS=25 MID=1 VARY=1; four walk 'RAND=$((i*7919))' | grep -E '긴|Error'; four fuzz 'FROM=$((i*10000000))' | grep -E '"n"' ;;
+crossrand) use $2; probe cross; export BUDGET=${4:-60}; four cross "RAND=\$((i*7919+$3))" ;;
+crossexh) use $2; probe cross; export OPS=${5:-open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune} DEPTH=$3 BUDGET=${4:-60}; four cross 'PART=$((i-1))/4' | grep -v '길이 [1-5]까지' ;;
+seeded) python3 tmp306/mut.py 0/0 "$2" || exit 1; probe cross; probe fuzz; export BUDGET=60; four cross 'RAND=$((i*7919))' | grep -E '긴|Error' | cut -c1-700; export OPS=open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune DEPTH=7; four cross 'PART=$((i-1))/4' | grep -E '끝|중단' | cut -c1-500; unset OPS; export STEPS=25 MID=1 VARY=1; four fuzz 'FROM=$((i*10000000))' | grep -E '"n"' ;;
 mut) python3 tmp306/mut.py $2 ${3:-} ;;
 chrome) use $2; python3 - <<'Q'
 p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1

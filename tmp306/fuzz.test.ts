@@ -54,6 +54,7 @@ async function run(seed: number, steps: number, trace = false) {
   const notify = () => {
     if (s.sse) setTimeout(() => signal?.(), s.lat / 2);
   };
+  let expired = false;
   const steady = new Map<string, Set<string>>();
   const busyIds = new Map<string, number>();
   const unsettle = (id: string) => { for (const ids of steady.values()) ids.delete(id); };
@@ -113,8 +114,8 @@ async function run(seed: number, steps: number, trace = false) {
         const hasMore = all.length > page.length;
         return { tasks: page.map((x): TaskChange => ({ ...x.task, syncSeq: x.seq, deleted: x.deletedAt !== undefined })), projects: [], cursor: hasMore ? (page.at(-1)?.seq ?? cursor) : s.seq, hasMore };
       }).then((v) => {
-        if (v) return v;
-        s.resyncs += 1;
+        if (v) { setTimeout(() => { expired = false; }, 0); return v; }
+        s.resyncs += 1; expired = true;
         throw new SyncCursorExpiredError();
       }),
     update: ({ id, patch }, sig) => call('save', `save ${id}`, sig, () => ({ task: write(id, patch) })),
@@ -140,7 +141,7 @@ async function run(seed: number, steps: number, trace = false) {
   };
   let overdue: Task[] = live().map((x) => structuredClone(x.task));
   const cmd = (id: string, p: Promise<unknown>) => { unsettle(id); busyIds.set(id, (busyIds.get(id) ?? 0) + 1); const q = p.catch(() => {}); inFlight.add(q); void q.finally(() => { inFlight.delete(q); unsettle(id); busyIds.set(id, (busyIds.get(id) ?? 1) - 1); }); };
-  const seen = { vanish: [] as string[], back: [] as string[], mid: [] as string[], spin: [] as string[] };
+  const seen = { resynced: [] as string[], vanish: [] as string[], back: [] as string[], mid: [] as string[], spin: [] as string[] };
   const look = () => {
     for (const v of VIEWS) {
       const k = scopeKey(v);
@@ -148,7 +149,7 @@ async function run(seed: number, steps: number, trace = false) {
       const shown = new Map([...data.taskView(v).values()].map((t) => [t.id, t.version]));
       const ids = steady.get(k) ?? new Set<string>();
       steady.set(k, ids);
-      for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); seen.vanish.push(`${id}@${k}`); log('사라짐', id, k); }
+      for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); (expired ? seen.resynced : seen.vanish).push(`${id}@${k}`); log('사라짐', id, k); }
       for (const [id, version] of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && row.task.version === version && matchesScope(row.task, v)) ids.add(id); }
     }
     for (const t of data.tasks.values()) { if (busyIds.get(t.id)) continue; const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
@@ -226,13 +227,13 @@ it('무작위', async () => {
     return;
   }
   const started = hr();
-  const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, vanish: 0, back: 0, mid: 0, spin: 0, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
-  const seeds: Record<string, string[]> = { ghost: [], missing: [], stale: [], shut: [], vanish: [], back: [], mid: [], spin: [] };
+  const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, resynced: 0, vanish: 0, back: 0, mid: 0, spin: 0, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
+  const seeds: Record<string, string[]> = { ghost: [], missing: [], stale: [], shut: [], resynced: [], vanish: [], back: [], mid: [], spin: [] };
   const until = Number(process.env.N ?? 1e9);
   for (let seed = from; seed < from + until && hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
     const { bad, ...counts } = await run(seed, Number(process.env.STEPS ?? 25));
     total.n += 1; for (const k of ['reads', 'resyncs', 'opens', 'openFail', 'refused', 'openMs'] as const) total[k] += counts[k];
-    for (const k of ['ghost', 'missing', 'stale', 'shut', 'vanish', 'back', 'mid', 'spin'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }
+    for (const k of ['ghost', 'missing', 'stale', 'shut', 'resynced', 'vanish', 'back', 'mid', 'spin'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }
   }
   out(JSON.stringify(total)); out(JSON.stringify(seeds)); out(`rejected ${rejected.length} ${rejected.slice(0, 3).join(' / ')}`);
   expect(total.n).toBeGreaterThan(0);
