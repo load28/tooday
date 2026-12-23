@@ -1,47 +1,49 @@
-import { expect, it } from 'bun:test';
+import { afterEach, beforeEach, expect, it, jest } from 'bun:test';
 import { retryRead } from '#bff/platform/retry-read';
-import { rejectionOf } from '#bff/platform/testing';
 
-const WINDOW = { everyMs: 50, withinMs: 200 };
+const WINDOW = { everyMs: 1_000, withinMs: 4_000 };
 
-function readThat(answer: (asked: number) => Promise<string>) {
-  const startedAt = performance.now();
-  const askedAt: number[] = [];
-  const read = () => {
-    askedAt.push(performance.now() - startedAt);
-    return answer(askedAt.length);
-  };
-  return { read, askedAt };
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+async function pass(ms: number): Promise<void> {
+  for (let passed = 0; passed < ms; passed += 100) {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    jest.advanceTimersByTime(100);
+  }
 }
 
-const fail = async (asked: number): Promise<string> => {
+async function retried(read: (asked: number) => Promise<string>) {
+  const startedAt = performance.now();
+  const askedAt: number[] = [];
+  const outcome = retryRead(() => {
+    askedAt.push(Math.round((performance.now() - startedAt) / 100) * 100);
+    return read(askedAt.length);
+  }, WINDOW).catch((error: Error) => error.message);
+  await pass(10_000);
+  return { askedAt, outcome: await outcome };
+}
+
+const failAfter = (ms: number) => async (asked: number) => {
+  if (ms > 0) await Bun.sleep(ms);
   throw new Error(`${asked}번째 실패`);
 };
 
 it('답을 받으면 더 묻지 않는다 (T293)', async () => {
-  const { read, askedAt } = readThat((asked) => (asked < 3 ? fail(asked) : Promise.resolve('답')));
-  expect(await retryRead(read, WINDOW)).toBe('답');
-  expect(askedAt).toHaveLength(3);
+  const fail = failAfter(0);
+  const answerThird = (asked: number) => (asked < 3 ? fail(asked) : Promise.resolve('답'));
+  expect(await retried(answerThird)).toEqual({ askedAt: [0, 1_000, 2_000], outcome: '답' });
 });
 
-it('바로 실패해도 간격을 지키고, 기간 안에서만 다시 묻고 마지막 오류를 던진다 (T293)', async () => {
-  const { read, askedAt } = readThat(fail);
-  expect(await rejectionOf(retryRead(read, WINDOW))).toHaveProperty('message', '4번째 실패');
-  for (const [index, at] of askedAt.entries()) expect(at).toBeGreaterThanOrEqual(index * WINDOW.everyMs - 1);
-});
-
-it('간격보다 늦게 실패하면 더 기다리지 않고 묻는다 (T293)', async () => {
-  const { read } = readThat(async (asked) => {
-    await Bun.sleep(200);
-    return fail(asked);
-  });
-  expect(await rejectionOf(retryRead(read, { everyMs: 100, withinMs: 500 }))).toHaveProperty('message', '3번째 실패');
-});
-
-it('기간이 지나서 실패하면 다시 묻지 않는다 (T293)', async () => {
-  const { read } = readThat(async (asked) => {
-    await Bun.sleep(WINDOW.withinMs);
-    return fail(asked);
-  });
-  expect(await rejectionOf(retryRead(read, WINDOW))).toHaveProperty('message', '1번째 실패');
+it.each([
+  { when: '바로 실패하면 간격마다', takesMs: 0, askedAt: [0, 1_000, 2_000, 3_000], outcome: '4번째 실패' },
+  { when: '간격보다 늦게 실패하면 더 기다리지 않고', takesMs: 1_500, askedAt: [0, 1_500, 3_000], outcome: '3번째 실패' },
+  { when: '기간이 지나서 실패하면 한 번만', takesMs: 4_500, askedAt: [0], outcome: '1번째 실패' },
+])('$when 묻고 마지막 오류를 던진다 (T293)', async ({ takesMs, askedAt, outcome }) => {
+  expect(await retried(failAfter(takesMs))).toEqual({ askedAt, outcome });
 });
