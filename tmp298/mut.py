@@ -3,32 +3,33 @@ E='apps/web/src/entities/task/'; R=E+'aggregate-reads.ts'; I=E+'insights.ts'; S=
 OLD="if (signal.aborted) return;\n      void queryClient.cancelQueries({ queryKey%s });\n      void queryClient.invalidateQueries({ queryKey%s }).catch(() => {});"
 CALL="if (!signal.aborted) reads.invalidate();"
 MARK="for (const reading of readings) reading.outdated = true;"
-AGAIN="      if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });\n"
+AGAIN="        if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });\n"
 CAN="    void client.cancelQueries(filters);\n"
 INV="    void client.invalidateQueries(filters).catch(() => {});\n"
-SETTLE="      const [answer] = await Promise.allSettled([request()]);\n      readings.delete(reading);\n"
+DEL="        readings.delete(reading);\n"
+BODY="        const result = await request();\n        signal.throwIfAborted();\n        return result;\n"
 M=[
 ('읽는 중에 바뀌어도 더 읽지 않음',R,AGAIN,""),
-('실패한 결과는 버리지 않음',R,"if (reading.outdated && !signal","if (reading.outdated && answer.status === 'fulfilled' && !signal"),
-('성공한 결과는 버리지 않음',R,"if (reading.outdated && !signal","if (reading.outdated && answer.status === 'rejected' && !signal"),
-('바뀌지 않았어도 실패하면 바로 또 읽음',R,"if (reading.outdated && !signal","if ((reading.outdated || answer.status === 'rejected') && !signal"),
+('실패한 결과는 버리지 않음',R,BODY,BODY.replace('await request();','await request().catch((error) => { reading.outdated = false; throw error; });')),
+('성공한 결과는 버리지 않음',R,BODY,BODY.replace('        return result','        reading.outdated = false;\n        return result')),
+('바뀌지 않았어도 실패하면 바로 또 읽음',R,BODY,BODY.replace('await request();','await request().catch((error) => { reading.outdated = true; throw error; });')),
 ('떠났어도 다시 읽게 함(돌아온 읽기를 끊음)',R,"if (reading.outdated && !signal.aborted)","if (reading.outdated)"),
 ('한 기간이 바뀌었으면 모든 기간을 다시 읽음',R,"readAgain({ queryKey, exact: true })","readAgain({ queryKey: rootKey })"),
 ('다시 읽을 때 앞의 읽기를 끊지 않음',R,CAN,""),
 ('다시 읽지 않고 끊기만 함',R,INV,""),
 ('읽는 중인 것도 취소하고 새로 읽음',R,"=> !isReading(query) }","=> !isReading(query) || true }"),
-('끝나도 읽는 중으로 둠',R,"      readings.delete(reading);\n",""),
-('다시 읽게 한 뒤에 읽는 중에서 뺌',R,SETTLE+AGAIN,SETTLE.replace("      readings.delete(reading);\n","")+AGAIN+"      readings.delete(reading);\n"),
-('성공했을 때만 읽는 중에서 뺌',R,"      readings.delete(reading);\n","      if (answer.status === 'fulfilled') readings.delete(reading);\n"),
+('끝나도 읽는 중으로 둠',R,DEL,''),
+('다시 읽게 한 뒤에 읽는 중에서 뺌',R,DEL+AGAIN,AGAIN+DEL),
+('성공했을 때만 읽는 중에서 뺌',R,'        return result;\n      } finally {\n'+DEL,'        readings.delete(reading);\n        return result;\n      } finally {\n'),
 ('떠난 읽기도 읽는 중으로 봄',R," && !reading.signal.aborted",""),
 ('바뀐 표시를 남기지 않음',R,"      "+MARK+"\n",""),
 ('먼저 읽던 것 하나에만 표시함',R,MARK,"for (const reading of [...readings].slice(0, 1)) reading.outdated = true;"),
 ('마지막 읽는 것 하나에만 표시함',R,MARK,"for (const reading of [...readings].slice(-1)) reading.outdated = true;"),
 ('하나라도 읽는 중이면 나머지도 다시 읽지 않음',R,"reading.queryHash === queryHash && ","queryHash !== '' && "),
 ('무효화 때 읽지 않는 것을 다시 읽지 않음',R,"      readAgain({ queryKey: rootKey, predicate: (query) => !isReading(query) });\n",""),
-('실패를 삼킴',R,"      if (answer.status === 'rejected') throw answer.reason;\n      return answer.value;","      return (answer as PromiseFulfilledResult<T>).value;"),
-('취소를 보지 않고 결과를 돌려줌',R,"      signal.throwIfAborted();\n",""),
-('취소를 보기 전에 실패를 던짐',R,"      signal.throwIfAborted();\n      if (answer.status === 'rejected') throw answer.reason;\n","      if (answer.status === 'rejected') throw answer.reason;\n      signal.throwIfAborted();\n"),
+('실패를 삼킴',R,BODY,BODY.replace('await request();','(await request().catch(() => undefined)) as T;')),
+('취소를 보지 않고 결과를 돌려줌',R,'        signal.throwIfAborted();\n',''),
+('넘긴 뒤에 다시 읽게 함',R,AGAIN,'        if (reading.outdated && !signal.aborted) setTimeout(() => readAgain({ queryKey, exact: true }));\n'),
 ('인사이트만 옛 방식',I,CALL,OLD%(': rootKey',': rootKey')),
 ('프로젝트 집계만 옛 방식',S,CALL,OLD%('','')),
 ('인사이트가 읽는 중임을 알리지 않음',I,"return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));","return transport.insights({ today, days }, combined);"),
