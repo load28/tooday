@@ -122,7 +122,11 @@ async function run(create: Create, events: readonly Event[], flushes: readonly b
   onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.restoreAllMocks();
-  return { calls, errors, states };
+  const settled = / (ok|no .*)$/;
+  const time = (line: string) => line.replace(/^-?\d+@/, '');
+  const requests = calls.filter((line) => !settled.test(line)).map(time);
+  const outcomes = calls.filter((line) => settled.test(line)).map(time).sort();
+  return { calls: [...requests, ...outcomes], errors, states };
 }
 
 const SHARD = Number(process.env.SHARD ?? 0);

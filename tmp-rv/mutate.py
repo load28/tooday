@@ -17,6 +17,6 @@ for k,(n,f,a,b) in enumerate([('기준',F,'capMs: 30_000','capMs: 30_000')]+M):
         r=subprocess.run("cd apps/web && timeout 120 bunx --no-install vitest run "+x,shell=True,capture_output=True,text=True)
         return r.returncode,re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
     c,o=go("src/entities/task --exclude '**/rv-*'")
-    d,w=go("src/entities/task/rv-walk")
+    d,w=go("src/entities/task/rv-walk 2>&1")
     open(f,'w').write(s)
     print('MUT',n,'tests='+str(c),'walk='+str(d),re.findall(r'"different":\d+',w),re.findall(r'Tests .*',o)[:1],list(dict.fromkeys(re.findall(r'FAIL\s+src/entities/task/(.{0,110})',o)))[:3],flush=True)
