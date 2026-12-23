@@ -143,7 +143,7 @@ CI가 이 나눔을 지킨다.
 
 배포한 환경이 아직 없어 돌려 보지 않았다. 네 값이 새로 쓰이는 것은 가짜 AWS에서 확인했다([T256](../tasks/T256-app-secrets-out-of-terraform-state.md)).
 
-**아래 순서는 T256의 코드(`git log --grep=T256 main`으로 찾은 커밋)로 끝까지 한 뒤, 아래 "T258 전의 코드로 배포한 환경을 옮길 때"로 간다.** 지금 코드를 바로 apply하면 소유자의 비밀번호도 함께 바뀐다. 비밀이 하나였던 환경(T253 전)은 앱이 소유자로 붙어 있어, 떠 있는 앱이 새 DB 연결을 열지 못한다.
+**아래 순서는 T256의 코드(커밋 `d1f9234`)로 끝까지 한 뒤, 아래 "T258 전의 코드로 배포한 환경을 옮길 때"로 간다.** 지금 코드를 바로 apply하면 소유자의 비밀번호도 함께 바뀐다. 비밀이 하나였던 환경(T253 전)은 앱이 소유자로 붙어 있어, 떠 있는 앱이 새 DB 연결을 열지 못한다.
 
 1. 지금 버전의 id를 적어 두고(`aws secretsmanager list-secret-version-ids --secret-id tooday/production/bff`) `terraform apply`를 한다. `bff`의 네 값이 **모두 새 값으로 바뀐다.** 콘솔에서 회전한 값도, 더해 둔 `BFF_JWT_SECRET_PREVIOUS`도 없어진다. `DATABASE_URL`은 `tooday_app_1`의 주소가 된다. Redis에는 새 토큰이 더해지고 옛 토큰도 아직 통한다. 비밀이 하나였으면(T253 전) `bff-migrate`도 생긴다.
 2. apply가 실패했다가 다시 돌려 끝났더라도, 새 토큰으로 Redis에 붙는지 확인한다(아래 "Redis 토큰 회전" 절의 2). `PONG`이 나오기 전에는 다음으로 가지 않는다.
@@ -160,12 +160,15 @@ CI가 이 나눔을 지킨다.
 
 **T258 전의 코드로 배포한 환경을 옮길 때**
 
-1. `terraform apply`를 한다. 소유자의 새 비밀번호가 `db-owner`, RDS, `bff-migrate`에 함께 쓰이고 상태에서 옛 값이 없어진다. 계획에 `bff`의 버전이 나오면 멈춘다. apply가 실패하면 그대로 다시 하지 않고 `db_owner_password_version`을 하나 올려 apply한다.
+1. `terraform apply`를 한다. 소유자의 새 비밀번호가 `db-owner`, RDS, `bff-migrate`에 함께 쓰이고 상태에서 옛 값이 없어진다. 계획에 `bff`의 버전이 나오면 멈춘다. `bff_migrate`가 있는데 `aws_db_instance.postgres`가 없으면 apply하지 않고 `db_owner_password_version`을 하나 올린다.
 2. 런북 1.2의 [소유자의 비밀번호 회전](../security/incident-response.md#12-그-밖의-시크릿) 2와 3을 한다.
 
 - 떠 있는 앱은 소유자의 비밀번호를 쓰지 않아 그대로 돈다.
 - 옛 비밀번호는 상태 버킷의 지난 버전과 옮길 때의 계획 파일에 남는다. RDS가 더는 받지 않는 값이다.
 - **T258을 되돌리면** 첫 apply가 `Provider produced inconsistent final plan`으로 실패하고 RDS만 새 비밀번호가 된다. 되돌린 코드로 그대로 한 번 더 apply하면 `bff-migrate`도 같아진다(가짜 AWS에서 쟀다). 그 뒤 위 2를 한다. 비밀번호는 다시 상태에 남는다.
+  - 두 번째 계획에는 `bff_migrate`만 있고 RDS가 없다. 회전과 달리 이것이 맞다. 되돌린 코드는 상태에 적힌 비밀번호를 쓰기 때문이다.
+  - 두 번째 apply에 `-replace=random_password.db`를 붙이지 않는다. 되돌린 런북의 회전 명령이지만, 붙이면 같은 오류로 또 실패한다.
+  - 되돌린 뒤 7일 안에는 T258을 다시 적용하지 못할 수 있다. `db-owner`가 지워지는 중이라 같은 이름을 만들지 못할 것으로 본다(재지 않은 판단이다).
 
 **되돌릴 때**
 
@@ -189,6 +192,8 @@ Terraform이 만드는 비밀은 상태와 계획에 남지 않는다.
 - **실수로 apply해 네 값이 덮였으면** 바로 앞의 값은 `AWSPREVIOUS`로 남아 있다(`aws secretsmanager get-secret-value --secret-id tooday/production/bff --version-stage AWSPREVIOUS`). `bff`를 한 번 더 쓰면 이 라벨이 옮겨 가므로 그 전에 되돌린다.
 - **plan과 apply를 돌리는 사람**은 `redis-auth`·`db-owner`의 `secretsmanager:GetSecretValue`와, `bff`·`bff-migrate`·`redis-auth`·`db-owner`의 `secretsmanager:ListSecretVersionIds`가 필요하다. 공급자는 쓰기 전용 비밀이 있는지를 버전 목록으로 확인한다.
 - **소유자의 비밀번호는 콘솔이나 CLI로 바꾸지 않는다.** RDS, `db-owner`, `bff-migrate` 세 곳이 같아야 한다. 런북 1.2의 [소유자의 비밀번호 회전](../security/incident-response.md#12-그-밖의-시크릿)대로 번호를 올린다.
+- **계획에 `aws_secretsmanager_secret_version.bff_migrate`가 있는데 `aws_db_instance.postgres`가 없으면 apply하지 않는다.** 앞의 apply가 RDS를 바꾸다 실패했다는 뜻일 수 있고, 그대로 apply하면 두 비밀번호가 어긋난다. `db_owner_password_version`을 하나 올려 다시 계획한다. 무슨 일로 apply하든 같다.
+- **`TF_LOG=DEBUG`로 apply하지 않는다.** AWS에 보내는 요청이 로그에 원문으로 찍혀, 그때 쓰는 비밀이 모두 나온다. 켰으면 로그를 지우고 그 값을 회전한다.
 - **상태 버킷은 계속 막아 둔다.** 비밀은 없지만 인프라의 구조가 모두 있고, T256과 T258 전의 코드로 배포했던 환경이면 지난 버전에 옛 비밀이 있다.
 - **CI**: `scripts/ci/terraform-app-secrets.test.ts`가 진짜 aws 공급자를 가짜 AWS 서버(`scripts/fake-aws.ts`)에 붙여 `deploy/terraform/tests/with-fake-aws`를 돌린다. 서버가 받은 값과 Terraform 상태를 비교한다. 기본 `terraform test`는 이 폴더를 읽지 않는다.
   가짜 서버는 공급자가 지금 부르는 API만 답한다. 공급자를 올린 뒤 `InvalidAction`으로 실패하면 오류에 적힌 API를 더한다.
