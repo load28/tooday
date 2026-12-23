@@ -30,13 +30,15 @@ function recordingResults() {
   return { plugin, results };
 }
 
-async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner; limits?: BatchLimits } = {}) {
+async function pruneOnce(
+  db: Kysely<DatabaseSchema>,
+  options: { runJob?: JobRunner<Kysely<DatabaseSchema>>; limits?: BatchLimits } = {},
+) {
   const { logger, lines } = recordingLogger();
   const { plugin, results } = recordingResults();
   const job = startAuditRetention({
-    db: db.withPlugin(plugin),
     logger,
-    runJob: runWithoutLock,
+    runJob: runWithoutLock<Kysely<DatabaseSchema>>(db.withPlugin(plugin)),
     intervalMs: 60_000,
     ...options,
   });
@@ -111,10 +113,9 @@ describe('감사 기록 보존', () => {
     expect(await storedAges()).toEqual(['2 years']);
   });
 
-  it('주기를 주지 않으면 하루마다 돈다', async () => {
-    const db = await testDatabase();
+  it('주기를 주지 않으면 하루마다 돈다', () => {
     const timer = spyOn(globalThis, 'setInterval');
-    startAuditRetention({ db, logger: recordingLogger().logger, runJob: async () => {} }).stop();
+    startAuditRetention({ logger: recordingLogger().logger, runJob: async () => {} }).stop();
     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([24 * 60 * 60 * 1000]);
     timer.mockRestore();
   });
@@ -141,19 +142,18 @@ describe('감사 기록 보존', () => {
     expect(added).toBe(0);
   });
 
-  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', async () => {
+  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', () => {
     const names: string[] = [];
     const runJob = async (name: string) => {
       names.push(name);
     };
-    startAuditRetention({ db: await testDatabase(), logger: recordingLogger().logger, runJob }).stop();
+    startAuditRetention({ logger: recordingLogger().logger, runJob }).stop();
     expect(names).toEqual(['audit-retention']);
   });
 
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
-    const start = (db: Kysely<DatabaseSchema>) =>
-      // @ts-expect-error
-      startAuditRetention({ db, logger: recordingLogger().logger });
+    // @ts-expect-error
+    const start = () => startAuditRetention({ logger: recordingLogger().logger });
     expect(start).toBeFunction();
   });
 });

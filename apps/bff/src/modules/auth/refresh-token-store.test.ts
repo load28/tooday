@@ -14,14 +14,14 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
     const bundle = createRefreshTokenStore({ redis, ...(await base()) });
     redis.close();
     expect(bundle.backend).toBe('redis');
-    expect(bundle.needsExpirySweep).toBe(false);
+    expect(bundle.expiredTokenCleanerOn).toBeNull();
     expect(bundle.store).toBeInstanceOf(RedisRefreshTokenStore);
   });
 
   it('Redis 클라이언트가 없으면 SQL 백엔드 + 스윕 필요', async () => {
     const bundle = createRefreshTokenStore({ redis: null, ...(await base()) });
     expect(bundle.backend).toBe('sql');
-    expect(bundle.needsExpirySweep).toBe(true);
+    expect(bundle.expiredTokenCleanerOn).toBeFunction();
     expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
   });
 });
