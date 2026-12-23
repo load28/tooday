@@ -38,7 +38,8 @@ class FakeSubscriber implements SyncSubscriberClient {
   readonly events: string[] = [];
   listener: ((message: string, channel: string) => void) | null = null;
   private answerSubscribe = () => {};
-  private readonly pendingPings = new Set<(error: Error) => void>();
+  private answerUnsubscribe = () => {};
+  private readonly pendingPings = new Set<{ resolve: (answer: 'PONG') => void; reject: (error: Error) => void }>();
   private pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } | null = null;
   async subscribe(_channel: string | string[], listener: (message: string, channel: string) => void): Promise<number> {
     this.events.push('subscribe');
@@ -63,14 +64,27 @@ class FakeSubscriber implements SyncSubscriberClient {
   // biome-ignore lint/suspicious/noExplicitAny: RedisClient.unsubscribe 오버로드를 그대로 받는다
   async unsubscribe(..._args: any[]): Promise<void> {
     this.events.push('unsubscribe');
-    if (!this.unsubscribeResponds) return new Promise(() => {});
+    if (!this.unsubscribeResponds) {
+      await new Promise<void>((resolve) => {
+        this.answerUnsubscribe = resolve;
+      });
+    }
     this.listener = null;
+  }
+  allowUnsubscribe(): void {
+    this.unsubscribeResponds = true;
+    this.answerUnsubscribe();
   }
   ping(): Promise<'PONG'> {
     this.events.push('ping');
     if (this.pingError) return Promise.reject(this.pingError);
     if (this.pingResponds) return Promise.resolve('PONG');
-    return new Promise((_, reject) => this.pendingPings.add(reject));
+    return new Promise((resolve, reject) => this.pendingPings.add({ resolve, reject }));
+  }
+  allowPing(): void {
+    this.pingResponds = true;
+    for (const { resolve } of this.pendingPings) resolve('PONG');
+    this.pendingPings.clear();
   }
   connect(): Promise<void> {
     if (this.connected) return Promise.resolve();
@@ -104,7 +118,7 @@ class FakeSubscriber implements SyncSubscriberClient {
   close(): void {
     this.events.push('close');
     this.connected = false;
-    for (const reject of this.pendingPings) reject(new Error('Connection closed'));
+    for (const { reject } of this.pendingPings) reject(new Error('Connection closed'));
     this.pendingPings.clear();
     const attempt = this.pendingConnect;
     this.pendingConnect = null;
@@ -474,10 +488,14 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     spyOn(Math, 'random').mockReturnValue(0);
 
     await elapse(INTERVAL + RESPONSE_TIMEOUT - 1);
-    subscriber.pingResponds = true;
+    subscriber.unsubscribeResponds = false;
     subscriber.subscribeResponds = false;
     await elapse(1_001);
-    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'unsubscribe', 'subscribe', 'ping']);
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'unsubscribe', 'ping']);
+    subscriber.allowUnsubscribe();
+    subscriber.allowPing();
+    await settle();
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'unsubscribe', 'ping', 'subscribe']);
     expect(logs).toEqual(['warn:redis_connection_unresponsive', 'info:redis_connection_recovered']);
     expect(broker.isSubscribed).toBe(false);
 

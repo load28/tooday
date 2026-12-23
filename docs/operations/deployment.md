@@ -666,6 +666,8 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
   `redis_connection_recovered`(info)는 그 연결이 다시 PING에 답할 때 남는다. 끊겼던 연결(Redis 정지 등)도 다시 붙은 뒤 같은 점검에서
   PING 답을 확인하고 남긴다(T190). 연결은 되지만 명령을 받지 못하는 동안(아래 Lua BUSY)에는 남지 않는다.
   PING 답과 구독은 별개라, 구독이 다시 걸렸는지는 `sync_broker_resubscribed`로 본다. 서로 기다리지 않으므로 두 줄의 순서는 정해져 있지 않다(T271).
+  기동 때 구독에 실패한 Pod는 나중에 첫 구독이 걸려도 `sync_broker_resubscribed`를 남기지 않고 따라잡기 신호도 보내지 않는다.
+  그 Pod에 붙은 화면은 첫 구독 전에 다른 Pod에서 바뀐 것을 다음 변경이 오거나 SSE가 다시 붙을 때 받는다(T271 한계).
   T190 전에는 끊겼던 연결이 다시 붙기만 해도(BUSY 중에도) `redis_connection_recovered`가 남았다.
   T189 전에는 브로커가 같은 점검을 따로 해서 같은 상황이 `sync_broker_heartbeat_failed`(분당 1줄)로 남았다.
   T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
