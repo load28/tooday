@@ -48,10 +48,13 @@ def one(arg):
     subprocess.run(['cp', '-al', root, d], check=True)
     os.unlink(p); open(p, 'w').write(src.replace(old, new))
     code, out = sh(f'node_modules/.bin/vitest run --reporter=verbose {T}', d)
+    if os.environ.get('ONLY'): return name, code, 0, [l.strip()[:150] for l in out.splitlines() if l.strip().startswith(('Tests', '×'))]
     subprocess.run(['cp', f'{root}/tmp-t274r/cmp.test.ts.txt', f'{d}/apps/web/src/entities/task/cmp.test.ts'])
     c, cout = sh('bun test src/entities/task/cmp.test.ts', d, {'ORDERS': '500', 'LEN': '40', 'RSEED': '138'})
     lines = [l.strip() for l in out.splitlines()]
     return name, code, c, [l for l in lines if l.startswith(('Tests', '×', '✗', '시간'))][:5] + [l[:200] for l in cout.splitlines() if l.startswith('무작위')]
+import re
+if os.environ.get('ONLY'): M = [m for m in M if any(k in m[0] for k in os.environ['ONLY'].split('|'))]
 alive = []
 with ThreadPoolExecutor(4) as ex:
     for name, code, c, lines in ex.map(one, enumerate([('기준', F, 'gcTime);', 'gcTime);')] + M)):

@@ -1,0 +1,37 @@
+
+describe('리뷰가 제안하는 테스트', () => {
+  it('a 놓은 뒤에도 버리기 전까지는 그 업무를 덮는다', async () => {
+    const { scopes, succeed } = setup();
+    const { release } = scopes.hold(week);
+    await succeed();
+    release();
+    await vi.advanceTimersByTimeAsync(GC_MS - 1);
+    expect(scopes.covers(inWeek)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(scopes.covers(inWeek)).toBe(false);
+  });
+  it('b 읽기 차례가 오기 전에는 받지 않는다', async () => {
+    const { scopes, fetch, read } = setup();
+    const turn = Promise.withResolvers<void>();
+    read.mockImplementationOnce((operation) => turn.promise.then(operation));
+    scopes.hold(week);
+    expect(fetch).not.toHaveBeenCalled();
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('c 받는 동안 놓았다 다시 잡은 범위는 버리지 않는다', async () => {
+    const { scopes, onExpire } = setup();
+    scopes.hold(week).release();
+    scopes.hold(week);
+    await vi.advanceTimersByTimeAsync(GC_MS * 2);
+    expect(scopes.covers(inWeek)).toBe(true);
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+  it('d 받는 동안 놓은 범위도 비우면 타이머가 남지 않는다', () => {
+    const { scopes } = setup();
+    scopes.hold(week).release();
+    scopes.clear();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

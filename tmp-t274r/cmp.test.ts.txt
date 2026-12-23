@@ -140,7 +140,7 @@ it('옛 캐시와 같다', async () => {
   spyOn(Math, 'random').mockReturnValue(0.5);
   process.on('unhandledRejection', () => {});
   const realSet = globalThis.setTimeout; const realClear = globalThis.clearTimeout;
-  const different: string[] = []; let outcomes = 0; const leaks = [0, 0]; const used: Record<string, number> = {}; let steps = 0; const seen = new Set<string>();
+  const different: string[] = []; let outcomes = 0; let rowsDiffer = 0; let beforeEnd = 0; const leaks = [0, 0]; const used: Record<string, number> = {}; let steps = 0; const seen = new Set<string>();
   const total = Object.values(WEIGHTS).reduce((a, b) => a + b, 0);
   for (let i = 0; i < ORDERS; i++) {
     const next = random(SEED * 1_000_003 + i);
@@ -169,17 +169,17 @@ it('옛 캐시와 같다', async () => {
       const a = o.state(); const b = w.state(); seen.add(o.rest());
       if (a !== b) { failed = true; different.push(`${done.join(' ')}\n  옛 ${a.slice(-900)}\n  새 ${b.slice(-900)}`); break; }
     }
-    if (failed && !done.some((d) => d.startsWith('dispose'))) console.log(`DIFF 세션 끝 없이 다름 ${done.join(' ')}`);
+    if (failed && !done.some((d) => d.startsWith('dispose'))) beforeEnd++, console.log(`DIFF 세션 끝 없이 다름 ${done.join(' ')}`);
     if (RACE || failed) {
       await ticks(60); await o.drain(); await w.drain(); jest.advanceTimersByTime(4000); await ticks(60); await o.drain(); await w.drain();
-      if (o.rest() !== w.rest()) { outcomes++; if (RACE) different.push(`${done.join(' ')}\n  옛 ${o.rest()}\n  새 ${w.rest()}`); }
+      if (o.rest() !== w.rest()) { outcomes++; if (JSON.stringify(JSON.parse(o.rest())[0]) !== JSON.stringify(JSON.parse(w.rest())[0])) rowsDiffer++; if (RACE) different.push(`${done.join(' ')}\n  옛 ${o.rest()}\n  새 ${w.rest()}`); }
     }
     await o.dispose(); await w.dispose(); await ticks(60);
     const [p, q] = count(); leaks[0]! += p!; leaks[1]! += q!; if (q! > p! && different.length < 40) different.push(`타이머 남음 옛 ${p} 새 ${q} ${done.join(' ')}`);
     globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear;
     if (different.length > 200) break;
   }
-  console.log(`무작위 ${ORDERS} 길이 ${LEN} 틱 ${TICKS} 씨앗 ${SEED}, 사건 ${steps}, 다른 끝 상태 ${seen.size}, 다름 ${different.length}, 끝까지 다름 ${outcomes}, 정리 뒤 남은 타이머 옛 ${leaks[0]} 새 ${leaks[1]}`);
+  console.log(`무작위 ${ORDERS} 길이 ${LEN} 틱 ${TICKS} 씨앗 ${SEED}, 사건 ${steps}, 다른 끝 상태 ${seen.size}, 다름 ${different.length}, 끝까지 다름 ${outcomes}(행 ${rowsDiffer}), 세션 끝 전에 다름 ${beforeEnd}, 정리 뒤 남은 타이머 옛 ${leaks[0]} 새 ${leaks[1]}`);
   if (process.env.VERBOSE) console.log(JSON.stringify(used));
   for (const d of different.sort((a, b) => a.length - b.length).slice(0, 3)) console.log(`DIFF ${d}`);
   expect(different.length).toBe(0);

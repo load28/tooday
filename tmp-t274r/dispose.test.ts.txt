@@ -1,0 +1,34 @@
+import { createLiveQueryCollection } from '@tanstack/react-db';
+import { it } from 'vitest';
+import { createTaskServerCache as createOld } from '@/entities/task/old-server-cache';
+import { taskQuery } from '@/entities/task/queries';
+import { createTaskServerCache as createNew } from '@/entities/task/server-cache';
+
+const task = { id: 't1', projectId: 'p1', title: '회의', date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo' as const, version: 1 };
+const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
+const project = { id: 'p1', name: 'p', color: 'blue' as const };
+const tick = () => new Promise((r) => setTimeout(r, 5));
+for (const views of [1, 2])
+  for (const acts of [1, 2, 3])
+    for (const abortable of [true, false])
+      for (const seeded of [true, false])
+        it(`${views} ${acts} ${abortable} ${seeded}`, async () => {
+          const out: string[] = [];
+          for (const create of [createOld, createNew]) {
+            const wait = (_: unknown, signal: AbortSignal) => new Promise<never>((_r, no) => { if (abortable) signal.addEventListener('abort', () => no(new DOMException('끊음', 'AbortError'))); });
+            const data = create('u1', {
+              snapshot: async () => ({ tasks: [task], projects: [project], cursor: 1 }), changes: async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }),
+              create: wait, update: wait, remove: wait, createProject: wait, subscribe: () => () => {}, summaries: async () => ({ projects: [] }), insights: async () => { throw new Error('x'); },
+            } as never, seeded ? { initial: { userId: 'u1', cursor: 1, tasks: [task], projects: [project], scopes: [week] } } : {});
+            const seen: string[] = [];
+            for (let i = 0; i < views; i++) {
+              const view = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+              await view.preload();
+              view.subscribeChanges((c) => seen.push(`${i}:${c.map((x) => x.type)}`));
+            }
+            for (let i = 0; i < acts; i++) void data.commands.setTaskStatus({ taskId: 't1', status: i % 2 ? 'todo' : 'done' }).catch(() => {});
+            await tick(); seen.push('끝내기'); await data.dispose(); await tick();
+            out.push(seen.slice(seen.indexOf('끝내기') + 1).join(' '));
+          }
+          console.log(`DISPOSE ${out[0] === out[1] ? '같음' : '다름'} 보기${views} 액션${acts} 끊김${abortable} 씨앗${seeded} | 옛 ${out[0]} | 새 ${out[1]}`);
+        });

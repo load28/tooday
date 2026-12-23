@@ -15,6 +15,20 @@ case "$1" in
   oldold) cp $E/old-server-cache.ts $E/server-cache.ts; many oldold 300 40 60 7; many oldoldrace 1500 40 6 5003
     (cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts 2>&1 | tail -8) ;;
   mutations) rm $E/cmp.test.ts; python3 tmp-t274r/mutate.py ;;
+  dispose) cp tmp-t274r/dispose.test.ts.txt $E/probe.test.ts; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.ts 2>&1 | grep -E 'DISPOSE|Tests' | cut -c1-400)
+    bash tmp-t274r/fix.sh; echo FIXED; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.ts 2>&1 | grep -E 'DISPOSE|Tests' | cut -c1-400) ;;
+  shift) bash tmp-t274r/fix.sh; many fixedrace 1500 40 6 5003; git checkout $E/server-cache.ts; cp $E/old-server-cache.ts $E/server-cache.ts
+    sed -i 's/^      const snapshot = await transport.snapshot(entry.scope, abort.signal);/&\n      await null;/; s/^              const snapshot = await transport.snapshot(.*/&\n              await null;/; s/^    await applySnapshot(snapshot);/&\n    await null;/' $E/server-cache.ts; diff $E/old-server-cache.ts $E/server-cache.ts; many shift 1500 40 6 5003 ;;
+  nosignal) bash tmp-t274r/fix.sh; sed -i 's/!signal.aborted \&\& //' $E/held-scopes.ts; git diff --stat; many nosignal 1500 40 60 7 ;;
+  ghost) rm $E/cmp.test.ts; python3 - <<'PY'
+p='apps/web/src/entities/task/server-cache.test.ts'; s=open(p).read()
+a="    expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);\n    await back.cleanup();\n    keep.unsubscribe();"
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,"    await data.pull(); await data.pull(); await vi.advanceTimersByTimeAsync(50);\n    console.log('GHOST', back.toArray.map(({ id }) => id), '요청', vi.mocked(remote.transport.snapshot).mock.calls.length, '커서', data.dehydrate().cursor, '범위', JSON.stringify(data.dehydrate().scopes));\n"+a))
+PY
+    g() { (cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts -t '넣는 사이에' 2>&1 | grep -E 'GHOST|Tests'); }
+    echo 새; g; sed -i 's/      markLoaded(entry.scope);/      entry.loaded = true;/' $E/held-scopes.ts; echo 시안; g; git checkout $E/held-scopes.ts; cp $E/old-server-cache.ts $E/server-cache.ts; echo 옛; g ;;
+  tests) rm $E/cmp.test.ts; export ONLY='받는 중인 범위는 다시|타이머만|덮지 않음|읽기 순서 밖|실패한 범위를|버릴 때만'; cat tmp-t274r/extra.test.ts.txt >> $E/held-scopes.test.ts; python3 tmp-t274r/mutate.py ;;
   render) cp tmp-t274r/render.test.tsx.txt $E/probe.test.tsx; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.tsx 2>&1 | grep -E 'RENDER|Error|Tests' | cut -c1-600)
     bash tmp-t274r/fix.sh; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.tsx 2>&1 | grep -E 'RENDER 새|Tests' | cut -c1-600) ;;
   fixed) bash tmp-t274r/fix.sh; git diff $E/server-cache.ts; many fixed 1500 40 60 7; (cd apps/web && node_modules/.bin/vitest run src/entities/task 2>&1 | tail -6) ;;
