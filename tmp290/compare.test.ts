@@ -324,14 +324,18 @@ it.runIf(process.env.KIND290 === 'short')('짧은 순서 전수', { timeout: 900
 it.runIf(process.env.KIND290 === 'long')('긴 무작위 순서', { timeout: 900_000 }, async () => {
   let x = ((Number(process.env.RAND ?? 1) * 1000 + shard + 1) * 2654435761) >>> 0;
   const pick = (n: number) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
-  const until = performance.now() + MS;
-  while (performance.now() < until) {
+  const draw = () => {
     const end = pick(3) === 0 ? 5 + pick(25) : -1;
-    const steps = Array.from({ length: 30 }, (_, i): Step => {
+    return Array.from({ length: 30 }, (_, i): Step => {
       let event = LONG[pick(LONG.length)] as Event;
       while (event === 'dispose') event = LONG[pick(LONG.length)] as Event;
       return { event: i === end ? 'dispose' : event, flush: pick(4) !== 0 };
     });
+  };
+  for (let i = 0; i < 100; i++) await run(createOld as unknown as Create, draw(), pick(2) === 0);
+  const until = performance.now() + MS;
+  while (performance.now() < until) {
+    const steps = draw();
     await compare(steps, pick(2) === 0);
   }
   report('long');

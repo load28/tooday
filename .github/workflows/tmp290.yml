@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  same:
+  long:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -19,8 +19,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: . tmp290/lib.sh; prepare; SAME=1 shards long 0 4 10
-  flip:
+      - run: . tmp290/lib.sh; prepare; shards long 0 4 10
+  long-b:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,8 +31,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: . tmp290/lib.sh; prepare; FLIP=1 shards long 0 4 10
-  source:
+      - run: . tmp290/lib.sh; prepare; shards long 4 8 10
+  control:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,4 +43,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: . tmp290/lib.sh; prepare; bash tmp290/source.sh
+      - run: . tmp290/lib.sh; prepare; python3 tmp290/control.py
