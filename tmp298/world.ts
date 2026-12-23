@@ -20,7 +20,7 @@ async function until(work: Promise<unknown>, onStuck: () => void) {
 }
 
 export async function createWorld(version: Version, hydrated: boolean, latency = 20, healthy = true) {
-  const server = { seq: 1, latency, healthy, hangs: 0 };
+  const server = { seq: 1, latency, healthy, hangUntil: 0 };
   const rows = new Map<string, any>(IDS.map((id) => [id, { id, projectId: 'p1', title: id, date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo', version: 1 }]));
   const changes: any[] = [];
   const history = new Map<number, Map<string, number>>();
@@ -50,8 +50,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
       if (disposed) stats.afterDispose++;
       const seen = server.seq;
       const { healthy, latency } = server;
-      const hang = server.hangs > 0;
-      if (hang) server.hangs--;
+      const hang = Date.now() < server.hangUntil;
       const online = onlineManager.isOnline();
       return new Promise<number>((resolve, reject) => {
         live.set(key, (live.get(key) ?? 0) + 1);
@@ -197,7 +196,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
     heal: () => void (server.healthy = true),
     instant: () => void (server.latency = 0),
     slow: () => void (server.latency = 1000),
-    hang: () => void (server.hangs = 1),
+    hang: () => void (server.hangUntil = Date.now() + 40),
     hide: () => focusManager.setFocused((hidden = !hidden) ? false : true),
     offline: () => onlineManager.setOnline(!(offline = !offline)),
     insights: () => (observer ? leaveInsights() : enterInsights()),
@@ -221,7 +220,7 @@ export async function createWorld(version: Version, hydrated: boolean, latency =
   };
 
   async function finish() {
-    Object.assign(server, { healthy: true, hangs: 0, latency: 20 });
+    Object.assign(server, { healthy: true, hangUntil: 0, latency: 20 });
     focusManager.setFocused(true);
     onlineManager.setOnline(true);
     if (!observer) enterInsights();

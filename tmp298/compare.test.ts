@@ -230,7 +230,7 @@ it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {
       const goal = () => world.shown().every((n) => n === world.server.seq);
       for (const which of ['둘 다']) {
         const from = Date.now();
-        world.server.hangs = 2;
+        world.server.hangUntil = Date.now() + 100;
         world.events.save?.();
         await world.at(1016);
         if (again) world.events.save?.();
