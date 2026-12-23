@@ -1,0 +1,409 @@
+diff --git a/apps/bff/src/modules/task/diagnosis.ts b/apps/bff/src/modules/task/diagnosis.ts
+index 985580c..d56d304 100644
+--- a/apps/bff/src/modules/task/diagnosis.ts
++++ b/apps/bff/src/modules/task/diagnosis.ts
+@@ -32,7 +32,7 @@ export interface TaskPatterns
+   overallRate: number;
+ }
+ 
+-type Diagnosis<K extends InsightKind> = Insight & { kind: K };
++type Diagnosis<K extends InsightKind> = Extract<Insight, { kind: K }>;
+ type PatternRules = { [K in Exclude<InsightKind, 'overdue'>]: (patterns: TaskPatterns) => Diagnosis<K> | null };
+ 
+ function hasEnoughSample<T extends { plannedCount: number; completionRate: number | null }>(
+diff --git a/apps/web/src/features/insights/diagnosis-list.tsx b/apps/web/src/features/insights/diagnosis-list.tsx
+index 76a06d8..c4440ce 100644
+--- a/apps/web/src/features/insights/diagnosis-list.tsx
++++ b/apps/web/src/features/insights/diagnosis-list.tsx
+@@ -68,12 +68,11 @@ function DiagnosisCard({ insight, onGoToOverdue, onOpenProject }: DiagnosisCardP
+   const t = useT();
+   const { title, action, detail } = describeInsight(t, insight);
+ 
+-  const projectId = insight.kind === 'stalledProject' ? String(insight.params.projectId ?? '') : '';
+   const onTap =
+     insight.kind === 'overdue'
+       ? onGoToOverdue
+-      : insight.kind === 'stalledProject' && projectId !== ''
+-        ? () => onOpenProject(projectId)
++      : insight.kind === 'stalledProject'
++        ? () => onOpenProject(insight.params.projectId)
+         : undefined;
+ 
+   const body = (
+diff --git a/apps/web/src/features/insights/evidence-charts.tsx b/apps/web/src/features/insights/evidence-charts.tsx
+index 4188aad..f3d42b2 100644
+--- a/apps/web/src/features/insights/evidence-charts.tsx
++++ b/apps/web/src/features/insights/evidence-charts.tsx
+@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
+ import type { TaskInsightsResponse } from '@tooday/shared';
+ import type { ReactNode } from 'react';
+ import { styles } from '@/features/insights/evidence-charts.styles';
+-import { isTimeBucket, timeBucketLabel, toPercent, weekdayKey } from '@/features/insights/insight-text';
++import { timeBucketLabel, toPercent, weekdayKey } from '@/features/insights/insight-text';
+ import { styles as pageStyles } from '@/features/insights/insights-view.styles';
+ import { type Messages, useLocale, useT } from '@/shared/i18n';
+ import { formatDateLabel, parseIsoDate } from '@/shared/time';
+@@ -162,7 +162,7 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
+     rate: row.completionRate,
+     doneCount: row.doneCount,
+     plannedCount: row.plannedCount,
+-    weak: isTimeBucket(weakBucket) && weakBucket === row.bucket,
++    weak: weakBucket === row.bucket,
+   }));
+   return <RateBars title={t.insights.charts.timeBucket.title} rows={rows} />;
+ }
+@@ -170,8 +170,7 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
+ /** ③ 요일별 */
+ function WeekdayChart({ data }: EvidenceChartsProps) {
+   const t = useT();
+-  const weakParam = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
+-  const weakWeekday = weakParam === undefined ? null : Number(weakParam);
++  const weakWeekday = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
+   const rows = (data.byWeekday ?? []).map((row) => ({
+     key: String(row.weekday),
+     label: t.insights.weekday.short[weekdayKey(row.weekday)],
+diff --git a/apps/web/src/features/insights/insight-text.test.ts b/apps/web/src/features/insights/insight-text.test.ts
+new file mode 100644
+index 0000000..c11c92c
+--- /dev/null
++++ b/apps/web/src/features/insights/insight-text.test.ts
+@@ -0,0 +1,55 @@
++import type { Insight } from '@tooday/shared';
++import { expect, it } from 'vitest';
++import { describeInsight, type InsightText } from '@/features/insights/insight-text';
++import { getDictionary } from '@/shared/i18n';
++
++const CASES: { insight: Insight; text: InsightText }[] = [
++  {
++    insight: { kind: 'overdue', severity: 'critical', params: { count: 6 } },
++    text: { title: '지난 일정 6개가 끝나지 않았어요', action: '아래 목록에서 오늘로 옮기거나 완료 처리하세요' },
++  },
++  {
++    insight: { kind: 'overload', severity: 'warning', params: { thresholdHours: 8, overloadRate: 0.31, normalRate: 0.72, days: 3 } },
++    text: {
++      title: '하루 8시간 넘게 잡은 날은 완료율이 31%로 떨어져요',
++      action: '하루 계획을 8시간 이하로 줄여보세요',
++      detail: '하루 8시간을 넘긴 3일 · 나머지 날 완료율 72%',
++    },
++  },
++  {
++    insight: {
++      kind: 'weakTime',
++      severity: 'warning',
++      params: { bucket: 'evening', rate: 0.176, overallRate: 0.62, bestBucket: 'morning' },
++    },
++    text: {
++      title: '저녁 일정 완료율이 18%예요',
++      action: '중요한 일은 완료율이 가장 높은 시간대(오전)로 옮겨보세요',
++      detail: '전체 완료율 62%',
++    },
++  },
++  {
++    insight: { kind: 'weakWeekday', severity: 'warning', params: { weekday: 4, rate: 0, overallRate: 0.5 } },
++    text: { title: '금요일 완료율이 0%예요', action: '그날은 일정을 가볍게 잡아보세요', detail: '전체 완료율 50%' },
++  },
++  {
++    insight: { kind: 'longTask', severity: 'warning', params: { minutes: 90, longRate: 0.4, shortRate: 0.6 } },
++    text: { title: '90분 이상 일정은 완료율이 40%예요', action: '60분 이하로 쪼개보세요', detail: '90분 미만 일정 완료율 60%' },
++  },
++  {
++    insight: { kind: 'stalledProject', severity: 'warning', params: { projectId: 'p1', name: '영어 공부', rate: 0.32 } },
++    text: { title: "'영어 공부' 진행이 멈춰 있어요(32%)", action: '다음 할 일 하나만 오늘에 넣어보세요' },
++  },
++  {
++    insight: { kind: 'improving', severity: 'positive', params: { delta: 10.4 } },
++    text: { title: '지난 기간보다 완료율이 10%p 올랐어요', action: '지금 패턴을 유지하세요' },
++  },
++  {
++    insight: { kind: 'declining', severity: 'warning', params: { delta: -12 } },
++    text: { title: '지난 기간보다 완료율이 12%p 떨어졌어요', action: '위 진단부터 확인해 보세요' },
++  },
++];
++
++it.each(CASES)('진단의 문구를 params로 채운다: $insight.kind', ({ insight, text }) => {
++  expect(describeInsight(getDictionary('ko'), insight)).toEqual(text);
++});
+diff --git a/apps/web/src/features/insights/insight-text.ts b/apps/web/src/features/insights/insight-text.ts
+index 57094cc..fbf4217 100644
+--- a/apps/web/src/features/insights/insight-text.ts
++++ b/apps/web/src/features/insights/insight-text.ts
+@@ -1,4 +1,4 @@
+-import type { Insight, InsightKind, TimeBucket } from '@tooday/shared';
++import type { Insight, TimeBucket } from '@tooday/shared';
+ import type { Messages } from '@/shared/i18n';
+ 
+ /** 0..1 비율 → 정수 퍼센트(반올림, 0..100으로 클램프) */
+@@ -17,12 +17,6 @@ export function timeBucketLabel(t: Messages, bucket: TimeBucket): string {
+   return t.insights.timeBucket[bucket];
+ }
+ 
+-const TIME_BUCKET_SET: ReadonlySet<string> = new Set<TimeBucket>(['dawn', 'morning', 'afternoon', 'evening']);
+-
+-export function isTimeBucket(value: unknown): value is TimeBucket {
+-  return typeof value === 'string' && TIME_BUCKET_SET.has(value);
+-}
+-
+ export type InsightText = {
+   title: string;
+   /** 권장 행동 — 진단 카드의 2번째 줄 */
+@@ -31,83 +25,59 @@ export type InsightText = {
+   detail?: string;
+ };
+ 
+-function num(params: Insight['params'], key: string): number {
+-  const value = params[key];
+-  const parsed = typeof value === 'number' ? value : Number(value);
+-  return Number.isFinite(parsed) ? parsed : 0;
+-}
+-
+-function str(params: Insight['params'], key: string): string {
+-  const value = params[key];
+-  return value === undefined ? '' : String(value);
+-}
+-
+-/** 비율 params(0..1) → 정수 퍼센트 */
+-function pct(params: Insight['params'], key: string): number {
+-  return toPercent(num(params, key));
+-}
+-
+-/** 퍼센트포인트 params(이미 %p 단위, 부호 무시) → 정수 */
+-function pp(params: Insight['params'], key: string): number {
+-  return Math.round(Math.abs(num(params, key)));
++/** 퍼센트포인트(부호 무시) → 정수 */
++function toPoints(delta: number): number {
++  return Math.round(Math.abs(delta));
+ }
+ 
+ /**
+  * 진단(kind + params) → 화면 문구. 서버는 문자열을 만들지 않으므로 여기서 조립한다.
+  * 비율 params(rate/overallRate/…)는 0..1, `delta`는 퍼센트포인트라는 계약 해석을 따른다.
+  */
+-export function describeInsight(t: Messages, insight: Insight): InsightText {
+-  const { params } = insight;
++export function describeInsight(t: Messages, { kind, params }: Insight): InsightText {
+   const k = t.insights.diagnosis.kind;
+-  const kind: InsightKind = insight.kind;
+   switch (kind) {
+     case 'overdue':
+-      return { title: k.overdue.title({ count: num(params, 'count') }), action: k.overdue.action };
++      return { title: k.overdue.title({ count: params.count }), action: k.overdue.action };
+     case 'overload': {
+-      const hours = num(params, 'thresholdHours');
++      const hours = params.thresholdHours;
+       return {
+-        title: k.overload.title({ hours, rate: pct(params, 'overloadRate') }),
++        title: k.overload.title({ hours, rate: toPercent(params.overloadRate) }),
+         action: k.overload.action({ hours }),
+-        detail: k.overload.detail({ hours, days: num(params, 'days'), rate: pct(params, 'normalRate') }),
++        detail: k.overload.detail({ hours, days: params.days, rate: toPercent(params.normalRate) }),
+       };
+     }
+-    case 'weakTime': {
+-      const bucket = params.bucket;
+-      const best = params.bestBucket;
++    case 'weakTime':
+       return {
+-        title: k.weakTime.title({
+-          bucket: isTimeBucket(bucket) ? timeBucketLabel(t, bucket) : str(params, 'bucket'),
+-          rate: pct(params, 'rate'),
+-        }),
+-        action: isTimeBucket(best) ? k.weakTime.action({ bestBucket: timeBucketLabel(t, best) }) : k.weakTime.actionFallback,
+-        detail: k.weakTime.detail({ rate: pct(params, 'overallRate') }),
++        title: k.weakTime.title({ bucket: timeBucketLabel(t, params.bucket), rate: toPercent(params.rate) }),
++        action: k.weakTime.action({ bestBucket: timeBucketLabel(t, params.bestBucket) }),
++        detail: k.weakTime.detail({ rate: toPercent(params.overallRate) }),
+       };
+-    }
+     case 'weakWeekday':
+       return {
+         title: k.weakWeekday.title({
+-          weekday: t.insights.weekday.long[weekdayKey(num(params, 'weekday'))],
+-          rate: pct(params, 'rate'),
++          weekday: t.insights.weekday.long[weekdayKey(params.weekday)],
++          rate: toPercent(params.rate),
+         }),
+         action: k.weakWeekday.action,
+-        detail: k.weakWeekday.detail({ rate: pct(params, 'overallRate') }),
++        detail: k.weakWeekday.detail({ rate: toPercent(params.overallRate) }),
+       };
+     case 'longTask': {
+-      const minutes = num(params, 'minutes');
++      const { minutes } = params;
+       return {
+-        title: k.longTask.title({ minutes, rate: pct(params, 'longRate') }),
++        title: k.longTask.title({ minutes, rate: toPercent(params.longRate) }),
+         action: k.longTask.action,
+-        detail: k.longTask.detail({ minutes, rate: pct(params, 'shortRate') }),
++        detail: k.longTask.detail({ minutes, rate: toPercent(params.shortRate) }),
+       };
+     }
+     case 'stalledProject':
+       return {
+-        title: k.stalledProject.title({ name: str(params, 'name'), rate: pct(params, 'rate') }),
++        title: k.stalledProject.title({ name: params.name, rate: toPercent(params.rate) }),
+         action: k.stalledProject.action,
+       };
+     case 'improving':
+-      return { title: k.improving.title({ delta: pp(params, 'delta') }), action: k.improving.action };
++      return { title: k.improving.title({ delta: toPoints(params.delta) }), action: k.improving.action };
+     case 'declining':
+-      return { title: k.declining.title({ delta: pp(params, 'delta') }), action: k.declining.action };
++      return { title: k.declining.title({ delta: toPoints(params.delta) }), action: k.declining.action };
+   }
+ }
+diff --git a/apps/web/src/shared/i18n/ko.ts b/apps/web/src/shared/i18n/ko.ts
+index 998d600..32f7b8b 100644
+--- a/apps/web/src/shared/i18n/ko.ts
++++ b/apps/web/src/shared/i18n/ko.ts
+@@ -247,7 +247,6 @@ export const ko = defineMessages<MessageSchema>()({
+         weakTime: {
+           title: ({ bucket, rate }) => msg`${bucket} 일정 완료율이 ${rate}%예요`,
+           action: ({ bestBucket }) => msg`중요한 일은 완료율이 가장 높은 시간대(${bestBucket})로 옮겨보세요`,
+-          actionFallback: '중요한 일은 완료율이 더 높은 시간대로 옮겨보세요',
+           detail: ({ rate }) => msg`전체 완료율 ${rate}%`,
+         },
+         weakWeekday: {
+diff --git a/apps/web/src/shared/i18n/schema.ts b/apps/web/src/shared/i18n/schema.ts
+index 930e560..9946ad5 100644
+--- a/apps/web/src/shared/i18n/schema.ts
++++ b/apps/web/src/shared/i18n/schema.ts
+@@ -249,8 +249,7 @@ export interface MessageSchema {
+       kind: {
+         overdue: { title: Msg<'count'>; action: Msg };
+         overload: { title: Msg<'hours' | 'rate'>; action: Msg<'hours'>; detail: Msg<'hours' | 'days' | 'rate'> };
+-        // bestBucket을 모르면 actionFallback을 쓴다
+-        weakTime: { title: Msg<'bucket' | 'rate'>; action: Msg<'bestBucket'>; actionFallback: Msg; detail: Msg<'rate'> };
++        weakTime: { title: Msg<'bucket' | 'rate'>; action: Msg<'bestBucket'>; detail: Msg<'rate'> };
+         weakWeekday: { title: Msg<'weekday' | 'rate'>; action: Msg; detail: Msg<'rate'> };
+         longTask: { title: Msg<'minutes' | 'rate'>; action: Msg; detail: Msg<'minutes' | 'rate'> };
+         stalledProject: { title: Msg<'name' | 'rate'>; action: Msg };
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 70c8253..2b2e1d8 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -73,7 +73,6 @@ export type {
+ export {
+   createProjectRequestSchema,
+   createTaskRequestSchema,
+-  INSIGHT_KINDS,
+   INSIGHT_PERIODS,
+   insightSchema,
+   isEntityId,
+diff --git a/packages/shared/src/task.test.ts b/packages/shared/src/task.test.ts
+index 5925de1..e45a37c 100644
+--- a/packages/shared/src/task.test.ts
++++ b/packages/shared/src/task.test.ts
+@@ -3,6 +3,7 @@ import * as v from 'valibot';
+ import {
+   createProjectRequestSchema,
+   createTaskRequestSchema,
++  insightSchema,
+   isEntityId,
+   PROJECT_NAME_MAX_LENGTH,
+   projectDetailRequestSchema,
+@@ -179,3 +180,23 @@ describe('델타 페이지 크기', () => {
+     expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 1.5 })).toBe(false);
+   });
+ });
++
++describe('인사이트 진단의 params', () => {
++  const weakTime = { bucket: 'evening', rate: 0.2, overallRate: 0.6, bestBucket: 'morning' };
++  const diagnosis = (kind: string, params: object) => ({ kind, severity: 'warning', params });
++
++  it('종류마다 자기 params를 받는다', () => {
++    expect(ok(insightSchema, diagnosis('weakTime', weakTime))).toBe(true);
++    expect(ok(insightSchema, diagnosis('improving', { delta: 12 }))).toBe(true);
++  });
++
++  it.each([
++    ['다른 종류의 params', 'improving', weakTime],
++    ['이름이 틀린 params', 'weakTime', { bucket: 'evening', rate: 0.2, overallRate: 0.6, best: 'morning' }],
++    ['모르는 시간대', 'weakTime', { ...weakTime, bucket: 'night' }],
++    ['숫자가 아닌 비율', 'weakTime', { ...weakTime, rate: '0.2' }],
++    ['모르는 종류', 'other', weakTime],
++  ])('%s는 거부한다', (_name, kind, params) => {
++    expect(ok(insightSchema, diagnosis(kind, params))).toBe(false);
++  });
++});
+diff --git a/packages/shared/src/task.ts b/packages/shared/src/task.ts
+index 85b7038..ccf0b2b 100644
+--- a/packages/shared/src/task.ts
++++ b/packages/shared/src/task.ts
+@@ -223,28 +223,33 @@ export const taskInsightsRequestSchema = v.object({
+   days: v.picklist(INSIGHT_PERIODS),
+ });
+ 
+-const rate = v.nullable(v.pipe(v.number(), v.minValue(0), v.maxValue(1))); // 표본 0이면 null
++const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
++const rate = v.nullable(ratio); // 표본 0이면 null
++const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
+ 
+ export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
+ // dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
++const timeBucket = v.picklist(TIME_BUCKETS);
++
++function insightOf<const Kind extends string, Params extends v.ObjectEntries>(kind: Kind, params: Params) {
++  return v.object({
++    kind: v.literal(kind),
++    severity: v.picklist(['critical', 'warning', 'positive']),
++    params: v.object(params),
++  });
++}
+ 
+-export const INSIGHT_KINDS = [
+-  'overdue',
+-  'overload',
+-  'weakTime',
+-  'weakWeekday',
+-  'longTask',
+-  'stalledProject',
+-  'improving',
+-  'declining',
+-] as const;
+-
+-export const insightSchema = v.object({
+-  kind: v.picklist(INSIGHT_KINDS),
+-  severity: v.picklist(['critical', 'warning', 'positive']),
+-  // 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
+-  params: v.record(v.string(), v.union([v.string(), v.number()])),
+-});
++// 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
++export const insightSchema = v.variant('kind', [
++  insightOf('overdue', { count: int0 }),
++  insightOf('overload', { thresholdHours: v.number(), overloadRate: ratio, normalRate: ratio, days: int0 }),
++  insightOf('weakTime', { bucket: timeBucket, rate: ratio, overallRate: ratio, bestBucket: timeBucket }),
++  insightOf('weakWeekday', { weekday, rate: ratio, overallRate: ratio }),
++  insightOf('longTask', { minutes: int0, longRate: ratio, shortRate: ratio }),
++  insightOf('stalledProject', { projectId: v.string(), name: v.string(), rate: ratio }),
++  insightOf('improving', { delta: v.number() }),
++  insightOf('declining', { delta: v.number() }),
++]);
+ 
+ export const taskInsightsResponseSchema = v.object({
+   period: v.object({ from: isoDateSchema, to: isoDateSchema, days: v.picklist(INSIGHT_PERIODS) }),
+@@ -264,7 +269,7 @@ export const taskInsightsResponseSchema = v.object({
+   /** 0=월 … 6=일, 길이 7 */
+   byWeekday: v.array(
+     v.object({
+-      weekday: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)),
++      weekday,
+       plannedCount: int0,
+       doneCount: int0,
+       completionRate: rate,
+@@ -272,7 +277,7 @@ export const taskInsightsResponseSchema = v.object({
+   ),
+   /** 길이 4, TIME_BUCKETS 순서 */
+   byTimeBucket: v.array(
+-    v.object({ bucket: v.picklist(TIME_BUCKETS), plannedCount: int0, doneCount: int0, completionRate: rate }),
++    v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate }),
+   ),
+   /** plannedCount desc, 프로젝트 없음은 projectId null */
+   byProject: v.array(
+@@ -294,6 +299,6 @@ export const taskInsightsResponseSchema = v.object({
+ export type TaskInsightsRequest = v.InferOutput<typeof taskInsightsRequestSchema>;
+ export type TaskInsightsResponse = v.InferOutput<typeof taskInsightsResponseSchema>;
+ export type Insight = v.InferOutput<typeof insightSchema>;
+-export type InsightKind = (typeof INSIGHT_KINDS)[number];
++export type InsightKind = Insight['kind'];
+ export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
+ export type TimeBucket = (typeof TIME_BUCKETS)[number];

@@ -21,9 +21,11 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
-checkAE) ap AE; checks; web ;;
-testsold) ap AE; git checkout HEAD -- apps/web/src/entities/task/{server-cache,summaries,synced-rows}.ts; web src/entities/task/server-cache.test.ts ;;
-testsA) ap AE; cp apps/web/src/entities/task/server-cache.test.ts /tmp/t.ts; git reset -q --hard HEAD; ap A; cp /tmp/t.ts apps/web/src/entities/task/server-cache.test.ts; web src/entities/task/server-cache.test.ts ;;
+checkE) ap A E; checks; web ;;
+checkC) ap C; checks; (cd packages/shared && bun test src 2>&1 | grep -E "^\(fail|error| pass| fail"); web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30 ;;
+textmain) ap C; git checkout HEAD -- apps/web/src/features/insights/{insight-text.ts,evidence-charts.tsx,diagnosis-list.tsx} packages apps/bff apps/web/src/shared; web src/features/insights ;;
+testsold) ap A E; git checkout HEAD -- apps/web/src/entities/task/{server-cache,summaries,synced-rows}.ts; web src/entities/task/server-cache.test.ts ;;
+testsA) ap A E; git apply -R --include='*/summaries.ts' tmp100/E.diff; web src/entities/task/server-cache.test.ts ;;
 abmain) abandoned ;;
 abnew) ap B; abandoned ;;
 checkB) ap B; checks; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30 ;;

@@ -1,0 +1,74 @@
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index 8876871..a49a903 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -495,6 +495,49 @@ describe('공용 Task 데이터', () => {
+     });
+   });
+ 
++  describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
++    const summary = { ...project, totalCount: 1, doneCount: 0 };
++    function openedByServer() {
++      vi.useFakeTimers();
++      const remote = server();
++      vi.mocked(remote.transport.summaries).mockImplementation(async () => ({
++        projects: [{ ...summary, doneCount: [...remote.rows.values()].filter(({ status }) => status === 'done').length }],
++      }));
++      const data = make(remote.transport, { initial: { ...seed, summaries: [summary] } });
++      const finishTask = () => data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
++      const showDoneCount = async () => {
++        await data.preloadSummaries();
++        const leave = data.summaryView().subscribeChanges(() => {});
++        await vi.advanceTimersByTimeAsync(0);
++        const doneCount = data.summaryView().toArray[0]?.doneCount;
++        return { doneCount, leave: () => leave.unsubscribe() };
++      };
++      return { remote, data, finishTask, showDoneCount };
++    }
++
++    it('바뀐 것이 없으면 다시 읽지 않고 보인다', async () => {
++      const { remote, showDoneCount } = openedByServer();
++      expect((await showDoneCount()).doneCount).toBe(0);
++      expect(remote.transport.summaries).not.toHaveBeenCalled();
++    });
++
++    it('프로젝트 화면을 처음 열기 전에 끝낸 업무도 센다', async () => {
++      const { finishTask, showDoneCount } = openedByServer();
++      await finishTask();
++      expect((await showDoneCount()).doneCount).toBe(1);
++    });
++
++    it.each([1, 6, 11, 60])('화면을 떠나 업무를 끝내고 %i분 뒤 돌아와도 옛 값으로 되돌아가지 않는다', async (minutes) => {
++      const { data, finishTask, showDoneCount } = openedByServer();
++      const keep = data.projectView().subscribeChanges(() => {});
++      (await showDoneCount()).leave();
++      await finishTask();
++      await vi.advanceTimersByTimeAsync(minutes * 60_000);
++      expect((await showDoneCount()).doneCount).toBe(1);
++      keep.unsubscribe();
++    });
++  });
++
+   it('세션 종료 후 늦은 응답을 거부하고 새 사용자 데이터와 격리한다', async () => {
+     const remote = server();
+     const response = deferred<{ task: Task }>();
+diff --git a/apps/web/src/entities/task/summaries.ts b/apps/web/src/entities/task/summaries.ts
+index b9839b6..a413a58 100644
+--- a/apps/web/src/entities/task/summaries.ts
++++ b/apps/web/src/entities/task/summaries.ts
+@@ -22,6 +22,7 @@ export function createProjectSummaries(
+   });
+   queryClient.mount();
+   const queryKey = ['project-summaries', userId] as const;
++  if (initial) queryClient.setQueryData(queryKey, initial);
+   const reads = createAggregateReads(queryClient, queryKey);
+   const rows = db.collection(
+     collectionOptions(
+@@ -37,7 +38,6 @@ export function createProjectSummaries(
+           const { projects } = await reads.read(queryKey, combined, () => transport.summaries(combined));
+           return projects;
+         },
+-        initialData: initial,
+         schema: projectSummarySchema,
+         getKey: (row) => row.id,
+         gcTime,
