@@ -17,22 +17,22 @@ import { styles } from '@/features/auth/signup-screen.styles';
 import { fieldErrorMessage, fieldErrors, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
+import { useSubmitOnce } from '@/shared/submit-once';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
 
-const signupFormSchema = v.object({
-  ...signupRequestSchema.entries,
-});
+const signupFormSchema = v.omit(signupRequestSchema, ['signupKey']);
 
 type SignupFormValues = v.InferInput<typeof signupFormSchema>;
 
 function toSignupRequest({ name, email, password }: SignupFormValues): SignupRequest {
-  return { name, email, password };
+  return { name: name.trim(), email, password };
 }
 
 export function SignupScreen() {
   const navigate = useNavigate();
   const signup = useAuthAction('signup');
+  const submitOnce = useSubmitOnce(APP_ERROR_CODES.EMAIL_TAKEN);
   const t = useT();
 
   const messages = useFormMessages(signupFormSchema, (t) => ({
@@ -51,7 +51,7 @@ export function SignupScreen() {
       onDynamic: signupFormSchema,
       onSubmitAsync: async ({ value }) => {
         try {
-          await signup.mutateAsync(toSignupRequest(value));
+          await submitOnce(toSignupRequest(value), ({ id, ...request }) => signup.mutateAsync({ ...request, signupKey: id }));
           await navigate({ to: '/today' });
         } catch (error) {
           if (hasAppErrorCode(error, APP_ERROR_CODES.EMAIL_TAKEN) || hasTrpcErrorCode(error, TRPC_ERROR_CODES.conflict)) {

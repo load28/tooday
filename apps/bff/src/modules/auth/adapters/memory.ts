@@ -14,6 +14,7 @@ import type {
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
+  VerifySignupInput,
 } from '#bff/modules/auth/ports';
 import {
   generateRefreshToken,
@@ -29,6 +30,7 @@ import { newId } from '#bff/platform/ids';
 
 interface UserRecord extends User {
   passwordHash: string;
+  signupKey: string | null;
   /** unix 초. null이면 전역 무효화 없음 */
   sessionsValidAfter: number | null;
 }
@@ -49,7 +51,7 @@ export class InMemoryUserStore implements UserStore {
   /** hasher — argon2 동시성 제한(T052 C). 기본은 제한 없음 */
   constructor(private readonly hasher: PasswordHasher = unboundedPasswordHasher) {}
 
-  async create({ email, password, name, requestId }: CreateUserInput): Promise<User> {
+  async create({ email, password, name, signupKey, requestId }: CreateUserInput): Promise<User> {
     const normalizedEmail = normalizeEmail(email);
     if (this.idByEmail.has(normalizedEmail)) {
       throw new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN);
@@ -59,6 +61,7 @@ export class InMemoryUserStore implements UserStore {
       email: normalizedEmail,
       name,
       passwordHash: await this.hasher.hash(password),
+      signupKey: signupKey ?? null,
       sessionsValidAfter: null,
     };
     // 해시를 기다리는 사이 같은 이메일 가입이 끝났을 수 있다 — DB의 유니크 제약과 같은 결과를 낸다(T066).
@@ -69,6 +72,14 @@ export class InMemoryUserStore implements UserStore {
     this.idByEmail.set(normalizedEmail, record.id);
     this.auditEvents.push({ event: 'auth_signup', userId: record.id, requestId });
     return toUser(record);
+  }
+
+  async verifySignup({ email, password, signupKey }: VerifySignupInput): Promise<VerifiedCredentials | null> {
+    const record = this.byId.get(this.idByEmail.get(normalizeEmail(email)) ?? '');
+    if (!record || signupKey === undefined || record.signupKey !== signupKey) return null;
+    const { passwordHash } = record;
+    if (!(await this.hasher.verify(password, passwordHash))) return null;
+    return { user: toUser(record), verified: { userId: record.id, version: passwordVersion(passwordHash) } };
   }
 
   async verifyCredentials({ email, password }: { email: string; password: string }): Promise<VerifiedCredentials | null> {
@@ -98,6 +109,7 @@ export class InMemoryUserStore implements UserStore {
     if (!record) return null;
     record.passwordHash = passwordHash;
     record.sessionsValidAfter = validAfterSeconds;
+    record.signupKey = null;
     this.auditEvents.push({ event: 'auth_password_changed', userId: record.id, requestId });
     return { verified: { userId: record.id, version: passwordVersion(passwordHash) }, validAfterSeconds };
   }

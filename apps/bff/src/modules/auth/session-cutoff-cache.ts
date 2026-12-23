@@ -10,6 +10,7 @@ import type {
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
+  VerifySignupInput,
 } from '#bff/modules/auth/ports';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, type Logger } from '#bff/platform/logging';
@@ -249,6 +250,10 @@ export class CachedSessionCutoffUserStore implements UserStore {
 
   create(input: CreateUserInput): Promise<User> {
     return this.inner.create(input);
+  }
+
+  verifySignup(input: VerifySignupInput): Promise<VerifiedCredentials | null> {
+    return this.inner.verifySignup(input);
   }
 
   verifyCredentials(input: { email: string; password: string }): Promise<VerifiedCredentials | null> {

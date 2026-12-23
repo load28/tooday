@@ -226,6 +226,14 @@ describe('auth.signup·refresh 레이트 리밋', () => {
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(60);
   });
 
+  it('가입 키로 이어 가는 가입도 같은 한도를 센다 (T280)', async () => {
+    const { app } = setup();
+    const input = { email: EMAIL, password: PASSWORD, name: 'n', signupKey: crypto.randomUUID() };
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) statuses.push((await app.request(path('auth.signup'), post(input))).status);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+  });
+
   it('리프레시는 IP당 60회/분: 61번째는 429', async () => {
     const { app } = setup();
     for (let i = 0; i < 60; i++) {
@@ -770,7 +778,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
 });
 
 describe('보안 이벤트 로그', () => {
-  it('로그인 실패·성공·가입·리프레시 재사용·429를 남기고, 원문 이메일·비밀번호·토큰·갱신 키는 남기지 않는다', async () => {
+  it('로그인 실패·성공·가입·리프레시 재사용·429를 남기고, 원문 이메일·비밀번호·토큰·갱신 키·가입 키는 남기지 않는다', async () => {
     const { app, lines } = setup({ rateLimits: { loginIp: { limit: 3, windowMs: 60_000 } } });
     const { refreshToken, accessToken } = await nativeSignup(app, { ip: '8.8.8.8' });
     await login(app, { ip: '8.8.8.8' }); // 실패
@@ -784,6 +792,14 @@ describe('보안 이벤트 로그', () => {
     for (const refreshKey of refreshKeys) {
       await app.request(path('auth.refresh'), post({ refreshToken, refreshKey }, { ip: '8.8.8.8', headers: NATIVE }));
     }
+    const signupKeys = [crypto.randomUUID(), 'malformed-signup-key'];
+    const keyedEmail = 'keyed@tooday.app';
+    const signupStatuses: number[] = [];
+    for (const signupKey of [signupKeys[0], signupKeys[0], crypto.randomUUID(), signupKeys[1]]) {
+      const input = { email: keyedEmail, password: PASSWORD, name: '테스터', signupKey };
+      signupStatuses.push((await app.request(path('auth.signup'), post(input, { ip: '8.8.4.4' }))).status);
+    }
+    expect(signupStatuses).toEqual([200, 200, 409, 400]);
     // 429
     await login(app, { ip: '8.8.8.8' });
     await login(app, { ip: '8.8.8.8' });
@@ -812,6 +828,8 @@ describe('보안 이벤트 로그', () => {
       String(okBody.accessToken),
       String(okBody.refreshToken),
       ...refreshKeys,
+      ...signupKeys,
+      keyedEmail,
     ];
     for (const secret of secrets) {
       expect(serialized).not.toContain(secret);

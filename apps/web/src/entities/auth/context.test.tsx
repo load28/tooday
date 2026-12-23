@@ -15,7 +15,12 @@ const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
 const session = { id: 'current' as const, user };
 const inputs: { [K in CommandName]: CommandInput<Commands[K]> } = {
   login: { email: user.email, password: 'password' },
-  signup: { email: user.email, password: 'password', name: user.name },
+  signup: {
+    email: user.email,
+    password: 'password',
+    name: user.name,
+    signupKey: crypto.randomUUID(),
+  },
   logout: undefined,
   changePassword: { currentPassword: 'old-password', newPassword: 'new-password' },
   logoutAll: undefined,

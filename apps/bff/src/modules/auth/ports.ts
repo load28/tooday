@@ -5,8 +5,11 @@ export interface CreateUserInput {
   email: string;
   password: string;
   name: string;
+  signupKey?: string;
   requestId: string | null;
 }
+
+export type VerifySignupInput = Pick<CreateUserInput, 'email' | 'password' | 'signupKey'>;
 
 /** getSessionCutoff의 결과 — 캐시가 그대로 담는 값 */
 export interface SessionCutoff {
@@ -53,13 +56,14 @@ export interface ReplacedPassword {
  */
 export interface UserStore {
   create(input: CreateUserInput): Promise<User>;
+  verifySignup(input: VerifySignupInput): Promise<VerifiedCredentials | null>;
   verifyCredentials(input: { email: string; password: string }): Promise<VerifiedCredentials | null>;
   // --- 계정 보호 (T051 D) ---
   /** 로그인한 사용자의 비밀번호 재확인 — 사용자가 없거나 틀리면 null */
   verifyPasswordById(input: { userId: string; password: string }): Promise<VerifiedPassword | null>;
   isPasswordCurrent(verified: VerifiedPassword): Promise<boolean>;
   /**
-   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다)
+   * 확인한 비밀번호가 아직 저장된 비밀번호일 때만 새 비밀번호 해시와 세션 전역 무효화 시각을 함께 바꾸고(한쪽만 바뀌지 않는다) 가입 키를 비운 뒤,
    * 새 비밀번호의 확인 결과와 저장한 시각을 돌려준다. 그새 바뀌었거나 사용자가 없으면 null
    */
   replacePassword(input: ReplacePasswordInput): Promise<ReplacedPassword | null>;

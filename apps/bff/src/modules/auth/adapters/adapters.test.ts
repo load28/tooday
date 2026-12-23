@@ -52,6 +52,8 @@ const IMPLEMENTATIONS: Implementation[] = [
 ];
 
 const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
+const SIGNUP_KEY = crypto.randomUUID();
+const OTHER_SIGNUP_KEY = crypto.randomUUID();
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 const NEW_PASSWORD = 'new-password-1';
 const THIRD_PASSWORD = 'new-password-2';
@@ -120,6 +122,44 @@ for (const { name, make } of IMPLEMENTATIONS) {
       for (const r of results) {
         if (r.status === 'rejected') expect(r.reason).toMatchObject(new DomainError(DOMAIN_ERROR_CODES.EMAIL_TAKEN));
       }
+    });
+
+    it('가입 키와 비밀번호가 모두 맞으면 그 계정과 지금의 비밀번호 버전을 돌려준다 (T280)', async () => {
+      const { users } = await make(LONG);
+      const user = await users.create({ ...INPUT, signupKey: SIGNUP_KEY });
+      expect(await users.verifySignup({ ...INPUT, email: ' Store@Tooday.App ', signupKey: SIGNUP_KEY })).toEqual({
+        user,
+        verified: await verifiedPassword(users, user.id),
+      });
+    });
+
+    it.each([
+      { name: '키가 없다', stored: SIGNUP_KEY, sent: {} },
+      { name: '키가 다르다', stored: SIGNUP_KEY, sent: { signupKey: OTHER_SIGNUP_KEY } },
+      { name: '비밀번호가 틀리다', stored: SIGNUP_KEY, sent: { signupKey: SIGNUP_KEY, password: NEW_PASSWORD } },
+      { name: '이메일이 다르다', stored: SIGNUP_KEY, sent: { signupKey: SIGNUP_KEY, email: 'other@tooday.app' } },
+      { name: '키 없이 만든 계정이다', stored: undefined, sent: { signupKey: SIGNUP_KEY } },
+      { name: '키 없이 만든 계정에 키 없이 묻는다', stored: undefined, sent: {} },
+    ])('가입을 이어 주지 않는다: $name (T280)', async ({ stored, sent }) => {
+      const { users } = await make(LONG);
+      await users.create({ ...INPUT, signupKey: stored });
+      await users.create({ ...INPUT, email: 'other@tooday.app', signupKey: OTHER_SIGNUP_KEY });
+      expect(await users.verifySignup({ ...INPUT, ...sent })).toBeNull();
+    });
+
+    it('키가 맞지 않으면 비밀번호를 견주지 않는다 (T280)', async () => {
+      const { hook, hasher } = hookedHasher();
+      const { users } = await make({ ...LONG, hasher });
+      await users.create({ ...INPUT, signupKey: SIGNUP_KEY });
+      let verifications = 0;
+      hook.onVerify = () => {
+        verifications += 1;
+      };
+      await users.verifySignup(INPUT);
+      await users.verifySignup({ ...INPUT, signupKey: OTHER_SIGNUP_KEY });
+      expect(verifications).toBe(0);
+      await users.verifySignup({ ...INPUT, signupKey: SIGNUP_KEY });
+      expect(verifications).toBe(1);
     });
 
     it('자격 증명을 검증한다', async () => {
@@ -476,7 +516,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await users.verifyCredentials({ email: INPUT.email, password: INPUT.password })).toBeNull();
       });
 
-      it('replacePassword는 그 사용자의 비밀번호와 무효화 시각만 바꾸고, 저장한 시각을 돌려준다', async () => {
+      it('replacePassword는 그 사용자의 비밀번호와 무효화 시각을 바꾸고, 저장한 시각을 돌려준다', async () => {
         const { users } = await make(LONG);
         const me = await users.create(INPUT);
         const other = await users.create({ ...INPUT, email: 'other@tooday.app' });
@@ -488,6 +528,35 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await users.getSessionCutoff(me.id)).toEqual({ exists: true, validAfterSeconds });
         expect(await users.verifyPasswordById({ userId: other.id, password: INPUT.password })).not.toBeNull();
         expect(await users.getSessionCutoff(other.id)).toEqual({ exists: true, validAfterSeconds: null });
+      });
+
+      it('비밀번호를 바꾸면 그 사용자의 가입 키만 지워져, 새 비밀번호로도 견주지 않고 거절한다 (T280)', async () => {
+        const { hook, hasher } = hookedHasher();
+        const { users } = await make({ ...LONG, hasher });
+        const me = { ...INPUT, signupKey: SIGNUP_KEY };
+        const other = { ...INPUT, email: 'other@tooday.app', signupKey: OTHER_SIGNUP_KEY };
+        const { id } = await users.create(me);
+        await users.create(other);
+        await replaced(users, await verifiedPassword(users, id), NEW_PASSWORD);
+        let verifications = 0;
+        hook.onVerify = () => {
+          verifications += 1;
+        };
+
+        expect(await users.verifySignup(me)).toBeNull();
+        expect(await users.verifySignup({ ...me, password: NEW_PASSWORD })).toBeNull();
+        expect(verifications).toBe(0);
+        expect(await users.verifySignup(other)).not.toBeNull();
+      });
+
+      it('비밀번호 변경이 거절되거나 무효화 시각만 바뀌면 가입 키는 그대로다 (T280)', async () => {
+        const { users } = await make(LONG);
+        const input = { ...INPUT, signupKey: SIGNUP_KEY };
+        const { id } = await users.create(input);
+        const stale = { userId: id, version: 'stale' };
+        expect(await users.replacePassword({ verified: stale, newPassword: NEW_PASSWORD, requestId: null })).toBeNull();
+        await users.setSessionsValidAfter({ userId: id, validAfterSeconds: 1, event: 'auth_logout_all', requestId: null });
+        expect(await users.verifySignup(input)).not.toBeNull();
       });
 
       it('replacePassword의 무효화 시각은 해시가 끝난 뒤의 앱 시각을 초 단위로 내린 값이다', async () => {
