@@ -332,7 +332,10 @@ it.runIf(process.env.KIND290 === 'long')('긴 무작위 순서', { timeout: 900_
       return { event: i === end ? 'dispose' : event, flush: pick(4) !== 0 };
     });
   };
-  for (let i = 0; i < 100; i++) await run(createOld as unknown as Create, draw(), pick(2) === 0);
+  const warm = (['leaveSummary', 'dispose', 'enterSummary'] as const).map((event) => ({ event, flush: true }));
+  const lefts: string[] = [];
+  for (let i = 0; i < 3; i++) lefts.push((await run(createOld as unknown as Create, warm, true)).left);
+  console.log(`RESULT 데우기 ${JSON.stringify(lefts)}`);
   const until = performance.now() + MS;
   while (performance.now() < until) {
     const steps = draw();
