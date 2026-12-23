@@ -1991,12 +1991,13 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       return { remote, data };
     }
 
-    it('그사이 지워진 업무를 늦게 온 답이 도로 넣지 않는다', async () => {
+    it('그사이 지워진 업무를 늦게 온 답이 되살리지 않는다', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
       await resyncing;
       answer.resolve({ task: saved });
       await saving;
+      await data.pull();
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
@@ -2010,7 +2011,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       expect(idsOn(data, week)).toEqual([]);
     });
 
-    it('다시 맞추는 도중에 온 답도 도로 넣지 않는다', async () => {
+    it('다시 맞추는 도중에 온 답도 되살리지 않는다', async () => {
       const { remote, data } = await opened();
       const labels = deferred<TaskRangeResponse>();
       vi.mocked(remote.transport.snapshot).mockReturnValueOnce(labels.promise);
@@ -2022,47 +2023,66 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
-    it('스냅샷 뒤에 저장됐으면 델타가 오기 전에도 저장한 값이 끊기지 않고 보인다', async () => {
+    it('그사이 다른 기기가 옮긴 업무는 옮긴 값으로 맞춘다', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
-      const seen: string[] = [];
-      const watching = data.taskView(week).subscribeChanges((changes) => {
-        seen.push(...changes.filter(({ key }) => key === outside.id).map(({ type }) => type));
-      });
-      remote.rows.set(outside.id, asChange(saved, 1));
+      await resyncing;
+      remote.rows.set(outside.id, asChange({ ...saved, title: '다른 기기의 제목', version: 3 }, 1));
       answer.resolve({ task: saved });
-      await Promise.all([saving, resyncing]);
-      expect(data.taskView(week).get(outside.id)).toMatchObject({ date: task.date, version: 2 });
-      expect(seen).not.toContain('delete');
-      watching.unsubscribe();
+      await saving;
+      await data.pull();
+      expect(data.taskView(week).get(outside.id)).toMatchObject({ title: '다른 기기의 제목', version: 3 });
     });
 
-    it('다시 읽는 사이 또 다시 맞추면 한 번 더 읽는다', async () => {
+    it('같은 업무의 답이 다시 읽는 사이 또 오면 그 답도 맞춘다', async () => {
       const { remote, data } = await opened();
+      const second = deferred<{ task: Task }>();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
-      const stale = deferred<TaskRangeResponse>();
-      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(stale.promise);
+      vi.mocked(remote.transport.update).mockReturnValueOnce(second.promise);
+      const savingAgain = data.commands.setTaskStatus({ taskId: outside.id, status: 'done' });
+      await vi.advanceTimersByTimeAsync(0);
+      await resyncing;
+      const late = deferred<TaskRangeResponse>();
+      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
       answer.resolve({ task: saved });
+      await saving;
       await vi.advanceTimersByTimeAsync(0);
-      const again = resyncing.then(() => expire(remote, data));
-      await vi.advanceTimersByTimeAsync(0);
-      stale.resolve({ tasks: [saved], projects: [project], cursor: 1 });
-      await Promise.all([saving, again]);
-      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: outside.id }, expect.any(AbortSignal));
+      second.resolve({ task: { ...saved, status: 'done', version: 3 } });
+      await savingAgain;
+      late.resolve({ tasks: [], projects: [project], cursor: 1 });
+      await data.pull();
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
-    it('다시 읽지 못해도 저장은 성공이고, 저장한 값은 다음 델타로 온다', async () => {
+    it('다시 읽지 못하는 동안에도 저장한 값을 보이고, 읽을 수 있게 되면 스스로 맞춘다', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+      await resyncing;
       vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
       answer.resolve({ task: saved });
-      await Promise.all([saving, resyncing]);
-      expect(idsOn(data, week)).toEqual([task.id]);
-      remote.rows.set(outside.id, asChange(saved, 2));
-      await data.pull();
+      await saving;
+      await vi.advanceTimersByTimeAsync(0);
       expect(data.taskView(week).get(outside.id)).toMatchObject({ date: task.date, version: 2 });
+      expect(data.syncError.get()).toBeInstanceOf(Error);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(idsOn(data, week)).toEqual([task.id]);
+      expect(data.syncError.get()).toBeNull();
+      const asked = vi.mocked(remote.transport.snapshot).mock.calls.length;
+      await data.pull();
+      expect(remote.transport.snapshot).toHaveBeenCalledTimes(asked);
     });
+  });
+
+  it('다시 맞춘 뒤에 시작한 저장은 답만 넣고 다시 읽지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    vi.mocked(remote.transport.snapshot).mockClear();
+    await data.commands.renameTask({ taskId: task.id, title: '새 이름' });
+    await data.pull();
+    expect(remote.transport.snapshot).not.toHaveBeenCalled();
   });
 });
 

@@ -2,7 +2,7 @@ import type { Collection, DbClient } from '@tanstack/react-db';
 import type { Project, Task, TaskPatch, TaskStatus } from '@tooday/shared';
 import type { CreateProjectInput, CreateTaskInput, TaskTransport } from '@/entities/task/ports';
 
-/** 도는 액션. `resyncs`는 이 액션이 아는 마지막 다시 맞추기의 번호다. */
+/** 도는 액션. `resyncs`는 시작할 때까지 다시 맞춘 횟수다. */
 export type Action = { id: string; resyncs: number };
 
 type TaskCommandDependencies = {
@@ -12,7 +12,7 @@ type TaskCommandDependencies = {
   transport: TaskTransport;
   signal: AbortSignal;
   whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T>;
-  confirmTask(action: Action, answered: Task): Promise<{ visible: Promise<void> }>;
+  confirmTask(action: Action, task: Task): Promise<void>;
   confirmRemoval(id: string): Promise<void>;
   confirmProject(project: Project, syncSeq: number): Promise<void>;
 };
@@ -51,8 +51,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         mutationFn: async () => {
           const { task } = await send(id, () => transport.update({ id, patch }, signal));
           check();
-          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 visible을 기다리면 서로를 기다리며 멈춘다.
-          await deps.confirmTask(action, task);
+          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
+          void deps.confirmTask(action, task);
         },
       });
       try {
@@ -97,8 +97,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         // T066: id는 부르는 쪽이 정한다. 같은 id로 다시 보내면 서버는 살아 있는 행을 돌려주고, 지워졌으면 TASK_NOT_FOUND로 거절한다(T276).
         const { task } = await transport.create(input, signal);
         check();
-        const { visible } = await deps.confirmTask(action, task);
-        await visible;
+        await deps.confirmTask(action, task);
         return task;
       }),
     createProject: (input: CreateProjectInput): Promise<Project> =>

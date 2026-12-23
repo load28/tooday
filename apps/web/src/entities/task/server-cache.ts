@@ -76,6 +76,7 @@ export function createTaskServerCache(
   let sourceCount = 0;
   let reads: Promise<unknown> = Promise.resolve();
   const acting = new Set<Action>();
+  const overtaken = new Set<Action>();
   let resyncs = 0;
   const feed = createChangeFeed({
     canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
@@ -158,7 +159,20 @@ export function createTaskServerCache(
     if (sourceCount === 0) feed.disconnect();
   }
 
+  /**
+   * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르는데 델타로도 오지 않으므로,
+   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타와 함께 다시 시도한다.
+   */
+  async function recheckOvertaken(): Promise<void> {
+    for (const action of overtaken) {
+      const held = { tasks: taskRows.refs(({ id }) => id === action.id), projects: projectRows.refs() };
+      await applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
+      overtaken.delete(action);
+    }
+  }
+
   async function readChangePage(): Promise<{ hasMore: boolean }> {
+    await recheckOvertaken();
     let delta: SyncChangesResponse;
     try {
       delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
@@ -352,20 +366,14 @@ export function createTaskServerCache(
         prune();
       }
     },
-    /**
-     * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르므로 지금 행을 다시 읽어 넣는다.
-     * 다시 읽지 못해도 그 저장은 다시 맞춘 스냅샷에 있거나 다음 델타로 온다.
-     */
-    async confirmTask(action, answered) {
-      let row: Task | undefined = answered;
-      while (action.resyncs !== resyncs) {
-        action.resyncs = resyncs;
-        const snapshot = await fetchSnapshot({ kind: 'task', id: answered.id }).catch(() => undefined);
-        row = snapshot?.tasks[0];
+    confirmTask(action, task) {
+      const applied = taskRows.apply([byVersion(task)]);
+      aggregates.reportTask(task);
+      if (action.resyncs !== resyncs) {
+        overtaken.add(action);
+        feed.pullOrRetry();
       }
-      const visible = taskRows.apply(row ? [byVersion(row)] : []);
-      aggregates.reportTask(answered);
-      return { visible };
+      return applied;
     },
     async confirmRemoval(id) {
       await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);

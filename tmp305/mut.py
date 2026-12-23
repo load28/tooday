@@ -11,11 +11,16 @@ M=[
 ('다시 맞추기를 안 셈',C,"    resyncs += 1;\n",""),
 ('다시 맞추기를 넣은 뒤에 셈',C,"    resyncs += 1;\n    await applySnapshots(snapshots, heldIn(taskScopes));\n","    await applySnapshots(snapshots, heldIn(taskScopes));\n    resyncs += 1;\n"),
 ('다시 맞출 때 뺄 업무를 미리 고름',C,None,None),
-('다시 안 읽고 버림',C,"row = snapshot?.tasks[0];","row = undefined;"),
-('한 번만 다시 읽음',C,"      while (action.resyncs","      if (action.resyncs"),
-('다시 읽지 못하면 옛 답을 넣음',C,"row = snapshot?.tasks[0];","row = snapshot ? snapshot.tasks[0] : row;"),
-('다시 읽지 못하면 실패',C,".catch(() => undefined);\n        row",";\n        row"),
-('만들기가 보일 때까지 안 기다림','commands.ts',"        await visible;\n",""),
+('건너뛴 답을 적지 않음',C,"        overtaken.add(action);\n",""),
+('건너뛴 답을 버림',C,"      const applied = taskRows.apply([byVersion(task)]);\n      aggregates.reportTask(task);","      const applied = taskRows.apply(action.resyncs === resyncs ? [byVersion(task)] : []);\n      aggregates.reportTask(task);"),
+('건너뛴 답이 와도 당기지 않음',C,"        feed.pullOrRetry();\n",""),
+('당기되 실패하면 그만둠',C,"        feed.pullOrRetry();\n","        void feed.pull().catch(() => {});\n"),
+('다시 읽은 것을 안 지움',C,"      overtaken.delete(action);\n",""),
+('다시 읽기 전에 지움',C,"    for (const action of overtaken) {\n","    for (const action of overtaken) {\n      overtaken.delete(action);\n"),
+('id로만 적음',C,None,None),
+('다시 읽을 때 있던 행을 안 고름',C,"taskRows.refs(({ id }) => id === action.id)","[]"),
+('늘 다시 읽음',C,"      if (action.resyncs !== resyncs) {","      if (action.resyncs <= resyncs) {"),
+('만들기가 보일 때까지 안 기다림','commands.ts',"        await deps.confirmTask(action, task);\n        return task;","        void deps.confirmTask(action, task);\n        return task;"),
 ('답을 받은 뒤에 고름',C,None,None),
 ('범위 밖도 고름',C,"matchesAny(task, asked) && !matchesAny(task, others)","!matchesAny(task, others)"),
 ('받아 둔 다른 범위의 것도 뺌',C,"matchesAny(task, asked) && !matchesAny(task, others)","matchesAny(task, asked)"),
@@ -46,6 +51,8 @@ def change(s,n,a,b):
     if n=='다시 맞출 때 뺄 업무를 미리 고름':
         x="    const snapshots: TaskRangeResponse[] = [];\n"; assert s.count(x)==1 and s.count("applySnapshots(snapshots, heldIn(taskScopes))")==1
         return s.replace(x,"    const early = heldIn(taskScopes);\n"+x).replace("applySnapshots(snapshots, heldIn(taskScopes))","applySnapshots(snapshots, early)")
+    if n=='id로만 적음':
+        return s.replace("new Set<Action>();\n  let resyncs","new Map<string, Action>();\n  let resyncs").replace("overtaken.add(action)","overtaken.set(action.id, action)").replace("of overtaken) {","of overtaken.values()) {").replace("overtaken.delete(action)","overtaken.delete(action.id)")
     if n=='답을 받은 뒤에 고름':
         x="    const held = heldIn([scope]);\n    return { held, snapshot: await fetchSnapshot(scope) };"; assert x in s
         return s.replace(x,"    const snapshot = await fetchSnapshot(scope);\n    return { held: heldIn([scope]), snapshot };")
