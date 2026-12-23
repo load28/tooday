@@ -1,0 +1,67 @@
+import { sql } from 'kysely';
+import pg from 'pg';
+import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
+import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
+import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
+import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+import { testConfig } from '#bff/platform/config/testing';
+import { migrateToLatest } from '#bff/platform/db/migrate';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { testApp } from '#bff/testing';
+
+let active = 0;
+let peakConn = 0;
+const watched = new WeakSet<object>();
+const connect = pg.Pool.prototype.connect as (...args: unknown[]) => unknown;
+(pg.Pool.prototype as any).connect = function (this: any, ...args: unknown[]) {
+  if (!watched.has(this)) {
+    watched.add(this);
+    this.on('acquire', () => { active += 1; peakConn = Math.max(peakConn, active); });
+    this.on('release', () => { active -= 1; });
+  }
+  return connect.apply(this, args);
+};
+const url = process.env.PG_TEST_URL as string;
+const seen: Record<string, number> = {};
+const count = (m: string, f?: Record<string, unknown>) => {
+  const k = `${m}:${String(f?.message ?? '').slice(0, 60)}`;
+  seen[k] = (seen[k] ?? 0) + 1;
+};
+const logger = { info: count, warn: count, error: count };
+const config = testConfig({ accessTtlMs: 900_000, refreshIdleTtlMs: 900_000, refreshAbsoluteTtlMs: 900_000 });
+const m = createPostgresMigrationDatabase({ url, timeouts: config.pgTimeouts, logger });
+await migrateToLatest(m);
+await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(m);
+await m.destroy();
+const db = createPostgresDatabase({ url, poolSize: 10, timeouts: config.pgTimeouts, logger });
+const taskSync = new SqlTaskSyncReader(db);
+const slow = Number(process.env.READ_SECONDS ?? 0);
+if (slow) {
+  const range = taskSync.range.bind(taskSync);
+  taskSync.range = async (input) => {
+    if (input.from === '2026-11-01') await sql`select pg_sleep(${slow})`.execute(db);
+    return range(input);
+  };
+}
+const app = testApp({
+  config,
+  users: new SqlUserStore(db, createBoundedPasswordHasher({ concurrency: 4, queueLimit: 64, logger })),
+  userReader: new SqlUserReader(db),
+  refreshTokens: process.env.SQL_SESSIONS
+    ? createRefreshTokenStore({ redis: null, db, idleTtlMs: 900_000, absoluteTtlMs: 900_000 }).store
+    : new InMemoryRefreshTokenStore({ idleTtlMs: 900_000, absoluteTtlMs: 900_000 }),
+  tasks: new SqlTaskStore(db),
+  projects: new SqlProjectStore(db),
+  taskSync,
+  logger,
+});
+Bun.serve({ port: 3999, idleTimeout: 120, fetch: (req) => {
+  if (new URL(req.url).pathname !== '/seen') return app.fetch(req);
+  const answer = Response.json({ peakConn, seen: { ...seen } });
+  for (const k of Object.keys(seen)) delete seen[k];
+  peakConn = active;
+  return answer;
+} });
+console.log('ready');
