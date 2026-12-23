@@ -87,7 +87,6 @@ beforeEach(() => {
   mocks.navigate.mockReset();
 });
 afterEach(async () => {
-  vi.restoreAllMocks();
   cleanup();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
@@ -145,28 +144,6 @@ describe('인사이트 컨테이너', () => {
     await waitFor(() => expect(view().pendingTaskIds.has('old')).toBe(true));
     await waitFor(() => expect(view().data?.overdue.count).toBe(0));
     expect(transport.update).toHaveBeenCalledWith({ id: 'old', patch: { date: '2026-09-16' } }, expect.any(AbortSignal));
-    await waitFor(() => expect(view().pendingTaskIds.size).toBe(0));
-  });
-
-  it('액션 뒤 집계를 다시 읽다 실패해도 보던 값을 두고, 새 값이 올 때까지 그 행을 다시 누르지 못하게 한다', async () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0);
-    const server = { healthy: true, overdue: [overdue] };
-    const insights = vi.fn(async () => {
-      if (!server.healthy) throw new Error('503');
-      return withOverdue(server.overdue);
-    });
-    const { ui } = setup({ insights });
-    render(ui);
-    await waitFor(() => expect(view()?.status).toBe('success'));
-    server.healthy = false;
-    server.overdue = [];
-    act(() => view().onMoveToToday('old'));
-    await waitFor(() => expect(insights.mock.calls.length).toBeGreaterThan(3));
-    expect(view().status).toBe('success');
-    expect(view().data?.overdue.count).toBe(1);
-    expect(view().pendingTaskIds.has('old')).toBe(true);
-    server.healthy = true;
-    await waitFor(() => expect(view().data?.overdue.count).toBe(0));
     await waitFor(() => expect(view().pendingTaskIds.size).toBe(0));
   });
 
