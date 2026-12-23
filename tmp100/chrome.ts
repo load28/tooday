@@ -7,7 +7,7 @@ let bff: ReturnType<typeof Bun.spawn>;
 const up = async () => { bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3002', BFF_ALLOWED_ORIGINS: web, BFF_JWT_SECRET: undefined as never }, stdout: 'ignore', stderr: 'inherit' }); await waitFor(async () => { const r = await fetch('http://localhost:3002/ready'); if (!r.ok) throw new Error('x'); }); };
 const down = async () => { bff.kill(9); await bff.exited; };
 await up();
-const webServer = Bun.spawn(['node', '.output/server/index.mjs'], { cwd: join(repo, 'apps/web'), env: { PORT: '3000', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'ignore' });
+const webServer = Bun.spawn(['node', '.output/server/index.mjs'], { cwd: join(repo, 'apps/web'), env: { PATH: process.env.PATH, PORT: '3000', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3000/login'); if (!r.ok) throw new Error('x'); });
 const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
 const page = await chrome.openPage();
