@@ -53,10 +53,10 @@ index 40d8ea7..6865415 100644
        if (!session) {
          ctx.clearAuthCookies();
 diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
-index 66e9411..31f613e 100644
+index 66e9411..a7fcb36 100644
 --- a/apps/bff/src/session-store-outage.test.ts
 +++ b/apps/bff/src/session-store-outage.test.ts
-@@ -223,6 +223,85 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
+@@ -223,6 +223,84 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
    });
  });
  
@@ -131,8 +131,7 @@ index 66e9411..31f613e 100644
 +    const { stores, post, refreshToken, reused } = await failing('rotate', 0);
 +    const next = await renewed(await post('auth.refresh', { refreshToken }));
 +    await renewed(await post('auth.refresh', { refreshToken: next.refreshToken }));
-+    const rotate = jest.mocked(stores.refreshTokens.rotate);
-+    rotate.mockClear();
++    const rotate = jest.spyOn(stores.refreshTokens, 'rotate');
 +    expect((await post('auth.refresh', { refreshToken })).status).toBe(401);
 +    expect(rotate).toHaveBeenCalledTimes(1);
 +    expect(reused()).toBe(1);

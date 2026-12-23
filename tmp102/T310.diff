@@ -1,0 +1,342 @@
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index faea1b7..8cc66ab 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -79,6 +79,7 @@ export function createHeldScopes<Answer>(
+   return {
+     covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
+     loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
++    reading: (): boolean => [...held.values()].some((entry) => entry.pending !== undefined),
+     hold(scope: TaskScope): ScopeHold {
+       const entry = entryFor(scope);
+       entry.refs++;
+diff --git a/apps/web/src/entities/task/project-load.ts b/apps/web/src/entities/task/project-load.ts
+new file mode 100644
+index 0000000..58d2c69
+--- /dev/null
++++ b/apps/web/src/entities/task/project-load.ts
+@@ -0,0 +1,55 @@
++import type { SyncConfig } from '@tanstack/react-db';
++import type { Project } from '@tooday/shared';
++
++type Source = Pick<Parameters<SyncConfig<Project, string>['sync']>[0], 'markReady' | 'fail'>;
++
++interface ProjectLoad {
++  source: Source;
++  asked: boolean;
++}
++
++interface ProjectLoadSource<Answer> {
++  carried(): boolean;
++  fetch(): Promise<Answer>;
++  install(answer: Answer): Promise<void>;
++}
++
++export function createProjectLoad<Answer>({ carried, fetch, install }: ProjectLoadSource<Answer>) {
++  let waiting: ProjectLoad | undefined;
++
++  async function read(load: ProjectLoad): Promise<void> {
++    try {
++      const answer = await fetch();
++      if (waiting === load) await install(answer);
++    } catch (error) {
++      if (waiting !== load) return;
++      waiting = undefined;
++      load.source.fail(error);
++    }
++  }
++
++  function ask(): void {
++    if (!waiting || waiting.asked) return;
++    waiting.asked = true;
++    void read(waiting);
++  }
++
++  return {
++    ask,
++    wait(source: Source): void {
++      waiting = { source, asked: false };
++      if (!carried()) ask();
++    },
++    stop(): void {
++      waiting = undefined;
++    },
++    arriving(): () => void {
++      const load = waiting;
++      return () => {
++        if (!load || waiting !== load) return;
++        waiting = undefined;
++        load.source.markReady();
++      };
++    },
++  };
++}
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index cf42d08..32fa384 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -472,7 +472,7 @@ describe('공용 Task 데이터', () => {
+         return { tasks: [task], projects: [project, gone], cursor: 1 };
+       });
+       const data = make(remote.transport);
+-      await expect(data.preload(week)).rejects.toThrow('503');
++      await expect(Promise.all([data.preload({ kind: 'projects' }), data.preload(week)])).rejects.toThrow('503');
+       await vi.waitFor(() => expect(data.taskView(week).status).toBe('ready'));
+       vi.mocked(remote.transport.snapshot).mockResolvedValue({ tasks: [task], projects: [renamed], cursor: 2 });
+       await data.preload(week);
+@@ -503,7 +503,7 @@ describe('공용 Task 데이터', () => {
+         return working.transport.snapshot(scope, signal);
+       });
+       const data = make(remote.transport);
+-      await expect(data.preload(week)).rejects.toThrow('503');
++      await expect(Promise.all([data.preload({ kind: 'projects' }), data.preload(week)])).rejects.toThrow('503');
+       await vi.waitFor(() => expect(data.taskView(week).status).toBe('ready'));
+       await expect(data.preloadSummaries()).rejects.toThrow('503');
+       const late = deferred<TaskRangeResponse>();
+@@ -1770,7 +1770,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+     const late = deferred<TaskRangeResponse>();
+     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+     const opening = data.preload(board);
+-    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(4));
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
+     await data.commands.renameTask({ taskId: outside.id, title: '새 이름' });
+     const created = await data.commands.createTask({ ...outside, id: 'new' });
+     late.resolve({ tasks: [], projects: [project], cursor: 1 });
+@@ -1939,7 +1939,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+         if (scope.kind === 'projects' || !projectsFail) throw new Error('503');
+         return projectsFail(scope, signal);
+       });
+-      await expect(data.preload(week)).rejects.toThrow('503');
++      await expect(Promise.all([data.preload({ kind: 'projects' }), data.preload(week)])).rejects.toThrow('503');
+       expect(idsOn(data, week)).toEqual([task.id]);
+       remote.rows.set(moved.id, moved);
+       const page = deferred<SyncChangesResponse>();
+@@ -2150,18 +2150,77 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+   const moved: TaskChange = { ...task, projectId: 'p2', date: '2026-08-01', version: 2, syncSeq: 3, deleted: false };
+   const askedFrom = (transport: TaskTransport) => vi.mocked(transport.changes).mock.calls.map(([{ cursor }]) => cursor);
+ 
+-  it('첫 화면은 범위와 프로젝트를 함께 묻는다', () => {
++  it('첫 화면은 요청 하나로 범위와 프로젝트를 함께 받는다 (T310)', () => {
+     const remote = server();
+     vi.mocked(remote.transport.snapshot).mockImplementation(never);
+     void make(remote.transport)
+       .preload(week)
+       .catch(() => {});
+-    expect(
+-      vi
+-        .mocked(remote.transport.snapshot)
+-        .mock.calls.map(([scope]) => scope.kind)
+-        .sort(),
+-    ).toEqual(['projects', 'range']);
++    expect(vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope)).toEqual([week]);
++  });
++
++  describe('범위의 답이 오지 않는 동안에도 (T310)', () => {
++    const stuckOn = (stuck: TaskScope['kind']) => {
++      const remote = server();
++      const { snapshot } = remote.transport;
++      remote.transport.snapshot = vi.fn((scope, signal) => (scope.kind === stuck ? never() : snapshot(scope, signal)));
++      const data = make(remote.transport);
++      const asked = () => vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope.kind);
++      return { remote, data, asked };
++    };
++
++    it.each([
++      { opens: '프로젝트 목록', open: (data: TaskServerCache) => data.preload({ kind: 'projects' }) },
++      { opens: '프로젝트 집계', open: (data: TaskServerCache) => data.preloadSummaries() },
++      { opens: '만들기', open: (data: TaskServerCache) => data.commands.createTask({ ...task, id: 'new' }) },
++    ])('프로젝트만 필요한 것은 따로 물어 열린다: $opens', async ({ open }) => {
++      const { data, asked } = stuckOn('range');
++      void data.preload(week).catch(() => {});
++      await open(data);
++      await open(data);
++      expect(asked()).toEqual(['range', 'projects']);
++      expect(data.projects.has(project.id)).toBe(true);
++    });
++
++    it('다른 범위의 답에 실려 온 프로젝트로 열린다', async () => {
++      const { data, asked } = stuckOn('range');
++      void data.preload(week).catch(() => {});
++      await data.preload(board);
++      expect(data.projectView().toArray).toMatchObject([project]);
++      expect(asked()).toEqual(['range', 'project']);
++    });
++
++    it('프로젝트를 먼저 물었어도, 늦게 물은 범위가 먼저 오면 그것으로 열린다', async () => {
++      const { data, asked } = stuckOn('projects');
++      void data.preload({ kind: 'projects' }).catch(() => {});
++      await data.preload(week);
++      expect(data.projectView().toArray).toMatchObject([project]);
++      expect(asked()).toEqual(['projects', 'range']);
++    });
++  });
++
++  it('범위가 실패해도 프로젝트는 다음에 물어 열린다 (T310)', async () => {
++    const remote = server();
++    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++    const data = make(remote.transport);
++    await expect(data.preload(week)).rejects.toThrow('503');
++    await data.preload({ kind: 'projects' });
++    expect(data.projectView().toArray).toMatchObject([project]);
++  });
++
++  it('범위는 받아 두었는데 프로젝트 원본이 정리됐으면 따로 묻는다 (T310)', async () => {
++    vi.useFakeTimers();
++    const remote = server();
++    const data = make(remote.transport, { gcTime: 100 });
++    await data.preload(week);
++    const keep = data.taskView(week).subscribeChanges(() => {});
++    await vi.advanceTimersByTimeAsync(1_000);
++    expect(data.projects.status).toBe('cleaned-up');
++    vi.mocked(remote.transport.snapshot).mockClear();
++    await data.preload(week);
++    expect(vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope.kind)).toEqual(['projects']);
++    expect(data.projectView().toArray).toMatchObject([project]);
++    keep.unsubscribe();
+   });
+ 
+   it.each([
+@@ -2270,7 +2329,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+       .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 })
+       .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 9 });
+     const pulling = data.pull();
+-    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(2));
+     await data.preload(board);
+     projects.resolve({ tasks: [], projects: [project], cursor: 9 });
+     await pulling;
+@@ -2299,7 +2358,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
+     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise).mockResolvedValue(answer);
+     const pulling = data.pull();
+-    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(2));
+     await data.preload(board);
+     late.resolve(answer);
+     await pulling;
+@@ -2383,7 +2442,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+       .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 5 })
+       .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
+     const data = make(remote.transport);
+-    await data.preload(week);
++    await Promise.all([data.preload(week), data.preload({ kind: 'projects' })]);
+     expect(data.dehydrate().cursor).toBe(3);
+     expect(remote.transport.changes).not.toHaveBeenCalled();
+   });
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index 33cd4a2..8dde399 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -20,6 +20,7 @@ import { type Action, createTaskCommands } from '@/entities/task/commands';
+ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
++import { createProjectLoad } from '@/entities/task/project-load';
+ import { taskQuery } from '@/entities/task/queries';
+ import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+ import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
+@@ -64,7 +65,7 @@ export function createTaskServerCache(
+     db,
+     userId,
+     transport,
+-    untilCursor: () => openCollection(projects),
++    untilCursor: openProjectSource,
+     signal: abort.signal,
+     gcTime,
+     initialSummaries: options.initial?.summaries,
+@@ -89,6 +90,11 @@ export function createTaskServerCache(
+     { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
+     options.initial?.scopes,
+   );
++  const projectLoad = createProjectLoad({
++    carried: scopes.reading,
++    fetch: () => fetchScope({ kind: 'projects' }),
++    install: installScope,
++  });
+ 
+   const assertActive = () => {
+     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
+@@ -219,12 +225,14 @@ export function createTaskServerCache(
+   }
+ 
+   async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
++    const projectsArrived = projectLoad.arriving();
+     const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
+     await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+     const rewinds = cursor.installed(snapshot.cursor);
+     connect();
+     if (rewinds && realtime) feed.pullOrRetry();
++    projectsArrived();
+   }
+ 
+   function prune() {
+@@ -276,7 +284,6 @@ export function createTaskServerCache(
+       gcTime,
+       sync: {
+         sync(params) {
+-          let active = true;
+           projectRows.attach(
+             params,
+             projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
+@@ -287,18 +294,10 @@ export function createTaskServerCache(
+             params.markReady();
+             connect();
+           } else {
+-            void fetchScope({ kind: 'projects' })
+-              .then(async (answer) => {
+-                if (!active) return;
+-                await installScope(answer);
+-                params.markReady();
+-              })
+-              .catch((error: unknown) => {
+-                if (active) params.fail(error);
+-              });
++            projectLoad.wait(params);
+           }
+           return () => {
+-            active = false;
++            projectLoad.stop();
+             projectRows.detach();
+             releaseSource();
+           };
+@@ -324,18 +323,25 @@ export function createTaskServerCache(
+     );
+   }
+ 
++  function openProjectSource(): Promise<void> {
++    const opened = openCollection(projects);
++    projectLoad.ask();
++    return opened;
++  }
++
+   async function openProjects() {
+-    await openCollection(projects);
++    await openProjectSource();
+     await openCollection(projectView());
+   }
+ 
+   async function preload(scope: TaskScope) {
+     assertActive();
+-    if (scope.kind === 'projects') {
+-      await openProjects();
+-      return;
++    if (scope.kind !== 'projects') {
++      const view = openCollection(taskView(scope));
++      void openCollection(projects).catch(() => {});
++      await view;
+     }
+-    await Promise.all([openCollection(taskView(scope)), openProjects()]);
++    await openProjects();
+   }
+ 
+   // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
+@@ -360,7 +366,7 @@ export function createTaskServerCache(
+       const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
+       acting.add(action);
+       try {
+-        await openCollection(projects);
++        await openProjectSource();
+         return await work(action);
+       } finally {
+         acting.delete(action);
