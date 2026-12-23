@@ -1,6 +1,6 @@
 import type { Collection, DbClient } from '@tanstack/react-db';
-import type { CreateProjectRequest, CreateTaskRequest, Project, Task, TaskPatch, TaskStatus } from '@tooday/shared';
-import type { TaskTransport } from '@/entities/task/ports';
+import type { Project, Task, TaskPatch, TaskStatus } from '@tooday/shared';
+import type { CreateProjectInput, CreateTaskInput, TaskTransport } from '@/entities/task/ports';
 
 type TaskCommandDependencies = {
   db: DbClient;
@@ -99,19 +99,19 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       startAt: string;
       durationMin: number;
     }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
-    createTask: (input: CreateTaskRequest): Promise<Task> =>
+    createTask: (input: CreateTaskInput): Promise<Task> =>
       whileRetained(async () => {
         check();
-        // T066: 클라이언트 ID — 전송 계층이 재시도해도 서버가 같은 행을 돌려준다.
-        const { task } = await transport.create({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
+        // T066: id는 부르는 쪽이 정한다. 같은 id로 다시 보내면 서버는 살아 있는 행을 돌려주고, 지워졌으면 TASK_NOT_FOUND로 거절한다(T276).
+        const { task } = await transport.create(input, signal);
         check();
         await deps.confirmTask(task);
         return task;
       }),
-    createProject: (input: CreateProjectRequest): Promise<Project> =>
+    createProject: (input: CreateProjectInput): Promise<Project> =>
       whileRetained(async () => {
         check();
-        const { project, syncSeq } = await transport.createProject({ ...input, id: input.id ?? crypto.randomUUID() }, signal);
+        const { project, syncSeq } = await transport.createProject(input, signal);
         check();
         await deps.confirmProject(project, syncSeq);
         return project;
