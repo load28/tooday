@@ -107,8 +107,8 @@ it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 �
   const accountByDate: Record<string, string | null> = {};
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const { searchParams } = new URL(String(input));
-    const { from } = JSON.parse(searchParams.get('input') ?? '{}') as { from: string };
-    accountByDate[from] = searchParams.get(ACCOUNT_PARAM);
+    const { from } = JSON.parse(searchParams.get('input') ?? '{}') as { from?: string };
+    if (from) accountByDate[from] = searchParams.get(ACCOUNT_PARAM);
     return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
   });
   const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
@@ -120,4 +120,22 @@ it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 �
 
   expect(accountByDate).toEqual({ '2026-12-21': 'u1', '2026-12-22': 'u2', '2026-12-23': 'u1' });
   for (const session of sessions) await session.clear();
+});
+
+it('서버가 그린 화면을 이어받은 브라우저도 업무 요청에 그 계정을 밝힌다 (T297)', async () => {
+  const accounts: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    accounts.push(new URL(String(input)).searchParams.get(ACCOUNT_PARAM));
+    return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
+  });
+  const { hydrate, context } = getRouter().options;
+  const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
+  const taskData = { userId: user.id, cursor: 1, tasks: [], projects: [], scopes: [] };
+  await hydrate?.({ taskData, auth: { rows: [{ id: 'current', user }], updatedAt: Date.now() } });
+
+  await context.taskCacheSession.get(user.id).preload({ kind: 'range', from: '2026-12-21', to: '2026-12-27' });
+
+  expect(accounts).toEqual([user.id]);
+  await context.taskCacheSession.clear();
+  await context.auth.dispose();
 });
