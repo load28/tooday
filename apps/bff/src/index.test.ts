@@ -117,8 +117,8 @@ describe('BFF 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
   }, 60_000);
 });
 
-describe('BFF 진입점 — 기동할 때 Redis (T263)', () => {
-  it.skipIf(!redisTestUrl)('Redis가 인증을 거절하면 포트를 열기 전에 이유를 남기고 1로 끝난다', async () => {
+describe.skipIf(!redisTestUrl)('BFF 진입점 — 기동할 때 Redis (T263)', () => {
+  it('Redis가 인증을 거절하면 포트를 열기 전에 이유를 남기고 1로 끝난다', async () => {
     await testDatabase();
     const url = new URL(redisTestUrl ?? '');
     url.username = 'nobody';
@@ -135,10 +135,8 @@ describe('BFF 진입점 — 기동할 때 Redis (T263)', () => {
     }).finally(() => portHolder.stop(true));
 
     expect(exitCode).toBe(1);
-    expect(records.at(-1)).toMatchObject({
-      message: 'process_fatal_error',
-      field_message: expect.stringContaining('Redis가 REDIS_URL의 계정이나 비밀번호를 거절했다: WRONGPASS '),
-    });
+    expect(records.map(({ message }) => message)).toEqual(['database_ready', 'process_fatal_error']);
+    expect(records.at(-1).field_message).toStartWith('Redis가 REDIS_URL의 계정이나 비밀번호를 거절했다: WRONGPASS ');
   }, 60_000);
 
   it('Redis에 붙지 못하면 이유를 남기고 서버를 켠다', async () => {
