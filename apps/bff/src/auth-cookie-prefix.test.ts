@@ -34,6 +34,8 @@ function setup() {
     accessCookieName: PRODUCTION_ACCESS_COOKIE,
     refreshCookieName: PRODUCTION_REFRESH_COOKIE,
     cookieSecure: true,
+    accessTtlMs: 60_000,
+    refreshAbsoluteTtlMs: 120_000,
   });
   const users = new InMemoryUserStore();
   const counter = new InMemorySyncCounter();

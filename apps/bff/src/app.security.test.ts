@@ -36,7 +36,7 @@ function setup({
   userReader?: UserReader;
   logger?: Logger;
 } = {}) {
-  const config = testConfig({ allowedOrigins: [WEB_ORIGIN], ...overrides });
+  const config = testConfig({ allowedOrigins: [WEB_ORIGIN], bodyLimitBytes: 100 * 1024, ...overrides });
   const users = new InMemoryUserStore();
   const counter = new InMemorySyncCounter();
   const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
