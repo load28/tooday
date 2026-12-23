@@ -71,8 +71,8 @@ export interface RedisSyncBrokerDeps {
  * - 로컬 구독자에게는 발행 즉시 동기로 전달하고, 다른 인스턴스에는 PUBLISH로 알린다
  *   (Redis 장애 중에도 같은 인스턴스의 신호·폐기는 끊기지 않는다).
  * - 인스턴스당 구독 연결 1개를 모든 사용자가 공유한다(사용자 수만큼 SUBSCRIBE하지 않는다).
- * - 구독 연결이 끊겼다 다시 붙으면 SUBSCRIBE를 다시 걸고, 모든 로컬 구독자에게 신호를 1회 보낸다.
- *   끊긴 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
+ * - 구독이 걸릴 때마다 모든 로컬 구독자에게 신호를 1회 보낸다 — 다시 붙은 때도, 기동 때 못 건 구독이 뒤늦게 걸린 때도(T272).
+ *   구독이 없던 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
  * - 구독 연결은 명령 연결과 같은 점검(startHeartbeat)을 쓴다 — 열려 보이지만 응답하지 않는 연결(반쯤 열린 연결)을
  *   PING으로 알아차려 닫고 새로 붙는다. 다시 붙으면 heartbeat의 onConnect가 구독을 다시 건다(T183, T189, T192).
  *   구독 연결은 보내는 것이 없어 OS가 끊김을 알 길이 없다.
@@ -87,7 +87,8 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private readonly signalSpreadMs: number;
   private readonly pendingSignals = new Set<ReturnType<typeof setTimeout>>();
   private subscribed = false;
-  private hadSubscription = false;
+  private startupDone = false;
+  private registration = 0;
   private resubscribing: Promise<void> | null = null;
   private heartbeat: { stop(): void } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -116,11 +117,10 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
       timeoutMs: SUBSCRIBER_RESPONSE_TIMEOUT_MS,
       // Bun RedisClient는 자동 재연결은 하지만 SUBSCRIBE를 다시 걸지 않는다 → 재연결마다 직접 건다.
       // onconnect는 heartbeat가 연결 세대를 세려고 맡으므로 여기로 받는다(T192)
-      onConnect: () => {
-        if (this.hadSubscription) void this.resubscribe();
-      },
+      onConnect: () => void this.resubscribe(),
     });
     await this.resubscribe();
+    this.startupDone = true;
   }
 
   async close(): Promise<void> {
@@ -196,12 +196,12 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     });
   }
 
-  private readonly onMessage = (raw: string): void => {
+  private onMessage(raw: string): void {
     const message = parseSyncMessage(raw);
     if (!message || message.origin === this.instanceId) return;
     if (message.type === 'change') this.deliverChange(message.userId);
     else this.deliverRevoked(message.userId);
-  };
+  }
 
   private deliverChange(userId: string): void {
     const set = this.listeners.get(userId);
@@ -213,7 +213,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
     for (const listener of [...this.revokedListeners]) safeCall(() => listener(userId));
   }
 
-  /** 재연결 뒤 — 끊긴 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
+  /** 구독이 걸린 뒤 — 구독이 없던 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
   private signalAllLocal(): void {
     this.cancelPendingSignals();
     for (const [userId, set] of this.listeners) {
@@ -260,9 +260,9 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
       if (!this.deps.subscriber.connected) {
         await withTimeout(this.deps.subscriber.connect(), SUBSCRIBER_RESPONSE_TIMEOUT_MS, responseTimeoutError('connect'));
       }
-      // 클라이언트 쪽 리스너 등록을 비워 같은 메시지를 두 번 받지 않게 한 뒤 다시 건다
-      // (구독 모드가 아니면 unsubscribe가 동기로 던진다 — 비울 것이 없다는 뜻이라 무시한다)
-      if (this.hadSubscription) {
+      // 클라이언트 쪽 리스너 등록을 비운 뒤 다시 건다. 구독 모드가 아니면(앞선 SUBSCRIBE의 답을 받지 못함) unsubscribe가 동기로
+      // 던지고 앞선 등록은 남는다 — 그래서 메시지는 마지막에 건 등록으로만 받아 두 번 처리하지 않는다(T272)
+      if (this.startupDone) {
         try {
           await withTimeout(
             this.deps.subscriber.unsubscribe(this.channel),
@@ -273,18 +273,19 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
           // 이미 구독이 풀린 연결
         }
       }
+      this.registration += 1;
+      const registration = this.registration;
       await withTimeout(
-        this.deps.subscriber.subscribe(this.channel, this.onMessage),
+        this.deps.subscriber.subscribe(this.channel, (raw) => {
+          if (registration === this.registration) this.onMessage(raw);
+        }),
         SUBSCRIBER_RESPONSE_TIMEOUT_MS,
         responseTimeoutError('subscribe'),
       );
       if (this.closed) return;
       this.subscribed = true;
-      if (this.hadSubscription) {
-        this.deps.logger.info('sync_broker_resubscribed', { channel: this.channel });
-        this.signalAllLocal();
-      }
-      this.hadSubscription = true;
+      if (this.startupDone) this.deps.logger.info('sync_broker_resubscribed', { channel: this.channel });
+      this.signalAllLocal();
     } catch (error) {
       this.logError('sync_broker_subscribe_failed', error);
     }
