@@ -36,6 +36,9 @@ recover) use $2; cp tmp305/recover.test.ts $T/tmp305.recover.test.ts; OUT=/tmp/w
 trace) use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; cp tmp305/fuzz.test.ts $T/tmp305.fuzz.test.ts
   [ -n "${PATHS:-}" ] && { OUT=/tmp/w web src/entities/task/tmp305.walk.test.ts | brief; cat /tmp/w; }
   [ -n "${TRACE:-}" ] && { OUT=/tmp/f web src/entities/task/tmp305.fuzz.test.ts | brief; cut -c1-400 /tmp/f; } ;;
+chrome) use $2; (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
+  timeout 200 bun tmp305/chrome.ts localhost localhost || echo FAILED; pkill -f src/index.ts; pkill -f server/index.mjs; pkill chrome; sleep 1
+  timeout 200 bun tmp305/chrome.ts app.tooday.test api.tooday.test || echo FAILED ;;
 mut) python3 tmp305/mut.py $2 ;;
 esac
 exit 0
