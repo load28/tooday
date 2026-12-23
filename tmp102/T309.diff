@@ -1,9 +1,9 @@
 diff --git a/apps/web/src/app/session-cookies.test.ts b/apps/web/src/app/session-cookies.test.ts
 new file mode 100644
-index 0000000..eeb729c
+index 0000000..7cf31f8
 --- /dev/null
 +++ b/apps/web/src/app/session-cookies.test.ts
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,212 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 +import { createTrpc, RefreshUnavailableError, refreshSession } from '@/app/trpc';
 +
@@ -33,6 +33,9 @@ index 0000000..eeb729c
 +  };
 +}
 +
++const ACCEPTED = { result: { data: { ok: true } } };
++const REJECTED = { error: { message: '거절', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } };
++
 +interface Sent {
 +  procedure: string;
 +  signal: AbortSignal;
@@ -48,7 +51,7 @@ index 0000000..eeb729c
 +    sent.push({
 +      procedure: new URL(input).pathname.replace('/trpc/', ''),
 +      signal,
-+      answer: (status) => answered.resolve(Response.json({ result: { data: { ok: true } } }, { status })),
++      answer: (status) => answered.resolve(Response.json(status < 400 ? ACCEPTED : REJECTED, { status })),
 +      fail: () => answered.reject(new TypeError('Failed to fetch')),
 +    });
 +    return answered.promise;
@@ -105,7 +108,7 @@ index 0000000..eeb729c
 +});
 +
 +describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)', () => {
-+  it.each(Object.entries(RENEWING))('%s은(는) 진행 중인 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 보내지 않는다', async (name, act) => {
++  it.each(Object.entries(RENEWING))('%s이(가) 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 보내지 않는다', async (name, act) => {
 +    const bff = holdAnswers();
 +    const refreshed = refreshSession();
 +    const refresh = await bff.arrived('auth.refresh');
@@ -118,7 +121,7 @@ index 0000000..eeb729c
 +    await bff.arrived('auth.refresh', name);
 +  });
 +
-+  it.each(Object.entries(REMOVING))('%s은(는) 진행 중인 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 물어 세션 상실을 안다', async (name, act) => {
++  it.each(Object.entries(REMOVING))('%s이(가) 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 물어 401을 받는다', async (name, act) => {
 +    const bff = holdAnswers();
 +    const refreshed = refreshSession();
 +    const refresh = await bff.arrived('auth.refresh');
@@ -171,7 +174,7 @@ index 0000000..eeb729c
 +    await expect(loggedOut).resolves.toBe('ok');
 +  });
 +
-+  it.each(Object.entries(READING))('%s은(는) 진행 중인 갱신을 기다리지도 끊지도 않는다', async (name, read) => {
++  it.each(Object.entries(READING))('%s은(는) 갱신을 기다리지도 끊지도 않는다', async (name, read) => {
 +    const bff = holdAnswers();
 +    const refreshed = refreshSession();
 +    const refresh = await bff.arrived('auth.refresh');
