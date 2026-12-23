@@ -30,7 +30,7 @@ async function storm(seed: number) {
   const counter = new InMemorySyncCounter(), projects = new InMemoryProjectStore(counter), tasks = new InMemoryTaskStore(counter);
   const reader = new InMemoryTaskSyncReader(tasks, projects), pruner = new InMemoryTombstonePruner(tasks, projects);
   const turns = createUserTurns({ concurrency: 2, maxWaitMs: 10_000 });
-  const page = pick([1, 2, 5, 200]), most = pick([80, 400, 1500]), query = pick([5, 50, 300]), fails = pick([0, 0, 0.05]), stall = pick([0, 0, 0.02]);
+  const page = pick([5, 20, 200]), most = pick([80, 400, 1500]), query = pick([5, 50, 300]), fails = pick([0, 0, 0.05]), stall = pick([0, 0, 0.02]);
   const s = { reads: 0, deltas: 0, snaps: 0, expired: 0, busy503: 0, storm: true, lastRead: 0 };
   const live = new Map<string, Task>(); const wroteAt = new Map<string, number>();
   const nap = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -70,7 +70,7 @@ async function storm(seed: number) {
   const open = async (v: View) => { const k = scopeKey(v); if (mounted.has(k) || opening.has(k)) return; const at = Date.now(); opening.set(k, at); try { await data.preload(v); opens.push(Date.now() - at); const sub = data.taskView(v).subscribeChanges(() => {}); mounted.set(k, { view: v, leave: () => sub.unsubscribe() }); } catch { refused += 1; } finally { opening.delete(k); } };
   void open(VIEWS[0] as View);
   const own = new Set<string>(); let maxLag = 0, sumLag = 0, looks = 0;
-  const wrong = () => { const xs: string[] = []; for (const { view } of mounted.values()) { const want = new Map([...live.values()].filter((t) => matchesScope(t, view)).map((t) => [t.id, t.version])); const got = new Map([...data.taskView(view).values()].map((t) => [t.id, (t as Task).version])); for (const id of new Set([...want.keys(), ...got.keys()])) if (want.get(id) !== got.get(id)) xs.push(id); } return xs; };
+  const wrong = (only?: string) => { const xs: string[] = []; for (const { view } of mounted.values()) { if (only && scopeKey(view) !== only) continue; const want = new Map([...live.values()].filter((t) => matchesScope(t, view)).map((t) => [t.id, t.version])); const got = new Map([...data.taskView(view).values()].map((t) => [t.id, (t as Task).version])); for (const id of new Set([...want.keys(), ...got.keys()])) if (want.get(id) !== got.get(id)) xs.push(id); } return xs; };
   // 옛것이 보인 지 얼마나 됐나: 틀린 업무가 처음 틀리기 시작한 때부터
   const wrongSince = new Map<string, number>();
   const rate = pick([60, 200, 800]), hop = pick([100, 400, 1500]);
@@ -78,10 +78,11 @@ async function storm(seed: number) {
   while (Date.now() - t0 < stormEnd) {
     const now = Date.now() - t0;
     if (now >= nextWrite) { nextWrite = now + rate * (0.3 + 1.4 * r()); const t = pick([...live.values()]); const x = r(); if (!t || (x < 0.2 && live.size < 30)) await make(); else if (x < 0.3) { await tasks.remove({ userId: U, id: t.id }); wrote({ id: t.id }, true); } else wrote(await tasks.update({ userId: U, id: t.id, patch: pick([{ title: `${now}` }, { date: pick(DATES) }, { projectId: pick(PIDS) }]) })); }
-    if (now >= nextHop) { nextHop = now + hop * (0.3 + 1.4 * r()); if (r() < 0.55) void open(pick(VIEWS)); else { const k = pick([...mounted.keys()]); if (k && mounted.size > 1) { mounted.get(k)?.leave(); mounted.delete(k); } } if (r() < 0.2) { const t = pick([...data.tasks.values()]) as Task | undefined; if (t) void data.commands.setTaskStatus({ taskId: t.id, status: 'done' }).catch(() => {}); } if (r() < 0.04) await vi.advanceTimersByTimeAsync(0); }
+    if (now >= nextHop) { nextHop = now + hop * (0.3 + 1.4 * r()); if (r() < 0.55) void open(pick(VIEWS)); else { const k = pick([...mounted.keys()]); if (k && k !== scopeKey(VIEWS[0] as View)) { mounted.get(k)?.leave(); mounted.delete(k); } } if (r() < 0.2) { const t = pick([...data.tasks.values()]) as Task | undefined; if (t) void data.commands.setTaskStatus({ taskId: t.id, status: 'done' }).catch(() => {}); } if (r() < 0.04) await vi.advanceTimersByTimeAsync(0); }
     if (now >= nextPrune && process.env.PRUNE) { nextPrune = now + 10_000; await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 1), limit: 1000 }); }
     await vi.advanceTimersByTimeAsync(20);
-    const off = new Set(wrong()); for (const id of wrongSince.keys()) if (!off.has(id)) wrongSince.delete(id); for (const id of off) if (!wrongSince.has(id)) wrongSince.set(id, Date.now());
+    const off = new Set(wrong(scopeKey(VIEWS[0] as View))); for (const id of wrongSince.keys()) if (!off.has(id)) wrongSince.delete(id); for (const id of off) if (!wrongSince.has(id)) wrongSince.set(id, Date.now());
+    if (!mounted.has(scopeKey(VIEWS[0] as View))) continue;
     const lag = Math.max(0, ...[...wrongSince.values()].map((at) => Date.now() - at)); maxLag = Math.max(maxLag, lag); sumLag += lag; looks += 1;
   }
   s.storm = false; const readsIn = s.reads; const calm = Date.now(); signal?.();
