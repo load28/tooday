@@ -417,7 +417,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(logs).toEqual([]);
   });
 
-  it('첫 SUBSCRIBE가 답하지 않으면 5초 뒤 실패를 남기고 기동을 마치며, 다음 점검에 앞선 구독을 비우고 다시 건다 (T272)', async () => {
+  it('첫 SUBSCRIBE가 답하지 않으면 5초 뒤 실패를 남기고 기동을 마치며, 늦은 답 뒤에는 메시지를 받고 다음 점검에 비우고 다시 건다 (T272)', async () => {
     jest.useFakeTimers();
     const subscriber = new FakeSubscriber();
     subscriber.subscribeResponds = false;
@@ -441,6 +441,10 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     subscriber.allowSubscribe();
     await settle();
     expect(broker.isSubscribed).toBe(false);
+    const revoked: string[] = [];
+    broker.onSessionsRevoked((userId) => revoked.push(userId));
+    subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u1', origin: 'instance-b' }), 'sync');
+    expect(revoked).toEqual(['u1']);
     await elapse(1_000);
     expect(broker.isSubscribed).toBe(true);
     expect(subscriber.events.filter((event) => event !== 'ping')).toEqual(['subscribe', 'unsubscribe', 'subscribe']);
