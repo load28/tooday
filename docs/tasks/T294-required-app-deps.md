@@ -26,7 +26,7 @@
 
 - `app.ts`에서 "없으면"을 다루던 가지 넷이 사라진다: 로거 만들기, 레지스트리 만들기, 폐기를 알리지 않기, `/ready`가 언제나 준비됨.
 - 공유 SSE 자리는 Redis가 없으면 쓰지 않으므로 `SseSlotStore | null`이다. `sync-events.ts`와 `sse-seat.ts`도 같다.
-- `BffConfig.logFormat`은 읽는 곳이 사라져 지운다. 틀린 `BFF_LOG_FORMAT`이 기동을 막는 일은 진입점 셋이 설정보다 먼저 부르는 `startProcessLogger`가 한다.
+- `BffConfig.logFormat`은 읽는 곳이 사라져 지운다. 틀린 `BFF_LOG_FORMAT`이 기동을 막는 일은 진입점 넷(`index`, `revoke-user-sessions`, `migrate`, `owner-command`)이 설정보다 먼저 부르는 `startProcessLogger`가 한다.
 - 틀리게 되는 주석을 고친다. `AppDeps`의 넷과 `trpc/context.ts`의 하나다. 새 주석은 없다.
 
 ### 기각한 대안
@@ -56,7 +56,7 @@
 - **같은 변이 20개를 옛 코드와 새 코드에 넣고 실패하는 테스트를 견주었다.**
   - `/ready`, SSE의 두 상한, 세션 폐기의 변이 열셋은 실패하는 테스트가 앞뒤로 같다. 열둘을 잡고 하나는 둘 다 놓친다. 놓친 것은 폐기 때 이 인스턴스를 직접 끊지 않는 변이다. 두 브로커 모두 알림을 보낸 인스턴스의 리스너를 그 자리에서 부르므로 결과가 같다.
   - 로그 형식의 변이 일곱은 옛 코드와 새 코드가 모두 잡는다. 옛 코드에서만 실패한 것은 뺀 19개와, `config.logFormat`을 보던 T279의 비교 하나다.
-  - 시작할 때의 형식 검사를 지우면 새 코드에서는 진입점 테스트가 셋 다 실패한다. 옛 코드에서는 `loadConfig`가 한 번 더 막아 `index`와 `revoke-user-sessions`가 통과했다.
+  - 시작할 때의 형식 검사를 지우면 새 코드에서는 위의 진입점 테스트 셋이 모두 실패한다. 옛 코드에서는 `loadConfig`가 한 번 더 막아 `index`와 `revoke-user-sessions`가 통과했다.
 - **옮긴 기본값에 기대는 테스트:** `testApp`을 쓰는 아홉 파일을 돌렸다.
   - 기본 `readiness`를 부르면 실패하게 바꿔도 모두 통과한다. `/ready`를 부르는 테스트는 모두 자기 것을 넣는다.
   - 기본 `revocations`를 아무 일도 안 하는 것(옛 동작)으로 바꿔도 모두 통과한다. 폐기를 보는 테스트는 모두 자기 브로커를 넣는다.
@@ -68,6 +68,7 @@
 - 틀린 것을 넣는 실수는 막지 못한다. 종료에 쓰는 것과 다른 `ConnectionLimiter`나 빈 `createReadiness([])`를 넣으면 통과한다.
 - `testApp`에 `undefined`를 명시해 넘기면 타입 검사를 통과하고 기본값을 덮는다(`exactOptionalPropertyTypes`가 꺼져 있다). T287의 한계와 같다.
 - `index.ts`가 `createApp` 밖에서 넘기는 선택 인자(세션 컷오프 캐시의 `logger`, `previousSecret`, `reuseGraceMs`, `expectedReplicas`)는 재지 않았고 다루지 않는다.
+- `owner-command`에는 틀린 `BFF_LOG_FORMAT`을 넣는 테스트가 없다. 전부터 없었고, `loadConfig`를 부르지 않아 이 변경의 영향을 받지 않는다.
 - `loadConfig`만 부르고 `startProcessLogger`를 부르지 않는 진입점이 새로 생기면 틀린 `BFF_LOG_FORMAT`을 지나친다. 지금 `loadConfig`를 부르는 진입점 둘은 모두 먼저 부른다.
 - 재는 스크립트는 저장소에 남기지 않는다.
 
