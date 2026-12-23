@@ -1,0 +1,28 @@
+name: tmp T262
+on:
+  push:
+    branches: [claude/t262-migrate-test-disk-speed-nm344g]
+permissions:
+  contents: read
+jobs:
+  lab:
+    name: ${{ matrix.variant }} ${{ matrix.disk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, each, base-nofsync, each-nofsync, base-tmpfs]
+        disk: [normal, 20mb]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp-t262/run.sh
+        env:
+          VARIANT: ${{ matrix.variant }}
+          DISK: ${{ matrix.disk }}
+          PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+          REDIS_TEST_URL: redis://localhost:6379
