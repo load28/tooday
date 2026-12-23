@@ -13,7 +13,7 @@ export interface TakeSseSeatInput {
   userId: string;
   maxPerUser: number;
   connections: ConnectionLimiter;
-  slots?: SseSlotStore;
+  slots: SseSlotStore | null;
   logger: Logger;
 }
 
