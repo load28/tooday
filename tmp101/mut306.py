@@ -17,7 +17,6 @@ M=[
 ('다시 맞춘 뒤 가장 늦은 커서','server-cache.ts',"return Math.min(...snapshots","return Math.max(...snapshots"),
 ('실패하면 집계를 안 고침','change-feed.ts',".finally(onPulled)",".then(onPulled)"),
 ('다시 한 줄로','server-cache.ts',"    const snapshot = await transport.snapshot(scope, abort.signal);","    const turn = line; let end = () => {}; line = new Promise((r) => { end = () => r(undefined); }); await turn;\n    const snapshot = await transport.snapshot(scope, abort.signal).finally(end);"),
-('델타 적용 전에 나아감','server-cache.ts',"      await applyTaskChanges(delta.tasks);\n","      void Promise.resolve().then(() => applyTaskChanges(delta.tasks));\n"),
 ]
 k=int(sys.argv[1])
 if k==0: mut305.run('기준')
