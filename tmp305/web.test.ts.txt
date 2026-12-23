@@ -1,0 +1,37 @@
+import { QueryObserver } from '@tanstack/react-query';
+import { it } from 'vitest';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { createTaskServerCache } from '@/entities/task/server-cache';
+
+const N = 20;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+it.each([[0], [30]])('빠른 수정 20번, 간격 %dms', async (gap) => {
+  const tasks = Array.from({ length: N }, (_, i) => ({ id: `t${i}`, projectId: null, title: 'x', date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo' as const, version: 1 }));
+  const c: any = { running: 0, most: 0, reads: 0, aborted: 0, open: 0, openMost: 0 };
+  const read = (v: any) => async (...a: any[]) => {
+    const signal: AbortSignal = a.at(-1);
+    c.reads++; c.running++; c.most = Math.max(c.most, c.running); c.open++; c.openMost = Math.max(c.openMost, c.open);
+    const server = wait(300).then(() => { c.running--; });
+    let gone = false;
+    await Promise.race([server, new Promise<void>((_, no) => signal.addEventListener('abort', () => { gone = true; c.aborted++; no(new DOMException('x', 'AbortError')); }))]).finally(() => { c.open--; });
+    void gone; return v;
+  };
+  let cursor = 1;
+  const t: any = {
+    snapshot: read({ tasks, projects: [], cursor: 1 }), changes: read({ tasks: [], projects: [], cursor: 1, hasMore: false }),
+    summaries: read({ projects: [] }), insights: read(EMPTY_INSIGHTS),
+    update: async ({ id, patch }: any) => { await wait(10); cursor++; return { task: { ...tasks.find((x) => x.id === id), ...patch, version: 2 } }; },
+    subscribe: () => () => {},
+  };
+  const data = createTaskServerCache('u1', t, { realtime: false });
+  await data.preload({ kind: 'range', from: '2026-09-14', to: '2026-09-20' });
+  const sub = data.summaryView().subscribeChanges(() => {});
+  const stop = new QueryObserver(data.insights.client, data.insights.options({ today: '2026-09-20', days: 28 })).subscribe(() => {});
+  await wait(1000);
+  Object.assign(c, { most: 0, reads: 0, aborted: 0, openMost: 0 });
+  const edits = [];
+  for (const x of tasks) { edits.push(data.commands.setTaskStatus({ taskId: x.id, status: 'done' })); if (gap) await wait(gap); }
+  await Promise.all(edits); await wait(1500);
+  console.log(`WEB gap=${gap}`, JSON.stringify(c));
+  stop(); sub.unsubscribe(); await data.dispose();
+}, 20_000);
