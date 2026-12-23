@@ -2442,9 +2442,7 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
 
     it('물은 것도 실패하면 원본도 실패로 두고, 다시 열면 새로 읽는다', async () => {
       const remote = server();
-      vi.mocked(remote.transport.snapshot)
-        .mockRejectedValueOnce(new Error('503'))
-        .mockRejectedValueOnce(new Error('503'));
+      vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('503'));
       const data = make(remote.transport);
       await expect(data.preload(week)).rejects.toThrow('503');
       await vi.waitFor(() => expect(data.projects.status).toBe('error'));
@@ -2452,24 +2450,6 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
       await data.preload(week);
       expect(data.projectView().toArray).toMatchObject([project]);
       expect(askedOf(remote)).toEqual(['range', 'projects', 'range']);
-    });
-
-    it('범위를 놓은 지 오래돼 답을 버렸을 때', async () => {
-      vi.useFakeTimers();
-      const remote = server();
-      const late = deferred<TaskRangeResponse>();
-      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
-      const data = make(remote.transport, { gcTime: 100 });
-      const projects = data.projectView().subscribeChanges(() => {});
-      const watching = data.taskView(week).subscribeChanges(() => {});
-      watching.unsubscribe();
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(askedOf(remote)).toEqual(['range']);
-      late.resolve({ tasks: [task], projects: [project], cursor: 1 });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(askedOf(remote)).toEqual(['range', 'projects']);
-      expect(data.projectView().toArray).toMatchObject([project]);
-      projects.unsubscribe();
     });
 
     it('받는 중인 다른 범위가 남아 있으면 그 답까지 기다린다', async () => {
@@ -2515,6 +2495,16 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
     late.resolve({ tasks: [], projects: [project], cursor: 1 });
     await flush();
     expect(data.dehydrate().cursor).toBeNull();
+  });
+
+  it('프로젝트만 먼저 그린 화면은 받는 중인 범위를 기다리지 않고 묻는다', async () => {
+    const remote = server();
+    vi.mocked(remote.transport.snapshot).mockImplementationOnce(never);
+    const data = make(remote.transport);
+    data.taskView(week).subscribeChanges(() => {});
+    data.projectView().subscribeChanges(() => {});
+    await vi.waitFor(() => expect(data.projectView().toArray).toMatchObject([project]));
+    expect(askedOf(remote)).toEqual(['range', 'projects']);
   });
 
   it('다시 연 원본은 열기 전에 물은 답으로 준비되지 않는다', async () => {
