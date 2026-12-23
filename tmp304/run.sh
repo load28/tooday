@@ -11,10 +11,9 @@ one() {
 }
 # 코드 변이 CPU 지연 횟수
 many() { for i in $(seq $5); do use $1; python3 tmp304/mutate.py $2; python3 tmp304/slow.py $3 $4; one "$1 $2 cpu$3 latency$4 #$i" "${@:6}"; done; }
-case $1 in
-old) many old none 1 0 3; many old none 8 0 3; many old none 1 200 3; many old delay 1 0 3 ;;
-new) many new none 1 0 5; many new none 8 0 5; many new none 1 200 5; many new delay 1 0 5 ;;
-rest) for m in ssr norefresh bffaccept noreopen tologin; do many new $m 1 0 1; done
-  many new late 1 0 3 -t 로그아웃; many new none 1 1000 3 -t 로그아웃; many new none 20 0 3 -t 로그아웃; many new none 1 1000 2 -t '다른 탭이' ;;
+cold() { use new; python3 tmp304/mutate.py $1 stage; one "new $1"; grep -aE 'STAGE|ENOENT|unnamed' /tmp/o; [ $code = 0 ] || tail -c 6000 /tmp/o; }
+date; case $1 in
+cold1) cold ssr; cold ssr ;;
+*) cold none; cold none ;;
 esac
 exit 0

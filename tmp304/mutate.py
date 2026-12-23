@@ -18,3 +18,8 @@ M={
 }
 for path,before,after in M[sys.argv[1]]:
     s=open(path).read(); assert before in s,(path,before); open(path,'w').write(s.replace(before,after,1))
+if len(sys.argv)>2:
+    s=open(SCREENS).read()
+    for mark in ("readyUrl: `http://localhost:${ports.bff}/ready`,\n    });\n","readyUrl: `http://localhost:${ports.web}/login`,\n    });\n","page = await chrome.openPage();\n","const ports = freePorts();\n"):
+        assert mark in s; s=s.replace(mark,mark+"    console.log('STAGE', Math.round(performance.now()));\n",1)
+    open(SCREENS,'w').write(s)
