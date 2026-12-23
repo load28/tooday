@@ -127,7 +127,6 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
             users,
             refreshTokens,
             presented,
-            refreshKey: input.refreshKey,
             onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
           })
         : null;

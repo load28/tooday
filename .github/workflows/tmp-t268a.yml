@@ -1,0 +1,78 @@
+name: tmp T268 probe
+on:
+  push:
+    branches: [claude/project-thread-shavfv]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TERRAFORM_VERSION: 1.14.9
+      TERRAFORM_SHA256: 2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63
+      TFLINT_VERSION: 0.66.0
+      TFLINT_SHA256: 22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+      CHECKPOINT_DISABLE: '1'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          echo "${TERRAFORM_SHA256}  terraform.zip" | sha256sum -c -
+          unzip -oq terraform.zip terraform && sudo install -m 0755 terraform /usr/local/bin/terraform
+          curl -sSfL -o tflint.zip "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/tflint_linux_amd64.zip"
+          echo "${TFLINT_SHA256}  tflint.zip" | sha256sum -c -
+          unzip -oq tflint.zip tflint && sudo install -m 0755 tflint /usr/local/bin/tflint
+          echo "== terraform env"; strings terraform | grep -oE 'TF_[A-Z_]*(RETRY|TIMEOUT)[A-Z_]*' | sort | uniq -c
+          echo "== tflint retry strings"; strings tflint | grep -iE 'retryablehttp' | head -3
+      - run: |
+          cd deploy/terraform
+          tflint --init
+          P="$HOME/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-opa/0.12.0"
+          ls -la "$P"; sha256sum "$P"/*
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o opa.zip https://github.com/terraform-linters/tflint-ruleset-opa/releases/download/v0.12.0/tflint-ruleset-opa_linux_amd64.zip
+          curl -sSfL https://github.com/terraform-linters/tflint-ruleset-opa/releases/download/v0.12.0/checksums.txt | grep linux_amd64
+          sha256sum opa.zip; unzip -o opa.zip; sha256sum tflint-ruleset-opa
+          gh attestation verify opa.zip --repo terraform-linters/tflint-ruleset-opa || true
+          echo "== without init"
+          rm -rf "$HOME/.tflint.d"; cd "$GITHUB_WORKSPACE/deploy/terraform"
+          (tflint --format=compact; echo "exit $?") || true
+          mkdir -p "$P"; install -m 0755 "$RUNNER_TEMP/tflint-ruleset-opa" "$P/"
+          sudo iptables -A OUTPUT -p tcp --dport 443 -j REJECT
+          (env -u GITHUB_TOKEN tflint --format=compact; echo "offline lint exit $?") || true
+          (env -u GITHUB_TOKEN TFLINT_OPA_TEST=1 tflint --format=compact; echo "offline test exit $?") || true
+          (env -u GITHUB_TOKEN tflint --init; echo "offline init exit $?") || true
+          mv "$P" "$P-old"
+          sudo iptables -D OUTPUT -p tcp --dport 443 -j REJECT
+      - run: |
+          cat > /tmp/proxy.ts <<'T'
+          T
+          echo "== terraform init with failing registry"
+          mkdir -p /tmp/reg && cd /tmp/reg
+          cat > server.py <<'P'
+          import http.server,ssl,sys,json,time
+          n={}
+          class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(s):
+              n[s.path]=n.get(s.path,0)+1; print(round(time.time(),1),s.path,n[s.path],flush=True)
+              if s.path=='/.well-known/terraform.json':
+                b=json.dumps({"providers.v1":"/v1/providers/"}).encode(); s.send_response(200); s.send_header('content-type','application/json'); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+              if s.path.endswith('/versions'):
+                b=json.dumps({"versions":[{"version":"1.0.0","protocols":["5.0"],"platforms":[{"os":"linux","arch":"amd64"}]}]}).encode(); s.send_response(200); s.send_header('content-type','application/json'); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+              if '/download/' in s.path:
+                b=json.dumps({"protocols":["5.0"],"os":"linux","arch":"amd64","filename":"terraform-provider-x_1.0.0_linux_amd64.zip","download_url":"https://localhost:8443/pkg.zip","shasums_url":"https://localhost:8443/sums","shasums_signature_url":"https://localhost:8443/sig","shasum":"00"*32,"signing_keys":{"gpg_public_keys":[]}}).encode(); s.send_response(200); s.send_header('content-type','application/json'); s.send_header('content-length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+              s.send_response(503); s.send_header('content-length','0'); s.end_headers()
+            def log_message(s,*a): pass
+          srv=http.server.ThreadingHTTPServer(('localhost',8443),H)
+          c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain('c.pem','k.pem'); srv.socket=c.wrap_socket(srv.socket,server_side=True); srv.serve_forever()
+          P
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
+          sudo cp c.pem /usr/local/share/ca-certificates/lab.crt && sudo update-ca-certificates >/dev/null
+          python3 server.py > srv.log & sleep 1
+          cat > main.tf <<'T'
+          terraform { required_providers { x = { source = "localhost:8443/a/x" } } }
+          T
+          for v in "" "TF_REGISTRY_DISCOVERY_RETRY=4" "TF_PROVIDER_DOWNLOAD_RETRY=4"; do echo "-- [$v]"; : > srv.log; s=$(date +%s); env $v terraform init -no-color 2>&1 | tail -4; echo "took $(($(date +%s)-s))s"; sort -k2,2 srv.log | awk '{print $2}' | uniq -c; done

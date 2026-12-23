@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
-import { describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
 import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
@@ -84,19 +83,19 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.rotate(issued.token)).toBeNull(); // 옛 토큰 재사용 불가
   });
 
-  it('findRenewableUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
+  it('findUnrotatedUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
     const store = make(LONG);
     const issued = await store.issue(USER_ID);
-    expect(await store.findRenewableUserId(issued.token)).toBe(USER_ID);
-    expect(await store.findRenewableUserId('unknown-token')).toBeNull();
+    expect(await store.findUnrotatedUserId(issued.token)).toBe(USER_ID);
+    expect(await store.findUnrotatedUserId('unknown-token')).toBeNull();
 
     const rotated = await store.rotate(issued.token);
     if (!rotated) throw new Error('회전이 실패했다');
-    expect(await store.findRenewableUserId(issued.token)).toBeNull();
-    expect(await store.findRenewableUserId(rotated.token)).toBe(USER_ID);
+    expect(await store.findUnrotatedUserId(issued.token)).toBeNull();
+    expect(await store.findUnrotatedUserId(rotated.token)).toBe(USER_ID);
 
     await store.revoke(rotated.token);
-    expect(await store.findRenewableUserId(rotated.token)).toBeNull();
+    expect(await store.findUnrotatedUserId(rotated.token)).toBeNull();
   });
 
   it('revokeAll은 SCAN 한 번에 오지 않는 수의 세션도 모두 지우고, 다른 기능의 키는 남긴다', async () => {
@@ -247,27 +246,6 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.isSessionLive(concurrent.sessionId)).toBe(false);
     expect(await store.rotate(concurrent.token)).toBeNull();
   });
-  describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
-
-  it('세션 키가 없으면 같은 갱신 키로 다시 와도 새 토큰을 주지 않는다', async () => {
-    const store = make(LONG);
-    const old = await store.issue(USER_ID);
-    await store.rotate(old.token, { refreshKey: 'k'.repeat(43) });
-    await redis.del(`session:${old.sessionId}`);
-    expect(await store.rotate(old.token, { refreshKey: 'k'.repeat(43) })).toBeNull();
-  });
-
-  it('저장소에는 새 토큰과 갱신 키의 원문이 없다', async () => {
-    const store = make(LONG);
-    const refreshKey = 'k'.repeat(43);
-    const old = await store.issue(USER_ID);
-    const next = await store.rotate(old.token, { refreshKey });
-    const stored = await redis.get(`refresh:${hashRefreshToken(old.token)}`);
-    expect(stored).toContain('successor');
-    expect(stored).not.toContain(refreshKey);
-    expect(stored).not.toContain(next?.token ?? '');
-  });
-
   describe('동시 회전 (T063)', () => {
     it('같은 토큰을 동시에 두 번 회전하면 하나만 성공하고 세션은 살아 있다(유예 안)', async () => {
       const { refreshTokens } = await makeStores({ ...LONG, reuseGraceMs: 20_000 });
