@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, jest } from 'bun:test';
-import { retryRead } from '#bff/platform/retry-read';
+import { retryIdempotent } from '#bff/platform/retry-idempotent';
 
 const WINDOW = { everyMs: 1_000, withinMs: 4_000 };
 
@@ -21,7 +21,7 @@ async function pass(ms: number): Promise<void> {
 async function retried(read: (asked: number) => Promise<string>) {
   const startedAt = performance.now();
   const askedAt: number[] = [];
-  const outcome = retryRead(() => {
+  const outcome = retryIdempotent(() => {
     askedAt.push(Math.round((performance.now() - startedAt) / 100) * 100);
     return read(askedAt.length);
   }, WINDOW).catch((error: Error) => error.message);

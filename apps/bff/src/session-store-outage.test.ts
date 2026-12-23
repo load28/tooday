@@ -10,6 +10,7 @@ import { domainErrorMessage } from '#bff/platform/errors';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
+import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
 const CREDENTIALS = { email: 'one@tooday.app', password: 'tooday-pass-123' };
 const TASK = { title: '회의', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 };
@@ -109,7 +110,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
   });
 
   it('잠깐 멈췄다 돌아오면 조회, 쓰기, SSE 입장이 요청 하나로 이어지고 쓰기는 한 번만 된다', async () => {
-    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionStoreRetry: BRIEF_RETRY });
     const id = crypto.randomUUID();
     breakSessionStore(2);
     expect((await post('task.create', { ...TASK, id }, signedIn)).status).toBe(200);
@@ -124,7 +125,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
   });
 
   it('핑 때 잠깐 멈췄다 돌아오면 열려 있던 SSE를 닫지 않는다', async () => {
-    const { get, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    const { get, breakSessionStore } = await open({ sessionStoreRetry: BRIEF_RETRY });
     jest.useFakeTimers();
     const events = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
     expect((await events?.read())?.value).toStartWith('event: change');
@@ -154,6 +155,144 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     expect((await post('auth.logout', {}, signedIn)).status).toBe(200);
   });
 });
+
+describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
+  async function failingRevoke(times: number, { afterDone = false } = {}) {
+    const context = await open({ sessionStoreRetry: BRIEF_RETRY });
+    const { refreshTokens } = context.stores;
+    const revoke = refreshTokens.revoke.bind(refreshTokens);
+    let left = times;
+    refreshTokens.revoke = async (token) => {
+      if (left === 0) return revoke(token);
+      left -= 1;
+      if (afterDone) await revoke(token);
+      throw new Error('session store down');
+    };
+    return context;
+  }
+
+  const fromBrowser = (cookies: Record<string, string>) => ({
+    [CLIENT_KIND_HEADER]: 'browser',
+    Origin: 'http://localhost:3000',
+    Cookie: Object.entries(cookies)
+      .map(([name, value]) => `${name}=${value}`)
+      .join('; '),
+  });
+
+  it.each([
+    {
+      from: '네이티브, 액세스 토큰 있음',
+      logout: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn),
+    },
+    {
+      from: '네이티브, 액세스 토큰 없음',
+      logout: ({ post, refreshToken }: Context) => post('auth.logout', { refreshToken }),
+    },
+    {
+      from: '브라우저, 액세스 쿠키 있음',
+      logout: ({ post, config, accessToken, refreshToken }: Context) =>
+        post(
+          'auth.logout',
+          {},
+          fromBrowser({ [config.accessCookieName]: accessToken, [config.refreshCookieName]: refreshToken }),
+        ),
+    },
+    {
+      from: '브라우저, 액세스 쿠키 없음',
+      logout: ({ post, config, refreshToken }: Context) =>
+        post('auth.logout', {}, fromBrowser({ [config.refreshCookieName]: refreshToken })),
+    },
+  ])('잠깐 멈췄다 돌아오면 요청 하나로 끝난다: $from', async ({ logout }) => {
+    const context = await failingRevoke(2);
+    expect((await logout(context)).status).toBe(200);
+    expect((await context.get(CURRENT_USER)).status).toBe(401);
+  });
+
+  it('폐기는 됐는데 답을 잃었으면 다시 폐기해도 성공이다', async () => {
+    const { get, post, refreshToken } = await failingRevoke(1, { afterDone: true });
+    expect((await post('auth.logout', { refreshToken })).status).toBe(200);
+    expect((await get(CURRENT_USER)).status).toBe(401);
+  });
+
+  it('계속 멈춰 있으면 실패로 답하고 쿠키를 지우지 않는다', async () => {
+    const { get, post, refreshToken } = await failingRevoke(Number.POSITIVE_INFINITY);
+    const response = await post('auth.logout', { refreshToken });
+    expect(response.status).toBe(500);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect((await get(CURRENT_USER)).status).toBe(200);
+  });
+});
+
+describe('세션을 확인하는 요청 (T307)', () => {
+  async function counted() {
+    const context = await open();
+    const { stores } = context;
+    const live = jest.spyOn(stores.refreshTokens, 'isSessionLive');
+    const cutoff = jest.spyOn(stores.users, 'getSessionCutoff');
+    const checks = () => ({ live: live.mock.calls.length, cutoff: cutoff.mock.calls.length });
+    return { ...context, checks };
+  }
+
+  it.each([
+    { name: 'pub.appConfig', send: ({ get }: Context) => get(`${TRPC_ENDPOINT}/pub.appConfig`) },
+    {
+      name: 'auth.signup',
+      send: ({ post, signedIn }: Context) =>
+        post('auth.signup', { ...CREDENTIALS, email: 'two@tooday.app', name: '둘' }, signedIn),
+    },
+    { name: 'auth.login', send: ({ post, signedIn }: Context) => post('auth.login', CREDENTIALS, signedIn) },
+    { name: 'auth.logout', send: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn) },
+  ])('살아 있는 토큰이 실려도 그 세션을 확인하지 않는다: $name', async ({ send }) => {
+    const context = await counted();
+    expect((await send(context)).status).toBe(200);
+    expect(context.checks()).toEqual({ live: 0, cutoff: 0 });
+  });
+
+  it('auth.refresh는 갱신할 세션의 무효화 시각만 읽고, 실려 온 액세스 토큰의 세션은 확인하지 않는다', async () => {
+    const { post, signedIn, refreshToken, checks } = await counted();
+    expect((await post('auth.refresh', { refreshToken }, signedIn)).status).toBe(200);
+    expect(checks()).toEqual({ live: 0, cutoff: 1 });
+  });
+
+  it.each([
+    { name: '조회 하나', path: CHANGES },
+    { name: '세션 프로브', path: CURRENT_USER },
+    {
+      name: '한 요청에 묶은 조회 셋',
+      path: `${TRPC_ENDPOINT}/task.changes,task.projects,auth.getCurrentUser?batch=1&input=${encodeURIComponent('{"0":{"cursor":0}}')}`,
+    },
+  ])('한 요청에서는 한 번만 묻는다: $name', async ({ path }) => {
+    const { get, checks } = await counted();
+    expect((await get(path)).status).toBe(200);
+    expect(checks()).toEqual({ live: 1, cutoff: 1 });
+  });
+
+  const PROCEDURES = Object.entries(
+    createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<string, { _def: { type: string } }>,
+  );
+
+  it.each([
+    {
+      session: '폐기된 세션을 401로',
+      status: 401,
+      spoil: ({ stores, refreshToken }: Context) => stores.refreshTokens.revoke(refreshToken),
+    },
+    { session: '확인하지 못한 세션을 503으로', status: 503, spoil: ({ breakSessionStore }: Context) => breakSessionStore() },
+  ])('라우터의 모든 프로시저 가운데 $session 거절하지 않는 것은 다섯뿐이다', async ({ status, spoil }) => {
+    const context = await counted();
+    const { get, post, signedIn, checks } = context;
+    await spoil(context);
+    const unchecked: string[] = [];
+    for (const [path, { _def }] of PROCEDURES) {
+      const before = checks().cutoff;
+      const response = _def.type === 'query' ? await get(`${TRPC_ENDPOINT}/${path}`) : await post(path, {}, signedIn);
+      if (checks().cutoff === before || response.status !== status) unchecked.push(path);
+    }
+    expect(unchecked.sort()).toEqual(['auth.login', 'auth.logout', 'auth.refresh', 'auth.signup', 'pub.appConfig']);
+  });
+});
+
+type Context = Awaited<ReturnType<typeof open>>;
 
 describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
   it('tRPC와 SSE를 합쳐 한 줄이고, 저장소의 실패인지 코드의 오류인지 문구와 스택으로 가린다', async () => {

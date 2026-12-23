@@ -64,7 +64,7 @@ export function createApp(deps: AppDeps) {
     refreshTokens: deps.refreshTokens,
     users: deps.users,
     warnThrottled: createThrottledWarn({ logger: log }),
-    retryWindow: deps.config.sessionCheckRetry,
+    retryWindow: deps.config.sessionStoreRetry,
   };
   const app = new Hono();
 
@@ -119,7 +119,7 @@ export function createApp(deps: AppDeps) {
     `${TRPC_ENDPOINT}/*`,
     trpcServer({
       endpoint: TRPC_ENDPOINT,
-      router: createAppRouter({ ...deps, hashEmail }),
+      router: createAppRouter({ ...deps, hashEmail, retryWindow: deps.config.sessionStoreRetry }),
       createContext: createContextFactory({ ...deps, ...liveness, sseConnections: sessionRevocations, readTurns }),
       responseMeta: bffResponseMeta,
       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
