@@ -68,7 +68,7 @@ jobs:
           CMP_AFTER_LEAVE: ${{ matrix.shard == 5 && '1' || '' }}
         run: |
           set -o pipefail
-          bunx vitest run src/features/auth/tmp-compare.test.tsx 2>&1 | cut -c1-900 | grep -aE -A18 'COMPARE|TICKS|Tests|Error|✗|×' | head -120
+          bunx vitest run src/features/auth/tmp-compare.test.tsx 2>&1 | cut -c1-900 | grep -aE -A45 'COMPARE|TICKS|Tests|Error|✗|×' | head -120
   mutations:
     runs-on: ubuntu-latest
     timeout-minutes: 12

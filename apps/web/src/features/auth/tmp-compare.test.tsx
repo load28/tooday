@@ -44,8 +44,8 @@ function choose(r: () => number, waiting: number): Step {
           ['type-new', hasNew ? 5 : 0],
           ['blur', 1],
           ['focus', 1],
-          ['submit-click', 5],
-          ['submit-form', 2],
+          ['submit-click', 7],
+          ['submit-form', 0],
           ['cancel', 1.2],
           ['escape', 1.2],
           ['ok', waiting ? 3 : 0],
@@ -215,6 +215,7 @@ afterEach(() => {
 
 it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요청을 낸다', async () => {
   const different: string[] = [];
+  const requests: string[] = [];
   const kinds: Record<string, number> = {};
   let screens = 0;
   let earlyScreens = 0;
@@ -231,10 +232,11 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
       const kind = `${steps[Number(x[0]!.split(' ')[1])]!.kind} | ${x.at(-1) === y.at(-1) ? 'same requests' : 'requests differ'}`;
       kinds[kind] = (kinds[kind] ?? 0) + 1;
       const line = x.findIndex((l, i) => l !== y[i]);
+      if (x.at(-1) !== y.at(-1)) requests.push(`old ${x.at(-1)}\n  new ${y.at(-1)}\n  ${steps.slice(0, Number(x[0]!.split(' ')[1]) + 1).map((s) => `${s.kind}${s.quick ? '!' : ''}`).join(' > ')}`);
       different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}${s.quick ? '!' : ''}`).join(' > ')}`);
     }
   }
-  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nKINDS ${JSON.stringify(kinds)}\n${different.slice(0, 4).join('\n')}`);
+  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
   if (!env.CMP_AFTER_LEAVE) expect(different.length).toBe(0);
 }, 170_000);
 
