@@ -1,5 +1,5 @@
 import type { AppRouter } from '@tooday/bff';
-import { APP_ERROR_CODES, type AppErrorCode, isAppErrorCode } from '@tooday/shared';
+import { type AppErrorCode, isAppErrorCode } from '@tooday/shared';
 import { isTRPCClientError } from '@trpc/client';
 
 /** BFF가 DomainError를 tRPC로 매핑해 내려주는 전송 코드 중 화면이 분기하는 것들 */
@@ -32,5 +32,3 @@ export function appErrorCodeOf(error: unknown): AppErrorCode | undefined {
 export function hasAppErrorCode(error: unknown, code: AppErrorCode): boolean {
   return appErrorCodeOf(error) === code;
 }
-
-export const isAccountChanged = (error: unknown): boolean => hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED);
