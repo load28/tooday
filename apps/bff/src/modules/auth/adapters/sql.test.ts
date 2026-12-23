@@ -13,7 +13,7 @@ import {
 } from '#bff/platform/db/testing';
 import { newId } from '#bff/platform/ids';
 
-const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
 
 describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
   it('회전이 새 토큰을 쓰는 도중에 전체 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {

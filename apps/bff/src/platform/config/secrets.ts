@@ -4,8 +4,8 @@ import { type Env, readSecret } from '#bff/platform/env';
 export interface SecretsConfig {
   /** 액세스 JWT 서명 시크릿(HS256). 프로덕션에서는 필수. */
   jwtSecret: string;
-  /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null/생략. */
-  jwtSecretPrevious?: string | null;
+  /** 이전 서명 키(BFF_JWT_SECRET_PREVIOUS) — 검증에만 쓴다. 없으면 null. */
+  jwtSecretPrevious: string | null;
   /** 이메일 HMAC 시크릿(로그인 한도 키·보안 로그 emailHash). JWT 시크릿과 분리(스펙 v1.5). */
   emailHashSecret: string;
 }

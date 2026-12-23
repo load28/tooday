@@ -22,7 +22,7 @@ async function setup() {
   const user = await users.create(INPUT);
   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
   const issued = await refreshTokens.issue(user.id);
-  const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 60_000 });
+  const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 60_000 });
   const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
   return { users, user, refreshTokens, accessTokens, issued, token };
 }
@@ -30,7 +30,7 @@ async function setup() {
 describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
   it('컷오프보다 이른 iat는 세션이 살아 있어도 거부, 같은 초·이후는 통과', async () => {
     const { users, user, refreshTokens, issued } = await setup();
-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
     const cutoff = Math.floor(Date.now() / 1000) - 10;
     await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: cutoff, event: 'auth_logout_all', requestId: null });
 
@@ -45,7 +45,7 @@ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
 
   it('iat가 없는 옛 토큰은 cutoff가 찍히면 거부(같은 초 엣지·배포 전 토큰)', async () => {
     const { users, user, refreshTokens, issued } = await setup();
-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
     const legacy = await sign({ sub: user.id, sid: issued.sessionId, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
     const deps = { accessTokens, refreshTokens, users, warnThrottled, retryWindow };
     expect(await checkSession({ token: legacy, ...deps })).toHaveProperty('status', 'live');

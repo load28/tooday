@@ -35,13 +35,13 @@ export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
  */
 export function createAccessTokenService({
   secret,
-  previousSecret = null,
+  previousSecret,
   ttlMs,
   clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
   now = () => Date.now(),
 }: {
   secret: string;
-  previousSecret?: string | null;
+  previousSecret: string | null;
   ttlMs: number;
   /** T064: 시계 오차 허용(초) */
   clockSkewSeconds?: number;
