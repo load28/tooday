@@ -57,7 +57,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: |
           D=$(find node_modules -path "*query-core@5.108.4*/build/modern" -maxdepth 8 -type d | head -1); echo $D
-          grep -n "  async fetch(" -A 130 $D/query.js | head -200; grep -n "invalidateQueries" -A 40 $D/queryClient.js | head -90
+          ls $D | head -40; grep -n "cancel = \|onCancel\|continueRetry\|canStart\|pause" -A 8 $D/retryer.js | head -150; grep -n "fetch(" -A 60 $D/query.js | head -260
   table:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -14,7 +14,7 @@ jobs['oldcode']='''          for f in insights.ts summaries.ts; do git show "$MA
           (cd apps/web && ./node_modules/.bin/vitest run src/entities/task src/features/insights 2>&1 | grep -E "FAIL|Tests " | sort -u | head -80)
 '''
 jobs['querycore']='''          D=$(find node_modules -path "*query-core@5.108.4*/build/modern" -maxdepth 8 -type d | head -1); echo $D
-          grep -n "  async fetch(" -A 130 $D/query.js | head -200; grep -n "invalidateQueries" -A 40 $D/queryClient.js | head -90
+          ls $D | head -40; grep -n "cancel = \|onCancel\|continueRetry\|canStart\|pause" -A 8 $D/retryer.js | head -150; grep -n "fetch(" -A 60 $D/query.js | head -260
 '''
 jobs['table']=SET+V%'CMP_MODE=table'
 for i in range(3): jobs[f'mut{i}']=f'          python3 tmp298/mut.py {i} 3\n'

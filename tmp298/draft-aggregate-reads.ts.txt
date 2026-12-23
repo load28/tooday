@@ -16,19 +16,23 @@ export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
       const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
       readings.add(reading);
       try {
-        for (;;) {
+        let answer: PromiseSettledResult<T>;
+        do {
           reading.outdated = false;
-          const result = await request();
+          [answer] = await Promise.allSettled([request()]);
           signal.throwIfAborted();
-          if (!reading.outdated) return result;
-        }
+        } while (reading.outdated);
+        if (answer.status === 'rejected') throw answer.reason;
+        return answer.value;
       } finally {
         readings.delete(reading);
       }
     },
     invalidate(): void {
       for (const reading of readings) reading.outdated = true;
-      void client.invalidateQueries({ queryKey: rootKey, predicate: (query) => !isReading(query) }).catch(() => {});
+      const notReading = { queryKey: rootKey, predicate: (query: Query) => !isReading(query) };
+      void client.cancelQueries(notReading);
+      void client.invalidateQueries(notReading).catch(() => {});
     },
   };
 }

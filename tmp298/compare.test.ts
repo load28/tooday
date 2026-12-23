@@ -64,6 +64,12 @@ async function compare(hydrated: boolean, script: { name: string; ticks: number 
   }
   const { main, draft, new: now } = results;
   for (const [name, r] of [['draft', draft], ['new', now]] as const) {
+    const wrong = (x: any) => x.insights !== x.seq || x.summary !== x.seq || x.other !== x.seq;
+    if (wrong(r) !== wrong(main)) note(`${name} 마지막 값의 맞고 틀림이 main과 다름(${wrong(r) ? '틀려짐' : '맞아짐'})`, label);
+    if (r.unreportedShown > main.unreportedShown) note(`${name} 옛 결과를 main보다 더 보임`, label);
+    if (r.backwards > main.backwards) note(`${name} 값이 main보다 더 뒤로 감`, label);
+  }
+  for (const [name, r] of [['draft', draft], ['new', now]] as const) {
     if (r.sent > main.sent) note(`${name} 요청이 main보다 많음`, `${label} ${main.sent}→${r.sent}`);
     if (r.errorSamples > main.errorSamples) note(`${name} 오류가 main보다 오래 보임`, `${label} ${main.errorSamples}→${r.errorSamples}`);
     if (r.settledMs > main.settledMs) note(`${name} 끝값이 main보다 늦음`, `${label} ${main.settledMs}→${r.settledMs}`);
@@ -134,6 +140,47 @@ it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {
     }
     say(`${healthy ? '정상' : '집계만 503'} 답 ${latency}ms, 저장 20번 ${gapMs}ms 간격(두 집계의 요청 합): ${cells.join(' | ')}`);
   }
+  for (const which of ['insights', 'summaries']) for (const version of ALL) {
+    const stale: number[] = [];
+    for (let ticks = 0; ticks < 40; ticks++) {
+      const world = await createWorld(version, false);
+      world.server.latency = 0;
+      if (which === 'insights') world.events.summary?.();
+      else world.events.insights?.();
+      const early = ticks;
+      for (let i = 0; i < early; i++) await Promise.resolve();
+      world.bump();
+      await world.at(5000);
+      if (world.shown()[which === 'insights' ? 0 : 1] !== world.server.seq) stale.push(ticks);
+      await world.finish();
+    }
+    say(`${which} 처음 읽기에서 마이크로태스크 n개 뒤 바뀜, 옛 값으로 굳은 n: ${version} [${stale}]`);
+  }
+  for (const healsAfterMs of [100, 5000]) for (const failures of [1, 5]) {
+    const cells: string[] = [];
+    for (const version of ALL) {
+      const world = await createWorld(version, false);
+      await world.at(200);
+      world.server.latency = 400;
+      world.server.healthy = false;
+      world.events.save?.();
+      for (const waitMs of [416, 1500, 400, 3000, 400, 6000, 400, 12_000, 400, 15_000].slice(0, failures * 2)) await world.at(waitMs);
+      await world.at(100);
+      world.events.save?.();
+      await world.at(16);
+      await world.at(healsAfterMs);
+      const from = Date.now();
+      world.server.healthy = true;
+      let ms = -1;
+      for (let i = 0; i < 1000 && ms < 0; i++) {
+        await world.at(50);
+        if (world.shown().every((n) => n === world.server.seq)) ms = Date.now() - from;
+      }
+      cells.push(`${version} ${(ms / 1000).toFixed(1)}초`);
+      await world.finish();
+    }
+    say(`${failures}번 실패한 뒤 다시 읽는 중(0.4초)에 저장, ${healsAfterMs}ms 뒤 서버가 살아남, 그때부터 새 값까지: ${cells.join(' | ')}`);
+  }
   for (const again of [false, true]) {
     const cells: string[] = [];
     for (const version of ALL) {
@@ -161,9 +208,8 @@ it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {
   for (const first of ['실패', '성공'] as const) {
     const cells: string[] = [];
     for (const version of ALL) {
-      const w2 = await createWorld(version, true);
-      w2.server.healthy = first === '성공';
-      w2.server.latency = 1000;
+      const w2 = await createWorld(version, true, 1000, first === '성공');
+      
       await w2.at(500);
       w2.events.save?.();
       await w2.at(50);

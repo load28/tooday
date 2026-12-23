@@ -11,8 +11,8 @@ const IDS = ['a', 'b', 'c'];
 const project = { id: 'p1', name: '앱', color: 'blue' };
 const at = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
-export async function createWorld(version: Version, hydrated: boolean) {
-  const server = { seq: 1, latency: 20, healthy: true, hangs: 0 };
+export async function createWorld(version: Version, hydrated: boolean, latency = 20, healthy = true) {
+  const server = { seq: 1, latency, healthy, hangs: 0 };
   const rows = new Map<string, any>(IDS.map((id) => [id, { id, projectId: 'p1', title: id, date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo', version: 1 }]));
   const changes: any[] = [];
   const history = new Map<number, Map<string, number>>();
@@ -101,11 +101,15 @@ export async function createWorld(version: Version, hydrated: boolean) {
   let disconnect = connect();
 
   const shown: Record<string, number> = {};
+  const newest: Record<string, number> = {};
   const saw = (key: string, value: number | undefined) => {
     if (value === undefined || value === shown[key]) return;
+    const cached = value <= (newest[key] ?? 0);
+    newest[key] = Math.max(newest[key] ?? 0, value);
     if (shown[key] !== undefined && value < shown[key]) stats.backwards++;
     shown[key] = value;
     const versions = history.get(value);
+    if (cached) return;
     for (const [id, reported] of cache.reportedVersions.get()) if ((versions?.get(id) ?? 0) < reported) stats.unreportedShown++;
   };
   let days = 7;
@@ -236,5 +240,9 @@ export async function createWorld(version: Version, hydrated: boolean) {
     ended = true;
     return { ...result, afterDispose: stats.afterDispose };
   }
-  return { events, finish, at, server, stats, shown: () => [insightsCount(), summaryCount()], status: () => observer?.getCurrentResult().status, ended: () => ended };
+  const bump = () => {
+    commit('a');
+    cache.invalidateAggregates();
+  };
+  return { events, finish, bump, at, server, stats, shown: () => [insightsCount(), summaryCount()], status: () => observer?.getCurrentResult().status, ended: () => ended };
 }
