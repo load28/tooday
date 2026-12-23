@@ -185,20 +185,20 @@ describe('createHeldScopes', () => {
     expect(onExpire).not.toHaveBeenCalled();
   });
 
-  it('넣는 사이에 비우고 다시 잡은 범위는 제 답을 넣을 때까지 받아 둔 것이 아니다', async () => {
-    const { scopes, install, succeed } = setup();
+  it('넣는 사이에 버려졌다 다시 잡힌 범위는, 넣기가 끝나면 받아 둔 것이 된다', async () => {
+    const { scopes, fetch, install, succeed } = setup();
     const installing = Promise.withResolvers<void>();
     install.mockReturnValueOnce(installing.promise);
     const old = scopes.hold(week);
     await succeed();
-    scopes.clear();
-    const fresh = scopes.hold(week);
-    installing.resolve();
-    await old.ready;
+    old.release();
+    await vi.advanceTimersByTimeAsync(GC_MS);
+    scopes.hold(week);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(scopes.loaded()).toEqual([]);
 
-    await succeed();
-    await fresh.ready;
+    installing.resolve();
+    await old.ready;
     expect(scopes.loaded()).toEqual([week]);
   });
 

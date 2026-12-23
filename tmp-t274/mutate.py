@@ -13,7 +13,7 @@ M = [
  ('비운 뒤 온 답을 씀', F, "      if (!isHeld(entry)) return;\n      await", "      await"),
  ('세션이 끝난 것을 보지 않음', F, "!signal.aborted && ", ""),
  ('키만 보고 같은 범위로 침', F, "held.get(scopeKey(entry.scope)) === entry", "held.has(scopeKey(entry.scope))"),
- ('넣기 전에 받은 것으로 침', F, "      await install(snapshot);\n      entry.loaded = true;", "      entry.loaded = true;\n      await install(snapshot);"),
+ ('넣기 전에 받은 것으로 침', F, "      await install(snapshot);\n      markLoaded(entry.scope);", "      markLoaded(entry.scope);\n      await install(snapshot);"),
  ('실패해도 받은 것으로 침', F, "      entry.pending = undefined;\n", "      entry.pending = undefined;\n      entry.loaded = true;\n"),
  ('실패한 요청을 붙잡음', F, "      entry.pending = undefined;\n", ""),
  ('잡을 때마다 새로 받음', F, "entry.pending ??= read", "entry.pending = read"),
@@ -31,8 +31,9 @@ M = [
  ('늦은 응답의 세션을 보지 않음', C, "abort.signal);\n    assertActive();\n    return snapshot;", "abort.signal);\n    return snapshot;"),
  ('새 범위의 커서로 덮음', C, "cursor ??= snapshot.cursor;", "cursor = snapshot.cursor;"),
  ('다시 맞출 때 받아 둔 범위를 빼먹음', C, "...taskScopes]", "...taskScopes.slice(0, 0)]"),
- ('다시 잡힌 새 범위까지 받은 것으로 침(옛 코드)', F, "      entry.loaded = true;\n    }).finally", "      const now = held.get(scopeKey(entry.scope));\n      if (now) now.loaded = true;\n    }).finally"),
- ('읽기 차례가 끝난 뒤에 받았다고 남김', F, "      entry.loaded = true;\n    }).finally(() => {", "    }).then(() => {\n      if (isHeld(entry)) entry.loaded = true;\n    }).finally(() => {"),
+ ('넣은 답을 받기 시작한 항목에만 표시', F, "      markLoaded(entry.scope);\n", "      entry.loaded = true;\n"),
+ ('읽기 차례가 끝난 뒤에 받았다고 남김', F, "      markLoaded(entry.scope);\n    }).finally(() => {", "    }).then(() => markLoaded(entry.scope)).finally(() => {"),
+ ('넣은 뒤 받았다고 남기지 않음', F, "      markLoaded(entry.scope);\n", ""),
  ('놓아도 참조 수가 줄지 않음', F, "          entry.refs--;\n", ""),
  ('잡아도 참조 수가 늘지 않음', F, "      entry.refs++;\n", ""),
  ('gcTime의 절반에 버림', F, "}, gcTime);", "}, gcTime / 2);"),
@@ -60,7 +61,7 @@ def one(arg):
     subprocess.run(['cp', '-al', root, d], check=True)
     os.unlink(p); open(p, 'w').write(src.replace(old, new))
     code, out = sh(f'node_modules/.bin/vitest run --reporter=verbose {TESTS}', d)
-    cmp_code, _ = sh('bun test src/entities/task/compare.test.ts', d, {'ORDERS': '1500', 'LEN': '14', 'SEED': str(i % 2)})
+    cmp_code, _ = sh('bun test src/entities/task/compare.test.ts', d, {'ORDERS': '2000', 'LEN': '14', 'SEED': str(i % 2), 'RSEED': str(i + 100), 'STEP': '60'})
     lines = [l.strip() for l in out.splitlines()]
     return name, code, cmp_code, [l for l in lines if l.startswith(('Tests', 'Test Files', '×', '✗', '시간'))]
 alive = []; bad = []

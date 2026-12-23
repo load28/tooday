@@ -60,7 +60,7 @@ function world(create: typeof createNew) {
     holdA: () => hold('A', A), holdB: () => hold('B', B), dropA: () => drop('A'), dropB: () => drop('B'),
     ok: () => { const next = pending.shift(); if (!next) return false; next.ok(); },
     fail: () => { const next = pending.shift(); if (!next) return false; next.fail(); },
-    time: () => { jest.advanceTimersByTime(60); },
+    time: () => { jest.advanceTimersByTime(Number(process.env.STEP ?? 60) / 2); },
     delta: () => {
       const seq = ++cursor; rows = rows.map((r) => (r.id === 'ab' ? { ...r, title: `t${seq}`, date: seq % 2 ? '2026-09-16' : '2026-11-01', version: r.version + 1, syncSeq: seq } : r));
       void cache.pull().catch(() => {});

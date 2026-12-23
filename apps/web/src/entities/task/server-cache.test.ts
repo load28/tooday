@@ -1379,6 +1379,39 @@ describe('동기화 커서 만료 (T052 C)', () => {
     expect(data.syncError.get()).toBeNull();
   });
 
+  it('넣는 사이에 버려졌다 다시 잡힌 범위도 다시 맞춰, 서버에서 지워진 업무를 남기지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const gone: Task = { ...task, id: 't2' };
+    remote.rows.set(gone.id, { ...gone, syncSeq: 1, deleted: false });
+    const data = make(remote.transport, { gcTime: 100 });
+    const keep = data.projects.subscribeChanges(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const first = deferred<TaskRangeResponse>();
+    const saved = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
+    vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
+
+    const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.advanceTimersByTimeAsync(0);
+    first.resolve({ tasks: [task, gone], projects: [project], cursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    await left.cleanup();
+    await vi.advanceTimersByTimeAsync(100);
+
+    remote.rows.delete(gone.id);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = data.pull();
+    const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    saved.resolve({ task: { ...task, status: 'done', version: 2 } });
+    await Promise.all([action, pulling, back.preload()]);
+    expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
+    await back.cleanup();
+    keep.unsubscribe();
+  });
+
   it('초기 데이터의 범위에 프로젝트가 있어도 다시 맞출 때 한 번만 받는다 (T274)', async () => {
     const remote = server();
     const data = make(remote.transport, { initial: seed });

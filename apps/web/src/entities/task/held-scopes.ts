@@ -38,6 +38,11 @@ export function createHeldScopes(
     return entry;
   }
 
+  function markLoaded(scope: TaskScope) {
+    const entry = held.get(scopeKey(scope));
+    if (entry) entry.loaded = true;
+  }
+
   function expireLater(entry: HeldScope) {
     clearTimeout(entry.expiry);
     if (entry.refs > 0 || !isHeld(entry)) return;
@@ -52,7 +57,7 @@ export function createHeldScopes(
       const snapshot = await fetch(entry.scope);
       if (!isHeld(entry)) return;
       await install(snapshot);
-      entry.loaded = true;
+      markLoaded(entry.scope);
     }).finally(() => {
       entry.pending = undefined;
       expireLater(entry);
