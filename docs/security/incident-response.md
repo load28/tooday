@@ -297,6 +297,17 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 | `audit_events_prune_unfinished` (info, `deleted`) | 한 번에 지울 수 있는 만큼(5,000행씩 100번) 지웠고 남은 행이 있을 수 있다. 다음 번에 이어서 지운다. 경보는 이 줄을 끝난 것으로 세지 않는다(T259) |
 | `audit_events_prune_failed` (error, `message`) | 지우다 실패했다. 하루 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다. 이 줄이 이어지면 기록이 보존 기간보다 오래 남고, 사흘이 지나면 아래 "감사 기록 정리 경보"가 울린다 |
 
+만료된 리프레시 토큰과 오래된 삭제 표식을 지우는 작업의 로그. 두 `_unfinished`는 T278부터 나온다. 그 전 이미지는 한 번에 지울 수 있는 만큼 지웠을 때도 `refresh_tokens_swept`, `tombstones_pruned`를 찍는다. 이 줄들을 세는 경보는 없다:
+
+| 로그 | 의미 |
+| --- | --- |
+| `refresh_tokens_swept` (info, `deleted`) | 만료된 리프레시 토큰을 지울 수 있는 만큼 모두 지웠다. 그 순간 다른 트랜잭션이 잡은 토큰은 건너뛰고 다음 번에 지운다. 지운 것이 없으면 줄이 없다. 토큰을 PostgreSQL에 둘 때(Redis가 없을 때)만 켜질 때와 한 시간마다 돈다 |
+| `refresh_token_sweep_unfinished` (info, `deleted`) | 한 번에 지울 수 있는 만큼(5,000행씩 100번) 지웠고 남은 토큰이 있을 수 있다. 다음 번에 이어서 지운다 |
+| `refresh_token_sweep_failed` (error, `message`) | 지우다 실패했다. 한 시간 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다 |
+| `tombstones_pruned` (info, `tasks`·`projects`) | 삭제한 지 30일이 지난 업무와 프로젝트의 삭제 표식을 지울 수 있는 만큼 모두 지웠다. 지운 것이 없으면 줄이 없다. 켜질 때와 여섯 시간마다 돈다 |
+| `tombstone_prune_unfinished` (info, `tasks`·`projects`) | 업무나 프로젝트가 100번 내내 5,000행씩 찼다. 남은 삭제 표식이 있을 수 있고, 다음 번에 이어서 지운다 |
+| `tombstone_prune_failed` (error, `message`) | 지우다 실패했다. 여섯 시간 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다 |
+
 웹이 화면을 준비하다 실패했을 때의 로그(T243). BFF 스트림이 아니라 웹 스트림(`tooday.<Pod 이름>.web`)에 있다:
 
 | 로그 | 의미 |
@@ -416,7 +427,7 @@ fields @timestamp, message, deleted, field_message
 | 최근 사흘에 보이는 줄 | 뜻 | 할 일 |
 | --- | --- | --- |
 | `audit_events_prune_failed` | 돌았지만 실패했다 | `field_message`의 DB 오류를 고친다 |
-| `audit_events_prune_unfinished` | 지울 것이 한 번에 지우는 양보다 많다 | `deleted`가 날마다 최대(500,000)면 `apps/bff/src/platform/db/audit-retention.ts`의 배치 수를 올린다 |
+| `audit_events_prune_unfinished` | 지울 것이 한 번에 지우는 양보다 많다 | `deleted`가 날마다 최대(500,000)면 `apps/bff/src/index.ts`의 `startAuditRetention`에 `limits`를 주어 배치 수를 올린다. `apps/bff/src/platform/delete-in-batches.ts`의 기본값을 올리면 토큰과 삭제 표식 정리까지 함께 바뀐다 |
 | 아무것도 없고 BFF의 다른 줄은 있다 | 정리가 돌지 않았거나, T259 전 이미지로 되돌렸다 | 배포된 이미지의 커밋을 본다. T259가 든 이미지면 아래처럼 다시 띄운다 |
 | BFF의 줄이 하나도 없다 | 앱이 꺼져 있거나 로그가 모이지 않는다 | Pod가 떠 있으면 [배포 문서의 "수집이 멈췄을 때"](../operations/deployment.md#수집이-멈췄을-때)를 따른다. 정리는 됐을 수 있다 |
 | `audit_events_pruned` | 이미 다시 끝났거나, 경보가 이 줄을 세지 못한다 | 오늘 처음 나왔으면 기다린다. 날마다 있는데 울렸으면 `deploy/terraform/alarms.tf`의 지표 필터를 본다 |

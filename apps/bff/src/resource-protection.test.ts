@@ -241,7 +241,7 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
     // 31일 전에 지운 것으로 옮기고 정리
     tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS - 24 * 60 * 60 * 1000);
     const pruned = await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) });
-    expect(pruned).toEqual({ tasks: 1, projects: 0 });
+    expect(pruned).toEqual({ deleted: { tasks: 1, projects: 0 }, finished: true });
 
     for (const cursor of [1, 2]) {
       const res = await changes(cursor);
@@ -259,8 +259,8 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
     tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS + 60_000);
 
     expect(await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) })).toEqual({
-      tasks: 0,
-      projects: 0,
+      deleted: { tasks: 0, projects: 0 },
+      finished: true,
     });
     expect((await changes(1)).status).toBe(200);
   });

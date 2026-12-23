@@ -1,17 +1,15 @@
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import { type BatchLimits, deleteInBatches, hasDeleted } from '#bff/platform/delete-in-batches';
 import type { Logger } from '#bff/platform/logging';
 import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platform/periodic-job';
 
 const DEFAULT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
-const DEFAULT_BATCH_SIZE = 5_000;
-const DEFAULT_MAX_BATCHES_PER_SWEEP = 100;
 
 export interface StartRefreshTokenSweepOptions {
   store: RefreshTokenStore;
   logger: Logger;
   intervalMs?: number;
-  batchSize?: number;
-  maxBatches?: number;
+  limits?: BatchLimits;
   /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
   runJob?: JobRunner;
 }
@@ -26,19 +24,9 @@ export function startRefreshTokenSweep({
   store,
   logger,
   intervalMs = DEFAULT_SWEEP_INTERVAL_MS,
-  batchSize = DEFAULT_BATCH_SIZE,
-  maxBatches = DEFAULT_MAX_BATCHES_PER_SWEEP,
+  limits,
   runJob,
 }: StartRefreshTokenSweepOptions): PeriodicJob {
-  const deleteExpiredInBatches = async (): Promise<number> => {
-    let deleted = 0;
-    for (let batch = 0; batch < maxBatches; batch += 1) {
-      const removed = await store.deleteExpired(batchSize);
-      deleted += removed;
-      if (removed < batchSize) break;
-    }
-    return deleted;
-  };
   return startPeriodicJob({
     name: 'refresh-token-sweep',
     intervalMs,
@@ -46,8 +34,12 @@ export function startRefreshTokenSweep({
     failureEvent: 'refresh_token_sweep_failed',
     runJob,
     work: async () => {
-      const deleted = await deleteExpiredInBatches();
-      if (deleted > 0) logger.info('refresh_tokens_swept', { deleted });
+      const { deleted, finished } = await deleteInBatches(
+        async (limit) => ({ deleted: await store.deleteExpired(limit) }),
+        limits,
+      );
+      if (!finished) logger.info('refresh_token_sweep_unfinished', deleted);
+      else if (hasDeleted(deleted)) logger.info('refresh_tokens_swept', deleted);
     },
   });
 }

@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'bun:test';
-import { type Kysely, type KyselyPlugin, sql } from 'kysely';
+import { describe, expect, it, spyOn } from 'bun:test';
+import { type Kysely, type KyselyPlugin, PostgresQueryCompiler, sql } from 'kysely';
 import { startAuditRetention } from '#bff/platform/db/audit-retention';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import type { BatchLimits } from '#bff/platform/delete-in-batches';
 import type { Logger } from '#bff/platform/logging';
 import type { JobRunner } from '#bff/platform/periodic-job';
 
@@ -28,10 +29,7 @@ function recordingResults() {
   return { plugin, results };
 }
 
-async function pruneOnce(
-  db: Kysely<DatabaseSchema>,
-  options: { runJob?: JobRunner; batchSize?: number; maxBatches?: number } = {},
-) {
+async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner; limits?: BatchLimits } = {}) {
   const { logger, lines } = recordingLogger();
   const { plugin, results } = recordingResults();
   const job = startAuditRetention({
@@ -75,24 +73,27 @@ describe('감사 기록 보존', () => {
     expect((await pruneOnce(db)).lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 0 } }]);
   });
 
-  it('기본 배치는 5,000행이고, 꽉 차지 않으면 더 부르지 않는다', async () => {
-    const db = await testDatabase();
-    await sql`
-      insert into audit_events (id, event, user_id, occurred_at)
-      select gen_random_uuid(), 'x', gen_random_uuid(), now() - interval '2 years' from generate_series(1, 5001)
-    `.execute(await ownerDatabase());
+  it('한도를 주지 않으면 5,000행씩 100번까지 지운다', async () => {
+    const limits: unknown[] = [];
+    const everyBatchFull: KyselyPlugin = {
+      transformQuery: ({ node, queryId }) => {
+        limits.push(...new PostgresQueryCompiler().compileQuery(node, queryId).parameters);
+        return node;
+      },
+      transformResult: async ({ result }) => ({ ...result, rows: [{ deleted: 5_000 }] }),
+    };
 
-    const { lines, batches } = await pruneOnce(db);
+    const { lines } = await pruneOnce((await testDatabase()).withPlugin(everyBatchFull));
 
-    expect(batches).toEqual([{ deleted: 5_000 }, { deleted: 1 }]);
-    expect(lines).toEqual([{ level: 'info', message: 'audit_events_pruned', fields: { deleted: 5_001 } }]);
+    expect(limits).toEqual(Array(100).fill(5_000));
+    expect(lines).toEqual([{ level: 'info', message: 'audit_events_prune_unfinished', fields: { deleted: 500_000 } }]);
   });
 
   it('오래된 것부터 지우고, 한 번에 정한 배치 수까지만 돈다', async () => {
     const db = await testDatabase();
     await storeEventsAged(['2 years', '6 years', '4 years', '3 years', '5 years']);
 
-    const { batches, lines } = await pruneOnce(db, { batchSize: 2, maxBatches: 2 });
+    const { batches, lines } = await pruneOnce(db, { limits: { batchSize: 2, maxBatches: 2 } });
 
     expect(batches).toEqual([{ deleted: 2 }, { deleted: 2 }]);
     expect(lines).toEqual([{ level: 'info', message: 'audit_events_prune_unfinished', fields: { deleted: 4 } }]);
@@ -103,10 +104,18 @@ describe('감사 기록 보존', () => {
     const db = await testDatabase();
     await storeEventsAged(['2 years']);
 
-    expect((await pruneOnce(db, { batchSize: -1 })).lines).toEqual([
+    expect((await pruneOnce(db, { limits: { batchSize: -1, maxBatches: 1 } })).lines).toEqual([
       { level: 'error', message: 'audit_events_prune_failed', fields: { message: 'LIMIT must not be negative' } },
     ]);
     expect(await storedAges()).toEqual(['2 years']);
+  });
+
+  it('주기를 주지 않으면 하루마다 돈다', async () => {
+    const db = await testDatabase();
+    const timer = spyOn(globalThis, 'setInterval');
+    startAuditRetention({ db, logger: recordingLogger().logger, runJob: async () => {} }).stop();
+    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([24 * 60 * 60 * 1000]);
+    timer.mockRestore();
   });
 
   it('다른 Pod가 돌고 있어 건너뛰면 끝났다고 남기지 않는다', async () => {

@@ -1,4 +1,5 @@
-import type { PruneTombstonesResult, TombstonePruner } from '#bff/modules/task/ports';
+import type { TombstonePruner } from '#bff/modules/task/ports';
+import { type BatchedDeletion, type BatchLimits, deleteInBatches, hasDeleted } from '#bff/platform/delete-in-batches';
 import type { Logger } from '#bff/platform/logging';
 import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platform/periodic-job';
 
@@ -8,17 +9,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const TOMBSTONE_RETENTION_MS = 30 * DAY_MS;
 /** 정리 주기 — 부팅 1회 + 6시간마다 */
 export const TOMBSTONE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
-/** 한 배치(트랜잭션)에서 테이블별로 지우는 최대 행 수 — 잠금·WAL을 짧게 유지한다 */
-export const TOMBSTONE_PRUNE_BATCH_SIZE = 5_000;
-/** 한 번의 정리에서 돌릴 최대 배치 수 — 나머지는 다음 주기로 넘긴다(한 번에 DB를 오래 붙잡지 않게) */
-export const TOMBSTONE_MAX_BATCHES_PER_SWEEP = 100;
 
 export interface PruneOnceOptions {
   pruner: TombstonePruner;
   now?: () => number;
   retentionMs?: number;
-  batchSize?: number;
-  maxBatches?: number;
+  limits?: BatchLimits;
 }
 
 /** 정리 1회 — 배치가 꽉 차는 동안 반복한다. 기준 시각은 시작 시점으로 고정한다. */
@@ -26,18 +22,10 @@ export async function pruneTombstonesOnce({
   pruner,
   now = Date.now,
   retentionMs = TOMBSTONE_RETENTION_MS,
-  batchSize = TOMBSTONE_PRUNE_BATCH_SIZE,
-  maxBatches = TOMBSTONE_MAX_BATCHES_PER_SWEEP,
-}: PruneOnceOptions): Promise<PruneTombstonesResult> {
+  limits,
+}: PruneOnceOptions): Promise<BatchedDeletion> {
   const deletedBefore = new Date(now() - retentionMs);
-  const total: PruneTombstonesResult = { tasks: 0, projects: 0 };
-  for (let batch = 0; batch < maxBatches; batch += 1) {
-    const result = await pruner.pruneTombstones({ deletedBefore, limit: batchSize });
-    total.tasks += result.tasks;
-    total.projects += result.projects;
-    if (result.tasks < batchSize && result.projects < batchSize) break;
-  }
-  return total;
+  return deleteInBatches(async (limit) => ({ ...(await pruner.pruneTombstones({ deletedBefore, limit })) }), limits);
 }
 
 export interface StartTombstoneSweepOptions extends PruneOnceOptions {
@@ -66,8 +54,9 @@ export function startTombstoneSweep({
     failureEvent: 'tombstone_prune_failed',
     runJob,
     work: async () => {
-      const deleted = await pruneTombstonesOnce(options);
-      if (deleted.tasks > 0 || deleted.projects > 0) logger.info('tombstones_pruned', { ...deleted });
+      const { deleted, finished } = await pruneTombstonesOnce(options);
+      if (!finished) logger.info('tombstone_prune_unfinished', deleted);
+      else if (hasDeleted(deleted)) logger.info('tombstones_pruned', deleted);
     },
   });
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
 import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
 import type { Logger } from '#bff/platform/logging';
@@ -80,6 +80,13 @@ describe('startRefreshTokenSweep', () => {
     expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 3 } });
   });
 
+  it('주기를 주지 않으면 1시간마다 돈다', () => {
+    const timer = spyOn(globalThis, 'setInterval');
+    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger }).stop();
+    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
+    timer.mockRestore();
+  });
+
   it('지운 게 없으면 로그를 남기지 않는다', async () => {
     const { logger, calls } = fakeLogger();
     const job = startRefreshTokenSweep({ store: fakeStore(async () => 0), logger, intervalMs: INTERVAL });
@@ -99,16 +106,15 @@ describe('startRefreshTokenSweep', () => {
       }),
       logger,
       intervalMs: INTERVAL,
-      batchSize: 2,
-      maxBatches: 10,
+      limits: { batchSize: 2, maxBatches: 10 },
     });
     await job.runNow();
     job.stop();
     expect(limits).toEqual([2, 2, 2]);
-    expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } });
+    expect(calls).toEqual([{ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } }]);
   });
 
-  it('배치가 계속 꽉 차도 maxBatches에서 멈추고 나머지는 다음 주기로 넘긴다', async () => {
+  it('배치가 계속 꽉 차도 maxBatches에서 멈추고, 끝나지 않았다고 남긴다', async () => {
     const { logger, calls } = fakeLogger();
     let count = 0;
     const job = startRefreshTokenSweep({
@@ -119,13 +125,29 @@ describe('startRefreshTokenSweep', () => {
       }),
       logger,
       intervalMs: INTERVAL,
-      batchSize: 2,
-      maxBatches: 3,
+      limits: { batchSize: 2, maxBatches: 3 },
     });
     await job.runNow();
     job.stop();
     expect(count).toBe(3);
-    expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 6 } });
+    expect(calls).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 6 } }]);
+  });
+
+  it('한도를 주지 않으면 5,000행씩 100번까지 지운다', async () => {
+    const { logger, calls } = fakeLogger();
+    const limits: number[] = [];
+    const job = startRefreshTokenSweep({
+      store: fakeStore(async (limit) => {
+        limits.push(limit);
+        return limit;
+      }),
+      logger,
+      intervalMs: INTERVAL,
+    });
+    await job.runNow();
+    job.stop();
+    expect(limits).toEqual(Array(100).fill(5_000));
+    expect(calls).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 500_000 } }]);
   });
 
   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
