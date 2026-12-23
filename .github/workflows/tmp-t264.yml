@@ -33,8 +33,7 @@ jobs:
       - run: bun install --frozen-lockfile > /dev/null
       - run: cp apps/web/src/entities/task/server-cache-old.ts apps/web/src/entities/task/server-cache.ts
       - run: (cd apps/web && bun run test src/entities/task/server-cache 2>&1 | tail -80) || true
-      - run: sed -n '/cleanup/,/^  }/p' node_modules/.bun/@tanstack+db@*/node_modules/@tanstack/db/src/db-client.ts | head -120 || true
-      - run: find node_modules apps/web/node_modules -name "*lient*.ts" -path "*tanstack*db*" | head || true
+      - run: cat node_modules/.bun/@tanstack+db@1.0.0-rc.1.7*/node_modules/@tanstack/db/src/client.ts | grep -n -A60 'cleanup' | head -150 || true
   diff0:
     runs-on: ubuntu-latest
     timeout-minutes: 15

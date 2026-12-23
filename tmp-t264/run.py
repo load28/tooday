@@ -61,7 +61,6 @@ for i,(n,f,a,b) in enumerate(M):
     open(f,'w').write(s.replace(a,b,1))
     code,out=sh('timeout 90 bash -c \''+T+'src/entities/task --exclude "**/tmp-*"\'')
     d,dout=sh('timeout 90 bash -c \''+'export SEEDS=30; '+T+'src/entities/task/tmp-differential\'')
-    ty,tout=sh('cd apps/web && bunx --no-install tsc --noEmit')
     open(f,'w').write(s)
     fails=list(dict.fromkeys(re.findall(r'FAIL\s+src/entities/task/(.{0,110})',out)))
-    print(f"RESULT {'caught' if code else 'SURVIVED'} types={'error' if ty else 'ok'} diff={'caught' if d else 'survived'}{' TIMEOUT' if 124 in (code,d) else ''} [{n}] {re.findall(r'Tests .*',out)[:1]} {fails[:3]}",flush=True)
+    print(f"RESULT {'caught' if code else 'SURVIVED'} diff={'caught' if d else 'survived'}{' TIMEOUT' if 124 in (code,d) else ''} [{n}] {re.findall(r'Tests .*',out)[:1]} {fails[:3]}",flush=True)

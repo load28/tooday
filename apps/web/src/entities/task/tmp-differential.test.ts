@@ -161,7 +161,7 @@ function world(seed: number, projectDeletes: boolean) {
       return EMPTY_INSIGHTS;
     },
   };
-  return { api, transport, log, seen, tasks, projects, live, plain };
+  return { api, transport, log, note, seen, tasks, projects, live, plain };
 }
 
 async function run(create: Create, seed: number, projectDeletes: boolean) {
@@ -169,7 +169,7 @@ async function run(create: Create, seed: number, projectDeletes: boolean) {
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   const op = rng(seed);
   const pick = <T>(items: readonly T[]) => items[Math.floor(op() * items.length)] as T;
-  const { api, transport, log, seen, tasks, projects, live, plain } = world(seed, projectDeletes);
+  const { api, transport, log, note, seen, tasks, projects, live, plain } = world(seed, projectDeletes);
   api.putProject('p1', 'one');
   api.putProject('p2', 'two');
   for (const id of ['t1', 't2', 't3']) api.putTask(id, { date: pick(DATES), projectId: pick(['p1', 'p2', null]) });

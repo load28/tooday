@@ -447,6 +447,15 @@ describe('공용 Task 데이터', () => {
     expect(data.syncError.get()).toBeNull();
     expect(remote.transport.changes).toHaveBeenCalledTimes(1);
   });
+  it('세션을 끝내는 중에 부른 pull은 델타를 읽지 않고 실패 없이 끝난다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const disposing = data.dispose();
+    await data.pull();
+    await disposing;
+    expect(remote.transport.changes).not.toHaveBeenCalled();
+  });
   it('원본을 정리한 뒤 서버에 바뀐 것이 없어도 다시 열면 같은 행이 돌아온다', async () => {
     const remote = server();
     const data = make(remote.transport);
