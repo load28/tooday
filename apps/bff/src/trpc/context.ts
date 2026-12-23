@@ -5,7 +5,7 @@ import type { Context as HonoContext } from 'hono';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
 import { checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
-import { extractAccessToken, readAuthCookie } from '#bff/modules/auth/token';
+import { extractAccessToken, isMeantForAnotherAccount, readAuthCookie } from '#bff/modules/auth/token';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import type { RateLimitRuleName } from '#bff/platform/config/limits';
@@ -22,6 +22,7 @@ export type TrpcContext = {
   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
   userId: string | null;
   sessionUnverifiable: boolean;
+  accountChanged: boolean;
   /**
    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
    * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
@@ -87,6 +88,7 @@ export function createContextFactory({
     return {
       userId,
       sessionUnverifiable: session.status === 'unverifiable',
+      accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
       hasCredential: accessToken !== null || refreshToken !== null,
       refreshToken,
       setAuthCookies: (tokens) => {

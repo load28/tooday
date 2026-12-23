@@ -86,6 +86,7 @@ export {
   projectListResponseSchema,
   projectSchema,
   projectSummarySchema,
+  SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
   SYNC_CHANGES_LIMIT_MAX,
   SYNC_CURSOR_MAX,
@@ -112,4 +113,4 @@ export {
 } from './task';
 export { storableTextSchema } from './text';
 export type { User } from './user';
-export { userSchema } from './user';
+export { ACCOUNT_PARAM, accountTag, userSchema } from './user';

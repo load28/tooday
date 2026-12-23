@@ -144,6 +144,7 @@ export const syncChangesResponseSchema = v.object({
 export const SYNC_EVENTS_PATH = '/sync/events';
 
 export const SYNC_CHANGE_EVENT = 'change';
+export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
 
 /** 단건 조회·삭제 요청 — 태스크 id만 */
 export const taskIdRequestSchema = v.object({

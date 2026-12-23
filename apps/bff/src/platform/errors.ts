@@ -18,6 +18,7 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
   SERVER_BUSY: '요청이 몰려 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.',
   PASSWORD_TOO_COMMON: '너무 흔하거나 추측하기 쉬운 비밀번호입니다.',
   SYNC_CURSOR_EXPIRED: '동기화 기준이 만료되었습니다. 전체 데이터를 다시 받아 주세요.',
+  ACCOUNT_CHANGED: '다른 계정으로 로그인되어 있습니다.',
 };
 
 /** 도메인 에러 코드의 표준 사용자 메시지. 메시지 테이블을 노출하지 않고 코드로만 조회하게 한다. */
