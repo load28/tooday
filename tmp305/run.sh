@@ -30,7 +30,7 @@ exh)
   wait; for i in 0 1 2 3; do echo "--- $i"; brief < /tmp/lw$i; cut -c1-1200 /tmp/w$i; done ;;
 rand)
   use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; export BUDGET=${3:-120} LIMIT=900
-  for i in 1 2 3 4; do OUT=/tmp/w$i RAND=$((i * 7919)) web src/entities/task/tmp305.walk.test.ts > /tmp/lw$i & done
+  for i in 1 2 3 4; do OUT=/tmp/w$i RAND=$((i * 7919 + ${SEED:-0})) web src/entities/task/tmp305.walk.test.ts > /tmp/lw$i & done
   wait; for i in 1 2 3 4; do brief < /tmp/lw$i; cut -c1-1600 /tmp/w$i; done ;;
 trace) use $2; cp tmp305/walk.test.ts $T/tmp305.walk.test.ts; cp tmp305/fuzz.test.ts $T/tmp305.fuzz.test.ts
   [ -n "${PATHS:-}" ] && { OUT=/tmp/w web src/entities/task/tmp305.walk.test.ts | brief; cat /tmp/w; }
