@@ -59,8 +59,12 @@ const routeErrors = (pods: readonly Pod[], policies: readonly EgressPolicy[]): r
   ...pods.flatMap((pod) => {
     const allowed = sorted(allowedRoutes[pod.workload] ?? []);
     const actual = routesOf(pod, policies);
-    if (Bun.deepEquals(actual, allowed)) return [];
-    return [`${pod.workload}: 나갈 수 있는 곳이 정해 둔 것과 같아야 한다(정한 것: ${shown(allowed)} / 지금: ${shown(actual)})`];
+    const unlisted = actual.filter((route) => !allowed.includes(route));
+    const missing = allowed.filter((route) => !actual.includes(route));
+    if (unlisted.length === 0 && missing.length === 0) return [];
+    return [
+      `${pod.workload}: 나갈 수 있는 곳이 표와 같아야 한다(표에 없는 것: ${shown(unlisted)} / 표에서 빠진 것: ${shown(missing)})`,
+    ];
   }),
 ];
 
@@ -128,7 +132,9 @@ try {
   ];
   for (const error of errors) console.log(`::error file=${rendered}::${error}`);
   if (errors.length > 0) process.exit(1);
-  console.log(`${rendered}: 워크로드 ${pods.length}개(${pods.map(({ workload }) => workload).join(', ')})가 정해 둔 곳에만 나간다`);
+  console.log(
+    `${rendered}: 워크로드 ${pods.length}개(${pods.map(({ workload }) => workload).join(', ')})가 정해 둔 곳에만 나간다`,
+  );
 } catch (error) {
   console.log(`::error file=${rendered}::${(error as Error).message}`);
   process.exit(1);

@@ -14,7 +14,13 @@ const everyPod = { podSelector: {} };
 const vpc = { ipBlock: { cidr: '10.0.0.0/16' } };
 const toVpc = (port: number) => ({ to: [vpc], ports: [{ port }] });
 
-const workload = (apiVersion: string, kind: string, name: string, labels: Fields = { [nameLabel]: name }, podSpec: Fields = {}) => ({
+const workload = (
+  apiVersion: string,
+  kind: string,
+  name: string,
+  labels: Fields = { [nameLabel]: name },
+  podSpec: Fields = {},
+) => ({
   apiVersion,
   kind,
   metadata: { name, namespace: 'tooday' },
@@ -25,7 +31,7 @@ const workload = (apiVersion: string, kind: string, name: string, labels: Fields
     },
   },
 });
-const policy = (name: string, spec: unknown, namespace = 'tooday') => ({
+const policy = <Spec>(name: string, spec: Spec, namespace = 'tooday') => ({
   apiVersion: 'networking.k8s.io/v1',
   kind: 'NetworkPolicy',
   metadata: { name, namespace },
@@ -104,12 +110,10 @@ const bff = 'Deployment tooday/bff';
 const migrate = 'Job tooday/bff-migrate';
 const owner = 'Job tooday/bff-owner-command-';
 
-const dnsRoutes = ['TCP', 'UDP'].map(
-  (protocol) => `Pod kubernetes.io/metadata.name=kube-system/k8s-app=kube-dns:53/${protocol}`,
-);
+const dnsRoutes = ['TCP', 'UDP'].map((protocol) => `Pod kubernetes.io/metadata.name=kube-system/k8s-app=kube-dns:53/${protocol}`);
 const bffRoute = 'Pod app.kubernetes.io/name=bff:3002/TCP';
 const allowed: Record<string, readonly string[]> = {
-  [web]: [...dnsRoutes, bffRoute],
+  [web]: [bffRoute, ...dnsRoutes],
   [bff]: [...dnsRoutes, 'VPC 대역:5432/TCP', 'VPC 대역:6379/TCP'],
   [migrate]: [...dnsRoutes, 'VPC 대역:5432/TCP'],
   [owner]: [...dnsRoutes, 'VPC 대역:5432/TCP'],
@@ -117,9 +121,12 @@ const allowed: Record<string, readonly string[]> = {
 
 const error = (message: string) => `::error file=<렌더>::${message}`;
 const failed = (...messages: readonly string[]) => ({ exitCode: 1, lines: messages.map(error) });
-const differs = (name: string, actual: readonly string[]) =>
-  `${name}: 나갈 수 있는 곳이 정해 둔 것과 같아야 한다` +
-  `(정한 것: ${[...(allowed[name] ?? [])].sort().join(', ') || '없음'} / 지금: ${[...actual].sort().join(', ')})`;
+const differs = (name: string, actual: readonly string[]) => {
+  const table = allowed[name] ?? [];
+  const unlisted = actual.filter((route) => !table.includes(route)).join(', ') || '없음';
+  const missing = table.filter((route) => !actual.includes(route)).join(', ') || '없음';
+  return `${name}: 나갈 수 있는 곳이 표와 같아야 한다(표에 없는 것: ${unlisted} / 표에서 빠진 것: ${missing})`;
+};
 const opens = (name: string, route: string) => differs(name, [...(allowed[name] ?? []), route]);
 
 test('정해 둔 곳에만 나가면 통과한다', () => {
@@ -161,7 +168,11 @@ describe('규칙이 빠지면 실패한다', () => {
 
 describe('길이 더 열리면 실패한다', () => {
   test.each<[string, Fields, string]>([
-    ['다른 대역', { to: [{ ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 5432 }] }, '{"ipBlock":{"cidr":"0.0.0.0/0"}}:5432/TCP'],
+    [
+      '다른 대역',
+      { to: [{ ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 5432 }] },
+      '{"ipBlock":{"cidr":"0.0.0.0/0"}}:5432/TCP',
+    ],
     [
       'ipBlock의 except',
       { to: [{ ipBlock: { ...vpc.ipBlock, except: ['10.0.1.0/24'] } }], ports: [{ port: 5432 }] },
@@ -197,12 +208,15 @@ describe('길이 더 열리면 실패한다', () => {
     ['matchLabels', { matchLabels: { [nameLabel]: 'web' } }],
     ['In', { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['web'] }] }],
     ['NotIn', { matchExpressions: [{ key: nameLabel, operator: 'NotIn', values: ['bff', 'bff-migrate', 'bff-owner-command'] }] }],
-    ['DoesNotExist와 In', {
-      matchExpressions: [
-        { key: 'other', operator: 'DoesNotExist' },
-        { key: nameLabel, operator: 'In', values: ['web'] },
-      ],
-    }],
+    [
+      'DoesNotExist와 In',
+      {
+        matchExpressions: [
+          { key: 'other', operator: 'DoesNotExist' },
+          { key: nameLabel, operator: 'In', values: ['web'] },
+        ],
+      },
+    ],
   ])('%s로 고르는 규칙을 더한다', (_label, podSelector) => {
     expect(run({ extra: egress('extra', { podSelector }, [toVpc(5432)]) })).toEqual(failed(opens(web, 'VPC 대역:5432/TCP')));
   });
@@ -245,7 +259,7 @@ describe('워크로드가 표와 다르면 실패한다', () => {
 
   test('이미 있는 이름표를 단 새 워크로드', () => {
     const extra = workload('apps/v1', 'Deployment', 'debug', { [nameLabel]: 'web' });
-    expect(run({ extra })).toEqual(failed(differs('Deployment tooday/debug', [...dnsRoutes, bffRoute])));
+    expect(run({ extra })).toEqual(failed(differs('Deployment tooday/debug', [bffRoute, ...dnsRoutes])));
   });
 
   test('deploy/k8s/operations의 새 워크로드', () => {
@@ -278,20 +292,52 @@ describe('읽을 수 없는 꼴이면 실패한다', () => {
     ['policyTypes가 비었다', { ...labelled('web'), policyTypes: [], egress: [toVpc(5432)] }, typesOf([])],
     ['policyTypes의 모르는 값', { ...labelled('web'), policyTypes: ['egress'], egress: [toVpc(5432)] }, typesOf(['egress'])],
     ['podSelector가 없다', types, keysOf('.podSelector', 'matchLabels, matchExpressions', undefined)],
-    ['podSelector의 모르는 키', selecting({ matchNames: ['web'] }), keysOf('.podSelector', 'matchLabels, matchExpressions', { matchNames: ['web'] })],
-    ['matchLabels가 배열이다', selecting({ matchLabels: ['web'] }), 'NetworkPolicy tooday/extra spec.podSelector.matchLabels: 객체여야 한다(지금: ["web"])'],
+    [
+      'podSelector의 모르는 키',
+      selecting({ matchNames: ['web'] }),
+      keysOf('.podSelector', 'matchLabels, matchExpressions', { matchNames: ['web'] }),
+    ],
+    [
+      'matchLabels가 배열이다',
+      selecting({ matchLabels: ['web'] }),
+      'NetworkPolicy tooday/extra spec.podSelector.matchLabels: 객체여야 한다(지금: ["web"])',
+    ],
     ['matchExpressions가 객체다', selecting({ matchExpressions: {} }), listOf('.podSelector.matchExpressions', {})],
     ['egress가 객체다', { ...labelled('web'), ...types, egress: toVpc(5432) }, listOf('.egress', toVpc(5432))],
     ['규칙이 비었다(null)', rule(null), keysOf('.egress[0]', 'to, ports', null)],
     ['규칙의 모르는 키', rule({ toFQDNs: [] }), keysOf('.egress[0]', 'to, ports', { toFQDNs: [] })],
     ['to가 객체다', rule({ to: vpc }), listOf('.egress[0].to', vpc)],
-    ['목적지의 모르는 키', rule({ to: [{ serviceSelector: {} }] }), keysOf('.egress[0].to[0]', 'ipBlock, namespaceSelector, podSelector', { serviceSelector: {} })],
-    ['목적지 podSelector의 모르는 키', rule({ to: [{ podSelector: { matchNames: [] } }] }), keysOf('.egress[0].to[0].podSelector', 'matchLabels, matchExpressions', { matchNames: [] })],
-    ['목적지 namespaceSelector의 모르는 키', rule({ to: [{ namespaceSelector: { matchNames: [] } }] }), keysOf('.egress[0].to[0].namespaceSelector', 'matchLabels, matchExpressions', { matchNames: [] })],
+    [
+      '목적지의 모르는 키',
+      rule({ to: [{ serviceSelector: {} }] }),
+      keysOf('.egress[0].to[0]', 'ipBlock, namespaceSelector, podSelector', { serviceSelector: {} }),
+    ],
+    [
+      '목적지 podSelector의 모르는 키',
+      rule({ to: [{ podSelector: { matchNames: [] } }] }),
+      keysOf('.egress[0].to[0].podSelector', 'matchLabels, matchExpressions', { matchNames: [] }),
+    ],
+    [
+      '목적지 namespaceSelector의 모르는 키',
+      rule({ to: [{ namespaceSelector: { matchNames: [] } }] }),
+      keysOf('.egress[0].to[0].namespaceSelector', 'matchLabels, matchExpressions', { matchNames: [] }),
+    ],
     ['ports가 객체다', rule({ to: [vpc], ports: { port: 5432 } }), listOf('.egress[0].ports', { port: 5432 })],
-    ['포트의 모르는 키', rule({ to: [vpc], ports: [{ port: 5432, name: 'x' }] }), keysOf('.egress[0].ports[0]', 'port, endPort, protocol', { port: 5432, name: 'x' })],
-    ['모르는 operator', selecting({ matchExpressions: [{ key: nameLabel, operator: 'Gt', values: ['1'] }] }), 'matchExpressions의 operator를 읽을 수 없다: "Gt"'],
-    ['values가 글자다', selecting({ matchExpressions: [{ key: nameLabel, operator: 'In', values: 'web' }] }), 'matchExpressions.values: 배열이어야 한다(지금: "web")'],
+    [
+      '포트의 모르는 키',
+      rule({ to: [vpc], ports: [{ port: 5432, name: 'x' }] }),
+      keysOf('.egress[0].ports[0]', 'port, endPort, protocol', { port: 5432, name: 'x' }),
+    ],
+    [
+      '모르는 operator',
+      selecting({ matchExpressions: [{ key: nameLabel, operator: 'Gt', values: ['1'] }] }),
+      'matchExpressions의 operator를 읽을 수 없다: "Gt"',
+    ],
+    [
+      'values가 글자다',
+      selecting({ matchExpressions: [{ key: nameLabel, operator: 'In', values: 'web' }] }),
+      'matchExpressions.values: 배열이어야 한다(지금: "web")',
+    ],
   ])('%s', (_label, spec, message) => {
     expect(run({ extra: policy('extra', spec) })).toEqual(failed(message));
   });
@@ -341,14 +387,22 @@ describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
 
   test.each<[string, Fields, string]>([
     ['주소에 포트가 없다', { webConfig: webConfig('http://bff') }, unreachable('http://bff', 'tooday/bff', '없음')],
-    ['주소의 포트가 Service에 없다', { webConfig: webConfig('http://bff:3000') }, unreachable('http://bff:3000', 'tooday/bff', '없음')],
+    [
+      '주소의 포트가 Service에 없다',
+      { webConfig: webConfig('http://bff:3000') },
+      unreachable('http://bff:3000', 'tooday/bff', '없음'),
+    ],
     ['주소의 Service가 없다', { webConfig: webConfig('http://api:3002') }, unreachable('http://api:3002', '없음', '없음')],
     [
       'Service의 포트가 80이다',
       { webConfig: webConfig('http://bff'), service: service({ port: 80, targetPort: 'http' }) },
       unreachable('http://bff', 'tooday/bff', '3002'),
     ],
-    ['Service만 80으로 돌아갔다', { service: service({ port: 80, targetPort: 'http' }) }, unreachable('http://bff:3002', 'tooday/bff', '없음')],
+    [
+      'Service만 80으로 돌아갔다',
+      { service: service({ port: 80, targetPort: 'http' }) },
+      unreachable('http://bff:3002', 'tooday/bff', '없음'),
+    ],
     [
       'targetPort의 이름이 컨테이너에 없다',
       { service: service({ port: 3002, targetPort: 'web' }) },
