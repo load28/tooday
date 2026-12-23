@@ -102,3 +102,30 @@ run "new_versions_rotate_the_redis_token_and_the_owner_password" {
     error_message = "Redis 토큰과 소유자 비밀번호는 각자의 번호를 따라야 한다."
   }
 }
+
+run "one_apply_writes_every_secret" {
+  command   = apply
+  state_key = "one_apply"
+
+  variables {
+    environment = "staging"
+  }
+
+  plan_options {
+    target = [aws_secretsmanager_secret_version.bff, aws_secretsmanager_secret_version.bff_migrate]
+  }
+
+  override_resource {
+    target = aws_db_instance.postgres
+    values = {
+      address = "db.example.com"
+    }
+  }
+
+  override_resource {
+    target = aws_elasticache_replication_group.redis
+    values = {
+      primary_endpoint_address = "redis.example.com"
+    }
+  }
+}

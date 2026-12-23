@@ -78,6 +78,13 @@ describe('Terraform이 만드는 앱과 소유자의 비밀', () => {
     );
   });
 
+  test('첫 배포를 한 번에 apply해도 다섯 값이 서로 다르다', () => {
+    const [bff = '{}'] = aws.writesTo('tooday/staging/bff');
+    const { DATABASE_URL = '', REDIS_URL = '', ...keys } = JSON.parse(bff) as Record<string, string>;
+    const owner = aws.writesTo('tooday/staging/db-owner');
+    expect(new Set([passwordOf(DATABASE_URL), passwordOf(REDIS_URL), ...Object.values(keys), ...owner]).size).toBe(5);
+  });
+
   test('상태에는 비밀이 하나도 남지 않는다', () => {
     const { DATABASE_URL = '', REDIS_URL: _, ...keys } = appSecret();
     const secrets = [passwordOf(DATABASE_URL), ...Object.values(keys), ...aws.redisTokens, ...aws.ownerPasswords];
