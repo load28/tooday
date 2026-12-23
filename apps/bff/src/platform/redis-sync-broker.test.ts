@@ -34,9 +34,12 @@ class FakeSubscriber implements SyncSubscriberClient {
   pingError: Error | null = null;
   connectResponds = true;
   unsubscribeResponds = true;
+  subscribeResponds = true;
   readonly events: string[] = [];
   listener: ((message: string, channel: string) => void) | null = null;
-  private readonly pendingPings = new Set<(error: Error) => void>();
+  private answerSubscribe = () => {};
+  private answerUnsubscribe = () => {};
+  private readonly pendingPings = new Set<{ resolve: (answer: 'PONG') => void; reject: (error: Error) => void }>();
   private pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } | null = null;
   async subscribe(_channel: string | string[], listener: (message: string, channel: string) => void): Promise<number> {
     this.events.push('subscribe');
@@ -46,20 +49,42 @@ class FakeSubscriber implements SyncSubscriberClient {
       this.failNext -= 1;
       throw new Error('connection refused');
     }
+    if (!this.subscribeResponds) {
+      await new Promise<void>((resolve) => {
+        this.answerSubscribe = resolve;
+      });
+    }
     this.listener = listener;
     return 1;
+  }
+  allowSubscribe(): void {
+    this.subscribeResponds = true;
+    this.answerSubscribe();
   }
   // biome-ignore lint/suspicious/noExplicitAny: RedisClient.unsubscribe 오버로드를 그대로 받는다
   async unsubscribe(..._args: any[]): Promise<void> {
     this.events.push('unsubscribe');
-    if (!this.unsubscribeResponds) return new Promise(() => {});
+    if (!this.unsubscribeResponds) {
+      await new Promise<void>((resolve) => {
+        this.answerUnsubscribe = resolve;
+      });
+    }
     this.listener = null;
+  }
+  allowUnsubscribe(): void {
+    this.unsubscribeResponds = true;
+    this.answerUnsubscribe();
   }
   ping(): Promise<'PONG'> {
     this.events.push('ping');
     if (this.pingError) return Promise.reject(this.pingError);
     if (this.pingResponds) return Promise.resolve('PONG');
-    return new Promise((_, reject) => this.pendingPings.add(reject));
+    return new Promise((resolve, reject) => this.pendingPings.add({ resolve, reject }));
+  }
+  allowPing(): void {
+    this.pingResponds = true;
+    for (const { resolve } of this.pendingPings) resolve('PONG');
+    this.pendingPings.clear();
   }
   connect(): Promise<void> {
     if (this.connected) return Promise.resolve();
@@ -93,7 +118,7 @@ class FakeSubscriber implements SyncSubscriberClient {
   close(): void {
     this.events.push('close');
     this.connected = false;
-    for (const reject of this.pendingPings) reject(new Error('Connection closed'));
+    for (const { reject } of this.pendingPings) reject(new Error('Connection closed'));
     this.pendingPings.clear();
     const attempt = this.pendingConnect;
     this.pendingConnect = null;
@@ -147,6 +172,12 @@ function fieldRecordingLogger() {
       warn: (event: string, fields?: Record<string, unknown>) => warnings.push({ event, fields }),
     },
   };
+}
+
+function expectReconnectedOnce(logs: string[]): void {
+  const [first, ...afterReconnect] = logs;
+  expect(first).toBe('warn:redis_connection_unresponsive');
+  expect(afterReconnect.sort()).toEqual(['info:redis_connection_recovered', 'info:sync_broker_resubscribed']);
 }
 
 async function resubscribed(broker: RedisSyncBroker): Promise<void> {
@@ -446,6 +477,42 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     expect(signals).toBe(1);
   });
 
+  it('새 연결의 PING 답이 재구독보다 먼저 와도 구독은 아직 풀린 상태이고, 따라잡기 신호는 재구독 뒤에 1회 보낸다 (T271)', async () => {
+    const subscriber = new FakeSubscriber();
+    subscriber.pingResponds = false;
+    const { broker, logs } = await startedBroker(subscriber);
+    let signals = 0;
+    broker.subscribe('u1', () => {
+      signals += 1;
+    });
+    spyOn(Math, 'random').mockReturnValue(0);
+
+    await elapse(INTERVAL + RESPONSE_TIMEOUT - 1);
+    subscriber.unsubscribeResponds = false;
+    subscriber.subscribeResponds = false;
+    await elapse(1_001);
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'unsubscribe', 'ping']);
+    subscriber.allowUnsubscribe();
+    subscriber.allowPing();
+    await settle();
+    expect(subscriber.events).toEqual(['ping', 'close', 'connect', 'unsubscribe', 'ping', 'subscribe']);
+    expect(logs).toEqual(['warn:redis_connection_unresponsive', 'info:redis_connection_recovered']);
+    expect(broker.isSubscribed).toBe(false);
+
+    await elapse(1_000);
+    expect(signals).toBe(0);
+    subscriber.allowSubscribe();
+    await settle();
+    expect(broker.isSubscribed).toBe(true);
+    expect(logs).toEqual([
+      'warn:redis_connection_unresponsive',
+      'info:redis_connection_recovered',
+      'info:sync_broker_resubscribed',
+    ]);
+    await elapse(60_000);
+    expect(signals).toBe(1);
+  });
+
   it('PING이 바로 오면 연결을 그대로 두고 신호도 보내지 않는다 — PING은 점검 주기마다 하나뿐이다', async () => {
     const { broker, subscriber, logs } = await startedBroker();
     let signals = 0;
@@ -632,7 +699,8 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     await elapse(1);
     expect(broker.isSubscribed).toBe(true);
     // 같은 6초에 heartbeat도 붙은 연결에 PING을 보낸다
-    expect(subscriber.events).toEqual(['connect', 'ping', 'subscribe', 'ping']);
+    expect(subscriber.events.slice(0, 2)).toEqual(['connect', 'ping']);
+    expect(subscriber.events.slice(2).sort()).toEqual(['ping', 'subscribe']);
     // heartbeat는 상한(8초) 전에 붙어 멈춤·회복 줄이 없고, 첫 구독이라 재구독 줄도 없다
     expect(logs).toEqual(['warn:sync_broker_subscribe_failed']);
   });
@@ -666,7 +734,8 @@ describe('RedisSyncBroker 구독 연결 점검 (T183·T189, 테스트 더블)', 
     subscriber.allowConnect();
     await settle();
     expect(broker.isSubscribed).toBe(true);
-    expect(subscriber.events).toEqual(['connect', 'subscribe', 'ping']);
+    expect(subscriber.events[0]).toBe('connect');
+    expect(subscriber.events.slice(1).sort()).toEqual(['ping', 'subscribe']);
     expect(logs).toEqual([
       'warn:sync_broker_subscribe_failed',
       'warn:redis_connection_unresponsive',
@@ -947,11 +1016,7 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     expect(await waitFor(() => bSignals === 1 && b.isSubscribed, 8_000)).toBe(true);
     // 다음 점검의 PING에 새 연결이 답하면 회복 한 줄(T189)
     expect(await waitFor(() => logs.includes('info:redis_connection_recovered'))).toBe(true);
-    expect(logs).toEqual([
-      'warn:redis_connection_unresponsive',
-      'info:sync_broker_resubscribed',
-      'info:redis_connection_recovered',
-    ]);
+    expectReconnectedOnce(logs);
 
     a.notify('u1');
     expect(await waitFor(() => bSignals === 2)).toBe(true);
@@ -992,10 +1057,6 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     expect(bRevoked).toEqual(['u1']);
     expect(await numsubOf(admin, channel)).toBe(1);
     expect(await waitFor(() => logs.includes('info:redis_connection_recovered'))).toBe(true);
-    expect(logs).toEqual([
-      'warn:redis_connection_unresponsive',
-      'info:sync_broker_resubscribed',
-      'info:redis_connection_recovered',
-    ]);
+    expectReconnectedOnce(logs);
   }, 15_000);
 });
