@@ -55,7 +55,10 @@ describe('SqlTombstonePruner (T052 C)', () => {
     const old = await tombstone(user.id, NOW - TOMBSTONE_RETENTION_MS - 1_000);
     const recent = await tombstone(user.id, NOW - TOMBSTONE_RETENTION_MS + 1_000);
 
-    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({ tasks: 1, projects: 0 });
+    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({
+      deleted: { tasks: 1, projects: 0 },
+      finished: true,
+    });
     expect(await exists('tasks', old.id)).toBe(false);
     expect(await exists('tasks', recent.id)).toBe(true);
     expect(await exists('tasks', live.id)).toBe(true);
@@ -97,7 +100,10 @@ describe('SqlTombstonePruner (T052 C)', () => {
       .where('id', 'in', [referenced.id, orphan.id])
       .execute();
 
-    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({ tasks: 0, projects: 1 });
+    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({
+      deleted: { tasks: 0, projects: 1 },
+      finished: true,
+    });
     expect(await exists('projects', referenced.id)).toBe(true);
     expect(await exists('projects', orphan.id)).toBe(false);
   });
@@ -112,7 +118,10 @@ describe('SqlTombstonePruner (T052 C)', () => {
       .returning('sync_seq')
       .executeTakeFirstOrThrow();
 
-    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({ tasks: 0, projects: 1 });
+    expect(await pruneTombstonesOnce({ pruner, now: () => NOW })).toEqual({
+      deleted: { tasks: 0, projects: 1 },
+      finished: true,
+    });
     expect(await prunedSeq(user.id)).toBe(sync_seq);
   });
 
@@ -127,7 +136,11 @@ describe('SqlTombstonePruner (T052 C)', () => {
         return pruner.pruneTombstones(input);
       },
     };
-    expect(await pruneTombstonesOnce({ pruner: counting, now: () => NOW, batchSize: 2 })).toEqual({ tasks: 5, projects: 0 });
+    const limits = { batchSize: 2, maxBatches: 100 };
+    expect(await pruneTombstonesOnce({ pruner: counting, now: () => NOW, limits })).toEqual({
+      deleted: { tasks: 5, projects: 0 },
+      finished: true,
+    });
     expect(calls).toBe(3);
     const { rows } = await sql<{ count: number }>`select count(*)::int as count from tasks where deleted_at is not null`.execute(
       db,
