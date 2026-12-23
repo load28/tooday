@@ -52,6 +52,7 @@ if sys.argv[1]=='schema':
     run('기준',full)
     s0=open(S).read()
     for m in re.finditer(r"  insightOf\('(\w+)', \{ ([^}]*) \}\),\n",s0):
+        if len(sys.argv)>2 and m.group(1) not in sys.argv[2:]: continue
         kind,es=m.group(1),[e.strip() for e in m.group(2).split(',')]
         def put(x): return lambda s:s[:m.start(2)]+', '.join(x)+s[m.end(2):]
         for i,e in enumerate(es):
@@ -62,6 +63,9 @@ if sys.argv[1]=='schema':
             edit(f'스키마 {kind}.{key} 타입 바꿈',S,c,put(es[:i]+[f'{key}: {other}']+es[i+1:]))
         edit(f'스키마 {kind}에 값을 더함',S,c,put(es+['extra: v.number()']))
         edit(f'스키마 {kind} 종류 이름 바꿈',S,c,rep(f"insightOf('{kind}'",f"insightOf('{kind}X'"))
+    if len(sys.argv)>2 and 'rest' not in sys.argv: sys.exit()
+    for k in ('overload','weakTime','weakWeekday','longTask','stalledProject','improving','declining','overdue'):
+        edit(f'BFF {k}가 계약에 없는 값을 더 실음',B,[TB,XB],lambda s:re.sub(r"(kind: '%s'[^;]*?params: \{ )"%k,r'\1extra: 1, ',s))
     edit('시간대를 더함',S,c,rep("'evening'] as const","'evening', 'night'] as const"))
     edit('시간대를 뺌',S,c,rep("'dawn', 'morning', 'afternoon'","'morning', 'afternoon'"))
     edit('비율 자리에 null을 받음',S,c,rep('bucket: timeBucket, rate: ratio','bucket: timeBucket, rate'))
