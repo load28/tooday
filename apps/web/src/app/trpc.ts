@@ -58,8 +58,9 @@ const NON_REFRESHABLE: ReadonlySet<AuthProcedure | undefined> = new Set(['refres
 const isAuthProcedure = (name: string): name is AuthProcedure => Object.hasOwn(COOKIE_EFFECT, name);
 
 function authProcedureOf(input: RequestInfo | URL): AuthProcedure | undefined {
-  const { pathname } = new URL(input instanceof Request ? input.url : input);
-  const [router, name = ''] = pathname.slice(pathname.lastIndexOf('/') + 1).split('.');
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const [path = ''] = url.split('?', 1);
+  const [router, name = ''] = path.slice(path.lastIndexOf('/') + 1).split('.');
   return router === 'auth' && isAuthProcedure(name) ? name : undefined;
 }
 
