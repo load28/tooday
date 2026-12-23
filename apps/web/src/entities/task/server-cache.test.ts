@@ -173,6 +173,47 @@ describe('공용 Task 데이터', () => {
     );
   });
 
+  it('범위를 읽는 동안에는 델타를 읽지 않고, 끝난 뒤에 읽는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+    const loading = data.preload({ kind: 'task', id: 'missing' });
+    await vi.waitFor(() =>
+      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: 'missing' }, expect.any(AbortSignal)),
+    );
+
+    const pulling = data.pull();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(remote.transport.changes).not.toHaveBeenCalled();
+
+    late.resolve({ tasks: [], projects: [project], cursor: 1 });
+    await Promise.all([loading, pulling]);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+  });
+
+  it('첫 스냅샷이 커서를 주기 전에는 델타를 읽지 않는다', async () => {
+    const remote = server();
+    const first = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
+    const data = make(remote.transport);
+    const loading = data.preload(week);
+    await data.pull();
+    first.resolve({ tasks: [], projects: [project], cursor: 1 });
+    await loading;
+    expect(remote.transport.changes).not.toHaveBeenCalled();
+  });
+
+  it('원본이 모두 끝난 뒤에는 델타를 읽지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    await closeSources(data);
+    await data.pull();
+    expect(remote.transport.changes).not.toHaveBeenCalled();
+  });
+
   it('다른 날짜로 이동해도 프로젝트 조회에서 같은 업무를 유지한다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -377,6 +418,34 @@ describe('공용 Task 데이터', () => {
     await data.preload(week);
     expect(data.tasks.get(task.id)?.title).toBe('GC 이후 최신 제목');
     expect(remote.transport.subscribe).toHaveBeenCalledTimes(2);
+  });
+  it('SSE는 원본 둘 중 하나가 남아 있는 동안 닫지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    await data.taskView(week).cleanup();
+    await data.tasks.cleanup();
+    expect(remote.close).not.toHaveBeenCalled();
+    await closeSources(data);
+    expect(remote.close).toHaveBeenCalledTimes(1);
+  });
+  it('세션을 끝내면 SSE를 바로 닫고, 받던 델타가 실패해도 알리거나 다시 시도하지 않는다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const response = deferred<SyncChangesResponse>();
+    vi.mocked(remote.transport.changes).mockReturnValueOnce(response.promise);
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+
+    const disposing = data.dispose();
+    expect(remote.close).toHaveBeenCalledTimes(1);
+    response.reject(new Error('끊김'));
+    await disposing;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(data.syncError.get()).toBeNull();
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
   });
   it('원본을 정리한 뒤 서버에 바뀐 것이 없어도 다시 열면 같은 행이 돌아온다', async () => {
     const remote = server();
@@ -1009,6 +1078,21 @@ describe('패턴 인사이트 집계', () => {
     remote.change({ status: 'done' });
     await data.pull();
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+  });
+
+  it('인사이트를 다시 부르게 한 변경은 다음 델타에서 다시 세지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    remote.change({ status: 'done' });
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    await data.pull();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(remote.transport.changes).toHaveBeenCalledTimes(2);
+    expect(remote.transport.insights).toHaveBeenCalledTimes(2);
   });
 
   it('내 업무 액션이 델타로 돌아오면 액션이 이미 다시 부른 인사이트를 또 부르지 않는다', async () => {
