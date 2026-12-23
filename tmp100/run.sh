@@ -21,6 +21,12 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
+mutcmain) python3 tmp100/mutc.py main ;;
+mutcnew) ap C; python3 tmp100/mutc.py new ;;
+ssrmain) probe ssr ;;
+ssrnew) ap A E; probe ssr ;;
+clearmain) python3 tmp100/mut.py D ;;
+clearnew) ap A E; python3 tmp100/mut.py D ;;
 mut) shift; m=$1; shift; ap "$@"; python3 tmp100/mut.py $m ;;
 fmt) shift; ap "$@"; git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -4; git status --short | head; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 checkE) ap A E; checks; web ;;

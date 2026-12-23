@@ -21,6 +21,10 @@ S={
  ('서버의 값을 버림',D+'summaries.ts',"  if (initial) queryClient.setQueryData(queryKey, initial);\n",""),
  ('받자마자 오래됨',D+'summaries.ts',"queryClient.setQueryData(queryKey, initial);","{ queryClient.setQueryData(queryKey, initial); void queryClient.invalidateQueries({ queryKey }); }"),
 ]),
+'D':('cd apps/web && timeout 100 bunx --no-install vitest run src/entities/task 2>&1',[
+ ('기준(그대로)',D+'summaries.ts','queryKey','queryKey'),
+ ('원본보다 먼저 비움',D+'server-cache.ts',"      await db.cleanup();\n      scopes.clear();\n      aggregates.clear();","      aggregates.clear();\n      await db.cleanup();\n      scopes.clear();"),
+]),
 'B':('cd apps/bff && timeout 100 bun test src/platform/bounded-semaphore.test.ts src/platform/user-turns.test.ts src/user-read-turns.test.ts src/platform/db/user-write-turns.test.ts 2>&1',[
  ('기준(그대로)',P+'user-turns.ts','signal','signal'),
  ('조회가 신호를 넘기지 않음','apps/bff/src/trpc/init.ts',"proceed, signal)","proceed)"),
