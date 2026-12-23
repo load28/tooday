@@ -1,0 +1,128 @@
+diff --git a/apps/web/src/entities/task/aggregate-reads.ts b/apps/web/src/entities/task/aggregate-reads.ts
+new file mode 100644
+index 0000000..d5af8ff
+--- /dev/null
++++ b/apps/web/src/entities/task/aggregate-reads.ts
+@@ -0,0 +1,32 @@
++import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
++
++interface Reading {
++  outdated: boolean;
++}
++
++export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
++  const readings = new Map<string, Reading>();
++  const notReading = { queryKey: rootKey, predicate: ({ queryHash }: Query) => !readings.has(queryHash) };
++
++  return {
++    async read<T>(queryKey: QueryKey, request: () => Promise<T>): Promise<T> {
++      const hash = hashKey(queryKey);
++      const reading: Reading = { outdated: false };
++      readings.set(hash, reading);
++      try {
++        for (;;) {
++          reading.outdated = false;
++          const result = await request();
++          if (!reading.outdated) return result;
++        }
++      } finally {
++        if (readings.get(hash) === reading) readings.delete(hash);
++      }
++    },
++    invalidate(): void {
++      for (const reading of readings.values()) reading.outdated = true;
++      void client.cancelQueries(notReading);
++      void client.invalidateQueries(notReading).catch(() => {});
++    },
++  };
++}
+diff --git a/apps/web/src/entities/task/insights.ts b/apps/web/src/entities/task/insights.ts
+index be3ed14..156e712 100644
+--- a/apps/web/src/entities/task/insights.ts
++++ b/apps/web/src/entities/task/insights.ts
+@@ -1,5 +1,6 @@
+ import { QueryClient, queryOptions } from '@tanstack/react-query';
+ import type { TaskInsightsRequest, TaskInsightsResponse } from '@tooday/shared';
++import { createAggregateReads } from '@/entities/task/aggregate-reads';
+ import { retryRefetch } from '@/entities/task/aggregate-retry';
+ import type { TaskTransport } from '@/entities/task/ports';
+ 
+@@ -20,6 +21,7 @@ export function createTaskInsights(
+   });
+   queryClient.mount();
+   const rootKey = ['task-insights', userId] as const;
++  const reads = createAggregateReads(queryClient, rootKey);
+   return {
+     client: queryClient,
+     /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
+@@ -30,17 +32,17 @@ export function createTaskInsights(
+         queryKey,
+         queryFn: async (context): Promise<TaskInsightsResponse> => {
+           const combined = AbortSignal.any([signal, context.signal]);
+-          const result = await transport.insights({ today, days }, combined);
+-          combined.throwIfAborted();
+-          return result;
++          return reads.read(queryKey, async () => {
++            const result = await transport.insights({ today, days }, combined);
++            combined.throwIfAborted();
++            return result;
++          });
+         },
+       });
+     },
+-    /** 진행 중인 요청은 버리고 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 즉시 다시 불러온다. */
++    /** 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 다시 불러온다. 받는 중인 것은 끝난 뒤 한 번만 더 받는다. */
+     invalidate() {
+-      if (signal.aborted) return;
+-      void queryClient.cancelQueries({ queryKey: rootKey });
+-      void queryClient.invalidateQueries({ queryKey: rootKey }).catch(() => {});
++      if (!signal.aborted) reads.invalidate();
+     },
+     clear: () => {
+       queryClient.clear();
+diff --git a/apps/web/src/entities/task/summaries.ts b/apps/web/src/entities/task/summaries.ts
+index 70dbd83..f6a4572 100644
+--- a/apps/web/src/entities/task/summaries.ts
++++ b/apps/web/src/entities/task/summaries.ts
+@@ -2,6 +2,7 @@ import { queryCollectionOptions } from '@tanstack/query-db-collection';
+ import { collectionOptions, type DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
+ import { QueryClient } from '@tanstack/react-query';
+ import { type ProjectSummary, projectSummarySchema } from '@tooday/shared';
++import { createAggregateReads } from '@/entities/task/aggregate-reads';
+ import { retryRefetch } from '@/entities/task/aggregate-retry';
+ import type { TaskTransport } from '@/entities/task/ports';
+ 
+@@ -20,6 +21,7 @@ export function createProjectSummaries(
+   });
+   queryClient.mount();
+   const queryKey = ['project-summaries', userId] as const;
++  const reads = createAggregateReads(queryClient, queryKey);
+   const rows = db.collection(
+     collectionOptions(
+       queryCollectionOptions({
+@@ -31,9 +33,11 @@ export function createProjectSummaries(
+           const combined = AbortSignal.any([signal, context.signal]);
+           await untilCursor();
+           combined.throwIfAborted();
+-          const result = await transport.summaries(combined);
+-          combined.throwIfAborted();
+-          return result.projects;
++          return reads.read(queryKey, async () => {
++            const result = await transport.summaries(combined);
++            combined.throwIfAborted();
++            return result.projects;
++          });
+         },
+         initialData: initial,
+         schema: projectSummarySchema,
+@@ -57,9 +61,7 @@ export function createProjectSummaries(
+     view,
+     preload: () => view().preload(),
+     invalidate() {
+-      if (signal.aborted) return;
+-      void queryClient.cancelQueries({ queryKey });
+-      void queryClient.invalidateQueries({ queryKey }).catch(() => {});
++      if (!signal.aborted) reads.invalidate();
+     },
+     dehydrate: () => queryClient.getQueryData<ProjectSummary[]>(queryKey),
+     clear: () => {

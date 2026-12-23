@@ -16,7 +16,7 @@ checks() {
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
 }
 case $1 in
-src) cat node_modules/@trpc/client/package.json | jq .version; find -L node_modules/@trpc/client/dist -name '*.mjs' | xargs grep -ln "function getUrl" ; f=$(find -L node_modules/@trpc/client/dist -name '*.mjs' | xargs grep -ln "function getUrl" | head -1); grep -n "function getUrl" -A32 $f; grep -n "contentTypeHeader" -B4 -A8 $f | head -80; grep -n "maxAge" -B2 -A6 $(find -L node_modules/hono/dist/middleware/cors -name index.js | head -1); grep -rn "function tap" -A25 $(find -L node_modules/@trpc/server/dist -name '*.mjs' | xargs grep -ln "function tap(" | head -1) | head -40 ;;
+src) cd apps/web; f=$(grep -lr "function getUrl" node_modules/@trpc/client/dist/ --include=*.mjs | head -1); echo $f; grep -n "function getUrl" -A28 $f; grep -n "contentTypeHeader" -B3 -A6 $f | head -60; grep -rn "function tap" -A22 node_modules/@trpc/server/dist/ --include=*.mjs | head -30; cd ../bff; grep -n "maxAge\|Access-Control-Max" node_modules/hono/dist/middleware/cors/index.js ;;
 main) build main; round main localhost localhost; round main app.tooday.test api.tooday.test ;;
 new) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new localhost localhost; round new app.tooday.test api.tooday.test ;;
 skew) git worktree add -q /tmp/old HEAD; ln -s $PWD/node_modules /tmp/old/node_modules; for a in apps/bff packages/shared; do [ -d $a/node_modules ] && ln -s $PWD/$a/node_modules /tmp/old/$a/node_modules; done
@@ -24,5 +24,13 @@ skew) git worktree add -q /tmp/old HEAD; ln -s $PWD/node_modules /tmp/old/node_m
   echo "##### 새 웹 + 옛 BFF"; BFF=/tmp/old round newweb app.tooday.test api.tooday.test; echo "##### 옛 웹 + 새 BFF"; round oldweb app.tooday.test api.tooday.test ;;
 check296) git apply --index tmp99/T296.diff || exit 1; checks; ;;
 check297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; checks; for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done ;;
+main299a) python3 tmp99/mut299.py main 0 3 ;;
+main299b) python3 tmp99/mut299.py main 1 3 ;;
+main299c) python3 tmp99/mut299.py main 2 3 ;;
+reads) cp tmp99/reads.ts apps/web/tmp-reads.ts; [ "${2:-}" ] && git apply $2
+  (cd apps/bff && NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL exec bun src/index.ts > /tmp/bff.log 2>&1) &
+  for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && break; sleep 0.5; done
+  (cd apps/web && timeout 200 bun tmp-reads.ts 2>&1 | tail -40); grep -c '"path":"/trpc/task.insights"' /tmp/bff.log; grep '"message":"request"' /tmp/bff.log | jq -r 'select(.path|test("insights|projects"))|.durationMs' | awk '{s+=$1;n++} END {print "BFF가 집계에 쓴 시간", s, "ms", n, "번"}'; grep '"level":"error"' /tmp/bff.log | head -3 ;;
+check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
 esac
 exit 0
