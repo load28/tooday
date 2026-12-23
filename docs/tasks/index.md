@@ -292,3 +292,4 @@
 | T269 | [비밀번호 규칙을 한 곳에 두고, 설정의 비밀번호 폼도 그 규칙을 쓴다](T269-one-password-rule.md) | 중간 | ✅ 완료 |
 | T270 | [BFF의 SSE 처리를 `app.ts`에서 떼고, 연결의 두 자리를 한 번에 잡고 놓는다](T270-sync-events-module.md) | 중간 | ✅ 완료 |
 | T271 | [Redis 구독 테스트는 약속하지 않은 로그 순서를 요구하지 않는다](T271-redis-recovery-log-order.md) | 높음 | ✅ 완료 |
+| T273 | [오프라인에서 누른 쓰기가 멈추지 않고 실패로 끝난다](T273-offline-commands.md) | 높음 | ✅ 완료 |
