@@ -24,44 +24,40 @@ const rng = (seed: number) => () => {
   return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
 };
 const currents = ['', ' ', 'x', 'old-value', 'a'.repeat(1024)];
-const nexts = ['', 'short', '1234567', '12345678', '  padded ', 'b'.repeat(128), 'b'.repeat(129)];
-const weighted: [string, number][] = [
-  ['open-change', 2],
-  ['open-delete', 2],
-  ['continue', 3],
-  ['type-current', 5],
-  ['type-new', 5],
-  ['blur', 1],
-  ['focus', 1],
-  ['submit-click', 6],
-  ['submit-form', 2],
-  ['cancel', 1.2],
-  ['escape', 0.8],
-  ['ok', 2],
-  ['fail', 3],
-];
-function plan(seed: number): Step[] {
-  const r = rng(seed * 7919 + 13);
-  const total = weighted.reduce((sum, [, w]) => sum + w, 0);
+const nexts = ['', 'short', '1234567', '12345678', '  padded ', 'b'.repeat(128), 'b'.repeat(129), 'new-value', 'new-value'];
+function choose(r: () => number, waiting: number): Step {
   const pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)] as T;
-  const steps: Step[] = r() < 0.6 ? [{ kind: 'open-change' }] : [{ kind: 'open-delete' }, { kind: 'continue' }];
-  while (steps.length < STEPS) {
-    let at = r() * total;
-    const kind = (weighted.find(([, w]) => (at -= w) < 0) ?? weighted[0]!)[0];
-    const arg =
-      kind === 'type-current'
-        ? pick(currents)
-        : kind === 'type-new'
-          ? pick(nexts)
-          : kind === 'fail'
-            ? pick(['FORBIDDEN', 'TOO_MANY_REQUESTS', 'UNPROCESSABLE_CONTENT', 'offline'])
-            : kind === 'blur' || kind === 'focus'
-              ? pick(['current', 'new'])
-              : undefined;
-    steps.push({ kind, arg });
-  }
-  return steps;
+  const weigh = (options: [string, number][]) => {
+    let at = r() * options.reduce((sum, [, w]) => sum + w, 0);
+    return (options.find(([, w]) => (at -= w) < 0) ?? options[0]!)[0];
+  };
+  const hasForm = document.querySelector('form') !== null;
+  const hasNew = document.querySelector('input[name=new-password]') !== null;
+  const kind = !document.querySelector('[role=dialog]')
+    ? weigh([['open-change', 3], ['open-delete', 2]])
+    : !hasForm
+      ? weigh([['continue', 6], ['cancel', 1], ['escape', 1]])
+      : weigh([
+          ['type-current', 4],
+          ['type-new', hasNew ? 5 : 0],
+          ['blur', 1],
+          ['focus', 1],
+          ['submit-click', 5],
+          ['submit-form', 2],
+          ['cancel', 1.2],
+          ['escape', 1.2],
+          ['ok', waiting ? 3 : 0],
+          ['fail', waiting ? 7 : 0],
+        ]);
+  if (kind === 'type-current') return { kind, arg: pick(currents) };
+  if (kind === 'type-new') return { kind, arg: pick(nexts) };
+  if (kind === 'fail') return { kind, arg: pick(['FORBIDDEN', 'TOO_MANY_REQUESTS', 'UNPROCESSABLE_CONTENT', 'offline']) };
+  if (kind === 'blur' || kind === 'focus') return { kind, arg: pick(hasNew ? ['current', 'new'] : ['current']) };
+  return { kind };
 }
+
+const realSetTimeout = globalThis.setTimeout;
+const realTick = () => new Promise<void>((resolve) => realSetTimeout(resolve, 2));
 
 const seen: Record<string, number> = {};
 const count = (key: string) => {
@@ -96,7 +92,8 @@ function snapshot() {
   return parts.join('\n');
 }
 
-async function run(sheets: typeof next, steps: Step[], tally: boolean) {
+async function run(sheets: typeof next, given: Step[] | (() => number), tally: boolean) {
+  const steps: Step[] = [];
   const log: string[] = [];
   let step = -1;
   const waiting: { ok: () => void; fail: (e: unknown) => void }[] = [];
@@ -141,7 +138,10 @@ async function run(sheets: typeof next, steps: Step[], tally: boolean) {
   const button = (name: string) => screen.queryByRole('button', { name, hidden: true });
   const dialog = () => document.querySelector('[role=dialog]');
   const field = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
-  for (const s of steps) {
+  const total = typeof given === 'function' ? STEPS : given.length;
+  while (steps.length < total) {
+    const s = typeof given === 'function' ? choose(given, waiting.length) : (given[steps.length] as Step);
+    steps.push(s);
     step += 1;
     await act(async () => {
       const target =
@@ -175,6 +175,7 @@ async function run(sheets: typeof next, steps: Step[], tally: boolean) {
               ? new Error('offline')
               : TRPCClientError.from({ error: { message: 'x', code: -32_000, data: { code: s.arg } } } as any),
           );
+      await realTick();
     });
     trace.push(`== ${step} ${s.kind} ${s.arg?.slice(0, 20) ?? ''} (t+0)\n${snapshot()}`);
     await act(async () => {
@@ -196,7 +197,7 @@ async function run(sheets: typeof next, steps: Step[], tally: boolean) {
   }
   cleanup();
   document.body.innerHTML = '';
-  return trace;
+  return { trace, steps };
 }
 
 beforeEach(() => {
@@ -211,9 +212,8 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
   const different: string[] = [];
   let screens = 0;
   for (let seed = SEED; seed < SEED + COUNT; seed += 1) {
-    const steps = plan(seed);
-    const a = await run(old as typeof next, steps, true);
-    const b = await run(next, steps, false);
+    const { trace: a, steps } = await run(old as typeof next, rng(seed * 7919 + 13), true);
+    const { trace: b } = await run(next, steps, false);
     screens += a.length;
     const at = a.findIndex((x, i) => x !== b[i]);
     if (at >= 0) {
@@ -223,5 +223,45 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
     }
   }
   console.log(`COMPARE seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length}\n${JSON.stringify(seen)}\n${different.slice(0, 4).join('\n')}`);
-  expect(different.length).toBe(0);
+  if (!env.CMP_AFTER_LEAVE) expect(different.length).toBe(0);
 }, 170_000);
+
+it('요청은 누른 그 태스크 안에서 나간다', async () => {
+  for (const [name, sheets] of [['old', old], ['new', next]] as const) {
+    let called = false;
+    const cache = createAuthServerCache({ changePassword: async () => void (called = true) } as any);
+    render(
+      <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+        <AuthServerCacheProvider cache={cache}>
+          <SettingsStoreProvider>
+            <next.SecuritySection />
+            <sheets.ChangePasswordSheet onDone={() => {}} />
+          </SettingsStoreProvider>
+        </AuthServerCacheProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: c.changePassword.action }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    fireEvent.change(screen.getByLabelText(c.currentPassword), { target: { value: 'old-value' } });
+    fireEvent.change(screen.getByLabelText(c.newPassword), { target: { value: 'new-value' } });
+    let macrotask = false;
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      macrotask = true;
+    };
+    channel.port2.postMessage(0);
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    let ticks = 0;
+    while (!called && ticks < 1000) {
+      await Promise.resolve();
+      ticks += 1;
+    }
+    console.log(`TICKS ${name} called=${called} microtasks=${ticks} macrotaskRan=${macrotask}`);
+    expect([called, macrotask]).toEqual([true, false]);
+    channel.port1.close();
+    cleanup();
+    document.body.innerHTML = '';
+  }
+});

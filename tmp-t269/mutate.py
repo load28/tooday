@@ -57,7 +57,7 @@ for k,(name,f,a,b,cmd) in enumerate(ms):
     if a not in s: print('MISS',name,flush=True); continue
     open(f,'w').write(s.replace(a,b,1))
     r=subprocess.run(cmd,shell=True,capture_output=True,text=True)
-    d=subprocess.run('cd apps/web && CMP_COUNT=20 bunx vitest run src/features/auth/tmp-compare.test.tsx',shell=True,capture_output=True,text=True) if cmd==WEB else None
+    d=subprocess.run('cd apps/web && CMP_COUNT=60 bunx vitest run src/features/auth/tmp-compare.test.tsx',shell=True,capture_output=True,text=True) if cmd==WEB else None
     open(f,'w').write(s)
     m=re.search(r'different (\d+)',d.stdout+d.stderr) if d else None
     print('CAUGHT' if r.returncode else 'SURVIVED', '| compare', m.group(1) if m else ('error' if d else '-'), end=' | ')
