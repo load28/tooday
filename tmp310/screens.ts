@@ -11,18 +11,13 @@ async function signedIn() {
   return { chrome, tab };
 }
 const text = (tab: any) => tab.run("document.body.innerText.replace(/\\s+/g, ' ').slice(0, 40)");
-for (const stop of [3000, 3500, 4000, 4200, 4500]) {
+for (const stop of [1000, 1500, 2500]) {
   const { chrome, tab } = await signedIn();
   await tab.go(`${web}/today`); await sleep(1000);
+  await tab.cdp('Network.deleteCookies', { name: 'tooday_access', url: api });
   execSync(`docker pause ${redis}`); setTimeout(() => execSync(`docker unpause ${redis}`), stop);
-  await tab.go(`${web}/today`, 1000); await sleep(8000);
-  console.log(`[${label}] ${stop}ms 멈춤, /today 새로 엶: ${await tab.path()} "${await text(tab)}" | ${tab.requests.join(', ')} | ${(await tab.seen()).map((s) => `${s.at}ms ${s.path} ${s.t.slice(0, 20)}`).join(' → ')}`);
-  await sleep(1000);
-  await tab.go(`${web}/today`); await sleep(1000); tab.requests.length = 0;
-  execSync(`docker pause ${redis}`); setTimeout(() => execSync(`docker unpause ${redis}`), stop);
-  await tab.run(`[...document.querySelectorAll('button, a')].find((b) => b.textContent.includes('프로젝트'))?.click()`);
-  await sleep(8000);
-  console.log(`[${label}] ${stop}ms 멈춤, 프로젝트 탭: ${await tab.path()} "${await text(tab)}" | ${tab.requests.join(', ')}`);
-  chrome.close(); await sleep(1000);
+  await tab.go(`${web}/today`, 1000); await sleep(6000);
+  console.log(`[${label}] ${stop}ms 멈춤, 액세스 만료, /today 새로 엶: ${await tab.path()} "${await text(tab)}" | ${tab.requests.join(', ')}`);
+  chrome.close(); await sleep(1500);
 }
 process.exit(0);

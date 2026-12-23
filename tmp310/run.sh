@@ -15,6 +15,9 @@ chrome) (cd $d/apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /t
   (cd $d/apps/web/.output && PORT=3000 BFF_PUBLIC_URL=http://$4:3002 BFF_INTERNAL_URL=http://localhost:3002 exec node server/index.mjs > /tmp/web.log 2>&1) & sleep 3
   timeout 400 bun tmp310/screens.ts http://$3:3000 http://$4:3002 "$v $3" || echo FAILED ;;
 mut) python3 tmp310/mut.py $v ;;
+flake) cd apps/bff; tally() { grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)$" | sed -E 's/ \[.*//' | sort | uniq -c; }
+  for i in $(seq $(( $(nproc) * 3 ))); do (while :; do :; done) & done
+  echo "== CPU를 다 쓸 때 30번"; for i in $(seq 30); do bun test src/platform/retry-read.test.ts 2>&1; done | tally; kill $(jobs -p) ;;
 misc) cp tmp310/race.test.ts apps/bff/src/tmp-race.test.ts; (cd apps/bff && bun test src/tmp-race.test.ts 2>&1 | grep -E "경합|pass|fail"); rm apps/bff/src/tmp-race.test.ts
   cd apps/bff; tally() { grep -E "^\(fail\)|^ *[0-9]+ (pass|fail)$" | sed -E 's/ \[.*//' | sort | uniq -c; }
   echo "== 한가할 때 40번"; for i in $(seq 40); do bun test src/platform/retry-read.test.ts 2>&1; done | tally

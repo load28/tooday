@@ -28,7 +28,8 @@ SET={'bff':[
 ('T292: 알던 사용자를 보지 않음',[(W+'router.tsx',"if (checkingUser && !auth.hasUser()) return;","if (checkingUser) return;")]),
 ('T292: 거절된 갱신을 알리지 않음',[(W+'app/trpc.ts',"    onSessionLost({ checkingUser","    void ({ checkingUser")]),
 ]}
-side=sys.argv[1]; cmd={'bff':bff,'web':web}[side]
+SET['retry']=[x for x in SET['bff'] if x[1][0][0]==R]+[('간격을 두 배로',[(R,'asked * everyMs','2 * asked * everyMs')])]
+side=sys.argv[1]; cmd={'bff':bff,'web':web,'retry':'cd apps/bff && bun test src/platform/retry-read.test.ts 2>&1'}[side]
 r=subprocess.run(cmd,shell=True,capture_output=True,text=True); print('바꾸기 전',side,'통과' if r.returncode==0 else '실패'+r.stdout[-2500:],flush=True)
 for name,edits in SET[side]:
     olds={p:open(p).read() for p,_,_ in edits}
