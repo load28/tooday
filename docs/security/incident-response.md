@@ -301,7 +301,7 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 | 로그 | 의미 |
 | --- | --- |
-| `refresh_tokens_swept` (info, `deleted`) | 만료된 리프레시 토큰을 모두 지웠다. 지울 것이 없었으면 줄이 없다. 토큰을 PostgreSQL에 둘 때(Redis가 없을 때)만 켜질 때와 한 시간마다 돈다 |
+| `refresh_tokens_swept` (info, `deleted`) | 만료된 리프레시 토큰을 지울 수 있는 만큼 모두 지웠다. 그 순간 다른 트랜잭션이 잡은 토큰은 건너뛰고 다음 번에 지운다. 지운 것이 없으면 줄이 없다. 토큰을 PostgreSQL에 둘 때(Redis가 없을 때)만 켜질 때와 한 시간마다 돈다 |
 | `refresh_token_sweep_unfinished` (info, `deleted`) | 한 번에 지울 수 있는 만큼(5,000행씩 100번) 지웠고 남은 토큰이 있을 수 있다. 다음 번에 이어서 지운다 |
 | `refresh_token_sweep_failed` (error, `message`) | 지우다 실패했다. 한 시간 뒤나 다음에 앱이 켜질 때 다시 한다. 앞 배치에서 이미 지운 행은 되돌아오지 않는다 |
 | `tombstones_pruned` (info, `tasks`·`projects`) | 삭제한 지 30일이 지난 업무와 프로젝트의 삭제 표식을 지울 수 있는 만큼 모두 지웠다. 지운 것이 없으면 줄이 없다. 켜질 때와 여섯 시간마다 돈다 |
