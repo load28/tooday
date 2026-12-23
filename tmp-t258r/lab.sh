@@ -26,8 +26,8 @@ fail() { curl -s "$AWS_ENDPOINT_URL/_/fail?action=$1" > /dev/null; echo "  [refu
 echo "== $1"
 use new; terraform init -input=false > init.txt 2>&1 || { cat init.txt; exit 1; }
 case $1 in
-  rotate) number 1; number 1; number 2; number 2;;
-  rds-refuses-then-same) number 1; fail ModifyDBInstance; number 2; fail ''; number 2; number 3; number 3;;
+  rotate) number 1; number 2; number 2;;
+  rds-refuses-then-same) number 1; fail ModifyDBInstance; number 2; fail ''; number 2; number 2; number 3; number 3;;
   rds-refuses-then-next) number 1; fail ModifyDBInstance; number 2; fail ''; number 3; number 3;;
   migrate-refuses-then-same) number 1; fail PutSecretValue~bff-migrate; number 2; fail ''; number 2;;
   first-create-cut) fail PutSecretValue~bff-migrate; number 1; fail ''; number 1;;

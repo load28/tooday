@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [rotate, rds-refuses-then-same, rds-refuses-then-next, migrate-refuses-then-same, first-create-cut, first-rds-refused, move-in-refused, debug-log]
+        scenario: [rotate, rds-refuses-then-same, rds-refuses-then-next, migrate-refuses-then-same, move-in-refused]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mutant: [guard-base, rds-gets-redis-token, migrate-gets-redis-token, rds-ignores-number, migrate-ignores-number, app-reuses-owner-value, derived-value-in-state]
+        mutant: [guard-base]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - *bun

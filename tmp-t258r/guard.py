@@ -4,8 +4,9 @@ guard='''resource "terraform_data" "db_owner_password" {
   input = aws_db_instance.postgres.password_wo_version
 
   lifecycle {
-    ignore_changes       = [input]
-    replace_triggered_by = [aws_db_instance.postgres.password_wo_version]
+    create_before_destroy = true
+    ignore_changes        = [input]
+    replace_triggered_by  = [aws_db_instance.postgres.password_wo_version]
 
     postcondition {
       condition     = self.output == var.db_owner_password_version
