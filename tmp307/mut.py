@@ -32,8 +32,10 @@ L=[
 ('SQL 폐기가 없는 토큰에 던짐',M+'sql.ts',"if (sessionId) await this.revokeSession(sessionId);","if (!sessionId) throw new Error('none');\n    await this.revokeSession(sessionId);"),
 ('Redis 폐기가 없는 토큰에 던짐',M+'redis.ts',"if (stored) await this.revokeSession(stored.sessionId);","if (!stored) throw new Error('none');\n    await this.revokeSession(stored.sessionId);"),
 ]
-T='src/session-store-outage.test.ts src/auth-abuse.test.ts src/app.test.ts src/account-mismatch.test.ts src/app.security.test.ts src/trpc src/modules/auth'
+APP='src/session-store-outage.test.ts src/auth-abuse.test.ts src/account-mismatch.test.ts src/app.test.ts src/trpc'
+STORE='src/modules/auth/adapters'
 def run(name):
+    T=STORE if ' 폐기가 ' in name else APP
     o=subprocess.run(f'cd apps/bff && bun test {T} 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
     f=[l for l in o.splitlines() if l.startswith('(fail)')]
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {[x[7:90] for x in f[:3]] if f else re.findall(r"[0-9]+ (?:pass|fail|skip)",o)}',flush=True)
@@ -45,11 +47,14 @@ def each(ms,fn):
     for n,p,a,b in ms:
         s=open(R+p).read()
         if s.count(a)!=1: print('## 적용 못 함',n,s.count(a),flush=True); continue
-        open(R+p,'w').write(s.replace(a,b)); fn(n); open(R+p,'w').write(s)
-run('기준'); types('기준')
-each([
+        open(R+p,'w').write(s.replace(a,b).replace('import { protectedProcedure, router }','import { protectedProcedure, publicProcedure, sessionProcedure, router }')); fn(n); open(R+p,'w').write(s)
+import sys
+k=int(sys.argv[1])
+run('기준'); run('기준 폐기가 저장소')
+if k==0: each([
  ('공개도 세션 확인',I,"use(withoutSession)","use(withSession)"),
  ('업무 조회를 공개로','modules/task/router.ts',"    projects: protectedProcedure","    projects: publicProcedure"),
+ ('세션 프로브로 바꿈','modules/task/router.ts',"    projects: protectedProcedure","    projects: sessionProcedure"),
  ('컨텍스트에 userId',C,"export type TrpcContext = {\n","export type TrpcContext = {\n  userId: string | null;\n"),
 ],types)
-each(L,run)
+each(L[k::2],run)

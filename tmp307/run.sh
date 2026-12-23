@@ -7,7 +7,7 @@ check)
   bunx --no-install biome check apps packages scripts docs 2>&1 | tail -120
   bun run lint:deps 2>&1 | tail -5
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail|skip)" | tail -40 ;;
-mut) python3 $T/mut.py ;;
+mut0|mut1) python3 $T/mut.py ${1#mut} ;;
 main|new)
   if [ $1 = main ]; then git fetch -q --depth=1 origin main; git worktree add -q /tmp/tree FETCH_HEAD; cd /tmp/tree; git log -1 --oneline; bun install --frozen-lockfile > /dev/null 2>&1; fi
   bun --no-install $T/blip.ts $1 > /tmp/blip.txt 2>&1 & w=$!

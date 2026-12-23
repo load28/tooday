@@ -214,7 +214,7 @@ describe('세션을 확인하는 요청 (T307)', () => {
     },
     { name: 'auth.login', send: ({ post, signedIn }: Context) => post('auth.login', CREDENTIALS, signedIn) },
     { name: 'auth.logout', send: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn) },
-  ])('$name은 살아 있는 토큰이 실려도 그 세션을 확인하지 않는다', async ({ send }) => {
+  ])('살아 있는 토큰이 실려도 그 세션을 확인하지 않는다: $name', async ({ send }) => {
     const context = await counted();
     expect((await send(context)).status).toBe(200);
     expect(context.checks()).toEqual({ live: 0, cutoff: 0 });
@@ -233,7 +233,7 @@ describe('세션을 확인하는 요청 (T307)', () => {
       name: '한 요청에 묶은 조회 셋',
       path: `${TRPC_ENDPOINT}/task.changes,task.projects,auth.getCurrentUser?batch=1&input=${encodeURIComponent('{"0":{"cursor":0}}')}`,
     },
-  ])('$name는 한 번만 묻는다', async ({ path }) => {
+  ])('한 요청에서는 한 번만 묻는다: $name', async ({ path }) => {
     const { get, checks } = await counted();
     expect((await get(path)).status).toBe(200);
     expect(checks()).toEqual({ live: 1, cutoff: 1 });
