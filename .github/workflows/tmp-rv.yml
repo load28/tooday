@@ -8,13 +8,9 @@ defaults:
   run:
     shell: bash
 jobs:
-  both:
+  last:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -23,4 +19,10 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && SHARD=${{ matrix.shard }} OF=10 DEPTH=1 WALK_MS=45000 MODE=${{ matrix.shard < 5 && 'tasks' || 'burst' }} bun run test src/entities/task/rv-walk 2>&1 | cut -c1-2500 | grep -a '^EV\|^C[AB]\|^E[AB]\|GROUP\|EXHAUSTIVE\|WALK\|Tests ' | head -60
+      - run: |
+          cd apps/web
+          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | grep -a 'Tests '
+          python3 -c "
+          p='src/entities/task/change-feed.ts'; s=open(p).read(); a='    error.set(() => reason);\n    if (retryTimer) return;'; assert s.count(a)==1
+          open(p,'w').write(s.replace(a,'    if (retryTimer) return;\n    error.set(() => reason);'))"
+          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | grep -a 'FAIL\|AssertionError\|Tests ' || true
