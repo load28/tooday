@@ -41,7 +41,7 @@ def apply(s,a,b):
         i=s.index(a);w="          .where('id', '=', id)\n";j=s.index(w,i);return s[:j]+w+"          .where('deleted_at', 'is', null)\n"+s[j+len(w):]
     return s.replace(a,b)
 items=bff if kind=='bff' else web
-cmd="cd apps/bff && bun test src/modules/task/adapters/adapters.test.ts src/app.test.ts" if kind=='bff' else "cd apps/web && ../../node_modules/.bin/vitest run src/app/create-replay.test.ts"
+cmd="cd apps/bff && bun test src/modules/task/adapters/adapters.test.ts src/app.test.ts" if kind=='bff' else "cd apps/web && bun run test src/app/create-replay.test.ts"
 def run():
     r=subprocess.run(cmd,shell=True,capture_output=True,text=True);o=r.stdout+r.stderr
     f=re.findall(r'^\(fail\) (.*?)(?: \[.*)?$',o,re.M) or sorted(set(re.findall(r'^\s*(?:FAIL|×)\s+(.*)$',o,re.M)))
