@@ -651,6 +651,20 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(errors).toEqual([]);
     });
 
+    it('지운 태스크를 만들었던 생성 요청이 다시 오면 404 TASK_NOT_FOUND다', async () => {
+      const { errors, query, mutate } = await openSignedIn(open);
+      const input = { ...TASK_INPUT, id: UNKNOWN_ID };
+      expect((await mutate('task.create', input)).status).toBe(200);
+      expect((await mutate('task.create', input)).status).toBe(200);
+      expect((await mutate('task.delete', { id: UNKNOWN_ID })).status).toBe(200);
+      const again = await mutate('task.create', input);
+      expect(again.status).toBe(404);
+      expect(await again.json()).toMatchObject({ error: { data: { appCode: 'TASK_NOT_FOUND' } } });
+      const delta = await unwrapTrpcData({ res: await query('task.changes', { cursor: 0 }), schema: syncChangesResponseSchema });
+      expect(delta).toMatchObject({ tasks: [{ id: UNKNOWN_ID, deleted: true, version: 2 }], cursor: 2 });
+      expect(errors).toEqual([]);
+    });
+
     it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
       const { query, mutate } = await openSignedIn(open);
       const projectId = UNKNOWN_ID;
