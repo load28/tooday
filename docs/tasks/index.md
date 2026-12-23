@@ -287,6 +287,7 @@
 | T264 | [웹 태스크 캐시의 변경 받아 오기를 한 모듈로 뗀다](T264-web-task-change-feed.md) | 중간 | ✅ 완료 |
 | T265 | [앱 DB 계정마다 연결 한도를 건다](T265-app-login-connection-limit.md) | 높음 | ✅ 완료 |
 | T266 | [세션 무효화 시각을 읽지 못해도 갱신 토큰을 잃지 않는다](T266-read-cutoff-before-rotating.md) | 높음 | ✅ 완료 |
+| T268 | [CI가 바깥 파일을 받다 난 순간 장애로 실패하지 않는다](T268-ci-download-retry.md) | 높음 | ✅ 완료 |
 | T269 | [비밀번호 규칙을 한 곳에 두고, 설정의 비밀번호 폼도 그 규칙을 쓴다](T269-one-password-rule.md) | 중간 | ✅ 완료 |
 | T270 | [BFF의 SSE 처리를 `app.ts`에서 떼고, 연결의 두 자리를 한 번에 잡고 놓는다](T270-sync-events-module.md) | 중간 | ✅ 완료 |
 | T271 | [Redis 구독 테스트는 약속하지 않은 로그 순서를 요구하지 않는다](T271-redis-recovery-log-order.md) | 높음 | ✅ 완료 |
