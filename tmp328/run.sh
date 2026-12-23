@@ -5,6 +5,7 @@ ap() { [ $1 = new ] || git apply tmp328/$1.diff || exit 1; }
 vt() { (cd apps/web && NO_COLOR=1 timeout 400 bunx --no-install vitest run "$@" 2>&1); }
 case $1 in
 src) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db; grep '"version"' package.json; sed -n 1,400p src/collection/lifecycle.ts; echo =====SYNC; cat src/collection/sync.ts ;;
+mut) python3 tmp328/mut.py ;;
 old) cp tmp328/old.test.ts.txt $T/server-cache.test.ts; vt src/entities/task/server-cache.test.ts 2>&1 | grep -E "Tests|✗|×|FAIL|AssertionError|Error:" | sort -u | cut -c1-300 | head -60 ;;
 probe) ap $2; cp tmp328/probe.test.ts $T/tmp328.test.ts; vt src/entities/task/tmp328.test.ts | tail -15; sed "s/^/## [$2] /" /tmp/out.txt ;;
 hand) ap $2; [ "$3" = - ] || python3 tmp328/pm.py $3; cp tmp328/hand.test.ts $T/tmp328.test.ts; for i in 1 2 3 4; do (cd apps/web; [ $i = 4 ] && export PRUNE=1; FROM=$((i*10000000+${5:-0})) STEPS=$((8+i*5)) BUDGET=${4:-40} OUT=/tmp/w$i timeout 500 bunx --no-install vitest run src/entities/task/tmp328.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$2 $3] $i $(cut -c1-1500 /tmp/w$i)"; [ -s /tmp/w$i ] || tail -c 1500 /tmp/l$i; done ;;

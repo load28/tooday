@@ -99,7 +99,7 @@ if (what === 'leave') {
   { await fresh(); log = []; await page.open(`${web}/today`); const t = await until('오늘 업무'); const x = await text(); await Bun.sleep(800); out(`문서로 오늘: ${t}ms, 프로젝트 이름 ${x.includes('앱0')}, 요청 ${said()}, 오류 ${await bad()}`); }
   for (const how of ['로그아웃', '계정 바꾸기']) {
     await fresh(); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(500); log = []; const release = hold('task.snapshot(range)');
-    await go('/today'); await Bun.sleep(300); await go('/settings'); await until('로그아웃'); const first = said(); log = []; const pressed = await press('로그아웃'); const t = await until('가입하기'); const n = said(); 
+    await go('/today'); await Bun.sleep(300); await go('/settings'); await until('로그아웃'); const first = said(); log = []; await press('로그아웃'); await Bun.sleep(600); const pressed = await press('로그아웃'); const t = await until('가입하기'); const n = said(); 
     if (how === '계정 바꾸기') { const user = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' }; await page.evaluate(`fetch('${api}/trpc/auth.signup', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify(user)}) }).then((r) => r.status)`); await go('/today'); await Bun.sleep(300); }
     release(); await Bun.sleep(1500); out(`범위를 받는 중에 ${how}(${pressed}): 로그인 화면 ${t}ms, 누르기 전 ${first || '답 온 것 없음'}, 누른 뒤 ${n}, 풀린 뒤 ${said()}, 화면 ${(await text()).slice(0, 80)}, 오류 ${await bad()}`);
   }
@@ -108,7 +108,7 @@ if (what === 'leave') {
     const release = stuck === '멈춤' ? hold('task.snapshot(range)') : () => faults.clear(); if (stuck === '503') faults.add('task.snapshot(range)'); if (stuck === '모두 503') faults.add('task.');
     const t: string[] = []; const see = async (name: string, to: string, params: object, want: string | RegExp) => { await go(to, params); const ms = await until(want, 3000); t.push(`${name} ${ms < 0 ? `안 열림(${(await text()).slice(0, 30)})` : `${ms}ms`}`); };
     await go('/today'); await Bun.sleep(400); t.push(`오늘 ${(await text()).includes('Something went wrong') ? '오류' : '기다림'}`);
-    await see('목록', '/projects', {}, '앱3'); await see('새 업무', '/tasks/new', {}, '앱3'); await see('인사이트', '/insights', {}, /인사이트.*(완료|업무)/); await see('프로젝트 상세', '/projects/$projectId', { projectId: projects[0]!.id }, '먼 업무'); await see('업무 상세', '/tasks/$taskId', { taskId: away.id }, '먼 업무');
+    await see('목록', '/projects', {}, '앱3'); await see('새 업무', '/tasks/new', {}, '새 태스크'); await see('인사이트', '/insights', {}, /인사이트.*(완료|업무)/); await see('프로젝트 상세', '/projects/$projectId', { projectId: projects[0]!.id }, '먼 업무'); await see('업무 상세', '/tasks/$taskId', { taskId: away.id }, '먼 업무');
     const n = said(); release(); await go('/settings'); await until('로그아웃'); await see('풀린 뒤 오늘', '/today', {}, '오늘 업무'); await see('풀린 뒤 목록', '/projects', {}, '앱3'); out(`오늘의 범위가 ${stuck}: ${t.join(', ')} | 요청 ${n} | 오류 ${await bad()}`);
   }
 }
