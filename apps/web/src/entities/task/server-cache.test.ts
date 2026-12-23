@@ -1393,6 +1393,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
 
     const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    void left.preload().catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
     const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
     await vi.advanceTimersByTimeAsync(0);
@@ -1405,9 +1406,10 @@ describe('동기화 커서 만료 (T052 C)', () => {
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     const pulling = data.pull();
     const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    const ready = back.preload();
     await vi.advanceTimersByTimeAsync(0);
     saved.resolve({ task: { ...task, status: 'done', version: 2 } });
-    await Promise.all([action, pulling, back.preload()]);
+    await Promise.all([action, pulling, ready]);
     expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
     await back.cleanup();
     keep.unsubscribe();

@@ -133,6 +133,7 @@ describe('debug', () => {
     vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
 
     const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    void left.preload().catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
     console.log('D2', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
@@ -151,10 +152,11 @@ describe('debug', () => {
     const pulling = data.pull();
     console.log('D7', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    const ready = back.preload();
     await vi.advanceTimersByTimeAsync(0);
     console.log('D8', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     saved.resolve({ task: { ...task, status: 'done', version: 2 } });
-    await Promise.all([action, pulling, back.preload()]);
+    await Promise.all([action, pulling, ready]);
     console.log('D9', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     console.log('END', JSON.stringify(back.toArray)); expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
     await back.cleanup();
@@ -177,6 +179,7 @@ describe('debug', () => {
     vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
 
     const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    void left.preload().catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
     console.log('D2', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
@@ -196,10 +199,11 @@ describe('debug', () => {
     console.log('D7', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     await vi.advanceTimersByTimeAsync(0);
     const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    const ready = back.preload();
     await vi.advanceTimersByTimeAsync(0);
     console.log('D8', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     saved.resolve({ task: { ...task, status: 'done', version: 2 } });
-    await Promise.all([action, pulling, back.preload()]);
+    await Promise.all([action, pulling, ready]);
     console.log('D9', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
     console.log('END', JSON.stringify(back.toArray)); expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
     await back.cleanup();
