@@ -1,0 +1,32 @@
+
+describe('review297', () => {
+  it('http', async () => {
+    const { app, db } = await setupSql(silentLogger);
+    const join = async (email: string) => {
+      const res = await app.request(trpcPath('auth.signup'), postJson({ input: { ...SIGNUP_BODY, email }, headers: NATIVE_CLIENT_HEADERS }));
+      return (await unwrapTrpcData({ res, schema: nativeAuthResponseSchema })).accessToken;
+    };
+    const people = [await join('one@tooday.app'), await join('two@tooday.app')];
+    const TASK = { title: 't', projectId: null, date: '2026-07-04', startAt: '13:30', durationMin: 120 };
+    const send = async (who: number, path: string, input: unknown) => {
+      const res = await app.request(trpcPath(path), postJson({ input, headers: { Authorization: `Bearer ${people[who]}` } }));
+      return { status: res.status, body: await res.text() };
+    };
+    const seen: Record<string, number> = {};
+    let same = 0;
+    for (let i = 0; i < 20; i += 1) {
+      for (const [path, rest] of [['task.create', TASK], ['task.createProject', { name: 'p', color: 'blue' }]] as const) {
+        const input = { ...rest, id: crypto.randomUUID() };
+        const both = await Promise.all([send(0, path, input), send(1, path, input)]);
+        const key = `${path} ${both.map((r) => r.status).sort().join('+')}`;
+        seen[key] = (seen[key] ?? 0) + 1;
+        const lost = both[0].status === 200 ? 1 : 0;
+        const again = await send(lost, path, input);
+        if (again.status === both[lost]?.status && again.body === both[lost]?.body) same += 1;
+        if (i === 0) console.log('RESULT body', path, both[lost]?.body.slice(0, 400));
+      }
+    }
+    console.log('RESULT http', JSON.stringify({ seen, sameAsSequential: same }));
+    await db.selectFrom('users').select('id').execute();
+  }, 60000);
+});
