@@ -18,7 +18,7 @@ export function createUserWriteTurns({ maxWaitMs }: { maxWaitMs: number }): User
         if (error instanceof SemaphoreRejectedError) throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
         throw error;
       } finally {
-        if (turn.activeCount === 0) turns.delete(userId);
+        if (turns.get(userId) === turn && turn.activeCount === 0) turns.delete(userId);
       }
     },
     get userCount() {

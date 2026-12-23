@@ -50,6 +50,29 @@ describe('createUserWriteTurns', () => {
     expect(started).toBe(true);
   });
 
+  it('시작하자마자 던진 쓰기가 섞여도 한 사용자의 둘이 함께 돌지 않는다', async () => {
+    const turns = createUserWriteTurns({ maxWaitMs: 1_000 });
+    const { promise: opened, resolve: open } = Promise.withResolvers<void>();
+    const throwing = () => {
+      throw new Error('boom');
+    };
+    const first = turns.run('a', async () => 'a1');
+    const failed = Promise.allSettled([turns.run('a', throwing), turns.run('a', throwing)]);
+    await first;
+    const running = turns.run('a', () => opened);
+    await failed;
+    let started = false;
+    const last = turns.run('a', async () => {
+      started = true;
+    });
+    await Bun.sleep(0);
+    expect(started).toBe(false);
+    open();
+    await Promise.all([running, last]);
+    expect(started).toBe(true);
+    expect(turns.userCount).toBe(0);
+  });
+
   it('차례를 maxWaitMs까지 얻지 못하면 SERVER_BUSY이고 쓰기를 시작하지 않는다', async () => {
     const turns = createUserWriteTurns({ maxWaitMs: 20 });
     const { promise: opened, resolve: open } = Promise.withResolvers<void>();
@@ -128,10 +151,10 @@ describe('createPostgresDatabase가 여는 줄', () => {
 describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
   const pools: Kysely<DatabaseSchema>[] = [];
 
-  function openPod() {
+  function openPod(quota?: number) {
     const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts: TIMEOUTS, logger: silentLogger });
     pools.push(db);
-    return { tasks: new SqlTaskStore(db), projects: new SqlProjectStore(db) };
+    return { tasks: new SqlTaskStore(db, quota), projects: new SqlProjectStore(db, quota) };
   }
 
   beforeEach(async () => {
@@ -175,13 +198,14 @@ describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () 
     expect(await statuses(crowd)).toEqual(Array(4).fill('fulfilled'));
   });
 
-  it('Pod가 둘이면 둘 다 DB 잠금을 기다린다', async () => {
-    const pods = [openPod(), openPod()];
+  it('Pod가 둘이면 둘 다 DB 잠금을 기다린 뒤에 쿼터를 센다', async () => {
+    const pods = [openPod(1), openPod(1)];
     const { writes } = await whileBusyIsLocked(async (owner) => {
       const writes = Promise.allSettled(pods.map(({ tasks }) => tasks.create({ ...TASK, userId: BUSY })));
       await waitForLockWaiters(owner, 2);
       return { writes };
     });
-    expect(await statuses(writes)).toEqual(['fulfilled', 'fulfilled']);
+    const rejections = (await writes).flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+    expect(rejections).toEqual([new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED)]);
   });
 });
