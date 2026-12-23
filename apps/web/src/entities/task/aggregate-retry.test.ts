@@ -242,6 +242,26 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     await data.dispose();
   });
 
+  it('여러 번 실패하던 중이라도 읽는 중에 저장하면, 그 뒤의 간격은 처음부터 다시 센다', async () => {
+    const { data, read, shown, save, answer } = await open();
+    await save();
+    await answer('fail');
+    for (const delayMs of [1500, 3000, 6000]) {
+      await vi.advanceTimersByTimeAsync(delayMs);
+      if (delayMs < 6000) await answer('fail');
+    }
+    expect(read).toHaveBeenCalledTimes(4);
+    await save();
+    await answer('fail');
+    await answer('fail');
+    expect(read).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(read).toHaveBeenCalledTimes(6);
+    await answer();
+    expect(shown.count()).toBe(2);
+    await data.dispose();
+  });
+
   it('읽는 중에 화면을 떠났다 돌아와도 마지막 저장까지 보여 준다', async () => {
     const { data, shown, save, answers } = await open();
     await save();

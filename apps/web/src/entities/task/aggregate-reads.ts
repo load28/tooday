@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { hashKey, type Query, type QueryClient, type QueryFilters, type QueryKey } from '@tanstack/react-query';
 
 interface Reading {
   queryHash: string;
@@ -11,28 +11,25 @@ export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
   const isReading = ({ queryHash }: Query) =>
     [...readings].some((reading) => reading.queryHash === queryHash && !reading.signal.aborted);
 
+  function readAgain(filters: QueryFilters) {
+    void client.cancelQueries(filters);
+    void client.invalidateQueries(filters).catch(() => {});
+  }
+
   return {
     async read<T>(queryKey: QueryKey, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
       const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
       readings.add(reading);
-      try {
-        let answer: PromiseSettledResult<T>;
-        do {
-          reading.outdated = false;
-          [answer] = await Promise.allSettled([request()]);
-          signal.throwIfAborted();
-        } while (reading.outdated);
-        if (answer.status === 'rejected') throw answer.reason;
-        return answer.value;
-      } finally {
-        readings.delete(reading);
-      }
+      const [answer] = await Promise.allSettled([request()]);
+      readings.delete(reading);
+      if (reading.outdated && !signal.aborted) readAgain({ queryKey, exact: true });
+      signal.throwIfAborted();
+      if (answer.status === 'rejected') throw answer.reason;
+      return answer.value;
     },
     invalidate(): void {
       for (const reading of readings) reading.outdated = true;
-      const notReading = { queryKey: rootKey, predicate: (query: Query) => !isReading(query) };
-      void client.cancelQueries(notReading);
-      void client.invalidateQueries(notReading).catch(() => {});
+      readAgain({ queryKey: rootKey, predicate: (query) => !isReading(query) });
     },
   };
 }

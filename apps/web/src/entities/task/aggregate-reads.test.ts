@@ -1,5 +1,5 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { onlineManager, QueryClient, QueryObserver } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createAggregateReads } from '@/entities/task/aggregate-reads';
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -8,38 +8,46 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
+  onlineManager.setOnline(true);
   vi.useRealTimers();
 });
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } } });
+  client.mount();
+  onTestFinished(() => client.unmount());
   const reads = createAggregateReads(client, ['aggregate']);
   const server = { version: 0 };
   const pending: { period: string; signal: AbortSignal; answer(): Promise<void>; fail(): Promise<void> }[] = [];
 
-  function watch(period: string) {
+  function request(period: string, signal: AbortSignal) {
+    const seen = server.version;
+    return new Promise<number>((resolve, reject) => {
+      pending.push({
+        period,
+        signal,
+        answer: async () => {
+          resolve(seen);
+          await settle();
+        },
+        fail: async () => {
+          reject(new Error('503'));
+          await settle();
+        },
+      });
+    });
+  }
+
+  function watch(period: string, { onRead = () => {} } = {}) {
     const queryKey = ['aggregate', period];
     const observer = new QueryObserver(client, {
       queryKey,
       retry: false,
-      queryFn: ({ signal }) =>
-        reads.read(queryKey, signal, () => {
-          const seen = server.version;
-          return new Promise<number>((resolve, reject) => {
-            pending.push({
-              period,
-              signal,
-              answer: async () => {
-                resolve(seen);
-                await settle();
-              },
-              fail: async () => {
-                reject(new Error('503'));
-                await settle();
-              },
-            });
-          });
-        }),
+      queryFn: async ({ signal }) => {
+        const answer = await reads.read(queryKey, signal, () => request(period, signal));
+        onRead();
+        return answer;
+      },
     });
     const leave = observer.subscribe(() => {});
     return { shown: () => observer.getCurrentResult().data, status: () => observer.getCurrentResult().status, leave };
@@ -122,16 +130,25 @@ it('처음 읽는 중에 바뀌지 않았으면 실패를 바로 알린다', asy
   expect([status(), pending.length]).toEqual(['error', 1]);
 });
 
-it.each(Array.from({ length: 16 }, (_, ticks) => ({ ticks })))(
-  '처음 읽은 답이 온 뒤 마이크로태스크 $ticks개 만에 바뀌어도 바뀐 값을 보여 준다',
-  async ({ ticks }) => {
-    const { watch, change, pending, answerAll } = setup();
-    const { shown } = watch('7일');
-    await settle();
-    void pending.shift()?.answer();
-    for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
-    await change();
-    await answerAll();
-    expect(shown()).toBe(1);
-  },
-);
+it('처음 읽은 답이 왔지만 캐시에 아직 적히지 않았을 때 바뀌어도 바뀐 값을 보여 준다', async () => {
+  const { watch, change, pending, answerAll } = setup();
+  const changeOnce = vi.fn().mockImplementationOnce(() => void change());
+  const { shown } = watch('7일', { onRead: changeOnce });
+  await settle();
+  await pending.shift()?.answer();
+  await answerAll();
+  expect(shown()).toBe(1);
+});
+
+it('처음 읽는 중에 바뀌고 연결이 끊기면, 오류를 보이지 않고 기다렸다가 돌아올 때 읽는다', async () => {
+  const { watch, change, pending, answerAll } = setup();
+  const { shown, status } = watch('7일');
+  await settle();
+  await change();
+  onlineManager.setOnline(false);
+  await pending.shift()?.fail();
+  expect([status(), pending.length]).toEqual(['pending', 0]);
+  onlineManager.setOnline(true);
+  await answerAll();
+  expect(shown()).toBe(1);
+});
