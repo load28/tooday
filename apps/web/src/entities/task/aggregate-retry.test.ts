@@ -174,11 +174,11 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
   async function open({ stopsWhenAborted = true } = {}) {
     const { transport } = createOnlineOnlyTransport();
     const server = { done: 0 };
-    const answers: { succeed(): void; fail(): void; signal: AbortSignal }[] = [];
+    const answers: { succeed(): void; fail(error?: Error): void; signal: AbortSignal }[] = [];
     const read = vi.fn((signal: AbortSignal) => {
       const seen = server.done;
       return new Promise<number>((resolve, reject) => {
-        answers.push({ succeed: () => resolve(seen), fail: () => reject(new Error('503')), signal });
+        answers.push({ succeed: () => resolve(seen), fail: (error = new Error('503')) => reject(error), signal });
         if (stopsWhenAborted) signal.addEventListener('abort', () => reject(signal.reason));
       });
     });
@@ -254,6 +254,24 @@ describe.each(AGGREGATES)('읽는 중에 저장이 이어지는 $name (T298)', (
     expect(shown.count()).toBe(2);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(2);
+    await data.dispose();
+  });
+
+  it('계정이 바뀌어 거절된 읽기에 미룬 것이 있으면 한 번만 더 읽고, 또 거절되면 멈춘다', async () => {
+    const { data, read, shown, save, answers } = await open();
+    const refuse = async () => {
+      answers.at(-1)?.fail(new AccountChangedError());
+      await settle();
+    };
+    await save();
+    await save();
+    await refuse();
+    expect(read).toHaveBeenCalledTimes(2);
+    await refuse();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(shown.count()).toBe(0);
+    if (shown.status) expect(shown.status()).toBe('error');
     await data.dispose();
   });
 
