@@ -53,7 +53,7 @@ export function createTaskAggregates({
   }
 
   return {
-    summaries,
+    summaries: { view: summaries.view, preload: summaries.preload, dehydrate: summaries.dehydrate },
     insights,
     reportedVersions: reportedVersions as ReadonlyAtom<ReadonlyMap<string, number>>,
     invalidate,
