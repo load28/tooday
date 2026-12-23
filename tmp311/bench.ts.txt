@@ -1,0 +1,32 @@
+import { RedisClient } from 'bun';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+const redis = new RedisClient(process.env.REDIS_TEST_URL ?? '');
+const store = new RedisRefreshTokenStore({ redis, idleTtlMs: 86_400_000, absoluteTtlMs: 86_400_000, reuseGraceMs: 20_000 });
+const ports = { main: 3102, new: 3103 } as const;
+const headers = { 'Content-Type': 'application/json', 'X-Client': 'native' };
+const password = crypto.randomUUID();
+const ids: string[] = [];
+for (let i = 0; i < 20; i += 1) {
+  const r = await (await fetch(`http://localhost:3102/trpc/auth.signup`, { method: 'POST', headers, body: JSON.stringify({ email: `b${Date.now()}x${i}@tooday.app`, name: 'n', password, signupKey: crypto.randomUUID() }) })).json();
+  ids.push(r.result.data.user.id);
+}
+const N = 3000;
+const got: Record<string, number[]> = {};
+for (let round = 0; round < 14; round += 1)
+  for (const keyed of [false, true])
+    for (const side of round % 2 ? (['main', 'new'] as const) : (['new', 'main'] as const)) {
+      const sessions = await Promise.all(Array.from({ length: N }, (_, i) => store.issue(ids[i % 20] as string)));
+      let next = 0;
+      const t = performance.now();
+      await Promise.all(Array.from({ length: 40 }, async () => {
+        while (next < N) {
+          const { token } = sessions[next++] as { token: string };
+          const r = await fetch(`http://localhost:${ports[side]}/trpc/auth.refresh`, { method: 'POST', headers, body: JSON.stringify({ refreshToken: token, ...(keyed ? { refreshKey: 'k'.repeat(43) } : {}) }) });
+          await r.arrayBuffer();
+          if (r.status !== 200) throw new Error(String(r.status));
+        }
+      }));
+      if (round > 1) (got[`${side} ${keyed ? '키 있음' : '키 없음'}`] ??= []).push((performance.now() - t) / N * 1000);
+    }
+for (const [name, list] of Object.entries(got)) { list.sort((a, b) => a - b); console.log(`## [bench] ${name} 갱신 하나 µs 중앙 ${Math.round(list[list.length >> 1] as number)} 범위 ${Math.round(list[0] as number)}~${Math.round(list.at(-1) as number)} (${list.length}회)`); }
+process.exit(0);
