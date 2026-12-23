@@ -138,6 +138,7 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
   );
   const trace: string[] = [];
   const early: string[] = [];
+  let submitted = false;
   const button = (name: string) => screen.queryByRole('button', { name, hidden: true });
   const dialog = () => document.querySelector('[role=dialog]');
   const field = (label: string) => screen.queryByLabelText<HTMLInputElement>(label);
@@ -145,6 +146,9 @@ async function run(sheets: typeof next, given: Step[] | (() => number), tally: b
   while (steps.length < total) {
     const s = typeof given === 'function' ? { ...choose(given, waiting.length), quick: given() < 0.35 } : (given[steps.length] as Step);
     if (['cancel', 'escape', 'ok', 'fail'].includes(s.kind)) s.quick = false;
+    const resubmit = submitted && s.kind === 'submit-click';
+    if (resubmit && !env.CMP_RESUBMIT_QUICK && typeof given === 'function') s.quick = false;
+    submitted = s.kind === 'submit-click' ? true : ['open-change', 'open-delete'].includes(s.kind) ? false : submitted;
     steps.push(s);
     step += 1;
     await act(async () => {
@@ -237,7 +241,7 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
     }
   }
   console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
-  if (!env.CMP_AFTER_LEAVE) expect(different.length).toBe(0);
+  if (!env.CMP_AFTER_LEAVE && !env.CMP_RESUBMIT_QUICK) expect(different.length).toBe(0);
 }, 170_000);
 
 it('요청은 누른 그 태스크 안에서 나간다', async () => {

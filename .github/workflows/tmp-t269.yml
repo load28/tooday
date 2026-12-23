@@ -53,6 +53,7 @@ jobs:
         include:
           - { shard: 6, target: prev }
           - { shard: 7, target: old }
+          - { shard: 8, target: fixed }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -63,6 +64,7 @@ jobs:
         working-directory: apps/web
         env:
           CMP_TARGET: ${{ matrix.target }}
+          CMP_RESUBMIT_QUICK: ${{ matrix.shard == 8 && '1' || '' }}
           CMP_COUNT: '250'
           CMP_SEED: ${{ matrix.shard }}000
           CMP_AFTER_LEAVE: ${{ matrix.shard == 5 && '1' || '' }}
