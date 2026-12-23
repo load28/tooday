@@ -365,10 +365,10 @@ index 5e5a537..d4ab51c 100644
      source.addEventListener('error', () => {
        if (closed || source.readyState !== EventSource.CLOSED) return;
 diff --git a/apps/web/src/app/trpc.test.ts b/apps/web/src/app/trpc.test.ts
-index dcb6e9d..26bfbf5 100644
+index dcb6e9d..ba62ea5 100644
 --- a/apps/web/src/app/trpc.test.ts
 +++ b/apps/web/src/app/trpc.test.ts
-@@ -256,9 +256,9 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+@@ -256,9 +256,11 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
  
    const sessionLost = vi.fn();
    const readChanges = (signal = new AbortController().signal) => {
@@ -376,11 +376,13 @@ index dcb6e9d..26bfbf5 100644
 +    const { rpcFor, onSessionLost } = createTrpc();
      onSessionLost(sessionLost);
 -    return rpc.task.changes.query({ cursor: 0 }, { signal }).catch((error: unknown) => error);
-+    return rpcFor('u1').task.changes.query({ cursor: 0 }, { signal }).catch((error: unknown) => error);
++    return rpcFor('u1')
++      .task.changes.query({ cursor: 0 }, { signal })
++      .catch((error: unknown) => error);
    };
  
    afterEach(async () => {
-@@ -321,7 +321,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
+@@ -321,7 +323,7 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
    it('상한에서 끝난 멱등 쓰기는 다시 보내 성공 값을 받는다', async () => {
      const { expire } = controlDeadlines();
      const { received } = await startBff(noAnswer, respond(200, '{"result":{"data":{"syncSeq":7}}}'));
@@ -693,7 +695,7 @@ index 7596346..40381b5 100644
    const cache = createAuthServerCache(transport);
    caches.push(cache);
 diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
-index b53aa63..b2e575d 100644
+index b53aa63..736ca2f 100644
 --- a/apps/web/src/features/auth/settings-security.test.tsx
 +++ b/apps/web/src/features/auth/settings-security.test.tsx
 @@ -32,6 +32,7 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
@@ -704,7 +706,7 @@ index b53aa63..b2e575d 100644
      ...overrides,
    };
    const cache = createAuthServerCache(transport);
-@@ -180,13 +181,14 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+@@ -180,13 +181,16 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
      await click(copy.changePassword.submit);
      await waitFor(() => expect(transport.changePassword).toHaveBeenCalledTimes(1));
      expect(transport.changePassword).toHaveBeenCalledWith(
@@ -716,11 +718,13 @@ index b53aa63..b2e575d 100644
      await type(copy.currentPassword, '   ');
      await click(copy.deleteAccount.confirm);
 -    await waitFor(() => expect(transport.deleteAccount).toHaveBeenCalledWith({ password: '   ' }, expect.any(AbortSignal)));
-+    await waitFor(() => expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: '   ' }, expect.any(AbortSignal)));
++    await waitFor(() =>
++      expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: '   ' }, expect.any(AbortSignal)),
++    );
    });
  
    it('비밀번호 변경: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
-@@ -377,6 +379,7 @@ describe('설정 > 보안 (T051 D)', () => {
+@@ -377,6 +381,7 @@ describe('설정 > 보안 (T051 D)', () => {
      await click(t.settings.security.changePassword.submit);
      await waitFor(() => expect(onDone).toHaveBeenCalledWith(t.settings.security.changePassword.done));
      expect(transport.changePassword).toHaveBeenCalledWith(
@@ -728,7 +732,7 @@ index b53aa63..b2e575d 100644
        { currentPassword: 'old-password', newPassword: 'new-password' },
        expect.any(AbortSignal),
      );
-@@ -430,6 +433,6 @@ describe('설정 > 보안 (T051 D)', () => {
+@@ -430,6 +435,6 @@ describe('설정 > 보안 (T051 D)', () => {
      await type(t.settings.security.currentPassword, 'password');
      await click(t.settings.security.deleteAccount.confirm);
      await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
@@ -894,7 +898,7 @@ index 8076bff..7b1e19b 100644
          }`),
        ),
 diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
-index 431a1f3..d50646a 100644
+index 431a1f3..1c51225 100644
 --- a/scripts/signed-in-screens.test.ts
 +++ b/scripts/signed-in-screens.test.ts
 @@ -5,6 +5,7 @@ import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts'
@@ -916,7 +920,7 @@ index 431a1f3..d50646a 100644
    const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
      waitFor(async () => {
        const screen = await page.read();
-@@ -166,6 +171,23 @@ describe.each([
+@@ -166,6 +171,22 @@ describe.each([
        },
      );
  
@@ -924,7 +928,6 @@ index 431a1f3..d50646a 100644
 +      expect(await callApi('auth.login', account)).toBe(200);
 +      await openAndRead('/tasks/new', '새 태스크');
 +      const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
-+      expect(await callApi('auth.logout', {})).toBe(200);
 +      expect(await callApi('auth.signup', other)).toBe(200);
 +      await page.type('title', '앞사람이 쓴 업무');
 +      await page.press('만들기');

@@ -40,7 +40,7 @@ for (const delayMs of [0, 100]) for (const [saves, gapMs] of [[1, 0], [30, 0], [
   while (!insights.getCurrentResult().isSuccess) await sleep(5);
   await sleep(300);
   const done = () => insights.getCurrentResult().data!.summary.doneCount; const total = () => [...summary.values()].reduce((sum, row) => sum + row.doneCount, 0);
-  const goal = done() + saves, goalTotal = total() + saves; const targets = [...cache.tasks.values()].filter((t) => t.status === 'todo' && t.date < day(0)).slice(0, saves);
+  const goal = done() + saves, goalTotal = total() + saves; const targets = [...cache.tasks.values()].filter((t) => t.status === 'todo' && t.date < day(0) && t.date > day(-25)).slice(0, saves);
   stats.sent = 0; stats.most = 0; changes = 0; const from = performance.now(); let first = 0; const start = done(); const watch = setInterval(() => { if (!first && done() !== start) first = performance.now() - from; }, 2);
   await Promise.all(targets.map(async ({ id }, i) => { await sleep(i * gapMs); await cache.commands.setTaskStatus({ taskId: id, status: 'done' }); }));
   const saved = performance.now() - from;

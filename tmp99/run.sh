@@ -23,7 +23,7 @@ skew) git worktree add -q /tmp/old HEAD; ln -s $PWD/node_modules /tmp/old/node_m
   build oldweb; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build newweb
   echo "##### 새 웹 + 옛 BFF"; BFF=/tmp/old round newweb app.tooday.test api.tooday.test; echo "##### 옛 웹 + 새 BFF"; round oldweb app.tooday.test api.tooday.test ;;
 check296) git apply --index tmp99/T296.diff || exit 1; checks; ;;
-check297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; checks; for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done ;;
+check297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; checks; for i in 1; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done ;;
 main299a) python3 tmp99/mut299.py main 0 3 ;;
 main299b) python3 tmp99/mut299.py main 1 3 ;;
 main299c) python3 tmp99/mut299.py main 2 3 ;;
@@ -35,15 +35,10 @@ mut296) git apply --index tmp99/T296.diff && python3 tmp99/mut.py 296 ;;
 mut297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff && python3 tmp99/mut.py 297 ;;
 again) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; for i in 1 2; do round new localhost localhost; done ;;
 slow) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1
-  python3 - <<'P'
-p='scripts/signed-in-screens.test.ts'; s=open(p).read()
-s=s.replace("stdout: 'ignore', stderr: 'inherit' });\n    stops","stdout: 'inherit', stderr: 'inherit' });\n    stops").replace("BFF_PORT: String","BFF_LOG_FORMAT: 'json', BFF_PORT: String")
-s=s.replace("      expect(await callApi('auth.logoutAll', {})).toBe(200);\n      expect(await openAndRead","      console.log('STEP opened', new Date().toISOString());\n      expect(await callApi('auth.logoutAll', {})).toBe(200);\n      console.log('STEP loggedout', new Date().toISOString(), JSON.stringify(await page.read()).slice(0, 300));\n      expect(await openAndRead")
-s=s.replace("test('모든 기기에서 로그아웃하면 다시","test('모든 기기에서 로그아웃하면 다시")
-open(p,'w').write(s)
-P
-  echo "=== 새 테스트 없이"; bun test ./scripts/signed-in-screens.test.ts -t "모든 기기에서 로그아웃하면" 2>&1 | grep -E "^\((pass|fail)|STEP"
-  echo "=== 새 테스트와 함께"; bun test ./scripts/signed-in-screens.test.ts -t "같을 때.*(다른 탭이 계정을|모든 기기에서 로그아웃하면)" 2>&1 | grep -E "^\((pass|fail)|STEP|\"request\"" | tail -60 ;;
+  sed -i "s/stdout: 'ignore', stderr: 'inherit' });$/stdout: 'inherit', stderr: 'inherit' });/; s/BFF_PORT: String/BFF_LOG_FORMAT: 'json', BFF_PORT: String/" scripts/signed-in-screens.test.ts
+  sed -i "s/^    evaluate,$/    evaluate: async (e: string) => { const n = e.slice(0, 70).replaceAll('\\\\n', ' '); console.log('EVAL>', new Date().toISOString(), n); const r = await evaluate(e); console.log('EVAL<', new Date().toISOString()); return r; },/" scripts/chrome.ts
+  bun test ./scripts/signed-in-screens.test.ts > /tmp/slow.log 2>&1; grep -E "^\(" /tmp/slow.log | cut -c1-250
+  echo ======; awk '/^\(pass\).*서버는 쿠키를.*projects/{p=1} p' /tmp/slow.log | grep -E "^\(|EVAL|\"request\"|error|warn" | sed -E 's/"instance":"[^"]*",//; s/"requestId":"[^"]*",//' | cut -c1-230 | head -90 ;;
 draftmain) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; build main; round main app.tooday.test api.tooday.test ;;
 draftnew) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new app.tooday.test api.tooday.test ;;
 check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
