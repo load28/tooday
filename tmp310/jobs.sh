@@ -18,3 +18,7 @@ open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await
 Q
 buildweb; timeout 500 bun --no-install tmp310/chrome.ts $l app.tooday.test api.tooday.test ${3:-all} ${4:-} ;;
 esac
+case $1 in
+one) ap $2; probe one | sed "s/^/## [$2] /" ;;
+fuzz) l=$2; ap $l; cp tmp310/fuzz.test.ts apps/web/src/entities/task/tmp310.test.ts; export STEPS=25 MID=1 BUDGET=${4:-60}; for i in 1 2 3 4; do (cd apps/web; [ $i -gt 2 ] && export VARY=1; [ $((i%2)) = 0 ] && export INIT=1; FROM=$((i*10000000+$3)) OUT=/tmp/w$i timeout 400 bunx --no-install vitest run src/entities/task/tmp310.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$l] $i $(cut -c1-700 /tmp/w$i | tr '\n' ' ')"; done ;;
+esac
