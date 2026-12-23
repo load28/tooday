@@ -1185,6 +1185,9 @@ describe('auth.refresh', () => {
       postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
     );
     expect(reused.status).toBe(401);
+    for (const removal of serializeAuthCookieRemovals(config)) {
+      expect(reused.headers.getSetCookie()).toContain(removal);
+    }
 
     // 재사용 탐지로 방금 회전된 새 리프레시(rotated)까지 함께 죽는다
     const afterReuse = await app.request(
