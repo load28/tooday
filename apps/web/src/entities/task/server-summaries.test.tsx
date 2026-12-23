@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import { SyncCursorExpiredError } from '@/entities/task/ports';
-import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
+import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
 
 const MINUTE = 60_000;
 const summary = { ...project, totalCount: 1, doneCount: 0 };
@@ -21,7 +21,7 @@ const initial: TaskHydration = {
 };
 const closers: Array<() => Promise<void>> = [];
 
-function openedByServer(hydration: TaskHydration = initial) {
+function openedByServer(hydration: TaskHydration | undefined) {
   let remote: TaskChange = { ...task, syncSeq: 1, deleted: false };
   const finish = () => {
     remote = { ...remote, status: 'done', version: remote.version + 1, syncSeq: remote.syncSeq + 1 };
@@ -48,7 +48,7 @@ function openedByServer(hydration: TaskHydration = initial) {
 
 function openedThenBrowsing() {
   vi.useFakeTimers();
-  const server = openedByServer();
+  const server = openedByServer(initial);
   const { data, readChanges, finish } = server;
   const otherScreen = data.projectView().subscribeChanges(() => {});
   closers.unshift(async () => otherScreen.unsubscribe());
@@ -77,6 +77,7 @@ function openedThenBrowsing() {
     },
   };
 }
+type Open = ReturnType<typeof openedThenBrowsing>['open'];
 type Change = keyof ReturnType<typeof openedThenBrowsing>['changes'];
 const changes = ['내가 끝냄', '다른 기기가 끝냄', '다른 기기가 끝냈고 커서가 만료됨'] as const satisfies readonly Change[];
 
@@ -86,33 +87,36 @@ afterEach(async () => {
 });
 
 describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
-  it('첫 HTML과 브라우저의 첫 그림에 그대로 쓰고 다시 읽지 않는다', async () => {
-    const { data, readSummaries } = openedByServer({ ...initial, summaries: [{ ...summary, totalCount: 9, doneCount: 4 }] });
-    // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
-    function View() {
-      const { data: rows } = useLiveSuspenseQuery(data.summaryView());
-      return <p>{`${rows[0]?.doneCount}/${rows[0]?.totalCount}`}</p>;
-    }
-    const ui = (
-      <Suspense fallback={<p>loading</p>}>
-        <View />
-      </Suspense>
-    );
+  it('첫 HTML을 브라우저가 고쳐 그리거나 다시 읽지 않는다', async () => {
+    const screenOf = (data: TaskServerCache) => {
+      function View() {
+        const { data: rows } = useLiveSuspenseQuery(data.summaryView());
+        return <p>{`${rows[0]?.doneCount}/${rows[0]?.totalCount}`}</p>;
+      }
+      return (
+        <Suspense fallback={<p>loading</p>}>
+          <View />
+        </Suspense>
+      );
+    };
+    const server = openedByServer(undefined);
+    await Promise.all([server.data.preload({ kind: 'projects' }), server.data.preloadSummaries()]);
     const container = document.createElement('div');
-    container.innerHTML = renderToString(ui);
-    expect(container.textContent).toBe('4/9');
-    const shown: Array<string | null> = [];
-    const observer = new MutationObserver(() => shown.push(container.textContent));
+    container.innerHTML = renderToString(screenOf(server.data));
+    expect(container.textContent).toBe('0/1');
+    const browser = openedByServer(server.data.dehydrate());
+    const redrawn: Array<string | null> = [];
+    const observer = new MutationObserver(() => redrawn.push(container.textContent));
     observer.observe(container, { childList: true, characterData: true, subtree: true });
     const onRecoverableError = vi.fn();
-    const root = hydrateRoot(container, ui, { onRecoverableError });
+    const root = hydrateRoot(container, screenOf(browser.data), { onRecoverableError });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.textContent).toBe('4/9');
-    expect(shown).toEqual([]);
+    expect(container.textContent).toBe('0/1');
+    expect(redrawn).toEqual([]);
     expect(onRecoverableError).not.toHaveBeenCalled();
-    expect(readSummaries).not.toHaveBeenCalled();
+    expect(browser.readSummaries).not.toHaveBeenCalled();
     observer.disconnect();
     await act(async () => root.unmount());
   });
@@ -147,10 +151,13 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).not.toHaveBeenCalled();
   });
 
-  it('버려진 뒤에 다시 열면 바뀐 것이 없어도 서버에서 한 번 읽는다', async () => {
+  it.each([
+    { visited: '연 적이 없고', minutes: 6, visit: async () => {} },
+    { visited: '열었다 떠났고', minutes: 11, visit: async (open: Open) => (await open()).leave() },
+  ])('$visited $minutes분이 지나 버려졌으면 바뀐 것이 없어도 다시 열 때 한 번 읽는다', async ({ minutes, visit }) => {
     const { open, readSummaries } = openedThenBrowsing();
-    (await open()).leave();
-    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    await visit(open);
+    await vi.advanceTimersByTimeAsync(minutes * MINUTE);
     expect((await open()).doneCount()).toBe(0);
     expect(readSummaries).toHaveBeenCalledTimes(1);
   });

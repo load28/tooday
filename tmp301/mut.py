@@ -27,4 +27,5 @@ for n,rs in M:
     f=[l.strip()[:200] for l in r.stdout.splitlines() if 'FAIL' in l and '>' in l]
     mine=[x for x in f if 'server-summaries' in x]
     print('##MUT','CAUGHT' if r.returncode else 'SURVIVED',n,'| new',len(mine),'other',len(f)-len(mine),flush=True)
-    for x in f: print('##  ',x,flush=True)
+    if n!='x':
+      for x in f[:12]: print('##  ',x,flush=True)

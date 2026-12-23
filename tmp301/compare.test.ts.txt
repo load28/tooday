@@ -31,10 +31,10 @@ const OPS: Record<string, (a: Actor) => Promise<unknown> | unknown> = {
   q: () => tick(300),
 };
 
-async function run(version: Version, ops: string, seed: number) {
+async function run(version: Version, ops: string, seed: number, seeded = true) {
   vi.spyOn(Math, 'random').mockImplementation(rng(seed));
   resetManagers();
-  const w = world(version, { initial });
+  const w = world(version, { initial: seeded ? initial : { ...initial, summaries: undefined } });
   let leaveScreen: undefined | (() => void);
   let leaveOther: undefined | (() => void);
   let watch: ReturnType<World['watchSummary']> | undefined;
@@ -80,9 +80,10 @@ async function run(version: Version, ops: string, seed: number) {
   const reads = w.reads.length;
   const changed = w.s.done > 0;
   const live = w.maxLive();
+  const value = `${watch?.count()}/${w.s.done} ${watch?.status()}`;
   leaveScreen?.(); leaveOther?.();
   await w.data.dispose();
-  return { wrong, failed, reads, drops, waiting: ticksWaiting, changed, live, value: `${watch?.count()}/${w.s.done}` };
+  return { wrong, failed, reads, drops, waiting: ticksWaiting, changed, live, value };
 }
 
 async function compare(name: string, sequences: Iterable<readonly [string, number]>, budgetMs: number) {
@@ -139,3 +140,18 @@ function* random(): Generator<readonly [string, number]> {
 
 it('short', () => compare('short', words('SOmdx6Erfq', Number(process.env.LEN ?? 4)), 400_000), 1_500_000);
 it('long', () => compare('long', random(), Number(process.env.LONG_MS ?? 90_000)), 1_500_000);
+
+it('shrink', async () => {
+  vi.useFakeTimers();
+  for (const [ops, seed] of [['6xSSm6xxdSfrSfS6kOSqqkOEmkSmSq', 18502], ['nE6EnrnEOSnqk11kklrqSOqEmSmk6S', 2935], ['SOEmqSOEdOmrlkxOEEEqmSmEOrqnql', 6435]] as const) {
+    let now: string = ops;
+    const bad = async (o: string) => (await run('pr', o, seed)).wrong;
+    out('shrink from', ops, (await run('pr', ops, seed)).value, `main ${(await run('main', ops, seed)).value}`, `main without SSR ${(await run('main', ops, seed, false)).value}`);
+    for (let i = 0; i < now.length; ) {
+      const shorter = now.slice(0, i) + now.slice(i + 1);
+      if (await bad(shorter)) { now = shorter; i = 0; } else i += 1;
+    }
+    out('shrunk', now, (await run('pr', now, seed)).value, `main ${(await run('main', now, seed)).value}`, `main without SSR ${(await run('main', now, seed, false)).value}`);
+  }
+  vi.useRealTimers();
+}, 1_500_000);
