@@ -157,12 +157,12 @@ describe('CI terraform job', () => {
     ]);
   });
 
-  test('TERRAFORM_VERSION은 job env 한 곳에서만 정하고 받는 단계도 그 값을 쓴다', () => {
+  test('TERRAFORM_VERSION은 job env 한 곳에서만 정하고 설치 단계도 그 값을 쓴다', () => {
     expect(job.env?.TERRAFORM_VERSION).toEqual(expect.stringMatching(/^[0-9]+\.[0-9]+\.[0-9]+$/));
     expect(workflow.env ?? {}).not.toHaveProperty('TERRAFORM_VERSION');
     expect(job.steps.filter(({ env }) => env !== undefined && 'TERRAFORM_VERSION' in env)).toEqual([]);
-    const download = job.steps.find(({ name }) => name === 'Download Terraform (pinned sha256)');
-    expect(download?.run).toContain('releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/');
+    const install = job.steps.find(({ name }) => name === 'Install Terraform');
+    expect(install?.run).toContain('releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/');
   });
 
   test('검사 앞에서 Go를 정확한 버전으로 고정해 설치한다', () => {

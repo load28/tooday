@@ -14,13 +14,13 @@ class H(http.server.BaseHTTPRequestHandler):
         j=lambda o:json.dumps(o).encode()
         if p=='/.well-known/terraform.json': return s.out(j({"providers.v1":"/v1/providers/","modules.v1":"/v1/modules/"}))
         if p=='/v1/modules/a/m/x/versions': return s.out(j({"modules":[{"versions":[{"version":"1.0.0"}]}]}))
-        if p=='/v1/modules/a/m/x/1.0.0/download': return s.out(b'',code=204,X_Terraform_Get='https://localhost:8443/mod.zip')
+        if p=='/v1/modules/a/m/x/1.0.0/download': return s.out(b'',code=204,X_Terraform_Get='https://registry.lab.test:8443/mod.zip')
         if p.startswith('/v1/providers') and p.endswith('/versions'): return s.out(j({"versions":[{"version":"1.0.0","protocols":["5.0"],"platforms":[{"os":"linux","arch":"amd64"}]}]}))
-        if '/download/' in p: return s.out(j({"protocols":["5.0"],"os":"linux","arch":"amd64","filename":"terraform-provider-x_1.0.0_linux_amd64.zip","download_url":"https://localhost:8443/pkg.zip","shasums_url":"https://localhost:8443/sums","shasums_signature_url":"https://localhost:8443/sig","shasum":"0"*64,"signing_keys":{"gpg_public_keys":[]}}))
+        if '/download/' in p: return s.out(j({"protocols":["5.0"],"os":"linux","arch":"amd64","filename":"terraform-provider-x_1.0.0_linux_amd64.zip","download_url":"https://registry.lab.test:8443/pkg.zip","shasums_url":"https://registry.lab.test:8443/sums","shasums_signature_url":"https://registry.lab.test:8443/sig","shasum":"0"*64,"signing_keys":{"gpg_public_keys":[]}}))
         if p.startswith('/mod.zip'):
             import io,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr('main.tf',''); z.close(); return s.out(b.getvalue())
         s.out(b'',code=404)
     do_HEAD=do_GET
     def log_message(s,*a): pass
-srv=http.server.ThreadingHTTPServer(('localhost',8443),H)
+srv=http.server.ThreadingHTTPServer(('0.0.0.0',8443),H)
 c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain('c.pem','k.pem'); srv.socket=c.wrap_socket(srv.socket,server_side=True); srv.serve_forever()

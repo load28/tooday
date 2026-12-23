@@ -14,9 +14,9 @@ jobs:
           curl -sSfL -o t.zip https://releases.hashicorp.com/terraform/1.14.9/terraform_1.14.9_linux_amd64.zip
           echo "2e5cffc20a0b48a67a76268723bd5a10b8666f69b2aa4f04906e206726bedd63  t.zip" | sha256sum -c - && unzip -oq t.zip terraform && sudo install -m 0755 terraform /usr/local/bin/terraform
           mkdir -p /tmp/reg && cp tmp-t268/* /tmp/reg && cd /tmp/reg
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=registry.lab.test -addext subjectAltName=DNS:registry.lab.test 2>/dev/null
           sudo cp c.pem /usr/local/share/ca-certificates/lab.crt && sudo update-ca-certificates >/dev/null 2>&1
-          set +e
+          set +e; echo "127.0.0.1 registry.lab.test" | sudo tee -a /etc/hosts >/dev/null
           for fail in /.well-known /v1/providers/a/x/versions /download/ /pkg.zip /v1/modules/a/m/x/versions /v1/modules/a/m/x/1.0.0/download /mod.zip; do
             for v in 0 4; do
               FAIL=$fail python3 server.py > srv.log & P=$!; sleep 0.5
