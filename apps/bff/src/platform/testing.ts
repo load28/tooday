@@ -1,8 +1,16 @@
-import type { Logger } from '#bff/platform/logging';
+import type { LogLevel } from '@tooday/shared';
+import type { LogFields, Logger } from '#bff/platform/logging';
 import type { JobRunner } from '#bff/platform/periodic-job';
 
 /** 아무것도 찍지 않는 로거 — 로그를 보지 않는 테스트가 필수 logger 인자에 넘긴다. */
 export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+
+export function recordingLogger() {
+  const lines: { level: LogLevel; message: string; fields?: LogFields }[] = [];
+  const record = (level: LogLevel) => (message: string, fields?: LogFields) => void lines.push({ level, message, fields });
+  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+  return { lines, logger };
+}
 
 export function runWithoutLock<T>(tool: T): JobRunner<T> {
   return (_name, work) => work(tool);

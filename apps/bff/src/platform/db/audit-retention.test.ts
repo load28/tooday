@@ -4,19 +4,8 @@ import { startAuditRetention } from '#bff/platform/db/audit-retention';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import type { BatchLimits } from '#bff/platform/delete-in-batches';
-import type { Logger } from '#bff/platform/logging';
 import type { JobRunner } from '#bff/platform/periodic-job';
-import { runWithoutLock } from '#bff/platform/testing';
-
-function recordingLogger() {
-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
-  return { logger, lines };
-}
+import { recordingLogger, runWithoutLock } from '#bff/platform/testing';
 
 function recordingResults() {
   const results: unknown[] = [];

@@ -10,12 +10,12 @@ import type { BffConfig } from '#bff/platform/config';
 import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
 import { testConfig } from '#bff/platform/config/testing';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
-import type { Logger } from '#bff/platform/logging';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { recordingLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 import { memoryStores, testApp } from '#bff/testing';
 
@@ -23,12 +23,6 @@ const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
 const EMAIL = 'abuse-test@tooday.app';
 const PASSWORD = 'correct-horse-battery';
-
-interface LogLine {
-  level: string;
-  message: string;
-  fields?: Record<string, unknown>;
-}
 
 function setup({
   rateLimits = {},
@@ -49,12 +43,7 @@ function setup({
     rateLimits: { ...DEFAULT_RATE_LIMITS, ...rateLimits },
     ...overrides,
   });
-  const lines: LogLine[] = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
+  const { lines, logger } = recordingLogger();
   const limiter = new MemoryRateLimiter();
   const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
   const app = testApp({

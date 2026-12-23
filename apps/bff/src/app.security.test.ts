@@ -6,7 +6,7 @@ import type { UserReader } from '#bff/modules/user/ports';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import type { Logger } from '#bff/platform/logging';
-import { silentLogger } from '#bff/platform/testing';
+import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
@@ -102,16 +102,16 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
   });
 
   it('차단 시 forbidden_origin 보안 이벤트를 남기되 쿠키·토큰 원문은 로그에 없다', async () => {
-    const warnings: { message: string; fields: Record<string, unknown> }[] = [];
-    const logger: Logger = { ...silentLogger, warn: (message, fields = {}) => warnings.push({ message, fields }) };
+    const { lines, logger } = recordingLogger();
     const { app } = setup({ config: { logRequests: true }, logger });
     const { accessToken } = await signup(app);
     await app.request(
       trpcPath('auth.logout'),
       logout({ Cookie: `tooday_access=${accessToken}`, Origin: EVIL_ORIGIN, 'X-Request-Id': 'req-evil-0001' }),
     );
-    expect(warnings.filter((w) => w.message === 'forbidden_origin')).toEqual([
+    expect(lines.filter((line) => line.message === 'forbidden_origin')).toEqual([
       {
+        level: 'warn',
         message: 'forbidden_origin',
         fields: {
           category: 'security',
@@ -122,7 +122,7 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
         },
       },
     ]);
-    expect(JSON.stringify(warnings)).not.toContain(accessToken);
+    expect(JSON.stringify(lines)).not.toContain(accessToken);
   });
 
   it('Origin·Referer가 모두 없는 쿠키 POST는 403', async () => {

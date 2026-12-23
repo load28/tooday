@@ -1,18 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import type { PruneTombstonesInput, PruneTombstonesResult } from '#bff/modules/task/ports';
 import { startTombstoneSweep, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
-import type { Logger } from '#bff/platform/logging';
-import { runWithoutLock } from '#bff/platform/testing';
-
-function recordingLogger() {
-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
-  return { logger, lines };
-}
+import { recordingLogger, runWithoutLock } from '#bff/platform/testing';
 
 const OUTCOMES: { name: string; result: PruneTombstonesResult; expected: ReturnType<typeof recordingLogger>['lines'] }[] = [
   { name: '지운 것이 없으면 남기지 않는다', result: { tasks: 0, projects: 0 }, expected: [] },
