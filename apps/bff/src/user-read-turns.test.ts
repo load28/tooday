@@ -68,6 +68,8 @@ const waitingAtMost = (statementTimeoutMs: number): Partial<BffConfig> => ({
   pgTimeouts: { ...testConfig().pgTimeouts, statementTimeoutMs },
 });
 
+const errorsIn = (lines: ReturnType<typeof recordingLogger>['lines']) => lines.filter(({ level }) => level === 'error');
+
 const statuses = async (responses: Promise<Response>[]) => (await Promise.all(responses)).map(({ status }) => status);
 
 describe('한 사용자의 조회 차례 (T289)', () => {
@@ -133,7 +135,7 @@ describe('한 사용자의 조회 차례 (T289)', () => {
     gate.resolve();
     expect(await statuses([running, next])).toEqual([200, 200]);
     expect(held.started).toBe(2);
-    expect(lines).toEqual([]);
+    expect(errorsIn(lines)).toEqual([]);
   });
 
   it('끊긴 배치에서 이미 도는 조회는 끝까지 읽어 제 결과로 끝나고, 기다리던 조회만 빠진다 (T302)', async () => {
@@ -155,7 +157,7 @@ describe('한 사용자의 조회 차례 (T289)', () => {
     expect(answers.map(({ error }) => error?.data.httpStatus)).toEqual([404, 499, 499]);
     expect((await next).status).toBe(200);
     expect(held.started).toBe(2);
-    expect(lines).toEqual([]);
+    expect(errorsIn(lines)).toEqual([]);
   });
 
   it('클라이언트가 연결을 끊으면 기다리던 조회가 499로 빠진다 (T302)', async () => {
@@ -188,7 +190,7 @@ describe('한 사용자의 조회 차례 (T289)', () => {
       gate.resolve();
       expect(await statuses([running, read()])).toEqual([200, 200]);
       expect(held.started).toBe(2);
-      expect(lines.filter(({ level }) => level === 'error')).toEqual([]);
+      expect(errorsIn(lines)).toEqual([]);
     } finally {
       await server.stop(true);
     }

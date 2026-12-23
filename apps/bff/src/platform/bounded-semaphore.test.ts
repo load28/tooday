@@ -109,20 +109,28 @@ describe('BoundedSemaphore (T052 C)', () => {
     expect([started, semaphore.activeCount]).toEqual([false, 0]);
   });
 
-  it('차례를 받은 작업은 취소돼도 끝까지 돌고, 뒤에 선 것은 그대로 기다린다 (T302)', async () => {
-    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 1_000 });
-    const [first, second] = [deferred(), deferred()];
-    const left = new AbortController();
-    const running = semaphore.run(() => first.promise);
-    const granted = semaphore.run(() => second.promise.then(() => 'done'), left.signal);
-    const waiting = semaphore.run(async () => 'next');
-    first.resolve();
-    await running;
-    left.abort();
-    expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 1]);
-    second.resolve();
-    expect(await Promise.all([granted, waiting])).toEqual(['done', 'next']);
-    expect(semaphore.activeCount).toBe(0);
+  it('차례를 받은 작업은 취소되고 대기 상한이 지나도 끝까지 돌고, 뒤에 선 것은 그대로 기다린다 (T302)', async () => {
+    jest.useFakeTimers();
+    try {
+      const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 100 });
+      const [first, second] = [deferred(), deferred()];
+      const left = new AbortController();
+      const running = semaphore.run(() => first.promise);
+      const granted = semaphore.run(() => second.promise.then(() => 'done'), left.signal);
+      first.resolve();
+      await running;
+      jest.advanceTimersByTime(60);
+      const waiting = semaphore.run(async () => 'next');
+      left.abort();
+      expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 1]);
+      jest.advanceTimersByTime(60);
+      expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 1]);
+      second.resolve();
+      expect(await Promise.all([granted, waiting])).toEqual(['done', 'next']);
+      expect(semaphore.activeCount).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('취소로 빠진 작업의 대기 상한이 뒤늦게 와도 남은 대기는 그대로다 (T302)', async () => {
