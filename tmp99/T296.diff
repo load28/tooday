@@ -1,0 +1,308 @@
+diff --git a/apps/bff/src/account-mismatch.test.ts b/apps/bff/src/account-mismatch.test.ts
+new file mode 100644
+index 0000000..d27a606
+--- /dev/null
++++ b/apps/bff/src/account-mismatch.test.ts
+@@ -0,0 +1,128 @@
++import { describe, expect, it } from 'bun:test';
++import {
++  ACCOUNT_PARAM,
++  APP_ERROR_CODES,
++  accountTag,
++  CLIENT_KIND_HEADER,
++  NATIVE_CLIENT_KIND,
++  SYNC_ACCOUNT_CHANGED_EVENT,
++  SYNC_CHANGE_EVENT,
++  SYNC_EVENTS_PATH,
++  TRPC_ENDPOINT,
++} from '@tooday/shared';
++import { testConfig } from '#bff/platform/config/testing';
++import { memoryStores, testApp } from '#bff/testing';
++
++const TASK = { title: '회의', date: '2026-12-23', startAt: '09:00', durationMin: 30 };
++
++interface SignedIn {
++  user: { id: string };
++  accessToken: string;
++  refreshToken: string;
++}
++
++interface Answer {
++  status: number;
++  appCode?: string;
++  data?: unknown;
++}
++
++async function twoAccounts() {
++  const config = testConfig({ sseMaxLifetimeMs: 30 });
++  const app = testApp({ config, ...memoryStores(config) });
++
++  async function call(procedure: string, { input, account, token }: { input?: object; account?: string; token?: string }) {
++    const url = new URL(`${TRPC_ENDPOINT}/${procedure}`, 'http://bff');
++    if (account !== undefined) url.searchParams.set(ACCOUNT_PARAM, account);
++    const isQuery = ['task.changes', 'task.projects', 'auth.getCurrentUser'].includes(procedure);
++    if (isQuery && input) url.searchParams.set('input', JSON.stringify(input));
++    const response = await app.request(url.pathname + url.search, {
++      method: isQuery ? 'GET' : 'POST',
++      headers: {
++        'content-type': 'application/json',
++        [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND,
++        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
++      },
++      body: isQuery ? undefined : JSON.stringify(input ?? {}),
++    });
++    const { result, error } = (await response.json()) as {
++      result?: { data: unknown };
++      error?: { data: { appCode?: string } };
++    };
++    return { status: response.status, appCode: error?.data.appCode, data: result?.data } satisfies Answer;
++  }
++
++  const signUp = async (name: string) =>
++    (await call('auth.signup', { input: { email: `${name}@tooday.app`, password: 'tooday-pass-123', name } })).data as SignedIn;
++  const before = await signUp('before');
++  const now = await signUp('now');
++  const token = now.accessToken;
++  const titles = async () => {
++    const { data } = await call('task.changes', { input: { cursor: 0 }, token });
++    return (data as { tasks: { title: string }[] }).tasks.map(({ title }) => title);
++  };
++  const events = async (account?: string) => {
++    const query = account === undefined ? '' : `?${ACCOUNT_PARAM}=${account}`;
++    const response = await app.request(`${SYNC_EVENTS_PATH}${query}`, { headers: { authorization: `Bearer ${token}` } });
++    return { status: response.status, names: [...(await response.text()).matchAll(/^event: (.+)$/gm)].map(([, name]) => name) };
++  };
++  return { call, before, now, token, titles, events };
++}
++
++const REJECTED = { status: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED, data: undefined };
++
++describe('세션의 사용자와 다른 계정을 밝힌 요청 (T296)', () => {
++  it('업무를 저장하지 않고 거절한다', async () => {
++    const { call, before, token, titles } = await twoAccounts();
++    const account = accountTag(before.user.id);
++    expect(await call('task.create', { input: TASK, account, token })).toEqual(REJECTED);
++    expect(await titles()).toEqual([]);
++  });
++
++  it.each(['task.changes', 'task.projects'])('자료를 주지 않고 거절한다: %s', async (procedure) => {
++    const { call, before, token } = await twoAccounts();
++    const account = accountTag(before.user.id);
++    expect(await call(procedure, { input: { cursor: 0 }, account, token })).toEqual(REJECTED);
++  });
++
++  it('아무 계정도 모른다고 밝힌 것도 거절해, 모든 기기 로그아웃이 다른 계정에 닿지 않는다', async () => {
++    const { call, token } = await twoAccounts();
++    expect(await call('auth.logoutAll', { account: '', token })).toEqual(REJECTED);
++    expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 200 });
++  });
++
++  it('로그인이 끝난 요청에는 전처럼 401로 답한다', async () => {
++    const { call, before } = await twoAccounts();
++    expect(await call('task.projects', { account: accountTag(before.user.id) })).toMatchObject({
++      status: 401,
++      appCode: APP_ERROR_CODES.UNAUTHENTICATED,
++    });
++  });
++
++  it('이 브라우저의 로그아웃은 막지 않는다', async () => {
++    const { call, before, now, token } = await twoAccounts();
++    const input = { refreshToken: now.refreshToken };
++    expect(await call('auth.logout', { input, account: accountTag(before.user.id), token })).toMatchObject({ status: 200 });
++    expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 401 });
++  });
++
++  it('변경 신호 대신 계정이 바뀌었다는 신호만 보내고 닫는다', async () => {
++    const { before, events } = await twoAccounts();
++    expect(await events(accountTag(before.user.id))).toEqual({ status: 200, names: [SYNC_ACCOUNT_CHANGED_EVENT] });
++  });
++});
++
++describe('세션의 사용자를 밝혔거나 아무것도 밝히지 않은 요청 (T296)', () => {
++  it.each([
++    { name: '밝힘', accountOf: ({ user }: SignedIn) => accountTag(user.id) },
++    { name: '밝히지 않음(옛 웹, 네이티브)', accountOf: () => undefined },
++  ])('전처럼 처리한다: $name', async ({ accountOf }) => {
++    const { call, now, token, titles, events } = await twoAccounts();
++    const account = accountOf(now);
++    expect(await call('task.create', { input: TASK, account, token })).toMatchObject({ status: 200 });
++    expect(await titles()).toEqual([TASK.title]);
++    expect(await call('task.projects', { account, token })).toMatchObject({ status: 200, data: { projects: [] } });
++    expect(await events(account)).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
++    expect(await call('auth.logoutAll', { account, token })).toMatchObject({ status: 200 });
++  });
++});
+diff --git a/apps/bff/src/modules/auth/token.ts b/apps/bff/src/modules/auth/token.ts
+index 12b8b5e..81f80ee 100644
+--- a/apps/bff/src/modules/auth/token.ts
++++ b/apps/bff/src/modules/auth/token.ts
+@@ -1,3 +1,4 @@
++import { ACCOUNT_PARAM, accountTag } from '@tooday/shared';
+ import type { Context } from 'hono';
+ import { getCookie } from 'hono/cookie';
+ 
+@@ -17,3 +18,8 @@ export function extractAccessToken({ c, cookieName }: { c: Context; cookieName:
+   }
+   return readAuthCookie({ c, cookieName });
+ }
++
++export function isMeantForAnotherAccount({ c, userId }: { c: Context; userId: string }): boolean {
++  const meantFor = c.req.query(ACCOUNT_PARAM);
++  return meantFor !== undefined && meantFor !== accountTag(userId);
++}
+diff --git a/apps/bff/src/platform/errors.ts b/apps/bff/src/platform/errors.ts
+index 0d74f87..b32c387 100644
+--- a/apps/bff/src/platform/errors.ts
++++ b/apps/bff/src/platform/errors.ts
+@@ -18,6 +18,7 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
+   SERVER_BUSY: '요청이 몰려 잠시 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.',
+   PASSWORD_TOO_COMMON: '너무 흔하거나 추측하기 쉬운 비밀번호입니다.',
+   SYNC_CURSOR_EXPIRED: '동기화 기준이 만료되었습니다. 전체 데이터를 다시 받아 주세요.',
++  ACCOUNT_CHANGED: '다른 계정으로 로그인되어 있습니다.',
+ };
+ 
+ /** 도메인 에러 코드의 표준 사용자 메시지. 메시지 테이블을 노출하지 않고 코드로만 조회하게 한다. */
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index c505d34..3fa8e32 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -1,7 +1,8 @@
+-import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
++import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+ import type { Context } from 'hono';
+ import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
+ import type { AuthedEnv } from '#bff/modules/auth/middleware';
++import { isMeantForAnotherAccount } from '#bff/modules/auth/token';
+ import { getClientIp } from '#bff/platform/client-ip';
+ import type { BffConfig } from '#bff/platform/config';
+ import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
+@@ -34,6 +35,9 @@ export interface SyncEventsDeps {
+ export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
+   return async (c: Context<AuthedEnv>): Promise<Response> => {
+     const { userId, isSessionStillLive } = c.get('auth');
++    if (isMeantForAnotherAccount({ c, userId })) {
++      return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
++    }
+     const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
+     if ('fullScope' in taken) {
+       logSecurityEvent(logger, 'rate_limited', {
+diff --git a/apps/bff/src/trpc/context.ts b/apps/bff/src/trpc/context.ts
+index aef4173..137bdac 100644
+--- a/apps/bff/src/trpc/context.ts
++++ b/apps/bff/src/trpc/context.ts
+@@ -5,7 +5,7 @@ import type { Context as HonoContext } from 'hono';
+ import type { AccessTokenService } from '#bff/modules/auth/access-token';
+ import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
+ import { checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
+-import { extractAccessToken, readAuthCookie } from '#bff/modules/auth/token';
++import { extractAccessToken, isMeantForAnotherAccount, readAuthCookie } from '#bff/modules/auth/token';
+ import { getClientIp } from '#bff/platform/client-ip';
+ import type { BffConfig } from '#bff/platform/config';
+ import type { RateLimitRuleName } from '#bff/platform/config/limits';
+@@ -22,6 +22,7 @@ export type TrpcContext = {
+   /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
+   userId: string | null;
+   sessionUnverifiable: boolean;
++  accountChanged: boolean;
+   /**
+    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
+    * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
+@@ -87,6 +88,7 @@ export function createContextFactory({
+     return {
+       userId,
+       sessionUnverifiable: session.status === 'unverifiable',
++      accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
+       hasCredential: accessToken !== null || refreshToken !== null,
+       refreshToken,
+       setAuthCookies: (tokens) => {
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index 0c23547..cef585a 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -25,6 +25,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
+   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
+   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
+   [DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED]: 'PRECONDITION_FAILED',
++  [DOMAIN_ERROR_CODES.ACCOUNT_CHANGED]: 'CONFLICT',
+ } as const satisfies Record<DomainErrorCode, TRPCError['code']>;
+ 
+ /** DomainError를 tRPC 에러(HTTP 상태)로 변환하는 유일한 지점 */
+@@ -71,8 +72,9 @@ const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =
+   new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+ 
+ export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
+-  const { userId, readTurns } = ctx;
++  const { userId, accountChanged, readTurns } = ctx;
+   if (!userId) throw noLiveSessionError(ctx);
++  if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
+   const proceed = () => next({ ctx: { userId } });
+   return type === 'query' ? readTurns.run(userId, proceed) : proceed();
+ });
+diff --git a/packages/shared/src/errors.ts b/packages/shared/src/errors.ts
+index e8e0b2c..f563adc 100644
+--- a/packages/shared/src/errors.ts
++++ b/packages/shared/src/errors.ts
+@@ -15,6 +15,7 @@ export const APP_ERROR_CODES = {
+   SERVER_BUSY: 'SERVER_BUSY',
+   PASSWORD_TOO_COMMON: 'PASSWORD_TOO_COMMON',
+   SYNC_CURSOR_EXPIRED: 'SYNC_CURSOR_EXPIRED',
++  ACCOUNT_CHANGED: 'ACCOUNT_CHANGED',
+ } as const;
+ 
+ export type AppErrorCode = (typeof APP_ERROR_CODES)[keyof typeof APP_ERROR_CODES];
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 8eb4a92..70c8253 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -86,6 +86,7 @@ export {
+   projectListResponseSchema,
+   projectSchema,
+   projectSummarySchema,
++  SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
+   SYNC_CHANGES_LIMIT_MAX,
+   SYNC_CURSOR_MAX,
+@@ -112,4 +113,4 @@ export {
+ } from './task';
+ export { storableTextSchema } from './text';
+ export type { User } from './user';
+-export { userSchema } from './user';
++export { ACCOUNT_PARAM, accountTag, userSchema } from './user';
+diff --git a/packages/shared/src/task.ts b/packages/shared/src/task.ts
+index 42b99a9..85b7038 100644
+--- a/packages/shared/src/task.ts
++++ b/packages/shared/src/task.ts
+@@ -144,6 +144,7 @@ export const syncChangesResponseSchema = v.object({
+ export const SYNC_EVENTS_PATH = '/sync/events';
+ 
+ export const SYNC_CHANGE_EVENT = 'change';
++export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
+ 
+ /** 단건 조회·삭제 요청 — 태스크 id만 */
+ export const taskIdRequestSchema = v.object({
+diff --git a/packages/shared/src/user.test.ts b/packages/shared/src/user.test.ts
+new file mode 100644
+index 0000000..b195996
+--- /dev/null
++++ b/packages/shared/src/user.test.ts
+@@ -0,0 +1,8 @@
++import { expect, test } from 'bun:test';
++import { accountTag } from './user';
++
++test('계정 표시는 주소에 사용자 id를 드러내지 않고, 거의 같은 때 만든 계정도 가른다 (T296)', () => {
++  const [one, other] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
++  expect(accountTag(one)).toMatch(/^[0-9a-f]{8}$/);
++  expect(accountTag(one)).not.toBe(accountTag(other));
++});
+diff --git a/packages/shared/src/user.ts b/packages/shared/src/user.ts
+index c9b6575..5234182 100644
+--- a/packages/shared/src/user.ts
++++ b/packages/shared/src/user.ts
+@@ -6,4 +6,7 @@ export const userSchema = v.object({
+   name: v.string(),
+ });
+ 
++export const ACCOUNT_PARAM = 'account';
++export const accountTag = (userId: string): string => userId.slice(-8);
++
+ export type User = v.InferOutput<typeof userSchema>;

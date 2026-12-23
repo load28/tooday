@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -uo pipefail
+build() { (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }; rm -rf /tmp/web-$1; cp -r apps/web/.output /tmp/web-$1; }
+start() {
+  (cd ${BFF:-.}/apps/bff && NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_RATE_LIMIT_SIGNUP_IP=1000 BFF_ALLOWED_ORIGINS=http://$2:3000 exec bun src/index.ts > /tmp/bff.log 2>&1) &
+  (cd /tmp/web-$1 && PORT=3000 BFF_PUBLIC_URL=http://$3:3002 BFF_INTERNAL_URL=http://localhost:3002 exec node server/index.mjs > /tmp/web.log 2>&1) &
+  for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && curl -s -o /dev/null localhost:3000/login && break; sleep 0.5; done
+}
+stop() { pkill -f src/index.ts; pkill -f server/index.mjs; sleep 1; }
+round() { echo "=== $1 web=$2 api=$3"; start $1 $2 $3; timeout 170 bun tmp99/switch.ts http://$2:3000 http://$3:3002 || echo FAILED
+  echo "BFF가 받은 요청:"; grep '"message":"request"' /tmp/bff.log | jq -r '.method+" "+.path+" "+(.status|tostring)' | sort | uniq -c | sort -rn | head -40; stop; }
+commit() { git -c user.name=t -c user.email=t@t commit -qam "$1"; }
+checks() {
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -70; bun run lint:deps 2>&1 | grep -E "✘|error"
+  (cd packages/shared && bun test src 2>&1 | tail -5) & (cd apps/web && bunx vitest run 2>&1 | grep -E "FAIL|Tests |AssertionError|Error:|❯ src" | head -60) & wait
+  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
+}
+case $1 in
+src) cat node_modules/@trpc/client/package.json | jq .version; find -L node_modules/@trpc/client/dist -name '*.mjs' | xargs grep -ln "function getUrl" ; f=$(find -L node_modules/@trpc/client/dist -name '*.mjs' | xargs grep -ln "function getUrl" | head -1); grep -n "function getUrl" -A32 $f; grep -n "contentTypeHeader" -B4 -A8 $f | head -80; grep -n "maxAge" -B2 -A6 $(find -L node_modules/hono/dist/middleware/cors -name index.js | head -1); grep -rn "function tap" -A25 $(find -L node_modules/@trpc/server/dist -name '*.mjs' | xargs grep -ln "function tap(" | head -1) | head -40 ;;
+main) build main; round main localhost localhost; round main app.tooday.test api.tooday.test ;;
+new) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new localhost localhost; round new app.tooday.test api.tooday.test ;;
+skew) git worktree add -q /tmp/old HEAD; ln -s $PWD/node_modules /tmp/old/node_modules; for a in apps/bff packages/shared; do [ -d $a/node_modules ] && ln -s $PWD/$a/node_modules /tmp/old/$a/node_modules; done
+  build oldweb; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build newweb
+  echo "##### 새 웹 + 옛 BFF"; BFF=/tmp/old round newweb app.tooday.test api.tooday.test; echo "##### 옛 웹 + 새 BFF"; round oldweb app.tooday.test api.tooday.test ;;
+check296) git apply --index tmp99/T296.diff || exit 1; checks; ;;
+check297) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; checks; for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done ;;
+esac
+exit 0
