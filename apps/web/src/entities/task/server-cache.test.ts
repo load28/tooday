@@ -1379,6 +1379,15 @@ describe('동기화 커서 만료 (T052 C)', () => {
     expect(data.syncError.get()).toBeNull();
   });
 
+  it('초기 데이터의 범위에 프로젝트가 있어도 다시 맞출 때 한 번만 받는다 (T274)', async () => {
+    const remote = server();
+    const data = make(remote.transport, { initial: seed });
+    await data.preload(week);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    expect(vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope)).toEqual([{ kind: 'projects' }, week]);
+  });
+
   it('스냅샷에 없는 행이라도 받아 둔 범위 밖이면 건드리지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);

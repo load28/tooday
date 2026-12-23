@@ -60,7 +60,7 @@ def one(arg):
     subprocess.run(['cp', '-al', root, d], check=True)
     os.unlink(p); open(p, 'w').write(src.replace(old, new))
     code, out = sh(f'node_modules/.bin/vitest run --reporter=verbose {TESTS}', d)
-    cmp_code, _ = sh('bun test src/entities/task/compare.test.ts', d, {'RANDOM': '1500', 'LEN': '14', 'SEED': str(i % 2)})
+    cmp_code, _ = sh('bun test src/entities/task/compare.test.ts', d, {'ORDERS': '1500', 'LEN': '14', 'SEED': str(i % 2)})
     lines = [l.strip() for l in out.splitlines()]
     return name, code, cmp_code, [l for l in lines if l.startswith(('Tests', 'Test Files', '×', '✗', '시간'))]
 alive = []; bad = []
