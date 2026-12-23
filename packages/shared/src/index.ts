@@ -73,7 +73,6 @@ export type {
 export {
   createProjectRequestSchema,
   createTaskRequestSchema,
-  INSIGHT_KINDS,
   INSIGHT_PERIODS,
   insightSchema,
   isEntityId,

@@ -247,7 +247,6 @@ export const ko = defineMessages<MessageSchema>()({
         weakTime: {
           title: ({ bucket, rate }) => msg`${bucket} 일정 완료율이 ${rate}%예요`,
           action: ({ bestBucket }) => msg`중요한 일은 완료율이 가장 높은 시간대(${bestBucket})로 옮겨보세요`,
-          actionFallback: '중요한 일은 완료율이 더 높은 시간대로 옮겨보세요',
           detail: ({ rate }) => msg`전체 완료율 ${rate}%`,
         },
         weakWeekday: {

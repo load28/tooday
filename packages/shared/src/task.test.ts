@@ -3,6 +3,7 @@ import * as v from 'valibot';
 import {
   createProjectRequestSchema,
   createTaskRequestSchema,
+  insightSchema,
   isEntityId,
   PROJECT_NAME_MAX_LENGTH,
   projectDetailRequestSchema,
@@ -177,5 +178,31 @@ describe('델타 페이지 크기', () => {
     expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 0 })).toBe(false);
     expect(ok(syncChangesRequestSchema, { cursor: 0, limit: SYNC_CHANGES_LIMIT_MAX + 1 })).toBe(false);
     expect(ok(syncChangesRequestSchema, { cursor: 0, limit: 1.5 })).toBe(false);
+  });
+});
+
+describe('인사이트 진단의 params', () => {
+  const weakTime = { bucket: 'evening', rate: 0.2, overallRate: 0.6, bestBucket: 'morning' };
+  const diagnosis = (kind: string, params: object) => ({ kind, severity: 'warning', params });
+
+  it('종류마다 자기 params를 받는다', () => {
+    expect(ok(insightSchema, diagnosis('weakTime', weakTime))).toBe(true);
+    expect(ok(insightSchema, diagnosis('improving', { delta: 12 }))).toBe(true);
+  });
+
+  it('비율은 0과 1도 받는다', () => {
+    expect(ok(insightSchema, diagnosis('weakTime', { ...weakTime, rate: 0, overallRate: 1 }))).toBe(true);
+  });
+
+  it.each([
+    ['다른 종류의 params', 'improving', weakTime],
+    ['이름이 틀린 params', 'weakTime', { bucket: 'evening', rate: 0.2, overallRate: 0.6, best: 'morning' }],
+    ['모르는 시간대', 'weakTime', { ...weakTime, bucket: 'night' }],
+    ['숫자가 아닌 비율', 'weakTime', { ...weakTime, rate: '0.2' }],
+    ['1을 넘는 비율', 'weakTime', { ...weakTime, rate: 1.2 }],
+    ['0보다 작은 비율', 'weakTime', { ...weakTime, rate: -0.2 }],
+    ['모르는 종류', 'other', weakTime],
+  ])('거부한다: %s', (_name, kind, params) => {
+    expect(ok(insightSchema, diagnosis(kind, params))).toBe(false);
   });
 });

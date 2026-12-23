@@ -26,6 +26,8 @@
   `satisfies FileRouteTypes['to']`로 선언해 존재하지 않는 경로가 컴파일 에러가 된다.
 - **web ↔ bff 계약** (`packages/shared`): valibot 스키마를 한 곳에 두고 양쪽이
   `InferInput`으로 파생 타입을 쓴다. tRPC가 라우터 타입을 클라이언트까지 흘려보낸다.
+  종류마다 담는 값이 다르면 `v.variant`로 나눠 적는다. 인사이트 진단(`insightSchema`)은 `kind`를 가르면 `params`의
+  이름과 타입이 정해져, 어느 쪽이든 이름을 틀리면 컴파일 에러다. 타입이 같은 값끼리 바뀐 것은 테스트로 본다.
 - **DB 접근** (`apps/bff/src/platform/db/`): Kysely 타입드 SQL — 스키마 타입과
   어긋난 쿼리는 컴파일 에러다.
 - **CI 스크립트** (`scripts/`): `scripts/tsconfig.json`이 BFF와 같은 컴파일러 옵션으로 검사한다.
