@@ -3,9 +3,9 @@
  * 레이트 리밋(로그인·가입·리프레시·전역), 429 + Retry-After, 웹/네이티브 토큰 응답 분기,
  * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
  */
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp, SSE_LIMIT_RETRY_MS } from '#bff/app';
+import { createApp } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
@@ -31,6 +31,7 @@ import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 
 const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
@@ -554,6 +555,250 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     expect(sseConnections.count(user.id)).toBe(0);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
+  });
+
+  describe('구독과 두 자리의 짝 (T270)', () => {
+    const PING_INTERVAL_MS = 25_000;
+
+    function recordingStores({ acquire = async () => true }: { acquire?: () => Promise<boolean> } = {}) {
+      const calls: string[] = [];
+      const slotOwners = new Set<string>();
+      const record = (name: string, userId: string, slotId: string) => {
+        calls.push(name);
+        slotOwners.add(`${userId} ${slotId}`);
+      };
+      const sseSlots: SseSlotStore = {
+        acquire: async (userId, slotId) => {
+          record('acquire', userId, slotId);
+          return acquire();
+        },
+        renew: async (userId, slotId) => record('renew', userId, slotId),
+        release: async (userId, slotId) => record('release', userId, slotId),
+      };
+      const broker = new InMemorySyncBroker();
+      const sync: SyncBroker = {
+        subscribe: (userId, listener) => {
+          calls.push('subscribe');
+          const unsubscribe = broker.subscribe(userId, listener);
+          return () => {
+            calls.push('unsubscribe');
+            unsubscribe();
+          };
+        },
+        notify: (userId) => broker.notify(userId),
+      };
+      return { calls, slotOwners, sseSlots, sync };
+    }
+
+    async function settle(): Promise<void> {
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+    }
+
+    async function advance(ms: number): Promise<void> {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+
+    async function openStream(options: Parameters<typeof setup>[0]) {
+      const context = setup(options);
+      const { accessToken, refreshToken, user } = await nativeSignup(context.app);
+      const { body } = await sse(context.app, accessToken);
+      if (!body) throw new Error('SSE 본문이 없다');
+      const reader = body.getReader();
+      const received = { text: '', closed: false };
+      const readAll = async () => {
+        const decoder = new TextDecoder();
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          received.text += decoder.decode(chunk.value, { stream: true });
+        }
+        received.closed = true;
+      };
+      const reading = readAll();
+      await settle();
+      expect(received.text).toStartWith('event: change');
+      expect(context.sseConnections.count(user.id)).toBe(1);
+      return { ...context, accessToken, refreshToken, userId: user.id, reader, received, reading };
+    }
+
+    type OpenStream = Awaited<ReturnType<typeof openStream>>;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      ['클라이언트가 끊는다', {}, ({ reader }: OpenStream) => reader.cancel()],
+      ['최대 수명이 지난다', { sseMaxLifetimeMs: 1_000 }, () => advance(1_000)],
+      [
+        '서버가 사용자의 연결을 모두 끊는다',
+        {},
+        ({ sseConnections, userId }: OpenStream) => sseConnections.closeAllForUser(userId),
+      ],
+      [
+        '핑 차례에 세션이 폐기돼 있다',
+        {},
+        async ({ app, refreshToken }: OpenStream) => {
+          await app.request(path('auth.logout'), post({ refreshToken }, { headers: NATIVE }));
+          await advance(PING_INTERVAL_MS);
+        },
+      ],
+    ])('어떻게 끝나도 구독과 두 자리를 한 번씩만 놓는다: %s', async (_name, overrides, end) => {
+      const { calls, slotOwners, ...stores } = recordingStores();
+      const stream = await openStream({ ...stores, overrides });
+      await end(stream);
+      await settle();
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
+      expect(stream.sseConnections.count(stream.userId)).toBe(0);
+      expect(stream.received.closed).toBe(true);
+
+      await advance(PING_INTERVAL_MS);
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
+      expect(slotOwners.size).toBe(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('구독에 실패해도 두 자리를 한 번씩 놓는다', async () => {
+      const { calls, sseSlots } = recordingStores();
+      const sync: SyncBroker = {
+        subscribe: () => {
+          throw new Error('broker down');
+        },
+        notify: () => {},
+      };
+      const { app, sseConnections } = setup({ sseSlots, sync });
+      const { accessToken, user } = await nativeSignup(app);
+      expect(await (await sse(app, accessToken)).text()).toBe('');
+      expect(calls).toEqual(['acquire', 'release']);
+      expect(sseConnections.count(user.id)).toBe(0);
+    });
+
+    it('공유 자리 저장소가 없어도 서버가 끊으면 구독과 이 인스턴스의 자리를 놓고 스트림을 닫는다', async () => {
+      const { calls, sync } = recordingStores();
+      const { sseConnections, userId, received } = await openStream({ sync });
+      expect(sseConnections.closeAllForUser(userId)).toBe(1);
+      await settle();
+      expect(received.closed).toBe(true);
+      expect(calls).toEqual(['subscribe', 'unsubscribe']);
+      expect(sseConnections.count(userId)).toBe(0);
+    });
+
+    it('핑마다 공유 자리를 연장하고, 연장과 반납이 실패해도 스트림은 이어지고 닫힌다', async () => {
+      const { calls, slotOwners, sseSlots, sync } = recordingStores();
+      const failing: SseSlotStore = {
+        ...sseSlots,
+        renew: async (userId, slotId) => {
+          await sseSlots.renew(userId, slotId);
+          throw new Error('slots down');
+        },
+        release: async (userId, slotId) => {
+          await sseSlots.release(userId, slotId);
+          throw new Error('slots down');
+        },
+      };
+      const { received, sseConnections, userId } = await openStream({ sseSlots: failing, sync });
+      const pings = () => received.text.split('event: ping\n').length - 1;
+      await advance(PING_INTERVAL_MS - 1);
+      expect(pings()).toBe(0);
+      await advance(1);
+      expect(pings()).toBe(1);
+      await advance(PING_INTERVAL_MS);
+      expect(pings()).toBe(2);
+      sseConnections.closeAllForUser(userId);
+      await settle();
+      expect(received.closed).toBe(true);
+      expect(calls).toEqual(['acquire', 'subscribe', 'renew', 'renew', 'unsubscribe', 'release']);
+      expect(slotOwners.size).toBe(1);
+    });
+
+    it('핑 차례에 세션을 확인하는 사이 끊기면, 이미 놓은 공유 자리를 연장하지 않는다', async () => {
+      const { calls, ...stores } = recordingStores();
+      const { reader } = await openStream(stores);
+      jest.advanceTimersByTime(PING_INTERVAL_MS);
+      await Promise.resolve();
+      await reader.cancel();
+      await settle();
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
+    });
+
+    it('그 사용자의 변경 신호만 스트림으로 흘린다', async () => {
+      const { sync } = recordingStores();
+      const { received, reader, userId } = await openStream({ sync });
+      const opened = received.text;
+      sync.notify('someone-else');
+      await settle();
+      expect(received.text).toBe(opened);
+      sync.notify(userId);
+      await settle();
+      expect(received.text).toBe(`${opened}event: change\ndata: \n\n`);
+      await reader.cancel();
+    });
+
+    it('공유 자리를 확인하지 못하고 연 연결은 그 자리를 연장하지도 놓지도 않고, 서버가 끊으면 바로 닫힌다', async () => {
+      const { calls, ...stores } = recordingStores({ acquire: () => Promise.reject(new Error('slots down')) });
+      const { received, sseConnections, userId } = await openStream(stores);
+      await advance(PING_INTERVAL_MS);
+      expect(received.text).toContain('event: ping');
+      expect(sseConnections.closeAllForUser(userId)).toBe(1);
+      await settle();
+      expect(received.closed).toBe(true);
+      await advance(PING_INTERVAL_MS);
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe']);
+      expect(sseConnections.count(userId)).toBe(0);
+    });
+
+    it('공유 자리를 기다리는 사이 서버가 연결을 모두 끊으면, 스트림을 바로 닫고 두 자리를 놓는다', async () => {
+      const asked = Promise.withResolvers<void>();
+      const slot = Promise.withResolvers<boolean>();
+      const { calls, ...stores } = recordingStores({
+        acquire: () => {
+          asked.resolve();
+          return slot.promise;
+        },
+      });
+      const { app, sseConnections } = setup(stores);
+      const { accessToken, user } = await nativeSignup(app);
+      const opening = sse(app, accessToken);
+      await asked.promise;
+      expect(sseConnections.closeAllForUser(user.id)).toBe(1);
+      slot.resolve(true);
+      expect(await (await opening).text()).toBe('');
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
+      expect(sseConnections.count(user.id)).toBe(0);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('이 인스턴스의 상한에 걸리면 공유 자리를 묻지 않고, 어느 상한인지와 누구인지를 남긴다', async () => {
+      const { calls, ...stores } = recordingStores();
+      const { app, accessToken, userId, lines, reader } = await openStream({
+        ...stores,
+        overrides: { sseMaxConnectionsPerUser: 1 },
+      });
+      const over = await app.request(SYNC_EVENTS_PATH, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'X-Forwarded-For': '7.7.7.7', 'X-Request-Id': 'sse-over-limit-1' },
+      });
+      expect(await over.text()).toBe('retry: 30000\n\n');
+      expect(calls).toEqual(['acquire', 'subscribe']);
+      expect(lines.filter((line) => line.message === 'rate_limited')).toEqual([
+        {
+          level: 'warn',
+          message: 'rate_limited',
+          fields: {
+            category: 'security',
+            ip: '7.7.7.7',
+            requestId: 'sse-over-limit-1',
+            userId,
+            rule: 'sseConnections',
+            path: SYNC_EVENTS_PATH,
+            scope: 'instance',
+          },
+        },
+      ]);
+      await reader.cancel();
+    });
   });
 });
 

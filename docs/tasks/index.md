@@ -288,4 +288,5 @@
 | T265 | [앱 DB 계정마다 연결 한도를 건다](T265-app-login-connection-limit.md) | 높음 | ✅ 완료 |
 | T266 | [세션 무효화 시각을 읽지 못해도 갱신 토큰을 잃지 않는다](T266-read-cutoff-before-rotating.md) | 높음 | ✅ 완료 |
 | T267 | [답을 잃은 갱신을 다시 보내면 세션이 이어진다](T267-refresh-key.md) | 높음 | ✅ 완료 |
+| T270 | [BFF의 SSE 처리를 `app.ts`에서 떼고, 연결의 두 자리를 한 번에 잡고 놓는다](T270-sync-events-module.md) | 중간 | ✅ 완료 |
 | T271 | [Redis 구독 테스트는 약속하지 않은 로그 순서를 요구하지 않는다](T271-redis-recovery-log-order.md) | 높음 | ✅ 완료 |
