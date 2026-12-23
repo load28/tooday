@@ -19,7 +19,7 @@ import type {
   TombstonePruner,
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';

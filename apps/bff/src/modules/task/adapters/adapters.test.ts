@@ -8,7 +8,7 @@ import {
 } from '#bff/modules/task/adapters/memory';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config';
+import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config/limits';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DomainError } from '#bff/platform/errors';
 

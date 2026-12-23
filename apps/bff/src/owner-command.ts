@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely';
 import * as v from 'valibot';
-import { loadAppLogin, loadDatabaseUrl } from '#bff/platform/config';
+import { loadAppLogin, loadDatabaseUrl } from '#bff/platform/config/database';
 import { APP_LOGINS, type AppLoginName } from '#bff/platform/db/app-login-accounts';
 import { blockAppLogin, dropAppLogin } from '#bff/platform/db/close-app-login';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
