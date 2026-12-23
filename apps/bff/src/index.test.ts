@@ -41,6 +41,13 @@ async function runIndexUntilLogged(message: string, env: Record<string, string>)
   return output;
 }
 
+async function countedByRetentionAlarm() {
+  const alarms = await Bun.file(`${import.meta.dir}/../../../deploy/terraform/alarms.tf`).text();
+  const [, field, value] = /"audit_retention_finished" \{[^}]*pattern\s+= "\{ \$\.(\w+) = \\"(\w+)\\" \}"/.exec(alarms) ?? [];
+  if (!field || !value) throw new Error('alarms.tf에서 audit_retention_finished가 세는 줄의 필드와 값을 읽지 못했다');
+  return { field, value };
+}
+
 describe('BFF 진입점 — 기동 중 DB에 닿지 않을 때', () => {
   it('process_fatal_error 한 줄(JSON)만 남기고 1로 끝난다', async () => {
     const { exitCode, records } = await runIndex({
@@ -124,5 +131,18 @@ describe('BFF 진입점 — 주기 작업', () => {
 
     expect(output).toContain('"message":"audit_events_pruned"');
     expect(await storedAuditEvents()).toEqual([]);
+  }, 60_000);
+
+  it('지울 감사 기록이 없어도, 끝나면 Terraform의 경보가 세는 줄을 남긴다', async () => {
+    await testDatabase();
+    const { field, value } = await countedByRetentionAlarm();
+
+    const output = await runIndexUntilLogged(value, { BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl });
+
+    const records = output
+      .split('\n')
+      .slice(0, -1)
+      .map((line) => JSON.parse(line));
+    expect(records.filter((record) => record[field] === value)).toEqual([expect.objectContaining({ deleted: 0 })]);
   }, 60_000);
 });

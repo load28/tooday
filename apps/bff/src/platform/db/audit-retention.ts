@@ -31,14 +31,14 @@ export function startAuditRetention({
   batchSize = BATCH_SIZE,
   maxBatches = MAX_BATCHES_PER_RUN,
 }: StartAuditRetentionOptions): PeriodicJob {
-  const pruneInBatches = async (): Promise<number> => {
-    let total = 0;
+  const pruneInBatches = async (): Promise<{ deleted: number; finished: boolean }> => {
+    let deleted = 0;
     for (let batch = 0; batch < maxBatches; batch += 1) {
-      const deleted = await pruneBatch(db, batchSize);
-      total += deleted;
-      if (deleted < batchSize) break;
+      const deletedInBatch = await pruneBatch(db, batchSize);
+      deleted += deletedInBatch;
+      if (deletedInBatch < batchSize) return { deleted, finished: true };
     }
-    return total;
+    return { deleted, finished: false };
   };
   return startPeriodicJob({
     name: 'audit-retention',
@@ -47,8 +47,8 @@ export function startAuditRetention({
     failureEvent: 'audit_events_prune_failed',
     runJob,
     work: async () => {
-      const deleted = await pruneInBatches();
-      if (deleted > 0) logger.info('audit_events_pruned', { deleted });
+      const { deleted, finished } = await pruneInBatches();
+      logger.info(finished ? 'audit_events_pruned' : 'audit_events_prune_unfinished', { deleted });
     },
   });
 }
