@@ -56,8 +56,7 @@ const webPod = (container: Fields = {}, podSpec: Fields = {}) => ({
   containers: [{ name: 'web', envFrom: [configRef('web-config-abc')], ...container }],
   ...podSpec,
 });
-const webDeployment = (podSpec: Fields = webPod()) =>
-  workload('apps/v1', 'Deployment', 'web', { [nameLabel]: 'web' }, podSpec);
+const webDeployment = (podSpec: Fields = webPod()) => workload('apps/v1', 'Deployment', 'web', { [nameLabel]: 'web' }, podSpec);
 
 const jobs = {
   podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff-migrate', 'bff-owner-command'] }] },
@@ -211,7 +210,10 @@ describe('길이 더 열리면 실패한다', () => {
     ['빈 목적지', { to: [{}], ports: [{ port: 5432 }] }, 'Pod 전부:5432/TCP'],
     [
       '목적지의 matchExpressions',
-      { to: [{ podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff', 'web'] }] } }], ports: [{ port: 3002 }] },
+      {
+        to: [{ podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff', 'web'] }] } }],
+        ports: [{ port: 3002 }],
+      },
       'Pod app.kubernetes.io/name in (bff|web):3002/TCP',
     ],
     [
@@ -250,7 +252,10 @@ describe('길이 더 열리면 실패한다', () => {
   });
 
   test.each<[string, Fields]>([
-    ['쿠버네티스가 Deployment의 Pod에 붙이는 이름표', { matchExpressions: [{ key: 'pod-template-hash', operator: 'In', values: ['abc'] }] }],
+    [
+      '쿠버네티스가 Deployment의 Pod에 붙이는 이름표',
+      { matchExpressions: [{ key: 'pod-template-hash', operator: 'In', values: ['abc'] }] },
+    ],
     ['쿠버네티스가 Job의 Pod에 붙이는 이름표', { matchLabels: { 'job-name': 'bff-migrate' } }],
     ['둘 가운데 하나만 맞는 이름표', { matchLabels: { [nameLabel]: 'web', 'pod-template-hash': 'abc' } }],
     ['틀린 이름표', { matchLabels: { [nameLabel]: 'wbe' } }],
@@ -269,7 +274,9 @@ describe('길이 더 열리면 실패한다', () => {
   });
 
   test.each([true, 'yes'])('hostNetwork가 %p이다', (hostNetwork) => {
-    expect(run({ web: webDeployment(webPod({}, { hostNetwork })) })).toEqual(failed(differs(web, ['노드의 네트워크(규칙이 걸리지 않을 수 있다)'])));
+    expect(run({ web: webDeployment(webPod({}, { hostNetwork })) })).toEqual(
+      failed(differs(web, ['노드의 네트워크(규칙이 걸리지 않을 수 있다)'])),
+    );
   });
 });
 
@@ -298,9 +305,7 @@ describe('워크로드가 표와 다르면 실패한다', () => {
   });
 
   test('표에 적은 워크로드가 없다', () => {
-    expect(run({ web: undefined })).toEqual(
-      failed(`${web}: 표에 적은 워크로드가 없다`, unused('tooday/web-egress')),
-    );
+    expect(run({ web: undefined })).toEqual(failed(`${web}: 표에 적은 워크로드가 없다`, unused('tooday/web-egress')));
     expect(run({}, [])).toEqual(failed(`${owner}: 표에 적은 워크로드가 없다`));
   });
 });
@@ -477,7 +482,9 @@ describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
   test('웹이 주소를 받지 못한다', () => {
     expect(run({ webConfig: undefined })).toEqual(places(0));
     expect(run({ web: webDeployment(webPod({ envFrom: [] })) })).toEqual(places(0));
-    expect(run({ web: webDeployment(webPod({ envFrom: [{ ...configRef('web-config-abc'), prefix: 'X_' }] })) })).toEqual(places(0));
+    expect(run({ web: webDeployment(webPod({ envFrom: [{ ...configRef('web-config-abc'), prefix: 'X_' }] })) })).toEqual(
+      places(0),
+    );
   });
 
   test('웹이 주소를 두 곳에서 받는다', () => {
