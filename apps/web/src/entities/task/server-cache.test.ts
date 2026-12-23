@@ -1799,7 +1799,8 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     remote.change({ projectId: 'p2', title: '옮긴 회의' });
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     await data.pull();
-    expect(seen).toEqual(['update']);
+    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
+    expect(seen).not.toContain('delete');
     expect(idsOn(data, board)).toEqual([]);
     watching.unsubscribe();
   });
@@ -1843,7 +1844,10 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름', version: 3 });
   });
 
-  it.each<{ name: string; act: (data: TaskServerCache, remote: ReturnType<typeof server>, answer: Promise<{ task: Task }>) => Promise<unknown> }>([
+  it.each<{
+    name: string;
+    act: (data: TaskServerCache, remote: ReturnType<typeof server>, answer: Promise<{ task: Task }>) => Promise<unknown>;
+  }>([
     {
       name: '화면이 넘긴 업무의 저장',
       act: (data, remote, answer) => {

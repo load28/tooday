@@ -22,7 +22,7 @@ const OPS = ['open', 'move1', 'far1', 'del1', 'move2', 'del2', 'known1', 'known2
 type Op = (typeof OPS)[number];
 type Start = 'plain' | 'missed' | 'ssr';
 
-async function walk(start: Start, path: readonly Op[], trace = false) {
+async function walk(start: Start, path: readonly Op[], trace = false, skip = false) {
   vi.setSystemTime(1_790_000_000_000);
   const s = { seq: 5, pruned: 0 };
   const rows = new Map<string, { task: Task; seq: number; dead: boolean }>([
@@ -132,7 +132,7 @@ async function walk(start: Start, path: readonly Op[], trace = false) {
   look('처음');
   let applied = 0;
   for (const op of path) {
-    if (!steps[op]()) break;
+    if (!steps[op]()) { if (skip) { applied += 1; continue; } break; }
     used.add(op); applied += 1;
     await flush(); await flush();
     if (trace) out(`${op} calls=${calls.map((c) => c.kind + (c.served ? '*' : '')).join()} W=${[...data.taskView(W).values()].map((t) => `${t.id}v${t.version}`)} B=${subs.has(scopeKey(B)) ? [...data.taskView(B).values()].map((t) => `${t.id}v${t.version}`) : '-'}`);
@@ -165,7 +165,21 @@ it('전수', async () => {
   const started = hr();
   const budget = BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n;
   if (process.env.PATHS) {
-    for (const one of process.env.PATHS.split(' ')) { const [start, ops] = one.split(':'); out(`== ${one}`); out(JSON.stringify(await walk(start as Start, (ops ?? '').split(',') as Op[], true))); }
+    for (const one of process.env.PATHS.split(' ')) { const [start, ops] = one.split(':'); out(`== ${one}`); out(JSON.stringify(await walk(start as Start, (ops ?? '').split(',') as Op[], true, true))); }
+    return;
+  }
+  if (process.env.RAND) {
+    let a = Number(process.env.RAND) >>> 0;
+    const r = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const total: Record<string, number> = { n: 0 }; const eg: Record<string, string[]> = {};
+    while (hr() - started < budget) {
+      const start = (['plain', 'missed', 'ssr'] as const)[Math.floor(r() * 3)] as Start;
+      const path = Array.from({ length: 8 + Math.floor(r() * 17) }, () => OPS[Math.floor(r() * OPS.length)] as Op);
+      const { bad } = await walk(start, path, false, true);
+      total.n = (total.n ?? 0) + 1;
+      for (const kind of bad) { total[kind] = (total[kind] ?? 0) + 1; eg[kind] ??= []; if ((eg[kind]?.length ?? 0) < 6) eg[kind]?.push(`${start}:${path.join()}`); }
+    }
+    out(`긴 무작위 ${JSON.stringify(total)} ${JSON.stringify(eg)}`);
     return;
   }
   const [part = 0, parts = 1] = (process.env.PART ?? '0/1').split('/').map(Number);
