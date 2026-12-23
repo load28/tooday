@@ -2,7 +2,7 @@ import { DOMAIN_ERROR_CODES, findDomainError } from '#bff/platform/errors';
 import type { ResponseMetaInput } from '#bff/trpc/cache';
 import { trpcResponseMeta } from '#bff/trpc/cache';
 
-/** SERVER_BUSY(503)의 Retry-After(초) — argon2 대기열은 수백 ms 단위로(T052 C), 한 사용자의 쓰기 줄은 수십 ms 단위로(T284) 빠진다 */
+/** SERVER_BUSY(503)의 Retry-After(초) — argon2 대기열은 수백 ms 단위로(T052 C), 한 사용자의 쓰기·조회 차례는 수십 ms 단위로(T284·T289) 빠진다 */
 export const SERVER_BUSY_RETRY_AFTER_SECONDS = 1;
 
 /**
