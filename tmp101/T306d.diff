@@ -192,7 +192,7 @@ index a15fcd3..511ac38 100644
        expireLater(entry);
      });
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index dabee92..f8d0510 100644
+index c337332..0998857 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
@@ -231,7 +231,7 @@ index dabee92..f8d0510 100644
      });
  
      it('다시 여는 중에 세션이 끝나면 거절하고 더 요청하지 않는다', async () => {
-@@ -2094,6 +2074,187 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -2096,6 +2076,187 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
    });
  });
  
@@ -420,7 +420,7 @@ index dabee92..f8d0510 100644
    it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
      const remote = server();
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 37d44b6..78f690c 100644
+index d93dc7e..2429e62 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
 @@ -22,6 +22,7 @@ import { openCollection } from '@/entities/task/open-collection';
@@ -492,10 +492,10 @@ index 37d44b6..78f690c 100644
    }
  
    function releaseSource() {
-@@ -173,38 +164,43 @@ export function createTaskServerCache(
+@@ -172,39 +163,45 @@ export function createTaskServerCache(
+   }
  
    async function readChangePage(): Promise<{ hasMore: boolean }> {
-     await recheckOvertaken();
 -    let delta: SyncChangesResponse;
 -    try {
 -      delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
@@ -511,7 +511,6 @@ index 37d44b6..78f690c 100644
 -    await applyProjectChanges(delta.projects);
 -    // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
 -    cursor = delta.cursor;
--    return { hasMore: delta.hasMore };
 +    let hasMore = true;
 +    const caughtUp = await cursor.advance(async (from) => {
 +      let delta: SyncChangesResponse;
@@ -530,7 +529,10 @@ index 37d44b6..78f690c 100644
 +      hasMore = delta.hasMore;
 +      return delta.cursor;
 +    });
-+    return { hasMore: hasMore || !caughtUp };
++    if (hasMore || !caughtUp) return { hasMore: true };
+     await recheckOvertaken();
+-    return { hasMore: delta.hasMore };
++    return { hasMore: false };
    }
  
    /**
@@ -558,7 +560,7 @@ index 37d44b6..78f690c 100644
    }
  
    async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
-@@ -213,17 +209,19 @@ export function createTaskServerCache(
+@@ -213,17 +210,19 @@ export function createTaskServerCache(
      return snapshot;
    }
  
@@ -583,7 +585,7 @@ index 37d44b6..78f690c 100644
    }
  
    function prune() {
-@@ -278,7 +276,7 @@ export function createTaskServerCache(
+@@ -278,7 +277,7 @@ export function createTaskServerCache(
            let active = true;
            projectRows.attach(
              params,
@@ -592,7 +594,7 @@ index 37d44b6..78f690c 100644
            );
            sourceCount++;
            if (projectSeed) {
-@@ -286,12 +284,12 @@ export function createTaskServerCache(
+@@ -286,12 +285,12 @@ export function createTaskServerCache(
              params.markReady();
              connect();
            } else {
@@ -607,7 +609,7 @@ index 37d44b6..78f690c 100644
                if (active) params.fail(error);
              });
            }
-@@ -405,7 +403,7 @@ export function createTaskServerCache(
+@@ -405,7 +404,7 @@ export function createTaskServerCache(
      dehydrate(): TaskHydration {
        return {
          userId,
@@ -696,10 +698,10 @@ index 0000000..c973d6c
 +  };
 +}
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index d1ac297..648745a 100644
+index a6d64c0..0ed573d 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
-@@ -76,6 +76,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+@@ -78,6 +78,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
    모든 액션이 낙관적일 필요는 없다.
  - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
    건너뛰지 않도록 커서는 `task.changes` 전체 적용 후에만 전진시킨다.
