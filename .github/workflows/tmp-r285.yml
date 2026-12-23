@@ -19,15 +19,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp-r285/run.sh
-  mutate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: rm apps/web/src/entities/task/tmpr285.test.ts apps/web/src/features/insights/tmpr285.test.tsx
-      - run: python3 tmp-r285/mutate.py
+      - run: bash tmp-r285/run2.sh

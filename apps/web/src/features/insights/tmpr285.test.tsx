@@ -55,7 +55,7 @@ async function open(healthy = true) {
     },
   } as unknown as TaskTransport;
   const cache = createTaskServerCache('u1', transport, { realtime: false });
-  render(
+  const ui = (
     <I18nProvider value={{ locale: 'ko', dictionary: getDictionary('ko') }}>
       <TaskServerCacheProvider cache={cache}>
         <InsightsScreenStoreProvider>
@@ -64,11 +64,12 @@ async function open(healthy = true) {
           </Suspense>
         </InsightsScreenStoreProvider>
       </TaskServerCacheProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+  render(ui);
   await step(50);
   await step(50);
-  return { cache, server, update, row: () => row };
+  return { cache, server, update, ui, row: () => row };
 }
 const button = (name: RegExp) => screen.queryByRole('button', { name }) as HTMLButtonElement | null;
 const move = () => button(/오늘로/);
@@ -76,26 +77,26 @@ const done = () => button(/^완료로 표시$/);
 const state = () =>
   `alert=${screen.queryByRole('alert') !== null} move=${move() ? (move()?.disabled ? 'locked' : 'OPEN') : 'none'} done=${done() ? (done()?.disabled ? 'locked' : 'OPEN') : 'none'}`;
 
-for (const [away, set] of [
-  ['hidden', (here: boolean) => focusManager.setFocused(here)],
-  ['offline', (here: boolean) => onlineManager.setOnline(here)],
-] as const) {
-  it(`row lock after ${away}`, async () => {
-    const { cache, server, update, row } = await open();
-    const log = (at: string) => console.log(`RESULT lock/${away} ${at}: ${state()} reads=${server.reads} server=${row().status},${row().date}`);
-    log('loaded');
+for (const kind of ['leave and return', 'period switch'] as const) {
+  it(kind, async () => {
+    const { cache, server, update, ui, row } = await open();
+    const log = (at: string) => console.log(`RESULT ${kind} ${at}: ${state()} reads=${server.reads} server=${row().status},${row().date}`);
     server.healthy = false;
-    const button1 = done();
-    if (button1) fireEvent.click(button1);
+    fireEvent.click(done() as HTMLButtonElement);
     await step(100);
     log('completed, insights 503');
-    await step(20_000);
-    log('+20s');
-    act(() => set(false));
-    await step(40_000);
-    log('away 40s');
-    act(() => set(true));
-    await step(100);
+    if (kind === 'leave and return') {
+      cleanup();
+      await step(1000);
+      render(ui);
+      await step(100);
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: '7일' }));
+      await step(1000);
+      log('7 days');
+      fireEvent.click(screen.getByRole('button', { name: '28일' }));
+      await step(100);
+    }
     log('back, still 503');
     await step(30_000);
     log('back +30s, still 503');
@@ -103,34 +104,11 @@ for (const [away, set] of [
     if (again && !again.disabled) {
       fireEvent.click(again);
       await step(100);
-      log('pressed the other button');
     }
-    console.log(`RESULT lock/${away} writes=${JSON.stringify(update.mock.calls.map(([input]) => input.patch))}`);
-    server.healthy = true;
-    await step(31_000);
-    log('server back +31s');
+    console.log(`RESULT ${kind} writes=${JSON.stringify(update.mock.calls.map(([input]) => input.patch))} server=${row().status},${row().date}`);
     await cache.dispose();
+    console.log(`RESULT ${kind} timers after dispose ${vi.getTimerCount()}`);
+    await step(30_001);
+    console.log(`RESULT ${kind} timers 30s later ${vi.getTimerCount()} reads=${server.reads}`);
   });
 }
-
-it('html', async () => {
-  const { cache, server } = await open();
-  const before = document.body.innerHTML;
-  server.healthy = false;
-  await act(async () => cache.insights.invalidate());
-  await step(60_000);
-  console.log('RESULT html same while retrying:', document.body.innerHTML === before, 'reads', server.reads, state());
-  await cache.dispose();
-});
-it('first read', async () => {
-  const { cache, server } = await open(false);
-  const text = document.body.textContent;
-  await step(5 * 60_000);
-  console.log('RESULT first read: reads', server.reads, state(), text);
-  server.healthy = true;
-  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-  await step(100);
-  console.log('RESULT first read: pressed retry', server.reads, state());
-  expect(true).toBe(true);
-  await cache.dispose();
-});
