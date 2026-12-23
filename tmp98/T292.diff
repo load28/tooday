@@ -298,7 +298,7 @@ new file mode 100644
 index 0000000..8f9e5e5
 --- /dev/null
 +++ b/scripts/signed-in-screens.test.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,117 @@
 +import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 +import { join } from 'node:path';
 +import { openChrome, waitFor } from './chrome.ts';
@@ -314,7 +314,12 @@ index 0000000..8f9e5e5
 +}
 +
 +beforeAll(async () => {
-+  const build = Bun.spawn(['bun', 'run', 'build'], { cwd: join(repo, 'apps/web'), stdout: 'ignore', stderr: 'inherit' });
++  const build = Bun.spawn(['bun', 'run', 'build'], {
++    cwd: join(repo, 'apps/web'),
++    env: { ...process.env, NODE_ENV: 'production' },
++    stdout: 'ignore',
++    stderr: 'inherit',
++  });
 +  expect(await build.exited).toBe(0);
 +}, 120_000);
 +

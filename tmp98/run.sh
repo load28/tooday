@@ -12,8 +12,8 @@ case $1 in
 old) build old; round old localhost localhost 900000 time; round old app.tooday.test api.tooday.test 900000 time ;;
 new) git apply tmp98/T292.diff || exit 1; build new; round new localhost localhost 900000 time; round new app.tooday.test api.tooday.test 900000 ;;
 check) git apply tmp98/T292.diff || exit 1
-  bun run typecheck 2>&1 | grep -E "error|Tasks:"; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests|❯ src|Error" | head -40); bunx biome check . 2>&1 | tail -30; bun run lint:deps 2>&1 | grep -E "✘|error|no dep"; bun test ./scripts/ci/pr-check-steps.test.ts 2>&1 | tail -5
-  for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | tail -40; done
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; (cd apps/web; bunx vitest run 2>&1 | grep -E "FAIL|Tests|❯ src|Error" | head -40); bunx biome check apps packages scripts 2>&1 | tail -30; bun run lint:deps 2>&1 | grep -E "✘|error|no dep"; bun test ./scripts/ci/pr-check-steps.test.ts 2>&1 | tail -5
+  for i in 1 2 3; do bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -vE '^    at ' | tail -45; done
   python3 tmp98/mut292.py ;;
 esac
 exit 0
