@@ -9,7 +9,11 @@ const CASES: { insight: Insight; text: InsightText }[] = [
     text: { title: '지난 일정 6개가 끝나지 않았어요', action: '아래 목록에서 오늘로 옮기거나 완료 처리하세요' },
   },
   {
-    insight: { kind: 'overload', severity: 'warning', params: { thresholdHours: 8, overloadRate: 0.31, normalRate: 0.72, days: 3 } },
+    insight: {
+      kind: 'overload',
+      severity: 'warning',
+      params: { thresholdHours: 8, overloadRate: 0.31, normalRate: 0.72, days: 3 },
+    },
     text: {
       title: '하루 8시간 넘게 잡은 날은 완료율이 31%로 떨어져요',
       action: '하루 계획을 8시간 이하로 줄여보세요',
