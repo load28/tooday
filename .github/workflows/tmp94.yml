@@ -9,6 +9,10 @@ defaults:
     shell: bash
 jobs:
   run:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['0', '1', '2', '3', '4', '5', rest]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -40,4 +44,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp94/run.sh
+      - run: bash tmp94/run.sh ${{ matrix.part }}

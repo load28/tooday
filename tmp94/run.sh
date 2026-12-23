@@ -1,6 +1,6 @@
 set -uo pipefail
 git fetch -q origin main
-python3 tmp94/mutations.py
+if [ "$1" != rest ]; then PART=$1 python3 tmp94/mutations.py; exit; fi
 mkdir -p apps/bff/src/old94
 git show origin/main:apps/bff/src/modules/auth/refresh-token-sweeper.ts > apps/bff/src/old94/refresh-token-sweeper.ts
 cp tmp94/token.test.ts apps/bff/src/old94/token.test.ts

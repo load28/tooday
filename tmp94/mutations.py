@@ -32,4 +32,4 @@ items=[
 ('DB 삭제 표식 업무가 1,000행까지만',S,"        order by deleted_at\n        limit ${limit}","        order by deleted_at\n        limit ${Math.min(limit, 1000)}"),
 ('DB 토큰이 1,000행까지만',U,"        limit ${limit}\n        for update skip locked","        limit ${Math.min(limit, 1000)}\n        for update skip locked"),
 ]
-run(os.getcwd(),items,'cd apps/bff && NO_COLOR=1 bun test src/platform/delete-in-batches.test.ts src/modules/auth/refresh-token-sweeper.test.ts src/modules/task/tombstone-sweeper.test.ts src/platform/db/audit-retention.test.ts src/modules/task/adapters/tombstone.test.ts src/platform/db/migrations.test.ts src/resource-protection.test.ts src/modules/auth/adapters',workers=1)
+run(os.getcwd(),items[int(os.environ['PART'])::6],'cd apps/bff && NO_COLOR=1 bun test src/platform/delete-in-batches.test.ts src/modules/auth/refresh-token-sweeper.test.ts src/modules/task/tombstone-sweeper.test.ts src/platform/db/audit-retention.test.ts src/modules/task/adapters/tombstone.test.ts src/platform/db/migrations.test.ts src/resource-protection.test.ts src/modules/auth/adapters',workers=1)
