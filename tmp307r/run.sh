@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 T=$PWD/tmp307r
-if [ "$1" = mut ]; then python3 "$T/mut.py"; exit 0; fi
+case "$1" in mut?) python3 "$T/mut.py" "${1#mut}"; exit 0 ;; esac
 tree=$PWD
 if [ "$1" = main ]; then git fetch -q --depth=1 origin 361ce8bd8b8b388114268d0f96e7267ab0c9c6a7; git worktree add -q /tmp/tree FETCH_HEAD; cd /tmp/tree; git log -1 --oneline; bun install --frozen-lockfile > /dev/null 2>&1; fi
 mkdir -p apps/bff/src/tmp307r && cp "$T/matrix.ts" "$T/race.ts" apps/bff/src/tmp307r/
