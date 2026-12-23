@@ -28,8 +28,8 @@ items=[
 ('명령: 답의 id가 다르면 성공으로 안 봄(대조)',[(C,"await deps.confirmTask(task);","if (task.id === input.id) await deps.confirmTask(task);")]),
 ('명령: 답을 화면에 안 넣음',[(C,"        await deps.confirmTask(task);\n        return task;\n      }),\n    createProject","        return task;\n      }),\n    createProject")]),
 ]
-cmd="cd apps/web && NO_COLOR=1 node_modules/.bin/vitest run src/shared/submit-once.test.ts src/app/task-screens-lost-answer.test.tsx src/entities/task"
-for name,edits in items:
+cmd="cd apps/web && NO_COLOR=1 node_modules/.bin/vitest run src/shared/submit-once.test.ts src/app/task-screens-lost-answer.test.tsx src/app/tmp-reopen.test.tsx"
+for name,edits in [i for i in items if "시트" in i[0]]:
     files={}
     bad=None
     for f,a,b in edits:
