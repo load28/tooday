@@ -108,7 +108,9 @@ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
     const { users, refreshTokens, accessTokens, token } = await setup();
     refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
     for (const invalid of [null, `${token}x`]) {
-      expect(await checkSession({ token: invalid, accessTokens, refreshTokens, users, warnThrottled })).toEqual({ status: 'rejected' });
+      expect(await checkSession({ token: invalid, accessTokens, refreshTokens, users, warnThrottled })).toEqual({
+        status: 'rejected',
+      });
     }
   });
 });

@@ -36,7 +36,7 @@ resend)
       (cd $wd/apps/web && MODE=throttled BFF_INTERNAL_URL=http://localhost:3002 LABEL="웹 $web·BFF $server" bunx vitest run src/resend.test.ts 2>&1 | grep -E "^\[|FAIL|Error:|Tests"); stop
     fi
     rm $wd/apps/web/src/resend.test.ts
-  done ;;
+  done; echo; cat /tmp/resend.txt ;;
 chrome)
   old; (cd /tmp/old && git apply --exclude='docs/*' $root/tmp293/T292.diff) || exit 1; git apply --exclude='docs/*' tmp293/T292.diff || exit 1
   for v in old new; do d=$root; [ $v = old ] && d=/tmp/old; (cd $d/apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }; done

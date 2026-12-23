@@ -126,7 +126,11 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
     stores.users.getSessionCutoff = () => Promise.reject(new TypeError('cutoff is not a function'));
     for (const path of [CHANGES, CURRENT_USER, SYNC_EVENTS_PATH]) expect((await get(path)).status).toBe(503);
     expect(causes).toEqual([
-      { message: 'cutoff is not a function', stack: expect.stringMatching(/^TypeError: cutoff is not a function\n\s+at /), suppressed: 0 },
+      {
+        message: 'cutoff is not a function',
+        stack: expect.stringMatching(/^TypeError: cutoff is not a function\n\s+at /),
+        suppressed: 0,
+      },
     ]);
   });
 
@@ -141,7 +145,10 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
   it('오류에 딸린 원인과 속성은 싣지 않는다', async () => {
     const { stores, causes, get } = await open();
     const hidden = crypto.randomUUID();
-    const failure = Object.assign(new Error('conn lost', { cause: new Error(hidden) }), { client: { password: hidden }, detail: hidden });
+    const failure = Object.assign(new Error('conn lost', { cause: new Error(hidden) }), {
+      client: { password: hidden },
+      detail: hidden,
+    });
     stores.refreshTokens.isSessionLive = () => Promise.reject(failure);
     expect((await get(CHANGES)).status).toBe(503);
     expect(causes).toHaveLength(1);
@@ -152,7 +159,11 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
     const { config, stores, causes, get, accessToken, refreshToken } = await open();
     const password = crypto.randomUUID();
     const sessionId = String(decode(accessToken).payload.sid);
-    const redis = createRedisClient(`redis://app:${password}@127.0.0.1:1`, { name: 'outage', logger: silentLogger, commandTimeoutMs: 50 });
+    const redis = createRedisClient(`redis://app:${password}@127.0.0.1:1`, {
+      name: 'outage',
+      logger: silentLogger,
+      commandTimeoutMs: 50,
+    });
     const db = createPostgresDatabase({
       url: `postgres://app:${password}@127.0.0.1:1/tooday`,
       poolSize: 1,
@@ -174,7 +185,8 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
       expect((await get(CHANGES)).status).toBe(503);
       expect(causes).toHaveLength(1);
       const line = JSON.stringify(causes);
-      for (const secret of [accessToken, refreshToken, sessionId, CREDENTIALS.email, password]) expect(line).not.toContain(secret);
+      for (const secret of [accessToken, refreshToken, sessionId, CREDENTIALS.email, password])
+        expect(line).not.toContain(secret);
     } finally {
       redis.close();
       await db.destroy();

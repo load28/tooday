@@ -15,10 +15,7 @@ export interface CheckSessionDeps extends SessionLivenessDeps {
   accessTokens: AccessTokenService;
 }
 
-export type SessionCheck =
-  | { status: 'live'; claims: AccessTokenClaims }
-  | { status: 'rejected' }
-  | { status: 'unverifiable' };
+export type SessionCheck = { status: 'live'; claims: AccessTokenClaims } | { status: 'rejected' } | { status: 'unverifiable' };
 
 /**
  * 인증 핫패스의 단일 규칙 — tRPC 컨텍스트와 Hono 미들웨어(SSE)가 공유한다.

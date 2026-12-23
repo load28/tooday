@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execSync } from 'node:child_process';
+import { appendFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { createTrpc } from '@/app/trpc';
@@ -8,6 +9,7 @@ import { createTaskServerCache } from '@/entities/task/server-cache';
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 const api = process.env.BFF_INTERNAL_URL ?? '';
 const label = process.env.LABEL ?? '';
+const say = (line: string) => appendFileSync('/tmp/resend.txt', `${line}\n`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const redis = () => execSync('docker ps -aq --filter publish=6379').toString().trim();
 const pause = () => execSync(`docker pause ${redis()}`);
@@ -62,7 +64,7 @@ async function run(name: string, work: () => Promise<unknown>) {
   sent = [];
   const from = performance.now();
   const outcome = await work().then((v) => `성공 ${JSON.stringify(v).slice(0, 60)}`, (e) => `실패 ${e.data?.httpStatus ?? e.meta?.causes ?? e.message}`);
-  console.log(`[${label}] ${name}: ${Math.round(performance.now() - from)}ms ${outcome} | ${summary(from)}`);
+  say(`[${label}] ${name}: ${Math.round(performance.now() - from)}ms ${outcome} | ${summary(from)}`);
 }
 
 it('다시 보내는 수', async () => {
@@ -97,7 +99,7 @@ it('다시 보내는 수', async () => {
   await run('1.5초 멈춤에 걸친 생성', () => create(input));
   await sleep(6000);
   const rows = (await rpc.task.changes.query({ cursor: 0 })).tasks.filter(({ id }) => id === input.id).length;
-  console.log(`[${label}] 그 id의 업무 ${rows}개`);
+  say(`[${label}] 그 id의 업무 ${rows}개`);
 }, 240_000);
 
 it.skipIf(process.env.MODE === 'throttled')('열린 화면이 스스로 다시 읽는 수', async () => {
@@ -118,12 +120,12 @@ it.skipIf(process.env.MODE === 'throttled')('열린 화면이 스스로 다시 �
   const from = performance.now();
   signal();
   await sleep(40_000);
-  console.log(`[${label}] 멈춘 40초 동안 델타: ${summary(from)}`);
+  say(`[${label}] 멈춘 40초 동안 델타: ${summary(from)}`);
   unpause();
   sent = [];
   const back = performance.now();
   await sleep(20_000);
-  console.log(`[${label}] 돌아온 뒤 20초: ${summary(back)}`);
+  say(`[${label}] 돌아온 뒤 20초: ${summary(back)}`);
   vi.restoreAllMocks();
   await cache.dispose();
 }, 120_000);
@@ -142,7 +144,7 @@ it.skipIf(process.env.MODE === 'throttled')('100명이 멈춘 동안 함께 생�
     const ok = results.filter(({ status }) => status === 'fulfilled').length;
     const by = (list: Sent[]) => Object.entries(Object.groupBy(list, ({ name, status }) => `${name} ${status}`)).map(([k, v]) => `${k}: ${v?.length}`).join(', ');
     const perSecond = Object.entries(Object.groupBy(sent, ({ at }) => Math.floor((at - from) / 500) * 0.5)).map(([k, v]) => `${k}초 ${v?.length}`).join(', ');
-    console.log(`[${label}] 100명 생성, ${stop}ms 멈춤: 성공 ${ok}, ${Math.round(performance.now() - from)}ms, 요청 ${sent.length} (${by(sent)}) | 0.5초마다 ${perSecond} | 가장 긴 응답 ${Math.round(Math.max(...sent.map(({ ms }) => ms)))}ms`);
+    say(`[${label}] 100명 생성, ${stop}ms 멈춤: 성공 ${ok}, ${Math.round(performance.now() - from)}ms, 요청 ${sent.length} (${by(sent)}) | 0.5초마다 ${perSecond} | 가장 긴 응답 ${Math.round(Math.max(...sent.map(({ ms }) => ms)))}ms`);
     if (stop === 60_000) { clearTimeout(timer); unpause(); }
     await sleep(8000);
   }
