@@ -50,6 +50,8 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 - 한 사용자가 쓰기를 아무리 몰아 보내도 Pod 하나에서 쓰기로 쥐는 연결은 하나다. 나머지 연결은 다른 사용자가 쓴다.
 - Pod 안의 줄에서 상한을 넘기면 쓰기를 시작하지 않고 503(`SERVER_BUSY`, `Retry-After: 1`)으로 답한다.
 - 이 503은 오류 로그를 남기지 않는다. 요청 로그의 상태와 경로로 찾는다.
+- `BFF_PG_STATEMENT_TIMEOUT_MS`를 올리면 이 상한도 오른다. 웹의 요청 상한(30초, `BFF_REQUEST_TIMEOUT_MS`)과 종료 때 요청을 기다리는 상한(20초, `BFF_SHUTDOWN_TIMEOUT_MS`)을 넘지 않는지 함께 본다.
+- 종료 상한을 넘기면 연결을 얻은 쓰기 하나만 마무리되고, 줄에 남은 쓰기는 시작하지 않는다. 그때 `trpc_internal_error`(`driver has already been destroyed`)가 남은 수만큼 찍힌다.
 - 읽기는 줄을 서지 않는다.
 
 ## 앱의 권한 (T248·T249·T253·T257)

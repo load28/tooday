@@ -7,7 +7,7 @@ import {
   InMemoryTaskSyncReader,
   InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
-import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { SqlProjectStore, SqlTaskReader, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config/limits';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
@@ -745,9 +745,8 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () 
       },
       transformResult: async ({ result }) => result,
     });
-    const countedStore = new SqlTaskStore(Object.assign(counted, { userWriteTurns: db.userWriteTurns }));
 
-    const overdue = await countedStore.listOverdue({ userId: USER_A, before: '2026-07-06', limit: 1 });
+    const overdue = await new SqlTaskReader(counted).listOverdue({ userId: USER_A, before: '2026-07-06', limit: 1 });
 
     expect(overdue.tasks.map((task) => task.date)).toEqual(['2026-07-01']);
     expect(overdue.count).toBe(2);

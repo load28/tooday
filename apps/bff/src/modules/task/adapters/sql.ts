@@ -120,12 +120,8 @@ function toTaskChange(row: TaskRow & { sync_seq: number; deleted_at: Date | null
   return { ...toTask(row), syncSeq: row.sync_seq, deleted: row.deleted_at !== null };
 }
 
-export class SqlProjectStore implements ProjectStore {
-  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C). 기본값은 스펙 값 */
-  constructor(
-    private readonly db: RequestDatabase,
-    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
-  ) {}
+class SqlProjectReader {
+  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
 
   async listByUser(userId: string): Promise<Project[]> {
     return this.db
@@ -147,6 +143,34 @@ export class SqlProjectStore implements ProjectStore {
       .where('deleted_at', 'is', null)
       .executeTakeFirst();
     return row ?? null;
+  }
+
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
+    const rows = await this.db
+      .selectFrom('projects')
+      .select(['id', 'name', 'color', 'sync_seq', 'deleted_at'])
+      .where('user_id', '=', userId)
+      .where('sync_seq', '>', cursor)
+      .where('sync_seq', '<=', upTo)
+      .orderBy('sync_seq')
+      .execute();
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      syncSeq: row.sync_seq,
+      deleted: row.deleted_at !== null,
+    }));
+  }
+}
+
+export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
+  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C). 기본값은 스펙 값 */
+  constructor(
+    protected override readonly db: RequestDatabase,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
+  ) {
+    super(db);
   }
 
   async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
@@ -186,32 +210,10 @@ export class SqlProjectStore implements ProjectStore {
       return { project, syncSeq: seq };
     });
   }
-
-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
-    const rows = await this.db
-      .selectFrom('projects')
-      .select(['id', 'name', 'color', 'sync_seq', 'deleted_at'])
-      .where('user_id', '=', userId)
-      .where('sync_seq', '>', cursor)
-      .where('sync_seq', '<=', upTo)
-      .orderBy('sync_seq')
-      .execute();
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      color: row.color,
-      syncSeq: row.sync_seq,
-      deleted: row.deleted_at !== null,
-    }));
-  }
 }
 
-export class SqlTaskStore implements TaskStore {
-  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C). 기본값은 스펙 값 */
-  constructor(
-    private readonly db: RequestDatabase,
-    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
-  ) {}
+export class SqlTaskReader {
+  constructor(protected readonly db: Kysely<DatabaseSchema>) {}
 
   async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
     const rows = await this.db
@@ -296,6 +298,32 @@ export class SqlTaskStore implements TaskStore {
     return { tasks: rows.map(toTask), count: Number(rows[0]?.count ?? 0) };
   }
 
+  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
+    const rows = await this.db
+      .selectFrom('tasks')
+      .select(TASK_CHANGE_COLUMNS)
+      .where('user_id', '=', userId)
+      .where('sync_seq', '>', cursor)
+      .where('sync_seq', '<=', upTo)
+      .orderBy('sync_seq')
+      .execute();
+    return rows.map(toTaskChange);
+  }
+
+  async syncCursor(userId: string): Promise<number> {
+    return currentSyncSeq(this.db, userId);
+  }
+}
+
+export class SqlTaskStore extends SqlTaskReader implements TaskStore {
+  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C). 기본값은 스펙 값 */
+  constructor(
+    protected override readonly db: RequestDatabase,
+    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
+  ) {
+    super(db);
+  }
+
   async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
     return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
       // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
@@ -374,22 +402,6 @@ export class SqlTaskStore implements TaskStore {
       if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
     });
   }
-
-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
-    const rows = await this.db
-      .selectFrom('tasks')
-      .select(TASK_CHANGE_COLUMNS)
-      .where('user_id', '=', userId)
-      .where('sync_seq', '>', cursor)
-      .where('sync_seq', '<=', upTo)
-      .orderBy('sync_seq')
-      .execute();
-    return rows.map(toTaskChange);
-  }
-
-  async syncCursor(userId: string): Promise<number> {
-    return currentSyncSeq(this.db, userId);
-  }
 }
 
 async function nextChangeSeqs(
@@ -420,7 +432,7 @@ export class SqlTaskSyncReader implements TaskSyncReader {
 
   snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
     return this.inOneSnapshot(async (trx) => {
-      const store = new SqlTaskStore(trx);
+      const store = new SqlTaskReader(trx);
       let tasks: Task[] = [];
       if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
       if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
@@ -428,7 +440,7 @@ export class SqlTaskSyncReader implements TaskSyncReader {
         const task = await store.findById({ userId, id: scope.id });
         if (task) tasks = [task];
       }
-      const projects = await new SqlProjectStore(trx).listByUser(userId);
+      const projects = await new SqlProjectReader(trx).listByUser(userId);
       const cursor = await currentSyncSeq(trx, userId);
       return { tasks, projects, cursor };
     });
@@ -436,8 +448,8 @@ export class SqlTaskSyncReader implements TaskSyncReader {
 
   range(input: ListTasksRangeInput) {
     return this.inOneSnapshot(async (trx) => {
-      const tasks = await new SqlTaskStore(trx).listRange(input);
-      const projects = await new SqlProjectStore(trx).listByUser(input.userId);
+      const tasks = await new SqlTaskReader(trx).listRange(input);
+      const projects = await new SqlProjectReader(trx).listByUser(input.userId);
       const cursor = await currentSyncSeq(trx, input.userId);
       return { tasks, projects, cursor };
     });
@@ -456,8 +468,8 @@ export class SqlTaskSyncReader implements TaskSyncReader {
           ? undefined
           : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
       const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
-      const tasks = await new SqlTaskStore(trx).changesSince(window);
-      const projects = await new SqlProjectStore(trx).changesSince(window);
+      const tasks = await new SqlTaskReader(trx).changesSince(window);
+      const projects = await new SqlProjectReader(trx).changesSince(window);
       return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
     });
   }
