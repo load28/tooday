@@ -37,7 +37,9 @@ export function createSyncedRows<T extends Row>() {
     ids: (): string[] => [...present],
     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
       sink = next;
-      commit(seed.map(put));
+      next.begin({ snapshot: true });
+      for (const row of seed) next.write(put(row));
+      next.commit();
     },
     detach(): void {
       sink = undefined;
