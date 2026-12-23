@@ -3,6 +3,7 @@ import { type Page, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
 const only = process.argv[2]?.split(',');
+const webRepo = process.env.WEB_REPO ?? repo;
 const bffRepo = process.env.BFF_REPO ?? repo;
 const hostsWanted = process.env.HOSTS ?? 'both';
 const id = () => crypto.randomUUID();
@@ -51,7 +52,7 @@ async function world(webHost: string, apiHost: string) {
     stdout: 'ignore', stderr: 'inherit',
   });
   const server = Bun.spawn(['node', '.output/server/index.mjs'], {
-    cwd: join(repo, 'apps/web'),
+    cwd: join(webRepo, 'apps/web'),
     env: { PATH: process.env.PATH, PORT: '3100', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3102' },
     stdout: 'ignore', stderr: 'inherit',
   });
