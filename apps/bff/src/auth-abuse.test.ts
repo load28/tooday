@@ -270,16 +270,21 @@ describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
       user: { id: string };
     }>;
 
-  it('같은 IP의 익명 요청이나 다른 사람이 한도를 다 써도 로그아웃된다', async () => {
-    const { app } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
+  it.each([
+    { by: '헤더', carry: (_config: BffConfig, token: string) => ({ Authorization: `Bearer ${token}` }) },
+    { by: '쿠키', carry: (config: BffConfig, token: string) => ({ Cookie: `${config.accessCookieName}=${token}` }) },
+  ])('같은 IP의 익명 요청이나 다른 사람이 한도를 다 써도 로그아웃된다: 토큰은 $by', async ({ carry }) => {
+    const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
     const one = await signup(app, 'one@tooday.app');
     const two = await signup(app, 'two@tooday.app');
     const anonymous = { headers: { 'X-Forwarded-For': ONE_IP } };
     expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(401);
     expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(429);
-    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(200);
-    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(429);
-    expect((await app.request(path('auth.logout'), logout(two.accessToken))).status).toBe(200);
+    const logoutWith = (token: string) =>
+      app.request(path('auth.logout'), post({}, { ip: ONE_IP, headers: carry(config, token) }));
+    expect((await logoutWith(one.accessToken)).status).toBe(200);
+    expect((await logoutWith(one.accessToken)).status).toBe(429);
+    expect((await logoutWith(two.accessToken)).status).toBe(200);
   });
 
   it.each([
