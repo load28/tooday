@@ -30,7 +30,17 @@ mine=[
 ('쓰기의 거절만 알림',[(T,"if (isAccountChanged(error)) accountChanged","if (op.type === 'mutation' && isAccountChanged(error)) accountChanged")]),
 ('알린 뒤 앞 계정으로 남김(기억을 안 바꿈)',[(A,"      if (userId && user && userId !== user.id) transport.accountChanged();","      if (userId && user && userId !== user.id) {\n        transport.accountChanged();\n        return [{ id: 'current', user }];\n      }")]),
 ]
-k,n=int(sys.argv[1]),int(sys.argv[2]); M=(dev+mine)[k::n]
+again=[
+('스냅샷의 거절을 바꾸지 않음',[(R,"readTasks(task.snapshot.query(scope, { signal }))","task.snapshot.query(scope, { signal })")]),
+('인사이트의 거절을 바꾸지 않음',[(R,"readTasks(task.insights.query(input, { signal }))","task.insights.query(input, { signal })")]),
+('프로젝트 집계의 거절을 바꾸지 않음',[(R,"readTasks(task.projects.query(undefined, { signal }))","task.projects.query(undefined, { signal })")]),
+('집계가 거절된 뒤에도 다시 시도',[(G," && !(error instanceof AccountChangedError)","")]),
+('캐시 세션: 사용자가 바뀌어도 앞 전송을 씀(새 head)',[x for x in mine if x[0].startswith('캐시 세션')][0][1]),
+('가입의 이메일 중복도 계정이 바뀐 것으로(새 head)',[(T,"if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged","if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED) || hasAppErrorCode(error, APP_ERROR_CODES.EMAIL_TAKEN)) accountChanged")]),
+('라우터: 비밀번호 변경만 계정을 안 밝힘(새 head)',[(R,"rpcFor(userId).auth.changePassword","rpcFor('').auth.changePassword")]),
+('라우터: 계정 삭제만 계정을 안 밝힘(새 head)',[(R,"rpcFor(userId).auth.deleteAccount","rpcFor('').auth.deleteAccount")]),
+]
+k,n=int(sys.argv[1]),int(sys.argv[2]); M=again[k::n]
 def run():
     r=subprocess.run(web,shell=True,capture_output=True,text=True); return r
 r=run(); print('@@ 바꾸기 전','통과' if r.returncode==0 else '실패'+r.stdout[-3000:],flush=True)

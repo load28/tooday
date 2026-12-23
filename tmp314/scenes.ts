@@ -129,7 +129,7 @@ const scenes: Record<string, Scene> = {
     await step('새 업무', async () => { await go(tab, '/tasks/new'); await tab.type('title', '둘째업무'); await tab.press('만들기'); await until(tab, '오늘', has('둘째업무')); });
     await step('업무 상세', async () => { await go(tab, `/tasks/${t.id}`); await until(tab, '업무', has('이 태스크 삭제')); });
     await step('지우기', async () => { await tap(tab, '이 태스크 삭제'); await Bun.sleep(500); });
-    await step('비밀번호 변경', async () => { await go(tab, '/settings'); await until(tab, '설정', has(a.email)); await tap(tab, '비밀번호 변경'); await tab.type('currentPassword', a.password); await tab.type('newPassword', id()); await tab.press('변경하기'); await until(tab, '바꿈', has('비밀번호를 바꿨어요')); });
+    await step('비밀번호 변경', async () => { await go(tab, '/settings'); await until(tab, '설정', has(a.email)); await tap(tab, '비밀번호 변경'); await tab.type('current-password', a.password); await tab.type('new-password', id()); await tab.press('변경하기'); await until(tab, '바꿈', has('비밀번호를 바꿨어요')); });
     await step('모든 기기에서 로그아웃', async () => { await tab.press('모든 기기에서 로그아웃'); await tab.press('모두 로그아웃'); await until(tab, '로그인 화면', `location.pathname === '/login'`); });
     return { steps, 요청: tally(w.calls), 그대로: await same(tab), 화면: await screen(tab, 60) };
   },
@@ -144,11 +144,10 @@ const scenes: Record<string, Scene> = {
     const out: Record<string, unknown> = {};
     for (const kind of ['업무', '프로젝트']) {
       const [a, b] = [await person('first'), await person('second')]; const project = await a.addProject('앞프로젝트'); const t = await a.addTask('앞업무', project.id);
-      const { other, tab } = await signedInTab(open, w, a, kind === '업무' ? `/tasks/${t.id}` : `/projects/${project.id}`, '앞업무');
+      const { other, tab } = await signedInTab(open, w, a, kind === '업무' ? `/tasks/${t.id}` : `/projects/${project.id}`, kind === '업무' ? '이 태스크 삭제' : '앞업무');
       await logout(other, w); await login(other, w, b); w.docs.length = 0; const from = Date.now();
-      await go(tab, '/projects/x').catch(() => {}); await tab.evaluate('history.back()'); await Bun.sleep(300);
-      if (kind === '업무') await tap(tab, '이 태스크 삭제', 3000).catch((e) => { out.삭제 = String(e).slice(0, 120); });
-      await until(tab, '새 문서', 'window.mark !== 1', 40_000).catch((e) => { out[`${kind} 안열림`] = String(e).slice(0, 200); });
+            if (kind === '업무') await tap(tab, '이 태스크 삭제', 3000).catch((e) => { out.삭제 = String(e).slice(0, 120); });
+      await until(tab, '새 문서', 'window.mark !== 1', 45_000).catch((e) => { out[`${kind} 안열림`] = String(e).slice(0, 200); });
       await Bun.sleep(4000);
       out[kind] = { 문서: docsOf(w, from), 화면: await screen(tab, 200), 단추: await tab.evaluate(`[...document.querySelectorAll('a,button')].map((e) => e.textContent.trim() || e.getAttribute('aria-label'))`), 앞: await a.rows() };
     }
