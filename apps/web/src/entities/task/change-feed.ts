@@ -8,10 +8,10 @@ interface ChangeFeedSource {
   canPull(): boolean;
   subscribe(onSignal: () => void): () => void;
   readPage(): Promise<{ hasMore: boolean }>;
-  runPull(readPages: () => Promise<void>): Promise<void>;
+  onPulled(): void;
 }
 
-export function createChangeFeed({ canPull, subscribe, readPage, runPull }: ChangeFeedSource) {
+export function createChangeFeed({ canPull, subscribe, readPage, onPulled }: ChangeFeedSource) {
   const error = createAtom<unknown>(null);
   let unsubscribe: (() => void) | undefined;
   let pulling: Promise<void> | undefined;
@@ -37,7 +37,8 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
   function pull(): Promise<void> {
     if (!canPull()) return Promise.resolve();
     pullAgain = true;
-    pulling ??= runPull(readPages)
+    pulling ??= readPages()
+      .finally(onPulled)
       .then(clearFailure)
       .finally(() => {
         pulling = undefined;

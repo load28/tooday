@@ -5,6 +5,7 @@ interface HeldScope {
   scope: TaskScope;
   refs: number;
   loaded: boolean;
+  outdated: boolean;
   pending?: Promise<void>;
   expiry?: ReturnType<typeof setTimeout>;
 }
@@ -12,7 +13,6 @@ interface HeldScope {
 interface HeldScopesSource<Answer> {
   gcTime: number;
   signal: AbortSignal;
-  read(operation: () => Promise<void>): Promise<void>;
   fetch(scope: TaskScope): Promise<Answer>;
   install(answer: Answer): Promise<void>;
   onExpire(): void;
@@ -24,7 +24,7 @@ export interface ScopeHold {
 }
 
 export function createHeldScopes<Answer>(
-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
+  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Answer>,
   initial: readonly TaskScope[] = [],
 ) {
   const held = new Map<string, HeldScope>();
@@ -33,7 +33,7 @@ export function createHeldScopes<Answer>(
 
   function entryFor(scope: TaskScope): HeldScope {
     const key = scopeKey(scope);
-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false };
+    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
     held.set(key, entry);
     return entry;
   }
@@ -52,13 +52,18 @@ export function createHeldScopes<Answer>(
     }, gcTime);
   }
 
-  function load(entry: HeldScope): Promise<void> {
-    entry.pending ??= read(async () => {
+  async function read(entry: HeldScope): Promise<void> {
+    do {
+      entry.outdated = false;
       const snapshot = await fetch(entry.scope);
       if (!isHeld(entry)) return;
       await install(snapshot);
-      markLoaded(entry.scope);
-    }).finally(() => {
+    } while (entry.outdated);
+    markLoaded(entry.scope);
+  }
+
+  function load(entry: HeldScope): Promise<void> {
+    entry.pending ??= read(entry).finally(() => {
       entry.pending = undefined;
       expireLater(entry);
     });
@@ -85,6 +90,9 @@ export function createHeldScopes<Answer>(
           expireLater(entry);
         },
       };
+    },
+    readPendingAgain(): void {
+      for (const entry of held.values()) if (entry.pending) entry.outdated = true;
     },
     clear(): void {
       for (const entry of held.values()) clearTimeout(entry.expiry);

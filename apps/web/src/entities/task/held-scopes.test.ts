@@ -5,6 +5,7 @@ import { createHeldScopes } from '@/entities/task/held-scopes';
 const GC_MS = 100;
 const week: TaskScope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
 const board: TaskScope = { kind: 'project', projectId: 'p1' };
+const detail: TaskScope = { kind: 'task', id: 't1' };
 const inWeek: Task = {
   id: 't1',
   projectId: null,
@@ -28,8 +29,7 @@ function setup(initial?: TaskScope[]) {
   });
   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
   const onExpire = vi.fn();
-  const read = vi.fn((operation: () => Promise<void>) => operation());
-  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, read, fetch, install, onExpire }, initial);
+  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
   const answer = async (settle: (pending: Answer) => void) => {
     const pending = answers.shift();
     if (!pending) throw new Error('기다리는 요청이 없습니다.');
@@ -41,7 +41,6 @@ function setup(initial?: TaskScope[]) {
     fetch,
     install,
     onExpire,
-    read,
     session,
     succeed: () => answer((pending) => pending.resolve(snapshot)),
     fail: () => answer((pending) => pending.reject(new Error('끊김'))),
@@ -57,7 +56,7 @@ afterEach(() => {
 
 describe('createHeldScopes', () => {
   it('처음 잡으면 한 번 받아 넣고, 받는 동안 또 잡아도 같은 요청을 기다리며, 받은 뒤에는 바로 준비돼 있다', async () => {
-    const { scopes, fetch, install, read, succeed } = setup();
+    const { scopes, fetch, install, succeed } = setup();
     const first = scopes.hold(week);
     const second = scopes.hold(week);
     expect(first.ready).toBe(second.ready);
@@ -67,20 +66,8 @@ describe('createHeldScopes', () => {
     await first.ready;
     expect(fetch.mock.calls).toEqual([[week]]);
     expect(install.mock.calls).toEqual([[snapshot]]);
-    expect(read).toHaveBeenCalledTimes(1);
     expect(scopes.loaded()).toEqual([week]);
     expect(scopes.hold(week).ready).toBe(true);
-  });
-
-  it('읽기 차례가 오기 전에는 받지 않는다', async () => {
-    const { scopes, fetch, read } = setup();
-    const turn = Promise.withResolvers<void>();
-    read.mockImplementationOnce((operation) => turn.promise.then(operation));
-    scopes.hold(week);
-    expect(fetch).not.toHaveBeenCalled();
-    turn.resolve();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
@@ -95,18 +82,35 @@ describe('createHeldScopes', () => {
     expect(scopes.loaded()).toEqual([week]);
   });
 
-  it('받았다는 표시는 읽기 차례가 끝나기 전에 남겨, 다음 차례가 그 범위를 빠뜨리지 않는다', async () => {
-    const { scopes, read, succeed } = setup();
-    let loadedAtTurnEnd: TaskScope[] = [];
-    read.mockImplementationOnce((operation) =>
-      operation().then(() => {
-        loadedAtTurnEnd = scopes.loaded();
-      }),
-    );
+  it('다시 읽으라고 하면 받는 중이던 범위는 모두 한 번 더 받아 넣은 뒤에야 받아 둔 범위로 친다. 이미 받아 둔 범위는 다시 받지 않는다 (T306)', async () => {
+    const { scopes, fetch, install, succeed } = setup([board]);
+    const opening = [scopes.hold(week).ready, scopes.hold(detail).ready];
+    scopes.readPendingAgain();
+    await succeed();
+    await succeed();
+    expect(scopes.loaded()).toEqual([board]);
+    await succeed();
+    await succeed();
+    await Promise.all(opening);
+    expect(scopes.loaded()).toEqual([board, week, detail]);
+    expect(fetch.mock.calls).toEqual([[week], [detail], [week], [detail]]);
+    expect(install).toHaveBeenCalledTimes(4);
+  });
+
+  it('받은 답을 넣는 중에 다시 읽으라고 해도 한 번 더 받는다 (T306)', async () => {
+    const { scopes, fetch, install, succeed } = setup();
+    const installing = Promise.withResolvers<void>();
+    install.mockReturnValueOnce(installing.promise);
     const { ready } = scopes.hold(week);
     await succeed();
+    scopes.readPendingAgain();
+    installing.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scopes.loaded()).toEqual([]);
+    await succeed();
     await ready;
-    expect(loadedAtTurnEnd).toEqual([week]);
+    expect(scopes.loaded()).toEqual([week]);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('모두 놓은 뒤 gcTime이 지나면 버리고 한 번 알린다. 하나라도 잡고 있으면 버리지 않는다', async () => {
