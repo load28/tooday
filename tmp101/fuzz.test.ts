@@ -6,6 +6,7 @@ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/port
 import { matchesScope, scopeKey } from '@/entities/task/scope';
 import { createTaskServerCache } from '@/entities/task/server-cache';
 
+const hr = process.hrtime.bigint.bind(process.hrtime);
 const out = (line: string) => appendFileSync('/tmp/out.txt', `${line}\n`);
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 function rng(seed: number) {
@@ -179,10 +180,10 @@ it('무작위', async () => {
     for (const seed of only.split(',').map(Number)) { out(`== ${seed}`); out(JSON.stringify((await run(seed, Number(process.env.STEPS ?? 25), true)).bad)); }
     return;
   }
-  const started = process.hrtime.bigint();
+  const started = hr();
   const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, reads: 0, resyncs: 0 };
   const seeds: Record<string, string[]> = { ghost: [], missing: [], stale: [], shut: [] };
-  for (let seed = from; process.hrtime.bigint() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
+  for (let seed = from; hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
     const { bad, reads, resyncs } = await run(seed, Number(process.env.STEPS ?? 25));
     total.n += 1; total.reads += reads; total.resyncs += resyncs;
     for (const k of ['ghost', 'missing', 'stale', 'shut'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }

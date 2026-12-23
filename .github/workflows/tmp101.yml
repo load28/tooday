@@ -18,7 +18,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp101/run.sh fuzzmain 0
-  fuzzmain_1000000:
+  fuzz_0_T305:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzzmain 1000000
-  fuzz305_0:
+      - run: bash tmp101/run.sh fuzz 0 T305
+  fuzz_0_T305_T306:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz305 0
-  fuzz305_1000000:
+      - run: bash tmp101/run.sh fuzz 0 T305 T306
+  web_T305_T306:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -47,8 +47,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh fuzz305 1000000
-  web305:
+      - run: bash tmp101/run.sh web T305 T306
+  chk_T305_T306:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -57,8 +57,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh web305
-  chk305:
+      - run: bash tmp101/run.sh chk T305 T306
+  open_T305_T306:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -67,4 +67,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp101/run.sh chk305
+      - run: bash tmp101/run.sh open T305 T306

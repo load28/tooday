@@ -1,0 +1,261 @@
+diff --git a/apps/web/src/entities/task/change-feed.ts b/apps/web/src/entities/task/change-feed.ts
+index 8f51c27..99ee20f 100644
+--- a/apps/web/src/entities/task/change-feed.ts
++++ b/apps/web/src/entities/task/change-feed.ts
+@@ -8,10 +8,10 @@ interface ChangeFeedSource {
+   canPull(): boolean;
+   subscribe(onSignal: () => void): () => void;
+   readPage(): Promise<{ hasMore: boolean }>;
+-  runPull(readPages: () => Promise<void>): Promise<void>;
++  onPulled(): void;
+ }
+ 
+-export function createChangeFeed({ canPull, subscribe, readPage, runPull }: ChangeFeedSource) {
++export function createChangeFeed({ canPull, subscribe, readPage, onPulled }: ChangeFeedSource) {
+   const error = createAtom<unknown>(null);
+   let unsubscribe: (() => void) | undefined;
+   let pulling: Promise<void> | undefined;
+@@ -37,7 +37,8 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
+   function pull(): Promise<void> {
+     if (!canPull()) return Promise.resolve();
+     pullAgain = true;
+-    pulling ??= runPull(readPages)
++    pulling ??= readPages()
++      .finally(onPulled)
+       .then(clearFailure)
+       .finally(() => {
+         pulling = undefined;
+@@ -64,6 +65,7 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
+   return {
+     error: error as ReadonlyAtom<unknown>,
+     pull,
++    pullOrRetry,
+     connect() {
+       if (unsubscribe || !canPull()) return;
+       unsubscribe = subscribe(pullOrRetry);
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index e78acf0..8140293 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -12,7 +12,6 @@ interface HeldScope {
+ interface HeldScopesSource<Snapshot> {
+   gcTime: number;
+   signal: AbortSignal;
+-  read(operation: () => Promise<void>): Promise<void>;
+   fetch(scope: TaskScope): Promise<Snapshot>;
+   install(snapshot: Snapshot): Promise<void>;
+   onExpire(): void;
+@@ -24,7 +23,7 @@ export interface ScopeHold {
+ }
+ 
+ export function createHeldScopes<Snapshot>(
+-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Snapshot>,
++  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Snapshot>,
+   initial: readonly TaskScope[] = [],
+ ) {
+   const held = new Map<string, HeldScope>();
+@@ -52,13 +51,15 @@ export function createHeldScopes<Snapshot>(
+     }, gcTime);
+   }
+ 
++  async function read(entry: HeldScope): Promise<void> {
++    const snapshot = await fetch(entry.scope);
++    if (!isHeld(entry)) return;
++    await install(snapshot);
++    markLoaded(entry.scope);
++  }
++
+   function load(entry: HeldScope): Promise<void> {
+-    entry.pending ??= read(async () => {
+-      const snapshot = await fetch(entry.scope);
+-      if (!isHeld(entry)) return;
+-      await install(snapshot);
+-      markLoaded(entry.scope);
+-    }).finally(() => {
++    entry.pending ??= read(entry).finally(() => {
+       entry.pending = undefined;
+       expireLater(entry);
+     });
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index 68f6650..331c860 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -22,6 +22,7 @@ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+ import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
++import { createSyncCursor } from '@/entities/task/sync-cursor';
+ import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
+ import { parseOutput } from '@/shared/parse-output';
+ 
+@@ -69,20 +70,19 @@ export function createTaskServerCache(
+   const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
+   const taskRows = createSyncedRows<Task>();
+   const projectRows = createSyncedRows<Project>();
+-  let cursor = options.initial?.cursor ?? null;
++  const cursor = createSyncCursor(options.initial?.cursor ?? null);
+   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
+   let taskSeed = options.initial?.tasks;
+   let sourceCount = 0;
+-  let reads: Promise<unknown> = Promise.resolve();
+   let pendingActions = 0;
+   const feed = createChangeFeed({
+-    canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
++    canPull: () => !abort.signal.aborted && cursor.current() !== null && sourceCount > 0,
+     subscribe: (onSignal) => transport.subscribe(onSignal),
+     readPage: readChangePage,
+-    runPull: (readPages) => read(() => readPages().finally(aggregates.refreshIfOutdated)),
++    onPulled: aggregates.refreshIfOutdated,
+   });
+   const scopes = createHeldScopes(
+-    { gcTime, signal: abort.signal, read, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
++    { gcTime, signal: abort.signal, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
+     options.initial?.scopes,
+   );
+ 
+@@ -90,16 +90,6 @@ export function createTaskServerCache(
+     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
+   };
+ 
+-  // 초기 범위와 델타 읽기를 직렬화해 늦은 초기 응답이 전역 커서를 건너뛰게 하지 않는다.
+-  function read<T>(operation: () => Promise<T>): Promise<T> {
+-    const next = reads.then(() => {
+-      assertActive();
+-      return operation();
+-    });
+-    reads = next.catch(() => {});
+-    return next;
+-  }
+-
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+@@ -136,37 +126,40 @@ export function createTaskServerCache(
+   }
+ 
+   async function readChangePage(): Promise<{ hasMore: boolean }> {
+-    let delta: SyncChangesResponse;
+-    try {
+-      delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
+-    } catch (error) {
+-      if (!(error instanceof SyncCursorExpiredError)) throw error;
+-      // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+-      await resync();
+-      return { hasMore: true };
+-    }
+-    assertActive();
+-    aggregates.noteDelta(delta);
+-    await applyTaskChanges(delta.tasks);
+-    await applyProjectChanges(delta.projects);
+-    // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+-    cursor = delta.cursor;
+-    return { hasMore: delta.hasMore };
++    let hasMore = true;
++    const caughtUp = await cursor.advance(async (from) => {
++      let delta: SyncChangesResponse;
++      try {
++        delta = await transport.changes({ cursor: from, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
++      } catch (error) {
++        if (!(error instanceof SyncCursorExpiredError)) throw error;
++        // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
++        return resync();
++      }
++      assertActive();
++      aggregates.noteDelta(delta);
++      await applyTaskChanges(delta.tasks);
++      await applyProjectChanges(delta.projects);
++      // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
++      hasMore = delta.hasMore;
++      return delta.cursor;
++    });
++    return { hasMore: hasMore || !caughtUp };
+   }
+ 
+   /**
+    * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+    * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+    */
+-  async function resync(): Promise<void> {
++  async function resync(): Promise<number> {
+     const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
+     const snapshots: ScopeSnapshot[] = [];
+     for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
+       snapshots.push(await fetchSnapshot(scope));
+     }
+     for (const snapshot of snapshots) await applySnapshot(snapshot);
+-    cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+     aggregates.invalidate();
++    return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+   }
+ 
+   /**
+@@ -186,8 +179,9 @@ export function createTaskServerCache(
+   async function installSnapshot(snapshot: ScopeSnapshot): Promise<void> {
+     await applySnapshot(snapshot);
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+-    cursor ??= snapshot.cursor;
++    const rewinds = cursor.installed(snapshot.cursor);
+     connect();
++    if (rewinds) feed.pullOrRetry();
+   }
+ 
+   function prune() {
+@@ -242,7 +236,7 @@ export function createTaskServerCache(
+           let active = true;
+           projectRows.attach(
+             params,
+-            projectSeed?.map((project) => ({ row: project, stamp: cursor ?? 0 })),
++            projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
+           );
+           sourceCount++;
+           if (projectSeed) {
+@@ -250,12 +244,12 @@ export function createTaskServerCache(
+             params.markReady();
+             connect();
+           } else {
+-            void read(async () => {
++            void (async () => {
+               const snapshot = await fetchSnapshot({ kind: 'projects' });
+               if (!active) return;
+               await installSnapshot(snapshot);
+               params.markReady();
+-            }).catch((error: unknown) => {
++            })().catch((error: unknown) => {
+               if (active) params.fail(error);
+             });
+           }
+@@ -371,7 +365,7 @@ export function createTaskServerCache(
+     dehydrate(): TaskHydration {
+       return {
+         userId,
+-        cursor,
++        cursor: cursor.current(),
+         summaries: aggregates.summaries.dehydrate(),
+         tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
+         projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
+diff --git a/apps/web/src/entities/task/sync-cursor.ts b/apps/web/src/entities/task/sync-cursor.ts
+new file mode 100644
+index 0000000..c973d6c
+--- /dev/null
++++ b/apps/web/src/entities/task/sync-cursor.ts
+@@ -0,0 +1,20 @@
++export function createSyncCursor(initial: number | null) {
++  let cursor = initial;
++  let earliestInstalled = Number.POSITIVE_INFINITY;
++
++  return {
++    current: (): number | null => cursor,
++    installed(seq: number): boolean {
++      const rewinds = cursor !== null && seq < cursor;
++      cursor = Math.min(cursor ?? seq, seq);
++      earliestInstalled = Math.min(earliestInstalled, seq);
++      return rewinds;
++    },
++    async advance(pull: (from: number) => Promise<number>): Promise<boolean> {
++      earliestInstalled = Number.POSITIVE_INFINITY;
++      const reached = await pull(cursor ?? 0);
++      cursor = Math.min(reached, earliestInstalled);
++      return cursor === reached;
++    },
++  };
++}
