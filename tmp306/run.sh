@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -uo pipefail
+T=apps/web/src/entities/task
+BASE=b80053b36
+use() { [ "$1" = new ] && return; git checkout -q ${BASE:0:7} -- $T || exit 1; git rm -qf --cached $T/sync-cursor.ts $T/sync-cursor.test.ts; rm $T/sync-cursor*; }
+web() { (cd apps/web && timeout ${LIMIT:-300} bunx --no-install vitest run "$@" 2>&1); }
+brief() { grep -E 'Tests|FAIL|Error:|❯ src' | sort -u | head -60; }
+probe() { cp tmp306/$1.test.ts $T/tmp306.$1.test.ts; }
+four() { for i in 1 2 3 4; do env OUT=/tmp/w$i $(eval echo "$2") bash -c "cd apps/web && timeout 700 bunx --no-install vitest run src/entities/task/tmp306.$1.test.ts" > /tmp/l$i 2>&1 & done; wait; for i in 1 2 3 4; do echo "--- $i"; brief < /tmp/l$i; cut -c1-1800 /tmp/w$i; done; }
+case $1 in
+check)
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"
+  bunx --no-install biome check --diagnostic-level=error apps packages scripts docs 2>&1 | tail -80
+  bun run lint:deps 2>&1 | grep -E "✘|error|no dep"
+  web | brief ;;
+fmt) bunx --no-install biome check --write apps packages scripts 2>&1 | tail -3; echo FMT-BEGIN; git diff -- apps | base64 -w 200; echo FMT-END ;;
+walkexh) use $2; probe walk; export DEPTH=4 BUDGET=560; four walk 'PART=$((i-1))/4' ;;
+walkrand) use $2; probe walk; export BUDGET=${4:-420}; four walk "RAND=\$((i*7919+$3))" ;;
+walklate) use $2; probe walk; export LATE=1 BUDGET=${4:-420}; four walk "RAND=\$((i*7919+$3))" ;;
+fuzz) use $2; probe fuzz; export BUDGET=${4:-420} STEPS=25 MID=1; four fuzz "FROM=\$((i*10000000+$3)) \$([ \$i -gt 2 ] && echo VARY=1) \$([ \$((i%2)) = 0 ] && echo INIT=1)" ;;
+fuzzn) use $2; probe fuzz; export BUDGET=600 STEPS=25 MID=1 N=$4 VARY=1; four fuzz "FROM=\$((i*10000000+$3))" ;;
+trace) use $2; probe fuzz; export TRACE=$3 STEPS=25 MID=1 OUT=/tmp/f; env ${4:-X=1} ${5:-X=1} bash -c "cd apps/web && bunx --no-install vitest run src/entities/task/tmp306.fuzz.test.ts" 2>&1 | brief; cut -c1-500 /tmp/f ;;
+limit) use $2; probe limit; probe open; export OUT=/tmp/o; web src/entities/task/tmp306 | brief; cat /tmp/o ;;
+esac
+exit 0

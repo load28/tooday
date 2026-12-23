@@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
     );
   });
 
-  it('범위를 읽는 동안에는 델타를 읽지 않고, 끝난 뒤에 읽는다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    const late = deferred<TaskRangeResponse>();
-    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
-    const loading = data.preload({ kind: 'task', id: 'missing' });
-    await vi.waitFor(() =>
-      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: 'missing' }, expect.any(AbortSignal)),
-    );
-
-    const pulling = data.pull();
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(remote.transport.changes).not.toHaveBeenCalled();
-
-    late.resolve({ tasks: [], projects: [project], cursor: 1 });
-    await Promise.all([loading, pulling]);
-    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
-  });
-
   it('첫 스냅샷이 커서를 주기 전에는 델타를 읽지 않는다', async () => {
     const remote = server();
     const first = deferred<TaskRangeResponse>();
@@ -526,14 +506,14 @@ describe('공용 Task 데이터', () => {
       await expect(data.preload(week)).rejects.toThrow('503');
       await vi.waitFor(() => expect(data.taskView(week).status).toBe('ready'));
       await expect(data.preloadSummaries()).rejects.toThrow('503');
-      vi.mocked(remote.transport.snapshot).mockImplementation(working.transport.snapshot);
-      const delta = deferred<SyncChangesResponse>();
-      vi.mocked(remote.transport.changes).mockReturnValueOnce(delta.promise);
-      const pulling = data.pull();
+      const late = deferred<TaskRangeResponse>();
+      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
       const opening = data.preloadSummaries();
       const changed: TaskChange = { ...task, status: 'done', version: 2, syncSeq: 2, deleted: false };
-      delta.resolve({ tasks: [changed], projects: [], cursor: 2, hasMore: false });
-      await Promise.all([pulling, opening]);
+      vi.mocked(remote.transport.changes).mockResolvedValueOnce({ tasks: [changed], projects: [], cursor: 2, hasMore: false });
+      await data.pull();
+      late.resolve({ tasks: [], projects: [project], cursor: 2 });
+      await opening;
       expect(data.tasks.get(task.id)?.status).toBe('done');
       expect(remote.transport.summaries).toHaveBeenCalledTimes(1);
     });
@@ -2091,6 +2071,203 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
     await data.commands.renameTask({ taskId: task.id, title: '새 이름' });
     await data.pull();
     expect(remote.transport.snapshot).not.toHaveBeenCalled();
+  });
+});
+
+describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+  const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
+  const detail = { kind: 'task', id: task.id } as const satisfies TaskScope;
+  const never = () => new Promise<never>(() => {});
+  const empty = (cursor: number): SyncChangesResponse => ({ tasks: [], projects: [], cursor, hasMore: false });
+  const moved: TaskChange = { ...task, projectId: 'p2', date: '2026-08-01', version: 2, syncSeq: 3, deleted: false };
+  const askedFrom = (transport: TaskTransport) => vi.mocked(transport.changes).mock.calls.map(([{ cursor }]) => cursor);
+
+  it('첫 화면은 범위와 프로젝트를 함께 묻는다', () => {
+    const remote = server();
+    vi.mocked(remote.transport.snapshot).mockImplementation(never);
+    void make(remote.transport)
+      .preload(week)
+      .catch(() => {});
+    expect(
+      vi
+        .mocked(remote.transport.snapshot)
+        .mock.calls.map(([scope]) => scope.kind)
+        .sort(),
+    ).toEqual(['projects', 'range']);
+  });
+
+  it.each([
+    {
+      stuck: '델타',
+      stop: (data: TaskServerCache, { transport }: ReturnType<typeof server>) => {
+        vi.mocked(transport.changes).mockImplementationOnce(never);
+        void data.pull().catch(() => {});
+      },
+    },
+    {
+      stuck: '다른 범위',
+      stop: (data: TaskServerCache, { transport }: ReturnType<typeof server>) => {
+        vi.mocked(transport.snapshot).mockImplementationOnce(never);
+        void data.preload(board).catch(() => {});
+      },
+    },
+  ])('$stuck의 답이 오지 않아도 다른 화면이 열린다', async ({ stop }) => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    stop(data, remote);
+    await data.preload(detail);
+    expect(data.taskView(detail).get(task.id)?.title).toBe(task.title);
+  });
+
+  it('델타가 지나간 뒤에 온 더 이른 스냅샷은 그 자리부터 다시 당겨, 범위를 떠난 업무를 남기지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport, { realtime: true });
+    await data.preload({ kind: 'projects' });
+    await vi.waitFor(() => expect(askedFrom(remote.transport)).toEqual([1]));
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+    const opening = data.preload(board);
+    remote.rows.set(task.id, moved);
+    vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor }) => ({
+      ...empty(3),
+      tasks: cursor < 3 ? [moved] : [],
+    }));
+    await data.pull();
+    expect(data.tasks.has(task.id)).toBe(false);
+
+    late.resolve({ tasks: [task], projects: [project], cursor: 1 });
+    await opening;
+    await vi.waitFor(() => expect(data.taskView(board).size).toBe(0));
+    await vi.waitFor(() => expect(data.dehydrate().cursor).toBe(3));
+    expect(askedFrom(remote.transport)).toEqual([1, 1, 1]);
+  });
+
+  it('물러난 자리부터 다시 당기기가 실패하면 다시 시도한다', async () => {
+    vi.useFakeTimers();
+    const remote = server(5);
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new Error('503'));
+    await data.preload(board);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(askedFrom(remote.transport)).toEqual([5, 3, 3]);
+    expect(data.dehydrate().cursor).toBe(5);
+  });
+
+  it('델타를 받는 중에 들어온 스냅샷보다 커서가 앞서지 않고, 그 자리부터 이어 당긴다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const first = deferred<SyncChangesResponse>();
+    vi.mocked(remote.transport.changes).mockReturnValueOnce(first.promise).mockResolvedValue(empty(5));
+    const pulling = data.pull();
+    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 2 });
+    await data.preload(board);
+    first.resolve(empty(5));
+    await pulling;
+    expect(askedFrom(remote.transport)).toEqual([1, 2]);
+    expect(data.dehydrate().cursor).toBe(5);
+  });
+
+  it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const projects = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
+    vi.mocked(remote.transport.snapshot)
+      .mockReturnValueOnce(projects.promise)
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
+      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 })
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 9 });
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
+    await data.preload(board);
+    projects.resolve({ tasks: [], projects: [project], cursor: 9 });
+    await pulling;
+    expect(askedFrom(remote.transport)).toEqual([1, 6]);
+  });
+
+  it('다시 맞춘 스냅샷들의 자리가 다르면 가장 이른 자리부터 이어 당긴다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
+    vi.mocked(remote.transport.snapshot)
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
+      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 });
+    await data.pull();
+    expect(askedFrom(remote.transport)).toEqual([1, 6]);
+  });
+
+  it('다시 맞추는 사이에 새로 받은 범위도 다시 물어, 두 범위에 걸친 지워진 업무를 남기지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    remote.rows.delete(task.id);
+    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise).mockResolvedValue(answer);
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
+    await data.preload(board);
+    late.resolve(answer);
+    await pulling;
+    expect(data.taskView(week).size).toBe(0);
+    expect(data.taskView(board).size).toBe(0);
+  });
+
+  it('묻는 사이에 다른 범위로도 받은 업무는, 답에 없어도 델타가 올 때까지 그 범위에 남긴다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload({ kind: 'projects' });
+    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
+    await expect(data.preload(board)).rejects.toThrow('503');
+    remote.change({ title: '새 이름' });
+    await data.pull();
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+    const opening = data.preload(board);
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
+    await data.preload(week);
+    remote.change({ projectId: 'p2' });
+    late.resolve({ tasks: [], projects: [project], cursor: 3 });
+    await opening;
+    expect([...data.taskView(week).values()].map(({ id }) => id)).toEqual([task.id]);
+    await data.pull();
+    expect(data.taskView(week).get(task.id)?.projectId).toBe('p2');
+    expect(data.taskView(board).size).toBe(0);
+  });
+
+  it('집계를 읽는 사이에 델타가 와도, 그 변경까지 센 값을 보여 준다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const count = (doneCount: number) => ({ projects: [{ ...project, totalCount: 1, doneCount }] });
+    const beforeChange = deferred<ReturnType<typeof count>>();
+    vi.mocked(remote.transport.summaries).mockReturnValueOnce(beforeChange.promise).mockResolvedValue(count(1));
+    const opening = data.preloadSummaries();
+    await vi.waitFor(() => expect(remote.transport.summaries).toHaveBeenCalledTimes(1));
+    remote.change({ status: 'done' });
+    await data.pull();
+    beforeChange.resolve(count(0));
+    await opening;
+    expect(data.summaryView().toArray).toMatchObject([{ doneCount: 1 }]);
+  });
+
+  it('서버 렌더는 가장 이른 커서를 싣고 델타를 당기지 않는다', async () => {
+    const remote = server();
+    vi.mocked(remote.transport.snapshot)
+      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 5 })
+      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
+    const data = make(remote.transport);
+    await data.preload(week);
+    expect(data.dehydrate().cursor).toBe(3);
+    expect(remote.transport.changes).not.toHaveBeenCalled();
   });
 });
 

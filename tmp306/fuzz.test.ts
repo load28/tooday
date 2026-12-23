@@ -40,29 +40,32 @@ async function run(seed: number, steps: number, trace = false) {
   const r = rng(seed);
   const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)] as T;
   vi.spyOn(Math, 'random').mockImplementation(rng(seed ^ 0x5bd1e995));
+  const net = rng(seed ^ 0x9e3779b9);
+  const LEGS = [1, 10, 150, 1000, 1, 10, 150, 1000, 4000, 1, 10, 150, 1000, 1, 10, 150, 1000, 4000, 8000, 10];
+  const leg = (plain: number) => (process.env.VARY ? (LEGS[Math.floor(net() * LEGS.length)] as number) : plain);
   const t0 = Date.now();
   const log = (...xs: unknown[]) => {
     if (trace) out(`${Date.now() - t0} ${xs.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`);
   };
-  const s = { seq: 5, pruned: 0, mode: 'ok' as Mode, lat: 20, saveLat: 20, sse: true, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
+  const s = { seq: 5, pruned: 0, mode: 'ok' as Mode, lat: 20, sse: true, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
   const rows = new Map<string, { task: Task; seq: number; deletedAt?: number }>();
   for (let i = 1; i <= 5; i++) rows.set(`t${i}`, { task: { id: `t${i}`, projectId: pick(PIDS), title: 'x', date: pick(DATES), startAt: '09:00', durationMin: 30, status: 'todo', version: 1 }, seq: i });
-  const seen = new Map<string, Set<string>>();
-  const busy2 = new Map<string, number>();
-  const vanished: string[] = [];
-  const wrote = (id: string) => { const x = rows.get(id); for (const v of VIEWS) if (!x || x.deletedAt !== undefined || !matchesScope(x.task, v)) seen.get(scopeKey(v))?.delete(id); };
   let signal: (() => void) | undefined;
   const notify = () => {
     if (s.sse) setTimeout(() => signal?.(), s.lat / 2);
   };
+  const steady = new Map<string, Set<string>>();
+  const busyIds = new Map<string, number>();
+  const unsettle = (id: string) => { for (const ids of steady.values()) ids.delete(id); };
+  const newest = new Map<string, number>();
   const live = () => [...rows.values()].filter((x) => x.deletedAt === undefined);
   const write = (id: string, patch: TaskPatch, del = false) => {
     const row = rows.get(id);
     if (!row || row.deletedAt !== undefined) throw new Error('TASK_NOT_FOUND');
     row.task = { ...row.task, ...patch, version: row.task.version + 1 };
     row.seq = ++s.seq;
+    unsettle(id);
     if (del) row.deletedAt = Date.now();
-    wrote(id);
     notify();
     return row.task;
   };
@@ -82,8 +85,7 @@ async function run(seed: number, steps: number, trace = false) {
   async function call<T>(kind: 'snap' | 'delta' | 'agg' | 'save', name: string, sig: AbortSignal, work: () => T): Promise<T> {
     if (kind !== 'save') s.reads += 1;
     const jitter = Math.floor(r() * 3) * 7;
-    const lat = () => (kind === 'save' ? s.saveLat : s.lat);
-    await wait(lat() / 2 + jitter, sig);
+    await wait(leg(s.lat / 2 + jitter), sig);
     const bad = s.mode === 'all' || (s.mode === 'reads' && kind !== 'save') || s.mode === kind;
     if (bad) { log('fail', name); throw new Error('503'); }
     let turn = false;
@@ -96,7 +98,7 @@ async function run(seed: number, steps: number, trace = false) {
     const value = structuredClone(work());
     if (turn) { await new Promise((ok) => setTimeout(ok, s.lat)); busy -= 1; }
     log('served', name, value as object);
-    await wait(lat() / 2 + Math.floor(r() * 3) * 11, sig);
+    await wait(leg(s.lat / 2 + Math.floor(r() * 3) * 11), sig);
     return value;
   }
   let busy = 0;
@@ -133,21 +135,38 @@ async function run(seed: number, steps: number, trace = false) {
     if (mounted.has(k)) return true;
     s.opens += 1; const at = Date.now();
     try { await data.preload(v); s.openMs += Date.now() - at; } catch { s.openFail += 1; return false; }
-    if (!mounted.has(k)) { const sub = data.taskView(v).subscribeChanges(() => {}); mounted.set(k, () => { sub.unsubscribe(); seen.delete(k); }); seen.set(k, new Set()); }
+    if (!mounted.has(k)) { const sub = data.taskView(v).subscribeChanges(() => {}); mounted.set(k, () => sub.unsubscribe()); }
     return true;
   };
   let overdue: Task[] = live().map((x) => structuredClone(x.task));
+  const cmd = (id: string, p: Promise<unknown>) => { unsettle(id); busyIds.set(id, (busyIds.get(id) ?? 0) + 1); const q = p.catch(() => {}); inFlight.add(q); void q.finally(() => { inFlight.delete(q); unsettle(id); busyIds.set(id, (busyIds.get(id) ?? 1) - 1); }); };
+  const seen = { vanish: [] as string[], back: [] as string[], mid: [] as string[], spin: [] as string[] };
   const look = () => {
     for (const v of VIEWS) {
-      const k = scopeKey(v); const before = seen.get(k);
-      if (!before || !mounted.has(k)) continue;
+      const k = scopeKey(v);
+      if (!mounted.has(k)) { steady.delete(k); continue; }
       const shown = new Set([...data.taskView(v).values()].map((t) => t.id));
-      for (const id of before) if (!shown.has(id) && !busy2.get(id)) { vanished.push(`${id}@${k}`); before.delete(id); log('사라짐', id, k); }
-      for (const id of shown) if (!busy2.get(id) && live().some((x) => x.task.id === id && matchesScope(x.task, v))) before.add(id);
+      const ids = steady.get(k) ?? new Set<string>();
+      steady.set(k, ids);
+      for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); seen.vanish.push(`${id}@${k}`); log('사라짐', id, k); }
+      for (const id of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && matchesScope(row.task, v)) ids.add(id); }
+    }
+    for (const t of data.tasks.values()) { const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
+  };
+  const run4 = async (ms: number) => { for (let left = ms; left >= 0; left -= 40) { await tick(Math.min(40, left)); look(); } };
+  const compare = (bad: { ghost: string[]; missing: string[]; stale: string[] }) => {
+    for (const v of VIEWS) {
+      if (!mounted.has(scopeKey(v))) continue;
+      const want = new Map(live().map((x) => x.task).filter((t) => matchesScope(t, v)).map((t) => [t.id, t]));
+      const got = new Map([...data.taskView(v).values()].map((t) => [t.id, t as Task]));
+      for (const [id, t] of got) {
+        const w = want.get(id);
+        if (!w) (rows.get(id)?.deletedAt === undefined && rows.has(id) ? bad.stale : bad.ghost).push(`${id}@${scopeKey(v)}`);
+        else if (w.version !== t.version) bad.stale.push(`${id}@${scopeKey(v)}`);
+      }
+      for (const id of want.keys()) if (!got.has(id)) bad.missing.push(`${id}@${scopeKey(v)}`);
     }
   };
-  let lastId = '';
-  const cmd = (id: string, p: Promise<unknown>) => { lastId = id; busy2.set(id, (busy2.get(id) ?? 0) + 1); void p.catch(() => {}).finally(() => busy2.set(id, (busy2.get(id) ?? 1) - 1)); const q = p.catch(() => {}); inFlight.add(q); void q.finally(() => inFlight.delete(q)); };
   const settled = async (p: Promise<unknown>, ms = 90_000) => { let done = false; void p.finally(() => { done = true; }); for (let t = 0; t < ms && !done; t += 500) await tick(500); return done; };
   await settled(open(VIEWS[0] as View));
   for (let i = 0; i < steps; i++) {
@@ -159,45 +178,41 @@ async function run(seed: number, steps: number, trace = false) {
     else if (op < 0.44) { const t = pick(overdue); if (t) { log('KNOWN', t.id); cmd(t.id, r() < 0.5 ? data.commands.setTaskStatus({ taskId: t.id, status: 'done', task: t }) : data.commands.moveTaskToDate({ taskId: t.id, date: DATES[0] as string, task: t })); } }
     else if (op < 0.47) { const id = `t${nextId++}`; log('CREATE', id); cmd(id, data.commands.createTask({ id, title: 'n', projectId: pick(PIDS), date: pick(DATES), startAt: '10:00', durationMin: 30 })); }
     else if (op < 0.5) { const t = pick([...data.tasks.values()]); if (t) { log('DELETE', t.id); cmd(t.id, data.commands.deleteTask({ taskId: t.id })); } }
-    else if (op < 0.6) { const own = rows.get(lastId); const x = own && own.deletedAt === undefined && r() < 0.4 ? own : pick(live()); if (x) { log('REMOTE', x.task.id); write(x.task.id, patch()); } }
+    else if (op < 0.6) { const x = pick(live()); if (x) { log('REMOTE', x.task.id); write(x.task.id, patch()); } }
     else if (op < 0.65) { const x = pick(live()); if (x) { log('REMOTE-DEL', x.task.id); write(x.task.id, {}, true); } }
     else if (op < 0.68) { const id = `t${nextId++}`; log('REMOTE-NEW', id); make(id, { projectId: pick(PIDS), date: pick(DATES) }); }
     else if (op < 0.71) overdue = live().map((x) => structuredClone(x.task));
     else if (op < 0.8) { s.mode = pick(['ok', 'ok', 'reads', 'snap', 'delta', 'all'] as const); log('MODE', s.mode); }
-    else if (op < 0.86) { s.lat = pick([2, 20, 300, 2000]); s.saveLat = pick([2, 20, 300, 2000]); log('LAT', s.lat, s.saveLat); }
+    else if (op < 0.86) { s.lat = pick([2, 20, 300, 2000]); log('LAT', s.lat); }
     else if (op < 0.92) { s.sse = !s.sse; log('SSE', s.sse); if (s.sse) signal?.(); }
     else {
       await tick(pick([RETENTION, 6 * 60_000]));
       const old = [...rows.values()].filter((x) => x.deletedAt !== undefined && x.deletedAt < Date.now() - RETENTION + 60_000);
       if (old.length) { s.pruned = Math.max(s.pruned, ...old.map((x) => x.seq)); for (const x of old) rows.delete(x.task.id); log('PRUNE', s.pruned); }
     }
-    await tick(pick([0, 0, 3, 11, 40, 200, 700, 4000]));
-    look();
+    await run4(pick([0, 0, 3, 11, 40, 200, 700, 4000]));
+    if (process.env.MID && net() < 0.06) {
+      const before = { mode: s.mode, sse: s.sse };
+      s.mode = 'ok'; s.sse = true; signal?.(); await tick(100_000); look();
+      const mid = { ghost: [], missing: [], stale: [] }; compare(mid); seen.mid.push(...Object.entries(mid).flatMap(([k, xs]) => xs.map((x) => `${k} ${x}`)));
+      log('MID', mid); Object.assign(s, before);
+    }
   }
-  s.mode = 'ok'; s.lat = 20; s.saveLat = 20; s.sse = true; signal?.();
+  s.mode = 'ok'; s.lat = 20; s.sse = true; signal?.();
   await tick(120_000);
   const stuckSave = !(await settled(Promise.all([...inFlight])));
-  const bad = { vanish: vanished, ghost: [] as string[], missing: [] as string[], stale: [] as string[], shut: stuckSave ? ['save'] : ([] as string[]) };
+  const bad = { ghost: [] as string[], missing: [] as string[], stale: [] as string[], shut: stuckSave ? ['save'] : ([] as string[]) };
   for (const v of VIEWS) {
     let ok = false;
     for (let again = 0; again < 2 && !ok; again++) await settled(open(v).then((x) => { ok = x; }), 60_000);
     if (!ok) bad.shut.push(scopeKey(v));
   }
   await tick(5000);
-  for (const v of VIEWS) {
-    if (!mounted.has(scopeKey(v))) continue;
-    const want = new Map(live().map((x) => x.task).filter((t) => matchesScope(t, v)).map((t) => [t.id, t]));
-    const got = new Map([...data.taskView(v).values()].map((t) => [t.id, t as Task]));
-    for (const [id, t] of got) {
-      const w = want.get(id);
-      if (!w) (rows.get(id)?.deletedAt === undefined && rows.has(id) ? bad.stale : bad.ghost).push(`${id}@${scopeKey(v)}`);
-      else if (w.version !== t.version) bad.stale.push(`${id}@${scopeKey(v)}`);
-    }
-    for (const id of want.keys()) if (!got.has(id)) bad.missing.push(`${id}@${scopeKey(v)}`);
-  }
+  compare(bad); look();
+  const calm = s.reads; await tick(4 * 60_000); if (s.reads !== calm) seen.spin.push(`${s.reads - calm}`);
   for (const leave of mounted.values()) leave();
   await data.dispose();
-  return { bad, reads: s.reads, resyncs: s.resyncs, opens: s.opens, openFail: s.openFail, refused: s.refused, openMs: s.openMs };
+  return { bad: { ...bad, ...seen }, reads: s.reads, resyncs: s.resyncs, opens: s.opens, openFail: s.openFail, refused: s.refused, openMs: s.openMs };
 }
 
 it('무작위', async () => {
@@ -211,13 +226,13 @@ it('무작위', async () => {
     return;
   }
   const started = hr();
-  const total = { n: 0, vanish: 0, ghost: 0, missing: 0, stale: 0, shut: 0, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
-  const seeds: Record<string, string[]> = { vanish: [], ghost: [], missing: [], stale: [], shut: [] };
+  const total = { n: 0, ghost: 0, missing: 0, stale: 0, shut: 0, vanish: 0, back: 0, mid: 0, spin: 0, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
+  const seeds: Record<string, string[]> = { ghost: [], missing: [], stale: [], shut: [], vanish: [], back: [], mid: [], spin: [] };
   const until = Number(process.env.N ?? 1e9);
   for (let seed = from; seed < from + until && hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
     const { bad, ...counts } = await run(seed, Number(process.env.STEPS ?? 25));
     total.n += 1; for (const k of ['reads', 'resyncs', 'opens', 'openFail', 'refused', 'openMs'] as const) total[k] += counts[k];
-    for (const k of ['vanish', 'ghost', 'missing', 'stale', 'shut'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }
+    for (const k of ['ghost', 'missing', 'stale', 'shut', 'vanish', 'back', 'mid', 'spin'] as const) if (bad[k].length) { total[k] += 1; if ((seeds[k]?.length ?? 0) < 12) seeds[k]?.push(`${seed}:${bad[k][0]}`); }
   }
   out(JSON.stringify(total)); out(JSON.stringify(seeds)); out(`rejected ${rejected.length} ${rejected.slice(0, 3).join(' / ')}`);
   expect(total.n).toBeGreaterThan(0);

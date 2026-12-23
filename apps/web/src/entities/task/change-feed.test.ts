@@ -13,12 +13,12 @@ function setup() {
     signal = onSignal;
     return unsubscribe;
   });
-  const runPull = vi.fn((readPages: () => Promise<void>) => readPages());
-  const feed = createChangeFeed({ canPull: () => open, subscribe, readPage, runPull });
+  const onPulled = vi.fn();
+  const feed = createChangeFeed({ canPull: () => open, subscribe, readPage, onPulled });
   return {
     feed,
     readPage,
-    runPull,
+    onPulled,
     subscribe,
     unsubscribe,
     signal: () => signal(),
@@ -59,7 +59,7 @@ describe('createChangeFeed', () => {
   });
 
   it('남은 쪽이 있으면 이어서 읽고, 읽는 중에 온 신호는 하나로 모아 한 번 더 읽는다', async () => {
-    const { feed, readPage, runPull, signal } = setup();
+    const { feed, readPage, onPulled, signal } = setup();
     readPage.mockResolvedValueOnce({ hasMore: true });
     readPage.mockImplementationOnce(async () => {
       signal();
@@ -69,7 +69,17 @@ describe('createChangeFeed', () => {
     feed.connect();
     await settle();
     expect(readPage).toHaveBeenCalledTimes(3);
-    expect(runPull).toHaveBeenCalledTimes(1);
+    expect(onPulled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { how: '성공해도', answer: async () => LAST },
+    { how: '실패해도', answer: () => Promise.reject(new Error('503')) },
+  ])('당기기가 $how 끝났다고 한 번 알린다 (T306)', async ({ answer }) => {
+    const { feed, readPage, onPulled } = setup();
+    readPage.mockImplementationOnce(answer);
+    await feed.pull().catch(() => {});
+    expect(onPulled).toHaveBeenCalledTimes(1);
   });
 
   it('도는 중에 부른 pull은 그 부름 뒤에 읽은 쪽까지 기다린다', async () => {

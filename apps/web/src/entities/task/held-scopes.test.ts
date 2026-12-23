@@ -28,8 +28,7 @@ function setup(initial?: TaskScope[]) {
   });
   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
   const onExpire = vi.fn();
-  const read = vi.fn((operation: () => Promise<void>) => operation());
-  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, read, fetch, install, onExpire }, initial);
+  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
   const answer = async (settle: (pending: Answer) => void) => {
     const pending = answers.shift();
     if (!pending) throw new Error('기다리는 요청이 없습니다.');
@@ -41,7 +40,6 @@ function setup(initial?: TaskScope[]) {
     fetch,
     install,
     onExpire,
-    read,
     session,
     succeed: () => answer((pending) => pending.resolve(snapshot)),
     fail: () => answer((pending) => pending.reject(new Error('끊김'))),
@@ -57,7 +55,7 @@ afterEach(() => {
 
 describe('createHeldScopes', () => {
   it('처음 잡으면 한 번 받아 넣고, 받는 동안 또 잡아도 같은 요청을 기다리며, 받은 뒤에는 바로 준비돼 있다', async () => {
-    const { scopes, fetch, install, read, succeed } = setup();
+    const { scopes, fetch, install, succeed } = setup();
     const first = scopes.hold(week);
     const second = scopes.hold(week);
     expect(first.ready).toBe(second.ready);
@@ -67,20 +65,8 @@ describe('createHeldScopes', () => {
     await first.ready;
     expect(fetch.mock.calls).toEqual([[week]]);
     expect(install.mock.calls).toEqual([[snapshot]]);
-    expect(read).toHaveBeenCalledTimes(1);
     expect(scopes.loaded()).toEqual([week]);
     expect(scopes.hold(week).ready).toBe(true);
-  });
-
-  it('읽기 차례가 오기 전에는 받지 않는다', async () => {
-    const { scopes, fetch, read } = setup();
-    const turn = Promise.withResolvers<void>();
-    read.mockImplementationOnce((operation) => turn.promise.then(operation));
-    scopes.hold(week);
-    expect(fetch).not.toHaveBeenCalled();
-    turn.resolve();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
@@ -93,20 +79,6 @@ describe('createHeldScopes', () => {
     installing.resolve();
     await ready;
     expect(scopes.loaded()).toEqual([week]);
-  });
-
-  it('받았다는 표시는 읽기 차례가 끝나기 전에 남겨, 다음 차례가 그 범위를 빠뜨리지 않는다', async () => {
-    const { scopes, read, succeed } = setup();
-    let loadedAtTurnEnd: TaskScope[] = [];
-    read.mockImplementationOnce((operation) =>
-      operation().then(() => {
-        loadedAtTurnEnd = scopes.loaded();
-      }),
-    );
-    const { ready } = scopes.hold(week);
-    await succeed();
-    await ready;
-    expect(loadedAtTurnEnd).toEqual([week]);
   });
 
   it('모두 놓은 뒤 gcTime이 지나면 버리고 한 번 알린다. 하나라도 잡고 있으면 버리지 않는다', async () => {

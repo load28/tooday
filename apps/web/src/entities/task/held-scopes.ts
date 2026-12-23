@@ -12,7 +12,6 @@ interface HeldScope {
 interface HeldScopesSource<Answer> {
   gcTime: number;
   signal: AbortSignal;
-  read(operation: () => Promise<void>): Promise<void>;
   fetch(scope: TaskScope): Promise<Answer>;
   install(answer: Answer): Promise<void>;
   onExpire(): void;
@@ -24,7 +23,7 @@ export interface ScopeHold {
 }
 
 export function createHeldScopes<Answer>(
-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
+  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Answer>,
   initial: readonly TaskScope[] = [],
 ) {
   const held = new Map<string, HeldScope>();
@@ -52,13 +51,15 @@ export function createHeldScopes<Answer>(
     }, gcTime);
   }
 
+  async function read(entry: HeldScope): Promise<void> {
+    const snapshot = await fetch(entry.scope);
+    if (!isHeld(entry)) return;
+    await install(snapshot);
+    markLoaded(entry.scope);
+  }
+
   function load(entry: HeldScope): Promise<void> {
-    entry.pending ??= read(async () => {
-      const snapshot = await fetch(entry.scope);
-      if (!isHeld(entry)) return;
-      await install(snapshot);
-      markLoaded(entry.scope);
-    }).finally(() => {
+    entry.pending ??= read(entry).finally(() => {
       entry.pending = undefined;
       expireLater(entry);
     });
