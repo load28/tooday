@@ -3,13 +3,15 @@ import { REQUEST_ID_HEADER } from '@tooday/shared';
 import { Hono } from 'hono';
 import type { RequestIdVariables } from '#bff/platform/logging';
 import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
+import { recordingLogger } from '#bff/platform/testing';
 
 describe('logSecurityEvent', () => {
   it('이벤트 이름을 message로, category: security를 붙여 warn으로 남긴다', () => {
-    const lines: Array<[string, Record<string, unknown> | undefined]> = [];
-    const log = { info: () => {}, warn: (m: string, f?: Record<string, unknown>) => lines.push([m, f]), error: () => {} };
-    logSecurityEvent(log, 'auth_login_failed', { ip: '1.1.1.1', emailHash: 'h', userId: undefined });
-    expect(lines).toEqual([['auth_login_failed', { category: 'security', ip: '1.1.1.1', emailHash: 'h' }]]);
+    const { lines, logger } = recordingLogger();
+    logSecurityEvent(logger, 'auth_login_failed', { ip: '1.1.1.1', emailHash: 'h', userId: undefined });
+    expect(lines).toEqual([
+      { level: 'warn', message: 'auth_login_failed', fields: { category: 'security', ip: '1.1.1.1', emailHash: 'h' } },
+    ]);
   });
 });
 

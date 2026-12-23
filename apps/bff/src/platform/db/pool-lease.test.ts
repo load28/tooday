@@ -2,8 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { PostgresCursor, PostgresPool, PostgresPoolClient, PostgresQueryResult } from 'kysely';
 import pg from 'pg';
 import { DatabaseResponseTimeoutError, leasingPool } from '#bff/platform/db/pool-lease';
-import type { Logger } from '#bff/platform/logging';
-import { rejectionOf, silentLogger } from '#bff/platform/testing';
+import { recordingLogger, rejectionOf, silentLogger } from '#bff/platform/testing';
 
 const OK: PostgresQueryResult<unknown> = { command: 'SELECT', rowCount: 1, rows: [{ ok: 1 }] };
 
@@ -32,12 +31,6 @@ function poolOf(client: PostgresPoolClient): PostgresPool {
   return { options: {}, end: async () => {}, connect: async () => client };
 }
 
-function recordingLogger() {
-  const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
-  const logger: Logger = { info: () => {}, error: () => {}, warn: (message, fields) => warnings.push({ message, fields }) };
-  return { logger, warnings };
-}
-
 const never = () => new Promise<PostgresQueryResult<unknown>>(() => {});
 
 function serverError(severity: string, code: string): Error & { severity: string; code: string } {
@@ -47,17 +40,17 @@ function serverError(severity: string, code: string): Error & { severity: string
 describe('leasingPool — 응답 상한', () => {
   it('상한 안에 응답이 없으면 그 쿼리를 실패시키고, 다음 쿼리는 보내지 않고 같은 오류로 거절하며, 반납 때 연결을 버린다', async () => {
     const { client, sent, releases } = fakeClient([never]);
-    const { logger, warnings } = recordingLogger();
+    const { logger, lines } = recordingLogger();
     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 20, logger }).connect();
 
     const failure = await rejectionOf(lease.query('select pg_sleep(60)', []));
     expect(failure).toBeInstanceOf(DatabaseResponseTimeoutError);
     expect((failure as DatabaseResponseTimeoutError).timeoutMs).toBe(20);
-    expect(warnings).toEqual([{ message: 'database_query_timeout', fields: { timeoutMs: 20 } }]);
+    expect(lines).toEqual([{ level: 'warn', message: 'database_query_timeout', fields: { timeoutMs: 20 } }]);
 
     expect(await rejectionOf(lease.query('rollback', []))).toBe(failure);
     expect(sent).toEqual(['select pg_sleep(60)']);
-    expect(warnings).toHaveLength(1);
+    expect(lines).toHaveLength(1);
 
     lease.release();
     expect(releases).toEqual([true]);
@@ -84,13 +77,13 @@ describe('leasingPool — 응답 상한', () => {
 
   it('상한 안에 응답하면 결과를 그대로 돌려주고 연결을 풀로 돌려보낸다', async () => {
     const { client, releases } = fakeClient([async () => OK]);
-    const { logger, warnings } = recordingLogger();
+    const { logger, lines } = recordingLogger();
     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 1_000, logger }).connect();
 
     expect(await lease.query('select 1', [])).toBe(OK);
     lease.release();
     expect(releases).toEqual([false]);
-    expect(warnings).toEqual([]);
+    expect(lines).toEqual([]);
   });
 
   it('상한이 null이면 응답을 끝없이 기다리고 연결을 망가짐으로 표시하지 않는다', async () => {
@@ -143,7 +136,7 @@ describe('leasingPool — 서버 오류', () => {
   it('severity ERROR(세션은 살아 있음)는 연결을 그대로 쓰고 풀로 돌려보낸다', async () => {
     const error = serverError('ERROR', '23505');
     const { client, sent, releases } = fakeClient([() => Promise.reject(error), async () => OK]);
-    const { logger, warnings } = recordingLogger();
+    const { logger, lines } = recordingLogger();
     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 1_000, logger }).connect();
 
     expect(await rejectionOf(lease.query('insert into t values (1)', []))).toBe(error);
@@ -152,7 +145,7 @@ describe('leasingPool — 서버 오류', () => {
 
     lease.release();
     expect(releases).toEqual([false]);
-    expect(warnings).toEqual([]);
+    expect(lines).toEqual([]);
   });
 
   it('호출자가 버리라고 하면 망가지지 않은 연결도 버린다', async () => {

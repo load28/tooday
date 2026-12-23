@@ -14,9 +14,8 @@ import {
   shouldReplaceCutoff,
 } from '#bff/modules/auth/session-cutoff-cache';
 import { checkSession } from '#bff/modules/auth/session-liveness';
-import type { Logger } from '#bff/platform/logging';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
-import { rejectionOf } from '#bff/platform/testing';
+import { recordingLogger, rejectionOf } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const warnThrottled = () => {};
@@ -24,22 +23,6 @@ const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
 const at = (validAfterSeconds: number): SessionCutoff => ({ exists: true, validAfterSeconds });
-
-interface LogLine {
-  level: string;
-  message: string;
-  fields?: Record<string, unknown>;
-}
-
-function recordingLogger() {
-  const lines: LogLine[] = [];
-  const logger: Logger = {
-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
-  };
-  return { lines, logger };
-}
 
 /** LRU·Redis 공통 계약 — 늦은 fill이 새 값을 되돌리지 않고, set은 단조(이른 값·삭제 표시 유지)다 */
 function cacheContract(name: string, make: () => Promise<SessionCutoffCache>, { skip = false } = {}) {
