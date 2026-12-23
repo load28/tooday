@@ -341,6 +341,7 @@ it('비교', { timeout: 1_500_000 }, async () => {
   const began = performance.now();
   for (let i = 0; i < N; i++) {
     const seed = Number(process.env.BASE ?? 0) + i * SHARDS + SHARD;
+    if (process.env.PROGRESS) writeFileSync(process.env.PROGRESS, `${i} ${seed}`);
     const { trace, left } = await run(create, seed);
     lines += trace.length;
     lefts[left] = (lefts[left] ?? 0) + 1;

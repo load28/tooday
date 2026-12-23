@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  re:
+  hang-old:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,8 +19,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmp307/re.py
-  big-a:
+      - run: |
+          . tmp307/lib.sh; prepare
+          for i in 0 1 2 3; do (cd apps/web && PROGRESS=/tmp/p$i IMPL=old N=5000 SHARD=$i/8 BASE=5000000 NO_COLOR=1 timeout -k 5 100 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1; echo "END old $i 끝난 값 $? 마지막 $(cat /tmp/p$i)") & done; wait
+          grep -ahE '^RESULT|Tests |Error:' /tmp/l*.log | cut -c1-120 | sort | uniq -c | sort -rn | head -12; sha1sum /tmp/rv-old-*.txt | sed 's/^/HASH /'
+  hang-new:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -31,16 +34,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: N=5000 bash tmp307/big.sh 0
-  big-b:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 60
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: N=5000 bash tmp307/big.sh 4
+      - run: |
+          . tmp307/lib.sh; prepare
+          for i in 0 1 2 3; do (cd apps/web && PROGRESS=/tmp/p$i IMPL=new N=5000 SHARD=$i/8 BASE=5000000 NO_COLOR=1 timeout -k 5 100 bun run test src/entities/task/rv.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > /tmp/l$i.log 2>&1; echo "END new $i 끝난 값 $? 마지막 $(cat /tmp/p$i)") & done; wait
+          grep -ahE '^RESULT|Tests |Error:' /tmp/l*.log | cut -c1-120 | sort | uniq -c | sort -rn | head -12; sha1sum /tmp/rv-new-*.txt | sed 's/^/HASH /'
