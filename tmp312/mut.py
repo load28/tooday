@@ -24,6 +24,8 @@ M=[
 ('더함: 쿠키로 온 요청은 통과(Bearer만 봄)',[(T,READ,"  if (!c.req.header('Authorization')) return false;\n"+READ)]),
 ('더함: 네이티브 헤더가 있을 때만 봄',[(T,READ,"  if (c.req.header('X-Client') !== 'native') return false;\n"+READ)]),
 ('더함: tRPC만 쿠키 요청을 통과',[(C,"userId !== null && isMeant","c.req.header('Authorization') !== undefined && userId !== null && isMeant")]),
+('다시: SSE만 쿠키 요청을 통과',[(E,SSEIF,"if (c.req.header('Authorization') && isMeantForAnotherAccount({ c, userId }))")]),
+('다시: Bearer 요청은 견주지 않음',[(T,READ,"  if (c.req.header('Authorization')) return false;\n"+READ)]),
 ('더함: 여러 번 실리면 마지막을 봄',[(T,"c.req.query(ACCOUNT_PARAM)","c.req.queries(ACCOUNT_PARAM)?.at(-1)")]),
 ('더함: SSE만 빈 값을 통과',[(E,SSEIF,"if (c.req.query('account') && isMeantForAnotherAccount({ c, userId }))")]),
 ('더함: 읽기 차례를 기다린 뒤 거절',[(I,THROW,"  if (accountChanged && type !== 'query') throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);\n"),(I,"  const proceed = () => next({ ctx: { userId } });","  const proceed = () => { if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED); return next({ ctx: { userId } }); };")]),
