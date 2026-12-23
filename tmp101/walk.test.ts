@@ -18,7 +18,7 @@ const OUT = '2026-08-01';
 const FAR = '2026-10-10';
 const base: Task = { id: 't1', projectId: 'p1', title: 'x', date: IN, startAt: '09:00', durationMin: 30, status: 'todo', version: 1 };
 type Call = { kind: 'read' | 'save'; work: () => unknown; settle: (ok: unknown) => void; fail: (e: unknown) => void; served?: { value: unknown } | { error: unknown } };
-const OPS = ['open', 'move1', 'far1', 'del1', 'move2', 'del2', 'known1', 'known2', 'make', 'rm1', 'serveR', 'answerR', 'failR', 'serveS', 'answerS', 'failS', 'pull', 'prune'] as const;
+const OPS = ['open', 'move1', 'far1', 'del1', 'move2', 'del2', 'known1', 'known2', 'known3', 'make', 'rm1', 'serveR', 'answerR', 'serveR2', 'answerR2', 'failR', 'serveS', 'answerS', 'failS', 'pull', 'prune'] as const;
 type Op = (typeof OPS)[number];
 type Start = 'plain' | 'missed' | 'ssr';
 
@@ -121,15 +121,18 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     del2: () => alive('t2') && !!write('t2', {}, true),
     known1: () => { if (used.has('known1') && !skip) return false; act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done', task: known[0] as Task })); return true; },
     known2: () => { if (used.has('known2') && !skip) return false; act('t2', data.commands.moveTaskToDate({ taskId: 't2', date: IN, task: known[1] as Task })); return true; },
+    known3: () => { act('t2', data.commands.setTaskStatus({ taskId: 't2', status: 'done', task: known[1] as Task })); return true; },
     make: () => { if (used.has('make')) return false; act('t3', data.commands.createTask({ id: 't3', title: 'n', projectId: 'p1', date: IN, startAt: '10:00', durationMin: 30 })); return true; },
     rm1: () => { if (used.has('rm1') || !data.tasks.has('t1')) return false; act('t1', data.commands.deleteTask({ taskId: 't1' })); return true; },
     serveR: () => { const c = first('read', false); if (!c) return false; serve(c); return true; },
     answerR: () => { const c = first('read', true); if (!c) return false; answer(c); return true; },
+    serveR2: () => { const c = calls.findLast((x) => x.kind === 'read' && !x.served); if (!c) return false; serve(c); return true; },
+    answerR2: () => { const c = calls.findLast((x) => x.kind === 'read' && x.served); if (!c) return false; answer(c); return true; },
     failR: () => { const c = calls.find((x) => x.kind === 'read'); if (!c) return false; calls.splice(calls.indexOf(c), 1); c.fail(new Error('503')); return true; },
     serveS: () => { const c = first('save', false); if (!c) return false; serve(c); return true; },
     answerS: () => { const c = first('save', true); if (!c) return false; answer(c); return true; },
     failS: () => { const c = calls.find((x) => x.kind === 'save'); if (!c) return false; calls.splice(calls.indexOf(c), 1); c.fail(new Error('503')); return true; },
-    pull: () => { if (calls.some((c) => c.kind === 'read')) return false; void data.pull().catch(() => {}); return true; },
+    pull: () => { void data.pull().catch(() => {}); return true; },
     prune: () => {
       const oldest = Math.min(...calls.filter((c) => c.kind === 'save').map((c) => sentAt.get(c) ?? 0));
       const dead = [...rows].filter(([id, x]) => x.dead && (diedAt.get(id) ?? 0) < oldest);
@@ -184,7 +187,7 @@ it('전수', async () => {
     const r = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     const total: Record<string, number> = { n: 0 }; const eg: Record<string, string[]> = {};
     const pool: readonly Op[] = process.env.LATE ? [...OPS.filter((op) => op !== 'answerS' && op !== 'failS'), 'known1', 'known2', 'serveS', 'pull', 'serveR', 'answerR', 'answerR'] : OPS;
-    while (hr() - started < budget) {
+    while (hr() - started < budget && (total.n ?? 0) < Number(process.env.N ?? 1e9)) {
       const start = (['plain', 'missed', 'ssr'] as const)[Math.floor(r() * 3)] as Start;
       const path = Array.from({ length: 8 + Math.floor(r() * 17) }, () => pool[Math.floor(r() * pool.length)] as Op);
       const { bad } = await walk(start, path, false, true);

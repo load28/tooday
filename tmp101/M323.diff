@@ -1,0 +1,2636 @@
+diff --git a/README.md b/README.md
+index 2b84d94..baeb003 100644
+--- a/README.md
++++ b/README.md
+@@ -27,7 +27,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
+   접근은 Kysely(타입드 SQL + 다이얼렉트), 스키마 변경은 버전드 마이그레이션
+   (`platform/db/migrations.ts`, 부팅 시 Kysely Migrator가 적용)로만 한다.
+   스토어(포트) ↔ Kysely ↔ 다이얼렉트 계층 분리로 엔진 교체 시 코어 무변경.
+-  인증은 무상태 액세스 JWT(`hono/jwt`, `sid` 클레임) + 회전 리프레시 토큰 — 매 요청은
++  인증은 무상태 액세스 JWT(`hono/jwt`, `sid` 클레임) + 회전 리프레시 토큰 — 사용자를 확인하는 요청은
+   서명·만료 검증 + 세션 라이브니스 체크 1회(유저 조회는 안 탐)로 즉시 무효화까지 얻는다.
+   리프레시는 `RefreshTokenStore` 포트에 저장하고, 회전 시 idle 슬라이딩 + absolute 하드캡 +
+   재사용 탐지(세션 무효화)를 건다. 로그아웃·재사용 탐지가 세션을 폐기하면 액세스도 즉시 무효.
+@@ -72,10 +72,10 @@ apps/web/src/
+   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
+                       # 의존 방향: routes → features → entities → app/shared (역방향 금지)
+ 
+-packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, task, pub, api)과 두 앱이 함께 쓰는
+-                      #   로그 규칙(log-record, request-id) + index 배럴
++packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, project, task, sync, insights, pub, api)과
++                      #   두 앱이 함께 쓰는 로그 규칙(log-record, request-id) + index 배럴
+                       #   저장하거나 찾는 글자 칸은 text의 storableTextSchema로 시작한다
+-                      #   (id·날짜·시각은 형식 계약이 U+0000을 거부한다)
++                      #   (id·날짜·시각은 fields의 형식 계약이 U+0000을 거부한다)
+ ```
+ 
+ 새 도메인 추가 시: `packages/shared/src/<domain>.ts`(스키마) →
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index 7405885..06b46d9 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -64,7 +64,7 @@ export function createApp(deps: AppDeps) {
+     refreshTokens: deps.refreshTokens,
+     users: deps.users,
+     warnThrottled: createThrottledWarn({ logger: log }),
+-    retryWindow: deps.config.sessionCheckRetry,
++    retryWindow: deps.config.sessionStoreRetry,
+   };
+   const app = new Hono();
+ 
+@@ -119,7 +119,7 @@ export function createApp(deps: AppDeps) {
+     `${TRPC_ENDPOINT}/*`,
+     trpcServer({
+       endpoint: TRPC_ENDPOINT,
+-      router: createAppRouter({ ...deps, hashEmail }),
++      router: createAppRouter({ ...deps, hashEmail, retryWindow: deps.config.sessionStoreRetry }),
+       createContext: createContextFactory({ ...deps, ...liveness, sseConnections: sessionRevocations, readTurns }),
+       responseMeta: bffResponseMeta,
+       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index c5f5823..9cea8ec 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -6,6 +6,7 @@
+ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import type { AppDeps } from '#bff/app';
++import { createAccessTokenService } from '#bff/modules/auth/access-token';
+ import type { BffConfig } from '#bff/platform/config';
+ import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
+ import { testConfig } from '#bff/platform/config/testing';
+@@ -242,6 +243,87 @@ describe('그 외 tRPC 전역 한도', () => {
+     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.2'))).status).toBe(200);
+     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.3'))).status).toBe(429);
+   });
++
++  it('비밀번호 재확인 한도에 걸리면 누구였는지 남는다', async () => {
++    const { app, lines } = setup({ rateLimits: { reauthUser: { limit: 1, windowMs: 60_000 } } });
++    const { accessToken, user } = await nativeSignup(app);
++    const attempt = () =>
++      app.request(
++        path('auth.deleteAccount'),
++        post({ password: 'wrong-password' }, { headers: { Authorization: `Bearer ${accessToken}` } }),
++      );
++    expect((await attempt()).status).toBe(403);
++    expect((await attempt()).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
++      expect.objectContaining({ rule: 'reauthUser', path: 'auth.deleteAccount', userId: user.id }),
++    ]);
++  });
++});
++
++describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
++  const ONE_IP = '6.6.6.6';
++  const logout = (accessToken: string) => post({}, { ip: ONE_IP, headers: { Authorization: `Bearer ${accessToken}` } });
++  const signup = async (app: TestApp, email: string) =>
++    data(await app.request(path('auth.signup'), post({ email, password: PASSWORD, name: 'n' }, { headers: NATIVE }))) as Promise<{
++      accessToken: string;
++      refreshToken: string;
++      user: { id: string };
++    }>;
++
++  it.each([
++    { by: '헤더', carry: (_config: BffConfig, token: string) => ({ Authorization: `Bearer ${token}` }) },
++    { by: '쿠키', carry: (config: BffConfig, token: string) => ({ Cookie: `${config.accessCookieName}=${token}` }) },
++  ])('같은 IP의 익명 요청이나 다른 사람이 한도를 다 써도 로그아웃된다: 토큰은 $by', async ({ carry }) => {
++    const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
++    const one = await signup(app, 'one@tooday.app');
++    const two = await signup(app, 'two@tooday.app');
++    const anonymous = { headers: { 'X-Forwarded-For': ONE_IP } };
++    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(401);
++    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(429);
++    const logoutWith = (token: string) =>
++      app.request(path('auth.logout'), post({}, { ip: ONE_IP, headers: carry(config, token) }));
++    expect((await logoutWith(one.accessToken)).status).toBe(200);
++    expect((await logoutWith(one.accessToken)).status).toBe(429);
++    expect((await logoutWith(two.accessToken)).status).toBe(200);
++  });
++
++  it.each([
++    { how: '서명이 틀린', forge: (token: string) => `${token.slice(0, -4)}AAAA` },
++    { how: '만료된', forge: (_token: string, expired: string) => expired },
++  ])('$how 토큰은 IP로 센다', async ({ forge }) => {
++    const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
++    const { accessToken, user } = await signup(app, EMAIL);
++    const expired = await createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: -60_000 }).sign({
++      userId: user.id,
++      sessionId: 's',
++    });
++    expect((await app.request(path('auth.logout'), logout(forge(accessToken, expired)))).status).toBe(200);
++    expect((await app.request(path('auth.logout'), post({}, { ip: ONE_IP }))).status).toBe(429);
++  });
++
++  it('폐기된 토큰으로 한도를 다 써도 그 사용자의 다른 요청은 막히지 않고, 누구의 한도였는지 남는다', async () => {
++    const { app, lines } = setup({
++      rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 }, trpcUser: { limit: 1, windowMs: 60_000 } },
++    });
++    const { accessToken, refreshToken, user } = await signup(app, EMAIL);
++    const revoked = { Authorization: `Bearer ${accessToken}` };
++    expect((await app.request(path('auth.logout'), post({ refreshToken }, { headers: revoked }))).status).toBe(200);
++    expect((await app.request(path('auth.logout'), post({}, { headers: revoked }))).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
++      expect.objectContaining({ rule: 'trpcAnon', path: 'auth.logout', userId: user.id }),
++    ]);
++
++    const back = await data(
++      await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE })),
++    );
++    const read = () => app.request(path('task.projects'), { headers: { Authorization: `Bearer ${back.accessToken}` } });
++    expect((await read()).status).toBe(200);
++    expect((await read()).status).toBe(429);
++    expect(lines.filter(({ message }) => message === 'rate_limited').at(-1)?.fields).toMatchObject({
++      rule: 'trpcUser',
++      userId: user.id,
++    });
++  });
+ });
+ 
+ describe('토큰 응답 분기 (스펙 v1.2)', () => {
+diff --git a/apps/bff/src/modules/auth/access-token.ts b/apps/bff/src/modules/auth/access-token.ts
+index 48aea68..b26f67d 100644
+--- a/apps/bff/src/modules/auth/access-token.ts
++++ b/apps/bff/src/modules/auth/access-token.ts
+@@ -2,7 +2,7 @@ import { sign, verify } from 'hono/jwt';
+ 
+ export interface AccessTokenClaims {
+   userId: string;
+-  /** 세션 식별자(OIDC `sid` 클레임) — 매 요청 세션 라이브니스 체크의 키 */
++  /** 세션 식별자(OIDC `sid` 클레임) — 세션 라이브니스 체크의 키 */
+   sessionId: string;
+   /** 발급 시각(unix 초). sessions_valid_after 비교에 쓴다. 배포 전 토큰은 없을 수 있다 */
+   iat?: number;
+diff --git a/apps/bff/src/modules/auth/adapters/adapters.test.ts b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+index cc8d1a5..ec2907c 100644
+--- a/apps/bff/src/modules/auth/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+@@ -262,6 +262,22 @@ for (const { name, make } of IMPLEMENTATIONS) {
+       expect(await refreshTokens.rotate(t2.token)).toBeNull();
+     });
+ 
++    it('폐기를 다시 해도 성공이고, 폐기 앞뒤로 로그인한 다른 세션은 살아 있다 (T307)', async () => {
++      const { users, refreshTokens } = await make(LONG);
++      const user = await users.create(INPUT);
++      const old = await refreshTokens.issue(user.id);
++      const before = await refreshTokens.issue(user.id);
++      await refreshTokens.revoke(old.token);
++      const after = await refreshTokens.issue(user.id);
++
++      await refreshTokens.revoke(old.token);
++      expect(await refreshTokens.isSessionLive(old.sessionId)).toBe(false);
++      for (const other of [before, after]) {
++        expect(await refreshTokens.isSessionLive(other.sessionId)).toBe(true);
++        expect(await refreshTokens.rotate(other.token)).not.toBeNull();
++      }
++    });
++
+     it('findRenewableUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
+       const { users, refreshTokens } = await make(LONG);
+       const user = await users.create(INPUT);
+diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
+index 400c176..724398a 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.test.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
+@@ -139,6 +139,29 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+     expect(await store.rotate(t2.token)).toBeNull();
+   });
+ 
++  it('폐기의 답을 잃어 다시 해도 성공이고, 폐기 앞뒤로 로그인한 다른 세션은 살아 있다 (T307)', async () => {
++    const store = make(LONG);
++    const old = await store.issue(USER_ID);
++    const before = await store.issue(USER_ID);
++    const answerLost = {
++      get: (key: string) => redis.get(key),
++      send: async (command: string, args: string[]) => {
++        await redis.send(command, args);
++        throw new Error('answer lost');
++      },
++    };
++    const cutOff = new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL });
++    await expect(cutOff.revoke(old.token)).rejects.toThrow('answer lost');
++    expect(await store.isSessionLive(old.sessionId)).toBe(false);
++    const after = await store.issue(USER_ID);
++
++    await store.revoke(old.token);
++    for (const other of [before, after]) {
++      expect(await store.isSessionLive(other.sessionId)).toBe(true);
++      expect(await store.rotate(other.token)).not.toBeNull();
++    }
++  });
++
+   it('회전된 옛 토큰을 재사용하면 세션 전체가 무효화된다 (재사용 탐지)', async () => {
+     const store = make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+     const t1 = await store.issue(USER_ID);
+diff --git a/apps/bff/src/modules/auth/ports.ts b/apps/bff/src/modules/auth/ports.ts
+index 19ab3fd..f4bb18b 100644
+--- a/apps/bff/src/modules/auth/ports.ts
++++ b/apps/bff/src/modules/auth/ports.ts
+@@ -125,7 +125,7 @@ export interface RefreshTokenStore {
+    */
+   revokeAll(): Promise<void>;
+   /**
+-   * 세션 라이브니스 체크 — 매 요청 액세스 JWT 검증 뒤 `sid`로 호출한다.
++   * 세션 라이브니스 체크 — 사용자를 확인하는 요청마다 액세스 JWT 검증 뒤 `sid`로 호출한다.
+    * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)
+    * 됐거나 absolute 만료면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
+    */
+diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
+index 8ecb9be..40d8ea7 100644
+--- a/apps/bff/src/modules/auth/router.ts
++++ b/apps/bff/src/modules/auth/router.ts
+@@ -25,6 +25,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
+ import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
++import { type RetryWindow, retryIdempotent } from '#bff/platform/retry-idempotent';
+ import type { SessionCutoffEvent } from '#bff/platform/security-events';
+ import type { TrpcContext } from '#bff/trpc/context';
+ import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
+@@ -37,6 +38,7 @@ export interface AuthRouterDeps {
+   accessTokens: AccessTokenService;
+   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
+   hashEmail(email: string): string;
++  retryWindow: RetryWindow;
+ }
+ 
+ type SessionResponder = Pick<TrpcContext, 'isNativeClient' | 'setAuthCookies' | 'securityEvent'>;
+@@ -46,7 +48,7 @@ function nullIfEmailTaken(error: unknown): null {
+   throw error;
+ }
+ 
+-export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
++export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail, retryWindow }: AuthRouterDeps) {
+   const tokenPairFor = async ({ userId, sessionId, token }: RefreshToken): Promise<TokenPair> => ({
+     accessToken: await accessTokens.sign({ userId, sessionId }),
+     refreshToken: token,
+@@ -72,12 +74,12 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
+   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
+   const reauthenticate = async (
+-    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
++    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string, userId: string) => Promise<void> },
+     password: string,
+     path: string,
+   ): Promise<VerifiedPassword> => {
+     // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
+-    await ctx.rateLimit('reauthUser', ctx.userId, path);
++    await ctx.rateLimit('reauthUser', ctx.userId, path, ctx.userId);
+     const verified = await users.verifyPasswordById({ userId: ctx.userId, password });
+     if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
+     return verified;
+@@ -167,7 +169,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+     logout: publicProcedure.input(logoutRequestSchema).mutation(async ({ ctx, input }) => {
+       const presented = ctx.refreshToken ?? input?.refreshToken;
+       if (presented) {
+-        await refreshTokens.revoke(presented);
++        await retryIdempotent(() => refreshTokens.revoke(presented), retryWindow);
+       }
+       ctx.clearAuthCookies();
+       return { ok: true };
+diff --git a/apps/bff/src/modules/auth/session-liveness.ts b/apps/bff/src/modules/auth/session-liveness.ts
+index 2cacef4..82cb14f 100644
+--- a/apps/bff/src/modules/auth/session-liveness.ts
++++ b/apps/bff/src/modules/auth/session-liveness.ts
+@@ -3,13 +3,13 @@ import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+ import { isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
+ import type { ThrottledWarn } from '#bff/platform/log-throttle';
+ import { errorMessage, errorStack } from '#bff/platform/logging';
+-import { type ReadRetryWindow, retryRead } from '#bff/platform/retry-read';
++import { type RetryWindow, retryIdempotent } from '#bff/platform/retry-idempotent';
+ 
+ export interface SessionLivenessDeps {
+   refreshTokens: RefreshTokenStore;
+   users: Pick<UserStore, 'getSessionCutoff'>;
+   warnThrottled: ThrottledWarn<'session_check_failed'>;
+-  retryWindow: ReadRetryWindow;
++  retryWindow: RetryWindow;
+ }
+ 
+ export interface CheckSessionDeps extends SessionLivenessDeps {
+@@ -43,8 +43,8 @@ export async function checkClaims({
+ }: SessionLivenessDeps & { claims: AccessTokenClaims }): Promise<SessionCheck> {
+   try {
+     const [live, cutoff] = await Promise.all([
+-      retryRead(() => refreshTokens.isSessionLive(claims.sessionId), retryWindow),
+-      retryRead(() => users.getSessionCutoff(claims.userId), retryWindow),
++      retryIdempotent(() => refreshTokens.isSessionLive(claims.sessionId), retryWindow),
++      retryIdempotent(() => users.getSessionCutoff(claims.userId), retryWindow),
+     ]);
+     const valid = live && cutoff.exists && !isIssuedBeforeCutoff(claims.iat, cutoff.validAfterSeconds);
+     return valid ? { status: 'live', claims } : { status: 'rejected' };
+diff --git a/apps/bff/src/platform/config.test.ts b/apps/bff/src/platform/config.test.ts
+index d657722..7dbaf4a 100644
+--- a/apps/bff/src/platform/config.test.ts
++++ b/apps/bff/src/platform/config.test.ts
+@@ -141,7 +141,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
+     refreshAbsoluteTtlMs: 7_776_000_000,
+     refreshReuseGraceMs: 20_000,
+     sessionCutoffCacheTtlMs: 30_000,
+-    sessionCheckRetry: { everyMs: 1_000, withinMs: 4_000 },
++    sessionStoreRetry: { everyMs: 1_000, withinMs: 4_000 },
+     rateLimits: {
+       loginIp: { limit: 20, windowMs: 60_000 },
+       loginEmailIp: { limit: 10, windowMs: 900_000 },
+diff --git a/apps/bff/src/platform/config/session.ts b/apps/bff/src/platform/config/session.ts
+index f4e890a..b652f57 100644
+--- a/apps/bff/src/platform/config/session.ts
++++ b/apps/bff/src/platform/config/session.ts
+@@ -1,6 +1,6 @@
+ import { ConfigError } from '#bff/platform/config-error';
+ import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
+-import type { ReadRetryWindow } from '#bff/platform/retry-read';
++import type { RetryWindow } from '#bff/platform/retry-idempotent';
+ 
+ export interface SessionConfig {
+   accessCookieName: string;
+@@ -19,7 +19,7 @@ export interface SessionConfig {
+   refreshReuseGraceMs: number;
+   /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
+   sessionCutoffCacheTtlMs: number;
+-  sessionCheckRetry: ReadRetryWindow;
++  sessionStoreRetry: RetryWindow;
+ }
+ 
+ const SECOND_MS = 1000;
+@@ -84,6 +84,6 @@ export function loadSessionConfig(env: Env, isProduction: boolean): SessionConfi
+     refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', { fallback: 90 * DAY_MS, min: 1 }),
+     refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0 }),
+     sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
+-    sessionCheckRetry: { everyMs: SECOND_MS, withinMs: 4 * SECOND_MS },
++    sessionStoreRetry: { everyMs: SECOND_MS, withinMs: 4 * SECOND_MS },
+   };
+ }
+diff --git a/apps/bff/src/platform/config/testing.ts b/apps/bff/src/platform/config/testing.ts
+index f87df9f..b5fc43d 100644
+--- a/apps/bff/src/platform/config/testing.ts
++++ b/apps/bff/src/platform/config/testing.ts
+@@ -47,7 +47,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
+     quotas: DEFAULT_USER_QUOTAS,
+     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
+     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+-    sessionCheckRetry: { everyMs: 0, withinMs: 0 },
++    sessionStoreRetry: { everyMs: 0, withinMs: 0 },
+     ...overrides,
+   };
+ }
+diff --git a/apps/bff/src/platform/rate-limit/rules.ts b/apps/bff/src/platform/rate-limit/rules.ts
+index 50625be..429a614 100644
+--- a/apps/bff/src/platform/rate-limit/rules.ts
++++ b/apps/bff/src/platform/rate-limit/rules.ts
+@@ -25,7 +25,7 @@ export function rateLimitKey(rule: RateLimitRuleName, subject: string): string {
+ 
+ /**
+  * 전역 익명 IP 한도(trpcAnon)에서 뺄 프로시저 — 웹 SSR이 서버 IP 하나로 부르므로,
+- * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 인증 사용자 한도(trpcUser)는 그대로 건다.
++ * 여기에 걸면 모든 사용자가 함께 막힌다(스펙 v1.1). 세션을 확인하는 프로시저에는 인증 사용자 한도(trpcUser)를 그대로 건다.
+  */
+ export function isExemptFromAnonymousLimit(path: string): boolean {
+   return path.startsWith('pub.') || path === 'auth.getCurrentUser';
+diff --git a/apps/bff/src/platform/retry-read.test.ts b/apps/bff/src/platform/retry-idempotent.test.ts
+similarity index 94%
+rename from apps/bff/src/platform/retry-read.test.ts
+rename to apps/bff/src/platform/retry-idempotent.test.ts
+index e26366c..f6b086c 100644
+--- a/apps/bff/src/platform/retry-read.test.ts
++++ b/apps/bff/src/platform/retry-idempotent.test.ts
+@@ -1,5 +1,5 @@
+ import { afterEach, beforeEach, expect, it, jest } from 'bun:test';
+-import { retryRead } from '#bff/platform/retry-read';
++import { retryIdempotent } from '#bff/platform/retry-idempotent';
+ 
+ const WINDOW = { everyMs: 1_000, withinMs: 4_000 };
+ 
+@@ -21,7 +21,7 @@ async function pass(ms: number): Promise<void> {
+ async function retried(read: (asked: number) => Promise<string>) {
+   const startedAt = performance.now();
+   const askedAt: number[] = [];
+-  const outcome = retryRead(() => {
++  const outcome = retryIdempotent(() => {
+     askedAt.push(Math.round((performance.now() - startedAt) / 100) * 100);
+     return read(askedAt.length);
+   }, WINDOW).catch((error: Error) => error.message);
+diff --git a/apps/bff/src/platform/retry-idempotent.ts b/apps/bff/src/platform/retry-idempotent.ts
+new file mode 100644
+index 0000000..847971d
+--- /dev/null
++++ b/apps/bff/src/platform/retry-idempotent.ts
+@@ -0,0 +1,18 @@
++export interface RetryWindow {
++  everyMs: number;
++  withinMs: number;
++}
++
++export async function retryIdempotent<T>(work: () => Promise<T>, { everyMs, withinMs }: RetryWindow): Promise<T> {
++  const startedAt = performance.now();
++  for (let tried = 1; ; tried += 1) {
++    try {
++      return await work();
++    } catch (error) {
++      const elapsedMs = performance.now() - startedAt;
++      const nextMs = Math.max(tried * everyMs, elapsedMs);
++      if (nextMs >= withinMs) throw error;
++      await Bun.sleep(nextMs - elapsedMs);
++    }
++  }
++}
+diff --git a/apps/bff/src/platform/retry-read.ts b/apps/bff/src/platform/retry-read.ts
+deleted file mode 100644
+index 1187561..0000000
+--- a/apps/bff/src/platform/retry-read.ts
++++ /dev/null
+@@ -1,18 +0,0 @@
+-export interface ReadRetryWindow {
+-  everyMs: number;
+-  withinMs: number;
+-}
+-
+-export async function retryRead<T>(read: () => Promise<T>, { everyMs, withinMs }: ReadRetryWindow): Promise<T> {
+-  const startedAt = performance.now();
+-  for (let asked = 1; ; asked += 1) {
+-    try {
+-      return await read();
+-    } catch (error) {
+-      const elapsedMs = performance.now() - startedAt;
+-      const nextMs = Math.max(asked * everyMs, elapsedMs);
+-      if (nextMs >= withinMs) throw error;
+-      await Bun.sleep(nextMs - elapsedMs);
+-    }
+-  }
+-}
+diff --git a/apps/bff/src/session-store-outage.test.ts b/apps/bff/src/session-store-outage.test.ts
+index d2132d6..66e9411 100644
+--- a/apps/bff/src/session-store-outage.test.ts
++++ b/apps/bff/src/session-store-outage.test.ts
+@@ -10,6 +10,7 @@ import { domainErrorMessage } from '#bff/platform/errors';
+ import { createRedisClient } from '#bff/platform/redis/client';
+ import { recordingLogger, silentLogger } from '#bff/platform/testing';
+ import { memoryStores, testApp } from '#bff/testing';
++import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
+ 
+ const CREDENTIALS = { email: 'one@tooday.app', password: 'tooday-pass-123' };
+ const TASK = { title: '회의', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 };
+@@ -109,7 +110,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+   });
+ 
+   it('잠깐 멈췄다 돌아오면 조회, 쓰기, SSE 입장이 요청 하나로 이어지고 쓰기는 한 번만 된다', async () => {
+-    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
++    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionStoreRetry: BRIEF_RETRY });
+     const id = crypto.randomUUID();
+     breakSessionStore(2);
+     expect((await post('task.create', { ...TASK, id }, signedIn)).status).toBe(200);
+@@ -124,7 +125,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+   });
+ 
+   it('핑 때 잠깐 멈췄다 돌아오면 열려 있던 SSE를 닫지 않는다', async () => {
+-    const { get, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
++    const { get, breakSessionStore } = await open({ sessionStoreRetry: BRIEF_RETRY });
+     jest.useFakeTimers();
+     const events = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
+     expect((await events?.read())?.value).toStartWith('event: change');
+@@ -155,6 +156,144 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+   });
+ });
+ 
++describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
++  async function failingRevoke(times: number, { afterDone = false } = {}) {
++    const context = await open({ sessionStoreRetry: BRIEF_RETRY });
++    const { refreshTokens } = context.stores;
++    const revoke = refreshTokens.revoke.bind(refreshTokens);
++    let left = times;
++    refreshTokens.revoke = async (token) => {
++      if (left === 0) return revoke(token);
++      left -= 1;
++      if (afterDone) await revoke(token);
++      throw new Error('session store down');
++    };
++    return context;
++  }
++
++  const fromBrowser = (cookies: Record<string, string>) => ({
++    [CLIENT_KIND_HEADER]: 'browser',
++    Origin: 'http://localhost:3000',
++    Cookie: Object.entries(cookies)
++      .map(([name, value]) => `${name}=${value}`)
++      .join('; '),
++  });
++
++  it.each([
++    {
++      from: '네이티브, 액세스 토큰 있음',
++      logout: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn),
++    },
++    {
++      from: '네이티브, 액세스 토큰 없음',
++      logout: ({ post, refreshToken }: Context) => post('auth.logout', { refreshToken }),
++    },
++    {
++      from: '브라우저, 액세스 쿠키 있음',
++      logout: ({ post, config, accessToken, refreshToken }: Context) =>
++        post(
++          'auth.logout',
++          {},
++          fromBrowser({ [config.accessCookieName]: accessToken, [config.refreshCookieName]: refreshToken }),
++        ),
++    },
++    {
++      from: '브라우저, 액세스 쿠키 없음',
++      logout: ({ post, config, refreshToken }: Context) =>
++        post('auth.logout', {}, fromBrowser({ [config.refreshCookieName]: refreshToken })),
++    },
++  ])('잠깐 멈췄다 돌아오면 요청 하나로 끝난다: $from', async ({ logout }) => {
++    const context = await failingRevoke(2);
++    expect((await logout(context)).status).toBe(200);
++    expect((await context.get(CURRENT_USER)).status).toBe(401);
++  });
++
++  it('폐기는 됐는데 답을 잃었으면 다시 폐기해도 성공이다', async () => {
++    const { get, post, refreshToken } = await failingRevoke(1, { afterDone: true });
++    expect((await post('auth.logout', { refreshToken })).status).toBe(200);
++    expect((await get(CURRENT_USER)).status).toBe(401);
++  });
++
++  it('계속 멈춰 있으면 실패로 답하고 쿠키를 지우지 않는다', async () => {
++    const { get, post, refreshToken } = await failingRevoke(Number.POSITIVE_INFINITY);
++    const response = await post('auth.logout', { refreshToken });
++    expect(response.status).toBe(500);
++    expect(response.headers.getSetCookie()).toEqual([]);
++    expect((await get(CURRENT_USER)).status).toBe(200);
++  });
++});
++
++describe('세션을 확인하는 요청 (T307)', () => {
++  async function counted() {
++    const context = await open();
++    const { stores } = context;
++    const live = jest.spyOn(stores.refreshTokens, 'isSessionLive');
++    const cutoff = jest.spyOn(stores.users, 'getSessionCutoff');
++    const checks = () => ({ live: live.mock.calls.length, cutoff: cutoff.mock.calls.length });
++    return { ...context, checks };
++  }
++
++  it.each([
++    { name: 'pub.appConfig', send: ({ get }: Context) => get(`${TRPC_ENDPOINT}/pub.appConfig`) },
++    {
++      name: 'auth.signup',
++      send: ({ post, signedIn }: Context) =>
++        post('auth.signup', { ...CREDENTIALS, email: 'two@tooday.app', name: '둘' }, signedIn),
++    },
++    { name: 'auth.login', send: ({ post, signedIn }: Context) => post('auth.login', CREDENTIALS, signedIn) },
++    { name: 'auth.logout', send: ({ post, signedIn, refreshToken }: Context) => post('auth.logout', { refreshToken }, signedIn) },
++  ])('살아 있는 토큰이 실려도 그 세션을 확인하지 않는다: $name', async ({ send }) => {
++    const context = await counted();
++    expect((await send(context)).status).toBe(200);
++    expect(context.checks()).toEqual({ live: 0, cutoff: 0 });
++  });
++
++  it('auth.refresh는 갱신할 세션의 무효화 시각만 읽고, 실려 온 액세스 토큰의 세션은 확인하지 않는다', async () => {
++    const { post, signedIn, refreshToken, checks } = await counted();
++    expect((await post('auth.refresh', { refreshToken }, signedIn)).status).toBe(200);
++    expect(checks()).toEqual({ live: 0, cutoff: 1 });
++  });
++
++  it.each([
++    { name: '조회 하나', path: CHANGES },
++    { name: '세션 프로브', path: CURRENT_USER },
++    {
++      name: '한 요청에 묶은 조회 셋',
++      path: `${TRPC_ENDPOINT}/task.changes,task.projects,auth.getCurrentUser?batch=1&input=${encodeURIComponent('{"0":{"cursor":0}}')}`,
++    },
++  ])('한 요청에서는 한 번만 묻는다: $name', async ({ path }) => {
++    const { get, checks } = await counted();
++    expect((await get(path)).status).toBe(200);
++    expect(checks()).toEqual({ live: 1, cutoff: 1 });
++  });
++
++  const PROCEDURES = Object.entries(
++    createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<string, { _def: { type: string } }>,
++  );
++
++  it.each([
++    {
++      session: '폐기된 세션을 401로',
++      status: 401,
++      spoil: ({ stores, refreshToken }: Context) => stores.refreshTokens.revoke(refreshToken),
++    },
++    { session: '확인하지 못한 세션을 503으로', status: 503, spoil: ({ breakSessionStore }: Context) => breakSessionStore() },
++  ])('라우터의 모든 프로시저 가운데 $session 거절하지 않는 것은 다섯뿐이다', async ({ status, spoil }) => {
++    const context = await counted();
++    const { get, post, signedIn, checks } = context;
++    await spoil(context);
++    const unchecked: string[] = [];
++    for (const [path, { _def }] of PROCEDURES) {
++      const before = checks().cutoff;
++      const response = _def.type === 'query' ? await get(`${TRPC_ENDPOINT}/${path}`) : await post(path, {}, signedIn);
++      if (checks().cutoff === before || response.status !== status) unchecked.push(path);
++    }
++    expect(unchecked.sort()).toEqual(['auth.login', 'auth.logout', 'auth.refresh', 'auth.signup', 'pub.appConfig']);
++  });
++});
++
++type Context = Awaited<ReturnType<typeof open>>;
++
+ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
+   it('tRPC와 SSE를 합쳐 한 줄이고, 저장소의 실패인지 코드의 오류인지 문구와 스택으로 가린다', async () => {
+     const { stores, causes, get } = await open();
+diff --git a/apps/bff/src/trpc/context.ts b/apps/bff/src/trpc/context.ts
+index 137bdac..8ee8bdf 100644
+--- a/apps/bff/src/trpc/context.ts
++++ b/apps/bff/src/trpc/context.ts
+@@ -18,14 +18,20 @@ import type { SecurityEventFields, SecurityEventName } from '#bff/platform/secur
+ import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
+ import type { UserTurns } from '#bff/platform/user-turns';
+ 
+-export type TrpcContext = {
+-  /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
++export interface RequestSession {
+   userId: string | null;
+-  sessionUnverifiable: boolean;
++  unverifiable: boolean;
+   accountChanged: boolean;
++}
++
++export type TrpcContext = {
++  /** 액세스 JWT와 세션 저장소로 확인한다. 부르는 프로시저만 저장소에 묻고, 한 요청(배치)에서는 한 번만 묻는다. */
++  session: () => Promise<RequestSession>;
++  /** 액세스 JWT의 서명과 만료만 본 userId. 세션이 폐기됐는지는 모르므로 한도를 나누는 데만 쓴다. */
++  signedUserId: () => Promise<string | null>;
+   /**
+    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
+-   * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
++   * 살아 있는 세션이 없을 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
+    */
+   hasCredential: boolean;
+   /** 리프레시 쿠키 — auth.refresh(회전)와 logout(폐기)용 */
+@@ -44,9 +50,9 @@ export type TrpcContext = {
+   requestId: string | null;
+   /**
+    * T051-A: 규칙 한도를 1회 소모한다. 넘으면 `Retry-After`(초) 헤더를 싣고
+-   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일.
++   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일이고, userId는 보안 이벤트에 남긴다.
+    */
+-  rateLimit: (rule: RateLimitRuleName, subject: string, path: string) => Promise<void>;
++  rateLimit: (rule: RateLimitRuleName, subject: string, path: string, userId?: string | null) => Promise<void>;
+   readTurns: UserTurns;
+   /** T051-A: 보안 이벤트 로그 — ip·requestId는 자동으로 채운다. */
+   securityEvent: (event: SecurityEventName, fields?: Omit<SecurityEventFields, 'ip' | 'requestId'>) => void;
+@@ -74,11 +80,19 @@ export function createContextFactory({
+   sseConnections,
+   readTurns,
+ }: TrpcContextDeps) {
+-  return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
+-    // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
++  return (opts: FetchCreateContextFnOptions, c: HonoContext): TrpcContext => {
+     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
+-    const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
+-    const userId = session.status === 'live' ? session.claims.userId : null;
++    // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
++    const readSession = async (): Promise<RequestSession> => {
++      const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
++      const userId = session.status === 'live' ? session.claims.userId : null;
++      return {
++        userId,
++        unverifiable: session.status === 'unverifiable',
++        accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
++      };
++    };
++    let checked: Promise<RequestSession> | undefined;
+     const refreshToken = readAuthCookie({ c, cookieName: config.refreshCookieName });
+     const clientIp = getClientIp(c, config);
+     const requestId = requestIdOf(c);
+@@ -86,9 +100,14 @@ export function createContextFactory({
+       logSecurityEvent(logger, event, { ...fields, ip: clientIp, requestId });
+ 
+     return {
+-      userId,
+-      sessionUnverifiable: session.status === 'unverifiable',
+-      accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
++      session: () => {
++        checked ??= readSession();
++        return checked;
++      },
++      signedUserId: async () => {
++        const claims = accessToken ? await accessTokens.verify(accessToken) : null;
++        return claims?.userId ?? null;
++      },
+       hasCredential: accessToken !== null || refreshToken !== null,
+       refreshToken,
+       setAuthCookies: (tokens) => {
+@@ -106,7 +125,7 @@ export function createContextFactory({
+       clientIp,
+       requestId: requestId ?? null,
+       securityEvent,
+-      rateLimit: async (rule, subject, path) => {
++      rateLimit: async (rule, subject, path, userId) => {
+         const { limit, windowMs } = config.rateLimits[rule];
+         const limiter = rateLimiters[RATE_LIMIT_FAILURE_MODES[rule]];
+         const result = await limiter.hit(rateLimitKey(rule, subject), limit, windowMs);
+diff --git a/apps/bff/src/trpc/init.test.ts b/apps/bff/src/trpc/init.test.ts
+new file mode 100644
+index 0000000..6c5dac1
+--- /dev/null
++++ b/apps/bff/src/trpc/init.test.ts
+@@ -0,0 +1,14 @@
++import { expect, it } from 'bun:test';
++import { authEntryProcedure, protectedProcedure, publicProcedure, sessionProcedure } from '#bff/trpc/init';
++
++it('세션을 확인하지 않는 프로시저에서 userId를 읽으면 타입 오류다', () => {
++  const procedures = [
++    // @ts-expect-error
++    publicProcedure.query(({ ctx }) => ctx.userId),
++    // @ts-expect-error
++    authEntryProcedure.query(({ ctx }) => ctx.userId),
++    sessionProcedure.query(({ ctx }): string | null => ctx.userId),
++    protectedProcedure.query(({ ctx }): string => ctx.userId),
++  ];
++  expect(procedures).toHaveLength(4);
++});
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index c780bee..90a4060 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -3,7 +3,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
+ import type { DomainErrorCode } from '#bff/platform/errors';
+ import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '#bff/platform/errors';
+ import { isExemptFromAnonymousLimit } from '#bff/platform/rate-limit/rules';
+-import type { TrpcContext } from '#bff/trpc/context';
++import type { RequestSession, TrpcContext } from '#bff/trpc/context';
+ import { formatTrpcError, isProductionEnv } from '#bff/trpc/error-formatter';
+ 
+ const t = initTRPC.context<TrpcContext>().create({ isDev: !isProductionEnv(), errorFormatter: formatTrpcError });
+@@ -49,16 +49,26 @@ const domainErrorMapper = t.middleware(async ({ next, signal }) => {
+ 
+ // ── T051-A 전역 레이트 리밋 ──
+ /**
+- * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당.
++ * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당. 세션을 확인하지 않는 프로시저는 서명된 토큰이 있으면
++ * 그 userId로 따로 센다 — 같은 IP의 다른 사람이나 폐기된 토큰을 쥔 사람이 인증 사용자의 한도를 쓰지 못한다.
+  * 익명 IP 한도는 SSR이 서버 IP 하나로 부르는 pub.*·auth.getCurrentUser에는 걸지 않는다(스펙 v1.1).
+  */
+-const globalRateLimit = t.middleware(async ({ ctx, path, next }) => {
+-  if (ctx.userId) {
+-    await ctx.rateLimit('trpcUser', ctx.userId, path);
++const withoutSession = t.middleware(async ({ ctx, path, next }) => {
++  if (!isExemptFromAnonymousLimit(path)) {
++    const userId = await ctx.signedUserId();
++    await ctx.rateLimit('trpcAnon', userId ?? rateLimitIpSubject(ctx.clientIp), path, userId);
++  }
++  return next();
++});
++
++const withSession = t.middleware(async ({ ctx, path, next }) => {
++  const session = await ctx.session();
++  if (session.userId) {
++    await ctx.rateLimit('trpcUser', session.userId, path, session.userId);
+   } else if (!isExemptFromAnonymousLimit(path)) {
+     await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
+   }
+-  return next();
++  return next({ ctx: session });
+ });
+ 
+ export const router = t.router;
+@@ -69,12 +79,14 @@ export const router = t.router;
+  */
+ export const authEntryProcedure = t.procedure.use(domainErrorMapper);
+ 
+-export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
++export const publicProcedure = t.procedure.use(domainErrorMapper).use(withoutSession);
++
++const checkedProcedure = t.procedure.use(domainErrorMapper).use(withSession);
+ 
+-const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
+-  new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
++const noLiveSessionError = ({ unverifiable }: RequestSession): DomainError =>
++  new DomainError(unverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+ 
+-export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal }) => {
++export const protectedProcedure = checkedProcedure.use(({ ctx, type, next, signal }) => {
+   const { userId, accountChanged, readTurns } = ctx;
+   if (!userId) throw noLiveSessionError(ctx);
+   if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
+@@ -88,7 +100,7 @@ export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal
+  * `!ctx.userId`는 "무효"가 아니라 "익명"만 뜻한다. 응답이 요청자에 따라 달라지므로
+  * pub.*(공유 캐시)로 두면 안 되고 private 네임스페이스에서만 쓴다.
+  */
+-export const sessionProcedure = publicProcedure.use(({ ctx, next }) => {
++export const sessionProcedure = checkedProcedure.use(({ ctx, next }) => {
+   if (!ctx.userId && ctx.hasCredential) throw noLiveSessionError(ctx);
+   return next();
+ });
+diff --git a/apps/bff/src/trpc/router.ts b/apps/bff/src/trpc/router.ts
+index 0eaf511..dc163bf 100644
+--- a/apps/bff/src/trpc/router.ts
++++ b/apps/bff/src/trpc/router.ts
+@@ -5,6 +5,7 @@ import { pubRouter } from '#bff/modules/pub/router';
+ import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
+ import { createTaskRouter } from '#bff/modules/task/router';
+ import type { UserReader } from '#bff/modules/user/ports';
++import type { RetryWindow } from '#bff/platform/retry-idempotent';
+ import type { SyncBroker } from '#bff/platform/sync-broker';
+ import { router } from '#bff/trpc/init';
+ 
+@@ -19,6 +20,7 @@ export interface AppRouterDeps {
+   taskSync: TaskSyncReader;
+   /** T051-A: 이메일 식별자 HMAC */
+   hashEmail(email: string): string;
++  retryWindow: RetryWindow;
+ }
+ 
+ export function createAppRouter(deps: AppRouterDeps) {
+diff --git a/apps/web/src/entities/task/change-feed.ts b/apps/web/src/entities/task/change-feed.ts
+index 8f51c27..7f444a3 100644
+--- a/apps/web/src/entities/task/change-feed.ts
++++ b/apps/web/src/entities/task/change-feed.ts
+@@ -64,6 +64,7 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
+   return {
+     error: error as ReadonlyAtom<unknown>,
+     pull,
++    pullOrRetry,
+     connect() {
+       if (unsubscribe || !canPull()) return;
+       unsubscribe = subscribe(pullOrRetry);
+diff --git a/apps/web/src/entities/task/commands.ts b/apps/web/src/entities/task/commands.ts
+index 6bb8d6d..7c7e01b 100644
+--- a/apps/web/src/entities/task/commands.ts
++++ b/apps/web/src/entities/task/commands.ts
+@@ -2,21 +2,23 @@ import type { Collection, DbClient } from '@tanstack/react-db';
+ import type { Project, Task, TaskPatch, TaskStatus } from '@tooday/shared';
+ import type { CreateProjectInput, CreateTaskInput, TaskTransport } from '@/entities/task/ports';
+ 
++/** 도는 액션. `resyncs`는 시작할 때까지 다시 맞춘 횟수다. */
++export type Action = { id: string; resyncs: number };
++
+ type TaskCommandDependencies = {
+   db: DbClient;
+   tasks: Collection<Task, string>;
+   projects: Collection<Project, string>;
+   transport: TaskTransport;
+   signal: AbortSignal;
+-  retain(): Promise<() => void>;
+-  applyTask(task: Task): Promise<void>;
+-  confirmTask(task: Task): Promise<void>;
++  whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T>;
++  confirmTask(action: Action, task: Task): Promise<void>;
+   confirmRemoval(id: string): Promise<void>;
+   confirmProject(project: Project, syncSeq: number): Promise<void>;
+ };
+ 
+ export function createTaskCommands(deps: TaskCommandDependencies) {
+-  const { db, tasks, transport, signal } = deps;
++  const { db, tasks, transport, signal, whileActing } = deps;
+   // 같은 업무의 요청 순서가 사용자의 의도 순서와 일치하도록 한다. 다른 업무는 병렬이다.
+   const queues = new Map<string, Promise<unknown>>();
+   const check = () => {
+@@ -38,34 +40,24 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+     return result;
+   }
+ 
+-  async function whileRetained<T>(work: () => Promise<T>): Promise<T> {
+-    const release = await deps.retain();
+-    try {
+-      return await work();
+-    } finally {
+-      release();
+-    }
+-  }
+-
+   /**
+    * `known`은 화면 범위 밖에서 집계 Query로 얻은 태스크(예: 인사이트의 밀린 일)다. 컬렉션에 행이 없으면
+-   * 낙관적 변경을 걸 수 없으므로 서버가 준 행을 먼저 원본에 넣는다. 액션이 끝나면 범위 밖 행은 prune이 정리한다.
++   * 낙관적 변경을 걸 수 없으므로 그 행도 이 트랜잭션이 낙관적으로 넣는다. 원본에는 서버의 응답만 들어간다.
+    */
+   function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
+-    return whileRetained(async () => {
+-      check();
+-      if (known && !tasks.has(id)) await deps.applyTask(known);
++    return whileActing(id, async (action) => {
+       check();
+       const transaction = db.createTransaction({
+         mutationFn: async () => {
+           const { task } = await send(id, () => transport.update({ id, patch }, signal));
+           check();
+           // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
+-          void deps.confirmTask(task);
++          void deps.confirmTask(action, task);
+         },
+       });
+       try {
+         transaction.mutate(() => {
++          if (known && !tasks.has(id)) tasks.insert(known);
+           tasks.update(id, (draft) => {
+             Object.assign(draft, patch);
+           });
+@@ -100,16 +92,16 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+       durationMin: number;
+     }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
+     createTask: (input: CreateTaskInput): Promise<Task> =>
+-      whileRetained(async () => {
++      whileActing(input.id, async (action) => {
+         check();
+         // T066: id는 부르는 쪽이 정한다. 같은 id로 다시 보내면 서버는 살아 있는 행을 돌려주고, 지워졌으면 TASK_NOT_FOUND로 거절한다(T276).
+         const { task } = await transport.create(input, signal);
+         check();
+-        await deps.confirmTask(task);
++        await deps.confirmTask(action, task);
+         return task;
+       }),
+     createProject: (input: CreateProjectInput): Promise<Project> =>
+-      whileRetained(async () => {
++      whileActing(input.id, async () => {
+         check();
+         const { project, syncSeq } = await transport.createProject(input, signal);
+         check();
+@@ -117,7 +109,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+         return project;
+       }),
+     deleteTask: ({ taskId }: { taskId: string }): Promise<void> =>
+-      whileRetained(async () => {
++      whileActing(taskId, async () => {
+         check();
+         // 상세 화면에서 성공 전 갑자기 대상이 사라지지 않도록 삭제는 서버 확인 후 반영한다.
+         await send(taskId, () => transport.remove(taskId, signal));
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index c1b4bab..a15fcd3 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -1,4 +1,4 @@
+-import type { Task, TaskRangeResponse, TaskScope } from '@tooday/shared';
++import type { Task, TaskScope } from '@tooday/shared';
+ import { matchesScope, scopeKey } from '@/entities/task/scope';
+ 
+ interface HeldScope {
+@@ -9,12 +9,12 @@ interface HeldScope {
+   expiry?: ReturnType<typeof setTimeout>;
+ }
+ 
+-interface HeldScopesSource {
++interface HeldScopesSource<Answer> {
+   gcTime: number;
+   signal: AbortSignal;
+   read(operation: () => Promise<void>): Promise<void>;
+-  fetch(scope: TaskScope): Promise<TaskRangeResponse>;
+-  install(snapshot: TaskRangeResponse): Promise<void>;
++  fetch(scope: TaskScope): Promise<Answer>;
++  install(answer: Answer): Promise<void>;
+   onExpire(): void;
+ }
+ 
+@@ -23,8 +23,8 @@ export interface ScopeHold {
+   release(): void;
+ }
+ 
+-export function createHeldScopes(
+-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource,
++export function createHeldScopes<Answer>(
++  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
+   initial: readonly TaskScope[] = [],
+ ) {
+   const held = new Map<string, HeldScope>();
+diff --git a/apps/web/src/entities/task/scope.ts b/apps/web/src/entities/task/scope.ts
+index e122ef2..0cbacda 100644
+--- a/apps/web/src/entities/task/scope.ts
++++ b/apps/web/src/entities/task/scope.ts
+@@ -27,6 +27,10 @@ export function matchesScope(task: Task, scope: TaskScope): boolean {
+   }
+ }
+ 
++export function matchesAny(task: Task, scopes: readonly TaskScope[]): boolean {
++  return scopes.some((scope) => matchesScope(task, scope));
++}
++
+ /** 허용한 조회 계약만 번역한다. 지원하지 않는 식을 전체 다운로드로 조용히 바꾸지 않는다. */
+ export function scopeFromSubset(options: LoadSubsetOptions): TaskScope {
+   const comparisons = extractSimpleComparisons(options.where);
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index 0dc6be2..c337332 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -794,6 +794,24 @@ describe('공용 Task 데이터', () => {
+     await vi.advanceTimersByTimeAsync(1500);
+     expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
+   });
++  it('다른 저장이 도는 동안 만들면, 만든 업무가 보일 때 끝난다', async () => {
++    vi.useFakeTimers();
++    const remote = server();
++    const response = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(response.promise);
++    const data = make(remote.transport);
++    await data.preload(week);
++    const saving = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
++    const finished = vi.fn();
++    const creating = data.commands.createTask({ ...task, id: 'new' }).then(finished);
++    await vi.advanceTimersByTimeAsync(0);
++    expect(remote.transport.create).toHaveBeenCalledTimes(1);
++    expect(finished).not.toHaveBeenCalled();
++    response.resolve({ task: { ...task, title: '저장 중', version: 2 } });
++    await Promise.all([saving, creating]);
++    expect(data.tasks.has('new')).toBe(true);
++  });
++
+   it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
+     const remote = server();
+     const first = deferred<{ task: Task }>();
+@@ -829,6 +847,7 @@ describe('공용 Task 데이터', () => {
+     await mutation;
+     await vi.advanceTimersByTimeAsync(150);
+     expect(data.tasks.size).toBe(0);
++    expect(data.tasks.status).toBe('cleaned-up');
+   });
+ 
+   it('실패한 수정 액션도 끝나면 GC를 막지 않는다', async () => {
+@@ -846,6 +865,7 @@ describe('공용 Task 데이터', () => {
+     await rejected;
+     await vi.advanceTimersByTimeAsync(150);
+     expect(data.tasks.size).toBe(0);
++    expect(data.tasks.status).toBe('cleaned-up');
+   });
+ 
+   it('실패한 생성 액션도 끝나면 GC를 막지 않는다', async () => {
+@@ -870,6 +890,7 @@ describe('공용 Task 데이터', () => {
+     await rejected;
+     await vi.advanceTimersByTimeAsync(150);
+     expect(data.tasks.size).toBe(0);
++    expect(data.tasks.status).toBe('cleaned-up');
+   });
+ 
+   it('프로젝트를 보는 동안 만료한 주간 전용 데이터만 해제한다', async () => {
+@@ -1735,6 +1756,346 @@ describe('델타 이어받기 (T142)', () => {
+   });
+ });
+ 
++describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
++  const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
++  const outside: Task = { ...task, id: 't2', date: '2026-08-01' };
++  const asChange = (row: Task, syncSeq: number): TaskChange => ({ ...row, syncSeq, deleted: false });
++  const idsOn = (data: TaskServerCache, scope: typeof board | typeof week) =>
++    [...data.taskView(scope).values()].map(({ id }) => id).sort();
++
++  async function boardFailedButHeard(remote: ReturnType<typeof server>) {
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++    await expect(data.preload(board)).rejects.toThrow('503');
++    remote.rows.set(outside.id, asChange(outside, 2));
++    await data.pull();
++    expect(data.tasks.has(outside.id)).toBe(true);
++    return data;
++  }
++
++  it('못 받은 범위의 업무가 지워진 것을 델타로 알 수 없게 돼도, 그 범위를 받으면 뺀다', async () => {
++    const remote = server();
++    const data = await boardFailedButHeard(remote);
++    remote.rows.delete(outside.id);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    await data.preload(board);
++    expect(idsOn(data, board)).toEqual([task.id]);
++  });
++
++  it('범위를 받는 사이에 저장하거나 만든 업무는 앞서 만든 답에 없어도 남긴다', async () => {
++    const remote = server();
++    const data = await boardFailedButHeard(remote);
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++    const opening = data.preload(board);
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(4));
++    await data.commands.renameTask({ taskId: outside.id, title: '새 이름' });
++    const created = await data.commands.createTask({ ...outside, id: 'new' });
++    late.resolve({ tasks: [], projects: [project], cursor: 1 });
++    await opening;
++    expect(idsOn(data, board)).toEqual([created.id, task.id, outside.id].sort());
++  });
++
++  it('새로 받은 범위에 없는 업무도 이미 받아 둔 범위의 것이면 델타가 올 때까지 남긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    remote.change({ projectId: 'p2', title: '옮긴 회의' });
++    await data.preload(board);
++    expect(idsOn(data, week)).toEqual([task.id]);
++    await data.pull();
++    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
++    expect(idsOn(data, board)).toEqual([]);
++  });
++
++  it('다시 맞출 때 어느 한 범위에라도 있는 업무는 잠깐도 사라지지 않는다', async () => {
++    const remote = server();
++    remote.rows.set(outside.id, asChange(outside, 1));
++    const data = make(remote.transport);
++    await data.preload(board);
++    await data.preload(week);
++    const removed: string[] = [];
++    const watch = (scope: typeof board | typeof week) =>
++      data.taskView(scope).subscribeChanges(
++        (changes) => {
++          for (const { type, value } of changes) if (type === 'delete') removed.push(`${scope.kind} ${value.id}`);
++        },
++        { includeInitialState: true },
++      );
++    const watching = [watch(board), watch(week)];
++    remote.change({ projectId: 'p2', title: '옮긴 회의' });
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
++    expect(idsOn(data, board)).toEqual([outside.id]);
++    expect(removed).toEqual([`project ${task.id}`]);
++    for (const subscription of watching) subscription.unsubscribe();
++  });
++
++  it('이미 받아 둔 범위의 것이라 남긴 업무가 지워진 것이면, 그 삭제를 델타로 알 수 없게 돼도 다시 맞출 때 뺀다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    remote.rows.delete(task.id);
++    await data.preload(board);
++    expect(idsOn(data, week)).toEqual([task.id]);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    expect(idsOn(data, week)).toEqual([]);
++    expect(idsOn(data, board)).toEqual([]);
++  });
++
++  it('범위를 받을 때 그 범위 밖의 업무는 남기고, 답에 없는 프로젝트는 뺀다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [], cursor: 1 });
++    await data.preload({ kind: 'project', projectId: 'p2' });
++    expect(idsOn(data, week)).toEqual([task.id]);
++    expect([...data.projects.keys()]).toEqual([]);
++  });
++
++  it('화면이 넘긴 업무가 이미 지워졌으면 저장이 실패한 뒤 어느 화면에도 남지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    remote.rows.delete(task.id);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
++    await vi.waitFor(() => expect(data.taskView(week).get(task.id)?.status).toBe('done'));
++    answer.reject(new Error('TASK_NOT_FOUND'));
++    await expect(saving).rejects.toThrow('TASK_NOT_FOUND');
++    expect(idsOn(data, week)).toEqual([]);
++    expect(data.tasks.has(task.id)).toBe(false);
++  });
++
++  it('화면이 넘긴 업무가 원본의 업무보다 옛것이면 원본의 값에 저장을 얹는다', async () => {
++    const remote = server();
++    remote.change({ title: '새 이름' });
++    const data = make(remote.transport);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
++    await vi.waitFor(() => expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름' }));
++    answer.resolve({ task: { ...task, title: '새 이름', status: 'done', version: 3 } });
++    await saving;
++    expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름', version: 3 });
++  });
++
++  describe('도는 액션의 업무를 다른 기기가 범위 밖으로 옮기면', () => {
++    const moved = asChange({ ...outside, date: '2026-10-01', version: 3 }, 3);
++    type Act = (data: TaskServerCache, remote: ReturnType<typeof server>, answer: Promise<{ task: Task }>) => Promise<unknown>;
++    const acts: { name: string; act: Act }[] = [
++      {
++        name: '화면이 넘긴 업무의 저장',
++        act: (data, remote, answer) => {
++          vi.mocked(remote.transport.update).mockReturnValueOnce(answer);
++          return data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
++        },
++      },
++      {
++        name: '만들기',
++        act: (data, remote, answer) => {
++          vi.mocked(remote.transport.create).mockReturnValueOnce(answer);
++          return data.commands.createTask({ ...outside, date: task.date });
++        },
++      },
++    ];
++
++    async function movedWhileActing(act: Act) {
++      vi.useFakeTimers();
++      const remote = server();
++      const data = make(remote.transport);
++      await data.preload(week);
++      const answer = deferred<{ task: Task }>();
++      const acting = act(data, remote, answer.promise);
++      await vi.advanceTimersByTimeAsync(0);
++      remote.rows.set(moved.id, moved);
++      remote.rows.set('unrelated', { ...moved, id: 'unrelated' });
++      const pulling = data.pull();
++      await vi.advanceTimersByTimeAsync(0);
++      return { data, answer, acting, pulling };
++    }
++
++    it.each(acts)('$name: 늦게 온 답이 옛 날짜로 되돌리지 않고, 끝나면 원본에 남지 않는다', async ({ act }) => {
++      const { data, answer, acting, pulling } = await movedWhileActing(act);
++      answer.resolve({ task: { ...outside, date: task.date, version: 2 } });
++      await Promise.all([acting, pulling]);
++      expect(idsOn(data, week)).toEqual([task.id]);
++      await vi.advanceTimersByTimeAsync(0);
++      expect(data.tasks.has(outside.id)).toBe(false);
++    });
++
++    it.each(acts)('$name: 실패해도 원본에 남지 않는다', async ({ act }) => {
++      const { data, answer, acting, pulling } = await movedWhileActing(act);
++      answer.reject(new Error('503'));
++      await expect(acting).rejects.toThrow('503');
++      await pulling;
++      await vi.advanceTimersByTimeAsync(0);
++      expect(data.tasks.has(outside.id)).toBe(false);
++    });
++
++    it('그사이 다른 범위를 받아도 옮긴 것을 기억하고, 도는 액션의 것이 아닌 범위 밖 업무는 받지 않는다', async () => {
++      const create = acts[1];
++      if (!create) throw new Error('missing fixture');
++      const { data, answer, acting, pulling } = await movedWhileActing(create.act);
++      await pulling;
++      expect([...data.tasks.keys()].sort()).toEqual([task.id, outside.id]);
++      await data.preload({ kind: 'project', projectId: 'p2' });
++      answer.resolve({ task: { ...outside, date: task.date, version: 2 } });
++      await acting;
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
++    it('프로젝트를 못 읽어 보내지도 못한 저장이어도 원본에 남지 않는다', async () => {
++      const remote = server();
++      const data = make(remote.transport);
++      const projectsFail = vi.mocked(remote.transport.snapshot).getMockImplementation();
++      vi.mocked(remote.transport.snapshot).mockImplementation(async (scope, signal) => {
++        if (scope.kind === 'projects' || !projectsFail) throw new Error('503');
++        return projectsFail(scope, signal);
++      });
++      await expect(data.preload(week)).rejects.toThrow('503');
++      expect(idsOn(data, week)).toEqual([task.id]);
++      remote.rows.set(moved.id, moved);
++      const page = deferred<SyncChangesResponse>();
++      vi.mocked(remote.transport.changes).mockReturnValueOnce(page.promise);
++      const pulling = data.pull();
++      const saving = data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
++      page.resolve({ tasks: [moved], projects: [], cursor: 3, hasMore: false });
++      await expect(saving).rejects.toThrow('503');
++      await pulling;
++      expect(remote.transport.update).not.toHaveBeenCalled();
++      await vi.waitFor(() => expect(data.tasks.has(outside.id)).toBe(false));
++    });
++  });
++
++  describe('저장의 답을 기다리는 사이 커서가 만료돼 다시 맞추면', () => {
++    const saved: Task = { ...outside, date: task.date, version: 2 };
++
++    async function resyncWhileSaving(remote: ReturnType<typeof server>, data: TaskServerCache) {
++      const answer = deferred<{ task: Task }>();
++      vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++      const saving = data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
++      await vi.advanceTimersByTimeAsync(0);
++      const resyncing = expire(remote, data);
++      await vi.advanceTimersByTimeAsync(0);
++      return { answer, saving, resyncing };
++    }
++    function expire(remote: ReturnType<typeof server>, data: TaskServerCache) {
++      vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++      return data.pull();
++    }
++    async function opened() {
++      vi.useFakeTimers();
++      const remote = server();
++      const data = make(remote.transport);
++      await data.preload(week);
++      return { remote, data };
++    }
++
++    it('그사이 지워진 업무를 늦게 온 답이 되살리지 않는다', async () => {
++      const { remote, data } = await opened();
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      await resyncing;
++      answer.resolve({ task: saved });
++      await saving;
++      await data.pull();
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
++    it('다시 맞춘 것이 저장이 끝나기를 기다려 아직 보이지 않아도 마찬가지다', async () => {
++      const { remote, data } = await opened();
++      remote.rows.delete(task.id);
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      expect(data.tasks.has(task.id)).toBe(true);
++      answer.resolve({ task: saved });
++      await Promise.all([saving, resyncing]);
++      expect(idsOn(data, week)).toEqual([]);
++    });
++
++    it('다시 맞추는 도중에 온 답도 되살리지 않는다', async () => {
++      const { remote, data } = await opened();
++      const labels = deferred<TaskRangeResponse>();
++      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(labels.promise);
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      answer.resolve({ task: saved });
++      await saving;
++      labels.resolve({ tasks: [], projects: [project], cursor: 1 });
++      await resyncing;
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
++    it('그사이 다른 기기가 옮긴 업무는 옮긴 값으로 맞춘다', async () => {
++      const { remote, data } = await opened();
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      await resyncing;
++      remote.rows.set(outside.id, asChange({ ...saved, title: '다른 기기의 제목', version: 3 }, 1));
++      answer.resolve({ task: saved });
++      await saving;
++      await data.pull();
++      expect(data.taskView(week).get(outside.id)).toMatchObject({ title: '다른 기기의 제목', version: 3 });
++    });
++
++    it('같은 업무의 답이 다시 읽는 사이 또 오면 그 답도 맞춘다', async () => {
++      const { remote, data } = await opened();
++      const second = deferred<{ task: Task }>();
++      const answer = deferred<{ task: Task }>();
++      vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise).mockReturnValueOnce(second.promise);
++      const saving = data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
++      const savingAgain = data.commands.setTaskStatus({ taskId: outside.id, status: 'done', task: outside });
++      await vi.advanceTimersByTimeAsync(0);
++      await expire(remote, data);
++      const late = deferred<TaskRangeResponse>();
++      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++      answer.resolve({ task: saved });
++      await saving;
++      await vi.advanceTimersByTimeAsync(0);
++      second.resolve({ task: { ...saved, status: 'done', version: 3 } });
++      await savingAgain;
++      late.resolve({ tasks: [], projects: [project], cursor: 1 });
++      await data.pull();
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
++    it('다시 읽지 못하는 동안에도 저장한 값과 새 델타를 보이고, 읽을 수 있게 되면 스스로 맞춘다', async () => {
++      const { remote, data } = await opened();
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      await resyncing;
++      remote.change({ title: '다른 기기의 제목' });
++      vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++      answer.resolve({ task: saved });
++      await saving;
++      await vi.advanceTimersByTimeAsync(0);
++      expect(data.taskView(week).get(outside.id)).toMatchObject({ date: task.date, version: 2 });
++      expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
++      expect(data.syncError.get()).toBeInstanceOf(Error);
++      await vi.advanceTimersByTimeAsync(3000);
++      expect(idsOn(data, week)).toEqual([task.id]);
++      expect(data.syncError.get()).toBeNull();
++      const asked = vi.mocked(remote.transport.snapshot).mock.calls.length;
++      await data.pull();
++      expect(remote.transport.snapshot).toHaveBeenCalledTimes(asked);
++    });
++  });
++
++  it('다시 맞춘 뒤에 시작한 저장은 답만 넣고 다시 읽지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    vi.mocked(remote.transport.snapshot).mockClear();
++    await data.commands.renameTask({ taskId: task.id, title: '새 이름' });
++    await data.pull();
++    expect(remote.transport.snapshot).not.toHaveBeenCalled();
++  });
++});
++
+ describe('동기화 커서 만료 (T052 C)', () => {
+   it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
+     const remote = server();
+@@ -1873,6 +2234,21 @@ describe('동기화 커서 만료 (T052 C)', () => {
+     leaveInsights();
+   });
+ 
++  it('다시 맞춘 뒤에는 가장 이른 스냅샷의 커서부터 이어 받는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    vi.mocked(remote.transport.snapshot)
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 5 })
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 7 });
++    await data.pull();
++    expect(remote.transport.changes).toHaveBeenLastCalledWith(
++      { cursor: 5, limit: SYNC_CHANGES_LIMIT_MAX },
++      expect.any(AbortSignal),
++    );
++  });
++
+   it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {
+     const remote = server();
+     const data = make(remote.transport);
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index ed547c1..d93dc7e 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -16,13 +16,13 @@ import {
+ import * as v from 'valibot';
+ import { createTaskAggregates } from '@/entities/task/aggregates';
+ import { createChangeFeed } from '@/entities/task/change-feed';
+-import { createTaskCommands } from '@/entities/task/commands';
++import { type Action, createTaskCommands } from '@/entities/task/commands';
+ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+-import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+-import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
++import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
++import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
+ import { parseOutput } from '@/shared/parse-output';
+ 
+ export const TASK_GC_MS = 5 * 60_000;
+@@ -38,6 +38,16 @@ export const taskHydrationSchema = v.object({
+ });
+ export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+ 
++interface HeldRows {
++  tasks: StampedId[];
++  projects: StampedId[];
++}
++
++function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
++  const ids = new Set(answered.map(({ id }) => id));
++  return held.filter(({ id }) => !ids.has(id));
++}
++
+ const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
+ 
+ export function createTaskServerCache(
+@@ -65,7 +75,9 @@ export function createTaskServerCache(
+   let taskSeed = options.initial?.tasks;
+   let sourceCount = 0;
+   let reads: Promise<unknown> = Promise.resolve();
+-  let pendingActions = 0;
++  const acting = new Set<Action>();
++  const overtaken = new Set<Action>();
++  let resyncs = 0;
+   const feed = createChangeFeed({
+     canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
+     subscribe: (onSignal) => transport.subscribe(onSignal),
+@@ -73,7 +85,7 @@ export function createTaskServerCache(
+     runPull: (readPages) => read(() => readPages().finally(aggregates.refreshIfOutdated)),
+   });
+   const scopes = createHeldScopes(
+-    { gcTime, signal: abort.signal, read, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
++    { gcTime, signal: abort.signal, read, fetch: fetchScope, install: installScope, onExpire: prune },
+     options.initial?.scopes,
+   );
+ 
+@@ -91,11 +103,13 @@ export function createTaskServerCache(
+     return next;
+   }
+ 
++  const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
++
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+       changes
+-        .filter((change) => !change.deleted && (taskRows.has(change.id) || scopes.covers(change)))
++        .filter((change) => !change.deleted && (taskRows.has(change.id) || isActing(change.id) || scopes.covers(change)))
+         .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
+     );
+   }
+@@ -109,9 +123,30 @@ export function createTaskServerCache(
+     );
+   }
+ 
+-  async function applySnapshot(snapshot: TaskRangeResponse): Promise<void> {
+-    await taskRows.apply(snapshot.tasks.map(byVersion));
+-    await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
++  function heldIn(asked: readonly TaskScope[]): HeldRows {
++    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
++    return {
++      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
++      projects: projectRows.refs(),
++    };
++  }
++
++  /**
++   * 받은 스냅샷은 물은 범위의 전부다. 있던 행(held)이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다.
++   * 삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다. 묻지 않은 범위가 받아 둔 행은 아직 그 범위에 있을 수 있어
++   * held에 넣지 않는다. 그 행은 델타가 맡는다.
++   */
++  async function applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
++    const answered = {
++      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
++      projects: snapshots.flatMap((snapshot) => snapshot.projects),
++    };
++    await taskRows.forget(missingFrom(answered.tasks, held.tasks));
++    await projectRows.forget(missingFrom(answered.projects, held.projects));
++    for (const snapshot of snapshots) {
++      await taskRows.apply(snapshot.tasks.map(byVersion));
++      await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
++    }
+   }
+ 
+   // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+@@ -124,6 +159,18 @@ export function createTaskServerCache(
+     if (sourceCount === 0) feed.disconnect();
+   }
+ 
++  /**
++   * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르는데 델타로도 오지 않으므로,
++   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타의 재시도가 이어서 읽는다.
++   */
++  async function recheckOvertaken(): Promise<void> {
++    for (const action of overtaken) {
++      const held = { tasks: taskRows.refs(({ id }) => id === action.id), projects: projectRows.refs() };
++      await applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
++      overtaken.delete(action);
++    }
++  }
++
+   async function readChangePage(): Promise<{ hasMore: boolean }> {
+     let delta: SyncChangesResponse;
+     try {
+@@ -140,13 +187,13 @@ export function createTaskServerCache(
+     await applyProjectChanges(delta.projects);
+     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+     cursor = delta.cursor;
++    await recheckOvertaken();
+     return { hasMore: delta.hasMore };
+   }
+ 
+   /**
+    * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+-   * 스냅샷에 없는 행은 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다(삭제 표식은 남기지 않아
+-   * 나중에 다른 범위로 다시 들어오면 받아들인다). 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
++   * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+    */
+   async function resync(): Promise<void> {
+     const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
+@@ -154,14 +201,8 @@ export function createTaskServerCache(
+     for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
+       snapshots.push(await fetchSnapshot(scope));
+     }
+-    const liveTasks = new Set(snapshots.flatMap((snapshot) => snapshot.tasks.map((row) => row.id)));
+-    const liveProjects = new Set(snapshots.flatMap((snapshot) => snapshot.projects.map((row) => row.id)));
+-    const staleTasks = [...tasks.values()].filter(
+-      (row) => !liveTasks.has(row.id) && taskScopes.some((scope) => matchesScope(row, scope)),
+-    );
+-    await taskRows.forget(staleTasks.map((row) => row.id));
+-    await projectRows.forget(projectRows.ids().filter((id) => !liveProjects.has(id)));
+-    for (const snapshot of snapshots) await applySnapshot(snapshot);
++    resyncs += 1;
++    await applySnapshots(snapshots, heldIn(taskScopes));
+     cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+     aggregates.invalidate();
+   }
+@@ -172,18 +213,23 @@ export function createTaskServerCache(
+     return snapshot;
+   }
+ 
+-  async function installSnapshot(snapshot: TaskRangeResponse): Promise<void> {
+-    await applySnapshot(snapshot);
++  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다.
++  async function fetchScope(scope: TaskScope) {
++    const held = heldIn([scope]);
++    return { held, snapshot: await fetchSnapshot(scope) };
++  }
++
++  async function installScope({ held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
++    await applySnapshots([snapshot], held);
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+     cursor ??= snapshot.cursor;
+     connect();
+   }
+ 
+   function prune() {
+-    if (pendingActions > 0) return;
++    if (acting.size > 0) return;
+     // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
+-    const unused = [...tasks.values()].filter((task) => !scopes.covers(task));
+-    void taskRows.forget(unused.map((task) => task.id)).catch(() => {});
++    void taskRows.forget(taskRows.refs((task) => !scopes.covers(task))).catch(() => {});
+   }
+ 
+   const tasks = db.collection(
+@@ -241,9 +287,9 @@ export function createTaskServerCache(
+             connect();
+           } else {
+             void read(async () => {
+-              const snapshot = await fetchSnapshot({ kind: 'projects' });
++              const answer = await fetchScope({ kind: 'projects' });
+               if (!active) return;
+-              await installSnapshot(snapshot);
++              await installScope(answer);
+               params.markReady();
+             }).catch((error: unknown) => {
+               if (active) params.fail(error);
+@@ -305,31 +351,28 @@ export function createTaskServerCache(
+     projects,
+     transport,
+     signal: abort.signal,
+-    async retain() {
++    async whileActing(id, work) {
+       assertActive();
++      const action = { id, resyncs };
+       // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
+-      const a = tasks.subscribeChanges(() => {});
+-      const b = projects.subscribeChanges(() => {});
+-      pendingActions++;
++      const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
++      acting.add(action);
+       try {
+         await openCollection(projects);
+-      } catch (error) {
+-        a.unsubscribe();
+-        b.unsubscribe();
+-        pendingActions--;
+-        throw error;
+-      }
+-      return () => {
+-        pendingActions--;
+-        a.unsubscribe();
+-        b.unsubscribe();
++        return await work(action);
++      } finally {
++        acting.delete(action);
++        for (const subscription of kept) subscription.unsubscribe();
+         prune();
+-      };
++      }
+     },
+-    applyTask: (task) => taskRows.apply([byVersion(task)]),
+-    confirmTask(task) {
++    confirmTask(action, task) {
+       const applied = taskRows.apply([byVersion(task)]);
+       aggregates.reportTask(task);
++      if (action.resyncs !== resyncs) {
++        overtaken.add(action);
++        feed.pullOrRetry();
++      }
+       return applied;
+     },
+     async confirmRemoval(id) {
+diff --git a/apps/web/src/entities/task/synced-rows.test.ts b/apps/web/src/entities/task/synced-rows.test.ts
+index 4738674..9474b77 100644
+--- a/apps/web/src/entities/task/synced-rows.test.ts
++++ b/apps/web/src/entities/task/synced-rows.test.ts
+@@ -64,13 +64,33 @@ describe('createSyncedRows', () => {
+   it('잊은 행은 같은 stamp로도 다시 들어오고, 지운 행의 기억은 잊지 않는다', async () => {
+     const { rows, commits } = attached([at(1, 'a'), at(1, 'b')]);
+     await rows.remove([{ id: 'b', stamp: 3 }]);
+-    await rows.forget(['a', 'b']);
++    await rows.forget([
++      { id: 'a', stamp: 1 },
++      { id: 'b', stamp: 3 },
++    ]);
+     await rows.apply([at(1, 'a'), at(2, 'b')]);
+     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
+-    expect(rows.ids()).toEqual(['a']);
++    expect(rows.refs()).toEqual([{ id: 'a', stamp: 1 }]);
+     expect(rows.has('b')).toBe(false);
+   });
+ 
++  it('고른 뒤에 바뀌었거나 나갔다 다시 들어온 새 행은 잊지 않는다 (T305)', async () => {
++    const { rows } = attached([at(1, 'a'), at(1, 'b'), at(1, 'c')]);
++    const picked = rows.refs(({ id }) => id !== 'c');
++    await rows.apply([at(2, 'a')]);
++    await rows.forget(picked);
++    expect(rows.refs()).toEqual([
++      { id: 'a', stamp: 2 },
++      { id: 'c', stamp: 1 },
++    ]);
++  });
++
++  it('고를 때는 마지막으로 받은 값을 본다 (T305)', async () => {
++    const { rows } = attached([at(1, 'a'), at(1, 'b')]);
++    await rows.apply([at(2, 'a')]);
++    expect(rows.refs(({ title }) => title === 'v2')).toEqual([{ id: 'a', stamp: 2 }]);
++  });
++
+   it('붙일 때마다 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다', () => {
+     const rows = createSyncedRows<Row>();
+     const { sink } = recordingSink();
+@@ -97,7 +117,7 @@ describe('createSyncedRows', () => {
+   it.each([
+     { name: 'apply', change: (rows: Rows) => rows.apply([at(2, 'a')]) },
+     { name: 'remove', change: (rows: Rows) => rows.remove([{ id: 'a', stamp: 2 }]) },
+-    { name: 'forget', change: (rows: Rows) => rows.forget(['a']) },
++    { name: 'forget', change: (rows: Rows) => rows.forget([{ id: 'a', stamp: 1 }]) },
+   ])('컬렉션이 반영을 마친 뒤에 끝난다 ($name)', async ({ change }) => {
+     const rows = createSyncedRows<Row>();
+     const { sink } = recordingSink();
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index 666889d..bb9c241 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -9,10 +9,11 @@ export type StampedId = { id: string; stamp: number };
+ 
+ export function createSyncedRows<T extends Row>() {
+   let sink: Sink<T> | undefined;
+-  const present = new Set<string>();
++  const present = new Map<string, T>();
+   const stamps = new Map<string, number>();
+ 
+   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
++  const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
+ 
+   function commit(writes: readonly Write<T>[]) {
+     if (!sink || writes.length === 0) return;
+@@ -23,7 +24,7 @@ export function createSyncedRows<T extends Row>() {
+ 
+   function put({ row, stamp }: Stamped<T>): Write<T> {
+     const type = present.has(row.id) ? 'update' : 'insert';
+-    present.add(row.id);
++    present.set(row.id, row);
+     stamps.set(row.id, stamp);
+     return { type, value: row };
+   }
+@@ -34,7 +35,8 @@ export function createSyncedRows<T extends Row>() {
+ 
+   return {
+     has: (id: string): boolean => present.has(id),
+-    ids: (): string[] => [...present],
++    refs: (matches: (row: T) => boolean = () => true): StampedId[] =>
++      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
+     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
+       sink = next;
+       next.begin({ snapshot: true });
+@@ -56,10 +58,10 @@ export function createSyncedRows<T extends Row>() {
+       for (const { id, stamp } of newer) stamps.set(id, stamp);
+       await commit(takeOut(newer.map(({ id }) => id)));
+     },
+-    async forget(ids: readonly string[]): Promise<void> {
+-      const held = ids.filter((id) => present.has(id));
+-      for (const id of held) stamps.delete(id);
+-      await commit(takeOut(held));
++    async forget(refs: readonly StampedId[]): Promise<void> {
++      const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
++      for (const id of unchanged) stamps.delete(id);
++      await commit(takeOut(unchanged));
+     },
+   };
+ }
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index 161ff08..819d3c5 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -48,7 +48,7 @@
+ | 수명 | 짧다 (기본 15분) | idle 14일(슬라이딩) / absolute 90일(하드캡) |
+ | 쓰임 | 매 요청 인증 | 액세스 만료 시 재발급 |
+ 
+-- **핫패스가 유저 조회를 안 탄다** — 매 요청은 액세스 JWT 서명·만료 검증(`AccessTokenService`)
++- **핫패스가 유저 조회를 안 탄다** — 사용자를 확인하는 요청은 액세스 JWT 서명·만료 검증(`AccessTokenService`)
+   + 세션 라이브니스 체크 1회(아래)만 한다. 유저 프로필은 JWT에 담지 않고 `auth.getCurrentUser`에서만
+   지연 조회한다(프로필 변경이 토큰 만료까지 지연되지 않게).
+ - **두 토큰 모두 httpOnly 쿠키**(`tooday_access`, `tooday_refresh`)로 내린다. 웹과 API의 호스트가
+@@ -107,8 +107,8 @@
+ ### 즉시 무효화 — 세션 라이브니스 체크 (session liveness)
+ 
+ 무상태 JWT는 그 자체로는 만료 전 무효화가 불가하다. 그래서 액세스 JWT에 **`sid`(OIDC
+-세션 id 클레임)**를 심고, 매 요청 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
+-(`session-liveness.ts` — tRPC 컨텍스트와 SSE 미들웨어가 공유). 로그아웃·
++세션 id 클레임)**를 심고, 사용자를 확인하는 요청마다 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
++(`session-liveness.ts` — `sessionProcedure`·`protectedProcedure`와 SSE 미들웨어가 공유). 로그아웃·
+ 재사용 탐지가 세션을 폐기하면 아직 만료 안 된 액세스도 **다음 요청에서 곧바로 거부**된다.
+ 열린 SSE는 핑(25초)마다 이 세션 확인(`isSessionStillLive`, 라이브니스·`sessions_valid_after`)을 다시 해, 폐기된 세션의 스트림을 닫는다.
+ 
+@@ -117,11 +117,13 @@
+ - **fail-closed**: 라이브니스나 `sessions_valid_after`를 확인하지 못하면 들여보내지 않는다(가용성보다 보안 우선).
+ - **거절과 확인 못 함을 다르게 답한다**(T293). 토큰이 없거나 틀리거나 세션이 폐기됐으면 401이고, 저장소가 답하지 못해 알 수 없으면
+   503(`SERVER_BUSY`, tRPC는 `Retry-After: 1`)이다. 401은 "로그인하지 않았다"는 뜻이라 웹이 로그인 화면으로 보내기 때문이다.
+-  503에서는 쿠키를 지우지 않는다. 세션 확인이 필요 없는 공개 조회, 로그인, 갱신, 로그아웃은 확인 결과로 막지 않는다.
++  503에서는 쿠키를 지우지 않는다. 공개 조회, 로그인, 가입, 갱신, 로그아웃은 세션을 확인하지 않는다(T307).
++  다만 뒤의 넷은 자기 일로 저장소를 읽고 쓰므로 저장소가 멈추면 실패한다.
+   확인하지 못한 까닭은 `session_check_failed`(warn, Pod마다 분당 한 줄)에 남는다.
+-- **잠깐 멈춘 저장소는 기다린다**(T293). 실패한 조회만 1초 간격으로 다시 묻고, 4초가 지나면 묻지 않는다(`platform/retry-read.ts`).
++- **잠깐 멈춘 저장소는 기다린다**(T293). 실패한 조회만 1초 간격으로 다시 묻고, 4초가 지나면 묻지 않는다(`platform/retry-idempotent.ts`).
+   그 안에 돌아오면 요청이 그대로 이어지고 로그도 남지 않는다. 돌아온 답이 폐기면 401이다. 처리기보다 앞의 읽기라 쓰기가 두 번 되지 않는다.
+   tRPC, SSE 입장, 핑이 같은 규칙을 쓴다. 그래서 저장소가 답하지 못하는 동안에는 폐기된 세션의 SSE도 핑에서 최대 4초쯤 늦게 닫힌다.
++  로그아웃의 폐기도 여러 번 해도 결과가 같으므로 같은 규칙으로 다시 한다(T307).
+ - **쿠키가 남은 사람은 저장소 장애 중에 화면을 새로 열거나 옮기면 오류 화면을 본다.** 로그인 화면이나 가입 화면을 열 때도 그럴 수 있다.
+   저장소가 돌아온 뒤 새로 고치면 이어 쓴다. 쿠키가 없는 사람에게는 로그인 화면이 보인다.
+ - **비밀번호 변경**은 새 비밀번호 해시와 `users.sessions_valid_after`를 한 UPDATE 문으로 바꿔, 한쪽만 바뀐 상태가
+@@ -309,7 +311,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ - BFF는 **액세스 토큰**을 두 경로로 받는다: `Authorization: Bearer <jwt>` 헤더(우선), httpOnly 액세스 쿠키(폴백)
+ - 로그인/회원가입 응답은 Set-Cookie(웹용)를 내려주고, `X-Client: native` 요청에만 body의 `accessToken`/`refreshToken`(네이티브 브릿지용)을 함께 싣는다(T051)
+-- tRPC 컨텍스트가 요청마다 액세스 JWT를 검증하고 세션 라이브니스(`sid`)를 확인해 `ctx.userId`를 채운다 — 유저 프로필 조회는 안 탄다
++- `ctx.userId`는 `sessionProcedure`와 `protectedProcedure`에만 있다(T307). 두 프로시저가 `ctx.session()`으로 액세스 JWT를 검증하고 세션 라이브니스(`sid`)를 확인해 채운다 — 유저 프로필 조회는 안 탄다. 배치 요청은 안에 든 프로시저가 여럿이어도 한 번만 확인한다
+ 
+ ### 노배치가 기본
+ 
+@@ -324,7 +326,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ | `pub.*` | 유저와 무관한 공개 데이터 | `public, max-age, s-maxage, stale-while-revalidate` |
+ | `auth.*`, `task.*` 등 나머지 | 프라이빗 (유저 데이터, 인증) | `private, no-store` |
+ 
+-- 규칙: `pub.*` 프로시저는 `ctx.user`를 절대 참조하지 않는다 (공유 캐시 오염 방지)
++- 규칙: `pub.*` 프로시저는 요청한 사람을 절대 보지 않는다 (공유 캐시 오염 방지). `publicProcedure`에는 `ctx.userId`가 없어 읽으면 타입 오류다
+ - 뮤테이션, 에러 응답, `pub.*` 외 경로가 섞인 배치 요청은 전부 `no-store`
+ - 경로별 TTL 오버라이드는 `apps/bff/src/trpc/cache.ts`에서 관리
+ 
+@@ -336,7 +338,7 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ | 프로시저 | 인증 | userId | 미인증 응답 | 캐시 | 용도 |
+ |----------|------|--------|-------------|------|------|
+-| `publicProcedure` | 없음(가드 없음) | `null` 허용 | — | `pub.*`면 public, 아니면 private | 공개 리드(`pub.*`) · auth 확립 뮤테이션(login/signup/refresh) |
++| `publicProcedure` | 확인하지 않음 | 없음(타입 오류) | — | `pub.*`면 public, 아니면 private | 공개 리드(`pub.*`) · 로그아웃. 로그인·가입·갱신은 자기 한도만 거는 `authEntryProcedure` |
+ | `sessionProcedure` | **선택** | `null` 허용 | 익명 → 통과(200), 무효 자격증명 → 401, 확인 못 함 → 503 | private | 세션 프로브(누구냐를 강제 없이 물음) |
+ | `protectedProcedure` | 필수 | `string` 보장 | 미인증 → 401, 확인 못 함 → 503. 다른 계정을 밝혔으면 → 409([아래](#어느-계정의-요청인가-t296)) | private | 유저 데이터/동작 |
+ 
+@@ -354,6 +356,10 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 캐시)에 두지 않는다. 미래의 공유 태스크/프로젝트 뷰(`docs/task-sharing-architecture.md`)가
+ 같은 자리다 — 익명은 공개 스냅샷, 로그인 협업자는 편집권한까지.
+ 
++로그아웃의 요청 한도는 `trpcAnon`(기본 분당 300번)이다(T307). 서명이 맞고 만료되지 않은 액세스 토큰이 오면 그 사용자마다, 아니면 IP마다 센다.
++그래서 그런 토큰을 가진 사람의 로그아웃은 같은 IP의 다른 사람이나 익명 요청이 한도를 다 써도 막히지 않는다. 토큰이 없거나 만료됐으면
++IP의 한도를 나눠 쓴다. 세션이 폐기됐는지는 보지 않으므로 이 값(`ctx.signedUserId()`)은 한도를 나누는 데만 쓰고 사용자를 확인하는 데 쓰지 않는다.
++
+ ### 어느 계정의 요청인가 (T296)
+ 
+ 한 브라우저의 탭은 쿠키를 나눠 쓴다. 한 탭이 계정을 바꾸면, 앞 계정의 화면을 띄운 다른 탭도 새 계정의 쿠키로 요청한다.
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 1369a07..a6d64c0 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -70,6 +70,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+ - Project는 버전이 없어 동기화 seq로 비교하고, 마지막으로 받은 seq보다 새로울 때만 반영한다. 스냅샷은
+   커서를, 델타는 그 행의 seq를 쓴다. 생성 응답도 그 행의 seq를 실으므로 늦게 온 응답이 먼저 반영된 델타나
+   스냅샷을 되돌리지 않는다.
++- **원본에는 서버가 준 답만 넣는다**(T305). 화면이 넘긴 업무(`known`, 예: 인사이트의 밀린 일)가 원본에 없으면 저장하는 트랜잭션이
++  낙관적으로 넣는다. 저장이 실패하면 함께 사라지므로, 그사이 지워진 업무가 원본에 남지 않는다.
++- **도는 액션의 업무는 받아 둔 범위 밖으로 옮겨졌어도 델타를 받는다**(T305). 받지 않으면 늦게 온 저장의 답이 더 새로운 것으로 보여
++  옛 값이 남는다. 액션이 성공하든 실패하든 끝나면 범위 밖의 행은 정리한다.
+ - Task·Project 생성은 서버 응답을 받은 뒤 반영한다. 삭제는 서버 확인 후 제거한다.
+   모든 액션이 낙관적일 필요는 없다.
+ - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
+@@ -113,6 +117,16 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+ `task.snapshot`은 날짜 범위, 프로젝트, 단건, 프로젝트 라벨을 지원한다. SQL 어댑터는
+ 데이터와 커서를 동일한 REPEATABLE READ 트랜잭션에서 읽는다.
+ 
++**업무는 그것을 받아 둔 범위가 모두 답했고 어느 답에도 없을 때만 원본에서 뺀다**(T305). 스냅샷은 그 범위의 전부이므로, 있던 행이 답에
++없으면 지워졌거나 그 범위를 벗어난 것이다. 프로젝트는 스냅샷마다 전부 오므로 답에 없으면 뺀다.
++
++- 화면 하나를 열 때: 묻기 전부터 있던 행만 견준다. 묻는 사이에 저장하거나 만든 업무는 답에 없어도 남긴다. 이미 받아 둔 다른 범위에도 드는
++  행은 거기서는 아직 살아 있을 수 있으므로 빼지 않고 델타에 맡긴다.
++- 커서가 만료돼 다시 맞출 때: 받아 둔 범위를 모두 다시 묻고, 답을 다 받은 뒤의 행을 견준다. 살아 있는 업무를 뺐더라도 가장 이른 스냅샷의
++  커서부터 받는 델타가 다시 준다. 다 받지 못한 범위의 행은 그 범위를 다음에 받을 때 걸러진다.
++- 다시 맞추면 커서가 그사이의 이동과 삭제를 건너뛴다. 그전에 시작한 저장의 답은 건너뛴 변경을 모른다. 그래서 답을 먼저 보이고
++  그 업무 하나를 다시 읽어 맞춘다. 읽지 못하면 델타의 재시도가 이어서 읽는다.
++
+ 라우트 loader는 `TaskServerCache.preload(scope)`로 필요한 범위만 로딩한다. 이 함수도 컴포넌트와 동일한 파생 live query의
+ `loadSubset` 경로를 사용한다. 파생 조회 역시 DbClient에 등록하고, 구독이 없으면
+ 라이브러리 GC가 정리한다. 요청 종료에는 파생 조회부터 정리한다. 캐시된 범위는 `loadSubset`이 동기적으로 완료해 SSR에서 다시 suspend하지 않는다.
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index d88d4d9..5dbce04 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -59,9 +59,9 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ ## 이름과 제한된 책임
+ 
+ - `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+-- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어난 행은 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
++- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+ - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+-- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
++- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
+ - `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
+ - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 3b5a05f..3b4ee9b 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -76,9 +76,9 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 
+ - 차례를 `BFF_PG_STATEMENT_TIMEOUT_MS`까지 얻지 못하면 읽지 않고 503(`SERVER_BUSY`, `Retry-After: 1`)으로 답한다. 이 503은 오류 로그를 남기지 않는다. 요청 로그의 상태와 경로로 찾는다.
+ - **하나에 t초 걸리는 조회를 한꺼번에 보내면 t초마다 둘씩 끝난다.** N번째는 `⌊(N−1)/2⌋ × t`초를 기다리고, 이것이 상한을 넘으면 503이다. 3초짜리면 아홉째부터다.
+ - 배치 요청은 안에 든 조회마다 따로 차례를 선다.
+-- 세션 확인(`auth.getCurrentUser`)과 `pub.*`, SSE, `/health`, `/ready`는 차례를 서지 않는다. 요청마다 하는 세션 유효성 확인도 차례보다 먼저 한다.
++- 세션 확인(`auth.getCurrentUser`)과 `pub.*`, SSE, `/health`, `/ready`는 차례를 서지 않는다. 조회가 하는 세션 유효성 확인도 차례보다 먼저 한다.
+   - Redis가 있으면 이 확인은 풀을 채우지 않는다. 조회 590개가 몰려도 열린 연결은 4~8개였다(캐시가 비었을 때도 같다).
+-  - Redis가 없으면(`BFF_SINGLE_INSTANCE=true`나 개발 환경) 요청마다 `refresh_tokens`를 읽는다(`isSessionLive`). 몰리면 풀 열이 다 차지만 짧은 조회라 곧 빈다.
++  - Redis가 없으면(`BFF_SINGLE_INSTANCE=true`나 개발 환경) 사용자를 확인하는 요청마다 `refresh_tokens`를 읽는다(`isSessionLive`). 몰리면 풀 열이 다 차지만 짧은 조회라 곧 빈다.
+ - **줄에서 기다리다 클라이언트가 끊은 조회는 바로 줄에서 빠진다**(T302). 웹에서는 새로 고치거나, 인사이트 화면을 떠나거나 그 기간을 바꾸거나, 세션이 끝날 때 끊는다. 업무 읽기는 화면을 떠나도 끊지 않는다. 빠진 조회는 읽지 않고 499로 끝나며 오류 로그를 남기지 않는다.
+   - 이미 차례를 받은 조회는 끊겨도 끝까지 돌고, 같은 사용자의 다음 조회는 그 뒤에 선다. 웹의 30초 상한을 넘겨 끊은 것은 기본값에서 이쪽이다. 줄에서는 10초까지만 기다리기 때문이다.
+   - 쓰기는 끊겨도 줄에서 빠지지 않고 저장된다.
+diff --git a/docs/operations/deployment.md b/docs/operations/deployment.md
+index e0fe53f..5ad676f 100644
+--- a/docs/operations/deployment.md
++++ b/docs/operations/deployment.md
+@@ -753,6 +753,8 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─
+   약 3.8초까지의 멈춤은 요청이 늦어질 뿐 이어지고, 그보다 길면 요청마다 3.3~4.3초 뒤에 503이다. 액세스 토큰이 만료된 요청은 401이고
+   뒤이은 갱신이 500이다. 웹은 두 경우 모두 로그아웃하지 않는다(T065). 열어 둔 채 가만히 둔 화면은 스스로 다시 읽는다. 장애 중에 새로 열거나 옮긴 화면은
+   오류 화면에 남아 Redis가 돌아온 뒤 새로 고쳐야 한다. 까닭은 `session_check_failed`에 남는다. T293 전에는 401이어서 새로 연 화면이 로그인 화면이었다.
++  로그아웃도 4초 안에서 다시 하므로 3.8초 멈춤은 넘기고, 4.5초 멈춤에서는 약 4.3초 뒤에 500이다(T307). 다시 하지 않는 로그인은 2.5초, 갱신은 1.5초 멈춤부터 500이다.
++  연결이 끊긴 장애는 Redis가 돌아온 뒤 다시 붙는 시간이 더 들어, 3.8초에도 로그아웃과 사용자 확인이 실패했다.
+   레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
+ - BFF는 포트를 열기 전에 `REDIS_URL`로 PING을 한 번 보낸다(T263).
+   - Redis가 계정이나 비밀번호를 거절하면(`WRONGPASS`, `NOAUTH`) 뜨지 않는다. 마지막 로그가 `process_fatal_error`이고 거절한 이유가 있다.
+diff --git a/docs/security/incident-response.md b/docs/security/incident-response.md
+index a25a882..66cffb1 100644
+--- a/docs/security/incident-response.md
++++ b/docs/security/incident-response.md
+@@ -197,7 +197,7 @@ push해도 이 검사가 돌지 않는 경우가 있다(`[skip ci]` 같은 표
+ 
+ ## 2. 세션 폐기
+ 
+-세션 = 리프레시 토큰 계열(`sessionId`)이다. 액세스 토큰은 요청마다 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
++세션 = 리프레시 토큰 계열(`sessionId`)이다. 사용자를 확인하는 요청마다 액세스 토큰의 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
+ 비밀번호 변경은 새 비밀번호 해시와 `users.sessions_valid_after`(초 단위)를 한 UPDATE 문으로 함께 바꾼 뒤 그 사용자의 세션을 모두 폐기한다(T238). 모든 기기 로그아웃·계정 삭제와 2.1의 운영자 도구는 같은 함수(`endUserSessions`)로 `users.sessions_valid_after`를 초 단위로 갱신한 뒤 폐기한다. 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 이 시각으로 거부한다.
+ 
+ 비밀번호 변경·모든 기기 로그아웃·계정 삭제는 `revoked` 메시지를 Redis pub/sub 채널 `sync`로 발행해, **모든 인스턴스**의 그 사용자 SSE(`/sync/events`) 연결을 즉시 끊는다(T052 A).
+@@ -265,7 +265,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
+ | `auth_login_succeeded` | 로그인 성공. T280부터는 답을 잃은 가입을 가입 키로 이어 간 것도 이 이름이다. 그때는 같은 `requestId`의 요청 로그에서 경로가 `auth.signup`으로 끝난다 | `ip`, `userId` |
+ | `auth_signup` | 가입해 계정이 생겼다. 이어 간 가입(T280)에는 다시 나오지 않는다 | `ip`, `userId` |
+ | `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. T267부터 웹은 답이 끊긴 갱신을 갱신 키로 이어 가므로 그 때문에는 나오지 않는다. 갱신 키를 보내지 않는 클라이언트(T267 전에 열어 둔 화면 포함)와 `localStorage`를 못 쓰는 창을 닫거나 새로 고친 경우, T267 전의 이미지가 섞인 배포 중에는 탈취가 아니어도 나올 수 있다 | `ip`, `userId` |
+-| `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
++| `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다. `rule: trpcAnon`에 `userId`가 있으면 로그아웃이고, 그 값은 토큰의 서명과 만료만 본 것이라 이미 폐기된 세션의 토큰일 수 있다(T307) | `ip`, `rule`, `userId` |
+ | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
+ | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
+ | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)로 한 사용자의 세션을 모두 폐기 | `userId` |
+diff --git a/packages/shared/src/account.ts b/packages/shared/src/account.ts
+index c1a43d4..1912d55 100644
+--- a/packages/shared/src/account.ts
++++ b/packages/shared/src/account.ts
+@@ -16,7 +16,7 @@ export const deleteAccountRequestSchema = v.object({
+   password: existingPasswordSchema,
+ });
+ 
+-export const okResponseSchema = v.object({ ok: v.literal(true) });
++const okResponseSchema = v.object({ ok: v.literal(true) });
+ 
+ export type ChangePasswordRequest = v.InferOutput<typeof changePasswordRequestSchema>;
+ export type ChangePasswordResponse = v.InferOutput<typeof changePasswordResponseSchema>;
+diff --git a/packages/shared/src/auth.ts b/packages/shared/src/auth.ts
+index fc0b755..037e4be 100644
+--- a/packages/shared/src/auth.ts
++++ b/packages/shared/src/auth.ts
+@@ -12,7 +12,7 @@ export const MAX_EMAIL_LENGTH = 254;
+ /** 이름 상한(T051). */
+ export const MAX_NAME_LENGTH = 50;
+ /** refresh/logout 요청 body의 refreshToken 상한(T051 v1.5). */
+-export const MAX_REFRESH_TOKEN_LENGTH = 256;
++const MAX_REFRESH_TOKEN_LENGTH = 256;
+ 
+ export const newPasswordSchema = v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH), v.maxLength(MAX_PASSWORD_LENGTH));
+ export const existingPasswordSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_LOGIN_PASSWORD_LENGTH));
+@@ -89,8 +89,6 @@ export const refreshResponseSchema = v.object({
+ 
+ export type SignupRequest = v.InferOutput<typeof signupRequestSchema>;
+ export type LoginRequest = v.InferOutput<typeof loginRequestSchema>;
+-export type RefreshRequest = v.InferOutput<typeof refreshRequestSchema>;
+-export type LogoutRequest = v.InferOutput<typeof logoutRequestSchema>;
+ export type TokenPair = v.InferOutput<typeof tokenPairSchema>;
+ export type AuthResponse = v.InferOutput<typeof authResponseSchema>;
+ export type RefreshResponse = v.InferOutput<typeof refreshResponseSchema>;
+diff --git a/packages/shared/src/fields.ts b/packages/shared/src/fields.ts
+new file mode 100644
+index 0000000..bef4b27
+--- /dev/null
++++ b/packages/shared/src/fields.ts
+@@ -0,0 +1,9 @@
++import * as v from 'valibot';
++
++/** 'YYYY-MM-DD' — 시간대 없는 사용자 로컬 캘린더 날짜. 문자열 비교가 곧 날짜 비교다. */
++export const isoDateSchema = v.pipe(v.string(), v.isoDate());
++/** 'HH:mm' */
++export const isoTimeSchema = v.pipe(v.string(), v.isoTime());
++
++export const idRequestSchema = v.pipe(v.string(), v.uuid('id는 UUID 형식이어야 합니다'), v.toLowerCase());
++export const isEntityId = (value: string): boolean => v.is(idRequestSchema, value);
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 2b2e1d8..9679b26 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -3,7 +3,6 @@ export {
+   changePasswordRequestSchema,
+   changePasswordResponseSchema,
+   deleteAccountRequestSchema,
+-  okResponseSchema,
+ } from './account';
+ export type { ApiError } from './api';
+ export { TRPC_ENDPOINT } from './api';
+@@ -11,8 +10,6 @@ export type {
+   AuthResponse,
+   CurrentUserResponse,
+   LoginRequest,
+-  LogoutRequest,
+-  RefreshRequest,
+   RefreshResponse,
+   SignupRequest,
+   TokenPair,
+@@ -27,64 +24,34 @@ export {
+   MAX_LOGIN_PASSWORD_LENGTH,
+   MAX_NAME_LENGTH,
+   MAX_PASSWORD_LENGTH,
+-  MAX_REFRESH_TOKEN_LENGTH,
+   MIN_PASSWORD_LENGTH,
+   NATIVE_CLIENT_KIND,
+   refreshKeySchema,
+   refreshRequestSchema,
+   refreshResponseSchema,
+   signupRequestSchema,
+-  tokenPairSchema,
+ } from './auth';
+ export type { AppErrorCode } from './errors';
+ export { APP_ERROR_CODES, isAppErrorCode } from './errors';
++export { isEntityId } from './fields';
++export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
++export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
+ export type { LogFields, LogLevel } from './log-record';
+ export { buildLogRecord, errorMessage } from './log-record';
+-export type { AppConfigResponse } from './pub';
+-export { appConfigResponseSchema } from './pub';
+-export { acceptRequestId, REQUEST_ID_HEADER } from './request-id';
+-export type {
+-  CreateProjectRequest,
+-  CreateTaskRequest,
+-  Insight,
+-  InsightKind,
+-  InsightPeriod,
+-  Project,
+-  ProjectChange,
+-  ProjectColor,
+-  ProjectDetailRequest,
+-  ProjectDetailResponse,
+-  ProjectListResponse,
+-  ProjectSummary,
+-  SyncChangesRequest,
+-  SyncChangesResponse,
+-  Task,
+-  TaskChange,
+-  TaskIdRequest,
+-  TaskInsightsRequest,
+-  TaskInsightsResponse,
+-  TaskPatch,
+-  TaskRangeRequest,
+-  TaskRangeResponse,
+-  TaskStatus,
+-  TimeBucket,
+-  UpdateTaskRequest,
+-} from './task';
++export type { CreateProjectRequest, Project, ProjectColor, ProjectListResponse, ProjectSummary } from './project';
+ export {
+   createProjectRequestSchema,
+-  createTaskRequestSchema,
+-  INSIGHT_PERIODS,
+-  insightSchema,
+-  isEntityId,
+   PROJECT_COLORS,
+   PROJECT_NAME_MAX_LENGTH,
+-  projectChangeSchema,
+-  projectColorSchema,
+   projectDetailRequestSchema,
+-  projectDetailResponseSchema,
+-  projectListResponseSchema,
+   projectSchema,
+   projectSummarySchema,
++} from './project';
++export type { AppConfigResponse } from './pub';
++export { appConfigResponseSchema } from './pub';
++export { acceptRequestId, REQUEST_ID_HEADER } from './request-id';
++export type { ProjectChange, SyncChangesRequest, SyncChangesResponse, TaskChange, TaskRangeResponse, TaskScope } from './sync';
++export {
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
+   SYNC_CHANGES_LIMIT_MAX,
+@@ -92,22 +59,27 @@ export {
+   SYNC_EVENTS_PATH,
+   syncChangesRequestSchema,
+   syncChangesResponseSchema,
++  taskRangeResponseSchema,
++  taskScopeSchema,
++} from './sync';
++export type {
++  CreateTaskRequest,
++  ProjectDetailResponse,
++  Task,
++  TaskPatch,
++  TaskRangeRequest,
++  TaskStatus,
++  UpdateTaskRequest,
++} from './task';
++export {
++  createTaskRequestSchema,
+   TASK_DURATION_MAX_MIN,
+   TASK_RANGE_MAX_DAYS,
+   TASK_STATUSES,
+   TASK_TITLE_MAX_LENGTH,
+-  type TaskScope,
+-  TIME_BUCKETS,
+-  taskChangeSchema,
+   taskIdRequestSchema,
+-  taskInsightsRequestSchema,
+-  taskInsightsResponseSchema,
+-  taskPatchSchema,
+   taskRangeRequestSchema,
+-  taskRangeResponseSchema,
+   taskSchema,
+-  taskScopeSchema,
+-  taskStatusSchema,
+   updateTaskRequestSchema,
+ } from './task';
+ export { storableTextSchema } from './text';
+diff --git a/packages/shared/src/insights.ts b/packages/shared/src/insights.ts
+new file mode 100644
+index 0000000..f238a17
+--- /dev/null
++++ b/packages/shared/src/insights.ts
+@@ -0,0 +1,94 @@
++import * as v from 'valibot';
++import { isoDateSchema } from './fields';
++import { projectColorSchema } from './project';
++import { taskSchema } from './task';
++
++// ── 패턴 인사이트 (T050) ─────────────────────────────────────────────
++// 인사이트는 Task 컬렉션 범위가 아니라 서버 집계 Query다 — taskScopeSchema에 넣지 않는다.
++
++const int0 = v.pipe(v.number(), v.integer(), v.minValue(0));
++
++export const INSIGHT_PERIODS = [7, 28] as const;
++
++export const taskInsightsRequestSchema = v.object({
++  today: isoDateSchema, // 클라이언트 로컬 오늘
++  days: v.picklist(INSIGHT_PERIODS),
++});
++
++const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
++const rate = v.nullable(ratio); // 표본 0이면 null
++const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
++
++export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
++// dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
++const timeBucket = v.picklist(TIME_BUCKETS);
++
++function insightOf<Kind extends string, Params extends v.ObjectEntries>(kind: Kind, params: Params) {
++  return v.object({
++    kind: v.literal(kind),
++    severity: v.picklist(['critical', 'warning', 'positive']),
++    params: v.object(params),
++  });
++}
++
++// 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
++export const insightSchema = v.variant('kind', [
++  insightOf('overdue', { count: int0 }),
++  insightOf('overload', { thresholdHours: v.number(), overloadRate: ratio, normalRate: ratio, days: int0 }),
++  insightOf('weakTime', { bucket: timeBucket, rate: ratio, overallRate: ratio, bestBucket: timeBucket }),
++  insightOf('weakWeekday', { weekday, rate: ratio, overallRate: ratio }),
++  insightOf('longTask', { minutes: int0, longRate: ratio, shortRate: ratio }),
++  insightOf('stalledProject', { projectId: v.string(), name: v.string(), rate: ratio }),
++  insightOf('improving', { delta: v.number() }),
++  insightOf('declining', { delta: v.number() }),
++]);
++
++export const taskInsightsResponseSchema = v.object({
++  period: v.object({ from: isoDateSchema, to: isoDateSchema, days: v.picklist(INSIGHT_PERIODS) }),
++  /** 표본 부족 — 지표 창 내 태스크 < 10 이면 true. 웹은 차트 대신 안내 상태를 보여준다 (overdue는 그래도 표시) */
++  insufficient: v.boolean(),
++  summary: v.object({
++    plannedCount: int0,
++    doneCount: int0,
++    completionRate: rate,
++    plannedMinutes: int0,
++    doneMinutes: int0,
++    /** 직전 동일 길이 기간 대비 완료율 차이(퍼센트포인트, -100..100). 직전 기간 표본 < 5면 null */
++    completionRateDelta: v.nullable(v.number()),
++  }),
++  /** 창의 모든 날짜, 빈 날 포함, 오름차순 */
++  daily: v.array(v.object({ date: isoDateSchema, plannedCount: int0, doneCount: int0, plannedMinutes: int0 })),
++  /** 0=월 … 6=일, 길이 7 */
++  byWeekday: v.array(
++    v.object({
++      weekday,
++      plannedCount: int0,
++      doneCount: int0,
++      completionRate: rate,
++    }),
++  ),
++  /** 길이 4, TIME_BUCKETS 순서 */
++  byTimeBucket: v.array(v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate })),
++  /** plannedCount desc, 프로젝트 없음은 projectId null */
++  byProject: v.array(
++    v.object({
++      projectId: v.nullable(v.string()),
++      name: v.nullable(v.string()),
++      color: v.nullable(projectColorSchema),
++      plannedCount: int0,
++      doneCount: int0,
++      completionRate: rate,
++    }),
++  ),
++  /** severity 순(critical → warning → positive), 최대 5개 */
++  insights: v.array(insightSchema),
++  /** date < today && status != done, date asc, 최대 20개(count는 전체) */
++  overdue: v.object({ count: int0, tasks: v.array(taskSchema) }),
++});
++
++export type TaskInsightsRequest = v.InferOutput<typeof taskInsightsRequestSchema>;
++export type TaskInsightsResponse = v.InferOutput<typeof taskInsightsResponseSchema>;
++export type Insight = v.InferOutput<typeof insightSchema>;
++export type InsightKind = Insight['kind'];
++export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
++export type TimeBucket = (typeof TIME_BUCKETS)[number];
+diff --git a/packages/shared/src/project.ts b/packages/shared/src/project.ts
+new file mode 100644
+index 0000000..21b900c
+--- /dev/null
++++ b/packages/shared/src/project.ts
+@@ -0,0 +1,46 @@
++import * as v from 'valibot';
++import { idRequestSchema } from './fields';
++import { storableTextSchema } from './text';
++
++export const PROJECT_COLORS = ['blue', 'mint', 'violet', 'amber', 'pink', 'gray'] as const;
++export const projectColorSchema = v.picklist(PROJECT_COLORS);
++
++// ── 입력 상한 (T051) — 저장소·CPU 남용을 막는 요청 스키마 경계값. 응답 스키마에는 걸지 않는다 ──
++export const PROJECT_NAME_MAX_LENGTH = 50;
++
++export const projectSchema = v.object({
++  id: v.string(),
++  name: v.string(),
++  color: projectColorSchema,
++});
++
++export const createProjectRequestSchema = v.object({
++  id: v.optional(idRequestSchema),
++  name: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
++  color: projectColorSchema,
++});
++
++/** 프로젝트 상세(보드) 요청 — 프로젝트 id */
++export const projectDetailRequestSchema = v.object({
++  projectId: idRequestSchema,
++});
++
++/**
++ * 프로젝트 목록 화면용 요약 — 프로젝트 라벨에 진행률(완료/전체 태스크 수)을 얹는다.
++ * 카운트는 삭제되지 않은 태스크 기준이며 서버가 집계해 내려준다.
++ */
++export const projectSummarySchema = v.object({
++  ...projectSchema.entries,
++  totalCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
++  doneCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
++});
++
++const projectListResponseSchema = v.object({
++  projects: v.array(projectSummarySchema),
++});
++
++export type ProjectColor = v.InferOutput<typeof projectColorSchema>;
++export type Project = v.InferOutput<typeof projectSchema>;
++export type CreateProjectRequest = v.InferOutput<typeof createProjectRequestSchema>;
++export type ProjectSummary = v.InferOutput<typeof projectSummarySchema>;
++export type ProjectListResponse = v.InferOutput<typeof projectListResponseSchema>;
+diff --git a/packages/shared/src/sync.ts b/packages/shared/src/sync.ts
+new file mode 100644
+index 0000000..f5de218
+--- /dev/null
++++ b/packages/shared/src/sync.ts
+@@ -0,0 +1,64 @@
++import * as v from 'valibot';
++import { projectDetailRequestSchema, projectSchema } from './project';
++import { checkTaskRange, taskIdRequestSchema, taskRangeEntries, taskSchema } from './task';
++
++/** 동기화 커서 상한 — JS 안전 정수 범위 밖 값은 DB bigint 비교에서 정밀도를 잃는다 */
++export const SYNC_CURSOR_MAX = Number.MAX_SAFE_INTEGER;
++export const SYNC_CHANGES_LIMIT_MAX = 1000;
++
++/** 컬렉션 로딩 범위. 화면 이름 대신 서버 데이터의 조회 조건을 계약으로 둔다. */
++export const taskScopeSchema = v.variant('kind', [
++  v.pipe(v.object({ kind: v.literal('range'), ...taskRangeEntries }), checkTaskRange()),
++  v.object({ kind: v.literal('task'), ...taskIdRequestSchema.entries }),
++  v.object({ kind: v.literal('project'), ...projectDetailRequestSchema.entries }),
++  v.object({ kind: v.literal('projects') }),
++]);
++export type TaskScope = v.InferOutput<typeof taskScopeSchema>;
++
++/**
++ * 메인(오늘) 화면 한 번의 조회로 주간 창의 태스크·프로젝트 라벨과
++ * 동기화 커서(이 유저의 현재 sync seq)를 함께 내려준다.
++ */
++export const taskRangeResponseSchema = v.object({
++  tasks: v.array(taskSchema),
++  projects: v.array(projectSchema),
++  cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
++});
++
++/** 델타 동기화 — 커서(마지막으로 본 sync seq) 이후 바뀐 행을 seq 순으로 내려준다. tombstone 포함 */
++export const syncChangesRequestSchema = v.object({
++  cursor: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(SYNC_CURSOR_MAX)),
++  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(SYNC_CHANGES_LIMIT_MAX))),
++});
++
++const taskChangeSchema = v.object({
++  ...taskSchema.entries,
++  syncSeq: v.pipe(v.number(), v.integer(), v.minValue(1)),
++  deleted: v.boolean(),
++});
++
++const projectChangeSchema = v.object({
++  ...projectSchema.entries,
++  syncSeq: v.pipe(v.number(), v.integer(), v.minValue(1)),
++  deleted: v.boolean(),
++});
++
++export const syncChangesResponseSchema = v.object({
++  tasks: v.array(taskChangeSchema),
++  projects: v.array(projectChangeSchema),
++  /** 다음 요청에 쓸 커서 — 데이터와 같은 스냅샷에서 정한 이 응답의 마지막 seq */
++  cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
++  hasMore: v.boolean(),
++});
++
++/** SSE 신호 채널 경로 — 데이터는 싣지 않고 "네 데이터 바뀜"만 알린다. 클라이언트는 신호를 받으면 델타를 당긴다 */
++export const SYNC_EVENTS_PATH = '/sync/events';
++
++export const SYNC_CHANGE_EVENT = 'change';
++export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
++
++export type TaskRangeResponse = v.InferOutput<typeof taskRangeResponseSchema>;
++export type SyncChangesRequest = v.InferOutput<typeof syncChangesRequestSchema>;
++export type TaskChange = v.InferOutput<typeof taskChangeSchema>;
++export type ProjectChange = v.InferOutput<typeof projectChangeSchema>;
++export type SyncChangesResponse = v.InferOutput<typeof syncChangesResponseSchema>;
+diff --git a/packages/shared/src/task.ts b/packages/shared/src/task.ts
+index 0ee8bfa..7b2064b 100644
+--- a/packages/shared/src/task.ts
++++ b/packages/shared/src/task.ts
+@@ -1,42 +1,23 @@
+ import * as v from 'valibot';
++import { idRequestSchema, isoDateSchema, isoTimeSchema } from './fields';
++import { projectSchema } from './project';
+ import { storableTextSchema } from './text';
+ 
+ export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
+-export const taskStatusSchema = v.picklist(TASK_STATUSES);
+-
+-export const PROJECT_COLORS = ['blue', 'mint', 'violet', 'amber', 'pink', 'gray'] as const;
+-export const projectColorSchema = v.picklist(PROJECT_COLORS);
+-
+-/** 'YYYY-MM-DD' — 시간대 없는 사용자 로컬 캘린더 날짜. 문자열 비교가 곧 날짜 비교다. */
+-const isoDateSchema = v.pipe(v.string(), v.isoDate());
+-/** 'HH:mm' */
+-const isoTimeSchema = v.pipe(v.string(), v.isoTime());
++const taskStatusSchema = v.picklist(TASK_STATUSES);
+ 
+ // ── 입력 상한 (T051) — 저장소·CPU 남용을 막는 요청 스키마 경계값. 응답 스키마에는 걸지 않는다 ──
+ export const TASK_TITLE_MAX_LENGTH = 200;
+-export const PROJECT_NAME_MAX_LENGTH = 50;
+ /** 태스크 소요 시간 상한(분) — 하루 24시간 */
+ export const TASK_DURATION_MAX_MIN = 1440;
+ /** 날짜 범위 조회 상한 — `to - from`이 이 일수 이하여야 한다 */
+ export const TASK_RANGE_MAX_DAYS = 62;
+-/** 동기화 커서 상한 — JS 안전 정수 범위 밖 값은 DB bigint 비교에서 정밀도를 잃는다 */
+-export const SYNC_CURSOR_MAX = Number.MAX_SAFE_INTEGER;
+-export const SYNC_CHANGES_LIMIT_MAX = 1000;
+-
+-const idRequestSchema = v.pipe(v.string(), v.uuid('id는 UUID 형식이어야 합니다'), v.toLowerCase());
+-export const isEntityId = (value: string): boolean => v.is(idRequestSchema, value);
+ 
+ const taskTitleRequestSchema = v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(TASK_TITLE_MAX_LENGTH));
+ const durationMinRequestSchema = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(TASK_DURATION_MAX_MIN));
+ 
+ const MS_PER_DAY = 86_400_000;
+ 
+-export const projectSchema = v.object({
+-  id: v.string(),
+-  name: v.string(),
+-  color: projectColorSchema,
+-});
+-
+ export const taskSchema = v.object({
+   id: v.string(),
+   projectId: v.nullable(v.string()),
+@@ -53,13 +34,13 @@ export const taskSchema = v.object({
+   version: v.pipe(v.number(), v.integer(), v.minValue(1)),
+ });
+ 
+-const taskRangeEntries = {
++export const taskRangeEntries = {
+   from: isoDateSchema,
+   to: isoDateSchema,
+ };
+ 
+ /** `from ≤ to`이고 `to - from ≤ TASK_RANGE_MAX_DAYS`일 */
+-function checkTaskRange<T extends { from: string; to: string }>() {
++export function checkTaskRange<T extends { from: string; to: string }>() {
+   return v.check<T, string>(({ from, to }) => {
+     const days = (Date.parse(to) - Date.parse(from)) / MS_PER_DAY;
+     return days >= 0 && days <= TASK_RANGE_MAX_DAYS;
+@@ -68,16 +49,6 @@ function checkTaskRange<T extends { from: string; to: string }>() {
+ 
+ export const taskRangeRequestSchema = v.pipe(v.object(taskRangeEntries), checkTaskRange());
+ 
+-/**
+- * 메인(오늘) 화면 한 번의 조회로 주간 창의 태스크·프로젝트 라벨과
+- * 동기화 커서(이 유저의 현재 sync seq)를 함께 내려준다.
+- */
+-export const taskRangeResponseSchema = v.object({
+-  tasks: v.array(taskSchema),
+-  projects: v.array(projectSchema),
+-  cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
+-});
+-
+ export const createTaskRequestSchema = v.object({
+   /**
+    * 생성 요청의 클라이언트 발급 ID(T066). 같은 ID로 다시 보내면 서버는 새로 만들지 않고 기존 행을 돌려준다 —
+@@ -97,7 +68,7 @@ export const createTaskRequestSchema = v.object({
+  * 서버는 최신 행에 이 필드들만 적용하므로(필드 단위 LWW) 행 전체 덮어쓰기가 없고,
+  * 같은 필드를 두 기기가 고치면 나중 의도가 이긴다. 409는 발생하지 않는다.
+  */
+-export const taskPatchSchema = v.object({
++const taskPatchSchema = v.object({
+   title: v.optional(taskTitleRequestSchema),
+   projectId: v.optional(v.nullable(idRequestSchema)),
+   date: v.optional(isoDateSchema),
+@@ -114,189 +85,21 @@ export const updateTaskRequestSchema = v.object({
+   ),
+ });
+ 
+-/** 델타 동기화 — 커서(마지막으로 본 sync seq) 이후 바뀐 행을 seq 순으로 내려준다. tombstone 포함 */
+-export const syncChangesRequestSchema = v.object({
+-  cursor: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(SYNC_CURSOR_MAX)),
+-  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(SYNC_CHANGES_LIMIT_MAX))),
+-});
+-
+-export const taskChangeSchema = v.object({
+-  ...taskSchema.entries,
+-  syncSeq: v.pipe(v.number(), v.integer(), v.minValue(1)),
+-  deleted: v.boolean(),
+-});
+-
+-export const projectChangeSchema = v.object({
+-  ...projectSchema.entries,
+-  syncSeq: v.pipe(v.number(), v.integer(), v.minValue(1)),
+-  deleted: v.boolean(),
+-});
+-
+-export const syncChangesResponseSchema = v.object({
+-  tasks: v.array(taskChangeSchema),
+-  projects: v.array(projectChangeSchema),
+-  /** 다음 요청에 쓸 커서 — 데이터와 같은 스냅샷에서 정한 이 응답의 마지막 seq */
+-  cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
+-  hasMore: v.boolean(),
+-});
+-
+-/** SSE 신호 채널 경로 — 데이터는 싣지 않고 "네 데이터 바뀜"만 알린다. 클라이언트는 신호를 받으면 델타를 당긴다 */
+-export const SYNC_EVENTS_PATH = '/sync/events';
+-
+-export const SYNC_CHANGE_EVENT = 'change';
+-export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
+-
+ /** 단건 조회·삭제 요청 — 태스크 id만 */
+ export const taskIdRequestSchema = v.object({
+   id: idRequestSchema,
+ });
+ 
+-export const createProjectRequestSchema = v.object({
+-  id: v.optional(idRequestSchema),
+-  name: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(PROJECT_NAME_MAX_LENGTH)),
+-  color: projectColorSchema,
+-});
+-
+-/** 프로젝트 상세(보드) 요청 — 프로젝트 id */
+-export const projectDetailRequestSchema = v.object({
+-  projectId: idRequestSchema,
+-});
+-
+-/**
+- * 프로젝트 목록 화면용 요약 — 프로젝트 라벨에 진행률(완료/전체 태스크 수)을 얹는다.
+- * 카운트는 삭제되지 않은 태스크 기준이며 서버가 집계해 내려준다.
+- */
+-export const projectSummarySchema = v.object({
+-  ...projectSchema.entries,
+-  totalCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+-  doneCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
+-});
+-
+-export const projectListResponseSchema = v.object({
+-  projects: v.array(projectSummarySchema),
+-});
+-
+ /** 프로젝트 상세 — 프로젝트 라벨과 그 프로젝트에 속한 태스크 전부(상태 무관) */
+-export const projectDetailResponseSchema = v.object({
++const projectDetailResponseSchema = v.object({
+   project: projectSchema,
+   tasks: v.array(taskSchema),
+ });
+ 
+ export type TaskStatus = v.InferOutput<typeof taskStatusSchema>;
+-export type ProjectColor = v.InferOutput<typeof projectColorSchema>;
+-export type Project = v.InferOutput<typeof projectSchema>;
+ export type Task = v.InferOutput<typeof taskSchema>;
+ export type TaskRangeRequest = v.InferOutput<typeof taskRangeRequestSchema>;
+-export type TaskRangeResponse = v.InferOutput<typeof taskRangeResponseSchema>;
+ export type CreateTaskRequest = v.InferOutput<typeof createTaskRequestSchema>;
+ export type TaskPatch = v.InferOutput<typeof taskPatchSchema>;
+ export type UpdateTaskRequest = v.InferOutput<typeof updateTaskRequestSchema>;
+-export type SyncChangesRequest = v.InferOutput<typeof syncChangesRequestSchema>;
+-export type TaskChange = v.InferOutput<typeof taskChangeSchema>;
+-export type ProjectChange = v.InferOutput<typeof projectChangeSchema>;
+-export type SyncChangesResponse = v.InferOutput<typeof syncChangesResponseSchema>;
+-export type TaskIdRequest = v.InferOutput<typeof taskIdRequestSchema>;
+-export type CreateProjectRequest = v.InferOutput<typeof createProjectRequestSchema>;
+-export type ProjectDetailRequest = v.InferOutput<typeof projectDetailRequestSchema>;
+-export type ProjectSummary = v.InferOutput<typeof projectSummarySchema>;
+-export type ProjectListResponse = v.InferOutput<typeof projectListResponseSchema>;
+ export type ProjectDetailResponse = v.InferOutput<typeof projectDetailResponseSchema>;
+-
+-/** 컬렉션 로딩 범위. 화면 이름 대신 서버 데이터의 조회 조건을 계약으로 둔다. */
+-export const taskScopeSchema = v.variant('kind', [
+-  v.pipe(v.object({ kind: v.literal('range'), ...taskRangeEntries }), checkTaskRange()),
+-  v.object({ kind: v.literal('task'), ...taskIdRequestSchema.entries }),
+-  v.object({ kind: v.literal('project'), ...projectDetailRequestSchema.entries }),
+-  v.object({ kind: v.literal('projects') }),
+-]);
+-export type TaskScope = v.InferOutput<typeof taskScopeSchema>;
+-
+-// ── 패턴 인사이트 (T050) ─────────────────────────────────────────────
+-// 인사이트는 Task 컬렉션 범위가 아니라 서버 집계 Query다 — taskScopeSchema에 넣지 않는다.
+-
+-const int0 = v.pipe(v.number(), v.integer(), v.minValue(0));
+-
+-export const INSIGHT_PERIODS = [7, 28] as const;
+-
+-export const taskInsightsRequestSchema = v.object({
+-  today: isoDateSchema, // 클라이언트 로컬 오늘
+-  days: v.picklist(INSIGHT_PERIODS),
+-});
+-
+-const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+-const rate = v.nullable(ratio); // 표본 0이면 null
+-const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
+-
+-export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
+-// dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
+-const timeBucket = v.picklist(TIME_BUCKETS);
+-
+-function insightOf<Kind extends string, Params extends v.ObjectEntries>(kind: Kind, params: Params) {
+-  return v.object({
+-    kind: v.literal(kind),
+-    severity: v.picklist(['critical', 'warning', 'positive']),
+-    params: v.object(params),
+-  });
+-}
+-
+-// 문구는 웹 i18n이 kind + params로 조립한다 (서버는 문자열을 만들지 않는다)
+-export const insightSchema = v.variant('kind', [
+-  insightOf('overdue', { count: int0 }),
+-  insightOf('overload', { thresholdHours: v.number(), overloadRate: ratio, normalRate: ratio, days: int0 }),
+-  insightOf('weakTime', { bucket: timeBucket, rate: ratio, overallRate: ratio, bestBucket: timeBucket }),
+-  insightOf('weakWeekday', { weekday, rate: ratio, overallRate: ratio }),
+-  insightOf('longTask', { minutes: int0, longRate: ratio, shortRate: ratio }),
+-  insightOf('stalledProject', { projectId: v.string(), name: v.string(), rate: ratio }),
+-  insightOf('improving', { delta: v.number() }),
+-  insightOf('declining', { delta: v.number() }),
+-]);
+-
+-export const taskInsightsResponseSchema = v.object({
+-  period: v.object({ from: isoDateSchema, to: isoDateSchema, days: v.picklist(INSIGHT_PERIODS) }),
+-  /** 표본 부족 — 지표 창 내 태스크 < 10 이면 true. 웹은 차트 대신 안내 상태를 보여준다 (overdue는 그래도 표시) */
+-  insufficient: v.boolean(),
+-  summary: v.object({
+-    plannedCount: int0,
+-    doneCount: int0,
+-    completionRate: rate,
+-    plannedMinutes: int0,
+-    doneMinutes: int0,
+-    /** 직전 동일 길이 기간 대비 완료율 차이(퍼센트포인트, -100..100). 직전 기간 표본 < 5면 null */
+-    completionRateDelta: v.nullable(v.number()),
+-  }),
+-  /** 창의 모든 날짜, 빈 날 포함, 오름차순 */
+-  daily: v.array(v.object({ date: isoDateSchema, plannedCount: int0, doneCount: int0, plannedMinutes: int0 })),
+-  /** 0=월 … 6=일, 길이 7 */
+-  byWeekday: v.array(
+-    v.object({
+-      weekday,
+-      plannedCount: int0,
+-      doneCount: int0,
+-      completionRate: rate,
+-    }),
+-  ),
+-  /** 길이 4, TIME_BUCKETS 순서 */
+-  byTimeBucket: v.array(v.object({ bucket: timeBucket, plannedCount: int0, doneCount: int0, completionRate: rate })),
+-  /** plannedCount desc, 프로젝트 없음은 projectId null */
+-  byProject: v.array(
+-    v.object({
+-      projectId: v.nullable(v.string()),
+-      name: v.nullable(v.string()),
+-      color: v.nullable(projectColorSchema),
+-      plannedCount: int0,
+-      doneCount: int0,
+-      completionRate: rate,
+-    }),
+-  ),
+-  /** severity 순(critical → warning → positive), 최대 5개 */
+-  insights: v.array(insightSchema),
+-  /** date < today && status != done, date asc, 최대 20개(count는 전체) */
+-  overdue: v.object({ count: int0, tasks: v.array(taskSchema) }),
+-});
+-
+-export type TaskInsightsRequest = v.InferOutput<typeof taskInsightsRequestSchema>;
+-export type TaskInsightsResponse = v.InferOutput<typeof taskInsightsResponseSchema>;
+-export type Insight = v.InferOutput<typeof insightSchema>;
+-export type InsightKind = Insight['kind'];
+-export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
+-export type TimeBucket = (typeof TIME_BUCKETS)[number];

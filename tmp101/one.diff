@@ -1,0 +1,75 @@
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index faea1b7..09fb1ae 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -5,7 +5,6 @@ interface HeldScope {
+   scope: TaskScope;
+   refs: number;
+   loaded: boolean;
+-  outdated: boolean;
+   pending?: Promise<void>;
+   expiry?: ReturnType<typeof setTimeout>;
+ }
+@@ -33,7 +32,7 @@ export function createHeldScopes<Answer>(
+ 
+   function entryFor(scope: TaskScope): HeldScope {
+     const key = scopeKey(scope);
+-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
++    const entry = held.get(key) ?? { scope, refs: 0, loaded: false };
+     held.set(key, entry);
+     return entry;
+   }
+@@ -53,12 +52,9 @@ export function createHeldScopes<Answer>(
+   }
+ 
+   async function read(entry: HeldScope): Promise<void> {
+-    do {
+-      entry.outdated = false;
+-      const snapshot = await fetch(entry.scope);
+-      if (!isHeld(entry)) return;
+-      await install(snapshot);
+-    } while (entry.outdated);
++    const snapshot = await fetch(entry.scope);
++    if (!isHeld(entry)) return;
++    await install(snapshot);
+     markLoaded(entry.scope);
+   }
+ 
+@@ -78,6 +74,7 @@ export function createHeldScopes<Answer>(
+ 
+   return {
+     covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
++    all: (): TaskScope[] => [...held.values()].map(({ scope }) => scope),
+     loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
+     hold(scope: TaskScope): ScopeHold {
+       const entry = entryFor(scope);
+@@ -91,9 +88,6 @@ export function createHeldScopes<Answer>(
+         },
+       };
+     },
+-    readPendingAgain(): void {
+-      for (const entry of held.values()) if (entry.pending) entry.outdated = true;
+-    },
+     clear(): void {
+       for (const entry of held.values()) clearTimeout(entry.expiry);
+       held.clear();
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index 33cd4a2..2c90485 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -193,14 +193,12 @@ export function createTaskServerCache(
+   async function resync(): Promise<number> {
+     const snapshots = [await fetchSnapshot({ kind: 'projects' })];
+     const asked: TaskScope[] = [];
+-    const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
++    const unasked = () => scopes.all().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
+     for (let scope = unasked(); scope; scope = unasked()) {
+       asked.push(scope);
+       snapshots.push(await fetchSnapshot(scope));
+     }
+     resyncs += 1;
+-    // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
+-    scopes.readPendingAgain();
+     await applySnapshots(snapshots, heldIn(asked));
+     aggregates.invalidate();
+     return Math.min(...snapshots.map((snapshot) => snapshot.cursor));

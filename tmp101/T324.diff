@@ -1,0 +1,934 @@
+diff --git a/apps/web/src/entities/task/change-feed.test.ts b/apps/web/src/entities/task/change-feed.test.ts
+index f8cbf04..c245cca 100644
+--- a/apps/web/src/entities/task/change-feed.test.ts
++++ b/apps/web/src/entities/task/change-feed.test.ts
+@@ -13,12 +13,12 @@ function setup() {
+     signal = onSignal;
+     return unsubscribe;
+   });
+-  const runPull = vi.fn((readPages: () => Promise<void>) => readPages());
+-  const feed = createChangeFeed({ canPull: () => open, subscribe, readPage, runPull });
++  const onPulled = vi.fn();
++  const feed = createChangeFeed({ canPull: () => open, subscribe, readPage, onPulled });
+   return {
+     feed,
+     readPage,
+-    runPull,
++    onPulled,
+     subscribe,
+     unsubscribe,
+     signal: () => signal(),
+@@ -59,7 +59,7 @@ describe('createChangeFeed', () => {
+   });
+ 
+   it('남은 쪽이 있으면 이어서 읽고, 읽는 중에 온 신호는 하나로 모아 한 번 더 읽는다', async () => {
+-    const { feed, readPage, runPull, signal } = setup();
++    const { feed, readPage, onPulled, signal } = setup();
+     readPage.mockResolvedValueOnce({ hasMore: true });
+     readPage.mockImplementationOnce(async () => {
+       signal();
+@@ -69,7 +69,17 @@ describe('createChangeFeed', () => {
+     feed.connect();
+     await settle();
+     expect(readPage).toHaveBeenCalledTimes(3);
+-    expect(runPull).toHaveBeenCalledTimes(1);
++    expect(onPulled).toHaveBeenCalledTimes(1);
++  });
++
++  it.each([
++    { how: '성공해도', answer: async () => LAST },
++    { how: '실패해도', answer: () => Promise.reject(new Error('503')) },
++  ])('당기기가 $how 끝났다고 한 번 알린다 (T306)', async ({ answer }) => {
++    const { feed, readPage, onPulled } = setup();
++    readPage.mockImplementationOnce(answer);
++    await feed.pull().catch(() => {});
++    expect(onPulled).toHaveBeenCalledTimes(1);
+   });
+ 
+   it('도는 중에 부른 pull은 그 부름 뒤에 읽은 쪽까지 기다린다', async () => {
+diff --git a/apps/web/src/entities/task/change-feed.ts b/apps/web/src/entities/task/change-feed.ts
+index 7f444a3..99ee20f 100644
+--- a/apps/web/src/entities/task/change-feed.ts
++++ b/apps/web/src/entities/task/change-feed.ts
+@@ -8,10 +8,10 @@ interface ChangeFeedSource {
+   canPull(): boolean;
+   subscribe(onSignal: () => void): () => void;
+   readPage(): Promise<{ hasMore: boolean }>;
+-  runPull(readPages: () => Promise<void>): Promise<void>;
++  onPulled(): void;
+ }
+ 
+-export function createChangeFeed({ canPull, subscribe, readPage, runPull }: ChangeFeedSource) {
++export function createChangeFeed({ canPull, subscribe, readPage, onPulled }: ChangeFeedSource) {
+   const error = createAtom<unknown>(null);
+   let unsubscribe: (() => void) | undefined;
+   let pulling: Promise<void> | undefined;
+@@ -37,7 +37,8 @@ export function createChangeFeed({ canPull, subscribe, readPage, runPull }: Chan
+   function pull(): Promise<void> {
+     if (!canPull()) return Promise.resolve();
+     pullAgain = true;
+-    pulling ??= runPull(readPages)
++    pulling ??= readPages()
++      .finally(onPulled)
+       .then(clearFailure)
+       .finally(() => {
+         pulling = undefined;
+diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
+index 7f94b2f..2012126 100644
+--- a/apps/web/src/entities/task/held-scopes.test.ts
++++ b/apps/web/src/entities/task/held-scopes.test.ts
+@@ -28,8 +28,7 @@ function setup(initial?: TaskScope[]) {
+   });
+   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
+   const onExpire = vi.fn();
+-  const read = vi.fn((operation: () => Promise<void>) => operation());
+-  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, read, fetch, install, onExpire }, initial);
++  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
+   const answer = async (settle: (pending: Answer) => void) => {
+     const pending = answers.shift();
+     if (!pending) throw new Error('기다리는 요청이 없습니다.');
+@@ -41,7 +40,6 @@ function setup(initial?: TaskScope[]) {
+     fetch,
+     install,
+     onExpire,
+-    read,
+     session,
+     succeed: () => answer((pending) => pending.resolve(snapshot)),
+     fail: () => answer((pending) => pending.reject(new Error('끊김'))),
+@@ -57,7 +55,7 @@ afterEach(() => {
+ 
+ describe('createHeldScopes', () => {
+   it('처음 잡으면 한 번 받아 넣고, 받는 동안 또 잡아도 같은 요청을 기다리며, 받은 뒤에는 바로 준비돼 있다', async () => {
+-    const { scopes, fetch, install, read, succeed } = setup();
++    const { scopes, fetch, install, succeed } = setup();
+     const first = scopes.hold(week);
+     const second = scopes.hold(week);
+     expect(first.ready).toBe(second.ready);
+@@ -67,22 +65,10 @@ describe('createHeldScopes', () => {
+     await first.ready;
+     expect(fetch.mock.calls).toEqual([[week]]);
+     expect(install.mock.calls).toEqual([[snapshot]]);
+-    expect(read).toHaveBeenCalledTimes(1);
+     expect(scopes.loaded()).toEqual([week]);
+     expect(scopes.hold(week).ready).toBe(true);
+   });
+ 
+-  it('읽기 차례가 오기 전에는 받지 않는다', async () => {
+-    const { scopes, fetch, read } = setup();
+-    const turn = Promise.withResolvers<void>();
+-    read.mockImplementationOnce((operation) => turn.promise.then(operation));
+-    scopes.hold(week);
+-    expect(fetch).not.toHaveBeenCalled();
+-    turn.resolve();
+-    await vi.advanceTimersByTimeAsync(0);
+-    expect(fetch).toHaveBeenCalledTimes(1);
+-  });
+-
+   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
+     const { scopes, install, succeed } = setup();
+     const installing = Promise.withResolvers<void>();
+@@ -95,18 +81,33 @@ describe('createHeldScopes', () => {
+     expect(scopes.loaded()).toEqual([week]);
+   });
+ 
+-  it('받았다는 표시는 읽기 차례가 끝나기 전에 남겨, 다음 차례가 그 범위를 빠뜨리지 않는다', async () => {
+-    const { scopes, read, succeed } = setup();
+-    let loadedAtTurnEnd: TaskScope[] = [];
+-    read.mockImplementationOnce((operation) =>
+-      operation().then(() => {
+-        loadedAtTurnEnd = scopes.loaded();
+-      }),
+-    );
++  it('받는 중에 다시 읽으라고 하면 한 번 더 받아 넣은 뒤에야 받아 둔 범위로 친다. 이미 받아 둔 범위는 다시 받지 않는다 (T306)', async () => {
++    const { scopes, fetch, install, succeed } = setup([board]);
++    const { ready } = scopes.hold(week);
++    scopes.readPendingAgain();
++    await succeed();
++    expect(scopes.loaded()).toEqual([board]);
++    await succeed();
++    await ready;
++    expect(scopes.loaded()).toEqual([board, week]);
++    expect(fetch.mock.calls).toEqual([[week], [week]]);
++    expect(install).toHaveBeenCalledTimes(2);
++  });
++
++  it('받은 답을 넣는 중에 다시 읽으라고 해도 한 번 더 받는다 (T306)', async () => {
++    const { scopes, fetch, install, succeed } = setup();
++    const installing = Promise.withResolvers<void>();
++    install.mockReturnValueOnce(installing.promise);
+     const { ready } = scopes.hold(week);
+     await succeed();
++    scopes.readPendingAgain();
++    installing.resolve();
++    await vi.advanceTimersByTimeAsync(0);
++    expect(scopes.loaded()).toEqual([]);
++    await succeed();
+     await ready;
+-    expect(loadedAtTurnEnd).toEqual([week]);
++    expect(scopes.loaded()).toEqual([week]);
++    expect(fetch).toHaveBeenCalledTimes(2);
+   });
+ 
+   it('모두 놓은 뒤 gcTime이 지나면 버리고 한 번 알린다. 하나라도 잡고 있으면 버리지 않는다', async () => {
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index a15fcd3..faea1b7 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -5,6 +5,7 @@ interface HeldScope {
+   scope: TaskScope;
+   refs: number;
+   loaded: boolean;
++  outdated: boolean;
+   pending?: Promise<void>;
+   expiry?: ReturnType<typeof setTimeout>;
+ }
+@@ -12,7 +13,6 @@ interface HeldScope {
+ interface HeldScopesSource<Answer> {
+   gcTime: number;
+   signal: AbortSignal;
+-  read(operation: () => Promise<void>): Promise<void>;
+   fetch(scope: TaskScope): Promise<Answer>;
+   install(answer: Answer): Promise<void>;
+   onExpire(): void;
+@@ -24,7 +24,7 @@ export interface ScopeHold {
+ }
+ 
+ export function createHeldScopes<Answer>(
+-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
++  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Answer>,
+   initial: readonly TaskScope[] = [],
+ ) {
+   const held = new Map<string, HeldScope>();
+@@ -33,7 +33,7 @@ export function createHeldScopes<Answer>(
+ 
+   function entryFor(scope: TaskScope): HeldScope {
+     const key = scopeKey(scope);
+-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false };
++    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
+     held.set(key, entry);
+     return entry;
+   }
+@@ -52,13 +52,18 @@ export function createHeldScopes<Answer>(
+     }, gcTime);
+   }
+ 
+-  function load(entry: HeldScope): Promise<void> {
+-    entry.pending ??= read(async () => {
++  async function read(entry: HeldScope): Promise<void> {
++    do {
++      entry.outdated = false;
+       const snapshot = await fetch(entry.scope);
+       if (!isHeld(entry)) return;
+       await install(snapshot);
+-      markLoaded(entry.scope);
+-    }).finally(() => {
++    } while (entry.outdated);
++    markLoaded(entry.scope);
++  }
++
++  function load(entry: HeldScope): Promise<void> {
++    entry.pending ??= read(entry).finally(() => {
+       entry.pending = undefined;
+       expireLater(entry);
+     });
+@@ -86,6 +91,9 @@ export function createHeldScopes<Answer>(
+         },
+       };
+     },
++    readPendingAgain(): void {
++      for (const entry of held.values()) if (entry.pending) entry.outdated = true;
++    },
+     clear(): void {
+       for (const entry of held.values()) clearTimeout(entry.expiry);
+       held.clear();
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index c337332..ed4c675 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
+     );
+   });
+ 
+-  it('범위를 읽는 동안에는 델타를 읽지 않고, 끝난 뒤에 읽는다', async () => {
+-    const remote = server();
+-    const data = make(remote.transport);
+-    await data.preload(week);
+-    const late = deferred<TaskRangeResponse>();
+-    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+-    const loading = data.preload({ kind: 'task', id: 'missing' });
+-    await vi.waitFor(() =>
+-      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: 'missing' }, expect.any(AbortSignal)),
+-    );
+-
+-    const pulling = data.pull();
+-    await new Promise((resolve) => setTimeout(resolve));
+-    expect(remote.transport.changes).not.toHaveBeenCalled();
+-
+-    late.resolve({ tasks: [], projects: [project], cursor: 1 });
+-    await Promise.all([loading, pulling]);
+-    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+-  });
+-
+   it('첫 스냅샷이 커서를 주기 전에는 델타를 읽지 않는다', async () => {
+     const remote = server();
+     const first = deferred<TaskRangeResponse>();
+@@ -526,14 +506,14 @@ describe('공용 Task 데이터', () => {
+       await expect(data.preload(week)).rejects.toThrow('503');
+       await vi.waitFor(() => expect(data.taskView(week).status).toBe('ready'));
+       await expect(data.preloadSummaries()).rejects.toThrow('503');
+-      vi.mocked(remote.transport.snapshot).mockImplementation(working.transport.snapshot);
+-      const delta = deferred<SyncChangesResponse>();
+-      vi.mocked(remote.transport.changes).mockReturnValueOnce(delta.promise);
+-      const pulling = data.pull();
++      const late = deferred<TaskRangeResponse>();
++      vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+       const opening = data.preloadSummaries();
+       const changed: TaskChange = { ...task, status: 'done', version: 2, syncSeq: 2, deleted: false };
+-      delta.resolve({ tasks: [changed], projects: [], cursor: 2, hasMore: false });
+-      await Promise.all([pulling, opening]);
++      vi.mocked(remote.transport.changes).mockResolvedValueOnce({ tasks: [changed], projects: [], cursor: 2, hasMore: false });
++      await data.pull();
++      late.resolve({ tasks: [], projects: [project], cursor: 2 });
++      await opening;
+       expect(data.tasks.get(task.id)?.status).toBe('done');
+       expect(remote.transport.summaries).toHaveBeenCalledTimes(1);
+     });
+@@ -2062,6 +2042,72 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+       expect(idsOn(data, week)).toEqual([task.id]);
+     });
+ 
++    it('늦게 온 만들기의 답도 다시 읽어 맞춘다', async () => {
++      const { remote, data } = await opened();
++      const answer = deferred<{ task: Task }>();
++      vi.mocked(remote.transport.create).mockReturnValueOnce(answer.promise);
++      const { id, projectId, title, date, startAt, durationMin } = { ...task, id: 'late' };
++      const creating = data.commands.createTask({ id, projectId, title, date, startAt, durationMin });
++      await vi.advanceTimersByTimeAsync(0);
++      await expire(remote, data);
++      answer.resolve({ task: { ...task, id } });
++      await creating;
++      await data.pull();
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
++    it('늦게 온 답이 둘이면 둘 다 다시 읽어 맞춘다', async () => {
++      const { remote, data } = await opened();
++      const [first, second] = [deferred<{ task: Task }>(), deferred<{ task: Task }>()];
++      vi.mocked(remote.transport.update).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
++      const saving = [
++        data.commands.setTaskStatus({ taskId: task.id, status: 'done' }),
++        data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside }),
++      ];
++      await vi.advanceTimersByTimeAsync(0);
++      remote.rows.delete(task.id);
++      const resyncing = expire(remote, data);
++      await vi.advanceTimersByTimeAsync(0);
++      first.resolve({ task: { ...task, status: 'done', version: 2 } });
++      second.resolve({ task: saved });
++      await Promise.all([...saving, resyncing]);
++      await data.pull();
++      expect(idsOn(data, week)).toEqual([]);
++    });
++
++    it('다시 읽은 업무가 받아 둔 범위 밖이면 원본에 남기지 않는다 (T306)', async () => {
++      const { remote, data } = await opened();
++      const moved: Task = { ...task, date: outside.date, version: 2 };
++      const answer = deferred<{ task: Task }>();
++      vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++      const saving = data.commands.moveTaskToDate({ taskId: task.id, date: moved.date });
++      await vi.advanceTimersByTimeAsync(0);
++      remote.rows.set(task.id, asChange(moved, 1));
++      const resyncing = expire(remote, data);
++      await vi.advanceTimersByTimeAsync(0);
++      answer.resolve({ task: moved });
++      await Promise.all([saving, resyncing]);
++      await data.pull();
++      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: task.id }, expect.any(AbortSignal));
++      expect(data.tasks.has(task.id)).toBe(false);
++    });
++
++    it('델타를 끝까지 받은 뒤에 다시 읽어, 다시 읽지 못해도 남은 쪽의 변경까지 보인다 (T306)', async () => {
++      const { remote, data } = await opened();
++      const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
++      await resyncing;
++      remote.change({ title: '다른 기기의 제목' });
++      vi.mocked(remote.transport.changes).mockResolvedValueOnce({ tasks: [], projects: [], cursor: 1, hasMore: true });
++      vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++      answer.resolve({ task: saved });
++      await saving;
++      await vi.advanceTimersByTimeAsync(0);
++      expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
++      expect(data.syncError.get()).toBeInstanceOf(Error);
++      await vi.advanceTimersByTimeAsync(3000);
++      expect(idsOn(data, week)).toEqual([task.id]);
++    });
++
+     it('다시 읽지 못하는 동안에도 저장한 값과 새 델타를 보이고, 읽을 수 있게 되면 스스로 맞춘다', async () => {
+       const { remote, data } = await opened();
+       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+@@ -2096,6 +2142,239 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+   });
+ });
+ 
++describe('읽기는 서로 기다리지 않는다 (T306)', () => {
++  const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
++  const detail = { kind: 'task', id: task.id } as const satisfies TaskScope;
++  const never = () => new Promise<never>(() => {});
++  const empty = (cursor: number): SyncChangesResponse => ({ tasks: [], projects: [], cursor, hasMore: false });
++  const moved: TaskChange = { ...task, projectId: 'p2', date: '2026-08-01', version: 2, syncSeq: 3, deleted: false };
++  const askedFrom = (transport: TaskTransport) => vi.mocked(transport.changes).mock.calls.map(([{ cursor }]) => cursor);
++
++  it('첫 화면은 범위와 프로젝트를 함께 묻는다', () => {
++    const remote = server();
++    vi.mocked(remote.transport.snapshot).mockImplementation(never);
++    void make(remote.transport)
++      .preload(week)
++      .catch(() => {});
++    expect(
++      vi
++        .mocked(remote.transport.snapshot)
++        .mock.calls.map(([scope]) => scope.kind)
++        .sort(),
++    ).toEqual(['projects', 'range']);
++  });
++
++  it.each([
++    {
++      stuck: '델타',
++      stop: (data: TaskServerCache, { transport }: ReturnType<typeof server>) => {
++        vi.mocked(transport.changes).mockImplementationOnce(never);
++        void data.pull().catch(() => {});
++      },
++    },
++    {
++      stuck: '다른 범위',
++      stop: (data: TaskServerCache, { transport }: ReturnType<typeof server>) => {
++        vi.mocked(transport.snapshot).mockImplementationOnce(never);
++        void data.preload(board).catch(() => {});
++      },
++    },
++  ])('답이 오지 않아도 다른 화면이 열린다: $stuck', async ({ stop }) => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    stop(data, remote);
++    await data.preload(detail);
++    expect(data.taskView(detail).get(task.id)?.title).toBe(task.title);
++  });
++
++  it('델타가 지나간 뒤에 온 더 이른 스냅샷은 그 자리부터 다시 당겨, 범위를 떠난 업무를 남기지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport, { realtime: true });
++    await data.preload({ kind: 'projects' });
++    await vi.waitFor(() => expect(askedFrom(remote.transport)).toEqual([1]));
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++    const opening = data.preload(board);
++    remote.rows.set(task.id, moved);
++    vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor }) => ({
++      ...empty(3),
++      tasks: cursor < 3 ? [moved] : [],
++    }));
++    await data.pull();
++    expect(data.tasks.has(task.id)).toBe(false);
++
++    late.resolve({ tasks: [task], projects: [project], cursor: 1 });
++    await opening;
++    await vi.waitFor(() => expect(data.taskView(board).size).toBe(0));
++    await vi.waitFor(() => expect(data.dehydrate().cursor).toBe(3));
++    expect(askedFrom(remote.transport)).toEqual([1, 1, 1]);
++  });
++
++  it('물러난 자리부터 다시 당기기가 실패하면 다시 시도한다', async () => {
++    vi.useFakeTimers();
++    const remote = server(5);
++    const data = make(remote.transport, { realtime: true });
++    await data.preload(week);
++    await vi.advanceTimersByTimeAsync(0);
++    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new Error('503'));
++    await data.preload(board);
++    await vi.advanceTimersByTimeAsync(3000);
++    expect(askedFrom(remote.transport)).toEqual([5, 3, 3]);
++    expect(data.dehydrate().cursor).toBe(5);
++  });
++
++  it('델타를 받는 중에 들어온 스냅샷보다 커서가 앞서지 않고, 그 자리부터 이어 당긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const first = deferred<SyncChangesResponse>();
++    vi.mocked(remote.transport.changes).mockReturnValueOnce(first.promise).mockResolvedValue(empty(5));
++    const pulling = data.pull();
++    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 2 });
++    await data.preload(board);
++    first.resolve(empty(5));
++    await pulling;
++    expect(askedFrom(remote.transport)).toEqual([1, 2]);
++    expect(data.dehydrate().cursor).toBe(5);
++  });
++
++  it('저장이 끝나기를 기다리느라 델타가 아직 보이지 않으면 커서도 나아가지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
++    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
++    remote.change({ title: '다른 기기의 제목' });
++    const pulling = data.pull();
++    await new Promise((resolve) => setTimeout(resolve));
++    expect(askedFrom(remote.transport)).toEqual([1]);
++    expect(data.dehydrate().cursor).toBe(1);
++    answer.resolve({ task: { ...task, status: 'done', title: '다른 기기의 제목', version: 3 } });
++    await Promise.all([saving, pulling]);
++    expect(data.dehydrate().cursor).toBe(2);
++  });
++
++  it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const projects = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot)
++      .mockReturnValueOnce(projects.promise)
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 })
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 9 });
++    const pulling = data.pull();
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await data.preload(board);
++    projects.resolve({ tasks: [], projects: [project], cursor: 9 });
++    await pulling;
++    expect(askedFrom(remote.transport)).toEqual([1, 6]);
++  });
++
++  it('다시 맞춘 스냅샷들의 자리가 다르면 가장 이른 자리부터 이어 당긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot)
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 });
++    await data.pull();
++    expect(askedFrom(remote.transport)).toEqual([1, 6]);
++  });
++
++  it('다시 맞추는 사이에 새로 받은 범위도 다시 물어, 두 범위에 걸친 지워진 업무를 남기지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    remote.rows.delete(task.id);
++    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise).mockResolvedValue(answer);
++    const pulling = data.pull();
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await data.preload(board);
++    late.resolve(answer);
++    await pulling;
++    expect(data.taskView(week).size).toBe(0);
++    expect(data.taskView(board).size).toBe(0);
++  });
++
++  it('받는 사이에 다시 맞춘 범위는 한 번 더 물어, 그 범위로 옮긴 뒤 지워진 업무를 남기지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++    const opening = data.preload(board);
++    await data.commands.moveTaskToDate({ taskId: task.id, date: '2026-08-01' });
++    remote.rows.delete(task.id);
++    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot).mockResolvedValue(answer);
++    await data.pull();
++    late.resolve(answer);
++    await opening;
++    expect(data.taskView(board).size).toBe(0);
++  });
++
++  it('묻는 사이에 다른 범위로도 받은 업무는, 답에 없어도 델타가 올 때까지 그 범위에 남긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload({ kind: 'projects' });
++    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++    await expect(data.preload(board)).rejects.toThrow('503');
++    remote.change({ title: '새 이름' });
++    await data.pull();
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++    const opening = data.preload(board);
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
++    await data.preload(week);
++    remote.change({ projectId: 'p2' });
++    late.resolve({ tasks: [], projects: [project], cursor: 3 });
++    await opening;
++    expect([...data.taskView(week).values()].map(({ id }) => id)).toEqual([task.id]);
++    await data.pull();
++    expect(data.taskView(week).get(task.id)?.projectId).toBe('p2');
++    expect(data.taskView(board).size).toBe(0);
++  });
++
++  it('집계를 읽는 사이에 델타가 와도, 그 변경까지 센 값을 보여 준다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const count = (doneCount: number) => ({ projects: [{ ...project, totalCount: 1, doneCount }] });
++    const beforeChange = deferred<ReturnType<typeof count>>();
++    vi.mocked(remote.transport.summaries).mockReturnValueOnce(beforeChange.promise).mockResolvedValue(count(1));
++    const opening = data.preloadSummaries();
++    await vi.waitFor(() => expect(remote.transport.summaries).toHaveBeenCalledTimes(1));
++    remote.change({ status: 'done' });
++    await data.pull();
++    beforeChange.resolve(count(0));
++    await opening;
++    expect(data.summaryView().toArray).toMatchObject([{ doneCount: 1 }]);
++  });
++
++  it('서버 렌더는 가장 이른 커서를 싣고 델타를 당기지 않는다', async () => {
++    const remote = server();
++    vi.mocked(remote.transport.snapshot)
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 5 })
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
++    const data = make(remote.transport);
++    await data.preload(week);
++    expect(data.dehydrate().cursor).toBe(3);
++    expect(remote.transport.changes).not.toHaveBeenCalled();
++  });
++});
++
+ describe('동기화 커서 만료 (T052 C)', () => {
+   it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
+     const remote = server();
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index d93dc7e..33cd4a2 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -22,6 +22,7 @@ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+ import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
++import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
+ import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
+ import { parseOutput } from '@/shared/parse-output';
+ 
+@@ -56,6 +57,7 @@ export function createTaskServerCache(
+   options: { gcTime?: number; initial?: TaskHydration; realtime?: boolean } = {},
+ ) {
+   const gcTime = options.gcTime ?? TASK_GC_MS;
++  const realtime = options.realtime !== false;
+   const db = new DbClient();
+   const abort = new AbortController();
+   const aggregates = createTaskAggregates({
+@@ -70,22 +72,21 @@ export function createTaskServerCache(
+   const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
+   const taskRows = createSyncedRows<Task>();
+   const projectRows = createSyncedRows<Project>();
+-  let cursor = options.initial?.cursor ?? null;
++  const cursor = createSyncCursor(options.initial?.cursor ?? null);
+   let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
+   let taskSeed = options.initial?.tasks;
+   let sourceCount = 0;
+-  let reads: Promise<unknown> = Promise.resolve();
+   const acting = new Set<Action>();
+   const overtaken = new Set<Action>();
+   let resyncs = 0;
+   const feed = createChangeFeed({
+-    canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
++    canPull: () => !abort.signal.aborted && cursor.current() !== null && sourceCount > 0,
+     subscribe: (onSignal) => transport.subscribe(onSignal),
+     readPage: readChangePage,
+-    runPull: (readPages) => read(() => readPages().finally(aggregates.refreshIfOutdated)),
++    onPulled: aggregates.refreshIfOutdated,
+   });
+   const scopes = createHeldScopes(
+-    { gcTime, signal: abort.signal, read, fetch: fetchScope, install: installScope, onExpire: prune },
++    { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
+     options.initial?.scopes,
+   );
+ 
+@@ -93,16 +94,6 @@ export function createTaskServerCache(
+     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
+   };
+ 
+-  // 초기 범위와 델타 읽기를 직렬화해 늦은 초기 응답이 전역 커서를 건너뛰게 하지 않는다.
+-  function read<T>(operation: () => Promise<T>): Promise<T> {
+-    const next = reads.then(() => {
+-      assertActive();
+-      return operation();
+-    });
+-    reads = next.catch(() => {});
+-    return next;
+-  }
+-
+   const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
+ 
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+@@ -151,7 +142,7 @@ export function createTaskServerCache(
+ 
+   // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+   function connect() {
+-    if (options.realtime !== false) feed.connect();
++    if (realtime) feed.connect();
+   }
+ 
+   function releaseSource() {
+@@ -168,43 +159,51 @@ export function createTaskServerCache(
+       const held = { tasks: taskRows.refs(({ id }) => id === action.id), projects: projectRows.refs() };
+       await applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
+       overtaken.delete(action);
++      prune();
+     }
+   }
+ 
+   async function readChangePage(): Promise<{ hasMore: boolean }> {
++    const { hasMore } = await cursor.advance(pullChanges);
++    if (!hasMore) await recheckOvertaken();
++    return { hasMore };
++  }
++
++  async function pullChanges(from: number): Promise<PulledPage> {
+     let delta: SyncChangesResponse;
+     try {
+-      delta = await transport.changes({ cursor: cursor ?? 0, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
++      delta = await transport.changes({ cursor: from, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
+     } catch (error) {
+       if (!(error instanceof SyncCursorExpiredError)) throw error;
+       // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+-      await resync();
+-      return { hasMore: true };
++      return { cursor: await resync(), hasMore: true };
+     }
+     assertActive();
+     aggregates.noteDelta(delta);
+     await applyTaskChanges(delta.tasks);
+     await applyProjectChanges(delta.projects);
+     // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+-    cursor = delta.cursor;
+-    await recheckOvertaken();
+-    return { hasMore: delta.hasMore };
++    return delta;
+   }
+ 
+   /**
+    * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+    * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+    */
+-  async function resync(): Promise<void> {
+-    const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
+-    const snapshots: TaskRangeResponse[] = [];
+-    for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
++  async function resync(): Promise<number> {
++    const snapshots = [await fetchSnapshot({ kind: 'projects' })];
++    const asked: TaskScope[] = [];
++    const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
++    for (let scope = unasked(); scope; scope = unasked()) {
++      asked.push(scope);
+       snapshots.push(await fetchSnapshot(scope));
+     }
+     resyncs += 1;
+-    await applySnapshots(snapshots, heldIn(taskScopes));
+-    cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
++    // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
++    scopes.readPendingAgain();
++    await applySnapshots(snapshots, heldIn(asked));
+     aggregates.invalidate();
++    return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+   }
+ 
+   async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+@@ -213,17 +212,19 @@ export function createTaskServerCache(
+     return snapshot;
+   }
+ 
+-  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다.
++  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다. 그사이 다른 범위로도 받은 행은 넣을 때 거른다.
+   async function fetchScope(scope: TaskScope) {
+     const held = heldIn([scope]);
+-    return { held, snapshot: await fetchSnapshot(scope) };
++    return { scope, held, snapshot: await fetchSnapshot(scope) };
+   }
+ 
+-  async function installScope({ held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
+-    await applySnapshots([snapshot], held);
++  async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
++    const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
++    await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+-    cursor ??= snapshot.cursor;
++    const rewinds = cursor.installed(snapshot.cursor);
+     connect();
++    if (rewinds && realtime) feed.pullOrRetry();
+   }
+ 
+   function prune() {
+@@ -278,7 +279,7 @@ export function createTaskServerCache(
+           let active = true;
+           projectRows.attach(
+             params,
+-            projectSeed?.map((project) => ({ row: project, stamp: cursor ?? 0 })),
++            projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
+           );
+           sourceCount++;
+           if (projectSeed) {
+@@ -286,14 +287,15 @@ export function createTaskServerCache(
+             params.markReady();
+             connect();
+           } else {
+-            void read(async () => {
+-              const answer = await fetchScope({ kind: 'projects' });
+-              if (!active) return;
+-              await installScope(answer);
+-              params.markReady();
+-            }).catch((error: unknown) => {
+-              if (active) params.fail(error);
+-            });
++            void fetchScope({ kind: 'projects' })
++              .then(async (answer) => {
++                if (!active) return;
++                await installScope(answer);
++                params.markReady();
++              })
++              .catch((error: unknown) => {
++                if (active) params.fail(error);
++              });
+           }
+           return () => {
+             active = false;
+@@ -405,7 +407,7 @@ export function createTaskServerCache(
+     dehydrate(): TaskHydration {
+       return {
+         userId,
+-        cursor,
++        cursor: cursor.current(),
+         summaries: aggregates.summaries.dehydrate(),
+         tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
+         projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
+diff --git a/apps/web/src/entities/task/sync-cursor.test.ts b/apps/web/src/entities/task/sync-cursor.test.ts
+new file mode 100644
+index 0000000..a1aa6e7
+--- /dev/null
++++ b/apps/web/src/entities/task/sync-cursor.test.ts
+@@ -0,0 +1,53 @@
++import { describe, expect, it } from 'vitest';
++import { createSyncCursor } from '@/entities/task/sync-cursor';
++
++describe('createSyncCursor', () => {
++  it('첫 스냅샷에서 시작하고, 더 이른 스냅샷이 들어오면 그 자리로 물러나며, 더 늦은 스냅샷으로는 나아가지 않는다', () => {
++    const cursor = createSyncCursor(null);
++    expect(cursor.current()).toBeNull();
++    expect([5, 5, 9, 3].map((seq) => [cursor.installed(seq), cursor.current()])).toEqual([
++      [false, 5],
++      [false, 5],
++      [false, 5],
++      [true, 3],
++    ]);
++  });
++
++  it.each([
++    { name: '아무것도 들어오지 않으면 읽은 데까지 간다', installed: [], reached: 9, hasMore: false },
++    { name: '더 늦은 스냅샷은 막지 않는다', installed: [12], reached: 9, hasMore: false },
++    { name: '들어온 스냅샷 가운데 가장 이른 것까지만 가고 더 당길 것이 남는다', installed: [8, 6, 7], reached: 6, hasMore: true },
++    { name: '출발한 자리보다 이른 스냅샷이면 그리로 물러나고 더 당길 것이 남는다', installed: [2], reached: 2, hasMore: true },
++  ])('당기는 사이 $name', async ({ installed, reached, hasMore }) => {
++    const cursor = createSyncCursor(4);
++    const pulled = await cursor.advance(async (from) => {
++      expect(from).toBe(4);
++      for (const seq of installed) cursor.installed(seq);
++      return { cursor: 9, hasMore: false };
++    });
++    expect([pulled, cursor.current()]).toEqual([{ hasMore }, reached]);
++  });
++
++  it('읽은 쪽에 남은 것이 있으면 다 읽은 데까지 갔어도 그대로 알린다', async () => {
++    const cursor = createSyncCursor(4);
++    expect(await cursor.advance(async () => ({ cursor: 9, hasMore: true }))).toEqual({ hasMore: true });
++    expect(cursor.current()).toBe(9);
++  });
++
++  it('앞서 들어온 스냅샷은 다음 당기기를 막지 않는다', async () => {
++    const cursor = createSyncCursor(null);
++    cursor.installed(3);
++    expect(await cursor.advance(async () => ({ cursor: 9, hasMore: false }))).toEqual({ hasMore: false });
++    expect(cursor.current()).toBe(9);
++  });
++
++  it('당기기가 실패하면 나아가지 않고, 그사이 물러난 자리는 남는다', async () => {
++    const cursor = createSyncCursor(4);
++    const failed = cursor.advance(async () => {
++      cursor.installed(2);
++      throw new Error('503');
++    });
++    await expect(failed).rejects.toThrow('503');
++    expect(cursor.current()).toBe(2);
++  });
++});
+diff --git a/apps/web/src/entities/task/sync-cursor.ts b/apps/web/src/entities/task/sync-cursor.ts
+new file mode 100644
+index 0000000..8c613d4
+--- /dev/null
++++ b/apps/web/src/entities/task/sync-cursor.ts
+@@ -0,0 +1,25 @@
++export interface PulledPage {
++  cursor: number;
++  hasMore: boolean;
++}
++
++export function createSyncCursor(initial: number | null) {
++  let cursor = initial;
++  let earliestInstalled = Number.POSITIVE_INFINITY;
++
++  return {
++    current: (): number | null => cursor,
++    installed(seq: number): boolean {
++      const rewinds = cursor !== null && seq < cursor;
++      cursor = Math.min(cursor ?? seq, seq);
++      earliestInstalled = Math.min(earliestInstalled, seq);
++      return rewinds;
++    },
++    async advance(pull: (from: number) => Promise<PulledPage>): Promise<{ hasMore: boolean }> {
++      earliestInstalled = Number.POSITIVE_INFINITY;
++      const pulled = await pull(cursor ?? 0);
++      cursor = Math.min(pulled.cursor, earliestInstalled);
++      return { hasMore: pulled.hasMore || cursor < pulled.cursor };
++    },
++  };
++}
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index a6d64c0..ffe4bf3 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -78,6 +78,11 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   모든 액션이 낙관적일 필요는 없다.
+ - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
+   건너뛰지 않도록 커서는 `task.changes` 전체 적용 후에만 전진시킨다.
++- **읽기는 서로 기다리지 않는다**(T306). 순서를 세우는 대신 커서 하나로 지킨다(`sync-cursor.ts`). 커서는 원본에 든 답 가운데 가장 이른
++  자리다. 이미 지나온 자리의 스냅샷이 늦게 오면 그 자리로 물러나 다시 당기고, 당기는 사이에 스냅샷이 들어오면 그보다 앞서 가지 않는다.
++  같은 변경을 두 번 받아도 버전이 걸러 준다. 델타는 전처럼 한 번에 하나만 당긴다.
++  커서가 만료돼 다시 맞출 때는 그사이 새로 받은 범위도 다시 묻고, 아직 받는 중인 범위는 답을 받은 뒤 한 번 더 묻는다.
++  커서가 삭제 표식의 자리를 건너뛰어, 그 뒤에 묻지 않은 범위의 삭제는 델타로도 오지 않는다.
+ - 프로젝트 집계는 액션과 원격 변경에서 invalidate한다. 원격 변경은 델타에 액션 응답이나 앞의 델타가 알리지
+   않은 Task 버전, 또는 액션 응답이 알리지 않은 프로젝트 seq가 있을 때만이다. 자기 액션이 SSE로 돌아온 델타는 액션이 이미
+   invalidate했으므로 다시 부르지 않는다. 원본이 가진 버전(스냅샷으로 받은 버전 포함)은 집계가 센
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index 5dbce04..e1dfa72 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -60,8 +60,9 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ 
+ - `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+ - `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+-- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 읽기 순서(`read`), 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 받기와 넣기는 `read`의 한 차례 안에서 끝내고 그 안에서 받았다고 남긴다. 그래야 다음 차례의 다시 맞추기가 그 범위를 빠뜨리지 않는다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+-- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기 한 번을 감싸 줄을 세우고 뒤처리하는 일(`runPull`)은 `server-cache.ts`가 준다.
++- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
++- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `server-cache.ts`가 준다.
++- `sync-cursor.ts` / `createSyncCursor`: 델타를 어느 자리부터 받을지만 정한다. 커서는 원본에 든 답 가운데 가장 이른 자리다(T306). `installed`는 스냅샷을 넣었다고 알리고, 커서가 뒤로 물러났으면 `true`를 준다. 그때는 부르는 쪽이 다시 당긴다. `advance`는 델타 한 쪽을 읽는 일을 감싼다. 끝나면 읽은 데까지 나아가되, 읽는 사이에 넣은 스냅샷보다 앞서지 않고, 더 당길 것이 남았는지 답한다. 읽기가 실패하면 나아가지 않는다.
+ - `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
+ - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
