@@ -15,10 +15,11 @@ import {
 } from '#bff/modules/auth/session-cutoff-cache';
 import { checkSession } from '#bff/modules/auth/session-liveness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
-import { recordingLogger, rejectionOf } from '#bff/platform/testing';
+import { recordingLogger, rejectionOf, silentLogger } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
 const warnThrottled = () => {};
+const quiet = { logger: silentLogger };
 const retryWindow = { everyMs: 0, withinMs: 0 };
 const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
@@ -156,10 +157,18 @@ describe('세션 cutoff 인코딩·단조 규칙', () => {
 });
 
 describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+  it('로거를 빠뜨리면 타입 오류다', () => {
+    const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
+    // @ts-expect-error
+    expect(new CachedSessionCutoffUserStore(new InMemoryUserStore(), cache, {})).toBeDefined();
+    // @ts-expect-error
+    expect(() => new CachedSessionCutoffUserStore(new InMemoryUserStore(), cache)).toThrow();
+  });
+
   it('캐시 적중이면 DB 조회 0회, 같은 인스턴스 변경은 즉시 반영된다', async () => {
     const { db, user, verified } = await seedUser();
     const { store, reads } = countingStore(db);
-    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const users = new CachedSessionCutoffUserStore(store, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
 
     expect(await users.getSessionCutoff(user.id)).toEqual({ exists: true, validAfterSeconds: null });
     expect(reads()).toBe(1);
@@ -178,10 +187,10 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
   it('다른 인스턴스(별도 LRU)는 TTL 안에서만 옛 값을 쓴다 — TTL이 지나면 옛 토큰 401', async () => {
     const { db, user } = await seedUser();
     let now = 0;
-    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
-    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }));
+    const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
+    const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
@@ -276,7 +285,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     };
     const failingDb = countingStore(db).store;
     failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
-    const users = new CachedSessionCutoffUserStore(failingDb, broken);
+    const users = new CachedSessionCutoffUserStore(failingDb, broken, quiet);
     await expect(users.getSessionCutoff(user.id)).rejects.toThrow('db down');
   });
 
@@ -292,7 +301,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
       },
       set: async () => {},
     };
-    const users = new CachedSessionCutoffUserStore(db, slowFill);
+    const users = new CachedSessionCutoffUserStore(db, slowFill, quiet);
     const answered = await Promise.race([users.getSessionCutoff(user.id), Bun.sleep(0).then(() => 'waited for fill')]);
     expect(answered).toEqual(NONE);
     expect(fills).toEqual([[user.id, NONE]]);
@@ -367,7 +376,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const { store, reads } = countingStore(db);
     const stored: ReplacedPassword = { verified: { userId: user.id, version: 'next' }, validAfterSeconds: 1_700_000_500 };
     const replacing: UserStore = { ...store, replacePassword: async () => stored };
-    const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const users = new CachedSessionCutoffUserStore(replacing, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
     expect(await users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).toEqual(stored);
     expect(await users.getSessionCutoff(user.id)).toEqual(at(1_700_000_500));
     expect(reads()).toBe(0);
@@ -382,7 +391,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
       fill: async () => {},
       set: async (_id, value) => void writes.push(value),
     };
-    const users = new CachedSessionCutoffUserStore(db, recording);
+    const users = new CachedSessionCutoffUserStore(db, recording, quiet);
     const stale: VerifiedPassword = { userId: user.id, version: 'stale' };
 
     expect(await users.isPasswordCurrent(stale)).toBe(false);
@@ -394,7 +403,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
   });
 
   it('가입 키의 확인을 저장소에 그대로 넘긴다 (T280)', async () => {
-    const users = new CachedSessionCutoffUserStore(new InMemoryUserStore(), new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const users = new CachedSessionCutoffUserStore(new InMemoryUserStore(), new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
     const input = { email: 'resume@tooday.app', password: 'old-password-1', signupKey: crypto.randomUUID() };
     const user = await users.create({ ...input, name: '이어 가기', requestId: null });
     expect((await users.verifySignup(input))?.user).toEqual(user);
@@ -403,7 +412,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
 
   it('감사 기록에 남을 이벤트 이름과 요청 id를 바꾸지 않고 저장소에 넘긴다', async () => {
     const db = new InMemoryUserStore();
-    const users = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS }));
+    const users = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS }), quiet);
     const user = await users.create({
       email: 'audit@tooday.app',
       password: 'old-password-1',
@@ -433,7 +442,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const { store } = countingStore(db);
     const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
     const failing: UserStore = { ...store, replacePassword: () => Promise.reject(new Error('db down')) };
-    const users = new CachedSessionCutoffUserStore(failing, cache);
+    const users = new CachedSessionCutoffUserStore(failing, cache, quiet);
     await expect(users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).rejects.toThrow(
       'db down',
     );
@@ -453,7 +462,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
         return written.promise;
       },
     };
-    const users = new CachedSessionCutoffUserStore(db, heldWrite);
+    const users = new CachedSessionCutoffUserStore(db, heldWrite, quiet);
     let returned = false;
     const replacing = users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }).then(() => {
       returned = true;
@@ -499,7 +508,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const redis = await testRedis();
     const { db, user } = await seedUser();
     const { store, reads } = countingStore(db);
-    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS));
+    const users = new CachedSessionCutoffUserStore(store, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
 
     await users.getSessionCutoff(user.id);
     await users.getSessionCutoff(user.id);
@@ -513,11 +522,11 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
   it('한 인스턴스의 변경 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
     const redis = await testRedis();
     const { db, user } = await seedUser();
-    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
+    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const { store: dbOfB, reads: readsOfB } = countingStore(db);
-    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
+    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
@@ -539,11 +548,11 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
   it('한 인스턴스의 비밀번호 교체 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {
     const redis = await testRedis();
     const { db, user, verified } = await seedUser();
-    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS));
+    const instanceA = new CachedSessionCutoffUserStore(db, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const { store: dbOfB, reads: readsOfB } = countingStore(db);
-    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS));
+    const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const start = Date.now();
     try {
@@ -619,7 +628,7 @@ describe('RedisSessionCutoffCache 타임아웃 (T052 v1.3)', () => {
 
     const failingDb = countingStore(db).store;
     failingDb.getSessionCutoff = () => Promise.reject(new Error('db down'));
-    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging);
+    const users2 = new CachedSessionCutoffUserStore(failingDb, hanging, quiet);
     await expect(users2.getSessionCutoff(user.id)).rejects.toThrow('db down');
   });
 });

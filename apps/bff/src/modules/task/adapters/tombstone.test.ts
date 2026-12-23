@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
 import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
@@ -13,8 +14,8 @@ const TASK = { projectId: null, date: '2026-11-29', startAt: '09:00', durationMi
 async function setup() {
   const db = await testDatabase();
   const users = new SqlUserStore(db);
-  const tasks = new SqlTaskStore(db);
-  const projects = new SqlProjectStore(db);
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
   const reader = new SqlTaskSyncReader(db);
   const pruner = new SqlTombstonePruner(db);
   const user = await users.create({

@@ -5,7 +5,6 @@ import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts'
 const repo = join(import.meta.dir, '..');
 const ACCESS_COOKIE = 'tooday_access';
 const REFRESH_COOKIE = 'tooday_refresh';
-const TYPED_TITLE = `document.querySelector('input[name="title"]').value`;
 
 interface Server {
   command: string[];
@@ -171,18 +170,19 @@ describe.each([
       },
     );
 
-    test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정으로 다시 열린다', async () => {
+    test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정의 첫 화면으로 다시 열린다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/tasks/new', '새 태스크');
       const other = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '둘' };
       expect(await callApi('auth.signup', other)).toBe(200);
       await page.type('title', '앞사람이 쓴 업무');
       await page.press('만들기');
-      await waitFor(async () => {
-        if ((await page.evaluate(TYPED_TITLE)) !== '') throw new Error('쓰던 화면이 새로 열리지 않았다');
-      });
+      const reopened = await readWhen(
+        '첫 화면이 새로 열린다',
+        ({ path, text }) => path === '/today' && text.includes('인사이트'),
+      );
+      expect(reopened.seen.join()).not.toContain('만들기');
 
-      expect((await page.read()).path).toBe('/tasks/new');
       expect(await page.evaluate(readApi('task.changes', { cursor: 0 }))).toMatchObject({ result: { data: { tasks: [] } } });
       await openAndRead('/settings', other.email);
     }, 60_000);

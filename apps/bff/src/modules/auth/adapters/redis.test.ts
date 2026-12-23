@@ -6,6 +6,7 @@ import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 const USER_ID = '00000000-0000-0000-0000-000000000001';
+const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
 
 describe('RedisRefreshTokenStore 명령', () => {
   it('회전은 스크립트를 EVALSHA로 보낸다', async () => {
@@ -16,7 +17,7 @@ describe('RedisRefreshTokenStore 명령', () => {
         return ['missing', '', ''];
       },
     };
-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
     expect(await store.rotate('token')).toBeNull();
     expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
   });
@@ -33,7 +34,7 @@ describe('RedisRefreshTokenStore 명령', () => {
         return 1;
       },
     };
-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
     await store.revoke('token');
     expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
   });
@@ -45,7 +46,7 @@ describe('RedisRefreshTokenStore 명령', () => {
         return ['0', []];
       },
     };
-    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
     await store.revokeAll();
     expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*']);
   });
@@ -62,7 +63,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
   const make = ({
     idleTtlMs,
     absoluteTtlMs,
-    reuseGraceMs,
+    reuseGraceMs = 0,
   }: {
     idleTtlMs: number;
     absoluteTtlMs: number;
@@ -229,8 +230,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
       redis,
       idleTtlMs: 60_000,
       absoluteTtlMs: 120_000,
+      reuseGraceMs: 0,
       onAfterReadUserSessions: async () => {
-        concurrent = await new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+        concurrent = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
       },
     });
 

@@ -61,11 +61,15 @@ afterEach(() => {
 const subscribe = (listeners: Partial<Parameters<typeof subscribeTaskEvents>[0]> = {}) =>
   subscribeTaskEvents({ userId: 'u1', onChange: () => {}, onSessionLost: () => {}, onAccountChanged: () => {}, ...listeners });
 
-async function failLatestAndWait() {
+async function failLatest() {
   const source = latestSource();
   source.readyState = FakeEventSource.CLOSED;
   source.emit('error');
   await vi.advanceTimersByTimeAsync(0);
+}
+
+async function failLatestAndWait() {
+  await failLatest();
   await vi.advanceTimersToNextTimerAsync();
 }
 
@@ -126,17 +130,31 @@ describe('subscribeTaskEvents — 접속마다 변경 신호 한 번', () => {
 });
 
 describe('subscribeTaskEvents — 계정 (T297)', () => {
-  it('구독한 계정을 쿠키와 함께 밝히고, 계정이 바뀌었다는 신호를 받으면 닫고 한 번 알린다', () => {
+  it.each<{ connection: string; reach: () => Promise<void> }>([
+    { connection: '처음 붙은', reach: async () => {} },
+    { connection: '갱신한 뒤 다시 붙은', reach: () => failLatest() },
+    {
+      connection: '갱신하지 못해 기다렸다 다시 붙은',
+      reach: () => {
+        vi.mocked(refreshSession).mockRejectedValueOnce(new Error('503'));
+        return failLatestAndWait();
+      },
+    },
+  ])('$connection 연결도 계정을 쿠키와 함께 밝히고, 계정이 바뀌었다는 신호를 받으면 닫고 한 번 알린다', async ({ reach }) => {
+    vi.useFakeTimers({ now: 0 });
     const listeners = { onChange: vi.fn(), onSessionLost: vi.fn(), onAccountChanged: vi.fn() };
     subscribe(listeners);
+    await reach();
+    const connections = FakeEventSource.instances.length;
     const source = latestSource();
     expect(source).toMatchObject({ url: `${SYNC_EVENTS_PATH}?account=u1`, withCredentials: true });
     source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
     expect(source.readyState).toBe(FakeEventSource.CLOSED);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(listeners.onAccountChanged).toHaveBeenCalledTimes(1);
     expect(listeners.onChange).not.toHaveBeenCalled();
     expect(listeners.onSessionLost).not.toHaveBeenCalled();
-    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(FakeEventSource.instances).toHaveLength(connections);
   });
 });
 

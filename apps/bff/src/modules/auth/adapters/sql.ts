@@ -181,13 +181,13 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     db,
     idleTtlMs,
     absoluteTtlMs,
-    reuseGraceMs = 0,
+    reuseGraceMs,
   }: {
     db: Kysely<DatabaseSchema>;
     idleTtlMs: number;
     absoluteTtlMs: number;
-    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
-    reuseGraceMs?: number;
+    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
+    reuseGraceMs: number;
   }) {
     this.db = db;
     this.idleTtlMs = idleTtlMs;

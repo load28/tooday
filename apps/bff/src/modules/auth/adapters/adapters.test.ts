@@ -29,7 +29,7 @@ interface Implementation {
 const IMPLEMENTATIONS: Implementation[] = [
   {
     name: 'memory',
-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
+    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs = 0, hasher }) => {
       const users = new InMemoryUserStore(hasher);
       return {
         users,
@@ -40,7 +40,7 @@ const IMPLEMENTATIONS: Implementation[] = [
   },
   {
     name: 'sql(postgres)',
-    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs, hasher }) => {
+    make: async ({ idleTtlMs, absoluteTtlMs, reuseGraceMs = 0, hasher }) => {
       const db = await testDatabase();
       return {
         users: new SqlUserStore(db, hasher),
@@ -54,7 +54,7 @@ const IMPLEMENTATIONS: Implementation[] = [
 const INPUT = { email: 'store@tooday.app', password: 'password123', name: '스토어', requestId: 'req-signup' };
 const SIGNUP_KEY = crypto.randomUUID();
 const OTHER_SIGNUP_KEY = crypto.randomUUID();
-const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
 const NEW_PASSWORD = 'new-password-1';
 const THIRD_PASSWORD = 'new-password-2';
 const MISSING_ID = '00000000-0000-7000-8000-0000000000ff';
