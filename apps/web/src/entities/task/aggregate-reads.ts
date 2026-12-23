@@ -12,7 +12,7 @@ export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
     [...readings].some((reading) => reading.queryHash === queryHash && !reading.signal.aborted);
 
   function readAgain(filters: QueryFilters) {
-    void client.cancelQueries(filters, { revert: false, silent: true });
+    void client.cancelQueries(filters);
     void client.invalidateQueries(filters).catch(() => {});
   }
 

@@ -11,12 +11,12 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 const WEEK = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
 function world() {
   const { transport } = createOnlineOnlyTransport();
-  const s = { down: 'all' as 'all' | 'projects' | 'none', ms: 1, version: 1, done: 0, sent: [] as string[], live: 0, maxLive: 0, signal: () => {} };
+  const s = { down: 'all' as 'all' | 'projects' | 'none', ms: { any: 1 } as Record<string, number>, version: 1, done: 0, sent: [] as string[], live: 0, maxLive: 0, signal: () => {} };
   const answer = async <T,>(name: string, down: boolean, make: () => T, signal?: AbortSignal): Promise<T> => {
     s.sent.push(name); if (name === 'summaries') s.maxLive = Math.max(s.maxLive, ++s.live);
     try {
       const value = down ? undefined : make();
-      await new Promise((r) => setTimeout(r, down ? 1 : s.ms));
+      await new Promise((r) => setTimeout(r, down ? 1 : (s.ms[name] ?? s.ms.any)));
       signal?.throwIfAborted();
       if (down) throw new Error('503');
       return value as T;
@@ -32,15 +32,15 @@ function world() {
 }
 const settle = (p: Promise<unknown>) => { const r = { is: '응답 없음' }; p.then(() => { r.is = '열림'; }, (e: Error) => { r.is = `거절(${e.name}:${String(e.message).slice(0, 40)})`; }); return r; };
 it('reopen', async () => {
-  for (const outage of ['all', 'projects'] as const) for (const event of ['없음', '저장', '다른 기기의 변경', '저장 셋', '계정 바뀜'] as const) {
+  for (const speed of [{ any: 100, projects: 1000, summaries: 1000 }, { any: 700, projects: 300, summaries: 1500 }]) for (const outage of ['all', 'projects'] as const) for (const event of ['없음', '저장', '다른 기기의 변경', '저장 셋', '계정 바뀜'] as const) {
     let n = 0, opened = 0, stale = 0, sent = 0, maxLive = 0, after = 0, slowest = 0; const kinds = new Map<string, number>();
-    for (let at = 0; at <= 4500; at += 50) {
+    for (let at = 0; at <= 4000; at += 50) {
       const { s, data } = world();
       s.down = outage;
       const first = [settle(data.preload(WEEK)), settle(data.preloadSummaries())];
       await go(100);
       if (first.some((f) => !f.is.startsWith('거절(Error:503'))) out(`처음 결과가 다름 ${first.map((f) => f.is)}`);
-      s.down = 'none'; s.ms = 1000; s.sent.length = 0;
+      s.down = 'none'; s.ms = speed; s.sent.length = 0;
       let openedAt = 0; const from = Date.now();
       const p = Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]); p.then(() => { openedAt = Date.now() - from; }, () => {});
       const r = settle(p);
@@ -56,7 +56,7 @@ it('reopen', async () => {
       sent += s.sent.filter((x) => x === 'summaries').length; maxLive = Math.max(maxLive, s.maxLive);
       await data.dispose();
     }
-    out(`reopen | 실패한 것 ${outage}, 다시 여는 중 ${event} | ${n}개 중 열림 ${opened} | 그 밖 ${JSON.stringify([...kinds])} | 끝에 옛 값 ${stale} | 집계 요청 합 ${sent}, 동시에 많아야 ${maxLive}, 가장 늦게 열림 ${slowest}ms | 세션 끝난 뒤 요청 ${after}`);
+    out(`reopen | 저장·변경 ${speed.any}ms 프로젝트 ${speed.projects}ms 집계 ${speed.summaries}ms | 실패한 것 ${outage}, 다시 여는 중 ${event} | ${n}개 중 열림 ${opened} | 그 밖 ${JSON.stringify([...kinds])} | 끝에 옛 값 ${stale} | 집계 요청 합 ${sent}, 동시에 많아야 ${maxLive}, 가장 늦게 열림 ${slowest}ms | 세션 끝난 뒤 요청 ${after}`);
   }
   vi.useRealTimers(); await new Promise((r) => setTimeout(r, 20)); out(`reopen | 처리하지 않은 거절 ${unhandled.length} ${String(unhandled[0] ?? '')}`);
 }, 300_000);

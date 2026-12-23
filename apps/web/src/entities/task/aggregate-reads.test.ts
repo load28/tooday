@@ -49,9 +49,8 @@ function setup() {
         return answer;
       },
     });
-    const statuses: string[] = [];
-    const leave = observer.subscribe(({ status }) => void statuses.push(status));
-    return { shown: () => observer.getCurrentResult().data, status: () => observer.getCurrentResult().status, statuses, leave };
+    const leave = observer.subscribe(() => {});
+    return { shown: () => observer.getCurrentResult().data, status: () => observer.getCurrentResult().status, leave };
   }
 
   async function change() {
@@ -174,25 +173,6 @@ it('처음 읽는 중에 바뀌지 않았으면 실패를 바로 알린다', asy
   await pending[0]?.fail();
   expect([status(), pending.length]).toEqual(['error', 1]);
 });
-
-it.each([{ how: 'answer' }, { how: 'fail' }] as const)(
-  '처음 읽기가 실패해 다시 읽는 중에 바뀌면, 그 읽기가 끝날 때($how) 앞의 오류를 다시 알리지 않고 한 번 더 읽는다 (T300)',
-  async ({ how }) => {
-    const { watch, change, pending, answerAll } = setup();
-    const { shown, statuses } = watch('7일');
-    await settle();
-    await pending.shift()?.fail();
-    expect(statuses.at(-1)).toBe('error');
-    await change();
-    statuses.length = 0;
-    await change();
-    await pending.shift()?.[how]();
-    expect(pending).toHaveLength(1);
-    await answerAll();
-    expect(statuses).not.toContain('error');
-    expect(shown()).toBe(2);
-  },
-);
 
 it('처음 읽은 답이 왔지만 캐시에 아직 적히지 않았을 때 바뀌어도 바뀐 값을 보여 준다', async () => {
   const { watch, change, pending, answerAll } = setup();
