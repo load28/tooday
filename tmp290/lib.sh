@@ -5,9 +5,9 @@ prepare() { git show "$C1:apps/web/$T/server-cache.ts" > "apps/web/$T/server-cac
 shards() {
   local mode=$1 from=$2 to=$3 of=$4 bad=0 pids=()
   for ((i = from; i < to; i++)); do
-    (cd apps/web && MODE=$mode SHARD=$i/$of NO_COLOR=1 timeout 900 bun run test $T/compare.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > "/tmp/$mode-$i.log" 2>&1) & pids+=($!)
+    (cd apps/web && KIND290=$mode SHARD=$i/$of NO_COLOR=1 timeout 900 bun run test $T/compare.test.ts --disable-console-intercept --dangerouslyIgnoreUnhandledErrors > "/tmp/$mode-$i.log" 2>&1) & pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p" || bad=1; done
-  for ((i = from; i < to; i++)); do grep -aE -A5 '^(RESULT|DIFF)|Duration|Tests |Unhandled' "/tmp/$mode-$i.log" | cut -c1-1800 | head -40 || true; grep -aq '^RESULT' "/tmp/$mode-$i.log" || tail -40 "/tmp/$mode-$i.log"; done
+  for ((i = from; i < to; i++)); do grep -aE -A5 '^(RESULT|DIFF)|Duration|Tests |Unhandled' "/tmp/$mode-$i.log" | cut -c1-1800 | head -40 || true; grep -aq '^RESULT' "/tmp/$mode-$i.log" || { bad=1; tail -40 "/tmp/$mode-$i.log"; }; done
   return $bad
 }

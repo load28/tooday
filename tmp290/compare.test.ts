@@ -293,7 +293,7 @@ function report(name: string) {
 
 const STARTS: Event[][] = [['remoteTask', 'remoteProject', 'pull'], ['save', 'pull'], ['project', 'pull', 'page'], ['holdSnap', 'remoteTask', 'pull', 'expired']];
 
-it.runIf(process.env.MODE === 'short')('짧은 순서 전수', { timeout: 900_000 }, async () => {
+it.runIf(process.env.KIND290 === 'short')('짧은 순서 전수', { timeout: 900_000 }, async () => {
   let index = 0;
   for (const [s, start] of STARTS.entries())
     for (const a of SHORT) for (const b of SHORT) for (const c of SHORT) {
@@ -304,7 +304,7 @@ it.runIf(process.env.MODE === 'short')('짧은 순서 전수', { timeout: 900_00
   expect(total.다름).toBe(0);
 });
 
-it.runIf(process.env.MODE === 'long')('긴 무작위 순서', { timeout: 900_000 }, async () => {
+it.runIf(process.env.KIND290 === 'long')('긴 무작위 순서', { timeout: 900_000 }, async () => {
   let x = ((Number(process.env.RAND ?? 1) * 1000 + shard + 1) * 2654435761) >>> 0;
   const pick = (n: number) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
   const until = performance.now() + MS;

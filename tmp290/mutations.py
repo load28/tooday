@@ -38,6 +38,8 @@ M=[
  ('SSR 집계를 안 넘김',[(S,"    initialSummaries: options.initial?.summaries,\n","")]),
  ('커서를 안 기다림',[(S,"untilCursor: () => projects.preload()","untilCursor: async () => {}")]),
  ('다른 중단 신호를 넘김',[(S,"    signal: abort.signal,\n    gcTime,\n    initialSummaries","    signal: new AbortController().signal,\n    gcTime,\n    initialSummaries")]),
+ ('집계에만 다른 중단 신호',[(A,'untilCursor, signal, gcTime, initialSummaries','untilCursor, new AbortController().signal, gcTime, initialSummaries')]),
+ ('인사이트에만 다른 중단 신호',[(A,'transport, signal, gcTime);\n  const','transport, new AbortController().signal, gcTime);\n  const')]),
  ('끝낼 때 집계를 안 비움',[(S,"      aggregates.clear();\n","")]),
  ('프로젝트의 >를 >=로',[(A,"syncSeq > (reportedProjectSeqs","syncSeq >= (reportedProjectSeqs")]),
  ('업무의 >를 >=로',[(A,"version > (reportedVersions","version >= (reportedVersions")]),
