@@ -12,7 +12,7 @@ import { hasAppErrorCode } from '@/shared/trpc-error';
  * BFF 절대 URL 조립의 단일 소유자 — base URL 배선이 이 모듈 밖으로 새지 않게 한다.
  * T058: 주소는 실행 시 설정에서 읽는다(서버는 내부 주소, 브라우저는 공개 주소).
  */
-export function bffUrl(path: string): string {
+function bffUrl(path: string): string {
   return `${requestBffUrl()}${path}`;
 }
 

@@ -39,7 +39,7 @@ const CURSOR_EXPIRED = {
   code: -32012,
   data: { code: 'PRECONDITION_FAILED', httpStatus: 412, appCode: 'SYNC_CURSOR_EXPIRED' },
 };
-const USER_PROCEDURES = ['auth.getCurrentUser', 'auth.login', 'auth.signup'];
+const SESSION_PROCEDURES = ['auth.getCurrentUser', 'auth.login', 'auth.signup', 'auth.logout'];
 
 type StatedRequest = { name: string; account: string | null };
 
@@ -75,7 +75,7 @@ async function openTab(path: string, signedInAs: User | null = USER) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const { name, account } = note(String(input));
-      if (USER_PROCEDURES.includes(name)) return Response.json({ result: { data: { user: cookie.user } } });
+      if (SESSION_PROCEDURES.includes(name)) return Response.json({ result: { data: { user: cookie.user } } });
       if (name === 'task.changes' && server.cursorExpired) return Response.json({ error: CURSOR_EXPIRED }, { status: 412 });
       if (account !== accountTag(cookie.user?.id ?? '')) {
         return Response.json({ error: ACCOUNT_CHANGED }, { status: 409 });
@@ -107,7 +107,7 @@ async function openTab(path: string, signedInAs: User | null = USER) {
 }
 
 const statedAccounts = (requests: StatedRequest[]) =>
-  new Set(requests.filter(({ name }) => !USER_PROCEDURES.includes(name)).map(({ account }) => account));
+  new Set(requests.filter(({ name }) => !SESSION_PROCEDURES.includes(name)).map(({ account }) => account));
 
 it('업무 요청과 변경 신호는 모두 화면의 계정을 밝힌다', async () => {
   const { save, names, requests } = await openTab('/projects');
@@ -128,6 +128,21 @@ it.each<{ how: string; enter: (auth: AuthServerCache) => Promise<User> }>([
   await router.navigate({ to: '/projects' });
   await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(['task.changes', SYNC_EVENTS_PATH])));
   expect(statedAccounts(requests)).toEqual(new Set([accountTag(USER.id)]));
+  expect(reopenPage).not.toHaveBeenCalled();
+});
+
+it('한 탭에서 로그아웃하고 다른 계정으로 로그인한 뒤의 요청은 새 계정을 밝히고, 화면을 새로 열지 않는다', async () => {
+  const { router, cookie, auth, names, requests } = await openTab('/projects');
+  await vi.waitFor(() => expect(names()).toContain('task.changes'));
+  cookie.user = null;
+  await auth.commands.logout();
+  await router.navigate({ to: '/login' });
+  cookie.user = OTHER_USER;
+  await auth.commands.login({ ...CREDENTIALS, email: OTHER_USER.email });
+  requests.length = 0;
+  await router.navigate({ to: '/projects' });
+  await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(['task.changes', SYNC_EVENTS_PATH])));
+  expect(statedAccounts(requests)).toEqual(new Set([accountTag(OTHER_USER.id)]));
   expect(reopenPage).not.toHaveBeenCalled();
 });
 
