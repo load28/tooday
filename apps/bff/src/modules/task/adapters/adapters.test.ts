@@ -10,7 +10,7 @@ import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } 
 import type { ProjectStore, TaskStore, TaskSyncReader, TombstonePruner } from '#bff/modules/task/ports';
 import { DEFAULT_USER_QUOTAS, type UserQuotas } from '#bff/platform/config';
 import { testDatabase } from '#bff/platform/db/testing';
-import { DomainError } from '#bff/platform/errors';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 interface Stores {
   projects: ProjectStore;
@@ -112,7 +112,44 @@ for (const { name, make } of IMPLEMENTATIONS) {
       it('다른 사용자의 ID면 거절한다', async () => {
         const { tasks } = await setup();
         await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
-        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toThrow();
+        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+      });
+
+      it('다른 사용자의 프로젝트 ID면 PROJECT_NOT_FOUND다', async () => {
+        const { projects } = await setup();
+        await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        await expect(projects.create({ userId: USER_B, id: CLIENT_ID, name: '계획', color: 'blue' })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND),
+        );
+      });
+
+      it('만든 뒤 고친 태스크의 재시도는 지금의 행을 돌려준다', async () => {
+        const { tasks } = await setup();
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        const updated = await tasks.update({ userId: USER_A, id: CLIENT_ID, patch: { title: '고친 제목', status: 'done' } });
+        expect(await tasks.create({ ...TASK_INPUT, id: CLIENT_ID })).toEqual(updated);
+      });
+
+      it('지워진 태스크의 ID로 다시 만들면 TASK_NOT_FOUND이고 아무것도 바꾸지 않는다', async () => {
+        const { tasks, taskSync } = await setup();
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        await tasks.remove({ userId: USER_A, id: CLIENT_ID });
+        const before = await taskSync.changes({ userId: USER_A, cursor: 0 });
+        await expect(tasks.create({ ...TASK_INPUT, id: CLIENT_ID })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+        expect(await taskSync.changes({ userId: USER_A, cursor: 0 })).toEqual(before);
+        expect(before.tasks).toMatchObject([{ id: CLIENT_ID, deleted: true, version: 2 }]);
+      });
+
+      it('쿼터가 찼어도 이미 만든 행의 재시도는 그 행을 돌려준다', async () => {
+        const { tasks, projects } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+        const task = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        const project = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+        expect(await tasks.create({ ...TASK_INPUT, id: CLIENT_ID })).toEqual(task);
+        expect(await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' })).toEqual(project);
       });
 
       it('프로젝트도 같은 ID 재시도는 기존 행을 돌려준다', async () => {
@@ -554,6 +591,19 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
   });
 }
+
+describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
+  it('PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
+    const db = await testDatabase();
+    await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+    const projects = new SqlProjectStore(db);
+    const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
+    await projects.create(input);
+    await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', input.id).execute();
+    await expect(projects.create(input)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND));
+    expect(await projects.listByUser(USER_A)).toEqual([]);
+  });
+});
 
 describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은 경우 (sql)', () => {
   it('같은 seq의 행들은 한 페이지에 함께 오고 limit은 seq 수로 센다', async () => {
