@@ -64,7 +64,11 @@ describe('createThrottledWarn', () => {
     at(60_000, 'a');
     at(60_001, 'a');
     at(120_000, 'a');
-    expect(lines.map(({ fields }) => fields?.suppressed)).toEqual([0, 2, 1]);
+    expect(lines).toEqual([
+      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } },
+      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 2 } },
+      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 1 } },
+    ]);
   });
 
   it('창은 마지막으로 남긴 시각부터 잰다 — 건너뛴 호출이 창을 늘리지 않는다', () => {
@@ -94,7 +98,10 @@ describe('createThrottledWarn', () => {
     at(0, 'a');
     at(999, 'a');
     at(1_000, 'a');
-    expect(lines.map(({ fields }) => fields?.suppressed)).toEqual([0, 1]);
+    expect(lines).toEqual([
+      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } },
+      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 1 } },
+    ]);
   });
 });
 
