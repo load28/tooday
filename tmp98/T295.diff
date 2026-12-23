@@ -1,0 +1,913 @@
+diff --git a/apps/bff/src/app.security.test.ts b/apps/bff/src/app.security.test.ts
+index 1cb1fa4..ebcd5ed 100644
+--- a/apps/bff/src/app.security.test.ts
++++ b/apps/bff/src/app.security.test.ts
+@@ -6,7 +6,7 @@ import type { UserReader } from '#bff/modules/user/ports';
+ import type { BffConfig } from '#bff/platform/config';
+ import { testConfig } from '#bff/platform/config/testing';
+ import type { Logger } from '#bff/platform/logging';
+-import { silentLogger } from '#bff/platform/testing';
++import { recordingLogger, silentLogger } from '#bff/platform/testing';
+ import { memoryStores, testApp } from '#bff/testing';
+ import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
+ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
+@@ -102,16 +102,16 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
+   });
+ 
+   it('차단 시 forbidden_origin 보안 이벤트를 남기되 쿠키·토큰 원문은 로그에 없다', async () => {
+-    const warnings: { message: string; fields: Record<string, unknown> }[] = [];
+-    const logger: Logger = { ...silentLogger, warn: (message, fields = {}) => warnings.push({ message, fields }) };
++    const { lines, logger } = recordingLogger();
+     const { app } = setup({ config: { logRequests: true }, logger });
+     const { accessToken } = await signup(app);
+     await app.request(
+       trpcPath('auth.logout'),
+       logout({ Cookie: `tooday_access=${accessToken}`, Origin: EVIL_ORIGIN, 'X-Request-Id': 'req-evil-0001' }),
+     );
+-    expect(warnings.filter((w) => w.message === 'forbidden_origin')).toEqual([
++    expect(lines.filter((line) => line.message === 'forbidden_origin')).toEqual([
+       {
++        level: 'warn',
+         message: 'forbidden_origin',
+         fields: {
+           category: 'security',
+@@ -122,7 +122,7 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
+         },
+       },
+     ]);
+-    expect(JSON.stringify(warnings)).not.toContain(accessToken);
++    expect(JSON.stringify(lines)).not.toContain(accessToken);
+   });
+ 
+   it('Origin·Referer가 모두 없는 쿠키 POST는 403', async () => {
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index e7d5cb6..f2c098c 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -36,6 +36,7 @@ import type { Logger } from '#bff/platform/logging';
+ import { createReadiness, type Readiness } from '#bff/platform/readiness';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { recordingLogger } from '#bff/platform/testing';
+ import { memoryStores, testApp } from '#bff/testing';
+ import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
+ 
+@@ -164,9 +165,7 @@ describe('ready (T056)', () => {
+ 
+ describe('처리되지 않은 오류 (onError)', () => {
+   it('500으로 답하고 경로·오류 message·stack을 남긴다 — message에 오류 이름은 넣지 않는다', async () => {
+-    const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+-    const push = (level: string) => (message: string, fields?: Record<string, unknown>) => lines.push({ level, message, fields });
+-    const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
++    const { lines, logger } = recordingLogger();
+     const failure = new TypeError('ready boom');
+     const readiness: Readiness = { markDraining: () => {}, draining: false, check: () => Promise.reject(failure) };
+     const { app } = setup({}, { logger, readiness });
+@@ -210,12 +209,6 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+   const INPUT = { ...SIGNUP_BODY, signupKey: crypto.randomUUID() };
+   const OTHER_KEY = crypto.randomUUID();
+ 
+-  function recordingLogger() {
+-    const messages: string[] = [];
+-    const push = (message: string) => void messages.push(message);
+-    return { messages, logger: { info: () => {}, warn: push, error: () => {} } satisfies Logger };
+-  }
+-
+   const STORES = [
+     {
+       store: 'memory',
+@@ -233,7 +226,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+ 
+   describe.each(STORES)('$store', ({ open }) => {
+     async function start() {
+-      const { messages, logger } = recordingLogger();
++      const { lines, logger } = recordingLogger();
+       const { app, refreshTokens, auditEvents } = await open(logger);
+       const send = (input: object) => app.request(trpcPath('auth.signup'), postJson({ input, headers: NATIVE_CLIENT_HEADERS }));
+       const accepted = async (res: Response) => {
+@@ -249,21 +242,21 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+         const res = await app.request(trpcPath('auth.getCurrentUser'), { headers: { Authorization: `Bearer ${token}` } });
+         return (await unwrapTrpcData({ res, schema: currentUserResponseSchema })).user;
+       };
+-      return { app, refreshTokens, auditEvents, messages, send, accepted, expectRefused, currentUserOf };
++      return { app, refreshTokens, auditEvents, lines, send, accepted, expectRefused, currentUserOf };
+     }
+ 
+     it('세션을 저장하지 못해 실패한 가입을 다시 보내면 그 계정으로 로그인된다', async () => {
+-      const { refreshTokens, auditEvents, messages, send, accepted, currentUserOf } = await start();
++      const { refreshTokens, auditEvents, lines, send, accepted, currentUserOf } = await start();
+       const issue = spyOn(refreshTokens, 'issue').mockRejectedValue(new Error('redis down'));
+       expect((await send(INPUT)).status).toBe(500);
+       expect((await send(INPUT)).status).toBe(500);
+-      expect(messages).toEqual(['auth_signup']);
++      expect(lines.map(({ message }) => message)).toEqual(['auth_signup']);
+       issue.mockRestore();
+ 
+       const { user, accessToken } = await accepted(await send(INPUT));
+       expect(user).toMatchObject({ email: INPUT.email, name: INPUT.name });
+       expect(await currentUserOf(accessToken)).toEqual(user);
+-      expect(messages).toEqual(['auth_signup', 'auth_login_succeeded']);
++      expect(lines.map(({ message }) => message)).toEqual(['auth_signup', 'auth_login_succeeded']);
+       expect(await auditEvents()).toMatchObject([{ event: 'auth_signup', userId: user.id }]);
+     });
+ 
+@@ -279,20 +272,20 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
+     });
+ 
+     it('같은 가입이 겹쳐 와도 모두 같은 계정을 받는다', async () => {
+-      const { messages, send, accepted } = await start();
++      const { lines, send, accepted } = await start();
+       const answers = await Promise.all((await Promise.all([send(INPUT), send(INPUT), send(INPUT)])).map(accepted));
+       expect(new Set(answers.map(({ user }) => user.id)).size).toBe(1);
+-      expect([...messages].sort()).toEqual(['auth_login_succeeded', 'auth_login_succeeded', 'auth_signup']);
++      expect(lines.map(({ message }) => message).sort()).toEqual(['auth_login_succeeded', 'auth_login_succeeded', 'auth_signup']);
+     });
+ 
+     it('키나 비밀번호가 다르면 이미 가입된 이메일이다', async () => {
+-      const { messages, send, accepted, expectRefused } = await start();
++      const { lines, send, accepted, expectRefused } = await start();
+       await accepted(await send(INPUT));
+       const { signupKey: _key, ...withoutKey } = INPUT;
+       await expectRefused(withoutKey);
+       await expectRefused({ ...INPUT, signupKey: OTHER_KEY });
+       await expectRefused({ ...INPUT, password: 'another-password' });
+-      expect(messages).toEqual(['auth_signup']);
++      expect(lines.map(({ message }) => message)).toEqual(['auth_signup']);
+     });
+ 
+     it('이름만 다르게 다시 보내면 처음 이름의 계정으로 답한다', async () => {
+@@ -1784,20 +1777,14 @@ describe('계정 보호 (T051 D)', () => {
+   });
+ 
+   describe('보안 이벤트 로그 (T051 D, v1.6)', () => {
+-    type Entry = { level: string; message: string; fields: Record<string, unknown> };
+     const capture = () => {
+-      const entries: Entry[] = [];
+-      const push =
+-        (level: string) =>
+-        (message: string, fields: Record<string, unknown> = {}) =>
+-          void entries.push({ level, message, fields });
+-      const logger: Logger = { info: push('info'), warn: push('warn'), error: push('error') };
+-      return { entries, logger, security: () => entries.filter((e) => e.fields.category === 'security') };
++      const { lines, logger } = recordingLogger();
++      return { lines, logger, security: () => lines.filter(({ fields }) => fields?.category === 'security') };
+     };
+     const REQUEST_ID = 'req-d-0001-abcdef';
+ 
+     it('changePassword → auth_password_changed (requestId·userId·ip), 비밀번호·토큰은 로그에 없다', async () => {
+-      const { entries, logger, security } = capture();
++      const { lines, logger, security } = capture();
+       const { app } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token } = await signup(app);
+       const clientIp = '203.0.113.50';
+@@ -1816,7 +1803,7 @@ describe('계정 보호 (T051 D)', () => {
+       expect(events[0]?.fields.ip).toBe(clientIp);
+ 
+       const body = await unwrapTrpcData({ res, schema: changePasswordResponseSchema });
+-      const dump = JSON.stringify(entries);
++      const dump = JSON.stringify(lines);
+       for (const secret of [
+         SIGNUP_BODY.password,
+         'brand-new-password-9',
+@@ -1849,7 +1836,7 @@ describe('계정 보호 (T051 D)', () => {
+     });
+ 
+     it('logoutAll → auth_logout_all', async () => {
+-      const { entries, logger, security } = capture();
++      const { lines, logger, security } = capture();
+       const { app, users } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token, user } = await signup(app);
+       const clientIp = '203.0.113.51';
+@@ -1865,7 +1852,7 @@ describe('계정 보호 (T051 D)', () => {
+       expect(events).toHaveLength(1);
+       expect(events[0]?.fields.requestId).toBe(REQUEST_ID);
+       expect(events[0]?.fields.ip).toBe(clientIp);
+-      expect(JSON.stringify(entries)).not.toContain(token);
++      expect(JSON.stringify(lines)).not.toContain(token);
+       expect(security().find((e) => e.message === 'auth_signup')?.fields).not.toHaveProperty('requestId');
+       expect(users.auditEvents).toEqual([
+         { event: 'auth_signup', userId: user.id, requestId: null },
+@@ -1874,7 +1861,7 @@ describe('계정 보호 (T051 D)', () => {
+     });
+ 
+     it('deleteAccount → auth_account_deleted — userId만 남고 이메일·비밀번호는 없다', async () => {
+-      const { entries, logger, security } = capture();
++      const { lines, logger, security } = capture();
+       const { app } = setup({ trustedProxyHops: 1 }, { logger });
+       const { token } = await signup(app);
+       const clientIp = '203.0.113.52';
+@@ -1890,7 +1877,7 @@ describe('계정 보호 (T051 D)', () => {
+       expect(events).toHaveLength(1);
+       expect(events[0]?.fields).toMatchObject({ category: 'security', requestId: REQUEST_ID, ip: clientIp });
+       expect(typeof events[0]?.fields.userId).toBe('string');
+-      const dump = JSON.stringify(entries);
++      const dump = JSON.stringify(lines);
+       expect(dump).not.toContain(SIGNUP_BODY.password);
+       expect(dump).not.toContain(SIGNUP_BODY.email);
+       expect(dump).not.toContain(token);
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index 639657a..c74516e 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -9,12 +9,12 @@ import type { BffConfig } from '#bff/platform/config';
+ import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+-import type { Logger } from '#bff/platform/logging';
+ import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import { createEmailHasher } from '#bff/platform/security-events';
+ import type { SseSlotStore } from '#bff/platform/sse-slots';
+ import type { SyncBroker } from '#bff/platform/sync-broker';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { recordingLogger } from '#bff/platform/testing';
+ import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
+ import { memoryStores, testApp } from '#bff/testing';
+ 
+@@ -23,12 +23,6 @@ const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
+ const EMAIL = 'abuse-test@tooday.app';
+ const PASSWORD = 'correct-horse-battery';
+ 
+-interface LogLine {
+-  level: string;
+-  message: string;
+-  fields?: Record<string, unknown>;
+-}
+-
+ function setup({
+   rateLimits = {},
+   overrides = {},
+@@ -48,12 +42,7 @@ function setup({
+     rateLimits: { ...DEFAULT_RATE_LIMITS, ...rateLimits },
+     ...overrides,
+   });
+-  const lines: LogLine[] = [];
+-  const logger: Logger = {
+-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+-  };
++  const { lines, logger } = recordingLogger();
+   const limiter = new MemoryRateLimiter();
+   const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+   const app = testApp({
+diff --git a/apps/bff/src/modules/auth/password-limit.test.ts b/apps/bff/src/modules/auth/password-limit.test.ts
+index 092f1f1..86207c5 100644
+--- a/apps/bff/src/modules/auth/password-limit.test.ts
++++ b/apps/bff/src/modules/auth/password-limit.test.ts
+@@ -3,8 +3,7 @@ import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import type { PasswordHasher } from '#bff/modules/auth/password';
+ import { createBoundedPasswordHasher, DUMMY_PASSWORD_HASH, unboundedPasswordHasher } from '#bff/modules/auth/password';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+-import type { Logger } from '#bff/platform/logging';
+-import { rejectionOf } from '#bff/platform/testing';
++import { recordingLogger, rejectionOf } from '#bff/platform/testing';
+ 
+ /** arm() 뒤 첫 호출을 release()까지 붙잡는 해시 — 슬롯을 점유해 포화 상태를 만든다 */
+ function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => void } {
+@@ -31,18 +30,12 @@ function holdable(): { hasher: PasswordHasher; arm: () => void; release: () => v
+   };
+ }
+ 
+-function warnings() {
+-  const lines: { event: string; fields: Record<string, unknown> | undefined }[] = [];
+-  const logger: Pick<Logger, 'warn'> = { warn: (event, fields) => lines.push({ event, fields }) };
+-  return { lines, logger };
+-}
+-
+ const busy = new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
+ 
+ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
+   it('포화 시 재확인(verifyPasswordById)·교체(replacePassword)·로그인 검증 모두 SERVER_BUSY, 풀리면 정상', async () => {
+     const held = holdable();
+-    const { lines, logger } = warnings();
++    const { lines, logger } = recordingLogger();
+     const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
+     const users = new InMemoryUserStore(hasher);
+     const user = await users.create({
+@@ -64,7 +57,7 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
+       busy,
+     );
+     await expect(users.verifyCredentials({ email: 'nobody@tooday.app', password: 'x' })).rejects.toMatchObject(busy);
+-    expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } }]);
+ 
+     held.release();
+     expect(await occupying).toEqual({ user, verified });
+@@ -76,7 +69,7 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
+ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
+   it('1분이 지나면 다시 남기고, 그 사이 건너뛴 거절 수를 suppressed로 싣는다', async () => {
+     const held = holdable();
+-    const { lines, logger } = warnings();
++    const { lines, logger } = recordingLogger();
+     const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: held.hasher, logger });
+     held.arm();
+     const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
+@@ -92,8 +85,8 @@ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
+       setSystemTime();
+     }
+     expect(lines).toEqual([
+-      { event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } },
+-      { event: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 2 } },
++      { level: 'warn', message: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 0 } },
++      { level: 'warn', message: 'password_hash_busy', fields: { reason: 'queue_full', suppressed: 2 } },
+     ]);
+     held.release();
+     expect(await occupying).toBe(false);
+@@ -102,7 +95,7 @@ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
+ 
+   it('대기 상한 초과(wait_timeout)도 이유를 실어 남기고, 1분 안의 대기열 초과(queue_full)와 창 하나를 같이 쓴다', async () => {
+     const held = holdable();
+-    const { lines, logger } = warnings();
++    const { lines, logger } = recordingLogger();
+     const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, maxWaitMs: 20, inner: held.hasher, logger });
+     held.arm();
+     const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
+@@ -110,7 +103,7 @@ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
+     const queued = rejectionOf(hasher.verify('c', DUMMY_PASSWORD_HASH));
+     await Bun.sleep(0);
+     expect(await rejectionOf(hasher.verify('d', DUMMY_PASSWORD_HASH))).toMatchObject(busy); // queue_full
+-    expect(lines).toEqual([{ event: 'password_hash_busy', fields: { reason: 'wait_timeout', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'password_hash_busy', fields: { reason: 'wait_timeout', suppressed: 0 } }]);
+     expect(await queued).toMatchObject(busy);
+     held.release();
+     expect(await occupying).toBe(false);
+diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+index 3fa9e2d..b768c1e 100644
+--- a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+@@ -1,29 +1,13 @@
+ import { describe, expect, it, spyOn } from 'bun:test';
+ import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+-import type { Logger } from '#bff/platform/logging';
+-import { runWithoutLock } from '#bff/platform/testing';
+-
+-interface LogCall {
+-  level: 'info' | 'warn' | 'error';
+-  message: string;
+-  fields?: Record<string, unknown>;
+-}
+-
+-function fakeLogger() {
+-  const calls: LogCall[] = [];
+-  const record = (level: LogCall['level']) => (message: string, fields?: Record<string, unknown>) => {
+-    calls.push({ level, message, fields });
+-  };
+-  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
+-  return { logger, calls };
+-}
++import { recordingLogger, runWithoutLock } from '#bff/platform/testing';
+ 
+ describe('startRefreshTokenSweep', () => {
+   // intervalMs는 크게 둬 인터벌이 테스트 중 뜨지 않게 하고, 반환된 작업의 stop으로 타이머를 즉시 정리한다.
+   const INTERVAL = 60_000;
+ 
+   it('부팅을 막지 않고, 앞선 청소가 끝나기 전에는 겹쳐 돌지 않는다', async () => {
+-    const { logger } = fakeLogger();
++    const { logger } = recordingLogger();
+     let release = () => {};
+     const released = new Promise<void>((resolve) => {
+       release = resolve;
+@@ -50,7 +34,7 @@ describe('startRefreshTokenSweep', () => {
+   });
+ 
+   it('부팅 시 즉시 1회 청소하고, 지운 게 있으면 로그를 남긴다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     let count = 0;
+     const job = startRefreshTokenSweep({
+       logger,
+@@ -65,18 +49,18 @@ describe('startRefreshTokenSweep', () => {
+     await job.runNow();
+     job.stop();
+     expect(count).toBe(1);
+-    expect(calls).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 3 } });
++    expect(lines).toContainEqual({ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 3 } });
+   });
+ 
+   it('주기를 주지 않으면 1시간마다 돈다', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+-    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob: runWithoutLock({ deleteExpired: async () => 0 }) }).stop();
++    startRefreshTokenSweep({ logger: recordingLogger().logger, runJob: runWithoutLock({ deleteExpired: async () => 0 }) }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
+     timer.mockRestore();
+   });
+ 
+   it('지운 게 없으면 로그를 남기지 않는다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     const job = startRefreshTokenSweep({
+       logger,
+       runJob: runWithoutLock({
+@@ -86,11 +70,11 @@ describe('startRefreshTokenSweep', () => {
+     });
+     await job.runNow();
+     job.stop();
+-    expect(calls).toHaveLength(0);
++    expect(lines).toHaveLength(0);
+   });
+ 
+   it('batchSize개씩 지우다 덜 찬 배치에서 멈추고, 지운 합계를 로그로 남긴다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     const batches = [2, 2, 1, 0];
+     const limits: number[] = [];
+     const job = startRefreshTokenSweep({
+@@ -107,11 +91,11 @@ describe('startRefreshTokenSweep', () => {
+     await job.runNow();
+     job.stop();
+     expect(limits).toEqual([2, 2, 2]);
+-    expect(calls).toEqual([{ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } }]);
++    expect(lines).toEqual([{ level: 'info', message: 'refresh_tokens_swept', fields: { deleted: 5 } }]);
+   });
+ 
+   it('배치가 계속 꽉 차도 maxBatches에서 멈추고, 끝나지 않았다고 남긴다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     let count = 0;
+     const job = startRefreshTokenSweep({
+       logger,
+@@ -128,11 +112,11 @@ describe('startRefreshTokenSweep', () => {
+     await job.runNow();
+     job.stop();
+     expect(count).toBe(3);
+-    expect(calls).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 6 } }]);
++    expect(lines).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 6 } }]);
+   });
+ 
+   it('한도를 주지 않으면 5,000행씩 100번까지 지운다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     const limits: number[] = [];
+     const job = startRefreshTokenSweep({
+       logger,
+@@ -147,11 +131,11 @@ describe('startRefreshTokenSweep', () => {
+     await job.runNow();
+     job.stop();
+     expect(limits).toEqual(Array(100).fill(5_000));
+-    expect(calls).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 500_000 } }]);
++    expect(lines).toEqual([{ level: 'info', message: 'refresh_token_sweep_unfinished', fields: { deleted: 500_000 } }]);
+   });
+ 
+   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
+-    const { logger, calls } = fakeLogger();
++    const { logger, lines } = recordingLogger();
+     const job = startRefreshTokenSweep({
+       logger,
+       runJob: runWithoutLock({
+@@ -163,7 +147,7 @@ describe('startRefreshTokenSweep', () => {
+     });
+     await job.runNow();
+     job.stop();
+-    expect(calls).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
++    expect(lines).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
+   });
+ 
+   it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', () => {
+@@ -171,12 +155,12 @@ describe('startRefreshTokenSweep', () => {
+     const runJob = async (name: string) => {
+       names.push(name);
+     };
+-    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob }).stop();
++    startRefreshTokenSweep({ logger: recordingLogger().logger, runJob }).stop();
+     expect(names).toEqual(['refresh-token-sweep']);
+   });
+ 
+   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+-    const options = { logger: fakeLogger().logger };
++    const options = { logger: recordingLogger().logger };
+     // @ts-expect-error
+     const start = () => startRefreshTokenSweep(options);
+     expect(start).toBeFunction();
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+index 1a6e140..41c187f 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+@@ -14,9 +14,8 @@ import {
+   shouldReplaceCutoff,
+ } from '#bff/modules/auth/session-cutoff-cache';
+ import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+-import type { Logger } from '#bff/platform/logging';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+-import { rejectionOf } from '#bff/platform/testing';
++import { recordingLogger, rejectionOf } from '#bff/platform/testing';
+ 
+ const SECRET = 'test-only-not-a-secret-cutoff-cache';
+ const TTL_MS = 30_000;
+@@ -24,22 +23,6 @@ const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
+ const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
+ const at = (validAfterSeconds: number): SessionCutoff => ({ exists: true, validAfterSeconds });
+ 
+-interface LogLine {
+-  level: string;
+-  message: string;
+-  fields?: Record<string, unknown>;
+-}
+-
+-function recordingLogger() {
+-  const lines: LogLine[] = [];
+-  const logger: Logger = {
+-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+-  };
+-  return { lines, logger };
+-}
+-
+ /** LRU·Redis 공통 계약 — 늦은 fill이 새 값을 되돌리지 않고, set은 단조(이른 값·삭제 표시 유지)다 */
+ function cacheContract(name: string, make: () => Promise<SessionCutoffCache>, { skip = false } = {}) {
+   describe.skipIf(skip)(`${name} — 경합 보호 (T052 C)`, () => {
+diff --git a/apps/bff/src/modules/task/tombstone-sweeper.test.ts b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+index da29ef8..b0062a4 100644
+--- a/apps/bff/src/modules/task/tombstone-sweeper.test.ts
++++ b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+@@ -1,18 +1,7 @@
+ import { describe, expect, it, spyOn } from 'bun:test';
+ import type { PruneTombstonesInput, PruneTombstonesResult } from '#bff/modules/task/ports';
+ import { startTombstoneSweep, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+-import type { Logger } from '#bff/platform/logging';
+-import { runWithoutLock } from '#bff/platform/testing';
+-
+-function recordingLogger() {
+-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+-  const logger: Logger = {
+-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+-  };
+-  return { logger, lines };
+-}
++import { recordingLogger, runWithoutLock } from '#bff/platform/testing';
+ 
+ const OUTCOMES: { name: string; result: PruneTombstonesResult; expected: ReturnType<typeof recordingLogger>['lines'] }[] = [
+   { name: '지운 것이 없으면 남기지 않는다', result: { tasks: 0, projects: 0 }, expected: [] },
+diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
+index a6943ec..c10eb96 100644
+--- a/apps/bff/src/platform/db/audit-retention.test.ts
++++ b/apps/bff/src/platform/db/audit-retention.test.ts
+@@ -4,19 +4,8 @@ import { startAuditRetention } from '#bff/platform/db/audit-retention';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+ import type { BatchLimits } from '#bff/platform/delete-in-batches';
+-import type { Logger } from '#bff/platform/logging';
+ import type { JobRunner } from '#bff/platform/periodic-job';
+-import { runWithoutLock } from '#bff/platform/testing';
+-
+-function recordingLogger() {
+-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+-  const logger: Logger = {
+-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+-  };
+-  return { logger, lines };
+-}
++import { recordingLogger, runWithoutLock } from '#bff/platform/testing';
+ 
+ function recordingResults() {
+   const results: unknown[] = [];
+diff --git a/apps/bff/src/platform/db/pool-lease.test.ts b/apps/bff/src/platform/db/pool-lease.test.ts
+index 3b094d2..5702b6f 100644
+--- a/apps/bff/src/platform/db/pool-lease.test.ts
++++ b/apps/bff/src/platform/db/pool-lease.test.ts
+@@ -2,8 +2,7 @@ import { describe, expect, it } from 'bun:test';
+ import type { PostgresCursor, PostgresPool, PostgresPoolClient, PostgresQueryResult } from 'kysely';
+ import pg from 'pg';
+ import { DatabaseResponseTimeoutError, leasingPool } from '#bff/platform/db/pool-lease';
+-import type { Logger } from '#bff/platform/logging';
+-import { rejectionOf, silentLogger } from '#bff/platform/testing';
++import { recordingLogger, rejectionOf, silentLogger } from '#bff/platform/testing';
+ 
+ const OK: PostgresQueryResult<unknown> = { command: 'SELECT', rowCount: 1, rows: [{ ok: 1 }] };
+ 
+@@ -32,12 +31,6 @@ function poolOf(client: PostgresPoolClient): PostgresPool {
+   return { options: {}, end: async () => {}, connect: async () => client };
+ }
+ 
+-function recordingLogger() {
+-  const warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+-  const logger: Logger = { info: () => {}, error: () => {}, warn: (message, fields) => warnings.push({ message, fields }) };
+-  return { logger, warnings };
+-}
+-
+ const never = () => new Promise<PostgresQueryResult<unknown>>(() => {});
+ 
+ function serverError(severity: string, code: string): Error & { severity: string; code: string } {
+@@ -47,17 +40,17 @@ function serverError(severity: string, code: string): Error & { severity: string
+ describe('leasingPool — 응답 상한', () => {
+   it('상한 안에 응답이 없으면 그 쿼리를 실패시키고, 다음 쿼리는 보내지 않고 같은 오류로 거절하며, 반납 때 연결을 버린다', async () => {
+     const { client, sent, releases } = fakeClient([never]);
+-    const { logger, warnings } = recordingLogger();
++    const { logger, lines } = recordingLogger();
+     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 20, logger }).connect();
+ 
+     const failure = await rejectionOf(lease.query('select pg_sleep(60)', []));
+     expect(failure).toBeInstanceOf(DatabaseResponseTimeoutError);
+     expect((failure as DatabaseResponseTimeoutError).timeoutMs).toBe(20);
+-    expect(warnings).toEqual([{ message: 'database_query_timeout', fields: { timeoutMs: 20 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'database_query_timeout', fields: { timeoutMs: 20 } }]);
+ 
+     expect(await rejectionOf(lease.query('rollback', []))).toBe(failure);
+     expect(sent).toEqual(['select pg_sleep(60)']);
+-    expect(warnings).toHaveLength(1);
++    expect(lines).toHaveLength(1);
+ 
+     lease.release();
+     expect(releases).toEqual([true]);
+@@ -84,13 +77,13 @@ describe('leasingPool — 응답 상한', () => {
+ 
+   it('상한 안에 응답하면 결과를 그대로 돌려주고 연결을 풀로 돌려보낸다', async () => {
+     const { client, releases } = fakeClient([async () => OK]);
+-    const { logger, warnings } = recordingLogger();
++    const { logger, lines } = recordingLogger();
+     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 1_000, logger }).connect();
+ 
+     expect(await lease.query('select 1', [])).toBe(OK);
+     lease.release();
+     expect(releases).toEqual([false]);
+-    expect(warnings).toEqual([]);
++    expect(lines).toEqual([]);
+   });
+ 
+   it('상한이 null이면 응답을 끝없이 기다리고 연결을 망가짐으로 표시하지 않는다', async () => {
+@@ -143,7 +136,7 @@ describe('leasingPool — 서버 오류', () => {
+   it('severity ERROR(세션은 살아 있음)는 연결을 그대로 쓰고 풀로 돌려보낸다', async () => {
+     const error = serverError('ERROR', '23505');
+     const { client, sent, releases } = fakeClient([() => Promise.reject(error), async () => OK]);
+-    const { logger, warnings } = recordingLogger();
++    const { logger, lines } = recordingLogger();
+     const lease = await leasingPool(poolOf(client), { responseTimeoutMs: 1_000, logger }).connect();
+ 
+     expect(await rejectionOf(lease.query('insert into t values (1)', []))).toBe(error);
+@@ -152,7 +145,7 @@ describe('leasingPool — 서버 오류', () => {
+ 
+     lease.release();
+     expect(releases).toEqual([false]);
+-    expect(warnings).toEqual([]);
++    expect(lines).toEqual([]);
+   });
+ 
+   it('호출자가 버리라고 하면 망가지지 않은 연결도 버린다', async () => {
+diff --git a/apps/bff/src/platform/log-throttle.test.ts b/apps/bff/src/platform/log-throttle.test.ts
+index 5dee983..82f6822 100644
+--- a/apps/bff/src/platform/log-throttle.test.ts
++++ b/apps/bff/src/platform/log-throttle.test.ts
+@@ -1,12 +1,13 @@
+ import { describe, expect, it } from 'bun:test';
+ import { createThrottledWarn } from '#bff/platform/log-throttle';
+ import type { LogFields } from '#bff/platform/logging';
++import { recordingLogger } from '#bff/platform/testing';
+ 
+ function throttled(intervalMs?: number) {
+-  const logs: { event: string; fields: LogFields | undefined }[] = [];
++  const { lines, logger } = recordingLogger();
+   const clock = { now: 0 };
+   const warn = createThrottledWarn<'a' | 'b'>({
+-    logger: { warn: (event, fields) => logs.push({ event, fields }) },
++    logger,
+     intervalMs,
+     now: () => clock.now,
+   });
+@@ -14,31 +15,31 @@ function throttled(intervalMs?: number) {
+     clock.now = now;
+     warn(event, fields);
+   };
+-  return { logs, at };
++  return { lines, at };
+ }
+ 
+ describe('createThrottledWarn', () => {
+   it('첫 호출은 바로 남기고 suppressed는 0이다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a');
+-    expect(logs).toEqual([{ event: 'a', fields: { message: 'x', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } }]);
+   });
+ 
+   it('같은 이름은 창 안에서 건너뛰고, 정확히 intervalMs 뒤에는 건너뛴 횟수와 함께 남긴다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a');
+     at(10_000, 'a');
+     at(59_999, 'a');
+-    expect(logs).toHaveLength(1);
++    expect(lines).toHaveLength(1);
+     at(60_000, 'a');
+-    expect(logs).toEqual([
+-      { event: 'a', fields: { message: 'x', suppressed: 0 } },
+-      { event: 'a', fields: { message: 'x', suppressed: 2 } },
++    expect(lines).toEqual([
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } },
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 2 } },
+     ]);
+   });
+ 
+   it('이름마다 창과 건너뛴 횟수를 따로 센다 — 한 이름이 다른 이름을 가리지 않는다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a');
+     at(0, 'b');
+     at(1, 'a');
+@@ -47,53 +48,53 @@ describe('createThrottledWarn', () => {
+     at(4, 'b');
+     at(60_000, 'a');
+     at(60_000, 'b');
+-    expect(logs).toEqual([
+-      { event: 'a', fields: { message: 'x', suppressed: 0 } },
+-      { event: 'b', fields: { message: 'x', suppressed: 0 } },
+-      { event: 'a', fields: { message: 'x', suppressed: 3 } },
+-      { event: 'b', fields: { message: 'x', suppressed: 1 } },
++    expect(lines).toEqual([
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } },
++      { level: 'warn', message: 'b', fields: { message: 'x', suppressed: 0 } },
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 3 } },
++      { level: 'warn', message: 'b', fields: { message: 'x', suppressed: 1 } },
+     ]);
+   });
+ 
+   it('남긴 뒤 건너뛴 횟수는 0부터 다시 센다(누적하지 않는다)', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a');
+     at(1, 'a');
+     at(2, 'a');
+     at(60_000, 'a');
+     at(60_001, 'a');
+     at(120_000, 'a');
+-    expect(logs.map((log) => log.fields?.suppressed)).toEqual([0, 2, 1]);
++    expect(lines.map(({ fields }) => fields?.suppressed)).toEqual([0, 2, 1]);
+   });
+ 
+   it('창은 마지막으로 남긴 시각부터 잰다 — 건너뛴 호출이 창을 늘리지 않는다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     for (const now of [0, 30_000, 60_000, 90_000, 120_000]) at(now, 'a');
+-    expect(logs).toEqual([
+-      { event: 'a', fields: { message: 'x', suppressed: 0 } },
+-      { event: 'a', fields: { message: 'x', suppressed: 1 } },
+-      { event: 'a', fields: { message: 'x', suppressed: 1 } },
++    expect(lines).toEqual([
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 0 } },
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 1 } },
++      { level: 'warn', message: 'a', fields: { message: 'x', suppressed: 1 } },
+     ]);
+   });
+ 
+   it('호출자가 넘긴 필드를 그대로 싣는다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a', { op: 'read', message: 'm' });
+-    expect(logs).toEqual([{ event: 'a', fields: { op: 'read', message: 'm', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'a', fields: { op: 'read', message: 'm', suppressed: 0 } }]);
+   });
+ 
+   it('호출자가 suppressed를 넘겨도 도구가 센 값이 실린다', () => {
+-    const { logs, at } = throttled();
++    const { lines, at } = throttled();
+     at(0, 'a', { message: 'm', suppressed: 99 });
+-    expect(logs).toEqual([{ event: 'a', fields: { message: 'm', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'a', fields: { message: 'm', suppressed: 0 } }]);
+   });
+ 
+   it('intervalMs를 받으면 그 길이로 창을 잰다', () => {
+-    const { logs, at } = throttled(1_000);
++    const { lines, at } = throttled(1_000);
+     at(0, 'a');
+     at(999, 'a');
+     at(1_000, 'a');
+-    expect(logs.map((log) => log.fields?.suppressed)).toEqual([0, 1]);
++    expect(lines.map(({ fields }) => fields?.suppressed)).toEqual([0, 1]);
+   });
+ });
+ 
+diff --git a/apps/bff/src/platform/periodic-job.test.ts b/apps/bff/src/platform/periodic-job.test.ts
+index 4b5dd04..697aac2 100644
+--- a/apps/bff/src/platform/periodic-job.test.ts
++++ b/apps/bff/src/platform/periodic-job.test.ts
+@@ -1,20 +1,9 @@
+ import { describe, expect, it } from 'bun:test';
+-import type { Logger } from '#bff/platform/logging';
+ import { startPeriodicJob } from '#bff/platform/periodic-job';
+-import { runWithoutLock, silentLogger } from '#bff/platform/testing';
++import { recordingLogger, runWithoutLock, silentLogger } from '#bff/platform/testing';
+ 
+ const INTERVAL = 60_000;
+ 
+-function recordingLogger() {
+-  const lines: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+-  const logger: Logger = {
+-    info: (message, fields) => lines.push({ level: 'info', message, fields }),
+-    warn: (message, fields) => lines.push({ level: 'warn', message, fields }),
+-    error: (message, fields) => lines.push({ level: 'error', message, fields }),
+-  };
+-  return { logger, lines };
+-}
+-
+ function gate() {
+   let open = () => {};
+   const opened = new Promise<void>((resolve) => {
+diff --git a/apps/bff/src/platform/rate-limit/failover.test.ts b/apps/bff/src/platform/rate-limit/failover.test.ts
+index 28ee0e5..a2c5030 100644
+--- a/apps/bff/src/platform/rate-limit/failover.test.ts
++++ b/apps/bff/src/platform/rate-limit/failover.test.ts
+@@ -3,6 +3,7 @@ import { createRateLimiters, throttleBackendErrorLog } from '#bff/platform/rate-
+ import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
+ import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import type { RateLimiter } from '#bff/platform/rate-limit/ports';
++import { recordingLogger } from '#bff/platform/testing';
+ 
+ const brokenRedis: RateLimiter = {
+   hit: async () => {
+@@ -65,9 +66,9 @@ describe('FailoverRateLimiter — Redis 장애 처리', () => {
+ describe('throttleBackendErrorLog — 경고 로그 1분 1회', () => {
+   it('1분 안의 반복 오류는 한 번만 남기고, 건너뛴 횟수를 다음 로그에 싣는다', () => {
+     let now = 0;
+-    const logs: Array<{ event: string; fields: Record<string, unknown> | undefined }> = [];
++    const { lines, logger } = recordingLogger();
+     const onError = throttleBackendErrorLog({
+-      logger: { warn: (event, fields) => logs.push({ event, fields }) },
++      logger,
+       now: () => now,
+     });
+     onError(new Error('down'), 'open');
+@@ -75,24 +76,25 @@ describe('throttleBackendErrorLog — 경고 로그 1분 1회', () => {
+       now += 5_000;
+       onError(new Error('down'), 'open');
+     }
+-    expect(logs).toEqual([{ event: 'rate_limit_backend_error', fields: { fallback: 'open', message: 'down', suppressed: 0 } }]);
++    expect(lines).toEqual([{ level: 'warn', message: 'rate_limit_backend_error', fields: { fallback: 'open', message: 'down', suppressed: 0 } }]);
+     now = 60_000;
+     onError(new Error('down'), 'memory');
+-    expect(logs).toHaveLength(2);
+-    expect(logs[1]).toEqual({
+-      event: 'rate_limit_backend_error',
++    expect(lines).toHaveLength(2);
++    expect(lines[1]).toEqual({
++      level: 'warn',
++      message: 'rate_limit_backend_error',
+       fields: { fallback: 'memory', message: 'down', suppressed: 10 },
+     });
+   });
+ 
+   it('memory·open 두 리미터는 경고 창 하나를 같이 쓴다 — 원인이 같은 Redis라 1분에 한 줄', async () => {
+-    const logs: Array<{ event: string; fields: Record<string, unknown> | undefined }> = [];
++    const { lines, logger } = recordingLogger();
+     const down = { send: () => Promise.reject(new Error('ECONNREFUSED')) };
+-    const { limiters } = createRateLimiters({ redis: down, logger: { warn: (event, fields) => logs.push({ event, fields }) } });
++    const { limiters } = createRateLimiters({ redis: down, logger });
+     expect((await limiters.memory.hit('loginIp:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+     expect((await limiters.open.hit('trpcAnon:3.3.3.3', 5, 60_000)).allowed).toBe(true);
+-    expect(logs).toEqual([
+-      { event: 'rate_limit_backend_error', fields: { fallback: 'memory', message: 'ECONNREFUSED', suppressed: 0 } },
++    expect(lines).toEqual([
++      { level: 'warn', message: 'rate_limit_backend_error', fields: { fallback: 'memory', message: 'ECONNREFUSED', suppressed: 0 } },
+     ]);
+   });
+ });
+diff --git a/apps/bff/src/platform/security-events.test.ts b/apps/bff/src/platform/security-events.test.ts
+index 5927fe6..2aeb6e2 100644
+--- a/apps/bff/src/platform/security-events.test.ts
++++ b/apps/bff/src/platform/security-events.test.ts
+@@ -3,13 +3,15 @@ import { REQUEST_ID_HEADER } from '@tooday/shared';
+ import { Hono } from 'hono';
+ import type { RequestIdVariables } from '#bff/platform/logging';
+ import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
++import { recordingLogger } from '#bff/platform/testing';
+ 
+ describe('logSecurityEvent', () => {
+   it('이벤트 이름을 message로, category: security를 붙여 warn으로 남긴다', () => {
+-    const lines: Array<[string, Record<string, unknown> | undefined]> = [];
+-    const log = { info: () => {}, warn: (m: string, f?: Record<string, unknown>) => lines.push([m, f]), error: () => {} };
+-    logSecurityEvent(log, 'auth_login_failed', { ip: '1.1.1.1', emailHash: 'h', userId: undefined });
+-    expect(lines).toEqual([['auth_login_failed', { category: 'security', ip: '1.1.1.1', emailHash: 'h' }]]);
++    const { lines, logger } = recordingLogger();
++    logSecurityEvent(logger, 'auth_login_failed', { ip: '1.1.1.1', emailHash: 'h', userId: undefined });
++    expect(lines).toEqual([
++      { level: 'warn', message: 'auth_login_failed', fields: { category: 'security', ip: '1.1.1.1', emailHash: 'h' } },
++    ]);
+   });
+ });
+ 
+diff --git a/apps/bff/src/platform/testing.ts b/apps/bff/src/platform/testing.ts
+index 252f234..bef5462 100644
+--- a/apps/bff/src/platform/testing.ts
++++ b/apps/bff/src/platform/testing.ts
+@@ -1,9 +1,17 @@
+-import type { Logger } from '#bff/platform/logging';
++import type { LogLevel } from '@tooday/shared';
++import type { LogFields, Logger } from '#bff/platform/logging';
+ import type { JobRunner } from '#bff/platform/periodic-job';
+ 
+ /** 아무것도 찍지 않는 로거 — 로그를 보지 않는 테스트가 필수 logger 인자에 넘긴다. */
+ export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+ 
++export function recordingLogger() {
++  const lines: { level: LogLevel; message: string; fields?: LogFields }[] = [];
++  const record = (level: LogLevel) => (message: string, fields?: LogFields) => void lines.push({ level, message, fields });
++  const logger: Logger = { info: record('info'), warn: record('warn'), error: record('error') };
++  return { lines, logger };
++}
++
+ export function runWithoutLock<T>(tool: T): JobRunner<T> {
+   return (_name, work) => work(tool);
+ }

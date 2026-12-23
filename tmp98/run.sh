@@ -34,5 +34,10 @@ new294) git apply tmp98/T294.diff || exit 1
   bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -40; bun run lint:deps 2>&1 | grep -E "✘|error"
   scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
   python3 tmp98/mut294.py new ;;
+main295) python3 tmp98/mut295.py main ;;
+new295) git apply tmp98/T295.diff || exit 1
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx biome check apps packages scripts 2>&1 | tail -60; bun run lint:deps 2>&1 | grep -E "✘|error"
+  scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30
+  python3 tmp98/mut295.py new ;;
 esac
 exit 0
