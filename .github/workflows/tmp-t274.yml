@@ -23,28 +23,10 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: node_modules/.bin/biome check .
-      - run: bun run typecheck
-      - run: cd apps/web && node_modules/.bin/vitest run
-        if: always()
-      - run: grep -rn -B3 -A6 'unloadSubset' $(find node_modules/.bun -path '*@tanstack/db/src/collection/*' -name '*.ts' | sort -u) | cut -c1-240 | head -150 || true
-      - name: New rule tests on the old code
-        if: always()
-        run: |
-          git show 5a79d26:apps/web/src/entities/task/server-cache.ts > apps/web/src/entities/task/server-cache.ts
-          cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts
-  mutations:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
       - run: |
-          cp tmp-t274/compare.test.ts.txt apps/web/src/entities/task/compare.test.ts
-          git show 5a79d26:apps/web/src/entities/task/server-cache.ts > apps/web/src/entities/task/old-server-cache.ts
-      - run: python3 tmp-t274/mutate.py
+          cp tmp-t274/debug.test.ts.txt apps/web/src/entities/task/debug.test.ts
+          cd apps/web && node_modules/.bin/vitest run --reporter=verbose src/entities/task/debug.test.ts || true
+      - run: |
+          f=$(find -L node_modules -path '*@tanstack/db/src/collection/state.ts' 2>/dev/null | head -1); echo "$f"; d=$(dirname "$f")
+          grep -rn "unloadSubset" "$d/.." | cut -c1-220
+          cat "$d/sync.ts" | sed -n 1,420p

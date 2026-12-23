@@ -1,0 +1,210 @@
+import { inspect } from 'node:util';
+import { createLiveQueryCollection } from '@tanstack/react-db';
+import { focusManager, onlineManager, QueryObserver } from '@tanstack/react-query';
+import {
+  type Project,
+  SYNC_CHANGES_LIMIT_MAX,
+  type SyncChangesResponse,
+  type Task,
+  type TaskChange,
+  type TaskRangeResponse,
+  type TaskScope,
+} from '@tooday/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import { taskQuery } from '@/entities/task/queries';
+import { matchesScope } from '@/entities/task/scope';
+import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
+
+const task: Task = {
+  id: 't1',
+  projectId: 'p1',
+  title: '회의',
+  date: '2026-09-16',
+  startAt: '09:00',
+  durationMin: 30,
+  status: 'todo',
+  version: 1,
+};
+const project: Project = { id: 'p1', name: '앱', color: 'blue' };
+const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies TaskScope;
+const seed: TaskHydration = {
+  userId: 'u1',
+  cursor: 10,
+  tasks: [task],
+  projects: [project],
+  scopes: [{ kind: 'projects' }, week],
+};
+const resources: TaskServerCache[] = [];
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+function server(initialCursor = 1) {
+  let cursor = initialCursor;
+  const rows = new Map<string, TaskChange>([[task.id, { ...task, syncSeq: cursor, deleted: false }]]);
+  const close = vi.fn();
+  const transport: TaskTransport = {
+    snapshot: vi.fn(async (scope) => ({
+      tasks: [...rows.values()]
+        .filter((row) => !row.deleted && matchesScope(row, scope))
+        .map(({ syncSeq: _s, deleted: _d, ...row }) => row),
+      projects: [project],
+      cursor,
+    })),
+    changes: vi.fn(async ({ cursor: since }) => ({
+      tasks: [...rows.values()].filter((row) => row.syncSeq > since),
+      projects: [],
+      cursor,
+      hasMore: false,
+    })),
+    update: vi.fn(async ({ id, patch }) => {
+      const row = rows.get(id);
+      if (!row) throw new Error('not found');
+      const updated = { ...row, ...patch, version: row.version + 1, syncSeq: ++cursor };
+      rows.set(id, updated);
+      const { syncSeq: _s, deleted: _d, ...value } = updated;
+      return { task: value };
+    }),
+    create: vi.fn(async (input) => ({ task: { ...task, ...input, id: 'new' } })),
+    createProject: vi.fn(async (input) => ({ project: { ...input, id: 'new-project' }, syncSeq: ++cursor })),
+    remove: vi.fn(async (id) => {
+      const row = rows.get(id);
+      if (row) rows.set(id, { ...row, deleted: true, version: row.version + 1, syncSeq: ++cursor });
+      return { id };
+    }),
+    subscribe: vi.fn(() => close),
+    summaries: vi.fn(async () => ({ projects: [] })),
+    insights: vi.fn(async () => EMPTY_INSIGHTS),
+  };
+  return {
+    transport,
+    close,
+    rows,
+    change(patch: Partial<Task>, deleted = false) {
+      const row = rows.get(task.id);
+      if (!row) throw new Error('missing fixture');
+      rows.set(task.id, { ...row, ...patch, deleted, version: row.version + 1, syncSeq: ++cursor });
+    },
+  };
+}
+function pageOneSeqAtATime(remote: ReturnType<typeof server>) {
+  vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
+    const rest = [...remote.rows.values()].filter((row) => row.syncSeq > since).sort((a, b) => a.syncSeq - b.syncSeq);
+    const page = rest.slice(0, 1);
+    return { tasks: page, projects: [], cursor: page[0]?.syncSeq ?? since, hasMore: rest.length > 1 };
+  });
+}
+function make(transport: TaskTransport, options: Parameters<typeof createTaskServerCache>[2] = {}) {
+  const data = createTaskServerCache('u1', transport, { realtime: false, ...options });
+  resources.push(data);
+  return data;
+}
+async function closeSources(data: TaskServerCache) {
+  await Promise.all([data.taskView(week).cleanup(), data.projectView().cleanup()]);
+  await Promise.all([data.tasks.cleanup(), data.projects.cleanup()]);
+}
+
+afterEach(async () => {
+  await Promise.all(resources.splice(0).map((data) => data.dispose()));
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('debug', () => {
+  it('넣는 사이에 버려졌다 다시 잡힌 범위도 다시 맞춰, 서버에서 지워진 업무를 남기지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const gone: Task = { ...task, id: 't2' };
+    remote.rows.set(gone.id, { ...gone, syncSeq: 1, deleted: false });
+    const data = make(remote.transport, { gcTime: 100 });
+    const keep = data.projects.subscribeChanges(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D1', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    const first = deferred<TaskRangeResponse>();
+    const saved = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
+    vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
+
+    const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D2', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D3', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    first.resolve({ tasks: [task, gone], projects: [project], cursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D4', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    await left.cleanup();
+    console.log('D5', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    await vi.advanceTimersByTimeAsync(100);
+    console.log('D6', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+
+    remote.rows.delete(gone.id);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = data.pull();
+    console.log('D7', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D8', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    saved.resolve({ task: { ...task, status: 'done', version: 2 } });
+    await Promise.all([action, pulling, back.preload()]);
+    console.log('D9', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    console.log('END', JSON.stringify(back.toArray)); expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
+    await back.cleanup();
+    console.log('D10', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    keep.unsubscribe();
+  });
+
+  it('변형 넣는 사이에 버려졌다 다시 잡힌 범위도 다시 맞춰, 서버에서 지워진 업무를 남기지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const gone: Task = { ...task, id: 't2' };
+    remote.rows.set(gone.id, { ...gone, syncSeq: 1, deleted: false });
+    const data = make(remote.transport, { gcTime: 100 });
+    const keep = data.projects.subscribeChanges(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D1', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    const first = deferred<TaskRangeResponse>();
+    const saved = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
+    vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
+
+    const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D2', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D3', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    first.resolve({ tasks: [task, gone], projects: [project], cursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D4', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    await left.cleanup();
+    console.log('D5', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    await vi.advanceTimersByTimeAsync(100);
+    console.log('D6', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+
+    remote.rows.delete(gone.id); console.log('variant');
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = data.pull();
+    console.log('D7', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    await vi.advanceTimersByTimeAsync(0);
+    const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    console.log('D8', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    saved.resolve({ task: { ...task, status: 'done', version: 2 } });
+    await Promise.all([action, pulling, back.preload()]);
+    console.log('D9', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    console.log('END', JSON.stringify(back.toArray)); expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
+    await back.cleanup();
+    console.log('D10', JSON.stringify([vi.mocked(remote.transport.snapshot).mock.calls.map(([x]) => x.kind), vi.mocked(remote.transport.changes).mock.calls.length, vi.mocked(remote.transport.update).mock.calls.length, [...data.tasks.keys()], data.dehydrate().scopes, data.dehydrate().cursor]));
+    keep.unsubscribe();
+  });
+
+});
