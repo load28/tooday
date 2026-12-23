@@ -134,7 +134,7 @@ export function SignupScreen() {
                 type="password"
                 name="password"
                 autoComplete="new-password"
-                placeholder={t.auth.signup.passwordPlaceholder}
+                placeholder={t.auth.signup.passwordPlaceholder({ min: MIN_PASSWORD_LENGTH })}
                 value={field.state.value}
                 onBlur={field.handleBlur}
                 onChange={(event) => field.handleChange(event.currentTarget.value)}

@@ -152,7 +152,7 @@ export interface MessageSchema {
     signup: {
       title: Msg;
       subtitle: Msg;
-      passwordPlaceholder: Msg;
+      passwordPlaceholder: Msg<'min'>;
       submit: Msg;
       hasAccount: Msg;
       loginLink: Msg;

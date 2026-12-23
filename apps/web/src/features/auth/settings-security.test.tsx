@@ -255,9 +255,13 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(screen.queryByText(tooShort)).toBeNull();
   });
 
-  it('계정 삭제: 입력하면 오류가 사라지고, 취소하고 다시 열면 경고 단계부터 비어 있다', async () => {
+  it('계정 삭제: 제출하기 전에는 오류가 없고, 입력하면 오류가 사라지며, 취소하고 다시 열면 경고 단계부터 비어 있다', async () => {
     const { transport } = renderSecurity();
     await openDelete();
+    await type(copy.currentPassword, 'x');
+    await type(copy.currentPassword, '');
+    fireEvent.blur(input(copy.currentPassword));
+    expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
     await click(copy.deleteAccount.confirm);
     expect(await screen.findByText(copy.deleteAccount.passwordRequired)).toBeTruthy();
     await type(copy.currentPassword, 'x');
@@ -323,7 +327,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await waitFor(() => expect(changePassword).toHaveBeenCalledTimes(2));
   });
 
-  it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫힌다', async () => {
+  it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
     const { settle, wait } = pendingUntil();
     const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
     await openDelete();
@@ -335,6 +339,23 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     settle();
     await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(input(copy.currentPassword).value).toBe('');
+    expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull();
+  });
+
+  it('두 폼 모두 브라우저의 기본 제출을 막아 비밀번호를 주소에 싣지 않는다', async () => {
+    const submit = (label: string) => fireEvent.submit(input(label).form as HTMLFormElement);
+    renderSecurity();
+    await click(copy.changePassword.action);
+    await screen.findByLabelText(copy.newPassword);
+    expect(submit(copy.newPassword)).toBe(false);
+    await click(copy.cancel);
+    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await openDelete();
+    await screen.findByLabelText(copy.currentPassword);
+    expect(submit(copy.currentPassword)).toBe(false);
   });
 });
 
