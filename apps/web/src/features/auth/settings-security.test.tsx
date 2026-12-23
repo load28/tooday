@@ -210,7 +210,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect([input(copy.currentPassword).value, input(copy.newPassword).value]).toEqual(['', '']);
   });
 
-  it('비밀번호 변경: 누른 직후의 두 번째 제출과 취소는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+  it('비밀번호 변경: 누른 직후의 두 번째 제출, 취소, Escape는 요청을 늘리거나 시트를 닫지 않는다', async () => {
     const { wait } = pendingUntil();
     renderSecurity({ changePassword: wait });
     await click(copy.changePassword.action);
@@ -221,6 +221,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     fireEvent.click(submit);
     fireEvent.click(submit);
     fireEvent.click(cancel);
+    fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
     await waitFor(() => expect(wait).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
     expect(wait).toHaveBeenCalledTimes(1);
@@ -288,7 +289,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(screen.queryByText(copy.error.invalidPassword)).toBeNull();
   });
 
-  it('계정 삭제: 누른 직후의 두 번째 제출과 취소는 요청을 늘리거나 시트를 닫지 않는다', async () => {
+  it('계정 삭제: 누른 직후의 두 번째 제출, 취소, Escape는 요청을 늘리거나 시트를 닫지 않는다', async () => {
     const { wait } = pendingUntil();
     renderSecurity({ deleteAccount: wait });
     await openDelete();
@@ -298,6 +299,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     fireEvent.click(cancel);
+    fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
     await waitFor(() => expect(wait).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
     expect(wait).toHaveBeenCalledTimes(1);

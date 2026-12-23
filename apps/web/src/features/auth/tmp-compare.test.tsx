@@ -220,6 +220,7 @@ afterEach(() => {
 it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요청을 낸다', async () => {
   const different: string[] = [];
   const requests: string[] = [];
+  const earlyKinds: Record<string, number> = {};
   const kinds: Record<string, number> = {};
   let screens = 0;
   let earlyScreens = 0;
@@ -230,6 +231,13 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
     screens += a.length;
     lateLoading += ea.filter((x, i) => x !== eb[i]).length;
     earlyScreens += ea.length;
+    ea.forEach((x, i) => {
+      const y = eb[i] ?? '';
+      if (x === y) return;
+      const show = (z: string) => (z.includes('data-loading') ? 'loading' : z.includes('role=alert') ? 'alert' : 'idle');
+      const key = `${steps[i]?.kind}: old ${show(x)} / new ${show(y)}`;
+      earlyKinds[key] = (earlyKinds[key] ?? 0) + 1;
+    });
     const at = a.findIndex((x, i) => x !== b[i]);
     if (at >= 0) {
       const [x, y] = [a[at]!.split('\n'), (b[at] ?? '').split('\n')];
@@ -240,7 +248,7 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
       different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}${s.quick ? '!' : ''}`).join(' > ')}`);
     }
   }
-  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
+  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nEARLY ${JSON.stringify(earlyKinds)}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
   if (!env.CMP_AFTER_LEAVE && !env.CMP_RESUBMIT_QUICK) expect(different.length).toBe(0);
 }, 170_000);
 
