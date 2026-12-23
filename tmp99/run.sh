@@ -41,6 +41,11 @@ slow) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || 
   echo ======; awk '/^\(pass\).*서버는 쿠키를.*projects/{p=1} p' /tmp/slow.log | grep -E "^\(|EVAL|\"request\"|error|warn" | sed -E 's/"instance":"[^"]*",//; s/"requestId":"[^"]*",//' | cut -c1-230 | head -90 ;;
 draftmain) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; build main; round main app.tooday.test api.tooday.test ;;
 draftnew) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new app.tooday.test api.tooday.test ;;
+slowreads) [ "${2:-}" ] && git apply $2; cp tmp99/slowreads.ts apps/web/tmp-reads.ts
+  sed -i "s/    projects: protectedProcedure.query(async ({ ctx }): Promise<ProjectListResponse> => {/&\n      await Bun.sleep(Number(process.env.SLOW));/; s/query(async ({ ctx, input }): Promise<TaskInsightsResponse> => {/&\n      await Bun.sleep(Number(process.env.SLOW));/" apps/bff/src/modules/task/router.ts; git diff --stat apps/bff
+  for SLOW in 300 1000; do export SLOW; (cd apps/bff && NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL exec bun src/index.ts > /tmp/bff.log 2>&1) & p=$!
+  for i in $(seq 60); do curl -sf localhost:3002/ready >/dev/null && break; sleep 0.5; done
+  (cd apps/web && timeout 150 bun tmp-reads.ts 2>&1 | tail -8); kill $p; sleep 2; done ;;
 mut298a) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 0 3 ;;
 mut298b) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 1 3 ;;
 mut298c) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 2 3 ;;
