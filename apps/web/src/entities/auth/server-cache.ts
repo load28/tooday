@@ -101,6 +101,7 @@ export function createAuthServerCache(transport: AuthTransport) {
   }
   return {
     sessionView,
+    hasUser: () => userId !== undefined,
     async resolveUser() {
       const rows = await queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
       await sessionView().preload();
