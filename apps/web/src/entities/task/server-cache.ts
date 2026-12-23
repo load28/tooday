@@ -198,6 +198,8 @@ export function createTaskServerCache(
       snapshots.push(await fetchSnapshot(scope));
     }
     resyncs += 1;
+    // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
+    scopes.readPendingAgain();
     await applySnapshots(snapshots, heldIn(asked));
     aggregates.invalidate();
     return Math.min(...snapshots.map((snapshot) => snapshot.cursor));

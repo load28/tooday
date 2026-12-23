@@ -18,7 +18,7 @@ const OUT = '2026-08-01';
 const FAR = '2026-10-10';
 const base: Task = { id: 't1', projectId: 'p1', title: 'x', date: IN, startAt: '09:00', durationMin: 30, status: 'todo', version: 1 };
 type Call = { kind: 'read' | 'save'; work: () => unknown; settle: (ok: unknown) => void; fail: (e: unknown) => void; served?: { value: unknown } | { error: unknown } };
-const ALL = ['open', 'move1', 'far1', 'del1', 'move2', 'away2', 'del2', 'known1', 'known2', 'make', 'rm1', 'serveR', 'answerR', 'failR', 'serveR2', 'answerR2', 'failR2', 'serveS', 'answerS', 'failS', 'pull', 'prune'] as const;
+const ALL = ['open', 'move1', 'far1', 'del1', 'move2', 'away2', 'del2', 'known1', 'known2', 'out1', 'make', 'rm1', 'serveR', 'answerR', 'failR', 'serveR2', 'answerR2', 'failR2', 'serveS', 'answerS', 'failS', 'pull', 'prune'] as const;
 type Op = (typeof ALL)[number];
 const OPS: readonly Op[] = process.env.OPS ? (process.env.OPS.split(',') as Op[]) : ALL;
 type Start = 'plain' | 'missed' | 'ssr';
@@ -123,6 +123,7 @@ async function walk(start: Start, path: readonly Op[], trace = false, skip = fal
     away2: () => alive('t2') && rows.get('t2')?.task.projectId === 'p1' && !!write('t2', { projectId: 'p2' }),
     del2: () => alive('t2') && !!write('t2', {}, true),
     known1: () => { if (used.has('known1') && !skip) return false; act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done', task: known[0] as Task })); return true; },
+    out1: () => { if (used.has('out1') || !data.tasks.has('t1')) return false; act('t1', data.commands.moveTaskToDate({ taskId: 't1', date: OUT })); return true; },
     known2: () => { if (used.has('known2') && !skip) return false; act('t2', data.commands.moveTaskToDate({ taskId: 't2', date: IN, task: known[1] as Task })); return true; },
     make: () => { if (used.has('make')) return false; act('t3', data.commands.createTask({ id: 't3', title: 'n', projectId: 'p1', date: IN, startAt: '10:00', durationMin: 30 })); return true; },
     rm1: () => { if (used.has('rm1') || !data.tasks.has('t1')) return false; act('t1', data.commands.deleteTask({ taskId: 't1' })); return true; },

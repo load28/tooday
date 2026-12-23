@@ -5,6 +5,7 @@ interface HeldScope {
   scope: TaskScope;
   refs: number;
   loaded: boolean;
+  outdated: boolean;
   pending?: Promise<void>;
   expiry?: ReturnType<typeof setTimeout>;
 }
@@ -32,7 +33,7 @@ export function createHeldScopes<Answer>(
 
   function entryFor(scope: TaskScope): HeldScope {
     const key = scopeKey(scope);
-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false };
+    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
     held.set(key, entry);
     return entry;
   }
@@ -52,9 +53,12 @@ export function createHeldScopes<Answer>(
   }
 
   async function read(entry: HeldScope): Promise<void> {
-    const snapshot = await fetch(entry.scope);
-    if (!isHeld(entry)) return;
-    await install(snapshot);
+    do {
+      entry.outdated = false;
+      const snapshot = await fetch(entry.scope);
+      if (!isHeld(entry)) return;
+      await install(snapshot);
+    } while (entry.outdated);
     markLoaded(entry.scope);
   }
 
@@ -86,6 +90,9 @@ export function createHeldScopes<Answer>(
           expireLater(entry);
         },
       };
+    },
+    readPendingAgain(): void {
+      for (const entry of held.values()) if (entry.pending) entry.outdated = true;
     },
     clear(): void {
       for (const entry of held.values()) clearTimeout(entry.expiry);

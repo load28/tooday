@@ -2257,6 +2257,24 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     expect(data.taskView(board).size).toBe(0);
   });
 
+  it('받는 사이에 다시 맞춘 범위는 한 번 더 물어, 그 범위로 옮긴 뒤 지워진 업무를 남기지 않는다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
+    const opening = data.preload(board);
+    await data.commands.moveTaskToDate({ taskId: task.id, date: '2026-08-01' });
+    remote.rows.delete(task.id);
+    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
+    vi.mocked(remote.transport.snapshot).mockResolvedValue(answer);
+    await data.pull();
+    late.resolve(answer);
+    await opening;
+    expect(data.taskView(board).size).toBe(0);
+  });
+
   it('묻는 사이에 다른 범위로도 받은 업무는, 답에 없어도 델타가 올 때까지 그 범위에 남긴다', async () => {
     const remote = server();
     const data = make(remote.transport);
