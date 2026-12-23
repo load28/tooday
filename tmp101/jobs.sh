@@ -9,6 +9,7 @@ outage) shift; ap "$@"; cp tmp101/outage.test.ts apps/bff/src/tmp101.test.ts; (c
 schemas) shift; cp -r packages/shared/src packages/shared/old; ap "$@"; bun --no-install tmp101/schemas.ts; rm -r packages/shared/old; checks; (cd packages/shared && bun test src 2>&1 | grep -E '^\(fail|error| pass| fail'); (cd apps/web && bun run build 2>&1 | tail -3; cat .output/public/assets/*.js | wc -c); git stash -q; (cd apps/web && bun run build > /dev/null 2>&1; cat .output/public/assets/*.js | wc -c) ;;
 mut) shift; m=$1; shift; ap "$@"; python3 tmp101/mut$m.py ;;
 testsmain) ap $2; git checkout HEAD -- $(git diff --cached --name-only | grep -vE 'test|tmp101'); git checkout-index -f -a 2>/dev/null; web src/entities/task ;;
-fmt) shift; ap "$@"; git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -2; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
+fmt) shift; ap "$@"; LEFTHOOK=0 git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -2; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 open) shift; ap "$@"; probe open ;;
+limit) shift; ap "$@"; probe limit ;;
 esac

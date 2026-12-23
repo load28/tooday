@@ -19,7 +19,7 @@ M=[
 ]
 T='src/session-store-outage.test.ts src/auth-abuse.test.ts src/app.test.ts src/account-mismatch.test.ts src/app.security.test.ts src/trpc'
 def run(name):
-    o=subprocess.run(f'cd apps/bff && bun test {T} 2>&1',shell=True,capture_output=True,text=True).stdout
+    o=subprocess.run(f'cd apps/bff && bun test {T} 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
     f=[l for l in o.splitlines() if l.startswith('(fail)')]
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {f[0][:140] if f else re.findall(r"[0-9]+ pass",o)}',flush=True)
 run('기준')

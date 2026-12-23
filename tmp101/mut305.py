@@ -21,7 +21,7 @@ M=[
 ('고친 행을 기억 안 함','synced-rows.ts',"    present.set(row.id, row);\n","    if (!present.has(row.id)) present.set(row.id, row);\n"),
 ]
 def run(name):
-    o=subprocess.run('cd apps/web && timeout 120 bunx --no-install vitest run src/entities/task src/features/insights 2>&1',shell=True,capture_output=True,text=True).stdout
+    o=subprocess.run('cd apps/web && timeout 120 bunx --no-install vitest run src/entities/task src/features/insights 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
     f=sorted({re.sub(r'\x1b\[[0-9;]*m','',l).strip()[:170] for l in o.splitlines() if 'FAIL' in l})
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {f[0] if f else re.findall(r"[0-9]+ passed",o)[-1:]}',flush=True)
 if __name__=='__main__':
