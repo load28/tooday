@@ -15,6 +15,9 @@ case "$1" in
   oldold) cp $E/old-server-cache.ts $E/server-cache.ts; many oldold 300 40 60 7; many oldoldrace 1500 40 6 5003
     (cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts 2>&1 | tail -8) ;;
   mutations) rm $E/cmp.test.ts; python3 tmp-t274r/mutate.py ;;
+  end) cp tmp-t274r/end.test.tsx.txt $E/probe.test.tsx; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.tsx 2>&1 | grep -E 'END|   옛|   새|AssertionError|Tests' | cut -c1-500) ;;
+  oldtests) cp $E/old-server-cache.ts $E/server-cache.ts; (cd apps/web && node_modules/.bin/vitest run src/entities/task/server-cache.test.ts 2>&1 | tail -6) ;;
+  mut) rm $E/cmp.test.ts; export ONLY='R1|비우지 않음|시안|받는 중인 범위는 다시|타이머만|덮지 않음|읽기 순서 밖|다시 잡힌 항목|넣은 뒤 버려'; python3 tmp-t274r/mutate.py ;;
   dispose) cp tmp-t274r/dispose.test.ts.txt $E/probe.test.ts; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.ts 2>&1 | grep -E 'DISPOSE|Tests' | cut -c1-400)
     bash tmp-t274r/fix.sh; echo FIXED; (cd apps/web && node_modules/.bin/vitest run src/entities/task/probe.test.ts 2>&1 | grep -E 'DISPOSE|Tests' | cut -c1-400) ;;
   shift) bash tmp-t274r/fix.sh; many fixedrace 1500 40 6 5003; git checkout $E/server-cache.ts; cp $E/old-server-cache.ts $E/server-cache.ts

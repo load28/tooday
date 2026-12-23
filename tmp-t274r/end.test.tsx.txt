@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { useLiveSuspenseQuery } from '@tanstack/react-db';
+import { render } from '@testing-library/react';
+import { Suspense } from 'react';
+import { afterAll, expect, it } from 'vitest';
+import { createTaskServerCache as createOld } from '@/entities/task/old-server-cache';
+import { createTaskServerCache as createNew } from '@/entities/task/server-cache';
+
+const task = { id: 't1', projectId: 'p1', title: '회의', date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo' as const, version: 1 };
+const project = { id: 'p1', name: 'p', color: 'blue' as const };
+const scope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
+const board = { kind: 'project', projectId: 'p1' } as const;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let screens = 0; let events = 0; let total = 0;
+async function play(create: typeof createNew, acts: number, loading: string, abortable: boolean, strayMs: number) {
+  const requests: string[] = [];
+  const hang = (name: string, signal: AbortSignal) => { requests.push(name); return new Promise<never>((_r, no) => { if (abortable) signal.addEventListener('abort', () => no(new DOMException('끊음', 'AbortError'))); }); };
+  let hold = true;
+  const transport = {
+    snapshot: async (s: { kind: string }, signal: AbortSignal) => { if (hold && s.kind === loading) return hang(`받기 ${s.kind}`, signal); requests.push(`받음 ${s.kind}`); return { tasks: [task], projects: [project], cursor: 1 }; },
+    changes: async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }),
+    update: (_: unknown, signal: AbortSignal) => hang('저장', signal), create: hang, remove: hang, createProject: hang,
+    subscribe: () => () => {}, summaries: async () => ({ projects: [] }), insights: async () => { throw new Error('x'); },
+  } as never;
+  const data = create('u1', transport, { initial: { userId: 'u1', cursor: 1, tasks: [task], projects: loading === 'projects' ? [] : [project], scopes: [scope] } });
+  const screenTexts: string[] = []; const rowEvents: string[] = [];
+  function View({ from }: { from: typeof data }) {
+    const { data: rows } = useLiveSuspenseQuery(from.taskView(scope));
+    return <p>{rows.map((r) => `${r.title}:${r.status}`).join() || '없음'}</p>;
+  }
+  const ui = (from: typeof data) => <Suspense fallback={<p>불러오는 중</p>}><View from={from} /></Suspense>;
+  const { container, unmount, rerender } = render(ui(data));
+  const note = () => { const t = container.textContent ?? ''; if (screenTexts.at(-1) !== t) screenTexts.push(t); };
+  note(); new MutationObserver(note).observe(container, { childList: true, subtree: true, characterData: true });
+  await wait(5);
+  data.taskView(scope).subscribeChanges((c) => rowEvents.push(c.map((x) => `${x.type} ${x.value.status}`).join()));
+  for (let i = 0; i < acts; i++) void data.commands.setTaskStatus({ taskId: 't1', status: i % 2 ? 'todo' : 'done' }).catch(() => {});
+  if (loading === 'project') void data.taskView(board).preload().catch(() => {});
+  await wait(5 + strayMs); rowEvents.length = 0;
+  await data.dispose(); await wait(10);
+  hold = false; screenTexts.push('|다음 세션|');
+  const next = create('u1', transport, {});
+  await next.preload(scope); rerender(ui(next)); await wait(10); note();
+  const after = JSON.stringify([next.dehydrate().tasks, next.dehydrate().scopes, next.dehydrate().cursor]);
+  unmount(); await next.dispose();
+  return { screen: screenTexts.join(' > '), rows: rowEvents.join(' / '), after, requests: requests.join() };
+}
+for (const acts of [0, 1, 2, 3]) for (const loading of ['없음', 'project', 'projects']) for (const abortable of [true, false]) for (const again of [0, 1])
+  it(`${acts} ${loading} ${abortable} ${again}`, async () => {
+    const [o, n] = again ? [await play(createOld as never, acts, loading, abortable, 0), await play(createNew, acts, loading, abortable, 0)] : (await (async () => { const n = await play(createNew, acts, loading, abortable, 0); return [await play(createOld as never, acts, loading, abortable, 0), n]; })());
+    total++; if (o!.screen !== n!.screen) screens++; if (o!.rows !== n!.rows) events++;
+    if (o!.screen !== n!.screen || o!.rows !== n!.rows) console.log(`END 액션${acts} 받는중=${loading} 끊김=${abortable}\n   옛 ${o!.screen} :: ${o!.rows}\n   새 ${n!.screen} :: ${n!.rows}`);
+    if (acts === 1 && !again && abortable) console.log(`END 보기 ${loading}: ${n!.screen} :: ${n!.rows}`);
+    expect(n!.after).toBe(o!.after); expect(n!.requests).toBe(o!.requests);
+  });
+afterAll(() => console.log(`END 합 ${total}, 화면 다름 ${screens}, 행 변경 다름 ${events}`));

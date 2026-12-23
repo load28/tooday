@@ -4,6 +4,9 @@ F = 'apps/web/src/entities/task/held-scopes.ts'
 C = 'apps/web/src/entities/task/server-cache.ts'
 MARK = "      await install(snapshot);\n      markLoaded(entry.scope);"
 M = [
+ ('R1 되돌림', C, "      await db.cleanup();\n      scopes.clear();", "      scopes.clear();\n      await db.cleanup();"),
+ ('세션 끝에서 비우지 않음', C, "      await db.cleanup();\n      scopes.clear();", "      await db.cleanup();"),
+ ('시안의 표시 규칙', F, "      markLoaded(entry.scope);\n", "      entry.loaded = true;\n"),
  ('[절반] 다시 잡힌 항목이 받는 중이면 표시하지 않음', F, "    if (entry) entry.loaded = true;\n  }", "    if (entry && entry.refs > 0) entry.loaded = true;\n  }"),
  ('[절반] 넣은 뒤 버려졌으면 표시하지 않음', F, MARK, "      await install(snapshot);\n      if (isHeld(entry)) markLoaded(entry.scope);"),
  ('[절반] 다 받은 범위만 놓을 때 버리기를 건다', F, "          entry.refs--;\n          expireLater(entry);", "          entry.refs--;\n          if (entry.loaded) expireLater(entry);"),
@@ -29,7 +32,6 @@ M = [
  ('커서를 정하기 전에 SSE를 이음', C, "    cursor ??= snapshot.cursor;\n    connect();", "    connect();\n    cursor ??= snapshot.cursor;"),
  ('범위에 기본 gcTime을 넘김', C, "{ gcTime, signal: abort.signal, read, fetch", "{ gcTime: TASK_GC_MS, signal: abort.signal, read, fetch"),
  ('세션 신호를 넘기지 않음', C, "signal: abort.signal, read, fetch", "signal: new AbortController().signal, read, fetch"),
- ('세션 끝에서 원본을 정리한 뒤에 비움', C, "      scopes.clear();\n      await db.cleanup();", "      await db.cleanup();\n      scopes.clear();"),
  ('원본을 정리할 때 행보다 먼저 비움', C, "              taskRows.detach();\n              scopes.clear();", "              scopes.clear();\n              taskRows.detach();"),
  ('잡기 전에 표를 남기지 않음', C, "              holds.set(subset, hold);\n", ""),
 ]
