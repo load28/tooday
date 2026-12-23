@@ -33,7 +33,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
-      runJob: runWithoutLock,
+      runJob: runWithoutLock(undefined),
       work: async () => {
         runs += 1;
         await opened;
@@ -55,7 +55,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
-      runJob: runWithoutLock,
+      runJob: runWithoutLock(undefined),
       work: async () => {
         runs += 1;
         await opened;
@@ -80,7 +80,7 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
-      runJob: runWithoutLock,
+      runJob: runWithoutLock(undefined),
       work: async () => {
         runs += 1;
         const failure = failures.shift();
@@ -101,12 +101,36 @@ describe('startPeriodicJob', () => {
       intervalMs: INTERVAL,
       logger,
       failureEvent: 'job_failed',
-      runJob: runWithoutLock,
+      runJob: runWithoutLock(undefined),
       work: () => Promise.reject(Object.create(null)),
     });
     await expect(job.runNow()).resolves.toBeUndefined();
     job.stop();
     expect(lines).toEqual([{ level: 'error', message: 'job_failed', fields: { message: '[unprintable object]' } }]);
+  });
+
+  it('멈추면 돌던 실행의 래퍼에도 까닭과 함께 알린다 (T288)', async () => {
+    const { logger, lines } = recordingLogger();
+    const { opened, open } = gate();
+    const signals: AbortSignal[] = [];
+    const job = startPeriodicJob<void>({
+      name: 'job',
+      intervalMs: INTERVAL,
+      logger,
+      failureEvent: 'job_failed',
+      work: async () => {},
+      runJob: async (_name, _work, stopping) => {
+        signals.push(stopping);
+        await opened;
+        stopping.throwIfAborted();
+      },
+    });
+    const running = job.runNow();
+    expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+    job.stop();
+    open();
+    await running;
+    expect(lines).toEqual([{ level: 'error', message: 'job_failed', fields: { message: 'job stopped before it finished' } }]);
   });
 
   it('실행 래퍼에 작업 이름을 넘긴다', async () => {
@@ -120,7 +144,7 @@ describe('startPeriodicJob', () => {
       work: async () => {},
       runJob: async (name, work) => {
         names.push(name);
-        await work();
+        await work(undefined);
       },
     });
     await job.runNow();

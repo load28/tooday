@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
 import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
 import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+import type { ExpiredTokenCleaner } from '#bff/modules/auth/refresh-token-sweeper';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 export type RefreshTokenBackend = 'redis' | 'sql';
@@ -11,11 +12,11 @@ export interface RefreshTokenStoreBundle {
   store: RefreshTokenStore;
   backend: RefreshTokenBackend;
   /**
-   * 앱이 주기적으로 만료 토큰을 청소해야 하는가.
-   * Redis는 네이티브 TTL이 자동 evict하므로 false, DB 테이블은 조회에 안 걸리는
-   * 만료 행이 쌓이므로 true. 컴포지션 루트가 `!redisUrl` 부정 조건 대신 이 의도를 읽는다.
+   * 주기 청소가 쓸, 받은 연결 위의 저장소를 만든다. 청소가 필요 없으면 null.
+   * Redis는 네이티브 TTL이 자동 evict하므로 null, DB 테이블은 조회에 안 걸리는
+   * 만료 행이 쌓이므로 함수. 컴포지션 루트가 `!redisUrl` 부정 조건 대신 이 의도를 읽는다.
    */
-  needsExpirySweep: boolean;
+  expiredTokensOn: ((conn: Kysely<DatabaseSchema>) => ExpiredTokenCleaner) | null;
 }
 
 export interface CreateRefreshTokenStoreDeps {
@@ -43,12 +44,10 @@ export function createRefreshTokenStore({
     return {
       store: new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
       backend: 'redis',
-      needsExpirySweep: false,
+      expiredTokensOn: null,
     };
   }
-  return {
-    store: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
-    backend: 'sql',
-    needsExpirySweep: true,
-  };
+  const storeOn = (conn: Kysely<DatabaseSchema>) =>
+    new SqlRefreshTokenStore({ db: conn, idleTtlMs, absoluteTtlMs, reuseGraceMs });
+  return { store: storeOn(db), backend: 'sql', expiredTokensOn: storeOn };
 }
