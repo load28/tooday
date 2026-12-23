@@ -6,7 +6,7 @@ const sql = new pg.Client({ connectionString: DB }); await sql.connect();
 let proc, logs = '';
 async function boot() {
   logs = '';
-  proc = spawn('bun', ['src/index.ts'], { env: { ...process.env, DATABASE_URL: DB, BFF_PORT: '3999', ...(redis ? { REDIS_URL: process.env.REDIS_TEST_URL } : { REDIS_URL: '' }) } });
+  proc = spawn('bun', ['src/index.ts'], { env: { ...process.env, DATABASE_URL: DB, BFF_PORT: '3999', BFF_RATE_LIMIT_SIGNUP_IP: '1000', ...(redis ? { REDIS_URL: process.env.REDIS_TEST_URL } : { REDIS_URL: '' }) } });
   proc.stdout.on('data', (d) => { logs += d; }); proc.stderr.on('data', (d) => { logs += d; });
   for (let i = 0; i < 200 && !logs.includes('server_started'); i++) await sleep(50);
   if (!logs.includes('server_started')) { console.log(logs); process.exit(1); }
@@ -33,13 +33,14 @@ const OPS = { insights: ['task.insights', { today: '2026-12-23', days: 28 }], ra
 const tally = (rs) => JSON.stringify(rs.reduce((a, r) => ({ ...a, [r.s]: (a[r.s] ?? 0) + 1 }), {}));
 const pct = (rs, p) => { const x = rs.map((r) => r.ms).sort((a, b) => a - b); return Math.round(x[Math.min(x.length - 1, Math.floor(x.length * p))] ?? 0); };
 function sampler() {
-  let on = true; const peak = { all: 0, session: 0, data: 0 }; let n = 0, full = 0;
+  let on = true; const peak = { all: 0, session: 0, data: 0 }; let n = 0, full = 0, open = 0, opened = '';
   const run = (async () => { while (on) {
     const { rows } = await sql.query(`select query from pg_stat_activity where datname=current_database() and state <> 'idle' and pid <> pg_backend_pid()`);
+    if (n % 10 === 0) { const c = (await sql.query(`select case when query ~ 'sessions_valid_after|refresh_tokens' then 'session' when query ~ '"(tasks|projects)"|sync_counters|commit|begin' then 'data' else left(query, 30) end k, count(*)::int n from pg_stat_activity where datname=current_database() and pid <> pg_backend_pid() group by 1 order by 1`)).rows; const total = c.reduce((a, r) => a + r.n, 0); if (total > open) { open = total; opened = c.map((r) => `${r.k}:${r.n}`).join(','); } }
     const s = rows.filter((r) => /sessions_valid_after|refresh_tokens/.test(r.query)).length;
     n++; if (rows.length >= 10) full++; peak.all = Math.max(peak.all, rows.length); peak.session = Math.max(peak.session, s); peak.data = Math.max(peak.data, rows.length - s); await sleep(2);
   } })();
-  return async () => { on = false; await run; return `peak=${JSON.stringify(peak)} full=${full}/${n}`; };
+  return async () => { on = false; await run; return `peak=${JSON.stringify(peak)} full=${full}/${n} pool=${open} lastQuery=[${opened}]`; };
 }
 async function crowd(op, n, warm, extraWrites = 0) {
   const busy = await user(10000), other = await user(50);
@@ -68,12 +69,12 @@ async function shutdown(n) {
   const rs = await Promise.all(all); const code = await exit;
   console.log(`${label} redis=${redis} shutdown insightsx${n} | ${tally(rs)} exit=${code} after ${Math.round(performance.now() - t)}ms internal=${(logs.match(/trpc_internal_error/g) ?? []).length}`);
 }
-await boot();
 for (const s of process.argv[3].split(',')) {
+  await boot();
   const [k, a, b, c] = s.split(':');
   if (k === 'crowd') await crowd(a, Number(b), c === 'warm', c === 'writes' ? 60 : 0);
   if (k === 'edits') await edits(Number(a));
-  if (k === 'shutdown') { await shutdown(Number(a)); proc = null; }
-  await sleep(500);
+  if (k === 'shutdown') await shutdown(Number(a));
+  else { const gone = new Promise((r) => proc.on('exit', r)); proc.kill('SIGKILL'); await gone; }
 }
-proc?.kill('SIGKILL'); await sql.end(); process.exit(0);
+await sql.end(); process.exit(0);
