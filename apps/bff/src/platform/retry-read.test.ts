@@ -30,15 +30,18 @@ it('바로 실패해도 간격을 지키고, 기간 안에서만 다시 묻고 �
   for (const [index, at] of askedAt.entries()) expect(at).toBeGreaterThanOrEqual(index * WINDOW.everyMs - 1);
 });
 
-it('간격보다 늦게 실패하면 기다리지 않고 묻고, 기간이 지났으면 다시 묻지 않는다 (T293)', async () => {
-  const slow = readThat(async (asked) => {
-    await Bun.sleep(120);
+it('간격보다 늦게 실패하면 더 기다리지 않고 묻는다 (T293)', async () => {
+  const { read } = readThat(async (asked) => {
+    await Bun.sleep(200);
     return fail(asked);
   });
-  expect(await rejectionOf(retryRead(slow.read, WINDOW))).toHaveProperty('message', '2번째 실패');
-  const tooSlow = readThat(async (asked) => {
+  expect(await rejectionOf(retryRead(read, { everyMs: 100, withinMs: 500 }))).toHaveProperty('message', '3번째 실패');
+});
+
+it('기간이 지나서 실패하면 다시 묻지 않는다 (T293)', async () => {
+  const { read } = readThat(async (asked) => {
     await Bun.sleep(WINDOW.withinMs);
     return fail(asked);
   });
-  expect(await rejectionOf(retryRead(tooSlow.read, WINDOW))).toHaveProperty('message', '1번째 실패');
+  expect(await rejectionOf(retryRead(read, WINDOW))).toHaveProperty('message', '1번째 실패');
 });
