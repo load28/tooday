@@ -10,6 +10,7 @@ import {
   SYNC_EVENTS_PATH,
   TRPC_ENDPOINT,
 } from '@tooday/shared';
+import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { memoryStores, testApp } from '#bff/testing';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
@@ -23,27 +24,39 @@ interface SignedIn {
   refreshToken: string;
 }
 
+type ClientKind = 'browser' | 'native';
+
 interface Sent {
+  client?: ClientKind;
   input?: object;
   account?: string;
   token?: string;
+  refreshToken?: string;
 }
 
-async function twoAccounts() {
-  const config = testConfig({ sseMaxLifetimeMs: 30, sseMaxConnectionsPerUser: 1 });
+async function twoAccounts(overrides: Partial<BffConfig> = {}) {
+  const config = testConfig({ sseMaxLifetimeMs: 30, sseMaxConnectionsPerUser: 1, ...overrides });
   const stores = memoryStores(config);
   const app = testApp({ config, ...stores });
 
-  function request(path: string, { account, token }: Sent, init: { method: string; body?: string }) {
+  function browserHeaders({ token, refreshToken }: Sent): Record<string, string> {
+    const cookies = Object.entries({ [config.accessCookieName]: token, [config.refreshCookieName]: refreshToken })
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${name}=${value}`);
+    return { Origin: 'http://localhost:3000', Cookie: cookies.join('; ') };
+  }
+
+  function nativeHeaders({ token }: Sent): Record<string, string> {
+    return { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND, ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) };
+  }
+
+  function request(path: string, sent: Sent, init: { method: string; body?: string }) {
     const url = new URL(path, 'http://bff');
-    if (account !== undefined) url.searchParams.set(ACCOUNT_PARAM, account);
+    if (sent.account !== undefined) url.searchParams.set(ACCOUNT_PARAM, sent.account);
+    const clientHeaders = sent.client === 'native' ? nativeHeaders(sent) : browserHeaders(sent);
     return app.request(url.pathname + url.search, {
       ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND,
-        ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
-      },
+      headers: { 'Content-Type': 'application/json', ...clientHeaders },
     });
   }
 
@@ -74,18 +87,21 @@ async function twoAccounts() {
     return { status, names: await untilClosed() };
   }
 
-  const signUp = async (name: string) =>
-    (await call('auth.signup', { input: { email: `${name}@tooday.app`, password: 'tooday-pass-123', name } })).data as SignedIn;
+  async function signUp(name: string) {
+    const input = { email: `${name}@tooday.app`, password: 'tooday-pass-123', name };
+    return (await call('auth.signup', { client: 'native', input })).data as SignedIn;
+  }
   const [before, now] = [await signUp('before'), await signUp('now')];
   return { stores, call, openEvents, events, before, now, token: now.accessToken, otherAccount: accountTag(before.user.id) };
 }
 
 const REJECTED = { status: 409, appCode: APP_ERROR_CODES.ACCOUNT_CHANGED, data: undefined };
+const CLOSED_AS_CHANGED = { status: 200, names: [SYNC_ACCOUNT_CHANGED_EVENT] };
 
 describe('세션의 사용자와 다른 계정을 밝힌 요청 (T296)', () => {
-  it('업무를 저장하지 않고 거절한다', async () => {
+  it.each<ClientKind>(['browser', 'native'])('업무를 저장하지 않고 거절한다: %s', async (client) => {
     const { call, token, otherAccount } = await twoAccounts();
-    expect(await call('task.create', { input: TASK, account: otherAccount, token })).toEqual(REJECTED);
+    expect(await call('task.create', { client, input: TASK, account: otherAccount, token })).toEqual(REJECTED);
     expect(await call('task.changes', { input: { cursor: 0 }, token })).toMatchObject({ status: 200, data: { tasks: [] } });
   });
 
@@ -106,26 +122,43 @@ describe('세션의 사용자와 다른 계정을 밝힌 요청 (T296)', () => {
     ]);
   });
 
+  it('조회는 읽기 차례를 기다리지 않고 거절한다', async () => {
+    const pgTimeouts = { ...testConfig().pgTimeouts, statementTimeoutMs: 30 };
+    const { stores, call, token, otherAccount } = await twoAccounts({ readsPerUser: 1, pgTimeouts });
+    const [started, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const readChanges = stores.taskSync.changes.bind(stores.taskSync);
+    stores.taskSync.changes = async (input) => {
+      started.resolve();
+      await gate.promise;
+      return readChanges(input);
+    };
+    const running = call('task.changes', { input: { cursor: 0 }, token });
+    await started.promise;
+    expect(await call('task.projects', { account: otherAccount, token })).toEqual(REJECTED);
+    gate.resolve();
+    expect(await running).toMatchObject({ status: 200 });
+  });
+
   it('아무 계정도 모른다고 밝힌 것도 거절해, 모든 기기 로그아웃이 다른 계정에 닿지 않는다', async () => {
-    const { call, token } = await twoAccounts();
+    const { call, events, token } = await twoAccounts();
     expect(await call('auth.logoutAll', { account: '', token })).toEqual(REJECTED);
     expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 200 });
+    expect(await events({ account: '', token })).toEqual(CLOSED_AS_CHANGED);
   });
 
   it('이 브라우저의 로그아웃은 막지 않는다', async () => {
     const { call, now, token, otherAccount } = await twoAccounts();
-    const input = { refreshToken: now.refreshToken };
-    expect(await call('auth.logout', { input, account: otherAccount, token })).toMatchObject({ status: 200 });
+    const { refreshToken } = now;
+    expect(await call('auth.logout', { account: otherAccount, token, refreshToken })).toMatchObject({ status: 200 });
     expect(await call('auth.getCurrentUser', { token })).toMatchObject({ status: 401 });
   });
 
   it('SSE는 계정이 바뀌었다는 신호만 보내고 닫으며 연결 자리를 쓰지 않는다', async () => {
     const { openEvents, events, token, otherAccount } = await twoAccounts();
-    const changed = { status: 200, names: [SYNC_ACCOUNT_CHANGED_EVENT] };
     const onlySeat = await openEvents({ token });
-    expect(await events({ account: otherAccount, token })).toEqual(changed);
+    expect(await events({ account: otherAccount, token })).toEqual(CLOSED_AS_CHANGED);
     expect(await onlySeat.untilClosed()).toEqual([SYNC_CHANGE_EVENT]);
-    expect(await events({ account: otherAccount, token })).toEqual(changed);
+    expect(await events({ account: otherAccount, token })).toEqual(CLOSED_AS_CHANGED);
     expect(await events({ token })).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
   });
 
@@ -157,18 +190,19 @@ describe('세션이 없거나 확인하지 못하면 계정보다 먼저 답한�
 });
 
 describe('세션의 사용자를 밝혔거나 아무것도 밝히지 않은 요청 (T296)', () => {
-  it.each([
-    { name: '밝힘', accountOf: ({ user }: SignedIn) => accountTag(user.id) },
-    { name: '밝히지 않음(옛 웹, 네이티브)', accountOf: () => undefined },
-  ])('전처럼 처리한다: $name', async ({ accountOf }) => {
+  it.each<{ name: string; client: ClientKind; accountOf: (signedIn: SignedIn) => string | undefined }>([
+    { name: '브라우저가 밝힘', client: 'browser', accountOf: ({ user }) => accountTag(user.id) },
+    { name: '브라우저가 밝히지 않음(옛 웹)', client: 'browser', accountOf: () => undefined },
+    { name: '네이티브가 밝히지 않음', client: 'native', accountOf: () => undefined },
+  ])('전처럼 처리한다: $name', async ({ client, accountOf }) => {
     const { call, events, now, token } = await twoAccounts();
-    const account = accountOf(now);
-    expect(await call('task.create', { input: TASK, account, token })).toMatchObject({ status: 200 });
-    expect(await call('task.changes', { input: { cursor: 0 }, account, token })).toMatchObject({
+    const from = { client, account: accountOf(now), token };
+    expect(await call('task.create', { ...from, input: TASK })).toMatchObject({ status: 200 });
+    expect(await call('task.changes', { ...from, input: { cursor: 0 } })).toMatchObject({
       status: 200,
       data: { tasks: [{ title: TASK.title }] },
     });
-    expect(await events({ account, token })).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
-    expect(await call('auth.logoutAll', { account, token })).toMatchObject({ status: 200 });
+    expect(await events(from)).toEqual({ status: 200, names: [SYNC_CHANGE_EVENT] });
+    expect(await call('auth.logoutAll', from)).toMatchObject({ status: 200 });
   });
 });
