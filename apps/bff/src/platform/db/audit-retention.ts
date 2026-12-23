@@ -7,9 +7,8 @@ import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platfor
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface StartAuditRetentionOptions {
-  db: Kysely<DatabaseSchema>;
   logger: Logger;
-  runJob: JobRunner;
+  runJob: JobRunner<Kysely<DatabaseSchema>>;
   intervalMs?: number;
   limits?: BatchLimits;
 }
@@ -19,7 +18,6 @@ function pruneBatch(db: Kysely<DatabaseSchema>, limit: number): Promise<{ delete
 }
 
 export function startAuditRetention({
-  db,
   logger,
   runJob,
   intervalMs = PRUNE_INTERVAL_MS,
@@ -31,7 +29,7 @@ export function startAuditRetention({
     logger,
     failureEvent: 'audit_events_prune_failed',
     runJob,
-    work: async () => {
+    work: async (db) => {
       const { deleted, finished } = await deleteInBatches((limit) => pruneBatch(db, limit), limits);
       logger.info(finished ? 'audit_events_pruned' : 'audit_events_prune_unfinished', deleted);
     },
