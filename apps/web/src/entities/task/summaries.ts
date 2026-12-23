@@ -4,6 +4,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { type ProjectSummary, projectSummarySchema } from '@tooday/shared';
 import { createAggregateReads } from '@/entities/task/aggregate-reads';
 import { retryRefetch } from '@/entities/task/aggregate-retry';
+import { openCollection } from '@/entities/task/open-collection';
 import type { TaskTransport } from '@/entities/task/ports';
 
 /** 서버가 계산한 전체 집계다. 부분 로딩된 tasks를 세어서 대체하지 않는다. */
@@ -56,7 +57,10 @@ export function createProjectSummaries(
   }
   return {
     view,
-    preload: () => view().preload(),
+    async preload() {
+      await openCollection(rows);
+      await openCollection(view());
+    },
     invalidate() {
       if (!signal.aborted) reads.invalidate();
     },

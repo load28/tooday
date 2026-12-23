@@ -43,8 +43,8 @@ export class BoundedSemaphore {
     return this.waiters.length;
   }
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.acquire();
+  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    await this.acquire(signal);
     try {
       return await task();
     } finally {
@@ -52,7 +52,8 @@ export class BoundedSemaphore {
     }
   }
 
-  private acquire(): Promise<void> {
+  private acquire(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.active < this.options.concurrency && this.waiters.length === 0) {
       this.active += 1;
       return Promise.resolve();
@@ -61,17 +62,24 @@ export class BoundedSemaphore {
       return Promise.reject(new SemaphoreRejectedError('queue_full'));
     }
     return new Promise<void>((resolve, reject) => {
+      const stopWaiting = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', leave);
+      };
+      const giveUp = (reason: unknown) => {
+        stopWaiting();
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        reject(reason);
+      };
+      const leave = () => giveUp(signal?.reason);
       const waiter: Waiter = {
         grant: () => {
-          clearTimeout(timer);
+          stopWaiting();
           resolve();
         },
       };
-      const timer = setTimeout(() => {
-        const index = this.waiters.indexOf(waiter);
-        if (index >= 0) this.waiters.splice(index, 1);
-        reject(new SemaphoreRejectedError('wait_timeout'));
-      }, this.options.maxWaitMs);
+      const timer = setTimeout(() => giveUp(new SemaphoreRejectedError('wait_timeout')), this.options.maxWaitMs);
+      signal?.addEventListener('abort', leave, { once: true });
       this.waiters.push(waiter);
     });
   }
