@@ -161,4 +161,21 @@ if (part === 'lock') {
   const thief = B.evaluate(`(async () => { let n = 0, early = 0; const end = performance.now() + 24000; while (performance.now() < end) { await Promise.all([0, 1].map(async () => { let s = false; await navigator.locks.request('s', { steal: true }, async () => { s = true; n++; }).catch(() => { if (!s) early++; }); })); await new Promise((r) => setTimeout(r, Math.random() * 4)); } return n + '번 빼앗음, 시작 전에 거절 ' + early; })()`);
   out(`쥔 쪽 ${await holder} / 빼앗은 쪽 ${await thief}`);
 }
+if (part === 'finish') {
+  const built = await Bun.build({ entrypoints: [join(repo, 'apps/web/src/app/session-cookies.ts')], format: 'esm', target: 'browser' });
+  const code = (await built.outputs[0]!.text()).replace(/export\s*\{([^}]*)\};?/, (_m, names: string) => `return {${names}};`);
+  await A.open(`${web}/login`); await B.open(`${web}/login`); await sees(A, '가입하기'); await sees(B, '가입하기');
+  for (const gap of [0, 20]) {
+    const holder = A.evaluate(`(async () => { const m = (() => { ${code} })(); const c = { 성공: 0, 끝까지간일의답을오류로: 0, 다른오류: 0, 다시보냄: 0 }; const end = performance.now() + 14000;
+      while (performance.now() < end) { let done = 0, sends = 0; const ms = 1 + Math.random() * 6; try { await m.renewCookies(async (taken) => { sends++; await new Promise((ok, no) => { const t = setTimeout(ok, ms); taken.addEventListener('abort', () => { clearTimeout(t); no(taken.reason); }); }); done++; return true; }); c.성공++; } catch (e) { e.name === 'AbortError' && done ? c.끝까지간일의답을오류로++ : c.다른오류++; } if (sends > 1) c.다시보냄++; } return JSON.stringify(c); })()`);
+    const thief = B.evaluate(`(async () => { const m = (() => { ${code} })(); let n = 0; const end = performance.now() + 13500; while (performance.now() < end) { await m.replaceCookies(async () => { n++; }).catch(() => {}); await new Promise((r) => setTimeout(r, ${gap} + Math.random() * 4)); } return n; })()`);
+    out(`실제 session-cookies.ts, 빼앗는 간격 ${gap}ms+: 갱신 ${await holder}, 빼앗은 수 ${await thief}`);
+  }
+  for (const good of [false, true]) {
+    const { one, other } = await screens(true); await fill(B, good ? other : wrong(one));
+    await A.evaluate(`(() => { const real = navigator.locks.request.bind(navigator.locks); navigator.locks.request = (name, options, run) => real(name, options, async () => { const r = await run(); await new Promise((ok) => setTimeout(ok, 1500)); return r; }); })()`);
+    await go(A, '/projects'); await arrived('refresh'); await Bun.sleep(300); await B.press('로그인'); await arrived('login'); await Bun.sleep(3000);
+    out(`갱신이 끝난 직후(잠금이 풀리기 전) 빼앗김, 다른 탭의 로그인은 ${good ? '성공' : '실패'}: 앞 탭 ${await path(A)} "${await line(A)}", 쿠키 주인 "${await who(B)}" | ${log.join(' / ')}`);
+  }
+}
 await chrome.close(); server.kill(); bff.kill(); process.exit(0);
