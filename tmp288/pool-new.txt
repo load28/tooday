@@ -1,0 +1,73 @@
+import { afterAll, beforeAll, it } from 'bun:test';
+import { sql } from 'kysely';
+import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+import { SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
+import { startAuditRetention } from '#bff/platform/db/audit-retention';
+import { lockedJobRunner, withJobLock } from '#bff/platform/db/job-lock';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
+
+const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
+beforeAll(() => testDatabase().then(() => {}));
+for (const poolSize of [1, 2, 3, 4, 5, 10]) {
+  it(`pool ${poolSize}`, async () => {
+    const owner = await ownerDatabase();
+    const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize, timeouts, logger: silentLogger });
+    const events: string[] = [];
+    const started = performance.now();
+    const log = (m: string, f?: Record<string, unknown>) => events.push(`${Math.round(performance.now() - started)}ms ${m} ${JSON.stringify(f)}`);
+    const logger = { info: log, warn: log, error: log };
+    
+    const store = new SqlRefreshTokenStore({ db, idleTtlMs: 1000, absoluteTtlMs: 1000 });
+    const jobs = [
+      startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, (conn) => new SqlRefreshTokenStore({ db: conn, idleTtlMs: 1000, absoluteTtlMs: 1000 })) }),
+      startTombstoneSweep({ logger, runJob: lockedJobRunner(db, (conn) => new SqlTombstonePruner(conn)) }),
+      startAuditRetention({ logger, runJob: lockedJobRunner(db, (conn) => conn) }),
+    ];
+    const request = (async () => {
+      await Bun.sleep(30);
+      const t = performance.now();
+      const r = await sql`select 1`.execute(db).then(() => 'ok', (e) => `fail ${e.message}`);
+      return `${r} ${Math.round(performance.now() - t)}ms`;
+    })();
+    let max = 0;
+    let done = false;
+    const watch = (async () => {
+      while (!done) {
+        const { rows } = await sql<{ n: number }>`select count(*)::int n from pg_stat_activity where usename = 'tooday_app_test'`.execute(owner);
+        max = Math.max(max, rows[0]?.n ?? 0);
+      }
+    })();
+    await Promise.all(jobs.map((j) => j.runNow()));
+    const elapsed = Math.round(performance.now() - started);
+    done = true;
+    await watch;
+    for (const j of jobs) j.stop();
+    console.log(`RESULT pool=${poolSize} elapsed=${elapsed}ms max_conn=${max} request=${await request} events=${events.join(' | ')}`);
+    await db.destroy();
+  }, 60_000);
+}
+it('lock connection dies', async () => {
+  const owner = await ownerDatabase();
+  const open = () => createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts, logger: silentLogger });
+  const [a, b] = [open(), open()];
+  const ticks: string[] = [];
+  const work = (pod: string, _d: typeof a) => async (db: any) => {
+    for (let i = 0; i < 10; i += 1) {
+      await sql`select pg_sleep(0.1)`.execute(db);
+      ticks.push(pod);
+    }
+  };
+  const first = withJobLock(a, 'overlap', work('A', a)).then(() => 'A ok', (e) => `A ${e.message}`);
+  await Bun.sleep(250);
+  await sql`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and classid = 7001`.execute(owner);
+  await Bun.sleep(50);
+  const second = await withJobLock(b, 'overlap', work('B', b));
+  console.log(`RESULT overlap ${ticks.join('')} second=${JSON.stringify(second)} first=${await first}`);
+  await a.destroy();
+  await b.destroy();
+}, 30_000);
+afterAll(() => {});

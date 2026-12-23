@@ -1,0 +1,827 @@
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index d8d3c34..5319146 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -53,25 +53,16 @@ async function countedByRetentionAlarm() {
+   return { field, value };
+ }
+ 
+-async function tablesWaitedFor(db: Kysely<DatabaseSchema>): Promise<string[]> {
+-  const { rows } = await sql<{ name: string }>`
+-    select relation::regclass::text as name from pg_locks
+-    where locktype = 'relation' and not granted
+-      and database = (select oid from pg_database where datname = current_database())
+-    order by name
++async function tablesWaitedForByJobs(db: Kysely<DatabaseSchema>): Promise<Record<string, string>> {
++  const { rows } = await sql<{ job: string; relation: string }>`
++    select job, waiting.relation::regclass::text as relation
++    from unnest(array['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']) as job
++    join pg_locks held on held.locktype = 'advisory' and held.granted
++      and held.classid = ${JOB_LOCK_NAMESPACE} and held.objid = hashtext(job)::oid
++    join pg_locks waiting on waiting.pid = held.pid and waiting.locktype = 'relation' and not waiting.granted
++    where held.database = (select oid from pg_database where datname = current_database())
+   `.execute(db);
+-  return rows.map(({ name }) => name);
+-}
+-
+-async function heldJobLocks(db: Kysely<DatabaseSchema>): Promise<string[]> {
+-  const { rows } = await sql<{ name: string }>`
+-    select name from unnest(array['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']) as name
+-    join pg_locks on objid = hashtext(name)::oid
+-    where locktype = 'advisory' and granted and classid = ${JOB_LOCK_NAMESPACE}
+-      and database = (select oid from pg_database where datname = current_database())
+-    order by name
+-  `.execute(db);
+-  return rows.map(({ name }) => name);
++  return Object.fromEntries(rows.map(({ job, relation }) => [job, relation]));
+ }
+ 
+ describe('BFF 진입점 — 기동 중 DB에 닿지 않을 때', () => {
+@@ -206,7 +197,7 @@ describe('BFF 진입점 — 주기 작업', () => {
+     expect(records.filter((record) => record[field] === value)).toEqual([expect.objectContaining({ deleted: 0 })]);
+   }, 60_000);
+ 
+-  it('세 정리는 저마다 자기 이름의 잠금을 쥔 채 지운다 (T282)', async () => {
++  it('세 정리는 저마다 자기 이름의 잠금을 쥔 그 연결로 지운다 (T282, T288)', async () => {
+     await testDatabase();
+     const owner = await ownerDatabase();
+     await owner.transaction().execute(async (blocker) => {
+@@ -219,13 +210,16 @@ describe('BFF 진입점 — 주기 작업', () => {
+       });
+       try {
+         const deadline = Date.now() + 20_000;
+-        let tables = await tablesWaitedFor(blocker);
+-        while (tables.length < 3 && Date.now() < deadline) {
++        let waiting = await tablesWaitedForByJobs(blocker);
++        while (Object.keys(waiting).length < 3 && Date.now() < deadline) {
+           await Bun.sleep(20);
+-          tables = await tablesWaitedFor(blocker);
++          waiting = await tablesWaitedForByJobs(blocker);
+         }
+-        expect(tables).toEqual(['audit_events', 'refresh_tokens', 'tasks']);
+-        expect(await heldJobLocks(blocker)).toEqual(['audit-retention', 'refresh-token-sweep', 'tombstone-sweep']);
++        expect(waiting).toEqual({
++          'audit-retention': 'audit_events',
++          'refresh-token-sweep': 'refresh_tokens',
++          'tombstone-sweep': 'tasks',
++        });
+       } finally {
+         child.kill('SIGKILL');
+         await child.exited;
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 827f3ce..2a6ffd9 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -81,7 +81,7 @@ const accessTokens = createAccessTokenService({
+ const {
+   store: refreshTokens,
+   backend,
+-  needsExpirySweep,
++  expiredTokensOn,
+ } = createRefreshTokenStore({
+   redis: redisConnections.open('refresh-tokens'),
+   db,
+@@ -91,12 +91,16 @@ const {
+ });
+ logger.info('refresh_token_store_ready', { backend });
+ // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.
+-const runJob = lockedJobRunner(db);
+-const stopRefreshTokenSweep = needsExpirySweep ? startRefreshTokenSweep({ store: refreshTokens, logger, runJob }).stop : () => {};
++const stopRefreshTokenSweep = expiredTokensOn
++  ? startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, expiredTokensOn) }).stop
++  : () => {};
+ 
+ // T052 C: 30일 지난 tombstone 정리(부팅 1회 + 6시간마다, 배치 5,000행)
+-const stopTombstoneSweep = startTombstoneSweep({ pruner: new SqlTombstonePruner(db), logger, runJob }).stop;
+-const stopAuditRetention = startAuditRetention({ db, logger, runJob }).stop;
++const stopTombstoneSweep = startTombstoneSweep({
++  logger,
++  runJob: lockedJobRunner(db, (conn) => new SqlTombstonePruner(conn)),
++}).stop;
++const stopAuditRetention = startAuditRetention({ logger, runJob: lockedJobRunner(db, (conn) => conn) }).stop;
+ 
+ const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters({
+   redis: redisConnections.open('rate-limit'),
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.test.ts b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+index c44e325..d6fc1a6 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+@@ -14,14 +14,14 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
+     const bundle = createRefreshTokenStore({ redis, ...(await base()) });
+     redis.close();
+     expect(bundle.backend).toBe('redis');
+-    expect(bundle.needsExpirySweep).toBe(false);
++    expect(bundle.expiredTokensOn).toBeNull();
+     expect(bundle.store).toBeInstanceOf(RedisRefreshTokenStore);
+   });
+ 
+   it('Redis 클라이언트가 없으면 SQL 백엔드 + 스윕 필요', async () => {
+     const bundle = createRefreshTokenStore({ redis: null, ...(await base()) });
+     expect(bundle.backend).toBe('sql');
+-    expect(bundle.needsExpirySweep).toBe(true);
++    expect(bundle.expiredTokensOn).toBeFunction();
+     expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
+   });
+ });
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.ts b/apps/bff/src/modules/auth/refresh-token-store.ts
+index a13506d..a4dd968 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.ts
+@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
+ import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+ import type { RefreshTokenStore } from '#bff/modules/auth/ports';
++import type { ExpiredTokenCleaner } from '#bff/modules/auth/refresh-token-sweeper';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ 
+ export type RefreshTokenBackend = 'redis' | 'sql';
+@@ -11,11 +12,11 @@ export interface RefreshTokenStoreBundle {
+   store: RefreshTokenStore;
+   backend: RefreshTokenBackend;
+   /**
+-   * 앱이 주기적으로 만료 토큰을 청소해야 하는가.
+-   * Redis는 네이티브 TTL이 자동 evict하므로 false, DB 테이블은 조회에 안 걸리는
+-   * 만료 행이 쌓이므로 true. 컴포지션 루트가 `!redisUrl` 부정 조건 대신 이 의도를 읽는다.
++   * 주기 청소가 쓸, 받은 연결 위의 저장소를 만든다. 청소가 필요 없으면 null.
++   * Redis는 네이티브 TTL이 자동 evict하므로 null, DB 테이블은 조회에 안 걸리는
++   * 만료 행이 쌓이므로 함수. 컴포지션 루트가 `!redisUrl` 부정 조건 대신 이 의도를 읽는다.
+    */
+-  needsExpirySweep: boolean;
++  expiredTokensOn: ((conn: Kysely<DatabaseSchema>) => ExpiredTokenCleaner) | null;
+ }
+ 
+ export interface CreateRefreshTokenStoreDeps {
+@@ -43,12 +44,10 @@ export function createRefreshTokenStore({
+     return {
+       store: new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+       backend: 'redis',
+-      needsExpirySweep: false,
++      expiredTokensOn: null,
+     };
+   }
+-  return {
+-    store: new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
+-    backend: 'sql',
+-    needsExpirySweep: true,
+-  };
++  const storeOn = (conn: Kysely<DatabaseSchema>) =>
++    new SqlRefreshTokenStore({ db: conn, idleTtlMs, absoluteTtlMs, reuseGraceMs });
++  return { store: storeOn(db), backend: 'sql', expiredTokensOn: storeOn };
+ }
+diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+index 665da48..3fa9e2d 100644
+--- a/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-sweeper.test.ts
+@@ -1,5 +1,4 @@
+ import { describe, expect, it, spyOn } from 'bun:test';
+-import type { RefreshTokenStore } from '#bff/modules/auth/ports';
+ import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+ import type { Logger } from '#bff/platform/logging';
+ import { runWithoutLock } from '#bff/platform/testing';
+@@ -19,22 +18,6 @@ function fakeLogger() {
+   return { logger, calls };
+ }
+ 
+-/** deleteExpired만 의미 있게 채운 RefreshTokenStore 스텁 — 스윕은 이 포트 하나만 쓴다. */
+-function fakeStore(deleteExpired: RefreshTokenStore['deleteExpired']): RefreshTokenStore {
+-  return {
+-    issue: async () => {
+-      throw new Error('unused');
+-    },
+-    findRenewableUserId: async () => null,
+-    rotate: async () => null,
+-    revoke: async () => {},
+-    revokeAllForUser: async () => {},
+-    revokeAll: async () => {},
+-    isSessionLive: async () => false,
+-    deleteExpired,
+-  };
+-}
+-
+ describe('startRefreshTokenSweep', () => {
+   // intervalMs는 크게 둬 인터벌이 테스트 중 뜨지 않게 하고, 반환된 작업의 stop으로 타이머를 즉시 정리한다.
+   const INTERVAL = 60_000;
+@@ -47,13 +30,14 @@ describe('startRefreshTokenSweep', () => {
+     });
+     let count = 0;
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async () => {
+-        count += 1;
+-        await released;
+-        return 0;
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async () => {
++          count += 1;
++          await released;
++          return 0;
++        },
++      }),
+       intervalMs: INTERVAL,
+     });
+     expect(job).not.toBeInstanceOf(Promise);
+@@ -69,12 +53,13 @@ describe('startRefreshTokenSweep', () => {
+     const { logger, calls } = fakeLogger();
+     let count = 0;
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async () => {
+-        count += 1;
+-        return 3;
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async () => {
++          count += 1;
++          return 3;
++        },
++      }),
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -85,7 +70,7 @@ describe('startRefreshTokenSweep', () => {
+ 
+   it('주기를 주지 않으면 1시간마다 돈다', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob: runWithoutLock }).stop();
++    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob: runWithoutLock({ deleteExpired: async () => 0 }) }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([60 * 60 * 1000]);
+     timer.mockRestore();
+   });
+@@ -93,9 +78,10 @@ describe('startRefreshTokenSweep', () => {
+   it('지운 게 없으면 로그를 남기지 않는다', async () => {
+     const { logger, calls } = fakeLogger();
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async () => 0),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async () => 0,
++      }),
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -108,12 +94,13 @@ describe('startRefreshTokenSweep', () => {
+     const batches = [2, 2, 1, 0];
+     const limits: number[] = [];
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async (limit) => {
+-        limits.push(limit);
+-        return batches.shift() ?? 0;
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async (limit) => {
++          limits.push(limit);
++          return batches.shift() ?? 0;
++        },
++      }),
+       intervalMs: INTERVAL,
+       limits: { batchSize: 2, maxBatches: 10 },
+     });
+@@ -127,13 +114,14 @@ describe('startRefreshTokenSweep', () => {
+     const { logger, calls } = fakeLogger();
+     let count = 0;
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async (limit) => {
+-        count += 1;
+-        if (count > 10) throw new Error('maxBatches를 넘겼다');
+-        return limit;
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async (limit) => {
++          count += 1;
++          if (count > 10) throw new Error('maxBatches를 넘겼다');
++          return limit;
++        },
++      }),
+       intervalMs: INTERVAL,
+       limits: { batchSize: 2, maxBatches: 3 },
+     });
+@@ -147,12 +135,13 @@ describe('startRefreshTokenSweep', () => {
+     const { logger, calls } = fakeLogger();
+     const limits: number[] = [];
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async (limit) => {
+-        limits.push(limit);
+-        return limit;
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async (limit) => {
++          limits.push(limit);
++          return limit;
++        },
++      }),
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -164,11 +153,12 @@ describe('startRefreshTokenSweep', () => {
+   it('deleteExpired가 던져도 삼키고 error 로그를 남긴다', async () => {
+     const { logger, calls } = fakeLogger();
+     const job = startRefreshTokenSweep({
+-      store: fakeStore(async () => {
+-        throw new Error('boom');
+-      }),
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({
++        deleteExpired: async () => {
++          throw new Error('boom');
++        },
++      }),
+       intervalMs: INTERVAL,
+     });
+     await job.runNow();
+@@ -181,12 +171,12 @@ describe('startRefreshTokenSweep', () => {
+     const runJob = async (name: string) => {
+       names.push(name);
+     };
+-    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob }).stop();
++    startRefreshTokenSweep({ logger: fakeLogger().logger, runJob }).stop();
+     expect(names).toEqual(['refresh-token-sweep']);
+   });
+ 
+   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+-    const options = { store: fakeStore(async () => 0), logger: fakeLogger().logger };
++    const options = { logger: fakeLogger().logger };
+     // @ts-expect-error
+     const start = () => startRefreshTokenSweep(options);
+     expect(start).toBeFunction();
+diff --git a/apps/bff/src/modules/auth/refresh-token-sweeper.ts b/apps/bff/src/modules/auth/refresh-token-sweeper.ts
+index 53b6d87..4cb93c1 100644
+--- a/apps/bff/src/modules/auth/refresh-token-sweeper.ts
++++ b/apps/bff/src/modules/auth/refresh-token-sweeper.ts
+@@ -5,23 +5,23 @@ import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platfor
+ 
+ const DEFAULT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+ 
++export type ExpiredTokenCleaner = Pick<RefreshTokenStore, 'deleteExpired'>;
++
+ export interface StartRefreshTokenSweepOptions {
+-  store: RefreshTokenStore;
+   logger: Logger;
+   intervalMs?: number;
+   limits?: BatchLimits;
+   /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
+-  runJob: JobRunner;
++  runJob: JobRunner<ExpiredTokenCleaner>;
+ }
+ 
+ /**
+  * 만료(idle/absolute) 리프레시 토큰을 주기적으로 청소한다(부팅 시 1회 + 인터벌).
+  * 조회 경로에 안 걸리는 만료 행이 저장소에 누적되지 않게 한다. `deleteExpired` 포트만
+- * 쓰므로 어떤 어댑터에도 무관하다 — 필요 여부는 호출부(needsExpirySweep)가 판단한다.
++ * 쓰므로 어떤 어댑터에도 무관하다 — 필요 여부는 호출부(expiredTokensOn)가 판단한다.
+  * 주기 작업을 반환한다.
+  */
+ export function startRefreshTokenSweep({
+-  store,
+   logger,
+   intervalMs = DEFAULT_SWEEP_INTERVAL_MS,
+   limits,
+@@ -33,9 +33,9 @@ export function startRefreshTokenSweep({
+     logger,
+     failureEvent: 'refresh_token_sweep_failed',
+     runJob,
+-    work: async () => {
++    work: async (tokens) => {
+       const { deleted, finished } = await deleteInBatches(
+-        async (limit) => ({ deleted: await store.deleteExpired(limit) }),
++        async (limit) => ({ deleted: await tokens.deleteExpired(limit) }),
+         limits,
+       );
+       if (!finished) logger.info('refresh_token_sweep_unfinished', deleted);
+diff --git a/apps/bff/src/modules/task/tombstone-sweeper.test.ts b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+index 51fb733..da29ef8 100644
+--- a/apps/bff/src/modules/task/tombstone-sweeper.test.ts
++++ b/apps/bff/src/modules/task/tombstone-sweeper.test.ts
+@@ -35,15 +35,14 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const now = Date.parse('2026-11-29T00:00:00Z');
+     const job = startTombstoneSweep({
+       logger,
+-      runJob: runWithoutLock,
+-      now: () => now,
+-      intervalMs: 60_000,
+-      pruner: {
++      runJob: runWithoutLock({
+         pruneTombstones: async (input) => {
+           inputs.push(input);
+           return { tasks: 3, projects: 1 };
+         },
+-      },
++      }),
++      now: () => now,
++      intervalMs: 60_000,
+     });
+     await job.runNow();
+     job.stop();
+@@ -56,14 +55,13 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const limits: number[] = [];
+     const job = startTombstoneSweep({
+       logger,
+-      runJob: runWithoutLock,
+-      intervalMs: 60_000,
+-      pruner: {
++      runJob: runWithoutLock({
+         pruneTombstones: async ({ limit }) => {
+           limits.push(limit);
+           return { tasks: limit, projects: 0 };
+         },
+-      },
++      }),
++      intervalMs: 60_000,
+     });
+     await job.runNow();
+     job.stop();
+@@ -75,10 +73,9 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const { logger, lines } = recordingLogger();
+     const job = startTombstoneSweep({
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({ pruneTombstones: async () => result }),
+       intervalMs: 60_000,
+       limits: { batchSize: 2, maxBatches: 3 },
+-      pruner: { pruneTombstones: async () => result },
+     });
+     await job.runNow();
+     job.stop();
+@@ -89,8 +86,7 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+     startTombstoneSweep({
+       logger: recordingLogger().logger,
+-      runJob: runWithoutLock,
+-      pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) },
++      runJob: runWithoutLock({ pruneTombstones: async () => ({ tasks: 0, projects: 0 }) }),
+     }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([6 * 60 * 60 * 1000]);
+     timer.mockRestore();
+@@ -102,16 +98,15 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const cutoffs: string[] = [];
+     const job = startTombstoneSweep({
+       logger,
+-      runJob: runWithoutLock,
+-      now: () => (now += 1_000),
+-      intervalMs: 60_000,
+-      limits: { batchSize: 2, maxBatches: 3 },
+-      pruner: {
++      runJob: runWithoutLock({
+         pruneTombstones: async ({ deletedBefore }) => {
+           cutoffs.push(deletedBefore.toISOString());
+           return { tasks: 2, projects: 0 };
+         },
+-      },
++      }),
++      now: () => (now += 1_000),
++      intervalMs: 60_000,
++      limits: { batchSize: 2, maxBatches: 3 },
+     });
+     await job.runNow();
+     job.stop();
+@@ -122,9 +117,8 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const { logger, lines } = recordingLogger();
+     const job = startTombstoneSweep({
+       logger,
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock({ pruneTombstones: () => Promise.reject(new Error('db down')) }),
+       intervalMs: 60_000,
+-      pruner: { pruneTombstones: () => Promise.reject(new Error('db down')) },
+     });
+     await job.runNow();
+     job.stop();
+@@ -136,13 +130,12 @@ describe('startTombstoneSweep (T052 C)', () => {
+     const runJob = async (name: string) => {
+       names.push(name);
+     };
+-    const pruner = { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) };
+-    startTombstoneSweep({ pruner, logger: recordingLogger().logger, runJob }).stop();
++    startTombstoneSweep({ logger: recordingLogger().logger, runJob }).stop();
+     expect(names).toEqual(['tombstone-sweep']);
+   });
+ 
+   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+-    const options = { logger: recordingLogger().logger, pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) } };
++    const options = { logger: recordingLogger().logger };
+     // @ts-expect-error
+     const start = () => startTombstoneSweep(options);
+     expect(start).toBeFunction();
+diff --git a/apps/bff/src/modules/task/tombstone-sweeper.ts b/apps/bff/src/modules/task/tombstone-sweeper.ts
+index 41bc0b8..0854184 100644
+--- a/apps/bff/src/modules/task/tombstone-sweeper.ts
++++ b/apps/bff/src/modules/task/tombstone-sweeper.ts
+@@ -28,11 +28,11 @@ export async function pruneTombstonesOnce({
+   return deleteInBatches(async (limit) => ({ ...(await pruner.pruneTombstones({ deletedBefore, limit })) }), limits);
+ }
+ 
+-export interface StartTombstoneSweepOptions extends PruneOnceOptions {
++export interface StartTombstoneSweepOptions extends Omit<PruneOnceOptions, 'pruner'> {
+   logger: Logger;
+   intervalMs?: number;
+   /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
+-  runJob: JobRunner;
++  runJob: JobRunner<TombstonePruner>;
+ }
+ 
+ /**
+@@ -53,8 +53,8 @@ export function startTombstoneSweep({
+     logger,
+     failureEvent: 'tombstone_prune_failed',
+     runJob,
+-    work: async () => {
+-      const { deleted, finished } = await pruneTombstonesOnce(options);
++    work: async (pruner) => {
++      const { deleted, finished } = await pruneTombstonesOnce({ ...options, pruner });
+       if (!finished) logger.info('tombstone_prune_unfinished', deleted);
+       else if (hasDeleted(deleted)) logger.info('tombstones_pruned', deleted);
+     },
+diff --git a/apps/bff/src/platform/db/audit-retention.test.ts b/apps/bff/src/platform/db/audit-retention.test.ts
+index 343d376..32730d2 100644
+--- a/apps/bff/src/platform/db/audit-retention.test.ts
++++ b/apps/bff/src/platform/db/audit-retention.test.ts
+@@ -30,13 +30,12 @@ function recordingResults() {
+   return { plugin, results };
+ }
+ 
+-async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner; limits?: BatchLimits } = {}) {
++async function pruneOnce(db: Kysely<DatabaseSchema>, options: { runJob?: JobRunner<Kysely<DatabaseSchema>>; limits?: BatchLimits } = {}) {
+   const { logger, lines } = recordingLogger();
+   const { plugin, results } = recordingResults();
+   const job = startAuditRetention({
+-    db: db.withPlugin(plugin),
+     logger,
+-    runJob: runWithoutLock,
++    runJob: runWithoutLock<Kysely<DatabaseSchema>>(db.withPlugin(plugin)),
+     intervalMs: 60_000,
+     ...options,
+   });
+@@ -111,10 +110,9 @@ describe('감사 기록 보존', () => {
+     expect(await storedAges()).toEqual(['2 years']);
+   });
+ 
+-  it('주기를 주지 않으면 하루마다 돈다', async () => {
+-    const db = await testDatabase();
++  it('주기를 주지 않으면 하루마다 돈다', () => {
+     const timer = spyOn(globalThis, 'setInterval');
+-    startAuditRetention({ db, logger: recordingLogger().logger, runJob: async () => {} }).stop();
++    startAuditRetention({ logger: recordingLogger().logger, runJob: async () => {} }).stop();
+     expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([24 * 60 * 60 * 1000]);
+     timer.mockRestore();
+   });
+@@ -141,19 +139,18 @@ describe('감사 기록 보존', () => {
+     expect(added).toBe(0);
+   });
+ 
+-  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', async () => {
++  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', () => {
+     const names: string[] = [];
+     const runJob = async (name: string) => {
+       names.push(name);
+     };
+-    startAuditRetention({ db: await testDatabase(), logger: recordingLogger().logger, runJob }).stop();
++    startAuditRetention({ logger: recordingLogger().logger, runJob }).stop();
+     expect(names).toEqual(['audit-retention']);
+   });
+ 
+   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
+-    const start = (db: Kysely<DatabaseSchema>) =>
+-      // @ts-expect-error
+-      startAuditRetention({ db, logger: recordingLogger().logger });
++    // @ts-expect-error
++    const start = () => startAuditRetention({ logger: recordingLogger().logger });
+     expect(start).toBeFunction();
+   });
+ });
+diff --git a/apps/bff/src/platform/db/audit-retention.ts b/apps/bff/src/platform/db/audit-retention.ts
+index 1254302..a3f9da4 100644
+--- a/apps/bff/src/platform/db/audit-retention.ts
++++ b/apps/bff/src/platform/db/audit-retention.ts
+@@ -7,9 +7,8 @@ import { type JobRunner, type PeriodicJob, startPeriodicJob } from '#bff/platfor
+ const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+ 
+ export interface StartAuditRetentionOptions {
+-  db: Kysely<DatabaseSchema>;
+   logger: Logger;
+-  runJob: JobRunner;
++  runJob: JobRunner<Kysely<DatabaseSchema>>;
+   intervalMs?: number;
+   limits?: BatchLimits;
+ }
+@@ -19,7 +18,6 @@ function pruneBatch(db: Kysely<DatabaseSchema>, limit: number): Promise<{ delete
+ }
+ 
+ export function startAuditRetention({
+-  db,
+   logger,
+   runJob,
+   intervalMs = PRUNE_INTERVAL_MS,
+@@ -31,7 +29,7 @@ export function startAuditRetention({
+     logger,
+     failureEvent: 'audit_events_prune_failed',
+     runJob,
+-    work: async () => {
++    work: async (db) => {
+       const { deleted, finished } = await deleteInBatches((limit) => pruneBatch(db, limit), limits);
+       logger.info(finished ? 'audit_events_pruned' : 'audit_events_prune_unfinished', deleted);
+     },
+diff --git a/apps/bff/src/platform/db/job-lock.test.ts b/apps/bff/src/platform/db/job-lock.test.ts
+index 3ff7b20..e9cc8ab 100644
+--- a/apps/bff/src/platform/db/job-lock.test.ts
++++ b/apps/bff/src/platform/db/job-lock.test.ts
+@@ -1,8 +1,10 @@
+ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+-import { withJobLock } from '#bff/platform/db/job-lock';
++import { type Kysely, sql } from 'kysely';
++import { JOB_LOCK_NAMESPACE, withJobLock } from '#bff/platform/db/job-lock';
+ import { createPostgresDatabase } from '#bff/platform/db/postgres';
+-import { pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+-import { silentLogger } from '#bff/platform/testing';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
++import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
++import { rejectionOf, silentLogger } from '#bff/platform/testing';
+ 
+ const timeouts = {
+   statementTimeoutMs: 10_000,
+@@ -52,4 +54,33 @@ describe('withJobLock (T059, PostgreSQL)', () => {
+     ).rejects.toThrow('boom');
+     expect(await withJobLock(podB, 'test-job-2', async () => 'ok')).toEqual({ ran: true, value: 'ok' });
+   });
++
++  it('연결이 하나뿐인 풀에서도 작업을 끝낸다 (T288)', async () => {
++    const single = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 1, timeouts, logger: silentLogger });
++    const result = await withJobLock(single, 'single-connection', async (conn) => {
++      const { rows } = await conn.transaction().execute((tx) => sql<{ answer: number }>`select 1 as answer`.execute(tx));
++      return rows;
++    }).finally(() => single.destroy());
++    expect(result).toEqual({ ran: true, value: [{ answer: 1 }] });
++  });
++
++  it('잠금을 쥔 연결이 끊기면 작업도 멈춰, 다른 Pod와 겹치지 않는다 (T288)', async () => {
++    const steps: string[] = [];
++    const work = (pod: string) => async (conn: Kysely<DatabaseSchema>) => {
++      for (let step = 0; step < 5; step += 1) {
++        await sql`select pg_sleep(0.1)`.execute(conn);
++        steps.push(pod);
++      }
++    };
++    const first = rejectionOf(withJobLock(podA, 'cut-job', work('A')));
++    while (steps.length < 2) await Bun.sleep(5);
++    await sql`
++      select pg_terminate_backend(pid) from pg_locks
++      where locktype = 'advisory' and granted and classid = ${JOB_LOCK_NAMESPACE} and objid = hashtext('cut-job')::oid
++    `.execute(await ownerDatabase());
++    while (!(await withJobLock(podB, 'cut-job', work('B'))).ran) await Bun.sleep(5);
++
++    expect(await first).toBeInstanceOf(Error);
++    expect(steps).toEqual(['A', 'A', ...Array(5).fill('B')]);
++  });
+ });
+diff --git a/apps/bff/src/platform/db/job-lock.ts b/apps/bff/src/platform/db/job-lock.ts
+index c7934b6..80f08b2 100644
+--- a/apps/bff/src/platform/db/job-lock.ts
++++ b/apps/bff/src/platform/db/job-lock.ts
+@@ -23,25 +23,30 @@ export async function releaseJobLock(conn: Kysely<DatabaseSchema>, name: string)
+ 
+ /**
+  * 여러 Pod 중 한 곳에서만 작업을 돌린다(T059). 풀에서 연결 하나를 예약해 세션 advisory lock을 시도하고,
+- * 잡으면 작업을 돌린 뒤 푼다. 못 잡으면(다른 Pod가 실행 중) 건너뛴다.
++ * 잡으면 그 연결을 작업에 건네 돌린 뒤 푼다. 못 잡으면(다른 Pod가 실행 중) 건너뛴다.
++ * 작업이 잠금을 쥔 연결로만 돌면, 연결이 끊겨 잠금이 풀릴 때 작업도 멈춘다(T288).
+  * 세션이 끝나면 PostgreSQL이 잠금을 자동으로 푼다. 프로세스가 죽으면 커널이 연결을 닫고 서버는 다음 소켓 읽기(도는 문장이 끝난 뒤)에서 세션을 끝낸다.
+  * 노드·네트워크가 사라져 닫는 패킷이 없으면 서버 소켓의 keepalive와 `tcp_user_timeout`(`DEAD_CLIENT_DETECTION`, postgres.ts)이 약 60초 뒤 연결을 끊는다.
+  * 그 연결에서 문장이 도는 중이었으면 그 문장이 `statement_timeout`으로 끝난 뒤 약 60초가 걸린다.
+  */
+-export function withJobLock<T>(db: Kysely<DatabaseSchema>, name: string, work: () => Promise<T>): Promise<JobLockResult<T>> {
++export function withJobLock<T>(
++  db: Kysely<DatabaseSchema>,
++  name: string,
++  work: (conn: Kysely<DatabaseSchema>) => Promise<T>,
++): Promise<JobLockResult<T>> {
+   return db.connection().execute(async (conn) => {
+     if (!(await tryJobLock(conn, name))) return { ran: false } as const;
+     try {
+-      return { ran: true, value: await work() } as const;
++      return { ran: true, value: await work(conn) } as const;
+     } finally {
+       await releaseJobLock(conn, name);
+     }
+   });
+ }
+ 
+-/** 주기 작업 실행기 — `withJobLock`으로 감싸 한 Pod에서만 돌린다. 잠금을 못 잡으면 조용히 건너뛴다. */
+-export function lockedJobRunner(db: Kysely<DatabaseSchema>): JobRunner {
++/** 주기 작업 실행기 — `withJobLock`으로 감싸 한 Pod에서만 돌린다. 작업은 `toolOn`이 잠금을 쥔 연결 위에 만든 도구만 받는다. */
++export function lockedJobRunner<T>(db: Kysely<DatabaseSchema>, toolOn: (conn: Kysely<DatabaseSchema>) => T): JobRunner<T> {
+   return async (name, work) => {
+-    await withJobLock(db, name, work);
++    await withJobLock(db, name, (conn) => work(toolOn(conn)));
+   };
+ }
+diff --git a/apps/bff/src/platform/periodic-job.test.ts b/apps/bff/src/platform/periodic-job.test.ts
+index 5752154..c94e45c 100644
+--- a/apps/bff/src/platform/periodic-job.test.ts
++++ b/apps/bff/src/platform/periodic-job.test.ts
+@@ -33,7 +33,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock(undefined),
+       work: async () => {
+         runs += 1;
+         await opened;
+@@ -55,7 +55,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock(undefined),
+       work: async () => {
+         runs += 1;
+         await opened;
+@@ -80,7 +80,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock(undefined),
+       work: async () => {
+         runs += 1;
+         const failure = failures.shift();
+@@ -101,7 +101,7 @@ describe('startPeriodicJob', () => {
+       intervalMs: INTERVAL,
+       logger,
+       failureEvent: 'job_failed',
+-      runJob: runWithoutLock,
++      runJob: runWithoutLock(undefined),
+       work: () => Promise.reject(Object.create(null)),
+     });
+     await expect(job.runNow()).resolves.toBeUndefined();
+@@ -120,7 +120,7 @@ describe('startPeriodicJob', () => {
+       work: async () => {},
+       runJob: async (name, work) => {
+         names.push(name);
+-        await work();
++        await work(undefined);
+       },
+     });
+     await job.runNow();
+diff --git a/apps/bff/src/platform/periodic-job.ts b/apps/bff/src/platform/periodic-job.ts
+index d54191b..1f4e85b 100644
+--- a/apps/bff/src/platform/periodic-job.ts
++++ b/apps/bff/src/platform/periodic-job.ts
+@@ -1,14 +1,14 @@
+ import { errorMessage, type Logger } from '#bff/platform/logging';
+ 
+-export type JobRunner = (name: string, work: () => Promise<void>) => Promise<void>;
++export type JobRunner<T> = (name: string, work: (tool: T) => Promise<void>) => Promise<void>;
+ 
+-export interface PeriodicJobOptions {
++export interface PeriodicJobOptions<T> {
+   name: string;
+   intervalMs: number;
+-  work: () => Promise<void>;
++  work: (tool: T) => Promise<void>;
+   logger: Logger;
+   failureEvent: string;
+-  runJob: JobRunner;
++  runJob: JobRunner<T>;
+ }
+ 
+ export interface PeriodicJob {
+@@ -16,7 +16,14 @@ export interface PeriodicJob {
+   stop(): void;
+ }
+ 
+-export function startPeriodicJob({ name, intervalMs, work, logger, failureEvent, runJob }: PeriodicJobOptions): PeriodicJob {
++export function startPeriodicJob<T>({
++  name,
++  intervalMs,
++  work,
++  logger,
++  failureEvent,
++  runJob,
++}: PeriodicJobOptions<T>): PeriodicJob {
+   let running: Promise<void> | undefined;
+   const attempt = async (): Promise<void> => {
+     try {
+diff --git a/apps/bff/src/platform/testing.ts b/apps/bff/src/platform/testing.ts
+index 3f5a8c9..252f234 100644
+--- a/apps/bff/src/platform/testing.ts
++++ b/apps/bff/src/platform/testing.ts
+@@ -4,7 +4,9 @@ import type { JobRunner } from '#bff/platform/periodic-job';
+ /** 아무것도 찍지 않는 로거 — 로그를 보지 않는 테스트가 필수 logger 인자에 넘긴다. */
+ export const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
+ 
+-export const runWithoutLock: JobRunner = (_name, work) => work();
++export function runWithoutLock<T>(tool: T): JobRunner<T> {
++  return (_name, work) => work(tool);
++}
+ 
+ export async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+   try {

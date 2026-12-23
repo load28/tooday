@@ -1,0 +1,57 @@
+import { it } from 'bun:test';
+import { sql } from 'kysely';
+import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
+import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+import { SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
+import { startTombstoneSweep } from '#bff/modules/task/tombstone-sweeper';
+import { startAuditRetention } from '#bff/platform/db/audit-retention';
+import { lockedJobRunner } from '#bff/platform/db/job-lock';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { ownerDatabase, pgAppTestUrl, testDatabase } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
+
+const timeouts = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000, queryResponseTimeoutMs: 30_000 };
+const N = 500_000;
+for (const poolSize of [1, 2, 10]) {
+  it(`pool ${poolSize}`, async () => {
+    await testDatabase();
+    const owner = await ownerDatabase();
+    const u = crypto.randomUUID();
+    await sql`insert into users (id, email, name, password_hash) values (${u}, ${`${u}@example.com`}, 'x', 'x')`.execute(owner);
+    await owner.connection().execute(async (c) => {
+      await sql`set statement_timeout = 0`.execute(c);
+      await sql`insert into refresh_tokens (token_hash, user_id, session_id, expires_at, absolute_expires_at, session_created_at)
+        select 'h' || g, ${u}, gen_random_uuid(), now() - interval '1 day', now() - interval '1 day', now() from generate_series(1, ${N}::int) g`.execute(c);
+      await sql`insert into tasks (id, user_id, title, date, start_at, duration_min, status, position, sync_seq, deleted_at)
+        select gen_random_uuid(), ${u}, 't', '2026-01-01', '09:00', 30, 'todo', 'b' || g, g, now() - interval '40 days' from generate_series(1, ${N}::int) g`.execute(c);
+      await sql`insert into audit_events (id, event, user_id, occurred_at) select gen_random_uuid(), 'x', ${u}, now() - interval '2 years' from generate_series(1, ${N}::int) g`.execute(c);
+      await sql`set statement_timeout = 10000`.execute(c);
+    });
+    const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize, timeouts, logger: silentLogger });
+    const events: string[] = [];
+    const started = performance.now();
+    const log = (m: string, f?: Record<string, unknown>) => events.push(`${Math.round(performance.now() - started)}ms ${m} ${JSON.stringify(f)}`);
+    const logger = { info: log, warn: log, error: log };
+    const jobs = [
+      startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, (conn) => new SqlRefreshTokenStore({ db: conn, idleTtlMs: 1000, absoluteTtlMs: 1000 })) }),
+      startTombstoneSweep({ logger, runJob: lockedJobRunner(db, (conn) => new SqlTombstonePruner(conn)) }),
+      startAuditRetention({ logger, runJob: lockedJobRunner(db, (conn) => conn) }),
+    ];
+    let done = false;
+    const waits: number[] = [];
+    let failed = 0;
+    const requests = (async () => {
+      while (!done) {
+        const t = performance.now();
+        await sql`select 1`.execute(db).then(() => waits.push(performance.now() - t), () => { failed += 1; });
+        await Bun.sleep(20);
+      }
+    })();
+    await Promise.all(jobs.map((j) => j.runNow()));
+    done = true;
+    await requests;
+    for (const j of jobs) j.stop();
+    console.log(`RESULT hold pool=${poolSize} requests=${waits.length} failed=${failed} max_wait=${Math.round(Math.max(0, ...waits))}ms events=${events.join(' | ')}`);
+    await db.destroy();
+  }, 240_000);
+}
