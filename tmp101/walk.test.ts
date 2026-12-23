@@ -186,10 +186,10 @@ it('전수', async () => {
     let a = Number(process.env.RAND) >>> 0;
     const r = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     const total: Record<string, number> = { n: 0 }; const eg: Record<string, string[]> = {};
-    const pool: readonly Op[] = process.env.LATE ? [...OPS.filter((op) => op !== 'answerS' && op !== 'failS'), 'known1', 'known2', 'serveS', 'pull', 'serveR', 'answerR', 'answerR'] : OPS;
+    const pool: readonly Op[] = process.env.BIAS ? ['known3', 'known3', 'make', 'known2', 'serveS', 'serveS', 'answerS', 'answerS', 'del2', 'del2', 'del1', 'move2', 'prune', 'prune', 'pull', 'pull', 'serveR', 'answerR', 'serveR2', 'serveR2', 'serveR2', 'answerR2', 'answerR2', 'answerR2', 'failR', 'open'] : process.env.LATE ? [...OPS.filter((op) => op !== 'answerS' && op !== 'failS'), 'known1', 'known2', 'serveS', 'pull', 'serveR', 'answerR', 'answerR'] : OPS;
     while (hr() - started < budget && (total.n ?? 0) < Number(process.env.N ?? 1e9)) {
       const start = (['plain', 'missed', 'ssr'] as const)[Math.floor(r() * 3)] as Start;
-      const path = Array.from({ length: 8 + Math.floor(r() * 17) }, () => pool[Math.floor(r() * pool.length)] as Op);
+      const path = (process.env.BIAS ? ['open'] as Op[] : []).concat(Array.from({ length: 8 + Math.floor(r() * 17) }, () => pool[Math.floor(r() * pool.length)] as Op));
       const { bad } = await walk(start, path, false, true);
       total.n = (total.n ?? 0) + 1;
       for (const kind of bad) { total[kind] = (total[kind] ?? 0) + 1; eg[kind] ??= []; if ((eg[kind]?.length ?? 0) < 6) eg[kind]?.push(`${start}:${path.join()}`); }
