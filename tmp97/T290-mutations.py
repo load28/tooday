@@ -1,6 +1,6 @@
 from harness import *
 W='apps/web/src/entities/task/'
-V=('bunx vitest run src/entities/task src/features/insights 2>&1 | sed "s/^ *FAIL /(fail) /"; exit ${PIPESTATUS[0]}','apps/web')
+V=('NO_COLOR=1 bunx vitest run src/entities/task src/features/insights > /tmp/v.log 2>&1; c=$?; grep -E "^ *FAIL " /tmp/v.log | sort -u | sed "s/^ *FAIL /(fail) /"; exit $c','apps/web')
 A=W+'aggregates.ts'; S=W+'server-cache.ts'
 run([
  ('다시 맞춘 뒤 무효화 안 함',[(S,"    aggregates.invalidate();\n","")],V),

@@ -86,10 +86,24 @@ index 0000000..b2a005c
 +  };
 +}
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 628cf2e..5d325e4 100644
+index 628cf2e..f315dda 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
-@@ -1575,6 +1575,31 @@ describe('동기화 커서 만료 (T052 C)', () => {
+@@ -870,6 +870,13 @@ it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다',
+   }
+ });
+ 
++it('세션을 끝내면 집계가 걸어 둔 창 복귀·재연결 구독을 남기지 않는다 (T290)', async () => {
++  const data = make(server().transport);
++  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([true, true]);
++  await data.dispose();
++  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([false, false]);
++});
++
+ describe('프로젝트 집계', () => {
+   function countingSummaries(remote: ReturnType<typeof server>) {
+     const summaries = vi.fn(async () => ({
+@@ -1575,6 +1582,31 @@ describe('동기화 커서 만료 (T052 C)', () => {
      expect(data.projects.has(project.id)).toBe(true);
    });
  
