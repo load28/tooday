@@ -158,7 +158,9 @@ it.each<{ what: string; read: (cache: TaskServerCache) => Promise<unknown>; curs
 it('저장한 뒤 다른 탭이 계정을 바꿔 프로젝트 집계가 거절되면 다시 읽지 않는다', async () => {
   vi.spyOn(Math, 'random').mockReturnValue(0);
   const { cookie, names, requests, cache, save } = await openTab('/projects');
-  const watching = cache().summaryView().subscribeChanges(() => {});
+  const watching = cache()
+    .summaryView()
+    .subscribeChanges(() => {});
   await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(['task.changes', 'task.projects'])));
   cookie.userAfterSave = OTHER_USER;
   requests.length = 0;
