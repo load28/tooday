@@ -1,0 +1,73 @@
+import { focusManager } from '@tanstack/react-query';
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { type Mode, resetManagers, tick, type Version, world } from '@/tmp315/world';
+
+const VERSIONS: Version[] = ['main', 'pr'];
+const out = (...cells: unknown[]) => process.stdout.write(`##${cells.join(' | ')}\n`);
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+afterEach(() => {
+  resetManagers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+it('where: 늘어난 실패에서 장애가 시작된 때', { timeout: 120_000 }, async () => {
+  const readMs = 1000;
+  const length = 1500;
+  for (const saves of ['fail', 'succeed'] as const)
+    for (const inflight of ['answered', 'dropped'] as const) {
+      const where = { beforeSave: 0, firstRead: 0, afterFirstRead: 0 };
+      for (let saveAt = 0.1; saveAt < 1; saveAt += 0.2)
+        for (let start = -length - 100; start <= 3 * readMs; start += 75) {
+          const bad = { main: false, pr: false };
+          let saved = false;
+          for (const version of VERSIONS) {
+            const w = world(version, { realtime: false });
+            void w.data.preload({ kind: 'projects' });
+            await tick();
+            const from = Date.now() + start;
+            const inside = (now: number) => now >= from && now < from + length;
+            w.s.modeAt = (now): Mode => {
+              if (inside(now)) return { kind: 'fail', ms: 1 };
+              if (inflight === 'dropped' && now < from && now + readMs > from) return { kind: 'fail', ms: from - now };
+              return { kind: 'ok', ms: readMs };
+            };
+            w.s.saveFails = (now) => saves === 'fail' && inside(now);
+            const watch = w.watchInsight(7);
+            await tick(saveAt * readMs);
+            void w.save();
+            await tick(3 * readMs + 100);
+            saved = w.s.done === 1;
+            bad[version] = watch.status() === 'error';
+            await w.data.dispose();
+          }
+          if (!saved || !bad.pr || bad.main) continue;
+          if (start <= saveAt * readMs) where.beforeSave += 1;
+          else if (start <= readMs) where.firstRead += 1;
+          else where.afterFirstRead += 1;
+        }
+      out('where', saves, inflight, JSON.stringify(where));
+    }
+});
+it('focus: 처음 읽기 실패 뒤 창을 다시 봄', async () => {
+  for (const version of VERSIONS)
+    for (const key of ['S', 'I7'] as const) {
+      const w = world(version, { realtime: false });
+      const keep = w.data.projectView().subscribeChanges(() => {});
+      await tick(10);
+      w.s.mode = { kind: 'fail', ms: 1 };
+      if (key === 'S') w.data.preloadSummaries().catch(() => {});
+      const watch = key === 'S' ? w.watchSummary() : w.watchInsight(7);
+      await tick(50);
+      const first = watch.status();
+      w.s.mode = { kind: 'ok', ms: 10 };
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await tick(60_000);
+      out('focus', version, key, first, watch.status(), watch.count());
+      keep.unsubscribe();
+      await w.data.dispose();
+    }
+});
