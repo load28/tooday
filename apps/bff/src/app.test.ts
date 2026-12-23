@@ -1222,6 +1222,57 @@ describe('auth.refresh', () => {
     expect(res.status).toBe(401);
   });
 
+  it('답을 잃은 갱신을 같은 갱신 키로 다시 보내면 같은 새 토큰으로 이어지고, 다른 키면 401이다', async () => {
+    const { app, config } = setup();
+    const { refreshToken } = await signup(app);
+    const refreshKey = 'k'.repeat(43);
+    const refresh = (key: string) =>
+      app.request(
+        trpcPath('auth.refresh'),
+        postJson({ input: { refreshKey: key }, headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) } }),
+      );
+    const refreshCookie = (res: Response) =>
+      res.headers.getSetCookie().find((cookie) => cookie.startsWith(`${config.refreshCookieName}=`));
+
+    const lost = await refresh(refreshKey);
+    const retried = await refresh(refreshKey);
+    expect(retried.status).toBe(200);
+    expect(refreshCookie(retried)).toBe(refreshCookie(lost));
+    expect((await refresh('o'.repeat(43))).status).toBe(401);
+  });
+
+  it.each([
+    ['auth.logout', {}],
+    ['auth.logoutAll', undefined],
+    ['auth.changePassword', { currentPassword: SIGNUP_BODY.password, newPassword: 'another-pass-456' }],
+    ['auth.deleteAccount', { password: SIGNUP_BODY.password }],
+  ])('답을 잃은 뒤 %s로 세션이 끝났으면 같은 갱신 키로 다시 보내도 401이고 새 토큰이 나가지 않는다', async (procedure, input) => {
+    const { app, config } = setup();
+    const { token: accessToken, refreshToken } = await signup(app);
+    const Cookie = refreshCookieHeader({ config, token: refreshToken });
+    const refresh = () =>
+      app.request(trpcPath('auth.refresh'), postJson({ input: { refreshKey: 'k'.repeat(43) }, headers: { Cookie } }));
+
+    expect((await refresh()).status).toBe(200);
+    const ended = await app.request(
+      trpcPath(procedure),
+      postJson({ input, headers: { Authorization: `Bearer ${accessToken}`, Cookie } }),
+    );
+    expect(ended.status).toBe(200);
+
+    const retried = await refresh();
+    expect(retried.status).toBe(401);
+    expect(retried.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
+  });
+
+  it('형식이 틀린 갱신 키는 400이고 토큰을 바꾸지 않는다', async () => {
+    const { app, config } = setup();
+    const { refreshToken } = await signup(app);
+    const headers = { Cookie: refreshCookieHeader({ config, token: refreshToken }) };
+    expect((await app.request(trpcPath('auth.refresh'), postJson({ input: { refreshKey: 'short' }, headers }))).status).toBe(400);
+    expect((await app.request(trpcPath('auth.refresh'), postJson({ input: {}, headers }))).status).toBe(200);
+  });
+
   it('body의 refreshToken도 받는다 (네이티브 브릿지)', async () => {
     const { app } = setup();
     const { refreshToken } = await signup(app);

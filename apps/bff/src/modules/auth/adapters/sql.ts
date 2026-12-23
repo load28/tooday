@@ -10,7 +10,7 @@ import type {
   RefreshTokenStore,
   ReplacedPassword,
   ReplacePasswordInput,
-  RotateHooks,
+  RotateOptions,
   SessionCutoff,
   SetSessionsValidAfterInput,
   UserStore,
@@ -18,9 +18,11 @@ import type {
   VerifiedPassword,
 } from '#bff/modules/auth/ports';
 import {
+  deriveSuccessorToken,
   hashRefreshToken,
   isRefreshTokenExpired,
   newSessionRefreshToken,
+  newSuccessorToken,
   rotatedRefreshToken,
 } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
@@ -191,14 +193,12 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
-  async findUnrotatedUserId(token: string): Promise<string | null> {
-    const row = await this.db
-      .selectFrom('refresh_tokens')
-      .select('user_id')
-      .where('token_hash', '=', hashRefreshToken(token))
-      .where('superseded_at', 'is', null)
-      .executeTakeFirst();
-    return row?.user_id ?? null;
+  async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
+    const row = await this.findRow(this.db, token);
+    if (!row) return null;
+    if (row.superseded_at === null) return row.user_id;
+    const successor = await this.findUnusedSuccessor(this.db, { token, refreshKey, seed: row.successor_seed });
+    return successor ? row.user_id : null;
   }
 
   /**
@@ -206,24 +206,26 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
    * 동시 회전 둘이 모두 성공하지 않고, 폐기 직후 회전이 새 토큰을 써서 세션을 되살리지 않는다.
    * supersede는 `superseded_at IS NULL` 가드를 건 UPDATE라 한 번만 성공한다.
    */
-  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
+  async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const hash = hashRefreshToken(token);
     const sessionId = await this.findSessionId(hash);
     if (!sessionId) return null;
 
     let reuse: { userId: string; sessionId: string } | null = null;
-    const next = await this.db.transaction().execute(async (tx) => {
+    const renewed = await this.db.transaction().execute(async (tx) => {
       await lockSession(tx, sessionId);
       const now = Date.now();
-      const row = await tx
-        .selectFrom('refresh_tokens')
-        .select(['user_id', 'session_id', 'expires_at', 'absolute_expires_at', 'superseded_at', 'session_created_at'])
-        .where('token_hash', '=', hash)
-        .executeTakeFirst();
+      const row = await this.findRow(tx, token);
       // 잠금을 기다리는 사이 다른 Pod가 세션을 폐기했다
       if (!row) return null;
+      const expired = isRefreshTokenExpired(
+        { expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() },
+        now,
+      );
 
       if (row.superseded_at !== null) {
+        const successor = await this.findUnusedSuccessor(tx, { token, refreshKey, seed: row.successor_seed });
+        if (successor) return expired ? null : successor;
         // 유예 안의 재제시(같은 브라우저의 동시 갱신)는 세션을 유지하고 회전만 거절한다.
         if (now - row.superseded_at.getTime() < this.reuseGraceMs) return null;
         // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
@@ -232,15 +234,15 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
         return null;
       }
 
-      if (
-        isRefreshTokenExpired({ expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() }, now)
-      ) {
+      if (expired) {
         await tx.deleteFrom('refresh_tokens').where('token_hash', '=', hash).execute();
         return null;
       }
 
       // idle는 슬라이딩(now+idle)하되 absolute 캡을 넘지 못한다. 세션은 유지.
+      const next = newSuccessorToken({ token, refreshKey });
       const rotated = rotatedRefreshToken({
+        token: next.token,
         previous: {
           userId: row.user_id,
           sessionId: row.session_id,
@@ -253,7 +255,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       // 옛 토큰은 지우지 않고 supersede 마킹만 한다(재사용 탐지용, 만료 시 스윕이 청소).
       const marked = await tx
         .updateTable('refresh_tokens')
-        .set({ superseded_at: new Date(now) })
+        .set({ superseded_at: new Date(now), successor_seed: next.seed })
         .where('token_hash', '=', hash)
         .where('superseded_at', 'is', null)
         .returning('token_hash')
@@ -262,8 +264,8 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       await tx.insertInto('refresh_tokens').values(this.toRow(rotated)).execute();
       return rotated;
     });
-    if (reuse) hooks?.onReuseDetected?.(reuse);
-    return next;
+    if (reuse) onReuseDetected?.(reuse);
+    return renewed;
   }
 
   async revoke(token: string): Promise<void> {
@@ -316,6 +318,28 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       select count(*)::int as count from removed
     `.execute(this.db);
     return rows[0]?.count ?? 0;
+  }
+
+  private findRow(db: Kysely<DatabaseSchema>, token: string) {
+    return db.selectFrom('refresh_tokens').selectAll().where('token_hash', '=', hashRefreshToken(token)).executeTakeFirst();
+  }
+
+  private async findUnusedSuccessor(
+    db: Kysely<DatabaseSchema>,
+    { token, refreshKey, seed }: { token: string; refreshKey: string | undefined; seed: string | null },
+  ): Promise<RefreshToken | null> {
+    if (refreshKey === undefined || seed === null) return null;
+    const successor = deriveSuccessorToken({ token, refreshKey, seed });
+    const row = await this.findRow(db, successor);
+    if (!row || row.superseded_at !== null) return null;
+    return {
+      token: successor,
+      userId: row.user_id,
+      sessionId: row.session_id,
+      expiresAt: row.expires_at.getTime(),
+      absoluteExpiresAt: row.absolute_expires_at.getTime(),
+      sessionCreatedAt: row.session_created_at.getTime(),
+    };
   }
 
   private async findSessionId(tokenHash: string): Promise<string | undefined> {

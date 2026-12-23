@@ -1,7 +1,7 @@
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
-import type { RefreshToken, RefreshTokenStore, RotateHooks } from '#bff/modules/auth/ports';
-import { generateRefreshToken, hashRefreshToken } from '#bff/modules/auth/refresh-token';
+import type { RefreshToken, RefreshTokenStore, RotateOptions } from '#bff/modules/auth/ports';
+import { deriveSuccessorToken, generateRefreshToken, hashRefreshToken, newSuccessorToken } from '#bff/modules/auth/refresh-token';
 import { newId } from '#bff/platform/ids';
 import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 
@@ -19,6 +19,7 @@ const storedTokenSchema = v.object({
   sessionCreatedAt: v.optional(v.number()),
   /** T063: 회전된 시각(ms). 재사용 유예 판단에 쓴다. 배포 전 레코드에는 없을 수 있다 */
   supersededAt: v.optional(v.number()),
+  successor: v.optional(v.object({ tokenHash: v.string(), refreshKeyHash: v.string(), seed: v.string() })),
 });
 
 type StoredToken = v.InferOutput<typeof storedTokenSchema>;
@@ -42,10 +43,11 @@ return 1
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
  * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
- * - 이미 회전된 토큰: 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
+ * - 이미 회전된 토큰: 같은 갱신 키로 회전했고 그 새 토큰이 아직 쓰이지 않았으면 'repeated'.
+ *   그 밖에는 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
  * - 세션 키가 없으면(다른 Pod가 폐기) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
  * - absolute 만료면 'expired'.
- * 반환: { 상태, 저장 값(JSON), 새 토큰 idle TTL(ms) }.
+ * 반환: { 상태, 저장 값(JSON), 새 토큰의 남은 TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
 const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
@@ -56,6 +58,12 @@ local now = tonumber(ARGV[1])
 local grace = tonumber(ARGV[2])
 local sessKey = ARGV[3] .. st.sessionId
 if st.superseded then
+  local successor = st.successor
+  if successor and successor.refreshKeyHash == ARGV[9] and redis.call('EXISTS', sessKey) == 1 then
+    local nextKey = ARGV[8] .. successor.tokenHash
+    local nextRaw = redis.call('GET', nextKey)
+    if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
+  end
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
   revokeSession(sessKey, ARGV[8])
   return { 'reuse', raw, '0' }
@@ -68,6 +76,7 @@ if absolute <= now then
 end
 st.superseded = true
 st.supersededAt = now
+if ARGV[9] ~= '' then st.successor = { tokenHash = ARGV[6], refreshKeyHash = ARGV[9], seed = ARGV[10] } end
 local ttl = redis.call('PTTL', KEYS[1])
 if ttl < 1 then ttl = 1 end
 redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
@@ -134,8 +143,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     this.onAfterReadUserSessions = onAfterReadUserSessions;
   }
 
-  private tokenKey(token: string): string {
-    return `${TOKEN_PREFIX}${hashRefreshToken(token)}`;
+  private tokenKey(tokenHash: string): string {
+    return `${TOKEN_PREFIX}${tokenHash}`;
   }
 
   private sessionKey(sessionId: string): string {
@@ -151,27 +160,33 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return this.write({ userId, sessionId: newId(), absoluteExpiresAt: now + this.absoluteTtlMs, sessionCreatedAt: now, now });
   }
 
-  async findUnrotatedUserId(token: string): Promise<string | null> {
-    const stored = await this.read(token);
-    return stored && !stored.superseded ? stored.userId : null;
+  async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
+    const stored = await this.read(hashRefreshToken(token));
+    if (!stored) return null;
+    if (!stored.superseded) return stored.userId;
+    if (refreshKey === undefined || stored.successor?.refreshKeyHash !== hashRefreshToken(refreshKey)) return null;
+    const successor = await this.read(stored.successor.tokenHash);
+    return successor && !successor.superseded ? stored.userId : null;
   }
 
-  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
+  async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const now = Date.now();
-    const next = generateRefreshToken();
-    const nextHash = hashRefreshToken(next);
+    const next = newSuccessorToken({ token, refreshKey });
+    const nextHash = hashRefreshToken(next.token);
     const reply = await ROTATE_SCRIPT.run(
       this.send,
-      [this.tokenKey(token)],
+      [this.tokenKey(hashRefreshToken(token))],
       [
         String(now),
         String(this.reuseGraceMs),
         SESSION_PREFIX,
         String(this.idleTtlMs),
-        `${TOKEN_PREFIX}${nextHash}`,
+        this.tokenKey(nextHash),
         nextHash,
         USER_SESSIONS_PREFIX,
         TOKEN_PREFIX,
+        refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
+        next.seed ?? '',
       ],
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
@@ -180,22 +195,26 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const stored = v.parse(storedTokenSchema, JSON.parse(raw));
     // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
     if (status === 'reuse') {
-      hooks?.onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
+      onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
       return null;
     }
-    if (status !== 'rotated') throw new Error(`refresh rotate script returned an unexpected status: ${status}`);
-    return {
-      token: next,
+    const renewed = (renewedToken: string): RefreshToken => ({
+      token: renewedToken,
       userId: stored.userId,
       sessionId: stored.sessionId,
       expiresAt: now + Number(px),
       absoluteExpiresAt: stored.absoluteExpiresAt,
       sessionCreatedAt: stored.sessionCreatedAt ?? 0,
-    };
+    });
+    if (status === 'rotated') return renewed(next.token);
+    if (status === 'repeated' && refreshKey !== undefined && stored.successor) {
+      return renewed(deriveSuccessorToken({ token, refreshKey, seed: stored.successor.seed }));
+    }
+    throw new Error(`refresh rotate script returned an unexpected status: ${status}`);
   }
 
   async revoke(token: string): Promise<void> {
-    const stored = await this.read(token);
+    const stored = await this.read(hashRefreshToken(token));
     if (stored) await this.revokeSession(stored.sessionId);
   }
 
@@ -228,8 +247,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return 0;
   }
 
-  private async read(token: string): Promise<StoredToken | null> {
-    const raw = await this.redis.get(this.tokenKey(token));
+  private async read(tokenHash: string): Promise<StoredToken | null> {
+    const raw = await this.redis.get(this.tokenKey(tokenHash));
     return raw ? v.parse(storedTokenSchema, JSON.parse(raw)) : null;
   }
 
@@ -261,7 +280,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const createdAt = sessionCreatedAt ?? now;
     const pxMs = Math.max(1, Math.min(this.idleTtlMs, absoluteExpiresAt - now));
     const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt: createdAt };
-    await this.redis.set(`${TOKEN_PREFIX}${hash}`, JSON.stringify(value), 'PX', pxMs);
+    await this.redis.set(this.tokenKey(hash), JSON.stringify(value), 'PX', pxMs);
     // 세션 SET에 등록하고, SET이 absolute까지는 살아있도록 TTL을 남은 absolute로 맞춘다.
     await this.redis.sadd(this.sessionKey(sessionId), hash);
     await this.redis.pexpire(this.sessionKey(sessionId), Math.max(1, absoluteExpiresAt - now));

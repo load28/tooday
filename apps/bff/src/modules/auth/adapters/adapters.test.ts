@@ -1,5 +1,6 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { DUMMY_PASSWORD_HASH, type PasswordHasher } from '#bff/modules/auth/password';
 import type { RefreshTokenStore, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
@@ -219,20 +220,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.rotate(t2.token)).toBeNull();
     });
 
-    it('findUnrotatedUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
+    it('findRenewableUserId는 아직 바뀌지 않은 토큰의 사용자만 돌려준다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);
       const issued = await refreshTokens.issue(user.id);
-      expect(await refreshTokens.findUnrotatedUserId(issued.token)).toBe(user.id);
-      expect(await refreshTokens.findUnrotatedUserId('unknown-token')).toBeNull();
+      expect(await refreshTokens.findRenewableUserId(issued.token)).toBe(user.id);
+      expect(await refreshTokens.findRenewableUserId('unknown-token')).toBeNull();
 
       const rotated = await refreshTokens.rotate(issued.token);
       if (!rotated) throw new Error('회전이 실패했다');
-      expect(await refreshTokens.findUnrotatedUserId(issued.token)).toBeNull();
-      expect(await refreshTokens.findUnrotatedUserId(rotated.token)).toBe(user.id);
+      expect(await refreshTokens.findRenewableUserId(issued.token)).toBeNull();
+      expect(await refreshTokens.findRenewableUserId(rotated.token)).toBe(user.id);
 
       await refreshTokens.revoke(rotated.token);
-      expect(await refreshTokens.findUnrotatedUserId(rotated.token)).toBeNull();
+      expect(await refreshTokens.findRenewableUserId(rotated.token)).toBeNull();
     });
 
     it('모르는 토큰은 회전하면 null이고, 폐기해도 다른 세션을 건드리지 않는다', async () => {
@@ -395,6 +396,13 @@ for (const { name, make } of IMPLEMENTATIONS) {
         expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(false);
         expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
       });
+    });
+
+    describeRefreshKeyContract({
+      makeStore: async (options) => {
+        const { users, refreshTokens } = await make(options);
+        return { store: refreshTokens, userId: (await users.create(INPUT)).id };
+      },
     });
 
     describe('계정 보호 (T051 D)', () => {
@@ -694,3 +702,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
   });
 }
+
+it('PostgreSQL에는 새 토큰과 갱신 키의 원문이 없고, 키 없이 바꾼 토큰에는 다시 만들 재료가 없다', async () => {
+  const db = await testDatabase();
+  const store = new SqlRefreshTokenStore({ db, ...LONG });
+  const { id: userId } = await new SqlUserStore(db).create(INPUT);
+  const refreshKey = 'k'.repeat(43);
+  const keyed = await store.issue(userId);
+  const keyless = await store.issue(userId);
+  const next = await store.rotate(keyed.token, { refreshKey });
+  if (!next) throw new Error('갱신이 거절됐다');
+  await store.rotate(keyless.token);
+
+  const rows = await db.selectFrom('refresh_tokens').selectAll().execute();
+  expect(rows.filter((row) => row.successor_seed !== null).map((row) => row.session_id)).toEqual([keyed.sessionId]);
+  const stored = JSON.stringify(rows);
+  for (const secret of [refreshKey, keyed.token, next.token]) expect(stored).not.toContain(secret);
+});
