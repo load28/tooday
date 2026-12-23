@@ -1,0 +1,617 @@
+diff --git a/apps/web/src/entities/task/commands.ts b/apps/web/src/entities/task/commands.ts
+index 6bb8d6d..dc283d2 100644
+--- a/apps/web/src/entities/task/commands.ts
++++ b/apps/web/src/entities/task/commands.ts
+@@ -8,8 +8,7 @@ type TaskCommandDependencies = {
+   projects: Collection<Project, string>;
+   transport: TaskTransport;
+   signal: AbortSignal;
+-  retain(): Promise<() => void>;
+-  applyTask(task: Task): Promise<void>;
++  retain(id: string): Promise<() => void>;
+   confirmTask(task: Task): Promise<void>;
+   confirmRemoval(id: string): Promise<void>;
+   confirmProject(project: Project, syncSeq: number): Promise<void>;
+@@ -38,8 +37,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+     return result;
+   }
+ 
+-  async function whileRetained<T>(work: () => Promise<T>): Promise<T> {
+-    const release = await deps.retain();
++  async function whileRetained<T>(id: string, work: () => Promise<T>): Promise<T> {
++    const release = await deps.retain(id);
+     try {
+       return await work();
+     } finally {
+@@ -49,12 +48,10 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+ 
+   /**
+    * `known`은 화면 범위 밖에서 집계 Query로 얻은 태스크(예: 인사이트의 밀린 일)다. 컬렉션에 행이 없으면
+-   * 낙관적 변경을 걸 수 없으므로 서버가 준 행을 먼저 원본에 넣는다. 액션이 끝나면 범위 밖 행은 prune이 정리한다.
++   * 낙관적 변경을 걸 수 없으므로 그 행도 이 트랜잭션이 낙관적으로 넣는다. 원본에는 서버의 응답만 들어간다.
+    */
+   function update(id: string, patch: TaskPatch, known?: Task): Promise<void> {
+-    return whileRetained(async () => {
+-      check();
+-      if (known && !tasks.has(id)) await deps.applyTask(known);
++    return whileRetained(id, async () => {
+       check();
+       const transaction = db.createTransaction({
+         mutationFn: async () => {
+@@ -66,6 +63,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+       });
+       try {
+         transaction.mutate(() => {
++          if (known && !tasks.has(id)) tasks.insert(known);
+           tasks.update(id, (draft) => {
+             Object.assign(draft, patch);
+           });
+@@ -100,7 +98,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+       durationMin: number;
+     }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
+     createTask: (input: CreateTaskInput): Promise<Task> =>
+-      whileRetained(async () => {
++      whileRetained(input.id, async () => {
+         check();
+         // T066: id는 부르는 쪽이 정한다. 같은 id로 다시 보내면 서버는 살아 있는 행을 돌려주고, 지워졌으면 TASK_NOT_FOUND로 거절한다(T276).
+         const { task } = await transport.create(input, signal);
+@@ -109,7 +107,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+         return task;
+       }),
+     createProject: (input: CreateProjectInput): Promise<Project> =>
+-      whileRetained(async () => {
++      whileRetained(input.id, async () => {
+         check();
+         const { project, syncSeq } = await transport.createProject(input, signal);
+         check();
+@@ -117,7 +115,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+         return project;
+       }),
+     deleteTask: ({ taskId }: { taskId: string }): Promise<void> =>
+-      whileRetained(async () => {
++      whileRetained(taskId, async () => {
+         check();
+         // 상세 화면에서 성공 전 갑자기 대상이 사라지지 않도록 삭제는 서버 확인 후 반영한다.
+         await send(taskId, () => transport.remove(taskId, signal));
+diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
+index c1b4bab..a15fcd3 100644
+--- a/apps/web/src/entities/task/held-scopes.ts
++++ b/apps/web/src/entities/task/held-scopes.ts
+@@ -1,4 +1,4 @@
+-import type { Task, TaskRangeResponse, TaskScope } from '@tooday/shared';
++import type { Task, TaskScope } from '@tooday/shared';
+ import { matchesScope, scopeKey } from '@/entities/task/scope';
+ 
+ interface HeldScope {
+@@ -9,12 +9,12 @@ interface HeldScope {
+   expiry?: ReturnType<typeof setTimeout>;
+ }
+ 
+-interface HeldScopesSource {
++interface HeldScopesSource<Answer> {
+   gcTime: number;
+   signal: AbortSignal;
+   read(operation: () => Promise<void>): Promise<void>;
+-  fetch(scope: TaskScope): Promise<TaskRangeResponse>;
+-  install(snapshot: TaskRangeResponse): Promise<void>;
++  fetch(scope: TaskScope): Promise<Answer>;
++  install(answer: Answer): Promise<void>;
+   onExpire(): void;
+ }
+ 
+@@ -23,8 +23,8 @@ export interface ScopeHold {
+   release(): void;
+ }
+ 
+-export function createHeldScopes(
+-  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource,
++export function createHeldScopes<Answer>(
++  { gcTime, signal, read, fetch, install, onExpire }: HeldScopesSource<Answer>,
+   initial: readonly TaskScope[] = [],
+ ) {
+   const held = new Map<string, HeldScope>();
+diff --git a/apps/web/src/entities/task/scope.ts b/apps/web/src/entities/task/scope.ts
+index e122ef2..0cbacda 100644
+--- a/apps/web/src/entities/task/scope.ts
++++ b/apps/web/src/entities/task/scope.ts
+@@ -27,6 +27,10 @@ export function matchesScope(task: Task, scope: TaskScope): boolean {
+   }
+ }
+ 
++export function matchesAny(task: Task, scopes: readonly TaskScope[]): boolean {
++  return scopes.some((scope) => matchesScope(task, scope));
++}
++
+ /** 허용한 조회 계약만 번역한다. 지원하지 않는 식을 전체 다운로드로 조용히 바꾸지 않는다. */
+ export function scopeFromSubset(options: LoadSubsetOptions): TaskScope {
+   const comparisons = extractSimpleComparisons(options.where);
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index 0dc6be2..4cf71da 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -1735,6 +1735,152 @@ describe('델타 이어받기 (T142)', () => {
+   });
+ });
+ 
++describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
++  const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
++  const outside: Task = { ...task, id: 't2', date: '2026-08-01' };
++  const asChange = (row: Task, syncSeq: number): TaskChange => ({ ...row, syncSeq, deleted: false });
++  const idsOn = (data: TaskServerCache, scope: typeof board | typeof week) =>
++    [...data.taskView(scope).values()].map(({ id }) => id).sort();
++
++  async function boardFailedButHeard(remote: ReturnType<typeof server>) {
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503'));
++    await expect(data.preload(board)).rejects.toThrow('503');
++    remote.rows.set(outside.id, asChange(outside, 2));
++    await data.pull();
++    expect(data.tasks.has(outside.id)).toBe(true);
++    return data;
++  }
++
++  it('못 받은 범위의 업무가 지워진 것을 델타로 알 수 없게 돼도, 그 범위를 받으면 뺀다', async () => {
++    const remote = server();
++    const data = await boardFailedButHeard(remote);
++    remote.rows.delete(outside.id);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    await data.preload(board);
++    expect(idsOn(data, board)).toEqual([task.id]);
++  });
++
++  it('범위를 받는 사이에 저장하거나 만든 업무는 앞서 만든 답에 없어도 남긴다', async () => {
++    const remote = server();
++    const data = await boardFailedButHeard(remote);
++    const late = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
++    const opening = data.preload(board);
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(4));
++    await data.commands.renameTask({ taskId: outside.id, title: '새 이름' });
++    const created = await data.commands.createTask({ ...outside, id: 'new' });
++    late.resolve({ tasks: [], projects: [project], cursor: 1 });
++    await opening;
++    expect(idsOn(data, board)).toEqual([created.id, task.id, outside.id].sort());
++  });
++
++  it('새로 받은 범위에 없는 업무도 이미 받아 둔 범위의 것이면 델타가 올 때까지 남긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    remote.change({ projectId: 'p2', title: '옮긴 회의' });
++    await data.preload(board);
++    expect(idsOn(data, week)).toEqual([task.id]);
++    await data.pull();
++    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
++    expect(idsOn(data, board)).toEqual([]);
++  });
++
++  it('다시 맞출 때 한 범위를 떠났어도 다른 범위에 있는 업무는 잠깐도 사라지지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(board);
++    await data.preload(week);
++    const seen: string[] = [];
++    const watching = data.taskView(week).subscribeChanges((changes) => seen.push(...changes.map(({ type }) => type)));
++    remote.change({ projectId: 'p2', title: '옮긴 회의' });
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    expect(data.taskView(week).get(task.id)?.title).toBe('옮긴 회의');
++    expect(seen).not.toContain('delete');
++    expect(idsOn(data, board)).toEqual([]);
++    watching.unsubscribe();
++  });
++
++  it('범위를 받을 때 그 범위 밖의 업무는 남기고, 답에 없는 프로젝트는 뺀다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [], cursor: 1 });
++    await data.preload({ kind: 'project', projectId: 'p2' });
++    expect(idsOn(data, week)).toEqual([task.id]);
++    expect([...data.projects.keys()]).toEqual([]);
++  });
++
++  it('화면이 넘긴 업무가 이미 지워졌으면 저장이 실패한 뒤 어느 화면에도 남지 않는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    remote.rows.delete(task.id);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
++    await vi.waitFor(() => expect(data.taskView(week).get(task.id)?.status).toBe('done'));
++    answer.reject(new Error('TASK_NOT_FOUND'));
++    await expect(saving).rejects.toThrow('TASK_NOT_FOUND');
++    expect(idsOn(data, week)).toEqual([]);
++    expect(data.tasks.has(task.id)).toBe(false);
++  });
++
++  it('화면이 넘긴 업무가 원본의 업무보다 옛것이면 원본의 값에 저장을 얹는다', async () => {
++    const remote = server();
++    remote.change({ title: '새 이름' });
++    const data = make(remote.transport);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
++    await vi.waitFor(() => expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름' }));
++    answer.resolve({ task: { ...task, title: '새 이름', status: 'done', version: 3 } });
++    await saving;
++    expect(data.taskView(week).get(task.id)).toMatchObject({ status: 'done', title: '새 이름', version: 3 });
++  });
++
++  it.each<{
++    name: string;
++    act: (data: TaskServerCache, remote: ReturnType<typeof server>, answer: Promise<{ task: Task }>) => Promise<unknown>;
++  }>([
++    {
++      name: '화면이 넘긴 업무의 저장',
++      act: (data, remote, answer) => {
++        vi.mocked(remote.transport.update).mockReturnValueOnce(answer);
++        return data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside });
++      },
++    },
++    {
++      name: '만들기',
++      act: (data, remote, answer) => {
++        vi.mocked(remote.transport.create).mockReturnValueOnce(answer);
++        return data.commands.createTask({ ...outside, date: task.date });
++      },
++    },
++  ])('$name: 답이 늦는 사이 다른 기기가 범위 밖으로 옮겼으면, 늦게 온 답이 옛 날짜로 되돌리지 않는다', async ({ act }) => {
++    vi.useFakeTimers();
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    const answer = deferred<{ task: Task }>();
++    const acting = act(data, remote, answer.promise);
++    await vi.advanceTimersByTimeAsync(0);
++    remote.rows.set(outside.id, asChange({ ...outside, date: '2026-10-01', version: 3 }, 3));
++    const pulling = data.pull();
++    await vi.advanceTimersByTimeAsync(0);
++    answer.resolve({ task: { ...outside, date: task.date, version: 2 } });
++    await Promise.all([acting, pulling]);
++    expect(idsOn(data, week)).toEqual([task.id]);
++    await vi.advanceTimersByTimeAsync(0);
++    expect(data.tasks.has(outside.id)).toBe(false);
++  });
++});
++
+ describe('동기화 커서 만료 (T052 C)', () => {
+   it('델타가 커서 만료로 거절되면 스냅샷으로 다시 맞추고, 서버에서 정리된 삭제를 반영한 뒤 새 커서로 이어 간다', async () => {
+     const remote = server();
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index ed547c1..65b449d 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -21,8 +21,8 @@ import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
+ import { openCollection } from '@/entities/task/open-collection';
+ import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+-import { matchesScope, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+-import { createSyncedRows, type Stamped } from '@/entities/task/synced-rows';
++import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
++import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
+ import { parseOutput } from '@/shared/parse-output';
+ 
+ export const TASK_GC_MS = 5 * 60_000;
+@@ -38,6 +38,18 @@ export const taskHydrationSchema = v.object({
+ });
+ export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+ 
++interface ScopesAnswer {
++  snapshots: readonly TaskRangeResponse[];
++  gone: { tasks: StampedId[]; projects: StampedId[] };
++}
++
++function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
++  const ids = new Set(answered.map(({ id }) => id));
++  return held.filter(({ id }) => !ids.has(id));
++}
++
++const earliestCursor = ({ snapshots }: ScopesAnswer): number => Math.min(...snapshots.map((snapshot) => snapshot.cursor));
++
+ const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
+ 
+ export function createTaskServerCache(
+@@ -65,7 +77,7 @@ export function createTaskServerCache(
+   let taskSeed = options.initial?.tasks;
+   let sourceCount = 0;
+   let reads: Promise<unknown> = Promise.resolve();
+-  let pendingActions = 0;
++  const acting = new Set<{ id: string }>();
+   const feed = createChangeFeed({
+     canPull: () => !abort.signal.aborted && cursor !== null && sourceCount > 0,
+     subscribe: (onSignal) => transport.subscribe(onSignal),
+@@ -73,7 +85,7 @@ export function createTaskServerCache(
+     runPull: (readPages) => read(() => readPages().finally(aggregates.refreshIfOutdated)),
+   });
+   const scopes = createHeldScopes(
+-    { gcTime, signal: abort.signal, read, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
++    { gcTime, signal: abort.signal, read, fetch: (scope) => fetchScopes([scope]), install: installScopes, onExpire: prune },
+     options.initial?.scopes,
+   );
+ 
+@@ -91,11 +103,13 @@ export function createTaskServerCache(
+     return next;
+   }
+ 
++  const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
++
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+       changes
+-        .filter((change) => !change.deleted && (taskRows.has(change.id) || scopes.covers(change)))
++        .filter((change) => !change.deleted && (taskRows.has(change.id) || isActing(change.id) || scopes.covers(change)))
+         .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
+     );
+   }
+@@ -109,9 +123,13 @@ export function createTaskServerCache(
+     );
+   }
+ 
+-  async function applySnapshot(snapshot: TaskRangeResponse): Promise<void> {
+-    await taskRows.apply(snapshot.tasks.map(byVersion));
+-    await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
++  async function applyAnswer({ gone, snapshots }: ScopesAnswer): Promise<void> {
++    await taskRows.forget(gone.tasks);
++    await projectRows.forget(gone.projects);
++    for (const snapshot of snapshots) {
++      await taskRows.apply(snapshot.tasks.map(byVersion));
++      await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
++    }
+   }
+ 
+   // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+@@ -145,45 +163,53 @@ export function createTaskServerCache(
+ 
+   /**
+    * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+-   * 스냅샷에 없는 행은 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다(삭제 표식은 남기지 않아
+-   * 나중에 다른 범위로 다시 들어오면 받아들인다). 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
++   * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+    */
+   async function resync(): Promise<void> {
+     const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
+-    const snapshots: TaskRangeResponse[] = [];
+-    for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
+-      snapshots.push(await fetchSnapshot(scope));
+-    }
+-    const liveTasks = new Set(snapshots.flatMap((snapshot) => snapshot.tasks.map((row) => row.id)));
+-    const liveProjects = new Set(snapshots.flatMap((snapshot) => snapshot.projects.map((row) => row.id)));
+-    const staleTasks = [...tasks.values()].filter(
+-      (row) => !liveTasks.has(row.id) && taskScopes.some((scope) => matchesScope(row, scope)),
+-    );
+-    await taskRows.forget(staleTasks.map((row) => row.id));
+-    await projectRows.forget(projectRows.ids().filter((id) => !liveProjects.has(id)));
+-    for (const snapshot of snapshots) await applySnapshot(snapshot);
+-    cursor = Math.min(...snapshots.map((snapshot) => snapshot.cursor));
++    const answer = await fetchScopes([{ kind: 'projects' }, ...taskScopes]);
++    await applyAnswer(answer);
++    cursor = earliestCursor(answer);
+     aggregates.invalidate();
+   }
+ 
+-  async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+-    const snapshot = await transport.snapshot(scope, abort.signal);
+-    assertActive();
+-    return snapshot;
++  /**
++   * 받은 스냅샷은 물은 범위의 전부다. 묻기 전부터 있던 행이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로
++   * 원본에서 뺀다(삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다). 묻지 않은 범위가 이미 받아 둔 행은
++   * 그 범위에 남아 있을 수 있으므로 빼지 않고 델타에 맡긴다.
++   */
++  async function fetchScopes(asked: readonly TaskScope[]): Promise<ScopesAnswer> {
++    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
++    const held = {
++      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
++      projects: projectRows.refs(),
++    };
++    const snapshots: TaskRangeResponse[] = [];
++    for (const scope of asked) {
++      snapshots.push(await transport.snapshot(scope, abort.signal));
++      assertActive();
++    }
++    const answered = {
++      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
++      projects: snapshots.flatMap((snapshot) => snapshot.projects),
++    };
++    return {
++      snapshots,
++      gone: { tasks: missingFrom(answered.tasks, held.tasks), projects: missingFrom(answered.projects, held.projects) },
++    };
+   }
+ 
+-  async function installSnapshot(snapshot: TaskRangeResponse): Promise<void> {
+-    await applySnapshot(snapshot);
++  async function installScopes(answer: ScopesAnswer): Promise<void> {
++    await applyAnswer(answer);
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+-    cursor ??= snapshot.cursor;
++    cursor ??= earliestCursor(answer);
+     connect();
+   }
+ 
+   function prune() {
+-    if (pendingActions > 0) return;
++    if (acting.size > 0) return;
+     // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
+-    const unused = [...tasks.values()].filter((task) => !scopes.covers(task));
+-    void taskRows.forget(unused.map((task) => task.id)).catch(() => {});
++    void taskRows.forget(taskRows.refs((task) => !scopes.covers(task))).catch(() => {});
+   }
+ 
+   const tasks = db.collection(
+@@ -241,9 +267,9 @@ export function createTaskServerCache(
+             connect();
+           } else {
+             void read(async () => {
+-              const snapshot = await fetchSnapshot({ kind: 'projects' });
++              const answer = await fetchScopes([{ kind: 'projects' }]);
+               if (!active) return;
+-              await installSnapshot(snapshot);
++              await installScopes(answer);
+               params.markReady();
+             }).catch((error: unknown) => {
+               if (active) params.fail(error);
+@@ -305,28 +331,28 @@ export function createTaskServerCache(
+     projects,
+     transport,
+     signal: abort.signal,
+-    async retain() {
++    async retain(id) {
+       assertActive();
++      const action = { id };
+       // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
+       const a = tasks.subscribeChanges(() => {});
+       const b = projects.subscribeChanges(() => {});
+-      pendingActions++;
++      acting.add(action);
+       try {
+         await openCollection(projects);
+       } catch (error) {
+         a.unsubscribe();
+         b.unsubscribe();
+-        pendingActions--;
++        acting.delete(action);
+         throw error;
+       }
+       return () => {
+-        pendingActions--;
++        acting.delete(action);
+         a.unsubscribe();
+         b.unsubscribe();
+         prune();
+       };
+     },
+-    applyTask: (task) => taskRows.apply([byVersion(task)]),
+     confirmTask(task) {
+       const applied = taskRows.apply([byVersion(task)]);
+       aggregates.reportTask(task);
+diff --git a/apps/web/src/entities/task/synced-rows.test.ts b/apps/web/src/entities/task/synced-rows.test.ts
+index 4738674..9474b77 100644
+--- a/apps/web/src/entities/task/synced-rows.test.ts
++++ b/apps/web/src/entities/task/synced-rows.test.ts
+@@ -64,13 +64,33 @@ describe('createSyncedRows', () => {
+   it('잊은 행은 같은 stamp로도 다시 들어오고, 지운 행의 기억은 잊지 않는다', async () => {
+     const { rows, commits } = attached([at(1, 'a'), at(1, 'b')]);
+     await rows.remove([{ id: 'b', stamp: 3 }]);
+-    await rows.forget(['a', 'b']);
++    await rows.forget([
++      { id: 'a', stamp: 1 },
++      { id: 'b', stamp: 3 },
++    ]);
+     await rows.apply([at(1, 'a'), at(2, 'b')]);
+     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
+-    expect(rows.ids()).toEqual(['a']);
++    expect(rows.refs()).toEqual([{ id: 'a', stamp: 1 }]);
+     expect(rows.has('b')).toBe(false);
+   });
+ 
++  it('고른 뒤에 바뀌었거나 나갔다 다시 들어온 새 행은 잊지 않는다 (T305)', async () => {
++    const { rows } = attached([at(1, 'a'), at(1, 'b'), at(1, 'c')]);
++    const picked = rows.refs(({ id }) => id !== 'c');
++    await rows.apply([at(2, 'a')]);
++    await rows.forget(picked);
++    expect(rows.refs()).toEqual([
++      { id: 'a', stamp: 2 },
++      { id: 'c', stamp: 1 },
++    ]);
++  });
++
++  it('고를 때는 마지막으로 받은 값을 본다 (T305)', async () => {
++    const { rows } = attached([at(1, 'a'), at(1, 'b')]);
++    await rows.apply([at(2, 'a')]);
++    expect(rows.refs(({ title }) => title === 'v2')).toEqual([{ id: 'a', stamp: 2 }]);
++  });
++
+   it('붙일 때마다 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다', () => {
+     const rows = createSyncedRows<Row>();
+     const { sink } = recordingSink();
+@@ -97,7 +117,7 @@ describe('createSyncedRows', () => {
+   it.each([
+     { name: 'apply', change: (rows: Rows) => rows.apply([at(2, 'a')]) },
+     { name: 'remove', change: (rows: Rows) => rows.remove([{ id: 'a', stamp: 2 }]) },
+-    { name: 'forget', change: (rows: Rows) => rows.forget(['a']) },
++    { name: 'forget', change: (rows: Rows) => rows.forget([{ id: 'a', stamp: 1 }]) },
+   ])('컬렉션이 반영을 마친 뒤에 끝난다 ($name)', async ({ change }) => {
+     const rows = createSyncedRows<Row>();
+     const { sink } = recordingSink();
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index 666889d..bb9c241 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -9,10 +9,11 @@ export type StampedId = { id: string; stamp: number };
+ 
+ export function createSyncedRows<T extends Row>() {
+   let sink: Sink<T> | undefined;
+-  const present = new Set<string>();
++  const present = new Map<string, T>();
+   const stamps = new Map<string, number>();
+ 
+   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
++  const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
+ 
+   function commit(writes: readonly Write<T>[]) {
+     if (!sink || writes.length === 0) return;
+@@ -23,7 +24,7 @@ export function createSyncedRows<T extends Row>() {
+ 
+   function put({ row, stamp }: Stamped<T>): Write<T> {
+     const type = present.has(row.id) ? 'update' : 'insert';
+-    present.add(row.id);
++    present.set(row.id, row);
+     stamps.set(row.id, stamp);
+     return { type, value: row };
+   }
+@@ -34,7 +35,8 @@ export function createSyncedRows<T extends Row>() {
+ 
+   return {
+     has: (id: string): boolean => present.has(id),
+-    ids: (): string[] => [...present],
++    refs: (matches: (row: T) => boolean = () => true): StampedId[] =>
++      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
+     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
+       sink = next;
+       next.begin({ snapshot: true });
+@@ -56,10 +58,10 @@ export function createSyncedRows<T extends Row>() {
+       for (const { id, stamp } of newer) stamps.set(id, stamp);
+       await commit(takeOut(newer.map(({ id }) => id)));
+     },
+-    async forget(ids: readonly string[]): Promise<void> {
+-      const held = ids.filter((id) => present.has(id));
+-      for (const id of held) stamps.delete(id);
+-      await commit(takeOut(held));
++    async forget(refs: readonly StampedId[]): Promise<void> {
++      const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
++      for (const id of unchanged) stamps.delete(id);
++      await commit(takeOut(unchanged));
+     },
+   };
+ }
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 1369a07..d1ac297 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -70,6 +70,8 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+ - Project는 버전이 없어 동기화 seq로 비교하고, 마지막으로 받은 seq보다 새로울 때만 반영한다. 스냅샷은
+   커서를, 델타는 그 행의 seq를 쓴다. 생성 응답도 그 행의 seq를 실으므로 늦게 온 응답이 먼저 반영된 델타나
+   스냅샷을 되돌리지 않는다.
++- **원본에는 서버가 준 답만 넣는다.** 화면이 넘긴 업무(`known`, 예: 인사이트의 밀린 일)가 원본에 없으면 저장하는 트랜잭션이
++  낙관적으로 넣는다. 저장이 실패하면 함께 사라지므로, 그사이 지워진 업무가 원본에 남지 않는다(T305).
+ - Task·Project 생성은 서버 응답을 받은 뒤 반영한다. 삭제는 서버 확인 후 제거한다.
+   모든 액션이 낙관적일 필요는 없다.
+ - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
+@@ -113,6 +115,10 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+ `task.snapshot`은 날짜 범위, 프로젝트, 단건, 프로젝트 라벨을 지원한다. SQL 어댑터는
+ 데이터와 커서를 동일한 REPEATABLE READ 트랜잭션에서 읽는다.
+ 
++**스냅샷은 그 범위의 전부다**(T305). 묻기 전부터 그 범위에 있던 행이 답에 없으면 지워졌거나 범위를 벗어난 것이라 원본에서 뺀다.
++묻는 사이에 저장이나 델타로 바뀐 행은 버전이 달라 남긴다. 프로젝트는 스냅샷마다 전부 오므로 같은 규칙으로 뺀다.
++커서가 만료돼 다시 맞출 때도 이 규칙 하나를 쓴다. 다시 맞추지 못한 범위의 행은 그 범위를 다음에 받을 때 걸러진다.
++
+ 라우트 loader는 `TaskServerCache.preload(scope)`로 필요한 범위만 로딩한다. 이 함수도 컴포넌트와 동일한 파생 live query의
+ `loadSubset` 경로를 사용한다. 파생 조회 역시 DbClient에 등록하고, 구독이 없으면
+ 라이브러리 GC가 정리한다. 요청 종료에는 파생 조회부터 정리한다. 캐시된 범위는 `loadSubset`이 동기적으로 완료해 SSR에서 다시 suspend하지 않는다.
