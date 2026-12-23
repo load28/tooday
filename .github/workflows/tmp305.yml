@@ -9,17 +9,6 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh check
-  j1:
     name: trace mine
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -29,8 +18,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: TRACE=10000336,10009468 bash tmp305/run.sh trace mine
-  j2:
+      - run: PATHS='ssr:del1,serveS,pull,pull,prune,answerS,make,far1,known2,known2,open,known2,pull,prune,serveS,known2,serveS,del2,move2,del2,prune,prune,move1 plain:del1,prune,move2,make,serveS,failR,make,pull,del1,prune,failS,serveS,known2,answerS,far1,pull,far1,serveS,known1,prune,del2,move1,prune ssr:rm1,open,serveS,del1,far1,move2,prune,answerR,prune,answerS,failR,prune,rm1,pull,answerS,known2,known1,move1,serveS,open,del2,serveR' bash tmp305/run.sh trace mine
+  j1:
     name: trace main
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -40,9 +29,20 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: TRACE=10000336 bash tmp305/run.sh trace main
+      - run: PATHS='ssr:del1,serveS,pull,pull,prune,answerS,make,far1,known2,known2,open,known2,pull,prune,serveS,known2,serveS,del2,move2,del2,prune,prune,move1 plain:del1,prune,move2,make,serveS,failR,make,pull,del1,prune,failS,serveS,known2,answerS,far1,pull,far1,serveS,known1,prune,del2,move1,prune ssr:rm1,open,serveS,del1,far1,move2,prune,answerR,prune,answerS,failR,prune,rm1,pull,answerS,known2,known1,move1,serveS,open,del2,serveR' bash tmp305/run.sh trace main
+  j2:
+    name: trace arch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: PATHS='ssr:del1,serveS,pull,pull,prune,answerS,make,far1,known2,known2,open,known2,pull,prune,serveS,known2,serveS,del2,move2,del2,prune,prune,move1 plain:del1,prune,move2,make,serveS,failR,make,pull,del1,prune,failS,serveS,known2,answerS,far1,pull,far1,serveS,known1,prune,del2,move1,prune ssr:rm1,open,serveS,del1,far1,move2,prune,answerR,prune,answerS,failR,prune,rm1,pull,answerS,known2,known1,move1,serveS,open,del2,serveR' bash tmp305/run.sh trace arch
   j3:
-    name: rand main 100
+    name: exh mine 5 300
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -51,59 +51,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh rand main 100
-  j4:
-    name: rand arch 100
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh rand arch 100
-  j5:
-    name: rand mine 100
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh rand mine 100
-  j6:
-    name: exh mine 5
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh exh mine 5
-  j7:
-    name: mut 0/2
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh mut 0/2
-  j8:
-    name: mut 1/2
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run:  bash tmp305/run.sh mut 1/2
+      - run:  bash tmp305/run.sh exh mine 5 300
