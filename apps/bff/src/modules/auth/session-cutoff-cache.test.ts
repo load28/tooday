@@ -13,11 +13,13 @@ import {
   type SessionCutoffCache,
   shouldReplaceCutoff,
 } from '#bff/modules/auth/session-cutoff-cache';
-import { verifyLiveSession } from '#bff/modules/auth/session-liveness';
+import { checkSession } from '#bff/modules/auth/session-liveness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { recordingLogger, rejectionOf } from '#bff/platform/testing';
 
 const SECRET = 'test-only-not-a-secret-cutoff-cache';
+const warnThrottled = () => {};
+const retryWindow = { everyMs: 0, withinMs: 0 };
 const TTL_MS = 30_000;
 const NONE: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DELETED: SessionCutoff = { exists: false, validAfterSeconds: null };
@@ -182,9 +184,9 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
-    expect(await onB()).toBe(user.id); // B 캐시에 cutoff 없음이 채워진다
+    expect(await onB()).toHaveProperty('status', 'live'); // B 캐시에 cutoff 없음이 채워진다
     await instanceA.setSessionsValidAfter({
       userId: user.id,
       validAfterSeconds: Math.floor(Date.now() / 1000) + 1,
@@ -192,9 +194,9 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
       requestId: null,
     });
     now = TTL_MS - 1;
-    expect(await onB()).toBe(user.id); // 잔여 지연(완화) — TTL 이내
+    expect(await onB()).toHaveProperty('status', 'live'); // 잔여 지연(완화) — TTL 이내
     now = TTL_MS;
-    expect(await onB()).toBeNull();
+    expect(await onB()).toHaveProperty('status', 'rejected');
   });
 
   it('캐시 조회가 실패하면 DB로 폴백하고, 경고는 1분에 한 번만 남긴다', async () => {
@@ -264,7 +266,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     expect(lines).toHaveLength(1);
   });
 
-  it('캐시도 DB도 실패하면 던진다 — verifyLiveSession이 401로 거부(fail-closed)', async () => {
+  it('캐시도 DB도 실패하면 던진다 — checkSession이 unverifiable로 거부(fail-closed)', async () => {
     const { db, user } = await seedUser();
     const broken: SessionCutoffCache = {
       backend: 'redis',
@@ -518,10 +520,10 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const accessTokens = createAccessTokenService({ secret: SECRET, ttlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-    const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
+    const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
 
-    expect(await onB()).toBe(user.id);
-    expect(await onB()).toBe(user.id);
+    expect(await onB()).toHaveProperty('status', 'live');
+    expect(await onB()).toHaveProperty('status', 'live');
     expect(readsOfB()).toBe(1);
 
     await instanceA.setSessionsValidAfter({
@@ -530,7 +532,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
       event: 'auth_logout_all',
       requestId: null,
     });
-    expect(await onB()).toBeNull();
+    expect(await onB()).toHaveProperty('status', 'rejected');
     expect(readsOfB()).toBe(1); // DB가 아니라 Redis에서 새 값을 읽었다
   });
 
@@ -547,13 +549,13 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     try {
       setSystemTime(new Date(start));
       const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
-      const onB = () => verifyLiveSession({ token, accessTokens, refreshTokens, users: instanceB });
-      expect(await onB()).toBe(user.id);
+      const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
+      expect(await onB()).toHaveProperty('status', 'live');
       expect(readsOfB()).toBe(1);
 
       setSystemTime(new Date(start + 1_000));
       await instanceA.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null });
-      expect(await onB()).toBeNull();
+      expect(await onB()).toHaveProperty('status', 'rejected');
       expect(readsOfB()).toBe(1);
     } finally {
       setSystemTime();

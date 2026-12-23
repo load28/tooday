@@ -1,5 +1,6 @@
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
+import type { ReadRetryWindow } from '#bff/platform/retry-read';
 
 export interface SessionConfig {
   accessCookieName: string;
@@ -18,6 +19,7 @@ export interface SessionConfig {
   refreshReuseGraceMs?: number;
   /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
   sessionCutoffCacheTtlMs: number;
+  sessionCheckRetry: ReadRetryWindow;
 }
 
 const SECOND_MS = 1000;
@@ -82,5 +84,6 @@ export function loadSessionConfig(env: Env, isProduction: boolean): SessionConfi
     refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', { fallback: 90 * DAY_MS, min: 1 }),
     refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0 }),
     sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
+    sessionCheckRetry: { everyMs: SECOND_MS, withinMs: 4 * SECOND_MS },
   };
 }

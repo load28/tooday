@@ -20,7 +20,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
   // T051 D — 재확인 비밀번호 불일치는 403(세션은 유지되므로 401이 아님)
   [DOMAIN_ERROR_CODES.INVALID_PASSWORD]: 'FORBIDDEN',
   [DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED]: 'UNPROCESSABLE_CONTENT',
-  // T052 C — argon2 대기열 초과와 한 사용자의 쓰기·조회 차례를 오래 기다린 것(T284·T289)은 503(Retry-After는 trpc/response-meta가 싣는다)
+  // T052 C — argon2 대기열 초과와 한 사용자의 쓰기·조회 차례를 오래 기다린 것(T284·T289), 세션을 확인하지 못한 것(T293)은 503(Retry-After는 trpc/response-meta가 싣는다)
   [DOMAIN_ERROR_CODES.SERVER_BUSY]: 'SERVICE_UNAVAILABLE',
   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
@@ -67,24 +67,23 @@ export const authEntryProcedure = t.procedure.use(domainErrorMapper);
 
 export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
 
+const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
+  new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+
 export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
   const { userId, readTurns } = ctx;
-  if (!userId) {
-    throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
-  }
+  if (!userId) throw noLiveSessionError(ctx);
   const proceed = () => next({ ctx: { userId } });
   return type === 'query' ? readTurns.run(userId, proceed) : proceed();
 });
 
 /**
  * 세션 프로브 — "너 누구냐"를 인증 강제 없이 묻는다. 무효 자격증명(만료·폐기)은
- * 401로 거르되, 자격증명이 아예 없으면(익명) userId=null로 통과시킨다. 그래서 리졸버의
+ * 401, 확인하지 못한 세션은 503으로 거르되, 자격증명이 아예 없으면(익명) userId=null로 통과시킨다. 그래서 리졸버의
  * `!ctx.userId`는 "무효"가 아니라 "익명"만 뜻한다. 응답이 요청자에 따라 달라지므로
  * pub.*(공유 캐시)로 두면 안 되고 private 네임스페이스에서만 쓴다.
  */
 export const sessionProcedure = publicProcedure.use(({ ctx, next }) => {
-  if (!ctx.userId && ctx.hasCredential) {
-    throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
-  }
+  if (!ctx.userId && ctx.hasCredential) throw noLiveSessionError(ctx);
   return next();
 });

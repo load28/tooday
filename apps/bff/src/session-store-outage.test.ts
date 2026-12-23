@@ -1,0 +1,243 @@
+import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { decode } from 'hono/jwt';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { BffConfig } from '#bff/platform/config';
+import { testConfig } from '#bff/platform/config/testing';
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { domainErrorMessage } from '#bff/platform/errors';
+import { createRedisClient } from '#bff/platform/redis/client';
+import { recordingLogger, silentLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
+
+const CREDENTIALS = { email: 'one@tooday.app', password: 'tooday-pass-123' };
+const TASK = { title: '회의', projectId: null, date: '2026-12-23', startAt: '09:00', durationMin: 30 };
+const BRIEF_RETRY = { everyMs: 5, withinMs: 1_000 };
+
+async function open(overrides: Partial<BffConfig> = {}) {
+  const config = testConfig(overrides);
+  const stores = memoryStores(config);
+  const { lines, logger } = recordingLogger();
+  const causes = () => lines.filter(({ message }) => message === 'session_check_failed');
+  const app = testApp({ config, ...stores, logger });
+  const post = (procedure: string, input: object, headers: Record<string, string> = {}) =>
+    app.request(`${TRPC_ENDPOINT}/${procedure}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND, ...headers },
+      body: JSON.stringify(input),
+    });
+  const { data } = (await (await post('auth.signup', { ...CREDENTIALS, name: '하나' })).json()).result;
+  const signedIn = { Authorization: `Bearer ${data.accessToken}` };
+  const isSessionLive = stores.refreshTokens.isSessionLive.bind(stores.refreshTokens);
+  return {
+    config,
+    stores,
+    lines,
+    causes,
+    post,
+    signedIn,
+    accessToken: data.accessToken as string,
+    refreshToken: data.refreshToken as string,
+    get: (path: string, headers: Record<string, string> = signedIn) => app.request(path, { headers }),
+    breakSessionStore(times = Number.POSITIVE_INFINITY) {
+      let left = times;
+      stores.refreshTokens.isSessionLive = async (sessionId) => {
+        if (left === 0) return isSessionLive(sessionId);
+        left -= 1;
+        throw new Error('session store down');
+      };
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+}
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const CHANGES = `${TRPC_ENDPOINT}/task.changes?input=${encodeURIComponent('{"cursor":0}')}`;
+const CURRENT_USER = `${TRPC_ENDPOINT}/auth.getCurrentUser`;
+
+describe('세션 저장소가 답하지 못할 때 (T293)', () => {
+  it.each([CHANGES, CURRENT_USER])('%s는 로그인하지 않은 것(401)이 아니라 잠시 뒤 다시 하라고(503) 답한다', async (path) => {
+    const { get, breakSessionStore } = await open();
+    breakSessionStore();
+    const response = await get(path);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('1');
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect((await response.json()).error.data.appCode).toBe('SERVER_BUSY');
+  });
+
+  it('쓰기도 503이고 저장소에 닿지 않는다', async () => {
+    const { stores, post, signedIn, breakSessionStore } = await open();
+    const create = jest.spyOn(stores.tasks, 'create');
+    breakSessionStore();
+    expect((await post('task.create', TASK, signedIn)).status).toBe(503);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('SSE도 503으로 거절한다', async () => {
+    const { get, breakSessionStore } = await open();
+    breakSessionStore();
+    const response = await get(SYNC_EVENTS_PATH);
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toEqual({ code: 'SERVER_BUSY', message: domainErrorMessage('SERVER_BUSY') });
+  });
+
+  it('열려 있던 SSE는 다음 핑에서 확인하지 못하면 닫는다', async () => {
+    const { get, causes, breakSessionStore } = await open();
+    jest.useFakeTimers();
+    const response = await get(SYNC_EVENTS_PATH);
+    let received: string | null = null;
+    void response.text().then((text) => {
+      received = text;
+    });
+    await settle();
+    breakSessionStore();
+    jest.advanceTimersByTime(25_000);
+    await settle();
+    expect(received).toStartWith('event: change');
+    expect(received).not.toContain('event: ping');
+    expect(causes()).toHaveLength(1);
+    expect((await get(CHANGES)).status).toBe(503);
+    expect(causes()).toHaveLength(1);
+  });
+
+  it('잠깐 멈췄다 돌아오면 조회, 쓰기, SSE 입장이 요청 하나로 이어지고 쓰기는 한 번만 된다', async () => {
+    const { causes, get, post, signedIn, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    const id = crypto.randomUUID();
+    breakSessionStore(2);
+    expect((await post('task.create', { ...TASK, id }, signedIn)).status).toBe(200);
+    breakSessionStore(2);
+    const updated = await post('task.update', { id, patch: { title: '새 이름' } }, signedIn);
+    expect(await updated.json()).toMatchObject({ result: { data: { task: { id, title: '새 이름', version: 2 } } } });
+    for (const path of [CURRENT_USER, CHANGES, SYNC_EVENTS_PATH]) {
+      breakSessionStore(2);
+      expect((await get(path)).status).toBe(200);
+    }
+    expect(causes()).toEqual([]);
+  });
+
+  it('핑 때 잠깐 멈췄다 돌아오면 열려 있던 SSE를 닫지 않는다', async () => {
+    const { get, breakSessionStore } = await open({ sessionCheckRetry: BRIEF_RETRY });
+    jest.useFakeTimers();
+    const events = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
+    expect((await events?.read())?.value).toStartWith('event: change');
+    await settle();
+    breakSessionStore(2);
+    jest.advanceTimersByTime(25_000);
+    jest.useRealTimers();
+    expect((await events?.read())?.value).toStartWith('event: ping');
+    await events?.cancel();
+  });
+
+  it('자격 증명이 없거나 틀리면 저장소와 상관없이 전과 같다', async () => {
+    const { get, breakSessionStore } = await open();
+    breakSessionStore();
+    const invalid = { Authorization: 'Bearer invalid' };
+    expect((await get(CURRENT_USER, {})).status).toBe(200);
+    for (const path of [CURRENT_USER, CHANGES, SYNC_EVENTS_PATH]) expect((await get(path, invalid)).status).toBe(401);
+  });
+
+  it('세션 확인이 필요 없는 로그인·갱신·로그아웃·공개 조회는 그대로 된다', async () => {
+    const { get, post, signedIn, refreshToken, breakSessionStore } = await open();
+    breakSessionStore();
+    const publicPath = `${TRPC_ENDPOINT}/pub.appConfig`;
+    expect((await get(publicPath)).status).toBe(200);
+    expect((await post('auth.login', CREDENTIALS, signedIn)).status).toBe(200);
+    expect((await post('auth.refresh', { refreshToken }, signedIn)).status).toBe(200);
+    expect((await post('auth.logout', {}, signedIn)).status).toBe(200);
+  });
+});
+
+describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
+  it('tRPC와 SSE를 합쳐 한 줄이고, 저장소의 실패인지 코드의 오류인지 문구와 스택으로 가린다', async () => {
+    const { stores, causes, get } = await open();
+    stores.users.getSessionCutoff = () => Promise.reject(new TypeError('cutoff is not a function'));
+    for (const path of [CHANGES, CURRENT_USER, SYNC_EVENTS_PATH]) expect((await get(path)).status).toBe(503);
+    expect(causes()).toEqual([
+      {
+        level: 'warn',
+        message: 'session_check_failed',
+        fields: {
+          message: 'cutoff is not a function',
+          stack: expect.stringMatching(/^TypeError: cutoff is not a function\n\s+at /),
+          suppressed: 0,
+        },
+      },
+    ]);
+  });
+
+  it.each([CHANGES, CURRENT_USER, SYNC_EVENTS_PATH])('%s에서 처음 실패해도 까닭이 남는다', async (path) => {
+    const { causes, get, breakSessionStore } = await open();
+    breakSessionStore();
+    await get(path);
+    expect(causes()).toEqual([
+      { level: 'warn', message: 'session_check_failed', fields: expect.objectContaining({ message: 'session store down' }) },
+    ]);
+  });
+
+  it('확인할 수 있으면 살아 있든 폐기됐든 남기지 않는다', async () => {
+    const { stores, causes, get, refreshToken } = await open();
+    expect((await get(CHANGES)).status).toBe(200);
+    await stores.refreshTokens.revoke(refreshToken);
+    expect((await get(CHANGES)).status).toBe(401);
+    expect(causes()).toEqual([]);
+  });
+
+  it('오류에 딸린 원인과 속성은 싣지 않는다', async () => {
+    const { stores, lines, causes, get } = await open();
+    const hidden = crypto.randomUUID();
+    const failure = Object.assign(new Error('conn lost', { cause: new Error(hidden) }), {
+      client: { password: hidden },
+      detail: hidden,
+    });
+    stores.refreshTokens.isSessionLive = () => Promise.reject(failure);
+    expect((await get(CHANGES)).status).toBe(503);
+    expect(causes()).toHaveLength(1);
+    expect(JSON.stringify(lines)).not.toContain(hidden);
+  });
+
+  it.each(['Redis', 'PostgreSQL'])('%s에 붙지 못한 까닭에 토큰, 세션 id, 이메일, 연결 비밀번호가 없다', async (store) => {
+    const { config, stores, lines, causes, get, accessToken, refreshToken } = await open();
+    const password = crypto.randomUUID();
+    const sessionId = String(decode(accessToken).payload.sid);
+    const redis = createRedisClient(`redis://app:${password}@127.0.0.1:1`, {
+      name: 'outage',
+      logger: silentLogger,
+      commandTimeoutMs: 50,
+    });
+    const db = createPostgresDatabase({
+      url: `postgres://app:${password}@127.0.0.1:1/tooday`,
+      poolSize: 1,
+      timeouts: config.pgTimeouts,
+      logger: silentLogger,
+    });
+    const unreachable = {
+      Redis: () => {
+        const sessions = new RedisRefreshTokenStore({ redis, idleTtlMs: 1000, absoluteTtlMs: 1000 });
+        stores.refreshTokens.isSessionLive = (id) => sessions.isSessionLive(id);
+      },
+      PostgreSQL: () => {
+        const users = new SqlUserStore(db);
+        stores.users.getSessionCutoff = (id) => users.getSessionCutoff(id);
+      },
+    };
+    unreachable[store as keyof typeof unreachable]();
+    try {
+      expect((await get(CHANGES)).status).toBe(503);
+      expect(causes()).toHaveLength(1);
+      const dump = JSON.stringify(lines);
+      for (const secret of [accessToken, refreshToken, sessionId, CREDENTIALS.email, password])
+        expect(dump).not.toContain(secret);
+    } finally {
+      redis.close();
+      await db.destroy();
+    }
+  });
+});

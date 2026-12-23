@@ -5,12 +5,14 @@ import { cors } from 'hono/cors';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { requireAuth } from '#bff/modules/auth/middleware';
 import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
 import type { UserReader } from '#bff/modules/user/ports';
 import type { BffConfig } from '#bff/platform/config';
 import type { ConnectionLimiter, SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { errorResponse } from '#bff/platform/http';
 import { bffSecureHeaders, cookieOriginGuard, jsonOnlyPost, requestBodyLimit } from '#bff/platform/http-guards';
+import { createThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { createRequestLogger, errorMessage } from '#bff/platform/logging';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
@@ -58,6 +60,12 @@ export function createApp(deps: AppDeps) {
     concurrency: deps.config.readsPerUser,
     maxWaitMs: deps.config.pgTimeouts.statementTimeoutMs,
   });
+  const liveness: SessionLivenessDeps = {
+    refreshTokens: deps.refreshTokens,
+    users: deps.users,
+    warnThrottled: createThrottledWarn({ logger: log }),
+    retryWindow: deps.config.sessionCheckRetry,
+  };
   const app = new Hono();
 
   if (deps.config.logRequests) {
@@ -112,7 +120,7 @@ export function createApp(deps: AppDeps) {
     trpcServer({
       endpoint: TRPC_ENDPOINT,
       router: createAppRouter({ ...deps, hashEmail }),
-      createContext: createContextFactory({ ...deps, sseConnections: sessionRevocations, readTurns }),
+      createContext: createContextFactory({ ...deps, ...liveness, sseConnections: sessionRevocations, readTurns }),
       responseMeta: bffResponseMeta,
       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
       onError: ({ error, path }) => {
@@ -125,9 +133,8 @@ export function createApp(deps: AppDeps) {
   app.get(
     SYNC_EVENTS_PATH,
     requireAuth({
+      ...liveness,
       accessTokens: deps.accessTokens,
-      refreshTokens: deps.refreshTokens,
-      users: deps.users,
       cookieName: deps.config.accessCookieName,
     }),
     createSyncEventsHandler({
