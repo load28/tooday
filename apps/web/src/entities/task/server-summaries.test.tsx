@@ -129,6 +129,13 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).not.toHaveBeenCalled();
   });
 
+  it('프로젝트가 없는 사람의 빈 집계도 받은 답으로 쓰고 다시 읽지 않는다', async () => {
+    const { data, readSummaries } = openedByServer({ ...initial, tasks: [], projects: [], summaries: [] });
+    await data.preloadSummaries();
+    expect(data.summaryView().toArray).toEqual([]);
+    expect(readSummaries).not.toHaveBeenCalled();
+  });
+
   it('브라우저가 처음 그리기 전에 온 변경은 첫 HTML을 그대로 그린 뒤에 보인다', async () => {
     const { html, hydration } = await drawnByServer();
     const { data, readSummaries, finish } = openedByServer(hydration);
