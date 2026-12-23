@@ -44,21 +44,19 @@ class CookiesTakenError extends Error {
 /** 같은 출처의 모든 탭에서 하나씩만 실행한다. 잠금을 얻지 못하면(Web Locks가 없거나 거절하면) 그대로 실행한다. */
 async function holdCookies<T>(work: (taken: AbortSignal) => Promise<T>, options: LockOptions): Promise<T> {
   const taken = new AbortController();
-  let started = false;
+  let result: Promise<T> | undefined;
   let finished = false;
-  const run = async () => {
-    started = true;
-    try {
-      return await work(taken.signal);
-    } finally {
+  const run = () => {
+    result = work(taken.signal).finally(() => {
       finished = true;
-    }
+    });
+    return result;
   };
   try {
     return await navigator.locks.request(COOKIE_LOCK_NAME, options, run);
-  } catch (error) {
-    if (!started) return run();
-    if (finished) throw error;
+  } catch {
+    if (!result) return run();
+    if (finished) return result;
     taken.abort();
     throw new CookiesTakenError();
   }
