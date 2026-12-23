@@ -143,6 +143,14 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
     await expect(refreshed).resolves.toBe(true);
   });
 
+  it.each(['auth.login', 'auth.signup'] as const)('%s의 401은 갱신하지 않고 그대로 알린다', async (name) => {
+    const bff = holdAnswers();
+    const acted = settled(RENEWING[name]());
+    (await bff.arrived(name)).answer(401);
+    await expect(acted).resolves.toBe('failed');
+    await bff.arrived(name);
+  });
+
   it('갱신은 빼앗길 때마다 다시 줄을 서고, 답을 받으면 끝난다', async () => {
     const bff = holdAnswers();
     const refreshed = refreshSession();
