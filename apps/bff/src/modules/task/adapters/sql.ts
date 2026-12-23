@@ -1,7 +1,6 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import type { Kysely, NotNull, RawBuilder, Transaction, Updateable } from 'kysely';
 import { sql } from 'kysely';
-import { assertReplayable } from '#bff/modules/task/create-replay';
 import type {
   ChangeWindow,
   CreateProjectInput,
@@ -154,14 +153,11 @@ export class SqlProjectStore implements ProjectStore {
       if (id !== undefined) {
         const existing = await trx
           .selectFrom('projects')
-          .select(['id', 'name', 'color', 'user_id', 'sync_seq', 'deleted_at'])
+          .select(['id', 'name', 'color', 'user_id', 'sync_seq'])
           .where('id', '=', id)
           .executeTakeFirst();
         if (existing) {
-          assertReplayable(
-            { userId: existing.user_id, deleted: existing.deleted_at !== null },
-            { userId, notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND },
-          );
+          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
           return { project: { id: existing.id, name: existing.name, color: existing.color }, syncSeq: existing.sync_seq };
         }
       }
@@ -298,14 +294,11 @@ export class SqlTaskStore implements TaskStore {
       if (id !== undefined) {
         const existing = await trx
           .selectFrom('tasks')
-          .select([...TASK_COLUMNS, 'user_id', 'deleted_at'])
+          .select([...TASK_COLUMNS, 'user_id'])
           .where('id', '=', id)
           .executeTakeFirst();
         if (existing) {
-          assertReplayable(
-            { userId: existing.user_id, deleted: existing.deleted_at !== null },
-            { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND },
-          );
+          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
           return toTask(existing);
         }
       }

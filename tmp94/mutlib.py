@@ -2,6 +2,7 @@
 import subprocess, os, shutil, tempfile
 from concurrent.futures import ThreadPoolExecutor
 def run(root, items, cmd, workers=4, setup=None):
+    if 'SHARD' in os.environ: items = [x for i, x in enumerate(items) if i % 3 == int(os.environ['SHARD'])]
     root = os.path.abspath(root); base = tempfile.mkdtemp(prefix='mut-', dir=os.path.dirname(root))
     def one(arg):
         i, (name, path, old, new) = arg
