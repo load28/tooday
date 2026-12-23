@@ -1,0 +1,144 @@
+import { join } from 'node:path';
+import { type Page, startChrome, waitFor } from '../scripts/chrome.ts';
+
+const repo = join(import.meta.dir, '..');
+const only = process.argv[2]?.split(',');
+const id = () => crypto.randomUUID();
+const newUser = (tag: string) => ({ email: `${tag}-${id()}@tooday.app`, name: tag, password: id() });
+const today = new Date().toISOString().slice(0, 10);
+const task = (title: string) => ({ id: id(), title, projectId: null, date: today, startAt: '09:00', durationMin: 30 });
+const TITLE = `document.querySelector('input[name="title"]')?.value`;
+
+async function world(webHost: string, apiHost: string) {
+  const docs: { at: number; path: string; cut: boolean }[] = [];
+  const state = { docDelayMs: 0 };
+  const web = Bun.serve({
+    port: 0,
+    hostname: '0.0.0.0',
+    idleTimeout: 60,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (request.headers.get('accept')?.includes('text/html')) {
+        const doc = { at: Date.now(), path: url.pathname, cut: false };
+        docs.push(doc);
+        request.signal.addEventListener('abort', () => { doc.cut = true; });
+        if (state.docDelayMs) await Bun.sleep(state.docDelayMs);
+      }
+      const headers = new Headers(request.headers);
+      headers.delete('accept-encoding');
+      return fetch(`http://localhost:3100${url.pathname}${url.search}`, { headers, redirect: 'manual' });
+    },
+  });
+  const webOrigin = `http://${webHost}:${web.port}`;
+  const log = `/tmp/bff-${id()}.log`;
+  const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], {
+    cwd: join(repo, 'apps/bff'),
+    env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL, REDIS_URL: process.env.REDIS_TEST_URL, BFF_PORT: '3102', BFF_ALLOWED_ORIGINS: webOrigin, BFF_LOG_FORMAT: 'json', BFF_RATE_LIMIT_SIGNUP_IP: '1000' },
+    stdout: Bun.file(log),
+    stderr: 'inherit',
+  });
+  const api = `http://${apiHost}:3102`;
+  const server = Bun.spawn(['node', '.output/server/index.mjs'], {
+    cwd: join(repo, 'apps/web'),
+    env: { PATH: process.env.PATH, PORT: '3100', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3102' },
+    stdout: 'ignore',
+    stderr: 'inherit',
+  });
+  for (const url of ['http://localhost:3102/ready', 'http://localhost:3100/login']) await waitFor(async () => { if (!(await fetch(url)).ok) throw new Error(url); });
+  return {
+    webOrigin, api, docs, state,
+    async rejected() {
+      const lines = (await Bun.file(log).text()).split('\n').filter((line) => line.includes('"message":"request"'));
+      return lines.map((line) => JSON.parse(line)).filter(({ status }) => status === 409).map(({ path }) => path.replace('/trpc/', ''));
+    },
+    async stop() { server.kill(); bff.kill(); await Promise.all([server.exited, bff.exited]); await web.stop(true); },
+  };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+const call = (page: Page, { api }: World, procedure: string, body: object) =>
+  page.evaluate(`fetch('${api}/trpc/${procedure}', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
+const titles = async (page: Page, { api }: World) => {
+  const text = String(await page.evaluate(`fetch('${api}/trpc/task.changes?input=${encodeURIComponent('{"cursor":0}')}', { credentials: 'include' }).then((r) => r.text())`));
+  return [...text.matchAll(/"title":"([^"]+)"/g)].map(([, title]) => title);
+};
+const who = (page: Page, { api }: World) => page.evaluate(`fetch('${api}/trpc/auth.getCurrentUser', { credentials: 'include' }).then((r) => r.json()).then((a) => a.result?.data.user?.name ?? '없음')`);
+const until = (page: Page, label: string, expression: string, ms = 60_000) => waitFor(async () => { if (!(await page.evaluate(expression))) throw new Error(`기다림: ${label} ${JSON.stringify(await page.evaluate('[location.pathname, document.body.innerText.slice(0,120)]'))}`); }, ms);
+const link = (page: Page, label: string) => waitFor(() => page.evaluate(`{ const a = [...document.querySelectorAll('a, button')].find((e) => e.textContent.trim().includes('${label}')); if (!a) throw new Error('${label} 없음'); a.click(); }`));
+
+const scenes: Record<string, (open: () => Promise<Page>, w: World) => Promise<object>> = {
+  async 늦은문서(open, w) {
+    const other = await open(); await other.open(`${w.webOrigin}/login`);
+    await call(other, w, 'auth.signup', newUser('first')); await call(other, w, 'task.create', task('앞'));
+    const tab = await open(); await tab.open(`${w.webOrigin}/today`); await until(tab, '오늘', `document.body.innerText.includes('인사이트')`);
+    await link(tab, '프로젝트'); await Bun.sleep(1500);
+    await tab.evaluate('window.mark = 1');
+    await call(other, w, 'auth.logout', {}); await call(other, w, 'auth.signup', newUser('second'));
+    w.docs.length = 0; w.state.docDelayMs = 8000;
+    const from = Date.now();
+    await link(tab, '오늘'); await Bun.sleep(300); await link(tab, '인사이트');
+    const samples: string[] = [];
+    await until(tab, '새 문서', 'window.mark !== 1', 90_000).catch((e) => samples.push(String(e)));
+    const took = Date.now() - from;
+    w.state.docDelayMs = 0;
+    await Bun.sleep(4000);
+    return { '새 문서까지(ms)': took, '문서 요청': w.docs.map(({ at, cut }) => `${at - from}${cut ? ' 끊김' : ''}`), '409': await w.rejected(), 실패: samples };
+  },
+  async 뒤로가기(open, w) {
+    const other = await open(); await other.open(`${w.webOrigin}/login`);
+    await call(other, w, 'auth.signup', newUser('first'));
+    const tab = await open(); await tab.open(`${w.webOrigin}/tasks/new`); await tab.type('title', '앞사람이 쓴 업무');
+    await tab.evaluate(`window.mark = 1; window.addEventListener('pageshow', (e) => { window.restored = e.persisted; })`);
+    await tab.open(`${w.webOrigin}/settings`); await Bun.sleep(800);
+    await call(other, w, 'auth.logout', {}); await call(other, w, 'auth.signup', newUser('second'));
+    w.docs.length = 0;
+    await tab.evaluate('history.back()'); await Bun.sleep(1500);
+    const back = await tab.evaluate(`({ 얼린것그대로: window.mark === 1, persisted: window.restored, 제목: ${TITLE}, path: location.pathname })`);
+    const pressed = await tab.press('만들기').then(() => '누름', (e) => String(e).slice(0, 90)); await Bun.sleep(4000);
+    return { back, pressed, 뒤계정의업무: await titles(other, w), 뒤: await tab.evaluate(`({ mark: window.mark, 제목: ${TITLE}, path: location.pathname })`), 문서: w.docs.length, '409': await w.rejected(), 누구: await who(other, w) };
+  },
+  async 같은사람(open, w) {
+    const me = newUser('first');
+    const other = await open(); await other.open(`${w.webOrigin}/login`); await call(other, w, 'auth.signup', me);
+    const tab = await open(); await tab.open(`${w.webOrigin}/tasks/new`); await tab.type('title', '이어서 쓴 업무'); await tab.evaluate('window.mark = 1');
+    await call(other, w, 'auth.logout', {}); await call(other, w, 'auth.login', { email: me.email, password: me.password });
+    w.docs.length = 0; await tab.press('만들기'); await Bun.sleep(3000);
+    return { 업무: await titles(other, w), 그대로: await tab.evaluate('window.mark === 1'), 문서: w.docs.length, '409': await w.rejected(), path: await tab.evaluate('location.pathname') };
+  },
+  async 들어오기(open, w) {
+    const out: Record<string, unknown> = {};
+    const me = newUser('first');
+    for (const [path, label] of [['/signup', '가입하기'], ['/login', '로그인']] as const) {
+      const tab = await open(); await tab.open(`${w.webOrigin}/login`); await call(tab, w, 'auth.logout', {});
+      await tab.open(`${w.webOrigin}${path}`);
+      if (path === '/signup') await tab.type('name', me.name);
+      await tab.type('email', me.email); await tab.type('password', me.password);
+      await tab.evaluate('window.mark = 1'); w.docs.length = 0; await tab.press(label);
+      await until(tab, '오늘 화면', `location.pathname === '/today' && document.body.innerText.includes('인사이트')`); await Bun.sleep(2500);
+      out[path] = { 그대로: await tab.evaluate('window.mark === 1'), 문서: w.docs.length, '409': (await w.rejected()).length };
+    }
+    return out;
+  },
+  async 모든기기(open, w) {
+    const second = newUser('second');
+    const other = await open(); await other.open(`${w.webOrigin}/login`); await call(other, w, 'auth.signup', newUser('first'));
+    const tab = await open(); await tab.open(`${w.webOrigin}/settings`); await until(tab, '설정', `document.body.innerText.includes('first-')`); await tab.evaluate('window.mark = 1');
+    await call(other, w, 'auth.logout', {}); await call(other, w, 'auth.signup', second); w.docs.length = 0;
+    await tab.press('모든 기기에서 로그아웃'); await tab.press('모두 로그아웃');
+    await until(tab, '새 계정의 설정', `window.mark !== 1 && document.body.innerText.includes('second-')`); await Bun.sleep(2500);
+    return { 뒤계정: await who(other, w), 문서: w.docs.length, '409': await w.rejected() };
+  },
+};
+
+for (const [webHost, apiHost] of [['localhost', 'localhost'], ['app.tooday.test', 'api.tooday.test']] as const) {
+  for (const [name, scene] of Object.entries(scenes)) {
+    if (only && !only.includes(name)) continue;
+    const w = await world(webHost, apiHost);
+    const chrome = startChrome({ origins: [w.webOrigin, w.api], hostsOnThisMachine: '*.tooday.test' });
+    const result = await scene(() => chrome.openPage(), w).catch((error) => ({ 오류: String(error) }));
+    console.log(webHost, name, JSON.stringify(result, null, 1).replace(/\n\s*/g, ' '));
+    await chrome.close();
+    await w.stop();
+  }
+}
+process.exit(0);
