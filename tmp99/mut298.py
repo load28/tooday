@@ -1,14 +1,12 @@
 import subprocess,sys
 E='apps/web/src/entities/task/'; R=E+'aggregate-reads.ts'
 M=[('읽는 중에 바뀌어도 더 읽지 않음',R,"if (!reading.outdated) return result;","return result;"),
-('읽는 중인 것도 취소하고 새로 읽음',R,"predicate: (query: Query) => !isReading(query)","predicate: (query: Query) => !isReading(query) || true"),
-('읽는 중인 것을 취소만',R,"void client.cancelQueries(others);","void client.cancelQueries({ queryKey: rootKey });"),
+('읽는 중인 것도 취소하고 새로 읽음',R,"!isReading(query) }","!isReading(query) || true }"),
 ('끝나도 읽는 중으로 둠',R,"        readings.delete(reading);","        reading.outdated = true;"),
 ('떠난 읽기도 읽는 중으로 봄',R," && !reading.signal.aborted",""),
 ('바뀐 표시를 남기지 않음',R,"for (const reading of readings) reading.outdated = true;",""),
 ('하나라도 읽는 중이면 나머지도 다시 읽지 않음',R,"reading.queryHash === queryHash && ","queryHash !== '' && "),
-('다시 읽지 않음',R,"      void client.invalidateQueries(others).catch(() => {});\n",""),
-('받는 중이 아닌 것을 취소하지 않음',R,"      void client.cancelQueries(others);\n",""),
+('다시 읽지 않음',R,"      void client.invalidateQueries({ queryKey: rootKey, predicate: (query) => !isReading(query) }).catch(() => {});\n",""),
 ('인사이트만 옛 방식',E+'insights.ts',"if (!signal.aborted) reads.invalidate();","if (signal.aborted) return;\n      void queryClient.cancelQueries({ queryKey: rootKey });\n      void queryClient.invalidateQueries({ queryKey: rootKey }).catch(() => {});"),
 ('프로젝트 집계만 옛 방식',E+'summaries.ts',"if (!signal.aborted) reads.invalidate();","if (signal.aborted) return;\n      void queryClient.cancelQueries({ queryKey });\n      void queryClient.invalidateQueries({ queryKey }).catch(() => {});"),
 ('비운 뒤의 결과도 돌려줌',R,"          signal.throwIfAborted();\n",""),
