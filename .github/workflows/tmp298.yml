@@ -1,0 +1,30 @@
+name: tmp298
+on:
+  push:
+    branches: [claude/project-thread-hzdoi3]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          cd apps/web
+          ./node_modules/.bin/vitest run src/entities/task/aggregate-retry.test.ts 2>&1 | grep -E "FAIL|Assert|Tests|❯ src" || true
+          python3 - <<'PY'
+          p='src/entities/task/aggregate-retry.test.ts'; s=open(p).read()
+          a="    await vi.advanceTimersByTimeAsync(TASK_GC_MS);\n    expect(request?.signal.aborted).toBe(true);"
+          assert s.count(a)==1
+          s=s.replace(a,"    let ms = 0;\n    while (!request?.signal.aborted && ms < 1_200_000) {\n      await vi.advanceTimersByTimeAsync(10);\n      ms += 10;\n    }\n    console.log('ABORTED', shown.status ? 'insights' : 'projects', ms, request?.signal.aborted);")
+          open(p,'w').write(s)
+          PY
+          ./node_modules/.bin/vitest run src/entities/task/aggregate-retry.test.ts -t '나가 있는 요청을 끊는다' 2>&1 | grep -E "ABORTED|Tests"
