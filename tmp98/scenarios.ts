@@ -36,34 +36,28 @@ if (same) {
 const access = cookiesA.find((c) => c.name === 'tooday_access');
 const expire = (t: Tab) => t.cdp('Network.deleteCookies', { name: access.name, url: api });
 
-{ // 접근성 이름
-  await expire(tab); await tab.holdAnswers('getCurrentUser');
-  await tab.cdp('Page.navigate', { url: `${web}/projects` }); const held = await tab.held(); await sleep(300);
-  const tree = await tab.cdp('Accessibility.getFullAXTree');
-  console.log(`- 접근성(확인 ${held}개 붙잡음, ${await tab.path()}): ${(tree.nodes ?? []).filter((x: any) => !x.ignored && x.role?.value !== 'InlineTextBox').map((x: any) => `${x.role?.value}"${x.name?.value ?? ''}"${(x.properties ?? []).filter((p: any) => ['live', 'busy'].includes(p.name)).map((p: any) => `[${p.name}=${p.value.value}]`).join('')}`).slice(0, 14).join(', ')}`);
-  await tab.letGo(); await tab.settle(); await show('놓은 뒤', tab);
-}
 for (const [label, act] of [
-  ['다른 탭에서 모두 로그아웃', async (o: Tab) => { await o.call(api, 'auth.logoutAll', {}); }],
-  ['다른 탭에서 나로 바꿈', async (o: Tab) => { await signUp(o, '나'); }],
-] as const) for (const at of ['getCurrentUser', 'task.snapshot']) {
+  ['다른 탭에서 모두 로그아웃', async (o: Tab) => o.call(api, 'auth.logoutAll', {})],
+  ['다른 탭에서 나로 바꿈', async (o: Tab) => signUp(o, '나')],
+] as const) for (const at of same ? ['그린 문서'] : ['auth.getCurrentUser', 'task.snapshot']) {
   await tab.go(`${web}/login`); await signUp(tab, '가');
   const other = await chrome.tab(); await other.go(`${web}/login`);
-  await tab.holdAnswers(at); tab.requests.length = 0; tab.problems.length = 0;
+  await tab.front(); if (!same) await tab.holdAnswers(at); tab.requests.length = 0; tab.problems.length = 0;
   await tab.cdp('Page.navigate', { url: `${web}/projects` });
   const held = same ? 0 : await tab.held();
-  await act(other); await tab.letGo(); await tab.settle(2500);
-  await show(`${at} 답을 붙잡은 사이(${held}) ${label}`, tab);
-  console.log(`  본 이름: 가 ${JSON.stringify(await tab.seen()).includes('프로젝트-가')} / 나 ${JSON.stringify(await tab.seen()).includes('프로젝트-나')}`);
+  await act(other); if (!same) await tab.letGo(); await tab.settle(1500);
+  await show(`${at} 답(${held})이 오는 사이 ${label}`, tab);
+  const seen = JSON.stringify(await tab.seen()); console.log(`  본 이름: 가 ${seen.includes('프로젝트-가')} / 나 ${seen.includes('프로젝트-나')}`);
+  await tab.run(`[...document.querySelectorAll('a')].find((e) => e.textContent.trim() === '오늘')?.click()`); await tab.settle(); await tab.run(`document.querySelector('button[aria-label*="설정"]')?.click()`); await tab.settle(); console.log(`  설정의 이메일 ${JSON.stringify(await tab.run('document.body.innerText.match(/\\S+@tooday.app/)?.[0]'))}`);
 }
-{ // 뒤로 가기
-  await tab.go(`${web}/login`); await signUp(tab, '가');
-  await tab.go(`${web}/projects`); await tab.go('about:blank'); await tab.call(api, 'auth.logoutAll', {});
-  const other = await chrome.tab(); await other.go(`${web}/login`); await other.call(api, 'auth.logoutAll', {});
-  tab.requests.length = 0; await tab.run('history.back()'); await tab.settle(2500); await show('로그아웃한 뒤 뒤로 가기', tab);
-  await tab.go(`${web}/projects`); await show('그 뒤 /projects 새로 열기', tab);
-  await tab.go('about:blank'); await other.go(`${web}/login`); await signUp(other, '나');
-  tab.requests.length = 0; await tab.run('history.back()'); await tab.settle(2500); await show('손님으로 연 화면을 로그인한 뒤 뒤로 가기', tab);
+for (const flags of [[], ['--disable-features=BackForwardCache']]) { // 뒤로 가기
+  const c = await openChrome([web, api], flags); const t = await c.tab(); const o = await c.tab();
+  await t.go(`${web}/login`); await signUp(t, '가'); await t.go(`${web}/projects`); await o.go(`${web}/projects`);
+  await t.go('about:blank'); console.log('로그아웃', await o.call(api, 'auth.logoutAll', {}));
+  t.requests.length = 0; await t.run('history.back()'); await t.settle(1500); await show(`로그아웃한 뒤 뒤로 가기 ${flags}`, t);
+  await t.go('about:blank'); await o.go(`${web}/login`); await signUp(o, '나'); await t.front();
+  t.requests.length = 0; await t.run('history.back()'); await t.settle(1500); await show(`그 뒤 나로 로그인하고 뒤로 가기 ${flags}`, t);
+  c.close();
 }
 { // 쿠키는 남고 세션은 폐기됨
   await tab.go(`${web}/login`); await signUp(tab, '가'); const dead = await tab.cookies();
@@ -79,7 +73,7 @@ for (const [label, act] of [
 }
 { // 쓰던 중 폐기
   await tab.go(`${web}/login`); await signUp(tab, '가'); await tab.go(`${web}/projects`);
-  const other = await chrome.tab(); await other.go(`${web}/login`); const dead = await other.cookies(); await other.call(api, 'auth.logoutAll', {}); await other.setCookies(dead);
+  const other = await chrome.tab(); await other.go(`${web}/projects`); const dead = await other.cookies(); await other.call(api, 'auth.logoutAll', {}); await other.setCookies(dead); await tab.front();
   tab.requests.length = 0; await tab.run(`[...document.querySelectorAll('a')].find((e) => e.textContent.trim() === '인사이트').click()`); await tab.settle(2500); await show('쓰던 중 폐기되고 인사이트로 옮기기', tab);
 }
 { // 손님이 로그인에서 가입으로
