@@ -13,9 +13,25 @@ resource "aws_security_group" "postgres" {
   }
 }
 
-resource "random_password" "db" {
+ephemeral "random_password" "db_owner" {
   length  = 32
   special = false
+}
+
+resource "aws_secretsmanager_secret" "db_owner" {
+  name                    = "tooday/${var.environment}/db-owner"
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "db_owner" {
+  secret_id                = aws_secretsmanager_secret.db_owner.id
+  secret_string_wo         = ephemeral.random_password.db_owner.result
+  secret_string_wo_version = var.db_owner_password_version
+}
+
+ephemeral "aws_secretsmanager_secret_version" "db_owner" {
+  secret_id  = aws_secretsmanager_secret_version.db_owner.secret_id
+  version_id = aws_secretsmanager_secret_version.db_owner.version_id
 }
 
 resource "aws_db_parameter_group" "postgres" {
@@ -35,9 +51,10 @@ resource "aws_db_instance" "postgres" {
   engine_version = "16"
   instance_class = var.db_instance_class
 
-  db_name  = "tooday"
-  username = "tooday"
-  password = random_password.db.result
+  db_name             = "tooday"
+  username            = "tooday"
+  password_wo         = ephemeral.aws_secretsmanager_secret_version.db_owner.secret_string
+  password_wo_version = aws_secretsmanager_secret_version.db_owner.secret_string_wo_version
 
   allocated_storage     = 20
   max_allocated_storage = 200

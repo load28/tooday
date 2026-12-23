@@ -64,6 +64,12 @@ variable "redis_auth_token_version" {
   default     = 1
 }
 
+variable "db_owner_password_version" {
+  description = "소유자의 DB 비밀번호 번호. 하나 올려 apply하면 새 비밀번호를 만들어 Secrets Manager의 db-owner와 bff-migrate, RDS에 쓴다(docs/security/incident-response.md 1.2)"
+  type        = number
+  default     = 1
+}
+
 variable "github_repository" {
   description = "이미지를 푸시할 GitHub 저장소(owner/name) — OIDC 역할의 신뢰 조건"
   type        = string
