@@ -16,6 +16,7 @@ import {
 import * as v from 'valibot';
 import { createChangeFeed } from '@/entities/task/change-feed';
 import { createTaskCommands } from '@/entities/task/commands';
+import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
 import { createTaskInsights } from '@/entities/task/insights';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
@@ -36,13 +37,6 @@ export const taskHydrationSchema = v.object({
   summaries: v.optional(v.array(projectSummarySchema)),
 });
 export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
-type ScopeEntry = {
-  scope: TaskScope;
-  refs: number;
-  loaded: boolean;
-  pending?: Promise<void>;
-  timer?: ReturnType<typeof setTimeout>;
-};
 
 const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
 
@@ -69,8 +63,7 @@ export function createTaskServerCache(
     summaries.invalidate();
     insights.invalidate();
   };
-  const scopes = new Map<string, ScopeEntry>();
-  const acquisitions = new WeakMap<LoadSubsetOptions, ScopeEntry>();
+  const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
   const taskRows = createSyncedRows<Task>();
   const projectRows = createSyncedRows<Project>();
   const reportedVersions = new Map<string, number>();
@@ -88,6 +81,10 @@ export function createTaskServerCache(
     readPage: readChangePage,
     runPull: (readPages) => read(() => readPages().finally(refreshOutdatedAggregates)),
   });
+  const scopes = createHeldScopes(
+    { gcTime, signal: abort.signal, read, fetch: fetchSnapshot, install: installSnapshot, onExpire: prune },
+    options.initial?.scopes,
+  );
 
   const assertActive = () => {
     if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
@@ -116,15 +113,11 @@ export function createTaskServerCache(
     invalidateAggregates();
   }
 
-  function wanted(task: Task): boolean {
-    return [...scopes.values()].some((entry) => matchesScope(task, entry.scope));
-  }
-
   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
     await taskRows.apply(
       changes
-        .filter((change) => !change.deleted && (taskRows.has(change.id) || wanted(change)))
+        .filter((change) => !change.deleted && (taskRows.has(change.id) || scopes.covers(change)))
         .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
     );
   }
@@ -184,13 +177,10 @@ export function createTaskServerCache(
    * 나중에 다른 범위로 다시 들어오면 받아들인다). 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
    */
   async function resync(): Promise<void> {
-    const taskScopes = [...scopes.values()]
-      .filter((entry) => entry.loaded && entry.scope.kind !== 'projects')
-      .map((entry) => entry.scope);
+    const taskScopes = scopes.loaded().filter((scope) => scope.kind !== 'projects');
     const snapshots: TaskRangeResponse[] = [];
     for (const scope of [{ kind: 'projects' } as const, ...taskScopes]) {
-      snapshots.push(await transport.snapshot(scope, abort.signal));
-      assertActive();
+      snapshots.push(await fetchSnapshot(scope));
     }
     const liveTasks = new Set(snapshots.flatMap((snapshot) => snapshot.tasks.map((row) => row.id)));
     const liveProjects = new Set(snapshots.flatMap((snapshot) => snapshot.projects.map((row) => row.id)));
@@ -204,61 +194,24 @@ export function createTaskServerCache(
     invalidateAggregates();
   }
 
-  async function installSnapshot(snapshot: TaskRangeResponse, scope: TaskScope) {
+  async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+    const snapshot = await transport.snapshot(scope, abort.signal);
     assertActive();
+    return snapshot;
+  }
+
+  async function installSnapshot(snapshot: TaskRangeResponse): Promise<void> {
     await applySnapshot(snapshot);
     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
     cursor ??= snapshot.cursor;
-    const entry = scopes.get(scopeKey(scope));
-    if (entry) entry.loaded = true;
     connect();
-  }
-
-  function entryFor(scope: TaskScope): ScopeEntry {
-    const key = scopeKey(scope);
-    let entry = scopes.get(key);
-    if (!entry) {
-      entry = { scope, refs: 0, loaded: false };
-      scopes.set(key, entry);
-    }
-    return entry;
   }
 
   function prune() {
     if (pendingActions > 0) return;
     // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
-    const unused = [...tasks.values()].filter((task) => !wanted(task));
+    const unused = [...tasks.values()].filter((task) => !scopes.covers(task));
     void taskRows.forget(unused.map((task) => task.id)).catch(() => {});
-  }
-
-  function retainCache(entry: ScopeEntry) {
-    clearTimeout(entry.timer);
-    if (entry.refs > 0 || abort.signal.aborted || scopes.get(scopeKey(entry.scope)) !== entry) return;
-    entry.timer = setTimeout(() => {
-      if (entry.refs > 0) return;
-      scopes.delete(scopeKey(entry.scope));
-      prune();
-    }, gcTime);
-  }
-
-  function load(entry: ScopeEntry): Promise<void> {
-    if (entry.loaded) return Promise.resolve();
-    entry.pending ??= read(async () => {
-      const snapshot = await transport.snapshot(entry.scope, abort.signal);
-      assertActive();
-      if (scopes.get(scopeKey(entry.scope)) !== entry) return;
-      await installSnapshot(snapshot, entry.scope);
-    }).finally(() => {
-      entry.pending = undefined;
-      retainCache(entry);
-    });
-    return entry.pending;
-  }
-
-  for (const scope of options.initial?.scopes ?? []) {
-    const entry = entryFor(scope);
-    entry.loaded = true;
-    retainCache(entry);
   }
 
   const tasks = db.collection(
@@ -277,22 +230,16 @@ export function createTaskServerCache(
           connect();
           return {
             loadSubset(subset) {
-              const entry = entryFor(scopeFromSubset(subset));
-              acquisitions.set(subset, entry);
-              entry.refs++;
-              clearTimeout(entry.timer);
-              return entry.loaded ? true : load(entry);
+              const hold = scopes.hold(scopeFromSubset(subset));
+              holds.set(subset, hold);
+              return hold.ready;
             },
             unloadSubset(subset) {
-              const entry = acquisitions.get(subset);
-              if (!entry) return;
-              acquisitions.delete(subset);
-              entry.refs--;
-              retainCache(entry);
+              holds.get(subset)?.release();
+              holds.delete(subset);
             },
             cleanup() {
               taskRows.detach();
-              for (const entry of scopes.values()) clearTimeout(entry.timer);
               scopes.clear();
               releaseSource();
             },
@@ -322,9 +269,9 @@ export function createTaskServerCache(
             connect();
           } else {
             void read(async () => {
-              const snapshot = await transport.snapshot({ kind: 'projects' }, abort.signal);
+              const snapshot = await fetchSnapshot({ kind: 'projects' });
               if (!active) return;
-              await installSnapshot(snapshot, { kind: 'projects' });
+              await installSnapshot(snapshot);
               params.markReady();
             }).catch((error: unknown) => {
               if (active) params.fail(error);
@@ -448,14 +395,14 @@ export function createTaskServerCache(
         summaries: summaries.dehydrate(),
         tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
         projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
-        scopes: [...scopes.values()].filter((entry) => entry.loaded).map((entry) => entry.scope),
+        scopes: scopes.loaded(),
       };
     },
     async dispose() {
       abort.abort();
       feed.disconnect();
-      for (const entry of scopes.values()) clearTimeout(entry.timer);
       await db.cleanup();
+      scopes.clear();
       summaries.clear();
       insights.clear();
     },

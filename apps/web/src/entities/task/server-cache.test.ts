@@ -403,6 +403,49 @@ describe('공용 Task 데이터', () => {
     expect(data.tasks.size).toBe(0);
   });
 
+  it('다시 맞추는 도중 세션이 끝나면 남은 범위를 더 요청하지 않는다 (T274)', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const late = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = expect(data.pull()).rejects.toThrow('인증 세션이 종료되었습니다.');
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+    await data.dispose();
+    late.resolve({ tasks: [], projects: [project], cursor: 5 });
+    await pulling;
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('저장하는 중에 세션이 끝나면 낙관적 변경만 되돌리고, 보던 업무를 원본에서 빼지 않는다 (T274)', async () => {
+    const remote = server();
+    vi.mocked(remote.transport.update).mockImplementationOnce(
+      (_input, signal) =>
+        new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
+    );
+    const data = make(remote.transport, { initial: seed });
+    const view = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    await view.preload();
+    const changes: string[] = [];
+    view.subscribeChanges((batch) => changes.push(...batch.map(({ type }) => type)));
+    const saving = expect(data.commands.setTaskStatus({ taskId: task.id, status: 'done' })).rejects.toThrow();
+    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+    changes.length = 0;
+    await data.dispose();
+    await saving;
+    expect(changes).toEqual(['update']);
+    await view.cleanup();
+  });
+
+  it('업무 원본을 열지 않은 채 세션을 끝내도 초기 범위의 타이머가 남지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const data = make(server().transport, { initial: { ...seed, tasks: [], scopes: [{ kind: 'projects' }] } });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await data.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('마지막 구독이 끝나면 GC가 데이터와 SSE를 정리한다', async () => {
     vi.useFakeTimers();
     const remote = server();
@@ -1354,6 +1397,51 @@ describe('동기화 커서 만료 (T052 C)', () => {
       expect.any(AbortSignal),
     );
     expect(data.syncError.get()).toBeNull();
+  });
+
+  it('넣는 사이에 버려졌다 다시 잡힌 범위도 다시 맞춰, 서버에서 지워진 업무를 남기지 않는다 (T274)', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const gone: Task = { ...task, id: 't2' };
+    remote.rows.set(gone.id, { ...gone, syncSeq: 1, deleted: false });
+    const data = make(remote.transport, { gcTime: 100 });
+    const keep = data.projects.subscribeChanges(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const first = deferred<TaskRangeResponse>();
+    const saved = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
+    vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
+
+    const left = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    void left.preload().catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const action = data.commands.setTaskStatus({ taskId: task.id, status: 'done', task });
+    await vi.advanceTimersByTimeAsync(0);
+    first.resolve({ tasks: [task, gone], projects: [project], cursor: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    await left.cleanup();
+    await vi.advanceTimersByTimeAsync(100);
+
+    remote.rows.delete(gone.id);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    const pulling = data.pull();
+    const back = createLiveQueryCollection({ query: taskQuery(data, week), startSync: true });
+    const ready = back.preload();
+    await vi.advanceTimersByTimeAsync(0);
+    saved.resolve({ task: { ...task, status: 'done', version: 2 } });
+    await Promise.all([action, pulling, ready]);
+    expect(back.toArray.map(({ id }) => id)).toEqual([task.id]);
+    await back.cleanup();
+    keep.unsubscribe();
+  });
+
+  it('초기 데이터의 범위에 프로젝트가 있어도 다시 맞출 때 한 번만 받는다 (T274)', async () => {
+    const remote = server();
+    const data = make(remote.transport, { initial: seed });
+    await data.preload(week);
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+    await data.pull();
+    expect(vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope)).toEqual([{ kind: 'projects' }, week]);
   });
 
   it('스냅샷에 없는 행이라도 받아 둔 범위 밖이면 건드리지 않는다', async () => {
