@@ -43,6 +43,7 @@ export const seenCounts: Record<string, number> = {};
 const count = (name: string) => { seenCounts[name] = (seenCounts[name] ?? 0) + 1; };
 
 let leakNote = '';
+let focusBy: string[] = [];
 async function run(create: typeof createTaskServerCache, seed: number) {
   const counters = new Map<Kind, number>();
   const draw = (kind: Kind, below: number): number => {
@@ -73,6 +74,11 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   let tick = 0;
   let mine = 0;
   const trace: string[] = [];
+  const proto = focusManager as unknown as { subscribe(l: () => void): () => void; __raw?: typeof focusManager.subscribe };
+  if (process.env.LEAK) {
+    const raw = (proto.__raw ??= focusManager.subscribe);
+    proto.subscribe = (l) => { focusBy.push(`${trace.length}줄 ${Date.now() - born} ${disposed} ${(new Error().stack ?? '').split('\n').slice(2, 14).map((x) => x.trim().replace(/\(?\S*\/(packages|src|dist|build|esm|modern)\//, '')).join(' < ')}`); return raw.call(focusManager, l as never); };
+  }
   const note = (line: string) => void trace.push(`${Date.now() - born}/${tick} ${line}`);
   const at = (ms: number, act: () => void) => { mine++; setTimeout(() => { mine--; act(); }, ms); };
   const flush = async () => { tick = 0; for (let i = 0; i < 80; i++) { await null; tick++; } };
@@ -301,6 +307,7 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   for (const name of [...stops.keys()]) leave(name);
   versionsStop.unsubscribe();
   syncStop.unsubscribe();
+  await flush();
   await advance(2_000_000, 200);
   const left = `타이머 ${vi.getTimerCount()} 구독 ${listeners.size} ${focusManager.hasListeners()} ${onlineManager.hasListeners()}`;
   note(left);
@@ -312,7 +319,8 @@ async function run(create: typeof createTaskServerCache, seed: number) {
   if (process.env.LEAK) {
     const rest = [...open.values()];
     const more = `창 구독 ${(focusManager as unknown as { listeners: Set<unknown> }).listeners.size} 남은 ${rest.map((r) => r.slice(0, 500)).join(' ## ')}`;
-    leakNote = more;
+    leakNote = `${more} 구독한 곳 ${focusBy.slice(-1)}`;
+    focusBy = [];
   }
   const tail = trace.slice(trace.findIndex((line) => line.endsWith('세션 끝')));
   const again = tail.some((line) => /\* (summaryEnter|insightsEnter|insights7|viewEnter|viewAfter|preloadSummaries)$/.test(line));
