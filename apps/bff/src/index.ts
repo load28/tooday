@@ -121,7 +121,7 @@ logger.info('sync_broker_ready', { backend: syncBackend });
 const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
 const sseSlotRedis = redisConnections.open('sse-slots');
-const sseSlots = sseSlotRedis ? new RedisSseSlotStore(sseSlotRedis) : undefined;
+const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);
 const readiness = createReadiness([
   {
     name: 'database',

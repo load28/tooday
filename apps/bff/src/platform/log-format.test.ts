@@ -35,7 +35,7 @@ describe('readLogFormat·loadLogFormat (T205)', () => {
   });
 
   it.each(REJECTED)('%p는 고쳐 읽지 않고 거부한다', (value) => {
-    for (const nodeEnv of ['development', 'production']) {
+    for (const nodeEnv of [undefined, 'development', 'production']) {
       const env = { NODE_ENV: nodeEnv, BFF_LOG_FORMAT: value };
       expect(readLogFormat(env)).toBeNull();
       expect(() => loadLogFormat(env)).toThrow(new ConfigError(LOG_FORMAT_INVALID));
