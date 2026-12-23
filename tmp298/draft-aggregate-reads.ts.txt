@@ -1,0 +1,34 @@
+import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
+
+interface Reading {
+  queryHash: string;
+  signal: AbortSignal;
+  outdated: boolean;
+}
+
+export function createAggregateReads(client: QueryClient, rootKey: QueryKey) {
+  const readings = new Set<Reading>();
+  const isReading = ({ queryHash }: Query) =>
+    [...readings].some((reading) => reading.queryHash === queryHash && !reading.signal.aborted);
+
+  return {
+    async read<T>(queryKey: QueryKey, signal: AbortSignal, request: () => Promise<T>): Promise<T> {
+      const reading: Reading = { queryHash: hashKey(queryKey), signal, outdated: false };
+      readings.add(reading);
+      try {
+        for (;;) {
+          reading.outdated = false;
+          const result = await request();
+          signal.throwIfAborted();
+          if (!reading.outdated) return result;
+        }
+      } finally {
+        readings.delete(reading);
+      }
+    },
+    invalidate(): void {
+      for (const reading of readings) reading.outdated = true;
+      void client.invalidateQueries({ queryKey: rootKey, predicate: (query) => !isReading(query) }).catch(() => {});
+    },
+  };
+}

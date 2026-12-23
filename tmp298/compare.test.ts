@@ -1,0 +1,183 @@
+import { focusManager, onlineManager } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createWorld, type Version } from './world';
+
+const MODE = process.env.CMP_MODE;
+const PART = Number(process.env.CMP_PART ?? 0);
+const PARTS = Number(process.env.CMP_PARTS ?? 1);
+const LIMIT_MS = Number(process.env.CMP_LIMIT_MS ?? 600_000);
+const real = performance.now.bind(performance);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+});
+afterEach(() => {
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+const NAMES = ['save', 'lost', 'remote', 'settle', 'w10', 'w50', 'w500', 'w5000', 'w31000', 'fail', 'heal', 'instant', 'slow', 'hang', 'hide', 'offline', 'insights', 'period', 'summary', 'relogin'];
+const ALL: Version[] = ['main', 'draft', 'new'];
+
+async function run(version: Version, hydrated: boolean, script: { name: string; ticks: number }[]) {
+  focusManager.setFocused(true);
+  onlineManager.setOnline(true);
+  const world = await createWorld(version, hydrated);
+  for (const { name, ticks } of script) {
+    await world.events[name]?.();
+    for (let i = 0; i < ticks; i++) await Promise.resolve();
+  }
+  return world.finish();
+}
+
+const totals = new Map<string, number>();
+const add = (key: string, n = 1) => totals.set(key, (totals.get(key) ?? 0) + n);
+const samples = new Map<string, string[]>();
+const note = (key: string, text: string) => {
+  add(key);
+  const list = samples.get(key) ?? [];
+  if (list.length < 4) list.push(text);
+  samples.set(key, list);
+};
+let worst = { settle: 0, script: '' };
+let worstSent = { more: 0, script: '' };
+
+async function compare(hydrated: boolean, script: { name: string; ticks: number }[]) {
+  const label = `${hydrated ? 'SSR' : '빈'}:${script.map(({ name, ticks }) => (ticks ? `${name}+${ticks}` : name)).join(' ')}`;
+  const results: Record<string, any> = {};
+  for (const version of ALL) {
+    const r = await run(version, hydrated, script);
+    results[version] = r;
+    add(`${version} 실행`);
+    if (r.settledMs < 0) note(`${version} 마지막 값에 닿지 못함`, label);
+    if (r.insights !== r.seq || r.summary !== r.seq || r.other !== r.seq) note(`${version} 마지막 값이 서버와 다름`, `${label} ${r.insights}/${r.summary}/${r.other}/${r.seq}`);
+    if (r.afterDispose) note(`${version} 세션을 끝낸 뒤 요청`, label);
+    if (r.backwards) note(`${version} 값이 뒤로 감`, label);
+    if (r.unreportedShown) note(`${version} 알린 변경보다 옛 결과를 보임`, label);
+    if (r.most > 1) note(`${version} 한 집계에 산 요청이 둘 이상`, label);
+    add(`${version} 요청`, r.sent);
+    add(`${version} 오류로 보인 표본`, r.errorSamples);
+    add(`${version} 옛 값으로 보인 표본`, r.staleSamples);
+    add(`${version} 표본`, r.samples);
+    add(`${version} 끝값까지 ms 합`, Math.max(0, r.settledMs));
+  }
+  const { main, draft, new: now } = results;
+  for (const [name, r] of [['draft', draft], ['new', now]] as const) {
+    if (r.sent > main.sent) note(`${name} 요청이 main보다 많음`, `${label} ${main.sent}→${r.sent}`);
+    if (r.errorSamples > main.errorSamples) note(`${name} 오류가 main보다 오래 보임`, `${label} ${main.errorSamples}→${r.errorSamples}`);
+    if (r.settledMs > main.settledMs) note(`${name} 끝값이 main보다 늦음`, `${label} ${main.settledMs}→${r.settledMs}`);
+    if (r.settledMs > main.settledMs + 1100) note(`${name} 끝값이 main보다 1.1초 넘게 늦음`, `${label} ${main.settledMs}→${r.settledMs}`);
+  }
+  if (now.settledMs - main.settledMs > worst.settle) worst = { settle: now.settledMs - main.settledMs, script: label };
+  if (now.sent - main.sent > worstSent.more) worstSent = { more: now.sent - main.sent, script: label };
+}
+const report = () => {
+  for (const [key, value] of [...totals].sort()) console.log(`${key}: ${value}`);
+  for (const [key, list] of samples) for (const text of list) console.log(`  예 [${key}] ${text}`);
+  console.log('가장 늦어진 것', JSON.stringify(worst));
+  console.log('요청이 가장 늘어난 것', JSON.stringify(worstSent));
+};
+
+it.runIf(MODE === 'short')('짧은 전수', { timeout: 3_000_000 }, async () => {
+  const from = real();
+  let index = 0;
+  let cut = false;
+  for (const hydrated of [false, true])
+    for (const a of NAMES) for (const b of NAMES) for (const c of NAMES) {
+      if (index++ % PARTS !== PART || cut) continue;
+      if (real() - from > LIMIT_MS) cut = true;
+      await compare(hydrated, [{ name: 'w50', ticks: 0 }, ...[a, b, c].map((name) => ({ name, ticks: 0 }))]);
+      await compare(hydrated, [a, b, c].map((name) => ({ name, ticks: 0 })));
+    }
+  report();
+  console.log(cut ? '시간이 다 되어 끊김' : '전수를 다 돌림', index, `${((real() - from) / 1000).toFixed(0)}초`);
+  expect(true).toBe(true);
+});
+
+it.runIf(MODE === 'long')('긴 무작위', { timeout: 3_000_000 }, async () => {
+  const from = real();
+  let state = 1000 + PART * 7919;
+  const next = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  const weighted = [...NAMES, 'save', 'save', 'save', 'save', 'remote', 'w10', 'w50', 'w50', 'w500', 'w500'];
+  while (real() - from < LIMIT_MS) {
+    const script = Array.from({ length: 30 }, () => ({ name: weighted[Math.floor(next() * weighted.length)] as string, ticks: next() < 0.3 ? Math.floor(next() * 24) : 0 }));
+    await compare(next() < 0.5, script);
+  }
+  report();
+  expect(true).toBe(true);
+});
+
+it.runIf(MODE === 'table')('표', { timeout: 3_000_000 }, async () => {
+  const say = console.log;
+  for (const latency of [0, 20, 1000]) for (const gapMs of [0, 20, 100, 300]) for (const healthy of [false, true]) {
+    const cells: string[] = [];
+    for (const version of ALL) {
+      const world = await createWorld(version, false);
+      await world.at(200);
+      world.server.healthy = healthy;
+      world.server.latency = latency;
+      world.stats.sent = 0;
+      world.stats.sentAt = [];
+      for (let i = 0; i < 20; i++) {
+        world.events.save?.();
+        if (gapMs) await world.at(gapMs);
+      }
+      await world.at(100);
+      const during = world.stats.sent;
+      const minute = await world.at(60_000).then(() => world.stats.sent);
+      cells.push(`${version} ${during}, 1분 뒤까지 ${minute}`);
+      await world.finish();
+    }
+    say(`${healthy ? '정상' : '집계만 503'} 답 ${latency}ms, 저장 20번 ${gapMs}ms 간격(두 집계의 요청 합): ${cells.join(' | ')}`);
+  }
+  for (const again of [false, true]) {
+    const cells: string[] = [];
+    for (const version of ALL) {
+      const world = await createWorld(version, false);
+      await world.at(200);
+      const goal = () => world.shown().every((n) => n === world.server.seq);
+      for (const which of ['둘 다']) {
+        const from = Date.now();
+        world.server.hangs = 2;
+        world.events.save?.();
+        await world.at(1016);
+        if (again) world.events.save?.();
+        await world.at(16);
+        let ms = -1;
+        for (let i = 0; i < 1000 && ms < 0; i++) {
+          await world.at(100);
+          if (goal()) ms = Date.now() - from;
+        }
+        cells.push(`${version} ${which} ${(ms / 1000).toFixed(1)}초`);
+      }
+      await world.finish();
+    }
+    say(`첫 읽기가 답이 없음, ${again ? '1초 뒤 또 저장' : '더 저장하지 않음'}: 끝값까지 ${cells.join(' | ')}`);
+  }
+  for (const first of ['실패', '성공'] as const) {
+    const cells: string[] = [];
+    for (const version of ALL) {
+      const w2 = await createWorld(version, true);
+      w2.server.healthy = first === '성공';
+      w2.server.latency = 1000;
+      await w2.at(500);
+      w2.events.save?.();
+      await w2.at(50);
+      w2.server.healthy = true;
+      const seen: string[] = [];
+      for (let i = 0; i < 30; i++) {
+        await w2.at(100);
+        const now = `${w2.status()}:${w2.shown()[0]}`;
+        if (seen.at(-1)?.split('@')[0] !== now) seen.push(`${now}@${550 + (i + 1) * 100}`);
+      }
+      cells.push(`${version} ${seen.join(' ')}`);
+      await w2.finish();
+    }
+    say(`처음 읽는 중(1초, ${first}) 0.5초에 저장한 인사이트: ${cells.join(' | ')}`);
+  }
+  expect(true).toBe(true);
+});
