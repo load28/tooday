@@ -95,7 +95,7 @@ M = [
  ('로그 형식을 언제나 json으로', ENTRY, [(S+'platform/process-start.ts', "createLogger(readLogFormat(env) ?? 'json')", "createLogger('json')")]),
 ]
 if part == 'mutants':
-    for name, files, edits in M:
+    for name, files, edits in M[int(sys.argv[2])::5]:
         res = {}
         for label, sha in (('옛', OLD), ('새', NEW)):
             use(sha)
