@@ -8,25 +8,13 @@ defaults:
   run:
     shell: bash
 jobs:
-  static:
+  bff:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile > /dev/null
-      - run: |
-          set +e
-          bunx biome check .; echo "biome $?"
-          bunx biome check --write . > /dev/null; git diff
-          bun run typecheck; echo "tsc $?"
-          bun run lint:deps; echo "deps $?"
-      - run: bunx turbo run test --filter='!@tooday/bff'
-  compat:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     services:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -55,9 +43,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: |
-          git worktree add "$RUNNER_TEMP/old" 3ebfa96
-          (cd "$RUNNER_TEMP/old" && bun install --frozen-lockfile > /dev/null)
-          cp tmp-t267/compat.test.ts apps/bff/src/compat.test.ts
-          cd apps/bff && OLD_ROOT="$RUNNER_TEMP/old" bun test src/compat.test.ts
-      - run: scripts/ci/bff-test-no-skip.sh
+      - run: python3 tmp-t267/mutate.py ${{ matrix.shard }} 3 6

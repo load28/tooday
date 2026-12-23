@@ -58,15 +58,14 @@ ms=[
 ('web: 키를 싣지 않는다',T,"JSON.stringify({ refreshKey: pendingRefreshKey() })","JSON.stringify({})",WEB),
 ]
 base=[('기준 bff','package.json','','',BFF),('기준 web','package.json','','',WEB),('기준 shared','package.json','','',SH)]
-i,m=int(sys.argv[1]),int(sys.argv[2])
+i,m,step=map(int,sys.argv[1:4])
 caught=missed=0
-for n,f,a,b,cmd in base+ms[i::m]:
+for n,f,a,b,cmd in base+ms[i*step::m*step]:
     s=open(f).read()
     if a:
         if s.count(a)!=1: print('MISS',n,s.count(a),flush=True); missed+=1; continue
         open(f,'w').write(s.replace(a,b))
-    try: r=subprocess.run(cmd,shell=True,capture_output=True,text=True,timeout=240); code=r.returncode; o=r.stdout+r.stderr
-    except subprocess.TimeoutExpired: code='timeout'; o=''
+    r=subprocess.run(['timeout','-k','5','150','bash','-c',cmd],capture_output=True,text=True); code=r.returncode; o=r.stdout+r.stderr
     open(f,'w').write(s)
     o=re.sub(r'\x1b\[[0-9;]*m','',o)
     fails=list(dict.fromkeys(re.findall(r'(?:FAIL|\(fail\)|×)\s+(.{0,150})',o)))
