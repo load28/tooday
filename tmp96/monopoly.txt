@@ -16,6 +16,7 @@ beforeAll(async () => {
 function delayed(delayMs: number): { url: string; stop: () => void } {
   const target = new URL(pgAppTestUrl);
   if (delayMs === 0) return { url: pgAppTestUrl, stop: () => {} };
+  const upstream = { hostname: target.hostname, port: Number(target.port) };
   const later = (fn: () => void) => setTimeout(fn, delayMs);
   const server = Bun.listen<{ peer: Promise<any> }>({
     hostname: '127.0.0.1',
@@ -24,8 +25,7 @@ function delayed(delayMs: number): { url: string; stop: () => void } {
       open(s) {
         s.data = {
           peer: Bun.connect({
-            hostname: target.hostname,
-            port: Number(target.port),
+            ...upstream,
             socket: { data: (_p, d) => void later(() => s.write(d)), close: () => void later(() => s.end()), error: () => {} },
           }),
         };
