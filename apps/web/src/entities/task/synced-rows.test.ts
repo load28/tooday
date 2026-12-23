@@ -40,7 +40,7 @@ describe('createSyncedRows', () => {
     await rows.apply([at(1, 'a'), at(0, 'b')]);
     await rows.apply([at(2, 'a'), at(0, 'b')]);
     await rows.apply([at(1, 'a')]);
-    expect(commits).toEqual([['insert a=v1', 'insert b=v0'], ['update a=v2']]);
+    expect(commits).toEqual([[], ['insert a=v1', 'insert b=v0'], ['update a=v2']]);
   });
 
   it('지운 행은 늦게 온 옛 행으로 되살아나지 않고, 아직 받지 않은 행의 삭제도 기억한다', async () => {
@@ -71,6 +71,16 @@ describe('createSyncedRows', () => {
     expect(rows.has('b')).toBe(false);
   });
 
+  it('붙일 때마다 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다', () => {
+    const rows = createSyncedRows<Row>();
+    const { sink } = recordingSink();
+    const begin = vi.spyOn(sink, 'begin');
+    rows.attach(sink, [at(1, 'a')]);
+    rows.detach();
+    rows.attach(sink);
+    expect(begin.mock.calls).toEqual([[{ snapshot: true }], [{ snapshot: true }]]);
+  });
+
   it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {
     const { rows, commits } = attached([at(3, 'a')]);
     rows.detach();
@@ -81,7 +91,7 @@ describe('createSyncedRows', () => {
     rows.attach(next.sink);
     await rows.apply([at(1, 'a')]);
     expect(commits).toEqual([['insert a=v3']]);
-    expect(next.commits).toEqual([['insert a=v1']]);
+    expect(next.commits).toEqual([[], ['insert a=v1']]);
   });
 
   it.each([

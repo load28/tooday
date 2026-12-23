@@ -2,12 +2,13 @@
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useAtom } from '@tanstack/react-store';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Suspense } from 'react';
+import { Component, type PropsWithChildren, Suspense } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider, useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';
 import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
 import { TodayDateNavigationStoreProvider, useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
 
@@ -30,7 +31,10 @@ const initial: TaskHydration = {
   scopes: [{ kind: 'task', id: 't1' }],
 };
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function Selection({ name }: { name: string }) {
   const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
@@ -40,6 +44,16 @@ function Selection({ name }: { name: string }) {
       {name}:{value}
     </button>
   );
+}
+
+class ShowError extends Component<PropsWithChildren, { error?: Error }> {
+  override state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  override render() {
+    return this.state.error ? <p>실패: {this.state.error.message}</p> : this.props.children;
+  }
 }
 
 describe('페이지 상태와 초기 렌더링', () => {
@@ -86,6 +100,34 @@ describe('페이지 상태와 초기 렌더링', () => {
     expect(onRecoverableError).not.toHaveBeenCalled();
     expect(unexpected).not.toHaveBeenCalled();
     await act(async () => root.unmount());
+    await data.dispose();
+  });
+
+  it('그리다 처음 읽기가 실패한 화면도 서버가 살아난 뒤 다시 열면 그려진다 (T300)', async () => {
+    const { transport } = createOnlineOnlyTransport();
+    const snapshot = vi.spyOn(transport, 'snapshot').mockRejectedValueOnce(new Error('503'));
+    const data = createTaskServerCache('u1', transport, { realtime: false });
+    // biome-ignore lint/correctness/noComponentHookFactories: 테스트마다 만든 캐시를 쓰는 일회성 컴포넌트다.
+    function View() {
+      const { data: rows } = useLiveSuspenseQuery(data.projectView());
+      return <p>{rows[0]?.name}</p>;
+    }
+    const screenOf = (visit: number) => (
+      <ShowError key={visit}>
+        <Suspense fallback="loading">
+          <View />
+        </Suspense>
+      </ShowError>
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const view = render(screenOf(1));
+    expect(await screen.findByText('실패: 503')).toBeDefined();
+
+    await act(() => data.preload({ kind: 'projects' }));
+    view.rerender(screenOf(2));
+    expect(screen.getByText(project.name)).toBeDefined();
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    view.unmount();
     await data.dispose();
   });
 
