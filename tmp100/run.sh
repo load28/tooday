@@ -22,7 +22,7 @@ recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
 mut) shift; m=$1; shift; ap "$@"; python3 tmp100/mut.py $m ;;
-fmt) shift; ap "$@"; git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts > /dev/null 2>&1; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
+fmt) shift; ap "$@"; git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts 2>&1 | tail -4; git status --short | head; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 checkE) ap A E; checks; web ;;
 checkC) ap C; checks; (cd packages/shared && bun test src 2>&1 | grep -E "^\(fail|error| pass| fail"); web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail)" | tail -30 ;;
 textmain) ap C; git checkout HEAD -- apps/web/src/features/insights/{insight-text.ts,evidence-charts.tsx,diagnosis-list.tsx} packages apps/bff apps/web/src/shared; web src/features/insights ;;

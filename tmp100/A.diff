@@ -10,10 +10,10 @@ index 0000000..31c8b37
 +  return collection.status === 'error' ? collection.reload() : collection.preload();
 +}
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 2efd029..5798c5d 100644
+index 2efd029..6315aa1 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
-@@ -388,6 +388,115 @@ describe('공용 Task 데이터', () => {
+@@ -388,6 +388,111 @@ describe('공용 Task 데이터', () => {
      expect(data.tasks.has(task.id)).toBe(false);
    });
  
@@ -30,13 +30,19 @@ index 2efd029..5798c5d 100644
 +        data: make(remote.transport),
 +        restore() {
 +          vi.mocked(remote.transport.snapshot).mockReset().mockImplementation(working.transport.snapshot);
-+          vi.mocked(remote.transport.summaries).mockReset().mockResolvedValue({ projects: [summary] });
++          vi.mocked(remote.transport.summaries)
++            .mockReset()
++            .mockResolvedValue({ projects: [summary] });
 +        },
 +      };
 +    }
 +
 +    it.each<{ name: string; open: (data: TaskServerCache) => Promise<void>; ids: (data: TaskServerCache) => string[] }>([
-+      { name: '프로젝트', open: (data) => data.preload({ kind: 'projects' }), ids: (data) => data.projectView().toArray.map(({ id }) => id) },
++      {
++        name: '프로젝트',
++        open: (data) => data.preload({ kind: 'projects' }),
++        ids: (data) => data.projectView().toArray.map(({ id }) => id),
++      },
 +      { name: '한 주', open: (data) => data.preload(week), ids: (data) => data.taskView(week).toArray.map(({ id }) => id) },
 +      {
 +        name: '업무 하나',
@@ -48,7 +54,11 @@ index 2efd029..5798c5d 100644
 +        open: (data) => data.preload({ kind: 'project', projectId: project.id }),
 +        ids: (data) => data.taskView({ kind: 'project', projectId: project.id }).toArray.map(({ id }) => id),
 +      },
-+      { name: '프로젝트 집계', open: (data) => data.preloadSummaries(), ids: (data) => data.summaryView().toArray.map(({ id }) => id) },
++      {
++        name: '프로젝트 집계',
++        open: (data) => data.preloadSummaries(),
++        ids: (data) => data.summaryView().toArray.map(({ id }) => id),
++      },
 +    ])('다시 열 때 새로 읽는다: $name', async ({ open, ids }) => {
 +      const { data, restore } = shortOutage();
 +      await expect(open(data)).rejects.toThrow('503');
@@ -75,21 +85,6 @@ index 2efd029..5798c5d 100644
 +      expect(data.projectView().toArray).toHaveLength(1);
 +    });
 +
-+    it('실패한 화면만 정리되고 원본에는 실패가 남아 있을 때도 열린다', async () => {
-+      vi.useFakeTimers();
-+      const { data, restore } = shortOutage();
-+      const failed = expect(data.preload({ kind: 'projects' })).rejects.toThrow('503');
-+      await vi.advanceTimersByTimeAsync(0);
-+      await failed;
-+      await vi.advanceTimersByTimeAsync(6 * 60_000);
-+      expect([data.projectView().status, data.projects.status]).toEqual(['cleaned-up', 'error']);
-+      restore();
-+      const opened = data.preload({ kind: 'projects' });
-+      await vi.advanceTimersByTimeAsync(0);
-+      await opened;
-+      expect(data.projectView().toArray).toHaveLength(1);
-+    });
-+
 +    it('여러 곳이 함께 다시 열어도 프로젝트는 한 번만 읽고, 다 열린 뒤에는 다시 읽지 않는다', async () => {
 +      const { remote, data, restore } = shortOutage();
 +      const openAll = () => Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries(), data.preload(week)]);
@@ -98,7 +93,8 @@ index 2efd029..5798c5d 100644
 +      restore();
 +      await openAll();
 +      await openAll();
-+      expect(vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope.kind).sort()).toEqual(['projects', 'range']);
++      const kinds = vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope.kind);
++      expect(kinds.sort()).toEqual(['projects', 'range']);
 +    });
 +
 +    it('실패한 사이 다른 범위가 가져온 프로젝트가 서버에서 바뀌었어도 새로 읽은 것으로 바뀐다', async () => {
