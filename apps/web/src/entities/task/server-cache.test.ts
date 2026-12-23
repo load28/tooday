@@ -870,6 +870,13 @@ it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다', 
   }
 });
 
+it('세션을 끝내면 집계가 걸어 둔 창 복귀·재연결 구독을 남기지 않는다 (T290)', async () => {
+  const data = make(server().transport);
+  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([true, true]);
+  await data.dispose();
+  expect([focusManager.hasListeners(), onlineManager.hasListeners()]).toEqual([false, false]);
+});
+
 describe('프로젝트 집계', () => {
   function countingSummaries(remote: ReturnType<typeof server>) {
     const summaries = vi.fn(async () => ({
@@ -1573,6 +1580,31 @@ describe('동기화 커서 만료 (T052 C)', () => {
     await data.preload(week);
     expect(data.tasks.has(task.id)).toBe(true);
     expect(data.projects.has(project.id)).toBe(true);
+  });
+
+  it('다시 맞춘 뒤에는 보고 있는 프로젝트 집계와 인사이트를 다시 불러온다 (T290)', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    const summaries = data.summaryView().subscribeChanges(() => {});
+    const leaveInsights = new QueryObserver(
+      data.insights.client,
+      data.insights.options({ today: '2026-09-16', days: 28 }),
+    ).subscribe(() => {});
+    await vi.waitFor(() => {
+      expect(remote.transport.summaries).toHaveBeenCalledTimes(1);
+      expect(remote.transport.insights).toHaveBeenCalledTimes(1);
+    });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+
+    await data.pull();
+
+    await vi.waitFor(() => {
+      expect(remote.transport.summaries).toHaveBeenCalledTimes(2);
+      expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+    });
+    summaries.unsubscribe();
+    leaveInsights();
   });
 
   it('커서 만료가 아닌 실패는 재동기화하지 않고 그대로 알린다', async () => {
