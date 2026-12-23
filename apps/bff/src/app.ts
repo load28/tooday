@@ -18,6 +18,7 @@ import type { Readiness } from '#bff/platform/readiness';
 import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
+import { createUserTurns } from '#bff/platform/user-turns';
 import { createSyncEventsHandler } from '#bff/sync-events';
 import { createContextFactory } from '#bff/trpc/context';
 import { bffResponseMeta } from '#bff/trpc/response-meta';
@@ -54,6 +55,10 @@ export function createApp(deps: AppDeps) {
   const hashEmail = createEmailHasher(deps.config.emailHashSecret);
   const sseConnections = deps.sseConnections ?? new ConnectionLimiter(deps.config.sseMaxConnectionsPerUser);
   const sessionRevocations = withRevocationBroadcast(sseConnections, deps.revocations);
+  const readTurns = createUserTurns({
+    concurrency: deps.config.readsPerUser,
+    maxWaitMs: deps.config.pgTimeouts.statementTimeoutMs,
+  });
   const app = new Hono();
 
   if (deps.config.logRequests) {
@@ -108,7 +113,7 @@ export function createApp(deps: AppDeps) {
     trpcServer({
       endpoint: TRPC_ENDPOINT,
       router: createAppRouter({ ...deps, hashEmail }),
-      createContext: createContextFactory({ ...deps, logger: log, sseConnections: sessionRevocations }),
+      createContext: createContextFactory({ ...deps, logger: log, sseConnections: sessionRevocations, readTurns }),
       responseMeta: bffResponseMeta,
       // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
       onError: ({ error, path }) => {

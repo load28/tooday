@@ -1,19 +1,24 @@
 import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
-export interface UserWriteTurns {
-  run<T>(userId: string, write: () => Promise<T>): Promise<T>;
+export interface UserTurnsOptions {
+  concurrency: number;
+  maxWaitMs: number;
+}
+
+export interface UserTurns {
+  run<T>(userId: string, work: () => Promise<T>): Promise<T>;
   readonly userCount: number;
 }
 
-export function createUserWriteTurns({ maxWaitMs }: { maxWaitMs: number }): UserWriteTurns {
+export function createUserTurns({ concurrency, maxWaitMs }: UserTurnsOptions): UserTurns {
   const turns = new Map<string, BoundedSemaphore>();
   return {
-    run: async (userId, write) => {
-      const turn = turns.get(userId) ?? new BoundedSemaphore({ concurrency: 1, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
+    run: async (userId, work) => {
+      const turn = turns.get(userId) ?? new BoundedSemaphore({ concurrency, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
       turns.set(userId, turn);
       try {
-        return await turn.run(write);
+        return await turn.run(work);
       } catch (error) {
         if (error instanceof SemaphoreRejectedError) throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
         throw error;

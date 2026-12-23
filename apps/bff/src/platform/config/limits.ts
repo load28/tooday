@@ -39,6 +39,7 @@ export interface LimitsConfig {
   sseMaxConnectionsPerUser: number;
   /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
   sseMaxLifetimeMs: number;
+  readsPerUser: number;
   /** 삭제되지 않은 태스크·프로젝트 최대 개수. 넘는 생성은 QUOTA_EXCEEDED(422). */
   quotas: UserQuotas;
   /** argon2 해시·검증 동시성 제한(인스턴스 로컬). 대기열이 차면 SERVER_BUSY(503). */
@@ -62,6 +63,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
 
 export const DEFAULT_SSE_MAX_CONNECTIONS_PER_USER = 5;
 export const DEFAULT_SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
+export const DEFAULT_READS_PER_USER = 2;
 export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsPerUser: 200 };
 export const DEFAULT_PASSWORD_HASH_LIMITS: PasswordHashLimits = { concurrency: 4, queueLimit: 64 };
 
@@ -91,6 +93,7 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
       min: 1,
     }),
     sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', { fallback: DEFAULT_SSE_MAX_LIFETIME_MS, min: 1 }),
+    readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1 }),
     quotas: {
       tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.tasksPerUser, min: 1 }),
       projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.projectsPerUser, min: 1 }),

@@ -998,6 +998,34 @@ describe('프로젝트 집계', () => {
     }
   });
 
+  it.each([
+    { order: '뒤', otherSeq: 4 },
+    { order: '앞', otherSeq: 2 },
+  ])('한 델타에서 다른 기기의 변경이 내 프로젝트의 $order에 와도 다시 부른다 (T290)', async ({ otherSeq }) => {
+    const remote = server();
+    const summaries = countingSummaries(remote);
+    vi.mocked(remote.transport.createProject).mockImplementation(async (input) => ({ project: input, syncSeq: 3 }));
+    const data = make(remote.transport);
+    await Promise.all([data.preload({ kind: 'projects' }), data.preloadSummaries()]);
+    const { unsubscribe } = watchSummaries(data);
+    try {
+      const created = await data.commands.createProject({ id: 'p2', name: '새 프로젝트', color: 'mint' });
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(2));
+      const mine = { ...created, syncSeq: 3, deleted: false };
+      const other = { ...project, name: '다른 기기의 이름', syncSeq: otherSeq, deleted: false };
+      vi.mocked(remote.transport.changes).mockResolvedValueOnce({
+        tasks: [],
+        projects: [mine, other].sort((a, b) => a.syncSeq - b.syncSeq),
+        cursor: 4,
+        hasMore: false,
+      });
+      await data.pull();
+      await vi.waitFor(() => expect(summaries).toHaveBeenCalledTimes(3));
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('프로젝트 원본보다 먼저 집계를 부르면 원본 커서가 생긴 뒤에 읽는다', async () => {
     const remote = server();
     countingSummaries(remote);
@@ -1202,6 +1230,29 @@ describe('패턴 인사이트 집계', () => {
       expect.objectContaining({ tasks: [expect.objectContaining({ id: 't1', version: 2 })] }),
     );
     expect(remote.transport.insights).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { order: '뒤', otherSeq: 4 },
+    { order: '앞', otherSeq: 2 },
+  ])('한 델타에서 다른 기기의 변경이 내 변경의 $order에 와도 다시 불러온다 (T290)', async ({ otherSeq }) => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    await data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
+    const mine = { ...task, status: 'done' as const, version: 2, syncSeq: 3, deleted: false };
+    const other = { ...overdue, title: '다른 기기의 제목', version: 2, syncSeq: otherSeq, deleted: false };
+    vi.mocked(remote.transport.changes).mockResolvedValueOnce({
+      tasks: [mine, other].sort((a, b) => a.syncSeq - b.syncSeq),
+      projects: [],
+      cursor: 4,
+      hasMore: false,
+    });
+    await data.pull();
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(3));
   });
 
   function holdAnswers(remote: ReturnType<typeof server>) {
