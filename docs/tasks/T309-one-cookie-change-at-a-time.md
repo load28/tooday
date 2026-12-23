@@ -77,7 +77,7 @@ BFF가 답을 만든 뒤 프록시가 그 답을 3초 붙잡고, 그사이 다�
 - **빼앗김은 일을 시작한 뒤에 끊긴 것만이다.** 시안은 Web Locks가 거절한 것도 빼앗김으로 봐, 갱신이 쉬지 않고 되풀이됐다. 거절되면 잠그지 않고 보낸다.
   웹의 저장소만 막은 실제 Chrome에서 Web Locks는 `SecurityError`로 거절했고, 로그인은 main처럼 됐다. 문서에서 떼어 낸 프레임에서는 Web Locks도 `fetch`도 거절해, 그대로 보내도 요청은 나가지 않는다.
 - **프로시저 이름을 주소의 마지막 조각에서 읽는다.** 시안은 첫 `/auth.` 뒤를 읽어, BFF의 호스트가 `auth.`로 시작하면 이름을 찾지 못하고 잠그지 않았다.
-- 테스트를 더했다. 거듭 빼앗기는 갱신, 부른 쪽이 취소한 로그인, Web Locks의 거절, `auth.`가 든 BFF 주소다.
+- 테스트를 더했다. 로그인과 가입의 401, 거듭 빼앗기는 갱신, 부른 쪽이 취소한 로그인, Web Locks의 거절, `auth.`가 든 BFF 주소다.
 
 ## 바뀌는 동작
 
@@ -123,4 +123,4 @@ BFF가 답을 만든 뒤 프록시가 그 답을 3초 붙잡고, 그사이 다�
 ## 작업 로그
 
 - 2026-12-24: main과 시안 둘을 실제 Chrome으로 쟀다. 실행 [51455013576](https://github.com/load28/tooday/actions/runs/51455013576), [51455975393](https://github.com/load28/tooday/actions/runs/51455975393).
-- 2026-12-24: 설계에 동의하고 두 곳을 다르게 구현했다. 웹 테스트 전체, 타입 검사, Biome, 의존 규칙을 돌리고, 변이와 실제 Chrome을 CI에서 쟀다. 임시 커밋은 되돌렸다. 실행 [51458340164](https://github.com/load28/tooday/actions/runs/51458340164), [51459020565](https://github.com/load28/tooday/actions/runs/51459020565).
+- 2026-12-24: 설계에 동의하고 두 곳을 다르게 구현했다. 웹 테스트 전체, 타입 검사, Biome, 의존 규칙을 돌리고, 실제 Chrome을 CI에서 쟀다. 변이 36개 가운데 35개를 테스트가 잡았고, 남은 하나(라우터 이름을 보지 않음)는 `auth` 밖에 같은 이름의 프로시저가 없어 지금은 결과가 같다. 임시 커밋은 되돌렸다. 실행 [51458340164](https://github.com/load28/tooday/actions/runs/51458340164), [51459020565](https://github.com/load28/tooday/actions/runs/51459020565), [51459468206](https://github.com/load28/tooday/actions/runs/51459468206), [51460074569](https://github.com/load28/tooday/actions/runs/51460074569).
