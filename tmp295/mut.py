@@ -11,7 +11,7 @@ def run(files=FILES):
 def mutate(name,edits,files=FILES,show=None):
     global turn
     turn+=1
-    if turn%parts!=part: return
+    if turn%parts!=part or '경고 줄이는' not in name: return
     saved={}
     for path,rx,rep in edits:
         s=open(path).read(); saved.setdefault(path,s)
