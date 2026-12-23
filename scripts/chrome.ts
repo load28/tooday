@@ -139,11 +139,10 @@ async function connectPage(url: string) {
     async read(): Promise<ScreenRecord> {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
-    async deleteCookie(name: string, address: string) {
+    deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
+    async cookieNames(address: string) {
       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
-      const names = cookies.map((cookie) => cookie.name);
-      if (!names.includes(name)) throw new Error(`${address}에 ${name} 쿠키가 없다. 있는 쿠키: ${names.join(', ')}`);
-      await send('Network.deleteCookies', { name, url: address });
+      return cookies.map(({ name }) => name);
     },
     press: (label: string) =>
       waitFor(() =>

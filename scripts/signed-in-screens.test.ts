@@ -4,6 +4,7 @@ import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts'
 
 const repo = join(import.meta.dir, '..');
 const ACCESS_COOKIE = 'tooday_access';
+const REFRESH_COOKIE = 'tooday_refresh';
 
 interface Server {
   command: string[];
@@ -132,7 +133,10 @@ describe.each([
     ])(
       '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
       async ({ path, arrives, accessExpired }) => {
-        if (accessExpired) await page.deleteCookie(ACCESS_COOKIE, api);
+        if (accessExpired) {
+          await page.deleteCookie(ACCESS_COOKIE, api);
+          expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
+        }
         const screen = await openAndRead(path, '인사이트');
         expect(screen).toMatchObject({ path: arrives, errors: [] });
         expect(screen.seen.join()).not.toContain('가입하기');

@@ -130,7 +130,8 @@ it.each([
   { action: '모든 기기에서 로그아웃', press: (auth: AuthServerCache) => auth.commands.logoutAll() },
   {
     action: '비밀번호 변경',
-    press: (auth: AuthServerCache) => auth.commands.changePassword({ currentPassword: '지금 비밀번호', newPassword: '새 비밀번호' }),
+    press: (auth: AuthServerCache) =>
+      auth.commands.changePassword({ currentPassword: '지금 비밀번호', newPassword: '새 비밀번호' }),
   },
 ])('다른 탭에서 로그아웃한 것을 알게 된 설정에서 누르면 로그인 화면으로 간다: $action (T292)', async ({ press }) => {
   const { router, session, open, comeBackLater, shownUser, paths, arrived } = openBrowser('alive');
