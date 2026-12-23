@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { focusManager, onlineManager } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { Task } from '@tooday/shared';
+import type { Task, TaskChange } from '@tooday/shared';
 import { Suspense } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider } from '@/entities/task/context';
@@ -33,16 +33,30 @@ const GONE: boolean[] = [];
 async function open() {
   const { transport } = createOnlineOnlyTransport();
   const rows = new Map([report, call].map((row) => [row.id, row]));
-  const server = { insightsHealthy: true, saveMs: 0 };
+  const changes: TaskChange[] = [];
+  const server = { insightsHealthy: true, saveMs: 0, losesAnswer: false };
+  const put = (id: string, patch: Partial<Task>, deleted = false) => {
+    const row = rows.get(id) as Task;
+    const saved: Task = { ...row, ...patch, version: row.version + 1 };
+    rows.set(id, saved);
+    if (deleted) rows.delete(id);
+    changes.push({ ...saved, deleted, syncSeq: changes.length + 2 });
+    return saved;
+  };
   const save = transport.update;
   transport.update = async (input, signal) => {
     if (server.saveMs) await new Promise((resolve) => setTimeout(resolve, server.saveMs));
     await save(input, signal);
-    const row = rows.get(input.id) as Task;
-    const saved: Task = { ...row, ...input.patch, version: row.version + 1 };
-    rows.set(input.id, saved);
+    const saved = put(input.id, input.patch);
+    if (server.losesAnswer) throw new Error('502');
     return { task: saved };
   };
+  transport.changes = async ({ cursor }) => ({
+    tasks: changes.filter(({ syncSeq }) => syncSeq > cursor),
+    projects: [],
+    cursor: changes.length + 1,
+    hasMore: false,
+  });
   transport.insights = async (input) => {
     if (!server.insightsHealthy) throw new Error('503');
     const tasks = [...rows.values()].filter((row) => row.status !== 'done' && row.date < TODAY);
@@ -70,8 +84,11 @@ async function open() {
     await step(100);
   };
   await enter();
-  return { cache, server, enter, complete };
+  const pull = () => act(() => cache.pull());
+  return { cache, server, put, pull, enter, complete };
 }
+
+type Opened = Awaited<ReturnType<typeof open>>;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -85,7 +102,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('저장했지만 집계를 아직 다시 읽지 못한 행', () => {
+describe('바뀌었지만 집계를 아직 다시 읽지 못한 행', () => {
   it.each([
     { away: '그대로 기다려도', goAndReturn: () => step(60_000) },
     {
@@ -172,6 +189,31 @@ describe('저장했지만 집계를 아직 다시 읽지 못한 행', () => {
     server.insightsHealthy = true;
     await step(RETRY_CAP_MS);
     expect(lockOf(report)).toEqual(OPEN);
+    await cache.dispose();
+  });
+
+  it.each([
+    { change: '다른 기기가 완료한', make: async ({ put }: Opened) => void put('report', { status: 'done' }) },
+    { change: '다른 기기가 지운', make: async ({ put }: Opened) => void put('report', {}, true) },
+    {
+      change: '완료를 저장했지만 답을 잃은',
+      make: async ({ server, complete }: Opened) => {
+        server.losesAnswer = true;
+        await complete(report);
+      },
+    },
+  ])('$change 행은 델타가 오면 잠기고, 새 집계가 오면 사라진다', async ({ make }) => {
+    const opened = await open();
+    const { cache, server, pull } = opened;
+    server.insightsHealthy = false;
+    await make(opened);
+    await pull();
+    expect(lockOf(report)).toEqual(LOCKED);
+    expect(lockOf(call)).toEqual(OPEN);
+    server.insightsHealthy = true;
+    await step(RETRY_CAP_MS);
+    expect(lockOf(report)).toEqual(GONE);
+    expect(lockOf(call)).toEqual(OPEN);
     await cache.dispose();
   });
 
