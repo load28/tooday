@@ -20,7 +20,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
   // T051 D — 재확인 비밀번호 불일치는 403(세션은 유지되므로 401이 아님)
   [DOMAIN_ERROR_CODES.INVALID_PASSWORD]: 'FORBIDDEN',
   [DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED]: 'UNPROCESSABLE_CONTENT',
-  // T052 C — argon2 대기열 초과와 한 사용자의 쓰기 줄을 오래 기다린 것(T284)은 503(Retry-After는 trpc/response-meta가 싣는다)
+  // T052 C — argon2 대기열 초과와 한 사용자의 쓰기·조회 차례를 오래 기다린 것(T284·T289)은 503(Retry-After는 trpc/response-meta가 싣는다)
   [DOMAIN_ERROR_CODES.SERVER_BUSY]: 'SERVICE_UNAVAILABLE',
   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
@@ -67,11 +67,13 @@ export const authEntryProcedure = t.procedure.use(domainErrorMapper);
 
 export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
 
-export const protectedProcedure = publicProcedure.use(({ ctx, next }) => {
-  if (!ctx.userId) {
+export const protectedProcedure = publicProcedure.use(({ ctx, type, next }) => {
+  const { userId, readTurns } = ctx;
+  if (!userId) {
     throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
   }
-  return next({ ctx: { userId: ctx.userId } });
+  const proceed = () => next({ ctx: { userId } });
+  return type === 'query' ? readTurns.run(userId, proceed) : proceed();
 });
 
 /**

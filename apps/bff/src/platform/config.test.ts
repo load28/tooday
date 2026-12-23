@@ -154,6 +154,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
     },
     sseMaxConnectionsPerUser: 5,
     sseMaxLifetimeMs: 900_000,
+    readsPerUser: 2,
     quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
     passwordHash: { concurrency: 4, queueLimit: 64 },
   };
@@ -216,6 +217,7 @@ describe('loadConfig — 숫자 env', () => {
     'BFF_PG_STATEMENT_TIMEOUT_MS',
     'BFF_PG_IDLE_IN_TX_TIMEOUT_MS',
     'BFF_PG_CONNECT_TIMEOUT_MS',
+    'BFF_READS_PER_USER',
   ])('%s가 0이면 기동 실패(0이 방어를 끄거나 서비스를 깨는 값)', (name) => {
     for (const bad of ['0', '0.5']) {
       const error = loadError({ [name]: bad });
@@ -234,6 +236,7 @@ describe('loadConfig — 숫자 env', () => {
     expect(loadConfig({ BFF_PORT: '' }).port).toBe(3002);
     expect(loadConfig({ BFF_PORT: '0' }).port).toBe(0);
     expect(loadConfig({ BFF_BODY_LIMIT_BYTES: '2048' }).bodyLimitBytes).toBe(2048);
+    expect(loadConfig({ BFF_READS_PER_USER: '4' }).readsPerUser).toBe(4);
   });
 
   it('DB 풀 타임아웃 기본값은 statement 10s · idle in tx 10s · connect 5s · 유휴 30s · 수명 30분, env로 조정', () => {
