@@ -20,6 +20,7 @@ import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleV
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
+import { useSubmitOnce } from '@/shared/submit-once';
 import { toIsoDate } from '@/shared/time';
 import { hasAppErrorCode } from '@/shared/trpc-error';
 import { AppBar, Button, Input, Screen, Stack, Text } from '@/shared/ui';
@@ -56,6 +57,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
   const router = useRouter();
   const taskQueries = useTaskServerQueries();
   const createTask = useTaskAction('createTask');
+  const submitOnce = useSubmitOnce(APP_ERROR_CODES.TASK_NOT_FOUND);
   const t = useT();
 
   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
@@ -85,7 +87,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
       onDynamic: taskFormSchema,
       onSubmitAsync: async ({ value }) => {
         try {
-          await createTask.mutateAsync(toCreateTaskRequest(value));
+          await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
           await navigate({ to: '/today' });
         } catch (error) {
           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
