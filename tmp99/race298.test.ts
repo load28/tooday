@@ -1,8 +1,10 @@
+import { appendFileSync } from 'node:fs';
 import { hashKey, type Query, QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { fullJitterDelayMs } from '@/shared/backoff';
 import { RETRY_BACKOFF } from '@/entities/task/change-feed';
 
+const log = (line: string) => appendFileSync('/tmp/race.txt', `${line}\n`);
 interface Reading { queryHash: string; signal: AbortSignal; outdated: boolean }
 type Kind = 'main' | '시안' | '개발안(1)' | '개발안(2)' | '개발안(1+2)';
 function reads(client: QueryClient, rootKey: QueryKey, kind: Kind) {
@@ -62,7 +64,7 @@ it('답이 온 뒤 캐시에 적히기 전의 무효화', async () => {
       if (observer.getCurrentResult().data !== version) stuck.push(ticks);
       observer.destroy();
     }
-    console.log(`경합 ${first ? '처음 읽기' : '다시 읽기'} wrap=${wrap} ${kind}: 옛 값으로 굳는 마이크로태스크 ${stuck.length ? stuck.join(',') : '없음'}`);
+    log(`경합 ${first ? '처음 읽기' : '다시 읽기'} wrap=${wrap} ${kind}: 옛 값으로 굳는 마이크로태스크 ${stuck.length ? stuck.join(',') : '없음'}`);
   }
 });
 it('서버가 실패하는 동안의 저장', async () => {
@@ -80,7 +82,7 @@ it('서버가 실패하는 동안의 저장', async () => {
     for (let i = 0; i < 20; i++) { version++; r.invalidate(); await vi.advanceTimersByTimeAsync(gap); }
     const during = sent; healthy = true; const at = Date.now();
     while (observer.getCurrentResult().data !== version && Date.now() - at < 60_000) await vi.advanceTimersByTimeAsync(10);
-    console.log(`실패 ${first ? '처음' : '다시'} 답 ${latency}ms 저장 20번/${gap}ms ${kind}: 요청 ${during}, 함께 ${most}, 살아난 뒤 새 값 ${observer.getCurrentResult().data === version ? Date.now() - at + 'ms' : '안 옴'}, 오류 화면 ${error ? '보임' : '없음'}`);
+    log(`실패 ${first ? '처음' : '다시'} 답 ${latency}ms 저장 20번/${gap}ms ${kind}: 요청 ${during}, 함께 ${most}, 살아난 뒤 새 값 ${observer.getCurrentResult().data === version ? Date.now() - at + 'ms' : '안 옴'}, 오류 화면 ${error ? '보임' : '없음'}`);
     observer.destroy();
   }
 });
@@ -95,7 +97,7 @@ it('마지막 저장이 실패하는 읽기에 걸렸을 때', async () => {
     else await vi.advanceTimersByTimeAsync(100);
     healthy = true; version++; r.invalidate(); const at = Date.now(); let error = false;
     while (observer.getCurrentResult().data !== version && Date.now() - at < 60_000) { await vi.advanceTimersByTimeAsync(10); error ||= observer.getCurrentResult().isError; }
-    if (!(first && failures)) console.log(`마지막 저장 ${first ? '처음' : '다시'} 앞선 실패 ${failures} ${kind}: ${observer.getCurrentResult().data === version ? Date.now() - at + 'ms' : '60초 안에 안 옴'}, 오류 화면 ${error ? '보임' : '없음'}`);
+    if (!(first && failures)) log(`마지막 저장 ${first ? '처음' : '다시'} 앞선 실패 ${failures} ${kind}: ${observer.getCurrentResult().data === version ? Date.now() - at + 'ms' : '60초 안에 안 옴'}, 오류 화면 ${error ? '보임' : '없음'}`);
     observer.destroy();
   }
 }, 60_000);
