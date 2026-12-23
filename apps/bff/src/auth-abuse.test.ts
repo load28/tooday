@@ -737,12 +737,14 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       await reader.cancel();
     });
 
-    it('공유 자리를 확인하지 못하고 연 연결은 그 자리를 연장하지도 놓지도 않는다', async () => {
+    it('공유 자리를 확인하지 못하고 연 연결은 그 자리를 연장하지도 놓지도 않고, 서버가 끊으면 바로 닫힌다', async () => {
       const { calls, ...stores } = recordingStores({ acquire: () => Promise.reject(new Error('slots down')) });
-      const { received, reader, sseConnections, userId } = await openStream(stores);
+      const { received, sseConnections, userId } = await openStream(stores);
       await advance(PING_INTERVAL_MS);
       expect(received.text).toContain('event: ping');
-      await reader.cancel();
+      expect(sseConnections.closeAllForUser(userId)).toBe(1);
+      await settle();
+      expect(received.closed).toBe(true);
       await advance(PING_INTERVAL_MS);
       expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe']);
       expect(sseConnections.count(userId)).toBe(0);
