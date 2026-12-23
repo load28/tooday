@@ -1,3 +1,218 @@
+diff --git a/apps/web/src/app/session-cookies.test.ts b/apps/web/src/app/session-cookies.test.ts
+new file mode 100644
+index 0000000..eeb729c
+--- /dev/null
++++ b/apps/web/src/app/session-cookies.test.ts
+@@ -0,0 +1,209 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { createTrpc, RefreshUnavailableError, refreshSession } from '@/app/trpc';
++
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++function tabLocks() {
++  const waiting: Array<() => void> = [];
++  let holder: ((stolen: DOMException) => void) | undefined;
++  return {
++    request<T>(_name: string, options: LockOptions, work: () => Promise<T>): Promise<T> {
++      return new Promise((resolve, reject) => {
++        const hold = () => {
++          holder = reject;
++          work()
++            .then(resolve, reject)
++            .finally(() => {
++              if (holder !== reject) return;
++              holder = undefined;
++              waiting.shift()?.();
++            });
++        };
++        if (holder && !options.steal) return void waiting.push(hold);
++        holder?.(new DOMException('The lock was stolen', 'AbortError'));
++        hold();
++      });
++    },
++  };
++}
++
++interface Sent {
++  procedure: string;
++  signal: AbortSignal;
++  answer(status: number): void;
++  fail(): void;
++}
++
++function holdAnswers() {
++  const sent: Sent[] = [];
++  vi.stubGlobal('fetch', (input: string, { signal }: { signal: AbortSignal }) => {
++    const answered = Promise.withResolvers<Response>();
++    signal.addEventListener('abort', () => answered.reject(signal.reason));
++    sent.push({
++      procedure: new URL(input).pathname.replace('/trpc/', ''),
++      signal,
++      answer: (status) => answered.resolve(Response.json({ result: { data: { ok: true } } }, { status })),
++      fail: () => answered.reject(new TypeError('Failed to fetch')),
++    });
++    return answered.promise;
++  });
++  return {
++    sent,
++    async arrived(...procedures: string[]) {
++      await vi.waitFor(() => expect(sent).toHaveLength(procedures.length));
++      expect(sent.map(({ procedure }) => procedure)).toEqual(procedures);
++      const last = sent.at(-1);
++      if (!last) throw new Error('보낸 요청이 없다');
++      return last;
++    },
++  };
++}
++
++const account = { email: 'a@tooday.app', password: 'password-1' };
++const RENEWING = {
++  'auth.login': () => createTrpc().sessionRpc.login.mutate(account),
++  'auth.signup': () => createTrpc().sessionRpc.signup.mutate({ ...account, name: '하나' }),
++  'auth.changePassword': () =>
++    createTrpc().rpcFor('u1').auth.changePassword.mutate({ currentPassword: 'password-1', newPassword: 'password-2' }),
++};
++const REMOVING = {
++  'auth.logout': () => createTrpc().sessionRpc.logout.mutate({}),
++  'auth.logoutAll': () => createTrpc().rpcFor('u1').auth.logoutAll.mutate(),
++  'auth.deleteAccount': () => createTrpc().rpcFor('u1').auth.deleteAccount.mutate({ password: 'password-1' }),
++};
++const READING = {
++  'auth.getCurrentUser': () => createTrpc().sessionRpc.getCurrentUser.query(),
++  'task.projects': () => createTrpc().rpcFor('u1').task.projects.query(),
++};
++
++const settled = (work: Promise<unknown>) =>
++  work.then(
++    () => 'ok',
++    () => 'failed',
++  );
++
++beforeEach(() => {
++  const items = new Map<string, string>();
++  vi.stubGlobal('window', {
++    localStorage: {
++      getItem: (key: string) => items.get(key) ?? null,
++      setItem: (key: string, value: string) => void items.set(key, value),
++      removeItem: (key: string) => void items.delete(key),
++    },
++  });
++  vi.stubGlobal('navigator', { locks: tabLocks() });
++});
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++});
++
++describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)', () => {
++  it.each(Object.entries(RENEWING))('%s은(는) 진행 중인 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 보내지 않는다', async (name, act) => {
++    const bff = holdAnswers();
++    const refreshed = refreshSession();
++    const refresh = await bff.arrived('auth.refresh');
++    const acted = settled(act());
++    const action = await bff.arrived('auth.refresh', name);
++    expect(refresh.signal.aborted).toBe(true);
++    action.answer(200);
++    await expect(acted).resolves.toBe('ok');
++    await expect(refreshed).resolves.toBe(true);
++    await bff.arrived('auth.refresh', name);
++  });
++
++  it.each(Object.entries(REMOVING))('%s은(는) 진행 중인 갱신을 끊고 바로 나가며, 끊긴 갱신은 다시 물어 세션 상실을 안다', async (name, act) => {
++    const bff = holdAnswers();
++    const refreshed = refreshSession();
++    const refresh = await bff.arrived('auth.refresh');
++    const acted = settled(act());
++    const action = await bff.arrived('auth.refresh', name);
++    expect(refresh.signal.aborted).toBe(true);
++    action.answer(200);
++    await expect(acted).resolves.toBe('ok');
++    (await bff.arrived('auth.refresh', name, 'auth.refresh')).answer(401);
++    await expect(refreshed).resolves.toBe(false);
++  });
++
++  it.each([
++    ['거절되면', (login: Sent) => login.answer(401)],
++    ['답을 받지 못하면', (login: Sent) => login.fail()],
++  ])('로그인이 %s 끊긴 갱신을 다시 보낸다', async (_name, end) => {
++    const bff = holdAnswers();
++    const refreshed = refreshSession();
++    await bff.arrived('auth.refresh');
++    const loggedIn = settled(RENEWING['auth.login']());
++    end(await bff.arrived('auth.refresh', 'auth.login'));
++    await expect(loggedIn).resolves.toBe('failed');
++    (await bff.arrived('auth.refresh', 'auth.login', 'auth.refresh')).answer(200);
++    await expect(refreshed).resolves.toBe(true);
++  });
++
++  it('갱신은 진행 중인 로그인을 끊지 않고 기다린다', async () => {
++    const bff = holdAnswers();
++    const loggedIn = settled(RENEWING['auth.login']());
++    const login = await bff.arrived('auth.login');
++    const refreshed = refreshSession();
++    await new Promise((resolve) => setTimeout(resolve, 20));
++    await bff.arrived('auth.login');
++    expect(login.signal.aborted).toBe(false);
++    login.answer(200);
++    await expect(loggedIn).resolves.toBe('ok');
++    await expect(refreshed).resolves.toBe(true);
++    await bff.arrived('auth.login');
++  });
++
++  it('쿠키를 바꾸는 둘이 겹치면 늦게 누른 것이 남는다', async () => {
++    const bff = holdAnswers();
++    const loggedIn = settled(RENEWING['auth.login']());
++    const login = await bff.arrived('auth.login');
++    const loggedOut = settled(REMOVING['auth.logout']());
++    const logout = await bff.arrived('auth.login', 'auth.logout');
++    expect(login.signal.aborted).toBe(true);
++    await expect(loggedIn).resolves.toBe('failed');
++    logout.answer(200);
++    await expect(loggedOut).resolves.toBe('ok');
++  });
++
++  it.each(Object.entries(READING))('%s은(는) 진행 중인 갱신을 기다리지도 끊지도 않는다', async (name, read) => {
++    const bff = holdAnswers();
++    const refreshed = refreshSession();
++    const refresh = await bff.arrived('auth.refresh');
++    const done = settled(read());
++    (await bff.arrived('auth.refresh', name)).answer(200);
++    await expect(done).resolves.toBe('ok');
++    expect(refresh.signal.aborted).toBe(false);
++    refresh.answer(200);
++    await expect(refreshed).resolves.toBe(true);
++  });
++
++  it('비밀번호 변경이 401이면 갱신한 뒤 다시 보낸다', async () => {
++    const bff = holdAnswers();
++    const changed = settled(RENEWING['auth.changePassword']());
++    (await bff.arrived('auth.changePassword')).answer(401);
++    (await bff.arrived('auth.changePassword', 'auth.refresh')).answer(200);
++    (await bff.arrived('auth.changePassword', 'auth.refresh', 'auth.changePassword')).answer(200);
++    await expect(changed).resolves.toBe('ok');
++  });
++
++  it('갱신이 스스로 실패하면 다시 보내지 않는다', async () => {
++    const bff = holdAnswers();
++    const refreshed = refreshSession().catch((error: unknown) => error);
++    (await bff.arrived('auth.refresh')).fail();
++    expect(await refreshed).toBeInstanceOf(RefreshUnavailableError);
++    await bff.arrived('auth.refresh');
++  });
++
++  it('Web Locks가 없으면 서로 끊지 않고 그대로 보낸다', async () => {
++    vi.stubGlobal('navigator', {});
++    const bff = holdAnswers();
++    const refreshed = refreshSession();
++    const refresh = await bff.arrived('auth.refresh');
++    const loggedIn = settled(RENEWING['auth.login']());
++    (await bff.arrived('auth.refresh', 'auth.login')).answer(200);
++    await expect(loggedIn).resolves.toBe('ok');
++    expect(refresh.signal.aborted).toBe(false);
++    refresh.answer(200);
++    await expect(refreshed).resolves.toBe(true);
++  });
++});
 diff --git a/apps/web/src/app/session-cookies.ts b/apps/web/src/app/session-cookies.ts
 new file mode 100644
 index 0000000..60409e4
@@ -78,7 +293,7 @@ index 0000000..60409e4
 +  }
 +}
 diff --git a/apps/web/src/app/trpc.ts b/apps/web/src/app/trpc.ts
-index 6f059e7..fdeb4ef 100644
+index 6f059e7..76b348d 100644
 --- a/apps/web/src/app/trpc.ts
 +++ b/apps/web/src/app/trpc.ts
 @@ -6,6 +6,14 @@ import { tap } from '@trpc/server/observable';
@@ -116,11 +331,10 @@ index 6f059e7..fdeb4ef 100644
 +const isAuthProcedure = (name: string): name is AuthProcedure => Object.hasOwn(COOKIE_EFFECT, name);
  
 -function isAuthRequest(input: RequestInfo | URL, procedures: readonly AuthProcedure[]): boolean {
--  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
--  return procedures.some((procedure) => url.includes(`auth.${procedure}`));
 +function authProcedureOf(input: RequestInfo | URL): AuthProcedure | undefined {
-+  const { pathname } = new URL(input instanceof Request ? input.url : input);
-+  const name = pathname.split('/auth.')[1];
+   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+-  return procedures.some((procedure) => url.includes(`auth.${procedure}`));
++  const name = url.split('?', 1)[0]?.split('/auth.')[1];
 +  return name !== undefined && isAuthProcedure(name) ? name : undefined;
  }
  

@@ -24,6 +24,7 @@ const server = Bun.spawn(['node', '.output/server/index.mjs'], { cwd: join(repo,
 await waitFor(async () => { const r = await fetch('http://localhost:3000/login'); if (!r.ok) throw new Error('x'); });
 const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
 const redis = new Bun.RedisClient(process.env.REDIS_TEST_URL!);
+type Raw = Page & { send(m: string, p?: object): Promise<unknown> };
 let A = await chrome.openPage(); const B = await chrome.openPage();
 const text = async (p: Page) => String(await p.evaluate(`(document.body?.innerText ?? '')`).catch(() => ''));
 const until = async (p: Page, ok: () => Promise<boolean>, ms = 40_000) => { const s = performance.now(); while (performance.now() - s < ms) { if (await ok().catch(() => false)) return Math.round(performance.now() - s); await Bun.sleep(20); } return -1; };
@@ -54,6 +55,14 @@ async function setup(revoked: boolean) {
 const LATE = [['성공의 답이 3초 늦음', false, 3000], ['거절(401)의 답이 3초 늦음', true, 3000], ['성공, 늦지 않음', false, 1], ['거절, 늦지 않음', true, 1]] as const;
 const HANG = [['성공의 답이 12초 늦음', false, 12000, ''], ['답이 6초 늦고 그 탭이 얼음', false, 6000, 'freeze'], ['답이 6초 늦고 그 탭을 닫음', false, 6000, 'close'], ['답이 3초 늦고 Web Locks 없음', false, 3000, 'nolocks']] as const;
 type Raw = Page & { send(m: string, p?: object): Promise<unknown> };
+if (part === 'hang') for (let k = 0; k < 2; k++) {
+  const { two } = await setup(false); loginHold = 3000;
+  void login(B, two); await until(B, async () => log.length > 0, 5000); const s = performance.now();
+  await go(A, '/projects'); const took = await until(A, async () => (await path(A)) === '/projects' || (await text(A)).includes('할 일'), 100); void took;
+  const moved = await until(A, async () => (await who(B)) === '200 둘' && !(await text(A)).includes('로딩'), 9000);
+  await Bun.sleep(2500);
+  out(`다른 탭의 로그인 답이 3초 늦음: 앞 탭이 자리 잡기까지 ${Math.round(performance.now() - s - 2500)}ms(${moved}), 끝의 쿠키 주인 "${await who(B)}", 앞 탭 ${await path(A)} | ${log.join(' / ')}`);
+}
 for (const [label, revoked, hold, how = ''] of (part === 'late' ? LATE : HANG) as readonly (readonly [string, boolean, number, string?])[]) for (let k = 0; k < (part === 'late' ? 5 : 2); k++) {
   if (how === 'nolocks' && k === 0) for (const p of [A, B]) await (p as Raw).send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined })" });
   const { two } = await setup(revoked);
@@ -66,13 +75,5 @@ for (const [label, revoked, hold, how = ''] of (part === 'late' ? LATE : HANG) a
   await Bun.sleep(Math.max(0, hold - took) + 2000);
   if (how === 'freeze') { await (A as Raw).send('Page.setWebLifecycleState', { state: 'active' }); await Bun.sleep(1500); }
   out(`${label}: 로그인 단추부터 화면까지 ${opened < 0 ? '45초 안에 안 열림' : `${took}ms`}, 끝의 쿠키 주인 "${await who(B)}", 로그인한 탭 ${await path(B)}, 앞 탭 ${await path(A)} "${(await text(A)).replace(/\s+/g, ' ').slice(0, 24)}" | ${log.join(' / ')}`);
-}
-if (part === 'hang') for (let k = 0; k < 2; k++) {
-  const { two } = await setup(false); loginHold = 3000;
-  void login(B, two); await until(B, async () => log.length > 0, 5000); const s = performance.now();
-  await go(A, '/projects'); const took = await until(A, async () => (await path(A)) === '/projects' || (await text(A)).includes('할 일'), 100); void took;
-  const moved = await until(A, async () => (await who(B)) === '200 둘' && !(await text(A)).includes('로딩'), 9000);
-  await Bun.sleep(2500);
-  out(`다른 탭의 로그인 답이 3초 늦음: 앞 탭이 자리 잡기까지 ${Math.round(performance.now() - s - 2500)}ms(${moved}), 끝의 쿠키 주인 "${await who(B)}", 앞 탭 ${await path(A)} | ${log.join(' / ')}`);
 }
 await chrome.close(); server.kill(); bff.kill(); process.exit(0);
