@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  pf_c_earlyready_40:
+  pf_c_earlyready_30:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf c earlyready 40
-  pf_c_noforget_60:
+      - run: bash tmp310/run.sh pf c earlyready 30
+  pf_c_newready_60:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf c noforget 60
-  pf_c_nosettle_30:
+      - run: bash tmp310/run.sh pf c newready 60
+  pf_c_0_150:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -37,4 +37,34 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh pf c nosettle 30
+      - run: bash tmp310/run.sh pf c 0 150
+  pf_main_0_150:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh pf main 0 150
+  pf_c_0_150_5000000:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh pf c 0 150 5000000
+  pf_main_0_150_5000000:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp310/run.sh pf main 0 150 5000000

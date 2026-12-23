@@ -92,7 +92,7 @@ async function run(seed: number, steps: number, trace = false) {
   };
   const data = createTaskServerCache('u1', transport, { gcTime: pick([400, 6000, 300_000]) });
   let openedAt = 0;
-  data.projects.on('status:change', ({ status }) => { log('projects', status); if (status === 'loading') openedAt = Date.now(); });
+  data.projects.on('status:change', ({ status }) => { log('projects', status); if (status === 'loading') openedAt = Date.now(); if (status === 'ready') shown(); });
   const subs = new Map<string, () => void>();
   const watch = (k: string, c: { subscribeChanges(f: () => void): { unsubscribe(): void } }) => { if (!subs.has(k)) { const x = c.subscribeChanges(() => {}); subs.set(k, () => x.unsubscribe()); } };
   const running: { what: string; at: number; hook: boolean; only: boolean; clean: boolean; done: boolean }[] = [];
@@ -105,15 +105,16 @@ async function run(seed: number, steps: number, trace = false) {
   const open = async (v: View) => { try { await data.preload(v); watch(scopeKey(v), data.taskView(v)); watch('projects', data.projectView()); return true; } catch { return false; } };
   const list = async () => { try { await data.preload({ kind: 'projects' }); watch('projects', data.projectView()); return true; } catch { return false; } };
   const name = (row: Row, before: number) => row.renamed.filter((at) => at < before).length - 1;
-  const look = () => {
-    const st = data.projects.status;
-    if (st === 'ready') {
+  const shown = () => {
       for (const x of ps.values()) {
         const got = data.projects.get(x.p.id);
         if (x.dead === undefined && x.born < openedAt && !got) flag('early', x.p.id);
         if (got && Number(got.name.split('#')[1]) < name(x, openedAt)) flag('old', `${got.name} ${name(x, openedAt)}`);
       }
-    }
+  };
+  const look = () => {
+    const st = data.projects.status;
+    if (st === 'ready') shown();
     if (st === 'loading' && s.inFlight === 0) flag('stuck', 'loading, 요청 없음');
     for (const x of running) if (!x.done && x.only && x.clean && Date.now() - x.at > 2_000) { flag('slow', x.what); x.clean = false; }
   };
