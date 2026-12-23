@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { ConfigError, DEV_EMAIL_HASH_SECRET, loadConfig } from '#bff/platform/config';
+import { loadConfig } from '#bff/platform/config';
+import { DEV_EMAIL_HASH_SECRET } from '#bff/platform/config/secrets';
+import { ConfigError } from '#bff/platform/config-error';
 
 const JWT_SECRET = 'test-only-not-a-secret-jwt-current-0123456789';
 const EMAIL_HASH_SECRET = 'test-only-not-a-secret-email-hash-0123456789';

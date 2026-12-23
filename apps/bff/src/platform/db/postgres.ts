@@ -1,6 +1,10 @@
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
-import { DEFAULT_PG_IDLE_TIMEOUT_MS, DEFAULT_PG_MAX_LIFETIME_SECONDS, type PgTimeoutsConfig } from '#bff/platform/config';
+import {
+  DEFAULT_PG_IDLE_TIMEOUT_MS,
+  DEFAULT_PG_MAX_LIFETIME_SECONDS,
+  type PgTimeoutsConfig,
+} from '#bff/platform/config/database';
 import { leasingPool } from '#bff/platform/db/pool-lease';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import type { Logger } from '#bff/platform/logging';

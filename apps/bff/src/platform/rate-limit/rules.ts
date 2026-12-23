@@ -1,5 +1,5 @@
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
-import type { RateLimitRuleName } from '#bff/platform/config';
+import type { RateLimitRuleName } from '#bff/platform/config/limits';
 import type { RateLimitFailureMode } from '#bff/platform/rate-limit/ports';
 
 /**

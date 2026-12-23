@@ -1,4 +1,5 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
+import { assertReplayable } from '#bff/modules/task/create-replay';
 import type {
   ChangeWindow,
   CreateProjectInput,
@@ -19,7 +20,7 @@ import type {
   TombstonePruner,
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config';
+import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { newId } from '#bff/platform/ids';
@@ -164,7 +165,7 @@ export class InMemoryProjectStore implements ProjectStore {
   async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
     const existing = id === undefined ? undefined : this.byId.get(id);
     if (existing) {
-      if (existing.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+      assertReplayable(existing, { userId, notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND });
       return { project: toProject(existing), syncSeq: existing.syncSeq };
     }
     assertBelowQuota(this.byId.values(), userId, this.quota);
@@ -253,7 +254,7 @@ export class InMemoryTaskStore implements TaskStore {
   async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
     const existing = id === undefined ? undefined : this.byId.get(id);
     if (existing) {
-      if (existing.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+      assertReplayable(existing, { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND });
       return toTask(existing);
     }
     assertBelowQuota(this.byId.values(), userId, this.quota);

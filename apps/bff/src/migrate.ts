@@ -3,7 +3,7 @@
  * DATABASE_URL(표의 소유자)로 붙어 적용한 뒤 APP_DATABASE_URL의 로그인 계정을 맞춘다. 다른 설정(JWT 시크릿 등)은 요구하지 않는다.
  * 성공하면 0, 실패하면 1로 끝난다.
  */
-import { loadAppLogin, loadDatabaseUrl } from '#bff/platform/config';
+import { loadAppLogin, loadDatabaseUrl } from '#bff/platform/config/database';
 import { ensureAppLogin, limitExistingAppLogins, serverMaxConnections } from '#bff/platform/db/app-login';
 import { APP_LOGIN_CONNECTION_LIMIT } from '#bff/platform/db/app-login-accounts';
 import { migrateToLatest } from '#bff/platform/db/migrate';

@@ -90,6 +90,7 @@ export interface ProjectTaskCounts {
 export interface ProjectStore {
   listByUser(userId: string): Promise<Project[]>;
   findById(input: { userId: string; id: string }): Promise<Project | null>;
+  /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 PROJECT_NOT_FOUND */
   create(input: CreateProjectInput): Promise<{ project: Project; syncSeq: number }>;
   changesSince(window: ChangeWindow): Promise<ProjectChange[]>;
 }
@@ -106,6 +107,7 @@ export interface TaskStore {
   listForInsights(input: ListTasksForInsightsInput): Promise<Task[]>;
   /** 밀린 일 — 삭제되지 않았고 date < before && status != 'done'. 목록은 limit개, count는 전체 */
   listOverdue(input: ListOverdueInput): Promise<OverdueTasks>;
+  /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 TASK_NOT_FOUND */
   create(input: CreateTaskInput): Promise<Task>;
   /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 TASK_NOT_FOUND — 실패한 쓰기는 sync seq를 쓰지 않는다 */
   update(input: UpdateTaskInput): Promise<Task>;
