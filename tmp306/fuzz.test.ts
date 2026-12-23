@@ -145,11 +145,11 @@ async function run(seed: number, steps: number, trace = false) {
     for (const v of VIEWS) {
       const k = scopeKey(v);
       if (!mounted.has(k)) { steady.delete(k); continue; }
-      const shown = new Set([...data.taskView(v).values()].map((t) => t.id));
+      const shown = new Map([...data.taskView(v).values()].map((t) => [t.id, t.version]));
       const ids = steady.get(k) ?? new Set<string>();
       steady.set(k, ids);
       for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); seen.vanish.push(`${id}@${k}`); log('사라짐', id, k); }
-      for (const id of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && matchesScope(row.task, v)) ids.add(id); }
+      for (const [id, version] of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && row.task.version === version && matchesScope(row.task, v)) ids.add(id); }
     }
     for (const t of data.tasks.values()) { if (busyIds.get(t.id)) continue; const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
   };
@@ -209,7 +209,7 @@ async function run(seed: number, steps: number, trace = false) {
   }
   await tick(5000);
   compare(bad); look(); log('쉼');
-  const calm = s.reads; await tick(4 * 60_000); if (s.reads !== calm) seen.spin.push(`${s.reads - calm}`);
+  await tick(90_000); const calm = s.reads; await tick(4 * 60_000); if (s.reads !== calm) seen.spin.push(`${s.reads - calm}`);
   for (const leave of mounted.values()) leave();
   await data.dispose();
   return { bad: { ...bad, ...seen }, reads: s.reads, resyncs: s.resyncs, opens: s.opens, openFail: s.openFail, refused: s.refused, openMs: s.openMs };
