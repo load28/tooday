@@ -3,13 +3,13 @@ import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import { isIssuedBeforeCutoff } from '#bff/modules/auth/session-cutoff';
 import type { ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, errorStack } from '#bff/platform/logging';
-import { type ReadRetryWindow, retryRead } from '#bff/platform/retry-read';
+import { type RetryWindow, retryIdempotent } from '#bff/platform/retry-idempotent';
 
 export interface SessionLivenessDeps {
   refreshTokens: RefreshTokenStore;
   users: Pick<UserStore, 'getSessionCutoff'>;
   warnThrottled: ThrottledWarn<'session_check_failed'>;
-  retryWindow: ReadRetryWindow;
+  retryWindow: RetryWindow;
 }
 
 export interface CheckSessionDeps extends SessionLivenessDeps {
@@ -43,8 +43,8 @@ export async function checkClaims({
 }: SessionLivenessDeps & { claims: AccessTokenClaims }): Promise<SessionCheck> {
   try {
     const [live, cutoff] = await Promise.all([
-      retryRead(() => refreshTokens.isSessionLive(claims.sessionId), retryWindow),
-      retryRead(() => users.getSessionCutoff(claims.userId), retryWindow),
+      retryIdempotent(() => refreshTokens.isSessionLive(claims.sessionId), retryWindow),
+      retryIdempotent(() => users.getSessionCutoff(claims.userId), retryWindow),
     ]);
     const valid = live && cutoff.exists && !isIssuedBeforeCutoff(claims.iat, cutoff.validAfterSeconds);
     return valid ? { status: 'live', claims } : { status: 'rejected' };

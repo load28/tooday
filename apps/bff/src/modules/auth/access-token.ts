@@ -2,7 +2,7 @@ import { sign, verify } from 'hono/jwt';
 
 export interface AccessTokenClaims {
   userId: string;
-  /** 세션 식별자(OIDC `sid` 클레임) — 매 요청 세션 라이브니스 체크의 키 */
+  /** 세션 식별자(OIDC `sid` 클레임) — 세션 라이브니스 체크의 키 */
   sessionId: string;
   /** 발급 시각(unix 초). sessions_valid_after 비교에 쓴다. 배포 전 토큰은 없을 수 있다 */
   iat?: number;

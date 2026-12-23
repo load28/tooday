@@ -139,6 +139,26 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.rotate(t2.token)).toBeNull();
   });
 
+  it('폐기의 답을 잃어 다시 해도 성공이고, 그사이 로그인한 세션은 살아 있다 (T307)', async () => {
+    const store = make(LONG);
+    const old = await store.issue(USER_ID);
+    const answerLost = {
+      get: (key: string) => redis.get(key),
+      send: async (command: string, args: string[]) => {
+        await redis.send(command, args);
+        throw new Error('answer lost');
+      },
+    };
+    const cutOff = new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL });
+    await expect(cutOff.revoke(old.token)).rejects.toThrow('answer lost');
+    expect(await store.isSessionLive(old.sessionId)).toBe(false);
+    const back = await store.issue(USER_ID);
+
+    await store.revoke(old.token);
+    expect(await store.isSessionLive(back.sessionId)).toBe(true);
+    expect(await store.rotate(back.token)).not.toBeNull();
+  });
+
   it('회전된 옛 토큰을 재사용하면 세션 전체가 무효화된다 (재사용 탐지)', async () => {
     const store = make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
     const t1 = await store.issue(USER_ID);

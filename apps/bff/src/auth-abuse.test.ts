@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import type { AppDeps } from '#bff/app';
+import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import type { BffConfig } from '#bff/platform/config';
 import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
 import { testConfig } from '#bff/platform/config/testing';
@@ -241,6 +242,82 @@ describe('그 외 tRPC 전역 한도', () => {
     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.1'))).status).toBe(200);
     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.2'))).status).toBe(200);
     expect((await app.request(path('auth.getCurrentUser'), auth('5.5.5.3'))).status).toBe(429);
+  });
+
+  it('비밀번호 재확인 한도에 걸리면 누구였는지 남는다', async () => {
+    const { app, lines } = setup({ rateLimits: { reauthUser: { limit: 1, windowMs: 60_000 } } });
+    const { accessToken, user } = await nativeSignup(app);
+    const attempt = () =>
+      app.request(
+        path('auth.deleteAccount'),
+        post({ password: 'wrong-password' }, { headers: { Authorization: `Bearer ${accessToken}` } }),
+      );
+    expect((await attempt()).status).toBe(403);
+    expect((await attempt()).status).toBe(429);
+    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
+      expect.objectContaining({ rule: 'reauthUser', path: 'auth.deleteAccount', userId: user.id }),
+    ]);
+  });
+});
+
+describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
+  const ONE_IP = '6.6.6.6';
+  const logout = (accessToken: string) => post({}, { ip: ONE_IP, headers: { Authorization: `Bearer ${accessToken}` } });
+  const signup = async (app: TestApp, email: string) =>
+    data(await app.request(path('auth.signup'), post({ email, password: PASSWORD, name: 'n' }, { headers: NATIVE }))) as Promise<{
+      accessToken: string;
+      refreshToken: string;
+      user: { id: string };
+    }>;
+
+  it('같은 IP의 익명 요청이나 다른 사람이 한도를 다 써도 로그아웃된다', async () => {
+    const { app } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
+    const one = await signup(app, 'one@tooday.app');
+    const two = await signup(app, 'two@tooday.app');
+    const anonymous = { headers: { 'X-Forwarded-For': ONE_IP } };
+    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(401);
+    expect((await app.request(path('task.snapshot'), anonymous)).status).toBe(429);
+    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(200);
+    expect((await app.request(path('auth.logout'), logout(one.accessToken))).status).toBe(429);
+    expect((await app.request(path('auth.logout'), logout(two.accessToken))).status).toBe(200);
+  });
+
+  it.each([
+    { how: '서명이 틀린', forge: (token: string) => `${token.slice(0, -4)}AAAA` },
+    { how: '만료된', forge: (_token: string, expired: string) => expired },
+  ])('$how 토큰은 IP로 센다', async ({ forge }) => {
+    const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
+    const { accessToken, user } = await signup(app, EMAIL);
+    const expired = await createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: -60_000 }).sign({
+      userId: user.id,
+      sessionId: 's',
+    });
+    expect((await app.request(path('auth.logout'), logout(forge(accessToken, expired)))).status).toBe(200);
+    expect((await app.request(path('auth.logout'), post({}, { ip: ONE_IP }))).status).toBe(429);
+  });
+
+  it('폐기된 토큰으로 한도를 다 써도 그 사용자의 다른 요청은 막히지 않고, 누구의 한도였는지 남는다', async () => {
+    const { app, lines } = setup({
+      rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 }, trpcUser: { limit: 1, windowMs: 60_000 } },
+    });
+    const { accessToken, refreshToken, user } = await signup(app, EMAIL);
+    const revoked = { Authorization: `Bearer ${accessToken}` };
+    expect((await app.request(path('auth.logout'), post({ refreshToken }, { headers: revoked }))).status).toBe(200);
+    expect((await app.request(path('auth.logout'), post({}, { headers: revoked }))).status).toBe(429);
+    expect(lines.filter(({ message }) => message === 'rate_limited').map(({ fields }) => fields)).toEqual([
+      expect.objectContaining({ rule: 'trpcAnon', path: 'auth.logout', userId: user.id }),
+    ]);
+
+    const back = await data(
+      await app.request(path('auth.login'), post({ email: EMAIL, password: PASSWORD }, { headers: NATIVE })),
+    );
+    const read = () => app.request(path('task.projects'), { headers: { Authorization: `Bearer ${back.accessToken}` } });
+    expect((await read()).status).toBe(200);
+    expect((await read()).status).toBe(429);
+    expect(lines.filter(({ message }) => message === 'rate_limited').at(-1)?.fields).toMatchObject({
+      rule: 'trpcUser',
+      userId: user.id,
+    });
   });
 });
 
