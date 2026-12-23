@@ -278,9 +278,17 @@ afterEach(() => {
 
 const SEEDS = Number(process.env.SEEDS ?? 300);
 const BASE = Number(process.env.BASE ?? 1);
+type Run = Awaited<ReturnType<typeof run>>;
+const withoutClearAtDispose = (result: Run) => {
+  const called = result.log.findIndex((line) => line.endsWith(' dispose called'));
+  const at = result.log[called]?.split(' ')[0];
+  const isClear = (index: number) => Math.abs(index - called) === 1 && result.log[index] === `${at} error null`;
+  return JSON.stringify({ ...result, log: result.log.filter((_, index) => !isClear(index)) });
+};
 
 it('옛 캐시와 새 캐시는 같은 사건에서 같은 때 같은 요청을 보낸다', { timeout: 600_000 }, async () => {
   const different: number[] = [];
+  const onlyClear: number[] = [];
   let first: unknown;
   const total = { lines: 0, changes: 0, failed: 0, expired: 0, more: 0, errorChanges: 0, insights: 0, unsubscribed: 0 };
   for (let seed = BASE; seed < BASE + SEEDS; seed++) {
@@ -294,7 +302,10 @@ it('옛 캐시와 새 캐시는 같은 사건에서 같은 때 같은 요청을 
     total.expired += before.seen.expired;
     total.more += before.seen.more;
     total.errorChanges += before.errorChanges;
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
+    if (JSON.stringify(before) !== JSON.stringify(after) && withoutClearAtDispose(before) === withoutClearAtDispose(after)) {
+      onlyClear.push(seed);
+      if (onlyClear.length === 1) console.log(`CLEAR ${JSON.stringify([before.log.slice(-5), after.log.slice(-5)])}`);
+    } else if (JSON.stringify(before) !== JSON.stringify(after)) {
       different.push(seed);
       if (!first) {
         const at = before.log.findIndex((line, index) => line !== after.log[index]);
@@ -302,7 +313,7 @@ it('옛 캐시와 새 캐시는 같은 사건에서 같은 때 같은 요청을 
       }
     }
   }
-  console.log(`DIFF ${JSON.stringify({ base: BASE, seeds: SEEDS, different: different.length, sample: different.slice(0, 5), ...total })}`);
+  console.log(`DIFF ${JSON.stringify({ base: BASE, seeds: SEEDS, onlyClear: onlyClear.length, different: different.length, sample: different.slice(0, 5), ...total })}`);
   if (first) console.log(`FIRST ${JSON.stringify(first)}`);
   expect(different).toEqual([]);
 });

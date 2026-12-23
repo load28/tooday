@@ -43,7 +43,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && (SEEDS=250 BASE=1 bun run test src/entities/task/tmp-differential 2>&1 | tail -80 | cut -c1-2500) || true
+      - run: cd apps/web && (SEEDS=250 BASE=1 bun run test src/entities/task/tmp-differential 2>&1 | grep -a 'DIFF\|CLEAR\|FIRST\|Tests  \|Duration\|Error' | grep -v 'JSON.stringify' | cut -c1-3000) || true
   diff1:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -53,7 +53,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && (SEEDS=250 BASE=251 bun run test src/entities/task/tmp-differential 2>&1 | tail -80 | cut -c1-2500) || true
+      - run: cd apps/web && (SEEDS=250 BASE=251 bun run test src/entities/task/tmp-differential 2>&1 | grep -a 'DIFF\|CLEAR\|FIRST\|Tests  \|Duration\|Error' | grep -v 'JSON.stringify' | cut -c1-3000) || true
   diff2:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -63,7 +63,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && (SEEDS=250 BASE=501 bun run test src/entities/task/tmp-differential 2>&1 | tail -80 | cut -c1-2500) || true
+      - run: cd apps/web && (SEEDS=250 BASE=501 bun run test src/entities/task/tmp-differential 2>&1 | grep -a 'DIFF\|CLEAR\|FIRST\|Tests  \|Duration\|Error' | grep -v 'JSON.stringify' | cut -c1-3000) || true
   diff3:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,7 +73,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && (SEEDS=250 BASE=751 bun run test src/entities/task/tmp-differential 2>&1 | tail -80 | cut -c1-2500) || true
+      - run: cd apps/web && (SEEDS=250 BASE=751 bun run test src/entities/task/tmp-differential 2>&1 | grep -a 'DIFF\|CLEAR\|FIRST\|Tests  \|Duration\|Error' | grep -v 'JSON.stringify' | cut -c1-3000) || true
   mut0:
     runs-on: ubuntu-latest
     timeout-minutes: 15
