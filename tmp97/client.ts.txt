@@ -35,7 +35,7 @@ if (mode === 'setup') {
   const c = new pg.Client({ connectionString: process.env.PG_TEST_URL }); await c.connect();
   for (const u of users) {
     const n = u === users.at(-1) ? 50 : Number(rest[0]);
-    await c.query(`insert into tasks (id,user_id,title,date,start_at,duration_min,status,position,sync_seq) select gen_random_uuid(),$1,'회의 준비와 자료 정리',(date '2026-11-01' + (g % 60))::text,'09:00',30,case when g%3=0 then 'done' else 'todo' end,'b'||lpad(g::text,6,'0'),g from generate_series(1,$2::int) g`, [u.id, n]);
+    await c.query(`insert into tasks (id,user_id,title,date,start_at,duration_min,status,position,sync_seq) select gen_random_uuid(),$1,'회의 준비와 자료 정리',(date '2026-11-01' + (g % 60))::text,'09:00',30,case when g%3=0 then 'done' else 'todo' end,'a0',g from generate_series(1,$2::int) g`, [u.id, n]);
   }
   await c.query('analyze'); await c.end();
   await Bun.write('/tmp/users.json', JSON.stringify(users));
