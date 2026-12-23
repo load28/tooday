@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { loadConfig, productionConfigWarnings } from '#bff/platform/config';
+import { type BffConfig, loadConfig, productionConfigWarnings } from '#bff/platform/config';
 import { DEV_DATABASE_URL, databaseUrlRequiresTls, loadAppLogin, loadDatabaseUrl } from '#bff/platform/config/database';
 import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
 import { redisUrlUsesTls } from '#bff/platform/config/redis';
@@ -112,51 +112,70 @@ describe('loadConfig — 프로덕션 기동 검증', () => {
 });
 
 describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)', () => {
+  const DEVELOPMENT_DEFAULTS: BffConfig = {
+    isProduction: false,
+    logFormat: 'pretty',
+    logRequests: true,
+    port: 3002,
+    allowedOrigins: ['http://localhost:3000'],
+    trustedProxyHops: 0,
+    bodyLimitBytes: 102_400,
+    databaseUrl: 'postgres://tooday:tooday@127.0.0.1:5432/tooday',
+    pgPoolSize: 10,
+    pgTimeouts: {
+      statementTimeoutMs: 10_000,
+      idleInTransactionTimeoutMs: 10_000,
+      connectTimeoutMs: 5_000,
+      queryResponseTimeoutMs: 30_000,
+      idleTimeoutMs: 30_000,
+      maxLifetimeSeconds: 1_800,
+    },
+    redisUrl: null,
+    jwtSecret: 'tooday-dev-insecure-jwt-secret-change-me',
+    jwtSecretPrevious: null,
+    emailHashSecret: 'tooday-dev-insecure-email-hash-secret-change-me',
+    accessCookieName: 'tooday_access',
+    refreshCookieName: 'tooday_refresh',
+    cookieSecure: false,
+    accessTtlMs: 900_000,
+    refreshIdleTtlMs: 1_209_600_000,
+    refreshAbsoluteTtlMs: 7_776_000_000,
+    refreshReuseGraceMs: 20_000,
+    sessionCutoffCacheTtlMs: 30_000,
+    rateLimits: {
+      loginIp: { limit: 20, windowMs: 60_000 },
+      loginEmailIp: { limit: 10, windowMs: 900_000 },
+      loginEmail: { limit: 100, windowMs: 900_000 },
+      signupIp: { limit: 5, windowMs: 3_600_000 },
+      refreshIp: { limit: 60, windowMs: 60_000 },
+      reauthUser: { limit: 5, windowMs: 900_000 },
+      trpcUser: { limit: 600, windowMs: 60_000 },
+      trpcAnon: { limit: 300, windowMs: 60_000 },
+    },
+    sseMaxConnectionsPerUser: 5,
+    sseMaxLifetimeMs: 900_000,
+    quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
+    passwordHash: { concurrency: 4, queueLimit: 64 },
+  };
+
   it('아무것도 설정하지 않으면 개발 기본값 전체가 이것이다', () => {
-    expect(loadConfig({})).toEqual({
-      isProduction: false,
-      logFormat: 'pretty',
-      logRequests: true,
-      port: 3002,
-      allowedOrigins: ['http://localhost:3000'],
-      trustedProxyHops: 0,
-      bodyLimitBytes: 102_400,
-      databaseUrl: 'postgres://tooday:tooday@127.0.0.1:5432/tooday',
-      pgPoolSize: 10,
-      pgTimeouts: {
-        statementTimeoutMs: 10_000,
-        idleInTransactionTimeoutMs: 10_000,
-        connectTimeoutMs: 5_000,
-        queryResponseTimeoutMs: 30_000,
-        idleTimeoutMs: 30_000,
-        maxLifetimeSeconds: 1_800,
-      },
-      redisUrl: null,
-      jwtSecret: 'tooday-dev-insecure-jwt-secret-change-me',
-      jwtSecretPrevious: null,
-      emailHashSecret: 'tooday-dev-insecure-email-hash-secret-change-me',
-      accessCookieName: 'tooday_access',
-      refreshCookieName: 'tooday_refresh',
-      cookieSecure: false,
-      accessTtlMs: 900_000,
-      refreshIdleTtlMs: 1_209_600_000,
-      refreshAbsoluteTtlMs: 7_776_000_000,
-      refreshReuseGraceMs: 20_000,
-      sessionCutoffCacheTtlMs: 30_000,
-      rateLimits: {
-        loginIp: { limit: 20, windowMs: 60_000 },
-        loginEmailIp: { limit: 10, windowMs: 900_000 },
-        loginEmail: { limit: 100, windowMs: 900_000 },
-        signupIp: { limit: 5, windowMs: 3_600_000 },
-        refreshIp: { limit: 60, windowMs: 60_000 },
-        reauthUser: { limit: 5, windowMs: 900_000 },
-        trpcUser: { limit: 600, windowMs: 60_000 },
-        trpcAnon: { limit: 300, windowMs: 60_000 },
-      },
-      sseMaxConnectionsPerUser: 5,
-      sseMaxLifetimeMs: 900_000,
-      quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
-      passwordHash: { concurrency: 4, queueLimit: 64 },
+    expect(loadConfig({})).toEqual(DEVELOPMENT_DEFAULTS);
+  });
+
+  it('필수값만 넣은 운영 설정은 개발 기본값에서 이것만 다르다', () => {
+    expect(loadConfig(PROD_BASE)).toEqual({
+      ...DEVELOPMENT_DEFAULTS,
+      isProduction: true,
+      logFormat: 'json',
+      allowedOrigins: ['https://tooday.app', 'https://www.tooday.app'],
+      trustedProxyHops: 1,
+      databaseUrl: PROD_BASE.DATABASE_URL,
+      redisUrl: PROD_BASE.REDIS_URL,
+      jwtSecret: PROD_BASE.BFF_JWT_SECRET,
+      emailHashSecret: PROD_BASE.BFF_EMAIL_HASH_SECRET,
+      accessCookieName: '__Host-tooday_at',
+      refreshCookieName: '__Host-tooday_rt',
+      cookieSecure: true,
     });
   });
 
@@ -411,10 +430,11 @@ describe('전송 암호화 검증 (T052 B)', () => {
       expect(error.message).not.toContain('u:p@');
     });
 
-    it('Redis가 평문이면 기동 실패', () => {
-      const error = loadError({ ...STRICT, REDIS_URL: 'redis://r:6379' });
+    it('Redis가 평문이면 기동 실패(주소는 메시지에 없다)', () => {
+      const error = loadError({ ...STRICT, REDIS_URL: 'redis://:pw@r:6379' });
       expect(error).toBeInstanceOf(ConfigError);
       expect(error.message).toContain('REDIS_URL');
+      expect(error.message).not.toContain('pw@');
     });
 
     it('단일 인스턴스(Redis 없음)는 DB TLS만 보면 된다', () => {

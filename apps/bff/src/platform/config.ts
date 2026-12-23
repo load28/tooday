@@ -30,7 +30,7 @@ function assertBackendsUseTls({ databaseUrl, redisUrl }: DatabaseConfig & RedisC
 export function loadConfig(env: Env = process.env): BffConfig {
   const nodeEnv = loadNodeEnv(env);
   const isProduction = nodeEnv === 'production';
-  const config = {
+  const config: BffConfig = {
     isProduction,
     logFormat: loadLogFormat(env),
     logRequests: nodeEnv !== 'test',
