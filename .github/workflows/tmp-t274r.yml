@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  compare:
+  len40:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps: &setup
@@ -20,13 +20,21 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp-t274r/run.sh "$GITHUB_JOB"
-  controls:
+  len80:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps: *setup
-  mutations:
+  race:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
+    steps: *setup
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *setup
+  oldold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps: *setup
   source:
     runs-on: ubuntu-latest
