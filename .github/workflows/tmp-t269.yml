@@ -1,0 +1,32 @@
+name: tmp T269
+on:
+  push:
+    branches: [claude/project-thread-dbfvqg]
+permissions:
+  contents: read
+jobs:
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - run: python3 tmp-t269/mutate.py
+  old:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - run: |
+          git checkout -q f3b9220 -- packages/shared/src/auth.ts packages/shared/src/account.ts packages/shared/src/index.ts apps/web/src/features/auth/settings-security.tsx apps/web/src/features/auth/signup-screen.tsx apps/web/src/shared/i18n
+          (cd apps/web && bunx vitest run src/features/auth) 2>&1 | grep -aE '×|Tests ' || true
+          (cd packages/shared && bun test src) 2>&1 | tail -4
