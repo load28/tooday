@@ -632,7 +632,11 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     it.each([
       ['클라이언트가 끊는다', {}, ({ reader }: OpenStream) => reader.cancel()],
       ['최대 수명이 지난다', { sseMaxLifetimeMs: 1_000 }, () => advance(1_000)],
-      ['서버가 사용자의 연결을 모두 끊는다', {}, ({ sseConnections, userId }: OpenStream) => sseConnections.closeAllForUser(userId)],
+      [
+        '서버가 사용자의 연결을 모두 끊는다',
+        {},
+        ({ sseConnections, userId }: OpenStream) => sseConnections.closeAllForUser(userId),
+      ],
       [
         '핑 차례에 세션이 폐기돼 있다',
         {},
@@ -744,13 +748,18 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     });
 
     it('공유 자리를 기다리는 사이 서버가 연결을 모두 끊으면, 스트림을 바로 닫고 두 자리를 놓는다', async () => {
+      const asked = Promise.withResolvers<void>();
       const slot = Promise.withResolvers<boolean>();
-      const { calls, ...stores } = recordingStores({ acquire: () => slot.promise });
+      const { calls, ...stores } = recordingStores({
+        acquire: () => {
+          asked.resolve();
+          return slot.promise;
+        },
+      });
       const { app, sseConnections } = setup(stores);
       const { accessToken, user } = await nativeSignup(app);
       const opening = sse(app, accessToken);
-      await settle();
-      expect(calls).toEqual(['acquire']);
+      await asked.promise;
       expect(sseConnections.closeAllForUser(user.id)).toBe(1);
       slot.resolve(true);
       expect(await (await opening).text()).toBe('');

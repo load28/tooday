@@ -92,6 +92,6 @@ def one(k):
     o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr); fs=list(dict.fromkeys(re.findall(r'\(fail\) (.{0,140})',o)))
     c=re.findall(r'^ *([0-9]+ (?:pass|fail))$',o,re.M)
     return f"{'잡음  ' if r.returncode else '살아남음'} [{n}] {c} {len(fs)}: {fs[0].split(' > ')[-1] if fs else ''}"+(o[-3000:] if n=='기준' and r.returncode else '')
-todo=[('기준',S,'','')]+ms
+todo=[('기준',S,'','')]+(ms[int(sys.argv[3])::int(sys.argv[4])] if len(sys.argv)>4 else ms)
 with ThreadPoolExecutor(4) as ex:
     for l in ex.map(one,enumerate(todo)): print(l,flush=True)

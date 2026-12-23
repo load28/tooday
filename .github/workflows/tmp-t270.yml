@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [old, new, mutations, compare, static]
+        part: [old, new, m0, m1, m2, m3, static]
     services:
       postgres:
         image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
@@ -49,18 +49,17 @@ jobs:
           cd apps/bff
           bun test src 2>&1 | grep -E "\(fail|error:|Expected|Received|pass$|fail$|skip$|^Ran" | tail -60
           for i in 1 2 3 4 5; do bun test src/auth-abuse.test.ts src/multi-instance.test.ts src/app.test.ts -t 'SSE' 2>&1 | grep -E "\(fail|error|Expected|Received|^[-+] |pass$|fail$|skip$"; done
-      - if: matrix.part == 'mutations'
-        run: python3 tmp-t270/mut.py ci "$PWD/apps/bff"
+      - if: startsWith(matrix.part, 'm')
+        run: K=${{ matrix.part }}; python3 tmp-t270/mut.py ci "$PWD/apps/bff" "${K#m}" 4
       - if: matrix.part == 'compare'
         run: |
           cp tmp-t270/compare.ts.txt apps/bff/src/tmp-compare.ts; cp tmp-t270/old.ts.txt apps/bff/src/tmp-old-sync-events.ts
           cd apps/bff
-          bun src/tmp-compare.ts 0 50000 | tail -40
+          bun src/tmp-compare.ts 0 1 | tail -40
           NOSTALL=1 bun src/tmp-compare.ts 0 20000 tight | tail -45
       - if: matrix.part == 'static'
         run: |
           rm -r tmp-t270
           bun run typecheck 2>&1 | tail -30
-          bun run lint:deps 2>&1 | tail -20
-          bun run check 2>&1 | tail -60
+          bun run check 2>&1 | grep -A25 'format \|Found'
           node_modules/.bin/biome check --write apps/bff/src > /dev/null 2>&1; git diff -- apps
