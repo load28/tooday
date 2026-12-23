@@ -1,0 +1,28 @@
+import { expect, it } from 'bun:test';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { testRedis } from '#bff/platform/redis/testing';
+import { recordingLogger } from '#bff/platform/testing';
+import { testConfig } from '#bff/platform/config/testing';
+import { memoryStores, testApp } from '#bff/testing';
+
+it('재사용의 답만 잃음', async () => {
+  const config = testConfig({ sessionStoreRetry: { everyMs: 5, withinMs: 500 } });
+  const refreshTokens = new RedisRefreshTokenStore({ redis: await testRedis(), idleTtlMs: 60_000, absoluteTtlMs: 60_000, reuseGraceMs: 0 });
+  const { lines, logger } = recordingLogger();
+  const app = testApp({ config, ...memoryStores(config), refreshTokens, logger });
+  const post = async (p: string, input: object) => app.request(`/trpc/${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': 'native' }, body: JSON.stringify(input) });
+  const { data } = (await (await post('auth.signup', { email: 'a@tooday.app', name: 'n', password: 'tooday-pass-123' })).json()).result;
+  expect((await post('auth.refresh', { refreshToken: data.refreshToken })).status).toBe(200);
+  const redis = (refreshTokens as unknown as { redis: { send(c: string, a: string[]): Promise<unknown> } }).redis;
+  const send = redis.send.bind(redis);
+  let lose = true;
+  redis.send = async (c, a) => {
+    const reply = await send(c, a);
+    if (lose && Array.isArray(reply) && reply[0] === 'reuse') { lose = false; throw new Error('답을 잃음'); }
+    return reply;
+  };
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) statuses.push((await post('auth.refresh', { refreshToken: data.refreshToken })).status);
+  redis.send = send;
+  console.log(`## [${process.env.LABEL} 알림] 답을 잃은 재사용 ${statuses} | 알림 ${lines.filter((l) => l.message === 'auth_refresh_reuse_detected').length}`);
+});

@@ -1,0 +1,51 @@
+diff --git a/apps/bff/src/modules/auth/renew-session.test.ts b/apps/bff/src/modules/auth/renew-session.test.ts
+index da176f0..646f552 100644
+--- a/apps/bff/src/modules/auth/renew-session.test.ts
++++ b/apps/bff/src/modules/auth/renew-session.test.ts
+@@ -13,7 +13,11 @@ async function setup({ reuseGraceMs = 0 } = {}) {
+   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: MINUTE_MS, absoluteTtlMs: 2 * MINUTE_MS, reuseGraceMs });
+   const session = await refreshTokens.issue('user-1');
+   const reused: Array<{ userId: string; sessionId: string }> = [];
+-  const renew = (presented: string, getSessionCutoff: (userId: string) => Promise<SessionCutoff>, refreshKey?: string) =>
++  const renew = (
++    presented: string,
++    getSessionCutoff: (userId: string) => Promise<SessionCutoff>,
++    refreshKey: string = crypto.randomUUID(),
++  ) =>
+     renewSession({
+       users: { getSessionCutoff },
+       refreshTokens,
+diff --git a/apps/bff/src/modules/auth/renew-session.ts b/apps/bff/src/modules/auth/renew-session.ts
+index 9d0fbc9..55df023 100644
+--- a/apps/bff/src/modules/auth/renew-session.ts
++++ b/apps/bff/src/modules/auth/renew-session.ts
+@@ -5,6 +5,7 @@ export interface RenewSessionDeps extends RotateOptions {
+   users: Pick<UserStore, 'getSessionCutoff'>;
+   refreshTokens: Pick<RefreshTokenStore, 'findRenewableUserId' | 'rotate' | 'revoke'>;
+   presented: string;
++  refreshKey: string;
+ }
+ 
+ export async function renewSession({
+diff --git a/apps/bff/src/modules/auth/router.ts b/apps/bff/src/modules/auth/router.ts
+index 40d8ea7..8600551 100644
+--- a/apps/bff/src/modules/auth/router.ts
++++ b/apps/bff/src/modules/auth/router.ts
+@@ -146,14 +146,10 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
+     refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
+       await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
+       const presented = input.refreshToken ?? ctx.refreshToken;
++      const refreshKey = input.refreshKey ?? crypto.randomUUID();
++      const onReuseDetected = ({ userId }: { userId: string }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId });
+       const session = presented
+-        ? await renewSession({
+-            users,
+-            refreshTokens,
+-            presented,
+-            refreshKey: input.refreshKey,
+-            onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
+-          })
++        ? await retryIdempotent(() => renewSession({ users, refreshTokens, presented, refreshKey, onReuseDetected }), retryWindow)
+         : null;
+       if (!session) {
+         ctx.clearAuthCookies();

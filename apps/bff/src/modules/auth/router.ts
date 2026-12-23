@@ -146,14 +146,10 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     refresh: authEntryProcedure.input(refreshRequestSchema).mutation(async ({ ctx, input }): Promise<RefreshResponse> => {
       await ctx.rateLimit('refreshIp', rateLimitIpSubject(ctx.clientIp), 'auth.refresh');
       const presented = input.refreshToken ?? ctx.refreshToken;
+      const refreshKey = input.refreshKey ?? crypto.randomUUID();
+      const onReuseDetected = ({ userId }: { userId: string }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId });
       const session = presented
-        ? await renewSession({
-            users,
-            refreshTokens,
-            presented,
-            refreshKey: input.refreshKey,
-            onReuseDetected: ({ userId }) => ctx.securityEvent('auth_refresh_reuse_detected', { userId }),
-          })
+        ? await retryIdempotent(() => renewSession({ users, refreshTokens, presented, refreshKey, onReuseDetected }), retryWindow)
         : null;
       if (!session) {
         ctx.clearAuthCookies();
