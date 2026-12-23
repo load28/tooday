@@ -665,7 +665,7 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
   보이는 동안에는 `sync_broker_subscribe_failed`가 분당 한 줄씩 남고, 다시 붙지 못한 채 상한을 넘기면 `redis_connection_unresponsive`가 한 줄 더 남는다.
   `redis_connection_recovered`(info)는 그 연결이 다시 PING에 답할 때 남는다. 끊겼던 연결(Redis 정지 등)도 다시 붙은 뒤 같은 점검에서
   PING 답을 확인하고 남긴다(T190). 연결은 되지만 명령을 받지 못하는 동안(아래 Lua BUSY)에는 남지 않는다.
-  PING 답과 구독은 별개라, 구독이 다시 걸렸는지는 `sync_broker_resubscribed`로 본다.
+  PING 답과 구독은 별개라, 구독이 다시 걸렸는지는 `sync_broker_resubscribed`로 본다. 서로 기다리지 않으므로 두 줄의 순서는 정해져 있지 않다(T271).
   T190 전에는 끊겼던 연결이 다시 붙기만 해도(BUSY 중에도) `redis_connection_recovered`가 남았다.
   T189 전에는 브로커가 같은 점검을 따로 해서 같은 상황이 `sync_broker_heartbeat_failed`(분당 1줄)로 남았다.
   T183 전에는 서버 노드가 교체되거나 네트워크가 끊겨 연결이 반쯤 열린 채 남으면
@@ -692,7 +692,7 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
     `sync_broker_subscribe_failed`(`message`는 BUSY 오류 또는 subscribe timeout)가 한 줄 남는다(실측 3회 모두). 줄 순서는 점검 시각에 따라 다르다(T192).
     T192 전에는 늦은 PING 상한이 브로커가 다시 붙이던 연결을 닫아 `sync_broker_subscribe_failed`의 원인이 `Connection closed`로 남았고,
     `sync_broker_resubscribed`가 두 번 남기도 했다.
-    긴 명령(실측 `DEBUG SLEEP 9`)은 `redis_connection_unresponsive` → `sync_broker_resubscribed` → 다음 PING에 `redis_connection_recovered` 3줄이다.
+    긴 명령(실측 `DEBUG SLEEP 9`)은 `redis_connection_unresponsive` → `sync_broker_resubscribed` → 다음 PING에 `redis_connection_recovered` 3줄이었다. 뒤의 두 줄은 순서가 바뀔 수 있다.
   재시작 직후 데이터를 읽는 동안은 PING 실패가 아니라 끊긴 연결이 다시 붙지 못하는 경우다. 기존 연결이 끊기고 새 연결이
   읽기가 끝날 때까지 붙지 않는다(`message`는 connect timeout, 실측 Redis 7.0.15).
   평상시 `redis_connection_unresponsive`가 찍히면 `message`로 상한 초과인지 BUSY·LOADING 같은 오류인지 가르고 그런 명령이 있는지 본다.
