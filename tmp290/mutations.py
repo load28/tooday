@@ -43,8 +43,6 @@ M=[
  ('끝낼 때 집계를 안 비움',[(S,"      aggregates.clear();\n","")]),
  ('프로젝트의 >를 >=로',[(A,"syncSeq > (reportedProjectSeqs","syncSeq >= (reportedProjectSeqs")]),
  ('업무의 >를 >=로',[(A,"version > (reportedVersions","version >= (reportedVersions")]),
-]
-M=[
  ('집계를 원본보다 먼저 비움',[(S,"      await db.cleanup();\n      scopes.clear();\n      aggregates.clear();\n","      aggregates.clear();\n      await db.cleanup();\n      scopes.clear();\n")]),
  ('집계를 범위보다 먼저 비움',[(S,"      scopes.clear();\n      aggregates.clear();\n    },\n  };","      aggregates.clear();\n      scopes.clear();\n    },\n  };")]),
  ('집계 안에서 정리 순서 바꿈',[(A,"      summaries.clear();\n      insights.clear();\n","      insights.clear();\n      summaries.clear();\n")]),
