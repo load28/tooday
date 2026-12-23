@@ -8,22 +8,85 @@ defaults:
   run:
     shell: bash
 jobs:
-  probe:
+  big-a:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 40
+          fetch-depth: 60
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          . tmp307/lib.sh; prepare
-          for o in dispose-enter dispose enter-dispose; do ORDER=$o one rvtimer.test.ts | grep -aE '^(TIMER|  (직후|전|뒤) )|Error|Tests ' | cut -c1-900; done
-          for i in old new; do IMPL=$i N=150 SHARD=0/1 DUMP=3 one rv.test.ts | grep -aE '^RESULT|Error|Tests ' | cut -c1-1500; done
-          cmp /tmp/rv-old-0.txt /tmp/rv-new-0.txt && echo SAME
-          cut -c1-260 /tmp/dump-old-3.txt | head -90
-          cd apps/web; D=$(dirname $(readlink -f node_modules/@tanstack/react-db/package.json)); ls $D/..; find $(readlink -f $D/../db)/src -name '*cleanup*' | head; find $(readlink -f $D/../db)/src -name 'cleanup-queue.ts' -exec cat {} \;
-          grep -rnE "setTimeout|requestIdleCallback|MessageChannel" $(readlink -f $D/../db)/src node_modules/@tanstack/query-db-collection/src | grep -v test | head -40
+          N=12000 bash tmp307/big.sh 0
+  big-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          N=12000 bash tmp307/big.sh 4
+  mut-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          . tmp307/lib.sh; prepare; python3 tmp307/mut.py 0/3
+  mut-b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          . tmp307/lib.sh; prepare; python3 tmp307/mut.py 1/3
+  mut-c:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          . tmp307/lib.sh; prepare; python3 tmp307/mut.py 2/3
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 60
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          . tmp307/lib.sh; prepare; cp tmp307/screen.test.tsx apps/web/src/entities/task/rvscreen.test.tsx
+          for i in old new; do IMPL=$i one rvscreen.test.tsx | grep -aE '^SCREEN|Error|Tests ' | cut -c1-700; done
+          IMPL=old N=150 SHARD=0/1 LEFT=1 one rv.test.ts | grep -aE '^LEFT|Tests ' | cut -c1-6000
+          (cd apps/web && bun run typecheck 2>&1 | grep -vE 'rv|old' | tail -5)
+          D=$(readlink -f apps/web/node_modules/@tanstack/react-db/src); grep -n "cleaned-up\|preload()\|startSync" $D/useLiveQuery.ts $D/useLiveSuspenseQuery.ts | head -40

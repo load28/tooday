@@ -313,6 +313,7 @@ it('비교', { timeout: 1_500_000 }, async () => {
     const { trace, left } = await run(create, seed);
     lines += trace.length;
     lefts[left] = (lefts[left] ?? 0) + 1;
+    if (process.env.LEFT && !left.startsWith('타이머 0')) console.log(`LEFT ${seed} ${left} || ${trace.slice(trace.findIndex((line) => line.endsWith('세션 끝'))).map((line) => line.slice(0, 260)).slice(0, 25).join(' || ')} ... ${trace.slice(-4).join(' || ').slice(0, 900)}`);
     out.push(`${seed} ${createHash('sha1').update(trace.join('\n')).digest('hex')}`);
     if (seed === DUMP) writeFileSync(`/tmp/dump-${IMPL}-${seed}.txt`, trace.join('\n'));
   }
