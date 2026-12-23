@@ -47,8 +47,8 @@ it('outage', async () => {
       await w.data.commands.setTaskStatus({ taskId: 't1', status: 'done', task });
       await tick(11 * MIN);
       down(w);
+      setTimeout(() => up(w), ms);
       const during = open(ms + 3000);
-      await tick(0); setTimeout(() => up(w), ms);
       const d = await during; d.leave();
       const again = await open(3000);
       row.push(`${v}: ${d.text} -> ${again.text}`);

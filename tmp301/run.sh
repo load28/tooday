@@ -10,14 +10,7 @@ open(p,'w').write(s.replace(a,"      aggregates.clear();\n      await db.cleanup
 P
 (cd apps/web; bunx --no-install vitest run --environment jsdom src/tmp301/m.test.ts 2>&1 | grep -E '^##|Tests|Error:' )
 rm -rf $T
-t() { (cd apps/web; bunx --no-install vitest run "$@" > /tmp/o 2>&1; echo "##T exit $? $(grep -E 'Tests ' /tmp/o)"; grep -E '^ FAIL' /tmp/o | sort -u | cut -c1-200); }
-echo '##all'; t; bunx --no-install biome check . | tail -5; bun run typecheck > /tmp/tc 2>&1; echo "##tc $?"
-S=$D/summaries.ts
-echo '##mut length'; sed -i 's/if (initial) queryClient/if (initial?.length) queryClient/' $S; t src/entities/task; git checkout $S
-echo '##mut swapped'; python3 - <<'P'
-p='apps/web/src/entities/task/server-cache.ts'; s=open(p).read()
-a="      await db.cleanup();\n      scopes.clear();\n      aggregates.clear();"
-open(p,'w').write(s.replace(a,"      aggregates.clear();\n      await db.cleanup();\n      scopes.clear();"))
-P
-t src; git checkout $D
-F=$(find -L node_modules/.bun -maxdepth 6 -path '*@tanstack/query-db-collection/src/query.ts' | head -1); echo "=====dbc $F"; grep -n "removed" $F; awk '/getQueryCache\(\).subscribe/{c=60} c-->0' $F; grep -n -A45 "cleanupQueryInternal\b\|const cleanupQuery" $F | head -120
+F=$(find -L node_modules/.bun -maxdepth 6 -path '*@tanstack/query-db-collection/src/query.ts' | head -1); echo "=====dbc"; cat $F
+G=$(find -L node_modules/.bun -maxdepth 6 -path '*@tanstack/query-core/src/queryCache.ts' | head -1); echo "=====qc"; cat $G
+C=$(find -L node_modules/.bun -maxdepth 6 -path '*@tanstack/db/package.json' | head -1); C=$(dirname $C)/src; echo "=====dbclient"; grep -rln "class DbClient" $C | xargs cat
+echo "=====lifecycle"; cat $C/collection/lifecycle.ts
