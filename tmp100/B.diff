@@ -1,3 +1,74 @@
+diff --git a/apps/bff/src/platform/bounded-semaphore.test.ts b/apps/bff/src/platform/bounded-semaphore.test.ts
+index cd34b52..cde939a 100644
+--- a/apps/bff/src/platform/bounded-semaphore.test.ts
++++ b/apps/bff/src/platform/bounded-semaphore.test.ts
+@@ -77,4 +77,66 @@ describe('BoundedSemaphore (T052 C)', () => {
+     expect(semaphore.activeCount).toBe(0);
+     expect(await semaphore.run(async () => 'ok')).toBe('ok');
+   });
++
++  it('기다리다 취소된 작업은 바로 빠져 시작하지 않고, 뒤에 선 것이 그 차례를 받는다 (T302)', async () => {
++    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 1_000 });
++    const gate = deferred();
++    const running = semaphore.run(() => gate.promise);
++    const left = new AbortController();
++    const started: string[] = [];
++    const work = (name: string) => async () => {
++      started.push(name);
++    };
++    const abandoned = rejectionOf(semaphore.run(work('abandoned'), left.signal));
++    const next = semaphore.run(work('next'), new AbortController().signal);
++    left.abort(new Error('떠남'));
++    expect(await abandoned).toEqual(new Error('떠남'));
++    expect(semaphore.queuedCount).toBe(1);
++    gate.resolve();
++    await Promise.all([running, next]);
++    expect(started).toEqual(['next']);
++    expect(semaphore.activeCount).toBe(0);
++  });
++
++  it('취소된 뒤에 온 작업은 자리가 비어 있어도 시작하지 않는다 (T302)', async () => {
++    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 0, maxWaitMs: 1_000 });
++    let started = false;
++    const work = async () => {
++      started = true;
++    };
++    expect(await rejectionOf(semaphore.run(work, AbortSignal.abort(new Error('떠남'))))).toEqual(new Error('떠남'));
++    expect([started, semaphore.activeCount]).toEqual([false, 0]);
++  });
++
++  it('돌기 시작한 작업은 취소돼도 끝까지 돌고, 끝난 뒤에 자리를 돌려준다 (T302)', async () => {
++    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 1_000 });
++    const [first, second] = [deferred(), deferred()];
++    const left = new AbortController();
++    const running = semaphore.run(() => first.promise);
++    const granted = semaphore.run(() => second.promise.then(() => 'done'), left.signal);
++    first.resolve();
++    await running;
++    left.abort();
++    expect([semaphore.activeCount, semaphore.queuedCount]).toEqual([1, 0]);
++    second.resolve();
++    expect(await granted).toBe('done');
++    expect(semaphore.activeCount).toBe(0);
++  });
++
++  it('취소로 빠진 작업의 대기 상한이 뒤늦게 와도 남은 대기는 그대로다 (T302)', async () => {
++    const semaphore = new BoundedSemaphore({ concurrency: 1, queueLimit: 4, maxWaitMs: 60 });
++    const gate = deferred();
++    const running = semaphore.run(() => gate.promise);
++    const left = new AbortController();
++    const abandoned = rejectionOf(semaphore.run(async () => {}, left.signal));
++    left.abort();
++    await abandoned;
++    await Bun.sleep(40);
++    const waiting = semaphore.run(async () => 'ran');
++    await Bun.sleep(30);
++    expect(semaphore.queuedCount).toBe(1);
++    gate.resolve();
++    await running;
++    expect(await waiting).toBe('ran');
++  });
+ });
 diff --git a/apps/bff/src/platform/bounded-semaphore.ts b/apps/bff/src/platform/bounded-semaphore.ts
 index 57a0281..d0b3df3 100644
 --- a/apps/bff/src/platform/bounded-semaphore.ts
@@ -54,6 +125,35 @@ index 57a0281..d0b3df3 100644
        this.waiters.push(waiter);
      });
    }
+diff --git a/apps/bff/src/platform/user-turns.test.ts b/apps/bff/src/platform/user-turns.test.ts
+index 010db6f..cc1b043 100644
+--- a/apps/bff/src/platform/user-turns.test.ts
++++ b/apps/bff/src/platform/user-turns.test.ts
+@@ -145,4 +145,24 @@ describe('createUserTurns', () => {
+     await Promise.all(rest);
+     expect(most).toBe(2);
+   });
++
++  it('차례를 기다리다 떠난 것은 그 까닭으로 끝나고 시작하지 않으며, 줄도 남기지 않는다 (T302)', async () => {
++    const turns = createUserTurns({ concurrency: 1, maxWaitMs: 1_000 });
++    const { promise: opened, resolve: open } = Promise.withResolvers<void>();
++    const running = turns.run('a', () => opened);
++    const left = new AbortController();
++    let started = false;
++    const abandoned = turns.run(
++      'a',
++      async () => {
++        started = true;
++      },
++      left.signal,
++    );
++    left.abort(new Error('떠남'));
++    expect(await rejectionOf(abandoned)).toEqual(new Error('떠남'));
++    open();
++    await running;
++    expect([started, turns.userCount]).toEqual([false, 0]);
++  });
+ });
 diff --git a/apps/bff/src/platform/user-turns.ts b/apps/bff/src/platform/user-turns.ts
 index 94fc64b..bc9c731 100644
 --- a/apps/bff/src/platform/user-turns.ts
@@ -113,3 +213,115 @@ index cef585a..c780bee 100644
  });
  
  /**
+diff --git a/apps/bff/src/user-read-turns.test.ts b/apps/bff/src/user-read-turns.test.ts
+index 066abe8..dd00832 100644
+--- a/apps/bff/src/user-read-turns.test.ts
++++ b/apps/bff/src/user-read-turns.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
+ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
+ import type { BffConfig } from '#bff/platform/config';
+ import { testConfig } from '#bff/platform/config/testing';
++import { recordingLogger } from '#bff/platform/testing';
+ import { memoryStores, testApp } from '#bff/testing';
+ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
+ 
+@@ -12,12 +13,13 @@ function open(overrides: Partial<BffConfig> = {}) {
+   const config = testConfig(overrides);
+   const stores = memoryStores(config);
+   const gate = Promise.withResolvers<void>();
+-  const held = { userId: '', running: 0, most: 0 };
++  const held = { userId: '', running: 0, most: 0, started: 0 };
+ 
+   function hold<Input extends { userId: string }, Output>(read: (input: Input) => Promise<Output>) {
+     return async (input: Input): Promise<Output> => {
+       if (input.userId === held.userId) {
+         held.running += 1;
++        held.started += 1;
+         held.most = Math.max(held.most, held.running);
+         await gate.promise;
+         held.running -= 1;
+@@ -28,7 +30,8 @@ function open(overrides: Partial<BffConfig> = {}) {
+   stores.taskSync.range = hold(stores.taskSync.range.bind(stores.taskSync));
+   stores.taskSync.changes = hold(stores.taskSync.changes.bind(stores.taskSync));
+   stores.tasks.findById = hold(stores.tasks.findById.bind(stores.tasks));
+-  const app = testApp({ config, ...stores });
++  const { logger, lines } = recordingLogger();
++  const app = testApp({ config, ...stores, logger });
+ 
+   async function untilRunning(count: number) {
+     while (held.running < count) await Bun.sleep(1);
+@@ -44,10 +47,11 @@ function open(overrides: Partial<BffConfig> = {}) {
+     const headers = { Authorization: `Bearer ${data.accessToken}` };
+     return {
+       id: data.user.id as string,
+-      read: async (path: string, input?: unknown): Promise<Response> => {
++      headers,
++      read: async (path: string, input?: unknown, signal?: AbortSignal): Promise<Response> => {
+         const query =
+           input === undefined ? '' : `${path.includes('?') ? '&' : '?'}input=${encodeURIComponent(JSON.stringify(input))}`;
+-        return app.request(`${TRPC_ENDPOINT}/${path}${query}`, { headers });
++        return app.request(`${TRPC_ENDPOINT}/${path}${query}`, { headers, signal });
+       },
+       write: async (path: string, input: unknown): Promise<Response> =>
+         app.request(`${TRPC_ENDPOINT}/${path}`, {
+@@ -57,7 +61,7 @@ function open(overrides: Partial<BffConfig> = {}) {
+         }),
+     };
+   }
+-  return { gate, held, signup, untilRunning };
++  return { app, gate, held, lines, signup, untilRunning };
+ }
+ 
+ const waitingAtMost = (statementTimeoutMs: number): Partial<BffConfig> => ({
+@@ -114,6 +118,51 @@ describe('한 사용자의 조회 차례 (T289)', () => {
+     expect(held.most).toBe(2);
+   });
+ 
++  it('차례를 기다리다 끊긴 조회는 읽지 않고 빠지고, 서버 오류로 남기지 않는다 (T302)', async () => {
++    const { gate, held, lines, signup, untilRunning } = open({ readsPerUser: 1 });
++    const busy = await signup('busy');
++    held.userId = busy.id;
++    const running = busy.read('task.range', RANGE);
++    await untilRunning(1);
++    const left = new AbortController();
++    const abandoned = busy.read('task.range', RANGE, left.signal);
++    const next = busy.read('task.range', RANGE);
++    await Bun.sleep(5);
++    left.abort();
++    expect((await abandoned).status).toBe(499);
++    gate.resolve();
++    expect(await statuses([running, next])).toEqual([200, 200]);
++    expect(held.started).toBe(2);
++    expect(lines.filter(({ level }) => level === 'error')).toEqual([]);
++  });
++
++  it('클라이언트가 연결을 끊으면 기다리던 조회가 빠진다 (T302)', async () => {
++    const { app, gate, held, signup, untilRunning } = open({ readsPerUser: 1 });
++    const busy = await signup('busy');
++    held.userId = busy.id;
++    const server = Bun.serve({ port: 0, fetch: app.fetch });
++    try {
++      const read = (signal?: AbortSignal) =>
++        fetch(new URL(`${TRPC_ENDPOINT}/task.changes?input=${encodeURIComponent('{"cursor":0}')}`, server.url), {
++          headers: busy.headers,
++          signal,
++        });
++      const running = read();
++      await untilRunning(1);
++      const left = new AbortController();
++      const abandoned = Promise.allSettled(Array.from({ length: 5 }, () => read(left.signal)));
++      await Bun.sleep(50);
++      left.abort();
++      await abandoned;
++      await Bun.sleep(50);
++      gate.resolve();
++      expect(await statuses([running, read()])).toEqual([200, 200]);
++      expect(held.started).toBe(2);
++    } finally {
++      await server.stop(true);
++    }
++  });
++
+   it('요청 한도를 먼저 세어, 한도를 넘긴 조회는 차례를 기다리지 않고 429를 받는다', async () => {
+     const { rateLimits } = testConfig();
+     const { gate, held, signup, untilRunning } = open({

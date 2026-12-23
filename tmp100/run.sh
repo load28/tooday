@@ -21,15 +21,16 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
+mut) shift; m=$1; shift; ap "$@"; python3 tmp100/mut.py $m ;;
 fmt) shift; ap "$@"; git -c user.name=t -c user.email=t@t commit -qm x; bunx --no-install biome check --write apps packages scripts > /dev/null 2>&1; echo FMT-BEGIN; git diff | base64 -w 200; echo FMT-END ;;
 checkE) ap A E; checks; web ;;
-checkC) ap C; checks; (cd packages/shared && bun test src 2>&1 | grep -E "^\(fail|error| pass| fail"); web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30 ;;
+checkC) ap C; checks; (cd packages/shared && bun test src 2>&1 | grep -E "^\(fail|error| pass| fail"); web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail)" | tail -30 ;;
 textmain) ap C; git checkout HEAD -- apps/web/src/features/insights/{insight-text.ts,evidence-charts.tsx,diagnosis-list.tsx} packages apps/bff apps/web/src/shared; web src/features/insights ;;
 testsold) ap A E; git checkout HEAD -- apps/web/src/entities/task/{server-cache,summaries,synced-rows}.ts; web src/entities/task/server-cache.test.ts ;;
 testsA) ap A E; git apply -R --include='*/summaries.ts' tmp100/E.diff; web src/entities/task/server-cache.test.ts ;;
 abmain) abandoned ;;
 abnew) ap B; abandoned ;;
-checkB) ap B; checks; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:| pass| tests" | tail -30 ;;
+checkB) ap B; checks; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E "^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail)" | tail -30 ;;
 chmain) (cd apps/web && bun run build > /tmp/b.log 2>&1) || tail /tmp/b.log; timeout 240 bun --no-install tmp100/chrome.ts ;;
 chnew) ap A E; (cd apps/web && bun run build > /tmp/b.log 2>&1) || tail /tmp/b.log; timeout 240 bun --no-install tmp100/chrome.ts ;;
 esac
