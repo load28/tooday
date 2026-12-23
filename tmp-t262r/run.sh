@@ -11,7 +11,7 @@ file=apps/bff/src/platform/db/migrate.test.ts
 cp $file /tmp/fixed.ts
 left() { docker exec pg psql -U postgres -qAt -c "select 'LEFT dbs=' || (select count(*) from pg_database where datname like 'tooday_migrate_%') || ' roles=' || (select count(*) from pg_roles where rolname like 'tooday_master_%')"; }
 clean() { docker exec pg psql -U postgres -qAt -c "select format('drop database %I with (force)', datname) from pg_database where datname like 'tooday_migrate_%'" -c "select format('drop role %I', rolname) from pg_roles where rolname like 'tooday_master_%'" | while read -r q; do docker exec pg psql -U postgres -q -c "$q" < /dev/null; done; }
-[ "$CODE" = base ] && cp tmp-t262r/base.txt $file
+[ "$CODE" != each ] && cp tmp-t262r/$CODE.txt $file
 if [ "$MODE" = full ]; then target=src; else target=src/platform/db/migrate.test.ts; fi
 cd apps/bff
 date -u

@@ -12,14 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [full]
-        code: [each, base]
-        disk: [iops200]
-        rep: [1, 2, 3]
+        mode: [alone]
+        code: [each, par]
+        disk: [5mb, iops200, iops100]
+        rep: [1]
+        times: [4]
         include:
-          - { mode: alone, code: each, disk: iops200, rep: 1, times: 3 }
-          - { mode: alone, code: base, disk: iops200, rep: 1, times: 3 }
-          - { mode: alone, code: each, disk: iops100, rep: 1, times: 3 }
+          - { mode: full, code: par, disk: normal, rep: 1, times: 1 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
