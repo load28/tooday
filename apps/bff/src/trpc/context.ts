@@ -18,14 +18,20 @@ import type { SecurityEventFields, SecurityEventName } from '#bff/platform/secur
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 import type { UserTurns } from '#bff/platform/user-turns';
 
-export type TrpcContext = {
-  /** 액세스 JWT 검증 결과. pub.* 프로시저는 참조 금지(응답이 공유 캐시에 저장된다). */
+export interface RequestSession {
   userId: string | null;
-  sessionUnverifiable: boolean;
+  unverifiable: boolean;
   accountChanged: boolean;
+}
+
+export type TrpcContext = {
+  /** 액세스 JWT와 세션 저장소로 확인한다. 부르는 프로시저만 저장소에 묻고, 한 요청(배치)에서는 한 번만 묻는다. */
+  session: () => Promise<RequestSession>;
+  /** 액세스 JWT의 서명과 만료만 본 userId. 세션이 폐기됐는지는 모르므로 한도를 나누는 데만 쓴다. */
+  signedUserId: () => Promise<string | null>;
   /**
    * 요청에 인증 자격증명이 실렸는지 — 액세스 토큰(Bearer 헤더/쿠키) 또는 리프레시 쿠키.
-   * userId가 null일 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
+   * 살아 있는 세션이 없을 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
    */
   hasCredential: boolean;
   /** 리프레시 쿠키 — auth.refresh(회전)와 logout(폐기)용 */
@@ -44,9 +50,9 @@ export type TrpcContext = {
   requestId: string | null;
   /**
    * T051-A: 규칙 한도를 1회 소모한다. 넘으면 `Retry-After`(초) 헤더를 싣고
-   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일.
+   * DomainError(RATE_LIMITED → 429)를 던진다. subject는 IP·userId·해시된 이메일이고, userId는 보안 이벤트에 남긴다.
    */
-  rateLimit: (rule: RateLimitRuleName, subject: string, path: string) => Promise<void>;
+  rateLimit: (rule: RateLimitRuleName, subject: string, path: string, userId?: string | null) => Promise<void>;
   readTurns: UserTurns;
   /** T051-A: 보안 이벤트 로그 — ip·requestId는 자동으로 채운다. */
   securityEvent: (event: SecurityEventName, fields?: Omit<SecurityEventFields, 'ip' | 'requestId'>) => void;
@@ -74,11 +80,19 @@ export function createContextFactory({
   sseConnections,
   readTurns,
 }: TrpcContextDeps) {
-  return async (opts: FetchCreateContextFnOptions, c: HonoContext): Promise<TrpcContext> => {
-    // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
+  return (opts: FetchCreateContextFnOptions, c: HonoContext): TrpcContext => {
     const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
-    const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
-    const userId = session.status === 'live' ? session.claims.userId : null;
+    // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
+    const readSession = async (): Promise<RequestSession> => {
+      const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
+      const userId = session.status === 'live' ? session.claims.userId : null;
+      return {
+        userId,
+        unverifiable: session.status === 'unverifiable',
+        accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
+      };
+    };
+    let checked: Promise<RequestSession> | undefined;
     const refreshToken = readAuthCookie({ c, cookieName: config.refreshCookieName });
     const clientIp = getClientIp(c, config);
     const requestId = requestIdOf(c);
@@ -86,9 +100,14 @@ export function createContextFactory({
       logSecurityEvent(logger, event, { ...fields, ip: clientIp, requestId });
 
     return {
-      userId,
-      sessionUnverifiable: session.status === 'unverifiable',
-      accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
+      session: () => {
+        checked ??= readSession();
+        return checked;
+      },
+      signedUserId: async () => {
+        const claims = accessToken ? await accessTokens.verify(accessToken) : null;
+        return claims?.userId ?? null;
+      },
       hasCredential: accessToken !== null || refreshToken !== null,
       refreshToken,
       setAuthCookies: (tokens) => {
@@ -106,7 +125,7 @@ export function createContextFactory({
       clientIp,
       requestId: requestId ?? null,
       securityEvent,
-      rateLimit: async (rule, subject, path) => {
+      rateLimit: async (rule, subject, path, userId) => {
         const { limit, windowMs } = config.rateLimits[rule];
         const limiter = rateLimiters[RATE_LIMIT_FAILURE_MODES[rule]];
         const result = await limiter.hit(rateLimitKey(rule, subject), limit, windowMs);

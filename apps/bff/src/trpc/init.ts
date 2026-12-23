@@ -3,7 +3,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { DomainErrorCode } from '#bff/platform/errors';
 import { DOMAIN_ERROR_CODES, DomainError, findDomainError } from '#bff/platform/errors';
 import { isExemptFromAnonymousLimit } from '#bff/platform/rate-limit/rules';
-import type { TrpcContext } from '#bff/trpc/context';
+import type { RequestSession, TrpcContext } from '#bff/trpc/context';
 import { formatTrpcError, isProductionEnv } from '#bff/trpc/error-formatter';
 
 const t = initTRPC.context<TrpcContext>().create({ isDev: !isProductionEnv(), errorFormatter: formatTrpcError });
@@ -49,16 +49,26 @@ const domainErrorMapper = t.middleware(async ({ next, signal }) => {
 
 // ── T051-A 전역 레이트 리밋 ──
 /**
- * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당.
+ * 그 외 tRPC 전체 한도: 인증 사용자는 userId당, 익명은 IP당. 세션을 확인하지 않는 프로시저는 서명된 토큰이 있으면
+ * 그 userId로 따로 센다 — 같은 IP의 다른 사람이나 폐기된 토큰을 쥔 사람이 인증 사용자의 한도를 쓰지 못한다.
  * 익명 IP 한도는 SSR이 서버 IP 하나로 부르는 pub.*·auth.getCurrentUser에는 걸지 않는다(스펙 v1.1).
  */
-const globalRateLimit = t.middleware(async ({ ctx, path, next }) => {
-  if (ctx.userId) {
-    await ctx.rateLimit('trpcUser', ctx.userId, path);
+const withoutSession = t.middleware(async ({ ctx, path, next }) => {
+  if (!isExemptFromAnonymousLimit(path)) {
+    const userId = await ctx.signedUserId();
+    await ctx.rateLimit('trpcAnon', userId ?? rateLimitIpSubject(ctx.clientIp), path, userId);
+  }
+  return next();
+});
+
+const withSession = t.middleware(async ({ ctx, path, next }) => {
+  const session = await ctx.session();
+  if (session.userId) {
+    await ctx.rateLimit('trpcUser', session.userId, path, session.userId);
   } else if (!isExemptFromAnonymousLimit(path)) {
     await ctx.rateLimit('trpcAnon', rateLimitIpSubject(ctx.clientIp), path);
   }
-  return next();
+  return next({ ctx: session });
 });
 
 export const router = t.router;
@@ -69,12 +79,14 @@ export const router = t.router;
  */
 export const authEntryProcedure = t.procedure.use(domainErrorMapper);
 
-export const publicProcedure = t.procedure.use(domainErrorMapper).use(globalRateLimit);
+export const publicProcedure = t.procedure.use(domainErrorMapper).use(withoutSession);
 
-const noLiveSessionError = ({ sessionUnverifiable }: TrpcContext): DomainError =>
-  new DomainError(sessionUnverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+const checkedProcedure = t.procedure.use(domainErrorMapper).use(withSession);
 
-export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal }) => {
+const noLiveSessionError = ({ unverifiable }: RequestSession): DomainError =>
+  new DomainError(unverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
+
+export const protectedProcedure = checkedProcedure.use(({ ctx, type, next, signal }) => {
   const { userId, accountChanged, readTurns } = ctx;
   if (!userId) throw noLiveSessionError(ctx);
   if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
@@ -88,7 +100,7 @@ export const protectedProcedure = publicProcedure.use(({ ctx, type, next, signal
  * `!ctx.userId`는 "무효"가 아니라 "익명"만 뜻한다. 응답이 요청자에 따라 달라지므로
  * pub.*(공유 캐시)로 두면 안 되고 private 네임스페이스에서만 쓴다.
  */
-export const sessionProcedure = publicProcedure.use(({ ctx, next }) => {
+export const sessionProcedure = checkedProcedure.use(({ ctx, next }) => {
   if (!ctx.userId && ctx.hasCredential) throw noLiveSessionError(ctx);
   return next();
 });

@@ -25,6 +25,7 @@ import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { loginEmailIpSubject } from '#bff/platform/rate-limit/rules';
+import { type RetryWindow, retryIdempotent } from '#bff/platform/retry-idempotent';
 import type { SessionCutoffEvent } from '#bff/platform/security-events';
 import type { TrpcContext } from '#bff/trpc/context';
 import { authEntryProcedure, protectedProcedure, publicProcedure, router, sessionProcedure } from '#bff/trpc/init';
@@ -37,6 +38,7 @@ export interface AuthRouterDeps {
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
   hashEmail(email: string): string;
+  retryWindow: RetryWindow;
 }
 
 type SessionResponder = Pick<TrpcContext, 'isNativeClient' | 'setAuthCookies' | 'securityEvent'>;
@@ -46,7 +48,7 @@ function nullIfEmailTaken(error: unknown): null {
   throw error;
 }
 
-export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail }: AuthRouterDeps) {
+export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail, retryWindow }: AuthRouterDeps) {
   const tokenPairFor = async ({ userId, sessionId, token }: RefreshToken): Promise<TokenPair> => ({
     accessToken: await accessTokens.sign({ userId, sessionId }),
     refreshToken: token,
@@ -72,12 +74,12 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
   // 비밀번호 재확인 공통(T051 D) — 한도(사용자당 5회/15분) 먼저, 그다음 비밀번호 검증.
   // 한도를 먼저 세므로 틀린 시도·맞는 시도 모두 차감된다(대입 시도 상한이 정확히 5회).
   const reauthenticate = async (
-    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string) => Promise<void> },
+    ctx: { userId: string; rateLimit: (rule: 'reauthUser', subject: string, path: string, userId: string) => Promise<void> },
     password: string,
     path: string,
   ): Promise<VerifiedPassword> => {
     // A의 리미터(Redis가 있으면 Redis, 장애 시 메모리). 넘으면 Retry-After와 함께 429.
-    await ctx.rateLimit('reauthUser', ctx.userId, path);
+    await ctx.rateLimit('reauthUser', ctx.userId, path, ctx.userId);
     const verified = await users.verifyPasswordById({ userId: ctx.userId, password });
     if (!verified) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
     return verified;
@@ -167,7 +169,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     logout: publicProcedure.input(logoutRequestSchema).mutation(async ({ ctx, input }) => {
       const presented = ctx.refreshToken ?? input?.refreshToken;
       if (presented) {
-        await refreshTokens.revoke(presented);
+        await retryIdempotent(() => refreshTokens.revoke(presented), retryWindow);
       }
       ctx.clearAuthCookies();
       return { ok: true };

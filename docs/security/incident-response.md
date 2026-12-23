@@ -197,7 +197,7 @@ push해도 이 검사가 돌지 않는 경우가 있다(`[skip ci]` 같은 표�
 
 ## 2. 세션 폐기
 
-세션 = 리프레시 토큰 계열(`sessionId`)이다. 액세스 토큰은 요청마다 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
+세션 = 리프레시 토큰 계열(`sessionId`)이다. 사용자를 확인하는 요청마다 액세스 토큰의 세션 생존 여부(`isSessionLive`)를 확인하므로, 세션을 폐기하면 그 세션의 액세스 토큰도 **즉시** 401이 된다.
 비밀번호 변경은 새 비밀번호 해시와 `users.sessions_valid_after`(초 단위)를 한 UPDATE 문으로 함께 바꾼 뒤 그 사용자의 세션을 모두 폐기한다(T238). 모든 기기 로그아웃·계정 삭제와 2.1의 운영자 도구는 같은 함수(`endUserSessions`)로 `users.sessions_valid_after`를 초 단위로 갱신한 뒤 폐기한다. 저장소에서 놓친 세션(Redis 인덱스 공백 등)도 이 시각으로 거부한다.
 
 비밀번호 변경·모든 기기 로그아웃·계정 삭제는 `revoked` 메시지를 Redis pub/sub 채널 `sync`로 발행해, **모든 인스턴스**의 그 사용자 SSE(`/sync/events`) 연결을 즉시 끊는다(T052 A).
@@ -265,7 +265,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_login_succeeded` | 로그인 성공. T280부터는 답을 잃은 가입을 가입 키로 이어 간 것도 이 이름이다. 그때는 같은 `requestId`의 요청 로그에서 경로가 `auth.signup`으로 끝난다 | `ip`, `userId` |
 | `auth_signup` | 가입해 계정이 생겼다. 이어 간 가입(T280)에는 다시 나오지 않는다 | `ip`, `userId` |
 | `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. T267부터 웹은 답이 끊긴 갱신을 갱신 키로 이어 가므로 그 때문에는 나오지 않는다. 갱신 키를 보내지 않는 클라이언트(T267 전에 열어 둔 화면 포함)와 `localStorage`를 못 쓰는 창을 닫거나 새로 고친 경우, T267 전의 이미지가 섞인 배포 중에는 탈취가 아니어도 나올 수 있다 | `ip`, `userId` |
-| `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다 | `ip`, `rule`, `userId` |
+| `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다. `rule: trpcAnon`에 `userId`가 있으면 로그아웃이고, 그 값은 토큰의 서명과 만료만 본 것이라 이미 폐기된 세션의 토큰일 수 있다(T307) | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
 | `auth_sessions_revoked_by_operator` | 운영자 도구(2.1)로 한 사용자의 세션을 모두 폐기 | `userId` |

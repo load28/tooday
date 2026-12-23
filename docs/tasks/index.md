@@ -327,4 +327,5 @@
 | T304 | [로그인 화면 테스트가 열어 둔 앞 화면과 다투지 않는다](T304-tests-do-not-race-the-open-screen.md) | 높음 | ✅ 완료 |
 | T305 | [지워진 업무와 옛 값이 화면에 남지 않는다](T305-only-what-the-server-has.md) | 높음 | ✅ 완료 |
 | T306 | [읽기는 서로 기다리지 않는다](T306-reads-do-not-wait-in-line.md) | 높음 | ✅ 완료 |
+| T307 | [세션은 필요한 요청에서만 확인한다](T307-session-check-where-needed.md) | 높음 | ✅ 완료 |
 | T308 | [공통 계약의 task.ts를 주제마다 나눈다](T308-shared-contract-files.md) | 중간 | ✅ 완료 |
