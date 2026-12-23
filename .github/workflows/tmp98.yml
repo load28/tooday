@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  old-same:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh old "localhost localhost"
-  old-cross:
+      - run: bash tmp98/run2.sh check
+  mut0:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh old "app.tooday.test api.tooday.test"
-  fixed-same:
+      - run: bash tmp98/run2.sh mut 0
+  mut1:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -100,8 +100,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh fixed "localhost localhost"
-  fixed-cross:
+      - run: bash tmp98/run2.sh mut 1
+  mut2:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -131,4 +131,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp98/run.sh fixed "app.tooday.test api.tooday.test"
+      - run: bash tmp98/run2.sh mut 2

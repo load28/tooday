@@ -116,7 +116,7 @@ describe.each([
       { path: '/', arrives: '/today', accessExpired: true },
       { path: '/projects', arrives: '/projects', accessExpired: true },
     ])(
-      '$path에서 열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다 (액세스 만료: $accessExpired)',
+      '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
       async ({ path, arrives, accessExpired }) => {
         if (accessExpired) await page.deleteCookie(ACCESS_COOKIE, api);
         const screen = await openAndRead(path, '인사이트');
