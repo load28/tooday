@@ -181,6 +181,16 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).not.toHaveBeenCalled();
   });
 
+  it('버려진 뒤 장애 중에 열다 실패해도, 서버가 살아난 뒤 다시 열면 맞는 값이 보인다', async () => {
+    const { changes, open, readSummaries } = openedThenBrowsing();
+    (await open()).leave();
+    await changes['내가 끝냄']();
+    await vi.advanceTimersByTimeAsync(11 * MINUTE);
+    readSummaries.mockRejectedValueOnce(new Error('503'));
+    await expect(open()).rejects.toThrow('503');
+    expect((await open()).doneCount()).toBe(1);
+  });
+
   it('계정이 바뀌어 다시 읽기가 거절되면 보던 값을 두고 되풀이해 읽지 않는다', async () => {
     const { changes, open, readSummaries } = openedThenBrowsing();
     const screen = await open();
