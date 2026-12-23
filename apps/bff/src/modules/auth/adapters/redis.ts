@@ -93,9 +93,6 @@ if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', us
 return { 'rotated', raw, tostring(px) }
 `);
 
-/** T063: 동시 갱신 유예 기본값(ms). 같은 브라우저의 두 탭이 거의 동시에 회전해도 세션을 폐기하지 않는다. */
-export const DEFAULT_REFRESH_REUSE_GRACE_MS = 20_000;
-
 const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
 /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
@@ -126,14 +123,14 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     redis,
     idleTtlMs,
     absoluteTtlMs,
-    reuseGraceMs = 0,
+    reuseGraceMs,
     onAfterReadUserSessions,
   }: {
     redis: RedisClient;
     idleTtlMs: number;
     absoluteTtlMs: number;
-    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). 기본 0. */
-    reuseGraceMs?: number;
+    /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
+    reuseGraceMs: number;
     onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
   }) {
     this.redis = redis;

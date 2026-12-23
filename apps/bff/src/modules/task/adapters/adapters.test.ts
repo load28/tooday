@@ -634,7 +634,7 @@ const RACED_CREATES = [
         })
         .execute(),
     create: (db: RequestDatabase, name: string) =>
-      new SqlTaskStore(db).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
+      new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('tasks').select(['user_id as userId', 'title as name']).execute(),
   },
   {
@@ -646,7 +646,7 @@ const RACED_CREATES = [
         .values({ id: RACED_ID, user_id: USER_A, name: '먼저', color: 'blue', position: 'a0', sync_seq: 1 })
         .execute(),
     create: (db: RequestDatabase, name: string) =>
-      new SqlProjectStore(db).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
+      new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('projects').select(['user_id as userId', 'name']).execute(),
   },
 ];
@@ -696,11 +696,21 @@ describe.each(RACED_CREATES)('두 사용자가 같은 ID로 동시에 만들기 
   });
 });
 
+describe('사용자당 상한을 빠뜨린 저장소 (sql)', () => {
+  it('타입 오류다', async () => {
+    const db = await testDatabase();
+    // @ts-expect-error
+    expect(new SqlTaskStore(db)).toBeDefined();
+    // @ts-expect-error
+    expect(new SqlProjectStore(db)).toBeDefined();
+  });
+});
+
 describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
   it('주인에게도 다른 사용자에게도 PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const projects = new SqlProjectStore(db);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
     const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
     await projects.create(input);
     await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', input.id).execute();
@@ -720,7 +730,7 @@ describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은 
   it('같은 seq의 행들은 한 페이지에 함께 오고 limit은 seq 수로 센다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const tasks = new SqlTaskStore(db);
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
     const taskSync = new SqlTaskSyncReader(db);
     const a = await tasks.create(TASK_INPUT); // seq 1
     const b = await tasks.create(TASK_INPUT); // seq 2 → 1
@@ -740,7 +750,7 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () 
   it('listOverdue는 limit개 목록과 limit 무관 전체 개수를 한 쿼리로 읽는다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const tasks = new SqlTaskStore(db);
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
     await tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
     await tasks.create({ ...TASK_INPUT, date: '2026-07-02' });
     const queries: string[] = [];

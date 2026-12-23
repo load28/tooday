@@ -14,9 +14,9 @@ export interface SessionConfig {
   refreshAbsoluteTtlMs: number;
   /**
    * T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절).
-   * 같은 브라우저의 여러 탭·롤링 배포 뒤 재접속이 동시에 갱신해도 로그아웃되지 않게 한다. 생략하면 저장소 기본값(20초).
+   * 같은 브라우저의 여러 탭·롤링 배포 뒤 재접속이 동시에 갱신해도 로그아웃되지 않게 한다.
    */
-  refreshReuseGraceMs?: number;
+  refreshReuseGraceMs: number;
   /** sessions_valid_after 캐시 TTL(ms) — Redis·인스턴스 LRU 공통. 상한 30초(v1.1). */
   sessionCutoffCacheTtlMs: number;
   sessionCheckRetry: ReadRetryWindow;

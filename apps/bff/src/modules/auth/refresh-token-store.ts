@@ -1,6 +1,6 @@
 import type { RedisClient } from 'bun';
 import type { Kysely } from 'kysely';
-import { DEFAULT_REFRESH_REUSE_GRACE_MS, RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
 import type { ExpiredTokenCleaner, RefreshTokenStore } from '#bff/modules/auth/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
@@ -25,7 +25,7 @@ export interface CreateRefreshTokenStoreDeps {
   idleTtlMs: number;
   absoluteTtlMs: number;
   /** T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 세션을 폐기하지 않는다. */
-  reuseGraceMs?: number;
+  reuseGraceMs: number;
 }
 
 /**
@@ -37,7 +37,7 @@ export function createRefreshTokenStore({
   db,
   idleTtlMs,
   absoluteTtlMs,
-  reuseGraceMs = DEFAULT_REFRESH_REUSE_GRACE_MS,
+  reuseGraceMs,
 }: CreateRefreshTokenStoreDeps): RefreshTokenStoreBundle {
   if (redis) {
     return {

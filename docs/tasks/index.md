@@ -318,3 +318,4 @@
 | T295 | [BFF 테스트가 로그를 적는 로거를 하나로 모은다](T295-one-recording-logger.md) | 중간 | ✅ 완료 |
 | T296 | [다른 계정의 것이라고 밝힌 요청을 거절한다](T296-reject-other-account.md) | 높음 | ✅ 완료 |
 | T297 | [열린 탭은 자기 계정을 밝히고, 거절되면 새로 연다](T297-state-the-account.md) | 높음 | ✅ 완료 |
+| T299 | [조립할 때 빠뜨린 설정은 타입 검사가 막는다](T299-required-composition-args.md) | 중간 | ✅ 완료 |
