@@ -1,0 +1,29 @@
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index 6708014..bee11eb 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -81,6 +81,12 @@ describe.each([
+     return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
+   }
+ 
++  async function expireAccess() {
++    await page.open('about:blank');
++    await page.deleteCookie(ACCESS_COOKIE, api);
++    expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
++  }
++
+   beforeAll(async () => {
+     const ports = freePorts();
+     web = `http://${webHost}:${ports.web}`;
+@@ -137,10 +143,7 @@ describe.each([
+     ])(
+       '열던 화면에 남고, 그사이 로그인 화면이 비치지 않는다: $path (액세스 만료: $accessExpired)',
+       async ({ path, arrives, accessExpired }) => {
+-        if (accessExpired) {
+-          await page.deleteCookie(ACCESS_COOKIE, api);
+-          expect(await page.cookieNames(api)).toEqual([REFRESH_COOKIE]);
+-        }
++        if (accessExpired) await expireAccess();
+         const screen = await openAndRead(path, '인사이트');
+         expect(screen).toMatchObject({ path: arrives, errors: [] });
+         expect(screen.seen.join()).not.toContain('가입하기');

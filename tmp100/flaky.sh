@@ -1,0 +1,2 @@
+T=scripts/signed-in-screens.test.ts
+one() { redis-cli -u "$REDIS_TEST_URL" flushall >/dev/null 2>&1 || (exec 3<>/dev/tcp/localhost/6379; printf 'FLUSHALL\r\n' >&3; head -c 5 <&3 >/dev/null); bun test ./$T > /tmp/o 2>&1; echo "## $1 exit $? $(grep -E '^ *[0-9]+ (pass|fail)' /tmp/o | tr -d '\n')"; grep '^(fail)' /tmp/o | sort -u | cut -c1-230; grep -E '^(error|Error):' /tmp/o | cut -c1-260 | sort | uniq -c; }

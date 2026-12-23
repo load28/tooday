@@ -21,6 +21,7 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
+flaky) shift; . tmp100/flaky.sh; [ "$1" = blank ] && git apply tmp100/F.diff; [ "$2 $3" = '1 0' ] || python3 tmp100/slow.py $2 $3; for i in $(seq $4); do one "$1 cpu$2 latency$3 #$i"; done ;;
 prmut2) ap PR2; python3 tmp100/mut.py B ;;
 all4) ap PR T301 T303; git apply --3way --index tmp100/PR2.diff; git status --short | grep -E '^(U|A)A?U? '; checks; web; scripts/ci/bff-test-no-skip.sh 2>&1 | grep -E '^\(fail\)|bff: |error:|^ *[0-9]+ (pass|fail)' ;;
 prrec) ap PR; probe recover ;;
