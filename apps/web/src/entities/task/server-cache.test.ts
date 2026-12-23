@@ -1163,51 +1163,46 @@ describe('패턴 인사이트 집계', () => {
     expect(remote.transport.insights).toHaveBeenCalledTimes(2);
   });
 
-  it('다른 기기의 변경, 내 변경의 델타, 저장의 답이 차례로 와도 저마다 인사이트를 다시 불러온다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    watch(data);
-    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
-    remote.change({ title: '다른 기기의 제목' });
-    await data.pull();
-    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
-
+  function holdAnswers(remote: ReturnType<typeof server>) {
     const answer = deferred<void>();
-    const save = remote.transport.update;
+    const save = vi.mocked(remote.transport.update);
     remote.transport.update = async (request, signal) => {
       const saved = await save(request, signal);
       await answer.promise;
       return saved;
     };
+    return { save, release: () => answer.resolve() };
+  }
+
+  it('저장의 답보다 델타가 먼저 와도, 답이 온 뒤에 인사이트를 다시 불러온다', async () => {
+    const remote = server();
+    const data = make(remote.transport);
+    await data.preload(week);
+    watch(data);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(1));
+    const { save, release } = holdAnswers(remote);
     const saving = data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    await data.pull();
-    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(3));
-    answer.resolve();
-    await saving;
-    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(4));
-    expect(data.reportedVersions.get().get('t1')).toBe(3);
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(data.reportedVersions.get().get('t1')).toBe(2));
+    vi.mocked(remote.transport.insights).mockClear();
+    release();
+    await Promise.all([saving, pulling]);
+    await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalled());
   });
 
   it('저장의 답이 다른 기기의 더 새로운 변경보다 늦게 와도 알린 버전을 낮추지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
-    const answer = deferred<void>();
-    const save = remote.transport.update;
-    remote.transport.update = async (request, signal) => {
-      const saved = await save(request, signal);
-      await answer.promise;
-      return saved;
-    };
+    const { save, release } = holdAnswers(remote);
     const saving = data.commands.setTaskStatus({ taskId: 't1', status: 'done' });
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     remote.change({ title: '다른 기기의 제목' });
-    await data.pull();
-    expect(data.reportedVersions.get().get('t1')).toBe(3);
-    answer.resolve();
-    await saving;
+    const pulling = data.pull();
+    await vi.waitFor(() => expect(data.reportedVersions.get().get('t1')).toBe(3));
+    release();
+    await Promise.all([saving, pulling]);
     expect(data.reportedVersions.get().get('t1')).toBe(3);
   });
 

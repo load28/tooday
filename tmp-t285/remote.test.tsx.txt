@@ -31,6 +31,7 @@ for (const kind of ['cursor expired after other device completed it', 'other dev
       if (patches.length === 1 && kind.startsWith('my')) throw new Error('502');
       return { task: row };
     };
+    transport.snapshot = async () => ({ tasks: [], projects: [{ id: 'p1', name: '앱', color: 'blue' }], cursor: row.version > 1 ? 2 : 1 });
     let expired = kind.startsWith('cursor');
     transport.changes = async ({ cursor }): Promise<SyncChangesResponse> => { if (expired) { expired = false; throw new SyncCursorExpiredError(); } return ({ tasks: row.version > 1 && cursor < 2 ? [{ ...row, syncSeq: 2, deleted: false }] : [], projects: [], cursor: row.version > 1 ? 2 : 1, hasMore: false }); };
     transport.insights = async (input) => {
