@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  window:
+  small:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -19,4 +19,24 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && bun run test src/entities/task/rv-window src/entities/task/rv-render 2>&1 | cut -c1-3000 | grep -a -A8 'WINDOW\|RENDER\|Tests \|rror' | head -150
+      - run: cd apps/web && DEPTH=1 WALK_MS=8000 bun run test src/entities/task/rv-walk 2>&1 | cut -c1-9000 | grep -a 'EXHAUSTIVE\|WALK\|FIRST\|Tests \|rror' | head -40
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile > /dev/null
+      - run: |
+          cd apps/web/src/entities/task && rm rv-* server-cache-old.ts
+          python3 -c "
+          p='change-feed.test.ts'; s=open(p).read(); a='canPull: () => open,'; assert s.count(a)==1
+          open(p,'w').write(s.replace(a,'canPull: () => open && readPage.mock.calls.length < 100,'))"
+          cd ../../..
+          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | tail -8
+          sed -i '/^      pullAgain = false;$/d' src/entities/task/change-feed.ts && git diff --stat
+          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | grep -a 'FAIL\|AssertionError\|Tests \|heap' | head -30 || true
