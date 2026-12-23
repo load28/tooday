@@ -1,22 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { authResponseSchema, CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 import * as v from 'valibot';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
-import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import { serializeAuthCookieRemovals } from '#bff/modules/auth/cookies';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import type { UserReader } from '#bff/modules/user/ports';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import type { Logger } from '#bff/platform/logging';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
-import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { silentLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
 import { INTERNAL_ERROR_PUBLIC_MESSAGE } from '#bff/trpc/error-formatter';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
@@ -24,8 +15,6 @@ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
 const WEB_ORIGIN = 'http://localhost:3000';
 const EVIL_ORIGIN = 'https://evil.example';
-
-const silentLogger: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 function setup({
   config: overrides = {},
@@ -37,27 +26,8 @@ function setup({
   logger?: Logger;
 } = {}) {
   const config = testConfig({ allowedOrigins: [WEB_ORIGIN], bodyLimitBytes: 100 * 1024, ...overrides });
-  const users = new InMemoryUserStore();
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
-  const limiter = new MemoryRateLimiter();
-  const app = createApp({
-    config,
-    users,
-    userReader: userReader ?? users,
-    refreshTokens: new InMemoryRefreshTokenStore({
-      idleTtlMs: config.refreshIdleTtlMs,
-      absoluteTtlMs: config.refreshAbsoluteTtlMs,
-    }),
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-    sync: new InMemorySyncBroker(),
-    rateLimiters: { memory: limiter, open: limiter },
-    logger,
-  });
+  const stores = memoryStores(config);
+  const app = testApp({ config, ...stores, userReader: userReader ?? stores.userReader, logger });
   return { app, config };
 }
 

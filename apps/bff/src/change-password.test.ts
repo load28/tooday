@@ -1,26 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
-import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher } from '#bff/modules/auth/password';
 import { CachedSessionCutoffUserStore, RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
-import {
-  InMemoryProjectStore,
-  InMemorySyncCounter,
-  InMemoryTaskStore,
-  InMemoryTaskSyncReader,
-} from '#bff/modules/task/adapters/memory';
 import { SqlTaskStore } from '#bff/modules/task/adapters/sql';
 import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import { loadConfig } from '#bff/platform/config';
 import { storedAuditEvents, testDatabase, withFailingUserUpdate } from '#bff/platform/db/testing';
 import type { Logger } from '#bff/platform/logging';
-import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { memoryStores, testApp } from '#bff/testing';
 
 const config = loadConfig({ NODE_ENV: 'test' });
 const EMAIL = 'change-password@tooday.app';
@@ -40,9 +32,7 @@ async function cluster() {
   const broker = new InMemorySyncBroker();
   const sseClosures: string[] = [];
   broker.onSessionsRevoked((userId) => void sseClosures.push(userId));
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const { tasks, projects, taskSync } = memoryStores(config);
 
   const exposed: string[] = [];
 
@@ -59,22 +49,19 @@ async function cluster() {
       idleTtlMs: config.refreshIdleTtlMs,
       absoluteTtlMs: config.refreshAbsoluteTtlMs,
     });
-    const limiter = new MemoryRateLimiter();
     const hasher: PasswordHasher = { ...unboundedPasswordHasher };
     const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, hasher), cutoffCache, { logger, writeRetryDelaysMs: [] });
-    const app = createApp({
+    const app = testApp({
       config,
       users,
       userReader: new SqlUserReader(db),
       refreshTokens,
-      accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
       tasks,
       projects,
-      taskSync: new InMemoryTaskSyncReader(tasks, projects),
+      taskSync,
       sync: broker,
       revocations: broker,
       logger,
-      rateLimiters: { memory: limiter, open: limiter },
     });
     const post = async (procedure: string, input: unknown, accessToken?: string) => {
       const res = await app.request(`${TRPC_ENDPOINT}/${procedure}`, {
