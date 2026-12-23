@@ -105,6 +105,17 @@ async function signedInTab(open: () => Promise<Page>, w: World, p: Person, path:
   return { other, tab };
 }
 
+async function together(open: () => Promise<Page>, w: World, additions: number) {
+  const [a, b] = [await person('first'), await person('second')]; for (let i = 0; i < 11; i++) await a.addTask(`앞업무${i}`);
+  const { other, tab } = await signedInTab(open, w, a, '/projects', '프로젝트'); await go(tab, '/insights'); await until(tab, '인사이트', has('밀린 일')); await Bun.sleep(700);
+  await login(other, w, b); w.calls.length = 0; w.docs.length = 0; w.state.docDelayMs = 3000; const from = Date.now();
+  const phone = (async () => { for (let i = 0; i < additions; i++) { await a.addTask(`휴대폰${i}`); await Bun.sleep(500); } })();
+  void tab.evaluate(`{ window.kept = []; setInterval(() => { const text = document.body.innerText.replace(/\\s+/g, ' ').slice(0, 90); if (window.kept.at(-1) !== text) { window.kept.push(text); sessionStorage.setItem('kept', JSON.stringify(window.kept)); } }, 50); }`);
+  await go(tab, '/projects'); await Bun.sleep(150); await go(tab, '/insights');
+  const took = await until(tab, '새 문서', 'window.mark !== 1', 60_000).then(() => Date.now() - from, () => '안 열림'); await phone; w.state.docDelayMs = 0; await Bun.sleep(5000);
+  return { ms: took, 문서: docsOf(w, from), 거절: tally(w.calls.filter((c) => c.status === 409)), 여는동안보인화면: await tab.evaluate(`JSON.parse(sessionStorage.getItem('kept') ?? 'null')`), 화면: await screen(tab, 60) };
+}
+
 const scenes: Record<string, Scene> = {
   async 둘러보기(open, w) {
     const a = await person('first'); const project = await a.addProject('첫프로젝트'); const t = await a.addTask('첫업무', project.id);
@@ -158,14 +169,8 @@ const scenes: Record<string, Scene> = {
     const took = await until(tab, '새 문서', 'window.mark !== 1', 60_000).then(() => Date.now() - from, () => '60초 안에 열리지 않음'); await Bun.sleep(4000);
     return { SSE수명: process.env.SSE_LIFE ?? '기본', ms: took, 문서: docsOf(w, from), 뒤탭그대로: await same(loginTab), 앞업무보임: await tab.evaluate(has('앞업무')) };
   },
-  async 한꺼번에(open, w) {
-    const [a, b] = [await person('first'), await person('second')]; for (let i = 0; i < 11; i++) await a.addTask(`앞업무${i}`);
-    const { other, tab } = await signedInTab(open, w, a, '/projects', '프로젝트'); await go(tab, '/insights'); await until(tab, '인사이트', has('진단')); await Bun.sleep(700);
-    await login(other, w, b); w.calls.length = 0; w.docs.length = 0; w.state.docDelayMs = 3000; const from = Date.now();
-    const phone = (async () => { for (let i = 0; i < 12; i++) { await a.addTask(`휴대폰${i}`); await Bun.sleep(500); } })();
-    const took = await until(tab, '새 문서', 'window.mark !== 1', 60_000).then(() => Date.now() - from, () => '안 열림'); await phone; w.state.docDelayMs = 0; await Bun.sleep(5000);
-    return { 'ms': took, 문서: docsOf(w, from), 거절: tally(w.calls.filter((c) => c.status === 409)), 화면: await screen(tab, 60) };
-  },
+  async 한꺼번에(open, w) { return together(open, w, 1); },
+  async 신호가이어짐(open, w) { return together(open, w, 12); },
   async 여는중또바뀜(open, w) {
     const [a, b, c] = [await person('first'), await person('second'), await person('third')]; await c.addTask('셋째업무');
     const { other, tab } = await signedInTab(open, w, a, '/tasks/new', '새 태스크'); await tab.type('title', '앞사람 글');
