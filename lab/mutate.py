@@ -25,7 +25,7 @@ MUT=[
 ('라우터: 읽기 실패를 401로 바꾸기',U,"await renewSession({","await ((deps: Parameters<typeof renewSession>[0]) => renewSession(deps).catch(() => null))({"),
 ('라우터: 거절해도 쿠키를 지우지 않기',U,"      if (!session) {\n        ctx.clearAuthCookies();\n        throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);\n      }\n      const tokens = await tokenPairFor(session);\n      ctx.setAuthCookies(tokens);\n      return ctx.isNativeClient ? { ok: true, ...tokens }","      if (!session) {\n        throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);\n      }\n      const tokens = await tokenPairFor(session);\n      ctx.setAuthCookies(tokens);\n      return ctx.isNativeClient ? { ok: true, ...tokens }"),
 ]
-CMD='cd apps/bff && bun test src/modules/auth src/app.test.ts src/change-password.test.ts src/auth-abuse.test.ts src/revoke-user-sessions.test.ts'
+CMD='cd apps/bff && bun test src/app.test.ts src/modules/auth/renew-session.test.ts'
 def run(label):
     r=subprocess.run(CMD,shell=True,capture_output=True,text=True)
     out=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
@@ -43,6 +43,6 @@ if code: print(out[-6000:]); sys.exit(1)
 if shard==0:
     subprocess.run(f'git show origin/main:{U} > {U}',shell=True,check=True); run('main의 라우터(옛 코드)'); subprocess.run(['git','checkout',U],check=True)
 for i,(n,f,a,b) in enumerate(MUT):
-    if i%of!=shard: continue
+    if not n.startswith('라우터'): continue
     s=open(f).read(); assert s.count(a)==1
     open(f,'w').write(s.replace(a,b)); run(n); open(f,'w').write(s)
