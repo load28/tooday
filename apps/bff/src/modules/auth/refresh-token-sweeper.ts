@@ -10,8 +10,8 @@ export interface StartRefreshTokenSweepOptions {
   logger: Logger;
   intervalMs?: number;
   limits?: BatchLimits;
-  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. 기본은 그대로 실행. */
-  runJob?: JobRunner;
+  /** T059: 실행 래퍼 — 배포 환경은 DB advisory lock으로 한 Pod에서만 돌린다. */
+  runJob: JobRunner;
 }
 
 /**
