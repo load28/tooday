@@ -202,7 +202,7 @@ describe('인사이트 진단의 params', () => {
     ['1을 넘는 비율', 'weakTime', { ...weakTime, rate: 1.2 }],
     ['0보다 작은 비율', 'weakTime', { ...weakTime, rate: -0.2 }],
     ['모르는 종류', 'other', weakTime],
-  ])('%s는 거부한다', (_name, kind, params) => {
+  ])('거부한다: %s', (_name, kind, params) => {
     expect(ok(insightSchema, diagnosis(kind, params))).toBe(false);
   });
 });
