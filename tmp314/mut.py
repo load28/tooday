@@ -30,10 +30,16 @@ mine=[
 ('쓰기의 거절만 알림',[(T,"if (isAccountChanged(error)) accountChanged","if (op.type === 'mutation' && isAccountChanged(error)) accountChanged")]),
 ('알린 뒤 앞 계정으로 남김(기억을 안 바꿈)',[(A,"      if (userId && user && userId !== user.id) transport.accountChanged();","      if (userId && user && userId !== user.id) {\n        transport.accountChanged();\n        return [{ id: 'current', user }];\n      }")]),
 ]
+P=W+'app/reopen-page.ts'
 again=[
 ('SSE: 갱신 뒤 다시 붙을 때만 계정을 안 밝힘(주소에서 뺌)',[(E,"  const connect = () => {\n    source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId)","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n    const url = accountUrl(SYNC_EVENTS_PATH, userId);\n    source = new EventSource(opened > 1 ? (url.split('?')[0] ?? url) : url")]),
 ('SSE: 갱신 뒤 다시 붙을 때만 쿠키를 안 실음',[(E,"  const connect = () => {\n","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n"),(E,"{ withCredentials: true }","{ withCredentials: opened === 1 }")]),
 ('SSE: 갱신 뒤 다시 붙으면 계정 신호를 듣지 않음',[(E,"  const connect = () => {\n","  let opened = 0;\n  const connect = () => {\n    opened += 1;\n"),(E,"      source.close();\n      onAccountChanged();","      source.close();\n      if (opened === 1) onAccountChanged();")]),
+('캐시 세션: 사용자가 바뀌어도 앞 전송을 씀',[x for x in mine if x[0].startswith('캐시 세션')][0][1]),
+('라우터: 업무 전송이 첫 사용자를 붙듦',[x for x in mine if x[0].startswith('라우터: 업무 전송')][0][1]),
+('쓰기의 거절만 알림',[(T,"if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged","if (op.type === 'mutation' && hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged")]),
+('주소를 기록에 남김',[(P,"location.replace(","location.assign(")]),
+('SSE: 갱신을 기다렸다 붙을 때만 계정을 안 밝힘',[(E,"        refreshedOnce = false;\n        connect();","        refreshedOnce = false;\n        userId = '';\n        connect();")]),
 ]
 k,n=int(sys.argv[1]),int(sys.argv[2]); M=again[k::n]
 def run():
