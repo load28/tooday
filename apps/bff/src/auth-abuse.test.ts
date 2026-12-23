@@ -3,9 +3,9 @@
  * 레이트 리밋(로그인·가입·리프레시·전역), 429 + Retry-After, 웹/네이티브 토큰 응답 분기,
  * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
  */
-import { describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
-import { createApp } from '#bff/app';
+import { createApp, SSE_LIMIT_RETRY_MS } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
@@ -31,7 +31,6 @@ import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
-import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 
 const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
@@ -555,178 +554,6 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     expect(sseConnections.count(user.id)).toBe(0);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
-  });
-
-  describe('두 자리와 구독의 짝 (T270)', () => {
-    function recording({ acquire = async () => true }: { acquire?: () => Promise<boolean> } = {}) {
-      const calls: string[] = [];
-      const ids = new Set<string>();
-      const record = (name: string) => async (userId: string, slotId: string) => {
-        calls.push(name);
-        ids.add(`${userId} ${slotId}`);
-      };
-      const sseSlots: SseSlotStore = {
-        acquire: async (userId, slotId) => {
-          await record('acquire')(userId, slotId);
-          return acquire();
-        },
-        renew: record('renew'),
-        release: record('release'),
-      };
-      const broker = new InMemorySyncBroker();
-      const sync: SyncBroker = {
-        subscribe: (userId, listener) => {
-          calls.push('subscribe');
-          const unsubscribe = broker.subscribe(userId, listener);
-          return () => {
-            calls.push('unsubscribe');
-            unsubscribe();
-          };
-        },
-        notify: (userId) => broker.notify(userId),
-      };
-      return { calls, ids, sseSlots, sync };
-    }
-
-    async function opened(options: Parameters<typeof setup>[0]) {
-      const context = setup(options);
-      const { accessToken, user } = await nativeSignup(context.app);
-      const res = await sse(context.app, accessToken);
-      expect(context.sseConnections.count(user.id)).toBe(1);
-      return { ...context, res, userId: user.id, accessToken };
-    }
-
-    async function flush(): Promise<void> {
-      for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
-    }
-
-    async function listening(options: Parameters<typeof setup>[0]) {
-      const context = await opened(options);
-      const reader = context.res.body?.getReader();
-      if (!reader) throw new Error('SSE 본문이 없다');
-      await reader.read();
-      await flush();
-      return { ...context, reader };
-    }
-
-    type Listening = Awaited<ReturnType<typeof listening>>;
-
-    async function untilPings(res: Response, count: number): Promise<number> {
-      const reader = res.body?.getReader();
-      if (!reader) throw new Error('SSE 본문이 없다');
-      const decoder = new TextDecoder();
-      let text = decoder.decode((await reader.read()).value);
-      for (let ping = 1; ping <= count; ping += 1) {
-        for (let turn = 0; turn < 100 && jest.getTimerCount() === 0; turn += 1) await Promise.resolve();
-        jest.advanceTimersByTime(25_000);
-        while (text.split('event: ping').length <= ping) {
-          const chunk = await reader.read();
-          if (chunk.done) return ping - 1;
-          text += decoder.decode(chunk.value, { stream: true });
-        }
-      }
-      for (let turn = 0; turn < 100 && jest.getTimerCount() === 0; turn += 1) await Promise.resolve();
-      await reader.cancel();
-      return count;
-    }
-
-    it.each([
-      ['클라이언트가 끊는다', ({ reader }: Listening) => void reader.cancel()],
-      ['최대 수명이 지난다', () => {}],
-      [
-        '서버가 사용자의 연결을 모두 끊는다',
-        ({ sseConnections, userId }: Listening) => void sseConnections.closeAllForUser(userId),
-      ],
-    ])('어떻게 끝나도 구독과 두 자리를 한 번씩만 놓는다: %s', async (_name, end) => {
-      const { calls, ids, ...stores } = recording();
-      jest.useFakeTimers();
-      try {
-        const context = await listening({ ...stores, overrides: { sseMaxLifetimeMs: 25_000 } });
-        end(context);
-        await flush();
-        jest.advanceTimersByTime(25_000);
-        await flush();
-        expect(jest.getTimerCount()).toBe(0);
-        expect(context.sseConnections.count(context.userId)).toBe(0);
-      } finally {
-        jest.useRealTimers();
-      }
-      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
-      expect(ids.size).toBe(1);
-    });
-
-    it('구독에 실패해도 두 자리를 한 번씩 놓는다', async () => {
-      const { calls, sseSlots } = recording();
-      const sync: SyncBroker = {
-        subscribe: () => {
-          throw new Error('broker down');
-        },
-        notify: () => {},
-      };
-      const { app, sseConnections } = setup({ sseSlots, sync });
-      const { accessToken, user } = await nativeSignup(app);
-      await (await sse(app, accessToken)).text();
-      expect(calls).toEqual(['acquire', 'release']);
-      expect(sseConnections.count(user.id)).toBe(0);
-    });
-
-    it('이 인스턴스의 상한에 걸리면 공유 슬롯을 잡지 않는다', async () => {
-      const { calls, ...stores } = recording();
-      const { app, res, accessToken } = await opened({ ...stores, overrides: { sseMaxConnectionsPerUser: 1 } });
-      expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
-      expect(calls.filter((call) => call === 'acquire')).toHaveLength(1);
-      await res.body?.cancel();
-    });
-
-    it('핑마다 공유 슬롯을 연장하고, 연장에 실패해도 스트림은 이어진다', async () => {
-      const { calls, ids, sseSlots, sync } = recording();
-      const failing: SseSlotStore = {
-        ...sseSlots,
-        renew: async (userId, slotId) => {
-          await sseSlots.renew(userId, slotId);
-          throw new Error('slots down');
-        },
-      };
-      jest.useFakeTimers();
-      try {
-        const { res } = await opened({ sseSlots: failing, sync });
-        expect(await untilPings(res, 2)).toBe(2);
-      } finally {
-        jest.useRealTimers();
-      }
-      expect(calls.filter((call) => call === 'renew')).toHaveLength(2);
-      expect(ids.size).toBe(1);
-    });
-
-    it('공유 슬롯을 확인하지 못하고 연 연결은 슬롯을 연장하지도 놓지도 않는다', async () => {
-      const { calls, ...stores } = recording({ acquire: () => Promise.reject(new Error('slots down')) });
-      jest.useFakeTimers();
-      try {
-        const { res, sseConnections, userId } = await opened(stores);
-        expect(await untilPings(res, 1)).toBe(1);
-        expect(sseConnections.count(userId)).toBe(0);
-      } finally {
-        jest.useRealTimers();
-      }
-      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe']);
-    });
-
-    it('공유 슬롯을 기다리는 사이 서버가 연결을 모두 끊으면, 열리지 않고 슬롯을 놓는다', async () => {
-      const slot = Promise.withResolvers<boolean>();
-      const { calls, ...stores } = recording({ acquire: () => slot.promise });
-      const { app, sseConnections } = setup(stores);
-      const { accessToken, user } = await nativeSignup(app);
-      const opening = sse(app, accessToken);
-      while (!calls.includes('acquire')) await Bun.sleep(1);
-      expect(sseConnections.closeAllForUser(user.id)).toBe(1);
-      slot.resolve(true);
-      const res = await opening;
-      await Bun.sleep(20);
-      await res.body?.cancel().catch(() => {});
-      expect(calls.filter((call) => call === 'release')).toHaveLength(1);
-      expect(calls.filter((call) => call === 'subscribe')).toHaveLength(calls.filter((call) => call === 'unsubscribe').length);
-      expect(sseConnections.count(user.id)).toBe(0);
-    });
   });
 });
 

@@ -18,11 +18,11 @@ const sha256Of = (content: string): string => createHash('sha256').update(conten
 const registry = join(workDir, 'registry.ts');
 writeFileSync(registry, 'globalThis.fetch = async (url, { headers }) => new Response(url + " " + headers.Accept);\n');
 const limited = join(workDir, 'limited.ts');
-writeFileSync(limited, 'Bun.sleep = async () => {}; globalThis.fetch = async () => new Response("", { status: 429 });\n');
+writeFileSync(limited, 'globalThis.fetch = async () => new Response("", { status: 429 });\n');
 const cutOff = join(workDir, 'cut-off.ts');
 writeFileSync(
   cutOff,
-  'Bun.sleep = async () => {}; globalThis.fetch = async () => new Response(new ReadableStream({ start: (body) => body.error(new Error("cut off")) }));\n',
+  'globalThis.fetch = async () => new Response(new ReadableStream({ start: (body) => body.error(new Error("cut off")) }));\n',
 );
 const otherFormat = '<html></html>';
 const page = join(workDir, 'page.ts');

@@ -8,14 +8,19 @@ import type {
   RefreshTokenStore,
   ReplacedPassword,
   ReplacePasswordInput,
-  RotateHooks,
+  RotateOptions,
   SessionCutoff,
   SetSessionsValidAfterInput,
   UserStore,
   VerifiedCredentials,
   VerifiedPassword,
 } from '#bff/modules/auth/ports';
-import { isRefreshTokenExpired, newSessionRefreshToken, rotatedRefreshToken } from '#bff/modules/auth/refresh-token';
+import {
+  generateRefreshToken,
+  isRefreshTokenExpired,
+  newSessionRefreshToken,
+  rotatedRefreshToken,
+} from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
 import type { AuditEvent } from '#bff/platform/db/audit';
 import { normalizeEmail } from '#bff/platform/email';
@@ -137,6 +142,7 @@ export class InMemoryUserStore implements UserStore {
 
 interface TokenRecord extends RefreshToken {
   supersededAt: number | null;
+  successor: { token: string; refreshKey: string } | null;
 }
 
 export class InMemoryRefreshTokenStore implements RefreshTokenStore {
@@ -163,25 +169,29 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       idleTtlMs: this.idleTtlMs,
       absoluteTtlMs: this.absoluteTtlMs,
     });
-    this.tokens.set(token.token, { ...token, supersededAt: null });
+    this.tokens.set(token.token, { ...token, supersededAt: null, successor: null });
     return token;
   }
 
-  async findUnrotatedUserId(token: string): Promise<string | null> {
+  async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
     const stored = this.tokens.get(token);
-    return stored && stored.supersededAt === null ? stored.userId : null;
+    if (!stored) return null;
+    return stored.supersededAt === null || this.successorOf(stored, refreshKey) ? stored.userId : null;
   }
 
-  async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
+  async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const now = Date.now();
     const current = this.tokens.get(token);
     if (!current) return null;
 
-    // 이미 회전된(supersede된) 토큰의 재제시. 유예 안이면 회전만 거절(T063), 지나면 탈취 신호 → 세션 전체 무효화.
+    // 이미 회전된(supersede된) 토큰의 재제시. 같은 갱신 키의 재시도면 그때의 새 토큰을 다시 준다.
+    // 그 밖에는 유예 안이면 회전만 거절(T063), 지나면 탈취 신호 → 세션 전체 무효화.
     if (current.supersededAt !== null) {
+      const successor = this.successorOf(current, refreshKey);
+      if (successor && successor.supersededAt === null && !isRefreshTokenExpired(successor, now)) return successor;
       if (now - current.supersededAt < this.reuseGraceMs) return null;
       this.revokeSession(current.sessionId);
-      hooks?.onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
+      onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;
     }
     if (isRefreshTokenExpired(current, now)) {
@@ -190,9 +200,10 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     }
 
     // 옛 토큰은 supersede 마킹만(재사용 탐지용, 만료 시 스윕이 청소), 새 토큰은 같은 세션으로.
+    const next = rotatedRefreshToken({ token: generateRefreshToken(), previous: current, now, idleTtlMs: this.idleTtlMs });
     current.supersededAt = now;
-    const next = rotatedRefreshToken({ previous: current, now, idleTtlMs: this.idleTtlMs });
-    this.tokens.set(next.token, { ...next, supersededAt: null });
+    current.successor = refreshKey === undefined ? null : { token: next.token, refreshKey };
+    this.tokens.set(next.token, { ...next, supersededAt: null, successor: null });
     return next;
   }
 
@@ -230,6 +241,10 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       }
     }
     return deleted;
+  }
+
+  private successorOf({ successor }: TokenRecord, refreshKey: string | undefined): TokenRecord | undefined {
+    return successor && successor.refreshKey === refreshKey ? this.tokens.get(successor.token) : undefined;
   }
 
   private revokeSession(sessionId: string): void {

@@ -61,6 +61,7 @@ describe('라우터 전체의 글자 칸 (T247)', () => {
       'auth.signup.password',
       'auth.login.password',
       'auth.refresh.refreshToken',
+      'auth.refresh.refreshKey',
       'auth.logout.refreshToken',
       'auth.changePassword.currentPassword',
       'auth.changePassword.newPassword',

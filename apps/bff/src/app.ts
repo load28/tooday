@@ -1,12 +1,14 @@
 import { trpcServer } from '@hono/trpc-server';
-import { SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { requireAuth } from '#bff/modules/auth/middleware';
 import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
 import type { UserReader } from '#bff/modules/user/ports';
+import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import { ConnectionLimiter, type SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { errorResponse } from '#bff/platform/http';
@@ -15,10 +17,9 @@ import type { Logger } from '#bff/platform/logging';
 import { createLogger, createRequestLogger, errorMessage } from '#bff/platform/logging';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import type { Readiness } from '#bff/platform/readiness';
-import { createEmailHasher } from '#bff/platform/security-events';
+import { createEmailHasher, logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
-import { createSyncEventsHandler } from '#bff/sync-events';
 import { createContextFactory } from '#bff/trpc/context';
 import { bffResponseMeta } from '#bff/trpc/response-meta';
 import { createAppRouter } from '#bff/trpc/router';
@@ -48,6 +49,13 @@ export interface AppDeps {
   /** T056: `/ready` 판단. 없으면 항상 준비됨(테스트). */
   readiness?: Readiness;
 }
+
+/** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
+export const SSE_LIMIT_RETRY_MS = 30_000;
+const SSE_PING_INTERVAL_MS = 25_000;
+const SSE_RECONNECT_MIN_MS = 1000;
+const SSE_RECONNECT_SPREAD_MS = 4000;
+const SSE_LIFETIME_JITTER_RATIO = 0.1;
 
 export function createApp(deps: AppDeps) {
   const log = deps.logger ?? createLogger(deps.config.logFormat);
@@ -118,6 +126,8 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  // 동기화 신호 채널 — "네 데이터 바뀜"만 흘린다. 클라이언트는 신호를 받으면
+  // 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
   app.get(
     SYNC_EVENTS_PATH,
     requireAuth({
@@ -126,13 +136,94 @@ export function createApp(deps: AppDeps) {
       users: deps.users,
       cookieName: deps.config.accessCookieName,
     }),
-    createSyncEventsHandler({
-      config: deps.config,
-      sync: deps.sync,
-      connections: sseConnections,
-      slots: deps.sseSlots,
-      logger: log,
-    }),
+    async (c) => {
+      const { userId, isSessionStillLive } = c.get('auth');
+      const deferOverLimit = (scope: 'instance' | 'global') => {
+        logSecurityEvent(log, 'rate_limited', {
+          ip: getClientIp(c, deps.config),
+          requestId: requestIdOf(c),
+          userId,
+          rule: 'sseConnections',
+          path: SYNC_EVENTS_PATH,
+          scope,
+        });
+        return streamSSE(c, async (stream) => {
+          await stream.write(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+        });
+      };
+      // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
+      const lease = sseConnections.tryAcquire(userId);
+      if (!lease) return deferOverLimit('instance');
+      // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
+      const slots = deps.sseSlots;
+      const slotId = crypto.randomUUID();
+      let holdsSlot = false;
+      if (slots) {
+        try {
+          holdsSlot = await slots.acquire(userId, slotId, deps.config.sseMaxConnectionsPerUser);
+          if (!holdsSlot) {
+            lease.release();
+            return deferOverLimit('global');
+          }
+        } catch (error) {
+          log.warn('sse_slot_backend_error', { message: errorMessage(error) });
+        }
+      }
+      const releaseSlot = () => {
+        if (!holdsSlot || !slots) return;
+        holdsSlot = false;
+        slots.release(userId, slotId).catch(() => {
+          // 임대는 만료로 회수된다
+        });
+      };
+      // T051 v1.2: 연결 최대 수명(기본 15분 = 액세스 토큰 수명) 뒤 서버가 닫는다 — 액세스 토큰이 만료된
+      // 스트림이 계속 열려 있지 않게(폐기된 세션은 핑마다 하는 세션 확인이 먼저 닫는다). 클라이언트는 재접속하며 인증을 다시 거친다(만료면 401 → refresh).
+      const maxLifetimeMs = deps.config.sseMaxLifetimeMs;
+      const lifetimeMs = maxLifetimeMs - Math.floor(Math.random() * maxLifetimeMs * SSE_LIFETIME_JITTER_RATIO);
+      return streamSSE(c, async (stream) => {
+        lease.onClose(() => stream.abort());
+        let stopListening: (() => void) | null = null;
+        // 구독 해제도 한 번만 — 두 번 부르면 같은 사용자의 새 구독 집합을 지울 수 있다.
+        const unsubscribe = () => {
+          stopListening?.();
+          stopListening = null;
+        };
+        // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 카운트를 정확히 한 번 반환한다.
+        stream.onAbort(() => {
+          unsubscribe();
+          lease.release();
+          releaseSlot();
+        });
+        try {
+          stopListening = deps.sync.subscribe(userId, () => {
+            void stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
+          });
+          const closeAt = Date.now() + lifetimeMs;
+          // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
+          await stream.writeSSE({
+            event: SYNC_CHANGE_EVENT,
+            data: '',
+            retry: SSE_RECONNECT_MIN_MS + Math.floor(Math.random() * SSE_RECONNECT_SPREAD_MS),
+          });
+          while (!stream.aborted) {
+            const remaining = closeAt - Date.now();
+            if (remaining <= 0) break;
+            await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
+            if (stream.aborted || Date.now() >= closeAt) break;
+            if (!(await isSessionStillLive())) break;
+            await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
+            if (holdsSlot && slots) slots.renew(userId, slotId).catch(() => {});
+          }
+        } catch (error) {
+          // 내부 메시지를 스트림(클라이언트)으로 흘리지 않고 서버 로그에만 남긴다
+          log.error('sse_stream_error', { message: errorMessage(error) });
+        } finally {
+          unsubscribe();
+          lease.release();
+          releaseSlot();
+        }
+      });
+    },
   );
 
   // T056: liveness — 프로세스가 응답하는지만 본다. 의존성 장애로 재시작시키지 않는다.
