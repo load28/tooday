@@ -1,0 +1,123 @@
+import { expect, it } from 'bun:test';
+import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import type { RefreshTokenStore, RotateOptions, UserStore } from '#bff/modules/auth/ports';
+import { testConfig } from '#bff/platform/config/testing';
+import { testDatabase } from '#bff/platform/db/testing';
+import { testRedis } from '#bff/platform/redis/testing';
+import { recordingLogger } from '#bff/platform/testing';
+import { memoryStores, testApp } from '#bff/testing';
+
+const RUNS = Number(process.env.RUNS ?? 1500);
+const hasher = { hash: async (p: string) => `h:${p}`, verify: async (p: string, h: string) => h === `h:${p}` } as never;
+const pass = 'tooday-pass-123';
+const K = 'k'.repeat(43), K2 = 'j'.repeat(43), KT = 't'.repeat(43);
+function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const ACTORS = ['same', 'same', 'sameThenNext', 'sameThenNext', 'otherKey', 'noKey', 'noKey', 'thiefKey', 'logout', 'logoutAll', 'password', 'delete'] as const;
+const ENDS = ['logout', 'logoutAll', 'password', 'delete'];
+const nap = (ms: number) => (ms < 0.5 ? Promise.resolve() : Bun.sleep(ms));
+
+for (const backend of ['memory', 'redis', 'sql'] as const) it(backend, async () => {
+  const db = backend === 'sql' ? await testDatabase() : null;
+  const redis = backend === 'redis' ? await testRedis() : null;
+  const tally: Record<string, number> = {}; const bad: string[] = [];
+  const count = (k: string) => { tally[k] = (tally[k] ?? 0) + 1; };
+  for (let run = 0; run < RUNS; run += 1) {
+    const random = rng(run * 104729 + 71 + Number(process.env.SEED ?? 0));
+    const pick = <T>(l: readonly T[]) => l[Math.floor(random() * l.length)] as T;
+    const graceMs = pick([0, 20_000]);
+    const config = testConfig({ refreshReuseGraceMs: graceMs, sessionStoreRetry: { everyMs: 2, withinMs: 3_000 }, accessTtlMs: 600_000, refreshIdleTtlMs: 600_000, refreshAbsoluteTtlMs: 1_200_000 });
+    const inner: UserStore = db ? new SqlUserStore(db, hasher) : new InMemoryUserStore(hasher);
+    const ttl = { idleTtlMs: 600_000, absoluteTtlMs: 1_200_000, reuseGraceMs: graceMs };
+    const store: RefreshTokenStore = db ? new SqlRefreshTokenStore({ db, ...ttl }) : redis ? new RedisRefreshTokenStore({ redis, ...ttl }) : new InMemoryRefreshTokenStore(ttl);
+    let faults = 0; let lostReuse = 0; const trace: string[] = [];
+    const flaky = <A extends unknown[], R>(name: string, real: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+      await nap(random() * 3);
+      const mode = faults > 0 ? pick(['ok', 'before', 'after'] as const) : 'ok';
+      if (mode !== 'ok') faults -= 1;
+      if (mode === 'before') { trace.push(`${name}!`); throw new Error('down'); }
+      const answer = await real(...a);
+      trace.push(`${name}${mode === 'after' ? '?' : ''}`);
+      await nap(random() * 2);
+      if (mode === 'after') throw new Error('lost');
+      return answer;
+    };
+    const refreshTokens = {
+      issue: (id: string) => store.issue(id), isSessionLive: (id: string) => store.isSessionLive(id), revokeAll: () => store.revokeAll(), deleteExpired: (n: number) => store.deleteExpired(n),
+      revokeAllForUser: (id: string) => store.revokeAllForUser(id),
+      findRenewableUserId: flaky('f', (t: string, k?: string) => store.findRenewableUserId(t, k)),
+      revoke: flaky('v', (t: string) => store.revoke(t)),
+      rotate: async (t: string, o: RotateOptions = {}) => {
+        const found: { userId: string; sessionId: string }[] = [];
+        try { const r = await flaky('r', (x: string) => store.rotate(x, { refreshKey: o.refreshKey, onReuseDetected: (s) => { found.push(s); trace.push('REUSE'); } }))(t); for (const s of found) o.onReuseDetected?.(s); return r; }
+        catch (e) { lostReuse += found.length; throw e; }
+      },
+    } as unknown as RefreshTokenStore;
+    const cutoff = flaky('c', (id: string) => inner.getSessionCutoff(id));
+    let slow = false;
+    const users = new Proxy(inner, { get: (t, p) => p === 'getSessionCutoff' ? (id: string) => (slow ? cutoff(id) : t.getSessionCutoff(id)) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as Function).bind(t) : Reflect.get(t, p) }) as UserStore;
+    const { lines, logger } = recordingLogger();
+    const app = testApp({ config, ...memoryStores(config), users, userReader: inner as never, refreshTokens, logger });
+    const post = async (p: string, input: object, token?: string) => {
+      const res = await app.request(`/trpc/${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': 'native', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(input) });
+      const body = await res.json(); return { status: res.status, cleared: res.headers.getSetCookie().length > 0, data: body.result?.data };
+    };
+    const live = async (token: string) => (await app.request('/trpc/auth.getCurrentUser', { headers: { 'X-Client': 'native', Authorization: `Bearer ${token}` } })).status;
+    const first = await post('auth.signup', { email: `r${backend}${run}x${process.env.SEED ?? 0}@tooday.app`, name: 'n', password: pass });
+    const old = first.data as { accessToken: string; refreshToken: string };
+    const actors = ['first', ...Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(ACTORS))];
+    faults = Math.floor(random() * 5); slow = true;
+    const refresh = (refreshToken: string, refreshKey?: string) => post('auth.refresh', { refreshToken, ...(refreshKey ? { refreshKey } : {}) });
+    const firstKey = random() < 0.7 ? K : undefined;
+    const pairs: { who: string; key: string; accessToken: string; refreshToken: string; from: string }[] = [];
+    const answers: string[] = []; let ended = false; let next: { accessToken: string; refreshToken: string } | null = null; let kn = 0;
+    const got = (who: string, key: string, from: string, r: Awaited<ReturnType<typeof post>>) => { answers.push(`${who}:${r.status}`); if (r.status === 200) pairs.push({ who, key, from, ...r.data }); return r; };
+    let anon = 0;
+    await Promise.all(actors.map(async (who, i) => {
+      await nap(i === 0 ? random() * 4 : random() * 14);
+      if (who === 'first') got(who, firstKey ?? `anon${anon++}`, 'T0', await refresh(old.refreshToken, firstKey));
+      if (who === 'same') got(who, K, 'T0', await refresh(old.refreshToken, K));
+      if (who === 'sameThenNext') { const r = got(who, K, 'T0', await refresh(old.refreshToken, K)); if (r.status === 200) { const key = `${'n'.repeat(43)}${kn++}`; got('next', key, r.data.refreshToken, await refresh(r.data.refreshToken, key)); } }
+      if (who === 'otherKey') got(who, K2, 'T0', await refresh(old.refreshToken, K2));
+      if (who === 'noKey') got(who, `anon${anon++}`, 'T0', await refresh(old.refreshToken));
+      if (who === 'thiefKey') got(who, KT, 'T0', await refresh(old.refreshToken, KT));
+      if (ENDS.includes(who)) {
+        const r = who === 'logout' ? await post('auth.logout', { refreshToken: old.refreshToken }) : who === 'logoutAll' ? await post('auth.logoutAll', {}, old.accessToken)
+          : who === 'password' ? await post('auth.changePassword', { currentPassword: pass, newPassword: 'tooday-next-456' }, old.accessToken) : await post('auth.deleteAccount', { password: pass }, old.accessToken);
+        answers.push(`${who}:${r.status}`); if (r.status === 200) ended = true; if (who === 'password' && r.status === 200) next = r.data.tokens;
+      }
+    }));
+    faults = 0; slow = false;
+    const alerts = lines.filter((l) => l.message === 'auth_refresh_reuse_detected').length;
+    const say = (why: string) => bad.push(`${why} | run ${run} grace ${graceMs} ${actors.join('+')} key ${firstKey ? 'K' : '-'} -> ${answers.join(' ')} alerts ${alerts} lost ${lostReuse} | ${trace.join(' ')}`);
+    const wasLive = await live(old.accessToken);
+    if (answers.some((a) => a.endsWith(':500'))) say('500');
+    if (alerts + lostReuse > 1) say('알림이 겹침');
+    const fromT0 = pairs.filter((p) => p.from === 'T0');
+    if (new Set(fromT0.map((p) => p.refreshToken)).size > 1) say('옛 토큰 하나에서 서로 다른 새 토큰');
+    if (new Set(fromT0.map((p) => p.key)).size > 1) say('키가 다른 둘이 모두 200');
+    const usedKeys = new Set(actors.flatMap((w, i) => w === 'first' ? [firstKey ?? 'a-first'] : w === 'same' || w === 'sameThenNext' ? [K] : w === 'otherKey' ? [K2] : w === 'noKey' ? [`a${i}`] : w === 'thiefKey' ? [KT] : []));
+    const ending = actors.some((a) => ENDS.includes(a));
+    if (ended) {
+      count('끝냄');
+      if (wasLive === 200) say('끝난 세션이 살아 있음');
+      for (const p of pairs) { if ((await live(p.accessToken)) === 200) say('끝난 뒤에도 새 액세스 토큰이 통함'); if ((await refresh(p.refreshToken)).status === 200) say('끝난 뒤에도 새 토큰으로 갱신됨'); }
+      const own = next as { accessToken: string } | null;
+      if (own && actors.filter((a) => ENDS.includes(a)).length === 1 && (await live(own.accessToken)) !== 200) say('바꾼 비밀번호의 새 세션이 끊김');
+    } else if (!ending) {
+      const usedNext = pairs.some((p) => p.from !== 'T0');
+      if (usedKeys.size > 1 && graceMs === 0) { count('다른 키, 유예 0'); if (wasLive === 200) say('재사용인데 세션이 살아 있음'); if (alerts + lostReuse !== 1) say('재사용을 알아채지 못함'); }
+      if (usedKeys.size > 1 && graceMs > 0) { count('다른 키, 유예 20초'); if (wasLive !== 200) say('유예 안인데 세션이 끝남'); if (alerts) say('유예 안인데 알림'); }
+      if (usedKeys.size === 1 && !usedNext) { count('키 하나'); if (answers.some((a) => !a.endsWith(':200'))) say('까닭 없는 거절'); if (wasLive !== 200) say('까닭 없이 끝남'); if (alerts + lostReuse) say('까닭 없는 알림'); }
+      if (usedKeys.size === 1 && usedNext) { const refused = answers.filter((a) => a.endsWith(':401')).length; count(`키 하나, 새 토큰까지 씀, 유예 ${graceMs}: ${refused ? '늦은 요청 401' : '모두 200'}, 세션 ${wasLive === 200 ? '삶' : '끝남'}`); if (graceMs > 0 && wasLive !== 200) say('유예 안인데 세션이 끝남'); }
+      if (wasLive === 200 && pairs.length) { const last = pairs.filter((p) => p.who === 'next').at(-1) ?? pairs.at(-1); if (last && (await refresh(last.refreshToken)).status !== 200 && !(usedNext && actors.filter((a) => a === 'sameThenNext').length > 1)) say('살아 있는데 마지막 토큰을 못 씀'); }
+    }
+    for (const a of answers) count(a);
+  }
+  console.log(`## [race ${process.env.LABEL} ${backend}] ${RUNS}개 어긋남 ${bad.length} ${JSON.stringify(tally)}`);
+  const kinds: Record<string, number> = {}; for (const b of bad) { const k = b.split(' |')[0] as string; kinds[k] = (kinds[k] ?? 0) + 1; }
+  console.log(`## [race ${process.env.LABEL} ${backend}] ${JSON.stringify(kinds)}`);
+  const shown: Record<string, number> = {}; for (const b of bad) { const k = b.split(' |')[0] as string; shown[k] = (shown[k] ?? 0) + 1; if ((shown[k] as number) <= 2) console.log(`## ${b}`); }
+  expect(true).toBe(true);
+}, 900_000);
