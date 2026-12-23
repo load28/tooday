@@ -67,40 +67,69 @@ async function run(name: string, work: () => Promise<unknown>) {
 }
 
 
-it('짧은 멈춤에 걸친 한 번', async () => {
+
+const stopSeconds = process.env.STOPS?.split(',').map(Number) ?? [];
+it.skipIf(process.env.PART !== 'short')('짧은 멈춤에 걸친 한 번', async () => {
   shared = new Map(); await signUp(shared);
   const mine = (await rpc.task.create.mutate(draft())).task;
-  const ops: [string, () => Promise<unknown>][] = [
-    ['수정', () => rpc.task.update.mutate({ id: mine.id, patch: { title: `이름 ${crypto.randomUUID()}` } })],
-    ['사용자 확인', () => rpc.auth.getCurrentUser.query()],
-    ['프로젝트 목록', () => rpc.task.projects.query()],
-  ];
-  for (const stop of [600, 1200, 1500, 2000, 2500, 3500]) for (const [name, work] of ops) {
+  let version = mine.version;
+  for (const stop of stopSeconds) {
+    for (const [name, work] of [
+      ['수정', () => rpc.task.update.mutate({ id: mine.id, patch: { title: `이름 ${crypto.randomUUID()}` } })],
+      ['사용자 확인', () => rpc.auth.getCurrentUser.query()],
+      ['프로젝트 목록', () => rpc.task.projects.query()],
+    ] as [string, () => Promise<unknown>][]) {
+      pause(); setTimeout(unpause, stop);
+      await run(`${stop}ms 멈춤, ${name}`, work);
+      await sleep(6000);
+    }
+    const now = (await rpc.task.changes.query({ cursor: 0 })).tasks.find(({ id }) => id === mine.id)?.version ?? 0;
+    say(`[${label}] ${stop}ms 멈춤, 수정이 저장된 횟수 ${now - version}`); version = now;
+    const input = draft();
     pause(); setTimeout(unpause, stop);
-    await run(`${stop}ms 멈춤, ${name}`, work);
-    await sleep(7000);
-  }
-  for (const stop of [1500, 2000]) {
-    const jar: Jar = new Map(); shared = jar; await signUp(jar);
+    await run(`${stop}ms 멈춤, 생성`, () => create(input)); await sleep(6000);
+    say(`[${label}] ${stop}ms 멈춤, 그 id의 업무 ${(await rpc.task.changes.query({ cursor: 0 })).tasks.filter(({ id }) => id === input.id).length}개`);
+    const kept = new Map(shared); shared = new Map(); await signUp(shared);
     pause(); setTimeout(unpause, stop);
-    await run(`${stop}ms 멈춤, 모두 로그아웃`, () => rpc.auth.logoutAll.mutate());
-    await sleep(7000);
+    await run(`${stop}ms 멈춤, 모두 로그아웃`, () => rpc.auth.logoutAll.mutate()); await sleep(6000);
+    shared = kept;
   }
 }, 400_000);
 
-it('한 IP에서 함께 생성', async () => {
-  const count = Number(process.env.PEOPLE ?? 100);
-  const people = Array.from({ length: count }, () => new Map() as Jar);
+it.skipIf(process.env.PART !== 'long')('계속 멈춤', async () => {
+  shared = new Map(); await signUp(shared);
+  const saved = new Map(shared);
+  pause(); await sleep(300);
+  await run('계속 멈춤, 사용자 확인', () => rpc.auth.getCurrentUser.query());
+  await run('계속 멈춤, 모두 로그아웃', () => rpc.auth.logoutAll.mutate());
+  await run('계속 멈춤, 로그아웃', () => rpc.auth.logout.mutate({}));
+  await run('계속 멈춤, 생성', () => create(draft()));
+  await run('계속 멈춤, 공개 조회', () => rpc.pub.appConfig.query());
+  await sleep(12_000);
+  await run('끊긴 뒤 계속 멈춤, 사용자 확인', () => rpc.auth.getCurrentUser.query());
+  await run('끊긴 뒤 계속 멈춤, 생성', () => create(draft()));
+  await run('끊긴 뒤 계속 멈춤, 로그아웃', () => rpc.auth.logout.mutate({}));
+  shared = new Map(saved); expireAccess(shared);
+  await run('계속 멈춤, 액세스 만료, 사용자 확인', () => rpc.auth.getCurrentUser.query());
+  unpause(); await sleep(7000);
+  for (const stop of [1500, 2500]) {
+    shared = new Map(); await signUp(shared); expireAccess(shared);
+    pause(); setTimeout(unpause, stop);
+    await run(`${stop}ms 멈춤, 액세스 만료, 사용자 확인`, () => rpc.auth.getCurrentUser.query()); await sleep(7000);
+  }
+}, 240_000);
+
+it.skipIf(process.env.PART !== 'long')('한 IP에서 함께 생성', async () => {
+  const people = Array.from({ length: 100 }, () => new Map() as Jar);
   for (let i = 0; i < people.length; i += 10) await Promise.all(people.slice(i, i + 10).map(signUp));
   await sleep(1000);
-  for (const stop of [1500, 20_000]) {
+  for (const stop of [3000, 25_000]) {
     pause(); const timer = setTimeout(unpause, stop); await sleep(50); sent = [];
     const from = performance.now();
     const results = await Promise.allSettled(people.map((jar) => current.run(jar, () => create(draft()))));
     const by = Object.entries(Object.groupBy(sent, ({ name, status }) => `${name} ${status}`)).map(([k, v]) => `${k}: ${v?.length}`).join(', ');
-    const per = Object.entries(Object.groupBy(sent, ({ at }) => Math.floor((at - from) / 500) * 0.5)).map(([k, v]) => `${k}초 ${v?.length}`).join(', ');
-    say(`[${label}] ${count}명 생성, ${stop}ms 멈춤: 성공 ${results.filter(({ status }) => status === 'fulfilled').length}, ${Math.round(performance.now() - from)}ms, 요청 ${sent.length} (${by}) | ${per}`);
-    if (stop === 20_000) { clearTimeout(timer); unpause(); }
+    say(`[${label}] 100명 생성, ${stop}ms 멈춤: 성공 ${results.filter(({ status }) => status === 'fulfilled').length}, ${Math.round(performance.now() - from)}ms, 요청 ${sent.length} (${by})`);
+    if (stop === 25_000) { clearTimeout(timer); unpause(); }
     await sleep(8000);
   }
   expect(true).toBe(true);

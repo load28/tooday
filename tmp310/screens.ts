@@ -11,11 +11,11 @@ async function signedIn() {
   return { chrome, tab };
 }
 const text = (tab: any) => tab.run("document.body.innerText.replace(/\\s+/g, ' ').slice(0, 40)");
-for (const stop of [600, 1200, 1500, 2000, 3000]) {
+for (const stop of [3000, 3500, 4000, 4200, 4500]) {
   const { chrome, tab } = await signedIn();
   await tab.go(`${web}/today`); await sleep(1000);
   execSync(`docker pause ${redis}`); setTimeout(() => execSync(`docker unpause ${redis}`), stop);
-  await tab.go(`${web}/today`, 1000); await sleep(6000);
+  await tab.go(`${web}/today`, 1000); await sleep(8000);
   console.log(`[${label}] ${stop}ms 멈춤, /today 새로 엶: ${await tab.path()} "${await text(tab)}" | ${tab.requests.join(', ')} | ${(await tab.seen()).map((s) => `${s.at}ms ${s.path} ${s.t.slice(0, 20)}`).join(' → ')}`);
   await sleep(1000);
   await tab.go(`${web}/today`); await sleep(1000); tab.requests.length = 0;
