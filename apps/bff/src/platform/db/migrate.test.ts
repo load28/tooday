@@ -36,13 +36,16 @@ async function scratchDatabaseUrl(): Promise<string> {
   return url.toString();
 }
 
+const dropDatabase = (name: string) =>
+  withAdmin((client) => client.query(`drop database ${pg.escapeIdentifier(name)} with (force)`));
+
+const dropRole = (name: string) => withAdmin((client) => client.query(`drop role ${pg.escapeIdentifier(name)}`));
+
 afterEach(async () => {
-  await withAdmin(async (client) => {
-    for (const name of scratchDatabases.splice(0)) {
-      await client.query(`drop database ${pg.escapeIdentifier(name)} with (force)`);
-    }
-    for (const name of scratchRoles.splice(0)) await client.query(`drop role ${pg.escapeIdentifier(name)}`);
-  });
+  const databases = await Promise.allSettled(scratchDatabases.splice(0).map(dropDatabase));
+  const roles = await Promise.allSettled(scratchRoles.splice(0).map(dropRole));
+  const failures = [...databases, ...roles].filter((result) => result.status === 'rejected').map(({ reason }) => reason);
+  if (failures.length > 0) throw new AggregateError(failures, '임시 DB나 역할을 지우지 못했다');
 });
 
 const provider = (migrations: Record<string, AppMigration>) => ({ getMigrations: async () => migrations });
