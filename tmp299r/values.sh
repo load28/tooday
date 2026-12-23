@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -uo pipefail
+PART="$1"
 new="$PWD"; old=/tmp/old
 each() {
   local tree="$1" out="$2" f
   mkdir -p "$out"
-  for f in $(cd "$tree/apps/bff" && find src -name '*.test.ts' | sort); do
+  for f in $(cd "$tree/apps/bff" && find src -name '*.test.ts' | sort | awk -v p="$PART" 'NR % 4 == p'); do
     : > "$out/raw"
     (cd "$tree/apps/bff" && PROBE_OUT="$out/raw" bun test "./$f" > "$out/log" 2>&1) || { echo "실패 $tree $f"; grep -a '(fail)' "$out/log" | head -3; }
     sort "$out/raw" | uniq -c > "$out/$(echo "$f" | tr / _).txt"

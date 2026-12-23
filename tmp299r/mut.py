@@ -81,7 +81,8 @@ def tsc():
 if mode != 'dry':
     print('변이 없음: 타입 검사', tsc(), flush=True)
 missed = 0
-for n, f, m in M:
+part, parts = (int(x) for x in (sys.argv[2:4] or ('0', '1')))
+for n, f, m in M[part::parts]:
     if mode == 'main' and not n.startswith('index:'): continue
     s = open(f).read(); t = m(s); assert t != s, n
     if mode == 'dry': continue

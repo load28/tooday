@@ -42,5 +42,17 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: git worktree add --detach /tmp/old origin/main && cd /tmp/old && bun install --frozen-lockfile
       - run: bash tmp299r/run.sh "$GITHUB_JOB"
-  mut: *job
-  values: *job
+  half0: *job
+  half1: *job
+  half2: *job
+  half3: *job
+  half4: *job
+  half5: *job
+  half6: *job
+  half7: *job
+  mut0: *job
+  mut1: *job
+  values0: *job
+  values1: *job
+  values2: *job
+  values3: *job
