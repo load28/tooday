@@ -7,7 +7,7 @@ import {
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
   InMemoryTombstonePruner,
-} from '../../../../../bff/src/modules/task/adapters/memory';
+} from '../../../../bff/src/modules/task/adapters/memory';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import { matchesScope, scopeKey } from '@/entities/task/scope';
