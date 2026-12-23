@@ -9,12 +9,14 @@ interface ProjectLoad {
 }
 
 interface ProjectLoadSource<Answer> {
-  carrying(): Promise<unknown> | undefined;
+  reading(): Promise<void>[];
   fetch(): Promise<Answer>;
   install(answer: Answer): Promise<void>;
 }
 
-export function createProjectLoad<Answer>({ carrying, fetch, install }: ProjectLoadSource<Answer>) {
+const endOfTurn = () => Promise.resolve();
+
+export function createProjectLoad<Answer>({ reading, fetch, install }: ProjectLoadSource<Answer>) {
   let waiting: ProjectLoad | undefined;
 
   async function ask(load: ProjectLoad): Promise<void> {
@@ -29,8 +31,9 @@ export function createProjectLoad<Answer>({ carrying, fetch, install }: ProjectL
   }
 
   async function askUnlessCarried(load: ProjectLoad): Promise<void> {
-    const reads = carrying();
-    if (reads) await reads;
+    const earlier = reading();
+    await endOfTurn();
+    await Promise.allSettled(reading().filter((read) => !earlier.includes(read)));
     await ask(load);
   }
 
