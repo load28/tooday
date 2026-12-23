@@ -1,0 +1,24 @@
+name: tmp277
+on:
+  push:
+    branches: [claude/project-thread-3bovnm]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [check, static, mut]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp277/run.sh ${{ matrix.part }}
