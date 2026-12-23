@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { startChrome, waitFor, type Page } from '../scripts/chrome.ts';
 const repo = join(import.meta.dir, '..');
-const [arm = '', webHost = 'localhost', apiHost = 'localhost', what = 'all'] = process.argv.slice(2);
+const [arm = '', webHost = 'localhost', apiHost = 'localhost', what = 'all', levels = '0,1000,2000,2500,3000,4000,6000'] = process.argv.slice(2);
 const web = `http://${webHost}:3000`, api = `http://${apiHost}:3002`;
 const out = (x: string) => console.log(`## [${arm} ${webHost === apiHost ? '같은 호스트' : '다른 호스트'}] ${x}`);
 const holds = new Map<string, Promise<void>>();
@@ -97,12 +97,13 @@ if (what === 'all' || what === 'tabs' || what === 'profiles') {
     if (what !== 'profiles') { pages.push(await chrome.openPage()); continue; }
     const one = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' }); const p = await one.openPage(); pages.push(p); crowd.push({ page: p, close: one.close });
   }
-  for (const ms of [0, 1000, 2000, 2500, 3000, 4000, 6000]) {
+  for (const ms of levels.split(',').map(Number)) {
     await fresh(); await Promise.all(pages.map((p) => p.open('about:blank').catch(() => {}))); await Bun.sleep(500); await slow(ms); log = []; most = open = 0;
     const t0 = performance.now(); await Promise.all(pages.map((p) => p.evaluate(`(location.href = '${web}/today', 0)`)));
     const got = await Promise.all(pages.map(async (p) => { const took = await until(/오늘 업무|Something went wrong/, 45_000, p); const x = await text(p); return `${x.includes('오늘 업무') ? '열림' : x.includes('Something went wrong') ? '오류' : `그대로(${x.slice(0, 40)})`}@${took < 0 ? '45초+' : Math.round(took / 100) / 10}`; }));
     const drawn = Math.round(performance.now() - t0); await Bun.sleep(ms * 3 + 500);
     const refused = log.filter((x) => x.status === 503).map((x) => `${x.n.replace('task.', '')}@${Math.round((x.at + x.took - t0) / 100) / 10}초`);
+    const thrown = await Promise.all(pages.map(async (p) => (await p.read()).errors.map((e) => e.slice(0, 40)))); if (thrown.some((x) => x.length)) out(`탭마다 화면 오류 ${JSON.stringify(thrown)}`);
     let line = `조회 ${ms}ms, ${what === 'profiles' ? '브라우저 다섯' : '탭 다섯'}: ${got.join(' ')} | 모두 ${drawn}ms, 503 ${refused.length} ${refused.join(' ')} | 요청 ${log.length}, 함께 ${most}, 가장 오래 ${Math.max(...log.map((x) => x.took))}ms`;
     const broken = got.flatMap((x, i) => (x.startsWith('오류') ? [i] : []));
     if (broken.length) {

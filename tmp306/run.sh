@@ -29,6 +29,6 @@ open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await
 Q
   (cd apps/web && bun run build > /tmp/build.log 2>&1) || { tail -40 /tmp/build.log; exit 1; }
   if [ "$3" = same ]; then H="localhost localhost"; else H="app.tooday.test api.tooday.test"; fi
-  timeout 600 bun tmp306/chrome.ts $2 $H ${4:-all} || echo FAILED ;;
+  timeout 600 bun tmp306/chrome.ts $2 $H ${4:-all} ${5:-} || echo FAILED ;;
 esac
 exit 0
