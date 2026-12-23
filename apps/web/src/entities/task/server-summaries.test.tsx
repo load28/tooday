@@ -5,8 +5,9 @@ import { act, Suspense } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
-import { SyncCursorExpiredError } from '@/entities/task/ports';
+import { AccountChangedError, SyncCursorExpiredError } from '@/entities/task/ports';
 import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
 
 const MINUTE = 60_000;
@@ -180,6 +181,27 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     expect((await open()).doneCount()).toBe(0);
     expect(readSummaries).not.toHaveBeenCalled();
+  });
+
+  it('떠난 사이 바뀌었는데 계정이 바뀌어 거절되면, 보던 값을 두고 되풀이해 읽지 않는다', async () => {
+    const { changes, open, readSummaries } = openedThenBrowsing();
+    (await open()).leave();
+    await changes['내가 끝냄']();
+    readSummaries.mockRejectedValue(new AccountChangedError());
+    const screen = await open();
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(screen.doneCount()).toBe(0);
+    expect(readSummaries).toHaveBeenCalledTimes(1);
+  });
+
+  it('다른 계정의 화면에는 앞 계정이 받은 집계를 쓰지 않는다', async () => {
+    const { transport } = createOnlineOnlyTransport();
+    const session = createTaskCacheSession(() => transport, false);
+    closers.push(session.clear);
+    session.hydrate(initial);
+    const next = session.get('u2');
+    await next.preloadSummaries();
+    expect(next.summaryView().toArray).toEqual([]);
   });
 
   it.each([
