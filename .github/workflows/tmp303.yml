@@ -8,11 +8,11 @@ defaults:
   run:
     shell: bash
 jobs:
-  compare:
+  fmt:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      ARGS: compare
+      ARGS: fmt
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -20,47 +20,5 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: git worktree add ../old d89185b && bun install --frozen-lockfile && cd ../old && bun install --frozen-lockfile
-      - run: bash tmp303/run.sh $ARGS
-  mutnew:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      ARGS: mut new web schema
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: git worktree add ../old d89185b && bun install --frozen-lockfile && cd ../old && bun install --frozen-lockfile
-      - run: bash tmp303/run.sh $ARGS
-  mutold:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      ARGS: mut old bff web
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: git worktree add ../old d89185b && bun install --frozen-lockfile && cd ../old && bun install --frozen-lockfile
-      - run: bash tmp303/run.sh $ARGS
-  mutbff:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      ARGS: mut new bff
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: git worktree add ../old d89185b && bun install --frozen-lockfile && cd ../old && bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - run: bash tmp303/run.sh $ARGS
