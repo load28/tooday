@@ -9,7 +9,7 @@ defaults:
     shell: bash
 jobs:
   j0:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
+    name: trace new 22002774 INIT=1 X=1 400
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -20,9 +20,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
+      - run: bash tmp306/run.sh trace new 22002774 INIT=1 X=1 400
   j1:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
+    name: trace base 22002774 INIT=1 X=1 100
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -33,69 +33,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune missed
-  j2:
-    name: crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh new 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune ssr
-  j3:
-    name: crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossexh base 8 480 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune plain
-  j4:
-    name: crossrand new 500 240 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossrand new 500 240 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune
-  j5:
-    name: crossrand base 500 240 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh crossrand base 500 240 open,move1,away2,del2,serveR,answerR,serveR2,answerR2,failR,prune
-  j6:
-    name: seeded '더 이른 스냅샷 무시'
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp306/run.sh seeded '더 이른 스냅샷 무시'
+      - run: bash tmp306/run.sh trace base 22002774 INIT=1 X=1 100
