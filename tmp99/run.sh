@@ -41,6 +41,11 @@ slow) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || 
   echo ======; awk '/^\(pass\).*서버는 쿠키를.*projects/{p=1} p' /tmp/slow.log | grep -E "^\(|EVAL|\"request\"|error|warn" | sed -E 's/"instance":"[^"]*",//; s/"requestId":"[^"]*",//' | cut -c1-230 | head -90 ;;
 draftmain) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; build main; round main app.tooday.test api.tooday.test ;;
 draftnew) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new app.tooday.test api.tooday.test ;;
+mut298a) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 0 3 ;;
+mut298b) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 1 3 ;;
+mut298c) git apply --index tmp99/T298.diff && python3 tmp99/mut298.py 2 3 ;;
+finalchrome) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; for i in 1 2; do redis-cli -h localhost flushall 2>/dev/null; bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E "^\\((pass|fail)| pass$| fail$"; sleep 1; done ;;
+finalcheck) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; checks ;;
 bfcache) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1
   for flag in "" "'--disable-features=BackForwardCache',"; do [ "$flag" ] && sed -i "s/      '--no-sandbox',/      '--no-sandbox',\n      $flag/" scripts/chrome.ts; git diff --stat; echo "=== flag=$flag"; bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E "모든 기기에서 로그아웃|다른 탭이| pass| fail"; done ;;
 check299) git apply --index tmp99/T299.diff || exit 1; checks ;;

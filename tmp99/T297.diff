@@ -883,10 +883,18 @@ index fcddfc3..52cce48 100644
    router.serverSsrLifecycle = {
      ...router.serverSsrLifecycle,
 diff --git a/scripts/chrome.ts b/scripts/chrome.ts
-index 8076bff..7b1e19b 100644
+index 8076bff..ef27e0c 100644
 --- a/scripts/chrome.ts
 +++ b/scripts/chrome.ts
-@@ -144,12 +144,21 @@ async function connectPage(url: string) {
+@@ -57,6 +57,7 @@ export function startChrome({ origins, hostsOnThisMachine }: ChromeOptions) {
+       'google-chrome',
+       '--headless=new',
+       '--no-sandbox',
++      '--disable-features=BackForwardCache',
+       '--remote-debugging-port=0',
+       `--user-data-dir=${profile}`,
+       `--host-resolver-rules=MAP ${hostsOnThisMachine} 127.0.0.1`,
+@@ -144,12 +145,21 @@ async function connectPage(url: string) {
        const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
        return cookies.map(({ name }) => name);
      },
