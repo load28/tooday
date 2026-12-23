@@ -220,6 +220,7 @@ afterEach(() => {
 it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요청을 낸다', async () => {
   const different: string[] = [];
   const requests: string[] = [];
+  const lines: Record<string, number> = {};
   const earlyKinds: Record<string, number> = {};
   const kinds: Record<string, number> = {};
   let screens = 0;
@@ -236,6 +237,10 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
       if (x === y) return;
       const show = (z: string) => (z.includes('data-loading') ? 'loading' : z.includes('role=alert') ? 'alert' : 'idle');
       const key = `${steps[i]?.kind}: old ${show(x)} / new ${show(y)}`;
+      const [xs, ys] = [x.split('\n'), y.split('\n')];
+      const brief = (z: string) => z.replace(/class=[\w ]+/g, '').slice(0, 90);
+      const only = `${key} || old only: ${xs.filter((l) => !ys.includes(l)).map(brief).join(' ;; ').slice(0, 260)} || new only: ${ys.filter((l) => !xs.includes(l)).map(brief).join(' ;; ').slice(0, 260)}`;
+      lines[only] = (lines[only] ?? 0) + 1;
       earlyKinds[key] = (earlyKinds[key] ?? 0) + 1;
     });
     const at = a.findIndex((x, i) => x !== b[i]);
@@ -248,7 +253,7 @@ it('옛 시트와 새 시트가 같은 사건에서 같은 화면과 같은 요�
       different.push(`seed ${seed} ${x[0]}\n  old ${x[line]?.slice(0, 400)}\n  new ${y[line]?.slice(0, 400)}\n  ${steps.map((s) => `${s.kind}:${s.arg?.slice(0, 12) ?? ''}${s.quick ? '!' : ''}`).join(' > ')}`);
     }
   }
-  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nEARLY ${JSON.stringify(earlyKinds)}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
+  console.log(`COMPARE ${env.CMP_TARGET ?? 'fixed'} seeds ${SEED}..${SEED + COUNT - 1} screens ${screens} different ${different.length} | before timers: ${earlyScreens} screens, ${lateLoading} differ\n${JSON.stringify(seen)}\nEARLY ${JSON.stringify(earlyKinds)}\nLINES\n${Object.entries(lines).sort((m, n) => n[1] - m[1]).slice(0, 14).map(([k, v]) => `${v} ${k}`).join('\n')}\nKINDS ${JSON.stringify(kinds)}\n${requests.slice(0, 5).join('\n')}\n${different.slice(0, 6).map((d) => d.replace(/class=[\w ]+/g, '')).join('\n')}`);
   if (!env.CMP_AFTER_LEAVE && !env.CMP_RESUBMIT_QUICK) expect(different.length).toBe(0);
 }, 170_000);
 
