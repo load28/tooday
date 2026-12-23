@@ -30,6 +30,18 @@ index f8352e5..ef2807e 100644
        responseMeta: bffResponseMeta,
        // 프로덕션 응답에서는 내부 메시지를 숨기므로(trpc/error-formatter) 원인은 서버 로그에만 남긴다
        onError: ({ error, path }) => {
+diff --git a/apps/bff/src/platform/config.test.ts b/apps/bff/src/platform/config.test.ts
+index 43fa8dd..97f6396 100644
+--- a/apps/bff/src/platform/config.test.ts
++++ b/apps/bff/src/platform/config.test.ts
+@@ -154,6 +154,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
+     },
+     sseMaxConnectionsPerUser: 5,
+     sseMaxLifetimeMs: 900_000,
++    readsPerUser: 2,
+     quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
+     passwordHash: { concurrency: 4, queueLimit: 64 },
+   };
 diff --git a/apps/bff/src/platform/config/limits.ts b/apps/bff/src/platform/config/limits.ts
 index 7c2f235..830ec31 100644
 --- a/apps/bff/src/platform/config/limits.ts
@@ -488,10 +500,10 @@ index 610bd38..ec5120c 100644
  /**
 diff --git a/apps/bff/src/user-read-turns.test.ts b/apps/bff/src/user-read-turns.test.ts
 new file mode 100644
-index 0000000..864c8dc
+index 0000000..21d6c01
 --- /dev/null
 +++ b/apps/bff/src/user-read-turns.test.ts
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,111 @@
 +import { describe, expect, it } from 'bun:test';
 +import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/shared';
 +import type { BffConfig } from '#bff/platform/config';
@@ -523,6 +535,10 @@ index 0000000..864c8dc
 +  stores.tasks.findById = hold(stores.tasks.findById.bind(stores.tasks));
 +  const app = testApp({ config, ...stores });
 +
++  async function untilRunning(count: number) {
++    while (held.running < count) await Bun.sleep(1);
++  }
++
 +  async function signup(name: string) {
 +    const response = await app.request(`${TRPC_ENDPOINT}/auth.signup`, {
 +      method: 'POST',
@@ -533,11 +549,11 @@ index 0000000..864c8dc
 +    const headers = { Authorization: `Bearer ${data.accessToken}` };
 +    return {
 +      id: data.user.id as string,
-+      read: (path: string, input?: unknown) => {
-+        const query = input === undefined ? '' : `?input=${encodeURIComponent(JSON.stringify(input))}`;
++      read: async (path: string, input?: unknown): Promise<Response> => {
++        const query = input === undefined ? '' : `${path.includes('?') ? '&' : '?'}input=${encodeURIComponent(JSON.stringify(input))}`;
 +        return app.request(`${TRPC_ENDPOINT}/${path}${query}`, { headers });
 +      },
-+      write: (path: string, input: unknown) =>
++      write: async (path: string, input: unknown): Promise<Response> =>
 +        app.request(`${TRPC_ENDPOINT}/${path}`, {
 +          method: 'POST',
 +          headers: { ...headers, 'Content-Type': 'application/json' },
@@ -545,14 +561,14 @@ index 0000000..864c8dc
 +        }),
 +    };
 +  }
-+  return { gate, held, signup };
++  return { gate, held, signup, untilRunning };
 +}
 +
 +const statuses = async (responses: Promise<Response>[]) => (await Promise.all(responses)).map(({ status }) => status);
 +
 +describe('한 사용자의 조회 차례 (T289)', () => {
 +  it('종류가 달라도 합쳐서 둘씩 돌고, 그동안 다른 사용자의 조회와 자기 쓰기·세션 확인은 기다리지 않는다', async () => {
-+    const { gate, held, signup } = open();
++    const { gate, held, signup, untilRunning } = open();
 +    const [busy, other] = [await signup('busy'), await signup('other')];
 +    held.userId = busy.id;
 +    const crowd = [
@@ -560,8 +576,9 @@ index 0000000..864c8dc
 +      busy.read('task.changes', { cursor: 0 }),
 +      busy.read('task.byId', { id: crypto.randomUUID() }),
 +      busy.read('task.range', RANGE),
-+      busy.read('task.changes', { cursor: 0 }),
++      busy.read('task.changes,task.range?batch=1', { 0: { cursor: 0 }, 1: RANGE }),
 +    ];
++    await untilRunning(2);
 +
 +    expect(await statuses([other.read('task.range', RANGE), other.read('task.changes', { cursor: 0 })])).toEqual([200, 200]);
 +    expect(await statuses([busy.write('task.create', TASK), busy.read('auth.getCurrentUser')])).toEqual([200, 200]);
@@ -572,10 +589,11 @@ index 0000000..864c8dc
 +  });
 +
 +  it('함께 도는 수는 readsPerUser가 정한다', async () => {
-+    const { gate, held, signup } = open({ readsPerUser: 3 });
++    const { gate, held, signup, untilRunning } = open({ readsPerUser: 3 });
 +    const busy = await signup('busy');
 +    held.userId = busy.id;
 +    const crowd = Array.from({ length: 5 }, () => busy.read('task.range', RANGE));
++    await untilRunning(3);
 +    await busy.read('auth.getCurrentUser');
 +    expect(held.most).toBe(3);
 +    gate.resolve();
@@ -584,10 +602,11 @@ index 0000000..864c8dc
 +
 +  it('차례를 문장 상한까지 얻지 못하면 503과 Retry-After로 답하고 읽지 않는다', async () => {
 +    const { pgTimeouts } = testConfig();
-+    const { gate, held, signup } = open({ pgTimeouts: { ...pgTimeouts, statementTimeoutMs: 30 } });
++    const { gate, held, signup, untilRunning } = open({ pgTimeouts: { ...pgTimeouts, statementTimeoutMs: 30 } });
 +    const busy = await signup('busy');
 +    held.userId = busy.id;
 +    const running = [busy.read('task.range', RANGE), busy.read('task.range', RANGE)];
++    await untilRunning(2);
 +    const late = await busy.read('task.range', RANGE);
 +    expect(late.status).toBe(503);
 +    expect(late.headers.get('retry-after')).toBe('1');
