@@ -61,7 +61,7 @@ async function run(create: Create, events: readonly Event[], flushes: readonly b
   function login() {
     const who = ++sessions;
     const data = create(`u${who}`, transportOf(who), { realtime: true, gcTime: 1_000_000 });
-    const stream = data.syncError.subscribe(() => void errors.push(`${step}@${Date.now() - began} u${who} ${String(data.syncError.get())}`));
+    const stream = data.syncError.subscribe(() => void errors.push(`${Date.now() - began} u${who} ${String(data.syncError.get())}`));
     const observer = new QueryObserver(data.insights.client, data.insights.options({ today: '2026-09-16', days: 28 }));
     const unobserve = observer.subscribe(() => {});
     stops.push(() => { stream.unsubscribe(); unobserve(); });

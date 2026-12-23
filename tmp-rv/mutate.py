@@ -8,13 +8,15 @@ M=[('pull이 조건을 안 보기',F,'    if (!canPull()) return Promise.resolve
 ('집계를 줄 밖에서 부르기',C,'read(() => readPages().finally(refreshOutdatedAggregates))','read(readPages).finally(refreshOutdatedAggregates)'),
 ('끊을 때 타이머만 남기기',F,'    clearTimeout(retryTimer);\n',''),
 ('마지막 실패 대신 첫 실패 남기기',F,'    error.set(() => reason);\n    if (retryTimer) return;','    if (retryTimer) return;\n    error.set(() => reason);')]
-for n,f,a,b in M:
+I,OF=int(sys.argv[1]),int(sys.argv[2])
+for k,(n,f,a,b) in enumerate([('기준',F,'capMs: 30_000','capMs: 30_000')]+M):
+    if k%OF!=I: continue
     s=open(f).read(); assert s.count(a)==1,(n,s.count(a))
     open(f,'w').write(s.replace(a,b))
     def go(x):
         r=subprocess.run("cd apps/web && timeout 120 bunx --no-install vitest run "+x,shell=True,capture_output=True,text=True)
         return r.returncode,re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
     c,o=go("src/entities/task --exclude '**/rv-*'")
-    d,_=go("src/entities/task/rv-walk")
+    d,w=go("src/entities/task/rv-walk")
     open(f,'w').write(s)
-    print('MUT',n,'tests='+str(c),'walk='+str(d),re.findall(r'Tests .*',o)[:1],list(dict.fromkeys(re.findall(r'FAIL\s+src/entities/task/(.{0,110})',o)))[:3],flush=True)
+    print('MUT',n,'tests='+str(c),'walk='+str(d),re.findall(r'"different":\d+',w),re.findall(r'Tests .*',o)[:1],list(dict.fromkeys(re.findall(r'FAIL\s+src/entities/task/(.{0,110})',o)))[:3],flush=True)

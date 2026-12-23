@@ -8,9 +8,13 @@ defaults:
   run:
     shell: bash
 jobs:
-  small:
+  random:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -19,10 +23,14 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: cd apps/web && DEPTH=1 WALK_MS=8000 bun run test src/entities/task/rv-walk 2>&1 | cut -c1-9000 | grep -a 'EXHAUSTIVE\|WALK\|FIRST\|Tests \|rror' | head -40
-  guard:
+      - run: cd apps/web && SHARD=${{ matrix.shard }} DEPTH=1 WALK_MS=80000 bun run test src/entities/task/rv-walk 2>&1 | cut -c1-9000 | grep -a 'EXHAUSTIVE\|WALK\|FIRST\|Tests ' | head -40
+  mut:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -31,12 +39,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile > /dev/null
-      - run: |
-          cd apps/web/src/entities/task && rm rv-* server-cache-old.ts
-          python3 -c "
-          p='change-feed.test.ts'; s=open(p).read(); a='canPull: () => open,'; assert s.count(a)==1
-          open(p,'w').write(s.replace(a,'canPull: () => open && readPage.mock.calls.length < 100,'))"
-          cd ../../..
-          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | tail -8
-          sed -i '/^      pullAgain = false;$/d' src/entities/task/change-feed.ts && git diff --stat
-          bunx --no-install vitest run src/entities/task/change-feed 2>&1 | grep -a 'FAIL\|AssertionError\|Tests \|heap' | head -30 || true
+      - run: DEPTH=2 WALK_MS=6000 python3 tmp-rv/mutate.py ${{ matrix.shard }} 5
