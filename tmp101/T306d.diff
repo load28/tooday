@@ -220,7 +220,7 @@ index a15fcd3..511ac38 100644
        expireLater(entry);
      });
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index 4cf71da..7aa87bb 100644
+index 4cf71da..140dfb5 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -174,26 +174,6 @@ describe('공용 Task 데이터', () => {
@@ -259,7 +259,7 @@ index 4cf71da..7aa87bb 100644
      });
  
      it('다시 여는 중에 세션이 끝나면 거절하고 더 요청하지 않는다', async () => {
-@@ -1881,6 +1861,161 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -1881,6 +1861,173 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
    });
  });
  
@@ -363,6 +363,18 @@ index 4cf71da..7aa87bb 100644
 +    await data.preload(board);
 +    projects.resolve({ tasks: [], projects: [project], cursor: 9 });
 +    await pulling;
++    expect(askedFrom(remote.transport)).toEqual([1, 6]);
++  });
++
++  it('다시 맞춘 스냅샷들의 자리가 다르면 가장 이른 자리부터 이어 당긴다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload(week);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
++    vi.mocked(remote.transport.snapshot)
++      .mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 6 })
++      .mockResolvedValueOnce({ tasks: [task], projects: [project], cursor: 9 });
++    await data.pull();
 +    expect(askedFrom(remote.transport)).toEqual([1, 6]);
 +  });
 +
