@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import type { AppDeps } from '#bff/app';
 import type { BffConfig } from '#bff/platform/config';
 import { DEFAULT_RATE_LIMITS, type RateLimitsConfig } from '#bff/platform/config/limits';
 import { testConfig } from '#bff/platform/config/testing';
@@ -27,12 +28,12 @@ function setup({
   rateLimits = {},
   overrides = {},
   sync,
-  sseSlots,
+  sseSlots = null,
 }: {
   rateLimits?: Partial<RateLimitsConfig>;
   overrides?: Partial<BffConfig>;
   sync?: SyncBroker;
-  sseSlots?: SseSlotStore;
+  sseSlots?: AppDeps['sseSlots'];
 } = {}) {
   const config = testConfig({
     jwtSecret: JWT_SECRET,

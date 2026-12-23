@@ -6,14 +6,11 @@ import { loadSecretsConfig, type SecretsConfig } from '#bff/platform/config/secr
 import { loadSessionConfig, type SessionConfig } from '#bff/platform/config/session';
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, readBooleanFlag } from '#bff/platform/env';
-import { loadLogFormat } from '#bff/platform/log-format';
-import type { LogFormat } from '#bff/platform/logging';
 import { loadNodeEnv } from '#bff/platform/node-env';
 
 export interface BffConfig extends HttpConfig, DatabaseConfig, RedisConfig, SecretsConfig, SessionConfig, LimitsConfig {
   /** 실행 환경이 production(platform/node-env.ts 규칙). HSTS 등 프로덕션 전용 방어를 켠다. */
   isProduction: boolean;
-  logFormat: LogFormat;
   /** 요청 로거를 붙일지 — 테스트에서는 로그 소음을 없애려 끈다. */
   logRequests: boolean;
 }
@@ -32,7 +29,6 @@ export function loadConfig(env: Env = process.env): BffConfig {
   const isProduction = nodeEnv === 'production';
   const config: BffConfig = {
     isProduction,
-    logFormat: loadLogFormat(env),
     logRequests: nodeEnv !== 'test',
     ...loadDatabaseConfig(env),
     ...loadHttpConfig(env, isProduction),

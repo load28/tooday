@@ -8,7 +8,9 @@ import {
   InMemoryTaskSyncReader,
 } from '#bff/modules/task/adapters/memory';
 import type { BffConfig } from '#bff/platform/config';
+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+import { createReadiness } from '#bff/platform/readiness';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { silentLogger } from '#bff/platform/testing';
 
@@ -42,6 +44,10 @@ export function testApp(deps: TestAppDeps) {
     sync: new InMemorySyncBroker(),
     rateLimiters: { memory: limiter, open: limiter },
     logger: silentLogger,
+    sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
+    revocations: new InMemorySyncBroker(),
+    sseSlots: null,
+    readiness: createReadiness([]),
     ...deps,
   });
 }
