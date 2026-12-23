@@ -329,13 +329,21 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
       expect(messages).toEqual(['auth_signup']);
     });
 
+    it('이름만 다르게 다시 보내면 처음 이름의 계정으로 답한다', async () => {
+      const { send, accepted, currentUserOf } = await start();
+      const first = await accepted(await send(INPUT));
+      const again = await accepted(await send({ ...INPUT, name: '다른 이름' }));
+      expect(again.user).toEqual(first.user);
+      expect(await currentUserOf(again.accessToken)).toEqual(first.user);
+    });
+
     it('키 없이 가입한 계정에는 이어 주지 않는다', async () => {
       const { send, accepted, expectRefused } = await start();
       await accepted(await send(SIGNUP_BODY));
       await expectRefused(INPUT);
     });
 
-    it('비밀번호를 바꾼 뒤에는 가입 때의 비밀번호로 이어 주지 않는다', async () => {
+    it('비밀번호를 바꾼 뒤에는 가입 때의 비밀번호로도, 새 비밀번호로도 이어 주지 않는다', async () => {
       const { app, send, accepted, expectRefused } = await start();
       const { accessToken } = await accepted(await send(INPUT));
       const changed = await app.request(
@@ -347,6 +355,7 @@ describe('auth.signup — 가입 키로 이어 가기 (T280)', () => {
       );
       expect(changed.status).toBe(200);
       await expectRefused(INPUT);
+      await expectRefused({ ...INPUT, password: 'another-password' });
     });
 
     it('계정을 지운 뒤에는 새 계정을 만든다', async () => {
@@ -1402,7 +1411,7 @@ describe('auth.refresh', () => {
   it.each([
     ['auth.logout', {}],
     ['auth.logoutAll', undefined],
-    ['auth.changePassword', { currentPassword: SIGNUP_BODY.password, newPassword: 'another-password' }],
+    ['auth.changePassword', { currentPassword: SIGNUP_BODY.password, newPassword: 'another-pass-456' }],
     ['auth.deleteAccount', { password: SIGNUP_BODY.password }],
   ])('답을 잃은 뒤 %s로 세션이 끝났으면 같은 갱신 키로 다시 보내도 401이고 새 토큰이 나가지 않는다', async (procedure, input) => {
     const { app, config } = setup();

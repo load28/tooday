@@ -226,6 +226,14 @@ describe('auth.signup·refresh 레이트 리밋', () => {
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(60);
   });
 
+  it('가입 키로 이어 가는 가입도 같은 한도를 센다 (T280)', async () => {
+    const { app } = setup();
+    const input = { email: EMAIL, password: PASSWORD, name: 'n', signupKey: crypto.randomUUID() };
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i++) statuses.push((await app.request(path('auth.signup'), post(input))).status);
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+  });
+
   it('리프레시는 IP당 60회/분: 61번째는 429', async () => {
     const { app } = setup();
     for (let i = 0; i < 60; i++) {

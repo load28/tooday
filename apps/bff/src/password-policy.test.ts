@@ -90,6 +90,12 @@ describe('가입 — 흔한 비밀번호 차단 (T052 A)', () => {
     await expectPasswordTooCommon(await signup(app, 'Handle-Ab-12345@tooday.app', 'handle-ab-12345'));
   });
 
+  it('가입 키를 실어도 같은 정책을 적용한다 (T280)', async () => {
+    const { app } = setup();
+    const input = { email: 'weak@tooday.app', password: 'password1', name: '테스터', signupKey: crypto.randomUUID() };
+    await expectPasswordTooCommon(await app.request(`${TRPC_ENDPOINT}/auth.signup`, post(input)));
+  });
+
   it('흔하지 않은 비밀번호는 가입된다', async () => {
     const { app } = setup();
     expect((await signup(app, 'ok@tooday.app', GOOD_PASSWORD)).status).toBe(200);
