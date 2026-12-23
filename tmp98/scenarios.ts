@@ -6,7 +6,7 @@ let n = 0;
 const flush = () => Bun.spawnSync(['bash', '-c', "docker exec $(docker ps -q --filter publish=6379) redis-cli --scan --pattern '*rate*' | xargs -r docker exec $(docker ps -q --filter publish=6379) redis-cli del; docker exec $(docker ps -q --filter publish=6379) redis-cli --scan | cut -c1-30 | sort | uniq -c | head"], { stdout: 'ignore' });
 async function signUp(tab: Tab, name: string) {
   flush();
-  const email = `${name}${Date.now()}${n++}@tooday.app`; const password = `correct-horse-${Date.now()}`;
+  const email = `u${Date.now()}${n++}@tooday.app`; const password = `correct-horse-${Date.now()}`;
   const status = await tab.call(api, 'auth.signup', { email, name, password });
   const made = await tab.run(`fetch(${JSON.stringify(`${api}/trpc/task.createProject`)}, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), name: ${JSON.stringify(`프로젝트-${name}`)}, color: 'blue' }) }).then((r) => r.status)`);
   if (status !== 200 || made !== 200) console.log('준비 실패', status, made);
