@@ -145,7 +145,7 @@ export const ko = defineMessages<MessageSchema>()({
     signup: {
       title: '회원가입',
       subtitle: '이름, 이메일, 비밀번호를 입력해 주세요.',
-      passwordPlaceholder: '8자 이상',
+      passwordPlaceholder: ({ min }) => msg`${min}자 이상`,
       submit: '가입하기',
       hasAccount: '이미 계정이 있나요?',
       loginLink: '로그인',

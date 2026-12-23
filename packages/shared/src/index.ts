@@ -1,7 +1,5 @@
 export type { ChangePasswordRequest, ChangePasswordResponse, DeleteAccountRequest, OkResponse } from './account';
 export {
-  ACCOUNT_PASSWORD_MAX_LENGTH,
-  CURRENT_PASSWORD_MAX_LENGTH,
   changePasswordRequestSchema,
   changePasswordResponseSchema,
   deleteAccountRequestSchema,

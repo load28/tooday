@@ -14,17 +14,20 @@ export const MAX_NAME_LENGTH = 50;
 /** refresh/logout 요청 body의 refreshToken 상한(T051 v1.5). */
 export const MAX_REFRESH_TOKEN_LENGTH = 256;
 
+export const newPasswordSchema = v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH), v.maxLength(MAX_PASSWORD_LENGTH));
+export const existingPasswordSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_LOGIN_PASSWORD_LENGTH));
+
 // 스키마는 검증 규칙(계약)만 정의한다. 사용자향 문구는 각 화면이 발생 가능한
 // issue 타입(v.InferIssue)으로 매핑해 소유한다 — docs/research/2026-07-04-validation-message-separation.md
 export const signupRequestSchema = v.object({
   email: v.pipe(storableTextSchema, v.trim(), v.email(), v.maxLength(MAX_EMAIL_LENGTH)),
-  password: v.pipe(v.string(), v.minLength(MIN_PASSWORD_LENGTH), v.maxLength(MAX_PASSWORD_LENGTH)),
+  password: newPasswordSchema,
   name: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(MAX_NAME_LENGTH)),
 });
 
 export const loginRequestSchema = v.object({
   email: v.pipe(storableTextSchema, v.trim(), v.minLength(1), v.maxLength(MAX_EMAIL_LENGTH)),
-  password: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_LOGIN_PASSWORD_LENGTH)),
+  password: existingPasswordSchema,
 });
 
 /**
