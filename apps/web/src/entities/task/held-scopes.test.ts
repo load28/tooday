@@ -5,6 +5,7 @@ import { createHeldScopes } from '@/entities/task/held-scopes';
 const GC_MS = 100;
 const week: TaskScope = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
 const board: TaskScope = { kind: 'project', projectId: 'p1' };
+const detail: TaskScope = { kind: 'task', id: 't1' };
 const inWeek: Task = {
   id: 't1',
   projectId: null,
@@ -81,17 +82,19 @@ describe('createHeldScopes', () => {
     expect(scopes.loaded()).toEqual([week]);
   });
 
-  it('받는 중에 다시 읽으라고 하면 한 번 더 받아 넣은 뒤에야 받아 둔 범위로 친다. 이미 받아 둔 범위는 다시 받지 않는다 (T306)', async () => {
+  it('다시 읽으라고 하면 받는 중이던 범위는 모두 한 번 더 받아 넣은 뒤에야 받아 둔 범위로 친다. 이미 받아 둔 범위는 다시 받지 않는다 (T306)', async () => {
     const { scopes, fetch, install, succeed } = setup([board]);
-    const { ready } = scopes.hold(week);
+    const opening = [scopes.hold(week).ready, scopes.hold(detail).ready];
     scopes.readPendingAgain();
+    await succeed();
     await succeed();
     expect(scopes.loaded()).toEqual([board]);
     await succeed();
-    await ready;
-    expect(scopes.loaded()).toEqual([board, week]);
-    expect(fetch.mock.calls).toEqual([[week], [week]]);
-    expect(install).toHaveBeenCalledTimes(2);
+    await succeed();
+    await Promise.all(opening);
+    expect(scopes.loaded()).toEqual([board, week, detail]);
+    expect(fetch.mock.calls).toEqual([[week], [detail], [week], [detail]]);
+    expect(install).toHaveBeenCalledTimes(4);
   });
 
   it('받은 답을 넣는 중에 다시 읽으라고 해도 한 번 더 받는다 (T306)', async () => {
