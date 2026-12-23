@@ -40,8 +40,8 @@ export interface AppDeps {
   /** T051-A: SSE 연결 레지스트리. 종료할 때 같은 것을 닫는다. D는 closeAllForUser를 쓴다. */
   sseConnections: ConnectionLimiter;
   /**
-   * T052-A: 세션 폐기 브로드캐스트. changePassword·logoutAll·deleteAccount가 모든 인스턴스의
-   * 해당 사용자 SSE를 즉시 끊는다(index.ts는 sync와 같은 브로커를 넣는다).
+   * T052-A: 세션 폐기 브로드캐스트. changePassword·logoutAll·deleteAccount가 해당 사용자 SSE를 즉시 끊는다.
+   * Redis가 있으면 모든 인스턴스에서, 없으면 이 인스턴스에서만 끊는다(index.ts는 sync와 같은 브로커를 넣는다).
    */
   revocations: SessionRevocationBus;
   /** T060: 모든 Pod 공유 SSE 슬롯(Redis). null이면 인스턴스 로컬 상한만 쓴다. */
@@ -151,7 +151,7 @@ export function createApp(deps: AppDeps) {
 
 /**
  * T052-A: 라우터가 부르는 `ctx.sseConnections.closeAllForUser(userId)`를 "모든 인스턴스에서 끊기"로 넓힌다.
- * 이 인스턴스는 그 자리에서 동기로 끊고(응답 전에), 다른 인스턴스에는 `revoked` 메시지를 발행한다.
+ * 이 인스턴스는 그 자리에서 동기로 끊고(응답 전에), Redis가 있으면 다른 인스턴스에 `revoked` 메시지를 발행한다.
  * 모든 인스턴스는 받은 `revoked`로 자기 레지스트리의 연결을 끊는다. 라우터는 바꾸지 않는다.
  */
 export function withRevocationBroadcast(local: SseConnectionRegistry, revocations: SessionRevocationBus): SseConnectionRegistry {

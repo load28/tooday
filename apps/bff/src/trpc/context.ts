@@ -35,7 +35,7 @@ export type TrpcContext = {
   isNativeClient: boolean;
   /**
    * T051-A: SSE 연결 레지스트리. D는 closeAllForUser로 연 스트림을 끊는다.
-   * T052-A: 이 인스턴스는 즉시, 다른 인스턴스는 `revoked` 메시지로 끊는다.
+   * T052-A: 이 인스턴스는 즉시, 다른 인스턴스는 Redis가 있으면 `revoked` 메시지로 끊는다.
    */
   sseConnections: SseConnectionRegistry;
   /** T051-A: 레이트 리밋 키에 쓰는 클라이언트 IP (`BFF_TRUSTED_PROXY_HOPS` 기준) */
