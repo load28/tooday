@@ -1,6 +1,7 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import type { Kysely, NotNull, RawBuilder, Transaction, Updateable } from 'kysely';
 import { sql } from 'kysely';
+import { assertReplayable } from '#bff/modules/task/create-replay';
 import type {
   ChangeWindow,
   CreateProjectInput,
@@ -149,15 +150,18 @@ export class SqlProjectStore implements ProjectStore {
 
   async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
     return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
-      // T066: 같은 클라이언트 ID의 재시도면 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+      // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
       if (id !== undefined) {
         const existing = await trx
           .selectFrom('projects')
-          .select(['id', 'name', 'color', 'user_id', 'sync_seq'])
+          .select(['id', 'name', 'color', 'user_id', 'sync_seq', 'deleted_at'])
           .where('id', '=', id)
           .executeTakeFirst();
         if (existing) {
-          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND);
+          assertReplayable(
+            { userId: existing.user_id, deleted: existing.deleted_at !== null },
+            { userId, notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND },
+          );
           return { project: { id: existing.id, name: existing.name, color: existing.color }, syncSeq: existing.sync_seq };
         }
       }
@@ -290,15 +294,18 @@ export class SqlTaskStore implements TaskStore {
 
   async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
     return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
-      // T066: 같은 클라이언트 ID의 재시도면 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
+      // T066: 같은 클라이언트 ID의 재시도면 살아 있는 기존 행을 돌려준다(사용자 잠금 안이라 동시 재시도도 한 행).
       if (id !== undefined) {
         const existing = await trx
           .selectFrom('tasks')
-          .select([...TASK_COLUMNS, 'user_id'])
+          .select([...TASK_COLUMNS, 'user_id', 'deleted_at'])
           .where('id', '=', id)
           .executeTakeFirst();
         if (existing) {
-          if (existing.user_id !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+          assertReplayable(
+            { userId: existing.user_id, deleted: existing.deleted_at !== null },
+            { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND },
+          );
           return toTask(existing);
         }
       }

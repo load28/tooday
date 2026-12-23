@@ -81,7 +81,8 @@ export const taskRangeResponseSchema = v.object({
 export const createTaskRequestSchema = v.object({
   /**
    * 생성 요청의 클라이언트 발급 ID(T066). 같은 ID로 다시 보내면 서버는 새로 만들지 않고 기존 행을 돌려준다 —
-   * 커밋 뒤 응답 전에 Pod가 죽어 재시도해도 중복이 생기지 않는다. 생략하면 서버가 ID를 만든다.
+   * 커밋 뒤 응답 전에 Pod가 죽어 재시도해도 중복이 생기지 않는다. 그 사이 지워졌으면 404(TASK_NOT_FOUND)다.
+   * 생략하면 서버가 ID를 만든다.
    */
   id: v.optional(idRequestSchema),
   title: taskTitleRequestSchema,
