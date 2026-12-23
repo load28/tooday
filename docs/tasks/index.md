@@ -287,3 +287,4 @@
 | T264 | [웹 태스크 캐시의 변경 받아 오기를 한 모듈로 뗀다](T264-web-task-change-feed.md) | 중간 | ✅ 완료 |
 | T265 | [앱 DB 계정마다 연결 한도를 건다](T265-app-login-connection-limit.md) | 높음 | ✅ 완료 |
 | T266 | [세션 무효화 시각을 읽지 못해도 갱신 토큰을 잃지 않는다](T266-read-cutoff-before-rotating.md) | 높음 | ✅ 완료 |
+| T268 | [CI가 바깥 파일을 받다 난 순간 장애로 실패하지 않는다](T268-ci-download-retry.md) | 높음 | ✅ 완료 |

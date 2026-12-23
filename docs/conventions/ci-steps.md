@@ -23,6 +23,30 @@ PR마다 도는 워크플로(`test.yml`, `security.yml`, `secrets.yml`)의 모�
 - PR마다 도는 워크플로를 새로 만들면 표에 그 파일의 job을 모두 적고, 아래 두 단계를 둔다.
 - 테스트만 쓰는 모듈은 `scripts/ci` 밖에 둔다. `scripts/ci`의 파일은 단계가 부르거나 다른 스크립트가 import해야 한다.
 
+## 바깥 파일은 `fetch-pinned-file.ts`로 받는다
+
+```yaml
+- name: Download kustomize (pinned sha256)
+  run: bun scripts/ci/fetch-pinned-file.ts "<주소>" "$KUSTOMIZE_SHA256" "$RUNNER_TEMP/kustomize.tar.gz"
+```
+
+단계에서 `curl`·`wget`·`tflint --init`으로 받지 않는다. `fetch-pinned-sources.test.ts`가 막는다.
+받는 규칙은 [`pinned-download.ts`](../../scripts/ci/pinned-download.ts) 한 곳에 있다.
+
+- 다시 받는다: 답을 끝까지 받지 못한 것(연결 실패, 끊김, 30초 상한)과 HTTP 408·429·500·502·503·504.
+  2·4·8·16초를 기다려 다섯 번까지 받고, 그래도 안 되면 실패한다. 길어도 3분이다.
+- 바로 실패한다: sha256이 다른 것과 404 같은 그 밖의 상태.
+
+TFLint 플러그인도 이렇게 받는다. 그래서 CI는 attestation이 아니라 고정한 sha256을 본다. 버전을 올릴 때
+attestation을 확인하고 sha256을 적는다.
+
+1. `deploy/terraform/.tflint.hcl`의 `version`을 올리고, 그 폴더에서 `tflint --init`을 돌린다. attestation이 맞아야 설치된다.
+2. 릴리스의 `tflint-ruleset-opa_linux_amd64.zip`을 받아 안의 실행 파일이 1에서 설치한 것
+   (`~/.tflint.d/plugins/github.com/terraform-linters/tflint-ruleset-opa/<버전>/`)과 같은 sha256인지 본다.
+   리눅스 amd64가 아니면 실행 파일이 달라 견줄 수 없으므로 리눅스 amd64 컨테이너에서 한다.
+3. `test.yml`의 `TFLINT_OPA_VERSION`과 zip의 sha256인 `TFLINT_OPA_SHA256`을 바꾼다. 1의 버전과 다르면 TFLint가
+   `Plugin "opa" not found`로 실패한다.
+
 ## 두 검사는 PR 워크플로마다 돈다
 
 ```yaml
