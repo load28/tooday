@@ -47,11 +47,11 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => { vi.useFakeTimers(); vi.spyOn(Math, 'random').mockReturnValue(0.5); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-function open(kind: Kind, wrap: number, request: () => Promise<number>) {
+function open(kind: Kind, wrap: number, request: (signal: AbortSignal) => Promise<number>) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } } });
-  const queryKey = ['a', 'x']; const r = reads(client, ['a'], kind);
+  client.mount(); const queryKey = ['a', 'x']; const r = reads(client, ['a'], kind);
   const observer = new QueryObserver(client, { queryKey, retry: () => client.getQueryData(queryKey) !== undefined, retryDelay: (n: number) => fullJitterDelayMs(n, RETRY_BACKOFF),
-    queryFn: async ({ signal }) => { let v = await r.read(queryKey, AbortSignal.any([signal]), request); for (let i = 0; i < wrap; i++) v = await Promise.resolve(v); return v; } });
+    queryFn: async ({ signal }) => { let v = await r.read(queryKey, AbortSignal.any([signal]), () => request(signal)); for (let i = 0; i < wrap; i++) v = await Promise.resolve(v); return v; } });
   let leave = observer.subscribe(() => {});
   return { r, observer, client, leave: () => leave(), back: () => { leave = observer.subscribe(() => {}); } };
 }
@@ -110,14 +110,14 @@ it('마지막 저장이 실패하는 읽기에 걸렸을 때', async () => {
 }, 60_000);
 
 it('처음 읽는 중에 바뀌고 연결이 끊김, 간격', async () => {
-  for (const kind of KINDS) {
+  for (const order of [0, 1]) for (const kind of KINDS) {
     let version = 0, online = true, sent = 0; const times: number[] = [];
     onlineManager.setOnline(true);
     const o = open(kind, 0, async () => { sent++; times.push(Date.now()); const seen = version; await new Promise((resolve) => setTimeout(resolve, 100)); if (!online) throw new Error('offline'); return seen; });
-    await vi.advanceTimersByTimeAsync(10); version++; o.r.invalidate(); online = false; onlineManager.setOnline(false);
+    await vi.advanceTimersByTimeAsync(10); if (order) { online = false; onlineManager.setOnline(false); } version++; o.r.invalidate(); if (!order) { online = false; onlineManager.setOnline(false); }
     await vi.advanceTimersByTimeAsync(5000); const r = o.observer.getCurrentResult(); const during = `${r.status}/${r.fetchStatus}`;
     online = true; onlineManager.setOnline(true); await vi.advanceTimersByTimeAsync(1000);
-    log(`연결 끊김 ${kind}: 끊긴 동안 ${during}, 이어진 뒤 ${o.observer.getCurrentResult().status} 값 ${o.observer.getCurrentResult().data}/${version}, 요청 ${sent}`);
+    log(`연결 끊김 ${order ? '끊긴 뒤 바뀜' : '바뀐 뒤 끊김'} ${kind}: 끊긴 동안 ${during}, 이어진 뒤 ${o.observer.getCurrentResult().status} 값 ${o.observer.getCurrentResult().data}/${version}, 요청 ${sent}`);
     o.observer.destroy(); online = true;
     let healthy = true; version = 0; const at: number[] = [];
     const q = open(kind, 0, async () => { at.push(Date.now()); const seen = version; await new Promise((resolve) => setTimeout(resolve, 100)); if (!healthy) throw new Error('503'); return seen; });
@@ -131,37 +131,39 @@ it('처음 읽는 중에 바뀌고 연결이 끊김, 간격', async () => {
 });
 it('무작위 순서', async () => {
   let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-  const count: Record<string, { stale: number; error: number; most: number; over: number; sample: string }> = {};
-  const N = 4000; const scripts = Array.from({ length: N }, () => Array.from({ length: 12 }, () => { const x = rnd(); return x < 0.34 ? 'save' : x < 0.5 ? 'ok' : x < 0.62 ? 'fail' : x < 0.7 ? 'leave' : x < 0.78 ? 'back' : x < 0.84 ? 'off' : x < 0.9 ? 'on' : x < 0.95 ? 'tick' : 'wait'; }));
+  const N = 3000; const pick = () => { const x = rnd(); return x < 0.4 ? 'save' : x < 0.48 ? 'down' : x < 0.58 ? 'up' : x < 0.66 ? 'leave' : x < 0.78 ? 'back' : x < 0.84 ? 'off' : x < 0.92 ? 'on' : 'wait'; };
+  const scripts = Array.from({ length: N }, () => ({ latency: [0, 40, 150, 400][Math.floor(rnd() * 4)] ?? 0, steps: Array.from({ length: 14 }, () => ({ what: pick(), then: [0, 0, 20, 100, 300, 2000][Math.floor(rnd() * 6)] ?? 0 })) }));
   const base: { sent: number; stale: boolean; error: boolean }[] = [];
   for (const kind of KINDS) {
-    const c = { stale: 0, error: 0, most: 0, over: 0, sample: '' }; count[kind] = c;
-    for (const [i, script] of scripts.entries()) {
-      onlineManager.setOnline(true); let version = 0, sent = 0, watching = true, online = true, most = 0;
-      const live: { end(ok: boolean): void; signal?: AbortSignal; done: boolean }[] = [];
-      const o = open(kind, i % 3, () => { sent++; const seen = version; const p = new Promise<number>((resolve, reject) => { const one = { done: false, end: (ok: boolean) => { one.done = true; ok && online ? resolve(seen) : reject(new Error('x')); } }; live.push(one); }); return p; });
-      const flying = () => live.filter((l) => !l.done);
-      await settle();
-      for (const step of script) {
-        if (step === 'save') { version++; o.r.invalidate(); }
-        if (step === 'ok' || step === 'fail') flying()[0]?.end(step === 'ok');
-        if (step === 'leave' && watching) { watching = false; o.leave(); }
-        if (step === 'back' && !watching) { watching = true; o.back(); }
-        if (step === 'off') { online = false; onlineManager.setOnline(false); }
-        if (step === 'on') { online = true; onlineManager.setOnline(true); }
-        if (step === 'wait') await vi.advanceTimersByTimeAsync(2000);
-        if (step === 'tick') await Promise.resolve(); else if (rnd() < 0.8) await settle();
-        most = Math.max(most, flying().length);
+    const c = { stale: 0, error: 0, most: 0, over: 0, sent: 0, onlyHere: 0, onlyMain: 0, sample: '' };
+    for (const [i, { latency, steps }] of scripts.entries()) {
+      onlineManager.setOnline(true); let version = 0, sent = 0, watching = true, online = true, healthy = true, now = 0, most = 0;
+      const o = open(kind, i % 3, async (signal) => {
+        sent++; now++; most = Math.max(most, now); const seen = version; const ok = online && healthy;
+        const gone = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        try { await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, latency))]); } finally { now--; }
+        if (!ok || !online) throw new Error('x'); return seen;
+      });
+      await vi.advanceTimersByTimeAsync(i % 2 ? 1000 : 0);
+      for (const { what, then } of steps) {
+        if (what === 'save') { version++; o.r.invalidate(); }
+        if (what === 'down') healthy = false; if (what === 'up') healthy = true;
+        if (what === 'leave' && watching) { watching = false; o.leave(); }
+        if (what === 'back' && !watching) { watching = true; o.back(); }
+        if (what === 'off') { online = false; onlineManager.setOnline(false); }
+        if (what === 'on') { online = true; onlineManager.setOnline(true); }
+        if (then) await vi.advanceTimersByTimeAsync(then); else await Promise.resolve();
       }
-      const requests = sent; online = true; onlineManager.setOnline(true); if (!watching) o.back();
-      const drain = async () => { for (let k = 0; k < 30; k++) { await settle(); for (const l of flying()) l.end(true); await settle(); } };
-      await drain(); await vi.advanceTimersByTimeAsync(60_000); await drain();
-      const r = o.observer.getCurrentResult(); const stale = r.status === 'success' && r.data !== version, error = r.status === 'error';
+      const requests = sent; online = true; healthy = true; onlineManager.setOnline(true); if (!watching) o.back();
+      await vi.advanceTimersByTimeAsync(90_000);
+      const r = o.observer.getCurrentResult(); const stale = r.status !== 'error' && r.data !== version, error = r.status === 'error';
       if (kind === 'main') base[i] = { sent: requests, stale, error };
-      if (stale) c.stale++; if (error) c.error++; c.most = Math.max(c.most, most); if (requests > (base[i]?.sent ?? 0)) c.over++;
-      if ((stale && !base[i]?.stale) || (error && !base[i]?.error)) c.sample ||= `${stale ? '옛 값' : '오류'} wrap=${i % 3}: ${script.join(' ')}`;
-      o.observer.destroy(); o.client.clear();
+      const b = base[i]; if (stale) c.stale++; if (error) c.error++; c.sent += requests; c.most = Math.max(c.most, most); if (requests > (b?.sent ?? 0)) c.over++;
+      const bad = stale || error, baseBad = b?.stale || b?.error;
+      if (bad && !baseBad) { c.onlyHere++; c.sample ||= `${stale ? '옛 값 ' + r.status + '/' + r.fetchStatus : '오류'} 답 ${latency}ms 시작 ${i % 2}: ${steps.map((x) => x.what + '+' + x.then).join(' ')}`; }
+      if (!bad && baseBad) c.onlyMain++;
+      o.observer.destroy(); o.client.unmount(); o.client.clear();
     }
-    log(`무작위 ${N}개 ${kind}: 끝에 옛 값 ${c.stale}, 끝에 오류 ${c.error}, 함께 많아야 ${c.most}, main보다 요청이 많은 것 ${c.over}${c.sample && ` | main은 아닌데 ${c.sample}`}`);
+    log(`무작위 ${N}개 ${kind}: 끝에 옛 값 ${c.stale}, 끝에 오류 ${c.error}, 이것만 나쁨 ${c.onlyHere}, main만 나쁨 ${c.onlyMain}, 요청 합 ${c.sent}, main보다 많은 것 ${c.over}${c.sample && ` | ${c.sample}`}`);
   }
-}, 120_000);
+}, 170_000);
