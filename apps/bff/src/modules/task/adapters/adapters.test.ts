@@ -117,6 +117,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
         );
       });
 
+      it('다른 사용자의 지워진 태스크 ID면 TASK_NOT_FOUND다', async () => {
+        const { tasks } = await setup();
+        await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+        await tasks.remove({ userId: USER_A, id: CLIENT_ID });
+        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+      });
+
       it('다른 사용자의 프로젝트 ID면 PROJECT_NOT_FOUND다', async () => {
         const { projects } = await setup();
         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
@@ -593,7 +602,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 }
 
 describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
-  it('PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
+  it('주인에게도 다른 사용자에게도 PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
     const projects = new SqlProjectStore(db);
@@ -602,7 +611,11 @@ describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
     await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', input.id).execute();
     const taskSync = new SqlTaskSyncReader(db);
     const before = await taskSync.changes({ userId: USER_A, cursor: 0 });
-    await expect(projects.create(input)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND));
+    for (const userId of [USER_A, USER_B]) {
+      await expect(projects.create({ ...input, userId })).rejects.toMatchObject(
+        new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND),
+      );
+    }
     expect(await projects.listByUser(USER_A)).toEqual([]);
     expect(await taskSync.changes({ userId: USER_A, cursor: 0 })).toEqual(before);
   });
