@@ -24,7 +24,7 @@ L=[
 ('확인된 사용자를 면제 경로에서 안 셈',[(I,"  if (session.userId) {","  if (session.userId && !isExemptFromAnonymousLimit(path)) {")]),
 ('폐기 실패 때 성공으로(토큰 없을 때만)',[(A,"await "+RET,"await "+RET+".catch(async (error) => { if (await ctx.signedUserId()) throw error; })")]),
 ]
-TT='src/session-store-outage.test.ts src/auth-abuse.test.ts src/app.test.ts src/account-mismatch.test.ts src/app.security.test.ts src/trpc '+' '.join(x[len('apps/bff/'):] for x in glob.glob('apps/bff/src/modules/auth/*.test.ts'))
+TT='src/session-store-outage.test.ts src/auth-abuse.test.ts'
 WIDE='src'
 def run(name,tests=None):
     o=subprocess.run(f'cd apps/bff && bun test {tests or TT} 2>&1',shell=True,capture_output=True,text=True,errors='replace').stdout
@@ -32,7 +32,7 @@ def run(name,tests=None):
     if not f and tests is None and name!='기준': return run(name+'(BFF 전체)',WIDE)
     print(f'## {"잡음" if f else "살아남음"} {name}: {len(f)} {[x[7:110] for x in f[:3]] if f else re.findall(r"[0-9]+ (?:pass|fail|skip)",o)}',flush=True)
 run('기준')
-for name,edits in L[3:][int(sys.argv[1])::3]:
+for name,edits in [x for x in L if '쿠키' in x[0]]:
     saved={}
     ok=True
     for p,a,b in edits:

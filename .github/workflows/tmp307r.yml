@@ -39,15 +39,3 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp307r/run.sh ${{ github.job }}
-  mut1:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    services: *backends
-    env: *urls
-    steps: *prep
-  mut2:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    services: *backends
-    env: *urls
-    steps: *prep
