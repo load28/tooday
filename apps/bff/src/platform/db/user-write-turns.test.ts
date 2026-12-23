@@ -53,10 +53,10 @@ describe('createPostgresDatabase가 여는 줄', () => {
 describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
   const pools: Kysely<DatabaseSchema>[] = [];
 
-  function openPod(quota = DEFAULT_USER_QUOTAS.tasksPerUser) {
+  function openPod({ tasksPerUser, projectsPerUser } = DEFAULT_USER_QUOTAS) {
     const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts: TIMEOUTS, logger: silentLogger });
     pools.push(db);
-    return { tasks: new SqlTaskStore(db, quota), projects: new SqlProjectStore(db, quota) };
+    return { tasks: new SqlTaskStore(db, tasksPerUser), projects: new SqlProjectStore(db, projectsPerUser) };
   }
 
   beforeEach(async () => {
@@ -101,7 +101,8 @@ describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () 
   });
 
   it('Pod가 둘이면 둘 다 DB 잠금을 기다린 뒤에 쿼터를 센다', async () => {
-    const pods = [openPod(1), openPod(1)];
+    const quotas = { tasksPerUser: 1, projectsPerUser: 1 };
+    const pods = [openPod(quotas), openPod(quotas)];
     const { writes } = await whileBusyIsLocked(async (owner) => {
       const writes = Promise.allSettled(pods.map(({ tasks }) => tasks.create({ ...TASK, userId: BUSY })));
       await waitForLockWaiters(owner, 2);
