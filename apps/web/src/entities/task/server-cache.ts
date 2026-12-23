@@ -159,6 +159,7 @@ export function createTaskServerCache(
       const held = { tasks: taskRows.refs(({ id }) => id === action.id), projects: projectRows.refs() };
       await applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
       overtaken.delete(action);
+      prune();
     }
   }
 

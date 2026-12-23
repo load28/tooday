@@ -2042,6 +2042,56 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
+    it('늦게 온 만들기의 답도 다시 읽어 맞춘다', async () => {
+      const { remote, data } = await opened();
+      const answer = deferred<{ task: Task }>();
+      vi.mocked(remote.transport.create).mockReturnValueOnce(answer.promise);
+      const { id, projectId, title, date, startAt, durationMin } = { ...task, id: 'late' };
+      const creating = data.commands.createTask({ id, projectId, title, date, startAt, durationMin });
+      await vi.advanceTimersByTimeAsync(0);
+      await expire(remote, data);
+      answer.resolve({ task: { ...task, id } });
+      await creating;
+      await data.pull();
+      expect(idsOn(data, week)).toEqual([task.id]);
+    });
+
+    it('늦게 온 답이 둘이면 둘 다 다시 읽어 맞춘다', async () => {
+      const { remote, data } = await opened();
+      const [first, second] = [deferred<{ task: Task }>(), deferred<{ task: Task }>()];
+      vi.mocked(remote.transport.update).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      const saving = [
+        data.commands.setTaskStatus({ taskId: task.id, status: 'done' }),
+        data.commands.moveTaskToDate({ taskId: outside.id, date: task.date, task: outside }),
+      ];
+      await vi.advanceTimersByTimeAsync(0);
+      remote.rows.delete(task.id);
+      const resyncing = expire(remote, data);
+      await vi.advanceTimersByTimeAsync(0);
+      first.resolve({ task: { ...task, status: 'done', version: 2 } });
+      second.resolve({ task: saved });
+      await Promise.all([...saving, resyncing]);
+      await data.pull();
+      expect(idsOn(data, week)).toEqual([]);
+    });
+
+    it('다시 읽은 업무가 받아 둔 범위 밖이면 원본에 남기지 않는다 (T306)', async () => {
+      const { remote, data } = await opened();
+      const moved: Task = { ...task, date: outside.date, version: 2 };
+      const answer = deferred<{ task: Task }>();
+      vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+      const saving = data.commands.moveTaskToDate({ taskId: task.id, date: moved.date });
+      await vi.advanceTimersByTimeAsync(0);
+      remote.rows.set(task.id, asChange(moved, 1));
+      const resyncing = expire(remote, data);
+      await vi.advanceTimersByTimeAsync(0);
+      answer.resolve({ task: moved });
+      await Promise.all([saving, resyncing]);
+      await data.pull();
+      expect(remote.transport.snapshot).toHaveBeenLastCalledWith({ kind: 'task', id: task.id }, expect.any(AbortSignal));
+      expect(data.tasks.has(task.id)).toBe(false);
+    });
+
     it('델타를 끝까지 받은 뒤에 다시 읽어, 다시 읽지 못해도 남은 쪽의 변경까지 보인다 (T306)', async () => {
       const { remote, data } = await opened();
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
