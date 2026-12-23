@@ -625,12 +625,39 @@ done
 - `kubectl get policyendpoints -n tooday`에 규칙이 [있는지](https://docs.aws.amazon.com/eks/latest/userguide/network-policies-troubleshooting.html).
 - `kubectl get daemonset aws-node -n kube-system -o yaml`에서 `aws-eks-nodeagent` 컨테이너의 인자가 `--enable-network-policy=true`인지.
 
+### 규칙이 필요한 길을 막았을 때
+
+BFF가 DB나 다른 곳에 시간 초과로 붙지 못하는데 원인이 규칙이면 아래 순서로 한다.
+
+1. **급하면 모두 여는 규칙 하나를 더한다.** 규칙은 [서로 더해질 뿐이고 순서가 없어](https://kubernetes.io/docs/concepts/services-networking/network-policies/) 있던 규칙을 지우지 않아도 바로 열린다.
+   ```bash
+   kubectl create -n tooday -f - <<'YAML'
+   apiVersion: networking.k8s.io/v1
+   kind: NetworkPolicy
+   metadata:
+     name: emergency-allow-egress
+   spec:
+     podSelector: {}
+     policyTypes: ["Egress"]
+     egress:
+       - {}
+   YAML
+   ```
+   Argo CD는 자기가 만든 리소스만 [추적하므로](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/) 이 규칙을 지우지 않는다. 있던 규칙을 `kubectl`로 고치거나 지우면 `selfHeal`이 되돌린다.
+2. Git에서 모자란 길을 더하고 `scripts/ci/check-egress-policies.ts`의 표도 고쳐 배포한다.
+   - 규칙을 모두 걷어야 하면 나가는 규칙과 그 검사만 지운다. **BFF Service의 포트와 `BFF_INTERNAL_URL`은 3002로 둔다.** Git에서 지운 규칙은 Argo CD가 클러스터에서도 지운다(`deploy/argocd/production.yaml`의 `prune: true`).
+   - 규칙은 하나씩 지워진다. 여는 규칙이 먼저 없어지면 남은 규칙이 그 길을 막으므로, 1의 규칙이 있는 동안 지운다.
+3. `kubectl delete networkpolicy -n tooday emergency-allow-egress`로 1의 규칙을 지운다. 그 전까지는 웹도 DB와 인터넷에 붙을 수 있다.
+
+**T291의 PR을 통째로 되돌리지 않는다.** Service의 포트는 웨이브 0에서, 웹은 웨이브 1에서 바뀐다. 새 웹이 뜰 때까지 옛 웹이 없어진 포트를 불러 SSR이 500이 된다. 웹의 상태 확인은 그동안에도 통과한다. T291 전의 코드로 배포한 환경에 처음 적용할 때도 같다. 80과 3002를 함께 열어 둔 뒤 되돌려도 마지막에 Service가 먼저 바뀌어 같은 일이 난다.
+
 ### CI가 보는 것과 한계
 
 `scripts/ci/check-egress-policies.ts`가 렌더한 production overlay와 `deploy/k8s/operations`의 워크로드마다 나갈 수 있는 곳을 계산해 표와 비교한다. 규칙의 글자가 아니라 결과를 본다.
 
-- 워크로드를 더하고 표에 적지 않거나, 규칙이 고르는 Pod나 대역, 포트가 달라지면 실패한다. `policyTypes`를 적지 않은 규칙, `hostNetwork`를 쓰는 Pod, 검사가 모르는 키도 실패한다.
-- 웹의 `BFF_INTERNAL_URL`이 가리키는 Service가 BFF Pod의 같은 포트로 이어지는지 본다. 어긋나면 두 앱의 상태 확인은 통과하고 SSR만 실패하기 때문이다.
+- 워크로드를 더하고 표에 적지 않거나, 규칙이 고르는 Pod나 대역, 포트가 달라지면 실패한다. `policyTypes`를 적지 않은 규칙, `hostNetwork`를 쓰는 Pod, 검사가 모르는 키와 operator(`In`만 읽는다)도 실패한다.
+- 고르는 워크로드가 없는 규칙도 실패한다. 쿠버네티스가 Pod에 스스로 붙이는 이름표(`pod-template-hash`, `job-name`)는 매니페스트에 없어서, 그 이름표를 고르는 규칙은 무엇을 여는지 계산할 수 없다.
+- 웹 컨테이너가 실제로 받는 `BFF_INTERNAL_URL`이 `http`이고, 가리키는 Service가 BFF Pod의 같은 포트로 이어지는지 본다. 어긋나면 두 앱의 상태 확인은 통과하고 SSR만 실패하기 때문이다.
 - VPC CNI는 [Pod 이름의 마지막 `-` 앞부분이 같으면 같은 규칙을 건다](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html). 매니페스트의 워크로드끼리 겹치면 실패한다. `kubectl run`으로 띄우는 Pod는 보지 못하니 `bff-migrate-debug`처럼 Job의 이름으로 시작하는 이름을 쓰지 않는다.
 
 막지 못하는 것과 보지 않는 것:
@@ -639,7 +666,7 @@ done
 - DB와 Redis의 길은 VPC 대역으로 연다. 5432와 6379 포트라면 VPC 안의 다른 주소에도 닿는다.
 - CI는 이 대역이 `bff-ingress`가 여는 대역과 같은지만 본다. 둘을 함께 넓히면 통과한다.
 - Pod가 도는 노드와의 통신은 [규칙과 상관없이 열려 있다](https://kubernetes.io/docs/concepts/services-networking/network-policies/). DNS로 데이터를 실어 내보내는 것도 막지 못한다.
-- 지금 없는 이름표를 고르는 규칙은 보지 않는다. 로컬 overlay도 보지 않는다.
+- `deploy/k8s/operations`에서 `Deployment`, `Job` 같은 기본 워크로드가 아닌 것(`List`로 감싼 Job, Argo `Rollout`)은 보지 않는다. 로컬 overlay도 보지 않는다.
 - **실제 EKS에서는 확인하지 못했다.** kind에서 확인했다([T291](../tasks/T291-narrow-egress.md)).
 
 ## 컨테이너 로그 (T239)

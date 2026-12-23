@@ -45,12 +45,19 @@ const service = (port: Fields, selector: Fields = { [nameLabel]: 'bff' }, name =
   metadata: { name, namespace: 'tooday' },
   spec: { selector, ports: [port] },
 });
-const webConfig = (address: string) => ({
+const webConfig = (address: string, name = 'web-config-abc') => ({
   apiVersion: 'v1',
   kind: 'ConfigMap',
-  metadata: { name: 'web-config-abc', namespace: 'tooday' },
+  metadata: { name, namespace: 'tooday' },
   data: { BFF_INTERNAL_URL: address },
 });
+const configRef = (name: string) => ({ configMapRef: { name } });
+const webPod = (container: Fields = {}, podSpec: Fields = {}) => ({
+  containers: [{ name: 'web', envFrom: [configRef('web-config-abc')], ...container }],
+  ...podSpec,
+});
+const webDeployment = (podSpec: Fields = webPod()) =>
+  workload('apps/v1', 'Deployment', 'web', { [nameLabel]: 'web' }, podSpec);
 
 const jobs = {
   podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff-migrate', 'bff-owner-command'] }] },
@@ -71,7 +78,7 @@ const bffRules = [toVpc(5432), toVpc(6379)];
 
 const good = {
   bff: workload('apps/v1', 'Deployment', 'bff'),
-  web: workload('apps/v1', 'Deployment', 'web'),
+  web: webDeployment(),
   migrate: workload('batch/v1', 'Job', 'bff-migrate'),
   service: service({ port: 3002, targetPort: 'http' }),
   webConfig: webConfig('http://bff:3002'),
@@ -127,6 +134,9 @@ const differs = (name: string, actual: readonly string[]) => {
   const missing = table.filter((route) => !actual.includes(route)).join(', ') || '없음';
   return `${name}: 나갈 수 있는 곳이 표와 같아야 한다(표에 없는 것: ${unlisted} / 표에서 빠진 것: ${missing})`;
 };
+const unused = (name: string) =>
+  `NetworkPolicy ${name}: 고르는 워크로드가 없다 — 이름표가 틀렸거나, 매니페스트에 없고 ` +
+  '쿠버네티스가 Pod에 붙이는 이름표(pod-template-hash, job-name)를 고른다';
 const opens = (name: string, route: string) => differs(name, [...(allowed[name] ?? []), route]);
 
 test('정해 둔 곳에만 나가면 통과한다', () => {
@@ -143,7 +153,16 @@ describe('규칙이 빠지면 실패한다', () => {
   });
 
   test('다른 네임스페이스에 있는 규칙은 세지 않는다', () => {
-    expect(run({ webEgress: policy('web-egress', good.webEgress.spec, 'other') })).toEqual(failed(differs(web, dnsRoutes)));
+    expect(run({ webEgress: policy('web-egress', good.webEgress.spec, 'other') })).toEqual(
+      failed(differs(web, dnsRoutes), unused('other/web-egress')),
+    );
+  });
+
+  test('다른 네임스페이스의 모든 Pod를 고르는 규칙은 세지 않는다', () => {
+    const dns = policy('dns-egress', good.dns.spec, 'other');
+    const { lines } = run({ dns });
+    expect(lines[0]).toBe(error('tooday: 빈 podSelector로 모든 Pod를 고르는 규칙이 여는 곳은 DNS뿐이어야 한다(지금: 없음)'));
+    expect(lines.at(-1)).toBe(error(unused('other/dns-egress')));
   });
 
   test('Argo CD가 적용하지 않는 deploy/k8s/operations의 규칙은 세지 않는다', () => {
@@ -192,8 +211,18 @@ describe('길이 더 열리면 실패한다', () => {
     ['빈 목적지', { to: [{}], ports: [{ port: 5432 }] }, 'Pod 전부:5432/TCP'],
     [
       '목적지의 matchExpressions',
-      { to: [{ podSelector: { matchExpressions: [{ key: nameLabel, operator: 'Exists' }] } }], ports: [{ port: 3002 }] },
-      'Pod {"key":"app.kubernetes.io/name","operator":"Exists"}:3002/TCP',
+      { to: [{ podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['bff', 'web'] }] } }], ports: [{ port: 3002 }] },
+      'Pod app.kubernetes.io/name in (bff|web):3002/TCP',
+    ],
+    [
+      '목적지가 쿠버네티스가 붙이는 이름표를 고른다',
+      { to: [{ podSelector: { matchLabels: { 'job-name': 'bff-migrate' } } }], ports: [{ port: 3002 }] },
+      'Pod job-name=bff-migrate:3002/TCP',
+    ],
+    [
+      '둘째 목적지',
+      { to: [labelled('bff'), { ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 3002 }] },
+      '{"ipBlock":{"cidr":"0.0.0.0/0"}}:3002/TCP',
     ],
     [
       '다른 네임스페이스의 bff',
@@ -207,26 +236,26 @@ describe('길이 더 열리면 실패한다', () => {
   test.each<[string, Fields]>([
     ['matchLabels', { matchLabels: { [nameLabel]: 'web' } }],
     ['In', { matchExpressions: [{ key: nameLabel, operator: 'In', values: ['web'] }] }],
-    ['NotIn', { matchExpressions: [{ key: nameLabel, operator: 'NotIn', values: ['bff', 'bff-migrate', 'bff-owner-command'] }] }],
     [
-      'DoesNotExist와 In',
-      {
-        matchExpressions: [
-          { key: 'other', operator: 'DoesNotExist' },
-          { key: nameLabel, operator: 'In', values: ['web'] },
-        ],
-      },
+      '이름표 둘',
+      { matchLabels: { [nameLabel]: 'web' }, matchExpressions: [{ key: nameLabel, operator: 'In', values: ['web', 'bff'] }] },
     ],
   ])('%s로 고르는 규칙을 더한다', (_label, podSelector) => {
     expect(run({ extra: egress('extra', { podSelector }, [toVpc(5432)]) })).toEqual(failed(opens(web, 'VPC 대역:5432/TCP')));
   });
 
-  test.each([
-    ['other', 'Exists'],
-    [nameLabel, 'DoesNotExist'],
-  ])('어느 워크로드도 고르지 않는 규칙은 세지 않는다: %s %s', (key, operator) => {
-    const selector = { podSelector: { matchExpressions: [{ key, operator }] } };
-    expect(run({ extra: egress('extra', selector, [toVpc(5432)]) }).exitCode).toBe(0);
+  test('들어오는 쪽도 함께 다루는 규칙을 더한다', () => {
+    const extra = policy('extra', { ...labelled('web'), policyTypes: ['Ingress', 'Egress'], egress: [toVpc(5432)] });
+    expect(run({ extra })).toEqual(failed(opens(web, 'VPC 대역:5432/TCP')));
+  });
+
+  test.each<[string, Fields]>([
+    ['쿠버네티스가 Deployment의 Pod에 붙이는 이름표', { matchExpressions: [{ key: 'pod-template-hash', operator: 'In', values: ['abc'] }] }],
+    ['쿠버네티스가 Job의 Pod에 붙이는 이름표', { matchLabels: { 'job-name': 'bff-migrate' } }],
+    ['둘 가운데 하나만 맞는 이름표', { matchLabels: { [nameLabel]: 'web', 'pod-template-hash': 'abc' } }],
+    ['틀린 이름표', { matchLabels: { [nameLabel]: 'wbe' } }],
+  ])('고르는 워크로드가 없는 규칙을 더한다: %s', (_label, podSelector) => {
+    expect(run({ extra: egress('extra', { podSelector }, [{}]) })).toEqual(failed(unused('tooday/extra')));
   });
 
   test('모든 Pod를 고르는 규칙을 더한다', () => {
@@ -240,13 +269,13 @@ describe('길이 더 열리면 실패한다', () => {
   });
 
   test.each([true, 'yes'])('hostNetwork가 %p이다', (hostNetwork) => {
-    const onNode = workload('apps/v1', 'Deployment', 'web', { [nameLabel]: 'web' }, { hostNetwork });
-    expect(run({ web: onNode })).toEqual(failed(differs(web, ['노드의 네트워크(규칙이 걸리지 않을 수 있다)'])));
+    expect(run({ web: webDeployment(webPod({}, { hostNetwork })) })).toEqual(failed(differs(web, ['노드의 네트워크(규칙이 걸리지 않을 수 있다)'])));
   });
 });
 
-test('기본으로 막는 규칙이 이름표가 있는 Pod만 고르면 실패한다', () => {
-  const named = { podSelector: { matchExpressions: [{ key: nameLabel, operator: 'Exists' }] } };
+test('기본으로 막는 규칙이 정해 둔 이름표의 Pod만 고르면 실패한다', () => {
+  const values = ['bff', 'web', 'bff-migrate', 'bff-owner-command'];
+  const named = { podSelector: { matchExpressions: [{ key: nameLabel, operator: 'In', values }] } };
   expect(run({ deny: egress('default-deny-egress', named, []), dns: egress('dns-egress', named, [toDns]) })).toEqual(
     failed('tooday: 빈 podSelector로 모든 Pod를 고르는 규칙이 여는 곳은 DNS뿐이어야 한다(지금: 없음)'),
   );
@@ -269,7 +298,9 @@ describe('워크로드가 표와 다르면 실패한다', () => {
   });
 
   test('표에 적은 워크로드가 없다', () => {
-    expect(run({ web: undefined })).toEqual(failed(`${web}: 표에 적은 워크로드가 없다`));
+    expect(run({ web: undefined })).toEqual(
+      failed(`${web}: 표에 적은 워크로드가 없다`, unused('tooday/web-egress')),
+    );
     expect(run({}, [])).toEqual(failed(`${owner}: 표에 적은 워크로드가 없다`));
   });
 });
@@ -328,15 +359,25 @@ describe('읽을 수 없는 꼴이면 실패한다', () => {
       rule({ to: [vpc], ports: [{ port: 5432, name: 'x' }] }),
       keysOf('.egress[0].ports[0]', 'port, endPort, protocol', { port: 5432, name: 'x' }),
     ],
+    ...[
+      { key: nameLabel, operator: 'Exists' },
+      { key: nameLabel, operator: 'DoesNotExist' },
+      { key: nameLabel, operator: 'NotIn', values: ['bff'] },
+      { key: nameLabel, operator: 'In', values: 'web' },
+    ].map((expression): [string, unknown, string] => [
+      `matchExpressions의 ${JSON.stringify(expression)}`,
+      selecting({ matchExpressions: [expression] }),
+      `NetworkPolicy tooday/extra spec.podSelector.matchExpressions[0]: operator가 In이고 values가 배열이어야 한다(지금: ${JSON.stringify(expression)}) — 검사를 넓히는 변경이 먼저 필요하다`,
+    ]),
     [
-      '모르는 operator',
-      selecting({ matchExpressions: [{ key: nameLabel, operator: 'Gt', values: ['1'] }] }),
-      'matchExpressions의 operator를 읽을 수 없다: "Gt"',
-    ],
-    [
-      'values가 글자다',
-      selecting({ matchExpressions: [{ key: nameLabel, operator: 'In', values: 'web' }] }),
-      'matchExpressions.values: 배열이어야 한다(지금: "web")',
+      'matchExpressions의 모르는 키',
+      selecting({ matchExpressions: [{ key: nameLabel, operator: 'In', values: ['web'], optional: true }] }),
+      keysOf('.podSelector.matchExpressions[0]', 'key, operator, values', {
+        key: nameLabel,
+        operator: 'In',
+        values: ['web'],
+        optional: true,
+      }),
     ],
   ])('%s', (_label, spec, message) => {
     expect(run({ extra: policy('extra', spec) })).toEqual(failed(message));
@@ -371,11 +412,16 @@ describe('VPC CNI가 규칙을 함께 거는 이름', () => {
       error(overlap('Pod tooday/bff-migrate-debug', 'tooday/bff-migrate')),
     ]);
   });
+
+  test('-가 없는 Pod의 이름은 그대로 견준다', () => {
+    const pod = { apiVersion: 'v1', kind: 'Pod', metadata: { name: 'webs', namespace: 'tooday' }, spec: {} };
+    expect(run({ extra: pod })).toEqual(failed(differs('Pod tooday/webs', dnsRoutes)));
+  });
 });
 
 describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
   const unreachable = (address: string, name: string, containerPort: string) =>
-    `BFF_INTERNAL_URL ${address}: 이 주소의 Service가 ${bffRoute}로 이어지고, Service의 포트와 컨테이너의 포트가 같아야 한다` +
+    `BFF_INTERNAL_URL ${address}: http 주소의 Service가 ${bffRoute}로 이어지고, Service의 포트와 컨테이너의 포트가 같아야 한다` +
     `(지금: Service ${name}, 컨테이너 포트 ${containerPort})`;
 
   test.each<[string, Fields]>([
@@ -392,6 +438,7 @@ describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
       { webConfig: webConfig('http://bff:3000') },
       unreachable('http://bff:3000', 'tooday/bff', '없음'),
     ],
+    ['https 주소다', { webConfig: webConfig('https://bff:3002') }, unreachable('https://bff:3002', 'tooday/bff', '3002')],
     ['주소의 Service가 없다', { webConfig: webConfig('http://api:3002') }, unreachable('http://api:3002', '없음', '없음')],
     [
       'Service의 포트가 80이다',
@@ -410,7 +457,7 @@ describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
     ],
     [
       'Service가 규칙과 다른 Pod를 고른다',
-      { service: service({ port: 3002 }, { [nameLabel]: 'web' }) },
+      { service: service({ port: 3002 }, { [nameLabel]: 'bff-migrate' }) },
       unreachable('http://bff:3002', 'tooday/bff', '3002'),
     ],
   ])('%s', (_label, changes, message) => {
@@ -424,8 +471,29 @@ describe('웹이 부르는 BFF 주소(BFF_INTERNAL_URL)', () => {
     );
   });
 
-  test('주소를 적은 ConfigMap이 없다', () => {
-    expect(run({ webConfig: undefined })).toEqual(failed('BFF_INTERNAL_URL: 하나의 ConfigMap에만 있어야 한다(지금: 0개)'));
+  const places = (count: number) => failed(`${web}: BFF_INTERNAL_URL을 한 곳에서 받아야 한다(지금: ${count}곳)`);
+  const override = { env: [{ name: 'BFF_INTERNAL_URL', value: 'http://bff' }] };
+
+  test('웹이 주소를 받지 못한다', () => {
+    expect(run({ webConfig: undefined })).toEqual(places(0));
+    expect(run({ web: webDeployment(webPod({ envFrom: [] })) })).toEqual(places(0));
+    expect(run({ web: webDeployment(webPod({ envFrom: [{ ...configRef('web-config-abc'), prefix: 'X_' }] })) })).toEqual(places(0));
+  });
+
+  test('웹이 주소를 두 곳에서 받는다', () => {
+    expect(run({ web: webDeployment(webPod(override)) })).toEqual(places(2));
+    const envFrom = [configRef('web-config-abc'), configRef('other')];
+    expect(run({ web: webDeployment(webPod({ envFrom })), other: webConfig('http://bff', 'other') })).toEqual(places(2));
+  });
+
+  test('컨테이너의 env만 있으면 그 값을 본다', () => {
+    expect(run({ web: webDeployment(webPod({ ...override, envFrom: [] })) })).toEqual(
+      failed(unreachable('http://bff', 'tooday/bff', '없음')),
+    );
+  });
+
+  test('웹이 받지 않는 ConfigMap의 주소는 보지 않는다', () => {
+    expect(run({ other: webConfig('http://bff', 'other') }).exitCode).toBe(0);
   });
 });
 

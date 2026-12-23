@@ -1,7 +1,13 @@
 import { unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, isKind, metadataOf, nameOf, type ResourceKind } from './rendered-manifest.ts';
 
-export type EgressPolicy = { readonly namespace: unknown; readonly podSelector: Fields; readonly routes: readonly string[] };
+export type EgressPolicy = {
+  readonly name: string;
+  readonly namespace: unknown;
+  readonly everyPod: boolean;
+  readonly selects: (podLabels: Fields) => boolean;
+  readonly routes: readonly string[];
+};
 
 const networkPolicy: ResourceKind = { apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy' };
 
@@ -23,33 +29,28 @@ const selectorOf = (value: unknown, at: string) => {
   const { matchLabels = {}, matchExpressions } = objectOf(value, ['matchLabels', 'matchExpressions'], at);
   const labels = fields(matchLabels);
   if (labels === undefined) throw new Error(`${at}.matchLabels: 객체여야 한다(지금: ${shown(matchLabels)})`);
-  const expressions = listOf(matchExpressions, `${at}.matchExpressions`).map((expression, index) =>
-    objectOf(expression, ['key', 'operator', 'values'], `${at}.matchExpressions[${index}]`),
-  );
+  const expressions = listOf(matchExpressions, `${at}.matchExpressions`).map((expression, index) => {
+    const where = `${at}.matchExpressions[${index}]`;
+    const { key, operator, values } = objectOf(expression, ['key', 'operator', 'values'], where);
+    if (operator === 'In' && Array.isArray(values)) return { key: String(key), values };
+    throw new Error(`${where}: operator가 In이고 values가 배열이어야 한다(지금: ${shown(expression)}) — ${widen}`);
+  });
   return { labels, expressions };
 };
 
-const matches = (labels: Fields, { key, operator, values }: Fields): boolean => {
-  const value = labels[String(key)];
-  const listed = listOf(values, 'matchExpressions.values').includes(value);
-  if (operator === 'In') return listed;
-  if (operator === 'NotIn') return !listed;
-  if (operator === 'Exists') return value !== undefined;
-  if (operator === 'DoesNotExist') return value === undefined;
-  throw new Error(`matchExpressions의 operator를 읽을 수 없다: ${shown(operator)}`);
-};
-
-export const selects = (selector: unknown, podLabels: Fields): boolean => {
-  const { labels, expressions } = selectorOf(selector, 'podSelector');
-  return (
+export const selectorMatcher = (selector: unknown, at: string): ((podLabels: Fields) => boolean) => {
+  const { labels, expressions } = selectorOf(selector, at);
+  return (podLabels) =>
     Object.entries(labels).every(([key, value]) => podLabels[key] === value) &&
-    expressions.every((expression) => matches(podLabels, expression))
-  );
+    expressions.every(({ key, values }) => values.includes(podLabels[key]));
 };
 
 const selectorText = (selector: unknown, at: string): string => {
   const { labels, expressions } = selectorOf(selector, at);
-  const parts = [...Object.entries(labels).map(([key, value]) => `${key}=${String(value)}`), ...expressions.map(shown)];
+  const parts = [
+    ...Object.entries(labels).map(([key, value]) => `${key}=${String(value)}`),
+    ...expressions.map(({ key, values }) => `${key} in (${values.join('|')})`),
+  ];
   return parts.join(',') || '전부';
 };
 
@@ -103,11 +104,12 @@ export const egressPolicies = (resources: readonly Fields[]): readonly EgressPol
     const at = `NetworkPolicy ${nameOf(policy)} spec`;
     const { podSelector, policyTypes, egress } = objectOf(policy.spec, ['podSelector', 'policyTypes', 'ingress', 'egress'], at);
     if (!policyTypesOf(policyTypes, `${at}.policyTypes`).includes('Egress')) return [];
-    const { labels, expressions } = selectorOf(podSelector, `${at}.podSelector`);
     return [
       {
+        name: nameOf(policy),
         namespace: metadataOf(policy).namespace,
-        podSelector: { matchLabels: labels, matchExpressions: expressions },
+        everyPod: Bun.deepEquals(podSelector, {}),
+        selects: selectorMatcher(podSelector, `${at}.podSelector`),
         routes: listOf(egress, `${at}.egress`).flatMap((rule, index) => routesOf(rule, vpcBlock, `${at}.egress[${index}]`)),
       },
     ];
