@@ -1,33 +1,24 @@
 diff --git a/apps/bff/src/platform/db/sync.ts b/apps/bff/src/platform/db/sync.ts
-index 1963900..dde06d3 100644
+index 1963900..5d2cca3 100644
 --- a/apps/bff/src/platform/db/sync.ts
 +++ b/apps/bff/src/platform/db/sync.ts
 @@ -1,6 +1,7 @@
  import type { Kysely, Transaction } from 'kysely';
  import { sql } from 'kysely';
  import type { DatabaseSchema } from '#bff/platform/db/schema';
-+import { createKeyedQueue, type KeyedQueue } from '#bff/platform/keyed-queue';
++import { userWriteTurns } from '#bff/platform/db/user-write-turns';
  
  /*
   * 위치 근거(platform 유지): 현재 유일한 호출처는 task 어댑터이지만, 유저별 단조증가 seq 발급은
-@@ -9,6 +10,16 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
-  * 재사용될 설계이므로(docs/task-sharing-architecture.md) platform에 둔다.
+@@ -15,17 +16,19 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
+  * 유저 단위 advisory lock으로 같은 유저의 쓰기를 직렬화한다 — seq 발급 순서와
+  * 커밋 순서가 일치해야, 델타를 당기는 클라이언트가 "커서 사이에 낀 미커밋 행"을
+  * 영영 놓치는 구멍이 안 생긴다. 잠금은 트랜잭션 커밋 시 자동 해제된다.
+- * (한 유저의 쓰기 빈도는 사람 손 속도라 직렬화 비용은 사실상 0이다.)
++ * 같은 Pod의 쓰기는 연결을 빌리기 전에 차례를 기다린다(`userWriteTurns`). 잠금을 기다리는 동안 연결을 쥐는 것은 사용자마다 Pod에 하나다.
   */
- 
-+export const USER_WRITE_MAX_WAIT_MS = 5_000;
-+
-+const userWriteQueues = new WeakMap<Kysely<DatabaseSchema>, KeyedQueue>();
-+
-+function userWriteQueue(db: Kysely<DatabaseSchema>): KeyedQueue {
-+  const queue = userWriteQueues.get(db) ?? createKeyedQueue({ maxWaitMs: USER_WRITE_MAX_WAIT_MS });
-+  userWriteQueues.set(db, queue);
-+  return queue;
-+}
-+
- /**
-  * 동기화 seq 발급 하에 쓰기를 실행한다.
-  *
-@@ -22,10 +33,12 @@ export async function withUserSyncLock<T>(
+ export async function withUserSyncLock<T>(
+   db: Kysely<DatabaseSchema>,
    userId: string,
    fn: (trx: Transaction<DatabaseSchema>, issueSeq: () => Promise<number>) => Promise<T>,
  ): Promise<T> {
@@ -35,7 +26,7 @@ index 1963900..dde06d3 100644
 -    await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
 -    return fn(trx, () => nextSyncSeq(trx, userId));
 -  });
-+  return userWriteQueue(db)(userId, () =>
++  return userWriteTurns(db)(userId, () =>
 +    db.transaction().execute(async (trx) => {
 +      await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
 +      return fn(trx, () => nextSyncSeq(trx, userId));
@@ -44,29 +35,170 @@ index 1963900..dde06d3 100644
  }
  
  export function withUserSyncSeq<T>(
-diff --git a/apps/bff/src/platform/keyed-queue.ts b/apps/bff/src/platform/keyed-queue.ts
+diff --git a/apps/bff/src/platform/db/user-write-turns.test.ts b/apps/bff/src/platform/db/user-write-turns.test.ts
 new file mode 100644
-index 0000000..dc15f16
+index 0000000..fc2797a
 --- /dev/null
-+++ b/apps/bff/src/platform/keyed-queue.ts
-@@ -0,0 +1,20 @@
++++ b/apps/bff/src/platform/db/user-write-turns.test.ts
+@@ -0,0 +1,97 @@
++import { describe, expect, it } from 'bun:test';
++import { sql } from 'kysely';
++import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
++import { createPostgresDatabase } from '#bff/platform/db/postgres';
++import { ownerDatabase, pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
++import { createUserWriteTurns } from '#bff/platform/db/user-write-turns';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++import { rejectionOf, silentLogger } from '#bff/platform/testing';
++
++function gate() {
++  let open = () => {};
++  const opened = new Promise<void>((resolve) => {
++    open = resolve;
++  });
++  return { opened, open };
++}
++
++describe('createUserWriteTurns', () => {
++  it('같은 사용자는 온 순서대로 하나씩, 다른 사용자는 기다리지 않고 쓴다', async () => {
++    const turns = createUserWriteTurns({ maxWaitMs: 1_000 });
++    const { opened, open } = gate();
++    const started: string[] = [];
++    const write = (name: string, until?: Promise<void>) => async () => {
++      started.push(name);
++      await until;
++      return name;
++    };
++    const all = [turns('a', write('a1', opened)), turns('a', write('a2')), turns('a', write('a3')), turns('b', write('b1'))];
++    await Bun.sleep(0);
++    expect(started).toEqual(['a1', 'b1']);
++    open();
++    expect(await Promise.all(all)).toEqual(['a1', 'a2', 'a3', 'b1']);
++    expect(started).toEqual(['a1', 'b1', 'a2', 'a3']);
++  });
++
++  it('차례를 maxWaitMs까지 얻지 못하면 SERVER_BUSY이고 쓰기를 시작하지 않는다', async () => {
++    const turns = createUserWriteTurns({ maxWaitMs: 20 });
++    const { opened, open } = gate();
++    const first = turns('a', () => opened);
++    let started = false;
++    const late = turns('a', async () => {
++      started = true;
++    });
++    expect(await rejectionOf(late)).toEqual(new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY));
++    open();
++    await first;
++    expect(await turns('a', async () => 'next')).toBe('next');
++    expect(started).toBe(false);
++  });
++
++  it('쓰기가 실패하면 그 오류를 그대로 던지고 다음 차례로 넘어간다', async () => {
++    const turns = createUserWriteTurns({ maxWaitMs: 1_000 });
++    const failure = new Error('boom');
++    const failed = rejectionOf(turns('a', () => Promise.reject(failure)));
++    const next = turns('a', async () => 'next');
++    expect(await failed).toBe(failure);
++    expect(await next).toBe('next');
++  });
++});
++
++describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
++  it('업무와 프로젝트를 합쳐 연결 하나만 쥐어, 다른 사용자가 읽고 쓴다', async () => {
++    const setup = await testDatabase();
++    for (const id of ['busy', 'other']) {
++      await setup
++        .insertInto('users')
++        .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
++        .execute();
++    }
++    const db = createPostgresDatabase({
++      url: pgAppTestUrl,
++      poolSize: 2,
++      timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 1_000, queryResponseTimeoutMs: 30_000 },
++      logger: silentLogger,
++    });
++    const tasks = new SqlTaskStore(db);
++    const projects = new SqlProjectStore(db);
++    const input = { title: '몰린 쓰기', projectId: null, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
++    const owner = await ownerDatabase();
++    const elsewhere = await owner.startTransaction().execute();
++    try {
++      await sql`select pg_advisory_xact_lock(hashtext('busy'))`.execute(elsewhere);
++      const crowd = [
++        ...Array.from({ length: 5 }, () => tasks.create({ ...input, userId: 'busy' })),
++        ...Array.from({ length: 5 }, () => projects.create({ userId: 'busy', name: '몰린 쓰기', color: 'blue' })),
++      ];
++      await waitForLockWaiters(owner, 1);
++      const created = await tasks.create({ ...input, userId: 'other' });
++      expect(await tasks.findById({ userId: 'other', id: created.id })).toEqual(created);
++      await elsewhere.commit().execute();
++      expect(await Promise.all(crowd)).toHaveLength(10);
++    } finally {
++      if (!elsewhere.isCommitted) await elsewhere.rollback().execute();
++      await db.destroy();
++    }
++  });
++});
+diff --git a/apps/bff/src/platform/db/user-write-turns.ts b/apps/bff/src/platform/db/user-write-turns.ts
+new file mode 100644
+index 0000000..1e4a8e0
+--- /dev/null
++++ b/apps/bff/src/platform/db/user-write-turns.ts
+@@ -0,0 +1,32 @@
++import type { Kysely } from 'kysely';
 +import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
++import type { DatabaseSchema } from '#bff/platform/db/schema';
 +import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 +
-+export type KeyedQueue = <T>(key: string, task: () => Promise<T>) => Promise<T>;
++export const USER_WRITE_MAX_WAIT_MS = 10_000;
 +
-+export function createKeyedQueue({ maxWaitMs }: { maxWaitMs: number }): KeyedQueue {
-+  const queues = new Map<string, BoundedSemaphore>();
-+  return async (key, task) => {
-+    const queue = queues.get(key) ?? new BoundedSemaphore({ concurrency: 1, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
-+    queues.set(key, queue);
++export type UserWriteTurns = <T>(userId: string, write: () => Promise<T>) => Promise<T>;
++
++export function createUserWriteTurns({ maxWaitMs }: { maxWaitMs: number }): UserWriteTurns {
++  const turns = new Map<string, BoundedSemaphore>();
++  return async (userId, write) => {
++    const turn = turns.get(userId) ?? new BoundedSemaphore({ concurrency: 1, queueLimit: Number.POSITIVE_INFINITY, maxWaitMs });
++    turns.set(userId, turn);
 +    try {
-+      return await queue.run(task);
++      return await turn.run(write);
 +    } catch (error) {
 +      if (error instanceof SemaphoreRejectedError) throw new DomainError(DOMAIN_ERROR_CODES.SERVER_BUSY);
 +      throw error;
 +    } finally {
-+      if (queue.activeCount === 0) queues.delete(key);
++      if (turn.activeCount === 0) turns.delete(userId);
 +    }
 +  };
 +}
++
++const turnsByPool = new WeakMap<Kysely<DatabaseSchema>, UserWriteTurns>();
++
++export function userWriteTurns(db: Kysely<DatabaseSchema>): UserWriteTurns {
++  const turns = turnsByPool.get(db) ?? createUserWriteTurns({ maxWaitMs: USER_WRITE_MAX_WAIT_MS });
++  turnsByPool.set(db, turns);
++  return turns;
++}
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index 19aede1..71d560b 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -20,7 +20,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
+   // T051 D — 재확인 비밀번호 불일치는 403(세션은 유지되므로 401이 아님)
+   [DOMAIN_ERROR_CODES.INVALID_PASSWORD]: 'FORBIDDEN',
+   [DOMAIN_ERROR_CODES.PASSWORD_UNCHANGED]: 'UNPROCESSABLE_CONTENT',
+-  // T052 C — argon2 대기열 초과는 503(Retry-After는 trpc/response-meta가 싣는다)
++  // T052 C — argon2 대기열과 한 사용자의 쓰기 줄(userWriteTurns)을 오래 기다리면 503(Retry-After는 trpc/response-meta가 싣는다)
+   [DOMAIN_ERROR_CODES.SERVER_BUSY]: 'SERVICE_UNAVAILABLE',
+   [DOMAIN_ERROR_CODES.PASSWORD_TOO_COMMON]: 'UNPROCESSABLE_CONTENT',
+   // T052 C — 정리된 tombstone보다 이른 커서는 412(웹은 스냅샷 재동기화)
+diff --git a/apps/bff/src/trpc/response-meta.ts b/apps/bff/src/trpc/response-meta.ts
+index 17a11e7..eec3e28 100644
+--- a/apps/bff/src/trpc/response-meta.ts
++++ b/apps/bff/src/trpc/response-meta.ts
+@@ -2,7 +2,7 @@ import { DOMAIN_ERROR_CODES, findDomainError } from '#bff/platform/errors';
+ import type { ResponseMetaInput } from '#bff/trpc/cache';
+ import { trpcResponseMeta } from '#bff/trpc/cache';
+ 
+-/** SERVER_BUSY(503)의 Retry-After(초) — argon2 대기열은 수백 ms 단위로 빠진다 (T052 C) */
++/** SERVER_BUSY(503)의 Retry-After(초) — argon2 대기열(T052 C)과 한 사용자의 쓰기 줄은 수백 ms 안에 자리가 난다 */
+ export const SERVER_BUSY_RETRY_AFTER_SECONDS = 1;
+ 
+ /**
