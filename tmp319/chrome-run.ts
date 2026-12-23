@@ -32,7 +32,7 @@ function entryClosure(version: string) {
   };
 }
 
-const SHORTEN = `{ const st = window.setTimeout; const ct = window.clearTimeout; const real = Date.now; const base = real(); Date.now = () => base + (real() - base) * 60; window.longTimers = []; const ids = new Map(); window.setTimeout = (f, ms, ...a) => { if (!(ms >= 60000)) return st(f, ms, ...a); const row = { min: Math.round(ms / 6000) / 10, at: Math.round((real() - base) / 100) / 10, state: 'wait', by: new Error().stack.split('\\n').slice(2, 6).map((l) => l.trim().replace(/https?:.*assets./, '').slice(0, 60)).join(' < ') }; window.longTimers.push(row); const id = st(() => { row.state = 'fired ' + Math.round((real() - base) / 100) / 10; f(...a); }, ms / 60); ids.set(id, row); return id; }; window.clearTimeout = (id) => { const row = ids.get(id); if (row && row.state === 'wait') row.state = 'cleared ' + Math.round((real() - base) / 100) / 10; ct(id); }; }`;
+const SHORTEN = `{ const st = window.setTimeout; const ct = window.clearTimeout; const real = Date.now; const base = real(); Date.now = () => base + (real() - base) * 60; const pn = performance.now.bind(performance); performance.now = () => pn() * 60; window.longTimers = []; const ids = new Map(); window.setTimeout = (f, ms, ...a) => { if (!(ms >= 60000)) return st(f, ms, ...a); const row = { min: Math.round(ms / 6000) / 10, at: Math.round((real() - base) / 100) / 10, state: 'wait', by: new Error().stack.split('\\n').slice(2, 6).map((l) => l.trim().replace(/https?:.*assets./, '').slice(0, 60)).join(' < ') }; window.longTimers.push(row); const id = st(() => { row.state = 'fired ' + Math.round((real() - base) / 100) / 10; f(...a); }, ms / 60); ids.set(id, row); return id; }; window.clearTimeout = (id) => { const row = ids.get(id); if (row && row.state === 'wait') row.state = 'cleared ' + Math.round((real() - base) / 100) / 10; ct(id); }; }`;
 
 async function session(version: string, webPort: number, hosts: { web: string; api: string }, shorten: boolean) {
   const web = `http://${hosts.web}:${webPort}`;
@@ -108,7 +108,7 @@ async function beforePaint(version: 'main' | 'pr') {
 }
 
 type Outage = '없음' | '집계만 503' | '서버 꺼짐' | '1.5초 멈춤' | '서버 꺼졌다 바로 켜짐';
-async function comeBack(version: 'main' | 'pr', outage: Outage, hosts = SAME, awayMs = 25_000, fast = true) {
+async function comeBack(version: 'main' | 'pr', outage: Outage, hosts = SAME, awayMs = 12_000, fast = true) {
   const s = await session(version, PORT[version], hosts, fast);
   await s.page.open(`${s.web}/projects`);
   await s.has('0/3 완료');
@@ -119,7 +119,6 @@ async function comeBack(version: 'main' | 'pr', outage: Outage, hosts = SAME, aw
   const clock0 = Number(await s.page.evaluate('Date.now()'));
   await Bun.sleep(awayMs);
   const away = Math.round((Number(await s.page.evaluate('Date.now()')) - clock0) / 6000) / 10;
-  if (fast) for (const row of (await s.page.evaluate('window.longTimers')) as object[]) out('시계', version, json(row));
   let reads = 0; let fail = outage === '집계만 503';
   const stop = s.page.listen((method, p) => {
     if (method === 'Network.requestWillBeSent' && p.request.url.includes('task.projects') && p.request.method === 'GET') reads += 1;
@@ -177,7 +176,9 @@ async function deletedCookie(leaveFirst: boolean) {
 async function step(name: string, run: () => Promise<void>) {
   try { await run(); } catch (error) { out('실패', name, String(error).slice(0, 400)); }
 }
-if (process.argv[2] === 'real') await Promise.all((['main', 'pr'] as const).map((v) => step(`real ${v}`, () => comeBack(v, '없음', SAME, 11.5 * 60_000, false))));
-else await step('diag', () => comeBack('main', '없음', SAME, 20_000));
+const v = process.argv[2] as 'main' | 'pr';
+for (const o of ['없음', '집계만 503', '서버 꺼짐', '1.5초 멈춤', '서버 꺼졌다 바로 켜짐'] as const) await step(`${o} ${v}`, () => comeBack(v, o));
+await step(`apart ${v}`, () => comeBack(v, '없음', APART));
+await step(`apart ${v} 503`, () => comeBack(v, '집계만 503', APART));
 backend.kill();
 process.exit(0);
