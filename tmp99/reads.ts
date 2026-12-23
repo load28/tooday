@@ -36,7 +36,7 @@ function open(delayMs: number) {
   return { cache, stats, rpc };
 }
 const bffReads = async () => { await sleep(300); return (await Bun.file('/tmp/bff.log').text()).split('\n').filter((l) => /"path":"\/trpc\/task\.(insights|projects)"/.test(l)).map((l) => JSON.parse(l).durationMs as number); };
-for (const delayMs of [1000, 3000]) for (const [saves, gapMs] of [[5, 150], [10, 300]] as const) {
+for (const delayMs of [0, 100, 1000]) for (const [saves, gapMs] of [[1, 0], [5, 150], [30, 0]] as const) {
   const { cache, stats } = open(delayMs);
   await cache.preload({ kind: 'range', from: day(-30), to: day(0) }); await cache.preloadSummaries();
   const insights = new QueryObserver(cache.insights.client, cache.insights.options({ today: day(0), days: 28 })); insights.subscribe(() => {});

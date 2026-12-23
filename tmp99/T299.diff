@@ -51,7 +51,7 @@ index 6597ea7..86542aa 100644
        holdHasher(a, 'verify'),
        () => a.deleteAccount(mine),
 diff --git a/apps/bff/src/modules/auth/access-token.test.ts b/apps/bff/src/modules/auth/access-token.test.ts
-index bdd0ae4..9b5c214 100644
+index bdd0ae4..2280c9e 100644
 --- a/apps/bff/src/modules/auth/access-token.test.ts
 +++ b/apps/bff/src/modules/auth/access-token.test.ts
 @@ -5,30 +5,30 @@ const CLAIMS = { userId: '00000000-0000-0000-0000-000000000001', sessionId: '000
@@ -91,7 +91,7 @@ index bdd0ae4..9b5c214 100644
      const before = Math.floor(Date.now() / 1000);
      const claims = await service.verify(await service.sign(CLAIMS));
      const after = Math.floor(Date.now() / 1000);
-@@ -36,30 +36,35 @@ describe('createAccessTokenService', () => {
+@@ -36,30 +36,37 @@ describe('createAccessTokenService', () => {
      expect(claims?.iat).toBeLessThanOrEqual(after);
    });
  
@@ -101,16 +101,18 @@ index bdd0ae4..9b5c214 100644
 +  });
 +
    describe('키 회전 (T051 D) — 이전 키는 검증에만', () => {
++    const withOneKey = (secret: string, ttlMs = 60_000) => createAccessTokenService({ secret, previousSecret: null, ttlMs });
++
      it('이전 키로 서명된 토큰은 회전 중 검증 통과, 이전 키를 빼면 실패', async () => {
 -      const oldService = createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 });
-+      const oldService = createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: 60_000 });
++      const oldService = withOneKey('old-secret');
        const tokenFromOldKey = await oldService.sign(CLAIMS);
  
        const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
        expect(await rotating.verify(tokenFromOldKey)).toMatchObject(CLAIMS);
  
 -      const afterRotation = createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 });
-+      const afterRotation = createAccessTokenService({ secret: 'new-secret', previousSecret: null, ttlMs: 60_000 });
++      const afterRotation = withOneKey('new-secret');
        expect(await afterRotation.verify(tokenFromOldKey)).toBeNull();
      });
  
@@ -119,21 +121,21 @@ index bdd0ae4..9b5c214 100644
        const fresh = await rotating.sign(CLAIMS);
 -      expect(await createAccessTokenService({ secret: 'new-secret', ttlMs: 60_000 }).verify(fresh)).toMatchObject(CLAIMS);
 -      expect(await createAccessTokenService({ secret: 'old-secret', ttlMs: 60_000 }).verify(fresh)).toBeNull();
-+      expect(await createAccessTokenService({ secret: 'new-secret', previousSecret: null, ttlMs: 60_000 }).verify(fresh)).toMatchObject(CLAIMS);
-+      expect(await createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: 60_000 }).verify(fresh)).toBeNull();
++      expect(await withOneKey('new-secret').verify(fresh)).toMatchObject(CLAIMS);
++      expect(await withOneKey('old-secret').verify(fresh)).toBeNull();
      });
  
      it('이전 키로도 만료 토큰은 거부, 어느 키와도 안 맞으면 거부', async () => {
 -      const expiredOld = await createAccessTokenService({ secret: 'old-secret', ttlMs: -60_000 }).sign(CLAIMS);
-+      const expiredOld = await createAccessTokenService({ secret: 'old-secret', previousSecret: null, ttlMs: -60_000 }).sign(CLAIMS);
++      const expiredOld = await withOneKey('old-secret', -60_000).sign(CLAIMS);
        const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
        expect(await rotating.verify(expiredOld)).toBeNull();
 -      const foreign = await createAccessTokenService({ secret: 'other-secret', ttlMs: 60_000 }).sign(CLAIMS);
-+      const foreign = await createAccessTokenService({ secret: 'other-secret', previousSecret: null, ttlMs: 60_000 }).sign(CLAIMS);
++      const foreign = await withOneKey('other-secret').sign(CLAIMS);
        expect(await rotating.verify(foreign)).toBeNull();
      });
    });
-@@ -69,23 +74,23 @@ describe('createAccessTokenService', () => {
+@@ -69,23 +76,23 @@ describe('createAccessTokenService', () => {
      const at = (ms: number) => () => ms;
  
      it('시계가 몇 초 앞선 Pod가 발급한 토큰도 받아들인다', async () => {
@@ -216,37 +218,45 @@ index 05381b9..cc8d1a5 100644
  const THIRD_PASSWORD = 'new-password-2';
  const MISSING_ID = '00000000-0000-7000-8000-0000000000ff';
 diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
-index 9bffda9..b2fb0b4 100644
+index 9bffda9..400c176 100644
 --- a/apps/bff/src/modules/auth/adapters/redis.test.ts
 +++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
-@@ -16,7 +16,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+@@ -6,6 +6,7 @@ import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ 
+ const USER_ID = '00000000-0000-0000-0000-000000000001';
++const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+ 
+ describe('RedisRefreshTokenStore 명령', () => {
+   it('회전은 스크립트를 EVALSHA로 보낸다', async () => {
+@@ -16,7 +17,7 @@ describe('RedisRefreshTokenStore 명령', () => {
          return ['missing', '', ''];
        },
      };
 -    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
      expect(await store.rotate('token')).toBeNull();
      expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
    });
-@@ -33,7 +33,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+@@ -33,7 +34,7 @@ describe('RedisRefreshTokenStore 명령', () => {
          return 1;
        },
      };
 -    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
      await store.revoke('token');
      expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
    });
-@@ -45,7 +45,7 @@ describe('RedisRefreshTokenStore 명령', () => {
+@@ -45,7 +46,7 @@ describe('RedisRefreshTokenStore 명령', () => {
          return ['0', []];
        },
      };
 -    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-+    const store = new RedisRefreshTokenStore({ redis: fake as never, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
++    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
      await store.revokeAll();
      expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*']);
    });
-@@ -62,7 +62,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+@@ -62,7 +63,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
    const make = ({
      idleTtlMs,
      absoluteTtlMs,
@@ -255,7 +265,7 @@ index 9bffda9..b2fb0b4 100644
    }: {
      idleTtlMs: number;
      absoluteTtlMs: number;
-@@ -229,8 +229,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+@@ -229,8 +230,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
        redis,
        idleTtlMs: 60_000,
        absoluteTtlMs: 120_000,
