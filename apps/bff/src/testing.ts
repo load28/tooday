@@ -29,6 +29,7 @@ export function memoryStores(config: BffConfig, users = new InMemoryUserStore())
     refreshTokens: new InMemoryRefreshTokenStore({
       idleTtlMs: config.refreshIdleTtlMs,
       absoluteTtlMs: config.refreshAbsoluteTtlMs,
+      reuseGraceMs: config.refreshReuseGraceMs,
     }),
     tasks,
     projects,
@@ -40,7 +41,11 @@ export function testApp(deps: TestAppDeps) {
   const { config } = deps;
   const limiter = new MemoryRateLimiter();
   return createApp({
-    accessTokens: createAccessTokenService({ secret: config.jwtSecret, ttlMs: config.accessTtlMs }),
+    accessTokens: createAccessTokenService({
+      secret: config.jwtSecret,
+      previousSecret: config.jwtSecretPrevious,
+      ttlMs: config.accessTtlMs,
+    }),
     sync: new InMemorySyncBroker(),
     rateLimiters: { memory: limiter, open: limiter },
     logger: silentLogger,

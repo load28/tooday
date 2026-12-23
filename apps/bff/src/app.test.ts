@@ -57,14 +57,15 @@ async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<A
     db,
     idleTtlMs: config.refreshIdleTtlMs,
     absoluteTtlMs: config.refreshAbsoluteTtlMs,
+    reuseGraceMs: config.refreshReuseGraceMs,
   });
   const app = testApp({
     config,
     users: new SqlUserStore(db),
     userReader: new SqlUserReader(db),
     refreshTokens,
-    tasks: new SqlTaskStore(db),
-    projects: new SqlProjectStore(db),
+    tasks: new SqlTaskStore(db, config.quotas.tasksPerUser),
+    projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
     taskSync: new SqlTaskSyncReader(db),
     ...deps,
   });
@@ -1742,7 +1743,7 @@ describe('계정 보호 (T051 D)', () => {
     });
 
     it('비밀번호 변경 후 인덱스에 없던 기존 세션의 리프레시·액세스는 401, 새 쌍은 통과', async () => {
-      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+      const refreshTokens = new RedisRefreshTokenStore({ redis, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
       const { app, config } = setup({}, { refreshTokens });
       const device = await signup(app);
       const profile = await unwrapTrpcData({
