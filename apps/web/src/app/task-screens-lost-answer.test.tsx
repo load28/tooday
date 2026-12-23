@@ -26,22 +26,20 @@ const caches: TaskServerCache[] = [];
 
 const rejected = (httpStatus: number, appCode: AppErrorCode) =>
   TRPCClientError.from({ error: { code: -32000, message: 'x', data: { code: 'x', httpStatus, appCode } } } as never);
-const lost = new TypeError('Failed to fetch');
-const rateLimited = rejected(429, APP_ERROR_CODES.RATE_LIMITED);
 
 function createServer() {
   const rows = new Map<string, { content: object; deleted: boolean }>();
   const sentIds: string[] = [];
-  let nextFailure: unknown;
+  let nextFailure: 'lost' | 'rateLimited' | undefined;
   const save = async ({ id, ...content }: { id: string }, notFound: AppErrorCode) => {
     sentIds.push(id);
     const failure = nextFailure;
     nextFailure = undefined;
-    if (failure === rateLimited) throw failure;
+    if (failure === 'rateLimited') throw rejected(429, APP_ERROR_CODES.RATE_LIMITED);
     const row = rows.get(id);
     if (row?.deleted) throw rejected(404, notFound);
     if (!row) rows.set(id, { content, deleted: false });
-    if (failure === lost) throw failure;
+    if (failure === 'lost') throw new TypeError('Failed to fetch');
   };
   const transport: TaskTransport = {
     ...createOnlineOnlyTransport().transport,
@@ -58,7 +56,7 @@ function createServer() {
   return {
     transport,
     sentIds,
-    failNext: (failure: typeof lost | typeof rateLimited) => {
+    failNext: (failure: 'lost' | 'rateLimited') => {
       nextFailure = failure;
     },
     saved: () => [...rows.values()].filter((row) => !row.deleted).map((row) => row.content),
@@ -186,7 +184,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
       expect(screen.queryByText(t.common.error.unexpected)).toBeNull();
     };
     const loseAnswer = async () => {
-      server.failNext(lost);
+      server.failNext('lost');
       await write('우유');
       await pressAndFail();
     };
@@ -208,7 +206,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
     expect(server.saved()).toEqual([content]);
   });
 
-  it.each(edits)('$field만 고쳐서 누르면 고친 것을 새로 만든다', async ({ edit, change }) => {
+  it.each(edits)('$field 하나만 고쳐서 누르면 고친 것을 새로 만든다', async ({ edit, change }) => {
     const { server, loseAnswer, pressAndSucceed } = setup();
     await loseAnswer();
     await edit();
@@ -229,7 +227,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
   it('다시 누른 것이 요청 한도로 거절돼도, 또 누르면 하나만 남는다', async () => {
     const { server, loseAnswer, pressAndFail, pressAndSucceed } = setup();
     await loseAnswer();
-    server.failNext(rateLimited);
+    server.failNext('rateLimited');
     await pressAndFail();
     await pressAndSucceed();
     expect(server.saved()).toEqual([content]);

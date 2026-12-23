@@ -1,10 +1,10 @@
-import { APP_ERROR_CODES, type AppErrorCode } from '@tooday/shared';
+import { APP_ERROR_CODES, type AppErrorCode, type CreateTaskRequest } from '@tooday/shared';
 import { TRPCClientError } from '@trpc/client';
 import { describe, expect, it } from 'vitest';
 import { createSubmitOnce } from '@/shared/submit-once';
 
 const { TASK_NOT_FOUND, PROJECT_NOT_FOUND } = APP_ERROR_CODES;
-const milk = { title: '우유', projectId: null as string | null, durationMin: 30 };
+const milk: CreateTaskRequest = { title: '우유', projectId: null, date: '2026-09-16', startAt: '09:00', durationMin: 30 };
 const bread = { ...milk, title: '빵' };
 const lost = new TypeError('Failed to fetch');
 const rejected = (httpStatus: number, appCode?: AppErrorCode) =>
@@ -12,7 +12,7 @@ const rejected = (httpStatus: number, appCode?: AppErrorCode) =>
 
 function setup(spentIdCode: AppErrorCode = TASK_NOT_FOUND) {
   const submitOnce = createSubmitOnce(spentIdCode);
-  const press = async (content: typeof milk, failure?: unknown) => {
+  const press = async (content: CreateTaskRequest, failure?: unknown) => {
     let sentId = '';
     const sending = submitOnce(content, async ({ id, ...rest }) => {
       expect(rest).toEqual(content);
@@ -36,11 +36,14 @@ describe('createSubmitOnce', () => {
   });
 
   it.each([
-    { field: 'title', edited: bread },
-    { field: 'projectId', edited: { ...milk, projectId: 'p1' } },
-    { field: 'durationMin', edited: { ...milk, durationMin: 60 } },
-  ])('$field 하나만 달라도 다른 id이고, 처음 내용으로 돌아오면 처음 id다', async ({ edited }) => {
+    { title: '빵' },
+    { projectId: 'p1' },
+    { date: '2026-09-17' },
+    { startAt: '10:00' },
+    { durationMin: 60 },
+  ])('%j 하나만 달라도 다른 id이고, 처음 내용으로 돌아오면 처음 id다', async (edit) => {
     const { press } = setup();
+    const edited = { ...milk, ...edit };
     const first = await press(milk, lost);
     const second = await press(edited, lost);
     expect(second).not.toBe(first);

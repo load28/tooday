@@ -7,7 +7,7 @@ def skip(f): return f"const key = JSON.stringify(content, (name, value) => (name
 items=[
 ('늘 새 id',S,G,'const id = crypto.randomUUID();'),
 ('내용을 안 봄',S,K,"const key = '';"),
-*[(f'{f}을 안 견줌',S,K,skip(f)) for f in ('title','projectId','startAt','durationMin','name','color')],
+*[(f'{f}을 안 견줌',S,K,skip(f)) for f in ('title','projectId','date','startAt','durationMin','name','color')],
 ('성공해도 안 버림',S,'      settle();\n      return result;','      return result;'),
 ('지워졌다는 답에 안 버림',S,ST,''),
 ('모든 오류에 버림',S,ST,'settle();'),
@@ -29,12 +29,12 @@ items=[
 ('업무 명령이 id를 새로 만듦',C,'transport.create(input, signal)','transport.create({ ...input, id: crypto.randomUUID() }, signal)'),
 ('프로젝트 명령이 id를 새로 만듦',C,'transport.createProject(input, signal)','transport.createProject({ ...input, id: crypto.randomUUID() }, signal)'),
 ]
-run(os.getcwd(),items,'cd apps/web && NO_COLOR=1 node_modules/.bin/vitest run src/shared/submit-once.test.ts src/app/task-screens-lost-answer.test.tsx',workers=2)
-print('== 타입으로 잡는 것')
+part=sys.argv[1]
+if part!='types': n=int(part); run(os.getcwd(),items[n::3],'cd apps/web && NO_COLOR=1 node_modules/.bin/vitest run src/shared/submit-once.test.ts src/app/task-screens-lost-answer.test.tsx',workers=2)
 types=[
 ('업무 폼이 id를 빠뜨림',T,HT,'await createTask.mutateAsync(toCreateTaskRequest(value))'),
 ('프로젝트 폼이 id를 빠뜨림',P,HP,'await createProject.mutateAsync(toCreateProjectRequest(value))'),
 ('업무 명령이 id를 빠뜨림',C,'transport.create(input, signal)','transport.create({ ...input, id: undefined }, signal)'),
 ('프로젝트 명령이 id를 빠뜨림',C,'transport.createProject(input, signal)','transport.createProject({ ...input, id: undefined }, signal)'),
 ]
-run(os.getcwd(),types,'cd apps/web && node_modules/.bin/tsc --noEmit',workers=2)
+if part=='types': run(os.getcwd(),types+[('바꾸지 않음(살아야 함)',T,HT,HT)],'cd apps/web && ../../node_modules/.bin/tsc --noEmit',workers=2)
