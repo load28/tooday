@@ -322,3 +322,4 @@
 | T299 | [조립할 때 빠뜨린 설정은 타입 검사가 막는다](T299-required-composition-args.md) | 중간 | ✅ 완료 |
 | T300 | [처음 읽기가 실패한 화면은 다시 열 때 새로 읽는다](T300-reopen-after-failed-first-read.md) | 높음 | ✅ 완료 |
 | T302 | [기다리다 끊긴 조회는 차례 줄에서 바로 뺀다](T302-drop-abandoned-reads.md) | 중간 | ✅ 완료 |
+| T304 | [로그인 화면 테스트가 열어 둔 앞 화면과 다투지 않는다](T304-tests-do-not-race-the-open-screen.md) | 높음 | 🚧 진행중 |

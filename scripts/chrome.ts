@@ -154,14 +154,16 @@ async function connectPage(url: string) {
           input.dispatchEvent(new Event('input', { bubbles: true }));
         }`),
       ),
-    press: (label: string) =>
+    press: (label: string, { rightAfter = 'undefined' }: { rightAfter?: string } = {}) =>
       waitFor(() =>
-        evaluate(`{
+        evaluate(`(async () => {
           const label = ${JSON.stringify(label)};
           const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
           if (!button || button.disabled) throw new Error(label + ' 단추를 누를 수 없다');
+          const result = await ${rightAfter};
           button.click();
-        }`),
+          return result;
+        })()`),
       ),
   };
 }
