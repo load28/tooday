@@ -16,7 +16,7 @@ export const deleteAccountRequestSchema = v.object({
   password: existingPasswordSchema,
 });
 
-export const okResponseSchema = v.object({ ok: v.literal(true) });
+const okResponseSchema = v.object({ ok: v.literal(true) });
 
 export type ChangePasswordRequest = v.InferOutput<typeof changePasswordRequestSchema>;
 export type ChangePasswordResponse = v.InferOutput<typeof changePasswordResponseSchema>;
