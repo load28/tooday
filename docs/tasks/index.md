@@ -320,3 +320,4 @@
 | T297 | [열린 탭은 자기 계정을 밝히고, 거절되면 새로 연다](T297-state-the-account.md) | 높음 | ✅ 완료 |
 | T298 | [집계는 한 번에 하나만 읽고, 그사이 바뀐 것은 모아 다시 읽는다](T298-one-aggregate-read-at-a-time.md) | 높음 | ✅ 완료 |
 | T299 | [조립할 때 빠뜨린 설정은 타입 검사가 막는다](T299-required-composition-args.md) | 중간 | ✅ 완료 |
+| T301 | [서버가 그려 보낸 프로젝트 집계는 한 번만 쓴다](T301-ssr-summary-does-not-return.md) | 중간 | 🚧 진행중 |

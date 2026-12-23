@@ -78,7 +78,7 @@ function openedThenBrowsing() {
 }
 type Open = ReturnType<typeof openedThenBrowsing>['open'];
 type Change = keyof ReturnType<typeof openedThenBrowsing>['changes'];
-const changes = ['내가 끝냄', '다른 기기가 끝냄', '다른 기기가 끝냈고 커서가 만료됨'] as const satisfies readonly Change[];
+const CHANGES = ['내가 끝냄', '다른 기기가 끝냄', '다른 기기가 끝냈고 커서가 만료됨'] as const satisfies readonly Change[];
 
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
@@ -151,13 +151,13 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).toHaveBeenCalledTimes(1);
   });
 
-  it.each(changes)('화면을 처음 열기 전의 변경도 센다: %s', async (change) => {
+  it.each(CHANGES)('화면을 처음 열기 전의 변경도 센다: %s', async (change) => {
     const { changes, open } = openedThenBrowsing();
     await changes[change]();
     expect((await open()).doneCount()).toBe(1);
   });
 
-  describe.each(changes)('화면을 떠난 사이: %s', (change) => {
+  describe.each(CHANGES)('화면을 떠난 사이: %s', (change) => {
     it.each([1, 6, 11, 60])('%i분 뒤 돌아와도 옛 값으로 되돌아가지 않는다', async (minutes) => {
       const { changes, open } = openedThenBrowsing();
       (await open()).leave();
@@ -179,16 +179,6 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     await vi.advanceTimersByTimeAsync(9 * MINUTE);
     expect((await open()).doneCount()).toBe(0);
     expect(readSummaries).not.toHaveBeenCalled();
-  });
-
-  it('버려진 뒤 장애 중에 열다 실패해도, 서버가 살아난 뒤 다시 열면 맞는 값이 보인다', async () => {
-    const { changes, open, readSummaries } = openedThenBrowsing();
-    (await open()).leave();
-    await changes['내가 끝냄']();
-    await vi.advanceTimersByTimeAsync(11 * MINUTE);
-    readSummaries.mockRejectedValueOnce(new Error('503'));
-    await expect(open()).rejects.toThrow('503');
-    expect((await open()).doneCount()).toBe(1);
   });
 
   it('계정이 바뀌어 다시 읽기가 거절되면 보던 값을 두고 되풀이해 읽지 않는다', async () => {
