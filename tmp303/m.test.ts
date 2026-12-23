@@ -53,7 +53,7 @@ if (process.env.PART === 'slow') {
     const at = () => Math.round(performance.now() - t0);
     const hold = (s: number) => other.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(hashtext(${u}))`.execute(trx);
-      await sql`select pg_sleep(${s}::float)`.execute(trx);
+      for (const _ of [1, 2]) await sql`select pg_sleep(${s / 2}::float)`.execute(trx);
     });
     const h1 = hold(9);
     await Bun.sleep(200);
