@@ -30,6 +30,7 @@ export {
   MAX_REFRESH_TOKEN_LENGTH,
   MIN_PASSWORD_LENGTH,
   NATIVE_CLIENT_KIND,
+  refreshKeySchema,
   refreshRequestSchema,
   refreshResponseSchema,
   signupRequestSchema,

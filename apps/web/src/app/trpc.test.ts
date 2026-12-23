@@ -13,12 +13,15 @@ function mockFetch(status: number) {
 }
 
 // 테스트 환경은 node라 window가 없다. 탭이 공유하는 localStorage만 흉내 낸다.
-function memoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
+function memoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   const items = new Map<string, string>();
   return {
     getItem: (key) => items.get(key) ?? null,
     setItem: (key, value) => {
       items.set(key, value);
+    },
+    removeItem: (key) => {
+      items.delete(key);
     },
   };
 }
@@ -101,6 +104,113 @@ describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)'
   it('403은 세션 상실(false)', async () => {
     mockFetch(403);
     await expect(refreshSession()).resolves.toBe(false);
+  });
+});
+
+describe('refreshSession — 갱신 키 (T267)', () => {
+  const answers = (...results: Array<number | Error>) => {
+    const keys: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        keys.push(JSON.parse(String(init.body)).refreshKey);
+        const result = results.shift() ?? 200;
+        if (result instanceof Error) throw result;
+        return new Response(null, { status: result });
+      }),
+    );
+    return keys;
+  };
+  const settle = () => refreshSession().catch(() => null);
+
+  beforeEach(() => {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => ++now);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['네트워크 오류', new TypeError('Failed to fetch')],
+    ['30초 상한', new DOMException('timed out', 'TimeoutError')],
+    ['5xx', 503],
+    ['429', 429],
+    ['400', 400],
+    ['403', 403],
+    ['413', 413],
+  ])('성공이나 401을 받지 못하면(%s) 다음 갱신이 같은 키를 보내고, 성공한 뒤에는 새 키를 보낸다', async (_name, unanswered) => {
+    const keys = answers(unanswered, 200, 200);
+    await settle();
+    await settle();
+    await settle();
+    expect(keys).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/), keys[0], expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('401이면 키를 버린다', async () => {
+    const keys = answers(401, 200);
+    await settle();
+    await settle();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('보내기 전에 키를 저장해, 답을 기다리다 닫힌 창의 키를 다음 창이 쓴다', async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push(JSON.parse(String(init.body)).refreshKey, window.localStorage.getItem('tooday:refresh-key'));
+        throw new TypeError('closed');
+      }),
+    );
+    await settle();
+    vi.resetModules();
+    const { pendingRefreshKey } = await import('@/app/refresh-key');
+    const nextWindowKey = pendingRefreshKey();
+    expect(sent).toEqual([nextWindowKey, nextWindowKey]);
+  });
+
+  it('저장소를 쓸 수 있으면, 다른 탭이 갱신을 마치고 버린 키를 다시 쓰지 않는다', async () => {
+    const keys = answers(503, 200);
+    await settle();
+    window.localStorage.removeItem('tooday:refresh-key');
+    await settle();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('저장된 값이 갱신 키의 형식이 아니면 새 키를 만든다', async () => {
+    window.localStorage.setItem('tooday:refresh-key', 'broken');
+    const keys = answers(200);
+    await settle();
+    expect(keys[0]).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it.each([
+    ['저장소 자체', {}],
+    [
+      '쓰기',
+      {
+        localStorage: {
+          ...memoryStorage(),
+          setItem: () => {
+            throw new DOMException('full', 'QuotaExceededError');
+          },
+        },
+      },
+    ],
+  ])('저장소를 쓰지 못해도(%s) 같은 창의 재시도는 같은 키를 보낸다', async (_name, windowWithoutStorage) => {
+    vi.stubGlobal('window', windowWithoutStorage);
+    const keys = answers(503, 200, 200);
+    await settle();
+    await settle();
+    await settle();
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 });
 

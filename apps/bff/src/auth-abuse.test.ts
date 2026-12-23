@@ -803,7 +803,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
 });
 
 describe('보안 이벤트 로그', () => {
-  it('로그인 실패·성공·가입·리프레시 재사용·429를 남기고, 원문 이메일·비밀번호·토큰은 남기지 않는다', async () => {
+  it('로그인 실패·성공·가입·리프레시 재사용·429를 남기고, 원문 이메일·비밀번호·토큰·갱신 키는 남기지 않는다', async () => {
     const { app, lines } = setup({ rateLimits: { loginIp: { limit: 3, windowMs: 60_000 } } });
     const { refreshToken, accessToken } = await nativeSignup(app, { ip: '8.8.8.8' });
     await login(app, { ip: '8.8.8.8' }); // 실패
@@ -813,8 +813,10 @@ describe('보안 이벤트 로그', () => {
     );
     const okBody = await data(ok);
     // 회전 후 옛 토큰 재사용 → 탐지
-    await app.request(path('auth.refresh'), post({ refreshToken }, { ip: '8.8.8.8', headers: NATIVE }));
-    await app.request(path('auth.refresh'), post({ refreshToken }, { ip: '8.8.8.8', headers: NATIVE }));
+    const refreshKeys = ['a'.repeat(43), 'b'.repeat(43), 'malformed-refresh-key'];
+    for (const refreshKey of refreshKeys) {
+      await app.request(path('auth.refresh'), post({ refreshToken, refreshKey }, { ip: '8.8.8.8', headers: NATIVE }));
+    }
     // 429
     await login(app, { ip: '8.8.8.8' });
     await login(app, { ip: '8.8.8.8' });
@@ -842,6 +844,7 @@ describe('보안 이벤트 로그', () => {
       accessToken,
       String(okBody.accessToken),
       String(okBody.refreshToken),
+      ...refreshKeys,
     ];
     for (const secret of secrets) {
       expect(serialized).not.toContain(secret);

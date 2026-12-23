@@ -6,6 +6,20 @@ export function generateRefreshToken(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export function deriveSuccessorToken({ token, refreshKey, seed }: { token: string; refreshKey: string; seed: string }): string {
+  return new Bun.CryptoHasher('sha256', seed).update(`${token}:${refreshKey}`).digest('hex');
+}
+
+export function newSuccessorToken({ token, refreshKey }: { token: string; refreshKey?: string }): {
+  token: string;
+  seed: string | null;
+} {
+  const random = generateRefreshToken();
+  return refreshKey === undefined
+    ? { token: random, seed: null }
+    : { token: deriveSuccessorToken({ token, refreshKey, seed: random }), seed: random };
+}
+
 export function newSessionRefreshToken({
   userId,
   now,
@@ -28,16 +42,18 @@ export function newSessionRefreshToken({
 }
 
 export function rotatedRefreshToken({
+  token,
   previous,
   now,
   idleTtlMs,
 }: {
+  token: string;
   previous: Pick<RefreshToken, 'userId' | 'sessionId' | 'absoluteExpiresAt' | 'sessionCreatedAt'>;
   now: number;
   idleTtlMs: number;
 }): RefreshToken {
   return {
-    token: generateRefreshToken(),
+    token,
     userId: previous.userId,
     sessionId: previous.sessionId,
     expiresAt: Math.min(now + idleTtlMs, previous.absoluteExpiresAt),
