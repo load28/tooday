@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
@@ -12,7 +12,8 @@ import { silentLogger } from '#bff/platform/testing';
 
 const TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
 
-const scratchNames: string[] = [];
+const scratchDatabases: string[] = [];
+const scratchRoles: string[] = [];
 
 async function withAdmin<T>(run: (client: pg.Client) => Promise<T>): Promise<T> {
   const admin = new URL(pgTestUrl);
@@ -29,18 +30,22 @@ async function withAdmin<T>(run: (client: pg.Client) => Promise<T>): Promise<T> 
 async function scratchDatabaseUrl(): Promise<string> {
   const name = `tooday_migrate_${crypto.randomUUID().replaceAll('-', '')}`;
   await withAdmin((client) => client.query(`create database ${pg.escapeIdentifier(name)}`));
-  scratchNames.push(name);
+  scratchDatabases.push(name);
   const url = new URL(pgTestUrl);
   url.pathname = `/${name}`;
   return url.toString();
 }
 
-afterAll(async () => {
-  await withAdmin(async (client) => {
-    for (const name of scratchNames) {
-      await client.query(`drop database if exists ${pg.escapeIdentifier(name)} with (force)`);
-    }
-  });
+const dropDatabase = (name: string) =>
+  withAdmin((client) => client.query(`drop database ${pg.escapeIdentifier(name)} with (force)`));
+
+const dropRole = (name: string) => withAdmin((client) => client.query(`drop role ${pg.escapeIdentifier(name)}`));
+
+afterEach(async () => {
+  const databases = await Promise.allSettled(scratchDatabases.splice(0).map(dropDatabase));
+  const roles = await Promise.allSettled(scratchRoles.splice(0).map(dropRole));
+  const failures = [...databases, ...roles].filter((result) => result.status === 'rejected').map(({ reason }) => reason);
+  if (failures.length > 0) throw new AggregateError(failures, '임시 DB나 역할을 지우지 못했다');
 });
 
 const provider = (migrations: Record<string, AppMigration>) => ({ getMigrations: async () => migrations });
@@ -339,6 +344,7 @@ describe('역할을 만드는 마이그레이션', () => {
     await migrateToLatest(alreadyMigrated).finally(() => alreadyMigrated.destroy());
     await withAdmin(async (client) => {
       await client.query(`create role ${master} login createrole password ${password}`);
+      scratchRoles.push(master);
       await client.query(`grant tooday_audit_retention to ${master} with admin true, inherit false, set false`);
       await client.query(`alter database ${name} owner to ${master}`);
     });
@@ -348,10 +354,6 @@ describe('역할을 만드는 마이그레이션', () => {
       expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
     } finally {
       await db.destroy();
-      await withAdmin(async (client) => {
-        await client.query(`drop database ${name} with (force)`);
-        await client.query(`drop role ${master}`);
-      });
     }
   });
 });
