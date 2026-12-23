@@ -21,6 +21,14 @@ case $1 in
 recmain) probe recover ;;
 recnew) ap A; probe recover ;;
 checkA) ap A; checks; web ;;
+prrec) ap PR; probe recover ;;
+prmut) ap PR; sed -i 's/target.begin/next.begin/g' tmp100/mut.py; python3 tmp100/mut.py A ;;
+cbchk) ap PR T301; checks; web ;;
+cbrec) ap PR T301; probe recover; probe ssrdown ;;
+cbmut) ap PR T301; python3 tmp100/mut.py E ;;
+prssr) ap PR; probe ssrdown ;;
+only301) git apply --include='*/summaries.ts' tmp100/E.diff && git diff --stat; probe ssrdown ;;
+mainssr) probe ssrdown ;;
 mutcmain) python3 tmp100/mutc.py main ;;
 mutcnew) ap C; python3 tmp100/mutc.py new ;;
 ssrmain) probe ssr ;;
