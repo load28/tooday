@@ -30,10 +30,12 @@ BFF에는 오래된 행을 지우는 주기 작업이 셋 있다. 여러 Pod 가
 ### 테스트
 
 - **빠뜨리기:** 작업 셋과 `startPeriodicJob`에 `@ts-expect-error` 테스트를 하나씩 둔다. 한 곳만 다시 선택 인자로 돌리고 기본값을 넣으면 부르는 쪽의 타입 검사로는 보이지 않아서다.
-- **잠금 없는 실행기를 넘기기, 이름이 겹치거나 바뀌기:** 타입이 막지 못한다. `index.test.ts`에서 앱을 실제로 켜서 본다.
+- **이름을 바꾸거나 서로 맞바꾸기:** 작업 셋에 "실행 래퍼에 자기 작업 이름을 넘긴다"를 하나씩 둔다. 이름은 배포 중 옛 Pod와 새 Pod가 함께 쓰는 열쇠다.
+- **잠금 없는 실행기를 넘기기:** 타입이 막지 못한다. `index.test.ts`에서 앱을 실제로 켜서 본다.
   1. 테스트가 `refresh_tokens`, `tasks`, `audit_events`를 잠가 세 정리를 붙잡는다.
   2. 세 정리가 모두 표 앞에서 멈출 때까지 `pg_locks`를 살핀다.
   3. 그때 앱이 쥔 advisory lock 셋을 이름으로 본다.
+- **앱을 켜는 테스트는 `apps/bff/.env`를 읽지 않는다.** Bun은 작업 폴더의 `.env`를 자동으로 읽어서, 테스트가 `env`에 적지 않은 값이 자식 앱에 들어간다. `REDIS_URL`이 있으면 토큰 정리가 켜지지 않아 새 테스트가 실패했다(리뷰가 찾았다). `index.test.ts`가 앱을 켜는 명령을 `START_INDEX` 하나로 모으고 [`--no-env-file`](https://bun.sh/docs/runtime/environment-variables)을 준다.
 
 ### 설계의 시안과 다른 점
 
@@ -43,8 +45,9 @@ BFF에는 오래된 행을 지우는 주기 작업이 셋 있다. 여러 Pod 가
 
 ### 기각한 대안
 
+- 자식 앱의 `env`에 `REDIS_URL: ''`만 더하기: 그 값 하나만 막는다. 풀 크기처럼 `.env`에 둘 수 있는 다른 값도 테스트를 깨뜨린다.
 - 다른 연결이 잠금을 쥔 채 앱을 켰다 끄고 행이 남았는지 보기: 앱이 지우기 전에 꺼져 삭제 표식과 감사 기록의 변이를 놓쳤다(설계에서 확인).
-- `platform/db/testing.ts`의 `waitForLockWaiters`(T281) 쓰기: 이 도우미는 `pg_stat_activity`를 읽는다. 한 트랜잭션 안에서는 처음 읽은 값이 끝까지 그대로라([PostgreSQL 16 통계 보기](https://www.postgresql.org/docs/16/monitoring-stats.html)), 표를 잠근 트랜잭션에서 부르면 뒤에 온 대기를 보지 못한다. PostgreSQL 16에서 그대로 확인했다. 상한 없이 기다리는 것도 다르다. 앱이 켜지지 않으면 자식 프로세스를 끄지 못한다.
+- `platform/db/testing.ts`의 `waitForLockWaiters`(T281) 쓰기: 이 도우미는 `pg_stat_activity`를 읽는다. 한 트랜잭션 안에서는 처음 조회할 때 모은 세션만 보인다([PostgreSQL 16 통계 보기](https://www.postgresql.org/docs/16/monitoring-stats.html)). 앱은 그 뒤에 붙으므로, 표를 잠근 트랜잭션에서 부르면 앱의 대기를 보지 못한다. PostgreSQL 16에서 재어 보니 첫 조회 전에 붙은 세션의 대기만 보였다. 상한 없이 기다리는 것도 다르다. 앱이 켜지지 않으면 자식 프로세스를 끄지 못한다.
 
 근거: [PostgreSQL 16 pg_locks](https://www.postgresql.org/docs/16/view-pg-locks.html)(두 정수 키는 `classid`와 `objid`에 있고, advisory lock은 DB마다 따로다), [명시적 잠금](https://www.postgresql.org/docs/16/explicit-locking.html)(`EXCLUSIVE`는 `FOR UPDATE`가 잡는 `ROW SHARE`와 부딪힌다), [idle_in_transaction_session_timeout](https://www.postgresql.org/docs/16/runtime-config-client.html).
 
@@ -62,7 +65,6 @@ BFF에는 오래된 행을 지우는 주기 작업이 셋 있다. 여러 Pod 가
 ## 한계
 
 - 실제 여러 Pod의 배포에서는 확인하지 않았다.
-- 두 작업이 서로의 이름을 맞바꾸면 잡지 못한다. 그래도 작업마다 한 Pod에서만 도는 것은 같다. 다만 배포 중에는 옛 Pod와 새 Pod가 같은 정리를 겹쳐 돌릴 수 있다.
 - 변이 스크립트는 저장소에 남기지 않는다.
 
 ## 완료 기준

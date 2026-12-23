@@ -7,8 +7,10 @@ import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
 import { redisTestUrl } from '#bff/platform/redis/testing';
 
+const START_INDEX = [process.execPath, '--no-env-file', 'src/index.ts'];
+
 async function runIndex(env: Record<string, string>) {
-  const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+  const child = Bun.spawn(START_INDEX, {
     cwd: `${import.meta.dir}/..`,
     env,
     stdout: 'pipe',
@@ -28,7 +30,7 @@ async function runIndex(env: Record<string, string>) {
 }
 
 async function runIndexUntilLogged(message: string, env: Record<string, string>) {
-  const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+  const child = Bun.spawn(START_INDEX, {
     cwd: `${import.meta.dir}/..`,
     env: { NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_PORT: '0', ...env },
     stdout: 'pipe',
@@ -209,7 +211,7 @@ describe('BFF 진입점 — 주기 작업', () => {
     const owner = await ownerDatabase();
     await owner.transaction().execute(async (blocker) => {
       await sql`lock table refresh_tokens, tasks, audit_events in exclusive mode`.execute(blocker);
-      const child = Bun.spawn([process.execPath, 'src/index.ts'], {
+      const child = Bun.spawn(START_INDEX, {
         cwd: `${import.meta.dir}/..`,
         env: { NODE_ENV: 'test', BFF_PORT: '0', BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl },
         stdout: 'ignore',

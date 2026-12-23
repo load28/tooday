@@ -131,6 +131,16 @@ describe('startTombstoneSweep (T052 C)', () => {
     expect(lines).toEqual([{ level: 'error', message: 'tombstone_prune_failed', fields: { message: 'db down' } }]);
   });
 
+  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', () => {
+    const names: string[] = [];
+    const runJob = async (name: string) => {
+      names.push(name);
+    };
+    const pruner = { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) };
+    startTombstoneSweep({ pruner, logger: recordingLogger().logger, runJob }).stop();
+    expect(names).toEqual(['tombstone-sweep']);
+  });
+
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
     const options = { logger: recordingLogger().logger, pruner: { pruneTombstones: async () => ({ tasks: 0, projects: 0 }) } };
     // @ts-expect-error

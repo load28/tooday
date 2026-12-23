@@ -176,6 +176,15 @@ describe('startRefreshTokenSweep', () => {
     expect(calls).toContainEqual({ level: 'error', message: 'refresh_token_sweep_failed', fields: { message: 'boom' } });
   });
 
+  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', () => {
+    const names: string[] = [];
+    const runJob = async (name: string) => {
+      names.push(name);
+    };
+    startRefreshTokenSweep({ store: fakeStore(async () => 0), logger: fakeLogger().logger, runJob }).stop();
+    expect(names).toEqual(['refresh-token-sweep']);
+  });
+
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
     const options = { store: fakeStore(async () => 0), logger: fakeLogger().logger };
     // @ts-expect-error

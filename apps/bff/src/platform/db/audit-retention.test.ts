@@ -141,6 +141,15 @@ describe('감사 기록 보존', () => {
     expect(added).toBe(0);
   });
 
+  it('실행 래퍼에 자기 작업 이름을 넘긴다 (T282)', async () => {
+    const names: string[] = [];
+    const runJob = async (name: string) => {
+      names.push(name);
+    };
+    startAuditRetention({ db: await testDatabase(), logger: recordingLogger().logger, runJob }).stop();
+    expect(names).toEqual(['audit-retention']);
+  });
+
   it('실행 래퍼를 빠뜨리면 컴파일에서 거부한다 (T282)', () => {
     const start = (db: Kysely<DatabaseSchema>) =>
       // @ts-expect-error
