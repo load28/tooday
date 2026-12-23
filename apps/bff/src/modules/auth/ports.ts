@@ -107,8 +107,6 @@ export interface RefreshTokenStore {
    * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 hooks.onReuseDetected로 알린다(보안 이벤트 로그, T051).
    */
   rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null>;
-  /** 토큰이 속한 사용자. 이미 회전된 토큰도 찾는다. 없거나 폐기됐으면 null */
-  findUserId(token: string): Promise<string | null>;
   /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
   revoke(token: string): Promise<void>;
   /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */

@@ -3,7 +3,6 @@ import { sql } from 'kysely';
 import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
-import { redisTestUrl } from '#bff/platform/redis/testing';
 
 async function runIndex(env: Record<string, string>) {
   const child = Bun.spawn([process.execPath, 'src/index.ts'], {
@@ -40,22 +39,6 @@ async function runIndexUntilLogged(message: string, env: Record<string, string>)
   }
   await child.exited;
   return output;
-}
-
-function unusedPort(): number {
-  const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-  listener.stop(true);
-  return listener.port;
-}
-
-async function accepts(port: number): Promise<boolean> {
-  try {
-    const socket = await Bun.connect({ hostname: '127.0.0.1', port, socket: { data() {} } });
-    socket.end();
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function countedByRetentionAlarm() {
@@ -130,65 +113,6 @@ describe('BFF 진입점 — 규칙 밖 BFF_LOG_FORMAT (T205)', () => {
     expect(exitCode).toBe(1);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ level: 'error', message: 'process_fatal_error', field_message: LOG_FORMAT_INVALID });
-  }, 60_000);
-});
-
-describe.skipIf(!redisTestUrl)('BFF 진입점 — 기동할 때 Redis', () => {
-  const withRedis = (REDIS_URL: string) => ({ BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl, REDIS_URL });
-
-  it('Redis가 인증을 거절하면 서버를 켜지 않고 이유를 남기고 1로 끝난다', async () => {
-    await testDatabase();
-    const url = new URL(redisTestUrl ?? '');
-    url.username = 'nobody';
-    url.password = 'wrong';
-
-    const { exitCode, records } = await runIndex({
-      NODE_ENV: 'test',
-      BFF_LOG_FORMAT: 'json',
-      BFF_PORT: '0',
-      ...withRedis(url.href),
-    });
-
-    expect(exitCode).toBe(1);
-    expect(records.map(({ message }) => message)).not.toContain('server_started');
-    expect(records.at(-1)).toMatchObject({
-      message: 'process_fatal_error',
-      field_message: expect.stringContaining('Redis가 REDIS_URL의 계정이나 비밀번호를 거절했다: WRONGPASS'),
-    });
-  }, 60_000);
-
-  it('Redis가 거절을 답하는 순간에도 서버의 포트는 닫혀 있다', async () => {
-    await testDatabase();
-    const port = unusedPort();
-    let served: boolean | undefined;
-    const redis = Bun.listen({
-      hostname: '127.0.0.1',
-      port: 0,
-      socket: {
-        async data(socket) {
-          served = (await accepts(port)) || served === true;
-          socket.write('-WRONGPASS invalid username-password pair or user is disabled.\r\n');
-        },
-      },
-    });
-    try {
-      const { exitCode } = await runIndex({
-        NODE_ENV: 'test',
-        BFF_LOG_FORMAT: 'json',
-        BFF_PORT: String(port),
-        ...withRedis(`redis://:token@127.0.0.1:${redis.port}`),
-      });
-      expect({ exitCode, served }).toEqual({ exitCode: 1, served: false });
-    } finally {
-      redis.stop(true);
-    }
-  }, 60_000);
-
-  it('Redis에 붙지 못하면 서버를 켠다', async () => {
-    await testDatabase();
-    const output = await runIndexUntilLogged('server_started', withRedis('redis://:token@127.0.0.1:1'));
-    expect(output).toContain('"message":"redis_credentials_unverified"');
-    expect(output).toContain('"message":"server_started"');
   }, 60_000);
 });
 

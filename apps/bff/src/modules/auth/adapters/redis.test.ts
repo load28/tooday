@@ -83,17 +83,6 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.rotate(issued.token)).toBeNull(); // 옛 토큰 재사용 불가
   });
 
-  it('findUserId는 지금 토큰과 이미 회전된 토큰의 사용자를 돌려주고, 폐기된 토큰과 모르는 토큰은 null이다', async () => {
-    const store = make(LONG);
-    const issued = await store.issue(USER_ID);
-    const rotated = await store.rotate(issued.token);
-    const find = () => Promise.all([issued.token, rotated?.token ?? '', 'unknown'].map((token) => store.findUserId(token)));
-    expect(await find()).toEqual([USER_ID, USER_ID, null]);
-
-    await store.revoke(issued.token);
-    expect(await find()).toEqual([null, null, null]);
-  });
-
   it('revokeAll은 SCAN 한 번에 오지 않는 수의 세션도 모두 지우고, 다른 기능의 키는 남긴다', async () => {
     const store = make(LONG);
     const userIds = Array.from({ length: 600 }, (_, i) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`);

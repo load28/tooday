@@ -180,10 +180,6 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     this.reuseGraceMs = reuseGraceMs;
   }
 
-  async findUserId(token: string): Promise<string | null> {
-    return (await this.find(hashRefreshToken(token)))?.user_id ?? null;
-  }
-
   async issue(userId: string): Promise<RefreshToken> {
     const token = newSessionRefreshToken({
       userId,
@@ -202,7 +198,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
    */
   async rotate(token: string, hooks?: RotateHooks): Promise<RefreshToken | null> {
     const hash = hashRefreshToken(token);
-    const sessionId = (await this.find(hash))?.session_id;
+    const sessionId = await this.findSessionId(hash);
     if (!sessionId) return null;
 
     let reuse: { userId: string; sessionId: string } | null = null;
@@ -261,8 +257,8 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const stored = await this.find(hashRefreshToken(token));
-    if (stored) await this.revokeSession(stored.session_id);
+    const sessionId = await this.findSessionId(hashRefreshToken(token));
+    if (sessionId) await this.revokeSession(sessionId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -312,12 +308,13 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return rows[0]?.count ?? 0;
   }
 
-  private find(tokenHash: string): Promise<{ user_id: string; session_id: string } | undefined> {
-    return this.db
+  private async findSessionId(tokenHash: string): Promise<string | undefined> {
+    const row = await this.db
       .selectFrom('refresh_tokens')
-      .select(['user_id', 'session_id'])
+      .select('session_id')
       .where('token_hash', '=', tokenHash)
       .executeTakeFirst();
+    return row?.session_id;
   }
 
   private async revokeSession(sessionId: string): Promise<void> {

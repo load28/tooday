@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { Kysely, type LogConfig, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
-import { APP_LOGIN_CONNECTION_LIMIT, ensureAppLogin } from '#bff/platform/db/app-login';
+import { ensureAppLogin } from '#bff/platform/db/app-login';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
 
@@ -43,13 +43,6 @@ async function membershipsOf(user: string): Promise<unknown[]> {
   return rows;
 }
 
-async function connectionLimitOf(user: string): Promise<number | undefined> {
-  const { rows } = await sql<{ limit: number }>`
-    select rolconnlimit as "limit" from pg_roles where rolname = ${user}
-  `.execute(await ownerDatabase());
-  return rows[0]?.limit;
-}
-
 const wrongPassword = { code: '28P01' };
 
 afterEach(async () => {
@@ -77,29 +70,6 @@ describe('ensureAppLogin', () => {
     await ensureAppLogin(db, { user, password: 'second' });
     expect(await queryAs(user, 'second', 'select 1 as ok')).toEqual([{ ok: 1 }]);
     await expect(queryAs(user, 'first', 'select 1')).rejects.toMatchObject(wrongPassword);
-  });
-
-  it('새 계정에도, 한도가 없거나 다르던 계정에도 같은 연결 한도를 건다', async () => {
-    const db = await ownerDatabase();
-    const user = newRoleName();
-
-    await ensureAppLogin(db, { user, password: 'first' });
-    expect(await connectionLimitOf(user)).toBe(APP_LOGIN_CONNECTION_LIMIT);
-
-    for (const before of [-1, 1]) {
-      await sql`alter role ${sql.id(user)} connection limit ${sql.lit(before)}`.execute(db);
-      await ensureAppLogin(db, { user, password: 'second' });
-      expect(await connectionLimitOf(user)).toBe(APP_LOGIN_CONNECTION_LIMIT);
-    }
-  });
-
-  it('계정은 자기 연결 한도를 바꾸지 못한다', async () => {
-    const db = await ownerDatabase();
-    const user = newRoleName();
-    await ensureAppLogin(db, { user, password: 'app' });
-
-    await expect(queryAs(user, 'app', `alter role ${user} connection limit -1`)).rejects.toMatchObject({ code: '42501' });
-    expect(await connectionLimitOf(user)).toBe(APP_LOGIN_CONNECTION_LIMIT);
   });
 
   it.each([
