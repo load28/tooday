@@ -514,7 +514,7 @@ index ec2f222..dac867e 100644
    const cache = createAuthServerCache(transport);
    cache.hydrate({ rows: [session], updatedAt: Date.now() });
 diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
-index 32ddc6b..01caea5 100644
+index 32ddc6b..2ee1780 100644
 --- a/apps/web/src/entities/auth/server-cache.test.ts
 +++ b/apps/web/src/entities/auth/server-cache.test.ts
 @@ -14,6 +14,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
@@ -533,7 +533,7 @@ index 32ddc6b..01caea5 100644
        { currentPassword: 'old-password', newPassword: 'new-password' },
        expect.any(AbortSignal),
      );
-@@ -142,3 +144,54 @@ describe('계정 보호 명령 (T051 D)', () => {
+@@ -142,3 +144,66 @@ describe('계정 보호 명령 (T051 D)', () => {
      expect(transport.clearUserData).not.toHaveBeenCalled();
    });
  });
@@ -556,6 +556,18 @@ index 32ddc6b..01caea5 100644
 +    await know(context);
 +    expect(context.data.hasUser()).toBe(true);
 +    expect(await statedAccount(context)).toBe(user.id);
++  });
++
++  it('비밀번호 변경, 계정 삭제, 모든 기기에서 로그아웃이 모두 아는 계정을 밝힌다', async () => {
++    const { data, transport } = setup();
++    await data.commands.login(credentials);
++    await data.commands.changePassword({ currentPassword: 'old-password', newPassword: 'new-password' });
++    await data.commands.deleteAccount({ password: 'new-password' });
++    await data.commands.login(credentials);
++    await data.commands.logoutAll();
++    for (const command of [transport.changePassword, transport.deleteAccount, transport.logoutAll]) {
++      expect(vi.mocked(command).mock.calls.map(([stated]) => stated)).toEqual([user.id]);
++    }
 +  });
 +
 +  it.each<{ how: string; forget: (context: ReturnType<typeof setup>) => unknown }>([

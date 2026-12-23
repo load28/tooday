@@ -41,6 +41,8 @@ slow) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || 
   echo ======; awk '/^\(pass\).*서버는 쿠키를.*projects/{p=1} p' /tmp/slow.log | grep -E "^\(|EVAL|\"request\"|error|warn" | sed -E 's/"instance":"[^"]*",//; s/"requestId":"[^"]*",//' | cut -c1-230 | head -90 ;;
 draftmain) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; build main; round main app.tooday.test api.tooday.test ;;
 draftnew) export ONLY=쓰다가_로그아웃만_저장,쓰다가_로그아웃만_가만히,쓰다가_계정바뀜_가만히; git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1; build new; round new app.tooday.test api.tooday.test ;;
+bfcache) git apply --index tmp99/T296.diff && git apply --index tmp99/T297.diff || exit 1
+  for flag in "" "'--disable-features=BackForwardCache',"; do [ "$flag" ] && sed -i "s/      '--no-sandbox',/      '--no-sandbox',\n      $flag/" scripts/chrome.ts; git diff --stat; echo "=== flag=$flag"; bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E "모든 기기에서 로그아웃|다른 탭이| pass| fail"; done ;;
 check299) git apply --index tmp99/T299.diff || exit 1; checks ;;
 new299) git apply --index tmp99/T299.diff || exit 1; git -c user.name=t -c user.email=t@t commit -qm x; python3 tmp99/mut299.py new 0 1 ;;
 check298) git apply --index tmp99/T298.diff || exit 1; checks ;;
