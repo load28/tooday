@@ -72,7 +72,7 @@ async function run(version: Version, ops: string, seed: number, seeded = true) {
     look();
     if (watch && watch.count() === undefined && watch.status() !== 'error') ticksWaiting += 1;
   }
-  w.s.mode = { kind: 'ok', ms: 0 };
+  w.s.mode = { kind: 'ok', ms: baseMs };
   resetManagers();
   if (!leaveScreen) actor.screen();
   await tick(40_000);
@@ -152,33 +152,3 @@ it('short', () => compare('short', words('SOmdx6Erfq', Number(process.env.LEN ??
 it('long', () => compare('long', random(), Number(process.env.LONG_MS ?? 90_000)), 1_500_000);
 
 
-it('trace', async () => {
-  vi.useFakeTimers();
-  for (const [seeded, ms, ops] of [[true, 20, 'EmSm'], [false, 20, 'EmSm'], [false, 300, 'EmSm'], [false, 300, 'ESm'], [true, 300, '6mSm']] as const) {
-    vi.spyOn(Math, 'random').mockImplementation(rng(1));
-    resetManagers();
-    const w = world('pr', { initial: seeded ? initial : { ...initial, summaries: undefined } });
-    w.s.mode = { kind: 'ok', ms };
-    let t0 = 0;
-    const say = (...x: unknown[]) => out('trace', ops, ms, seeded, `t=${Date.now() - t0}`, ...x);
-    for (const op of ops) {
-      if (op === 'E') await tick(11 * MIN);
-      if (op === '6') await tick(6 * MIN);
-      t0 ||= Date.now();
-      if (op === 'm') { say('save'); void w.save('t1').then(() => say('saved', w.s.done)); }
-      if (op === 'S') {
-        say('open');
-        w.data.projectView().subscribeChanges(() => {});
-        const view = w.data.summaryView();
-        view.subscribeChanges(() => say('shows', view.toArray[0]?.doneCount, view.status));
-        void w.data.preloadSummaries().then(() => say('preloaded', view.toArray[0]?.doneCount), (e) => say('preload failed', String(e)));
-      }
-      await tick(1);
-    }
-    await tick(40_000);
-    for (const r of w.reads) out('trace', ops, ms, seeded, 'read', r.key, `at ${r.at - t0}`, `seen ${r.seen}`, `aborted ${r.aborted}`, `settled ${(r.settledAt ?? 0) - t0}`);
-    out('trace', ops, ms, seeded, 'end', w.data.summaryView().toArray[0]?.doneCount, w.s.done);
-    await w.data.dispose();
-  }
-  vi.useRealTimers();
-});

@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  trace:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -17,4 +17,24 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp301/run.sh trace 
+      - run: bash tmp301/run.sh test 
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp301/run.sh main 
+  compare20:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp301/run.sh compare 20

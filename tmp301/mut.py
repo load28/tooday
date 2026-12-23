@@ -16,8 +16,15 @@ M=[
 ('initialData + gcTime 무한',[(line,''),(opt,"        initialData: initial,\n"+opt),("        gcTime,\n      }),\n    ),\n  );\n  function view","        gcTime: Number.POSITIVE_INFINITY,\n      }),\n    ),\n  );\n  function view")]),
 ('무효화가 보는 것만 표시',[("if (!signal.aborted) reads.invalidate();","if (!signal.aborted && queryClient.isFetching() + Number(queryClient.getQueryCache().find({ queryKey })?.isActive() ?? 0) > 0) reads.invalidate();")]),
 ]
-s=open(p).read()
+M+=[('끝낼 때 집계를 먼저 비움',None),('무효화해도 읽던 것이 없으면 놓침',None)]
+SC='apps/web/src/entities/task/server-cache.ts'; AR='apps/web/src/entities/task/aggregate-reads.ts'
+O={'끝낼 때 집계를 먼저 비움':(SC,"      await db.cleanup();\n      scopes.clear();\n      aggregates.clear();","      aggregates.clear();\n      await db.cleanup();\n      scopes.clear();"),
+'무효화해도 읽던 것이 없으면 놓침':(AR,"      readAgain({ queryKey: rootKey, predicate: (query) => !isReading(query) });","      readAgain({ queryKey: rootKey, type: 'active', predicate: (query) => !isReading(query) });")}
+P0=p
 for n,rs in M:
+    if rs is None: p,a,b=O[n]; rs=[(a,b)]
+    else: p=P0
+    s=open(p).read()
     t=s
     for a,b in rs:
         assert t.count(a)==1,(n,a,t.count(a)); t=t.replace(a,b)

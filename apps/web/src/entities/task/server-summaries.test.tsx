@@ -109,13 +109,14 @@ async function hydrateInBrowser(html: string, data: TaskServerCache) {
   const errors: unknown[] = [];
   const redraws = new MutationObserver(() => shown.push(container.textContent));
   redraws.observe(container, { childList: true, characterData: true, subtree: true });
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   const root = hydrateRoot(container, screenOf(data), { onRecoverableError: (error) => errors.push(error) });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  closers.unshift(async () => {
+    redraws.disconnect();
+    await act(async () => root.unmount());
   });
-  redraws.disconnect();
-  await act(async () => root.unmount());
-  return { shown, errors };
+  await settle();
+  return { shown, errors, settle };
 }
 
 describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
@@ -132,9 +133,20 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
   it('브라우저가 처음 그리기 전에 온 변경은 첫 HTML을 그대로 그린 뒤에 보인다', async () => {
     const { html, hydration } = await drawnByServer();
     const { data, readSummaries, finish } = openedByServer(hydration);
+    const read = readSummaries.getMockImplementation();
+    let answer = () => {};
+    readSummaries.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return read?.() ?? { projects: [] };
+    });
     finish();
     await data.pull();
-    const { shown, errors } = await hydrateInBrowser(html, data);
+    const { shown, errors, settle } = await hydrateInBrowser(html, data);
+    expect(shown).toEqual(['0/1']);
+    answer();
+    await settle();
     expect(shown).toEqual(['0/1', '1/1']);
     expect(errors).toEqual([]);
     expect(readSummaries).toHaveBeenCalledTimes(1);
