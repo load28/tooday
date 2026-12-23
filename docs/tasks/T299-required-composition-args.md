@@ -37,10 +37,13 @@ T294는 `createApp`의 의존 다섯을 필수로 했다. `index.ts`가 그 밖�
 
 ### 테스트
 
-- 전에 기본값으로 돌던 자리에 그 기본값을 적었다. 유예는 저장소를 바로 만드는 곳이 0, `createRefreshTokenStore`를 부르는 곳이 20초다.
+- 전에 기본값으로 돌던 자리에 그 기본값을 적었다. 유예는 저장소를 바로 만드는 곳이 0, `createRefreshTokenStore`를 부르는 곳이 20초다. 달라진 값은 둘이다.
+  - `change-password.test.ts`의 유예는 Redis와 메모리 저장소 모두 0에서 20초가 됐다. 이 파일은 `testConfig`가 아니라 `loadConfig`의 설정을 쓰고, 이제 그 값을 넘긴다. 갱신한 토큰을 다시 내는 테스트가 없어 보는 것은 그대로다.
+  - 아래 `user-write-turns.test.ts`의 상한 둘은 기본값에서 1이 됐다. 만들 수 있는지만 보는 자리다.
 - `testConfig`가 유예(0)와 이전 키(`null`)를 갖는다. `testApp`과 `memoryStores`가 그 값을 넘긴다. 전에는 테스트의 조립도 빠뜨리고 있었다.
 - `user-write-turns.test.ts`의 `@ts-expect-error` 둘은 상한을 넘기게 했다. 안 넘기면 보려던 "줄이 없는 DB" 대신 빠진 상한 때문에 통과한다.
 - 새 테스트는 여섯이다. 다섯은 인자를 빠뜨린 호출이 타입 오류인지 보고, 하나는 Redis가 멈췄을 때 `createRateLimiters`가 만든 한도가 예상 Pod 수로 나뉘는지 본다.
+- 로거는 두 가지를 본다. 옵션에서 로거만 뺀 것과 옵션을 통째로 생략한 것이다. 옵션에 든 필수 값이 로거 하나뿐이라, 옵션 전체에 기본값을 되살려도 로거를 빠뜨릴 수 있다(리뷰 R1).
 
 ### 설계의 시안과 다른 점
 
@@ -75,6 +78,7 @@ T294는 `createApp`의 의존 다섯을 필수로 했다. `index.ts`가 그 밖�
 ## 한계
 
 - 막는 것은 빠뜨린 것과 `undefined`뿐이다. 같은 타입의 틀린 값은 통과한다. 상한 둘을 서로 바꿔 넣거나 이전 키 자리에 `null`을 적어도 타입 검사는 모른다.
+- `createRefreshTokenStore`가 유예를 다른 값(예: 0)으로 바꿔 넘기는 것은 보는 테스트가 없다. main에도 없었다.
 - 환경 변수의 이름을 틀리는 것은 `env.test.ts`가 본다.
 - `testConfig`와 `testApp`에 `undefined`를 직접 적으면 타입 검사를 통과하고 기본값을 덮는다(`exactOptionalPropertyTypes`가 꺼져 있다). T294의 한계와 같다.
 - 같은 모양이 남은 곳이 있고 다루지 않았다.

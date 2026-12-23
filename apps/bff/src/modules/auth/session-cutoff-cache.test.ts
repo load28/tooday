@@ -161,6 +161,8 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
     // @ts-expect-error
     expect(new CachedSessionCutoffUserStore(new InMemoryUserStore(), cache, {})).toBeDefined();
+    // @ts-expect-error
+    expect(() => new CachedSessionCutoffUserStore(new InMemoryUserStore(), cache)).toThrow();
   });
 
   it('캐시 적중이면 DB 조회 0회, 같은 인스턴스 변경은 즉시 반영된다', async () => {
