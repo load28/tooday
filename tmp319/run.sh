@@ -9,12 +9,7 @@ unit)
   git show 3236026:$S > $S
   LABEL=main vt --environment jsdom src/entities/task/tmp319.test.tsx | grep -E '^##|Tests|FAIL|Error'
   rm apps/web/src/entities/task/tmp319.test.tsx
-  echo '##새 테스트를 T300 뒤의 main에서'; vt src/entities/task/server-summaries.test.tsx | grep -E 'FAIL|Tests' | sort -u
-  git checkout -q HEAD -- $S
-  for f in open-collection server-cache summaries synced-rows; do git show d89185b:apps/web/src/entities/task/$f.ts > apps/web/src/entities/task/$f.ts 2>/dev/null || rm apps/web/src/entities/task/$f.ts; done
-  echo '##새 테스트를 T300 전의 main에서'; vt src/entities/task/server-summaries.test.tsx | grep -E 'FAIL|Tests' | sort -u
-  git checkout -q HEAD -- apps
-  python3 tmp319/mut.py ;;
+  git checkout -q HEAD -- $S ;;
 order)
   git show 3426110:tmp301/prep.sh > /tmp/prep.sh
   mkdir -p tmp301; for f in world.ts.txt compare.test.ts.txt; do git show 3426110:tmp301/$f > tmp301/$f; done

@@ -73,7 +73,7 @@ it('장애 종류마다', async () => {
           await tick(100);
           first.leave();
           w.finish();
-          await w.data.pull();
+          await Promise.all([w.data.pull(), tick(100)]);
           await tick(away * MIN);
           const outage = begin(w.s);
           const timer = setTimeout(() => outage.end(), outage.lastMs);
