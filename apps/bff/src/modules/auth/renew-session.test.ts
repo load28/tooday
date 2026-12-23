@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
 import type { SessionCutoff } from '#bff/modules/auth/ports';
 import { renewSession } from '#bff/modules/auth/renew-session';
@@ -6,9 +6,10 @@ import { renewSession } from '#bff/modules/auth/renew-session';
 const MINUTE_MS = 60_000;
 const NO_CUTOFF: SessionCutoff = { exists: true, validAfterSeconds: null };
 const DB_DOWN = new Error('DB에 닿지 않는다');
+const STORE_DOWN = new Error('저장소에 닿지 않는다');
 
-async function setup() {
-  const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: MINUTE_MS, absoluteTtlMs: 2 * MINUTE_MS });
+async function setup({ reuseGraceMs = 0 } = {}) {
+  const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: MINUTE_MS, absoluteTtlMs: 2 * MINUTE_MS, reuseGraceMs });
   const session = await refreshTokens.issue('user-1');
   const reused: Array<{ userId: string; sessionId: string }> = [];
   const renew = (presented: string, getSessionCutoff: (userId: string) => Promise<SessionCutoff>) =>
@@ -76,6 +77,36 @@ describe('renewSession', () => {
     };
     expect(await renew(session.token, readThenRevoked)).toBeNull();
     expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(false);
+    expect(reused).toEqual([]);
+  });
+
+  it('토큰을 바꾼 뒤에는 무효화 시각을 다시 읽지 않는다', async () => {
+    const { session, renew } = await setup();
+    let reads = 0;
+    const failsOnSecondRead = async () => {
+      reads += 1;
+      if (reads > 1) throw DB_DOWN;
+      return NO_CUTOFF;
+    };
+    expect(await renew(session.token, failsOnSecondRead)).toMatchObject({ sessionId: session.sessionId });
+  });
+
+  it('저장소에서 토큰을 찾다 실패하면 토큰을 바꾸지 않아, 같은 토큰으로 다시 갱신할 수 있다', async () => {
+    const { refreshTokens, session, renew } = await setup();
+    const find = spyOn(refreshTokens, 'findUnrotatedUserId').mockRejectedValueOnce(STORE_DOWN);
+    try {
+      await expect(renew(session.token, async () => NO_CUTOFF)).rejects.toBe(STORE_DOWN);
+    } finally {
+      find.mockRestore();
+    }
+    expect(await renew(session.token, async () => NO_CUTOFF)).toMatchObject({ sessionId: session.sessionId });
+  });
+
+  it('유예 안에 다시 온 토큰은 거절하지만 세션은 살려 둔다', async () => {
+    const { refreshTokens, session, renew, reused } = await setup({ reuseGraceMs: MINUTE_MS });
+    await refreshTokens.rotate(session.token);
+    expect(await renew(session.token, async () => NO_CUTOFF)).toBeNull();
+    expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
     expect(reused).toEqual([]);
   });
 });
