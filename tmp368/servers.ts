@@ -21,7 +21,7 @@ export async function signup(page: any) {
   const post = (proc: string, input: object) => page.evaluate(`fetch('${api}/trpc/${proc}',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:'${JSON.stringify(input)}'}).then(r=>r.json())`);
   const s = await post('auth.signup', { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' });
   const p = await post('task.createProject', { name: '프로젝트하나', color: 'blue' });
-  await post('task.createProject', { name: '프로젝트둘', color: 'green' });
+  await post('task.createProject', { name: '프로젝트둘', color: 'mint' });
   console.log('가입', !s.error, '프로젝트', !p.error);
 }
 export { waitFor };

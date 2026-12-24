@@ -5,7 +5,7 @@ const click = async (find: string) => {
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...p, button: 'left', clickCount: 1 }); await Bun.sleep(80); await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...p, button: 'left', clickCount: 1 });
   return p;
 };
-const norm = (h: string) => h.replace(/nonce="[^"]*"/g, 'nonce').replace(/\/assets\/[\w.-]+/g, '/assets/x').replace(/index-[\w-]+\.js/g, 'x').replace(/\b1[78]\d{11}\b/g, 'ts').replace(/localhost:300[03]/g, 'host');
+const norm = (h: string) => h.replace(/csp-nonce" content="[^"]*"/g, 'nonce').replace(/nonce="[^"]*"/g, 'nonce').replace(/\/assets\/[\w.-]+/g, '/assets/x').replace(/index-[\w-]+\.js/g, 'x').replace(/\b1[78]\d{11}\b/g, 'ts').replace(/localhost:300[03]/g, 'host');
 const cookieOf = async () => ((await page.send('Network.getCookies', { urls: [builds.main] })).cookies ?? []).map((c: any) => `${c.name}=${c.value}`).join('; ');
 const ssr = async (path: string, cookie: string) => {
   const get = async (b: 'main' | 'T352') => { const r = await fetch(builds[b] + path, { headers: { cookie }, redirect: 'manual' }); return { status: r.status, html: norm(await r.text()) }; };

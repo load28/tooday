@@ -1,5 +1,5 @@
 import { builds, names, signup, start, waitFor, type Build } from './servers.ts';
-const [target] = process.argv.slice(2) as [string];
+const [target, only, times = '1'] = process.argv.slice(2) as [string, string?, string?];
 const { chrome, page } = await start();
 await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{
   const RP=performance.now.bind(performance),RR=requestAnimationFrame.bind(window),RC=cancelAnimationFrame.bind(window);
@@ -8,7 +8,10 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{
   window.requestAnimationFrame=cb=>{if(!on)return RR(cb);q.set(--id,cb);return id};
   window.cancelAnimationFrame=i=>i<0?q.delete(i):RC(i);
   window.freeze=()=>{on=true;now=100000};
-  window.stepTo=dt=>{now+=dt;const c=[...q.values()];q.clear();for(const f of c)f(now);return q.size};
+  const A=Animation.prototype,ST=Object.getOwnPropertyDescriptor(A,'startTime'),CT=Object.getOwnPropertyDescriptor(A,'currentTime'),PS=Object.getOwnPropertyDescriptor(A,'playState'),fake=new Map;window.KF=[];window.done=0;
+  Object.defineProperty(A,'startTime',{...ST,get(){return fake.has(this)?fake.get(this):ST.get.call(this)},set(v){if(!on||typeof v!=='number')return ST.set.call(this,v);fake.set(this,v);this.pause();CT.set.call(this,now-v);KF.push(JSON.stringify([now-v,this.effect.getKeyframes(),this.effect.getTiming()]))}});
+  Object.defineProperty(A,'playState',{...PS,get(){const p=PS.get.call(this);return fake.has(this)&&p==='paused'?'running':p}});
+  window.stepTo=dt=>{now+=dt;for(const [a,v] of [...fake]){if(PS.get.call(a)==='idle'){fake.delete(a);continue}const t=now-v;if(t>=a.effect.getComputedTiming().endTime){fake.delete(a);a.finish();window.done=1}else CT.set.call(a,t)}const c=[...q.values()];q.clear();for(const f of c)f(now);return q.size};
   window.wallNow=RP;window.realFrame=()=>new Promise(r=>RR(()=>RR(r)));
 })()` });
 const T = {
@@ -22,7 +25,7 @@ const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647
 const mouse = (type: string, px = x, py = y, extra = {}) => page.send('Input.dispatchMouseEvent', { type, x: px, y: py, button: 'left', clickCount: 1, ...extra });
 const key = (type: string, k: string, code: number, text?: string) => page.send('Input.dispatchKeyEvent', { type, key: k, code: k === ' ' ? 'Space' : k, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
 const touch = (type: string, ...pts: [number, number][]) => page.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([a, b], id) => ({ x: a, y: b, id })) });
-const frames = async (n: number, dt?: number) => { const ds = Array.from({ length: n }, () => dt ?? 2 + rnd() * 30); await page.evaluate(`(async()=>{for(const d of ${JSON.stringify(ds)}){stepTo(d);await new Promise(r=>setTimeout(r));window.S.push(window.look())}})()`); };
+const frames = async (n: number, dt?: number) => { const ds = Array.from({ length: n }, () => dt ?? 2 + rnd() * 30); await page.evaluate(`(async()=>{for(const d of ${JSON.stringify(ds)}){stepTo(d);await new Promise(r=>setTimeout(r));if(window.done){window.done=0;await realFrame();stepTo(0)}window.S.push(window.look())}})()`); };
 const D = () => mouse('mousePressed'), U = (px = x, py = y) => mouse('mouseReleased', px, py);
 const out = () => mouse('mouseMoved', 2, 2, { button: 'left', buttons: 1 }), back = () => mouse('mouseMoved', x, y, { button: 'left', buttons: 1 });
 const shot = async (name: string) => { await Bun.sleep(450); await page.evaluate('realFrame().then(()=>1)'); const { data } = await page.send('Page.captureScreenshot', { format: 'png' }); shots.push([name, Bun.hash(data).toString(16)]); const s = await page.evaluate(`(()=>{const c=getComputedStyle(T);return ['transform','backgroundColor','color','opacity','outline','boxShadow','cursor','willChange','filter','touchAction','userSelect','display','width','height'].map(k=>k+'='+c[k]).join(';')+'|fv='+T.matches(':focus-visible')+'|act='+(document.activeElement===T)+'|dis='+T.disabled+'|busy='+T.getAttribute('aria-disabled')+'|anim='+T.getAnimations().filter(a=>a.effect.getKeyframes().some(k=>'transform' in k||'scale' in k||'--press-dim' in k)).length})()`); shots.push([name + ':style', s]); };
@@ -64,21 +67,21 @@ const run = async (b: Build, name: string) => {
   const html = await page.evaluate(`T.outerHTML`);
   if (!isTouch) await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   await Bun.sleep(100);
-  await page.evaluate(`(async()=>{freeze();await realFrame();stepTo(16);S.length=0;return 1})()`);
+  await page.evaluate(`(async()=>{freeze();await realFrame();stepTo(16);S.length=0;EV.length=0;return 1})()`);
   await SC[name]!();
-  const got = await page.evaluate('({S,EV,e:window.__e})');
-  return { html, frames: got.S as string[], events: got.EV as string[], shots, errors: [...got.e, ...(await page.read()).errors] };
+  const got = await page.evaluate('({S,EV,KF,e:window.__e})');
+  return { html, kf: got.KF as string[], frames: got.S as string[], events: got.EV as string[], shots, errors: [...got.e, ...(await page.read()).errors] };
 };
 const uniq = (xs: string[]) => new Set(xs).size;
 let bad = 0;
-for (const name of Object.keys(SC)) {
+for (const name of Object.keys(SC).filter((n) => !only || n.includes(only)).flatMap((n) => Array(+times).fill(n) as string[])) {
   const a = await run('main', name), a2 = await run('main', name), c = await run('T352', name);
-  const cmp = (p: typeof a, q: typeof a) => ({ 프레임: p.frames.filter((f, i) => f !== q.frames[i]).length + Math.abs(p.frames.length - q.frames.length), 사건: JSON.stringify(p.events) === JSON.stringify(q.events), 그림: p.shots.filter((s, i) => s[1] !== q.shots[i]?.[1]).map((s) => s[0]), html: p.html === q.html });
+  const cmp = (p: typeof a, q: typeof a) => ({ 프레임: p.frames.filter((f, i) => f !== q.frames[i]).length + Math.abs(p.frames.length - q.frames.length), 사건: JSON.stringify(p.events) === JSON.stringify(q.events), 키프레임: JSON.stringify(p.kf) === JSON.stringify(q.kf), 그림: p.shots.filter((s, i) => s[1] !== q.shots[i]?.[1]).map((s) => s[0]), html: p.html === q.html });
   const m = cmp(a, a2), t = cmp(a, c);
-  const same = !t.프레임 && t.사건 && !t.그림.length && t.html && !c.errors.length;
+  const same = !t.프레임 && t.사건 && t.키프레임 && !t.그림.length && t.html && !c.errors.length;
   if (!same) bad++;
-  console.log(`## ${target} ${name}: ${same ? '같음' : '다름'} | 프레임 ${a.frames.length}(서로 다른 값 ${uniq(a.frames)}) | main끼리 ${JSON.stringify(m)} | main↔T352 ${JSON.stringify(t)} | click ${c.events.filter((e) => e.startsWith('click')).length} 사건 ${c.events.length} | 오류 ${JSON.stringify([a.errors, c.errors])}`);
-  if (name === '눌렀다 뗌 60Hz') { console.log('  값', a.frames.filter((_, i) => i < 6 || (i > 44 && i < 51)).join(' // ')); console.log('  모양', a.shots.filter((s) => s[0].endsWith('style')).map((s) => s.join(' ')).join('\n      ')); }
+  console.log(`## ${target} ${name}: ${same ? '같음' : '다름'} | 프레임 ${a.frames.length}(서로 다른 값 ${uniq(a.frames)}) | main끼리 ${JSON.stringify(m)} | main↔T352 ${JSON.stringify(t)} | WAAPI ${a.kf.length}/${c.kf.length} | click ${c.events.filter((e) => e.startsWith('click')).length} 사건 ${c.events.length} | 오류 ${JSON.stringify([a.errors, c.errors])}`);
+  if (name === '눌렀다 뗌 60Hz') { console.log('  KF', a.kf.map((k) => k.slice(0, 420)).join('\n     ')); console.log('  값', a.frames.filter((_, i) => i < 6 || (i > 44 && i < 51)).join(' // ')); console.log('  모양', a.shots.filter((s) => s[0].endsWith('style')).map((s) => s.join(' ')).join('\n      ')); }
   if (t.프레임) { const i = a.frames.findIndex((f, i) => f !== c.frames[i]); console.log('  첫 차이', i, a.frames[i], '<>', c.frames[i]); }
   if (!t.사건) console.log('  사건', a.events.join(','), '<>', c.events.join(','));
   for (const g of t.그림) if (g.endsWith('style')) console.log('  ', g, a.shots.find((s) => s[0] === g)![1], '<>', c.shots.find((s) => s[0] === g)?.[1]);
