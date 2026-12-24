@@ -67,7 +67,7 @@ let aDone = 0; void a.exited.then(() => { aDone = performance.now() - killed; })
 if (KILL_AFTER) setTimeout(() => { console.log(`## ${LABEL} SIGKILL 때 열린 연결 ${open}`); a.kill('SIGKILL'); }, KILL_AFTER);
 if (SPREAD > 3000 && !KILL_AFTER) setTimeout(async () => {
   const at = performance.now(); const openNow = open;
-  const r = await fetch('http://127.0.0.1:3102/trpc/task.create', { method: 'POST', headers: { authorization: `Bearer ${tokens[N - 1]}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: 't', date: '2026-12-21', startAt: '09:00', durationMin: 30 }) });
+  const r = await fetch('http://127.0.0.1:3102/trpc/task.createProject', { method: 'POST', headers: { authorization: `Bearer ${tokens[N - 1]}`, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'p', color: 'blue' }) });
   for (let i = 0; i < 100 && signals === 0; i++) await Bun.sleep(10);
   console.log(`## ${LABEL} 나눠 닫는 중(옛 Pod에 열린 ${openNow}개) 새 Pod에서 저장 ${r.status}, 옛 Pod의 SSE가 받은 신호 ${signals} (${Math.round(performance.now() - at)}ms)`);
 }, 1000 + SPREAD / 2);
