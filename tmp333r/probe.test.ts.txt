@@ -1,0 +1,37 @@
+import type { Task, TaskChange } from '@tooday/shared';
+import { expect, it, vi } from 'vitest';
+import { createTaskCacheSession } from '@/entities/task/cache-session';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import type { TaskTransport } from '@/entities/task/ports';
+import { TASK_GC_MS } from '@/entities/task/server-cache';
+
+const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const;
+const sizes = (globalThis as unknown as { heardSizes: Map<string, number>[] });
+sizes.heardSizes = [];
+const total = () => sizes.heardSizes.map((m) => m.size).join(',');
+it('probe', async () => {
+  vi.useFakeTimers();
+  const lines: string[] = [];
+  let seq = 1; let signal: (() => void) | undefined; let pulls = 0;
+  const changes: TaskChange[] = [];
+  const at = (i: number): Task => ({ id: `t${i}`, projectId: null, title: 'x', date: i === 0 ? '2026-09-16' : '2026-08-01', startAt: '09:00', durationMin: 30, status: 'todo', version: 1 });
+  const transport: TaskTransport = {
+    snapshot: async (scope) => ({ tasks: scope.kind === 'range' ? [at(0)] : [], projects: [{ id: 'p1', name: 'a', color: 'blue' }], cursor: seq }),
+    changes: async ({ cursor }) => { pulls++; return { tasks: changes.filter((c) => c.syncSeq > cursor), projects: [], cursor: seq, hasMore: false }; },
+    update: async () => { throw new Error('no'); }, create: async () => { throw new Error('no'); }, remove: async () => { throw new Error('no'); }, createProject: async () => { throw new Error('no'); },
+    subscribe: (cb) => { signal = cb; return () => { signal = undefined; }; }, summaries: async () => ({ projects: [] }), insights: async () => EMPTY_INSIGHTS,
+  };
+  const session = createTaskCacheSession(() => transport, true);
+  const data = session.get('u1');
+  const mark = (what: string) => lines.push(`## ${what}: heard(tasks,projects)=${total()} rows=${data.tasks.size} status=${data.tasks.status} pulls=${pulls}`);
+  const remote = async (n: number) => { for (let i = 0; i < n; i++) changes.push({ ...at(changes.length + 1), syncSeq: ++seq, deleted: false }); signal?.(); await vi.advanceTimersByTimeAsync(100); };
+  await data.preload(week); const task = data.taskView(week).subscribeChanges(() => {}); const projects = data.projectView().subscribeChanges(() => {});
+  mark('open'); await remote(100); mark('100 out-of-range changes elsewhere'); await vi.advanceTimersByTimeAsync(TASK_GC_MS * 6); mark('30 min on screen');
+  task.unsubscribe(); await vi.advanceTimersByTimeAsync(TASK_GC_MS + 1000); mark('left task screen, 5 min'); await vi.advanceTimersByTimeAsync(TASK_GC_MS); mark('left task screen, 10 min');
+  await remote(50); mark('50 changes while on project screen');
+  await data.preload(week); const again = data.taskView(week).subscribeChanges(() => {}); await remote(10); mark('back, 10 changes');
+  const other = session.get('u2'); await vi.advanceTimersByTimeAsync(100); lines.push(`## account switch: heard=${total()} other=${other.userId}`);
+  await other.preload(week); lines.push(`## other opened: heard=${total()}`); await session.clear(); await vi.advanceTimersByTimeAsync(100); lines.push(`## logout: heard=${total()}`);
+  again.unsubscribe(); projects.unsubscribe();
+  console.log(lines.join('\n')); expect(lines.length).toBeGreaterThan(0);
+});
