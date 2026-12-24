@@ -16,6 +16,7 @@ import * as v from 'valibot';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { styles } from '@/features/tasks/new-task-screen.styles';
 import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
+import { useStayedHere } from '@/features/tasks/stayed-here';
 import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
 import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
@@ -55,6 +56,7 @@ type NewTaskScreenProps = {
 export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps) {
   const navigate = useNavigate();
   const router = useRouter();
+  const stayedHere = useStayedHere();
   const taskQueries = useTaskServerQueries();
   const createTask = useTaskAction('createTask');
   const submitOnce = useSubmitOnce(APP_ERROR_CODES.TASK_NOT_FOUND);
@@ -88,13 +90,14 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
       onSubmitAsync: async ({ value }) => {
         try {
           await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
-          await navigate({ to: '/today' });
+          if (await stayedHere()) await navigate({ to: '/today' });
         } catch (error) {
           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
           return formError(t.common.error.unexpected);
         }
       },
     },
+    onSubmit: ({ formApi }) => formApi.reset(),
   });
 
   const projectId = useSelector(form.store, (state) => state.values.projectId) ?? null;
