@@ -6,6 +6,7 @@ import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { domainErrorMessage } from '#bff/platform/errors';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
@@ -167,7 +168,10 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     breakSessionStore();
     const invalid = { Authorization: 'Bearer invalid' };
     expect((await get(CURRENT_USER, {})).status).toBe(200);
-    for (const path of [CURRENT_USER, CHANGES, SYNC_EVENTS_PATH]) expect((await get(path, invalid)).status).toBe(401);
+    for (const path of [CURRENT_USER, CHANGES]) expect((await get(path, invalid)).status).toBe(401);
+    const rejected = await get(SYNC_EVENTS_PATH, invalid);
+    expect(rejected.status).toBe(401);
+    expect((await rejected.json()).error).toEqual({ code: 'UNAUTHENTICATED', message: domainErrorMessage('UNAUTHENTICATED') });
   });
 
   it('세션 확인이 필요 없는 로그인·갱신·로그아웃·공개 조회는 그대로 된다', async () => {
