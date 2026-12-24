@@ -447,7 +447,7 @@ index 167e495..30ee88b 100644
 +export { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory/tombstones';
 diff --git a/apps/bff/src/modules/task/adapters/memory/create-row.ts b/apps/bff/src/modules/task/adapters/memory/create-row.ts
 new file mode 100644
-index 0000000..a23271f
+index 0000000..9e49f15
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/memory/create-row.ts
 @@ -0,0 +1,44 @@
@@ -472,7 +472,7 @@ index 0000000..a23271f
 +  id: string | undefined;
 +  quota: number;
 +  notFound: NotFoundCode;
-+  toRow(columns: RowColumns): NoInfer<Row>;
++  toRow(columns: RowColumns): Row;
 +}
 +
 +export function createRow<Row extends RowColumns>(
@@ -749,7 +749,7 @@ index 0000000..d036e02
 +}
 diff --git a/apps/bff/src/modules/task/adapters/memory/tasks.ts b/apps/bff/src/modules/task/adapters/memory/tasks.ts
 new file mode 100644
-index 0000000..e1b0843
+index 0000000..dc442ac
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/memory/tasks.ts
 @@ -0,0 +1,130 @@
@@ -864,7 +864,7 @@ index 0000000..e1b0843
 +      id,
 +      quota: this.quota,
 +      notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND,
-+      toRow: (columns) => ({ ...columns, projectId, title, date, startAt, durationMin, status: 'todo', version: 1 }),
++      toRow: (columns): TaskRow => ({ ...columns, projectId, title, date, startAt, durationMin, status: 'todo', version: 1 }),
 +    });
 +    return toTask(row);
 +  }
