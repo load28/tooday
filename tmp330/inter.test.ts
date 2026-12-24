@@ -92,6 +92,7 @@ async function run({ order, event, second, end1, end2 }: Case) {
   const show = (s: typeof week | typeof board) => { const sub = data.taskView(s).subscribeChanges(() => look(s, true)); open.set(nameOf(s), () => sub.unsubscribe()); look(s, false); };
   await data.preload(week); show(week); await flush();
   if (process.env.NOSAVE) { order = order.filter((t) => !['첫 답', '둘째', '둘째 답'].includes(t)); }
+  if (process.env.NOSECOND) order = order.filter((t) => t !== '둘째' && t !== '둘째 답');
   const p1 = process.env.NOSAVE ? Promise.resolve('실패') : act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done' })); firstBusy = !process.env.NOSAVE; await flush();
   gateDelta = true;
   let p2: Promise<string> | undefined; const others: Promise<unknown>[] = []; let opened = ''; let resyncing = false;
@@ -151,11 +152,13 @@ it('섞은 순서', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   const [k, n] = (process.env.SHARD ?? '0/1').split('/').map(Number) as [number, number];
   const total: Record<string, number> = { n: 0 }; const ex: string[] = []; const per = new Map<string, number>(); let i = 0; const from = performance.now();
-  for (const event of EVENTS) for (const order of orders()) for (const second of ['t1', 't2'] as const) for (const end1 of ['성공', '실패', '저장됐지만 답을 잃음'] as const) for (const end2 of ['성공', '실패'] as const) {
+  for (const event of EVENTS) for (const order of orders()) { if (process.env.ONLYEV && event !== process.env.ONLYEV) { i += 12; continue; } for (const second of ['t1', 't2'] as const) for (const end1 of ['성공', '실패', '저장됐지만 답을 잃음'] as const) for (const end2 of ['성공', '실패'] as const) {
     if (process.env.NOSAVE && (second !== 't1' || end1 !== '실패' || end2 !== '실패' || order.slice(-3).join() !== '둘째,둘째 답,첫 답')) { i++; continue; }
+    if (process.env.NOSECOND && (event !== 't1 옮김' || second !== 't1' || end2 !== '실패' || order.slice(-2).join() !== '둘째,둘째 답')) { i++; continue; }
     if (i++ % n !== k) continue; if (process.env.THIN && (i * 7919) % Number(process.env.THIN) >= n) continue;
     const r = await run({ order, event, second, end1, end2 }); total.n = (total.n ?? 0) + 1;
     for (const [what, list] of Object.entries(r)) if (list.length) { total[what] = (total[what] ?? 0) + 1; appendFileSync(process.env.LIST ?? '/tmp/list', `${what}\t${i - 1}\t${event}\t${order.join('>')}\t${second}\t${end1}/${end2}\t${list.slice(0, 3).join(' ; ')}\n`); const key = `${what} ${event}`; per.set(key, (per.get(key) ?? 0) + 1); if ((per.get(key) ?? 0) <= 1 && ex.length < 25) ex.push(`${what} | ${event} | ${order.join('>')} | 둘째 ${second} | ${end1}/${end2} | ${list.slice(0, 2).join(' ; ')}`.slice(0, 600)); }
+  }
   }
   out(`${JSON.stringify(total)} ${from}`); out(JSON.stringify(Object.fromEntries(per))); for (const e of ex) out(e);
 }, 1_200_000);

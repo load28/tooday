@@ -112,7 +112,7 @@ async function world(seed: number, trace?: (l: string) => void) {
     await run(pick([0, 25, 100, 400, 1500, 6000]));
     const asked = Date.now(); void asked;
   }
-  failing = false; log = '마무리'; await run(1000); await vi.advanceTimersByTimeAsync(95_000); all('끝');
+  failing = false; log = '마무리'; await run(1000); await vi.advanceTimersByTimeAsync(Number(process.env.TAIL ?? 95_000)); all('끝');
   if ([...busy.values()].some((n) => n > 0)) bad.end.push('안 끝난 저장');
   await Promise.race([data.pull().catch(() => bad.end.push('당기기 실패')), vi.advanceTimersByTimeAsync(20_000)]);
   for (const v of VIEWS) { openView(v); }
@@ -129,9 +129,11 @@ async function world(seed: number, trace?: (l: string) => void) {
 it('긴 무작위', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   const start = real(), budget = BigInt(process.env.BUDGET ?? '60') * 1_000_000_000n; const kinds: Record<string, number> = {}; const total: Record<string, number> = {}; let n = 0, stuck = 0, most = 0; const ex: string[] = [];
-  for (let seed = Number(process.env.FROM ?? 0) + 1; real() - start < budget; seed++) {
+  const only = process.env.SEEDS?.split(',').map(Number);
+  for (let i = 0, seed = 0; only ? i < only.length : real() - start < budget; i++) {
+    seed = only ? (only[i] as number) : Number(process.env.FROM ?? 0) + 1 + i;
     const { bad, stuck: k, asksMost } = await world(seed); n++; stuck += k; most = Math.max(most, asksMost);
-    for (const [what, list] of Object.entries(bad)) if (list.length) { total[what] = (total[what] ?? 0) + 1; const kind = `${what} ${/^(\[.*\]) /.exec(list[0] ?? '')?.[1]?.split(' ')[0] ?? ''}`; kinds[kind] = (kinds[kind] ?? 0) + 1; if ((kinds[kind] ?? 0) <= 1) ex.push(`${what} seed ${seed}: ${list.slice(0, 2).join(' ; ')}`.slice(0, 500)); }
+    for (const [what, list] of Object.entries(bad)) if (list.length) { total[what] = (total[what] ?? 0) + 1; const kind = `${what} ${/^(\[.*\]) /.exec(list[0] ?? '')?.[1]?.split(' ')[0] ?? ''}`; kinds[kind] = (kinds[kind] ?? 0) + 1; if (only || (kinds[kind] ?? 0) <= 1) ex.push(`${what} seed ${seed}: ${list.slice(0, 2).join(' ; ')}`.slice(0, 500)); }
   }
   out(`순서 ${n}, 멈춘 저장 ${stuck}, 같은 범위 함께 ${most}, 어긋남 ${JSON.stringify(total)} ${JSON.stringify(kinds)}`); for (const e of ex) out(e);
 }, 900_000);

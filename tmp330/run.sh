@@ -14,6 +14,9 @@ rand) for a in new main; do [ $a = main ] && old; cp tmp330/rand.test.ts $T/tmp3
 mut) python3 tmp330/mutants.py $2 $3 ;;
 chrome) [ $2 = main ] && old; (cd apps/web && NODE_ENV=production bun run build 2>&1 | tail -2); if [ $3 = same ]; then H="localhost localhost"; else H="app.tooday.test api.tooday.test"; fi; sed -i 's/timeoutMs = 20_000/timeoutMs = 60_000/' scripts/chrome.ts; timeout 400 bun --no-install tmp330/chrome.ts $2 $H del ;;
 dist) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db/dist; grep -rlE 'isCommittingSyncTransactions' . | head; for f in $(grep -rlE 'isCommittingSyncTransactions' . --include=*.js --include=*.cjs | head -2); do grep -nE -A3 'isCommittingSyncTransactions = false' $f | cut -c1-300; grep -nE 'emit\((`|.)truncate' $f | cut -c1-300; done ;;
+seeds) [ $2 = main ] && old; cp tmp330/rand.test.ts $T/tmp330.test.ts; (cd apps/web; TAIL=400000 SEEDS=$3 OUT=/tmp/o timeout 300 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l 2>&1); cut -c1-420 /tmp/o; grep -E 'Tests ' /tmp/l ;;
+nosecond) S=1; for a in new main; do git checkout -q HEAD -- $T; [ $a = main ] && old; cp tmp330/inter.test.ts $T/tmp330.test.ts; rm -f /tmp/$a.t /tmp/one.t; for e in all one; do rm -f /tmp/$e.list; done
+ (cd apps/web; LIST=/tmp/$a.full THIN= ONLYEV='t1 옮김' OUT=/tmp/w1 timeout 500 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l1 2>&1); head -1 /tmp/w1; [ $a = main ] && (cd apps/web; NOSECOND=1 LIST=/tmp/main.one OUT=/tmp/w2 timeout 300 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l2 2>&1) && head -1 /tmp/w2; done; python3 tmp330/cmp2.py ;;
 mutmain) old; git show FETCH_HEAD:$T/server-cache.test.ts > $T/server-cache.test.ts; git show FETCH_HEAD:$T/synced-rows.test.ts > $T/synced-rows.test.ts; python3 tmp330/mutants.py 0/1 main ;;
 esac
 exit 0
