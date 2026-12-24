@@ -1,0 +1,275 @@
+diff --git a/apps/bff/src/modules/auth/adapters/adapters.test.ts b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+index ec2907c..935bee9 100644
+--- a/apps/bff/src/modules/auth/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+@@ -333,6 +333,29 @@ for (const { name, make } of IMPLEMENTATIONS) {
+       expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
+     });
+ 
++    it('isSessionLive: 마지막에 준 토큰이 idle로 만료되면 dead, 그 전에 갱신했으면 live (T319)', async () => {
++      const { users, refreshTokens } = await make(LONG);
++      const user = await users.create(INPUT);
++      const start = Date.now();
++      const at = (ms: number) => setSystemTime(new Date(start + ms));
++      try {
++        at(0);
++        const [left, used] = [await refreshTokens.issue(user.id), await refreshTokens.issue(user.id)];
++        at(50_000);
++        await refreshTokens.rotate(used.token);
++        at(LONG.idleTtlMs - 1);
++        expect(await refreshTokens.isSessionLive(left.sessionId)).toBe(true);
++        at(LONG.idleTtlMs);
++        expect(await refreshTokens.isSessionLive(left.sessionId)).toBe(false);
++        at(110_000 - 1);
++        expect(await refreshTokens.isSessionLive(used.sessionId)).toBe(true);
++        at(110_000);
++        expect(await refreshTokens.isSessionLive(used.sessionId)).toBe(false);
++      } finally {
++        setSystemTime();
++      }
++    });
++
+     it('발급한 토큰은 발급 시각부터 idle·absolute 만료를 센다', async () => {
+       const { users, refreshTokens } = await make(LONG);
+       const user = await users.create(INPUT);
+diff --git a/apps/bff/src/modules/auth/adapters/memory.ts b/apps/bff/src/modules/auth/adapters/memory.ts
+index 4098a2e..d4adbad 100644
+--- a/apps/bff/src/modules/auth/adapters/memory.ts
++++ b/apps/bff/src/modules/auth/adapters/memory.ts
+@@ -237,7 +237,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
+   async isSessionLive(sessionId: string): Promise<boolean> {
+     const now = Date.now();
+     for (const record of this.tokens.values()) {
+-      if (record.sessionId === sessionId && record.absoluteExpiresAt > now) return true;
++      if (record.sessionId === sessionId && record.supersededAt === null && !isRefreshTokenExpired(record, now)) return true;
+     }
+     return false;
+   }
+diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
+index ee18713..65c7270 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.test.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
+@@ -399,8 +399,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+     expect(keys).toHaveLength(6);
+     for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
+     expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
+-    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
+-    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
++    expect(await redis.pttl(`session:${brief.sessionId}`)).toBeLessThanOrEqual(2_000);
++    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(50_000);
++    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(50_000);
+   });
+ 
+   it('짧은 세션 뒤에 긴 세션이 생기면 목록의 만료도 긴 쪽으로 늘어난다 (T314)', async () => {
+@@ -408,7 +409,63 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+     expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeLessThanOrEqual(5_000);
+ 
+     await make(LONG).issue(USER_ID);
+-    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
++    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(50_000);
++  });
++
++  describe('세션은 마지막 토큰과 함께 끝나고, 끝난 토큰을 붙잡지 않는다 (T319)', () => {
++    const hashesOf = async (sessionId: string) => (await redis.smembers(`session:${sessionId}`)).sort();
++    const endedHashes = (count: number) => Array.from({ length: count }, () => hashRefreshToken(crypto.randomUUID()));
++    async function rotated(store: RedisRefreshTokenStore, token: string) {
++      const next = await store.rotate(token);
++      if (!next) throw new Error('회전이 실패했다');
++      return next;
++    }
++
++    it('세션의 만료는 언제나 마지막에 준 토큰의 만료다. 옛 배포가 절대 만료로 써 둔 세션도 갱신하면 맞춰진다', async () => {
++      const store = make(LONG);
++      const issued = await store.issue(USER_ID);
++      expect(await redis.pttl(`session:${issued.sessionId}`)).toBeLessThanOrEqual(LONG.idleTtlMs);
++
++      await redis.pexpire(`session:${issued.sessionId}`, LONG.absoluteTtlMs);
++      const { sessionId } = await rotated(store, issued.token);
++      const left = await redis.pttl(`session:${sessionId}`);
++      expect(left).toBeGreaterThan(50_000);
++      expect(left).toBeLessThanOrEqual(LONG.idleTtlMs);
++    });
++
++    it('갱신하지 않은 세션은 토큰이 끝날 때 함께 끝나고, 갱신한 세션은 이어진다', async () => {
++      const store = make({ idleTtlMs: 400, absoluteTtlMs: 60_000 });
++      const [left, used] = [await store.issue(USER_ID), await store.issue(USER_ID)];
++      await Bun.sleep(250);
++      await rotated(store, used.token);
++      await Bun.sleep(250);
++      expect(await store.isSessionLive(left.sessionId)).toBe(false);
++      expect(await store.isSessionLive(used.sessionId)).toBe(true);
++    });
++
++    it('갱신 한 번이 확인하는 해시는 100개까지고, 쌓인 끝난 토큰은 갱신마다 줄어 없어진다', async () => {
++      const store = make(LONG);
++      const first = await store.issue(USER_ID);
++      await redis.sadd(`session:${first.sessionId}`, ...endedHashes(250));
++      const live = [first, await rotated(store, first.token)];
++      expect(await hashesOf(first.sessionId)).toHaveLength(152);
++
++      for (let i = 0; i < 4; i += 1) live.push(await rotated(store, live.at(-1)?.token ?? ''));
++      expect(await hashesOf(first.sessionId)).toEqual(live.map(({ token }) => hashRefreshToken(token)).sort());
++    });
++
++    it('회전된 토큰도 만료되기 전에는 남아, 다시 오면 세션의 모든 토큰이 폐기된다', async () => {
++      const store = make(LONG);
++      const stolen = await store.issue(USER_ID);
++      await redis.sadd(`session:${stolen.sessionId}`, ...endedHashes(50));
++      let current = stolen;
++      for (let i = 0; i < 3; i += 1) current = await rotated(store, current.token);
++
++      const reused: unknown[] = [];
++      expect(await store.rotate(stolen.token, { onReuseDetected: (session) => reused.push(session) })).toBeNull();
++      expect(reused).toEqual([{ userId: USER_ID, sessionId: stolen.sessionId }]);
++      expect(await redis.keys('*')).toEqual([]);
++    });
+   });
+ 
+   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
+diff --git a/apps/bff/src/modules/auth/adapters/redis.ts b/apps/bff/src/modules/auth/adapters/redis.ts
+index c13fc6f..252a512 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.ts
+@@ -41,24 +41,27 @@ end
+ `;
+ 
+ const ADD_TOKEN_LUA = `
++local function dropEnded(setKey, memberPrefix, checkCount)
++  for _, member in ipairs(redis.call('SRANDMEMBER', setKey, checkCount)) do
++    if redis.call('EXISTS', memberPrefix .. member) == 0 then redis.call('SREM', setKey, member) end
++  end
++end
+ local function addToken(t)
+   redis.call('SET', t.key, t.value, 'PX', t.px)
+   redis.call('SADD', t.sessKey, t.hash)
+-  redis.call('PEXPIRE', t.sessKey, t.absolutePx)
++  redis.call('PEXPIRE', t.sessKey, t.px)
+   redis.call('SADD', t.userKey, t.sessionId)
+-  if redis.call('PTTL', t.userKey) < t.absolutePx then redis.call('PEXPIRE', t.userKey, t.absolutePx) end
++  if redis.call('PTTL', t.userKey) < t.px then redis.call('PEXPIRE', t.userKey, t.px) end
+ end
+ `;
+ 
+ const ISSUE_SCRIPT = redisScript(`${ADD_TOKEN_LUA}
+ local tokenKey, sessKey, userKey = unpack(KEYS)
+-local value, px, hash, sessionId, absolutePx, sessionPrefix, checkCount = unpack(ARGV)
+-for _, id in ipairs(redis.call('SRANDMEMBER', userKey, checkCount)) do
+-  if redis.call('EXISTS', sessionPrefix .. id) == 0 then redis.call('SREM', userKey, id) end
+-end
++local value, px, hash, sessionId, sessionPrefix, checkCount = unpack(ARGV)
++dropEnded(userKey, sessionPrefix, checkCount)
+ addToken({
+-  key = tokenKey, hash = hash, value = value, px = px,
+-  sessKey = sessKey, sessionId = sessionId, userKey = userKey, absolutePx = tonumber(absolutePx),
++  key = tokenKey, hash = hash, value = value, px = tonumber(px),
++  sessKey = sessKey, sessionId = sessionId, userKey = userKey,
+ })
+ return 1
+ `);
+@@ -112,9 +115,10 @@ redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
+ local px = math.min(tonumber(ARGV[4]), absolute - now)
+ if px < 1 then px = 1 end
+ local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
++dropEnded(sessKey, ARGV[8], ARGV[11])
+ addToken({
+   key = ARGV[5], hash = ARGV[6], value = nextValue, px = px,
+-  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey, absolutePx = absolute - now,
++  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey,
+ })
+ return { 'rotated', raw, tostring(px) }
+ `);
+@@ -123,7 +127,7 @@ const TOKEN_PREFIX = 'refresh:';
+ const SESSION_PREFIX = 'session:';
+ /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
+ const USER_SESSIONS_PREFIX = 'user-sessions:';
+-const SESSIONS_CHECKED_PER_ISSUE = 100;
++const ENDED_CHECK_COUNT = 100;
+ 
+ /**
+  * RefreshTokenStore의 Redis 어댑터.
+@@ -187,9 +191,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+         String(Math.max(1, expiresAt - now)),
+         hash,
+         sessionId,
+-        String(Math.max(1, absoluteExpiresAt - now)),
+         SESSION_PREFIX,
+-        String(SESSIONS_CHECKED_PER_ISSUE),
++        String(ENDED_CHECK_COUNT),
+       ],
+     );
+     return issued;
+@@ -222,6 +225,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+         TOKEN_PREFIX,
+         refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
+         next.seed ?? '',
++        String(ENDED_CHECK_COUNT),
+       ],
+     );
+     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
+@@ -267,7 +271,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+   }
+ 
+   async isSessionLive(sessionId: string): Promise<boolean> {
+-    // 세션 SET은 TTL=absolute라 폐기(del) 또는 absolute 만료 시 사라진다 → EXISTS 한 번으로 판정.
++    // 세션 SET의 TTL은 마지막에 준 토큰과 같아, 폐기(del)되거나 그 토큰이 만료되면 사라진다 → EXISTS 한 번으로 판정.
+     return this.redis.exists(this.sessionKey(sessionId));
+   }
+ 
+diff --git a/apps/bff/src/modules/auth/adapters/sql.test.ts b/apps/bff/src/modules/auth/adapters/sql.test.ts
+index 3c4c851..f4cf8bc 100644
+--- a/apps/bff/src/modules/auth/adapters/sql.test.ts
++++ b/apps/bff/src/modules/auth/adapters/sql.test.ts
+@@ -16,6 +16,18 @@ import { newId } from '#bff/platform/ids';
+ const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+ 
+ describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
++  it('idle 수명을 줄여 배포한 뒤 갱신했으면, 더 늦게 만료되는 옛 토큰이 남아 있어도 마지막 토큰과 함께 끝난다 (T319)', async () => {
++    const db = await testDatabase();
++    const user = await new SqlUserStore(db).create({ email: 'idle@tooday.app', password: 'pw', name: '수명', requestId: null });
++    const before = new SqlRefreshTokenStore({ db, ...LONG });
++    const after = new SqlRefreshTokenStore({ db, ...LONG, idleTtlMs: 50 });
++    const issued = await before.issue(user.id);
++    await after.rotate(issued.token);
++    expect(await after.isSessionLive(issued.sessionId)).toBe(true);
++    await Bun.sleep(80);
++    expect(await after.isSessionLive(issued.sessionId)).toBe(false);
++  });
++
+   it('회전이 새 토큰을 쓰는 도중에 전체 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {
+     const db = await testDatabase();
+     const users = new SqlUserStore(db);
+diff --git a/apps/bff/src/modules/auth/adapters/sql.ts b/apps/bff/src/modules/auth/adapters/sql.ts
+index 4db9263..3184620 100644
+--- a/apps/bff/src/modules/auth/adapters/sql.ts
++++ b/apps/bff/src/modules/auth/adapters/sql.ts
+@@ -305,12 +305,13 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
+   }
+ 
+   async isSessionLive(sessionId: string): Promise<boolean> {
+-    // 세션은 자기 리프레시 토큰으로 존재한다 — 폐기되면 행이 사라지고, absolute면 만료된다.
++    // 세션은 자기 리프레시 토큰으로 존재한다 — 폐기되면 행이 사라지고, 아직 회전되지 않은 마지막 토큰과 함께 만료된다.
+     const row = await this.db
+       .selectFrom('refresh_tokens')
+       .select('token_hash')
+       .where('session_id', '=', sessionId)
+-      .where('absolute_expires_at', '>', new Date())
++      .where('superseded_at', 'is', null)
++      .where('expires_at', '>', new Date())
+       .executeTakeFirst();
+     return row !== undefined;
+   }
+diff --git a/apps/bff/src/modules/auth/ports.ts b/apps/bff/src/modules/auth/ports.ts
+index f4bb18b..f97a507 100644
+--- a/apps/bff/src/modules/auth/ports.ts
++++ b/apps/bff/src/modules/auth/ports.ts
+@@ -126,8 +126,8 @@ export interface RefreshTokenStore {
+   revokeAll(): Promise<void>;
+   /**
+    * 세션 라이브니스 체크 — 사용자를 확인하는 요청마다 액세스 JWT 검증 뒤 `sid`로 호출한다.
+-   * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)
+-   * 됐거나 absolute 만료면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
++   * 세션은 자기 리프레시 토큰으로 존재한다: 아직 회전되지 않은 마지막 토큰이 살아있으면 true, 폐기(로그아웃/재사용 탐지)
++   * 됐거나 그 토큰이 만료(idle/absolute)됐으면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
+    */
+   isSessionLive(sessionId: string): Promise<boolean>;
+   /** 만료(idle/absolute) 토큰 청소 배치 — 최대 limit개를 지우고 지운 행 수를 반환한다 */
