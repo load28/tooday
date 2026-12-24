@@ -5,6 +5,7 @@ import {
   DEFAULT_PG_MAX_LIFETIME_SECONDS,
   type PgTimeoutsConfig,
 } from '#bff/platform/config/database';
+import { READINESS_CONNECTIONS } from '#bff/platform/db/app-login-accounts';
 import { leasingPool } from '#bff/platform/db/pool-lease';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import type { Logger } from '#bff/platform/logging';
@@ -87,6 +88,26 @@ export function createPostgresDatabase(options: {
   });
   return Object.assign(db, {
     userWriteTurns: createUserTurns({ concurrency: 1, maxWaitMs: options.timeouts.statementTimeoutMs }),
+  });
+}
+
+export function createPostgresReadinessDatabase({
+  url,
+  answerWithinMs,
+  logger,
+}: {
+  url: string;
+  answerWithinMs: number;
+  logger: Logger;
+}): Kysely<DatabaseSchema> {
+  const timeouts = {
+    statementTimeoutMs: answerWithinMs,
+    idleInTransactionTimeoutMs: answerWithinMs,
+    connectTimeoutMs: answerWithinMs,
+  };
+  return databaseFromPool(buildPoolConfig({ url, poolSize: READINESS_CONNECTIONS, timeouts }), {
+    logger,
+    responseTimeoutMs: answerWithinMs,
   });
 }
 

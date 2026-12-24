@@ -2,10 +2,16 @@ import { beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import net from 'node:net';
 import { type Kysely, sql } from 'kysely';
 import { loadConfig } from '#bff/platform/config';
+import { READINESS_CONNECTIONS } from '#bff/platform/db/app-login-accounts';
 import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
 import { MIGRATION_LOCK_NAME, pendingMigrations } from '#bff/platform/db/migrate';
 import { DatabaseResponseTimeoutError } from '#bff/platform/db/pool-lease';
-import { buildPoolConfig, createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import {
+  buildPoolConfig,
+  createPostgresDatabase,
+  createPostgresMigrationDatabase,
+  createPostgresReadinessDatabase,
+} from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, pgTestUrl, testDatabase } from '#bff/platform/db/testing';
 import { rejectionOf, silentLogger } from '#bff/platform/testing';
@@ -509,6 +515,46 @@ describe('응답하지 않거나 세션이 끝난 연결 (T182, PostgreSQL)', ()
       await migration.destroy();
     }
   }, 10_000);
+});
+
+describe('createPostgresReadinessDatabase (T335, PostgreSQL)', () => {
+  beforeAll(() => testDatabase().then(() => {}));
+
+  it('점검이 겹쳐도 연결은 연결 예산이 세는 만큼만 연다', async () => {
+    const db = createPostgresReadinessDatabase({ url: pgAppTestUrl, answerWithinMs: 2_000, logger: silentLogger });
+    try {
+      const pids = await Promise.all(Array.from({ length: 5 }, () => backendPid(db)));
+      expect(new Set(pids).size).toBe(READINESS_CONNECTIONS);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  it('문장의 상한은 점검이 기다리는 시간이다', async () => {
+    const db = createPostgresReadinessDatabase({ url: pgAppTestUrl, answerWithinMs: 300, logger: silentLogger });
+    try {
+      const { rows } = await sql<{ statement_timeout: string }>`show statement_timeout`.execute(db);
+      expect(rows).toEqual([{ statement_timeout: '300ms' }]);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  it('붙었는데 서버가 인사하지 않아도 점검이 기다리는 시간 뒤에 자리를 비운다', async () => {
+    const silentServer = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+    const db = createPostgresReadinessDatabase({
+      url: `postgres://nobody@127.0.0.1:${silentServer.port}/nowhere`,
+      answerWithinMs: 100,
+      logger: silentLogger,
+    });
+    try {
+      const attempt = rejectionOf(sql`select 1`.execute(db)).then(() => 'gave up');
+      expect(await Promise.race([attempt, Bun.sleep(2_000).then(() => 'still waiting')])).toBe('gave up');
+    } finally {
+      silentServer.stop(true);
+      await db.destroy();
+    }
+  });
 });
 
 describe('pendingMigrations (T057)', () => {

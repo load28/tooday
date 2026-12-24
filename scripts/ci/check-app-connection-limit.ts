@@ -1,4 +1,4 @@
-import { APP_LOGIN_CONNECTION_LIMIT } from '../../apps/bff/src/platform/db/app-login-accounts.ts';
+import { APP_LOGIN_CONNECTION_LIMIT, READINESS_CONNECTIONS } from '../../apps/bff/src/platform/db/app-login-accounts.ts';
 import { type Fields, fields, metadataOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 
 const workloadName = 'bff';
@@ -39,8 +39,8 @@ try {
   const maxSurge = positiveInteger(rollingUpdate?.maxSurge, 'maxSurge');
   const poolSize = positiveInteger(fields(config.data)?.[poolSizeKey], poolSizeKey);
 
-  const needed = (maxReplicas + maxSurge) * poolSize;
-  const sum = `(maxReplicas ${maxReplicas} + maxSurge ${maxSurge}) × ${poolSizeKey} ${poolSize} = ${needed}`;
+  const needed = (maxReplicas + maxSurge) * (poolSize + READINESS_CONNECTIONS);
+  const sum = `(maxReplicas ${maxReplicas} + maxSurge ${maxSurge}) × (${poolSizeKey} ${poolSize} + 준비 점검 ${READINESS_CONNECTIONS}) = ${needed}`;
   if (needed > APP_LOGIN_CONNECTION_LIMIT) {
     throw new Error(`앱이 쓸 연결이 계정의 연결 한도(${APP_LOGIN_CONNECTION_LIMIT})를 넘는다: ${sum}`);
   }
