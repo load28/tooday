@@ -55,9 +55,9 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff ends || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff ends || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide diff ends || true
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide diff ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
   nobf-diff:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -79,10 +79,10 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff nobf || true
-          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff nobf || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff heads || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff heads || true
+          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff nobf || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff nobf || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff heads || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff heads || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
   early-diff:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -104,11 +104,11 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff early || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff early || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff cost || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff cost || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide diff cost || true
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff early || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff early || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main diff cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr diff cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide diff cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
   ends-same:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -130,9 +130,9 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same ends || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same ends || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide same ends || true
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide same ends || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
   nobf-same:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -154,10 +154,10 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same nobf || true
-          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same nobf || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same heads || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same heads || true
+          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same nobf || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          EXTRA_CHROME=--disable-features=BackForwardCache PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same nobf || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same heads || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same heads || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
   early-same:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -179,73 +179,8 @@ jobs:
           google-chrome --version
       - if: always()
         run: |
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same early || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same early || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same cost || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same cost || true
-          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide same cost || true
-  mut0:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    services: *backends
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - if: always()
-        run: |
-          python3 tmp344/mut.py skip-settings; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [skip-settings] /'
-          git checkout -q -- apps
-          python3 tmp344/mut.py skip-projects; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [skip-projects] /'
-          git checkout -q -- apps
-          python3 tmp344/mut.py skip-login; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [skip-login] /'
-          git checkout -q -- apps
-  mut3:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    services: *backends
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - if: always()
-        run: |
-          python3 tmp344/mut.py skip-knows-user; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [skip-knows-user] /'
-          git checkout -q -- apps
-          python3 tmp344/mut.py skip-no-cookie; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [skip-no-cookie] /'
-          git checkout -q -- apps
-          python3 tmp344/mut.py private-max-age-0; git diff --stat -- apps; (timeout 420 bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | sort -u | sed 's/^/## [private-max-age-0] /'
-          git checkout -q -- apps
-  repeat:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    services: *backends
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - if: always()
-        run: |
-          for i in 1 2 3 4 5 6; do (while :; do :; done) & done
-          for i in $(seq 1 14); do (bun test ./scripts/signed-in-screens.test.ts 2>&1 || true) | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail)|^Ran' | sed "s/^/## [repeat $i] /"; done
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same early || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same early || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts main same cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts pr same cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)
+          PATH=$PWD/tmp344/bin:$PATH timeout 500 bun --no-install tmp344/measure.ts hide same cost || (pkill -9 -f src/index.ts; pkill -9 -f server/index.mjs; pkill -9 chrome; true)

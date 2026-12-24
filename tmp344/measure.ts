@@ -22,10 +22,11 @@ Bun.serve({ port: 3000, idleTimeout: 255, async fetch(req) {
   const u = new URL(req.url); if (req.headers.get('sec-fetch-dest') === 'document') docs.push(u.pathname);
   return pass(req, 3010);
 } });
+for (const p of [3010, 3012]) if (await fetch(`http://localhost:${p}/`).then(() => true, () => false)) throw new Error(`포트 ${p}에 앞 서버가 남아 있다`);
 const env = { PATH: process.env.PATH };
 const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { ...env, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_SIGNUP_IP: '100000', BFF_RATE_LIMIT_LOGIN_IP: '100000' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3012/ready'); if (!r.ok) throw new Error('x'); });
-Bun.spawn(['node', `${arm === 'hide' ? '.output-main' : `.output-${arm}`}/server/index.mjs`], { cwd: join(repo, 'apps/web'), env: { ...env, PORT: '3010', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3012' }, stdout: 'ignore', stderr: 'ignore' });
+const site = Bun.spawn(['node', `${arm === 'hide' ? '.output-main' : `.output-${arm}`}/server/index.mjs`], { cwd: join(repo, 'apps/web'), env: { ...env, PORT: '3010', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3012' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3010/login'); if (!r.ok) throw new Error('x'); });
 
 const text = `(document.body?.innerText ?? '') + ' ' + [...document.querySelectorAll('input')].map((x) => x.checkVisibility({ visibilityProperty: true }) ? x.value : '').join(' ')`;
@@ -55,7 +56,7 @@ const watch = async (page: Page, u: User, ms = 3000) => {
   }
   return `${restored ? '되살아남' : '새로 엶'}/${seen.size ? `보임(${[...seen]})` : '안 보임'}/끝 ${last}`;
 };
-const go = (page: Page, n: number) => page.evaluate(`{ setTimeout(() => history.go(${n})); }`);
+const go = (page: Page, n: number) => page.evaluate(`{ window.shown = []; setTimeout(() => history.go(${n})); }`);
 let chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
 let page = await chrome.openPage();
 const attempt = async (name: string, f: () => Promise<string>) => { try { out(`${name}: ${await f()}`); } catch (e) { out(`${name}: 측정 실패 ${String(e).slice(0, 300)}`); } };
@@ -112,4 +113,4 @@ if (part === 'heads') {
   const css = [...new Set(html.match(/\/assets\/[\w.-]+\.css/g) ?? [])][0]; if (css) { const c = await (await fetch(`http://localhost:3010${css}`)).text(); const w = c.match(/[\w./-]+\.woff2/)?.[0]; if (w) await show('폰트', w.startsWith('/') ? w : `/assets/${w.replace(/^\.\//, '')}`); }
   bff.kill(); await bff.exited; for (const path of ['/login', '/', '/settings']) await show('BFF 꺼짐', path, { headers: { cookie } });
 }
-await chrome.close(); process.exit(0);
+await chrome.close(); bff.kill('SIGKILL'); site.kill('SIGKILL'); await Promise.all([bff.exited, site.exited]); process.exit(0);
