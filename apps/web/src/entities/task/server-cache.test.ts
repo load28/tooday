@@ -2460,6 +2460,30 @@ describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)',
     expect(data.tasks.get(task.id)).toMatchObject({ status: 'done', version: 2 });
     expect(replacedAll).not.toHaveBeenCalled();
   });
+
+  it('그동안 읽기가 실패한 화면은 다른 변경이 와도 되묻지 않고, 다시 열면 새로 읽는다 (T318)', async () => {
+    const { data, remote, answer, saving } = await whileSaving();
+    const { snapshot } = remote.transport;
+    const detail = { kind: 'task', id: away.id } as const;
+    const board = { kind: 'project', projectId: project.id } as const;
+    const recover = vi.mocked(snapshot).getMockImplementation();
+    vi.mocked(snapshot).mockRejectedValue(new Error('503'));
+    for (const scope of [detail, board]) await expect(data.preload(scope)).rejects.toThrow();
+    vi.mocked(snapshot).mockClear();
+    for (const [at, title] of ['하나', '둘', '셋'].entries()) {
+      remote.rows.set(beside.id, { ...toChange({ ...beside, title, version: at + 2 }), syncSeq: at + 2 });
+      await data.pull();
+      expect(data.taskView(week).get(beside.id)?.title).toBe(title);
+    }
+    expect(snapshot).not.toHaveBeenCalled();
+
+    if (recover) vi.mocked(snapshot).mockImplementation(recover);
+    await data.preload(detail);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(data.taskView(detail).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
+    answer.resolve({ task: { ...task, status: 'done', version: 2 } });
+    await saving;
+  });
 });
 
 describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {

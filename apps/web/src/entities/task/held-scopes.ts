@@ -6,6 +6,7 @@ interface HeldScope {
   refs: number;
   loaded: boolean;
   outdated: boolean;
+  answers: WeakMap<object, Promise<void>>;
   pending?: Promise<void>;
   expiry?: ReturnType<typeof setTimeout>;
 }
@@ -33,7 +34,7 @@ export function createHeldScopes<Answer>(
 
   function entryFor(scope: TaskScope): HeldScope {
     const key = scopeKey(scope);
-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
+    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false, answers: new WeakMap() };
     held.set(key, entry);
     return entry;
   }
@@ -70,6 +71,12 @@ export function createHeldScopes<Answer>(
     return entry.pending;
   }
 
+  function answerFor(entry: HeldScope, asker: object): Promise<void> {
+    const answer = entry.answers.get(asker) ?? load(entry);
+    entry.answers.set(asker, answer);
+    return answer;
+  }
+
   for (const scope of initial) {
     const entry = entryFor(scope);
     entry.loaded = true;
@@ -79,12 +86,12 @@ export function createHeldScopes<Answer>(
   return {
     covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
     loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
-    hold(scope: TaskScope): ScopeHold {
+    hold(scope: TaskScope, asker: object): ScopeHold {
       const entry = entryFor(scope);
       entry.refs++;
       clearTimeout(entry.expiry);
       return {
-        ready: entry.loaded ? true : load(entry),
+        ready: entry.loaded ? true : answerFor(entry, asker),
         release() {
           entry.refs--;
           expireLater(entry);
