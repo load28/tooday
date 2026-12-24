@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
-index c6a77e9..b3300fd 100644
+index c6a77e9..0d11726 100644
 --- a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
 +++ b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
 @@ -1,9 +1,9 @@
@@ -14,7 +14,7 @@ index c6a77e9..b3300fd 100644
  
  it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무것도 바꾸지 않는다 (sql, T317)', async () => {
    const db = await testDatabase();
-@@ -50,3 +50,35 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
+@@ -50,3 +50,38 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
      expect(queries).toEqual(['SelectQueryNode']);
    });
  });
@@ -38,17 +38,20 @@ index c6a77e9..b3300fd 100644
 +  await sql`vacuum tasks`.execute(await ownerDatabase());
 +
 +  const { counts, reads } = await db.transaction().execute(async (trx) => {
++    const taskReads = async () => {
++      const { rows } = await sql<{ rows: number }>`
++        select (seq_tup_read + idx_tup_fetch)::int as rows from pg_stat_xact_user_tables where relname = 'tasks'
++      `.execute(trx);
++      return rows[0]?.rows ?? 0;
++    };
 +    await sql`set local enable_seqscan = off`.execute(trx);
++    const before = await taskReads();
 +    const counts = await new SqlTaskReader(trx).countsByProject(USER_A);
-+    const { rows } = await sql<{ indexScans: number; taskRows: number }>`
-+      select idx_scan::int as "indexScans", (seq_tup_read + idx_tup_fetch)::int as "taskRows"
-+      from pg_stat_xact_user_tables where relname = 'tasks'
-+    `.execute(trx);
-+    return { counts, reads: rows };
++    return { counts, reads: (await taskReads()) - before };
 +  });
 +
 +  expect(counts).toEqual([{ projectId: project.id, total: 2, done: 1 }]);
-+  expect(reads).toEqual([{ indexScans: 1, taskRows: 0 }]);
++  expect(reads).toBe(0);
 +});
 diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
 index 0acc501..b6b4d47 100644

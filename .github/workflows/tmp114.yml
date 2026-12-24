@@ -39,7 +39,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp114/run.sh chk main+T357
-  bff_main_T357__ofsrcofplatformofdb__ofsrcofmodules:
+  bff_main_T357__ofsrc:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -69,7 +69,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp114/run.sh bff main+T357 ./src/platform/db ./src/modules
+      - run: bash tmp114/run.sh bff main+T357 ./src
   mut_main_T357_0of2_T357:
     runs-on: ubuntu-latest
     timeout-minutes: 18
