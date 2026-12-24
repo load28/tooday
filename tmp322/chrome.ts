@@ -42,7 +42,7 @@ let session = { cookie: '' }; let secret = '';
 const other = async (proc: string, body: object) => { const r = await fetch(`http://localhost:3012/trpc/${proc}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: web, cookie: session.cookie }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(`${proc} ${r.status} ${await r.text()}`); };
 const task = (title: string, date: string, projectId: string | null) => ({ id: crypto.randomUUID(), title, date, projectId, startAt: '09:00', durationMin: 30 });
 const go = (to: string, params: object = {}, p: Page = page) => p.evaluate(`(window.__TSR_ROUTER__.navigate({ to: '${to}', params: ${JSON.stringify(params)} }), 0)`);
-const hold = (...names: string[]) => { const p = Promise.withResolvers<void>(); for (const n of names) holds.set(n, p.promise); return () => { holds.clear(); p.resolve(); }; };
+const hold = (...names: string[]) => { const p = Promise.withResolvers<void>(); for (const n of names) holds.set(n, p.promise); return () => { for (const n of names) if (holds.get(n) === p.promise) holds.delete(n); p.resolve(); }; };
 const said = () => log.map(({ n, status }) => `${n.replace('task.', '')}${status === 200 ? '' : `!${status}`}`).join(' ');
 const crowd: { page: Page; close(): Promise<void> }[] = [];
 async function fresh() {
@@ -200,12 +200,12 @@ if (what === 'leave') {
     '뒤로(다 열린 뒤 답)': async (rel) => { await back(); await wait(700); rel(); return ''; },
     '뒤로 누른 바로 그 차례에 답': async (rel) => { rel(); await back(); return ''; },
     '나갔다가 다시 열어 쓰는 중에 답': async (rel) => { await back(); await wait(700); await forward(); await wait(700); await type('쓰던 글'); rel(); return ''; },
-    '뒤로(열리는 사이 답, 또 누름)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await press(); await wait(300); open(); return mid; },
-    '열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await forward(); await wait(900); const end = await form(); open(); return `${mid} → ${end}`; },
-    '열리기 전에 앞으로(답 나중)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); await forward(); await wait(300); rel(); await wait(700); const end = await form(); open(); return end; },
-    '오늘이 열리는 동안 뒤로, 또 누름': async (rel) => { const open = hold('task.create', 'task.snapshot(range)'); rel(); await wait(500); const mid = `${await where()} ${await form()}`; await back(); await wait(500); const end = await form(); await press(); await wait(300); open(); return `${mid} → ${end}`; },
+    '뒤로(열리는 사이 답, 또 누름)': async (rel) => { const open = hold(project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await press(); await wait(300); open(); return mid; },
+    '열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold(project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await forward(); await wait(900); const end = await form(); open(); return `${mid} → ${end}`; },
+    '열리기 전에 앞으로(답 나중)': async (rel) => { const open = hold(project); await back(); await wait(200); await forward(); await wait(300); rel(); await wait(700); const end = await form(); open(); return end; },
+    '오늘이 열리는 동안 뒤로, 또 누름': async (rel) => { const open = hold('task.snapshot(range)'); rel(); await wait(500); const mid = `${await where()} ${await form()}`; await back(); await wait(500); const end = await form(); await press(); await wait(300); open(); return `${mid} → ${end}`; },
   };
-  const prepare = async (path: string) => { const { projects, away } = await fresh(); await slowCpu(cpu); await page.open(`${web}/projects/${projects[0]!.id}`); await until('먼 업무'); await wait(700); await page.evaluate(`(window.__TSR_ROUTER__.history.push('${path.replace('ID', away.id)}'), 0)`); };
+  const prepare = async (path: string) => { const { projects, away } = await fresh(); await slowCpu(cpu); await page.open(`${web}/projects/${projects[0]!.id}`); await until('먼 업무'); await wait(700); await page.evaluate(`(window.__TSR_ROUTER__.history.push('${path.replace('ID', away.id)}'), 0)`); await until(path === '/tasks/new' ? '만들기' : '이 태스크 삭제'); await wait(300); await page.evaluate('(setTimeout(() => location.reload(), 0), 0)'); await wait(900); };
   for (const [name, act] of Object.entries(ways)) for (let i = 0; i < 2; i++) {
     await prepare('/tasks/new'); await until('만들기'); await wait(400);
     log = []; const rel = hold('task.create'); await type('새로 만든 것'); await wait(100); await press(); await wait(250); const note = await act(rel); await wait(1200);
@@ -214,8 +214,8 @@ if (what === 'leave') {
   }
   const deletes: Record<string, (rel: () => void) => Promise<string>> = {
     '지우기 그대로': async (rel) => { rel(); return ''; },
-    '지우기, 뒤로(열리는 사이 답)': async (rel) => { const open = hold('task.delete', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); open(); return mid; },
-    '지우기, 열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold('task.delete', project); await back(); await wait(200); rel(); await wait(400); await forward(); await wait(1500); const end = await form(); open(); return end; },
+    '지우기, 뒤로(열리는 사이 답)': async (rel) => { const open = hold(project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); open(); return mid; },
+    '지우기, 열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold(project); await back(); await wait(200); rel(); await wait(400); await forward(); await wait(1500); const end = await form(); open(); return end; },
   };
   for (const [name, act] of Object.entries(deletes)) for (let i = 0; i < 2; i++) {
     await prepare('/tasks/ID'); await until('이 태스크 삭제'); await wait(500);
