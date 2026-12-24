@@ -77,7 +77,7 @@
 1. 첫 문장으로 두 표를 `lock table ... in share update exclusive mode`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다. PostgreSQL은 1초(`deadlock_timeout`의 기본값)를 기다린 뒤에야
    자동 정리를 멈추므로, 이 잠금은 기본 3초를 기다려야 한다. 랩어라운드를 막는 자동 정리는 비키지 않는다([25.1.6](https://www.postgresql.org/docs/16/routine-vacuuming.html#AUTOVACUUM)).
 2. 이어 `set local lock_timeout = '400ms'`를 두고 외래 키를 지운다. 두 표를 잇달아 기다려도 800ms라, PostgreSQL이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 짧다.
-   서로 기다리면 마이그레이션이 물러나고 Job이 다시 한다.
+   서로 기다리면 마이그레이션이 물러나고 Job이 다시 한다. `deadlock_timeout`을 이보다 줄인 DB에서는 앱의 요청이 먼저 실패할 수 있다.
 
 외래 키를 지울 때는 더할 때의 `share row exclusive`를 먼저 잡지 않는다. 그 표를 읽은 뒤 쓰는 트랜잭션(프로젝트 만들기)과 겹치면, 마이그레이션이 그 잠금을 쥔 채 `ACCESS EXCLUSIVE`를 기다리는 동안 앱의 쓰기가 1초를 기다리지 않고 바로 교착으로 실패한다.
 
