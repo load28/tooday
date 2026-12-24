@@ -585,10 +585,10 @@ index 00000000..8bf4c918
 +}
 diff --git a/apps/bff/src/platform/sync-broker.test.ts b/apps/bff/src/platform/sync-broker.test.ts
 new file mode 100644
-index 00000000..15e38632
+index 00000000..8f315085
 --- /dev/null
 +++ b/apps/bff/src/platform/sync-broker.test.ts
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,45 @@
 +import { describe, expect, it } from 'bun:test';
 +import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 +
@@ -619,7 +619,8 @@ index 00000000..15e38632
 +    broker.onSessionsRevoked((userId) => seen.push(`revoked:${userId}`));
 +    broker.notify('u1');
 +    broker.publishSessionsRevoked('u1');
-+    expect(seen).toEqual(['change', 'revoked:u1']);
++    for (const signal of broker.signalsForEachListener()) signal();
++    expect(seen).toEqual(['change', 'revoked:u1', 'change']);
 +  });
 +
 +  it('구독을 두 번 해제해도 그 사이 같은 사용자가 새로 건 구독은 신호를 받는다', () => {
