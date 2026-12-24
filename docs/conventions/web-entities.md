@@ -13,12 +13,14 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 
 - `routes` / router 조립 → `features` → `entities` → `shared`.
 - `app`은 통신·인증 등 앱 인프라를 제공하며 entities를 import하지 않는다.
-- entities는 app·features·routes를 import하지 않는다. 필요한 통신을 포트로 받는다.
+- `src` 안에서 `app`을 import하는 곳은 `routes`와 `src` 바로 아래의 조립 파일(`router.tsx`, `start.ts`, `server.ts`)이다.
+  features·entities·shared·styles와 새로 만드는 폴더는 import하지 않는다. 필요한 통신은 포트로 받는다.
+- entities는 features·routes를 import하지 않는다.
 - feature 간 직접 import, entity 간 직접 import는 계속 금지한다.
 - Task와 Project는 현재 서버도 함께 다루는 task 도메인 안에서 관리한다. 가상의
   company 계층이나 범용 데이터 프레임워크를 추가하지 않는다.
 
-`dependency-cruiser`의 의존 방향은 유지한다. 규칙의 entities 설명만 확장한 책임에 맞춘다.
+위의 import 금지는 `.dependency-cruiser.cjs`의 규칙이 막는다. 테스트 파일은 검사하지 않는다.
 
 ## 파일별 책임
 
@@ -59,7 +61,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 
 자세한 동작과 수명은 [web-cache-policy.md](web-cache-policy.md)를 따른다.
 
-T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션 내부에 한정한다.
+T041에서 UI는 DB·Store·업무 액션만 사용한다. features는 Query와 tRPC 라이브러리를 직접 import하지 않는다.
 
 ## 이름과 제한된 책임
 
