@@ -345,3 +345,4 @@
 | T322 | [새 업무를 만들고 떠난 사람을 오늘로 끌고 가지 않는다](T322-stay-where-the-user-went.md) | 높음 | ✅ 완료 |
 | T323 | [숫자 설정은 값이 닿는 곳이 받는 만큼만 받는다](T323-number-settings-have-upper-bounds.md) | 높음 | ✅ 완료 |
 | T324 | [업무 저장소 포트에는 제품이 부르는 것만 둔다](T324-task-store-port-only-what-is-called.md) | 중간 | ✅ 완료 |
+| T327 | [갱신이 겹쳤을 때 진 탭이 이긴 탭까지 로그아웃시키지 않는다](T327-keep-session-when-refreshes-overlap.md) | 높음 | ✅ 완료 |

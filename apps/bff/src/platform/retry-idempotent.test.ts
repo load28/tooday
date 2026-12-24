@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, jest } from 'bun:test';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { retryIdempotent } from '#bff/platform/retry-idempotent';
 
 const WINDOW = { everyMs: 1_000, withinMs: 4_000 };
@@ -38,6 +39,11 @@ it('답을 받으면 더 묻지 않는다 (T293)', async () => {
   const fail = failAfter(0);
   const answerThird = (asked: number) => (asked < 3 ? fail(asked) : Promise.resolve('답'));
   expect(await retried(answerThird)).toEqual({ askedAt: [0, 1_000, 2_000], outcome: '답' });
+});
+
+it('도메인 오류는 답이라 다시 묻지 않고 그대로 던진다 (T327)', async () => {
+  const refusal = new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+  expect(await retried(() => Promise.reject(refusal))).toEqual({ askedAt: [0], outcome: refusal.message });
 });
 
 const FAILURES = [

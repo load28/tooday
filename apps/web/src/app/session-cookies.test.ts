@@ -17,6 +17,7 @@ interface Sent {
 function holdAnswers() {
   const sent: Sent[] = [];
   vi.stubGlobal('fetch', (input: string, { body, signal }: { body?: unknown; signal: AbortSignal }) => {
+    if (signal.aborted) return Promise.reject(signal.reason);
     const answered = Promise.withResolvers<Response>();
     signal.addEventListener('abort', () => answered.reject(signal.reason));
     sent.push({
@@ -124,6 +125,29 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
     again.answer(200);
     await expect(refreshed).resolves.toBe(true);
   });
+
+  it.each([
+    { storage: '있으면', stub: () => {}, afterLogin: [] },
+    { storage: '없으면', stub: () => vi.stubGlobal('window', {}), afterLogin: ['auth.refresh'] },
+  ])(
+    '다른 갱신과 겹쳐(409) 기다리는 사이 로그인하면, 기다리던 갱신은 더 나가지 않는다: localStorage가 $storage (T327)',
+    async ({ stub, afterLogin }) => {
+      stub();
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const bff = holdAnswers();
+      const refreshed = refreshSession();
+      (await bff.arrived('auth.refresh')).answer(409);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const loggedIn = settled(RENEWING['auth.login']());
+      (await bff.arrived('auth.refresh', 'auth.login')).answer(200);
+      await expect(loggedIn).resolves.toBe('ok');
+      const sent = ['auth.refresh', 'auth.login', ...afterLogin];
+      (await bff.arrived(...sent)).answer(200);
+      await expect(refreshed).resolves.toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await bff.arrived(...sent);
+    },
+  );
 
   it.each(['auth.login', 'auth.signup'] as const)('%s의 401은 갱신하지 않고 그대로 알린다', async (name) => {
     const bff = holdAnswers();
