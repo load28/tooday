@@ -368,3 +368,4 @@
 | T345 | [`app/`은 앱을 조립하는 곳만 가져온다](T345-app-only-from-assembly.md) | 중간 | ✅ 완료 |
 | T346 | [웹의 스크립트와 스타일을 미리 압축해 보낸다](T346-serve-precompressed-assets.md) | 중간 | ✅ 완료 |
 | T347 | [BFF Pod가 내려갈 때 SSE를 나눠 닫는다](T347-spread-sse-closes-on-shutdown.md) | 중간 | ✅ 완료 |
+| T348 | [세션을 끝내는 순서와 무효화 시각 캐시의 만료를 테스트로 지킨다](T348-session-end-order-tests.md) | 중간 | ✅ 완료 |

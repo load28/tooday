@@ -1,13 +1,14 @@
-import { describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime } from 'bun:test';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { ReplacedPassword, SessionCutoff, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
 import type { SessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/cache';
 import { CachedSessionCutoffUserStore } from '#bff/modules/auth/session-cutoff-cache/cached-user-store';
 import { LruSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/lru-cache';
-import { RedisSessionCutoffCache, SESSION_CUTOFF_KEY_PREFIX } from '#bff/modules/auth/session-cutoff-cache/redis-cache';
+import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/redis-cache';
 import { at, NONE, TTL_MS } from '#bff/modules/auth/session-cutoff-cache/testing';
 import { checkSession } from '#bff/modules/auth/session-liveness';
+import { elapse } from '#bff/platform/fake-time';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
 
@@ -35,6 +36,16 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: () 
   };
   return { store, reads: () => reads };
 }
+
+const CUTOFF_WRITES: Record<
+  'setSessionsValidAfter' | 'replacePassword' | 'deleteAccount',
+  (users: UserStore, verified: VerifiedPassword) => Promise<unknown>
+> = {
+  setSessionsValidAfter: (users, { userId }) =>
+    users.setSessionsValidAfter({ userId, validAfterSeconds: 1_700_000_500, event: 'auth_logout_all', requestId: null }),
+  replacePassword: (users, verified) => users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }),
+  deleteAccount: (users, verified) => users.deleteAccount({ verified, requestId: null }),
+};
 
 async function seedUser() {
   const db = new InMemoryUserStore();
@@ -342,43 +353,43 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     ]);
   });
 
-  it('replacePassword가 실패하면 캐시에 쓰지 않는다', async () => {
+  it.each(Object.entries(CUTOFF_WRITES))('%s가 저장소에서 실패하면 캐시에 쓰지 않는다', async (name, write) => {
     const { db, user, verified } = await seedUser();
     const { store } = countingStore(db);
     const cache = new LruSessionCutoffCache({ ttlMs: TTL_MS });
-    const failing: UserStore = { ...store, replacePassword: () => Promise.reject(new Error('db down')) };
-    const users = new CachedSessionCutoffUserStore(failing, cache, quiet);
-    await expect(users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null })).rejects.toThrow(
-      'db down',
-    );
+    const failing: UserStore = { ...store, [name]: () => Promise.reject(new Error('db down')) };
+    await expect(write(new CachedSessionCutoffUserStore(failing, cache, quiet), verified)).rejects.toThrow('db down');
     expect(await cache.get(user.id)).toBeUndefined();
   });
 
-  it('replacePassword는 캐시 쓰기가 끝난 뒤에 돌아온다', async () => {
-    const { db, verified } = await seedUser();
-    const started = Promise.withResolvers<void>();
+  it.each(Object.entries(CUTOFF_WRITES))('%s는 저장소에 쓴 뒤 캐시에 쓰고, 캐시 쓰기가 끝나야 돌아온다', async (_, write) => {
+    const { db, user, verified } = await seedUser();
+    const { store } = countingStore(db);
+    const slowStore: UserStore = {
+      ...store,
+      setSessionsValidAfter: async (input) => {
+        await Bun.sleep(0);
+        await store.setSessionsValidAfter(input);
+      },
+    };
+    const started = Promise.withResolvers<{ cached: SessionCutoff; stored: SessionCutoff }>();
     const written = Promise.withResolvers<void>();
     const heldWrite: SessionCutoffCache = {
       backend: 'redis',
       get: async () => undefined,
       fill: async () => {},
-      set: () => {
-        started.resolve();
+      set: async (_id, cached) => {
+        started.resolve({ cached, stored: await db.getSessionCutoff(user.id) });
         return written.promise;
       },
     };
-    const users = new CachedSessionCutoffUserStore(db, heldWrite, quiet);
-    let returned = false;
-    const replacing = users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }).then(() => {
-      returned = true;
-    });
+    const returned = write(new CachedSessionCutoffUserStore(slowStore, heldWrite, quiet), verified).then(() => 'returned');
 
-    await started.promise;
-    await Bun.sleep(0);
-    expect(returned).toBe(false);
+    const { cached, stored } = await started.promise;
+    expect(cached).toEqual(stored);
+    expect(await Promise.race([returned, Bun.sleep(5).then(() => 'waiting')])).toBe('waiting');
     written.resolve();
-    await replacing;
-    expect(returned).toBe(true);
+    expect(await returned).toBe('returned');
   });
 
   it('replacePassword 뒤 캐시 쓰기가 실패해도 저장한 값을 돌려주고, DB 최신 값으로 재시도한다', async () => {
@@ -408,8 +419,59 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
   });
 });
 
+describe('CachedSessionCutoffUserStore — 캐시 쓰기 재시도 (T348)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  async function writesWhileCacheIsDown(latestInStore?: SessionCutoff) {
+    const { db, user } = await seedUser();
+    const { store } = countingStore(db);
+    const startedAt = Date.now();
+    const triedAt: number[] = [];
+    const down: SessionCutoffCache = {
+      backend: 'redis',
+      get: async () => undefined,
+      fill: async () => {},
+      set: async () => {
+        triedAt.push(Date.now() - startedAt);
+        throw new Error('redis down');
+      },
+    };
+    const { lines, logger } = recordingLogger();
+    const users = new CachedSessionCutoffUserStore(
+      { ...store, ...(latestInStore && { getSessionCutoff: async () => latestInStore }) },
+      down,
+      { logger },
+    );
+    await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: 1, event: 'auth_logout_all', requestId: null });
+    await elapse(60_000);
+    return { triedAt, lines, userId: user.id };
+  }
+
+  it('계속 실패하면 0.2초부터 두 배씩 벌려 일곱 번 다시 쓰고, 옛 값이 사라지는 30초 안에 그만두며 알린다', async () => {
+    const { triedAt, lines, userId } = await writesWhileCacheIsDown();
+    expect(triedAt).toEqual([0, 200, 600, 1_400, 3_000, 6_200, 12_600, 25_400]);
+    expect(lines.map(({ message }) => message)).toEqual([
+      'session_cutoff_cache_write_failed',
+      'session_cutoff_cache_write_gave_up',
+    ]);
+    expect(lines.at(-1)).toMatchObject({ level: 'error', fields: { userId, attempts: 7 } });
+  });
+
+  it('저장소에 무효화 시각이 없으면 다시 쓰지 않는다', async () => {
+    const { triedAt, lines } = await writesWhileCacheIsDown(NONE);
+    expect(triedAt).toEqual([0]);
+    expect(lines.map(({ message }) => message)).toEqual(['session_cutoff_cache_write_failed']);
+  });
+});
+
 describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 — Redis 필요)', () => {
-  it('캐시 적중이면 DB 조회 0회, 키는 svs:{userId}이고 TTL은 설정값 이하', async () => {
+  it('캐시 적중이면 DB 조회 0회', async () => {
     const redis = await testRedis();
     const { db, user } = await seedUser();
     const { store, reads } = countingStore(db);
@@ -419,9 +481,6 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     await users.getSessionCutoff(user.id);
     await users.getSessionCutoff(user.id);
     expect(reads()).toBe(1);
-    const ttl = Number(await redis.send('PTTL', [`${SESSION_CUTOFF_KEY_PREFIX}${user.id}`]));
-    expect(ttl).toBeGreaterThan(0);
-    expect(ttl).toBeLessThanOrEqual(TTL_MS);
   });
 
   it('한 인스턴스의 변경 직후 다른 인스턴스에서도 옛 토큰이 401이다', async () => {

@@ -265,8 +265,8 @@ describe.skipIf(!redisTestUrl)('비밀번호 변경이 중간에 실패할 때 �
     expect(a.messages).toContain('auth_password_changed');
   });
 
-  it('새 세션 발급이 실패하면 500이고, 새 비밀번호만 통하며 옛 세션은 모두 끝나 있다', async () => {
-    const { a, b } = await cluster();
+  it('새 세션 발급이 실패하면 500이고, 새 비밀번호만 통하며 옛 세션은 모두 끝나고 SSE도 닫혀 있다', async () => {
+    const { userId, a, b, sseClosures } = await cluster();
     const { mine, other } = await twoDevicesFiveSecondsAgo({ a, b });
     a.refreshTokens.issue = () => Promise.reject(new Error('redis down'));
 
@@ -274,6 +274,7 @@ describe.skipIf(!redisTestUrl)('비밀번호 변경이 중간에 실패할 때 �
 
     expect(await loginStatuses(b)).toEqual({ oldPassword: 401, newPassword: 200 });
     expect(await accessStatuses([a, b], [mine, other])).toEqual([401, 401, 401, 401]);
+    expect(sseClosures).toEqual([userId]);
     expect(a.messages).toContain('auth_password_changed');
   });
 
