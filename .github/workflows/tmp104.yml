@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  hydr_main_same_prod:
+  hydr_main_same_prod_early:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp104/run.sh hydr main same prod
-  hydr_main_other_prod:
+      - run: bash tmp104/run.sh hydr main same prod early
+  hydr_main_other_prod_early:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp104/run.sh hydr main other prod
-  hydr_main_same_dev:
+      - run: bash tmp104/run.sh hydr main other prod early
+  hydr_main_same_dev_early:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -100,4 +100,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp104/run.sh hydr main same dev
+      - run: bash tmp104/run.sh hydr main same dev early

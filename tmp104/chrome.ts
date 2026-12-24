@@ -59,6 +59,20 @@ async function fresh() {
   await other('task.create', here); await other('task.create', away);
   return { projects, here, away };
 }
+if (what === 'early') {
+  const ways: Record<string, (p: { id: string }, t: { id: string }) => Promise<unknown>> = {
+    '그대로 둠': async () => {}, '글자가 보이자마자 router.navigate': (p) => go('/projects/$projectId', { projectId: p.id }), '1초 뒤 router.navigate': async (p) => { await Bun.sleep(1000); await go('/projects/$projectId', { projectId: p.id }); },
+    '글자가 보이자마자 링크 누름': () => page.evaluate(`(() => { const a = [...document.querySelectorAll('a')].find((x) => x.getAttribute('href')?.startsWith('/projects')); a?.click(); return a?.getAttribute('href'); })()`),
+    '글자가 보이자마자 다른 기기의 변경': (_, t) => other('task.update', { id: t.id, patch: { title: '바뀐 업무' } }),
+  };
+  const t0 = performance.now(); const n: Record<string, number> = {}, bad: Record<string, number> = {}; let sample = '';
+  for (const cpu of [1, 4]) for (let i = 0; i < 12; i++) for (const [name, act] of Object.entries(ways)) {
+    if (performance.now() - t0 > 110_000) break; const { projects, here } = await fresh(); await page.evaluate('0'); await (page as unknown as { cpu(r: number): Promise<unknown> }).cpu(cpu);
+    await page.open(`${web}/today`); await until('오늘 업무'); await act(projects[0]!, here).catch((e) => out(String(e))); await Bun.sleep(cpu === 4 ? 2500 : 1200); const { errors } = await page.read(); const key = `CPU ${cpu}배 느림, ${name}`;
+    n[key] = (n[key] ?? 0) + 1; if (errors.length) { bad[key] = (bad[key] ?? 0) + 1; sample ||= `${key}: ${errors.join(' || ')}`; } await (page as unknown as { cpu(r: number): Promise<unknown> }).cpu(1);
+  }
+  for (const k of Object.keys(n)) out(`${k}: ${n[k]}번 중 오류 ${bad[k] ?? 0}`); for (const l of sample.slice(0, 5000).split('\n').slice(0, 60)) out(l);
+}
 if (what === 'hydrate') {
   const seen = new Map<string, number>(); const total = new Map<string, number>(); const texts = new Map<string, string>(); const t0 = performance.now();
   while (performance.now() - t0 < 60_000) {
