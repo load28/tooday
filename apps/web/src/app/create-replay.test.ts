@@ -88,6 +88,13 @@ describe('답을 잃은 생성을 같은 id로 다시 보냈을 때 (T276)', () 
     expect(shown(cache)).toEqual({ tasks: ['t1'], projects: [] });
   });
 
+  it('저장된 날이 다시 보낸 날과 다르면 화면의 데이터는 저장된 날을 따른다 (T358)', async () => {
+    const saved = { ...task, date: '2026-09-15' };
+    const { cache } = await openAfterLostAnswer(success({ task: saved }));
+    await expect(cache.commands.createTask(draft)).resolves.toEqual(saved);
+    expect(cache.taskView(week).toArray).toMatchObject([saved]);
+  });
+
   it('업무가 그 사이 지워졌으면 더 보내지 않고 실패하며, 삭제를 받기 전에도 뒤에도 생기지 않는다', async () => {
     const { cache, changes, requests } = await openAfterLostAnswer(notFound(APP_ERROR_CODES.TASK_NOT_FOUND));
     const error = await cache.commands.createTask(draft).catch((thrown: unknown) => thrown);
