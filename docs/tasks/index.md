@@ -339,3 +339,4 @@
 | T316 | [업무 캐시에서 서버와 맞추는 일을 나눈다](T316-keep-sync-out-of-task-cache.md) | 중간 | ✅ 완료 |
 | T317 | [업무 삭제를 다시 보내도 성공한다](T317-delete-can-be-sent-again.md) | 높음 | ✅ 완료 |
 | T318 | [실패한 화면은 다시 열 때만 새로 읽는다](T318-ask-once-for-failed-screen.md) | 높음 | ✅ 완료 |
+| T320 | [동기화 브로커를 하는 일에 따라 나눈다](T320-split-sync-broker.md) | 중간 | ✅ 완료 |
