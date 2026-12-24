@@ -7,24 +7,24 @@ import { text } from '@/styles/text.styles';
 
 type WeekStripProps = {
   days: DayCell[];
-  activeOffset: number;
+  activeKey: string;
   hasTasks: (day: DayCell) => boolean;
-  onSelect: (offset: number) => void;
+  onSelect: (key: string) => void;
 };
 
-export function WeekStrip({ days, activeOffset, hasTasks, onSelect }: WeekStripProps) {
+export function WeekStrip({ days, activeKey, hasTasks, onSelect }: WeekStripProps) {
   return (
     <ToggleGroup.Root
-      value={[String(activeOffset)]}
+      value={[activeKey]}
       onValueChange={(details) => {
         // 단일 선택 — 선택된 셀을 다시 눌러 빈 상태가 되는 것은 무시한다
         const next = details.value[0];
-        if (next !== undefined) onSelect(Number(next));
+        if (next !== undefined) onSelect(next);
       }}
       {...stylex.props(styles.strip)}
     >
       {days.map((d) => (
-        <ToggleGroup.Item key={d.key} value={String(d.offset)} asChild>
+        <ToggleGroup.Item key={d.key} value={d.key} asChild>
           {/* dot 색은 셀이 변수로 내려준다 — 선택 상태(data-state)가 셀에 붙기 때문이다 */}
           <BaseButton
             aria-label={d.label}

@@ -22,20 +22,22 @@ export function createTaskInsights(
   queryClient.mount();
   const rootKey = ['task-insights', userId] as const;
   const reads = createAggregateReads(queryClient, rootKey);
+  /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
+  function options({ today, days }: TaskInsightsRequest) {
+    const queryKey = [...rootKey, today, days] as const;
+    return queryOptions({
+      ...retryRefetch(queryClient, queryKey),
+      queryKey,
+      queryFn: (context): Promise<TaskInsightsResponse> => {
+        const combined = AbortSignal.any([signal, context.signal]);
+        return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));
+      },
+    });
+  }
   return {
     client: queryClient,
-    /** 입력별 queryKey는 `['task-insights', userId, today, days]` — 같은 입력은 재진입 시 캐시를 먼저 보여 준다. */
-    options: ({ today, days }: TaskInsightsRequest) => {
-      const queryKey = [...rootKey, today, days] as const;
-      return queryOptions({
-        ...retryRefetch(queryClient, queryKey),
-        queryKey,
-        queryFn: (context): Promise<TaskInsightsResponse> => {
-          const combined = AbortSignal.any([signal, context.signal]);
-          return reads.read(queryKey, combined, () => transport.insights({ today, days }, combined));
-        },
-      });
-    },
+    options,
+    preload: (input: TaskInsightsRequest) => queryClient.fetchQuery(options(input)),
     /** 모든 기간의 인사이트를 오래된 것으로 표시해, 보고 있는 것은 다시 불러온다. 받는 중인 것은 끝난 뒤 한 번만 더 받는다. */
     invalidate() {
       if (!signal.aborted) reads.invalidate();
