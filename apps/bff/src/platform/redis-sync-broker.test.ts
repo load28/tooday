@@ -224,7 +224,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(JSON.parse(published[0]?.message ?? '')).toEqual({ v: 1, type: 'change', userId: 'u1', origin: 'instance-a' });
   });
 
-  it('자기 인스턴스가 보낸 메시지는 다시 전달하지 않고, 다른 인스턴스 메시지만 전달한다', async () => {
+  it('자기 인스턴스가 보낸 메시지는 다시 전달하지 않고, 다른 인스턴스 메시지만 해제할 때까지 전달한다', async () => {
     const { broker, subscriber } = fakeBroker();
     await broker.start();
     let signals = 0;
@@ -232,7 +232,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     broker.subscribe('u1', () => {
       signals += 1;
     });
-    broker.onSessionsRevoked((userId) => revoked.push(userId));
+    const stopRevoked = broker.onSessionsRevoked((userId) => revoked.push(userId));
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-a' }), 'sync');
     expect(signals).toBe(0);
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-b' }), 'sync');
@@ -240,6 +240,9 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
     subscriber.listener?.('garbage', 'sync');
     expect(signals).toBe(1);
+    expect(revoked).toEqual(['u9']);
+    stopRevoked();
+    subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
     expect(revoked).toEqual(['u9']);
   });
 

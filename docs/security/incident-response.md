@@ -281,11 +281,12 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | 로그 | 의미 |
 | --- | --- |
 | `sync_broker_subscribe_failed` / `sync_broker_publish_failed` (warn, 이름마다 1분 1회) | Redis pub/sub 장애. 구독 실패는 다른 인스턴스의 변경 신호·폐기 알림을 이 인스턴스가 받지 못한다는 뜻, 발행 실패는 이 인스턴스의 신호·폐기 알림이 다른 인스턴스로 가지 않는다는 뜻. 같은 인스턴스 안의 전달은 계속 동작 |
+| `sync_broker_listener_failed` (warn, 1분 1회, T320) | 이 인스턴스의 리스너가 변경 신호나 폐기 알림을 받다가 예외를 던짐. 나머지 리스너에는 전했다. Redis 장애와는 관계없고 `REDIS_URL`이 없어도 남는다. 폐기 알림이었다면 그 연결은 바로 끊기지 않았을 수 있고, 다음 핑의 세션 확인이 닫는다(T172) |
 | `sync_broker_resubscribed` (info) | 구독 연결 복구 — 로컬 SSE 구독자마다 따라잡기 신호 1회를 0~5초 안의 무작위 시점에 보낸다. 기동 때 구독에 실패했다가 뒤늦게 걸린 때도 같다(T272). 처음부터 구독이 걸린 기동에는 남지 않는다 |
 | `redis_connection_unresponsive` (warn, 연결마다 상태가 바뀔 때 1번, `connection`·`message`) | 명령 연결(`session-cutoff`·`refresh-tokens`·`rate-limit`·`sse-slots`·`sync-publish`·`revoke-sessions`)이나 동기화 구독 연결(`sync-subscribe` — 다시 붙으면 구독을 다시 걸고 `sync_broker_resubscribed`가 따른다, T189)이 5초 안에 PING에 답하지 않거나 오류로 답함(예: BUSY — 반쯤 열린 연결, PING 뒤 5초 넘게 이어지는 긴 명령, `busy-reply-threshold`를 넘긴 Lua의 BUSY, T184), 또는 끊긴 연결이 5초 안에 다시 붙지 못함(예: Redis 정지, 재시작 직후 데이터를 읽는 동안 — `message`는 connect timeout, T190) — 응답하지 않던 연결은 아직 열려 있으면 닫고 바로 새로 붙는다(PING을 기다리는 사이 이미 끊겼거나 다른 연결로 바뀌었으면 닫지 않고 진행 중인 재연결·다음 점검에 맡긴다, T192). 그동안 명령 연결의 명령은 1초 상한 오류 |
 | `redis_connection_recovered` (info, `connection`) | 그 연결이 다시 PING에 답함(끊겼던 연결도 다시 붙은 뒤 PING 답까지 확인해 남긴다 — BUSY가 끝나기 전에는 남지 않는다, T190). 구독 연결(`sync-subscribe`)에서는 구독 복구를 뜻하지 않는다 — 그것은 `sync_broker_resubscribed`로 본다 |
 
-`sync_broker_*` 경고(발행 실패·구독 실패)의 `suppressed`는 같은 이름이 지난 줄 뒤 건너뛴 횟수다. T186 전에는 세 이름(발행·구독·점검 실패)이
+`sync_broker_*` 경고(발행 실패·구독 실패·리스너 실패)의 `suppressed`는 같은 이름이 지난 줄 뒤 건너뛴 횟수다. T186 전에는 세 이름(발행·구독·점검 실패)이
 1분 창 하나를 같이 써서, Redis가 멈추면 먼저 난 이름만 보였다(보통 발행 실패에 구독 실패가 가려졌다). 점검 실패(`sync_broker_heartbeat_failed`)는
 T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남는다.
 
