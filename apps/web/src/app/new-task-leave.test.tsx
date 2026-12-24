@@ -41,7 +41,9 @@ const pickProject = async (name: string) => {
 const pickSchedule = async (startAt: string, durationMin: number) => {
   const sheet = await openSheet(t.taskNew.time);
   fireEvent.change(sheet.querySelector('input[type="time"]') as HTMLInputElement, { target: { value: startAt } });
-  fireEvent.click(within(sheet).getByText(formatDuration(t, durationMin)));
+  const duration = within(sheet).getByText(formatDuration(t, durationMin));
+  fireEvent.click(duration);
+  await waitFor(() => expect(duration.closest('button')?.dataset.state).toBe('on'));
   fireEvent.click(within(sheet).getByRole('button', { name: t.schedule.apply }));
   await sheetClosed();
 };
@@ -183,8 +185,9 @@ describe('새 업무를 만드는 답이 왔을 때 (T322)', () => {
     await pickProject(PROJECT.name);
     await pickSchedule('10:00', 60);
     const filled = await readForm();
-    expect(filled.project).not.toBe(untouched.project);
-    expect(filled.schedule).not.toBe(untouched.schedule);
+    expect(filled.project).toContain(PROJECT.name);
+    expect(filled.schedule).toContain('10:00');
+    expect(filled.schedule).toContain(formatDuration(t, 60));
     await create('우유');
     await answer();
     back();
