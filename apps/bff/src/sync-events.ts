@@ -15,10 +15,22 @@ import type { SyncBroker } from '#bff/platform/sync-broker';
 
 /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
 export const SSE_LIMIT_RETRY_MS = 30_000;
+const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
+const SSE_UNVERIFIED_RETRY_SPREAD_MS = 20_000;
 const SSE_PING_INTERVAL_MS = 25_000;
 const SSE_RECONNECT_MIN_MS = 1000;
 const SSE_RECONNECT_SPREAD_MS = 4000;
 const SSE_LIFETIME_JITTER_RATIO = 0.1;
+
+function reconnectAfter(c: Context, waitMs: number): Response {
+  return streamSSE(c, async (stream) => {
+    await stream.write(`retry: ${waitMs}\n\n`);
+  });
+}
+
+export function reconnectLater(c: Context): Response {
+  return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
+}
 
 export interface SyncEventsDeps {
   config: BffConfig;
@@ -48,9 +60,7 @@ export function createSyncEventsHandler({ config, sync, connections, slots, logg
         path: SYNC_EVENTS_PATH,
         scope: taken.fullScope,
       });
-      return streamSSE(c, async (stream) => {
-        await stream.write(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
-      });
+      return reconnectAfter(c, SSE_LIMIT_RETRY_MS);
     }
     const lifetimeMs = jitteredLifetimeMs(config.sseMaxLifetimeMs);
     return streamSSE(c, (stream) =>
