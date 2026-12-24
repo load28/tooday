@@ -30,6 +30,7 @@ MUTANTS=[
 ('지나간 앞날을 놓지 않음',[(K,'const hasPassed = picked !== null &&','const hasPassed = picked === undefined && picked !== null &&')]),
 ('지난날로 고른 것까지 놓음',[(K,'picked.pickedOn < picked.date && ','')]),
 ('앞날을 오늘이 되기 전에 놓음',[(K,' && picked.date < today','')]),
+('인사이트: 그려진 날로 옮김',[(W+'features/insights/insights-screen.tsx','date: readToday()','date: today && today')]),
 ('새 업무: 날짜가 id를 정함',[(N,"submitOnce(toNewTask(value), (newTask) => createTask.mutateAsync({ ...newTask, date: readToday() }))","submitOnce({ ...toNewTask(value), date: readToday() }, createTask.mutateAsync)")]),
 ('새 업무: 연 날에 넣음',[(N,"  const form = useForm({","  const openedOn = useMemo(() => readToday(), []);\n  const form = useForm({"),(N,"date: readToday() }))","date: openedOn }))")]),
 ('새 업무: 보낸 날짜를 그대로 보임',[(W+'entities/task/commands.ts',"await deps.confirmTask(action, task);","await deps.confirmTask(action, { ...task, date: input.date });")]),
