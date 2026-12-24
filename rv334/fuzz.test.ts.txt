@@ -41,7 +41,7 @@ async function run(seed: number, steps: number) {
     else if (op < 0.86) { const x = pick(w.waiting('save')); if (x) { if (r() < 0.5) x.ok(); else x.fail(); } }
     else if (op < 0.89) { w.s.expired = true; c.resyncs += 1; void data.pull().catch(() => {}); }
     else if (op < 0.91) { focusManager.setFocused(false); focusManager.setFocused(true); }
-    else if (op < 0.92) { const old = data; for (const leave of mounted.values()) leave(); mounted.clear(); for (const o of others) await o.cleanup(); others = []; touched.clear(); void old.dispose().catch(() => {}); data = w.make(); c.switched += 1; }
+    else if (op < 0.92) { const old = data; data = w.make(); for (const leave of mounted.values()) leave(); mounted.clear(); touched.clear(); const gone = others; others = []; for (const o of gone) await o.cleanup(); void old.dispose().catch(() => {}); c.switched += 1; }
     else if (op < 0.95) await rest(pick([GC / 2, GC * 1.5, GC * 3]));
     else failing = pick([0.1, 0.5, 0.9]);
     if (r() < 0.6) await micro(Math.floor(r() * 10)); else await rest(pick([0, 0, 0, 1, 60]));

@@ -65,10 +65,10 @@ it('다시 여는 길', async () => {
   const ways: Record<string, (x: Awaited<ReturnType<typeof start>>) => Promise<unknown>> = {
     '창 숨김·보임과 연결 회복만': async () => { focusManager.setFocused(false); onlineManager.setOnline(false); await rest(0); focusManager.setFocused(true); onlineManager.setOnline(true); await rest(3000); },
     '그 뒤 다시 열기': async ({ data }) => { focusManager.setFocused(false); focusManager.setFocused(true); return data.preload(detail); },
-    '미리 열기와 화면이 함께': ({ data }) => Promise.all([data.preload(detail), data.preload(detail), data.taskView(detail).preload()]),
+    '미리 열기와 화면이 함께': ({ data }) => Promise.all([data.preload(detail), data.preload(detail)]).then(() => data.taskView(detail).preload()),
     '화면이 붙은 채 다시 열기': async ({ data }) => { const sub = data.taskView(detail).subscribeChanges(() => {}); await rest(0); await data.preload(detail); sub.unsubscribe(); },
     '커서 만료와 함께': async ({ w, data }) => { w.s.expired = true; w.put('side', {}); void data.pull().catch(() => {}); return data.preload(detail); },
-    '캐시 보존 시간이 지난 뒤': async ({ data }) => { await rest(11 * 60_000); return data.preload(detail); },
+    '캐시 보존 시간이 지난 뒤': ({ data }) => data.preload(detail),
     '계정을 바꾼 뒤': async ({ w, data }) => { await data.dispose(); const other = w.make(); await other.preload(detail); expect(other.taskView(detail).toArray).toHaveLength(1); await other.dispose(); },
   };
   for (const [name, way] of Object.entries(ways)) {
@@ -76,6 +76,7 @@ it('다시 여는 길', async () => {
     w.s.auto = false; const first = settled(data.preload(detail)); await rest(0); w.waiting('snap', D)[0]?.fail(); await rest(0); w.s.auto = true;
     for (let i = 0; i < 5; i++) { w.put('side', { title: `${i}` }); await data.pull(); }
     const n = w.asked.filter((k) => k === D).length;
+    if (name.startsWith('캐시 보존')) await rest(11 * 60_000);
     const r = settled(way(x)); await rest(1000);
     w.put('away', { title: '바뀜' }); await data.pull().catch(() => {}); await rest(0);
     out(`길 ${name}: 처음 ${first.now}, 되묻기 ${n - 1}, ${r.now} 상태 ${data.taskView(detail).status} "${data.taskView(detail).toArray.map((t) => t.title)}" 읽기 +${w.asked.filter((k) => k === D).length - n}`);
