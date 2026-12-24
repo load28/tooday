@@ -246,11 +246,16 @@ index b26f67d..1fb11f2 100644
    return {
      async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
 diff --git a/apps/bff/src/modules/auth/refresh-token-store.test.ts b/apps/bff/src/modules/auth/refresh-token-store.test.ts
-index da2bd8b..9395156 100644
+index da2bd8b..ee1b1e7 100644
 --- a/apps/bff/src/modules/auth/refresh-token-store.test.ts
 +++ b/apps/bff/src/modules/auth/refresh-token-store.test.ts
-@@ -6,12 +6,12 @@ import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+@@ -3,15 +3,17 @@ import { RedisClient } from 'bun';
+ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+ import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
++import { SqlUserStore } from '#bff/modules/user/adapters/sql';
  import { testDatabase } from '#bff/platform/db/testing';
++import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
  
  describe('createRefreshTokenStore — 백엔드 선택', () => {
 -  const base = async () => ({ db: await testDatabase(), idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 20_000 });
@@ -264,7 +269,7 @@ index da2bd8b..9395156 100644
      redis.close();
      expect(bundle.backend).toBe('redis');
      expect(bundle.expiredTokenCleanerOn).toBeNull();
-@@ -19,16 +19,18 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
+@@ -19,16 +21,34 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
    });
  
    it('Redis 클라이언트가 없으면 SQL 백엔드 + 스윕 필요', async () => {
@@ -275,6 +280,22 @@ index da2bd8b..9395156 100644
      expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
    });
  
++  it.each([
++    { backend: 'sql', open: async () => null },
++    ...(redisTestUrl ? [{ backend: 'redis', open: testRedis }] : []),
++  ])('설정의 세 시간을 저장소의 제자리에 넘긴다: $backend (T355)', async ({ backend, open }) => {
++    const db = await testDatabase();
++    const { id } = await new SqlUserStore(db).create({ email: 'a@tooday.app', password: 'pw', name: 'A', requestId: null });
++    const { store, backend: chosen } = createRefreshTokenStore({ ...config, refreshReuseGraceMs: 0 }, { redis: await open(), db });
++    expect(chosen).toBe(backend);
++
++    const issued = await store.issue(id);
++    expect(issued.expiresAt - issued.sessionCreatedAt).toBe(config.refreshIdleTtlMs);
++    expect(issued.absoluteExpiresAt - issued.sessionCreatedAt).toBe(config.refreshAbsoluteTtlMs);
++    await store.rotate(issued.token);
++    expect(await store.rotate(issued.token)).toBeNull();
++  });
++
    it('동시 갱신 유예를 빠뜨리면 타입 오류다', async () => {
 -    const { db, idleTtlMs, absoluteTtlMs } = await base();
 +    const db = await testDatabase();
@@ -471,25 +492,26 @@ index a46e2b3..f2fbc40 100644
      expect(await verifier.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
    });
 diff --git a/apps/bff/src/platform/jwt-rotation-config.test.ts b/apps/bff/src/platform/jwt-rotation-config.test.ts
-index 9706e42..8215f82 100644
+index 9706e42..c168b7e 100644
 --- a/apps/bff/src/platform/jwt-rotation-config.test.ts
 +++ b/apps/bff/src/platform/jwt-rotation-config.test.ts
-@@ -83,11 +83,10 @@ const stageConfig = (stage: Stage) => loadConfig({ ...PROD_BASE, ...STAGES[stage
- const pod = (stage: Stage, nowMs = T0) => {
-   const config = stageConfig(stage);
-   return createAccessTokenService({
+@@ -80,15 +80,7 @@ const CLAIMS: AccessTokenClaims = { userId: 'user-1', sessionId: 'session-1' };
+ 
+ const stageConfig = (stage: Stage) => loadConfig({ ...PROD_BASE, ...STAGES[stage] });
+ 
+-const pod = (stage: Stage, nowMs = T0) => {
+-  const config = stageConfig(stage);
+-  return createAccessTokenService({
 -    secret: config.jwtSecret,
 -    previousSecret: config.jwtSecretPrevious,
 -    ttlMs: config.accessTtlMs,
 -    now: () => nowMs,
 -  });
-+    jwtSecret: config.jwtSecret,
-+    jwtSecretPrevious: config.jwtSecretPrevious,
-+    accessTtlMs: config.accessTtlMs,
-+  }, { now: () => nowMs });
- };
+-};
++const pod = (stage: Stage, nowMs = T0) => createAccessTokenService(stageConfig(stage), { now: () => nowMs });
  
  const accepts = async (verifier: Stage, signer: Stage, { signedAt = T0, verifiedAt = T0 } = {}) => {
+   const token = await pod(signer, signedAt).sign(CLAIMS);
 diff --git a/apps/bff/src/platform/shutdown.test.ts b/apps/bff/src/platform/shutdown.test.ts
 index 1d59f57..381228f 100644
 --- a/apps/bff/src/platform/shutdown.test.ts
@@ -677,3 +699,20 @@ index 9adfc4c..cc48b7d 100644
      sync: new InMemorySyncBroker({ logger: silentLogger }),
      rateLimiters: { memory: limiter, open: limiter },
      logger: silentLogger,
+diff --git a/docs/conventions/type-safety.md b/docs/conventions/type-safety.md
+index ed83573..d74cb80 100644
+--- a/docs/conventions/type-safety.md
++++ b/docs/conventions/type-safety.md
+@@ -14,7 +14,11 @@
+   `satisfies`, 브랜드 타입으로 선언해 오타가 컴파일 에러가 되게 한다.
+ - **설정의 기본값은 설정에만 둔다**: 환경 변수에서 읽은 값이나 로거를 받는 인자는 필수로 하고, 받는 쪽에 기본값을 두지 않는다.
+   받는 쪽에도 기본값이 있으면 조립하는 곳이 한 줄을 빠뜨려도 통과하고, 운영자가 바꾼 설정이나 로그가 조용히 사라진다.
+-  없을 수 있는 값은 생략이 아니라 `null`로 넘긴다. 이렇게 잡는 것은 빠뜨린 것뿐이고, 같은 타입의 틀린 값을 넘기는 실수는 못 잡는다.
++  없을 수 있는 값은 생략이 아니라 `null`로 넘긴다. 이렇게 잡는 것은 빠뜨린 것뿐이다.
++- **설정을 받는 부품은 설정의 이름 그대로 받는다**: 설정 값이 필요한 `create*`는 첫 인자로 설정 타입의 `Pick`을 받고, 조립하는 곳은
++  `createShutdown(runtime, deps)`처럼 설정을 통째로 넘긴다. `ttlMs: config.accessTtlMs`처럼 조립하는 곳에서 이름을 바꿔 넘기면, 같은
++  타입의 다른 값을 넘겨도 타입이 맞는다. 부품 안에서 이름을 바꾸는 곳은 그 부품의 테스트가 본다(T355). `new SqlTaskStore(db, 상한)`처럼
++  값 하나만 받는 클래스에는 아직 쓰지 않아, 상한을 바꿔 넘기는 실수는 못 잡는다.
+ 
+ ## 코드베이스의 실례
+ 
