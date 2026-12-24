@@ -546,10 +546,10 @@ index 0000000..5e2d759
 +}
 diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
 new file mode 100644
-index 0000000..ff0df6e
+index 0000000..16a289b
 --- /dev/null
 +++ b/apps/web/src/entities/task/task-sync.ts
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,259 @@
 +import type { LoadSubsetOptions, SyncConfig } from '@tanstack/react-db';
 +import {
 +  type Project,
@@ -607,10 +607,7 @@ index 0000000..ff0df6e
 +    readPage: readChangePage,
 +    onPulled: aggregates.refreshIfOutdated,
 +  });
-+  const scopes = createHeldScopes(
-+    { gcTime, signal, fetch: fetchScope, install: installScope, onExpire: prune },
-+    initial?.scopes,
-+  );
++  const scopes = createHeldScopes({ gcTime, signal, fetch: fetchScope, install: installScope, onExpire: prune }, initial?.scopes);
 +  const rows = createSourceRows({
 +    loadedScopes: scopes.loaded,
 +    acceptsNew: (task) => isActing(task.id) || scopes.covers(task),

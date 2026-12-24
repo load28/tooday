@@ -1,6 +1,6 @@
 diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
 new file mode 100644
-index 0000000..cc445ff
+index 0000000..02cf080
 --- /dev/null
 +++ b/apps/web/src/app/task-detail-delete.test.tsx
 @@ -0,0 +1,134 @@
@@ -31,7 +31,7 @@ index 0000000..cc445ff
 +
 +async function openDetail() {
 +  const { transport } = createOnlineOnlyTransport();
-+  const answers: PromiseWithResolvers<void>[] = [];
++  const answers: ReturnType<typeof Promise.withResolvers<void>>[] = [];
 +  let deletedElsewhere = false;
 +  transport.remove = async (id) => {
 +    const answer = Promise.withResolvers<void>();
@@ -99,8 +99,8 @@ index 0000000..cc445ff
 +    await act(async () => answers[0]?.resolve());
 +    await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/today' }));
 +    expect(cache.tasks.has(task.id)).toBe(false);
-+    await pressDelete();
-+    expect(answers).toHaveLength(1);
++    await act(() => new Promise((resolve) => setTimeout(resolve)));
++    expect((await deleteButton()).hasAttribute('data-loading')).toBe(true);
 +    expect(notFoundSeen).toBe(false);
 +  });
 +
