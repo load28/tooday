@@ -123,9 +123,9 @@ describe('ConnectionLimiter', () => {
 
   it.each([
     { connections: 11, spreadMs: 450, steps: [3, 3, 3, 2] },
-    { connections: 151, spreadMs: 15_000, steps: [2, ...Array(149).fill(1)] },
-    { connections: 299, spreadMs: 15_000, steps: [...Array(149).fill(2), 1] },
-  ])('closeAll은 연결 $connections개를 $spreadMs ms에 나눌 때 뒤로 갈수록 몰리지 않는다 (T347)', async ({ connections, spreadMs, steps }) => {
+    { connections: 151, spreadMs: 15_000, steps: [2, ...Array<number>(149).fill(1)] },
+    { connections: 299, spreadMs: 15_000, steps: [...Array<number>(149).fill(2), 1] },
+  ])('closeAll은 $connections개를 $spreadMs ms에 나눠도 뒤로 몰리지 않는다', async ({ connections, spreadMs, steps }) => {
     const { limiter, closed } = openConnections(Array.from({ length: connections }, (_, index) => `u${index}`));
     const { closedBefore, sleep } = recordedSleep(closed);
     expect(await limiter.closeAll({ spreadMs, sleep })).toBe(connections);
@@ -159,7 +159,9 @@ describe('ConnectionLimiter', () => {
 
   it('closeAll은 나눠 닫는 사이 남은 연결이 모두 끊기면 더 기다리지 않는다', async () => {
     const { limiter, closed, leases } = openConnections(['u0', 'u1', 'u2', 'u3']);
-    const { waits, sleep } = recordedSleep(closed, () => leases.forEach((lease) => lease?.release()));
+    const { waits, sleep } = recordedSleep(closed, () => {
+      for (const lease of leases) lease?.release();
+    });
     expect(await limiter.closeAll({ spreadMs: 1_000, sleep })).toBe(1);
     expect(waits).toHaveLength(1);
   });
