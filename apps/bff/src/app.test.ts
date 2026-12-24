@@ -148,7 +148,7 @@ describe('health', () => {
 
 describe('ready (T056)', () => {
   it('점검이 통과하면 200', async () => {
-    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }], { logger: silentLogger });
     const { app } = setup({}, { readiness });
     const res = await app.request('/ready');
     expect(res.status).toBe(200);
@@ -157,7 +157,7 @@ describe('ready (T056)', () => {
   });
 
   it('종료 중이면 503 — liveness(/health)는 그대로 200', async () => {
-    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
+    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }], { logger: silentLogger });
     const { app } = setup({}, { readiness });
     readiness.markDraining();
     expect((await app.request('/ready')).status).toBe(503);

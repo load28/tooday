@@ -1,4 +1,4 @@
-import { acceptRequestId, buildLogRecord, type LogFields, type LogLevel, REQUEST_ID_HEADER } from '@tooday/shared';
+import { acceptRequestId, buildLogRecord, errorMessage, type LogFields, type LogLevel, REQUEST_ID_HEADER } from '@tooday/shared';
 import { createMiddleware } from 'hono/factory';
 
 export type { LogFields } from '@tooday/shared';
@@ -10,6 +10,24 @@ export function errorStack(error: unknown): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function errorCode(error: unknown): string | undefined {
+  try {
+    return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 로그에 싣는 오류 필드 — code(서버 오류면 SQLSTATE, 소켓 오류면 Node 오류 코드)와 message만.
+ * 오류 객체를 통째로 싣지 않는다: 풀은 오류에 클라이언트를 붙이고(`err.client`), 그 안에 연결 설정(비밀번호)이 있다.
+ */
+export function errorFields(error: unknown): { code?: string; message: string } {
+  const code = errorCode(error);
+  const message = errorMessage(error);
+  return code === undefined ? { message } : { code, message };
 }
 
 export type LogFormat = 'json' | 'pretty';
