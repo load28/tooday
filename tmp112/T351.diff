@@ -28,10 +28,10 @@ index aaaa0a0..a6d15b8 100644
  }
 diff --git a/scripts/lint-deps.test.ts b/scripts/lint-deps.test.ts
 new file mode 100644
-index 0000000..ad9dd26
+index 0000000..0a7f2f5
 --- /dev/null
 +++ b/scripts/lint-deps.test.ts
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,265 @@
 +import { afterAll, describe, expect, test } from 'bun:test';
 +import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 +import { tmpdir } from 'node:os';
@@ -156,6 +156,8 @@ index 0000000..ad9dd26
 +
 +type Files = Readonly<Record<string, string>>;
 +
++const run = (cwd: string, ...command: string[]) => Bun.spawnSync(command, { cwd });
++
 +const lint = (files: Files) => {
 +  const root = mkdtempSync(join(workDir, 'repo-'));
 +  const write = (file: string, content: string): void => {
@@ -183,8 +185,11 @@ index 0000000..ad9dd26
 +  write('packages/shared/src/index.ts', 'export {};\n');
 +  for (const [file, content] of Object.entries(files)) write(file, content);
 +
-+  const { exitCode, stdout, stderr } = Bun.spawnSync(['node', 'scripts/lint-deps.mjs'], { cwd: root });
-+  const output = Bun.stripANSI(`${stdout}${stderr}`);
++  run(root, 'git', 'init', '--quiet');
++  run(root, 'git', '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'empty');
++  const { exitCode, stdout, stderr } = run(root, 'node', 'scripts/lint-deps.mjs');
++  if (stderr.length > 0) throw new Error(stderr.toString());
++  const output = Bun.stripANSI(stdout.toString());
 +  const brokenRules = [...output.matchAll(/^\s*error (\S+): (\S+)/gm)].map(([, rule, file]) => `${file} ${rule}`);
 +  return { exitCode, output, brokenRules };
 +};
@@ -210,7 +215,7 @@ index 0000000..ad9dd26
 +
 +  test('순환 말고 모든 규칙에 막는 자리가 있다', () => {
 +    const names = (config.forbidden ?? []).map(({ name }) => name ?? '').filter((name) => name !== 'no-circular');
-+    expect(ruleCases.map(({ rule }) => rule).toSorted()).toEqual(names.toSorted());
++    expect(new Set(ruleCases.map(({ rule }) => rule))).toEqual(new Set(names));
 +  });
 +
 +  test('막을 것이 있으면 실패한다', () => {
@@ -272,7 +277,11 @@ index 0000000..ad9dd26
 +
 +  test('위반이 256개여도 실패한다', () => {
 +    const to = `${WEB}/routes/_app/route`;
-+    const imports = Array.from({ length: 256 }, (_, index) => ({ file: `${WEB}/features/today/p${index}.ts`, to, source: plainImport }));
++    const imports = Array.from({ length: 256 }, (_, index) => ({
++      file: `${WEB}/features/today/p${index}.ts`,
++      to,
++      source: plainImport,
++    }));
 +    const { exitCode, brokenRules } = lint(treeOf(imports));
 +    expect(brokenRules).toHaveLength(256);
 +    expect(exitCode).toBe(1);
