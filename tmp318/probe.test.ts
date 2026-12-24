@@ -58,7 +58,7 @@ const titles = (data: Awaited<ReturnType<typeof world>>['data']) => data.taskVie
 const opened = (p: Promise<unknown>) => Promise.race([p.then(() => '열림', () => '오류'), new Promise((ok) => setTimeout(() => ok('멈춤'), 300))]);
 
 it('실패와 변경이 겹치는 때', async () => {
-  const tally: Record<string, number> = {};
+  const tally: Record<string, number> = {}; const lucky: string[] = [];
   for (const recovered of [true, false]) for (let gap = 0; gap <= 40; gap++) for (const first of ['실패', '변경']) for (const twice of [false, true]) {
     const w = await world();
     w.gate(true);
@@ -75,10 +75,10 @@ it('실패와 변경이 겹치는 때', async () => {
     w.down(false);
     const again = got === '열림' ? '-' : await opened(w.data.preload(detail));
     const key = `${recovered ? '그새 살아남' : '계속 503'}: 처음 ${got}(${status}) 다시 ${again} 업무 "${titles(w.data)}" 요청 ${before}+${w.details() - before}`;
-    tally[key] = (tally[key] ?? 0) + 1;
+    tally[key] = (tally[key] ?? 0) + 1; if (got === '열림') lucky.push(`${first}${gap}${twice ? '둘' : ''}`);
     await w.end();
   }
-  for (const [k, n] of Object.entries(tally)) out(`겹침 ${n}개 ${k}`);
+  for (const [k, n] of Object.entries(tally)) out(`겹침 ${n}개 ${k}`); out(`되묻기로 열린 때 ${lucky.join(' ')}`);
 }, 200_000);
 
 it('다시 여는 길', async () => {
@@ -121,12 +121,17 @@ it('오래 연 탭의 기억', async () => {
   setFlagsFromString('--expose_gc'); const gc = runInNewContext('gc') as () => void;
   const w = await world();
   const refs: WeakRef<object>[] = [];
-  const sync = (w.data.tasks as unknown as { _sync: { syncLoadSubsetFn: (o: { subscription?: object }) => unknown } })._sync;
-  const load = sync.syncLoadSubsetFn; let without = 0;
-  sync.syncLoadSubsetFn = (o) => { if (o.subscription) { if (!refs.some((r) => r.deref() === o.subscription)) refs.push(new WeakRef(o.subscription)); } else without += 1; return load(o); };
+  const kinds = [WeakMap.prototype, Map.prototype] as unknown as { set: (key: object, value: unknown) => unknown }[];
+  for (const kind of kinds) {
+    const add = kind.set;
+    kind.set = function (this: unknown, key: object, value: unknown) {
+      if (value instanceof Promise && typeof (key as { requestSnapshot?: unknown })?.requestSnapshot === 'function' && !refs.some((r) => r.deref() === key)) refs.push(new WeakRef(key));
+      return add.call(this, key, value);
+    };
+  }
   w.down(true);
   for (let i = 0; i < 200; i++) { await w.data.preload(detail).catch(() => {}); await w.change(); }
   for (let i = 0; i < 5; i++) { await rest(); gc(); }
-  out(`기억: 실패하며 다시 연 구독 ${refs.length}개 가운데 남은 것 ${refs.filter((r) => r.deref()).length}, 구독 없이 부른 것 ${without}, 요청 ${w.details()}`);
+  out(`기억: 실패하며 다시 연 구독 ${refs.length}개 가운데 남은 것 ${refs.filter((r) => r.deref()).length}, 요청 ${w.details()}`);
   await w.end();
 }, 120_000);

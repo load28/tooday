@@ -2461,28 +2461,71 @@ describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)',
     expect(replacedAll).not.toHaveBeenCalled();
   });
 
-  it('그동안 읽기가 실패한 화면은 다른 변경이 와도 되묻지 않고, 다시 열면 새로 읽는다 (T318)', async () => {
-    const { data, remote, answer, saving } = await whileSaving();
-    const { snapshot } = remote.transport;
+  describe('그동안 읽기에 실패한 화면은 (T318)', () => {
     const detail = { kind: 'task', id: away.id } as const;
     const board = { kind: 'project', projectId: project.id } as const;
-    const recover = vi.mocked(snapshot).getMockImplementation();
-    vi.mocked(snapshot).mockRejectedValue(new Error('503'));
-    for (const scope of [detail, board]) await expect(data.preload(scope)).rejects.toThrow();
-    vi.mocked(snapshot).mockClear();
-    for (const [at, title] of ['하나', '둘', '셋'].entries()) {
-      remote.rows.set(beside.id, { ...toChange({ ...beside, title, version: at + 2 }), syncSeq: at + 2 });
-      await data.pull();
-      expect(data.taskView(week).get(beside.id)?.title).toBe(title);
-    }
-    expect(snapshot).not.toHaveBeenCalled();
 
-    if (recover) vi.mocked(snapshot).mockImplementation(recover);
-    await data.preload(detail);
-    expect(snapshot).toHaveBeenCalledTimes(1);
-    expect(data.taskView(detail).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
-    answer.resolve({ task: { ...task, status: 'done', version: 2 } });
-    await saving;
+    async function withFailedScreens() {
+      const world = await whileSaving();
+      const { data, remote, answer, saving } = world;
+      const read = remote.transport.snapshot;
+      let down = true;
+      const snapshot = vi.fn<TaskTransport['snapshot']>(async (scope, signal) => {
+        if (down && (scope.kind === 'task' || scope.kind === 'project')) throw new Error('503');
+        return read(scope, signal);
+      });
+      remote.transport.snapshot = snapshot;
+      for (const scope of [detail, board]) await expect(data.preload(scope)).rejects.toThrow('503');
+      snapshot.mockClear();
+      let version = beside.version;
+      return {
+        ...world,
+        asked: () => snapshot.mock.calls.map(([{ kind }]) => kind),
+        restore: () => {
+          down = false;
+        },
+        async changeElsewhere() {
+          version += 1;
+          remote.rows.set(beside.id, { ...toChange({ ...beside, title: `${version}번째`, version }), syncSeq: version });
+          await data.pull();
+          expect(data.taskView(week).get(beside.id)?.title).toBe(`${version}번째`);
+        },
+        async finishSaving() {
+          answer.resolve({ task: { ...task, status: 'done', version: 2 } });
+          expect(await saving).toBe('저장됨');
+        },
+      };
+    }
+
+    it('다른 변경이 와도 되묻지 않는다', async () => {
+      const { asked, changeElsewhere, finishSaving } = await withFailedScreens();
+      for (let i = 0; i < 3; i++) await changeElsewhere();
+      await finishSaving();
+      expect(asked()).toEqual([]);
+    });
+
+    it('커서가 만료돼 다시 맞춰도 되묻지 않는다', async () => {
+      const { remote, asked, changeElsewhere, finishSaving } = await withFailedScreens();
+      vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
+      await changeElsewhere();
+      await finishSaving();
+      expect(asked()).toEqual(['projects', 'range']);
+    });
+
+    it('다시 열 때마다 새로 읽고, 서버가 살아나면 열린다', async () => {
+      const { data, asked, restore, changeElsewhere, finishSaving } = await withFailedScreens();
+      await changeElsewhere();
+      await expect(data.preload(detail)).rejects.toThrow('503');
+      await changeElsewhere();
+      expect(asked()).toEqual(['task']);
+
+      restore();
+      await data.preload(detail);
+      await changeElsewhere();
+      expect(asked()).toEqual(['task', 'task']);
+      expect(data.taskView(detail).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
+      await finishSaving();
+    });
   });
 });
 
