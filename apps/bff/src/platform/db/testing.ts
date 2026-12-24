@@ -86,7 +86,7 @@ function testConnections(): Promise<TestConnections> {
     await ensureTestDatabase(pgTestUrl);
     const migrator = createPostgresMigrationDatabase({ url: pgTestUrl, timeouts: TEST_PG_TIMEOUTS, logger: silentLogger });
     try {
-      await migrateToLatest(migrator);
+      await migrateToLatest(migrator, { logger: silentLogger });
     } finally {
       await migrator.destroy();
     }

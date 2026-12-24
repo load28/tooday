@@ -3,9 +3,13 @@ import { sql } from 'kysely';
 import pg from 'pg';
 import { ensureAppLogin } from '#bff/platform/db/app-login';
 import { APP_LOGINS } from '#bff/platform/db/app-login-accounts';
-import { ownerDatabase, pgTestUrl } from '#bff/platform/db/testing';
+import { migrateToLatest } from '#bff/platform/db/migrate';
+import { StaticMigrationProvider } from '#bff/platform/db/migrations';
+import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { ownerDatabase, pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+import { silentLogger } from '#bff/platform/testing';
 
 async function runMigrate(env: Record<string, string>) {
   const { DATABASE_URL: _url, APP_DATABASE_URL: _appUrl, BFF_LOG_FORMAT: _format, ...base } = process.env;
@@ -176,6 +180,47 @@ describe('마이그레이션 진입점 — 앱의 로그인 계정 (T253)', () =
       await sql`drop role if exists ${sql.id(user)}`.execute(db);
     }
   });
+});
+
+describe('마이그레이션 진입점 — 앱에 물러날 때 (T342)', () => {
+  it('물러난 마이그레이션의 이름과 다시 할 때까지의 시간을 남기고, 다시 해 0으로 끝난다', async () => {
+    const owner = await ownerDatabase();
+    const name = `tooday_job_${crypto.randomUUID().replaceAll('-', '')}`;
+    await sql`create database ${sql.id(name)}`.execute(owner);
+    const url = new URL(pgTestUrl);
+    url.pathname = `/${name}`;
+    const connect = () =>
+      createPostgresMigrationDatabase({
+        url: url.toString(),
+        timeouts: { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 },
+        logger: silentLogger,
+      });
+    const [app, observer] = [connect(), connect()];
+    try {
+      const all = Object.entries(await new StaticMigrationProvider().getMigrations());
+      const last = '0020_drop_tasks_project_id_fkey';
+      const beforeLast = Object.fromEntries(all.filter(([migration]) => migration < last));
+      await migrateToLatest(app, { logger: silentLogger, provider: { getMigrations: async () => beforeLast } });
+
+      const { job } = await app.transaction().execute(async (trx) => {
+        await sql`select count(*) from tasks`.execute(trx);
+        const job = runMigrate({ NODE_ENV: 'test', DATABASE_URL: url.toString() });
+        await waitForLockWaiters(observer, 1);
+        await Bun.sleep(600);
+        return { job };
+      });
+
+      const { exitCode, lines } = await job;
+      expect(exitCode).toBe(0);
+      expect(lines[0]).toBe(
+        `[warn] migration_yielded migration=${last} code=55P03 message=canceling statement due to lock timeout retryInMs=1000`,
+      );
+      expect(lines.at(-1)).toStartWith(`[info] migrations_applied applied=["${last}"`);
+    } finally {
+      await Promise.all([app.destroy(), observer.destroy()]);
+      await sql`drop database ${sql.id(name)} with (force)`.execute(owner);
+    }
+  }, 15_000);
 });
 
 describe('마이그레이션 진입점 — 로그 형식', () => {
