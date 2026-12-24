@@ -1,13 +1,17 @@
 import { randomBytes } from 'node:crypto';
 import {
   bffServer,
+  type CompressionCheck,
+  compressionErrors,
   containerLimits,
   describeExit,
   documentErrors,
   exitErrors,
   migrateCommand,
+  requiredEncodings,
   routeFailureErrors,
   type Server,
+  scriptAndStylePathsOf,
   staticFileErrors,
   webServer,
 } from './production-images.ts';
@@ -91,6 +95,35 @@ const openLogin = async (expectedStatus: number): Promise<Outcome> => {
   };
 };
 
+const askCompressed = (path: string, encoding: string) =>
+  fetch(urlOf(webServer, path), {
+    headers: { 'Accept-Encoding': encoding },
+    decompress: false,
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
+
+const compressionChecksOf = async (path: string): Promise<readonly CompressionCheck[]> => {
+  const plainBytes = (await (await askCompressed(path, 'identity')).bytes()).length;
+  return Promise.all(
+    requiredEncodings.map(async (encoding) => ({
+      path,
+      plainBytes,
+      encoding,
+      response: await askCompressed(path, encoding),
+    })),
+  );
+};
+
+const openScriptsAndStyles = async (): Promise<Outcome> => {
+  const html = await (await ask(urlOf(webServer, '/login'))).text();
+  const paths = scriptAndStylePathsOf(html);
+  const checks = (await Promise.all(paths.map(compressionChecksOf))).flat();
+  return {
+    saw: `파일 ${paths.length}개, 1KB 이상은 모두 ${requiredEncodings.join('과 ')}로 온다`,
+    errors: compressionErrors(checks),
+  };
+};
+
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const errorsInOrder = async (stages: readonly Stage[]): Promise<readonly string[]> => {
@@ -171,6 +204,7 @@ const stages: readonly Stage[] = [
     },
   },
   { name: 'BFF가 켜져 있을 때 /login을 연다', run: () => openLogin(200) },
+  { name: '/login이 부르는 스크립트와 스타일을 압축해 받는다', run: openScriptsAndStyles },
   {
     name: 'BFF를 SIGTERM으로 끈다',
     run: () => {
