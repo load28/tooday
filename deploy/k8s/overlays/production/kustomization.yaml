@@ -59,8 +59,6 @@ patches:
         path: /metadata/annotations
         value:
           alb.ingress.kubernetes.io/healthcheck-path: /robots.txt
-          # 문서와 그 문서가 가리키는 파일을 같은 Pod가 준다(T359) — 롤링 배포 중에는 Pod마다 가진 파일이 다르다.
-          # 이 주석은 Ingress의 같은 주석을 통째로 대신하므로 대상 해제 지연도 함께 적는다.
           alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=30,stickiness.enabled=true,stickiness.type=lb_cookie,stickiness.lb_cookie.duration_seconds=60
   # ALB는 IP 대상으로 Pod에 바로 붙는다 — VPC 대역(ALB ENI)에서 BFF로 들어오는 것을 연다
   - target:

@@ -137,6 +137,29 @@ describe('다른 서비스에 고정 세션이 걸리면 거부한다', () => {
     expect(errors[0]).toContain('stickiness.enabled가 false여야 한다(지금: true)');
   });
 
+  const main = ingress();
+  const adminIngress = { ...ingress({}, ['admin']), metadata: { ...main.metadata, name: 'admin' } };
+  const stickyAdmin = service('admin', { [attributesKey]: valid });
+
+  test.each([
+    ['앞', [adminIngress, main]],
+    ['뒤', [main, adminIngress]],
+  ])('Ingress가 둘이면 모두 본다: 켠 쪽이 %s', (_name, ingresses) => {
+    const { exitCode, errors } = run(bff, web(valid), stickyAdmin, ...ingresses);
+    expect(exitCode).toBe(1);
+    expect(errors).toEqual([expect.stringContaining('Ingress tooday/admin → Service tooday/admin: ')]);
+  });
+
+  test.each([
+    ['앞', ['admin', 'web']],
+    ['뒤', ['web', 'admin']],
+  ])('한 규칙의 경로가 둘이면 모두 본다: 켠 쪽이 %s', (_name, names) => {
+    const paths = names.map((name) => ({ path: `/${name}`, pathType: 'Prefix', backend: backend(name) }));
+    const { exitCode, errors } = run(web(valid), stickyAdmin, { ...main, spec: { rules: [{ http: { paths } }] } });
+    expect(exitCode).toBe(1);
+    expect(errors).toEqual([expect.stringContaining('Ingress tooday/tooday → Service tooday/admin: ')]);
+  });
+
   test('defaultBackend가 가리키는 서비스도 본다', () => {
     const { spec, ...rest } = ingress({ [attributesKey]: valid }, ['web']);
     const { exitCode, errors } = run(bff, service('web'), { ...rest, spec: { ...spec, defaultBackend: backend('bff') } });

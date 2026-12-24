@@ -602,11 +602,25 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
 - 쿠키를 막은 브라우저, 그리고 마지막 요청에서 60초가 지난 탭은 전처럼 아무 Pod로나 간다. 로그인한 화면의 코드를 못 받으면 앱이 문서를 한 번 새로 연다
   ([web-cache-policy.md](../conventions/web-cache-policy.md)의 "로그인한 화면의 코드").
 
+**대가**: 한 Pod의 SSR만 고장 나면 새로 고쳐도 60초 안에는 같은 Pod로 가고, 그때마다 60초를 다시 센다. 웹의 헬스체크는 정적 파일 `/robots.txt`라 그 Pod가 대상에 남기 때문이다.
+전에는 새로 고치면 다른 Pod로 갈 수 있었다.
+
 **첫 배포 뒤 확인**: 실제 ALB에서는 아직 재지 않았다.
 
 - `curl -sI https://<WEB_HOST>/login`의 답에 `AWSALB` 쿠키가 있고, `curl -sI https://<API_HOST>/health`의 답에는 없는지 본다.
-- AWS 문서는 고정 세션의 요구 사항으로 가용 영역마다 정상 대상 하나를 든다. 우리는 가용 영역이 셋이고 웹 Pod는 최소 둘이다. 쿠키를 실은 요청이 정말 같은 Pod로 가는지
-  액세스 로그의 `target:port`로 본다("ALB 액세스 로그" 절).
+- 쿠키를 실은 요청이 한 Pod로만 가는지 본다. 웹 Pod가 둘 이상일 때 한 곳에서 쿠키를 이어 보낸다.
+
+  ```sh
+  for i in $(seq 20); do curl -s -o /dev/null -A sticky-check -c /tmp/alb-cookies -b /tmp/alb-cookies https://<WEB_HOST>/login; done
+  ```
+
+  액세스 로그에는 쿠키가 남지 않으므로 User-Agent가 `sticky-check`인 줄을 찾아 `target:port`가 하나인지 본다("ALB 액세스 로그" 절). `-c`와 `-b`를 빼고
+  User-Agent를 바꿔 한 번 더 보내면 여럿이 나와야 한다. 여기서도 하나면 이 확인으로는 알 수 없다.
+
+**가용 영역**: AWS는 고정 세션의 [요구 사항](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html)으로 가용 영역마다 정상 대상 하나를 든다. 우리는 영역이 셋이고 노드와 웹 Pod가
+기본으로 최소 둘씩이라, 웹이 없는 영역이 있을 수 있다. 그래도 동작할 것으로 본다. 같은 문서가 고정 세션을 켜지 못한다고 적은 것은 교차 영역 분산을 껐을 때뿐이고,
+켜져 있으면 웹이 없는 영역의 ALB 노드도 다른 영역의 Pod로 보낸다. ALB의 교차 영역 분산은 늘 켜져 있고 대상 그룹에서만 끌 수 있는데, 우리는 끄지 않는다.
+**대상 그룹에 `load_balancing.cross_zone.enabled=false`를 적지 않는다.** 이것은 문서에서 이끌어 낸 판단이라, 첫 배포 뒤 위의 방법으로 확인한다.
 
 **끄기**: 주석을 지우거나 이 변경을 되돌리는 것으로는 꺼지지 않는다. 컨트롤러는 적힌 속성만 바꾸고 나머지는 대상 그룹에 있던 값으로 둔다.
 `web` Service의 주석을 `deregistration_delay.timeout_seconds=30,stickiness.enabled=false`로 바꿔 배포하고, 켜져 있기를 요구하는 CI 검사도 같은 PR에서 고친다.
