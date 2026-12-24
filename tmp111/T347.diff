@@ -22,6 +22,81 @@ index eebc284..d08b065 100644
    timeoutMs: runtime.shutdownTimeoutMs,
    sleep: Bun.sleep,
    exit: (code) => process.exit(code),
+diff --git a/apps/bff/src/platform/connection-limiter.test.ts b/apps/bff/src/platform/connection-limiter.test.ts
+index 7998801..6506018 100644
+--- a/apps/bff/src/platform/connection-limiter.test.ts
++++ b/apps/bff/src/platform/connection-limiter.test.ts
+@@ -80,15 +80,61 @@ describe('ConnectionLimiter', () => {
+     expect(limiter.tryAcquire('u1')).not.toBeNull();
+   });
+ 
+-  it('closeAll은 모든 사용자의 열린 연결을 닫고 카운트를 비운다 (T056)', () => {
++  function openConnections(count: number) {
+     const limiter = new ConnectionLimiter(5);
+-    const aborted: string[] = [];
+-    limiter.tryAcquire('u1')?.onClose(() => aborted.push('a'));
+-    limiter.tryAcquire('u2')?.onClose(() => aborted.push('b'));
+-    expect(limiter.closeAll()).toBe(2);
+-    expect(aborted.sort()).toEqual(['a', 'b']);
+-    expect(limiter.count('u1')).toBe(0);
+-    expect(limiter.count('u2')).toBe(0);
+-    expect(limiter.closeAll()).toBe(0);
++    const closed: number[] = [];
++    const open = (index: number) => {
++      const lease = limiter.tryAcquire(`u${index}`);
++      lease?.onClose(() => closed.push(index));
++      return lease;
++    };
++    const leases = Array.from({ length: count }, (_, index) => open(index));
++    return { limiter, closed, leases, open };
++  }
++
++  it('closeAll은 나누는 시간이 0이면 모든 사용자의 열린 연결을 기다리지 않고 닫는다 (T056)', async () => {
++    const { limiter, closed } = openConnections(3);
++    const sleep = () => Promise.reject(new Error('기다리면 안 된다'));
++    const closing = limiter.closeAll({ spreadMs: 0, sleep });
++    expect(closed).toEqual([0, 1, 2]);
++    expect(await closing).toBe(3);
++    expect(limiter.count('u0')).toBe(0);
++    expect(await limiter.closeAll({ spreadMs: 0, sleep })).toBe(0);
++  });
++
++  it('closeAll은 연결을 나누는 시간에 고르게 나눠 닫는다 (T347)', async () => {
++    const { limiter, closed } = openConnections(10);
++    const closedBefore: number[] = [];
++    let slept = 0;
++    const sleep = async (ms: number) => {
++      closedBefore.push(closed.length);
++      slept += ms;
++    };
++    expect(await limiter.closeAll({ spreadMs: 500, sleep })).toBe(10);
++    expect(closedBefore).toEqual([2, 4, 6, 8]);
++    expect(slept).toBeLessThanOrEqual(500);
++    expect(closed).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
++  });
++
++  it('closeAll은 연결이 나누는 걸음보다 적어도 한꺼번에 닫지 않고, 모두 닫으면 남은 시간을 기다리지 않는다', async () => {
++    const { limiter, closed } = openConnections(2);
++    const closedBefore: number[] = [];
++    const sleep = async () => void closedBefore.push(closed.length);
++    expect(await limiter.closeAll({ spreadMs: 1_000, sleep })).toBe(2);
++    expect(closedBefore).toEqual([1, 1, 1, 1, 1]);
++  });
++
++  it('closeAll이 나눠 닫는 사이 스스로 끝난 연결은 세지 않고, 새로 열린 연결은 끝에 닫는다', async () => {
++    const { limiter, closed, leases, open } = openConnections(4);
++    let steps = 0;
++    const sleep = async () => {
++      steps += 1;
++      if (steps !== 1) return;
++      leases[3]?.release();
++      open(9);
++    };
++    expect(await limiter.closeAll({ spreadMs: 200, sleep })).toBe(4);
++    expect(closed).toEqual([0, 1, 2, 9]);
++    expect(limiter.count('u9')).toBe(0);
+   });
+ });
 diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
 index ac7e0dc..dcd0b24 100644
 --- a/apps/bff/src/platform/connection-limiter.ts
@@ -113,6 +188,37 @@ index ac7e0dc..dcd0b24 100644
    }
  
    count(key: string): number {
+diff --git a/apps/bff/src/platform/runtime-config.test.ts b/apps/bff/src/platform/runtime-config.test.ts
+index 049f54c..2361492 100644
+--- a/apps/bff/src/platform/runtime-config.test.ts
++++ b/apps/bff/src/platform/runtime-config.test.ts
+@@ -9,6 +9,7 @@ describe('loadRuntimeConfig', () => {
+       idleTimeoutSeconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
+       shutdownDrainDelayMs: 0,
+       shutdownTimeoutMs: 20_000,
++      shutdownSseSpreadMs: 0,
+       migrateOnBoot: true,
+       expectedReplicas: 1,
+     });
+@@ -18,6 +19,18 @@ describe('loadRuntimeConfig', () => {
+     expect(loadRuntimeConfig({ NODE_ENV: 'production' }).shutdownDrainDelayMs).toBe(5_000);
+   });
+ 
++  test('프로덕션은 SSE를 15초에 나눠 닫고, 요청을 기다리는 시간이 더 짧으면 그 시간에 맞춘다 (T347)', () => {
++    const production = (env: Record<string, string>) => loadRuntimeConfig({ NODE_ENV: 'production', ...env }).shutdownSseSpreadMs;
++    expect(production({})).toBe(15_000);
++    expect(production({ BFF_SHUTDOWN_TIMEOUT_MS: '9000' })).toBe(9_000);
++    expect(production({ BFF_SHUTDOWN_SSE_SPREAD_MS: '20000' })).toBe(20_000);
++  });
++
++  test('SSE를 나눠 닫는 시간이 요청을 기다리는 시간보다 길면 거절한다 (T347)', () => {
++    expect(() => loadRuntimeConfig({ BFF_SHUTDOWN_SSE_SPREAD_MS: '20001' })).toThrow(ConfigError);
++    expect(() => loadRuntimeConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '5000', BFF_SHUTDOWN_SSE_SPREAD_MS: '5001' })).toThrow(ConfigError);
++  });
++
+   test('프로덕션은 부팅 마이그레이션을 끈다 — 명시하면 켤 수 있다 (T057)', () => {
+     expect(loadRuntimeConfig({ NODE_ENV: 'production' }).migrateOnBoot).toBe(false);
+     expect(loadRuntimeConfig({ NODE_ENV: 'production', BFF_MIGRATE_ON_BOOT: 'true' }).migrateOnBoot).toBe(true);
 diff --git a/apps/bff/src/platform/runtime-config.ts b/apps/bff/src/platform/runtime-config.ts
 index 44322ba..06da9a9 100644
 --- a/apps/bff/src/platform/runtime-config.ts
@@ -151,6 +257,153 @@ index 44322ba..06da9a9 100644
      migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
      expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1, max: SAFE_INTEGER }),
    };
+diff --git a/apps/bff/src/platform/shutdown.test.ts b/apps/bff/src/platform/shutdown.test.ts
+index 3e68433..670b32b 100644
+--- a/apps/bff/src/platform/shutdown.test.ts
++++ b/apps/bff/src/platform/shutdown.test.ts
+@@ -3,6 +3,7 @@ import { createShutdown, type ShutdownDeps } from '#bff/platform/shutdown';
+ 
+ const DRAIN_MS = 5_000;
+ const TIMEOUT_MS = 30_000;
++const SPREAD_MS = 15_000;
+ const SSE_OPEN = 3;
+ 
+ function deferred() {
+@@ -13,7 +14,7 @@ function deferred() {
+   return { promise, resolve };
+ }
+ 
+-type Gate = 'drain' | 'timeout' | 'gracefulStop' | 'forcedStop' | 'broker' | 'db';
++type Gate = 'drain' | 'timeout' | 'sse' | 'gracefulStop' | 'forcedStop' | 'broker' | 'db';
+ 
+ interface SetupOptions {
+   drainDelayMs?: number;
+@@ -24,7 +25,7 @@ interface SetupOptions {
+ 
+ function setup({
+   drainDelayMs = DRAIN_MS,
+-  open = ['drain', 'gracefulStop', 'forcedStop', 'broker', 'db'],
++  open = ['drain', 'sse', 'gracefulStop', 'forcedStop', 'broker', 'db'],
+   failing,
+   throwing,
+ }: SetupOptions = {}) {
+@@ -34,6 +35,7 @@ function setup({
+   const gates = {
+     drain: deferred(),
+     timeout: deferred(),
++    sse: deferred(),
+     gracefulStop: deferred(),
+     forcedStop: deferred(),
+     broker: deferred(),
+@@ -66,9 +68,10 @@ function setup({
+       },
+     },
+     sseConnections: {
+-      closeAll: () => {
+-        record('sse.closeAll');
++      closeAll: async ({ spreadMs }) => {
++        record(`sse.closeAll:${spreadMs}`);
+         if (throwing === 'sse') throw new Error('sse close failed');
++        await gates.sse.promise;
+         return SSE_OPEN;
+       },
+     },
+@@ -85,6 +88,7 @@ function setup({
+       if (throwing === 'redis') throw new Error('redis close failed');
+     },
+     drainDelayMs,
++    sseCloseSpreadMs: SPREAD_MS,
+     timeoutMs: TIMEOUT_MS,
+     sleep: (ms) => {
+       record(`sleep:${ms}`);
+@@ -104,7 +108,7 @@ describe('createShutdown', () => {
+       'markDraining',
+       `sleep:${DRAIN_MS}`,
+       'server.stop:false',
+-      'sse.closeAll',
++      `sse.closeAll:${SPREAD_MS}`,
+       `sleep:${TIMEOUT_MS}`,
+       'job:tombstone',
+       'job:refresh',
+@@ -121,7 +125,7 @@ describe('createShutdown', () => {
+   });
+ 
+   it('드레인 지연이 끝나기 전에는 서버를 멈추지 않는다', async () => {
+-    const { shutdown, events, gates, reached } = setup({ open: ['gracefulStop', 'broker', 'db'] });
++    const { shutdown, events, gates, reached } = setup({ open: ['sse', 'gracefulStop', 'broker', 'db'] });
+     const done = shutdown('SIGTERM');
+     await reached(`sleep:${DRAIN_MS}`);
+     expect(events).not.toContain('server.stop:false');
+@@ -138,7 +142,7 @@ describe('createShutdown', () => {
+   });
+ 
+   it('Redis 연결은 브로커·DB 닫기가 모두 끝난 뒤에 닫는다', async () => {
+-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'broker'] });
++    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'gracefulStop', 'broker'] });
+     const done = shutdown('SIGTERM');
+     await reached('close:db');
+     expect(events).toContain('close:broker');
+@@ -157,21 +161,33 @@ describe('createShutdown', () => {
+   }
+ 
+   it('처리 중인 요청이 시간 안에 끝나지 않으면 남은 연결을 강제로 닫는다', async () => {
+-    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'forcedStop', 'broker', 'db'] });
++    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'sse', 'forcedStop', 'broker', 'db'] });
+     const done = shutdown('SIGTERM');
+     await reached(`sleep:${TIMEOUT_MS}`);
+     expect(events).not.toContain('job:tombstone');
+     gates.timeout.resolve();
+     await done;
+-    expect(events.slice(4, 8)).toEqual(['sse.closeAll', `sleep:${TIMEOUT_MS}`, 'server.stop:true', 'job:tombstone']);
++    expect(events.slice(4, 8)).toEqual([`sse.closeAll:${SPREAD_MS}`, `sleep:${TIMEOUT_MS}`, 'server.stop:true', 'job:tombstone']);
+     expect(logs.at(-1)).toEqual({
+       message: 'shutdown_completed',
+       fields: { signal: 'SIGTERM', sseClosed: SSE_OPEN, forced: true },
+     });
+   });
+ 
++  it('SSE를 다 닫기 전에는 신호를 나르는 브로커를 닫지 않는다 (T347)', async () => {
++    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'forcedStop', 'broker', 'db'] });
++    const done = shutdown('SIGTERM');
++    await reached(`sleep:${TIMEOUT_MS}`);
++    await Bun.sleep(0);
++    expect(events).not.toContain('close:broker');
++    gates.sse.resolve();
++    await done;
++    expect(events).toContain('close:broker');
++    expect(events).not.toContain('server.stop:true');
++  });
++
+   it('강제로 닫기가 끝나기 전에는 작업을 멈추지 않는다', async () => {
+-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'broker', 'db'] });
++    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'broker', 'db'] });
+     const done = shutdown('SIGTERM');
+     await reached(`sleep:${TIMEOUT_MS}`);
+     gates.timeout.resolve();
+@@ -183,7 +199,7 @@ describe('createShutdown', () => {
+   });
+ 
+   it('브로커와 DB는 함께 닫기 시작한다', async () => {
+-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'forcedStop'] });
++    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'gracefulStop', 'forcedStop'] });
+     const done = shutdown('SIGTERM');
+     await reached('close:db');
+     expect(events).toContain('close:broker');
+@@ -209,12 +225,12 @@ describe('createShutdown', () => {
+   });
+ 
+   const throwingSteps = [
+-    ['sse', 'sse.closeAll'],
++    ['sse', `sleep:${TIMEOUT_MS}`],
+     ['job', 'job:tombstone'],
+     ['redis', 'redis.closeAll'],
+   ] as const;
+   for (const [throwing, step] of throwingSteps) {
+-    it(`동기 단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
++    it(`단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
+       const { shutdown, events } = setup({ throwing });
+       const error = await shutdown('SIGTERM').then(
+         () => null,
 diff --git a/apps/bff/src/platform/shutdown.ts b/apps/bff/src/platform/shutdown.ts
 index 6aea1c7..d6211ea 100644
 --- a/apps/bff/src/platform/shutdown.ts
@@ -203,3 +456,74 @@ index 6aea1c7..d6211ea 100644
      deps.exit(0);
    };
  }
+diff --git a/apps/bff/src/sse-shutdown.test.ts b/apps/bff/src/sse-shutdown.test.ts
+new file mode 100644
+index 0000000..3a63cf6
+--- /dev/null
++++ b/apps/bff/src/sse-shutdown.test.ts
+@@ -0,0 +1,65 @@
++import { expect, it } from 'bun:test';
++import { SYNC_EVENTS_PATH } from '@tooday/shared';
++import { createAccessTokenService } from '#bff/modules/auth/access-token';
++import { loadConfig } from '#bff/platform/config';
++import { ConnectionLimiter } from '#bff/platform/connection-limiter';
++import { createReadiness } from '#bff/platform/readiness';
++import { createShutdown } from '#bff/platform/shutdown';
++import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
++import { memoryStores, testApp } from '#bff/testing';
++
++const CONNECTIONS = 4;
++const SPREAD_MS = 1_200;
++
++it('종료할 때 SSE를 나눠 닫고, 아직 닫지 않은 SSE에는 신호가 계속 간다 (T347)', async () => {
++  const config = loadConfig({ NODE_ENV: 'test' });
++  const stores = memoryStores(config);
++  const sync = new InMemorySyncBroker({ logger: silentLogger });
++  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++  const app = testApp({ config, ...stores, sync, sseConnections });
++  const server = Bun.serve({ port: 0, fetch: app.fetch });
++  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
++  const { id } = await stores.users.create({ email: 'sse@tooday.app', password: 'pw-for-sse-test', name: 'S', requestId: null });
++  const { sessionId } = await stores.refreshTokens.issue(id);
++  const headers = { Authorization: `Bearer ${await accessTokens.sign({ userId: id, sessionId })}` };
++
++  const signals = Array.from({ length: CONNECTIONS }, () => 0);
++  const closedAt: number[] = [];
++  const streams = await Promise.all(signals.map(() => fetch(`${server.url.origin}${SYNC_EVENTS_PATH}`, { headers })));
++  const ended = streams.map(async (stream, index) => {
++    for await (const chunk of (stream.body as ReadableStream<Uint8Array>).pipeThrough(new TextDecoderStream())) {
++      signals[index] = (signals[index] ?? 0) + chunk.split('event: change').length - 1;
++    }
++    closedAt.push(performance.now());
++  });
++  while (signals.some((count) => count === 0)) await Bun.sleep(5);
++
++  const exited = Promise.withResolvers<number>();
++  const startedAt = performance.now();
++  void createShutdown({
++    logger: silentLogger,
++    readiness: createReadiness([], { logger: silentLogger }),
++    server,
++    sseConnections,
++    stopJobs: [],
++    closeConnections: [],
++    closeRedis: () => {},
++    drainDelayMs: 0,
++    sseCloseSpreadMs: SPREAD_MS,
++    timeoutMs: 10_000,
++    sleep: Bun.sleep,
++    exit: exited.resolve,
++  })('SIGTERM');
++
++  await Bun.sleep(SPREAD_MS / 2);
++  const stillOpen = sseConnections.count(id);
++  expect(stillOpen).toBeGreaterThan(0);
++  expect(stillOpen).toBeLessThan(CONNECTIONS);
++  sync.notify(id);
++
++  expect(await exited.promise).toBe(0);
++  await Promise.all(ended);
++  expect(signals.filter((count) => count === 2)).toHaveLength(stillOpen);
++  expect((closedAt.at(-1) ?? 0) - startedAt).toBeLessThan(SPREAD_MS + 1_000);
++});
