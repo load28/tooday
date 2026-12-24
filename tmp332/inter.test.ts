@@ -127,35 +127,36 @@ async function run(mod: typeof NEW, act: string, event: string, eventFirst: bool
   return w.log;
 }
 const outcome = (l: string) => /^(done|failed) /.test(l);
+const seen = (l: string[]) => [...l.filter((x) => !outcome(x)), ...l.filter(outcome).sort()].join('\n');
+const ends = (l: string[]) => l.filter((x) => x.startsWith('state')).join('\n');
+const screens = (l: string[]) => l.filter((x) => x.startsWith('state')).map((x) => { const v = JSON.parse(x.slice(6)); return JSON.stringify([v[1], v[4], v[5], v[7], v[8]]); }).join('\n');
+const extra = (l: string[]) => { const v = JSON.parse((l.find((x) => x.startsWith('state')) ?? 'state [[]]').slice(6)); const week = new Set((v[5] ?? []).map((t: { id: string }) => t.id)); return (v[0] ?? []).filter((t: { id: string }) => !week.has(t.id)).map((t: { id: string; date: string }) => `${t.id}@${t.date}`).join(); };
 it('사이사이', async () => {
-  const rejected: string[] = [];
-  process.on('unhandledRejection', (e) => rejected.push(String(e)));
-  const max = Number(process.env.K ?? 60);
-  let n = 0; let same = 0; let place = 0; let order = 0; let end = 0;
-  const shown: string[] = [];
-  const kinds: Record<string, number> = {};
+  const max = Number(process.env.K ?? 45);
+  let n = 0; let moved = 0; let groups = 0; let stateGroups = 0; let screenDiff = 0;
+  const lines: string[] = [];
   for (const act of (process.env.ACTS ?? Object.keys(ACTS).join()).split(','))
     for (const event of Object.keys(EVENTS))
-      for (const eventFirst of [false, true])
-        for (let k = 0; k <= max; k++) {
-          n += 1;
-          rejected.length = 0;
-          const a = await run(OLD, act, event, eventFirst, k);
-          a.push(...rejected.map((x) => `rejected ${x}`));
-          rejected.length = 0;
-          let b: string[];
-          try { b = await run(NEW, act, event, eventFirst, k); } catch (e) { b = [`THROW ${String(e)}`]; }
-          b.push(...rejected.map((x) => `rejected ${x}`));
-          if (a.join('\n') === b.join('\n')) { same += 1; continue; }
-          const rest = (l: string[]) => l.filter((x) => !outcome(x)).join('\n');
-          const ends = (l: string[]) => l.filter(outcome).sort().join('\n');
-          const states = (l: string[]) => l.filter((x) => x.startsWith('state') || x.startsWith('rejected') || x.startsWith('THROW')).join('\n');
-          if (rest(a) === rest(b) && ends(a) === ends(b)) { place += 1; continue; }
-          const kind = `${act}/${event}/${eventFirst ? 'event' : 'answer'}-first`;
-          if (states(a) === states(b) && ends(a) === ends(b)) { order += 1; kinds[`order ${kind}`] = (kinds[`order ${kind}`] ?? 0) + 1; }
-          else { end += 1; kinds[`END ${kind}`] = (kinds[`END ${kind}`] ?? 0) + 1; }
-          if (shown.length < 4 && !process.env.QUIET) shown.push(`${kind} k=${k}\n   OLD ${a.map((x) => x.slice(0, 150)).join('\n       ')}\n   NEW ${b.map((x) => x.slice(0, 150)).join('\n       ')}`);
-        }
-  out(`INTER n=${n} same=${same} outcome-place=${place} order=${order} END=${end} ${JSON.stringify(kinds)}`);
-  for (const s of shown) out(`  ${s}`);
+      for (const eventFirst of [false, true]) {
+        const O: string[][] = []; const N: string[][] = [];
+        for (let k = 0; k <= max; k++) { O.push(await run(OLD, act, event, eventFirst, k)); N.push(await run(NEW, act, event, eventFirst, k)); }
+        n += max + 1;
+        const kind = `${act}/${event}/${eventFirst ? 'event' : 'answer'}-first`;
+        const diff = (f: (l: string[]) => string) => {
+          const o = new Set(O.map(f)); const m = new Set(N.map(f));
+          return [[...o].filter((x) => !m.has(x)), [...m].filter((x) => !o.has(x))] as const;
+        };
+        const at = O.flatMap((o, k) => (seen(o) === seen(N[k] as string[]) ? [] : [k]));
+        moved += at.length;
+        const st = O.flatMap((o, k) => (ends(o) === ends(N[k] as string[]) ? [] : [k]));
+        const sc = O.filter((o, k) => screens(o) !== screens(N[k] as string[])).length;
+        screenDiff += sc;
+        const [a, b] = diff(seen);
+        const [c, d] = diff(ends);
+        if (a.length + b.length) { groups += 1; lines.push(`  차례 집합 다름 ${kind} main에만 ${a.length} 새것에만 ${b.length}`); for (const x of [...a.slice(0, 1).map((y) => `MAIN ${y}`), ...b.slice(0, 1).map((y) => `NEW ${y}`)]) lines.push(x.split('\n').map((l) => `      ${l.slice(0, 190)}`).join('\n')); }
+        if (c.length + d.length) { stateGroups += 1; lines.push(`  끝 상태 집합 다름 ${kind} ${c.length} ${d.length}`); }
+        if (st.length) lines.push(`  끝 상태 자리 ${kind} k=${st} 화면이 다른 것 ${sc} | main 남은 행 ${O.map(extra).map((x, k) => (x ? `${k}:${x}` : '')).filter(Boolean).slice(0, 8)} | new ${N.map(extra).map((x, k) => (x ? `${k}:${x}` : '')).filter(Boolean).slice(0, 8)}`);
+      }
+  out(`SETS n=${n} 같은 k에서 다름=${moved} 화면 다름=${screenDiff} 차례 집합이 다른 묶음=${groups} 끝 상태 집합이 다른 묶음=${stateGroups}`);
+  for (const l of lines) out(l);
 }, 1_500_000);

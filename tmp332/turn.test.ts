@@ -259,6 +259,7 @@ it('비교', async () => {
   let order = 0;
   let written = 0;
   const differ: string[] = [];
+  let onlyEnds = 0;
   const swaps: Record<string, number> = {};
   for (let seed = from; n < Number(process.env.N ?? 1e9) && hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
     let a: string[] = [];
@@ -291,6 +292,7 @@ it('비교', async () => {
         swapped.add(`${kindOf(p)} -> ${kindOf(q)}${p.split(' ')[1] === q.split(' ')[1] ? '' : ' OTHER-TURN'}`);
       }
       for (const z of swapped) swaps[z] = (swaps[z] ?? 0) + 1;
+      if ([...swapped].every((z) => !z.includes('*'))) onlyEnds += 1;
       continue;
     }
     if (differ.length < 3) differ.push(`${seed}@${at} OLD ${(a[at] ?? '-').slice(0, 260)} NEW ${(b[at] ?? '-').slice(0, 260)}`);
@@ -298,5 +300,5 @@ it('비교', async () => {
   }
   out(`n=${n} same=${same + order} order=${order} lines=${written} ${JSON.stringify(count)}`);
   for (const d of differ) out(`  ${d}`);
-  out(`SWAPS ${JSON.stringify(swaps)}`);
+  out(`끝끼리만=${onlyEnds} SWAPS ${JSON.stringify(swaps)}`);
 }, 1_500_000);
