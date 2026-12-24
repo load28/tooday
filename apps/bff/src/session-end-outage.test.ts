@@ -122,3 +122,10 @@ it('auth.changePassword: 폐기를 다시 한 뒤에 준 새 세션은 살아 �
   expect(await end(CHANGE_PASSWORD)).toEqual(SUCCEEDED);
   expect(await Promise.all(issuedIds.map((sessionId) => refreshTokens.isSessionLive(sessionId)))).toEqual([true]);
 });
+
+it('auth.changePassword: 새 세션을 발급하다 실패하면 다시 발급하지 않고 실패한다 (T350)', async () => {
+  const { refreshTokens, end } = await signedIn();
+  const issue = spyOn(refreshTokens, 'issue').mockRejectedValueOnce(new Error(STORE_DOWN));
+  expect(await end(CHANGE_PASSWORD)).toEqual(FAILED);
+  expect(issue).toHaveBeenCalledTimes(1);
+});
