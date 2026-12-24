@@ -5,7 +5,8 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 /**
  * tombstone 정리 (T052 C). 테이블별 한 트랜잭션에서
- * 1) deletedBefore 이전 tombstone을 최대 limit개 고르고(SKIP LOCKED — 여러 인스턴스가 같이 돌아도 겹치지 않음)
+ * 1) deletedBefore 이전 tombstone을 최대 limit개, 그 사용자 행과 함께 잠가 고르고(SKIP LOCKED — 여러 인스턴스가 같이 돌아도
+ *    겹치지 않고, 지워지는 중인 계정은 기다리지 않고 건너뛴다)
  * 2) 하드 삭제하고 3) 사용자별 최대 seq로 users.sync_pruned_seq를 올린다(GREATEST — 뒤로 가지 않음).
  *
  * 프로젝트는 살아 있는 태스크가 참조하지 않는 것만 지운다 — FK(on delete set null)가 seq 증가 없이
@@ -18,21 +19,23 @@ export class SqlTombstonePruner implements TombstonePruner {
     const tasks = await this.removeVictims(
       'tasks',
       sql`
-        select id from tasks
-        where deleted_at is not null and deleted_at < ${deletedBefore}
-        order by deleted_at
+        select t.id from tasks t join users u on u.id = t.user_id
+        where t.deleted_at is not null and t.deleted_at < ${deletedBefore}
+        order by t.deleted_at
         limit ${limit}
-        for update skip locked
+        for no key update of u skip locked
+        for update of t skip locked
       `,
     );
     const projects = await this.removeVictims(
       'projects',
       sql`
-        select p.id from projects p
+        select p.id from projects p join users u on u.id = p.user_id
         where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
           and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
         order by p.deleted_at
         limit ${limit}
+        for no key update of u skip locked
         for update of p skip locked
       `,
     );

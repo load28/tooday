@@ -939,7 +939,13 @@ describe('사용자당 상한을 빠뜨린 저장소 (sql)', () => {
 describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
   it('주인에게도 다른 사용자에게도 PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
     const db = await testDatabase();
-    await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+    await db
+      .insertInto('users')
+      .values([
+        { id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' },
+        { id: USER_B, email: 'b@tooday.app', name: 'b', password_hash: 'x' },
+      ])
+      .execute();
     const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
     const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
     await projects.create(input);

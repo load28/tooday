@@ -164,11 +164,17 @@ export class SqlUserStore implements UserStore {
 
 /**
  * T063: 세션 단위 트랜잭션 잠금. 두 정수 키 형식으로 사용자별 쓰기 잠금(단일 bigint)·주기 작업 잠금(7001)과 키 공간을 나눈다.
+ * 그 세션의 사용자 행도 함께 잠근다. 계정 삭제는 사용자 행부터 지우므로, 토큰부터 잠그면 서로 기다린다(T341).
  */
 const SESSION_LOCK_NAMESPACE = 7002;
 
-async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): Promise<void> {
-  await sql`select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId}))`.execute(tx);
+async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): Promise<boolean> {
+  const { rows } = await sql`
+    select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId})) from users
+    where id = (select user_id from refresh_tokens where session_id = ${sessionId} limit 1)
+    for key share
+  `.execute(tx);
+  return rows.length > 0;
 }
 
 type RefreshTokenRow = Selectable<DatabaseSchema['refresh_tokens']>;
@@ -263,7 +269,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
 
     let reuse: { userId: string; sessionId: string } | null = null;
     const renewed = await this.db.transaction().execute(async (tx) => {
-      await lockSession(tx, sessionId);
+      if (!(await lockSession(tx, sessionId))) return null;
       const now = Date.now();
       const current = await this.findCurrent(tx, sessionId, now);
       if (!current) return null;
@@ -378,7 +384,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   private async revokeSession(sessionId: string): Promise<void> {
     // T063: 회전과 같은 세션 잠금 — 진행 중인 회전이 끝난 뒤 그 새 토큰까지 함께 지운다.
     await this.db.transaction().execute(async (tx) => {
-      await lockSession(tx, sessionId);
+      if (!(await lockSession(tx, sessionId))) return;
       await tx.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
     });
   }

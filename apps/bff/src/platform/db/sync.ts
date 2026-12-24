@@ -2,6 +2,7 @@ import type { Kysely, Transaction } from 'kysely';
 import { sql } from 'kysely';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /*
  * 위치 근거(platform 유지): 현재 유일한 호출처는 task 어댑터이지만, 유저별 단조증가 seq 발급은
@@ -16,6 +17,7 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
  * 유저 단위 advisory lock으로 같은 유저의 쓰기를 직렬화한다 — seq 발급 순서와
  * 커밋 순서가 일치해야, 델타를 당기는 클라이언트가 "커서 사이에 낀 미커밋 행"을
  * 영영 놓치는 구멍이 안 생긴다. 잠금은 트랜잭션 커밋 시 자동 해제된다.
+ * 사용자 행도 함께 잠근다. 계정 삭제는 사용자 행부터 지우므로, 쓰기가 다른 행부터 잠그면 서로 기다린다(T341).
  * 같은 Pod의 쓰기는 연결을 빌리기 전에 차례를 기다린다(`userWriteTurns`, T284). 그래서 잠금을 기다리며 연결을 쥐는 쓰기는 유저마다 Pod에 하나다.
  */
 export async function withUserSyncLock<T>(
@@ -25,7 +27,10 @@ export async function withUserSyncLock<T>(
 ): Promise<T> {
   return db.userWriteTurns.run(userId, () =>
     db.transaction().execute(async (trx) => {
-      await sql`select pg_advisory_xact_lock(hashtext(${userId}))`.execute(trx);
+      const { rows } = await sql`
+        select pg_advisory_xact_lock(hashtext(${userId})) from users where id = ${userId} for key share
+      `.execute(trx);
+      if (rows.length === 0) throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
       return fn(trx, () => nextSyncSeq(trx, userId));
     }),
   );
