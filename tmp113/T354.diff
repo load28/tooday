@@ -327,15 +327,17 @@ index ff21ab1..a9abd43 100644
    const db = new DbClient();
    const abort = new AbortController();
 diff --git a/apps/web/src/entities/task/server-cache.fixture.ts b/apps/web/src/entities/task/server-cache.fixture.ts
-index aee1429..1adbb5f 100644
+index aee1429..f64bc08 100644
 --- a/apps/web/src/entities/task/server-cache.fixture.ts
 +++ b/apps/web/src/entities/task/server-cache.fixture.ts
-@@ -3,7 +3,8 @@ import { afterEach, vi } from 'vitest';
+@@ -1,9 +1,10 @@
+ import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
+ import { afterEach, vi } from 'vitest';
++import type { TaskHydration } from '@/entities/task/hydration';
  import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
  import type { TaskTransport } from '@/entities/task/ports';
  import { matchesScope } from '@/entities/task/scope';
 -import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
-+import type { TaskHydration } from '@/entities/task/hydration';
 +import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
  
  export const task: Task = {
@@ -374,15 +376,17 @@ index d9ae3e1..131d08d 100644
  
  export function createTaskServerCache(
 diff --git a/apps/web/src/entities/task/server-summaries.test.tsx b/apps/web/src/entities/task/server-summaries.test.tsx
-index 9bfe6c0..879b13a 100644
+index 9bfe6c0..d9a7304 100644
 --- a/apps/web/src/entities/task/server-summaries.test.tsx
 +++ b/apps/web/src/entities/task/server-summaries.test.tsx
-@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+@@ -6,9 +6,10 @@ import { hydrateRoot } from 'react-dom/client';
+ import { renderToString } from 'react-dom/server';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
  import { createTaskCacheSession } from '@/entities/task/cache-session';
++import type { TaskHydration } from '@/entities/task/hydration';
  import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
  import { AccountChangedError, SyncCursorExpiredError } from '@/entities/task/ports';
 -import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
-+import type { TaskHydration } from '@/entities/task/hydration';
 +import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
  
  const MINUTE = 60_000;
@@ -396,6 +400,45 @@ index 9bfe6c0..879b13a 100644
      const next = session.get('u2');
      await next.preloadSummaries();
      expect(next.summaryView().toArray).toEqual([]);
+diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
+index dd68bae..9b1bd46 100644
+--- a/apps/web/src/features/auth/settings-screen.test.tsx
++++ b/apps/web/src/features/auth/settings-screen.test.tsx
+@@ -19,7 +19,7 @@ const { logout, security } = t.settings;
+ const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
+ const caches: AuthServerCache[] = [];
+ 
+-function renderSettings() {
++async function renderSettings() {
+   const send = vi.fn(async () => {
+     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
+   });
+@@ -38,6 +38,7 @@ function renderSettings() {
+   };
+   const cache = createAuthServerCache(transport);
+   caches.push(cache);
++  await cache.openSessionView();
+   render(
+     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+       <AuthServerCacheProvider cache={cache}>
+@@ -107,7 +108,7 @@ afterEach(async () => {
+ 
+ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+   it.each(sheets)('$name: 오류 문구를 보이고 닫을 수 있으며, 온라인이 된 뒤 다시 하면 된다', async (sheet) => {
+-    const { send, signedOut } = renderSettings();
++    const { send, signedOut } = await renderSettings();
+     onlineManager.setOnline(false);
+     const dialog = await openAndSubmit(sheet);
+     expect(await dialog.findByText(sheet.error)).toBeTruthy();
+@@ -127,7 +128,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+ });
+ 
+ it.each(sheets)('$name: 답을 기다리는 동안 시트가 열려 있고, 성공하면 닫힌다 (T321)', async (sheet) => {
+-  const { send } = renderSettings();
++  const { send } = await renderSettings();
+   const answer = Promise.withResolvers<void>();
+   send.mockReturnValueOnce(answer.promise);
+   await openAndSubmit(sheet);
 diff --git a/apps/web/src/router-context.ts b/apps/web/src/router-context.ts
 index ba6afb8..7aa43d3 100644
 --- a/apps/web/src/router-context.ts
@@ -475,21 +518,23 @@ index bcaabe5..5be212e 100644
      scrollRestoration: true,
      defaultPreload: 'intent',
 diff --git a/apps/web/src/routes/_app/route.tsx b/apps/web/src/routes/_app/route.tsx
-index d97aefc..be89c18 100644
+index d97aefc..6f8dffb 100644
 --- a/apps/web/src/routes/_app/route.tsx
 +++ b/apps/web/src/routes/_app/route.tsx
-@@ -6,12 +6,14 @@ import { SessionCheck } from '@/routes/-session-check';
+@@ -6,12 +6,16 @@ import { SessionCheck } from '@/routes/-session-check';
  
  export const Route = createFileRoute('/_app')({
    ssr: isUserKnownToServer,
 -  beforeLoad: async ({ context }) => {
 +  beforeLoad: async ({ context, abortController }) => {
++    const prepared = context.prepareUserData();
++    prepared.catch(() => {});
      const user = await context.auth.resolveUser();
      if (!user) {
        await context.endSession();
        throw redirect({ to: '/login' });
      }
-+    await context.prepareUserData();
++    await prepared;
 +    abortController.signal.throwIfAborted();
      if (context.taskCacheSession.userId && context.taskCacheSession.userId !== user.id) await context.endSession();
      context.taskCacheSession.get(user.id);
@@ -520,3 +565,35 @@ index 9ad6b65..792441b 100644
 +  }, [prepareUserData]);
 +  return <Outlet />;
 +}
+diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
+index 3fe4e15..4f37709 100644
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -18,12 +18,27 @@ const isPagesBuild = process.env.DEPLOY_TARGET === 'github-pages';
+ const basepath = process.env.BASE_PATH ?? (isPagesBuild ? '/tooday/web' : '/');
+ const viteBase = basepath === '/' ? '/' : `${basepath}/`;
+ 
++// 로그인한 화면만 쓰는 데이터 코드. 화면이 정적으로 가져오는 DB와 한 묶음에 두어, 서버가 그린 문서가 미리 받게 한다.
++const USER_DATA_MODULES =
++  /node_modules\/@tanstack\/(db|db-ivm|react-db|query-db-collection)\/|src\/entities\/(task\/server-cache|auth\/session-view)\.ts$/;
++
+ const config = defineConfig(({ mode }) => {
+   // 웹 공통 보안 헤더(T051 B) — 모든 경로(정적 자산 포함). SSR 문서의 nonce 스크립트 CSP는 start.ts가 요청마다 건다(T052 B).
+   const securityHeaders = buildWebSecurityHeaders({ isProduction: mode === 'production' });
+ 
+   return {
+     base: viteBase,
++    environments: {
++      client: {
++        build: {
++          rolldownOptions: {
++            output: {
++              codeSplitting: { groups: [{ name: 'user-data', test: USER_DATA_MODULES }], includeDependenciesRecursively: false },
++            },
++          },
++        },
++      },
++    },
+     resolve: { tsconfigPaths: true },
+     test: { setupFiles: ['./vitest.setup.ts'] },
+     plugins: [

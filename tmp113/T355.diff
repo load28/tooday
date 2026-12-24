@@ -1,0 +1,679 @@
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index d75a9db..25c4b8a 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -293,7 +293,7 @@ describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
+   ])('$how 토큰은 IP로 센다', async ({ forge }) => {
+     const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
+     const { accessToken, user } = await signup(app, EMAIL);
+-    const expired = await createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: -60_000 }).sign({
++    const expired = await createAccessTokenService({ jwtSecret: config.jwtSecret, jwtSecretPrevious: null, accessTtlMs: -60_000 }).sign({
+       userId: user.id,
+       sessionId: 's',
+     });
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index d08b065..ffb6ed8 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -59,11 +59,7 @@ if (runtime.migrateOnBoot) {
+ logger.info('database_ready', { migrateOnBoot: runtime.migrateOnBoot, migrationsApplied: applied });
+ 
+ // T052 C: argon2 동시성 제한 — 거절 경고는 해시기가 1분에 한 번 남긴다(공격 중 로그 폭주 방지)
+-const passwordHasher = createBoundedPasswordHasher({
+-  concurrency: config.passwordHash.concurrency,
+-  queueLimit: config.passwordHash.queueLimit,
+-  logger,
+-});
++const passwordHasher = createBoundedPasswordHasher({ ...config.passwordHash, logger });
+ 
+ await assertRedisCredentials(config.redisUrl, { logger });
+ 
+@@ -71,28 +67,15 @@ await assertRedisCredentials(config.redisUrl, { logger });
+ const redisConnections = createRedisConnections(config.redisUrl, { logger });
+ 
+ // T052 C: sessions_valid_after 캐시 — Redis가 있으면 Redis(svs:{userId}), 없으면 인스턴스 LRU. TTL ≤ 30초.
+-const sessionCutoffCache = createSessionCutoffCache({
+-  redis: redisConnections.open('session-cutoff'),
+-  ttlMs: config.sessionCutoffCacheTtlMs,
+-});
++const sessionCutoffCache = createSessionCutoffCache(config, { redis: redisConnections.open('session-cutoff') });
+ const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
+ logger.info('session_cutoff_cache_ready', { backend: sessionCutoffCache.backend });
+-const accessTokens = createAccessTokenService({
+-  secret: config.jwtSecret,
+-  previousSecret: config.jwtSecretPrevious,
+-  ttlMs: config.accessTtlMs,
+-});
++const accessTokens = createAccessTokenService(config);
+ const {
+   store: refreshTokens,
+   backend,
+   expiredTokenCleanerOn,
+-} = createRefreshTokenStore({
+-  redis: redisConnections.open('refresh-tokens'),
+-  db,
+-  idleTtlMs: config.refreshIdleTtlMs,
+-  absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-  reuseGraceMs: config.refreshReuseGraceMs,
+-});
++} = createRefreshTokenStore(config, { redis: redisConnections.open('refresh-tokens'), db });
+ logger.info('refresh_token_store_ready', { backend });
+ // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.
+ const stopRefreshTokenSweep = expiredTokenCleanerOn
+@@ -169,7 +152,7 @@ const server = Bun.serve({
+ });
+ logger.info('server_started', { port: server.port, idleTimeoutSeconds: runtime.idleTimeoutSeconds });
+ 
+-const shutdown = createShutdown({
++const shutdown = createShutdown(runtime, {
+   logger,
+   readiness,
+   server,
+@@ -177,9 +160,6 @@ const shutdown = createShutdown({
+   stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep, stopAuditRetention],
+   closeConnections: [closeSyncBroker, () => db.destroy(), () => readinessDb.destroy()],
+   closeRedis: () => redisConnections.closeAll(),
+-  drainDelayMs: runtime.shutdownDrainDelayMs,
+-  sseCloseSpreadMs: runtime.shutdownSseSpreadMs,
+-  timeoutMs: runtime.shutdownTimeoutMs,
+   sleep: Bun.sleep,
+   exit: (code) => process.exit(code),
+ });
+diff --git a/apps/bff/src/modules/auth/access-token.test.ts b/apps/bff/src/modules/auth/access-token.test.ts
+index 2280c9e..47fac18 100644
+--- a/apps/bff/src/modules/auth/access-token.test.ts
++++ b/apps/bff/src/modules/auth/access-token.test.ts
+@@ -5,30 +5,30 @@ const CLAIMS = { userId: '00000000-0000-0000-0000-000000000001', sessionId: '000
+ 
+ describe('createAccessTokenService', () => {
+   it('서명한 토큰을 검증하면 클레임(userId+sid)을 돌려준다', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
++    const service = createAccessTokenService({ jwtSecret: 'secret', jwtSecretPrevious: null, accessTtlMs: 60_000 });
+     const token = await service.sign(CLAIMS);
+     expect(token.split('.')).toHaveLength(3); // JWT 형태
+     expect(await service.verify(token)).toMatchObject(CLAIMS);
+   });
+ 
+   it('만료된 토큰은 null', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: -60_000 });
++    const service = createAccessTokenService({ jwtSecret: 'secret', jwtSecretPrevious: null, accessTtlMs: -60_000 });
+     expect(await service.verify(await service.sign(CLAIMS))).toBeNull();
+   });
+ 
+   it('다른 시크릿으로 서명된 토큰은 null (변조 방지)', async () => {
+-    const signer = createAccessTokenService({ secret: 'secret-a', previousSecret: null, ttlMs: 60_000 });
+-    const verifier = createAccessTokenService({ secret: 'secret-b', previousSecret: null, ttlMs: 60_000 });
++    const signer = createAccessTokenService({ jwtSecret: 'secret-a', jwtSecretPrevious: null, accessTtlMs: 60_000 });
++    const verifier = createAccessTokenService({ jwtSecret: 'secret-b', jwtSecretPrevious: null, accessTtlMs: 60_000 });
+     expect(await verifier.verify(await signer.sign(CLAIMS))).toBeNull();
+   });
+ 
+   it('토큰이 아닌 문자열은 null', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
++    const service = createAccessTokenService({ jwtSecret: 'secret', jwtSecretPrevious: null, accessTtlMs: 60_000 });
+     expect(await service.verify('not-a-jwt')).toBeNull();
+   });
+ 
+   it('서명한 토큰에 iat(초)를 넣고 검증으로 돌려준다', async () => {
+-    const service = createAccessTokenService({ secret: 'secret', previousSecret: null, ttlMs: 60_000 });
++    const service = createAccessTokenService({ jwtSecret: 'secret', jwtSecretPrevious: null, accessTtlMs: 60_000 });
+     const before = Math.floor(Date.now() / 1000);
+     const claims = await service.verify(await service.sign(CLAIMS));
+     const after = Math.floor(Date.now() / 1000);
+@@ -38,17 +38,17 @@ describe('createAccessTokenService', () => {
+ 
+   it('이전 키를 빠뜨리면 타입 오류다 — 없으면 null이라고 쓴다', () => {
+     // @ts-expect-error
+-    expect(createAccessTokenService({ secret: 'secret', ttlMs: 60_000 })).toBeDefined();
++    expect(createAccessTokenService({ jwtSecret: 'secret', accessTtlMs: 60_000 })).toBeDefined();
+   });
+ 
+   describe('키 회전 (T051 D) — 이전 키는 검증에만', () => {
+-    const withOneKey = (secret: string, ttlMs = 60_000) => createAccessTokenService({ secret, previousSecret: null, ttlMs });
++    const withOneKey = (secret: string, ttlMs = 60_000) => createAccessTokenService({ jwtSecret: secret, jwtSecretPrevious: null, accessTtlMs: ttlMs });
+ 
+     it('이전 키로 서명된 토큰은 회전 중 검증 통과, 이전 키를 빼면 실패', async () => {
+       const oldService = withOneKey('old-secret');
+       const tokenFromOldKey = await oldService.sign(CLAIMS);
+ 
+-      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
++      const rotating = createAccessTokenService({ jwtSecret: 'new-secret', jwtSecretPrevious: 'old-secret', accessTtlMs: 60_000 });
+       expect(await rotating.verify(tokenFromOldKey)).toMatchObject(CLAIMS);
+ 
+       const afterRotation = withOneKey('new-secret');
+@@ -56,7 +56,7 @@ describe('createAccessTokenService', () => {
+     });
+ 
+     it('서명은 항상 현재 키 — 이전 키만 아는 검증기는 새 토큰을 거부한다', async () => {
+-      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
++      const rotating = createAccessTokenService({ jwtSecret: 'new-secret', jwtSecretPrevious: 'old-secret', accessTtlMs: 60_000 });
+       const fresh = await rotating.sign(CLAIMS);
+       expect(await withOneKey('new-secret').verify(fresh)).toMatchObject(CLAIMS);
+       expect(await withOneKey('old-secret').verify(fresh)).toBeNull();
+@@ -64,7 +64,7 @@ describe('createAccessTokenService', () => {
+ 
+     it('이전 키로도 만료 토큰은 거부, 어느 키와도 안 맞으면 거부', async () => {
+       const expiredOld = await withOneKey('old-secret', -60_000).sign(CLAIMS);
+-      const rotating = createAccessTokenService({ secret: 'new-secret', previousSecret: 'old-secret', ttlMs: 60_000 });
++      const rotating = createAccessTokenService({ jwtSecret: 'new-secret', jwtSecretPrevious: 'old-secret', accessTtlMs: 60_000 });
+       expect(await rotating.verify(expiredOld)).toBeNull();
+       const foreign = await withOneKey('other-secret').sign(CLAIMS);
+       expect(await rotating.verify(foreign)).toBeNull();
+@@ -76,23 +76,23 @@ describe('createAccessTokenService', () => {
+     const at = (ms: number) => () => ms;
+ 
+     it('시계가 몇 초 앞선 Pod가 발급한 토큰도 받아들인다', async () => {
+-      const podA = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 2_000) });
+-      const podB = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
++      const podA = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0 + 2_000) });
++      const podB = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0) });
+       const token = await podA.sign({ userId: 'u1', sessionId: 's1' });
+       expect(await podB.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
+     });
+ 
+     it('허용 오차보다 먼 미래에 발급된 토큰은 거절한다', async () => {
+-      const future = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 30_000) });
+-      const present = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
++      const future = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0 + 30_000) });
++      const present = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0) });
+       expect(await present.verify(await future.sign({ userId: 'u1', sessionId: 's1' }))).toBeNull();
+     });
+ 
+     it('만료는 오차 안이면 받아들이고, 오차를 넘으면 거절한다', async () => {
+-      const signer = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0) });
++      const signer = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0) });
+       const token = await signer.sign({ userId: 'u1', sessionId: 's1' });
+-      const slightlyLate = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 62_000) });
+-      const late = createAccessTokenService({ secret: 's', previousSecret: null, ttlMs: 60_000, now: at(T0 + 70_000) });
++      const slightlyLate = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0 + 62_000) });
++      const late = createAccessTokenService({ jwtSecret: 's', jwtSecretPrevious: null, accessTtlMs: 60_000 }, { now: at(T0 + 70_000) });
+       expect(await slightlyLate.verify(token)).not.toBeNull();
+       expect(await late.verify(token)).toBeNull();
+     });
+diff --git a/apps/bff/src/modules/auth/access-token.ts b/apps/bff/src/modules/auth/access-token.ts
+index b26f67d..1fb11f2 100644
+--- a/apps/bff/src/modules/auth/access-token.ts
++++ b/apps/bff/src/modules/auth/access-token.ts
+@@ -1,4 +1,6 @@
+ import { sign, verify } from 'hono/jwt';
++import type { SecretsConfig } from '#bff/platform/config/secrets';
++import type { SessionConfig } from '#bff/platform/config/session';
+ 
+ export interface AccessTokenClaims {
+   userId: string;
+@@ -29,25 +31,26 @@ const ALG = 'HS256';
+ export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
+ 
+ /**
+- * - secret: 현재 서명 키. 발급은 항상 이 키로 한다.
+- * - previousSecret: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
++ * - jwtSecret: 현재 서명 키. 발급은 항상 이 키로 한다.
++ * - jwtSecretPrevious: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
+  *   지나면 이전 키로 서명된 토큰은 모두 만료되므로 그때 env에서 지운다.
+  */
+-export function createAccessTokenService({
+-  secret,
+-  previousSecret,
+-  ttlMs,
+-  clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
+-  now = () => Date.now(),
+-}: {
+-  secret: string;
+-  previousSecret: string | null;
+-  ttlMs: number;
+-  /** T064: 시계 오차 허용(초) */
+-  clockSkewSeconds?: number;
+-  /** 테스트용 시계 */
+-  now?: () => number;
+-}): AccessTokenService {
++export function createAccessTokenService(
++  {
++    jwtSecret: secret,
++    jwtSecretPrevious: previousSecret,
++    accessTtlMs: ttlMs,
++  }: Pick<SecretsConfig, 'jwtSecret' | 'jwtSecretPrevious'> & Pick<SessionConfig, 'accessTtlMs'>,
++  {
++    clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
++    now = () => Date.now(),
++  }: {
++    /** T064: 시계 오차 허용(초) */
++    clockSkewSeconds?: number;
++    /** 테스트용 시계 */
++    now?: () => number;
++  } = {},
++): AccessTokenService {
+   const verificationKeys = previousSecret && previousSecret !== secret ? [secret, previousSecret] : [secret];
+   return {
+     async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.test.ts b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+index da2bd8b..9395156 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.test.ts
+@@ -6,12 +6,12 @@ import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+ import { testDatabase } from '#bff/platform/db/testing';
+ 
+ describe('createRefreshTokenStore — 백엔드 선택', () => {
+-  const base = async () => ({ db: await testDatabase(), idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 20_000 });
++  const config = { refreshIdleTtlMs: 60_000, refreshAbsoluteTtlMs: 120_000, refreshReuseGraceMs: 20_000 };
+ 
+   it('Redis 클라이언트가 있으면 Redis 백엔드 + 스윕 불필요', async () => {
+     // RedisClient는 첫 명령 전까지 접속하지 않으므로 서버 없이 구성만 검증한다.
+     const redis = new RedisClient('redis://localhost:6379');
+-    const bundle = createRefreshTokenStore({ redis, ...(await base()) });
++    const bundle = createRefreshTokenStore(config, { redis, db: await testDatabase() });
+     redis.close();
+     expect(bundle.backend).toBe('redis');
+     expect(bundle.expiredTokenCleanerOn).toBeNull();
+@@ -19,16 +19,18 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
+   });
+ 
+   it('Redis 클라이언트가 없으면 SQL 백엔드 + 스윕 필요', async () => {
+-    const bundle = createRefreshTokenStore({ redis: null, ...(await base()) });
++    const bundle = createRefreshTokenStore(config, { redis: null, db: await testDatabase() });
+     expect(bundle.backend).toBe('sql');
+     expect(bundle.expiredTokenCleanerOn).toBeFunction();
+     expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
+   });
+ 
+   it('동시 갱신 유예를 빠뜨리면 타입 오류다', async () => {
+-    const { db, idleTtlMs, absoluteTtlMs } = await base();
++    const db = await testDatabase();
++    const { refreshReuseGraceMs, ...withoutGrace } = config;
++    const { refreshIdleTtlMs: idleTtlMs, refreshAbsoluteTtlMs: absoluteTtlMs } = config;
+     // @ts-expect-error
+-    expect(createRefreshTokenStore({ redis: null, db, idleTtlMs, absoluteTtlMs })).toBeDefined();
++    expect(createRefreshTokenStore(withoutGrace, { redis: null, db })).toBeDefined();
+     // @ts-expect-error
+     expect(new SqlRefreshTokenStore({ db, idleTtlMs, absoluteTtlMs })).toBeDefined();
+     const redis = new RedisClient('redis://localhost:6379');
+diff --git a/apps/bff/src/modules/auth/refresh-token-store.ts b/apps/bff/src/modules/auth/refresh-token-store.ts
+index 9195035..23358b7 100644
+--- a/apps/bff/src/modules/auth/refresh-token-store.ts
++++ b/apps/bff/src/modules/auth/refresh-token-store.ts
+@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
+ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
+ import type { ExpiredTokenCleaner, RefreshTokenStore } from '#bff/modules/auth/ports';
++import type { SessionConfig } from '#bff/platform/config/session';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ 
+ export type RefreshTokenBackend = 'redis' | 'sql';
+@@ -22,31 +23,30 @@ export interface CreateRefreshTokenStoreDeps {
+   /** 있으면 Redis, null이면 DB 테이블 */
+   redis: RedisClient | null;
+   db: Kysely<DatabaseSchema>;
+-  idleTtlMs: number;
+-  absoluteTtlMs: number;
+-  /** T063: 동시 갱신 유예(ms). 회전된 토큰이 이 시간 안에 다시 오면 세션을 폐기하지 않는다. */
+-  reuseGraceMs: number;
+ }
+ 
++type RefreshTokenConfig = Pick<SessionConfig, 'refreshIdleTtlMs' | 'refreshAbsoluteTtlMs' | 'refreshReuseGraceMs'>;
++
+ /**
+  * 리프레시 토큰 저장소 백엔드를 고른다. 선택 조건을 컴포지션 루트에서 걷어내
+  * 포트 어댑터 옆 한 곳에 모으고, 백엔드별 만료 청소 필요 여부까지 함께 확정해 돌려준다.
+  */
+-export function createRefreshTokenStore({
+-  redis,
+-  db,
+-  idleTtlMs,
+-  absoluteTtlMs,
+-  reuseGraceMs,
+-}: CreateRefreshTokenStoreDeps): RefreshTokenStoreBundle {
++export function createRefreshTokenStore(
++  config: RefreshTokenConfig,
++  { redis, db }: CreateRefreshTokenStoreDeps,
++): RefreshTokenStoreBundle {
++  const lifetimes = {
++    idleTtlMs: config.refreshIdleTtlMs,
++    absoluteTtlMs: config.refreshAbsoluteTtlMs,
++    reuseGraceMs: config.refreshReuseGraceMs,
++  };
+   if (redis) {
+     return {
+-      store: new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs }),
++      store: new RedisRefreshTokenStore({ redis, ...lifetimes }),
+       backend: 'redis',
+       expiredTokenCleanerOn: null,
+     };
+   }
+-  const storeOn = (conn: Kysely<DatabaseSchema>) =>
+-    new SqlRefreshTokenStore({ db: conn, idleTtlMs, absoluteTtlMs, reuseGraceMs });
++  const storeOn = (conn: Kysely<DatabaseSchema>) => new SqlRefreshTokenStore({ db: conn, ...lifetimes });
+   return { store: storeOn(db), backend: 'sql', expiredTokenCleanerOn: storeOn };
+ }
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+index fd1753e..9731922 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache.test.ts
+@@ -5,7 +5,7 @@ import { NONE, TTL_MS } from '#bff/modules/auth/session-cutoff-cache/testing';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ 
+ it('Redis가 없으면 메모리에 두고, 받은 만료를 그대로 쓴다 (T348)', async () => {
+-  const cache = createSessionCutoffCache({ redis: null, ttlMs: TTL_MS });
++  const cache = createSessionCutoffCache({ sessionCutoffCacheTtlMs: TTL_MS }, { redis: null });
+   expect(cache.backend).toBe('memory');
+   const start = Date.now();
+   try {
+@@ -22,7 +22,7 @@ it('Redis가 없으면 메모리에 두고, 받은 만료를 그대로 쓴다 (T
+ 
+ it.skipIf(!redisTestUrl)('Redis가 있으면 Redis에 두고, 받은 만료를 그대로 쓴다 (T348)', async () => {
+   const redis = await testRedis();
+-  const cache = createSessionCutoffCache({ redis, ttlMs: TTL_MS });
++  const cache = createSessionCutoffCache({ sessionCutoffCacheTtlMs: TTL_MS }, { redis });
+   expect(cache.backend).toBe('redis');
+   await cache.fill('u1', NONE);
+   const left = Number(await redis.send('PTTL', [`${SESSION_CUTOFF_KEY_PREFIX}u1`]));
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache.ts b/apps/bff/src/modules/auth/session-cutoff-cache.ts
+index f49f744..5718b40 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache.ts
+@@ -2,10 +2,14 @@ import type { RedisClient } from 'bun';
+ import type { SessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/cache';
+ import { LruSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/lru-cache';
+ import { RedisSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/redis-cache';
++import type { SessionConfig } from '#bff/platform/config/session';
+ 
+ export { CachedSessionCutoffUserStore } from '#bff/modules/auth/session-cutoff-cache/cached-user-store';
+ export { RedisSessionCutoffCache };
+ 
+-export function createSessionCutoffCache({ redis, ttlMs }: { redis: RedisClient | null; ttlMs: number }): SessionCutoffCache {
++export function createSessionCutoffCache(
++  { sessionCutoffCacheTtlMs: ttlMs }: Pick<SessionConfig, 'sessionCutoffCacheTtlMs'>,
++  { redis }: { redis: RedisClient | null },
++): SessionCutoffCache {
+   return redis ? new RedisSessionCutoffCache(redis, ttlMs) : new LruSessionCutoffCache({ ttlMs });
+ }
+diff --git a/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
+index 365e202..e8bab0f 100644
+--- a/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
++++ b/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
+@@ -106,7 +106,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+     const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
+     const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
+@@ -490,7 +490,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 
+     const { store: dbOfB, reads: readsOfB } = countingStore(db);
+     const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
+@@ -516,7 +516,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 
+     const { store: dbOfB, reads: readsOfB } = countingStore(db);
+     const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
+     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
+     const issued = await refreshTokens.issue(user.id);
+     const start = Date.now();
+     try {
+diff --git a/apps/bff/src/modules/auth/session-liveness.test.ts b/apps/bff/src/modules/auth/session-liveness.test.ts
+index 021461f..52c97e8 100644
+--- a/apps/bff/src/modules/auth/session-liveness.test.ts
++++ b/apps/bff/src/modules/auth/session-liveness.test.ts
+@@ -22,7 +22,7 @@ async function setup() {
+   const user = await users.create(INPUT);
+   const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
+   const issued = await refreshTokens.issue(user.id);
+-  const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 60_000 });
++  const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 60_000 });
+   const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
+   return { users, user, refreshTokens, accessTokens, issued, token };
+ }
+@@ -30,7 +30,7 @@ async function setup() {
+ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
+   it('컷오프보다 이른 iat는 세션이 살아 있어도 거부, 같은 초·이후는 통과', async () => {
+     const { users, user, refreshTokens, issued } = await setup();
+-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
+     const cutoff = Math.floor(Date.now() / 1000) - 10;
+     await users.setSessionsValidAfter({ userId: user.id, validAfterSeconds: cutoff, event: 'auth_logout_all', requestId: null });
+ 
+@@ -45,7 +45,7 @@ describe('checkSession + sessions_valid_after (T051 D v1.7)', () => {
+ 
+   it('iat가 없는 옛 토큰은 cutoff가 찍히면 거부(같은 초 엣지·배포 전 토큰)', async () => {
+     const { users, user, refreshTokens, issued } = await setup();
+-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
++    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
+     const legacy = await sign({ sub: user.id, sid: issued.sessionId, exp: Math.floor(Date.now() / 1000) + 120 }, SECRET, 'HS256');
+     const deps = { accessTokens, refreshTokens, users, warnThrottled, retryWindow };
+     expect(await checkSession({ token: legacy, ...deps })).toHaveProperty('status', 'live');
+diff --git a/apps/bff/src/platform/config-secrets.test.ts b/apps/bff/src/platform/config-secrets.test.ts
+index a46e2b3..f2fbc40 100644
+--- a/apps/bff/src/platform/config-secrets.test.ts
++++ b/apps/bff/src/platform/config-secrets.test.ts
+@@ -148,14 +148,14 @@ describe('회전 연속성 — 같은 값은 현재 키로도 이전 키로도 
+     const after = loadConfig({ ...PROD_BASE, BFF_JWT_SECRET: JWT_SECRET, BFF_JWT_SECRET_PREVIOUS: KEY_BODY });
+     expect(after.jwtSecretPrevious).toBe(before.jwtSecret);
+ 
+-    const token = await createAccessTokenService({ secret: before.jwtSecret, previousSecret: null, ttlMs: 60_000 }).sign({
++    const token = await createAccessTokenService({ jwtSecret: before.jwtSecret, jwtSecretPrevious: null, accessTtlMs: 60_000 }).sign({
+       userId: 'u1',
+       sessionId: 's1',
+     });
+     const verifier = createAccessTokenService({
+-      secret: after.jwtSecret,
+-      previousSecret: after.jwtSecretPrevious,
+-      ttlMs: 60_000,
++      jwtSecret: after.jwtSecret,
++      jwtSecretPrevious: after.jwtSecretPrevious,
++      accessTtlMs: 60_000,
+     });
+     expect(await verifier.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
+   });
+diff --git a/apps/bff/src/platform/jwt-rotation-config.test.ts b/apps/bff/src/platform/jwt-rotation-config.test.ts
+index 9706e42..8215f82 100644
+--- a/apps/bff/src/platform/jwt-rotation-config.test.ts
++++ b/apps/bff/src/platform/jwt-rotation-config.test.ts
+@@ -83,11 +83,10 @@ const stageConfig = (stage: Stage) => loadConfig({ ...PROD_BASE, ...STAGES[stage
+ const pod = (stage: Stage, nowMs = T0) => {
+   const config = stageConfig(stage);
+   return createAccessTokenService({
+-    secret: config.jwtSecret,
+-    previousSecret: config.jwtSecretPrevious,
+-    ttlMs: config.accessTtlMs,
+-    now: () => nowMs,
+-  });
++    jwtSecret: config.jwtSecret,
++    jwtSecretPrevious: config.jwtSecretPrevious,
++    accessTtlMs: config.accessTtlMs,
++  }, { now: () => nowMs });
+ };
+ 
+ const accepts = async (verifier: Stage, signer: Stage, { signedAt = T0, verifiedAt = T0 } = {}) => {
+diff --git a/apps/bff/src/platform/shutdown.test.ts b/apps/bff/src/platform/shutdown.test.ts
+index 1d59f57..381228f 100644
+--- a/apps/bff/src/platform/shutdown.test.ts
++++ b/apps/bff/src/platform/shutdown.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'bun:test';
+-import { createShutdown, type ShutdownDeps } from '#bff/platform/shutdown';
++import { createShutdown, type ShutdownConfig, type ShutdownDeps } from '#bff/platform/shutdown';
+ 
+ const DRAIN_MS = 5_000;
+ const TIMEOUT_MS = 30_000;
+@@ -58,6 +58,11 @@ function setup({
+     record(`log:${message}`);
+   };
+ 
++  const config: ShutdownConfig = {
++    shutdownDrainDelayMs: drainDelayMs,
++    shutdownSseSpreadMs: SPREAD_MS,
++    shutdownTimeoutMs: TIMEOUT_MS,
++  };
+   const deps: ShutdownDeps = {
+     logger: { info: log, warn: log, error: log },
+     readiness: { markDraining: () => record('markDraining') },
+@@ -87,16 +92,13 @@ function setup({
+       record('redis.closeAll');
+       if (throwing === 'redis') throw new Error('redis close failed');
+     },
+-    drainDelayMs,
+-    sseCloseSpreadMs: SPREAD_MS,
+-    timeoutMs: TIMEOUT_MS,
+     sleep: (ms) => {
+       record(`sleep:${ms}`);
+       return ms === TIMEOUT_MS ? gates.timeout.promise : gates.drain.promise;
+     },
+     exit: (code) => record(`exit:${code}`),
+   };
+-  return { shutdown: createShutdown(deps), events, logs, gates, reached };
++  return { shutdown: createShutdown(config, deps), events, logs, gates, reached };
+ }
+ 
+ describe('createShutdown', () => {
+diff --git a/apps/bff/src/platform/shutdown.ts b/apps/bff/src/platform/shutdown.ts
+index ccc0fa5..7c3b99e 100644
+--- a/apps/bff/src/platform/shutdown.ts
++++ b/apps/bff/src/platform/shutdown.ts
+@@ -1,6 +1,9 @@
+ import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import type { Logger } from '#bff/platform/logging';
+ import type { Readiness } from '#bff/platform/readiness';
++import type { RuntimeConfig } from '#bff/platform/runtime-config';
++
++export type ShutdownConfig = Pick<RuntimeConfig, 'shutdownDrainDelayMs' | 'shutdownSseSpreadMs' | 'shutdownTimeoutMs'>;
+ 
+ export interface ShutdownDeps {
+   logger: Logger;
+@@ -10,9 +13,6 @@ export interface ShutdownDeps {
+   stopJobs: ReadonlyArray<() => void>;
+   closeConnections: ReadonlyArray<() => Promise<unknown>>;
+   closeRedis: () => void;
+-  drainDelayMs: number;
+-  sseCloseSpreadMs: number;
+-  timeoutMs: number;
+   sleep: (ms: number) => Promise<unknown>;
+   exit: (code: number) => void;
+ }
+@@ -24,17 +24,17 @@ export interface ShutdownDeps {
+  * 3) SSE와 처리 중인 요청이 끝나기를 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·Redis 연결·DB 풀을 닫는다.
+  * T181: 의존을 인자로 받아 순서·실패 격리·중복 신호를 테스트로 고정한다. 두 번째 신호부터는 아무것도 하지 않는다.
+  */
+-export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<void> {
++export function createShutdown(config: ShutdownConfig, deps: ShutdownDeps): (signal: string) => Promise<void> {
+   let shuttingDown = false;
+   return async (signal) => {
+     if (shuttingDown) return;
+     shuttingDown = true;
+-    deps.logger.info('shutdown_started', { signal, drainDelayMs: deps.drainDelayMs });
++    deps.logger.info('shutdown_started', { signal, drainDelayMs: config.shutdownDrainDelayMs });
+     deps.readiness.markDraining();
+-    if (deps.drainDelayMs > 0) await deps.sleep(deps.drainDelayMs);
++    if (config.shutdownDrainDelayMs > 0) await deps.sleep(config.shutdownDrainDelayMs);
+     const stopped = deps.server.stop(false);
+-    const sseClosing = deps.sseConnections.closeAll({ spreadMs: deps.sseCloseSpreadMs, sleep: deps.sleep });
+-    const timedOut = await Promise.race([stopped.then(() => false), deps.sleep(deps.timeoutMs).then(() => true)]);
++    const sseClosing = deps.sseConnections.closeAll({ spreadMs: config.shutdownSseSpreadMs, sleep: deps.sleep });
++    const timedOut = await Promise.race([stopped.then(() => false), deps.sleep(config.shutdownTimeoutMs).then(() => true)]);
+     if (timedOut) await deps.server.stop(true);
+     const sseClosed = await sseClosing;
+     for (const stopJob of deps.stopJobs) stopJob();
+diff --git a/apps/bff/src/revoke-user-sessions.ts b/apps/bff/src/revoke-user-sessions.ts
+index 8a30623..28a3502 100644
+--- a/apps/bff/src/revoke-user-sessions.ts
++++ b/apps/bff/src/revoke-user-sessions.ts
+@@ -30,16 +30,10 @@ const redis = config.redisUrl ? createRedisClient(config.redisUrl, { name: 'revo
+ const userReader = new SqlUserReader(db);
+ const users = new CachedSessionCutoffUserStore(
+   new SqlUserStore(db),
+-  createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs }),
++  createSessionCutoffCache(config, { redis }),
+   { logger },
+ );
+-const { store: refreshTokens } = createRefreshTokenStore({
+-  redis,
+-  db,
+-  idleTtlMs: config.refreshIdleTtlMs,
+-  absoluteTtlMs: config.refreshAbsoluteTtlMs,
+-  reuseGraceMs: config.refreshReuseGraceMs,
+-});
++const { store: refreshTokens } = createRefreshTokenStore(config, { redis, db });
+ 
+ function failed(event: string, fields: Record<string, string | number>, error: unknown): void {
+   logger.error(event, { ...fields, message: errorMessage(error) });
+diff --git a/apps/bff/src/session-end-order.test.ts b/apps/bff/src/session-end-order.test.ts
+index 53856f9..8569692 100644
+--- a/apps/bff/src/session-end-order.test.ts
++++ b/apps/bff/src/session-end-order.test.ts
+@@ -25,7 +25,7 @@ async function stepsWhile(procedure: keyof typeof INPUTS) {
+   const { users, refreshTokens } = stores;
+   const { id: userId } = await users.create({ email: 'end@tooday.app', password: PASSWORD, name: '끝', requestId: null });
+   const { sessionId } = await refreshTokens.issue(userId);
+-  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
++  const accessTokens = createAccessTokenService(config);
+   const accessToken = await accessTokens.sign({ userId, sessionId });
+ 
+   const oldSessionAt = async (step: Step) => {
+diff --git a/apps/bff/src/session-end-outage.test.ts b/apps/bff/src/session-end-outage.test.ts
+index f95d95d..077886e 100644
+--- a/apps/bff/src/session-end-outage.test.ts
++++ b/apps/bff/src/session-end-outage.test.ts
+@@ -33,7 +33,7 @@ async function signedIn(sessionStoreRetry = LONGER_THAN_STALL) {
+   const { users, refreshTokens } = stores;
+   const { id: userId } = await users.create({ email: 'end@tooday.app', password: PASSWORD, name: '끝', requestId: null });
+   const { sessionId } = await refreshTokens.issue(userId);
+-  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
++  const accessTokens = createAccessTokenService(config);
+   const accessToken = await accessTokens.sign({ userId, sessionId });
+   const revocations = new InMemorySyncBroker({ logger: silentLogger });
+   const liveAtSseClose: Promise<boolean>[] = [];
+diff --git a/apps/bff/src/sse-shutdown.test.ts b/apps/bff/src/sse-shutdown.test.ts
+index 217054d..7edc2a9 100644
+--- a/apps/bff/src/sse-shutdown.test.ts
++++ b/apps/bff/src/sse-shutdown.test.ts
+@@ -36,7 +36,7 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
+     },
+   });
+ 
+-  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
++  const accessTokens = createAccessTokenService(config);
+   const { id } = await stores.users.create({ email: 'sse@tooday.app', password: 'pw-for-sse-test', name: 'S', requestId: null });
+   const { sessionId } = await stores.refreshTokens.issue(id);
+   const headers = { Authorization: `Bearer ${await accessTokens.sign({ userId: id, sessionId })}` };
+@@ -59,7 +59,8 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
+     const exited = Promise.withResolvers<number>();
+     const timeout = Promise.withResolvers<void>();
+     let steps = 0;
+-    await createShutdown({
++    const shutdownConfig = { shutdownDrainDelayMs: 0, shutdownSseSpreadMs: SPREAD_MS, shutdownTimeoutMs: TIMEOUT_MS };
++    await createShutdown(shutdownConfig, {
+       logger,
+       readiness: createReadiness([], { logger }),
+       server,
+@@ -67,9 +68,6 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
+       stopJobs: [],
+       closeConnections: [],
+       closeRedis: () => {},
+-      drainDelayMs: 0,
+-      sseCloseSpreadMs: SPREAD_MS,
+-      timeoutMs: TIMEOUT_MS,
+       sleep: (ms) => {
+         if (ms === TIMEOUT_MS) return timeout.promise;
+         steps += 1;
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index 9adfc4c..cc48b7d 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -42,11 +42,7 @@ export function testApp(deps: TestAppDeps) {
+   const { config } = deps;
+   const limiter = new MemoryRateLimiter();
+   return createApp({
+-    accessTokens: createAccessTokenService({
+-      secret: config.jwtSecret,
+-      previousSecret: config.jwtSecretPrevious,
+-      ttlMs: config.accessTtlMs,
+-    }),
++    accessTokens: createAccessTokenService(config),
+     sync: new InMemorySyncBroker({ logger: silentLogger }),
+     rateLimiters: { memory: limiter, open: limiter },
+     logger: silentLogger,
