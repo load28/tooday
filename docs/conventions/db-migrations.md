@@ -67,6 +67,11 @@
 | 컬럼·테이블 삭제 | 코드에서 사용 제거 | 컬럼·테이블 삭제 |
 | 제약 추가 | `NOT VALID`로 추가 | `VALIDATE CONSTRAINT` |
 
+외래 키를 더하는 `ALTER TABLE`은 가리키는 표를 먼저, 가리켜지는 표를 나중에 잠근다. 계정 삭제처럼 가리켜지는 표의 행부터 지우는 앱의 쓰기와는 순서가 반대라, 겹치면 교착이 되어
+마이그레이션이나 그 요청이 실패한다. 그래서 같은 마이그레이션의 첫 문장으로 가리켜지는 표를 `lock table ... in share row exclusive mode`로 잠근다(T337). `ALTER TABLE`이 그 표에 잡는 것과 같은 잠금이라
+([ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)) 쓰기만 기다리게 하고 읽기는 막지 않는다. 외래 키를 지울 때는 두 표에 읽기까지 막는 `ACCESS EXCLUSIVE`를 잡으므로 이 잠금만으로는 읽는 트랜잭션과의 교착까지 막지 못한다.
+`lock_timeout`은 잠금마다 따로 재므로, 두 표를 잇달아 기다리면 3초를 넘길 수 있다.
+
 ## 금지
 
 - 한 배포에서 컬럼 삭제·이름 변경과 그 컬럼을 쓰지 않는 코드를 함께 내보내기.

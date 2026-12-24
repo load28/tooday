@@ -81,6 +81,7 @@ const SCHEMA_INDEXES = {
   projects_deleted_at:
     'CREATE INDEX projects_deleted_at ON public.projects USING btree (deleted_at) WHERE (deleted_at IS NOT NULL)',
   projects_pkey: 'CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)',
+  projects_user_id_id: 'CREATE UNIQUE INDEX projects_user_id_id ON public.projects USING btree (user_id, id)',
   projects_user_id_position: 'CREATE INDEX projects_user_id_position ON public.projects USING btree (user_id, "position")',
   projects_user_id_sync_seq: 'CREATE INDEX projects_user_id_sync_seq ON public.projects USING btree (user_id, sync_seq)',
   refresh_tokens_session_id: 'CREATE INDEX refresh_tokens_session_id ON public.refresh_tokens USING btree (session_id)',
@@ -115,6 +116,8 @@ const SCHEMA_CONSTRAINTS = {
   tasks_status_valid: oneOf('status', TASK_STATUSES),
   tasks_title_not_empty: 'CHECK ((length(title) > 0))',
   tasks_user_id_fkey: 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
+  tasks_user_id_project_id_fkey:
+    'FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE SET NULL (project_id) NOT VALID',
   users_email_lowercase: 'CHECK ((email = lower(email)))',
 };
 
