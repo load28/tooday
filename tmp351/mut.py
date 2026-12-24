@@ -10,9 +10,9 @@ MU=[
 ('0018 ON UPDATE CASCADE',M,"on delete set null (project_id) not valid","on delete set null (project_id) on update cascade not valid"),
 ('0018 deferrable',M,"on delete set null (project_id) not valid","on delete set null (project_id) deferrable initially deferred not valid"),
 ]
-for n,f,a,b in MU[-3:]+MU[:1]:
+for n,f,a,b in MU:
     s=open(f).read(); assert s.count(a)==1,(n,s.count(a))
     open(f,'w').write(s.replace(a,b))
-    r=subprocess.run('cd apps/bff && export PG_TEST_URL=${PG_TEST_URL%/*}/m$RANDOM$RANDOM && NO_COLOR=1 timeout 200 bun test src/platform/db/migrate.test.ts src/platform/db/migrations.test.ts src/modules/task',shell=True,executable='/bin/bash',capture_output=True,text=True)
+    r=subprocess.run('cd apps/bff && NO_COLOR=1 timeout 200 bun test src/platform/db/migrate.test.ts src/platform/db/migrations.test.ts src/modules/task',shell=True,capture_output=True,text=True)
     open(f,'w').write(s); o=r.stdout+r.stderr
     print('## [mut]','잡음' if r.returncode else '살아남음',n,'|',' // '.join(l[:120] for l in o.splitlines() if l.startswith('(fail)'))[:300],flush=True)
