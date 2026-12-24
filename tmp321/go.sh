@@ -1,0 +1,1 @@
+cd /home/user/tooday; m=$1; shift; python3 tmp321/gen.py "$@"; git add tmp321 .github/workflows/tmp321.yml; git commit -qm "chore: measure $m (T321)"; git push -q -u origin HEAD 2>&1 | tail -3; git rev-parse --short HEAD
