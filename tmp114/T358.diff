@@ -672,10 +672,10 @@ index b74c024..c2ef24d 100644
      async whileBlocked(paths: readonly string[], run: () => Promise<void>) {
        await send('Network.enable');
 diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
-index 68fd552..096a80f 100644
+index 68fd552..a62058d 100644
 --- a/scripts/signed-in-screens.test.ts
 +++ b/scripts/signed-in-screens.test.ts
-@@ -261,6 +261,35 @@ describe.each([
+@@ -261,6 +261,39 @@ describe.each([
        },
      );
  
@@ -690,13 +690,17 @@ index 68fd552..096a80f 100644
 +
 +      afterAll(() => page.setTimeZone(''));
 +
-+      test.each([WEST, EAST])('서버와 다른 시간대에서 열어도 그 날짜만 보인다: %s', async (timeZone) => {
-+        await page.setTimeZone(timeZone);
-+        const screen = await openAndRead('/today', `오늘 · ${monthDayIn(timeZone)}`);
-+        const other = monthDayIn(timeZone === WEST ? EAST : WEST);
-+        expect(screen.seen.join()).not.toContain(`오늘 · ${other}`);
-+        expect(screen.errors).toEqual([]);
-+      }, 30_000);
++      test.each([WEST, EAST])(
++        '서버와 다른 시간대에서 열어도 그 날짜만 보인다: %s',
++        async (timeZone) => {
++          await page.setTimeZone(timeZone);
++          const screen = await openAndRead('/today', `오늘 · ${monthDayIn(timeZone)}`);
++          const other = monthDayIn(timeZone === WEST ? EAST : WEST);
++          expect(screen.seen.join()).not.toContain(`오늘 · ${other}`);
++          expect(screen.errors).toEqual([]);
++        },
++        30_000,
++      );
 +
 +      test('열어 둔 사이 날짜가 바뀌면 새 날의 화면이 된다', async () => {
 +        await page.setTimeZone(WEST);
