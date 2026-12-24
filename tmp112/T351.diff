@@ -12,6 +12,18 @@ index deb2866..957cded 100644
        - name: Dependency rules
          run: bun run lint:deps
  
+diff --git a/README.md b/README.md
+index 4a4eda0..205755c 100644
+--- a/README.md
++++ b/README.md
+@@ -49,6 +49,7 @@ apps/design-guide ── 모바일 웹뷰용 디자인 프로토타입 (port 300
+ 검사 규칙은 루트 `.dependency-cruiser.cjs`에서 관리한다. `scripts/lint-deps.mjs`가
+ `apps/*`와 `packages/*`를 각각 검사하며, 경로 별칭은 각 대상의 `tsconfig.json`에서 읽는다.
+ 새 앱이나 패키지도 별도 검사 설정 없이 포함되며, 각 대상에는 `tsconfig.json`이 필요하다.
++규칙을 더하거나 바꾸면 `scripts/lint-deps.test.ts`의 표에 막을 것과 막지 않을 것을 함께 적는다.
+ 
+ ```
+ apps/bff/src/
 diff --git a/scripts/lint-deps.mjs b/scripts/lint-deps.mjs
 index aaaa0a0..a6d15b8 100644
 --- a/scripts/lint-deps.mjs
@@ -28,7 +40,7 @@ index aaaa0a0..a6d15b8 100644
  }
 diff --git a/scripts/lint-deps.test.ts b/scripts/lint-deps.test.ts
 new file mode 100644
-index 0000000..0a7f2f5
+index 0000000..4a10e53
 --- /dev/null
 +++ b/scripts/lint-deps.test.ts
 @@ -0,0 +1,265 @@
@@ -186,7 +198,7 @@ index 0000000..0a7f2f5
 +  for (const [file, content] of Object.entries(files)) write(file, content);
 +
 +  run(root, 'git', 'init', '--quiet');
-+  run(root, 'git', '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'empty');
++  run(root, 'git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'empty');
 +  const { exitCode, stdout, stderr } = run(root, 'node', 'scripts/lint-deps.mjs');
 +  if (stderr.length > 0) throw new Error(stderr.toString());
 +  const output = Bun.stripANSI(stdout.toString());
