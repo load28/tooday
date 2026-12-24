@@ -67,7 +67,10 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
     ...(node.Plans ?? []).flatMap(taskScans),
   ];
 
-  async function selectsSentBy(db: RequestDatabase, run: (db: RequestDatabase) => Promise<unknown>): Promise<RootOperationNode[]> {
+  async function selectsSentBy(
+    db: RequestDatabase,
+    run: (db: RequestDatabase) => Promise<unknown>,
+  ): Promise<RootOperationNode[]> {
     const selects: RootOperationNode[] = [];
     const recording = db.withPlugin({
       transformQuery: ({ node }) => {
