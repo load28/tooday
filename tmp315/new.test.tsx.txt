@@ -11,8 +11,9 @@ import { routeTree } from '@/routeTree.gen';
 import { getDictionary, resolveLocale } from '@/shared/i18n';
 
 vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
-const t = getDictionary(resolveLocale(navigator.language));
+const t = getDictionary(resolveLocale(undefined));
 const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
 const PROJECT: Project = { ...project, id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c' };
 const TASK: Task = { ...task, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', projectId: PROJECT.id };
