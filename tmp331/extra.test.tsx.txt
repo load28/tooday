@@ -167,4 +167,24 @@ describe('리뷰가 더한 순서', () => {
     await answerDelete();
     await waitFor(() => expect(path()).toBe('/today'));
   });
+  it('다른 화면에서 /로 끝나는 주소로 들어와도 오늘로 간다', async () => {
+    const { answers, answerDelete, router, path } = await openDetail();
+    act(() => router.history.back());
+    expect(await screen.findByText(OTHER.title)).toBeTruthy();
+    await act(async () => router.history.push(`/tasks/${TASK.id}/`));
+    await settle();
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    await waitFor(() => expect(path()).toBe('/today'));
+  });
+  it('다른 업무의 상세에서 곧바로 옮겨 와 지워도 오늘로 간다', async () => {
+    const { answers, router, path } = await openDetail();
+    await act(() => router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } }));
+    expect(await screen.findByDisplayValue(OTHER.title)).toBeTruthy();
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0]?.resolve());
+    await waitFor(() => expect(path()).toBe('/today'));
+  });
 });
