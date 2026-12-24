@@ -1,0 +1,51 @@
+diff --git a/apps/web/src/entities/task/source-rows.ts b/apps/web/src/entities/task/source-rows.ts
+index 5e2d759..a5b226c 100644
+--- a/apps/web/src/entities/task/source-rows.ts
++++ b/apps/web/src/entities/task/source-rows.ts
+@@ -25,6 +25,7 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules)
+ 
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
++    taskRows.note(changes.filter((change) => !change.deleted && !taskRows.has(change.id) && !acceptsNew(change)).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+       changes
+         .filter((change) => !change.deleted && (taskRows.has(change.id) || acceptsNew(change)))
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index 855b50c..98e26dc 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -13,6 +13,7 @@ export function createSyncedRows<T extends Row>() {
+   const stamps = new Map<string, number>();
+ 
+   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
++  const isNews = ({ id, stamp }: StampedId): boolean => isNewer({ id, stamp }) || (!present.has(id) && stamps.get(id) === stamp);
+   const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
+ 
+   function commit(target: Sink<T>, writes: readonly Write<T>[], options?: { snapshot: true }): SyncAppliedReceipt {
+@@ -39,7 +40,7 @@ export function createSyncedRows<T extends Row>() {
+   }
+ 
+   const putNewer = (rows: readonly Stamped<T>[]): Write<T>[] =>
+-    rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put);
++    rows.filter(({ row, stamp }) => isNews({ id: row.id, stamp })).map(put);
+ 
+   function takeOut(ids: readonly string[]): Write<T>[] {
+     return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
+@@ -67,6 +68,9 @@ export function createSyncedRows<T extends Row>() {
+     async showHeld(): Promise<void> {
+       if (sink) await commitNow(sink, []);
+     },
++    note(refs: readonly StampedId[]): void {
++      if (sink) for (const ref of refs) if (isNewer(ref)) stamps.set(ref.id, ref.stamp);
++    },
+     async remove(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+       const newer = refs.filter(isNewer);
+@@ -76,7 +80,6 @@ export function createSyncedRows<T extends Row>() {
+     async forget(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+       const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
+-      for (const id of unchanged) stamps.delete(id);
+       await commitChanges(sink, takeOut(unchanged));
+     },
+   };
