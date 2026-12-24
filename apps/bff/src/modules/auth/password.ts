@@ -1,4 +1,5 @@
 import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
+import type { BffConfig } from '#bff/platform/config';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { createThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
@@ -27,8 +28,6 @@ export const unboundedPasswordHasher: PasswordHasher = {
 export const PASSWORD_HASH_MAX_WAIT_MS = 2_000;
 
 export interface BoundedPasswordHasherOptions {
-  concurrency: number;
-  queueLimit: number;
   maxWaitMs?: number;
   /** 실제 해시 구현 — 테스트가 느린 가짜를 넣는다 */
   inner?: PasswordHasher;
@@ -42,14 +41,11 @@ export interface BoundedPasswordHasherOptions {
  * 대기열이 차거나 maxWaitMs를 넘기면 DomainError(SERVER_BUSY → 503 + Retry-After: 1)를 던진다.
  * 거절 경고는 1분에 한 번(공격 중 로그 폭주 방지) — 거절 이유(queue_full·wait_timeout)는 원인이 같은 포화라 창 하나를 같이 쓴다.
  */
-export function createBoundedPasswordHasher({
-  concurrency,
-  queueLimit,
-  maxWaitMs = PASSWORD_HASH_MAX_WAIT_MS,
-  inner = unboundedPasswordHasher,
-  logger,
-}: BoundedPasswordHasherOptions): PasswordHasher {
-  const semaphore = new BoundedSemaphore({ concurrency, queueLimit, maxWaitMs });
+export function createBoundedPasswordHasher(
+  { passwordHash }: Pick<BffConfig, 'passwordHash'>,
+  { maxWaitMs = PASSWORD_HASH_MAX_WAIT_MS, inner = unboundedPasswordHasher, logger }: BoundedPasswordHasherOptions,
+): PasswordHasher {
+  const semaphore = new BoundedSemaphore({ ...passwordHash, maxWaitMs });
   const warnBusy = createThrottledWarn<'password_hash_busy'>({ logger });
   const run = async <T>(task: () => Promise<T>): Promise<T> => {
     try {

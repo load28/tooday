@@ -1,6 +1,9 @@
 import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import type { Logger } from '#bff/platform/logging';
 import type { Readiness } from '#bff/platform/readiness';
+import type { RuntimeConfig } from '#bff/platform/runtime-config';
+
+export type ShutdownConfig = Pick<RuntimeConfig, 'shutdownDrainDelayMs' | 'shutdownSseSpreadMs' | 'shutdownTimeoutMs'>;
 
 export interface ShutdownDeps {
   logger: Logger;
@@ -10,9 +13,6 @@ export interface ShutdownDeps {
   stopJobs: ReadonlyArray<() => void>;
   closeConnections: ReadonlyArray<() => Promise<unknown>>;
   closeRedis: () => void;
-  drainDelayMs: number;
-  sseCloseSpreadMs: number;
-  timeoutMs: number;
   sleep: (ms: number) => Promise<unknown>;
   exit: (code: number) => void;
 }
@@ -24,17 +24,20 @@ export interface ShutdownDeps {
  * 3) SSE와 처리 중인 요청이 끝나기를 shutdownTimeoutMs까지 기다린 뒤 주기 작업·브로커·Redis 연결·DB 풀을 닫는다.
  * T181: 의존을 인자로 받아 순서·실패 격리·중복 신호를 테스트로 고정한다. 두 번째 신호부터는 아무것도 하지 않는다.
  */
-export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<void> {
+export function createShutdown(
+  { shutdownDrainDelayMs, shutdownSseSpreadMs, shutdownTimeoutMs }: ShutdownConfig,
+  deps: ShutdownDeps,
+): (signal: string) => Promise<void> {
   let shuttingDown = false;
   return async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    deps.logger.info('shutdown_started', { signal, drainDelayMs: deps.drainDelayMs });
+    deps.logger.info('shutdown_started', { signal, drainDelayMs: shutdownDrainDelayMs });
     deps.readiness.markDraining();
-    if (deps.drainDelayMs > 0) await deps.sleep(deps.drainDelayMs);
+    if (shutdownDrainDelayMs > 0) await deps.sleep(shutdownDrainDelayMs);
     const stopped = deps.server.stop(false);
-    const sseClosing = deps.sseConnections.closeAll({ spreadMs: deps.sseCloseSpreadMs, sleep: deps.sleep });
-    const timedOut = await Promise.race([stopped.then(() => false), deps.sleep(deps.timeoutMs).then(() => true)]);
+    const sseClosing = deps.sseConnections.closeAll({ spreadMs: shutdownSseSpreadMs, sleep: deps.sleep });
+    const timedOut = await Promise.race([stopped.then(() => false), deps.sleep(shutdownTimeoutMs).then(() => true)]);
     if (timedOut) await deps.server.stop(true);
     const sseClosed = await sseClosing;
     for (const stopJob of deps.stopJobs) stopJob();

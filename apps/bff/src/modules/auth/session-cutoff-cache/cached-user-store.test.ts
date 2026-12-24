@@ -106,7 +106,7 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
     const instanceA = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
     const instanceB = new CachedSessionCutoffUserStore(db, new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
@@ -490,7 +490,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const { store: dbOfB, reads: readsOfB } = countingStore(db);
     const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const token = await accessTokens.sign({ userId: user.id, sessionId: issued.sessionId });
     const onB = () => checkSession({ token, accessTokens, refreshTokens, users: instanceB, warnThrottled, retryWindow });
@@ -516,7 +516,7 @@ describe.skipIf(!redisTestUrl)('CachedSessionCutoffUserStore — Redis (통합 �
     const { store: dbOfB, reads: readsOfB } = countingStore(db);
     const instanceB = new CachedSessionCutoffUserStore(dbOfB, new RedisSessionCutoffCache(redis, TTL_MS), quiet);
     const refreshTokens = new InMemoryRefreshTokenStore({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 });
-    const accessTokens = createAccessTokenService({ secret: SECRET, previousSecret: null, ttlMs: 120_000 });
+    const accessTokens = createAccessTokenService({ jwtSecret: SECRET, jwtSecretPrevious: null, accessTtlMs: 120_000 });
     const issued = await refreshTokens.issue(user.id);
     const start = Date.now();
     try {

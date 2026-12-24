@@ -30,9 +30,9 @@ function redisAnswering(reply: string, { dropsFirst = 0 } = {}) {
   return { url: `redis://:token@127.0.0.1:${server.port}`, closed: closed.promise };
 }
 
-async function check(url: string | null, timeoutMs = 5_000) {
+async function check(redisUrl: string | null, timeoutMs = 5_000) {
   const warnings: unknown[] = [];
-  const outcome = await assertRedisCredentials(url, {
+  const outcome = await assertRedisCredentials({ redisUrl }, {
     logger: { warn: (event, fields) => void warnings.push([event, fields?.message]) },
     timeoutMs,
   }).then(

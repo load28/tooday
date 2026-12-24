@@ -55,13 +55,13 @@ describe('withCommandTimeout (T065)', () => {
 
 describe('createRedisConnections (T179)', () => {
   it('REDIS_URL이 없으면 연결을 열지 않는다', () => {
-    const connections = createRedisConnections(null, { logger: silentLogger });
+    const connections = createRedisConnections({ redisUrl: null }, { logger: silentLogger });
     expect(connections.open('a')).toBeNull();
     connections.closeAll();
   });
 
   it.skipIf(!redisTestUrl)('연 연결을 모두 닫는다', async () => {
-    const connections = createRedisConnections(redisTestUrl, { logger: silentLogger });
+    const connections = createRedisConnections({ redisUrl: redisTestUrl }, { logger: silentLogger });
     const clients = [connections.open('a'), connections.open('b'), connections.open('c')];
     try {
       for (const client of clients) expect(await client?.send('PING', [])).toBe('PONG');
@@ -78,7 +78,7 @@ describe('createRedisConnections (T179)', () => {
       `
         import { createRedisConnections } from '#bff/platform/redis/client';
         const logger = { info() {}, warn() {} };
-        const connections = createRedisConnections('redis://127.0.0.1:1', { logger });
+        const connections = createRedisConnections({ redisUrl: 'redis://127.0.0.1:1' }, { logger });
         const clients = [connections.open('a'), connections.open('b'), connections.open('c')];
         await Promise.allSettled(clients.map((client) => client.send('PING', [])));
         connections.closeAll();

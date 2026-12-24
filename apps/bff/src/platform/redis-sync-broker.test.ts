@@ -413,7 +413,7 @@ describe('RedisSyncBroker 경고 제한 (T186, 테스트 더블)', () => {
 describe('createSyncBroker', () => {
   it('REDIS_URL이 없으면 인메모리 브로커이고, 던진 리스너를 받은 로거에 남긴다', async () => {
     const { logs, logger } = recordingLogger();
-    const { broker, backend } = await createSyncBroker({ redisUrl: null, logger });
+    const { broker, backend } = await createSyncBroker({ redisUrl: null }, { logger });
     expect(backend).toBe('memory');
     expect(broker).toBeInstanceOf(InMemorySyncBroker);
     broker.subscribe('u1', () => {
@@ -424,7 +424,7 @@ describe('createSyncBroker', () => {
   });
 
   it.skipIf(!redisTestUrl)('REDIS_URL이 있으면 Redis 브로커를 만들고 구독까지 마친다', async () => {
-    const { broker, backend } = await createSyncBroker({ redisUrl: redisTestUrl, logger: silent });
+    const { broker, backend } = await createSyncBroker({ redisUrl: redisTestUrl }, { logger: silent });
     expect(backend).toBe('redis');
     expect(broker).toBeInstanceOf(RedisSyncBroker);
     const redisBroker = broker as RedisSyncBroker;
@@ -440,7 +440,7 @@ describe('createSyncBroker close (T179)', () => {
       `
         import { createSyncBroker } from '#bff/platform/redis-sync-broker';
         const silent = { warn() {}, info() {} };
-        const { broker, close } = await createSyncBroker({ redisUrl: 'redis://127.0.0.1:1', logger: silent });
+        const { broker, close } = await createSyncBroker({ redisUrl: 'redis://127.0.0.1:1' }, { logger: silent });
         broker.notify('u1');
         await close();
       `,

@@ -1,4 +1,5 @@
 import { RedisClient } from 'bun';
+import type { BffConfig } from '#bff/platform/config';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, type Logger } from '#bff/platform/logging';
 import { createRedisClient, UNLIMITED_REDIS_RETRIES } from '#bff/platform/redis/client';
@@ -168,13 +169,10 @@ export interface SyncBrokerBundle {
  * 동기화 브로커를 고른다 — 리프레시 저장소·레이트 리미터와 같은 opt-in: REDIS_URL이 있으면 Redis pub/sub,
  * 없으면 인메모리(단일 인스턴스). Redis일 때 발행은 공용 연결, 구독은 전용 연결 1개를 쓴다.
  */
-export async function createSyncBroker({
-  redisUrl,
-  logger,
-}: {
-  redisUrl: string | null;
-  logger: Pick<Logger, 'warn' | 'info'>;
-}): Promise<SyncBrokerBundle> {
+export async function createSyncBroker(
+  { redisUrl }: Pick<BffConfig, 'redisUrl'>,
+  { logger }: { logger: Pick<Logger, 'warn' | 'info'> },
+): Promise<SyncBrokerBundle> {
   if (!redisUrl) return { broker: new InMemorySyncBroker({ logger }), backend: 'memory', close: async () => {} };
   const publisher = createRedisClient(redisUrl, { name: 'sync-publish', logger });
   const broker = new RedisSyncBroker({
