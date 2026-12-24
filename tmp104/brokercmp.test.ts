@@ -61,12 +61,12 @@ function memoryRun(Broker, seed, odd) {
   } return JSON.stringify(log);
 }
 it('옛·새 브로커', async () => {
-  jest.useFakeTimers(); let n = 0, bad = 0, lines = 0, resub = 0, unsub = 0, dup = 0; const ex = []; const stop = process.hrtime.bigint() + BigInt(Number(process.env.SECS ?? 50)) * 1_000_000_000n;
-  for (let seed = Number(process.env.FROM ?? 0); process.hrtime.bigint() < stop; seed++) {
-    const a = await redisRun(OldRedis, seed); jest.clearAllTimers(); const b = await redisRun(NewRedis, seed); jest.clearAllTimers(); n++; lines += a.length;
+  jest.useFakeTimers(); let n = 0, bad = 0, lines = 0, resub = 0, unsub = 0, dup = 0; const ex = []; const cap = Number(process.env.N ?? 3000); const from = Number(process.env.FROM ?? 0); const Next = process.env.CONTROL === '1' ? OldRedis : NewRedis;
+  for (let seed = from; seed < from + cap; seed++) {
+    const a = await redisRun(OldRedis, seed); jest.clearAllTimers(); const b = await redisRun(Next, seed); jest.clearAllTimers(); n++; lines += a.length;
     if (a.some((x) => x[2] === 'sync_broker_resubscribed')) resub++; if (a.some((x) => x[2] === 'sync_broker_subscribe_failed')) unsub++;
     if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; const at = a.findIndex((x, i) => JSON.stringify(x) !== JSON.stringify(b[i])); if (ex.length < 6) ex.push(`${seed}@${at}: ${JSON.stringify(a.slice(at, at + 3))} | ${JSON.stringify(b.slice(at, at + 3))}`); const S = (l) => l.map((x) => JSON.stringify(x)).sort().join(); if (S(a) === S(b)) dup++; }
   }
   let mem = 0, memOdd = 0; for (let s = 0; s < 20000; s++) { if (memoryRun(OldMemory, s, false) !== memoryRun(NewMemory, s, false)) mem++; if (memoryRun(OldMemory, s, true) !== memoryRun(NewMemory, s, true)) memOdd++; }
-  console.log(`## micro=${FLOW} 순서 ${n}, 적은 줄 ${lines}, 다시 구독한 순서 ${resub}, 구독 실패가 있던 순서 ${unsub}, 다름 ${bad} (줄은 같고 차례만 ${dup}); 인메모리 20000개 다름 ${mem}, 던지거나 두 번 해제하는 순서 다름 ${memOdd}`); console.log(`## ${JSON.stringify(seenKinds)}`); for (const e of ex) console.log(`## ${e.slice(0, 700)}`);
+  console.log(`## control=${process.env.CONTROL ?? 0} micro=${FLOW} 순서 ${n}, 적은 줄 ${lines}, 다시 구독한 순서 ${resub}, 구독 실패가 있던 순서 ${unsub}, 다름 ${bad} (줄은 같고 차례만 ${dup}); 인메모리 20000개 다름 ${mem}, 던지거나 두 번 해제하는 순서 다름 ${memOdd}`); console.log(`## ${JSON.stringify(seenKinds)}`); for (const e of ex) console.log(`## ${e.slice(0, 700)}`);
 }, 200_000);

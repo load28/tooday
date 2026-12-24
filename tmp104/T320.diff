@@ -1,10 +1,11 @@
 diff --git a/apps/bff/src/platform/redis-sync-broker.test.ts b/apps/bff/src/platform/redis-sync-broker.test.ts
-index 740b32e..db807c5 100644
+index 740b32e1..a07cd5aa 100644
 --- a/apps/bff/src/platform/redis-sync-broker.test.ts
 +++ b/apps/bff/src/platform/redis-sync-broker.test.ts
 @@ -1,13 +1,8 @@
  import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
  import { RedisClient } from 'bun';
++import type { SubscriberClient } from '#bff/platform/redis/subscription';
  import { redisTestUrl, startFreezableProxy, testRedis } from '#bff/platform/redis/testing';
 -import {
 -  createSyncBroker,
@@ -13,7 +14,6 @@ index 740b32e..db807c5 100644
 -  type RedisSyncBrokerDeps,
 -  type SyncSubscriberClient,
 -} from '#bff/platform/redis-sync-broker';
-+import type { SubscriberClient } from '#bff/platform/redis/subscription';
 +import { createSyncBroker, RedisSyncBroker, type RedisSyncBrokerDeps } from '#bff/platform/redis-sync-broker';
  import { InMemorySyncBroker } from '#bff/platform/sync-broker';
  import { exitCodeWithin } from '#bff/platform/testing';
@@ -72,7 +72,7 @@ index 740b32e..db807c5 100644
    it('로컬 구독자에게는 즉시 1회 전달하고, 단일 채널 sync에 userId를 실어 발행한다', async () => {
      const { broker, published } = fakeBroker();
 diff --git a/apps/bff/src/platform/redis-sync-broker.ts b/apps/bff/src/platform/redis-sync-broker.ts
-index b1d3f5b..799a92f 100644
+index b1d3f5b5..799a92f6 100644
 --- a/apps/bff/src/platform/redis-sync-broker.ts
 +++ b/apps/bff/src/platform/redis-sync-broker.ts
 @@ -1,9 +1,8 @@
@@ -429,7 +429,7 @@ index b1d3f5b..799a92f 100644
    });
    await broker.start();
 diff --git a/apps/bff/src/platform/redis/client.ts b/apps/bff/src/platform/redis/client.ts
-index f99c056..0e3d45a 100644
+index f99c0562..0e3d45ab 100644
 --- a/apps/bff/src/platform/redis/client.ts
 +++ b/apps/bff/src/platform/redis/client.ts
 @@ -14,7 +14,7 @@ export const DEFAULT_REDIS_COMMAND_TIMEOUT_MS = 1_000;
@@ -443,7 +443,7 @@ index f99c056..0e3d45a 100644
    url: string,
 diff --git a/apps/bff/src/platform/redis/subscription.ts b/apps/bff/src/platform/redis/subscription.ts
 new file mode 100644
-index 0000000..6e11575
+index 00000000..6e115758
 --- /dev/null
 +++ b/apps/bff/src/platform/redis/subscription.ts
 @@ -0,0 +1,132 @@
@@ -581,7 +581,7 @@ index 0000000..6e11575
 +}
 diff --git a/apps/bff/src/platform/sync-broker.test.ts b/apps/bff/src/platform/sync-broker.test.ts
 new file mode 100644
-index 0000000..15e3863
+index 00000000..15e38632
 --- /dev/null
 +++ b/apps/bff/src/platform/sync-broker.test.ts
 @@ -0,0 +1,44 @@
@@ -630,7 +630,7 @@ index 0000000..15e3863
 +  });
 +});
 diff --git a/apps/bff/src/platform/sync-broker.ts b/apps/bff/src/platform/sync-broker.ts
-index 64e276f..70b791c 100644
+index 64e276fd..70b791c2 100644
 --- a/apps/bff/src/platform/sync-broker.ts
 +++ b/apps/bff/src/platform/sync-broker.ts
 @@ -32,7 +32,10 @@ export interface SessionRevocationBus {
@@ -689,7 +689,7 @@ index 64e276f..70b791c 100644
 +}
 diff --git a/apps/bff/src/platform/sync-message.test.ts b/apps/bff/src/platform/sync-message.test.ts
 new file mode 100644
-index 0000000..d270f09
+index 00000000..d270f095
 --- /dev/null
 +++ b/apps/bff/src/platform/sync-message.test.ts
 @@ -0,0 +1,26 @@
@@ -721,7 +721,7 @@ index 0000000..d270f09
 +});
 diff --git a/apps/bff/src/platform/sync-message.ts b/apps/bff/src/platform/sync-message.ts
 new file mode 100644
-index 0000000..2af3521
+index 00000000..2af3521d
 --- /dev/null
 +++ b/apps/bff/src/platform/sync-message.ts
 @@ -0,0 +1,29 @@
@@ -755,7 +755,7 @@ index 0000000..2af3521
 +  return result.success ? result.output : null;
 +}
 diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
-index 3fa8e32..b8bd721 100644
+index 3fa8e32f..b8bd721f 100644
 --- a/apps/bff/src/sync-events.ts
 +++ b/apps/bff/src/sync-events.ts
 @@ -86,8 +86,7 @@ interface SignalStream {
