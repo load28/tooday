@@ -1,4 +1,4 @@
-import { expect, it, setSystemTime } from 'bun:test';
+import { afterAll, expect, it, setSystemTime } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { sql } from 'kysely';
 import pg from 'pg';
@@ -29,6 +29,8 @@ pg.Client.prototype.query = function (this: any, ...args: any[]) {
 };
 
 const hasher: PasswordHasher = { hash: async (p) => `h:${p}`, verify: async (p, h) => h === `h:${p}` };
+const KEY1 = '00000000-0000-4000-8000-000000000001';
+const KEY2 = '00000000-0000-4000-8000-000000000002';
 const T0 = Date.UTC(2026, 11, 25);
 const at = (ms: number) => setSystemTime(new Date(T0 + ms));
 
@@ -72,13 +74,13 @@ it('보낸 문장과 답', async () => {
   };
 
   const input = { email: ' A@Tooday.app ', password: 'pw-1', name: 'A', requestId: 'req-1' };
-  const a = await run('create', () => users.create({ ...input, signupKey: 'key-1' }));
+  const a = await run('create', () => users.create({ ...input, signupKey: KEY1 }));
   await run('create 같은 이메일', () => users.create(input));
   lines.push(`> create 동시에 같은 이메일`);
   const statuses = await Promise.allSettled([1, 2].map(() => users.create({ ...input, email: 'b@tooday.app' }))).then((all) => all.map((one) => one.status).sort());
   lines.push(`  = ${plain(statuses)}`);
-  for (const signupKey of [undefined, 'key-1', 'key-2']) await run(`verifySignup ${signupKey}`, () => users.verifySignup({ email: 'A@tooday.app', password: 'pw-1', signupKey }));
-  await run('verifySignup 틀린 비밀번호', () => users.verifySignup({ email: 'A@tooday.app', password: 'x', signupKey: 'key-1' }));
+  for (const signupKey of [undefined, KEY1, KEY2]) await run(`verifySignup ${signupKey}`, () => users.verifySignup({ email: 'A@tooday.app', password: 'pw-1', signupKey }));
+  await run('verifySignup 틀린 비밀번호', () => users.verifySignup({ email: 'A@tooday.app', password: 'x', signupKey: KEY1 }));
   const ok = await run('verifyCredentials', () => users.verifyCredentials({ email: 'a@tooday.app', password: 'pw-1' }));
   await run('verifyCredentials 틀림', () => users.verifyCredentials({ email: 'a@tooday.app', password: 'x' }));
   await run('verifyCredentials 없음', () => users.verifyCredentials({ email: 'none@tooday.app', password: 'x' }));
@@ -158,6 +160,7 @@ it('보낸 문장과 답', async () => {
   await rows();
   await run('getSessionCutoff 없음', () => users.getSessionCutoff(a.id));
   setSystemTime();
-  writeFileSync(process.env.TRACE_OUT as string, `${lines.join('\n')}\n`);
   expect(lines.length).toBeGreaterThan(100);
 });
+
+afterAll(() => writeFileSync(process.env.TRACE_OUT as string, `${lines.join('\n')}\n`));

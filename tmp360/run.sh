@@ -14,21 +14,10 @@ checks) bun run typecheck 2>&1 | tail -5; bun run check 2>&1 | grep -v tmp360 | 
   P=$(find /tmp/d-old -path '*modules/auth/adapters/sql.d.ts'); N=$(find /tmp/d-new -path '*modules/auth/adapters/sql/users.d.ts')
   c() { python3 -c "import re,sys;print(re.sub(r'^import[^;]*;\n','','\n'.join(open(f).read() for f in sys.argv[1:]),flags=re.M).replace('\n\n','\n').strip())" "$@"; }
   c $P > /tmp/x; c $N $(dirname $N)/refresh-tokens.d.ts > /tmp/y; wc -l /tmp/x /tmp/y; diff /tmp/x /tmp/y && echo "@@ 선언 같음"; grep -v '^import' /tmp/x | head -60 ;;
-trace) cp tmp360/trace.test.ts.txt apps/bff/src/tmp360.trace.test.ts; t() { (cd apps/bff; TRACE_OUT=/tmp/t-$1 bun test --timeout 60000 ./src/tmp360.trace.test.ts 2>&1 | grep -aE 'error|pass$|fail$|Error' ); }
-  t new; t new2; cp -r $A /tmp/keep; use old; t old; t old2; wc -l /tmp/t-*; for x in new2 old old2; do diff /tmp/t-new /tmp/t-$x > /tmp/df && echo "@@ new = $x" || { echo "@@ new != $x"; head -20 /tmp/df; }; done
-  python3 - <<'P'
-import sys,subprocess,os
-sys.path.insert(0,'tmp360'); import mut
-src=open(mut.A+'sql.ts').read()
-for i,(name,a,b) in enumerate(mut.M):
-    open(mut.A+'sql.ts','w').write(src.replace(a,b))
-    if os.path.exists('/tmp/t-m'): os.remove('/tmp/t-m')
-    r=subprocess.run('TRACE_OUT=/tmp/t-m timeout 40 bun test --timeout 20000 ./src/tmp360.trace.test.ts',shell=True,cwd='apps/bff',capture_output=True)
-    same=os.path.exists('/tmp/t-m') and open('/tmp/t-m').read()==open('/tmp/t-old').read()
-    print('@@trace',i,'같음(못 가림)' if same else '다름',name,flush=True)
-open(mut.A+'sql.ts','w').write(src)
-P
-  echo "@@TRACE"; cat /tmp/t-new; echo "@@END" ;;
+trace|tmut) cp tmp360/trace.test.ts.txt apps/bff/src/tmp360.trace.test.ts
+  t() { (cd apps/bff; TRACE_OUT=/tmp/t-$1 bun test --timeout 60000 ./src/tmp360.trace.test.ts > /tmp/log-$1 2>&1) || { grep -aE 'rror|fail' /tmp/log-$1 | head; tail -5 /tmp/t-$1; exit 1; }; }
+  if [ $1 = trace ]; then t new; t new2; use old; t old; t old2; wc -l /tmp/t-*; for x in new2 old old2; do diff /tmp/t-new /tmp/t-$x > /tmp/df && echo "@@ new = $x" || { echo "@@ new != $x"; head -20 /tmp/df; }; done; echo "@@TRACE"; cat /tmp/t-new; echo "@@END"
+  else use old; t old; python3 tmp360/tmut.py $2 $3; fi ;;
 mut) use $2; time python3 tmp360/mut.py $2 $3 $4 $AUTH ;;
 shuffle) for f in sql/users sql/refresh-tokens; do for i in 1 2 3 4 5 6 7 8; do (cd apps/bff; bun test --randomize ./src/modules/auth/adapters/$f.test.ts 2>&1 | grep -aE '^ *[0-9]+ (pass|fail)|seed' | tr '\n' ' '); echo "$f"; done; done ;;
 esac
