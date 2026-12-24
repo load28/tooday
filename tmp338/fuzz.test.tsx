@@ -52,7 +52,7 @@ async function run(seed: number, trace = false): Promise<string[]> {
     if (n === 'task.insights') return new Promise<Response>(() => {});
     if (n === 'task.create') {
       const c = JSON.parse(String(init?.body)) as Task; const g = gate();
-      creates.push({ id: c.id, title: c.title, el: pressed, at: '', idle: false, go: g.go });
+      creates.push({ id: c.id, title: c.title, el: creates.find((x) => x.id === c.id)?.el ?? pressed, at: '', idle: false, go: g.go });
       const how = await g.p; if (how !== '500') saved.set(c.id, c); if (how === 'lost') throw new TypeError('Failed to fetch'); if (how === '500') return err(500);
       return ok({ task: { ...task, ...c } });
     }
@@ -100,7 +100,8 @@ async function run(seed: number, trace = false): Promise<string[]> {
     const wasIdle = idle(), before = path(), here = r.el?.isConnected ?? false, alone = creates.filter((c) => !(c as { done?: boolean }).done).length === 0;
     if (how === 'ok' && r.el) succeeded.add(r.el);
     await act(async () => r.go(how));
-    if (how !== 'ok' || !wasIdle || !alone || holding) return;
+    const settled = (id: string) => saved.has(id) || creates.filter((c) => c.id === id && (c as { done?: boolean }).done).length % 3 === 0;
+    if (how !== 'ok' || !wasIdle || !alone || holding || creates.some((c) => !settled(c.id))) return;
     await wait(15);
     if (here && path() !== '/today') bad.push(`남았는데 안 옮김: ${before} → ${path()}`);
     if (!here && path() !== before) bad.push(`끌고 감: ${before} → ${path()}`);

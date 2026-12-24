@@ -3,7 +3,7 @@ spec=importlib.util.spec_from_file_location('m',f'tmp338/mutants.py');m=importli
 part=sys.argv[2] if len(sys.argv)>2 else '0/1'
 k,n=map(int,part.split('/'))
 for i,(name,file,old,new) in enumerate(m.MUTANTS):
-    if i%n!=k: continue
+    if i%n!=k or (len(sys.argv)>3 and sys.argv[3] not in name): continue
     src=open(file).read()
     if src.count(old)<1: print(f'## [mut] 못 찾음: {name}'); continue
     open(file,'w').write(src.replace(old,new))
