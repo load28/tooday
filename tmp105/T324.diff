@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/modules/task/adapters/adapters.test.ts b/apps/bff/src/modules/task/adapters/adapters.test.ts
-index 5d5a002..ab51c47 100644
+index 5d5a002..dde79a0 100644
 --- a/apps/bff/src/modules/task/adapters/adapters.test.ts
 +++ b/apps/bff/src/modules/task/adapters/adapters.test.ts
 @@ -90,6 +90,8 @@ const TASK_INPUT = {
@@ -84,7 +84,7 @@ index 5d5a002..ab51c47 100644
      });
  
      it('update는 patch의 필드만 적용하고 version을 올린다', async () => {
-@@ -508,42 +513,44 @@ for (const { name, make } of IMPLEMENTATIONS) {
+@@ -508,42 +513,59 @@ for (const { name, make } of IMPLEMENTATIONS) {
      });
  
      it('바꾼 것이 없는 update·remove는 sync 커서를 올리지 않는다', async () => {
@@ -146,10 +146,25 @@ index 5d5a002..ab51c47 100644
 +      expect(await deltaAfter(0, USER_B)).toEqual({ tasks: [], projects: [], cursor: 0, hasMore: false });
      });
 +
++    it('같은 번호의 변경이 두 유저에게 있어도 델타는 자기 것만 내려준다 (T324)', async () => {
++      const { tasks, projects, taskSync } = await setup();
++      const writeAs = async (userId: string) => {
++        const { project } = await projects.create({ userId, name: userId, color: 'blue' });
++        const task = await tasks.create({ ...TASK_INPUT, userId });
++        return { projects: [project.id], tasks: [task.id] };
++      };
++      const received = async (userId: string) => {
++        const delta = await taskSync.changes({ userId, cursor: 0 });
++        return { projects: delta.projects.map(({ id }) => id), tasks: delta.tasks.map(({ id }) => id) };
++      };
++      const written = [await writeAs(USER_A), await writeAs(USER_B)];
++      expect([await received(USER_A), await received(USER_B)]).toEqual(written);
++    });
++
      describe('인사이트 조회 (T050)', () => {
        async function seed(stores: Stores) {
          const make = (title: string, date: string, startAt = '09:00', userId: string = USER_A) =>
-@@ -561,15 +568,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
+@@ -561,15 +583,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
          return { beforeWindow, first, firstEarly, doneInWindow, deleted, last, afterWindow, otherUser };
        }
  
@@ -168,7 +183,7 @@ index 5d5a002..ab51c47 100644
        });
  
        it('listOverdue는 before 미만·미완료만 date·시작시각 오름차순으로 limit개, count는 limit 무관 전체 개수다', async () => {
-@@ -665,10 +672,12 @@ it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무
+@@ -665,10 +687,12 @@ it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무
    await first.commit().execute();
  
    await late;

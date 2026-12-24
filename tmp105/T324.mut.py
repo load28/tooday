@@ -11,6 +11,7 @@ MUTANTS=[
 ('SQL 델타가 커서를 먼저 읽지 않고 0',Y,"upTo: pageEnd ?? (await currentSyncSeq(trx, userId))","upTo: pageEnd ?? cursor"),
 ('메모리 업무 델타가 커서를 포함',X,"record.syncSeq > cursor","record.syncSeq >= cursor"),
 ('메모리 커서가 하나 적음',X,"return this.counter.current(userId);","return Math.max(0, this.counter.current(userId) - 1);"),
+('메모리 업무 델타가 사용자를 안 봄',X,"      .filter((record) => record.userId === userId && record.syncSeq > cursor && record.syncSeq <= upTo)\n      .sort(bySyncSeq)\n      .map((record) => ({ ...toTask(","      .filter((record) => record.syncSeq > cursor && record.syncSeq <= upTo)\n      .sort(bySyncSeq)\n      .map((record) => ({ ...toTask("),
 ('SQL 지우기가 다시 지움',T,"      if (owned.deleted_at !== null) return;\n",""),
 ('메모리 지우기가 다시 지움',X,"    if (record.deleted) return;\n",""),
 ('인사이트가 이번 기간만 읽음',R,"from: previous.from, to: current.to","from: current.from, to: current.to"),
