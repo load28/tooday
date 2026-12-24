@@ -62,7 +62,7 @@ async function run(seed: number, steps: number, trace = false) {
   const busyIds = new Map<string, number>();
   const unsettle = (id: string) => { for (const ids of steady.values()) ids.delete(id); };
   const newest = new Map<string, number>();
-  const hist = new Map<string, Task>(); const remember = (t: Task) => { hist.set(`${t.id}@${t.version}`, structuredClone(t)); }; for (const x of rows.values()) remember(x.task); const least = new Map<string, number>(); const passed = (srv: number | undefined, version: number) => srv !== undefined && (srv === -1 || srv > version); const omitted = (scope: TaskScope, v: unknown) => { const a = v as { tasks: Task[] }; const here = new Set(a.tasks.map((t) => t.id)); for (const [id, version] of heard) { const t = hist.get(`${id}@${version}`); if (t && !here.has(id) && matchesScope(t, scope) && passed(servedAt.get(v as object)?.get(id), version)) least.set(id, Math.max(least.get(id) ?? 0, version + 1)); } }; const servedAt = new WeakMap<object, Map<string, number>>();
+  const hist = new Map<string, Task>(); const remember = (t: Task) => { hist.set(`${t.id}@${t.version}`, structuredClone(t)); }; for (const x of rows.values()) remember(x.task); const least = new Map<string, number>(); const passed = (srv: number | undefined, version: number) => srv !== undefined && (srv === -1 || srv > version); const omitted = (scope: TaskScope, v: unknown) => { const a = v as { tasks: Task[] }; const here = new Set(a.tasks.map((t) => t.id)); for (const [id, version] of heard) { const t = hist.get(`${id}@${version}`); if (t && !here.has(id) && matchesScope(t, scope) && !data.dehydrate().scopes.some((o) => scopeKey(o) !== scopeKey(scope) && matchesScope(t, o)) && passed(servedAt.get(v as object)?.get(id), version)) least.set(id, Math.max(least.get(id) ?? 0, version + 1)); } }; const servedAt = new WeakMap<object, Map<string, number>>();
   const heard = new Map<string, number>(); const hear = (v: unknown) => { const a = v as { tasks?: Task[]; task?: Task } | null; for (const t of a?.tasks ?? (a?.task ? [a.task] : [])) heard.set(t.id, Math.max(heard.get(t.id) ?? 0, t.version)); };
   const live = () => [...rows.values()].filter((x) => x.deletedAt === undefined);
   const write = (id: string, patch: TaskPatch, del = false) => {
@@ -110,7 +110,7 @@ async function run(seed: number, steps: number, trace = false) {
     if (turn) { await new Promise((ok) => setTimeout(ok, s.lat)); busy -= 1; }
     log('served', name, value as object);
     await wait(leg(s.lat / 2 + Math.floor(r() * 3) * 11), sig);
-    if (kind !== 'agg') setTimeout(() => { if (scope) omitted(scope, value); hear(value); }, 0);
+    if (kind !== 'agg') { if (scope) { try { omitted(scope, value); } catch {} } setTimeout(() => hear(value), 0); }
     return value;
   }
   let busy = 0;

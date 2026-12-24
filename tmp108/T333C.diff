@@ -1,0 +1,130 @@
+diff --git a/apps/web/src/entities/task/source-rows.ts b/apps/web/src/entities/task/source-rows.ts
+index 5e2d759..bd6a3a2 100644
+--- a/apps/web/src/entities/task/source-rows.ts
++++ b/apps/web/src/entities/task/source-rows.ts
+@@ -26,9 +26,8 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules)
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+-      changes
+-        .filter((change) => !change.deleted && (taskRows.has(change.id) || acceptsNew(change)))
+-        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
++      changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
++      acceptsNew,
+     );
+   }
+ 
+@@ -60,12 +59,14 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules)
+      * 삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다. 묻지 않은 범위가 받아 둔 행은 아직 그 범위에 있을 수 있어
+      * held에 넣지 않는다. 그 행은 델타가 맡는다.
+      */
+-    async applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
++    async applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows, heldBefore = true): Promise<void> {
+       const answered = {
+         tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
+         projects: snapshots.flatMap((snapshot) => snapshot.projects),
+       };
+-      await taskRows.forget(missingFrom(answered.tasks, held.tasks));
++      const gone = missingFrom(answered.tasks, held.tasks);
++      if (heldBefore) await taskRows.remove(gone.map(({ id, stamp }) => ({ id, stamp: stamp + 1 })));
++      else await taskRows.forget(gone);
+       await projectRows.forget(missingFrom(answered.projects, held.projects));
+       for (const snapshot of snapshots) {
+         await taskRows.apply(snapshot.tasks.map(byVersion));
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index 855b50c..5edf15b 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -10,10 +10,12 @@ export type StampedId = { id: string; stamp: number };
+ export function createSyncedRows<T extends Row>() {
+   let sink: Sink<T> | undefined;
+   const present = new Map<string, T>();
+-  const stamps = new Map<string, number>();
++  const heard = new Map<string, number>();
+ 
+-  const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
+-  const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
++  const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (heard.get(id) ?? -1);
++  const isAsHeard = ({ id, stamp }: StampedId): boolean => heard.get(id) === stamp;
++  const isUnchanged = (ref: StampedId): boolean => present.has(ref.id) && isAsHeard(ref);
++  const isMissing = (ref: StampedId): boolean => !present.has(ref.id) && isAsHeard(ref);
+ 
+   function commit(target: Sink<T>, writes: readonly Write<T>[], options?: { snapshot: true }): SyncAppliedReceipt {
+     target.begin(options);
+@@ -34,21 +36,23 @@ export function createSyncedRows<T extends Row>() {
+   function put({ row, stamp }: Stamped<T>): Write<T> {
+     const type = present.has(row.id) ? 'update' : 'insert';
+     present.set(row.id, row);
+-    stamps.set(row.id, stamp);
++    heard.set(row.id, stamp);
+     return { type, value: row };
+   }
+ 
+-  const putNewer = (rows: readonly Stamped<T>[]): Write<T>[] =>
+-    rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put);
++  function takeIn(rows: readonly Stamped<T>[], acceptsNew: (row: T) => boolean = () => true): Write<T>[] {
++    const news = rows.filter(({ row: { id }, stamp }) => isNewer({ id, stamp }) || isMissing({ id, stamp }));
++    for (const { row, stamp } of news) heard.set(row.id, stamp);
++    return news.filter(({ row }) => present.has(row.id) || acceptsNew(row)).map(put);
++  }
+ 
+   function takeOut(ids: readonly string[]): Write<T>[] {
+     return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
+   }
+ 
+   return {
+-    has: (id: string): boolean => present.has(id),
+     refs: (matches: (row: T) => boolean = () => true): StampedId[] =>
+-      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
++      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: heard.get(id) ?? -1 })),
+     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
+       sink = next;
+       commit(next, seed.map(put), { snapshot: true });
+@@ -56,13 +60,13 @@ export function createSyncedRows<T extends Row>() {
+     detach(): void {
+       sink = undefined;
+       present.clear();
+-      stamps.clear();
++      heard.clear();
+     },
+-    async apply(rows: readonly Stamped<T>[]): Promise<void> {
+-      if (sink) await commitChanges(sink, putNewer(rows));
++    async apply(rows: readonly Stamped<T>[], acceptsNew?: (row: T) => boolean): Promise<void> {
++      if (sink) await commitChanges(sink, takeIn(rows, acceptsNew));
+     },
+     applyWithSave(rows: readonly Stamped<T>[]): void {
+-      if (sink) commit(sink, putNewer(rows));
++      if (sink) commit(sink, takeIn(rows));
+     },
+     async showHeld(): Promise<void> {
+       if (sink) await commitNow(sink, []);
+@@ -70,14 +74,12 @@ export function createSyncedRows<T extends Row>() {
+     async remove(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+       const newer = refs.filter(isNewer);
+-      for (const { id, stamp } of newer) stamps.set(id, stamp);
++      for (const { id, stamp } of newer) heard.set(id, stamp);
+       await commitChanges(sink, takeOut(newer.map(({ id }) => id)));
+     },
+     async forget(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+-      const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
+-      for (const id of unchanged) stamps.delete(id);
+-      await commitChanges(sink, takeOut(unchanged));
++      await commitChanges(sink, takeOut(refs.filter(isUnchanged).map(({ id }) => id)));
+     },
+   };
+ }
+diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
+index 17ed5e3..5ba4fd5 100644
+--- a/apps/web/src/entities/task/task-sync.ts
++++ b/apps/web/src/entities/task/task-sync.ts
+@@ -131,7 +131,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
+     resyncs += 1;
+     // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
+     scopes.readPendingAgain();
+-    await rows.applySnapshots(snapshots, rows.heldIn(asked));
++    await rows.applySnapshots(snapshots, rows.heldIn(asked), false);
+     aggregates.invalidate();
+     return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+   }

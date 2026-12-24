@@ -1,0 +1,211 @@
+diff --git a/apps/web/src/entities/task/source-rows.test.ts b/apps/web/src/entities/task/source-rows.test.ts
+new file mode 100644
+index 0000000..9f2aca5
+--- /dev/null
++++ b/apps/web/src/entities/task/source-rows.test.ts
+@@ -0,0 +1,57 @@
++import type { Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
++import { describe, expect, it } from 'vitest';
++import { matchesScope } from '@/entities/task/scope';
++import { byVersion, createSourceRows } from '@/entities/task/source-rows';
++
++const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies TaskScope;
++const first: Task = {
++  id: 't1',
++  projectId: null,
++  title: '회의',
++  date: '2026-09-16',
++  startAt: '09:00',
++  durationMin: 30,
++  status: 'todo',
++  version: 1,
++};
++const moved: Task = { ...first, date: '2026-09-23', version: 2 };
++const toChange = (task: Task): TaskChange => ({ ...task, syncSeq: task.version, deleted: false });
++const snapshot = (...tasks: Task[]): TaskRangeResponse => ({ tasks, projects: [], cursor: 1 });
++const sink = { begin: () => {}, write: () => {}, commit: () => true as const };
++
++function holdingWeek(seed: Task[] = []) {
++  const rows = createSourceRows({ loadedScopes: () => [week], acceptsNew: (task) => matchesScope(task, week) });
++  rows.tasks.attach(sink, seed.map(byVersion));
++  rows.projects.attach(sink);
++  return {
++    rows,
++    pull: (...tasks: Task[]) => rows.applyDelta({ tasks: tasks.map(toChange), projects: [] }),
++    answer: (...tasks: Task[]) => rows.applySnapshots([snapshot(...tasks)], { tasks: [], projects: [] }),
++  };
++}
++
++describe('이미 들은 것보다 옛 답은 업무를 되살리지 않는다 (T333)', () => {
++  it('받아 둔 적 없는 업무가 범위 밖으로 옮겨졌다고 들었으면, 옮기기 전에 읽은 답으로 넣지 않는다', async () => {
++    const { rows, pull, answer } = holdingWeek();
++    await pull(moved);
++    await answer(first);
++    expect(rows.tasks.refs()).toEqual([]);
++  });
++
++  it('범위 밖에서 들은 업무도 그 범위의 답이 같은 버전으로 오면 넣는다', async () => {
++    const { rows, pull, answer } = holdingWeek();
++    await pull(moved);
++    await answer(moved);
++    expect(rows.tasks.refs()).toEqual([{ id: 't1', stamp: 2 }]);
++  });
++
++  it('새 답에 없어 뺀 업무를 그보다 옛 답이 되살리지 않고, 같은 버전은 다시 받는다', async () => {
++    const edited: Task = { ...first, title: '회고', version: 2 };
++    const { rows, answer } = holdingWeek([edited]);
++    await rows.applySnapshots([snapshot()], rows.heldIn([week]));
++    await answer(first);
++    expect(rows.tasks.refs()).toEqual([]);
++    await answer(edited);
++    expect(rows.tasks.refs()).toEqual([{ id: 't1', stamp: 2 }]);
++  });
++});
+diff --git a/apps/web/src/entities/task/source-rows.ts b/apps/web/src/entities/task/source-rows.ts
+index 5e2d759..2350505 100644
+--- a/apps/web/src/entities/task/source-rows.ts
++++ b/apps/web/src/entities/task/source-rows.ts
+@@ -26,9 +26,8 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules)
+   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+     await taskRows.apply(
+-      changes
+-        .filter((change) => !change.deleted && (taskRows.has(change.id) || acceptsNew(change)))
+-        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
++      changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
++      acceptsNew,
+     );
+   }
+ 
+diff --git a/apps/web/src/entities/task/synced-rows.test.ts b/apps/web/src/entities/task/synced-rows.test.ts
+index 34be7c3..b23bc0f 100644
+--- a/apps/web/src/entities/task/synced-rows.test.ts
++++ b/apps/web/src/entities/task/synced-rows.test.ts
+@@ -57,7 +57,7 @@ describe('createSyncedRows', () => {
+   it('옛 삭제는 더 새 행을 지우지 않는다', async () => {
+     const { rows, commits } = attached([at(5, 'a')]);
+     await rows.remove([{ id: 'a', stamp: 4 }]);
+-    expect(rows.has('a')).toBe(true);
++    expect(rows.refs()).toEqual([{ id: 'a', stamp: 5 }]);
+     expect(commits).toEqual([['insert a=v5']]);
+   });
+ 
+@@ -71,7 +71,24 @@ describe('createSyncedRows', () => {
+     await rows.apply([at(1, 'a'), at(2, 'b')]);
+     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
+     expect(rows.refs()).toEqual([{ id: 'a', stamp: 1 }]);
+-    expect(rows.has('b')).toBe(false);
++  });
++
++  it('잊은 행은 늦게 온 옛 행으로 돌아오지 않고, 더 새 행으로는 돌아온다 (T333)', async () => {
++    const { rows, commits } = attached([at(2, 'a')]);
++    await rows.forget([{ id: 'a', stamp: 2 }]);
++    await rows.apply([at(1, 'a')]);
++    expect(rows.refs()).toEqual([]);
++    await rows.apply([at(3, 'a')]);
++    expect(commits).toEqual([['insert a=v2'], ['delete a'], ['insert a=v3']]);
++  });
++
++  it('새로 받지 않기로 한 행도 들은 stamp를 기억해, 옛 행은 버리고 같은 stamp부터 받는다 (T333)', async () => {
++    const { rows, commits } = attached([at(1, 'a')]);
++    await rows.apply([at(2, 'a'), at(2, 'b')], () => false);
++    await rows.apply([at(1, 'b')]);
++    expect(rows.refs()).toEqual([{ id: 'a', stamp: 2 }]);
++    await rows.apply([at(2, 'b')]);
++    expect(commits).toEqual([['insert a=v1'], ['update a=v2'], ['insert b=v2']]);
+   });
+ 
+   it('고른 뒤에 바뀌었거나 나갔다 다시 들어온 새 행은 잊지 않는다 (T305)', async () => {
+@@ -160,7 +177,7 @@ describe('createSyncedRows', () => {
+     rows.applyWithSave([at(9, 'a')]);
+     await rows.showHeld();
+     await rows.remove([{ id: 'a', stamp: 9 }]);
+-    expect(rows.has('a')).toBe(false);
++    expect(rows.refs()).toEqual([]);
+     const next = recordingSink();
+     rows.attach(next.sink);
+     await rows.apply([at(1, 'a')]);
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index 855b50c..5edf15b 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -10,10 +10,12 @@ export type StampedId = { id: string; stamp: number };
+ export function createSyncedRows<T extends Row>() {
+   let sink: Sink<T> | undefined;
+   const present = new Map<string, T>();
+-  const stamps = new Map<string, number>();
++  const heard = new Map<string, number>();
+ 
+-  const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
+-  const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
++  const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (heard.get(id) ?? -1);
++  const isAsHeard = ({ id, stamp }: StampedId): boolean => heard.get(id) === stamp;
++  const isUnchanged = (ref: StampedId): boolean => present.has(ref.id) && isAsHeard(ref);
++  const isMissing = (ref: StampedId): boolean => !present.has(ref.id) && isAsHeard(ref);
+ 
+   function commit(target: Sink<T>, writes: readonly Write<T>[], options?: { snapshot: true }): SyncAppliedReceipt {
+     target.begin(options);
+@@ -34,21 +36,23 @@ export function createSyncedRows<T extends Row>() {
+   function put({ row, stamp }: Stamped<T>): Write<T> {
+     const type = present.has(row.id) ? 'update' : 'insert';
+     present.set(row.id, row);
+-    stamps.set(row.id, stamp);
++    heard.set(row.id, stamp);
+     return { type, value: row };
+   }
+ 
+-  const putNewer = (rows: readonly Stamped<T>[]): Write<T>[] =>
+-    rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put);
++  function takeIn(rows: readonly Stamped<T>[], acceptsNew: (row: T) => boolean = () => true): Write<T>[] {
++    const news = rows.filter(({ row: { id }, stamp }) => isNewer({ id, stamp }) || isMissing({ id, stamp }));
++    for (const { row, stamp } of news) heard.set(row.id, stamp);
++    return news.filter(({ row }) => present.has(row.id) || acceptsNew(row)).map(put);
++  }
+ 
+   function takeOut(ids: readonly string[]): Write<T>[] {
+     return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
+   }
+ 
+   return {
+-    has: (id: string): boolean => present.has(id),
+     refs: (matches: (row: T) => boolean = () => true): StampedId[] =>
+-      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
++      [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: heard.get(id) ?? -1 })),
+     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
+       sink = next;
+       commit(next, seed.map(put), { snapshot: true });
+@@ -56,13 +60,13 @@ export function createSyncedRows<T extends Row>() {
+     detach(): void {
+       sink = undefined;
+       present.clear();
+-      stamps.clear();
++      heard.clear();
+     },
+-    async apply(rows: readonly Stamped<T>[]): Promise<void> {
+-      if (sink) await commitChanges(sink, putNewer(rows));
++    async apply(rows: readonly Stamped<T>[], acceptsNew?: (row: T) => boolean): Promise<void> {
++      if (sink) await commitChanges(sink, takeIn(rows, acceptsNew));
+     },
+     applyWithSave(rows: readonly Stamped<T>[]): void {
+-      if (sink) commit(sink, putNewer(rows));
++      if (sink) commit(sink, takeIn(rows));
+     },
+     async showHeld(): Promise<void> {
+       if (sink) await commitNow(sink, []);
+@@ -70,14 +74,12 @@ export function createSyncedRows<T extends Row>() {
+     async remove(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+       const newer = refs.filter(isNewer);
+-      for (const { id, stamp } of newer) stamps.set(id, stamp);
++      for (const { id, stamp } of newer) heard.set(id, stamp);
+       await commitChanges(sink, takeOut(newer.map(({ id }) => id)));
+     },
+     async forget(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+-      const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
+-      for (const id of unchanged) stamps.delete(id);
+-      await commitChanges(sink, takeOut(unchanged));
++      await commitChanges(sink, takeOut(refs.filter(isUnchanged).map(({ id }) => id)));
+     },
+   };
+ }
