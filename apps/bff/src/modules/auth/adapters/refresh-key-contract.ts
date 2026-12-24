@@ -113,7 +113,7 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
       ['모든 사용자의 폐기', (store: RefreshTokenStore) => store.revokeAll()],
     ] as const;
 
-    it.each(REVOCATIONS)('유예 안이라도 폐기된 세션의 옛 토큰에는 겹쳤다고 하지 않고 null로 답한다 (T327): %s', async (_name, revoke) => {
+    it.each(REVOCATIONS)('유예 안이라도 폐기된 세션의 옛 토큰에는 null로 답한다 (T327): %s', async (_name, revoke) => {
       const { store, old, reused, rotate } = await setup({ reuseGraceMs: 60_000 });
       await renewed(rotate(old.token, KEY));
       await revoke(store, old);

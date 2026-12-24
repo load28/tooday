@@ -158,16 +158,13 @@ describe('refreshSession — 다른 갱신과 겹쳤다는 답(409) (T327)', () 
     expect(sentAt).toEqual([0]);
   });
 
-  it.each([1, 0.9, 0.5, 0.1])('409가 5초를 넘겨 이어지면 세션 상실이 아니라 RefreshUnavailableError로 끝낸다 (무작위 값 %d)', async (random) => {
+  it.each([1, 0.9, 0.5, 0.1])('409가 5초 넘게 이어지면 RefreshUnavailableError로 끝낸다 (무작위 값 %d)', async (random) => {
     vi.mocked(Math.random).mockReturnValue(random);
     const { sentAt, outcome } = refreshWith(() => 409);
-    await vi.advanceTimersByTimeAsync(7_000);
-    expect(await outcome).toBeInstanceOf(RefreshUnavailableError);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(sentAt.at(-2)).toBeLessThan(5_000);
     expect(sentAt.at(-1)).toBeGreaterThanOrEqual(5_000);
-    const sent = sentAt.length;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(sentAt).toHaveLength(sent);
+    expect(await outcome).toBeInstanceOf(RefreshUnavailableError);
   });
 
   it.each([1, 0.9, 0.5, 0.1])('5초 안에 새 쿠키가 도착하면 끝내지 않고 성공한다 (무작위 값 %d)', async (random) => {

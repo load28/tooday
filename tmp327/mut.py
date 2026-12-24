@@ -3,7 +3,7 @@ R = 'apps/bff/src/'
 A = R + 'modules/auth/adapters/'
 W = 'apps/web/src/app/trpc.ts'
 BFF = 'cd apps/bff && NO_COLOR=1 bun test src/modules/auth src/platform/retry-idempotent.test.ts src/app.test.ts src/session-store-outage.test.ts'
-WEB = 'cd apps/web && NO_COLOR=1 ./node_modules/.bin/vitest run src/app/trpc.test.ts src/app/session-cookies.test.ts'
+WEB = 'cd apps/web && NO_COLOR=1 ./node_modules/.bin/vitest run --bail 1 src/app/trpc.test.ts src/app/session-cookies.test.ts'
 S = 'throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);'
 LOOP = 'cookiesRenewedAt() < requestedAt'
 WAIT = 'fullJitterDelayMs(superseded, SUPERSEDED_RETRY)'
@@ -28,7 +28,7 @@ web = [
  ('한 번만 다시 보냄', W, 'if (performance.now() >= giveUpAt) throw', 'if (superseded >= 1) throw'),
  ('끝없이 다시 보냄', W, '    if (performance.now() >= giveUpAt) throw new RefreshUnavailableError();\n', ''),
  ('409마다 5초를 새로 셈', W, 'if (superseded === 0) giveUpAt', 'if (superseded >= 0) giveUpAt'),
- ('보내기 시작한 때부터 5초', W, 'let giveUpAt = Number.POSITIVE_INFINITY;', 'let giveUpAt = performance.now() + SUPERSEDED_RETRY.withinMs;'),
+ ('보내기 시작한 때부터 5초', W, 'if (superseded === 0) giveUpAt = performance.now() + SUPERSEDED_RETRY.withinMs;', 'giveUpAt = Math.min(giveUpAt, startedAt + SUPERSEDED_RETRY.withinMs);'),
  ('쉬지 않고 보냄', W, WAIT, '0'),
  ('간격을 늘리지 않음', W, WAIT, 'fullJitterDelayMs(0, SUPERSEDED_RETRY)'),
  ('흩어 놓지 않음', W, WAIT, 'Math.min(2_000, 200 * 2 ** superseded)'),
@@ -49,7 +49,7 @@ for i, (name, file, old, new) in enumerate([('고치지 않은 것', W, 'xx', 'x
     if i and i % n != k: continue
     src = open(file).read()
     if i and src.count(old) != 1: print(f'## [{side}] 못 찾음({src.count(old)}): {name}', flush=True); continue
-    if i: open(file, 'w').write(src.replace(old, new))
+    if i: open(file, 'w').write(src.replace(old, new).replace('  let giveUpAt = Number.POSITIVE_INFINITY;', '  const startedAt = performance.now();\n  let giveUpAt = Number.POSITIVE_INFINITY;'))
     try: r = subprocess.run(['timeout', '-k', '5', '100', 'bash', '-c', test], capture_output=True, text=True)
     finally: open(file, 'w').write(src)
     out = r.stdout + r.stderr
