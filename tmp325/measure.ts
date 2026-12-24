@@ -9,6 +9,7 @@ let streams = 0;
 Bun.serve({ port: 3005, fetch: () => new Response('<p>다른 사이트</p>', { headers: { 'content-type': 'text/html; charset=utf-8' } }) });
 Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   const u = new URL(req.url); const sse = u.pathname.includes('events') && req.method === 'GET';
+  if (part === 'quick' && !sse && req.method === 'GET') await Bun.sleep(Number(only));
   if (sse) { streams += 1; req.signal.addEventListener('abort', () => { streams -= 1; }); }
   const r = await fetch(`http://localhost:3012${u.pathname}${u.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' ? undefined : await req.arrayBuffer(), redirect: 'manual', decompress: false, signal: sse ? req.signal : undefined } as RequestInit).catch(() => undefined);
   if (!r) return new Response(null, { status: 502 });
@@ -78,7 +79,7 @@ if (part === 'leak') {
 }
 if (part === 'quick') {
   await signedIn(); const sum: Record<string, number> = {};
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 30; i++) {
     await a.open('about:blank'); await waitFor(async () => { if (streams) throw new Error('x'); });
     await a.open(`${web}/projects`); await waitFor(async () => { if (!streams) throw new Error('x'); });
     const read = await a.evaluate(`performance.getEntriesByType('resource').some(({ name }) => name.startsWith('${api}/trpc/'))`);
