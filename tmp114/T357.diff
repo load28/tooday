@@ -1,0 +1,185 @@
+diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
+index c6a77e9..b3300fd 100644
+--- a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
++++ b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
+@@ -1,9 +1,9 @@
+ import { describe, expect, it } from 'bun:test';
+ import { sql } from 'kysely';
+-import { SqlTaskReader, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
++import { SqlProjectStore, SqlTaskReader, SqlTaskStore, SqlTaskSyncReader } from '#bff/modules/task/adapters/sql';
+ import { TASK_INPUT, USER_A } from '#bff/modules/task/adapters/stores.fixture';
+ import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+-import { testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
++import { ownerDatabase, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
+ 
+ it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무것도 바꾸지 않는다 (sql, T317)', async () => {
+   const db = await testDatabase();
+@@ -50,3 +50,35 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
+     expect(queries).toEqual(['SelectQueryNode']);
+   });
+ });
++
++it('프로젝트별 집계는 업무 행을 읽지 않고 인덱스만으로 센다 (sql, T357)', async () => {
++  const db = await testDatabase();
++  await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
++  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
++  const { project } = await new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser).create({
++    userId: USER_A,
++    name: '계획',
++    color: 'blue',
++  });
++  const [done, deleted] = [
++    await tasks.create({ ...TASK_INPUT, projectId: project.id }),
++    await tasks.create({ ...TASK_INPUT, projectId: project.id }),
++    await tasks.create({ ...TASK_INPUT, projectId: project.id }),
++  ];
++  await tasks.update({ userId: USER_A, id: done.id, patch: { status: 'done' } });
++  await tasks.remove({ userId: USER_A, id: deleted.id });
++  await sql`vacuum tasks`.execute(await ownerDatabase());
++
++  const { counts, reads } = await db.transaction().execute(async (trx) => {
++    await sql`set local enable_seqscan = off`.execute(trx);
++    const counts = await new SqlTaskReader(trx).countsByProject(USER_A);
++    const { rows } = await sql<{ indexScans: number; taskRows: number }>`
++      select idx_scan::int as "indexScans", (seq_tup_read + idx_tup_fetch)::int as "taskRows"
++      from pg_stat_xact_user_tables where relname = 'tasks'
++    `.execute(trx);
++    return { counts, reads: rows };
++  });
++
++  expect(counts).toEqual([{ projectId: project.id, total: 2, done: 1 }]);
++  expect(reads).toEqual([{ indexScans: 1, taskRows: 0 }]);
++});
+diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
+index 0acc501..b6b4d47 100644
+--- a/apps/bff/src/platform/db/migrate.test.ts
++++ b/apps/bff/src/platform/db/migrate.test.ts
+@@ -252,6 +252,16 @@ describe('migrateToLatest', () => {
+   });
+ });
+ 
++async function insertDuplicateTasks(db: Kysely<DatabaseSchema>): Promise<void> {
++  await sql`
++    insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
++  `.execute(db);
++  await sql`
++    insert into tasks (id, user_id, title, date, start_at, duration_min, status, position)
++    select gen_random_uuid(), id, 't', '2026-01-01', '09:00', 30, 'todo', 'a0' from users cross join generate_series(1, 2)
++  `.execute(db);
++}
++
+ const CONCURRENT_INDEXES = [
+   {
+     migration: '0010_tasks_user_id_position',
+@@ -261,15 +271,7 @@ const CONCURRENT_INDEXES = [
+     columns: 'user_id, position',
+     unique: false,
+     definition: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
+-    insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
+-      await sql`
+-        insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
+-      `.execute(db);
+-      await sql`
+-        insert into tasks (id, user_id, title, date, start_at, duration_min, status, position)
+-        select gen_random_uuid(), id, 't', '2026-01-01', '09:00', 30, 'todo', 'a0' from users cross join generate_series(1, 2)
+-      `.execute(db);
+-    },
++    insertDuplicates: insertDuplicateTasks,
+   },
+   {
+     migration: '0013_audit_events_occurred_at',
+@@ -304,6 +306,17 @@ const CONCURRENT_INDEXES = [
+       `.execute(db);
+     },
+   },
++  {
++    migration: '0021_tasks_project_count_index',
++    previous: '0020_drop_tasks_project_id_fkey',
++    table: 'tasks',
++    index: 'tasks_user_id_project_id_status_deleted_at',
++    columns: 'user_id, status',
++    unique: false,
++    definition:
++      'CREATE INDEX tasks_user_id_project_id_status_deleted_at ON public.tasks USING btree (user_id, project_id, status, deleted_at)',
++    insertDuplicates: insertDuplicateTasks,
++  },
+ ];
+ 
+ for (const { migration, previous, table, index, columns, unique, definition, insertDuplicates } of CONCURRENT_INDEXES) {
+diff --git a/apps/bff/src/platform/db/migrations.test.ts b/apps/bff/src/platform/db/migrations.test.ts
+index 97b6594..ae61af4 100644
+--- a/apps/bff/src/platform/db/migrations.test.ts
++++ b/apps/bff/src/platform/db/migrations.test.ts
+@@ -93,8 +93,8 @@ const SCHEMA_INDEXES = {
+   tasks_pkey: 'CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)',
+   tasks_user_id_date_start_at: 'CREATE INDEX tasks_user_id_date_start_at ON public.tasks USING btree (user_id, date, start_at)',
+   tasks_user_id_position: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
+-  tasks_user_id_project_id_status:
+-    'CREATE INDEX tasks_user_id_project_id_status ON public.tasks USING btree (user_id, project_id, status)',
++  tasks_user_id_project_id_status_deleted_at:
++    'CREATE INDEX tasks_user_id_project_id_status_deleted_at ON public.tasks USING btree (user_id, project_id, status, deleted_at)',
+   tasks_user_id_sync_seq: 'CREATE INDEX tasks_user_id_sync_seq ON public.tasks USING btree (user_id, sync_seq)',
+   users_email_key: 'CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)',
+   users_pkey: 'CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)',
+diff --git a/apps/bff/src/platform/db/migrations.ts b/apps/bff/src/platform/db/migrations.ts
+index 0c07c31..9b29331 100644
+--- a/apps/bff/src/platform/db/migrations.ts
++++ b/apps/bff/src/platform/db/migrations.ts
+@@ -515,6 +515,35 @@ const migration0020DropTasksProjectIdFkey: Migration = {
+   },
+ };
+ 
++const migration0021TasksProjectCountIndex: AppMigration = {
++  outsideTransaction: true,
++
++  async up(db: Kysely<unknown>): Promise<void> {
++    await sql`drop index concurrently if exists tasks_user_id_project_id_status_deleted_at`.execute(db);
++    await sql`
++      create index concurrently tasks_user_id_project_id_status_deleted_at
++      on tasks (user_id, project_id, status, deleted_at)
++    `.execute(db);
++  },
++
++  async down(db: Kysely<unknown>): Promise<void> {
++    await sql`drop index concurrently if exists tasks_user_id_project_id_status_deleted_at`.execute(db);
++  },
++};
++
++const migration0022DropTasksProjectStatusIndex: AppMigration = {
++  outsideTransaction: true,
++
++  async up(db: Kysely<unknown>): Promise<void> {
++    await sql`drop index concurrently if exists tasks_user_id_project_id_status`.execute(db);
++  },
++
++  async down(db: Kysely<unknown>): Promise<void> {
++    await sql`drop index concurrently if exists tasks_user_id_project_id_status`.execute(db);
++    await sql`create index concurrently tasks_user_id_project_id_status on tasks (user_id, project_id, status)`.execute(db);
++  },
++};
++
+ /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
+ const MIGRATIONS: Record<string, AppMigration> = {
+   '0001_init': migration0001Init,
+@@ -537,6 +566,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
+   '0018_tasks_own_project': migration0018TasksOwnProject,
+   '0019_validate_tasks_own_project': migration0019ValidateTasksOwnProject,
+   '0020_drop_tasks_project_id_fkey': migration0020DropTasksProjectIdFkey,
++  '0021_tasks_project_count_index': migration0021TasksProjectCountIndex,
++  '0022_drop_tasks_project_status_index': migration0022DropTasksProjectStatusIndex,
+ };
+ 
+ export class StaticMigrationProvider implements AppMigrationProvider {
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 799bbd7..693f60a 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -192,7 +192,7 @@ select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_event
+ 답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다.
+ 
+ - 프로젝트 행을 지우면 그것을 가리키던 업무는 `project_id`만 빈다. `user_id`는 그대로다.
+-- 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status` 인덱스를 앞에서부터 쓴다.
++- 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status_deleted_at` 인덱스를 앞에서부터 쓴다.
+   전의 것은 `project_id`만으로 찾아서, 계정을 지우면 프로젝트마다 그 인덱스를 처음부터 끝까지 훑었다.
+ 
+ ### 마이그레이션이 `0018`~`0020`에서 멈췄을 때 (T338)
