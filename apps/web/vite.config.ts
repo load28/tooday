@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import stylex from '@stylexjs/unplugin';
@@ -24,6 +25,7 @@ const config = defineConfig(({ mode }) => {
   return {
     base: viteBase,
     resolve: { tsconfigPaths: true },
+    test: { setupFiles: ['./vitest.setup.ts'] },
     plugins: [
       ...(isTest
         ? []
