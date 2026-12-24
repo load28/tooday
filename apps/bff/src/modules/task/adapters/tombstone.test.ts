@@ -14,8 +14,8 @@ const TASK = { projectId: null, date: '2026-11-29', startAt: '09:00', durationMi
 async function setup() {
   const db = await testDatabase();
   const users = new SqlUserStore(db);
-  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
+  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
   const reader = new SqlTaskSyncReader(db);
   const pruner = new SqlTombstonePruner(db);
   const user = await users.create({

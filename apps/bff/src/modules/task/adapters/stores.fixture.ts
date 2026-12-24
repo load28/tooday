@@ -46,8 +46,8 @@ function sqlBackend(name: string, open: () => ReturnType<typeof testDatabase>): 
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
       const db = await open();
       return {
-        projects: new SqlProjectStore(db, quotas.projectsPerUser),
-        tasks: new SqlTaskStore(db, quotas.tasksPerUser),
+        projects: new SqlProjectStore(db, quotas),
+        tasks: new SqlTaskStore(db, quotas),
         taskSync: new SqlTaskSyncReader(db),
         pruner: new SqlTombstonePruner(db),
         seedUser: async (id) => {
@@ -70,8 +70,8 @@ const BACKENDS: Backend[] = [
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
       const db = new InMemoryTaskDatabase();
       return {
-        projects: new InMemoryProjectStore(db, quotas.projectsPerUser),
-        tasks: new InMemoryTaskStore(db, quotas.tasksPerUser),
+        projects: new InMemoryProjectStore(db, quotas),
+        tasks: new InMemoryTaskStore(db, quotas),
         taskSync: new InMemoryTaskSyncReader(db),
         pruner: new InMemoryTombstonePruner(db),
         seedUser: async () => {},

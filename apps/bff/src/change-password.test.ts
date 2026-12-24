@@ -387,7 +387,7 @@ describe.skipIf(!redisTestUrl)('확인한 비밀번호가 그사이 바뀐 요�
     const { mine, other } = await twoDevices({ a, b });
     const oldVersion = await storedPasswordVersion();
     const task = { title: '남아야 할 일', projectId: null, date: '2026-07-04', startAt: '10:00', durationMin: 30 };
-    await new SqlTaskStore(db, config.quotas.tasksPerUser).create({ userId, ...task });
+    await new SqlTaskStore(db, config.quotas).create({ userId, ...task });
     const { late } = await overlapping(
       holdHasher(a, 'verify'),
       () => a.deleteAccount(mine),

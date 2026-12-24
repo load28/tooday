@@ -39,8 +39,8 @@ export async function setupSql(overrides: Partial<BffConfig> = {}, deps: Partial
     users: new SqlUserStore(db),
     userReader: new SqlUserReader(db),
     refreshTokens,
-    tasks: new SqlTaskStore(db, config.quotas.tasksPerUser),
-    projects: new SqlProjectStore(db, config.quotas.projectsPerUser),
+    tasks: new SqlTaskStore(db, config.quotas),
+    projects: new SqlProjectStore(db, config.quotas),
     taskSync: new SqlTaskSyncReader(db),
     ...deps,
   });

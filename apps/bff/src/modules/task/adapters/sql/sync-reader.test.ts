@@ -56,8 +56,8 @@ function writeAfterEveryRead(pool: PostgresPool, write: () => Promise<unknown>):
 
 async function setup() {
   const db = await testDatabase();
-  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
+  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
   const pruner = new SqlTombstonePruner(db);
 
   await db.insertInto('users').values({ id: USER, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();

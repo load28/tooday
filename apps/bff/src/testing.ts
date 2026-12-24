@@ -31,8 +31,8 @@ export function memoryStores(config: BffConfig, users = new InMemoryUserStore())
       absoluteTtlMs: config.refreshAbsoluteTtlMs,
       reuseGraceMs: config.refreshReuseGraceMs,
     }),
-    tasks: new InMemoryTaskStore(taskDatabase, config.quotas.tasksPerUser),
-    projects: new InMemoryProjectStore(taskDatabase, config.quotas.projectsPerUser),
+    tasks: new InMemoryTaskStore(taskDatabase, config.quotas),
+    projects: new InMemoryProjectStore(taskDatabase, config.quotas),
     taskSync: new InMemoryTaskSyncReader(taskDatabase),
     tombstonePruner: new InMemoryTombstonePruner(taskDatabase),
   } satisfies Pick<AppDeps, StoreDeps> & { tombstonePruner: TombstonePruner };

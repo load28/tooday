@@ -46,9 +46,9 @@ describe('createPostgresDatabase가 여는 줄', () => {
   it('줄이 없는 마이그레이션 DB는 저장소에 넘길 수 없다', async () => {
     const db = createPostgresMigrationDatabase({ url: pgAppTestUrl, timeouts: TIMEOUTS, logger: silentLogger });
     // @ts-expect-error
-    expect(() => new SqlTaskStore(db, 1)).not.toThrow();
+    expect(() => new SqlTaskStore(db, DEFAULT_USER_QUOTAS)).not.toThrow();
     // @ts-expect-error
-    expect(() => new SqlProjectStore(db, 1)).not.toThrow();
+    expect(() => new SqlProjectStore(db, DEFAULT_USER_QUOTAS)).not.toThrow();
     await db.destroy();
   });
 });
@@ -56,10 +56,10 @@ describe('createPostgresDatabase가 여는 줄', () => {
 describe('한 사용자의 쓰기가 몰릴 때의 연결 풀 (PostgreSQL)', () => {
   const pools: Kysely<DatabaseSchema>[] = [];
 
-  function openPod({ tasksPerUser, projectsPerUser } = DEFAULT_USER_QUOTAS) {
+  function openPod(quotas = DEFAULT_USER_QUOTAS) {
     const db = createPostgresDatabase({ url: pgAppTestUrl, poolSize: 2, timeouts: TIMEOUTS, logger: silentLogger });
     pools.push(db);
-    return { tasks: new SqlTaskStore(db, tasksPerUser), projects: new SqlProjectStore(db, projectsPerUser) };
+    return { tasks: new SqlTaskStore(db, quotas), projects: new SqlProjectStore(db, quotas) };
   }
 
   beforeEach(async () => {

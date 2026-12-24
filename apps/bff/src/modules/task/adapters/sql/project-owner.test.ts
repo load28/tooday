@@ -9,8 +9,8 @@ const TASK = { title: '일', date: '2026-07-04', startAt: '09:00', durationMin: 
 
 async function setup() {
   const db = await testDatabase();
-  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
+  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
   for (const userId of [USER_A, USER_B]) {
     await db
       .insertInto('users')

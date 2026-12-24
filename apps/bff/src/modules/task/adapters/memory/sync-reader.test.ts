@@ -12,8 +12,8 @@ const WEEK = { from: '2026-07-01', to: '2026-07-07' };
 
 async function setup() {
   const db = new InMemoryTaskDatabase();
-  const tasks = new InMemoryTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-  const projects = new InMemoryProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+  const tasks = new InMemoryTaskStore(db, DEFAULT_USER_QUOTAS);
+  const projects = new InMemoryProjectStore(db, DEFAULT_USER_QUOTAS);
   const { project } = await projects.create({ userId: USER, name: '앱', color: 'blue' });
   const input = { userId: USER, projectId: project.id, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
   const { id: taskId } = await tasks.create({ ...input, title: '읽기 전' });

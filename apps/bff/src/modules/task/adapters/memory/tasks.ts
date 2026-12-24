@@ -19,6 +19,7 @@ import type {
   TaskStore,
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
+import type { UserQuotas } from '#bff/platform/config/limits';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 const TASK_PATCH_FIELDS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Partial<Task> } = {
@@ -106,7 +107,7 @@ export class InMemoryTaskReader {
 export class InMemoryTaskStore extends InMemoryTaskReader implements TaskStore {
   constructor(
     db: InMemoryTaskDatabase,
-    private readonly quota: number,
+    private readonly quotas: Pick<UserQuotas, 'tasksPerUser'>,
   ) {
     super(db);
   }
@@ -116,7 +117,7 @@ export class InMemoryTaskStore extends InMemoryTaskReader implements TaskStore {
       table: 'tasks',
       userId,
       id,
-      quota: this.quota,
+      quota: this.quotas.tasksPerUser,
       assertReferences: () => assertOwnProject(this.db, { userId, projectId }),
       toRow: (columns) => ({ ...columns, projectId, title, date, startAt, durationMin, status: 'todo', version: 1 }),
     });
