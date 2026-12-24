@@ -4,5 +4,7 @@ import type { TaskCacheSession } from '@/entities/task/cache-session';
 export interface RouterAppContext {
   auth: AuthServerCache;
   taskCacheSession: TaskCacheSession;
+  prefetchSignedInCode(): void;
+  loadSignedInCode(signal?: AbortSignal): Promise<void>;
   endSession(): Promise<void>;
 }
