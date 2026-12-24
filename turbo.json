@@ -24,7 +24,14 @@
     },
     "typecheck": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["src/**", "vite.config.ts", "vitest.setup.ts", "tsconfig.json", "package.json", "$TURBO_ROOT$/tsconfig.base.json"]
+      "inputs": [
+        "src/**",
+        "vite.config.ts",
+        "vitest.setup.ts",
+        "tsconfig.json",
+        "package.json",
+        "$TURBO_ROOT$/tsconfig.base.json"
+      ]
     }
   }
 }

@@ -39,6 +39,12 @@ build)
   find /tmp/with -type f | wc -l
   echo "## same tree twice"; diff -rq /tmp/with /tmp/with2 | head
   echo "## with vs main"; diff -rq /tmp/with /tmp/main | head ;;
+turbo)
+  bunx --no-install biome check . 2>&1 | tail -4
+  h() { bunx --no-install turbo run test typecheck --filter=@tooday/web --dry=json | python3 -c "import json,sys;print('##',sys.argv[1],{t['taskId']:t['hash'][:8] for t in json.load(sys.stdin)['tasks'] if '/web#' in t['taskId'] and 'build' not in t['taskId']})" "$1"; }
+  h "new turbo.json"; sed -i 's/0.5/0.25/' apps/web/vitest.setup.ts; h "new turbo.json, setup changed"
+  git checkout -q apps/web/vitest.setup.ts; git fetch -q --depth=1 origin c75855db7a92316d2edcbb32cbc803d132b2cc34; git checkout -q c75855db7a92316d2edcbb32cbc803d132b2cc34 -- turbo.json
+  h "main turbo.json"; sed -i 's/0.5/0.25/' apps/web/vitest.setup.ts; h "main turbo.json, setup changed" ;;
 lib)
   cp tmp340/lib.test.ts apps/web/src/app/tmp340.test.ts; cd apps/web
   try() { echo "## ===== $1"; [ -z "$2" ] || printf "%b\n" "$2" > vitest.setup.ts; NO_COLOR=1 bunx --no-install vitest run src/app/tmp340.test.ts 2>&1 | grep -E "##|Error|passed|failed"; }
