@@ -104,7 +104,7 @@ if (what === 'save') {
     await go('/tasks/$taskId', { taskId: away.id }); const opened = await until('먼 업무', 5000);
     await go('/today'); await until('오늘 업무', 5000);
     await go('/tasks/new'); await until('새 태스크', 3000); await page.type('title', '지금 만든 업무').catch(() => {}); await page.press('만들기').catch((e) => out(String(e))); const made = await until(/오늘 업무[^]*지금 만든 업무|지금 만든 업무[^]*오늘 업무/, 5000);
-    const before = (await page.read()).seen.length; release(); await Bun.sleep(1500); const { seen, errors } = await page.read();
+    await Bun.sleep(700); const before = (await page.read()).seen.length; release(); await Bun.sleep(1500); const { seen, errors } = await page.read();
     out(`저장이 멈춘 동안(뒤에 ${end}): 다른 기기의 업무 ${remote}ms, 업무 상세 ${opened}ms, 만들기 ${made}ms | 푼 뒤 화면 바뀜 ${seen.slice(before).map((x) => x.slice(0, 160)).join(' → ')} | 오류 ${errors.length} | ${here.title}`);
   }
 }

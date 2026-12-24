@@ -29,8 +29,8 @@ it('같은 시각의 순서', async () => {
     };
     const pick = () => ids[Math.floor(rnd() * 5)] as string;
     hold = false; await step('보통 저장', () => data.commands.setTaskStatus({ taskId: pick(), status: 'done' }));
-    hold = true; const stuck = pick(); void data.commands.setTaskStatus({ taskId: stuck, status: 'doing' as never }).catch(() => {});
-    await step('멈춘 저장 누름', () => {});
+    hold = true; const stuck = pick(); void data.commands.setTaskStatus({ taskId: stuck, status: 'doing' }).catch(() => {});
+    await step('멈춘 저장 누름', () => {}); if (holds.length !== 1) throw new Error('안 멈춤');
     await step('멈춘 동안 다른 기기', () => { const id = ids.find((x) => x !== stuck) as string; rows = rows.map((r) => (r.id === id ? { ...r, title: '바뀜', version: r.version + 1 } : r)); delta = rows.filter((r) => r.id === id); void data.pull().catch(() => {}); });
     await step('멈춘 동안 만들기', () => { void data.commands.createTask({ id: `0${n}`, title: '새', projectId: null, date: task.date, startAt: task.startAt, durationMin: 30 }).catch(() => {}); });
     await step(n % 2 ? '풀림(성공)' : '풀림(실패)', () => holds[0]?.(n % 2 === 1));
