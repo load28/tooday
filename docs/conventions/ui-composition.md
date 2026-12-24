@@ -20,7 +20,8 @@
 
 누르는 동안 스프링으로 움직이는 효과(`whileTap`)는 `shared/ui/press-button.tsx`의 `PressButton`으로 준다.
 `Button`, `Card`, `Row`가 이것을 쓴다. `framer-motion`의 `motion.*`는 끌기와 레이아웃 애니메이션까지 첫 묶음에
-싣고, 이 파일은 누름에 필요한 것(`domAnimation`)만 싣는다(T352).
+싣고, `PressButton`은 그 둘이 없는 `domAnimation`만 싣는다. 그래서 웹의 제품 코드에서 `framer-motion`은 이 파일만
+가져온다(의존 규칙 `web-framer-motion-only-in-press-button`, T352). 타입은 `PressButtonProps`를 쓴다.
 
 상태에 따라 바뀌는 시각 요소는 JS 조건부 렌더가 아니라 Ark가 붙이는
 `data-state`로 처리한다 — 스타일 안에서 `:is([data-state="on"])` 조건을 쓴다.
