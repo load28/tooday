@@ -22,6 +22,7 @@
 - `m`은 `LazyMotion` 밖에서 오류 없이 효과만 사라진다. 그래서 `LazyMotion`을 화면의 뿌리가 아니라 `PressButton` 안에 둔다.
 - 의존 규칙 `web-framer-motion-only-in-press-button`: 웹에서 `framer-motion`은 `press-button.tsx`만 가져온다. 전체 코드를 다시
   가져오면 CI의 `lint:deps`가 실패한다. 세 컴포넌트는 타입도 `PressButtonProps`로 받으므로 규칙에 예외가 없다.
+  `scripts/lint-deps.test.ts`(T351)의 표에 막을 자리와 막지 않을 자리를 적는다.
 - 새 `press-button.test.tsx`: 세 컴포넌트를 눌렀을 때와 뗐을 때의 값, 로딩 중인 `Button`, 끌기가 실리지 않은 것을 진짜 라이브러리로 본다.
   전에는 누름 효과를 보는 테스트가 없었다.
 - `ui-composition.md`에 이 규칙을 적고, `ui-styling.md`의 `motion.*`를 `PressButton`으로 고친다.
@@ -137,3 +138,4 @@ main끼리의 가장 큰 차이가 0.0230, main과 이 빌드의 가장 큰 차�
 ## 작업 로그
 
 - 2026-12-25: 설계에 동의해 구현하고, 의존 규칙과 끌기 테스트를 더했다. 누름의 곡선, 여는 시간, 변이는 CI의 임시 커밋으로 재고 되돌렸다.
+- 2026-12-25: T351이 먼저 머지되어 main을 받고, 그 테스트의 표에 새 규칙을 더했다.
