@@ -1,4 +1,5 @@
 import { ConfigError } from '#bff/platform/config-error';
+import type { UpperBound } from '#bff/platform/number-limits';
 
 export type Env = Record<string, string | undefined>;
 
@@ -9,17 +10,22 @@ export function nonEmpty(value: string | undefined): string | null {
 }
 
 /**
- * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작으면 기동 실패(값은 메시지에 넣지 않는다).
+ * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작거나 max보다 크면 기동 실패(값은 메시지에 넣지 않는다).
  * 0이 방어를 끄거나 서비스를 깨는 값이면 min이 1이다.
  * (예: Postgres `statement_timeout=0`은 타임아웃 해제, 바디 상한·TTL·풀 크기 0은 모든 요청 실패)
  */
-export function readInteger(env: Env, name: string, { fallback, min }: { fallback: number; min: number }): number {
+export function readInteger(
+  env: Env,
+  name: string,
+  { fallback, min, max }: { fallback: number; min: number; max: UpperBound },
+): number {
   const raw = nonEmpty(env[name]);
   if (raw === null) return fallback;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min) {
     throw new ConfigError(`${name}는 ${min} 이상의 정수여야 한다.`);
   }
+  if (value > max.value) throw new ConfigError(`${name}는 ${max.value} 이하여야 한다 (${max.reason}).`);
   return value;
 }
 

@@ -1,4 +1,5 @@
 import { type Env, readInteger } from '#bff/platform/env';
+import { SAFE_INTEGER } from '#bff/platform/number-limits';
 
 export interface RateLimitRule {
   /** 윈도 안에서 허용하는 최대 횟수 */
@@ -77,8 +78,8 @@ function loadRateLimits(env: Env): RateLimitsConfig {
     const prefix = rateLimitEnvPrefix(name);
     const fallback = DEFAULT_RATE_LIMITS[name];
     const rule: RateLimitRule = {
-      limit: readInteger(env, prefix, { fallback: fallback.limit, min: 1 }),
-      windowMs: readInteger(env, `${prefix}_WINDOW_MS`, { fallback: fallback.windowMs, min: 1 }),
+      limit: readInteger(env, prefix, { fallback: fallback.limit, min: 1, max: SAFE_INTEGER }),
+      windowMs: readInteger(env, `${prefix}_WINDOW_MS`, { fallback: fallback.windowMs, min: 1, max: SAFE_INTEGER }),
     };
     return [name, rule] as const;
   });
@@ -91,19 +92,37 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
     sseMaxConnectionsPerUser: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', {
       fallback: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
       min: 1,
+      max: SAFE_INTEGER,
     }),
-    sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', { fallback: DEFAULT_SSE_MAX_LIFETIME_MS, min: 1 }),
-    readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1 }),
+    sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', {
+      fallback: DEFAULT_SSE_MAX_LIFETIME_MS,
+      min: 1,
+      max: SAFE_INTEGER,
+    }),
+    readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1, max: SAFE_INTEGER }),
     quotas: {
-      tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.tasksPerUser, min: 1 }),
-      projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.projectsPerUser, min: 1 }),
+      tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', {
+        fallback: DEFAULT_USER_QUOTAS.tasksPerUser,
+        min: 1,
+        max: SAFE_INTEGER,
+      }),
+      projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', {
+        fallback: DEFAULT_USER_QUOTAS.projectsPerUser,
+        min: 1,
+        max: SAFE_INTEGER,
+      }),
     },
     passwordHash: {
       concurrency: readInteger(env, 'BFF_PASSWORD_HASH_CONCURRENCY', {
         fallback: DEFAULT_PASSWORD_HASH_LIMITS.concurrency,
         min: 1,
+        max: SAFE_INTEGER,
       }),
-      queueLimit: readInteger(env, 'BFF_PASSWORD_HASH_QUEUE', { fallback: DEFAULT_PASSWORD_HASH_LIMITS.queueLimit, min: 1 }),
+      queueLimit: readInteger(env, 'BFF_PASSWORD_HASH_QUEUE', {
+        fallback: DEFAULT_PASSWORD_HASH_LIMITS.queueLimit,
+        min: 1,
+        max: SAFE_INTEGER,
+      }),
     },
   };
 }
