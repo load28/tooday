@@ -1,0 +1,13 @@
+import { createTrpc } from '@/app/trpc';
+
+const onSessionLost = () => {};
+const onAccountChanged = () => {};
+export const ok = createTrpc({ onSessionLost, onAccountChanged });
+export const noAccount = createTrpc({ onSessionLost });
+export const noSession = createTrpc({ onAccountChanged });
+export const nothing = createTrpc();
+export const narrow = createTrpc({ onAccountChanged, onSessionLost: (_: { checkingUser: true }) => {} });
+interface AsMethod {
+  onSessionLost(lost: { checkingUser: boolean }): void;
+}
+export const method: AsMethod = { onSessionLost: (_: { checkingUser: true }) => {} };
