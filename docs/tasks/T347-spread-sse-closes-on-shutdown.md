@@ -12,7 +12,7 @@ BFF는 종료할 때 열린 SSE를 한꺼번에 닫았다(main 60b6751, `apps/bf
 
 목적 하나: **종료할 때 SSE를 정해진 시간에 고르게 나눠 닫는다.** HAProxy의 [`close-spread-time`](https://docs.haproxy.org/3.0/configuration.html), Envoy의 [점진적 배출](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/operations/draining)과 같은 방식이다. 화면은 바뀌지 않는다.
 
-1. `ConnectionLimiter.closeAll({ spreadMs, sleep })`은 100ms마다 그때 열려 있는 연결 수를 남은 걸음 수로 나눠(올림) 그만큼 닫는다. 남은 연결이 없으면 바로 끝난다. `spreadMs`가 0이면 전처럼 바로 모두 닫는다. 멈추기 전에 받은 요청이 다 닫은 뒤에야 자리를 잡으면 바로 끊는다. 전에는 그 SSE 하나가 종료 대기 상한까지 Pod를 붙잡았다. 이때 클라이언트는 200의 빈 스트림을 받고, 브라우저가 스스로 다시 붙는다. `retry`는 실리지 않아, 앞서 받은 값이 없으면 기다리는 시간은 [브라우저의 기본값](https://html.spec.whatwg.org/multipage/server-sent-events.html#concept-event-stream-reconnection-time)(몇 초)이다.
+1. `ConnectionLimiter.closeAll({ spreadMs, sleep })`은 100ms마다 그때 열려 있는 연결 수를 남은 걸음 수로 나눠(올림) 그만큼 닫는다. 남은 연결이 없으면 바로 끝난다. `spreadMs`가 0이면 전처럼 바로 모두 닫는다. 멈추기 전에 받은 요청이 다 닫은 뒤에야 자리를 잡으면 바로 끊는다. 전에는 그 SSE 하나가 종료 대기 상한까지 Pod를 붙잡았다. 이때 클라이언트는 200의 빈 스트림을 받고, 브라우저가 스스로 다시 붙는다. `retry`는 실리지 않아, 앞서 받은 값이 없으면 기다리는 시간은 [브라우저의 기본값](https://html.spec.whatwg.org/multipage/server-sent-events.html)(몇 초)이다.
 2. `createShutdown`은 새 연결 막기와 나눠 닫기를 함께 시작한다. `server.stop(false)`는 열린 연결이 모두 닫혀야 끝나므로, `BFF_SHUTDOWN_TIMEOUT_MS`까지 이것만 기다려도 SSE와 처리 중인 요청을 함께 기다린다. 넘으면 전처럼 강제로 끊는다. 나눠 닫기가 끝난 뒤에 브로커, DB, Redis를 닫으므로 아직 닫지 않은 SSE에는 변경 신호가 계속 간다.
 3. 새 설정 `BFF_SHUTDOWN_SSE_SPREAD_MS`는 운영 기본 15초, 개발 0이다. `BFF_SHUTDOWN_TIMEOUT_MS`보다 길면 기동하지 않는다. 그 값을 15초보다 짧게 준 배포가 기동하지 못하는 일이 없게, 설정하지 않으면 기본값도 그 값에 맞춘다.
 4. `deployment.md`, `.env.example`, `deploy/k8s/base/bff.yaml`의 종료 순서를 맞춘다.
@@ -57,7 +57,7 @@ CPU 하나에 묶은 새 BFF로 옛 BFF의 SSE를 옮기며, 상관없는 사용
 - `Bun.serve`(1.4.5)의 `stop(false)`는 쉬고 있는 keep-alive 연결을 바로 닫고, 답하던 연결은 답한 뒤 닫는다(로컬). 그래서 나누는 동안 새로 열릴 수 있는 SSE는 멈추기 전에 받은 요청뿐이다.
 - **변이 39개를 모두 잡는다**([실행](https://github.com/load28/tooday/actions/runs/51627036447)). 한꺼번에 닫음, 올림을 내림이나 반올림으로 바꿈, 새로 열린 연결을 안 닫음, 다 닫고도 기다림, 브로커를 먼저 닫음, 끊은 뒤 나눠 닫기를 안 기다림, 상한 확인을 뺌 등이다. 살아남은 하나는 `server.stop(false)`와 나눠 닫기를 함께 기다리는 코드가 군더더기라는 뜻이어서 그 코드를 지웠다.
 - 151개와 299개를 150걸음에 나누면 저마다 2, 1, …, 1과 2, …, 2, 1이다. 테스트로 고정했다.
-- BFF 테스트 1,905개가 통과했다. 종료 테스트 셋을 30번 되풀이해 실패가 없었고, 실제 서버로 보는 둘은 합쳐 0.4초다.
+- 설계 대조를 반영하기 전의 BFF 테스트 1,905개가 통과했다. 종료 테스트 파일 셋을 30번 되풀이해 실패가 없었고, 실제 서버로 보는 파일은 그때 테스트 둘에 0.4초였다.
 
 ## 대가와 한계
 
@@ -110,4 +110,4 @@ CPU 하나에 묶은 새 BFF로 옛 BFF의 SSE를 옮기며, 상관없는 사용
 ## 작업 로그
 
 - 2026-12-25: 설계에 동의해 구현하고, 닫을 차례를 걸음마다 지금 열린 연결로 세게 바꿨다. 부하, 변이, 되풀이 실행을 CI의 임시 커밋으로 재고 되돌렸다.
-- 2026-12-25: 설계 대조의 제안(다 닫은 뒤 자리를 잡는 SSE를 바로 끊기)을 반영했다. 끝난 표시를 세우지 않는 것, 조건에서 빼는 것, 닫기 시작할 때 세우는 것을 테스트가 잡는다(로컬).
+- 2026-12-25: 설계 대조의 제안(다 닫은 뒤 자리를 잡는 SSE를 바로 끊기)을 반영했다. 끝난 표시를 세우지 않는 것, 조건에서 빼는 것, 닫기 시작할 때 세우는 것을 테스트가 잡는다. 실제 서버로 보는 테스트는 20번 되풀이해 실패가 없었다([실행](https://github.com/load28/tooday/actions/runs/51630744665)).
