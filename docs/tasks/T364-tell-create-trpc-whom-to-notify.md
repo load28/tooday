@@ -39,7 +39,7 @@ export function createTrpc({ onSessionLost, onAccountChanged }: SessionListeners
 
 ### 설계와 다른 것
 
-설계의 시안은 `SessionListeners`를 메서드 표기(`onSessionLost(lost): void`)로 적었다. 속성 표기로 바꿨다. TypeScript는 [메서드 표기의 인자를 느슨하게 견준다](https://www.typescriptlang.org/tsconfig/#strictFunctionTypes). `subscribeTaskEvents`의 타입도 속성 표기다.
+설계의 시안은 `SessionListeners`를 메서드 표기(`onSessionLost(lost): void`)로 적었다. 속성 표기로 바꿨다. 메서드 표기는 `strict`에서도 인자를 느슨하게 견준다. `{ checkingUser: true }`만 받는 함수를 넘기면 메서드 표기는 통과하고 속성 표기는 타입 오류다(TypeScript 6.0.3으로 확인). `subscribeTaskEvents`의 타입도 속성 표기다.
 
 ### 기각한 대안
 
