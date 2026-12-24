@@ -62,7 +62,7 @@ index 0000000..961cdda
 +  expect(cache.backend).toBe('redis');
 +});
 diff --git a/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
-index 50f64ee..192fe10 100644
+index 50f64ee..3d77210 100644
 --- a/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
 +++ b/apps/bff/src/modules/auth/session-cutoff-cache/cached-user-store.test.ts
 @@ -1,4 +1,4 @@
@@ -71,7 +71,7 @@ index 50f64ee..192fe10 100644
  import { createAccessTokenService } from '#bff/modules/auth/access-token';
  import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
  import type { ReplacedPassword, SessionCutoff, UserStore, VerifiedPassword } from '#bff/modules/auth/ports';
-@@ -36,6 +36,29 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: ()
+@@ -36,6 +36,28 @@ function countingStore(inner: InMemoryUserStore): { store: UserStore; reads: ()
    return { store, reads: () => reads };
  }
  
@@ -93,15 +93,14 @@ index 50f64ee..192fe10 100644
 +> = {
 +  setSessionsValidAfter: (users, { userId }) =>
 +    users.setSessionsValidAfter({ userId, validAfterSeconds: 1_700_000_500, event: 'auth_logout_all', requestId: null }),
-+  replacePassword: (users, verified) =>
-+    users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }),
++  replacePassword: (users, verified) => users.replacePassword({ verified, newPassword: 'brand-new-password-9', requestId: null }),
 +  deleteAccount: (users, verified) => users.deleteAccount({ verified, requestId: null }),
 +};
 +
  async function seedUser() {
    const db = new InMemoryUserStore();
    const password = 'correct-horse-battery';
-@@ -354,31 +377,27 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+@@ -354,31 +376,27 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
      expect(await cache.get(user.id)).toBeUndefined();
    });
  
@@ -144,7 +143,7 @@ index 50f64ee..192fe10 100644
    });
  
    it('replacePassword 뒤 캐시 쓰기가 실패해도 저장한 값을 돌려주고, DB 최신 값으로 재시도한다', async () => {
-@@ -408,6 +427,57 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
+@@ -408,6 +426,60 @@ describe('CachedSessionCutoffUserStore — 인스턴스 LRU (T052 C)', () => {
    });
  });
  
@@ -188,7 +187,10 @@ index 50f64ee..192fe10 100644
 +  it('계속 실패하면 0.2초부터 두 배씩 벌려 일곱 번 다시 쓰고, 옛 값이 사라지는 30초 안에 그만두며 알린다', async () => {
 +    const { triedAt, lines, userId } = await writesAfterFailure();
 +    expect(triedAt).toEqual([0, 200, 600, 1_400, 3_000, 6_200, 12_600, 25_400]);
-+    expect(lines.map(({ message }) => message)).toEqual(['session_cutoff_cache_write_failed', 'session_cutoff_cache_write_gave_up']);
++    expect(lines.map(({ message }) => message)).toEqual([
++      'session_cutoff_cache_write_failed',
++      'session_cutoff_cache_write_gave_up',
++    ]);
 +    expect(lines.at(-1)).toMatchObject({ level: 'error', fields: { userId, attempts: 7 } });
 +  });
 +
@@ -203,10 +205,10 @@ index 50f64ee..192fe10 100644
    it('캐시 적중이면 DB 조회 0회, 키는 svs:{userId}이고 TTL은 설정값 이하', async () => {
      const redis = await testRedis();
 diff --git a/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
-index 7c48560..d8cc41b 100644
+index 7c48560..025b44d 100644
 --- a/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
 +++ b/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
-@@ -1,8 +1,14 @@
+@@ -1,8 +1,16 @@
  import { describe, expect, it } from 'bun:test';
  import { LruSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/lru-cache';
 -import { at, cacheContract, NONE, TTL_MS } from '#bff/modules/auth/session-cutoff-cache/testing';
@@ -217,13 +219,15 @@ index 7c48560..d8cc41b 100644
 +  let now = 0;
 +  return {
 +    cache: new LruSessionCutoffCache({ ttlMs: TTL_MS, now: () => now }),
-+    pass: async (ms) => void (now += ms),
++    pass: async (ms) => {
++      now += ms;
++    },
 +  };
 +});
  
  describe('LruSessionCutoffCache (T052 C)', () => {
    it('TTL이 지나면 미스, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
-@@ -20,16 +26,9 @@ describe('LruSessionCutoffCache (T052 C)', () => {
+@@ -20,16 +28,9 @@ describe('LruSessionCutoffCache (T052 C)', () => {
      expect(await cache.get('a')).toBeUndefined();
    });
  
@@ -278,7 +282,7 @@ index 4955793..98fc98a 100644
 +  { skip: !redisTestUrl },
 +);
 diff --git a/apps/bff/src/modules/auth/session-cutoff-cache/testing.ts b/apps/bff/src/modules/auth/session-cutoff-cache/testing.ts
-index 316fedb..b1e70e0 100644
+index 316fedb..4d182b2 100644
 --- a/apps/bff/src/modules/auth/session-cutoff-cache/testing.ts
 +++ b/apps/bff/src/modules/auth/session-cutoff-cache/testing.ts
 @@ -1,17 +1,25 @@
@@ -319,7 +323,7 @@ index 316fedb..b1e70e0 100644
        await cache.fill('u1', NONE);
        await cache.set('u1', at(100));
        expect(await cache.get('u1')).toEqual(at(100));
-@@ -36,5 +44,43 @@ export function cacheContract(name: string, make: () => Promise<SessionCutoffCac
+@@ -36,5 +44,45 @@ export function cacheContract(name: string, make: () => Promise<SessionCutoffCac
        await cache.fill('u1', at(400));
        expect(await cache.get('u1')).toEqual(DELETED);
      });
@@ -327,7 +331,9 @@ index 316fedb..b1e70e0 100644
 +    it('저장할 수 없는 값(cutoff 없음)은 거절하고, 있던 값을 그대로 둔다', async () => {
 +      const { cache } = await make();
 +      await cache.set('u1', at(100));
-+      expect(await rejectionOf(cache.set('u1', NONE))).toMatchObject({ message: 'session cutoff write requires a cutoff or a deletion' });
++      expect(await rejectionOf(cache.set('u1', NONE))).toMatchObject({
++        message: 'session cutoff write requires a cutoff or a deletion',
++      });
 +      expect(await cache.get('u1')).toEqual(at(100));
 +    });
 +  });
@@ -365,10 +371,10 @@ index 316fedb..b1e70e0 100644
  }
 diff --git a/apps/bff/src/session-end-order.test.ts b/apps/bff/src/session-end-order.test.ts
 new file mode 100644
-index 0000000..c2802d2
+index 0000000..b9c4af1
 --- /dev/null
 +++ b/apps/bff/src/session-end-order.test.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +import { expect, it, spyOn } from 'bun:test';
 +import { TRPC_ENDPOINT } from '@tooday/shared';
 +import { createAccessTokenService } from '#bff/modules/auth/access-token';
@@ -415,8 +421,8 @@ index 0000000..c2802d2
 +  return { finished, post };
 +}
 +
-+it.each([
-+  { procedure: 'auth.logoutAll', input: undefined, order: ['무효화 시각', '토큰 폐기', 'SSE 닫기'] },
++const ENDINGS: { procedure: string; input?: object; order: string[] }[] = [
++  { procedure: 'auth.logoutAll', order: ['무효화 시각', '토큰 폐기', 'SSE 닫기'] },
 +  {
 +    procedure: 'auth.changePassword',
 +    input: { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
@@ -427,7 +433,9 @@ index 0000000..c2802d2
 +    input: { password: PASSWORD },
 +    order: ['무효화 시각', '토큰 폐기', 'SSE 닫기', '계정 삭제'],
 +  },
-+])('$procedure는 하나가 끝나야 다음을 한다: $order (T348)', async ({ procedure, input, order }) => {
++];
++
++it.each(ENDINGS)('$procedure는 하나가 끝나야 다음을 한다: $order (T348)', async ({ procedure, input, order }) => {
 +  const { finished, post } = await signedIn();
 +  expect((await post(procedure, input)).status).toBe(200);
 +  expect(finished).toEqual(order);
