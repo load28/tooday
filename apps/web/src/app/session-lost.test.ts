@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createMemoryHistory } from '@tanstack/react-router';
 import { TRPC_ENDPOINT, type User } from '@tooday/shared';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reopenPage } from '@/app/reopen-page';
 import type { AuthServerCache } from '@/entities/auth/server-cache';
 import { getRouter } from '@/router';
@@ -18,13 +18,20 @@ const answers: Record<string, object> = {
   'task.projects': { projects: [] },
 };
 
-type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User };
+const SIGN_OUT_PATHS = ['auth.logout', 'auth.logoutAll', 'auth.deleteAccount'];
+
+type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User; signOutHeld?: Promise<void> };
 
 function bffWith(session: Session) {
   const paths: string[] = [];
   const fetchFromBff = async (input: RequestInfo | URL) => {
     const path = new URL(String(input)).pathname.replace(`${TRPC_ENDPOINT}/`, '');
     paths.push(path);
+    if (session.signOutHeld && SIGN_OUT_PATHS.includes(path)) {
+      await session.signOutHeld;
+      session.state = 'signed out';
+      return Response.json({ result: { data: { ok: true } } });
+    }
     if (path === 'auth.getCurrentUser' && session.state !== 'revoked') {
       return Response.json({ result: { data: { user: session.state === 'alive' ? session.user : null } } });
     }
@@ -150,4 +157,49 @@ it.each([
   await expect(press(router.options.context.auth)).rejects.toThrow();
   expect(paths).toEqual([expect.stringMatching(/^auth\.(logoutAll|changePassword)$/), 'auth.refresh']);
   await vi.waitFor(() => expect(arrived()).toBe('/login'));
+});
+
+describe.each([
+  { action: '로그아웃', press: (auth: AuthServerCache) => auth.commands.logout() },
+  { action: '모든 기기에서 로그아웃', press: (auth: AuthServerCache) => auth.commands.logoutAll() },
+  { action: '계정 삭제', press: (auth: AuthServerCache) => auth.commands.deleteAccount({ password: '지금 비밀번호' }) },
+])('$action: 답이 왔을 때 어디에 있든 로그인 화면으로 간다 (T321)', ({ press }) => {
+  async function pressInSettings() {
+    const browser = openBrowser('alive');
+    const answer = Promise.withResolvers<void>();
+    browser.session.signOutHeld = answer.promise;
+    await browser.open('/settings');
+    const { auth, taskCacheSession } = browser.router.options.context;
+    const signingOut = press(auth);
+    return {
+      ...browser,
+      async answerAndExpectLogin() {
+        answer.resolve();
+        await signingOut;
+        await vi.waitFor(() => expect(browser.router.state).toMatchObject({ status: 'idle', location: { pathname: '/login' } }));
+        expect(taskCacheSession.userId).toBeUndefined();
+        expect(await auth.resolveUser()).toBeNull();
+      },
+    };
+  }
+
+  it('설정에 그대로 있을 때', async () => {
+    const { router, answerAndExpectLogin } = await pressInSettings();
+    await answerAndExpectLogin();
+    expect(router.history.length).toBe(2);
+  });
+
+  it.each(['/today', '/projects'] as const)('%s로 떠난 뒤', async (to) => {
+    const { router, arrived, answerAndExpectLogin } = await pressInSettings();
+    await router.navigate({ to });
+    expect(arrived()).toBe(to);
+    await answerAndExpectLogin();
+    expect(router.history.length).toBe(3);
+  });
+
+  it('다른 화면이 열리는 중일 때', async () => {
+    const { router, answerAndExpectLogin } = await pressInSettings();
+    void router.navigate({ to: '/projects' });
+    await answerAndExpectLogin();
+  });
 });

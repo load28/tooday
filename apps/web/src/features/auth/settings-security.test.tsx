@@ -33,10 +33,10 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
     deleteAccount: vi.fn(async () => {}),
     clearUserData: vi.fn(async () => {}),
     accountChanged: vi.fn(),
+    signedOut: vi.fn(),
     ...overrides,
   };
   const cache = createAuthServerCache(transport);
-  const navigateToLogin = vi.fn(async () => {});
   const onDone = vi.fn();
   render(
     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
@@ -44,13 +44,13 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
         <SettingsStoreProvider>
           <SecuritySection />
           <ChangePasswordSheet onDone={onDone} />
-          <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
-          <DeleteAccountSheet navigateToLogin={navigateToLogin} />
+          <LogoutAllConfirmationSheet />
+          <DeleteAccountSheet />
         </SettingsStoreProvider>
       </AuthServerCacheProvider>
     </I18nProvider>,
   );
-  return { transport, navigateToLogin, onDone, cache };
+  return { transport, onDone, cache };
 }
 
 // Ark Dialog는 열림이 비동기라 find*로 기다린다
@@ -335,7 +335,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
 
   it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
     const { settle, wait } = pendingUntil();
-    const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
+    const { transport } = renderSecurity({ deleteAccount: wait });
     await openDelete();
     await type(copy.currentPassword, 'password');
     await click(copy.deleteAccount.confirm);
@@ -343,7 +343,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
     expect(input(copy.currentPassword).value).toBe('password');
     settle();
-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(transport.signedOut).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
@@ -401,10 +401,10 @@ describe('설정 > 보안 (T051 D)', () => {
   });
 
   it('모든 기기 로그아웃: 확인 후 전송하고 로그인 화면으로 보낸다', async () => {
-    const { transport, navigateToLogin } = renderSecurity();
+    const { transport } = renderSecurity();
     await click(t.settings.security.logoutAll.action);
     await click(t.settings.security.logoutAll.confirm);
-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
+    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
     expect(transport.logoutAll).toHaveBeenCalledTimes(1);
   });
 
@@ -412,7 +412,7 @@ describe('설정 > 보안 (T051 D)', () => {
     const deleteAccount = vi.fn(async () => {
       throw trpcError('TOO_MANY_REQUESTS');
     });
-    const { navigateToLogin } = renderSecurity({ deleteAccount });
+    const { transport } = renderSecurity({ deleteAccount });
     await click(t.settings.security.deleteAccount.action);
     expect(screen.queryByLabelText(t.settings.security.currentPassword)).toBeNull();
     await click(t.settings.security.deleteAccount.continue);
@@ -425,16 +425,16 @@ describe('설정 > 보안 (T051 D)', () => {
     await click(t.settings.security.deleteAccount.confirm);
     expect((await screen.findByRole('alert')).textContent).toBe(t.settings.security.error.rateLimited);
     expect(deleteAccount).toHaveBeenCalledTimes(1);
-    expect(navigateToLogin).not.toHaveBeenCalled();
+    expect(transport.signedOut).not.toHaveBeenCalled();
   });
 
   it('계정 삭제 성공 시 로그인 화면으로 보낸다', async () => {
-    const { transport, navigateToLogin } = renderSecurity();
+    const { transport } = renderSecurity();
     await click(t.settings.security.deleteAccount.action);
     await click(t.settings.security.deleteAccount.continue);
     await type(t.settings.security.currentPassword, 'password');
     await click(t.settings.security.deleteAccount.confirm);
-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
+    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
     expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
   });
 });

@@ -144,7 +144,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
   );
 }
 
-export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
+export function LogoutAllConfirmationSheet() {
   const t = useT();
   const { logoutAllConfirmationOpenAtom } = useSettingsStore();
   const [open, setOpen] = useAtom(logoutAllConfirmationOpenAtom);
@@ -154,13 +154,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
     logoutAll.reset();
     setOpen(false);
   };
-  const confirm = () =>
-    logoutAll.mutate(undefined, {
-      onSuccess: () => {
-        setOpen(false);
-        return navigateToLogin();
-      },
-    });
+  const confirm = () => logoutAll.mutate(undefined, { onSuccess: () => setOpen(false) });
 
   return (
     <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.logoutAll.confirmTitle}>
@@ -185,7 +179,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
   );
 }
 
-export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
+export function DeleteAccountSheet() {
   const t = useT();
   const { deleteAccountStepAtom } = useSettingsStore();
   const [step, setStep] = useAtom(deleteAccountStepAtom);
@@ -200,15 +194,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
     defaultValues: { password: '' },
     validationLogic: revalidateLogic(),
     validators: { onDynamic: deleteAccountRequestSchema },
-    onSubmit: ({ value }) =>
-      deleteAccount
-        .mutateAsync(value, {
-          onSuccess: () => {
-            resetAndClose();
-            return navigateToLogin();
-          },
-        })
-        .catch(() => undefined),
+    onSubmit: ({ value }) => deleteAccount.mutateAsync(value, { onSuccess: resetAndClose }).catch(() => undefined),
   });
   const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
 

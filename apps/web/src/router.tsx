@@ -92,6 +92,7 @@ export function getRouter() {
     },
     clearUserData: () => taskCacheSession.clear(),
     accountChanged: reopenPage,
+    signedOut: () => void router.navigate({ to: '/login' }),
   });
   async function endSession() {
     await auth.clear();
