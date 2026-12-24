@@ -654,8 +654,9 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       await saving;
       await vi.advanceTimersByTimeAsync(0);
       expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
+      await vi.advanceTimersByTimeAsync(1499);
       expect(data.syncError.get()).toBeInstanceOf(Error);
-      await vi.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(1);
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
@@ -670,8 +671,9 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(data.taskView(week).get(outside.id)).toMatchObject({ date: task.date, version: 2 });
       expect(data.tasks.get(task.id)?.title).toBe('다른 기기의 제목');
+      await vi.advanceTimersByTimeAsync(1499);
       expect(data.syncError.get()).toBeInstanceOf(Error);
-      await vi.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(1);
       expect(idsOn(data, week)).toEqual([task.id]);
       expect(data.syncError.get()).toBeNull();
       const asked = vi.mocked(remote.transport.snapshot).mock.calls.length;

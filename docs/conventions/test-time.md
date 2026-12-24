@@ -13,11 +13,15 @@
 ([vi.waitFor](https://vitest.dev/api/vi.html#vi-waitfor)). 그래서 기다리는 동안 몇 ms가 흘렀는지,
 그 사이 재시도·만료 타이머가 돌았는지를 테스트가 정하지 못한다.
 
-## 무작위 지연은 값을 고정한다
+## 무작위 값은 0.5다
 
-`fullJitterDelayMs`(`apps/web/src/shared/backoff.ts`)처럼 `Math.random`으로 정하는 지연의 길이에
-결과가 달린 테스트는 `vi.spyOn(Math, 'random')`으로 값을 고정하고, 그 값에서 나오는 시각을 그대로 단언한다.
-고정하지 않으면 지연이 실행마다 0부터 상한 사이에서 바뀐다.
+`apps/web/vitest.setup.ts`가 웹 테스트의 `Math.random`을 늘 0.5로 둔다(T340). `fullJitterDelayMs`(`apps/web/src/shared/backoff.ts`)로 정하는 지연은
+상한의 절반이다. 델타의 첫 재시도는 1,500ms, SSE의 첫 재접속은 15초다. 결과가 이 지연에 달린 테스트는 그 시각을 그대로 단언한다. 바로 앞(1,499ms)에는 아직이고 그때(1ms 뒤)는 됐는지를 함께 본다.
+
+다른 값이 필요한 테스트만 `vi.spyOn(Math, 'random')`으로 바꾸고 `vi.restoreAllMocks()`로 되돌린다. 되돌린 값도 0.5다.
+`Math.random`으로 서로 다른 이름이나 id를 만들지 않는다. 테스트에서는 모두 같은 값이 된다(`crypto.randomUUID`는 그대로다).
+
+테스트마다 고정하는 것은 잊어도 드러나지 않는다. T340 때 값을 정하지 않고 지연을 뽑은 테스트가 28개였고, 그 가운데 셋은 0에 가까운 값이 뽑히면 실패했다.
 
 T165: `task-sync.test.ts`의 "첫 로드 이후 동기화 실패를 알리고 재시도가 성공하면 지운다"는
 두 규칙을 모두 어겨, 첫 재시도 지연(0~3000ms 무작위)이 `vi.waitFor`가 앞당긴 시간보다 짧게 뽑힌

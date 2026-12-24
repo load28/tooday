@@ -123,6 +123,24 @@ describe('refreshSession — 다른 갱신과 겹쳤다는 답(409) (T327)', () 
     expect(new Set(keys).size).toBe(1);
   });
 
+  it('다시 보내 성공해도 갱신 시각을 남기고, 다음 갱신은 새 키로 보낸다 (T340)', async () => {
+    const { keys, outcome } = refreshWith(inTurn(409, 200));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBe(true);
+    expect(window.localStorage.getItem(RENEWED_AT)).toBe(String(Date.now()));
+    await vi.advanceTimersByTimeAsync(1);
+    const next = refreshWith(inTurn(200));
+    await next.outcome;
+    expect(next.keys).toHaveLength(1);
+    expect(next.keys[0]).not.toBe(keys[0]);
+  });
+
+  it('간격은 두 배씩 늘지만 2초를 넘지 않는다 (T340)', async () => {
+    const { sentAt } = refreshWith(() => 409);
+    await vi.runAllTimersAsync();
+    expect(sentAt).toEqual([0, 200, 600, 1_400, 3_000, 5_000]);
+  });
+
   it('기다리는 길이는 흩어 놓는다', async () => {
     vi.mocked(Math.random).mockReturnValue(0.5);
     const { sentAt, outcome } = refreshWith(inTurn(409, 409, 200));
@@ -141,15 +159,18 @@ describe('refreshSession — 다른 갱신과 겹쳤다는 답(409) (T327)', () 
   });
 
   it.each([
-    [401, false],
-    [403, false],
-    [429, expect.any(RefreshThrottledError)],
-    [503, expect.any(RefreshUnavailableError)],
-  ])('다시 보낸 것이 %i이면 처음부터 그 답을 받은 것과 같고, 더 보내지 않는다', async (status, expected) => {
-    const { sentAt, outcome } = refreshWith(inTurn(409, status));
+    [401, false, '새 키로'],
+    [403, false, '같은 키로'],
+    [429, expect.any(RefreshThrottledError), '같은 키로'],
+    [503, expect.any(RefreshUnavailableError), '같은 키로'],
+  ])('다시 보낸 것이 %i이면 처음부터 그 답을 받은 것과 같고, 더 보내지 않는다', async (status, expected, nextKey) => {
+    const { sentAt, keys, outcome } = refreshWith(inTurn(409, status));
     await vi.runAllTimersAsync();
     expect(await outcome).toEqual(expected);
     expect(sentAt).toEqual([0, 200]);
+    const next = refreshWith(inTurn(200));
+    await next.outcome;
+    expect(next.keys[0] === keys[0] ? '같은 키로' : '새 키로').toBe(nextKey);
   });
 
   it.each([200, 401, 403, 429, 500, 503])('%i는 다시 보내지 않는다', async (status) => {
