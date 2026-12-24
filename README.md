@@ -66,11 +66,12 @@ apps/web/src/
                       #   도메인 무관은 shared/, 조립은 routes/
   entities/<domain>/  # 도메인 공용 모델·컬렉션·업무 액션 (task/) — FSD entities만
                       #   부분 채택 (docs/conventions/web-entities.md)
-  app/                # 앱 셸 — tRPC 클라이언트, global.css
+  app/                # 앱 셸 — BFF 통신, 문서 헤더와 설정, global.css
+                      #   src 안에서는 routes/와 src 바로 아래의 조립 파일(router.tsx 등)만 가져온다
   styles/             # 스타일 계약 — tokens.stylex.ts(디자인 토큰), slots.stylex.ts
                       #   (조상→자손 전달 변수), text.styles.ts(타이포 스케일)
   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
-                      # 의존 방향: routes → features → entities → app/shared (역방향 금지)
+                      # 의존 방향: routes → features → entities → shared, routes → app → shared (역방향 금지)
 
 packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, project, task, sync, insights, pub, api)과
                       #   두 앱이 함께 쓰는 로그 규칙(log-record, request-id) + index 배럴
