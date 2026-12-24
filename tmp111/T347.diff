@@ -188,6 +188,26 @@ index ac7e0dc..dcd0b24 100644
    }
  
    count(key: string): number {
+diff --git a/apps/bff/src/platform/env.test.ts b/apps/bff/src/platform/env.test.ts
+index f903c5c..1d813d2 100644
+--- a/apps/bff/src/platform/env.test.ts
++++ b/apps/bff/src/platform/env.test.ts
+@@ -89,6 +89,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+     'BFF_REFRESH_REUSE_GRACE_MS',
+     'BFF_SHUTDOWN_DRAIN_DELAY_MS',
+     'BFF_SHUTDOWN_TIMEOUT_MS',
++    'BFF_SHUTDOWN_SSE_SPREAD_MS',
+   ];
+   const AT_LEAST_ONE = [
+     'BFF_ACCESS_TTL_MS',
+@@ -143,6 +144,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+     BFF_BODY_LIMIT_BYTES: { max: 134_217_728, because: '요청 본문' },
+     BFF_IDLE_TIMEOUT_SECONDS: { max: 255, because: 'Bun 제약' },
+     BFF_SESSION_CUTOFF_CACHE_TTL_MS: { max: 30_000, because: '옛 토큰' },
++    BFF_SHUTDOWN_SSE_SPREAD_MS: { max: 20_000, because: 'BFF_SHUTDOWN_TIMEOUT_MS' },
+     BFF_ACCESS_TTL_MS: COOKIE,
+     BFF_REFRESH_ABSOLUTE_TTL_MS: COOKIE,
+     BFF_PG_STATEMENT_TIMEOUT_MS: TIMER,
 diff --git a/apps/bff/src/platform/runtime-config.test.ts b/apps/bff/src/platform/runtime-config.test.ts
 index 049f54c..2361492 100644
 --- a/apps/bff/src/platform/runtime-config.test.ts
@@ -529,8 +549,21 @@ index 0000000..53a6add
 +  expect(signals.filter((count) => count === 2)).toHaveLength(stillOpen);
 +  expect((closedAt.at(-1) ?? 0) - startedAt).toBeLessThan(SPREAD_MS + 1_000);
 +});
+diff --git a/deploy/k8s/base/bff.yaml b/deploy/k8s/base/bff.yaml
+index 0cbf181..d28a2d9 100644
+--- a/deploy/k8s/base/bff.yaml
++++ b/deploy/k8s/base/bff.yaml
+@@ -24,7 +24,7 @@ spec:
+       labels:
+         app.kubernetes.io/name: bff
+     spec:
+-      # 앱 종료 순서(T056): /ready 503 → drain 5초 → SSE 닫기 → 요청 최대 20초 대기 → 정리. 그보다 길게 둔다(CI가 렌더한 production overlay로 검사, T209).
++      # 앱 종료 순서(T056): /ready 503 → drain 5초 → SSE를 15초에 나눠 닫으며 요청 최대 20초 대기 → 정리. 그보다 길게 둔다(CI가 렌더한 production overlay로 검사, T209).
+       terminationGracePeriodSeconds: 40
+       securityContext:
+         runAsNonRoot: true
 diff --git a/docs/operations/deployment.md b/docs/operations/deployment.md
-index 8a9c868..d5a39cd 100644
+index 8a9c868..4969a03 100644
 --- a/docs/operations/deployment.md
 +++ b/docs/operations/deployment.md
 @@ -471,8 +471,8 @@ CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마
@@ -544,3 +577,12 @@ index 8a9c868..d5a39cd 100644
  (`deploy/k8s/base/bff.yaml`, 지금 40초, 없으면 30초)가 지나면 남은 프로세스에 SIGKILL을 보낸다.
  
  CI(`scripts/ci/check-bff-shutdown-budget.ts`)는 production overlay를 렌더한 결과에서 drain + 요청 대기가 grace보다 작은지 확인한다.
+@@ -501,7 +501,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
+ 
+ BFF의 숫자 설정은 모두 정수다. 서버와 세션 폐기 도구는 자기가 읽는 숫자 설정이 정수가 아니거나 최솟값보다 작으면 설정 이름과 최솟값을 알리고 기동하지 않는다.
+ 설정마다 상한도 있다. 넘으면 이름, 상한, 까닭을 알리고 기동하지 않는다(T323). 상한은 값이 닿는 곳(타이머, PostgreSQL, 쿠키, 포트, Bun)이 받는 가장 큰 값이고,
+-그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초만 보안 규칙이다.
++그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초는 보안 규칙이고, `BFF_SHUTDOWN_SSE_SPREAD_MS`의 상한은 `BFF_SHUTDOWN_TIMEOUT_MS`의 값이다(T347).
+ 오류에 받은 값은 싣지 않는다. 마이그레이션 Job은 숫자 설정을 읽지 않아 그대로 끝나고, 그 뒤 새 Pod가 뜨지 않는다(T275).
+ 
+ ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
