@@ -144,3 +144,17 @@ export function startFreezableProxy(targetUrl: string) {
     },
   };
 }
+
+export async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await Bun.sleep(10);
+  }
+  return predicate();
+}
+
+export async function numsubOf(admin: RedisClient, channel: string): Promise<number> {
+  const [, count] = (await admin.send('PUBSUB', ['NUMSUB', channel])) as [string, number];
+  return Number(count);
+}
