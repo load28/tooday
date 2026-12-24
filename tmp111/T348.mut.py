@@ -1,7 +1,7 @@
 import os
 A='apps/bff/src/modules/auth/'
 D=A+'session-cutoff-cache/'
-TEST=os.environ.get('MUT_TEST','cd apps/bff && NO_COLOR=1 bun test')
+TEST=os.environ.get('MUT_TEST','cd apps/bff && NO_COLOR=1 bun test --bail src/modules/auth src/app.test.ts src/app.security.test.ts src/account- src/auth- src/change-password src/multi-instance src/resource-protection src/revoke-user src/session-store src/owner-command src/index.test.ts')
 CU,LRU,RD,IDX=D+'cached-user-store.ts',D+'lru-cache.ts',D+'redis-cache.ts',A+'session-cutoff-cache.ts'
 SET='''    await this.inner.setSessionsValidAfter(input);
     await this.writeThrough(input.userId, { exists: true, validAfterSeconds: input.validAfterSeconds });'''
