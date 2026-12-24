@@ -558,7 +558,13 @@ describe('앱의 요청에 물러나는 실행기 (T342)', () => {
   });
 
   it('CONCURRENTLY가 INVALID 인덱스를 남기고 물러나도, 다시 해 유효한 인덱스로 끝난다', async () => {
-    const { app: olderSnapshot, db, observer, run, lines } = await withItems({
+    const {
+      app: olderSnapshot,
+      db,
+      observer,
+      run,
+      lines,
+    } = await withItems({
       outsideTransaction: true,
       async up(db) {
         await sql`drop index concurrently if exists items_id`.execute(db);

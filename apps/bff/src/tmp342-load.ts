@@ -59,7 +59,7 @@ async function round(runner: 'old' | 'new', body: string, holder: 'none' | 'read
         loose: [lock, count, task('null')],
         project: [lock, `select count(*) from projects where user_id='${u}'`, count, `insert into projects(id,user_id,name,color,position) values (gen_random_uuid(),'${u}','p','blue','z')`],
         remove: [lock, `select count(*) from tasks where user_id='${u}'`, count, `update tasks set deleted_at=now() where id=(select id from tasks where user_id='${u}' and deleted_at is null limit 1)`],
-        del: [`delete from users where id='${u}'`, `insert into audit_events(id,event,user_id) values (gen_random_uuid(),'e','${u}')`],
+        del: [lock, `delete from users where id='${u}'`, `insert into audit_events(id,event,user_id) values (gen_random_uuid(),'e','${u}')`],
         snap: [`select count(*) from tasks where user_id='${u}'`, `select count(*) from projects where user_id='${u}'`],
       };
       const t = performance.now();
@@ -153,5 +153,5 @@ async function round(runner: 'old' | 'new', body: string, holder: 'none' | 'read
   console.log('##', runner, body, holder, JSON.stringify({ ...out, appMax: Math.round(out.appMax), migrationMax: Math.round(out.migrationMax) }), [...others]);
 }
 
-for (const [body, holder] of [['drop-fk', 'none'], ['add-fk', 'none'], ['add-column', 'read'], ['add-column', 'vacuum']] as const)
-  for (const runner of ['old', 'new'] as const) await round(runner, body, holder);
+const [body, holder] = [process.argv[3]!, process.argv[4] as 'none'];
+for (const runner of ['old', 'new'] as const) await round(runner, body, holder);
