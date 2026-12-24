@@ -81,11 +81,13 @@ function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[]
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 16, 12) });
   mocks.props = undefined;
   mocks.navigate.mockReset();
 });
 afterEach(async () => {
   cleanup();
+  vi.useRealTimers();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
 

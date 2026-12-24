@@ -8,6 +8,7 @@ import { styles } from '@/features/insights/insights-screen.styles';
 import { useInsightsScreenStore } from '@/features/insights/insights-screen-store';
 import { InsightsView } from '@/features/insights/insights-view';
 import { useT } from '@/shared/i18n';
+import { readToday } from '@/shared/today';
 import { Surface, Text } from '@/shared/ui';
 
 /** 행 액션 실패 알림을 보여주는 시간. SyncErrorNotice는 복구될 때까지 유지되지만, 행 액션 실패는 토스트처럼 잠시만 보여 준다. */
@@ -90,7 +91,7 @@ export function InsightsScreen({ today }: InsightsScreenProps) {
         onPeriodChange={setPeriod}
         onRetry={() => void insights.refetch()}
         onMoveToToday={(taskId) =>
-          void act(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: today, task: overdueTask(taskId) }))
+          void act(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: readToday(), task: overdueTask(taskId) }))
         }
         onComplete={(taskId) =>
           void act(taskId, () => setTaskStatus.mutateAsync({ taskId, status: 'done', task: overdueTask(taskId) }))

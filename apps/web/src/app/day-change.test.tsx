@@ -39,7 +39,7 @@ async function stepUntil<T>(read: () => T | null): Promise<T> {
 function createBff() {
   const saved: Task[] = [NEXT_MONDAY];
   const asked: { procedure: string; input: Record<string, unknown> }[] = [];
-  const state = { online: true, losesAnswers: false };
+  const state = { online: true, losesAnswers: false, failsInsights: false };
   const answer = (procedure: string, input: Record<string, unknown>): object => {
     switch (procedure) {
       case 'auth.getCurrentUser':
@@ -56,6 +56,10 @@ function createBff() {
         const request = input as Parameters<typeof emptyInsights>[0];
         const overdue = { ...task, title: `${request.today}에 밀린 일`, date: '2026-09-01' };
         return { ...emptyInsights(request), overdue: { count: 1, tasks: [overdue] } };
+      }
+      case 'task.update': {
+        const { id, patch } = input as { id: string; patch: Partial<Task> };
+        return { task: { ...task, id, ...patch, version: 2 } };
       }
       case 'task.create': {
         const before = saved.find(({ id }) => id === input.id);
@@ -75,7 +79,7 @@ function createBff() {
       const procedure = url.pathname.replace(`${TRPC_ENDPOINT}/`, '');
       const input = JSON.parse(String(init?.body ?? url.searchParams.get('input') ?? '{}'));
       asked.push({ procedure, input });
-      if (!state.online) throw new TypeError('Failed to fetch');
+      if (!state.online || (state.failsInsights && procedure === 'task.insights')) throw new TypeError('Failed to fetch');
       const data = answer(procedure, input);
       if (state.losesAnswers) throw new TypeError('Failed to fetch');
       return Response.json({ result: { data } });
@@ -208,6 +212,20 @@ describe('인사이트를 열어 둔 사이 날짜가 바뀌면 (T358)', () => {
     expect(screen.queryByText('2026-09-17에 밀린 일')).toBeTruthy();
     expect(asked('task.insights').at(-1)).toEqual({ today: '2026-09-17', days: 7 });
     expect(asked('auth.getCurrentUser')).toHaveLength(1);
+  });
+});
+
+describe('새 날의 인사이트를 받지 못한 채 누르면 (T358)', () => {
+  it('밀린 일은 화면에 그려진 날이 아니라 누른 때의 오늘로 옮긴다', async () => {
+    const { state, asked, leaveOpenFor } = await open('/insights');
+    await stepUntil(() => screen.queryByText('2026-09-16에 밀린 일'));
+    state.failsInsights = true;
+    await leaveOpenFor(9);
+    expect(screen.queryByText('2026-09-16에 밀린 일')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: t.insights.overdue.moveToTodayLabel({ title: '2026-09-16에 밀린 일' }) }));
+    await step(100);
+    expect(asked('task.update')).toMatchObject([{ patch: { date: '2026-09-17' } }]);
   });
 });
 

@@ -14,7 +14,6 @@ export type DayCell = {
   label: string;
 };
 
-/** 사람이 고른 날과, 고를 때의 오늘. 둘 다 'YYYY-MM-DD'다. */
 export type PickedDay = { date: string; pickedOn: string };
 
 /** 가이드와 동일하게 오늘이 3번째 칸에 오도록 오늘-2일부터 7일 창을 만든다 */
@@ -49,7 +48,6 @@ export function buildWeek(today: string, locale: Locale): DayCell[] {
   });
 }
 
-/** 화면에 보일 날. 고른 날이 없거나 창에서 빠졌으면 오늘이다. 앞날로 골라 둔 날은 오늘이 됐다가 지나가면 놓아주고 오늘을 따라간다. */
 export function dayToShow(days: DayCell[], picked: PickedDay | null, today: string): DayCell | undefined {
   const hasPassed = picked !== null && picked.pickedOn < picked.date && picked.date < today;
   const pickedDay = hasPassed ? undefined : days.find((day) => day.key === picked?.date);

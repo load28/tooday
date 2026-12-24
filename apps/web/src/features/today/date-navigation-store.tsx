@@ -3,7 +3,6 @@ import { type PropsWithChildren, useMemo } from 'react';
 import type { PickedDay } from '@/features/today/week';
 
 type TodayDateNavigationStore = {
-  /** 사람이 고른 날. null이면 오늘을 따라간다. */
   pickedDayAtom: Atom<PickedDay | null>;
 };
 
