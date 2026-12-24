@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  fz_main_0_90:
+  wone_main_two_5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh fz main 0 90
-  fz_main_500000_110_1:
+      - run: bash tmp103/run.sh wone main two 5
+  wone_T313_two_5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -27,4 +27,14 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh fz main 500000 110 1
+      - run: bash tmp103/run.sh wone T313 two 5
+  wone_OLD_two_5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp103/run.sh wone OLD two 5
