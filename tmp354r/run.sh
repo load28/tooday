@@ -6,9 +6,13 @@ case $1 in
 fail) h=$2; shift 2; builds "$@"; ONLY=1 timeout 900 bun tmp354r/fail.ts $h "$@" ;;
 time) shift; builds main pr2; timeout 900 bun tmp354r/time.ts 7 main pr2 ;;
 mut) ap pr2; timeout 900 python3 tmp354r/mut.py $2 ;;
-screens) ap pr2; [ $2 = 0 ] || python3 - <<'P'
-p='apps/web/src/router.tsx';s=open(p).read();a='        () => false,\n';assert s.count(a)==1;open(p,'w').write(s.replace(a,'        (error) => {\n          throw error;\n        },\n'))
+screens) ap $2; python3 - $2 <<'P'
+import sys
+p='apps/web/src/router.tsx';s=open(p).read()
+a,b=('        () => true,\n','        () => false,\n') if sys.argv[1]=='pr2' else ('      if (parsed.taskData) taskCacheSession.hydrate(parsed.taskData);\n','')
+assert s.count(a)==1;open(p,'w').write(s.replace(a,b))
 P
-NO_COLOR=1 timeout 400 bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -aE '^\((pass|fail)\).*T354|^\(fail\)|^ *[0-9]+ (pass|fail)' | sed 's/^/## /' ;;
+(cd apps/web && NO_COLOR=1 timeout 300 bunx --no-install vitest run 2>&1 | grep -E 'FAIL|Tests ' | sed 's/^/## web /')
+NO_COLOR=1 timeout 400 bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -aE '^\((pass|fail)\).*T354|^\(fail\)|error:|^ *[0-9]+ (pass|fail)' | sed 's/^/## /' ;;
 esac
 exit 0
