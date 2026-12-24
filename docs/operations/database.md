@@ -185,17 +185,29 @@ select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_event
 - 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status` 인덱스를 앞에서부터 쓴다.
   전의 것은 `project_id`만으로 찾아서, 계정을 지우면 프로젝트마다 그 인덱스를 처음부터 끝까지 훑었다.
 
-### 마이그레이션이 `0019`나 `0020`에서 멈췄을 때 (T338)
+### 마이그레이션이 `0018`~`0020`에서 멈췄을 때 (T338)
 
-`0019_validate_tasks_own_project`는 이미 있던 업무까지 확인한다. 어긋난 업무가 하나라도 있으면 Job이 실패하고 로그 `migrations_failed`에 `tasks_user_id_project_id_fkey`가 남는다.
+Job이 실패하면 새 앱은 배포되지 않고 옛 앱이 그대로 돈다. 멈춘 마이그레이션만 되돌아가고 앞의 것은 적용된 채로 남는다. 고친 뒤 Argo CD에서 다시 동기화하면 남은 것부터 이어서 한다.
+로그 `migrations_failed`의 `message`에는 마이그레이션의 이름이 없다. 마지막으로 적용된 것은 아래 SQL로 본다. 이 절의 SQL은 모두 다음 절의 `kubectl exec` 명령에 넣어 앱의 계정으로 돌린다.
 
-- 새 앱은 배포되지 않고 옛 앱이 그대로 돈다. DB는 `0018`까지 적용된 상태로 남아, 새로 어긋나는 쓰기는 이미 거절한다.
-- 아래로 찾아 고친 뒤 Argo CD에서 다시 동기화한다. Job은 `0019`부터 이어서 한다. 고치기 전에는 다음 배포도 같은 곳에서 멈춘다.
+```sql
+select name from kysely_migration order by name desc limit 1;
+```
 
-`0020_drop_tasks_project_id_fkey`는 앱과 서로 기다리지 않으려고 `tasks`와 `projects`의 잠금을 하나에 0.4초까지만 기다리고 물러난다. 로그 `migrations_failed`에 `canceling statement due to lock timeout`이 남고 Job이 세 번까지 다시 한다.
+**`message`에 `tasks_user_id_project_id_fkey`가 있을 때.** 이미 있던 업무까지 확인하는 `0019`가 어긋난 업무를 찾은 것이다. 새로 어긋나는 쓰기는 `0018`이 이미 거절한다. 다음 절의 순서로 찾아 고친다. 고치기 전에는 다음 배포도 같은 곳에서 멈춘다.
 
-- 네 번 모두 물러나면 배포가 멈춘다. 외래 키가 둘 다 있어 옛 앱은 전처럼 돈다. Argo CD에서 다시 동기화하면 `0020`만 한다.
-- 계속 물러나면 두 표를 오래 쥔 트랜잭션이나 랩어라운드를 막는 자동 정리(`pg_stat_activity`의 `query`에 `to prevent wraparound`)가 있는지 본다. 그것이 끝난 뒤 다시 동기화한다. 다른 자동 정리는 마이그레이션이 비키게 한다.
+**`message`가 `canceling statement due to lock timeout`일 때.** `tasks`나 `projects`의 잠금을 기다리다 물러난 것이고, 셋 가운데 어느 것에서나 날 수 있다. 잠금 하나를 3초까지 기다리고, `0020`이 외래 키를 지우는 문장만 앱과 서로 기다리지 않으려고 0.4초까지 기다린다.
+Job이 세 번까지 다시 한다. 네 번 모두 물러났으면 두 표를 쥔 것을 찾는다.
+
+```sql
+select l.relation::regclass as table_name, l.mode, l.granted, l.pid, a.usename
+from pg_locks l join pg_stat_activity a using (pid)
+where l.relation in ('tasks'::regclass, 'projects'::regclass)
+order by l.granted desc, l.pid;
+```
+
+- 몇 번 돌려도 같은 `pid`가 남아 있으면 그것이 끝난 뒤 다시 동기화한다. 앱의 짧은 요청도 함께 나온다.
+- `usename`이 비어 있으면 자동 정리(autovacuum)다. 보통은 마이그레이션이 비키게 하지만, 트랜잭션 번호 되감김(랩어라운드)을 막는 자동 정리는 비키지 않는다. `pg_stat_activity`의 `query`는 앱의 계정에 가려져 보이지 않는다.
 
 ### 어긋난 업무를 찾고 고치기 (T337)
 

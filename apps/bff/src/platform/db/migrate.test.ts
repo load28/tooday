@@ -475,6 +475,20 @@ describe('0020_drop_tasks_project_id_fkey', () => {
     expect(rows).toEqual([{ lock_timeout: '3s' }]);
   });
 
+  it('스냅샷처럼 tasks 다음에 projects를 읽는 트랜잭션과 겹치면, tasks를 기다리는 동안 projects의 읽기를 막지 않는다 (T338)', async () => {
+    const { app, observer, drop } = await beforeDrop();
+
+    const { run } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from tasks`.execute(trx);
+      const run = drop().catch((error: unknown) => error);
+      await waitForLockWaiters(observer, 1);
+      await sql`lock table projects in access share mode nowait`.execute(trx);
+      return { run };
+    });
+
+    await run;
+  });
+
   it('계정 삭제처럼 projects 다음에 tasks를 쓰는 트랜잭션과 서로 기다리면, 앱이 아니라 마이그레이션이 물러나고 다시 돌리면 적용된다 (T338)', async () => {
     const { app, observer, drop } = await beforeDrop();
 
