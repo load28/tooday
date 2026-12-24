@@ -26,14 +26,15 @@ for (const p of [3010, 3012]) if (await fetch(`http://localhost:${p}/`).then(() 
 const env = { PATH: process.env.PATH };
 const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { ...env, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_SIGNUP_IP: '100000', BFF_RATE_LIMIT_LOGIN_IP: '100000' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3012/ready'); if (!r.ok) throw new Error('x'); });
-const site = Bun.spawn(['node', `${arm === 'hide' ? '.output-main' : `.output-${arm}`}/server/index.mjs`], { cwd: join(repo, 'apps/web'), env: { ...env, PORT: '3010', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3012' }, stdout: 'ignore', stderr: 'ignore' });
+const site = Bun.spawn(['node', `${arm === 'both' ? '.output-pr' : arm === 'hide' ? '.output-main' : `.output-${arm}`}/server/index.mjs`], { cwd: join(repo, 'apps/web'), env: { ...env, PORT: '3010', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3012' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3010/login'); if (!r.ok) throw new Error('x'); });
 
 const text = `(document.body?.innerText ?? '') + ' ' + [...document.querySelectorAll('input')].map((x) => x.checkVisibility({ visibilityProperty: true }) ? x.value : '').join(' ')`;
 const HIDE = `addEventListener('pagehide', () => { document.documentElement.style.visibility = 'hidden'; });
 addEventListener('pageshow', (e) => { if (!e.persisted) return; fetch('${api}/trpc/auth.getCurrentUser', { credentials: 'include' }).then(async (r) => { const u = r.ok ? (await r.json()).result.data.user : null; if (u) document.documentElement.style.visibility = ''; else location.replace('/login'); }).catch(() => location.reload()); });`;
+const AGAIN = `addEventListener('pagehide', (e) => { if (e.persisted) document.documentElement.style.visibility = 'hidden'; }); addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });`;
 const WATCH = `{ window.shown = []; addEventListener('pageshow', (e) => { if (e.persisted) { window.restored = true; window.shown = []; } });
-(function r() { const t = location.pathname + ' ' + ${text}; if (t !== window.shown.at(-1)) window.shown.push(t); requestAnimationFrame(r); })(); ${arm === 'hide' ? HIDE : ''} 0 }`;
+(function r() { const t = location.pathname + ' ' + ${text}; if (t !== window.shown.at(-1)) window.shown.push(t); requestAnimationFrame(r); })(); ${arm === 'hide' ? HIDE : arm === 'both' ? AGAIN : ''} 0 }`;
 const today = new Date().toISOString().slice(0, 10);
 type User = { email: string; password: string; name: string };
 const native = async (proc: string, body: object, token = '') => { const r = await fetch(`http://localhost:3012/trpc/${proc}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-client': 'native', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(`${proc} ${r.status} ${await r.text()}`); return (await r.json()).result.data; };
@@ -86,7 +87,7 @@ if (part === 'ends' || part === 'nobf') {
   });
 }
 if (part === 'early') {
-  for (const d of [300, 1200]) for (const [name, end] of [['다른 기기', async (u: User) => { const { accessToken } = await native('auth.login', u); await native('auth.logoutAll', {}, accessToken); }], ['다른 탭', async () => { const o = await chrome.openPage(); await o.open(`${web}/login`); await call(o, 'auth.logout', {}); }]] as const) for (const path of ['/today', '/settings']) for (let k = 0; k < 2; k++) await attempt(`답 ${d}ms 전에 떠남, ${name}, ${path} ${k}`, async () => {
+  for (const d of [300]) for (const [name, end] of [['다른 기기', async (u: User) => { const { accessToken } = await native('auth.login', u); await native('auth.logoutAll', {}, accessToken); }], ['다른 탭', async () => { const o = await chrome.openPage(); await o.open(`${web}/login`); await call(o, 'auth.logout', {}); }]] as const) for (const path of ['/today', '/settings']) for (let k = 0; k < 2; k++) await attempt(`답 ${d}ms 전에 떠남, ${name}, ${path} ${k}`, async () => {
     delay = 0; const u = await newUser(page); await page.open('about:blank'); delay = d; await page.open(`${web}${path}`); await page.evaluate(WATCH);
     await waitFor(async () => { if (!(await page.evaluate(`Object.keys(document).some((k) => k.startsWith('__react')) || !!window.__TSR_ROUTER__`))) throw new Error('아직'); }); await Bun.sleep(d * 0.6);
     const before = String(await page.evaluate(text)).replace(/\s+/g, ' ').slice(0, 40); await page.open('about:blank'); await Bun.sleep(d * 3); delay = 0; await end(u); await Bun.sleep(300); await go(page, -1); return `떠날 때 "${before}" → ${await watch(page, u)}`;
