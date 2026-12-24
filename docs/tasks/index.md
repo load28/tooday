@@ -373,3 +373,4 @@
 | T350 | [세션을 모두 끝내는 요청은 폐기를 다시 하고, 실패해도 SSE를 닫는다](T350-retry-ending-all-sessions.md) | 중간 | ✅ 완료 |
 | T351 | [의존 규칙을 막을 예와 막지 않을 예로 지킨다](T351-pin-dependency-rules.md) | 중간 | ✅ 완료 |
 | T352 | [누름 효과에 필요한 애니메이션 코드만 싣는다](T352-press-effect-motion-features.md) | 낮음 | ✅ 완료 |
+| T356 | [업무 저장소의 테스트를 부르는 기능에 따라 나눈다](T356-split-task-store-tests.md) | 중간 | ✅ 완료 |
