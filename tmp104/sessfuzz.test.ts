@@ -7,7 +7,7 @@ type Tok = { r: string; m: string; at: number; exp: number; sup?: number };
 function rng(a: number) { return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 it('무작위: Redis와 모형', async () => {
   const redis = await testRedis(); await redis.send('FLUSHDB', []); const o = { idleTtlMs: IDLE, absoluteTtlMs: ABS, reuseGraceMs: GRACE };
-  const c = { runs: 0, ops: 0, edge: 0, rotate: 0, find: 0, reuse: 0, live: 0, idleLive: 0, set: 0, ttl: 0, list: 0, revokeLeft: 0, resumed: 0 }; const ex: string[] = [];
+  const c = { runs: 0, old: 0, oldBad: 0, ops: 0, edge: 0, rotate: 0, find: 0, reuse: 0, live: 0, idleLive: 0, set: 0, ttl: 0, list: 0, revokeLeft: 0, resumed: 0 }; const ex: string[] = [];
   async function one(seed: number) {
     const r = rng(seed); const u = `u${seed}`; const real = new RedisRefreshTokenStore({ redis, ...o }), model = new InMemoryRefreshTokenStore(o);
     const sessions: { id: string; born: number; toks: Tok[]; dead?: boolean }[] = [];
@@ -21,6 +21,7 @@ it('무작위: Redis와 모형', async () => {
       const now = Date.now(); const near = (v: number) => Math.abs(now - v) < EDGE;
       if (s.toks.some((y) => near(y.exp) || (y.sup !== undefined && near(y.sup + GRACE))) || near(s.born + ABS)) { c.edge++; continue; }
       if (x > 0.93) { if (now >= t.exp) continue; await real.revoke(t.r); await model.revoke(t.m); { s.dead = true; if (await redis.exists(`session:${s.id}`)) { c.revokeLeft++; ex.push(`${seed} 폐기 뒤 세션이 남음`); } } continue; }
+      if (now >= t.exp && t !== last) { const live = await redis.exists(`session:${s.id}`); let n = 0; const got = await real.rotate(t.r, { refreshKey: key, onReuseDetected: () => { n++; } }); c.old++; if (got || n || live !== await redis.exists(`session:${s.id}`)) { c.oldBad++; ex.push(`${seed}:${i} 끝난 옛 토큰이 무언가 바꿈`); } continue; }
       if (Boolean(await real.findRenewableUserId(t.r, key)) !== Boolean(await model.findRenewableUserId(t.m, key)) && now < t.exp) { c.find++; ex.push(`${seed}:${i} find`); }
       let ra = 0, rb = 0; const a = await real.rotate(t.r, { refreshKey: key, onReuseDetected: () => { ra++; } }), b = await model.rotate(t.m, { refreshKey: key, onReuseDetected: () => { rb++; } });
       const gone = now >= t.exp;
@@ -35,6 +36,6 @@ it('무작위: Redis와 모형', async () => {
     }
     c.runs++;
   }
-  const until = performance.now() + 45_000; let seed = 0; await Promise.all(Array.from({ length: 150 }, async () => { while (performance.now() < until) await one(seed++); }));
+  const until = performance.now() + 40_000; let seed = Number(process.env.FROM ?? 0); await Promise.all(Array.from({ length: 150 }, async () => { while (performance.now() < until) await one(seed++); }));
   console.log(`## ${JSON.stringify(c)}`); for (const e of ex.slice(0, 8)) console.log(`## ${e}`);
 }, 80_000);
