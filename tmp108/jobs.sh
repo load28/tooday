@@ -32,3 +32,23 @@ case ${1:-} in
 pool) ap $2; (cd apps/bff && exec env NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_ALLOWED_ORIGINS=http://localhost:3000 BFF_RATE_LIMIT_SIGNUP_IP=100000 BFF_RATE_LIMIT_TRPC_ANON=100000 BFF_RATE_LIMIT_TRPC_USER=100000 bun src/index.ts > /tmp/b.log 2>&1) & for i in $(seq 60); do curl -sf localhost:3002/ready > /dev/null && break; sleep 0.5; done; timeout 120 bun --no-install tmp108/pool.ts $2 $3; grep -o '"message":"[a-z_]*"' /tmp/b.log | sort | uniq -c | sed 's/^/## /' ;;
 scripts) ap $2; NO_COLOR=1 timeout 300 bun test $3 2>&1 | grep -E "\(fail\)|error:|^ *[0-9]+ (pass|fail)|Expected|Received" | head -40 ;;
 esac
+case ${1:-} in
+trace) ap $2; cp tmp108/fuzz.test.ts apps/web/src/entities/task/tmp108.test.ts; (cd apps/web; [ $4 -gt 2 ] && export VARY=1; [ $(($4%2)) = 0 ] && export INIT=1; STEPS=25 MID=1 TRACE=$3 OUT=/tmp/o timeout 200 bunx --no-install vitest run src/entities/task/tmp108.test.ts > /tmp/l 2>&1); python3 - <<'Q'
+import re
+L=open('/tmp/o').read().split('\n')
+for i,l in enumerate(L):
+    if l.startswith('== '): print('##',l)
+hits=[i for i,l in enumerate(L) if '들은 것보다' in l or '빠졌다고' in l]
+seen=set()
+for h in hits:
+    m=re.search(r' (t\d+) ',L[h]); t=m.group(1)
+    seed=[l for l in L[:h] if l.startswith('== ')][-1]
+    if (seed,t) in seen: continue
+    seen.add((seed,t)); start=max(i for i in range(h) if L[i].startswith('== '))
+    print('###',seed,t)
+    for l in L[max(start,h-60):h+3]:
+        if t in l or 'PRUNE' in l or 'OPEN' in l or 'CLOSE' in l:
+            s=re.sub(r'\{"id":"(?!%s")t\d+"[^}]*\},?'%t,'',l); s=re.sub(r'"projects":\[[^\]]*\],?','',s); print('  ',s[:420])
+Q
+;;
+esac
