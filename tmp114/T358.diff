@@ -1,3 +1,103 @@
+diff --git a/apps/web/src/app/day-change.test.tsx b/apps/web/src/app/day-change.test.tsx
+new file mode 100644
+index 0000000..04650d5
+--- /dev/null
++++ b/apps/web/src/app/day-change.test.tsx
+@@ -0,0 +1,94 @@
++// @vitest-environment jsdom
++import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { TRPC_ENDPOINT, type User } from '@tooday/shared';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { getRouter } from '@/router';
++import { getDictionary, resolveLocale } from '@/shared/i18n';
++
++vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++const t = getDictionary(resolveLocale(undefined));
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const todayIs = (label: string) => screen.findByText(t.today.hero.today({ date: label }));
++const cleanups: (() => Promise<unknown>)[] = [];
++
++afterEach(async () => {
++  cleanup();
++  for (const clean of cleanups.splice(0)) await clean();
++  vi.unstubAllGlobals();
++  vi.useRealTimers();
++});
++
++async function open(path: string) {
++  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 16, 23) });
++  const asked: { procedure: string; input: Record<string, unknown> }[] = [];
++  const answers: Record<string, object> = {
++    'auth.getCurrentUser': { user: USER },
++    'task.snapshot': { tasks: [], projects: [], cursor: 1 },
++    'task.changes': { tasks: [], projects: [], cursor: 1, hasMore: false },
++  };
++  let online = true;
++  vi.stubGlobal(
++    'fetch',
++    vi.fn(async (input: RequestInfo | URL) => {
++      const url = new URL(String(input));
++      const procedure = url.pathname.replace(`${TRPC_ENDPOINT}/`, '');
++      asked.push({ procedure, input: JSON.parse(url.searchParams.get('input') ?? '{}') });
++      const data = answers[procedure];
++      if (!online || !data) throw new TypeError('Failed to fetch');
++      return Response.json({ result: { data } });
++    }),
++  );
++  vi.stubGlobal(
++    'EventSource',
++    class extends EventTarget {
++      close() {}
++    },
++  );
++  const router = getRouter();
++  const { auth, taskCacheSession } = router.options.context;
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
++  render(<RouterProvider router={router} />, { container: document });
++  return {
++    asked: (procedure: string) => asked.filter((request) => request.procedure === procedure).map(({ input }) => input),
++    setOnline(next: boolean) {
++      online = next;
++    },
++    async returnOn(day: number) {
++      vi.setSystemTime(new Date(2026, 8, day, 8));
++      await act(async () => {
++        document.dispatchEvent(new Event('visibilitychange'));
++        await new Promise((resolve) => setTimeout(resolve, 20));
++      });
++    },
++  };
++}
++
++describe('열어 둔 사이 날짜가 바뀌면 (T358)', () => {
++  it('오늘 화면은 새 날을 받을 때까지 보던 화면을 두고, 받으면 새 날의 오늘로 바뀐다', async () => {
++    const { returnOn, setOnline } = await open('/today');
++    await todayIs('9월 16일 수요일');
++    fireEvent.click(await screen.findByRole('radio', { name: '9월 18일 금요일' }));
++    await waitFor(() => expect(screen.queryByText(t.today.hero.today({ date: '9월 16일 수요일' }))).toBeNull());
++
++    setOnline(false);
++    await returnOn(17);
++    expect(screen.getByRole('radio', { name: '9월 18일 금요일', checked: true })).toBeTruthy();
++    expect(screen.queryByRole('radio', { name: '9월 21일 월요일' })).toBeNull();
++
++    setOnline(true);
++    await returnOn(17);
++    await todayIs('9월 17일 목요일');
++    expect(screen.getByRole('radio', { name: '9월 21일 월요일' })).toBeTruthy();
++  });
++
++  it('인사이트는 새 날을 기준으로 다시 묻는다', async () => {
++    const { returnOn, asked } = await open('/insights');
++    await waitFor(() => expect(asked('task.insights')).toMatchObject([{ today: '2026-09-16' }]));
++    await returnOn(17);
++    await waitFor(() => expect(asked('task.insights').at(-1)).toMatchObject({ today: '2026-09-17' }));
++  });
++});
 diff --git a/apps/web/src/app/task-screens-lost-answer.test.tsx b/apps/web/src/app/task-screens-lost-answer.test.tsx
 index 64ef384..60721af 100644
 --- a/apps/web/src/app/task-screens-lost-answer.test.tsx
