@@ -176,7 +176,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(signals).toBe(1);
   });
 
-  it('닫으면 기다리던 신호를 보내지 않는다', async () => {
+  it('닫으면 구독 연결이 닫힐 때까지 기다리고, 기다리던 신호를 보내지 않는다', async () => {
     const { broker, subscriber } = fakeBroker();
     await broker.start();
     let signals = 0;
@@ -189,6 +189,7 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     subscriber.reconnect();
     await resubscribed(broker);
     await broker.close();
+    expect(subscriber.connected).toBe(false);
     jest.advanceTimersByTime(60_000);
     expect(signals).toBe(0);
   });
@@ -219,6 +220,24 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(signals).toBe(1);
     await elapse(60_000);
     expect(signals).toBe(1);
+  });
+
+  it('첫 SUBSCRIBE의 답이 늦어 구독이 아직 풀린 상태여도 그 사이 온 메시지는 전달한다 (T272)', async () => {
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    subscriber.subscribeResponds = false;
+    const { broker } = fakeBroker({ subscriber });
+    const revoked: string[] = [];
+    broker.onSessionsRevoked((userId) => revoked.push(userId));
+    const starting = broker.start();
+    await elapse(5_000);
+    await starting;
+
+    subscriber.allowSubscribe();
+    await settle();
+    expect(broker.isSubscribed).toBe(false);
+    subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u1', origin: 'instance-b' }), 'sync');
+    expect(revoked).toEqual(['u1']);
   });
 
   it('첫 구독이 걸리기 전에 붙은 구독자도 구독이 걸리면 신호를 1회 받는다 (T272)', async () => {
