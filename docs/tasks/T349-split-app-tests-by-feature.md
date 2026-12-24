@@ -32,7 +32,7 @@ T280은 앱을 조립하는 코드가 한 벌 더 생긴다며 가입 테스트�
 - 맨 위 묶음 "계정 보호 (T051 D)"와 "task — 메인(오늘) 화면 데이터"는 벗겼다. 뒤의 것은 `task.test.ts`에만 남는다. 나머지 묶음은 이름이 그대로다. 앞의 것과 함께 그 위의 가름 주석 한 줄도 없어진다.
 - "재사용 탐지가 세션을 죽이면 그 세션의 액세스도 즉시 무효화된다"는 로그아웃 묶음에 있었지만 갱신을 보므로 `auth-refresh.test.ts`의 `auth.refresh` 묶음으로 옮겼다.
 - fixture가 내보내는 것은 모두 두 파일 이상이 쓴다. 한 파일만 쓰는 도우미는 그 파일에 둔다.
-- `request-input.test.ts`는 업무와 가입, 로그인의 입력을 함께 보므로 `task-`로 시작하지 않는다.
+- `request-input.test.ts`는 저장할 수 있는 글자를 업무와 가입, 로그인에서 함께 보므로 `task-`로 시작하지 않는다. 이 파일의 입력 상한은 업무의 것이다. 가입과 로그인의 입력 상한은 전처럼 `auth-abuse.test.ts`에 있다.
 - 이름은 T336의 `server-cache.fixture.ts`를 따랐다. `testing.ts`는 앱을 조립하는 도구이고, fixture는 이 테스트들의 견본과 요청이다.
 
 ### 설계와 다른 것
@@ -63,7 +63,14 @@ CI의 임시 커밋으로 쟀고 되돌렸다([실행](https://github.com/load28
 
 - `git blame`이 옮긴 줄에서 끊긴다. `git blame -C`로 옮기기 전의 커밋을 찾는다.
 - 옛 `app.test.ts`를 고치는 다른 브랜치와 부딪친다.
-- 비밀번호 변경을 보는 파일이 둘이다. `account-protection.test.ts`는 요청의 결과를, `change-password.test.ts`는 도중에 실패하거나 다른 요청과 겹칠 때를 본다.
+- 비밀번호 변경은 한 파일에 모이지 않는다. `apps/bff/src/` 바로 아래에서 볼 곳은 다음과 같다. 다른 것을 보려고 비밀번호를 바꾸기만 하는 파일은 적지 않았다.
+  - `account-protection.test.ts`: 요청의 답, 옛 세션과 새 세션, 재확인 한도
+  - `account-audit.test.ts`: 보안 로그와 감사 기록
+  - `password-policy.test.ts`: 새 비밀번호의 정책
+  - `change-password.test.ts`: 도중에 실패하거나 다른 요청과 겹칠 때
+  - `session-end-order.test.ts`: 옛 세션을 끝내고, SSE를 닫고, 새 세션을 주는 순서
+  - `session-end-outage.test.ts`: 세션 저장소가 멈췄을 때
+  - `multi-instance.test.ts`: 같은 인스턴스와 다른 인스턴스의 SSE를 끊는 것
 - `bearer`와 `authHeader`는 같은 일을 하지만 하나로 합치면 테스트의 본문이 바뀌어 그대로 두었다.
 - 사용자에게 보이는 이득은 없다.
 
@@ -93,3 +100,4 @@ CI의 임시 커밋으로 쟀고 되돌렸다([실행](https://github.com/load28
 ## 작업 로그
 
 - 2026-12-25: 테스트를 열 파일로 나누고 함께 쓰는 것을 fixture 둘로 옮겼다. CI의 임시 커밋으로 옛 파일과 새 파일의 본문, 이름, 수를 견주고 순서를 섞어 돌린 뒤 되돌렸다.
+- 2026-12-25: main(T350)을 받았다. [리뷰](https://github.com/load28/tooday/pull/367#issuecomment-8043465824)를 받아 비밀번호 변경을 보는 파일과 가입, 로그인의 입력 상한이 있는 곳을 바로 적었다.
