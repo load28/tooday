@@ -341,3 +341,4 @@
 | T318 | [실패한 화면은 다시 열 때만 새로 읽는다](T318-ask-once-for-failed-screen.md) | 높음 | ✅ 완료 |
 | T319 | [세션은 마지막 토큰과 함께 끝나고 지난 토큰을 붙잡지 않는다](T319-session-ends-with-last-token.md) | 중간 | ✅ 완료 |
 | T320 | [동기화 브로커를 하는 일에 따라 나눈다](T320-split-sync-broker.md) | 중간 | ✅ 완료 |
+| T324 | [업무 저장소 포트에는 제품이 부르는 것만 둔다](T324-task-store-port-only-what-is-called.md) | 중간 | ✅ 완료 |
