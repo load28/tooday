@@ -515,6 +515,35 @@ const migration0020DropTasksProjectIdFkey: Migration = {
   },
 };
 
+const migration0021TasksProjectCountIndex: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_project_id_status_deleted_at`.execute(db);
+    await sql`
+      create index concurrently tasks_user_id_project_id_status_deleted_at
+      on tasks (user_id, project_id, status, deleted_at)
+    `.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_project_id_status_deleted_at`.execute(db);
+  },
+};
+
+const migration0022DropTasksProjectStatusIndex: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_project_id_status`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_project_id_status`.execute(db);
+    await sql`create index concurrently tasks_user_id_project_id_status on tasks (user_id, project_id, status)`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -537,6 +566,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0018_tasks_own_project': migration0018TasksOwnProject,
   '0019_validate_tasks_own_project': migration0019ValidateTasksOwnProject,
   '0020_drop_tasks_project_id_fkey': migration0020DropTasksProjectIdFkey,
+  '0021_tasks_project_count_index': migration0021TasksProjectCountIndex,
+  '0022_drop_tasks_project_status_index': migration0022DropTasksProjectStatusIndex,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

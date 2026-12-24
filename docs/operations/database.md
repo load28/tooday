@@ -192,7 +192,7 @@ select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_event
 답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다.
 
 - 프로젝트 행을 지우면 그것을 가리키던 업무는 `project_id`만 빈다. `user_id`는 그대로다.
-- 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status` 인덱스를 앞에서부터 쓴다.
+- 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status_deleted_at` 인덱스를 앞에서부터 쓴다.
   전의 것은 `project_id`만으로 찾아서, 계정을 지우면 프로젝트마다 그 인덱스를 처음부터 끝까지 훑었다.
 
 ### 마이그레이션이 `0018`~`0020`에서 멈췄을 때 (T338)
