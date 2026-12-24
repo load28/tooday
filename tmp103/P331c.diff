@@ -1,0 +1,438 @@
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+new file mode 100644
+index 0000000..a15f62f
+--- /dev/null
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -0,0 +1,220 @@
++// @vitest-environment jsdom
++import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import type { Project, Task, TaskScope, User } from '@tooday/shared';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { createAuthServerCache } from '@/entities/auth/server-cache';
++import { createTaskCacheSession } from '@/entities/task/cache-session';
++import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
++import { matchesScope } from '@/entities/task/scope';
++import { routeTree } from '@/routeTree.gen';
++import { getDictionary, resolveLocale } from '@/shared/i18n';
++
++vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++const t = getDictionary(resolveLocale(undefined));
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const PROJECT: Project = { ...project, id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c' };
++const TASK: Task = { ...task, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', projectId: PROJECT.id };
++const OTHER: Task = { ...TASK, id: '9a1b2c3d-4e5f-4a7b-8c1d-2e3f4a5b6c7d', title: '다른 업무' };
++
++type Gate = ReturnType<typeof Promise.withResolvers<void>>;
++const cleanups: (() => Promise<unknown>)[] = [];
++let notFoundSeen: boolean;
++let watcher: MutationObserver;
++
++const findDeleteButton = () => screen.findByRole('button', { name: new RegExp(t.taskDetail.delete) });
++const isDeleting = async () => (await findDeleteButton()).hasAttribute('data-loading');
++const pressDelete = async () => fireEvent.click(await findDeleteButton());
++const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
++
++function createServer() {
++  const answers: Gate[] = [];
++  const held = new Map<TaskScope['kind'], Gate>();
++  let removed = false;
++  const { transport } = createOnlineOnlyTransport();
++  transport.snapshot = async (scope) => {
++    await held.get(scope.kind)?.promise;
++    const alive = removed ? [OTHER] : [TASK, OTHER];
++    return { tasks: alive.filter((row) => matchesScope(row, scope)), projects: [PROJECT], cursor: removed ? 2 : 1 };
++  };
++  transport.changes = async () => ({
++    tasks: removed ? [{ ...TASK, version: 2, syncSeq: 2, deleted: true }] : [],
++    projects: [],
++    cursor: removed ? 2 : 1,
++    hasMore: false,
++  });
++  transport.remove = async (id) => {
++    const answer = Promise.withResolvers<void>();
++    answers.push(answer);
++    await answer.promise;
++    return { id };
++  };
++  return {
++    transport,
++    answers,
++    hold(kind: TaskScope['kind']) {
++      const gate = Promise.withResolvers<void>();
++      held.set(kind, gate);
++      return gate.resolve;
++    },
++    removeRow: () => {
++      removed = true;
++    },
++  };
++}
++
++async function openDetail() {
++  const server = createServer();
++  const unused = () => Promise.reject(new Error('쓰지 않는 요청'));
++  const taskCacheSession = createTaskCacheSession(() => server.transport, false);
++  const auth = createAuthServerCache({
++    getCurrentUser: async () => ({ user: USER }),
++    login: unused,
++    signup: unused,
++    logout: unused,
++    changePassword: unused,
++    logoutAll: unused,
++    deleteAccount: unused,
++    clearUserData: () => taskCacheSession.clear(),
++    accountChanged: () => {},
++  });
++  const router = createRouter({
++    routeTree,
++    history: createMemoryHistory({ initialEntries: [`/projects/${PROJECT.id}`, `/tasks/${TASK.id}`], initialIndex: 1 }),
++    context: { taskCacheSession, auth, endSession: () => auth.clear() },
++  });
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  render(<RouterProvider router={router} />, { container: document });
++  await findDeleteButton();
++  return {
++    ...server,
++    router,
++    path: () => router.state.location.pathname,
++    answerDelete: async () => {
++      await act(async () => server.answers[0]?.resolve());
++      await waitFor(() => expect(taskCacheSession.get(USER.id).tasks.has(TASK.id)).toBe(false));
++      await settle();
++    },
++    rowGone: () =>
++      act(async () => {
++        server.removeRow();
++        await taskCacheSession.get(USER.id).pull();
++      }),
++  };
++}
++
++beforeEach(() => {
++  notFoundSeen = false;
++  watcher = new MutationObserver(() => {
++    notFoundSeen ||= document.body?.textContent?.includes(t.taskDetail.notFound) ?? false;
++  });
++  watcher.observe(document, { childList: true, subtree: true, characterData: true });
++});
++
++afterEach(async () => {
++  watcher.disconnect();
++  cleanup();
++  for (const clean of cleanups.splice(0)) await clean();
++});
++
++describe('상세에서 업무 지우기 (T315)', () => {
++  it.each([
++    { name: '답이 먼저 오면', goneFirst: false },
++    { name: '지워진 것이 동기화로 먼저 오면', goneFirst: true },
++  ])('$name: 찾을 수 없다는 화면을 거치지 않고 오늘로 간다', async ({ goneFirst }) => {
++    const { answers, answerDelete, rowGone, hold, path } = await openDetail();
++    const openToday = hold('range');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    if (goneFirst) await rowGone();
++    await settle();
++    expect(await isDeleting()).toBe(true);
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++
++    await answerDelete();
++    expect(await isDeleting()).toBe(true);
++
++    openToday();
++    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
++    expect(path()).toBe('/today');
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('실패하면 쓰던 제목과 함께 그대로 남아 오류를 보이고, 다시 누르면 오늘로 간다', async () => {
++    const { answers, path } = await openDetail();
++    fireEvent.change(screen.getByLabelText(t.taskDetail.title), { target: { value: '쓰던 제목' } });
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await act(async () => answers[0]?.reject(new Error('서버 오류')));
++    expect(await screen.findByText(t.common.error.unexpected)).toBeTruthy();
++    expect(screen.getByLabelText<HTMLInputElement>(t.taskDetail.title).value).toBe('쓰던 제목');
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(2));
++    await act(async () => answers[1]?.resolve());
++    await waitFor(() => expect(path()).toBe('/today'));
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('다른 기기가 지우면 찾을 수 없다고 보이고 옮기지 않는다', async () => {
++    const { rowGone, path } = await openDetail();
++    await rowGone();
++    expect(await screen.findByText(t.taskDetail.notFound)).toBeTruthy();
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++  });
++
++  it.each([
++    { name: '실패하기 전에', goneFirst: true },
++    { name: '실패한 뒤에', goneFirst: false },
++  ])('지우기가 $name 다른 기기가 지웠으면 찾을 수 없다고 보이고 옮기지 않는다', async ({ goneFirst }) => {
++    const { answers, rowGone, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    if (goneFirst) await rowGone();
++    await act(async () => answers[0]?.reject(new Error('답을 잃음')));
++    if (!goneFirst) await rowGone();
++    expect(await screen.findByText(t.taskDetail.notFound)).toBeTruthy();
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++  });
++
++  it('답을 기다리다 뒤로 가면 돌아간 화면에 머문다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => router.history.back());
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    await answerDelete();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++    expect(screen.queryByText(TASK.title)).toBeNull();
++  });
++
++  it('뒤로 간 화면을 여는 사이에 답이 와도 그 화면으로 간다', async () => {
++    const { answers, answerDelete, router, hold, path } = await openDetail();
++    const openProject = hold('project');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => router.history.back());
++    await settle();
++    await answerDelete();
++    openProject();
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await act(() => router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } }));
++    expect(await screen.findByDisplayValue(OTHER.title)).toBeTruthy();
++    expect(await isDeleting()).toBe(false);
++    await answerDelete();
++    expect(path()).toBe(`/tasks/${OTHER.id}`);
++    expect(screen.getByDisplayValue(OTHER.title)).toBeTruthy();
++    expect(await isDeleting()).toBe(false);
++  });
++});
+diff --git a/apps/web/src/app/task-screens-offline.test.tsx b/apps/web/src/app/task-screens-offline.test.tsx
+index dd8151d..f29e8f3 100644
+--- a/apps/web/src/app/task-screens-offline.test.tsx
++++ b/apps/web/src/app/task-screens-offline.test.tsx
+@@ -17,7 +17,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+   useNavigate: () => vi.fn(),
+-  useRouter: () => ({ history: { back: vi.fn() } }),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' }, resolvedLocation: { pathname: '/' } } }),
+ }));
+ 
+ const t = getDictionary('ko');
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index 4e7f914..b9b7f1e 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -28,22 +28,50 @@ type TaskDetailScreenProps = {
+ 
+ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+   const taskQueries = useTaskServerQueries();
++  const navigate = useNavigate();
++  const router = useRouter();
+   const t = useT();
++  const deleteTask = useTaskAction('deleteTask');
++  const [deleting, setDeleting] = useState<Task>();
+   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
+   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
+-  const task = tasks[0];
++  const task = tasks[0] ?? (deleteTask.isError ? undefined : deleting);
+   if (!task)
+     return (
+       <Screen>
+         <Text>{t.taskDetail.notFound}</Text>
+       </Screen>
+     );
+-  return <TaskEditor key={task.id} task={task} projects={projects} />;
++  const onDelete = () => {
++    const pathname = router.state.resolvedLocation?.pathname;
++    const goToTodayUnlessLeft = () => {
++      if (router.state.location.pathname === pathname) void navigate({ to: '/today', replace: true });
++    };
++    setDeleting(task);
++    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
++  };
++  return (
++    <TaskEditor
++      key={task.id}
++      task={task}
++      projects={projects}
++      isDeleting={deleteTask.isPending || deleteTask.isSuccess}
++      deleteFailed={deleteTask.isError}
++      onDelete={onDelete}
++    />
++  );
+ }
+ 
+-function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
++type TaskEditorProps = {
++  task: Task;
++  projects: Project[];
++  isDeleting: boolean;
++  deleteFailed: boolean;
++  onDelete: () => void;
++};
++
++function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: TaskEditorProps) {
+   const taskId = task.id;
+-  const navigate = useNavigate();
+   const router = useRouter();
+   const t = useT();
+   const locale = useLocale();
+@@ -63,8 +91,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+   const setTaskStatus = useTaskAction('setTaskStatus');
+   const moveTaskToProject = useTaskAction('moveTaskToProject');
+   const rescheduleTask = useTaskAction('rescheduleTask');
+-  const deleteTask = useTaskAction('deleteTask');
+-  const failed = [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask, deleteTask].some((action) => action.isError);
++  const failed = deleteFailed || [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask].some((action) => action.isError);
+ 
+   const commitTitle = () => {
+     if (titleDraft === null) return;
+@@ -132,13 +159,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+         </MetaList>
+ 
+         <Stack gap="md">
+-          <Button
+-            tone="dangerSoft"
+-            size="lg"
+-            fullWidth
+-            loading={deleteTask.isPending}
+-            onClick={() => deleteTask.mutate({ taskId }, { onSuccess: () => navigate({ to: '/today' }) })}
+-          >
++          <Button tone="dangerSoft" size="lg" fullWidth loading={isDeleting} onClick={onDelete}>
+             <Trash2 size={16} />
+             {t.taskDetail.delete}
+           </Button>
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index e4eb4d8..ef9885e 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -21,6 +21,9 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태
+ 흐름은 **화면의 `mutate` → DB 명령 → 서버 요청과 DB 반영 → live query 갱신**이며, 같은 실행의
+ 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
+ `mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
++이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
++그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315). 떠난 화면은 다음 화면이 열릴 때까지
++마운트돼 있으므로, 이동하는 콜백은 누른 뒤에 주소가 바뀌었으면 옮기지 않는다.
+ Store의 값 변경 자체를 자동 저장으로 해석하지 않는다. 명시적인 액션 호출이 저장을 시작한다.
+ 서버 결과를 Store나 mutation 결과의 별도 원본으로 보관하지 않는다.
+ 
+diff --git a/docs/tasks/T315-back-to-today-after-delete.md b/docs/tasks/T315-back-to-today-after-delete.md
+new file mode 100644
+index 0000000..0e04621
+--- /dev/null
++++ b/docs/tasks/T315-back-to-today-after-delete.md
+@@ -0,0 +1,86 @@
++# T315 — 업무를 지우면 오늘로 돌아간다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++상세 화면은 지우기가 성공하면 오늘 화면으로 가게 되어 있다(`apps/web/src/features/tasks/task-detail-screen.tsx`의 `deleteTask.mutate`). **그런데 main은 보통 삭제에서도 옮기지 않고 "태스크를 찾을 수 없어요"에 멈춘다.** 실제 Chrome에서 여섯 번 모두 그랬다.
++
++이동은 `mutate(input, { onSuccess })`의 콜백에 있다. 이 콜백은 mutation을 쥔 컴포넌트가 끝나기 전에 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)). 삭제를 쥔 `TaskEditor`는 업무 행이 있을 때만 그려지는데, 행은 삭제 명령이 끝나기 전에 빠진다(`commands.ts`의 `deleteTask`가 `confirmRemoval`을 기다린다). 지워진 것이 동기화로 먼저 오면 답보다도 일찍 빠진다.
++
++## 작업 내용
++
++목적 하나: 코드에 이미 적힌 이동이 불리게 한다.
++
++1. **삭제를 행이 없어도 남는 `TaskDetailScreen`이 쥔다.** `TaskEditor`는 `isDeleting`, `deleteFailed`, `onDelete`만 받는다.
++2. **지우기를 누른 업무를 기억해, 행이 빠져도 실패가 아닌 동안은 상세를 그대로 그린다.** 성공한 뒤 오늘 화면이 열릴 때까지 버튼은 도는 중이라 두 번 지우지 않는다. 실패했는데 행도 없으면 전처럼 "찾을 수 없어요"다.
++3. **누른 뒤에 주소가 바뀌었으면 옮기지 않는다.** TanStack Router는 다음 화면의 loader가 끝날 때까지 앞 화면을 마운트해 둔다. 그 사이에 삭제의 답이 오면 이동이 불려, 뒤로 간 사용자를 오늘 화면으로 끌고 간다. 견주는 값은 `router.state.location`이다. [문서](https://tanstack.com/router/latest/docs/framework/react/api/router/RouterStateType)는 이것을 아직 열리지 않았을 수도 있는 가장 새로운 주소로, `resolvedLocation`을 다 열린 주소로 정한다.
++4. `web-cache-policy.md`에 두 규칙을 적는다. 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥐고, 이동하는 콜백은 누른 뒤에 주소가 바뀌었으면 옮기지 않는다.
++
++`mutate`의 다른 `onSuccess` 다섯(설정의 로그아웃, 비밀번호 변경, 모든 기기에서 로그아웃, 계정 삭제와 상세의 제목)은 업무 행이 사라지는 명령이 아니라 그대로 둔다.
++
++### 설계에서 바꾼 것
++
++- **시안에는 3번이 없었다.** 뒤로 간 화면을 여는 사이에 답이 오면 시안은 오늘 화면으로 갔다. main은 이동이 아예 불리지 않아 돌아간 화면에 머물렀으므로, 시안대로면 새로 생기는 손실이다. 실제 Chrome에서 두 번 모두 재현했다.
++- **테스트는 라우터를 흉내 내지 않고 실제 라우트를 쓴다.** 떠나는 순서와, 다른 업무의 상세로 옮길 때 화면을 새로 만드는 것(`tasks/$taskId/route.tsx`의 `key`)은 흉내로는 보이지 않는다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 이동을 명령이나 캐시에서 부르기 | entities가 화면의 이동을 알게 된다 |
++| 답을 기다리지 않고 바로 오늘로 옮기기 | 실패를 보일 화면이 없다 |
++| "다 열린 주소"(`resolvedLocation`)로 견주기 | 여는 사이에는 아직 앞 화면의 주소라 떠난 것을 모른다 |
++
++## 잰 것
++
++실제 Chrome, 실제 웹과 BFF다. BFF 앞의 프록시가 삭제의 답을 붙잡았다. main과 이 태스크는 웹과 API의 호스트가 같을 때와 다를 때를 모두 쟀고 결과가 같았다. 시안은 같을 때만 쟀다([실행](https://github.com/load28/tooday/actions/runs/51483250983)).
++
++| 순서 | main | 시안 | 이 태스크 |
++| --- | --- | --- | --- |
++| 보통 삭제 | "찾을 수 없어요"에 멈춤 | 오늘 | 오늘 |
++| 답이 1.5초, 4.6초 늦음(동기화가 먼저 옴) | 답 전부터 "찾을 수 없어요" | 버튼이 돌다가 오늘 | 버튼이 돌다가 오늘 |
++| 뒤로 간 화면이 다 열린 뒤 답 | 돌아간 화면 | 돌아간 화면 | 돌아간 화면 |
++| 뒤로 간 화면을 여는 사이 답 | 돌아간 화면 | **오늘로 끌려감** | 돌아간 화면 |
++| 503으로 실패한 뒤 다른 기기가 지움 | 오류, 그 뒤 "찾을 수 없어요" | 같음 | 같음 |
++| 누르지 않고 다른 기기가 지움 | "찾을 수 없어요" | 같음 | 같음 |
++
++보통 삭제는 호스트마다 세 번, 나머지는 두 번씩이다. 이 태스크에서 삭제가 성공한 순서는 모두 "찾을 수 없어요"를 거치지 않았다.
++
++- 새 테스트 9개는 main에서 넷, 시안에서 하나가 실패한다.
++- 변이 15개를 모두 잡았다([실행](https://github.com/load28/tooday/actions/runs/51482465326)). 행을 붙잡지 않기, 도는 동안만 붙잡기, 실패해도 붙잡기, 떠나도 옮기기, `resolvedLocation`으로 견주기, 라우트의 `key`를 빼기 등이다.
++
++## 바뀌는 동작
++
++화면의 요소, 문구, 배치는 그대로다. 삭제가 성공하면 "찾을 수 없어요" 대신 오늘 화면으로 간다.
++
++## 대가와 한계
++
++- **지워진 것이 동기화로 먼저 왔는데 답이 늦으면, 답이 오거나 요청의 상한(30초)까지 버튼이 돈다.** main은 바로 "찾을 수 없어요"였다. 그 사이 뒤로 가기는 된다.
++- 서버는 지웠는데 답을 잃으면 전처럼 "찾을 수 없어요"로 끝난다. 지우기 전의 503이면 전처럼 다시 눌러야 한다.
++- 오늘 화면에서 뒤로 가면 지운 업무의 주소로 간다. 이동은 전부터 적힌 대로 기록에 더하는 방식이다.
++- Safari와 Firefox는 재지 않았다. 재는 코드와 변이 스크립트는 저장소에 남기지 않는다.
++
++## 완료 기준
++
++- [x] 답이 먼저 오든 동기화가 먼저 오든 "찾을 수 없어요"를 거치지 않고 오늘로 간다
++- [x] 실패하면 쓰던 제목과 함께 남아 오류를 보이고, 다시 누르면 오늘로 간다
++- [x] 다른 기기가 지웠거나 실패한 뒤 지워졌으면 "찾을 수 없어요"다
++- [x] 답을 기다리다 뒤로 가거나 다른 업무의 상세로 옮기면 그 화면에 머문다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / test / lint:deps / biome
++- [x] `web-cache-policy.md`
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 103회차 T315의 개발을 맡습니다. 업무를 지우면 코드에 이미 적힌 대로 오늘 화면으로 가게 합니다(웹). 지금은 보통 삭제에서도 "태스크를 찾을 수 없어요"에 멈춘다고 합니다. [중략] 특히 지우는 동안 다른 업무의 상세로 옮기거나 뒤로 가는 순서, 답이 늦는 사이 떠난 사용자를 오늘 화면으로 끌고 가지 않는지, 실패한 뒤 다른 기기가 지우는 순서를 봅니다. [중략]
++
++## 작업 로그
++
++- 2026-12-24: 설계의 구조에 동의하고, 떠난 사용자를 끌고 가는 순서 하나를 막아 구현했다. 웹 테스트 752개, 타입 검사, Biome, 의존 규칙, 변이, 실제 Chrome을 CI에서 확인하고 임시 커밋을 되돌렸다. 캐시 정책 문서에 규칙을 적었다.
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index ffc93d7..dbf1f4f 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -333,3 +333,4 @@
+ | T310 | [첫 화면은 프로젝트를 따로 묻지 않는다](T310-first-screen-asks-once.md) | 높음 | ✅ 완료 |
+ | T311 | [저장소가 잠깐 멈춰도 토큰 갱신이 이어진다](T311-refresh-survives-short-stalls.md) | 높음 | ✅ 완료 |
+ | T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | ✅ 완료 |
++| T315 | [업무를 지우면 오늘로 돌아간다](T315-back-to-today-after-delete.md) | 높음 | ✅ 완료 |

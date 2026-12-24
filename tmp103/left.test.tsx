@@ -127,31 +127,20 @@ afterEach(async () => {
 const out = (l: string) => appendFileSync(process.env.OUT ?? '/tmp/o', `## ${l}\n`);
 const project_ = `/projects/${PROJECT.id}`;
 const name = (p: string) => (p === '/today' ? '오늘' : p === project_ ? '돌아간 프로젝트' : p.startsWith('/tasks/new') ? '새 업무' : '상세');
-describe('떠난 뒤의 이동', () => {
-  it('뒤로 가기를 누르고, 여는 사이에 지우기를 누름', async () => {
-    const { answers, answerDelete, router, hold, path } = await openAt([project_, `/tasks/${TASK.id}`], findDeleteButton);
-    const openProject = hold('project');
-    act(() => router.history.back()); await settle();
-    await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1));
-    await answerDelete(); const mid = name(path()); openProject(); await act(() => new Promise((r) => setTimeout(r, 200)));
-    out(`뒤로 간 뒤 여는 사이에 지우기: 답 뒤 ${mid}, 끝 ${name(path())}`);
-  });
-  it('뒤로 갔다 앞으로 돌아온 뒤 답', async () => {
-    const { answers, answerDelete, router, hold, path } = await openAt([project_, `/tasks/${TASK.id}`], findDeleteButton);
-    const openProject = hold('project');
-    await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1));
-    act(() => router.history.back()); await settle(); act(() => router.history.forward()); await settle();
-    await answerDelete(); openProject(); await act(() => new Promise((r) => setTimeout(r, 200)));
-    out(`뒤로 갔다 바로 돌아온 뒤 답: 끝 ${name(path())}`);
-  });
-  for (const opened of [true, false]) it(`새 업무 ${opened}`, async () => {
-    const field = () => screen.findByPlaceholderText(t.taskNew.titlePlaceholder);
-    const { creates, router, hold, path } = await openAt([project_, '/tasks/new'], field);
-    const openProject = opened ? () => {} : hold('project');
-    fireEvent.change(await field(), { target: { value: '우유' } }); fireEvent.click(await screen.findByRole('button', { name: t.taskNew.create }));
-    await waitFor(() => expect(creates).toHaveLength(1));
-    act(() => router.history.back()); if (opened) expect(await screen.findByText(OTHER.title)).toBeTruthy(); await settle(); const before = name(path());
-    await act(async () => creates[0]?.resolve()); await settle(); openProject(); await act(() => new Promise((r) => setTimeout(r, 300)));
-    out(`새 업무를 만들고 뒤로 간 화면이 ${opened ? '다 열린 뒤' : '열리는 사이'} 답: 답 전 ${before}, 끝 ${name(path())}`);
+describe('막 열린 상세', () => {
+  for (const from of ['프로젝트에서', '다른 업무에서']) for (let n = 0; n < 5; n++) it(`${from} ${n}`, async () => {
+    const start = from === '프로젝트에서' ? project_ : `/tasks/${OTHER.id}`;
+    const ready = () => (from === '프로젝트에서' ? screen.findByText(OTHER.title) : screen.findByDisplayValue(OTHER.title));
+    const { answers, answerDelete, router, path } = await openAt([start, start], ready);
+    let pressed = '';
+    const w = new MutationObserver(() => {
+      const shown = [...document.querySelectorAll('input')].some((x) => x.value === TASK.title); const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.includes(t.taskDetail.delete));
+      if (!pressed && shown && b) { pressed = `보이던 주소 ${name(router.state.resolvedLocation?.pathname ?? '없음')}${router.state.resolvedLocation?.pathname === router.state.location.pathname ? '(맞음)' : '(앞 화면)'}`; b.click(); }
+    });
+    w.observe(document, { childList: true, subtree: true, attributes: true });
+    await act(() => router.navigate({ to: '/tasks/$taskId', params: { taskId: TASK.id } }));
+    await waitFor(() => expect(answers).toHaveLength(1)); w.disconnect();
+    await answerDelete(); await act(() => new Promise((r) => setTimeout(r, 300)));
+    out(`${from}, 뜨자마자 지우기: ${pressed}, 끝 ${name(path())}, 버튼 ${document.querySelector('[data-loading]') ? '계속 돎' : '없음'}`);
   });
 });

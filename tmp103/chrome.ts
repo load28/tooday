@@ -108,6 +108,15 @@ if (what === 'save') {
     out(`저장이 멈춘 동안(뒤에 ${end}): 다른 기기의 업무 ${remote}ms, 업무 상세 ${opened}ms, 만들기 ${made}ms | 푼 뒤 화면 바뀜 ${seen.slice(before).map((x) => x.slice(0, 160)).join(' → ')} | 오류 ${errors.length} | ${here.title}`);
   }
 }
+if (what === 'first') {
+  for (const from of ['today', 'project']) for (let turn = 0; turn < 6; turn++) {
+    const { here, projects } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1000);
+    if (from === 'project') { await go('/projects/$projectId', { projectId: projects[0]!.id }); await until('오늘 업무'); await Bun.sleep(500); }
+    await page.evaluate(`(() => { const r = window.__TSR_ROUTER__; window.got = { at: 0, resolved: '', ok: 0 }; const look = () => { const g = window.got; const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('이 태스크 삭제')); if (b && !g.at) { g.at = performance.now(); g.resolved = r.state.resolvedLocation?.pathname === r.state.location.pathname ? '맞음' : '앞 화면'; b.click(); const poll = () => { if (r.state.resolvedLocation?.pathname.startsWith('/tasks/')) g.ok = performance.now() - g.at; else setTimeout(poll, 0); }; poll(); } }; new MutationObserver(look).observe(document, { childList: true, subtree: true }); return 0; })()`);
+    await go('/tasks/$taskId', { taskId: here.id }); await Bun.sleep(2500);
+    const g = String(await page.evaluate('JSON.stringify(window.got)')); const r = await page.read(); out(`${from}에서 뜨자마자 지우기: ${g} | ${r.path.replace(/[0-9a-f-]{36}/, 'id')} ${r.text.includes('로딩 중') ? '계속 돎' : ''}`);
+  }
+}
 if (what === 'delete') {
   const why = { '보통': '',  '답을 잃음': 'after' as const, '받기 전에 503': 'before' as const };
   for (const [name, at] of Object.entries(why) as [string, '' | 'before' | 'after'][]) for (let turn = 0; turn < 2; turn++) {
