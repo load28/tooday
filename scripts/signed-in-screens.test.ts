@@ -142,10 +142,11 @@ describe.each([
     expect(await cacheControlOf(`'${path}'`)).toBe('no-store');
   });
 
-  test('이름에 해시가 든 정적 파일은 오래 저장하게 한다', async () => {
+  test('정적 파일은 저장하게 한다', async () => {
     await openAndRead('/login', '가입하기');
-    const asset = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/assets/')).name";
-    expect(await cacheControlOf(asset)).toBe('public, max-age=31536000, immutable');
+    const hashedFile = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/assets/')).name";
+    expect(await cacheControlOf(hashedFile)).toBe('public, max-age=31536000, immutable');
+    expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
   });
 
   describe('로그인한 사람은', () => {
@@ -228,7 +229,9 @@ describe.each([
 
     test('다른 곳으로 떠난 화면은 SSE 자리를 바로 내놓는다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
-      const { result } = (await page.evaluate(readApi('auth.getCurrentUser', {}))) as { result: { data: { user: { id: string } } } };
+      const { result } = (await page.evaluate(readApi('auth.getCurrentUser', {}))) as {
+        result: { data: { user: { id: string } } };
+      };
       const expectSeats = (count: number, timeoutMs?: number) =>
         waitFor(async () => expect(await redis.zcard(`sse:${result.data.user.id}`)).toBe(count), timeoutMs);
       await openAndRead('/projects', '인사이트');
