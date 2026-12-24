@@ -57,9 +57,11 @@ export function startFreezableProxy(targetUrl: string) {
     droppedBytes: number;
     /** 붙잡아 둔 클라이언트 → 서버 바이트(null이면 붙잡지 않음) */
     held: Uint8Array[] | null;
+    lastFromClient: string;
   }
   const target = new URL(targetUrl);
   const connections = new Set<Connection>();
+  const lastBytesOfClosed: string[] = [];
   const server = Bun.listen<Connection>({
     hostname: '127.0.0.1',
     port: 0,
@@ -71,6 +73,7 @@ export function startFreezableProxy(targetUrl: string) {
           frozen: false,
           droppedBytes: 0,
           held: null,
+          lastFromClient: '',
         };
         client.data = connection;
         connections.add(connection);
@@ -91,6 +94,7 @@ export function startFreezableProxy(targetUrl: string) {
       },
       data(client, data) {
         const connection = client.data;
+        connection.lastFromClient = Buffer.from(data).toString('hex');
         if (connection.frozen) connection.droppedBytes += data.byteLength;
         else if (connection.held) connection.held.push(new Uint8Array(data));
         else if (connection.upstream) connection.upstream.write(data);
@@ -98,6 +102,7 @@ export function startFreezableProxy(targetUrl: string) {
       },
       close(client) {
         connections.delete(client.data);
+        lastBytesOfClosed.push(client.data.lastFromClient);
         client.data.upstream?.end();
       },
       error() {},
@@ -137,6 +142,9 @@ export function startFreezableProxy(targetUrl: string) {
     /** 지금 열려 있는 연결 수 */
     openConnections(): number {
       return connections.size;
+    },
+    lastBytesOfClosed(): readonly string[] {
+      return lastBytesOfClosed;
     },
     stop(): void {
       server.stop(true);
