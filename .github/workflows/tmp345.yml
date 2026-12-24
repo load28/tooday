@@ -1,0 +1,21 @@
+name: tmp345
+on:
+  push:
+    branches: [claude/t345-app-dependency-rule-4giwmw]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bunx --no-install biome check .dependency-cruiser.cjs
+      - run: python3 tmp345/probe.py
