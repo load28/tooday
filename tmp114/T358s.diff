@@ -1,0 +1,52 @@
+diff --git a/scripts/chrome.ts b/scripts/chrome.ts
+index b74c024..c2ef24d 100644
+--- a/scripts/chrome.ts
++++ b/scripts/chrome.ts
+@@ -141,6 +141,7 @@ async function connectPage(url: string) {
+     async read(): Promise<ScreenRecord> {
+       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
+     },
++    setTimeZone: (timezoneId: string) => send('Emulation.setTimezoneOverride', { timezoneId }),
+     back: () => evaluate('{ setTimeout(() => history.back()); }'),
+     async whileBlocked(paths: readonly string[], run: () => Promise<void>) {
+       await send('Network.enable');
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index 68fd552..096a80f 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -261,6 +261,35 @@ describe.each([
+       },
+     );
+ 
++    describe('오늘은 브라우저의 날짜다 (T358)', () => {
++      const WEST = 'Etc/GMT+12';
++      const EAST = 'Etc/GMT-14';
++      const monthDayIn = (timeZone: string) => {
++        const parts = new Intl.DateTimeFormat('ko', { timeZone, month: 'numeric', day: 'numeric' }).formatToParts(new Date());
++        const [month, day] = ['month', 'day'].map((type) => parts.find((part) => part.type === type)?.value);
++        return `${month}월 ${day}일`;
++      };
++
++      afterAll(() => page.setTimeZone(''));
++
++      test.each([WEST, EAST])('서버와 다른 시간대에서 열어도 그 날짜만 보인다: %s', async (timeZone) => {
++        await page.setTimeZone(timeZone);
++        const screen = await openAndRead('/today', `오늘 · ${monthDayIn(timeZone)}`);
++        const other = monthDayIn(timeZone === WEST ? EAST : WEST);
++        expect(screen.seen.join()).not.toContain(`오늘 · ${other}`);
++        expect(screen.errors).toEqual([]);
++      }, 30_000);
++
++      test('열어 둔 사이 날짜가 바뀌면 새 날의 화면이 된다', async () => {
++        await page.setTimeZone(WEST);
++        await openAndRead('/today', `오늘 · ${monthDayIn(WEST)}`);
++        await page.setTimeZone(EAST);
++        await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
++        const screen = await readWhen('새 날의 화면이 된다', ({ text }) => text.includes(`오늘 · ${monthDayIn(EAST)}`));
++        expect(screen.errors).toEqual([]);
++      }, 30_000);
++    });
++
+     test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정의 첫 화면으로 다시 열린다', async () => {
+       expect(await callApi('auth.login', account)).toBe(200);
+       await openAndRead('/tasks/new', '새 태스크');

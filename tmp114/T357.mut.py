@@ -1,6 +1,9 @@
 M='apps/bff/src/platform/db/migrations.ts'; T='apps/bff/src/modules/task/adapters/sql/tasks.ts'
-TEST='cd apps/bff && bunx --no-install tsc --noEmit && bun test ./src/platform/db/migrate.test.ts ./src/platform/db/migrations.test.ts ./src/modules/task'
+TEST='psql $PG_ADMIN_URL -qc "drop database if exists tooday_test with (force)"; cd apps/bff ; bunx --no-install tsc --noEmit && bun test ./src/platform/db/migrate.test.ts ./src/platform/db/migrations.test.ts ./src/modules/task'
+import os
+os.environ['PG_ADMIN_URL']='postgres://postgres:postgres@localhost:5432/postgres'
 MUTANTS=[
+('바꾸지 않음(통과해야 함)',M,'tooday_app','tooday_app'),
 ('인덱스에 deleted_at 없음',M,'on tasks (user_id, project_id, status, deleted_at)','on tasks (user_id, project_id, status)'),
 ('인덱스에 status 없음',M,'on tasks (user_id, project_id, status, deleted_at)','on tasks (user_id, project_id, deleted_at)'),
 ('CONCURRENTLY 없이 만듦',M,'create index concurrently tasks_user_id_project_id_status_deleted_at','create index tasks_user_id_project_id_status_deleted_at'),

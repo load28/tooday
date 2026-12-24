@@ -1,0 +1,20 @@
+W='apps/web/src/'; R=W+'routes/_app/_tabs/today/route.tsx'; H=W+'shared/today.ts'
+TEST='cd apps/web && bunx --no-install tsc --noEmit && bunx --no-install vitest run src'
+MUTANTS=[
+('바꾸지 않음(통과해야 함)',H,'capMs','capMs'),
+('서버에서 읽어도 던지지 않음',H,"if (typeof window === 'undefined') throw","if (false) throw"),
+('자정 타이머 없음',H,'timer = setTimeout(check, msUntilTomorrow());',''),
+('가려져도 엶',H," || document.visibilityState !== 'visible'",''),
+('겹쳐 엶',H,'reopening || ',''),
+('실패하면 그만둠',H,'timer = setTimeout(check, fullJitterDelayMs(failures, RETRY));',''),
+('간격이 안 늘어남',H,'failures += 1;',''),
+('다시 보일 때 안 봄',H,"document.addEventListener('visibilitychange', check);",''),
+('떠나도 안 멈춤(타이머)',H,"      clearTimeout(timer);\n      document.remove","      document.remove"),
+('떠나도 안 멈춤(보임)',H,"document.removeEventListener('visibilitychange', check);",''),
+('처음에 안 봄',H,'    void check();\n',''),
+('미리 받지 않고 새로 엶',R,"    await taskCacheSession.get(user.id).preload({ kind: 'range', ...weekRange(readToday()) });\n",''),
+('라우트를 새로 열지 않음',R,'await router.invalidate();',''),
+('고른 날을 남김',R,' key={today}',''),
+('자정이 늦음',W+'shared/time.ts','now.getDate() + 1).getTime()','now.getDate() + 1, 1).getTime()'),
+('인사이트가 안 바뀜',W+'routes/_app/_tabs/insights/route.tsx',"  useReopenOnNewDay(today, () => router.invalidate());\n",''),
+]
