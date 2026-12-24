@@ -178,11 +178,26 @@ select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_event
 ## 업무가 가리키는 프로젝트 (T337)
 
 업무는 자기 사람의 프로젝트만 가리킨다. 앱은 쓰기 전에 확인하고(`task.create`, `task.update`), DB는 외래 키 `tasks_user_id_project_id_fkey`로
-남의 프로젝트를 가리키는 쓰기를 거절한다. 없는 프로젝트는 `tasks_project_id_fkey`도 함께 거절한다. 거절은 앱의 확인이 빠졌거나 확인한 뒤 프로젝트 행이 지워졌다는 뜻이고
-답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다. 둘 다 거절할 때는 먼저 확인한 하나의 이름만 남는다.
+남의 프로젝트나 없는 프로젝트를 가리키는 쓰기를 거절한다. 거절은 앱의 확인이 빠졌거나 확인한 뒤 프로젝트 행이 지워졌다는 뜻이고
+답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다.
 
 - 프로젝트 행을 지우면 그것을 가리키던 업무는 `project_id`만 빈다. `user_id`는 그대로다.
-- 외래 키는 `NOT VALID`로 더했다. 새로 쓰는 값은 바로 확인하고, 그 전에 있던 행은 확인하지 않는다. 이미 어긋난 업무도 프로젝트가 아닌 칸은 전처럼 고칠 수 있다.
+- 이 외래 키 하나가 전의 `tasks_project_id_fkey`를 대신한다(T338). 프로젝트 행을 지울 때 업무를 `(user_id, project_id)`로 찾아 `tasks_user_id_project_id_status` 인덱스를 앞에서부터 쓴다.
+  전의 것은 `project_id`만으로 찾아서, 계정을 지우면 프로젝트마다 그 인덱스를 처음부터 끝까지 훑었다.
+
+### 마이그레이션이 `0019`나 `0020`에서 멈췄을 때 (T338)
+
+`0019_validate_tasks_own_project`는 이미 있던 업무까지 확인한다. 어긋난 업무가 하나라도 있으면 Job이 실패하고 로그 `migrations_failed`에 `tasks_user_id_project_id_fkey`가 남는다.
+
+- 새 앱은 배포되지 않고 옛 앱이 그대로 돈다. DB는 `0018`까지 적용된 상태로 남아, 새로 어긋나는 쓰기는 이미 거절한다.
+- 아래로 찾아 고친 뒤 Argo CD에서 다시 동기화한다. Job은 `0019`부터 이어서 한다. 고치기 전에는 다음 배포도 같은 곳에서 멈춘다.
+
+`0020_drop_tasks_project_id_fkey`는 앱과 서로 기다리지 않으려고 `tasks`와 `projects`의 잠금을 하나에 0.4초까지만 기다리고 물러난다. 로그 `migrations_failed`에 `canceling statement due to lock timeout`이 남고 Job이 세 번까지 다시 한다.
+
+- 네 번 모두 물러나면 배포가 멈춘다. 외래 키가 둘 다 있어 옛 앱은 전처럼 돈다. Argo CD에서 다시 동기화하면 `0020`만 한다.
+- 계속 물러나면 두 표를 오래 쥔 트랜잭션이나 랩어라운드를 막는 자동 정리(`pg_stat_activity`의 `query`에 `to prevent wraparound`)가 있는지 본다. 그것이 끝난 뒤 다시 동기화한다. 다른 자동 정리는 마이그레이션이 비키게 한다.
+
+### 어긋난 업무를 찾고 고치기 (T337)
 
 지금까지의 앱은 어긋난 업무를 쓰지 않았다(main의 이력에서 `task.create`와 `task.update`가 늘 먼저 확인하는 것을 보았다). DB를 직접 고친 적이 있으면 아래로 찾는다. 앱의 계정으로 읽는다.
 

@@ -69,8 +69,21 @@
 
 외래 키를 더하는 `ALTER TABLE`은 가리키는 표를 먼저, 가리켜지는 표를 나중에 잠근다. 계정 삭제처럼 가리켜지는 표의 행부터 지우는 앱의 쓰기와는 순서가 반대라, 겹치면 교착이 되어
 마이그레이션이나 그 요청이 실패한다. 그래서 같은 마이그레이션의 첫 문장으로 가리켜지는 표를 `lock table ... in share row exclusive mode`로 잠근다(T337). `ALTER TABLE`이 그 표에 잡는 것과 같은 잠금이라
-([ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)) 쓰기만 기다리게 하고 읽기는 막지 않는다. 외래 키를 지울 때는 두 표에 읽기까지 막는 `ACCESS EXCLUSIVE`를 잡으므로 이 잠금만으로는 읽는 트랜잭션과의 교착까지 막지 못한다.
+([ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)) 쓰기만 기다리게 하고 읽기는 막지 않는다.
 `lock_timeout`은 잠금마다 따로 재므로, 두 표를 잇달아 기다리면 3초를 넘길 수 있다.
+
+외래 키를 지우는 `ALTER TABLE`은 두 표에 읽기까지 막는 `ACCESS EXCLUSIVE`를 잡는다. 앱에는 `projects`와 `tasks`를 서로 다른 순서로 잠그는 트랜잭션이 다 있어, 순서로는 교착을 모두 피할 수 없다. 그래서 마이그레이션이 먼저 물러나게 한다(T338, `0020`).
+
+1. 첫 문장으로 두 표를 `lock table ... in share update exclusive mode`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다. PostgreSQL은 1초(`deadlock_timeout`의 기본값)를 기다린 뒤에야
+   자동 정리를 멈추므로, 이 잠금은 기본 3초를 기다려야 한다. 랩어라운드를 막는 자동 정리는 비키지 않는다([25.1.6](https://www.postgresql.org/docs/16/routine-vacuuming.html#AUTOVACUUM)).
+2. 이어 `set local lock_timeout = '400ms'`를 두고 외래 키를 지운다. 두 표를 잇달아 기다려도 800ms라, PostgreSQL이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 짧다.
+   서로 기다리면 마이그레이션이 물러나고 Job이 다시 한다.
+
+외래 키를 지울 때는 더할 때의 `share row exclusive`를 먼저 잡지 않는다. 그 표를 읽은 뒤 쓰는 트랜잭션(프로젝트 만들기)과 겹치면, 마이그레이션이 그 잠금을 쥔 채 `ACCESS EXCLUSIVE`를 기다리는 동안 앱의 쓰기가 1초를 기다리지 않고 바로 교착으로 실패한다.
+
+외래 키와 CHECK는 두 배포의 마이그레이션이 한 Job에서 잇달아 돌아도 된다. `NOT VALID`로 더한 제약도 새 쓰기는 바로 확인하므로
+([ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)의 `ADD table_constraint [ NOT VALID ]`), `VALIDATE`가 볼 것은 그 전에 있던 행뿐이다. 다만 마이그레이션은 둘로 나눈다. 한 트랜잭션에 넣으면 추가할 때의 잠금을 확인이 끝날 때까지 쥔다.
+옛 앱이 쓰는 값이 새 제약에 맞는지는 `NOT VALID`로 더하기 전에 본다.
 
 ## 금지
 

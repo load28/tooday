@@ -495,6 +495,8 @@ const migration0019ValidateTasksOwnProject: Migration = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`alter table tasks validate constraint tasks_user_id_project_id_fkey`.execute(db);
   },
+
+  async down(): Promise<void> {},
 };
 
 const migration0020DropTasksProjectIdFkey: Migration = {
