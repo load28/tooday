@@ -37,21 +37,15 @@ index 77257da..365e450 100644
 +  });
 +});
 diff --git a/apps/web/src/features/tasks/task-fields.tsx b/apps/web/src/features/tasks/task-fields.tsx
-index 704b40c..591cfdf 100644
+index 704b40c..ce967a9 100644
 --- a/apps/web/src/features/tasks/task-fields.tsx
 +++ b/apps/web/src/features/tasks/task-fields.tsx
-@@ -222,7 +222,13 @@ export function ScheduleSheet({ open, onClose, startAt, durationMin, onApply }:
+@@ -222,7 +222,7 @@ export function ScheduleSheet({ open, onClose, startAt, durationMin, onApply }:
              ))}
            </ToggleGroup.Root>
          </Stack>
 -        <Button tone="brand" size="lg" fullWidth onClick={() => onApply(draftStart, draftDuration)}>
-+        <Button
-+          tone="brand"
-+          size="lg"
-+          fullWidth
-+          disabled={draftStart === ''}
-+          onClick={() => onApply(draftStart, draftDuration)}
-+        >
++        <Button tone="brand" size="lg" fullWidth disabled={draftStart === ''} onClick={() => onApply(draftStart, draftDuration)}>
            {t.schedule.apply}
          </Button>
        </Stack>

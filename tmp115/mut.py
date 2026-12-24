@@ -8,7 +8,7 @@ for i,(name,file,old,new) in enumerate(m.MUTANTS):
     if isinstance(old,tuple): old,new=src,src.replace(*old)
     if src.count(old)<1: print(f'## [mut] 못 찾음: {name}'); continue
     open(file,'w').write(src.replace(old,new))
-    try: r=subprocess.run('timeout -k 5 110 bash -c '+shlex.quote(m.TEST),shell=True,capture_output=True,text=True,errors='replace')
+    try: r=subprocess.run('timeout -k 5 400 bash -c '+shlex.quote(m.TEST),shell=True,capture_output=True,text=True,errors='replace')
     finally: open(file,'w').write(src)
     if r.returncode in (124,137): print(f'## [mut] 잡음(테스트가 끝나지 않음): {name}',flush=True); continue
     out=r.stdout+r.stderr

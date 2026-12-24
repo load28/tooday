@@ -266,7 +266,7 @@ index 5c9a2f8..dcb8347 100644
  
    await db.insertInto('users').values({ id: USER, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
 diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
-index 421c09a..3b343be 100644
+index 421c09a..99d84af 100644
 --- a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
 +++ b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
 @@ -9,7 +9,7 @@ import { ownerDatabase, testDatabase, waitForLockWaiters } from '#bff/platform/d
@@ -299,15 +299,17 @@ index 421c09a..3b343be 100644
      await sql`
        insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, deleted_at)
        select gen_random_uuid(), user_id, project_id, title, date, start_at, duration_min, status, position, now()
-@@ -123,7 +123,7 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql,
+@@ -122,9 +122,7 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql,
+ 
    it('업무를 만들 때 먼저 하는 상한 확인', async () => {
      const db = await withMostlyDeletedTasks();
-     const selects = await selectsSentBy(db, (recording) =>
+-    const selects = await selectsSentBy(db, (recording) =>
 -      new SqlTaskStore(recording, DEFAULT_USER_QUOTAS.tasksPerUser).create(TASK_INPUT),
-+      new SqlTaskStore(recording, DEFAULT_USER_QUOTAS).create(TASK_INPUT),
-     );
+-    );
++    const selects = await selectsSentBy(db, (recording) => new SqlTaskStore(recording, DEFAULT_USER_QUOTAS).create(TASK_INPUT));
  
      expect(await indexPlans(db, selects.slice(0, 1))).toEqual([COUNT_INDEX_ONLY]);
+   });
 diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.ts b/apps/bff/src/modules/task/adapters/sql/tasks.ts
 index d164b2c..fad11e3 100644
 --- a/apps/bff/src/modules/task/adapters/sql/tasks.ts

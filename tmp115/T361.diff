@@ -1,9 +1,9 @@
 diff --git a/apps/bff/src/modules/task/adapters/sql/tombstones.test.ts b/apps/bff/src/modules/task/adapters/sql/tombstones.test.ts
 new file mode 100644
-index 0000000..908207f
+index 0000000..249b8de
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/sql/tombstones.test.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,77 @@
 +import { expect, it } from 'bun:test';
 +import { RawNode, type RootOperationNode, sql } from 'kysely';
 +import { SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
@@ -19,6 +19,8 @@ index 0000000..908207f
 +  ...(node['Relation Name'] === 'tasks' ? [node['Index Cond']] : []),
 +  ...(node.Plans ?? []).flatMap(taskIndexConditions),
 +];
++
++const DELETED_BEFORE = new Date('2021-01-01T00:00:00Z');
 +
 +async function seedDeletedProjects() {
 +  const db = await testDatabase();
@@ -51,7 +53,7 @@ index 0000000..908207f
 +    },
 +    transformResult: async ({ result }) => result,
 +  });
-+  await new SqlTombstonePruner(recording).pruneTombstones({ deletedBefore: new Date('2021-01-01T00:00:00Z'), limit: 100 });
++  await new SqlTombstonePruner(recording).pruneTombstones({ deletedBefore: DELETED_BEFORE, limit: 100 });
 +  const [, pruneProjects] = statements;
 +  if (!pruneProjects) throw new Error('프로젝트를 정리하는 문장이 없다');
 +
@@ -65,6 +67,19 @@ index 0000000..908207f
 +  });
 +
 +  expect(conditions).toEqual([expect.stringContaining('(user_id = p.user_id) AND (project_id = p.id)')]);
++});
++
++it('지운 업무만 가리키는 프로젝트는 지운다 (sql, T361)', async () => {
++  const db = await seedDeletedProjects();
++  await sql`
++    insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, deleted_at)
++    select gen_random_uuid(), user_id, id, 'task', '2026-07-04', '09:00', 30, 'todo', 'a0', now()
++    from projects where deleted_at is not null
++  `.execute(db);
++
++  const pruned = await new SqlTombstonePruner(db).pruneTombstones({ deletedBefore: DELETED_BEFORE, limit: 100 });
++
++  expect(pruned).toEqual({ tasks: 0, projects: 20 });
 +});
 diff --git a/apps/bff/src/modules/task/adapters/sql/tombstones.ts b/apps/bff/src/modules/task/adapters/sql/tombstones.ts
 index fce57b2..4bc69e1 100644

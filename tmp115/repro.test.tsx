@@ -23,7 +23,7 @@ it('시각을 비우고 적용', async () => {
   const transport = { ...createOnlineOnlyTransport().transport, snapshot: async () => ({ tasks: [], projects: [], cursor: 1 }) };
   const cache = createTaskServerCache('u1', transport as never, { realtime: false });
   render(
-    <I18nProvider value={{ locale: 'ko', dictionary: t }}><Boundary><TaskServerCacheProvider value={cache}><Suspense fallback={null}>
+    <I18nProvider value={{ locale: 'ko', dictionary: t }}><Boundary><TaskServerCacheProvider cache={cache}><Suspense fallback={null}>
       <NewTaskSheetStoreProvider><NewTaskScreen renderNewProjectSheet={() => null} /></NewTaskSheetStoreProvider>
     </Suspense></TaskServerCacheProvider></Boundary></I18nProvider>,
   );
