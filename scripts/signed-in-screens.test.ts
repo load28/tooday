@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { RedisClient } from 'bun';
+import { RESTORED_DOCUMENT_SCRIPT } from '../apps/web/src/app/restored-document.ts';
 import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
@@ -171,6 +172,28 @@ describe.each([
     expect(await cacheControlOf(hashedFile)).toBe('public, max-age=31536000, immutable');
     expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
   });
+
+  test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
+    await openAndRead('/login', '가입하기');
+    const html = String(await page.evaluate("fetch('/login').then((answer) => answer.text())"));
+    const beforeScreen = html.slice(0, html.indexOf('<body'));
+    expect(beforeScreen).toContain(RESTORED_DOCUMENT_SCRIPT);
+  });
+
+  test('브라우저가 되살린 문서는 가려진 채 새 문서로 바뀐다', async () => {
+    await openAndRead('/login', '가입하기');
+    const openedAt = await page.evaluate('performance.timeOrigin');
+    await page.evaluate("addEventListener('pageshow', () => { sessionStorage.shownOnReturn = document.body.innerText; })");
+    await page.open('about:blank');
+    await page.back();
+    await waitFor(async () => {
+      const { path, text } = await page.read();
+      if (path !== '/login' || !text.includes('가입하기')) throw new Error(`로그인 화면이 아직 보이지 않는다: ${path} ${text}`);
+      if ((await page.evaluate('performance.timeOrigin')) === openedAt) throw new Error('새 문서로 바뀌지 않았다');
+    });
+    expect(await page.evaluate('sessionStorage.shownOnReturn')).toBe('');
+    expect(await page.read()).toMatchObject({ errors: [] });
+  }, 30_000);
 
   describe('로그인한 사람은', () => {
     const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID() };

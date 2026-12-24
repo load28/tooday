@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
-import { describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
-import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
+import { describeOldFormatContract, describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
+import { hashRefreshToken, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
 import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
@@ -54,6 +54,28 @@ describe('RedisRefreshTokenStore 명령', () => {
     await store.revoke('token');
     expect(commands).toEqual([`GET refresh:${hashRefreshToken('token')}`, 'EVALSHA session:s1']);
   });
+
+  it('저장소에 기록이 없는 토큰의 세션은, 목록에 끝난 해시가 섞여 있어도 남은 토큰에서 찾아 끝낸다 (T329)', async () => {
+    const { token, sessionId } = newSessionRefreshToken({ userId: USER_ID, now: Date.now(), ...TTL });
+    const live = JSON.stringify({ userId: USER_ID, sessionId, absoluteExpiresAt: 1, superseded: false });
+    const revoked: string[] = [];
+    const fake = {
+      get: async (key: string) => (key === 'refresh:live' ? live : null),
+      smembers: async (key: string) => (key === `session:${sessionId}` ? ['ended-1', 'live', 'ended-2'] : []),
+      send: async (_command: string, args: string[]) => {
+        if (args[2] === `refresh:${hashRefreshToken(token)}`) return ['missing', '', ''];
+        revoked.push(args[2] ?? '');
+        return 1;
+      },
+    };
+    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
+    const reused: unknown[] = [];
+    expect(await store.rotate(token, { onReuseDetected: (session) => reused.push(session) })).toBeNull();
+    expect(reused).toEqual([{ userId: USER_ID, sessionId }]);
+    await store.revoke(token);
+    expect(revoked).toEqual([`session:${sessionId}`, `session:${sessionId}`]);
+  });
+
   it('모든 사용자 폐기는 세션 키부터 지운다', async () => {
     const patterns: string[] = [];
     const fake = {
@@ -473,6 +495,18 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
   });
 
   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
+  describeOldFormatContract({
+    makeStore: async () => ({
+      store: make(LONG),
+      userId: USER_ID,
+      replaceTokenHash: async ({ from, to }) => {
+        const [sessionKey = ''] = await redis.keys('session:*');
+        await redis.send('RENAME', [`refresh:${from}`, `refresh:${to}`]);
+        await redis.srem(sessionKey, from);
+        await redis.sadd(sessionKey, to);
+      },
+    }),
+  });
 
   it('세션 키가 없으면 같은 갱신 키로 다시 와도 새 토큰을 주지 않는다', async () => {
     const store = make(LONG);
@@ -480,6 +514,16 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     await store.rotate(old.token, { refreshKey: 'k'.repeat(43) });
     await redis.del(`session:${old.sessionId}`);
     expect(await store.rotate(old.token, { refreshKey: 'k'.repeat(43) })).toBeNull();
+  });
+
+  it.each([0, 60_000])('세션 키가 없으면 지난 토큰은 거절만 하고 알리지 않는다: 유예 %dms (T329)', async (reuseGraceMs) => {
+    const store = make({ ...LONG, reuseGraceMs });
+    const old = await store.issue(USER_ID);
+    await store.rotate(old.token);
+    await redis.del(`session:${old.sessionId}`);
+    const reused: unknown[] = [];
+    expect(await store.rotate(old.token, { onReuseDetected: (session) => reused.push(session) })).toBeNull();
+    expect(reused).toEqual([]);
   });
 
   it('저장소에는 새 토큰과 갱신 키의 원문이 없다', async () => {
@@ -492,7 +536,8 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     const values = await Promise.all(keys.filter((key) => key.startsWith('refresh:')).map((key) => redis.get(key)));
     const stored = JSON.stringify([keys, values]);
     expect(stored).toContain('successor');
-    for (const secret of [refreshKey, old.token, next.token]) expect(stored).not.toContain(secret);
+    const tokenParts = [old.token, next.token].flatMap((token) => token.split('.'));
+    for (const secret of [refreshKey, ...tokenParts]) expect(stored).not.toContain(secret);
   });
 
   describe('동시 회전 (T063)', () => {

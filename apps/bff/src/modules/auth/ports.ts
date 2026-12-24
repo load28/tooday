@@ -85,7 +85,7 @@ export interface RefreshToken {
   /** 원문 — 클라이언트만 가진다. 저장소에는 해시로만 남긴다(불투명 문자열). */
   token: string;
   userId: string;
-  /** 회전 세션 식별자(sid) — 로그인 시 하나 발급, 회전해도 유지된다. 재사용 탐지 단위. */
+  /** 회전 세션 식별자(sid) — 토큰의 앞부분(세션 비밀)에서 나온다(T329). 회전해도 유지된다. 재사용 탐지 단위. */
   sessionId: string;
   /** idle 만료(슬라이딩) — 회전할 때마다 now+idle로 다시 연장된다. */
   expiresAt: number;
@@ -111,7 +111,8 @@ export interface RefreshTokenStore {
    * 같은 갱신 키로 다시 온 옛 토큰에는, 그때 만든 새 토큰이 아직 쓰이지 않았으면 그 토큰을 그대로 돌려준다.
    *
    * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면, 유예 안이면 세션을 두고 REFRESH_SUPERSEDED를 던진다.
-   * 유예를 지났으면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
+   * 유예를 지났거나 저장소에 기록이 남지 않은 토큰이면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다.
+   * 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051). 끝난 세션의 토큰은 거절만 한다.
    */
   rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
   findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
