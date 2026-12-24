@@ -239,10 +239,10 @@ index b652f57..9d4b46e 100644
    };
  }
 diff --git a/apps/bff/src/platform/env.test.ts b/apps/bff/src/platform/env.test.ts
-index 77aad49..a24178e 100644
+index 77aad49..e0a1da9 100644
 --- a/apps/bff/src/platform/env.test.ts
 +++ b/apps/bff/src/platform/env.test.ts
-@@ -7,12 +7,13 @@ import {
+@@ -7,12 +7,14 @@ import {
  } from '#bff/platform/config/limits';
  import { ConfigError } from '#bff/platform/config-error';
  import { type Env, nonEmpty, readBooleanFlag, readInteger, readSecret } from '#bff/platform/env';
@@ -253,11 +253,12 @@ index 77aad49..a24178e 100644
  
  describe('readInteger (T275)', () => {
 -  const read = (value: string | undefined, min = 0) => readInteger({ [NAME]: value }, NAME, { fallback: 42, min });
-+  const read = (value: string | undefined, min = 0) => readInteger({ [NAME]: value }, NAME, { fallback: 42, min, max: SAFE_INTEGER });
++  const read = (value: string | undefined, min = 0) =>
++    readInteger({ [NAME]: value }, NAME, { fallback: 42, min, max: SAFE_INTEGER });
  
    it.each([undefined, '', '  ', '\n'])('비어 있으면(%j) 기본값이다', (value) => {
      expect(read(value)).toBe(42);
-@@ -38,6 +39,13 @@ describe('readInteger (T275)', () => {
+@@ -38,6 +40,13 @@ describe('readInteger (T275)', () => {
      expect(() => read('0', 1)).toThrow(new ConfigError(`${NAME}는 1 이상의 정수여야 한다.`));
      expect(read('1', 1)).toBe(1);
    });
@@ -271,7 +272,7 @@ index 77aad49..a24178e 100644
  });
  
  describe('readBooleanFlag (T275)', () => {
-@@ -121,6 +129,30 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+@@ -121,6 +130,30 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
      },
    );
  
@@ -303,7 +304,7 @@ index 77aad49..a24178e 100644
      expect(loadConfig({})).toMatchObject({
        rateLimits: DEFAULT_RATE_LIMITS,
 diff --git a/apps/bff/src/platform/env.ts b/apps/bff/src/platform/env.ts
-index bb8fcab..94602d2 100644
+index bb8fcab..0fe8b13 100644
 --- a/apps/bff/src/platform/env.ts
 +++ b/apps/bff/src/platform/env.ts
 @@ -1,4 +1,5 @@
@@ -312,11 +313,14 @@ index bb8fcab..94602d2 100644
  
  export type Env = Record<string, string | undefined>;
  
-@@ -12,14 +13,20 @@ export function nonEmpty(value: string | undefined): string | null {
-  * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작으면 기동 실패(값은 메시지에 넣지 않는다).
+@@ -9,17 +10,22 @@ export function nonEmpty(value: string | undefined): string | null {
+ }
+ 
+ /**
+- * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작으면 기동 실패(값은 메시지에 넣지 않는다).
++ * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작거나 max보다 크면 기동 실패(값은 메시지에 넣지 않는다).
   * 0이 방어를 끄거나 서비스를 깨는 값이면 min이 1이다.
   * (예: Postgres `statement_timeout=0`은 타임아웃 해제, 바디 상한·TTL·풀 크기 0은 모든 요청 실패)
-+ * max는 값이 닿는 곳이 받는 상한이고, 넘으면 까닭과 함께 기동 실패다(T323).
   */
 -export function readInteger(env: Env, name: string, { fallback, min }: { fallback: number; min: number }): number {
 +export function readInteger(

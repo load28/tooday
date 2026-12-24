@@ -1,0 +1,377 @@
+diff --git a/apps/bff/src/modules/task/adapters/adapters.test.ts b/apps/bff/src/modules/task/adapters/adapters.test.ts
+index 5d5a002..ab51c47 100644
+--- a/apps/bff/src/modules/task/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/task/adapters/adapters.test.ts
+@@ -90,6 +90,8 @@ const TASK_INPUT = {
+   durationMin: 120,
+ } as const;
+ 
++const cursorOf = async (taskSync: TaskSyncReader, userId: string) => (await taskSync.changes({ userId, cursor: 0 })).cursor;
++
+ for (const { name, make } of IMPLEMENTATIONS) {
+   describe(`task 스토어 포트 계약 — ${name}`, () => {
+     async function setup(quotas?: UserQuotas): Promise<Stores> {
+@@ -196,10 +198,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
+       });
+ 
+       it('태스크 재시도는 sync 커서를 올리지 않는다', async () => {
+-        const { tasks } = await setup();
++        const { tasks, taskSync } = await setup();
+         await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+         await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+-        expect(await tasks.syncCursor(USER_A)).toBe(1);
++        expect(await cursorOf(taskSync, USER_A)).toBe(1);
+       });
+ 
+       it('프로젝트 생성은 만든 행의 sync seq를 돌려주고 재시도는 다른 쓰기 뒤에도 그 seq를 돌려준다', async () => {
+@@ -215,10 +217,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
+       });
+ 
+       it('프로젝트 재시도도 sync 커서를 올리지 않는다', async () => {
+-        const { projects, tasks } = await setup();
++        const { projects, taskSync } = await setup();
+         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
+-        expect(await tasks.syncCursor(USER_A)).toBe(1);
++        expect(await cursorOf(taskSync, USER_A)).toBe(1);
+       });
+     });
+ 
+@@ -418,14 +420,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
+     });
+ 
+     it('remove는 소프트 삭제로 tombstone을 델타에 싣고, 다시 지워도 성공하며 tombstone을 바꾸지 않는다 (T317)', async () => {
+-      const { tasks } = await setup();
++      const { tasks, taskSync } = await setup();
+       const task = await tasks.create(TASK_INPUT); // seq 1
+       const remove = () => tasks.remove({ userId: USER_A, id: task.id });
+ 
+       await expect(tasks.remove({ userId: USER_B, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+       await Promise.all([remove(), remove(), remove()]); // seq 2
+       await remove();
+-      expect(await tasks.syncCursor(USER_A)).toBe(2);
++      expect(await cursorOf(taskSync, USER_A)).toBe(2);
+       for (const missing of [
+         { userId: USER_B, id: task.id },
+         { userId: USER_B, id: crypto.randomUUID() },
+@@ -435,13 +437,16 @@ for (const { name, make } of IMPLEMENTATIONS) {
+       }
+ 
+       expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toEqual([]);
+-      const changes = await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 2 });
+-      expect(changes).toHaveLength(1);
+-      expect(changes[0]).toMatchObject({ id: task.id, deleted: true, version: task.version + 1 });
++      expect(await taskSync.changes({ userId: USER_A, cursor: 1 })).toEqual({
++        tasks: [{ ...task, version: task.version + 1, syncSeq: 2, deleted: true }],
++        projects: [],
++        cursor: 2,
++        hasMore: false,
++      });
+     });
+ 
+     it('remove는 그사이 고친 태스크도 지우고, 다시 지워도 정리가 늦춰지지 않으며, 정리한 뒤에는 TASK_NOT_FOUND다 (T317)', async () => {
+-      const { tasks, pruner } = await setup();
++      const { tasks, taskSync, pruner } = await setup();
+       const task = await tasks.create(TASK_INPUT);
+       await tasks.update({ userId: USER_A, id: task.id, patch: { title: '다른 기기가 고친 제목', date: '2026-07-05' } });
+       await tasks.remove({ userId: USER_A, id: task.id }); // seq 3
+@@ -452,7 +457,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
+ 
+       expect(await pruner.pruneTombstones({ deletedBefore: afterFirstRemoval, limit: 100 })).toEqual({ tasks: 1, projects: 0 });
+       await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+-      expect(await tasks.syncCursor(USER_A)).toBe(3);
++      expect(await cursorOf(taskSync, USER_A)).toBe(3);
+     });
+ 
+     it('update는 patch의 필드만 적용하고 version을 올린다', async () => {
+@@ -508,42 +513,44 @@ for (const { name, make } of IMPLEMENTATIONS) {
+     });
+ 
+     it('바꾼 것이 없는 update·remove는 sync 커서를 올리지 않는다', async () => {
+-      const { tasks } = await setup();
++      const { tasks, taskSync } = await setup();
+       const task = await tasks.create(TASK_INPUT);
+       await tasks.remove({ userId: USER_A, id: task.id });
+ 
+       await expect(tasks.update({ userId: USER_A, id: task.id, patch: { title: '늦은 수정' } })).rejects.toThrow();
+-      expect(await tasks.syncCursor(USER_A)).toBe(2);
++      expect(await cursorOf(taskSync, USER_A)).toBe(2);
+       await expect(tasks.remove({ userId: USER_A, id: crypto.randomUUID() })).rejects.toThrow();
+-      expect(await tasks.syncCursor(USER_A)).toBe(2);
++      expect(await cursorOf(taskSync, USER_A)).toBe(2);
+       await expect(tasks.update({ userId: USER_B, id: task.id, patch: { title: '남의 것' } })).rejects.toThrow();
+-      expect(await tasks.syncCursor(USER_B)).toBe(0);
++      expect(await cursorOf(taskSync, USER_B)).toBe(0);
+     });
+ 
+-    it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후 upTo까지만 내려준다', async () => {
+-      const { tasks, projects } = await setup();
+-      expect(await tasks.syncCursor(USER_A)).toBe(0);
++    it('쓰기마다 유저의 sync 커서가 전진하고, 델타는 커서 이후의 변경만 내려준다', async () => {
++      const { tasks, projects, taskSync } = await setup();
++      const deltaAfter = (cursor: number, userId = USER_A) => taskSync.changes({ userId, cursor });
++      expect(await cursorOf(taskSync, USER_A)).toBe(0);
+ 
+       const { project } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' }); // seq 1
+       const task = await tasks.create(TASK_INPUT); // seq 2
+-      expect(await tasks.syncCursor(USER_A)).toBe(2);
++      expect(await cursorOf(taskSync, USER_A)).toBe(2);
+ 
+-      await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } }); // seq 3
++      const updated = await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } }); // seq 3
++      const done = { ...updated, syncSeq: 3, deleted: false };
+ 
+-      expect(await tasks.changesSince({ userId: USER_A, cursor: 2, upTo: 3 })).toEqual([
+-        { ...task, status: 'done', version: 2, syncSeq: 3, deleted: false },
+-      ]);
+-      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 3 })).toEqual([
+-        { ...project, syncSeq: 1, deleted: false },
+-      ]);
+-      expect(await tasks.changesSince({ userId: USER_A, cursor: 3, upTo: 3 })).toEqual([]);
+-      expect(await tasks.changesSince({ userId: USER_A, cursor: 0, upTo: 2 })).toEqual([]);
+-      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 0 })).toEqual([]);
++      expect(await deltaAfter(0)).toEqual({
++        tasks: [done],
++        projects: [{ ...project, syncSeq: 1, deleted: false }],
++        cursor: 3,
++        hasMore: false,
++      });
++      expect(await deltaAfter(1)).toEqual({ tasks: [done], projects: [], cursor: 3, hasMore: false });
++      expect(await deltaAfter(2)).toEqual({ tasks: [done], projects: [], cursor: 3, hasMore: false });
++      expect(await deltaAfter(3)).toEqual({ tasks: [], projects: [], cursor: 3, hasMore: false });
+ 
+       // 유저 격리 — B의 커서·델타는 A의 쓰기에 영향받지 않는다
+-      expect(await tasks.syncCursor(USER_B)).toBe(0);
+-      expect(await tasks.changesSince({ userId: USER_B, cursor: 0, upTo: 0 })).toEqual([]);
++      expect(await deltaAfter(0, USER_B)).toEqual({ tasks: [], projects: [], cursor: 0, hasMore: false });
+     });
++
+     describe('인사이트 조회 (T050)', () => {
+       async function seed(stores: Stores) {
+         const make = (title: string, date: string, startAt = '09:00', userId: string = USER_A) =>
+@@ -561,15 +568,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
+         return { beforeWindow, first, firstEarly, doneInWindow, deleted, last, afterWindow, otherUser };
+       }
+ 
+-      it('listForInsights는 [from, to] 경계를 포함하고 삭제·타 유저를 제외하며 상태 무관, 날짜·시작시각 순이다', async () => {
++      it('listRange는 [from, to] 경계를 포함하고 삭제·타 유저를 제외하며 상태 무관, 날짜·시작시각 순이다', async () => {
+         const stores = await setup();
+         await seed(stores);
+ 
+-        const tasks = await stores.tasks.listForInsights({ userId: USER_A, from: '2026-07-01', to: '2026-07-05' });
++        const tasks = await stores.tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-05' });
+         expect(tasks.map((task) => task.title)).toEqual(['창 시작 이른', '창 시작', '창 안 완료', '창 끝']);
+         expect(tasks.find((task) => task.title === '창 안 완료')?.status).toBe('done');
+ 
+-        expect(await stores.tasks.listForInsights({ userId: USER_B, from: '2026-07-01', to: '2026-07-05' })).toHaveLength(1);
++        expect(await stores.tasks.listRange({ userId: USER_B, from: '2026-07-01', to: '2026-07-05' })).toHaveLength(1);
+       });
+ 
+       it('listOverdue는 before 미만·미완료만 date·시작시각 오름차순으로 limit개, count는 limit 무관 전체 개수다', async () => {
+@@ -665,10 +672,12 @@ it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무
+   await first.commit().execute();
+ 
+   await late;
+-  expect(await tasks.syncCursor(USER_A)).toBe(2);
+-  expect(await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 3 })).toEqual([
+-    { ...task, version: 2, syncSeq: 2, deleted: true },
+-  ]);
++  expect(await new SqlTaskSyncReader(db).changes({ userId: USER_A, cursor: 1 })).toEqual({
++    tasks: [{ ...task, version: 2, syncSeq: 2, deleted: true }],
++    projects: [],
++    cursor: 2,
++    hasMore: false,
++  });
+ });
+ 
+ const RACED_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
+diff --git a/apps/bff/src/modules/task/adapters/change-window.ts b/apps/bff/src/modules/task/adapters/change-window.ts
+new file mode 100644
+index 0000000..650dccb
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/change-window.ts
+@@ -0,0 +1,5 @@
++export interface ChangeWindow {
++  userId: string;
++  cursor: number;
++  upTo: number;
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory.ts b/apps/bff/src/modules/task/adapters/memory.ts
+index 00156ba..80f2eef 100644
+--- a/apps/bff/src/modules/task/adapters/memory.ts
++++ b/apps/bff/src/modules/task/adapters/memory.ts
+@@ -1,13 +1,12 @@
+ import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { assertReplayable } from '#bff/modules/task/create-replay';
+ import type {
+-  ChangeWindow,
+   CreateProjectInput,
+   CreateTaskInput,
+   ListChangesInput,
+   ListOverdueInput,
+   ListTasksByProjectInput,
+-  ListTasksForInsightsInput,
+   ListTasksRangeInput,
+   OverdueTasks,
+   ProjectStore,
+@@ -239,10 +238,6 @@ export class InMemoryTaskStore implements TaskStore {
+     return [...counts.values()];
+   }
+ 
+-  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
+-    return this.listRange({ userId, from, to });
+-  }
+-
+   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+     const overdue = [...this.byId.values()]
+       .filter((record) => record.userId === userId && !record.deleted && record.date < before && record.status !== 'done')
+diff --git a/apps/bff/src/modules/task/adapters/sql/projects.ts b/apps/bff/src/modules/task/adapters/sql/projects.ts
+index 5da3af0..55cc95f 100644
+--- a/apps/bff/src/modules/task/adapters/sql/projects.ts
++++ b/apps/bff/src/modules/task/adapters/sql/projects.ts
+@@ -1,7 +1,8 @@
+ import type { Project, ProjectChange } from '@tooday/shared';
+ import type { Kysely } from 'kysely';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { createRow } from '#bff/modules/task/adapters/sql/create-row';
+-import type { ChangeWindow, CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
++import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
+ import type { RequestDatabase } from '#bff/platform/db/postgres';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ 
+diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.ts b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+index e47a1c7..d164b2c 100644
+--- a/apps/bff/src/modules/task/adapters/sql/tasks.ts
++++ b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+@@ -1,12 +1,11 @@
+ import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
+ import type { Kysely, NotNull, Updateable } from 'kysely';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { createRow } from '#bff/modules/task/adapters/sql/create-row';
+ import type {
+-  ChangeWindow,
+   CreateTaskInput,
+   ListOverdueInput,
+   ListTasksByProjectInput,
+-  ListTasksForInsightsInput,
+   ListTasksRangeInput,
+   OverdueTasks,
+   ProjectTaskCounts,
+@@ -16,7 +15,7 @@ import type {
+ } from '#bff/modules/task/ports';
+ import type { RequestDatabase } from '#bff/platform/db/postgres';
+ import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
+-import { currentSyncSeq, withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
++import { withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+ const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
+@@ -130,10 +129,6 @@ export class SqlTaskReader {
+     }));
+   }
+ 
+-  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
+-    return this.listRange({ userId, from, to });
+-  }
+-
+   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+     const rows = await this.db
+       .selectFrom('tasks')
+@@ -163,10 +158,6 @@ export class SqlTaskReader {
+       .execute();
+     return rows.map(toTaskChange);
+   }
+-
+-  async syncCursor(userId: string): Promise<number> {
+-    return currentSyncSeq(this.db, userId);
+-  }
+ }
+ 
+ export class SqlTaskStore extends SqlTaskReader implements TaskStore {
+diff --git a/apps/bff/src/modules/task/ports.ts b/apps/bff/src/modules/task/ports.ts
+index b5138f5..eed3c4d 100644
+--- a/apps/bff/src/modules/task/ports.ts
++++ b/apps/bff/src/modules/task/ports.ts
+@@ -2,10 +2,8 @@ import type {
+   CreateProjectRequest,
+   CreateTaskRequest,
+   Project,
+-  ProjectChange,
+   SyncChangesResponse,
+   Task,
+-  TaskChange,
+   TaskPatch,
+   TaskRangeRequest,
+   TaskRangeResponse,
+@@ -41,12 +39,6 @@ export interface ListChangesInput {
+   limit?: number;
+ }
+ 
+-export interface ChangeWindow {
+-  userId: string;
+-  cursor: number;
+-  upTo: number;
+-}
+-
+ /** 소유자 스코프의 단건 참조 — 조회·삭제·프로젝트 필터에서 재사용 */
+ export interface TaskRefInput {
+   userId: string;
+@@ -58,13 +50,6 @@ export interface ListTasksByProjectInput {
+   projectId: string;
+ }
+ 
+-/** 인사이트 집계용 기간 조회 — 'YYYY-MM-DD' 양 끝 포함, 삭제 제외 */
+-export interface ListTasksForInsightsInput {
+-  userId: string;
+-  from: string;
+-  to: string;
+-}
+-
+ /** 밀린 일 — before 이전 날짜의 미완료 태스크 (기간 무관) */
+ export interface ListOverdueInput {
+   userId: string;
+@@ -92,10 +77,10 @@ export interface ProjectStore {
+   findById(input: { userId: string; id: string }): Promise<Project | null>;
+   /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 PROJECT_NOT_FOUND */
+   create(input: CreateProjectInput): Promise<{ project: Project; syncSeq: number }>;
+-  changesSince(window: ChangeWindow): Promise<ProjectChange[]>;
+ }
+ 
+ export interface TaskStore {
++  /** 삭제되지 않은 태스크 중 date BETWEEN from AND to (상태 무관) — 인사이트 집계의 원본 */
+   listRange(input: ListTasksRangeInput): Promise<Task[]>;
+   /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 null */
+   findById(input: TaskRefInput): Promise<Task | null>;
+@@ -103,8 +88,6 @@ export interface TaskStore {
+   listByProject(input: ListTasksByProjectInput): Promise<Task[]>;
+   /** 프로젝트별 완료/전체 태스크 수 — 프로젝트 없는(project_id null) 태스크는 제외 */
+   countsByProject(userId: string): Promise<ProjectTaskCounts[]>;
+-  /** 인사이트 집계 원본 — 삭제되지 않은 태스크 중 date BETWEEN from AND to (상태 무관) */
+-  listForInsights(input: ListTasksForInsightsInput): Promise<Task[]>;
+   /** 밀린 일 — 삭제되지 않았고 date < before && status != 'done'. 목록은 limit개, count는 전체 */
+   listOverdue(input: ListOverdueInput): Promise<OverdueTasks>;
+   /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 TASK_NOT_FOUND */
+@@ -113,9 +96,6 @@ export interface TaskStore {
+   update(input: UpdateTaskInput): Promise<Task>;
+   /** 소프트 삭제 — tombstone으로 델타에 실린다. 이미 지운 내 태스크면 그대로 성공하고, 소유자가 아니거나 없는 태스크면 TASK_NOT_FOUND */
+   remove(input: TaskRefInput): Promise<void>;
+-  changesSince(window: ChangeWindow): Promise<TaskChange[]>;
+-  /** 유저의 현재 sync seq — 클라이언트의 초기 커서 */
+-  syncCursor(userId: string): Promise<number>;
+ }
+ 
+ /** 데이터와 커서를 같은 스냅샷에서 읽는 연산. 트랜잭션은 어댑터가 소유한다. */
+diff --git a/apps/bff/src/modules/task/router.ts b/apps/bff/src/modules/task/router.ts
+index 0e67ad2..3870a4b 100644
+--- a/apps/bff/src/modules/task/router.ts
++++ b/apps/bff/src/modules/task/router.ts
+@@ -118,7 +118,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
+       const { today, days } = input;
+       const { current, previous } = insightWindows(today, days);
+       const [rangeTasks, overdue, projectList] = await Promise.all([
+-        tasks.listForInsights({ userId: ctx.userId, from: previous.from, to: current.to }),
++        tasks.listRange({ userId: ctx.userId, from: previous.from, to: current.to }),
+         tasks.listOverdue({ userId: ctx.userId, before: today, limit: OVERDUE_LIMIT }),
+         projects.listByUser(ctx.userId),
+       ]);
