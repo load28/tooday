@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { type Page, startChrome, waitFor } from './chrome.ts';
 const repo = join(import.meta.dir, '..');
-const [arm = '', hosts = 'same', part = 'away'] = process.argv.slice(2);
+const [arm = '', hosts = 'same', part = 'away', only = '/today'] = process.argv.slice(2);
 const [webHost, apiHost] = hosts === 'same' ? ['localhost', 'localhost'] : ['app.tooday.test', 'api.tooday.test'];
 const web = `http://${webHost}:3000`, api = `http://${apiHost}:3002`, other = 'http://127.0.0.1:3005/';
 const out = (x: string) => console.log(`## [${arm} ${hosts} ${part}] ${x}`);
@@ -32,7 +32,7 @@ const RECORD = `{
 let frames: string[] = [];
 (globalThis as any).__console = (id: string, x: string) => { if (id === (a as any).id && x.startsWith('§')) frames.push(x.slice(1)); };
 let a = {} as Raw; a = (await chrome.openPage()) as Raw; const b = (await chrome.openPage()) as Raw;
-await a.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD }); for (const p of [a, b]) await p.send('Network.enable');
+await a.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD }); for (const p of [a, b]) await p.send('Network.enable'); await a.send('Page.bringToFront');
 const text = async (p: Page) => String(await p.evaluate(`(document.body?.innerText ?? '') + ' ' + [...document.querySelectorAll('input')].map((x) => x.value).join(' ')`).catch(() => ''));
 const until = async (p: Page, t: string, ms = 15_000) => { const s = performance.now(); while (performance.now() - s < ms) { if ((await text(p)).includes(t)) return Math.round(performance.now() - s); await Bun.sleep(5); } return -1; };
 const back = () => a.evaluate('(setTimeout(() => history.back(), 0), 0)');
@@ -50,7 +50,7 @@ const visit = async (path: string) => { await a.open(`${web}${path}`); if ((awai
 const why = async () => String(await a.evaluate(`(() => { const r = performance.getEntriesByType('navigation')[0]?.notRestoredReasons; return window.__restored ? '되살아남' : '새로 엶 ' + JSON.stringify((r?.reasons ?? []).map((x) => x.reason)); })()`));
 if (part === 'away') {
   await signedIn();
-  for (const path of ['/tasks/new', '/today', '/settings']) for (const [secs, reps] of [[0.3, 3], [3, 3], [7, 3], [20, 2], [70, 1]] as const) {
+  for (const path of [only]) for (const [secs, reps] of [[0.3, 3], [3, 3], [7, 3], [20, 1], [70, 1]] as const) {
     const sum: string[] = [];
     for (let i = 0; i < reps; i++) {
       await visit(path); if (path === '/tasks/new') await a.type('title', '쓰던 글'); await Bun.sleep(200); const left = streams;
@@ -67,7 +67,7 @@ if (part === 'leak') {
     '다른 기기에서 모두 로그아웃': async (path: string, wait: number) => { await visit(path); await a.open(other); await Bun.sleep(wait); await call('auth.logoutAll'); return 1; },
     '만료': async (path: string, wait: number) => { await visit(path); await a.open(other); await Bun.sleep(wait); for (const n of ['tooday_access', 'tooday_refresh']) await a.deleteCookie(n, api); return 1; },
   };
-  for (const path of ['/today', '/settings']) for (const [name, end] of Object.entries(ways)) for (const wait of [0, 8000]) {
+  for (const path of [only]) for (const [name, end] of Object.entries(ways)) for (const wait of [0, 8000]) {
     const sum: string[] = [];
     for (let i = 0; i < 2; i++) {
       await a.open('about:blank'); await signedIn(); const backs = await end(path, wait); await Bun.sleep(300);
