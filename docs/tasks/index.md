@@ -333,4 +333,6 @@
 | T310 | [첫 화면은 프로젝트를 따로 묻지 않는다](T310-first-screen-asks-once.md) | 높음 | ✅ 완료 |
 | T311 | [저장소가 잠깐 멈춰도 토큰 갱신이 이어진다](T311-refresh-survives-short-stalls.md) | 높음 | ✅ 완료 |
 | T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | ✅ 완료 |
+| T313 | [답이 오지 않는 저장이 다른 것을 막지 않는다](T313-stalled-save-holds-nothing-else.md) | 높음 | ✅ 완료 |
+| T314 | [로그인은 한 번에 저장하고, 끝난 세션은 목록에서 빠진다](T314-login-in-one-step.md) | 높음 | ✅ 완료 |
 | T315 | [업무를 지우면 오늘로 돌아간다](T315-back-to-today-after-delete.md) | 높음 | ✅ 완료 |

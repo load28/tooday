@@ -31,12 +31,13 @@ export function newSessionRefreshToken({
   idleTtlMs: number;
   absoluteTtlMs: number;
 }): RefreshToken {
+  const absoluteExpiresAt = now + absoluteTtlMs;
   return {
     token: generateRefreshToken(),
     userId,
     sessionId: newId(),
-    expiresAt: now + idleTtlMs,
-    absoluteExpiresAt: now + absoluteTtlMs,
+    expiresAt: Math.min(now + idleTtlMs, absoluteExpiresAt),
+    absoluteExpiresAt,
     sessionCreatedAt: now,
   };
 }

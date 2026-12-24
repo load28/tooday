@@ -32,17 +32,18 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20))
 function createServer() {
   const answers: Gate[] = [];
   const held = new Map<TaskScope['kind'], Gate>();
+  let latest = TASK;
   let removed = false;
   const { transport } = createOnlineOnlyTransport();
   transport.snapshot = async (scope) => {
     await held.get(scope.kind)?.promise;
-    const alive = removed ? [OTHER] : [TASK, OTHER];
-    return { tasks: alive.filter((row) => matchesScope(row, scope)), projects: [PROJECT], cursor: removed ? 2 : 1 };
+    const alive = removed ? [OTHER] : [latest, OTHER];
+    return { tasks: alive.filter((row) => matchesScope(row, scope)), projects: [PROJECT], cursor: latest.version };
   };
   transport.changes = async () => ({
-    tasks: removed ? [{ ...TASK, version: 2, syncSeq: 2, deleted: true }] : [],
+    tasks: latest === TASK ? [] : [{ ...latest, syncSeq: latest.version, deleted: removed }],
     projects: [],
-    cursor: removed ? 2 : 1,
+    cursor: latest.version,
     hasMore: false,
   });
   transport.remove = async (id) => {
@@ -59,7 +60,11 @@ function createServer() {
       held.set(kind, gate);
       return gate.resolve;
     },
+    renameRow: (title: string) => {
+      latest = { ...latest, title, version: latest.version + 1 };
+    },
     removeRow: () => {
+      latest = { ...latest, version: latest.version + 1 };
       removed = true;
     },
   };
@@ -88,6 +93,11 @@ async function openDetail() {
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
   render(<RouterProvider router={router} />, { container: document });
   await findDeleteButton();
+  const changedElsewhere = (change: () => void) =>
+    act(async () => {
+      change();
+      await taskCacheSession.get(USER.id).pull();
+    });
   return {
     ...server,
     router,
@@ -97,11 +107,8 @@ async function openDetail() {
       await waitFor(() => expect(taskCacheSession.get(USER.id).tasks.has(TASK.id)).toBe(false));
       await settle();
     },
-    rowGone: () =>
-      act(async () => {
-        server.removeRow();
-        await taskCacheSession.get(USER.id).pull();
-      }),
+    rowGone: () => changedElsewhere(server.removeRow),
+    rowRenamed: (title: string) => changedElsewhere(() => server.renameRow(title)),
   };
 }
 
@@ -140,6 +147,55 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
     expect(path()).toBe('/today');
     expect(notFoundSeen).toBe(false);
+  });
+
+  it('지운 뒤 뒤로 가면 상세를 열기 전 화면이다', async () => {
+    const { answers, answerDelete, router, path } = await openDetail();
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    await waitFor(() => expect(path()).toBe('/today'));
+    act(() => router.history.back());
+    expect(await screen.findByText(OTHER.title)).toBeTruthy();
+    expect(path()).toBe(`/projects/${PROJECT.id}`);
+  });
+
+  it('주소가 /로 끝나도 오늘로 간다', async () => {
+    const { answers, answerDelete, router, path } = await openDetail();
+    act(() => router.history.back());
+    await screen.findByText(OTHER.title);
+    act(() => router.history.push(`/tasks/${TASK.id}/`));
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    await waitFor(() => expect(path()).toBe('/today'));
+  });
+
+  it('막 열린 상세에서 바로 지워도 오늘로 간다', async () => {
+    const { answers, answerDelete, router, path } = await openDetail();
+    act(() => router.history.back());
+    await screen.findByText(OTHER.title);
+    const pressWhenShown = new MutationObserver(() => {
+      const button = screen.queryByRole('button', { name: new RegExp(t.taskDetail.delete) });
+      if (!button) return;
+      pressWhenShown.disconnect();
+      expect(router.state.resolvedLocation?.pathname).toBe(`/projects/${PROJECT.id}`);
+      fireEvent.click(button);
+    });
+    pressWhenShown.observe(document, { childList: true, subtree: true });
+    act(() => router.history.forward());
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    await waitFor(() => expect(path()).toBe('/today'));
+  });
+
+  it('답을 기다리는 동안 다른 기기가 바꾼 제목을 보인다', async () => {
+    const { answers, rowRenamed } = await openDetail();
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await rowRenamed('바뀐 제목');
+    expect(await screen.findByDisplayValue('바뀐 제목')).toBeTruthy();
+    expect(await isDeleting()).toBe(true);
   });
 
   it('실패하면 쓰던 제목과 함께 그대로 남아 오류를 보이고, 다시 누르면 오늘로 간다', async () => {
@@ -205,7 +261,36 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(notFoundSeen).toBe(false);
   });
 
-  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로다', async () => {
+  it('뒤로 간 화면을 여는 사이에 지우기를 눌러도 그 화면으로 간다', async () => {
+    const { answers, answerDelete, rowRenamed, router, hold, path } = await openDetail();
+    const openProject = hold('project');
+    act(() => router.history.back());
+    await settle();
+    await rowRenamed('바뀐 제목');
+    expect(await screen.findByDisplayValue('바뀐 제목')).toBeTruthy();
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    openProject();
+    expect(await screen.findByText(OTHER.title)).toBeTruthy();
+    expect(path()).toBe(`/projects/${PROJECT.id}`);
+    expect(notFoundSeen).toBe(false);
+  });
+
+  it('다른 업무의 상세를 여는 사이에 답이 와도 그 업무로 간다', async () => {
+    const { answers, answerDelete, router, hold, path } = await openDetail();
+    const openOther = hold('task');
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => void router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } }));
+    await settle();
+    await answerDelete();
+    openOther();
+    expect(await screen.findByDisplayValue(OTHER.title)).toBeTruthy();
+    expect(path()).toBe(`/tasks/${OTHER.id}`);
+  });
+
+  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로고, 그 업무를 지우면 오늘로 간다', async () => {
     const { answers, answerDelete, router, path } = await openDetail();
     await pressDelete();
     await waitFor(() => expect(answers).toHaveLength(1));
@@ -216,5 +301,10 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(path()).toBe(`/tasks/${OTHER.id}`);
     expect(screen.getByDisplayValue(OTHER.title)).toBeTruthy();
     expect(await isDeleting()).toBe(false);
+
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]?.resolve());
+    await waitFor(() => expect(path()).toBe('/today'));
   });
 });

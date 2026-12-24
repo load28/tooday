@@ -31,11 +31,13 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
   const navigate = useNavigate();
   const router = useRouter();
   const t = useT();
+  const [ownPathname] = useState(() => router.state.location.pathname);
   const deleteTask = useTaskAction('deleteTask');
   const [deleting, setDeleting] = useState<Task>();
   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
-  const task = tasks[0] ?? (deleteTask.isError ? undefined : deleting);
+  const isDeleting = deleteTask.isPending || deleteTask.isSuccess;
+  const task = tasks[0] ?? (isDeleting ? deleting : undefined);
   if (!task)
     return (
       <Screen>
@@ -43,9 +45,8 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
       </Screen>
     );
   const onDelete = () => {
-    const { pathname } = router.state.location;
     const goToTodayUnlessLeft = () => {
-      if (router.state.location.pathname === pathname) void navigate({ to: '/today' });
+      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
     };
     setDeleting(task);
     deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
@@ -55,7 +56,7 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
       key={task.id}
       task={task}
       projects={projects}
-      isDeleting={deleteTask.isPending || deleteTask.isSuccess}
+      isDeleting={isDeleting}
       deleteFailed={deleteTask.isError}
       onDelete={onDelete}
     />

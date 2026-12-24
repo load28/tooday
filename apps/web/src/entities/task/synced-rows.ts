@@ -1,4 +1,4 @@
-import type { SyncConfig } from '@tanstack/react-db';
+import type { SyncAppliedReceipt, SyncConfig } from '@tanstack/react-db';
 
 type Row = { id: string };
 type Sink<T extends Row> = Pick<Parameters<SyncConfig<T, string>['sync']>[0], 'begin' | 'write' | 'commit'>;
@@ -15,11 +15,20 @@ export function createSyncedRows<T extends Row>() {
   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
   const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
 
-  function commit(writes: readonly Write<T>[]) {
-    if (!sink || writes.length === 0) return;
-    sink.begin();
-    for (const write of writes) sink.write(write);
-    return sink.commit();
+  function commit(target: Sink<T>, writes: readonly Write<T>[], options?: { snapshot: true }): SyncAppliedReceipt {
+    target.begin(options);
+    for (const write of writes) target.write(write);
+    return target.commit();
+  }
+
+  const allRows = (): Write<T>[] => [...present.values()].map((value) => ({ type: 'insert', value }));
+
+  function commitNow(target: Sink<T>, writes: readonly Write<T>[]): SyncAppliedReceipt {
+    return commit(target, writes) === true || commit(target, allRows(), { snapshot: true });
+  }
+
+  function commitChanges(target: Sink<T>, writes: readonly Write<T>[]): SyncAppliedReceipt {
+    return writes.length === 0 || commitNow(target, writes);
   }
 
   function put({ row, stamp }: Stamped<T>): Write<T> {
@@ -28,6 +37,9 @@ export function createSyncedRows<T extends Row>() {
     stamps.set(row.id, stamp);
     return { type, value: row };
   }
+
+  const putNewer = (rows: readonly Stamped<T>[]): Write<T>[] =>
+    rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put);
 
   function takeOut(ids: readonly string[]): Write<T>[] {
     return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
@@ -39,9 +51,7 @@ export function createSyncedRows<T extends Row>() {
       [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
       sink = next;
-      next.begin({ snapshot: true });
-      for (const row of seed) next.write(put(row));
-      next.commit();
+      commit(next, seed.map(put), { snapshot: true });
     },
     detach(): void {
       sink = undefined;
@@ -49,19 +59,25 @@ export function createSyncedRows<T extends Row>() {
       stamps.clear();
     },
     async apply(rows: readonly Stamped<T>[]): Promise<void> {
-      if (!sink) return;
-      await commit(rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put));
+      if (sink) await commitChanges(sink, putNewer(rows));
+    },
+    applyWithSave(rows: readonly Stamped<T>[]): void {
+      if (sink) commit(sink, putNewer(rows));
+    },
+    async showHeld(): Promise<void> {
+      if (sink) await commitNow(sink, []);
     },
     async remove(refs: readonly StampedId[]): Promise<void> {
       if (!sink) return;
       const newer = refs.filter(isNewer);
       for (const { id, stamp } of newer) stamps.set(id, stamp);
-      await commit(takeOut(newer.map(({ id }) => id)));
+      await commitChanges(sink, takeOut(newer.map(({ id }) => id)));
     },
     async forget(refs: readonly StampedId[]): Promise<void> {
+      if (!sink) return;
       const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
       for (const id of unchanged) stamps.delete(id);
-      await commit(takeOut(unchanged));
+      await commitChanges(sink, takeOut(unchanged));
     },
   };
 }
