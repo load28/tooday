@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('BFF 요청의 응답 상한 (T260)', () => {
+describe('BFF 요청: 응답 상한(T260)과 401 뒤의 갱신(T353)', () => {
   const servers: Server[] = [];
 
   async function startBff(...answers: RequestListener[]) {
@@ -57,6 +57,8 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
     }),
   );
   const refreshed = respond(200, '{"result":{"data":{"ok":true}}}');
+  const CHANGES = { tasks: [], projects: [], cursor: 7, hasMore: false };
+  const answered = respond(200, JSON.stringify({ result: { data: CHANGES } }));
 
   const sessionLost = vi.fn();
   const readChanges = (signal = new AbortController().signal) => {
@@ -143,6 +145,37 @@ describe('BFF 요청의 응답 상한 (T260)', () => {
       meta: { httpStatus: 401, requestId: 'req-status-401', causes: undefined },
     });
     expect(sessionLost).toHaveBeenCalledTimes(1);
+  });
+
+  it('갱신에 성공하면 다시 보낸 요청의 답을 돌려주고, 세션 상실을 알리지 않는다', async () => {
+    await startBff(unauthorized, refreshed, answered);
+    expect(await readChanges()).toEqual(CHANGES);
+    expect(sessionLost).not.toHaveBeenCalled();
+  });
+
+  it('403은 토큰의 만료가 아니므로 갱신하지 않고 그대로 돌려준다', async () => {
+    const forbidden = { error: { message: '거절', code: -32_003, data: { code: 'FORBIDDEN', httpStatus: 403 } } };
+    const { received } = await startBff(respond(403, JSON.stringify(forbidden)), refreshed, answered);
+    expect(await readChanges()).toMatchObject({ data: { code: 'FORBIDDEN' }, meta: { httpStatus: 403 } });
+    await received(1);
+  });
+
+  it('SSR은 새 쿠키를 브라우저에 돌려줄 수 없으므로 갱신하지 않고 401을 돌려준다', async () => {
+    vi.unstubAllGlobals();
+    const { received } = await startBff(unauthorized, refreshed, answered);
+    expect(await readChanges()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401 } });
+    await received(1);
+    expect(sessionLost).not.toHaveBeenCalled();
+  });
+
+  it('갱신을 기다리는 사이 부른 쪽이 취소했으면, 갱신이 거절돼도 세션 상실을 알리지 않는다', async () => {
+    const caller = new AbortController();
+    await startBff(unauthorized, (request, response) => {
+      caller.abort();
+      unauthorized(request, response);
+    });
+    expect(await readChanges(caller.signal)).toMatchObject({ meta: { causes: 'AbortError' } });
+    expect(sessionLost).not.toHaveBeenCalled();
   });
 
   it.each([
