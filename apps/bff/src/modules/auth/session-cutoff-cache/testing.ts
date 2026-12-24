@@ -59,6 +59,7 @@ export function cacheContract(name: string, make: () => Promise<CacheUnderTest>,
   describe.skipIf(skip)(`${name} — 만료 (T348)`, () => {
     it.each([
       { when: '처음 쓰면', before: undefined, write: at(100), kept: at(100) },
+      { when: 'cutoff 없음을 덮으면', before: NONE, write: at(100), kept: at(100) },
       { when: '더 늦은 값으로 덮으면', before: at(100), write: at(200), kept: at(200) },
       { when: '같은 값을 다시 쓰면', before: at(100), write: at(100), kept: at(100) },
       { when: '더 이른 값이 와서 있던 값을 지켜도', before: at(200), write: at(100), kept: at(200) },
@@ -66,7 +67,7 @@ export function cacheContract(name: string, make: () => Promise<CacheUnderTest>,
       { when: '삭제 표시를 지켜도', before: DELETED, write: at(300), kept: DELETED },
     ])('set은 $when 만료를 처음부터 다시 잡는다', async ({ before, write, kept }) => {
       const { cache, pass } = await make();
-      if (before) await cache.set('u1', before);
+      if (before) await cache.fill('u1', before);
       await pass(MOST_OF_TTL_MS);
       await cache.set('u1', write);
       await pass(MOST_OF_TTL_MS);
