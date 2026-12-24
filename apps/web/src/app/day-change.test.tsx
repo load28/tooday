@@ -126,7 +126,7 @@ const pickedDays = () => screen.getAllByRole('radio', { checked: true }).map((ce
 
 describe('오늘 화면을 열어 둔 사이 날짜가 바뀌면 (T358)', () => {
   it('새 날을 받을 때까지 보던 화면을 두고, 받으면 새 날의 오늘과 새 범위의 업무가 보인다', async () => {
-    const { state, leaveOpenFor } = await open('/today');
+    const { state, asked, leaveOpenFor } = await open('/today');
     await stepUntil(() => heroOf(WED_16));
 
     state.online = false;
@@ -141,6 +141,7 @@ describe('오늘 화면을 열어 둔 사이 날짜가 바뀌면 (T358)', () => 
     expect(pickedDays()).toEqual([THU_17]);
     await pickDay('9월 21일 월요일');
     expect(screen.queryByText(NEXT_MONDAY.title)).toBeTruthy();
+    expect(asked('auth.getCurrentUser')).toHaveLength(1);
   });
 
   it.each([
@@ -196,6 +197,7 @@ describe('인사이트를 열어 둔 사이 날짜가 바뀌면 (T358)', () => {
     await step(3_000);
     expect(screen.queryByText('2026-09-17에 밀린 일')).toBeTruthy();
     expect(asked('task.insights').at(-1)).toEqual({ today: '2026-09-17', days: 7 });
+    expect(asked('auth.getCurrentUser')).toHaveLength(1);
   });
 });
 
