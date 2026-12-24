@@ -48,7 +48,9 @@ const targetGroupErrors = (ingress: Fields, service: Fields): string[] => {
       .map(([key, value]) => ({ key, value, actual: values.get(key) ?? awsDefaults[key] }))
       .filter(({ value, actual }) => actual !== value)
       .map(({ key, value, actual }) => `${attributesAnnotation}의 ${key}가 ${value}여야 한다(지금: ${actual ?? '없음'})`),
-    ...(sticky && targetType !== 'ip' ? [`고정 세션에는 ${targetTypeAnnotation}이 ip여야 한다(지금: ${String(targetType ?? '없음')})`] : []),
+    ...(sticky && targetType !== 'ip'
+      ? [`고정 세션에는 ${targetTypeAnnotation}이 ip여야 한다(지금: ${String(targetType ?? '없음')})`]
+      : []),
   ];
 };
 
@@ -58,7 +60,9 @@ try {
   const resources = readResources(input);
   const targetGroups = resources
     .filter((resource) => isKind(resource, { apiVersion: 'networking.k8s.io/v1', kind: 'Ingress' }))
-    .flatMap((ingress) => backendServiceNames(ingress).map((name) => ({ ingress, service: serviceOf(ingress, name, resources) })));
+    .flatMap((ingress) =>
+      backendServiceNames(ingress).map((name) => ({ ingress, service: serviceOf(ingress, name, resources) })),
+    );
   if (!targetGroups.some(({ service }) => metadataOf(service).name === stickyService)) {
     throw new Error(`Service ${stickyService}을 가리키는 Ingress가 렌더 결과에 없다`);
   }
@@ -71,7 +75,9 @@ try {
     process.exit(1);
   }
   const applied = Object.entries(stickinessOn).map(([key, value]) => `${key}=${value}`);
-  console.log(`${input}: ALB 대상 그룹 ${targetGroups.length}개 중 Service ${stickyService}의 것만 고정 세션을 쓴다(${applied.join(', ')})`);
+  console.log(
+    `${input}: ALB 대상 그룹 ${targetGroups.length}개 중 Service ${stickyService}의 것만 고정 세션을 쓴다(${applied.join(', ')})`,
+  );
 } catch (error) {
   console.log(`::error file=${input}::${(error as Error).message}`);
   process.exit(1);
