@@ -38,7 +38,7 @@ const text = async (p: Page = page) => String(await p.evaluate(`(document.body?.
 const until = async (t: string | RegExp, ms = 8000, p: Page = page) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { const x = await text(p); if (typeof t === 'string' ? x.includes(t) : t.test(x)) return Math.round(performance.now() - t0); await Bun.sleep(15); } return -1; };
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 const today = day(0);
-let session = { cookie: '' };
+let session = { cookie: '' }; let secret = '';
 const other = async (proc: string, body: object) => { const r = await fetch(`http://localhost:3012/trpc/${proc}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: web, cookie: session.cookie }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(`${proc} ${r.status} ${await r.text()}`); };
 const task = (title: string, date: string, projectId: string | null) => ({ id: crypto.randomUUID(), title, date, projectId, startAt: '09:00', durationMin: 30 });
 const go = (to: string, params: object = {}, p: Page = page) => p.evaluate(`(window.__TSR_ROUTER__.navigate({ to: '${to}', params: ${JSON.stringify(params)} }), 0)`);
@@ -48,7 +48,7 @@ const crowd: { page: Page; close(): Promise<void> }[] = [];
 async function fresh() {
   await redis.send('FLUSHALL', []); await slow(0); rtt = 0;
   const user = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' };
-  await page.open(`${web}/login`); await until('가입하기');
+  secret = user.password; await page.open(`${web}/login`); await until('가입하기');
   await page.evaluate(`fetch('${api}/trpc/auth.signup', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify(user)}) }).then((r) => r.status)`);
   const login = await fetch('http://localhost:3012/trpc/auth.login', { method: 'POST', headers: { 'content-type': 'application/json', origin: web }, body: JSON.stringify({ email: user.email, password: user.password }) });
   session = { cookie: login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') };
@@ -166,6 +166,28 @@ if (what === 'delete') {
     const r = await page.read(); const again = r.path.includes('/tasks/') && r.text.includes('이 태스크 삭제'); let second = '';
     if (again) { broken.clear(); down.clear(); await page.press('이 태스크 삭제'); await Bun.sleep(1500); const x = await page.read(); second = ` | 다시 누름: ${x.path} ${x.text.replace(/\s+/g, ' ').slice(-60)}`; }
     out(`삭제(${name}): ${first}ms, ${r.path} "${r.text.replace(/\s+/g, ' ').slice(-60)}" | 삭제 요청 ${log.filter((x) => x.n === 'task.delete').map((x) => x.status)}${second} | 지나간 화면 ${r.seen.map((x) => x.slice(-40)).join(' → ')} | ${Math.round(performance.now() - t0)}`);
+  }
+}
+if (what === 'signout') {
+  const press = (label: string) => page.evaluate(`(() => { const bs = [...document.querySelectorAll('button')].filter((x) => x.innerText.trim().startsWith('${label}')); bs.at(-1)?.click(); return bs.length; })()`);
+  const flows: [string, string[]][] = [['auth.logout', ['로그아웃', '로그아웃']], ['auth.logoutAll', ['모든 기기에서 로그아웃', '모두 로그아웃']], ['auth.deleteAccount', ['계정 삭제', '계속', 'PW', '영구 삭제']]];
+  const ways: Record<string, (p: string) => Promise<unknown>> = { '그대로': async () => {}, '뒤로(다 열림)': async () => { await page.evaluate('(history.back(), 0)'); await Bun.sleep(700); }, '뒤로(바로)': () => page.evaluate('(history.back(), 0)'), '프로젝트로': async (id) => { await go('/projects/$projectId', { projectId: id }); await Bun.sleep(700); } };
+  for (const [proc, presses] of flows) for (const kind of ['답 옴', '실패', '답을 잃음']) for (const [way, leave] of Object.entries(ways)) {
+    if (kind !== '답 옴' && way.startsWith('뒤로(바')) continue;
+    const { projects } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(500); await go('/settings'); await until('로그아웃'); await Bun.sleep(400);
+    for (const label of presses.slice(0, -1)) {
+      if (label === 'PW') await page.evaluate(`(() => { const i = document.querySelector('input[type=password]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${secret}'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`); else await press(label);
+      await Bun.sleep(450);
+    }
+    const release = hold(proc); if (kind === '실패') down.add(proc); if (kind === '답을 잃음') broken.add(proc); log = [];
+    await press(presses.at(-1)!); await Bun.sleep(250); await leave(projects[0]!.id);
+    const before = await page.evaluate('location.pathname');
+    await page.evaluate(`(() => { const t0 = performance.now(); const seen = window.__seen = []; const look = () => { const b = document.body.innerText; const s = location.pathname.replace(/[0-9a-f-]{36}/, 'id') + (b.includes('오늘 업무') ? ' 업무 보임' : '') + (document.querySelector('[role=dialog]') ? ' 시트' : '') + (b.includes('실패') || document.querySelector('[role=alert]')?.innerText ? ' 오류' : ''); if (seen.at(-1)?.[1] !== s) seen.push([Math.round(performance.now() - t0), s]); requestAnimationFrame(look); }; look(); return 0; })()`);
+    release(); await Bun.sleep(1500);
+    const seen = JSON.stringify(await page.evaluate('window.__seen')); const user = await page.evaluate(`fetch('${api}/trpc/auth.getCurrentUser', { credentials: 'include' }).then((r) => r.text()).then((x) => (x.includes('@') ? '있음' : '없음'))`);
+    const len = await page.evaluate('history.length'); await page.evaluate('(history.back(), 0)'); await Bun.sleep(600); const back = `${String(await page.evaluate('location.pathname')).replace(/[0-9a-f-]{36}/, 'id')}${(await text()).includes('오늘 업무') ? ' 업무 보임' : ''}`;
+    down.clear(); broken.clear();
+    out(`${proc} ${kind} ${way}: 답 전 ${String(before).replace(/[0-9a-f-]{36}/, 'id')} → ${seen} | 서버의 사용자 ${user} | 기록 ${len}, 뒤로 ${back} | ${said()} | 오류 ${JSON.stringify((await page.read()).errors.slice(0, 2))}`.slice(0, 700));
   }
 }
 if (what === 'all' || what === 'tabs' || what === 'profiles') {

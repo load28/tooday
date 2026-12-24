@@ -70,12 +70,13 @@ function createServer() {
   };
 }
 
+let routerRef: any;
 async function openAt(entries: string[], ready: () => Promise<unknown>, who: User | null = USER) {
   const server = createServer();
   const unused = () => Promise.reject(new Error('쓰지 않는 요청'));
   let user: User | null = who; const leaving: Gate[] = []; const hang = async () => { const g = Promise.withResolvers<void>(); leaving.push(g); await g.promise; user = null; };
   const taskCacheSession = createTaskCacheSession(() => server.transport, false);
-  const auth = createAuthServerCache({
+  const auth = createAuthServerCache({ signedOut: () => { void routerRef?.navigate({ to: '/login', replace: true }); },
     getCurrentUser: async () => ({ user }),
     login: async () => { const g = Promise.withResolvers<void>(); leaving.push(g); await g.promise; user = USER; return USER; },
     signup: unused,
@@ -86,7 +87,7 @@ async function openAt(entries: string[], ready: () => Promise<unknown>, who: Use
     clearUserData: () => taskCacheSession.clear(),
     accountChanged: () => {},
   });
-  const router = createRouter({
+  const router = routerRef = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: entries, initialIndex: 1 }),
     context: { taskCacheSession, auth, endSession: () => auth.clear() },
