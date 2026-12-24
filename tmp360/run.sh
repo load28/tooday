@@ -17,7 +17,7 @@ checks) bun run typecheck 2>&1 | tail -5; bun run check 2>&1 | grep -v tmp360 | 
 trace|tmut) cp tmp360/trace.test.ts.txt apps/bff/src/tmp360.trace.test.ts
   t() { (cd apps/bff; TRACE_OUT=/tmp/t-$1 bun test --timeout 60000 ./src/tmp360.trace.test.ts > /tmp/log-$1 2>&1) || { grep -aE 'rror|fail' /tmp/log-$1 | head; tail -5 /tmp/t-$1; exit 1; }; }
   if [ $1 = trace ]; then t new; t new2; use old; t old; t old2; wc -l /tmp/t-*; for x in new2 old old2; do diff /tmp/t-new /tmp/t-$x > /tmp/df && echo "@@ new = $x" || { echo "@@ new != $x"; head -20 /tmp/df; }; done; echo "@@TRACE"; cat /tmp/t-new; echo "@@END"
-  else use old; t old; python3 tmp360/tmut.py $2 $3; fi ;;
+  else use old; t old; t o2; t o3; cmp /tmp/t-old /tmp/t-o2 && cmp /tmp/t-old /tmp/t-o3 && echo '@@ 옛 코드 세 번이 같음'; python3 tmp360/tmut.py $2 $3; fi ;;
 mut) use $2; time python3 tmp360/mut.py $2 $3 $4 $AUTH ;;
 shuffle) for f in sql/users sql/refresh-tokens; do for i in 1 2 3 4 5 6 7 8; do (cd apps/bff; bun test --randomize ./src/modules/auth/adapters/$f.test.ts 2>&1 | grep -aE '^ *[0-9]+ (pass|fail)|seed' | tr '\n' ' '); echo "$f"; done; done ;;
 esac
