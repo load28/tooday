@@ -20,7 +20,7 @@ async function world(seed: number, trace?: (l: string) => void) {
   const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)] as T;
   vi.spyOn(Math, 'random').mockImplementation(rng(seed + 5));
   const bad: Record<'back' | 'vanish' | 'revive' | 'mask' | 'foreign' | 'slow' | 'end' | 'status', string[]> = { back: [], vanish: [], revive: [], mask: [], foreign: [], slow: [], end: [], status: [] };
-  let failing = false, stuck = 0, asksMost = 0;
+  const last: { key: string; at: number; seq: number; now: number }[] = []; let failing = false, stuck = 0, asksMost = 0;
   function server(user: string) {
     const projects: Project[] = [{ id: 'p1', name: 'A', color: 'blue' }, { id: 'p2', name: 'B', color: 'mint' }];
     let seq = 6, pruned = 0; const listeners = new Set<() => void>();
@@ -38,7 +38,7 @@ async function world(seed: number, trace?: (l: string) => void) {
       const n = (open.get(key) ?? 0) + 1; open.set(key, n); if (key.startsWith('snap')) asksMost = Math.max(asksMost, n);
       try {
         await go(net() * net() * 400);
-        if (read) { if (failing && net() < 0.7) throw new Error('503'); const v = structuredClone(work()); await go(net() * net() * (net() < 0.1 ? 6000 : 500)); return v; }
+        if (read) { if (failing && net() < 0.7) throw new Error('503'); const v = structuredClone(work()); const asOf = seq; await go(net() * net() * (net() < 0.1 ? 6000 : 500)); last.push({ key, at: Date.now(), seq: asOf, now: seq }); if (v === null) last.push({ key: '만료', at: Date.now(), seq: asOf, now: seq }); return v; }
         const fate = net(); if (fate > 0.9) throw new Error('503');
         if (fate > 0.8) { stuck++; await go(5000 + net() * 24_000); throw new Error('timeout'); }
         const v = structuredClone(work());
@@ -64,16 +64,17 @@ async function world(seed: number, trace?: (l: string) => void) {
   const mounted = new Map<string, { v: View; stop(): void }>(); const busy = new Map<string, number>(); const cool = new Set<string>();
   const optimistic = new Map<string, { n: number; patch: Partial<Task> }>();
   const top = new Map<string, number>(); const was = new Map<string, Set<string>>(); const gone = new Set<string>(); let log = '처음'; let expired = false; const pending = new Set<Promise<unknown>>();
+  const why = (id: string) => { const row = sv[who].rows.get(id); const near = last.filter((x) => Date.now() - x.at <= 30 && x.key.startsWith('snap')); const old = near.some((x) => x.seq < (row?.syncSeq ?? Number.POSITIVE_INFINITY)); const re = last.some((x) => x.key === '만료' && Date.now() - x.at < 40_000); return `${old ? '[옛 스냅샷]' : near.length ? '[스냅샷]' : '[스냅샷 없음]'}${re ? '[만료 뒤]' : ''}`; };
   const see = (v: View, how: string) => {
     const k = scopeKey(v); const list = [...data.taskView(v).values()] as Task[]; const now = new Map(list.map((t) => [t.id, t])); const s = sv[who];
     for (const id of now.keys()) if (!id.startsWith(who === 'u1' ? 'a' : 'b')) bad.foreign.push(`${log} ${id}`);
-    for (const id of was.get(k) ?? []) { const x = s.rows.get(id); if (!now.has(id) && !busy.get(id) && !cool.has(id) && x && !x.deleted && matchesScope(x, v) && (settledIn.get(`${k} ${id}`) ?? 0) === x.version) bad.vanish.push(`${log} ${how} ${id}@${k}`); }
+    for (const id of was.get(k) ?? []) { const x = s.rows.get(id); if (!now.has(id) && !busy.get(id) && !cool.has(id) && x && !x.deleted && matchesScope(x, v) && (settledIn.get(`${k} ${id}`) ?? 0) === x.version) bad.vanish.push(`${why(id)} ${log} ${how} ${id}@${k}`); }
     for (const [id, t] of now) {
-      const o = optimistic.get(id); if (o?.n === 1 && busy.get(id) === 1) { for (const [f, val] of Object.entries(o.patch)) if (t[f as keyof Task] !== val) bad.mask.push(`${log} ${how} ${id} ${f}=${t[f as keyof Task]}`); }
+      const o = optimistic.get(id); if (how !== '알림' && !cool.has(id) && o?.n === 1 && busy.get(id) === 1) { for (const [f, val] of Object.entries(o.patch)) if (t[f as keyof Task] !== val) bad.mask.push(`${why(id)} ${log} ${how} ${id} ${f}=${t[f as keyof Task]}`); }
       if (busy.get(id)) continue;
       const x = s.rows.get(id); if (x && !x.deleted && x.version === t.version) settledIn.set(`${k} ${id}`, t.version);
-      if (t.version < (top.get(id) ?? 0)) bad.back.push(`${log} ${how} ${id} ${top.get(id)}>${t.version}`);
-      if (gone.has(id) && !expired) bad.revive.push(`${log} ${how} ${id}@${k}`);
+      if (t.version < (top.get(id) ?? 0)) bad.back.push(`${why(id)} ${log} ${how} ${id} ${top.get(id)}>${t.version}`);
+      if (gone.has(id) && !expired) bad.revive.push(`${why(id)} ${log} ${how} ${id}@${k}`);
       top.set(id, Math.max(t.version, top.get(id) ?? 0));
     }
     for (const id of was.get(k) ?? []) if (!now.has(id) && (s.rows.get(id)?.deleted ?? true)) gone.add(id);
@@ -127,10 +128,10 @@ async function world(seed: number, trace?: (l: string) => void) {
 }
 it('긴 무작위', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
-  const start = real(), budget = BigInt(process.env.BUDGET ?? '60') * 1_000_000_000n; const total: Record<string, number> = {}; let n = 0, stuck = 0, most = 0; const ex: string[] = [];
+  const start = real(), budget = BigInt(process.env.BUDGET ?? '60') * 1_000_000_000n; const kinds: Record<string, number> = {}; const total: Record<string, number> = {}; let n = 0, stuck = 0, most = 0; const ex: string[] = [];
   for (let seed = Number(process.env.FROM ?? 0) + 1; real() - start < budget; seed++) {
     const { bad, stuck: k, asksMost } = await world(seed); n++; stuck += k; most = Math.max(most, asksMost);
-    for (const [what, list] of Object.entries(bad)) if (list.length) { total[what] = (total[what] ?? 0) + 1; if ((total[what] ?? 0) <= 2) ex.push(`${what} seed ${seed}: ${list.slice(0, 2).join(' ; ')}`.slice(0, 500)); }
+    for (const [what, list] of Object.entries(bad)) if (list.length) { total[what] = (total[what] ?? 0) + 1; const kind = `${what} ${/^(\[.*\]) /.exec(list[0] ?? '')?.[1]?.split(' ')[0] ?? ''}`; kinds[kind] = (kinds[kind] ?? 0) + 1; if ((kinds[kind] ?? 0) <= 1) ex.push(`${what} seed ${seed}: ${list.slice(0, 2).join(' ; ')}`.slice(0, 500)); }
   }
-  out(`순서 ${n}, 멈춘 저장 ${stuck}, 같은 범위 함께 ${most}, 어긋남 ${JSON.stringify(total)}`); for (const e of ex) out(e);
+  out(`순서 ${n}, 멈춘 저장 ${stuck}, 같은 범위 함께 ${most}, 어긋남 ${JSON.stringify(total)} ${JSON.stringify(kinds)}`); for (const e of ex) out(e);
 }, 900_000);

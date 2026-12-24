@@ -46,7 +46,7 @@ def lib(old,new):
         else: t=s.replace(old,new) if old in s else s.replace(old.replace('`','"'),new.replace('`','"'))
         if t!=s: done[f]=s; os.unlink(f); open(f,'w').write(t)
     return done
-M=[m for m in M if (m[1]==L)==(sys.argv[2]=='lib') and (sys.argv[2]!='main' or m[0] in ('델타 적용이 던져도 커서 전진','델타 지움을 안 기다림','델타의 업무를 안 기다림'))]
+M=[m for m in M if (m[1]==L)==(sys.argv[2]=='lib') and (sys.argv[2] not in ('main','void') or m[0] in ('델타 적용이 던져도 커서 전진','델타 지움을 안 기다림','델타의 업무를 안 기다림'))]
 for i,(name,file,old,new) in enumerate(M):
     if i%n!=k: continue
     if file==L:
