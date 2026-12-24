@@ -1,6 +1,6 @@
 W='apps/web/src/'
 S=W+'app/trpc.ts';F=W+'entities/task/change-feed.ts';E=W+'app/task-events.ts';I=W+'app/idempotent-retry.ts';K=W+'shared/backoff.ts';A=W+'entities/task/aggregate-retry.ts'
-TEST='cd apps/web && NO_COLOR=1 bunx --no-install vitest run src/app/trpc.test.ts src/app/task-events.test.ts src/app/idempotent src/entities/task src/app/session-cookies.test.ts src/app/account-changed.test.ts src/features/insights'
+TEST='cd apps/web && NO_COLOR=1 bunx --no-install vitest run src/app/trpc.test.ts src/app/task-events.test.ts src/app/idempotent src/router.test.ts src/entities/task src/app/session-cookies.test.ts src/app/account-changed.test.ts src/features/insights'
 Q='{ baseMs: 200, capMs: 2_000, withinMs: 5_000 }'
 MUTANTS=[
 ('갱신 cap 60초',S,Q,'{ baseMs: 200, capMs: 60_000, withinMs: 5_000 }'),
