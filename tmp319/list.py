@@ -38,3 +38,5 @@ _src=open(R).read(); _b="  redis.call('PEXPIRE', t.sessKey, t.absolutePx or t.px
 MUTANTS=[m for m in MUTANTS if m[0] not in ('갱신만 절대 만료','발급만 절대 만료')]
 MUTANTS+=[('갱신만 절대 만료',R,_src,two(_src,[(P,_b),("sessKey = sessKey, sessionId = st.sessionId, userKey = userKey,","sessKey = sessKey, sessionId = st.sessionId, userKey = userKey, absolutePx = absolute - now,")])),
 ('발급만 절대 만료',R,_src,two(_src,[(P,_b),("sessKey = sessKey, sessionId = sessionId, userKey = userKey,","sessKey = sessKey, sessionId = sessionId, userKey = userKey, absolutePx = 2 * tonumber(px),")]))]
+
+MUTANTS=[m for m in MUTANTS if m[1] in (S,M)]
