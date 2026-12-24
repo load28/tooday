@@ -29,7 +29,9 @@ for n,v in(('jwtSecret','config.jwtSecret'),('emailHashSecret','config.emailHash
 def sh(c,to=900):
   try: r=subprocess.run(c,shell=True,capture_output=True,text=True,timeout=to,cwd='apps/bff'); return r.returncode,re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
   except subprocess.TimeoutExpired: return 124,'timeout'
-for n,es,ts in M:
+import sys
+want=[int(x) for x in sys.argv[1].split(",")]
+for n,es,ts in [M[i] for i in want]:
   subprocess.run('git checkout -q -- apps',shell=True)
   for f,a,b in es:
     s=open(f).read(); assert a in s,(n,f,a); open(f,'w').write(s.replace(a,b))
