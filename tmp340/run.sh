@@ -39,6 +39,15 @@ build)
   find /tmp/with -type f | wc -l
   echo "## same tree twice"; diff -rq /tmp/with /tmp/with2 | head
   echo "## with vs main"; diff -rq /tmp/with /tmp/main | head ;;
+lib)
+  cp tmp340/lib.test.ts apps/web/src/app/tmp340.test.ts; cd apps/web
+  try() { echo "## ===== $1"; [ -z "$2" ] || printf "%b\n" "$2" > vitest.setup.ts; NO_COLOR=1 bunx --no-install vitest run src/app/tmp340.test.ts 2>&1 | grep -E "##|Error|passed|failed"; }
+  try "constant 0.5" "Math.random = () => 0.5;"
+  try "0.5 + n * 2^-30" "let drawn = 0;\nMath.random = () => 0.5 + drawn++ * 2 ** -30;"
+  try "real" "export {};"
+  printf "let drawn = 0;\nMath.random = () => 0.5 + drawn++ * 2 ** -30;\n" > vitest.setup.ts; rm src/app/tmp340.test.ts
+  NO_COLOR=1 bunx --no-install vitest run 2>&1 | sum
+  grep -n "hash\|equal" $(readlink -f $(readlink -f node_modules/@tanstack/react-db)/../db/../db-ivm)/src/indexes.ts | head -60 ;;
 src)
   cd apps/web
   I=$(readlink -f $(readlink -f node_modules/@tanstack/react-db)/../db/../db-ivm); grep '"version"' $I/package.json; cat $I/src/hashing/murmur.ts $I/src/hashing/hash.ts; grep -rn "hash(" $I/src --include=*.ts | grep -v "^$I/src/hashing" | sed "s#$I/##" | head -40
