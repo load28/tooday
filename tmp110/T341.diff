@@ -1,9 +1,9 @@
 diff --git a/apps/bff/src/account-deletion-order.test.ts b/apps/bff/src/account-deletion-order.test.ts
 new file mode 100644
-index 0000000..70ed5bd
+index 0000000..bd0ffc2
 --- /dev/null
 +++ b/apps/bff/src/account-deletion-order.test.ts
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,136 @@
 +import { beforeEach, describe, expect, it } from 'bun:test';
 +import type { Transaction } from 'kysely';
 +import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
@@ -116,6 +116,18 @@ index 0000000..70ed5bd
 +
 +    expect(pruned).toEqual({ tasks: 1, projects: 1 });
 +    expect(await remainingUsers()).toEqual([STAYING]);
++  });
++
++  it('비밀번호를 바꾸는 중인 사용자의 것은 기다리지 않고 다음 번에 지운다', async () => {
++    await tombstones();
++    const pruner = new SqlTombstonePruner(db);
++    const pruned = await db.transaction().execute(async (change) => {
++      await change.updateTable('users').set({ password_hash: 'y' }).where('id', '=', LEAVING).execute();
++      return pruner.pruneTombstones(PRUNE_ALL);
++    });
++
++    expect(pruned).toEqual({ tasks: 1, projects: 1 });
++    expect(await pruner.pruneTombstones(PRUNE_ALL)).toEqual({ tasks: 1, projects: 1 });
 +  });
 +
 +  it('쓰기가 사용자 행을 쥐고 있어도 그 사용자의 것을 지운다', async () => {
