@@ -75,7 +75,7 @@ scripts/local-cluster.sh down
 1. BFF 이미지로 마이그레이션을 적용하고 앱의 로그인 계정 `tooday_app_1`을 만든다. 종료 코드가 0이다. 이 컨테이너는 소유자의 주소와 앱의 주소만 받는다.
 2. BFF를 앱의 로그인 계정으로 켠다. `/ready`가 200이다. 소유자의 주소는 받지 않는다.
 3. 웹을 켠다. `/robots.txt`가 200이고 공통 보안 헤더가 있다.
-4. `/login`을 연다. 200이고, 공통 보안 헤더와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
+4. `/login`을 연다. 200이고, 문서의 헤더(공통 보안 헤더와 `Cache-Control: no-store`)와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
 5. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
 6. `/login`을 다시 연다. 500이고, 오류 문서의 헤더와 CSP도 4와 같다.
 7. 웹을 SIGTERM으로 끄고 로그를 본다. 종료 코드가 0이고, `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.

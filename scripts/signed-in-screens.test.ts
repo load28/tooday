@@ -44,6 +44,7 @@ describe.each([
   const stops: (() => Promise<unknown>)[] = [];
   let web: string;
   let api: string;
+  let apiOnThisMachine: string;
   let page: Page;
 
   async function start({ command, cwd, env, readyUrl }: Server) {
@@ -76,6 +77,19 @@ describe.each([
     `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
       .then((answer) => answer.json())`;
 
+  async function logOutEverywhereFromAnotherDevice(account: { email: string; password: string }) {
+    const send = (procedure: string, input: object, headers: Record<string, string>) =>
+      fetch(`${apiOnThisMachine}/trpc/${procedure}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-client': 'native', ...headers },
+        body: JSON.stringify(input),
+      });
+    const login = await send('auth.login', account, {});
+    const { result } = (await login.json()) as { result: { data: { accessToken: string } } };
+    const { status } = await send('auth.logoutAll', {}, { authorization: `Bearer ${result.data.accessToken}` });
+    expect(status).toBe(200);
+  }
+
   const cacheControlOf = (address: string) =>
     page.evaluate(`fetch(${address}).then(({ headers }) => headers.get('cache-control'))`);
 
@@ -101,6 +115,7 @@ describe.each([
     const ports = freePorts();
     web = `http://${webHost}:${ports.web}`;
     api = `http://${apiHost}:${ports.bff}`;
+    apiOnThisMachine = `http://localhost:${ports.bff}`;
     await start({
       command: ['bun', '--no-env-file', 'src/index.ts'],
       cwd: join(repo, 'apps/bff'),
@@ -110,12 +125,12 @@ describe.each([
         BFF_PORT: String(ports.bff),
         BFF_ALLOWED_ORIGINS: web,
       },
-      readyUrl: `http://localhost:${ports.bff}/ready`,
+      readyUrl: `${apiOnThisMachine}/ready`,
     });
     await start({
       command: ['node', '.output/server/index.mjs'],
       cwd: join(repo, 'apps/web'),
-      env: { PORT: String(ports.web), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: `http://localhost:${ports.bff}` },
+      env: { PORT: String(ports.web), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: apiOnThisMachine },
       readyUrl: `http://localhost:${ports.web}/login`,
     });
     const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
@@ -217,14 +232,25 @@ describe.each([
       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
     }, 60_000);
 
+    async function goBackToLogin() {
+      await page.back();
+      return readWhen('로그인 화면이 열린다', ({ path, text }) => path === '/login' && text.includes('가입하기'));
+    }
+
     test('로그아웃하고 다른 곳으로 간 뒤 뒤로 가면 앞 사용자의 화면이 비치지 않고 로그인 화면이 열린다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/settings', account.email);
       expect(await callApi('auth.logout', {})).toBe(200);
       await page.open('about:blank');
-      await page.back();
-      const reopened = await readWhen('로그인 화면이 열린다', ({ path, text }) => path === '/login' && text.includes('가입하기'));
-      expect(reopened.seen.join()).not.toContain(account.email);
+      expect((await goBackToLogin()).seen.join()).not.toContain(account.email);
+    }, 60_000);
+
+    test('다른 곳에 가 있는 사이 다른 기기가 모두 로그아웃해도 뒤로 가면 같다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/projects', '인사이트');
+      await page.open('about:blank');
+      await logOutEverywhereFromAnotherDevice(account);
+      expect((await goBackToLogin()).seen.join()).not.toContain('인사이트');
     }, 60_000);
 
     test('다른 곳으로 떠난 화면은 SSE 자리를 바로 내놓는다', async () => {
