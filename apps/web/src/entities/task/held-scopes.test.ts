@@ -29,7 +29,8 @@ function setup(initial?: TaskScope[]) {
   });
   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
   const onExpire = vi.fn();
-  const scopes = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
+  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
+  const scopes = { ...created, hold: (scope: TaskScope, asker: object = {}) => created.hold(scope, asker) };
   const answer = async (settle: (pending: Answer) => void) => {
     const pending = answers.shift();
     if (!pending) throw new Error('기다리는 요청이 없습니다.');
@@ -166,6 +167,59 @@ describe('createHeldScopes', () => {
     await retried.ready;
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(scopes.loaded()).toEqual([week]);
+  });
+
+  describe('실패한 범위를 (T318)', () => {
+    async function failedFor(asker: object) {
+      const world = setup();
+      const failed = world.scopes.hold(week, asker);
+      const rejected = expect(failed.ready).rejects.toThrow('끊김');
+      await world.fail();
+      await rejected;
+      return { ...world, failed };
+    }
+
+    it('같은 쪽이 되물으면 다시 받지 않고 그 실패를 준다', async () => {
+      const asker = {};
+      const { scopes, fetch } = await failedFor(asker);
+      for (let i = 0; i < 3; i++) await expect(scopes.hold(week, asker).ready).rejects.toThrow('끊김');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('다른 쪽이 물으면 새로 받고, 그 뒤에는 실패했던 쪽에도 준비돼 있다', async () => {
+      const asker = {};
+      const { scopes, fetch, succeed } = await failedFor(asker);
+      const reopened = scopes.hold(week, {});
+      await succeed();
+      await reopened.ready;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(scopes.hold(week, asker).ready).toBe(true);
+    });
+
+    it('같은 쪽이라도 다른 범위는 받는다', async () => {
+      const asker = {};
+      const { scopes, succeed } = await failedFor(asker);
+      const other = scopes.hold(board, asker);
+      await succeed();
+      await other.ready;
+      expect(scopes.loaded()).toEqual([board]);
+    });
+
+    it('되물은 것도 잡은 것으로 세고, 모두 놓으면 버린 뒤 새로 받는다', async () => {
+      const asker = {};
+      const { scopes, failed, fetch, onExpire } = await failedFor(asker);
+      const again = scopes.hold(week, asker);
+      await expect(again.ready).rejects.toThrow('끊김');
+      failed.release();
+      await vi.advanceTimersByTimeAsync(GC_MS * 2);
+      expect(scopes.covers(inWeek)).toBe(true);
+      again.release();
+      await vi.advanceTimersByTimeAsync(GC_MS);
+      expect(scopes.covers(inWeek)).toBe(false);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      scopes.hold(week, asker);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('받는 동안 놓은 범위는 받은 때부터 gcTime 동안 둔다', async () => {

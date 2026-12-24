@@ -182,7 +182,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
       connect();
       return {
         loadSubset(subset) {
-          const hold = scopes.hold(scopeFromSubset(subset));
+          const hold = scopes.hold(scopeFromSubset(subset), subset.subscription ?? subset);
           holds.set(subset, hold);
           return hold.ready;
         },

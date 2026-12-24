@@ -170,6 +170,13 @@ async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): 
   await sql`select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId}))`.execute(tx);
 }
 
+function isRowExpired(row: { expires_at: Date; absolute_expires_at: Date }, now: number): boolean {
+  return isRefreshTokenExpired(
+    { expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() },
+    now,
+  );
+}
+
 export class SqlRefreshTokenStore implements RefreshTokenStore {
   private readonly db: Kysely<DatabaseSchema>;
   private readonly idleTtlMs: number;
@@ -231,10 +238,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       const row = await this.findRow(tx, token);
       // 잠금을 기다리는 사이 다른 Pod가 세션을 폐기했다
       if (!row) return null;
-      const expired = isRefreshTokenExpired(
-        { expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() },
-        now,
-      );
+      const expired = isRowExpired(row, now);
 
       if (row.superseded_at !== null) {
         const successor = await this.findUnusedSuccessor(tx, { token, refreshKey, seed: row.successor_seed });
@@ -306,14 +310,14 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
 
   async isSessionLive(sessionId: string): Promise<boolean> {
     // 세션은 자기 리프레시 토큰으로 존재한다 — 폐기되면 행이 사라지고, 아직 회전되지 않은 마지막 토큰과 함께 만료된다.
-    const row = await this.db
+    const lastTokens = await this.db
       .selectFrom('refresh_tokens')
-      .select('token_hash')
+      .select(['expires_at', 'absolute_expires_at'])
       .where('session_id', '=', sessionId)
       .where('superseded_at', 'is', null)
-      .where('expires_at', '>', new Date())
-      .executeTakeFirst();
-    return row !== undefined;
+      .execute();
+    const now = Date.now();
+    return lastTokens.some((row) => !isRowExpired(row, now));
   }
 
   async deleteExpired(limit: number): Promise<number> {
