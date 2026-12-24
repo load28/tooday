@@ -71,6 +71,10 @@ PostgreSQL도 이보다 긴 `statement_timeout`과 `idle_in_transaction_session_
 - 차례가 온 뒤에 연결을 빌린다. 그때 다른 요청이 풀을 채우고 있으면 `BFF_PG_CONNECT_TIMEOUT_MS`까지 기다리고, 넘기면 500이다.
 - 종료 상한을 넘기면 연결을 얻은 쓰기 하나만 마무리되고, 줄에 남은 쓰기는 시작하지 않는다. 그때 `trpc_internal_error`(`driver has already been destroyed`)가 남은 수만큼 찍힌다.
 - 조회는 이 줄을 서지 않는다. 조회의 차례는 따로 있다(아래).
+- **`users`에 딸린 행을 둘 이상 잠그는 앱의 트랜잭션은 `users` 행부터 잠근다**(T341). 계정 삭제가 `users` 행부터 지우고 외래 키를 따라 나머지를 지우기 때문이다. 반대 순서로 잠그면
+  서로 기다려 PostgreSQL이 둘 가운데 하나를 `deadlock detected`로 끊는다. 쓰기는 Pod 사이의 줄에 서는 문장에서 `users` 행도 `for key share`로 잠근다. 지운 표시의 정리, DB에 두는 세션의 갱신과 폐기도 `users` 행부터 잠근다.
+  새 트랜잭션을 더할 때도 지킨다. 행을 쥔 채 다른 트랜잭션을 기다리지 않는 것(만료된 토큰의 청소처럼 `skip locked`로 고른 행만 지우는 것)은 지키지 않아도 된다.
+- 같은 사용자의 계정 삭제를 기다린 쓰기는 401(`UNAUTHENTICATED`)로 끝난다.
 - 프로젝트를 정하는 업무 생성과 수정은 이 줄에 서기 전에 그 프로젝트가 있는지 조회한다. 이 조회는 어느 줄도 서지 않아, 몰리면 풀을 채울 수 있다.
 
 쓰기 하나가 기다릴 수 있는 시간은 세 상한의 합이다. 이 뒤에 쓰기 자신의 문장이 돈다.
@@ -234,7 +238,7 @@ SQL
 
 ```sql
 begin;
-select pg_advisory_xact_lock(hashtext('<USER_ID>'));
+select pg_advisory_xact_lock(hashtext('<USER_ID>')) from users where id = '<USER_ID>' for key share;
 with next as (
   insert into sync_counters (user_id, seq) values ('<USER_ID>', 1)
   on conflict (user_id) do update set seq = sync_counters.seq + 1

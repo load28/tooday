@@ -89,13 +89,13 @@ describe('계정 삭제와 겹친 쓰기는 사용자 행부터 잠근다 (T341)
     expect(await remainingUsers()).toEqual([STAYING]);
   });
 
-  it.each(Object.entries(SESSION_WRITES))('DB에 두는 세션의 %s: 삭제를 기다린 뒤 없는 세션으로 끝나고, 계정은 지워진다', async (_, {
-    write,
-    whenGone,
-  }) => {
-    expect(await outcomeAfterDeletion(write)).toBe(whenGone);
-    expect(await remainingUsers()).toEqual([STAYING]);
-  });
+  it.each(Object.entries(SESSION_WRITES))(
+    'DB에 두는 세션의 %s: 삭제를 기다린 뒤 없는 세션으로 끝나고, 계정은 지워진다',
+    async (_, { write, whenGone }) => {
+      expect(await outcomeAfterDeletion(write)).toBe(whenGone);
+      expect(await remainingUsers()).toEqual([STAYING]);
+    },
+  );
 
   it('비밀번호를 바꾸는 트랜잭션은 쓰기도 세션의 갱신과 폐기도 막지 않는다', async () => {
     await db.transaction().execute(async (change) => {
