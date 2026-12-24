@@ -194,6 +194,7 @@ describe.each([
     await router.navigate({ to });
     expect(arrived()).toBe(to);
     await answerAndExpectLogin();
+    expect(router.history.length).toBe(3);
   });
 
   it('다른 화면이 열리는 중일 때', async () => {

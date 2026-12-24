@@ -2,10 +2,8 @@ import type {
   CreateProjectRequest,
   CreateTaskRequest,
   Project,
-  ProjectChange,
   SyncChangesResponse,
   Task,
-  TaskChange,
   TaskPatch,
   TaskRangeRequest,
   TaskRangeResponse,
@@ -41,12 +39,6 @@ export interface ListChangesInput {
   limit?: number;
 }
 
-export interface ChangeWindow {
-  userId: string;
-  cursor: number;
-  upTo: number;
-}
-
 /** 소유자 스코프의 단건 참조 — 조회·삭제·프로젝트 필터에서 재사용 */
 export interface TaskRefInput {
   userId: string;
@@ -56,13 +48,6 @@ export interface TaskRefInput {
 export interface ListTasksByProjectInput {
   userId: string;
   projectId: string;
-}
-
-/** 인사이트 집계용 기간 조회 — 'YYYY-MM-DD' 양 끝 포함, 삭제 제외 */
-export interface ListTasksForInsightsInput {
-  userId: string;
-  from: string;
-  to: string;
 }
 
 /** 밀린 일 — before 이전 날짜의 미완료 태스크 (기간 무관) */
@@ -92,10 +77,10 @@ export interface ProjectStore {
   findById(input: { userId: string; id: string }): Promise<Project | null>;
   /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 PROJECT_NOT_FOUND */
   create(input: CreateProjectInput): Promise<{ project: Project; syncSeq: number }>;
-  changesSince(window: ChangeWindow): Promise<ProjectChange[]>;
 }
 
 export interface TaskStore {
+  /** 삭제되지 않은 태스크 중 date BETWEEN from AND to (상태 무관) — 인사이트 집계와 화면의 기간 스냅샷(TaskSyncReader)이 같은 조회를 쓴다 */
   listRange(input: ListTasksRangeInput): Promise<Task[]>;
   /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 null */
   findById(input: TaskRefInput): Promise<Task | null>;
@@ -103,8 +88,6 @@ export interface TaskStore {
   listByProject(input: ListTasksByProjectInput): Promise<Task[]>;
   /** 프로젝트별 완료/전체 태스크 수 — 프로젝트 없는(project_id null) 태스크는 제외 */
   countsByProject(userId: string): Promise<ProjectTaskCounts[]>;
-  /** 인사이트 집계 원본 — 삭제되지 않은 태스크 중 date BETWEEN from AND to (상태 무관) */
-  listForInsights(input: ListTasksForInsightsInput): Promise<Task[]>;
   /** 밀린 일 — 삭제되지 않았고 date < before && status != 'done'. 목록은 limit개, count는 전체 */
   listOverdue(input: ListOverdueInput): Promise<OverdueTasks>;
   /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 TASK_NOT_FOUND */
@@ -113,9 +96,6 @@ export interface TaskStore {
   update(input: UpdateTaskInput): Promise<Task>;
   /** 소프트 삭제 — tombstone으로 델타에 실린다. 이미 지운 내 태스크면 그대로 성공하고, 소유자가 아니거나 없는 태스크면 TASK_NOT_FOUND */
   remove(input: TaskRefInput): Promise<void>;
-  changesSince(window: ChangeWindow): Promise<TaskChange[]>;
-  /** 유저의 현재 sync seq — 클라이언트의 초기 커서 */
-  syncCursor(userId: string): Promise<number>;
 }
 
 /** 데이터와 커서를 같은 스냅샷에서 읽는 연산. 트랜잭션은 어댑터가 소유한다. */

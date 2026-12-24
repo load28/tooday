@@ -2,6 +2,7 @@ import { ConfigError } from '#bff/platform/config-error';
 import type { AppLogin } from '#bff/platform/db/app-login';
 import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
 import { loadNodeEnv } from '#bff/platform/node-env';
+import { SAFE_INTEGER, TIMER_MS, TIMER_SECONDS } from '#bff/platform/number-limits';
 
 export interface PgTimeoutsConfig {
   /** 문장 하나의 최대 실행 시간(ms) — 서버 `statement_timeout` */
@@ -94,10 +95,11 @@ export function databaseUrlRequiresTls(url: string): boolean {
 }
 
 function loadPgTimeouts(env: Env): PgTimeoutsConfig {
-  const statementTimeoutMs = readInteger(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 });
+  const statementTimeoutMs = readInteger(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1, max: TIMER_MS });
   const queryResponseTimeoutMs = readInteger(env, 'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS', {
     fallback: DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,
     min: 1,
+    max: TIMER_MS,
   });
   if (queryResponseTimeoutMs <= statementTimeoutMs) {
     throw new ConfigError(
@@ -106,18 +108,26 @@ function loadPgTimeouts(env: Env): PgTimeoutsConfig {
   }
   return {
     statementTimeoutMs,
-    idleInTransactionTimeoutMs: readInteger(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 }),
-    connectTimeoutMs: readInteger(env, 'BFF_PG_CONNECT_TIMEOUT_MS', { fallback: 5 * SECOND_MS, min: 1 }),
+    idleInTransactionTimeoutMs: readInteger(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', {
+      fallback: 10 * SECOND_MS,
+      min: 1,
+      max: TIMER_MS,
+    }),
+    connectTimeoutMs: readInteger(env, 'BFF_PG_CONNECT_TIMEOUT_MS', { fallback: 5 * SECOND_MS, min: 1, max: TIMER_MS }),
     queryResponseTimeoutMs,
-    idleTimeoutMs: readInteger(env, 'BFF_PG_IDLE_TIMEOUT_MS', { fallback: DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1 }),
-    maxLifetimeSeconds: readInteger(env, 'BFF_PG_MAX_LIFETIME_SECONDS', { fallback: DEFAULT_PG_MAX_LIFETIME_SECONDS, min: 1 }),
+    idleTimeoutMs: readInteger(env, 'BFF_PG_IDLE_TIMEOUT_MS', { fallback: DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1, max: TIMER_MS }),
+    maxLifetimeSeconds: readInteger(env, 'BFF_PG_MAX_LIFETIME_SECONDS', {
+      fallback: DEFAULT_PG_MAX_LIFETIME_SECONDS,
+      min: 1,
+      max: TIMER_SECONDS,
+    }),
   };
 }
 
 export function loadDatabaseConfig(env: Env): DatabaseConfig {
   return {
     databaseUrl: loadDatabaseUrl(env),
-    pgPoolSize: readInteger(env, 'BFF_PG_POOL_SIZE', { fallback: 10, min: 1 }),
+    pgPoolSize: readInteger(env, 'BFF_PG_POOL_SIZE', { fallback: 10, min: 1, max: SAFE_INTEGER }),
     pgTimeouts: loadPgTimeouts(env),
   };
 }

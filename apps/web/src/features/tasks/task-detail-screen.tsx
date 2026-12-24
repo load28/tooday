@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { STATUS_CHIP_TONE, STATUS_DOT_TONE, STATUS_ORDER } from '@/entities/task/status';
 import { useTaskDetailSheetStore } from '@/features/tasks/detail-sheet-store';
+import { useStayedHere } from '@/features/tasks/stayed-here';
 import { styles } from '@/features/tasks/task-detail-screen.styles';
 import {
   MetaList,
@@ -29,9 +30,8 @@ type TaskDetailScreenProps = {
 export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
   const taskQueries = useTaskServerQueries();
   const navigate = useNavigate();
-  const router = useRouter();
+  const stayedHere = useStayedHere();
   const t = useT();
-  const [ownPathname] = useState(() => router.state.location.pathname);
   const deleteTask = useTaskAction('deleteTask');
   const [deleting, setDeleting] = useState<Task>();
   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
@@ -45,8 +45,8 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
       </Screen>
     );
   const onDelete = () => {
-    const goToTodayUnlessLeft = () => {
-      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
+    const goToTodayUnlessLeft = async () => {
+      if (await stayedHere()) await navigate({ to: '/today', replace: true });
     };
     setDeleting(task);
     deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });

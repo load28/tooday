@@ -16,7 +16,7 @@ import { formatDuration } from '@/shared/time';
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
-  useRouter: () => ({ history: { back: vi.fn() } }),
+  useRouter: () => ({ history: { back: vi.fn() }, state: { isLoading: false } }),
 }));
 
 const t = getDictionary('ko');
@@ -251,6 +251,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
     const { server, write, pressAndSucceed } = setup();
     await write('우유');
     await pressAndSucceed();
+    await write('우유');
     await pressAndSucceed();
     expect(server.saved()).toEqual([content, content]);
   });
