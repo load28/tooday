@@ -88,6 +88,17 @@ const sheets = [
   },
 ];
 
+async function openAndSubmit(sheet: (typeof sheets)[number]) {
+  fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
+  const dialog = within(await screen.findByRole('dialog'));
+  if (sheet.next) fireEvent.click(dialog.getByRole('button', { name: sheet.next }));
+  for (const label of sheet.passwords) {
+    fireEvent.change(await dialog.findByLabelText(label), { target: { value: 'password' } });
+  }
+  fireEvent.click(await dialog.findByRole('button', { name: sheet.submit }));
+  return dialog;
+}
+
 afterEach(async () => {
   cleanup();
   onlineManager.setOnline(true);
@@ -97,19 +108,8 @@ afterEach(async () => {
 describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
   it.each(sheets)('$name: 오류 문구를 보이고 닫을 수 있으며, 온라인이 된 뒤 다시 하면 된다', async (sheet) => {
     const { send, signedOut } = renderSettings();
-    const openAndSubmit = async () => {
-      fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
-      const dialog = within(await screen.findByRole('dialog'));
-      if (sheet.next) fireEvent.click(dialog.getByRole('button', { name: sheet.next }));
-      for (const label of sheet.passwords) {
-        fireEvent.change(await dialog.findByLabelText(label), { target: { value: 'password' } });
-      }
-      fireEvent.click(await dialog.findByRole('button', { name: sheet.submit }));
-      return dialog;
-    };
-
     onlineManager.setOnline(false);
-    const dialog = await openAndSubmit();
+    const dialog = await openAndSubmit(sheet);
     expect(await dialog.findByText(sheet.error)).toBeTruthy();
     const cancel = dialog.getByRole<HTMLButtonElement>('button', { name: sheet.cancel });
     await waitFor(() => expect(cancel.disabled).toBe(false));
@@ -120,8 +120,21 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(signedOut).not.toHaveBeenCalled();
 
-    await openAndSubmit();
+    await openAndSubmit(sheet);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(send).toHaveBeenCalledTimes(2);
   });
+});
+
+it.each(sheets)('$name: 답을 기다리는 동안 시트가 열려 있고, 성공하면 닫힌다 (T321)', async (sheet) => {
+  const { send } = renderSettings();
+  const answer = Promise.withResolvers<void>();
+  send.mockReturnValueOnce(answer.promise);
+  await openAndSubmit(sheet);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByRole('dialog').dataset.state).toBe('open');
+
+  answer.resolve();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });

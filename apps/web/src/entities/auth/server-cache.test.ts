@@ -183,16 +183,18 @@ describe.each([
     expect(await data.resolveUser()).toEqual(user);
   });
 
-  it('세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않는다', async () => {
+  it('세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않고, 요청도 끊는다', async () => {
     const answer = Promise.withResolvers<void>();
+    const send = vi.fn((..._sent: unknown[]) => answer.promise);
     const { data, transport } = setup({
       getCurrentUser: async () => ({ user }),
       login: async () => other,
-      [name]: () => answer.promise,
+      [name]: send,
     });
     await data.resolveUser();
     const late = expect(run(data)).rejects.toMatchObject({ name: 'AbortError' });
     await data.clear();
+    expect(send.mock.lastCall?.at(-1)).toMatchObject({ aborted: true });
     await data.commands.login({ email: other.email, password: 'password' });
     vi.mocked(transport.clearUserData).mockClear();
     answer.resolve();
