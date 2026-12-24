@@ -25,7 +25,7 @@ index ef01da0..342f59a 100644
    if (appLogin) {
      await ensureAppLogin(db, appLogin);
 diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
-index 210d988..c9ad589 100644
+index 210d988..43c856e 100644
 --- a/apps/bff/src/platform/db/migrate.test.ts
 +++ b/apps/bff/src/platform/db/migrate.test.ts
 @@ -3,15 +3,26 @@ import type { Kysely } from 'kysely';
@@ -62,7 +62,7 @@ index 210d988..c9ad589 100644
  }
  
 +const yielded = (migration: string, retryInMs: number) => ({
-+  level: 'warn',
++  level: 'warn' as const,
 +  message: 'migration_yielded',
 +  fields: { migration, code: '55P03', message: 'canceling statement due to lock timeout', retryInMs },
 +});
