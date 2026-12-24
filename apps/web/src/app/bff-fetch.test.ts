@@ -9,7 +9,7 @@ it.each(Object.keys(COOKIE_EFFECT))('auth.%s 요청은 주소가 문자열, URL,
   expect([url, new URL(url), new Request(url)].map(authProcedureOf)).toEqual([name, name, name]);
 });
 
-it.each(['task.login', 'pub.refresh', 'auth.unknown', 'auth.toString', 'auth', 'login'])(
+it.each(['task.login', 'oauth.refresh', 'auth.unknown', 'auth.toString', 'auth', 'login'])(
   '%s은(는) 인증 요청이 아니다',
   (path) => {
     expect(authProcedureOf(`${BFF}/${path}`)).toBeUndefined();
