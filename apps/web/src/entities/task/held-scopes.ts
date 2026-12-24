@@ -6,7 +6,7 @@ interface HeldScope {
   refs: number;
   loaded: boolean;
   outdated: boolean;
-  answers: WeakMap<object, Promise<void>>;
+  readyByAsker: WeakMap<object, Promise<void>>;
   pending?: Promise<void>;
   expiry?: ReturnType<typeof setTimeout>;
 }
@@ -34,7 +34,7 @@ export function createHeldScopes<Answer>(
 
   function entryFor(scope: TaskScope): HeldScope {
     const key = scopeKey(scope);
-    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false, answers: new WeakMap() };
+    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false, readyByAsker: new WeakMap() };
     held.set(key, entry);
     return entry;
   }
@@ -71,10 +71,10 @@ export function createHeldScopes<Answer>(
     return entry.pending;
   }
 
-  function answerFor(entry: HeldScope, asker: object): Promise<void> {
-    const answer = entry.answers.get(asker) ?? load(entry);
-    entry.answers.set(asker, answer);
-    return answer;
+  function readyFor(entry: HeldScope, asker: object): Promise<void> {
+    const ready = entry.readyByAsker.get(asker) ?? load(entry);
+    entry.readyByAsker.set(asker, ready);
+    return ready;
   }
 
   for (const scope of initial) {
@@ -91,7 +91,7 @@ export function createHeldScopes<Answer>(
       entry.refs++;
       clearTimeout(entry.expiry);
       return {
-        ready: entry.loaded ? true : answerFor(entry, asker),
+        ready: entry.loaded ? true : readyFor(entry, asker),
         release() {
           entry.refs--;
           expireLater(entry);
