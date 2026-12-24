@@ -17,7 +17,7 @@ for (const l of labels) {
 const chrome = startChrome({ origins: labels.map(webOf), hostsOnThisMachine: 'nothing.test' });
 const page = (await chrome.openPage()) as any;
 const T = {
-  Button: { path: '/login', prep: '1', find: `document.querySelector('button[type="submit"]')`, read: `(()=>{const m=/scale\\(([^)]+)\\)/.exec(T.style.transform);return m?+m[1]:1})()`, rest: 1, held: 0.97, opt: { stiffness: 500, damping: 30, mass: 0.6 } },
+  Button: { path: '/login', prep: '1', find: `document.querySelector('button[type="submit"]')`, read: `(()=>{const m=getComputedStyle(T).transform;return m==='none'?1:+m.slice(7).split(',')[0]})()`, rest: 1, held: 0.97, opt: { stiffness: 500, damping: 30, mass: 0.6 } },
   Card: { path: '/projects', prep: '1', find: `[...document.querySelectorAll('button')].find(b=>b.innerText.includes('프로젝트하나'))`, read: `+T.style.getPropertyValue('--press-dim')`, rest: 0, held: 1, opt: { stiffness: 700, damping: 42, mass: 0.5 } },
   Row: { path: '/tasks/new', prep: `(()=>{if(document.querySelector('[role=dialog] [style*="press-dim"]'))return 1;const b=[...document.querySelectorAll('button')].filter(b=>/프로젝트/.test(b.innerText))[0];if(!b)throw new Error('no');b.click();throw new Error('opening')})()`, find: `document.querySelector('[role=dialog] [style*="press-dim"]')`, read: `+T.style.getPropertyValue('--press-dim')`, rest: 0, held: 1, opt: { stiffness: 700, damping: 42, mass: 0.5 } },
 }[target as 'Button' | 'Card' | 'Row'];
@@ -68,7 +68,8 @@ const diff = (a: Curve, b: Curve) => Math.max(...grid.map((t) => Math.abs(at(a, 
 for (const ph of ['down', 'up'] as const) {
   const [from, to] = ph === 'down' ? [T.rest, T.held] : [T.held, T.rest];
   const g = (spring as any)({ keyframes: [from, to], velocity: 0, ...T.opt });
-  const ref = Array.from({ length: 700 }, (_, n) => g.next(n).value as number);
+  const step = target === 'Button' ? 0.1 : 1;
+  const ref = Array.from({ length: 700 / step }, (_, n) => g.next(n * step).value as number);
   console.log(`## ${target} ${how} ${ph === 'down' ? '누름' : '뗌'}`);
   for (const l of labels) {
     const residual: number[] = [], start: number[] = [], inner: number[] = [], gap: number[] = [], end: number[] = [];
@@ -78,8 +79,8 @@ for (const ph of ['down', 'up'] as const) {
         if (i > 0) gap.push(t - c[i - 1]![0]);
         if (v === from || v === to) return;
         let best = 0;
-        for (let n = 0; n < ref.length; n++) { const d = Math.abs(ref[n]! - v), b = Math.abs(ref[best]! - v); if (d < b - 1e-12 || (Math.abs(d - b) < 1e-12 && Math.abs(n - t) < Math.abs(best - t))) best = n; }
-        residual.push(Math.abs(ref[best]! - v)); if (best < 90) offs.push(t - best);
+        for (let n = 0; n < ref.length; n++) { const d = Math.abs(ref[n]! - v), b = Math.abs(ref[best]! - v); if (d < b - 1e-12 || (Math.abs(d - b) < 1e-12 && Math.abs(n * step - t) < Math.abs(best * step - t))) best = n; }
+        residual.push(Math.abs(ref[best]! - v)); if (best * step < 45) offs.push(t - best * step);
       });
       if (offs.length) { start.push(q(offs, 0.5)); inner.push(Math.max(...offs) - Math.min(...offs)); }
       end.push(c.at(-1)![1]);
