@@ -258,7 +258,7 @@ index 44322ba..06da9a9 100644
      expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1, max: SAFE_INTEGER }),
    };
 diff --git a/apps/bff/src/platform/shutdown.test.ts b/apps/bff/src/platform/shutdown.test.ts
-index 3e68433..670b32b 100644
+index 3e68433..8077c7d 100644
 --- a/apps/bff/src/platform/shutdown.test.ts
 +++ b/apps/bff/src/platform/shutdown.test.ts
 @@ -3,6 +3,7 @@ import { createShutdown, type ShutdownDeps } from '#bff/platform/shutdown';
@@ -343,7 +343,7 @@ index 3e68433..670b32b 100644
      const done = shutdown('SIGTERM');
      await reached('close:db');
      expect(events).toContain('close:broker');
-@@ -157,21 +161,33 @@ describe('createShutdown', () => {
+@@ -157,21 +161,34 @@ describe('createShutdown', () => {
    }
  
    it('처리 중인 요청이 시간 안에 끝나지 않으면 남은 연결을 강제로 닫는다', async () => {
@@ -351,6 +351,7 @@ index 3e68433..670b32b 100644
 +    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'sse', 'forcedStop', 'broker', 'db'] });
      const done = shutdown('SIGTERM');
      await reached(`sleep:${TIMEOUT_MS}`);
++    await Bun.sleep(0);
      expect(events).not.toContain('job:tombstone');
      gates.timeout.resolve();
      await done;
@@ -380,7 +381,7 @@ index 3e68433..670b32b 100644
      const done = shutdown('SIGTERM');
      await reached(`sleep:${TIMEOUT_MS}`);
      gates.timeout.resolve();
-@@ -183,7 +199,7 @@ describe('createShutdown', () => {
+@@ -183,7 +200,7 @@ describe('createShutdown', () => {
    });
  
    it('브로커와 DB는 함께 닫기 시작한다', async () => {
@@ -389,7 +390,7 @@ index 3e68433..670b32b 100644
      const done = shutdown('SIGTERM');
      await reached('close:db');
      expect(events).toContain('close:broker');
-@@ -209,12 +225,12 @@ describe('createShutdown', () => {
+@@ -209,12 +226,12 @@ describe('createShutdown', () => {
    });
  
    const throwingSteps = [
@@ -458,10 +459,10 @@ index 6aea1c7..d6211ea 100644
  }
 diff --git a/apps/bff/src/sse-shutdown.test.ts b/apps/bff/src/sse-shutdown.test.ts
 new file mode 100644
-index 0000000..3a63cf6
+index 0000000..53a6add
 --- /dev/null
 +++ b/apps/bff/src/sse-shutdown.test.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +import { expect, it } from 'bun:test';
 +import { SYNC_EVENTS_PATH } from '@tooday/shared';
 +import { createAccessTokenService } from '#bff/modules/auth/access-token';
@@ -492,8 +493,9 @@ index 0000000..3a63cf6
 +  const closedAt: number[] = [];
 +  const streams = await Promise.all(signals.map(() => fetch(`${server.url.origin}${SYNC_EVENTS_PATH}`, { headers })));
 +  const ended = streams.map(async (stream, index) => {
-+    for await (const chunk of (stream.body as ReadableStream<Uint8Array>).pipeThrough(new TextDecoderStream())) {
-+      signals[index] = (signals[index] ?? 0) + chunk.split('event: change').length - 1;
++    const decoder = new TextDecoder();
++    for await (const chunk of stream.body ?? []) {
++      signals[index] = (signals[index] ?? 0) + decoder.decode(chunk).split('event: change').length - 1;
 +    }
 +    closedAt.push(performance.now());
 +  });
@@ -527,3 +529,18 @@ index 0000000..3a63cf6
 +  expect(signals.filter((count) => count === 2)).toHaveLength(stillOpen);
 +  expect((closedAt.at(-1) ?? 0) - startedAt).toBeLessThan(SPREAD_MS + 1_000);
 +});
+diff --git a/docs/operations/deployment.md b/docs/operations/deployment.md
+index 8a9c868..d5a39cd 100644
+--- a/docs/operations/deployment.md
++++ b/docs/operations/deployment.md
+@@ -471,8 +471,8 @@ CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마
+ 
+ ## BFF Pod 종료 시간 (T209)
+ 
+-BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE 닫기 →
+-처리 중 요청 대기(`BFF_SHUTDOWN_TIMEOUT_MS`, 기본 20초) → 정리 순서로 끝난다(T056). 쿠버네티스는 `terminationGracePeriodSeconds`
++BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE를 나눠 닫으며
++(`BFF_SHUTDOWN_SSE_SPREAD_MS`, production 기본 15초, T347) 처리 중 요청 대기(둘을 합쳐 `BFF_SHUTDOWN_TIMEOUT_MS`, 기본 20초) → 정리 순서로 끝난다(T056). 쿠버네티스는 `terminationGracePeriodSeconds`
+ (`deploy/k8s/base/bff.yaml`, 지금 40초, 없으면 30초)가 지나면 남은 프로세스에 SIGKILL을 보낸다.
+ 
+ CI(`scripts/ci/check-bff-shutdown-budget.ts`)는 production overlay를 렌더한 결과에서 drain + 요청 대기가 grace보다 작은지 확인한다.
