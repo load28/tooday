@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  wone_main_stall_40:
+  chk_T313:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh wone main stall 40
-  wone_A_stall_40:
+      - run: bash tmp103/run.sh chk T313
+  web_T313:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh wone A stall 40
-  web_A:
+      - run: bash tmp103/run.sh web T313
+  mut_T313:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh web A
-  chk_A:
+      - run: bash tmp103/run.sh mut T313
+  fz_main_0_100:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -47,4 +47,34 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp103/run.sh chk A
+      - run: bash tmp103/run.sh fz main 0 100
+  fz_T313_0_100:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp103/run.sh fz T313 0 100
+  fz_main_500000_100_1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp103/run.sh fz main 500000 100 1
+  fz_T313_500000_100_1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp103/run.sh fz T313 500000 100 1
