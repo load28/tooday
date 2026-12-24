@@ -168,8 +168,8 @@ describe('auth.login 레이트 리밋', () => {
     await login(app, { ip: '2001:db8:aaaa:bbbb::1' });
     const keys = limiter.keys();
     expect(keys.some((key) => key.includes(EMAIL) || key.toLowerCase().includes('abuse-test'))).toBe(false);
-    const emailHash = createEmailHasher(EMAIL_HASH_SECRET)(EMAIL);
-    expect(emailHash).not.toBe(createEmailHasher(JWT_SECRET)(EMAIL));
+    const emailHash = createEmailHasher({ emailHashSecret: EMAIL_HASH_SECRET })(EMAIL);
+    expect(emailHash).not.toBe(createEmailHasher({ emailHashSecret: JWT_SECRET })(EMAIL));
     expect(keys).toContain(`loginEmail:${emailHash}`);
     expect(keys).toContain(`loginEmailIp:${emailHash}:2001:db8:aaaa:bbbb::/64`);
   });
@@ -293,7 +293,7 @@ describe('세션을 확인하지 않는 로그아웃의 한도 (T307)', () => {
   ])('$how 토큰은 IP로 센다', async ({ forge }) => {
     const { app, config } = setup({ rateLimits: { trpcAnon: { limit: 1, windowMs: 60_000 } } });
     const { accessToken, user } = await signup(app, EMAIL);
-    const expired = await createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: -60_000 }).sign({
+    const expired = await createAccessTokenService({ ...config, accessTtlMs: -60_000 }).sign({
       userId: user.id,
       sessionId: 's',
     });
@@ -864,7 +864,7 @@ describe('보안 이벤트 로그', () => {
     expect(names).toContain('auth_refresh_reuse_detected');
     expect(names).toContain('rate_limited');
 
-    const emailHash = createEmailHasher(EMAIL_HASH_SECRET)(EMAIL);
+    const emailHash = createEmailHasher({ emailHashSecret: EMAIL_HASH_SECRET })(EMAIL);
     const failed = events.find((e) => e.event === 'auth_login_failed');
     expect(failed).toMatchObject({ ip: '8.8.8.8', emailHash });
     expect(events.find((e) => e.event === 'rate_limited')).toMatchObject({ rule: 'loginIp', path: 'auth.login', ip: '8.8.8.8' });

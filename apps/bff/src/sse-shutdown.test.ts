@@ -36,7 +36,7 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
     },
   });
 
-  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
+  const accessTokens = createAccessTokenService(config);
   const { id } = await stores.users.create({ email: 'sse@tooday.app', password: 'pw-for-sse-test', name: 'S', requestId: null });
   const { sessionId } = await stores.refreshTokens.issue(id);
   const headers = { Authorization: `Bearer ${await accessTokens.sign({ userId: id, sessionId })}` };
@@ -59,7 +59,8 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
     const exited = Promise.withResolvers<number>();
     const timeout = Promise.withResolvers<void>();
     let steps = 0;
-    await createShutdown({
+    const shutdownConfig = { shutdownDrainDelayMs: 0, shutdownSseSpreadMs: SPREAD_MS, shutdownTimeoutMs: TIMEOUT_MS };
+    await createShutdown(shutdownConfig, {
       logger,
       readiness: createReadiness([], { logger }),
       server,
@@ -67,9 +68,6 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
       stopJobs: [],
       closeConnections: [],
       closeRedis: () => {},
-      drainDelayMs: 0,
-      sseCloseSpreadMs: SPREAD_MS,
-      timeoutMs: TIMEOUT_MS,
       sleep: (ms) => {
         if (ms === TIMEOUT_MS) return timeout.promise;
         steps += 1;

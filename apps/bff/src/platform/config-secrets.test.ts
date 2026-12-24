@@ -148,15 +148,11 @@ describe('회전 연속성 — 같은 값은 현재 키로도 이전 키로도 �
     const after = loadConfig({ ...PROD_BASE, BFF_JWT_SECRET: JWT_SECRET, BFF_JWT_SECRET_PREVIOUS: KEY_BODY });
     expect(after.jwtSecretPrevious).toBe(before.jwtSecret);
 
-    const token = await createAccessTokenService({ secret: before.jwtSecret, previousSecret: null, ttlMs: 60_000 }).sign({
+    const token = await createAccessTokenService(before).sign({
       userId: 'u1',
       sessionId: 's1',
     });
-    const verifier = createAccessTokenService({
-      secret: after.jwtSecret,
-      previousSecret: after.jwtSecretPrevious,
-      ttlMs: 60_000,
-    });
+    const verifier = createAccessTokenService(after);
     expect(await verifier.verify(token)).toMatchObject({ userId: 'u1', sessionId: 's1' });
   });
 });

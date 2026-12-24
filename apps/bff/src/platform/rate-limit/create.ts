@@ -5,6 +5,7 @@ import { FailoverRateLimiter } from '#bff/platform/rate-limit/failover';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import { RedisRateLimiter } from '#bff/platform/rate-limit/redis';
+import type { RuntimeConfig } from '#bff/platform/runtime-config';
 
 /**
  * 장애 경고 로그를 1분에 한 번만 내보낸다(스펙 v1.1: 1분 1회) — Redis가 죽으면
@@ -37,16 +38,10 @@ export interface RateLimitersBundle {
  * Redis일 때는 장애 모드별로 감싼다(memory: 메모리로 대체 카운트, open: 허용) + 경고 로그 1분 1회.
  * 연결은 만든 쪽(앱 시작점)이 닫는다(T179).
  */
-export function createRateLimiters({
-  redis,
-  logger,
-  expectedReplicas,
-}: {
-  redis: Pick<RedisClient, 'send'> | null;
-  logger: Pick<Logger, 'warn'>;
-  /** T065: Redis 장애 때 메모리 대체 한도를 나눌 예상 Pod 수 */
-  expectedReplicas: number;
-}): RateLimitersBundle {
+export function createRateLimiters(
+  { expectedReplicas }: Pick<RuntimeConfig, 'expectedReplicas'>,
+  { redis, logger }: { redis: Pick<RedisClient, 'send'> | null; logger: Pick<Logger, 'warn'> },
+): RateLimitersBundle {
   if (!redis) {
     const memory = new MemoryRateLimiter();
     return { limiters: { memory, open: memory }, backend: 'memory' };

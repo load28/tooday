@@ -79,14 +79,17 @@ async function until(predicate: () => boolean): Promise<void> {
 describe('argon2 동시성 제한 (T052 C)', () => {
   it('동시 실행은 상한을 넘지 않고, 대기열이 차면 즉시 503 SERVER_BUSY + Retry-After: 1', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({ concurrency: 2, queueLimit: 2, inner: gate.hasher, logger: silentLogger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 2, queueLimit: 3 } },
+      { inner: gate.hasher, logger: silentLogger },
+    );
     const { app } = setup(new InMemoryUserStore(hasher));
 
-    // 2개 실행 + 2개 대기까지 받는다
-    const accepted = [1, 2, 3, 4].map((n) => signup(app, n));
+    // 2개 실행 + 3개 대기까지 받는다
+    const accepted = [1, 2, 3, 4, 5].map((n) => signup(app, n));
     await until(() => gate.waiting === 2);
-    // 대기열(2)이 찼으니 다음 요청들은 해시에 닿지 않고 바로 503
-    const rejected = await Promise.all([signup(app, 5), signup(app, 6)]);
+    // 대기열(3)이 찼으니 다음 요청들은 해시에 닿지 않고 바로 503
+    const rejected = await Promise.all([signup(app, 6), signup(app, 7)]);
     for (const res of rejected) {
       expect(res.status).toBe(503);
       expect(res.headers.get('retry-after')).toBe('1');
@@ -98,20 +101,19 @@ describe('argon2 동시성 제한 (T052 C)', () => {
     gate.releaseAll();
     await until(() => gate.waiting === 2);
     gate.releaseAll();
+    await until(() => gate.waiting === 1);
+    gate.releaseAll();
     const results = await Promise.all(accepted);
-    expect(results.map((res) => res.status)).toEqual([200, 200, 200, 200]);
+    expect(results.map((res) => res.status)).toEqual([200, 200, 200, 200, 200]);
     expect(gate.maxRunning).toBe(2);
   });
 
   it('대기가 상한(maxWaitMs)을 넘기면 503', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({
-      concurrency: 1,
-      queueLimit: 8,
-      maxWaitMs: 30,
-      inner: gate.hasher,
-      logger: silentLogger,
-    });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 8 } },
+      { maxWaitMs: 30, inner: gate.hasher, logger: silentLogger },
+    );
     const { app } = setup(new InMemoryUserStore(hasher));
 
     const first = signup(app, 1);
@@ -126,7 +128,10 @@ describe('argon2 동시성 제한 (T052 C)', () => {
 
   it('로그인의 더미 검증(없는 이메일)도 같은 제한을 받는다 — 포화 시 401이 아니라 503', async () => {
     const gate = gatedHasher();
-    const hasher = createBoundedPasswordHasher({ concurrency: 1, queueLimit: 1, inner: gate.hasher, logger: silentLogger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 1 } },
+      { inner: gate.hasher, logger: silentLogger },
+    );
     const { app } = setup(new InMemoryUserStore(hasher));
     const login = (ip: string) => app.request(path('auth.login'), post({ email: 'nobody@tooday.app', password: PASSWORD }, ip));
 

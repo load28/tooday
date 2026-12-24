@@ -80,15 +80,7 @@ const CLAIMS: AccessTokenClaims = { userId: 'user-1', sessionId: 'session-1' };
 
 const stageConfig = (stage: Stage) => loadConfig({ ...PROD_BASE, ...STAGES[stage] });
 
-const pod = (stage: Stage, nowMs = T0) => {
-  const config = stageConfig(stage);
-  return createAccessTokenService({
-    secret: config.jwtSecret,
-    previousSecret: config.jwtSecretPrevious,
-    ttlMs: config.accessTtlMs,
-    now: () => nowMs,
-  });
-};
+const pod = (stage: Stage, nowMs = T0) => createAccessTokenService(stageConfig(stage), { now: () => nowMs });
 
 const accepts = async (verifier: Stage, signer: Stage, { signedAt = T0, verifiedAt = T0 } = {}) => {
   const token = await pod(signer, signedAt).sign(CLAIMS);
