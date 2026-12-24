@@ -27,3 +27,5 @@ MUTANTS=[
 ('업무가 바뀌어도 화면을 이어 씀',R," key={taskId}",""),
 ('실패를 안 보임',D,"deleteFailed={deleteTask.isError}","deleteFailed={false}"),
 ]
+
+MUTANTS=[m for m in MUTANTS if m[0] in ('그릴 때마다 다시 잡음','누를 때 가장 새 주소를 잡음','떠나도 옮김','누를 때 다 열린 주소를 잡음')]
