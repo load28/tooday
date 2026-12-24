@@ -38,7 +38,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_0/10_T348
+      - run: bash tmp111/run.sh mut main 0/10 T348
   mut_main_1of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -69,7 +69,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_1/10_T348
+      - run: bash tmp111/run.sh mut main 1/10 T348
   mut_main_2of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -100,7 +100,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_2/10_T348
+      - run: bash tmp111/run.sh mut main 2/10 T348
   mut_main_3of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -131,7 +131,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_3/10_T348
+      - run: bash tmp111/run.sh mut main 3/10 T348
   mut_main_4of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -162,7 +162,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_4/10_T348
+      - run: bash tmp111/run.sh mut main 4/10 T348
   mut_main_5of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -193,7 +193,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_5/10_T348
+      - run: bash tmp111/run.sh mut main 5/10 T348
   mut_main_6of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -224,7 +224,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_6/10_T348
+      - run: bash tmp111/run.sh mut main 6/10 T348
   mut_main_7of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -255,7 +255,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_7/10_T348
+      - run: bash tmp111/run.sh mut main 7/10 T348
   mut_main_8of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -286,7 +286,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_8/10_T348
+      - run: bash tmp111/run.sh mut main 8/10 T348
   mut_main_9of10_T348:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -317,4 +317,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh mut_main_9/10_T348
+      - run: bash tmp111/run.sh mut main 9/10 T348
