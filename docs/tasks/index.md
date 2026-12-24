@@ -382,4 +382,5 @@
 | T359 | [문서와 그 문서의 파일을 같은 웹 Pod에서 받게 한다](T359-sticky-web-pods-during-rollout.md) | 중간 | ✅ 완료 |
 | T360 | [인증의 SQL 저장소를 저장소마다 파일 하나로 나눈다](T360-split-auth-sql-stores.md) | 중간 | ✅ 완료 |
 | T361 | [지운 프로젝트를 정리할 때 그 사용자의 업무에서만 찾는다](T361-prune-projects-by-owner.md) | 중간 | ✅ 완료 |
+| T363 | [시작 시각이 비어 있는 동안 일정을 적용할 수 없게 한다](T363-block-empty-start-time.md) | 중간 | ✅ 완료 |
 | T364 | [createTrpc가 알릴 곳을 만들 때 받는다](T364-tell-create-trpc-whom-to-notify.md) | 중간 | ✅ 완료 |
