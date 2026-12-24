@@ -1,0 +1,80 @@
+import { it } from 'bun:test';
+import { RedisClient } from 'bun';
+import { RedisRefreshTokenStore as NewStore } from '#bff/modules/auth/adapters/redis';
+import { RedisRefreshTokenStore as OldStore } from '#bff/modules/auth/adapters/redis-main';
+import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+const opts = { idleTtlMs: 14 * 86_400_000, absoluteTtlMs: 90 * 86_400_000, reuseGraceMs: 20_000 };
+async function fill(redis: RedisClient, sessionId: string, live: number, ended: number) {
+  const hashes = Array.from({ length: live }, () => hashRefreshToken(crypto.randomUUID()));
+  for (let i = 0; i < live; i += 500) await Promise.all(hashes.slice(i, i + 500).map((h) => redis.send('SET', [`refresh:${h}`, 'x', 'PX', '900000'])));
+  const all = [...hashes, ...Array.from({ length: ended }, () => hashRefreshToken(crypto.randomUUID()))];
+  for (let i = 0; i < all.length; i += 1000) await redis.sadd(`session:${sessionId}`, ...(all.slice(i, i + 1000) as [string]));
+}
+async function usec(redis: RedisClient) {
+  const line = String(await redis.send('INFO', ['commandstats'])).split('\n').find((l) => l.startsWith('cmdstat_evalsha'));
+  return line?.match(/usec_per_call=([\d.]+)/)?.[1];
+}
+it('hold', async () => {
+  const redis = await testRedis();
+  console.log(`## ${String(await redis.send('INFO', ['server'])).match(/redis_version:\S+/)?.[0]}`);
+  for (const [name, Store] of [['main', OldStore], ['pr', NewStore]] as const) {
+    for (const [live, ended] of [[0, 0], [96, 0], [250, 0], [300, 0], [1344, 0], [1344, 7296], [5000, 0], [20000, 0]] as const) {
+      await redis.send('FLUSHDB', []);
+      const store = new Store({ redis, ...opts });
+      let current = await store.issue('u');
+      await fill(redis, current.sessionId, live, ended);
+      await store.rotate('none');
+      await redis.send('CONFIG', ['RESETSTAT']);
+      await redis.send('CONFIG', ['SET', 'slowlog-log-slower-than', '0']);
+      await redis.send('CONFIG', ['SET', 'slowlog-max-len', '2000']);
+      await redis.send('SLOWLOG', ['RESET']);
+      const t = performance.now();
+      for (let i = 0; i < 300; i += 1) { const n = await store.rotate(current.token); if (!n) throw new Error('x'); current = n; }
+      const wall = (performance.now() - t) / 300;
+      const avg = await usec(redis);
+      const slow = (await redis.send('SLOWLOG', ['GET', '2000'])) as Array<[number, number, number, string[]]>;
+      const times = slow.filter((e) => String(e[3][0]).toUpperCase() === 'EVALSHA').map((e) => Number(e[2])).sort((a, b) => a - b);
+      console.log(`## ${name} live=${live} ended=${ended} avg=${avg}us p50=${times[Math.floor(times.length / 2)]} p99=${times[Math.floor(times.length * 0.99)]} max=${times.at(-1)} client=${wall.toFixed(3)}ms left=${await redis.scard(`session:${current.sessionId}`)}`);
+    }
+  }
+}, 180_000);
+it('load', async () => {
+  await testRedis();
+  const redis = new RedisClient(redisTestUrl ?? '');
+  await redis.connect();
+  const ping = new RedisClient(redisTestUrl ?? '');
+  await ping.connect();
+  for (const [name, Store] of [['main', OldStore], ['pr', NewStore], ['main', OldStore], ['pr', NewStore]] as const) {
+    await redis.send('FLUSHDB', []);
+    const store = new Store({ redis, ...opts });
+    const sessions = await Promise.all(Array.from({ length: 40 }, (_, i) => store.issue(`u${i}`)));
+    for (const s of sessions) await fill(redis, s.sessionId, 1344, 0);
+    for (const rate of [200, 1000, 2000]) {
+      const lat: number[] = [];
+      let stop = false;
+      const probe = (async () => { while (!stop) { const t = performance.now(); await ping.exists('session:none'); lat.push(performance.now() - t); await Bun.sleep(1); } })();
+      const start = performance.now();
+      let sent = 0;
+      const jobs: Promise<unknown>[] = [];
+      const busy = new Set<number>();
+      while (performance.now() - start < 5000) {
+        const due = ((performance.now() - start) / 1000) * rate;
+        while (sent < due) {
+          sent += 1;
+          const i = sent % sessions.length;
+          if (busy.has(i)) continue;
+          busy.add(i);
+          jobs.push(store.rotate(sessions[i]!.token).then((n) => { if (n) sessions[i] = n; busy.delete(i); }));
+        }
+        await Bun.sleep(1);
+      }
+      const n = jobs.length;
+      await Promise.all(jobs);
+      stop = true;
+      await probe;
+      lat.sort((a, b) => a - b);
+      console.log(`## load ${name} asked=${rate}/s done=${(n / 5).toFixed(0)}/s EXISTS p50=${lat[Math.floor(lat.length / 2)]?.toFixed(2)} p99=${lat[Math.floor(lat.length * 0.99)]?.toFixed(2)} max=${lat.at(-1)?.toFixed(2)}ms`);
+    }
+  }
+}, 180_000);

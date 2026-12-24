@@ -1,0 +1,151 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { expect, it } from 'bun:test';
+import { RedisClient } from 'bun';
+import { RedisRefreshTokenStore as NewStore } from '#bff/modules/auth/adapters/redis';
+import { RedisRefreshTokenStore as BadStore } from '#bff/modules/auth/adapters/redis-bad';
+import { RedisRefreshTokenStore as OldStore } from '#bff/modules/auth/adapters/redis-main';
+import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+
+const real = Date.now.bind(Date);
+const skew = new AsyncLocalStorage<number>();
+Date.now = () => real() + (skew.getStore() ?? 0);
+const rng = (a: number) => () => {
+  a = (a + 0x6d2b79f5) >>> 0;
+  let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const INSPECT = `
+local out = {}
+local n = 0
+local function bad(kind, id) out[#out + 1] = kind .. ' ' .. id end
+local live = {}
+for _, key in ipairs(redis.call('KEYS', 'refresh:*')) do
+  local raw = redis.call('GET', key)
+  if raw then
+    n = n + 1
+    local st = cjson.decode(raw)
+    local sess = 'session:' .. st.sessionId
+    local hash = string.sub(key, 9)
+    if redis.call('PTTL', key) < 0 then bad('noTtl', st.sessionId) end
+    if redis.call('EXISTS', sess) == 1 then
+      if redis.call('SISMEMBER', sess, hash) == 0 then bad('missingHash', st.sessionId) end
+      if not st.superseded then
+        if live[st.sessionId] then bad('twoLive', st.sessionId) end
+        live[st.sessionId] = redis.call('PTTL', key)
+      end
+    elseif not st.superseded then bad('orphanLive', st.sessionId)
+    else bad('orphanOld', st.sessionId) end
+    if redis.call('EXISTS', sess) == 1 and redis.call('SISMEMBER', 'user-sessions:' .. st.userId, st.sessionId) == 0 then bad('notListed', st.sessionId) end
+  end
+end
+for _, key in ipairs(redis.call('KEYS', 'session:*')) do
+  local id = string.sub(key, 9)
+  local ttl = redis.call('PTTL', key)
+  if ttl == -1 then bad('noTtl', id) end
+  if ttl ~= -2 then
+    if not live[id] then bad('liveWithoutToken', id)
+    elseif math.abs(live[id] - ttl) > 1 then bad('ttlDiffers', id) end
+  end
+end
+return { n, out }
+`;
+type Store = InstanceType<typeof NewStore>;
+type Sess = { id: string; toks: string[]; dead: boolean; user: string };
+
+async function run(name: string, pods: Array<{ make: typeof NewStore; idle: number; skew: number }>, seconds: number, extraGrace = 60) {
+  const url = redisTestUrl ?? '';
+  await testRedis();
+  const clients = await Promise.all(pods.map(async () => { const c = new RedisClient(url); await c.connect(); return c; }));
+  const eye = new RedisClient(url);
+  await eye.connect();
+  const count: Record<string, number> = {};
+  const inc = (k: string, by = 1) => { count[k] = (count[k] ?? 0) + by; };
+  const samples: string[] = [];
+  const stores = pods.map((p, i) => ({ skew: p.skew, store: new p.make({ redis: clients[i] as RedisClient, idleTtlMs: p.idle, absoluteTtlMs: 1500, reuseGraceMs: extraGrace }) as Store }));
+  const until = performance.now() + seconds * 1000;
+  let seed = 1;
+  let done = false;
+  async function world(s: number) {
+    const r = rng(s);
+    const user = `u${s}`;
+    const sessions: Sess[] = [];
+    const pick = () => stores[Math.floor(r() * stores.length)] as (typeof stores)[number];
+    const login = async () => {
+      const p = pick();
+      const t = await skew.run(p.skew, () => p.store.issue(user));
+      sessions.push({ id: t.sessionId, toks: [t.token], dead: false, user });
+      inc('login');
+    };
+    await login();
+    for (let step = 0; step < 14; step += 1) {
+      await Bun.sleep([0, 1, 20, 70, 130, 260][Math.floor(r() * 6)] ?? 0);
+      const jobs: Promise<unknown>[] = [];
+      const width = 1 + Math.floor(r() * 4);
+      for (let k = 0; k < width; k += 1) {
+        const x = r();
+        const sess = sessions[Math.floor(r() * sessions.length)] as Sess;
+        const p = pick();
+        if (x < 0.13) jobs.push(login());
+        else if (x < 0.2) {
+          const token = sess.toks[Math.floor(r() * sess.toks.length)] as string;
+          jobs.push((async () => {
+            const known = await clients[0]?.exists(`refresh:${new Bun.CryptoHasher('sha256').update(token).digest('hex')}`);
+            await skew.run(p.skew, () => p.store.revoke(token));
+            if (known && !(await eye.exists(`refresh:${new Bun.CryptoHasher('sha256').update(token).digest('hex')}`)) && !(await eye.exists(`session:${sess.id}`))) sess.dead = true;
+            inc('logout');
+          })());
+        } else if (x < 0.25) {
+          const before = sessions.slice();
+          jobs.push((async () => {
+            await skew.run(p.skew, () => p.store.revokeAllForUser(user));
+            for (const b of before) b.dead = true;
+            inc('logoutAll');
+          })());
+        } else {
+          const token = (x < 0.75 ? sess.toks.at(-1) : sess.toks[Math.floor(r() * sess.toks.length)]) as string;
+          const key = r() < 0.5 ? `k${Math.floor(r() * 2)}` : undefined;
+          jobs.push((async () => {
+            const wasDead = sess.dead;
+            const got = await skew.run(p.skew, () => p.store.rotate(token, { refreshKey: key, onReuseDetected: () => { sess.dead = true; inc('reuse'); } }));
+            if (got) { inc('rotated'); if (wasDead) { inc('RESURRECTED'); samples.push(`rotate after dead ${s}`); } if (!sess.toks.includes(got.token)) sess.toks.push(got.token); }
+            else inc('refused');
+          })());
+        }
+      }
+      await Promise.all(jobs);
+      for (const y of sessions) {
+        if (!y.dead) continue;
+        if (await stores[0]?.store.isSessionLive(y.id)) { inc('RESURRECTED'); samples.push(`live after dead ${s}`); }
+        inc('deadChecked');
+      }
+    }
+    inc('worlds');
+  }
+  const watch = (async () => {
+    while (!done) {
+      const [n, out] = (await eye.send('EVAL', [INSPECT, '0'])) as [number, string[]];
+      inc('inspections');
+      inc('tokensSeen', Number(n));
+      for (const line of out) { inc(`!${line.split(' ')[0]}`); if (samples.length < 6) samples.push(line); }
+      await Bun.sleep(3);
+    }
+  })();
+  await Promise.all(Array.from({ length: 60 }, async () => { while (performance.now() < until) await world(seed++); }));
+  done = true;
+  await watch;
+  console.log(`## ${name} ${JSON.stringify(count)}`);
+  for (const line of samples.slice(0, 3)) console.log(`##    ${line}`);
+  for (const c of [...clients, eye]) c.close();
+  return count;
+}
+const N = (idle: number, s = 0) => ({ make: NewStore, idle, skew: s });
+const O = (idle: number, s = 0) => ({ make: OldStore as unknown as typeof NewStore, idle, skew: s });
+const B = (idle: number, s = 0) => ({ make: BadStore as unknown as typeof NewStore, idle, skew: s });
+it('new+new', async () => { const c = await run('new+new', [N(500), N(500)], 40); expect(Object.keys(c).filter((k) => k.startsWith('!') || k === 'RESURRECTED')).toEqual([]); }, 90_000);
+it('new+new skew', async () => { await run('new+new, clocks -80ms/+80ms', [N(500, -80), N(500, 80)], 30); }, 90_000);
+it('new+new idle differs', async () => { await run('new idle 300 + new idle 800', [N(300), N(800)], 30); }, 90_000);
+it('new+old', async () => { await run('new+main', [N(500), O(500)], 30); }, 90_000);
+it('old+old', async () => { await run('main+main', [O(500), O(500)], 20); }, 90_000);
+it('control', async () => { await run('control: drops live hashes', [B(500), B(500)], 15); }, 90_000);
