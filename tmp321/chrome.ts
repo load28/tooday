@@ -123,6 +123,15 @@ if (what === 'more') {
     out(`기록(오늘→프로젝트→설정, ${way}): ${steps.join(', ')}`);
   }
 }
+if (what === 'cold') {
+  for (const way of ['그대로', '뒤로', '프로젝트로']) for (const latency of [0, 400]) {
+    const { projects } = await reset(); await raw.send('Network.enable'); await raw.send('Network.setCacheDisabled', { cacheDisabled: true }); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(700); await settings();
+    const release = hold('auth.logout'); await leaveBy('auth.logout'); if (way === '뒤로') await back(); if (way === '프로젝트로') { await go('/projects/$projectId', { projectId: projects[0]!.id }); await Bun.sleep(700); }
+    await raw.send('Network.emulateNetworkConditions', { offline: false, latency, downloadThroughput: 200_000, uploadThroughput: 200_000 }); await page.evaluate('performance.clearResourceTimings()'); await watch(); release(); await Bun.sleep(3500); const seen = await seenBy();
+    const files = await page.evaluate(`JSON.stringify(performance.getEntriesByType('resource').map((x) => x.name.split('/').pop() + '@' + Math.round(x.duration)))`);
+    await raw.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await raw.send('Network.setCacheDisabled', { cacheDisabled: false }); out(`HTTP 캐시 없이, 망 ${latency}ms, ${way}: ${seen} | 받은 파일 ${files}`);
+  }
+}
 if (what === 'frozen') {
   for (const way of ['그대로', '뒤로']) for (let i = 0; i < 2; i++) {
     await reset(); await page.open(`${web}/settings`); await until('로그아웃'); await Bun.sleep(900); if (way === '뒤로') { await go('/projects'); await Bun.sleep(500); await settings(); }

@@ -4,7 +4,7 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { TRPC_ENDPOINT, type User } from '@tooday/shared';
 import { it, vi } from 'vitest';
 import { getRouter } from '@/router';
-let reopened = 0;
+let reopened = 0, locks = true;
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 vi.mock('@/app/reopen-page', () => ({ reopenPage: () => { reopened += 1; } }));
 const OLD = process.env.ARM === 'main', FROM = Number(process.env.FROM ?? 1), BUDGET = Number(process.env.BUDGET ?? 60) * 1000;
@@ -48,13 +48,13 @@ async function run(seed: number) {
     } finally { open -= 1; }
   });
   vi.stubGlobal('EventSource', class extends EventTarget { static CLOSED = 2; readyState = 1; constructor() { super(); sources.add(this); } close() { this.readyState = 2; sources.delete(this); } });
-  Object.defineProperty(navigator, 'locks', { configurable: true, value: r() < 0.8 ? fakeLocks() : undefined });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: (locks = r() < 0.8) ? fakeLocks() : undefined });
   window.localStorage.clear(); reopened = 0;
   const router = getRouter(); const { auth, taskCacheSession } = router.options.context; const path = () => router.state.location.pathname;
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: ['/today', '/settings'], initialIndex: 1 }) });
   calm = true; await router.load(); calm = false;
   let ok = 0, failed = 0; const commands = [() => auth.commands.logout(), () => auth.commands.logoutAll(), () => auth.commands.deleteAccount({ password: 'x' })];
-  const press = async () => { const settings = path() === '/settings'; await pick(commands)().then(() => { ok += 1; if (OLD && settings && router.state.resolvedLocation?.pathname === '/settings') void router.navigate({ to: '/login' }); }, () => { failed += 1; }); };
+  let pressed = 0; const press = async () => { pressed += 1; const settings = path() === '/settings'; await pick(commands)().then(() => { ok += 1; if (OLD && settings && router.state.resolvedLocation?.pathname === '/settings') void router.navigate({ to: '/login' }); }, () => { failed += 1; }); };
   const steps = [press, press, () => router.navigate({ to: '/today' }), () => router.navigate({ to: '/projects' }), () => router.navigate({ to: '/settings' }), async () => router.history.back(), async () => { user = null; }, async () => { const t = Date.now() + 16 * 60_000; vi.setSystemTime(t); window.dispatchEvent(new Event('visibilitychange')); }] as const;
   const running: Promise<unknown>[] = [press()];
   const n = 1 + Math.floor(r() * 4); for (let i = 0; i < n; i++) { await wait(); running.push(Promise.resolve(pick(steps)()).catch(() => {})); }
@@ -77,6 +77,7 @@ async function run(seed: number) {
     if (!user && !ok && at !== '/login') { problems.push('~답을 못 받고 앱에 있음'); calm = true; await router.navigate({ to: at === '/projects' ? '/insights' : '/projects' }).catch(() => {}); await taskCacheSession.get(A.id).pull().catch(() => {}); await quiet(); if (path() !== '/login') problems.push(`다음 요청 뒤에도 ${path()}`); }
     if (path() === '/login') { calm = true; if (!(await login())) problems.push('나중 로그인이 끊김'); await quiet(); if (path() !== '/today' || taskCacheSession.userId !== B.id) problems.push(`나중 로그인 뒤 어긋남 ${path()}`); }
   }
+  for (const [i, p] of problems.entries()) if (!p.startsWith('~')) problems[i] = `${p} | 잠금 ${locks ? '있음' : '없음'}, 누름 ${pressed}, 서버 ${user ? user.name : '없음'}`;
   if (reopened) problems.push('~새로 열기');
   await Promise.all([taskCacheSession.clear(), auth.dispose()]); vi.useRealTimers();
   return { problems, kind: early ? '곧바로 다시 로그인' : ok ? '성공' : failed ? '실패·유실' : '-', log };
