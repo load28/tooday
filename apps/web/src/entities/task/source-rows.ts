@@ -26,9 +26,8 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
   async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
     await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
     await taskRows.apply(
-      changes
-        .filter((change) => !change.deleted && (taskRows.has(change.id) || acceptsNew(change)))
-        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
+      changes.filter((change) => !change.deleted).map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
+      acceptsNew,
     );
   }
 
@@ -56,9 +55,10 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
       };
     },
     /**
-     * 받은 스냅샷은 물은 범위의 전부다. 있던 행(held)이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다.
-     * 삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다. 묻지 않은 범위가 받아 둔 행은 아직 그 범위에 있을 수 있어
-     * held에 넣지 않는다. 그 행은 델타가 맡는다.
+     * 받은 스냅샷은 물은 범위의 전부다. 있던 업무(held)가 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다.
+     * 뺀 업무는 들은 버전만 남아, 나중에 다른 범위로 다시 들어오면 같은 버전부터 받아들인다(T333). 묻지 않은 범위가 받아 둔 업무는
+     * 아직 그 범위에 있을 수 있어 held에 넣지 않는다. 그 업무는 델타가 맡는다. 프로젝트도 어느 스냅샷에도 없으면 빼지만,
+     * 스냅샷이 모두 그 프로젝트의 stamp보다 앞의 것이면 만들기 전에 읽은 답일 수 있어 델타에 맡긴다(T333).
      */
     async applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
       const answered = {
@@ -66,7 +66,8 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
         projects: snapshots.flatMap((snapshot) => snapshot.projects),
       };
       await taskRows.forget(missingFrom(answered.tasks, held.tasks));
-      await projectRows.forget(missingFrom(answered.projects, held.projects));
+      const latestCursor = Math.max(...snapshots.map((snapshot) => snapshot.cursor));
+      await projectRows.forget(missingFrom(answered.projects, held.projects).filter(({ stamp }) => stamp <= latestCursor));
       for (const snapshot of snapshots) {
         await taskRows.apply(snapshot.tasks.map(byVersion));
         await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
