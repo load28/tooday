@@ -17,21 +17,35 @@ async function waitUntil(done: () => boolean) {
   while (!done()) await Bun.sleep(1);
 }
 
-async function serveWithOpenStreams() {
+interface ServeSseOptions {
+  connections: number;
+  beforeRequest?: () => Promise<void>;
+}
+
+async function serveSse({ connections, beforeRequest = async () => {} }: ServeSseOptions) {
   const config = loadConfig({ NODE_ENV: 'test' });
   const stores = memoryStores(config);
   const sync = new InMemorySyncBroker({ logger: silentLogger });
   const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
-  const server = Bun.serve({ port: 0, fetch: testApp({ config, ...stores, sync, sseConnections }).fetch });
+  const app = testApp({ config, ...stores, sync, sseConnections });
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      await beforeRequest();
+      return app.fetch(request);
+    },
+  });
 
   const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
   const { id } = await stores.users.create({ email: 'sse@tooday.app', password: 'pw-for-sse-test', name: 'S', requestId: null });
   const { sessionId } = await stores.refreshTokens.issue(id);
   const headers = { Authorization: `Bearer ${await accessTokens.sign({ userId: id, sessionId })}` };
 
-  const signals = Array.from({ length: CONNECTIONS }, () => 0);
+  const openStream = () => fetch(new URL(SYNC_EVENTS_PATH, server.url), { headers });
+
+  const signals = Array.from({ length: connections }, () => 0);
   const readSignals = async (index: number) => {
-    const response = await fetch(new URL(SYNC_EVENTS_PATH, server.url), { headers });
+    const response = await openStream();
     const decoder = new TextDecoder();
     for await (const chunk of response.body ?? []) {
       signals[index] = (signals[index] ?? 0) + decoder.decode(chunk).split('event: change').length - 1;
@@ -65,12 +79,12 @@ async function serveWithOpenStreams() {
     })('SIGTERM');
     return { exitCode: await exited.promise, steps, completed: lines.at(-1)?.fields };
   };
-  return { openCount: () => sseConnections.count(id), notify: () => sync.notify(id), signals, ended, shutdown };
+  return { openStream, openCount: () => sseConnections.count(id), notify: () => sync.notify(id), signals, ended, shutdown };
 }
 
 describe('종료할 때의 SSE (T347)', () => {
   it('하나씩 나눠 닫고, 아직 닫지 않은 SSE에는 신호가 계속 간다', async () => {
-    const { openCount, notify, signals, ended, shutdown } = await serveWithOpenStreams();
+    const { openCount, notify, signals, ended, shutdown } = await serveSse({ connections: CONNECTIONS });
     const openAt: number[] = [];
     const received = () => signals.filter((count) => count === 2).length;
 
@@ -88,7 +102,7 @@ describe('종료할 때의 SSE (T347)', () => {
   });
 
   it('나눠 닫는 사이 종료 대기 상한이 지나면 남은 SSE를 끊고 더 기다리지 않는다', async () => {
-    const { openCount, ended, shutdown } = await serveWithOpenStreams();
+    const { openCount, ended, shutdown } = await serveSse({ connections: CONNECTIONS });
 
     const result = await shutdown(async (_step, timeOut) => {
       timeOut();
@@ -97,5 +111,27 @@ describe('종료할 때의 SSE (T347)', () => {
     await ended;
 
     expect(result).toEqual({ exitCode: 0, steps: 1, completed: { signal: 'SIGTERM', sseClosed: 1, forced: true } });
+  });
+
+  it('나눠 닫기가 끝난 뒤에야 자리를 잡은 SSE는 평소의 재접속 대기만 받고 바로 끝난다', async () => {
+    const arrived = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const { openStream, openCount, shutdown } = await serveSse({
+      connections: 0,
+      beforeRequest: () => {
+        arrived.resolve();
+        return held.promise;
+      },
+    });
+    const late = openStream().then((response) => response.text());
+    await arrived.promise;
+
+    const finishing = shutdown(async () => {});
+    held.resolve();
+
+    const [, retry] = /^retry: (\d+)$/m.exec(await late) ?? [];
+    expect(Number(retry)).toBeWithin(1_000, 5_000);
+    expect(await finishing).toEqual({ exitCode: 0, steps: 0, completed: { signal: 'SIGTERM', sseClosed: 0, forced: false } });
+    expect(openCount()).toBe(0);
   });
 });

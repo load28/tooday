@@ -157,6 +157,15 @@ describe('ConnectionLimiter', () => {
     expect(limiter.count('late')).toBe(0);
   });
 
+  it('closeAll이 끝난 뒤 자리를 잡은 연결은 등록하자마자 중단한다', async () => {
+    const { limiter, closed, open } = openConnections([]);
+    await limiter.closeAll({ spreadMs: 0, sleep: async () => {} });
+    const lease = open('late');
+    expect(closed).toEqual(['late']);
+    lease?.release();
+    expect(limiter.count('late')).toBe(0);
+  });
+
   it('closeAll은 나눠 닫는 사이 남은 연결이 모두 끊기면 더 기다리지 않는다', async () => {
     const { limiter, closed, leases } = openConnections(['u0', 'u1', 'u2', 'u3']);
     const { waits, sleep } = recordedSleep(closed, () => {
