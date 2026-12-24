@@ -59,26 +59,31 @@
 
 ## 앱에 먼저 물러난다 (T342)
 
-앱이 도는 중에 마이그레이션이 테이블을 잠그므로, 둘이 서로 기다리면 PostgreSQL이 하나를 끊는다. 실행기(`migrateToLatest`)는 끊기는 쪽이 앱의 요청이 되지 않게 먼저 물러난다. 이를 위해 마이그레이션에 적을 것은 없다.
+앱이 도는 중에 마이그레이션이 테이블을 잠그므로, 둘이 서로 기다리면 PostgreSQL이 하나를 끊는다. 실행기(`migrateToLatest`)는 본문이 테이블 하나나 둘의 잠금을 잇달아 기다리는 동안 앱보다 먼저 물러난다. 여기까지는 마이그레이션에 적을 것이 없다.
+잠금을 쥔 채 일하는 시간은 실행기가 줄이지 못한다. 앱이 이미 기다리고 있으면 그동안 앱의 1초가 먼저 지나 앱이 끊길 수 있으므로, 아래 "지킬 것"은 쓰는 사람이 지킨다.
 
-1. 트랜잭션 안의 마이그레이션마다 본문에 앞서, 현재 스키마에서 이 계정이 소유한 모든 테이블을 `share update exclusive`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다. PostgreSQL은 1초(`deadlock_timeout`의 기본값)를
+1. 트랜잭션 안의 마이그레이션마다 본문에 앞서, 현재 스키마에서 이 계정이 소유한 모든 테이블을 `share update exclusive`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다(앱이 쓰는 문장 가운데 `revoke-sessions --all-users`가 PostgreSQL 세션 저장소에서 쓰는 TRUNCATE만 이 잠금이 풀리기를 기다린다). PostgreSQL은 1초(`deadlock_timeout`의 기본값)를
    기다린 뒤에야 자동 정리를 멈추므로 이 잠금은 테이블마다 3초까지 기다린다. 랩어라운드를 막는 자동 정리는 비키지 않는다([25.1.6](https://www.postgresql.org/docs/16/routine-vacuuming.html#AUTOVACUUM)).
    남의 테이블(확장이 만든 것 등)은 고칠 수도 없고 잠글 권한도 없을 수 있어 뺀다.
-2. 본문의 잠금은 0.4초까지만 기다린다(`set local lock_timeout`). 두 테이블을 잇달아 기다려도 0.8초라, 앱이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 먼저 물러난다.
+2. 본문의 잠금은 0.4초까지만 기다린다(`set local lock_timeout`). 사이에 다른 일이 없으면 두 테이블을 잇달아 기다려도 0.8초라, 앱이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 먼저 물러난다.
 3. 잠금을 얻지 못하면(`55P03` 시간 초과, `40P01` 교착) 그 마이그레이션을 모두 되돌려 테이블 잠금을 놓고, 1초부터 두 배씩 30초까지 쉬며 열 번 다시 한다. 물러날 때마다 `migration_yielded`(warn, `migration`·`code`·`message`·`retryInMs`)를 남긴다.
    다른 오류는 다시 하지 않는다. 쉬는 동안에도 다른 실행기를 막는 마이그레이션 잠금은 쥐고 있다. GitLab의 `with_lock_retries`도 짧은 `lock_timeout`과 쉬었다 다시 하기를 쓴다([문서](https://docs.gitlab.com/development/migration_style_guide/#retry-mechanism-when-acquiring-database-locks)).
 
 트랜잭션 밖의 마이그레이션(`outsideTransaction`)은 3만 한다. 잠금은 3초까지 기다리고, 물러나도 앞 문장은 되돌아가지 않는다. 위 "트랜잭션" 절의 규칙대로 다시 돌려도 되게 쓴다.
 
 한 마이그레이션이 끝내 얻지 못하면 쉬는 시간 181초와 열한 번의 기다림 뒤에 실패한다. Job은 네 번까지 돌지만 `activeDeadlineSeconds`(900초)가 그 모두를 묶으므로, 네 번째가 끝나기 전이나 물러난 마이그레이션이 여럿이면 더 일찍 기한에 닿을 수 있다.
-그때 도는 Pod는 `migrations_failed` 없이 끝나고, 까닭은 `migration_yielded`에 남아 있다.
+그때 도는 Pod는 `migrations_failed` 없이 끝나고, 까닭은 `migration_yielded`에 남는다.
 
 지킬 것:
 
 - 앱이 쓰는 테이블을 한 마이그레이션에서 셋 이상 세게 잠그지 않는다. 0.4초는 잠금마다 따로 재므로 셋이면 1초를 넘길 수 있다. 마이그레이션을 나눈다.
 - 앱의 쓰기를 막는 잠금(`share row exclusive`, `create index`의 `share`)을 잡은 테이블에 같은 마이그레이션에서 더 센 잠금을 잡지 않는다. 그 테이블을 읽은 뒤 쓰는 요청(프로젝트 만들기)과 겹치면
   앱의 쓰기가 1초를 기다리지 않고 바로 교착으로 실패한다(T338).
-- 쥔 잠금은 커밋까지 간다. 오래 걸리는 백필이나 `VALIDATE`를 센 잠금과 한 마이그레이션에 넣지 않는다. 1의 잠금도 커밋까지 가서, 오래 도는 마이그레이션 동안에는 어느 테이블에서도 자동 정리가 돌지 못한다.
+- 센 잠금을 잡은 뒤에는 다른 일을 하지 않고 바로 끝낸다. 쥔 잠금은 커밋까지 가고, 0.4초는 마이그레이션이 기다린 시간만 잰다. 센 잠금 둘 사이에 0.9초의 일을 두면 앱이 교착으로 끊겼다(리뷰가 로컬에서 한 번 쟀다).
+  백필과 `VALIDATE`는 다른 마이그레이션으로 나눈다.
+- 백필은 한 문장으로 많은 행을 고치지 않는다. 고친 행의 잠금도 커밋까지 가서, 같은 행들을 다른 순서로 고치는 앱의 요청과 서로 기다릴 수 있다. 10만 행을 한 문장(약 2초)으로 고치며 앱과 때를 맞춰 겹치자 3초일 때와 0.4초일 때 모두 여섯 번 가운데 다섯 번 앱이 끊겼다(리뷰, 로컬).
+  적은 행씩 나눠 묶음마다 커밋한다. 트랜잭션 안의 마이그레이션은 끝에 한 번만 커밋하므로 `outsideTransaction`으로 두고, 다시 돌려도 되게 쓴다.
+- 1의 잠금도 커밋까지 간다. 오래 도는 마이그레이션 동안에는 어느 테이블에서도 자동 정리가 돌지 못한다.
 - `deadlock_timeout`을 0.8초보다 줄인 DB에서는 앱의 요청이 먼저 실패할 수 있다.
 
 ## 확장 → 배포 → 축소 (expand / contract)

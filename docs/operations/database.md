@@ -198,7 +198,7 @@ select name from kysely_migration order by name desc limit 1;
 
 **`message`가 `canceling statement due to lock timeout`일 때.** 표의 잠금을 기다리다 물러난 것이고, 셋 가운데 어느 것에서나 날 수 있다. 본문은 `tasks`와 `projects`만 잠그지만, 그에 앞서 실행기가 자동 정리를 비키게 하려고 모든 표를 앱을 막지 않는 잠금으로 잡는다. 앞의 잠금은 표마다 3초까지, 본문의 잠금은 앱과 서로 기다리지 않으려고 0.4초까지 기다린다(T342).
 물러날 때마다 `migration_yielded`(warn)에 마이그레이션의 이름과 다시 할 때까지의 시간이 남는다. 실행기가 쉬는 시간만 약 3분에 걸쳐 열 번 다시 하고, 그래도 얻지 못하면 `migrations_failed`를 남긴다. Job은 세 번까지 다시 하되 모두 합쳐 15분을 넘기지 않는다.
-15분에 닿아 끊긴 Pod는 `migrations_failed` 없이 끝나므로 `migration_yielded`를 본다. 모두 물러났으면 표를 쥔 것을 찾는다.
+15분에 닿아 끊긴 Pod는 `migrations_failed` 없이 끝나므로 `migration_yielded`를 본다. Pod가 사라져 `kubectl logs`로 볼 수 없으면 CloudWatch에서 본다([컨테이너 로그](deployment.md#컨테이너-로그-t239)). 모두 물러났으면 표를 쥔 것을 찾는다.
 
 ```sql
 select l.relation::regclass as table_name, l.mode, l.granted, l.pid, a.usename
