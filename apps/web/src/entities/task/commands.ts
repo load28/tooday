@@ -13,6 +13,8 @@ type TaskCommandDependencies = {
   signal: AbortSignal;
   whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T>;
   confirmTask(action: Action, task: Task): Promise<void>;
+  confirmSave(action: Action, task: Task): void;
+  showSaved(): Promise<void>;
   confirmRemoval(id: string): Promise<void>;
   confirmProject(project: Project, syncSeq: number): Promise<void>;
 };
@@ -51,8 +53,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
         mutationFn: async () => {
           const { task } = await send(id, () => transport.update({ id, patch }, signal));
           check();
-          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
-          void deps.confirmTask(action, task);
+          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 그때 다른 저장이 돌고 있으면 showSaved가 보인다.
+          deps.confirmSave(action, task);
         },
       });
       try {
@@ -70,6 +72,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
       }
       // 실패 시 DB가 이 트랜잭션의 낙관적 변경만 제거한다. 원본 스냅샷을 복원하지 않는다.
       await transaction.when('settled');
+      await deps.showSaved();
     });
   }
 
