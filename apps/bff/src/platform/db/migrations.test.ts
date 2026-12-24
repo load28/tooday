@@ -111,13 +111,12 @@ const SCHEMA_CONSTRAINTS = {
   sync_counters_user_id_fkey: 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
   tasks_date_format: "CHECK ((date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))",
   tasks_duration_min_positive: 'CHECK ((duration_min > 0))',
-  tasks_project_id_fkey: 'FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL',
   tasks_start_at_format: "CHECK ((start_at ~ '^[0-2][0-9]:[0-5][0-9]$'::text))",
   tasks_status_valid: oneOf('status', TASK_STATUSES),
   tasks_title_not_empty: 'CHECK ((length(title) > 0))',
   tasks_user_id_fkey: 'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
   tasks_user_id_project_id_fkey:
-    'FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE SET NULL (project_id) NOT VALID',
+    'FOREIGN KEY (user_id, project_id) REFERENCES projects(user_id, id) ON DELETE SET NULL (project_id)',
   users_email_lowercase: 'CHECK ((email = lower(email)))',
 };
 
