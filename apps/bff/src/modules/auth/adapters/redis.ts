@@ -1,8 +1,12 @@
 import type { RedisClient } from 'bun';
 import * as v from 'valibot';
 import type { RefreshToken, RefreshTokenStore, RotateOptions } from '#bff/modules/auth/ports';
-import { deriveSuccessorToken, generateRefreshToken, hashRefreshToken, newSuccessorToken } from '#bff/modules/auth/refresh-token';
-import { newId } from '#bff/platform/ids';
+import {
+  deriveSuccessorToken,
+  hashRefreshToken,
+  newSessionRefreshToken,
+  newSuccessorToken,
+} from '#bff/modules/auth/refresh-token';
 import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 
 /**
@@ -27,16 +31,40 @@ type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 const scanReplySchema = v.tuple([v.string(), v.array(v.string())]);
 
 const REVOKE_SESSION_LUA = `
-local function revokeSession(sessKey, tokenPrefix)
+local function revokeSession(sessKey, tokenPrefix, userKey, sessionId)
   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
     redis.call('DEL', tokenPrefix .. hash)
   end
   redis.call('DEL', sessKey)
+  redis.call('SREM', userKey, sessionId)
 end
 `;
 
+const ADD_TOKEN_LUA = `
+local function addToken(t)
+  redis.call('SET', t.key, t.value, 'PX', t.px)
+  redis.call('SADD', t.sessKey, t.hash)
+  redis.call('PEXPIRE', t.sessKey, t.absolutePx)
+  redis.call('SADD', t.userKey, t.sessionId)
+  if redis.call('PTTL', t.userKey) < t.absolutePx then redis.call('PEXPIRE', t.userKey, t.absolutePx) end
+end
+`;
+
+const ISSUE_SCRIPT = redisScript(`${ADD_TOKEN_LUA}
+local tokenKey, sessKey, userKey = unpack(KEYS)
+local value, px, hash, sessionId, absolutePx, sessionPrefix, checkCount = unpack(ARGV)
+for _, id in ipairs(redis.call('SRANDMEMBER', userKey, checkCount)) do
+  if redis.call('EXISTS', sessionPrefix .. id) == 0 then redis.call('SREM', userKey, id) end
+end
+addToken({
+  key = tokenKey, hash = hash, value = value, px = px,
+  sessKey = sessKey, sessionId = sessionId, userKey = userKey, absolutePx = tonumber(absolutePx),
+})
+return 1
+`);
+
 const REVOKE_SESSION_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
-revokeSession(KEYS[1], ARGV[1])
+revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
 return 1
 `);
 
@@ -50,13 +78,14 @@ return 1
  * 반환: { 상태, 저장 값(JSON), 새 토큰의 남은 TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
-const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
+const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
 local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'missing', '', '0' } end
 local st = cjson.decode(raw)
 local now = tonumber(ARGV[1])
 local grace = tonumber(ARGV[2])
 local sessKey = ARGV[3] .. st.sessionId
+local userKey = ARGV[7] .. st.userId
 if st.superseded then
   local successor = st.successor
   if successor and successor.refreshKeyHash == ARGV[9] and redis.call('EXISTS', sessKey) == 1 then
@@ -65,13 +94,13 @@ if st.superseded then
     if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
   end
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
-  revokeSession(sessKey, ARGV[8])
+  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
   return { 'reuse', raw, '0' }
 end
 if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
 local absolute = tonumber(st.absoluteExpiresAt)
 if absolute <= now then
-  revokeSession(sessKey, ARGV[8])
+  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
   return { 'expired', raw, '0' }
 end
 st.superseded = true
@@ -83,13 +112,10 @@ redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
 local px = math.min(tonumber(ARGV[4]), absolute - now)
 if px < 1 then px = 1 end
 local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
-redis.call('SET', ARGV[5], nextValue, 'PX', px)
-local remainingAbsolute = absolute - now
-redis.call('SADD', sessKey, ARGV[6])
-redis.call('PEXPIRE', sessKey, remainingAbsolute)
-local userKey = ARGV[7] .. st.userId
-redis.call('SADD', userKey, st.sessionId)
-if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', userKey, remainingAbsolute) end
+addToken({
+  key = ARGV[5], hash = ARGV[6], value = nextValue, px = px,
+  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey, absolutePx = absolute - now,
+})
 return { 'rotated', raw, tostring(px) }
 `);
 
@@ -97,6 +123,7 @@ const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
 /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
 const USER_SESSIONS_PREFIX = 'user-sessions:';
+const SESSIONS_CHECKED_PER_ISSUE = 100;
 
 /**
  * RefreshTokenStore의 Redis 어댑터.
@@ -116,28 +143,22 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   private readonly reuseGraceMs: number;
   private readonly send: RedisSend = (command, args) => this.redis.send(command, args);
 
-  /** 테스트 전용 — SMEMBERS 직후·SREM 전에 끼워 넣어 경합을 재현한다 */
-  private readonly onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
-
   constructor({
     redis,
     idleTtlMs,
     absoluteTtlMs,
     reuseGraceMs,
-    onAfterReadUserSessions,
   }: {
     redis: RedisClient;
     idleTtlMs: number;
     absoluteTtlMs: number;
     /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
     reuseGraceMs: number;
-    onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
   }) {
     this.redis = redis;
     this.idleTtlMs = idleTtlMs;
     this.absoluteTtlMs = absoluteTtlMs;
     this.reuseGraceMs = reuseGraceMs;
-    this.onAfterReadUserSessions = onAfterReadUserSessions;
   }
 
   private tokenKey(tokenHash: string): string {
@@ -154,7 +175,24 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   async issue(userId: string): Promise<RefreshToken> {
     const now = Date.now();
-    return this.write({ userId, sessionId: newId(), absoluteExpiresAt: now + this.absoluteTtlMs, sessionCreatedAt: now, now });
+    const issued = newSessionRefreshToken({ userId, now, idleTtlMs: this.idleTtlMs, absoluteTtlMs: this.absoluteTtlMs });
+    const { token, sessionId, expiresAt, absoluteExpiresAt, sessionCreatedAt } = issued;
+    const hash = hashRefreshToken(token);
+    const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt };
+    await ISSUE_SCRIPT.run(
+      this.send,
+      [this.tokenKey(hash), this.sessionKey(sessionId), this.userSessionsKey(userId)],
+      [
+        JSON.stringify(value),
+        String(Math.max(1, expiresAt - now)),
+        hash,
+        sessionId,
+        String(Math.max(1, absoluteExpiresAt - now)),
+        SESSION_PREFIX,
+        String(SESSIONS_CHECKED_PER_ISSUE),
+      ],
+    );
+    return issued;
   }
 
   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
@@ -212,19 +250,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   async revoke(token: string): Promise<void> {
     const stored = await this.read(hashRefreshToken(token));
-    if (stored) await this.revokeSession(stored.sessionId);
+    if (stored) await this.revokeSession(stored);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    const key = this.userSessionsKey(userId);
-    const sessionIds = await this.redis.smembers(key);
-    // 읽기와 제거 사이에 새로 발급된 세션을 인덱스에서 떨어뜨리지 않기 위해
-    // SET 전체를 DEL하지 않고, 읽은 id만 SREM한다 (T051 D 리뷰).
-    if (this.onAfterReadUserSessions) await this.onAfterReadUserSessions(sessionIds);
-    for (const sessionId of sessionIds) {
-      await this.revokeSession(sessionId);
+    for (const sessionId of await this.redis.smembers(this.userSessionsKey(userId))) {
+      await this.revokeSession({ userId, sessionId });
     }
-    if (sessionIds.length > 0) await this.redis.srem(key, ...sessionIds);
   }
 
   async revokeAll(): Promise<void> {
@@ -259,35 +291,11 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     } while (cursor !== '0');
   }
 
-  private async revokeSession(sessionId: string): Promise<void> {
-    await REVOKE_SESSION_SCRIPT.run(this.send, [this.sessionKey(sessionId)], [TOKEN_PREFIX]);
-  }
-
-  /** 새 토큰을 발급해 idle TTL(absolute 캡)로 저장하고 세션 SET에 등록한다 — issue와 rotate의 공통 경로. */
-  private async write({
-    userId,
-    sessionId,
-    absoluteExpiresAt,
-    sessionCreatedAt,
-    now,
-  }: Omit<StoredToken, 'superseded'> & { now: number }): Promise<RefreshToken> {
-    const token = generateRefreshToken();
-    const hash = hashRefreshToken(token);
-    // idle은 슬라이딩하되 키가 absolute 상한을 넘겨 살아있지 않도록 캡한다.
-    const createdAt = sessionCreatedAt ?? now;
-    const pxMs = Math.max(1, Math.min(this.idleTtlMs, absoluteExpiresAt - now));
-    const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt: createdAt };
-    await this.redis.set(this.tokenKey(hash), JSON.stringify(value), 'PX', pxMs);
-    // 세션 SET에 등록하고, SET이 absolute까지는 살아있도록 TTL을 남은 absolute로 맞춘다.
-    await this.redis.sadd(this.sessionKey(sessionId), hash);
-    await this.redis.pexpire(this.sessionKey(sessionId), Math.max(1, absoluteExpiresAt - now));
-    // 사용자 인덱스에 세션을 등록한다. 인덱스 TTL은 늘리기만 한다(더 긴 세션이 있으면 줄이지 않음) —
-    // 폐기된 세션 id가 남아도 revokeSession은 멱등이라 무해하다.
-    const userKey = this.userSessionsKey(userId);
-    await this.redis.sadd(userKey, sessionId);
-    const remaining = await this.redis.pttl(userKey);
-    const wantMs = Math.max(1, absoluteExpiresAt - now);
-    if (remaining < wantMs) await this.redis.pexpire(userKey, wantMs);
-    return { token, userId, sessionId, expiresAt: now + pxMs, absoluteExpiresAt, sessionCreatedAt: createdAt };
+  private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<void> {
+    await REVOKE_SESSION_SCRIPT.run(
+      this.send,
+      [this.sessionKey(sessionId), this.userSessionsKey(userId)],
+      [TOKEN_PREFIX, sessionId],
+    );
   }
 }
