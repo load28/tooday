@@ -1,0 +1,43 @@
+diff --git a/apps/web/src/app/reload-on-missing-entry.ts b/apps/web/src/app/reload-on-missing-entry.ts
+new file mode 100644
+index 0000000..cb04996
+--- /dev/null
++++ b/apps/web/src/app/reload-on-missing-entry.ts
+@@ -0,0 +1,13 @@
++export const RELOAD_ON_MISSING_ENTRY_SCRIPT = `
++addEventListener(
++  'error',
++  ({ target }) => {
++    if (!(target instanceof HTMLScriptElement)) return;
++    const reloadedKey = 'tooday:reloaded:' + target.src;
++    if (sessionStorage.getItem(reloadedKey)) return;
++    sessionStorage.setItem(reloadedKey, '1');
++    location.reload();
++  },
++  true,
++);
++`;
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index a5d0aca..c08eda4 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -6,6 +6,7 @@ import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynam
+ import type { ReactNode } from 'react';
+ import { getCspNonce } from '@/app/csp-nonce';
+ import globalCss from '@/app/global.css?url';
++import { RELOAD_ON_MISSING_ENTRY_SCRIPT } from '@/app/reload-on-missing-entry';
+ import { RESTORED_DOCUMENT_SCRIPT } from '@/app/restored-document';
+ import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
+ import { StylexStyleSheet } from '@/app/stylex-stylesheet';
+@@ -88,7 +89,10 @@ function RootDocument({ children }: { children: ReactNode }) {
+           nonce={getCspNonce()}
+           suppressHydrationWarning
+           // biome-ignore lint/security/noDangerouslySetInnerHtml: 우리 코드의 상수와, 서버가 만들어 `<`를 이스케이프한 JSON만 넣는다.
+-          dangerouslySetInnerHTML={{ __html: RESTORED_DOCUMENT_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }) }}
++          dangerouslySetInnerHTML={{
++            __html:
++              RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }),
++          }}
+         />
+         <StylexStyleSheet />
+         <HeadContent />

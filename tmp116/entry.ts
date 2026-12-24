@@ -3,7 +3,7 @@ const web = 'http://app.tooday.test:3000', api = 'http://api.tooday.test:3002';
 const ok = (u: string) => waitFor(async () => { if (!(await fetch(u)).ok) throw new Error(u); });
 const labels = process.argv.slice(2);
 const ports = new Map(labels.map((l, i) => [l, 3101 + i]));
-for (const [l, port] of ports) Bun.spawn(['node', `/tmp/out-${l}/server/index.mjs`], { env: { PATH: process.env.PATH!, PORT: String(port), NODE_ENV: 'production', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:9' }, stdout: 'ignore', stderr: 'inherit' });
+for (const [l, port] of ports) Bun.spawn(['node', `/tmp/out-${l}/server/index.mjs`], { env: { PATH: process.env.PATH!, PORT: String(port), NODE_ENV: 'production', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'inherit' });
 Bun.serve({ port: 3002, hostname: '0.0.0.0', fetch: (r) => new Response(r.method === 'OPTIONS' ? null : JSON.stringify({ result: { data: { user: null } } }), { headers: { 'content-type': 'application/json', 'access-control-allow-origin': web, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'content-type,x-request-id,x-client,trpc-accept' } }) });
 for (const port of ports.values()) await ok(`http://localhost:${port}/robots.txt`);
 const html = await (await fetch(`http://localhost:${ports.get(labels[0]!)}/login`)).text();
