@@ -443,10 +443,10 @@ index f99c0562..0e3d45ab 100644
    url: string,
 diff --git a/apps/bff/src/platform/redis/subscription.ts b/apps/bff/src/platform/redis/subscription.ts
 new file mode 100644
-index 00000000..6e115758
+index 00000000..8bf4c918
 --- /dev/null
 +++ b/apps/bff/src/platform/redis/subscription.ts
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,136 @@
 +import type { RedisClient } from 'bun';
 +import type { Logger } from '#bff/platform/logging';
 +import { startHeartbeat } from '#bff/platform/redis/heartbeat';
@@ -515,7 +515,13 @@ index 00000000..6e115758
 +    this.heartbeat?.stop();
 +    this.heartbeat = null;
 +    // 닫힌 연결에는 서버 쪽 구독이 없다 — UNSUBSCRIBE를 보내면 다시 붙기를 기다리게 된다
-+    if (this.live) await this.unsubscribe();
++    if (this.live) {
++      try {
++        await answered('unsubscribe', this.deps.client.unsubscribe(this.deps.channel));
++      } catch {
++        // 이미 끊긴 연결 — 닫기만 한다
++      }
++    }
 +    this.subscribed = false;
 +    this.deps.client.close();
 +  }
@@ -552,7 +558,13 @@ index 00000000..6e115758
 +      if (!client.connected) await answered('connect', client.connect());
 +      // 클라이언트 쪽 리스너 등록을 비운 뒤 다시 건다. 구독 모드가 아니면(앞선 SUBSCRIBE의 답을 받지 못함) unsubscribe가 동기로
 +      // 던지고 앞선 등록은 남는다 — 그래서 메시지는 마지막에 건 등록으로만 받아 두 번 처리하지 않는다(T272)
-+      if (this.startupDone) await this.unsubscribe();
++      if (this.startupDone) {
++        try {
++          await answered('unsubscribe', client.unsubscribe(channel));
++        } catch {
++          // 이미 구독이 풀린 연결
++        }
++      }
 +      this.registration += 1;
 +      const registration = this.registration;
 +      const listen = (raw: string) => {
@@ -564,14 +576,6 @@ index 00000000..6e115758
 +      onSubscribed({ atStartup: !this.startupDone });
 +    } catch (error) {
 +      onFailed(error);
-+    }
-+  }
-+
-+  private async unsubscribe(): Promise<void> {
-+    try {
-+      await answered('unsubscribe', this.deps.client.unsubscribe(this.deps.channel));
-+    } catch {
-+      // 이미 끊겼거나 구독이 풀린 연결
 +    }
 +  }
 +}
