@@ -14,4 +14,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - run: node_modules/.bin/vitest run src/entities/task/tmp-t363-review.test.ts
+        working-directory: apps/web
       - run: python3 tmp-t363-review.py

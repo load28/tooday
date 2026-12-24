@@ -24,7 +24,7 @@ M = {
 }
 SCREENS = ["src/app/task-screens-offline.test.tsx", "src/app/task-screens-lost-answer.test.tsx", "src/app/new-task-leave.test.tsx"]
 def run(files):
-  subprocess.run(["bunx", "--no-install", "vitest", "run", "--reporter=json", "--outputFile=/tmp/out.json", *files], cwd=W, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+  subprocess.run(["node_modules/.bin/vitest", "run", "--reporter=json", "--outputFile=/tmp/out.json", *files], cwd=W, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
   r = json.load(open("/tmp/out.json"))
   return f"통과 {r['numPassedTests']} 실패 {r['numFailedTests']}"
 for name, edits in M.items():
