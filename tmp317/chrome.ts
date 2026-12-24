@@ -4,6 +4,7 @@ const repo = join(import.meta.dir, '..');
 const [arm = '', webHost = 'localhost', apiHost = 'localhost', what = 'all', levels = '0,1000,2000,2500,3000,4000,6000'] = process.argv.slice(2);
 const web = `http://${webHost}:3000`, api = `http://${apiHost}:3002`;
 const out = (x: string) => console.log(`## [${arm} ${webHost === apiHost ? '같은 호스트' : '다른 호스트'}] ${x}`);
+let holdPreflight = false, armed = 0; let arrivals: string[] = [];
 const holds = new Map<string, Promise<void>>();
 let log: { n: string; at: number; took: number; status: number }[] = [];
 const broken = new Set<string>(); const down = new Set<string>(); const once = new Map<string, 'before' | 'after'>(); let rtt = 0, open = 0, most = 0;
@@ -13,6 +14,7 @@ const nameOf = (u: URL) => u.pathname.replace('/trpc/', '') + (/"kind":"(\w+)"/.
 Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   const u = new URL(req.url); const n = nameOf(u); const at = performance.now(); const count = req.method !== 'OPTIONS';
   if (count) { open += 1; most = Math.max(most, open); }
+  if (n === 'task.delete' || n === 'task.create') arrivals.push(`${req.method === 'OPTIONS' ? '사전 ' : ''}${n}@${Math.round((performance.now() - armed) / 100) / 10}`);
   const cors = { 'access-control-allow-origin': web, 'access-control-allow-credentials': 'true' };
   let left = false; const leave = () => { if (!left && count) { left = true; open -= 1; } };
   req.signal.addEventListener('abort', leave);
@@ -22,7 +24,7 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   const r = await fetch(`http://localhost:3012${u.pathname}${u.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' ? undefined : await req.arrayBuffer(), redirect: 'manual', signal: req.signal, decompress: false } as RequestInit).catch(() => undefined);
   if (n.startsWith('sync') || u.pathname.includes('events')) { log.push({ n: 'SSE', at, took: 0, status: r?.status ?? 0 }); return r ? new Response(r.body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors }); }
   const body = r ? await r.arrayBuffer() : null;
-  await holds.get(n); await Bun.sleep(rtt / 2); leave();
+  if (count || holdPreflight) await holds.get(n); await Bun.sleep(rtt / 2); leave();
   if (count) log.push({ n, at, took: Math.round(performance.now() - at), status: r?.status ?? 0 });
   if (cut) { log.push({ n: `${n}`, at, took: 0, status: 502 }); }
   if ((count && broken.has(n)) || cut) return new Response('{}', { status: 502, headers: cors }); return r ? new Response(body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors });
@@ -60,22 +62,22 @@ async function fresh() {
   return { projects, here, away };
 }
 
-const watcher = await chrome.openPage();
+const watcher = what === 'delete' ? await chrome.openPage() : page;
 const pulls = () => log.filter((x) => x.n === 'task.changes').length;
 const deletes = () => log.filter((x) => x.n === 'task.delete').map((x) => x.status).join(',');
 const tail60 = (x: string) => x.replace(/\s+/g, ' ').slice(-60);
 const calm = () => { broken.clear(); down.clear(); once.clear(); holds.clear(); };
 async function openDetail(watch = false) {
-  calm(); if (!watch) await watcher.open('about:blank').catch(() => {});
+  calm(); 
   const made = await fresh(); await page.open(`${web}/today`); await until('오늘 업무');
   if (watch) { await watcher.open(`${web}/today`); await until('오늘 업무', 8000, watcher); }
   await Bun.sleep(1000); await go('/tasks/$taskId', { taskId: made.here.id }); await until('이 태스크 삭제'); await Bun.sleep(700);
   log = []; await page.evaluate('window.seenTexts.length = 0'); return made;
 }
-if (what === 'delete') {
+if (what === 'delete' || what === 'alone') {
   const cases = ['보통', '답을 잃음', '받기 전에 503', '답을 계속 잃음', '503이 계속됨'];
   for (const name of cases) for (let turn = 0; turn < 2; turn++) {
-    await openDetail(true);
+    await openDetail(what === 'delete');
     if (name === '답을 잃음') once.set('task.delete', 'after'); if (name === '받기 전에 503') once.set('task.delete', 'before');
     if (name === '답을 계속 잃음') broken.add('task.delete'); if (name === '503이 계속됨') down.add('task.delete');
     await page.press('이 태스크 삭제'); const first = await until(/일정이 없어요|문제가|찾을 수 없어요/, 6000); await Bun.sleep(2500);
@@ -93,12 +95,12 @@ if (what === 'leave') {
     out(`다시 보내는 사이 설정으로 떠남(${name}): ${left}ms, 3초 뒤 ${r.path} | 삭제 ${sent} | 오늘 화면의 업무 ${(await text()).includes('오늘 업무') ? '남음' : '빠짐'}`);
   }
 }
-if (what === 'stall') {
-  await openDetail(); let release = hold('task.delete'); let t0 = performance.now();
-  await page.press('이 태스크 삭제'); await Bun.sleep(3000); const spinning = (await text()).slice(-60);
-  let took = await until(/일정이 없어요|문제가|찾을 수 없어요/, 100_000); out(`삭제의 답이 안 옴: 3초 뒤 "${spinning}" | ${Math.round((performance.now() - t0) / 100) / 10}초에 ${took < 0 ? '그대로' : '끝남'} "${tail60(await text())}"`); release();
-  await openDetail(); release = hold('task.create'); await go('/tasks/new'); await until('새 태스크', 3000); await page.type('title', '만든 업무'); t0 = performance.now();
-  await page.press('만들기'); took = await until(/문제가|찾을 수 없어요|서버|연결|못/, 100_000); out(`만들기의 답이 안 옴: ${Math.round((performance.now() - t0) / 100) / 10}초에 ${took < 0 ? '그대로' : '끝남'} "${tail60(await text())}"`); release();
+if (what.startsWith('stall')) {
+  holdPreflight = what.includes('preflight'); const creating = what.includes('create'); const n = creating ? 'task.create' : 'task.delete'; const label = creating ? '만들기' : '이 태스크 삭제';
+  await openDetail(); if (creating) { await go('/tasks/new'); await until('새 태스크', 3000); await page.type('title', '만든 업무'); }
+  const release = hold(n); armed = performance.now(); arrivals = []; await page.press(label); await Bun.sleep(2000); const begun = (await text()).includes('로딩 중');
+  let ended = -1; while (performance.now() - armed < 130_000) { if (!(await text()).includes('로딩 중')) { ended = performance.now() - armed; break; } await Bun.sleep(100); }
+  out(`${what}: 2초 뒤 도는 중 ${begun} | ${ended < 0 ? '130초에도 돎' : `${Math.round(ended / 100) / 10}초에 끝남`} "${tail60(await text())}" | 보이는 탭 ${await page.evaluate('document.visibilityState')} | 온 요청 ${arrivals.join(' ')}`); release();
 }
 out(`화면 오류 ${JSON.stringify((await page.read()).errors.slice(0, 3))}`);
 for (const { close } of crowd) await close(); await chrome.close(); server.kill(); bff.kill(); process.exit(0);
