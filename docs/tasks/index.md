@@ -351,4 +351,5 @@
 | T328 | [메모리 업무 저장소를 SQL 쪽과 같은 모양으로 나눈다](T328-memory-stores-like-sql.md) | 중간 | ✅ 완료 |
 | T331 | [레이트 리밋의 남은 시간은 지금의 창을 넘지 않는다](T331-rate-limit-within-current-window.md) | 중간 | ✅ 완료 |
 | T332 | [구독 유지의 테스트를 그 코드 옆으로 옮긴다](T332-subscription-tests-beside-subscription.md) | 중간 | ✅ 완료 |
+| T335 | [준비 점검은 요청과 다른 연결로 DB를 본다](T335-readiness-own-connection.md) | 높음 | ✅ 완료 |
 | T336 | [업무 캐시의 테스트를 제품 코드가 나뉜 모양대로 나눈다](T336-split-task-cache-tests.md) | 중간 | ✅ 완료 |

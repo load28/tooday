@@ -1,14 +1,14 @@
 # DB 연결 예산 (T061)
 
-BFF Pod마다 PostgreSQL 연결 풀을 하나씩 가진다. Pod가 늘면 연결 수도 함께 는다.
+BFF Pod마다 PostgreSQL 연결 풀을 하나씩 가지고, 준비 점검(`/ready`)이 쓰는 연결을 하나 더 쥔다(T335). Pod가 늘면 연결 수도 함께 는다.
 배포 전에 아래 식이 RDS 한도 안에 드는지 확인한다.
 
 ```
-HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 여유(관리 도구·모니터링 10)
+HPA 최대 Pod 수 × (BFF_PG_POOL_SIZE + 준비 점검 1)  +  마이그레이션 Job 1  +  운영 여유(관리 도구·모니터링 10)
   ≤  RDS max_connections × 0.8
 ```
 
-예: Pod 최대 10, 풀 10 → 100 + 1 + 10 = 111. `db.t4g.medium`(max_connections 약 400) 안에 든다.
+예: Pod 최대 10, 풀 10 → 110 + 1 + 10 = 121. `db.t4g.medium`(max_connections 약 400) 안에 든다.
 
 ## 연결 한도 (T265)
 
@@ -16,22 +16,33 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 
 | 봐야 할 것 | 식 | 지금 | CI가 보는 곳 |
 | --- | --- | --- | --- |
-| 앱이 한도에 걸리지 않는다 | (HPA 최대 Pod 수 + `maxSurge`) × `BFF_PG_POOL_SIZE` ≤ 한도 | (10 + 1) × 10 = 110 ≤ 150 | `scripts/ci/check-app-connection-limit.ts`(렌더한 production overlay) |
+| 앱이 한도에 걸리지 않는다 | (HPA 최대 Pod 수 + `maxSurge`) × (`BFF_PG_POOL_SIZE` + 준비 점검 1) ≤ 한도 | (10 + 1) × 11 = 121 ≤ 150 | `scripts/ci/check-app-connection-limit.ts`(렌더한 production overlay) |
 | 두 계정이 가득 차도 소유자의 자리가 남는다 | 2 × 한도 + Job 1 + 운영 여유 10 ≤ max_connections × 0.8 | 311 ≤ 320 | `scripts/ci/check-database-connection-capacity.ts`(`db_instance_class`의 기본값) |
 
 - **max_connections 약 400은 계산한 값이다.** RDS의 기본값은 [`DBInstanceClassMemory / 9531392`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이고, 이 메모리는 표시된 크기보다 작다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB에 189, 8GiB에 823이다. 4GiB는 그 사이를 메모리로 나눠 약 400으로 본다.
 - **진짜 값은 Job의 로그 `app_login_ready`에 있다.** `connectionLimit × 2 + 11`이 `maxConnections × 0.8`보다 크면 한도를 낮추거나 인스턴스를 키운다. 인스턴스를 바꾼 뒤에도 이 줄을 본다. CI의 표에 없는 인스턴스는 이 값을 표에 적는다.
 - **CI가 보지 않는 것이 둘이다.** tfvars나 `-var`로 바꾼 인스턴스와, 컨테이너의 `env`로 덮은 풀 크기다. 풀 크기는 ConfigMap(`bff-config`)에서만 바꾼다.
 - **한도를 낮춰도 이미 열린 연결은 끊기지 않는다.** 새 연결만 거절된다.
-- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod 열다섯까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
+- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod를 합쳐 열셋까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
 - 한도는 로그인을 마친 연결만 센다. 비밀번호 없이 연결만 열어 두는 것은 막지 못한다([런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때").
 - 로컬 클러스터와 테스트의 PostgreSQL은 `max_connections`가 100이라 한도가 뜻이 없다.
+
+## 준비 점검의 연결 (T335)
+
+`/ready`는 요청 풀이 아니라 자기 연결 하나로 `select 1`을 보낸다. 요청과 같은 줄에 서면, 느린 문장이나 잠금으로 풀이 찬 동안 DB가 멀쩡해도
+점검이 2초를 넘겨 실패하고, 같은 일을 겪는 Pod가 모두 함께 트래픽에서 빠질 수 있다.
+
+- 연결, 문장, 응답의 상한이 모두 점검의 상한(2초)이다. 답하지 않는 연결은 그때 버리고 다음 점검이 새로 붙는다. 버릴 때 `database_query_timeout`(`timeoutMs` 2000)이 1줄 찍힌다.
+- 점검이 겹치면 이 연결 하나를 차례로 쓴다. 앞 점검이 답을 못 받는 동안 온 점검은 최대 2초를 기다린다.
+- **`/ready`가 200이어도 요청은 실패할 수 있다.** 풀이 찼거나 풀의 연결만 막힌 것은 `trpc_internal_error`와 5xx로 본다. 막힌 연결은 그 연결로 질의를 보낸 뒤 아래 응답 상한(T182)을 넘기면 버려진다.
+- **거꾸로 요청은 멀쩡한데 `/ready`만 503일 수 있다.** 계정의 연결 한도가 찬 동안 점검이 새로 붙어야 하는 Pod다. 막 뜬 Pod의 첫 점검과, 점검의 연결이 수명(30분)을 다한 뒤의 점검이 그렇다. 로그는 남지 않는다. 자리가 나면 다음 점검이 200이다. 가르는 법은 [런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때"에 있다.
+- `BFF_PG_IDLE_TIMEOUT_MS`와 `BFF_PG_MAX_LIFETIME_SECONDS`는 이 연결에 듣지 않는다. 늘 기본값(30초, 1800초)이다.
 
 ## 풀 설정
 
 | 환경 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
-| `BFF_PG_POOL_SIZE` | 10 | Pod 하나의 최대 연결 수 |
+| `BFF_PG_POOL_SIZE` | 10 | Pod 하나의 요청 풀이 여는 최대 연결 수. 준비 점검의 연결 하나는 따로다 (T335) |
 | `BFF_PG_IDLE_TIMEOUT_MS` | 30000 | 쓰지 않는 연결을 닫는 시간 |
 | `BFF_PG_MAX_LIFETIME_SECONDS` | 1800 | 연결 최대 수명. 장애 조치 뒤 새 노드로 연결이 다시 퍼진다 |
 | `BFF_PG_STATEMENT_TIMEOUT_MS` | 10000 | 문장 하나의 최대 실행 시간. 한 사용자의 쓰기와 조회가 Pod 안에서 차례를 기다리는 상한이기도 하다 (T284·T289) |
@@ -176,7 +187,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 ## 서버가 연결을 끊을 때 (T180)
 
 장애 조치·재부팅·버전 업그레이드·`pg_terminate_backend`로 서버가 연결을 끊으면 BFF 프로세스는 그대로 살아 있다.
-요청 풀, 마이그레이션 연결, 운영 명령(`revoke-sessions`)이 모두 같은 풀 생성 함수(`apps/bff/src/platform/db/postgres.ts`)를 거친다.
+요청 풀, 준비 점검의 연결(T335), 마이그레이션 연결, 운영 명령(`revoke-sessions`)이 모두 같은 풀 생성 함수(`apps/bff/src/platform/db/postgres.ts`)를 거친다.
 
 | 끊길 때 연결 상태 | 결과 |
 | --- | --- |
@@ -186,7 +197,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 - 끊길 때마다 `database_connection_error`(warn, `code`·`message`)가 찍힌다. `code`는 서버 오류면 SQLSTATE(`57P01` 등), 소켓 오류면 Node 오류 코드이고, 없으면 빠진다.
   놀던 연결은 1줄, 쿼리 사이에 빌려 가 있던 연결은 2줄까지 나온다. 쿼리가 돌던 연결은 소켓 닫힘을 반납 전에 봤으면 1줄이고,
-  반납이 먼저면 연결을 그때 버리므로 0줄이다(그 쿼리의 `57P01` 오류는 요청 쪽으로 간다). 장애 조치 한 번에 Pod마다 열려 있던 연결 수(최대 `BFF_PG_POOL_SIZE`)만큼 찍힐 수 있다.
+  반납이 먼저면 연결을 그때 버리므로 0줄이다(그 쿼리의 `57P01` 오류는 요청 쪽으로 간다). 장애 조치 한 번에 Pod마다 열려 있던 연결 수(최대 `BFF_PG_POOL_SIZE` + 준비 점검 1)만큼 찍힐 수 있다.
 - T180 전에는 이 오류를 듣는 쪽이 없어 프로세스가 끝났다(exit 1). 오류 출력에 연결 설정(비밀번호 포함)이 실렸다.
   T194부터 로거를 만든 뒤의 처리되지 않은 오류는 `process_fatal_error` 한 줄에 `message`와 Error일 때 `stack`만 남고, 연결 설정 같은 오류 객체의 속성은 싣지 않는다.
 - 서버가 끊는 메시지 없이 사라진 경우(네트워크 유실)는 요청 풀·운영 명령이면 다음 절의 응답 상한이, 마이그레이션 연결이면 아래 T185 절이 다룬다.
@@ -194,7 +205,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 ## DB가 응답하지 않거나 세션이 끝난 연결 (T182)
 
 요청 풀과 운영 명령(`revoke-sessions`)의 쿼리는 응답을 `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS`(기본 30초)까지 기다린다.
-연결을 빌려 주는 자리(`apps/bff/src/platform/db/pool-lease.ts`)가 연결마다 이 상한을 건다.
+연결을 빌려 주는 자리(`apps/bff/src/platform/db/pool-lease.ts`)가 연결마다 이 상한을 건다. 준비 점검의 연결은 요청 풀과 똑같이 다루되 상한이 2초다(T335).
 
 | 빌려 간 연결에서 생긴 일 | 요청 풀·운영 명령 | 마이그레이션 연결 |
 | --- | --- | --- |
@@ -219,7 +230,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 ## DB 서버가 사라졌을 때 BFF 쪽 연결 (T185)
 
-모든 PG 연결(요청 풀, 마이그레이션 연결, 운영 명령 `revoke-sessions`)은 BFF 쪽 소켓에 TCP keepalive를 켠다(`DEAD_SERVER_DETECTION`, `apps/bff/src/platform/db/postgres.ts`).
+모든 PG 연결(요청 풀, 준비 점검의 연결, 마이그레이션 연결, 운영 명령 `revoke-sessions`)은 BFF 쪽 소켓에 TCP keepalive를 켠다(`DEAD_SERVER_DETECTION`, `apps/bff/src/platform/db/postgres.ts`).
 서버에서 30초 동안 아무것도 받지 않으면 1초 간격으로 10번 확인하고, 답이 없으면 소켓을 끊는다(약 40초). 확인 간격과 횟수는 Node 기본값이다(드라이버가 시작 지연만 넘긴다).
 끊긴 연결은 T180 절과 같이 처리된다. 운영(TLS 연결)에서는 `database_connection_error`(warn)가 같은 순간 2줄 찍힌다.
 첫 줄은 소켓 오류를 그대로 낸 것(`code: ETIMEDOUT`)이고, 둘째 줄은 pg 클라이언트가 소켓 닫힘에 낸 것(`message: Connection terminated unexpectedly`, code 없음)이다.

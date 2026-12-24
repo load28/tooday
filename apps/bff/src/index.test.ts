@@ -5,9 +5,10 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
 import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
 import { NODE_ENV_INVALID } from '#bff/platform/node-env';
-import { redisTestUrl } from '#bff/platform/redis/testing';
+import { redisTestUrl, startFreezableProxy, waitFor } from '#bff/platform/redis/testing';
 
 const START_INDEX = [process.execPath, '--no-env-file', 'src/index.ts'];
+const POSTGRES_TERMINATE = '5800000004';
 
 async function runIndex(env: Record<string, string>) {
   const child = Bun.spawn(START_INDEX, {
@@ -225,5 +226,97 @@ describe('BFF 진입점 — 주기 작업', () => {
         await child.exited;
       }
     });
+  }, 60_000);
+});
+
+async function startServer(env: Record<string, string>) {
+  const child = Bun.spawn(START_INDEX, {
+    cwd: `${import.meta.dir}/..`,
+    env: {
+      NODE_ENV: 'test',
+      BFF_LOG_FORMAT: 'json',
+      BFF_PORT: '0',
+      BFF_MIGRATE_ON_BOOT: 'false',
+      DATABASE_URL: pgAppTestUrl,
+      ...env,
+    },
+    stdout: 'pipe',
+    stderr: 'inherit',
+  });
+  const started = Promise.withResolvers<number>();
+  const readOutput = async () => {
+    let output = '';
+    for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+      output += chunk;
+      const [, port] = /"message":"server_started".*"port":(\d+)/.exec(output) ?? [];
+      if (port) started.resolve(Number(port));
+    }
+    started.reject(new Error(`서버가 켜지기 전에 끝났다: ${output}`));
+  };
+  void readOutput();
+  const port = await started.promise;
+  return {
+    async ready() {
+      const response = await fetch(`http://127.0.0.1:${port}/ready`);
+      return { status: response.status, checks: (await response.json()).checks };
+    },
+    async stop(signal: 'SIGTERM' | 'SIGKILL') {
+      child.kill(signal);
+      await child.exited;
+    },
+  };
+}
+
+describe('BFF 진입점 — 준비 점검 (T335)', () => {
+  const READY = { status: 200, checks: { database: 'ok' } };
+  const NOT_READY = { status: 503, checks: { database: 'fail' } };
+
+  it('요청 풀의 연결을 모두 쓰고 있어도 DB가 답하면 준비됨이다', async () => {
+    await testDatabase();
+    const owner = await ownerDatabase();
+    await owner.transaction().execute(async (blocker) => {
+      await sql`lock table refresh_tokens, tasks, audit_events in exclusive mode`.execute(blocker);
+      const bff = await startServer({ BFF_PG_POOL_SIZE: '1' });
+      try {
+        const deadline = Date.now() + 5_000;
+        while (Object.keys(await tablesWaitedForByJobs(blocker)).length === 0 && Date.now() < deadline) await Bun.sleep(20);
+        expect(Object.keys(await tablesWaitedForByJobs(blocker))).toHaveLength(1);
+        expect(await bff.ready()).toEqual(READY);
+      } finally {
+        await bff.stop('SIGKILL');
+      }
+    });
+  }, 60_000);
+
+  it('DB가 답하지 않으면 겹친 점검까지 준비 안 됨이고, 새로 붙을 수 있으면 다음 점검에 준비됨이다', async () => {
+    await testDatabase();
+    const proxy = startFreezableProxy(pgAppTestUrl);
+    const bff = await startServer({ DATABASE_URL: proxy.url });
+    try {
+      expect(await bff.ready()).toEqual(READY);
+      proxy.freezeExisting();
+      expect(await Promise.all([bff.ready(), bff.ready(), bff.ready()])).toEqual([NOT_READY, NOT_READY, NOT_READY]);
+      expect(await bff.ready()).toEqual(READY);
+      proxy.stop();
+      expect(await bff.ready()).toEqual(NOT_READY);
+    } finally {
+      await bff.stop('SIGKILL');
+    }
+  }, 60_000);
+
+  it('종료할 때 요청 풀과 점검의 연결을 모두 서버에 알리고 닫는다', async () => {
+    await testDatabase();
+    const proxy = startFreezableProxy(pgAppTestUrl);
+    const bff = await startServer({ DATABASE_URL: proxy.url });
+    try {
+      expect(await bff.ready()).toEqual(READY);
+      await bff.stop('SIGTERM');
+      await waitFor(() => proxy.openConnections() === 0);
+      const farewells = proxy.lastBytesOfClosed();
+      expect(farewells.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(farewells)).toEqual(new Set([POSTGRES_TERMINATE]));
+    } finally {
+      proxy.stop();
+    }
   }, 60_000);
 });

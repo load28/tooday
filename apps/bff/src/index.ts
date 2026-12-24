@@ -14,10 +14,14 @@ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { startAuditRetention } from '#bff/platform/db/audit-retention';
 import { lockedJobRunner } from '#bff/platform/db/job-lock';
 import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
-import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import {
+  createPostgresDatabase,
+  createPostgresMigrationDatabase,
+  createPostgresReadinessDatabase,
+} from '#bff/platform/db/postgres';
 import { startProcessLogger } from '#bff/platform/process-start';
 import { createRateLimiters } from '#bff/platform/rate-limit/create';
-import { createReadiness } from '#bff/platform/readiness';
+import { createReadiness, DEFAULT_READINESS_TIMEOUT_MS } from '#bff/platform/readiness';
 import { createRedisConnections } from '#bff/platform/redis/client';
 import { assertRedisCredentials } from '#bff/platform/redis/credentials';
 import { createSyncBroker } from '#bff/platform/redis-sync-broker';
@@ -122,12 +126,17 @@ const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
 const sseSlotRedis = redisConnections.open('sse-slots');
 const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);
+const readinessDb = createPostgresReadinessDatabase({
+  url: config.databaseUrl,
+  answerWithinMs: DEFAULT_READINESS_TIMEOUT_MS,
+  logger,
+});
 const readiness = createReadiness([
   {
     name: 'database',
     required: true,
     run: async () => {
-      await sql`select 1`.execute(db);
+      await sql`select 1`.execute(readinessDb);
     },
   },
 ]);
@@ -163,7 +172,7 @@ const shutdown = createShutdown({
   server,
   sseConnections,
   stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep, stopAuditRetention],
-  closeConnections: [closeSyncBroker, () => db.destroy()],
+  closeConnections: [closeSyncBroker, () => db.destroy(), () => readinessDb.destroy()],
   closeRedis: () => redisConnections.closeAll(),
   drainDelayMs: runtime.shutdownDrainDelayMs,
   timeoutMs: runtime.shutdownTimeoutMs,
