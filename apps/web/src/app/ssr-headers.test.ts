@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createTrpc } from '@/app/trpc';
+import { createTestTrpc } from '@/app/trpc.fixture';
 
 const browserRequest = vi.hoisted(() => ({ headers: new Headers() }));
 vi.mock('@tanstack/react-start/server', () => ({
@@ -17,7 +17,7 @@ async function headersSentToBff(received: Record<string, string>) {
     sent.push(new Request(...request));
     return Response.json({ result: { data: { user: null } } });
   });
-  const { sessionRpc, rpcFor } = createTrpc();
+  const { sessionRpc, rpcFor } = createTestTrpc();
   await sessionRpc.getCurrentUser.query();
   await rpcFor('u1').task.projects.query();
   return sent.map(({ headers }) => Object.fromEntries(headers));

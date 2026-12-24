@@ -8,7 +8,7 @@ import { observable } from '@trpc/server/observable';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { responseFreeErrors, withoutResponse } from '@/app/response-free-errors';
-import { createTrpc } from '@/app/trpc';
+import { createTestTrpc } from '@/app/trpc.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
 import { createTaskServerCache } from '@/entities/task/server-cache';
 import { appErrorCodeOf, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
@@ -42,7 +42,7 @@ async function close(server: Server): Promise<void> {
 function clientsFor(bffUrl: string) {
   vi.stubEnv('BFF_INTERNAL_URL', bffUrl);
   return {
-    rpc: createTrpc().rpcFor('u1'),
+    rpc: createTestTrpc().rpcFor('u1'),
     plain: createTRPCClient<AppRouter>({ links: [httpLink({ url: `${bffUrl}/trpc` })] }),
   };
 }

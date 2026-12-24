@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { APP_ERROR_CODES, type AppErrorCode, type Project, type Task } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { retryIdempotent } from '@/app/idempotent-retry';
-import { createTrpc } from '@/app/trpc';
+import { createTestTrpc } from '@/app/trpc.fixture';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
 import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
@@ -49,7 +49,7 @@ async function openAfterLostAnswer(replay: Answer) {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   vi.stubEnv('BFF_INTERNAL_URL', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
 
-  const rpc = createTrpc().rpcFor('u1');
+  const rpc = createTestTrpc().rpcFor('u1');
   const changes = vi.fn<TaskTransport['changes']>(async () => ({ tasks: [], projects: [], cursor: 1, hasMore: false }));
   const transport: TaskTransport = {
     snapshot: async () => ({ tasks: [], projects: [], cursor: 1 }),
