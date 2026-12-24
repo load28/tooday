@@ -2,13 +2,13 @@ import * as stylex from '@stylexjs/stylex';
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOutdatedTaskIds, useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
 import { styles } from '@/features/insights/insights-screen.styles';
 import { useInsightsScreenStore } from '@/features/insights/insights-screen-store';
 import { InsightsView } from '@/features/insights/insights-view';
 import { useT } from '@/shared/i18n';
-import { toIsoDate } from '@/shared/time';
+import { readToday } from '@/shared/today';
 import { Surface, Text } from '@/shared/ui';
 
 /** 행 액션 실패 알림을 보여주는 시간. SyncErrorNotice는 복구될 때까지 유지되지만, 행 액션 실패는 토스트처럼 잠시만 보여 준다. */
@@ -23,22 +23,21 @@ const withoutId = (ids: IdSet, id: string): IdSet => {
 };
 
 type InsightsScreenProps = {
-  /** 기준 시각(epoch ms). SSR과 하이드레이션이 같은 날짜를 쓰도록 라우트 loader에서 내려온다. */
-  now: number;
+  /** 사용자의 오늘('YYYY-MM-DD'). 라우트에서 내려온다. */
+  today: string;
 };
 
 /**
  * 인사이트 컨테이너 — 서버 집계 Query·기간 Store·업무 액션을 순수 표현 `InsightsView`의 props로 옮긴다.
  * 뷰포트와 하단 탭바는 `routes/_app/_tabs` 레이아웃이 소유한다.
  */
-export function InsightsScreen({ now }: InsightsScreenProps) {
+export function InsightsScreen({ today }: InsightsScreenProps) {
   const navigate = useNavigate();
   const t = useT();
   const taskQueries = useTaskServerQueries();
   // 프로젝트 원본을 구독해 두면 SSE·델타 동기화가 켜진다. 다른 기기의 변경이 인사이트를 다시 불러오게 하는 경로다.
   useLiveSuspenseQuery(taskQueries.projectView());
 
-  const today = useMemo(() => toIsoDate(new Date(now)), [now]);
   const { periodAtom } = useInsightsScreenStore();
   const [period, setPeriod] = useAtom(periodAtom);
   const insights = useTaskInsights({ today, days: period });
@@ -92,7 +91,7 @@ export function InsightsScreen({ now }: InsightsScreenProps) {
         onPeriodChange={setPeriod}
         onRetry={() => void insights.refetch()}
         onMoveToToday={(taskId) =>
-          void act(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: today, task: overdueTask(taskId) }))
+          void act(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: readToday(), task: overdueTask(taskId) }))
         }
         onComplete={(taskId) =>
           void act(taskId, () => setTaskStatus.mutateAsync({ taskId, status: 'done', task: overdueTask(taskId) }))

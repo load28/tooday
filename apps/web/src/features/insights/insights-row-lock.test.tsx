@@ -70,7 +70,7 @@ async function open() {
         <TaskServerCacheProvider cache={cache}>
           <InsightsScreenStoreProvider>
             <Suspense fallback={null}>
-              <InsightsScreen now={NOW} />
+              <InsightsScreen today="2026-09-16" />
             </Suspense>
           </InsightsScreenStoreProvider>
         </TaskServerCacheProvider>

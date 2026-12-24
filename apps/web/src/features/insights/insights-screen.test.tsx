@@ -23,8 +23,6 @@ vi.mock('@/features/insights/insights-view', () => ({
 }));
 
 const view = () => mocks.props as InsightsViewProps;
-// 2026-09-16 12:00 로컬 — today는 클라이언트 로컬 날짜로 만든다.
-const NOW = new Date(2026, 8, 16, 12).getTime();
 const project: Project = { id: 'p1', name: '앱', color: 'blue' };
 const overdue: Task = {
   id: 'old',
@@ -73,7 +71,7 @@ function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[]
       <TaskServerCacheProvider cache={cache}>
         <InsightsScreenStoreProvider>
           <Suspense fallback={null}>
-            <InsightsScreen now={NOW} />
+            <InsightsScreen today={TODAY} />
           </Suspense>
         </InsightsScreenStoreProvider>
       </TaskServerCacheProvider>
@@ -83,11 +81,13 @@ function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[]
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 16, 12) });
   mocks.props = undefined;
   mocks.navigate.mockReset();
 });
 afterEach(async () => {
   cleanup();
+  vi.useRealTimers();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
 

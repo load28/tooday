@@ -21,7 +21,6 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const t = getDictionary('ko');
-const now = new Date(2026, 8, 16, 12).getTime();
 const caches: TaskServerCache[] = [];
 
 const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
@@ -36,7 +35,7 @@ const pickInSheet = async (row: string, option: string) => {
 
 const today = (
   <TodayDateNavigationStoreProvider>
-    <TodayScreen now={now} />
+    <TodayScreen today="2026-09-16" />
   </TodayDateNavigationStoreProvider>
 );
 const detail = (
@@ -46,7 +45,7 @@ const detail = (
 );
 const newTask = (
   <NewTaskSheetStoreProvider>
-    <NewTaskScreen now={now} renderNewProjectSheet={() => null} />
+    <NewTaskScreen renderNewProjectSheet={() => null} />
   </NewTaskSheetStoreProvider>
 );
 const newProject = <NewProjectSheet open onClose={() => {}} onCreated={() => {}} />;

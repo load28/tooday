@@ -38,11 +38,11 @@ afterEach(() => {
 });
 
 function Selection({ name }: { name: string }) {
-  const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
-  const [value, setValue] = useAtom(selectedDayOffsetAtom);
+  const { pickedDayAtom } = useTodayDateNavigationStore();
+  const [pickedDay, setPickedDay] = useAtom(pickedDayAtom);
   return (
-    <button type="button" onClick={() => setValue(value + 1)}>
-      {name}:{value}
+    <button type="button" onClick={() => setPickedDay({ date: '2026-09-18', pickedOn: '2026-09-16' })}>
+      {name}:{pickedDay?.date ?? '오늘'}
     </button>
   );
 }
@@ -144,12 +144,12 @@ describe('페이지 상태와 초기 렌더링', () => {
       </>
     );
     const view = render(tree);
-    fireEvent.click(screen.getByText('A:0'));
-    expect(screen.getByText('A:1')).toBeDefined();
-    expect(screen.getByText('B:0')).toBeDefined();
+    fireEvent.click(screen.getByText('A:오늘'));
+    expect(screen.getByText('A:2026-09-18')).toBeDefined();
+    expect(screen.getByText('B:오늘')).toBeDefined();
     view.unmount();
     render(tree);
-    expect(screen.getByText('A:0')).toBeDefined();
+    expect(screen.getByText('A:오늘')).toBeDefined();
   });
 });
 
