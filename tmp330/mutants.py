@@ -1,8 +1,10 @@
-import subprocess,sys,os,glob
+import subprocess,sys,os,glob,re
 R='apps/web/src/entities/task/synced-rows.ts'; C='apps/web/src/entities/task/commands.ts'; S='apps/web/src/entities/task/server-cache.ts'
 DB=os.path.realpath('apps/web/node_modules/@tanstack/react-db')+'/../db/dist'
 L='LIB'
 M=[
+('LIB 스냅샷 뒤 낙관적 값을 안 얹음',L,'RE',''),
+('LIB 스냅샷이 앞의 붙잡힌 커밋을 두고 감',L,'RE2',''),
 ('스냅샷을 먼저, 바뀐 행은 뒤에',R,"commit(target, writes) === true || commit(target, allRows(), { snapshot: true })","commit(target, allRows(), { snapshot: true }) && commit(target, writes)"),
 ('붙잡힌 것이 없을 때만 스냅샷',R,"commit(target, writes) === true || commit(target, allRows(), { snapshot: true })","commit(target, writes) !== true || commit(target, allRows(), { snapshot: true })"),
 ('바뀐 행은 안 넣고 스냅샷만',R,"commit(target, writes) === true || commit(target, allRows(), { snapshot: true })","commit(target, allRows(), { snapshot: true })"),
@@ -24,11 +26,12 @@ M=[
 ('델타 지움을 안 기다림',S,"    await taskRows.remove(changes.filter","    void taskRows.remove(changes.filter"),
 ('델타를 넣기 전에 커서',S,"    await applyTaskChanges(delta.tasks);\n    await applyProjectChanges(delta.projects);","    void Promise.resolve().then(() => applyTaskChanges(delta.tasks)).then(() => applyProjectChanges(delta.projects));"),
 ('델타의 업무를 5ms 뒤에 넣고 커서 먼저',S,"    await applyTaskChanges(delta.tasks);\n","    setTimeout(() => void applyTaskChanges(delta.tasks), 5);\n"),
+('델타의 업무를 안 기다림',S,"    await applyTaskChanges(delta.tasks);\n","    void applyTaskChanges(delta.tasks);\n"),
 ('델타 적용이 던져도 커서 전진',S,"    await applyTaskChanges(delta.tasks);\n","    await applyTaskChanges(delta.tasks).catch(() => {});\n"),
 ('noteConfirmed에서 집계를 안 알림',S,"    aggregates.reportTask(task);\n    if (action.resyncs","    if (action.resyncs"),
 ('다시 읽을 것만 적고 당기지 않음',S,"    overtaken.add(action);\n    feed.pullOrRetry();","    overtaken.add(action);"),
 ('LIB 스냅샷도 저장을 기다림',L,"!hasPersistingTransaction || hasTruncateSync","!hasPersistingTransaction"),
-('LIB 스냅샷 뒤 낙관적 값을 안 얹음',L,"this.overlayHeldAndActive()","void 0"),
+
 ('LIB 붙잡힌 커밋도 true라고 답함',L,"return withAcceptedReceipt(pendingTransaction.applied.promise, true)","return true"),
 ('LIB 스냅샷이 구독의 범위를 다시 묻지 않음',L,"this._events.emit(`truncate`","void (`truncate`"),
 ]
@@ -37,9 +40,13 @@ k,n=map(int,sys.argv[1].split('/'))
 def lib(old,new):
     done={}
     for f in glob.glob(DB+'/**/*.*js',recursive=True):
-        s=open(f).read(); t=s.replace(old,new) if old in s else s.replace(old.replace('`','"'),new.replace('`','"'))
+        s=open(f).read()
+        if old=='RE': t=re.sub(r'(isCommittingSyncTransactions\s*=\s*(?:false|!1)[;,]\s*)((?:/\*.*?\*/|//[^\n]*\n|\s)*)this\.\w+\(\)',r'\1void 0',s)
+        elif old=='RE2': t=s.replace('this.pendingSyncedTransactions = uncommittedSyncedTransactions','this.pendingSyncedTransactions = uncommittedSyncedTransactions; if (hasPersistingTransaction) for (let q = committedSyncedTransactions.length - 2; q >= 0; q--) { if (!committedSyncedTransactions[q].truncate) this.pendingSyncedTransactions.unshift(...committedSyncedTransactions.splice(q, 1)); }')
+        else: t=s.replace(old,new) if old in s else s.replace(old.replace('`','"'),new.replace('`','"'))
         if t!=s: done[f]=s; os.unlink(f); open(f,'w').write(t)
     return done
+M=[m for m in M if (m[1]==L)==(sys.argv[2]=='lib') and (sys.argv[2]!='main' or m[0] in ('델타 적용이 던져도 커서 전진','델타 지움을 안 기다림','델타의 업무를 안 기다림'))]
 for i,(name,file,old,new) in enumerate(M):
     if i%n!=k: continue
     if file==L:

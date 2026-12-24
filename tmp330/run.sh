@@ -8,6 +8,10 @@ src) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db; pwd; grep
 new) one $2 ;;
 main) old; one $2 ;;
 inter) [ $2 = main ] && old; cp tmp330/inter.test.ts $T/tmp330.test.ts; export THIN=$4; rm -f /tmp/w*; for i in 0 1 2 3; do (cd apps/web; SHARD=$((i+$3*4))/$5 OUT=/tmp/w$i timeout 1100 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 0 1 2 3; do echo "# $i"; cat /tmp/w$i; grep -E "Error|Unhandled|Duration|Tests " /tmp/l$i | sort | uniq -c | head -8; done ;;
-mut) python3 tmp330/mutants.py $2 ;;
+diff) one4() { cp tmp330/inter.test.ts $T/tmp330.test.ts; for i in 0 1 2 3; do (cd apps/web; SHARD=$((i+$2*4))/$((4*$3)) LIST=/tmp/$1.$i OUT=/tmp/w$1$i timeout 1100 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l$1$i 2>&1) & done; wait; for i in 0 1 2 3; do head -1 /tmp/w$1$i | sed "s/^/$1 /"; grep -E "Unhandled|Errors " /tmp/l$1$i | sort | uniq -c | head -4; done; cat /tmp/$1.? > /tmp/$1.all; }
+  one4 new $2 $3; old; one4 main $2 $3; (cd apps/web; NOSAVE=1 LIST=/tmp/nosave.all OUT=/tmp/wn timeout 300 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/ln 2>&1); head -1 /tmp/wn | sed 's/^/nosave /'; touch /tmp/nosave.all; python3 tmp330/cmp.py ;;
+rand) for a in new main; do [ $a = main ] && old; cp tmp330/rand.test.ts $T/tmp330.test.ts; for i in 0 1 2 3; do (cd apps/web; FROM=$((($2*4+i)*1000000)) BUDGET=$3 OUT=/tmp/r$a$i timeout 900 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 0 1 2 3; do sed "s/^/$a /" /tmp/r$a$i | cut -c1-700; grep -E "Unhandled|Errors |Tests |AbortError" /tmp/l$i | sort | uniq -c | head -5; done; done ;;
+mut) python3 tmp330/mutants.py $2 $3 ;;
+mutmain) old; git show FETCH_HEAD:$T/server-cache.test.ts > $T/server-cache.test.ts; git show FETCH_HEAD:$T/synced-rows.test.ts > $T/synced-rows.test.ts; python3 tmp330/mutants.py 0/1 main ;;
 esac
 exit 0

@@ -74,10 +74,11 @@ async function run({ order, event, second, end1, end2 }: Case) {
   const open = new Map<string, () => void>();
   const shownBefore = new Map<string, Map<string, { v: number; at: number }>>(); const goneAt = new Map<string, number>(); const top = new Map<string, number>();
   let where = '처음'; let firstBusy = false;
+  const inScope = (id: string, s: TaskScope) => { const r = rows.get(id); return r !== undefined && !r.deleted && matchesScope(strip(r), s); };
   const look = (s: typeof week | typeof board, emission: boolean) => {
     const k = nameOf(s); const now = new Map(([...data.taskView(s).values()] as Task[]).map((t) => [t.id, t]));
     const before = shownBefore.get(k) ?? new Map<string, { v: number; at: number }>();
-    for (const [id, b] of before) if (!now.has(id) && !busy.get(id) && !recent.has(id) && (touchedAt.get(id) ?? -1) < b.at) bad.vanish.push(`${where}${emission ? ' 알림' : ''} ${id}@${k}`);
+    for (const [id] of before) if (!now.has(id) && !busy.get(id) && !recent.has(id) && inScope(id, s)) bad.vanish.push(`${where}${emission ? ' 알림' : ''} ${id}@${k}`);
     if (firstBusy && k === 'week' && now.get('t1')?.status !== 'done') bad.mask.push(`${where}${emission ? ' 알림' : ''} ${now.get('t1')?.status ?? '없음'}`);
     for (const [id, t] of now) {
       if (busy.get(id)) continue;
@@ -90,7 +91,8 @@ async function run({ order, event, second, end1, end2 }: Case) {
   };
   const show = (s: typeof week | typeof board) => { const sub = data.taskView(s).subscribeChanges(() => look(s, true)); open.set(nameOf(s), () => sub.unsubscribe()); look(s, false); };
   await data.preload(week); show(week); await flush();
-  const p1 = act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done' })); firstBusy = true; await flush();
+  if (process.env.NOSAVE) { order = order.filter((t) => !['첫 답', '둘째', '둘째 답'].includes(t)); }
+  const p1 = process.env.NOSAVE ? Promise.resolve('실패') : act('t1', data.commands.setTaskStatus({ taskId: 't1', status: 'done' })); firstBusy = !process.env.NOSAVE; await flush();
   gateDelta = true;
   let p2: Promise<string> | undefined; const others: Promise<unknown>[] = []; let opened = ''; let resyncing = false;
   for (const token of order) {
@@ -128,7 +130,7 @@ async function run({ order, event, second, end1, end2 }: Case) {
   await flush(5); await flush(40_000);
   const ends = await Promise.race([Promise.all([p1, p2, ...others]), flush(100).then(() => flush(100)).then(() => '안 끝남')]);
   if (ends === '안 끝남') bad.end.push('안 끝난 일');
-  else if (ends[0] !== (end1 === '성공' && event !== 't1 지움' ? '성공' : ends[0]) || (end1 !== '성공' && ends[0] !== '실패')) bad.end.push(`첫 저장 ${ends[0]}`);
+  else if (process.env.NOSAVE) {} else if (ends[0] !== (end1 === '성공' && event !== 't1 지움' ? '성공' : ends[0]) || (end1 !== '성공' && ends[0] !== '실패')) bad.end.push(`첫 저장 ${ends[0]}`);
   if (opened !== '열림') bad.end.push(`화면 ${opened || '안 열림'}`);
   if (!open.has('week')) { await data.preload(week).catch(() => bad.end.push('다시 안 열림')); }
   await data.pull().catch(() => bad.end.push('당기기 실패')); await flush(5);
@@ -150,9 +152,10 @@ it('섞은 순서', async () => {
   const [k, n] = (process.env.SHARD ?? '0/1').split('/').map(Number) as [number, number];
   const total: Record<string, number> = { n: 0 }; const ex: string[] = []; const per = new Map<string, number>(); let i = 0; const from = performance.now();
   for (const event of EVENTS) for (const order of orders()) for (const second of ['t1', 't2'] as const) for (const end1 of ['성공', '실패', '저장됐지만 답을 잃음'] as const) for (const end2 of ['성공', '실패'] as const) {
+    if (process.env.NOSAVE && (second !== 't1' || end1 !== '실패' || end2 !== '실패' || order.slice(-3).join() !== '둘째,둘째 답,첫 답')) { i++; continue; }
     if (i++ % n !== k) continue; if (process.env.THIN && (i * 7919) % Number(process.env.THIN) >= n) continue;
     const r = await run({ order, event, second, end1, end2 }); total.n = (total.n ?? 0) + 1;
-    for (const [what, list] of Object.entries(r)) if (list.length) { total[what] = (total[what] ?? 0) + 1; const key = `${what} ${event}`; per.set(key, (per.get(key) ?? 0) + 1); if ((per.get(key) ?? 0) <= 1 && ex.length < 25) ex.push(`${what} | ${event} | ${order.join('>')} | 둘째 ${second} | ${end1}/${end2} | ${list.slice(0, 2).join(' ; ')}`.slice(0, 600)); }
+    for (const [what, list] of Object.entries(r)) if (list.length) { total[what] = (total[what] ?? 0) + 1; appendFileSync(process.env.LIST ?? '/tmp/list', `${what}\t${i - 1}\t${event}\t${order.join('>')}\t${second}\t${end1}/${end2}\t${list.slice(0, 3).join(' ; ')}\n`); const key = `${what} ${event}`; per.set(key, (per.get(key) ?? 0) + 1); if ((per.get(key) ?? 0) <= 1 && ex.length < 25) ex.push(`${what} | ${event} | ${order.join('>')} | 둘째 ${second} | ${end1}/${end2} | ${list.slice(0, 2).join(' ; ')}`.slice(0, 600)); }
   }
   out(`${JSON.stringify(total)} ${from}`); out(JSON.stringify(Object.fromEntries(per))); for (const e of ex) out(e);
 }, 1_200_000);
