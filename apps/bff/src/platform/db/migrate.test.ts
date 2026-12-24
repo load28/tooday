@@ -252,6 +252,16 @@ describe('migrateToLatest', () => {
   });
 });
 
+async function insertDuplicateTasks(db: Kysely<DatabaseSchema>): Promise<void> {
+  await sql`
+    insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
+  `.execute(db);
+  await sql`
+    insert into tasks (id, user_id, title, date, start_at, duration_min, status, position)
+    select gen_random_uuid(), id, 't', '2026-01-01', '09:00', 30, 'todo', 'a0' from users cross join generate_series(1, 2)
+  `.execute(db);
+}
+
 const CONCURRENT_INDEXES = [
   {
     migration: '0010_tasks_user_id_position',
@@ -261,15 +271,7 @@ const CONCURRENT_INDEXES = [
     columns: 'user_id, position',
     unique: false,
     definition: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
-    insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
-      await sql`
-        insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
-      `.execute(db);
-      await sql`
-        insert into tasks (id, user_id, title, date, start_at, duration_min, status, position)
-        select gen_random_uuid(), id, 't', '2026-01-01', '09:00', 30, 'todo', 'a0' from users cross join generate_series(1, 2)
-      `.execute(db);
-    },
+    insertDuplicates: insertDuplicateTasks,
   },
   {
     migration: '0013_audit_events_occurred_at',
@@ -303,6 +305,17 @@ const CONCURRENT_INDEXES = [
         select gen_random_uuid(), id, 'p', 'blue', 'a0' from users cross join generate_series(1, 2)
       `.execute(db);
     },
+  },
+  {
+    migration: '0021_tasks_project_count_index',
+    previous: '0020_drop_tasks_project_id_fkey',
+    table: 'tasks',
+    index: 'tasks_user_id_project_id_status_deleted_at',
+    columns: 'user_id, status',
+    unique: false,
+    definition:
+      'CREATE INDEX tasks_user_id_project_id_status_deleted_at ON public.tasks USING btree (user_id, project_id, status, deleted_at)',
+    insertDuplicates: insertDuplicateTasks,
   },
 ];
 
@@ -810,6 +823,44 @@ describe('역할을 만드는 마이그레이션', () => {
     const db = createPostgresMigrationDatabase({ url: url.toString(), timeouts: TIMEOUTS, logger: silentLogger });
     try {
       expect(await migrate(db)).toEqual({ applied: await allMigrationNames() });
+    } finally {
+      await db.destroy();
+    }
+  });
+});
+
+describe('0022_drop_tasks_project_status_index', () => {
+  const DROPPED = { applied: ['0022_drop_tasks_project_status_index'] };
+
+  it('업무를 쓰는 트랜잭션이 끝나기를 기다리는 동안 다른 업무 쓰기를 막지 않는다 (T357)', async () => {
+    const url = await scratchDatabaseUrl();
+    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const [db, app, otherApp] = [connect(), connect(), connect()];
+    try {
+      await migrate(db, { provider: await migrationsThrough('0021_tasks_project_count_index') });
+      const provider = await migrationsThrough('0022_drop_tasks_project_status_index');
+
+      const { run } = await app.transaction().execute(async (trx) => {
+        await sql`update tasks set title = title`.execute(trx);
+        const run = migrate(db, { provider });
+        await waitForLockWaiters(otherApp, 1);
+        await otherApp.transaction().execute((other) => sql`lock table tasks in row exclusive mode nowait`.execute(other));
+        return { run };
+      });
+
+      expect(await run).toEqual(DROPPED);
+    } finally {
+      await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
+    }
+  });
+
+  it('지운 뒤 이력에 적지 못하고 끝났어도, 다시 돌리면 이어서 끝난다 (T357)', async () => {
+    const db = await migrationDatabase();
+    try {
+      await migrate(db, { provider: await migrationsThrough('0021_tasks_project_count_index') });
+      await sql`drop index tasks_user_id_project_id_status`.execute(db);
+
+      expect(await migrate(db, { provider: await migrationsThrough('0022_drop_tasks_project_status_index') })).toEqual(DROPPED);
     } finally {
       await db.destroy();
     }
