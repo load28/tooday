@@ -462,12 +462,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const user = await users.create(INPUT);
         const t1 = await refreshTokens.issue(user.id);
         const detected: unknown[] = [];
-        const results = await Promise.all([
+        const results = await Promise.allSettled([
           refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
           refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
         ]);
-        const winners = results.filter((r) => r !== null);
+        const winners = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+        const refusals = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
         expect(winners).toHaveLength(1);
+        expect(refusals).toMatchObject([{ code: DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED }]);
         expect(detected).toEqual([]);
         expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(true);
         // 이긴 쪽의 새 토큰은 계속 회전된다

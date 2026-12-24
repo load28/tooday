@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import type { RefreshToken, RefreshTokenStore } from '#bff/modules/auth/ports';
+import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 
 const KEY = 'k'.repeat(43);
 const OTHER_KEY = 'o'.repeat(43);
+const SUPERSEDED = { code: DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED };
 const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
 
 interface RefreshKeyContractOptions {
@@ -89,7 +91,7 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
     it('유예 안에 다른 갱신 키로 오면 전처럼 거절만 하고 세션을 살려 둔다', async () => {
       const { store, old, reused, rotate } = await setup({ reuseGraceMs: 60_000 });
       const next = await renewed(rotate(old.token, KEY));
-      expect(await rotate(old.token, OTHER_KEY)).toBeNull();
+      await expect(rotate(old.token, OTHER_KEY)).rejects.toMatchObject(SUPERSEDED);
       expect(reused).toEqual([]);
       expect(await store.isSessionLive(old.sessionId)).toBe(true);
       expect((await renewed(rotate(old.token, KEY))).token).toBe(next.token);
@@ -100,16 +102,26 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
       const next = await renewed(rotate(old.token, KEY));
       const latest = await renewed(rotate(next.token, OTHER_KEY));
 
-      expect(await rotate(old.token, KEY)).toBeNull();
+      await expect(rotate(old.token, KEY)).rejects.toMatchObject(SUPERSEDED);
       expect(reused).toEqual([]);
       expect(await rotate(latest.token, KEY)).not.toBeNull();
     });
 
-    it.each([
+    const REVOCATIONS = [
       ['로그아웃', (store: RefreshTokenStore, { token }: RefreshToken) => store.revoke(token)],
       ['그 사용자의 전체 폐기', (store: RefreshTokenStore, { userId }: RefreshToken) => store.revokeAllForUser(userId)],
       ['모든 사용자의 폐기', (store: RefreshTokenStore) => store.revokeAll()],
-    ])('답을 잃은 사이 세션이 폐기되면 같은 갱신 키여도 새 토큰을 주지 않는다: %s', async (_name, revoke) => {
+    ] as const;
+
+    it.each(REVOCATIONS)('유예 안이라도 폐기된 세션의 옛 토큰에는 null로 답한다 (T327): %s', async (_name, revoke) => {
+      const { store, old, reused, rotate } = await setup({ reuseGraceMs: 60_000 });
+      await renewed(rotate(old.token, KEY));
+      await revoke(store, old);
+      expect(await rotate(old.token, OTHER_KEY)).toBeNull();
+      expect(reused).toEqual([]);
+    });
+
+    it.each(REVOCATIONS)('답을 잃은 사이 세션이 폐기되면 같은 갱신 키여도 새 토큰을 주지 않는다: %s', async (_name, revoke) => {
       const { store, old, reused, rotate } = await setup();
       await renewed(rotate(old.token, KEY));
       await revoke(store, old);

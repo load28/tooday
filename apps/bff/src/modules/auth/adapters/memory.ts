@@ -201,7 +201,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     if (current.supersededAt !== null) {
       const successor = this.unusedSuccessorOf(current, refreshKey);
       if (successor) return isRefreshTokenExpired(current, now) ? null : successor;
-      if (now - current.supersededAt < this.reuseGraceMs) return null;
+      if (now - current.supersededAt < this.reuseGraceMs) throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
       this.revokeSession(current.sessionId);
       onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;

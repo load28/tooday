@@ -346,3 +346,5 @@
 | T323 | [숫자 설정은 값이 닿는 곳이 받는 만큼만 받는다](T323-number-settings-have-upper-bounds.md) | 높음 | ✅ 완료 |
 | T324 | [업무 저장소 포트에는 제품이 부르는 것만 둔다](T324-task-store-port-only-what-is-called.md) | 중간 | ✅ 완료 |
 | T326 | [데이터와 커서를 한 스냅샷에서 읽는 것을 테스트로 지킨다](T326-guard-one-snapshot-reads.md) | 높음 | ✅ 완료 |
+| T327 | [갱신이 겹쳤을 때 진 탭이 이긴 탭까지 로그아웃시키지 않는다](T327-keep-session-when-refreshes-overlap.md) | 높음 | ✅ 완료 |
+| T328 | [메모리 업무 저장소를 SQL 쪽과 같은 모양으로 나눈다](T328-memory-stores-like-sql.md) | 중간 | ✅ 완료 |

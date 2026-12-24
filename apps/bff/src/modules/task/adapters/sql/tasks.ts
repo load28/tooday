@@ -1,6 +1,6 @@
 import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
 import type { Kysely, NotNull, Updateable } from 'kysely';
-import type { ChangeWindow } from '#bff/modules/task/adapters/sql/change-window';
+import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
 import { createRow } from '#bff/modules/task/adapters/sql/create-row';
 import type {
   CreateTaskInput,

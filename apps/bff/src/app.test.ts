@@ -32,6 +32,7 @@ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 import type { Logger } from '#bff/platform/logging';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
@@ -1396,6 +1397,60 @@ describe('auth.refresh', () => {
     expect(retried.status).toBe(200);
     expect(refreshCookie(retried)).toBe(refreshCookie(lost));
     expect((await refresh('o'.repeat(43))).status).toBe(401);
+  });
+
+  describe('다른 갱신이 먼저 바꾼 토큰 (T327)', () => {
+    async function refreshedByAnother({ graceMs }: { graceMs: number }) {
+      const { app, config } = setup({ refreshReuseGraceMs: graceMs });
+      const { refreshToken } = await signup(app);
+      const refresh = (input: { refreshToken?: string; refreshKey?: string }, headers: Record<string, string>) =>
+        app.request(trpcPath('auth.refresh'), postJson({ input, headers }));
+      const Cookie = refreshCookieHeader({ config, token: refreshToken });
+      const first = await refresh({ refreshToken, refreshKey: 'k'.repeat(43) }, NATIVE_CLIENT_HEADERS);
+      const { refreshToken: rotated } = await unwrapTrpcData({ res: first, schema: nativeRefreshResponseSchema });
+      return {
+        app,
+        config,
+        rotated,
+        refreshRotated: () => refresh({ refreshToken: rotated }, NATIVE_CLIENT_HEADERS),
+        refreshInBrowser: () => refresh({ refreshKey: 'o'.repeat(43) }, { Cookie }),
+        refreshInBrowserWithoutKey: () => refresh({}, { Cookie }),
+        refreshInNative: () => refresh({ refreshToken, refreshKey: 'o'.repeat(43) }, NATIVE_CLIENT_HEADERS),
+      };
+    }
+
+    it.each(['refreshInBrowser', 'refreshInBrowserWithoutKey', 'refreshInNative'] as const)(
+      '유예 안이면 409로 답하고 쿠키를 지우지 않으며, 먼저 바꾼 쪽은 이어 쓴다: %s',
+      async (refreshAgain) => {
+        const { refreshRotated, ...clients } = await refreshedByAnother({ graceMs: 60_000 });
+        const refused = await clients[refreshAgain]();
+        expect(refused.status).toBe(409);
+        expect(refused.headers.getSetCookie()).toEqual([]);
+        expect(await refused.json()).toMatchObject({
+          error: { data: { appCode: DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED } },
+        });
+        expect((await refreshRotated()).status).toBe(200);
+      },
+    );
+
+    it('유예 안이라도 세션이 끝났으면 401로 답하고 쿠키를 지운다', async () => {
+      const { app, config, rotated, refreshInBrowser } = await refreshedByAnother({ graceMs: 60_000 });
+      const input = { refreshToken: rotated };
+      expect((await app.request(trpcPath('auth.logout'), postJson({ input, headers: NATIVE_CLIENT_HEADERS }))).status).toBe(200);
+      const refused = await refreshInBrowser();
+      expect(refused.status).toBe(401);
+      expect(refused.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
+    });
+
+    it('유예가 지나 같은 토큰이 다시 오면 전처럼 401로 답하고 세션을 끝낸다', async () => {
+      const { config, refreshRotated, refreshInBrowser } = await refreshedByAnother({ graceMs: 300 });
+      expect((await refreshInBrowser()).status).toBe(409);
+      await Bun.sleep(350);
+      const reused = await refreshInBrowser();
+      expect(reused.status).toBe(401);
+      expect(reused.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
+      expect((await refreshRotated()).status).toBe(401);
+    });
   });
 
   it('본문으로 토큰을 보내는 네이티브도 같은 갱신 키로 다시 보내면 같은 새 토큰을 받는다', async () => {
