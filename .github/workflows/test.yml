@@ -176,6 +176,9 @@ jobs:
       - name: Biome
         run: bunx biome check .
 
+      - name: Dependency rules tests
+        run: bun test ./scripts/lint-deps.test.ts
+
       - name: Dependency rules
         run: bun run lint:deps
 
