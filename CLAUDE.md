@@ -45,7 +45,7 @@
 - [db-migrations.md](docs/conventions/db-migrations.md) — 롤링 배포 호환 마이그레이션. 프로덕션은 배포 전 Job이
   적용하고, 호환되지 않는 변경은 확장 → 배포 → 축소 두 번으로 나눈다.
 - [test-time.md](docs/conventions/test-time.md) — vitest 가짜 타이머 테스트는 `vi.waitFor` 대신 시간을
-  직접 움직이고(`vi.waitFor`는 타이머를 앞당긴다), 웹 테스트의 `Math.random`은 늘 0.5다(T340).
+  직접 움직이고(`vi.waitFor`는 타이머를 앞당긴다), 웹 테스트의 `Math.random`은 0.5로 고정돼 있다.
 - [ci-steps.md](docs/conventions/ci-steps.md) — PR마다 도는 단계가 빠지거나 바뀌면 CI가 실패한다. scripts의 검사는
   한 줄 단계로 두고, 도구를 직접 부르는 단계를 더하거나 바꾸면 `.github/pr-tool-steps.yml`에도 적는다.
 
