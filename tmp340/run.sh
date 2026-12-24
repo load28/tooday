@@ -39,6 +39,11 @@ build)
   find /tmp/with -type f | wc -l
   echo "## same tree twice"; diff -rq /tmp/with /tmp/with2 | head
   echo "## with vs main"; diff -rq /tmp/with /tmp/main | head ;;
+src)
+  cd apps/web
+  I=$(readlink -f $(readlink -f node_modules/@tanstack/react-db)/../db/../db-ivm); grep '"version"' $I/package.json; cat $I/src/hashing/murmur.ts $I/src/hashing/hash.ts; grep -rn "hash(" $I/src --include=*.ts | grep -v "^$I/src/hashing" | sed "s#$I/##" | head -40
+  O=$(readlink -f $(readlink -f node_modules/@tanstack/react-router)/../router-core); H=$(readlink -f $O/../history); grep '"version"' $O/package.json $H/package.json
+  grep -n -B3 -A6 "Math.random" $H/src/index.ts $O/src/router.ts; grep -rn "tempLocationKey\|__TSR_key\|createRandomKey" $O/src $H/src $O/../react-router/src | sed "s#.*/@tanstack/##" | grep -v test ;;
 mut) timeout 800 python3 tmp340/mut.py $2 $3 ;;
 esac
 exit 0
