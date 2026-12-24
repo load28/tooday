@@ -1,0 +1,491 @@
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index 855035e..819d87a 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -32,6 +32,7 @@ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
+ import type { BffConfig } from '#bff/platform/config';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { ownerDatabase, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
++import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
+ import type { Logger } from '#bff/platform/logging';
+ import { createReadiness, type Readiness } from '#bff/platform/readiness';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+@@ -1398,6 +1399,50 @@ describe('auth.refresh', () => {
+     expect((await refresh('o'.repeat(43))).status).toBe(401);
+   });
+ 
++  describe('다른 갱신이 먼저 바꾼 토큰 (T327)', () => {
++    async function refreshedByAnother({ graceMs }: { graceMs: number }) {
++      const { app, config } = setup({ refreshReuseGraceMs: graceMs });
++      const { refreshToken } = await signup(app);
++      const refresh = (token: string, refreshKey: string) =>
++        app.request(
++          trpcPath('auth.refresh'),
++          postJson({ input: { refreshToken: token, refreshKey }, headers: NATIVE_CLIENT_HEADERS }),
++        );
++      const first = await refresh(refreshToken, 'k'.repeat(43));
++      const { refreshToken: rotated } = await unwrapTrpcData({ res: first, schema: nativeRefreshResponseSchema });
++      const refreshInBrowser = () =>
++        app.request(
++          trpcPath('auth.refresh'),
++          postJson({
++            input: { refreshKey: 'o'.repeat(43) },
++            headers: { Cookie: refreshCookieHeader({ config, token: refreshToken }) },
++          }),
++        );
++      return { config, rotated, refresh, refreshInBrowser };
++    }
++
++    it('유예 안이면 409로 답하고 쿠키를 지우지 않으며, 먼저 바꾼 쪽은 이어 쓴다', async () => {
++      const { rotated, refresh, refreshInBrowser } = await refreshedByAnother({ graceMs: 60_000 });
++
++      const refused = await refreshInBrowser();
++      expect(refused.status).toBe(409);
++      expect(await refused.json()).toMatchObject({ error: { data: { appCode: DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED } } });
++      expect(refused.headers.getSetCookie()).toEqual([]);
++      expect((await refresh(rotated, 'n'.repeat(43))).status).toBe(200);
++    });
++
++    it('훔친 쪽이 먼저 갱신했으면, 쿠키가 남은 주인이 유예 뒤에 다시 갱신할 때 드러나 둘 다 끝난다', async () => {
++      const { config, rotated, refresh, refreshInBrowser } = await refreshedByAnother({ graceMs: 100 });
++      expect((await refreshInBrowser()).status).toBe(409);
++      await Bun.sleep(120);
++
++      const reused = await refreshInBrowser();
++      expect(reused.status).toBe(401);
++      expect(reused.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
++      expect((await refresh(rotated, 'n'.repeat(43))).status).toBe(401);
++    });
++  });
++
+   it('본문으로 토큰을 보내는 네이티브도 같은 갱신 키로 다시 보내면 같은 새 토큰을 받는다', async () => {
+     const { app } = setup();
+     const { refreshToken } = await signup(app);
+diff --git a/apps/bff/src/modules/auth/adapters/adapters.test.ts b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+index fa199e9..62dca93 100644
+--- a/apps/bff/src/modules/auth/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/auth/adapters/adapters.test.ts
+@@ -462,12 +462,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
+         const user = await users.create(INPUT);
+         const t1 = await refreshTokens.issue(user.id);
+         const detected: unknown[] = [];
+-        const results = await Promise.all([
++        const results = await Promise.allSettled([
+           refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+           refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+         ]);
+-        const winners = results.filter((r) => r !== null);
++        const winners = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
++        const refusals = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
+         expect(winners).toHaveLength(1);
++        expect(refusals).toMatchObject([new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED)]);
+         expect(detected).toEqual([]);
+         expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(true);
+         // 이긴 쪽의 새 토큰은 계속 회전된다
+diff --git a/apps/bff/src/modules/auth/adapters/memory.ts b/apps/bff/src/modules/auth/adapters/memory.ts
+index d4adbad..9623342 100644
+--- a/apps/bff/src/modules/auth/adapters/memory.ts
++++ b/apps/bff/src/modules/auth/adapters/memory.ts
+@@ -201,7 +201,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
+     if (current.supersededAt !== null) {
+       const successor = this.unusedSuccessorOf(current, refreshKey);
+       if (successor) return isRefreshTokenExpired(current, now) ? null : successor;
+-      if (now - current.supersededAt < this.reuseGraceMs) return null;
++      if (now - current.supersededAt < this.reuseGraceMs) throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+       this.revokeSession(current.sessionId);
+       onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
+       return null;
+diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
+index 8cba0fa..b2c7777 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.test.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
+@@ -3,6 +3,7 @@ import type { RedisClient } from 'bun';
+ import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+ import { describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
+ import { hashRefreshToken } from '#bff/modules/auth/refresh-token';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+ 
+ const USER_ID = '00000000-0000-0000-0000-000000000001';
+@@ -500,12 +501,14 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+       const user = await Promise.resolve({ id: USER_ID });
+       const t1 = await refreshTokens.issue(user.id);
+       const detected: unknown[] = [];
+-      const results = await Promise.all([
++      const results = await Promise.allSettled([
+         refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+         refreshTokens.rotate(t1.token, { onReuseDetected: (s) => detected.push(s) }),
+       ]);
+-      const winners = results.filter((r) => r !== null);
++      const winners = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
++      const refusals = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
+       expect(winners).toHaveLength(1);
++      expect(refusals).toMatchObject([new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED)]);
+       expect(detected).toEqual([]);
+       expect(await refreshTokens.isSessionLive(t1.sessionId)).toBe(true);
+       // 이긴 쪽의 새 토큰은 계속 회전된다
+diff --git a/apps/bff/src/modules/auth/adapters/redis.ts b/apps/bff/src/modules/auth/adapters/redis.ts
+index 31c45a0..d81df01 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.ts
+@@ -7,6 +7,7 @@ import {
+   newSessionRefreshToken,
+   newSuccessorToken,
+ } from '#bff/modules/auth/refresh-token';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ import { type RedisSend, redisScript } from '#bff/platform/redis/script';
+ 
+ /**
+@@ -222,9 +223,10 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+       ],
+     );
+     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
+-    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
+-    if (status === 'missing' || status === 'grace' || status === 'revoked' || status === 'expired' || !raw) return null;
++    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
++    if (status === 'missing' || status === 'revoked' || status === 'expired' || !raw) return null;
+     const stored = v.parse(storedTokenSchema, JSON.parse(raw));
++    if (status === 'grace') throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+     // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
+     if (status === 'reuse') {
+       onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });
+diff --git a/apps/bff/src/modules/auth/adapters/refresh-key-contract.ts b/apps/bff/src/modules/auth/adapters/refresh-key-contract.ts
+index 4baebc8..1587be1 100644
+--- a/apps/bff/src/modules/auth/adapters/refresh-key-contract.ts
++++ b/apps/bff/src/modules/auth/adapters/refresh-key-contract.ts
+@@ -1,8 +1,10 @@
+ import { describe, expect, it } from 'bun:test';
+ import type { RefreshToken, RefreshTokenStore } from '#bff/modules/auth/ports';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+ const KEY = 'k'.repeat(43);
+ const OTHER_KEY = 'o'.repeat(43);
++const SUPERSEDED = new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+ const TTL = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+ 
+ interface RefreshKeyContractOptions {
+@@ -89,7 +91,7 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
+     it('유예 안에 다른 갱신 키로 오면 전처럼 거절만 하고 세션을 살려 둔다', async () => {
+       const { store, old, reused, rotate } = await setup({ reuseGraceMs: 60_000 });
+       const next = await renewed(rotate(old.token, KEY));
+-      expect(await rotate(old.token, OTHER_KEY)).toBeNull();
++      await expect(rotate(old.token, OTHER_KEY)).rejects.toMatchObject(SUPERSEDED);
+       expect(reused).toEqual([]);
+       expect(await store.isSessionLive(old.sessionId)).toBe(true);
+       expect((await renewed(rotate(old.token, KEY))).token).toBe(next.token);
+@@ -100,7 +102,7 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
+       const next = await renewed(rotate(old.token, KEY));
+       const latest = await renewed(rotate(next.token, OTHER_KEY));
+ 
+-      expect(await rotate(old.token, KEY)).toBeNull();
++      await expect(rotate(old.token, KEY)).rejects.toMatchObject(SUPERSEDED);
+       expect(reused).toEqual([]);
+       expect(await rotate(latest.token, KEY)).not.toBeNull();
+     });
+diff --git a/apps/bff/src/modules/auth/adapters/sql.ts b/apps/bff/src/modules/auth/adapters/sql.ts
+index 24b485f..e27edff 100644
+--- a/apps/bff/src/modules/auth/adapters/sql.ts
++++ b/apps/bff/src/modules/auth/adapters/sql.ts
+@@ -244,7 +244,9 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
+         const successor = await this.findUnusedSuccessor(tx, { token, refreshKey, seed: row.successor_seed });
+         if (successor) return expired ? null : successor;
+         // 유예 안의 재제시(같은 브라우저의 동시 갱신)는 세션을 유지하고 회전만 거절한다.
+-        if (now - row.superseded_at.getTime() < this.reuseGraceMs) return null;
++        if (now - row.superseded_at.getTime() < this.reuseGraceMs) {
++          throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
++        }
+         // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
+         await tx.deleteFrom('refresh_tokens').where('session_id', '=', row.session_id).execute();
+         reuse = { userId: row.user_id, sessionId: row.session_id };
+diff --git a/apps/bff/src/modules/auth/ports.ts b/apps/bff/src/modules/auth/ports.ts
+index f97a507..96ae2b4 100644
+--- a/apps/bff/src/modules/auth/ports.ts
++++ b/apps/bff/src/modules/auth/ports.ts
+@@ -110,8 +110,8 @@ export interface RefreshTokenStore {
+    *
+    * 같은 갱신 키로 다시 온 옛 토큰에는, 그때 만든 새 토큰이 아직 쓰이지 않았으면 그 토큰을 그대로 돌려준다.
+    *
+-   * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
+-   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
++   * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면, 유예 안이면 세션을 두고 REFRESH_SUPERSEDED를 던진다.
++   * 유예를 지났으면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
+    */
+   rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
+   findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
+diff --git a/apps/bff/src/modules/auth/renew-session.test.ts b/apps/bff/src/modules/auth/renew-session.test.ts
+index 646f552..1fc8cb5 100644
+--- a/apps/bff/src/modules/auth/renew-session.test.ts
++++ b/apps/bff/src/modules/auth/renew-session.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
+ import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
+ import type { SessionCutoff } from '#bff/modules/auth/ports';
+ import { renewSession } from '#bff/modules/auth/renew-session';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+ const MINUTE_MS = 60_000;
+ const NO_CUTOFF: SessionCutoff = { exists: true, validAfterSeconds: null };
+@@ -103,7 +104,9 @@ describe('renewSession', () => {
+     const { refreshTokens, session, renew, reused } = await setup({ reuseGraceMs: MINUTE_MS });
+     await refreshTokens.rotate(session.token);
+ 
+-    expect(await renew(session.token, async () => NO_CUTOFF)).toBeNull();
++    await expect(renew(session.token, async () => NO_CUTOFF)).rejects.toMatchObject(
++      new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED),
++    );
+     expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
+     expect(reused).toEqual([]);
+   });
+diff --git a/apps/bff/src/platform/errors.ts b/apps/bff/src/platform/errors.ts
+index b32c387..1963d2c 100644
+--- a/apps/bff/src/platform/errors.ts
++++ b/apps/bff/src/platform/errors.ts
+@@ -10,6 +10,7 @@ const DOMAIN_ERROR_MESSAGES: Record<DomainErrorCode, string> = {
+   EMAIL_TAKEN: '이미 가입된 이메일입니다.',
+   INVALID_CREDENTIALS: '이메일 또는 비밀번호가 올바르지 않습니다.',
+   UNAUTHENTICATED: '인증이 필요합니다.',
++  REFRESH_SUPERSEDED: '방금 다른 요청이 세션을 갱신했습니다. 잠시 후 다시 시도해 주세요.',
+   PROJECT_NOT_FOUND: '프로젝트를 찾을 수 없습니다.',
+   TASK_NOT_FOUND: '작업을 찾을 수 없습니다.',
+   QUOTA_EXCEEDED: '저장할 수 있는 개수를 넘었습니다.',
+diff --git a/apps/bff/src/platform/retry-idempotent.test.ts b/apps/bff/src/platform/retry-idempotent.test.ts
+index f6b086c..d2f9f92 100644
+--- a/apps/bff/src/platform/retry-idempotent.test.ts
++++ b/apps/bff/src/platform/retry-idempotent.test.ts
+@@ -1,4 +1,5 @@
+ import { afterEach, beforeEach, expect, it, jest } from 'bun:test';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ import { retryIdempotent } from '#bff/platform/retry-idempotent';
+ 
+ const WINDOW = { everyMs: 1_000, withinMs: 4_000 };
+@@ -40,6 +41,11 @@ it('답을 받으면 더 묻지 않는다 (T293)', async () => {
+   expect(await retried(answerThird)).toEqual({ askedAt: [0, 1_000, 2_000], outcome: '답' });
+ });
+ 
++it('도메인 오류는 답이라 다시 묻지 않고 그대로 던진다 (T327)', async () => {
++  const refusal = new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
++  expect(await retried(() => Promise.reject(refusal))).toEqual({ askedAt: [0], outcome: refusal.message });
++});
++
+ const FAILURES = [
+   { when: '바로 실패하면 간격마다', takesMs: 0, askedAt: [0, 1_000, 2_000, 3_000], outcome: '4번째 실패' },
+   { when: '간격보다 늦게 실패하면 더 기다리지 않고', takesMs: 1_500, askedAt: [0, 1_500, 3_000], outcome: '3번째 실패' },
+diff --git a/apps/bff/src/platform/retry-idempotent.ts b/apps/bff/src/platform/retry-idempotent.ts
+index 847971d..7709218 100644
+--- a/apps/bff/src/platform/retry-idempotent.ts
++++ b/apps/bff/src/platform/retry-idempotent.ts
+@@ -1,3 +1,5 @@
++import { DomainError } from '#bff/platform/errors';
++
+ export interface RetryWindow {
+   everyMs: number;
+   withinMs: number;
+@@ -9,6 +11,7 @@ export async function retryIdempotent<T>(work: () => Promise<T>, { everyMs, with
+     try {
+       return await work();
+     } catch (error) {
++      if (error instanceof DomainError) throw error;
+       const elapsedMs = performance.now() - startedAt;
+       const nextMs = Math.max(tried * everyMs, elapsedMs);
+       if (nextMs >= withinMs) throw error;
+diff --git a/apps/bff/src/trpc/init.ts b/apps/bff/src/trpc/init.ts
+index 90a4060..2b218df 100644
+--- a/apps/bff/src/trpc/init.ts
++++ b/apps/bff/src/trpc/init.ts
+@@ -14,6 +14,7 @@ const TRPC_CODE_BY_DOMAIN_CODE = {
+   [DOMAIN_ERROR_CODES.EMAIL_TAKEN]: 'CONFLICT',
+   [DOMAIN_ERROR_CODES.INVALID_CREDENTIALS]: 'UNAUTHORIZED',
+   [DOMAIN_ERROR_CODES.UNAUTHENTICATED]: 'UNAUTHORIZED',
++  [DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED]: 'CONFLICT',
+   [DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND]: 'NOT_FOUND',
+   [DOMAIN_ERROR_CODES.TASK_NOT_FOUND]: 'NOT_FOUND',
+   [DOMAIN_ERROR_CODES.QUOTA_EXCEEDED]: 'UNPROCESSABLE_CONTENT', // T051 C — 사용자별 쿼터, HTTP 422
+diff --git a/apps/web/src/app/trpc.test.ts b/apps/web/src/app/trpc.test.ts
+index 93f60d3..c87999b 100644
+--- a/apps/web/src/app/trpc.test.ts
++++ b/apps/web/src/app/trpc.test.ts
+@@ -74,15 +74,57 @@ describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
+     expect(Number(window.localStorage.getItem('tooday:refreshed-at'))).toBeGreaterThanOrEqual(before);
+   });
+ 
+-  it('서버가 거절해도 그 사이 다른 탭이 갱신했으면 성공으로 본다(서버 유예)', async () => {
+-    vi.stubGlobal(
+-      'fetch',
+-      vi.fn(async () => {
+-        window.localStorage.setItem('tooday:refreshed-at', String(Date.now() + 1_000));
+-        return new Response(null, { status: 401 });
+-      }),
+-    );
+-    await expect(refreshSession()).resolves.toBe(true);
++  describe('다른 갱신이 먼저 바꿨다는 409 (T327)', () => {
++    beforeEach(() => {
++      vi.useFakeTimers();
++      vi.spyOn(Math, 'random').mockReturnValue(1);
++    });
++
++    afterEach(() => {
++      vi.useRealTimers();
++      vi.restoreAllMocks();
++    });
++
++    function answerInTurn(...statuses: number[]) {
++      const fetchMock = vi.fn(async () => new Response(null, { status: statuses.shift() ?? 409 }));
++      vi.stubGlobal('fetch', fetchMock);
++      return fetchMock;
++    }
++
++    it('기다렸다가 다시 보내, 그사이 도착한 새 쿠키로 갱신한다', async () => {
++      const fetchMock = answerInTurn(409, 409, 200);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(199);
++      expect(fetchMock).toHaveBeenCalledTimes(1);
++      await vi.advanceTimersByTimeAsync(1 + 400);
++      expect(fetchMock).toHaveBeenCalledTimes(3);
++      await expect(refreshed).resolves.toBe(true);
++    });
++
++    it('기다리는 사이 다른 탭이 갱신을 마쳤으면 다시 보내지 않고 성공으로 본다', async () => {
++      const fetchMock = answerInTurn(409);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(100);
++      window.localStorage.setItem('tooday:refreshed-at', String(Date.now()));
++      await vi.advanceTimersByTimeAsync(100);
++      await expect(refreshed).resolves.toBe(true);
++      expect(fetchMock).toHaveBeenCalledTimes(1);
++    });
++
++    it('다시 보낸 것이 401이면 세션 상실이다', async () => {
++      answerInTurn(409, 401);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(200);
++      await expect(refreshed).resolves.toBe(false);
++    });
++
++    it('409가 이어지면 세션 상실이 아니라 RefreshUnavailableError로 끝낸다', async () => {
++      const fetchMock = answerInTurn();
++      const failure = refreshSession().catch((error: unknown) => error);
++      await vi.advanceTimersByTimeAsync(200 + 400 + 800 + 1_600 + 2_000);
++      expect(await failure).toBeInstanceOf(RefreshUnavailableError);
++      expect(fetchMock).toHaveBeenCalledTimes(6);
++    });
+   });
+ });
+ 
+diff --git a/apps/web/src/app/trpc.ts b/apps/web/src/app/trpc.ts
+index 14f27bf..a0a4424 100644
+--- a/apps/web/src/app/trpc.ts
++++ b/apps/web/src/app/trpc.ts
+@@ -14,6 +14,7 @@ import {
+   renewCookies,
+   replaceCookies,
+ } from '@/app/session-cookies';
++import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+ import { hasAppErrorCode } from '@/shared/trpc-error';
+ 
+ /**
+@@ -83,6 +84,8 @@ export class RefreshUnavailableError extends Error {
+   }
+ }
+ 
++class RefreshSupersededError extends RefreshUnavailableError {}
++
+ export const BFF_REQUEST_TIMEOUT_MS = 30_000;
+ 
+ function fetchBff(input: RequestInfo | URL, init: RequestInit = {}, ...stops: AbortSignal[]): Promise<Response> {
+@@ -102,6 +105,49 @@ function sendBff(input: RequestInfo | URL, init?: RequestInit): Promise<Response
+   });
+ }
+ 
++async function postRefresh(taken: AbortSignal): Promise<Response> {
++  try {
++    return await fetchBff(
++      refreshUrl(),
++      {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
++      },
++      taken,
++    );
++  } catch (error) {
++    throw new RefreshUnavailableError({ cause: error });
++  }
++}
++
++async function renewOnce({ requestedAt, taken }: { requestedAt: number; taken: AbortSignal }): Promise<boolean> {
++  if (cookiesRenewedAt() >= requestedAt) return true;
++  const res = await postRefresh(taken);
++  // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
++  if (res.status === 429) throw new RefreshThrottledError();
++  if (res.status === 409) throw new RefreshSupersededError();
++  // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
++  if (res.status >= 500) throw new RefreshUnavailableError();
++  if (res.ok || res.status === 401) discardRefreshKey();
++  if (res.ok) markCookiesRenewed();
++  return res.ok;
++}
++
++const SUPERSEDED_RETRIES = 5;
++const SUPERSEDED_BACKOFF: Backoff = { baseMs: 200, capMs: 2_000 };
++
++async function retryWhileSuperseded(renew: () => Promise<boolean>): Promise<boolean> {
++  for (let superseded = 0; ; superseded += 1) {
++    try {
++      return await renew();
++    } catch (error) {
++      if (!(error instanceof RefreshSupersededError) || superseded === SUPERSEDED_RETRIES) throw error;
++      await new Promise((resolve) => setTimeout(resolve, fullJitterDelayMs(superseded, SUPERSEDED_BACKOFF)));
++    }
++  }
++}
++
+ // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
+ let inflightRefresh: Promise<boolean> | null = null;
+ 
+@@ -115,34 +161,7 @@ let inflightRefresh: Promise<boolean> | null = null;
+  */
+ export function refreshSession(): Promise<boolean> {
+   const requestedAt = Date.now();
+-  inflightRefresh ??= renewCookies(async (taken) => {
+-    if (cookiesRenewedAt() >= requestedAt) return true;
+-    let res: Response;
+-    try {
+-      res = await fetchBff(
+-        refreshUrl(),
+-        {
+-          method: 'POST',
+-          headers: { 'Content-Type': 'application/json' },
+-          body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
+-        },
+-        taken,
+-      );
+-    } catch (error) {
+-      throw new RefreshUnavailableError({ cause: error });
+-    }
+-    // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
+-    if (res.status === 429) throw new RefreshThrottledError();
+-    // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
+-    if (res.status >= 500) throw new RefreshUnavailableError();
+-    if (res.ok || res.status === 401) discardRefreshKey();
+-    if (res.ok) {
+-      markCookiesRenewed();
+-      return true;
+-    }
+-    // 서버 유예로 거절됐지만 그 사이 다른 탭이 갱신을 마쳤다 — 쿠키는 이미 새것이다.
+-    return cookiesRenewedAt() >= requestedAt;
+-  })
++  inflightRefresh ??= renewCookies((taken) => retryWhileSuperseded(() => renewOnce({ requestedAt, taken })))
+     .catch((error: unknown) => {
+       if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) throw error;
+       return false;
+diff --git a/packages/shared/src/errors.ts b/packages/shared/src/errors.ts
+index f563adc..872d4d8 100644
+--- a/packages/shared/src/errors.ts
++++ b/packages/shared/src/errors.ts
+@@ -7,6 +7,7 @@ export const APP_ERROR_CODES = {
+   EMAIL_TAKEN: 'EMAIL_TAKEN',
+   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+   UNAUTHENTICATED: 'UNAUTHENTICATED',
++  REFRESH_SUPERSEDED: 'REFRESH_SUPERSEDED',
+   PROJECT_NOT_FOUND: 'PROJECT_NOT_FOUND',
+   TASK_NOT_FOUND: 'TASK_NOT_FOUND',
+   QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',

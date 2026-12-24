@@ -447,7 +447,7 @@ index 167e495..30ee88b 100644
 +export { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory/tombstones';
 diff --git a/apps/bff/src/modules/task/adapters/memory/create-row.ts b/apps/bff/src/modules/task/adapters/memory/create-row.ts
 new file mode 100644
-index 0000000..9e49f15
+index 0000000..a23271f
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/memory/create-row.ts
 @@ -0,0 +1,44 @@
@@ -472,7 +472,7 @@ index 0000000..9e49f15
 +  id: string | undefined;
 +  quota: number;
 +  notFound: NotFoundCode;
-+  toRow(columns: RowColumns): Row;
++  toRow(columns: RowColumns): NoInfer<Row>;
 +}
 +
 +export function createRow<Row extends RowColumns>(

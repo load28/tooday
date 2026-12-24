@@ -1,9 +1,9 @@
 diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
 new file mode 100644
-index 0000000..ab47781
+index 0000000..73ca71d
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,69 @@
 +import { expect, it } from 'bun:test';
 +import type { KyselyPlugin } from 'kysely';
 +import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
@@ -35,6 +35,8 @@ index 0000000..ab47781
 +  const { id: taskId } = await tasks.create({ ...input, title: '읽기 전' });
 +  const { id: deletedId } = await tasks.create({ ...input, title: '지운 일' });
 +  await tasks.remove({ userId: USER, id: deletedId });
++  const { project: deletedProject } = await projects.create({ userId: USER, name: '지운 앱', color: 'blue' });
++  await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', deletedProject.id).execute();
 +
 +  let writes = 0;
 +  const writeEverything = async () => {
