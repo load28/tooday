@@ -167,6 +167,17 @@ describe('준비 점검이 실패한 까닭 (T343)', () => {
     expect(lines).toEqual([failed({ message: expect.stringContaining('timed out') }), failed({ message: '문자열로 던짐' })]);
   });
 
+  test('제한 시간을 넘긴 점검에 늦게 온 답은 성공도 실패도 남기지 않는다', async () => {
+    const { lines, checkWith } = setup(20);
+    const [lateSuccess, lateFailure] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    await checkWith(() => lateSuccess.promise);
+    await checkWith(() => lateFailure.promise);
+    lateSuccess.resolve();
+    lateFailure.reject(refused);
+    await Bun.sleep(1);
+    expect(lines).toEqual([failed({ message: expect.stringContaining('timed out') })]);
+  });
+
   test('선택 점검이 실패해도 남기고, 점검마다 따로 센다', async () => {
     const { lines, logger } = recordingLogger();
     const readiness = createReadiness(
