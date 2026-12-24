@@ -343,6 +343,27 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
       logins.push(await store.issue(USER_ID), await store.issue(USER_ID));
       expect(await sessionsOf(USER_ID)).toEqual(logins.map(({ sessionId }) => sessionId).sort());
     });
+
+    it('살아 있는 세션이 100개를 넘어도 그 사이에 섞인 끝난 세션은 로그인을 거듭하면 모두 빠진다', async () => {
+      const store = make(LONG);
+      const live = await Promise.all(Array.from({ length: 150 }, () => store.issue(USER_ID)));
+      const ended = Array.from({ length: 50 }, () => crypto.randomUUID());
+      await redis.sadd(`user-sessions:${USER_ID}`, ...ended);
+
+      for (let login = 0; login < 40; login += 1) live.push(await store.issue(USER_ID));
+
+      expect(await sessionsOf(USER_ID)).toEqual(live.map(({ sessionId }) => sessionId).sort());
+    });
+
+    it('모두 폐기하면 이미 사라진 세션도 목록에서 빠져 남는 키가 없다', async () => {
+      const store = make(LONG);
+      await store.issue(USER_ID);
+      await redis.sadd(`user-sessions:${USER_ID}`, crypto.randomUUID(), crypto.randomUUID());
+
+      await store.revokeAllForUser(USER_ID);
+
+      expect(await redis.keys('*')).toEqual([]);
+    });
   });
 
   it('발급의 답을 잃어 클라이언트가 모르는 세션도 목록에 있어, 모두 폐기할 때 함께 끝난다 (T314)', async () => {
@@ -379,6 +400,14 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
     expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
     expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
+  });
+
+  it('짧은 세션 뒤에 긴 세션이 생기면 목록의 만료도 긴 쪽으로 늘어난다 (T314)', async () => {
+    await make({ idleTtlMs: 5_000, absoluteTtlMs: 5_000 }).issue(USER_ID);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeLessThanOrEqual(5_000);
+
+    await make(LONG).issue(USER_ID);
     expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
   });
 
