@@ -12,12 +12,10 @@ it('무효화 시각을 저장한 뒤에 토큰을 폐기하고, 폐기가 끝�
         cutoffStored = true;
       },
     },
-    refreshTokens: {
-      revokeAllForUser: async () => {
-        cutoffStoredBeforeRevoking = cutoffStored;
-        await Bun.sleep(0);
-        tokensRevoked = true;
-      },
+    revokeSessions: async () => {
+      cutoffStoredBeforeRevoking = cutoffStored;
+      await Bun.sleep(0);
+      tokensRevoked = true;
     },
     userId: 'user-1',
     event: 'auth_logout_all',
