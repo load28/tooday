@@ -92,7 +92,7 @@ for (let turn = 0; turn < 2; turn++) {
 }
 for (const [name, doc] of [['앱 안에서 연 상세', false], ['문서로 연 상세', true]] as const) {
   const at: string[] = [], ends: string[] = [];
-  const watch = `new Promise((done) => { const o = new MutationObserver(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === '이 태스크 삭제'); if (!b) return; o.disconnect(); const r = window.__TSR_ROUTER__.state; const how = r.resolvedLocation?.pathname === r.location.pathname ? '같음' : '다름'; b.click(); done(how); }); o.observe(document, { childList: true, subtree: true }); })`;
+  const watch = `new Promise((done) => { window.didPress = false; const look = () => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === '이 태스크 삭제'); if (!b || !Object.keys(b).some((k) => k.startsWith('__reactProps')) || window.didPress) return; window.didPress = true; const r = window.__TSR_ROUTER__.state; const how = r.resolvedLocation?.pathname === r.location.pathname ? '같음' : '다름'; b.click(); done(how); }; const o = new MutationObserver(look); look(); o.observe(document, { childList: true, subtree: true }); })`;
   for (let turn = 0; turn < 10; turn++) {
     const { here } = await fresh(); if (doc) { await page.open(`${web}/tasks/${here.id}`); at.push(String(await page.evaluate(watch))); }
     else { await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(300); at.push(String(await page.evaluate(`(() => { const p = ${watch}; window.__TSR_ROUTER__.navigate({ to: '/tasks/$taskId', params: { taskId: '${here.id}' } }); return p; })()`))); }
