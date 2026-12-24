@@ -29,5 +29,6 @@ MUTANTS=[
 ('쿠키가 있으면 빈 값을 채움',S,V,"if (value || headers.cookie) headers[name] = value ?? '';"),
 ('Request를 못 읽음',B,"input instanceof URL ? input.href : input.url","String(input)"),
 ('계정 값의 빗금에 속음',B,"const [path = ''] = url.split('?', 1);","const path = url.replace('?', '');"),
-('라우터 이름의 끝만 봄',B,"router === 'auth'","router !== undefined && 'auth'.includes(router)"),
+('사용자 확인의 403에만 갱신',T,"res.status !== 401 ||","(res.status !== 401 && !(res.status === 403 && procedure === 'getCurrentUser')) ||"),
+('비슷한 이름의 라우터를 받음',B,"router === 'auth'","router?.endsWith('auth')"),
 ]
