@@ -38,7 +38,7 @@ if (mode === 'time') {
   const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' };
   for (const l of labels) {
     const p = await serve(l);
-    for (const [name, t] of Object.entries(TARGETS)) {
+    for (const [name, t] of Object.entries(TARGETS)) { if (mode === 'button' && !name.startsWith('Button')) continue;
       if (name.startsWith('Card') && l === labels[0]) {
         const post = (proc: string, input: object) => page.evaluate(`fetch('${api}/trpc/${proc}',{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:'${JSON.stringify(input)}'}).then(r=>r.status)`);
         console.log('가입', await post('auth.signup', account), '프로젝트', await post('task.createProject', { name: '프로젝트하나', color: 'blue' }));
@@ -49,9 +49,10 @@ if (mode === 'time') {
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: how.includes('줄이기') ? 'reduce' : 'no-preference' }] });
         await page.send('Emulation.setTouchEmulationEnabled', { enabled: how === '터치' });
         await page.open(web + t.path);
+        if (name.startsWith('Button')) { await page.type('email', 'a@tooday.app'); await page.type('password', 'tooday-pass-123'); }
         const box = await waitFor(async () => { await page.evaluate(t.prep); const r = await page.evaluate(`(()=>{const b=${t.find};if(!b||!Object.keys(b).some(k=>k.startsWith('__reactProps')))return null;const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,html:b.outerHTML}})()`); if (!r) throw new Error('no target ' + name); return r; }) as any;
         await Bun.sleep(500);
-        const b2 = await page.evaluate(`(()=>{const b=${t.find};window.T=b;const r=b.getBoundingClientRect();window.S={down:[],up:[]};window.at=null;window.ph=null;
+        const b2 = await page.evaluate(`(()=>{const b=${t.find};window.T=b;if(b.disabled)throw new Error('disabled');const r=b.getBoundingClientRect();window.S={down:[],up:[]};window.at=null;window.ph=null;
           addEventListener('click',e=>{e.stopImmediatePropagation();e.preventDefault()},true);
           const on=(ph)=>(e)=>{if(e.type.startsWith('key')&&e.key!=='Enter')return;if(ph==='down'&&window.ph==='down')return;window.ph=ph;window.at=performance.now()};
           for(const k of ['pointerdown','keydown'])addEventListener(k,on('down'),true);for(const k of ['pointerup','keyup','pointercancel'])addEventListener(k,on('up'),true);
