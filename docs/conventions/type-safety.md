@@ -20,7 +20,9 @@
   넘긴다. 받는 타입을 `Pick<SessionConfig, 'sessionCutoffCacheTtlMs'>`로 적으면 무엇을 쓰는지 보이고, 테스트는 그 값만 적으면 된다.
   - 값으로 넘겨도 되는 것은 그 타입의 설정이 하나뿐일 때다. `sessionStoreRetry`(`RetryWindow`)는 다른 설정을 넘기면 타입 오류다.
   - 어느 설정을 쓸지 받는 쪽이 정할 수 없으면 값으로 넘길 수밖에 없고, 숫자와 문자열은 틀린 설정을 넘겨도 타입이 못 잡는다. 부르는 곳마다 다른
-    값을 고르는 함수(DB 연결의 주소와 연결 수, `createUserTurns`의 차례 수), 클래스의 생성자(`SqlTaskStore`의 상한), `Bun.serve`가 그렇다.
+    값을 고르는 함수(DB 연결의 주소와 연결 수, `createUserTurns`의 차례 수), `ConnectionLimiter`의 상한, `Bun.serve`가 그렇다.
+  - 업무·프로젝트 저장소의 상한(`new SqlTaskStore(db, 상한)`)과 준비 점검의 DB 주소는 쓸 설정이 정해져 있어 기준에 맞출 수 있지만 아직 값을
+    받는다. 두 상한을 서로 바꾸는 실수는 타입 검사와 테스트가 모두 못 잡는다.
   - 함수 안에서 설정을 다른 이름으로 잇는 곳(`idleTtlMs: config.refreshIdleTtlMs`)도 타입이 못 잡으므로 그 함수의 테스트로 본다.
 
 ## 코드베이스의 실례

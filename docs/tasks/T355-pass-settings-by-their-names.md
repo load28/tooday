@@ -31,14 +31,16 @@ createSessionCutoffCache(config, { redis });
 | `config` | `createBoundedPasswordHasher`, `assertRedisCredentials`, `createRedisConnections`, `createSessionCutoffCache`, `createAccessTokenService`, `createRefreshTokenStore`, `createSyncBroker`, `createEmailHasher`, `requireAuth` |
 | `runtime` | `createRateLimiters`, `createShutdown` |
 
-- **어디까지 적용하나:** 기준은 하나다. 조립하는 곳(진입점, `createApp`)은 같은 타입의 다른 설정이 있는 값의 이름을 바꿔 적지 않는다. 받는 쪽이 어느 설정인지 정할 수 없는 자리는 값으로 남고, 한계에 적었다. 기준은 `docs/conventions/type-safety.md`에 있다.
+- **어디까지 적용하나:** 기준은 하나다. 조립하는 곳(진입점, `createApp`)은 같은 타입의 다른 설정이 있는 값의 이름을 바꿔 적지 않는다. 받는 쪽이 어느 설정인지 정할 수 없는 자리는 값으로 남는다. 기준은 `docs/conventions/type-safety.md`에 있다.
+- **기준에 맞출 수 있지만 이번에 안 바꾼 것:** 업무·프로젝트 저장소는 늘 `quotas.tasksPerUser`와 `quotas.projectsPerUser`를 받는다. 생성자를 바꾸면 업무 저장소의 테스트를 넓게 고쳐야 해서 따로 한다. `createPostgresReadinessDatabase`의 주소도 늘 `databaseUrl`이다. 틀린 주소는 기존 테스트가 잡고, 다른 DB 연결 함수와 모양을 맞춰 두었다.
 - **바꾸지 않은 것:** `createSyncEventsHandler`와 `createContextFactory`는 이미 설정을 통째로 받는다. `sessionStoreRetry`는 그 타입(`RetryWindow`)의 설정이 하나뿐이라 잘못 넘길 수 없다. `cors`에 넘기는 `allowedOrigins`(`string[]`)도 같다.
-- **이미 잡히던 것도 맞췄다:** Redis 주소를 받는 셋(`assertRedisCredentials`, `createRedisConnections`, `createSyncBroker`)과 `createEmailHasher`는 다른 주소나 비밀을 넘기면 기존 테스트가 잡는다. `requireAuth`에 갱신 쿠키의 이름을 넘기는 것은 `auth-cookie-prefix.test.ts`가 SSE를 액세스 쿠키로 열어 본다(재지 않고 테스트를 읽었다). 못 잡아서가 아니라 같은 규칙이라서 바꿨다.
+- **이미 잡히던 것도 맞췄다:** Redis 주소를 받는 셋(`assertRedisCredentials`, `createRedisConnections`, `createSyncBroker`)과 `createEmailHasher`는 다른 주소나 비밀을 넘기면 기존 테스트가 잡는다. `requireAuth`에 갱신 쿠키의 이름을 넘기는 것은 타입 검사는 통과하지만 `auth-cookie-prefix.test.ts`와 `account-mismatch.test.ts`가 잡는다([리뷰의 실측](https://github.com/load28/tooday/actions/runs/51664252527)). 못 잡아서가 아니라 같은 규칙이라서 바꿨다.
 - **폐기 명령의 Redis 연결:** `createRedisClient(config.redisUrl, …)` 대신 서버와 같은 `createRedisConnections(config, …)`로 연다. 여는 연결의 이름과 닫는 때는 같다.
 - **타입은 주제별 설정에서 고른다:** `BffConfig`가 아니라 `SessionConfig`, `RedisConfig` 등이다. 부품이 자기 주제만 알고, `BffConfig`에서 고르면 `security-events.ts`에 순환 의존이 생긴다.
 - **비밀값:** 이제 함수에 비밀값이 든 설정 객체가 들어온다. 함수들은 쓰는 값만 꺼내고 객체를 붙잡거나 로그에 싣지 않는다. 고르지 않은 이름을 읽으면 타입 오류다.
 - `createRefreshTokenStore`는 안에서 설정을 저장소의 이름(`idleTtlMs` 등)으로 잇는다. 이 자리를 보는 테스트가 없어 저장소마다 하나씩 더했다. T299가 남긴 "유예를 0으로 바꿔 넘기는 것"도 잡는다.
-- 테스트는 부르는 모양만 바뀌고 단언은 그대로다. `access-token.test.ts`와 `config-secrets.test.ts`에서 결과에 쓰이지 않는 비밀값의 글자와 수명이 달라졌다.
+- 해시 대기 수를 동시 수로 덮어쓰는 변이를 기존 테스트가 놓쳤다. 두 수가 2로 같아서였다. `resource-protection.test.ts`의 대기 수를 3으로, 받는 가입을 다섯으로 바꿔 잡는다(리뷰의 제안과 실측).
+- 그 밖의 테스트는 부르는 모양만 바뀌고 단언은 그대로다. `access-token.test.ts`와 `config-secrets.test.ts`에서 결과에 쓰이지 않는 비밀값의 글자와 수명이 달라졌다.
 
 ### 기각한 대안
 
@@ -60,16 +62,15 @@ createSessionCutoffCache(config, { redis });
 | --- | --- | --- |
 | 조립에서 같은 타입의 다른 설정을 넘김 22 | 테스트가 5를 잡고 17을 놓친다 | 이름을 적을 자리가 없다 |
 | 조립에서 다른 설정 객체를 넘김 13 | - | 타입 검사가 모두 잡는다 |
-| 함수 안에서 값을 틀리게 쓰거나 안 씀 18 | - | 타입 검사가 3, 테스트가 14를 잡고 1을 놓친다 |
+| 함수 안에서 값을 틀리게 쓰거나 안 씀 18 | - | 타입 검사가 3, 테스트가 15를 잡는다. 15 가운데 해시 대기 수 하나는 테스트를 고친 뒤 리뷰가 쟀다 |
 
 - 타입 검사, Biome, 의존 규칙이 통과한다.
 
 ## 한계
 
-- 값을 받는 자리는 그대로다. 저장소의 상한 둘을 서로 바꾸거나 `ConnectionLimiter`(SSE 상한)와 `Bun.serve`의 `idleTimeout`에 다른 숫자를 넣으면 타입 검사와 테스트가 모두 모른다. DB 연결 함수와 `createUserTurns`도 타입은 모르고, 넣어 본 변이 넷은 기존 테스트가 잡았다.
+- 값을 받는 자리는 그대로다. 이번에 안 바꾼 저장소의 상한 둘을 서로 바꾸거나, `ConnectionLimiter`(SSE 상한)와 `Bun.serve`의 `idleTimeout`에 다른 숫자를 넣으면 타입 검사와 테스트가 모두 모른다. DB 연결 함수와 `createUserTurns`도 타입은 모르고, 넣어 본 변이 넷은 기존 테스트가 잡았다.
 - 빠뜨린 것은 다른 문제다. `Bun.serve`의 `idleTimeout`을 빼거나 `SIGINT`를 안 받아도 통과한다. 우리 타입이 아니라 여기서 막지 못한다.
 - `createSessionCutoffCache({ ...config, sessionCutoffCacheTtlMs: config.accessTtlMs }, …)`처럼 일부러 덮어쓰면 통과한다.
-- `createBoundedPasswordHasher` 안에서 대기 수를 동시 수로 덮어쓰는 변이는 아무도 못 잡는다. 테스트가 두 수를 같게 두거나 대기열을 다 채우지 않는다. 위 표의 놓친 1이 이것이다. 지금 코드는 이름을 바꾸지 않고 `...passwordHash`로 넘긴다.
 - 실제 배포에서의 기동은 확인하지 않았다. 운영 이미지의 기동은 PR의 CI가 본다.
 
 ## 완료 기준
@@ -126,7 +127,14 @@ createSessionCutoffCache(config, { redis });
 >
 > 문장은 예외를 늘어놓는 목록이 아니라 한 가지 기준으로 읽히게 해 주세요. [중략]
 
+> **Claude(코디네이터, 리뷰 전달)**: #372 독립 리뷰가 끝났습니다. 코드는 옳고 동작이 main과 같으며, 대조의 R1은 e897d8a에서 풀렸다고 합니다. 문서에 필수가 하나, 제안이 둘입니다. [중략]
+>
+> - R1(필수): 업무·프로젝트 저장소의 상한을 "받는 쪽이 정할 수 없어" 값으로 둔다는 문장이 사실과 다릅니다. 두 저장소는 늘 정해진 설정 하나씩을 받으니, 정할 수 있는데 아직 바꾸지 않은 것입니다. 두 상한을 서로 바꾸는 실수는 지금도 타입 검사와 테스트가 모두 놓칩니다. 이 PR에서는 코드를 두고 `type-safety.md`, T355 문서, PR 설명의 문장만 사실대로 고쳐 주세요. [중략]
+> - S1(제안, 넣는 쪽이 좋다고 봅니다): 놓치던 해시 대기 수 변이는 기존 테스트의 숫자만 바꾸면 잡힙니다(리뷰가 CI에서 확인). 넣으면 문서의 한계에서도 빼 주세요.
+> - S2(제안, 넣는 쪽이 좋다고 봅니다): 갱신 쿠키를 잘못 넘기는 실수를 기존 테스트가 실제로 잡는 것이 측정됐으니, "재지 않고 읽었다"를 측정 결과로 바꿔 주세요.
+
 ## 작업 로그
 
 - 2026-12-25: 설정 값을 쓰는 함수 열 개가 설정을 이름 그대로 받게 하고, 컨벤션에 기준을 적었다. 값 비교, 변이, 전체 테스트를 CI의 임시 커밋으로 재고 되돌렸다.
 - 2026-12-25: 설계 대조의 R1을 반영했다. `requireAuth`도 설정을 이름 그대로 받게 하고, 컨벤션을 "이름을 바꿔 적지 않는다"는 기준 하나로 다시 썼다. 위의 측정은 이 변경 전의 것이고, 이 변경은 PR의 CI로 확인한다.
+- 2026-12-25: 리뷰의 R1과 제안 둘을 반영했다. 저장소의 상한을 "맞출 수 있지만 아직 안 바꾼 것"으로 고쳐 적고, 해시 대기 수를 보는 테스트의 숫자를 바꿨다.
