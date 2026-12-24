@@ -80,3 +80,5 @@ export function createTaskAggregates({
     },
   };
 }
+
+export type TaskAggregates = ReturnType<typeof createTaskAggregates>;

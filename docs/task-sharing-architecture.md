@@ -19,7 +19,7 @@
 | scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncLock` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
 | scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `platform/db/schema.ts` `TasksTable.sync_seq`·`ProjectsTable.sync_seq` | "몇 번째 변경인지"를 행에 박음 |
 | 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql/tasks.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
-| 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
+| 스냅샷 upsert / tombstone remove | `entities/task/source-rows.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
 
 핵심 성질:
 - 행당 **최신 스냅샷 하나**만 든다. 과거 상태·과거 seq는 안 남긴다(제자리 덮어쓰기).
