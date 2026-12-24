@@ -1,0 +1,522 @@
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+index 9c1d2f1..3e25b9a 100644
+--- a/apps/web/src/app/task-detail-delete.test.tsx
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -89,7 +89,12 @@ async function openDetail() {
+   const router = createRouter({
+     routeTree,
+     history: createMemoryHistory({ initialEntries: [`/projects/${PROJECT.id}`, `/tasks/${TASK.id}`], initialIndex: 1 }),
+-    context: { taskCacheSession, auth, endSession: () => auth.clear() },
++    context: {
++      taskCacheSession,
++      auth,
++      prepareUserData: () => Promise.all([taskCacheSession.load(), auth.openSessionView()]),
++      endSession: () => auth.clear(),
++    },
+   });
+   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
+   render(<RouterProvider router={router} />, { container: document });
+diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
+index f0e4aac..2aa80e7 100644
+--- a/apps/web/src/entities/auth/server-cache.test.ts
++++ b/apps/web/src/entities/auth/server-cache.test.ts
+@@ -30,6 +30,7 @@ describe('인증 DB와 업무 액션', () => {
+   it('익명 → 로그인 → 로그아웃을 동일한 DB 뷰에 반영하고 사용자 데이터를 정리한다', async () => {
+     const { data, transport } = setup();
+     expect(await data.resolveUser()).toBeNull();
++    await data.openSessionView();
+     const view = data.sessionView();
+     const subscription = view.subscribeChanges(() => {});
+     try {
+@@ -78,7 +79,7 @@ describe('인증 DB와 업무 액션', () => {
+     const server = setup({ getCurrentUser: async () => ({ user }) });
+     await server.data.resolveUser();
+     const client = setup();
+-    client.data.hydrate(server.data.dehydrate());
++    await client.data.hydrate(server.data.dehydrate());
+     expect(await client.data.resolveUser()).toEqual(user);
+     expect([...client.data.sessionView().values()][0]?.user).toEqual(user);
+     expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
+@@ -89,7 +90,7 @@ describe('인증 DB와 업무 액션', () => {
+     expect(await server.data.resolveUser()).toBeNull();
+     expect(server.transport.getCurrentUser).toHaveBeenCalledTimes(1);
+     const client = setup({ getCurrentUser: vi.fn(async () => ({ user })) });
+-    client.data.hydrate(server.data.dehydrate());
++    await client.data.hydrate(server.data.dehydrate());
+     expect(await client.data.resolveUser()).toEqual(user);
+     expect(await client.data.resolveUser()).toEqual(user);
+     expect(client.transport.getCurrentUser).toHaveBeenCalledTimes(1);
+@@ -257,6 +258,7 @@ describe('이 탭이 아는 계정 (T297)', () => {
+     try {
+       const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
+       await data.commands.login(credentials);
++      await data.openSessionView();
+       vi.setSystemTime(Date.now() + 16 * 60_000);
+       await data.resolveUser();
+       await vi.waitFor(() => expect(transport.getCurrentUser).toHaveBeenCalledTimes(1));
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 8655279..ec3c467 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -1,5 +1,3 @@
+-import { queryCollectionOptions } from '@tanstack/query-db-collection';
+-import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
+ import { QueryClient } from '@tanstack/react-query';
+ import {
+   type ChangePasswordRequest,
+@@ -8,13 +6,12 @@ import {
+   type LoginRequest,
+   type SignupRequest,
+   type User,
+-  userSchema,
+ } from '@tooday/shared';
+ import * as v from 'valibot';
++import { type SessionQuery, type SessionRow, sessionRowSchema } from '@/entities/auth/session-query';
++import type { SessionView } from '@/entities/auth/session-view';
+ 
+-const sessionRowSchema = v.object({ id: v.literal('current'), user: v.nullable(userSchema) });
+ export const authHydrationSchema = v.object({ rows: v.array(sessionRowSchema), updatedAt: v.number() });
+-type SessionRow = v.InferOutput<typeof sessionRowSchema>;
+ type AuthHydration = v.InferOutput<typeof authHydrationSchema>;
+ export type SignupInput = SignupRequest & { signupKey: string };
+ 
+@@ -34,20 +31,20 @@ export interface AuthTransport {
+ 
+ const NO_USER_ID = '';
+ 
+-/** router / SSR 요청별 인증 환경. UI와 가드 모두 같은 DB 원본을 사용한다. */
++/** router / SSR 요청별 인증 환경. 가드는 Query를, 화면은 그것을 구독하는 DB 뷰를 읽는다. */
+ export function createAuthServerCache(transport: AuthTransport) {
+-  const db = new DbClient();
+   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+   queryClient.mount();
+   const queryKey = ['auth-session'] as const;
+   let abort = new AbortController();
+   let generation = 0;
+   let userId: string | undefined;
+-  const options = {
++  let view: SessionView | undefined;
++  const options: SessionQuery = {
+     queryKey,
+     staleTime: 15 * 60_000,
+     gcTime: 30 * 60_000,
+-    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<SessionRow[]> => {
++    queryFn: async ({ signal }) => {
+       const combined = AbortSignal.any([abort.signal, signal]);
+       const { user } = await transport.getCurrentUser(combined);
+       combined.throwIfAborted();
+@@ -58,27 +55,14 @@ export function createAuthServerCache(transport: AuthTransport) {
+       return [{ id: 'current', user }];
+     },
+   };
+-  const session = db.collection(
+-    collectionOptions(
+-      queryCollectionOptions({
+-        ...options,
+-        id: 'auth-session',
+-        queryClient,
+-        schema: sessionRowSchema,
+-        getKey: (row) => row.id,
+-      }),
+-    ),
+-  );
+   function sessionView() {
+-    return db.collection(
+-      collectionOptions('auth-session-view', () =>
+-        liveQueryCollectionOptions({
+-          id: 'auth-session-view',
+-          query: (q) => q.from({ session }),
+-          gcTime: options.gcTime,
+-        }),
+-      ),
+-    );
++    if (!view) throw new Error('인증 뷰는 openSessionView로 연 뒤에 읽습니다.');
++    return view.rows();
++  }
++  async function openSessionView() {
++    const { createSessionView } = await import('@/entities/auth/session-view');
++    view ??= createSessionView(queryClient, options);
++    await sessionView().preload();
+   }
+   async function authenticate(operation: (signal: AbortSignal) => Promise<User>) {
+     const expected = ++generation;
+@@ -92,7 +76,6 @@ export function createAuthServerCache(transport: AuthTransport) {
+     if (expected !== generation) throw new DOMException('인증 세션이 변경되었습니다.', 'AbortError');
+     userId = user.id;
+     queryClient.setQueryData<SessionRow[]>(queryKey, [{ id: 'current', user }]);
+-    await sessionView().preload();
+     return user;
+   }
+   async function clear() {
+@@ -113,10 +96,10 @@ export function createAuthServerCache(transport: AuthTransport) {
+   }
+   return {
+     sessionView,
++    openSessionView,
+     hasUser: () => userId !== undefined,
+     async resolveUser() {
+       const rows = await queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
+-      await sessionView().preload();
+       return rows[0]?.user ?? null;
+     },
+     commands: {
+@@ -140,14 +123,16 @@ export function createAuthServerCache(transport: AuthTransport) {
+         updatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0,
+       };
+     },
+-    hydrate(initial: AuthHydration) {
++    async hydrate(initial: AuthHydration) {
+       userId = initial.rows[0]?.user?.id;
+-      if (initial.rows.length) queryClient.setQueryData(queryKey, initial.rows, { updatedAt: initial.updatedAt });
++      if (!initial.rows.length) return;
++      queryClient.setQueryData(queryKey, initial.rows, { updatedAt: initial.updatedAt });
++      await openSessionView();
+     },
+     async dispose() {
+       generation++;
+       abort.abort();
+-      await db.cleanup();
++      await view?.dispose();
+       queryClient.clear();
+       queryClient.unmount();
+     },
+diff --git a/apps/web/src/entities/auth/session-query.ts b/apps/web/src/entities/auth/session-query.ts
+new file mode 100644
+index 0000000..08230cb
+--- /dev/null
++++ b/apps/web/src/entities/auth/session-query.ts
+@@ -0,0 +1,12 @@
++import { userSchema } from '@tooday/shared';
++import * as v from 'valibot';
++
++export const sessionRowSchema = v.object({ id: v.literal('current'), user: v.nullable(userSchema) });
++export type SessionRow = v.InferOutput<typeof sessionRowSchema>;
++
++export interface SessionQuery {
++  queryKey: readonly ['auth-session'];
++  staleTime: number;
++  gcTime: number;
++  queryFn(context: { signal: AbortSignal }): Promise<SessionRow[]>;
++}
+diff --git a/apps/web/src/entities/auth/session-view.ts b/apps/web/src/entities/auth/session-view.ts
+new file mode 100644
+index 0000000..4b9960b
+--- /dev/null
++++ b/apps/web/src/entities/auth/session-view.ts
+@@ -0,0 +1,34 @@
++import { queryCollectionOptions } from '@tanstack/query-db-collection';
++import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
++import type { QueryClient } from '@tanstack/react-query';
++import { type SessionQuery, sessionRowSchema } from '@/entities/auth/session-query';
++
++/** 화면이 읽는 인증 사용자의 DB 뷰. 원본은 인증 Query이고, 로그인한 화면을 열 때만 만든다. */
++export function createSessionView(queryClient: QueryClient, query: SessionQuery) {
++  const db = new DbClient();
++  const session = db.collection(
++    collectionOptions(
++      queryCollectionOptions({
++        ...query,
++        id: 'auth-session',
++        queryClient,
++        schema: sessionRowSchema,
++        getKey: (row) => row.id,
++      }),
++    ),
++  );
++  return {
++    rows: () =>
++      db.collection(
++        collectionOptions('auth-session-view', () =>
++          liveQueryCollectionOptions({
++            id: 'auth-session-view',
++            query: (q) => q.from({ session }),
++            gcTime: query.gcTime,
++          }),
++        ),
++      ),
++    dispose: () => db.cleanup(),
++  };
++}
++export type SessionView = ReturnType<typeof createSessionView>;
+diff --git a/apps/web/src/entities/task/cache-session.ts b/apps/web/src/entities/task/cache-session.ts
+index b40d4e0..4be4cdd 100644
+--- a/apps/web/src/entities/task/cache-session.ts
++++ b/apps/web/src/entities/task/cache-session.ts
+@@ -1,25 +1,37 @@
++import type { TaskHydration } from '@/entities/task/hydration';
+ import type { TaskTransport } from '@/entities/task/ports';
+-import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
++import type { createTaskServerCache, TaskServerCache } from '@/entities/task/server-cache';
+ 
+ /** 브라우저 router 또는 SSR 요청 하나가 소유한다. 모듈 전역 사용자 레지스트리는 두지 않는다. */
+ export function createTaskCacheSession(transportFor: (userId: string) => TaskTransport, realtime: boolean) {
+   let current: TaskServerCache | undefined;
++  let createCache: typeof createTaskServerCache | undefined;
++  /** 업무 데이터의 코드는 로그인한 화면을 열 때 받는다. 로그인 화면의 첫 묶음에 넣지 않는다. */
++  async function load() {
++    ({ createTaskServerCache: createCache } = await import('@/entities/task/server-cache'));
++  }
++  function create(...args: Parameters<typeof createTaskServerCache>): TaskServerCache {
++    if (!createCache) throw new Error('업무 데이터는 load로 코드를 받은 뒤에 엽니다.');
++    return createCache(...args);
++  }
+   return {
++    load,
+     get userId() {
+       return current?.userId;
+     },
+     get(userId: string): TaskServerCache {
+       if (current?.userId !== userId) {
+         const previous = current;
+-        current = createTaskServerCache(userId, transportFor(userId), { realtime });
++        current = create(userId, transportFor(userId), { realtime });
+         // dispose는 첫 await 전에 abort하므로 이전 응답이 새 세션으로 들어오지 않는다.
+         void previous?.dispose().catch(() => {});
+       }
+       return current;
+     },
+-    hydrate(initial: TaskHydration) {
++    async hydrate(initial: TaskHydration) {
++      await load();
+       if (current) throw new Error('Task 세션의 초기 복원은 한 번만 수행합니다.');
+-      current = createTaskServerCache(initial.userId, transportFor(initial.userId), { initial, realtime });
++      current = create(initial.userId, transportFor(initial.userId), { initial, realtime });
+     },
+     dehydrate() {
+       return current?.dehydrate() ?? null;
+diff --git a/apps/web/src/entities/task/hydration.ts b/apps/web/src/entities/task/hydration.ts
+new file mode 100644
+index 0000000..75146d7
+--- /dev/null
++++ b/apps/web/src/entities/task/hydration.ts
+@@ -0,0 +1,13 @@
++import { projectSchema, projectSummarySchema, taskSchema, taskScopeSchema } from '@tooday/shared';
++import * as v from 'valibot';
++
++/** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
++export const taskHydrationSchema = v.object({
++  userId: v.string(),
++  cursor: v.nullable(v.number()),
++  tasks: v.array(taskSchema),
++  projects: v.array(projectSchema),
++  scopes: v.array(taskScopeSchema),
++  summaries: v.optional(v.array(projectSummarySchema)),
++});
++export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
+index ff21ab1..a9abd43 100644
+--- a/apps/web/src/entities/task/server-cache-render.test.tsx
++++ b/apps/web/src/entities/task/server-cache-render.test.tsx
+@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { TaskServerCacheProvider, useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+ import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';
+-import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
++import type { TaskHydration } from '@/entities/task/hydration';
++import { createTaskServerCache } from '@/entities/task/server-cache';
+ import { TodayDateNavigationStoreProvider, useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
+ 
+ const initial: TaskHydration = {
+@@ -170,7 +171,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
+     accountChanged: () => {},
+     signedOut: () => {},
+   });
+-  auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
++  await auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
+   await auth.resolveUser();
+   const db = new DbClient();
+   const abort = new AbortController();
+diff --git a/apps/web/src/entities/task/server-cache.fixture.ts b/apps/web/src/entities/task/server-cache.fixture.ts
+index aee1429..1adbb5f 100644
+--- a/apps/web/src/entities/task/server-cache.fixture.ts
++++ b/apps/web/src/entities/task/server-cache.fixture.ts
+@@ -3,7 +3,8 @@ import { afterEach, vi } from 'vitest';
+ import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+ import type { TaskTransport } from '@/entities/task/ports';
+ import { matchesScope } from '@/entities/task/scope';
+-import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
++import type { TaskHydration } from '@/entities/task/hydration';
++import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
+ 
+ export const task: Task = {
+   id: 't1',
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index d9ae3e1..131d08d 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -1,8 +1,8 @@
+ import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
+-import { projectSchema, projectSummarySchema, type TaskScope, taskSchema, taskScopeSchema } from '@tooday/shared';
+-import * as v from 'valibot';
++import { projectSchema, type TaskScope, taskSchema } from '@tooday/shared';
+ import { createTaskAggregates } from '@/entities/task/aggregates';
+ import { createTaskCommands } from '@/entities/task/commands';
++import type { TaskHydration } from '@/entities/task/hydration';
+ import { openCollection } from '@/entities/task/open-collection';
+ import type { TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+@@ -12,17 +12,6 @@ import { parseOutput } from '@/shared/parse-output';
+ 
+ export const TASK_GC_MS = 5 * 60_000;
+ 
+-/** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
+-export const taskHydrationSchema = v.object({
+-  userId: v.string(),
+-  cursor: v.nullable(v.number()),
+-  tasks: v.array(taskSchema),
+-  projects: v.array(projectSchema),
+-  scopes: v.array(taskScopeSchema),
+-  summaries: v.optional(v.array(projectSummarySchema)),
+-});
+-export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+-
+ type TaskViewScope = Exclude<TaskScope, { kind: 'projects' }>;
+ 
+ export function createTaskServerCache(
+diff --git a/apps/web/src/entities/task/server-summaries.test.tsx b/apps/web/src/entities/task/server-summaries.test.tsx
+index 9bfe6c0..879b13a 100644
+--- a/apps/web/src/entities/task/server-summaries.test.tsx
++++ b/apps/web/src/entities/task/server-summaries.test.tsx
+@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { createTaskCacheSession } from '@/entities/task/cache-session';
+ import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
+ import { AccountChangedError, SyncCursorExpiredError } from '@/entities/task/ports';
+-import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
++import type { TaskHydration } from '@/entities/task/hydration';
++import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
+ 
+ const MINUTE = 60_000;
+ const summary = { ...project, totalCount: 1, doneCount: 0 };
+@@ -212,7 +213,7 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
+     const { transport } = createOnlineOnlyTransport();
+     const session = createTaskCacheSession(() => transport, false);
+     closers.push(session.clear);
+-    session.hydrate(initial);
++    await session.hydrate(initial);
+     const next = session.get('u2');
+     await next.preloadSummaries();
+     expect(next.summaryView().toArray).toEqual([]);
+diff --git a/apps/web/src/router-context.ts b/apps/web/src/router-context.ts
+index ba6afb8..7aa43d3 100644
+--- a/apps/web/src/router-context.ts
++++ b/apps/web/src/router-context.ts
+@@ -4,5 +4,7 @@ import type { TaskCacheSession } from '@/entities/task/cache-session';
+ export interface RouterAppContext {
+   auth: AuthServerCache;
+   taskCacheSession: TaskCacheSession;
++  /** 로그인한 화면이 쓰는 업무 데이터의 코드를 받고 인증 뷰를 연다. 여러 번 불러도 한 번만 받는다. */
++  prepareUserData(): Promise<unknown>;
+   endSession(): Promise<void>;
+ }
+diff --git a/apps/web/src/router.test.ts b/apps/web/src/router.test.ts
+index e490c7c..c606cb1 100644
+--- a/apps/web/src/router.test.ts
++++ b/apps/web/src/router.test.ts
+@@ -72,6 +72,7 @@ it.each([
+     return Response.json(failure, { status: first });
+   });
+   const { auth, taskCacheSession } = getRouter().options.context;
++  await taskCacheSession.load();
+   const { commands, preload } = taskCacheSession.get('u1');
+   await preload(week);
+   vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+@@ -127,6 +128,7 @@ describe('첫 답을 잃은 삭제 (T317)', () => {
+       return Response.json({ result: { data: { id: task.id } } });
+     });
+     const { auth, taskCacheSession } = getRouter().options.context;
++    await taskCacheSession.load();
+     const data = taskCacheSession.get('u1');
+     await data.preload(week);
+     vi.useFakeTimers();
+@@ -173,6 +175,7 @@ it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 
+   });
+   const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
+   const sessions = [getRouter(), getRouter()].map(({ options }) => options.context.taskCacheSession);
++  await Promise.all(sessions.map((session) => session.load()));
+   const [first, second] = [sessions[0]?.get('u1'), sessions[1]?.get('u2')];
+ 
+   await Promise.all([first?.preload(day('2026-12-21')), second?.preload(day('2026-12-22'))]);
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index bcaabe5..5be212e 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -8,8 +8,8 @@ import { subscribeTaskEvents } from '@/app/task-events';
+ import { createTrpc } from '@/app/trpc.ts';
+ import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
+ import { createTaskCacheSession } from '@/entities/task/cache-session';
++import { taskHydrationSchema } from '@/entities/task/hydration';
+ import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+-import { taskHydrationSchema } from '@/entities/task/server-cache';
+ import { routeTree } from '@/routeTree.gen.ts';
+ import { useT } from '@/shared/i18n';
+ import { parseOutput } from '@/shared/parse-output';
+@@ -94,6 +94,7 @@ export function getRouter() {
+     accountChanged: reopenPage,
+     signedOut: () => void router.navigate({ to: '/login' }),
+   });
++  const prepareUserData = () => Promise.all([taskCacheSession.load(), auth.openSessionView()]);
+   async function endSession() {
+     await auth.clear();
+   }
+@@ -103,12 +104,11 @@ export function getRouter() {
+ 
+   const router = createTanStackRouter({
+     routeTree,
+-    context: { taskCacheSession, auth, endSession },
++    context: { taskCacheSession, auth, prepareUserData, endSession },
+     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
+-    hydrate: (state) => {
++    hydrate: async (state) => {
+       const parsed = parseOutput('hydration', hydrationSchema, state);
+-      auth.hydrate(parsed.auth);
+-      if (parsed.taskData) taskCacheSession.hydrate(parsed.taskData);
++      await Promise.all([auth.hydrate(parsed.auth), parsed.taskData && taskCacheSession.hydrate(parsed.taskData)]);
+     },
+     scrollRestoration: true,
+     defaultPreload: 'intent',
+diff --git a/apps/web/src/routes/_app/route.tsx b/apps/web/src/routes/_app/route.tsx
+index d97aefc..be89c18 100644
+--- a/apps/web/src/routes/_app/route.tsx
++++ b/apps/web/src/routes/_app/route.tsx
+@@ -6,12 +6,14 @@ import { SessionCheck } from '@/routes/-session-check';
+ 
+ export const Route = createFileRoute('/_app')({
+   ssr: isUserKnownToServer,
+-  beforeLoad: async ({ context }) => {
++  beforeLoad: async ({ context, abortController }) => {
+     const user = await context.auth.resolveUser();
+     if (!user) {
+       await context.endSession();
+       throw redirect({ to: '/login' });
+     }
++    await context.prepareUserData();
++    abortController.signal.throwIfAborted();
+     if (context.taskCacheSession.userId && context.taskCacheSession.userId !== user.id) await context.endSession();
+     context.taskCacheSession.get(user.id);
+     return { user };
+diff --git a/apps/web/src/routes/_public/route.tsx b/apps/web/src/routes/_public/route.tsx
+index 9ad6b65..792441b 100644
+--- a/apps/web/src/routes/_public/route.tsx
++++ b/apps/web/src/routes/_public/route.tsx
+@@ -1,4 +1,5 @@
+ import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
++import { useEffect } from 'react';
+ 
+ export const Route = createFileRoute('/_public')({
+   beforeLoad: async ({ context }) => {
+@@ -7,5 +8,14 @@ export const Route = createFileRoute('/_public')({
+       throw redirect({ to: '/' });
+     }
+   },
+-  component: Outlet,
++  component: PublicScreens,
+ });
++
++function PublicScreens() {
++  const { prepareUserData } = Route.useRouteContext();
++  // 로그인한 뒤의 첫 화면이 기다리지 않게, 이 화면이 입력을 받기 시작한 뒤 업무 데이터의 코드를 미리 받는다.
++  useEffect(() => {
++    void prepareUserData().catch(() => {});
++  }, [prepareUserData]);
++  return <Outlet />;
++}
