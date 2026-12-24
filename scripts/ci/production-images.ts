@@ -115,9 +115,7 @@ const compressedFileErrors = ({ path, plainBytes, encoding, response }: Compress
     ...staticFileHeaders,
     ...(plainBytes >= smallestCompressedBytes ? compressionHeaders : {}),
   };
-  return headErrors(response, 200, expectedHeaders).map(
-    (error) => `${path}(${plainBytes}바이트)를 ${encoding}로 요청: ${error}`,
-  );
+  return headErrors(response, 200, expectedHeaders).map((error) => `${path}(${plainBytes}바이트)를 ${encoding}로 요청: ${error}`);
 };
 
 export const compressionErrors = (checks: readonly CompressionCheck[]): readonly string[] =>

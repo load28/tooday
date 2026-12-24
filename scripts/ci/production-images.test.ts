@@ -174,16 +174,17 @@ describe('문서가 부르는 스크립트와 스타일', () => {
     expect(compressionErrors([checkOf({ status: 404, headers }, { plainBytes })])).toEqual([
       `/a.js(${plainBytes}바이트)를 br로 요청: 상태가 200이어야 한다(지금: 404)`,
     ]);
-    expect(
-      compressionErrors([checkOf({ headers: without(headers, 'X-Content-Type-Options') }, { plainBytes })]),
-    ).toEqual([
+    expect(compressionErrors([checkOf({ headers: without(headers, 'X-Content-Type-Options') }, { plainBytes })])).toEqual([
       `/a.js(${plainBytes}바이트)를 br로 요청: X-Content-Type-Options 헤더가 "nosniff"여야 한다(지금: null)`,
     ]);
   });
 
   test('앞의 파일이 맞아도 뒤의 파일을 본다', () => {
     expect(
-      compressionErrors([checkOf({ headers: compressedHeaders('br') }), checkOf({ status: 404, headers: compressedHeaders('br') })]),
+      compressionErrors([
+        checkOf({ headers: compressedHeaders('br') }),
+        checkOf({ status: 404, headers: compressedHeaders('br') }),
+      ]),
     ).toHaveLength(1);
   });
 

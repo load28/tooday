@@ -10,8 +10,8 @@ import {
   migrateCommand,
   requiredEncodings,
   routeFailureErrors,
-  scriptAndStylePathsOf,
   type Server,
+  scriptAndStylePathsOf,
   staticFileErrors,
   webServer,
 } from './production-images.ts';
