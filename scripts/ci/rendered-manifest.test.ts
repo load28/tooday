@@ -7,6 +7,7 @@ const renderedFile = '"$RUNNER_TEMP/production.yaml"';
 const renderedChecks = [
   'check-bff-shutdown-budget.ts',
   'check-alb-request-validation.ts',
+  'check-web-stickiness.ts',
   'check-argocd-resource-annotations.ts',
   'check-argocd-sync-order.ts',
 ];
