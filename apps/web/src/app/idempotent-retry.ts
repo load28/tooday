@@ -2,7 +2,7 @@ import type { AppRouter } from '@tooday/bff';
 import { isTRPCClientError } from '@trpc/client';
 
 /**
- * T066: 같은 요청을 다시 보내도 결과가 같은(멱등) 쓰기만 재시도한다 — 클라이언트 ID를 실은 생성 요청.
+ * T066: 같은 요청을 다시 보내도 결과가 같은(멱등) 쓰기만 재시도한다 — 클라이언트 ID를 실은 생성과 삭제.
  * 네트워크 오류·5xx(Pod 교체, 세션을 확인하지 못한 503)와 세션 갱신이 판단하지 못한 것(T293)만 다시 보낸다. 4xx 응답은 다시 보내도 같다.
  */
 export function isRetryableTransportError(error: unknown): boolean {
