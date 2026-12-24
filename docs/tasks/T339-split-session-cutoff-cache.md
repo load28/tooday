@@ -6,7 +6,7 @@
 
 ## 배경
 
-main c75855d의 `apps/bff/src/modules/auth/session-cutoff-cache.ts`는 342줄이고 네 가지 일이 함께 있다: 값과 단조 규칙, Redis 캐시, 메모리 캐시(LRU), 저장소를 감싸 캐시를 쓰는 것. "삭제 표시는 되돌리지 않고 더 이른 시각으로 물러나지 않는다"는 규칙을 보려는 사람이 LRU와 재시도까지 지나야 한다. 테스트 638줄도 한 파일이다.
+main c75855d의 `apps/bff/src/modules/auth/session-cutoff-cache.ts`는 342줄이고 네 가지 일이 함께 있다: 값과 단조 규칙, Redis 캐시, 메모리 캐시(LRU), 저장소를 감싸 캐시를 쓰는 것. 하나를 고치려고 열면 나머지 셋도 함께 열린다. 테스트 638줄도 한 파일이다.
 
 ## 작업 내용
 
@@ -56,6 +56,8 @@ main c75855d의 `apps/bff/src/modules/auth/session-cutoff-cache.ts`는 342줄이
 ## 대가와 한계
 
 - 파일이 둘에서 열하나로 는다.
+- 한 파일에서 이어져 있던 단조 규칙 두 벌이 `cutoff-value.ts`(TypeScript)와 `redis-cache.ts`(Lua)로 갈라진다. 둘을 함께 지키는 것은 `testing.ts`의 공용 계약이다.
+- 테스트 638줄 가운데 494줄은 여전히 `cached-user-store.test.ts` 한 파일에 있다.
 - 옛 파일을 고치는 다른 브랜치와 부딪친다.
 - 부품 파일의 `git blame`은 `-C`를 붙여야 옮기기 전의 커밋까지 간다.
 - 사용자에게 보이는 이득은 없다.
@@ -79,3 +81,4 @@ main c75855d의 `apps/bff/src/modules/auth/session-cutoff-cache.ts`는 342줄이
 ## 작업 로그
 
 - 2026-12-24: 제품 코드를 다섯 부품과 입구로, 테스트를 네 파일과 `testing.ts`로 나눴다. 로컬 Redis로 옛 파일과 새 파일의 본문, 테스트 이름, 변이를 견줬다. 타입 검사, Biome, 의존 규칙, BFF 테스트 전체는 PR의 CI로 본다.
+- 2026-12-24: [리뷰](https://github.com/load28/tooday/pull/352#issuecomment-8033584602)를 받아 나눈 까닭을 옛 파일의 실제 순서에 맞게 고치고, 대가 둘을 더했다. 코드는 그대로다.
