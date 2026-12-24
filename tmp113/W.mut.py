@@ -59,5 +59,7 @@ MUTANTS=[
 ('같은 시각이면 다시 보냄',R,"cookiesRenewedAt() < requestedAt","cookiesRenewedAt() <= requestedAt"),
 ('403에도 갱신',T,"res.status !== 401 ||","(res.status !== 401 && res.status !== 403) ||"),
 ('갱신에 성공해도 상실을 알림',T,"  if (!refreshed) {","  if (refreshed) onSessionLost({ checkingUser: false });\n  if (!refreshed) {"),
-('갱신 시각을 요청 시각으로',R,"renewCookies((taken) =>","renewCookies(async (taken) =>"),
+('취소된 뒤에도 상실을 알림',T,"  if (init?.signal?.aborted) throw new DOMException('요청이 취소되었습니다.', 'AbortError');\n",""),
+('권한 헤더도 넘김(SSR)',S,"['cookie', ","['authorization', 'cookie', "),
+('GET으로 갱신',R,"method: 'POST'","method: 'PUT'"),
 ]
