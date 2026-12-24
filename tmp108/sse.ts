@@ -26,12 +26,12 @@ const people = await Promise.all(Array.from({ length: Number(users) }, async (_,
   const run = async (expression: string) => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
   const status = await run(`fetch('${api}/trpc/auth.signup', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 's${Date.now()}x${i}@tooday.app', name: '하나', password: 'correct-horse-${Date.now()}', signupKey: crypto.randomUUID() }) }).then((r) => r.status)`);
   if (status !== 200) console.log('## 가입 실패', status);
-  await cdp('Page.navigate', { url: `${web}/today` });
+  await sleep((i / Number(users)) * 25_000); await cdp('Page.navigate', { url: `${web}/today` });
   return { hits, run };
 }));
 for (let i = 0; i < 60 && !people.every(({ hits }) => hits.some(({ what }) => what === 'change')); i++) await sleep(500);
 console.log(`## [${label}] 붙은 사람 ${people.filter(({ hits }) => hits.some(({ what }) => what === 'change')).length}/${users}`);
-await sleep(Math.random() * 5000);
+await sleep(2000);
 const redis = execSync('docker ps -q --filter publish=6379').toString().trim();
 const from = performance.now(); execSync(`docker pause ${redis}`); await sleep(Number(stopSec) * 1000); execSync(`docker unpause ${redis}`); const back = performance.now();
 const closed = people.map(({ hits }) => { const later = hits.filter(({ at, what }) => at > from && what === 'SSE'); return later.length > 0; });

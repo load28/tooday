@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  fzc_main_20000_120:
+  mut_main_0of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fzc main 20000 120
-  fzc_T333_20000_120:
+      - run: bash tmp108/run.sh mut main 0/5
+  mut_main_1of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fzc T333 20000 120
-  fzc_T333C_20000_120:
+      - run: bash tmp108/run.sh mut main 1/5
+  mut_main_2of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fzc T333C 20000 120
-  chk_T333:
+      - run: bash tmp108/run.sh mut main 2/5
+  mut_main_3of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -47,8 +47,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh chk T333
-  web_T333:
+      - run: bash tmp108/run.sh mut main 3/5
+  mut_main_4of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -57,8 +57,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh web T333
-  chk_T334:
+      - run: bash tmp108/run.sh mut main 4/5
+  mut_T336_0of5:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -67,8 +67,78 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh chk T334
-  bff_T334_srcofsession-store-outage_test_ts_srcofaccount-mismatch_test_ts:
+      - run: bash tmp108/run.sh mut T336 0/5
+  mut_T336_1of5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh mut T336 1/5
+  mut_T336_2of5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh mut T336 2/5
+  mut_T336_3of5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh mut T336 3/5
+  mut_T336_4of5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh mut T336 4/5
+  chk_T336:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh chk T336
+  web_T336_srcofentitiesoftask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh web T336 src/entities/task
+  mut_T333:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh mut T333
+  mut_T334:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -98,4 +168,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh bff T334 src/session-store-outage.test.ts src/account-mismatch.test.ts
+      - run: bash tmp108/run.sh mut T334
