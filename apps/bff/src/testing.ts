@@ -53,7 +53,7 @@ export function testApp(deps: TestAppDeps) {
     sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
     revocations: new InMemorySyncBroker({ logger: silentLogger }),
     sseSlots: null,
-    readiness: createReadiness([]),
+    readiness: createReadiness([], { logger: silentLogger }),
     ...deps,
   });
 }

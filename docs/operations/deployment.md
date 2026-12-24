@@ -908,6 +908,7 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
   `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함(SSE는 T334부터 200에 재접속 대기). Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
   건너뛴 수는 `suppressed`다. 첫 실패의 까닭만 남으므로 장애 중에는 다른 까닭이 가려질 수 있다),
+  `readiness_check_failed`(T343부터 — 준비 점검이 실패하기 시작했거나 실패하는 중에 새 까닭이 나옴. 까닭은 `code`와 `field_message`에 있다. 한 번만 실패해도 찍히므로 Pod가 트래픽에서 빠졌다는 뜻은 아니다),
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
   `loadDatabaseUrl`은 T194부터, `loadAppLogin`은 T253부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
