@@ -158,6 +158,13 @@ describe('BFF 요청: 응답 상한(T260)과 401 뒤의 갱신(T353)', () => {
       expect(sessionLost).not.toHaveBeenCalled();
     });
 
+    it('다시 보낸 요청도 401이면 갱신을 되풀이하지 않고 그 401을 돌려주며, 세션 상실을 알리지 않는다', async () => {
+      const { received } = await startBff(unauthorized, refreshed, unauthorized, refreshed, answered);
+      expect(await request()).toMatchObject({ data: { code: 'UNAUTHORIZED' }, meta: { httpStatus: 401 } });
+      await received(3);
+      expect(sessionLost).not.toHaveBeenCalled();
+    });
+
     it('403은 토큰의 만료가 아니므로 갱신하지 않고 그대로 돌려준다', async () => {
       const forbidden = { error: { message: '거절', code: -32_003, data: { code: 'FORBIDDEN', httpStatus: 403 } } };
       const { received } = await startBff(respond(403, JSON.stringify(forbidden)), refreshed, answered);
@@ -172,6 +179,22 @@ describe('BFF 요청: 응답 상한(T260)과 401 뒤의 갱신(T353)', () => {
       await received(1);
       expect(sessionLost).not.toHaveBeenCalled();
     });
+  });
+
+  it.each<[string, (trpc: TrpcContext) => Promise<unknown>]>([
+    ['프로젝트 만들기', ({ rpcFor }) => rpcFor('u1').task.createProject.mutate({ name: '앱', color: 'blue' })],
+    ['계정 삭제', ({ rpcFor }) => rpcFor('u1').auth.deleteAccount.mutate({ password: 'password-1' })],
+  ])('쓰기도 갱신한 뒤 처음과 같은 주소, 방법, 형식, 본문으로 다시 보낸다: %s', async (_name, write) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await startBff(unauthorized, refreshed, answered);
+    expect(await ask(write)).toEqual(ANSWER);
+    const [first, , again] = await Promise.all(
+      fetchSpy.mock.calls.map(async (call) => {
+        const sent = new Request(...call);
+        return { url: sent.url, method: sent.method, contentType: sent.headers.get('Content-Type'), body: await sent.text() };
+      }),
+    );
+    expect(again).toEqual(first);
   });
 
   it('갱신을 기다리는 사이 부른 쪽이 취소했으면, 갱신이 거절돼도 세션 상실을 알리지 않는다', async () => {
