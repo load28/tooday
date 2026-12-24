@@ -379,3 +379,4 @@
 | T356 | [업무 저장소의 테스트를 부르는 기능에 따라 나눈다](T356-split-task-store-tests.md) | 중간 | ✅ 완료 |
 | T358 | [오늘을 브라우저의 날짜로만 정하고, 날짜가 바뀌면 따라간다](T358-today-from-the-browser.md) | 중간 | ✅ 완료 |
 | T359 | [문서와 그 문서의 파일을 같은 웹 Pod에서 받게 한다](T359-sticky-web-pods-during-rollout.md) | 중간 | ✅ 완료 |
+| T360 | [인증의 SQL 저장소를 저장소마다 파일 하나로 나눈다](T360-split-auth-sql-stores.md) | 중간 | ✅ 완료 |
