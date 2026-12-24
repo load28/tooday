@@ -205,10 +205,10 @@ index 50f64ee..3d77210 100644
    it('캐시 적중이면 DB 조회 0회, 키는 svs:{userId}이고 TTL은 설정값 이하', async () => {
      const redis = await testRedis();
 diff --git a/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts b/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
-index 7c48560..025b44d 100644
+index 7c48560..0fd709c 100644
 --- a/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
 +++ b/apps/bff/src/modules/auth/session-cutoff-cache/lru-cache.test.ts
-@@ -1,8 +1,16 @@
+@@ -1,11 +1,19 @@
  import { describe, expect, it } from 'bun:test';
  import { LruSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache/lru-cache';
 -import { at, cacheContract, NONE, TTL_MS } from '#bff/modules/auth/session-cutoff-cache/testing';
@@ -226,9 +226,16 @@ index 7c48560..025b44d 100644
 +});
  
  describe('LruSessionCutoffCache (T052 C)', () => {
-   it('TTL이 지나면 미스, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
-@@ -20,16 +28,9 @@ describe('LruSessionCutoffCache (T052 C)', () => {
+-  it('TTL이 지나면 미스, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
++  it('TTL이 지나면 미스이고 읽을 때 지우며, 최대 개수를 넘으면 가장 오래 안 쓴 항목부터 내보낸다', async () => {
+     let now = 0;
+     const cache = new LruSessionCutoffCache({ ttlMs: 100, maxEntries: 2, now: () => now });
+     await cache.set('a', at(1));
+@@ -18,18 +26,12 @@ describe('LruSessionCutoffCache (T052 C)', () => {
+     expect(cache.size).toBe(2);
+     now = 100;
      expect(await cache.get('a')).toBeUndefined();
++    expect(cache.size).toBe(1);
    });
  
 -  it('같은 cutoff로 다시 쓰면 TTL만 갱신하고, 저장할 수 없는 값(cutoff 없음)은 거절한다', async () => {
@@ -371,15 +378,16 @@ index 316fedb..4d182b2 100644
  }
 diff --git a/apps/bff/src/session-end-order.test.ts b/apps/bff/src/session-end-order.test.ts
 new file mode 100644
-index 0000000..b9c4af1
+index 0000000..c62ca65
 --- /dev/null
 +++ b/apps/bff/src/session-end-order.test.ts
-@@ -0,0 +1,65 @@
-+import { expect, it, spyOn } from 'bun:test';
+@@ -0,0 +1,66 @@
++import { expect, it } from 'bun:test';
 +import { TRPC_ENDPOINT } from '@tooday/shared';
 +import { createAccessTokenService } from '#bff/modules/auth/access-token';
 +import { loadConfig } from '#bff/platform/config';
-+import { ConnectionLimiter } from '#bff/platform/connection-limiter';
++import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
 +import { memoryStores, testApp } from '#bff/testing';
 +
 +const PASSWORD = 'tooday-session-end-old';
@@ -408,10 +416,10 @@ index 0000000..b9c4af1
 +  users.deleteAccount = recorded('계정 삭제', users.deleteAccount.bind(users));
 +  refreshTokens.revokeAllForUser = recorded('토큰 폐기', refreshTokens.revokeAllForUser.bind(refreshTokens));
 +  refreshTokens.issue = recorded('새 세션', refreshTokens.issue.bind(refreshTokens));
-+  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
-+  spyOn(sseConnections, 'closeAllForUser').mockImplementation(() => finished.push('SSE 닫기'));
++  const revocations = new InMemorySyncBroker({ logger: silentLogger });
++  revocations.onSessionsRevoked(() => void finished.push('SSE 닫기'));
 +
-+  const app = testApp({ config, ...stores, sseConnections });
++  const app = testApp({ config, ...stores, revocations });
 +  const post = (procedure: string, input: unknown) =>
 +    app.request(`${TRPC_ENDPOINT}/${procedure}`, {
 +      method: 'POST',
