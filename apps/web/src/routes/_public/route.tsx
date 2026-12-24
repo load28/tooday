@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
+import { useEffect } from 'react';
 
 export const Route = createFileRoute('/_public')({
   beforeLoad: async ({ context }) => {
@@ -7,5 +8,11 @@ export const Route = createFileRoute('/_public')({
       throw redirect({ to: '/' });
     }
   },
-  component: Outlet,
+  component: PublicScreens,
 });
+
+function PublicScreens() {
+  const { prefetchSignedInCode } = Route.useRouteContext();
+  useEffect(prefetchSignedInCode, [prefetchSignedInCode]);
+  return <Outlet />;
+}

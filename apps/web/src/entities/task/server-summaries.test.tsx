@@ -6,9 +6,10 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTaskCacheSession } from '@/entities/task/cache-session';
+import type { TaskHydration } from '@/entities/task/hydration';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import { AccountChangedError, SyncCursorExpiredError } from '@/entities/task/ports';
-import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
+import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
 
 const MINUTE = 60_000;
 const summary = { ...project, totalCount: 1, doneCount: 0 };
@@ -208,9 +209,18 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
     expect(readSummaries).toHaveBeenCalledTimes(1);
   });
 
+  it('세션이 이어받은 데이터를 그대로 다시 넘긴다', () => {
+    const session = createTaskCacheSession(() => createOnlineOnlyTransport().transport, false);
+    session.provideCache(createTaskServerCache);
+    closers.push(session.clear);
+    session.hydrate(initial);
+    expect(session.dehydrate()).toEqual(initial);
+  });
+
   it('다른 계정의 화면에는 앞 계정이 받은 집계를 쓰지 않는다', async () => {
     const { transport } = createOnlineOnlyTransport();
     const session = createTaskCacheSession(() => transport, false);
+    session.provideCache(createTaskServerCache);
     closers.push(session.clear);
     session.hydrate(initial);
     const next = session.get('u2');

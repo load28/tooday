@@ -299,7 +299,7 @@ Web Locks와 `localStorage`를 모두 쓸 수 있는 브라우저는 탭이 차�
 
 라우터가 만든 인증 서버 캐시(`entities/auth/server-cache.ts`)를 게이트와 UI가 공유한다.
 `beforeLoad`는 `context.auth.resolveUser()`로 조회하고 로그인 필수/비로그인 전용 페이지의
-리다이렉트를 결정한다. 화면은 `useAuthServerQueries`의 DB live query로 읽는다.
+리다이렉트를 결정한다. 화면은 `useAuthServerQueries`의 DB live query로 읽는다. 뷰는 로그인한 화면의 코드와 함께 받는다(T354).
 
 내부 Query의 staleTime은 15분, gcTime은 30분이다. `resolveUser`는 캐시를 우선 사용하고
 stale이면 백그라운드 재검증한다. 익명도 `{ id: 'current', user: null }` 행으로 캐시한다.

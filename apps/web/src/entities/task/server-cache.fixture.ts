@@ -1,9 +1,10 @@
 import type { Project, Task, TaskChange, TaskScope } from '@tooday/shared';
 import { afterEach, vi } from 'vitest';
+import type { TaskHydration } from '@/entities/task/hydration';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
 import { matchesScope } from '@/entities/task/scope';
-import { createTaskServerCache, type TaskHydration, type TaskServerCache } from '@/entities/task/server-cache';
+import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
 
 export const task: Task = {
   id: 't1',

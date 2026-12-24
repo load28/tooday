@@ -3,13 +3,14 @@ import { APP_ERROR_CODES } from '@tooday/shared';
 import * as v from 'valibot';
 import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
+import { importOrReload } from '@/app/import-or-reload';
 import { reopenPage } from '@/app/reopen-page';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
 import { createTaskCacheSession } from '@/entities/task/cache-session';
+import { taskHydrationSchema } from '@/entities/task/hydration';
 import { AccountChangedError, SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
-import { taskHydrationSchema } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen.ts';
 import { useT } from '@/shared/i18n';
 import { parseOutput } from '@/shared/parse-output';
@@ -94,6 +95,13 @@ export function getRouter() {
     accountChanged: reopenPage,
     signedOut: () => void router.navigate({ to: '/login' }),
   });
+  async function importSignedInCode() {
+    const { createSessionView, createTaskServerCache } = await import('@/routes/_app/-signed-in');
+    auth.provideView(createSessionView);
+    taskCacheSession.provideCache(createTaskServerCache);
+  }
+  const loadSignedInCode = (signal?: AbortSignal) => importOrReload(importSignedInCode, signal);
+  const prefetchSignedInCode = () => void importSignedInCode().catch(() => {});
   async function endSession() {
     await auth.clear();
   }
@@ -103,12 +111,14 @@ export function getRouter() {
 
   const router = createTanStackRouter({
     routeTree,
-    context: { taskCacheSession, auth, endSession },
+    context: { taskCacheSession, auth, prefetchSignedInCode, loadSignedInCode, endSession },
     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
-    hydrate: (state) => {
+    hydrate: async (state) => {
       const parsed = parseOutput('hydration', hydrationSchema, state);
       auth.hydrate(parsed.auth);
-      if (parsed.taskData) taskCacheSession.hydrate(parsed.taskData);
+      if (!parsed.taskData) return;
+      await loadSignedInCode();
+      taskCacheSession.hydrate(parsed.taskData);
     },
     scrollRestoration: true,
     defaultPreload: 'intent',

@@ -37,6 +37,23 @@ describe('refreshSession — 리프레시 결과 구분 (T051-A)', () => {
     await Promise.all([refreshSession(), refreshSession(), refreshSession()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('탭 사이의 잠금(Web Locks)이 없는 브라우저에서도 동시 호출은 한 번만 보낸다 (T353)', async () => {
+    vi.stubGlobal('navigator', {});
+    const fetchMock = mockFetch(200);
+    await Promise.all([refreshSession(), refreshSession(), refreshSession()]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('BFF가 받는 형식인 JSON의 POST로 보낸다. 다른 형식은 BFF가 4xx로 거절해 세션 상실이 된다 (T353)', async () => {
+    const sent: Request[] = [];
+    vi.stubGlobal('fetch', async (...request: ConstructorParameters<typeof Request>) => {
+      sent.push(new Request(...request));
+      return new Response(null, { status: 200 });
+    });
+    await refreshSession();
+    expect(sent.map(({ method, headers }) => [method, headers.get('Content-Type')])).toEqual([['POST', 'application/json']]);
+  });
 });
 
 describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
@@ -64,6 +81,41 @@ describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
       }),
     );
     await expect(refreshSession()).resolves.toBe(true);
+  });
+
+  describe('다른 탭이 갱신한 시각을 이 탭이 갱신을 시작한 시각과 견준다 (T353)', () => {
+    const STARTED_AT = 1_000;
+    const renewedByOtherTab = (at: number) => window.localStorage.setItem('tooday:refreshed-at', String(at));
+
+    beforeEach(() => {
+      vi.spyOn(Date, 'now').mockReturnValue(STARTED_AT);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('같은 시각이면 쿠키가 이미 새것이므로 보내지 않는다', async () => {
+      const fetchMock = mockFetch(401);
+      renewedByOtherTab(STARTED_AT);
+      await expect(refreshSession()).resolves.toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('보낸 갱신이 거절돼도, 그 사이 적힌 시각이 같은 시각이면 성공으로 본다', async () => {
+      vi.stubGlobal('fetch', async () => {
+        renewedByOtherTab(STARTED_AT);
+        return new Response(null, { status: 401 });
+      });
+      await expect(refreshSession()).resolves.toBe(true);
+    });
+
+    it('1ms라도 앞서면 이 탭이 거절당한 쿠키일 수 있으므로 보내고, 거절되면 세션 상실이다', async () => {
+      const fetchMock = mockFetch(401);
+      renewedByOtherTab(STARTED_AT - 1);
+      await expect(refreshSession()).resolves.toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
@@ -212,8 +264,8 @@ describe('refreshSession — 다른 갱신과 겹쳤다는 답(409) (T327)', () 
 });
 
 describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)', () => {
-  it('5xx면 RefreshUnavailableError', async () => {
-    mockFetch(503);
+  it.each([500, 502, 503, 504])('%i이면 RefreshUnavailableError', async (status) => {
+    mockFetch(status);
     await expect(refreshSession()).rejects.toBeInstanceOf(RefreshUnavailableError);
   });
 

@@ -26,7 +26,9 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 
 | 위치 | 책임 |
 | --- | --- |
-| `entities/auth/server-cache.ts` | 인증 DB·로그인/회원가입/로그아웃 액션·SSR 복원 |
+| `entities/auth/server-cache.ts` | 인증 Query·로그인/회원가입/로그아웃 액션·SSR 복원 |
+| `entities/auth/session-view.ts` | 인증 Query를 구독하는 DB 뷰. 로그인한 화면의 코드에 든다(T354) |
+| `entities/auth/session-query.ts` | 인증 Query의 모양과 행의 스키마 |
 | `entities/auth/context.tsx` | 인증 서버 조회와 변경 명령만 별도로 공급 |
 | `entities/task/summaries.ts` | 서버 전체 집계 DB·캐시 갱신 |
 | `shared/command-mutation.ts` | DB 명령을 mutation으로 감싸는 공용 훅 (`useCommandMutation`) |
@@ -46,6 +48,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/task/scope.ts` | 서버 범위와 DB 필터의 매핑 |
 | `entities/task/queries.ts` | 공용 Task 조회식 |
 | `entities/task/cache-session.ts` | router / SSR 요청 단위의 사용자 환경 |
+| `entities/task/hydration.ts` | SSR이 넘기는 업무 데이터의 스키마 |
 | `entities/task/context.tsx` | 서버 조회와 변경 명령만 별도로 공급 |
 | `features/*/*-store.tsx` | 페이지 UI Atom의 생성·공급 |
 | `features/sync/sync-error-notice.tsx` | 첫 로드 이후 동기화 실패 안내 (`useTaskSyncError`) |
@@ -53,7 +56,9 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `app/bff-fetch.ts` | BFF의 주소와 요청 하나: 응답 상한, 쿠키를 바꾸는 요청의 차례 |
 | `app/refresh-session.ts` | 세션 갱신: 하나만 보내기, 겹친 갱신의 재시도, 세션 상실과 알 수 없음의 구분 |
 | `app/ssr-headers.ts` | SSR이 브라우저의 요청에서 BFF로 넘기는 헤더 |
+| `app/import-or-reload.ts` | 지금 필요한 코드를 받고, 못 받으면 문서를 한 번 새로 열기 |
 | `router.tsx`, `routes/_app` | 포트 주입·인증 경계·SSR 복원 |
+| `routes/_app/-signed-in.tsx` | 로그인한 화면의 틀과 그 화면의 캐시를 만드는 코드 |
 
 페이지 Context에는 안정적인 Atom 객체를 넣는다. DB 데이터는 페이지 Atom에 복제하지
 않으며, 컴포넌트 하나에서만 쓰는 상태나 기존 Form은 필요 없이 옮기지 않는다.
@@ -76,5 +81,5 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. features는 Query와 
 - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
 - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
 - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
-- `cache-session.ts` / `createTaskCacheSession`: 사용자 변경 시 Task 서버 캐시 교체·정리. 로그인 세션 자체를 관리하지 않는다.
+- `cache-session.ts` / `createTaskCacheSession`: 사용자 변경 시 Task 서버 캐시 교체·정리. 로그인 세션 자체를 관리하지 않는다. 캐시를 만드는 함수는 라우터가 코드를 받은 뒤 `provideCache`로 건넨다(T354).
 - `date-navigation-store.tsx`, `status-filter-store.tsx`, `detail-sheet-store.tsx`: 각 페이지의 날짜 선택·프로젝트 상태 필터·상세 시트 선택만 소유한다. `command-mutation.ts`는 DB 명령 실행을 mutation으로 감쌀 뿐 결과 데이터를 보관하지 않는다 — 대기·오류는 mutation 상태가 소유한다.
