@@ -478,6 +478,7 @@ const migration0017ProjectsUserIdId: AppMigration = {
 
 const migration0018TasksOwnProject: Migration = {
   async up(db: Kysely<unknown>): Promise<void> {
+    await sql`lock table projects in share row exclusive mode`.execute(db);
     await sql`
       alter table tasks add constraint tasks_user_id_project_id_fkey
       foreign key (user_id, project_id) references projects (user_id, id)

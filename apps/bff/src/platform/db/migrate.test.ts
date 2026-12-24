@@ -7,7 +7,7 @@ import { MIGRATION_LOCK_NAME, MIGRATION_LOCK_WAIT, type MigrationLockWait, migra
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { pgTestUrl } from '#bff/platform/db/testing';
+import { pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
 import { silentLogger } from '#bff/platform/testing';
 
 const TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
@@ -380,6 +380,30 @@ describe('0018_tasks_own_project', () => {
       await expect(update({ project_id: othersProject })).rejects.toThrow('tasks_user_id_project_id_fkey');
     } finally {
       await db.destroy();
+    }
+  });
+
+  it('계정 삭제처럼 projects부터 잠근 트랜잭션과 겹치면, 읽기와 업무 쓰기를 막지 않고 기다린 뒤 교착 없이 적용한다 (T337)', async () => {
+    const url = await scratchDatabaseUrl();
+    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const [db, deletion, observer] = [connect(), connect(), connect()];
+    try {
+      await migrateToLatest(db, { provider: await migrationsThrough('0017_projects_user_id_id') });
+      const provider = await migrationsThrough('0018_tasks_own_project');
+
+      const { run } = await deletion.transaction().execute(async (trx) => {
+        await sql`lock table projects in row exclusive mode`.execute(trx);
+        const run = migrateToLatest(db, { provider });
+        await waitForLockWaiters(observer, 1);
+        await sql`select id from projects for key share`.execute(observer);
+        await sql`update tasks set title = title`.execute(observer);
+        await sql`lock table tasks in row exclusive mode`.execute(trx);
+        return { run };
+      });
+
+      expect(await run).toEqual({ applied: ['0018_tasks_own_project'] });
+    } finally {
+      await Promise.all([db, deletion, observer].map((connection) => connection.destroy()));
     }
   });
 });
