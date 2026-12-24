@@ -1,0 +1,55 @@
+name: tmprev336
+on:
+  push:
+    branches: [claude/project-thread-wxfix0]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  NO_COLOR: '1'
+  REDIS_IMAGE: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - working-directory: apps/bff
+        run: |
+          docker run -d -p 6401:6379 "$REDIS_IMAGE"; sleep 3; export REDIS_TEST_URL=redis://127.0.0.1:6401
+          for k in 1 2 3; do (N=4000 FROM=$((k*100000)) bun test src/tmprev/cmp.test.ts > /tmp/c$k 2>&1; echo "exit $?" >> /tmp/c$k) & done
+          (CONTROL=1 N=1000 FROM=1 bun test src/tmprev/cmp.test.ts > /tmp/c4 2>&1; echo "exit $?" >> /tmp/c4) &
+          wait; grep -hE '##|exit' /tmp/c?
+          bun src/tmprev/gap.ts & ROUNDS=300 bun src/tmprev/mixed.ts & wait
+  survivors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          for i in 1 2 3 4; do docker run -d -p 640$i:6379 "$REDIS_IMAGE"; done; sleep 3
+          ONLY="S2 S8 S19 S27 S31 S33 B14 B19 B20 M2 M4 G2" python3 apps/bff/src/tmprev/mut.py "$PWD" "redis://127.0.0.1:6401 redis://127.0.0.1:6402 redis://127.0.0.1:6403 redis://127.0.0.1:6404" sim
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - working-directory: apps/bff
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do docker run -d -p 641$i:6379 "$REDIS_IMAGE" >/dev/null; done; sleep 3
+          for i in 1 2 3 4 5 6 7 8; do (for n in 1 2 3; do REDIS_TEST_URL=redis://127.0.0.1:641$i bun test src/platform/redis-sync-broker.test.ts src/platform/sync-broker.test.ts src/platform/sync-message.test.ts src/multi-instance.test.ts > /tmp/r$i$n 2>&1; echo "exit $?" >> /tmp/r$i$n; done) & done; wait
+          grep -hE '^ *[0-9]+ (pass|fail|skip)|^exit|\(fail\)' /tmp/r?? | sort | uniq -c
