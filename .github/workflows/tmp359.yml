@@ -1,0 +1,38 @@
+name: tmp359
+on:
+  push:
+    branches: ['claude/project-thread-30t7u6']
+permissions:
+  contents: read
+jobs:
+  tmp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      KUSTOMIZE_VERSION: 5.8.3
+      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/ci/fetch-pinned-file.ts "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" "$KUSTOMIZE_SHA256" "$RUNNER_TEMP/kustomize.tar.gz"
+      - run: tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$RUNNER_TEMP" kustomize && sudo install -m 0755 "$RUNNER_TEMP/kustomize" /usr/local/bin/kustomize
+      - name: format
+        run: |
+          bunx --no-install biome check --write scripts || true
+          git diff
+      - name: typecheck
+        run: bun run typecheck 2>&1 | tail -20
+      - name: render diff
+        run: |
+          for o in production local; do kustomize build deploy/k8s/overlays/$o > /tmp/new-$o.yaml; done
+          git worktree add /tmp/base 2055db2
+          for o in production local; do (cd /tmp/base; kustomize build deploy/k8s/overlays/$o > /tmp/old-$o.yaml); echo "## $o"; diff /tmp/old-$o.yaml /tmp/new-$o.yaml || true; done
+          echo '## main의 렌더'; bun scripts/ci/check-web-stickiness.ts /tmp/old-production.yaml || true
+          echo '## 이 브랜치의 렌더'; for c in scripts/ci/check-web-stickiness.ts scripts/ci/check-alb-request-validation.ts scripts/ci/check-bff-shutdown-budget.ts; do bun $c /tmp/new-production.yaml; done
+      - name: mutations
+        run: python3 tmp359/mut.py
