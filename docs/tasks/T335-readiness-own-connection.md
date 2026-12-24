@@ -8,7 +8,12 @@
 
 `/ready`의 `select 1`이 요청과 같은 풀(Pod마다 10)에서 줄을 섰다(main b781cb0의 `apps/bff/src/index.ts`). 느린 문장이나 테이블 잠금으로 풀이 차면 DB가 멀쩡해도 점검이 상한 2초를 넘겨 503을 낸다. 쿠버네티스는 5초마다 물어 두 번 실패하면 Pod를 트래픽에서 뺀다(`deploy/k8s/base/bff.yaml`).
 
-까닭이 DB 쪽이면 모든 Pod가 같은 때 같은 일을 겪으므로 함께 빠질 수 있다. AWS는 과부하에서 상태 점검을 보통 일보다 앞세우고 제때 답할 자원을 따로 떼어 두라고 하고, 여러 서버가 함께 실패하는 점검에서 문제가 생긴다고 적는다([Implementing health checks](https://builder.aws.com/content/3Ev53O39izHCtWLzp4XU6t8PC1O/implementing-health-checks)). 같은 글에 따르면 로드밸런서는 서버가 모두 실패하면 모두에게 보낸다(fail open). 그러나 일부만 빠진 동안에는 남은 Pod로 몰리고, 웹 서버가 BFF를 부르는 쿠버네티스 Service는 준비된 Pod에만 보내므로 모두 빠지면 갈 곳이 없다. Redis도 같은 까닭으로 준비 판단에서 뺐다(T056).
+까닭이 DB 쪽이면 모든 Pod가 같은 때 같은 일을 겪으므로 함께 빠질 수 있다. AWS는 과부하에서 상태 점검을 보통 일보다 앞세우고 제때 답할 자원을 따로 떼어 두라고 하고, 여러 서버가 함께 실패하는 점검에서 문제가 생긴다고 적는다([Implementing health checks](https://builder.aws.com/content/3Ev53O39izHCtWLzp4XU6t8PC1O/implementing-health-checks)). Redis도 같은 까닭으로 준비 판단에서 뺐다(T056).
+
+일부만 빠지면 요청이 남은 Pod로 몰리고, 모두 빠지면 보낼 곳이 없을 것으로 본다. 문서를 이은 추정이고 실제 ALB에서 재지 않았다.
+
+- 준비 점검에 실패한 Pod는 EndpointSlice에서 빠지고, `target-type: ip`인 우리 ALB의 컨트롤러는 그 목록을 따라 대상을 등록하고 뺀다([EKS Best Practices, Load balancing](https://docs.aws.amazon.com/eks/latest/best-practices/load-balancing.html)). 웹 서버가 BFF를 부르는 쿠버네티스 Service도 같은 목록을 쓴다.
+- ALB가 상태와 관계없이 모두에게 보내는 것(fail open)은 **등록된 대상**이 모두 실패할 때다([Health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)). 등록에서 빠진 Pod에는 닿지 않는다.
 
 ## 작업 내용
 
@@ -109,3 +114,4 @@ probe와 ALB의 설정, 풀 크기, 계정의 한도, 종료 순서, `/health`, 
 ## 작업 로그
 
 - 2026-12-24: 설계에 동의해 구현하고, 런북의 Pod 수와 테스트 넷을 더했다. main과의 비교, 변이, 되풀이 실행을 CI의 임시 커밋으로 재고 되돌렸다.
+- 2026-12-24: 아키텍처 대조를 받아, ALB의 fail open이 등록된 대상에만 해당한다는 것을 문서로 확인하고 배경을 고쳤다.
