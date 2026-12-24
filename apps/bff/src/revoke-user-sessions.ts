@@ -8,7 +8,7 @@ import { loadConfig } from '#bff/platform/config';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { errorMessage } from '#bff/platform/logging';
 import { startProcessLogger } from '#bff/platform/process-start';
-import { createRedisClient } from '#bff/platform/redis/client';
+import { createRedisConnections } from '#bff/platform/redis/client';
 import { logSecurityEvent } from '#bff/platform/security-events';
 
 const ALL_USERS = '--all-users';
@@ -26,20 +26,11 @@ if (!args.success) {
 const [target] = args.output;
 
 const db = createPostgresDatabase({ url: config.databaseUrl, poolSize: 1, timeouts: config.pgTimeouts, logger });
-const redis = config.redisUrl ? createRedisClient(config.redisUrl, { name: 'revoke-sessions', logger }) : null;
+const redisConnections = createRedisConnections(config, { logger });
+const redis = redisConnections.open('revoke-sessions');
 const userReader = new SqlUserReader(db);
-const users = new CachedSessionCutoffUserStore(
-  new SqlUserStore(db),
-  createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs }),
-  { logger },
-);
-const { store: refreshTokens } = createRefreshTokenStore({
-  redis,
-  db,
-  idleTtlMs: config.refreshIdleTtlMs,
-  absoluteTtlMs: config.refreshAbsoluteTtlMs,
-  reuseGraceMs: config.refreshReuseGraceMs,
-});
+const users = new CachedSessionCutoffUserStore(new SqlUserStore(db), createSessionCutoffCache(config, { redis }), { logger });
+const { store: refreshTokens } = createRefreshTokenStore(config, { redis, db });
 
 function failed(event: string, fields: Record<string, string | number>, error: unknown): void {
   logger.error(event, { ...fields, message: errorMessage(error) });
@@ -79,6 +70,6 @@ async function revokeAllUsers(): Promise<void> {
 try {
   await (target === ALL_USERS ? revokeAllUsers() : revokeOneUser(target));
 } finally {
-  redis?.close();
+  redisConnections.closeAll();
   await db.destroy();
 }

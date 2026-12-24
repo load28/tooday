@@ -1,4 +1,5 @@
 import { RedisClient } from 'bun';
+import type { RedisConfig } from '#bff/platform/config/redis';
 import type { Logger } from '#bff/platform/logging';
 import { startHeartbeat } from '#bff/platform/redis/heartbeat';
 import { withTimeout } from '#bff/platform/timeout';
@@ -38,14 +39,14 @@ export interface RedisConnections {
 }
 
 export function createRedisConnections(
-  url: string | null,
+  { redisUrl }: Pick<RedisConfig, 'redisUrl'>,
   { logger }: { logger: Pick<Logger, 'warn' | 'info'> },
 ): RedisConnections {
   const opened: RedisClient[] = [];
   return {
     open(name) {
-      if (!url) return null;
-      const client = createRedisClient(url, { name, logger });
+      if (!redisUrl) return null;
+      const client = createRedisClient(redisUrl, { name, logger });
       opened.push(client);
       return client;
     },

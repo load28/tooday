@@ -1,4 +1,6 @@
 import { sign, verify } from 'hono/jwt';
+import type { SecretsConfig } from '#bff/platform/config/secrets';
+import type { SessionConfig } from '#bff/platform/config/session';
 
 export interface AccessTokenClaims {
   userId: string;
@@ -29,31 +31,32 @@ const ALG = 'HS256';
 export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
 
 /**
- * - secret: 현재 서명 키. 발급은 항상 이 키로 한다.
- * - previousSecret: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
+ * - jwtSecret: 현재 서명 키. 발급은 항상 이 키로 한다.
+ * - jwtSecretPrevious: 키 회전(T051 D) 중 이전 키 — 검증에만 쓴다. 회전 후 액세스 TTL(기본 15분)이
  *   지나면 이전 키로 서명된 토큰은 모두 만료되므로 그때 env에서 지운다.
  */
-export function createAccessTokenService({
-  secret,
-  previousSecret,
-  ttlMs,
-  clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
-  now = () => Date.now(),
-}: {
-  secret: string;
-  previousSecret: string | null;
-  ttlMs: number;
-  /** T064: 시계 오차 허용(초) */
-  clockSkewSeconds?: number;
-  /** 테스트용 시계 */
-  now?: () => number;
-}): AccessTokenService {
-  const verificationKeys = previousSecret && previousSecret !== secret ? [secret, previousSecret] : [secret];
+export function createAccessTokenService(
+  {
+    jwtSecret,
+    jwtSecretPrevious,
+    accessTtlMs,
+  }: Pick<SecretsConfig & SessionConfig, 'jwtSecret' | 'jwtSecretPrevious' | 'accessTtlMs'>,
+  {
+    clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
+    now = () => Date.now(),
+  }: {
+    /** T064: 시계 오차 허용(초) */
+    clockSkewSeconds?: number;
+    /** 테스트용 시계 */
+    now?: () => number;
+  } = {},
+): AccessTokenService {
+  const verificationKeys = jwtSecretPrevious && jwtSecretPrevious !== jwtSecret ? [jwtSecret, jwtSecretPrevious] : [jwtSecret];
   return {
     async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
       const issuedMs = now();
       const iat = Math.floor(issuedMs / 1000);
-      return sign({ sub: userId, sid: sessionId, iat, exp: Math.floor((issuedMs + ttlMs) / 1000) }, secret, ALG);
+      return sign({ sub: userId, sid: sessionId, iat, exp: Math.floor((issuedMs + accessTtlMs) / 1000) }, jwtSecret, ALG);
     },
     async verify(token: string): Promise<AccessTokenClaims | null> {
       for (const key of verificationKeys) {

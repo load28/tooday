@@ -17,12 +17,12 @@ describe('logSecurityEvent', () => {
 
 describe('createEmailHasher — HMAC', () => {
   it('정규화(trim·소문자) 후 같은 값, 원문·평문 sha256과 다르고 시크릿마다 다르다', () => {
-    const hash = createEmailHasher('secret-a');
+    const hash = createEmailHasher({ emailHashSecret: 'secret-a' });
     const value = hash(' User@Tooday.App ');
     expect(value).toBe(hash('user@tooday.app'));
     expect(value).toMatch(/^[0-9a-f]{64}$/);
     expect(value).not.toBe(new Bun.CryptoHasher('sha256').update('user@tooday.app').digest('hex'));
-    expect(value).not.toBe(createEmailHasher('secret-b')('user@tooday.app'));
+    expect(value).not.toBe(createEmailHasher({ emailHashSecret: 'secret-b' })('user@tooday.app'));
   });
 });
 

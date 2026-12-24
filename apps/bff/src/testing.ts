@@ -42,11 +42,7 @@ export function testApp(deps: TestAppDeps) {
   const { config } = deps;
   const limiter = new MemoryRateLimiter();
   return createApp({
-    accessTokens: createAccessTokenService({
-      secret: config.jwtSecret,
-      previousSecret: config.jwtSecretPrevious,
-      ttlMs: config.accessTtlMs,
-    }),
+    accessTokens: createAccessTokenService(config),
     sync: new InMemorySyncBroker({ logger: silentLogger }),
     rateLimiters: { memory: limiter, open: limiter },
     logger: silentLogger,

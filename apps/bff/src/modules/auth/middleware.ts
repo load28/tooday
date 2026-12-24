@@ -3,12 +3,12 @@ import { createMiddleware } from 'hono/factory';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { checkClaims, checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
 import { extractAccessToken } from '#bff/modules/auth/token';
+import type { SessionConfig } from '#bff/platform/config/session';
 import { DOMAIN_ERROR_CODES, domainErrorMessage } from '#bff/platform/errors';
 import { errorResponse } from '#bff/platform/http';
 
 export interface RequireAuthDeps extends SessionLivenessDeps {
   accessTokens: AccessTokenService;
-  cookieName: string;
   whenUnverifiable: (c: Context) => Response;
 }
 
@@ -22,9 +22,12 @@ export type AuthedEnv = {
  * protectedProcedure와 동일한 규칙(액세스 JWT 검증 + 세션 라이브니스 → 미인증 시 401, 확인 불가 시 라우트가 정한 답)을
  * session-liveness로 공유해, 인증 로직이 두 벌로 갈라지지 않게 한다.
  */
-export function requireAuth({ accessTokens, cookieName, whenUnverifiable, ...liveness }: RequireAuthDeps) {
+export function requireAuth(
+  { accessCookieName }: Pick<SessionConfig, 'accessCookieName'>,
+  { accessTokens, whenUnverifiable, ...liveness }: RequireAuthDeps,
+) {
   return createMiddleware<AuthedEnv>(async (c, next) => {
-    const token = extractAccessToken({ c, cookieName });
+    const token = extractAccessToken({ c, cookieName: accessCookieName });
     const session = await checkSession({ token, accessTokens, ...liveness });
     if (session.status === 'unverifiable') return whenUnverifiable(c);
     if (session.status === 'rejected') {

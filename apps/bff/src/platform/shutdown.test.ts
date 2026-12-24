@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createShutdown, type ShutdownDeps } from '#bff/platform/shutdown';
+import { createShutdown, type ShutdownConfig, type ShutdownDeps } from '#bff/platform/shutdown';
 
 const DRAIN_MS = 5_000;
 const TIMEOUT_MS = 30_000;
@@ -58,6 +58,11 @@ function setup({
     record(`log:${message}`);
   };
 
+  const config: ShutdownConfig = {
+    shutdownDrainDelayMs: drainDelayMs,
+    shutdownSseSpreadMs: SPREAD_MS,
+    shutdownTimeoutMs: TIMEOUT_MS,
+  };
   const deps: ShutdownDeps = {
     logger: { info: log, warn: log, error: log },
     readiness: { markDraining: () => record('markDraining') },
@@ -87,16 +92,13 @@ function setup({
       record('redis.closeAll');
       if (throwing === 'redis') throw new Error('redis close failed');
     },
-    drainDelayMs,
-    sseCloseSpreadMs: SPREAD_MS,
-    timeoutMs: TIMEOUT_MS,
     sleep: (ms) => {
       record(`sleep:${ms}`);
       return ms === TIMEOUT_MS ? gates.timeout.promise : gates.drain.promise;
     },
     exit: (code) => record(`exit:${code}`),
   };
-  return { shutdown: createShutdown(deps), events, logs, gates, reached };
+  return { shutdown: createShutdown(config, deps), events, logs, gates, reached };
 }
 
 describe('createShutdown', () => {

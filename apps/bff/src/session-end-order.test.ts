@@ -25,7 +25,7 @@ async function stepsWhile(procedure: keyof typeof INPUTS) {
   const { users, refreshTokens } = stores;
   const { id: userId } = await users.create({ email: 'end@tooday.app', password: PASSWORD, name: '끝', requestId: null });
   const { sessionId } = await refreshTokens.issue(userId);
-  const accessTokens = createAccessTokenService({ secret: config.jwtSecret, previousSecret: null, ttlMs: config.accessTtlMs });
+  const accessTokens = createAccessTokenService(config);
   const accessToken = await accessTokens.sign({ userId, sessionId });
 
   const oldSessionAt = async (step: Step) => {

@@ -5,7 +5,7 @@ import { NONE, TTL_MS } from '#bff/modules/auth/session-cutoff-cache/testing';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 
 it('Redis가 없으면 메모리에 두고, 받은 만료를 그대로 쓴다 (T348)', async () => {
-  const cache = createSessionCutoffCache({ redis: null, ttlMs: TTL_MS });
+  const cache = createSessionCutoffCache({ sessionCutoffCacheTtlMs: TTL_MS }, { redis: null });
   expect(cache.backend).toBe('memory');
   const start = Date.now();
   try {
@@ -22,7 +22,7 @@ it('Redis가 없으면 메모리에 두고, 받은 만료를 그대로 쓴다 (T
 
 it.skipIf(!redisTestUrl)('Redis가 있으면 Redis에 두고, 받은 만료를 그대로 쓴다 (T348)', async () => {
   const redis = await testRedis();
-  const cache = createSessionCutoffCache({ redis, ttlMs: TTL_MS });
+  const cache = createSessionCutoffCache({ sessionCutoffCacheTtlMs: TTL_MS }, { redis });
   expect(cache.backend).toBe('redis');
   await cache.fill('u1', NONE);
   const left = Number(await redis.send('PTTL', [`${SESSION_CUTOFF_KEY_PREFIX}u1`]));

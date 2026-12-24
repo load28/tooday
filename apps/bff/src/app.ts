@@ -54,7 +54,7 @@ export interface AppDeps {
 
 export function createApp(deps: AppDeps) {
   const { logger: log, sseConnections } = deps;
-  const hashEmail = createEmailHasher(deps.config.emailHashSecret);
+  const hashEmail = createEmailHasher(deps.config);
   const sessionRevocations = withRevocationBroadcast(sseConnections, deps.revocations);
   const readTurns = createUserTurns({
     concurrency: deps.config.readsPerUser,
@@ -132,12 +132,7 @@ export function createApp(deps: AppDeps) {
 
   app.get(
     SYNC_EVENTS_PATH,
-    requireAuth({
-      ...liveness,
-      accessTokens: deps.accessTokens,
-      cookieName: deps.config.accessCookieName,
-      whenUnverifiable: reconnectLater,
-    }),
+    requireAuth(deps.config, { ...liveness, accessTokens: deps.accessTokens, whenUnverifiable: reconnectLater }),
     createSyncEventsHandler({
       config: deps.config,
       sync: deps.sync,
