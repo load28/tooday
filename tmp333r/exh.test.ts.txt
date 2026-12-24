@@ -13,6 +13,7 @@ const VIEW = {
 } as const;
 const PROJECT = { id: 'p1', name: 'a', color: 'blue' as const };
 const GC = 1000;
+const now = process.hrtime.bigint.bind(process.hrtime);
 type Req = { kind: string; value?: unknown; error?: unknown; ok(v: unknown): void; no(e: unknown): void };
 async function world(seeded: boolean) {
   let seq = 1, pruned = 0, del = false, rowSeq = 1, acting = 0;
@@ -61,6 +62,8 @@ async function world(seeded: boolean) {
     open.set(k, o);
     data.preload(VIEW[k]).then(() => { o.ready = true; }, () => { if (open.get(k) === o) { o.leave(); open.delete(k); } });
   };
+  let projectsOpen = false;
+  const enterProjects = () => { projectsOpen = true; data.projectView().subscribeChanges(() => {}); data.preload({ kind: 'projects' }).catch(() => {}); };
   const save = (fail: boolean) => { failSave = fail; acting++; void data.commands.moveTaskToDate({ taskId: 't1', date: DATE.B }).catch(() => {}).finally(() => { acting--; }); };
   const look = () => {
     const held = data.tasks.get('t1');
@@ -77,7 +80,7 @@ async function world(seeded: boolean) {
   if (seeded) { enter('A'); await flush(); }
   const can = (d: string) => !del && row.date !== d;
   const ops: [string, () => boolean, () => unknown][] = [
-    ['+A', () => !open.has('A'), () => enter('A')], ['+B', () => !open.has('B'), () => enter('B')],
+    ['+P', () => !projectsOpen, () => enterProjects()], ['+A', () => !open.has('A'), () => enter('A')], ['+B', () => !open.has('B'), () => enter('B')],
     ['-A', () => open.has('A'), () => { open.get('A')?.leave(); open.delete('A'); }], ['-B', () => open.has('B'), () => { open.get('B')?.leave(); open.delete('B'); }],
     ['gc', () => open.size < 2, () => vi.advanceTimersByTimeAsync(GC * 2)],
     ['mvA', () => can(DATE.A), () => write({ date: DATE.A })], ['mvB', () => can(DATE.B), () => write({ date: DATE.B })], ['mvC', () => can(DATE.C), () => write({ date: DATE.C })],
@@ -87,13 +90,14 @@ async function world(seeded: boolean) {
     ['d0', () => reqs.length > 0, () => deliver(0)], ['d1', () => reqs.length > 1, () => deliver(1)], ['d2', () => reqs.length > 2, () => deliver(2)],
     ['x0', () => reqs.length > 0, () => deliver(0, true)],
   ];
+  const only = process.env.OPS?.split(',');
+  if (only) ops.splice(0, ops.length, ...ops.filter(([name]) => only.includes(name)));
   return { ops, out, look, finish, end, flush };
 }
 it('전수', async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0.5);
   process.on('unhandledRejection', () => {});
-  const now = process.hrtime.bigint.bind(process.hrtime);
   const depth = Number(process.env.DEPTH), seeded = process.env.SEEDED === '1', part = Number(process.env.PART), parts = Number(process.env.PARTS);
   const total: Record<string, number> = { n: 0 }, ex: Record<string, string[]> = {};
   const start = now();
