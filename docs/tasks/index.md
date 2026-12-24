@@ -381,3 +381,4 @@
 | T358 | [오늘을 브라우저의 날짜로만 정하고, 날짜가 바뀌면 따라간다](T358-today-from-the-browser.md) | 중간 | ✅ 완료 |
 | T359 | [문서와 그 문서의 파일을 같은 웹 Pod에서 받게 한다](T359-sticky-web-pods-during-rollout.md) | 중간 | ✅ 완료 |
 | T360 | [인증의 SQL 저장소를 저장소마다 파일 하나로 나눈다](T360-split-auth-sql-stores.md) | 중간 | ✅ 완료 |
+| T363 | [시작 시각이 비어 있는 동안 일정을 적용할 수 없게 한다](T363-block-empty-start-time.md) | 중간 | ✅ 완료 |
