@@ -28,3 +28,7 @@ open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await
 Q
 buildweb; if [ $3 = same ]; then H="localhost localhost"; else H="app.tooday.test api.tooday.test"; fi; timeout 500 bun --no-install tmp108/chrome.ts $l $H ${4:-all} ${5:-} ;;
 esac
+case ${1:-} in
+pool) ap $2; (cd apps/bff && exec env NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_ALLOWED_ORIGINS=http://localhost:3000 BFF_RATE_LIMIT_SIGNUP_IP=100000 BFF_RATE_LIMIT_TRPC_ANON=100000 BFF_RATE_LIMIT_TRPC_USER=100000 bun src/index.ts > /tmp/b.log 2>&1) & for i in $(seq 60); do curl -sf localhost:3002/ready > /dev/null && break; sleep 0.5; done; timeout 120 bun --no-install tmp108/pool.ts $2 $3; grep -o '"message":"[a-z_]*"' /tmp/b.log | sort | uniq -c | sed 's/^/## /' ;;
+scripts) ap $2; NO_COLOR=1 timeout 300 bun test $3 2>&1 | grep -E "\(fail\)|error:|^ *[0-9]+ (pass|fail)|Expected|Received" | head -40 ;;
+esac

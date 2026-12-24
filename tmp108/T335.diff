@@ -1,0 +1,230 @@
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index 4e3c7f7..e76fbe4 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -5,7 +5,7 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ import { ownerDatabase, pgAppTestUrl, storedAuditEvents, testDatabase } from '#bff/platform/db/testing';
+ import { LOG_FORMAT_INVALID } from '#bff/platform/log-format';
+ import { NODE_ENV_INVALID } from '#bff/platform/node-env';
+-import { redisTestUrl } from '#bff/platform/redis/testing';
++import { redisTestUrl, startFreezableProxy } from '#bff/platform/redis/testing';
+ 
+ const START_INDEX = [process.execPath, '--no-env-file', 'src/index.ts'];
+ 
+@@ -227,3 +227,66 @@ describe('BFF 진입점 — 주기 작업', () => {
+     });
+   }, 60_000);
+ });
++
++describe('BFF 진입점 — 준비 점검 (T335)', () => {
++  async function serving(env: Record<string, string>) {
++    const portHolder = Bun.serve({ port: 0, fetch: () => new Response() });
++    const port = String(portHolder.port);
++    await portHolder.stop(true);
++    const child = Bun.spawn(START_INDEX, {
++      cwd: `${import.meta.dir}/..`,
++      env: { NODE_ENV: 'test', BFF_PORT: port, BFF_MIGRATE_ON_BOOT: 'false', DATABASE_URL: pgAppTestUrl, ...env },
++      stdout: 'ignore',
++      stderr: 'inherit',
++    });
++    const ready = async () => {
++      const response = await fetch(`http://127.0.0.1:${port}/ready`);
++      return { status: response.status, checks: (await response.json()).checks };
++    };
++    const up = () => ready().catch(() => null);
++    const deadline = Date.now() + 20_000;
++    while ((await up()) === null && Date.now() < deadline) await Bun.sleep(50);
++    return {
++      ready,
++      async stop() {
++        child.kill('SIGKILL');
++        await child.exited;
++      },
++    };
++  }
++  const READY = { status: 200, checks: { database: 'ok' } };
++  const NOT_READY = { status: 503, checks: { database: 'fail' } };
++
++  it('요청 풀의 연결을 모두 쓰고 있어도 DB가 답하면 준비됨이다', async () => {
++    await testDatabase();
++    const owner = await ownerDatabase();
++    await owner.transaction().execute(async (blocker) => {
++      await sql`lock table refresh_tokens, tasks, audit_events in exclusive mode`.execute(blocker);
++      const bff = await serving({ BFF_PG_POOL_SIZE: '1' });
++      try {
++        const deadline = Date.now() + 5_000;
++        while (Object.keys(await tablesWaitedForByJobs(blocker)).length < 1 && Date.now() < deadline) await Bun.sleep(20);
++        expect(Object.keys(await tablesWaitedForByJobs(blocker))).toHaveLength(1);
++        expect(await bff.ready()).toEqual(READY);
++      } finally {
++        await bff.stop();
++      }
++    });
++  }, 60_000);
++
++  it('DB가 답하지 않으면 준비 안 됨이고, 새로 붙을 수 있으면 바로 다음 점검에 준비됨이다', async () => {
++    await testDatabase();
++    const proxy = startFreezableProxy(pgAppTestUrl);
++    const bff = await serving({ DATABASE_URL: proxy.url });
++    try {
++      expect(await bff.ready()).toEqual(READY);
++      proxy.freezeExisting();
++      expect(await bff.ready()).toEqual(NOT_READY);
++      expect(await bff.ready()).toEqual(READY);
++      proxy.stop();
++      expect(await bff.ready()).toEqual(NOT_READY);
++    } finally {
++      await bff.stop();
++    }
++  }, 60_000);
++});
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 331ef11..44a0bb8 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -14,10 +14,14 @@ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import { startAuditRetention } from '#bff/platform/db/audit-retention';
+ import { lockedJobRunner } from '#bff/platform/db/job-lock';
+ import { migrateToLatest, pendingMigrations } from '#bff/platform/db/migrate';
+-import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
++import {
++  createPostgresDatabase,
++  createPostgresMigrationDatabase,
++  createPostgresReadinessDatabase,
++} from '#bff/platform/db/postgres';
+ import { startProcessLogger } from '#bff/platform/process-start';
+ import { createRateLimiters } from '#bff/platform/rate-limit/create';
+-import { createReadiness } from '#bff/platform/readiness';
++import { createReadiness, DEFAULT_READINESS_TIMEOUT_MS } from '#bff/platform/readiness';
+ import { createRedisConnections } from '#bff/platform/redis/client';
+ import { assertRedisCredentials } from '#bff/platform/redis/credentials';
+ import { createSyncBroker } from '#bff/platform/redis-sync-broker';
+@@ -122,12 +126,17 @@ const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+ // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
+ const sseSlotRedis = redisConnections.open('sse-slots');
+ const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);
++const readinessDb = createPostgresReadinessDatabase({
++  url: config.databaseUrl,
++  answerWithinMs: DEFAULT_READINESS_TIMEOUT_MS,
++  logger,
++});
+ const readiness = createReadiness([
+   {
+     name: 'database',
+     required: true,
+     run: async () => {
+-      await sql`select 1`.execute(db);
++      await sql`select 1`.execute(readinessDb);
+     },
+   },
+ ]);
+@@ -163,7 +172,7 @@ const shutdown = createShutdown({
+   server,
+   sseConnections,
+   stopJobs: [stopTombstoneSweep, stopRefreshTokenSweep, stopAuditRetention],
+-  closeConnections: [closeSyncBroker, () => db.destroy()],
++  closeConnections: [closeSyncBroker, () => db.destroy(), () => readinessDb.destroy()],
+   closeRedis: () => redisConnections.closeAll(),
+   drainDelayMs: runtime.shutdownDrainDelayMs,
+   timeoutMs: runtime.shutdownTimeoutMs,
+diff --git a/apps/bff/src/platform/db/app-login-accounts.ts b/apps/bff/src/platform/db/app-login-accounts.ts
+index f87b880..e48c502 100644
+--- a/apps/bff/src/platform/db/app-login-accounts.ts
++++ b/apps/bff/src/platform/db/app-login-accounts.ts
+@@ -1,3 +1,4 @@
+ export const APP_LOGINS = ['tooday_app_1', 'tooday_app_2'] as const;
+ export type AppLoginName = (typeof APP_LOGINS)[number];
+ export const APP_LOGIN_CONNECTION_LIMIT = 150;
++export const READINESS_CONNECTIONS = 1;
+diff --git a/apps/bff/src/platform/db/postgres.ts b/apps/bff/src/platform/db/postgres.ts
+index adc216a..5be709b 100644
+--- a/apps/bff/src/platform/db/postgres.ts
++++ b/apps/bff/src/platform/db/postgres.ts
+@@ -5,6 +5,7 @@ import {
+   DEFAULT_PG_MAX_LIFETIME_SECONDS,
+   type PgTimeoutsConfig,
+ } from '#bff/platform/config/database';
++import { READINESS_CONNECTIONS } from '#bff/platform/db/app-login-accounts';
+ import { leasingPool } from '#bff/platform/db/pool-lease';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ import type { Logger } from '#bff/platform/logging';
+@@ -90,6 +91,26 @@ export function createPostgresDatabase(options: {
+   });
+ }
+ 
++export function createPostgresReadinessDatabase({
++  url,
++  answerWithinMs,
++  logger,
++}: {
++  url: string;
++  answerWithinMs: number;
++  logger: Logger;
++}): Kysely<DatabaseSchema> {
++  const timeouts = {
++    statementTimeoutMs: answerWithinMs,
++    idleInTransactionTimeoutMs: answerWithinMs,
++    connectTimeoutMs: answerWithinMs,
++  };
++  return databaseFromPool(buildPoolConfig({ url, poolSize: READINESS_CONNECTIONS, timeouts }), {
++    logger,
++    responseTimeoutMs: answerWithinMs,
++  });
++}
++
+ /**
+  * 로그에 싣는 오류 필드 — code(서버 오류면 SQLSTATE, 소켓 오류면 Node 오류 코드)와 message만.
+  * 오류 객체를 통째로 싣지 않는다: 풀은 오류에 클라이언트를 붙이고(`err.client`), 그 안에 연결 설정(비밀번호)이 있다.
+diff --git a/scripts/ci/check-app-connection-limit.test.ts b/scripts/ci/check-app-connection-limit.test.ts
+index 1990e18..f0289a1 100644
+--- a/scripts/ci/check-app-connection-limit.test.ts
++++ b/scripts/ci/check-app-connection-limit.test.ts
+@@ -35,21 +35,21 @@ const run = (...resources: unknown[]) => {
+ 
+ describe('앱 계정의 연결 한도', () => {
+   test.each([
+-    ['지금 값', [10, 1, '10'], 110],
+-    ['한도와 같은 값', [14, 1, '10'], 150],
++    ['지금 값', [10, 1, '10'], 121],
++    ['한도와 같은 값', [14, 1, '9'], 150],
+   ] as const)('%s이면 통과한다', (_label, [replicas, surge, pool], needed) => {
+     expect(run(deployment(surge), autoscaler(replicas), config(pool), web)).toEqual({
+       exitCode: 0,
+       stdout:
+-        `FILE: (maxReplicas ${replicas} + maxSurge ${surge}) × BFF_PG_POOL_SIZE ${pool} = ${needed}, ` +
++        `FILE: (maxReplicas ${replicas} + maxSurge ${surge}) × (BFF_PG_POOL_SIZE ${pool} + 준비 점검 1) = ${needed}, ` +
+         '앱 계정의 연결 한도 150 안이다',
+     });
+   });
+ 
+   test.each([
+-    ['Pod 최대 수', [15, 1, '10'], 160],
+-    ['한꺼번에 더 뜨는 Pod', [10, 6, '10'], 160],
+-    ['풀 크기', [10, 1, '14'], 154],
++    ['Pod 최대 수', [13, 1, '10'], 154],
++    ['한꺼번에 더 뜨는 Pod', [10, 4, '10'], 154],
++    ['풀 크기', [10, 1, '13'], 154],
+   ] as const)('%s를 올려 한도를 넘기면 실패한다', (_label, [replicas, surge, pool], needed) => {
+     const { exitCode, stdout } = run(deployment(surge), autoscaler(replicas), config(pool));
+     expect(exitCode).toBe(1);
+diff --git a/scripts/ci/check-app-connection-limit.ts b/scripts/ci/check-app-connection-limit.ts
+index e36299f..e5709eb 100644
+--- a/scripts/ci/check-app-connection-limit.ts
++++ b/scripts/ci/check-app-connection-limit.ts
+@@ -1,4 +1,4 @@
+-import { APP_LOGIN_CONNECTION_LIMIT } from '../../apps/bff/src/platform/db/app-login-accounts.ts';
++import { APP_LOGIN_CONNECTION_LIMIT, READINESS_CONNECTIONS } from '../../apps/bff/src/platform/db/app-login-accounts.ts';
+ import { type Fields, fields, metadataOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
+ 
+ const workloadName = 'bff';
+@@ -39,8 +39,8 @@ try {
+   const maxSurge = positiveInteger(rollingUpdate?.maxSurge, 'maxSurge');
+   const poolSize = positiveInteger(fields(config.data)?.[poolSizeKey], poolSizeKey);
+ 
+-  const needed = (maxReplicas + maxSurge) * poolSize;
+-  const sum = `(maxReplicas ${maxReplicas} + maxSurge ${maxSurge}) × ${poolSizeKey} ${poolSize} = ${needed}`;
++  const needed = (maxReplicas + maxSurge) * (poolSize + READINESS_CONNECTIONS);
++  const sum = `(maxReplicas ${maxReplicas} + maxSurge ${maxSurge}) × (${poolSizeKey} ${poolSize} + 준비 점검 ${READINESS_CONNECTIONS}) = ${needed}`;
+   if (needed > APP_LOGIN_CONNECTION_LIMIT) {
+     throw new Error(`앱이 쓸 연결이 계정의 연결 한도(${APP_LOGIN_CONNECTION_LIMIT})를 넘는다: ${sum}`);
+   }
