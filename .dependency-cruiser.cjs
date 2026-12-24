@@ -17,9 +17,17 @@ module.exports = {
     {
       name: 'web-ui-no-query-or-transport',
       severity: 'error',
-      comment: 'UI는 DB·Store·업무 액션으로 접근한다. Query와 전송 구현은 컬렉션/조립 계층에 한정한다.',
+      comment: 'features는 DB·Store·업무 액션으로 접근한다. Query와 tRPC 라이브러리를 직접 import 할 수 없다.',
       from: { path: '^apps/web/src/features/' },
-      to: { path: '(@tanstack/(react-query|query-core|query-db-collection|react-router-ssr-query)|@trpc/|apps/web/src/app/(trpc|bff-fetch|refresh-session|ssr-headers))' },
+      to: { path: '(@tanstack/(react-query|query-core|query-db-collection|react-router-ssr-query)|@trpc/)' },
+    },
+    {
+      name: 'web-app-only-from-assembly',
+      severity: 'error',
+      comment:
+        'web app(통신·문서 헤더 같은 앱 인프라)은 앱을 조립하는 routes와 src 바로 아래의 파일만 import 할 수 있습니다 — 다른 폴더는 필요한 통신을 포트로 받습니다 (docs/conventions/web-entities.md).',
+      from: { path: '^apps/web/src/[^/]+/', pathNot: ['^apps/web/src/(app|routes)/'] },
+      to: { path: '^apps/web/src/app/' },
     },
     {
       name: 'no-circular',
@@ -75,16 +83,16 @@ module.exports = {
       name: 'web-layer-direction',
       severity: 'error',
       comment:
-        'web 레이어는 routes → features → entities → shared 단방향 (app은 shared와 같은 최하층) — 하위 레이어는 상위 레이어를 import 할 수 없습니다.',
+        'web 레이어는 routes → features → entities → shared 단방향 — shared와 app은 위의 세 레이어를 import 할 수 없습니다.',
       from: { path: '^apps/web/src/(shared|app)/' },
       to: { path: '^apps/web/src/(features|routes|entities)/' },
     },
     {
       name: 'web-entities-direction',
       severity: 'error',
-      comment: 'web entities(모델·컬렉션·액션)는 shared만 import 할 수 있으며 통신은 포트로 주입합니다 — FSD 부분 채택 (docs/conventions/web-entities.md).',
+      comment: 'web entities(모델·컬렉션·액션)는 상위 레이어인 features와 routes를 import 할 수 없습니다 — FSD 부분 채택 (docs/conventions/web-entities.md).',
       from: { path: '^apps/web/src/entities/' },
-      to: { path: '^apps/web/src/(features|routes|app)/' },
+      to: { path: '^apps/web/src/(features|routes)/' },
     },
     {
       name: 'web-no-cross-entity',
