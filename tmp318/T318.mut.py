@@ -7,12 +7,8 @@ BODY='''  function answerFor(entry: HeldScope, asker: object): Promise<void> {
   }
 '''
 MUTANTS=[
-('범위를 안 가림',H,BODY,'  const everywhere = new WeakMap<object, Promise<void>>();\n'+BODY.replace('entry.answers','everywhere')),
-('기억하지 않음',H,"    entry.answers.set(asker, answer);\n",""),
-('누가 물었는지 안 가림',H,"  function answerFor(entry: HeldScope, asker: object): Promise<void> {\n","  function answerFor(entry: HeldScope, _asker: object): Promise<void> {\n    const asker = entry;\n"),
-('구독을 안 넘김',S,"subset.subscription ?? subset","subset"),
-('원본 하나를 물은 쪽으로 봄',S,"subset.subscription ?? subset","holds"),
-('받은 뒤에도 앞의 답을 줌',H,"entry.loaded ? true : answerFor(entry, asker)","entry.answers.get(asker) ?? (entry.loaded ? true : answerFor(entry, asker))"),
-('실패를 되물으면 잡지 않음',H,"      entry.refs++;\n","      if (!entry.answers.has(asker)) entry.refs++;\n"),
-('실패한 뒤 새 쪽이 물어도 앞의 답',H,"?? load(entry);","?? (last ??= load(entry));\n    entry.pending ?? (last = undefined);"),
+('한 번만 되새기고 잊음',H,"    entry.answers.set(asker, answer);\n","    if (entry.answers.has(asker)) entry.answers.delete(asker);\n    else entry.answers.set(asker, answer);\n"),
+('커서가 만료되면 잊음',H,"for (const entry of held.values()) if (entry.pending) entry.outdated = true;","for (const entry of held.values()) { if (entry.pending) entry.outdated = true; entry.answers = new WeakMap(); }"),
+('다시 연 화면의 실패는 기억하지 않음',H,"    entry.answers.set(asker, answer);\n","    if (!used.has(entry)) entry.answers.set(asker, answer);\n    used.add(entry);\n"),
 ]
+MUTANTS[2]=(MUTANTS[2][0],H,BODY,"  const used = new WeakSet<HeldScope>();\n"+BODY.replace(MUTANTS[2][2],MUTANTS[2][3]))
