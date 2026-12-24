@@ -194,7 +194,7 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
 
 describe('Redis 없음 — 인메모리 브로커 (T052 A)', () => {
   function single() {
-    const broker = new InMemorySyncBroker();
+    const broker = new InMemorySyncBroker({ logger: silentLogger });
     const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
     const app = testApp({ config, ...memoryStores(config), sync: broker, revocations: broker, sseConnections });
     return { app, sseConnections };

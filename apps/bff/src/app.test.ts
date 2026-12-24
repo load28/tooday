@@ -36,14 +36,14 @@ import type { Logger } from '#bff/platform/logging';
 import { createReadiness, type Readiness } from '#bff/platform/readiness';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
-import { recordingLogger } from '#bff/platform/testing';
+import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 import { CACHE_DIRECTIVES_BY_PATH, PRIVATE_CACHE_CONTROL, serializePublicCacheControl } from '#bff/trpc/cache';
 
 function setup(overrides: Partial<BffConfig> = {}, deps: Partial<Pick<AppDeps, 'logger' | 'refreshTokens' | 'readiness'>> = {}) {
   const config = testConfig(overrides);
   const stores = memoryStores(config);
-  const sync = new InMemorySyncBroker();
+  const sync = new InMemorySyncBroker({ logger: silentLogger });
   const app = testApp({ config, ...stores, sync, ...deps });
   return { app, config, sync, users: stores.users };
 }
