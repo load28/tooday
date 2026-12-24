@@ -361,4 +361,5 @@
 | T338 | [계정을 지울 때 업무 표를 프로젝트 수만큼 훑지 않는다](T338-drop-old-project-foreign-key.md) | 중간 | ✅ 완료 |
 | T339 | [세션 무효화 시각 캐시를 맡은 일대로 나눈다](T339-split-session-cutoff-cache.md) | 중간 | ✅ 완료 |
 | T340 | [웹 테스트의 다시 시도하는 지연을 한 곳에서 정한다](T340-fixed-random-in-web-tests.md) | 중간 | ✅ 완료 |
+| T342 | [마이그레이션은 앱의 요청에 먼저 물러나고, 실행기가 다시 한다](T342-migrations-give-way.md) | 중간 | ✅ 완료 |
 | T343 | [준비 점검이 실패한 까닭을 로그에 남긴다](T343-log-why-readiness-fails.md) | 중간 | ✅ 완료 |

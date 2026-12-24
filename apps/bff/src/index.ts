@@ -48,7 +48,7 @@ const db = createPostgresDatabase({
 let applied: string[] = [];
 if (runtime.migrateOnBoot) {
   const migrationDb = createPostgresMigrationDatabase({ url: config.databaseUrl, timeouts: config.pgTimeouts, logger });
-  ({ applied } = await migrateToLatest(migrationDb).finally(() => migrationDb.destroy()));
+  ({ applied } = await migrateToLatest(migrationDb, { logger }).finally(() => migrationDb.destroy()));
 } else {
   const pending = await pendingMigrations(db);
   if (pending.length > 0) {

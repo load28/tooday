@@ -136,7 +136,7 @@ const MIGRATION_CLIENT_CHECK_INTERVAL_MS = 1_000;
 /**
  * 마이그레이션 전용 단일 연결 DB — 대형 테이블 DDL이 statement_timeout(요청 경로용)에
  * 끊기지 않도록 statement_timeout은 0(무제한)으로 둔다. 잠금 대기는 lock_timeout으로 끊는다 —
- * 기다리는 DDL 뒤에 그 테이블의 요청이 줄을 서므로, 오래 못 잡으면 포기하고 Job 재시도에 맡긴다.
+ * 기다리는 DDL 뒤에 그 테이블의 요청이 줄을 서므로, 오래 못 잡으면 포기하고 실행기(`migrateToLatest`)가 다시 한다.
  * 실행기가 죽으면(Job 기한·축출) 서버는 다음 소켓 읽기까지 모르므로, 문장이 도는 중에도 연결을 확인해
  * (`client_connection_check_interval`) 끊김을 보면 그 세션을 끝낸다. 문장이 멈추고 마이그레이션 잠금과 테이블 잠금이 풀린다.
  * 닫는 패킷 없이 사라진 경우는 keepalive(`DEAD_CLIENT_DETECTION`)가 소켓을 끊은 뒤 이 확인이 본다.
