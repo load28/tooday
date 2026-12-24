@@ -108,7 +108,7 @@ describe('BFF 진입점 — 설정 오류', () => {
     expect(records[0]).toMatchObject({
       level: 'error',
       message: 'process_fatal_error',
-      field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다(Bun 제약).',
+      field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다 (Bun 제약).',
     });
   }, 60_000);
 });

@@ -7,12 +7,14 @@ import {
 } from '#bff/platform/config/limits';
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, nonEmpty, readBooleanFlag, readInteger, readSecret } from '#bff/platform/env';
+import { SAFE_INTEGER } from '#bff/platform/number-limits';
 import { loadRuntimeConfig } from '#bff/platform/runtime-config';
 
 const NAME = 'BFF_X';
 
 describe('readInteger (T275)', () => {
-  const read = (value: string | undefined, min = 0) => readInteger({ [NAME]: value }, NAME, { fallback: 42, min });
+  const read = (value: string | undefined, min = 0) =>
+    readInteger({ [NAME]: value }, NAME, { fallback: 42, min, max: SAFE_INTEGER });
 
   it.each([undefined, '', '  ', '\n'])('비어 있으면(%j) 기본값이다', (value) => {
     expect(read(value)).toBe(42);
@@ -37,6 +39,18 @@ describe('readInteger (T275)', () => {
   it('0을 받을지는 최솟값이 정한다', () => {
     expect(() => read('0', 1)).toThrow(new ConfigError(`${NAME}는 1 이상의 정수여야 한다.`));
     expect(read('1', 1)).toBe(1);
+  });
+
+  it('상한까지 받고, 넘으면 까닭을 말하며 거절한다 (T323)', () => {
+    const max = { value: 10, reason: '열까지만 센다' };
+    const upToTen = (value: string) => readInteger({ [NAME]: value }, NAME, { fallback: 1, min: 0, max });
+    expect(upToTen('10')).toBe(10);
+    expect(() => upToTen('11')).toThrow(new ConfigError(`${NAME}는 10 이하여야 한다 (열까지만 센다).`));
+  });
+
+  it('상한을 빠뜨리면 타입 오류다 — 따로 없으면 SAFE_INTEGER라고 쓴다 (T323)', () => {
+    // @ts-expect-error
+    expect(readInteger({}, NAME, { fallback: 1, min: 0 })).toBe(1);
   });
 });
 
@@ -121,6 +135,32 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     },
   );
 
+  const COOKIE = { max: 34_560_000_000, because: '쿠키' };
+  const TIMER = { max: 2_147_483_647, because: '타이머' };
+  const NO_LIMIT_OF_ITS_OWN = { max: Number.MAX_SAFE_INTEGER, because: '정확히 셀 수 있는' };
+  const UPPER_BOUNDS: Record<string, { max: number; because: string }> = {
+    BFF_PORT: { max: 65_535, because: '포트' },
+    BFF_BODY_LIMIT_BYTES: { max: 134_217_728, because: '요청 본문' },
+    BFF_IDLE_TIMEOUT_SECONDS: { max: 255, because: 'Bun 제약' },
+    BFF_SESSION_CUTOFF_CACHE_TTL_MS: { max: 30_000, because: '옛 토큰' },
+    BFF_ACCESS_TTL_MS: COOKIE,
+    BFF_REFRESH_ABSOLUTE_TTL_MS: COOKIE,
+    BFF_PG_STATEMENT_TIMEOUT_MS: TIMER,
+    BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: TIMER,
+    BFF_PG_IDLE_IN_TX_TIMEOUT_MS: TIMER,
+    BFF_PG_CONNECT_TIMEOUT_MS: TIMER,
+    BFF_PG_IDLE_TIMEOUT_MS: TIMER,
+    BFF_PG_MAX_LIFETIME_SECONDS: { max: 2_147_483, because: '타이머' },
+  };
+
+  it.each([...ZERO_ALLOWED, ...AT_LEAST_ONE])('%s는 상한까지만 받고, 넘으면 제 까닭을 말한다 (T323)', (name) => {
+    const { max, because } = UPPER_BOUNDS[name] ?? NO_LIMIT_OF_ITS_OWN;
+    const [rejected, reason] = errorOf({ [name]: String(max + 1) })?.split(' (') ?? [];
+    expect(rejected).toBe(`ConfigError: ${name}는 ${max} 이하여야 한다`);
+    expect(reason).toContain(because);
+    expect(errorOf({ [name]: String(max) }) ?? '').not.toContain('이하여야 한다');
+  });
+
   it('비어 있으면 저마다의 기본값이다', () => {
     expect(loadConfig({})).toMatchObject({
       rateLimits: DEFAULT_RATE_LIMITS,
@@ -162,7 +202,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     });
   });
 
-  it('설정이 읽는 이름마다 소수를 넣으면, 거절하거나 숫자를 바꾸지 않는다', () => {
+  const readNames = (): string[] => {
     const names = new Set<string>();
     const recorder = new Proxy<Env>(
       {},
@@ -173,16 +213,26 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
         },
       },
     );
+    loadConfig(recorder);
+    loadRuntimeConfig(recorder);
+    return [...names];
+  };
+
+  it.each(['7.5', '9007199254740992'])('설정이 읽는 이름마다 %s를 넣으면, 거절하거나 숫자를 바꾸지 않는다', (value) => {
     const numbersOf = (env: Env) =>
-      JSON.stringify({ ...loadConfig(env), ...loadRuntimeConfig(env) }, (_, value) =>
-        typeof value === 'number' || (typeof value === 'object' && value !== null) ? value : undefined,
+      JSON.stringify({ ...loadConfig(env), ...loadRuntimeConfig(env) }, (_, field) =>
+        typeof field === 'number' || (typeof field === 'object' && field !== null) ? field : undefined,
       );
-    const defaults = numbersOf(recorder);
-    const changed = [...names].filter((name) => {
-      const env = { [name]: '7.5' };
+    const defaults = numbersOf({});
+    const changed = readNames().filter((name) => {
+      const env = { [name]: value };
       return errorOf(env) === null && numbersOf(env) !== defaults;
     });
-    expect([...names]).toEqual(expect.arrayContaining([...ZERO_ALLOWED, ...AT_LEAST_ONE]));
     expect(changed).toEqual([]);
+  });
+
+  it('숫자를 읽는 이름은 모두 위의 표에 있다 (T323)', () => {
+    const numeric = readNames().filter((name) => errorOf({ [name]: '7.5' })?.includes('이상의 정수여야 한다'));
+    expect(numeric.sort()).toEqual([...ZERO_ALLOWED, ...AT_LEAST_ONE].sort());
   });
 });
