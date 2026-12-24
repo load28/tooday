@@ -1,13 +1,13 @@
 diff --git a/apps/web/src/app/new-task-leave.test.tsx b/apps/web/src/app/new-task-leave.test.tsx
 new file mode 100644
-index 0000000..6c762b4
+index 0000000..e48ca93
 --- /dev/null
 +++ b/apps/web/src/app/new-task-leave.test.tsx
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,183 @@
 +// @vitest-environment jsdom
 +import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 +import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-+import { type Project, type Task, TRPC_ENDPOINT, type User } from '@tooday/shared';
++import { type Project, type Task, type TaskScope, TRPC_ENDPOINT, type User } from '@tooday/shared';
 +import { afterEach, describe, expect, it, vi } from 'vitest';
 +import { project, task } from '@/entities/task/offline.fixture';
 +import { getRouter } from '@/router';
@@ -36,15 +36,15 @@ index 0000000..6c762b4
 +
 +function createBff() {
 +  const creates: Gate[] = [];
-+  let projectHeld: Promise<void> | undefined;
++  const held = new Map<TaskScope['kind'], Promise<void>>();
 +  const answer = async (url: URL, init?: RequestInit): Promise<object> => {
 +    switch (url.pathname.replace(`${TRPC_ENDPOINT}/`, '')) {
 +      case 'auth.getCurrentUser':
 +        return { user: USER };
 +      case 'task.snapshot': {
-+        const ofProject = url.searchParams.get('input')?.includes('"kind":"project"');
-+        if (ofProject) await projectHeld;
-+        return { tasks: ofProject ? [TASK] : [], projects: [PROJECT], cursor: 1 };
++        const { kind }: TaskScope = JSON.parse(url.searchParams.get('input') ?? '');
++        await held.get(kind);
++        return { tasks: kind === 'project' ? [TASK] : [], projects: [PROJECT], cursor: 1 };
 +      }
 +      case 'task.changes':
 +        return { tasks: [], projects: [], cursor: 1, hasMore: false };
@@ -64,16 +64,16 @@ index 0000000..6c762b4
 +    creates,
 +    fetchFromBff: async (input: RequestInfo | URL, init?: RequestInit) =>
 +      Response.json({ result: { data: await answer(new URL(String(input)), init) } }),
-+    holdProject: () => {
++    hold: (kind: TaskScope['kind']) => {
 +      const gate = Promise.withResolvers<void>();
-+      projectHeld = gate.promise;
++      held.set(kind, gate.promise);
 +      return gate.resolve;
 +    },
 +  };
 +}
 +
 +async function openNewTask() {
-+  const { creates, fetchFromBff, holdProject } = createBff();
++  const { creates, fetchFromBff, hold } = createBff();
 +  vi.stubGlobal('fetch', vi.fn(fetchFromBff));
 +  vi.stubGlobal(
 +    'EventSource',
@@ -91,7 +91,7 @@ index 0000000..6c762b4
 +  render(<RouterProvider router={router} />, { container: document });
 +  await titleInput();
 +  return {
-+    holdProject,
++    hold,
 +    creates,
 +    path: () => router.state.location.pathname,
 +    back: () => act(() => router.history.back()),
@@ -121,6 +121,21 @@ index 0000000..6c762b4
 +    expect(path()).toBe('/tasks/new');
 +  });
 +
++  it('오늘이 열리는 동안에는 다시 만들 수 없다', async () => {
++    const { create, creates, answer, hold, path } = await openNewTask();
++    const openToday = hold('range');
++    await create('우유');
++    await answer();
++    const button = await screen.findByRole('button', { name: new RegExp(`^${t.taskNew.create}`) });
++    expect(button.hasAttribute('data-loading')).toBe(true);
++    fireEvent.click(button);
++    await settle();
++    expect(creates).toHaveLength(1);
++    openToday();
++    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
++    expect(path()).toBe('/today');
++  });
++
 +  it('뒤로 가서 열린 화면에 그대로 머문다', async () => {
 +    const { create, answer, back, path } = await openNewTask();
 +    await create('우유');
@@ -132,8 +147,8 @@ index 0000000..6c762b4
 +  });
 +
 +  it('뒤로 간 화면이 열리는 사이여도 그 화면으로 간다', async () => {
-+    const { create, answer, back, holdProject, path } = await openNewTask();
-+    const openProject = holdProject();
++    const { create, answer, back, hold, path } = await openNewTask();
++    const openProject = hold('project');
 +    await create('우유');
 +    back();
 +    await settle();
@@ -145,8 +160,8 @@ index 0000000..6c762b4
 +  });
 +
 +  it('뒤로 간 화면이 열리는 사이에 만들기를 눌러도 그 화면으로 간다', async () => {
-+    const { create, answer, back, holdProject, path } = await openNewTask();
-+    const openProject = holdProject();
++    const { create, answer, back, hold, path } = await openNewTask();
++    const openProject = hold('project');
 +    back();
 +    await settle();
 +    await create('우유');
