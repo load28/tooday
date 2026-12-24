@@ -28,7 +28,7 @@ class World {
     return new Proxy(this.redis, {
       get: (o, k) => {
         const f = Reflect.get(o, k);
-        return typeof f === 'function' ? (...a: unknown[]) => gate(async () => { const x = await f.apply(o, a); return k === 'smembers' ? (x as string[]).toSorted((p, q) => this.order(p) - this.order(q)) : x; }) : f;
+        return typeof f === 'function' ? (...a: unknown[]) => gate(async () => { const x = await f.apply(o, a); if (k === 'pttl') return (x as number) - 5_000; return k === 'smembers' ? (x as string[]).toSorted((p, q) => this.order(p) - this.order(q)) : x; }) : f;
       },
     }) as never;
   }
@@ -205,6 +205,7 @@ const MODE = process.env.MODE ?? 'pairs';
 
 it('겹침', async () => {
   const redis = new RedisClient(url.toString());
+  for (const Store of [New, Old as unknown as typeof New]) { const s = new Store({ redis, ...T, reuseGraceMs: 0 }); const t = await s.issue(U); await s.rotate(t.token); await s.revoke(t.token); }
   let total = 0, whole = 0, plans = 0;
   const sum = new Map<string, { n: number; where: string }>();
   const run = async (plan: { name: string; old: boolean }[], cuts: number, cutOld: boolean, grace: number) => {
@@ -212,7 +213,7 @@ it('겹침', async () => {
     plans += 1; total += r.count; whole += r.full ? 1 : 0;
     for (const [k, v] of r.kinds) { const s = sum.get(k); if (s) s.n += v.n; else sum.set(k, { n: v.n, where: `${plan.map((p) => (p.old ? '옛 ' : '') + p.name).join('+')} [${v.trace.join(' > ')}]` }); }
   };
-  for (const grace of [0, 60_000]) {
+  for (const grace of process.env.GRACE ? [Number(process.env.GRACE)] : [0, 60_000]) {
     if (MODE === 'pairs') for (const p of pairs) await run(p.map((name) => ({ name, old: false })), 1, false, grace);
     if (MODE === 'triples') for (const p of triples) await run(p.map((name) => ({ name, old: false })), 0, false, grace);
     if (MODE === 'mixed') for (const a of names) for (const b of names) await run([{ name: a, old: true }, { name: b, old: false }], 1, false, grace);

@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  pairs:
+  mixeda:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -39,8 +39,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; CAP=1500 MODE=pairs bun test src/dfs.test.ts
-  triples:
+          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; GRACE=0 CAP=600 MODE=mixed bun test src/dfs.test.ts
+  mixedb:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -71,8 +71,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; CAP=250 MODE=triples bun test src/dfs.test.ts
-  mixed:
+          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; GRACE=60000 CAP=600 MODE=mixed bun test src/dfs.test.ts
+  mixedthreea:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -103,8 +103,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; CAP=800 MODE=mixed bun test src/dfs.test.ts
-  mixed3:
+          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; GRACE=0 CAP=60 MODE=mixed3 bun test src/dfs.test.ts
+  mixedthreeb:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -135,7 +135,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; CAP=100 MODE=mixed3 bun test src/dfs.test.ts
+          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; GRACE=60000 CAP=60 MODE=mixed3 bun test src/dfs.test.ts
   oldcontrol:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -167,68 +167,4 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; CAP=300 MODE=oldcontrol bun test src/dfs.test.ts
-  sim:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: |
-          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; bun test src/sim.test.ts
-  mut:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: |
-          cd apps/bff; python3 ../../tmprv/mut.py
+          cp tmprv/old-redis.ts.txt apps/bff/src/old-redis.ts; cp tmprv/dfs.test.ts.txt apps/bff/src/dfs.test.ts; cp tmprv/sim.test.ts.txt apps/bff/src/sim.test.ts; cd apps/bff; GRACE= CAP=200 MODE=oldcontrol bun test src/dfs.test.ts
