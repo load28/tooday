@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import {
   InMemoryProjectStore,
   InMemorySyncCounter,
@@ -440,14 +440,17 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(changes[0]).toMatchObject({ id: task.id, deleted: true, version: task.version + 1 });
     });
 
-    it('remove는 그사이 고친 태스크도 지우고, tombstone을 치운 뒤에는 TASK_NOT_FOUND다', async () => {
+    it('remove는 그사이 고친 태스크도 지우고, 다시 지워도 정리가 늦춰지지 않으며, 정리한 뒤에는 TASK_NOT_FOUND다 (T317)', async () => {
       const { tasks, pruner } = await setup();
       const task = await tasks.create(TASK_INPUT);
       await tasks.update({ userId: USER_A, id: task.id, patch: { title: '다른 기기가 고친 제목', date: '2026-07-05' } });
       await tasks.remove({ userId: USER_A, id: task.id }); // seq 3
       expect(await tasks.findById({ userId: USER_A, id: task.id })).toBeNull();
+      await Bun.sleep(5);
+      const afterFirstRemoval = new Date();
+      await tasks.remove({ userId: USER_A, id: task.id });
 
-      await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
+      expect(await pruner.pruneTombstones({ deletedBefore: afterFirstRemoval, limit: 100 })).toEqual({ tasks: 1, projects: 0 });
       await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
       expect(await tasks.syncCursor(USER_A)).toBe(3);
     });
@@ -647,6 +650,29 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
   });
 }
+
+it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무것도 바꾸지 않는다 (sql, T317)', async () => {
+  const db = await testDatabase();
+  await db
+    .insertInto('users')
+    .values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' })
+    .execute();
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+  const task = await tasks.create(TASK_INPUT); // seq 1
+  const first = await db.startTransaction().execute();
+  await sql`select pg_advisory_xact_lock(hashtext(${USER_A}))`.execute(first);
+  const late = tasks.remove({ userId: USER_A, id: task.id });
+  await waitForLockWaiters(db, 1);
+  await first.updateTable('tasks').set({ deleted_at: new Date(), sync_seq: 2, version: 2 }).where('id', '=', task.id).execute();
+  await first.updateTable('sync_counters').set({ seq: 2 }).where('user_id', '=', USER_A).execute();
+  await first.commit().execute();
+
+  await late;
+  expect(await tasks.syncCursor(USER_A)).toBe(2);
+  expect(await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 3 })).toEqual([
+    { ...task, version: 2, syncSeq: 2, deleted: true },
+  ]);
+});
 
 const RACED_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
 
