@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import {
   buildLogRecord,
   createRequestLogger,
+  errorFields,
   errorMessage,
   type Logger,
   renderPrettyLine,
@@ -150,6 +151,27 @@ describe('errorMessage — 문자열로 바꿀 수 없는 값에도 던지지 �
     ['message가 프로토타입 없는 객체인 Error', errorWithMessage(Object.create(null)), '[unprintable object]'],
   ])('%s', (_name, error, expected) => {
     expect(errorMessage(error)).toBe(expected);
+  });
+});
+
+describe('errorFields — code와 message만 싣는다 (T343)', () => {
+  it.each([
+    ['문자열 code', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }), { code: 'ECONNREFUSED', message: 'refused' }],
+    ['code 없음', new Error('x'), { message: 'x' }],
+    ['숫자 code(DOMException)', new DOMException('slow', 'TimeoutError'), { message: 'slow' }],
+    ['Error가 아닌 값의 code — 읽지 않는다', { code: 'X' }, { message: '[object Object]' }],
+    ['다른 속성 — 싣지 않는다', Object.assign(new Error('x'), { client: { password: 'p' } }), { message: 'x' }],
+    [
+      'code getter가 던지는 Error',
+      Object.defineProperty(new Error('x'), 'code', {
+        get() {
+          throw new Error('getter');
+        },
+      }),
+      { message: 'x' },
+    ],
+  ])('%s', (_name, error, expected) => {
+    expect(errorFields(error)).toStrictEqual(expected);
   });
 });
 

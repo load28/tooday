@@ -244,8 +244,8 @@ async function startServer(env: Record<string, string>) {
     stderr: 'inherit',
   });
   const started = Promise.withResolvers<number>();
+  let output = '';
   const readOutput = async () => {
-    let output = '';
     for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
       output += chunk;
       const [, port] = /"message":"server_started".*"port":(\d+)/.exec(output) ?? [];
@@ -256,6 +256,12 @@ async function startServer(env: Record<string, string>) {
   void readOutput();
   const port = await started.promise;
   return {
+    logs: (message: string) =>
+      output
+        .split('\n')
+        .slice(0, -1)
+        .filter((line) => line.includes(`"message":"${message}"`))
+        .map((line) => JSON.parse(line)),
     async ready() {
       const response = await fetch(`http://127.0.0.1:${port}/ready`);
       return { status: response.status, checks: (await response.json()).checks };
@@ -288,7 +294,7 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
     });
   }, 60_000);
 
-  it('DB가 답하지 않으면 겹친 점검까지 준비 안 됨이고, 새로 붙을 수 있으면 다음 점검에 준비됨이다', async () => {
+  it('DB가 답하지 않으면 겹친 점검까지 준비 안 됨이고, 새로 붙을 수 있으면 다음 점검에 준비됨이며, 바뀔 때만 까닭을 남긴다 (T343)', async () => {
     await testDatabase();
     const proxy = startFreezableProxy(pgAppTestUrl);
     const bff = await startServer({ DATABASE_URL: proxy.url });
@@ -298,7 +304,13 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
       expect(await Promise.all([bff.ready(), bff.ready(), bff.ready()])).toEqual([NOT_READY, NOT_READY, NOT_READY]);
       expect(await bff.ready()).toEqual(READY);
       proxy.stop();
-      expect(await bff.ready()).toEqual(NOT_READY);
+      const refusals = () => bff.logs('readiness_check_failed').filter(({ code }) => code === 'ECONNREFUSED');
+      const deadline = Date.now() + 5_000;
+      while (refusals().length === 0 && Date.now() < deadline) expect(await bff.ready()).toEqual(NOT_READY);
+      for (let again = 0; again < 3; again += 1) expect(await bff.ready()).toEqual(NOT_READY);
+
+      expect(refusals()).toEqual([expect.objectContaining({ level: 'warn', check: 'database' })]);
+      expect(bff.logs('readiness_check_recovered')).toEqual([expect.objectContaining({ level: 'info', check: 'database' })]);
     } finally {
       await bff.stop('SIGKILL');
     }

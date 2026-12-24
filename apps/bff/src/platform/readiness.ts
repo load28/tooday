@@ -1,3 +1,5 @@
+import { errorFields, type Logger } from '#bff/platform/logging';
+
 /**
  * 준비 상태(T056) — 쿠버네티스 readinessProbe와 로드밸런서 헬스체크가 보는 `/ready`의 판단.
  *
@@ -27,8 +29,31 @@ export interface Readiness {
 
 export const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
 
-export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_READINESS_TIMEOUT_MS): Readiness {
+function createOutageLog(logger: Logger, check: string) {
+  let outage: { startedAt: number; loggedReasons: Set<string> } | null = null;
+  return {
+    failed(error: unknown): void {
+      outage ??= { startedAt: performance.now(), loggedReasons: new Set() };
+      const failure = errorFields(error);
+      const reason = failure.code ?? failure.message;
+      if (outage.loggedReasons.has(reason)) return;
+      outage.loggedReasons.add(reason);
+      logger.warn('readiness_check_failed', { check, ...failure });
+    },
+    passed(): void {
+      if (!outage) return;
+      logger.info('readiness_check_recovered', { check, failedForMs: Math.round(performance.now() - outage.startedAt) });
+      outage = null;
+    },
+  };
+}
+
+export function createReadiness(
+  checks: ReadinessCheck[],
+  { logger, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS }: { logger: Logger; timeoutMs?: number },
+): Readiness {
   let draining = false;
+  const watched = checks.map((item) => ({ item, outageLog: createOutageLog(logger, item.name) }));
   return {
     markDraining() {
       draining = true;
@@ -39,7 +64,7 @@ export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_RE
     async check() {
       if (draining) return { ready: false, draining, checks: {} };
       const results = await Promise.all(
-        checks.map(async (item) => {
+        watched.map(async ({ item, outageLog }) => {
           const signal = AbortSignal.timeout(timeoutMs);
           try {
             await Promise.race([
@@ -48,8 +73,10 @@ export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_RE
                 signal.addEventListener('abort', () => reject(signal.reason), { once: true });
               }),
             ]);
+            outageLog.passed();
             return [item, 'ok'] as const;
-          } catch {
+          } catch (error) {
+            if (!draining) outageLog.failed(error);
             return [item, 'fail'] as const;
           }
         }),

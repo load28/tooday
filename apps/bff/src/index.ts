@@ -131,15 +131,18 @@ const readinessDb = createPostgresReadinessDatabase({
   answerWithinMs: DEFAULT_READINESS_TIMEOUT_MS,
   logger,
 });
-const readiness = createReadiness([
-  {
-    name: 'database',
-    required: true,
-    run: async () => {
-      await sql`select 1`.execute(readinessDb);
+const readiness = createReadiness(
+  [
+    {
+      name: 'database',
+      required: true,
+      run: async () => {
+        await sql`select 1`.execute(readinessDb);
+      },
     },
-  },
-]);
+  ],
+  { logger },
+);
 
 const app = createApp({
   config,

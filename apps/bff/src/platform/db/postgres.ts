@@ -8,7 +8,7 @@ import {
 import { READINESS_CONNECTIONS } from '#bff/platform/db/app-login-accounts';
 import { leasingPool } from '#bff/platform/db/pool-lease';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import type { Logger } from '#bff/platform/logging';
+import { errorFields, type Logger } from '#bff/platform/logging';
 import { createUserTurns, type UserTurns } from '#bff/platform/user-turns';
 
 /** 풀 설정에 싣는 타임아웃 — 응답 상한은 풀 설정이 아니라 연결을 빌려 주는 쪽(`leasingPool`)이 건다. */
@@ -112,14 +112,6 @@ export function createPostgresReadinessDatabase({
 }
 
 /**
- * 로그에 싣는 오류 필드 — code(서버 오류면 SQLSTATE, 소켓 오류면 Node 오류 코드)와 message만.
- * 오류 객체를 통째로 싣지 않는다: 풀은 오류에 클라이언트를 붙이고(`err.client`), 그 안에 연결 설정(비밀번호)이 있다.
- */
-function connectionErrorFields(error: Error & { code?: unknown }): Record<string, string> {
-  return typeof error.code === 'string' ? { code: error.code, message: error.message } : { message: error.message };
-}
-
-/**
  * T180: 서버가 연결을 끊으면(장애 조치·재부팅·`pg_terminate_backend`) 클라이언트가 'error'를 낸다. 듣는 쪽이 없으면
  * 처리되지 않은 오류로 프로세스가 끝난다. 풀은 놀고 있는 연결에만 자기 리스너를 달고, 빌려 주는 동안은 떼어 둔다.
  * 그래서 놀 때는 풀의 'error'를, 빌려 간 동안은 그 클라이언트의 'error'를 듣는다 — 한 사건이 두 번 찍히지 않게 나눈다.
@@ -131,7 +123,7 @@ function databaseFromPool(
   { logger, responseTimeoutMs }: { logger: Logger; responseTimeoutMs: number | null },
 ): Kysely<DatabaseSchema> {
   const pool = new pg.Pool(config);
-  const report = (error: Error) => logger.warn('database_connection_error', connectionErrorFields(error));
+  const report = (error: Error) => logger.warn('database_connection_error', errorFields(error));
   pool.on('error', report);
   pool.on('acquire', (client) => client.on('error', report));
   pool.on('release', (_error, client) => client.removeListener('error', report));
