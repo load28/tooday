@@ -9,6 +9,7 @@ import {
   type ProjectRow,
 } from '#bff/modules/task/adapters/memory/database';
 import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
+import type { UserQuotas } from '#bff/platform/config/limits';
 
 function toProject({ id, name, color }: ProjectRow): Project {
   return { id, name, color };
@@ -42,7 +43,7 @@ export class InMemoryProjectReader {
 export class InMemoryProjectStore extends InMemoryProjectReader implements ProjectStore {
   constructor(
     db: InMemoryTaskDatabase,
-    private readonly quota: number,
+    private readonly quotas: Pick<UserQuotas, 'projectsPerUser'>,
   ) {
     super(db);
   }
@@ -52,7 +53,7 @@ export class InMemoryProjectStore extends InMemoryProjectReader implements Proje
       table: 'projects',
       userId,
       id,
-      quota: this.quota,
+      quota: this.quotas.projectsPerUser,
       toRow: (columns) => ({ ...columns, name, color }),
     });
     return { project: toProject(row), syncSeq: row.syncSeq };

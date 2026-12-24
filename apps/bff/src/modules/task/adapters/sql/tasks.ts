@@ -13,6 +13,7 @@ import type {
   TaskStore,
   UpdateTaskInput,
 } from '#bff/modules/task/ports';
+import type { UserQuotas } from '#bff/platform/config/limits';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
 import { withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
@@ -161,10 +162,9 @@ export class SqlTaskReader {
 }
 
 export class SqlTaskStore extends SqlTaskReader implements TaskStore {
-  /** quota — 사용자당 삭제되지 않은 태스크 상한(T051 C) */
   constructor(
     protected override readonly db: RequestDatabase,
-    private readonly quota: number,
+    private readonly quotas: Pick<UserQuotas, 'tasksPerUser'>,
   ) {
     super(db);
   }
@@ -174,7 +174,7 @@ export class SqlTaskStore extends SqlTaskReader implements TaskStore {
       table: 'tasks',
       userId,
       id,
-      quota: this.quota,
+      quota: this.quotas.tasksPerUser,
       find: (trx, clientId) =>
         trx
           .selectFrom('tasks')

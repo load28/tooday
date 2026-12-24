@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
 import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
 import { createRow } from '#bff/modules/task/adapters/sql/create-row';
 import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
+import type { UserQuotas } from '#bff/platform/config/limits';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
@@ -53,10 +54,9 @@ export class SqlProjectReader {
 }
 
 export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
-  /** quota — 사용자당 삭제되지 않은 프로젝트 상한(T051 C) */
   constructor(
     protected override readonly db: RequestDatabase,
-    private readonly quota: number,
+    private readonly quotas: Pick<UserQuotas, 'projectsPerUser'>,
   ) {
     super(db);
   }
@@ -66,7 +66,7 @@ export class SqlProjectStore extends SqlProjectReader implements ProjectStore {
       table: 'projects',
       userId,
       id,
-      quota: this.quota,
+      quota: this.quotas.projectsPerUser,
       find: (trx, clientId) =>
         trx
           .selectFrom('projects')

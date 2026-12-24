@@ -15,8 +15,8 @@ function setup() {
   const db = new InMemoryTaskDatabase();
   return {
     db,
-    tasks: new InMemoryTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser),
-    projects: new InMemoryProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser),
+    tasks: new InMemoryTaskStore(db, DEFAULT_USER_QUOTAS),
+    projects: new InMemoryProjectStore(db, DEFAULT_USER_QUOTAS),
     pruner: new InMemoryTombstonePruner(db),
   };
 }

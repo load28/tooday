@@ -9,7 +9,7 @@ import { ownerDatabase, testDatabase, waitForLockWaiters } from '#bff/platform/d
 it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무것도 바꾸지 않는다 (sql, T317)', async () => {
   const db = await testDatabase();
   await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
   const task = await tasks.create(TASK_INPUT); // seq 1
   const first = await db.startTransaction().execute();
   await sql`select pg_advisory_xact_lock(hashtext(${USER_A}))`.execute(first);
@@ -32,7 +32,7 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () 
   it('listOverdue는 limit개 목록과 limit 무관 전체 개수를 한 쿼리로 읽는다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
     await tasks.create({ ...TASK_INPUT, date: '2026-07-01' });
     await tasks.create({ ...TASK_INPUT, date: '2026-07-02' });
     const queries: string[] = [];
@@ -102,9 +102,9 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
   async function withMostlyDeletedTasks(): Promise<RequestDatabase> {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
     const { project } = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
-    await new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser).create({ ...TASK_INPUT, projectId: project.id });
+    await new SqlTaskStore(db, DEFAULT_USER_QUOTAS).create({ ...TASK_INPUT, projectId: project.id });
     await sql`
       insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, deleted_at)
       select gen_random_uuid(), user_id, project_id, title, date, start_at, duration_min, status, position, now()
@@ -122,9 +122,7 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
 
   it('업무를 만들 때 먼저 하는 상한 확인', async () => {
     const db = await withMostlyDeletedTasks();
-    const selects = await selectsSentBy(db, (recording) =>
-      new SqlTaskStore(recording, DEFAULT_USER_QUOTAS.tasksPerUser).create(TASK_INPUT),
-    );
+    const selects = await selectsSentBy(db, (recording) => new SqlTaskStore(recording, DEFAULT_USER_QUOTAS).create(TASK_INPUT));
 
     expect(await indexPlans(db, selects.slice(0, 1))).toEqual([COUNT_INDEX_ONLY]);
   });

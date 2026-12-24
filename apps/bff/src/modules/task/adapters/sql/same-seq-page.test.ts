@@ -8,7 +8,7 @@ describe('델타 페이지 — 한 쓰기가 여러 행에 같은 seq를 찍은 
   it('같은 seq의 행들은 한 페이지에 함께 오고 limit은 seq 수로 센다', async () => {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
-    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
     const taskSync = new SqlTaskSyncReader(db);
     const a = await tasks.create(TASK_INPUT); // seq 1
     const b = await tasks.create(TASK_INPUT); // seq 2 → 1

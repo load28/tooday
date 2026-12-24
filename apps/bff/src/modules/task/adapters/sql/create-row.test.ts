@@ -33,7 +33,7 @@ const RACED_CREATES = [
         })
         .execute(),
     create: (db: RequestDatabase, name: string) =>
-      new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
+      new SqlTaskStore(db, DEFAULT_USER_QUOTAS).create({ ...TASK_INPUT, userId: USER_B, id: RACED_ID, title: name }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('tasks').select(['user_id as userId', 'title as name']).execute(),
   },
   {
@@ -45,7 +45,7 @@ const RACED_CREATES = [
         .values({ id: RACED_ID, user_id: USER_A, name: '먼저', color: 'blue', position: 'a0', sync_seq: 1 })
         .execute(),
     create: (db: RequestDatabase, name: string) =>
-      new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
+      new SqlProjectStore(db, DEFAULT_USER_QUOTAS).create({ userId: USER_B, id: RACED_ID, name, color: 'blue' }),
     rows: (db: Kysely<DatabaseSchema>) => db.selectFrom('projects').select(['user_id as userId', 'name']).execute(),
   },
 ];
@@ -104,8 +104,8 @@ describe('새 행의 자리(position) (sql)', () => {
         .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
         .execute();
     }
-    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
     const create = {
       tasks: (userId: string) => tasks.create({ ...TASK_INPUT, userId }),
       projects: (userId: string) => projects.create({ userId, name: '계획', color: 'blue' }),
@@ -143,7 +143,7 @@ describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
         { id: USER_B, email: 'b@tooday.app', name: 'b', password_hash: 'x' },
       ])
       .execute();
-    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
     const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
     await projects.create(input);
     await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', input.id).execute();

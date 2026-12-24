@@ -26,8 +26,8 @@ let token: string;
 
 beforeEach(async () => {
   db = await testDatabase();
-  tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
-  projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+  tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS);
+  projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS);
   refreshTokens = new SqlRefreshTokenStore({ db, idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 });
   await db
     .insertInto('users')
