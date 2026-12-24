@@ -18,7 +18,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile && bunx biome check scripts/lint-deps.test.ts && node_modules/.bin/tsc --noEmit -p scripts && bun test ./scripts/lint-deps.test.ts
       - run: python3 tmprev/mut.py 0/5
   mut1:
     runs-on: ubuntu-latest
@@ -30,7 +30,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile && bunx biome check scripts/lint-deps.test.ts && node_modules/.bin/tsc --noEmit -p scripts && bun test ./scripts/lint-deps.test.ts
       - run: python3 tmprev/mut.py 1/5
   mut2:
     runs-on: ubuntu-latest
@@ -42,7 +42,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile && bunx biome check scripts/lint-deps.test.ts && node_modules/.bin/tsc --noEmit -p scripts && bun test ./scripts/lint-deps.test.ts
       - run: python3 tmprev/mut.py 2/5
   mut3:
     runs-on: ubuntu-latest
@@ -54,7 +54,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile && bunx biome check scripts/lint-deps.test.ts && node_modules/.bin/tsc --noEmit -p scripts && bun test ./scripts/lint-deps.test.ts
       - run: python3 tmprev/mut.py 3/5
   mut4:
     runs-on: ubuntu-latest
@@ -66,29 +66,5 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile && bunx biome check scripts/lint-deps.test.ts && node_modules/.bin/tsc --noEmit -p scripts && bun test ./scripts/lint-deps.test.ts
       - run: python3 tmprev/mut.py 4/5
-  exit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmprev/exit.sh
-  flake:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmprev/flake.sh
