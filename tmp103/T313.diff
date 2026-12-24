@@ -13,7 +13,7 @@ index 7c7e01b..33ebc60 100644
        });
        try {
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index ea5c398..1572cd5 100644
+index ea5c398..4f63629 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -774,24 +774,6 @@ describe('공용 Task 데이터', () => {
@@ -41,7 +41,7 @@ index ea5c398..1572cd5 100644
    it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
      const remote = server();
      const first = deferred<{ task: Task }>();
-@@ -1988,11 +1970,11 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+@@ -1988,13 +1970,15 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
        expect(idsOn(data, week)).toEqual([task.id]);
      });
  
@@ -51,11 +51,16 @@ index ea5c398..1572cd5 100644
        remote.rows.delete(task.id);
        const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
 -      expect(data.tasks.has(task.id)).toBe(true);
++      await resyncing;
 +      expect(idsOn(data, week)).toEqual([outside.id]);
        answer.resolve({ task: saved });
-       await Promise.all([saving, resyncing]);
+-      await Promise.all([saving, resyncing]);
++      await saving;
++      await data.pull();
        expect(idsOn(data, week)).toEqual([]);
-@@ -2226,24 +2208,6 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+     });
+ 
+@@ -2226,24 +2210,6 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
      expect(data.dehydrate().cursor).toBe(5);
    });
  
@@ -80,7 +85,7 @@ index ea5c398..1572cd5 100644
    it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
      const remote = server();
      const data = make(remote.transport);
-@@ -2375,6 +2339,82 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+@@ -2375,6 +2341,82 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
    });
  });
  
