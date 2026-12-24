@@ -172,6 +172,21 @@ describe.each([
     expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
   });
 
+  test('브라우저가 되살린 문서는 가려진 채 새 문서로 바뀐다', async () => {
+    await openAndRead('/login', '가입하기');
+    const openedAt = await page.evaluate('performance.timeOrigin');
+    await page.evaluate("addEventListener('pageshow', () => { sessionStorage.shownOnReturn = document.body.innerText; })");
+    await page.open('about:blank');
+    await page.back();
+    await waitFor(async () => {
+      const { path, text } = await page.read();
+      if (path !== '/login' || !text.includes('가입하기')) throw new Error(`로그인 화면이 아직 보이지 않는다: ${path} ${text}`);
+      if ((await page.evaluate('performance.timeOrigin')) === openedAt) throw new Error('새 문서로 바뀌지 않았다');
+    });
+    expect(await page.evaluate('sessionStorage.shownOnReturn')).toBe('');
+    expect(await page.read()).toMatchObject({ errors: [] });
+  }, 30_000);
+
   describe('로그인한 사람은', () => {
     const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID() };
 
