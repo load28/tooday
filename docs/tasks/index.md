@@ -354,3 +354,4 @@
 | T333 | [한 번 들은 버전보다 옛 답은 업무를 되살리지 않는다](T333-older-answers-do-not-revive.md) | 높음 | ✅ 완료 |
 | T334 | [세션을 확인하지 못한 SSE는 갱신을 부르지 않고 잠시 뒤 다시 붙는다](T334-sse-reconnects-when-unverifiable.md) | 중간 | ✅ 완료 |
 | T335 | [준비 점검은 요청과 다른 연결로 DB를 본다](T335-readiness-own-connection.md) | 높음 | ✅ 완료 |
+| T336 | [업무 캐시의 테스트를 제품 코드가 나뉜 모양대로 나눈다](T336-split-task-cache-tests.md) | 중간 | ✅ 완료 |
