@@ -370,3 +370,4 @@
 | T347 | [BFF Pod가 내려갈 때 SSE를 나눠 닫는다](T347-spread-sse-closes-on-shutdown.md) | 중간 | ✅ 완료 |
 | T348 | [세션을 끝내는 순서와 무효화 시각 캐시의 만료를 테스트로 지킨다](T348-session-end-order-tests.md) | 중간 | ✅ 완료 |
 | T349 | [앱 전체를 부르는 테스트를 기능별 파일로 나눈다](T349-split-app-tests-by-feature.md) | 중간 | ✅ 완료 |
+| T350 | [세션을 모두 끝내는 요청은 폐기를 다시 하고, 실패해도 SSE를 닫는다](T350-retry-ending-all-sessions.md) | 중간 | ✅ 완료 |

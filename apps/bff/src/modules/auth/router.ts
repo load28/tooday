@@ -41,6 +41,11 @@ export interface AuthRouterDeps {
   retryWindow: RetryWindow;
 }
 
+interface SessionOwner {
+  userId: string;
+  sseConnections: SseConnectionRegistry;
+}
+
 type SessionResponder = Pick<TrpcContext, 'isNativeClient' | 'setAuthCookies' | 'securityEvent'>;
 
 function nullIfEmailTaken(error: unknown): null {
@@ -85,13 +90,22 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
     return verified;
   };
 
-  const endAllSessions = async (
-    ctx: { userId: string; requestId: string | null; sseConnections: SseConnectionRegistry },
-    event: SessionCutoffEvent,
-  ): Promise<void> => {
-    await endUserSessions({ users, refreshTokens, userId: ctx.userId, event, requestId: ctx.requestId });
-    ctx.sseConnections.closeAllForUser(ctx.userId);
+  const revokeSessions = async ({ userId, sseConnections }: SessionOwner): Promise<void> => {
+    try {
+      await retryIdempotent(() => refreshTokens.revokeAllForUser(userId), retryWindow);
+    } finally {
+      sseConnections.closeAllForUser(userId);
+    }
   };
+
+  const endAllSessions = async (ctx: SessionOwner & { requestId: string | null }, event: SessionCutoffEvent): Promise<void> =>
+    endUserSessions({
+      users,
+      revokeSessions: () => revokeSessions(ctx),
+      userId: ctx.userId,
+      event,
+      requestId: ctx.requestId,
+    });
 
   return router({
     // 세션 프로브 — 게이트(회원가입/로그인 포함)가 매 진입마다 부른다. 무효 자격증명
@@ -190,8 +204,7 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         // 절삭한 시각을 비밀번호와 함께 저장한 뒤 새 토큰을 발급한다 — 같은 초의 새 쌍은 iat >= cutoff 이라 유효
         const replaced = await users.replacePassword({ verified, newPassword: input.newPassword, requestId: ctx.requestId });
         if (!replaced) throw new DomainError(DOMAIN_ERROR_CODES.INVALID_PASSWORD);
-        await refreshTokens.revokeAllForUser(ctx.userId);
-        ctx.sseConnections.closeAllForUser(ctx.userId);
+        await revokeSessions(ctx);
         ctx.securityEvent('auth_password_changed', { userId: ctx.userId });
         const session = await issueVerifiedSession({ users, refreshTokens, verified: replaced.verified });
         if (!session) {
