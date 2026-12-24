@@ -244,6 +244,13 @@ export function createTaskServerCache(
     projectsArrived();
   }
 
+  function noteConfirmed(action: Action, task: Task) {
+    aggregates.reportTask(task);
+    if (action.resyncs === resyncs) return;
+    overtaken.add(action);
+    feed.pullOrRetry();
+  }
+
   function prune() {
     if (acting.size > 0) return;
     // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
@@ -388,13 +395,14 @@ export function createTaskServerCache(
     },
     confirmTask(action, task) {
       const applied = taskRows.apply([byVersion(task)]);
-      aggregates.reportTask(task);
-      if (action.resyncs !== resyncs) {
-        overtaken.add(action);
-        feed.pullOrRetry();
-      }
+      noteConfirmed(action, task);
       return applied;
     },
+    confirmSave(action, task) {
+      taskRows.applyWithSave([byVersion(task)]);
+      noteConfirmed(action, task);
+    },
+    showSaved: taskRows.showHeld,
     async confirmRemoval(id) {
       await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
       aggregates.reportTask({ id, version: Number.POSITIVE_INFINITY });
