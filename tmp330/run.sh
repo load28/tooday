@@ -17,6 +17,7 @@ dist) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db/dist; gre
 seeds) [ $2 = main ] && old; [ $3 = a ] && L=2001345,4000451,5000846,5001534,6000405,6000922,7001198,2000758,3000305,14000201,14001070 || L=4001306,5001503,1107,2000864,5001148,5001889,6000977; cp tmp330/rand.test.ts $T/tmp330.test.ts; (cd apps/web; TAIL=400000 SEEDS=$L OUT=/tmp/o timeout 300 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l 2>&1); cut -c1-420 /tmp/o; grep -E 'Tests ' /tmp/l ;;
 nosecond) S=1; for a in new main; do git checkout -q HEAD -- $T; [ $a = main ] && old; cp tmp330/inter.test.ts $T/tmp330.test.ts; rm -f /tmp/$a.t /tmp/one.t; for e in all one; do rm -f /tmp/$e.list; done
  (cd apps/web; LIST=/tmp/$a.full THIN= ONLYEV='t1 옮김' OUT=/tmp/w1 timeout 500 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l1 2>&1); head -1 /tmp/w1; [ $a = main ] && (cd apps/web; NOSECOND=1 LIST=/tmp/main.one OUT=/tmp/w2 timeout 300 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l2 2>&1) && head -1 /tmp/w2; done; python3 tmp330/cmp2.py ;;
+oneback) for a in new main; do [ $a = main ] && old; cp tmp330/inter.test.ts $T/tmp330.test.ts; (cd apps/web; ARM=$a ONE=19650,19818,20106,20266 OUT=/tmp/w timeout 100 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l 2>&1); done; cat /tmp/w ;;
 mutmain) old; git show FETCH_HEAD:$T/server-cache.test.ts > $T/server-cache.test.ts; git show FETCH_HEAD:$T/synced-rows.test.ts > $T/synced-rows.test.ts; python3 tmp330/mutants.py 0/1 main ;;
 esac
 exit 0

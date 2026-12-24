@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  jseeds_new_a:
+  joneback:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -17,34 +17,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds new a
-  jseeds_main_a:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds main a
-  jseeds_main_b:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds main b
-  jnosecond:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh nosecond
+      - run: bash tmp330/run.sh oneback

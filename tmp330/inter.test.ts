@@ -18,6 +18,7 @@ type End = '성공' | '실패' | '저장됐지만 답을 잃음';
 const strip = ({ syncSeq: _s, deleted: _d, ...t }: TaskChange): Task => t;
 const text = (t: Task) => `${t.id}|${t.title}|${t.date}|${t.projectId}|${t.status}|${t.version}`;
 const defer = <T,>() => Promise.withResolvers<T>();
+const lastT1 = new Map<string, string>();
 const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
 export interface Case { order: Token[]; event: Ev; second: 't1' | 't2'; end1: End; end2: End }
@@ -87,6 +88,8 @@ async function run({ order, event, second, end1, end2 }: Case) {
       top.set(id, Math.max(top.get(id) ?? 0, t.version));
     }
     for (const [id] of before) if (!now.has(id) && (rows.get(id)?.deleted ?? true)) goneAt.set(id, clock);
+    if (process.env.ONE && where === '열린 답') out(`${process.env.ARM} ${k} ${emission ? '알림' : '화면'} ${now.has('t1') ? text(now.get('t1') as Task) : 't1 없음'}`);
+    if (process.env.ONE && where !== '열린 답') lastT1.set(k, now.has('t1') ? text(now.get('t1') as Task) : 't1 없음');
     shownBefore.set(k, new Map([...now].map(([id, t]) => [id, { v: t.version, at: clock }])));
   };
   const show = (s: typeof week | typeof board) => { const sub = data.taskView(s).subscribeChanges(() => look(s, true)); open.set(nameOf(s), () => sub.unsubscribe()); look(s, false); };
@@ -154,6 +157,8 @@ it('섞은 순서', async () => {
   const total: Record<string, number> = { n: 0 }; const ex: string[] = []; const per = new Map<string, number>(); let i = 0; const from = performance.now();
   for (const event of EVENTS) for (const order of orders()) { if (process.env.ONLYEV && event !== process.env.ONLYEV) { i += 12; continue; } for (const second of ['t1', 't2'] as const) for (const end1 of ['성공', '실패', '저장됐지만 답을 잃음'] as const) for (const end2 of ['성공', '실패'] as const) {
     if (process.env.NOSAVE && (second !== 't1' || end1 !== '실패' || end2 !== '실패' || order.slice(-3).join() !== '둘째,둘째 답,첫 답')) { i++; continue; }
+    if (process.env.ONE && !process.env.ONE.split(',').includes(String(i))) { i++; continue; }
+    if (process.env.ONE) out(`${process.env.ARM} #${i} ${order.join('>')}`);
     if (process.env.NOSECOND && (event !== 't1 옮김' || second !== 't1' || end2 !== '실패' || order.slice(-2).join() !== '둘째,둘째 답')) { i++; continue; }
     if (i++ % n !== k) continue; if (process.env.THIN && (i * 7919) % Number(process.env.THIN) >= n) continue;
     const r = await run({ order, event, second, end1, end2 }); total.n = (total.n ?? 0) + 1;
