@@ -242,7 +242,7 @@ index dd8151d..aea71d3 100644
  
  const t = getDictionary('ko');
 diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
-index 4e7f914..6cba1dd 100644
+index 4e7f914..88b2726 100644
 --- a/apps/web/src/features/tasks/task-detail-screen.tsx
 +++ b/apps/web/src/features/tasks/task-detail-screen.tsx
 @@ -28,22 +28,50 @@ type TaskDetailScreenProps = {
@@ -268,7 +268,7 @@ index 4e7f914..6cba1dd 100644
 +  const onDelete = () => {
 +    const { pathname } = router.buildLocation({ to: '/tasks/$taskId', params: { taskId } });
 +    const goToTodayUnlessLeft = () => {
-+      if (router.state.location.pathname === pathname) void navigate({ to: '/today' });
++      if (router.state.location.pathname === pathname) void navigate({ to: '/today', replace: true });
 +    };
 +    setDeleting(task);
 +    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });

@@ -127,8 +127,36 @@ afterEach(async () => {
 const out = (l: string) => appendFileSync(process.env.OUT ?? '/tmp/o', `## ${l}\n`);
 const project_ = `/projects/${PROJECT.id}`;
 const name = (p: string) => (p === '/today' ? '오늘' : p === project_ ? '돌아간 프로젝트' : p.startsWith('/tasks/new') ? '새 업무' : '상세');
+describe('떠난 뒤의 이동', () => {
+  it('뒤로 가기를 누르고, 여는 사이에 지우기를 누름', async () => {
+    const { answers, answerDelete, router, hold, path } = await openAt([project_, `/tasks/${TASK.id}`], findDeleteButton);
+    const openProject = hold('project');
+    act(() => router.history.back()); await settle();
+    await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete(); const mid = name(path()); openProject(); await act(() => new Promise((r) => setTimeout(r, 200)));
+    out(`뒤로 간 뒤 여는 사이에 지우기: 답 뒤 ${mid}, 끝 ${name(path())}`);
+  });
+  it('뒤로 갔다 앞으로 돌아온 뒤 답', async () => {
+    const { answers, answerDelete, router, hold, path } = await openAt([project_, `/tasks/${TASK.id}`], findDeleteButton);
+    const openProject = hold('project');
+    await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => router.history.back()); await settle(); act(() => router.history.forward()); await settle();
+    await answerDelete(); openProject(); await act(() => new Promise((r) => setTimeout(r, 200)));
+    out(`뒤로 갔다 바로 돌아온 뒤 답: 끝 ${name(path())}`);
+  });
+  for (const opened of [true, false]) it(`새 업무 ${opened}`, async () => {
+    const field = () => screen.findByPlaceholderText(t.taskNew.titlePlaceholder);
+    const { creates, router, hold, path } = await openAt([project_, '/tasks/new'], field);
+    const openProject = opened ? () => {} : hold('project');
+    fireEvent.change(await field(), { target: { value: '우유' } }); fireEvent.click(await screen.findByRole('button', { name: t.taskNew.create }));
+    await waitFor(() => expect(creates).toHaveLength(1));
+    act(() => router.history.back()); if (opened) expect(await screen.findByText(OTHER.title)).toBeTruthy(); await settle(); const before = name(path());
+    await act(async () => creates[0]?.resolve()); await settle(); openProject(); await act(() => new Promise((r) => setTimeout(r, 300)));
+    out(`새 업무를 만들고 뒤로 간 화면이 ${opened ? '다 열린 뒤' : '열리는 사이'} 답: 답 전 ${before}, 끝 ${name(path())}`);
+  });
+});
 describe('막 열린 상세', () => {
-  for (const from of ['프로젝트에서', '다른 업무에서']) for (let n = 0; n < 5; n++) it(`${from} ${n}`, async () => {
+  for (const from of ['프로젝트에서', '다른 업무에서']) for (let n = 0; n < 2; n++) it(`${from} ${n}`, async () => {
     const start = from === '프로젝트에서' ? project_ : `/tasks/${OTHER.id}`;
     const ready = () => (from === '프로젝트에서' ? screen.findByText(OTHER.title) : screen.findByDisplayValue(OTHER.title));
     const { answers, answerDelete, router, path } = await openAt([start, start], ready);
@@ -144,3 +172,14 @@ describe('막 열린 상세', () => {
     out(`${from}, 뜨자마자 지우기: ${pressed}, 끝 ${name(path())}, 버튼 ${document.querySelector('[data-loading]') ? '계속 돎' : '없음'}`);
   });
 });
+describe('주소가 /로 끝남', () => { it('앱 안에서 /로 끝나는 상세', async () => {
+  const { answers, answerDelete, router, path } = await openAt([project_, project_], () => screen.findByText(OTHER.title));
+  await act(async () => { router.history.push(`/tasks/${TASK.id}/`); }); await findDeleteButton(); await settle(); const at = path();
+  await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1)); await answerDelete(); await act(() => new Promise((r) => setTimeout(r, 300)));
+  out(`/로 끝나는 주소(${at.endsWith('/')}): 끝 ${name(path())} ${document.querySelector('[data-loading]') ? '계속 돎' : ''}`);
+}); it('다른 업무의 상세를 여는 사이 답', async () => {
+  const { answers, answerDelete, router, hold, path } = await openAt([project_, `/tasks/${TASK.id}`], findDeleteButton);
+  const open = hold('task'); await pressDelete(); await waitFor(() => expect(answers).toHaveLength(1));
+  act(() => void router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } })); await settle(); await answerDelete(); open(); await act(() => new Promise((r) => setTimeout(r, 300)));
+  out(`다른 업무를 여는 사이 답: 끝 ${path() === `/tasks/${OTHER.id}` ? '그 업무' : name(path())}`);
+}); });
