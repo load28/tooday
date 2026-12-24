@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -uo pipefail
+R=/home/runner/work/tooday/tooday
+sum() { grep -E 'Tests |Test Files|FAIL|AssertionError' | sed -E 's/\x1b\[[0-9;]*m//g' | sort | uniq -c | head -${1:-30}; }
+case $1 in
+rec)
+  git fetch -q --depth=1 origin c75855db7a92316d2edcbb32cbc803d132b2cc34
+  rm apps/web/vitest.setup.ts; git checkout -q c75855db7a92316d2edcbb32cbc803d132b2cc34 -- apps/web
+  cp tmp340/rec.setup.ts tmp340/vitest.extra.ts apps/web/; cd apps/web
+  for v in real 0 0.9999 0.0003 0.00034 0.00003 0.000034; do
+    echo "## == RV=$v"; rm -f /tmp/rec
+    if [ $v = real ]; then unset RV; else export RV=$v; fi
+    REC=/tmp/rec EXTRA=$R/apps/web/rec.setup.ts NO_COLOR=1 bunx --no-install vitest run --config vitest.extra.ts 2>&1 | sum
+    python3 $R/tmp340/count.py /tmp/rec $([ $v = real ] && echo list)
+  done ;;
+new)
+  (cd apps/web; NO_COLOR=1 bunx --no-install vitest run 2>&1 | sum
+  cp $R/tmp340/check.setup.ts $R/tmp340/vitest.extra.ts .; REC=/tmp/chk EXTRA=$R/apps/web/check.setup.ts NO_COLOR=1 bunx --no-install vitest run --config vitest.extra.ts 2>&1 | sum; python3 $R/tmp340/count.py /tmp/chk; rm check.setup.ts vitest.extra.ts
+  cp $R/tmp340/restore.test.ts src/app/tmp340.test.ts; NO_COLOR=1 bunx --no-install vitest run src/app/tmp340.test.ts 2>&1 | tail -30; rm src/app/tmp340.test.ts)
+  bun run typecheck 2>&1 | grep -E "error|Tasks:"
+  bunx --no-install biome check apps packages scripts turbo.json 2>&1 | tail -20
+  bun run lint:deps 2>&1 | grep -E "✘|error|✔"
+  bunx --no-install turbo run test typecheck --filter=@tooday/web --dry=json > /tmp/dry.json
+  python3 - <<'P'
+import json
+for t in json.load(open('/tmp/dry.json'))['tasks']: print('##',t['taskId'],[f for f in t['inputs'] if not f.startswith('src/')])
+P
+  ;;
+build)
+  cd apps/web; export NODE_ENV=production
+  bun run build 2>&1 | tail -2; mv .output /tmp/with
+  bun run build 2>&1 | tail -2; mv .output /tmp/with2
+  printf "Math.random = () => 0.5;\nObject.assign(globalThis, { marker: 'T340SETUPMARK' });\n" > vitest.setup.ts
+  bun run build 2>&1 | tail -2; mv .output /tmp/mark
+  grep -rl T340SETUPMARK /tmp/mark | wc -l | sed 's/^/## files with marker /'
+  grep -rlE 'Math\.random *=[^=]' /tmp/with | wc -l | sed 's/^/## files assigning Math.random /'
+  git show c75855db7a92316d2edcbb32cbc803d132b2cc34:apps/web/vite.config.ts > vite.config.ts 2>/dev/null || { git fetch -q --depth=1 origin c75855db7a92316d2edcbb32cbc803d132b2cc34; git show c75855db7a92316d2edcbb32cbc803d132b2cc34:apps/web/vite.config.ts > vite.config.ts; }
+  rm vitest.setup.ts; bun run build 2>&1 | tail -2; mv .output /tmp/main
+  find /tmp/with -type f | wc -l
+  echo "## same tree twice"; diff -rq /tmp/with /tmp/with2 | head
+  echo "## with vs main"; diff -rq /tmp/with /tmp/main | head ;;
+mut) timeout 800 python3 tmp340/mut.py $2 $3 ;;
+esac
+exit 0
