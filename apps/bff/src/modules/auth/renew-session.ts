@@ -5,6 +5,7 @@ export interface RenewSessionDeps extends RotateOptions {
   users: Pick<UserStore, 'getSessionCutoff'>;
   refreshTokens: Pick<RefreshTokenStore, 'findRenewableUserId' | 'rotate' | 'revoke'>;
   presented: string;
+  refreshKey: string;
 }
 
 export async function renewSession({

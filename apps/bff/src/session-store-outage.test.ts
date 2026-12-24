@@ -52,6 +52,14 @@ async function open(overrides: Partial<BffConfig> = {}) {
   };
 }
 
+const fromBrowser = (cookies: Record<string, string>) => ({
+  [CLIENT_KIND_HEADER]: 'browser',
+  Origin: 'http://localhost:3000',
+  Cookie: Object.entries(cookies)
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; '),
+});
+
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
 }
@@ -171,14 +179,6 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
     return context;
   }
 
-  const fromBrowser = (cookies: Record<string, string>) => ({
-    [CLIENT_KIND_HEADER]: 'browser',
-    Origin: 'http://localhost:3000',
-    Cookie: Object.entries(cookies)
-      .map(([name, value]) => `${name}=${value}`)
-      .join('; '),
-  });
-
   it.each([
     {
       from: '네이티브, 액세스 토큰 있음',
@@ -220,6 +220,148 @@ describe('저장소가 멈췄을 때의 로그아웃 (T307)', () => {
     expect(response.status).toBe(500);
     expect(response.headers.getSetCookie()).toEqual([]);
     expect((await get(CURRENT_USER)).status).toBe(200);
+  });
+});
+
+describe('저장소가 멈췄을 때의 갱신 (T311)', () => {
+  const DOWN = new Error('session store down');
+  const KEY = 'k'.repeat(43);
+  const CLIENTS = [
+    { client: '갱신 키를 보내는', key: { refreshKey: KEY } },
+    { client: '갱신 키를 보내지 않는', key: {} },
+  ];
+
+  async function signedInWithRetry() {
+    const context = await open({ sessionStoreRetry: BRIEF_RETRY });
+    const { refreshTokens, users } = context.stores;
+    const rotate = refreshTokens.rotate.bind(refreshTokens);
+    const asked = {
+      find: jest.spyOn(refreshTokens, 'findRenewableUserId'),
+      cutoff: jest.spyOn(users, 'getSessionCutoff'),
+      rotate: jest.spyOn(refreshTokens, 'rotate'),
+      revoke: jest.spyOn(refreshTokens, 'revoke'),
+    };
+    return {
+      ...context,
+      asked,
+      loseRotatedAnswer: (meanwhile: () => Promise<unknown> = async () => {}) =>
+        asked.rotate.mockImplementationOnce(async (...args) => {
+          await rotate(...args);
+          await meanwhile();
+          throw DOWN;
+        }),
+      renewed: async (input: { refreshToken: string; refreshKey?: string }) => {
+        const response = await context.post('auth.refresh', input);
+        expect(response.status).toBe(200);
+        return (await response.json()).result.data as { accessToken: string; refreshToken: string };
+      },
+      oldSession: async () => (await context.get(CURRENT_USER)).status,
+      reuseAlerts: () => context.lines.filter(({ message }) => message === 'auth_refresh_reuse_detected').length,
+    };
+  }
+
+  const STEPS = ['find', 'cutoff', 'rotate'] as const;
+
+  it.each(STEPS.flatMap((step) => CLIENTS.map((from) => ({ step, ...from }))))(
+    '잠깐 멈췄다 돌아오면 요청 하나로 이어진다: $client 클라이언트, $step',
+    async ({ step, key }) => {
+      const { get, refreshToken, asked, renewed, reuseAlerts } = await signedInWithRetry();
+      asked[step].mockRejectedValueOnce(DOWN).mockRejectedValueOnce(DOWN);
+      const next = await renewed({ refreshToken, ...key });
+      expect((await get(CURRENT_USER, { Authorization: `Bearer ${next.accessToken}` })).status).toBe(200);
+      await renewed({ refreshToken: next.refreshToken });
+      expect(reuseAlerts()).toBe(0);
+    },
+  );
+
+  it.each(CLIENTS)('물을 때마다 다른 단계가 실패해도 이어진다: $client 클라이언트', async ({ key }) => {
+    const { refreshToken, asked, loseRotatedAnswer, renewed, reuseAlerts } = await signedInWithRetry();
+    asked.find.mockRejectedValueOnce(DOWN);
+    asked.cutoff.mockRejectedValueOnce(DOWN);
+    loseRotatedAnswer();
+    const next = await renewed({ refreshToken, ...key });
+    expect(asked.find).toHaveBeenCalledTimes(4);
+    await renewed({ refreshToken: next.refreshToken });
+    expect(reuseAlerts()).toBe(0);
+  });
+
+  it('쿠키로 갱신하는 브라우저도 이어지고 새 쿠키를 받는다', async () => {
+    const { config, get, post, refreshToken, asked, loseRotatedAnswer } = await signedInWithRetry();
+    asked.find.mockRejectedValueOnce(DOWN);
+    loseRotatedAnswer();
+    const oldCookies = fromBrowser({ [config.refreshCookieName]: refreshToken });
+    const response = await post('auth.refresh', { refreshKey: KEY }, oldCookies);
+    expect(response.status).toBe(200);
+    expect((await response.json()).result.data).toEqual({ ok: true });
+    const cookies: Record<string, string> = Object.fromEntries(
+      response.headers.getSetCookie().map((cookie) => cookie.split(/[=;]/, 2)),
+    );
+    expect(cookies[config.refreshCookieName]).not.toBe(refreshToken);
+    expect((await get(CURRENT_USER, fromBrowser(cookies))).status).toBe(200);
+    expect((await post('auth.refresh', {}, fromBrowser(cookies))).status).toBe(200);
+  });
+
+  it('계속 멈춰 있으면 실패로 답하고 쿠키를 지우지 않으며, 돌아온 뒤 같은 토큰으로 갱신된다', async () => {
+    const { post, refreshToken, asked, renewed } = await signedInWithRetry();
+    asked.rotate.mockRejectedValue(DOWN);
+    const response = await post('auth.refresh', { refreshToken });
+    expect(response.status).toBe(500);
+    expect(response.headers.getSetCookie()).toEqual([]);
+    asked.rotate.mockRestore();
+    await renewed({ refreshToken });
+  });
+
+  const ENDINGS = [
+    { ending: '로그아웃', end: ({ post, refreshToken }: Context) => post('auth.logout', { refreshToken }) },
+    { ending: '모든 기기에서 로그아웃', end: ({ post, signedIn }: Context) => post('auth.logoutAll', {}, signedIn) },
+    {
+      ending: '비밀번호 변경',
+      end: ({ post, signedIn }: Context) =>
+        post('auth.changePassword', { currentPassword: CREDENTIALS.password, newPassword: 'tooday-next-456' }, signedIn),
+    },
+  ];
+
+  it.each(ENDINGS.flatMap((how) => CLIENTS.map((from) => ({ ...how, ...from }))))(
+    '토큰을 바꾼 답을 잃은 사이 끝난 세션은 되살리지 않는다: $ending, $client 클라이언트',
+    async ({ end, key }) => {
+      const context = await signedInWithRetry();
+      const { post, refreshToken, loseRotatedAnswer, oldSession, reuseAlerts } = context;
+      loseRotatedAnswer(async () => expect((await end(context)).status).toBe(200));
+      expect((await post('auth.refresh', { refreshToken, ...key })).status).toBe(401);
+      expect(await oldSession()).toBe(401);
+      expect(reuseAlerts()).toBe(0);
+    },
+  );
+
+  it('다시 물을 때 무효화 시각도 다시 읽고, 폐기가 잠깐 실패해도 폐기한 뒤 401로 답한다', async () => {
+    const { stores, post, refreshToken, asked, loseRotatedAnswer, oldSession } = await signedInWithRetry();
+    loseRotatedAnswer(async () => asked.cutoff.mockResolvedValue({ exists: false, validAfterSeconds: null }));
+    asked.revoke.mockRejectedValueOnce(DOWN).mockRejectedValueOnce(DOWN);
+    expect((await post('auth.refresh', { refreshToken })).status).toBe(401);
+    stores.users.getSessionCutoff = async () => ({ exists: true, validAfterSeconds: null });
+    expect(await oldSession()).toBe(401);
+  });
+
+  it.each(CLIENTS)(
+    '키 없이 먼저 바뀐 옛 토큰은 다시 물어서 드러나도 재사용이고 한 번 알린다: $client 클라이언트',
+    async ({ key }) => {
+      const { post, refreshToken, asked, renewed, oldSession, reuseAlerts } = await signedInWithRetry();
+      const stolen = await renewed({ refreshToken });
+      asked.rotate.mockClear();
+      asked.find.mockRejectedValueOnce(DOWN);
+      expect((await post('auth.refresh', { refreshToken, ...key })).status).toBe(401);
+      expect(asked.rotate).toHaveBeenCalledTimes(1);
+      expect(reuseAlerts()).toBe(1);
+      expect(await oldSession()).toBe(401);
+      expect((await post('auth.refresh', { refreshToken: stolen.refreshToken })).status).toBe(401);
+      expect(reuseAlerts()).toBe(1);
+    },
+  );
+
+  it('모르는 토큰은 한 번만 묻고 거절한다', async () => {
+    const { post, asked } = await signedInWithRetry();
+    expect((await post('auth.refresh', { refreshToken: 'unknown' })).status).toBe(401);
+    expect(asked.find).toHaveBeenCalledTimes(1);
   });
 });
 
