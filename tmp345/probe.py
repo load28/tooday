@@ -72,7 +72,7 @@ def run():
     r=subprocess.run(['node','scripts/lint-deps.mjs'],capture_output=True,text=True,env={**os.environ,'NO_COLOR':'1'})
     o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
     return r.returncode,o,re.findall(r'(error|warn) ([\w-]+): (\S+)(?: → (\S+))?',o)
-which=sys.argv[1:]
+k,n=map(int,sys.argv[1].split('/')); SETS=dict(list(SETS.items())[k::n])
 print('## 코드 그대로')
 for n,c in SETS.items():
     open('.dependency-cruiser.cjs','w').write(c); rc,o,v=run()
