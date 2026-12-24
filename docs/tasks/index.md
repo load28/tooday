@@ -366,3 +366,4 @@
 | T343 | [준비 점검이 실패한 까닭을 로그에 남긴다](T343-log-why-readiness-fails.md) | 중간 | ✅ 완료 |
 | T344 | [웹이 BFF와 통신하는 파일을 맡은 일대로 나눈다](T344-split-web-bff-transport.md) | 중간 | ✅ 완료 |
 | T345 | [`app/`은 앱을 조립하는 곳만 가져온다](T345-app-only-from-assembly.md) | 중간 | ✅ 완료 |
+| T347 | [BFF Pod가 내려갈 때 SSE를 나눠 닫는다](T347-spread-sse-closes-on-shutdown.md) | 중간 | ✅ 완료 |
