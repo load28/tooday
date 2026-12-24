@@ -10,7 +10,7 @@ sh) shift; bash tmp358/"$@" ;;
 probe) python3 tmp358/probe.py ;;
 mut2) shift; python3 - "$@" <<P
 import sys; sys.path.insert(0,"tmp358"); import muts
-muts.MUTANTS=[m for m in muts.MUTANTS if "보낸 날짜" in m[0] or "대조" in m[0]]
+muts.MUTANTS=[m for m in muts.MUTANTS if "다시 돌림" in m[0] or "대조" in m[0]]
 sys.argv=["x","0/1"]; exec(open("tmp358/mut.py").read())
 P
 ;;
