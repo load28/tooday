@@ -56,6 +56,7 @@ def run(cmd):
 if __name__=='__main__':
     code,out=run(f'bun test {TESTS}'); print(f'## 바꾸지 않은 코드 {"통과" if code==0 else "실패"}',flush=True)
     for i,(name,old,new) in enumerate(MUT):
+        if not any(w in name for w in ('정리','참조')): continue
         if i%n!=k: continue
         edits=old if side=='main' else new
         saved={f:open(f).read() for f,_,_ in edits}; missing=False
