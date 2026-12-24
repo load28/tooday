@@ -18,7 +18,7 @@ T320이 브로커에서 구독 유지를 `apps/bff/src/platform/redis/subscripti
 
 | 파일 | 줄 | 테스트 | 하는 일 |
 | --- | --- | --- | --- |
-| `platform/redis-sync-broker.test.ts` | 1,179 → 498 | 20 | 로컬 전달, 발행, 자기 메시지 거르기, 따라잡기 신호, 경고 제한, `createSyncBroker`, 두 인스턴스(Redis) |
+| `platform/redis-sync-broker.test.ts` | 1,179 → 497 | 20 | 로컬 전달, 발행, 자기 메시지 거르기, 따라잡기 신호, 경고 제한, `createSyncBroker`, 두 인스턴스(Redis) |
 | `platform/redis/subscription.test.ts`(새로) | 520 | 24 | 걸기, 닫기, 연결 점검, PING 상한의 임자(T192), 얼린 연결(Redis) |
 | `platform/redis/fake-subscriber.ts`(새로) | 123 | | 구독 연결의 흉내. 내용은 그대로 옮겼다 |
 | `platform/fake-time.ts`(새로) | 17 | | `settle`, `elapse` |

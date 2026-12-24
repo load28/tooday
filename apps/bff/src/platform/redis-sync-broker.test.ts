@@ -494,5 +494,4 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     a.notify('u1');
     expect(await waitFor(() => bSignals === 2)).toBe(true);
   });
-
 });
