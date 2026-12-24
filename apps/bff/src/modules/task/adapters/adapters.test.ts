@@ -21,6 +21,7 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { currentSyncSeq } from '#bff/platform/db/sync';
 import { testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+import { orderKeyAfter } from '#bff/platform/ordering';
 import { rejectionOf } from '#bff/platform/testing';
 
 interface Stores {
@@ -170,6 +171,20 @@ for (const { name, make } of IMPLEMENTATIONS) {
         const project = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
         expect(await tasks.create({ ...TASK_INPUT, id: CLIENT_ID })).toEqual(task);
         expect(await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' })).toEqual(project);
+      });
+
+      it('쿼터가 찬 사용자가 남의 ID로 만들면 QUOTA_EXCEEDED가 아니라 NOT_FOUND다', async () => {
+        const { tasks, projects } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+        for (const { userId, id } of [{ userId: USER_A, id: CLIENT_ID }, { userId: USER_B }]) {
+          await tasks.create({ ...TASK_INPUT, userId, id });
+          await projects.create({ userId, id, name: '계획', color: 'blue' });
+        }
+        await expect(tasks.create({ ...TASK_INPUT, userId: USER_B, id: CLIENT_ID })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+        await expect(projects.create({ userId: USER_B, id: CLIENT_ID, name: '계획', color: 'blue' })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND),
+        );
       });
 
       it('프로젝트도 같은 ID 재시도는 기존 행을 돌려준다', async () => {
@@ -693,6 +708,34 @@ describe.each(RACED_CREATES)('두 사용자가 같은 ID로 동시에 만들기 
     const db = await open();
     expect(await rejectionOf(create(db, ''))).toMatchObject({ code: '23514' });
     expect(await rows(db)).toEqual([]);
+  });
+});
+
+describe('새 행의 자리(position) (sql)', () => {
+  it.each(['tasks', 'projects'] as const)('%s의 새 행은 그 유저가 그 표에 둔 마지막 행 뒤에 붙는다', async (table) => {
+    const db = await testDatabase();
+    for (const id of [USER_A, USER_B]) {
+      await db
+        .insertInto('users')
+        .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
+        .execute();
+    }
+    const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
+    const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+    const create = {
+      tasks: (userId: string) => tasks.create({ ...TASK_INPUT, userId }),
+      projects: (userId: string) => projects.create({ userId, name: '계획', color: 'blue' }),
+    };
+    await create[table](USER_B);
+    await create[table === 'tasks' ? 'projects' : 'tasks'](USER_A);
+    await create[table](USER_A);
+    await create[table](USER_A);
+    await create[table](USER_A);
+
+    const rows = await db.selectFrom(table).select('position').where('user_id', '=', USER_A).orderBy('sync_seq').execute();
+    const first = orderKeyAfter(null);
+    const second = orderKeyAfter(first);
+    expect(rows.map(({ position }) => position)).toEqual([first, second, orderKeyAfter(second)]);
   });
 });
 

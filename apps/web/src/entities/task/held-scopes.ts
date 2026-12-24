@@ -79,10 +79,6 @@ export function createHeldScopes<Answer>(
   return {
     covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
     loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
-    reading(): Promise<unknown> | undefined {
-      const pending = [...held.values()].flatMap((entry) => entry.pending ?? []);
-      return pending.length > 0 ? Promise.allSettled(pending) : undefined;
-    },
     hold(scope: TaskScope): ScopeHold {
       const entry = entryFor(scope);
       entry.refs++;

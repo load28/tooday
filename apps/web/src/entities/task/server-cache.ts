@@ -47,6 +47,13 @@ interface HeldRows {
   projects: StampedId[];
 }
 
+interface FetchedScope {
+  scope: TaskScope;
+  held: HeldRows;
+  snapshot: TaskRangeResponse;
+  projectsArrived(): void;
+}
+
 function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
   const ids = new Set(answered.map(({ id }) => id));
   return held.filter(({ id }) => !ids.has(id));
@@ -92,8 +99,7 @@ export function createTaskServerCache(
     { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
     options.initial?.scopes,
   );
-  const projectLoad = createProjectLoad({
-    carrying: scopes.reading,
+  const projectLoad = createProjectLoad<FetchedScope>({
     fetch: () => fetchScope({ kind: 'projects' }),
     install: installScope,
   });
@@ -215,19 +221,20 @@ export function createTaskServerCache(
   }
 
   async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+    assertActive();
     const snapshot = await transport.snapshot(scope, abort.signal);
     assertActive();
     return snapshot;
   }
 
   // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다. 그사이 다른 범위로도 받은 행은 넣을 때 거른다.
-  async function fetchScope(scope: TaskScope) {
+  async function fetchScope(scope: TaskScope): Promise<FetchedScope> {
     const held = heldIn([scope]);
-    return { scope, held, snapshot: await fetchSnapshot(scope) };
+    const projectsArrived = projectLoad.arriving();
+    return { scope, held, projectsArrived, snapshot: await fetchSnapshot(scope) };
   }
 
-  async function installScope({ scope, held, snapshot }: Awaited<ReturnType<typeof fetchScope>>): Promise<void> {
-    const projectsArrived = projectLoad.arriving();
+  async function installScope({ scope, held, projectsArrived, snapshot }: FetchedScope): Promise<void> {
     const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
     await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
@@ -337,8 +344,9 @@ export function createTaskServerCache(
   }
 
   function openTasksCarryingProjects(scope: TaskViewScope): Promise<void> {
-    const opened = openCollection(taskView(scope));
     void openCollection(projects).catch(() => {});
+    const opened = openCollection(taskView(scope));
+    projectLoad.carriedBy(opened);
     return opened;
   }
 

@@ -5,16 +5,16 @@ type Source = Pick<Parameters<SyncConfig<Project, string>['sync']>[0], 'markRead
 
 interface ProjectLoad {
   source: Source;
+  carriers: Set<Promise<void>>;
   asked: boolean;
 }
 
 interface ProjectLoadSource<Answer> {
-  carrying(): Promise<unknown> | undefined;
   fetch(): Promise<Answer>;
   install(answer: Answer): Promise<void>;
 }
 
-export function createProjectLoad<Answer>({ carrying, fetch, install }: ProjectLoadSource<Answer>) {
+export function createProjectLoad<Answer>({ fetch, install }: ProjectLoadSource<Answer>) {
   let waiting: ProjectLoad | undefined;
 
   async function ask(load: ProjectLoad): Promise<void> {
@@ -28,16 +28,21 @@ export function createProjectLoad<Answer>({ carrying, fetch, install }: ProjectL
     }
   }
 
-  async function askUnlessCarried(load: ProjectLoad): Promise<void> {
-    const reads = carrying();
-    if (reads) await reads;
-    await ask(load);
+  async function askUnlessCarriedBy(load: ProjectLoad, carrier: Promise<void>): Promise<void> {
+    load.carriers.add(carrier);
+    await Promise.allSettled([carrier]);
+    load.carriers.delete(carrier);
+    if (load.carriers.size === 0) await ask(load);
   }
 
   return {
     wait(source: Source): void {
-      waiting = { source, asked: false };
-      void askUnlessCarried(waiting);
+      const endOfTurn = Promise.resolve();
+      waiting = { source, carriers: new Set(), asked: false };
+      void askUnlessCarriedBy(waiting, endOfTurn);
+    },
+    carriedBy(opening: Promise<void>): void {
+      if (waiting) void askUnlessCarriedBy(waiting, opening);
     },
     askNow(): void {
       if (waiting) void ask(waiting);
