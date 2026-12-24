@@ -1,0 +1,708 @@
+diff --git a/apps/web/src/app/session-lost.test.ts b/apps/web/src/app/session-lost.test.ts
+index 4f2b3d5..23c0c89 100644
+--- a/apps/web/src/app/session-lost.test.ts
++++ b/apps/web/src/app/session-lost.test.ts
+@@ -1,7 +1,7 @@
+ // @vitest-environment jsdom
+ import { createMemoryHistory } from '@tanstack/react-router';
+ import { TRPC_ENDPOINT, type User } from '@tooday/shared';
+-import { afterEach, expect, it, vi } from 'vitest';
++import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { reopenPage } from '@/app/reopen-page';
+ import type { AuthServerCache } from '@/entities/auth/server-cache';
+ import { getRouter } from '@/router';
+@@ -18,13 +18,20 @@ const answers: Record<string, object> = {
+   'task.projects': { projects: [] },
+ };
+ 
+-type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User };
++const SIGN_OUT_PATHS = ['auth.logout', 'auth.logoutAll', 'auth.deleteAccount'];
++
++type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User; signOutHeld?: Promise<void> };
+ 
+ function bffWith(session: Session) {
+   const paths: string[] = [];
+   const fetchFromBff = async (input: RequestInfo | URL) => {
+     const path = new URL(String(input)).pathname.replace(`${TRPC_ENDPOINT}/`, '');
+     paths.push(path);
++    if (session.signOutHeld && SIGN_OUT_PATHS.includes(path)) {
++      await session.signOutHeld;
++      session.state = 'signed out';
++      return Response.json({ result: { data: { ok: true } } });
++    }
+     if (path === 'auth.getCurrentUser' && session.state !== 'revoked') {
+       return Response.json({ result: { data: { user: session.state === 'alive' ? session.user : null } } });
+     }
+@@ -151,3 +158,47 @@ it.each([
+   expect(paths).toEqual([expect.stringMatching(/^auth\.(logoutAll|changePassword)$/), 'auth.refresh']);
+   await vi.waitFor(() => expect(arrived()).toBe('/login'));
+ });
++
++describe.each([
++  { action: '로그아웃', press: (auth: AuthServerCache) => auth.commands.logout() },
++  { action: '모든 기기에서 로그아웃', press: (auth: AuthServerCache) => auth.commands.logoutAll() },
++  { action: '계정 삭제', press: (auth: AuthServerCache) => auth.commands.deleteAccount({ password: '지금 비밀번호' }) },
++])('$action: 답이 왔을 때 어디에 있든 로그인 화면으로 간다 (T321)', ({ press }) => {
++  async function pressInSettings() {
++    const browser = openBrowser('alive');
++    const answer = Promise.withResolvers<void>();
++    browser.session.signOutHeld = answer.promise;
++    await browser.open('/settings');
++    const { auth, taskCacheSession } = browser.router.options.context;
++    const signingOut = press(auth);
++    return {
++      ...browser,
++      async answerAndExpectLogin() {
++        answer.resolve();
++        await signingOut;
++        await vi.waitFor(() => expect(browser.router.state).toMatchObject({ status: 'idle', location: { pathname: '/login' } }));
++        expect(taskCacheSession.userId).toBeUndefined();
++        expect(await auth.resolveUser()).toBeNull();
++      },
++    };
++  }
++
++  it('설정에 그대로 있을 때', async () => {
++    const { router, answerAndExpectLogin } = await pressInSettings();
++    await answerAndExpectLogin();
++    expect(router.history.length).toBe(2);
++  });
++
++  it.each(['/today', '/projects'] as const)('%s로 떠난 뒤', async (to) => {
++    const { router, arrived, answerAndExpectLogin } = await pressInSettings();
++    await router.navigate({ to });
++    expect(arrived()).toBe(to);
++    await answerAndExpectLogin();
++  });
++
++  it('다른 화면이 열리는 중일 때', async () => {
++    const { router, answerAndExpectLogin } = await pressInSettings();
++    void router.navigate({ to: '/projects' });
++    await answerAndExpectLogin();
++  });
++});
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+index 0eb9475..f5d3600 100644
+--- a/apps/web/src/app/task-detail-delete.test.tsx
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -84,6 +84,7 @@ async function openDetail() {
+     deleteAccount: unused,
+     clearUserData: () => taskCacheSession.clear(),
+     accountChanged: () => {},
++    signedOut: () => {},
+   });
+   const router = createRouter({
+     routeTree,
+diff --git a/apps/web/src/entities/auth/context.test.tsx b/apps/web/src/entities/auth/context.test.tsx
+index dac867e..b193fef 100644
+--- a/apps/web/src/entities/auth/context.test.tsx
++++ b/apps/web/src/entities/auth/context.test.tsx
+@@ -48,6 +48,7 @@ function setup<K extends CommandName>(name: K) {
+     deleteAccount: send,
+     clearUserData,
+     accountChanged: () => {},
++    signedOut: () => {},
+   };
+   const cache = createAuthServerCache(transport);
+   cache.hydrate({ rows: [session], updatedAt: Date.now() });
+diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
+index 2ee1780..ba3cd31 100644
+--- a/apps/web/src/entities/auth/server-cache.test.ts
++++ b/apps/web/src/entities/auth/server-cache.test.ts
+@@ -15,6 +15,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
+     accountChanged: vi.fn(),
++    signedOut: vi.fn(),
+     ...overrides,
+   };
+   const data = createAuthServerCache(transport);
+@@ -145,6 +146,63 @@ describe('계정 보호 명령 (T051 D)', () => {
+   });
+ });
+ 
++describe.each([
++  { name: 'logout', run: (data: AuthServerCache) => data.commands.logout() },
++  { name: 'logoutAll', run: (data: AuthServerCache) => data.commands.logoutAll() },
++  { name: 'deleteAccount', run: (data: AuthServerCache) => data.commands.deleteAccount({ password: 'password' }) },
++] as const)('나가기: $name (T321)', ({ name, run }) => {
++  const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
++
++  it('성공하면 사용자 데이터를 모두 비운 다음 나갔다고 한 번 알린다', async () => {
++    const events: string[] = [];
++    const { data } = setup({
++      getCurrentUser: async () => ({ user }),
++      [name]: async () => void events.push('답'),
++      clearUserData: async () => {
++        await Promise.resolve();
++        events.push('비움');
++      },
++      signedOut: () => events.push(`알림(${data.hasUser() ? '사용자 있음' : '사용자 없음'})`),
++    });
++    await data.resolveUser();
++    events.length = 0;
++    await run(data);
++    expect(events).toEqual(['답', '비움', '알림(사용자 없음)']);
++  });
++
++  it('실패하면 알리지 않는다', async () => {
++    const { data, transport } = setup({
++      getCurrentUser: async () => ({ user }),
++      [name]: async () => {
++        throw new Error('offline');
++      },
++    });
++    await data.resolveUser();
++    await expect(run(data)).rejects.toThrow('offline');
++    expect(transport.signedOut).not.toHaveBeenCalled();
++    expect(await data.resolveUser()).toEqual(user);
++  });
++
++  it('세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않는다', async () => {
++    const answer = Promise.withResolvers<void>();
++    const { data, transport } = setup({
++      getCurrentUser: async () => ({ user }),
++      login: async () => other,
++      [name]: () => answer.promise,
++    });
++    await data.resolveUser();
++    const late = expect(run(data)).rejects.toMatchObject({ name: 'AbortError' });
++    await data.clear();
++    await data.commands.login({ email: other.email, password: 'password' });
++    vi.mocked(transport.clearUserData).mockClear();
++    answer.resolve();
++    await late;
++    expect(await data.resolveUser()).toEqual(other);
++    expect(transport.clearUserData).not.toHaveBeenCalled();
++    expect(transport.signedOut).not.toHaveBeenCalled();
++  });
++});
++
+ describe('이 탭이 아는 계정 (T297)', () => {
+   const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
+   const credentials = { email: user.email, password: 'password' };
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 28a2fb6..8655279 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -29,6 +29,7 @@ export interface AuthTransport {
+   deleteAccount(userId: string, input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
+   clearUserData(): Promise<void>;
+   accountChanged(): void;
++  signedOut(): void;
+ }
+ 
+ const NO_USER_ID = '';
+@@ -103,6 +104,13 @@ export function createAuthServerCache(transport: AuthTransport) {
+     queryClient.setQueryData<SessionRow[]>(queryKey, [{ id: 'current', user: null }]);
+     await transport.clearUserData();
+   }
++  async function signOut(operation: (signal: AbortSignal) => Promise<void>) {
++    const { signal } = abort;
++    await operation(signal);
++    signal.throwIfAborted();
++    await clear();
++    transport.signedOut();
++  }
+   return {
+     sessionView,
+     hasUser: () => userId !== undefined,
+@@ -114,24 +122,16 @@ export function createAuthServerCache(transport: AuthTransport) {
+     commands: {
+       login: (input: LoginRequest) => authenticate((signal) => transport.login(input, signal)),
+       signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),
+-      async logout() {
+-        await transport.logout(abort.signal);
+-        await clear();
+-      },
++      logout: () => signOut((signal) => transport.logout(signal)),
+       /** 비밀번호 변경 — 같은 사용자로 남는다(서버가 이 기기 쿠키를 새로 심음). 다른 기기 세션만 끊긴다 */
+       async changePassword(input: ChangePasswordRequest) {
+         await transport.changePassword(userId ?? NO_USER_ID, input, abort.signal);
+       },
+       /** 모든 기기에서 로그아웃 — 이 기기도 로그아웃되므로 세션·사용자 데이터를 비운다 */
+-      async logoutAll() {
+-        await transport.logoutAll(userId ?? NO_USER_ID, abort.signal);
+-        await clear();
+-      },
++      logoutAll: () => signOut((signal) => transport.logoutAll(userId ?? NO_USER_ID, signal)),
+       /** 계정 삭제 — 성공하면 세션·사용자 데이터를 비운다. 실패(비밀번호 오류 등)면 그대로 둔다 */
+-      async deleteAccount(input: DeleteAccountRequest) {
+-        await transport.deleteAccount(userId ?? NO_USER_ID, input, abort.signal);
+-        await clear();
+-      },
++      deleteAccount: (input: DeleteAccountRequest) =>
++        signOut((signal) => transport.deleteAccount(userId ?? NO_USER_ID, input, signal)),
+     },
+     clear,
+     dehydrate(): AuthHydration {
+diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
+index 062339c..ff21ab1 100644
+--- a/apps/web/src/entities/task/server-cache-render.test.tsx
++++ b/apps/web/src/entities/task/server-cache-render.test.tsx
+@@ -168,6 +168,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
+     deleteAccount: async () => {},
+     clearUserData: async () => {},
+     accountChanged: () => {},
++    signedOut: () => {},
+   });
+   auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
+   await auth.resolveUser();
+diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
+index 40381b5..7cb4cda 100644
+--- a/apps/web/src/features/auth/settings-screen.test.tsx
++++ b/apps/web/src/features/auth/settings-screen.test.tsx
+@@ -10,9 +10,7 @@ import { SettingsScreen } from '@/features/auth/settings-screen';
+ import { SettingsStoreProvider } from '@/features/auth/settings-store';
+ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+-const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
+ vi.mock('@tanstack/react-router', () => ({
+-  useNavigate: () => mocks.navigate,
+   useRouter: () => ({ history: { back: vi.fn() } }),
+ }));
+ 
+@@ -25,6 +23,7 @@ function renderSettings() {
+   const send = vi.fn(async () => {
+     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
+   });
++  const signedOut = vi.fn();
+   const transport: AuthTransport = {
+     getCurrentUser: async () => ({ user }),
+     login: async () => user,
+@@ -35,6 +34,7 @@ function renderSettings() {
+     deleteAccount: send,
+     clearUserData: async () => {},
+     accountChanged: () => {},
++    signedOut,
+   };
+   const cache = createAuthServerCache(transport);
+   caches.push(cache);
+@@ -49,7 +49,7 @@ function renderSettings() {
+       </AuthServerCacheProvider>
+     </I18nProvider>,
+   );
+-  return send;
++  return { send, signedOut };
+ }
+ 
+ const sheets = [
+@@ -91,13 +91,12 @@ const sheets = [
+ afterEach(async () => {
+   cleanup();
+   onlineManager.setOnline(true);
+-  mocks.navigate.mockReset();
+   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
+ });
+ 
+ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+   it.each(sheets)('$name: 오류 문구를 보이고 닫을 수 있으며, 온라인이 된 뒤 다시 하면 된다', async (sheet) => {
+-    const send = renderSettings();
++    const { send, signedOut } = renderSettings();
+     const openAndSubmit = async () => {
+       fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
+       const dialog = within(await screen.findByRole('dialog'));
+@@ -119,7 +118,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+ 
+     act(() => onlineManager.setOnline(true));
+     expect(send).toHaveBeenCalledTimes(1);
+-    expect(mocks.navigate).not.toHaveBeenCalled();
++    expect(signedOut).not.toHaveBeenCalled();
+ 
+     await openAndSubmit();
+     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+diff --git a/apps/web/src/features/auth/settings-screen.tsx b/apps/web/src/features/auth/settings-screen.tsx
+index 5adf806..5a6d371 100644
+--- a/apps/web/src/features/auth/settings-screen.tsx
++++ b/apps/web/src/features/auth/settings-screen.tsx
+@@ -1,6 +1,6 @@
+ import * as stylex from '@stylexjs/stylex';
+ import { useLiveSuspenseQuery } from '@tanstack/react-db';
+-import { useNavigate, useRouter } from '@tanstack/react-router';
++import { useRouter } from '@tanstack/react-router';
+ import { useAtom } from '@tanstack/react-store';
+ import { ChevronLeft } from 'lucide-react';
+ import { useState } from 'react';
+@@ -17,7 +17,6 @@ import { useT } from '@/shared/i18n';
+ import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
+ 
+ export function SettingsScreen() {
+-  const navigate = useNavigate();
+   const router = useRouter();
+   const auth = useAuthServerQueries();
+   const t = useT();
+@@ -26,7 +25,6 @@ export function SettingsScreen() {
+   const { logoutConfirmationOpenAtom } = useSettingsStore();
+   const [, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+   const [notice, setNotice] = useState<string | null>(null);
+-  const navigateToLogin = () => navigate({ to: '/login' });
+ 
+   return (
+     <>
+@@ -63,26 +61,20 @@ export function SettingsScreen() {
+         </div>
+       </Screen>
+ 
+-      <LogoutConfirmationSheet navigateToLogin={navigateToLogin} />
++      <LogoutConfirmationSheet />
+       <ChangePasswordSheet onDone={setNotice} />
+-      <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
+-      <DeleteAccountSheet navigateToLogin={navigateToLogin} />
++      <LogoutAllConfirmationSheet />
++      <DeleteAccountSheet />
+     </>
+   );
+ }
+ 
+-function LogoutConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++function LogoutConfirmationSheet() {
+   const t = useT();
+   const { logoutConfirmationOpenAtom } = useSettingsStore();
+   const [confirmOpen, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+   const logout = useAuthAction('logout');
+-  const confirmLogout = () =>
+-    logout.mutate(undefined, {
+-      onSuccess: () => {
+-        setConfirmOpen(false);
+-        return navigateToLogin();
+-      },
+-    });
++  const confirmLogout = () => logout.mutate(undefined, { onSuccess: () => setConfirmOpen(false) });
+   const closeConfirm = () => {
+     if (logout.isPending) return;
+     logout.reset();
+diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
+index 736ca2f..378e862 100644
+--- a/apps/web/src/features/auth/settings-security.test.tsx
++++ b/apps/web/src/features/auth/settings-security.test.tsx
+@@ -33,10 +33,10 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
+     accountChanged: vi.fn(),
++    signedOut: vi.fn(),
+     ...overrides,
+   };
+   const cache = createAuthServerCache(transport);
+-  const navigateToLogin = vi.fn(async () => {});
+   const onDone = vi.fn();
+   render(
+     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+@@ -44,13 +44,13 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+         <SettingsStoreProvider>
+           <SecuritySection />
+           <ChangePasswordSheet onDone={onDone} />
+-          <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
+-          <DeleteAccountSheet navigateToLogin={navigateToLogin} />
++          <LogoutAllConfirmationSheet />
++          <DeleteAccountSheet />
+         </SettingsStoreProvider>
+       </AuthServerCacheProvider>
+     </I18nProvider>,
+   );
+-  return { transport, navigateToLogin, onDone, cache };
++  return { transport, onDone, cache };
+ }
+ 
+ // Ark Dialog는 열림이 비동기라 find*로 기다린다
+@@ -335,7 +335,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+ 
+   it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
+     const { settle, wait } = pendingUntil();
+-    const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
++    const { transport } = renderSecurity({ deleteAccount: wait });
+     await openDelete();
+     await type(copy.currentPassword, 'password');
+     await click(copy.deleteAccount.confirm);
+@@ -343,7 +343,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+     expect(input(copy.currentPassword).value).toBe('password');
+     settle();
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalledTimes(1));
+     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+     await openDelete();
+     await screen.findByLabelText(copy.currentPassword);
+@@ -401,10 +401,10 @@ describe('설정 > 보안 (T051 D)', () => {
+   });
+ 
+   it('모든 기기 로그아웃: 확인 후 전송하고 로그인 화면으로 보낸다', async () => {
+-    const { transport, navigateToLogin } = renderSecurity();
++    const { transport } = renderSecurity();
+     await click(t.settings.security.logoutAll.action);
+     await click(t.settings.security.logoutAll.confirm);
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
+     expect(transport.logoutAll).toHaveBeenCalledTimes(1);
+   });
+ 
+@@ -412,7 +412,7 @@ describe('설정 > 보안 (T051 D)', () => {
+     const deleteAccount = vi.fn(async () => {
+       throw trpcError('TOO_MANY_REQUESTS');
+     });
+-    const { navigateToLogin } = renderSecurity({ deleteAccount });
++    const { transport } = renderSecurity({ deleteAccount });
+     await click(t.settings.security.deleteAccount.action);
+     expect(screen.queryByLabelText(t.settings.security.currentPassword)).toBeNull();
+     await click(t.settings.security.deleteAccount.continue);
+@@ -425,16 +425,16 @@ describe('설정 > 보안 (T051 D)', () => {
+     await click(t.settings.security.deleteAccount.confirm);
+     expect((await screen.findByRole('alert')).textContent).toBe(t.settings.security.error.rateLimited);
+     expect(deleteAccount).toHaveBeenCalledTimes(1);
+-    expect(navigateToLogin).not.toHaveBeenCalled();
++    expect(transport.signedOut).not.toHaveBeenCalled();
+   });
+ 
+   it('계정 삭제 성공 시 로그인 화면으로 보낸다', async () => {
+-    const { transport, navigateToLogin } = renderSecurity();
++    const { transport } = renderSecurity();
+     await click(t.settings.security.deleteAccount.action);
+     await click(t.settings.security.deleteAccount.continue);
+     await type(t.settings.security.currentPassword, 'password');
+     await click(t.settings.security.deleteAccount.confirm);
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
+     expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
+   });
+ });
+diff --git a/apps/web/src/features/auth/settings-security.tsx b/apps/web/src/features/auth/settings-security.tsx
+index 19d6944..eba907d 100644
+--- a/apps/web/src/features/auth/settings-security.tsx
++++ b/apps/web/src/features/auth/settings-security.tsx
+@@ -144,7 +144,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
+   );
+ }
+ 
+-export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++export function LogoutAllConfirmationSheet() {
+   const t = useT();
+   const { logoutAllConfirmationOpenAtom } = useSettingsStore();
+   const [open, setOpen] = useAtom(logoutAllConfirmationOpenAtom);
+@@ -154,13 +154,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
+     logoutAll.reset();
+     setOpen(false);
+   };
+-  const confirm = () =>
+-    logoutAll.mutate(undefined, {
+-      onSuccess: () => {
+-        setOpen(false);
+-        return navigateToLogin();
+-      },
+-    });
++  const confirm = () => logoutAll.mutate(undefined, { onSuccess: () => setOpen(false) });
+ 
+   return (
+     <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.logoutAll.confirmTitle}>
+@@ -185,7 +179,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
+   );
+ }
+ 
+-export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++export function DeleteAccountSheet() {
+   const t = useT();
+   const { deleteAccountStepAtom } = useSettingsStore();
+   const [step, setStep] = useAtom(deleteAccountStepAtom);
+@@ -200,15 +194,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
+     defaultValues: { password: '' },
+     validationLogic: revalidateLogic(),
+     validators: { onDynamic: deleteAccountRequestSchema },
+-    onSubmit: ({ value }) =>
+-      deleteAccount
+-        .mutateAsync(value, {
+-          onSuccess: () => {
+-            resetAndClose();
+-            return navigateToLogin();
+-          },
+-        })
+-        .catch(() => undefined),
++    onSubmit: ({ value }) => deleteAccount.mutateAsync(value, { onSuccess: resetAndClose }).catch(() => undefined),
+   });
+   const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
+ 
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index ae38ed8..bcaabe5 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -92,6 +92,7 @@ export function getRouter() {
+     },
+     clearUserData: () => taskCacheSession.clear(),
+     accountChanged: reopenPage,
++    signedOut: () => void router.navigate({ to: '/login' }),
+   });
+   async function endSession() {
+     await auth.clear();
+diff --git a/apps/web/src/start.ts b/apps/web/src/start.ts
+index c051976..646730b 100644
+--- a/apps/web/src/start.ts
++++ b/apps/web/src/start.ts
+@@ -14,6 +14,7 @@ const securityHeadersMiddleware = createMiddleware().server(async ({ next }) =>
+   for (const [name, value] of Object.entries(securityHeaders)) {
+     result.response.headers.set(name, value);
+   }
++  result.response.headers.set('Cache-Control', 'no-store');
+   result.response.headers.set('Content-Security-Policy', buildDocumentCsp(cspNonce, publicBffUrl()));
+   return result;
+ });
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index d9b78bf..1ae3ea8 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -306,6 +306,8 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ - 로그인·회원가입: 업무 명령이 응답의 사용자로 인증 행을 갱신한다.
+ - 로그아웃·세션 상실: 진행 중인 이전 요청을 취소하고 인증 행을 null로 바꾸며 사용자 데이터를 정리한다.
++  다 비운 뒤, 사용자가 어느 화면에 있든 `/login`으로 옮긴다(T321). 로그아웃, 모든 기기에서 로그아웃, 계정 삭제의 답이 실패면 비우지도 옮기지도 않는다.
++  답을 기다리는 사이 세션이 먼저 끝났으면 늦게 온 답은 버린다. 그사이 새로 로그인한 세션을 비우지 않기 위해서다.
+ - 사용자 변경: 이전 사용자의 업무 데이터를 정리한다.
+ - 서버 캐시로 전달된 네트워크 오류는 익명 값으로 바꾸지 않고 호출자에게 전달한다.
+ 
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 95f8fce..117f374 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -219,6 +219,8 @@ Query는 컬렉션의 전송 캐시·취소·재조회 수단이며, Query 결
+ 15분, gcTime은 30분이다. 네트워크 장애는 오류로 전달하고 익명 사용자로 오인하지 않는다.
+ 로그인·회원가입 액션이 사용자 데이터를 정리한 뒤 인증 원본을 갱신한다.
+ 로그아웃·세션 상실은 진행 중인 이전 요청을 취소하고 사용자 데이터를 정리한다.
++로그아웃, 모든 기기에서 로그아웃, 계정 삭제는 답이 왔을 때 사용자가 어느 화면에 있든 로그인 화면으로 가야 한다. 그래서 이동을 화면의
++콜백에 두지 않고 인증 서버 캐시의 명령이 다 비운 뒤 `signedOut`으로 알리며, 라우터가 옮긴다(T321). 화면은 시트만 닫는다.
+ SSR에는 인증 행과 갱신 시각, 로딩한 집계 행을 직렬화하고 복원한다. 인증 행은 사용자가 있을 때만 싣는다. 서버의 "없음"은
+ 로그인하지 않았다는 뜻이 아니다(T292).
+ Query의 focus/reconnect 처리를 위한 구독도 데이터 환경이 생성·정리한다.
+diff --git a/docs/tasks/T321-leave-for-login-after-sign-out.md b/docs/tasks/T321-leave-for-login-after-sign-out.md
+new file mode 100644
+index 0000000..3387927
+--- /dev/null
++++ b/docs/tasks/T321-leave-for-login-after-sign-out.md
+@@ -0,0 +1,123 @@
++# T321 — 로그아웃하면 어느 화면에 있든 로그인 화면으로 간다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++로그아웃, 모든 기기에서 로그아웃, 계정 삭제를 누르고 답이 오기 전에 다른 화면으로 가면, 답이 와도 앱 화면에 남는다. 데이터는 비워져서 "할 일 0개"인 오늘이나 "페이지를 찾을 수 없습니다"가 보인다.
++
++비우기는 인증 명령 안에 있는데(`apps/web/src/entities/auth/server-cache.ts`), 이동은 설정 화면의 `mutate(input, { onSuccess })`에 있기 때문이다. 이 콜백은 답보다 먼저 컴포넌트가 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations), Mutation Side Effects).
++
++실제 Chrome, 웹, BFF에서 답을 붙잡아 두고 화면을 옮긴 뒤 놓았다. 세 명령을 경우마다 한 번씩 쟀다([main과 이 태스크를 같은 실행에서](https://github.com/load28/tooday/actions/runs/51521001538)).
++
++| 답 전에 | main(7e1ba5c) | 이 태스크 |
++| --- | --- | --- |
++| 설정에 그대로 | 로그인 | 로그인 |
++| 뒤로 가서 오늘이 다 열림 | 빈 오늘에 남음(셋 다) | 로그인 |
++| 뒤로 누르고 곧바로 답이 옴 | 빈 오늘에 남음(셋 다) | 로그인 |
++| 프로젝트 상세로 옮김 | 로그아웃은 상세의 조회가 401을 받으면 로그인, 나머지 둘은 "찾을 수 없습니다"에 남음 | 로그인 |
++
++## 작업 내용
++
++목적 하나: 나가기는 비우고 로그인 화면으로 옮기는 것까지가 한 가지 일이다. 인증 명령이 끝까지 맡는다.
++
++1. **세 명령이 `signOut` 하나를 쓴다**(`server-cache.ts`). 답이 오면 모두 비우고, 다 비운 뒤 `transport.signedOut()`을 한 번 부른다. 실패하면 비우지도 알리지도 않는다.
++2. **라우터가 `signedOut`을 받아 `/login`으로 옮긴다**(`router.tsx`). 계정이 바뀐 것을 알리는 `accountChanged`와 같은 모양이다. `AuthTransport`의 필수 항목이라 빠뜨리면 컴파일되지 않는다.
++3. **설정 화면은 시트만 닫는다.** `navigateToLogin` prop 셋과 `useNavigate`가 없어진다.
++4. **늦은 답은 버린다.** 명령을 시작할 때의 세션 신호가 끊겼으면 비우지도 알리지도 않는다. 로그인이 이미 쓰는 규칙(`throwIfAborted`)과 같다.
++
++### 늦은 답을 버려도 앱 화면에 남지 않는 까닭
++
++신호를 끊는 곳은 `clear` 하나다(서버가 그릴 때의 `dispose`는 빼고). 브라우저에서 `clear`를 부르는 곳은 넷이다.
++
++| `clear`를 부르는 곳 | 그 뒤 |
++| --- | --- |
++| 다른 나가기 명령 | 로그인 화면으로 간다 |
++| 세션이 끊긴 길(401, `leaveForLogin`) | 로그인 화면으로 간다 |
++| 앱 화면을 열 때 사용자가 없음(`_app/route.tsx`) | 로그인 화면으로 간다 |
++| 앱 화면을 열 때 업무 캐시의 사용자가 다름(같은 파일) | 이 탭의 사용자가 이미 바뀐 때다. 사용자를 다시 묻는 자리와 로그인이 업무 캐시를 먼저 비우므로 보통은 걸리지 않는다 |
++
++### 설계에서 바꾼 것
++
++**이동은 main처럼 기록에 더한다.** 시안은 세션이 끊긴 길과 함수를 함께 쓰려고 설정의 자리를 로그인으로 바꿨다(`replace: true`). 그러면 다른 문서로 열었던 앞 화면이 뒤로 한 번 거리로 당겨진다. 오늘을 열고 주소창으로 설정을 연 사람이 로그아웃한 뒤 뒤로 가기를 눌렀을 때다(bfcache를 켬, 두 번씩).
++
++| | 뒤로 한 번 |
++| --- | --- |
++| main | 로그인 |
++| 시안(바꿈) | 두 번 다 앞 사용자의 업무가 보이는 오늘. 7초 뒤에도 그대로 |
++| 이 태스크(더함) | 로그인([실행](https://github.com/load28/tooday/actions/runs/51522214795)) |
++
++얼린 문서는 더 뒤로 가면 main에서도 이 태스크에서도 보인다(아래 한계). 세션이 끊긴 길은 전처럼 자리를 바꾼다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 떠난 뒤에도 남는 컴포넌트가 명령을 쥔다 | 앱 화면 전체를 감싸는 곳이 로그아웃을 알아야 하고, 비우기와 이동이 여전히 두 곳이다 |
++| 비운 뒤 `router.invalidate()`로 `_app`의 확인을 다시 돌린다 | 이동이 확인의 부수 효과가 되어 코드에서 보이지 않는다 |
++| 나가기 뒤 문서를 새로 연다(`reopenPage`) | 평소 로그아웃도 문서를 다시 받아 느려지고 깜빡인다 |
++
++## 바뀌지 않는 것
++
++화면의 요소와 문구, 설정에 그대로 있을 때의 순서와 뒤로 가기, 실패했을 때의 오류 문구, 비밀번호 변경(세션이 남는다), 로그인과 가입의 이동, 세션이 끊긴 길, 쿠키를 바꾸는 요청을 하나씩 보내는 규칙(T309)은 그대로다.
++
++## 확인한 순서
++
++작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다. 실행은 [51521001538](https://github.com/load28/tooday/actions/runs/51521001538)(시안의 이동)과 [51522214795](https://github.com/load28/tooday/actions/runs/51522214795)(지금의 이동)이다.
++
++**실제 Chrome.** 지금의 이동으로, 웹과 BFF의 호스트가 같을 때와 다를 때를 한 번씩 쟀다. 아래는 모두 로그인 화면으로 끝났고 화면 오류는 없었다.
++
++- 세 명령을 그대로 두거나, 뒤로 가거나, 프로젝트로 옮긴 것. 망을 400ms 늦추고 CPU를 1배와 6배로 늦췄다. 답을 놓은 뒤 새로 나간 BFF 요청은 없었다.
++- 답이 오기 전에 돌아와 다른 나가기를 또 누른 것. 둘 다 붙잡은 때와 첫 답이 오는 중인 때, 짝 넷.
++- 세션이 끊긴 401과 나가기의 답이 겹친 것. 나가기가 503인 때와 성공한 때, 명령 셋.
++- 업무 저장 하나의 답이 멈춘 채 나간 것.
++- 나간 뒤 뒤로 두 번, 앞으로 세 번. 업무 글자가 보이지 않았다.
++
++나간 뒤 다른 계정으로 바로 로그인하면 3초 뒤에도 새 계정의 오늘에 있었다. 실패와 답을 잃은 때는 시안의 이동으로 쟀고(호스트가 다를 때), 화면이 main과 같았다. 그 길은 이동을 부르지 않는다.
++
++**무작위 순서.** 진짜 `getRouter()`에 흉내 낸 BFF를 붙이고, 나가기, 화면 옮기기, 뒤로, 세션 끊기, 사용자 다시 묻기를 섞었다.
++
++| | main | 이 태스크 |
++| --- | --- | --- |
++| 나가기가 성공한 순서 | 7,191개 | 4,163개 |
++| 그 가운데 앱 화면에 남은 것 | 1,011개 | 0개 |
++| 답을 못 받고 서버의 세션만 끝난 뒤, 다음 요청에도 앱에 남은 것 | 0개 | 0개 |
++
++나간 뒤 몇 밀리초 안에 새로 로그인한 순서에서는 새 로그인이 끊기거나 다시 나가지는 일이 main에도 이 태스크에도 1~2% 있었다. 이 태스크에서는 모두 나가기를 두 번 이상 누른 순서다.
++
++**변이 19개를 모두 잡았다.** 명령 하나씩만 옛 길, 비우기 전에 옮김, 비우기를 기다리지 않음, 비우지 않음, 실패해도 옮김, 늦은 답을 거르지 않음, 신호를 답이 온 뒤에 읽음, 라우터가 옮기지 않음, 설정에 있을 때만 옮김, 두 번 알림, 기록을 바꿈, 비밀번호 변경도 나감, 세션이 끊긴 길이 옮기지 않거나 비우기 전에 옮김, 시트 셋을 하나씩 닫지 않음.
++
++## 대가와 한계
++
++- **떠난 화면에서는 로그인 화면이 뜨기 전에 빈 화면이 잠깐 보인다.** 비운 다음 옮기기 때문이다. 보통 9~63ms이고(CPU를 6배 늦춘 것까지), 로그인 화면의 파일을 받아 둔 적이 없으면 왕복 한 번만큼이다(망을 400ms 늦추면 약 450ms). 주소는 이미 `/login`이고 업무 글자는 없다. main은 이 화면에 계속 남았다. 설정에 그대로 있을 때 기다리는 시간은 main과 같다.
++- **다른 화면에서 쓰던 글은 답이 올 때 화면과 함께 사라진다.** main에서도 세션이 이미 끝나 저장할 수 없다.
++- **떠난 뒤에 실패하면 로그아웃되지 않은 것을 알리지 않는다.** main과 같다.
++- **두 탭에서 잇달아 나가면 먼저 누른 탭은 앱 화면에 남는다.** 나중 요청이 먼저 것을 끊어 실패가 되기 때문이다(T309의 대가). 다음 요청의 401이 로그인 화면으로 보낸다. main과 같다.
++- **다른 문서로 열었던 앞 화면은 뒤로 가기로 되살아날 수 있다**(bfcache). 위의 장면에서 한 번 더 뒤로 가면 main에서도 이 태스크에서도 앞 사용자의 업무가 보일 때가 있었다. T292와 T297에 적힌 한계다.
++- 화면이 열리는 확인과 비우기가 겹치면 빈 업무 캐시가 하나 남는 순서가 무작위에서 하나 있었다. 같은 순서가 main에서도 같다. 다음 로그인이 비운다.
++- Safari와 Firefox는 재지 않았다. 재는 코드와 변이 스크립트는 저장소에 남기지 않는다.
++
++## 완료 기준
++
++- [x] 세 명령의 답이 왔을 때 설정, 다른 화면, 열리는 중인 화면 어디에 있든 로그인 화면으로 간다
++- [x] 다 비운 다음에 옮긴다
++- [x] 실패하면 비우지도 옮기지도 않는다
++- [x] 세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않는다
++- [x] 설정에 그대로 있을 때의 뒤로 가기가 main과 같다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / web test / lint:deps / biome
++- [x] `authentication-architecture.md`, `web-cache-policy.md`
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 105회차 T321의 개발을 맡습니다. 로그아웃, 모든 기기에서 로그아웃, 계정 삭제를 누르고 답이 오기 전에 떠난 사람도 로그인 화면으로 가게 합니다(웹). [중략] 이동이 push에서 replace로 바뀌는 것이 다른 화면의 뒤로 가기에 주는 영향. [중략]
++
++## 작업 로그
++
++- 2026-12-24: 설계의 구조에 동의하고, 이동을 main처럼 기록에 더하는 것으로 바꿔 구현했다. 실행 [51522214795](https://github.com/load28/tooday/actions/runs/51522214795)에서 웹 테스트 796개, typecheck, biome, lint:deps 통과, 변이 19개 모두 걸림, 실제 Chrome. 임시 커밋은 되돌렸다.
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index 4ef97fe..f409c54 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -341,3 +341,4 @@
+ | T318 | [실패한 화면은 다시 열 때만 새로 읽는다](T318-ask-once-for-failed-screen.md) | 높음 | ✅ 완료 |
+ | T319 | [세션은 마지막 토큰과 함께 끝나고 지난 토큰을 붙잡지 않는다](T319-session-ends-with-last-token.md) | 중간 | ✅ 완료 |
+ | T320 | [동기화 브로커를 하는 일에 따라 나눈다](T320-split-sync-broker.md) | 중간 | ✅ 완료 |
++| T321 | [로그아웃하면 어느 화면에 있든 로그인 화면으로 간다](T321-leave-for-login-after-sign-out.md) | 높음 | ✅ 완료 |

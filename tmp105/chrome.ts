@@ -168,6 +168,19 @@ if (what === 'delete') {
     out(`삭제(${name}): ${first}ms, ${r.path} "${r.text.replace(/\s+/g, ' ').slice(-60)}" | 삭제 요청 ${log.filter((x) => x.n === 'task.delete').map((x) => x.status)}${second} | 지나간 화면 ${r.seen.map((x) => x.slice(-40)).join(' → ')} | ${Math.round(performance.now() - t0)}`);
   }
 }
+if (what === 'bf') {
+  const press = (label: string) => page.evaluate(`(() => { const bs = [...document.querySelectorAll('button')].filter((x) => x.innerText.trim().startsWith('${label}')); bs.at(-1)?.click(); return bs.length; })()`);
+  const mark = () => page.evaluate(`(window.__doc = Math.random().toString(36).slice(2, 6), addEventListener('pageshow', (e) => { window.__back = e.persisted ? '되살아남' : '새로'; }), window.__doc)`);
+  const look = async (ms: number) => { const seen: string[] = []; const t0 = performance.now(); while (performance.now() - t0 < ms) { const x = await page.evaluate(`location.pathname + (document.body.innerText.includes('오늘 업무') ? ' 업무 보임' : '') + (window.__back ? ' ' + window.__back : '')`).catch(() => '옮기는 중'); if (seen.at(-1)?.split('@')[1] !== x) seen.push(`${Math.round(performance.now() - t0)}@${x}`); await Bun.sleep(30); } return seen.join(' → '); };
+  const back = () => page.evaluate('(setTimeout(() => history.back(), 0), 0)');
+  const first: [string, () => Promise<unknown>][] = [['주소창으로 설정을 엶', async () => { await page.open(`${web}/settings`); }], ['앱 안에서 설정으로 감', async () => { await go('/settings'); }], ['다른 사이트에 갔다가 돌아옴', async () => { await page.open('about:blank'); await page.open(`${web}/settings`); }]];
+  for (const [name, move] of first) for (const wait of [40_000, 3000]) {
+    if (wait === 40_000 && name !== first[0]![0]) continue;
+    await fresh(); await page.open('about:blank'); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(700); await mark(); await move(); await until('로그아웃'); await Bun.sleep(500); await press('로그아웃'); await Bun.sleep(400); log = []; await press('로그아웃'); await until('가입하기'); await Bun.sleep(400);
+    const steps: string[] = []; for (let i = 1; i <= 3; i++) { await back(); const s = await look(wait === 40_000 && i === 2 ? wait : 3000); steps.push(`뒤로 ${i}: ${s}`); }
+    out(`${name}: ${steps.join(' | ')} | 요청 ${said()}`);
+  }
+}
 if (what === 'newtask') {
   const type = (v: string) => page.evaluate(`(() => { const i = document.querySelector('form input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const press = () => page.evaluate(`(() => { const b = document.querySelector('form button[type=submit]'); b?.click(); return b?.innerText; })()`);
