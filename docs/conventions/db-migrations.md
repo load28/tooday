@@ -14,7 +14,8 @@
   이 주소의 로그인 계정을 만들거나 비밀번호를 맞춘다([database.md](../operations/database.md)의 "앱의 권한"). 프로덕션에서 둘 중 하나라도 없으면 DB에 붙기 전에 실패한다.
   개발에서 `APP_DATABASE_URL`이 없으면 계정을 만들지 않는다. 앱의 부팅 때 적용하는 마이그레이션은 계정을 만들지 않는다.
 - 마이그레이션 연결의 문장은 테이블·인덱스·행 등 데이터베이스 객체의 잠금을 3초까지만 기다린다(`lock_timeout`, `createPostgresMigrationDatabase`). 잠금을 기다리는 DDL 뒤에는
-  그 테이블을 읽고 쓰는 요청이 줄을 서기 때문이다. 3초를 넘기면 그 마이그레이션은 실패하고, Job이 `backoffLimit`만큼 다시 돈다.
+  그 테이블을 읽고 쓰는 요청이 줄을 서기 때문이다. 트랜잭션 안의 마이그레이션은 0.4초까지만 기다린다(아래 "앱에 먼저 물러난다"). 얻지 못하면 실행기가 쉬었다 다시 하고, 끝내 얻지 못하면 실패해
+  Job이 `backoffLimit`만큼 다시 돈다.
   동시 실행을 막는 마이그레이션 잠금(`pg_try_advisory_lock`, `migrateToLatest`)은 이 값을 쓰지 않는다. 잡지 못하면 1초 간격으로 다시 시도하고,
   1시간(3,600번)을 넘기면 실패한다(Flyway `lockRetryCount`와 같은 방식). 막히는 잠금(`pg_advisory_lock`)으로 기다리지 않는 이유는 아래 "트랜잭션" 절에 있다.
 - 배포에서는 Job의 `activeDeadlineSeconds`(900초)가 이 1시간보다 먼저 온다. 기한에 닿으면 Job은 실패하고 도는 Pod를 모두 끝낸다.
@@ -56,6 +57,24 @@
   `CREATE INDEX CONCURRENTLY`는 두 번째 스캔 뒤 그보다 오래된 스냅샷이 끝나기를 기다리므로(같은 문서) 두 쪽이 서로를 기다려 교착이 된다.
   그래서 마이그레이션 잠금은 시도 사이에 문장이 없는 재시도로 기다린다.
 
+## 앱에 먼저 물러난다 (T342)
+
+앱이 도는 중에 마이그레이션이 테이블을 잠그므로, 둘이 서로 기다리면 PostgreSQL이 하나를 끊는다. 실행기(`migrateToLatest`)는 끊기는 쪽이 앱의 요청이 되지 않게 한다. 마이그레이션에는 적을 것이 없다.
+
+1. 트랜잭션 안의 마이그레이션마다 본문에 앞서 스키마의 모든 테이블을 `share update exclusive`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다. PostgreSQL은 1초(`deadlock_timeout`의 기본값)를
+   기다린 뒤에야 자동 정리를 멈추므로 이 잠금만 3초를 기다린다. 랩어라운드를 막는 자동 정리는 비키지 않는다([25.1.6](https://www.postgresql.org/docs/16/routine-vacuuming.html#AUTOVACUUM)).
+2. 본문의 잠금은 0.4초까지만 기다린다(`set local lock_timeout`). 앱이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 먼저 물러난다.
+3. 잠금을 얻지 못하면(`55P03`, `40P01`) 그 마이그레이션을 모두 되돌려 쥔 잠금을 놓고, 1초부터 두 배씩 30초까지 쉬며 열 번 다시 한다. 쉬는 시간은 모두 약 3분이다. 물러날 때마다 `migration_yielded`(warn, `migration`·`code`·`retryInMs`)를 남긴다.
+   트랜잭션 밖의 마이그레이션(`outsideTransaction`)은 1과 2를 하지 않고 다시 하기만 한다. GitLab의 `with_lock_retries`가 같은 방식이다([문서](https://docs.gitlab.com/development/migration_style_guide/#retry-mechanism-when-acquiring-database-locks)).
+
+지킬 것:
+
+- 앱이 쓰는 테이블을 한 마이그레이션에서 셋 이상 세게 잠그지 않는다. 0.4초는 잠금마다 따로 재므로 셋이면 1초를 넘길 수 있다. 마이그레이션을 나눈다.
+- 앱의 쓰기를 막는 잠금(`share row exclusive`, `create index`의 `share`)을 잡은 테이블에 같은 마이그레이션에서 더 센 잠금을 잡지 않는다. 그 테이블을 읽은 뒤 쓰는 요청(프로젝트 만들기)과 겹치면
+  앱의 쓰기가 1초를 기다리지 않고 바로 교착으로 실패한다(T338).
+- 쥔 잠금은 커밋까지 간다. 오래 걸리는 백필이나 `VALIDATE`를 센 잠금과 한 마이그레이션에 넣지 않는다.
+- `deadlock_timeout`을 0.8초보다 줄인 DB에서는 앱의 요청이 먼저 실패할 수 있다.
+
 ## 확장 → 배포 → 축소 (expand / contract)
 
 호환되지 않는 변경은 배포 두 번으로 나눈다.
@@ -70,14 +89,14 @@
 외래 키를 더하는 `ALTER TABLE`은 가리키는 표를 먼저, 가리켜지는 표를 나중에 잠근다. 계정 삭제처럼 가리켜지는 표의 행부터 지우는 앱의 쓰기와는 순서가 반대라, 겹치면 교착이 되어
 마이그레이션이나 그 요청이 실패한다. 그래서 같은 마이그레이션의 첫 문장으로 가리켜지는 표를 `lock table ... in share row exclusive mode`로 잠근다(T337). `ALTER TABLE`이 그 표에 잡는 것과 같은 잠금이라
 ([ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)) 쓰기만 기다리게 하고 읽기는 막지 않는다.
-`lock_timeout`은 잠금마다 따로 재므로, 두 표를 잇달아 기다리면 3초를 넘길 수 있다.
+이제는 실행기가 먼저 물러나므로 이 문장이 없어도 앱의 요청은 실패하지 않지만, 있으면 덜 물러난다.
 
-외래 키를 지우는 `ALTER TABLE`은 두 표에 읽기까지 막는 `ACCESS EXCLUSIVE`를 잡는다. 앱에는 `projects`와 `tasks`를 서로 다른 순서로 잠그는 트랜잭션이 다 있어, 순서로는 교착을 모두 피할 수 없다. 그래서 마이그레이션이 먼저 물러나게 한다(T338, `0020`).
+외래 키를 지우는 `ALTER TABLE`은 두 표에 읽기까지 막는 `ACCESS EXCLUSIVE`를 잡는다. 앱에는 `projects`와 `tasks`를 서로 다른 순서로 잠그는 트랜잭션이 다 있어, 순서로는 교착을 모두 피할 수 없다. 그래서 마이그레이션이 먼저 물러나게 한다(T338, `0020`). `0020`에는 아래 두 문장이 직접 적혀 있다. 그 뒤의 마이그레이션은 실행기가 하므로 적지 않는다.
 
 1. 첫 문장으로 두 표를 `lock table ... in share update exclusive mode`로 잠근다. 앱의 읽기와 쓰기를 막지 않고, 도는 자동 정리(autovacuum)를 비키게 한다. PostgreSQL은 1초(`deadlock_timeout`의 기본값)를 기다린 뒤에야
    자동 정리를 멈추므로, 이 잠금은 기본 3초를 기다려야 한다. 랩어라운드를 막는 자동 정리는 비키지 않는다([25.1.6](https://www.postgresql.org/docs/16/routine-vacuuming.html#AUTOVACUUM)).
 2. 이어 `set local lock_timeout = '400ms'`를 두고 외래 키를 지운다. 두 표를 잇달아 기다려도 800ms라, PostgreSQL이 교착을 찾기 시작하는 1초([deadlock_timeout](https://www.postgresql.org/docs/16/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)의 기본값)보다 짧다.
-   서로 기다리면 마이그레이션이 물러나고 Job이 다시 한다. `deadlock_timeout`을 이보다 줄인 DB에서는 앱의 요청이 먼저 실패할 수 있다.
+   서로 기다리면 마이그레이션이 물러나고 실행기가 다시 한다. `deadlock_timeout`을 이보다 줄인 DB에서는 앱의 요청이 먼저 실패할 수 있다.
 
 외래 키를 지울 때는 더할 때의 `share row exclusive`를 먼저 잡지 않는다. 그 표를 읽은 뒤 쓰는 트랜잭션(프로젝트 만들기)과 겹치면, 마이그레이션이 그 잠금을 쥔 채 `ACCESS EXCLUSIVE`를 기다리는 동안 앱의 쓰기가 1초를 기다리지 않고 바로 교착으로 실패한다.
 

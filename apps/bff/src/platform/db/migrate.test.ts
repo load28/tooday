@@ -3,14 +3,25 @@ import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import pg from 'pg';
 import { tryJobLock } from '#bff/platform/db/job-lock';
-import { MIGRATION_LOCK_NAME, MIGRATION_LOCK_WAIT, type MigrationLockWait, migrateToLatest } from '#bff/platform/db/migrate';
+import {
+  MIGRATION_LOCK_NAME,
+  MIGRATION_LOCK_WAIT,
+  MIGRATION_YIELD_RETRY,
+  type MigrationLockWait,
+  migrateToLatest,
+} from '#bff/platform/db/migrate';
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
-import { silentLogger } from '#bff/platform/testing';
+import { recordingLogger, silentLogger } from '#bff/platform/testing';
 
 const TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
+
+type MigrateOptions = Parameters<typeof migrateToLatest>[1];
+
+const migrate = (db: Kysely<DatabaseSchema>, options: Partial<MigrateOptions> = {}) =>
+  migrateToLatest(db, { logger: silentLogger, ...options });
 
 const scratchDatabases: string[] = [];
 const scratchRoles: string[] = [];
@@ -64,6 +75,12 @@ async function appliedNames(db: Kysely<DatabaseSchema>): Promise<string[]> {
   return rows.map((row) => row.name);
 }
 
+const yielded = (migration: string, retryInMs: number) => ({
+  level: 'warn' as const,
+  message: 'migration_yielded',
+  fields: { migration, code: '55P03', message: 'canceling statement due to lock timeout', retryInMs },
+});
+
 function signal(): { wait: Promise<void>; open: () => void } {
   let open!: () => void;
   const wait = new Promise<void>((resolve) => {
@@ -94,7 +111,7 @@ describe('migrateToLatest', () => {
   it('마이그레이션마다 자기 트랜잭션에서 돌아, 실패한 것만 되돌리고 앞서 성공한 것은 남긴다', async () => {
     const db = await migrationDatabase();
     try {
-      const run = migrateToLatest(db, {
+      const run = migrate(db, {
         provider: provider({
           '0001_ok': {
             async up(db) {
@@ -122,7 +139,7 @@ describe('migrateToLatest', () => {
   it('outsideTransaction 마이그레이션은 트랜잭션 밖에서 돌아 CREATE INDEX CONCURRENTLY가 성공한다', async () => {
     const db = await migrationDatabase();
     try {
-      const { applied } = await migrateToLatest(db, {
+      const { applied } = await migrate(db, {
         provider: provider({
           '0001_table': {
             async up(db) {
@@ -178,9 +195,9 @@ describe('migrateToLatest', () => {
         },
       };
 
-      const firstRun = migrateToLatest(first, { provider: migrations });
+      const firstRun = migrate(first, { provider: migrations });
       await firstBeforeIndex.wait;
-      const secondRun = migrateToLatest(second, { provider: migrations, lockWait: secondLockWait });
+      const secondRun = migrate(second, { provider: migrations, lockWait: secondLockWait });
       await secondWaiting.wait;
       buildIndex.open();
 
@@ -208,7 +225,7 @@ describe('migrateToLatest', () => {
       await holder.connection().execute(async (conn) => {
         expect(await tryJobLock(conn, MIGRATION_LOCK_NAME)).toBe(true);
         const sleeps: number[] = [];
-        const run = migrateToLatest(db, {
+        const run = migrate(db, {
           provider: provider({
             '0001_ok': {
               async up(db) {
@@ -294,13 +311,13 @@ for (const { migration, previous, table, index, columns, unique, definition, ins
     it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
       const db = await migrationDatabase();
       try {
-        await migrateToLatest(db, { provider: await migrationsThrough(previous) });
+        await migrate(db, { provider: await migrationsThrough(previous) });
         await insertDuplicates(db);
         await expect(sql.raw(`create unique index concurrently ${index} on ${table} (${columns})`).execute(db)).rejects.toThrow(
           'could not create unique index',
         );
 
-        const { applied } = await migrateToLatest(db, { provider: await migrationsThrough(migration) });
+        const { applied } = await migrate(db, { provider: await migrationsThrough(migration) });
 
         expect(applied).toEqual([migration]);
         expect(await indexState(db, index)).toEqual([{ indisvalid: true, indisunique: unique, definition }]);
@@ -315,14 +332,14 @@ for (const { migration, previous, table, index, columns, unique, definition, ins
       const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
       const olderSnapshot = new pg.Client({ connectionString: url });
       try {
-        await migrateToLatest(db, { provider: await migrationsThrough(previous) });
+        await migrate(db, { provider: await migrationsThrough(previous) });
         await olderSnapshot.connect();
         await olderSnapshot.query('begin isolation level repeatable read');
         await olderSnapshot.query('select 1');
 
         const throughIndex = await migrationsThrough(migration);
         let settled = false;
-        const run = migrateToLatest(db, { provider: throughIndex }).finally(() => {
+        const run = migrate(db, { provider: throughIndex }).finally(() => {
           settled = true;
         });
         let command: string | undefined;
@@ -367,10 +384,10 @@ describe('0018_tasks_own_project', () => {
   it('이미 어긋난 업무가 있어도 적용되고, 그 업무는 그대로 두며 새로 어긋나는 쓰기만 거절한다 (T337)', async () => {
     const db = await migrationDatabase();
     try {
-      await migrateToLatest(db, { provider: await migrationsThrough('0016_user_signup_key') });
+      await migrate(db, { provider: await migrationsThrough('0016_user_signup_key') });
       await withMismatchedTask(db);
 
-      const { applied } = await migrateToLatest(db, { provider: await migrationsThrough('0018_tasks_own_project') });
+      const { applied } = await migrate(db, { provider: await migrationsThrough('0018_tasks_own_project') });
       expect(applied).toEqual(['0017_projects_user_id_id', '0018_tasks_own_project']);
 
       const update = (values: { status?: 'done'; project_id?: string }) =>
@@ -393,18 +410,18 @@ describe('0018_tasks_own_project', () => {
       return rows;
     };
     try {
-      await migrateToLatest(db, { provider: await migrationsThrough('0016_user_signup_key') });
+      await migrate(db, { provider: await migrationsThrough('0016_user_signup_key') });
       await withMismatchedTask(db);
 
       const throughDrop = await migrationsThrough('0020_drop_tasks_project_id_fkey');
-      await expect(migrateToLatest(db, { provider: throughDrop })).rejects.toThrow('tasks_user_id_project_id_fkey');
+      await expect(migrate(db, { provider: throughDrop })).rejects.toThrow('tasks_user_id_project_id_fkey');
       expect(await taskForeignKeys()).toEqual([
         { conname: 'tasks_project_id_fkey', convalidated: true },
         { conname: 'tasks_user_id_project_id_fkey', convalidated: false },
       ]);
 
       await db.updateTable('tasks').set({ project_id: null }).execute();
-      const { applied } = await migrateToLatest(db, { provider: throughDrop });
+      const { applied } = await migrate(db, { provider: throughDrop });
       expect(applied).toEqual(['0019_validate_tasks_own_project', '0020_drop_tasks_project_id_fkey']);
       expect(await taskForeignKeys()).toEqual([{ conname: 'tasks_user_id_project_id_fkey', convalidated: true }]);
     } finally {
@@ -417,12 +434,12 @@ describe('0018_tasks_own_project', () => {
     const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
     const [db, deletion, observer] = [connect(), connect(), connect()];
     try {
-      await migrateToLatest(db, { provider: await migrationsThrough('0017_projects_user_id_id') });
+      await migrate(db, { provider: await migrationsThrough('0017_projects_user_id_id') });
       const provider = await migrationsThrough('0018_tasks_own_project');
 
       const { run } = await deletion.transaction().execute(async (trx) => {
         await sql`lock table projects in row exclusive mode`.execute(trx);
-        const run = migrateToLatest(db, { provider });
+        const run = migrate(db, { provider });
         await waitForLockWaiters(observer, 1);
         await sql`select id from projects for key share`.execute(observer);
         await sql`update tasks set title = title`.execute(observer);
@@ -434,6 +451,237 @@ describe('0018_tasks_own_project', () => {
     } finally {
       await Promise.all([db, deletion, observer].map((connection) => connection.destroy()));
     }
+  });
+});
+
+describe('앱의 요청에 물러나는 실행기 (T342)', () => {
+  const connections: Kysely<DatabaseSchema>[] = [];
+
+  afterEach(async () => {
+    await Promise.all(connections.splice(0).map((connection) => connection.destroy()));
+  });
+
+  const addNote: AppMigration = {
+    async up(db) {
+      await sql`create table half_table (id int)`.execute(db);
+      await sql`alter table items add column note text`.execute(db);
+    },
+  };
+
+  async function withItems(...next: AppMigration[]) {
+    const url = await scratchDatabaseUrl();
+    const [db, app, observer] = [1, 2, 3].map(() =>
+      createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger }),
+    ) as [Kysely<DatabaseSchema>, Kysely<DatabaseSchema>, Kysely<DatabaseSchema>];
+    connections.push(db, app, observer);
+    const items: AppMigration = {
+      async up(db) {
+        await sql`create table items (id int)`.execute(db);
+        await sql`create table owners (id int)`.execute(db);
+      },
+    };
+    await migrate(db, { provider: provider({ '0001_items': items }) });
+    const { lines, logger } = recordingLogger();
+    const sleeps: number[] = [];
+    const run = (waitsMs: number[], sleep: () => Promise<void> = async () => {}) =>
+      migrate(db, {
+        logger,
+        provider: provider({
+          '0001_items': items,
+          ...Object.fromEntries(next.map((migration, index) => [`000${index + 2}_next`, migration])),
+        }),
+        yieldRetry: {
+          waitsMs,
+          sleep: async (ms) => {
+            sleeps.push(ms);
+            await sleep();
+          },
+        },
+      });
+    return { db, app, observer, run, lines, sleeps };
+  }
+
+  const APPLIED = { applied: ['0002_next'] };
+
+  it('잠금을 얻지 못하면 모두 되돌려 앱을 막지 않으며 쉬었다가, 다시 해 적용한다', async () => {
+    const { db, app, observer, run, lines, sleeps } = await withItems(addNote);
+    const appDone = signal();
+    const { migrated } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from items`.execute(trx);
+      const secondSleep = signal();
+      const migrated = run([10, 20], async () => {
+        if (sleeps.length < 2) return;
+        secondSleep.open();
+        await appDone.wait;
+      });
+      await secondSleep.wait;
+      expect(await tableExists(observer, 'half_table')).toBe(false);
+      await observer.transaction().execute((other) => sql`lock table items in row exclusive mode nowait`.execute(other));
+      expect(await observer.connection().execute((other) => tryJobLock(other, MIGRATION_LOCK_NAME))).toBe(false);
+      return { migrated };
+    });
+    appDone.open();
+
+    expect(await migrated).toEqual(APPLIED);
+    expect(await tableExists(db, 'half_table')).toBe(true);
+    expect(sleeps).toEqual([10, 20]);
+    expect(lines).toEqual([yielded('0002_next', 10), yielded('0002_next', 20)]);
+  });
+
+  it('앞의 마이그레이션이 적용된 뒤 물러나면, 앞의 것은 두고 물러난 것만 다시 한다', async () => {
+    let firstRuns = 0;
+    const first: AppMigration = {
+      async up(db) {
+        firstRuns += 1;
+        await sql`create table first_table (id int)`.execute(db);
+      },
+    };
+    const { db, app, observer, run, lines } = await withItems(first, addNote);
+    const appDone = signal();
+    const yieldedOnce = signal();
+    const { migrated } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from items`.execute(trx);
+      const migrated = run([10], async () => {
+        yieldedOnce.open();
+        await appDone.wait;
+      });
+      await yieldedOnce.wait;
+      expect(await appliedNames(observer)).toEqual(['0001_items', '0002_next']);
+      return { migrated };
+    });
+    appDone.open();
+
+    expect(await migrated).toEqual({ applied: ['0002_next', '0003_next'] });
+    expect(await appliedNames(db)).toEqual(['0001_items', '0002_next', '0003_next']);
+    expect(firstRuns).toBe(1);
+    expect(lines).toEqual([yielded('0003_next', 10)]);
+  });
+
+  it('CONCURRENTLY가 INVALID 인덱스를 남기고 물러나도, 다시 해 유효한 인덱스로 끝난다', async () => {
+    const { app: olderSnapshot, db, observer, run, lines } = await withItems({
+      outsideTransaction: true,
+      async up(db) {
+        await sql`drop index concurrently if exists items_id`.execute(db);
+        await sql`create index concurrently items_id on items (id)`.execute(db);
+      },
+    });
+    const yieldedOnce = signal();
+    const snapshotClosed = signal();
+    const { migrated } = await olderSnapshot
+      .transaction()
+      .setIsolationLevel('repeatable read')
+      .execute(async (trx) => {
+        await sql`select 1`.execute(trx);
+        const migrated = run([10], async () => {
+          yieldedOnce.open();
+          await snapshotClosed.wait;
+        });
+        await yieldedOnce.wait;
+        expect(await indexState(observer, 'items_id')).toMatchObject([{ indisvalid: false }]);
+        return { migrated };
+      });
+    snapshotClosed.open();
+
+    expect(await migrated).toEqual(APPLIED);
+    expect(await indexState(db, 'items_id')).toMatchObject([{ indisvalid: true }]);
+    expect(lines).toEqual([yielded('0002_next', 10)]);
+  }, 15_000);
+
+  it('적힌 만큼 다시 해도 얻지 못하면 그 오류로 실패한다', async () => {
+    const { app, run, sleeps } = await withItems(addNote);
+    await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from items`.execute(trx);
+      await expect(run([10])).rejects.toMatchObject({ code: '55P03' });
+    });
+    expect(sleeps).toEqual([10]);
+  });
+
+  it('앱이 먼저 기다리기 시작해 서로 기다려도, 앱이 아니라 마이그레이션이 물러난다', async () => {
+    const itemsLocked = signal();
+    let appIsWaiting = async () => {};
+    const { app, observer, run, sleeps } = await withItems({
+      async up(db) {
+        await sql`alter table items add column note text`.execute(db);
+        itemsLocked.open();
+        await appIsWaiting();
+        await sql`alter table owners add column note text`.execute(db);
+      },
+    });
+    appIsWaiting = () => waitForLockWaiters(observer, 1);
+    const appDone = signal();
+    const { migrated } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from owners`.execute(trx);
+      const migrated = run([10], async () => {
+        appIsWaiting = async () => {};
+        await appDone.wait;
+      });
+      await itemsLocked.wait;
+      await sql`select count(*) from items`.execute(trx);
+      return { migrated };
+    });
+    appDone.open();
+
+    expect(await migrated).toEqual(APPLIED);
+    expect(sleeps).toEqual([10]);
+  });
+
+  it.each(['items', 'owners'])('자동 정리가 %s에 잡는 잠금은 물러나지 않고 0.4초 넘게 기다린다', async (table) => {
+    const { app: vacuum, observer, run, sleeps } = await withItems(addNote);
+    const { migrated } = await vacuum.transaction().execute(async (trx) => {
+      await sql`lock table ${sql.table(table)} in share update exclusive mode`.execute(trx);
+      const migrated = run([]);
+      await waitForLockWaiters(observer, 1);
+      await sql`insert into items values (1)`.execute(observer);
+      await Bun.sleep(600);
+      return { migrated };
+    });
+
+    expect(await migrated).toEqual(APPLIED);
+    expect(sleeps).toEqual([]);
+  });
+
+  const failingOnce = (code: string, outsideTransaction?: true): AppMigration => {
+    let failed = false;
+    return {
+      outsideTransaction,
+      async up(db) {
+        if (failed) return;
+        failed = true;
+        await sql`do $$ begin raise exception 'once' using errcode = ${sql.lit(code)}; end $$`.execute(db);
+      },
+    };
+  };
+
+  it.each([
+    { name: '교착', migration: failingOnce('40P01') },
+    { name: '트랜잭션 밖의 잠금 시간 초과', migration: failingOnce('55P03', true) },
+  ])('다시 한다: $name', async ({ migration }) => {
+    const { run, sleeps } = await withItems(migration);
+    expect(await run([10])).toEqual(APPLIED);
+    expect(sleeps).toEqual([10]);
+  });
+
+  it('잠금이 아닌 오류는 다시 하지 않는다', async () => {
+    const { run, lines, sleeps } = await withItems(failingOnce('22012'));
+    await expect(run([10])).rejects.toMatchObject({ code: '22012' });
+    expect({ lines, sleeps }).toEqual({ lines: [], sleeps: [] });
+  });
+
+  it('트랜잭션 밖의 마이그레이션은 잠금을 3초까지 기다린다', async () => {
+    const seen: string[] = [];
+    const { run } = await withItems({
+      outsideTransaction: true,
+      async up(db) {
+        const { rows } = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(db);
+        seen.push(...rows.map((row) => row.lock_timeout));
+      },
+    });
+    expect(await run([])).toEqual(APPLIED);
+    expect(seen).toEqual(['3s']);
+  });
+
+  it('기본으로 1초부터 두 배씩 30초까지, 모두 약 3분을 쉬며 열 번 다시 한다', () => {
+    expect(MIGRATION_YIELD_RETRY.waitsMs).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, ...Array(5).fill(30_000)]);
   });
 });
 
@@ -452,9 +700,9 @@ describe('0020_drop_tasks_project_id_fkey', () => {
       return connection;
     };
     const [db, app, observer] = [connect(), connect(), connect()];
-    await migrateToLatest(db, { provider: await migrationsThrough('0019_validate_tasks_own_project') });
+    await migrate(db, { provider: await migrationsThrough('0019_validate_tasks_own_project') });
     const provider = await migrationsThrough('0020_drop_tasks_project_id_fkey');
-    return { db, app, observer, drop: () => migrateToLatest(db, { provider }) };
+    return { db, app, observer, drop: (options: Partial<MigrateOptions> = {}) => migrate(db, { provider, ...options }) };
   }
 
   const DROPPED = { applied: ['0020_drop_tasks_project_id_fkey'] };
@@ -489,19 +737,22 @@ describe('0020_drop_tasks_project_id_fkey', () => {
     await run;
   });
 
-  it('계정 삭제처럼 projects 다음에 tasks를 쓰는 트랜잭션과 서로 기다리면, 앱이 아니라 마이그레이션이 물러나고 다시 돌리면 적용된다 (T338)', async () => {
+  it('계정 삭제처럼 projects 다음에 tasks를 쓰는 트랜잭션과 서로 기다리면, 앱이 아니라 마이그레이션이 물러나고 다시 해 적용된다 (T338, T342)', async () => {
     const { app, observer, drop } = await beforeDrop();
 
-    const failure = await app.transaction().execute(async (trx) => {
+    const { lines, logger } = recordingLogger();
+    const appDone = signal();
+    const { run } = await app.transaction().execute(async (trx) => {
       await sql`update projects set name = name`.execute(trx);
-      const run = drop().catch((error: unknown) => error);
+      const run = drop({ logger, yieldRetry: { waitsMs: [1_000], sleep: () => appDone.wait } });
       await waitForLockWaiters(observer, 1);
       await sql`update tasks set title = title`.execute(trx);
-      return run;
+      return { run };
     });
+    appDone.open();
 
-    expect(failure).toMatchObject({ message: 'canceling statement due to lock timeout' });
-    expect(await drop()).toEqual(DROPPED);
+    expect(await run).toEqual(DROPPED);
+    expect(lines).toEqual([yielded('0020_drop_tasks_project_id_fkey', 1_000)]);
   });
 
   it.each(['tasks', 'projects'])(
@@ -528,19 +779,21 @@ describe('역할을 만드는 마이그레이션', () => {
   it('역할이 이미 있는 서버의 다른 DB에도 모든 마이그레이션을 적용한다', async () => {
     const databases = [await migrationDatabase(), await migrationDatabase()];
     try {
-      for (const db of databases) expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
+      for (const db of databases) expect(await migrate(db)).toEqual({ applied: await allMigrationNames() });
     } finally {
       await Promise.all(databases.map((db) => db.destroy()));
     }
   });
 
-  it('슈퍼유저가 아니고 CREATEROLE만 있는 소유자가 모든 마이그레이션을 적용한다', async () => {
+  it('슈퍼유저가 아니고 CREATEROLE만 있는 소유자가, 남의 표가 있는 DB에도 모든 마이그레이션을 적용한다', async () => {
     const master = `tooday_master_${crypto.randomUUID().replaceAll('-', '')}`;
     const url = new URL(await scratchDatabaseUrl());
     const name = url.pathname.slice(1);
     const password = pg.escapeLiteral(decodeURIComponent(url.password));
+    const others = createPostgresMigrationDatabase({ url: url.toString(), timeouts: TIMEOUTS, logger: silentLogger });
+    await sql`create table others_table (id int)`.execute(others).finally(() => others.destroy());
     const alreadyMigrated = await migrationDatabase();
-    await migrateToLatest(alreadyMigrated).finally(() => alreadyMigrated.destroy());
+    await migrate(alreadyMigrated).finally(() => alreadyMigrated.destroy());
     await withAdmin(async (client) => {
       await client.query(`create role ${master} login createrole password ${password}`);
       scratchRoles.push(master);
@@ -550,7 +803,7 @@ describe('역할을 만드는 마이그레이션', () => {
     url.username = master;
     const db = createPostgresMigrationDatabase({ url: url.toString(), timeouts: TIMEOUTS, logger: silentLogger });
     try {
-      expect(await migrateToLatest(db)).toEqual({ applied: await allMigrationNames() });
+      expect(await migrate(db)).toEqual({ applied: await allMigrationNames() });
     } finally {
       await db.destroy();
     }

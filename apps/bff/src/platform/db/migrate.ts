@@ -1,8 +1,10 @@
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { Migrator } from 'kysely/migration';
+import { DatabaseError } from 'pg';
 import { releaseJobLock, tryJobLock } from '#bff/platform/db/job-lock';
-import { type AppMigrationProvider, StaticMigrationProvider } from '#bff/platform/db/migrations';
+import { type AppMigration, type AppMigrationProvider, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
+import type { Logger } from '#bff/platform/logging';
 
 export const MIGRATION_LOCK_NAME = 'migrations';
 
@@ -24,6 +26,50 @@ async function acquireMigrationLock(conn: Kysely<DatabaseSchema>, wait: Migratio
   }
 }
 
+export interface MigrationYieldRetry {
+  readonly waitsMs: readonly number[];
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+export const MIGRATION_YIELD_RETRY: MigrationYieldRetry = {
+  waitsMs: [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 30_000],
+  sleep: Bun.sleep,
+};
+
+const YIELD_AFTER_MS = 400;
+
+const LOCK_NOT_TAKEN: ReadonlySet<string | undefined> = new Set(['55P03', '40P01']);
+
+const isLockNotTaken = (error: unknown): error is DatabaseError =>
+  error instanceof DatabaseError && LOCK_NOT_TAKEN.has(error.code);
+
+async function moveAutovacuumAside(db: Kysely<unknown>): Promise<void> {
+  const { rows: ownTables } = await sql<{ name: string }>`
+    select tablename as name from pg_tables
+    where schemaname = current_schema() and pg_has_role(tableowner, 'usage')
+    order by tablename
+  `.execute(db);
+  for (const { name } of ownTables) {
+    await sql`lock table ${sql.id(name)} in share update exclusive mode`.execute(db);
+  }
+}
+
+async function giveUpLocksBeforeRequests(db: Kysely<unknown>): Promise<void> {
+  await sql`set local lock_timeout = ${sql.lit(YIELD_AFTER_MS)}`.execute(db);
+}
+
+function yielding(migration: AppMigration): AppMigration {
+  if (migration.outsideTransaction) return migration;
+  return {
+    ...migration,
+    up: async (db) => {
+      await moveAutovacuumAside(db);
+      await giveUpLocksBeforeRequests(db);
+      await migration.up(db);
+    },
+  };
+}
+
 /**
  * 버전드 마이그레이션 실행. Migrator가 이력 테이블(kysely_migration)로 적용 여부를 관리하므로
  * 부팅 시 항상 호출해도 안전하다. 마이그레이션은 하나씩 따로 적용한다. `outsideTransaction`이면
@@ -32,25 +78,44 @@ async function acquireMigrationLock(conn: Kysely<DatabaseSchema>, wait: Migratio
  */
 export async function migrateToLatest(
   db: Kysely<DatabaseSchema>,
-  options: { provider?: AppMigrationProvider; lockWait?: MigrationLockWait } = {},
+  options: {
+    logger: Logger;
+    provider?: AppMigrationProvider;
+    lockWait?: MigrationLockWait;
+    yieldRetry?: MigrationYieldRetry;
+  },
 ): Promise<{ applied: string[] }> {
-  const { provider = new StaticMigrationProvider(), lockWait = MIGRATION_LOCK_WAIT } = options;
+  const {
+    logger,
+    provider = new StaticMigrationProvider(),
+    lockWait = MIGRATION_LOCK_WAIT,
+    yieldRetry = MIGRATION_YIELD_RETRY,
+  } = options;
+  const definitions = await provider.getMigrations();
+  const migrations = Object.fromEntries(Object.entries(definitions).map(([name, migration]) => [name, yielding(migration)]));
+
+  async function applyNext(migrator: Migrator, name: string): Promise<string[]> {
+    for (let yields = 0; ; yields += 1) {
+      const { error, results = [] } = await migrator.migrateUp({
+        disableTransactions: migrations[name]?.outsideTransaction === true,
+      });
+      if (!error) return results.filter((r) => r.status === 'Success').map((r) => r.migrationName);
+      const waitMs = yieldRetry.waitsMs[yields];
+      if (waitMs === undefined || !isLockNotTaken(error)) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+      logger.warn('migration_yielded', { migration: name, code: error.code, message: error.message, retryInMs: waitMs });
+      await yieldRetry.sleep(waitMs);
+    }
+  }
+
   return db.connection().execute(async (conn) => {
-    const migrator = new Migrator({ db: conn, provider });
+    const migrator = new Migrator({ db: conn, provider: { getMigrations: async () => migrations } });
     await acquireMigrationLock(conn, lockWait);
     try {
-      const definitions = await provider.getMigrations();
       const pending = (await migrator.getMigrations()).filter((m) => m.executedAt === undefined);
       const applied: string[] = [];
-      for (const { name } of pending) {
-        const { error, results } = await migrator.migrateUp({
-          disableTransactions: definitions[name]?.outsideTransaction === true,
-        });
-        if (error) {
-          throw error instanceof Error ? error : new Error(String(error));
-        }
-        applied.push(...(results ?? []).filter((r) => r.status === 'Success').map((r) => r.migrationName));
-      }
+      for (const { name } of pending) applied.push(...(await applyNext(migrator, name)));
       return { applied };
     } finally {
       await releaseJobLock(conn, MIGRATION_LOCK_NAME);
