@@ -31,75 +31,38 @@ async function setup() {
 }
 const series = async (f: () => Promise<string>, n: number, gap = 200) => { const out: string[] = []; for (let i = 0; i < n; i++) { out.push(await f()); await Bun.sleep(gap); } return out.join(' '); };
 
-it('한도', async () => {
-  const { count, kill, raw } = await setup();
-  const b = await boot(roleUrl());
-  await Bun.sleep(1500);
-  say(`한도: 켠 뒤 연결 ${await count()}`);
-  await raw(`alter role ${ROLE} connection limit 1`);
-  say(`한도 찬 채 첫 점검: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} connection limit 150`);
-  say(`한도 푼 뒤: ${await series(b.ready, 3)} 연결 ${await count()}`);
-  await raw(`alter role ${ROLE} connection limit 0`);
-  say(`붙어 있는 채 한도 0: ${await series(b.ready, 3)}`);
-  await kill(); await Bun.sleep(300);
-  say(`모두 끊고 한도 0: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} connection limit 150`);
-  say(`다시 풂: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} nologin`); await kill(); await Bun.sleep(300);
-  say(`로그인 막고 끊음: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} login`);
-  say(`다시 염: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} password 'other-${crypto.randomUUID()}'`);
-  say(`비밀번호만 바꿈: ${await series(b.ready, 3)}`);
-  await kill(); await Bun.sleep(300);
-  say(`비밀번호 바꾸고 끊음: ${await series(b.ready, 3)}`);
-  await raw(`alter role ${ROLE} password '${PW}'`);
-  say(`되돌림: ${await series(b.ready, 3)}`);
-  say(`살아 있나 ${b.child.exitCode === null} 경고 ${b.warns()}`);
-  b.child.kill('SIGTERM'); await b.child.exited;
-}, 90_000);
+const login = async (port: number) => { const t = performance.now(); const r = await fetch(`http://127.0.0.1:${port}/trpc/auth.login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' }, body: JSON.stringify({ email: `${crypto.randomUUID()}@tooday.app`, password: 'correct-horse-battery' }), signal: AbortSignal.timeout(40_000) }).then((x) => x.status, () => 0); return { r, ms: Math.round(performance.now() - t) }; };
+const RATE = { BFF_RATE_LIMIT_LOGIN_IP: '100000' };
 
-it('연결 수', async () => {
-  const { owner, count } = await setup();
-  await owner.transaction().execute(async (blocker) => {
-    await sql`lock table refresh_tokens, tasks, audit_events, users in access exclusive mode`.execute(blocker);
-    const b = await boot(roleUrl(), { BFF_PG_POOL_SIZE: '10' });
-    const posts = Array.from({ length: 30 }, (_, i) => fetch(`http://127.0.0.1:${b.port}/trpc/auth.login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' }, body: JSON.stringify({ email: `n${i}@tooday.app`, password: 'correct-horse-battery' }) }).then((r) => r.status, () => 0));
-    let most = 0; const seen: string[] = [];
-    for (let i = 0; i < 12; i++) { const r = await Promise.all(Array.from({ length: 8 }, () => b.ready())); seen.push(...r.map((x) => x.split('/')[0]!)); most = Math.max(most, await count()); await Bun.sleep(200); }
-    say(`풀이 찬 동안 겹친 점검 ${seen.length}개 가운데 200 ${seen.filter((x) => x === '200').length}개, 연결 최대 ${most}`);
-    b.child.kill('SIGKILL'); await b.child.exited; await Promise.all(posts);
-  });
-}, 90_000);
-
-for (const [name, frozen, checks, drain] of [['평소', false, 0, 0], ['점검 셋이 도는 중', false, 3, 0], ['얼린 연결', true, 0, 0], ['얼린 연결에 점검 셋', true, 3, 0], ['얼린 연결에 점검 셋, drain 1초', true, 3, 1000]] as const) {
-  it(`종료 ${name}`, async () => {
-    await setup();
-    const proxy = startFreezableProxy(roleUrl());
-    const b = await boot(proxy.url, { BFF_SHUTDOWN_DRAIN_DELAY_MS: String(drain) });
-    await b.ready(); await Bun.sleep(1000);
-    if (frozen) proxy.freezeExisting();
-    const pending = Array.from({ length: checks }, () => b.ready());
-    await Bun.sleep(100);
-    const s = performance.now();
-    b.child.kill('SIGTERM');
-    const code = await Promise.race([b.child.exited, Bun.sleep(60_000).then(() => 'stuck')]);
-    say(`종료 ${name}: ${Math.round(performance.now() - s)}ms 코드 ${code}; 점검 ${(await Promise.all(pending)).join(' ')}; ${b.logs.filter((l) => l.includes('shutdown_completed')).map((l) => /"forced":\w+/.exec(l)?.[0]).join()} 경고 ${b.warns()}`);
-    proxy.stop();
-  }, 90_000);
-}
-
-it('회복', async () => {
-  await setup();
-  for (const gap of [300, 1000, 1900]) {
-    const proxy = startFreezableProxy(roleUrl());
-    const b = await boot(proxy.url);
-    await b.ready();
-    proxy.freezeExisting();
-    const list: Promise<string>[] = [];
-    for (let i = 0; i < Math.ceil(6000 / gap); i++) { const at = i * gap; list.push(b.ready().then((r) => `${at}:${r}`)); await Bun.sleep(gap); }
-    say(`얼린 뒤 ${gap}ms마다: ${(await Promise.all(list)).join(' ')} 경고 ${b.warns()}`);
-    b.child.kill('SIGKILL'); await b.child.exited; proxy.stop();
+if (process.env.SCENE === 'life') it('수명', async () => {
+  const { count, raw } = await setup();
+  const b = await boot(roleUrl(), RATE);
+  await Promise.all(Array.from({ length: 6 }, () => login(b.port)));
+  await b.ready();
+  const open = await count();
+  for (const [name, limit] of [['딱 찬 한도', open], ['하나 넘친 한도', open - 1]] as const) {
+    await raw(`alter role ${ROLE} connection limit ${limit}`);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) { const [a, l] = await Promise.all([b.ready(), login(b.port)]); out.push(`${a.split('/')[0]}|${l.r}`); await Bun.sleep(500); }
+    say(`수명 ${process.env.LIFE} ${name} ${limit}(연결 ${open}): 점검|요청 ${out.join(' ')} 끝 연결 ${await count()}`);
   }
-}, 90_000);
+  say(`경고 ${b.warns()}`);
+  b.child.kill('SIGKILL'); await b.child.exited;
+}, 60_000);
+
+for (const wait of process.env.SCENE === 'blocked' ? [0, 20] : []) it(`막힘 ${wait}`, async () => {
+  await setup();
+  const proxy = startFreezableProxy(roleUrl());
+  const b = await boot(proxy.url, { ...RATE, BFF_PG_POOL_SIZE: '3' });
+  for (let i = 0; i < 3; i++) await Promise.all(Array.from({ length: 8 }, () => login(b.port)));
+  await b.ready();
+  const frozen = proxy.openConnections(); proxy.freezeExisting();
+  const s = performance.now(); const at = () => Math.round((performance.now() - s) / 100) / 10;
+  await Bun.sleep(wait * 1000);
+  const ends: { from: number; to: number; r: number }[] = []; const jobs: Promise<void>[] = []; const ready: string[] = [];
+  for (let i = 0; i < 40; i++) { const from = at(); jobs.push(login(b.port).then(({ r }) => { ends.push({ from, to: at(), r }); })); if (i % 5 === 0) ready.push(`${from}:${(await b.ready()).split('/')[0]}`); await Bun.sleep(1000); }
+  await Promise.all(jobs);
+  const bad = ends.filter((e) => e.r !== 401);
+  say(`막힘 뒤 ${wait}초부터 요청: 얼린 연결 ${frozen}, 요청 ${ends.length}개 가운데 실패 ${bad.length}개, 실패로 끝난 요청이 시작된 때 ${Math.min(...bad.map((e) => e.from))}~${Math.max(...bad.map((e) => e.from))}초, 첫 성공 시작 ${Math.min(...ends.filter((e) => e.r === 401).map((e) => e.from))}초, 점검 ${ready.join(' ')}, 경고 ${b.warns()}`);
+  b.child.kill('SIGKILL'); await b.child.exited; proxy.stop();
+}, 110_000);

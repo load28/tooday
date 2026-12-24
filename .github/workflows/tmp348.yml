@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  scenes_new:
+  life_4:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -34,8 +34,9 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          cd apps/bff && LABEL=new NO_COLOR=1 bun test src/tmp348.test.ts 2>&1 | grep -vE "^\s*$" | cut -c1-900
-  scenes_main:
+          sed -i 's/connectTimeoutMs: answerWithinMs,/connectTimeoutMs: answerWithinMs, maxLifetimeSeconds: 4,/' apps/bff/src/platform/db/postgres.ts && git diff --stat
+          cd apps/bff && SCENE=life LIFE=4 NO_COLOR=1 bun test src/tmp348.test.ts 2>&1 | grep -vE "^\s*$" | cut -c1-1500
+  life_0:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -61,10 +62,9 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          git fetch -q --depth 1 origin main
-          git checkout -q FETCH_HEAD -- apps/bff/src/index.ts
-          cd apps/bff && LABEL=main NO_COLOR=1 bun test src/tmp348.test.ts 2>&1 | grep -vE "^\s*$" | cut -c1-900
-  mutations:
+          sed -i 's/connectTimeoutMs: answerWithinMs,/connectTimeoutMs: answerWithinMs, maxLifetimeSeconds: 0,/' apps/bff/src/platform/db/postgres.ts && git diff --stat
+          cd apps/bff && SCENE=life LIFE=0 NO_COLOR=1 bun test src/tmp348.test.ts 2>&1 | grep -vE "^\s*$" | cut -c1-1500
+  blocked:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -90,4 +90,4 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: |
-          timeout 1300 python3 tmp348/mut.py
+          cd apps/bff && SCENE=blocked LIFE=1800 NO_COLOR=1 bun test src/tmp348.test.ts 2>&1 | grep -vE "^\s*$" | cut -c1-1500
