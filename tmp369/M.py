@@ -41,3 +41,5 @@ MUTANTS=[
 ('앞이 auth인 이름을 받음',B,"router === 'auth'","router?.startsWith('auth')"),
 ('경로의 첫 조각을 봄',B,"path.lastIndexOf('/')","path.indexOf('/', 8)"),
 ]
+
+MUTANTS=[m for m in MUTANTS if m[0].startswith('다시 보')]

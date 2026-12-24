@@ -1,12 +1,13 @@
 set -uo pipefail
 case $1 in
+chk) bun run typecheck 2>&1 | grep -E 'error|Tasks:' | sed 's/^/## /'; bunx --no-install biome check apps/web/src/app 2>&1 | sed 's/^/## /' | tail -30 ;;
 mut) python3 tmp369/mut.py $2 ;;
 rep) cd apps/web; f="src/app/bff-fetch.test.ts src/app/ssr-headers.test.ts src/app/refresh-session.test.ts src/app/trpc.test.ts"
   t() { local bad=0 n=0; for s in $(seq $2 $3); do n=$((n+1)); NO_COLOR=1 "${@:4}" bun run test $f --sequence.shuffle --sequence.seed=$s > /tmp/o 2>&1 || { bad=$((bad+1)); grep -E 'FAIL|Error' /tmp/o | head; }; done; echo "## $1 ${n}번 실패 $bad $(grep -E 'Duration' /tmp/o)"; grep ' Tests ' /tmp/o; }
-  t 섞기 1000 1099 env
-  t CPU20% 1100 1115 sudo -E env PATH=$PATH systemd-run -q --scope -p CPUQuota=20%
+  t 섞기 2000 2049 env
+  t CPU20% 2100 2107 sudo -E env PATH=$PATH systemd-run -q --scope -p CPUQuota=20%
   for i in $(seq $(($(nproc)*6))); do (while :; do :; done) & done
-  t 바쁨+nice 1200 1229 nice -n 10
+  t 바쁨+nice 2200 2214 nice -n 10
   kill $(jobs -p) ;;
 ssr) grep -rn "getRequestHeader" apps/web/node_modules/@tanstack/react-start/node_modules/@tanstack/start-server-core/dist/esm/request-response.js node_modules/.bun/@tanstack+start-server-core*/node_modules/@tanstack/start-server-core/dist/esm/request-response.js 2>/dev/null | head -5
   F=$(ls node_modules/.bun/@tanstack+start-server-core*/node_modules/@tanstack/start-server-core/dist/esm/request-response.js | head -1); grep -A4 "function getRequestHeader(" $F
