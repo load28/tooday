@@ -399,8 +399,9 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(keys).toHaveLength(6);
     for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
     expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
-    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
-    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
+    expect(await redis.pttl(`session:${brief.sessionId}`)).toBeLessThanOrEqual(2_000);
+    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(50_000);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(50_000);
   });
 
   it('짧은 세션 뒤에 긴 세션이 생기면 목록의 만료도 긴 쪽으로 늘어난다 (T314)', async () => {
@@ -408,7 +409,66 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeLessThanOrEqual(5_000);
 
     await make(LONG).issue(USER_ID);
-    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(50_000);
+  });
+
+  describe('세션은 마지막 토큰과 함께 끝나고, 끝난 토큰을 붙잡지 않는다 (T319)', () => {
+    const hashesOf = async (sessionId: string) => (await redis.smembers(`session:${sessionId}`)).sort();
+    const endedHashes = (count: number) => Array.from({ length: count }, () => hashRefreshToken(crypto.randomUUID()));
+    async function rotated(store: RedisRefreshTokenStore, token: string) {
+      const next = await store.rotate(token);
+      if (!next) throw new Error('회전이 실패했다');
+      return next;
+    }
+
+    it('세션의 만료는 언제나 마지막에 준 토큰의 만료다. 옛 배포가 절대 만료로 써 둔 세션도 갱신하면 맞춰진다', async () => {
+      const store = make(LONG);
+      const issued = await store.issue(USER_ID);
+      expect(await redis.pttl(`session:${issued.sessionId}`)).toBeLessThanOrEqual(LONG.idleTtlMs);
+
+      await redis.pexpire(`session:${issued.sessionId}`, LONG.absoluteTtlMs);
+      const { sessionId } = await rotated(store, issued.token);
+      const left = await redis.pttl(`session:${sessionId}`);
+      expect(left).toBeGreaterThan(50_000);
+      expect(left).toBeLessThanOrEqual(LONG.idleTtlMs);
+    });
+
+    it('갱신하지 않은 세션은 토큰이 끝날 때 함께 끝나 다음 로그인 때 목록에서도 빠지고, 갱신한 세션은 이어진다', async () => {
+      const store = make(LONG);
+      const brief = make({ idleTtlMs: 500, absoluteTtlMs: 60_000 });
+      const [left, used] = [await brief.issue(USER_ID), await brief.issue(USER_ID)];
+      await rotated(store, used.token);
+      await Bun.sleep(550);
+
+      expect(await store.isSessionLive(left.sessionId)).toBe(false);
+      expect(await store.isSessionLive(used.sessionId)).toBe(true);
+      const latest = await store.issue(USER_ID);
+      expect(await sessionsOf(USER_ID)).toEqual([used.sessionId, latest.sessionId].sort());
+    });
+
+    it('갱신 한 번이 확인하는 해시는 100개까지고, 쌓인 끝난 토큰은 갱신마다 줄어 없어진다', async () => {
+      const store = make(LONG);
+      const first = await store.issue(USER_ID);
+      await redis.sadd(`session:${first.sessionId}`, ...endedHashes(250));
+      const live = [first, await rotated(store, first.token)];
+      expect([152, 153]).toContain((await hashesOf(first.sessionId)).length);
+
+      for (let i = 0; i < 4; i += 1) live.push(await rotated(store, live.at(-1)?.token ?? ''));
+      expect(await hashesOf(first.sessionId)).toEqual(live.map(({ token }) => hashRefreshToken(token)).sort());
+    });
+
+    it('회전된 토큰도 만료되기 전에는 남아, 다시 오면 세션의 모든 토큰이 폐기된다', async () => {
+      const store = make(LONG);
+      const stolen = await store.issue(USER_ID);
+      await redis.sadd(`session:${stolen.sessionId}`, ...endedHashes(50));
+      let current = stolen;
+      for (let i = 0; i < 3; i += 1) current = await rotated(store, current.token);
+
+      const reused: unknown[] = [];
+      expect(await store.rotate(stolen.token, { onReuseDetected: (session) => reused.push(session) })).toBeNull();
+      expect(reused).toEqual([{ userId: USER_ID, sessionId: stolen.sessionId }]);
+      expect(await redis.keys('*')).toEqual([]);
+    });
   });
 
   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });

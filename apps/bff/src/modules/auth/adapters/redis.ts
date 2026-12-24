@@ -41,24 +41,27 @@ end
 `;
 
 const ADD_TOKEN_LUA = `
+local function dropEnded(setKey, memberPrefix, checkCount)
+  for _, member in ipairs(redis.call('SRANDMEMBER', setKey, checkCount)) do
+    if redis.call('EXISTS', memberPrefix .. member) == 0 then redis.call('SREM', setKey, member) end
+  end
+end
 local function addToken(t)
   redis.call('SET', t.key, t.value, 'PX', t.px)
   redis.call('SADD', t.sessKey, t.hash)
-  redis.call('PEXPIRE', t.sessKey, t.absolutePx)
+  redis.call('PEXPIRE', t.sessKey, t.px)
   redis.call('SADD', t.userKey, t.sessionId)
-  if redis.call('PTTL', t.userKey) < t.absolutePx then redis.call('PEXPIRE', t.userKey, t.absolutePx) end
+  if redis.call('PTTL', t.userKey) < t.px then redis.call('PEXPIRE', t.userKey, t.px) end
 end
 `;
 
 const ISSUE_SCRIPT = redisScript(`${ADD_TOKEN_LUA}
 local tokenKey, sessKey, userKey = unpack(KEYS)
-local value, px, hash, sessionId, absolutePx, sessionPrefix, checkCount = unpack(ARGV)
-for _, id in ipairs(redis.call('SRANDMEMBER', userKey, checkCount)) do
-  if redis.call('EXISTS', sessionPrefix .. id) == 0 then redis.call('SREM', userKey, id) end
-end
+local value, px, hash, sessionId, sessionPrefix, checkCount = unpack(ARGV)
+dropEnded(userKey, sessionPrefix, checkCount)
 addToken({
-  key = tokenKey, hash = hash, value = value, px = px,
-  sessKey = sessKey, sessionId = sessionId, userKey = userKey, absolutePx = tonumber(absolutePx),
+  key = tokenKey, hash = hash, value = value, px = tonumber(px),
+  sessKey = sessKey, sessionId = sessionId, userKey = userKey,
 })
 return 1
 `);
@@ -112,9 +115,10 @@ redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
 local px = math.min(tonumber(ARGV[4]), absolute - now)
 if px < 1 then px = 1 end
 local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
+dropEnded(sessKey, ARGV[8], ARGV[11])
 addToken({
   key = ARGV[5], hash = ARGV[6], value = nextValue, px = px,
-  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey, absolutePx = absolute - now,
+  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey,
 })
 return { 'rotated', raw, tostring(px) }
 `);
@@ -123,7 +127,7 @@ const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
 /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
 const USER_SESSIONS_PREFIX = 'user-sessions:';
-const SESSIONS_CHECKED_PER_ISSUE = 100;
+const ENDED_CHECK_COUNT = 100;
 
 /**
  * RefreshTokenStore의 Redis 어댑터.
@@ -182,15 +186,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     await ISSUE_SCRIPT.run(
       this.send,
       [this.tokenKey(hash), this.sessionKey(sessionId), this.userSessionsKey(userId)],
-      [
-        JSON.stringify(value),
-        String(Math.max(1, expiresAt - now)),
-        hash,
-        sessionId,
-        String(Math.max(1, absoluteExpiresAt - now)),
-        SESSION_PREFIX,
-        String(SESSIONS_CHECKED_PER_ISSUE),
-      ],
+      [JSON.stringify(value), String(Math.max(1, expiresAt - now)), hash, sessionId, SESSION_PREFIX, String(ENDED_CHECK_COUNT)],
     );
     return issued;
   }
@@ -222,6 +218,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
         TOKEN_PREFIX,
         refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
         next.seed ?? '',
+        String(ENDED_CHECK_COUNT),
       ],
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
@@ -267,7 +264,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {
-    // 세션 SET은 TTL=absolute라 폐기(del) 또는 absolute 만료 시 사라진다 → EXISTS 한 번으로 판정.
+    // 세션 SET의 TTL은 마지막에 준 토큰과 같아, 폐기(del)되거나 그 토큰이 만료되면 사라진다 → EXISTS 한 번으로 판정.
     return this.redis.exists(this.sessionKey(sessionId));
   }
 
