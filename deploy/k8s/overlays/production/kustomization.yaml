@@ -59,6 +59,7 @@ patches:
         path: /metadata/annotations
         value:
           alb.ingress.kubernetes.io/healthcheck-path: /robots.txt
+          alb.ingress.kubernetes.io/target-group-attributes: deregistration_delay.timeout_seconds=30,stickiness.enabled=true,stickiness.type=lb_cookie,stickiness.lb_cookie.duration_seconds=60
   # ALB는 IP 대상으로 Pod에 바로 붙는다 — VPC 대역(ALB ENI)에서 BFF로 들어오는 것을 연다
   - target:
       kind: NetworkPolicy
