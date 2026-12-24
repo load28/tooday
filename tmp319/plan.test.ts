@@ -1,6 +1,7 @@
 import { it } from 'bun:test';
 import { sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { SqlRefreshTokenStore as Main } from '#bff/modules/auth/adapters/sql-main';
 import { testDatabase } from '#bff/platform/db/testing';
 it('plans', async () => {
   const admin = new Bun.SQL(process.env.PG_TEST_URL ?? '');
@@ -28,10 +29,12 @@ it('plans', async () => {
       const text = rows.map((r) => Object.values(r)[0] ?? '');
       console.log(`## ${label} ${name}: ${text.filter((l) => /Scan|Bitmap|Execution|Buffers: shared|Removed/.test(l)).map((l) => l.trim().replace(/\(cost.*?\) /, '')).slice(0, 7).join(' | ')}`);
     }
-    const times: number[] = [];
-    for (let i = 0; i < 60; i += 1) { const t = performance.now(); if (!(await store.isSessionLive(id))) throw new Error('dead'); times.push(performance.now() - t); }
-    times.sort((a, b) => a - b);
-    console.log(`## ${label} isSessionLive p50 ${times[30]?.toFixed(2)}ms`);
+    for (const [name, st] of [['main', new Main({ db, idleTtlMs: 1, absoluteTtlMs: 1, reuseGraceMs: 0 })], ['new', store]] as const) {
+      const times: number[] = [];
+      for (let i = 0; i < 200; i += 1) { const t = performance.now(); if (!(await st.isSessionLive(id))) throw new Error('dead'); times.push(performance.now() - t); }
+      times.sort((a, b) => a - b);
+      console.log(`## ${label} ${name} isSessionLive p50 ${times[100]?.toFixed(2)}ms`);
+    }
   };
   await fill(250, 1344, "interval '1 day'");
   const [small, mid, large] = [(await store.issue(user.id)).sessionId, await big(1344), await big(20_000)];
