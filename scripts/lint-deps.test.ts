@@ -74,7 +74,10 @@ const ruleCases: readonly RuleCase[] = [
   },
   {
     rule: 'web-only-bff-entry',
-    forbidden: everyPair([`${WEB}/app`, `${WEB}/routes/_app`, `${WEB}/features/today`], [`${BFF}/app`, `${BFF}/modules/task/router`]),
+    forbidden: everyPair(
+      [`${WEB}/app`, `${WEB}/routes/_app`, `${WEB}/features/today`],
+      [`${BFF}/app`, `${BFF}/modules/task/router`],
+    ),
     allowed: [[`${WEB}/app`, '@tooday/bff']],
   },
   {
