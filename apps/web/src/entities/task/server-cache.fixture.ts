@@ -15,6 +15,7 @@ export const task: Task = {
   status: 'todo',
   version: 1,
 };
+export const overdue: Task = { ...task, id: 'old', title: '밀린 일', date: '2026-08-01', version: 1 };
 export const project: Project = { id: 'p1', name: '앱', color: 'blue' };
 export const week = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies TaskScope;
 export const seed: TaskHydration = {

@@ -3,7 +3,7 @@ import type { Task, TaskScope } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import type { TaskServerCache } from '@/entities/task/server-cache';
-import { deferred, make, project, seed, server, task, week } from '@/entities/task/server-cache.fixture';
+import { deferred, make, overdue, project, seed, server, task, week } from '@/entities/task/server-cache.fixture';
 
 it('업무 액션과 원격 델타가 집계 DB 구독을 함께 갱신한다', async () => {
   const remote = server();
@@ -236,7 +236,6 @@ describe('프로젝트 집계', () => {
 });
 
 describe('패턴 인사이트 집계', () => {
-  const overdue: Task = { ...task, id: 'old', title: '밀린 일', date: '2026-08-01', version: 1 };
   const input = { today: '2026-09-16', days: 28 } as const;
 
   const unsubscribes: Array<() => void> = [];
@@ -639,30 +638,5 @@ describe('패턴 인사이트 집계', () => {
     ).rejects.toThrow('offline');
     await data.pull();
     await vi.waitFor(() => expect(remote.transport.insights).toHaveBeenCalledTimes(2));
-  });
-
-  it('화면 범위 밖의 밀린 일도 서버가 준 행으로 오늘로 옮기고, 끝나면 범위 밖 행은 정리한다', async () => {
-    const remote = server();
-    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
-    const data = make(remote.transport);
-    await data.preload(week);
-    expect(data.tasks.has('old')).toBe(false);
-
-    await data.commands.moveTaskToDate({ taskId: 'old', date: '2026-09-16', task: overdue });
-    expect(remote.transport.update).toHaveBeenCalledWith({ id: 'old', patch: { date: '2026-09-16' } }, expect.any(AbortSignal));
-    expect(data.tasks.get('old')).toMatchObject({ date: '2026-09-16', version: 2 }); // 이번 주 범위로 들어왔으니 유지
-
-    await data.commands.setTaskStatus({ taskId: 'old', status: 'done', task: { ...overdue, date: '2026-09-16', version: 2 } });
-    expect(remote.rows.get('old')?.status).toBe('done');
-  });
-
-  it('범위 밖 행으로 완료 처리하면 서버에 반영하고 로컬에는 남기지 않는다', async () => {
-    const remote = server();
-    remote.rows.set(overdue.id, { ...overdue, syncSeq: 1, deleted: false });
-    const data = make(remote.transport);
-    await data.preload(week);
-    await data.commands.setTaskStatus({ taskId: 'old', status: 'done', task: overdue });
-    expect(remote.rows.get('old')?.status).toBe('done');
-    await vi.waitFor(() => expect(data.tasks.has('old')).toBe(false));
   });
 });
