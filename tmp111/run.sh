@@ -12,5 +12,6 @@ src) cd $(readlink -f apps/bff/node_modules/$2); shift 2; bash -c "$*" ;;
 size) ap ${2:-main}; bash tmp111/size.sh ;;
 cat) cat ${2//,/ } ;;
 herd) ap ${2:-main}; cp tmp111/herd.ts apps/bff/src/tmp111-herd.ts; ulimit -n 65000; nproc; cd apps/bff; for n in ${3//,/ }; do LABEL=${2:-main} N=$n BUN_CONFIG_MAX_HTTP_REQUESTS=20000 timeout 120 bun src/tmp111-herd.ts 2>&1 | tail -20; done ;;
+dep) timeout 700 python3 tmp111/dep.py ;;
 esac
 exit 0

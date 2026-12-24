@@ -1,0 +1,78 @@
+diff --git a/.dependency-cruiser.cjs b/.dependency-cruiser.cjs
+index 164adeb..0c9206d 100644
+--- a/.dependency-cruiser.cjs
++++ b/.dependency-cruiser.cjs
+@@ -17,9 +17,17 @@ module.exports = {
+     {
+       name: 'web-ui-no-query-or-transport',
+       severity: 'error',
+-      comment: 'UI는 DB·Store·업무 액션으로 접근한다. Query와 전송 구현은 컬렉션/조립 계층에 한정한다.',
++      comment: 'UI는 DB·Store·업무 액션으로 접근한다. Query와 tRPC 라이브러리는 컬렉션/조립 계층에 한정한다.',
+       from: { path: '^apps/web/src/features/' },
+-      to: { path: '(@tanstack/(react-query|query-core|query-db-collection|react-router-ssr-query)|@trpc/|apps/web/src/app/(trpc|bff-fetch|refresh-session|ssr-headers))' },
++      to: { path: '(@tanstack/(react-query|query-core|query-db-collection|react-router-ssr-query)|@trpc/)' },
++    },
++    {
++      name: 'web-app-only-from-assembly',
++      severity: 'error',
++      comment:
++        'web app(통신·문서 헤더 같은 앱 인프라)은 앱을 조립하는 routes와 src 바로 아래의 파일만 import 할 수 있습니다 — 다른 폴더는 필요한 통신을 포트로 받습니다 (docs/conventions/web-entities.md).',
++      from: { path: '^apps/web/src/[^/]+/', pathNot: ['^apps/web/src/(app|routes)/'] },
++      to: { path: '^apps/web/src/app/' },
+     },
+     {
+       name: 'no-circular',
+@@ -75,16 +83,16 @@ module.exports = {
+       name: 'web-layer-direction',
+       severity: 'error',
+       comment:
+-        'web 레이어는 routes → features → entities → shared 단방향 (app은 shared와 같은 최하층) — 하위 레이어는 상위 레이어를 import 할 수 없습니다.',
++        'web 레이어는 routes → features → entities → shared 단방향 (app은 shared만 앎) — 하위 레이어는 상위 레이어를 import 할 수 없습니다.',
+       from: { path: '^apps/web/src/(shared|app)/' },
+       to: { path: '^apps/web/src/(features|routes|entities)/' },
+     },
+     {
+       name: 'web-entities-direction',
+       severity: 'error',
+-      comment: 'web entities(모델·컬렉션·액션)는 shared만 import 할 수 있으며 통신은 포트로 주입합니다 — FSD 부분 채택 (docs/conventions/web-entities.md).',
++      comment: 'web entities(모델·컬렉션·액션)는 상위 레이어를 import 할 수 없습니다 — FSD 부분 채택 (docs/conventions/web-entities.md).',
+       from: { path: '^apps/web/src/entities/' },
+-      to: { path: '^apps/web/src/(features|routes|app)/' },
++      to: { path: '^apps/web/src/(features|routes)/' },
+     },
+     {
+       name: 'web-no-cross-entity',
+diff --git a/README.md b/README.md
+index baeb003..1838770 100644
+--- a/README.md
++++ b/README.md
+@@ -66,11 +66,12 @@ apps/web/src/
+                       #   도메인 무관은 shared/, 조립은 routes/
+   entities/<domain>/  # 도메인 공용 모델·컬렉션·업무 액션 (task/) — FSD entities만
+                       #   부분 채택 (docs/conventions/web-entities.md)
+-  app/                # 앱 셸 — tRPC 클라이언트, global.css
++  app/                # 앱 셸 — BFF 통신, 문서 헤더와 설정, global.css
++                      #   routes/와 src 바로 아래의 조립 파일(router.tsx·start.ts·server.ts)만 가져온다
+   styles/             # 스타일 계약 — tokens.stylex.ts(디자인 토큰), slots.stylex.ts
+                       #   (조상→자손 전달 변수), text.styles.ts(타이포 스케일)
+   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
+-                      # 의존 방향: routes → features → entities → app/shared (역방향 금지)
++                      # 의존 방향: routes → features → entities → shared, app → shared (역방향 금지)
+ 
+ packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, project, task, sync, insights, pub, api)과
+                       #   두 앱이 함께 쓰는 로그 규칙(log-record, request-id) + index 배럴
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index 383c471..78612df 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -13,7 +13,9 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 
+ 
+ - `routes` / router 조립 → `features` → `entities` → `shared`.
+ - `app`은 통신·인증 등 앱 인프라를 제공하며 entities를 import하지 않는다.
+-- entities는 app·features·routes를 import하지 않는다. 필요한 통신을 포트로 받는다.
++- `app`은 `routes`와 `src` 바로 아래의 조립 파일(`router.tsx`, `start.ts`, `server.ts`)만 import한다.
++  features·entities·shared·styles와 새로 만드는 폴더는 import하지 않는다. 필요한 통신은 포트로 받는다.
++- entities는 features·routes를 import하지 않는다.
+ - feature 간 직접 import, entity 간 직접 import는 계속 금지한다.
+ - Task와 Project는 현재 서버도 함께 다루는 task 도메인 안에서 관리한다. 가상의
+   company 계층이나 범용 데이터 프레임워크를 추가하지 않는다.
