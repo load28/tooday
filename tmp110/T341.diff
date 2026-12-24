@@ -1,9 +1,9 @@
 diff --git a/apps/bff/src/account-deletion-order.test.ts b/apps/bff/src/account-deletion-order.test.ts
 new file mode 100644
-index 0000000..c2798da
+index 0000000..70ed5bd
 --- /dev/null
 +++ b/apps/bff/src/account-deletion-order.test.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,124 @@
 +import { beforeEach, describe, expect, it } from 'bun:test';
 +import type { Transaction } from 'kysely';
 +import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
@@ -70,13 +70,6 @@ index 0000000..c2798da
 +    expect(await remainingUsers()).toEqual([STAYING]);
 +  });
 +
-+  it.each(Object.entries(WRITES))('%s: 비밀번호처럼 사용자 행의 다른 열을 고치는 트랜잭션은 기다리지 않는다', async (_, write) => {
-+    await db.transaction().execute(async (change) => {
-+      await change.updateTable('users').set({ password_hash: 'y' }).where('id', '=', LEAVING).execute();
-+      await write();
-+    });
-+  });
-+
 +  it('DB에 두는 세션의 갱신: 지워지는 계정을 기다린 뒤 null로 끝나고, 계정은 지워진다', async () => {
 +    const { token } = await refreshTokens.issue(LEAVING);
 +    const { late } = await db.transaction().execute(async (deletion) => {
@@ -89,6 +82,15 @@ index 0000000..c2798da
 +
 +    expect(await late).toBeNull();
 +    expect(await remainingUsers()).toEqual([STAYING]);
++  });
++
++  it('비밀번호를 바꾸는 트랜잭션은 쓰기도 세션의 갱신도 막지 않는다', async () => {
++    const { token } = await refreshTokens.issue(LEAVING);
++    await db.transaction().execute(async (change) => {
++      await change.updateTable('users').set({ password_hash: 'y' }).where('id', '=', LEAVING).execute();
++      for (const write of Object.values(WRITES)) await write();
++      expect(await refreshTokens.rotate(token)).toMatchObject({ userId: LEAVING });
++    });
 +  });
 +});
 +
@@ -181,6 +183,25 @@ index b6deca7..23e7eec 100644
    }
  
    private async findSessionId(token: string): Promise<string | null> {
+diff --git a/apps/bff/src/modules/task/adapters/adapters.test.ts b/apps/bff/src/modules/task/adapters/adapters.test.ts
+index 6abec55..58004bb 100644
+--- a/apps/bff/src/modules/task/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/task/adapters/adapters.test.ts
+@@ -939,7 +939,13 @@ describe('사용자당 상한을 빠뜨린 저장소 (sql)', () => {
+ describe('지워진 프로젝트의 ID로 다시 만들기 (sql)', () => {
+   it('주인에게도 다른 사용자에게도 PROJECT_NOT_FOUND이고 새 행을 만들지 않는다', async () => {
+     const db = await testDatabase();
+-    await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
++    await db
++      .insertInto('users')
++      .values([
++        { id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' },
++        { id: USER_B, email: 'b@tooday.app', name: 'b', password_hash: 'x' },
++      ])
++      .execute();
+     const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
+     const input = { userId: USER_A, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', name: '계획', color: 'blue' } as const;
+     await projects.create(input);
 diff --git a/apps/bff/src/modules/task/adapters/sql/tombstones.ts b/apps/bff/src/modules/task/adapters/sql/tombstones.ts
 index 7cafade..fce57b2 100644
 --- a/apps/bff/src/modules/task/adapters/sql/tombstones.ts
