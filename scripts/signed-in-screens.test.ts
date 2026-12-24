@@ -105,6 +105,14 @@ describe.each([
     return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
   }
 
+  async function openAndReadFromApi(path: string, text: string) {
+    await openAndRead(path, text);
+    await waitFor(async () => {
+      const answered = `performance.getEntriesByType('resource').some(({ name }) => name.startsWith('${api}/trpc/'))`;
+      if (!(await page.evaluate(answered))) throw new Error(`${path}: 화면이 아직 API의 답을 받지 않았다`);
+    });
+  }
+
   async function expireAccess() {
     await page.open('about:blank');
     await page.deleteCookie(ACCESS_COOKIE, api);
@@ -247,7 +255,7 @@ describe.each([
 
     test('다른 곳에 가 있는 사이 다른 기기가 모두 로그아웃해도 뒤로 가면 같다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
-      await openAndRead('/projects', '인사이트');
+      await openAndReadFromApi('/projects', '인사이트');
       await page.open('about:blank');
       await logOutEverywhereFromAnotherDevice(account);
       expect((await goBackToLogin()).seen.join()).not.toContain('인사이트');
@@ -260,7 +268,7 @@ describe.each([
       };
       const expectSeats = (count: number, timeoutMs?: number) =>
         waitFor(async () => expect(await redis.zcard(`sse:${result.data.user.id}`)).toBe(count), timeoutMs);
-      await openAndRead('/projects', '인사이트');
+      await openAndReadFromApi('/projects', '인사이트');
       await expectSeats(1);
       await page.open('about:blank');
       await expectSeats(0, SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS);

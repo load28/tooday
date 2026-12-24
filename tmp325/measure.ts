@@ -76,4 +76,15 @@ if (part === 'leak') {
     out(`${path} ${name} ${wait / 1000}초: ${sum.join(' | ')}`);
   }
 }
+if (part === 'quick') {
+  await signedIn(); const sum: Record<string, number> = {};
+  for (let i = 0; i < 60; i++) {
+    await a.open('about:blank'); await waitFor(async () => { if (streams) throw new Error('x'); });
+    await a.open(`${web}/projects`); await waitFor(async () => { if (!streams) throw new Error('x'); });
+    const read = await a.evaluate(`performance.getEntriesByType('resource').some(({ name }) => name.startsWith('${api}/trpc/'))`);
+    await a.open(other); await Bun.sleep(400); const kept = streams; await back(); await until(a, '인사이트'); await Bun.sleep(100);
+    const key = `떠날 때 API의 답 ${read ? '받음' : '없음'}: ${String(await why()).split(' ')[0]}, 0.4초 뒤 SSE ${kept}`; sum[key] = (sum[key] ?? 0) + 1;
+  }
+  out(JSON.stringify(sum));
+}
 await chrome.close(); process.exit(0);
