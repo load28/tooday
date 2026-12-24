@@ -1,7 +1,8 @@
 import type { Project, ProjectChange } from '@tooday/shared';
 import type { Kysely } from 'kysely';
+import type { ChangeWindow } from '#bff/modules/task/adapters/sql/change-window';
 import { createRow } from '#bff/modules/task/adapters/sql/create-row';
-import type { ChangeWindow, CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
+import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 

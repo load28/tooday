@@ -118,7 +118,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
       const { today, days } = input;
       const { current, previous } = insightWindows(today, days);
       const [rangeTasks, overdue, projectList] = await Promise.all([
-        tasks.listForInsights({ userId: ctx.userId, from: previous.from, to: current.to }),
+        tasks.listRange({ userId: ctx.userId, from: previous.from, to: current.to }),
         tasks.listOverdue({ userId: ctx.userId, before: today, limit: OVERDUE_LIMIT }),
         projects.listByUser(ctx.userId),
       ]);

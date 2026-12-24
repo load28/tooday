@@ -1,12 +1,11 @@
 import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
 import type { Kysely, NotNull, Updateable } from 'kysely';
+import type { ChangeWindow } from '#bff/modules/task/adapters/sql/change-window';
 import { createRow } from '#bff/modules/task/adapters/sql/create-row';
 import type {
-  ChangeWindow,
   CreateTaskInput,
   ListOverdueInput,
   ListTasksByProjectInput,
-  ListTasksForInsightsInput,
   ListTasksRangeInput,
   OverdueTasks,
   ProjectTaskCounts,
@@ -16,7 +15,7 @@ import type {
 } from '#bff/modules/task/ports';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
-import { currentSyncSeq, withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
+import { withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
@@ -130,10 +129,6 @@ export class SqlTaskReader {
     }));
   }
 
-  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
-    return this.listRange({ userId, from, to });
-  }
-
   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
     const rows = await this.db
       .selectFrom('tasks')
@@ -162,10 +157,6 @@ export class SqlTaskReader {
       .orderBy('sync_seq')
       .execute();
     return rows.map(toTaskChange);
-  }
-
-  async syncCursor(userId: string): Promise<number> {
-    return currentSyncSeq(this.db, userId);
   }
 }
 
