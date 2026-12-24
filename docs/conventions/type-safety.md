@@ -19,7 +19,7 @@
   타입은 쓰는 이름만 고른 `Pick<SessionConfig, 'sessionCutoffCacheTtlMs'>`이고, 부르는 곳은 `createSessionCutoffCache(config, { redis })`다.
   `ttlMs: config.accessTtlMs`처럼 조립하는 곳에서 이름을 바꿔 적으면, 같은 타입의 다른 값을 넘겨도 타입이 맞는다(T355).
   - 값을 받는 것은 둘이다. 부르는 곳마다 다른 값을 고르는 함수(DB 연결을 만드는 함수의 주소와 연결 수, `createUserTurns`의 차례 수)와
-    클래스의 생성자(`SqlTaskStore`의 상한)다. 여기서는 같은 타입의 틀린 값을 넘기는 실수를 못 잡는다.
+    클래스의 생성자(`SqlTaskStore`의 상한)다. 여기서는 같은 타입의 틀린 값을 넘기는 실수를 타입이 못 잡는다.
   - 함수 안에서 설정을 다른 이름으로 잇는 곳(`idleTtlMs: config.refreshIdleTtlMs`)은 타입이 못 잡으므로 그 함수의 테스트로 본다.
 
 ## 코드베이스의 실례
