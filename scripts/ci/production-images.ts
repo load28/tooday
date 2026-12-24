@@ -83,6 +83,46 @@ export const documentErrors = ({ expectedStatus, response, html, bffPublicUrl }:
 
 export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200, staticFileHeaders);
 
+export const scriptAndStylePathsOf = (html: string): readonly string[] => {
+  const paths = new Set<string>();
+  const collect = (attribute: string) => ({
+    element(element: HTMLRewriterTypes.Element) {
+      const path = element.getAttribute(attribute);
+      if (path !== null) paths.add(path);
+    },
+  });
+  new HTMLRewriter()
+    .on('script[src]', collect('src'))
+    .on('link[rel="modulepreload"]', collect('href'))
+    .on('link[rel="stylesheet"]', collect('href'))
+    .transform(html);
+  return [...paths];
+};
+
+const smallestCompressedBytes = 1024;
+export const requiredEncodings = ['br', 'gzip'] as const;
+
+export type CompressionCheck = {
+  readonly path: string;
+  readonly plainBytes: number;
+  readonly encoding: (typeof requiredEncodings)[number];
+  readonly response: ResponseHead;
+};
+
+const compressedFileErrors = ({ path, plainBytes, encoding, response }: CompressionCheck): readonly string[] => {
+  const compressionHeaders = { 'Content-Encoding': encoding, Vary: 'Accept-Encoding' };
+  const expectedHeaders = {
+    ...staticFileHeaders,
+    ...(plainBytes >= smallestCompressedBytes ? compressionHeaders : {}),
+  };
+  return headErrors(response, 200, expectedHeaders).map(
+    (error) => `${path}(${plainBytes}바이트)를 ${encoding}로 요청: ${error}`,
+  );
+};
+
+export const compressionErrors = (checks: readonly CompressionCheck[]): readonly string[] =>
+  checks.length === 0 ? ['문서가 부르는 스크립트와 스타일이 없다'] : checks.flatMap(compressedFileErrors);
+
 const killedExitCode = 137;
 
 export const describeExit = (exitCode: unknown): string =>

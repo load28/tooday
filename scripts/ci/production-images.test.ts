@@ -3,11 +3,15 @@ import { join } from 'node:path';
 import { buildDocumentCsp, buildDocumentHeaders, buildWebSecurityHeaders } from '../../apps/web/src/app/security-headers.ts';
 import {
   bffServer,
+  type CompressionCheck,
+  compressionErrors,
   containerLimits,
   documentErrors,
   exitErrors,
   migrateCommand,
+  requiredEncodings,
   routeFailureErrors,
+  scriptAndStylePathsOf,
   staticFileErrors,
   webServer,
 } from './production-images.ts';
@@ -102,6 +106,90 @@ test('정적 파일은 200이고 공통 헤더가 모두 있어야 한다', () =
     '상태가 200이어야 한다(지금: 404)',
   ]);
   expect(staticFileErrors(new Response(null))).toHaveLength(Object.keys(commonHeaders).length);
+});
+
+describe('문서가 부르는 스크립트와 스타일', () => {
+  test('스크립트와 스타일의 경로를 한 번씩 모으고 나머지 링크와 인라인 스크립트는 뺀다', () => {
+    const html = [
+      '<link rel="stylesheet" href="/a.css">',
+      '<link rel="modulepreload" href="/a.js">',
+      '<link rel="modulepreload" href="/b.js">',
+      '<link rel="icon" href="/logo.png">',
+      '<link rel="preload" as="font" href="/a.woff2">',
+      '<script>1</script>',
+      '<script type="module" src="/a.js"></script>',
+      '<script src="/c.js"></script>',
+    ].join('');
+    expect([...scriptAndStylePathsOf(html)].sort()).toEqual(['/a.css', '/a.js', '/b.js', '/c.js']);
+  });
+
+  const compressedHeaders = (encoding: string) => ({
+    ...commonHeaders,
+    'Content-Encoding': encoding,
+    Vary: 'Accept-Encoding',
+  });
+  const checkOf = (
+    { status = 200, headers }: { readonly status?: number; readonly headers: Record<string, string> },
+    { encoding = 'br', plainBytes = 1024 }: Partial<Pick<CompressionCheck, 'encoding' | 'plainBytes'>> = {},
+  ): CompressionCheck => ({ path: '/a.js', plainBytes, encoding, response: new Response(null, { status, headers }) });
+
+  test('br과 gzip을 모두 요청한다', () => {
+    expect([...requiredEncodings]).toEqual(['br', 'gzip']);
+  });
+
+  test('요청한 방식으로 압축해 오면 통과한다', () => {
+    expect(
+      compressionErrors([
+        checkOf({ headers: compressedHeaders('br') }),
+        checkOf({ headers: compressedHeaders('gzip') }, { encoding: 'gzip' }),
+      ]),
+    ).toEqual([]);
+  });
+
+  test('1,024바이트부터 압축본을 요구한다', () => {
+    const plain = { headers: commonHeaders };
+    expect(compressionErrors([checkOf(plain, { plainBytes: 1023 })])).toEqual([]);
+    expect(compressionErrors([checkOf(plain, { plainBytes: 1024 })])).toEqual([
+      '/a.js(1024바이트)를 br로 요청: Content-Encoding 헤더가 "br"여야 한다(지금: null)',
+      '/a.js(1024바이트)를 br로 요청: Vary 헤더가 "Accept-Encoding"여야 한다(지금: null)',
+    ]);
+  });
+
+  test('다른 방식으로 압축해 오면 실패한다', () => {
+    expect(compressionErrors([checkOf({ headers: compressedHeaders('gzip') })])).toEqual([
+      '/a.js(1024바이트)를 br로 요청: Content-Encoding 헤더가 "br"여야 한다(지금: "gzip")',
+    ]);
+  });
+
+  test('Vary가 없으면 실패한다', () => {
+    expect(compressionErrors([checkOf({ headers: without(compressedHeaders('br'), 'Vary') })])).toEqual([
+      '/a.js(1024바이트)를 br로 요청: Vary 헤더가 "Accept-Encoding"여야 한다(지금: null)',
+    ]);
+  });
+
+  test.each([
+    { plainBytes: 9, headers: commonHeaders },
+    { plainBytes: 1024, headers: compressedHeaders('br') },
+  ])('크기와 관계없이 상태와 공통 헤더를 본다: $plainBytes바이트', ({ plainBytes, headers }) => {
+    expect(compressionErrors([checkOf({ status: 404, headers }, { plainBytes })])).toEqual([
+      `/a.js(${plainBytes}바이트)를 br로 요청: 상태가 200이어야 한다(지금: 404)`,
+    ]);
+    expect(
+      compressionErrors([checkOf({ headers: without(headers, 'X-Content-Type-Options') }, { plainBytes })]),
+    ).toEqual([
+      `/a.js(${plainBytes}바이트)를 br로 요청: X-Content-Type-Options 헤더가 "nosniff"여야 한다(지금: null)`,
+    ]);
+  });
+
+  test('앞의 파일이 맞아도 뒤의 파일을 본다', () => {
+    expect(
+      compressionErrors([checkOf({ headers: compressedHeaders('br') }), checkOf({ status: 404, headers: compressedHeaders('br') })]),
+    ).toHaveLength(1);
+  });
+
+  test('파일이 하나도 없으면 실패한다', () => {
+    expect(compressionErrors([])).toEqual(['문서가 부르는 스크립트와 스타일이 없다']);
+  });
 });
 
 test.each([

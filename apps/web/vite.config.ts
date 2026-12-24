@@ -31,7 +31,10 @@ const config = defineConfig(({ mode }) => {
         ? []
         : [
             devtools(),
-            nitro({ routeRules: { '/**': { headers: securityHeaders } } }),
+            nitro({
+              routeRules: { '/**': { headers: securityHeaders } },
+              compressPublicAssets: { gzip: true, brotli: true },
+            }),
             tanstackStart({
               router: {
                 // *.styles.ts(StyleX)는 라우트 파일이 아니므로 라우트 스캔에서 제외한다
