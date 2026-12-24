@@ -7,6 +7,7 @@ import {
   newSessionRefreshToken,
   newSuccessorToken,
 } from '#bff/modules/auth/refresh-token';
+import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 
 /**
@@ -222,9 +223,10 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       ],
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
-    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 유예 안의 재제시·이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
-    if (status === 'missing' || status === 'grace' || status === 'revoked' || status === 'expired' || !raw) return null;
+    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
+    if (status === 'missing' || status === 'revoked' || status === 'expired' || !raw) return null;
     const stored = v.parse(storedTokenSchema, JSON.parse(raw));
+    if (status === 'grace') throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
     // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
     if (status === 'reuse') {
       onReuseDetected?.({ userId: stored.userId, sessionId: stored.sessionId });

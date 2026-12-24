@@ -14,6 +14,7 @@ import {
   renewCookies,
   replaceCookies,
 } from '@/app/session-cookies';
+import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 import { hasAppErrorCode } from '@/shared/trpc-error';
 
 /**
@@ -73,7 +74,7 @@ export class RefreshThrottledError extends Error {
 }
 
 /**
- * T065: 리프레시를 판단할 수 없음(BFF 5xx·네트워크 오류). 세션이 죽었다는 뜻이 아니다 —
+ * T065: 리프레시를 판단할 수 없음(BFF 5xx·네트워크 오류·끝내 409). 세션이 죽었다는 뜻이 아니다 —
  * Redis·DB 장애나 배포 중 순간 오류로 모든 사용자를 로그인 화면으로 보내지 않게 세션 상실과 구분한다.
  */
 export class RefreshUnavailableError extends Error {
@@ -102,6 +103,50 @@ function sendBff(input: RequestInfo | URL, init?: RequestInit): Promise<Response
   });
 }
 
+const SUPERSEDED_RETRY: Backoff & { withinMs: number } = { baseMs: 200, capMs: 2_000, withinMs: 5_000 };
+
+async function postRefresh(taken: AbortSignal): Promise<Response> {
+  try {
+    return await fetchBff(
+      refreshUrl(),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
+      },
+      taken,
+    );
+  } catch (error) {
+    throw new RefreshUnavailableError({ cause: error });
+  }
+}
+
+function settleRefresh(res: Response, requestedAt: number): boolean {
+  // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
+  if (res.status === 429) throw new RefreshThrottledError();
+  // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
+  if (res.status >= 500) throw new RefreshUnavailableError();
+  if (res.ok || res.status === 401) discardRefreshKey();
+  if (res.ok) {
+    markCookiesRenewed();
+    return true;
+  }
+  // 거절됐지만 그 사이 다른 탭이 로그인이나 갱신을 마쳤다 — 쿠키는 이미 새것이다.
+  return cookiesRenewedAt() >= requestedAt;
+}
+
+async function renewUntilSettled({ requestedAt, taken }: { requestedAt: number; taken: AbortSignal }): Promise<boolean> {
+  let giveUpAt = Number.POSITIVE_INFINITY;
+  for (let superseded = 0; cookiesRenewedAt() < requestedAt; superseded += 1) {
+    const res = await postRefresh(taken);
+    if (res.status !== 409) return settleRefresh(res, requestedAt);
+    if (superseded === 0) giveUpAt = performance.now() + SUPERSEDED_RETRY.withinMs;
+    if (performance.now() >= giveUpAt) throw new RefreshUnavailableError();
+    await new Promise((resolve) => setTimeout(resolve, fullJitterDelayMs(superseded, SUPERSEDED_RETRY)));
+  }
+  return true;
+}
+
 // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
 let inflightRefresh: Promise<boolean> | null = null;
 
@@ -115,34 +160,7 @@ let inflightRefresh: Promise<boolean> | null = null;
  */
 export function refreshSession(): Promise<boolean> {
   const requestedAt = Date.now();
-  inflightRefresh ??= renewCookies(async (taken) => {
-    if (cookiesRenewedAt() >= requestedAt) return true;
-    let res: Response;
-    try {
-      res = await fetchBff(
-        refreshUrl(),
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
-        },
-        taken,
-      );
-    } catch (error) {
-      throw new RefreshUnavailableError({ cause: error });
-    }
-    // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
-    if (res.status === 429) throw new RefreshThrottledError();
-    // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
-    if (res.status >= 500) throw new RefreshUnavailableError();
-    if (res.ok || res.status === 401) discardRefreshKey();
-    if (res.ok) {
-      markCookiesRenewed();
-      return true;
-    }
-    // 서버 유예로 거절됐지만 그 사이 다른 탭이 갱신을 마쳤다 — 쿠키는 이미 새것이다.
-    return cookiesRenewedAt() >= requestedAt;
-  })
+  inflightRefresh ??= renewCookies((taken) => renewUntilSettled({ requestedAt, taken }))
     .catch((error: unknown) => {
       if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) throw error;
       return false;

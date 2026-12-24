@@ -110,8 +110,8 @@ export interface RefreshTokenStore {
    *
    * 같은 갱신 키로 다시 온 옛 토큰에는, 그때 만든 새 토큰이 아직 쓰이지 않았으면 그 토큰을 그대로 돌려준다.
    *
-   * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면 탈취 신호로 보고
-   * 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
+   * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면, 유예 안이면 세션을 두고 REFRESH_SUPERSEDED를 던진다.
+   * 유예를 지났으면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다. 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051).
    */
   rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
   findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
