@@ -40,4 +40,5 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
+      - run: python3 tmp319r/fix.py && cd apps/bff && bun test src/modules/auth/adapters 2>&1 | tail -5 && bun run typecheck 2>&1 | tail -5
       - run: bash tmp319r/run.sh sql

@@ -23,7 +23,7 @@ it('plans', async () => {
     return t.sessionId;
   };
   const explain = async (label: string, id: string) => {
-    for (const [name, where] of [['main', sql`absolute_expires_at > ${new Date()}`], ['pr', sql`superseded_at is null and expires_at > ${new Date()}`]] as const) {
+    for (const [name, where] of [['main', sql`absolute_expires_at > ${new Date()}`], ['pr', sql`superseded_at is null and expires_at > ${new Date()}`], ['fix', sql`superseded_at is null`]] as const) {
       const { rows } = await sql<Record<string, string>>`explain (analyze, buffers) select token_hash from refresh_tokens where session_id = ${id} and ${where}`.execute(db);
       const text = rows.map((r) => Object.values(r)[0] ?? '');
       console.log(`## ${label} ${name}: ${text.filter((l) => /Scan|Bitmap|Execution|Buffers: shared|Removed/.test(l)).map((l) => l.trim().replace(/\(cost.*?\) /, '')).slice(0, 7).join(' | ')}`);
@@ -50,4 +50,5 @@ it('plans', async () => {
   await explain('stats from when all rows were expired, rows=20000', after[1]);
   await fill(230, 1344, "interval '1 day'");
   await explain('same, 34만 live rows added, rows=1344', after[0]);
+  await admin.close();
 }, 240_000);
