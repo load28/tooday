@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  herd_main_1500_3000_6000_0:
+  herd_T347_3000_0_5000_10000_15000:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh herd main 1500,3000,6000 0
-  herd_T347_1500_3000_5000_10000:
+      - run: bash tmp111/run.sh herd T347 3000 0,5000,10000,15000
+  herd_T347_3000_15000_10000_5000_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh herd T347 1500,3000 5000,10000
-  herd_T347_1500_3000_15000_0:
+      - run: bash tmp111/run.sh herd T347 3000 15000,10000,5000,0
+  herd_T347_1500_0_5000_15000:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -100,8 +100,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh herd T347 1500,3000 15000,0
-  herd_T347_6000_5000_10000_15000:
+      - run: bash tmp111/run.sh herd T347 1500 0,5000,15000
+  herd_T347_6000_0_10000_15000:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -131,7 +131,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh herd T347 6000 5000,10000,15000
+      - run: bash tmp111/run.sh herd T347 6000 0,10000,15000
   herd_T347_3000_15000_6000:
     runs-on: ubuntu-latest
     timeout-minutes: 14
@@ -163,7 +163,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp111/run.sh herd T347 3000 15000 6000
-  bff_T347_0_srcofplatformofconnection-limiter_test_ts_srcofplatformofshutdown_tes:
+  herd_T347_3000_1500_15000_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -193,24 +193,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh bff T347 0 src/platform/connection-limiter.test.ts src/platform/shutdown.test.ts src/platform/runtime-config.test.ts src/auth-abuse.test.ts
-  chk_T347:
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh chk T347
-  size_T346:
-    runs-on: ubuntu-latest
-    timeout-minutes: 14
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp111/run.sh size T346
+      - run: bash tmp111/run.sh herd T347 3000,1500 15000,0

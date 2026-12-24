@@ -10,7 +10,7 @@ const LABEL = process.env.LABEL ?? '';
 const secret = 'x'.repeat(48);
 const DB = process.env.PG_TEST_URL!;
 const REDIS = process.env.REDIS_TEST_URL!;
-const env = { ...process.env, NODE_ENV: 'development', DATABASE_URL: DB, REDIS_URL: REDIS, BFF_JWT_SECRET: secret, BFF_MIGRATE_ON_BOOT: 'true', BFF_SHUTDOWN_DRAIN_DELAY_MS: '1000', BFF_LOG_FORMAT: 'json', BFF_RATE_LIMIT_TRPC_USER: '100000000' };
+const env = { ...process.env, NODE_ENV: 'development', DATABASE_URL: DB, REDIS_URL: REDIS, BFF_JWT_SECRET: secret, BFF_MIGRATE_ON_BOOT: 'true', BFF_SHUTDOWN_DRAIN_DELAY_MS: '1000', BFF_LOG_FORMAT: 'json', BFF_RATE_LIMIT_TRPC_USER: '100000000', BFF_SHUTDOWN_SSE_SPREAD_MS: process.env.SPREAD ?? '0' };
 const start = async (port: number, cpu: string) => {
   const p = Bun.spawn(['taskset', '-c', cpu, 'bun', 'src/index.ts'], { env: { ...env, BFF_PORT: String(port) }, stdout: Bun.file(`/tmp/bff${port}.log`), stderr: Bun.file(`/tmp/bff${port}.err`) });
   for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/ready`)).ok) return p; } catch {} await Bun.sleep(100); }
@@ -36,12 +36,13 @@ const read = async (token: string, path: string, input: unknown) => {
   const t = performance.now();
   try { const r = await fetch(`http://127.0.0.1:3102/trpc/${path}?input=${encodeURIComponent(JSON.stringify(input))}`, { headers: { authorization: `Bearer ${token}` } }); await r.text(); return { ms: performance.now() - t, ok: r.ok }; } catch { return { ms: performance.now() - t, ok: false }; }
 };
+let signals = 0; const KILL_AFTER = Number(process.env.KILL_AFTER ?? 0); const SPREAD = Number(process.env.SPREAD ?? 0);
 let open = 0, herd = false; const back: number[] = []; const pulls: number[] = []; const failed: string[] = []; let firstClose = 0;
 const arrivals: number[] = [];
 const sse = (i: number, port: number, onFirst: () => void) => {
   let retry = 3000, seen = false, buf = '';
   const s = net.connect(port, '127.0.0.1', () => s.write(`GET /sync/events HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${tokens[i]}\r\n\r\n`));
-  s.on('data', (d) => { if (seen) return; buf += d.toString(); const m = /retry: (\d+)/.exec(buf); if (m) retry = Number(m[1]); if (buf.includes('event: change') && m) { seen = true; onFirst(); } });
+  s.on('data', (d) => { if (seen) { if (port === 3101 && herd && d.toString().includes('event: change')) signals++; return; } buf += d.toString(); const m = /retry: (\d+)/.exec(buf); if (m) retry = Number(m[1]); if (buf.includes('event: change') && m) { seen = true; onFirst(); } });
   s.on('error', () => {});
   s.on('close', () => {
     if (port !== 3101) return;
@@ -63,7 +64,14 @@ await Bun.sleep(4000); herd = true;
 const cpu0 = (await Bun.file(`/proc/${b.pid}/stat`).text()).split(' ');
 const killed = performance.now(); a.kill('SIGTERM');
 let aDone = 0; void a.exited.then(() => { aDone = performance.now() - killed; });
-const until = performance.now() + 40_000;
+if (KILL_AFTER) setTimeout(() => { console.log(`## ${LABEL} SIGKILL 때 열린 연결 ${open}`); a.kill('SIGKILL'); }, KILL_AFTER);
+if (SPREAD > 3000 && !KILL_AFTER) setTimeout(async () => {
+  const at = performance.now(); const openNow = open;
+  const r = await fetch('http://127.0.0.1:3102/trpc/task.create', { method: 'POST', headers: { authorization: `Bearer ${tokens[N - 1]}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: 't', date: '2026-12-21', startAt: '09:00', durationMin: 30 }) });
+  for (let i = 0; i < 100 && signals === 0; i++) await Bun.sleep(10);
+  console.log(`## ${LABEL} 나눠 닫는 중(옛 Pod에 열린 ${openNow}개) 새 Pod에서 저장 ${r.status}, 옛 Pod의 SSE가 받은 신호 ${signals} (${Math.round(performance.now() - at)}ms)`);
+}, 1000 + SPREAD / 2);
+const until = performance.now() + 45_000;
 while (back.length < N && performance.now() < until) await Bun.sleep(50);
 const took = performance.now() - firstClose; await Bun.sleep(500); stop = true; await prober; await Bun.sleep(1500);
 const perSec = Array.from({ length: Math.ceil(took / 1000) }, (_, s) => arrivals.filter((t) => t >= s * 1000 && t < (s + 1) * 1000).length);
