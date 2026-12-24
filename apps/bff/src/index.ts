@@ -178,6 +178,7 @@ const shutdown = createShutdown({
   closeConnections: [closeSyncBroker, () => db.destroy(), () => readinessDb.destroy()],
   closeRedis: () => redisConnections.closeAll(),
   drainDelayMs: runtime.shutdownDrainDelayMs,
+  sseCloseSpreadMs: runtime.shutdownSseSpreadMs,
   timeoutMs: runtime.shutdownTimeoutMs,
   sleep: Bun.sleep,
   exit: (code) => process.exit(code),

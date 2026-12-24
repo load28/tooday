@@ -19,6 +19,7 @@ export interface RuntimeConfig {
   shutdownDrainDelayMs: number;
   /** 처리 중인 요청을 기다리는 최대 시간(ms). 넘으면 남은 연결을 끊는다. drain과 합해 terminationGracePeriodSeconds보다 짧게 둔다(CI 검사, T209). */
   shutdownTimeoutMs: number;
+  shutdownSseSpreadMs: number;
   /**
    * T057: 부팅 때 마이그레이션을 적용할지. 개발 기본 true, 프로덕션 기본 false — 프로덕션은 배포 전 Job(`bun run migrate`)이
    * 한 번만 적용하고, Pod는 빠진 마이그레이션이 있으면 기동을 거부한다.
@@ -36,6 +37,7 @@ export const DEFAULT_IDLE_TIMEOUT_SECONDS = 75;
 
 export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
   const isProduction = loadNodeEnv(env) === 'production';
+  const shutdownTimeoutMs = readInteger(env, 'BFF_SHUTDOWN_TIMEOUT_MS', { fallback: 20_000, min: 0, max: SAFE_INTEGER });
   return {
     idleTimeoutSeconds: readInteger(env, 'BFF_IDLE_TIMEOUT_SECONDS', {
       fallback: DEFAULT_IDLE_TIMEOUT_SECONDS,
@@ -47,7 +49,12 @@ export function loadRuntimeConfig(env: Record<string, string | undefined> = proc
       min: 0,
       max: SAFE_INTEGER,
     }),
-    shutdownTimeoutMs: readInteger(env, 'BFF_SHUTDOWN_TIMEOUT_MS', { fallback: 20_000, min: 0, max: SAFE_INTEGER }),
+    shutdownTimeoutMs,
+    shutdownSseSpreadMs: readInteger(env, 'BFF_SHUTDOWN_SSE_SPREAD_MS', {
+      fallback: isProduction ? Math.min(15_000, shutdownTimeoutMs) : 0,
+      min: 0,
+      max: { value: shutdownTimeoutMs, reason: 'BFF_SHUTDOWN_TIMEOUT_MS' },
+    }),
     migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
     expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1, max: SAFE_INTEGER }),
   };
