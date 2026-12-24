@@ -1,0 +1,1063 @@
+diff --git a/apps/bff/src/modules/task/adapters/adapters.test.ts b/apps/bff/src/modules/task/adapters/adapters.test.ts
+index 8f39498..56fda3a 100644
+--- a/apps/bff/src/modules/task/adapters/adapters.test.ts
++++ b/apps/bff/src/modules/task/adapters/adapters.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
+ import { type Kysely, sql } from 'kysely';
+ import {
+   InMemoryProjectStore,
+-  InMemorySyncCounter,
++  InMemoryTaskDatabase,
+   InMemoryTaskStore,
+   InMemoryTaskSyncReader,
+   InMemoryTombstonePruner,
+@@ -63,14 +63,12 @@ const IMPLEMENTATIONS: Implementation[] = [
+   {
+     name: 'memory',
+     make: async (quotas = DEFAULT_USER_QUOTAS) => {
+-      const counter = new InMemorySyncCounter();
+-      const tasks = new InMemoryTaskStore(counter, quotas.tasksPerUser);
+-      const projects = new InMemoryProjectStore(counter, quotas.projectsPerUser);
++      const db = new InMemoryTaskDatabase();
+       return {
+-        projects,
+-        tasks,
+-        taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-        pruner: new InMemoryTombstonePruner(tasks, projects),
++        projects: new InMemoryProjectStore(db, quotas.projectsPerUser),
++        tasks: new InMemoryTaskStore(db, quotas.tasksPerUser),
++        taskSync: new InMemoryTaskSyncReader(db),
++        pruner: new InMemoryTombstonePruner(db),
+         seedUser: async () => {},
+       };
+     },
+diff --git a/apps/bff/src/modules/task/adapters/sql/change-window.ts b/apps/bff/src/modules/task/adapters/change-window.ts
+similarity index 100%
+rename from apps/bff/src/modules/task/adapters/sql/change-window.ts
+rename to apps/bff/src/modules/task/adapters/change-window.ts
+diff --git a/apps/bff/src/modules/task/adapters/memory.ts b/apps/bff/src/modules/task/adapters/memory.ts
+index 167e495..30ee88b 100644
+--- a/apps/bff/src/modules/task/adapters/memory.ts
++++ b/apps/bff/src/modules/task/adapters/memory.ts
+@@ -1,400 +1,5 @@
+-import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
+-import { assertReplayable } from '#bff/modules/task/create-replay';
+-import type {
+-  CreateProjectInput,
+-  CreateTaskInput,
+-  ListChangesInput,
+-  ListOverdueInput,
+-  ListTasksByProjectInput,
+-  ListTasksRangeInput,
+-  OverdueTasks,
+-  ProjectStore,
+-  ProjectTaskCounts,
+-  PruneTombstonesInput,
+-  PruneTombstonesResult,
+-  TaskRefInput,
+-  TaskStore,
+-  TaskSyncReader,
+-  TombstonePruner,
+-  UpdateTaskInput,
+-} from '#bff/modules/task/ports';
+-import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
+-import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
+-import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+-import { newId } from '#bff/platform/ids';
+-import { orderKeyAfter } from '#bff/platform/ordering';
+-
+-/** 유저별 단조증가 seq — SQL 구현의 sync_counters에 대응. 두 스토어가 하나를 공유해야 한다 */
+-export class InMemorySyncCounter {
+-  private readonly seqs = new Map<string, number>();
+-
+-  next(userId: string): number {
+-    const next = (this.seqs.get(userId) ?? 0) + 1;
+-    this.seqs.set(userId, next);
+-    return next;
+-  }
+-
+-  current(userId: string): number {
+-    return this.seqs.get(userId) ?? 0;
+-  }
+-
+-  // --- tombstone 정리 (T052 C) — SQL의 users.sync_pruned_seq에 대응 ---
+-  private readonly pruned = new Map<string, number>();
+-
+-  markPruned(userId: string, seq: number): void {
+-    this.pruned.set(userId, Math.max(this.pruned.get(userId) ?? 0, seq));
+-  }
+-
+-  prunedSeq(userId: string): number {
+-    return this.pruned.get(userId) ?? 0;
+-  }
+-}
+-
+-interface ProjectRecord extends Project {
+-  userId: string;
+-  position: string;
+-  syncSeq: number;
+-  deleted: boolean;
+-  /** 삭제 시각(ms) — tombstone 정리 기준 (T052 C) */
+-  deletedAt?: number;
+-}
+-
+-interface TaskRecord extends Task {
+-  userId: string;
+-  position: string;
+-  syncSeq: number;
+-  deleted: boolean;
+-  /** 삭제 시각(ms) — tombstone 정리 기준 (T052 C) */
+-  deletedAt?: number;
+-}
+-
+-const TASK_PATCH_FIELDS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Partial<Task> } = {
+-  title: ({ title }) => (title === undefined ? {} : { title }),
+-  projectId: ({ projectId }) => (projectId === undefined ? {} : { projectId }),
+-  date: ({ date }) => (date === undefined ? {} : { date }),
+-  startAt: ({ startAt }) => (startAt === undefined ? {} : { startAt }),
+-  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { durationMin }),
+-  status: ({ status }) => (status === undefined ? {} : { status }),
+-};
+-
+-function toTaskFields(patch: TaskPatch): Partial<Task> {
+-  return Object.values(TASK_PATCH_FIELDS).reduce<Partial<Task>>((fields, toFields) => Object.assign(fields, toFields(patch)), {});
+-}
+-
+-/** 정리 대상 tombstone을 삭제 시각 순으로 최대 limit개 고른다 */
+-function pickTombstones<T extends { deleted: boolean; deletedAt?: number }>(
+-  records: Iterable<T>,
+-  { deletedBefore, limit }: PruneTombstonesInput,
+-): T[] {
+-  const cutoff = deletedBefore.getTime();
+-  return [...records]
+-    .filter((record) => record.deleted && record.deletedAt !== undefined && record.deletedAt < cutoff)
+-    .sort((a, b) => (a.deletedAt ?? 0) - (b.deletedAt ?? 0))
+-    .slice(0, limit);
+-}
+-
+-function toProject({ id, name, color }: ProjectRecord): Project {
+-  return { id, name, color };
+-}
+-
+-function toTask({ userId: _u, position: _p, syncSeq: _s, deleted: _d, deletedAt: _da, ...task }: TaskRecord): Task {
+-  return task;
+-}
+-
+-function byPosition(a: { position: string; id: string }, b: { position: string; id: string }): number {
+-  return a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1;
+-}
+-
+-function bySyncSeq(a: { syncSeq: number }, b: { syncSeq: number }): number {
+-  return a.syncSeq - b.syncSeq;
+-}
+-
+-function byDateAndStartAt(a: { date: string; startAt: string }, b: { date: string; startAt: string }): number {
+-  return a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt);
+-}
+-
+-function lastPosition(records: Iterable<{ userId: string; position: string }>, userId: string): string | null {
+-  let last: string | null = null;
+-  for (const record of records) {
+-    if (record.userId === userId && (last === null || record.position > last)) last = record.position;
+-  }
+-  return last;
+-}
+-
+-function findLiveRecord<T extends { userId: string; deleted: boolean }>(
+-  byId: ReadonlyMap<string, T>,
+-  { userId, id }: { userId: string; id: string },
+-): T | undefined {
+-  const record = byId.get(id);
+-  return record && record.userId === userId && !record.deleted ? record : undefined;
+-}
+-
+-/** 사용자별 쿼터 검사(T051 C) — SQL 어댑터와 같은 규칙: 삭제되지 않은 행 수가 quota 이상이면 거부 */
+-function assertBelowQuota(records: Iterable<{ userId: string; deleted: boolean }>, userId: string, quota: number): void {
+-  let active = 0;
+-  for (const record of records) {
+-    if (record.userId === userId && !record.deleted) active += 1;
+-  }
+-  if (active >= quota) {
+-    throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
+-  }
+-}
+-
+-export class InMemoryProjectStore implements ProjectStore {
+-  private readonly byId = new Map<string, ProjectRecord>();
+-
+-  constructor(
+-    private readonly counter: InMemorySyncCounter,
+-    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
+-  ) {}
+-
+-  async listByUser(userId: string): Promise<Project[]> {
+-    return [...this.byId.values()]
+-      .filter((record) => record.userId === userId && !record.deleted)
+-      .sort(byPosition)
+-      .map(toProject);
+-  }
+-
+-  async findById({ userId, id }: { userId: string; id: string }): Promise<Project | null> {
+-    const record = findLiveRecord(this.byId, { userId, id });
+-    return record ? toProject(record) : null;
+-  }
+-
+-  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
+-    const existing = id === undefined ? undefined : this.byId.get(id);
+-    if (existing) {
+-      assertReplayable(existing, { userId, notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND });
+-      return { project: toProject(existing), syncSeq: existing.syncSeq };
+-    }
+-    assertBelowQuota(this.byId.values(), userId, this.quota);
+-    const record: ProjectRecord = {
+-      id: id ?? newId(),
+-      userId,
+-      name,
+-      color,
+-      position: orderKeyAfter(lastPosition(this.byId.values(), userId)),
+-      syncSeq: this.counter.next(userId),
+-      deleted: false,
+-    };
+-    this.byId.set(record.id, record);
+-    return { project: toProject(record), syncSeq: record.syncSeq };
+-  }
+-
+-  async changesSince({ userId, cursor }: { userId: string; cursor: number }): Promise<ProjectChange[]> {
+-    return [...this.byId.values()]
+-      .filter((record) => record.userId === userId && record.syncSeq > cursor)
+-      .sort(bySyncSeq)
+-      .map((record) => ({ ...toProject(record), syncSeq: record.syncSeq, deleted: record.deleted }));
+-  }
+-
+-  /** SQL과 같은 규칙 — referenced(살아 있는 태스크가 참조)인 프로젝트는 남긴다 */
+-  pruneTombstones(input: PruneTombstonesInput, referenced: (projectId: string) => boolean): number {
+-    const victims = pickTombstones(this.byId.values(), input).filter((record) => !referenced(record.id));
+-    for (const record of victims) {
+-      this.byId.delete(record.id);
+-      this.counter.markPruned(record.userId, record.syncSeq);
+-    }
+-    return victims.length;
+-  }
+-}
+-
+-export class InMemoryTaskStore implements TaskStore {
+-  private readonly byId = new Map<string, TaskRecord>();
+-
+-  constructor(
+-    private readonly counter: InMemorySyncCounter,
+-    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
+-  ) {}
+-
+-  async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
+-    return [...this.byId.values()]
+-      .filter((record) => record.userId === userId && !record.deleted && record.date >= from && record.date <= to)
+-      .sort(byDateAndStartAt)
+-      .map(toTask);
+-  }
+-
+-  async findById({ userId, id }: TaskRefInput): Promise<Task | null> {
+-    const record = findLiveRecord(this.byId, { userId, id });
+-    return record ? toTask(record) : null;
+-  }
+-
+-  async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
+-    return [...this.byId.values()]
+-      .filter((record) => record.userId === userId && !record.deleted && record.projectId === projectId)
+-      .sort(byDateAndStartAt)
+-      .map(toTask);
+-  }
+-
+-  async countsByProject(userId: string): Promise<ProjectTaskCounts[]> {
+-    const counts = new Map<string, ProjectTaskCounts>();
+-    for (const record of this.byId.values()) {
+-      if (record.userId !== userId || record.deleted || record.projectId === null) continue;
+-      const entry = counts.get(record.projectId) ?? { projectId: record.projectId, total: 0, done: 0 };
+-      entry.total += 1;
+-      if (record.status === 'done') entry.done += 1;
+-      counts.set(record.projectId, entry);
+-    }
+-    return [...counts.values()];
+-  }
+-
+-  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
+-    const overdue = [...this.byId.values()]
+-      .filter((record) => record.userId === userId && !record.deleted && record.date < before && record.status !== 'done')
+-      .sort((a, b) => byDateAndStartAt(a, b) || a.id.localeCompare(b.id))
+-      .map(toTask);
+-    return { tasks: overdue.slice(0, limit), count: overdue.length };
+-  }
+-
+-  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
+-    const existing = id === undefined ? undefined : this.byId.get(id);
+-    if (existing) {
+-      assertReplayable(existing, { userId, notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND });
+-      return toTask(existing);
+-    }
+-    assertBelowQuota(this.byId.values(), userId, this.quota);
+-    const record: TaskRecord = {
+-      id: id ?? newId(),
+-      userId,
+-      projectId,
+-      title,
+-      date,
+-      startAt,
+-      durationMin,
+-      status: 'todo',
+-      version: 1,
+-      position: orderKeyAfter(lastPosition(this.byId.values(), userId)),
+-      syncSeq: this.counter.next(userId),
+-      deleted: false,
+-    };
+-    this.byId.set(record.id, record);
+-    return toTask(record);
+-  }
+-
+-  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
+-    const record = findLiveRecord(this.byId, { userId, id });
+-    if (!record) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+-    Object.assign(record, toTaskFields(patch));
+-    record.version += 1;
+-    record.syncSeq = this.counter.next(userId);
+-    return toTask(record);
+-  }
+-
+-  async remove({ userId, id }: TaskRefInput): Promise<void> {
+-    const record = this.byId.get(id);
+-    if (record?.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+-    if (record.deleted) return;
+-    record.deleted = true;
+-    record.deletedAt = Date.now();
+-    record.version += 1;
+-    record.syncSeq = this.counter.next(userId);
+-  }
+-
+-  async changesSince({ userId, cursor }: { userId: string; cursor: number }): Promise<TaskChange[]> {
+-    return [...this.byId.values()]
+-      .filter((record) => record.userId === userId && record.syncSeq > cursor)
+-      .sort(bySyncSeq)
+-      .map((record) => ({ ...toTask(record), syncSeq: record.syncSeq, deleted: record.deleted }));
+-  }
+-
+-  async syncCursor(userId: string): Promise<number> {
+-    return this.counter.current(userId);
+-  }
+-
+-  pruneTombstones(input: PruneTombstonesInput): number {
+-    const victims = pickTombstones(this.byId.values(), input);
+-    for (const record of victims) {
+-      this.byId.delete(record.id);
+-      this.counter.markPruned(record.userId, record.syncSeq);
+-    }
+-    return victims.length;
+-  }
+-
+-  prunedSeq(userId: string): number {
+-    return this.counter.prunedSeq(userId);
+-  }
+-
+-  hasLiveTaskInProject(projectId: string): boolean {
+-    for (const record of this.byId.values()) {
+-      if (!record.deleted && record.projectId === projectId) return true;
+-    }
+-    return false;
+-  }
+-
+-  /** 테스트 전용 — 삭제 시각을 과거로 옮겨 30일 경계를 재현한다 */
+-  backdateDeletion(id: string, deletedAt: number): void {
+-    const record = this.byId.get(id);
+-    if (record?.deleted) record.deletedAt = deletedAt;
+-  }
+-}
+-
+-/** 메모리 tombstone 정리 — SqlTombstonePruner와 같은 규칙 (T052 C) */
+-export class InMemoryTombstonePruner implements TombstonePruner {
+-  constructor(
+-    private readonly tasks: InMemoryTaskStore,
+-    private readonly projects: InMemoryProjectStore,
+-  ) {}
+-
+-  async pruneTombstones(input: PruneTombstonesInput): Promise<PruneTombstonesResult> {
+-    const tasks = this.tasks.pruneTombstones(input);
+-    const projects = this.projects.pruneTombstones(input, (projectId) => this.tasks.hasLiveTaskInProject(projectId));
+-    return { tasks, projects };
+-  }
+-}
+-
+-/** 메모리 스토어는 첫 await 전에 배열을 복사한다. 세 읽기를 같은 JS 턴에서 시작한다. */
+-export class InMemoryTaskSyncReader implements TaskSyncReader {
+-  constructor(
+-    private readonly tasks: InMemoryTaskStore,
+-    private readonly projects: InMemoryProjectStore,
+-  ) {}
+-
+-  async snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
+-    // findById 역시 호출 즉시 복사한다. await를 사이에 넣지 않는다.
+-    const taskRead =
+-      scope.kind === 'range'
+-        ? this.tasks.listRange({ userId, ...scope })
+-        : scope.kind === 'project'
+-          ? this.tasks.listByProject({ userId, projectId: scope.projectId })
+-          : scope.kind === 'task'
+-            ? this.tasks.findById({ userId, id: scope.id }).then((task) => (task ? [task] : []))
+-            : Promise.resolve([]);
+-    const [tasks, projects, cursor] = await Promise.all([
+-      taskRead,
+-      this.projects.listByUser(userId),
+-      this.tasks.syncCursor(userId),
+-    ]);
+-    return { tasks, projects, cursor };
+-  }
+-
+-  async range(input: ListTasksRangeInput) {
+-    const [tasks, projects, cursor] = await Promise.all([
+-      this.tasks.listRange(input),
+-      this.projects.listByUser(input.userId),
+-      this.tasks.syncCursor(input.userId),
+-    ]);
+-    return { tasks, projects, cursor };
+-  }
+-
+-  async changes({ userId, cursor, limit }: ListChangesInput) {
+-    const prunedSeq = this.tasks.prunedSeq(userId);
+-    if (isSyncCursorExpired(cursor, prunedSeq)) {
+-      throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
+-    }
+-    const pageStart = Math.max(cursor, prunedSeq);
+-    const [tasks, projects, current] = await Promise.all([
+-      this.tasks.changesSince({ userId, cursor }),
+-      this.projects.changesSince({ userId, cursor }),
+-      this.tasks.syncCursor(userId),
+-    ]);
+-    const pageEnd =
+-      limit === undefined
+-        ? undefined
+-        : syncPageEnd(
+-            [...tasks, ...projects].map((change) => change.syncSeq).filter((seq) => seq > pageStart),
+-            limit,
+-          );
+-    const upTo = pageEnd ?? current;
+-    const inPage = (change: { syncSeq: number }) => change.syncSeq <= upTo;
+-    return { tasks: tasks.filter(inPage), projects: projects.filter(inPage), cursor: upTo, hasMore: pageEnd !== undefined };
+-  }
+-}
++export { InMemoryTaskDatabase } from '#bff/modules/task/adapters/memory/database';
++export { InMemoryProjectStore } from '#bff/modules/task/adapters/memory/projects';
++export { InMemoryTaskSyncReader } from '#bff/modules/task/adapters/memory/sync-reader';
++export { InMemoryTaskStore } from '#bff/modules/task/adapters/memory/tasks';
++export { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory/tombstones';
+diff --git a/apps/bff/src/modules/task/adapters/memory/create-row.ts b/apps/bff/src/modules/task/adapters/memory/create-row.ts
+new file mode 100644
+index 0000000..9e49f15
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/create-row.ts
+@@ -0,0 +1,44 @@
++import type { InMemoryTaskDatabase, RowColumns } from '#bff/modules/task/adapters/memory/database';
++import { liveRowsOf } from '#bff/modules/task/adapters/memory/database';
++import { assertReplayable, type NotFoundCode } from '#bff/modules/task/create-replay';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++import { newId } from '#bff/platform/ids';
++import { orderKeyAfter } from '#bff/platform/ordering';
++
++function lastPosition(rows: Iterable<RowColumns>, userId: string): string | null {
++  let last: string | null = null;
++  for (const { userId: owner, position } of rows) {
++    if (owner === userId && (last === null || position > last)) last = position;
++  }
++  return last;
++}
++
++interface CreateRowInput<Row extends RowColumns> {
++  rows: Map<string, Row>;
++  userId: string;
++  id: string | undefined;
++  quota: number;
++  notFound: NotFoundCode;
++  toRow(columns: RowColumns): Row;
++}
++
++export function createRow<Row extends RowColumns>(
++  db: InMemoryTaskDatabase,
++  { rows, userId, id, quota, notFound, toRow }: CreateRowInput<Row>,
++): Row {
++  const existing = id === undefined ? undefined : rows.get(id);
++  if (existing) {
++    assertReplayable({ userId: existing.userId, deleted: existing.deletedAt !== null }, { userId, notFound });
++    return existing;
++  }
++  if (liveRowsOf(rows, userId).length >= quota) throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
++  const created = toRow({
++    id: id ?? newId(),
++    userId,
++    position: orderKeyAfter(lastPosition(rows.values(), userId)),
++    syncSeq: db.issueSyncSeq(userId),
++    deletedAt: null,
++  });
++  rows.set(created.id, created);
++  return created;
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory/database.ts b/apps/bff/src/modules/task/adapters/memory/database.ts
+new file mode 100644
+index 0000000..3e8bdb5
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/database.ts
+@@ -0,0 +1,59 @@
++import type { Project, Task } from '@tooday/shared';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
++
++export interface RowColumns {
++  id: string;
++  userId: string;
++  position: string;
++  syncSeq: number;
++  deletedAt: number | null;
++}
++
++export type ProjectRow = Project & RowColumns;
++export type TaskRow = Task & RowColumns;
++
++export class InMemoryTaskDatabase {
++  readonly projects = new Map<string, ProjectRow>();
++  readonly tasks = new Map<string, TaskRow>();
++  private readonly syncSeqs = new Map<string, number>();
++  private readonly prunedSeqs = new Map<string, number>();
++
++  issueSyncSeq(userId: string): number {
++    const seq = this.currentSyncSeq(userId) + 1;
++    this.syncSeqs.set(userId, seq);
++    return seq;
++  }
++
++  currentSyncSeq(userId: string): number {
++    return this.syncSeqs.get(userId) ?? 0;
++  }
++
++  raisePrunedSyncSeq(userId: string, seq: number): void {
++    this.prunedSeqs.set(userId, Math.max(this.prunedSyncSeq(userId), seq));
++  }
++
++  prunedSyncSeq(userId: string): number {
++    return this.prunedSeqs.get(userId) ?? 0;
++  }
++}
++
++export function liveRowsOf<Row extends RowColumns>(rows: ReadonlyMap<string, Row>, userId: string): Row[] {
++  return [...rows.values()].filter((row) => row.userId === userId && row.deletedAt === null);
++}
++
++export function findLiveRow<Row extends RowColumns>(
++  rows: ReadonlyMap<string, Row>,
++  { userId, id }: { userId: string; id: string },
++): Row | undefined {
++  const row = rows.get(id);
++  return row?.userId === userId && row.deletedAt === null ? row : undefined;
++}
++
++export function changedRowsIn<Row extends RowColumns>(
++  rows: ReadonlyMap<string, Row>,
++  { userId, cursor, upTo }: ChangeWindow,
++): Row[] {
++  return [...rows.values()]
++    .filter((row) => row.userId === userId && row.syncSeq > cursor && row.syncSeq <= upTo)
++    .sort((a, b) => a.syncSeq - b.syncSeq);
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory/projects.ts b/apps/bff/src/modules/task/adapters/memory/projects.ts
+new file mode 100644
+index 0000000..cb3458a
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/projects.ts
+@@ -0,0 +1,63 @@
++import type { Project, ProjectChange } from '@tooday/shared';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
++import { createRow } from '#bff/modules/task/adapters/memory/create-row';
++import {
++  changedRowsIn,
++  findLiveRow,
++  type InMemoryTaskDatabase,
++  liveRowsOf,
++  type ProjectRow,
++} from '#bff/modules/task/adapters/memory/database';
++import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
++import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
++import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
++
++function toProject({ id, name, color }: ProjectRow): Project {
++  return { id, name, color };
++}
++
++function byPosition(a: ProjectRow, b: ProjectRow): number {
++  return a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1;
++}
++
++export class InMemoryProjectReader {
++  constructor(protected readonly db: InMemoryTaskDatabase) {}
++
++  async listByUser(userId: string): Promise<Project[]> {
++    return liveRowsOf(this.db.projects, userId).sort(byPosition).map(toProject);
++  }
++
++  async findById(ref: { userId: string; id: string }): Promise<Project | null> {
++    const row = findLiveRow(this.db.projects, ref);
++    return row ? toProject(row) : null;
++  }
++
++  async changesSince(window: ChangeWindow): Promise<ProjectChange[]> {
++    return changedRowsIn(this.db.projects, window).map((row) => ({
++      ...toProject(row),
++      syncSeq: row.syncSeq,
++      deleted: row.deletedAt !== null,
++    }));
++  }
++}
++
++export class InMemoryProjectStore extends InMemoryProjectReader implements ProjectStore {
++  constructor(
++    db: InMemoryTaskDatabase,
++    private readonly quota: number = DEFAULT_USER_QUOTAS.projectsPerUser,
++  ) {
++    super(db);
++  }
++
++  async create({ userId, id, name, color }: CreateProjectInput): Promise<{ project: Project; syncSeq: number }> {
++    const row = createRow(this.db, {
++      rows: this.db.projects,
++      userId,
++      id,
++      quota: this.quota,
++      notFound: DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND,
++      toRow: (columns) => ({ ...columns, name, color }),
++    });
++    return { project: toProject(row), syncSeq: row.syncSeq };
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts
+new file mode 100644
+index 0000000..163df0b
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts
+@@ -0,0 +1,48 @@
++import { expect, it } from 'bun:test';
++import {
++  InMemoryProjectStore,
++  InMemoryTaskDatabase,
++  InMemoryTaskStore,
++  InMemoryTaskSyncReader,
++} from '#bff/modules/task/adapters/memory';
++
++const USER = '00000000-0000-7000-8000-00000000000a';
++const WEEK = { from: '2026-07-01', to: '2026-07-07' };
++
++async function setup() {
++  const db = new InMemoryTaskDatabase();
++  const tasks = new InMemoryTaskStore(db);
++  const projects = new InMemoryProjectStore(db);
++  const { project } = await projects.create({ userId: USER, name: '앱', color: 'blue' });
++  const input = { userId: USER, projectId: project.id, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
++  const { id: taskId } = await tasks.create({ ...input, title: '읽기 전' });
++  const writeEverything = () =>
++    Promise.all([
++      tasks.update({ userId: USER, id: taskId, patch: { title: '읽는 사이' } }),
++      projects.create({ userId: USER, name: '읽는 사이', color: 'mint' }),
++    ]);
++  return { projectId: project.id, taskId, reader: new InMemoryTaskSyncReader(db), writeEverything };
++}
++
++type Read = (stores: Awaited<ReturnType<typeof setup>>) => Promise<unknown>;
++
++const READS: [string, Read][] = [
++  ['snapshot(range)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'range', ...WEEK } })],
++  ['snapshot(project)', ({ reader, projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } })],
++  ['snapshot(task)', ({ reader, taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } })],
++  ['snapshot(projects)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } })],
++  ['range', ({ reader }) => reader.range({ userId: USER, ...WEEK })],
++  ['changes', ({ reader }) => reader.changes({ userId: USER, cursor: 1 })],
++  ['changes(limit)', ({ reader }) => reader.changes({ userId: USER, cursor: 1, limit: 1 })],
++];
++
++it.each(READS)('%s: 읽기를 부른 바로 뒤에 쓰기가 끝나도 읽기 시작한 때의 답을 준다', async (_, read) => {
++  const stores = await setup();
++  const before = await read(stores);
++
++  const reading = read(stores);
++  await stores.writeEverything();
++
++  expect(await reading).toEqual(before);
++  expect(await read(stores)).not.toEqual(before);
++});
+diff --git a/apps/bff/src/modules/task/adapters/memory/sync-reader.ts b/apps/bff/src/modules/task/adapters/memory/sync-reader.ts
+new file mode 100644
+index 0000000..d036e02
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/sync-reader.ts
+@@ -0,0 +1,58 @@
++import type { Task, TaskScope } from '@tooday/shared';
++import type { InMemoryTaskDatabase } from '#bff/modules/task/adapters/memory/database';
++import { InMemoryProjectReader } from '#bff/modules/task/adapters/memory/projects';
++import { InMemoryTaskReader } from '#bff/modules/task/adapters/memory/tasks';
++import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
++import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++
++/** 메모리 스토어는 첫 await 전에 배열을 복사한다. 세 읽기를 같은 JS 턴에서 시작한다. */
++export class InMemoryTaskSyncReader implements TaskSyncReader {
++  private readonly tasks: InMemoryTaskReader;
++  private readonly projects: InMemoryProjectReader;
++
++  constructor(private readonly db: InMemoryTaskDatabase) {
++    this.tasks = new InMemoryTaskReader(db);
++    this.projects = new InMemoryProjectReader(db);
++  }
++
++  snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
++    return this.withProjectsAndCursor(userId, this.tasksIn(userId, scope));
++  }
++
++  range(input: ListTasksRangeInput) {
++    return this.withProjectsAndCursor(input.userId, this.tasks.listRange(input));
++  }
++
++  async changes({ userId, cursor, limit }: ListChangesInput) {
++    const prunedSeq = this.db.prunedSyncSeq(userId);
++    if (isSyncCursorExpired(cursor, prunedSeq)) {
++      throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
++    }
++    const pageStart = Math.max(cursor, prunedSeq);
++    const pageEnd = limit === undefined ? undefined : syncPageEnd(this.changeSeqsAfter(userId, pageStart), limit);
++    const window = { userId, cursor, upTo: pageEnd ?? this.db.currentSyncSeq(userId) };
++    const [tasks, projects] = await Promise.all([this.tasks.changesSince(window), this.projects.changesSince(window)]);
++    return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
++  }
++
++  private async tasksIn(userId: string, scope: TaskScope): Promise<Task[]> {
++    if (scope.kind === 'range') return this.tasks.listRange({ userId, ...scope });
++    if (scope.kind === 'project') return this.tasks.listByProject({ userId, projectId: scope.projectId });
++    if (scope.kind === 'projects') return [];
++    const task = await this.tasks.findById({ userId, id: scope.id });
++    return task ? [task] : [];
++  }
++
++  private async withProjectsAndCursor(userId: string, taskRead: Promise<Task[]>) {
++    const cursor = this.db.currentSyncSeq(userId);
++    const [tasks, projects] = await Promise.all([taskRead, this.projects.listByUser(userId)]);
++    return { tasks, projects, cursor };
++  }
++
++  private changeSeqsAfter(userId: string, cursor: number): number[] {
++    return [...this.db.tasks.values(), ...this.db.projects.values()]
++      .filter((row) => row.userId === userId && row.syncSeq > cursor)
++      .map((row) => row.syncSeq);
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory/tasks.ts b/apps/bff/src/modules/task/adapters/memory/tasks.ts
+new file mode 100644
+index 0000000..e1b0843
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/tasks.ts
+@@ -0,0 +1,130 @@
++import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
++import { createRow } from '#bff/modules/task/adapters/memory/create-row';
++import {
++  changedRowsIn,
++  findLiveRow,
++  type InMemoryTaskDatabase,
++  liveRowsOf,
++  type TaskRow,
++} from '#bff/modules/task/adapters/memory/database';
++import type {
++  CreateTaskInput,
++  ListOverdueInput,
++  ListTasksByProjectInput,
++  ListTasksRangeInput,
++  OverdueTasks,
++  ProjectTaskCounts,
++  TaskRefInput,
++  TaskStore,
++  UpdateTaskInput,
++} from '#bff/modules/task/ports';
++import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
++import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
++
++const TASK_PATCH_FIELDS: { [K in keyof TaskPatch]-?: (patch: TaskPatch) => Partial<Task> } = {
++  title: ({ title }) => (title === undefined ? {} : { title }),
++  projectId: ({ projectId }) => (projectId === undefined ? {} : { projectId }),
++  date: ({ date }) => (date === undefined ? {} : { date }),
++  startAt: ({ startAt }) => (startAt === undefined ? {} : { startAt }),
++  durationMin: ({ durationMin }) => (durationMin === undefined ? {} : { durationMin }),
++  status: ({ status }) => (status === undefined ? {} : { status }),
++};
++
++function toTaskFields(patch: TaskPatch): Partial<Task> {
++  return Object.values(TASK_PATCH_FIELDS).reduce<Partial<Task>>((fields, toFields) => Object.assign(fields, toFields(patch)), {});
++}
++
++function toTask({ userId: _u, position: _p, syncSeq: _s, deletedAt: _d, ...task }: TaskRow): Task {
++  return task;
++}
++
++function byDateAndStartAt(a: TaskRow, b: TaskRow): number {
++  return a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt);
++}
++
++export class InMemoryTaskReader {
++  constructor(protected readonly db: InMemoryTaskDatabase) {}
++
++  async listRange({ userId, from, to }: ListTasksRangeInput): Promise<Task[]> {
++    return liveRowsOf(this.db.tasks, userId)
++      .filter((row) => row.date >= from && row.date <= to)
++      .sort(byDateAndStartAt)
++      .map(toTask);
++  }
++
++  async findById(ref: TaskRefInput): Promise<Task | null> {
++    const row = findLiveRow(this.db.tasks, ref);
++    return row ? toTask(row) : null;
++  }
++
++  async listByProject({ userId, projectId }: ListTasksByProjectInput): Promise<Task[]> {
++    return liveRowsOf(this.db.tasks, userId)
++      .filter((row) => row.projectId === projectId)
++      .sort(byDateAndStartAt)
++      .map(toTask);
++  }
++
++  async countsByProject(userId: string): Promise<ProjectTaskCounts[]> {
++    const counts = new Map<string, ProjectTaskCounts>();
++    for (const { projectId, status } of liveRowsOf(this.db.tasks, userId)) {
++      if (projectId === null) continue;
++      const entry = counts.get(projectId) ?? { projectId, total: 0, done: 0 };
++      entry.total += 1;
++      if (status === 'done') entry.done += 1;
++      counts.set(projectId, entry);
++    }
++    return [...counts.values()];
++  }
++
++  async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
++    const overdue = liveRowsOf(this.db.tasks, userId)
++      .filter((row) => row.date < before && row.status !== 'done')
++      .sort((a, b) => byDateAndStartAt(a, b) || a.id.localeCompare(b.id))
++      .map(toTask);
++    return { tasks: overdue.slice(0, limit), count: overdue.length };
++  }
++
++  async changesSince(window: ChangeWindow): Promise<TaskChange[]> {
++    return changedRowsIn(this.db.tasks, window).map((row) => ({
++      ...toTask(row),
++      syncSeq: row.syncSeq,
++      deleted: row.deletedAt !== null,
++    }));
++  }
++}
++
++export class InMemoryTaskStore extends InMemoryTaskReader implements TaskStore {
++  constructor(
++    db: InMemoryTaskDatabase,
++    private readonly quota: number = DEFAULT_USER_QUOTAS.tasksPerUser,
++  ) {
++    super(db);
++  }
++
++  async create({ userId, id, title, projectId, date, startAt, durationMin }: CreateTaskInput): Promise<Task> {
++    const row = createRow(this.db, {
++      rows: this.db.tasks,
++      userId,
++      id,
++      quota: this.quota,
++      notFound: DOMAIN_ERROR_CODES.TASK_NOT_FOUND,
++      toRow: (columns) => ({ ...columns, projectId, title, date, startAt, durationMin, status: 'todo', version: 1 }),
++    });
++    return toTask(row);
++  }
++
++  async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
++    const row = findLiveRow(this.db.tasks, { userId, id });
++    if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
++    Object.assign(row, toTaskFields(patch), { version: row.version + 1, syncSeq: this.db.issueSyncSeq(userId) });
++    return toTask(row);
++  }
++
++  async remove({ userId, id }: TaskRefInput): Promise<void> {
++    const row = this.db.tasks.get(id);
++    if (row?.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
++    if (row.deletedAt !== null) return;
++    Object.assign(row, { deletedAt: Date.now(), version: row.version + 1, syncSeq: this.db.issueSyncSeq(userId) });
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/memory/tombstones.ts b/apps/bff/src/modules/task/adapters/memory/tombstones.ts
+new file mode 100644
+index 0000000..b7f9a33
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/memory/tombstones.ts
+@@ -0,0 +1,35 @@
++import type { InMemoryTaskDatabase, RowColumns } from '#bff/modules/task/adapters/memory/database';
++import type { PruneTombstonesInput, PruneTombstonesResult, TombstonePruner } from '#bff/modules/task/ports';
++
++/** 정리 대상 tombstone을 삭제 시각 순으로 최대 limit개 고른다 */
++function pickTombstones<Row extends RowColumns>(
++  rows: ReadonlyMap<string, Row>,
++  { deletedBefore, limit }: PruneTombstonesInput,
++): Row[] {
++  const cutoff = deletedBefore.getTime();
++  return [...rows.values()]
++    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff)
++    .sort((a, b) => (a.deletedAt ?? 0) - (b.deletedAt ?? 0))
++    .slice(0, limit);
++}
++
++/** 메모리 tombstone 정리 — SqlTombstonePruner와 같은 규칙 (T052 C) */
++export class InMemoryTombstonePruner implements TombstonePruner {
++  constructor(private readonly db: InMemoryTaskDatabase) {}
++
++  async pruneTombstones(input: PruneTombstonesInput): Promise<PruneTombstonesResult> {
++    const { tasks, projects } = this.db;
++    const removedTasks = this.removeVictims(tasks, pickTombstones(tasks, input));
++    const referenced = new Set([...tasks.values()].filter((task) => task.deletedAt === null).map((task) => task.projectId));
++    const orphans = pickTombstones(projects, input).filter((project) => !referenced.has(project.id));
++    return { tasks: removedTasks, projects: this.removeVictims(projects, orphans) };
++  }
++
++  private removeVictims(rows: Map<string, RowColumns>, victims: readonly RowColumns[]): number {
++    for (const { id, userId, syncSeq } of victims) {
++      rows.delete(id);
++      this.db.raisePrunedSyncSeq(userId, syncSeq);
++    }
++    return victims.length;
++  }
++}
+diff --git a/apps/bff/src/modules/task/adapters/sql/projects.ts b/apps/bff/src/modules/task/adapters/sql/projects.ts
+index 5047526..55cc95f 100644
+--- a/apps/bff/src/modules/task/adapters/sql/projects.ts
++++ b/apps/bff/src/modules/task/adapters/sql/projects.ts
+@@ -1,6 +1,6 @@
+ import type { Project, ProjectChange } from '@tooday/shared';
+ import type { Kysely } from 'kysely';
+-import type { ChangeWindow } from '#bff/modules/task/adapters/sql/change-window';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { createRow } from '#bff/modules/task/adapters/sql/create-row';
+ import type { CreateProjectInput, ProjectStore } from '#bff/modules/task/ports';
+ import type { RequestDatabase } from '#bff/platform/db/postgres';
+diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.ts b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+index f98713b..d164b2c 100644
+--- a/apps/bff/src/modules/task/adapters/sql/tasks.ts
++++ b/apps/bff/src/modules/task/adapters/sql/tasks.ts
+@@ -1,6 +1,6 @@
+ import type { Task, TaskChange, TaskPatch } from '@tooday/shared';
+ import type { Kysely, NotNull, Updateable } from 'kysely';
+-import type { ChangeWindow } from '#bff/modules/task/adapters/sql/change-window';
++import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { createRow } from '#bff/modules/task/adapters/sql/create-row';
+ import type {
+   CreateTaskInput,
+diff --git a/apps/bff/src/modules/task/create-replay.ts b/apps/bff/src/modules/task/create-replay.ts
+index fdbdd95..c8423fd 100644
+--- a/apps/bff/src/modules/task/create-replay.ts
++++ b/apps/bff/src/modules/task/create-replay.ts
+@@ -1,6 +1,6 @@
+ import { type DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+-type NotFoundCode = typeof DOMAIN_ERROR_CODES.TASK_NOT_FOUND | typeof DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND;
++export type NotFoundCode = typeof DOMAIN_ERROR_CODES.TASK_NOT_FOUND | typeof DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND;
+ 
+ export function assertReplayable(
+   created: { userId: string; deleted: boolean },
+diff --git a/apps/bff/src/resource-protection.test.ts b/apps/bff/src/resource-protection.test.ts
+index d9f5399..10a475f 100644
+--- a/apps/bff/src/resource-protection.test.ts
++++ b/apps/bff/src/resource-protection.test.ts
+@@ -7,7 +7,6 @@ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/s
+ import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import type { PasswordHasher } from '#bff/modules/auth/password';
+ import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
+-import { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory';
+ import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { silentLogger } from '#bff/platform/testing';
+@@ -48,7 +47,7 @@ function gatedHasher() {
+ function setup(users = new InMemoryUserStore()) {
+   const config = testConfig({ trustedProxyHops: 1 });
+   const stores = memoryStores(config, users);
+-  return { app: testApp({ config, ...stores }), tasks: stores.tasks, projects: stores.projects };
++  return { app: testApp({ config, ...stores }), tombstones: stores.tombstones };
+ }
+ 
+ type TestApp = ReturnType<typeof setup>['app'];
+@@ -165,15 +164,14 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
+   }
+ 
+   it('정리된 tombstone보다 이른 커서는 412 PRECONDITION_FAILED, 0과 최신 커서는 200', async () => {
+-    const { app, tasks, projects, headers, create, changes } = await seed();
++    const { app, tombstones, headers, create, changes } = await seed();
+     const doomed = await create('지울 일'); // seq 1
+     await create('남을 일'); // seq 2
+     const removed = await app.request(path('task.delete'), post({ id: doomed }, '10.0.0.1', headers)); // seq 3
+     expect(removed.status).toBe(200);
+ 
+-    // 31일 전에 지운 것으로 옮기고 정리
+-    tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS - 24 * 60 * 60 * 1000);
+-    const pruned = await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) });
++    const afterRetention = Date.now() + TOMBSTONE_RETENTION_MS + 24 * 60 * 60 * 1000;
++    const pruned = await pruneTombstonesOnce({ pruner: tombstones, now: () => afterRetention });
+     expect(pruned).toEqual({ deleted: { tasks: 1, projects: 0 }, finished: true });
+ 
+     for (const cursor of [1, 2]) {
+@@ -186,12 +184,12 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
+   });
+ 
+   it('30일이 안 된 tombstone은 정리하지 않는다', async () => {
+-    const { app, tasks, projects, headers, create, changes } = await seed();
++    const { app, tombstones, headers, create, changes } = await seed();
+     const doomed = await create('지울 일');
+     await app.request(path('task.delete'), post({ id: doomed }, '10.0.0.1', headers));
+-    tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS + 60_000);
++    const withinRetention = Date.now() + TOMBSTONE_RETENTION_MS - 60_000;
+ 
+-    expect(await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) })).toEqual({
++    expect(await pruneTombstonesOnce({ pruner: tombstones, now: () => withinRetention })).toEqual({
+       deleted: { tasks: 0, projects: 0 },
+       finished: true,
+     });
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index 4f26af5..f6a5d5c 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -3,10 +3,12 @@ import { createAccessTokenService } from '#bff/modules/auth/access-token';
+ import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+ import {
+   InMemoryProjectStore,
+-  InMemorySyncCounter,
++  InMemoryTaskDatabase,
+   InMemoryTaskStore,
+   InMemoryTaskSyncReader,
++  InMemoryTombstonePruner,
+ } from '#bff/modules/task/adapters/memory';
++import type { TombstonePruner } from '#bff/modules/task/ports';
+ import type { BffConfig } from '#bff/platform/config';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+@@ -19,9 +21,7 @@ type StoreDeps = 'users' | 'userReader' | 'refreshTokens' | 'tasks' | 'projects'
+ type TestAppDeps = Pick<AppDeps, 'config' | StoreDeps> & Partial<AppDeps>;
+ 
+ export function memoryStores(config: BffConfig, users = new InMemoryUserStore()) {
+-  const counter = new InMemorySyncCounter();
+-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
+-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
++  const taskDatabase = new InMemoryTaskDatabase();
+   return {
+     users,
+     // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
+@@ -31,10 +31,11 @@ export function memoryStores(config: BffConfig, users = new InMemoryUserStore())
+       absoluteTtlMs: config.refreshAbsoluteTtlMs,
+       reuseGraceMs: config.refreshReuseGraceMs,
+     }),
+-    tasks,
+-    projects,
+-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
+-  } satisfies Pick<AppDeps, StoreDeps>;
++    tasks: new InMemoryTaskStore(taskDatabase, config.quotas.tasksPerUser),
++    projects: new InMemoryProjectStore(taskDatabase, config.quotas.projectsPerUser),
++    taskSync: new InMemoryTaskSyncReader(taskDatabase),
++    tombstones: new InMemoryTombstonePruner(taskDatabase),
++  } satisfies Pick<AppDeps, StoreDeps> & { tombstones: TombstonePruner };
+ }
+ 
+ export function testApp(deps: TestAppDeps) {

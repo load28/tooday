@@ -1,0 +1,73 @@
+diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
+new file mode 100644
+index 0000000..ab47781
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
+@@ -0,0 +1,67 @@
++import { expect, it } from 'bun:test';
++import type { KyselyPlugin } from 'kysely';
++import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
++import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
++import { testDatabase } from '#bff/platform/db/testing';
++
++const USER = '00000000-0000-7000-8000-00000000000a';
++const WEEK = { from: '2026-07-01', to: '2026-07-07' };
++
++function afterEveryQuery(write: () => Promise<unknown>): KyselyPlugin {
++  return {
++    transformQuery: ({ node }) => node,
++    transformResult: async ({ result }) => {
++      await write();
++      return result;
++    },
++  };
++}
++
++async function setup() {
++  const db = await testDatabase();
++  await db.insertInto('users').values({ id: USER, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
++  const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
++  const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
++  const pruner = new SqlTombstonePruner(db);
++
++  const { project } = await projects.create({ userId: USER, name: '앱', color: 'blue' });
++  const input = { userId: USER, projectId: project.id, date: '2026-07-04', startAt: '09:00', durationMin: 30 };
++  const { id: taskId } = await tasks.create({ ...input, title: '읽기 전' });
++  const { id: deletedId } = await tasks.create({ ...input, title: '지운 일' });
++  await tasks.remove({ userId: USER, id: deletedId });
++
++  let writes = 0;
++  const writeEverything = async () => {
++    writes += 1;
++    await tasks.update({ userId: USER, id: taskId, patch: { title: `읽는 사이 ${writes}` } });
++    await projects.create({ userId: USER, name: `읽는 사이 ${writes}`, color: 'mint' });
++    await pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 1_000), limit: 10 });
++  };
++  return {
++    projectId: project.id,
++    taskId,
++    undisturbed: new SqlTaskSyncReader(db),
++    disturbed: new SqlTaskSyncReader(db.withPlugin(afterEveryQuery(writeEverything))),
++  };
++}
++
++type Setup = Awaited<ReturnType<typeof setup>>;
++type Read = (reader: SqlTaskSyncReader, ids: Pick<Setup, 'projectId' | 'taskId'>) => Promise<unknown>;
++
++const READS: [string, Read][] = [
++  ['snapshot(range)', (reader) => reader.snapshot({ userId: USER, scope: { kind: 'range', ...WEEK } })],
++  ['snapshot(project)', (reader, { projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } })],
++  ['snapshot(task)', (reader, { taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } })],
++  ['snapshot(projects)', (reader) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } })],
++  ['range', (reader) => reader.range({ userId: USER, ...WEEK })],
++  ['changes', (reader) => reader.changes({ userId: USER, cursor: 1 })],
++  ['changes(limit)', (reader) => reader.changes({ userId: USER, cursor: 1, limit: 1 })],
++];
++
++it.each(READS)('%s: 쿼리마다 그 뒤에 다른 쓰기가 끝나도 읽기 시작한 때의 답을 준다', async (_, read) => {
++  const { undisturbed, disturbed, ...ids } = await setup();
++  const before = await read(undisturbed, ids);
++
++  expect(await read(disturbed, ids)).toEqual(before);
++  expect(await read(undisturbed, ids).catch((error: unknown) => error)).not.toEqual(before);
++});
