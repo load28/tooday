@@ -1,0 +1,98 @@
+// @ts-nocheck
+import { expect, it } from 'bun:test';
+import * as New from '#bff/modules/task/adapters/memory';
+import * as Old from '#bff/modules/task/adapters/old-memory';
+
+const USERS = ['u1', 'u2'];
+const DAYS = ['2026-07-01', '2026-07-02', '2026-07-03'];
+const QUOTA = { tasks: 3, projects: 2 };
+let clock = 0;
+Date.now = () => clock;
+
+function oldStores() {
+  const counter = new Old.InMemorySyncCounter();
+  const tasks = new Old.InMemoryTaskStore(counter, QUOTA.tasks);
+  const projects = new Old.InMemoryProjectStore(counter, QUOTA.projects);
+  const deleteProject = (id) => {
+    const row = projects.byId.get(id);
+    if (row && !row.deleted) Object.assign(row, { deleted: true, deletedAt: Date.now(), syncSeq: counter.next(row.userId) });
+  };
+  return { tasks, projects, deleteProject, sync: new Old.InMemoryTaskSyncReader(tasks, projects), pruner: new Old.InMemoryTombstonePruner(tasks, projects) };
+}
+function newStores() {
+  const db = new New.InMemoryTaskDatabase();
+  const deleteProject = (id) => {
+    const row = db.tables.projects.get(id);
+    if (row && row.deletedAt === null) Object.assign(row, { deletedAt: Date.now(), syncSeq: db.issueSyncSeq(row.userId) });
+  };
+  return { tasks: new New.InMemoryTaskStore(db, QUOTA.tasks), projects: new New.InMemoryProjectStore(db, QUOTA.projects), deleteProject, sync: new New.InMemoryTaskSyncReader(db), pruner: new New.InMemoryTombstonePruner(db) };
+}
+const answer = async (call) => {
+  try { return JSON.stringify(await call()) ?? 'undefined'; } catch (error) { return `!${error.code ?? error}`; }
+};
+const task = (userId, id, n) => ({ userId, id, title: `t${n}`, projectId: [null, 'p0', 'p1'][n % 3], date: DAYS[n % 3], startAt: `0${n % 4}:00`, durationMin: 30 });
+const PATCHES = [{ status: 'done' }, { title: 'z' }, { projectId: 'p1', date: DAYS[2] }, { projectId: null }, {}, { startAt: '05:00', durationMin: 5 }, { status: 'todo' }];
+const OPS = {
+  create: (s, n) => s.tasks.create(task(USERS[n % 2], `k${(n >> 1) % 5}`, n >> 3)),
+  update: (s, n) => s.tasks.update({ userId: USERS[n % 2], id: `k${(n >> 1) % 5}`, patch: PATCHES[(n >> 3) % PATCHES.length] }),
+  remove: (s, n) => s.tasks.remove({ userId: USERS[n % 2], id: `k${(n >> 1) % 5}` }),
+  createProject: (s, n) => s.projects.create({ userId: USERS[n % 2], id: `p${(n >> 1) % 3}`, name: `n${n}`, color: 'blue' }),
+  deleteProject: async (s, n) => s.deleteProject(`p${n % 3}`),
+  prune: (s, n) => s.pruner.pruneTombstones({ deletedBefore: new Date(clock - (n % 4)), limit: 1 + ((n >> 2) % 3) }),
+};
+const NAMES = Object.keys(OPS);
+const READS = USERS.flatMap((userId) => [
+  (s) => s.sync.snapshot({ userId, scope: { kind: 'range', from: DAYS[0], to: DAYS[1] } }),
+  (s) => s.sync.snapshot({ userId, scope: { kind: 'projects' } }),
+  (s) => s.sync.range({ userId, from: DAYS[1], to: DAYS[2] }),
+  ...['p0', 'p1'].map((projectId) => (s) => s.sync.snapshot({ userId, scope: { kind: 'project', projectId } })),
+  ...['k0', 'k1', 'k2'].flatMap((id) => [(s) => s.sync.snapshot({ userId, scope: { kind: 'task', id } }), (s) => s.tasks.findById({ userId, id })]),
+  ...[0, 1, 2, 3, 5, 8, 99].flatMap((cursor) => [undefined, 1, 2, 3].map((limit) => (s) => s.sync.changes({ userId, cursor, limit }))),
+  (s) => s.tasks.countsByProject(userId),
+  (s) => s.tasks.listByProject({ userId, projectId: 'p1' }),
+  (s) => s.tasks.listRange({ userId, from: DAYS[0], to: DAYS[2] }),
+  (s) => s.tasks.listOverdue({ userId, before: DAYS[2], limit: 2 }),
+  (s) => s.projects.findById({ userId, id: 'p0' }),
+  (s) => s.projects.listByUser(userId),
+]);
+const seen = {};
+const count = (key) => { seen[key] = (seen[key] ?? 0) + 1; };
+let reads = 0;
+async function firstDifference(steps, readEveryStep) {
+  clock = 1_000;
+  const old = oldStores(), next = newStores();
+  for (const [index, [name, n]] of steps.entries()) {
+    clock += n % 3 === 0 ? 0 : 1;
+    const [a, b] = [await answer(() => OPS[name](old, n)), await answer(() => OPS[name](next, n))];
+    count(`${name}:${a.startsWith('!') ? a : name === 'prune' ? a : 'ok'}`);
+    if (a !== b) return `${JSON.stringify(steps.slice(0, index + 1))}: ${a} / ${b}`;
+    if (!readEveryStep && index < steps.length - 1) continue;
+    const [x, y] = await Promise.all([old, next].map((s) => Promise.all(READS.map((read) => answer(() => read(s))))));
+    reads += READS.length;
+    const at = x.findIndex((value, i) => value !== y[i]);
+    if (at >= 0) return `${JSON.stringify(steps.slice(0, index + 1))} read ${at}: ${x[at]} / ${y[at]}`;
+  }
+  return null;
+}
+it('옛 코드와 새 코드의 답이 같다', async () => {
+  const differences = [];
+  const note = (d) => { if (d) differences.push(d); };
+  const steps = NAMES.flatMap((name) => (name === 'deleteProject' ? [0, 1] : name === 'prune' ? [0, 11] : [0, 1, 2, 11]).map((n) => [name, n]));
+  let short = 0;
+  for (const a of steps) for (const b of steps) for (const c of steps) for (const d of steps) {
+    if (process.env.QUICK) break;
+    short += 1; note(await firstDifference([a, b, c, d], false));
+  }
+  console.log(`## 전수 ${short}개, 다름 ${differences.length}`);
+  let seed = Number(process.env.SEED ?? 1);
+  const random = (k) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % k; };
+  let long = 0;
+  const until = performance.now() + Number(process.env.LONG_MS ?? 60_000);
+  while (performance.now() < until && !(process.env.QUICK && differences.length)) {
+    long += 1; note(await firstDifference(Array.from({ length: 5 + random(36) }, () => [NAMES[random(NAMES.length)], random(4096)]), true));
+  }
+  console.log(`## 무작위 ${long}개(씨앗 ${process.env.SEED ?? 1}), 다름 ${differences.length}, 읽기 비교 ${reads}`);
+  console.log(`## 겪은 답 ${JSON.stringify(seen)}`);
+  if (differences[0]) console.log(`## 첫 차이 ${differences[0].slice(0, 700)}`);
+  expect(differences.length).toBe(0);
+}, 600_000);
