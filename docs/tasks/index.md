@@ -377,3 +377,4 @@
 | T354 | [로그인 화면에서 업무 데이터의 코드를 뺀다](T354-signed-in-code-out-of-login.md) | 중간 | ✅ 완료 |
 | T355 | [부품이 설정을 이름 그대로 받는다](T355-pass-settings-by-their-names.md) | 중간 | ✅ 완료 |
 | T356 | [업무 저장소의 테스트를 부르는 기능에 따라 나눈다](T356-split-task-store-tests.md) | 중간 | ✅ 완료 |
+| T357 | [프로젝트별 집계와 업무 상한 확인이 업무 행을 읽지 않고 센다](T357-count-tasks-from-index.md) | 중간 | ✅ 완료 |
