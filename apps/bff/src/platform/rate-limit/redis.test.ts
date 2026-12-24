@@ -59,6 +59,38 @@ describe.skipIf(!redisTestUrl)('RedisRateLimiter (통합 — Redis 필요)', () 
     expect((await limiter.hit('t:short', 1, 50)).allowed).toBe(true);
   });
 
+  it('창을 줄이면 옛 창에서 막힌 키도 줄인 창 안에 풀린다 (T331)', async () => {
+    const redis = await testRedis();
+    const limiter = new RedisRateLimiter(redis);
+    await limiter.hit('t:shrunk', 1, 60_000);
+    expect(await limiter.hit('t:shrunk', 1, 30_000)).toEqual({ allowed: false, retryAfterMs: 30_000 });
+    expect(await redis.pttl(`${RATE_LIMIT_KEY_PREFIX}t:shrunk`)).toBeLessThanOrEqual(30_000);
+    expect((await limiter.hit('t:shrunk', 1, 30_000)).allowed).toBe(false);
+  });
+
+  it('이미 시작한 창은 다시 오거나 창을 늘려도 제때 끝난다 (T331)', async () => {
+    const redis = await testRedis();
+    const limiter = new RedisRateLimiter(redis);
+    await limiter.hit('t:started', 1, 60_000);
+    await redis.pexpire(`${RATE_LIMIT_KEY_PREFIX}t:started`, 30_000);
+    for (const windowMs of [60_000, 120_000]) {
+      const denied = await limiter.hit('t:started', 1, windowMs);
+      expect(denied.allowed).toBe(false);
+      expect(denied.retryAfterMs).toBeLessThanOrEqual(30_000);
+      expect(await redis.pttl(`${RATE_LIMIT_KEY_PREFIX}t:started`)).toBeLessThanOrEqual(30_000);
+    }
+  });
+
+  it('만료가 없는 키를 만나면 지금의 창으로 만료를 건다 (T331)', async () => {
+    const redis = await testRedis();
+    const limiter = new RedisRateLimiter(redis);
+    await redis.set(`${RATE_LIMIT_KEY_PREFIX}t:endless`, '5');
+    expect(await limiter.hit('t:endless', 1, 60_000)).toEqual({ allowed: false, retryAfterMs: 60_000 });
+    const ttl = await redis.pttl(`${RATE_LIMIT_KEY_PREFIX}t:endless`);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(60_000);
+  });
+
   it('동시 hit도 원자적으로 센다 (정확히 limit개만 허용)', async () => {
     const redis = await testRedis();
     const limiter = new RedisRateLimiter(redis);
