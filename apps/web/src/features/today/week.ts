@@ -1,12 +1,10 @@
 import type { TaskRangeRequest } from '@tooday/shared';
 import type { Locale } from '@/shared/i18n';
-import { formatDateLabel, formatWeekday, toIsoDate } from '@/shared/time';
+import { formatDateLabel, formatWeekday, parseIsoDate, toIsoDate } from '@/shared/time';
 
 export type DayCell = {
-  /** ISO 날짜 문자열 — React key 용 */
+  /** ISO 날짜 문자열 — React key와 선택 상태의 기준 */
   key: string;
-  /** 오늘 기준 오프셋(일). 목데이터 조회와 선택 상태의 기준. */
-  offset: number;
   /** 요일 한 글자 (예: '토') */
   dow: string;
   /** 일(day of month) 숫자 */
@@ -16,34 +14,42 @@ export type DayCell = {
   label: string;
 };
 
+export type PickedDay = { date: string; pickedOn: string };
+
 /** 가이드와 동일하게 오늘이 3번째 칸에 오도록 오늘-2일부터 7일 창을 만든다 */
 export const WEEK_START_OFFSET = -2;
 export const WEEK_LENGTH = 7;
 export const TODAY_INDEX = -WEEK_START_OFFSET;
 
-function dateAtOffset(now: Date, offset: number): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+function dateAtOffset(today: string, offset: number): Date {
+  const date = parseIsoDate(today);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
 }
 
 /** 주간 창의 양 끝 날짜 — task.range 쿼리 입력. loader와 화면이 같은 값을 계산한다. */
-export function weekRange(now: Date): TaskRangeRequest {
+export function weekRange(today: string): TaskRangeRequest {
   return {
-    from: toIsoDate(dateAtOffset(now, WEEK_START_OFFSET)),
-    to: toIsoDate(dateAtOffset(now, WEEK_START_OFFSET + WEEK_LENGTH - 1)),
+    from: toIsoDate(dateAtOffset(today, WEEK_START_OFFSET)),
+    to: toIsoDate(dateAtOffset(today, WEEK_START_OFFSET + WEEK_LENGTH - 1)),
   };
 }
 
-export function buildWeek(now: Date, locale: Locale): DayCell[] {
+export function buildWeek(today: string, locale: Locale): DayCell[] {
   return Array.from({ length: WEEK_LENGTH }, (_, i) => {
     const offset = WEEK_START_OFFSET + i;
-    const date = dateAtOffset(now, offset);
+    const date = dateAtOffset(today, offset);
     return {
       key: toIsoDate(date),
-      offset,
       dow: formatWeekday(locale, date),
       day: date.getDate(),
       isToday: offset === 0,
       label: formatDateLabel(locale, date, 'long'),
     };
   });
+}
+
+export function dayToShow(days: DayCell[], picked: PickedDay | null, today: string): DayCell | undefined {
+  const hasPassed = picked !== null && picked.pickedOn < picked.date && picked.date < today;
+  const pickedDay = hasPassed ? undefined : days.find((day) => day.key === picked?.date);
+  return pickedDay ?? days[TODAY_INDEX];
 }

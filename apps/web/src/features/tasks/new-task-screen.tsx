@@ -22,18 +22,16 @@ import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
 import { useT } from '@/shared/i18n';
 import { useSubmitOnce } from '@/shared/submit-once';
-import { toIsoDate } from '@/shared/time';
+import { readToday } from '@/shared/today';
 import { hasAppErrorCode } from '@/shared/trpc-error';
 import { AppBar, Button, Input, Screen, Stack, Text } from '@/shared/ui';
 
-const taskFormSchema = v.object({
-  ...createTaskRequestSchema.entries,
-});
+const taskFormSchema = v.omit(createTaskRequestSchema, ['date']);
 
 type TaskFormValues = v.InferInput<typeof taskFormSchema>;
 
-function toCreateTaskRequest({ title, projectId, date, startAt, durationMin }: TaskFormValues): CreateTaskRequest {
-  return { title: title.trim(), projectId: projectId ?? null, date, startAt, durationMin };
+function toNewTask({ title, projectId, startAt, durationMin }: TaskFormValues): Omit<CreateTaskRequest, 'date'> {
+  return { title: title.trim(), projectId: projectId ?? null, startAt, durationMin };
 }
 
 const DEFAULT_START = '09:00';
@@ -47,13 +45,11 @@ type NewProjectSheetSlotProps = {
 };
 
 type NewTaskScreenProps = {
-  /** 기준 시각(epoch ms) — 새 태스크의 기본 날짜(오늘)를 SSR·하이드레이션에서 같게 잡는다 */
-  now: number;
   /** 프로젝트 생성 시트 — feature 간 직접 import 대신 라우트(배선 층)가 projects feature를 주입한다 */
   renderNewProjectSheet: (props: NewProjectSheetSlotProps) => ReactNode;
 };
 
-export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps) {
+export function NewTaskScreen({ renderNewProjectSheet }: NewTaskScreenProps) {
   const navigate = useNavigate();
   const router = useRouter();
   const stayedHere = useStayedHere();
@@ -77,7 +73,6 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
   const defaultValues: TaskFormValues = {
     title: '',
     projectId: null,
-    date: toIsoDate(new Date(now)),
     startAt: DEFAULT_START,
     durationMin: DEFAULT_DURATION,
   };
@@ -89,7 +84,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
       onDynamic: taskFormSchema,
       onSubmitAsync: async ({ value }) => {
         try {
-          await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
+          await submitOnce(toNewTask(value), (newTask) => createTask.mutateAsync({ ...newTask, date: readToday() }));
           if (await stayedHere()) await navigate({ to: '/today' });
         } catch (error) {
           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);

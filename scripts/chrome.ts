@@ -141,6 +141,7 @@ async function connectPage(url: string) {
     async read(): Promise<ScreenRecord> {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
+    setTimeZone: (timezoneId: string) => send('Emulation.setTimezoneOverride', { timezoneId }),
     back: () => evaluate('{ setTimeout(() => history.back()); }'),
     async whileBlocked(paths: readonly string[], run: () => Promise<void>) {
       await send('Network.enable');

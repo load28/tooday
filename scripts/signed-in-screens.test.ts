@@ -261,6 +261,53 @@ describe.each([
       },
     );
 
+    describe('오늘은 브라우저의 날짜다 (T358)', () => {
+      const WEST = 'Etc/GMT+12';
+      const EAST = 'Etc/GMT-14';
+      const todayIn = (timeZone: string) => {
+        const parts = new Intl.DateTimeFormat('ko', { timeZone, month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+        const [month, day] = ['month', 'day'].map((type) => parts.find((part) => part.type === type)?.value);
+        return `오늘 · ${month}월 ${day}일`;
+      };
+
+      afterAll(() => page.setTimeZone(''));
+
+      test.each(['/today', '/insights'])('서버는 날짜를 정하지 않고 문서를 보낸다: %s', async (path) => {
+        const sent = await page.evaluate(`fetch('${path}').then(async (answer) => ({
+          status: answer.status,
+          dates: (await answer.text()).match(/오늘 · |\\d{4}-\\d\\d-\\d\\d/g),
+        }))`);
+        expect(sent).toEqual({ status: 200, dates: null });
+      });
+
+      test.each([
+        { here: WEST, there: EAST },
+        { here: EAST, there: WEST },
+      ])(
+        '서버와 다른 시간대에서 열어도 처음부터 그 날짜만 보인다: $here',
+        async ({ here, there }) => {
+          await page.setTimeZone(here);
+          const screen = await openAndRead('/today', todayIn(here));
+          expect(screen.seen.join()).not.toContain(todayIn(there));
+          expect(screen.errors).toEqual([]);
+        },
+        30_000,
+      );
+
+      test('열어 둔 사이 날짜가 바뀌면, 화면이 비거나 문서를 새로 열지 않고 새 날의 화면이 된다', async () => {
+        await page.setTimeZone(WEST);
+        await openAndRead('/today', todayIn(WEST));
+        const openedAt = await page.evaluate('performance.timeOrigin');
+        const { seen: seenBefore } = await page.read();
+        await page.setTimeZone(EAST);
+        await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+        const screen = await readWhen('새 날의 화면이 된다', ({ text }) => text.includes(todayIn(EAST)));
+        expect(screen.errors).toEqual([]);
+        expect(screen.seen.slice(seenBefore.length).filter((text) => !text.includes('오늘 · '))).toEqual([]);
+        expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
+      }, 30_000);
+    });
+
     test('다른 탭이 계정을 바꾸면 앞 계정의 화면에서 한 저장은 새 계정에 남지 않고, 그 탭은 새 계정의 첫 화면으로 다시 열린다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/tasks/new', '새 태스크');
