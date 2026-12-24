@@ -63,4 +63,12 @@ MUTANTS=[
   const cutoff = userId === null ? null : await users.getSessionCutoff(userId);
 '''),
 ('갱신: 거절한 세션을 안 끝냄',A+'renew-session.ts','  await refreshTokens.revoke(rotated.token);\n',''),
+('순서: 저장소와 캐시를 함께 씀',CU,SET,'''    await Promise.all([
+      this.inner.setSessionsValidAfter(input),
+      this.writeThrough(input.userId, { exists: true, validAfterSeconds: input.validAfterSeconds }),
+    ]);'''),
+('만료: LRU 읽으면 늘어남',LRU,'    this.entries.set(userId, entry);\n    return entry.value;','    this.store(userId, entry.value);\n    return entry.value;'),
+('만료: Redis 읽으면 늘어남',RD,"this.send('GET', [this.key(userId)])","this.send('GETEX', [this.key(userId), 'PX', String(this.ttlMs)])"),
+('만료: LRU 채우면 늘어남',LRU,'if (this.live(userId)) return;\n    this.store(userId, value);','this.store(userId, this.live(userId)?.value ?? value);'),
+('만료: Redis 채우기가 만료를 안 검',RD,"'PX', String(this.ttlMs), 'NX'","'NX'"),
 ]
