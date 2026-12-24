@@ -3,7 +3,7 @@ src) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db; pwd; tar 
 one) shift; ap $1; cp tmp104/$2.test.ts apps/bff/src/tmp104.test.ts; (cd apps/bff && NO_COLOR=1 timeout 400 bun test src/tmp104.test.ts 2>&1 | grep -vE '^\s*$|"level"' | tail -${3:-80}) ;;
 left) shift; ap $1; cp tmp104/left.test.tsx apps/web/src/app/tmp104.test.tsx; (cd apps/web; OUT=/tmp/o timeout 200 bunx --no-install vitest run src/app/tmp104.test.tsx 2>&1 | grep -E "Tests|FAIL|Error" | head -20); cat /tmp/o ;;
 wfile) shift; ap $1; web $2 ;;
-wone) shift; ap $1; cp tmp104/$2.test.ts apps/web/src/entities/task/tmp104.test.ts; (cd apps/web; OUT=/tmp/o timeout 400 bunx --no-install vitest run src/entities/task/tmp104.test.ts 2>&1 | tail -${3:-60}); head -c 50000 /tmp/o ;;
+wone) shift; ap $1; cp tmp104/$2.test.ts apps/web/src/entities/task/tmp104.test.ts; (cd apps/web; OUT=/tmp/o timeout 400 bunx --no-install vitest run src/entities/task/tmp104.test.ts 2>&1 | tail -${3:-60} | grep -vE 'Live Query Error|stderr|^$'); head -c 50000 /tmp/o ;;
 cookies) ap $2; sed -i 's/^    evaluate,$/    evaluate, send,/' scripts/chrome.ts; buildweb; timeout 420 bun --no-install tmp104/cookies.ts $2 $3 ;;
 chk) shift; ap "$@"; checks ;;
 web) shift; ap "$@"; web ;;
