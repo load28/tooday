@@ -54,7 +54,7 @@ index c6a77e9..0d11726 100644
 +  expect(reads).toBe(0);
 +});
 diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
-index 0acc501..b6b4d47 100644
+index 0acc501..4b9df79 100644
 --- a/apps/bff/src/platform/db/migrate.test.ts
 +++ b/apps/bff/src/platform/db/migrate.test.ts
 @@ -252,6 +252,16 @@ describe('migrateToLatest', () => {
@@ -109,6 +109,34 @@ index 0acc501..b6b4d47 100644
  ];
  
  for (const { migration, previous, table, index, columns, unique, definition, insertDuplicates } of CONCURRENT_INDEXES) {
+@@ -815,3 +828,27 @@ describe('역할을 만드는 마이그레이션', () => {
+     }
+   });
+ });
++
++describe('0022_drop_tasks_project_status_index', () => {
++  it('업무를 쓰는 트랜잭션이 끝나기를 기다리는 동안 다른 업무 쓰기를 막지 않는다 (T357)', async () => {
++    const url = await scratchDatabaseUrl();
++    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
++    const [db, app, otherApp] = [connect(), connect(), connect()];
++    try {
++      await migrate(db, { provider: await migrationsThrough('0021_tasks_project_count_index') });
++      const provider = await migrationsThrough('0022_drop_tasks_project_status_index');
++
++      const { run } = await app.transaction().execute(async (trx) => {
++        await sql`update tasks set title = title`.execute(trx);
++        const run = migrate(db, { provider });
++        await waitForLockWaiters(otherApp, 1);
++        await otherApp.transaction().execute((other) => sql`lock table tasks in row exclusive mode nowait`.execute(other));
++        return { run };
++      });
++
++      expect(await run).toEqual({ applied: ['0022_drop_tasks_project_status_index'] });
++    } finally {
++      await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
++    }
++  });
++});
 diff --git a/apps/bff/src/platform/db/migrations.test.ts b/apps/bff/src/platform/db/migrations.test.ts
 index 97b6594..ae61af4 100644
 --- a/apps/bff/src/platform/db/migrations.test.ts

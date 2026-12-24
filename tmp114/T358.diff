@@ -528,6 +528,37 @@ index 0000000..22aacde
 +    };
 +  }, [openedOn]);
 +}
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index b5d25ea..25fd335 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -260,7 +260,7 @@ Web Locks와 `localStorage`를 모두 쓸 수 있는 브라우저는 탭이 차
+ 
+ | 서버의 확인 | 서버가 보내는 것 | 그다음 |
+ | --- | --- | --- |
+-| 사용자를 찾았다 | 200과 화면. `/`는 `/today`로 가는 307 | 브라우저는 넘겨받은 사용자를 쓴다 |
++| 사용자를 찾았다 | 200과 화면. `/`는 `/today`로 가는 307. 오늘에 달린 화면은 틀까지만 그린다(T358, [web-cache-policy.md](conventions/web-cache-policy.md)) | 브라우저는 넘겨받은 사용자를 쓴다 |
+ | 찾지 못했다(익명 200, 401) | 200과 확인 중 표시(`Spinner`). 사용자의 값은 없다 | 브라우저가 `beforeLoad`부터 돌아 확인하고, 필요하면 갱신한다. 그래도 없으면 `/login`으로 간다 |
+ | 판단하지 못했다(5xx, 연결 실패) | 500과 오류 화면 | `ssr_route_failed`를 남긴다 |
+ 
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 53c00ef..72c2953 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -201,7 +201,12 @@ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실
+ - 브라우저 `hydrate`에서 스키마 검증 후 사용자 환경을 복원한다. 업무 데이터가 있으면 아래의 코드를 받은 뒤에 복원한다.
+ - 함수·Atom·연결은 직렬화하지 않는다. 서버에서는 SSE를 열지 않는다.
+ - `serverSsr.onCleanup`에서 요청의 컬렉션·타이머를 정리한다.
+-- 기준 날짜는 기존처럼 loader의 `now`를 사용한다.
++- **오늘에 달린 화면은 서버에서 그리지 않는다**(T358). 사용자의 시간대는 브라우저만 안다. 서버가 정한 오늘은 틀릴 수 있다. 그래서 `/today`,
++  `/insights`, `/tasks/new`에는 `ssr: false`를 두고, loader가 `readToday()`(`shared/today.ts`)로 읽은 날짜 글자를 화면에 내려 준다.
++  `readToday()`는 서버에서 부르면 오류를 던진다. 새 라우트가 `ssr: false`를 빠뜨리면 틀린 날짜가 아니라 오류로 드러난다.
++- 오늘과 인사이트는 열어 둔 사이 날짜가 바뀌면 다시 연다(`useReopenOnNewDay`). 자정이 지났거나 시간대를 옮긴 때다. 가려진 화면은 다시
++  보일 때 연다. 오늘 화면은 새 날의 업무를 받은 뒤에 바꾸고, 받지 못하면 보던 화면을 두고 다시 한다. 고른 날은 오늘로 돌아간다. 새 업무
++  화면은 쓰던 글이 있을 수 있어 다시 열지 않는다. 날짜는 화면을 연 날이다.
+ 
+ ## 자동 정리와 세션 종료
+ 
 diff --git a/scripts/chrome.ts b/scripts/chrome.ts
 index b74c024..c2ef24d 100644
 --- a/scripts/chrome.ts
