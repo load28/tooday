@@ -475,10 +475,10 @@ index 6d2452d..5d3e8dd 100644
    const cfg = DATE_FORMATS[locale];
 diff --git a/apps/web/src/shared/today.test.tsx b/apps/web/src/shared/today.test.tsx
 new file mode 100644
-index 0000000..5dbdee0
+index 0000000..137d980
 --- /dev/null
 +++ b/apps/web/src/shared/today.test.tsx
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,102 @@
 +// @vitest-environment jsdom
 +import { cleanup, renderHook } from '@testing-library/react';
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -536,6 +536,13 @@ index 0000000..5dbdee0
 +    expect(reopen).toHaveBeenCalledTimes(1);
 +  });
 +
++  it('보이는 채로 기기가 잠들었다 깨면 1분 안에 연다', async () => {
++    const { reopen } = openOn('2026-09-16');
++    vi.setSystemTime(at(17, 8));
++    await vi.advanceTimersByTimeAsync(60_000);
++    expect(reopen).toHaveBeenCalledTimes(1);
++  });
++
 +  it('같은 날에 다시 보이면 열지 않는다', () => {
 +    const { reopen } = openOn('2026-09-16');
 +    show('hidden');
@@ -576,15 +583,17 @@ index 0000000..5dbdee0
 +});
 diff --git a/apps/web/src/shared/today.ts b/apps/web/src/shared/today.ts
 new file mode 100644
-index 0000000..22aacde
+index 0000000..c232127
 --- /dev/null
 +++ b/apps/web/src/shared/today.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,50 @@
 +import { useEffect, useRef } from 'react';
 +import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 +import { msUntilTomorrow, toIsoDate } from '@/shared/time';
 +
 +const RETRY: Backoff = { baseMs: 3_000, capMs: 30_000 };
++/** 기기가 잠든 동안에는 타이머가 멈출 수 있어, 자정이 멀어도 이 간격마다 날짜를 다시 본다. */
++const LOOK_AGAIN_MS = 60_000;
 +
 +/** 사용자의 오늘('YYYY-MM-DD'). 사용자의 시간대는 브라우저만 안다. 서버에서 부르면 틀린 날짜 대신 오류를 낸다. */
 +export function readToday(): string {
@@ -607,7 +616,7 @@ index 0000000..22aacde
 +      if (reopening || document.visibilityState !== 'visible') return;
 +      clearTimeout(timer);
 +      if (readToday() === openedOn) {
-+        timer = setTimeout(check, msUntilTomorrow());
++        timer = setTimeout(check, Math.min(msUntilTomorrow(), LOOK_AGAIN_MS));
 +        return;
 +      }
 +      reopening = true;
@@ -642,7 +651,7 @@ index b5d25ea..25fd335 100644
  | 판단하지 못했다(5xx, 연결 실패) | 500과 오류 화면 | `ssr_route_failed`를 남긴다 |
  
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index 53c00ef..72c2953 100644
+index 53c00ef..e580038 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
 @@ -201,7 +201,12 @@ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실
@@ -653,8 +662,8 @@ index 53c00ef..72c2953 100644
 +- **오늘에 달린 화면은 서버에서 그리지 않는다**(T358). 사용자의 시간대는 브라우저만 안다. 서버가 정한 오늘은 틀릴 수 있다. 그래서 `/today`,
 +  `/insights`, `/tasks/new`에는 `ssr: false`를 두고, loader가 `readToday()`(`shared/today.ts`)로 읽은 날짜 글자를 화면에 내려 준다.
 +  `readToday()`는 서버에서 부르면 오류를 던진다. 새 라우트가 `ssr: false`를 빠뜨리면 틀린 날짜가 아니라 오류로 드러난다.
-+- 오늘과 인사이트는 열어 둔 사이 날짜가 바뀌면 다시 연다(`useReopenOnNewDay`). 자정이 지났거나 시간대를 옮긴 때다. 가려진 화면은 다시
-+  보일 때 연다. 오늘 화면은 새 날의 업무를 받은 뒤에 바꾸고, 받지 못하면 보던 화면을 두고 다시 한다. 고른 날은 오늘로 돌아간다. 새 업무
++- 오늘과 인사이트는 열어 둔 사이 날짜가 바뀌면 다시 연다(`useReopenOnNewDay`). 자정이 지났거나 시간대를 옮긴 때다. 보이는 동안 1분마다,
++  그리고 자정과 다시 보일 때 확인한다. 가려진 화면은 다시 보일 때 연다. 오늘 화면은 새 날의 업무를 받은 뒤에 바꾸고, 받지 못하면 보던 화면을 두고 다시 한다. 고른 날은 오늘로 돌아간다. 새 업무
 +  화면은 쓰던 글이 있을 수 있어 다시 열지 않는다. 날짜는 화면을 연 날이다.
  
  ## 자동 정리와 세션 종료

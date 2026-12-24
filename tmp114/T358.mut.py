@@ -3,7 +3,9 @@ TEST='cd apps/web && bunx --no-install tsc --noEmit && bunx --no-install vitest 
 MUTANTS=[
 ('바꾸지 않음(통과해야 함)',H,'capMs','capMs'),
 ('서버에서 읽어도 던지지 않음',H,"if (typeof window === 'undefined') throw","if (false) throw"),
-('자정 타이머 없음',H,'setTimeout(check, msUntilTomorrow())','setTimeout(() => {}, msUntilTomorrow())'),
+('다시 안 봄',H,'setTimeout(check, Math.min(msUntilTomorrow(), LOOK_AGAIN_MS))','setTimeout(() => {}, Math.min(msUntilTomorrow(), LOOK_AGAIN_MS))'),
+('자정만 봄',H,'Math.min(msUntilTomorrow(), LOOK_AGAIN_MS)','msUntilTomorrow() + LOOK_AGAIN_MS * 0'),
+('1분마다만 봄',H,'Math.min(msUntilTomorrow(), LOOK_AGAIN_MS)','msUntilTomorrow() * 0 + LOOK_AGAIN_MS'),
 ('가려져도 엶',H," || document.visibilityState !== 'visible'",''),
 ('겹쳐 엶',H,'reopening || ','(reopening && failures < 0) || '),
 ('실패하면 그만둠',H,'setTimeout(check, fullJitterDelayMs(failures, RETRY))','setTimeout(() => {}, fullJitterDelayMs(failures, RETRY))'),

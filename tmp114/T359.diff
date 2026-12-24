@@ -139,10 +139,10 @@ index 0000000..06a34ad
 +});
 diff --git a/scripts/ci/check-web-stickiness.ts b/scripts/ci/check-web-stickiness.ts
 new file mode 100644
-index 0000000..e2a5d96
+index 0000000..1cb5faa
 --- /dev/null
 +++ b/scripts/ci/check-web-stickiness.ts
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,60 @@
 +import { parseStringMap } from './alb-annotation.ts';
 +import { fields, isKind, metadataOf, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 +
@@ -180,10 +180,14 @@ index 0000000..e2a5d96
 +    ...required
 +      .filter(([key, expected]) => values.get(key) !== expected)
 +      .map(([key, expected]) => `${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),
-+    ...(/^[1-9]\d*$/.test(values.get(duration) ?? '') ? [] : [`${duration}가 1 이상의 정수여야 한다(지금: ${values.get(duration) ?? '없음'})`]),
++    ...(/^[1-9]\d*$/.test(values.get(duration) ?? '')
++      ? []
++      : [`${duration}가 1 이상의 정수여야 한다(지금: ${values.get(duration) ?? '없음'})`]),
 +    ...(drainDelays.size === 1 && drainDelays.has(values.get(drainDelay))
 +      ? []
-+      : [`${drainDelay}가 Ingress의 값과 같아야 한다 — Service의 주석이 Ingress의 주석을 통째로 대신한다(지금: ${values.get(drainDelay) ?? '없음'})`]),
++      : [
++          `${drainDelay}가 Ingress의 값과 같아야 한다 — Service의 주석이 Ingress의 주석을 통째로 대신한다(지금: ${values.get(drainDelay) ?? '없음'})`,
++        ]),
 +  ];
 +  const instanceTargets = ingresses.filter((ingress) => annotationsOf(ingress)[targetType] !== 'ip');
 +  const problems = [
