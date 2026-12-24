@@ -162,9 +162,28 @@ describe('상세에서 업무 지우기 (T315)', () => {
 
   it('주소가 /로 끝나도 오늘로 간다', async () => {
     const { answers, answerDelete, router, path } = await openDetail();
+    act(() => router.history.back());
+    await screen.findByText(OTHER.title);
     act(() => router.history.push(`/tasks/${TASK.id}/`));
-    await settle();
     await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answerDelete();
+    await waitFor(() => expect(path()).toBe('/today'));
+  });
+
+  it('막 열린 상세에서 바로 지워도 오늘로 간다', async () => {
+    const { answers, answerDelete, router, path } = await openDetail();
+    act(() => router.history.back());
+    await screen.findByText(OTHER.title);
+    const pressWhenShown = new MutationObserver(() => {
+      const button = screen.queryByRole('button', { name: new RegExp(t.taskDetail.delete) });
+      if (!button) return;
+      pressWhenShown.disconnect();
+      expect(router.state.resolvedLocation?.pathname).toBe(`/projects/${PROJECT.id}`);
+      fireEvent.click(button);
+    });
+    pressWhenShown.observe(document, { childList: true, subtree: true });
+    act(() => router.history.forward());
     await waitFor(() => expect(answers).toHaveLength(1));
     await answerDelete();
     await waitFor(() => expect(path()).toBe('/today'));
@@ -269,7 +288,7 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(path()).toBe(`/tasks/${OTHER.id}`);
   });
 
-  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로다', async () => {
+  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로고, 그 업무를 지우면 오늘로 간다', async () => {
     const { answers, answerDelete, router, path } = await openDetail();
     await pressDelete();
     await waitFor(() => expect(answers).toHaveLength(1));
@@ -280,5 +299,10 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(path()).toBe(`/tasks/${OTHER.id}`);
     expect(screen.getByDisplayValue(OTHER.title)).toBeTruthy();
     expect(await isDeleting()).toBe(false);
+
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]?.resolve());
+    await waitFor(() => expect(path()).toBe('/today'));
   });
 });
