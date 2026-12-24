@@ -15,6 +15,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
     deleteAccount: vi.fn(async () => {}),
     clearUserData: vi.fn(async () => {}),
     accountChanged: vi.fn(),
+    signedOut: vi.fn(),
     ...overrides,
   };
   const data = createAuthServerCache(transport);
@@ -142,6 +143,63 @@ describe('계정 보호 명령 (T051 D)', () => {
     await expect(data.commands.deleteAccount({ password: 'wrong' })).rejects.toThrow('forbidden');
     expect(await data.resolveUser()).toEqual(user);
     expect(transport.clearUserData).not.toHaveBeenCalled();
+  });
+});
+
+describe.each([
+  { name: 'logout', run: (data: AuthServerCache) => data.commands.logout() },
+  { name: 'logoutAll', run: (data: AuthServerCache) => data.commands.logoutAll() },
+  { name: 'deleteAccount', run: (data: AuthServerCache) => data.commands.deleteAccount({ password: 'password' }) },
+] as const)('나가기: $name (T321)', ({ name, run }) => {
+  const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
+
+  it('성공하면 사용자 데이터를 모두 비운 다음 나갔다고 한 번 알린다', async () => {
+    const events: string[] = [];
+    const { data } = setup({
+      getCurrentUser: async () => ({ user }),
+      [name]: async () => void events.push('답'),
+      clearUserData: async () => {
+        await Promise.resolve();
+        events.push('비움');
+      },
+      signedOut: () => events.push(`알림(${data.hasUser() ? '사용자 있음' : '사용자 없음'})`),
+    });
+    await data.resolveUser();
+    events.length = 0;
+    await run(data);
+    expect(events).toEqual(['답', '비움', '알림(사용자 없음)']);
+  });
+
+  it('실패하면 알리지 않는다', async () => {
+    const { data, transport } = setup({
+      getCurrentUser: async () => ({ user }),
+      [name]: async () => {
+        throw new Error('offline');
+      },
+    });
+    await data.resolveUser();
+    await expect(run(data)).rejects.toThrow('offline');
+    expect(transport.signedOut).not.toHaveBeenCalled();
+    expect(await data.resolveUser()).toEqual(user);
+  });
+
+  it('세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않는다', async () => {
+    const answer = Promise.withResolvers<void>();
+    const { data, transport } = setup({
+      getCurrentUser: async () => ({ user }),
+      login: async () => other,
+      [name]: () => answer.promise,
+    });
+    await data.resolveUser();
+    const late = expect(run(data)).rejects.toMatchObject({ name: 'AbortError' });
+    await data.clear();
+    await data.commands.login({ email: other.email, password: 'password' });
+    vi.mocked(transport.clearUserData).mockClear();
+    answer.resolve();
+    await late;
+    expect(await data.resolveUser()).toEqual(other);
+    expect(transport.clearUserData).not.toHaveBeenCalled();
+    expect(transport.signedOut).not.toHaveBeenCalled();
   });
 });
 

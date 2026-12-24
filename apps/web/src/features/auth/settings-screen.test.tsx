@@ -10,9 +10,7 @@ import { SettingsScreen } from '@/features/auth/settings-screen';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => mocks.navigate,
   useRouter: () => ({ history: { back: vi.fn() } }),
 }));
 
@@ -25,6 +23,7 @@ function renderSettings() {
   const send = vi.fn(async () => {
     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
   });
+  const signedOut = vi.fn();
   const transport: AuthTransport = {
     getCurrentUser: async () => ({ user }),
     login: async () => user,
@@ -35,6 +34,7 @@ function renderSettings() {
     deleteAccount: send,
     clearUserData: async () => {},
     accountChanged: () => {},
+    signedOut,
   };
   const cache = createAuthServerCache(transport);
   caches.push(cache);
@@ -49,7 +49,7 @@ function renderSettings() {
       </AuthServerCacheProvider>
     </I18nProvider>,
   );
-  return send;
+  return { send, signedOut };
 }
 
 const sheets = [
@@ -91,13 +91,12 @@ const sheets = [
 afterEach(async () => {
   cleanup();
   onlineManager.setOnline(true);
-  mocks.navigate.mockReset();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
 
 describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
   it.each(sheets)('$name: 오류 문구를 보이고 닫을 수 있으며, 온라인이 된 뒤 다시 하면 된다', async (sheet) => {
-    const send = renderSettings();
+    const { send, signedOut } = renderSettings();
     const openAndSubmit = async () => {
       fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
       const dialog = within(await screen.findByRole('dialog'));
@@ -119,7 +118,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
 
     act(() => onlineManager.setOnline(true));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(signedOut).not.toHaveBeenCalled();
 
     await openAndSubmit();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

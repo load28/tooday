@@ -29,6 +29,7 @@ export interface AuthTransport {
   deleteAccount(userId: string, input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
   clearUserData(): Promise<void>;
   accountChanged(): void;
+  signedOut(): void;
 }
 
 const NO_USER_ID = '';
@@ -103,6 +104,13 @@ export function createAuthServerCache(transport: AuthTransport) {
     queryClient.setQueryData<SessionRow[]>(queryKey, [{ id: 'current', user: null }]);
     await transport.clearUserData();
   }
+  async function signOut(operation: (signal: AbortSignal) => Promise<void>) {
+    const { signal } = abort;
+    await operation(signal);
+    signal.throwIfAborted();
+    await clear();
+    transport.signedOut();
+  }
   return {
     sessionView,
     hasUser: () => userId !== undefined,
@@ -114,24 +122,16 @@ export function createAuthServerCache(transport: AuthTransport) {
     commands: {
       login: (input: LoginRequest) => authenticate((signal) => transport.login(input, signal)),
       signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),
-      async logout() {
-        await transport.logout(abort.signal);
-        await clear();
-      },
+      logout: () => signOut((signal) => transport.logout(signal)),
       /** 비밀번호 변경 — 같은 사용자로 남는다(서버가 이 기기 쿠키를 새로 심음). 다른 기기 세션만 끊긴다 */
       async changePassword(input: ChangePasswordRequest) {
         await transport.changePassword(userId ?? NO_USER_ID, input, abort.signal);
       },
       /** 모든 기기에서 로그아웃 — 이 기기도 로그아웃되므로 세션·사용자 데이터를 비운다 */
-      async logoutAll() {
-        await transport.logoutAll(userId ?? NO_USER_ID, abort.signal);
-        await clear();
-      },
+      logoutAll: () => signOut((signal) => transport.logoutAll(userId ?? NO_USER_ID, signal)),
       /** 계정 삭제 — 성공하면 세션·사용자 데이터를 비운다. 실패(비밀번호 오류 등)면 그대로 둔다 */
-      async deleteAccount(input: DeleteAccountRequest) {
-        await transport.deleteAccount(userId ?? NO_USER_ID, input, abort.signal);
-        await clear();
-      },
+      deleteAccount: (input: DeleteAccountRequest) =>
+        signOut((signal) => transport.deleteAccount(userId ?? NO_USER_ID, input, signal)),
     },
     clear,
     dehydrate(): AuthHydration {

@@ -48,6 +48,7 @@ function setup<K extends CommandName>(name: K) {
     deleteAccount: send,
     clearUserData,
     accountChanged: () => {},
+    signedOut: () => {},
   };
   const cache = createAuthServerCache(transport);
   cache.hydrate({ rows: [session], updatedAt: Date.now() });

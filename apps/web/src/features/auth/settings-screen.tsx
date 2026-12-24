@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import { ChevronLeft } from 'lucide-react';
 import { useState } from 'react';
@@ -17,7 +17,6 @@ import { useT } from '@/shared/i18n';
 import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
 
 export function SettingsScreen() {
-  const navigate = useNavigate();
   const router = useRouter();
   const auth = useAuthServerQueries();
   const t = useT();
@@ -26,7 +25,6 @@ export function SettingsScreen() {
   const { logoutConfirmationOpenAtom } = useSettingsStore();
   const [, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
   const [notice, setNotice] = useState<string | null>(null);
-  const navigateToLogin = () => navigate({ to: '/login' });
 
   return (
     <>
@@ -63,26 +61,20 @@ export function SettingsScreen() {
         </div>
       </Screen>
 
-      <LogoutConfirmationSheet navigateToLogin={navigateToLogin} />
+      <LogoutConfirmationSheet />
       <ChangePasswordSheet onDone={setNotice} />
-      <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
-      <DeleteAccountSheet navigateToLogin={navigateToLogin} />
+      <LogoutAllConfirmationSheet />
+      <DeleteAccountSheet />
     </>
   );
 }
 
-function LogoutConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
+function LogoutConfirmationSheet() {
   const t = useT();
   const { logoutConfirmationOpenAtom } = useSettingsStore();
   const [confirmOpen, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
   const logout = useAuthAction('logout');
-  const confirmLogout = () =>
-    logout.mutate(undefined, {
-      onSuccess: () => {
-        setConfirmOpen(false);
-        return navigateToLogin();
-      },
-    });
+  const confirmLogout = () => logout.mutate(undefined, { onSuccess: () => setConfirmOpen(false) });
   const closeConfirm = () => {
     if (logout.isPending) return;
     logout.reset();

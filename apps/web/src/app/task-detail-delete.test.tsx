@@ -84,6 +84,7 @@ async function openDetail() {
     deleteAccount: unused,
     clearUserData: () => taskCacheSession.clear(),
     accountChanged: () => {},
+    signedOut: () => {},
   });
   const router = createRouter({
     routeTree,

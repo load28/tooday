@@ -92,12 +92,16 @@ export function getRouter() {
     },
     clearUserData: () => taskCacheSession.clear(),
     accountChanged: reopenPage,
+    signedOut: goToLogin,
   });
   async function endSession() {
     await auth.clear();
   }
+  function goToLogin() {
+    void router.navigate({ to: '/login', replace: true });
+  }
   function leaveForLogin() {
-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+    void endSession().then(goToLogin);
   }
 
   const router = createTanStackRouter({
