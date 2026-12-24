@@ -61,7 +61,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 
 자세한 동작과 수명은 [web-cache-policy.md](web-cache-policy.md)를 따른다.
 
-T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션 내부에 한정한다.
+T041에서 UI는 DB·Store·업무 액션만 사용한다. features는 Query와 tRPC 라이브러리를 직접 import하지 않는다.
 
 ## 이름과 제한된 책임
 

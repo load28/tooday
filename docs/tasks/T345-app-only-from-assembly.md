@@ -24,8 +24,8 @@ README는 의존 방향을 `entities → app/shared`로 적어 entities가 `app`
 
 - 새 규칙 `web-app-only-from-assembly`: `src` 아래 폴더 가운데 `app`과 `routes`가 아닌 곳은 `app/`을 가져올 수 없다. `src` 바로 아래의 파일(`router.tsx`, `start.ts`, `server.ts`)은 폴더 안에 있지 않아 걸리지 않는다.
 - 같은 사실을 두 번 적지 않게 `web-ui-no-query-or-transport`와 `web-entities-direction`에서 `app`을 뺀다. 앞의 것은 Query와 tRPC 라이브러리만 막는다.
-- `web-layer-direction`과 `web-entities-direction`의 설명을 규칙이 실제로 막는 것에 맞춘다. 막는 범위는 앞의 것은 그대로고, 뒤의 것은 `app`을 새 규칙에 넘긴 것뿐이다.
-- README의 폴더 설명과 의존 방향, `docs/conventions/web-entities.md`의 의존 방향을 규칙과 맞춘다.
+- `web-ui-no-query-or-transport`, `web-layer-direction`, `web-entities-direction`의 설명을 규칙이 실제로 막는 것에 맞춘다. 첫째와 셋째는 `app`을 새 규칙에 넘긴 것 말고는 막는 범위가 그대로고, 둘째는 모두 그대로다.
+- README의 폴더 설명과 의존 방향, `docs/conventions/web-entities.md`의 의존 방향과 Query를 쓰는 자리의 설명을 규칙과 맞춘다. 뒤의 문서는 Query를 "DB 컬렉션 내부에 한정한다"고 적었지만, 규칙이 막는 곳은 `features`뿐이고 `shared/command-mutation.ts`도 쓴다.
 
 문서에 "`src` 안에서는"이라고 적은 까닭: `src` 밖의 `apps/web/vite.config.ts`와 `scripts/`의 검사도 `app/`의 파일을 가져온다. 앞의 것은 규칙의 `from`에 들지 않고, 뒤의 것은 `lint:deps`가 보는 폴더(`apps`, `packages`)가 아니다.
 
@@ -44,7 +44,7 @@ README는 의존 방향을 `entities → app/shared`로 적어 entities가 `app`
 
 ## 확인한 것
 
-작업 환경에 의존성이 없어 CI 임시 커밋으로 `scripts/lint-deps.mjs`를 그대로 돌려 재고 되돌렸다([실행](https://github.com/load28/tooday/actions/runs/51622034696)). 그 뒤 규칙은 바뀌지 않았다.
+작업 환경에 의존성이 없어 CI 임시 커밋으로 `scripts/lint-deps.mjs`를 그대로 돌려 재고 되돌렸다([실행](https://github.com/load28/tooday/actions/runs/51622034696)). 그 뒤 규칙이 막는 범위는 바뀌지 않았다.
 
 **자리마다 `app/`의 파일 19개를 하나씩 가져온다.**
 
@@ -71,7 +71,7 @@ README는 의존 방향을 `entities → app/shared`로 적어 entities가 `app`
 
 - 위의 열둘처럼 규칙을 느슨하게 고치거나 지워도 CI가 알려 주지 않는다. 이 저장소의 다른 의존 규칙도 그렇다.
 - `src` 바로 아래에 새로 만든 파일은 `app/`을 가져올 수 있다. 조립하는 자리로 정했기 때문이다.
-- 규칙은 바로 가져오는 것만 본다. `src` 바로 아래의 파일이 `app/`의 것을 다시 내보내면 다른 폴더가 그 파일을 거쳐 쓸 수 있다. main도 같고, 지금 그런 파일은 없다.
+- 규칙은 바로 가져오는 것만 본다. `src` 바로 아래의 파일이 `app/`의 것을 다시 내보내면 다른 폴더가 그 파일을 거쳐 쓸 수 있다. `styles`와 새 폴더는 `routes`를 가져오는 것도 막히지 않아 `routes`의 파일을 거쳐도 그렇다. main도 같고, 지금 그런 코드는 없다.
 - 앞선 태스크 문서가 적은 옛 의존 방향과 규칙은 그때의 기록이라 고치지 않았다.
 - 사용자에게 보이는 변화는 없다.
 
@@ -88,3 +88,4 @@ README는 의존 방향을 `entities → app/shared`로 적어 entities가 `app`
 ## 작업 로그
 
 - 2026-12-25: 규칙을 더하고 문서를 맞췄다. CI 임시 커밋으로 main의 규칙, 고친 규칙, 잘못 고친 열다섯을 견주고 되돌렸다.
+- 2026-12-25: [리뷰](https://github.com/load28/tooday/pull/361#issuecomment-8039338351)를 받아 `web-ui-no-query-or-transport`의 설명을 `features`로 좁히고, 거쳐 가져오는 한계에 `routes`를 더했다.
