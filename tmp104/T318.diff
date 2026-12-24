@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
-index 4ffaa62..0aed9ff 100644
+index 4ffaa62..d30c834 100644
 --- a/apps/web/src/entities/task/held-scopes.test.ts
 +++ b/apps/web/src/entities/task/held-scopes.test.ts
 @@ -29,7 +29,8 @@ function setup(initial?: TaskScope[]) {
@@ -56,7 +56,7 @@ index 4ffaa62..0aed9ff 100644
 +      const asker = {};
 +      const { scopes, failed, fetch, onExpire } = await failedFor(asker);
 +      const again = scopes.hold(week, asker);
-+      again.ready.catch(() => {});
++      await expect(again.ready).rejects.toThrow('끊김');
 +      failed.release();
 +      await vi.advanceTimersByTimeAsync(GC_MS * 2);
 +      expect(scopes.covers(inWeek)).toBe(true);
@@ -73,14 +73,14 @@ index 4ffaa62..0aed9ff 100644
      const { scopes, onExpire, succeed } = setup();
      scopes.hold(week).release();
 diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
-index faea1b7..867b123 100644
+index faea1b7..7680800 100644
 --- a/apps/web/src/entities/task/held-scopes.ts
 +++ b/apps/web/src/entities/task/held-scopes.ts
 @@ -6,6 +6,7 @@ interface HeldScope {
    refs: number;
    loaded: boolean;
    outdated: boolean;
-+  failures: WeakMap<object, Promise<void>>;
++  answers: WeakMap<object, Promise<void>>;
    pending?: Promise<void>;
    expiry?: ReturnType<typeof setTimeout>;
  }
@@ -89,26 +89,24 @@ index faea1b7..867b123 100644
    function entryFor(scope: TaskScope): HeldScope {
      const key = scopeKey(scope);
 -    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false };
-+    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false, failures: new WeakMap() };
++    const entry = held.get(key) ?? { scope, refs: 0, loaded: false, outdated: false, answers: new WeakMap() };
      held.set(key, entry);
      return entry;
    }
-@@ -70,6 +71,14 @@ export function createHeldScopes<Answer>(
+@@ -70,6 +71,12 @@ export function createHeldScopes<Answer>(
      return entry.pending;
    }
  
-+  function loadFor(entry: HeldScope, asker: object): Promise<void> {
-+    const failure = entry.failures.get(asker);
-+    if (failure) return failure;
-+    const answer = load(entry);
-+    answer.catch(() => entry.failures.set(asker, answer));
++  function answerFor(entry: HeldScope, asker: object): Promise<void> {
++    const answer = entry.answers.get(asker) ?? load(entry);
++    entry.answers.set(asker, answer);
 +    return answer;
 +  }
 +
    for (const scope of initial) {
      const entry = entryFor(scope);
      entry.loaded = true;
-@@ -79,12 +88,12 @@ export function createHeldScopes<Answer>(
+@@ -79,12 +86,12 @@ export function createHeldScopes<Answer>(
    return {
      covers: (task: Task): boolean => [...held.values()].some(({ scope }) => matchesScope(task, scope)),
      loaded: (): TaskScope[] => [...held.values()].filter((entry) => entry.loaded).map(({ scope }) => scope),
@@ -119,7 +117,7 @@ index faea1b7..867b123 100644
        clearTimeout(entry.expiry);
        return {
 -        ready: entry.loaded ? true : load(entry),
-+        ready: entry.loaded ? true : loadFor(entry, asker),
++        ready: entry.loaded ? true : answerFor(entry, asker),
          release() {
            entry.refs--;
            expireLater(entry);
