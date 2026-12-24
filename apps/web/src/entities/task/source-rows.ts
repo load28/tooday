@@ -66,7 +66,7 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
       };
       await taskRows.forget(missingFrom(answered.tasks, held.tasks));
       const latestCursor = Math.max(...snapshots.map((snapshot) => snapshot.cursor));
-      await projectRows.remove(missingFrom(answered.projects, held.projects).map(({ id }) => ({ id, stamp: latestCursor })));
+      await projectRows.forget(missingFrom(answered.projects, held.projects).filter(({ stamp }) => stamp <= latestCursor));
       for (const snapshot of snapshots) {
         await taskRows.apply(snapshot.tasks.map(byVersion));
         await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));

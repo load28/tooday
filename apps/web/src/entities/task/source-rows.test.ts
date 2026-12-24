@@ -78,12 +78,12 @@ describe('프로젝트는 답의 커서로 앞뒤를 안다 (T333)', () => {
     expect(rows.projects.refs()).toEqual([{ id: 'p1', stamp: 100 }]);
   });
 
-  it('더 새 답 하나라도 읽은 뒤라면 어느 답에도 없는 프로젝트를 빼고, 옛 답으로 되살리지 않는다', async () => {
+  it('더 새 답이 하나라도 있으면 어느 답에도 없는 프로젝트를 빼고, 그보다 옛 답으로 되살리지 않는다', async () => {
     const { rows, resync } = holdingWeek();
     await resync(snapshot(85, { projects: [project] }));
     await resync(snapshot(80), snapshot(90));
     expect(rows.projects.refs()).toEqual([]);
-    await resync(snapshot(89, { projects: [project] }));
+    await resync(snapshot(84, { projects: [project] }));
     expect(rows.projects.refs()).toEqual([]);
   });
 });
