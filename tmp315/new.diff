@@ -38,7 +38,7 @@ index 4e7f914..9b54384 100644
 +  const onDelete = () => {
 +    const { pathname } = router.state.location;
 +    const goToTodayUnlessLeft = () => {
-+      if (router.state.location.pathname === pathname) navigate({ to: '/today' });
++      if (router.state.location.pathname === pathname) void navigate({ to: '/today' });
 +    };
 +    setDeleting(task);
 +    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
