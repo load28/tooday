@@ -99,3 +99,7 @@ console.log('## 되돌린 배포의 Job', await m(d,{provider:{getMigrations:asy
 Q
 bun src/tmp109.ts; cd /home/runner/work/tooday/tooday; git show HEAD:apps/bff/src/platform/db/migrations.ts > /dev/null; git stash -q; echo "## 옛 앱(main)의 테스트를 새 스키마에서"; cd apps/bff; NO_COLOR=1 timeout 300 bun test src/modules/task src/app.test.ts src/modules/auth/adapters src/change-password.test.ts 2>&1 | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail)' | head -20) ;;
 esac
+case ${1:-} in
+bff2) ap $2; cd apps/bff; timeout 480 bun test 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail|skip)' | head -40 ;;
+bffs) shift; ap "$@"; cd apps/bff; timeout 480 bun test 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail|skip)' | head -40 ;;
+esac

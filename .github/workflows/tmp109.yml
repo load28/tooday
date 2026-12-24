@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  chk_T337:
+  chk_T339:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh chk T337
-  chk_T337_T338:
+      - run: bash tmp109/run.sh chk T339
+  bffs_T337_T338:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh chk T337 T338
-  mut_T337_0of2:
+      - run: bash tmp109/run.sh bffs T337 T338
+  bffs_T339:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -100,8 +100,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh mut T337 0/2
-  mut_T337_1of2:
+      - run: bash tmp109/run.sh bffs T339
+  mut_T339_0of3:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -131,8 +131,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh mut T337 1/2
-  mut2_0of2:
+      - run: bash tmp109/run.sh mut T339 0/3
+  mut_T339_1of3:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -162,8 +162,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh mut2 0/2
-  mut2_1of2:
+      - run: bash tmp109/run.sh mut T339 1/3
+  mut_T339_2of3:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -193,8 +193,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh mut2 1/2
-  back_x:
+      - run: bash tmp109/run.sh mut T339 2/3
+  mut_main_0of3:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     services:
@@ -224,4 +224,66 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp109/run.sh back x
+      - run: bash tmp109/run.sh mut main 0/3
+  mut_main_1of3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tooday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp109/run.sh mut main 1/3
+  mut_main_2of3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tooday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp109/run.sh mut main 2/3
