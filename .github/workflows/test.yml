@@ -122,6 +122,12 @@ jobs:
       - name: ALB request validation (rendered production overlay)
         run: bun scripts/ci/check-alb-request-validation.ts "$RUNNER_TEMP/production.yaml"
 
+      - name: Web stickiness tests
+        run: bun test ./scripts/ci/check-web-stickiness.test.ts
+
+      - name: Web stickiness (rendered production overlay)
+        run: bun scripts/ci/check-web-stickiness.ts "$RUNNER_TEMP/production.yaml"
+
       - name: Argo CD resource annotations tests
         run: bun test ./scripts/ci/check-argocd-resource-annotations.test.ts
 

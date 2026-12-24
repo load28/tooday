@@ -1,4 +1,4 @@
-import { parseStringMap } from './alb-annotation.ts';
+import { readAttributes } from './alb-annotation.ts';
 import { fields, metadataOf, nameOf, readResources, renderedManifestArgument } from './rendered-manifest.ts';
 
 const annotation = 'alb.ingress.kubernetes.io/load-balancer-attributes';
@@ -11,14 +11,9 @@ const requiredNonEmpty: readonly string[] = ['access_logs.s3.bucket'];
 const overridingKinds: readonly string[] = ['IngressClass', 'IngressClassParams'];
 
 const attributeErrors = (raw: unknown): string[] => {
-  const { entries, malformed, trailingComma } = parseStringMap(typeof raw === 'string' ? raw : '');
-  const keys = entries.map(({ key }) => key);
-  const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
-  const values = new Map(entries.map(({ key, value }) => [key, value]));
+  const { values, errors } = readAttributes(annotation, raw);
   return [
-    ...malformed.map((item) => `${annotation}에 키=값 형식이 아닌 항목 "${item}"가 있다`),
-    ...(trailingComma ? [`${annotation} 값이 쉼표로 끝난다 — 컨트롤러는 그 쉼표를 마지막 값에 붙여 보낸다`] : []),
-    ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
+    ...errors,
     ...required
       .filter(([key, expected]) => values.get(key) !== expected)
       .map(([key, expected]) => `${annotation}에 ${key}=${expected}가 있어야 한다(지금: ${values.get(key) ?? '없음'})`),

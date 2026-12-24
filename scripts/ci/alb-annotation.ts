@@ -48,3 +48,19 @@ export const parseStringMap = (value: string): StringMap => {
     trailingComma,
   };
 };
+
+export type Attributes = { values: ReadonlyMap<string, string>; errors: string[] };
+
+export const readAttributes = (annotation: string, raw: unknown): Attributes => {
+  const { entries, malformed, trailingComma } = parseStringMap(typeof raw === 'string' ? raw : '');
+  const keys = entries.map(({ key }) => key);
+  const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
+  return {
+    values: new Map(entries.map(({ key, value }) => [key, value])),
+    errors: [
+      ...malformed.map((item) => `${annotation}에 키=값 형식이 아닌 항목 "${item}"가 있다`),
+      ...(trailingComma ? [`${annotation} 값이 쉼표로 끝난다 — 컨트롤러는 그 쉼표를 마지막 값에 붙여 보낸다`] : []),
+      ...duplicates.map((key) => `${annotation}에 ${key}가 두 번 이상 있다 — 컨트롤러는 뒤 값을 써서 앞 값이 가려진다`),
+    ],
+  };
+};
