@@ -1,4 +1,5 @@
-import subprocess,re
+import subprocess,re,sys
+K,N=map(int,sys.argv[1].split('/'))
 W='apps/web/src/'
 M=[
 ("떠난 뒤 확인을 뷰를 열기 전으로",W+'routes/_app/route.tsx',"    await context.auth.sessionView().preload();\n    signal.throwIfAborted();\n","    signal.throwIfAborted();\n    await context.auth.sessionView().preload();\n"),
@@ -7,12 +8,15 @@ M=[
 ("새로 연 뒤 끝나 버림",W+'app/import-or-reload.ts',"    return new Promise(() => {});","    throw error;"),
 ("뷰를 읽을 때마다 새로 만듦",W+'entities/auth/server-cache.ts',"view ??= createView","view = createView"),
 ("hydrate가 원본을 버림",W+'entities/task/cache-session.ts',"current = open(initial.userId, initial);","current = open(initial.userId);"),
-("hydrate가 코드를 안 기다림",W+'router.tsx',"      await loadSignedInCode();","      void loadSignedInCode();"),
+("hydrate가 코드를 안 기다림",W+'router.tsx',"      const canRestore = await loadSignedInCode().then(\n        () => true,\n        () => false,\n      );\n","      void loadSignedInCode();\n      const canRestore = true;\n"),
+("두 번째 실패를 던짐(앞 head)",W+'router.tsx',"        () => false,\n","        (error) => {\n          throw error;\n        },\n"),
+("실패해도 복원함",W+'router.tsx',"        () => false,\n","        () => true,\n"),
+("받아도 복원하지 않음",W+'router.tsx',"        () => true,\n","        () => false,\n"),
 ("로그인 뒤 앞 사용자 데이터를 안 비움",W+'entities/auth/server-cache.ts',"    await transport.clearUserData();\n    signal.throwIfAborted();","    signal.throwIfAborted();"),
 ("다른 사용자면 비우기를 뺌",W+'routes/_app/route.tsx',"    if (context.taskCacheSession.userId && context.taskCacheSession.userId !== user.id) await context.endSession();\n",""),
 ]
 subprocess.run('git add -A apps && git -c user.name=t -c user.email=t@t commit -qm t',shell=True)
-for n,p,a,b in M:
+for n,p,a,b in M[K::N]:
     s=open(p).read()
     if s.count(a)!=1: print('## 못 찾음',n,s.count(a)); continue
     open(p,'w').write(s.replace(a,b))
