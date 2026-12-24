@@ -1,5 +1,6 @@
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
+import { REQUEST_BODY_BYTES, SAFE_INTEGER, TCP_PORT } from '#bff/platform/number-limits';
 
 export interface HttpConfig {
   port: number;
@@ -53,9 +54,13 @@ export function loadHttpConfig(env: Env, isProduction: boolean): HttpConfig {
     assertProductionOrigins(allowedOrigins);
   }
   return {
-    port: readInteger(env, 'BFF_PORT', { fallback: 3002, min: 0 }),
+    port: readInteger(env, 'BFF_PORT', { fallback: 3002, min: 0, max: TCP_PORT }),
     allowedOrigins,
-    trustedProxyHops: readInteger(env, 'BFF_TRUSTED_PROXY_HOPS', { fallback: 0, min: 0 }),
-    bodyLimitBytes: readInteger(env, 'BFF_BODY_LIMIT_BYTES', { fallback: DEFAULT_BODY_LIMIT_BYTES, min: 1 }),
+    trustedProxyHops: readInteger(env, 'BFF_TRUSTED_PROXY_HOPS', { fallback: 0, min: 0, max: SAFE_INTEGER }),
+    bodyLimitBytes: readInteger(env, 'BFF_BODY_LIMIT_BYTES', {
+      fallback: DEFAULT_BODY_LIMIT_BYTES,
+      min: 1,
+      max: REQUEST_BODY_BYTES,
+    }),
   };
 }

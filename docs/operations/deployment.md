@@ -500,6 +500,8 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
 
 BFF의 숫자 설정은 모두 정수다. 서버와 세션 폐기 도구는 자기가 읽는 숫자 설정이 정수가 아니거나 최솟값보다 작으면 설정 이름과 최솟값을 알리고 기동하지 않는다.
+설정마다 상한도 있다. 넘으면 이름, 상한, 까닭을 알리고 기동하지 않는다(T323). 상한은 값이 닿는 곳(타이머, PostgreSQL, 쿠키, 포트, Bun)이 받는 가장 큰 값이고,
+그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초만 보안 규칙이다.
 오류에 받은 값은 싣지 않는다. 마이그레이션 Job은 숫자 설정을 읽지 않아 그대로 끝나고, 그 뒤 새 Pod가 뜨지 않는다(T275).
 
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
