@@ -1,0 +1,33 @@
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index bb9c241..d600c5b 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -2,6 +2,7 @@ import type { SyncConfig } from '@tanstack/react-db';
+ 
+ type Row = { id: string };
+ type Sink<T extends Row> = Pick<Parameters<SyncConfig<T, string>['sync']>[0], 'begin' | 'write' | 'commit'>;
++type SyncAppliedReceipt = ReturnType<Parameters<SyncConfig['sync']>[0]['commit']>;
+ type Write<T extends Row> = Parameters<Sink<T>['write']>[0];
+ 
+ export type Stamped<T> = { row: T; stamp: number };
+@@ -15,11 +16,17 @@ export function createSyncedRows<T extends Row>() {
+   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
+   const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
+ 
+-  function commit(writes: readonly Write<T>[]) {
+-    if (!sink || writes.length === 0) return;
++  function showNow(target: Sink<T>): SyncAppliedReceipt {
++    target.begin({ snapshot: true });
++    for (const row of present.values()) target.write({ type: 'insert', value: row });
++    return target.commit();
++  }
++
++  function commit(writes: readonly Write<T>[]): SyncAppliedReceipt {
++    if (!sink || writes.length === 0) return true;
+     sink.begin();
+     for (const write of writes) sink.write(write);
+-    return sink.commit();
++    return sink.commit() === true || showNow(sink);
+   }
+ 
+   function put({ row, stamp }: Stamped<T>): Write<T> {
