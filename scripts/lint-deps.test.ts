@@ -24,9 +24,10 @@ const ruleCases: readonly RuleCase[] = [
     rule: 'web-features-no-server-cache-internals',
     forbidden: everyPair(
       [`${WEB}/features/today`],
-      ['server-cache', 'task-sync', 'source-rows', 'cache-session', 'commands', 'ports', 'scope', 'queries', 'summaries'].map(
-        (name) => `${WEB}/entities/task/${name}`,
-      ),
+      [
+        ...['server-cache', 'task-sync', 'source-rows', 'cache-session', 'commands', 'ports', 'scope', 'queries', 'summaries'],
+        ...['session-query', 'session-view', 'hydration'],
+      ].map((name) => `${WEB}/entities/task/${name}`),
     ),
     allowed: [
       [`${WEB}/features/today`, `${WEB}/entities/task/context`],

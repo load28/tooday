@@ -94,6 +94,14 @@ describe.each([
   const cacheControlOf = (address: string) =>
     page.evaluate(`fetch(${address}).then(({ headers }) => headers.get('cache-control'))`);
 
+  const databaseFilesIn = (path: string) =>
+    page.evaluate(`(async () => {
+      const html = await (await fetch('${path}')).text();
+      const files = [...new Set(html.match(/\\/assets\\/[\\w.-]+\\.js/g))];
+      const sources = await Promise.all(files.map(async (file) => (await fetch(file)).text()));
+      return files.filter((_, index) => sources[index].includes('TanStackDBError'));
+    })()`) as Promise<string[]>;
+
   const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
     waitFor(async () => {
       const screen = await page.read();
@@ -172,6 +180,18 @@ describe.each([
     expect(await cacheControlOf(hashedFile)).toBe('public, max-age=31536000, immutable');
     expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
   });
+
+  test('업무 데이터의 코드는 앱 화면의 문서와 함께 받고, 로그인 화면에서는 화면이 그려진 뒤에 받는다 (T354)', async () => {
+    await openAndRead('/login', '가입하기');
+    expect(await databaseFilesIn('/login')).toEqual([]);
+    expect(await databaseFilesIn('/signup')).toEqual([]);
+    const files = await databaseFilesIn('/today');
+    expect(files).toHaveLength(1);
+
+    await openAndRead('/login', '가입하기');
+    const received = `performance.getEntriesByType('resource').some(({ name }) => name.endsWith('${files[0]}'))`;
+    await waitFor(async () => expect(await page.evaluate(received)).toBe(true));
+  }, 30_000);
 
   test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
     await openAndRead('/login', '가입하기');
@@ -261,6 +281,30 @@ describe.each([
       await openAndRead('/projects', '인사이트');
       expect(await callApi('auth.logoutAll', {})).toBe(200);
       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+    }, 60_000);
+
+    test('업무 데이터의 코드를 받지 못하면 로그인 화면은 쓰던 글을 두고, 로그인한 뒤에 문서를 새로 연다 (T354)', async () => {
+      expect(await callApi('auth.logout', {})).toBe(200);
+      await openAndRead('/login', '가입하기');
+      await page.whileBlocked(await databaseFilesIn('/today'), async () => {
+        await openAndRead('/login', '가입하기');
+        const openedAt = await page.evaluate('performance.timeOrigin');
+        await page.type('email', account.email);
+        await page.type('password', account.password);
+        expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
+        await page.press('로그인');
+        await waitFor(async () => expect(await page.evaluate('performance.timeOrigin')).not.toBe(openedAt));
+      });
+      expect(await openAndRead('/today', '인사이트')).toMatchObject({ errors: [] });
+    }, 60_000);
+
+    test('업무 데이터의 코드를 끝내 받지 못하면 빈 화면이 아니라 오류 화면이 뜨고, 받을 수 있게 된 뒤 새로 열면 회복한다 (T354)', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/today', '인사이트');
+      await page.whileBlocked(await databaseFilesIn('/today'), async () => {
+        await openAndRead('/today', 'Something went wrong');
+      });
+      expect(await openAndRead('/today', '인사이트')).toMatchObject({ errors: [] });
     }, 60_000);
 
     async function goBackToLogin() {

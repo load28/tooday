@@ -57,7 +57,7 @@ Context는 이 두 기능만 전달한다. 명령 객체 자체는 화면에 공
 | --- | --- | --- |
 | Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` (서버와 맞추기는 `task-sync.ts`) | DB live query |
 | 프로젝트 전체·완료 건수 | 사용자별 집계 DB 컬렉션 | DB live query |
-| 인증 사용자 | router / SSR 요청별 인증 DB 컬렉션 | DB live query |
+| 인증 사용자 | router / SSR 요청별 인증 Query와 그것을 구독하는 DB 뷰 | DB live query(가드는 Query) |
 | 액션 대기·오류 | 업무 액션 mutation (`useTaskAction`/`useAuthAction`) | `isPending`·`isError`·`reset` |
 | 선택 날짜·탭·열린 시트 | 페이지 Store | Context로 Atom 객체 전달 후 개별 구독 |
 | 첫 로드 이후 동기화 실패 | 서버 캐시의 `syncError` Atom | `useTaskSyncError()` |
@@ -137,6 +137,25 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 �
 기존 `optimisticPatch`의 전체 Query 스냅샷 복원과 `applyTaskPatch`는 제거했다.
 낙관적 상태와 원격 변경을 합치는 책임은 DB 트랜잭션과 공용 sync가 가진다.
 
+## 로그인한 화면의 코드 (T354)
+
+TanStack DB와 그것을 쓰는 캐시는 로그인한 화면만 쓴다. 그래서 첫 묶음에 넣지 않고 `routes/_app/-signed-in.tsx` 한 모듈로 모은다. 로그인한
+화면의 틀(`AuthenticatedApp`)이 같은 모듈에 있으므로, 앱 화면의 문서는 이 코드를 화면의 묶음과 함께 미리 받는다(`modulepreload`).
+
+| 언제 | 어떻게 | 받지 못하면 |
+| --- | --- | --- |
+| 로그인·가입 화면이 그려진 뒤(`_public`) | `prefetchSignedInCode` | 버린다. 쓰던 글이 있으므로 문서를 새로 열지 않는다 |
+| `/`에서 사용자를 확인하는 동안 | `prefetchSignedInCode` | 버린다 |
+| 앱 화면을 열 때(`_app`의 `beforeLoad`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다(`app/import-or-reload.ts`). 새로 연 뒤에도 같은 파일을 못 받으면 오류를 던져 오류 화면이 뜬다 |
+| SSR의 업무 데이터를 복원할 때(`hydrate`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다. 새로 연 뒤에도 못 받으면 던지지 않고, 업무 데이터를 복원하지 않은 채 라우터에 넘긴다 |
+
+- 새로 여는 것은 라우터가 화면의 묶음을 못 받았을 때 하는 처리(`lazyRouteComponent`)와 같다. 라우터는 `beforeLoad`와 `hydrate`의 import에는 그 처리를 하지 않는다.
+- `hydrate`가 던지면 React가 문서 전체를 비운다. 오류 화면을 그릴 라우터가 아직 없기 때문이다. 그래서 `hydrate`는 복원할 수 있을 때만 복원한다.
+  실패는 감춰지지 않는다. 로그인한 화면의 틀이 같은 모듈에 있어, 라우터가 이어서 같은 파일을 받다 실패하고 오류 화면을 띄운다.
+- 첫 묶음에 드는 파일(`router.tsx`, 라우트의 `beforeLoad`·`loader`, 로그인·가입 화면, `entities/auth/server-cache.ts`, `entities/task/cache-session.ts`)은
+  DB를 쓰는 모듈에서 타입만 가져온다. 값을 가져오면 `scripts/signed-in-screens.test.ts`가 로그인 화면의 문서에서 찾아 실패한다.
+- `_app`은 코드를 기다린 뒤 이동이 취소됐는지 본다. 기다리는 사이 나간 사용자의 업무 캐시를 만들지 않기 위해서다.
+
 ## 조회·SSR
 
 `task.snapshot`은 날짜 범위, 프로젝트, 단건, 프로젝트 라벨을 지원한다. SQL 어댑터는
@@ -179,7 +198,7 @@ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실
 
 - 앱 화면은 서버가 사용자를 확인한 요청만 서버에서 그린다. 나머지는 브라우저가 같은 `beforeLoad`와 loader를 돌린다(T292).
 - SSR router의 `dehydrate`에 원본 행·로드한 범위·동기화 커서를 싣는다.
-- 브라우저 `hydrate`에서 스키마 검증 후 사용자 환경을 복원한다.
+- 브라우저 `hydrate`에서 스키마 검증 후 사용자 환경을 복원한다. 업무 데이터가 있으면 아래의 코드를 받은 뒤에 복원한다.
 - 함수·Atom·연결은 직렬화하지 않는다. 서버에서는 SSE를 열지 않는다.
 - `serverSsr.onCleanup`에서 요청의 컬렉션·타이머를 정리한다.
 - 기준 날짜는 기존처럼 loader의 `now`를 사용한다.
@@ -226,7 +245,8 @@ Query는 컬렉션의 전송 캐시·취소·재조회 수단이며, Query 결�
 액션 응답이 알리지 않은 변경이 있는 SSE 델타 반영에서 내부 캐시를 무효화한다. 서버 집계는
 낙관적으로 추정하지 않는다.
 
-인증 게이트와 설정 화면은 동일한 인증 컬렉션을 사용한다. 인증 캐시의 staleTime은
+인증 사용자의 원본은 인증 Query 하나다. 가드(`resolveUser`)는 Query를 읽고, 설정 화면은 그 Query를 구독하는 DB 뷰를 읽는다.
+뷰는 `_app`이 연다. 그래서 창으로 돌아왔을 때 오래된 세션을 다시 확인하는 것은 앱 화면을 한 번 연 뒤부터다(T354). 인증 캐시의 staleTime은
 15분, gcTime은 30분이다. 네트워크 장애는 오류로 전달하고 익명 사용자로 오인하지 않는다.
 로그인·회원가입 액션이 사용자 데이터를 정리한 뒤 인증 원본을 갱신한다.
 로그아웃·세션 상실은 진행 중인 이전 요청을 취소하고 사용자 데이터를 정리한다.

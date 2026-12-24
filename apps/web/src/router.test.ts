@@ -1,9 +1,11 @@
 import { inspect } from 'node:util';
 import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { importOrReload } from '@/app/import-or-reload';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+vi.mock('@/app/import-or-reload', { spy: true });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -71,7 +73,8 @@ it.each([
     sent[procedure] = (sent[procedure] ?? 0) + 1;
     return Response.json(failure, { status: first });
   });
-  const { auth, taskCacheSession } = getRouter().options.context;
+  const { auth, taskCacheSession, loadSignedInCode } = getRouter().options.context;
+  await loadSignedInCode();
   const { commands, preload } = taskCacheSession.get('u1');
   await preload(week);
   vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
@@ -126,7 +129,8 @@ describe('첫 답을 잃은 삭제 (T317)', () => {
       if (sent.length === 1) throw new TypeError('Failed to fetch');
       return Response.json({ result: { data: { id: task.id } } });
     });
-    const { auth, taskCacheSession } = getRouter().options.context;
+    const { auth, taskCacheSession, loadSignedInCode } = getRouter().options.context;
+    await loadSignedInCode();
     const data = taskCacheSession.get('u1');
     await data.preload(week);
     vi.useFakeTimers();
@@ -172,7 +176,9 @@ it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 �
     return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
   });
   const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
-  const sessions = [getRouter(), getRouter()].map(({ options }) => options.context.taskCacheSession);
+  const contexts = [getRouter(), getRouter()].map(({ options }) => options.context);
+  await Promise.all(contexts.map(({ loadSignedInCode }) => loadSignedInCode()));
+  const sessions = contexts.map(({ taskCacheSession }) => taskCacheSession);
   const [first, second] = [sessions[0]?.get('u1'), sessions[1]?.get('u2')];
 
   await Promise.all([first?.preload(day('2026-12-21')), second?.preload(day('2026-12-22'))]);
@@ -197,5 +203,17 @@ it('서버가 그린 화면을 이어받은 브라우저도 업무 요청에 그
 
   expect(accounts).toEqual([user.id]);
   await context.taskCacheSession.clear();
+  await context.auth.dispose();
+});
+
+it('서버가 그린 화면을 이어받다 앱 화면의 코드를 끝내 못 받으면, 던지지 않고 업무 데이터를 복원하지 않는다 (T354)', async () => {
+  vi.mocked(importOrReload).mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'));
+  const { hydrate, context } = getRouter().options;
+  const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
+  const taskData = { userId: user.id, cursor: 1, tasks: [], projects: [], scopes: [] };
+  await hydrate?.({ taskData, auth: { rows: [{ id: 'current', user }], updatedAt: Date.now() } });
+
+  expect(context.auth.hasUser()).toBe(true);
+  expect(context.taskCacheSession.userId).toBeUndefined();
   await context.auth.dispose();
 });
