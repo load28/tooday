@@ -201,6 +201,28 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
     stop();
   });
 
+  it('재접속 대기만 받고 닫힌 연결은 브라우저에 맡긴다: 갱신하지 않고, 변경으로도 살아난 것으로도 보지 않는다 (T334)', async () => {
+    vi.useFakeTimers({ now: 0 });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
+    const listener = vi.fn();
+    const stop = subscribe({ onChange: listener });
+
+    await failLatestAndWait();
+    for (let i = 0; i < 3; i++) {
+      latestSource().emit('open');
+      latestSource().readyState = FakeEventSource.CONNECTING;
+      latestSource().emit('error');
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+    await failLatestAndWait();
+
+    expect(connectedAt()).toEqual([0, 15_000, 45_000]);
+    stop();
+  });
+
   it('구독을 끝내면 기다리던 재접속을 취소한다', async () => {
     vi.useFakeTimers({ now: 0 });
     vi.mocked(refreshSession).mockRejectedValue(new Error('503'));

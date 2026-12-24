@@ -21,7 +21,7 @@ import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
 import { createUserTurns } from '#bff/platform/user-turns';
-import { createSyncEventsHandler } from '#bff/sync-events';
+import { createSyncEventsHandler, reconnectLater } from '#bff/sync-events';
 import { createContextFactory } from '#bff/trpc/context';
 import { bffResponseMeta } from '#bff/trpc/response-meta';
 import { createAppRouter } from '#bff/trpc/router';
@@ -136,6 +136,7 @@ export function createApp(deps: AppDeps) {
       ...liveness,
       accessTokens: deps.accessTokens,
       cookieName: deps.config.accessCookieName,
+      whenUnverifiable: reconnectLater,
     }),
     createSyncEventsHandler({
       config: deps.config,

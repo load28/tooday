@@ -179,13 +179,13 @@ describe('세션이 없거나 확인하지 못하면 계정보다 먼저 답한�
     expect(await events({ account: otherAccount })).toEqual({ status: 401, names: [] });
   });
 
-  it('세션을 확인하지 못한 요청에는 전처럼 503으로 답한다', async () => {
+  it('세션을 확인하지 못한 요청에는 전처럼 503으로 답하고, SSE는 계정이 바뀌었다고 알리지 않고 닫는다', async () => {
     const { stores, call, events, token, otherAccount } = await twoAccounts();
     stores.refreshTokens.isSessionLive = () => Promise.reject(new Error('session store down'));
     const unverifiable = { status: 503, appCode: APP_ERROR_CODES.SERVER_BUSY };
     expect(await call('task.projects', { account: otherAccount, token })).toMatchObject(unverifiable);
     expect(await call('task.create', { input: TASK, account: otherAccount, token })).toMatchObject(unverifiable);
-    expect(await events({ account: otherAccount, token })).toEqual({ status: 503, names: [] });
+    expect(await events({ account: otherAccount, token })).toEqual({ status: 200, names: [] });
   });
 });
 

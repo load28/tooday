@@ -6,9 +6,9 @@ import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import type { BffConfig } from '#bff/platform/config';
 import { testConfig } from '#bff/platform/config/testing';
 import { createPostgresDatabase } from '#bff/platform/db/postgres';
-import { domainErrorMessage } from '#bff/platform/errors';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
+import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 import { memoryStores, testApp } from '#bff/testing';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
@@ -65,6 +65,7 @@ async function settle(): Promise<void> {
 }
 
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -90,12 +91,28 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('SSE도 503으로 거절한다', async () => {
+  it.each([
+    { random: 0, retry: 5_000 },
+    { random: 0.5, retry: 15_000 },
+    { random: 0.9999, retry: 24_998 },
+  ])('SSE는 신호 없이 5~25초에서 고른 재접속 대기만 답하고 닫는다: 무작위 $random (T334)', async ({ random, retry }) => {
     const { get, breakSessionStore } = await open();
     breakSessionStore();
+    jest.spyOn(Math, 'random').mockReturnValue(random);
     const response = await get(SYNC_EVENTS_PATH);
-    expect(response.status).toBe(503);
-    expect((await response.json()).error).toEqual({ code: 'SERVER_BUSY', message: domainErrorMessage('SERVER_BUSY') });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toStartWith('text/event-stream');
+    expect(await response.text()).toBe(`retry: ${retry}\n\n`);
+  });
+
+  it('확인하지 못한 SSE는 연결 자리를 쓰지 않아, 저장소가 돌아오면 변경 신호부터 받으며 붙는다 (T334)', async () => {
+    const { get, breakSessionStore } = await open({ sseMaxConnectionsPerUser: 1 });
+    breakSessionStore(3);
+    for (let request = 0; request < 3; request += 1) await get(SYNC_EVENTS_PATH);
+    const live = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
+    expect((await live?.read())?.value).toStartWith('event: change');
+    expect(await (await get(SYNC_EVENTS_PATH)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    await live?.cancel();
   });
 
   it('열려 있던 SSE는 다음 핑에서 확인하지 못하면 닫는다', async () => {
@@ -456,7 +473,8 @@ describe('세션을 확인하지 못한 까닭의 로그 (T293)', () => {
   it('tRPC와 SSE를 합쳐 한 줄이고, 저장소의 실패인지 코드의 오류인지 문구와 스택으로 가린다', async () => {
     const { stores, causes, get } = await open();
     stores.users.getSessionCutoff = () => Promise.reject(new TypeError('cutoff is not a function'));
-    for (const path of [CHANGES, CURRENT_USER, SYNC_EVENTS_PATH]) expect((await get(path)).status).toBe(503);
+    for (const path of [CHANGES, CURRENT_USER]) expect((await get(path)).status).toBe(503);
+    await get(SYNC_EVENTS_PATH);
     expect(causes()).toEqual([
       {
         level: 'warn',
