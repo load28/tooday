@@ -653,10 +653,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
 it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무것도 바꾸지 않는다 (sql, T317)', async () => {
   const db = await testDatabase();
-  await db
-    .insertInto('users')
-    .values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' })
-    .execute();
+  await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
   const tasks = new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser);
   const task = await tasks.create(TASK_INPUT); // seq 1
   const first = await db.startTransaction().execute();
