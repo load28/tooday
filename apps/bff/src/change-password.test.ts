@@ -15,7 +15,7 @@ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { silentLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 
-const config = loadConfig({ NODE_ENV: 'test' });
+const config = { ...loadConfig({ NODE_ENV: 'test' }), sessionStoreRetry: { everyMs: 0, withinMs: 0 } };
 const EMAIL = 'change-password@tooday.app';
 const OTHER_EMAIL = 'someone-else@tooday.app';
 const PASSWORD = 'tooday-change-password-old';

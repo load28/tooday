@@ -44,8 +44,5 @@ for (const target of targets) {
     { tsConfig },
   );
   console.log(`${target}\n${result.output}`);
-  if (result.exitCode !== 0) {
-    process.exitCode = result.exitCode;
-    break;
-  }
+  if (result.exitCode !== 0) process.exitCode = 1;
 }
