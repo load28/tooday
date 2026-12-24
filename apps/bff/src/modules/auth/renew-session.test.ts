@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
 import type { SessionCutoff } from '#bff/modules/auth/ports';
 import { renewSession } from '#bff/modules/auth/renew-session';
+import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 
 const MINUTE_MS = 60_000;
 const NO_CUTOFF: SessionCutoff = { exists: true, validAfterSeconds: null };
@@ -103,7 +104,9 @@ describe('renewSession', () => {
     const { refreshTokens, session, renew, reused } = await setup({ reuseGraceMs: MINUTE_MS });
     await refreshTokens.rotate(session.token);
 
-    expect(await renew(session.token, async () => NO_CUTOFF)).toBeNull();
+    await expect(renew(session.token, async () => NO_CUTOFF)).rejects.toMatchObject({
+      code: DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED,
+    });
     expect(await refreshTokens.isSessionLive(session.sessionId)).toBe(true);
     expect(reused).toEqual([]);
   });
