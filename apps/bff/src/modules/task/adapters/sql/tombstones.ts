@@ -32,7 +32,9 @@ export class SqlTombstonePruner implements TombstonePruner {
       sql`
         select p.id from projects p join users u on u.id = p.user_id
         where p.deleted_at is not null and p.deleted_at < ${deletedBefore}
-          and not exists (select 1 from tasks x where x.project_id = p.id and x.deleted_at is null)
+          and not exists (
+            select 1 from tasks x where x.user_id = p.user_id and x.project_id = p.id and x.deleted_at is null
+          )
         order by p.deleted_at
         limit ${limit}
         for no key update of u skip locked
