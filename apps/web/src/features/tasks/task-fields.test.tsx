@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Project } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProjectSheet } from '@/features/tasks/task-fields';
+import { ProjectSheet, ScheduleSheet } from '@/features/tasks/task-fields';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 
 const t = getDictionary('ko');
@@ -57,5 +57,27 @@ describe('ProjectSheet', () => {
     fireEvent.click(await option('새 프로젝트'));
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe('ScheduleSheet', () => {
+  it('시작 시각이 비어 있는 동안은 적용할 수 없고, 다시 채우면 그 시각으로 적용한다', async () => {
+    const onApply = vi.fn();
+    render(
+      <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+        <ScheduleSheet open onClose={() => {}} startAt="09:00" durationMin={30} onApply={onApply} />
+      </I18nProvider>,
+    );
+    const startAt = (await screen.findByRole('dialog')).querySelector('input[type="time"]') as HTMLInputElement;
+    const applyButton = screen.getByRole<HTMLButtonElement>('button', { name: t.schedule.apply });
+
+    fireEvent.change(startAt, { target: { value: '' } });
+    expect(applyButton.disabled).toBe(true);
+    fireEvent.click(applyButton);
+    expect(onApply).not.toHaveBeenCalled();
+
+    fireEvent.change(startAt, { target: { value: '10:15' } });
+    fireEvent.click(applyButton);
+    expect(onApply.mock.calls).toEqual([['10:15', 30]]);
   });
 });
