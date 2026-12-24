@@ -24,15 +24,16 @@ createSessionCutoffCache({ redis, ttlMs: config.sessionCutoffCacheTtlMs });
 createSessionCutoffCache(config, { redis });
 ```
 
-받는 함수는 첫 인자로 설정을 받고, 타입은 쓰는 이름만 고른 `Pick`이다. `cookieOriginGuard(config, log)`가 이미 쓰던 모양이다. 넘기는 값과 동작은 같다.
+함수 열하나가 첫 인자로 설정을 받고, 타입은 쓰는 이름만 고른 `Pick`이다. `cookieOriginGuard(config, log)`가 이미 쓰던 모양이다. 넘기는 값과 동작은 같다.
 
 | 넘기는 것 | 함수 |
 | --- | --- |
-| `config` | `createBoundedPasswordHasher`, `assertRedisCredentials`, `createRedisConnections`, `createSessionCutoffCache`, `createAccessTokenService`, `createRefreshTokenStore`, `createSyncBroker`, `createEmailHasher` |
+| `config` | `createBoundedPasswordHasher`, `assertRedisCredentials`, `createRedisConnections`, `createSessionCutoffCache`, `createAccessTokenService`, `createRefreshTokenStore`, `createSyncBroker`, `createEmailHasher`, `requireAuth` |
 | `runtime` | `createRateLimiters`, `createShutdown` |
 
-- **어디까지 적용하나:** 조립하는 곳(진입점, `createApp`)이 부르는 함수가 설정 값을 쓰면 적용한다. 부르는 곳마다 다른 값을 고르는 함수와 클래스의 생성자는 값을 받는다. 기준은 `docs/conventions/type-safety.md`에 적었다.
-- **이미 잡히던 것도 맞췄다:** Redis 주소를 받는 셋(`assertRedisCredentials`, `createRedisConnections`, `createSyncBroker`)과 `createEmailHasher`는 다른 주소나 비밀을 넘기면 기존 테스트가 잡는다. 못 잡아서가 아니라 같은 규칙이라서 바꿨다.
+- **어디까지 적용하나:** 기준은 하나다. 조립하는 곳(진입점, `createApp`)은 같은 타입의 다른 설정이 있는 값의 이름을 바꿔 적지 않는다. 받는 쪽이 어느 설정인지 정할 수 없는 자리는 값으로 남고, 한계에 적었다. 기준은 `docs/conventions/type-safety.md`에 있다.
+- **바꾸지 않은 것:** `createSyncEventsHandler`와 `createContextFactory`는 이미 설정을 통째로 받는다. `sessionStoreRetry`는 그 타입(`RetryWindow`)의 설정이 하나뿐이라 잘못 넘길 수 없다. `cors`에 넘기는 `allowedOrigins`(`string[]`)도 같다.
+- **이미 잡히던 것도 맞췄다:** Redis 주소를 받는 셋(`assertRedisCredentials`, `createRedisConnections`, `createSyncBroker`)과 `createEmailHasher`는 다른 주소나 비밀을 넘기면 기존 테스트가 잡는다. `requireAuth`에 갱신 쿠키의 이름을 넘기는 것은 `auth-cookie-prefix.test.ts`가 SSE를 액세스 쿠키로 열어 본다(재지 않고 테스트를 읽었다). 못 잡아서가 아니라 같은 규칙이라서 바꿨다.
 - **폐기 명령의 Redis 연결:** `createRedisClient(config.redisUrl, …)` 대신 서버와 같은 `createRedisConnections(config, …)`로 연다. 여는 연결의 이름과 닫는 때는 같다.
 - **타입은 주제별 설정에서 고른다:** `BffConfig`가 아니라 `SessionConfig`, `RedisConfig` 등이다. 부품이 자기 주제만 알고, `BffConfig`에서 고르면 `security-events.ts`에 순환 의존이 생긴다.
 - **비밀값:** 이제 함수에 비밀값이 든 설정 객체가 들어온다. 함수들은 쓰는 값만 꺼내고 객체를 붙잡거나 로그에 싣지 않는다. 고르지 않은 이름을 읽으면 타입 오류다.
@@ -115,6 +116,17 @@ createSessionCutoffCache(config, { redis });
 > - **값을 받게 둘 것:** DB 연결을 만드는 함수 셋(부르는 곳마다 주소나 연결 수가 다름)과 클래스의 생성자(`SqlTaskStore`, `ConnectionLimiter`)입니다. 이 둘을 문서의 기준 옆에 적어 규칙으로 만들어 주세요.
 > - **까닭 적기:** 기존 테스트가 이미 잡는 것이 나오면, 넣는 까닭을 "못 잡아서"가 아니라 "같은 규칙이라서"로 적습니다.
 
+> **Claude(코디네이터, 설계 대조 전달)**: #372의 설계 대조에서 필수가 하나 나왔습니다. [중략]
+>
+> R1(필수): `type-safety.md`에 적은 규칙("조립하는 곳이 부르는 함수가 설정 값을 쓰면 첫 인자로 설정을 받고, 값을 받는 것은 둘뿐")과 `app.ts`의 `createApp`이 다릅니다.
+>
+> - `requireAuth({ cookieName: config.accessCookieName })`: 이름을 바꿔 적어 `refreshCookieName`을 넘겨도 타입이 맞습니다. 부르는 곳이 하나뿐이니 `requireAuth(config, { … })`로 바꾸기를 권합니다.
+> - `retryWindow: config.sessionStoreRetry`(두 곳): 이 타입의 설정이 하나뿐이라 잘못 넘길 수 없습니다. 값을 받게 두고 그 까닭을 기준에 더하면 됩니다.
+> - `createSyncEventsHandler({ config, … })`, `createContextFactory({ ...deps })`: 설정을 통째로 받지만 첫 인자는 아닙니다. 규칙의 핵심이 이름을 바꾸지 않는 것이니 문장을 거기에 맞추면 됩니다.
+>
+> 문장은 예외를 늘어놓는 목록이 아니라 한 가지 기준으로 읽히게 해 주세요. [중략]
+
 ## 작업 로그
 
 - 2026-12-25: 설정 값을 쓰는 함수 열 개가 설정을 이름 그대로 받게 하고, 컨벤션에 기준을 적었다. 값 비교, 변이, 전체 테스트를 CI의 임시 커밋으로 재고 되돌렸다.
+- 2026-12-25: 설계 대조의 R1을 반영했다. `requireAuth`도 설정을 이름 그대로 받게 하고, 컨벤션을 "이름을 바꿔 적지 않는다"는 기준 하나로 다시 썼다. 위의 측정은 이 변경 전의 것이고, 이 변경은 PR의 CI로 확인한다.

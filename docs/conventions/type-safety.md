@@ -15,12 +15,13 @@
 - **설정의 기본값은 설정에만 둔다**: 환경 변수에서 읽은 값이나 로거를 받는 인자는 필수로 하고, 받는 쪽에 기본값을 두지 않는다.
   받는 쪽에도 기본값이 있으면 조립하는 곳이 한 줄을 빠뜨려도 통과하고, 운영자가 바꾼 설정이나 로그가 조용히 사라진다.
   없을 수 있는 값은 생략이 아니라 `null`로 넘긴다. 이렇게 잡는 것은 빠뜨린 것뿐이다.
-- **설정은 이름을 바꾸지 않고 통째로 넘긴다**: 조립하는 곳(진입점, `createApp`)이 부르는 함수가 설정 값을 쓰면, 첫 인자로 설정을 받는다.
-  타입은 쓰는 이름만 고른 `Pick<SessionConfig, 'sessionCutoffCacheTtlMs'>`이고, 부르는 곳은 `createSessionCutoffCache(config, { redis })`다.
-  `ttlMs: config.accessTtlMs`처럼 조립하는 곳에서 이름을 바꿔 적으면, 같은 타입의 다른 값을 넘겨도 타입이 맞는다(T355).
-  - 값을 받는 것은 둘이다. 부르는 곳마다 다른 값을 고르는 함수(DB 연결을 만드는 함수의 주소와 연결 수, `createUserTurns`의 차례 수)와
-    클래스의 생성자(`SqlTaskStore`의 상한)다. 여기서는 같은 타입의 틀린 값을 넘기는 실수를 타입이 못 잡는다.
-  - 함수 안에서 설정을 다른 이름으로 잇는 곳(`idleTtlMs: config.refreshIdleTtlMs`)은 타입이 못 잡으므로 그 함수의 테스트로 본다.
+- **조립하는 곳은 설정의 이름을 바꿔 적지 않는다**: 진입점과 `createApp`이 `ttlMs: config.accessTtlMs`처럼 적으면, 같은 타입의 다른 설정을
+  넘겨도 타입이 맞는다(T355). 그래서 받는 함수가 쓸 설정이 정해져 있으면 `createSessionCutoffCache(config, { redis })`처럼 설정을 통째로
+  넘긴다. 받는 타입을 `Pick<SessionConfig, 'sessionCutoffCacheTtlMs'>`로 적으면 무엇을 쓰는지 보이고, 테스트는 그 값만 적으면 된다.
+  - 값으로 넘겨도 되는 것은 그 타입의 설정이 하나뿐일 때다. `sessionStoreRetry`(`RetryWindow`)는 다른 설정을 넘기면 타입 오류다.
+  - 어느 설정을 쓸지 받는 쪽이 정할 수 없으면 값으로 넘길 수밖에 없고, 숫자와 문자열은 틀린 설정을 넘겨도 타입이 못 잡는다. 부르는 곳마다 다른
+    값을 고르는 함수(DB 연결의 주소와 연결 수, `createUserTurns`의 차례 수), 클래스의 생성자(`SqlTaskStore`의 상한), `Bun.serve`가 그렇다.
+  - 함수 안에서 설정을 다른 이름으로 잇는 곳(`idleTtlMs: config.refreshIdleTtlMs`)도 타입이 못 잡으므로 그 함수의 테스트로 본다.
 
 ## 코드베이스의 실례
 

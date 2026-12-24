@@ -132,12 +132,7 @@ export function createApp(deps: AppDeps) {
 
   app.get(
     SYNC_EVENTS_PATH,
-    requireAuth({
-      ...liveness,
-      accessTokens: deps.accessTokens,
-      cookieName: deps.config.accessCookieName,
-      whenUnverifiable: reconnectLater,
-    }),
+    requireAuth(deps.config, { ...liveness, accessTokens: deps.accessTokens, whenUnverifiable: reconnectLater }),
     createSyncEventsHandler({
       config: deps.config,
       sync: deps.sync,
