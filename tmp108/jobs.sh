@@ -67,3 +67,6 @@ esac
 case ${1:-} in
 sse) ap $2; buildweb; docker update --restart=no $(docker ps -q) > /dev/null; (cd apps/bff && exec env NODE_ENV=development BFF_LOG_FORMAT=json DATABASE_URL=$PG_TEST_URL REDIS_URL=$REDIS_TEST_URL BFF_ALLOWED_ORIGINS=http://app.tooday.test:3000 BFF_RATE_LIMIT_SIGNUP_IP=100000 BFF_RATE_LIMIT_TRPC_ANON=100000 BFF_RATE_LIMIT_REFRESH_IP=100000 bun src/index.ts > /tmp/b.log 2>&1) & for i in $(seq 400); do curl -sf localhost:3002/ready > /dev/null && [ -f apps/web/.output/server/index.mjs ] && break; sleep 0.5; done; sleep 2; (cd apps/web/.output && PORT=3000 BFF_PUBLIC_URL=http://api.tooday.test:3002 BFF_INTERNAL_URL=http://localhost:3002 exec node server/index.mjs > /tmp/web.log 2>&1) & sleep 3; timeout 500 bun --no-install tmp108/sse.ts $2 http://app.tooday.test:3000 http://api.tooday.test:3002 $3 $4 ;;
 esac
+case ${1:-} in
+names) ap $2; timeout 780 python3 tmp108/names.py $2 ;;
+esac
