@@ -45,6 +45,7 @@ describe('retryIdempotent (T066)', () => {
     await vi.runAllTimersAsync();
     expect(await outcome).toBeInstanceOf(TRPCClientError);
     expect(sentAt).toEqual([0, 300, 900]);
+    expect(performance.now() - startedAt).toBe(900);
   });
 
   it('응답 상태로 구분한다 — 5xx는 재시도, 4xx는 아니다', () => {
