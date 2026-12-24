@@ -1,5 +1,6 @@
 import { ConfigError } from '#bff/platform/config-error';
 import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
+import { COOKIE_LIFETIME_MS, SAFE_INTEGER } from '#bff/platform/number-limits';
 import type { RetryWindow } from '#bff/platform/retry-idempotent';
 
 export interface SessionConfig {
@@ -64,26 +65,23 @@ function loadCookieNames(env: Env, isProduction: boolean): CookieNames {
 /** 캐시 TTL 기본값이자 상한 — 다른 인스턴스가 옛 cutoff를 읽을 수 있는 최대 시간 (T052 v1.1) */
 export const MAX_SESSION_CUTOFF_CACHE_TTL_MS = 30_000;
 
-function readSessionCutoffCacheTtl(env: Env): number {
-  const name = 'BFF_SESSION_CUTOFF_CACHE_TTL_MS';
-  const value = readInteger(env, name, { fallback: MAX_SESSION_CUTOFF_CACHE_TTL_MS, min: 1 });
-  if (value > MAX_SESSION_CUTOFF_CACHE_TTL_MS) {
-    throw new ConfigError(
-      `${name}는 ${MAX_SESSION_CUTOFF_CACHE_TTL_MS} 이하여야 한다 (비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간).`,
-    );
-  }
-  return value;
-}
-
 export function loadSessionConfig(env: Env, isProduction: boolean): SessionConfig {
   return {
     ...loadCookieNames(env, isProduction),
     cookieSecure: isProduction,
-    accessTtlMs: readInteger(env, 'BFF_ACCESS_TTL_MS', { fallback: 15 * MINUTE_MS, min: 1 }),
-    refreshIdleTtlMs: readInteger(env, 'BFF_REFRESH_IDLE_TTL_MS', { fallback: 14 * DAY_MS, min: 1 }),
-    refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', { fallback: 90 * DAY_MS, min: 1 }),
-    refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0 }),
-    sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
+    accessTtlMs: readInteger(env, 'BFF_ACCESS_TTL_MS', { fallback: 15 * MINUTE_MS, min: 1, max: COOKIE_LIFETIME_MS }),
+    refreshIdleTtlMs: readInteger(env, 'BFF_REFRESH_IDLE_TTL_MS', { fallback: 14 * DAY_MS, min: 1, max: SAFE_INTEGER }),
+    refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', {
+      fallback: 90 * DAY_MS,
+      min: 1,
+      max: COOKIE_LIFETIME_MS,
+    }),
+    refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0, max: SAFE_INTEGER }),
+    sessionCutoffCacheTtlMs: readInteger(env, 'BFF_SESSION_CUTOFF_CACHE_TTL_MS', {
+      fallback: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+      min: 1,
+      max: { value: MAX_SESSION_CUTOFF_CACHE_TTL_MS, reason: '비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간' },
+    }),
     sessionStoreRetry: { everyMs: SECOND_MS, withinMs: 4 * SECOND_MS },
   };
 }

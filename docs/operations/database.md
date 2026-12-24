@@ -39,6 +39,11 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
 | `BFF_READS_PER_USER` | 2 | 한 사용자가 Pod 하나에서 함께 돌리는 조회 수 (T289) |
 
+시간 값은 밀리초로 2,147,483,647(약 24.8일)까지, `BFF_PG_MAX_LIFETIME_SECONDS`는 2,147,483초까지 받는다. `BFF_PG_STATEMENT_TIMEOUT_MS`는 응답 상한보다
+작아야 하므로 하나 적은 값까지다. 넘으면 BFF와 `revoke-sessions`가 뜨지 않고 `process_fatal_error`에 설정 이름, 상한, 까닭을 남긴다(T323).
+타이머는 이보다 긴 시간을 받으면 기다리지 않고 바로 울려서, 연결이나 응답을 기다리지 못하거나 질의마다 연결을 새로 만든다.
+PostgreSQL도 이보다 긴 `statement_timeout`과 `idle_in_transaction_session_timeout`을 거절한다.
+
 ## 한 사용자의 쓰기 (T284)
 
 업무와 프로젝트의 쓰기는 사용자마다 한 번에 하나씩 한다. 줄은 두 곳에 있다.
