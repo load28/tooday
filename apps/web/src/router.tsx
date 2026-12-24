@@ -47,7 +47,13 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
 }
 
 export function getRouter() {
-  const { sessionRpc, rpcFor, onSessionLost, onAccountChanged } = createTrpc();
+  const { sessionRpc, rpcFor } = createTrpc({
+    onSessionLost: ({ checkingUser }) => {
+      if (checkingUser && !auth.hasUser()) return;
+      leaveForLogin();
+    },
+    onAccountChanged: reopenPage,
+  });
 
   function taskTransportFor(userId: string): TaskTransport {
     const { task } = rpcFor(userId);
@@ -131,11 +137,6 @@ export function getRouter() {
     ssr: { nonce: getCspNonce() },
   });
 
-  onSessionLost(({ checkingUser }) => {
-    if (checkingUser && !auth.hasUser()) return;
-    leaveForLogin();
-  });
-  onAccountChanged(reopenPage);
   // 요청 중 리다이렉트나 렌더 중단도 서버 컬렉션·타이머를 남기지 않는다.
   router.serverSsrLifecycle = {
     ...router.serverSsrLifecycle,
