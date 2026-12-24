@@ -262,10 +262,12 @@ describe('상세에서 업무 지우기 (T315)', () => {
   });
 
   it('뒤로 간 화면을 여는 사이에 지우기를 눌러도 그 화면으로 간다', async () => {
-    const { answers, answerDelete, router, hold, path } = await openDetail();
+    const { answers, answerDelete, rowRenamed, router, hold, path } = await openDetail();
     const openProject = hold('project');
     act(() => router.history.back());
     await settle();
+    await rowRenamed('바뀐 제목');
+    expect(await screen.findByDisplayValue('바뀐 제목')).toBeTruthy();
     await pressDelete();
     await waitFor(() => expect(answers).toHaveLength(1));
     await answerDelete();
