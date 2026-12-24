@@ -352,7 +352,8 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
         throw new Error('answer lost');
       },
     };
-    await expect(new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL }).issue(USER_ID)).rejects.toThrow('answer lost');
+    const cutOff = new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL });
+    await expect(cutOff.issue(USER_ID)).rejects.toThrow('answer lost');
     const [unknown = ''] = await sessionsOf(USER_ID);
     expect(await make(LONG).isSessionLive(unknown)).toBe(true);
 
