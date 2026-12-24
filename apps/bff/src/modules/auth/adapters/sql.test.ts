@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setSystemTime } from 'bun:test';
 import { sql } from 'kysely';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { unboundedPasswordHasher } from '#bff/modules/auth/password';
@@ -14,6 +14,27 @@ import {
 import { newId } from '#bff/platform/ids';
 
 const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+
+describe('SqlRefreshTokenStore — 세션의 수명', () => {
+  it('idle 수명을 줄여 배포한 뒤 갱신했으면, 더 늦게 만료되는 옛 토큰이 남아 있어도 마지막 토큰과 함께 끝난다 (T319)', async () => {
+    const db = await testDatabase();
+    const user = await new SqlUserStore(db).create({ email: 'idle@tooday.app', password: 'pw', name: '수명', requestId: null });
+    const before = new SqlRefreshTokenStore({ db, ...LONG });
+    const after = new SqlRefreshTokenStore({ db, ...LONG, idleTtlMs: 10_000 });
+    const start = Date.now();
+    try {
+      setSystemTime(new Date(start));
+      const issued = await before.issue(user.id);
+      await after.rotate(issued.token);
+      setSystemTime(new Date(start + 10_000 - 1));
+      expect(await after.isSessionLive(issued.sessionId)).toBe(true);
+      setSystemTime(new Date(start + 10_000));
+      expect(await after.isSessionLive(issued.sessionId)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+});
 
 describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
   it('회전이 새 토큰을 쓰는 도중에 전체 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {

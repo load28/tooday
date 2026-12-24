@@ -126,8 +126,8 @@ export interface RefreshTokenStore {
   revokeAll(): Promise<void>;
   /**
    * 세션 라이브니스 체크 — 사용자를 확인하는 요청마다 액세스 JWT 검증 뒤 `sid`로 호출한다.
-   * 세션은 자기 리프레시 토큰으로 존재한다: 살아있으면 true, 폐기(로그아웃/재사용 탐지)
-   * 됐거나 absolute 만료면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
+   * 세션은 자기 리프레시 토큰으로 존재한다: 아직 회전되지 않은 마지막 토큰이 살아있으면 true, 폐기(로그아웃/재사용 탐지)
+   * 됐거나 그 토큰이 만료(idle/absolute)됐으면 false. 무상태 액세스에 즉시 무효화를 부여하는 유일한 지점.
    */
   isSessionLive(sessionId: string): Promise<boolean>;
   /** 만료(idle/absolute) 토큰 청소 배치 — 최대 limit개를 지우고 지운 행 수를 반환한다 */

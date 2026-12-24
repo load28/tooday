@@ -333,6 +333,29 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
     });
 
+    it('isSessionLive: 마지막에 준 토큰이 idle로 만료되면 dead, 그 전에 갱신했으면 live (T319)', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const start = Date.now();
+      const at = (ms: number) => setSystemTime(new Date(start + ms));
+      try {
+        at(0);
+        const [left, used] = [await refreshTokens.issue(user.id), await refreshTokens.issue(user.id)];
+        at(50_000);
+        await refreshTokens.rotate(used.token);
+        at(LONG.idleTtlMs - 1);
+        expect(await refreshTokens.isSessionLive(left.sessionId)).toBe(true);
+        at(LONG.idleTtlMs);
+        expect(await refreshTokens.isSessionLive(left.sessionId)).toBe(false);
+        at(110_000 - 1);
+        expect(await refreshTokens.isSessionLive(used.sessionId)).toBe(true);
+        at(110_000);
+        expect(await refreshTokens.isSessionLive(used.sessionId)).toBe(false);
+      } finally {
+        setSystemTime();
+      }
+    });
+
     it('발급한 토큰은 발급 시각부터 idle·absolute 만료를 센다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);
