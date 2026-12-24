@@ -342,18 +342,21 @@ describe('저장소가 멈췄을 때의 갱신 (T311)', () => {
     expect(await oldSession()).toBe(401);
   });
 
-  it.each(CLIENTS)('키 없이 먼저 바뀐 옛 토큰은 다시 물어서 드러나도 재사용이고 한 번 알린다: $client 클라이언트', async ({ key }) => {
-    const { post, refreshToken, asked, renewed, oldSession, reuseAlerts } = await signedInWithRetry();
-    const stolen = await renewed({ refreshToken });
-    asked.rotate.mockClear();
-    asked.find.mockRejectedValueOnce(DOWN);
-    expect((await post('auth.refresh', { refreshToken, ...key })).status).toBe(401);
-    expect(asked.rotate).toHaveBeenCalledTimes(1);
-    expect(reuseAlerts()).toBe(1);
-    expect(await oldSession()).toBe(401);
-    expect((await post('auth.refresh', { refreshToken: stolen.refreshToken })).status).toBe(401);
-    expect(reuseAlerts()).toBe(1);
-  });
+  it.each(CLIENTS)(
+    '키 없이 먼저 바뀐 옛 토큰은 다시 물어서 드러나도 재사용이고 한 번 알린다: $client 클라이언트',
+    async ({ key }) => {
+      const { post, refreshToken, asked, renewed, oldSession, reuseAlerts } = await signedInWithRetry();
+      const stolen = await renewed({ refreshToken });
+      asked.rotate.mockClear();
+      asked.find.mockRejectedValueOnce(DOWN);
+      expect((await post('auth.refresh', { refreshToken, ...key })).status).toBe(401);
+      expect(asked.rotate).toHaveBeenCalledTimes(1);
+      expect(reuseAlerts()).toBe(1);
+      expect(await oldSession()).toBe(401);
+      expect((await post('auth.refresh', { refreshToken: stolen.refreshToken })).status).toBe(401);
+      expect(reuseAlerts()).toBe(1);
+    },
+  );
 
   it('모르는 토큰은 한 번만 묻고 거절한다', async () => {
     const { post, asked } = await signedInWithRetry();
