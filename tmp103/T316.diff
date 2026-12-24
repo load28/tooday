@@ -1,3 +1,16 @@
+diff --git a/.dependency-cruiser.cjs b/.dependency-cruiser.cjs
+index a45342c..f950aa2 100644
+--- a/.dependency-cruiser.cjs
++++ b/.dependency-cruiser.cjs
+@@ -12,7 +12,7 @@ module.exports = {
+       severity: 'error',
+       comment: '화면과 클라이언트 Store는 context의 조회·명령만 사용한다. 서버 캐시 생성과 수명 관리는 조립 계층에 한정한다.',
+       from: { path: '^apps/web/src/features/' },
+-      to: { path: '^apps/web/src/entities/[^/]+/(server-cache|cache-session|commands|ports|scope|queries|summaries)\\.' },
++      to: { path: '^apps/web/src/entities/[^/]+/(server-cache|task-sync|source-rows|cache-session|commands|ports|scope|queries|summaries)\\.' },
+     },
+     {
+       name: 'web-ui-no-query-or-transport',
 diff --git a/apps/web/src/entities/task/aggregates.ts b/apps/web/src/entities/task/aggregates.ts
 index 68c95cd..4660131 100644
 --- a/apps/web/src/entities/task/aggregates.ts
@@ -533,10 +546,10 @@ index 0000000..5e2d759
 +}
 diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
 new file mode 100644
-index 0000000..277013f
+index 0000000..ff0df6e
 --- /dev/null
 +++ b/apps/web/src/entities/task/task-sync.ts
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,262 @@
 +import type { LoadSubsetOptions, SyncConfig } from '@tanstack/react-db';
 +import {
 +  type Project,
@@ -579,14 +592,7 @@ index 0000000..277013f
 +  projectsArrived(): void;
 +}
 +
-+export function createTaskSync({
-+  transport,
-+  signal,
-+  gcTime,
-+  realtime,
-+  initial,
-+  aggregates,
-+}: TaskSyncDependencies) {
++export function createTaskSync({ transport, signal, gcTime, realtime, initial, aggregates }: TaskSyncDependencies) {
 +  const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
 +  const cursor = createSyncCursor(initial?.cursor ?? null);
 +  let projectSeed = initial?.cursor !== null ? initial?.projects : undefined;
@@ -806,3 +812,64 @@ index 0000000..277013f
 +    clear: scopes.clear,
 +  };
 +}
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index e4eb4d8..cba3a6b 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -45,7 +45,7 @@ Context는 이 두 기능만 전달한다. 명령 객체 자체는 화면에 공
+ 
+ | 데이터 | 소유자 | UI 접근 |
+ | --- | --- | --- |
+-| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` | DB live query |
++| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` (서버와 맞추기는 `task-sync.ts`) | DB live query |
+ | 프로젝트 전체·완료 건수 | 사용자별 집계 DB 컬렉션 | DB live query |
+ | 인증 사용자 | router / SSR 요청별 인증 DB 컬렉션 | DB live query |
+ | 액션 대기·오류 | 업무 액션 mutation (`useTaskAction`/`useAuthAction`) | `isPending`·`isError`·`reset` |
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index e48c52a..a1efca9 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -31,7 +31,9 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 
+ | `shared/submit-once.ts` | 생성 폼이 보내는 내용마다 id를 하나씩 기억하는 공용 훅 (`useSubmitOnce`) |
+ | `entities/task/status.ts` | 순수 표시 상수 |
+ | `entities/task/ports.ts` | 인증 구현을 모르는 통신 인터페이스 |
+-| `entities/task/server-cache.ts` | 사용자별 DB·커서 동기화·정리와 아래 모듈의 조립 |
++| `entities/task/server-cache.ts` | 사용자별 DB: 컬렉션과 조회식 열기, SSR로 넘기기, 정리와 아래 모듈의 조립 |
++| `entities/task/task-sync.ts` | 서버와 맞추기: 언제 무엇을 묻고, 그 답과 액션의 답을 어떤 순서로 넣을지 |
++| `entities/task/source-rows.ts` | 서버의 답(델타, 스냅샷)으로 업무와 프로젝트의 어느 행을 넣고 뺄지 |
+ | `entities/task/held-scopes.ts` | 화면이 잡은 범위: 처음 받기, 함께 쓰기, 놓은 뒤 버리기 |
+ | `entities/task/open-collection.ts` | 컬렉션 열기: 처음 읽기가 실패해 멈췄으면 새로 읽음 |
+ | `entities/task/synced-rows.ts` | 서버에서 받은 행과 그 순서를 기억하고 컬렉션에 반영 |
+@@ -58,12 +60,14 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ 
+ ## 이름과 제한된 책임
+ 
+-- `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+-- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+-- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 다시 맞추기가 받는 중인 범위의 답을 기다리면 멈춘 화면이 열린 화면을 붙잡기 때문이다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+-- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `server-cache.ts`가 준다.
++- `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시의 수명과 조립. 화면에서 직접 import하지 않는다.
++- `task-sync.ts` / `createTaskSync`: 서버에 언제 무엇을 묻고 그 답을 어떤 순서로 넣을지 정한다. 커서, 범위, 신호, 만료 뒤 다시 맞추기, 도는 액션과의 겹침을 안다. DB와 조회식은 모른다. `server-cache.ts`가 `taskSource`와 `projectSource`를 컬렉션에 꽂고, 액션을 `whileActing`으로 감싸고, 액션의 답을 `confirm*`으로 넘긴다(T316).
++- `source-rows.ts` / `createSourceRows`: 서버의 답 하나로 업무와 프로젝트의 어느 행을 넣고 뺄지만 정한다. 언제 묻는지도 커서도 모른다. `applyDelta`는 지운 행을 빼고 바뀐 행을 넣는다. 처음 보는 업무는 `acceptsNew`가 받아들일 때만 넣는다. `applySnapshots`는 물은 범위의 답을 넣고, 묻기 전에 `heldIn`으로 고른 행 가운데 답에 없는 것을 뺀다(T316).
++- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지는 `source-rows.ts`와 `task-sync.ts`가, 언제 부를지는 `task-sync.ts`가 정한다.
++- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `task-sync.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 다시 맞추기가 받는 중인 범위의 답을 기다리면 멈춘 화면이 열린 화면을 붙잡기 때문이다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
++- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `task-sync.ts`가 준다.
+ - `sync-cursor.ts` / `createSyncCursor`: 델타를 어느 자리부터 받을지만 정한다. 커서는 원본에 든 답 가운데 가장 이른 자리다(T306). `installed`는 스냅샷을 넣었다고 알리고, 커서가 뒤로 물러났으면 `true`를 준다. 그때는 부르는 쪽이 다시 당긴다. `advance`는 델타 한 쪽을 읽는 일을 감싼다. 끝나면 읽은 데까지 나아가되, 읽는 사이에 넣은 스냅샷보다 앞서지 않고, 더 당길 것이 남았는지 답한다. 읽기가 실패하면 나아가지 않는다.
+-- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
++- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `task-sync.ts`가 정한다.
+ - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+ - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
+diff --git a/docs/task-sharing-architecture.md b/docs/task-sharing-architecture.md
+index 8e40423..f762832 100644
+--- a/docs/task-sharing-architecture.md
++++ b/docs/task-sharing-architecture.md
+@@ -19,7 +19,7 @@
+ | scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncLock` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
+ | scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `platform/db/schema.ts` `TasksTable.sync_seq`·`ProjectsTable.sync_seq` | "몇 번째 변경인지"를 행에 박음 |
+ | 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql/tasks.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
+-| 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
++| 스냅샷 upsert / tombstone remove | `entities/task/source-rows.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
+ 
+ 핵심 성질:
+ - 행당 **최신 스냅샷 하나**만 든다. 과거 상태·과거 seq는 안 남긴다(제자리 덮어쓰기).

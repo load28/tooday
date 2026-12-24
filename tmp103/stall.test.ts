@@ -35,7 +35,7 @@ for (const end of ['성공', '실패']) it(end, async () => {
     if (what === '상세 열기') { r = await quick(w.data.preload({ kind: 'task', id: 'far' })); r += ` 상세 ${[...w.data.taskView({ kind: 'task', id: 'far' }).values()].map((t) => t.title)}`; }
     if (what === '만들기') r = await quick(w.data.commands.createTask({ id: 'n', title: '새것', projectId: null, date: task.date, startAt: '10:00', durationMin: 30 }));
     if (what === '지우기') r = await quick(w.data.commands.deleteTask({ taskId: 't2' }));
-    if (what === '다른 기기의 변경') { w.remote([{ ...task, id: 't2', title: '바뀜', version: 3 }]); r = await quick(vi.waitFor(() => { if (!w.show().includes('바뀜')) throw new Error('아직'); }, { timeout: 28_000, interval: 50 })); }
+    if (what === '다른 기기의 변경') { w.remote([{ ...task, id: 't2', title: '바뀜', version: 3 }]); let t = 0; while (t < 29_000 && !w.show().includes('바뀜')) { await vi.advanceTimersByTimeAsync(10); t += 10; } r = w.show().includes('바뀜') ? `${t}ms에 보임` : '29초 안에 안 보임'; }
     const during = w.show(); const n = w.log.length;
     if (end === '성공') w.release(); else w.fail();
     const s = await save; await vi.advanceTimersByTimeAsync(100);
