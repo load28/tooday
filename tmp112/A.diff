@@ -64,7 +64,7 @@ index d7c9aa5..3206e3d 100644
  
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
 new file mode 100644
-index 0000000..6e92762
+index 0000000..a4a053b
 --- /dev/null
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
 @@ -0,0 +1,55 @@
@@ -113,7 +113,7 @@ index 0000000..6e92762
 +  it.each([
 +    { name: 'Card', ui: <Card interactive>업무</Card> },
 +    { name: 'Row', ui: <Row interactive>업무</Row> },
-+  ])('$name은 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
++  ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
 +    const button = renderButton(ui);
 +    expect(button.style.getPropertyValue('--press-dim')).toBe('0');
 +    await press(button);

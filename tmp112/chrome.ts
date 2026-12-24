@@ -129,6 +129,7 @@ async function connectPage(url: string) {
   await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD_SEEN_TEXTS });
   return {
+    send,
     evaluate,
     async open(address: string) {
       errors = [];

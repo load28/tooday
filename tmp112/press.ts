@@ -14,7 +14,7 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', { source: READY });
 if (mode === 'time') {
   for (const [net, mbps, rtt, cpu] of [['1.6Mbps/150ms', 1.6, 150, 1], ['1.6Mbps/150ms CPU 4배 느림', 1.6, 150, 4], ['제한 없음 CPU 4배 느림', 0, 0, 4]] as const) {
     const got: Record<string, { ready: number[]; b: number[]; s: number[] }> = {};
-    for (let round = 0; round < 3; round++) for (const l of labels) {
+    for (let round = 0; round < 4; round++) for (const l of labels) {
       const p = await serve(l); const g = (got[l] ??= { ready: [], b: [], s: [] });
       for (let i = 0; i < 4; i++) {
         await page.send('Network.clearBrowserCache');
