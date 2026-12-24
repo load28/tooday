@@ -54,7 +54,7 @@ describe('SqlRefreshTokenStore — 사용자 전체 폐기와 회전', () => {
     let rotations: Promise<RefreshToken | null>[] = [];
     let revokeAll: Promise<void> = Promise.resolve();
     await db.transaction().execute(async (holder) => {
-      await holder.selectFrom('users').select('id').where('id', '=', user.id).forUpdate().execute();
+      await holder.selectFrom('refresh_tokens').select('token_hash').where('user_id', '=', user.id).forUpdate().execute();
       rotations = [refreshTokens.rotate(deviceA.token), refreshTokens.rotate(deviceB.token)];
       await waitForLockWaiters(db, 2);
       revokeAll = refreshTokens.revokeAllForUser(user.id);
@@ -89,7 +89,7 @@ describe('SqlRefreshTokenStore — 세션 폐기와 회전', () => {
     let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
     let revoke: Promise<void> = Promise.resolve();
     await db.transaction().execute(async (holder) => {
-      await holder.selectFrom('users').select('id').where('id', '=', user.id).forUpdate().execute();
+      await holder.selectFrom('refresh_tokens').select('token_hash').where('user_id', '=', user.id).forUpdate().execute();
       rotation = refreshTokens.rotate(issued.token);
       await waitForLockWaiters(db, 1);
       revoke = refreshTokens.revoke(issued.token);
@@ -123,7 +123,7 @@ describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
     let rotation: Promise<RefreshToken | null> = Promise.resolve(null);
     let revokeAll: Promise<void> = Promise.resolve();
     await db.transaction().execute(async (holder) => {
-      await holder.selectFrom('users').select('id').where('id', '=', user.id).forUpdate().execute();
+      await holder.selectFrom('refresh_tokens').select('token_hash').where('user_id', '=', user.id).forUpdate().execute();
       rotation = refreshTokens.rotate(issued.token);
       await waitForLockWaiters(db, 1);
       revokeAll = refreshTokens.revokeAll();
