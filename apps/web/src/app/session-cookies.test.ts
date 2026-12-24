@@ -3,35 +3,12 @@ import { createTrpc, RefreshUnavailableError, refreshSession, type TrpcContext }
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
-function tabLocks() {
-  const waiting: Array<() => void> = [];
-  let holder: ((stolen: DOMException) => void) | undefined;
-  return {
-    request<T>(_name: string, options: LockOptions, work: () => Promise<T>): Promise<T> {
-      return new Promise((resolve, reject) => {
-        const hold = () => {
-          holder = reject;
-          work()
-            .then(resolve, reject)
-            .finally(() => {
-              if (holder !== reject) return;
-              holder = undefined;
-              waiting.shift()?.();
-            });
-        };
-        if (holder && !options.steal) return void waiting.push(hold);
-        holder?.(new DOMException('The lock was stolen', 'AbortError'));
-        hold();
-      });
-    },
-  };
-}
-
 const ACCEPTED = { result: { data: { ok: true } } };
 const REJECTED = { error: { message: '거절', code: -32_001, data: { code: 'UNAUTHORIZED', httpStatus: 401 } } };
 
 interface Sent {
   procedure: string;
+  body: unknown;
   signal: AbortSignal;
   answer(status: number): void;
   fail(): void;
@@ -39,11 +16,12 @@ interface Sent {
 
 function holdAnswers() {
   const sent: Sent[] = [];
-  vi.stubGlobal('fetch', (input: string, { signal }: { signal: AbortSignal }) => {
+  vi.stubGlobal('fetch', (input: string, { body, signal }: { body?: unknown; signal: AbortSignal }) => {
     const answered = Promise.withResolvers<Response>();
     signal.addEventListener('abort', () => answered.reject(signal.reason));
     sent.push({
       procedure: new URL(input).pathname.replace('/trpc/', ''),
+      body,
       signal,
       answer: (status) => answered.resolve(Response.json(status < 400 ? ACCEPTED : REJECTED, { status })),
       fail: () => answered.reject(new TypeError('Failed to fetch')),
@@ -94,12 +72,14 @@ beforeEach(() => {
       removeItem: (key: string) => void items.delete(key),
     },
   });
-  vi.stubGlobal('navigator', { locks: tabLocks() });
+  let now = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => ++now);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)', () => {
@@ -132,14 +112,16 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
   it.each([
     ['거절되면', (login: Sent) => login.answer(401)],
     ['답을 받지 못하면', (login: Sent) => login.fail()],
-  ])('로그인이 %s 끊긴 갱신을 다시 보낸다', async (_name, end) => {
+  ])('로그인이 %s 끊긴 갱신을 같은 갱신 키로 다시 보낸다', async (_name, end) => {
     const bff = holdAnswers();
     const refreshed = refreshSession();
-    await bff.arrived('auth.refresh');
+    const refresh = await bff.arrived('auth.refresh');
     const loggedIn = settled(RENEWING['auth.login']());
     end(await bff.arrived('auth.refresh', 'auth.login'));
     await expect(loggedIn).resolves.toBe('failed');
-    (await bff.arrived('auth.refresh', 'auth.login', 'auth.refresh')).answer(200);
+    const again = await bff.arrived('auth.refresh', 'auth.login', 'auth.refresh');
+    expect(again.body).toBe(refresh.body);
+    again.answer(200);
     await expect(refreshed).resolves.toBe(true);
   });
 
@@ -271,6 +253,57 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
       expect(bff.sent).toHaveLength(2);
     },
   );
+
+  it('배포 전에 열린 화면이 쥔 잠금도 빼앗는다', async () => {
+    const held = settled(navigator.locks.request('tooday:refresh', () => new Promise(() => {})));
+    const bff = holdAnswers();
+    const loggedIn = settled(RENEWING['auth.login']());
+    (await bff.arrived('auth.login')).answer(200);
+    await expect(loggedIn).resolves.toBe('ok');
+    await expect(held).resolves.toBe('failed');
+  });
+
+  describe('일이 끝난 뒤, 잠금이 풀리기 전에 빼앗기면', () => {
+    beforeEach(() => {
+      const takenAfterWork = async (_name: string, _options: LockOptions, work: () => Promise<unknown>) => {
+        await Promise.allSettled([work()]);
+        throw new DOMException('The lock was stolen', 'AbortError');
+      };
+      vi.stubGlobal('navigator', { locks: { request: takenAfterWork } });
+    });
+
+    it.each([
+      [200, true],
+      [401, false],
+    ])('갱신은 받은 답(%i)을 그대로 따른다', async (status, renewed) => {
+      const bff = holdAnswers();
+      const refreshed = refreshSession();
+      (await bff.arrived('auth.refresh')).answer(status);
+      await expect(refreshed).resolves.toBe(renewed);
+      await bff.arrived('auth.refresh');
+    });
+
+    it('갱신이 답을 받지 못했으면 그렇게 알린다', async () => {
+      const bff = holdAnswers();
+      const refreshed = refreshSession().catch((error: unknown) => error);
+      (await bff.arrived('auth.refresh')).fail();
+      expect(await refreshed).toBeInstanceOf(RefreshUnavailableError);
+      await bff.arrived('auth.refresh');
+    });
+
+    it.each([
+      [200, 'ok'],
+      [401, 'failed'],
+    ])('로그인은 받은 답(%i)을 그대로 따르고, 그 본문을 끊지 않는다', async (status, end) => {
+      const bff = holdAnswers();
+      const loggedIn = settled(RENEWING['auth.login']());
+      const login = await bff.arrived('auth.login');
+      login.answer(status);
+      await expect(loggedIn).resolves.toBe(end);
+      expect(login.signal.aborted).toBe(false);
+      await bff.arrived('auth.login');
+    });
+  });
 
   const denied = async () => {
     await new Promise((resolve) => setTimeout(resolve));

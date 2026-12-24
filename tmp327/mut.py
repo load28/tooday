@@ -34,7 +34,7 @@ def sub(name,src,old,new):
     assert src.count(old)==1,name; return src.replace(old,new)
 import sys
 q=int(sys.argv[1])
-for name,f,old,new in [('변이 없음',R,W,W)]+M[q::4]:
+for name,f,old,new in [('변이 없음',R,W,W)]+[m for m in M if m[0] in ('첫 물음에만 알림','네이티브만 다시 물음','웹만 다시 물음','다시 묻지 않음')]:
     src=open(f).read()
     try: out=sub(name,src,old,new)
     except AssertionError as e: print('## [mut] 못 찾음:',name,flush=True); continue
