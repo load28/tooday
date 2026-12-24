@@ -7,7 +7,6 @@ import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, TRPC_ENDPOINT } from '@tooday/s
 import { InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
-import { InMemoryTombstonePruner } from '#bff/modules/task/adapters/memory';
 import { pruneTombstonesOnce, TOMBSTONE_RETENTION_MS } from '#bff/modules/task/tombstone-sweeper';
 import { testConfig } from '#bff/platform/config/testing';
 import { silentLogger } from '#bff/platform/testing';
@@ -48,7 +47,7 @@ function gatedHasher() {
 function setup(users = new InMemoryUserStore()) {
   const config = testConfig({ trustedProxyHops: 1 });
   const stores = memoryStores(config, users);
-  return { app: testApp({ config, ...stores }), tasks: stores.tasks, projects: stores.projects };
+  return { app: testApp({ config, ...stores }), tombstonePruner: stores.tombstonePruner };
 }
 
 type TestApp = ReturnType<typeof setup>['app'];
@@ -165,15 +164,14 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
   }
 
   it('정리된 tombstone보다 이른 커서는 412 PRECONDITION_FAILED, 0과 최신 커서는 200', async () => {
-    const { app, tasks, projects, headers, create, changes } = await seed();
+    const { app, tombstonePruner, headers, create, changes } = await seed();
     const doomed = await create('지울 일'); // seq 1
     await create('남을 일'); // seq 2
     const removed = await app.request(path('task.delete'), post({ id: doomed }, '10.0.0.1', headers)); // seq 3
     expect(removed.status).toBe(200);
 
-    // 31일 전에 지운 것으로 옮기고 정리
-    tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS - 24 * 60 * 60 * 1000);
-    const pruned = await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) });
+    const afterRetention = Date.now() + TOMBSTONE_RETENTION_MS + 24 * 60 * 60 * 1000;
+    const pruned = await pruneTombstonesOnce({ pruner: tombstonePruner, now: () => afterRetention });
     expect(pruned).toEqual({ deleted: { tasks: 1, projects: 0 }, finished: true });
 
     for (const cursor of [1, 2]) {
@@ -186,12 +184,12 @@ describe('tombstone 정리와 만료 커서 (T052 C)', () => {
   });
 
   it('30일이 안 된 tombstone은 정리하지 않는다', async () => {
-    const { app, tasks, projects, headers, create, changes } = await seed();
+    const { app, tombstonePruner, headers, create, changes } = await seed();
     const doomed = await create('지울 일');
     await app.request(path('task.delete'), post({ id: doomed }, '10.0.0.1', headers));
-    tasks.backdateDeletion(doomed, Date.now() - TOMBSTONE_RETENTION_MS + 60_000);
+    const withinRetention = Date.now() + TOMBSTONE_RETENTION_MS - 60_000;
 
-    expect(await pruneTombstonesOnce({ pruner: new InMemoryTombstonePruner(tasks, projects) })).toEqual({
+    expect(await pruneTombstonesOnce({ pruner: tombstonePruner, now: () => withinRetention })).toEqual({
       deleted: { tasks: 0, projects: 0 },
       finished: true,
     });
