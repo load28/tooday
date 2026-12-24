@@ -22,6 +22,21 @@ describe('RedisRefreshTokenStore 명령', () => {
     expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
   });
 
+  it('발급은 명령 하나라 중간에 끊겨 일부만 남지 않는다 (T314)', async () => {
+    const commands: Array<[string, string[]]> = [];
+    const fake = {
+      send: async (command: string, args: string[]) => {
+        commands.push([command, args.slice(1, 5)]);
+        return 1;
+      },
+    };
+    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
+    const { token, sessionId } = await store.issue(USER_ID);
+    expect(commands).toEqual([
+      ['EVALSHA', ['3', `refresh:${hashRefreshToken(token)}`, `session:${sessionId}`, `user-sessions:${USER_ID}`]],
+    ]);
+  });
+
   it('폐기는 토큰으로 세션을 찾은 뒤, 세션의 토큰 목록 읽기와 삭제를 스크립트 하나로 보낸다', async () => {
     const commands: string[] = [];
     const fake = {
@@ -70,6 +85,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     reuseGraceMs?: number;
   }) => new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs });
   const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
+  const sessionsOf = async (userId: string) => (await redis.smembers(`user-sessions:${userId}`)).sort();
   const makeStores = async (options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) => ({
     users: null,
     refreshTokens: make(options),
@@ -246,31 +262,153 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await redis.exists(`user-sessions:${USER_ID}`)).toBe(false);
   });
 
-  it('읽기와 제거 사이에 발급된 세션은 인덱스에 남아 다음 logoutAll로 폐기된다', async () => {
-    const a = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
-    let concurrent: Awaited<ReturnType<RedisRefreshTokenStore['issue']>> | undefined;
-    const store = new RedisRefreshTokenStore({
-      redis,
-      idleTtlMs: 60_000,
-      absoluteTtlMs: 120_000,
-      reuseGraceMs: 0,
-      onAfterReadUserSessions: async () => {
-        concurrent = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+  it('모두 폐기하는 도중에 로그인한 세션은 살아 있고 목록에 남아, 다음에 모두 폐기할 때 함께 끝난다', async () => {
+    const store = make(LONG);
+    const olds = [await store.issue(USER_ID), await store.issue(USER_ID)];
+    const during: Awaited<ReturnType<RedisRefreshTokenStore['issue']>>[] = [];
+    const loginBeforeEachRevoke = {
+      smembers: (key: string) => redis.smembers(key),
+      send: async (command: string, args: string[]) => {
+        during.push(await store.issue(USER_ID));
+        return redis.send(command, args);
       },
-    });
+    };
+
+    await new RedisRefreshTokenStore({ redis: loginBeforeEachRevoke as never, ...TTL }).revokeAllForUser(USER_ID);
+
+    for (const { sessionId } of olds) expect(await store.isSessionLive(sessionId)).toBe(false);
+    expect(during.length).toBeGreaterThanOrEqual(2);
+    for (const { sessionId } of during) expect(await store.isSessionLive(sessionId)).toBe(true);
+    expect(await sessionsOf(USER_ID)).toEqual(during.map(({ sessionId }) => sessionId).sort());
 
     await store.revokeAllForUser(USER_ID);
+    for (const { sessionId } of during) expect(await store.isSessionLive(sessionId)).toBe(false);
+    expect(await redis.keys('*')).toEqual([]);
+  });
 
-    expect(await store.isSessionLive(a.sessionId)).toBe(false);
-    if (!concurrent) throw new Error('경합 세션이 발급되지 않았다');
-    expect(await store.isSessionLive(concurrent.sessionId)).toBe(true);
-    const remaining = await redis.smembers(`user-sessions:${USER_ID}`);
-    expect(remaining.includes(concurrent.sessionId)).toBe(true);
+  describe('사용자의 세션 목록에는 끝난 세션이 쌓이지 않는다 (T314)', () => {
+    const OTHER_USER = '00000000-0000-0000-0000-000000000002';
 
-    // 다음 logoutAll(훅 없는 일반 경로)이 인덱스에 남은 세션을 폐기한다 (DEL이었다면 고아가 되어 놓친다)
-    await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).revokeAllForUser(USER_ID);
-    expect(await store.isSessionLive(concurrent.sessionId)).toBe(false);
-    expect(await store.rotate(concurrent.token)).toBeNull();
+    async function expireOnRotate(store: RedisRefreshTokenStore, token: string) {
+      const key = `refresh:${hashRefreshToken(token)}`;
+      const record = JSON.parse((await redis.get(key)) ?? '');
+      await redis.set(key, JSON.stringify({ ...record, absoluteExpiresAt: Date.now() - 1 }), 'KEEPTTL');
+      await store.rotate(token);
+    }
+
+    it.each([
+      { name: '로그아웃', end: (store: RedisRefreshTokenStore, token: string) => store.revoke(token) },
+      {
+        name: '재사용 탐지',
+        end: async (store: RedisRefreshTokenStore, token: string) => {
+          await store.rotate(token);
+          await store.rotate(token);
+        },
+      },
+      { name: '갱신할 때 드러난 절대 만료', end: expireOnRotate },
+    ])('끝난 때 바로 빠지고 다른 세션은 남는다: $name', async ({ end }) => {
+      const store = make(LONG);
+      const kept = await store.issue(USER_ID);
+      const others = await store.issue(OTHER_USER);
+      const ended = await store.issue(USER_ID);
+
+      await end(store, ended.token);
+
+      expect(await store.isSessionLive(ended.sessionId)).toBe(false);
+      expect(await sessionsOf(USER_ID)).toEqual([kept.sessionId]);
+      expect(await sessionsOf(OTHER_USER)).toEqual([others.sessionId]);
+      expect(await store.isSessionLive(kept.sessionId)).toBe(true);
+    });
+
+    it('시간이 지나 저절로 사라진 세션은 다음 로그인 때 빠진다', async () => {
+      const kept = await make(LONG).issue(USER_ID);
+      const brief = make({ idleTtlMs: 30, absoluteTtlMs: 30 });
+      await brief.issue(USER_ID);
+      await brief.issue(USER_ID);
+      await Bun.sleep(60);
+
+      const latest = await make(LONG).issue(USER_ID);
+
+      expect(await sessionsOf(USER_ID)).toEqual([kept.sessionId, latest.sessionId].sort());
+    });
+
+    it('로그인 한 번이 확인하는 세션은 100개까지라 목록이 길어도 비용이 늘지 않고, 쌓인 목록은 로그인마다 줄어 없어진다', async () => {
+      const ended = Array.from({ length: 250 }, () => crypto.randomUUID());
+      await redis.sadd(`user-sessions:${USER_ID}`, ...ended);
+      const store = make(LONG);
+
+      const logins = [await store.issue(USER_ID)];
+      expect(await redis.scard(`user-sessions:${USER_ID}`)).toBe(151);
+
+      logins.push(await store.issue(USER_ID), await store.issue(USER_ID));
+      expect(await sessionsOf(USER_ID)).toEqual(logins.map(({ sessionId }) => sessionId).sort());
+    });
+
+    it('살아 있는 세션이 100개를 넘어도 그 사이에 섞인 끝난 세션은 로그인을 거듭하면 모두 빠진다', async () => {
+      const store = make(LONG);
+      const live = await Promise.all(Array.from({ length: 150 }, () => store.issue(USER_ID)));
+      const ended = Array.from({ length: 50 }, () => crypto.randomUUID());
+      await redis.sadd(`user-sessions:${USER_ID}`, ...ended);
+
+      for (let login = 0; login < 40; login += 1) live.push(await store.issue(USER_ID));
+
+      expect(await sessionsOf(USER_ID)).toEqual(live.map(({ sessionId }) => sessionId).sort());
+    });
+
+    it('모두 폐기하면 이미 사라진 세션도 목록에서 빠져 남는 키가 없다', async () => {
+      const store = make(LONG);
+      await store.issue(USER_ID);
+      await redis.sadd(`user-sessions:${USER_ID}`, crypto.randomUUID(), crypto.randomUUID());
+
+      await store.revokeAllForUser(USER_ID);
+
+      expect(await redis.keys('*')).toEqual([]);
+    });
+  });
+
+  it('발급의 답을 잃어 클라이언트가 모르는 세션도 목록에 있어, 모두 폐기할 때 함께 끝난다 (T314)', async () => {
+    const answerLost = {
+      send: async (command: string, args: string[]) => {
+        await redis.send(command, args);
+        throw new Error('answer lost');
+      },
+    };
+    const cutOff = new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL });
+    await expect(cutOff.issue(USER_ID)).rejects.toThrow('answer lost');
+    const [unknown = ''] = await sessionsOf(USER_ID);
+    expect(await make(LONG).isSessionLive(unknown)).toBe(true);
+
+    await make(LONG).revokeAllForUser(USER_ID);
+    expect(await redis.keys('*')).toEqual([]);
+  });
+
+  it('목록에 없던 살아 있는 세션은 갱신하면 목록에 들어온다', async () => {
+    const store = make(LONG);
+    const issued = await store.issue(USER_ID);
+    await redis.del(`user-sessions:${USER_ID}`);
+    await store.rotate(issued.token);
+    expect(await sessionsOf(USER_ID)).toEqual([issued.sessionId]);
+  });
+
+  it('발급과 갱신이 쓰는 키에는 모두 만료가 있고, 목록의 만료는 가장 긴 세션보다 짧아지지 않는다 (T314)', async () => {
+    const issued = await make(LONG).issue(USER_ID);
+    await make(LONG).rotate(issued.token);
+    const brief = await make({ idleTtlMs: 5_000, absoluteTtlMs: 2_000 }).issue(USER_ID);
+
+    const keys = await redis.keys('*');
+    expect(keys).toHaveLength(6);
+    for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
+    expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
+    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
+  });
+
+  it('짧은 세션 뒤에 긴 세션이 생기면 목록의 만료도 긴 쪽으로 늘어난다 (T314)', async () => {
+    await make({ idleTtlMs: 5_000, absoluteTtlMs: 5_000 }).issue(USER_ID);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeLessThanOrEqual(5_000);
+
+    await make(LONG).issue(USER_ID);
+    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
   });
 
   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
