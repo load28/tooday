@@ -135,31 +135,31 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     },
   );
 
-  const COOKIE_MAX_MS = 34_560_000_000;
-  const TIMER_MAX_MS = 2_147_483_647;
-  const UPPER_BOUNDS: Record<string, number> = {
-    BFF_PORT: 65_535,
-    BFF_BODY_LIMIT_BYTES: 134_217_728,
-    BFF_IDLE_TIMEOUT_SECONDS: 255,
-    BFF_SESSION_CUTOFF_CACHE_TTL_MS: 30_000,
-    BFF_ACCESS_TTL_MS: COOKIE_MAX_MS,
-    BFF_REFRESH_ABSOLUTE_TTL_MS: COOKIE_MAX_MS,
-    BFF_PG_STATEMENT_TIMEOUT_MS: TIMER_MAX_MS,
-    BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: TIMER_MAX_MS,
-    BFF_PG_IDLE_IN_TX_TIMEOUT_MS: TIMER_MAX_MS,
-    BFF_PG_CONNECT_TIMEOUT_MS: TIMER_MAX_MS,
-    BFF_PG_IDLE_TIMEOUT_MS: TIMER_MAX_MS,
-    BFF_PG_MAX_LIFETIME_SECONDS: 2_147_483,
+  const COOKIE = { max: 34_560_000_000, because: '쿠키' };
+  const TIMER = { max: 2_147_483_647, because: '타이머' };
+  const NO_LIMIT_OF_ITS_OWN = { max: Number.MAX_SAFE_INTEGER, because: '정확히 셀 수 있는' };
+  const UPPER_BOUNDS: Record<string, { max: number; because: string }> = {
+    BFF_PORT: { max: 65_535, because: '포트' },
+    BFF_BODY_LIMIT_BYTES: { max: 134_217_728, because: '요청 본문' },
+    BFF_IDLE_TIMEOUT_SECONDS: { max: 255, because: 'Bun 제약' },
+    BFF_SESSION_CUTOFF_CACHE_TTL_MS: { max: 30_000, because: '옛 토큰' },
+    BFF_ACCESS_TTL_MS: COOKIE,
+    BFF_REFRESH_ABSOLUTE_TTL_MS: COOKIE,
+    BFF_PG_STATEMENT_TIMEOUT_MS: TIMER,
+    BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: TIMER,
+    BFF_PG_IDLE_IN_TX_TIMEOUT_MS: TIMER,
+    BFF_PG_CONNECT_TIMEOUT_MS: TIMER,
+    BFF_PG_IDLE_TIMEOUT_MS: TIMER,
+    BFF_PG_MAX_LIFETIME_SECONDS: { max: 2_147_483, because: '타이머' },
   };
 
-  it.each([...ZERO_ALLOWED, ...AT_LEAST_ONE].map((name) => [name, UPPER_BOUNDS[name] ?? Number.MAX_SAFE_INTEGER] as const))(
-    '%s는 %d까지만 받는다 (T323)',
-    (name, max) => {
-      const rejected = `${name}는 ${max} 이하여야 한다 (`;
-      expect(errorOf({ [name]: String(max + 1) })).toContain(rejected);
-      expect(errorOf({ [name]: String(max) }) ?? '').not.toContain(rejected);
-    },
-  );
+  it.each([...ZERO_ALLOWED, ...AT_LEAST_ONE])('%s는 상한까지만 받고, 넘으면 제 까닭을 말한다 (T323)', (name) => {
+    const { max, because } = UPPER_BOUNDS[name] ?? NO_LIMIT_OF_ITS_OWN;
+    const [rejected, reason] = errorOf({ [name]: String(max + 1) })?.split(' (') ?? [];
+    expect(rejected).toBe(`ConfigError: ${name}는 ${max} 이하여야 한다`);
+    expect(reason).toContain(because);
+    expect(errorOf({ [name]: String(max) }) ?? '').not.toContain('이하여야 한다');
+  });
 
   it('비어 있으면 저마다의 기본값이다', () => {
     expect(loadConfig({})).toMatchObject({
