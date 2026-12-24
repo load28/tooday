@@ -247,8 +247,8 @@ Web Locks와 `localStorage`를 모두 쓸 수 있는 브라우저는 탭이 차�
 갱신이 429, 5xx, 5초를 넘긴 409, 연결 실패, 30초 상한으로 끝나면 세션이 살아 있는지 알 수 없다. 웹은 처음의 401 대신 갱신의 오류를 알려,
 로그인하지 않은 것으로 보지 않는다(T293). 401과 403으로 거절된 갱신만 세션을 잃은 것이다(T065).
 
-클라이언트 인터셉터(`apps/web/src/app/trpc.ts`)는 동시 401이 refresh를 한 번만 내보내도록
-single-flight로 묶고, `auth.refresh/login/signup` 경로는 제외(재귀·오작동 방지)한다. SSR은
+동시 401이 refresh를 한 번만 내보내도록 `apps/web/src/app/refresh-session.ts`가 single-flight로 묶는다.
+클라이언트 인터셉터(`apps/web/src/app/trpc.ts`)는 401에 그것을 부르고, `auth.refresh/login/signup` 경로는 제외(재귀·오작동 방지)한다. SSR은
 쿠키를 브라우저로 되돌릴 수 없어 refresh하지 않는다. 그 요청은 아래처럼 브라우저가 이어서 확인하고 갱신한다.
 
 ### 새로 연 화면의 확인 — 서버는 "없음"을 단정하지 않는다 (T292)

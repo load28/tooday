@@ -1,12 +1,10 @@
 import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { refreshSession } from '@/app/refresh-session';
 import { subscribeTaskEvents } from '@/app/task-events';
-import { refreshSession } from '@/app/trpc';
 
-vi.mock('@/app/trpc', () => ({
-  accountUrl: (path: string, userId: string) => `${path}?account=${userId}`,
-  refreshSession: vi.fn(async () => true),
-}));
+vi.mock('@/app/bff-fetch', () => ({ accountUrl: (path: string, userId: string) => `${path}?account=${userId}` }));
+vi.mock('@/app/refresh-session', () => ({ refreshSession: vi.fn(async () => true) }));
 
 class FakeEventSource {
   static readonly CONNECTING = 0;

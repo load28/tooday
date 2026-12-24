@@ -363,3 +363,4 @@
 | T340 | [웹 테스트의 다시 시도하는 지연을 한 곳에서 정한다](T340-fixed-random-in-web-tests.md) | 중간 | ✅ 완료 |
 | T341 | [계정 삭제와 겹치는 쓰기는 사용자 행부터 잠근다](T341-lock-user-row-first.md) | 중간 | ✅ 완료 |
 | T342 | [마이그레이션은 앱의 요청에 먼저 물러나고, 실행기가 다시 한다](T342-migrations-give-way.md) | 중간 | ✅ 완료 |
+| T344 | [웹이 BFF와 통신하는 파일을 맡은 일대로 나눈다](T344-split-web-bff-transport.md) | 중간 | ✅ 완료 |
