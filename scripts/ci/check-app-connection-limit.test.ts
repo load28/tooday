@@ -35,21 +35,21 @@ const run = (...resources: unknown[]) => {
 
 describe('앱 계정의 연결 한도', () => {
   test.each([
-    ['지금 값', [10, 1, '10'], 110],
-    ['한도와 같은 값', [14, 1, '10'], 150],
+    ['지금 값', [10, 1, '10'], 121],
+    ['한도와 같은 값', [14, 1, '9'], 150],
   ] as const)('%s이면 통과한다', (_label, [replicas, surge, pool], needed) => {
     expect(run(deployment(surge), autoscaler(replicas), config(pool), web)).toEqual({
       exitCode: 0,
       stdout:
-        `FILE: (maxReplicas ${replicas} + maxSurge ${surge}) × BFF_PG_POOL_SIZE ${pool} = ${needed}, ` +
+        `FILE: (maxReplicas ${replicas} + maxSurge ${surge}) × (BFF_PG_POOL_SIZE ${pool} + 준비 점검 1) = ${needed}, ` +
         '앱 계정의 연결 한도 150 안이다',
     });
   });
 
   test.each([
-    ['Pod 최대 수', [15, 1, '10'], 160],
-    ['한꺼번에 더 뜨는 Pod', [10, 6, '10'], 160],
-    ['풀 크기', [10, 1, '14'], 154],
+    ['Pod 최대 수', [13, 1, '10'], 154],
+    ['한꺼번에 더 뜨는 Pod', [10, 4, '10'], 154],
+    ['풀 크기', [10, 1, '13'], 154],
   ] as const)('%s를 올려 한도를 넘기면 실패한다', (_label, [replicas, surge, pool], needed) => {
     const { exitCode, stdout } = run(deployment(surge), autoscaler(replicas), config(pool));
     expect(exitCode).toBe(1);
