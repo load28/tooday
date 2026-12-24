@@ -275,7 +275,7 @@ index b26f67d..1fb11f2 100644
    return {
      async sign({ userId, sessionId }: AccessTokenClaims): Promise<string> {
 diff --git a/apps/bff/src/modules/auth/refresh-token-store.test.ts b/apps/bff/src/modules/auth/refresh-token-store.test.ts
-index da2bd8b..7434cc8 100644
+index da2bd8b..18de13a 100644
 --- a/apps/bff/src/modules/auth/refresh-token-store.test.ts
 +++ b/apps/bff/src/modules/auth/refresh-token-store.test.ts
 @@ -1,17 +1,18 @@
@@ -301,7 +301,7 @@ index da2bd8b..7434cc8 100644
      redis.close();
      expect(bundle.backend).toBe('redis');
      expect(bundle.expiredTokenCleanerOn).toBeNull();
-@@ -19,16 +20,37 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
+@@ -19,16 +20,34 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
    });
  
    it('Redis 클라이언트가 없으면 SQL 백엔드 + 스윕 필요', async () => {
@@ -312,24 +312,21 @@ index da2bd8b..7434cc8 100644
      expect(bundle.store).toBeInstanceOf(SqlRefreshTokenStore);
    });
  
-+  it.each([{ backend: 'sql', open: async () => null }, ...(redisTestUrl ? [{ backend: 'redis', open: testRedis }] : [])])(
-+    '설정의 세 시간을 저장소의 제자리에 넘긴다: $backend (T355)',
-+    async ({ backend, open }) => {
-+      const db = await testDatabase();
-+      const { id } = await new SqlUserStore(db).create({ email: 'a@tooday.app', password: 'pw', name: 'A', requestId: null });
-+      const { store, backend: chosen } = createRefreshTokenStore(
-+        { ...config, refreshReuseGraceMs: 0 },
-+        { redis: await open(), db },
-+      );
-+      expect(chosen).toBe(backend);
++  it.each<{ backend: RefreshTokenBackend; open: () => Promise<RedisClient | null> }>([
++    { backend: 'sql', open: async () => null },
++    ...(redisTestUrl ? [{ backend: 'redis' as const, open: testRedis }] : []),
++  ])('설정의 세 시간을 저장소의 제자리에 넘긴다: $backend (T355)', async ({ backend, open }) => {
++    const db = await testDatabase();
++    const { id } = await new SqlUserStore(db).create({ email: 'a@tooday.app', password: 'pw', name: 'A', requestId: null });
++    const { store, backend: chosen } = createRefreshTokenStore({ ...config, refreshReuseGraceMs: 0 }, { redis: await open(), db });
++    expect(chosen).toBe(backend);
 +
-+      const issued = await store.issue(id);
-+      expect(issued.expiresAt - issued.sessionCreatedAt).toBe(config.refreshIdleTtlMs);
-+      expect(issued.absoluteExpiresAt - issued.sessionCreatedAt).toBe(config.refreshAbsoluteTtlMs);
-+      await store.rotate(issued.token);
-+      expect(await store.rotate(issued.token)).toBeNull();
-+    },
-+  );
++    const issued = await store.issue(id);
++    expect(issued.expiresAt - issued.sessionCreatedAt).toBe(config.refreshIdleTtlMs);
++    expect(issued.absoluteExpiresAt - issued.sessionCreatedAt).toBe(config.refreshAbsoluteTtlMs);
++    await store.rotate(issued.token);
++    expect(await store.rotate(issued.token)).toBeNull();
++  });
 +
    it('동시 갱신 유예를 빠뜨리면 타입 오류다', async () => {
 -    const { db, idleTtlMs, absoluteTtlMs } = await base();
