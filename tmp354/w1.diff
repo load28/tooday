@@ -86,10 +86,33 @@ index 0000000..8f326f5
 +  }
 +}
 diff --git a/apps/web/src/app/session-lost.test.ts b/apps/web/src/app/session-lost.test.ts
-index 56ff7e5..6c2960d 100644
+index 56ff7e5..72a17d1 100644
 --- a/apps/web/src/app/session-lost.test.ts
 +++ b/apps/web/src/app/session-lost.test.ts
-@@ -203,3 +203,36 @@ describe.each([
+@@ -2,12 +2,14 @@
+ import { createMemoryHistory } from '@tanstack/react-router';
+ import { TRPC_ENDPOINT, type User } from '@tooday/shared';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
++import { importOrReload } from '@/app/import-or-reload';
+ import { reopenPage } from '@/app/reopen-page';
+ import type { AuthServerCache } from '@/entities/auth/server-cache';
+ import { getRouter } from '@/router';
+ 
+ vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+ vi.mock('@/app/reopen-page', () => ({ reopenPage: vi.fn() }));
++vi.mock('@/app/import-or-reload', { spy: true });
+ 
+ const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
+ const OTHER_USER: User = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'two@example.com', name: '둘' };
+@@ -49,6 +51,7 @@ afterEach(async () => {
+   vi.useRealTimers();
+   vi.unstubAllGlobals();
+   vi.mocked(reopenPage).mockClear();
++  vi.mocked(importOrReload).mockClear();
+ });
+ 
+ function openBrowser(state: Session['state']) {
+@@ -203,3 +206,40 @@ describe.each([
      await answerAndExpectLogin();
    });
  });
@@ -109,22 +132,26 @@ index 56ff7e5..6c2960d 100644
 +  expect(arrived()).toBe('/today');
 +});
 +
-+it('화면의 코드를 기다리는 사이 로그인 화면으로 나갔으면 업무 캐시를 만들지 않는다 (T354)', async () => {
-+  const { router, arrived } = openBrowser('alive');
-+  const { context } = router.options;
++it('화면의 코드를 기다리는 사이 로그인 화면으로 나갔으면 기다림이 취소되고 업무 캐시를 만들지 않는다 (T354)', async () => {
 +  const code = Promise.withResolvers<void>();
-+  const loadSignedInCode = () => code.promise.then(() => context.loadSignedInCode());
-+  router.update({ ...router.options, context: { ...context, loadSignedInCode }, history: createMemoryHistory() });
-+  void router.navigate({ to: '/projects' });
-+  await vi.waitFor(() => expect(context.auth.hasUser()).toBe(true));
++  const load = vi.mocked(importOrReload).mockImplementationOnce(async (importCode) => {
++    await code.promise;
++    return importCode();
++  });
++  const { router, open, arrived } = openBrowser('alive');
++  const { auth, taskCacheSession, endSession } = router.options.context;
++  void open('/projects');
++  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
 +
-+  await context.endSession();
++  await endSession();
 +  await router.navigate({ to: '/login' });
++  expect(load.mock.lastCall?.[1]?.aborted).toBe(true);
 +  code.resolve();
-+  await context.loadSignedInCode();
-+  await context.auth.sessionView().preload();
++  await load.mock.results[0]?.value;
++  await auth.sessionView().preload();
++  await new Promise((resolve) => setTimeout(resolve));
 +  expect(arrived()).toBe('/login');
-+  expect(context.taskCacheSession.userId).toBeUndefined();
++  expect(taskCacheSession.userId).toBeUndefined();
 +});
 diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
 index 9c1d2f1..4311dbf 100644
@@ -170,7 +197,7 @@ index 9c1d2f1..4311dbf 100644
    cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
    render(<RouterProvider router={router} />, { container: document });
 diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
-index f0e4aac..350bcb5 100644
+index f0e4aac..39de899 100644
 --- a/apps/web/src/entities/auth/server-cache.test.ts
 +++ b/apps/web/src/entities/auth/server-cache.test.ts
 @@ -1,6 +1,7 @@
@@ -197,7 +224,22 @@ index f0e4aac..350bcb5 100644
      expect([...client.data.sessionView().values()][0]?.user).toEqual(user);
      expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
    });
-@@ -257,6 +260,7 @@ describe('이 탭이 아는 계정 (T297)', () => {
+@@ -94,6 +97,14 @@ describe('인증 DB와 업무 액션', () => {
+     expect(await client.data.resolveUser()).toEqual(user);
+     expect(client.transport.getCurrentUser).toHaveBeenCalledTimes(1);
+   });
++  it('인증 환경을 버리면 연 뷰도 정리한다', async () => {
++    const { data } = setup({ getCurrentUser: async () => ({ user }) });
++    await data.resolveUser();
++    const view = data.sessionView();
++    await view.preload();
++    await data.dispose();
++    expect(view.status).toBe('cleaned-up');
++  });
+   it('네트워크 실패를 익명 사용자로 오인하지 않고 호출자에게 전달한다', async () => {
+     const { data } = setup({
+       getCurrentUser: async () => {
+@@ -257,6 +268,7 @@ describe('이 탭이 아는 계정 (T297)', () => {
      try {
        const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
        await data.commands.login(credentials);
@@ -531,7 +573,7 @@ index d9ae3e1..131d08d 100644
  
  export function createTaskServerCache(
 diff --git a/apps/web/src/entities/task/server-summaries.test.tsx b/apps/web/src/entities/task/server-summaries.test.tsx
-index 9bfe6c0..11a7760 100644
+index 9bfe6c0..f850789 100644
 --- a/apps/web/src/entities/task/server-summaries.test.tsx
 +++ b/apps/web/src/entities/task/server-summaries.test.tsx
 @@ -6,9 +6,10 @@ import { hydrateRoot } from 'react-dom/client';
@@ -546,7 +588,18 @@ index 9bfe6c0..11a7760 100644
  
  const MINUTE = 60_000;
  const summary = { ...project, totalCount: 1, doneCount: 0 };
-@@ -211,6 +212,7 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
+@@ -208,9 +209,18 @@ describe('서버가 그려 보낸 프로젝트 집계 (T301)', () => {
+     expect(readSummaries).toHaveBeenCalledTimes(1);
+   });
+ 
++  it('세션이 이어받은 데이터를 그대로 다시 넘긴다', () => {
++    const session = createTaskCacheSession(() => createOnlineOnlyTransport().transport, false);
++    session.provideCache(createTaskServerCache);
++    closers.push(session.clear);
++    session.hydrate(initial);
++    expect(session.dehydrate()).toEqual(initial);
++  });
++
    it('다른 계정의 화면에는 앞 계정이 받은 집계를 쓰지 않는다', async () => {
      const { transport } = createOnlineOnlyTransport();
      const session = createTaskCacheSession(() => transport, false);
@@ -773,16 +826,21 @@ index 577a417..a1c0d5e 100644
      const segment = (user ? '/today' : '/login') satisfies FileRouteTypes['to'];
      throw redirect({ to: segment });
 diff --git a/scripts/chrome.ts b/scripts/chrome.ts
-index a8e4c00..c5a2208 100644
+index a8e4c00..b74c024 100644
 --- a/scripts/chrome.ts
 +++ b/scripts/chrome.ts
-@@ -142,6 +142,10 @@ async function connectPage(url: string) {
+@@ -142,6 +142,15 @@ async function connectPage(url: string) {
        return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
      },
      back: () => evaluate('{ setTimeout(() => history.back()); }'),
-+    async block(paths: readonly string[]) {
++    async whileBlocked(paths: readonly string[], run: () => Promise<void>) {
 +      await send('Network.enable');
 +      await send('Network.setBlockedURLs', { urls: paths.map((path) => `*${path}`) });
++      try {
++        await run();
++      } finally {
++        await send('Network.setBlockedURLs', { urls: [] });
++      }
 +    },
      deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
      async cookieNames(address: string) {
@@ -806,7 +864,7 @@ index 9a80b0e..46cce82 100644
      allowed: [
        [`${WEB}/features/today`, `${WEB}/entities/task/context`],
 diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
-index f466b17..40f8486 100644
+index f466b17..da8bb78 100644
 --- a/scripts/signed-in-screens.test.ts
 +++ b/scripts/signed-in-screens.test.ts
 @@ -94,6 +94,14 @@ describe.each([
@@ -842,23 +900,22 @@ index f466b17..40f8486 100644
    test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
      await openAndRead('/login', '가입하기');
      const html = String(await page.evaluate("fetch('/login').then((answer) => answer.text())"));
-@@ -263,6 +282,22 @@ describe.each([
+@@ -263,6 +282,21 @@ describe.each([
        expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
      }, 60_000);
  
 +    test('업무 데이터의 코드를 받지 못하면 로그인 화면은 쓰던 글을 두고, 로그인한 뒤에 문서를 새로 연다 (T354)', async () => {
 +      expect(await callApi('auth.logout', {})).toBe(200);
 +      await openAndRead('/login', '가입하기');
-+      await page.block(await databaseFilesIn('/today'));
-+      await openAndRead('/login', '가입하기');
-+      const openedAt = await page.evaluate('performance.timeOrigin');
-+      await page.type('email', account.email);
-+      await page.type('password', account.password);
-+      expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
-+
-+      await page.press('로그인');
-+      await waitFor(async () => expect(await page.evaluate('performance.timeOrigin')).not.toBe(openedAt));
-+      await page.block([]);
++      await page.whileBlocked(await databaseFilesIn('/today'), async () => {
++        await openAndRead('/login', '가입하기');
++        const openedAt = await page.evaluate('performance.timeOrigin');
++        await page.type('email', account.email);
++        await page.type('password', account.password);
++        expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
++        await page.press('로그인');
++        await waitFor(async () => expect(await page.evaluate('performance.timeOrigin')).not.toBe(openedAt));
++      });
 +      expect(await openAndRead('/today', '인사이트')).toMatchObject({ errors: [] });
 +    }, 60_000);
 +
