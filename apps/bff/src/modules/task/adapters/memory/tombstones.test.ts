@@ -59,3 +59,14 @@ it('먼저 지운 tombstone부터 limit개만 정리한다', async () => {
   expect(await pruner.pruneTombstones({ deletedBefore: DELETED_BEFORE, limit: 2 })).toEqual({ tasks: 2, projects: 0 });
   expect([...db.tables.tasks.keys()]).toEqual([newest.id]);
 });
+
+it('기준 시각보다 먼저 지운 tombstone만 정리하고, 기준 시각에 지운 것은 남긴다', async () => {
+  const { db, tasks, pruner } = setup();
+  const before = await tasks.create(TASK);
+  const atCutoff = await tasks.create(TASK);
+  const cutoff = DELETED_BEFORE.getTime();
+  for (const row of db.tables.tasks.values()) row.deletedAt = row.id === before.id ? cutoff - 1 : cutoff;
+
+  expect(await pruner.pruneTombstones({ deletedBefore: DELETED_BEFORE, limit: 10 })).toEqual({ tasks: 1, projects: 0 });
+  expect([...db.tables.tasks.keys()]).toEqual([atCutoff.id]);
+});
