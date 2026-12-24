@@ -1,5 +1,5 @@
 import { RedisClient } from 'bun';
-import type { BffConfig } from '#bff/platform/config';
+import type { RedisConfig } from '#bff/platform/config/redis';
 import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
 import { errorMessage, type Logger } from '#bff/platform/logging';
 import { createRedisClient, UNLIMITED_REDIS_RETRIES } from '#bff/platform/redis/client';
@@ -170,7 +170,7 @@ export interface SyncBrokerBundle {
  * 없으면 인메모리(단일 인스턴스). Redis일 때 발행은 공용 연결, 구독은 전용 연결 1개를 쓴다.
  */
 export async function createSyncBroker(
-  { redisUrl }: Pick<BffConfig, 'redisUrl'>,
+  { redisUrl }: Pick<RedisConfig, 'redisUrl'>,
   { logger }: { logger: Pick<Logger, 'warn' | 'info'> },
 ): Promise<SyncBrokerBundle> {
   if (!redisUrl) return { broker: new InMemorySyncBroker({ logger }), backend: 'memory', close: async () => {} };

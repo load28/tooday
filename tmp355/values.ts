@@ -16,13 +16,13 @@ const cases: Record<string, Record<string, string>> = {
   'dev-memory': {}, 'dev-redis': { REDIS_URL: REDIS }, 'changed-memory': CHANGED, 'changed-redis': { ...CHANGED, REDIS_URL: REDIS },
   'prod-redis': { ...PROD, REDIS_URL: REDIS }, 'prod-previous': { ...PROD, REDIS_URL: REDIS, BFF_JWT_SECRET_PREVIOUS: filler('f') },
 };
-const dir = `${import.meta.dir}/../apps/bff`;
+const dir = import.meta.dir;
 const DEV = /const DEV_JWT_\w+ = '([^']+)'/.exec(await Bun.file(`${dir}/src/platform/config/secrets.ts`).text())?.[1] ?? '';
 const claims = (token: string) => JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString());
 const drop = /"(timestamp|time|instance|requestId|userId|port|durationMs|pid)":("[^"]*"|\d+),?/g;
 for (const [name, extra] of Object.entries(cases)) {
   const env = { PATH: process.env.PATH ?? '', NODE_ENV: 'test', BFF_LOG_FORMAT: 'json', BFF_PORT: '0', DATABASE_URL: PG, BFF_MIGRATE_ON_BOOT: 'false', ...extra };
-  const child = Bun.spawn(['bun', '--no-env-file', '--preload', `${import.meta.dir}/preload.ts`, 'src/index.ts'], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn(['bun', '--no-env-file', '--preload', `${dir}/../../tmp355/preload.ts`, 'src/index.ts'], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
   let out = '';
   const read = async (s: ReadableStream<Uint8Array>) => { for await (const c of s.pipeThrough(new TextDecoderStream())) out += c; };
   const done = Promise.all([read(child.stdout), read(child.stderr)]);

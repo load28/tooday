@@ -32,10 +32,13 @@ function redisAnswering(reply: string, { dropsFirst = 0 } = {}) {
 
 async function check(redisUrl: string | null, timeoutMs = 5_000) {
   const warnings: unknown[] = [];
-  const outcome = await assertRedisCredentials({ redisUrl }, {
-    logger: { warn: (event, fields) => void warnings.push([event, fields?.message]) },
-    timeoutMs,
-  }).then(
+  const outcome = await assertRedisCredentials(
+    { redisUrl },
+    {
+      logger: { warn: (event, fields) => void warnings.push([event, fields?.message]) },
+      timeoutMs,
+    },
+  ).then(
     () => 'passed',
     (error: Error) => error.message,
   );

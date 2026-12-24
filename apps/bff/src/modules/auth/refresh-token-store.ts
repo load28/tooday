@@ -3,7 +3,7 @@ import type { Kysely } from 'kysely';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
 import type { ExpiredTokenCleaner, RefreshTokenStore } from '#bff/modules/auth/ports';
-import type { BffConfig } from '#bff/platform/config';
+import type { SessionConfig } from '#bff/platform/config/session';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
 export type RefreshTokenBackend = 'redis' | 'sql';
@@ -30,7 +30,7 @@ export interface CreateRefreshTokenStoreDeps {
  * 포트 어댑터 옆 한 곳에 모으고, 백엔드별 만료 청소 필요 여부까지 함께 확정해 돌려준다.
  */
 export function createRefreshTokenStore(
-  config: Pick<BffConfig, 'refreshIdleTtlMs' | 'refreshAbsoluteTtlMs' | 'refreshReuseGraceMs'>,
+  config: Pick<SessionConfig, 'refreshIdleTtlMs' | 'refreshAbsoluteTtlMs' | 'refreshReuseGraceMs'>,
   { redis, db }: CreateRefreshTokenStoreDeps,
 ): RefreshTokenStoreBundle {
   const lifetimes = {

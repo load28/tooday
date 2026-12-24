@@ -1,5 +1,5 @@
 import { RedisClient } from 'bun';
-import type { BffConfig } from '#bff/platform/config';
+import type { RedisConfig } from '#bff/platform/config/redis';
 import type { Logger } from '#bff/platform/logging';
 import { startHeartbeat } from '#bff/platform/redis/heartbeat';
 import { withTimeout } from '#bff/platform/timeout';
@@ -39,7 +39,7 @@ export interface RedisConnections {
 }
 
 export function createRedisConnections(
-  { redisUrl }: Pick<BffConfig, 'redisUrl'>,
+  { redisUrl }: Pick<RedisConfig, 'redisUrl'>,
   { logger }: { logger: Pick<Logger, 'warn' | 'info'> },
 ): RedisConnections {
   const opened: RedisClient[] = [];

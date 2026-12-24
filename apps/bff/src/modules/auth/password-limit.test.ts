@@ -39,7 +39,10 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
   it('포화 시 재확인(verifyPasswordById)·교체(replacePassword)·로그인 검증 모두 SERVER_BUSY, 풀리면 정상', async () => {
     const held = holdable();
     const { lines, logger } = recordingLogger();
-    const hasher = createBoundedPasswordHasher({ passwordHash: { concurrency: 1, queueLimit: 1 } }, { inner: held.hasher, logger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 1 } },
+      { inner: held.hasher, logger },
+    );
     const users = new InMemoryUserStore(hasher);
     const user = await users.create({
       email: 'limit@tooday.app',
@@ -70,7 +73,10 @@ describe('createBoundedPasswordHasher — 저장소 경로 (T052 C)', () => {
 
   it('해시를 기다리다 클라이언트가 끊은 가입도 끝까지 처리한다 (T302)', async () => {
     const held = holdable();
-    const hasher = createBoundedPasswordHasher({ passwordHash: { concurrency: 1, queueLimit: 1 } }, { inner: held.hasher, logger: recordingLogger().logger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 1 } },
+      { inner: held.hasher, logger: recordingLogger().logger },
+    );
     const hashes = spyOn(hasher, 'hash');
     const users = new InMemoryUserStore(hasher);
     const config = testConfig();
@@ -99,7 +105,10 @@ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
   it('1분이 지나면 다시 남기고, 그 사이 건너뛴 거절 수를 suppressed로 싣는다', async () => {
     const held = holdable();
     const { lines, logger } = recordingLogger();
-    const hasher = createBoundedPasswordHasher({ passwordHash: { concurrency: 1, queueLimit: 1 } }, { inner: held.hasher, logger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 1 } },
+      { inner: held.hasher, logger },
+    );
     held.arm();
     const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
     const queued = hasher.verify('b', DUMMY_PASSWORD_HASH);
@@ -125,7 +134,10 @@ describe('createBoundedPasswordHasher — 거절 경고 1분 1회', () => {
   it('대기 상한 초과(wait_timeout)도 이유를 실어 남기고, 1분 안의 대기열 초과(queue_full)와 창 하나를 같이 쓴다', async () => {
     const held = holdable();
     const { lines, logger } = recordingLogger();
-    const hasher = createBoundedPasswordHasher({ passwordHash: { concurrency: 1, queueLimit: 1 } }, { maxWaitMs: 20, inner: held.hasher, logger });
+    const hasher = createBoundedPasswordHasher(
+      { passwordHash: { concurrency: 1, queueLimit: 1 } },
+      { maxWaitMs: 20, inner: held.hasher, logger },
+    );
     held.arm();
     const occupying = hasher.verify('a', DUMMY_PASSWORD_HASH);
     expect(await rejectionOf(hasher.verify('b', DUMMY_PASSWORD_HASH))).toMatchObject(busy); // wait_timeout

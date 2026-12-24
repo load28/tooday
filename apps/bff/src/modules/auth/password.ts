@@ -1,5 +1,5 @@
 import { BoundedSemaphore, SemaphoreRejectedError } from '#bff/platform/bounded-semaphore';
-import type { BffConfig } from '#bff/platform/config';
+import type { LimitsConfig } from '#bff/platform/config/limits';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { createThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
@@ -42,7 +42,7 @@ export interface BoundedPasswordHasherOptions {
  * 거절 경고는 1분에 한 번(공격 중 로그 폭주 방지) — 거절 이유(queue_full·wait_timeout)는 원인이 같은 포화라 창 하나를 같이 쓴다.
  */
 export function createBoundedPasswordHasher(
-  { passwordHash }: Pick<BffConfig, 'passwordHash'>,
+  { passwordHash }: Pick<LimitsConfig, 'passwordHash'>,
   { maxWaitMs = PASSWORD_HASH_MAX_WAIT_MS, inner = unboundedPasswordHasher, logger }: BoundedPasswordHasherOptions,
 ): PasswordHasher {
   const semaphore = new BoundedSemaphore({ ...passwordHash, maxWaitMs });

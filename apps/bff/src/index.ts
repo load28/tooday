@@ -96,11 +96,7 @@ const { limiters: rateLimiters, backend: rateLimitBackend } = createRateLimiters
 logger.info('rate_limiter_ready', { backend: rateLimitBackend });
 
 // T052-A: 동기화 신호·세션 폐기 브로드캐스트(Redis 있으면 pub/sub 채널 `sync`, 없으면 인메모리)
-const {
-  broker: sync,
-  backend: syncBackend,
-  close: closeSyncBroker,
-} = await createSyncBroker(config, { logger });
+const { broker: sync, backend: syncBackend, close: closeSyncBroker } = await createSyncBroker(config, { logger });
 logger.info('sync_broker_ready', { backend: syncBackend });
 
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.

@@ -45,7 +45,8 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
   it('SQL 저장소는 설정의 두 수명과 유예를 제자리에 쓴다 (T355)', () => expectLifetimesFromConfig(null));
 
   it.skipIf(!redisTestUrl)('Redis 저장소는 설정의 두 수명과 유예를 제자리에 쓴다 (T355)', async () =>
-    expectLifetimesFromConfig(await testRedis()));
+    expectLifetimesFromConfig(await testRedis()),
+  );
 
   it('동시 갱신 유예를 빠뜨리면 타입 오류다', async () => {
     const db = await testDatabase();

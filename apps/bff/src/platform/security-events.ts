@@ -1,6 +1,6 @@
 import { acceptRequestId, REQUEST_ID_HEADER } from '@tooday/shared';
 import type { Context } from 'hono';
-import type { BffConfig } from '#bff/platform/config';
+import type { SecretsConfig } from '#bff/platform/config/secrets';
 import { normalizeEmail } from '#bff/platform/email';
 import type { Logger } from '#bff/platform/logging';
 
@@ -55,8 +55,9 @@ const EMAIL_HASH_DOMAIN = 'tooday:email:v1:';
  * 이메일 사전 대입으로 되돌릴 수 없다. 보안 이벤트의 emailHash와 로그인 이메일 레이트 리밋 키가
  * 같은 값을 써서 서로 대조할 수 있다.
  */
-export function createEmailHasher({ emailHashSecret }: Pick<BffConfig, 'emailHashSecret'>): (email: string) => string {
-  return (email) => new Bun.CryptoHasher('sha256', emailHashSecret).update(`${EMAIL_HASH_DOMAIN}${normalizeEmail(email)}`).digest('hex');
+export function createEmailHasher({ emailHashSecret }: Pick<SecretsConfig, 'emailHashSecret'>): (email: string) => string {
+  return (email) =>
+    new Bun.CryptoHasher('sha256', emailHashSecret).update(`${EMAIL_HASH_DOMAIN}${normalizeEmail(email)}`).digest('hex');
 }
 
 /**

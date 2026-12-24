@@ -1,5 +1,5 @@
 import { RedisClient } from 'bun';
-import type { BffConfig } from '#bff/platform/config';
+import type { RedisConfig } from '#bff/platform/config/redis';
 import { errorMessage, type Logger } from '#bff/platform/logging';
 import { withTimeout } from '#bff/platform/timeout';
 
@@ -7,7 +7,7 @@ const CHECK_TIMEOUT_MS = 5_000;
 const REJECTION_PREFIXES = ['WRONGPASS ', 'NOAUTH '];
 
 export async function assertRedisCredentials(
-  { redisUrl }: Pick<BffConfig, 'redisUrl'>,
+  { redisUrl }: Pick<RedisConfig, 'redisUrl'>,
   { logger, timeoutMs = CHECK_TIMEOUT_MS }: { logger: Pick<Logger, 'warn'>; timeoutMs?: number },
 ): Promise<void> {
   if (!redisUrl) return;
