@@ -1,0 +1,16 @@
+name: tmp112
+on:
+  push:
+    branches: [claude/project-thread-ag6bqc]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash tmp112/run.sh x
