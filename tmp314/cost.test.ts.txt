@@ -1,0 +1,34 @@
+import { expect, it } from 'bun:test';
+import { RedisClient } from 'bun';
+import { RedisRefreshTokenStore as Mine } from '#bff/modules/auth/adapters/redis';
+import { RedisRefreshTokenStore as Draft } from './draft-redis';
+import { RedisRefreshTokenStore as Main } from './old-redis';
+const T = { idleTtlMs: 600_000, absoluteTtlMs: 1_200_000, reuseGraceMs: 0 };
+const url = new URL(process.env.REDIS_TEST_URL!); url.pathname = '/13';
+const mid = (x: number[]) => x.sort((a, b) => a - b)[x.length >> 1]!.toFixed(2);
+it('비용', async () => {
+  const redis = new RedisClient(url.toString());
+  const stores = { main: new Main({ redis, ...T }), draft: new Draft({ redis, ...T }), mine: new Mine({ redis, ...T }) };
+  for (const kind of ['끝난', '산'] as const) for (const n of [10, 100, 1000, 3000, 10000, 100000]) for (const [name, store] of Object.entries(stores)) {
+    const took: number[] = [], next: number[] = [], other: number[] = []; let left = 0;
+    for (let i = 0; i < (n > 10000 ? 3 : 7); i++) {
+      await redis.send('FLUSHALL', []); await store.issue('warm'); const u = crypto.randomUUID(); const ids = Array.from({ length: n }, () => crypto.randomUUID());
+      for (let k = 0; k < n; k += 500) { const c = ids.slice(k, k + 500); await redis.send('SADD', [`user-sessions:${u}`, ...c]); if (kind === '산') await Promise.all(c.map((s) => redis.send('SADD', [`session:${s}`, 'h']))); }
+      const t0 = performance.now(); const p = store.issue(u); const q = redis.send('PING', []).then(() => performance.now() - t0); await p; took.push(performance.now() - t0); other.push(await q);
+      left = await redis.scard(`user-sessions:${u}`); const t1 = performance.now(); await store.issue(u); next.push(performance.now() - t1);
+    }
+    console.log(`## [${name}] ${kind} 세션 ${n}: 로그인 ${mid(took)}ms, 그동안 다른 명령 ${mid(other)}ms, 다음 로그인 ${mid(next)}ms, 첫 로그인 뒤 목록 ${left}`);
+  }
+  for (const [name, store] of Object.entries(stores)) for (const n of [300, 1000, 3000]) {
+    await redis.send('FLUSHALL', []); const t = await store.issue('u'); for (let i = 0; i < n; i++) await store.revoke((await store.issue('u')).token);
+    const size = await redis.scard('user-sessions:u'); const mem = await redis.send('MEMORY', ['USAGE', 'user-sessions:u', 'SAMPLES', '0']); const t0 = performance.now(); await store.revokeAllForUser('u'); console.log(`## [${name}] 로그인과 로그아웃 ${n}번: 목록 ${size}, ${mem}바이트, 모두 로그아웃 ${(performance.now() - t0).toFixed(1)}ms`); expect(await store.isSessionLive(t.sessionId)).toBe(false);
+  }
+  for (const [name, store] of Object.entries(stores)) { await redis.send('FLUSHALL', []); await store.issue('w'); const t0 = performance.now(); for (let i = 0; i < 3000; i++) await store.issue(`u${i}`); const a = performance.now(); const ts = await Promise.all(Array.from({ length: 1000 }, (_, i) => store.issue(`r${i}`))); const b = performance.now(); for (const { token } of ts) await store.rotate(token); console.log(`## [${name}] 발급 하나 ${((a - t0) / 3).toFixed(0)}µs, 갱신 하나 ${(performance.now() - b).toFixed(0)}µs`); }
+  for (const [name, Store] of Object.entries({ main: Main, mine: Mine })) for (let cut = 0; cut <= 6; cut++) {
+    await redis.send('FLUSHALL', []); await new Store({ redis, ...T }).issue('w'); let c = 0;
+    const p = new Proxy(redis, { get: (o, k) => { const f = Reflect.get(o, k); return typeof f === 'function' ? (...a: unknown[]) => { if (c++ >= cut) return Promise.reject(new Error('cut')); return f.apply(o, a); } : f; } });
+    const r = await new Store({ redis: p as never, ...T }).issue('u').then(() => '성공', () => '실패'); const keys = (await redis.keys('*')).filter((k) => !k.endsWith(':w'));
+    console.log(`## [${name}] 명령 ${cut}개 뒤 끊김: ${r}, 만료 없는 키 ${(await Promise.all(keys.map((k) => redis.pttl(k)))).filter((t) => t < 0).length}, 세션 ${keys.filter((k) => k.startsWith('session:')).length - 1}, 목록 ${await redis.scard('user-sessions:u')}`);
+  }
+  redis.close();
+}, 240_000);

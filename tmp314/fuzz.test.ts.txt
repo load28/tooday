@@ -1,0 +1,67 @@
+import { expect, it } from 'bun:test';
+import { RedisClient } from 'bun';
+import { InMemoryRefreshTokenStore } from '#bff/modules/auth/adapters/memory';
+import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
+
+const N = Number(process.env.FUZZ_N ?? 300), FROM = Number(process.env.FUZZ_FROM ?? 0);
+const Old = process.env.FUZZ_OLD ? (await import('./old-redis')).RedisRefreshTokenStore : null;
+function rng(seed: number) { let a = seed * 2654435761 >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const T = { idleTtlMs: 600_000, absoluteTtlMs: 1_200_000 };
+const url = new URL(process.env.REDIS_TEST_URL!); url.pathname = '/14';
+
+it('겹침과 끊김', async () => {
+  const redis = new RedisClient(url.toString());
+  await redis.send('SELECT', ['14']);
+  const stats: Record<string, number> = {};
+  const hit = (k: string) => { stats[k] = (stats[k] ?? 0) + 1; };
+  for (let seed = FROM; seed < FROM + N; seed++) {
+    await redis.send('FLUSHDB', []);
+    const r = rng(seed); const pick = <X>(xs: X[]) => xs[Math.floor(r() * xs.length)]!;
+    const cut = r() < 0.5 ? 0.12 : 0;
+    const wrap = (fail: number) => { const call = async (run: () => Promise<unknown>) => { await Bun.sleep(0); if (r() < fail) { hit('못 감'); throw new Error('cut'); } const x = await run(); if (r() < fail) { hit('답을 잃음'); throw new Error('cut'); } return x; };
+      return new Proxy(redis, { get: (o, k) => { const f = Reflect.get(o, k); return typeof f === 'function' ? (...a: unknown[]) => call(() => f.apply(o, a) as Promise<unknown>) : f; } }) as never; };
+    const reuseGraceMs = r() < 0.5 ? 0 : 60_000;
+    const pods = [new RedisRefreshTokenStore({ redis: wrap(cut), ...T, reuseGraceMs }), Old ? new Old({ redis: wrap(0), ...T, reuseGraceMs }) : new RedisRefreshTokenStore({ redis: wrap(cut), ...T, reuseGraceMs })];
+    const plain = new RedisRefreshTokenStore({ redis, ...T, reuseGraceMs });
+    const users = ['u1', 'u2']; const tokens: { token: string; userId: string; sessionId: string }[] = []; const dead = new Set<string>(); const seen = new Map<string, string>();
+    const fail = (why: string) => { throw new Error(`seed ${seed}: ${why}`); };
+    const op = async () => { const pod = pick(pods); const k = r();
+      try {
+        if (k < 0.3 || tokens.length === 0) { const t = await pod.issue(pick(users)); tokens.push(t); hit('발급'); }
+        else if (k < 0.65) { const t = pick(tokens); const refreshKey = r() < 0.7 ? pick(['a', 'b']) : undefined; const run = () => pod.rotate(t.token, { refreshKey, onReuseDetected: () => hit('재사용') }); const n = await run().catch(() => run()); if (n) { tokens.push(n); hit('갱신'); if (dead.has(n.sessionId)) fail('끝난 세션을 갱신함'); } else hit('거절'); }
+        else if (k < 0.85) { const t = pick(tokens); const run = () => pod.revoke(t.token); await run().catch(run); hit('로그아웃'); }
+        else { const u = pick(users); const before = [...seen].filter(([, x]) => x === u).map(([s]) => s); await pod.revokeAllForUser(u); hit('모두'); for (const s of before) { if (await plain.isSessionLive(s)) fail('모두 끝냈는데 살아 있음'); dead.add(s); } }
+      } catch (e) { if (!(e instanceof Error) || e.message !== 'cut') throw e; hit('끝내 실패'); } };
+    for (let step = 0; step < 12; step++) {
+      await Promise.all(Array.from({ length: 1 + Math.floor(r() * 4) }, op));
+      const keys = await redis.keys('*'); const lists = new Map<string, Set<string>>();
+      for (const u of users) lists.set(u, new Set(await redis.smembers(`user-sessions:${u}`)));
+      const live = new Set(keys.filter((k) => k.startsWith('session:')).map((k) => k.slice(8)));
+      for (const k of keys) { if ((await redis.pttl(k)) <= 0) fail(`만료 없음 ${k}`); if (k.startsWith('refresh:')) { const v = JSON.parse((await redis.get(k))!); if (!live.has(v.sessionId)) fail('세션 없는 토큰'); seen.set(v.sessionId, v.userId); } }
+      for (const s of live) { const u = seen.get(s); if (!u) fail('토큰 없는 세션'); if (!lists.get(u!)!.has(s)) fail('살아 있는데 목록에 없음'); if (dead.has(s)) fail('되살아남'); }
+      if (!Old) for (const [u, l] of lists) for (const s of l) if (!live.has(s)) fail(`끝났는데 목록에 있음 ${u}`);
+      for (const s of seen.keys()) if (!live.has(s)) dead.add(s);
+    }
+  }
+  console.log('## 겹침', N, JSON.stringify(stats)); redis.close();
+}, 300_000);
+
+it('메모리 저장소와 답이 같다', async () => {
+  const redis = new RedisClient(url.toString()); await redis.send('SELECT', ['14']); let ops = 0;
+  for (let seed = FROM; seed < FROM + N; seed++) {
+    await redis.send('FLUSHDB', []); const r = rng(seed + 1e6); const pick = <X>(xs: X[]) => xs[Math.floor(r() * xs.length)]!;
+    const reuseGraceMs = r() < 0.5 ? 0 : 60_000; const A = new InMemoryRefreshTokenStore({ ...T, reuseGraceMs }), B = new RedisRefreshTokenStore({ redis, ...T, reuseGraceMs });
+    const pairs: [string, string][] = []; const sess: [string, string][] = []; const users = ['u1', 'u2'];
+    for (let step = 0; step < 30; step++) { ops++; const k = r();
+      if (k < 0.25 || !pairs.length) { const u = pick(users); const a = await A.issue(u), b = await B.issue(u); pairs.push([a.token, b.token]); sess.push([a.sessionId, b.sessionId]); expect(b.expiresAt - b.sessionCreatedAt).toBe(a.expiresAt - a.sessionCreatedAt); }
+      else if (k < 0.65) { const [x, y] = pick(pairs); const refreshKey = r() < 0.7 ? pick(['a', 'b']) : undefined; const seenA: string[] = [], seenB: string[] = [];
+        const a = await A.rotate(x, { refreshKey, onReuseDetected: (s) => seenA.push(s.sessionId) }), b = await B.rotate(y, { refreshKey, onReuseDetected: (s) => seenB.push(s.sessionId) });
+        if (!a !== !b) throw new Error(`seed ${seed}: 갱신이 다름`); if (seenA.length !== seenB.length) throw new Error(`seed ${seed}: 알림이 다름`);
+        if (a && b) { const i = pairs.findIndex(([p]) => p === a.token), j = pairs.findIndex(([, p]) => p === b.token); if (i !== j) throw new Error(`seed ${seed}: 다른 토큰`); if (i < 0) pairs.push([a.token, b.token]); } }
+      else if (k < 0.9) { const [x, y] = pick(pairs); await A.revoke(x); await B.revoke(y); }
+      else { const u = pick(users); await A.revokeAllForUser(u); await B.revokeAllForUser(u); }
+      for (const [x, y] of sess) if ((await A.isSessionLive(x)) !== (await B.isSessionLive(y))) throw new Error(`seed ${seed}: 살아 있는지가 다름`);
+    }
+  }
+  console.log('## 메모리와 비교', N, '순서', ops, '걸음'); redis.close();
+}, 300_000);
