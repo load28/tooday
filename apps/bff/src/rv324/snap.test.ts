@@ -12,14 +12,14 @@ async function setup() {
   return { db, hold, tasks: new SqlTaskStore(db, 100), sync: new SqlTaskSyncReader(db), pruner: new SqlTombstonePruner(db) };
 }
 it('SNAP range: the cursor never passes a task saved while reading', async () => {
-  const { db, hold, tasks, sync } = await setup(); await tasks.create(T);
+  const { db, hold, tasks, sync } = await setup(); const t = await tasks.create(T);
   const release = await hold('projects');
   const reading = sync.range({ userId: USER, from: '2026-07-01', to: '2026-07-31' });
   await waitForLockWaiters(db, 1);
-  await tasks.create(T);
+  await tasks.update({ userId: USER, id: t.id, patch: { title: 'y' } });
   await release();
   const got = await reading;
-  expect({ n: got.tasks.length, cursor: got.cursor }).toEqual({ n: 1, cursor: 1 });
+  expect({ title: got.tasks[0].title, cursor: got.cursor }).toEqual({ title: 'x', cursor: 1 });
 }, 20_000);
 it('SNAP changes: a tombstone pruned while reading is still delivered', async () => {
   const { db, hold, tasks, sync } = await setup(); const t = await tasks.create(T); await tasks.remove({ userId: USER, id: t.id });
