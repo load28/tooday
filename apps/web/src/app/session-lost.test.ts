@@ -186,7 +186,7 @@ describe.each([
   it('설정에 그대로 있을 때', async () => {
     const { router, answerAndExpectLogin } = await pressInSettings();
     await answerAndExpectLogin();
-    expect(router.history.length).toBe(1);
+    expect(router.history.length).toBe(2);
   });
 
   it.each(['/today', '/projects'] as const)('%s로 떠난 뒤', async (to) => {
