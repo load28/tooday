@@ -201,7 +201,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const now = Date.now();
     const record = this.tokens.get(token);
-    const sessionId = this.sessionIdOf(token);
+    const sessionId = sessionIdOfToken(token);
     const current = sessionId === null ? undefined : this.currentOf(sessionId, now);
     if (!current) return null;
 
@@ -232,7 +232,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const sessionId = this.sessionIdOf(token);
+    const sessionId = sessionIdOfToken(token);
     if (sessionId) this.revokeSession(sessionId);
   }
 
@@ -261,10 +261,6 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
       }
     }
     return deleted;
-  }
-
-  private sessionIdOf(token: string): string | null {
-    return this.tokens.get(token)?.sessionId ?? sessionIdOfToken(token);
   }
 
   private currentOf(sessionId: string, now: number): TokenRecord | undefined {

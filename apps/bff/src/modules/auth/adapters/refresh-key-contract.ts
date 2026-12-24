@@ -1,6 +1,6 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
 import type { RefreshToken, RefreshTokenStore } from '#bff/modules/auth/ports';
-import { sessionIdOfToken } from '#bff/modules/auth/refresh-token';
+import { hashRefreshToken, sessionIdOfToken } from '#bff/modules/auth/refresh-token';
 import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 
 const KEY = 'k'.repeat(43);
@@ -261,6 +261,61 @@ export function describeRefreshKeyContract({ makeStore }: RefreshKeyContractOpti
       expect(reused).toEqual([]);
       expect(await store.isSessionLive(sessionId)).toBe(true);
       expect(await rotate(token, KEY)).not.toBeNull();
+    });
+  });
+}
+
+interface OldFormatContractOptions {
+  makeStore(): Promise<{
+    store: RefreshTokenStore;
+    userId: string;
+    replaceTokenHash(hashes: { from: string; to: string }): Promise<void>;
+  }>;
+}
+
+export function describeOldFormatContract({ makeStore }: OldFormatContractOptions): void {
+  describe('세션 비밀이 없는 옛 형식의 토큰도 이어 쓴다 (T329)', () => {
+    async function setup() {
+      const { store, userId, replaceTokenHash } = await makeStore();
+      const { token, sessionId } = await store.issue(userId);
+      const old = 'a'.repeat(64);
+      await replaceTokenHash({ from: hashRefreshToken(token), to: hashRefreshToken(old) });
+      const reused: unknown[] = [];
+      const rotate = (presented: string, refreshKey?: string) =>
+        store.rotate(presented, { refreshKey, onReuseDetected: (session) => reused.push(session) });
+      return { store, userId, sessionId, old, reused, rotate };
+    }
+
+    it('회전하면 같은 세션의 옛 형식 토큰을 주고, 답을 잃은 재시도에는 그 토큰을 다시 준다', async () => {
+      const { store, userId, sessionId, old, reused, rotate } = await setup();
+      const next = await renewed(rotate(old, KEY));
+      expect(next.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(next).toMatchObject({ userId, sessionId });
+      expect((await renewed(rotate(old, KEY))).token).toBe(next.token);
+      expect(await rotate(next.token, OTHER_KEY)).toMatchObject({ sessionId });
+      expect(await store.isSessionLive(sessionId)).toBe(true);
+      expect(reused).toEqual([]);
+    });
+
+    it('이미 바뀐 토큰이 다시 오면 재사용으로 보고 세션을 폐기한다', async () => {
+      const { store, userId, sessionId, old, reused, rotate } = await setup();
+      const next = await renewed(rotate(old, KEY));
+      expect(await rotate(old, OTHER_KEY)).toBeNull();
+      expect(reused).toEqual([{ userId, sessionId }]);
+      expect(await store.isSessionLive(sessionId)).toBe(false);
+      expect(await rotate(next.token, KEY)).toBeNull();
+    });
+
+    it.each([
+      ['지금의 토큰', false],
+      ['이미 바뀐 토큰', true],
+    ])('로그아웃하면 세션이 끝난다: %s', async (_name, rotated) => {
+      const { store, sessionId, old, reused, rotate } = await setup();
+      if (rotated) await renewed(rotate(old, KEY));
+      await store.revoke(old);
+      expect(await store.isSessionLive(sessionId)).toBe(false);
+      expect(await rotate(old, KEY)).toBeNull();
+      expect(reused).toEqual([]);
     });
   });
 }

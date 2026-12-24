@@ -221,7 +221,6 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       ],
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
-    // 저장소에 없는 토큰이다. 토큰이 증명하는 세션이 살아 있으면 재사용으로 본다.
     if (status === 'missing') {
       const session = await this.findSessionOf(token);
       if (session && (await this.revokeSession(session))) onReuseDetected?.(session);
