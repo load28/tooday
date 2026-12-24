@@ -74,7 +74,10 @@ const ruleCases: readonly RuleCase[] = [
   },
   {
     rule: 'web-only-bff-entry',
-    forbidden: everyPair([`${WEB}/app`, `${WEB}/routes/_app`], [`${BFF}/app`, `${BFF}/modules/task/router`]),
+    forbidden: everyPair(
+      [`${WEB}/app`, `${WEB}/routes/_app`, `${WEB}/features/today`],
+      [`${BFF}/app`, `${BFF}/modules/task/router`],
+    ),
     allowed: [[`${WEB}/app`, '@tooday/bff']],
   },
   {
@@ -170,6 +173,8 @@ const lint = (files: Files) => {
 
 type Import = { readonly file: string; readonly to: string; readonly source: (specifier: string) => string };
 const plainImport = (specifier: string): string => `import * as target from '${specifier}';\nexport const used = target;\n`;
+const typeImport = (specifier: string): string =>
+  `import type * as target from '${specifier}';\nexport type Used = typeof target;\n`;
 
 const treeOf = (imports: readonly Import[]): Files => {
   const targets = imports.map(({ to }) => to).filter((to) => /^(apps|packages)\//.test(to));
@@ -180,20 +185,25 @@ const treeOf = (imports: readonly Import[]): Files => {
 };
 
 describe('의존 규칙', () => {
+  const probes = [
+    { probe: 'ts의 값 import', extension: 'ts', source: plainImport },
+    { probe: 'tsx의 타입 import', extension: 'tsx', source: typeImport },
+  ];
   const cases = ruleCases
     .flatMap(({ rule, forbidden, allowed }) => [
       ...forbidden.map(([dir, to]) => ({ rule, dir, to, broken: [rule] })),
       ...allowed.map(([dir, to]) => ({ rule, dir, to, broken: [] })),
     ])
-    .map((edge, index) => ({ ...edge, file: `${edge.dir}/probe-${index}.ts` }));
-  const { rulesBrokenIn } = lint(treeOf(cases.map(({ file, to }) => ({ file, to, source: plainImport }))));
+    .flatMap((edge) => probes.map((probe) => ({ ...edge, ...probe })))
+    .map((edge, index) => ({ ...edge, file: `${edge.dir}/probe-${index}.${edge.extension}` }));
+  const { rulesBrokenIn } = lint(treeOf(cases));
 
   test('모든 규칙에 막을 예가 있다 (순환은 아래에서 따로 본다)', () => {
     const covered = cases.flatMap(({ broken }) => broken);
     expect(new Set(config.forbidden?.map(({ name }) => name))).toEqual(new Set([...covered, 'no-circular']));
   });
 
-  test.each(cases)('$rule: $dir → $to, 걸리는 규칙 $broken', ({ file, broken }) => {
+  test.each(cases)('$rule: $dir → $to ($probe), 걸리는 규칙 $broken', ({ file, broken }) => {
     expect(rulesBrokenIn(file)).toEqual(broken);
   });
 });
@@ -201,10 +211,6 @@ describe('의존 규칙', () => {
 describe('import의 모양', () => {
   const to = `${WEB}/routes/_app/route`;
   const shapes = [
-    {
-      shape: 'import type',
-      source: (specifier: string) => `import type * as target from '${specifier}';\nexport type Used = typeof target;\n`,
-    },
     { shape: '동적 import', source: (specifier: string) => `export const load = () => import('${specifier}');\n` },
     { shape: '다시 내보내기', source: (specifier: string) => `export * from '${specifier}';\n` },
     { shape: '상대 경로', source: () => plainImport('../../routes/_app/route') },
@@ -223,12 +229,13 @@ describe('import의 모양', () => {
 
 describe('순환', () => {
   const circles = [
-    { where: '두 파일', dir: `${WEB}/shared/two`, names: ['a', 'b'] },
-    { where: '세 파일', dir: `${WEB}/shared/three`, names: ['a', 'b', 'c'] },
-    { where: '새로 만든 앱', dir: 'apps/new/src', names: ['a', 'b'] },
+    { where: '두 파일', dir: `${WEB}/shared/two`, names: ['a', 'b'], source: plainImport },
+    { where: '세 파일', dir: `${WEB}/shared/three`, names: ['a', 'b', 'c'], source: plainImport },
+    { where: '타입만 가져오는 두 파일', dir: `${BFF}/platform/types`, names: ['a', 'b'], source: typeImport },
+    { where: '새로 만든 앱', dir: 'apps/new/src', names: ['a', 'b'], source: plainImport },
   ];
-  const files = circles.flatMap(({ dir, names }) =>
-    names.map((name, index) => [`${dir}/${name}.ts`, plainImport(`./${names[(index + 1) % names.length]}`)]),
+  const files = circles.flatMap(({ dir, names, source }) =>
+    names.map((name, index) => [`${dir}/${name}.ts`, source(`./${names[(index + 1) % names.length]}`)]),
   );
   const { rulesBrokenIn } = lint({ 'apps/new/tsconfig.json': '{}\n', ...Object.fromEntries(files) });
 
