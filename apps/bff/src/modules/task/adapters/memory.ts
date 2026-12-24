@@ -1,13 +1,11 @@
 import type { Project, ProjectChange, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import { assertReplayable } from '#bff/modules/task/create-replay';
 import type {
-  ChangeWindow,
   CreateProjectInput,
   CreateTaskInput,
   ListChangesInput,
   ListOverdueInput,
   ListTasksByProjectInput,
-  ListTasksForInsightsInput,
   ListTasksRangeInput,
   OverdueTasks,
   ProjectStore,
@@ -182,9 +180,9 @@ export class InMemoryProjectStore implements ProjectStore {
     return { project: toProject(record), syncSeq: record.syncSeq };
   }
 
-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<ProjectChange[]> {
+  async changesSince({ userId, cursor }: { userId: string; cursor: number }): Promise<ProjectChange[]> {
     return [...this.byId.values()]
-      .filter((record) => record.userId === userId && record.syncSeq > cursor && record.syncSeq <= upTo)
+      .filter((record) => record.userId === userId && record.syncSeq > cursor)
       .sort(bySyncSeq)
       .map((record) => ({ ...toProject(record), syncSeq: record.syncSeq, deleted: record.deleted }));
   }
@@ -239,10 +237,6 @@ export class InMemoryTaskStore implements TaskStore {
     return [...counts.values()];
   }
 
-  async listForInsights({ userId, from, to }: ListTasksForInsightsInput): Promise<Task[]> {
-    return this.listRange({ userId, from, to });
-  }
-
   async listOverdue({ userId, before, limit }: ListOverdueInput): Promise<OverdueTasks> {
     const overdue = [...this.byId.values()]
       .filter((record) => record.userId === userId && !record.deleted && record.date < before && record.status !== 'done')
@@ -295,9 +289,9 @@ export class InMemoryTaskStore implements TaskStore {
     record.syncSeq = this.counter.next(userId);
   }
 
-  async changesSince({ userId, cursor, upTo }: ChangeWindow): Promise<TaskChange[]> {
+  async changesSince({ userId, cursor }: { userId: string; cursor: number }): Promise<TaskChange[]> {
     return [...this.byId.values()]
-      .filter((record) => record.userId === userId && record.syncSeq > cursor && record.syncSeq <= upTo)
+      .filter((record) => record.userId === userId && record.syncSeq > cursor)
       .sort(bySyncSeq)
       .map((record) => ({ ...toTask(record), syncSeq: record.syncSeq, deleted: record.deleted }));
   }
@@ -387,10 +381,9 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
       throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
     }
     const pageStart = Math.max(cursor, prunedSeq);
-    const everything = { userId, cursor, upTo: Number.POSITIVE_INFINITY };
     const [tasks, projects, current] = await Promise.all([
-      this.tasks.changesSince(everything),
-      this.projects.changesSince(everything),
+      this.tasks.changesSince({ userId, cursor }),
+      this.projects.changesSince({ userId, cursor }),
       this.tasks.syncCursor(userId),
     ]);
     const pageEnd =

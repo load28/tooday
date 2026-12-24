@@ -90,6 +90,8 @@ const TASK_INPUT = {
   durationMin: 120,
 } as const;
 
+const cursorOf = async (taskSync: TaskSyncReader, userId: string) => (await taskSync.changes({ userId, cursor: 0 })).cursor;
+
 for (const { name, make } of IMPLEMENTATIONS) {
   describe(`task 스토어 포트 계약 — ${name}`, () => {
     async function setup(quotas?: UserQuotas): Promise<Stores> {
@@ -196,10 +198,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
       });
 
       it('태스크 재시도는 sync 커서를 올리지 않는다', async () => {
-        const { tasks } = await setup();
+        const { tasks, taskSync } = await setup();
         await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
         await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
-        expect(await tasks.syncCursor(USER_A)).toBe(1);
+        expect(await cursorOf(taskSync, USER_A)).toBe(1);
       });
 
       it('프로젝트 생성은 만든 행의 sync seq를 돌려주고 재시도는 다른 쓰기 뒤에도 그 seq를 돌려준다', async () => {
@@ -215,10 +217,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
       });
 
       it('프로젝트 재시도도 sync 커서를 올리지 않는다', async () => {
-        const { projects, tasks } = await setup();
+        const { projects, taskSync } = await setup();
         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
         await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
-        expect(await tasks.syncCursor(USER_A)).toBe(1);
+        expect(await cursorOf(taskSync, USER_A)).toBe(1);
       });
     });
 
@@ -418,14 +420,14 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
 
     it('remove는 소프트 삭제로 tombstone을 델타에 싣고, 다시 지워도 성공하며 tombstone을 바꾸지 않는다 (T317)', async () => {
-      const { tasks } = await setup();
+      const { tasks, taskSync } = await setup();
       const task = await tasks.create(TASK_INPUT); // seq 1
       const remove = () => tasks.remove({ userId: USER_A, id: task.id });
 
       await expect(tasks.remove({ userId: USER_B, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
       await Promise.all([remove(), remove(), remove()]); // seq 2
       await remove();
-      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      expect(await cursorOf(taskSync, USER_A)).toBe(2);
       for (const missing of [
         { userId: USER_B, id: task.id },
         { userId: USER_B, id: crypto.randomUUID() },
@@ -435,13 +437,16 @@ for (const { name, make } of IMPLEMENTATIONS) {
       }
 
       expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toEqual([]);
-      const changes = await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 2 });
-      expect(changes).toHaveLength(1);
-      expect(changes[0]).toMatchObject({ id: task.id, deleted: true, version: task.version + 1 });
+      expect(await taskSync.changes({ userId: USER_A, cursor: 1 })).toEqual({
+        tasks: [{ ...task, version: task.version + 1, syncSeq: 2, deleted: true }],
+        projects: [],
+        cursor: 2,
+        hasMore: false,
+      });
     });
 
     it('remove는 그사이 고친 태스크도 지우고, 다시 지워도 정리가 늦춰지지 않으며, 정리한 뒤에는 TASK_NOT_FOUND다 (T317)', async () => {
-      const { tasks, pruner } = await setup();
+      const { tasks, taskSync, pruner } = await setup();
       const task = await tasks.create(TASK_INPUT);
       await tasks.update({ userId: USER_A, id: task.id, patch: { title: '다른 기기가 고친 제목', date: '2026-07-05' } });
       await tasks.remove({ userId: USER_A, id: task.id }); // seq 3
@@ -452,7 +457,7 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
       expect(await pruner.pruneTombstones({ deletedBefore: afterFirstRemoval, limit: 100 })).toEqual({ tasks: 1, projects: 0 });
       await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
-      expect(await tasks.syncCursor(USER_A)).toBe(3);
+      expect(await cursorOf(taskSync, USER_A)).toBe(3);
     });
 
     it('update는 patch의 필드만 적용하고 version을 올린다', async () => {
@@ -508,42 +513,98 @@ for (const { name, make } of IMPLEMENTATIONS) {
     });
 
     it('바꾼 것이 없는 update·remove는 sync 커서를 올리지 않는다', async () => {
-      const { tasks } = await setup();
+      const { tasks, taskSync } = await setup();
       const task = await tasks.create(TASK_INPUT);
       await tasks.remove({ userId: USER_A, id: task.id });
 
       await expect(tasks.update({ userId: USER_A, id: task.id, patch: { title: '늦은 수정' } })).rejects.toThrow();
-      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      expect(await cursorOf(taskSync, USER_A)).toBe(2);
       await expect(tasks.remove({ userId: USER_A, id: crypto.randomUUID() })).rejects.toThrow();
-      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      expect(await cursorOf(taskSync, USER_A)).toBe(2);
       await expect(tasks.update({ userId: USER_B, id: task.id, patch: { title: '남의 것' } })).rejects.toThrow();
-      expect(await tasks.syncCursor(USER_B)).toBe(0);
+      expect(await cursorOf(taskSync, USER_B)).toBe(0);
     });
 
-    it('쓰기마다 유저의 sync 커서가 전진하고, changesSince는 커서 이후 upTo까지만 내려준다', async () => {
-      const { tasks, projects } = await setup();
-      expect(await tasks.syncCursor(USER_A)).toBe(0);
+    it('쓰기마다 유저의 sync 커서가 전진하고, 델타는 커서 이후의 변경만 내려준다', async () => {
+      const { tasks, projects, taskSync } = await setup();
+      const deltaAfter = (cursor: number, userId = USER_A) => taskSync.changes({ userId, cursor });
+      expect(await cursorOf(taskSync, USER_A)).toBe(0);
 
       const { project } = await projects.create({ userId: USER_A, name: 'TooDay 앱', color: 'blue' }); // seq 1
       const task = await tasks.create(TASK_INPUT); // seq 2
-      expect(await tasks.syncCursor(USER_A)).toBe(2);
+      expect(await cursorOf(taskSync, USER_A)).toBe(2);
 
       await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } }); // seq 3
+      const done = { ...task, status: 'done', version: 2, syncSeq: 3, deleted: false } as const;
 
-      expect(await tasks.changesSince({ userId: USER_A, cursor: 2, upTo: 3 })).toEqual([
-        { ...task, status: 'done', version: 2, syncSeq: 3, deleted: false },
-      ]);
-      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 3 })).toEqual([
-        { ...project, syncSeq: 1, deleted: false },
-      ]);
-      expect(await tasks.changesSince({ userId: USER_A, cursor: 3, upTo: 3 })).toEqual([]);
-      expect(await tasks.changesSince({ userId: USER_A, cursor: 0, upTo: 2 })).toEqual([]);
-      expect(await projects.changesSince({ userId: USER_A, cursor: 0, upTo: 0 })).toEqual([]);
+      expect(await deltaAfter(0)).toEqual({
+        tasks: [done],
+        projects: [{ ...project, syncSeq: 1, deleted: false }],
+        cursor: 3,
+        hasMore: false,
+      });
+      expect(await deltaAfter(1)).toEqual({ tasks: [done], projects: [], cursor: 3, hasMore: false });
+      expect(await deltaAfter(2)).toEqual({ tasks: [done], projects: [], cursor: 3, hasMore: false });
+      expect(await deltaAfter(3)).toEqual({ tasks: [], projects: [], cursor: 3, hasMore: false });
 
       // 유저 격리 — B의 커서·델타는 A의 쓰기에 영향받지 않는다
-      expect(await tasks.syncCursor(USER_B)).toBe(0);
-      expect(await tasks.changesSince({ userId: USER_B, cursor: 0, upTo: 0 })).toEqual([]);
+      expect(await deltaAfter(0, USER_B)).toEqual({ tasks: [], projects: [], cursor: 0, hasMore: false });
     });
+
+    describe('다른 유저의 변경이 함께 있을 때의 델타 (T324)', () => {
+      async function writeAs({ projects, tasks }: Stores, userId: string) {
+        const { project } = await projects.create({ userId, name: '계획', color: 'blue' }); // seq 1
+        const kept = await tasks.create({ ...TASK_INPUT, userId }); // seq 2
+        const removed = await tasks.create({ ...TASK_INPUT, userId }); // seq 3
+        await tasks.remove({ userId, id: removed.id }); // seq 4
+        return {
+          projects: [{ ...project, syncSeq: 1, deleted: false }],
+          tasks: [
+            { ...kept, syncSeq: 2, deleted: false },
+            { ...removed, version: 2, syncSeq: 4, deleted: true },
+          ],
+          cursor: 4,
+          hasMore: false,
+        };
+      }
+
+      it('번호가 같아도 자기 프로젝트·태스크·tombstone만 내려준다', async () => {
+        const stores = await setup();
+        const written = { a: await writeAs(stores, USER_A), b: await writeAs(stores, USER_B) };
+        const received = {
+          a: await stores.taskSync.changes({ userId: USER_A, cursor: 0 }),
+          b: await stores.taskSync.changes({ userId: USER_B, cursor: 0 }),
+        };
+        expect(received).toEqual(written);
+      });
+
+      it('다른 유저의 변경이 더 많아도 페이지는 자기 변경에서만 끊긴다', async () => {
+        const stores = await setup();
+        await writeAs(stores, USER_B);
+        await stores.projects.create({ userId: USER_B, name: '일상', color: 'mint' });
+        const mine = await stores.tasks.create(TASK_INPUT);
+        expect(await stores.taskSync.changes({ userId: USER_A, cursor: 0, limit: 1 })).toEqual({
+          tasks: [{ ...mine, syncSeq: 1, deleted: false }],
+          projects: [],
+          cursor: 1,
+          hasMore: false,
+        });
+      });
+
+      it('한 유저의 tombstone을 정리해도 다른 유저의 커서는 만료되지 않는다', async () => {
+        const stores = await setup();
+        const gone = await stores.tasks.create(TASK_INPUT); // seq 1
+        await stores.tasks.remove({ userId: USER_A, id: gone.id }); // seq 2
+        await stores.pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
+        const theirs = await writeAs(stores, USER_B);
+
+        await expect(stores.taskSync.changes({ userId: USER_A, cursor: 1 })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED),
+        );
+        expect(await stores.taskSync.changes({ userId: USER_B, cursor: 1 })).toEqual({ ...theirs, projects: [] });
+      });
+    });
+
     describe('인사이트 조회 (T050)', () => {
       async function seed(stores: Stores) {
         const make = (title: string, date: string, startAt = '09:00', userId: string = USER_A) =>
@@ -561,15 +622,15 @@ for (const { name, make } of IMPLEMENTATIONS) {
         return { beforeWindow, first, firstEarly, doneInWindow, deleted, last, afterWindow, otherUser };
       }
 
-      it('listForInsights는 [from, to] 경계를 포함하고 삭제·타 유저를 제외하며 상태 무관, 날짜·시작시각 순이다', async () => {
+      it('listRange는 [from, to] 경계를 포함하고 삭제·타 유저를 제외하며 상태 무관, 날짜·시작시각 순이다', async () => {
         const stores = await setup();
         await seed(stores);
 
-        const tasks = await stores.tasks.listForInsights({ userId: USER_A, from: '2026-07-01', to: '2026-07-05' });
+        const tasks = await stores.tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-05' });
         expect(tasks.map((task) => task.title)).toEqual(['창 시작 이른', '창 시작', '창 안 완료', '창 끝']);
         expect(tasks.find((task) => task.title === '창 안 완료')?.status).toBe('done');
 
-        expect(await stores.tasks.listForInsights({ userId: USER_B, from: '2026-07-01', to: '2026-07-05' })).toHaveLength(1);
+        expect(await stores.tasks.listRange({ userId: USER_B, from: '2026-07-01', to: '2026-07-05' })).toHaveLength(1);
       });
 
       it('listOverdue는 before 미만·미완료만 date·시작시각 오름차순으로 limit개, count는 limit 무관 전체 개수다', async () => {
@@ -665,10 +726,12 @@ it('다른 Pod가 지우는 사이에 온 remove는 그 삭제를 보고 아무�
   await first.commit().execute();
 
   await late;
-  expect(await tasks.syncCursor(USER_A)).toBe(2);
-  expect(await tasks.changesSince({ userId: USER_A, cursor: 1, upTo: 3 })).toEqual([
-    { ...task, version: 2, syncSeq: 2, deleted: true },
-  ]);
+  expect(await new SqlTaskSyncReader(db).changes({ userId: USER_A, cursor: 1 })).toEqual({
+    tasks: [{ ...task, version: 2, syncSeq: 2, deleted: true }],
+    projects: [],
+    cursor: 2,
+    hasMore: false,
+  });
 });
 
 const RACED_ID = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
