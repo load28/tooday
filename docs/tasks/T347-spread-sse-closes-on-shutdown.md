@@ -12,7 +12,7 @@ BFF는 종료할 때 열린 SSE를 한꺼번에 닫았다(main 60b6751, `apps/bf
 
 목적 하나: **종료할 때 SSE를 정해진 시간에 고르게 나눠 닫는다.** HAProxy의 [`close-spread-time`](https://docs.haproxy.org/3.0/configuration.html), Envoy의 [점진적 배출](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/operations/draining)과 같은 방식이다. 화면은 바뀌지 않는다.
 
-1. `ConnectionLimiter.closeAll({ spreadMs, sleep })`은 100ms마다 그때 열려 있는 연결 수를 남은 걸음 수로 나눠(올림) 그만큼 닫는다. 남은 연결이 없으면 바로 끝난다. `spreadMs`가 0이면 전처럼 바로 모두 닫는다. 멈추기 전에 받은 요청이 다 닫은 뒤에야 자리를 잡으면 바로 끊는다. 전에는 그 SSE 하나가 종료 대기 상한까지 Pod를 붙잡았다. 끊긴 클라이언트는 평소의 `retry`(1~5초)를 받고 다시 붙는다.
+1. `ConnectionLimiter.closeAll({ spreadMs, sleep })`은 100ms마다 그때 열려 있는 연결 수를 남은 걸음 수로 나눠(올림) 그만큼 닫는다. 남은 연결이 없으면 바로 끝난다. `spreadMs`가 0이면 전처럼 바로 모두 닫는다. 멈추기 전에 받은 요청이 다 닫은 뒤에야 자리를 잡으면 바로 끊는다. 전에는 그 SSE 하나가 종료 대기 상한까지 Pod를 붙잡았다. 이때 클라이언트는 200의 빈 스트림을 받고, 브라우저가 스스로 다시 붙는다. `retry`는 실리지 않아, 앞서 받은 값이 없으면 기다리는 시간은 [브라우저의 기본값](https://html.spec.whatwg.org/multipage/server-sent-events.html#concept-event-stream-reconnection-time)(몇 초)이다.
 2. `createShutdown`은 새 연결 막기와 나눠 닫기를 함께 시작한다. `server.stop(false)`는 열린 연결이 모두 닫혀야 끝나므로, `BFF_SHUTDOWN_TIMEOUT_MS`까지 이것만 기다려도 SSE와 처리 중인 요청을 함께 기다린다. 넘으면 전처럼 강제로 끊는다. 나눠 닫기가 끝난 뒤에 브로커, DB, Redis를 닫으므로 아직 닫지 않은 SSE에는 변경 신호가 계속 간다.
 3. 새 설정 `BFF_SHUTDOWN_SSE_SPREAD_MS`는 운영 기본 15초, 개발 0이다. `BFF_SHUTDOWN_TIMEOUT_MS`보다 길면 기동하지 않는다. 그 값을 15초보다 짧게 준 배포가 기동하지 못하는 일이 없게, 설정하지 않으면 기본값도 그 값에 맞춘다.
 4. `deployment.md`, `.env.example`, `deploy/k8s/base/bff.yaml`의 종료 순서를 맞춘다.

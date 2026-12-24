@@ -113,7 +113,7 @@ describe('종료할 때의 SSE (T347)', () => {
     expect(result).toEqual({ exitCode: 0, steps: 1, completed: { signal: 'SIGTERM', sseClosed: 1, forced: true } });
   });
 
-  it('나눠 닫기가 끝난 뒤에야 자리를 잡은 SSE는 평소의 재접속 대기만 받고 바로 끝난다', async () => {
+  it('나눠 닫기가 끝난 뒤에야 자리를 잡은 SSE는 200의 빈 스트림으로 바로 끝나 종료를 붙잡지 않는다', async () => {
     const arrived = Promise.withResolvers<void>();
     const held = Promise.withResolvers<void>();
     const { openStream, openCount, shutdown } = await serveSse({
@@ -123,14 +123,16 @@ describe('종료할 때의 SSE (T347)', () => {
         return held.promise;
       },
     });
-    const late = openStream().then((response) => response.text());
+    const late = openStream();
     await arrived.promise;
 
     const finishing = shutdown(async () => {});
     held.resolve();
 
-    const [, retry] = /^retry: (\d+)$/m.exec(await late) ?? [];
-    expect(Number(retry)).toBeWithin(1_000, 5_000);
+    const response = await late;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    expect(await response.text()).toBe('');
     expect(await finishing).toEqual({ exitCode: 0, steps: 0, completed: { signal: 'SIGTERM', sseClosed: 0, forced: false } });
     expect(openCount()).toBe(0);
   });
