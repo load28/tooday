@@ -66,7 +66,9 @@ async function run(seed: number, steps: number, trace: boolean) {
   const look = () => {
     seen(); const st = data.projects.status;
     if (st === 'loading' && !calls.some((c) => c.name.startsWith('snap')) && !disposed) flag('stuck', calls.map((c) => c.name).join());
-    if (st === 'ready' && !disposed) for (const id of mine) if (ps.get(id)?.dead === undefined && !data.projects.has(id)) flag('mineLost', id);
+    if (st === 'error' && reloading && !calls.some((c) => c.name.startsWith('snap')) && !disposed) flag('stuckReload', calls.map((c) => c.name).join());
+    if (st !== 'ready' && !disposed && waits.some((w) => !w.done && (w.what === 'list' || w.what === 'make')) && !calls.some((c) => c.name === 'snap projects')) flag('blocked', calls.map((c) => c.name).join());
+    if (st === 'ready' && !disposed) for (const id of mine) if (ps.has(id) && ps.get(id)?.dead === undefined && !data.projects.has(id)) flag('mineLost', id);
   };
   const settle = async () => { const k = r() < 0.5 ? -1 : Math.floor(r() * 12); if (k < 0) { await vi.advanceTimersByTimeAsync(0); look(); } else for (let i = 0; i < k; i++) await null; };
   let next = 3;
@@ -74,6 +76,7 @@ async function run(seed: number, steps: number, trace: boolean) {
     tick += 1; const op = r();
     if (op < 0.2) { const v = pick(VIEWS); log(`OPEN ${v.kind}`); open(v); }
     else if (op < 0.27) { log('LIST'); list(); }
+    else if (op < 0.28) { log('HOOK'); const v = data.projectView(); if (v.status !== 'error') keep(v); }
     else if (op < 0.29) { log('SUM'); go('sum', data.preloadSummaries()); }
     else if (op < 0.31) { log('SAVE'); if (data.tasks.has('t1')) go('save', data.commands.setTaskStatus({ taskId: 't1', status: pick(['done', 'todo'] as const) })); }
     else if (op < 0.34) { const id = `p${next++}`; log(`MAKE ${id}`); go('make', data.commands.createProject({ id, name: id, color: 'blue' }), () => { mine.push(id); }); }

@@ -2,23 +2,21 @@ import subprocess
 P='apps/web/src/entities/task/project-load.ts';S='apps/web/src/entities/task/server-cache.ts';H='apps/web/src/entities/task/held-scopes.ts'
 M=[('안 고침',P,'let waiting','let waiting'),
 ('앞 원본의 답이 새 기다림을 지움',P,'if (!load || waiting !== load) return;','if (!load) return;'),
-('쓰는 화면이 있는 범위만 기다림',H,'flatMap((entry) => entry.pending ?? [])','flatMap((entry) => (entry.refs > 0 ? (entry.pending ?? []) : []))'),
-('처음 하나만 기다림',H,'Promise.allSettled(pending)','Promise.allSettled(pending.slice(0, 1))'),
-('업무 화면이 둘을 함께 엶',S,"    if (scope.kind !== 'projects') await openTasksCarryingProjects(scope);\n    await openProjects();","    await Promise.all([scope.kind !== 'projects' ? openTasksCarryingProjects(scope) : undefined, openProjects()]);"),
-('원본 열기의 실패를 놓아 둠',S,'    void openCollection(projects).catch(() => {});\n    return opened;','    void openCollection(projects);\n    return opened;'),
-('커서보다 먼저 준비를 알림',S,'''    const rewinds = cursor.installed(snapshot.cursor);
-    connect();
-    if (rewinds && realtime) feed.pullOrRetry();
-    projectsArrived();''','''    projectsArrived();
-    const rewinds = cursor.installed(snapshot.cursor);
-    connect();
-    if (rewinds && realtime) feed.pullOrRetry();'''),
-('행보다 먼저 준비를 알림',S,'    await applySnapshots([snapshot], { ...held, tasks: held.tasks','    projectsArrived();\n    await applySnapshots([snapshot], { ...held, tasks: held.tasks'),
-('스스로 물은 답을 늘 버림',P,'if (waiting === load) await install(answer);','void answer;'),
-('기다림 없이 연 업무 화면은 목록만 엶',S,'    await openProjects();\n  }','    if (scope.kind === "projects") await openProjects();\n  }'),
-('끝난 세션도 안 물음(고친 안)',S,'    const snapshot = await transport.snapshot(scope, abort.signal);','    assertActive();\n    const snapshot = await transport.snapshot(scope, abort.signal);'),
+('하나만 끝나도 물음',P,'if (load.carriers.size === 0) await ask(load);','await ask(load);'),
+('알릴 틈을 안 줌',P,'void askUnlessCarriedBy(waiting, endOfTurn);','void endOfTurn;\n      void ask(waiting);'),
+('아무도 안 알리면 안 물음',P,'void askUnlessCarriedBy(waiting, endOfTurn);','void endOfTurn;'),
+('끝난 범위를 안 지움',P,'    load.carriers.delete(carrier);\n',''),
+('실패한 범위는 끝난 것으로 안 봄',P,'await Promise.allSettled([carrier]);','await carrier;'),
+('범위가 알리지 않음',S,'    projectLoad.carriedBy(opened);\n',''),
+('범위를 먼저 엶',S,"    void openCollection(projects).catch(() => {});\n    const opened = openCollection(taskView(scope));","    const opened = openCollection(taskView(scope));\n    void openCollection(projects).catch(() => {});"),
+('넣을 때 기다리던 원본을 준비',S,"    const onlyHere = new Set(heldIn([scope]).tasks","    projectsArrived = projectLoad.arriving();\n    const onlyHere = new Set(heldIn([scope]).tasks"),
+('답을 받은 뒤에 기억',S,'    const projectsArrived = projectLoad.arriving();\n    return { scope, held, projectsArrived, snapshot: await fetchSnapshot(scope) };','    const snapshot = await fetchSnapshot(scope);\n    return { scope, held, projectsArrived: projectLoad.arriving(), snapshot };'),
+('묻기 전 세션 확인 없음',S,'    assertActive();\n    const snapshot = await transport','    const snapshot = await transport'),
+('여는 곳의 catch 없음',S,'    void openCollection(projects).catch(() => {});\n    const','    void openCollection(projects);\n    const'),
+('정리돼도 기다림을 남김',S,'            projectLoad.stop();\n',''),
 ]
-for n,f,a,b in M:
+import sys; k,w=map(int,sys.argv[1].split('of'))
+for n,f,a,b in M[k::w]:
     s=open(f).read(); assert s.count(a)==1,(n,s.count(a)); open(f,'w').write(s.replace(a,b))
     r=subprocess.run('cd apps/web && NO_COLOR=1 timeout 120 bunx --no-install vitest run src/entities/task src/app/task-screens-offline.test.tsx --testTimeout 3000',shell=True,capture_output=True,text=True); o=r.stdout+r.stderr
     t=[x.strip() for x in o.splitlines() if x.strip().startswith(('×','Tests','Errors','Error:'))]

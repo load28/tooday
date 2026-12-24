@@ -1,12 +1,8 @@
 import sys
-P='apps/web/src/entities/task/project-load.ts';S='apps/web/src/entities/task/server-cache.ts';H='apps/web/src/entities/task/held-scopes.ts'
+P='apps/web/src/entities/task/project-load.ts';S='apps/web/src/entities/task/server-cache.ts'
 M={
- 'newready':(P,'        if (!load || waiting !== load) return;\n        waiting = undefined;\n        load.source.markReady();','        void load;\n        if (!waiting) return;\n        const now = waiting;\n        waiting = undefined;\n        now.source.markReady();'),
- 'nosettle':(P,'    if (reads) await reads;\n','    if (reads) return;\n'),
- 'noask':(S,'    projectLoad.askNow();\n',''),
- 'earlyready':(S,"    const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));","    if (scope) projectsArrived();\n    const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));"),
- 'noforget':(S,"    await projectRows.forget(missingFrom(answered.projects, held.projects));\n",""),
- 'nostop':(S,'            projectLoad.stop();\n',''),
- 'norewind':(S,'    if (rewinds && realtime) feed.pullOrRetry();','    void rewinds;'),
+ 'late':(S,"    const onlyHere = new Set(heldIn([scope]).tasks","    projectsArrived = projectLoad.arriving();\n    const onlyHere = new Set(heldIn([scope]).tasks"),
+ 'nosettle':(P,"    if (load.carriers.size === 0) await ask(load);","    if (load.carriers.size === 0 && carrier !== carrier) await ask(load);"),
+ 'noask':(S,"    projectLoad.askNow();\n",""),
 }
 f,a,b=M[sys.argv[1]]; s=open(f).read(); assert s.count(a)==1,sys.argv[1]; open(f,'w').write(s.replace(a,b))
