@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# go.sh "<msg>" jobs...
-cd /home/user/tooday; m=$1; shift; python3 tmp310/gen.py "$@"; git add tmp310 .github/workflows/tmp310.yml; git commit -qm "chore: tmp310 $m"; git push -q -u origin HEAD 2>&1 | tail -2; git rev-parse --short HEAD
