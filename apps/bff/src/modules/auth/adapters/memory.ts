@@ -237,7 +237,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   async isSessionLive(sessionId: string): Promise<boolean> {
     const now = Date.now();
     for (const record of this.tokens.values()) {
-      if (record.sessionId === sessionId && record.absoluteExpiresAt > now) return true;
+      if (record.sessionId === sessionId && record.supersededAt === null && !isRefreshTokenExpired(record, now)) return true;
     }
     return false;
   }
