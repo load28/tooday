@@ -20,7 +20,7 @@ const db = createPostgresMigrationDatabase({
   logger,
 });
 try {
-  const { applied } = await migrateToLatest(db);
+  const { applied } = await migrateToLatest(db, { logger });
   logger.info('migrations_applied', { applied });
   if (appLogin) {
     await ensureAppLogin(db, appLogin);
