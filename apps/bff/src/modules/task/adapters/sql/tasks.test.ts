@@ -102,7 +102,7 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
     const projects = new SqlProjectStore(db, DEFAULT_USER_QUOTAS.projectsPerUser);
-    const project = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
+    const { project } = await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
     await new SqlTaskStore(db, DEFAULT_USER_QUOTAS.tasksPerUser).create({ ...TASK_INPUT, projectId: project.id });
     await sql`
       insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, deleted_at)
