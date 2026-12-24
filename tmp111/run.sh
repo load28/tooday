@@ -12,6 +12,7 @@ src) cd $(readlink -f apps/bff/node_modules/$2); shift 2; bash -c "$*" ;;
 size) ap ${2:-main}; bash tmp111/size.sh ;;
 cat) cat ${2//,/ } ;;
 herd) ap $2; cp tmp111/herd.ts apps/bff/src/tmp111-herd.ts; ulimit -n 65000; cd apps/bff; for n in ${3//,/ }; do for w in ${4//,/ }; do LABEL="$2 나눔${w}ms" SPREAD=$w KILL_AFTER=${5:-0} N=$n BUN_CONFIG_MAX_HTTP_REQUESTS=20000 timeout 150 bun src/tmp111-herd.ts 2>&1 | tail -20; done; done ;;
+zip) cat /opt/google/chrome/* >/dev/null 2>&1; for l in main T346; do git reset -q --hard; ap $l; t=$(date +%s%N); (cd apps/web; rm -rf .output; NODE_ENV=production NITRO_PRESET=node-server bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); echo "## [$l] 빌드 $(( ($(date +%s%N)-t)/1000000 ))ms, public $(du -sb apps/web/.output/public | cut -f1)바이트, 파일 $(find apps/web/.output/public -type f | wc -l), gz $(find apps/web/.output/public -name '*.gz' | wc -l) br $(find apps/web/.output/public -name '*.br' | wc -l), woff2 압축본 $(find apps/web/.output/public -name '*.woff2.*' | wc -l)"; rm -rf /tmp/out-$l; cp -r apps/web/.output /tmp/out-$l; done; timeout 600 bun tmp111/zip.ts ;;
 dep) timeout 700 python3 tmp111/dep.py ;;
 esac
 exit 0
