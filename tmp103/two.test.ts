@@ -12,10 +12,10 @@ it('둘', async () => {
     const rows = [task, { ...task, id: 't2', title: '둘' }];
     const holds: { id: string; ok(): void; no(): void }[] = []; const version = new Map<string, number>();
     transport.snapshot = async () => ({ tasks: rows, projects: [project], cursor: 1 });
-    transport.update = ({ id, patch }) => new Promise((ok, no) => holds.push({ id, ok: () => { const v = (version.get(id) ?? 1) + 1; version.set(id, v); const i = rows.findIndex((r) => r.id === id); rows[i] = { ...(rows[i] as Task), ...patch, version: v }; ok({ task: rows[i] as Task }); }, no: () => no(new Error('x')) }));
+    transport.update = ({ id, patch }) => new Promise((ok, no) => holds.push({ id, ok: () => { const v = (version.get(id) ?? 1) + 1; version.set(id, v); const i = rows.findIndex((r) => r.id === id); rows[i] = { ...(rows[i] as Task), date: '2026-09-17', ...patch, version: v }; ok({ task: rows[i] as Task }); }, no: () => no(new Error('x')) }));
     const data = createTaskServerCache('u1', transport, { realtime: false });
     await data.preload(week); const view = data.taskView(week); const log: string[] = [];
-    const show = () => [...view.values()].map((t) => `${t.id}:${t.title}:${t.status}:v${t.version}`).join(' ');
+    const show = () => [...view.values()].map((t) => `${t.id}:${t.title}:${t.status}:${t.date.slice(8)}:v${t.version}`).join(' ');
     view.subscribeChanges(() => log.push(show()));
     const first = data.commands.setTaskStatus({ taskId: 't1', status: 'done' }).then(() => '저장됨', () => '실패');
     const second = data.commands.renameTask({ taskId: other, title: '고침' }).then(() => '저장됨', () => '실패');

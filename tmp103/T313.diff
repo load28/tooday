@@ -1,28 +1,37 @@
 diff --git a/apps/web/src/entities/task/commands.ts b/apps/web/src/entities/task/commands.ts
-index 7c7e01b..5ec1fbe 100644
+index 7c7e01b..6a08e90 100644
 --- a/apps/web/src/entities/task/commands.ts
 +++ b/apps/web/src/entities/task/commands.ts
-@@ -13,6 +13,7 @@ type TaskCommandDependencies = {
+@@ -13,6 +13,8 @@ type TaskCommandDependencies = {
    signal: AbortSignal;
    whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T>;
    confirmTask(action: Action, task: Task): Promise<void>;
 +  confirmSave(action: Action, task: Task): void;
++  showSaved(): Promise<void>;
    confirmRemoval(id: string): Promise<void>;
    confirmProject(project: Project, syncSeq: number): Promise<void>;
  };
-@@ -51,8 +52,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+@@ -51,8 +53,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
          mutationFn: async () => {
            const { task } = await send(id, () => transport.update({ id, patch }, signal));
            check();
 -          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
 -          void deps.confirmTask(action, task);
-+          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다.
++          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 그때 다른 저장이 돌고 있으면 showSaved가 보인다.
 +          deps.confirmSave(action, task);
          },
        });
        try {
+@@ -70,6 +72,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+       }
+       // 실패 시 DB가 이 트랜잭션의 낙관적 변경만 제거한다. 원본 스냅샷을 복원하지 않는다.
+       await transaction.when('settled');
++      await deps.showSaved();
+     });
+   }
+ 
 diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
-index ea5c398..484b010 100644
+index ea5c398..d7a6aa6 100644
 --- a/apps/web/src/entities/task/server-cache.test.ts
 +++ b/apps/web/src/entities/task/server-cache.test.ts
 @@ -774,24 +774,6 @@ describe('공용 Task 데이터', () => {
@@ -94,7 +103,7 @@ index ea5c398..484b010 100644
    it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
      const remote = server();
      const data = make(remote.transport);
-@@ -2375,6 +2341,92 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+@@ -2375,6 +2341,101 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
    });
  });
  
@@ -155,6 +164,15 @@ index ea5c398..484b010 100644
 +      },
 +      others: ['beside 바뀐 업무 todo'],
 +    },
++    {
++      name: '다른 업무의 저장',
++      run: ({ data, remote }: Saving) => {
++        const saved: Task = { ...beside, title: '다른 기기가 바꾼 업무', status: 'done', version: 3 };
++        vi.mocked(remote.transport.update).mockResolvedValueOnce({ task: saved });
++        return data.commands.setTaskStatus({ taskId: beside.id, status: 'done' });
++      },
++      others: ['beside 다른 기기가 바꾼 업무 done'],
++    },
 +  ];
 +
 +  it.each(cases)('$name: 바로 끝나고, 저장 중인 값과 저장의 결과는 그대로다', async ({ run, others }) => {
@@ -188,7 +206,7 @@ index ea5c398..484b010 100644
    const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
    const never = () => new Promise<never>(() => {});
 diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
-index 57e1f34..368cdf1 100644
+index 57e1f34..fe69e97 100644
 --- a/apps/web/src/entities/task/server-cache.ts
 +++ b/apps/web/src/entities/task/server-cache.ts
 @@ -244,6 +244,13 @@ export function createTaskServerCache(
@@ -205,7 +223,7 @@ index 57e1f34..368cdf1 100644
    function prune() {
      if (acting.size > 0) return;
      // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
-@@ -388,13 +395,13 @@ export function createTaskServerCache(
+@@ -388,13 +395,14 @@ export function createTaskServerCache(
      },
      confirmTask(action, task) {
        const applied = taskRows.apply([byVersion(task)]);
@@ -221,18 +239,19 @@ index 57e1f34..368cdf1 100644
 +      taskRows.applyWithSave([byVersion(task)]);
 +      noteConfirmed(action, task);
 +    },
++    showSaved: taskRows.showHeld,
      async confirmRemoval(id) {
        await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
        aggregates.reportTask({ id, version: Number.POSITIVE_INFINITY });
 diff --git a/apps/web/src/entities/task/synced-rows.test.ts b/apps/web/src/entities/task/synced-rows.test.ts
-index 9474b77..d5d9cae 100644
+index 9474b77..11159f6 100644
 --- a/apps/web/src/entities/task/synced-rows.test.ts
 +++ b/apps/web/src/entities/task/synced-rows.test.ts
-@@ -101,10 +101,47 @@ describe('createSyncedRows', () => {
+@@ -101,10 +101,55 @@ describe('createSyncedRows', () => {
      expect(begin.mock.calls).toEqual([[{ snapshot: true }], [{ snapshot: true }]]);
    });
  
-+  it('저장이 붙잡은 커밋은 지금 있는 모든 행의 스냅샷으로 이어 바로 보이고, 그 저장의 답이거나 붙잡히지 않으면 바뀐 행만 쓴다 (T313)', async () => {
++  it('저장이 붙잡은 커밋은 지금 있는 모든 행의 스냅샷으로 이어 바로 보이고, 저장의 답은 저장이 끝난 뒤에도 붙잡혀 있을 때만 그렇게 한다 (T313)', async () => {
 +    const rows = createSyncedRows<Row>();
 +    const { sink, commits } = recordingSink();
 +    const { begin, commit } = sink;
@@ -252,8 +271,11 @@ index 9474b77..d5d9cae 100644
 +    await rows.remove([{ id: 'b', stamp: 2 }]);
 +    await rows.forget([{ id: 'c', stamp: 1 }]);
 +    rows.applyWithSave([at(1, 'a'), at(3, 'd')]);
++    await rows.showHeld();
 +    saving = false;
-+    await rows.apply([at(3, 'a')]);
++    rows.applyWithSave([at(3, 'a')]);
++    await rows.showHeld();
++    await rows.apply([at(4, 'a')]);
 +
 +    expect(commits.map((writes, i) => [kinds[i], ...writes])).toEqual([
 +      ['스냅샷', 'insert a=v1', 'insert b=v1', 'insert c=v1'],
@@ -264,7 +286,11 @@ index 9474b77..d5d9cae 100644
 +      ['바뀐 행', 'delete c'],
 +      ['스냅샷', 'insert a=v2', 'insert d=v2'],
 +      ['바뀐 행', 'update d=v3'],
++      ['바뀐 행'],
++      ['스냅샷', 'insert a=v2', 'insert d=v3'],
 +      ['바뀐 행', 'update a=v3'],
++      ['바뀐 행'],
++      ['바뀐 행', 'update a=v4'],
 +    ]);
 +  });
 +
@@ -273,11 +299,12 @@ index 9474b77..d5d9cae 100644
      rows.detach();
      await rows.apply([at(9, 'a')]);
 +    rows.applyWithSave([at(9, 'a')]);
++    await rows.showHeld();
      await rows.remove([{ id: 'a', stamp: 9 }]);
      expect(rows.has('a')).toBe(false);
      const next = recordingSink();
 diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
-index bb9c241..73469d9 100644
+index bb9c241..720e933 100644
 --- a/apps/web/src/entities/task/synced-rows.ts
 +++ b/apps/web/src/entities/task/synced-rows.ts
 @@ -1,4 +1,4 @@
@@ -323,16 +350,20 @@ index bb9c241..73469d9 100644
    function takeOut(ids: readonly string[]): Write<T>[] {
      return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
    }
-@@ -49,19 +63,21 @@ export function createSyncedRows<T extends Row>() {
+@@ -49,19 +63,26 @@ export function createSyncedRows<T extends Row>() {
        stamps.clear();
      },
      async apply(rows: readonly Stamped<T>[]): Promise<void> {
--      if (!sink) return;
--      await commit(rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put));
 +      if (sink) await commitNow(putNewer(rows));
 +    },
 +    applyWithSave(rows: readonly Stamped<T>[]): void {
 +      if (sink) commit(putNewer(rows));
++    },
++    async showHeld(): Promise<void> {
+       if (!sink) return;
+-      await commit(rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put));
++      sink.begin();
++      await (sink.commit() === true || commitAllRows(sink));
      },
      async remove(refs: readonly StampedId[]): Promise<void> {
        if (!sink) return;
@@ -350,10 +381,10 @@ index bb9c241..73469d9 100644
    };
  }
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index e4eb4d8..e5b5b36 100644
+index e4eb4d8..f514572 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
-@@ -74,6 +74,11 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+@@ -74,6 +74,12 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
    낙관적으로 넣는다. 저장이 실패하면 함께 사라지므로, 그사이 지워진 업무가 원본에 남지 않는다.
  - **도는 액션의 업무는 받아 둔 범위 밖으로 옮겨졌어도 델타를 받는다**(T305). 받지 않으면 늦게 온 저장의 답이 더 새로운 것으로 보여
    옛 값이 남는다. 액션이 성공하든 실패하든 끝나면 범위 밖의 행은 정리한다.
@@ -362,11 +393,12 @@ index e4eb4d8..e5b5b36 100644
 +  그래서 미뤄진 커밋(`commit()`이 `true`를 돌려주지 않음)에는 지금 있는 모든 행을 담은 스냅샷(`begin({ snapshot: true })`)을 이어서
 +  커밋한다(`apply`, `remove`, `forget`). DB는 스냅샷을 앞의 커밋과 함께 바로 적용하고, 저장 중인 낙관적 변경을 그 위에 다시 얹는다.
 +  저장 자신의 답은 그 저장이 끝나며 함께 보이면 되므로 바뀐 행만 넣는다(`applyWithSave`).
++  끝났을 때 다른 저장이 돌고 있으면 그 답도 붙잡혀 있으므로, 붙잡힌 것이 있을 때만 스냅샷으로 보인다(`showHeld`).
  - Task·Project 생성은 서버 응답을 받은 뒤 반영한다. 삭제는 서버 확인 후 제거한다.
    모든 액션이 낙관적일 필요는 없다.
  - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
 diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
-index e48c52a..4812406 100644
+index e48c52a..0edab98 100644
 --- a/docs/conventions/web-entities.md
 +++ b/docs/conventions/web-entities.md
 @@ -59,7 +59,7 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
@@ -374,7 +406,7 @@ index e48c52a..4812406 100644
  
  - `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
 -- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
-+- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 넣고 빼는 것은 다른 저장이 도는 중에도 바로 보인다. 저장의 답만 `applyWithSave`로 넣어 그 저장이 끝날 때 함께 보인다(T313). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
++- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 넣고 빼는 것은 다른 저장이 도는 중에도 바로 보인다. 저장의 답만 `applyWithSave`로 넣어 그 저장이 끝날 때 함께 보이고, 그때도 다른 저장이 붙잡고 있으면 `showHeld`로 보인다(T313). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
  - `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 다시 맞추기가 받는 중인 범위의 답을 기다리면 멈춘 화면이 열린 화면을 붙잡기 때문이다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
  - `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `server-cache.ts`가 준다.
  - `sync-cursor.ts` / `createSyncCursor`: 델타를 어느 자리부터 받을지만 정한다. 커서는 원본에 든 답 가운데 가장 이른 자리다(T306). `installed`는 스냅샷을 넣었다고 알리고, 커서가 뒤로 물러났으면 `true`를 준다. 그때는 부르는 쪽이 다시 당긴다. `advance`는 델타 한 쪽을 읽는 일을 감싼다. 끝나면 읽은 데까지 나아가되, 읽는 사이에 넣은 스냅샷보다 앞서지 않고, 더 당길 것이 남았는지 답한다. 읽기가 실패하면 나아가지 않는다.

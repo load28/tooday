@@ -10,6 +10,9 @@ MUTANTS=[
 ('첫 행을 빠뜨림',R,"of present.values()) target","of [...present.values()].slice(1)) target"),
 ('저장의 답도 스냅샷',R,"if (sink) commit(putNewer(rows));","if (sink) commitNow(putNewer(rows));"),
 ('만들기의 답을 미룸',C,"await deps.confirmTask(action, task);","deps.confirmSave(action, task);"),
+('저장 뒤 붙잡힌 답을 안 보임',C,"      await deps.showSaved();\n",""),
+('붙잡힌 것을 늘 스냅샷',R,"await (sink.commit() === true || commitAllRows(sink))","sink.commit(); await commitAllRows(sink)"),
+('붙잡힌 것을 스냅샷 안 함',R,"await (sink.commit() === true || commitAllRows(sink))","await sink.commit()"),
 ('저장의 답을 넣지 않음',S,"      taskRows.applyWithSave([byVersion(task)]);\n",""),
 ('저장의 답 뒤 다시 읽지 않음',S,"    if (action.resyncs === resyncs) return;","    if (action.resyncs >= 0) return;"),
 ]
