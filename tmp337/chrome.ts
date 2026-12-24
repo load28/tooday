@@ -215,5 +215,27 @@ if (what === 'review' || what === 'frozen2') {
     }
   }
 }
+if (what === 'round2') {
+  const all = ['auth.logout', 'auth.logoutAll', 'auth.deleteAccount'];
+  const rec2 = (words: string[]) => page.evaluate(`(() => { const W = ${JSON.stringify(words)}; const t0 = performance.now(); const seen = window.__rec = []; const look = () => { const b = document.body?.innerText ?? ''; const s = location.pathname.replace(/[0-9a-f-]{36}/, 'id') + ' {' + W.filter((w) => b.includes(w)).join(',') + '} ' + (b.includes('이메일과 비밀번호를 입력') ? '로그인 화면' : b.includes('찾을 수 없') ? '찾을 수 없음' : b.includes('할 일 0개') ? '빈 오늘' : '') + ([...document.querySelectorAll('[role=alert]')].map((x) => x.innerText).filter(Boolean).map((x) => ' 오류:' + x.slice(0, 24)).join('')); if (seen.at(-1)?.[1] !== s) seen.push([Math.round(performance.now() - t0), s]); requestAnimationFrame(look); }; look(); return 0; })()`);
+  const got = async () => JSON.stringify(await page.evaluate('window.__rec'));
+  for (const proc of all) for (const way of ['뒤로', '프로젝트로', '인사이트로', '새 업무로']) {
+    const { projects } = await reset(); await settings(); const release = hold(proc); await leaveBy(proc); await back();
+    if (way === '프로젝트로') await go('/projects/$projectId', { projectId: projects[0]!.id }); if (way === '인사이트로') await go('/insights'); if (way === '새 업무로') await go('/tasks/new'); await Bun.sleep(700);
+    log = []; await rec2(['오늘 업무', '먼 업무', '앱0', '앱1', '@tooday.app']); const t0 = performance.now(); release(); await Bun.sleep(1500);
+    out(`비운 뒤 ${proc} ${way}: ${await got()} | 답을 놓은 뒤 시작한 요청 ${log.filter((x) => x.at > t0 && x.n !== proc).map((x) => x.n).join(' ') || '없음'} | 오류 ${JSON.stringify((await page.read()).errors.slice(0, 2))}`);
+  }
+  for (const proc of all) {
+    await reset(); await settings(); await raw.send('Network.enable'); await raw.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await rec2(['@tooday.app']); await leaveBy(proc); await Bun.sleep(1200); const off = await got();
+    await raw.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await Bun.sleep(300); await press(flow[proc]!.at(-1)!); out(`망이 끊긴 채 ${proc}: ${off} | 다시 붙고 한 번 더: 로그인 ${await until('가입하기', 4000)}ms ${await at()}`);
+  }
+  const two = await chrome.openPage();
+  for (const held of [true, false]) for (const stay of ['설정에 그대로', '뒤로 떠남']) for (let i = 0; i < 3; i++) {
+    await reset(); await two.open(`${web}/today`); await until('오늘 업무', 8000, two); await Bun.sleep(500); await settings(); await settings(two); for (const l of flow['auth.logout']!.slice(0, 1)) { await press(l, two); await Bun.sleep(450); }
+    const release = held ? hold('auth.logout') : () => {}; if (!held) rtt = 300; await press('로그아웃'); await Bun.sleep(450); await press('로그아웃'); await Bun.sleep(held ? 400 : 60); if (stay === '뒤로 떠남') await page.evaluate('(history.back(), 0)'); await Bun.sleep(50);
+    holds.clear(); const t0 = performance.now(); await press('로그아웃', two); const a = await until('가입하기', 40_000); const total = Math.round(performance.now() - t0); release(); rtt = 0;
+    out(`두 탭 잇달아(${held ? '첫 답을 붙잡음' : '왕복 300ms'}, 탭1 ${stay}) ${i + 1}: 탭2가 누른 때부터 탭1이 로그인 화면까지 ${a < 0 ? '40초 안에 안 감' : `${total}ms`}, 탭2 ${await at(two)}`);
+  }
+}
 out(`화면 오류 ${JSON.stringify((await page.read()).errors.slice(0, 3))}`);
 await chrome.close(); server.kill(); bff.kill(); process.exit(0);

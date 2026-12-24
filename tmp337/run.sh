@@ -7,6 +7,7 @@ if [ "$arm" = replace ]; then sed -i "s#signedOut: () => void router.navigate({ 
 V=node_modules/.bin/vitest
 case $kind in
 checks) bun run typecheck 2>&1 | grep -E "error|Tasks:"; (cd apps/web && NO_COLOR=1 $V run 2>&1 | grep -E 'Tests|Test Files|FAIL|Error:' | sort | uniq | head -40) ;;
+trace) cp tmp337/tabs.test.ts apps/web/src/app/tmp337.test.ts; (cd apps/web; ARM=$arm SEEDS=10003999,40004645 BUDGET=50 NO_COLOR=1 $V run src/app/tmp337.test.ts 2>&1 | tail -5); cat /tmp/fuzz; cut -c1-1500 /tmp/trace | sort | uniq -c | sort -rn | head -8 ;;
 flaky) for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done
   for i in $(seq 1 25); do (cd apps/web && NO_COLOR=1 $V run src/app/session-lost.test.ts src/entities/auth/server-cache.test.ts src/features/auth/settings-security.test.tsx src/features/auth/settings-screen.test.tsx 2>&1 | grep -E '^ +Tests|FAIL|Duration' | tr '\n' ' '; echo); done; kill $(jobs -p) ;;
 mut) python3 -I tmp337/mutants.py ;;
