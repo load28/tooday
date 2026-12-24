@@ -1,4 +1,9 @@
-import { buildDocumentCsp, buildWebSecurityHeaders, isValidCspNonce } from '../../apps/web/src/app/security-headers.ts';
+import {
+  buildDocumentCsp,
+  buildDocumentHeaders,
+  buildWebSecurityHeaders,
+  isValidCspNonce,
+} from '../../apps/web/src/app/security-headers.ts';
 import { type Fields, fields } from './rendered-manifest.ts';
 
 export const containerLimits: readonly string[] = [
@@ -18,11 +23,16 @@ export const webServer: Server = { port: 3000, readyPath: '/robots.txt', stopTim
 
 type ResponseHead = Pick<Response, 'status' | 'headers'>;
 
-const commonHeaders = Object.entries(buildWebSecurityHeaders({ isProduction: true }));
+const staticFileHeaders = buildWebSecurityHeaders({ isProduction: true });
+const documentHeaders = buildDocumentHeaders({ isProduction: true });
 
-const headErrors = ({ status, headers }: ResponseHead, expectedStatus: number): readonly string[] => [
+const headErrors = (
+  { status, headers }: ResponseHead,
+  expectedStatus: number,
+  expectedHeaders: Record<string, string>,
+): readonly string[] => [
   ...(status === expectedStatus ? [] : [`상태가 ${expectedStatus}이어야 한다(지금: ${status})`]),
-  ...commonHeaders
+  ...Object.entries(expectedHeaders)
     .filter(([name, value]) => headers.get(name) !== value)
     .map(([name, value]) => `${name} 헤더가 ${JSON.stringify(value)}여야 한다(지금: ${JSON.stringify(headers.get(name))})`),
 ];
@@ -65,13 +75,13 @@ export const documentErrors = ({ expectedStatus, response, html, bffPublicUrl }:
   const nonces = scriptNoncesOf(html);
   const nonce = nonces.find((value): value is string => value !== null && isValidCspNonce(value));
   return [
-    ...headErrors(response, expectedStatus),
+    ...headErrors(response, expectedStatus, documentHeaders),
     ...scriptErrors(nonces, nonce),
     ...cspErrors(response.headers.get('Content-Security-Policy'), nonce, bffPublicUrl),
   ];
 };
 
-export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200);
+export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200, staticFileHeaders);
 
 const killedExitCode = 137;
 

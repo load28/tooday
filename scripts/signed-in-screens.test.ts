@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { RedisClient } from 'bun';
 import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
 const ACCESS_COOKIE = 'tooday_access';
 const REFRESH_COOKIE = 'tooday_refresh';
+const SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS = 2_000;
 
 interface Server {
   command: string[];
@@ -21,6 +23,9 @@ function freePorts() {
   holders.bff.stop();
   return ports;
 }
+
+const redis = new RedisClient(process.env.REDIS_TEST_URL);
+afterAll(() => redis.close());
 
 beforeAll(async () => {
   const build = Bun.spawn(['bun', 'run', 'build'], {
@@ -39,6 +44,7 @@ describe.each([
   const stops: (() => Promise<unknown>)[] = [];
   let web: string;
   let api: string;
+  let apiOnThisMachine: string;
   let page: Page;
 
   async function start({ command, cwd, env, readyUrl }: Server) {
@@ -71,6 +77,22 @@ describe.each([
     `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
       .then((answer) => answer.json())`;
 
+  async function logOutEverywhereFromAnotherDevice(account: { email: string; password: string }) {
+    const send = (procedure: string, input: object, headers: Record<string, string>) =>
+      fetch(`${apiOnThisMachine}/trpc/${procedure}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-client': 'native', ...headers },
+        body: JSON.stringify(input),
+      });
+    const login = await send('auth.login', account, {});
+    const { result } = (await login.json()) as { result: { data: { accessToken: string } } };
+    const { status } = await send('auth.logoutAll', {}, { authorization: `Bearer ${result.data.accessToken}` });
+    expect(status).toBe(200);
+  }
+
+  const cacheControlOf = (address: string) =>
+    page.evaluate(`fetch(${address}).then(({ headers }) => headers.get('cache-control'))`);
+
   const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
     waitFor(async () => {
       const screen = await page.read();
@@ -83,6 +105,14 @@ describe.each([
     return readWhen(`${path}에 "${text}"가 보인다`, (screen) => screen.text.includes(text));
   }
 
+  async function openAndReadFromApi(path: string, text: string) {
+    await openAndRead(path, text);
+    await waitFor(async () => {
+      const answered = `performance.getEntriesByType('resource').some(({ name }) => name.startsWith('${api}/trpc/'))`;
+      if (!(await page.evaluate(answered))) throw new Error(`${path}: 화면이 아직 API의 답을 받지 않았다`);
+    });
+  }
+
   async function expireAccess() {
     await page.open('about:blank');
     await page.deleteCookie(ACCESS_COOKIE, api);
@@ -93,6 +123,7 @@ describe.each([
     const ports = freePorts();
     web = `http://${webHost}:${ports.web}`;
     api = `http://${apiHost}:${ports.bff}`;
+    apiOnThisMachine = `http://localhost:${ports.bff}`;
     await start({
       command: ['bun', '--no-env-file', 'src/index.ts'],
       cwd: join(repo, 'apps/bff'),
@@ -102,12 +133,12 @@ describe.each([
         BFF_PORT: String(ports.bff),
         BFF_ALLOWED_ORIGINS: web,
       },
-      readyUrl: `http://localhost:${ports.bff}/ready`,
+      readyUrl: `${apiOnThisMachine}/ready`,
     });
     await start({
       command: ['node', '.output/server/index.mjs'],
       cwd: join(repo, 'apps/web'),
-      env: { PORT: String(ports.web), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: `http://localhost:${ports.bff}` },
+      env: { PORT: String(ports.web), BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: apiOnThisMachine },
       readyUrl: `http://localhost:${ports.web}/login`,
     });
     const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
@@ -128,6 +159,18 @@ describe.each([
     },
     30_000,
   );
+
+  test.each(['/login', '/', '/no-such-page'])('문서는 저장하지 않게 한다: %s', async (path) => {
+    await openAndRead('/login', '가입하기');
+    expect(await cacheControlOf(`'${path}'`)).toBe('no-store');
+  });
+
+  test('정적 파일은 저장하게 한다', async () => {
+    await openAndRead('/login', '가입하기');
+    const hashedFile = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/assets/')).name";
+    expect(await cacheControlOf(hashedFile)).toBe('public, max-age=31536000, immutable');
+    expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
+  });
 
   describe('로그인한 사람은', () => {
     const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID() };
@@ -195,6 +238,50 @@ describe.each([
       await openAndRead('/projects', '인사이트');
       expect(await callApi('auth.logoutAll', {})).toBe(200);
       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+    }, 60_000);
+
+    async function goBackToLogin() {
+      await page.back();
+      return readWhen('로그인 화면이 열린다', ({ path, text }) => path === '/login' && text.includes('가입하기'));
+    }
+
+    test('로그아웃하고 다른 곳으로 간 뒤 뒤로 가면 앞 사용자의 화면이 비치지 않고 로그인 화면이 열린다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/settings', account.email);
+      expect(await callApi('auth.logout', {})).toBe(200);
+      await page.open('about:blank');
+      expect((await goBackToLogin()).seen.join()).not.toContain(account.email);
+    }, 60_000);
+
+    test('다른 곳에 가 있는 사이 다른 기기가 모두 로그아웃해도 뒤로 가면 같다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndReadFromApi('/projects', '인사이트');
+      await page.open('about:blank');
+      await logOutEverywhereFromAnotherDevice(account);
+      expect((await goBackToLogin()).seen.join()).not.toContain('인사이트');
+    }, 60_000);
+
+    test('다른 곳으로 떠난 화면은 SSE 자리를 바로 내놓는다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      const { result } = (await page.evaluate(readApi('auth.getCurrentUser', {}))) as {
+        result: { data: { user: { id: string } } };
+      };
+      const expectSeats = (count: number, timeoutMs?: number) =>
+        waitFor(async () => expect(await redis.zcard(`sse:${result.data.user.id}`)).toBe(count), timeoutMs);
+      await openAndReadFromApi('/projects', '인사이트');
+      await expectSeats(1);
+      await page.open('about:blank');
+      await expectSeats(0, SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS);
+    }, 60_000);
+
+    test('앱 안에서 옮겼다가 뒤로 가면 문서를 새로 열지 않는다', async () => {
+      await openAndRead('/projects', '인사이트');
+      await page.press('인사이트');
+      await readWhen('인사이트가 열린다', ({ path }) => path === '/insights');
+      const openedAt = await page.evaluate('performance.timeOrigin');
+      await page.back();
+      await readWhen('프로젝트로 돌아온다', ({ path }) => path === '/projects');
+      expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
     }, 60_000);
 
     test('다른 탭에서 로그아웃한 것을 알게 된 설정 화면에서 단추를 누르면 로그인 화면으로 간다', async () => {

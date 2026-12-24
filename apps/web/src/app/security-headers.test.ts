@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildDocumentCsp, buildWebSecurityHeaders, createCspNonce, isValidCspNonce, originOfBffUrl } from './security-headers';
+import {
+  buildDocumentCsp,
+  buildDocumentHeaders,
+  buildWebSecurityHeaders,
+  createCspNonce,
+  isValidCspNonce,
+  originOfBffUrl,
+} from './security-headers';
 
 describe('buildWebSecurityHeaders', () => {
   it('공통 헤더를 걸고 개발에서는 HSTS를 안 붙인다', () => {
@@ -23,6 +30,17 @@ describe('buildWebSecurityHeaders', () => {
       expect(headers).not.toHaveProperty('Content-Security-Policy-Report-Only');
     }
   });
+});
+
+describe('buildDocumentHeaders (T325)', () => {
+  it.each([true, false])(
+    '공통 헤더에 저장 금지만 더하고, 정적 자산과 함께 쓰는 공통 헤더에는 넣지 않는다: 프로덕션 %s',
+    (isProduction) => {
+      const common = buildWebSecurityHeaders({ isProduction });
+      expect(buildDocumentHeaders({ isProduction })).toEqual({ ...common, 'Cache-Control': 'no-store' });
+      expect(common).not.toHaveProperty('Cache-Control');
+    },
+  );
 });
 
 describe('CSP nonce·문서 정책 (T052 B v1.4)', () => {
