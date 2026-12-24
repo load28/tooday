@@ -7,6 +7,7 @@ bff) ap $2; shift 2; (cd apps/bff && NO_COLOR=1 timeout 400 bun test "$@" 2>&1 |
 web) ap $2; shift 2; (cd apps/web && timeout 400 bunx --no-install vitest run "$@" 2>&1 | grep -E 'Tests|FAIL|Error:|❯ src' | sort | uniq | head -60) ;;
 mut) ap $2; timeout 780 python3 tmp110/mut.py ${4:-$2} ${3:-0/1} ;;
 build) for l in main $2; do git checkout -q -- apps; git reset -q --hard HEAD; ap $l; (cd apps/web; rm -rf .output; NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b; echo "## [$l] 서버 헤더 이름이 든 브라우저 파일: $(grep -rl x-amzn-trace-id .output/public | wc -l), 갱신 오류가 든 파일: $(grep -rl 'refresh unavailable' .output/public --include=*.js | wc -l), js $(cat $(find .output/public -name '*.js') | wc -c)바이트, 파일 $(find .output/public -name '*.js' | wc -l)"); done ;;
+msg) ap $2; cp tmp110/msg.test.ts apps/bff/src/tmp110.test.ts; (cd apps/bff; bun test src/tmp110.test.ts 2>&1 | grep -E "##|error|pass|fail") ;;
 src) cd $(readlink -f apps/bff/node_modules/$2); shift 2; bash -c "$*" ;;
 esac
 exit 0

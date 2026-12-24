@@ -1,0 +1,427 @@
+diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
+index 7e13001..f9d8545 100644
+--- a/apps/bff/src/app.test.ts
++++ b/apps/bff/src/app.test.ts
+@@ -148,7 +148,7 @@ describe('health', () => {
+ 
+ describe('ready (T056)', () => {
+   it('점검이 통과하면 200', async () => {
+-    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
++    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }], { logger: silentLogger });
+     const { app } = setup({}, { readiness });
+     const res = await app.request('/ready');
+     expect(res.status).toBe(200);
+@@ -157,7 +157,7 @@ describe('ready (T056)', () => {
+   });
+ 
+   it('종료 중이면 503 — liveness(/health)는 그대로 200', async () => {
+-    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
++    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }], { logger: silentLogger });
+     const { app } = setup({}, { readiness });
+     readiness.markDraining();
+     expect((await app.request('/ready')).status).toBe(503);
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index df8112d..b9352fc 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -244,8 +244,8 @@ async function startServer(env: Record<string, string>) {
+     stderr: 'inherit',
+   });
+   const started = Promise.withResolvers<number>();
++  let output = '';
+   const readOutput = async () => {
+-    let output = '';
+     for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+       output += chunk;
+       const [, port] = /"message":"server_started".*"port":(\d+)/.exec(output) ?? [];
+@@ -256,6 +256,11 @@ async function startServer(env: Record<string, string>) {
+   void readOutput();
+   const port = await started.promise;
+   return {
++    logs: (message: string) =>
++      output
++        .split('\n')
++        .filter((line) => line.includes(`"message":"${message}"`))
++        .map((line) => JSON.parse(line)),
+     async ready() {
+       const response = await fetch(`http://127.0.0.1:${port}/ready`);
+       return { status: response.status, checks: (await response.json()).checks };
+@@ -299,6 +304,9 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
+       expect(await bff.ready()).toEqual(READY);
+       proxy.stop();
+       expect(await bff.ready()).toEqual(NOT_READY);
++      await waitFor(() => bff.logs('readiness_check_failed').some(({ code }) => code === 'ECONNREFUSED'));
++      expect(bff.logs('readiness_check_failed')[0]).toMatchObject({ level: 'warn', check: 'database' });
++      expect(bff.logs('readiness_check_recovered')).toEqual([expect.objectContaining({ level: 'info', check: 'database' })]);
+     } finally {
+       await bff.stop('SIGKILL');
+     }
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 44a0bb8..c160051 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -131,15 +131,18 @@ const readinessDb = createPostgresReadinessDatabase({
+   answerWithinMs: DEFAULT_READINESS_TIMEOUT_MS,
+   logger,
+ });
+-const readiness = createReadiness([
+-  {
+-    name: 'database',
+-    required: true,
+-    run: async () => {
+-      await sql`select 1`.execute(readinessDb);
++const readiness = createReadiness(
++  [
++    {
++      name: 'database',
++      required: true,
++      run: async () => {
++        await sql`select 1`.execute(readinessDb);
++      },
+     },
+-  },
+-]);
++  ],
++  { logger },
++);
+ 
+ const app = createApp({
+   config,
+diff --git a/apps/bff/src/platform/readiness.test.ts b/apps/bff/src/platform/readiness.test.ts
+index adda359..4b024eb 100644
+--- a/apps/bff/src/platform/readiness.test.ts
++++ b/apps/bff/src/platform/readiness.test.ts
+@@ -1,57 +1,170 @@
+ import { describe, expect, test } from 'bun:test';
+ import { createReadiness } from '#bff/platform/readiness';
++import { recordingLogger, silentLogger } from '#bff/platform/testing';
++
++const silent = { logger: silentLogger };
+ 
+ describe('createReadiness', () => {
+   test('필수 점검이 모두 통과하면 준비됨', async () => {
+-    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }]);
++    const readiness = createReadiness([{ name: 'database', required: true, run: async () => {} }], silent);
+     expect(await readiness.check()).toEqual({ ready: true, draining: false, checks: { database: 'ok' } });
+   });
+ 
+   test('필수 점검이 실패하면 준비 안 됨', async () => {
+-    const readiness = createReadiness([
+-      {
+-        name: 'database',
+-        required: true,
+-        run: async () => {
+-          throw new Error('down');
++    const readiness = createReadiness(
++      [
++        {
++          name: 'database',
++          required: true,
++          run: async () => {
++            throw new Error('down');
++          },
+         },
+-      },
+-    ]);
++      ],
++      silent,
++    );
+     expect((await readiness.check()).ready).toBe(false);
+   });
+ 
+   test('선택 점검 실패는 준비 판단에 넣지 않고 본문에만 싣는다', async () => {
+-    const readiness = createReadiness([
+-      { name: 'database', required: true, run: async () => {} },
+-      {
+-        name: 'redis',
+-        required: false,
+-        run: async () => {
+-          throw new Error('down');
++    const readiness = createReadiness(
++      [
++        { name: 'database', required: true, run: async () => {} },
++        {
++          name: 'redis',
++          required: false,
++          run: async () => {
++            throw new Error('down');
++          },
+         },
+-      },
+-    ]);
++      ],
++      silent,
++    );
+     expect(await readiness.check()).toEqual({ ready: true, draining: false, checks: { database: 'ok', redis: 'fail' } });
+   });
+ 
+   test('응답이 없는 점검은 제한 시간 뒤 실패로 본다', async () => {
+-    const readiness = createReadiness([{ name: 'database', required: true, run: () => new Promise(() => {}) }], 20);
++    const readiness = createReadiness([{ name: 'database', required: true, run: () => new Promise(() => {}) }], {
++      ...silent,
++      timeoutMs: 20,
++    });
+     expect(await readiness.check()).toEqual({ ready: false, draining: false, checks: { database: 'fail' } });
+   });
+ 
+   test('종료 중이면 점검 없이 준비 안 됨', async () => {
+     let ran = false;
+-    const readiness = createReadiness([
+-      {
+-        name: 'database',
+-        required: true,
+-        run: async () => {
+-          ran = true;
++    const readiness = createReadiness(
++      [
++        {
++          name: 'database',
++          required: true,
++          run: async () => {
++            ran = true;
++          },
+         },
+-      },
+-    ]);
++      ],
++      silent,
++    );
+     readiness.markDraining();
+     expect(await readiness.check()).toEqual({ ready: false, draining: true, checks: {} });
+     expect(ran).toBe(false);
+   });
+ });
++
++describe('준비 점검이 실패한 까닭 (T343)', () => {
++  const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
++  const refused = coded('ECONNREFUSED', 'connect ECONNREFUSED 10.0.0.5:5432');
++  const starting = coded('57P03', 'the database system is starting up');
++
++  function setup(timeoutMs?: number) {
++    const { lines, logger } = recordingLogger();
++    let answer: () => Promise<void> = async () => {};
++    const readiness = createReadiness([{ name: 'database', required: true, run: () => answer() }], { logger, timeoutMs });
++    const checkWith = (next: () => Promise<void>) => {
++      answer = next;
++      return readiness.check();
++    };
++    return { readiness, lines, checkWith };
++  }
++  const pass = async () => {};
++  const fail = (error: unknown) => () => Promise.reject(error);
++  const failed = (fields: Record<string, string>) => ({
++    level: 'warn' as const,
++    message: 'readiness_check_failed',
++    fields: { check: 'database', ...fields },
++  });
++  const recovered = {
++    level: 'info' as const,
++    message: 'readiness_check_recovered',
++    fields: { check: 'database', failedForMs: expect.any(Number) },
++  };
++
++  test('되는 동안은 아무것도 남기지 않는다', async () => {
++    const { lines, checkWith } = setup();
++    await checkWith(pass);
++    await checkWith(pass);
++    expect(lines).toEqual([]);
++  });
++
++  test('실패하기 시작할 때와 까닭이 바뀔 때만 남기고, 다시 되면 한 번 남긴다', async () => {
++    const { lines, checkWith } = setup();
++    for (const answer of [fail(refused), fail(refused), fail(starting), fail(refused), pass, pass]) await checkWith(answer);
++    expect(lines).toEqual([
++      failed({ code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 10.0.0.5:5432' }),
++      failed({ code: '57P03', message: 'the database system is starting up' }),
++      recovered,
++    ]);
++  });
++
++  test('다시 실패하면 같은 까닭도 새로 남기고, 안 된 시간은 처음 실패부터 잰다', async () => {
++    const { lines, checkWith } = setup();
++    await checkWith(fail(refused));
++    await Bun.sleep(30);
++    await checkWith(fail(refused));
++    await checkWith(pass);
++    await checkWith(fail(refused));
++    expect(lines).toEqual([
++      failed({ code: 'ECONNREFUSED', message: refused.message }),
++      recovered,
++      failed({ code: 'ECONNREFUSED', message: refused.message }),
++    ]);
++    expect(lines[1]?.fields?.failedForMs).toBeGreaterThanOrEqual(29);
++    expect(lines[1]?.fields?.failedForMs).toBeLessThan(5_000);
++  });
++
++  test('겹쳐 온 점검이 함께 실패해도 한 줄이다', async () => {
++    const { readiness, lines, checkWith } = setup();
++    await Promise.all([checkWith(fail(refused)), readiness.check(), readiness.check()]);
++    expect(lines).toEqual([failed({ code: 'ECONNREFUSED', message: refused.message })]);
++  });
++
++  test('제한 시간을 넘긴 것과, 문자열 코드가 없는 오류는 메시지로 남긴다', async () => {
++    const { lines, checkWith } = setup(20);
++    await checkWith(() => new Promise(() => {}));
++    await checkWith(fail('문자열로 던짐'));
++    expect(lines).toEqual([failed({ message: expect.stringContaining('timed out') }), failed({ message: '문자열로 던짐' })]);
++  });
++
++  test('선택 점검이 실패해도 남기고, 점검마다 따로 센다', async () => {
++    const { lines, logger } = recordingLogger();
++    const readiness = createReadiness(
++      [
++        { name: 'database', required: true, run: fail(refused) },
++        { name: 'redis', required: false, run: fail(refused) },
++      ],
++      { logger },
++    );
++    await readiness.check();
++    expect(lines.map(({ fields }) => fields?.check)).toEqual(['database', 'redis']);
++  });
++
++  test('종료를 시작한 뒤에 끝난 점검의 실패는 남기지 않는다', async () => {
++    const { readiness, lines, checkWith } = setup();
++    const { promise, reject } = Promise.withResolvers<void>();
++    const checked = checkWith(() => promise);
++    readiness.markDraining();
++    reject(refused);
++    expect((await checked).ready).toBe(false);
++    expect(lines).toEqual([]);
++  });
++});
+diff --git a/apps/bff/src/platform/readiness.ts b/apps/bff/src/platform/readiness.ts
+index 4e8169a..a0b0806 100644
+--- a/apps/bff/src/platform/readiness.ts
++++ b/apps/bff/src/platform/readiness.ts
+@@ -1,3 +1,5 @@
++import { errorMessage, type LogFields, type Logger } from '#bff/platform/logging';
++
+ /**
+  * 준비 상태(T056) — 쿠버네티스 readinessProbe와 로드밸런서 헬스체크가 보는 `/ready`의 판단.
+  *
+@@ -5,6 +7,8 @@
+  * - `/ready`는 종료 중(draining)이거나 필수 의존성(DB)에 닿지 못하면 503이다. 트래픽만 다른 Pod로 돌린다.
+  * - Redis는 장애 대체 경로(메모리 한도·DB 세션 등)가 있어 준비 판단에 넣지 않는다. 넣으면 Redis 장애 하나가
+  *   모든 Pod를 동시에 빼 전면 장애가 된다. 상태는 응답 본문에만 싣는다.
++ * - 점검이 실패하기 시작하면 까닭을, 다시 되면 얼마나 안 됐는지를 로그에 남긴다(T343). 5초마다 오는 점검이 같은 까닭으로 이어 실패하는
++ *   동안은 더 남기지 않는다.
+  */
+ export interface ReadinessCheck {
+   name: string;
+@@ -27,8 +31,38 @@ export interface Readiness {
+ 
+ export const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
+ 
+-export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_READINESS_TIMEOUT_MS): Readiness {
++function failureFields(error: unknown): { code?: string; message: string } {
++  const message = errorMessage(error);
++  return error instanceof Error && 'code' in error && typeof error.code === 'string'
++    ? { code: error.code, message }
++    : { message };
++}
++
++function createOutageLog(logger: Logger, fields: LogFields) {
++  let outage: { startedAt: number; reasons: Set<string> } | null = null;
++  return {
++    failed(error: unknown): void {
++      outage ??= { startedAt: performance.now(), reasons: new Set() };
++      const failure = failureFields(error);
++      const reason = failure.code ?? failure.message;
++      if (outage.reasons.has(reason)) return;
++      outage.reasons.add(reason);
++      logger.warn('readiness_check_failed', { ...fields, ...failure });
++    },
++    passed(): void {
++      if (!outage) return;
++      logger.info('readiness_check_recovered', { ...fields, failedForMs: Math.round(performance.now() - outage.startedAt) });
++      outage = null;
++    },
++  };
++}
++
++export function createReadiness(
++  checks: ReadinessCheck[],
++  { logger, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS }: { logger: Logger; timeoutMs?: number },
++): Readiness {
+   let draining = false;
++  const watched = checks.map((item) => ({ item, outages: createOutageLog(logger, { check: item.name }) }));
+   return {
+     markDraining() {
+       draining = true;
+@@ -39,7 +73,7 @@ export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_RE
+     async check() {
+       if (draining) return { ready: false, draining, checks: {} };
+       const results = await Promise.all(
+-        checks.map(async (item) => {
++        watched.map(async ({ item, outages }) => {
+           const signal = AbortSignal.timeout(timeoutMs);
+           try {
+             await Promise.race([
+@@ -48,8 +82,10 @@ export function createReadiness(checks: ReadinessCheck[], timeoutMs = DEFAULT_RE
+                 signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+               }),
+             ]);
++            outages.passed();
+             return [item, 'ok'] as const;
+-          } catch {
++          } catch (error) {
++            if (!draining) outages.failed(error);
+             return [item, 'fail'] as const;
+           }
+         }),
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index f585d20..9adfc4c 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -53,7 +53,7 @@ export function testApp(deps: TestAppDeps) {
+     sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
+     revocations: new InMemorySyncBroker({ logger: silentLogger }),
+     sseSlots: null,
+-    readiness: createReadiness([]),
++    readiness: createReadiness([], { logger: silentLogger }),
+     ...deps,
+   });
+ }
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 9420389..9074f65 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -35,7 +35,9 @@ HPA 최대 Pod 수 × (BFF_PG_POOL_SIZE + 준비 점검 1)  +  마이그레이
+ - 연결, 문장, 응답의 상한이 모두 점검의 상한(2초)이다. 답하지 않는 연결은 그때 버리고 다음 점검이 새로 붙는다. 버릴 때 `database_query_timeout`(`timeoutMs` 2000)이 1줄 찍힌다.
+ - 점검이 겹치면 이 연결 하나를 차례로 쓴다. 앞 점검이 답을 못 받는 동안 온 점검은 최대 2초를 기다린다.
+ - **`/ready`가 200이어도 요청은 실패할 수 있다.** 풀이 찼거나 풀의 연결만 막힌 것은 `trpc_internal_error`와 5xx로 본다. 막힌 연결은 그 연결로 질의를 보낸 뒤 아래 응답 상한(T182)을 넘기면 버려진다.
+-- **거꾸로 요청은 멀쩡한데 `/ready`만 503일 수 있다.** 계정의 연결 한도가 찬 동안 점검이 새로 붙어야 하는 Pod다. 막 뜬 Pod의 첫 점검과, 점검의 연결이 수명(30분)을 다한 뒤의 점검이 그렇다. 로그는 남지 않는다. 자리가 나면 다음 점검이 200이다. 가르는 법은 [런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때"에 있다.
++- **거꾸로 요청은 멀쩡한데 `/ready`만 503일 수 있다.** 계정의 연결 한도가 찬 동안 점검이 새로 붙어야 하는 Pod다. 막 뜬 Pod의 첫 점검과, 점검의 연결이 수명(30분)을 다한 뒤의 점검이 그렇다. 자리가 나면 다음 점검이 200이다. 가르는 법은 [런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때"에 있다.
++- 점검이 실패하기 시작하면 `readiness_check_failed`(warn, `check`·`code`·`message`), 다시 되면 `readiness_check_recovered`(info, `check`·`failedForMs`)가 1줄 찍힌다(T343). `code`는 서버 오류면 SQLSTATE,
++  소켓 오류면 Node 오류 코드이고, 없으면 빠진다. 실패가 이어지는 동안에는 까닭(`code`, 없으면 `message`)마다 한 줄이다. 종료를 시작한 뒤의 503은 남기지 않는다. `failedForMs`는 실패한 첫 점검부터 다시 된 점검까지라, 실제로 끊긴 시간과 점검 간격(5초)만큼 다를 수 있다.
+ - `BFF_PG_IDLE_TIMEOUT_MS`와 `BFF_PG_MAX_LIFETIME_SECONDS`는 이 연결에 듣지 않는다. 늘 기본값(30초, 1800초)이다.
+ 
+ ## 풀 설정
+diff --git a/docs/operations/deployment.md b/docs/operations/deployment.md
+index a1ee75b..6beae99 100644
+--- a/docs/operations/deployment.md
++++ b/docs/operations/deployment.md
+@@ -908,6 +908,7 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지
+   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
+   `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함(SSE는 T334부터 200에 재접속 대기). Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
+   건너뛴 수는 `suppressed`다. 첫 실패의 까닭만 남으므로 장애 중에는 다른 까닭이 가려질 수 있다),
++  `readiness_check_failed`(T343부터 — 준비 점검이 실패하기 시작해 이 Pod의 `/ready`가 503이 됨. 까닭은 `code`와 `field_message`에 있다),
+   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
+   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
+   `loadDatabaseUrl`은 T194부터, `loadAppLogin`은 T253부터, index·revoke의 `loadConfig`와 index의 `loadRuntimeConfig`는 T197부터 로거를 만든 뒤 읽는다)
+diff --git a/docs/security/incident-response.md b/docs/security/incident-response.md
+index 43084f6..441bbc1 100644
+--- a/docs/security/incident-response.md
++++ b/docs/security/incident-response.md
+@@ -67,9 +67,9 @@ DB의 비밀번호를 손으로 바꾸지 않는다. Secrets Manager의 값을 
+ 
+ **DB에 붙지 못할 때 (T265)**
+ 
+-BFF 로그 `trpc_internal_error`(요청)와 `process_fatal_error`(새로 뜨는 Pod)의 `field_message`, 실패한 명령의 문구로 가른다. `/ready`는 503만 답하고 까닭을 로그에 남기지 않는다. 이미 붙어 있는 자기 연결로 보므로, 한도가 차서 요청이 실패하는 동안에도 200일 수 있다(T335).
++BFF 로그 `trpc_internal_error`(요청)와 `process_fatal_error`(새로 뜨는 Pod)의 `field_message`, 실패한 명령의 문구로 가른다. `/ready`의 점검이 실패한 까닭은 `readiness_check_failed`(warn, `code`·`field_message`)에 있다(T343). 이미 붙어 있는 자기 연결로 보므로, 한도가 차서 요청이 실패하는 동안에도 200일 수 있다(T335).
+ 
+-**`/ready`만 503이고 위 두 로그가 없는 Pod도 한도를 의심한다(T335).** 점검의 연결을 새로 붙이지 못한 Pod다. 막 뜬 Pod와 켜진 지 30분이 넘은 Pod에서 생기고, 그동안 요청은 멀쩡할 수 있다. 까닭은 DB 서버의 로그에서 아래 표의 문구로 찾고, 한도면 아래 순서를 따른다.
++**`/ready`만 503이고 요청은 멀쩡한 Pod도 있다(T335).** 점검의 연결을 새로 붙이지 못한 Pod다. 막 뜬 Pod와 켜진 지 30분이 넘은 Pod에서 생긴다. 그 Pod의 `readiness_check_failed`에서 아래 표의 문구를 찾고, 한도면 아래 순서를 따른다. 같은 까닭은 실패하기 시작할 때 한 줄만 남으므로, 503이 시작된 때로 거슬러 찾는다.
+ 
+ | 문구 | 뜻 | 할 일 |
+ | --- | --- | --- |
