@@ -17,7 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp346/chk.sh
+      - run: |
+          bash tmp346/chk.sh
   headers:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,7 +27,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bash tmp346/headers.sh
+      - run: |
+          bash tmp346/headers.sh
   mut_off:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -50,7 +52,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bash tmp346/mut.sh "/compressPublicAssets/d"
+      - run: |
+          bash tmp346/mut.sh "/compressPublicAssets/d"
   mut_no_br:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,7 +77,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bash tmp346/mut.sh "s/, brotli: true//"
+      - run: |
+          bash tmp346/mut.sh "s/, brotli: true//"
   mut_no_gzip:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -98,4 +102,5 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bash tmp346/mut.sh "s/gzip: true, //"
+      - run: |
+          bash tmp346/mut.sh "s/gzip: true, //"
