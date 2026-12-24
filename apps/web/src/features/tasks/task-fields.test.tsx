@@ -69,14 +69,15 @@ describe('ScheduleSheet', () => {
       </I18nProvider>,
     );
     const startAt = (await screen.findByRole('dialog')).querySelector('input[type="time"]') as HTMLInputElement;
-    const apply = () => fireEvent.click(screen.getByRole('button', { name: t.schedule.apply }));
+    const applyButton = screen.getByRole<HTMLButtonElement>('button', { name: t.schedule.apply });
 
     fireEvent.change(startAt, { target: { value: '' } });
-    apply();
+    expect(applyButton.disabled).toBe(true);
+    fireEvent.click(applyButton);
     expect(onApply).not.toHaveBeenCalled();
 
     fireEvent.change(startAt, { target: { value: '10:15' } });
-    apply();
+    fireEvent.click(applyButton);
     expect(onApply.mock.calls).toEqual([['10:15', 30]]);
   });
 });
