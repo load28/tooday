@@ -1,0 +1,93 @@
+import { it } from 'bun:test';
+import { RedisClient } from 'bun';
+import { RedisRefreshTokenStore as New } from '#bff/modules/auth/adapters/redis';
+import { RedisRefreshTokenStore as Old } from './old-redis';
+const T = { idleTtlMs: 600_000, absoluteTtlMs: 1_200_000, reuseGraceMs: 0 };
+const url = new URL(process.env.REDIS_TEST_URL ?? '');
+url.pathname = '/10';
+const K = 'user-sessions:u';
+const seed = async (redis: RedisClient, n: number, live: boolean) => {
+  const ids = Array.from({ length: n }, () => crypto.randomUUID());
+  for (let k = 0; k < n; k += 1000) {
+    const c = ids.slice(k, k + 1000);
+    await redis.send('SADD', [K, ...c]);
+    if (live) await Promise.all(c.map((s) => redis.send('SET', [`session:${s}`, '1'])));
+  }
+  return ids;
+};
+const mid = (x: number[]) => x.toSorted((a, b) => a - b)[x.length >> 1]!;
+it('오래 돌린 목록', async () => {
+  const redis = new RedisClient(url.toString());
+  const store = new New({ redis, ...T });
+  for (const L of [50, 100, 150, 1000, 5000]) {
+    await redis.send('FLUSHDB', []);
+    const live = await seed(redis, L, true);
+    let max = 0; const tail: number[] = [];
+    const steps = 6000;
+    for (let i = 0; i < steps; i++) {
+      const at = Math.floor(Math.random() * live.length);
+      await redis.send('DEL', [`session:${live[at]}`]);
+      live[at] = (await store.issue('u')).sessionId;
+      const e = (await redis.scard(K)) - live.length; max = Math.max(max, e); if (i > steps / 2) tail.push(e);
+    }
+    console.log(`## 산 세션 ${L}개, 로그인마다 하나가 저절로 끝남 ${steps}번: 끝난 것 최대 ${max}, 뒤 절반 평균 ${(tail.reduce((a, b) => a + b, 0) / tail.length).toFixed(1)}`);
+  }
+  for (const L of [1, 1000, 5000]) {
+    await redis.send('FLUSHDB', []); await seed(redis, 3000, false); await seed(redis, L, true);
+    let n = 0; let half = 0;
+    while ((await redis.scard(K)) > L + n && n < 3000) { await store.issue('u'); n += 1; if (!half && (await redis.scard(K)) - L - n < 1500) half = n; if ((await redis.scard(K)) - L - n <= (L + n) / 100) break; }
+    console.log(`## 끝난 3,000개 + 산 ${L}개: 끝난 것이 산 것의 1% 아래가 되기까지 로그인 ${n}번, 절반까지 ${half}번`);
+  }
+  redis.close();
+}, 600_000);
+it('비용', async () => {
+  const redis = new RedisClient(url.toString()); const probe = new RedisClient(url.toString());
+  for (const [name, Store] of Object.entries({ main: Old, 이번: New })) {
+    const store = new Store({ redis, ...T });
+    for (const [kind, live] of [['산', true], ['끝난', false]] as const) for (const n of [100, 1000, 10000, 100000]) {
+      if (!live && n > 10000) continue;
+      const took: number[] = [], worst: number[] = [], p50: number[] = [];
+      for (let i = 0; i < (n > 10000 ? 1 : 5); i++) {
+        await redis.send('FLUSHDB', []);
+        if (live) for (let k = 0; k < n; k += 500) await Promise.all(Array.from({ length: Math.min(500, n) }, () => store.issue('u')));
+        else await seed(redis, n, false);
+        let on = true; const waits: number[] = [];
+        const loop = (async () => { while (on) { const t = performance.now(); await probe.send('PING', []); waits.push(performance.now() - t); } })();
+        const t = performance.now(); await store.revokeAllForUser('u'); took.push(performance.now() - t); on = false; await loop;
+        worst.push(Math.max(...waits)); p50.push(mid(waits));
+      }
+      console.log(`## [${name}] 모두 로그아웃, ${kind} 세션 ${n}: ${mid(took).toFixed(1)}ms, 그동안 다른 명령 가운데 ${mid(p50).toFixed(2)}ms 최대 ${mid(worst).toFixed(2)}ms, 남은 목록 ${await redis.scard(K)}`);
+    }
+  }
+  const store = new New({ redis, ...T });
+  await redis.send('FLUSHDB', []); await seed(redis, 30000, false);
+  const t: number[] = []; for (let i = 0; i < 320; i++) { const a = performance.now(); await store.issue('u'); t.push(performance.now() - a); }
+  console.log(`## 끝난 30,000개를 비우는 로그인 320번: 가운데 ${mid(t).toFixed(2)}ms, 최대 ${Math.max(...t).toFixed(2)}ms, 남은 목록 ${await redis.scard(K)}`);
+  const slow = (await redis.send('CONFIG', ['GET', 'slowlog-log-slower-than'])) as unknown; console.log('## slowlog', JSON.stringify(slow));
+  redis.close(); probe.close();
+}, 600_000);
+it('끊긴 연결에서 명령이 다시 가는지', async () => {
+  const direct = new RedisClient(url.toString());
+  for (const when of ['답 전에', '보내기 전에'] as const) {
+    await direct.send('FLUSHDB', []); await new New({ redis: direct, ...T }).issue('warm');
+    let sent = 0; let cutDone = false;
+    const proxy = Bun.listen<{ up: Awaited<ReturnType<typeof Bun.connect>> | null; q: Uint8Array[] }>({
+      hostname: '127.0.0.1', port: 0,
+      socket: {
+        async open(s) { s.data = { up: null, q: [] }; s.data.up = await Bun.connect({ hostname: url.hostname, port: Number(url.port), socket: { data(_u, d) { s.write(d); }, close() { s.end(); } } }); for (const q of s.data.q) s.data.up.write(q); s.data.q = []; },
+        data(s, d) {
+          if (Buffer.from(d).includes('EVALSHA')) { sent += 1; if (!cutDone) { cutDone = true; if (when === '답 전에') { s.data.up?.write(d); s.data.up?.flush(); } setTimeout(() => s.terminate(), 0); return; } }
+          if (s.data.up) s.data.up.write(d); else s.data.q.push(new Uint8Array(d));
+        },
+        close(s) { setTimeout(() => s.data.up?.end(), 50); },
+      },
+    });
+    const via = new RedisClient(`redis://127.0.0.1:${proxy.port}/10`);
+    await via.send('PING', []);
+    const r = await Promise.race([new New({ redis: via, ...T }).issue('u').then(() => '성공', (e) => `실패(${(e as { code?: string }).code})`), Bun.sleep(5000).then(() => '5초 동안 답 없음')]);
+    await Bun.sleep(1500);
+    console.log(`## Bun 연결을 ${when} 끊음: 발급 ${r}, 프록시가 받은 EVALSHA ${sent}번, 세션 ${await direct.scard(K)}개`);
+    via.close(); proxy.stop(true);
+  }
+  direct.close();
+}, 60_000);
