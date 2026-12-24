@@ -103,3 +103,7 @@ case ${1:-} in
 bff2) ap $2; cd apps/bff; timeout 480 bun test 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail|skip)' | head -40 ;;
 bffs) shift; ap "$@"; cd apps/bff; timeout 480 bun test 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail|skip)' | head -40 ;;
 esac
+case ${1:-} in
+rec) ap $2; cp tmp109/rec.setup.ts apps/web/; cp tmp109/vitest.rec.ts apps/web/; cd apps/web; export RV=$3 REC=/tmp/rec; [ "${4:-}" = all ] && export ALL=1; timeout 400 bunx --no-install vitest run --config vitest.rec.ts 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "^ *(Tests|Test Files)| FAIL |AssertionError" | sort | uniq -c | head -60; echo "## 고정하지 않고 지연을 뽑은 테스트"; [ "$3" = real ] && sort /tmp/rec | uniq -c ;;
+wmut) l=$2; ap $l; if grep -q "409 뒤" tmp109/$l.mut.py; then sed -i 's/function settleRefresh(res: Response, requestedAt: number): boolean {/function settleRefresh(res: Response, requestedAt: number, retried = false): boolean {/; s/return settleRefresh(res, requestedAt);/return settleRefresh(res, requestedAt, superseded > 0);/' apps/web/src/app/trpc.ts; grep -c retried apps/web/src/app/trpc.ts; fi; timeout 780 python3 tmp109/mut.py $l $3 ;;
+esac
