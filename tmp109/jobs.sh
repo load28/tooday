@@ -88,3 +88,14 @@ Q
 echo 'select project_id, version, sync_seq from tasks; ' > /tmp/see.sql
 for q in find seed find fix see find; do echo "## $q"; bun -e "$(cat /tmp/js)" < /tmp/$q.sql; done) 2>&1 | tail -60 ;;
 esac
+
+case ${1:-} in
+mut2) ap T337 T338; timeout 660 python3 tmp109/mut.py T338 $2 ;;
+back) ap T337 T338; (cd apps/bff; cat > src/tmp109.ts <<'Q'
+import {createPostgresMigrationDatabase as c} from "#bff/platform/db/postgres"; import {migrateToLatest as m, pendingMigrations as pe} from "#bff/platform/db/migrate"; import {StaticMigrationProvider as S} from "#bff/platform/db/migrations";
+const url=process.env.PG_TEST_URL as string; const d=c({url,timeouts:{statementTimeoutMs:0,idleInTransactionTimeoutMs:60000,connectTimeoutMs:5000},logger:{info(){},warn(){},error(){}} as never});
+console.log('## 새 배포', (await m(d)).applied.slice(-4)); const all=await new S().getMigrations(); const old=Object.fromEntries(Object.entries(all).filter(([n])=>n<='0016_user_signup_key'));
+console.log('## 되돌린 배포의 Job', await m(d,{provider:{getMigrations:async()=>old}}).catch((e)=>String(e))); console.log('## 빠진 것', await pe(d)); await d.destroy();
+Q
+bun src/tmp109.ts; cd /home/runner/work/tooday/tooday; git show HEAD:apps/bff/src/platform/db/migrations.ts > /dev/null; git stash -q; echo "## 옛 앱(main)의 테스트를 새 스키마에서"; cd apps/bff; NO_COLOR=1 timeout 300 bun test src/modules/task src/app.test.ts src/modules/auth/adapters src/change-password.test.ts 2>&1 | grep -E '^\(fail\)|error:|^ *[0-9]+ (pass|fail)' | head -20) ;;
+esac

@@ -2,7 +2,7 @@
 M='apps/bff/src/platform/db/migrations.ts'
 C='apps/bff/src/modules/task/adapters/memory/create-row.ts'
 T='apps/bff/src/modules/task/adapters/memory/tasks.ts'
-TEST='cd apps/bff && NO_COLOR=1 bun test src/platform/db/migrate.test.ts src/platform/db/migrations.test.ts src/modules/task/adapters'
+TEST='cd apps/bff && export PG_TEST_URL=${PG_TEST_URL%/*}/m$RANDOM$RANDOM && NO_COLOR=1 bun test src/platform/db/migrate.test.ts src/platform/db/migrations.test.ts src/modules/task/adapters'
 D='on delete set null (project_id) not valid'
 CHECK="    assertOwnProject(this.db, { userId, projectId: patch.projectId });\n"
 MUTANTS=[

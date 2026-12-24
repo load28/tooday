@@ -112,10 +112,10 @@ index 4b156db..193d24a 100644
    }
 diff --git a/apps/bff/src/modules/task/adapters/sql/project-owner.test.ts b/apps/bff/src/modules/task/adapters/sql/project-owner.test.ts
 new file mode 100644
-index 0000000..0c5fa68
+index 0000000..c9cca98
 --- /dev/null
 +++ b/apps/bff/src/modules/task/adapters/sql/project-owner.test.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,52 @@
 +import { expect, it } from 'bun:test';
 +import { SqlProjectStore, SqlTaskStore } from '#bff/modules/task/adapters/sql';
 +import { DEFAULT_USER_QUOTAS } from '#bff/platform/config/limits';
@@ -157,9 +157,7 @@ index 0000000..0c5fa68
 +    .executeTakeFirstOrThrow();
 +
 +  expect(tasksBefore.filter((task) => task.project_id === id)).toHaveLength(2);
-+  expect(await rows('tasks')).toEqual(
-+    tasksBefore.map((task) => (task.project_id === id ? { ...task, project_id: null } : task)),
-+  );
++  expect(await rows('tasks')).toEqual(tasksBefore.map((task) => (task.project_id === id ? { ...task, project_id: null } : task)));
 +});
 +
 +it('계정을 지우면 그 사람의 업무와 프로젝트만 함께 지워진다 (T337)', async () => {
@@ -343,7 +341,7 @@ index eaa363a..eda97b2 100644
  
  export class StaticMigrationProvider implements AppMigrationProvider {
 diff --git a/docs/operations/database.md b/docs/operations/database.md
-index 6885515..8dfa5f5 100644
+index 6885515..7fbceb0 100644
 --- a/docs/operations/database.md
 +++ b/docs/operations/database.md
 @@ -175,6 +175,47 @@ DB 하나만 다른 서버로 옮길 때(`pg_dump`)는 함수의 소유자가 
