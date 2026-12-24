@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import { type HTMLMotionProps, motion } from 'framer-motion';
 import { type MouseEvent, type ReactNode, useId } from 'react';
 import { useT } from '@/shared/i18n';
 import { BaseButton, type BaseButtonProps, baseButtonStyles } from '@/shared/ui/base-button';
+import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
 import { Spinner } from '@/shared/ui/spinner';
 import type { ControlSx } from '@/styles/sx';
 import { text } from '@/styles/text.styles';
@@ -248,17 +248,17 @@ export function Button({
 
   // 일반 버튼 — Framer Motion으로 tap 시 spring 축소(TDS 방식). baseButton 리셋을 함께 얹는다.
   return (
-    <motion.button
+    <PressButton
       type={type ?? 'button'}
       data-base-button=""
       whileTap={isLoading ? undefined : { scale: PRESS_SCALE }}
       transition={PRESS_SPRING}
-      {...(rest as unknown as HTMLMotionProps<'button'>)}
+      {...(rest as unknown as PressButtonProps)}
       {...shared}
       {...stylex.props(baseButtonStyles.root, ...look)}
     >
       {content}
-    </motion.button>
+    </PressButton>
   );
 }
 

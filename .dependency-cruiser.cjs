@@ -30,6 +30,14 @@ module.exports = {
       to: { path: '^apps/web/src/app/' },
     },
     {
+      name: 'web-framer-motion-only-in-press-button',
+      severity: 'error',
+      comment:
+        'framer-motion은 shared/ui/press-button.tsx만 import 할 수 있습니다 — 첫 묶음에는 누름 효과에 쓰는 기능만 싣습니다 (docs/conventions/ui-composition.md).',
+      from: { path: '^apps/web/src/', pathNot: ['^apps/web/src/shared/ui/press-button\\.tsx$'] },
+      to: { path: '(^|/)framer-motion(/|$)' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: '순환 의존성을 금지합니다.',
