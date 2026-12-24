@@ -382,3 +382,4 @@
 | T359 | [문서와 그 문서의 파일을 같은 웹 Pod에서 받게 한다](T359-sticky-web-pods-during-rollout.md) | 중간 | ✅ 완료 |
 | T360 | [인증의 SQL 저장소를 저장소마다 파일 하나로 나눈다](T360-split-auth-sql-stores.md) | 중간 | ✅ 완료 |
 | T362 | [업무와 프로젝트의 저장소가 개수 상한을 이름으로 받는다](T362-stores-take-quotas-by-name.md) | 중간 | ✅ 완료 |
+| T364 | [createTrpc가 알릴 곳을 만들 때 받는다](T364-tell-create-trpc-whom-to-notify.md) | 중간 | ✅ 완료 |

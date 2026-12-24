@@ -21,7 +21,7 @@ const NON_REFRESHABLE: ReadonlySet<AuthProcedure | undefined> = new Set(['refres
 async function fetchWithRefresh(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-  onSessionLost: SessionLostListener,
+  onSessionLost: SessionListeners['onSessionLost'],
 ): Promise<Response> {
   const procedure = authProcedureOf(input);
   const res = await sendBff(input, init);
@@ -40,42 +40,26 @@ async function fetchWithRefresh(
   return sendBff(input, init);
 }
 
-export type SessionLostListener = (lost: { checkingUser: boolean }) => void;
+export interface SessionListeners {
+  onSessionLost: (lost: { checkingUser: boolean }) => void;
+  onAccountChanged: () => void;
+}
 
 type BffClient = TRPCClient<AppRouter>;
 
 export interface TrpcContext {
   sessionRpc: Pick<BffClient['auth'], 'getCurrentUser' | 'login' | 'signup' | 'logout'>;
   rpcFor(userId: string): BffClient;
-  onSessionLost(listener: SessionLostListener): () => void;
-  onAccountChanged(listener: () => void): () => void;
 }
 
-function createListeners<Args extends unknown[]>() {
-  const listeners = new Set<(...args: Args) => void>();
-  return {
-    add(listener: (...args: Args) => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    notify(...args: Args) {
-      for (const listener of listeners) listener(...args);
-    },
-  };
-}
-
-export function createTrpc(): TrpcContext {
-  const sessionLost = createListeners<Parameters<SessionLostListener>>();
-  const accountChanged = createListeners<[]>();
+export function createTrpc({ onSessionLost, onAccountChanged }: SessionListeners): TrpcContext {
   const reportAccountChanged: TRPCLink<AppRouter> =
     () =>
     ({ op, next }) =>
       next(op).pipe(
         tap({
           error: (error) => {
-            if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) accountChanged.notify();
+            if (hasAppErrorCode(error, APP_ERROR_CODES.ACCOUNT_CHANGED)) onAccountChanged();
           },
         }),
       );
@@ -86,7 +70,7 @@ export function createTrpc(): TrpcContext {
         responseFreeErrors,
         httpLink({
           url,
-          fetch: (input, init) => fetchWithRefresh(input, init, sessionLost.notify),
+          fetch: (input, init) => fetchWithRefresh(input, init, onSessionLost),
           headers: () => resolveSsrCookieHeaders(),
         }),
       ],
@@ -94,7 +78,5 @@ export function createTrpc(): TrpcContext {
   return {
     sessionRpc: clientAt(bffUrl(TRPC_ENDPOINT)).auth,
     rpcFor: (userId) => clientAt(accountUrl(TRPC_ENDPOINT, userId)),
-    onSessionLost: sessionLost.add,
-    onAccountChanged: accountChanged.add,
   };
 }
