@@ -6,7 +6,7 @@ const web = `http://${webHost}:3000`, api = `http://${apiHost}:3002`;
 const out = (x: string) => console.log(`## [${arm} ${webHost === apiHost ? '같은 호스트' : '다른 호스트'}] ${x}`);
 const holds = new Map<string, Promise<void>>();
 let log: { n: string; at: number; took: number; status: number }[] = [];
-let rtt = 0, open = 0, most = 0;
+const broken = new Set<string>(); const once = new Map<string, 'before' | 'after'>(); let rtt = 0, open = 0, most = 0;
 const slow = (ms: number) => Bun.write('/tmp/slow', String(ms));
 await slow(0);
 const nameOf = (u: URL) => u.pathname.replace('/trpc/', '') + (/"kind":"(\w+)"/.exec(u.searchParams.get('input') ?? '')?.[1] ?? '').replace(/^(.+)$/, '($1)');
@@ -17,12 +17,15 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   let left = false; const leave = () => { if (!left && count) { left = true; open -= 1; } };
   req.signal.addEventListener('abort', leave);
   await Bun.sleep(rtt / 2);
+  const cut = count ? once.get(n) : undefined; if (cut) once.delete(n);
+  if (cut === 'before') { log.push({ n, at, took: 0, status: 503 }); return Response.json({ error: { message: 'x', code: -32603, data: { code: 'SERVICE_UNAVAILABLE', httpStatus: 503 } } }, { status: 503, headers: cors }); }
   const r = await fetch(`http://localhost:3012${u.pathname}${u.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' ? undefined : await req.arrayBuffer(), redirect: 'manual', signal: req.signal, decompress: false } as RequestInit).catch(() => undefined);
   if (n.startsWith('sync') || u.pathname.includes('events')) { log.push({ n: 'SSE', at, took: 0, status: r?.status ?? 0 }); return r ? new Response(r.body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors }); }
   const body = r ? await r.arrayBuffer() : null;
   await holds.get(n); await Bun.sleep(rtt / 2); leave();
   if (count) log.push({ n, at, took: Math.round(performance.now() - at), status: r?.status ?? 0 });
-  return r ? new Response(body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors });
+  if (cut) { log.push({ n: `${n}`, at, took: 0, status: 502 }); }
+  if (broken.has(n) || cut) return new Response('{}', { status: 502, headers: cors }); return r ? new Response(body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors });
 } });
 const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web }, stdout: 'ignore', stderr: 'inherit' });
 await waitFor(async () => { const r = await fetch('http://localhost:3012/ready'); if (!r.ok) throw new Error('x'); });
@@ -89,6 +92,31 @@ if (what === 'all' || what === 'open') {
     for (const p of projects.slice(0, n)) { await go('/projects/$projectId', { projectId: p.id }); await Bun.sleep(150); }
     await go('/tasks/$taskId', { taskId: away.id }); const took = await until('먼 업무', 6000);
     const during = most; release(); out(`SSE 1 + 델타 1 + 프로젝트 ${n}이 답을 못 받는 동안 업무 상세: ${took < 0 ? '6초 안에 안 열림' : `${took}ms`} (함께 열린 요청 ${during}), 풀린 뒤 ${await until('먼 업무', 6000)}ms`);
+  }
+}
+if (what === 'save') {
+  for (const end of ['성공', '실패']) for (let turn = 0; turn < 2; turn++) {
+    const { here, away } = await fresh(); await other('task.create', task('옆 업무', today, null)); await page.open(`${web}/today`); await until('옆 업무'); await Bun.sleep(1200);
+    const release = hold('task.update'); if (end === '실패') broken.add('task.update'); else broken.clear();
+    await page.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '완료 토글'); b.click(); })()`); await Bun.sleep(300);
+    await page.evaluate('window.seenTexts.length = 0');
+    await other('task.create', task('다른 기기 업무', today, null)); const remote = await until('다른 기기 업무', 5000);
+    await go('/tasks/$taskId', { taskId: away.id }); const opened = await until('먼 업무', 5000);
+    await go('/today'); await until('오늘 업무', 5000);
+    await go('/tasks/new'); await until('새 태스크', 3000); await page.type('title', '지금 만든 업무').catch(() => {}); await page.press('만들기').catch((e) => out(String(e))); const made = await until(/오늘 업무[^]*지금 만든 업무|지금 만든 업무[^]*오늘 업무/, 5000);
+    const before = (await page.read()).seen.length; release(); await Bun.sleep(1500); const { seen, errors } = await page.read();
+    out(`저장이 멈춘 동안(뒤에 ${end}): 다른 기기의 업무 ${remote}ms, 업무 상세 ${opened}ms, 만들기 ${made}ms | 푼 뒤 화면 바뀜 ${seen.slice(before).map((x) => x.slice(0, 160)).join(' → ')} | 오류 ${errors.length} | ${here.title}`);
+  }
+}
+if (what === 'delete') {
+  const why = { '답을 잃음': 'after', '받기 전에 503': 'before' } as const;
+  for (const [name, at] of Object.entries(why)) for (let turn = 0; turn < 2; turn++) {
+    const { here } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1000);
+    await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(500); once.set('task.delete', at); log = []; await page.evaluate('window.seenTexts.length = 0');
+    const t0 = performance.now(); await page.press('이 태스크 삭제'); const first = await until(/일정이 없어요|문제가|찾을 수 없어요/, 6000); await Bun.sleep(2500);
+    const r = await page.read(); const again = r.path.includes('/tasks/') && r.text.includes('이 태스크 삭제'); let second = '';
+    if (again) { await page.press('이 태스크 삭제'); await Bun.sleep(1500); const x = await page.read(); second = ` | 다시 누름: ${x.path} ${x.text.replace(/\s+/g, ' ').slice(-60)}`; }
+    out(`삭제(${name}): ${first}ms, ${r.path} "${r.text.replace(/\s+/g, ' ').slice(-60)}" | 삭제 요청 ${log.filter((x) => x.n === 'task.delete').map((x) => x.status)}${second} | 지나간 화면 ${r.seen.map((x) => x.slice(-40)).join(' → ')} | ${Math.round(performance.now() - t0)}`);
   }
 }
 if (what === 'all' || what === 'tabs' || what === 'profiles') {

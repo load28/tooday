@@ -14,7 +14,7 @@ sqlcmp) for a in main $2; do ap $a; cp tmp103/sqlcmp.test.ts apps/bff/src/tmp103
 fuzz) l=$2; ap $l; cp tmp103/fuzz.test.ts apps/web/src/entities/task/tmp103.test.ts; export STEPS=25 MID=1 BUDGET=${4:-90}; for i in 1 2 3 4; do (cd apps/web; [ $i -gt 2 ] && export VARY=1; [ $((i%2)) = 0 ] && export INIT=1; FROM=$((i*10000000+$3)) OUT=/tmp/w$i timeout 400 bunx --no-install vitest run src/entities/task/tmp103.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$l] $i $(cut -c1-700 /tmp/w$i | tr '\n' ' ')"; done ;;
 fz) l=$2; ap $l; cp tmp103/fuzz.test.ts apps/web/src/entities/task/tmp103.test.ts; export STEPS=25 MID=1 STUCK=${5:-} BUDGET=${4:-100}; for i in 1 2 3 4; do (cd apps/web; [ $i -gt 2 ] && export VARY=1; [ $((i%2)) = 0 ] && export INIT=1; FROM=$((i*10000000+$3)) OUT=/tmp/w$i timeout 500 bunx --no-install vitest run src/entities/task/tmp103.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 1 2 3 4; do echo "## [$l stuck=$STUCK] $i $(cut -c1-900 /tmp/w$i | tr '\n' ' ')"; tail -3 /tmp/l$i | grep -i error; done ;;
 time) l=$2; ap $l; for t in limit open; do probe $t | sed "s/^/## [$l $t] /" | cut -c1-330; done ;;
-chrome) l=$2; ap $l; python3 - <<'Q'
+chrome) l=$2; ap $l; sed -i "s,setTimeout(resolve, 20_000),&,;s,timeoutMs = 20_000,timeoutMs = 60_000," scripts/chrome.ts; python3 - <<'Q'
 p='apps/bff/src/platform/user-turns.ts'; s=open(p).read(); a='turn.run(work, signal)'; assert s.count(a)==1
 open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await Bun.sleep(Number(await Bun.file('/tmp/slow').text())); return work(); }, signal)"))
 Q

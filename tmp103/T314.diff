@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
-index 724398a..30d0a4a 100644
+index 724398a..6f7ed27 100644
 --- a/apps/bff/src/modules/auth/adapters/redis.test.ts
 +++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
 @@ -22,6 +22,20 @@ describe('RedisRefreshTokenStore 명령', () => {
@@ -31,7 +31,7 @@ index 724398a..30d0a4a 100644
    const makeStores = async (options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) => ({
      users: null,
      refreshTokens: make(options),
-@@ -246,31 +261,87 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+@@ -246,31 +261,88 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
      expect(await redis.exists(`user-sessions:${USER_ID}`)).toBe(false);
    });
  
@@ -130,11 +130,12 @@ index 724398a..30d0a4a 100644
 +  it('발급과 갱신이 쓰는 키에는 모두 만료가 있고, 목록의 만료는 가장 긴 세션보다 짧아지지 않는다 (T314)', async () => {
 +    const issued = await make(LONG).issue(USER_ID);
 +    await make(LONG).rotate(issued.token);
-+    await make({ idleTtlMs: 1_000, absoluteTtlMs: 2_000 }).issue(USER_ID);
++    const brief = await make({ idleTtlMs: 5_000, absoluteTtlMs: 2_000 }).issue(USER_ID);
 +
 +    const keys = await redis.keys('*');
 +    expect(keys).toHaveLength(6);
 +    for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
++    expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
 +    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
 +    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
    });
