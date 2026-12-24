@@ -64,6 +64,7 @@ await run('두 탭이 함께 갱신, Web Locks 없음', 4, { stop: 2500, bOn: 'a
 await run('두 탭이 함께 갱신, Web Locks와 localStorage 없음', 8, { stop: 2500, bOn: 'app', block: NOLOCKS + NOSTORE, bGoes: true, act: async () => {} });
 await run('두 탭이 함께 갱신, Web Locks와 localStorage 없음, 멈추지 않음', 8, { stop: 0, bOn: 'app', block: NOLOCKS + NOSTORE, bGoes: true, act: async () => {} });
 }
+if (part === 'short') await run('두 탭이 함께 갱신, Web Locks와 localStorage 없음, 짧은 멈춤', 6, { stop: 900, bOn: 'app', block: NOLOCKS + NOSTORE, bGoes: true, act: async () => {} });
 if (part === 'tabs') for (const count of [1, 3, 5]) for (const stop of [2500, 40000]) {
   await redis.send('FLUSHALL', []); const pages = await Promise.all(Array.from({ length: count }, () => chrome.openPage())); const first = pages[0]!; const one = user('하나'); await native('auth.signup', one);
   await first.open(`${web}/login`); await sees(first, '가입하기'); for (const c of ['tooday_access', 'tooday_refresh']) await first.deleteCookie(c, api);

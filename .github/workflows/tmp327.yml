@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  race_pr_sql:
+  broken_pr:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -38,9 +38,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh race pr sql
+      - run: bash tmp327/run.sh broken pr
 
-  race_main_sql:
+  chrome_pr_short:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -70,9 +70,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh race main sql
+      - run: bash tmp327/run.sh chrome pr short
 
-  chrome_pr_a:
+  chrome_main_short:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -102,9 +102,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome pr a
+      - run: bash tmp327/run.sh chrome main short
 
-  chrome_main_a:
+  mut_pr_0:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -134,9 +134,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome main a
+      - run: bash tmp327/run.sh mut pr 0
 
-  chrome_pr_b:
+  mut_pr_1:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -166,9 +166,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome pr b
+      - run: bash tmp327/run.sh mut pr 1
 
-  chrome_main_b:
+  mut_pr_2:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -198,9 +198,9 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome main b
+      - run: bash tmp327/run.sh mut pr 2
 
-  chrome_pr_tabs:
+  mut_pr_3:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -230,37 +230,5 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome pr tabs
-
-  chrome_main_tabs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp327/run.sh chrome main tabs
+      - run: bash tmp327/run.sh mut pr 3
 

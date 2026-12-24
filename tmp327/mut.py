@@ -33,12 +33,13 @@ def sub(name,src,old,new):
     if name=='키를 프로세스마다 하나': src=src.replace('input.refreshKey ?? crypto.randomUUID()','input.refreshKey ?? processKey')
     assert src.count(old)==1,name; return src.replace(old,new)
 import sys
-for name,f,old,new in [('변이 없음',R,W,W)]+M:
+q=int(sys.argv[1])
+for name,f,old,new in [('변이 없음',R,W,W)]+M[q::4]:
     src=open(f).read()
     try: out=sub(name,src,old,new)
     except AssertionError as e: print('## [mut] 못 찾음:',name,flush=True); continue
     open(f,'w').write(out)
-    r=subprocess.run('cd apps/bff && NO_COLOR=1 bun test src/session-store-outage.test.ts src/modules/auth src/app.test.ts src/app.security.test.ts src/auth-abuse.test.ts src/multi-instance.test.ts src/change-password.test.ts src/account-mismatch.test.ts',shell=True,capture_output=True,text=True)
+    r=subprocess.run('cd apps/bff && NO_COLOR=1 bun test src/session-store-outage.test.ts src/modules/auth/renew-session.test.ts src/modules/auth/adapters src/app.test.ts src/multi-instance.test.ts',shell=True,capture_output=True,text=True)
     bad=sorted({l.strip()[:150] for l in (r.stdout+r.stderr).splitlines() if '(fail)' in l})
     mine=[b for b in bad if 'T311' in b]
     print(f"## [mut] {'잡음' if r.returncode else '살아남음'}: {name} | 실패 {len(bad)}, T311 {len(mine)} | {' // '.join((mine or bad)[:2])}",flush=True)

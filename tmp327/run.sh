@@ -4,8 +4,9 @@ export LABEL=${2:-pr}
 [ "$LABEL" = main ] && { git apply -R tmp327/new.diff || exit 1; }
 docker update --restart=no $(docker ps -q) > /dev/null
 case $1 in
+broken) sed -i "s/  if (!rotated) return null;/  if (!rotated) return userId ? (refreshTokens as never as { issue(id: string): Promise<RefreshToken> }).issue(userId) : null;/" apps/bff/src/modules/auth/renew-session.ts; git diff --stat; export RUNS=400 ONLY=memory,redis; cp tmp327/race.test.ts.txt apps/bff/src/tmp327.test.ts; (cd apps/bff && timeout 1000 bun test src/tmp327.test.ts 2>&1 | grep -E "##|error|fail|pass" | cut -c1-400) ;;
 checks) bun run typecheck 2>&1 | grep -E "error|Tasks:|Failed"; bunx --no-install biome check --diagnostic-level=error apps packages docs 2>&1 | tail -20; bun run lint:deps 2>&1 | grep -E "✘|✔|error" | tail; (cd apps/bff && NO_COLOR=1 bun test 2>&1 | grep -E "\(fail\)|^ *[0-9]+ (pass|fail|skip)" | head -40); (cd apps/web && timeout 500 bunx --no-install vitest run 2>&1 | grep -E "Tests|FAIL" | head) ;;
-mut) python3 tmp327/mut.py ;;
+mut) python3 tmp327/mut.py $3 ;;
 race) export ONLY=${3:-memory,redis,sql}; cp tmp327/race.test.ts.txt apps/bff/src/tmp327.test.ts; (cd apps/bff && timeout 1000 bun test src/tmp327.test.ts 2>&1 | grep -E "##|error|fail|pass" | cut -c1-900) ;;
 stall) timeout 1000 bun --no-install tmp327/stall.ts $LABEL | grep '^## ' ;;
 sqlstall) SQLSTORE=1 timeout 600 bun --no-install tmp327/stall.ts "$LABEL SQL저장소" ;;
