@@ -266,11 +266,19 @@ describe.each([
       const EAST = 'Etc/GMT-14';
       const todayIn = (timeZone: string) => {
         const parts = new Intl.DateTimeFormat('ko', { timeZone, month: 'numeric', day: 'numeric' }).formatToParts(new Date());
-        const valueOf = (type: string) => parts.find((part) => part.type === type)?.value;
-        return `오늘 · ${valueOf('month')}월 ${valueOf('day')}일`;
+        const [month, day] = ['month', 'day'].map((type) => parts.find((part) => part.type === type)?.value);
+        return `오늘 · ${month}월 ${day}일`;
       };
 
       afterAll(() => page.setTimeZone(''));
+
+      test.each(['/today', '/insights'])('서버는 날짜를 정하지 않고 문서를 보낸다: %s', async (path) => {
+        const sent = await page.evaluate(`fetch('${path}').then(async (answer) => ({
+          status: answer.status,
+          dates: (await answer.text()).match(/오늘 · |\\d{4}-\\d\\d-\\d\\d/g),
+        }))`);
+        expect(sent).toEqual({ status: 200, dates: null });
+      });
 
       test.each([
         { here: WEST, there: EAST },

@@ -73,6 +73,7 @@ describe('useToday (T358)', () => {
     await show('visible');
     expect(prepare).not.toHaveBeenCalled();
     expect(today()).toBe('2026-09-16');
+    expect(vi.getTimerCount()).toBe(1);
   });
 
   it('연 날이 이미 오늘이 아니면 바로 옮긴다. 날짜가 뒤로 가도(시간대를 옮김) 같다', async () => {
