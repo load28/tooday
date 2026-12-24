@@ -8,7 +8,7 @@
 
 `/ready`의 `select 1`이 요청과 같은 풀(Pod마다 10)에서 줄을 섰다(main b781cb0의 `apps/bff/src/index.ts`). 느린 문장이나 테이블 잠금으로 풀이 차면 DB가 멀쩡해도 점검이 상한 2초를 넘겨 503을 낸다. 쿠버네티스는 5초마다 물어 두 번 실패하면 Pod를 트래픽에서 뺀다(`deploy/k8s/base/bff.yaml`).
 
-까닭이 DB 쪽이면 모든 Pod가 같은 때 같은 일을 겪으므로 함께 빠질 수 있다. 느린 서비스가 멈춘 서비스가 된다. AWS는 상태 점검이 제때 답할 자원을 따로 떼어 두라고 하고, 여러 서버가 함께 실패하는 점검을 가장 위험한 것으로 꼽는다([Implementing health checks](https://builder.aws.com/content/3Ev53O39izHCtWLzp4XU6t8PC1O/implementing-health-checks)). Redis도 같은 까닭으로 준비 판단에서 뺐다(T056).
+까닭이 DB 쪽이면 모든 Pod가 같은 때 같은 일을 겪으므로 함께 빠질 수 있다. AWS는 과부하에서 상태 점검을 보통 일보다 앞세우고 제때 답할 자원을 따로 떼어 두라고 하고, 여러 서버가 함께 실패하는 점검에서 문제가 생긴다고 적는다([Implementing health checks](https://builder.aws.com/content/3Ev53O39izHCtWLzp4XU6t8PC1O/implementing-health-checks)). 같은 글에 따르면 로드밸런서는 서버가 모두 실패하면 모두에게 보낸다(fail open). 그러나 일부만 빠진 동안에는 남은 Pod로 몰리고, 웹 서버가 BFF를 부르는 쿠버네티스 Service는 준비된 Pod에만 보내므로 모두 빠지면 갈 곳이 없다. Redis도 같은 까닭으로 준비 판단에서 뺐다(T056).
 
 ## 작업 내용
 
