@@ -28,22 +28,51 @@ type TaskDetailScreenProps = {
 
 export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
   const taskQueries = useTaskServerQueries();
+  const navigate = useNavigate();
+  const router = useRouter();
   const t = useT();
+  const [ownPathname] = useState(() => router.state.location.pathname);
+  const deleteTask = useTaskAction('deleteTask');
+  const [deleting, setDeleting] = useState<Task>();
   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
-  const task = tasks[0];
+  const isDeleting = deleteTask.isPending || deleteTask.isSuccess;
+  const task = tasks[0] ?? (isDeleting ? deleting : undefined);
   if (!task)
     return (
       <Screen>
         <Text>{t.taskDetail.notFound}</Text>
       </Screen>
     );
-  return <TaskEditor key={task.id} task={task} projects={projects} />;
+  const onDelete = () => {
+    const goToTodayUnlessLeft = () => {
+      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
+    };
+    setDeleting(task);
+    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
+  };
+  return (
+    <TaskEditor
+      key={task.id}
+      task={task}
+      projects={projects}
+      isDeleting={isDeleting}
+      deleteFailed={deleteTask.isError}
+      onDelete={onDelete}
+    />
+  );
 }
 
-function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+type TaskEditorProps = {
+  task: Task;
+  projects: Project[];
+  isDeleting: boolean;
+  deleteFailed: boolean;
+  onDelete: () => void;
+};
+
+function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: TaskEditorProps) {
   const taskId = task.id;
-  const navigate = useNavigate();
   const router = useRouter();
   const t = useT();
   const locale = useLocale();
@@ -63,8 +92,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
   const setTaskStatus = useTaskAction('setTaskStatus');
   const moveTaskToProject = useTaskAction('moveTaskToProject');
   const rescheduleTask = useTaskAction('rescheduleTask');
-  const deleteTask = useTaskAction('deleteTask');
-  const failed = [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask, deleteTask].some((action) => action.isError);
+  const failed = deleteFailed || [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask].some((action) => action.isError);
 
   const commitTitle = () => {
     if (titleDraft === null) return;
@@ -132,13 +160,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
         </MetaList>
 
         <Stack gap="md">
-          <Button
-            tone="dangerSoft"
-            size="lg"
-            fullWidth
-            loading={deleteTask.isPending}
-            onClick={() => deleteTask.mutate({ taskId }, { onSuccess: () => navigate({ to: '/today' }) })}
-          >
+          <Button tone="dangerSoft" size="lg" fullWidth loading={isDeleting} onClick={onDelete}>
             <Trash2 size={16} />
             {t.taskDetail.delete}
           </Button>

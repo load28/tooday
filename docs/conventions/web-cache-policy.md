@@ -21,6 +21,9 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태�
 흐름은 **화면의 `mutate` → DB 명령 → 서버 요청과 DB 반영 → live query 갱신**이며, 같은 실행의
 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
 `mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
+이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
+그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315). 떠난 화면은 다음 화면이 열릴 때까지
+마운트돼 있으므로, 이동하는 콜백은 지금 주소가 그 화면이 처음 그려질 때의 주소와 다르면 옮기지 않는다.
 Store의 값 변경 자체를 자동 저장으로 해석하지 않는다. 명시적인 액션 호출이 저장을 시작한다.
 서버 결과를 Store나 mutation 결과의 별도 원본으로 보관하지 않는다.
 
