@@ -63,6 +63,14 @@ const ruleCases: readonly RuleCase[] = [
     allowed: everyPair([WEB, `${WEB}/routes/_app`, `${WEB}/app`], [`${WEB}/app/trpc`]),
   },
   {
+    rule: 'web-framer-motion-only-in-press-button',
+    forbidden: everyPair(
+      [WEB, ...['features/today', 'entities/task', 'routes/_app', 'app', 'shared', 'shared/ui'].map((dir) => `${WEB}/${dir}`)],
+      ['framer-motion', 'framer-motion/m'],
+    ),
+    allowed: everyPair([`${WEB}/features/today`, `${WEB}/shared/ui`], [`${WEB}/shared/ui/press-button`]),
+  },
+  {
     rule: 'shared-cannot-import-apps',
     forbidden: everyPair(['packages/shared/src'], [`${BFF}/app`, `${WEB}/app/trpc`]),
     allowed: [[`${WEB}/features/today`, '@tooday/shared']],
@@ -154,7 +162,10 @@ const lint = (files: Files) => {
     ...['apps/web', 'apps/bff', 'packages/shared'].flatMap((target) => [`${target}/package.json`, `${target}/tsconfig.json`]),
   ];
   for (const file of copied) copyFileSync(join(repo, file), at(file));
-  const libraries = ['node_modules/dependency-cruiser', 'apps/web/node_modules/@tanstack', 'apps/web/node_modules/@trpc'];
+  const libraries = [
+    'node_modules/dependency-cruiser',
+    ...['@tanstack', '@trpc', 'framer-motion'].map((library) => `apps/web/node_modules/${library}`),
+  ];
   for (const library of libraries) symlinkSync(join(repo, library), at(library));
   symlinkSync(join(root, 'apps/bff'), at('apps/web/node_modules/@tooday/bff'));
   for (const app of ['web', 'bff']) symlinkSync(join(root, 'packages/shared'), at(`apps/${app}/node_modules/@tooday/shared`));

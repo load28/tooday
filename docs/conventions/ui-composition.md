@@ -18,6 +18,11 @@
    `styles.root`를 먼저 깔고 `sx`를 뒤에 놓으므로, 파생 컴포넌트가 넘긴 스타일이
    **항상 결정적으로 이긴다**(ui-styling.md의 병합 규칙 참고). 레이어를 쓰지 않는다.
 
+누르는 동안 스프링으로 움직이는 효과(`whileTap`)는 `shared/ui/press-button.tsx`의 `PressButton`으로 준다.
+`Button`, `Card`, `Row`가 이것을 쓴다. `framer-motion`의 `motion.*`는 끌기와 레이아웃 애니메이션까지 첫 묶음에
+싣고, `PressButton`은 그 둘이 없는 `domAnimation`만 싣는다. 그래서 웹의 제품 코드에서 `framer-motion`은 이 파일만
+가져온다(의존 규칙 `web-framer-motion-only-in-press-button`, T352). 타입은 `PressButtonProps`를 쓴다.
+
 상태에 따라 바뀌는 시각 요소는 JS 조건부 렌더가 아니라 Ark가 붙이는
 `data-state`로 처리한다 — 스타일 안에서 `:is([data-state="on"])` 조건을 쓴다.
 그 상태가 **자손**에 반영돼야 하면 조상이 변수를 내려보내고 자손이 읽는다

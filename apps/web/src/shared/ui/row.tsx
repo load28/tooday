@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { type HTMLMotionProps, motion } from 'framer-motion';
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from 'react';
+import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
 import type { ControlSx } from '@/styles/sx';
 import { anim, color, shadow, size as sizeVars, space } from '@/styles/tokens.stylex';
 
@@ -129,16 +129,16 @@ export function Row<T extends ElementType = 'div'>(props: RowProps<T>) {
   // interactive 로우는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
   if (interactive) {
     return (
-      <motion.button
+      <PressButton
         type="button"
         initial={{ '--press-dim': 0 }}
         whileTap={{ '--press-dim': 1 }}
         transition={PRESS_DIM}
-        {...(rest as unknown as HTMLMotionProps<'button'>)}
+        {...(rest as unknown as PressButtonProps)}
         {...styleProps}
       >
         {slots}
-      </motion.button>
+      </PressButton>
     );
   }
 

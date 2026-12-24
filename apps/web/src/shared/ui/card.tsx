@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { type HTMLMotionProps, motion } from 'framer-motion';
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from 'react';
+import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
 import type { SurfaceSx } from '@/styles/sx';
 import { anim, color, radii, shadow, space } from '@/styles/tokens.stylex';
 
@@ -89,16 +89,16 @@ export function Card<T extends ElementType = 'div'>(props: CardProps<T>) {
   // interactive 카드는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
   if (interactive) {
     return (
-      <motion.button
+      <PressButton
         type="button"
         initial={{ '--press-dim': 0 }}
         whileTap={{ '--press-dim': 1 }}
         transition={PRESS_DIM}
-        {...(rest as unknown as HTMLMotionProps<'button'>)}
+        {...(rest as unknown as PressButtonProps)}
         {...styleProps}
       >
         {children}
-      </motion.button>
+      </PressButton>
     );
   }
 

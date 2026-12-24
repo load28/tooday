@@ -81,7 +81,7 @@ const { className, style } = stylex.props(...);
 <div className={className} style={style} />
 ```
 
-`className`/`style`을 받는 컴포넌트(Ark 파트, `motion.*`)에도 그대로 펼친다. 두 갈래 렌더가
+`className`/`style`을 받는 컴포넌트(Ark 파트, `PressButton`)에도 그대로 펼친다. 두 갈래 렌더가
 같은 결과를 재사용할 때만 변수로 뽑고, 붙이는 지점에서는 역시 spread 한다(`Card`, `Row`).
 
 > "if a custom component, such as `DialogPanel` accepts both `className` and `style`
