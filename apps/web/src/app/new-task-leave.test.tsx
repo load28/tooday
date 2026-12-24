@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { type Project, type Task, type TaskScope, TRPC_ENDPOINT, type User } from '@tooday/shared';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { project, task } from '@/entities/task/offline.fixture';
 import { getRouter } from '@/router';
 import { getDictionary, resolveLocale } from '@/shared/i18n';
+import { formatDuration } from '@/shared/time';
 
 vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -22,6 +23,28 @@ const cleanups: (() => Promise<unknown>)[] = [];
 
 const titleInput = () => screen.findByPlaceholderText<HTMLInputElement>(t.taskNew.titlePlaceholder);
 const createButton = () => screen.findByRole('button', { name: new RegExp(`^${t.taskNew.create}`) });
+const metaRow = (label: string) => screen.findByRole('button', { name: new RegExp(`^${label}`) });
+const readForm = async () => ({
+  title: (await titleInput()).value,
+  project: (await metaRow(t.taskNew.project)).textContent,
+  schedule: (await metaRow(t.taskNew.time)).textContent,
+});
+const openSheet = async (label: string) => {
+  fireEvent.click(await metaRow(label));
+  return screen.findByRole('dialog');
+};
+const sheetClosed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+const pickProject = async (name: string) => {
+  fireEvent.click(within(await openSheet(t.taskNew.project)).getByRole('button', { name }));
+  await sheetClosed();
+};
+const pickSchedule = async (startAt: string, durationMin: number) => {
+  const sheet = await openSheet(t.taskNew.time);
+  fireEvent.change(sheet.querySelector('input[type="time"]') as HTMLInputElement, { target: { value: startAt } });
+  fireEvent.click(within(sheet).getByText(formatDuration(t, durationMin)));
+  fireEvent.click(within(sheet).getByRole('button', { name: t.schedule.apply }));
+  await sheetClosed();
+};
 const isCreating = async () => (await createButton()).hasAttribute('data-loading');
 const todayOpened = () => screen.findByRole('button', { name: t.today.addTask });
 const projectOpened = () => screen.findByText(TASK.title);
@@ -153,15 +176,21 @@ describe('새 업무를 만드는 답이 왔을 때 (T322)', () => {
     expect(titles()).toEqual(['우유']);
   });
 
-  it('오늘이 열리는 동안 뒤로 가면 빈 새 업무 화면이고, 만든 것이 다시 나가지 않는다', async () => {
+  it('오늘이 열리는 동안 뒤로 가면 처음 연 것과 같은 새 업무 화면이고, 만든 것이 다시 나가지 않는다', async () => {
     const { create, titles, answer, back, pressAgain, hold, path } = await openNewTask();
     const openToday = hold('range');
+    const untouched = await readForm();
+    await pickProject(PROJECT.name);
+    await pickSchedule('10:00', 60);
+    const filled = await readForm();
+    expect(filled.project).not.toBe(untouched.project);
+    expect(filled.schedule).not.toBe(untouched.schedule);
     await create('우유');
     await answer();
     back();
     await waitFor(async () => expect(await isCreating()).toBe(false));
     expect(path()).toBe('/tasks/new');
-    expect((await titleInput()).value).toBe('');
+    expect(await readForm()).toEqual(untouched);
     await pressAgain();
     openToday();
     await settle();
