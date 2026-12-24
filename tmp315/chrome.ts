@@ -62,22 +62,15 @@ async function fresh() {
 
 const shown = async () => { const r = await page.read(); return { r, line: `${r.path.replace(/[0-9a-f-]{36}/, 'id')} "${r.text.replace(/\s+/g, ' ').slice(-50)}" | 못 찾음을 지남 ${r.seen.some((x) => x.includes('찾을 수 없어요'))} | 오류 ${r.errors.length}` }; };
 const clear = () => page.evaluate('window.seenTexts.length = 0');
-for (let turn = 0; turn < 3; turn++) {
-  const { here } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1000);
-  await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(500); await clear();
-  await page.press('이 태스크 삭제'); await Bun.sleep(2500); out(`보통 삭제: ${(await shown()).line}`);
+for (const who of ['이 화면', '다른 기기']) for (let turn = 0; turn < 2; turn++) {
+  const { here } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1500); await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(1500); await clear(); log = [];
+  const release = hold('task.delete'); const seenLog = log;
+  await page.press('이 태스크 삭제'); await Bun.sleep(600); if (who === '다른 기기') await other('task.delete', { id: here.id }).catch((e) => out(String(e).slice(0, 120)));
+  await Bun.sleep(4000); const during = (await shown()).line; const asked = said(); release(); await Bun.sleep(2500); out(`답이 4.6초 늦고 ${who}가 지움: 요청 ${asked} | 기다리는 동안 ${during} → ${(await shown()).line}`);
 }
-for (const [name, first] of [['답이 1.5초 늦음', false], ['문서부터 상세, 답이 1.5초 늦음', true]] as const) for (let turn = 0; turn < 2; turn++) {
-  const { here } = await fresh(); if (!first) { await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1000); await go('/tasks/$taskId', { taskId: here.id }); } else await page.open(`${web}/tasks/${here.id}`);
-  await until('이 태스크 삭제'); await Bun.sleep(1200); await clear(); const release = hold('task.delete');
-  await page.press('이 태스크 삭제'); await Bun.sleep(1500); const during = (await shown()).line; release(); await Bun.sleep(2500); out(`${name}: 기다리는 동안 ${during} → ${(await shown()).line}`);
-}
-for (const [name, slowProject] of [['뒤로 간 화면이 다 열린 뒤 답', false], ['뒤로 간 화면을 여는 사이 답', true]] as const) for (let turn = 0; turn < 2; turn++) {
-  const { projects, here } = await fresh(); await page.open(`${web}/projects/${projects[0]!.id}`); await until('먼 업무'); await Bun.sleep(1000);
-  await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await page.evaluate('(setTimeout(() => location.reload()), 0)'); await Bun.sleep(1500); await until('이 태스크 삭제'); await Bun.sleep(1000);
-  const answered = Promise.withResolvers<void>(); const opened = Promise.withResolvers<void>(); holds.set('task.delete', answered.promise); if (slowProject) holds.set('task.snapshot(project)', opened.promise);
-  await clear(); await page.press('이 태스크 삭제'); await Bun.sleep(400); await page.evaluate('(history.back(), 0)'); await Bun.sleep(700); const mid = (await shown()).line; answered.resolve(); await Bun.sleep(700); opened.resolve(); holds.clear(); await Bun.sleep(2000);
-  out(`${name}: 뒤로 간 뒤 ${mid} → ${(await shown()).line}`);
+for (let turn = 0; turn < 2; turn++) {
+  const { here } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1500); await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(1500); log = [];
+  await other('task.delete', { id: here.id }); await Bun.sleep(3000); out(`누르지 않고 다른 기기가 지움: 요청 ${said()} | ${(await shown()).line}`);
 }
 out(`끝`);
 await chrome.close(); server.kill(); bff.kill(); process.exit(0);
