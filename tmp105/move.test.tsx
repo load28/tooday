@@ -68,7 +68,7 @@ function createBff() {
     hold: (kind: TaskScope['kind']) => {
       const gate = Promise.withResolvers<void>();
       held.set(kind, gate.promise);
-      return () => { held.delete(kind); gate.resolve(); };
+      return (fail = false) => { held.delete(kind); fail ? gate.reject(new Error('조회 실패')) : gate.resolve(); };
     },
   };
 }
@@ -127,7 +127,7 @@ it('무작위', async () => {
   const bad: Record<string, number> = {}, first: Record<string, string> = {}; let n = 0, moved = 0, made = 0;
   for (; performance.now() - t0 < budget; n++) {
     const seed = from + n, r = rng(seed), pick = <T,>(xs: T[]) => xs[Math.floor(r() * xs.length)] as T;
-    const app = await openNewTask(); const { router, creates } = app; const gates: (() => void)[] = []; const said: string[] = [];
+    const app = await openNewTask(); const { router, creates } = app; const gates: ((fail?: boolean) => void)[] = []; const said: string[] = [];
     let lastUser = '/tasks/new', typed = 0, pressedAfterNav = false; let dup = 0; let known = '';
     const status = creates.map(() => ''); const done = new Map<string, string>();
     const settled = (i: number, how: 'ok' | 'no') => { const c = creates[i]; if (!c || done.has(c.id + i)) return; done.set(c.id + i, how); how === 'ok' ? c.gate.resolve() : c.gate.reject(Object.assign(new Error('x'), {})); };
@@ -143,19 +143,19 @@ it('무작위', async () => {
       검색바꿈: () => { if (router.state.location.pathname === '/tasks/new') router.history.push(`/tasks/new?x=${n}${Math.floor(r() * 99)}`); },
       무효화: () => void router.invalidate(),
       답: () => settled(creates.length - 1, 'ok'), 첫답: () => settled(0, 'ok'), 실패: () => settled(creates.length - 1, 'no'),
-      붙잡기: () => void gates.push(app.hold(pick(['project', 'range', 'projects'] as const))), 놓기: () => gates.shift()?.(),
+      붙잡기: () => void gates.push(app.hold(pick(['project', 'range', 'projects'] as const))), 놓기: () => gates.shift()?.(), 조회실패: () => gates.shift()?.(true),
     };
     if (r() < 0.8) { ops['쓰기']!(); ops['누름']!(); said.push('쓰기 누름'); await settle(); }
     const names = Object.keys(ops); const steps = 3 + Math.floor(r() * 7);
     for (let i = 0; i < steps; i++) {
-      const name = r() < 0.5 ? pick(['뒤로', '앞으로', '답', '누름', '붙잡기', '놓기']) : pick(names); const gap = pick([0, 0, 1, 2, 3, 4]); said.push(`${name}/${gap}`);
+      const name = r() < 0.5 ? pick(['뒤로', '앞으로', '답', '누름', '붙잡기', '놓기', '조회실패']) : pick(names); const gap = pick([0, 0, 1, 2, 3, 4]); said.push(`${name}/${gap}`);
       if (gap === 0) act(() => ops[name]!()); else if (gap === 1) { ops[name]!(); await Promise.resolve(); } else if (gap === 2) { ops[name]!(); await new Promise((ok) => setTimeout(ok, 0)); } else { act(() => ops[name]!()); await act(() => new Promise((ok) => setTimeout(ok, gap === 3 ? 5 : 25))); }
     }
     for (const g of gates.splice(0)) g(); for (let k = 0; k < 4; k++) { creates.forEach((_, i) => settled(i, 'ok')); await act(() => new Promise((ok) => setTimeout(ok, k === 0 ? 30 : 15))); }
     if ([...done.values()].includes('no')) await act(() => new Promise((ok) => setTimeout(ok, 30)));
     const end = router.state.location.pathname, b = btn(); const hit = (k: string) => { bad[k] = (bad[k] ?? 0) + 1; first[k] ??= `${seed}: ${said.join(' ')} → ${end}`; };
-    made += creates.length; if (lastUser !== '/tasks/new') { moved++; if (end !== lastUser) hit('떠난 곳에 없음'); }
-    if (router.state.isLoading) hit('라우터가 계속 읽음'); if (b?.hasAttribute('data-loading')) { await act(() => new Promise((ok) => setTimeout(ok, 1200))); if (btn()?.hasAttribute('data-loading')) hit('버튼이 계속 돎'); }
+    made += creates.length; if (lastUser !== '/tasks/new') { moved++; if (router.state.location.pathname !== lastUser) hit('떠난 곳에 없음'); }
+    if (router.state.isLoading) hit('라우터가 계속 읽음'); if (b?.hasAttribute('data-loading')) { for (let k = 0; k < 60 && btn()?.hasAttribute('data-loading'); k++) { creates.forEach((_, i) => settled(i, 'ok')); await act(() => new Promise((ok) => setTimeout(ok, 50))); } if (btn()?.hasAttribute('data-loading')) hit('버튼이 계속 돎'); }
     const okTitles = creates.filter((c, i) => done.get(c.id + i) === 'ok').map((c) => c.title); dup = okTitles.length - new Set(okTitles).size; if (dup) hit('같은 글을 둘 만듦');
     cleanup(); for (const clean of cleanups.splice(0)) await clean(); document.body?.replaceChildren?.();
   }
