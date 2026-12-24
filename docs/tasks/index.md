@@ -337,4 +337,5 @@
 | T314 | [로그인은 한 번에 저장하고, 끝난 세션은 목록에서 빠진다](T314-login-in-one-step.md) | 높음 | ✅ 완료 |
 | T315 | [업무를 지우면 오늘로 돌아간다](T315-back-to-today-after-delete.md) | 높음 | ✅ 완료 |
 | T316 | [업무 캐시에서 서버와 맞추는 일을 나눈다](T316-keep-sync-out-of-task-cache.md) | 중간 | ✅ 완료 |
+| T317 | [업무 삭제를 다시 보내도 성공한다](T317-delete-can-be-sent-again.md) | 높음 | ✅ 완료 |
 | T319 | [세션은 마지막 토큰과 함께 끝나고 지난 토큰을 붙잡지 않는다](T319-session-ends-with-last-token.md) | 중간 | ✅ 완료 |
