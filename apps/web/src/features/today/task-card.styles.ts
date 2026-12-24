@@ -28,7 +28,7 @@ export const styles = stylex.create({
     flexGrow: 0,
     flexShrink: 0,
     flexBasis: 'auto',
-    transitionProperty: 'all',
+    transitionProperty: 'background-color, border-color, color, box-shadow',
     transitionDuration: anim.durationBase,
     transitionTimingFunction: anim.easingStandard,
   },

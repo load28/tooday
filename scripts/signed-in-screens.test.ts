@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { RedisClient } from 'bun';
+import { RESTORED_DOCUMENT_SCRIPT } from '../apps/web/src/app/restored-document.ts';
 import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
@@ -170,6 +171,13 @@ describe.each([
     const hashedFile = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/assets/')).name";
     expect(await cacheControlOf(hashedFile)).toBe('public, max-age=31536000, immutable');
     expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
+  });
+
+  test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
+    await openAndRead('/login', '가입하기');
+    const html = String(await page.evaluate("fetch('/login').then((answer) => answer.text())"));
+    const beforeScreen = html.slice(0, html.indexOf('<body'));
+    expect(beforeScreen).toContain(RESTORED_DOCUMENT_SCRIPT);
   });
 
   test('브라우저가 되살린 문서는 가려진 채 새 문서로 바뀐다', async () => {
