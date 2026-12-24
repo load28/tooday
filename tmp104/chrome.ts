@@ -25,7 +25,7 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   await holds.get(n); await Bun.sleep(rtt / 2); leave();
   if (count) log.push({ n, at, took: Math.round(performance.now() - at), status: r?.status ?? 0 });
   if (cut) { log.push({ n: `${n}`, at, took: 0, status: 502 }); }
-  if (broken.has(n) || cut) return new Response('{}', { status: 502, headers: cors }); return r ? new Response(body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors });
+  if ((count && broken.has(n)) || cut) return new Response('{}', { status: 502, headers: cors }); return r ? new Response(body, { status: r.status, headers: r.headers }) : new Response(null, { status: 502, headers: cors });
 } });
 const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web }, stdout: 'ignore', stderr: 'inherit' });
 await waitFor(async () => { const r = await fetch('http://localhost:3012/ready'); if (!r.ok) throw new Error('x'); });
@@ -115,6 +115,19 @@ if (what === 'first') {
     await page.evaluate(`(() => { const r = window.__TSR_ROUTER__; window.got = { at: 0, resolved: '', ok: 0 }; const look = () => { const g = window.got; const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes('이 태스크 삭제')); if (b && !g.at) { g.at = performance.now(); g.resolved = r.state.resolvedLocation?.pathname === r.state.location.pathname ? '맞음' : '앞 화면'; b.click(); const poll = () => { if (r.state.resolvedLocation?.pathname.startsWith('/tasks/')) g.ok = performance.now() - g.at; else setTimeout(poll, 0); }; poll(); } }; new MutationObserver(look).observe(document, { childList: true, subtree: true }); return 0; })()`);
     await go('/tasks/$taskId', { taskId: here.id }); await Bun.sleep(2500);
     const g = String(await page.evaluate('JSON.stringify(window.got)')); const r = await page.read(); out(`${from}에서 뜨자마자 지우기: ${g} | ${r.path.replace(/[0-9a-f-]{36}/, 'id')} ${r.text.includes('로딩 중') ? '계속 돎' : ''}`);
+  }
+}
+if (what === 'askonce') {
+  for (let turn = 0; turn < 2; turn++) {
+    const { here, away } = await fresh(); const side = task('옆 업무', today, null); await other('task.create', side); await page.open(`${web}/today`); await until('옆 업무'); await Bun.sleep(1200);
+    const release = hold('task.update'); await page.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '완료 토글'); b.click(); })()`); await Bun.sleep(300);
+    down.add('task.snapshot(task)'); await go('/tasks/$taskId', { taskId: away.id }); await Bun.sleep(1500); const failed = (await text()).slice(0, 60); const first = log.filter((x) => x.n === 'task.snapshot(task)').length; log = [];
+    for (let i = 0; i < 20; i++) { await other('task.update', { id: side.id, patch: { title: `옆 ${i}` } }); await Bun.sleep(150); }
+    await Bun.sleep(500); const asked = log.filter((x) => x.n === 'task.snapshot(task)').length; down.clear(); log = [];
+    for (let i = 0; i < 3; i++) { await other('task.update', { id: side.id, patch: { title: `옆 살아남 ${i}` } }); await Bun.sleep(400); }
+    const healed = log.filter((x) => x.n === 'task.snapshot(task)').map((x) => x.status); const shown = (await text()).slice(0, 60);
+    log = []; await go('/today'); const back = await until('옆 살아남 2', 5000); await go('/tasks/$taskId', { taskId: away.id }); const again = await until('먼 업무', 5000); const reopened = log.filter((x) => x.n === 'task.snapshot(task)').map((x) => x.status);
+    release(); out(`멈춘 저장 중 실패한 상세 "${failed}" (처음 ${first}): 다른 기기의 변경 20번에 되묻기 ${asked} | 서버가 살아난 뒤 변경 3번에 ${healed} 화면 "${shown}" | 오늘 ${back}ms, 다시 열기 ${again}ms ${reopened} | ${here.title}`);
   }
 }
 if (what === 'delete') {
