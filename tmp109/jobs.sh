@@ -111,3 +111,6 @@ case ${1:-} in
 webs) shift; ap "$@"; cd apps/web; timeout 400 bunx --no-install vitest run 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E "^ *(Tests|Test Files)| FAIL |AssertionError" | sort | uniq -c | head -40 ;;
 wbuild) shift; ap "$@"; (cd apps/web && NODE_ENV=production bun run build 2>&1 | tail -3); grep -rl "Math.random = " apps/web/.output | head -3; echo "## 산출물에 고정값 없음 위가 비면" ;;
 esac
+case ${1:-} in
+flake) ap $2; for i in $(seq 8); do (while :; do :; done) & done; cd apps/bff; for i in $(seq 25); do NO_COLOR=1 bun test src/platform/db/migrate.test.ts -t '함께 잠그는' 2>&1 | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)' | tr '\n' ' '; done; kill $(jobs -p) ;;
+esac
