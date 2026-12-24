@@ -159,6 +159,16 @@ describe('오늘 화면을 열어 둔 사이 날짜가 바뀌면 (T358)', () => 
     expect(pickedDays()).toEqual([shows]);
   });
 
+  it('골라 둔 내일이 오늘이 되면, 그다음 날에는 새 오늘을 보인다', async () => {
+    const { leaveOpenFor } = await open('/today');
+    await pickDay(THU_17);
+    await leaveOpenFor(9);
+    expect(heroOf(THU_17)).toBeTruthy();
+    await leaveOpenFor(24);
+    expect(heroOf('9월 18일 금요일')).toBeTruthy();
+    expect(pickedDays()).toEqual(['9월 18일 금요일']);
+  });
+
   it('같은 날에 다시 보이면 묻지 않고, 고른 날도 그대로다', async () => {
     const { asked, leaveOpenFor } = await open('/today', { hour: 9 });
     await pickDay('9월 14일 월요일');

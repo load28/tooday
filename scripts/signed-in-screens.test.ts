@@ -294,14 +294,16 @@ describe.each([
         30_000,
       );
 
-      test('열어 둔 사이 날짜가 바뀌면 문서를 새로 열지 않고 새 날의 화면이 된다', async () => {
+      test('열어 둔 사이 날짜가 바뀌면, 화면이 비거나 문서를 새로 열지 않고 새 날의 화면이 된다', async () => {
         await page.setTimeZone(WEST);
         await openAndRead('/today', todayIn(WEST));
         const openedAt = await page.evaluate('performance.timeOrigin');
+        const { seen: seenBefore } = await page.read();
         await page.setTimeZone(EAST);
         await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
         const screen = await readWhen('새 날의 화면이 된다', ({ text }) => text.includes(todayIn(EAST)));
         expect(screen.errors).toEqual([]);
+        expect(screen.seen.slice(seenBefore.length).filter((text) => !text.includes('오늘 · '))).toEqual([]);
         expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
       }, 30_000);
     });
