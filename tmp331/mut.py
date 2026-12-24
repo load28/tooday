@@ -3,15 +3,18 @@ D='apps/web/src/features/tasks/task-detail-screen.tsx'
 C="router.state.location.pathname === pathname"
 H="(deleteTask.isError ? undefined : deleting)"
 M=[
-('상세 화면이면 어느 업무든 옮김(startsWith)',C,"router.state.location.pathname.startsWith('/tasks/')"),
-('다른 화면을 여는 중만 아니면 옮김(status)',C,"router.state.status !== 'pending' && pathname"),
-('오늘로 바꿔 가기(replace)',"navigate({ to: '/today' })","navigate({ to: '/today', replace: true })"),
-('도는 중이거나 성공일 때만 붙잡음(같아야 함)',H,"(deleteTask.isPending || deleteTask.isSuccess ? deleting : undefined)"),
-('붙잡은 행을 살아 있는 행보다 먼저 봄',"tasks[0] ?? "+H,H+" ?? tasks[0]"),
-('이동을 mutateAsync().then으로',"deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });","void deleteTask.mutateAsync({ taskId }).then(goToTodayUnlessLeft, () => {});"),
-('주소를 답이 온 뒤에 읽음',"    const { pathname } = router.state.location;\n    const goToTodayUnlessLeft = () => {\n","    const goToTodayUnlessLeft = () => {\n      const { pathname } = router.state.location;\n"),
-('실패 뒤 다시 눌러도 옛 실패를 보임',"deleteFailed={deleteTask.isError}","deleteFailed={deleteTask.failureCount > 0 || deleteTask.isError}"),
-('matchRoute로 견줌(같아야 함)',"if ("+C+")","if (pathname && router.matchRoute({ to: '/tasks/$taskId', params: { taskId } }, { pending: true }))"),
+('업무 상세면 옮김(startsWith)',"router.state.location.pathname === ownPathname","ownPathname && router.state.location.pathname.startsWith('/tasks/')"),
+('누른 때의 location',"  const onDelete = () => {\n","  const onDelete = () => {\n    const ownPathname = router.state.location.pathname;\n"),
+('누른 때의 resolvedLocation',"  const onDelete = () => {\n","  const onDelete = () => {\n    const ownPathname = router.state.resolvedLocation?.pathname;\n"),
+('그릴 때마다 주소를 잡음',"const [ownPathname] = useState(() => router.state.location.pathname);","const ownPathname = router.state.location.pathname;"),
+('답이 왔을 때 resolvedLocation과 견줌',"router.state.location.pathname === ownPathname","router.state.resolvedLocation?.pathname === ownPathname"),
+('기록에 더함',", replace: true",""),
+('붙잡은 행을 먼저 봄',"tasks[0] ?? (isDeleting ? deleting : undefined)","(isDeleting ? deleting : undefined) ?? tasks[0]"),
+('도는 동안만 지우는 중',"deleteTask.isPending || deleteTask.isSuccess","deleteTask.isPending"),
+('성공해야 지우는 중',"deleteTask.isPending || deleteTask.isSuccess","deleteTask.isSuccess"),
+('실패해도 붙잡음',"(isDeleting ? deleting : undefined)","deleting"),
+('실패를 안 보임',"deleteFailed={deleteTask.isError}","deleteFailed={false}"),
+('떠나도 옮김',"if (router.state.location.pathname === ownPathname) void","void"),
 ]
 src=open(D).read()
 for n,a,b in M:

@@ -1,20 +1,22 @@
 diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
-index 4e7f914..7d4d0d5 100644
+index 4e7f914..cd4b592 100644
 --- a/apps/web/src/features/tasks/task-detail-screen.tsx
 +++ b/apps/web/src/features/tasks/task-detail-screen.tsx
-@@ -28,22 +28,50 @@ type TaskDetailScreenProps = {
+@@ -28,22 +28,51 @@ type TaskDetailScreenProps = {
  
  export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
    const taskQueries = useTaskServerQueries();
 +  const navigate = useNavigate();
 +  const router = useRouter();
    const t = useT();
++  const [ownPathname] = useState(() => router.state.location.pathname);
 +  const deleteTask = useTaskAction('deleteTask');
 +  const [deleting, setDeleting] = useState<Task>();
    const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
    const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
 -  const task = tasks[0];
-+  const task = tasks[0] ?? (deleteTask.isError ? undefined : deleting);
++  const isDeleting = deleteTask.isPending || deleteTask.isSuccess;
++  const task = tasks[0] ?? (isDeleting ? deleting : undefined);
    if (!task)
      return (
        <Screen>
@@ -23,9 +25,8 @@ index 4e7f914..7d4d0d5 100644
      );
 -  return <TaskEditor key={task.id} task={task} projects={projects} />;
 +  const onDelete = () => {
-+    const { pathname } = router.state.location;
 +    const goToTodayUnlessLeft = () => {
-+      if (router.state.location.pathname === pathname) void navigate({ to: '/today' });
++      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
 +    };
 +    setDeleting(task);
 +    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
@@ -35,7 +36,7 @@ index 4e7f914..7d4d0d5 100644
 +      key={task.id}
 +      task={task}
 +      projects={projects}
-+      isDeleting={deleteTask.isPending || deleteTask.isSuccess}
++      isDeleting={isDeleting}
 +      deleteFailed={deleteTask.isError}
 +      onDelete={onDelete}
 +    />
@@ -57,7 +58,7 @@ index 4e7f914..7d4d0d5 100644
    const router = useRouter();
    const t = useT();
    const locale = useLocale();
-@@ -63,8 +91,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+@@ -63,8 +92,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
    const setTaskStatus = useTaskAction('setTaskStatus');
    const moveTaskToProject = useTaskAction('moveTaskToProject');
    const rescheduleTask = useTaskAction('rescheduleTask');
@@ -67,7 +68,7 @@ index 4e7f914..7d4d0d5 100644
  
    const commitTitle = () => {
      if (titleDraft === null) return;
-@@ -132,13 +159,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+@@ -132,13 +160,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
          </MetaList>
  
          <Stack gap="md">
