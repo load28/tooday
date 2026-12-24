@@ -1,5 +1,6 @@
 import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
-import { accountUrl, refreshSession } from '@/app/trpc';
+import { accountUrl } from '@/app/bff-fetch';
+import { refreshSession } from '@/app/refresh-session';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 
 const RECONNECT_BACKOFF: Backoff = { baseMs: 30_000, capMs: 60_000 };
