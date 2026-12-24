@@ -286,8 +286,9 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   async remove({ userId, id }: TaskRefInput): Promise<void> {
-    const record = findLiveRecord(this.byId, { userId, id });
-    if (!record) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+    const record = this.byId.get(id);
+    if (record?.userId !== userId) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+    if (record.deleted) return;
     record.deleted = true;
     record.deletedAt = Date.now();
     record.version += 1;

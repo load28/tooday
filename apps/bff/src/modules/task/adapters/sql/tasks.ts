@@ -16,7 +16,7 @@ import type {
 } from '#bff/modules/task/ports';
 import type { RequestDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema, TasksTable } from '#bff/platform/db/schema';
-import { currentSyncSeq, withUserSyncSeq } from '#bff/platform/db/sync';
+import { currentSyncSeq, withUserSyncLock, withUserSyncSeq } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 const TASK_COLUMNS = ['id', 'project_id', 'title', 'date', 'start_at', 'duration_min', 'status', 'version'] as const;
@@ -231,17 +231,23 @@ export class SqlTaskStore extends SqlTaskReader implements TaskStore {
   }
 
   async remove({ userId, id }: TaskRefInput): Promise<void> {
-    return withUserSyncSeq(this.db, userId, async (trx, seq) => {
+    return withUserSyncLock(this.db, userId, async (trx, issueSeq) => {
+      const owned = await trx
+        .selectFrom('tasks')
+        .select('deleted_at')
+        .where('user_id', '=', userId)
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (!owned) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+      if (owned.deleted_at !== null) return;
       const now = new Date();
-      const row = await trx
+      const seq = await issueSeq();
+      await trx
         .updateTable('tasks')
         .set((eb) => ({ deleted_at: now, updated_at: now, sync_seq: seq, version: eb('version', '+', 1) }))
         .where('user_id', '=', userId)
         .where('id', '=', id)
-        .where('deleted_at', 'is', null)
-        .returning('id')
-        .executeTakeFirst();
-      if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+        .execute();
     });
   }
 }

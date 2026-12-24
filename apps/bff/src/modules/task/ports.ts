@@ -109,9 +109,9 @@ export interface TaskStore {
   listOverdue(input: ListOverdueInput): Promise<OverdueTasks>;
   /** 같은 id의 재시도면 새로 만들지 않고 지금의 행을 돌려준다. 그 행이 남의 것이거나 삭제됐으면 TASK_NOT_FOUND */
   create(input: CreateTaskInput): Promise<Task>;
-  /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 TASK_NOT_FOUND — 실패한 쓰기는 sync seq를 쓰지 않는다 */
+  /** 소유자가 아니거나 없는(또는 삭제된) 태스크면 TASK_NOT_FOUND — 바꾼 것이 없는 쓰기는 sync seq를 쓰지 않는다 */
   update(input: UpdateTaskInput): Promise<Task>;
-  /** 소프트 삭제 — tombstone으로 델타에 실린다. 대상이 없으면(또는 이미 삭제) TASK_NOT_FOUND */
+  /** 소프트 삭제 — tombstone으로 델타에 실린다. 이미 지운 내 태스크면 그대로 성공하고, 소유자가 아니거나 없는 태스크면 TASK_NOT_FOUND */
   remove(input: TaskRefInput): Promise<void>;
   changesSince(window: ChangeWindow): Promise<TaskChange[]>;
   /** 유저의 현재 sync seq — 클라이언트의 초기 커서 */

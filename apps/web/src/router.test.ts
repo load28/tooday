@@ -1,6 +1,6 @@
 import { inspect } from 'node:util';
 import { ACCOUNT_PARAM } from '@tooday/shared';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -58,7 +58,7 @@ it.each([
   { when: '세션 확인이 503', first: 503, refresh: 200 },
   { when: '액세스가 만료되고 갱신이 503', first: 401, refresh: 503 },
   { when: '액세스가 만료되고 갱신이 429', first: 401, refresh: 429 },
-])('id로 멱등한 생성만 세 번까지 보내고 나머지 쓰기는 한 번만 보낸다: $when (T293)', async ({ first, refresh }) => {
+])('id로 멱등한 생성과 삭제만 세 번까지 보내고 나머지 쓰기는 한 번만 보낸다: $when (T293)', async ({ first, refresh }) => {
   const week = { kind: 'range', from: '2026-12-21', to: '2026-12-27' } as const;
   const draft = { id: 't2', projectId: null, title: '회의', date: '2026-12-23', startAt: '09:00', durationMin: 30 } as const;
   const task = { ...draft, id: 't1', status: 'todo', version: 1 };
@@ -93,7 +93,7 @@ it.each([
     'task.create': 3,
     'task.createProject': 3,
     'task.update': 1,
-    'task.delete': 1,
+    'task.delete': 3,
     'auth.changePassword': 1,
     'auth.logoutAll': 1,
     'auth.deleteAccount': 1,
@@ -101,6 +101,66 @@ it.each([
   vi.useRealTimers();
   await taskCacheSession.clear();
   await auth.dispose();
+});
+
+describe('첫 답을 잃은 삭제 (T317)', () => {
+  const week = { kind: 'range', from: '2026-12-21', to: '2026-12-27' } as const;
+  const task = {
+    id: 't1',
+    projectId: null,
+    title: '회의',
+    date: '2026-12-23',
+    startAt: '09:00',
+    durationMin: 30,
+    status: 'todo',
+    version: 1,
+  };
+
+  async function loseFirstAnswer() {
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      if (!String(input).includes('task.delete'))
+        return Response.json({ result: { data: { tasks: [task], projects: [], cursor: 1 } } });
+      sent.push(JSON.parse(String(init?.body)));
+      if (sent.length === 1) throw new TypeError('Failed to fetch');
+      return Response.json({ result: { data: { id: task.id } } });
+    });
+    const { auth, taskCacheSession } = getRouter().options.context;
+    const data = taskCacheSession.get('u1');
+    await data.preload(week);
+    vi.useFakeTimers();
+    const deleting = Promise.allSettled([data.commands.deleteTask({ taskId: task.id })]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([{ id: task.id }]);
+    const close = async () => {
+      vi.useRealTimers();
+      await taskCacheSession.clear();
+      await auth.dispose();
+    };
+    return { sent, data, deleting, switchAccount: () => taskCacheSession.get('u2'), close };
+  }
+
+  it('다시 보내 성공으로 끝나고 업무가 화면에서 빠진다', async () => {
+    const { sent, data, deleting, close } = await loseFirstAnswer();
+    expect(data.taskView(week).size).toBe(1);
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(await deleting).toEqual([{ status: 'fulfilled', value: undefined }]);
+    expect(sent).toEqual([{ id: task.id }, { id: task.id }]);
+    expect(data.taskView(week).size).toBe(0);
+    await close();
+  });
+
+  it('기다리는 사이 계정이 바뀌면 다시 보내지 않는다', async () => {
+    const { sent, deleting, switchAccount, close } = await loseFirstAnswer();
+    switchAccount();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(await deleting).toMatchObject([{ status: 'rejected' }]);
+    expect(sent).toHaveLength(1);
+    await close();
+  });
 });
 
 it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 자기 계정을 밝힌다 (T297)', async () => {
