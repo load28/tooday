@@ -42,6 +42,16 @@ function byDateAndStartAt(a: TaskRow, b: TaskRow): number {
   return a.date.localeCompare(b.date) || a.startAt.localeCompare(b.startAt);
 }
 
+function assertOwnProject(
+  db: InMemoryTaskDatabase,
+  { userId, projectId }: { userId: string; projectId: string | null | undefined },
+): void {
+  if (projectId === null || projectId === undefined) return;
+  if (db.tables.projects.get(projectId)?.userId !== userId) {
+    throw new Error('task violates foreign key constraint "tasks_user_id_project_id_fkey"');
+  }
+}
+
 export class InMemoryTaskReader {
   constructor(protected readonly db: InMemoryTaskDatabase) {}
 
@@ -107,6 +117,7 @@ export class InMemoryTaskStore extends InMemoryTaskReader implements TaskStore {
       userId,
       id,
       quota: this.quota,
+      assertReferences: () => assertOwnProject(this.db, { userId, projectId }),
       toRow: (columns) => ({ ...columns, projectId, title, date, startAt, durationMin, status: 'todo', version: 1 }),
     });
     return toTask(row);
@@ -115,6 +126,7 @@ export class InMemoryTaskStore extends InMemoryTaskReader implements TaskStore {
   async update({ userId, id, patch }: UpdateTaskInput): Promise<Task> {
     const row = findLiveRow(this.db.tables.tasks, { userId, id });
     if (!row) throw new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND);
+    assertOwnProject(this.db, { userId, projectId: patch.projectId });
     Object.assign(row, toTaskFields(patch), { version: row.version + 1, syncSeq: this.db.issueSyncSeq(userId) });
     return toTask(row);
   }

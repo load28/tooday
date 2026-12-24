@@ -463,6 +463,33 @@ const migration0016UserSignupKey: Migration = {
   },
 };
 
+const migration0017ProjectsUserIdId: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists projects_user_id_id`.execute(db);
+    await sql`create unique index concurrently projects_user_id_id on projects (user_id, id)`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists projects_user_id_id`.execute(db);
+  },
+};
+
+const migration0018TasksOwnProject: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`
+      alter table tasks add constraint tasks_user_id_project_id_fkey
+      foreign key (user_id, project_id) references projects (user_id, id)
+      on delete set null (project_id) not valid
+    `.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table tasks drop constraint tasks_user_id_project_id_fkey`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -481,6 +508,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0014_prune_audit_events': migration0014PruneAuditEvents,
   '0015_refresh_token_successor_seed': migration0015RefreshTokenSuccessorSeed,
   '0016_user_signup_key': migration0016UserSignupKey,
+  '0017_projects_user_id_id': migration0017ProjectsUserIdId,
+  '0018_tasks_own_project': migration0018TasksOwnProject,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

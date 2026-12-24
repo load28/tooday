@@ -175,6 +175,48 @@ DB 하나만 다른 서버로 옮길 때(`pg_dump`)는 함수의 소유자가 �
 select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_events';
 ```
 
+## 업무가 가리키는 프로젝트 (T337)
+
+업무는 자기 사람의 프로젝트만 가리킨다. 앱은 쓰기 전에 확인하고(`task.create`, `task.update`), DB는 외래 키 `tasks_user_id_project_id_fkey`로
+남의 프로젝트를 가리키는 쓰기를 거절한다. 없는 프로젝트는 전부터 있던 `tasks_project_id_fkey`가 거절한다. 거절은 앱의 확인이 빠졌거나 확인한 뒤 프로젝트 행이 지워졌다는 뜻이고
+답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다.
+
+- 프로젝트 행을 지우면 그것을 가리키던 업무는 `project_id`만 빈다. `user_id`는 그대로다.
+- 외래 키는 `NOT VALID`로 더했다. 새로 쓰는 값은 바로 확인하고, 그 전에 있던 행은 확인하지 않는다. 이미 어긋난 업무도 프로젝트가 아닌 칸은 전처럼 고칠 수 있다.
+
+지금까지의 앱은 어긋난 업무를 쓰지 않았다(`task.create`와 `task.update`의 이력에서 확인했다). DB를 직접 고친 적이 있으면 아래로 찾는다. 앱의 계정으로 읽는다.
+
+```bash
+kubectl exec -i -n tooday deploy/bff -- bun -e '
+  const { Client } = require("pg");
+  const client = new Client(process.env.DATABASE_URL);
+  await client.connect();
+  const results = await client.query(require("node:fs").readFileSync(0, "utf8"));
+  for (const { command, rows } of [results].flat()) console.log(command, rows);
+  await client.end();' <<'SQL'
+select t.id as task_id, t.user_id, t.project_id
+from tasks t join projects p on p.id = t.project_id
+where p.user_id <> t.user_id;
+SQL
+```
+
+`SELECT []`이면 없는 것이다. 나온 업무는 사람이 보고 정한다. 저절로 고치지 않는다. 프로젝트에서 떼려면 업무마다 같은 명령에 아래 SQL을 넣는다.
+앱의 쓰기와 같은 잠금을 잡고 동기화 번호를 올려서, 열려 있는 화면도 다음 동기화에서 바뀐 값을 받는다. 자기 프로젝트로 옮기려면 `null` 자리에 그 프로젝트의 id를 적는다.
+
+```sql
+begin;
+select pg_advisory_xact_lock(hashtext('<USER_ID>'));
+with next as (
+  insert into sync_counters (user_id, seq) values ('<USER_ID>', 1)
+  on conflict (user_id) do update set seq = sync_counters.seq + 1
+  returning seq
+)
+update tasks set project_id = null, sync_seq = next.seq, version = version + 1, updated_at = now()
+from next where id = '<TASK_ID>' and user_id = '<USER_ID>'
+returning id, project_id;
+commit;
+```
+
 ## RDS Proxy
 
 Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
