@@ -83,7 +83,7 @@ describe('종료할 때의 SSE (T347)', () => {
     await ended;
 
     expect(openAt).toEqual([3, 2, 1]);
-    expect(signals.toSorted()).toEqual([1, 1, 2, 2]);
+    expect([...signals].sort()).toEqual([1, 1, 2, 2]);
     expect(result).toEqual({ exitCode: 0, steps: 3, completed: { signal: 'SIGTERM', sseClosed: CONNECTIONS, forced: false } });
   });
 

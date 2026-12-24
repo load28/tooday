@@ -34,8 +34,7 @@ export function createShutdown(deps: ShutdownDeps): (signal: string) => Promise<
     if (deps.drainDelayMs > 0) await deps.sleep(deps.drainDelayMs);
     const stopped = deps.server.stop(false);
     const sseClosing = deps.sseConnections.closeAll({ spreadMs: deps.sseCloseSpreadMs, sleep: deps.sleep });
-    const finished = Promise.all([stopped, sseClosing]);
-    const timedOut = await Promise.race([finished.then(() => false), deps.sleep(deps.timeoutMs).then(() => true)]);
+    const timedOut = await Promise.race([stopped.then(() => false), deps.sleep(deps.timeoutMs).then(() => true)]);
     if (timedOut) await deps.server.stop(true);
     const sseClosed = await sseClosing;
     for (const stopJob of deps.stopJobs) stopJob();

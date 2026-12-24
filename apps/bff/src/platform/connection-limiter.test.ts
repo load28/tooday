@@ -134,14 +134,14 @@ describe('ConnectionLimiter', () => {
   });
 
   it.each([
-    { connections: 0, closedBefore: [] },
-    { connections: 1, closedBefore: [] },
-    { connections: 3, closedBefore: [1, 2] },
-  ])('closeAll은 연결이 $connections개면 하나씩 닫고, 다 닫으면 남은 시간을 기다리지 않는다', async ({ connections, closedBefore }) => {
+    { connections: 0, steps: 0 },
+    { connections: 1, steps: 0 },
+    { connections: 3, steps: 2 },
+  ])('closeAll은 연결이 $connections개면 하나씩 닫고, 다 닫으면 남은 시간을 기다리지 않는다', async ({ connections, steps }) => {
     const { limiter, closed } = openConnections(Array.from({ length: connections }, () => 'u1'));
-    const recorded = recordedSleep(closed);
-    expect(await limiter.closeAll({ spreadMs: 1_000, sleep: recorded.sleep })).toBe(connections);
-    expect(recorded.closedBefore).toEqual(closedBefore);
+    const { closedBefore, sleep } = recordedSleep(closed);
+    expect(await limiter.closeAll({ spreadMs: 1_000, sleep })).toBe(connections);
+    expect(closedBefore).toEqual([1, 2].slice(0, steps));
   });
 
   it('closeAll이 나눠 닫는 사이 스스로 끝난 연결은 세지 않고, 새로 열린 연결은 함께 닫는다', async () => {
