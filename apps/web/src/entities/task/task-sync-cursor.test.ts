@@ -52,43 +52,6 @@ describe('델타는 커서부터, 원본이 있는 동안 읽는다', () => {
   });
 });
 
-describe('델타는 커서부터, 원본이 있는 동안 읽는다', () => {
-  it('새 범위의 스냅샷 커서가 기존 범위의 미수신 변경을 건너뛰지 않는다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    remote.change({ title: '원격 변경' });
-    await data.preload({ kind: 'task', id: 'missing' });
-    await data.pull();
-    expect(data.tasks.get('t1')?.title).toBe('원격 변경');
-    expect(remote.transport.changes).toHaveBeenLastCalledWith(
-      { cursor: 1, limit: SYNC_CHANGES_LIMIT_MAX },
-      expect.any(AbortSignal),
-    );
-  });
-
-  it('첫 스냅샷이 커서를 주기 전에는 델타를 읽지 않는다', async () => {
-    const remote = server();
-    const first = deferred<TaskRangeResponse>();
-    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
-    const data = make(remote.transport);
-    const loading = data.preload(week);
-    await data.pull();
-    first.resolve({ tasks: [], projects: [project], cursor: 1 });
-    await loading;
-    expect(remote.transport.changes).not.toHaveBeenCalled();
-  });
-
-  it('원본이 모두 끝난 뒤에는 델타를 읽지 않는다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    await closeSources(data);
-    await data.pull();
-    expect(remote.transport.changes).not.toHaveBeenCalled();
-  });
-});
-
 function pageOneSeqAtATime(remote: ReturnType<typeof server>) {
   vi.mocked(remote.transport.changes).mockImplementation(async ({ cursor: since }) => {
     const rest = [...remote.rows.values()].filter((row) => row.syncSeq > since).sort((a, b) => a.syncSeq - b.syncSeq);
