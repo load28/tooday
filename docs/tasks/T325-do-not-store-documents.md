@@ -68,7 +68,7 @@ no-store는 표준 헤더 하나로 네 길을 함께 다루고, 막는 것이 �
 
 ## 한계
 
-- **문서를 저장하지 않게 해도 떠난 화면이 되살아나는 경우가 남아 있다.** Chrome은 no-store 문서도 되살릴 때가 있다([Chrome 문서](https://developer.chrome.com/docs/web-platform/bfcache-ccns)). main에도 있는 문제이고 다음 작업에서 막는다. 자세한 것은 고친 뒤에 적는다.
+- **문서를 저장하지 않게 해도 떠난 화면이 되살아나는 경우가 남아 있다.** Chrome은 no-store 문서도 되살릴 때가 있다([Chrome 문서](https://developer.chrome.com/docs/web-platform/bfcache-ccns)). main에도 있는 문제다. [T330](T330-reread-restored-documents.md)이 되살아난 문서를 가린 채 다시 읽는다.
 - **Safari와 Firefox는 재지 않았다.** WebKit의 소스는 https의 no-store 문서를 얼리지 않는다(위의 소스, `canCacheLocalFrame`). Safari 16.5가 얼린다는 [글](https://developer.apple.com/forums/thread/730319)이 있고 http였는지는 적혀 있지 않다. Firefox는 web.dev의 "브라우저들은 no-store 문서를 얼리지 않아 왔다"는 설명만 찾았다.
 - 실제 https와 HTTP/2, CDN 뒤에서는 재지 않았다. 배포 구성에 문서를 저장하는 CDN은 없다(T292).
 - 이 배포 전에 연 문서는 새로 열 때까지 전과 같다.
