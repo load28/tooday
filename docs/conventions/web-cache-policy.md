@@ -48,7 +48,7 @@ Context는 이 두 기능만 전달한다. 명령 객체 자체는 화면에 공
 
 | 데이터 | 소유자 | UI 접근 |
 | --- | --- | --- |
-| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` | DB live query |
+| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` (서버와 맞추기는 `task-sync.ts`) | DB live query |
 | 프로젝트 전체·완료 건수 | 사용자별 집계 DB 컬렉션 | DB live query |
 | 인증 사용자 | router / SSR 요청별 인증 DB 컬렉션 | DB live query |
 | 액션 대기·오류 | 업무 액션 mutation (`useTaskAction`/`useAuthAction`) | `isPending`·`isError`·`reset` |
