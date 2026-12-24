@@ -101,10 +101,55 @@ describe('createSyncedRows', () => {
     expect(begin.mock.calls).toEqual([[{ snapshot: true }], [{ snapshot: true }]]);
   });
 
+  it('저장이 붙잡은 커밋은 지금 있는 모든 행의 스냅샷으로 이어 바로 보이고, 저장의 답은 저장이 끝난 뒤에도 붙잡혀 있을 때만 그렇게 한다 (T313)', async () => {
+    const rows = createSyncedRows<Row>();
+    const { sink, commits } = recordingSink();
+    const { begin, commit } = sink;
+    const kinds: ('바뀐 행' | '스냅샷')[] = [];
+    let saving = true;
+    sink.begin = (options) => {
+      kinds.push(options?.snapshot ? '스냅샷' : '바뀐 행');
+      begin(options);
+    };
+    sink.commit = () => {
+      commit();
+      return saving && kinds.at(-1) !== '스냅샷' ? new Promise<void>(() => {}) : true;
+    };
+    rows.attach(sink, [at(1, 'a'), at(1, 'b'), at(1, 'c')]);
+
+    await rows.apply([at(2, 'a'), at(2, 'd')]);
+    await rows.remove([{ id: 'b', stamp: 2 }]);
+    await rows.forget([{ id: 'c', stamp: 1 }]);
+    rows.applyWithSave([at(1, 'a'), at(3, 'd')]);
+    await rows.showHeld();
+    saving = false;
+    rows.applyWithSave([at(3, 'a')]);
+    await rows.showHeld();
+    await rows.apply([at(4, 'a')]);
+
+    expect(commits.map((writes, i) => [kinds[i], ...writes])).toEqual([
+      ['스냅샷', 'insert a=v1', 'insert b=v1', 'insert c=v1'],
+      ['바뀐 행', 'update a=v2', 'insert d=v2'],
+      ['스냅샷', 'insert a=v2', 'insert b=v1', 'insert c=v1', 'insert d=v2'],
+      ['바뀐 행', 'delete b'],
+      ['스냅샷', 'insert a=v2', 'insert c=v1', 'insert d=v2'],
+      ['바뀐 행', 'delete c'],
+      ['스냅샷', 'insert a=v2', 'insert d=v2'],
+      ['바뀐 행', 'update d=v3'],
+      ['바뀐 행'],
+      ['스냅샷', 'insert a=v2', 'insert d=v3'],
+      ['바뀐 행', 'update a=v3'],
+      ['바뀐 행'],
+      ['바뀐 행', 'update a=v4'],
+    ]);
+  });
+
   it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {
     const { rows, commits } = attached([at(3, 'a')]);
     rows.detach();
     await rows.apply([at(9, 'a')]);
+    rows.applyWithSave([at(9, 'a')]);
+    await rows.showHeld();
     await rows.remove([{ id: 'a', stamp: 9 }]);
     expect(rows.has('a')).toBe(false);
     const next = recordingSink();

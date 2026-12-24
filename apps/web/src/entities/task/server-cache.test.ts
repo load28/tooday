@@ -774,24 +774,6 @@ describe('공용 Task 데이터', () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
   });
-  it('다른 저장이 도는 동안 만들면, 만든 업무가 보일 때 끝난다', async () => {
-    vi.useFakeTimers();
-    const remote = server();
-    const response = deferred<{ task: Task }>();
-    vi.mocked(remote.transport.update).mockReturnValueOnce(response.promise);
-    const data = make(remote.transport);
-    await data.preload(week);
-    const saving = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
-    const finished = vi.fn();
-    const creating = data.commands.createTask({ ...task, id: 'new' }).then(finished);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(remote.transport.create).toHaveBeenCalledTimes(1);
-    expect(finished).not.toHaveBeenCalled();
-    response.resolve({ task: { ...task, title: '저장 중', version: 2 } });
-    await Promise.all([saving, creating]);
-    expect(data.tasks.has('new')).toBe(true);
-  });
-
   it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
     const remote = server();
     const first = deferred<{ task: Task }>();
@@ -1988,13 +1970,15 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       expect(idsOn(data, week)).toEqual([task.id]);
     });
 
-    it('다시 맞춘 것이 저장이 끝나기를 기다려 아직 보이지 않아도 마찬가지다', async () => {
+    it('저장이 도는 동안에도 다시 맞춘 것이 바로 보인다 (T313)', async () => {
       const { remote, data } = await opened();
       remote.rows.delete(task.id);
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
-      expect(data.tasks.has(task.id)).toBe(true);
+      await resyncing;
+      expect(idsOn(data, week)).toEqual([outside.id]);
       answer.resolve({ task: saved });
-      await Promise.all([saving, resyncing]);
+      await saving;
+      await data.pull();
       expect(idsOn(data, week)).toEqual([]);
     });
 
@@ -2226,24 +2210,6 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     expect(data.dehydrate().cursor).toBe(5);
   });
 
-  it('저장이 끝나기를 기다리느라 델타가 아직 보이지 않으면 커서도 나아가지 않는다', async () => {
-    const remote = server();
-    const data = make(remote.transport);
-    await data.preload(week);
-    const answer = deferred<{ task: Task }>();
-    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
-    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
-    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
-    remote.change({ title: '다른 기기의 제목' });
-    const pulling = data.pull();
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(askedFrom(remote.transport)).toEqual([1]);
-    expect(data.dehydrate().cursor).toBe(1);
-    answer.resolve({ task: { ...task, status: 'done', title: '다른 기기의 제목', version: 3 } });
-    await Promise.all([saving, pulling]);
-    expect(data.dehydrate().cursor).toBe(2);
-  });
-
   it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
     const remote = server();
     const data = make(remote.transport);
@@ -2373,6 +2339,101 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     expect(data.dehydrate().cursor).toBe(3);
     expect(remote.transport.changes).not.toHaveBeenCalled();
   });
+});
+
+describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)', () => {
+  const away: Task = { ...task, id: 'away', title: '먼 업무', date: '2026-08-01', projectId: null };
+  const beside: Task = { ...task, id: 'beside', title: '옆 업무' };
+  const toChange = (row: Task): TaskChange => ({ ...row, syncSeq: 1, deleted: false });
+  const shown = (data: TaskServerCache) => data.taskView(week).toArray.map(({ id, title, status }) => `${id} ${title} ${status}`);
+
+  async function whileSaving() {
+    const remote = server();
+    remote.rows.set(away.id, toChange(away));
+    remote.rows.set(beside.id, toChange(beside));
+    vi.mocked(remote.transport.create).mockImplementation(async (input) => ({ task: { ...task, ...input } }));
+    const data = make(remote.transport);
+    await data.preload(week);
+    const seen: string[][] = [];
+    data.taskView(week).subscribeChanges(() => seen.push(shown(data)));
+    const answer = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' }).then(
+      () => '저장됨',
+      () => '되돌림',
+    );
+    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+    vi.mocked(remote.transport.snapshot).mockClear();
+    return { remote, data, answer, saving, seen };
+  }
+  type Saving = Awaited<ReturnType<typeof whileSaving>>;
+
+  const cases = [
+    {
+      name: '다른 화면 열기',
+      run: async ({ data, remote }: Saving) => {
+        await data.preload({ kind: 'task', id: away.id });
+        expect(data.taskView({ kind: 'task', id: away.id }).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
+        expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+      },
+      others: ['beside 옆 업무 todo'],
+    },
+    {
+      name: '만들기',
+      run: ({ data }: Saving) => data.commands.createTask({ ...task, id: 'new', title: '새 업무' }),
+      others: ['beside 옆 업무 todo', 'new 새 업무 todo'],
+    },
+    { name: '지우기', run: ({ data }: Saving) => data.commands.deleteTask({ taskId: beside.id }), others: [] },
+    {
+      name: '다른 기기의 변경',
+      run: async ({ data, remote }: Saving) => {
+        vi.mocked(remote.transport.changes).mockResolvedValueOnce({
+          tasks: [{ ...beside, title: '바뀐 업무', version: 2, syncSeq: 2, deleted: false }],
+          projects: [],
+          cursor: 2,
+          hasMore: false,
+        });
+        await data.pull();
+        expect(data.dehydrate().cursor).toBe(2);
+      },
+      others: ['beside 바뀐 업무 todo'],
+    },
+    {
+      name: '다른 업무의 저장',
+      run: ({ data, remote }: Saving) => {
+        const saved: Task = { ...beside, title: '다른 기기가 바꾼 업무', status: 'done', version: 3 };
+        vi.mocked(remote.transport.update).mockResolvedValueOnce({ task: saved });
+        return data.commands.setTaskStatus({ taskId: beside.id, status: 'done' });
+      },
+      others: ['beside 다른 기기가 바꾼 업무 done'],
+    },
+  ];
+
+  it.each(cases)('$name: 바로 끝나고, 저장 중인 값과 저장의 결과는 그대로다', async ({ run, others }) => {
+    for (const end of ['저장됨', '되돌림'] as const) {
+      const world = await whileSaving();
+      const { data, answer, saving, seen } = world;
+      await run(world);
+      expect(shown(data).sort()).toEqual([...others, `${task.id} ${task.title} done`]);
+
+      if (end === '저장됨') answer.resolve({ task: { ...task, status: 'done', version: 2 } });
+      else answer.reject(new Error('timeout'));
+      expect(await saving).toBe(end);
+      const last = `${task.id} ${task.title} ${end === '저장됨' ? 'done' : 'todo'}`;
+      await vi.waitFor(() => expect(shown(data).sort()).toEqual([...others, last]));
+      expect(seen.every((rows) => rows.some((row) => row.startsWith(`${task.id} `)))).toBe(true);
+    }
+  });
+});
+
+it('멈춘 저장이 없으면 저장의 답은 바뀐 행만 넣는다 (T313)', async () => {
+  const data = make(server().transport);
+  await data.preload(week);
+  const replacedAll = vi.fn();
+  data.tasks.on('truncate', replacedAll);
+  await data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
+  expect(data.tasks.get(task.id)).toMatchObject({ status: 'done', version: 2 });
+  expect(replacedAll).not.toHaveBeenCalled();
 });
 
 describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
