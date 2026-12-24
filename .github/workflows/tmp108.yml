@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  trace_C_10001096_10001086_1:
+  fzc_main_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh trace C 10001096,10001086 1
-  trace_C_20000021_20000135_2:
+      - run: bash tmp108/run.sh fzc main 0
+  fzc_A_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh trace C 20000021,20000135 2
-  trace_C_10000009_10000110_1:
+      - run: bash tmp108/run.sh fzc A 0
+  fzc_B_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh trace C 10000009,10000110 1
-  trace_C_30002674_3:
+      - run: bash tmp108/run.sh fzc B 0
+  fzc_C_0:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -47,4 +47,24 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh trace C 30002674 3
+      - run: bash tmp108/run.sh fzc C 0
+  trace_C_10000009_10000110_10000183_1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh trace C 10000009,10000110,10000183 1
+  trace_C_40000048_40000062_4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp108/run.sh trace C 40000048,40000062 4

@@ -52,3 +52,15 @@ for h in hits:
 Q
 ;;
 esac
+case ${1:-} in
+fzc) l=$2; ap $l; cp tmp108/fuzz.test.ts apps/web/src/entities/task/tmp108.test.ts; export STEPS=${5:-25} MID=1 BUDGET=${4:-100}; for i in 1 2 3 4; do (cd apps/web; [ $i -gt 2 ] && export VARY=1; [ $((i%2)) = 0 ] && export INIT=1; FROM=$((i*10000000+$3)) OUT=/tmp/w$i timeout 500 bunx --no-install vitest run src/entities/task/tmp108.test.ts > /tmp/l$i 2>&1) & done; wait; python3 - $l <<'Q'
+import json,sys
+t={}; ex={}
+for i in range(1,5):
+    a=open(f'/tmp/w{i}').read().split('\n'); 
+    for k,v in json.loads(a[0]).items(): t[k]=t.get(k,0)+v
+    for k,v in json.loads(a[1]).items(): ex.setdefault(k,[]).extend(x.split('@')[0]+' '+x.split(' ')[-1] for x in v[:6])
+print('##',sys.argv[1],{k:v for k,v in t.items() if v}); print('##',sys.argv[1],{k:v for k,v in ex.items() if v})
+Q
+;;
+esac
