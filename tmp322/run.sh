@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
-arm() { case $1 in mine) ;; main) git apply -R tmp322/mine.diff ;; draft) git apply -R tmp322/mine.diff && git apply tmp322/draft.diff ;; arch) arm draft; sed -i 's/loading={isSubmitting}/loading={isSubmitting || createTask.isSuccess}/' apps/web/src/features/tasks/new-task-screen.tsx; grep -c 'createTask.isSuccess' apps/web/src/features/tasks/new-task-screen.tsx ;; esac; }
+arm() { case $1 in mine) ;; effect) sed -i 's|useLayoutEffect|useEffect|g' apps/web/src/features/tasks/stayed-here.ts ;; main) git apply -R tmp322/mine.diff ;; draft) git apply -R tmp322/mine.diff && git apply tmp322/draft.diff ;; arch) arm draft; sed -i 's/loading={isSubmitting}/loading={isSubmitting || createTask.isSuccess}/' apps/web/src/features/tasks/new-task-screen.tsx; grep -c 'createTask.isSuccess' apps/web/src/features/tasks/new-task-screen.tsx ;; esac; }
 vt() { (cd apps/web && NO_COLOR=1 timeout 300 bunx --no-install vitest run "$@" 2>&1 | grep -vE 'Live Query|^$|stderr' | tail -${TAIL:-120}); }
 case $1 in
 checks) bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx --no-install biome check --diagnostic-level=error apps packages scripts 2>&1 | tail -60; bun run lint:deps 2>&1 | tail -5 ;;
