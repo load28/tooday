@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  chk_slash:
+  chk_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh chk slash
-  web_slash:
+      - run: bash tmp354/run.sh chk v2
+  web_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -27,39 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh web slash
-  login_slow-app_main_base_slash:
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: tooday_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d tooday_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
-        ports:
-          - 6379:6379
-    env:
-      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
-      REDIS_TEST_URL: redis://localhost:6379
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-app main base slash
-  login_slow-prod_main_base_slash:
+      - run: bash tmp354/run.sh web v2
+  screens_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -89,8 +58,38 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-prod main base slash
-  login_slow-rootprod_main_base_slash:
+      - run: bash tmp354/run.sh screens v2
+  mut_v2_0of3_web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp354/run.sh mut v2 0/3 web
+  mut_v2_1of3_web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp354/run.sh mut v2 1/3 web
+  mut_v2_2of3_web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp354/run.sh mut v2 2/3 web
+  mut_v2_0of4_screens:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -120,8 +119,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-rootprod main base slash
-  login_slow-later_main_slash:
+      - run: bash tmp354/run.sh mut v2 0/4 screens
+  mut_v2_1of4_screens:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -151,8 +150,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-later main slash
-  login_slow-now_main_slash:
+      - run: bash tmp354/run.sh mut v2 1/4 screens
+  mut_v2_2of4_screens:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -182,8 +181,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-now main slash
-  login_slow-anonprod_main_base_slash:
+      - run: bash tmp354/run.sh mut v2 2/4 screens
+  mut_v2_3of4_screens:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -213,8 +212,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login slow-anonprod main base slash
-  login_mid-rootprod_main_base_slash:
+      - run: bash tmp354/run.sh mut v2 3/4 screens
+  scen_prod_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -244,8 +243,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh login mid-rootprod main base slash
-  scen_same_main_slash:
+      - run: bash tmp354/run.sh scen prod v2
+  scen_same_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -275,8 +274,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh scen same main slash
-  scen_prod_main_slash:
+      - run: bash tmp354/run.sh scen same v2
+  jank_main_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -306,24 +305,35 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh scen prod main slash
-  bundle_main_0:
+      - run: bash tmp354/run.sh jank main v2
+  login_slow-rootprod_main_v2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tooday_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tooday_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
+        ports:
+          - 6379:6379
+    env:
+      PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
+      REDIS_TEST_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh bundle main 0
-  bundle_slash_0:
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp354/run.sh bundle slash 0
+      - run: bash tmp354/run.sh login slow-rootprod main v2
