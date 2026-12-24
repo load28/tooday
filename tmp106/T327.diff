@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/app.test.ts b/apps/bff/src/app.test.ts
-index 855035e..819d87a 100644
+index 855035e..9cda994 100644
 --- a/apps/bff/src/app.test.ts
 +++ b/apps/bff/src/app.test.ts
 @@ -32,6 +32,7 @@ import { SqlUserReader } from '#bff/modules/user/adapters/sql';
@@ -46,7 +46,7 @@ index 855035e..819d87a 100644
 +      expect((await refresh(rotated, 'n'.repeat(43))).status).toBe(200);
 +    });
 +
-+    it('훔친 쪽이 먼저 갱신했으면, 쿠키가 남은 주인이 유예 뒤에 다시 갱신할 때 드러나 둘 다 끝난다', async () => {
++    it('유예가 지나 같은 토큰이 다시 오면 전처럼 401로 답하고 세션을 끝낸다', async () => {
 +      const { config, rotated, refresh, refreshInBrowser } = await refreshedByAnother({ graceMs: 100 });
 +      expect((await refreshInBrowser()).status).toBe(409);
 +      await Bun.sleep(120);

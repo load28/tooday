@@ -16,8 +16,7 @@ Bun.serve({ port: 3002, idleTimeout: 255, async fetch(req) {
   if (watched) { const first = r.status === 200 && !log.some((x) => x.startsWith('200')); log.push(`${r.status}@${at()}`); if (first && holdOk) await Bun.sleep(holdOk); }
   return new Response(body, { status: r.status, headers: r.headers });
 } });
-const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_REFRESH_IP: '100000', BFF_RATE_LIMIT_SIGNUP_IP: '100000', BFF_RATE_LIMIT_LOGIN_IP: '100000', ...(part === 'theft' ? { BFF_REFRESH_REUSE_GRACE_MS: '5000' } : {}) }, stdout: 'pipe', stderr: 'inherit' });
-let reuse = 0; void (async () => { const dec = new TextDecoder(); for await (const c of bff.stdout) reuse += dec.decode(c).split('auth_refresh_reuse_detected').length - 1; })();
+const bff = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: join(repo, 'apps/bff'), env: { PATH: process.env.PATH, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3012', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_REFRESH_IP: '100000', BFF_RATE_LIMIT_SIGNUP_IP: '100000', BFF_RATE_LIMIT_LOGIN_IP: '100000' }, stdout: 'ignore', stderr: 'inherit' });
 await waitFor(async () => { const r = await fetch('http://localhost:3012/ready'); if (!r.ok) throw new Error('x'); });
 Bun.spawn(['node', '.output/server/index.mjs'], { cwd: join(repo, 'apps/web'), env: { PATH: process.env.PATH, PORT: '3000', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3012' }, stdout: 'ignore', stderr: 'ignore' });
 await waitFor(async () => { const r = await fetch('http://localhost:3000/login'); if (!r.ok) throw new Error('x'); });
@@ -56,14 +55,5 @@ if (part === 'tabs' || part === 'plain') {
     }
     out(`탭 ${n}, ${name}: ${JSON.stringify(sum)} | ${lines.join(' ; ')}`);
   }
-}
-if (part === 'theft') for (let k = 0; k < 3; k++) {
-  const [a] = pages as [Raw]; await signedIn([a]); reuse = 0;
-  const stolen = (await cookies(a)).find((c) => c.name === 'tooday_refresh')!.value;
-  let thief = (await native('auth.refresh', { refreshToken: stolen, refreshKey: 't'.repeat(43) })).data.refreshToken as string;
-  await a.deleteCookie('tooday_access', api); log = []; t0 = performance.now(); await go(a, '/projects'); await Bun.sleep(4500); const early = await shown(a); const jar = (await cookies(a)).map((c) => c.name).join(',');
-  await Bun.sleep(2000); await go(a, '/insights'); await Bun.sleep(500); await go(a, '/projects'); await Bun.sleep(3000);
-  const last = await native('auth.refresh', { refreshToken: thief, refreshKey: 'u'.repeat(43) }); await Bun.sleep(300);
-  out(`훔친 쪽이 먼저 갱신(유예 5초): 주인 화면 ${early}, 쿠키 [${jar}] → 유예 뒤 ${await shown(a)} | 훔친 쪽의 다음 갱신 ${last.status}, 재사용 알림 ${reuse} | 주인의 갱신 ${log.join(' ')}`);
 }
 await chrome.close(); process.exit(0);

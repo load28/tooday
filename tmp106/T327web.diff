@@ -1,0 +1,190 @@
+diff --git a/apps/web/src/app/trpc.test.ts b/apps/web/src/app/trpc.test.ts
+index 93f60d3..c87999b 100644
+--- a/apps/web/src/app/trpc.test.ts
++++ b/apps/web/src/app/trpc.test.ts
+@@ -74,15 +74,57 @@ describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
+     expect(Number(window.localStorage.getItem('tooday:refreshed-at'))).toBeGreaterThanOrEqual(before);
+   });
+ 
+-  it('서버가 거절해도 그 사이 다른 탭이 갱신했으면 성공으로 본다(서버 유예)', async () => {
+-    vi.stubGlobal(
+-      'fetch',
+-      vi.fn(async () => {
+-        window.localStorage.setItem('tooday:refreshed-at', String(Date.now() + 1_000));
+-        return new Response(null, { status: 401 });
+-      }),
+-    );
+-    await expect(refreshSession()).resolves.toBe(true);
++  describe('다른 갱신이 먼저 바꿨다는 409 (T327)', () => {
++    beforeEach(() => {
++      vi.useFakeTimers();
++      vi.spyOn(Math, 'random').mockReturnValue(1);
++    });
++
++    afterEach(() => {
++      vi.useRealTimers();
++      vi.restoreAllMocks();
++    });
++
++    function answerInTurn(...statuses: number[]) {
++      const fetchMock = vi.fn(async () => new Response(null, { status: statuses.shift() ?? 409 }));
++      vi.stubGlobal('fetch', fetchMock);
++      return fetchMock;
++    }
++
++    it('기다렸다가 다시 보내, 그사이 도착한 새 쿠키로 갱신한다', async () => {
++      const fetchMock = answerInTurn(409, 409, 200);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(199);
++      expect(fetchMock).toHaveBeenCalledTimes(1);
++      await vi.advanceTimersByTimeAsync(1 + 400);
++      expect(fetchMock).toHaveBeenCalledTimes(3);
++      await expect(refreshed).resolves.toBe(true);
++    });
++
++    it('기다리는 사이 다른 탭이 갱신을 마쳤으면 다시 보내지 않고 성공으로 본다', async () => {
++      const fetchMock = answerInTurn(409);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(100);
++      window.localStorage.setItem('tooday:refreshed-at', String(Date.now()));
++      await vi.advanceTimersByTimeAsync(100);
++      await expect(refreshed).resolves.toBe(true);
++      expect(fetchMock).toHaveBeenCalledTimes(1);
++    });
++
++    it('다시 보낸 것이 401이면 세션 상실이다', async () => {
++      answerInTurn(409, 401);
++      const refreshed = refreshSession();
++      await vi.advanceTimersByTimeAsync(200);
++      await expect(refreshed).resolves.toBe(false);
++    });
++
++    it('409가 이어지면 세션 상실이 아니라 RefreshUnavailableError로 끝낸다', async () => {
++      const fetchMock = answerInTurn();
++      const failure = refreshSession().catch((error: unknown) => error);
++      await vi.advanceTimersByTimeAsync(200 + 400 + 800 + 1_600 + 2_000);
++      expect(await failure).toBeInstanceOf(RefreshUnavailableError);
++      expect(fetchMock).toHaveBeenCalledTimes(6);
++    });
+   });
+ });
+ 
+diff --git a/apps/web/src/app/trpc.ts b/apps/web/src/app/trpc.ts
+index 14f27bf..a0a4424 100644
+--- a/apps/web/src/app/trpc.ts
++++ b/apps/web/src/app/trpc.ts
+@@ -14,6 +14,7 @@ import {
+   renewCookies,
+   replaceCookies,
+ } from '@/app/session-cookies';
++import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+ import { hasAppErrorCode } from '@/shared/trpc-error';
+ 
+ /**
+@@ -83,6 +84,8 @@ export class RefreshUnavailableError extends Error {
+   }
+ }
+ 
++class RefreshSupersededError extends RefreshUnavailableError {}
++
+ export const BFF_REQUEST_TIMEOUT_MS = 30_000;
+ 
+ function fetchBff(input: RequestInfo | URL, init: RequestInit = {}, ...stops: AbortSignal[]): Promise<Response> {
+@@ -102,6 +105,49 @@ function sendBff(input: RequestInfo | URL, init?: RequestInit): Promise<Response
+   });
+ }
+ 
++async function postRefresh(taken: AbortSignal): Promise<Response> {
++  try {
++    return await fetchBff(
++      refreshUrl(),
++      {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
++      },
++      taken,
++    );
++  } catch (error) {
++    throw new RefreshUnavailableError({ cause: error });
++  }
++}
++
++async function renewOnce({ requestedAt, taken }: { requestedAt: number; taken: AbortSignal }): Promise<boolean> {
++  if (cookiesRenewedAt() >= requestedAt) return true;
++  const res = await postRefresh(taken);
++  // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
++  if (res.status === 429) throw new RefreshThrottledError();
++  if (res.status === 409) throw new RefreshSupersededError();
++  // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
++  if (res.status >= 500) throw new RefreshUnavailableError();
++  if (res.ok || res.status === 401) discardRefreshKey();
++  if (res.ok) markCookiesRenewed();
++  return res.ok;
++}
++
++const SUPERSEDED_RETRIES = 5;
++const SUPERSEDED_BACKOFF: Backoff = { baseMs: 200, capMs: 2_000 };
++
++async function retryWhileSuperseded(renew: () => Promise<boolean>): Promise<boolean> {
++  for (let superseded = 0; ; superseded += 1) {
++    try {
++      return await renew();
++    } catch (error) {
++      if (!(error instanceof RefreshSupersededError) || superseded === SUPERSEDED_RETRIES) throw error;
++      await new Promise((resolve) => setTimeout(resolve, fullJitterDelayMs(superseded, SUPERSEDED_BACKOFF)));
++    }
++  }
++}
++
+ // 액세스 만료로 여러 요청이 동시에 401을 맞아도 refresh는 한 번만 나가게 하는 single-flight.
+ let inflightRefresh: Promise<boolean> | null = null;
+ 
+@@ -115,34 +161,7 @@ let inflightRefresh: Promise<boolean> | null = null;
+  */
+ export function refreshSession(): Promise<boolean> {
+   const requestedAt = Date.now();
+-  inflightRefresh ??= renewCookies(async (taken) => {
+-    if (cookiesRenewedAt() >= requestedAt) return true;
+-    let res: Response;
+-    try {
+-      res = await fetchBff(
+-        refreshUrl(),
+-        {
+-          method: 'POST',
+-          headers: { 'Content-Type': 'application/json' },
+-          body: JSON.stringify({ refreshKey: pendingRefreshKey() }), // 웹은 리프레시 쿠키로 인증 — 토큰은 싣지 않는다
+-        },
+-        taken,
+-      );
+-    } catch (error) {
+-      throw new RefreshUnavailableError({ cause: error });
+-    }
+-    // T051-A: 429(리프레시 한도)는 세션이 죽은 게 아니다 — 세션 상실로 처리하지 않게 throw로 구분한다.
+-    if (res.status === 429) throw new RefreshThrottledError();
+-    // T065: 5xx도 세션 상실이 아니다. 401·403 같은 인증 거절만 세션 상실이다.
+-    if (res.status >= 500) throw new RefreshUnavailableError();
+-    if (res.ok || res.status === 401) discardRefreshKey();
+-    if (res.ok) {
+-      markCookiesRenewed();
+-      return true;
+-    }
+-    // 서버 유예로 거절됐지만 그 사이 다른 탭이 갱신을 마쳤다 — 쿠키는 이미 새것이다.
+-    return cookiesRenewedAt() >= requestedAt;
+-  })
++  inflightRefresh ??= renewCookies((taken) => retryWhileSuperseded(() => renewOnce({ requestedAt, taken })))
+     .catch((error: unknown) => {
+       if (error instanceof RefreshThrottledError || error instanceof RefreshUnavailableError) throw error;
+       return false;
+diff --git a/packages/shared/src/errors.ts b/packages/shared/src/errors.ts
+index f563adc..872d4d8 100644
+--- a/packages/shared/src/errors.ts
++++ b/packages/shared/src/errors.ts
+@@ -7,6 +7,7 @@ export const APP_ERROR_CODES = {
+   EMAIL_TAKEN: 'EMAIL_TAKEN',
+   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+   UNAUTHENTICATED: 'UNAUTHENTICATED',
++  REFRESH_SUPERSEDED: 'REFRESH_SUPERSEDED',
+   PROJECT_NOT_FOUND: 'PROJECT_NOT_FOUND',
+   TASK_NOT_FOUND: 'TASK_NOT_FOUND',
+   QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',

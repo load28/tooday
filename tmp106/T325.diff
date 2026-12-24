@@ -1,0 +1,200 @@
+diff --git a/apps/web/src/app/security-headers.test.ts b/apps/web/src/app/security-headers.test.ts
+index cd73d61..de49030 100644
+--- a/apps/web/src/app/security-headers.test.ts
++++ b/apps/web/src/app/security-headers.test.ts
+@@ -1,5 +1,12 @@
+ import { describe, expect, it } from 'vitest';
+-import { buildDocumentCsp, buildWebSecurityHeaders, createCspNonce, isValidCspNonce, originOfBffUrl } from './security-headers';
++import {
++  buildDocumentCsp,
++  buildDocumentHeaders,
++  buildWebSecurityHeaders,
++  createCspNonce,
++  isValidCspNonce,
++  originOfBffUrl,
++} from './security-headers';
+ 
+ describe('buildWebSecurityHeaders', () => {
+   it('공통 헤더를 걸고 개발에서는 HSTS를 안 붙인다', () => {
+@@ -25,6 +32,14 @@ describe('buildWebSecurityHeaders', () => {
+   });
+ });
+ 
++describe('buildDocumentHeaders (T325)', () => {
++  it.each([true, false])('공통 헤더에 저장 금지만 더하고, 정적 자산과 함께 쓰는 공통 헤더에는 넣지 않는다: 프로덕션 %s', (isProduction) => {
++    const common = buildWebSecurityHeaders({ isProduction });
++    expect(buildDocumentHeaders({ isProduction })).toEqual({ ...common, 'Cache-Control': 'no-store' });
++    expect(common).not.toHaveProperty('Cache-Control');
++  });
++});
++
+ describe('CSP nonce·문서 정책 (T052 B v1.4)', () => {
+   const BFF = 'https://api.tooday.app';
+ 
+diff --git a/apps/web/src/app/security-headers.ts b/apps/web/src/app/security-headers.ts
+index 45f9365..de0b600 100644
+--- a/apps/web/src/app/security-headers.ts
++++ b/apps/web/src/app/security-headers.ts
+@@ -24,6 +24,10 @@ export function buildWebSecurityHeaders({ isProduction }: WebSecurityHeaderOptio
+   };
+ }
+ 
++export function buildDocumentHeaders(options: WebSecurityHeaderOptions): Record<string, string> {
++  return { ...buildWebSecurityHeaders(options), 'Cache-Control': 'no-store' };
++}
++
+ const NONCE_BYTES = 16;
+ /** base64 16바이트 = 24자(패딩 포함). 헤더 주입을 막으려 이 형태만 받는다. */
+ const NONCE_PATTERN = /^[A-Za-z0-9+/]{22}==$/;
+diff --git a/apps/web/src/start.ts b/apps/web/src/start.ts
+index c051976..b09dd61 100644
+--- a/apps/web/src/start.ts
++++ b/apps/web/src/start.ts
+@@ -1,17 +1,17 @@
+ import { createMiddleware, createStart } from '@tanstack/react-start';
+ import { publicBffUrl } from '@/app/runtime-config';
+-import { buildDocumentCsp, buildWebSecurityHeaders, createCspNonce } from '@/app/security-headers';
++import { buildDocumentCsp, buildDocumentHeaders, createCspNonce } from '@/app/security-headers';
+ 
+ // SSR 응답(문서·리다이렉트·404·에러 포함) 전체에 보안 헤더를 건다. 정적 자산은 nitro routeRules가 맡는다
+ // (vite.config) — routeRules 헤더는 Start가 직접 만든 Response(리다이렉트·404)에는 실리지 않아서 둘 다 둔다.
+-const securityHeaders = buildWebSecurityHeaders({ isProduction: import.meta.env.PROD });
++const documentHeaders = buildDocumentHeaders({ isProduction: import.meta.env.PROD });
+ 
+ // T052 B: 요청마다 새 nonce를 만들어 컨텍스트로 넘기고(router.tsx가 `ssr.nonce`로 읽는다),
+ // 같은 nonce로 강제 CSP(스크립트+리소스 출처)를 건다. report-only 헤더는 없다.
+ const securityHeadersMiddleware = createMiddleware().server(async ({ next }) => {
+   const cspNonce = createCspNonce();
+   const result = await next({ context: { cspNonce } });
+-  for (const [name, value] of Object.entries(securityHeaders)) {
++  for (const [name, value] of Object.entries(documentHeaders)) {
+     result.response.headers.set(name, value);
+   }
+   result.response.headers.set('Content-Security-Policy', buildDocumentCsp(cspNonce, publicBffUrl()));
+diff --git a/scripts/chrome.ts b/scripts/chrome.ts
+index 97411ba..bed697b 100644
+--- a/scripts/chrome.ts
++++ b/scripts/chrome.ts
+@@ -57,7 +57,6 @@ export function startChrome({ origins, hostsOnThisMachine }: ChromeOptions) {
+       'google-chrome',
+       '--headless=new',
+       '--no-sandbox',
+-      '--disable-features=BackForwardCache',
+       '--remote-debugging-port=0',
+       `--user-data-dir=${profile}`,
+       `--host-resolver-rules=MAP ${hostsOnThisMachine} 127.0.0.1`,
+@@ -140,6 +139,7 @@ async function connectPage(url: string) {
+     async read(): Promise<ScreenRecord> {
+       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
+     },
++    back: () => evaluate('{ setTimeout(() => history.back()); }'),
+     deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
+     async cookieNames(address: string) {
+       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
+diff --git a/scripts/ci/production-images.test.ts b/scripts/ci/production-images.test.ts
+index f6712c5..bc9b21f 100644
+--- a/scripts/ci/production-images.test.ts
++++ b/scripts/ci/production-images.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, test } from 'bun:test';
+ import { join } from 'node:path';
+-import { buildDocumentCsp, buildWebSecurityHeaders } from '../../apps/web/src/app/security-headers.ts';
++import { buildDocumentCsp, buildDocumentHeaders, buildWebSecurityHeaders } from '../../apps/web/src/app/security-headers.ts';
+ import {
+   bffServer,
+   containerLimits,
+@@ -19,7 +19,8 @@ const bffPublicUrl = 'https://api.example.com';
+ const nonce = `${'A'.repeat(22)}==`;
+ const otherNonce = `${'B'.repeat(22)}==`;
+ const commonHeaders = buildWebSecurityHeaders({ isProduction: true });
+-const documentHeaders = { ...commonHeaders, 'Content-Security-Policy': buildDocumentCsp(nonce, bffPublicUrl) };
++const cachedNowhereHeaders = buildDocumentHeaders({ isProduction: true });
++const documentHeaders = { ...cachedNowhereHeaders, 'Content-Security-Policy': buildDocumentCsp(nonce, bffPublicUrl) };
+ const page = `<html><head><script nonce="${nonce}">1</script></head><body><script nonce="${nonce}" src="/a.js"></script></body></html>`;
+ 
+ const without = (headers: Record<string, string>, name: string): Record<string, string> =>
+@@ -48,8 +49,8 @@ describe('문서 응답', () => {
+     expect(Object.keys(commonHeaders)).toContain('Strict-Transport-Security');
+   });
+ 
+-  test.each(Object.keys(commonHeaders))('공통 헤더 %s가 빠지거나 다르거나 두 번 오면 실패한다', (name) => {
+-    const value = commonHeaders[name];
++  test.each(Object.keys(cachedNowhereHeaders))('헤더 %s가 빠지거나 다르거나 두 번 오면 실패한다', (name) => {
++    const value = cachedNowhereHeaders[name];
+     const error = (now: string | null) => [`${name} 헤더가 ${JSON.stringify(value)}여야 한다(지금: ${JSON.stringify(now)})`];
+     expect(errorsOf({ headers: without(documentHeaders, name) })).toEqual(error(null));
+     for (const now of ['x', `${value}, ${value}`]) {
+diff --git a/scripts/ci/production-images.ts b/scripts/ci/production-images.ts
+index 7f5f7bc..7a4435f 100644
+--- a/scripts/ci/production-images.ts
++++ b/scripts/ci/production-images.ts
+@@ -1,4 +1,9 @@
+-import { buildDocumentCsp, buildWebSecurityHeaders, isValidCspNonce } from '../../apps/web/src/app/security-headers.ts';
++import {
++  buildDocumentCsp,
++  buildDocumentHeaders,
++  buildWebSecurityHeaders,
++  isValidCspNonce,
++} from '../../apps/web/src/app/security-headers.ts';
+ import { type Fields, fields } from './rendered-manifest.ts';
+ 
+ export const containerLimits: readonly string[] = [
+@@ -18,11 +23,16 @@ export const webServer: Server = { port: 3000, readyPath: '/robots.txt', stopTim
+ 
+ type ResponseHead = Pick<Response, 'status' | 'headers'>;
+ 
+-const commonHeaders = Object.entries(buildWebSecurityHeaders({ isProduction: true }));
++const staticFileHeaders = buildWebSecurityHeaders({ isProduction: true });
++const documentHeaders = buildDocumentHeaders({ isProduction: true });
+ 
+-const headErrors = ({ status, headers }: ResponseHead, expectedStatus: number): readonly string[] => [
++const headErrors = (
++  { status, headers }: ResponseHead,
++  expectedStatus: number,
++  expectedHeaders: Record<string, string>,
++): readonly string[] => [
+   ...(status === expectedStatus ? [] : [`상태가 ${expectedStatus}이어야 한다(지금: ${status})`]),
+-  ...commonHeaders
++  ...Object.entries(expectedHeaders)
+     .filter(([name, value]) => headers.get(name) !== value)
+     .map(([name, value]) => `${name} 헤더가 ${JSON.stringify(value)}여야 한다(지금: ${JSON.stringify(headers.get(name))})`),
+ ];
+@@ -65,13 +75,13 @@ export const documentErrors = ({ expectedStatus, response, html, bffPublicUrl }:
+   const nonces = scriptNoncesOf(html);
+   const nonce = nonces.find((value): value is string => value !== null && isValidCspNonce(value));
+   return [
+-    ...headErrors(response, expectedStatus),
++    ...headErrors(response, expectedStatus, documentHeaders),
+     ...scriptErrors(nonces, nonce),
+     ...cspErrors(response.headers.get('Content-Security-Policy'), nonce, bffPublicUrl),
+   ];
+ };
+ 
+-export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200);
++export const staticFileErrors = (response: ResponseHead): readonly string[] => headErrors(response, 200, staticFileHeaders);
+ 
+ const killedExitCode = 137;
+ 
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index da5de33..7c4bdbc 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -197,6 +197,18 @@ describe.each([
+       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+     }, 60_000);
+ 
++    test('로그아웃하고 다른 사이트로 간 뒤 뒤로 가도 앞 사용자의 화면이 되살아나지 않고 로그인 화면으로 간다', async () => {
++      expect(await callApi('auth.login', account)).toBe(200);
++      await openAndRead('/settings', account.email);
++      expect(await callApi('auth.logout', {})).toBe(200);
++      await page.open('about:blank');
++      await page.back();
++      const screen = await readWhen('앱의 화면이 열린다', ({ path, text }) => path.startsWith('/') && text.trim() !== '');
++      expect(screen.text).not.toContain(account.email);
++      const arrived = await readWhen('로그인 화면으로 간다', ({ path }) => path === '/login');
++      expect(arrived.seen.join()).not.toContain(account.email);
++    }, 60_000);
++
+     test('다른 탭에서 로그아웃한 것을 알게 된 설정 화면에서 단추를 누르면 로그인 화면으로 간다', async () => {
+       expect(await callApi('auth.login', account)).toBe(200);
+       await openAndRead('/settings', account.email);
