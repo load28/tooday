@@ -23,8 +23,6 @@ vi.mock('@/features/insights/insights-view', () => ({
 }));
 
 const view = () => mocks.props as InsightsViewProps;
-// 2026-09-16 12:00 로컬 — today는 클라이언트 로컬 날짜로 만든다.
-const NOW = new Date(2026, 8, 16, 12).getTime();
 const project: Project = { id: 'p1', name: '앱', color: 'blue' };
 const overdue: Task = {
   id: 'old',
@@ -73,7 +71,7 @@ function setup(options: { insights?: TaskTransport['insights']; overdue?: Task[]
       <TaskServerCacheProvider cache={cache}>
         <InsightsScreenStoreProvider>
           <Suspense fallback={null}>
-            <InsightsScreen now={NOW} />
+            <InsightsScreen today={TODAY} />
           </Suspense>
         </InsightsScreenStoreProvider>
       </TaskServerCacheProvider>

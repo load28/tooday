@@ -9,7 +9,7 @@ describe.each(IMPLEMENTATIONS)('만들기 — $name', ({ setup }) => {
     it('같은 ID로 다시 만들면 새 행 없이 기존 태스크를 돌려준다', async () => {
       const { tasks } = await setup();
       const first = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
-      const again = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID, title: '재시도' });
+      const again = await tasks.create({ ...TASK_INPUT, id: CLIENT_ID, title: '재시도', date: '2026-07-31' });
       expect(first.id).toBe(CLIENT_ID);
       expect(again).toEqual(first);
       expect(await tasks.listRange({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' })).toHaveLength(1);

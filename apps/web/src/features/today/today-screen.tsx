@@ -10,29 +10,29 @@ import { useTodayDateNavigationStore } from '@/features/today/date-navigation-st
 import { groupBySection, SECTION_ORDER } from '@/features/today/day-sections';
 import { TaskCard } from '@/features/today/task-card';
 import { styles } from '@/features/today/today-screen.styles';
-import { buildWeek, weekRange } from '@/features/today/week';
+import { buildWeek, TODAY_INDEX, weekRange } from '@/features/today/week';
 import { WeekStrip } from '@/features/today/week-strip';
 import { useLocale, useT } from '@/shared/i18n';
 import { formatDuration } from '@/shared/time';
 import { AppBar, Button, Card, Screen, Section, Stack, Text } from '@/shared/ui';
 
 type TodayScreenProps = {
-  /** 기준 시각(epoch ms). SSR과 하이드레이션이 같은 값을 쓰도록 라우트 loader에서 내려온다. */
-  now: number;
+  /** 사용자의 오늘('YYYY-MM-DD'). 라우트에서 내려온다. */
+  today: string;
 };
 
 /** 뷰포트와 하단 탭바는 `routes/_app/_tabs` 레이아웃이 소유한다 — 여기선 헤더·본문만 그린다. */
-export function TodayScreen({ now }: TodayScreenProps) {
+export function TodayScreen({ today }: TodayScreenProps) {
   const navigate = useNavigate();
   const taskQueries = useTaskServerQueries();
   const t = useT();
   const locale = useLocale();
 
-  const days = useMemo(() => buildWeek(new Date(now), locale), [now, locale]);
-  const { selectedDayOffsetAtom } = useTodayDateNavigationStore();
-  const [activeOffset, setActiveOffset] = useAtom(selectedDayOffsetAtom);
+  const days = useMemo(() => buildWeek(today, locale), [today, locale]);
+  const { pickedDateAtom } = useTodayDateNavigationStore();
+  const [pickedDate, setPickedDate] = useAtom(pickedDateAtom);
 
-  const range = useMemo(() => weekRange(new Date(now)), [now]);
+  const range = useMemo(() => weekRange(today), [today]);
   const { data: taskRows } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'range', ...range }));
   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
 
@@ -49,7 +49,7 @@ export function TodayScreen({ now }: TodayScreenProps) {
 
   const setTaskStatus = useTaskAction('setTaskStatus');
 
-  const day = days.find((d) => d.offset === activeOffset) ?? days[0];
+  const day = days.find((d) => d.key === pickedDate) ?? days[TODAY_INDEX];
   if (!day) return null;
 
   const tasks = tasksByDate.get(day.key) ?? [];
@@ -104,9 +104,9 @@ export function TodayScreen({ now }: TodayScreenProps) {
           ) : null}
           <WeekStrip
             days={days}
-            activeOffset={activeOffset}
+            activeKey={day.key}
             hasTasks={(cell) => (tasksByDate.get(cell.key) ?? []).length > 0}
-            onSelect={setActiveOffset}
+            onSelect={(date) => setPickedDate(date === today ? null : date)}
           />
 
           {tasks.length === 0 ? (

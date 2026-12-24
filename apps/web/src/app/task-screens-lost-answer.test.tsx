@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { APP_ERROR_CODES, type AppErrorCode } from '@tooday/shared';
 import { TRPCClientError } from '@trpc/client';
 import { type ReactNode, Suspense } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider } from '@/entities/task/context';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import type { TaskTransport } from '@/entities/task/ports';
@@ -20,7 +20,6 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const t = getDictionary('ko');
-const now = new Date(2026, 8, 16, 12).getTime();
 const savedProject = { ...project, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b' };
 const caches: TaskServerCache[] = [];
 
@@ -92,7 +91,7 @@ const forms: Form[] = [
     ui: (open) =>
       open ? (
         <NewTaskSheetStoreProvider>
-          <NewTaskScreen now={now} renderNewProjectSheet={() => null} />
+          <NewTaskScreen renderNewProjectSheet={() => null} />
         </NewTaskSheetStoreProvider>
       ) : null,
     label: t.taskNew.titlePlaceholder,
@@ -146,8 +145,13 @@ const forms: Form[] = [
   },
 ];
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 8, 16, 12) });
+});
+
 afterEach(async () => {
   cleanup();
+  vi.useRealTimers();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
 
