@@ -1,0 +1,96 @@
+// @ts-nocheck
+import { expect, it } from 'bun:test';
+import * as Old from '#bff/modules/task/adapters/old-memory';
+import * as New from '#bff/modules/task/adapters/memory';
+import * as Sql from '#bff/modules/task/adapters/sql';
+import { testDatabase } from '#bff/platform/db/testing';
+import { withUserSyncSeq } from '#bff/platform/db/sync';
+
+const uuid = (n) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const USERS = [1, 2, 3, 4].map(uuid);
+const DATES = ['2026-07-01', '2026-07-02', '2026-07-03', '2026-07-04'];
+let seed = Number(process.env.RV_SEED ?? 4242);
+const rnd = (n) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+const pick = (xs) => xs[rnd(xs.length)];
+let minute = 0;
+const uniqueStart = () => { minute = (minute + 7) % 1440; return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`; };
+
+function oldSide(tq, pq) {
+  const counter = new Old.InMemorySyncCounter(); const tasks = new Old.InMemoryTaskStore(counter, tq); const projects = new Old.InMemoryProjectStore(counter, pq);
+  return { name: 'old', tasks, projects, sync: new Old.InMemoryTaskSyncReader(tasks, projects), pruner: new Old.InMemoryTombstonePruner(tasks, projects),
+    async kill(id) { const r = projects.byId.get(id); if (r && !r.deleted) Object.assign(r, { deleted: true, deletedAt: Date.now(), syncSeq: counter.next(r.userId) }); } };
+}
+function newSide(tq, pq) {
+  const db = new New.InMemoryTaskDatabase();
+  return { name: 'new', db, tasks: new New.InMemoryTaskStore(db, tq), projects: new New.InMemoryProjectStore(db, pq), sync: new New.InMemoryTaskSyncReader(db), pruner: new New.InMemoryTombstonePruner(db),
+    async kill(id) { const r = db.tables.projects.get(id); if (r && r.deletedAt === null) Object.assign(r, { deletedAt: Date.now(), syncSeq: db.issueSyncSeq(r.userId) }); } };
+}
+async function sqlSide(tq, pq) {
+  const db = await testDatabase();
+  await db.insertInto('users').values(USERS.map((id) => ({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' }))).execute();
+  return { name: 'sql', tasks: new Sql.SqlTaskStore(db, tq), projects: new Sql.SqlProjectStore(db, pq), sync: new Sql.SqlTaskSyncReader(db), pruner: new Sql.SqlTombstonePruner(db),
+    async kill(id) { const r = await db.selectFrom('projects').select(['user_id', 'deleted_at']).where('id', '=', id).executeTakeFirst(); if (r && r.deleted_at === null) await withUserSyncSeq(db, r.user_id, (trx, seq) => trx.updateTable('projects').set({ deleted_at: new Date(), sync_seq: seq }).where('id', '=', id).execute()); } };
+}
+const canon = (v) => JSON.stringify(v ?? null, (_, x) => {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return x;
+  const { projectId, ...rest } = x;
+  const kept = x.deleted === true ? rest : x;
+  return Object.fromEntries(Object.entries(kept).sort(([a], [b]) => (a < b ? -1 : 1)));
+});
+const settle = async (f) => { try { return canon(await f()); } catch (e) { return `!${e.name}:${e.code}`; } };
+
+function op(ref, cuts, kills) {
+  const u = rnd(4); const userId = USERS[u]; const owner = rnd(5) ? u : rnd(4);
+  const id = uuid(100 + owner * 10 + rnd(4)); const pid = uuid(500 + owner * 10 + rnd(3)); const date = pick(DATES); const k = rnd(20);
+  const mine = [...ref.db.tables.projects.values()].filter((p) => p.userId === userId).map((p) => p.id);
+  const projectId = pick([null, ...mine]);
+  if (k < 7) { const i = { userId, id, title: `t${rnd(99)}`, projectId, date, startAt: uniqueStart(), durationMin: 30 }; return ['createTask', (s) => s.tasks.create({ ...i })]; }
+  if (k < 10) { const patch = pick([{ status: 'done' }, { title: 'z' }, { projectId }, { projectId: null, date }, { startAt: uniqueStart() }, { status: 'todo', date }]); return ['update', (s) => s.tasks.update({ userId, id, patch: { ...patch } })]; }
+  if (k < 13) return ['remove', (s) => s.tasks.remove({ userId, id })];
+  if (k < 17) { const i = { userId, id: pid, name: `n${rnd(99)}`, color: 'blue' }; return ['createProject', (s) => s.projects.create({ ...i })]; }
+  if (k < 18 && kills) return ['kill', (s) => s.kill(pid)];
+  const deletedBefore = cuts[Math.max(0, cuts.length - 1 - rnd(12))]; const limit = kills ? 100 : 1 + rnd(3);
+  return ['prune', (s) => s.pruner.pruneTombstones({ deletedBefore, limit })];
+}
+const reads = (s, id, pid, c) => Promise.all(USERS.flatMap((userId) => [
+  settle(() => s.sync.snapshot({ userId, scope: { kind: 'range', from: DATES[0], to: DATES[2] } })),
+  settle(() => s.sync.snapshot({ userId, scope: { kind: 'project', projectId: pid } })),
+  settle(() => s.sync.snapshot({ userId, scope: { kind: 'task', id } })),
+  settle(() => s.sync.changes({ userId, cursor: 0 })),
+  settle(() => s.sync.changes({ userId, cursor: c, limit: 2 })),
+  settle(() => s.sync.changes({ userId, cursor: 0, limit: 1 })),
+  settle(async () => (await s.tasks.countsByProject(userId)).sort((a, b) => (a.projectId < b.projectId ? -1 : 1))),
+  settle(async () => { const r = await s.tasks.listOverdue({ userId, before: DATES[3], limit: 2 }); return r; }),
+  settle(() => s.projects.listByUser(userId)),
+]));
+
+it('new memory stores answer like PostgreSQL', async () => {
+  const stats = { sequences: 0, ops: 0, reads: 0, errors: {}, newVsSql: 0, oldVsNew: 0 }; let first = '';
+  const until = performance.now() + Number(process.env.RV_SECONDS ?? 60) * 1000;
+  while (performance.now() < until && !first) {
+    stats.sequences++;
+    const tq = 1 + rnd(4), pq = 1 + rnd(3); const kills = rnd(2) === 1;
+    const fresh = newSide(tq, pq); const sides = [oldSide(tq, pq), fresh, await sqlSide(tq, pq)]; const cuts = [new Date()]; const log = [];
+    for (let n = 40; n > 0 && !first; n--) {
+      await Bun.sleep(2);
+      const [k, f] = op(fresh, cuts, kills); log.push(k); stats.ops++;
+      const [x, y, z] = [await settle(() => f(sides[0])), await settle(() => f(sides[1])), await settle(() => f(sides[2]))];
+      await Bun.sleep(2); cuts.push(new Date());
+      if (y[0] === '!') stats.errors[`${k}:${y}`] = (stats.errors[`${k}:${y}`] ?? 0) + 1;
+      if (x !== y) { stats.oldVsNew++; first ||= `op ${log}\n${x}\n${y}`; }
+      if (y !== z) { stats.newVsSql++; first ||= `op sql ${log}\n${y}\n${z}`; }
+      if (n % 4 === 0) {
+        const args = [uuid(100 + rnd(4) * 10 + rnd(4)), uuid(500 + rnd(4) * 10 + rnd(3)), 1 + rnd(6)];
+        const [a, b, c] = [await reads(sides[0], ...args), await reads(sides[1], ...args), await reads(sides[2], ...args)];
+        b.forEach((v, i) => {
+          stats.reads++;
+          if (v[0] === '!') stats.errors[`read:${v}`] = (stats.errors[`read:${v}`] ?? 0) + 1;
+          if (a[i] !== v) { stats.oldVsNew++; first ||= `read ${i} ${log}\n${a[i]}\n${v}`; }
+          if (c[i] !== v) { stats.newVsSql++; first ||= `read sql ${i} kills=${kills} ${log}\n${v}\n${c[i]}`; }
+        });
+      }
+    }
+  }
+  console.log('RVSQL', JSON.stringify(stats), first);
+  expect(first).toBe('');
+}, 600_000);

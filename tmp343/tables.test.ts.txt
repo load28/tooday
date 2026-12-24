@@ -1,0 +1,95 @@
+// @ts-nocheck
+import { expect, it } from 'bun:test';
+import * as Old from '#bff/modules/task/adapters/old-memory';
+import * as New from '#bff/modules/task/adapters/memory';
+
+const USERS = ['u1', 'u2', 'u3', 'u4'];
+const DATES = ['2026-07-01', '2026-07-02', '2026-07-03', '2026-07-04'];
+const SECONDS = Number(process.env.RV_SECONDS ?? 40);
+let clock = 1_000_000;
+Date.now = () => clock;
+let made = 0;
+Bun.randomUUIDv7 = () => `gen-${String(++made).padStart(5, '0')}`;
+
+function oldSide(tq, pq) {
+  const counter = new Old.InMemorySyncCounter();
+  const tasks = new Old.InMemoryTaskStore(counter, tq);
+  const projects = new Old.InMemoryProjectStore(counter, pq);
+  const row = ({ deleted, deletedAt, ...rest }) => ({ ...rest, deletedAt: deleted ? deletedAt : null });
+  return {
+    made: 0, tasks, projects, sync: new Old.InMemoryTaskSyncReader(tasks, projects), pruner: new Old.InMemoryTombstonePruner(tasks, projects),
+    kill(id) { const r = projects.byId.get(id); if (r && !r.deleted) { r.deleted = true; r.deletedAt = clock; r.syncSeq = counter.next(r.userId); } },
+    dump: () => sorted({ t: [...tasks.byId.values()].map(row), p: [...projects.byId.values()].map(row), s: USERS.map((u) => [counter.current(u), counter.prunedSeq(u)]) }),
+  };
+}
+function newSide(tq, pq) {
+  const db = new New.InMemoryTaskDatabase();
+  return {
+    made: 0, tasks: new New.InMemoryTaskStore(db, tq), projects: new New.InMemoryProjectStore(db, pq), sync: new New.InMemoryTaskSyncReader(db), pruner: new New.InMemoryTombstonePruner(db),
+    kill(id) { const r = db.tables.projects.get(id); if (r && r.deletedAt === null) { r.deletedAt = clock; r.syncSeq = db.issueSyncSeq(r.userId); } },
+    dump: () => sorted({ t: [...db.tables.tasks.values()], p: [...db.tables.projects.values()], s: USERS.map((u) => [db.currentSyncSeq(u), db.prunedSyncSeq(u)]) }),
+  };
+}
+const sorted = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const settle = async (p) => { try { const v = await p; const s = sorted(v ?? null); scribble(v); return s; } catch (e) { return `!${e.name}:${e.code}:${e.message}`; } };
+function scribble(v) { if (v && typeof v === 'object') for (const k of Object.keys(v)) { if (v[k] && typeof v[k] === 'object') scribble(v[k]); else v[k] = 'scribbled'; } }
+
+let seed = Number(process.env.RV_SEED ?? 20261224);
+const rnd = (n) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+const pick = (xs) => xs[rnd(xs.length)];
+const tid = () => pick(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'gen-00001', 'gen-00002']);
+const pid = () => pick(['P', 'Q', 'R', 'a', 'gen-00001']);
+function op() {
+  const userId = pick(USERS);
+  const own = rnd(4) > 0; const id = own ? `${userId}-${rnd(4)}` : tid(); const projectId = pick([null, own ? `${userId}-P` : 'P', 'Q', 'R', 'none']); const date = pick(DATES); const startAt = pick(['08:00', '09:00', '09:30']);
+  const k = rnd(20);
+  if (k < 6) { const i = { userId, id: rnd(4) ? id : undefined, title: `t${rnd(99)}`, projectId, date, startAt, durationMin: 30 }; return ['createTask', (s) => s.tasks.create({ ...i })]; }
+  if (k < 9) { const patch = pick([{}, { status: 'done' }, { status: 'todo', title: 'z' }, { projectId }, { projectId: null, date }, { startAt, durationMin: 5 }, { title: undefined, date }]); return ['update', (s) => s.tasks.update({ userId, id, patch: { ...patch } })]; }
+  if (k < 12) return ['remove', (s) => s.tasks.remove({ userId, id })];
+  if (k < 15) { const i = { userId, id: rnd(4) ? (own ? `${userId}-P` : pid()) : undefined, name: `n${rnd(99)}`, color: 'blue' }; return ['createProject', (s) => s.projects.create({ ...i })]; }
+  if (k < 16) { const p = own ? `${userId}-P` : pid(); return ['kill', async (s) => s.kill(p)]; }
+  if (k < 18) { const cut = clock - rnd(6); const limit = rnd(4); return ['prune', (s) => s.pruner.pruneTombstones({ deletedBefore: new Date(cut), limit })]; }
+  return read(userId, own ? id : undefined);
+}
+function read(userId, ownId) {
+  const id = ownId ?? tid(); const projectId = pid(); const from = pick(DATES); const to = pick(DATES); const cursor = rnd(14) - 1; const limit = pick([undefined, 0, 1, 2, 3, 5]);
+  return pick([
+    ['snap range', (s) => s.sync.snapshot({ userId, scope: { kind: 'range', from, to } })],
+    ['snap project', (s) => s.sync.snapshot({ userId, scope: { kind: 'project', projectId } })],
+    ['snap task', (s) => s.sync.snapshot({ userId, scope: { kind: 'task', id } })],
+    ['snap projects', (s) => s.sync.snapshot({ userId, scope: { kind: 'projects' } })],
+    ['range', (s) => s.sync.range({ userId, from, to })],
+    ['changes', (s) => s.sync.changes({ userId, cursor, limit })],
+    ['changes', (s) => s.sync.changes({ userId, cursor, limit })],
+    ['counts', (s) => s.tasks.countsByProject(userId)],
+    ['overdue', (s) => s.tasks.listOverdue({ userId, before: from, limit: 2 })],
+    ['find', (s) => s.tasks.findById({ userId, id })],
+    ['list', (s) => s.tasks.listRange({ userId, from, to })],
+    ['byProject', (s) => s.tasks.listByProject({ userId, projectId })],
+    ['pfind', (s) => s.projects.findById({ userId, id: projectId })],
+    ['plist', (s) => s.projects.listByUser(userId)],
+  ]);
+}
+const start = (s, f) => { made = s.made; const p = settle(f(s)); s.made = made; return p; };
+
+it('old and new give the same answers and the same tables', async () => {
+  const stats = { sequences: 0, ops: 0, bursts: 0, errors: {}, kinds: {}, diff: 0, dirtyErrors: 0 }; let first = '';
+  const until = performance.now() + SECONDS * 1000;
+  while (performance.now() < until && !stats.diff) {
+    stats.sequences++;
+    const tq = 1 + rnd(4), pq = 1 + rnd(3); const a = oldSide(tq, pq), b = newSide(tq, pq); const log = [];
+    for (let n = 10 + rnd(60); n > 0; ) {
+      clock += rnd(3);
+      const size = rnd(4) ? 1 : 2 + rnd(5); n -= size; if (size > 1) stats.bursts++;
+      const burst = Array.from({ length: size }, op);
+      const before = b.dump();
+      const [x, y] = await Promise.all([a, b].map((s) => Promise.all(burst.map(([, f]) => start(s, f)))));
+      stats.ops += size;
+      burst.forEach(([k], i) => { log.push(k); stats.kinds[k] = (stats.kinds[k] ?? 0) + 1; if (x[i][0] === '!') stats.errors[x[i].split(':')[1]] = (stats.errors[x[i].split(':')[1]] ?? 0) + 1; });
+      if (size === 1 && y[0][0] === '!' && b.dump() !== before) stats.dirtyErrors++;
+      if (JSON.stringify(x) !== JSON.stringify(y) || a.dump() !== b.dump()) { stats.diff++; first ||= `${log.join(',')}\n${x}\n${y}\n${a.dump()}\n${b.dump()}`; break; }
+    }
+  }
+  console.log('RV', JSON.stringify(stats), first);
+  expect(stats.diff + stats.dirtyErrors).toBe(0);
+}, 600_000);
