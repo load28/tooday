@@ -35,12 +35,12 @@ export interface Stores {
   markProjectDeleted: (id: string) => Promise<void>;
 }
 
-interface Implementation {
+interface Backend {
   name: string;
   make: (quotas?: UserQuotas) => Promise<Stores>;
 }
 
-function sqlImplementation(name: string, open: () => ReturnType<typeof testDatabase>): Implementation {
+function sqlBackend(name: string, open: () => ReturnType<typeof testDatabase>): Backend {
   return {
     name,
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
@@ -64,7 +64,7 @@ function sqlImplementation(name: string, open: () => ReturnType<typeof testDatab
   };
 }
 
-const BACKENDS: Implementation[] = [
+const BACKENDS: Backend[] = [
   {
     name: 'memory',
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
@@ -82,7 +82,7 @@ const BACKENDS: Implementation[] = [
       };
     },
   },
-  sqlImplementation('sql(postgres)', testDatabase),
+  sqlBackend('sql(postgres)', testDatabase),
 ];
 
 export const IMPLEMENTATIONS = BACKENDS.map(({ name, make }) => ({
