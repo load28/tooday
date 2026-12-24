@@ -17,7 +17,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
-  useRouter: () => ({ history: { back: vi.fn() } }),
+  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' } } }),
 }));
 
 const t = getDictionary('ko');

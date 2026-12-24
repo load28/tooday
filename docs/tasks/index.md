@@ -335,4 +335,5 @@
 | T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | ✅ 완료 |
 | T313 | [답이 오지 않는 저장이 다른 것을 막지 않는다](T313-stalled-save-holds-nothing-else.md) | 높음 | ✅ 완료 |
 | T314 | [로그인은 한 번에 저장하고, 끝난 세션은 목록에서 빠진다](T314-login-in-one-step.md) | 높음 | ✅ 완료 |
+| T315 | [업무를 지우면 오늘로 돌아간다](T315-back-to-today-after-delete.md) | 높음 | ✅ 완료 |
 | T316 | [업무 캐시에서 서버와 맞추는 일을 나눈다](T316-keep-sync-out-of-task-cache.md) | 중간 | ✅ 완료 |
