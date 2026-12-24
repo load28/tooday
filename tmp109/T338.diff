@@ -183,7 +183,7 @@ index 0000000..c9cca98
 +  expect(await rows('projects')).toEqual(projectsBefore.filter((project) => project.user_id === USER_B));
 +});
 diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
-index e8502cd..a514fba 100644
+index e8502cd..7bf41dd 100644
 --- a/apps/bff/src/platform/db/migrate.test.ts
 +++ b/apps/bff/src/platform/db/migrate.test.ts
 @@ -7,7 +7,7 @@ import { MIGRATION_LOCK_NAME, MIGRATION_LOCK_WAIT, type MigrationLockWait, migra
@@ -249,7 +249,7 @@ index e8502cd..a514fba 100644
        } finally {
          await db.destroy();
        }
-@@ -325,6 +345,106 @@ for (const { migration, previous, table, index, columns, definition, insertDupli
+@@ -325,6 +345,102 @@ for (const { migration, previous, table, index, columns, definition, insertDupli
    });
  }
  
@@ -322,14 +322,10 @@ index e8502cd..a514fba 100644
 +});
 +
 +describe('projects와 tasks를 함께 잠그는 마이그레이션', () => {
-+<<<<<<< Updated upstream
-+  it('계정을 지우는 순서로 projects부터 잠근 트랜잭션과 겹쳐도 교착 없이 그 뒤에 적용하고, 기다리는 동안 projects의 읽기를 막지 않는다 (T337)', async () => {
-+=======
 +  it.each([
 +    ['0018_tasks_own_project', '0017_projects_user_id_id'],
 +    ['0020_drop_tasks_project_id_fkey', '0019_validate_tasks_own_project'],
-+  ])('%s은 계정을 지우는 순서로 projects부터 잠근 트랜잭션과 겹쳐도 교착 없이 그 뒤에 적용한다 (T337, T338)', async (name, previous) => {
-+>>>>>>> Stashed changes
++  ])('%s은 계정을 지우는 순서로 projects부터 잠근 트랜잭션과 겹쳐도 교착 없이 그 뒤에 적용하고, 기다리는 동안 projects의 읽기를 막지 않는다 (T337, T338)', async (name, previous) => {
 +    const url = await scratchDatabaseUrl();
 +    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
 +    const [db, app, observer] = [connect(), connect(), connect()];
