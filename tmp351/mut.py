@@ -31,7 +31,8 @@ m('설정 오류: 정규식',C,"to: { path: '^apps/web/src/routes/' }","to: { pa
 m('앱 이름을 적어 둠',J,".filter((entry) => entry.isDirectory())",".filter((entry) => ['web', 'bff', 'shared', 'design-guide'].includes(entry.name))")
 m('종료 코드 % 256',J,"process.exitCode = 1","process.exitCode = result.exitCode % 256")
 m('오류를 삼킴',J,"if (result.exitCode !== 0) process.exitCode = 1;","")
-muts=design if mode=='design' else own
+last=[('진입점도 막음',C,", pathNot: ['^apps/bff/src/contract\\\\.ts$']",""),('순환: 규칙이 warn',C,"name: 'no-circular',\n      severity: 'error'","name: 'no-circular',\n      severity: 'warn'"),('타입 import를 안 봄',C,"tsPreCompilationDeps: true","tsPreCompilationDeps: false")]
+muts=last if mode=='last' else design if mode=='design' else own
 env=dict(os.environ,CI='true')
 def sh(c): 
     p=subprocess.run(c,shell=True,capture_output=True,text=True,errors='replace',env=env);return p.returncode,p.stdout+p.stderr

@@ -212,7 +212,7 @@ describe('import의 모양', () => {
   const inTest = { file: `${WEB}/features/today/shape.test.ts`, to, source: plainImport };
   const { rulesBrokenIn } = lint(treeOf([...shapes, inTest]));
 
-  test.each(shapes)('$shape도 막는다', ({ file }) => {
+  test.each(shapes)('$shape: 막는다', ({ file }) => {
     expect(rulesBrokenIn(file)).toEqual(['web-features-no-routes']);
   });
 
@@ -232,7 +232,7 @@ describe('순환', () => {
   );
   const { rulesBrokenIn } = lint({ 'apps/new/tsconfig.json': '{}\n', ...Object.fromEntries(files) });
 
-  test.each(circles)('$where의 순환을 막는다', ({ dir }) => {
+  test.each(circles)('$where: 순환을 막는다', ({ dir }) => {
     expect(new Set(rulesBrokenIn(`${dir}/`))).toEqual(new Set(['no-circular']));
   });
 });
