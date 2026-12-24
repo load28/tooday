@@ -34,7 +34,7 @@ m('오류를 삼킴',J,"if (result.exitCode !== 0) process.exitCode = 1;","")
 muts=design if mode=='design' else own
 env=dict(os.environ,CI='true')
 def sh(c): 
-    p=subprocess.run(c,shell=True,capture_output=True,text=True,env=env);return p.returncode,p.stdout+p.stderr
+    p=subprocess.run(c,shell=True,capture_output=True,text=True,errors='replace',env=env);return p.returncode,p.stdout+p.stderr
 missed=0
 for k,(name,f,o,w) in enumerate(muts):
     if k%n!=i: continue
