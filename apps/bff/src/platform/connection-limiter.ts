@@ -17,14 +17,25 @@ export interface SseConnectionRegistry {
   closeAllForUser(userId: string): number;
 }
 
+const CLOSE_STEP_MS = 100;
+
 interface LeaseState {
   release: () => void;
   abort: (() => void) | null;
 }
 
+function closeEach(open: readonly LeaseState[]): number {
+  for (const state of open) {
+    state.abort?.();
+    state.release();
+  }
+  return open.length;
+}
+
 export class ConnectionLimiter implements SseConnectionRegistry {
   private readonly counts = new Map<string, number>();
   private readonly leases = new Map<string, Set<LeaseState>>();
+  private allClosed = false;
 
   constructor(private readonly maxPerKey: number) {}
 
@@ -53,8 +64,8 @@ export class ConnectionLimiter implements SseConnectionRegistry {
     return {
       release,
       onClose: (abort) => {
-        // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했으면, 등록이 늦어도 즉시 중단한다
-        if (released) {
+        // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했거나 closeAll이 끝났으면, 등록이 늦어도 즉시 중단한다
+        if (released || this.allClosed) {
           abort();
           return;
         }
@@ -70,21 +81,23 @@ export class ConnectionLimiter implements SseConnectionRegistry {
   closeAllForUser(userId: string): number {
     const set = this.leases.get(userId);
     if (!set || set.size === 0) return 0;
-    const list = [...set];
-    for (const state of list) {
-      state.abort?.();
-      state.release();
-    }
-    return list.length;
+    return closeEach([...set]);
   }
 
   /**
    * T056: 이 인스턴스의 열린 연결을 모두 닫는다(종료 시). 클라이언트는 다시 붙으며 다른 Pod로 간다.
+   * 모두가 한꺼번에 다시 붙지 않게 spreadMs에 나눠 닫는다(T347).
    * 닫은 연결 수를 돌려준다.
    */
-  closeAll(): number {
+  async closeAll({ spreadMs, sleep }: { spreadMs: number; sleep: (ms: number) => Promise<unknown> }): Promise<number> {
     let closed = 0;
-    for (const userId of [...this.leases.keys()]) closed += this.closeAllForUser(userId);
+    for (let stepsLeft = Math.max(1, Math.floor(spreadMs / CLOSE_STEP_MS)); stepsLeft > 0; stepsLeft -= 1) {
+      const open = [...this.leases.values()].flatMap((leases) => [...leases]);
+      closed += closeEach(open.slice(0, Math.ceil(open.length / stepsLeft)));
+      if (this.leases.size === 0) break;
+      await sleep(CLOSE_STEP_MS);
+    }
+    this.allClosed = true;
     return closed;
   }
 

@@ -3,6 +3,7 @@ import { createShutdown, type ShutdownDeps } from '#bff/platform/shutdown';
 
 const DRAIN_MS = 5_000;
 const TIMEOUT_MS = 30_000;
+const SPREAD_MS = 15_000;
 const SSE_OPEN = 3;
 
 function deferred() {
@@ -13,7 +14,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-type Gate = 'drain' | 'timeout' | 'gracefulStop' | 'forcedStop' | 'broker' | 'db';
+type Gate = 'drain' | 'timeout' | 'sse' | 'gracefulStop' | 'forcedStop' | 'broker' | 'db';
 
 interface SetupOptions {
   drainDelayMs?: number;
@@ -24,7 +25,7 @@ interface SetupOptions {
 
 function setup({
   drainDelayMs = DRAIN_MS,
-  open = ['drain', 'gracefulStop', 'forcedStop', 'broker', 'db'],
+  open = ['drain', 'sse', 'gracefulStop', 'forcedStop', 'broker', 'db'],
   failing,
   throwing,
 }: SetupOptions = {}) {
@@ -34,6 +35,7 @@ function setup({
   const gates = {
     drain: deferred(),
     timeout: deferred(),
+    sse: deferred(),
     gracefulStop: deferred(),
     forcedStop: deferred(),
     broker: deferred(),
@@ -66,9 +68,10 @@ function setup({
       },
     },
     sseConnections: {
-      closeAll: () => {
-        record('sse.closeAll');
+      closeAll: async ({ spreadMs }) => {
+        record(`sse.closeAll:${spreadMs}`);
         if (throwing === 'sse') throw new Error('sse close failed');
+        await gates.sse.promise;
         return SSE_OPEN;
       },
     },
@@ -85,6 +88,7 @@ function setup({
       if (throwing === 'redis') throw new Error('redis close failed');
     },
     drainDelayMs,
+    sseCloseSpreadMs: SPREAD_MS,
     timeoutMs: TIMEOUT_MS,
     sleep: (ms) => {
       record(`sleep:${ms}`);
@@ -104,7 +108,7 @@ describe('createShutdown', () => {
       'markDraining',
       `sleep:${DRAIN_MS}`,
       'server.stop:false',
-      'sse.closeAll',
+      `sse.closeAll:${SPREAD_MS}`,
       `sleep:${TIMEOUT_MS}`,
       'job:tombstone',
       'job:refresh',
@@ -121,7 +125,7 @@ describe('createShutdown', () => {
   });
 
   it('드레인 지연이 끝나기 전에는 서버를 멈추지 않는다', async () => {
-    const { shutdown, events, gates, reached } = setup({ open: ['gracefulStop', 'broker', 'db'] });
+    const { shutdown, events, gates, reached } = setup({ open: ['sse', 'gracefulStop', 'broker', 'db'] });
     const done = shutdown('SIGTERM');
     await reached(`sleep:${DRAIN_MS}`);
     expect(events).not.toContain('server.stop:false');
@@ -138,7 +142,7 @@ describe('createShutdown', () => {
   });
 
   it('Redis 연결은 브로커·DB 닫기가 모두 끝난 뒤에 닫는다', async () => {
-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'broker'] });
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'gracefulStop', 'broker'] });
     const done = shutdown('SIGTERM');
     await reached('close:db');
     expect(events).toContain('close:broker');
@@ -157,21 +161,45 @@ describe('createShutdown', () => {
   }
 
   it('처리 중인 요청이 시간 안에 끝나지 않으면 남은 연결을 강제로 닫는다', async () => {
-    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'forcedStop', 'broker', 'db'] });
+    const { shutdown, events, logs, gates, reached } = setup({ open: ['drain', 'sse', 'forcedStop', 'broker', 'db'] });
     const done = shutdown('SIGTERM');
     await reached(`sleep:${TIMEOUT_MS}`);
+    await Bun.sleep(0);
     expect(events).not.toContain('job:tombstone');
     gates.timeout.resolve();
     await done;
-    expect(events.slice(4, 8)).toEqual(['sse.closeAll', `sleep:${TIMEOUT_MS}`, 'server.stop:true', 'job:tombstone']);
+    expect(events.slice(4, 8)).toEqual([`sse.closeAll:${SPREAD_MS}`, `sleep:${TIMEOUT_MS}`, 'server.stop:true', 'job:tombstone']);
     expect(logs.at(-1)).toEqual({
       message: 'shutdown_completed',
       fields: { signal: 'SIGTERM', sseClosed: SSE_OPEN, forced: true },
     });
   });
 
+  it('SSE를 다 닫기 전에는 신호를 나르는 브로커를 닫지 않는다 (T347)', async () => {
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'forcedStop', 'broker', 'db'] });
+    const done = shutdown('SIGTERM');
+    await reached(`sleep:${TIMEOUT_MS}`);
+    await Bun.sleep(0);
+    expect(events).not.toContain('close:broker');
+    gates.sse.resolve();
+    await done;
+    expect(events).toContain('close:broker');
+    expect(events).not.toContain('server.stop:true');
+  });
+
+  it('강제로 닫은 뒤에도 SSE 닫기가 끝나야 브로커를 닫는다 (T347)', async () => {
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'timeout', 'forcedStop', 'broker', 'db'] });
+    const done = shutdown('SIGTERM');
+    await reached('server.stop:true');
+    await Bun.sleep(0);
+    expect(events).not.toContain('close:broker');
+    gates.sse.resolve();
+    await done;
+    expect(events).toContain('close:broker');
+  });
+
   it('강제로 닫기가 끝나기 전에는 작업을 멈추지 않는다', async () => {
-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'broker', 'db'] });
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'broker', 'db'] });
     const done = shutdown('SIGTERM');
     await reached(`sleep:${TIMEOUT_MS}`);
     gates.timeout.resolve();
@@ -183,7 +211,7 @@ describe('createShutdown', () => {
   });
 
   it('브로커와 DB는 함께 닫기 시작한다', async () => {
-    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'gracefulStop', 'forcedStop'] });
+    const { shutdown, events, gates, reached } = setup({ open: ['drain', 'sse', 'gracefulStop', 'forcedStop'] });
     const done = shutdown('SIGTERM');
     await reached('close:db');
     expect(events).toContain('close:broker');
@@ -209,12 +237,12 @@ describe('createShutdown', () => {
   });
 
   const throwingSteps = [
-    ['sse', 'sse.closeAll'],
+    ['sse', `sleep:${TIMEOUT_MS}`],
     ['job', 'job:tombstone'],
     ['redis', 'redis.closeAll'],
   ] as const;
   for (const [throwing, step] of throwingSteps) {
-    it(`동기 단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
+    it(`단계(${throwing})가 던지면 뒤 단계를 건너뛰고 거절한다 (지금 동작)`, async () => {
       const { shutdown, events } = setup({ throwing });
       const error = await shutdown('SIGTERM').then(
         () => null,
