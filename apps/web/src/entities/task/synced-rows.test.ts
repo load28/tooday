@@ -57,7 +57,7 @@ describe('createSyncedRows', () => {
   it('옛 삭제는 더 새 행을 지우지 않는다', async () => {
     const { rows, commits } = attached([at(5, 'a')]);
     await rows.remove([{ id: 'a', stamp: 4 }]);
-    expect(rows.has('a')).toBe(true);
+    expect(rows.refs()).toEqual([{ id: 'a', stamp: 5 }]);
     expect(commits).toEqual([['insert a=v5']]);
   });
 
@@ -71,7 +71,24 @@ describe('createSyncedRows', () => {
     await rows.apply([at(1, 'a'), at(2, 'b')]);
     expect(commits).toEqual([['insert a=v1', 'insert b=v1'], ['delete b'], ['delete a'], ['insert a=v1']]);
     expect(rows.refs()).toEqual([{ id: 'a', stamp: 1 }]);
-    expect(rows.has('b')).toBe(false);
+  });
+
+  it('잊은 행은 늦게 온 옛 행으로 돌아오지 않고, 더 새 행으로는 돌아온다 (T333)', async () => {
+    const { rows, commits } = attached([at(2, 'a')]);
+    await rows.forget([{ id: 'a', stamp: 2 }]);
+    await rows.apply([at(1, 'a')]);
+    expect(rows.refs()).toEqual([]);
+    await rows.apply([at(3, 'a')]);
+    expect(commits).toEqual([['insert a=v2'], ['delete a'], ['insert a=v3']]);
+  });
+
+  it('새 행을 받지 않기로 해도 있던 행은 고치고, 받지 않은 행은 stamp를 기억해 옛 행은 버리고 같은 stamp부터 받는다 (T333)', async () => {
+    const { rows, commits } = attached([at(1, 'a')]);
+    await rows.apply([at(2, 'a'), at(2, 'b')], () => false);
+    await rows.apply([at(1, 'b')]);
+    expect(rows.refs()).toEqual([{ id: 'a', stamp: 2 }]);
+    await rows.apply([at(2, 'b')]);
+    expect(commits).toEqual([['insert a=v1'], ['update a=v2'], ['insert b=v2']]);
   });
 
   it('고른 뒤에 바뀌었거나 나갔다 다시 들어온 새 행은 잊지 않는다 (T305)', async () => {
@@ -160,7 +177,7 @@ describe('createSyncedRows', () => {
     rows.applyWithSave([at(9, 'a')]);
     await rows.showHeld();
     await rows.remove([{ id: 'a', stamp: 9 }]);
-    expect(rows.has('a')).toBe(false);
+    expect(rows.refs()).toEqual([]);
     const next = recordingSink();
     rows.attach(next.sink);
     await rows.apply([at(1, 'a')]);
