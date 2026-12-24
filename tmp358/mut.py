@@ -2,7 +2,8 @@ import subprocess,sys
 sys.path.insert(0,'tmp358')
 from muts import MUTANTS
 k,n=map(int,sys.argv[1].split('/'))
-FILES=sys.argv[2:] or ['src/shared/today','src/app','src/features','src/entities/task/server-cache-render']
+MUTANTS=[m for m in MUTANTS if len(sys.argv)<3 or sys.argv[2] in m[0]]
+FILES= ['src/shared/today','src/app','src/features','src/entities/task/server-cache-render']
 for i,(name,edits) in enumerate(MUTANTS):
     if i%n!=k: continue
     olds={f:open(f).read() for f,_,_ in edits}

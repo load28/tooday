@@ -26,7 +26,7 @@ MUTANTS=[
 ('범위 밖이면 첫날을 보임',[(K,'pickedDay ?? days[TODAY_INDEX]','pickedDay ?? days[0]')]),
 ('범위 밖의 고른 날을 그대로 씀',[(S,'activeKey={day.key}','activeKey={pickedDay?.date ?? today}')]),
 ('오늘을 눌러도 그 날짜에 머묾',[(S,'date === today ? null : { date, pickedOn: today }','{ date, pickedOn: today }')]),
-('고른 날을 간격으로 들고 있음',[(K,"days.find((day) => day.key === picked?.date)","days[days.findIndex((day) => day.key === picked?.pickedOn) < 0 ? -1 : days.findIndex((day) => day.key === picked?.date) + 1]")]),
+('고른 날을 간격으로 들고 있음',[(K,"days.find((day) => day.key === picked?.date)","days[picked ? (Date.parse(picked.date) - Date.parse(picked.pickedOn)) / 86_400_000 + TODAY_INDEX : TODAY_INDEX]")]),
 ('지나간 앞날을 놓지 않음',[(K,'const hasPassed = picked !== null &&','const hasPassed = picked === undefined && picked !== null &&')]),
 ('지난날로 고른 것까지 놓음',[(K,'picked.pickedOn < picked.date && ','')]),
 ('앞날을 오늘이 되기 전에 놓음',[(K,' && picked.date < today','')]),
