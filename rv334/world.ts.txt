@@ -1,0 +1,67 @@
+import type { Project, Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import { vi } from 'vitest';
+import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
+import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+import { matchesScope, scopeKey } from '@/entities/task/scope';
+import { createTaskServerCache } from '@/entities/task/server-cache';
+
+export type View = Exclude<TaskScope, { kind: 'projects' }>;
+export const project: Project = { id: 'p1', name: 'A', color: 'blue' };
+export const week: View = { kind: 'range', from: '2026-09-14', to: '2026-09-20' };
+export const next: View = { kind: 'range', from: '2026-09-21', to: '2026-09-27' };
+export const board: View = { kind: 'project', projectId: 'p1' };
+export const detail: View = { kind: 'task', id: 'away' };
+export const VIEWS = [week, next, board, detail];
+export const DATES = ['2026-09-16', '2026-09-23', '2026-08-01'];
+export const micro = async (n: number) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+export const rest = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const base: Task = { id: 't1', projectId: null, title: 'x', date: '2026-09-16', startAt: '09:00', durationMin: 30, status: 'todo', version: 1 };
+
+export interface Call { kind: 'snap' | 'delta' | 'save' | 'sum'; name: string; done: boolean; serve(): void; ok(): void; fail(): void }
+
+export function createWorld(options: { gcTime?: number } = {}) {
+  const rows = new Map<string, { task: Task; seq: number; deleted: boolean }>();
+  let seq = 0;
+  const put = (id: string, patch: Partial<Task>, deleted = false) => {
+    const old = rows.get(id);
+    seq += 1;
+    rows.set(id, { task: { ...base, ...old?.task, ...patch, id, version: (old?.task.version ?? 0) + 1 }, seq, deleted });
+  };
+  put('t1', {}); put('side', {}); put('away', { date: '2026-08-01' }); put('b1', { projectId: 'p1' }); put('n1', { date: '2026-09-23' });
+  const calls: Call[] = [];
+  const asked: string[] = [];
+  const s = { expired: false, auto: false };
+  function call<T>(kind: Call['kind'], name: string, signal: AbortSignal | undefined, work: () => T): Promise<T> {
+    if (kind === 'snap') asked.push(name);
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    let served: { value: T } | { error: unknown } | undefined;
+    const c: Call = {
+      kind, name, done: false,
+      serve() { if (!served) { try { served = { value: structuredClone(work()) }; } catch (error) { served = { error }; } } },
+      ok() { if (c.done) return; c.serve(); c.done = true; if (served && 'value' in served) resolve(served.value); else reject(served?.error); },
+      fail() { if (c.done) return; c.done = true; reject(new Error('503')); },
+    };
+    signal?.addEventListener('abort', () => { if (!c.done) { c.done = true; reject(signal.reason); } }, { once: true });
+    calls.push(c);
+    if (s.auto && kind !== 'save') c.ok();
+    return promise;
+  }
+  const live = () => [...rows.values()].filter((r) => !r.deleted).map((r) => r.task);
+  const transport: TaskTransport = {
+    snapshot: (scope, signal) => call('snap', scopeKey(scope), signal, (): TaskRangeResponse => ({ tasks: live().filter((t) => matchesScope(t, scope)), projects: [project], cursor: seq })),
+    changes: ({ cursor }, signal) => call('delta', 'delta', signal, () => {
+      if (s.expired) { s.expired = false; throw new SyncCursorExpiredError(); }
+      return { tasks: [...rows.values()].filter((r) => r.seq > cursor).sort((a, b) => a.seq - b.seq).map((r): TaskChange => ({ ...r.task, syncSeq: r.seq, deleted: r.deleted })), projects: [], cursor: seq, hasMore: false };
+    }),
+    update: ({ id, patch }, signal) => call('save', id, signal, () => { put(id, patch); return { task: rows.get(id)?.task as Task }; }),
+    create: async () => { throw new Error('no'); },
+    remove: async (id) => ({ id }),
+    createProject: async () => { throw new Error('no'); },
+    subscribe: () => () => {},
+    summaries: (signal) => call('sum', 'sum', signal, () => ({ projects: [] })),
+    insights: async () => EMPTY_INSIGHTS,
+  };
+  const make = () => createTaskServerCache('u1', transport, { realtime: false, gcTime: options.gcTime });
+  return { rows, live, put, calls, asked, s, make, open: () => calls.filter((c) => !c.done), waiting: (kind: Call['kind'], name?: string) => calls.filter((c) => !c.done && c.kind === kind && (name === undefined || c.name === name)) };
+}
+export type World = ReturnType<typeof createWorld>;

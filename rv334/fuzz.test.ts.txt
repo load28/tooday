@@ -1,0 +1,88 @@
+import { appendFileSync } from 'node:fs';
+import { createLiveQueryCollection } from '@tanstack/react-db';
+import { focusManager } from '@tanstack/react-query';
+import { expect, it, vi } from 'vitest';
+import { taskQuery } from '@/entities/task/queries';
+import { matchesScope, scopeKey } from '@/entities/task/scope';
+import { createWorld, DATES, micro, rest, VIEWS, type View } from './rv-world';
+
+const out = (line: string) => appendFileSync(process.env.OUT ?? '/tmp/out.txt', `${line}\n`);
+const hr = process.hrtime.bigint.bind(process.hrtime);
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const GC = 2_000;
+
+async function run(seed: number, steps: number) {
+  const r = rng(seed); const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)] as T;
+  vi.spyOn(Math, 'random').mockImplementation(rng(seed ^ 0x5bd1e995));
+  const w = createWorld({ gcTime: GC });
+  let data = w.make();
+  const bad: string[] = []; const c = { opens: 0, openFail: 0, others: 0, resyncs: 0, switched: 0, rescued: 0 };
+  const mounted = new Map<string, () => void>(); let others: { cleanup(): Promise<void> }[] = [];
+  const touched = new Set<string>(); const opening: Promise<unknown>[] = [];
+  const open = (v: View) => {
+    const mine = data; c.opens += 1;
+    const p = mine.preload(v).then(() => { if (mine === data && !mounted.has(scopeKey(v))) { const sub = mine.taskView(v).subscribeChanges(() => {}); mounted.set(scopeKey(v), () => sub.unsubscribe()); } return true; }, () => { c.openFail += 1; return false; });
+    opening.push(p); return p;
+  };
+  w.s.auto = true; await open(VIEWS[0] as View); w.s.auto = false;
+  let failing = r() < 0.6 ? 0.6 : 0.2;
+  for (let i = 0; i < steps; i++) {
+    const op = r();
+    if (op < 0.2) void open(pick(VIEWS));
+    else if (op < 0.26) { const k = pick([...mounted.keys(), '']); mounted.get(k)?.(); mounted.delete(k); }
+    else if (op < 0.31) { const other = createLiveQueryCollection({ query: taskQuery(data, pick(VIEWS)), startSync: true, gcTime: GC }); c.others += 1; others.push(other); void other.preload().catch(() => {}); }
+    else if (op < 0.33) { await others.pop()?.cleanup(); }
+    else if (op < 0.62) { const waiting = w.open().filter((x) => x.kind !== 'save'); const x = pick(waiting); if (x) { if (r() < 0.3) x.serve(); else if (r() < failing) x.fail(); else x.ok(); if (r() < 0.4) { await micro(Math.floor(r() * 6)); const y = pick(w.open().filter((z) => z.kind !== 'save')); if (y) { if (r() < failing) y.fail(); else y.ok(); } } } }
+    else if (op < 0.76) { const id = pick(['side', 'away', 'b1', 'n1']); w.put(id, pick([{ title: `${i}` }, { date: pick(DATES) }, { projectId: pick(['p1', null]) }]), r() < 0.08 && id !== 'away'); void data.pull().catch(() => {}); }
+    else if (op < 0.83) { const t = pick([...data.tasks.values()]); if (t) { touched.add(t.id); void data.commands.setTaskStatus({ taskId: t.id, status: r() < 0.5 ? 'done' : 'todo' }).catch(() => {}); } }
+    else if (op < 0.86) { const x = pick(w.waiting('save')); if (x) { if (r() < 0.5) x.ok(); else x.fail(); } }
+    else if (op < 0.89) { w.s.expired = true; c.resyncs += 1; void data.pull().catch(() => {}); }
+    else if (op < 0.91) { focusManager.setFocused(false); focusManager.setFocused(true); }
+    else if (op < 0.92) { const old = data; for (const leave of mounted.values()) leave(); mounted.clear(); for (const o of others) await o.cleanup(); others = []; touched.clear(); void old.dispose().catch(() => {}); data = w.make(); c.switched += 1; }
+    else if (op < 0.95) await rest(pick([GC / 2, GC * 1.5, GC * 3]));
+    else failing = pick([0.1, 0.5, 0.9]);
+    if (r() < 0.6) await micro(Math.floor(r() * 10)); else await rest(pick([0, 0, 0, 1, 60]));
+  }
+  const asksDuring = w.asked.length;
+  w.s.auto = true; w.s.expired = false;
+  const keepStalled = r() < 0.6;
+  for (const x of w.open()) if (x.kind !== 'save' || !keepStalled) x.ok();
+  await rest(100); await Promise.all(opening);
+  if (!keepStalled) { for (let n = 0; n < 5; n++) { for (const x of w.open()) x.ok(); await rest(10); } }
+  const compare = (when: string) => {
+    for (const v of VIEWS) {
+      if (!mounted.has(scopeKey(v))) continue;
+      const show = (ts: Iterable<{ id: string; version: number }>) => [...ts].filter(({ id }) => !(keepStalled && touched.has(id))).map((t) => `${t.id}:${t.version}`).sort().join();
+      const got = show(data.taskView(v).values()); const want = show(w.live().filter((t) => matchesScope(t, v)));
+      if (got !== want) bad.push(`${when} ${scopeKey(v)} [${got}] != [${want}] ${data.taskView(v).status}`);
+    }
+  };
+  await data.pull().catch((e) => bad.push(`pull ${e}`)); await rest(100); compare('쉼');
+  for (const v of VIEWS) {
+    const n = w.asked.length; let ok: boolean | undefined; void open(v).then((x) => { ok = x; }); await rest(200);
+    if (!ok) { let second: boolean | undefined; void open(v).then((x) => { second = x; }); await rest(200); bad.push(`안 열림 ${scopeKey(v)} ${ok} 두번째 ${second} 읽기 ${w.asked.length - n}`); }
+  }
+  compare('다시 연 뒤');
+  for (const id of ['side', 'away', 'b1', 'n1']) if (!w.rows.get(id)?.deleted) w.put(id, { title: '끝' });
+  await data.pull().catch((e) => bad.push(`pull ${e}`)); await rest(100); compare('마지막 변경 뒤');
+  for (const leave of mounted.values()) leave(); for (const o of others) await o.cleanup();
+  await data.dispose();
+  return { bad, asks: asksDuring, ...c };
+}
+
+it('무작위', async () => {
+  vi.useFakeTimers(); const rejected: string[] = []; process.on('unhandledRejection', (e) => rejected.push(String(e))); vi.spyOn(console, 'error').mockImplementation(() => {});
+  const from = Number(process.env.FROM ?? 0); const started = hr(); const until = Number(process.env.N ?? 1e9);
+  const total: Record<string, number> = { n: 0, badSeeds: 0 }; const seeds: string[] = []; const kinds: Record<string, number> = {};
+  for (let seed = from; seed < from + until && hr() - started < BigInt(process.env.BUDGET ?? 45) * 1_000_000_000n; seed++) {
+    const { bad, ...counts } = await run(seed, 30); vi.clearAllTimers();
+    total.n = (total.n ?? 0) + 1; for (const [k, v] of Object.entries(counts)) total[k] = (total[k] ?? 0) + v;
+    if (bad.length) { total.badSeeds = (total.badSeeds ?? 0) + 1; for (const k of new Set(bad.map((b) => b.split(' ')[0] as string))) kinds[k] = (kinds[k] ?? 0) + 1; if (seeds.length < 8) seeds.push(`${seed}: ${bad.slice(0, 2).join(' | ')}`); }
+    if (process.env.LIST && bad.length) out(`seed ${seed} ${bad.join(' | ')}`);
+  }
+  out(`## ${JSON.stringify(total)} ${JSON.stringify(kinds)} 처리 안 된 거절 ${rejected.length} ${rejected.slice(0, 2).join('/')}`); for (const x of seeds) out(`##   ${x}`);
+  expect(total.n).toBeGreaterThan(0);
+}, 560_000);

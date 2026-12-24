@@ -1,0 +1,84 @@
+import { appendFileSync } from 'node:fs';
+import { focusManager, onlineManager } from '@tanstack/react-query';
+import { expect, it, vi } from 'vitest';
+import { scopeKey } from '@/entities/task/scope';
+import { board, createWorld, detail, micro, next, rest, week } from './rv-world';
+
+const out = (line: string) => appendFileSync(process.env.OUT ?? '/tmp/out.txt', `## ${line}\n`);
+const D = scopeKey(detail);
+type Gap = (n: number) => Promise<void>;
+const macro: Gap = async (n) => { for (let i = 0; i <= n; i++) await rest(0); };
+const task1: Gap = async (n) => { await new Promise<void>((ok) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); ok(); }; c.port2.postMessage(0); }); await micro(n); };
+
+async function start(stalled: boolean) {
+  const w = createWorld();
+  w.s.auto = true;
+  const data = w.make();
+  await data.preload(week);
+  let saving: Promise<unknown> = Promise.resolve();
+  if (stalled) { saving = data.commands.setTaskStatus({ taskId: 't1', status: 'done' }).catch(() => {}); await rest(0); }
+  const end = async () => { w.s.auto = true; for (const c of w.open()) c.ok(); await rest(0); await saving; await data.dispose(); };
+  return { w, data, end };
+}
+const settled = (p: Promise<unknown>) => { const r = { now: '기다림' }; p.then(() => { r.now = '열림'; }, () => { r.now = '오류'; }); return r; };
+
+async function overlap(gapKind: Gap, stalled: boolean, trigger: '델타' | '옆 화면의 읽기', max: number) {
+  const tally: Record<string, number> = {};
+  const lucky: string[] = [];
+  for (let gap = 0; gap <= max; gap++) for (const order of ['실패먼저', '변경먼저', '변경실패변경'] as const) {
+    const { w, data, end } = await start(stalled);
+    w.s.auto = false;
+    const first = settled(data.preload(detail));
+    const besides: Promise<unknown>[] = [];
+    if (trigger === '옆 화면의 읽기') for (const v of [board, next]) besides.push(data.preload(v).catch(() => {}));
+    await rest(0);
+    const read = w.waiting('snap', D)[0];
+    if (trigger === '델타') { w.put('side', { title: '하나' }); void data.pull().catch(() => {}); await rest(0); }
+    const changes = trigger === '델타' ? w.waiting('delta') : [board, next].flatMap((v) => w.waiting('snap', scopeKey(v)));
+    w.s.auto = true;
+    const change = () => { const c = changes.shift(); if (c) c.ok(); else { w.put('side', { title: '둘' }); void data.pull().catch(() => {}); } };
+    if (order === '실패먼저') { read?.fail(); await gapKind(gap); change(); }
+    else if (order === '변경먼저') { change(); await gapKind(gap); read?.fail(); }
+    else { change(); await gapKind(gap); read?.fail(); await (gapKind === micro ? micro(2) : gapKind(0)); change(); }
+    await rest(50);
+    const got = first.now; const before = w.asked.filter((k) => k === D).length;
+    let again = '-';
+    if (got !== '열림') { const r = settled(data.preload(detail)); await rest(50); again = r.now; }
+    const key = `처음 ${got}, 다시 ${again}, 업무 ${data.taskView(detail).toArray.length}, 읽기 ${before}+${w.asked.filter((k) => k === D).length - before}`;
+    tally[key] = (tally[key] ?? 0) + 1;
+    if (got === '열림') lucky.push(`${order}${gap}`);
+    await end();
+  }
+  return { tally, lucky };
+}
+
+it('겹침', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  for (const [name, gap, max] of [['마이크로태스크', micro, 45], ['매크로태스크(가짜 타이머)', macro, 6], ['매크로태스크(MessageChannel)', task1, 12]] as const)
+    for (const stalled of [true, false]) for (const trigger of ['델타', '옆 화면의 읽기'] as const) {
+      const { tally, lucky } = await overlap(gap, stalled, trigger, max);
+      out(`[${name}] 저장 ${stalled ? '멈춤' : '없음'}, ${trigger}: ${JSON.stringify(tally)} 되살아남 ${lucky.length} ${lucky.slice(0, 14).join(' ')}`);
+    }
+}, 280_000);
+
+it('다시 여는 길', async () => {
+  const ways: Record<string, (x: Awaited<ReturnType<typeof start>>) => Promise<unknown>> = {
+    '창 숨김·보임과 연결 회복만': async () => { focusManager.setFocused(false); onlineManager.setOnline(false); await rest(0); focusManager.setFocused(true); onlineManager.setOnline(true); await rest(3000); },
+    '그 뒤 다시 열기': async ({ data }) => { focusManager.setFocused(false); focusManager.setFocused(true); return data.preload(detail); },
+    '미리 열기와 화면이 함께': ({ data }) => Promise.all([data.preload(detail), data.preload(detail), data.taskView(detail).preload()]),
+    '화면이 붙은 채 다시 열기': async ({ data }) => { const sub = data.taskView(detail).subscribeChanges(() => {}); await rest(0); await data.preload(detail); sub.unsubscribe(); },
+    '커서 만료와 함께': async ({ w, data }) => { w.s.expired = true; w.put('side', {}); void data.pull().catch(() => {}); return data.preload(detail); },
+    '캐시 보존 시간이 지난 뒤': async ({ data }) => { await rest(11 * 60_000); return data.preload(detail); },
+    '계정을 바꾼 뒤': async ({ w, data }) => { await data.dispose(); const other = w.make(); await other.preload(detail); expect(other.taskView(detail).toArray).toHaveLength(1); await other.dispose(); },
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const x = await start(true); const { w, data, end } = x;
+    w.s.auto = false; const first = settled(data.preload(detail)); await rest(0); w.waiting('snap', D)[0]?.fail(); await rest(0); w.s.auto = true;
+    for (let i = 0; i < 5; i++) { w.put('side', { title: `${i}` }); await data.pull(); }
+    const n = w.asked.filter((k) => k === D).length;
+    const r = settled(way(x)); await rest(1000);
+    w.put('away', { title: '바뀜' }); await data.pull().catch(() => {}); await rest(0);
+    out(`길 ${name}: 처음 ${first.now}, 되묻기 ${n - 1}, ${r.now} 상태 ${data.taskView(detail).status} "${data.taskView(detail).toArray.map((t) => t.title)}" 읽기 +${w.asked.filter((k) => k === D).length - n}`);
+    await end().catch(() => {});
+  }
+}, 60_000);
