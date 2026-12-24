@@ -38,11 +38,11 @@ afterEach(() => {
 });
 
 function Selection({ name }: { name: string }) {
-  const { pickedDateAtom } = useTodayDateNavigationStore();
-  const [pickedDate, setPickedDate] = useAtom(pickedDateAtom);
+  const { pickedDayAtom } = useTodayDateNavigationStore();
+  const [pickedDay, setPickedDay] = useAtom(pickedDayAtom);
   return (
-    <button type="button" onClick={() => setPickedDate('2026-09-18')}>
-      {name}:{pickedDate ?? '오늘'}
+    <button type="button" onClick={() => setPickedDay({ date: '2026-09-18', pickedOn: '2026-09-16' })}>
+      {name}:{pickedDay?.date ?? '오늘'}
     </button>
   );
 }

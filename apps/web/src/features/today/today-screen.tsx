@@ -10,7 +10,7 @@ import { useTodayDateNavigationStore } from '@/features/today/date-navigation-st
 import { groupBySection, SECTION_ORDER } from '@/features/today/day-sections';
 import { TaskCard } from '@/features/today/task-card';
 import { styles } from '@/features/today/today-screen.styles';
-import { buildWeek, TODAY_INDEX, weekRange } from '@/features/today/week';
+import { buildWeek, dayToShow, weekRange } from '@/features/today/week';
 import { WeekStrip } from '@/features/today/week-strip';
 import { useLocale, useT } from '@/shared/i18n';
 import { formatDuration } from '@/shared/time';
@@ -29,8 +29,8 @@ export function TodayScreen({ today }: TodayScreenProps) {
   const locale = useLocale();
 
   const days = useMemo(() => buildWeek(today, locale), [today, locale]);
-  const { pickedDateAtom } = useTodayDateNavigationStore();
-  const [pickedDate, setPickedDate] = useAtom(pickedDateAtom);
+  const { pickedDayAtom } = useTodayDateNavigationStore();
+  const [pickedDay, setPickedDay] = useAtom(pickedDayAtom);
 
   const range = useMemo(() => weekRange(today), [today]);
   const { data: taskRows } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'range', ...range }));
@@ -49,7 +49,7 @@ export function TodayScreen({ today }: TodayScreenProps) {
 
   const setTaskStatus = useTaskAction('setTaskStatus');
 
-  const day = days.find((d) => d.key === pickedDate) ?? days[TODAY_INDEX];
+  const day = dayToShow(days, pickedDay, today);
   if (!day) return null;
 
   const tasks = tasksByDate.get(day.key) ?? [];
@@ -106,7 +106,7 @@ export function TodayScreen({ today }: TodayScreenProps) {
             days={days}
             activeKey={day.key}
             hasTasks={(cell) => (tasksByDate.get(cell.key) ?? []).length > 0}
-            onSelect={(date) => setPickedDate(date === today ? null : date)}
+            onSelect={(date) => setPickedDay(date === today ? null : { date, pickedOn: today })}
           />
 
           {tasks.length === 0 ? (
