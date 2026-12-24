@@ -7,12 +7,14 @@ def vt(out,*a):
     if not os.path.exists(out): return r.returncode,[],r.stderr[-300:]
     j=json.load(open(out)); os.remove(out); return r.returncode,[a for f in j['testResults'] for a in f['assertionResults']],''
 if sys.argv[1]=='seeds':
-    a,b=map(int,sys.argv[2].split('-'))
-    orders=set()
+    a,b=map(int,sys.argv[2].split('-')); orders={}
     for s in range(a,b):
-        rc,t,e=vt('/tmp/s.json','--sequence.shuffle.tests',f'--sequence.seed={s}',*[E+f+'.test.ts' for f in NEW])
-        orders.add(tuple(x['title'] for x in sorted(t,key=lambda x:x['startTime'] or 0))); print('## 씨앗',s,'코드',rc,'통과',sum(x['status']=='passed' for x in t),[x['title'] for x in t if x['status']=='failed'],e,flush=True)
-    print('## 앞의 셋',[x['title'][:20] for x in sorted(t,key=lambda x:x['startTime'] or 0)][:3]); print('## 서로 다른 순서',len(orders))
+        open('/tmp/order.txt','w').close()
+        rc,t,e=vt('/tmp/s.json','--reporter='+os.path.abspath('tmp336/order-reporter.mjs'),'--sequence.shuffle.tests',f'--sequence.seed={s}',*[E+f+'.test.ts' for f in NEW])
+        o=[l.split('|',1) for l in open('/tmp/order.txt').read().splitlines()]
+        for f in NEW: orders.setdefault(f,set()).add(tuple(n for g,n in o if g.endswith('/'+f+'.test.ts')))
+        print('## 씨앗',s,'코드',rc,'통과',sum(x['status']=='passed' for x in t),[x['title'] for x in t if x['status']=='failed'],e,flush=True)
+    print('## 파일마다 서로 다른 순서',{f:(len(v),len(next(iter(v)))) for f,v in orders.items()})
 if sys.argv[1]=='alone':
     for f in NEW:
         rc,t,e=vt('/tmp/f.json',E+f+'.test.ts'); print('## 파일만',f,'코드',rc,'통과',sum(x['status']=='passed' for x in t),'/',len(t),e,flush=True)
