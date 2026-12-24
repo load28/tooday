@@ -5,7 +5,7 @@ import {
   RedisCommandTimeoutError,
   withCommandTimeout,
 } from '#bff/platform/redis/client';
-import { redisTestUrl, startFreezableProxy, testRedis } from '#bff/platform/redis/testing';
+import { redisTestUrl, startFreezableProxy, testRedis, waitFor } from '#bff/platform/redis/testing';
 import { exitCodeWithin, rejectionOf, silentLogger } from '#bff/platform/testing';
 
 describe('withCommandTimeout (T065)', () => {
@@ -88,12 +88,6 @@ describe('createRedisConnections (T179)', () => {
     expect(code).toBe(0);
   }, 10_000);
 });
-
-async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline && !predicate()) await Bun.sleep(20);
-  return predicate();
-}
 
 function recordingLogger() {
   const logs: string[] = [];

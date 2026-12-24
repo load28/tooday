@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import type { RedisClient } from 'bun';
+import { elapse, settle } from '#bff/platform/fake-time';
 import { type HeartbeatClient, startHeartbeat } from '#bff/platform/redis/heartbeat';
 
 // 점검 시각(3·6·9초…)과 응답 상한이 끝나는 시각(3+5=8초)이 겹치지 않게 고른 주기
@@ -74,19 +75,6 @@ class FakeClient implements HeartbeatClient {
   private rejectPendingPings(): void {
     for (const { reject } of this.pendingPings) reject(new Error('Connection closed'));
     this.pendingPings.clear();
-  }
-}
-
-/** 대기 중인 promise 연쇄를 끝까지 흘려보낸다(가짜 타이머 테스트에서 시간을 움직인 뒤) */
-async function settle(): Promise<void> {
-  for (let tick = 0; tick < 100; tick += 1) await Promise.resolve();
-}
-
-/** 가짜 시간을 100ms씩 움직이며 그 사이 promise 연쇄를 흘려보낸다 — 실제 이벤트 루프처럼 */
-async function elapse(ms: number): Promise<void> {
-  for (let left = ms; left > 0; left -= 100) {
-    jest.advanceTimersByTime(Math.min(100, left));
-    await settle();
   }
 }
 
