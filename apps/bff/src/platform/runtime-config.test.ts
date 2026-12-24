@@ -9,6 +9,7 @@ describe('loadRuntimeConfig', () => {
       idleTimeoutSeconds: DEFAULT_IDLE_TIMEOUT_SECONDS,
       shutdownDrainDelayMs: 0,
       shutdownTimeoutMs: 20_000,
+      shutdownSseSpreadMs: 0,
       migrateOnBoot: true,
       expectedReplicas: 1,
     });
@@ -16,6 +17,20 @@ describe('loadRuntimeConfig', () => {
 
   test('프로덕션은 drain 지연 5초', () => {
     expect(loadRuntimeConfig({ NODE_ENV: 'production' }).shutdownDrainDelayMs).toBe(5_000);
+  });
+
+  test('프로덕션은 SSE를 15초에 나눠 닫고, 종료 대기 상한이 더 짧으면 그 값에 맞춘다 (T347)', () => {
+    const spreadOf = (env: Record<string, string>) => loadRuntimeConfig({ NODE_ENV: 'production', ...env }).shutdownSseSpreadMs;
+    expect(spreadOf({})).toBe(15_000);
+    expect(spreadOf({ BFF_SHUTDOWN_TIMEOUT_MS: '9000' })).toBe(9_000);
+    expect(spreadOf({ BFF_SHUTDOWN_SSE_SPREAD_MS: '20000' })).toBe(20_000);
+  });
+
+  test('SSE를 나눠 닫는 시간이 종료 대기 상한보다 길면 거절한다 (T347)', () => {
+    const load = (spread: string) => () =>
+      loadRuntimeConfig({ BFF_SHUTDOWN_TIMEOUT_MS: '5000', BFF_SHUTDOWN_SSE_SPREAD_MS: spread });
+    expect(load('5000')().shutdownSseSpreadMs).toBe(5_000);
+    expect(load('5001')).toThrow(new ConfigError('BFF_SHUTDOWN_SSE_SPREAD_MS는 5000 이하여야 한다 (BFF_SHUTDOWN_TIMEOUT_MS).'));
   });
 
   test('프로덕션은 부팅 마이그레이션을 끈다 — 명시하면 켤 수 있다 (T057)', () => {

@@ -473,9 +473,15 @@ CI는 고정 버전의 EKS 지원 기간(앞 절), 기본값이 고정 스키마
 
 ## BFF Pod 종료 시간 (T209)
 
-BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE 닫기 →
-처리 중 요청 대기(`BFF_SHUTDOWN_TIMEOUT_MS`, 기본 20초) → 정리 순서로 끝난다(T056). 쿠버네티스는 `terminationGracePeriodSeconds`
+BFF는 SIGTERM을 받으면 `/ready` 503 → drain(`BFF_SHUTDOWN_DRAIN_DELAY_MS`, production 기본 5초) → SSE를 나눠 닫으며
+(`BFF_SHUTDOWN_SSE_SPREAD_MS`, production 기본 15초, T347) 처리 중 요청과 함께 대기(`BFF_SHUTDOWN_TIMEOUT_MS`, 기본 20초) → 정리 순서로 끝난다(T056). 쿠버네티스는 `terminationGracePeriodSeconds`
 (`deploy/k8s/base/bff.yaml`, 지금 40초, 없으면 30초)가 지나면 남은 프로세스에 SIGKILL을 보낸다.
+
+SSE를 한꺼번에 닫으면 그 클라이언트가 모두 1~5초 안에 남은 Pod로 다시 붙어 다른 사용자의 요청까지 밀린다. 그래서 100ms마다 조금씩 닫는다.
+한 번에 하나는 닫으므로 production 기본값에서 열린 SSE가 150개보다 적으면 15초보다 일찍 끝난다. 아직 닫지 않은 SSE에는 변경 신호가 계속 간다.
+나누는 시간은 `BFF_SHUTDOWN_TIMEOUT_MS` 안에 들어 있어 아래 예산을 늘리지 않는다. 그보다 길게 주면 BFF가 기동하지 않고, `BFF_SHUTDOWN_TIMEOUT_MS`를
+15초보다 짧게 주면 나누는 시간의 기본값도 그만큼 짧아진다. 0이면 한꺼번에 닫는다. drain과 나누는 시간의 합(지금 20초)은 ALB가 내려가는 Pod를
+기다리는 시간(`deregistration_delay`, 지금 30초)보다 짧게 둔다. Pod가 SIGKILL로 갑자기 죽으면 나누지 못한다.
 
 CI(`scripts/ci/check-bff-shutdown-budget.ts`)는 production overlay를 렌더한 결과에서 drain + 요청 대기가 grace보다 작은지 확인한다.
 probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `livenessProbe`·`startupProbe`에 `terminationGracePeriodSeconds`를 두면 그 값도 같은 관계로 검사한다.
@@ -503,7 +509,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 
 BFF의 숫자 설정은 모두 정수다. 서버와 세션 폐기 도구는 자기가 읽는 숫자 설정이 정수가 아니거나 최솟값보다 작으면 설정 이름과 최솟값을 알리고 기동하지 않는다.
 설정마다 상한도 있다. 넘으면 이름, 상한, 까닭을 알리고 기동하지 않는다(T323). 상한은 값이 닿는 곳(타이머, PostgreSQL, 쿠키, 포트, Bun)이 받는 가장 큰 값이고,
-그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초만 보안 규칙이다.
+그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초는 보안 규칙이고, `BFF_SHUTDOWN_SSE_SPREAD_MS`의 상한은 `BFF_SHUTDOWN_TIMEOUT_MS`의 값이다(T347).
 오류에 받은 값은 싣지 않는다. 마이그레이션 Job은 숫자 설정을 읽지 않아 그대로 끝나고, 그 뒤 새 Pod가 뜨지 않는다(T275).
 
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은

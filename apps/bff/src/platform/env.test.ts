@@ -89,6 +89,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     'BFF_REFRESH_REUSE_GRACE_MS',
     'BFF_SHUTDOWN_DRAIN_DELAY_MS',
     'BFF_SHUTDOWN_TIMEOUT_MS',
+    'BFF_SHUTDOWN_SSE_SPREAD_MS',
   ];
   const AT_LEAST_ONE = [
     'BFF_ACCESS_TTL_MS',
@@ -143,6 +144,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     BFF_BODY_LIMIT_BYTES: { max: 134_217_728, because: '요청 본문' },
     BFF_IDLE_TIMEOUT_SECONDS: { max: 255, because: 'Bun 제약' },
     BFF_SESSION_CUTOFF_CACHE_TTL_MS: { max: 30_000, because: '옛 토큰' },
+    BFF_SHUTDOWN_SSE_SPREAD_MS: { max: 20_000, because: 'BFF_SHUTDOWN_TIMEOUT_MS' },
     BFF_ACCESS_TTL_MS: COOKIE,
     BFF_REFRESH_ABSOLUTE_TTL_MS: COOKIE,
     BFF_PG_STATEMENT_TIMEOUT_MS: TIMER,
