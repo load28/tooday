@@ -1,0 +1,105 @@
+diff --git a/apps/web/src/features/tasks/new-task-screen.tsx b/apps/web/src/features/tasks/new-task-screen.tsx
+index 6f98eb7..003547a 100644
+--- a/apps/web/src/features/tasks/new-task-screen.tsx
++++ b/apps/web/src/features/tasks/new-task-screen.tsx
+@@ -16,6 +16,7 @@ import * as v from 'valibot';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { styles } from '@/features/tasks/new-task-screen.styles';
+ import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
++import { useStayedHere } from '@/features/tasks/stayed-here';
+ import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
+ import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+ import { FormSubmitError } from '@/shared/form-submit-error';
+@@ -55,6 +56,7 @@ type NewTaskScreenProps = {
+ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps) {
+   const navigate = useNavigate();
+   const router = useRouter();
++  const stayedHere = useStayedHere();
+   const taskQueries = useTaskServerQueries();
+   const createTask = useTaskAction('createTask');
+   const submitOnce = useSubmitOnce(APP_ERROR_CODES.TASK_NOT_FOUND);
+@@ -88,13 +90,14 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
+       onSubmitAsync: async ({ value }) => {
+         try {
+           await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
+-          await navigate({ to: '/today' });
++          if (await stayedHere()) await navigate({ to: '/today' });
+         } catch (error) {
+           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
+           return formError(t.common.error.unexpected);
+         }
+       },
+     },
++    onSubmit: ({ formApi }) => formApi.reset(),
+   });
+ 
+   const projectId = useSelector(form.store, (state) => state.values.projectId) ?? null;
+diff --git a/apps/web/src/features/tasks/stayed-here.ts b/apps/web/src/features/tasks/stayed-here.ts
+new file mode 100644
+index 0000000..18a0920
+--- /dev/null
++++ b/apps/web/src/features/tasks/stayed-here.ts
+@@ -0,0 +1,29 @@
++import { useRouter } from '@tanstack/react-router';
++import { useLayoutEffect, useRef } from 'react';
++
++type Router = ReturnType<typeof useRouter>;
++
++function finishMoving(router: Router): Promise<void> {
++  if (!router.state.isLoading) return Promise.resolve();
++  return new Promise((resolve) => {
++    const unsubscribe = router.subscribe('onResolved', () => {
++      unsubscribe();
++      resolve();
++    });
++  });
++}
++
++export function useStayedHere(): () => Promise<boolean> {
++  const router = useRouter();
++  const isShown = useRef(false);
++  useLayoutEffect(() => {
++    isShown.current = true;
++    return () => {
++      isShown.current = false;
++    };
++  }, []);
++  return async () => {
++    await finishMoving(router);
++    return isShown.current;
++  };
++}
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index cd4b592..0ecd2d9 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { STATUS_CHIP_TONE, STATUS_DOT_TONE, STATUS_ORDER } from '@/entities/task/status';
+ import { useTaskDetailSheetStore } from '@/features/tasks/detail-sheet-store';
++import { useStayedHere } from '@/features/tasks/stayed-here';
+ import { styles } from '@/features/tasks/task-detail-screen.styles';
+ import {
+   MetaList,
+@@ -29,9 +30,8 @@ type TaskDetailScreenProps = {
+ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+   const taskQueries = useTaskServerQueries();
+   const navigate = useNavigate();
+-  const router = useRouter();
++  const stayedHere = useStayedHere();
+   const t = useT();
+-  const [ownPathname] = useState(() => router.state.location.pathname);
+   const deleteTask = useTaskAction('deleteTask');
+   const [deleting, setDeleting] = useState<Task>();
+   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
+@@ -45,8 +45,8 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+       </Screen>
+     );
+   const onDelete = () => {
+-    const goToTodayUnlessLeft = () => {
+-      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
++    const goToTodayUnlessLeft = async () => {
++      if (await stayedHere()) await navigate({ to: '/today', replace: true });
+     };
+     setDeleting(task);
+     deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
