@@ -38,7 +38,10 @@ function writeAfterEveryRead(pool: PostgresPool, write: () => Promise<unknown>):
 
     function query<R>(sql: string, parameters: ReadonlyArray<unknown>): Promise<PostgresQueryResult<R>>;
     function query<R>(cursor: PostgresCursor<R>): PostgresCursor<R>;
-    function query<R>(target: string | PostgresCursor<R>, parameters: ReadonlyArray<unknown> = []) {
+    function query<R>(
+      target: string | PostgresCursor<R>,
+      parameters: ReadonlyArray<unknown> = [],
+    ): Promise<PostgresQueryResult<R>> | PostgresCursor<R> {
       if (typeof target !== 'string') throw new Error('writeAfterEveryRead does not take cursors');
       const answer = turn.then(() => send<R>(target, parameters));
       turn = answer.catch(() => undefined);
