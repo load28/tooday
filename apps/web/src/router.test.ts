@@ -1,9 +1,11 @@
 import { inspect } from 'node:util';
 import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { importOrReload } from '@/app/import-or-reload';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
+vi.mock('@/app/import-or-reload', { spy: true });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -201,5 +203,17 @@ it('서버가 그린 화면을 이어받은 브라우저도 업무 요청에 그
 
   expect(accounts).toEqual([user.id]);
   await context.taskCacheSession.clear();
+  await context.auth.dispose();
+});
+
+it('서버가 그린 화면을 이어받다 앱 화면의 코드를 끝내 못 받으면, 던지지 않고 업무 데이터를 복원하지 않는다 (T354)', async () => {
+  vi.mocked(importOrReload).mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'));
+  const { hydrate, context } = getRouter().options;
+  const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
+  const taskData = { userId: user.id, cursor: 1, tasks: [], projects: [], scopes: [] };
+  await hydrate?.({ taskData, auth: { rows: [{ id: 'current', user }], updatedAt: Date.now() } });
+
+  expect(context.auth.hasUser()).toBe(true);
+  expect(context.taskCacheSession.userId).toBeUndefined();
   await context.auth.dispose();
 });

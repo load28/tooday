@@ -146,9 +146,12 @@ TanStack DB와 그것을 쓰는 캐시는 로그인한 화면만 쓴다. 그래�
 | --- | --- | --- |
 | 로그인·가입 화면이 그려진 뒤(`_public`) | `prefetchSignedInCode` | 버린다. 쓰던 글이 있으므로 문서를 새로 열지 않는다 |
 | `/`에서 사용자를 확인하는 동안 | `prefetchSignedInCode` | 버린다 |
-| 앱 화면을 열 때(`_app`의 `beforeLoad`), SSR의 업무 데이터를 복원할 때(`hydrate`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다. 새로 연 뒤에도 같은 파일을 못 받으면 오류다(`app/import-or-reload.ts`) |
+| 앱 화면을 열 때(`_app`의 `beforeLoad`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다(`app/import-or-reload.ts`). 새로 연 뒤에도 같은 파일을 못 받으면 오류를 던져 오류 화면이 뜬다 |
+| SSR의 업무 데이터를 복원할 때(`hydrate`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다. 새로 연 뒤에도 못 받으면 던지지 않고, 업무 데이터를 복원하지 않은 채 라우터에 넘긴다 |
 
 - 새로 여는 것은 라우터가 화면의 묶음을 못 받았을 때 하는 처리(`lazyRouteComponent`)와 같다. 라우터는 `beforeLoad`와 `hydrate`의 import에는 그 처리를 하지 않는다.
+- `hydrate`가 던지면 React가 문서 전체를 비운다. 오류 화면을 그릴 라우터가 아직 없기 때문이다. 그래서 `hydrate`는 복원할 수 있을 때만 복원한다.
+  실패는 감춰지지 않는다. 로그인한 화면의 틀이 같은 모듈에 있어, 라우터가 이어서 같은 파일을 받다 실패하고 오류 화면을 띄운다.
 - 첫 묶음에 드는 파일(`router.tsx`, 라우트의 `beforeLoad`·`loader`, 로그인·가입 화면, `entities/auth/server-cache.ts`, `entities/task/cache-session.ts`)은
   DB를 쓰는 모듈에서 타입만 가져온다. 값을 가져오면 `scripts/signed-in-screens.test.ts`가 로그인 화면의 문서에서 찾아 실패한다.
 - `_app`은 코드를 기다린 뒤 이동이 취소됐는지 본다. 기다리는 사이 나간 사용자의 업무 캐시를 만들지 않기 위해서다.

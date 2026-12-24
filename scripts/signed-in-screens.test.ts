@@ -298,6 +298,15 @@ describe.each([
       expect(await openAndRead('/today', '인사이트')).toMatchObject({ errors: [] });
     }, 60_000);
 
+    test('업무 데이터의 코드를 끝내 받지 못하면 빈 화면이 아니라 오류 화면이 뜨고, 받을 수 있게 된 뒤 새로 열면 회복한다 (T354)', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/today', '인사이트');
+      await page.whileBlocked(await databaseFilesIn('/today'), async () => {
+        await openAndRead('/today', 'Something went wrong');
+      });
+      expect(await openAndRead('/today', '인사이트')).toMatchObject({ errors: [] });
+    }, 60_000);
+
     async function goBackToLogin() {
       await page.back();
       return readWhen('로그인 화면이 열린다', ({ path, text }) => path === '/login' && text.includes('가입하기'));

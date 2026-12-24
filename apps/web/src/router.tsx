@@ -117,8 +117,11 @@ export function getRouter() {
       const parsed = parseOutput('hydration', hydrationSchema, state);
       auth.hydrate(parsed.auth);
       if (!parsed.taskData) return;
-      await loadSignedInCode();
-      taskCacheSession.hydrate(parsed.taskData);
+      const canRestore = await loadSignedInCode().then(
+        () => true,
+        () => false,
+      );
+      if (canRestore) taskCacheSession.hydrate(parsed.taskData);
     },
     scrollRestoration: true,
     defaultPreload: 'intent',
