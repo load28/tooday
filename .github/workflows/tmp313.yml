@@ -18,6 +18,46 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp313/run.sh check
+  jnew_errs_test_ts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp313/run.sh new errs.test.ts
+  jmain_errs_test_ts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp313/run.sh main errs.test.ts
+  jnew_cost_test_ts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp313/run.sh new cost.test.ts
+  jmain_cost_test_ts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp313/run.sh main cost.test.ts
   jnew_pairs_test_ts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -28,7 +68,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp313/run.sh new pairs.test.ts
-  jmain_pairs_test_ts:
+  jnew_ties_test_ts:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,8 +77,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh main pairs.test.ts
-  jnew_screens_test_tsx:
+      - run: bash tmp313/run.sh new ties.test.ts
+  jfz_new_60_910000:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,8 +87,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh new screens.test.tsx
-  jmain_screens_test_tsx:
+      - run: bash tmp313/run.sh fz new 60 910000
+  jfz_new_60_920000:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -57,8 +97,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh main screens.test.tsx
-  jnew_exh_test_ts:
+      - run: bash tmp313/run.sh fz new 60 920000
+  jfz_main_60_910000:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -67,8 +107,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh new exh.test.ts
-  jnew_two_test_ts:
+      - run: bash tmp313/run.sh fz main 60 910000
+  jmut_0_4:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -77,8 +117,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh new two.test.ts
-  jmut_0_2:
+      - run: bash tmp313/run.sh mut 0/4
+  jmut_1_4:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -87,8 +127,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh mut 0/2
-  jmut_1_2:
+      - run: bash tmp313/run.sh mut 1/4
+  jmut_2_4:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -97,4 +137,14 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp313/run.sh mut 1/2
+      - run: bash tmp313/run.sh mut 2/4
+  jmut_3_4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp313/run.sh mut 3/4

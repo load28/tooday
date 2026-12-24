@@ -101,47 +101,56 @@ describe('createSyncedRows', () => {
     expect(begin.mock.calls).toEqual([[{ snapshot: true }], [{ snapshot: true }]]);
   });
 
-  it('저장이 붙잡은 커밋은 지금 있는 모든 행의 스냅샷으로 이어 바로 보이고, 저장의 답은 저장이 끝난 뒤에도 붙잡혀 있을 때만 그렇게 한다 (T313)', async () => {
-    const rows = createSyncedRows<Row>();
-    const { sink, commits } = recordingSink();
-    const { begin, commit } = sink;
-    const kinds: ('바뀐 행' | '스냅샷')[] = [];
-    let saving = true;
-    sink.begin = (options) => {
-      kinds.push(options?.snapshot ? '스냅샷' : '바뀐 행');
-      begin(options);
-    };
-    sink.commit = () => {
-      commit();
-      return saving && kinds.at(-1) !== '스냅샷' ? new Promise<void>(() => {}) : true;
-    };
-    rows.attach(sink, [at(1, 'a'), at(1, 'b'), at(1, 'c')]);
+  describe('도는 저장이 커밋을 붙잡으면 (T313)', () => {
+    function attachedWhileSaving(seed: Stamped<Row>[]) {
+      const rows = createSyncedRows<Row>();
+      const { sink, commits } = recordingSink();
+      const { begin, commit } = sink;
+      const state = { saving: true };
+      const kinds: ('바뀐 행' | '스냅샷')[] = [];
+      sink.begin = (options) => {
+        kinds.push(options?.snapshot ? '스냅샷' : '바뀐 행');
+        begin(options);
+      };
+      sink.commit = () => {
+        commit();
+        return state.saving && kinds.at(-1) === '바뀐 행' ? new Promise<void>(() => {}) : true;
+      };
+      rows.attach(sink, seed);
+      const since = commits.length;
+      return { rows, state, committed: () => commits.slice(since).map((writes, i) => [kinds[since + i], ...writes]) };
+    }
 
-    await rows.apply([at(2, 'a'), at(2, 'd')]);
-    await rows.remove([{ id: 'b', stamp: 2 }]);
-    await rows.forget([{ id: 'c', stamp: 1 }]);
-    rows.applyWithSave([at(1, 'a'), at(3, 'd')]);
-    await rows.showHeld();
-    saving = false;
-    rows.applyWithSave([at(3, 'a')]);
-    await rows.showHeld();
-    await rows.apply([at(4, 'a')]);
+    it('넣고 빼고 잊은 것을 지금 있는 모든 행의 스냅샷으로 이어 바로 보인다', async () => {
+      const { rows, committed } = attachedWhileSaving([at(1, 'a'), at(1, 'b'), at(1, 'c')]);
+      await rows.apply([at(2, 'a'), at(2, 'd')]);
+      await rows.remove([{ id: 'b', stamp: 2 }]);
+      await rows.forget([{ id: 'c', stamp: 1 }]);
+      expect(committed()).toEqual([
+        ['바뀐 행', 'update a=v2', 'insert d=v2'],
+        ['스냅샷', 'insert a=v2', 'insert b=v1', 'insert c=v1', 'insert d=v2'],
+        ['바뀐 행', 'delete b'],
+        ['스냅샷', 'insert a=v2', 'insert c=v1', 'insert d=v2'],
+        ['바뀐 행', 'delete c'],
+        ['스냅샷', 'insert a=v2', 'insert d=v2'],
+      ]);
+    });
 
-    expect(commits.map((writes, i) => [kinds[i], ...writes])).toEqual([
-      ['스냅샷', 'insert a=v1', 'insert b=v1', 'insert c=v1'],
-      ['바뀐 행', 'update a=v2', 'insert d=v2'],
-      ['스냅샷', 'insert a=v2', 'insert b=v1', 'insert c=v1', 'insert d=v2'],
-      ['바뀐 행', 'delete b'],
-      ['스냅샷', 'insert a=v2', 'insert c=v1', 'insert d=v2'],
-      ['바뀐 행', 'delete c'],
-      ['스냅샷', 'insert a=v2', 'insert d=v2'],
-      ['바뀐 행', 'update d=v3'],
-      ['바뀐 행'],
-      ['스냅샷', 'insert a=v2', 'insert d=v3'],
-      ['바뀐 행', 'update a=v3'],
-      ['바뀐 행'],
-      ['바뀐 행', 'update a=v4'],
-    ]);
+    it('저장의 답은 바뀐 행만 넣고, 저장이 끝난 뒤에도 붙잡혀 있을 때만 스냅샷으로 보인다', async () => {
+      const { rows, state, committed } = attachedWhileSaving([at(1, 'a'), at(1, 'b')]);
+      rows.applyWithSave([at(2, 'a'), at(0, 'b')]);
+      await rows.showHeld();
+      state.saving = false;
+      rows.applyWithSave([at(3, 'a')]);
+      await rows.showHeld();
+      expect(committed()).toEqual([
+        ['바뀐 행', 'update a=v2'],
+        ['바뀐 행'],
+        ['스냅샷', 'insert a=v2', 'insert b=v1'],
+        ['바뀐 행', 'update a=v3'],
+        ['바뀐 행'],
+      ]);
+    });
   });
 
   it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {

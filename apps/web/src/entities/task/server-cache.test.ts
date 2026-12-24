@@ -2424,16 +2424,42 @@ describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)',
       expect(seen.every((rows) => rows.some((row) => row.startsWith(`${task.id} `)))).toBe(true);
     }
   });
-});
 
-it('멈춘 저장이 없으면 저장의 답은 바뀐 행만 넣는다 (T313)', async () => {
-  const data = make(server().transport);
-  await data.preload(week);
-  const replacedAll = vi.fn();
-  data.tasks.on('truncate', replacedAll);
-  await data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
-  expect(data.tasks.get(task.id)).toMatchObject({ status: 'done', version: 2 });
-  expect(replacedAll).not.toHaveBeenCalled();
+  it.each(['성공', '실패'])('여는 중인 화면은 그사이 다른 변경이 보여도 자기 답을 기다린다 (%s)', async (end) => {
+    const { data, remote, answer, saving } = await whileSaving();
+    const snapshot = deferred<TaskRangeResponse>();
+    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(snapshot.promise);
+    const settled = vi.fn();
+    const opening = data.preload({ kind: 'task', id: away.id }).then(
+      () => '열림',
+      () => '오류',
+    );
+    void opening.then(settled);
+    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+    await data.commands.createTask({ ...task, id: 'new', title: '새 업무' });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(shown(data)).toContain('new 새 업무 todo');
+    expect(settled).not.toHaveBeenCalled();
+
+    if (end === '성공') snapshot.resolve({ tasks: [away], projects: [project], cursor: 1 });
+    else snapshot.reject(new Error('503'));
+    expect(await opening).toBe(end === '성공' ? '열림' : '오류');
+    expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+    await data.preload({ kind: 'task', id: away.id });
+    expect(data.taskView({ kind: 'task', id: away.id }).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
+    answer.resolve({ task: { ...task, status: 'done', version: 2 } });
+    expect(await saving).toBe('저장됨');
+  });
+
+  it('다른 저장이 없으면 저장의 답은 바뀐 행만 넣는다', async () => {
+    const data = make(server().transport);
+    await data.preload(week);
+    const replacedAll = vi.fn();
+    data.tasks.on('truncate', replacedAll);
+    await data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
+    expect(data.tasks.get(task.id)).toMatchObject({ status: 'done', version: 2 });
+    expect(replacedAll).not.toHaveBeenCalled();
+  });
 });
 
 describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
