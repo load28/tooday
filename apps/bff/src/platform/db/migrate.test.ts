@@ -7,7 +7,7 @@ import { MIGRATION_LOCK_NAME, MIGRATION_LOCK_WAIT, type MigrationLockWait, migra
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
 import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { pgTestUrl } from '#bff/platform/db/testing';
+import { pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
 import { silentLogger } from '#bff/platform/testing';
 
 const TIMEOUTS = { statementTimeoutMs: 10_000, idleInTransactionTimeoutMs: 10_000, connectTimeoutMs: 5_000 };
@@ -242,6 +242,7 @@ const CONCURRENT_INDEXES = [
     table: 'tasks',
     index: 'tasks_user_id_position',
     columns: 'user_id, position',
+    unique: false,
     definition: 'CREATE INDEX tasks_user_id_position ON public.tasks USING btree (user_id, "position")',
     insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
       await sql`
@@ -259,6 +260,7 @@ const CONCURRENT_INDEXES = [
     table: 'audit_events',
     index: 'audit_events_occurred_at',
     columns: 'occurred_at',
+    unique: false,
     definition: 'CREATE INDEX audit_events_occurred_at ON public.audit_events USING btree (occurred_at)',
     insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
       await sql`
@@ -267,9 +269,27 @@ const CONCURRENT_INDEXES = [
       `.execute(db);
     },
   },
+  {
+    migration: '0017_projects_user_id_id',
+    previous: '0016_user_signup_key',
+    table: 'projects',
+    index: 'projects_user_id_id',
+    columns: 'user_id',
+    unique: true,
+    definition: 'CREATE UNIQUE INDEX projects_user_id_id ON public.projects USING btree (user_id, id)',
+    insertDuplicates: async (db: Kysely<DatabaseSchema>) => {
+      await sql`
+        insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
+      `.execute(db);
+      await sql`
+        insert into projects (id, user_id, name, color, position)
+        select gen_random_uuid(), id, 'p', 'blue', 'a0' from users cross join generate_series(1, 2)
+      `.execute(db);
+    },
+  },
 ];
 
-for (const { migration, previous, table, index, columns, definition, insertDuplicates } of CONCURRENT_INDEXES) {
+for (const { migration, previous, table, index, columns, unique, definition, insertDuplicates } of CONCURRENT_INDEXES) {
   describe(migration, () => {
     it('CONCURRENTLY 실패로 남은 INVALID 인덱스가 있어도 지우고 다시 만들어 유효한 인덱스로 끝난다', async () => {
       const db = await migrationDatabase();
@@ -283,7 +303,7 @@ for (const { migration, previous, table, index, columns, definition, insertDupli
         const { applied } = await migrateToLatest(db, { provider: await migrationsThrough(migration) });
 
         expect(applied).toEqual([migration]);
-        expect(await indexState(db, index)).toEqual([{ indisvalid: true, indisunique: false, definition }]);
+        expect(await indexState(db, index)).toEqual([{ indisvalid: true, indisunique: unique, definition }]);
       } finally {
         await db.destroy();
       }
@@ -324,6 +344,69 @@ for (const { migration, previous, table, index, columns, definition, insertDupli
     });
   });
 }
+
+describe('0018_tasks_own_project', () => {
+  const [mine, others] = ['00000000-0000-7000-8000-00000000000a', '00000000-0000-7000-8000-00000000000b'];
+  const [myProject, othersProject] = ['00000000-0000-7000-8000-0000000000a1', '00000000-0000-7000-8000-0000000000b1'];
+
+  async function withMismatchedTask(db: Kysely<DatabaseSchema>): Promise<void> {
+    await sql`
+      insert into users (id, email, name, password_hash)
+      values (${mine}, 'a@example.com', 'a', 'x'), (${others}, 'b@example.com', 'b', 'x')
+    `.execute(db);
+    await sql`
+      insert into projects (id, user_id, name, color, position)
+      values (${myProject}, ${mine}, 'p', 'blue', 'a0'), (${othersProject}, ${others}, 'p', 'blue', 'a0')
+    `.execute(db);
+    await sql`
+      insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position)
+      values (gen_random_uuid(), ${mine}, ${othersProject}, 't', '2026-01-01', '09:00', 30, 'todo', 'a0')
+    `.execute(db);
+  }
+
+  it('이미 어긋난 업무가 있어도 적용되고, 그 업무는 그대로 두며 새로 어긋나는 쓰기만 거절한다 (T337)', async () => {
+    const db = await migrationDatabase();
+    try {
+      await migrateToLatest(db, { provider: await migrationsThrough('0016_user_signup_key') });
+      await withMismatchedTask(db);
+
+      const { applied } = await migrateToLatest(db, { provider: await migrationsThrough('0018_tasks_own_project') });
+      expect(applied).toEqual(['0017_projects_user_id_id', '0018_tasks_own_project']);
+
+      const update = (values: { status?: 'done'; project_id?: string }) =>
+        db.updateTable('tasks').set(values).returning(['project_id', 'status']).execute();
+      expect(await update({ status: 'done' })).toEqual([{ project_id: othersProject, status: 'done' }]);
+      expect(await update({ project_id: myProject })).toEqual([{ project_id: myProject, status: 'done' }]);
+      await expect(update({ project_id: othersProject })).rejects.toThrow('tasks_user_id_project_id_fkey');
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  it('계정 삭제처럼 projects부터 잠근 트랜잭션과 겹치면, 읽기와 업무 쓰기를 막지 않고 기다린 뒤 교착 없이 적용한다 (T337)', async () => {
+    const url = await scratchDatabaseUrl();
+    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const [db, deletion, observer] = [connect(), connect(), connect()];
+    try {
+      await migrateToLatest(db, { provider: await migrationsThrough('0017_projects_user_id_id') });
+      const provider = await migrationsThrough('0018_tasks_own_project');
+
+      const { run } = await deletion.transaction().execute(async (trx) => {
+        await sql`lock table projects in row exclusive mode`.execute(trx);
+        const run = migrateToLatest(db, { provider });
+        await waitForLockWaiters(observer, 1);
+        await sql`select id from projects for key share`.execute(observer);
+        await sql`update tasks set title = title`.execute(observer);
+        await sql`lock table tasks in row exclusive mode`.execute(trx);
+        return { run };
+      });
+
+      expect(await run).toEqual({ applied: ['0018_tasks_own_project'] });
+    } finally {
+      await Promise.all([db, deletion, observer].map((connection) => connection.destroy()));
+    }
+  });
+});
 
 describe('역할을 만드는 마이그레이션', () => {
   it('역할이 이미 있는 서버의 다른 DB에도 모든 마이그레이션을 적용한다', async () => {
