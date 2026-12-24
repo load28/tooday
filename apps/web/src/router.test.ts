@@ -71,8 +71,7 @@ it.each([
     sent[procedure] = (sent[procedure] ?? 0) + 1;
     return Response.json(failure, { status: first });
   });
-  const { auth, taskCacheSession, loadSignedInCode } = getRouter().options.context;
-  await loadSignedInCode();
+  const { auth, taskCacheSession } = getRouter().options.context;
   const { commands, preload } = taskCacheSession.get('u1');
   await preload(week);
   vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
@@ -127,8 +126,7 @@ describe('첫 답을 잃은 삭제 (T317)', () => {
       if (sent.length === 1) throw new TypeError('Failed to fetch');
       return Response.json({ result: { data: { id: task.id } } });
     });
-    const { auth, taskCacheSession, loadSignedInCode } = getRouter().options.context;
-    await loadSignedInCode();
+    const { auth, taskCacheSession } = getRouter().options.context;
     const data = taskCacheSession.get('u1');
     await data.preload(week);
     vi.useFakeTimers();
@@ -174,9 +172,7 @@ it('서버가 여러 사람의 화면을 함께 그려도 요청은 저마다 �
     return Response.json({ result: { data: { tasks: [], projects: [], cursor: 1 } } });
   });
   const day = (date: string) => ({ kind: 'range', from: date, to: date }) as const;
-  const contexts = [getRouter(), getRouter()].map(({ options }) => options.context);
-  await Promise.all(contexts.map(({ loadSignedInCode }) => loadSignedInCode()));
-  const sessions = contexts.map(({ taskCacheSession }) => taskCacheSession);
+  const sessions = [getRouter(), getRouter()].map(({ options }) => options.context.taskCacheSession);
   const [first, second] = [sessions[0]?.get('u1'), sessions[1]?.get('u2')];
 
   await Promise.all([first?.preload(day('2026-12-21')), second?.preload(day('2026-12-22'))]);

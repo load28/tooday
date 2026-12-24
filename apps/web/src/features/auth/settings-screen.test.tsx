@@ -6,7 +6,6 @@ import { Suspense } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthServerCacheProvider } from '@/entities/auth/context';
 import { type AuthServerCache, type AuthTransport, createAuthServerCache } from '@/entities/auth/server-cache';
-import { createSessionView } from '@/entities/auth/session-view';
 import { SettingsScreen } from '@/features/auth/settings-screen';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
@@ -38,7 +37,6 @@ function renderSettings() {
     signedOut,
   };
   const cache = createAuthServerCache(transport);
-  cache.provideView(createSessionView);
   caches.push(cache);
   render(
     <I18nProvider value={{ locale: 'ko', dictionary: t }}>

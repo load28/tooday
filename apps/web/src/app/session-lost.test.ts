@@ -2,14 +2,12 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { TRPC_ENDPOINT, type User } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { importOrReload } from '@/app/import-or-reload';
 import { reopenPage } from '@/app/reopen-page';
 import type { AuthServerCache } from '@/entities/auth/server-cache';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 vi.mock('@/app/reopen-page', () => ({ reopenPage: vi.fn() }));
-vi.mock('@/app/import-or-reload', { spy: true });
 
 const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
 const OTHER_USER: User = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', email: 'two@example.com', name: '둘' };
@@ -51,7 +49,6 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.mocked(reopenPage).mockClear();
-  vi.mocked(importOrReload).mockClear();
 });
 
 function openBrowser(state: Session['state']) {
@@ -205,41 +202,4 @@ describe.each([
     void router.navigate({ to: '/projects' });
     await answerAndExpectLogin();
   });
-});
-
-it('첫 주소를 열면 사용자를 확인하는 동안 앱 화면의 코드를 받기 시작한다 (T354)', async () => {
-  const { router, paths, arrived } = openBrowser('alive');
-  const { context } = router.options;
-  const askedBefore: string[][] = [];
-  const prefetchSignedInCode = () => void askedBefore.push([...paths]);
-  router.update({
-    ...router.options,
-    context: { ...context, prefetchSignedInCode },
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  });
-  await router.load();
-  expect(askedBefore).toEqual([[]]);
-  expect(arrived()).toBe('/today');
-});
-
-it('화면의 코드를 기다리는 사이 로그인 화면으로 나갔으면 기다림이 취소되고 업무 캐시를 만들지 않는다 (T354)', async () => {
-  const code = Promise.withResolvers<void>();
-  const load = vi.mocked(importOrReload).mockImplementationOnce(async (importCode) => {
-    await code.promise;
-    return importCode();
-  });
-  const { router, open, arrived } = openBrowser('alive');
-  const { auth, taskCacheSession, endSession } = router.options.context;
-  void open('/projects');
-  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
-
-  await endSession();
-  await router.navigate({ to: '/login' });
-  expect(load.mock.lastCall?.[1]?.aborted).toBe(true);
-  code.resolve();
-  await load.mock.results[0]?.value;
-  await auth.sessionView().preload();
-  await new Promise((resolve) => setTimeout(resolve));
-  expect(arrived()).toBe('/login');
-  expect(taskCacheSession.userId).toBeUndefined();
 });

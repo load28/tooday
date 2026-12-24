@@ -1,8 +1,8 @@
 import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
-import { projectSchema, type TaskScope, taskSchema } from '@tooday/shared';
+import { projectSchema, projectSummarySchema, type TaskScope, taskSchema, taskScopeSchema } from '@tooday/shared';
+import * as v from 'valibot';
 import { createTaskAggregates } from '@/entities/task/aggregates';
 import { createTaskCommands } from '@/entities/task/commands';
-import type { TaskHydration } from '@/entities/task/hydration';
 import { openCollection } from '@/entities/task/open-collection';
 import type { TaskTransport } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
@@ -11,6 +11,17 @@ import { createTaskSync } from '@/entities/task/task-sync';
 import { parseOutput } from '@/shared/parse-output';
 
 export const TASK_GC_MS = 5 * 60_000;
+
+/** 서버 렌더의 원본 데이터만 전달한다. 액션·Store·연결은 직렬화하지 않는다. */
+export const taskHydrationSchema = v.object({
+  userId: v.string(),
+  cursor: v.nullable(v.number()),
+  tasks: v.array(taskSchema),
+  projects: v.array(projectSchema),
+  scopes: v.array(taskScopeSchema),
+  summaries: v.optional(v.array(projectSummarySchema)),
+});
+export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
 
 type TaskViewScope = Exclude<TaskScope, { kind: 'projects' }>;
 

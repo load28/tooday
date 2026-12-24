@@ -1,17 +1,20 @@
+import { queryCollectionOptions } from '@tanstack/query-db-collection';
+import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
 import { QueryClient } from '@tanstack/react-query';
-import type {
-  ChangePasswordRequest,
-  CurrentUserResponse,
-  DeleteAccountRequest,
-  LoginRequest,
-  SignupRequest,
-  User,
+import {
+  type ChangePasswordRequest,
+  type CurrentUserResponse,
+  type DeleteAccountRequest,
+  type LoginRequest,
+  type SignupRequest,
+  type User,
+  userSchema,
 } from '@tooday/shared';
 import * as v from 'valibot';
-import { type SessionQuery, type SessionRow, sessionRowSchema } from '@/entities/auth/session-query';
-import type { createSessionView, SessionView } from '@/entities/auth/session-view';
 
+const sessionRowSchema = v.object({ id: v.literal('current'), user: v.nullable(userSchema) });
 export const authHydrationSchema = v.object({ rows: v.array(sessionRowSchema), updatedAt: v.number() });
+type SessionRow = v.InferOutput<typeof sessionRowSchema>;
 type AuthHydration = v.InferOutput<typeof authHydrationSchema>;
 export type SignupInput = SignupRequest & { signupKey: string };
 
@@ -31,21 +34,20 @@ export interface AuthTransport {
 
 const NO_USER_ID = '';
 
-/** router / SSR 요청별 인증 환경. 가드는 인증 Query를, 화면은 그것을 구독하는 DB 뷰를 읽는다. */
+/** router / SSR 요청별 인증 환경. UI와 가드 모두 같은 DB 원본을 사용한다. */
 export function createAuthServerCache(transport: AuthTransport) {
+  const db = new DbClient();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.mount();
   const queryKey = ['auth-session'] as const;
   let abort = new AbortController();
   let generation = 0;
   let userId: string | undefined;
-  let createView: typeof createSessionView | undefined;
-  let view: SessionView | undefined;
-  const options: SessionQuery = {
+  const options = {
     queryKey,
     staleTime: 15 * 60_000,
     gcTime: 30 * 60_000,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<SessionRow[]> => {
       const combined = AbortSignal.any([abort.signal, signal]);
       const { user } = await transport.getCurrentUser(combined);
       combined.throwIfAborted();
@@ -56,10 +58,27 @@ export function createAuthServerCache(transport: AuthTransport) {
       return [{ id: 'current', user }];
     },
   };
+  const session = db.collection(
+    collectionOptions(
+      queryCollectionOptions({
+        ...options,
+        id: 'auth-session',
+        queryClient,
+        schema: sessionRowSchema,
+        getKey: (row) => row.id,
+      }),
+    ),
+  );
   function sessionView() {
-    if (!createView) throw new Error('인증 뷰의 코드를 받은 뒤에 읽습니다.');
-    view ??= createView(queryClient, options);
-    return view.rows();
+    return db.collection(
+      collectionOptions('auth-session-view', () =>
+        liveQueryCollectionOptions({
+          id: 'auth-session-view',
+          query: (q) => q.from({ session }),
+          gcTime: options.gcTime,
+        }),
+      ),
+    );
   }
   async function authenticate(operation: (signal: AbortSignal) => Promise<User>) {
     const expected = ++generation;
@@ -73,6 +92,7 @@ export function createAuthServerCache(transport: AuthTransport) {
     if (expected !== generation) throw new DOMException('인증 세션이 변경되었습니다.', 'AbortError');
     userId = user.id;
     queryClient.setQueryData<SessionRow[]>(queryKey, [{ id: 'current', user }]);
+    await sessionView().preload();
     return user;
   }
   async function clear() {
@@ -92,13 +112,11 @@ export function createAuthServerCache(transport: AuthTransport) {
     transport.signedOut();
   }
   return {
-    provideView(create: typeof createSessionView) {
-      createView = create;
-    },
     sessionView,
     hasUser: () => userId !== undefined,
     async resolveUser() {
       const rows = await queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
+      await sessionView().preload();
       return rows[0]?.user ?? null;
     },
     commands: {
@@ -129,7 +147,7 @@ export function createAuthServerCache(transport: AuthTransport) {
     async dispose() {
       generation++;
       abort.abort();
-      await view?.dispose();
+      await db.cleanup();
       queryClient.clear();
       queryClient.unmount();
     },

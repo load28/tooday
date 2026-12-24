@@ -4,11 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { Project, Task, TaskScope, User } from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAuthServerCache } from '@/entities/auth/server-cache';
-import { createSessionView } from '@/entities/auth/session-view';
 import { createTaskCacheSession } from '@/entities/task/cache-session';
 import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
 import { matchesScope } from '@/entities/task/scope';
-import { createTaskServerCache } from '@/entities/task/server-cache';
 import { routeTree } from '@/routeTree.gen';
 import { getDictionary, resolveLocale } from '@/shared/i18n';
 
@@ -76,7 +74,6 @@ async function openDetail() {
   const server = createServer();
   const unused = () => Promise.reject(new Error('쓰지 않는 요청'));
   const taskCacheSession = createTaskCacheSession(() => server.transport, false);
-  taskCacheSession.provideCache(createTaskServerCache);
   const auth = createAuthServerCache({
     getCurrentUser: async () => ({ user: USER }),
     login: unused,
@@ -89,17 +86,10 @@ async function openDetail() {
     accountChanged: () => {},
     signedOut: () => {},
   });
-  auth.provideView(createSessionView);
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [`/projects/${PROJECT.id}`, `/tasks/${TASK.id}`], initialIndex: 1 }),
-    context: {
-      taskCacheSession,
-      auth,
-      prefetchSignedInCode: () => {},
-      loadSignedInCode: async () => {},
-      endSession: () => auth.clear(),
-    },
+    context: { taskCacheSession, auth, endSession: () => auth.clear() },
   });
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
   render(<RouterProvider router={router} />, { container: document });

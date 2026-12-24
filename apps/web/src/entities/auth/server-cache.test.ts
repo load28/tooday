@@ -1,7 +1,6 @@
 import type { User } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AuthServerCache, type AuthTransport, createAuthServerCache } from '@/entities/auth/server-cache';
-import { createSessionView } from '@/entities/auth/session-view';
 
 const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
 const resources: AuthServerCache[] = [];
@@ -20,7 +19,6 @@ function setup(overrides: Partial<AuthTransport> = {}) {
     ...overrides,
   };
   const data = createAuthServerCache(transport);
-  data.provideView(createSessionView);
   resources.push(data);
   return { data, transport };
 }
@@ -82,7 +80,6 @@ describe('인증 DB와 업무 액션', () => {
     const client = setup();
     client.data.hydrate(server.data.dehydrate());
     expect(await client.data.resolveUser()).toEqual(user);
-    await client.data.sessionView().preload();
     expect([...client.data.sessionView().values()][0]?.user).toEqual(user);
     expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
   });
@@ -96,14 +93,6 @@ describe('인증 DB와 업무 액션', () => {
     expect(await client.data.resolveUser()).toEqual(user);
     expect(await client.data.resolveUser()).toEqual(user);
     expect(client.transport.getCurrentUser).toHaveBeenCalledTimes(1);
-  });
-  it('인증 환경을 버리면 연 뷰도 정리한다', async () => {
-    const { data } = setup({ getCurrentUser: async () => ({ user }) });
-    await data.resolveUser();
-    const view = data.sessionView();
-    await view.preload();
-    await data.dispose();
-    expect(view.status).toBe('cleaned-up');
   });
   it('네트워크 실패를 익명 사용자로 오인하지 않고 호출자에게 전달한다', async () => {
     const { data } = setup({
@@ -268,7 +257,6 @@ describe('이 탭이 아는 계정 (T297)', () => {
     try {
       const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
       await data.commands.login(credentials);
-      await data.sessionView().preload();
       vi.setSystemTime(Date.now() + 16 * 60_000);
       await data.resolveUser();
       await vi.waitFor(() => expect(transport.getCurrentUser).toHaveBeenCalledTimes(1));

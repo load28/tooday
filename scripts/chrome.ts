@@ -142,15 +142,6 @@ async function connectPage(url: string) {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
     back: () => evaluate('{ setTimeout(() => history.back()); }'),
-    async whileBlocked(paths: readonly string[], run: () => Promise<void>) {
-      await send('Network.enable');
-      await send('Network.setBlockedURLs', { urls: paths.map((path) => `*${path}`) });
-      try {
-        await run();
-      } finally {
-        await send('Network.setBlockedURLs', { urls: [] });
-      }
-    },
     deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
     async cookieNames(address: string) {
       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });

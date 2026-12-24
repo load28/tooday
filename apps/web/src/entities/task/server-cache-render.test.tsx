@@ -7,10 +7,9 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider, useTaskAction, useTaskServerQueries } from '@/entities/task/context';
-import type { TaskHydration } from '@/entities/task/hydration';
 import { EMPTY_INSIGHTS } from '@/entities/task/insights.fixture';
 import { createOnlineOnlyTransport, project } from '@/entities/task/offline.fixture';
-import { createTaskServerCache } from '@/entities/task/server-cache';
+import { createTaskServerCache, type TaskHydration } from '@/entities/task/server-cache';
 import { TodayDateNavigationStoreProvider, useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
 
 const initial: TaskHydration = {
@@ -155,7 +154,6 @@ describe('페이지 상태와 초기 렌더링', () => {
 
 it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', async () => {
   const { createAuthServerCache } = await import('@/entities/auth/server-cache');
-  const { createSessionView } = await import('@/entities/auth/session-view');
   const { createProjectSummaries } = await import('@/entities/task/summaries');
   const { DbClient } = await import('@tanstack/react-db');
   const user = { id: 'u1', name: '하나', email: 'one@example.test' };
@@ -172,10 +170,8 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
     accountChanged: () => {},
     signedOut: () => {},
   });
-  auth.provideView(createSessionView);
   auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
   await auth.resolveUser();
-  await auth.sessionView().preload();
   const db = new DbClient();
   const abort = new AbortController();
   const summaries = createProjectSummaries(
