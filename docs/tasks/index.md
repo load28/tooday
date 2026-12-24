@@ -377,4 +377,5 @@
 | T354 | [로그인 화면에서 업무 데이터의 코드를 뺀다](T354-signed-in-code-out-of-login.md) | 중간 | ✅ 완료 |
 | T355 | [부품이 설정을 이름 그대로 받는다](T355-pass-settings-by-their-names.md) | 중간 | ✅ 완료 |
 | T356 | [업무 저장소의 테스트를 부르는 기능에 따라 나눈다](T356-split-task-store-tests.md) | 중간 | ✅ 완료 |
+| T359 | [문서와 그 문서의 파일을 같은 웹 Pod에서 받게 한다](T359-sticky-web-pods-during-rollout.md) | 중간 | ✅ 완료 |
 | T360 | [인증의 SQL 저장소를 저장소마다 파일 하나로 나눈다](T360-split-auth-sql-stores.md) | 중간 | 🔄 진행중 |

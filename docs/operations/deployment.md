@@ -505,6 +505,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | ALB `routing.http.desync_mitigation_mode=strictest` | RFC 7230을 지키지 않는 요청(AWS 분류 Acceptable·Ambiguous·Severe)은 ALB가 막고 Pod에 넘기지 않는다. 기본 `defensive`는 Acceptable·Ambiguous를 Pod까지 넘긴다(T196) |
 | ALB `routing.http.drop_invalid_header_fields.enabled=true` | 유효하지 않은 헤더 필드는 ALB가 지운 뒤 요청을 넘긴다. 기본 `false`는 그대로 넘긴다 |
 | ALB `access_logs.s3.enabled=true`, `access_logs.s3.bucket=<ALB_ACCESS_LOG_BUCKET>` | 액세스 로그는 기본 꺼짐이다. 막힌 요청의 분류 이유(`classification_reason`)는 액세스 로그에만 남는다(T199). 버킷은 Terraform `alb-access-logs.tf`가 만든다 |
+| 웹 대상 그룹 `stickiness.enabled=true`, `lb_cookie`, 60초 | 문서와 그 문서가 가리키는 파일을 되도록 같은 Pod에서 받게 한다(T359, 아래 "롤링 배포 중의 웹 파일") |
 | 네임스페이스 `pod-readiness-gate-inject` | 새 Pod가 ALB에서 healthy가 된 뒤 롤링을 진행한다 |
 
 BFF의 숫자 설정은 모두 정수다. 서버와 세션 폐기 도구는 자기가 읽는 숫자 설정이 정수가 아니거나 최솟값보다 작으면 설정 이름과 최솟값을 알리고 기동하지 않는다.
@@ -584,6 +585,52 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
 - **CI 고정**: 버킷 정책 네 문장(전체), 수명 규칙(버킷 전체 92일 만료, 다른 동작 없음), 보관 일수 검증(91·92.5 거부)을
   `deploy/terraform/tests/alb_access_logs.tftest.hcl`이 `terraform test`로 고정한다. 실제 aws provider를 가짜 키로 쓰고 target·override로
   AWS를 부르지 않는다. provider가 만든 JSON을 비교할 뿐, AWS가 정책을 어떻게 평가하는지는 보지 않는다(T208).
+
+### 롤링 배포 중의 웹 파일 (T359)
+
+웹의 스크립트와 스타일은 이름에 내용의 해시가 들어가고, Pod는 자기 빌드의 파일만 가진다. 롤링 배포 중에는 옛 Pod와 새 Pod가 함께 요청을 받으므로,
+문서를 준 Pod가 아닌 Pod에 파일을 물으면 404가 날 수 있다. 진입 스크립트가 404면 화면이 보여도 입력을 받지 않는다.
+이것을 줄이려고 웹의 대상 그룹에만 ALB의 [고정 세션](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/sticky-sessions.html)을 켠다.
+
+- 쿠키가 없는 첫 요청은 아무 Pod로나 가고, ALB가 그 답에 쿠키 `AWSALB`와 `AWSALBCORS`를 싣는다. 이어지는 파일 요청은 그 쿠키로 같은 Pod에 간다. 앱은 이 쿠키를 읽지 않는다.
+- 60초는 마지막 요청부터 센다. 문서와 파일을 받는 동안만 붙어 있으면 되고, 길면 HPA가 늘린 Pod로 옮겨 가는 것이 늦다.
+- BFF에는 켜지 않는다. 어느 Pod에 물어도 답이 같다.
+
+**막지 못하는 때**
+
+- 문서를 준 Pod가 파일을 다 주기 전에 대상에서 빠지면 ALB는 다른 Pod로 보낸다. 옛 Pod가 하나 빠질 때마다 그 직전에 문서를 받은 사람이 해당한다. 화면을 새로 열어야 한다.
+- 쿠키를 막은 브라우저, 그리고 마지막 요청에서 60초가 지난 탭은 전처럼 아무 Pod로나 간다. 로그인한 화면의 코드를 못 받으면 앱이 문서를 한 번 새로 연다
+  ([web-cache-policy.md](../conventions/web-cache-policy.md)의 "로그인한 화면의 코드").
+
+**대가**: 한 Pod의 SSR만 고장 나면 새로 고쳐도 60초 안에는 같은 Pod로 가고, 그때마다 60초를 다시 센다. 웹의 헬스체크는 정적 파일 `/robots.txt`라 그 Pod가 대상에 남기 때문이다.
+전에는 새로 고치면 다른 Pod로 갈 수 있었다.
+
+**첫 배포 뒤 확인**: 실제 ALB에서는 아직 재지 않았다.
+
+- `curl -sI https://<WEB_HOST>/login`의 답에 `AWSALB` 쿠키가 있고, `curl -sI https://<API_HOST>/health`의 답에는 없는지 본다.
+- 쿠키를 실은 요청이 한 Pod로만 가는지 본다. 웹 Pod가 둘 이상일 때 한 곳에서 쿠키를 이어 보낸다.
+
+  ```sh
+  for i in $(seq 20); do curl -s -o /dev/null -A sticky-check -c /tmp/alb-cookies -b /tmp/alb-cookies https://<WEB_HOST>/login; done
+  ```
+
+  액세스 로그에는 쿠키가 남지 않으므로 User-Agent가 `sticky-check`인 줄을 찾아 `target:port`가 하나인지 본다("ALB 액세스 로그" 절). `-c`와 `-b`를 빼고
+  User-Agent를 바꿔 한 번 더 보내면 여럿이 나와야 한다. 여기서도 하나면 이 확인으로는 알 수 없다.
+
+**가용 영역**: AWS는 고정 세션의 [요구 사항](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-target-group-attributes.html)으로 가용 영역마다 정상 대상 하나를 든다. 우리는 영역이 셋이고 노드와 웹 Pod가
+기본으로 최소 둘씩이라, 웹이 없는 영역이 있을 수 있다. 그래도 동작할 것으로 본다. 같은 문서가 고정 세션을 켜지 못한다고 적은 것은 교차 영역 분산을 껐을 때뿐이고,
+켜져 있으면 웹이 없는 영역의 ALB 노드도 다른 영역의 Pod로 보낸다. ALB의 교차 영역 분산은 늘 켜져 있고 대상 그룹에서만 끌 수 있는데, 우리는 끄지 않는다.
+**대상 그룹에 `load_balancing.cross_zone.enabled=false`를 적지 않는다.** 이것은 문서에서 이끌어 낸 판단이라, 첫 배포 뒤 위의 방법으로 확인한다.
+
+**끄기**: 주석을 지우거나 이 변경을 되돌리는 것으로는 꺼지지 않는다. 컨트롤러는 적힌 속성만 바꾸고 나머지는 대상 그룹에 있던 값으로 둔다.
+`web` Service의 주석을 `deregistration_delay.timeout_seconds=30,stickiness.enabled=false`로 바꿔 배포하고, 켜져 있기를 요구하는 CI 검사도 같은 PR에서 고친다.
+켜고 끄는 것은 돌고 있는 대상 그룹의 속성만 바꾼다. 대상 그룹을 새로 만들지 않는다(컨트롤러 3.8.0 소스로 확인).
+
+CI(`scripts/ci/check-web-stickiness.ts`)는 렌더한 production overlay에서 Ingress가 가리키는 서비스마다 실제로 걸릴 값을 본다. 컨트롤러는 Service의 주석이 있으면
+Ingress의 같은 주석을 합치지 않고 통째로 대신하므로, 검사도 그렇게 고른 값을 읽는다. 아래 중 하나라도 어긋나면 실패한다.
+
+- `web`은 켜져 있고 `lb_cookie`, 60초이며 `target-type`이 `ip`다. 다른 서비스는 꺼져 있다.
+- Ingress의 `target-group-attributes`에 적은 속성(지금은 `deregistration_delay`)이 모든 서비스에 같은 값으로 걸린다. Ingress에 속성을 더하면 `web`의 주석에도 더한다.
 
 ## Pod가 나갈 수 있는 곳 (T291)
 
