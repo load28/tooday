@@ -356,6 +356,25 @@ for (const { name, make } of IMPLEMENTATIONS) {
       }
     });
 
+    it('isSessionLive: 시계가 뒤로 맞춰져 마지막 토큰이 앞 토큰보다 먼저 만료돼도 마지막 토큰을 따른다 (T319)', async () => {
+      const { users, refreshTokens } = await make(LONG);
+      const user = await users.create(INPUT);
+      const start = Date.now();
+      const at = (ms: number) => setSystemTime(new Date(start + ms));
+      try {
+        at(0);
+        const issued = await refreshTokens.issue(user.id);
+        at(-30_000);
+        await refreshTokens.rotate(issued.token);
+        at(LONG.idleTtlMs - 30_000 - 1);
+        expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(true);
+        at(LONG.idleTtlMs - 30_000);
+        expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
+      } finally {
+        setSystemTime();
+      }
+    });
+
     it('발급한 토큰은 발급 시각부터 idle·absolute 만료를 센다', async () => {
       const { users, refreshTokens } = await make(LONG);
       const user = await users.create(INPUT);
