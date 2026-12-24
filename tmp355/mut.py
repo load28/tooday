@@ -1,5 +1,5 @@
 import subprocess,sys,re,os
-which,part=sys.argv[1],sys.argv[2]; k,n=map(int,part.split('/'))
+which,part=sys.argv[1],sys.argv[2]; only=set(map(int,part[1:].split(','))) if part[0]=='=' else None; k,n=(0,1) if only else map(int,part.split('/'))
 os.chdir('apps/bff')
 I='src/index.ts';R='src/revoke-user-sessions.ts';P='src/app.ts';A='src/modules/auth/';L='src/platform/'
 C='config.'
@@ -69,7 +69,7 @@ def sh(c,t):
     try: return subprocess.run(c,shell=True,capture_output=True,text=True,errors='replace',timeout=t)
     except subprocess.TimeoutExpired: return None
 for i,(name,f,a,b) in enumerate(M):
-    if i%n!=k: continue
+    if (i not in only) if only else i%n!=k: continue
     src=open(f).read()
     if a not in src: print(f'## [{which}] 못 찾음: {name}',flush=True); continue
     open(f,'w').write(src.replace(a,b,1))

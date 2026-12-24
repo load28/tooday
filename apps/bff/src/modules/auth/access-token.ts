@@ -36,7 +36,11 @@ export const DEFAULT_CLOCK_SKEW_SECONDS = 5;
  *   지나면 이전 키로 서명된 토큰은 모두 만료되므로 그때 env에서 지운다.
  */
 export function createAccessTokenService(
-  { jwtSecret, jwtSecretPrevious, accessTtlMs }: Pick<SecretsConfig & SessionConfig, 'jwtSecret' | 'jwtSecretPrevious' | 'accessTtlMs'>,
+  {
+    jwtSecret,
+    jwtSecretPrevious,
+    accessTtlMs,
+  }: Pick<SecretsConfig & SessionConfig, 'jwtSecret' | 'jwtSecretPrevious' | 'accessTtlMs'>,
   {
     clockSkewSeconds = DEFAULT_CLOCK_SKEW_SECONDS,
     now = () => Date.now(),
