@@ -35,7 +35,7 @@ function closeEach(open: readonly LeaseState[]): number {
 export class ConnectionLimiter implements SseConnectionRegistry {
   private readonly counts = new Map<string, number>();
   private readonly leases = new Map<string, Set<LeaseState>>();
-  private closed = false;
+  private allClosed = false;
 
   constructor(private readonly maxPerKey: number) {}
 
@@ -65,7 +65,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
       release,
       onClose: (abort) => {
         // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했거나 closeAll이 끝났으면, 등록이 늦어도 즉시 중단한다
-        if (released || this.closed) {
+        if (released || this.allClosed) {
           abort();
           return;
         }
@@ -97,7 +97,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
       if (this.leases.size === 0) break;
       await sleep(CLOSE_STEP_MS);
     }
-    this.closed = true;
+    this.allClosed = true;
     return closed;
   }
 

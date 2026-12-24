@@ -125,7 +125,7 @@ describe('ConnectionLimiter', () => {
     { connections: 11, spreadMs: 450, steps: [3, 3, 3, 2] },
     { connections: 151, spreadMs: 15_000, steps: [2, ...Array(149).fill(1)] },
     { connections: 299, spreadMs: 15_000, steps: [...Array(149).fill(2), 1] },
-  ])('closeAll은 $connections개를 $spreadMs ms에 나눠도 뒤로 몰리지 않는다', async ({ connections, spreadMs, steps }) => {
+  ])('closeAll은 $connections 개를 $spreadMs ms에 나눠도 뒤로 몰리지 않는다', async ({ connections, spreadMs, steps }) => {
     const { limiter, closed } = openConnections(Array.from({ length: connections }, (_, index) => `u${index}`));
     const { closedBefore, sleep } = recordedSleep(closed);
     expect(await limiter.closeAll({ spreadMs, sleep })).toBe(connections);
@@ -137,7 +137,7 @@ describe('ConnectionLimiter', () => {
     { connections: 0, steps: 0 },
     { connections: 1, steps: 0 },
     { connections: 3, steps: 2 },
-  ])('closeAll은 연결이 $connections개면 하나씩 닫고, 다 닫으면 남은 시간을 기다리지 않는다', async ({ connections, steps }) => {
+  ])('closeAll은 연결이 $connections 개면 하나씩 닫고, 다 닫으면 더 기다리지 않는다', async ({ connections, steps }) => {
     const { limiter, closed } = openConnections(Array.from({ length: connections }, () => 'u1'));
     const { closedBefore, sleep } = recordedSleep(closed);
     expect(await limiter.closeAll({ spreadMs: 1_000, sleep })).toBe(connections);
