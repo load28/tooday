@@ -27,12 +27,13 @@ interface CreateRowInput<Table extends keyof TableRows> {
   userId: string;
   id: string | undefined;
   quota: number;
+  assertReferences?(): void;
   toRow(columns: RowColumns): TableRows[Table];
 }
 
 export function createRow<Table extends keyof TableRows>(
   db: InMemoryTaskDatabase,
-  { table, userId, id, quota, toRow }: CreateRowInput<Table>,
+  { table, userId, id, quota, assertReferences, toRow }: CreateRowInput<Table>,
 ): TableRows[Table] {
   const rows = db.tables[table];
   const existing = id === undefined ? undefined : rows.get(id);
@@ -41,6 +42,7 @@ export function createRow<Table extends keyof TableRows>(
     return existing;
   }
   if (liveRowsOf(rows, userId).length >= quota) throw new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED);
+  assertReferences?.();
   const created = toRow({
     id: id ?? newId(),
     userId,

@@ -31,6 +31,7 @@ interface Stores {
   pruner: TombstonePruner;
   /** SQL 구현은 tasks.user_id FK 때문에 실제 유저 행이 필요하다 */
   seedUser: (id: string) => Promise<void>;
+  markProjectDeleted: (id: string) => Promise<void>;
 }
 
 interface Implementation {
@@ -54,6 +55,9 @@ function sqlImplementation(name: string, open: () => ReturnType<typeof testDatab
             .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
             .execute();
         },
+        markProjectDeleted: async (id) => {
+          await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', id).execute();
+        },
       };
     },
   };
@@ -70,6 +74,10 @@ const IMPLEMENTATIONS: Implementation[] = [
         taskSync: new InMemoryTaskSyncReader(db),
         pruner: new InMemoryTombstonePruner(db),
         seedUser: async () => {},
+        markProjectDeleted: async (id) => {
+          const project = db.tables.projects.get(id);
+          if (project) project.deletedAt = Date.now();
+        },
       };
     },
   },
@@ -462,6 +470,70 @@ for (const { name, make } of IMPLEMENTATIONS) {
       expect(await pruner.pruneTombstones({ deletedBefore: afterFirstRemoval, limit: 100 })).toEqual({ tasks: 1, projects: 0 });
       await expect(tasks.remove({ userId: USER_A, id: task.id })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
       expect(await cursorOf(taskSync, USER_A)).toBe(3);
+    });
+
+    describe('업무는 자기 사람의 프로젝트만 가리킨다 (T337)', () => {
+      const UNKNOWN_PROJECT = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b';
+      const UNKNOWN_TASK = '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7c';
+
+      it('남의 프로젝트나 없는 프로젝트를 가리키는 만들기와 고치기는 거절하고 아무것도 남기지 않는다', async () => {
+        const { tasks, projects, taskSync } = await setup();
+        const { project: others } = await projects.create({ userId: USER_B, name: '남의 것', color: 'gray' });
+        const { id } = await tasks.create(TASK_INPUT);
+        const before = await taskSync.changes({ userId: USER_A, cursor: 0 });
+
+        for (const projectId of [others.id, UNKNOWN_PROJECT]) {
+          const violation = 'violates foreign key constraint';
+          await expect(tasks.create({ ...TASK_INPUT, projectId })).rejects.toThrow(violation);
+          await expect(tasks.update({ userId: USER_A, id, patch: { title: '함께 고침', projectId } })).rejects.toThrow(violation);
+        }
+        expect(await taskSync.changes({ userId: USER_A, cursor: 0 })).toEqual(before);
+      });
+
+      it('자기 프로젝트로 옮기고 뗄 수 있다', async () => {
+        const { tasks, projects } = await setup();
+        const { project: first } = await projects.create({ userId: USER_A, name: '처음', color: 'blue' });
+        const { project: second } = await projects.create({ userId: USER_A, name: '다음', color: 'mint' });
+        const { id } = await tasks.create({ ...TASK_INPUT, projectId: first.id });
+        const move = async (projectId: string | null) =>
+          (await tasks.update({ userId: USER_A, id, patch: { projectId } })).projectId;
+
+        expect(await move(second.id)).toBe(second.id);
+        expect(await move(null)).toBeNull();
+      });
+
+      it('같은 id의 재시도는 입력이 가리키는 프로젝트를 보지 않고 지금의 업무를 돌려준다', async () => {
+        const { tasks, projects } = await setup();
+        const { project: others } = await projects.create({ userId: USER_B, name: '남의 것', color: 'gray' });
+        const task = await tasks.create(TASK_INPUT);
+        expect(await tasks.create({ ...TASK_INPUT, id: task.id, projectId: others.id })).toEqual(task);
+      });
+
+      it('지운 표시가 있는 자기 프로젝트는 저장소가 거절하지 않는다', async () => {
+        const { tasks, projects, markProjectDeleted } = await setup();
+        const { project } = await projects.create({ userId: USER_A, name: '지운 것', color: 'blue' });
+        await markProjectDeleted(project.id);
+        expect(await projects.findById({ userId: USER_A, id: project.id })).toBeNull();
+
+        expect(await tasks.create({ ...TASK_INPUT, projectId: project.id })).toMatchObject({ projectId: project.id });
+        const { id } = await tasks.create(TASK_INPUT);
+        expect(await tasks.update({ userId: USER_A, id, patch: { projectId: project.id } })).toMatchObject({
+          projectId: project.id,
+        });
+      });
+
+      it('쿼터가 찬 만들기와 없는 업무의 고치기는 프로젝트를 보기 전에 각자의 오류로 거절한다', async () => {
+        const { tasks, projects } = await setup({ ...DEFAULT_USER_QUOTAS, tasksPerUser: 1 });
+        const { project: others } = await projects.create({ userId: USER_B, name: '남의 것', color: 'gray' });
+        await tasks.create(TASK_INPUT);
+
+        await expect(tasks.create({ ...TASK_INPUT, projectId: others.id })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED),
+        );
+        await expect(tasks.update({ userId: USER_A, id: UNKNOWN_TASK, patch: { projectId: others.id } })).rejects.toMatchObject(
+          new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+        );
+      });
     });
 
     it('update는 patch의 필드만 적용하고 version을 올린다', async () => {
