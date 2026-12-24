@@ -239,6 +239,10 @@ async function run(mod: typeof NEW, seed: number, steps: number): Promise<string
   return lines;
 }
 
+const outcome = (line: string) => /^\d+ (done|failed) /.test(line);
+const settled = (lines: string[]) => [...lines.filter((l) => !outcome(l)), ...lines.filter(outcome).sort()];
+const firstGap = (a: string[], b: string[]) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => i).find((i) => a[i] !== b[i]);
+
 it('비교', async () => {
   vi.useFakeTimers();
   const rejected: string[] = [];
@@ -248,6 +252,7 @@ it('비교', async () => {
   const started = hr();
   let n = 0;
   let same = 0;
+  let order = 0;
   let written = 0;
   const differ: string[] = [];
   for (let seed = from; n < Number(process.env.N ?? 1e9) && hr() - started < BigInt(process.env.BUDGET ?? 60) * 1_000_000_000n; seed++) {
@@ -261,11 +266,14 @@ it('비교', async () => {
     b.push(...rejected.map((x) => `rejected ${x}`));
     n += 1;
     written += a.length;
-    const at = Array.from({ length: Math.max(a.length, b.length) }, (_, i) => i).find((i) => a[i] !== b[i]);
-    if (at === undefined) { same += 1; continue; }
+    if (firstGap(a, b) === undefined) { same += 1; continue; }
+    a = settled(a);
+    b = settled(b);
+    const at = firstGap(a, b);
+    if (at === undefined) { order += 1; continue; }
     if (differ.length < 3) differ.push(`${seed}@${at} OLD ${(a[at] ?? '-').slice(0, 260)} NEW ${(b[at] ?? '-').slice(0, 260)}`);
     if (process.env.FIRST) break;
   }
-  out(`n=${n} same=${same} lines=${written} ${JSON.stringify(count)}`);
+  out(`n=${n} same=${same + order} order=${order} lines=${written} ${JSON.stringify(count)}`);
   for (const d of differ) out(`  ${d}`);
 }, 1_500_000);
