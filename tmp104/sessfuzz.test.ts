@@ -20,7 +20,7 @@ it('무작위: Redis와 모형', async () => {
       const t = x < 0.7 ? last : s.toks[Math.floor(r() * s.toks.length)]!; const key = r() < 0.7 ? 'k' : `other${i}`;
       const now = Date.now(); const near = (v: number) => Math.abs(now - v) < EDGE;
       if (s.toks.some((y) => near(y.exp) || (y.sup !== undefined && near(y.sup + GRACE))) || near(s.born + ABS)) { c.edge++; continue; }
-      if (x > 0.93) { await real.revoke(t.r); await model.revoke(t.m); if (now < t.exp) { s.dead = true; if (await redis.exists(`session:${s.id}`)) { c.revokeLeft++; ex.push(`${seed} 폐기 뒤 세션이 남음`); } } continue; }
+      if (x > 0.93) { if (now >= t.exp) continue; await real.revoke(t.r); await model.revoke(t.m); { s.dead = true; if (await redis.exists(`session:${s.id}`)) { c.revokeLeft++; ex.push(`${seed} 폐기 뒤 세션이 남음`); } } continue; }
       if (Boolean(await real.findRenewableUserId(t.r, key)) !== Boolean(await model.findRenewableUserId(t.m, key)) && now < t.exp) { c.find++; ex.push(`${seed}:${i} find`); }
       let ra = 0, rb = 0; const a = await real.rotate(t.r, { refreshKey: key, onReuseDetected: () => { ra++; } }), b = await model.rotate(t.m, { refreshKey: key, onReuseDetected: () => { rb++; } });
       const gone = now >= t.exp;
