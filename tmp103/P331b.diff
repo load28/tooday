@@ -225,15 +225,19 @@ index 0000000..a15f62f
 +  });
 +});
 diff --git a/apps/web/src/app/task-screens-offline.test.tsx b/apps/web/src/app/task-screens-offline.test.tsx
-index dd8151d..a46f268 100644
+index dd8151d..aea71d3 100644
 --- a/apps/web/src/app/task-screens-offline.test.tsx
 +++ b/apps/web/src/app/task-screens-offline.test.tsx
-@@ -17,7 +17,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
+@@ -17,7 +17,11 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
  
  vi.mock('@tanstack/react-router', () => ({
    useNavigate: () => vi.fn(),
 -  useRouter: () => ({ history: { back: vi.fn() } }),
-+  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' } }, buildLocation: () => ({ pathname: '/' }) }),
++  useRouter: () => ({
++    history: { back: vi.fn() },
++    state: { location: { pathname: '/' } },
++    buildLocation: () => ({ pathname: '/' }),
++  }),
  }));
  
  const t = getDictionary('ko');
