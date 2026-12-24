@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 set -uo pipefail
 ap() { for d in ${1//+/ }; do [ $d = main ] || git apply --index tmp112/$d.diff || exit 1; done; }
+NEW='app auth-signup auth-session auth-refresh account-protection account-audit task request-input task-sync task-insights'
+names() { sed -E 's/\x1b\[[0-9;]*m//g; s/ \[[0-9.]+ms\]//' $1 | grep -aE '^\((pass|fail|skip)\)' | sed -E 's/ > /\n/g' | grep -vE '^\((pass|fail|skip)\)' ; }
+leaf() { sed -E 's/\x1b\[[0-9;]*m//g; s/ \[[0-9.]+ms\]//' $1 | grep -aE '^\((pass|fail|skip)\)' | sed -E 's/^(\((pass|fail|skip)\)).* > /\1 /' | sort; }
 case $1 in
+split) cp apps/bff/src/app.test.ts /tmp/old.ts; cd apps/bff; bun test src/app.test.ts > /tmp/o 2>&1; bun test src > /tmp/oall 2>&1; cd ../..
+ python3 tmp112/split.py; bunx --no-install biome check --write apps/bff/src 2>&1 | tail -30; bunx --no-install biome check --diagnostic-level=error apps/bff/src 2>&1 | tail -30; (cd apps/bff; bunx --no-install tsc --noEmit 2>&1 | head -30); bun run lint:deps 2>&1 | grep -E '✘|error'
+ python3 tmp112/cmp.py; wc -l $(for f in $NEW; do echo apps/bff/src/$f.test.ts; done) apps/bff/src/{app,task}.fixture.ts
+ cd apps/bff; F=$(for f in $NEW; do echo src/$f.test.ts; done); bun test $F > /tmp/n 2>&1; grep -aE '^ *[0-9]+ (pass|fail|skip)|expect\(\) calls|^Ran' /tmp/o /tmp/n; leaf /tmp/o > /tmp/o1; leaf /tmp/n > /tmp/n1; diff /tmp/o1 /tmp/n1 && echo "## 이름 같음 $(wc -l < /tmp/o1)"
+ bun test src > /tmp/nall 2>&1; grep -aE '^ *[0-9]+ (pass|fail|skip)|expect\(\) calls|^Ran' /tmp/oall /tmp/nall
+ for f in $F; do echo "## $f $(bun test $f 2>&1 | grep -aE '^ *[0-9]+ (pass|fail|skip)|^Ran' | tr '\n' ' ')"; done
+ cd ../..; git add -A apps; echo "@@B64"; git diff --cached | xz -9 | base64 -w 200; echo "@@END" ;;
 bundle) ap ${2:-main}; (cd apps/web; NODE_ENV=production bunx --no-install vite build --sourcemap > /tmp/b 2>&1 || tail -30 /tmp/b); node tmp112/bundle.mjs ${3:-1} ;;
 chk) ap $2; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bunx --no-install biome check --diagnostic-level=error apps packages scripts 2>&1 | tail -60; bun run lint:deps 2>&1 | grep -E "✘|error" ;;
 bff) ap $2; shift 2; (cd apps/bff && NO_COLOR=1 timeout 400 bun test "$@" 2>&1 | grep -aE '^\(fail\)|error:|^ *[0-9]+ (pass|fail)|Expected|Received' | head -80) ;;
