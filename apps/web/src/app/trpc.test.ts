@@ -6,7 +6,8 @@ import { BFF_REQUEST_TIMEOUT_MS } from '@/app/bff-fetch';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { memoryStorage } from '@/app/memory-storage.fixture';
 import { RefreshUnavailableError, refreshSession } from '@/app/refresh-session';
-import { createTrpc, type TrpcContext } from '@/app/trpc';
+import type { TrpcContext } from '@/app/trpc';
+import { createTestTrpc } from '@/app/trpc.fixture';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
@@ -62,8 +63,7 @@ describe('BFF 요청: 응답 상한(T260)과 401 뒤의 갱신(T353)', () => {
 
   const sessionLost = vi.fn();
   const ask = (request: (trpc: TrpcContext) => Promise<unknown>) => {
-    const trpc = createTrpc();
-    trpc.onSessionLost(sessionLost);
+    const trpc = createTestTrpc({ onSessionLost: sessionLost });
     return request(trpc).catch((error: unknown) => error);
   };
   const readChanges = (signal = new AbortController().signal) =>
@@ -132,7 +132,7 @@ describe('BFF 요청: 응답 상한(T260)과 401 뒤의 갱신(T353)', () => {
   it('상한에서 끝난 멱등 쓰기는 다시 보내 성공 값을 받는다', async () => {
     const { expire } = controlDeadlines();
     const { received } = await startBff(noAnswer, respond(200, '{"result":{"data":{"syncSeq":7}}}'));
-    const rpc = createTrpc().rpcFor('u1');
+    const rpc = createTestTrpc().rpcFor('u1');
     const created = retryIdempotent(() => rpc.task.createProject.mutate({ name: '앱', color: 'blue' }), { baseDelayMs: 1 });
     await received(1);
     expire(1);

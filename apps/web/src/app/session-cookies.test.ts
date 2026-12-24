@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RefreshUnavailableError, refreshSession } from '@/app/refresh-session';
-import { createTrpc, type TrpcContext } from '@/app/trpc';
+import type { TrpcContext } from '@/app/trpc';
+import { createTestTrpc } from '@/app/trpc.fixture';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
@@ -44,15 +45,15 @@ function holdAnswers() {
 
 const account = { email: 'a@tooday.app', password: 'password-1' };
 const RENEWING = {
-  'auth.login': () => createTrpc().sessionRpc.login.mutate(account),
-  'auth.signup': () => createTrpc().sessionRpc.signup.mutate({ ...account, name: '하나' }),
+  'auth.login': () => createTestTrpc().sessionRpc.login.mutate(account),
+  'auth.signup': () => createTestTrpc().sessionRpc.signup.mutate({ ...account, name: '하나' }),
   'auth.changePassword': () =>
-    createTrpc().rpcFor('u1').auth.changePassword.mutate({ currentPassword: 'password-1', newPassword: 'password-2' }),
+    createTestTrpc().rpcFor('u1').auth.changePassword.mutate({ currentPassword: 'password-1', newPassword: 'password-2' }),
 };
 const REMOVING = {
-  'auth.logout': () => createTrpc().sessionRpc.logout.mutate({}),
-  'auth.logoutAll': () => createTrpc().rpcFor('u1').auth.logoutAll.mutate(),
-  'auth.deleteAccount': () => createTrpc().rpcFor('u1').auth.deleteAccount.mutate({ password: 'password-1' }),
+  'auth.logout': () => createTestTrpc().sessionRpc.logout.mutate({}),
+  'auth.logoutAll': () => createTestTrpc().rpcFor('u1').auth.logoutAll.mutate(),
+  'auth.deleteAccount': () => createTestTrpc().rpcFor('u1').auth.deleteAccount.mutate({ password: 'password-1' }),
 };
 const READING = {
   'auth.getCurrentUser': (trpc: TrpcContext) => trpc.sessionRpc.getCurrentUser.query(),
@@ -177,7 +178,7 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
   it('부른 쪽이 로그인을 취소하면 기다리던 갱신이 나간다', async () => {
     const bff = holdAnswers();
     const caller = new AbortController();
-    const loggedIn = settled(createTrpc().sessionRpc.login.mutate(account, { signal: caller.signal }));
+    const loggedIn = settled(createTestTrpc().sessionRpc.login.mutate(account, { signal: caller.signal }));
     const login = await bff.arrived('auth.login');
     const refreshed = refreshSession();
     caller.abort();
@@ -217,7 +218,7 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
     const bff = holdAnswers();
     const refreshed = refreshSession();
     const refresh = await bff.arrived('auth.refresh');
-    const done = settled(read(createTrpc()));
+    const done = settled(read(createTestTrpc()));
     (await bff.arrived('auth.refresh', name)).answer(200);
     await expect(done).resolves.toBe('ok');
     expect(refresh.signal.aborted).toBe(false);
@@ -230,9 +231,8 @@ describe('쿠키를 바꾸는 요청은 탭 사이에 하나씩 보낸다 (T309)
     { name: 'task.projects' as const, checkingUser: false },
   ])('갱신이 거절되면 $name이 사용자 확인이었는지($checkingUser) 알린다', async ({ name, checkingUser }) => {
     const bff = holdAnswers();
-    const trpc = createTrpc();
     const lost = vi.fn();
-    trpc.onSessionLost(lost);
+    const trpc = createTestTrpc({ onSessionLost: lost });
     const read = settled(READING[name](trpc));
     (await bff.arrived(name)).answer(401);
     (await bff.arrived(name, 'auth.refresh')).answer(401);
