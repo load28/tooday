@@ -59,6 +59,19 @@ async function fresh() {
   await other('task.create', here); await other('task.create', away);
   return { projects, here, away };
 }
+if (what === 'hydrate') {
+  const seen = new Map<string, number>(); const total = new Map<string, number>(); const texts = new Map<string, string>(); const t0 = performance.now();
+  while (performance.now() - t0 < 60_000) {
+    const { projects, here, away } = await fresh();
+    for (const path of ['/today', '/insights', '/settings', '/projects', `/projects/${projects[0]!.id}`, `/tasks/${here.id}`, `/tasks/${away.id}`, '/tasks/new', '/login', '/today']) {
+      const name = path.replace(/[0-9a-f-]{36}/, 'id'); await page.open(`${web}${path}`); await Bun.sleep(500);
+      const { errors, path: at } = await page.read(); const key = `${name}${at === path ? '' : `→${at}`}`; total.set(key, (total.get(key) ?? 0) + 1);
+      if (errors.length) { seen.set(key, (seen.get(key) ?? 0) + 1); if (!texts.has(key)) texts.set(key, errors.join(' || ')); }
+    }
+  }
+  for (const [k, n] of total) out(`${k}: ${n}번 중 오류 ${seen.get(k) ?? 0}`);
+  for (const [k, t] of texts) for (const line of `${k}: ${t}`.slice(0, 5000).split('\n').slice(0, 70)) out(line);
+}
 if (what === 'all' || what === 'open') {
   for (const ms of [0, 300]) {
     const doc: number[] = [], nav: number[] = []; let asked = '';
