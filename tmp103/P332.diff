@@ -1,0 +1,2683 @@
+diff --git a/.dependency-cruiser.cjs b/.dependency-cruiser.cjs
+index a45342c..f950aa2 100644
+--- a/.dependency-cruiser.cjs
++++ b/.dependency-cruiser.cjs
+@@ -12,7 +12,7 @@ module.exports = {
+       severity: 'error',
+       comment: '화면과 클라이언트 Store는 context의 조회·명령만 사용한다. 서버 캐시 생성과 수명 관리는 조립 계층에 한정한다.',
+       from: { path: '^apps/web/src/features/' },
+-      to: { path: '^apps/web/src/entities/[^/]+/(server-cache|cache-session|commands|ports|scope|queries|summaries)\\.' },
++      to: { path: '^apps/web/src/entities/[^/]+/(server-cache|task-sync|source-rows|cache-session|commands|ports|scope|queries|summaries)\\.' },
+     },
+     {
+       name: 'web-ui-no-query-or-transport',
+diff --git a/apps/bff/src/modules/auth/adapters/redis.test.ts b/apps/bff/src/modules/auth/adapters/redis.test.ts
+index 724398a..ee18713 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.test.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.test.ts
+@@ -22,6 +22,21 @@ describe('RedisRefreshTokenStore 명령', () => {
+     expect(commands).toEqual([['EVALSHA', `refresh:${hashRefreshToken('token')}`]]);
+   });
+ 
++  it('발급은 명령 하나라 중간에 끊겨 일부만 남지 않는다 (T314)', async () => {
++    const commands: Array<[string, string[]]> = [];
++    const fake = {
++      send: async (command: string, args: string[]) => {
++        commands.push([command, args.slice(1, 5)]);
++        return 1;
++      },
++    };
++    const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
++    const { token, sessionId } = await store.issue(USER_ID);
++    expect(commands).toEqual([
++      ['EVALSHA', ['3', `refresh:${hashRefreshToken(token)}`, `session:${sessionId}`, `user-sessions:${USER_ID}`]],
++    ]);
++  });
++
+   it('폐기는 토큰으로 세션을 찾은 뒤, 세션의 토큰 목록 읽기와 삭제를 스크립트 하나로 보낸다', async () => {
+     const commands: string[] = [];
+     const fake = {
+@@ -70,6 +85,7 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+     reuseGraceMs?: number;
+   }) => new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs, reuseGraceMs });
+   const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000 };
++  const sessionsOf = async (userId: string) => (await redis.smembers(`user-sessions:${userId}`)).sort();
+   const makeStores = async (options: { idleTtlMs: number; absoluteTtlMs: number; reuseGraceMs?: number }) => ({
+     users: null,
+     refreshTokens: make(options),
+@@ -246,31 +262,153 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
+     expect(await redis.exists(`user-sessions:${USER_ID}`)).toBe(false);
+   });
+ 
+-  it('읽기와 제거 사이에 발급된 세션은 인덱스에 남아 다음 logoutAll로 폐기된다', async () => {
+-    const a = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
+-    let concurrent: Awaited<ReturnType<RedisRefreshTokenStore['issue']>> | undefined;
+-    const store = new RedisRefreshTokenStore({
+-      redis,
+-      idleTtlMs: 60_000,
+-      absoluteTtlMs: 120_000,
+-      reuseGraceMs: 0,
+-      onAfterReadUserSessions: async () => {
+-        concurrent = await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).issue(USER_ID);
++  it('모두 폐기하는 도중에 로그인한 세션은 살아 있고 목록에 남아, 다음에 모두 폐기할 때 함께 끝난다', async () => {
++    const store = make(LONG);
++    const olds = [await store.issue(USER_ID), await store.issue(USER_ID)];
++    const during: Awaited<ReturnType<RedisRefreshTokenStore['issue']>>[] = [];
++    const loginBeforeEachRevoke = {
++      smembers: (key: string) => redis.smembers(key),
++      send: async (command: string, args: string[]) => {
++        during.push(await store.issue(USER_ID));
++        return redis.send(command, args);
+       },
+-    });
++    };
++
++    await new RedisRefreshTokenStore({ redis: loginBeforeEachRevoke as never, ...TTL }).revokeAllForUser(USER_ID);
++
++    for (const { sessionId } of olds) expect(await store.isSessionLive(sessionId)).toBe(false);
++    expect(during.length).toBeGreaterThanOrEqual(2);
++    for (const { sessionId } of during) expect(await store.isSessionLive(sessionId)).toBe(true);
++    expect(await sessionsOf(USER_ID)).toEqual(during.map(({ sessionId }) => sessionId).sort());
+ 
+     await store.revokeAllForUser(USER_ID);
++    for (const { sessionId } of during) expect(await store.isSessionLive(sessionId)).toBe(false);
++    expect(await redis.keys('*')).toEqual([]);
++  });
+ 
+-    expect(await store.isSessionLive(a.sessionId)).toBe(false);
+-    if (!concurrent) throw new Error('경합 세션이 발급되지 않았다');
+-    expect(await store.isSessionLive(concurrent.sessionId)).toBe(true);
+-    const remaining = await redis.smembers(`user-sessions:${USER_ID}`);
+-    expect(remaining.includes(concurrent.sessionId)).toBe(true);
+-
+-    // 다음 logoutAll(훅 없는 일반 경로)이 인덱스에 남은 세션을 폐기한다 (DEL이었다면 고아가 되어 놓친다)
+-    await make({ idleTtlMs: 60_000, absoluteTtlMs: 120_000 }).revokeAllForUser(USER_ID);
+-    expect(await store.isSessionLive(concurrent.sessionId)).toBe(false);
+-    expect(await store.rotate(concurrent.token)).toBeNull();
++  describe('사용자의 세션 목록에는 끝난 세션이 쌓이지 않는다 (T314)', () => {
++    const OTHER_USER = '00000000-0000-0000-0000-000000000002';
++
++    async function expireOnRotate(store: RedisRefreshTokenStore, token: string) {
++      const key = `refresh:${hashRefreshToken(token)}`;
++      const record = JSON.parse((await redis.get(key)) ?? '');
++      await redis.set(key, JSON.stringify({ ...record, absoluteExpiresAt: Date.now() - 1 }), 'KEEPTTL');
++      await store.rotate(token);
++    }
++
++    it.each([
++      { name: '로그아웃', end: (store: RedisRefreshTokenStore, token: string) => store.revoke(token) },
++      {
++        name: '재사용 탐지',
++        end: async (store: RedisRefreshTokenStore, token: string) => {
++          await store.rotate(token);
++          await store.rotate(token);
++        },
++      },
++      { name: '갱신할 때 드러난 절대 만료', end: expireOnRotate },
++    ])('끝난 때 바로 빠지고 다른 세션은 남는다: $name', async ({ end }) => {
++      const store = make(LONG);
++      const kept = await store.issue(USER_ID);
++      const others = await store.issue(OTHER_USER);
++      const ended = await store.issue(USER_ID);
++
++      await end(store, ended.token);
++
++      expect(await store.isSessionLive(ended.sessionId)).toBe(false);
++      expect(await sessionsOf(USER_ID)).toEqual([kept.sessionId]);
++      expect(await sessionsOf(OTHER_USER)).toEqual([others.sessionId]);
++      expect(await store.isSessionLive(kept.sessionId)).toBe(true);
++    });
++
++    it('시간이 지나 저절로 사라진 세션은 다음 로그인 때 빠진다', async () => {
++      const kept = await make(LONG).issue(USER_ID);
++      const brief = make({ idleTtlMs: 30, absoluteTtlMs: 30 });
++      await brief.issue(USER_ID);
++      await brief.issue(USER_ID);
++      await Bun.sleep(60);
++
++      const latest = await make(LONG).issue(USER_ID);
++
++      expect(await sessionsOf(USER_ID)).toEqual([kept.sessionId, latest.sessionId].sort());
++    });
++
++    it('로그인 한 번이 확인하는 세션은 100개까지라 목록이 길어도 비용이 늘지 않고, 쌓인 목록은 로그인마다 줄어 없어진다', async () => {
++      const ended = Array.from({ length: 250 }, () => crypto.randomUUID());
++      await redis.sadd(`user-sessions:${USER_ID}`, ...ended);
++      const store = make(LONG);
++
++      const logins = [await store.issue(USER_ID)];
++      expect(await redis.scard(`user-sessions:${USER_ID}`)).toBe(151);
++
++      logins.push(await store.issue(USER_ID), await store.issue(USER_ID));
++      expect(await sessionsOf(USER_ID)).toEqual(logins.map(({ sessionId }) => sessionId).sort());
++    });
++
++    it('살아 있는 세션이 100개를 넘어도 그 사이에 섞인 끝난 세션은 로그인을 거듭하면 모두 빠진다', async () => {
++      const store = make(LONG);
++      const live = await Promise.all(Array.from({ length: 150 }, () => store.issue(USER_ID)));
++      const ended = Array.from({ length: 50 }, () => crypto.randomUUID());
++      await redis.sadd(`user-sessions:${USER_ID}`, ...ended);
++
++      for (let login = 0; login < 40; login += 1) live.push(await store.issue(USER_ID));
++
++      expect(await sessionsOf(USER_ID)).toEqual(live.map(({ sessionId }) => sessionId).sort());
++    });
++
++    it('모두 폐기하면 이미 사라진 세션도 목록에서 빠져 남는 키가 없다', async () => {
++      const store = make(LONG);
++      await store.issue(USER_ID);
++      await redis.sadd(`user-sessions:${USER_ID}`, crypto.randomUUID(), crypto.randomUUID());
++
++      await store.revokeAllForUser(USER_ID);
++
++      expect(await redis.keys('*')).toEqual([]);
++    });
++  });
++
++  it('발급의 답을 잃어 클라이언트가 모르는 세션도 목록에 있어, 모두 폐기할 때 함께 끝난다 (T314)', async () => {
++    const answerLost = {
++      send: async (command: string, args: string[]) => {
++        await redis.send(command, args);
++        throw new Error('answer lost');
++      },
++    };
++    const cutOff = new RedisRefreshTokenStore({ redis: answerLost as never, ...TTL });
++    await expect(cutOff.issue(USER_ID)).rejects.toThrow('answer lost');
++    const [unknown = ''] = await sessionsOf(USER_ID);
++    expect(await make(LONG).isSessionLive(unknown)).toBe(true);
++
++    await make(LONG).revokeAllForUser(USER_ID);
++    expect(await redis.keys('*')).toEqual([]);
++  });
++
++  it('목록에 없던 살아 있는 세션은 갱신하면 목록에 들어온다', async () => {
++    const store = make(LONG);
++    const issued = await store.issue(USER_ID);
++    await redis.del(`user-sessions:${USER_ID}`);
++    await store.rotate(issued.token);
++    expect(await sessionsOf(USER_ID)).toEqual([issued.sessionId]);
++  });
++
++  it('발급과 갱신이 쓰는 키에는 모두 만료가 있고, 목록의 만료는 가장 긴 세션보다 짧아지지 않는다 (T314)', async () => {
++    const issued = await make(LONG).issue(USER_ID);
++    await make(LONG).rotate(issued.token);
++    const brief = await make({ idleTtlMs: 5_000, absoluteTtlMs: 2_000 }).issue(USER_ID);
++
++    const keys = await redis.keys('*');
++    expect(keys).toHaveLength(6);
++    for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
++    expect(await redis.pttl(`refresh:${hashRefreshToken(brief.token)}`)).toBeLessThanOrEqual(2_000);
++    expect(await redis.pttl(`session:${issued.sessionId}`)).toBeGreaterThan(100_000);
++    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
++  });
++
++  it('짧은 세션 뒤에 긴 세션이 생기면 목록의 만료도 긴 쪽으로 늘어난다 (T314)', async () => {
++    await make({ idleTtlMs: 5_000, absoluteTtlMs: 5_000 }).issue(USER_ID);
++    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeLessThanOrEqual(5_000);
++
++    await make(LONG).issue(USER_ID);
++    expect(await redis.pttl(`user-sessions:${USER_ID}`)).toBeGreaterThan(100_000);
+   });
+ 
+   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
+diff --git a/apps/bff/src/modules/auth/adapters/redis.ts b/apps/bff/src/modules/auth/adapters/redis.ts
+index de3e25a..c13fc6f 100644
+--- a/apps/bff/src/modules/auth/adapters/redis.ts
++++ b/apps/bff/src/modules/auth/adapters/redis.ts
+@@ -1,8 +1,12 @@
+ import type { RedisClient } from 'bun';
+ import * as v from 'valibot';
+ import type { RefreshToken, RefreshTokenStore, RotateOptions } from '#bff/modules/auth/ports';
+-import { deriveSuccessorToken, generateRefreshToken, hashRefreshToken, newSuccessorToken } from '#bff/modules/auth/refresh-token';
+-import { newId } from '#bff/platform/ids';
++import {
++  deriveSuccessorToken,
++  hashRefreshToken,
++  newSessionRefreshToken,
++  newSuccessorToken,
++} from '#bff/modules/auth/refresh-token';
+ import { type RedisSend, redisScript } from '#bff/platform/redis/script';
+ 
+ /**
+@@ -27,16 +31,40 @@ type StoredToken = v.InferOutput<typeof storedTokenSchema>;
+ const scanReplySchema = v.tuple([v.string(), v.array(v.string())]);
+ 
+ const REVOKE_SESSION_LUA = `
+-local function revokeSession(sessKey, tokenPrefix)
++local function revokeSession(sessKey, tokenPrefix, userKey, sessionId)
+   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
+     redis.call('DEL', tokenPrefix .. hash)
+   end
+   redis.call('DEL', sessKey)
++  redis.call('SREM', userKey, sessionId)
+ end
+ `;
+ 
++const ADD_TOKEN_LUA = `
++local function addToken(t)
++  redis.call('SET', t.key, t.value, 'PX', t.px)
++  redis.call('SADD', t.sessKey, t.hash)
++  redis.call('PEXPIRE', t.sessKey, t.absolutePx)
++  redis.call('SADD', t.userKey, t.sessionId)
++  if redis.call('PTTL', t.userKey) < t.absolutePx then redis.call('PEXPIRE', t.userKey, t.absolutePx) end
++end
++`;
++
++const ISSUE_SCRIPT = redisScript(`${ADD_TOKEN_LUA}
++local tokenKey, sessKey, userKey = unpack(KEYS)
++local value, px, hash, sessionId, absolutePx, sessionPrefix, checkCount = unpack(ARGV)
++for _, id in ipairs(redis.call('SRANDMEMBER', userKey, checkCount)) do
++  if redis.call('EXISTS', sessionPrefix .. id) == 0 then redis.call('SREM', userKey, id) end
++end
++addToken({
++  key = tokenKey, hash = hash, value = value, px = px,
++  sessKey = sessKey, sessionId = sessionId, userKey = userKey, absolutePx = tonumber(absolutePx),
++})
++return 1
++`);
++
+ const REVOKE_SESSION_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
+-revokeSession(KEYS[1], ARGV[1])
++revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
+ return 1
+ `);
+ 
+@@ -50,13 +78,14 @@ return 1
+  * 반환: { 상태, 저장 값(JSON), 새 토큰의 남은 TTL(ms) }.
+  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
+  */
+-const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
++const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
+ local raw = redis.call('GET', KEYS[1])
+ if not raw then return { 'missing', '', '0' } end
+ local st = cjson.decode(raw)
+ local now = tonumber(ARGV[1])
+ local grace = tonumber(ARGV[2])
+ local sessKey = ARGV[3] .. st.sessionId
++local userKey = ARGV[7] .. st.userId
+ if st.superseded then
+   local successor = st.successor
+   if successor and successor.refreshKeyHash == ARGV[9] and redis.call('EXISTS', sessKey) == 1 then
+@@ -65,13 +94,13 @@ if st.superseded then
+     if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
+   end
+   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
+-  revokeSession(sessKey, ARGV[8])
++  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
+   return { 'reuse', raw, '0' }
+ end
+ if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
+ local absolute = tonumber(st.absoluteExpiresAt)
+ if absolute <= now then
+-  revokeSession(sessKey, ARGV[8])
++  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
+   return { 'expired', raw, '0' }
+ end
+ st.superseded = true
+@@ -83,13 +112,10 @@ redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
+ local px = math.min(tonumber(ARGV[4]), absolute - now)
+ if px < 1 then px = 1 end
+ local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
+-redis.call('SET', ARGV[5], nextValue, 'PX', px)
+-local remainingAbsolute = absolute - now
+-redis.call('SADD', sessKey, ARGV[6])
+-redis.call('PEXPIRE', sessKey, remainingAbsolute)
+-local userKey = ARGV[7] .. st.userId
+-redis.call('SADD', userKey, st.sessionId)
+-if redis.call('PTTL', userKey) < remainingAbsolute then redis.call('PEXPIRE', userKey, remainingAbsolute) end
++addToken({
++  key = ARGV[5], hash = ARGV[6], value = nextValue, px = px,
++  sessKey = sessKey, sessionId = st.sessionId, userKey = userKey, absolutePx = absolute - now,
++})
+ return { 'rotated', raw, tostring(px) }
+ `);
+ 
+@@ -97,6 +123,7 @@ const TOKEN_PREFIX = 'refresh:';
+ const SESSION_PREFIX = 'session:';
+ /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
+ const USER_SESSIONS_PREFIX = 'user-sessions:';
++const SESSIONS_CHECKED_PER_ISSUE = 100;
+ 
+ /**
+  * RefreshTokenStore의 Redis 어댑터.
+@@ -116,28 +143,22 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+   private readonly reuseGraceMs: number;
+   private readonly send: RedisSend = (command, args) => this.redis.send(command, args);
+ 
+-  /** 테스트 전용 — SMEMBERS 직후·SREM 전에 끼워 넣어 경합을 재현한다 */
+-  private readonly onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
+-
+   constructor({
+     redis,
+     idleTtlMs,
+     absoluteTtlMs,
+     reuseGraceMs,
+-    onAfterReadUserSessions,
+   }: {
+     redis: RedisClient;
+     idleTtlMs: number;
+     absoluteTtlMs: number;
+     /** T063: 회전된 토큰이 이 시간 안에 다시 오면 재사용으로 보지 않는다(세션 유지, 회전만 거절). */
+     reuseGraceMs: number;
+-    onAfterReadUserSessions?: (sessionIds: string[]) => Promise<void>;
+   }) {
+     this.redis = redis;
+     this.idleTtlMs = idleTtlMs;
+     this.absoluteTtlMs = absoluteTtlMs;
+     this.reuseGraceMs = reuseGraceMs;
+-    this.onAfterReadUserSessions = onAfterReadUserSessions;
+   }
+ 
+   private tokenKey(tokenHash: string): string {
+@@ -154,7 +175,24 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+ 
+   async issue(userId: string): Promise<RefreshToken> {
+     const now = Date.now();
+-    return this.write({ userId, sessionId: newId(), absoluteExpiresAt: now + this.absoluteTtlMs, sessionCreatedAt: now, now });
++    const issued = newSessionRefreshToken({ userId, now, idleTtlMs: this.idleTtlMs, absoluteTtlMs: this.absoluteTtlMs });
++    const { token, sessionId, expiresAt, absoluteExpiresAt, sessionCreatedAt } = issued;
++    const hash = hashRefreshToken(token);
++    const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt };
++    await ISSUE_SCRIPT.run(
++      this.send,
++      [this.tokenKey(hash), this.sessionKey(sessionId), this.userSessionsKey(userId)],
++      [
++        JSON.stringify(value),
++        String(Math.max(1, expiresAt - now)),
++        hash,
++        sessionId,
++        String(Math.max(1, absoluteExpiresAt - now)),
++        SESSION_PREFIX,
++        String(SESSIONS_CHECKED_PER_ISSUE),
++      ],
++    );
++    return issued;
+   }
+ 
+   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
+@@ -212,19 +250,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+ 
+   async revoke(token: string): Promise<void> {
+     const stored = await this.read(hashRefreshToken(token));
+-    if (stored) await this.revokeSession(stored.sessionId);
++    if (stored) await this.revokeSession(stored);
+   }
+ 
+   async revokeAllForUser(userId: string): Promise<void> {
+-    const key = this.userSessionsKey(userId);
+-    const sessionIds = await this.redis.smembers(key);
+-    // 읽기와 제거 사이에 새로 발급된 세션을 인덱스에서 떨어뜨리지 않기 위해
+-    // SET 전체를 DEL하지 않고, 읽은 id만 SREM한다 (T051 D 리뷰).
+-    if (this.onAfterReadUserSessions) await this.onAfterReadUserSessions(sessionIds);
+-    for (const sessionId of sessionIds) {
+-      await this.revokeSession(sessionId);
++    for (const sessionId of await this.redis.smembers(this.userSessionsKey(userId))) {
++      await this.revokeSession({ userId, sessionId });
+     }
+-    if (sessionIds.length > 0) await this.redis.srem(key, ...sessionIds);
+   }
+ 
+   async revokeAll(): Promise<void> {
+@@ -259,35 +291,11 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
+     } while (cursor !== '0');
+   }
+ 
+-  private async revokeSession(sessionId: string): Promise<void> {
+-    await REVOKE_SESSION_SCRIPT.run(this.send, [this.sessionKey(sessionId)], [TOKEN_PREFIX]);
+-  }
+-
+-  /** 새 토큰을 발급해 idle TTL(absolute 캡)로 저장하고 세션 SET에 등록한다 — issue와 rotate의 공통 경로. */
+-  private async write({
+-    userId,
+-    sessionId,
+-    absoluteExpiresAt,
+-    sessionCreatedAt,
+-    now,
+-  }: Omit<StoredToken, 'superseded'> & { now: number }): Promise<RefreshToken> {
+-    const token = generateRefreshToken();
+-    const hash = hashRefreshToken(token);
+-    // idle은 슬라이딩하되 키가 absolute 상한을 넘겨 살아있지 않도록 캡한다.
+-    const createdAt = sessionCreatedAt ?? now;
+-    const pxMs = Math.max(1, Math.min(this.idleTtlMs, absoluteExpiresAt - now));
+-    const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt: createdAt };
+-    await this.redis.set(this.tokenKey(hash), JSON.stringify(value), 'PX', pxMs);
+-    // 세션 SET에 등록하고, SET이 absolute까지는 살아있도록 TTL을 남은 absolute로 맞춘다.
+-    await this.redis.sadd(this.sessionKey(sessionId), hash);
+-    await this.redis.pexpire(this.sessionKey(sessionId), Math.max(1, absoluteExpiresAt - now));
+-    // 사용자 인덱스에 세션을 등록한다. 인덱스 TTL은 늘리기만 한다(더 긴 세션이 있으면 줄이지 않음) —
+-    // 폐기된 세션 id가 남아도 revokeSession은 멱등이라 무해하다.
+-    const userKey = this.userSessionsKey(userId);
+-    await this.redis.sadd(userKey, sessionId);
+-    const remaining = await this.redis.pttl(userKey);
+-    const wantMs = Math.max(1, absoluteExpiresAt - now);
+-    if (remaining < wantMs) await this.redis.pexpire(userKey, wantMs);
+-    return { token, userId, sessionId, expiresAt: now + pxMs, absoluteExpiresAt, sessionCreatedAt: createdAt };
++  private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<void> {
++    await REVOKE_SESSION_SCRIPT.run(
++      this.send,
++      [this.sessionKey(sessionId), this.userSessionsKey(userId)],
++      [TOKEN_PREFIX, sessionId],
++    );
+   }
+ }
+diff --git a/apps/bff/src/modules/auth/refresh-token.test.ts b/apps/bff/src/modules/auth/refresh-token.test.ts
+index 8d51a29..697beb8 100644
+--- a/apps/bff/src/modules/auth/refresh-token.test.ts
++++ b/apps/bff/src/modules/auth/refresh-token.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'bun:test';
+-import { deriveSuccessorToken, isRefreshTokenExpired } from '#bff/modules/auth/refresh-token';
++import { deriveSuccessorToken, isRefreshTokenExpired, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
+ 
+ describe('deriveSuccessorToken (T267)', () => {
+   const input = { token: 'old-token', refreshKey: 'refresh-key', seed: 'seed' };
+@@ -14,6 +14,20 @@ describe('deriveSuccessorToken (T267)', () => {
+   });
+ });
+ 
++describe('newSessionRefreshToken', () => {
++  it.each([
++    { idleTtlMs: 60, absoluteTtlMs: 200, expiresAt: 1_060 },
++    { idleTtlMs: 300, absoluteTtlMs: 200, expiresAt: 1_200 },
++  ])('idle 만료는 absolute 만료를 넘지 않는다: %j (T314)', ({ idleTtlMs, absoluteTtlMs, expiresAt }) => {
++    expect(newSessionRefreshToken({ userId: 'u1', now: 1_000, idleTtlMs, absoluteTtlMs })).toMatchObject({
++      userId: 'u1',
++      expiresAt,
++      absoluteExpiresAt: 1_200,
++      sessionCreatedAt: 1_000,
++    });
++  });
++});
++
+ describe('isRefreshTokenExpired', () => {
+   it('idle·absolute 만료 시각이 모두 지금보다 뒤면 살아 있다', () => {
+     expect(isRefreshTokenExpired({ expiresAt: 101, absoluteExpiresAt: 201 }, 100)).toBe(false);
+diff --git a/apps/bff/src/modules/auth/refresh-token.ts b/apps/bff/src/modules/auth/refresh-token.ts
+index 976d33e..137679f 100644
+--- a/apps/bff/src/modules/auth/refresh-token.ts
++++ b/apps/bff/src/modules/auth/refresh-token.ts
+@@ -31,12 +31,13 @@ export function newSessionRefreshToken({
+   idleTtlMs: number;
+   absoluteTtlMs: number;
+ }): RefreshToken {
++  const absoluteExpiresAt = now + absoluteTtlMs;
+   return {
+     token: generateRefreshToken(),
+     userId,
+     sessionId: newId(),
+-    expiresAt: now + idleTtlMs,
+-    absoluteExpiresAt: now + absoluteTtlMs,
++    expiresAt: Math.min(now + idleTtlMs, absoluteExpiresAt),
++    absoluteExpiresAt,
+     sessionCreatedAt: now,
+   };
+ }
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+new file mode 100644
+index 0000000..0eb9475
+--- /dev/null
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -0,0 +1,310 @@
++// @vitest-environment jsdom
++import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router';
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import type { Project, Task, TaskScope, User } from '@tooday/shared';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { createAuthServerCache } from '@/entities/auth/server-cache';
++import { createTaskCacheSession } from '@/entities/task/cache-session';
++import { createOnlineOnlyTransport, project, task } from '@/entities/task/offline.fixture';
++import { matchesScope } from '@/entities/task/scope';
++import { routeTree } from '@/routeTree.gen';
++import { getDictionary, resolveLocale } from '@/shared/i18n';
++
++vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++const t = getDictionary(resolveLocale(undefined));
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const PROJECT: Project = { ...project, id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c' };
++const TASK: Task = { ...task, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', projectId: PROJECT.id };
++const OTHER: Task = { ...TASK, id: '9a1b2c3d-4e5f-4a7b-8c1d-2e3f4a5b6c7d', title: '다른 업무' };
++
++type Gate = ReturnType<typeof Promise.withResolvers<void>>;
++const cleanups: (() => Promise<unknown>)[] = [];
++let notFoundSeen: boolean;
++let watcher: MutationObserver;
++
++const findDeleteButton = () => screen.findByRole('button', { name: new RegExp(t.taskDetail.delete) });
++const isDeleting = async () => (await findDeleteButton()).hasAttribute('data-loading');
++const pressDelete = async () => fireEvent.click(await findDeleteButton());
++const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
++
++function createServer() {
++  const answers: Gate[] = [];
++  const held = new Map<TaskScope['kind'], Gate>();
++  let latest = TASK;
++  let removed = false;
++  const { transport } = createOnlineOnlyTransport();
++  transport.snapshot = async (scope) => {
++    await held.get(scope.kind)?.promise;
++    const alive = removed ? [OTHER] : [latest, OTHER];
++    return { tasks: alive.filter((row) => matchesScope(row, scope)), projects: [PROJECT], cursor: latest.version };
++  };
++  transport.changes = async () => ({
++    tasks: latest === TASK ? [] : [{ ...latest, syncSeq: latest.version, deleted: removed }],
++    projects: [],
++    cursor: latest.version,
++    hasMore: false,
++  });
++  transport.remove = async (id) => {
++    const answer = Promise.withResolvers<void>();
++    answers.push(answer);
++    await answer.promise;
++    return { id };
++  };
++  return {
++    transport,
++    answers,
++    hold(kind: TaskScope['kind']) {
++      const gate = Promise.withResolvers<void>();
++      held.set(kind, gate);
++      return gate.resolve;
++    },
++    renameRow: (title: string) => {
++      latest = { ...latest, title, version: latest.version + 1 };
++    },
++    removeRow: () => {
++      latest = { ...latest, version: latest.version + 1 };
++      removed = true;
++    },
++  };
++}
++
++async function openDetail() {
++  const server = createServer();
++  const unused = () => Promise.reject(new Error('쓰지 않는 요청'));
++  const taskCacheSession = createTaskCacheSession(() => server.transport, false);
++  const auth = createAuthServerCache({
++    getCurrentUser: async () => ({ user: USER }),
++    login: unused,
++    signup: unused,
++    logout: unused,
++    changePassword: unused,
++    logoutAll: unused,
++    deleteAccount: unused,
++    clearUserData: () => taskCacheSession.clear(),
++    accountChanged: () => {},
++  });
++  const router = createRouter({
++    routeTree,
++    history: createMemoryHistory({ initialEntries: [`/projects/${PROJECT.id}`, `/tasks/${TASK.id}`], initialIndex: 1 }),
++    context: { taskCacheSession, auth, endSession: () => auth.clear() },
++  });
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  render(<RouterProvider router={router} />, { container: document });
++  await findDeleteButton();
++  const changedElsewhere = (change: () => void) =>
++    act(async () => {
++      change();
++      await taskCacheSession.get(USER.id).pull();
++    });
++  return {
++    ...server,
++    router,
++    path: () => router.state.location.pathname,
++    answerDelete: async () => {
++      await act(async () => server.answers[0]?.resolve());
++      await waitFor(() => expect(taskCacheSession.get(USER.id).tasks.has(TASK.id)).toBe(false));
++      await settle();
++    },
++    rowGone: () => changedElsewhere(server.removeRow),
++    rowRenamed: (title: string) => changedElsewhere(() => server.renameRow(title)),
++  };
++}
++
++beforeEach(() => {
++  notFoundSeen = false;
++  watcher = new MutationObserver(() => {
++    notFoundSeen ||= document.body?.textContent?.includes(t.taskDetail.notFound) ?? false;
++  });
++  watcher.observe(document, { childList: true, subtree: true, characterData: true });
++});
++
++afterEach(async () => {
++  watcher.disconnect();
++  cleanup();
++  for (const clean of cleanups.splice(0)) await clean();
++});
++
++describe('상세에서 업무 지우기 (T315)', () => {
++  it.each([
++    { name: '답이 먼저 오면', goneFirst: false },
++    { name: '지워진 것이 동기화로 먼저 오면', goneFirst: true },
++  ])('$name: 찾을 수 없다는 화면을 거치지 않고 오늘로 간다', async ({ goneFirst }) => {
++    const { answers, answerDelete, rowGone, hold, path } = await openDetail();
++    const openToday = hold('range');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    if (goneFirst) await rowGone();
++    await settle();
++    expect(await isDeleting()).toBe(true);
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++
++    await answerDelete();
++    expect(await isDeleting()).toBe(true);
++
++    openToday();
++    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
++    expect(path()).toBe('/today');
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('지운 뒤 뒤로 가면 상세를 열기 전 화면이다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await answerDelete();
++    await waitFor(() => expect(path()).toBe('/today'));
++    act(() => router.history.back());
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++  });
++
++  it('주소가 /로 끝나도 오늘로 간다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    act(() => router.history.back());
++    await screen.findByText(OTHER.title);
++    act(() => router.history.push(`/tasks/${TASK.id}/`));
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await answerDelete();
++    await waitFor(() => expect(path()).toBe('/today'));
++  });
++
++  it('막 열린 상세에서 바로 지워도 오늘로 간다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    act(() => router.history.back());
++    await screen.findByText(OTHER.title);
++    const pressWhenShown = new MutationObserver(() => {
++      const button = screen.queryByRole('button', { name: new RegExp(t.taskDetail.delete) });
++      if (!button) return;
++      pressWhenShown.disconnect();
++      expect(router.state.resolvedLocation?.pathname).toBe(`/projects/${PROJECT.id}`);
++      fireEvent.click(button);
++    });
++    pressWhenShown.observe(document, { childList: true, subtree: true });
++    act(() => router.history.forward());
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await answerDelete();
++    await waitFor(() => expect(path()).toBe('/today'));
++  });
++
++  it('답을 기다리는 동안 다른 기기가 바꾼 제목을 보인다', async () => {
++    const { answers, rowRenamed } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await rowRenamed('바뀐 제목');
++    expect(await screen.findByDisplayValue('바뀐 제목')).toBeTruthy();
++    expect(await isDeleting()).toBe(true);
++  });
++
++  it('실패하면 쓰던 제목과 함께 그대로 남아 오류를 보이고, 다시 누르면 오늘로 간다', async () => {
++    const { answers, path } = await openDetail();
++    fireEvent.change(screen.getByLabelText(t.taskDetail.title), { target: { value: '쓰던 제목' } });
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await act(async () => answers[0]?.reject(new Error('서버 오류')));
++    expect(await screen.findByText(t.common.error.unexpected)).toBeTruthy();
++    expect(screen.getByLabelText<HTMLInputElement>(t.taskDetail.title).value).toBe('쓰던 제목');
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(2));
++    await act(async () => answers[1]?.resolve());
++    await waitFor(() => expect(path()).toBe('/today'));
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('다른 기기가 지우면 찾을 수 없다고 보이고 옮기지 않는다', async () => {
++    const { rowGone, path } = await openDetail();
++    await rowGone();
++    expect(await screen.findByText(t.taskDetail.notFound)).toBeTruthy();
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++  });
++
++  it.each([
++    { name: '실패하기 전에', goneFirst: true },
++    { name: '실패한 뒤에', goneFirst: false },
++  ])('지우기가 $name 다른 기기가 지웠으면 찾을 수 없다고 보이고 옮기지 않는다', async ({ goneFirst }) => {
++    const { answers, rowGone, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    if (goneFirst) await rowGone();
++    await act(async () => answers[0]?.reject(new Error('답을 잃음')));
++    if (!goneFirst) await rowGone();
++    expect(await screen.findByText(t.taskDetail.notFound)).toBeTruthy();
++    expect(path()).toBe(`/tasks/${TASK.id}`);
++  });
++
++  it('답을 기다리다 뒤로 가면 돌아간 화면에 머문다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => router.history.back());
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    await answerDelete();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++    expect(screen.queryByText(TASK.title)).toBeNull();
++  });
++
++  it('뒤로 간 화면을 여는 사이에 답이 와도 그 화면으로 간다', async () => {
++    const { answers, answerDelete, router, hold, path } = await openDetail();
++    const openProject = hold('project');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => router.history.back());
++    await settle();
++    await answerDelete();
++    openProject();
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('뒤로 간 화면을 여는 사이에 지우기를 눌러도 그 화면으로 간다', async () => {
++    const { answers, answerDelete, rowRenamed, router, hold, path } = await openDetail();
++    const openProject = hold('project');
++    act(() => router.history.back());
++    await settle();
++    await rowRenamed('바뀐 제목');
++    expect(await screen.findByDisplayValue('바뀐 제목')).toBeTruthy();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await answerDelete();
++    openProject();
++    expect(await screen.findByText(OTHER.title)).toBeTruthy();
++    expect(path()).toBe(`/projects/${PROJECT.id}`);
++    expect(notFoundSeen).toBe(false);
++  });
++
++  it('다른 업무의 상세를 여는 사이에 답이 와도 그 업무로 간다', async () => {
++    const { answers, answerDelete, router, hold, path } = await openDetail();
++    const openOther = hold('task');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => void router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } }));
++    await settle();
++    await answerDelete();
++    openOther();
++    expect(await screen.findByDisplayValue(OTHER.title)).toBeTruthy();
++    expect(path()).toBe(`/tasks/${OTHER.id}`);
++  });
++
++  it('답을 기다리다 다른 업무의 상세로 옮기면 그 업무는 그대로고, 그 업무를 지우면 오늘로 간다', async () => {
++    const { answers, answerDelete, router, path } = await openDetail();
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    await act(() => router.navigate({ to: '/tasks/$taskId', params: { taskId: OTHER.id } }));
++    expect(await screen.findByDisplayValue(OTHER.title)).toBeTruthy();
++    expect(await isDeleting()).toBe(false);
++    await answerDelete();
++    expect(path()).toBe(`/tasks/${OTHER.id}`);
++    expect(screen.getByDisplayValue(OTHER.title)).toBeTruthy();
++    expect(await isDeleting()).toBe(false);
++
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(2));
++    await act(async () => answers[1]?.resolve());
++    await waitFor(() => expect(path()).toBe('/today'));
++  });
++});
+diff --git a/apps/web/src/app/task-screens-offline.test.tsx b/apps/web/src/app/task-screens-offline.test.tsx
+index dd8151d..0dc1d85 100644
+--- a/apps/web/src/app/task-screens-offline.test.tsx
++++ b/apps/web/src/app/task-screens-offline.test.tsx
+@@ -17,7 +17,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+   useNavigate: () => vi.fn(),
+-  useRouter: () => ({ history: { back: vi.fn() } }),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' } } }),
+ }));
+ 
+ const t = getDictionary('ko');
+diff --git a/apps/web/src/entities/task/aggregates.ts b/apps/web/src/entities/task/aggregates.ts
+index 68c95cd..4660131 100644
+--- a/apps/web/src/entities/task/aggregates.ts
++++ b/apps/web/src/entities/task/aggregates.ts
+@@ -80,3 +80,5 @@ export function createTaskAggregates({
+     },
+   };
+ }
++
++export type TaskAggregates = ReturnType<typeof createTaskAggregates>;
+diff --git a/apps/web/src/entities/task/commands.ts b/apps/web/src/entities/task/commands.ts
+index 7c7e01b..6a08e90 100644
+--- a/apps/web/src/entities/task/commands.ts
++++ b/apps/web/src/entities/task/commands.ts
+@@ -13,6 +13,8 @@ type TaskCommandDependencies = {
+   signal: AbortSignal;
+   whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T>;
+   confirmTask(action: Action, task: Task): Promise<void>;
++  confirmSave(action: Action, task: Task): void;
++  showSaved(): Promise<void>;
+   confirmRemoval(id: string): Promise<void>;
+   confirmProject(project: Project, syncSeq: number): Promise<void>;
+ };
+@@ -51,8 +53,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+         mutationFn: async () => {
+           const { task } = await send(id, () => transport.update({ id, patch }, signal));
+           check();
+-          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 여기서 기다리면 서로를 기다리며 멈춘다.
+-          void deps.confirmTask(action, task);
++          // 동기화 커밋은 이 트랜잭션이 끝날 때 함께 보인다. 그때 다른 저장이 돌고 있으면 showSaved가 보인다.
++          deps.confirmSave(action, task);
+         },
+       });
+       try {
+@@ -70,6 +72,7 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
+       }
+       // 실패 시 DB가 이 트랜잭션의 낙관적 변경만 제거한다. 원본 스냅샷을 복원하지 않는다.
+       await transaction.when('settled');
++      await deps.showSaved();
+     });
+   }
+ 
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index ea5c398..fa61675 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -774,24 +774,6 @@ describe('공용 Task 데이터', () => {
+     await vi.advanceTimersByTimeAsync(1500);
+     expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
+   });
+-  it('다른 저장이 도는 동안 만들면, 만든 업무가 보일 때 끝난다', async () => {
+-    vi.useFakeTimers();
+-    const remote = server();
+-    const response = deferred<{ task: Task }>();
+-    vi.mocked(remote.transport.update).mockReturnValueOnce(response.promise);
+-    const data = make(remote.transport);
+-    await data.preload(week);
+-    const saving = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
+-    const finished = vi.fn();
+-    const creating = data.commands.createTask({ ...task, id: 'new' }).then(finished);
+-    await vi.advanceTimersByTimeAsync(0);
+-    expect(remote.transport.create).toHaveBeenCalledTimes(1);
+-    expect(finished).not.toHaveBeenCalled();
+-    response.resolve({ task: { ...task, title: '저장 중', version: 2 } });
+-    await Promise.all([saving, creating]);
+-    expect(data.tasks.has('new')).toBe(true);
+-  });
+-
+   it('연속 액션의 서버 요청 순서를 보존하고 앞선 실패만 롤백한다', async () => {
+     const remote = server();
+     const first = deferred<{ task: Task }>();
+@@ -1988,13 +1970,15 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
+       expect(idsOn(data, week)).toEqual([task.id]);
+     });
+ 
+-    it('다시 맞춘 것이 저장이 끝나기를 기다려 아직 보이지 않아도 마찬가지다', async () => {
++    it('저장이 도는 동안에도 다시 맞춘 것이 바로 보인다 (T313)', async () => {
+       const { remote, data } = await opened();
+       remote.rows.delete(task.id);
+       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
+-      expect(data.tasks.has(task.id)).toBe(true);
++      await resyncing;
++      expect(idsOn(data, week)).toEqual([outside.id]);
+       answer.resolve({ task: saved });
+-      await Promise.all([saving, resyncing]);
++      await saving;
++      await data.pull();
+       expect(idsOn(data, week)).toEqual([]);
+     });
+ 
+@@ -2226,24 +2210,6 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+     expect(data.dehydrate().cursor).toBe(5);
+   });
+ 
+-  it('저장이 끝나기를 기다리느라 델타가 아직 보이지 않으면 커서도 나아가지 않는다', async () => {
+-    const remote = server();
+-    const data = make(remote.transport);
+-    await data.preload(week);
+-    const answer = deferred<{ task: Task }>();
+-    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+-    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
+-    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
+-    remote.change({ title: '다른 기기의 제목' });
+-    const pulling = data.pull();
+-    await new Promise((resolve) => setTimeout(resolve));
+-    expect(askedFrom(remote.transport)).toEqual([1]);
+-    expect(data.dehydrate().cursor).toBe(1);
+-    answer.resolve({ task: { ...task, status: 'done', title: '다른 기기의 제목', version: 3 } });
+-    await Promise.all([saving, pulling]);
+-    expect(data.dehydrate().cursor).toBe(2);
+-  });
+-
+   it('다시 맞추는 중에 들어온 스냅샷보다도 커서가 앞서지 않는다', async () => {
+     const remote = server();
+     const data = make(remote.transport);
+@@ -2375,6 +2341,127 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
+   });
+ });
+ 
++describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)', () => {
++  const away: Task = { ...task, id: 'away', title: '먼 업무', date: '2026-08-01', projectId: null };
++  const beside: Task = { ...task, id: 'beside', title: '옆 업무' };
++  const toChange = (row: Task): TaskChange => ({ ...row, syncSeq: 1, deleted: false });
++  const shown = (data: TaskServerCache) => data.taskView(week).toArray.map(({ id, title, status }) => `${id} ${title} ${status}`);
++
++  async function whileSaving() {
++    const remote = server();
++    remote.rows.set(away.id, toChange(away));
++    remote.rows.set(beside.id, toChange(beside));
++    vi.mocked(remote.transport.create).mockImplementation(async (input) => ({ task: { ...task, ...input } }));
++    const data = make(remote.transport);
++    await data.preload(week);
++    const seen: string[][] = [];
++    data.taskView(week).subscribeChanges(() => seen.push(shown(data)));
++    const answer = deferred<{ task: Task }>();
++    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
++    const saving = data.commands.setTaskStatus({ taskId: task.id, status: 'done' }).then(
++      () => '저장됨',
++      () => '되돌림',
++    );
++    await vi.waitFor(() => expect(remote.transport.update).toHaveBeenCalledTimes(1));
++    vi.mocked(remote.transport.snapshot).mockClear();
++    return { remote, data, answer, saving, seen };
++  }
++  type Saving = Awaited<ReturnType<typeof whileSaving>>;
++
++  const cases = [
++    {
++      name: '다른 화면 열기',
++      run: async ({ data, remote }: Saving) => {
++        await data.preload({ kind: 'task', id: away.id });
++        expect(data.taskView({ kind: 'task', id: away.id }).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
++        expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
++      },
++      others: ['beside 옆 업무 todo'],
++    },
++    {
++      name: '만들기',
++      run: ({ data }: Saving) => data.commands.createTask({ ...task, id: 'new', title: '새 업무' }),
++      others: ['beside 옆 업무 todo', 'new 새 업무 todo'],
++    },
++    { name: '지우기', run: ({ data }: Saving) => data.commands.deleteTask({ taskId: beside.id }), others: [] },
++    {
++      name: '다른 기기의 변경',
++      run: async ({ data, remote }: Saving) => {
++        vi.mocked(remote.transport.changes).mockResolvedValueOnce({
++          tasks: [{ ...beside, title: '바뀐 업무', version: 2, syncSeq: 2, deleted: false }],
++          projects: [],
++          cursor: 2,
++          hasMore: false,
++        });
++        await data.pull();
++        expect(data.dehydrate().cursor).toBe(2);
++      },
++      others: ['beside 바뀐 업무 todo'],
++    },
++    {
++      name: '다른 업무의 저장',
++      run: ({ data, remote }: Saving) => {
++        const saved: Task = { ...beside, title: '다른 기기가 바꾼 업무', status: 'done', version: 3 };
++        vi.mocked(remote.transport.update).mockResolvedValueOnce({ task: saved });
++        return data.commands.setTaskStatus({ taskId: beside.id, status: 'done' });
++      },
++      others: ['beside 다른 기기가 바꾼 업무 done'],
++    },
++  ];
++
++  it.each(cases)('$name: 바로 끝나고, 저장 중인 값과 저장의 결과는 그대로다', async ({ run, others }) => {
++    for (const end of ['저장됨', '되돌림'] as const) {
++      const world = await whileSaving();
++      const { data, answer, saving, seen } = world;
++      await run(world);
++      expect(shown(data).sort()).toEqual([...others, `${task.id} ${task.title} done`]);
++
++      if (end === '저장됨') answer.resolve({ task: { ...task, status: 'done', version: 2 } });
++      else answer.reject(new Error('timeout'));
++      expect(await saving).toBe(end);
++      const last = `${task.id} ${task.title} ${end === '저장됨' ? 'done' : 'todo'}`;
++      await vi.waitFor(() => expect(shown(data).sort()).toEqual([...others, last]));
++      expect(seen.every((rows) => rows.some((row) => row.startsWith(`${task.id} `)))).toBe(true);
++    }
++  });
++
++  it.each(['성공', '실패'])('여는 중인 화면은 그사이 다른 변경이 보여도 자기 답을 기다린다 (%s)', async (end) => {
++    const { data, remote, answer, saving } = await whileSaving();
++    const snapshot = deferred<TaskRangeResponse>();
++    vi.mocked(remote.transport.snapshot).mockReturnValueOnce(snapshot.promise);
++    const settled = vi.fn();
++    const opening = data.preload({ kind: 'task', id: away.id }).then(
++      () => '열림',
++      () => '오류',
++    );
++    void opening.then(settled);
++    await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
++    await data.commands.createTask({ ...task, id: 'new', title: '새 업무' });
++    await new Promise((resolve) => setTimeout(resolve));
++    expect(shown(data)).toContain('new 새 업무 todo');
++    expect(settled).not.toHaveBeenCalled();
++
++    if (end === '성공') snapshot.resolve({ tasks: [away], projects: [project], cursor: 1 });
++    else snapshot.reject(new Error('503'));
++    expect(await opening).toBe(end === '성공' ? '열림' : '오류');
++    expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
++    await data.preload({ kind: 'task', id: away.id });
++    expect(data.taskView({ kind: 'task', id: away.id }).toArray.map(({ title }) => title)).toEqual(['먼 업무']);
++    answer.resolve({ task: { ...task, status: 'done', version: 2 } });
++    expect(await saving).toBe('저장됨');
++  });
++
++  it('다른 저장이 없으면 저장의 답은 바뀐 행만 넣는다', async () => {
++    const data = make(server().transport);
++    await data.preload(week);
++    const replacedAll = vi.fn();
++    data.tasks.on('truncate', replacedAll);
++    await data.commands.setTaskStatus({ taskId: task.id, status: 'done' });
++    expect(data.tasks.get(task.id)).toMatchObject({ status: 'done', version: 2 });
++    expect(replacedAll).not.toHaveBeenCalled();
++  });
++});
++
+ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
+   const board = { kind: 'project', projectId: 'p1' } as const satisfies TaskScope;
+   const never = () => new Promise<never>(() => {});
+diff --git a/apps/web/src/entities/task/server-cache.ts b/apps/web/src/entities/task/server-cache.ts
+index 57e1f34..d9ae3e1 100644
+--- a/apps/web/src/entities/task/server-cache.ts
++++ b/apps/web/src/entities/task/server-cache.ts
+@@ -1,30 +1,13 @@
+-import { collectionOptions, DbClient, type LoadSubsetOptions, liveQueryCollectionOptions } from '@tanstack/react-db';
+-import {
+-  type Project,
+-  type ProjectChange,
+-  projectSchema,
+-  projectSummarySchema,
+-  SYNC_CHANGES_LIMIT_MAX,
+-  type SyncChangesResponse,
+-  type Task,
+-  type TaskChange,
+-  type TaskRangeResponse,
+-  type TaskScope,
+-  taskSchema,
+-  taskScopeSchema,
+-} from '@tooday/shared';
++import { collectionOptions, DbClient, liveQueryCollectionOptions } from '@tanstack/react-db';
++import { projectSchema, projectSummarySchema, type TaskScope, taskSchema, taskScopeSchema } from '@tooday/shared';
+ import * as v from 'valibot';
+ import { createTaskAggregates } from '@/entities/task/aggregates';
+-import { createChangeFeed } from '@/entities/task/change-feed';
+-import { type Action, createTaskCommands } from '@/entities/task/commands';
+-import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
++import { createTaskCommands } from '@/entities/task/commands';
+ import { openCollection } from '@/entities/task/open-collection';
+-import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
+-import { createProjectLoad } from '@/entities/task/project-load';
++import type { TaskTransport } from '@/entities/task/ports';
+ import { taskQuery } from '@/entities/task/queries';
+-import { matchesAny, scopeFromSubset, scopeKey } from '@/entities/task/scope';
+-import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
+-import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
++import { scopeKey } from '@/entities/task/scope';
++import { createTaskSync } from '@/entities/task/task-sync';
+ import { parseOutput } from '@/shared/parse-output';
+ 
+ export const TASK_GC_MS = 5 * 60_000;
+@@ -42,32 +25,12 @@ export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
+ 
+ type TaskViewScope = Exclude<TaskScope, { kind: 'projects' }>;
+ 
+-interface HeldRows {
+-  tasks: StampedId[];
+-  projects: StampedId[];
+-}
+-
+-interface FetchedScope {
+-  scope: TaskScope;
+-  held: HeldRows;
+-  snapshot: TaskRangeResponse;
+-  projectsArrived(): void;
+-}
+-
+-function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
+-  const ids = new Set(answered.map(({ id }) => id));
+-  return held.filter(({ id }) => !ids.has(id));
+-}
+-
+-const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
+-
+ export function createTaskServerCache(
+   userId: string,
+   transport: TaskTransport,
+   options: { gcTime?: number; initial?: TaskHydration; realtime?: boolean } = {},
+ ) {
+   const gcTime = options.gcTime ?? TASK_GC_MS;
+-  const realtime = options.realtime !== false;
+   const db = new DbClient();
+   const abort = new AbortController();
+   const aggregates = createTaskAggregates({
+@@ -79,177 +42,15 @@ export function createTaskServerCache(
+     gcTime,
+     initialSummaries: options.initial?.summaries,
+   });
+-  const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
+-  const taskRows = createSyncedRows<Task>();
+-  const projectRows = createSyncedRows<Project>();
+-  const cursor = createSyncCursor(options.initial?.cursor ?? null);
+-  let projectSeed = options.initial?.cursor !== null ? options.initial?.projects : undefined;
+-  let taskSeed = options.initial?.tasks;
+-  let sourceCount = 0;
+-  const acting = new Set<Action>();
+-  const overtaken = new Set<Action>();
+-  let resyncs = 0;
+-  const feed = createChangeFeed({
+-    canPull: () => !abort.signal.aborted && cursor.current() !== null && sourceCount > 0,
+-    subscribe: (onSignal) => transport.subscribe(onSignal),
+-    readPage: readChangePage,
+-    onPulled: aggregates.refreshIfOutdated,
+-  });
+-  const scopes = createHeldScopes(
+-    { gcTime, signal: abort.signal, fetch: fetchScope, install: installScope, onExpire: prune },
+-    options.initial?.scopes,
+-  );
+-  const projectLoad = createProjectLoad<FetchedScope>({
+-    fetch: () => fetchScope({ kind: 'projects' }),
+-    install: installScope,
++  const sync = createTaskSync({
++    transport,
++    signal: abort.signal,
++    gcTime,
++    realtime: options.realtime !== false,
++    initial: options.initial,
++    aggregates,
+   });
+ 
+-  const assertActive = () => {
+-    if (abort.signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
+-  };
+-
+-  const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
+-
+-  async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
+-    await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
+-    await taskRows.apply(
+-      changes
+-        .filter((change) => !change.deleted && (taskRows.has(change.id) || isActing(change.id) || scopes.covers(change)))
+-        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
+-    );
+-  }
+-
+-  async function applyProjectChanges(changes: readonly ProjectChange[]): Promise<void> {
+-    await projectRows.remove(changes.filter((change) => change.deleted).map(({ id, syncSeq }) => ({ id, stamp: syncSeq })));
+-    await projectRows.apply(
+-      changes
+-        .filter((change) => !change.deleted)
+-        .map(({ syncSeq, deleted: _deleted, ...project }) => ({ row: project, stamp: syncSeq })),
+-    );
+-  }
+-
+-  function heldIn(asked: readonly TaskScope[]): HeldRows {
+-    const others = scopes.loaded().filter((scope) => !asked.includes(scope));
+-    return {
+-      tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
+-      projects: projectRows.refs(),
+-    };
+-  }
+-
+-  /**
+-   * 받은 스냅샷은 물은 범위의 전부다. 있던 행(held)이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다.
+-   * 삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다. 묻지 않은 범위가 받아 둔 행은 아직 그 범위에 있을 수 있어
+-   * held에 넣지 않는다. 그 행은 델타가 맡는다.
+-   */
+-  async function applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
+-    const answered = {
+-      tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
+-      projects: snapshots.flatMap((snapshot) => snapshot.projects),
+-    };
+-    await taskRows.forget(missingFrom(answered.tasks, held.tasks));
+-    await projectRows.forget(missingFrom(answered.projects, held.projects));
+-    for (const snapshot of snapshots) {
+-      await taskRows.apply(snapshot.tasks.map(byVersion));
+-      await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
+-    }
+-  }
+-
+-  // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+-  function connect() {
+-    if (realtime) feed.connect();
+-  }
+-
+-  function releaseSource() {
+-    sourceCount--;
+-    if (sourceCount === 0) feed.disconnect();
+-  }
+-
+-  /**
+-   * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르는데 델타로도 오지 않으므로,
+-   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타의 재시도가 이어서 읽는다.
+-   */
+-  async function recheckOvertaken(): Promise<void> {
+-    for (const action of overtaken) {
+-      const held = { tasks: taskRows.refs(({ id }) => id === action.id), projects: projectRows.refs() };
+-      await applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
+-      overtaken.delete(action);
+-      prune();
+-    }
+-  }
+-
+-  async function readChangePage(): Promise<{ hasMore: boolean }> {
+-    const { hasMore } = await cursor.advance(pullChanges);
+-    if (!hasMore) await recheckOvertaken();
+-    return { hasMore };
+-  }
+-
+-  async function pullChanges(from: number): Promise<PulledPage> {
+-    let delta: SyncChangesResponse;
+-    try {
+-      delta = await transport.changes({ cursor: from, limit: SYNC_CHANGES_LIMIT_MAX }, abort.signal);
+-    } catch (error) {
+-      if (!(error instanceof SyncCursorExpiredError)) throw error;
+-      // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
+-      return { cursor: await resync(), hasMore: true };
+-    }
+-    assertActive();
+-    aggregates.noteDelta(delta);
+-    await applyTaskChanges(delta.tasks);
+-    await applyProjectChanges(delta.projects);
+-    // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
+-    return delta;
+-  }
+-
+-  /**
+-   * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
+-   * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
+-   */
+-  async function resync(): Promise<number> {
+-    const snapshots = [await fetchSnapshot({ kind: 'projects' })];
+-    const asked: TaskScope[] = [];
+-    const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
+-    for (let scope = unasked(); scope; scope = unasked()) {
+-      asked.push(scope);
+-      snapshots.push(await fetchSnapshot(scope));
+-    }
+-    resyncs += 1;
+-    // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
+-    scopes.readPendingAgain();
+-    await applySnapshots(snapshots, heldIn(asked));
+-    aggregates.invalidate();
+-    return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
+-  }
+-
+-  async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+-    assertActive();
+-    const snapshot = await transport.snapshot(scope, abort.signal);
+-    assertActive();
+-    return snapshot;
+-  }
+-
+-  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다. 그사이 다른 범위로도 받은 행은 넣을 때 거른다.
+-  async function fetchScope(scope: TaskScope): Promise<FetchedScope> {
+-    const held = heldIn([scope]);
+-    const projectsArrived = projectLoad.arriving();
+-    return { scope, held, projectsArrived, snapshot: await fetchSnapshot(scope) };
+-  }
+-
+-  async function installScope({ scope, held, projectsArrived, snapshot }: FetchedScope): Promise<void> {
+-    const onlyHere = new Set(heldIn([scope]).tasks.map(({ id }) => id));
+-    await applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
+-    // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+-    const rewinds = cursor.installed(snapshot.cursor);
+-    connect();
+-    if (rewinds && realtime) feed.pullOrRetry();
+-    projectsArrived();
+-  }
+-
+-  function prune() {
+-    if (acting.size > 0) return;
+-    // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
+-    void taskRows.forget(taskRows.refs((task) => !scopes.covers(task))).catch(() => {});
+-  }
+-
+   const tasks = db.collection(
+     collectionOptions({
+       id: `tasks:${userId}`,
+@@ -257,31 +58,7 @@ export function createTaskServerCache(
+       getKey: (task) => task.id,
+       gcTime,
+       syncMode: 'on-demand',
+-      sync: {
+-        sync(params) {
+-          taskRows.attach(params, taskSeed?.map(byVersion));
+-          taskSeed = undefined;
+-          sourceCount++;
+-          params.markReady();
+-          connect();
+-          return {
+-            loadSubset(subset) {
+-              const hold = scopes.hold(scopeFromSubset(subset));
+-              holds.set(subset, hold);
+-              return hold.ready;
+-            },
+-            unloadSubset(subset) {
+-              holds.get(subset)?.release();
+-              holds.delete(subset);
+-            },
+-            cleanup() {
+-              taskRows.detach();
+-              scopes.clear();
+-              releaseSource();
+-            },
+-          };
+-        },
+-      },
++      sync: sync.taskSource,
+     }),
+   );
+ 
+@@ -291,27 +68,7 @@ export function createTaskServerCache(
+       schema: projectSchema,
+       getKey: (project) => project.id,
+       gcTime,
+-      sync: {
+-        sync(params) {
+-          projectRows.attach(
+-            params,
+-            projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
+-          );
+-          sourceCount++;
+-          if (projectSeed) {
+-            projectSeed = undefined;
+-            params.markReady();
+-            connect();
+-          } else {
+-            projectLoad.wait(params);
+-          }
+-          return () => {
+-            projectLoad.stop();
+-            projectRows.detach();
+-            releaseSource();
+-          };
+-        },
+-      },
++      sync: sync.projectSource,
+     }),
+   );
+ 
+@@ -334,7 +91,7 @@ export function createTaskServerCache(
+ 
+   function openProjectSource(): Promise<void> {
+     const opened = openCollection(projects);
+-    projectLoad.askNow();
++    sync.askProjectsNow();
+     return opened;
+   }
+ 
+@@ -346,12 +103,12 @@ export function createTaskServerCache(
+   function openTasksCarryingProjects(scope: TaskViewScope): Promise<void> {
+     void openCollection(projects).catch(() => {});
+     const opened = openCollection(taskView(scope));
+-    projectLoad.carriedBy(opened);
++    sync.projectsCarriedBy(opened);
+     return opened;
+   }
+ 
+   async function preload(scope: TaskScope) {
+-    assertActive();
++    sync.assertActive();
+     if (scope.kind !== 'projects') await openTasksCarryingProjects(scope);
+     await openProjects();
+   }
+@@ -359,7 +116,7 @@ export function createTaskServerCache(
+   // useLiveSuspenseQuery는 준비되지 않은 조회를 만나면 먼저 suspend한다. SSR 데이터로 채운 조회는
+   // 첫 렌더 전에 준비해 서버 HTML과 브라우저 hydration이 같은 내용을 그리게 한다.
+   if (options.initial) {
+-    if (projectSeed) void openCollection(projectView()).catch(() => {});
++    if (options.initial.cursor !== null) void openCollection(projectView()).catch(() => {});
+     for (const scope of options.initial.scopes) {
+       if (scope.kind !== 'projects') void openCollection(taskView(scope)).catch(() => {});
+     }
+@@ -371,40 +128,22 @@ export function createTaskServerCache(
+     projects,
+     transport,
+     signal: abort.signal,
+-    async whileActing(id, work) {
+-      assertActive();
+-      const action = { id, resyncs };
+-      // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
+-      const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
+-      acting.add(action);
+-      try {
+-        await openProjectSource();
+-        return await work(action);
+-      } finally {
+-        acting.delete(action);
+-        for (const subscription of kept) subscription.unsubscribe();
+-        prune();
+-      }
+-    },
+-    confirmTask(action, task) {
+-      const applied = taskRows.apply([byVersion(task)]);
+-      aggregates.reportTask(task);
+-      if (action.resyncs !== resyncs) {
+-        overtaken.add(action);
+-        feed.pullOrRetry();
+-      }
+-      return applied;
+-    },
+-    async confirmRemoval(id) {
+-      await taskRows.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
+-      aggregates.reportTask({ id, version: Number.POSITIVE_INFINITY });
+-    },
+-    // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
+-    confirmProject(project, syncSeq) {
+-      const applied = projectRows.apply([{ row: project, stamp: syncSeq }]);
+-      aggregates.reportProject({ id: project.id, syncSeq });
+-      return applied;
+-    },
++    whileActing: (id, work) =>
++      sync.whileActing(id, async (action) => {
++        // 진행 중인 액션은 페이지 언마운트·컬렉션 GC와 독립적으로 완료한다.
++        const kept = [tasks.subscribeChanges(() => {}), projects.subscribeChanges(() => {})];
++        try {
++          await openProjectSource();
++          return await work(action);
++        } finally {
++          for (const subscription of kept) subscription.unsubscribe();
++        }
++      }),
++    confirmTask: sync.confirmTask,
++    confirmSave: sync.confirmSave,
++    showSaved: sync.showSaved,
++    confirmRemoval: sync.confirmRemoval,
++    confirmProject: sync.confirmProject,
+   });
+ 
+   return {
+@@ -412,8 +151,7 @@ export function createTaskServerCache(
+     tasks,
+     projects,
+     commands,
+-    // 첫 로드 이후 델타 동기화 실패. DB 0.9는 ready 이후 오류 상태를 두면 쓰기가 막혀 컬렉션 밖에 둔다.
+-    syncError: feed.error,
++    syncError: sync.error,
+     taskView,
+     projectView,
+     summaryView: aggregates.summaries.view,
+@@ -421,22 +159,23 @@ export function createTaskServerCache(
+     reportedVersions: aggregates.reportedVersions,
+     preloadSummaries: aggregates.summaries.preload,
+     preload,
+-    pull: feed.pull,
++    pull: sync.pull,
+     dehydrate(): TaskHydration {
++      const { cursor, scopes } = sync.state();
+       return {
+         userId,
+-        cursor: cursor.current(),
++        cursor,
+         summaries: aggregates.summaries.dehydrate(),
+         tasks: [...tasks.values()].map((task) => parseOutput('task', taskSchema, task)),
+         projects: [...projects.values()].map((project) => parseOutput('project', projectSchema, project)),
+-        scopes: scopes.loaded(),
++        scopes,
+       };
+     },
+     async dispose() {
+       abort.abort();
+-      feed.disconnect();
++      sync.disconnect();
+       await db.cleanup();
+-      scopes.clear();
++      sync.clearScopes();
+       aggregates.clear();
+     },
+   };
+diff --git a/apps/web/src/entities/task/source-rows.ts b/apps/web/src/entities/task/source-rows.ts
+new file mode 100644
+index 0000000..5e2d759
+--- /dev/null
++++ b/apps/web/src/entities/task/source-rows.ts
+@@ -0,0 +1,76 @@
++import type { Project, ProjectChange, SyncChangesResponse, Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
++import { matchesAny } from '@/entities/task/scope';
++import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
++
++export interface HeldRows {
++  tasks: StampedId[];
++  projects: StampedId[];
++}
++
++interface SourceRowsRules {
++  loadedScopes(): readonly TaskScope[];
++  acceptsNew(task: Task): boolean;
++}
++
++function missingFrom(answered: readonly { id: string }[], held: readonly StampedId[]): StampedId[] {
++  const ids = new Set(answered.map(({ id }) => id));
++  return held.filter(({ id }) => !ids.has(id));
++}
++
++export const byVersion = (task: Task): Stamped<Task> => ({ row: task, stamp: task.version });
++
++export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) {
++  const taskRows = createSyncedRows<Task>();
++  const projectRows = createSyncedRows<Project>();
++
++  async function applyTaskChanges(changes: readonly TaskChange[]): Promise<void> {
++    await taskRows.remove(changes.filter((change) => change.deleted).map(({ id, version }) => ({ id, stamp: version })));
++    await taskRows.apply(
++      changes
++        .filter((change) => !change.deleted && (taskRows.has(change.id) || acceptsNew(change)))
++        .map(({ syncSeq: _seq, deleted: _deleted, ...task }) => byVersion(task)),
++    );
++  }
++
++  async function applyProjectChanges(changes: readonly ProjectChange[]): Promise<void> {
++    await projectRows.remove(changes.filter((change) => change.deleted).map(({ id, syncSeq }) => ({ id, stamp: syncSeq })));
++    await projectRows.apply(
++      changes
++        .filter((change) => !change.deleted)
++        .map(({ syncSeq, deleted: _deleted, ...project }) => ({ row: project, stamp: syncSeq })),
++    );
++  }
++
++  return {
++    tasks: taskRows,
++    projects: projectRows,
++    async applyDelta({ tasks, projects }: Pick<SyncChangesResponse, 'tasks' | 'projects'>): Promise<void> {
++      await applyTaskChanges(tasks);
++      await applyProjectChanges(projects);
++    },
++    heldIn(asked: readonly TaskScope[]): HeldRows {
++      const others = loadedScopes().filter((scope) => !asked.includes(scope));
++      return {
++        tasks: taskRows.refs((task) => matchesAny(task, asked) && !matchesAny(task, others)),
++        projects: projectRows.refs(),
++      };
++    },
++    /**
++     * 받은 스냅샷은 물은 범위의 전부다. 있던 행(held)이 어느 스냅샷에도 없으면 서버에서 지워졌거나 범위를 벗어난 것이므로 원본에서 뺀다.
++     * 삭제 표식은 남기지 않아 나중에 다른 범위로 다시 들어오면 받아들인다. 묻지 않은 범위가 받아 둔 행은 아직 그 범위에 있을 수 있어
++     * held에 넣지 않는다. 그 행은 델타가 맡는다.
++     */
++    async applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
++      const answered = {
++        tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
++        projects: snapshots.flatMap((snapshot) => snapshot.projects),
++      };
++      await taskRows.forget(missingFrom(answered.tasks, held.tasks));
++      await projectRows.forget(missingFrom(answered.projects, held.projects));
++      for (const snapshot of snapshots) {
++        await taskRows.apply(snapshot.tasks.map(byVersion));
++        await projectRows.apply(snapshot.projects.map((project) => ({ row: project, stamp: snapshot.cursor })));
++      }
++    },
++  };
++}
+diff --git a/apps/web/src/entities/task/synced-rows.test.ts b/apps/web/src/entities/task/synced-rows.test.ts
+index 9474b77..34be7c3 100644
+--- a/apps/web/src/entities/task/synced-rows.test.ts
++++ b/apps/web/src/entities/task/synced-rows.test.ts
+@@ -101,10 +101,64 @@ describe('createSyncedRows', () => {
+     expect(begin.mock.calls).toEqual([[{ snapshot: true }], [{ snapshot: true }]]);
+   });
+ 
++  describe('도는 저장이 커밋을 붙잡으면 (T313)', () => {
++    function attachedWhileSaving(seed: Stamped<Row>[]) {
++      const rows = createSyncedRows<Row>();
++      const { sink, commits } = recordingSink();
++      const { begin, commit } = sink;
++      const state = { saving: true };
++      const kinds: ('바뀐 행' | '스냅샷')[] = [];
++      sink.begin = (options) => {
++        kinds.push(options?.snapshot ? '스냅샷' : '바뀐 행');
++        begin(options);
++      };
++      sink.commit = () => {
++        commit();
++        return state.saving && kinds.at(-1) === '바뀐 행' ? new Promise<void>(() => {}) : true;
++      };
++      rows.attach(sink, seed);
++      const since = commits.length;
++      return { rows, state, committed: () => commits.slice(since).map((writes, i) => [kinds[since + i], ...writes]) };
++    }
++
++    it('넣고 빼고 잊은 것을 지금 있는 모든 행의 스냅샷으로 이어 바로 보인다', async () => {
++      const { rows, committed } = attachedWhileSaving([at(1, 'a'), at(1, 'b'), at(1, 'c')]);
++      await rows.apply([at(2, 'a'), at(2, 'd')]);
++      await rows.remove([{ id: 'b', stamp: 2 }]);
++      await rows.forget([{ id: 'c', stamp: 1 }]);
++      expect(committed()).toEqual([
++        ['바뀐 행', 'update a=v2', 'insert d=v2'],
++        ['스냅샷', 'insert a=v2', 'insert b=v1', 'insert c=v1', 'insert d=v2'],
++        ['바뀐 행', 'delete b'],
++        ['스냅샷', 'insert a=v2', 'insert c=v1', 'insert d=v2'],
++        ['바뀐 행', 'delete c'],
++        ['스냅샷', 'insert a=v2', 'insert d=v2'],
++      ]);
++    });
++
++    it('저장의 답은 바뀐 행만 넣고, 저장이 끝난 뒤에도 붙잡혀 있을 때만 스냅샷으로 보인다', async () => {
++      const { rows, state, committed } = attachedWhileSaving([at(1, 'a'), at(1, 'b')]);
++      rows.applyWithSave([at(2, 'a'), at(0, 'b')]);
++      await rows.showHeld();
++      state.saving = false;
++      rows.applyWithSave([at(3, 'a')]);
++      await rows.showHeld();
++      expect(committed()).toEqual([
++        ['바뀐 행', 'update a=v2'],
++        ['바뀐 행'],
++        ['스냅샷', 'insert a=v2', 'insert b=v1'],
++        ['바뀐 행', 'update a=v3'],
++        ['바뀐 행'],
++      ]);
++    });
++  });
++
+   it('떼어 낸 뒤에는 쓰지도 기억하지도 않고, 다시 붙이면 처음부터 시작한다', async () => {
+     const { rows, commits } = attached([at(3, 'a')]);
+     rows.detach();
+     await rows.apply([at(9, 'a')]);
++    rows.applyWithSave([at(9, 'a')]);
++    await rows.showHeld();
+     await rows.remove([{ id: 'a', stamp: 9 }]);
+     expect(rows.has('a')).toBe(false);
+     const next = recordingSink();
+diff --git a/apps/web/src/entities/task/synced-rows.ts b/apps/web/src/entities/task/synced-rows.ts
+index bb9c241..855b50c 100644
+--- a/apps/web/src/entities/task/synced-rows.ts
++++ b/apps/web/src/entities/task/synced-rows.ts
+@@ -1,4 +1,4 @@
+-import type { SyncConfig } from '@tanstack/react-db';
++import type { SyncAppliedReceipt, SyncConfig } from '@tanstack/react-db';
+ 
+ type Row = { id: string };
+ type Sink<T extends Row> = Pick<Parameters<SyncConfig<T, string>['sync']>[0], 'begin' | 'write' | 'commit'>;
+@@ -15,11 +15,20 @@ export function createSyncedRows<T extends Row>() {
+   const isNewer = ({ id, stamp }: StampedId): boolean => stamp > (stamps.get(id) ?? -1);
+   const isUnchanged = ({ id, stamp }: StampedId): boolean => present.has(id) && stamps.get(id) === stamp;
+ 
+-  function commit(writes: readonly Write<T>[]) {
+-    if (!sink || writes.length === 0) return;
+-    sink.begin();
+-    for (const write of writes) sink.write(write);
+-    return sink.commit();
++  function commit(target: Sink<T>, writes: readonly Write<T>[], options?: { snapshot: true }): SyncAppliedReceipt {
++    target.begin(options);
++    for (const write of writes) target.write(write);
++    return target.commit();
++  }
++
++  const allRows = (): Write<T>[] => [...present.values()].map((value) => ({ type: 'insert', value }));
++
++  function commitNow(target: Sink<T>, writes: readonly Write<T>[]): SyncAppliedReceipt {
++    return commit(target, writes) === true || commit(target, allRows(), { snapshot: true });
++  }
++
++  function commitChanges(target: Sink<T>, writes: readonly Write<T>[]): SyncAppliedReceipt {
++    return writes.length === 0 || commitNow(target, writes);
+   }
+ 
+   function put({ row, stamp }: Stamped<T>): Write<T> {
+@@ -29,6 +38,9 @@ export function createSyncedRows<T extends Row>() {
+     return { type, value: row };
+   }
+ 
++  const putNewer = (rows: readonly Stamped<T>[]): Write<T>[] =>
++    rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put);
++
+   function takeOut(ids: readonly string[]): Write<T>[] {
+     return ids.filter((id) => present.delete(id)).map((id) => ({ type: 'delete', key: id }));
+   }
+@@ -39,9 +51,7 @@ export function createSyncedRows<T extends Row>() {
+       [...present.values()].filter(matches).map(({ id }) => ({ id, stamp: stamps.get(id) ?? -1 })),
+     attach(next: Sink<T>, seed: readonly Stamped<T>[] = []): void {
+       sink = next;
+-      next.begin({ snapshot: true });
+-      for (const row of seed) next.write(put(row));
+-      next.commit();
++      commit(next, seed.map(put), { snapshot: true });
+     },
+     detach(): void {
+       sink = undefined;
+@@ -49,19 +59,25 @@ export function createSyncedRows<T extends Row>() {
+       stamps.clear();
+     },
+     async apply(rows: readonly Stamped<T>[]): Promise<void> {
+-      if (!sink) return;
+-      await commit(rows.filter(({ row, stamp }) => isNewer({ id: row.id, stamp })).map(put));
++      if (sink) await commitChanges(sink, putNewer(rows));
++    },
++    applyWithSave(rows: readonly Stamped<T>[]): void {
++      if (sink) commit(sink, putNewer(rows));
++    },
++    async showHeld(): Promise<void> {
++      if (sink) await commitNow(sink, []);
+     },
+     async remove(refs: readonly StampedId[]): Promise<void> {
+       if (!sink) return;
+       const newer = refs.filter(isNewer);
+       for (const { id, stamp } of newer) stamps.set(id, stamp);
+-      await commit(takeOut(newer.map(({ id }) => id)));
++      await commitChanges(sink, takeOut(newer.map(({ id }) => id)));
+     },
+     async forget(refs: readonly StampedId[]): Promise<void> {
++      if (!sink) return;
+       const unchanged = refs.filter(isUnchanged).map(({ id }) => id);
+       for (const id of unchanged) stamps.delete(id);
+-      await commit(takeOut(unchanged));
++      await commitChanges(sink, takeOut(unchanged));
+     },
+   };
+ }
+diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
+new file mode 100644
+index 0000000..7a1ccb3
+--- /dev/null
++++ b/apps/web/src/entities/task/task-sync.ts
+@@ -0,0 +1,268 @@
++import type { LoadSubsetOptions, SyncConfig } from '@tanstack/react-db';
++import {
++  type Project,
++  SYNC_CHANGES_LIMIT_MAX,
++  type SyncChangesResponse,
++  type Task,
++  type TaskRangeResponse,
++  type TaskScope,
++} from '@tooday/shared';
++import type { TaskAggregates } from '@/entities/task/aggregates';
++import { createChangeFeed } from '@/entities/task/change-feed';
++import type { Action } from '@/entities/task/commands';
++import { createHeldScopes, type ScopeHold } from '@/entities/task/held-scopes';
++import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
++import { createProjectLoad } from '@/entities/task/project-load';
++import { scopeFromSubset } from '@/entities/task/scope';
++import { byVersion, createSourceRows, type HeldRows } from '@/entities/task/source-rows';
++import { createSyncCursor, type PulledPage } from '@/entities/task/sync-cursor';
++
++interface InitialSource {
++  cursor: number | null;
++  tasks: Task[];
++  projects: Project[];
++  scopes: TaskScope[];
++}
++
++interface TaskSyncDependencies {
++  transport: Pick<TaskTransport, 'snapshot' | 'changes' | 'subscribe'>;
++  signal: AbortSignal;
++  gcTime: number;
++  realtime: boolean;
++  initial?: InitialSource;
++  aggregates: Pick<TaskAggregates, 'noteDelta' | 'refreshIfOutdated' | 'invalidate' | 'reportTask' | 'reportProject'>;
++}
++
++interface FetchedScope {
++  scope: TaskScope;
++  held: HeldRows;
++  snapshot: TaskRangeResponse;
++  projectsArrived(): void;
++}
++
++export function createTaskSync({ transport, signal, gcTime, realtime, initial, aggregates }: TaskSyncDependencies) {
++  const holds = new WeakMap<LoadSubsetOptions, ScopeHold>();
++  const cursor = createSyncCursor(initial?.cursor ?? null);
++  let projectSeed = initial?.cursor !== null ? initial?.projects : undefined;
++  let taskSeed = initial?.tasks;
++  let sourceCount = 0;
++  const acting = new Set<Action>();
++  const overtaken = new Set<Action>();
++  let resyncs = 0;
++  const feed = createChangeFeed({
++    canPull: () => !signal.aborted && cursor.current() !== null && sourceCount > 0,
++    subscribe: (onSignal) => transport.subscribe(onSignal),
++    readPage: readChangePage,
++    onPulled: aggregates.refreshIfOutdated,
++  });
++  const scopes = createHeldScopes({ gcTime, signal, fetch: fetchScope, install: installScope, onExpire: prune }, initial?.scopes);
++  const rows = createSourceRows({
++    loadedScopes: scopes.loaded,
++    acceptsNew: (task) => isActing(task.id) || scopes.covers(task),
++  });
++  const projectLoad = createProjectLoad<FetchedScope>({
++    fetch: () => fetchScope({ kind: 'projects' }),
++    install: installScope,
++  });
++
++  const assertActive = () => {
++    if (signal.aborted) throw new DOMException('인증 세션이 종료되었습니다.', 'AbortError');
++  };
++
++  const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
++
++  // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
++  function connect() {
++    if (realtime) feed.connect();
++  }
++
++  function releaseSource() {
++    sourceCount--;
++    if (sourceCount === 0) feed.disconnect();
++  }
++
++  /**
++   * 다시 맞추면 커서가 그사이의 변경을 건너뛴다. 그전에 시작한 액션의 답은 건너뛴 이동·삭제를 모르는데 델타로도 오지 않으므로,
++   * 답을 먼저 보이고 그 업무를 다시 읽어 맞춘다. 읽지 못하면 델타의 재시도가 이어서 읽는다.
++   */
++  async function recheckOvertaken(): Promise<void> {
++    for (const action of overtaken) {
++      const held = { tasks: rows.tasks.refs(({ id }) => id === action.id), projects: rows.projects.refs() };
++      await rows.applySnapshots([await fetchSnapshot({ kind: 'task', id: action.id })], held);
++      overtaken.delete(action);
++      prune();
++    }
++  }
++
++  async function readChangePage(): Promise<{ hasMore: boolean }> {
++    const { hasMore } = await cursor.advance(pullChanges);
++    if (!hasMore) await recheckOvertaken();
++    return { hasMore };
++  }
++
++  async function pullChanges(from: number): Promise<PulledPage> {
++    let delta: SyncChangesResponse;
++    try {
++      delta = await transport.changes({ cursor: from, limit: SYNC_CHANGES_LIMIT_MAX }, signal);
++    } catch (error) {
++      if (!(error instanceof SyncCursorExpiredError)) throw error;
++      // 서버가 tombstone을 정리해 델타로는 삭제를 받을 수 없다 — 스냅샷으로 다시 맞춘 뒤 새 커서로 한 번 더 당긴다
++      return { cursor: await resync(), hasMore: true };
++    }
++    assertActive();
++    aggregates.noteDelta(delta);
++    // 양쪽 컬렉션의 적용이 끝나기 전에는 커서를 전진시키지 않는다.
++    await rows.applyDelta(delta);
++    return delta;
++  }
++
++  /**
++   * 커서 만료(T052 C) 복구 — 첫 로드 경로(snapshot)를 재사용해 프로젝트와 받아 둔 범위를 모두 다시 받는다.
++   * 커서는 가장 이른 스냅샷의 것으로 — 그 뒤 변경은 델타가 다시 준다.
++   */
++  async function resync(): Promise<number> {
++    const snapshots = [await fetchSnapshot({ kind: 'projects' })];
++    const asked: TaskScope[] = [];
++    const unasked = () => scopes.loaded().find((scope) => scope.kind !== 'projects' && !asked.includes(scope));
++    for (let scope = unasked(); scope; scope = unasked()) {
++      asked.push(scope);
++      snapshots.push(await fetchSnapshot(scope));
++    }
++    resyncs += 1;
++    // 받는 중인 범위의 답은 커서가 건너뛴 삭제를 모를 수 있다.
++    scopes.readPendingAgain();
++    await rows.applySnapshots(snapshots, rows.heldIn(asked));
++    aggregates.invalidate();
++    return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
++  }
++
++  async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
++    assertActive();
++    const snapshot = await transport.snapshot(scope, signal);
++    assertActive();
++    return snapshot;
++  }
++
++  // 묻는 사이에 저장하거나 만든 행을 빼지 않도록, 있던 행은 묻기 전에 고른다. 그사이 다른 범위로도 받은 행은 넣을 때 거른다.
++  async function fetchScope(scope: TaskScope): Promise<FetchedScope> {
++    const held = rows.heldIn([scope]);
++    const projectsArrived = projectLoad.arriving();
++    return { scope, held, projectsArrived, snapshot: await fetchSnapshot(scope) };
++  }
++
++  async function installScope({ scope, held, projectsArrived, snapshot }: FetchedScope): Promise<void> {
++    const onlyHere = new Set(rows.heldIn([scope]).tasks.map(({ id }) => id));
++    await rows.applySnapshots([snapshot], { ...held, tasks: held.tasks.filter(({ id }) => onlyHere.has(id)) });
++    // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
++    const rewinds = cursor.installed(snapshot.cursor);
++    connect();
++    if (rewinds && realtime) feed.pullOrRetry();
++    projectsArrived();
++  }
++
++  function noteConfirmed(action: Action, task: Task) {
++    aggregates.reportTask(task);
++    if (action.resyncs === resyncs) return;
++    overtaken.add(action);
++    feed.pullOrRetry();
++  }
++
++  function prune() {
++    if (acting.size > 0) return;
++    // 범위 해제는 서버 삭제가 아니다. 재조회에서 같은 버전도 다시 들어올 수 있다.
++    void rows.tasks.forget(rows.tasks.refs((task) => !scopes.covers(task))).catch(() => {});
++  }
++
++  const taskSource: SyncConfig<Task, string> = {
++    sync(params) {
++      rows.tasks.attach(params, taskSeed?.map(byVersion));
++      taskSeed = undefined;
++      sourceCount++;
++      params.markReady();
++      connect();
++      return {
++        loadSubset(subset) {
++          const hold = scopes.hold(scopeFromSubset(subset));
++          holds.set(subset, hold);
++          return hold.ready;
++        },
++        unloadSubset(subset) {
++          holds.get(subset)?.release();
++          holds.delete(subset);
++        },
++        cleanup() {
++          rows.tasks.detach();
++          scopes.clear();
++          releaseSource();
++        },
++      };
++    },
++  };
++
++  const projectSource: SyncConfig<Project, string> = {
++    sync(params) {
++      rows.projects.attach(
++        params,
++        projectSeed?.map((project) => ({ row: project, stamp: cursor.current() ?? 0 })),
++      );
++      sourceCount++;
++      if (projectSeed) {
++        projectSeed = undefined;
++        params.markReady();
++        connect();
++      } else {
++        projectLoad.wait(params);
++      }
++      return () => {
++        projectLoad.stop();
++        rows.projects.detach();
++        releaseSource();
++      };
++    },
++  };
++
++  return {
++    taskSource,
++    projectSource,
++    projectsCarriedBy: projectLoad.carriedBy,
++    askProjectsNow: projectLoad.askNow,
++    // 첫 로드 이후 델타 동기화 실패. DB 0.9는 ready 이후 오류 상태를 두면 쓰기가 막혀 컬렉션 밖에 둔다.
++    error: feed.error,
++    pull: feed.pull,
++    state: () => ({ cursor: cursor.current(), scopes: scopes.loaded() }),
++    assertActive,
++    async whileActing<T>(id: string, work: (action: Action) => Promise<T>): Promise<T> {
++      assertActive();
++      const action = { id, resyncs };
++      acting.add(action);
++      try {
++        return await work(action);
++      } finally {
++        acting.delete(action);
++        prune();
++      }
++    },
++    confirmTask(action: Action, task: Task): Promise<void> {
++      const applied = rows.tasks.apply([byVersion(task)]);
++      noteConfirmed(action, task);
++      return applied;
++    },
++    confirmSave(action: Action, task: Task): void {
++      rows.tasks.applyWithSave([byVersion(task)]);
++      noteConfirmed(action, task);
++    },
++    showSaved: rows.tasks.showHeld,
++    async confirmRemoval(id: string): Promise<void> {
++      await rows.tasks.remove([{ id, stamp: Number.POSITIVE_INFINITY }]);
++      aggregates.reportTask({ id, version: Number.POSITIVE_INFINITY });
++    },
++    // 프로젝트 생성은 낙관적으로 반영하지 않으므로 createProject는 응답 후 원본에 추가한다.
++    confirmProject(project: Project, syncSeq: number): Promise<void> {
++      const applied = rows.projects.apply([{ row: project, stamp: syncSeq }]);
++      aggregates.reportProject({ id: project.id, syncSeq });
++      return applied;
++    },
++    disconnect: feed.disconnect,
++    clearScopes: scopes.clear,
++  };
++}
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index 4e7f914..cd4b592 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -28,22 +28,51 @@ type TaskDetailScreenProps = {
+ 
+ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+   const taskQueries = useTaskServerQueries();
++  const navigate = useNavigate();
++  const router = useRouter();
+   const t = useT();
++  const [ownPathname] = useState(() => router.state.location.pathname);
++  const deleteTask = useTaskAction('deleteTask');
++  const [deleting, setDeleting] = useState<Task>();
+   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
+   const { data: projects } = useLiveSuspenseQuery(taskQueries.projectView());
+-  const task = tasks[0];
++  const isDeleting = deleteTask.isPending || deleteTask.isSuccess;
++  const task = tasks[0] ?? (isDeleting ? deleting : undefined);
+   if (!task)
+     return (
+       <Screen>
+         <Text>{t.taskDetail.notFound}</Text>
+       </Screen>
+     );
+-  return <TaskEditor key={task.id} task={task} projects={projects} />;
++  const onDelete = () => {
++    const goToTodayUnlessLeft = () => {
++      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
++    };
++    setDeleting(task);
++    deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
++  };
++  return (
++    <TaskEditor
++      key={task.id}
++      task={task}
++      projects={projects}
++      isDeleting={isDeleting}
++      deleteFailed={deleteTask.isError}
++      onDelete={onDelete}
++    />
++  );
+ }
+ 
+-function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
++type TaskEditorProps = {
++  task: Task;
++  projects: Project[];
++  isDeleting: boolean;
++  deleteFailed: boolean;
++  onDelete: () => void;
++};
++
++function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: TaskEditorProps) {
+   const taskId = task.id;
+-  const navigate = useNavigate();
+   const router = useRouter();
+   const t = useT();
+   const locale = useLocale();
+@@ -63,8 +92,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+   const setTaskStatus = useTaskAction('setTaskStatus');
+   const moveTaskToProject = useTaskAction('moveTaskToProject');
+   const rescheduleTask = useTaskAction('rescheduleTask');
+-  const deleteTask = useTaskAction('deleteTask');
+-  const failed = [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask, deleteTask].some((action) => action.isError);
++  const failed = deleteFailed || [renameTask, setTaskStatus, moveTaskToProject, rescheduleTask].some((action) => action.isError);
+ 
+   const commitTitle = () => {
+     if (titleDraft === null) return;
+@@ -132,13 +160,7 @@ function TaskEditor({ task, projects }: { task: Task; projects: Project[] }) {
+         </MetaList>
+ 
+         <Stack gap="md">
+-          <Button
+-            tone="dangerSoft"
+-            size="lg"
+-            fullWidth
+-            loading={deleteTask.isPending}
+-            onClick={() => deleteTask.mutate({ taskId }, { onSuccess: () => navigate({ to: '/today' }) })}
+-          >
++          <Button tone="dangerSoft" size="lg" fullWidth loading={isDeleting} onClick={onDelete}>
+             <Trash2 size={16} />
+             {t.taskDetail.delete}
+           </Button>
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index e4eb4d8..8f3c397 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -21,6 +21,9 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태
+ 흐름은 **화면의 `mutate` → DB 명령 → 서버 요청과 DB 반영 → live query 갱신**이며, 같은 실행의
+ 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
+ `mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
++이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
++그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315). 떠난 화면은 다음 화면이 열릴 때까지
++마운트돼 있으므로, 이동하는 콜백은 지금 주소가 그 화면이 처음 그려질 때의 주소와 다르면 옮기지 않는다.
+ Store의 값 변경 자체를 자동 저장으로 해석하지 않는다. 명시적인 액션 호출이 저장을 시작한다.
+ 서버 결과를 Store나 mutation 결과의 별도 원본으로 보관하지 않는다.
+ 
+@@ -45,7 +48,7 @@ Context는 이 두 기능만 전달한다. 명령 객체 자체는 화면에 공
+ 
+ | 데이터 | 소유자 | UI 접근 |
+ | --- | --- | --- |
+-| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` | DB live query |
++| Task·Project 원본 | 사용자별 `entities/task/server-cache.ts` (서버와 맞추기는 `task-sync.ts`) | DB live query |
+ | 프로젝트 전체·완료 건수 | 사용자별 집계 DB 컬렉션 | DB live query |
+ | 인증 사용자 | router / SSR 요청별 인증 DB 컬렉션 | DB live query |
+ | 액션 대기·오류 | 업무 액션 mutation (`useTaskAction`/`useAuthAction`) | `isPending`·`isError`·`reset` |
+@@ -74,6 +77,12 @@ ID를 포함하고 브라우저 router / SSR 요청마다 별도의 데이터 
+   낙관적으로 넣는다. 저장이 실패하면 함께 사라지므로, 그사이 지워진 업무가 원본에 남지 않는다.
+ - **도는 액션의 업무는 받아 둔 범위 밖으로 옮겨졌어도 델타를 받는다**(T305). 받지 않으면 늦게 온 저장의 답이 더 새로운 것으로 보여
+   옛 값이 남는다. 액션이 성공하든 실패하든 끝나면 범위 밖의 행은 정리한다.
++- **서버에서 받은 것은 저장이 끝나기를 기다리지 않는다**(`synced-rows.ts`, T313). TanStack DB는 낙관적 트랜잭션이 저장 중이면 원본의
++  커밋을 미룬다. 그대로 두면 답이 오지 않는 저장 하나가 다른 화면 열기, 만들기, 지우기, 다른 기기의 변경을 저장의 상한(30초)까지 막는다.
++  그래서 커밋이 미뤄지면(`commit()`이 `true`를 돌려주지 않으면) 지금 있는 모든 행을 담은 스냅샷(`begin({ snapshot: true })`)을 이어서
++  커밋한다. DB는 스냅샷을 앞의 커밋과 함께 바로 적용하고, 저장 중인 낙관적 변경을 그 위에 다시 얹는다.
++  저장 자신의 답은 그 저장이 끝날 때 함께 보이므로 바뀐 행만 넣는다(`applyWithSave`). 그때 다른 저장이 돌고 있으면 그 답도 미뤄지므로
++  스냅샷으로 보인다(`showHeld`).
+ - Task·Project 생성은 서버 응답을 받은 뒤 반영한다. 삭제는 서버 확인 후 제거한다.
+   모든 액션이 낙관적일 필요는 없다.
+ - 서버 응답은 전역 동기화 커서를 전진시키지 않는다. 다른 행의 미수신 변경을
+diff --git a/docs/conventions/web-entities.md b/docs/conventions/web-entities.md
+index e48c52a..4649d4c 100644
+--- a/docs/conventions/web-entities.md
++++ b/docs/conventions/web-entities.md
+@@ -31,7 +31,9 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 
+ | `shared/submit-once.ts` | 생성 폼이 보내는 내용마다 id를 하나씩 기억하는 공용 훅 (`useSubmitOnce`) |
+ | `entities/task/status.ts` | 순수 표시 상수 |
+ | `entities/task/ports.ts` | 인증 구현을 모르는 통신 인터페이스 |
+-| `entities/task/server-cache.ts` | 사용자별 DB·커서 동기화·정리와 아래 모듈의 조립 |
++| `entities/task/server-cache.ts` | 사용자별 DB: 컬렉션과 조회식 열기, SSR로 넘기기, 정리와 아래 모듈의 조립 |
++| `entities/task/task-sync.ts` | 서버와 맞추기: 언제 무엇을 묻고, 그 답과 액션의 답을 어떤 순서로 넣을지 |
++| `entities/task/source-rows.ts` | 서버의 답(델타, 스냅샷)으로 업무와 프로젝트의 어느 행을 넣고 뺄지 |
+ | `entities/task/held-scopes.ts` | 화면이 잡은 범위: 처음 받기, 함께 쓰기, 놓은 뒤 버리기 |
+ | `entities/task/open-collection.ts` | 컬렉션 열기: 처음 읽기가 실패해 멈췄으면 새로 읽음 |
+ | `entities/task/synced-rows.ts` | 서버에서 받은 행과 그 순서를 기억하고 컬렉션에 반영 |
+@@ -58,12 +60,14 @@ T041에서 UI는 DB·Store·업무 액션만 사용한다. Query는 DB 컬렉션
+ 
+ ## 이름과 제한된 책임
+ 
+-- `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시와 동기화·수명 조립. 화면에서 직접 import하지 않는다.
+-- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 무엇을 stamp로 쓸지와 언제 부를지는 `server-cache.ts`가 정한다.
+-- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `server-cache.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 다시 맞추기가 받는 중인 범위의 답을 기다리면 멈춘 화면이 열린 화면을 붙잡기 때문이다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
+-- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `server-cache.ts`가 준다.
++- `server-cache.ts` / `createTaskServerCache`, `createAuthServerCache`: 서버 데이터 캐시의 수명과 조립. 화면에서 직접 import하지 않는다.
++- `task-sync.ts` / `createTaskSync`: 서버에 언제 무엇을 묻고 그 답을 어떤 순서로 넣을지 정한다. 커서, 범위, 신호, 만료 뒤 다시 맞추기, 도는 액션과의 겹침을 안다. 컬렉션을 만들고 여는 일과 SSR로 넘기는 일은 모른다. `server-cache.ts`가 `taskSource`와 `projectSource`를 컬렉션에 꽂고, 액션을 `whileActing`으로 감싸고, 액션의 답을 `confirm*`으로 넘긴다(T316).
++- `source-rows.ts` / `createSourceRows`: 서버의 답 하나로 업무와 프로젝트의 어느 행을 넣고 뺄지만 정한다. 언제 묻는지, 커서를 어디까지 옮길지는 모른다. `applyDelta`는 지운 행을 빼고 바뀐 행을 넣는다. 처음 보는 업무는 `acceptsNew`가 받아들일 때만 넣는다. `applySnapshots`는 물은 범위의 답을 넣고, 묻기 전에 `heldIn`으로 고른 행 가운데 답에 없는 것을 뺀다(T316).
++- `synced-rows.ts` / `createSyncedRows`: 컬렉션 하나에 서버 행을 넣고 뺀다. 행마다 `stamp`(서버가 정한 순서)를 기억해 더 새 것만 반영한다. `attach`는 컬렉션에 남아 있던 행을 함께 받은 행으로 바꾼다. 앞의 읽기가 실패한 컬렉션에는 그때의 행이 남아 있기 때문이다(T300). 서버가 지운 행은 `remove`로 빼고 stamp를 기억해 늦은 옛 행을 막는다. 화면 범위에서 벗어났거나 스냅샷에 없는 행은 `refs`로 골라 `forget`으로 빼고 stamp도 잊어 같은 행이 다시 들어올 수 있다. 고른 뒤에 바뀐 행은 빼지 않는다(T305). 넣고 빼는 것은 저장이 도는 중에도 바로 보인다. 저장 자신의 답은 `applyWithSave`로 넣어 그 저장이 끝날 때 함께 보이고, 끝난 뒤에 `showHeld`를 불러 다른 저장이 붙잡고 있던 것도 보인다(T313). 무엇을 stamp로 쓸지는 `source-rows.ts`와 `task-sync.ts`가, 언제 부를지는 `task-sync.ts`가 정한다.
++- `held-scopes.ts` / `createHeldScopes`: 어떤 범위를 받아 두었고 언제 버릴지만 정한다. 행도 커서도 모른다. `hold`는 범위를 잡는다. 받아 둔 범위면 `ready`가 `true`이고, 아니면 한 번만 받아 그 약속을 준다. 잡은 쪽은 `release`를 한 번 부른다. 모두 놓으면 `gcTime` 뒤에 버리고 `onExpire`로 알린다. `loaded`는 다 받은 범위의 목록이고, `covers`는 받는 중인 범위까지 쳐서 그 업무가 드는지 답한다. `clear`는 모든 범위와 타이머를 비우고, 그 뒤에 온 답은 쓰지 않는다. 받기(`fetch`), 넣기(`install`), 버린 뒤의 행 정리(`onExpire`)는 `task-sync.ts`가 준다. 범위끼리 기다리지 않고 저마다 받는다(T306). 다 넣은 뒤에 받았다고 남긴다. `readPendingAgain`은 받는 중이던 범위가 답을 넣은 뒤 한 번 더 받게 한다. 커서가 만료돼 다시 맞춘 뒤에 부른다. 다시 맞추기가 받는 중인 범위의 답을 기다리면 멈춘 화면이 열린 화면을 붙잡기 때문이다. 받았다는 표시는 받기를 시작한 항목이 아니라 그 범위를 지금 잡고 있는 항목에 남긴다. 넣는 사이에 버려졌다 다시 잡혀도 넣은 행은 그 항목이 덮는다. 세션을 끝낼 때는 원본을 정리한 뒤에 `clear`를 부른다. 먼저 비우면 그 사이에 끝난 액션의 행 정리가 모든 업무를 원본에서 뺀다.
++- `change-feed.ts` / `createChangeFeed`: 변경을 언제 받아 올지만 정한다. 태스크도 커서도 모른다. `connect`는 신호를 구독하고 바로 한 번 당긴다. 신호나 재시도로 당기다 실패하면 `error`에 남기고 간격을 늘려 다시 시도한다. 계정이 바뀌어 거절된 것은 남기기만 하고 다음 신호를 기다린다(T297). 직접 부른 `pull`의 실패는 부른 쪽에만 알린다. `pullOrRetry`는 신호가 온 것과 똑같이 당기고, 실패하면 다시 시도한다. 도는 중에 온 신호는 모아서 한 번 더 읽는다. `disconnect`는 구독, 재시도, 오류를 모두 지운다. 도는 중인 당기기는 멈추지 않는다. 그 당기기가 나중에 실패해도 재시도가 걸리지 않게, 부르는 쪽이 먼저 `canPull`을 거짓으로 만든다. 당겨도 되는지(`canPull`), 쪽 하나를 읽어 반영하는 일(`readPage`), 당기기가 성공하든 실패하든 끝난 뒤에 한 번 할 일(`onPulled`)은 `task-sync.ts`가 준다.
+ - `sync-cursor.ts` / `createSyncCursor`: 델타를 어느 자리부터 받을지만 정한다. 커서는 원본에 든 답 가운데 가장 이른 자리다(T306). `installed`는 스냅샷을 넣었다고 알리고, 커서가 뒤로 물러났으면 `true`를 준다. 그때는 부르는 쪽이 다시 당긴다. `advance`는 델타 한 쪽을 읽는 일을 감싼다. 끝나면 읽은 데까지 나아가되, 읽는 사이에 넣은 스냅샷보다 앞서지 않고, 더 당길 것이 남았는지 답한다. 읽기가 실패하면 나아가지 않는다.
+-- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `server-cache.ts`가 정한다.
++- `aggregates.ts` / `createTaskAggregates`: 서버가 계산한 두 집계를 언제 다시 읽을지만 정한다. 화면의 행도 커서도 모른다. 이미 알린 변경을 기억해 두고, 델타에 모르던 변경이 있을 때만 다시 읽는다. 업무는 액션과 델타가 알린 `version`을, 프로젝트는 내가 만든 것의 `syncSeq`만 기억한다. `reportTask`와 `reportProject`는 서버가 확정한 내 액션을 알리고 바로 다시 읽는다. `noteDelta`는 델타 한 쪽을 받았다고 알린다. 모르던 변경이 있는지 먼저 보고 그다음 버전을 적는다. 순서를 뒤집으면 모든 업무 변경이 이미 아는 것이 되어 다시 읽지 않는다. `refreshIfOutdated`는 이어받기가 끝나면 실패했더라도 부른다. 모르던 변경이 있었으면 한 번만 다시 읽는다. `invalidate`는 기억한 것과 견주지 않고 다시 읽는다. 커서가 만료되어 스냅샷으로 다시 맞춘 뒤에 쓴다. 언제 무엇을 부를지는 `task-sync.ts`가 정한다.
+ - `aggregate-reads.ts` / `createAggregateReads`: 집계 요청을 `read`로 감싸 지금 읽는 중인 것을 기억한다. `invalidate`는 읽는 중이 아닌 것만 바로 다시 읽게 하고, 읽는 중인 것은 요청이 끝난 뒤에 다시 읽게 한다. 무엇이 바뀌었는지, 언제 무효화할지는 모른다. 재시도와 연결 끊김은 TanStack Query에 맡긴다.
+ - `commands.ts` / `createTaskCommands`: 서버에 반영하는 도메인 변경. 클라이언트 Store의 값 변경과 구분한다.
+ - `submit-once.ts` / `useSubmitOnce`: 아직 성공하지 않은 내용의 id만 기억하고, 그 id를 실어 보내는 일을 부른다. 무엇을 보내는지는 모른다. id를 더 쓸 수 없다는 오류 코드는 폼이 준다.
+diff --git a/docs/task-sharing-architecture.md b/docs/task-sharing-architecture.md
+index 8e40423..f762832 100644
+--- a/docs/task-sharing-architecture.md
++++ b/docs/task-sharing-architecture.md
+@@ -19,7 +19,7 @@
+ | scope 락으로 직렬화 | `platform/db/sync.ts` `withUserSyncLock` | 발급 순서 = 커밋 순서 → 커서 구멍 제거 |
+ | scope 카운터 +1 → 행에 `sync_seq` 도장 | `sync_counters`, `platform/db/schema.ts` `TasksTable.sync_seq`·`ProjectsTable.sync_seq` | "몇 번째 변경인지"를 행에 박음 |
+ | 커서 뒤(`sync_seq > cursor`)를 순서대로 | `modules/task/adapters/sql/tasks.ts` `changesSince` | 놓친 것 없이 순서대로 재생 |
+-| 스냅샷 upsert / tombstone remove | `entities/task/server-cache.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
++| 스냅샷 upsert / tombstone remove | `entities/task/source-rows.ts` `applyTaskChanges`·`applyProjectChanges` | 종류 판별 없이 최신 상태로 수렴 |
+ 
+ 핵심 성질:
+ - 행당 **최신 스냅샷 하나**만 든다. 과거 상태·과거 seq는 안 남긴다(제자리 덮어쓰기).
+diff --git a/docs/tasks/T313-stalled-save-holds-nothing-else.md b/docs/tasks/T313-stalled-save-holds-nothing-else.md
+new file mode 100644
+index 0000000..c0ee647
+--- /dev/null
++++ b/docs/tasks/T313-stalled-save-holds-nothing-else.md
+@@ -0,0 +1,119 @@
++# T313 — 답이 오지 않는 저장이 다른 것을 막지 않는다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++업무를 고치면 화면은 먼저 바뀌고 저장은 뒤에서 돈다. TanStack DB는 이런 낙관적 트랜잭션이 저장 중이면 그 컬렉션에 서버의 행을 넣는 커밋을 저장이 끝날 때까지 붙잡는다(`@tanstack/db`의 `collection/state.ts`, `commitNextPendingTransactionBatch`). 우리는 그 커밋이 보이기를 기다린다(`apps/web/src/entities/task/synced-rows.ts`).
++
++**그래서 저장 하나의 답이 오지 않으면, 답이 오거나 저장의 상한(30초)이 될 때까지 다른 업무의 상세 열기, 만들기, 지우기, 다른 기기의 변경이 모두 멈췄다.** 서버가 이미 답한 것도 그렇다.
++
++실제 Chrome, 웹, BFF에서 저장의 답만 붙잡고 쟀다. 저장이 뒤에 성공할 때와 실패할 때를 두 번씩이다.
++
++| 저장이 멈춘 동안 | main(5fe5a81) | 이 태스크 |
++| --- | --- | --- |
++| 다른 기기가 만든 업무가 보임 | 4번 모두 5초 안에 안 됨 | 17~18ms |
++| 다른 업무의 상세가 열림 | 4번 모두 5초 안에 안 됨 | 24~32ms |
++| 만든 업무가 보임 | 4번 모두 5초 안에 안 됨 | 21~31ms |
++
++웹과 BFF의 호스트가 다를 때다. 호스트가 같을 때 이 태스크는 4번 모두 11~53ms였다. 다른 업무 지우기는 [리뷰가 실제 Chrome에서 쟀다](https://github.com/load28/tooday/pull/330#issuecomment-8016954971). main은 4번 모두 5초 안에 안 됐고, 이 태스크는 8번(호스트 다름과 같음) 모두 14~49ms였다.
++
++## 작업 내용
++
++목적 하나: 서버에서 받은 것은 도는 저장을 기다리지 않고 보인다.
++
++1. **커밋이 붙잡히면 지금 있는 모든 행의 스냅샷을 이어서 커밋한다**(`synced-rows.ts`의 `commitNow`). DB는 `begin({ snapshot: true })`로 연 커밋을 저장 중에도 바로 적용한다. 앞에 붙잡힌 커밋도 함께 적용하고, 저장 중인 낙관적 값을 그 위에 다시 얹는다. 붙잡혔는지는 `commit()`이 `true`를 돌려주는지로 안다.
++2. **저장 자신의 답은 바뀐 행만 넣는다**(`applyWithSave`). 그 저장이 끝나는 순간 낙관적 값이 빠지며 함께 보인다.
++3. **저장이 끝나면 붙잡힌 것이 남지 않게 한다**(`showHeld`). 저장 둘이 겹치면 먼저 끝난 저장의 답을 뒤의 저장이 붙잡는다. 빈 커밋을 넣어 보고, 붙잡히면 1과 같이 스냅샷을 잇는다.
++4. 만들기는 `confirmTask`를, 고치기는 `confirmSave`와 `showSaved`를 쓴다(`commands.ts`, `server-cache.ts`). "여기서 기다리면 서로를 기다리며 멈춘다"던 주석은 고쳤다.
++
++근거는 라이브러리의 소스다. 타입의 문서(`types.ts`의 `begin`, `commit`)는 스냅샷이 모든 행을 바꾼다는 것과, 보통 커밋은 저장이 끝날 때 보이고 그때까지 `true`를 돌려주지 않는다는 것을 정한다. 스냅샷이 저장 중에도 바로 적용된다는 말은 `state.ts`의 주석과 구현에 있다("A truncate applies at once, with every committed transaction before it").
++
++### 설계와 다른 것
++
++- 시안은 스냅샷 커밋, 보통 커밋, 처음 붙일 때의 커밋을 따로 적었다. 셋을 `commit` 하나로 모으고, `showHeld`는 바뀐 행이 없는 `commitNow`로 적었다. 동작은 같다.
++- 시안의 `synced-rows.test.ts` 테스트 하나를 둘로 나누고, 화면을 여는 중에 다른 변경이 보이는 순서의 테스트를 더했다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 커밋이 보이기를 기다리지 않기 | 만들기와 상세 열기가 끝났다고 하지만 화면에는 없다 |
++| 언제나 스냅샷으로 넣기 | 멈춘 저장이 없을 때도 변경마다 모든 행을 다시 넣는다 |
++| 저장의 답도 받는 자리에서 스냅샷으로 넣기 | 한 번의 저장마다 모든 행을 다시 넣는다. 지금은 바뀐 행 하나다 |
++| 저장의 상한을 줄이기 | 막히는 시간만 짧아지고, 느린 저장이 실패한다 |
++
++### 없애거나 바꾼 테스트
++
++"저장이 끝나기를 기다렸다가 보인다"를 고정하던 것들이다. 이번에 바꾸는 바로 그 동작이다.
++
++- 없앰: `다른 저장이 도는 동안 만들면, 만든 업무가 보일 때 끝난다`. 만든 업무가 보일 때 끝난다는 것은 새 테스트의 `만들기`가 고정한다.
++- 없앰: `저장이 끝나기를 기다리느라 델타가 아직 보이지 않으면 커서도 나아가지 않는다`. 이제 델타가 바로 보이고 커서도 나아간다. 새 테스트의 `다른 기기의 변경`이 둘 다 본다.
++- 바꿈: `다시 맞춘 것이 저장이 끝나기를 기다려 아직 보이지 않아도 마찬가지다` → `저장이 도는 동안에도 다시 맞춘 것이 바로 보인다`.
++
++## 바뀌지 않는 것
++
++화면의 요소, 문구, 버튼, 같은 업무의 저장 순서, 낙관적 값, 실패한 저장만 되돌리기, 버전 비교, 같은 시각 업무의 화면 순서는 그대로다. 저장이 멈춘 동안의 요청 수는 아래의 한 경우만 는다.
++
++## 확인한 순서
++
++서버를 흉내 낸 테스트로 쟀다. 저장의 답을 기다리는 업무는 견주지 않았다.
++
++| 잰 것 | main | 이 태스크 |
++| --- | --- | --- |
++| 겹친 저장 둘(같은 업무, 다른 업무)과 사건 둘을 섞은 10,368개에서 한 번이라도 서버와 다른 화면 | 5,692 | 0 |
++| 위에서 끝에 틀린 화면, 끝나지 않은 저장, 되돌아간 버전 | 0 | 0 |
++
++사건은 화면 열기의 성공과 실패, 같은 업무와 다른 업무의 수정·이동·삭제, 커서 만료, 만들기, 화면 떠나기, 세션 끝내기다. 저장마다 성공과 실패를 모두 돌렸다.
++
++저장을 절반쯤 멈추거나 늦춘 무작위 순서(25단계) 28,887개에서도 끝에 없어야 할 업무, 빠진 업무, 옛 값이 남은 화면은 없었다. 버전이 잠깐 되돌아간 것은 1개이고, 같은 순서가 main에서도 같은 때에 같은 값으로 되돌아간다.
++
++세션을 끝낼 때 붙잡힌 답이 있으면 main은 처리하지 않은 `AbortError`를 남겼다. 이제는 저장이 끝난 뒤 붙잡힌 답이 남지 않아, 같은 순서에서 나오지 않았다.
++
++## 대가와 한계
++
++- **저장이 멈춘 동안에는 변경마다 모든 행을 다시 넣는다.** 다른 저장 하나에 걸린 시간의 가운데 값이다.
++
++  | 원본의 행 | 50 | 300 | 1,000 | 5,000 |
++  | --- | --- | --- | --- | --- |
++  | 멈춘 저장이 있을 때 | 1.8ms | 3.4ms | 9.2ms | 45.5ms |
++  | 없을 때 | 0.6ms | 0.5ms | 0.4ms | 0.6ms |
++  | 없을 때, main | 0.3ms | 0.3ms | 0.2ms | 0.3ms |
++
++- **읽기에 실패한 화면이 있으면, 저장이 멈춘 동안 변경이 보일 때마다 실패한 화면마다 그 범위를 다시 묻는다.** DB가 스냅샷을 적용하면 구독이 자기 범위를 다시 요청하기 때문이다. main은 묻지 않는다. 실패한 화면 하나에 변경 10번이면 요청 10개다. 떠난 화면도 캐시가 남아 있으면 그렇다.
++  같은 범위는 한 번에 하나만 물으므로 답이 느리면 줄어든다. 저장이 30초 멈추고 실패한 화면이 다섯일 때 늘어난 요청이다([리뷰](https://github.com/load28/tooday/pull/330#issuecomment-8016954971)).
++
++  | 503이 오는 데 | 변경이 1초마다 | 변경이 0.1초마다 |
++  | --- | --- | --- |
++  | 바로 | 150개 | 1,500개 |
++  | 10초 | 15개 | 15개 |
++
++  다 받은 범위는 묻지 않고, 받는 중인 범위는 그 답을 함께 기다린다. 다시 물은 것이 성공하면 그 화면은 더 묻지 않지만, 오류 화면은 전처럼 다시 열어야 바뀐다. 저장이 끝나면 멈춘다.
++- **같은 업무를 또 고치면 앞 저장의 답을 기다린다.** 의도한 순서다.
++- **라이브러리는 출시 후보판(1.0.0-rc.1.7)이고, 스냅샷이 저장 중에도 바로 적용된다는 것에 기댄다.** `server-cache.test.ts`의 T313 테스트가 진짜 DB로 돌아, 바뀌면 실패한다.
++- Safari와 Firefox는 재지 않았다.
++
++## 완료 기준
++
++- [x] 저장의 답이 오지 않아도 다른 화면 열기, 만들기, 지우기, 다른 기기의 변경, 다른 업무의 저장이 바로 끝나고 보인다
++- [x] 그동안 저장 중인 낙관적 값이 그대로이고, 저장이 성공하면 서버의 값, 실패하면 그 업무만 되돌아간다
++- [x] 다른 저장이 없으면 저장의 답은 바뀐 행만 넣는다
++- [x] 여는 중인 화면은 그사이 다른 변경이 보여도 자기 답으로 열리거나 실패한다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / test / lint:deps / biome
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++>
++> **사용자**(2026-12-23): 회차에 4개를 수향하도록하고 3,4번같은 내용도 골고르 포함시키도록하자 지금은 너무 편향됨
++
++## 작업 로그
++
++- 2026-12-24: 설계에서 멈춤을 전과 후로 쟀다. 실행 [51475418642](https://github.com/load28/tooday/actions/runs/51475418642), [51479827852](https://github.com/load28/tooday/actions/runs/51479827852).
++- 2026-12-24: 구현하고 임시 커밋으로 쟀다(되돌림). 실행 [51482197848](https://github.com/load28/tooday/actions/runs/51482197848): 겹친 저장 둘의 순서, 화면이 다시 기다림으로 돌아가지 않는지. 실행 [51482755863](https://github.com/load28/tooday/actions/runs/51482755863): typecheck, biome, lint:deps와 웹 테스트 751개 통과, 변이 23개 모두 걸림, 무작위 순서, 비용, 실패한 화면의 요청 수. 실행 [51483183941](https://github.com/load28/tooday/actions/runs/51483183941): 실제 Chrome, 되돌아간 순서를 main과 견줌.
++- 2026-12-24: [리뷰](https://github.com/load28/tooday/pull/330#issuecomment-8016954971)의 문서 제안 둘을 반영했다. 실패한 화면을 다시 묻는 수의 크기와 지우기의 Chrome 결과다. 코드는 그대로다. 잊은 업무가 먼저 물은 옛 스냅샷으로 다시 보이는 것은 다음 후보다.
+diff --git a/docs/tasks/T314-login-in-one-step.md b/docs/tasks/T314-login-in-one-step.md
+new file mode 100644
+index 0000000..219502c
+--- /dev/null
++++ b/docs/tasks/T314-login-in-one-step.md
+@@ -0,0 +1,115 @@
++# T314 — 로그인은 한 번에 저장하고, 끝난 세션은 목록에서 빠진다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++Redis는 사용자마다 세션 목록(`user-sessions:<사용자>`)을 둔다. "모든 기기에서 로그아웃"이 이 목록의 세션을 모두 끝낸다. `apps/bff/src/modules/auth/adapters/redis.ts`에 문제가 둘 있었다.
++
++**끝난 세션이 목록에서 빠지지 않았다.** 로그아웃, 재사용 탐지, 만료는 세션만 지웠다. 목록의 만료는 로그인할 때마다 다시 90일로 늘어, 꾸준히 쓰는 사람의 목록은 줄지 않았다. 한 사용자가 로그인과 로그아웃을 되풀이한 뒤 살아 있는 세션 하나를 남기고 쟀다.
++
++| 로그인과 로그아웃 | main 목록 | main "모두 로그아웃" | 이 태스크 목록 | 이 태스크 "모두 로그아웃" |
++| --- | --- | --- | --- | --- |
++| 300번 | 301개, 25KB | 45ms | 1개, 112바이트 | 0.5ms |
++| 1,000번 | 1,001개, 72KB | 189ms | 1개 | 0.3ms |
++| 3,000번 | 3,001개, 241KB | 376ms | 1개 | 0.3ms |
++
++**로그인이 명령 여섯을 따로 보냈다.** 중간에 끊기면 로그인은 실패하는데 일부만 남았다.
++
++| 끊긴 때 | main에 남는 것 |
++| --- | --- |
++| 명령 2개 뒤 | 만료가 없는 세션 키. 살아 있는데 목록에 없다 |
++| 명령 3개 뒤 | 살아 있는데 목록에 없는 세션 |
++| 명령 4개, 5개 뒤 | 만료가 없는 목록 |
++
++## 작업 내용
++
++목적 하나: 살아 있는 세션과 사용자의 세션 목록이 어긋나지 않게 한다.
++
++1. **발급을 스크립트 하나로 저장한다**(`ISSUE_SCRIPT`). Redis는 [스크립트를 원자적으로 실행한다](https://redis.io/docs/latest/develop/programmability/eval-intro/). 끊기면 아무것도 남지 않거나 모두 남는다.
++2. **세션을 끝내는 스크립트가 목록에서도 뺀다**(`revokeSession`). 로그아웃, 모두 로그아웃, 재사용 탐지, 갱신할 때 드러난 만료가 이 함수 하나를 쓴다. 토큰을 넣는 일도 발급과 갱신이 함수 하나(`addToken`)를 쓴다.
++3. **시간이 지나 사라진 세션은 로그인할 때 뺀다.** Redis가 키를 지울 때는 목록을 고칠 기회가 없기 때문이다. 로그인 한 번은 목록에서 서로 다른 100개까지만 확인한다([`SRANDMEMBER`](https://redis.io/docs/latest/commands/srandmember/)). 목록이 100개 이하면 모두 확인한다.
++4. **발급하는 토큰의 idle 만료를 절대 만료로 자르는 일을 `newSessionRefreshToken`으로 옮긴다.** main은 Redis 저장소만 잘랐다. SQL과 메모리 저장소는 두 만료를 모두 비교하므로 판정은 전과 같다.
++
++테스트만 쓰던 생성자 옵션 `onAfterReadUserSessions`는 없앴다. 그 경합은 Redis 클라이언트를 감싸 테스트한다.
++
++### 100개까지만 확인하는 까닭
++
++로그인마다 목록을 모두 확인하면 비용이 **살아 있는** 세션 수를 따라 는다. 첫 로그인만이 아니라 모든 로그인이 그렇고, 스크립트가 도는 동안 Redis의 다른 명령도 기다린다. 로그인 한도는 한 이메일에 15분에 100번(IP 하나에서는 10번)이고 세션은 90일 남으므로, 한 계정으로도 목록을 길게 만들 수 있다.
++
++표의 값은 다른 명령이 기다린 시간의 가운데 값이다. 처음의 하나씩은 목록이 긴 뒤 첫 로그인에서 쟀다.
++
++| 목록 | main | 모두 확인 | 이 태스크 |
++| --- | --- | --- | --- |
++| 살아 있는 세션 100개 | 0.16ms | 0.60ms | 0.57ms |
++| 살아 있는 세션 1만 개 | 0.17ms | 11.5ms | 0.53ms |
++| 살아 있는 세션 10만 개 | 0.22ms | 151ms | 1.24ms |
++| 끝난 세션 3,000개 | 0.18ms | 4.5ms | 0.43ms |
++| 끝난 세션 1만 개 | 0.16ms | 15.4ms | 0.63ms |
++
++로그인 하나는 세션을 하나 더하고 100개까지 확인한다. 그래서 끝난 세션이 섞인 비율이 100분의 1쯤을 넘으면 더해지는 것보다 빠지는 것이 많다. 100개가 넘는 목록에서는 끝난 것이 0이 되지 않고 1%쯤에서 머문다. [리뷰가 쟀다](https://github.com/load28/tooday/pull/329#issuecomment-8016833848): 로그인마다 살아 있는 세션 하나가 저절로 끝나게 6,000번 로그인하니, 살아 있는 세션 5,000개에 끝난 것이 평균 52개(최대 69개), 1,000개에 평균 10개(최대 19개), 100개 이하에 0개였다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 로그인마다 목록을 모두 확인 | 위의 표 |
++| 목록을 만료 시각 순서의 정렬된 집합으로 바꾸기 | 만료된 것만 바로 빼지만 키의 형식이 바뀐다. 배포하는 동안 옛 Pod의 명령이 실패한다 |
++| `MULTI`로 묶기 | 목록의 만료를 읽고 정하는 일과 끝난 세션을 가리는 일을 한 묶음에서 못 한다 |
++| 주기 작업으로 목록 치우기 | 모든 사용자의 목록을 훑어야 한다 |
++
++## 바꾸지 않은 것
++
++키 이름과 형식, 토큰과 세션의 만료 시간, 갱신 키와 유예, 쿠키, 응답.
++
++## 대가와 한계
++
++- **로그인하는 동안 Redis의 다른 명령이 조금 더 기다린다.** 스크립트 하나가 끝날 때까지다(위의 표). 로그인 자체는 0.69ms에서 0.16ms로 빨라진다. 갱신은 0.19ms와 0.18ms로 같다.
++- **이미 쌓인 목록은 한 번에 사라지지 않는다.** 배포한 뒤 로그인마다 100개까지 확인하므로, 살아 있는 세션이 많을수록 더 걸린다. 끝난 세션 3,000개가 살아 있는 것의 1% 아래로 줄 때까지의 로그인 횟수다([리뷰](https://github.com/load28/tooday/pull/329#issuecomment-8016833848)).
++
++  | 살아 있는 세션 | 로그인 |
++  | --- | --- |
++  | 1개 | 32번 |
++  | 1,000개 | 100번 |
++  | 5,000개 | 267번 |
++
++  "모든 기기에서 로그아웃"을 하면 바로 없어진다. 그때까지 "모든 기기에서 로그아웃"은 main만큼 걸린다.
++- **"모든 기기에서 로그아웃"은 살아 있는 세션 수만큼 걸린다.** 배경의 0.3ms는 살아 있는 세션이 하나일 때다. 세션마다 명령을 하나씩 보내므로 main과 비슷하다. 1,000개에 79ms(main 70ms), 1만 개에 0.75초(main 0.71초), 10만 개에 7.4초(main 7.3초)였다(같은 리뷰).
++- **시간이 지나 사라진 세션은 다음 로그인까지 목록에 남는다.** 100개가 넘는 목록에서는 더 뒤의 로그인까지 남을 수 있다.
++- **14일 동안 쓰지 않은 세션은 토큰이 없어도 90일까지 살아 있는 것으로 센다.** 그래서 목록에도 남는다. main과 같다.
++- **발급의 답만 잃으면 아무도 토큰을 모르는 세션이 하나 남는다.** main과 같다. 이제는 언제나 목록에 있어 "모든 기기에서 로그아웃"이 끝낸다.
++- 운영자가 모든 사용자의 세션을 끝내는 명령(`revokeAll`)이 도는 동안 로그인한 세션은 전처럼 남을 수 있고, 목록에서 빠져 있을 수 있다. 토큰이 남아 있으면 다음 갱신 때 목록에 다시 들어온다.
++- 배포하는 동안 옛 Pod가 끝낸 세션은 목록에 남았다가 로그인 때 빠진다.
++- 스크립트가 `KEYS`에 없는 키를 만들어 본다. 갱신 스크립트와 같이 클러스터 모드가 꺼진 Redis를 전제로 한다.
++- 한 대의 Redis 7 컨테이너로 쟀다. 실제 ElastiCache는 재지 않았다.
++
++## 완료 기준
++
++- [x] 발급은 Redis 명령 하나다
++- [x] 로그아웃, 재사용 탐지, 갱신할 때 드러난 만료로 끝난 세션은 바로 목록에서 빠지고, 같은 사용자의 다른 세션과 다른 사용자는 그대로다
++- [x] 시간이 지나 사라진 세션은 로그인할 때 빠지고, 로그인 한 번은 100개까지만 확인한다. 살아 있는 세션이 100개를 넘어도 로그인을 거듭하면 빠진다
++- [x] 모두 로그아웃하면 이미 사라진 세션도 목록에서 빠진다
++- [x] 모두 로그아웃하는 도중에 로그인한 세션은 살아 있고 목록에 남는다
++- [x] 발급의 답을 잃은 세션도 모두 로그아웃으로 끝난다
++- [x] 발급과 갱신이 쓰는 키에는 모두 만료가 있고, 목록의 만료는 가장 긴 세션보다 짧아지지 않는다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / test / lint:deps / biome
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++>
++> **사용자**(2026-12-23): 덧붙임도 개선하자 브랸치 지우는것 빼고
++>
++> **사용자**(2026-12-23): 회차에 4개를 수향하도록하고 3,4번같은 내용도 골고르 포함시키도록하자 지금은 너무 편향됨
++
++## 작업 로그
++
++- 2026-12-24: 구현하고 임시 커밋으로 쟀다(되돌림). 실행 [51482413172](https://github.com/load28/tooday/actions/runs/51482413172): 이 문서의 표, BFF 테스트 1,652개 통과, 변이 22개 모두 걸림. 이 실행의 biome은 테스트 한 줄의 형식 때문에 실패했고, 그 뒤 고쳤다.
++- 같은 실행에서 Pod 둘이 발급, 갱신(갱신 키가 있거나 없음), 로그아웃, 모두 로그아웃을 한꺼번에 네 개까지 겹치는 무작위 순서 2,000개를 돌렸다. 그 절반쯤에서는 명령이 가기 전이나 답이 오기 전에 끊기고, 갱신과 로그아웃은 한 번 다시 보냈다. 살아 있는데 목록에 없는 세션, 끝났는데 목록에 있는 세션, 되살아난 세션, 만료 없는 키는 없었다. 한 Pod를 main의 코드로 바꾼 2,000개에서도 살아 있는 세션이 목록에서 빠지거나 되살아나지 않았다(main 쪽 명령은 끊지 않았다).
++- 같은 실행에서 메모리, Redis, SQL 저장소에 같은 순서 250개를 차례로 보냈다. 갱신의 결과, 재사용 알림, 발급의 만료, 세션이 살아 있는지가 모두 같았다.
++- 2026-12-24: 리뷰의 필수 둘과 제안 둘을 반영했다. 살아남은 변이 셋(목록의 만료를 처음 한 번만 정함, 무작위 대신 앞의 100개만 봄, 이미 사라진 세션은 폐기할 때 목록에서 안 뺌)을 잡는 테스트를 더했고, 모은 변이 25개가 작업 환경의 Redis 7.0에서 모두 걸렸다. 무작위로 고르는 테스트가 저절로 실패할 확률은 10억분의 2보다 작다.
+diff --git a/docs/tasks/T315-back-to-today-after-delete.md b/docs/tasks/T315-back-to-today-after-delete.md
+new file mode 100644
+index 0000000..4fd3799
+--- /dev/null
++++ b/docs/tasks/T315-back-to-today-after-delete.md
+@@ -0,0 +1,115 @@
++# T315 — 업무를 지우면 오늘로 돌아간다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++상세 화면은 지우기가 성공하면 오늘 화면으로 가게 되어 있다(`apps/web/src/features/tasks/task-detail-screen.tsx`의 `deleteTask.mutate`). **그런데 main은 보통 삭제에서도 옮기지 않고 "태스크를 찾을 수 없어요"에 멈춘다.** 실제 Chrome에서 여섯 번 모두 그랬다.
++
++이동은 `mutate(input, { onSuccess })`의 콜백에 있다. 이 콜백은 mutation을 쥔 컴포넌트가 끝나기 전에 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)). 삭제를 쥔 `TaskEditor`는 업무 행이 있을 때만 그려지는데, 행은 삭제 명령이 끝나기 전에 빠진다(`commands.ts`의 `deleteTask`가 `confirmRemoval`을 기다린다). 지워진 것이 동기화로 먼저 오면 답보다도 일찍 빠진다.
++
++## 작업 내용
++
++목적 하나: 코드에 이미 적힌 이동이 불리게 한다.
++
++1. **삭제를 행이 없어도 남는 `TaskDetailScreen`이 쥔다.** `TaskEditor`는 `isDeleting`, `deleteFailed`, `onDelete`만 받는다.
++2. **지우기를 누른 업무를 기억해, 행이 빠져도 실패가 아닌 동안은 상세를 그대로 그린다.** 성공한 뒤 오늘 화면이 열릴 때까지 버튼은 도는 중이라 두 번 지우지 않는다. 실패했는데 행도 없으면 전처럼 "찾을 수 없어요"다.
++3. **화면을 떠났으면 옮기지 않는다.** TanStack Router는 다음 화면의 loader가 끝날 때까지 앞 화면을 마운트해 둔다. 그 사이에 삭제의 답이 오면 이동이 불려, 뒤로 간 사용자를 오늘 화면으로 끌고 간다. 그래서 화면이 처음 그려질 때 자기 주소를 한 번 잡아(`ownPathname`), 답이 왔을 때의 `router.state.location`과 견준다. 다른 업무의 상세로 옮기면 라우트의 `key`가 화면을 새로 만들어 주소도 새로 잡는다.
++4. **이동은 상세의 자리를 오늘로 바꾼다**(`replace: true`). 기록에 더하면 뒤로 한 번에 지운 업무의 주소로 가 404 화면이 나온다.
++5. `web-cache-policy.md`에 두 규칙을 적는다. 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥐고, 이동하는 콜백은 화면을 떠났으면 옮기지 않는다.
++
++`mutate`의 다른 `onSuccess` 다섯(설정의 로그아웃, 비밀번호 변경, 모든 기기에서 로그아웃, 계정 삭제와 상세의 제목)은 업무 행이 사라지는 명령이 아니라 그대로 둔다.
++
++### 설계에서 바꾼 것
++
++- **시안에는 3번과 4번이 없었다.** 뒤로 간 화면을 여는 사이에 답이 오면 시안은 오늘 화면으로 갔다. main은 이동이 아예 불리지 않아 돌아간 화면에 머물렀으므로, 시안대로면 새로 생기는 손실이다. 4번은 #331의 리뷰가 찾았다.
++- **테스트는 라우터를 흉내 내지 않고 실제 라우트를 쓴다.** 떠나는 순서와, 다른 업무의 상세로 옮길 때 화면을 새로 만드는 것(`tasks/$taskId/route.tsx`의 `key`)은 흉내로는 보이지 않는다.
++
++### 떠났는지를 무엇으로 아는가
++
++라우터의 주소 둘은 바뀌는 때가 다르다. `location`은 떠나기 시작할 때, `resolvedLocation`은 새 화면이 그려진 뒤에 바뀐다([문서](https://tanstack.com/router/latest/docs/framework/react/api/router/RouterStateType)). 답이 왔을 때는 `location`과 견준다. 이 화면의 주소를 얻는 방법은 다섯을 견줬다.
++
++| 이 화면의 주소 | 틀리는 순서 |
++| --- | --- |
++| 누를 때의 `location` | 뒤로 간 화면을 여는 사이에 누르면 갈 곳의 주소다. 오늘로 끌려간다 |
++| 누를 때의 `resolvedLocation` | 브라우저가 그린 상세에 버튼이 막 붙은 때는 앞 화면의 주소거나 비어 있다. 그때 누르면 버튼이 계속 돈다 |
++| `buildLocation` | 주소가 `/`로 끝나면 어긋나 버튼이 계속 돈다 |
++| `matchRoute` | 떠나는 중인지에 따라 옵션을 바꿔야 한다. 리뷰가 잰 방법은 `/`로 끝나는 주소에서 버튼이 계속 돌았다 |
++| **처음 그려질 때의 `location`** | 위의 순서가 모두 맞는다. 남는 것은 아래 한계에 적는다 |
++
++`resolvedLocation`의 틈은 버튼이 DOM에 붙은 것을 보자마자 코드로 눌러야 났다. 그 뒤의 첫 작업에서 누르면 24번 모두 맞았다([실행](https://github.com/load28/tooday/actions/runs/51487713224)). 사람이 겪기는 어렵지만 라우터의 속에 기대지 않는 쪽을 골랐다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 이동을 명령이나 캐시에서 부르기 | entities가 화면의 이동을 알게 된다 |
++| 답을 기다리지 않고 바로 오늘로 옮기기 | 실패를 보일 화면이 없다 |
++| 답이 왔을 때 `resolvedLocation`과 견주기 | 다음 화면을 여는 사이에는 아직 앞 화면의 주소라 떠난 것을 모른다 |
++
++## 잰 것
++
++실제 Chrome, 실제 웹과 BFF다. BFF 앞의 프록시가 삭제의 답을 붙잡았다. 웹과 API의 호스트가 같을 때와 다를 때를 모두 쟀고 결과가 같았다. 시안은 같을 때만 쟀다([main과 시안](https://github.com/load28/tooday/actions/runs/51483250983), [이 태스크](https://github.com/load28/tooday/actions/runs/51489786238), T313을 받은 뒤의 코드).
++
++| 순서 | main | 시안 | 이 태스크 |
++| --- | --- | --- | --- |
++| 보통 삭제 | "찾을 수 없어요"에 멈춤 | 오늘 | 오늘 |
++| 답이 1.5초 늦음(동기화가 먼저 옴) | 답 전부터 "찾을 수 없어요" | 버튼이 돌다가 오늘 | 버튼이 돌다가 오늘 |
++| 뒤로 간 화면이 다 열린 뒤 답 | 돌아간 화면 | 돌아간 화면 | 돌아간 화면 |
++| 뒤로 간 화면을 여는 사이 답 | 돌아간 화면 | **오늘로 끌려감** | 돌아간 화면 |
++| 뒤로 간 화면을 여는 사이에 누름 | 돌아간 화면(리뷰의 측정) | 재지 않음 | 돌아간 화면 |
++| 지운 뒤 뒤로 한 번 | 프로젝트(리뷰의 측정) | 재지 않음 | 프로젝트 |
++| 버튼이 붙자마자 누름 | 재지 않음 | 재지 않음 | 오늘 |
++
++보통 삭제는 호스트마다 세 번, 버튼이 붙자마자 누른 것은 앱 안에서 연 상세와 문서로 연 상세에서 열 번씩, 나머지는 두 번씩이다. 이 태스크에서 삭제가 성공한 순서는 모두 "찾을 수 없어요"를 거치지 않았다.
++
++다른 기기가 지운 순서는 이동을 고치기 전의 코드로 쟀다. 503으로 실패한 뒤 지워졌거나 누르지 않았는데 지워지면 main과 같이 "찾을 수 없어요"다. 지금 코드에서는 테스트로 고정한다.
++
++- 새 테스트 15개는 T313 전의 main에서 아홉이 실패한다.
++- 변이 23개를 모두 잡았다. 행을 붙잡지 않기, 도는 동안만 붙잡기, 실패해도 붙잡기, 떠나도 옮기기, 업무 상세이기만 하면 옮기기, 위 표의 다른 방법들, 기록에 더하기, 라우트의 `key`를 빼기 등이다.
++
++## 바뀌는 동작
++
++화면의 요소, 문구, 배치는 그대로다. 삭제가 성공하면 "찾을 수 없어요" 대신 오늘 화면으로 간다.
++
++## 대가와 한계
++
++- **지워진 것이 동기화로 먼저 왔는데 답이 늦으면, 답이 오거나 요청의 상한(30초)까지 버튼이 돈다.** main은 바로 "찾을 수 없어요"였다. 그 사이 뒤로 가기는 된다.
++- 서버는 지웠는데 답을 잃으면 전처럼 "찾을 수 없어요"로 끝난다. 지우기 전의 503이면 전처럼 다시 눌러야 한다.
++- 이미 열린 상세의 주소에 `/`만 덧붙으면 지운 뒤 옮기지 않고 버튼이 돈다. 앱의 이동은 이런 주소를 만들지 않는다. 다른 화면에서 `/`로 끝나는 주소로 들어오는 것은 된다.
++- Safari와 Firefox는 재지 않았다. 재는 코드와 변이 스크립트는 저장소에 남기지 않는다.
++
++## 완료 기준
++
++- [x] 답이 먼저 오든 동기화가 먼저 오든 "찾을 수 없어요"를 거치지 않고 오늘로 간다
++- [x] 실패하면 쓰던 제목과 함께 남아 오류를 보이고, 다시 누르면 오늘로 간다
++- [x] 다른 기기가 지웠거나 실패한 뒤 지워졌으면 "찾을 수 없어요"다
++- [x] 답을 기다리다 뒤로 가거나 다른 업무의 상세로 옮기면 그 화면에 머문다. 떠나는 중에 눌러도 같다
++- [x] 막 열린 상세에서 바로 지워도 오늘로 간다
++- [x] 지운 뒤 뒤로 가면 상세를 열기 전 화면이다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / test / lint:deps / biome
++- [x] `web-cache-policy.md`
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 103회차 T315의 개발을 맡습니다. 업무를 지우면 코드에 이미 적힌 대로 오늘 화면으로 가게 합니다(웹). 지금은 보통 삭제에서도 "태스크를 찾을 수 없어요"에 멈춘다고 합니다. [중략] 특히 지우는 동안 다른 업무의 상세로 옮기거나 뒤로 가는 순서, 답이 늦는 사이 떠난 사용자를 오늘 화면으로 끌고 가지 않는지, 실패한 뒤 다른 기기가 지우는 순서를 봅니다. [중략]
++
++> **Claude(코디네이터, 리뷰와 대조 중계)**: #331의 리뷰가 끝났습니다. 보통 삭제가 멈추던 문제는 풀렸고 구조도 맞다고 합니다. 필수 셋과 제안 둘을 반영해 주세요. [중략]
++>
++> - R1: 지운 뒤 뒤로 한 번이면 404 화면이 나옵니다. main은 프로젝트로 돌아갔으니 새 손실입니다. 이동을 replace: true로 합니다.
++>
++> [중략]
++
++> **Claude(코디네이터)**: R2의 고침을 바꿉니다. [중략] 누를 때 묻지 않고, 화면이 처음 그려질 때 주소를 한 번 잡아 답이 왔을 때의 router.state.location.pathname과 견줍니다. [중략]
++
++## 작업 로그
++
++- 2026-12-24: 설계의 구조에 동의하고, 떠난 사용자를 끌고 가는 순서 하나를 막아 구현했다. 웹 테스트 752개, 타입 검사, Biome, 의존 규칙, 변이, 실제 Chrome을 CI에서 확인하고 임시 커밋을 되돌렸다. 캐시 정책 문서에 규칙을 적었다.
++- 2026-12-24: #331의 리뷰와 아키텍처 대조를 반영했다. 떠났는지를 화면이 처음 그려질 때의 주소로 판정하고, 이동이 상세의 자리를 바꾸게 했다. 떠나는 중에 누름, 막 열린 뒤 누름, 지운 뒤 뒤로 가기, 다른 업무로 옮기는 순서를 테스트로 고정했다. main(T313, T314)을 받은 코드로 웹 테스트 766개, 타입 검사, Biome, 의존 규칙, 변이, 실제 Chrome을 CI에서 확인하고 임시 커밋을 되돌렸다.
+diff --git a/docs/tasks/T316-keep-sync-out-of-task-cache.md b/docs/tasks/T316-keep-sync-out-of-task-cache.md
+new file mode 100644
+index 0000000..f905fb4
+--- /dev/null
++++ b/docs/tasks/T316-keep-sync-out-of-task-cache.md
+@@ -0,0 +1,81 @@
++# T316 — 업무 캐시에서 서버와 맞추는 일을 나눈다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++`apps/web/src/entities/task/server-cache.ts`(7fc2fa0에서 453줄)에 세 가지가 섞여 있다. 화면이 쓸 컬렉션과 조회식을 만들고 여는 일, 서버에 언제 무엇을 묻고 답을 어떤 순서로 넣을지, 답 하나로 어느 행을 넣고 뺄지다.
++
++최근의 동기화 수정(T300, T305, T306, T310, T313)이 모두 이 파일을 고쳤다. 하나를 고치려면 나머지를 지나가야 한다.
++
++## 작업 내용
++
++목적 하나: 업무 캐시 파일을 하는 일에 따라 셋으로 나눈다. 동작은 그대로다.
++
++| 파일 | 하는 일 | 줄 |
++| --- | --- | --- |
++| `server-cache.ts` | 컬렉션과 조회식을 만들고 열기, SSR로 넘기기, 정리, 조립 | 184 |
++| `task-sync.ts` | 언제 무엇을 묻고 어떤 순서로 넣을지: 커서, 범위, 신호, 만료, 도는 액션 | 268 |
++| `source-rows.ts` | 답 하나로 어느 행을 넣고 뺄지 | 76 |
++
++- **부르는 쪽은 바뀌지 않는다.** `createTaskServerCache`의 입력과 돌려주는 것이 같고, 테스트 파일은 고치지 않았다.
++- `server-cache.ts`는 `task-sync.ts`가 준 `taskSource`와 `projectSource`를 컬렉션에 꽂는다. 커서와 행을 직접 만지지 않는다.
++- `source-rows.ts`는 처음 보는 업무를 받을지(`acceptsNew`)와 받아 둔 범위(`loadedScopes`)만 묻는다. 델타의 업무와 프로젝트를 넣는 두 호출은 `applyDelta` 하나가 된다.
++- 있던 주석은 옮긴 코드와 함께 둔다.
++- 화면이 새 두 파일을 직접 쓰지 못하게 의존 규칙에 더한다.
++
++### 설계와 다른 것
++
++- **액션을 감싸는 자리를 하나로 했다.** 시안은 구독을 붙잡는 `try`가 `sync.whileActing` 바깥에 있어, 행 정리가 구독을 놓기보다 먼저 왔다. 안쪽에 두면 main처럼 놓은 뒤에 정리하고, 세션이 끝났는지는 `sync.whileActing`이 스스로 본다.
++- `clear`는 범위만 비우므로 `clearScopes`로 불렀다. 밖에서 쓰지 않는 타입의 `export`는 뺐다.
++- `task-sync.ts`가 조회식을 모른다고 적지 않았다. 컬렉션이 준 조회 조건을 범위로 바꾸는 일은 이 파일이 한다.
++
++### 기각한 대안
++
++| 방법 | 까닭 |
++| --- | --- |
++| 둘로만 나누기(행 고르기를 `task-sync.ts`에 두기) | 순서를 읽다가 행을 고르는 규칙을 지나가야 한다 |
++| 커서, 액션, 범위를 저마다 파일로 | 다시 맞추기 하나가 셋을 함께 쓴다. 나누면 서로 넘기는 것만 는다. 커서와 범위의 규칙은 이미 `sync-cursor.ts`와 `held-scopes.ts`에 있다 |
++| 액션의 시작과 끝을 따로 부르게 하기 | 끝을 빠뜨리면 행 정리가 멈춘다. 감싸면 빠뜨릴 수 없다 |
++
++## 확인한 것
++
++작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다. 그 뒤 제품 코드는 바뀌지 않았다.
++
++- **옮긴 줄:** 빈 줄을 빼고 부르는 이름이 바뀐 것(`taskRows` → `rows.tasks` 등)을 맞추면, 옛 파일의 417줄 가운데 376줄이 새 세 파일에 그대로 있다.
++- **main과 견줌:** 두 코드를 한 프로세스에서 같은 무작위 순서(25단계)로 돌리고 적은 줄을 견줬다. 요청과 그 인자, 컬렉션이 알린 변경, 구독, 저장과 화면 열기의 끝, 그 시각, 40ms마다 본 화면 상태와 SSR로 넘길 값이다. **16,937개 모두 같다**([실행](https://github.com/load28/tooday/actions/runs/51490540818)). 그 가운데 279개는 같은 밀리초에 끝난 것끼리의 알림 차례만 다르다. 감싸는 함수가 한 겹 늘어 액션의 끝이 마이크로태스크 몇 개만큼 뒤에 온다. 요청과 화면 변경의 차례는 이때도 같다.
++- **순서에 든 것:** 화면 열고 떠나기, 업무 고치기·만들기·지우기, 프로젝트 만들기, 다른 기기의 업무와 프로젝트 변경, 두 집계, 503, 바뀐 계정, 커서 만료, 멈춘 저장, SSR로 넘겨받은 시작, 빈 커서로 시작, 실시간을 끈 캐시, 도중에 끝낸 세션.
++- **비교가 둔하지 않은지:** 같은 코드끼리는 5,424개가 끝난 차례까지 모두 같다([실행](https://github.com/load28/tooday/actions/runs/51490259953)). 나눈 세 파일을 한 군데씩 틀리게 한 63개 가운데 52개를 비교가 잡는다. 많게는 727번째 순서에서 잡았다.
++- **있던 테스트:** 같은 63개 가운데 59개가 웹 테스트에 걸린다. 비교나 테스트에 걸리는 것은 61개다([실행](https://github.com/load28/tooday/actions/runs/51491229925)에서 남은 것을 웹 테스트 전체로 다시 쟀다).
++- **의존 규칙:** `features`의 파일이 `task-sync.ts`나 `source-rows.ts`를 가져오면 `web-features-no-server-cache-internals`에 걸린다(같은 실행).
++- 타입 검사, Biome, 의존 규칙, 웹 테스트 751개가 통과했다.
++
++## 대가와 한계
++
++- **걸리지 않는 변이 둘:** 세션이 끝난 뒤 화면 열기와 액션을 맨 앞에서 막는 검사(`assertActive`)를 뺀 것이다. 뒤의 검사가 같은 오류로 막아 결과가 같았다.
++- **테스트에 없고 비교만 잡는 것이 둘:** 빈 커서로 시작할 때 프로젝트 조회를 미리 열지 않기, 액션 동안 원본을 붙잡기. 테스트를 고치지 않았으므로 main에서도 고정하지 않던 것이다.
++- 비교는 한 탭의 캐시를 가짜 서버로 돌린 것이다. 실제 브라우저와 SSR 렌더는 있던 테스트가 본다.
++- 줄은 모두 75줄 는다. 가져오기, 넘기는 타입, 넘겨주는 자리다. `task-sync.ts`가 내보내는 이름은 16개이고, 그 가운데 다섯(`confirm*`, `showSaved`)은 `server-cache.ts`가 `commands.ts`에 그대로 넘긴다.
++- `git blame`은 옮긴 줄에서 끊긴다. [`git blame -C`](https://git-scm.com/docs/git-blame)로 이어 본다.
++
++## 완료 기준
++
++- [x] 있던 테스트를 고치지 않고 통과한다
++- [x] 무작위 순서에서 요청, 시각, 화면 상태가 main과 같다(같은 밀리초에 끝난 것끼리의 알림 차례는 빼고)
++- [x] 일부러 틀린 코드를 비교가 잡는다
++- [x] 화면이 새 파일을 직접 가져오면 의존 규칙에 걸린다
++- [x] typecheck / web test / lint:deps / biome
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++>
++> **사용자**(2026-12-23): 회차에 4개를 수향하도록하고 3,4번같은 내용도 골고르 포함시키도록하자 지금은 너무 편향됨
++
++## 작업 로그
++
++- 2026-12-24: 파일을 나누고, CI 임시 커밋으로 main과의 비교와 변이 63개를 재고 되돌렸다.
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index ffc93d7..ba8aa1f 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -333,3 +333,7 @@
+ | T310 | [첫 화면은 프로젝트를 따로 묻지 않는다](T310-first-screen-asks-once.md) | 높음 | ✅ 완료 |
+ | T311 | [저장소가 잠깐 멈춰도 토큰 갱신이 이어진다](T311-refresh-survives-short-stalls.md) | 높음 | ✅ 완료 |
+ | T312 | [업무의 SQL 저장소를 하는 일마다 나눈다](T312-sql-stores-by-topic.md) | 중간 | ✅ 완료 |
++| T313 | [답이 오지 않는 저장이 다른 것을 막지 않는다](T313-stalled-save-holds-nothing-else.md) | 높음 | ✅ 완료 |
++| T314 | [로그인은 한 번에 저장하고, 끝난 세션은 목록에서 빠진다](T314-login-in-one-step.md) | 높음 | ✅ 완료 |
++| T315 | [업무를 지우면 오늘로 돌아간다](T315-back-to-today-after-delete.md) | 높음 | ✅ 완료 |
++| T316 | [업무 캐시에서 서버와 맞추는 일을 나눈다](T316-keep-sync-out-of-task-cache.md) | 중간 | ✅ 완료 |
