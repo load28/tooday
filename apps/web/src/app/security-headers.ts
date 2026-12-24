@@ -24,6 +24,10 @@ export function buildWebSecurityHeaders({ isProduction }: WebSecurityHeaderOptio
   };
 }
 
+export function buildDocumentHeaders(options: WebSecurityHeaderOptions): Record<string, string> {
+  return { ...buildWebSecurityHeaders(options), 'Cache-Control': 'no-store' };
+}
+
 const NONCE_BYTES = 16;
 /** base64 16바이트 = 24자(패딩 포함). 헤더 주입을 막으려 이 형태만 받는다. */
 const NONCE_PATTERN = /^[A-Za-z0-9+/]{22}==$/;

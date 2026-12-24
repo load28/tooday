@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { RedisClient } from 'bun';
 import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
 const repo = join(import.meta.dir, '..');
 const ACCESS_COOKIE = 'tooday_access';
 const REFRESH_COOKIE = 'tooday_refresh';
+const SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS = 2_000;
 
 interface Server {
   command: string[];
@@ -21,6 +23,9 @@ function freePorts() {
   holders.bff.stop();
   return ports;
 }
+
+const redis = new RedisClient(process.env.REDIS_TEST_URL);
+afterAll(() => redis.close());
 
 beforeAll(async () => {
   const build = Bun.spawn(['bun', 'run', 'build'], {
@@ -70,6 +75,9 @@ describe.each([
   const readApi = (procedure: string, input: object) =>
     `fetch('${api}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}', { credentials: 'include' })
       .then((answer) => answer.json())`;
+
+  const cacheControlOf = (address: string) =>
+    page.evaluate(`fetch(${address}).then(({ headers }) => headers.get('cache-control'))`);
 
   const readWhen = (expected: string, holds: (screen: ScreenRecord) => boolean) =>
     waitFor(async () => {
@@ -128,6 +136,17 @@ describe.each([
     },
     30_000,
   );
+
+  test.each(['/login', '/', '/no-such-page'])('문서는 저장하지 않게 한다: %s', async (path) => {
+    await openAndRead('/login', '가입하기');
+    expect(await cacheControlOf(`'${path}'`)).toBe('no-store');
+  });
+
+  test('이름에 해시가 든 정적 파일은 오래 저장하게 한다', async () => {
+    await openAndRead('/login', '가입하기');
+    const asset = "performance.getEntriesByType('resource').find(({ name }) => name.includes('/assets/')).name";
+    expect(await cacheControlOf(asset)).toBe('public, max-age=31536000, immutable');
+  });
 
   describe('로그인한 사람은', () => {
     const account = { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID() };
@@ -195,6 +214,37 @@ describe.each([
       await openAndRead('/projects', '인사이트');
       expect(await callApi('auth.logoutAll', {})).toBe(200);
       expect(await openAndRead('/projects', '가입하기')).toMatchObject({ path: '/login', errors: [] });
+    }, 60_000);
+
+    test('로그아웃하고 다른 곳으로 간 뒤 뒤로 가면 앞 사용자의 화면이 비치지 않고 로그인 화면이 열린다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/settings', account.email);
+      expect(await callApi('auth.logout', {})).toBe(200);
+      await page.open('about:blank');
+      await page.back();
+      const reopened = await readWhen('로그인 화면이 열린다', ({ path, text }) => path === '/login' && text.includes('가입하기'));
+      expect(reopened.seen.join()).not.toContain(account.email);
+    }, 60_000);
+
+    test('다른 곳으로 떠난 화면은 SSE 자리를 바로 내놓는다', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      const { result } = (await page.evaluate(readApi('auth.getCurrentUser', {}))) as { result: { data: { user: { id: string } } } };
+      const expectSeats = (count: number, timeoutMs?: number) =>
+        waitFor(async () => expect(await redis.zcard(`sse:${result.data.user.id}`)).toBe(count), timeoutMs);
+      await openAndRead('/projects', '인사이트');
+      await expectSeats(1);
+      await page.open('about:blank');
+      await expectSeats(0, SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS);
+    }, 60_000);
+
+    test('앱 안에서 옮겼다가 뒤로 가면 문서를 새로 열지 않는다', async () => {
+      await openAndRead('/projects', '인사이트');
+      await page.press('인사이트');
+      await readWhen('인사이트가 열린다', ({ path }) => path === '/insights');
+      const openedAt = await page.evaluate('performance.timeOrigin');
+      await page.back();
+      await readWhen('프로젝트로 돌아온다', ({ path }) => path === '/projects');
+      expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
     }, 60_000);
 
     test('다른 탭에서 로그아웃한 것을 알게 된 설정 화면에서 단추를 누르면 로그인 화면으로 간다', async () => {

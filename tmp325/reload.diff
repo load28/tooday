@@ -1,0 +1,13 @@
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index bcaabe5..bb2f8c9 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -45,6 +45,8 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
+   });
+ }
+ 
++if (typeof window !== 'undefined') window.addEventListener('pageshow', ({ persisted }) => { if (persisted) location.reload(); });
++
+ export function getRouter() {
+   const { sessionRpc, rpcFor, onSessionLost, onAccountChanged } = createTrpc();
+ 

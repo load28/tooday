@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { buildDocumentCsp, buildWebSecurityHeaders } from '../../apps/web/src/app/security-headers.ts';
+import { buildDocumentCsp, buildDocumentHeaders, buildWebSecurityHeaders } from '../../apps/web/src/app/security-headers.ts';
 import {
   bffServer,
   containerLimits,
@@ -19,7 +19,8 @@ const bffPublicUrl = 'https://api.example.com';
 const nonce = `${'A'.repeat(22)}==`;
 const otherNonce = `${'B'.repeat(22)}==`;
 const commonHeaders = buildWebSecurityHeaders({ isProduction: true });
-const documentHeaders = { ...commonHeaders, 'Content-Security-Policy': buildDocumentCsp(nonce, bffPublicUrl) };
+const unsignedDocumentHeaders = buildDocumentHeaders({ isProduction: true });
+const documentHeaders = { ...unsignedDocumentHeaders, 'Content-Security-Policy': buildDocumentCsp(nonce, bffPublicUrl) };
 const page = `<html><head><script nonce="${nonce}">1</script></head><body><script nonce="${nonce}" src="/a.js"></script></body></html>`;
 
 const without = (headers: Record<string, string>, name: string): Record<string, string> =>
@@ -48,8 +49,8 @@ describe('문서 응답', () => {
     expect(Object.keys(commonHeaders)).toContain('Strict-Transport-Security');
   });
 
-  test.each(Object.keys(commonHeaders))('공통 헤더 %s가 빠지거나 다르거나 두 번 오면 실패한다', (name) => {
-    const value = commonHeaders[name];
+  test.each(Object.keys(unsignedDocumentHeaders))('헤더 %s가 빠지거나 다르거나 두 번 오면 실패한다', (name) => {
+    const value = unsignedDocumentHeaders[name];
     const error = (now: string | null) => [`${name} 헤더가 ${JSON.stringify(value)}여야 한다(지금: ${JSON.stringify(now)})`];
     expect(errorsOf({ headers: without(documentHeaders, name) })).toEqual(error(null));
     for (const now of ['x', `${value}, ${value}`]) {

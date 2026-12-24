@@ -17,6 +17,8 @@ const READ_SCREEN = `({
   seen: window.seenTexts,
 })`;
 
+const TAKES_INPUT = `((element) => Object.keys(element).some((key) => key.startsWith('__reactProps')))`;
+
 interface Message {
   id?: number;
   method?: string;
@@ -57,7 +59,6 @@ export function startChrome({ origins, hostsOnThisMachine }: ChromeOptions) {
       'google-chrome',
       '--headless=new',
       '--no-sandbox',
-      '--disable-features=BackForwardCache',
       '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
       `--host-resolver-rules=MAP ${hostsOnThisMachine} 127.0.0.1`,
@@ -140,6 +141,7 @@ async function connectPage(url: string) {
     async read(): Promise<ScreenRecord> {
       return { ...((await evaluate(READ_SCREEN)) as Omit<ScreenRecord, 'errors'>), errors };
     },
+    back: () => evaluate('{ setTimeout(() => history.back()); }'),
     deleteCookie: (name: string, address: string) => send('Network.deleteCookies', { name, url: address }),
     async cookieNames(address: string) {
       const { cookies = [] } = await send('Network.getCookies', { urls: [address] });
@@ -149,7 +151,7 @@ async function connectPage(url: string) {
       waitFor(() =>
         evaluate(`{
           const input = document.querySelector('input[name="${name}"]');
-          if (!Object.keys(input).some((key) => key.startsWith('__reactProps'))) throw new Error('${name} 칸이 아직 입력을 받지 않는다');
+          if (!${TAKES_INPUT}(input)) throw new Error('${name} 칸이 아직 입력을 받지 않는다');
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
           input.dispatchEvent(new Event('input', { bubbles: true }));
         }`),
@@ -159,7 +161,7 @@ async function connectPage(url: string) {
         evaluate(`(async () => {
           const label = ${JSON.stringify(label)};
           const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
-          if (!button || button.disabled) throw new Error(label + ' 단추를 누를 수 없다');
+          if (!button || button.disabled || !${TAKES_INPUT}(button)) throw new Error(label + ' 단추를 누를 수 없다');
           const result = await ${rightAfter};
           button.click();
           return result;
