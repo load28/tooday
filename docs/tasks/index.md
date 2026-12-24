@@ -345,3 +345,4 @@
 | T322 | [새 업무를 만들고 떠난 사람을 오늘로 끌고 가지 않는다](T322-stay-where-the-user-went.md) | 높음 | ✅ 완료 |
 | T323 | [숫자 설정은 값이 닿는 곳이 받는 만큼만 받는다](T323-number-settings-have-upper-bounds.md) | 높음 | ✅ 완료 |
 | T324 | [업무 저장소 포트에는 제품이 부르는 것만 둔다](T324-task-store-port-only-what-is-called.md) | 중간 | ✅ 완료 |
+| T325 | [문서를 브라우저에 저장하지 않아 뒤로 가기가 앞 사용자의 화면을 되살리지 않는다](T325-do-not-store-documents.md) | 높음 | ✅ 완료 |
