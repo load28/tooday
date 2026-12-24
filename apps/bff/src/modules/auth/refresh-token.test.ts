@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { deriveSuccessorToken, isRefreshTokenExpired, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
+import {
+  deriveSuccessorToken,
+  isRefreshTokenExpired,
+  newSessionRefreshToken,
+  newSuccessorToken,
+  sessionIdOfToken,
+} from '#bff/modules/auth/refresh-token';
 
 describe('deriveSuccessorToken (T267)', () => {
   const input = { token: 'old-token', refreshKey: 'refresh-key', seed: 'seed' };
@@ -11,6 +17,27 @@ describe('deriveSuccessorToken (T267)', () => {
 
   it.each([{ token: 'other' }, { refreshKey: 'other' }, { seed: 'other' }])('재료가 하나라도 다르면 다른 토큰: %j', (other) => {
     expect(deriveSuccessorToken({ ...input, ...other })).not.toBe(deriveSuccessorToken(input));
+  });
+});
+
+describe('토큰의 세션 (T329)', () => {
+  const UUID_V8 = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+  it('세션 id는 토큰의 세션 비밀에서 나오고, 저장할 수 있는 UUID다', () => {
+    const issue = () => newSessionRefreshToken({ userId: 'u', now: 0, idleTtlMs: 1, absoluteTtlMs: 1 });
+    const [one, other] = [issue(), issue()];
+    expect(one.sessionId).toMatch(UUID_V8);
+    expect(sessionIdOfToken(one.token)).toBe(one.sessionId);
+    expect(other.sessionId).not.toBe(one.sessionId);
+    expect(one.token).not.toContain(one.sessionId);
+  });
+
+  it('세션 비밀이 없는 옛 형식의 토큰은 회전해도 옛 형식이다', () => {
+    const token = 'a'.repeat(64);
+    expect(sessionIdOfToken(token)).toBeNull();
+    for (const refreshKey of [undefined, 'k'.repeat(43)]) {
+      expect(newSuccessorToken({ token, refreshKey }).token).toMatch(/^[0-9a-f]{64}$/);
+    }
   });
 });
 

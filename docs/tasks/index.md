@@ -349,6 +349,7 @@
 | T326 | [데이터와 커서를 한 스냅샷에서 읽는 것을 테스트로 지킨다](T326-guard-one-snapshot-reads.md) | 높음 | ✅ 완료 |
 | T327 | [갱신이 겹쳤을 때 진 탭이 이긴 탭까지 로그아웃시키지 않는다](T327-keep-session-when-refreshes-overlap.md) | 높음 | ✅ 완료 |
 | T328 | [메모리 업무 저장소를 SQL 쪽과 같은 모양으로 나눈다](T328-memory-stores-like-sql.md) | 중간 | ✅ 완료 |
+| T329 | [리프레시 토큰이 자기 세션을 증명하게 한다](T329-refresh-token-proves-its-session.md) | 높음 | ✅ 완료 |
 | T330 | [브라우저가 되살린 문서는 가린 채 다시 읽는다](T330-reread-restored-documents.md) | 높음 | ✅ 완료 |
 | T331 | [레이트 리밋의 남은 시간은 지금의 창을 넘지 않는다](T331-rate-limit-within-current-window.md) | 중간 | ✅ 완료 |
 | T332 | [구독 유지의 테스트를 그 코드 옆으로 옮긴다](T332-subscription-tests-beside-subscription.md) | 중간 | ✅ 완료 |

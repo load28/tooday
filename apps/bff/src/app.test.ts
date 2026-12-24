@@ -187,7 +187,7 @@ describe('auth.signup', () => {
     expect(res.status).toBe(200);
     expect(user).toMatchObject({ email: 'test@tooday.app', name: '테스터' });
     expect(token.split('.')).toHaveLength(3); // 액세스는 JWT
-    expect(refreshToken).toHaveLength(64); // 리프레시는 불투명 토큰
+    expect(refreshToken).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}$/); // 리프레시는 불투명 토큰
     expect(setCookies).toContain(serializeAccessCookie({ config, token }));
     expect(setCookies).toContain(serializeRefreshCookie({ config, token: refreshToken }));
     expect(res.headers.get('cache-control')).toBe(PRIVATE_CACHE_CONTROL);
@@ -1451,6 +1451,24 @@ describe('auth.refresh', () => {
       expect(reused.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
       expect((await refreshRotated()).status).toBe(401);
     });
+  });
+
+  it('저장소에 기록이 없는 토큰도 살아 있는 세션의 것이면 401로 답하고 쿠키를 지우며, 세션을 끝내고 한 번 알린다 (T329)', async () => {
+    const { logger, lines } = recordingLogger();
+    const { app, config } = setup({ refreshReuseGraceMs: 0 }, { logger });
+    const { refreshToken } = await signup(app);
+    const [sessionSecret = ''] = refreshToken.split('.');
+    const unrecorded = `${sessionSecret}.${'0'.repeat(64)}`;
+    const refresh = (token: string) =>
+      app.request(trpcPath('auth.refresh'), postJson({ input: {}, headers: { Cookie: refreshCookieHeader({ config, token }) } }));
+
+    const refused = await refresh(unrecorded);
+    expect(refused.status).toBe(401);
+    expect(refused.headers.getSetCookie()).toEqual(serializeAuthCookieRemovals(config));
+    expect((await refresh(refreshToken)).status).toBe(401);
+    expect((await refresh(unrecorded)).status).toBe(401);
+    expect(lines.filter(({ message }) => message === 'auth_refresh_reuse_detected')).toHaveLength(1);
+    for (const secret of [sessionSecret, unrecorded]) expect(JSON.stringify(lines)).not.toContain(secret);
   });
 
   it('본문으로 토큰을 보내는 네이티브도 같은 갱신 키로 다시 보내면 같은 새 토큰을 받는다', async () => {

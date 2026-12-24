@@ -266,7 +266,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 | `auth_login_failed` | 로그인 실패 | `ip`, `emailHash`, `requestId` |
 | `auth_login_succeeded` | 로그인 성공. T280부터는 답을 잃은 가입을 가입 키로 이어 간 것도 이 이름이다. 그때는 같은 `requestId`의 요청 로그에서 경로가 `auth.signup`으로 끝난다 | `ip`, `userId` |
 | `auth_signup` | 가입해 계정이 생겼다. 이어 간 가입(T280)에는 다시 나오지 않는다 | `ip`, `userId` |
-| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. 회전하고 20초 안에 다시 온 것은 재사용으로 보지 않고 409로 답하며, 20초가 지나 다시 오면 나온다(T327). T267부터 웹은 답이 끊긴 갱신을 갱신 키로 이어 가므로 그 때문에는 나오지 않는다. 갱신 키를 보내지 않는 클라이언트(T267 전에 열어 둔 화면 포함)와 `localStorage`를 못 쓰는 창을 닫거나 새로 고친 경우, T267 전의 이미지가 섞인 배포 중에는 탈취가 아니어도 나올 수 있다 | `ip`, `userId` |
+| `auth_refresh_reuse_detected` | 회전된 리프레시 토큰 재사용 = 탈취 신호. 해당 세션 계열은 자동 폐기된다. 회전하고 20초 안에 다시 온 것은 재사용으로 보지 않고 409로 답하며, 20초가 지나 다시 오면 나온다(T327). T267부터 웹은 답이 끊긴 갱신을 갱신 키로 이어 가므로 그 때문에는 나오지 않는다. 갱신 키를 보내지 않는 클라이언트(T267 전에 열어 둔 화면 포함)와 `localStorage`를 못 쓰는 창을 닫거나 새로 고친 경우, T267 전이나 T329 전의 이미지가 섞인 배포 중에는 탈취가 아니어도 나올 수 있다. 토큰 저장소가 장애 복구나 백업 복원으로 조금 앞의 상태로 돌아가면, 그 사이 갱신한 사용자의 토큰이 저장소에 없어 역시 나올 수 있다(T329) | `ip`, `userId` |
 | `rate_limited` | 레이트 리밋 초과(429). SSE 동시 연결 상한(`rule: sseConnections`)은 429 대신 재접속 대기(`retry`)만 담은 200 스트림으로 답한다. `rule: trpcAnon`에 `userId`가 있으면 로그아웃이고, 그 값은 토큰의 서명과 만료만 본 것이라 이미 폐기된 세션의 토큰일 수 있다(T307) | `ip`, `rule`, `userId` |
 | `auth_password_changed` | 비밀번호 변경(다른 기기 세션 전부 폐기됨) | `userId`, `requestId` |
 | `auth_logout_all` | 모든 기기에서 로그아웃 | `userId`, `requestId` |
@@ -410,7 +410,7 @@ bun scripts/owner-command.ts audit-events <USER_ID>
 **대응 기준 예**
 
 - 한 사용자에게 `auth_refresh_reuse_detected`가 나왔다 → 2.1로 그 사용자 세션을 모두 폐기하고, 비밀번호 변경을 안내한다.
-- 여러 사용자에게 동시에 나왔다 → 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
+- 여러 사용자에게 동시에 나왔다 → 토큰 저장소를 방금 복구했는지(Redis 주 서버 교체, 백업 복원) 먼저 본다. 아니면 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
 - 한 IP에서 `auth_login_failed`가 몰린다 → 크리덴셜 스터핑이다. 레이트 리밋이 막는지(`rate_limited`) 확인하고, 필요하면 인프라(WAF)에서 차단한다.
 - `session_cutoff_cache_error`(warn, 분당 1회로 제한)가 5분 넘게 이어진다 → Redis가 느리거나 멈춘 상태다. 인증 요청마다 최대 250ms가 더해지고 `sessions_valid_after` DB 조회가 늘어난다. Redis 상태와 DB 부하를 확인하고, 복구가 늦어지면 Redis를 재시작하거나 교체한다. `session_cutoff_cache_write_gave_up`(error)이 나왔다면 그 사용자의 옛 토큰이 최대 30초 남을 수 있으니, 필요하면 2.1로 세션을 다시 폐기한다.
 

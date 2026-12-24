@@ -6,6 +6,7 @@ import {
   hashRefreshToken,
   newSessionRefreshToken,
   newSuccessorToken,
+  sessionIdOfToken,
 } from '#bff/modules/auth/refresh-token';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import { type RedisSend, redisScript } from '#bff/platform/redis/script';
@@ -36,8 +37,8 @@ local function revokeSession(sessKey, tokenPrefix, userKey, sessionId)
   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
     redis.call('DEL', tokenPrefix .. hash)
   end
-  redis.call('DEL', sessKey)
   redis.call('SREM', userKey, sessionId)
+  return redis.call('DEL', sessKey)
 end
 `;
 
@@ -68,17 +69,16 @@ return 1
 `);
 
 const REVOKE_SESSION_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
-revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
-return 1
+return revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
 `);
 
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
  * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
- * - 이미 회전된 토큰: 같은 갱신 키로 회전했고 그 새 토큰이 아직 쓰이지 않았으면 'repeated'.
- *   그 밖에는 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
  * - 세션 키가 없으면(다른 Pod가 폐기) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
  * - absolute 만료면 'expired'.
+ * - 이미 회전된 토큰: 같은 갱신 키로 회전했고 그 새 토큰이 아직 쓰이지 않았으면 'repeated'.
+ *   그 밖에는 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
  * 반환: { 상태, 저장 값(JSON), 새 토큰의 남은 TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
@@ -90,9 +90,15 @@ local now = tonumber(ARGV[1])
 local grace = tonumber(ARGV[2])
 local sessKey = ARGV[3] .. st.sessionId
 local userKey = ARGV[7] .. st.userId
+if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
+local absolute = tonumber(st.absoluteExpiresAt)
+if absolute <= now then
+  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
+  return { 'expired', raw, '0' }
+end
 if st.superseded then
   local successor = st.successor
-  if successor and successor.refreshKeyHash == ARGV[9] and redis.call('EXISTS', sessKey) == 1 then
+  if successor and successor.refreshKeyHash == ARGV[9] then
     local nextKey = ARGV[8] .. successor.tokenHash
     local nextRaw = redis.call('GET', nextKey)
     if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
@@ -101,20 +107,12 @@ if st.superseded then
   revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
   return { 'reuse', raw, '0' }
 end
-if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
-local absolute = tonumber(st.absoluteExpiresAt)
-if absolute <= now then
-  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
-  return { 'expired', raw, '0' }
-end
 st.superseded = true
 st.supersededAt = now
 if ARGV[9] ~= '' then st.successor = { tokenHash = ARGV[6], refreshKeyHash = ARGV[9], seed = ARGV[10] } end
-local ttl = redis.call('PTTL', KEYS[1])
-if ttl < 1 then ttl = 1 end
-redis.call('SET', KEYS[1], cjson.encode(st), 'PX', ttl)
 local px = math.min(tonumber(ARGV[4]), absolute - now)
 if px < 1 then px = 1 end
+redis.call('SET', KEYS[1], cjson.encode(st), 'PX', px)
 local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
 dropEnded(sessKey, ARGV[8], ARGV[11])
 addToken({
@@ -223,8 +221,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       ],
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
-    // 키가 없으면 idle 만료(네이티브 evict)이거나 폐기됨. 이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
-    if (status === 'missing' || status === 'revoked' || status === 'expired' || !raw) return null;
+    if (status === 'missing') {
+      const session = await this.findSessionOf(token);
+      if (session && (await this.revokeSession(session))) onReuseDetected?.(session);
+      return null;
+    }
+    // 이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
+    if (status === 'revoked' || status === 'expired' || !raw) return null;
     const stored = v.parse(storedTokenSchema, JSON.parse(raw));
     if (status === 'grace') throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
     // 유예가 지난 회전 토큰의 재제시 = 탈취 신호 → 스크립트가 세션 전체를 무효화했고, 여기선 알리기만 한다.
@@ -248,8 +251,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const stored = await this.read(hashRefreshToken(token));
-    if (stored) await this.revokeSession(stored);
+    const session = (await this.read(hashRefreshToken(token))) ?? (await this.findSessionOf(token));
+    if (session) await this.revokeSession(session);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -275,6 +278,16 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return 0;
   }
 
+  private async findSessionOf(token: string): Promise<{ userId: string; sessionId: string } | null> {
+    const sessionId = sessionIdOfToken(token);
+    if (sessionId === null) return null;
+    for (const tokenHash of await this.redis.smembers(this.sessionKey(sessionId))) {
+      const stored = await this.read(tokenHash);
+      if (stored) return { userId: stored.userId, sessionId };
+    }
+    return null;
+  }
+
   private async read(tokenHash: string): Promise<StoredToken | null> {
     const raw = await this.redis.get(this.tokenKey(tokenHash));
     return raw ? v.parse(storedTokenSchema, JSON.parse(raw)) : null;
@@ -290,11 +303,12 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     } while (cursor !== '0');
   }
 
-  private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<void> {
-    await REVOKE_SESSION_SCRIPT.run(
+  private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<boolean> {
+    const ended = await REVOKE_SESSION_SCRIPT.run(
       this.send,
       [this.sessionKey(sessionId), this.userSessionsKey(userId)],
       [TOKEN_PREFIX, sessionId],
     );
+    return ended === 1;
   }
 }

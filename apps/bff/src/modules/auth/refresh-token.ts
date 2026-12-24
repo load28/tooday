@@ -1,22 +1,38 @@
 import type { RefreshToken } from '#bff/modules/auth/ports';
-import { newId } from '#bff/platform/ids';
 
-export function generateRefreshToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+const SESSION_SEPARATOR = '.';
+
+function randomSecret(): string {
+  return crypto.getRandomValues(Buffer.alloc(32)).toString('hex');
+}
+
+function sessionIdFromSecret(sessionSecret: string): string {
+  const bytes = new Bun.CryptoHasher('sha256').update(sessionSecret).digest().subarray(0, 16);
+  bytes.writeUInt8((bytes.readUInt8(6) & 0x0f) | 0x80, 6);
+  bytes.writeUInt8((bytes.readUInt8(8) & 0x3f) | 0x80, 8);
+  return bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
+export function sessionIdOfToken(token: string): string | null {
+  const [sessionSecret, tokenSecret] = token.split(SESSION_SEPARATOR);
+  return sessionSecret && tokenSecret ? sessionIdFromSecret(sessionSecret) : null;
+}
+
+function inSessionOf(token: string, tokenSecret: string): string {
+  return token.slice(0, token.indexOf(SESSION_SEPARATOR) + 1) + tokenSecret;
 }
 
 export function deriveSuccessorToken({ token, refreshKey, seed }: { token: string; refreshKey: string; seed: string }): string {
-  return new Bun.CryptoHasher('sha256', seed).update(`${token}:${refreshKey}`).digest('hex');
+  return inSessionOf(token, new Bun.CryptoHasher('sha256', seed).update(`${token}:${refreshKey}`).digest('hex'));
 }
 
 export function newSuccessorToken({ token, refreshKey }: { token: string; refreshKey?: string }): {
   token: string;
   seed: string | null;
 } {
-  const random = generateRefreshToken();
+  const random = randomSecret();
   return refreshKey === undefined
-    ? { token: random, seed: null }
+    ? { token: inSessionOf(token, random), seed: null }
     : { token: deriveSuccessorToken({ token, refreshKey, seed: random }), seed: random };
 }
 
@@ -32,10 +48,11 @@ export function newSessionRefreshToken({
   absoluteTtlMs: number;
 }): RefreshToken {
   const absoluteExpiresAt = now + absoluteTtlMs;
+  const sessionSecret = randomSecret();
   return {
-    token: generateRefreshToken(),
+    token: `${sessionSecret}${SESSION_SEPARATOR}${randomSecret()}`,
     userId,
-    sessionId: newId(),
+    sessionId: sessionIdFromSecret(sessionSecret),
     expiresAt: Math.min(now + idleTtlMs, absoluteExpiresAt),
     absoluteExpiresAt,
     sessionCreatedAt: now,
