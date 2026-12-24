@@ -222,7 +222,7 @@ export function ScheduleSheet({ open, onClose, startAt, durationMin, onApply }: 
             ))}
           </ToggleGroup.Root>
         </Stack>
-        <Button tone="brand" size="lg" fullWidth onClick={() => onApply(draftStart, draftDuration)}>
+        <Button tone="brand" size="lg" fullWidth disabled={draftStart === ''} onClick={() => onApply(draftStart, draftDuration)}>
           {t.schedule.apply}
         </Button>
       </Stack>
