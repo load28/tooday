@@ -60,15 +60,16 @@ async function fresh() {
   return { projects, here, away };
 }
 if (what === 'early') {
+  const tap = `[...document.querySelectorAll('nav button, [role=tab], button')].find((x) => x.innerText.trim() === '프로젝트')`;
   const ways: Record<string, (p: { id: string }, t: { id: string }) => Promise<unknown>> = {
-    '그대로 둠': async () => {}, '글자가 보이자마자 router.navigate': (p) => go('/projects/$projectId', { projectId: p.id }), '1초 뒤 router.navigate': async (p) => { await Bun.sleep(1000); await go('/projects/$projectId', { projectId: p.id }); },
-    '글자가 보이자마자 링크 누름': () => page.evaluate(`(() => { const a = [...document.querySelectorAll('a')].find((x) => x.getAttribute('href')?.startsWith('/projects')); a?.click(); return a?.getAttribute('href'); })()`),
-    '글자가 보이자마자 다른 기기의 변경': (_, t) => other('task.update', { id: t.id, patch: { title: '바뀐 업무' } }),
+    '글자가 보이자마자 router.navigate': (p) => go('/projects/$projectId', { projectId: p.id }),
+    '글자가 보이자마자 탭을 한 번 누름': async () => { const r = await page.evaluate(`(() => { const b = ${tap}; b?.click(); return !!b; })()`); if (!r) out('탭 단추가 없음'); },
+    '탭을 바뀔 때까지 10ms마다 누름': () => page.evaluate(`(async () => { for (let i = 0; i < 300 && location.pathname === '/today'; i++) { ${tap}?.click(); await new Promise((r) => setTimeout(r, 10)); } return location.pathname; })()`).then((r) => { if (r !== '/projects') out(`안 바뀜 ${r}`); }),
   };
   const t0 = performance.now(); const n: Record<string, number> = {}, bad: Record<string, number> = {}; let sample = '';
-  for (const cpu of [1, 4]) for (let i = 0; i < 12; i++) for (const [name, act] of Object.entries(ways)) {
+  for (let i = 0; i < 12; i++) for (const cpu of [1, 4]) for (const [name, act] of Object.entries(ways)) {
     if (performance.now() - t0 > 110_000) break; const { projects, here } = await fresh(); await page.evaluate('0'); await (page as unknown as { cpu(r: number): Promise<unknown> }).cpu(cpu);
-    await page.open(`${web}/today`); await until('오늘 업무'); await act(projects[0]!, here).catch((e) => out(String(e))); await Bun.sleep(cpu === 4 ? 2500 : 1200); const { errors } = await page.read(); const key = `CPU ${cpu}배 느림, ${name}`;
+    await page.open(`${web}/today`); await until('오늘 업무'); await act(projects[0]!, here).catch((e) => out(String(e))); await Bun.sleep(cpu === 4 ? 1500 : 700); const { errors, path: at, text: shownText } = await page.read(); if (!shownText.trim()) out('빈 화면'); const key = `CPU ${cpu}배 느림, ${name} → ${at.replace(/[0-9a-f-]{36}/, 'id')}`;
     n[key] = (n[key] ?? 0) + 1; if (errors.length) { bad[key] = (bad[key] ?? 0) + 1; sample ||= `${key}: ${errors.join(' || ')}`; } await (page as unknown as { cpu(r: number): Promise<unknown> }).cpu(1);
   }
   for (const k of Object.keys(n)) out(`${k}: ${n[k]}번 중 오류 ${bad[k] ?? 0}`); for (const l of sample.slice(0, 5000).split('\n').slice(0, 60)) out(l);
