@@ -27,7 +27,8 @@ export type SessionCheck = { status: 'live'; claims: AccessTokenClaims } | { sta
  * 3) sessions_valid_after — iat가 전역 무효화 시각보다 이르면 401 (인덱스에 없는 세션 포함)
  *
  * 유효하고 세션이 살아있으면 live, 아니면 rejected. 저장소가 응답하지 못해 알 수 없으면 unverifiable이고,
- * 이때도 들여보내지 않는다(**fail-closed**, 가용성보다 보안 우선). rejected는 401, unverifiable은 503이다(T293).
+ * 이때도 들여보내지 않는다(**fail-closed**, 가용성보다 보안 우선).
+ * rejected는 401, unverifiable은 tRPC에서 503(T293), SSE에서 `retry`만 담은 200이다(T334).
  */
 export async function checkSession({ token, accessTokens, ...deps }: CheckSessionDeps): Promise<SessionCheck> {
   const claims = token && (await accessTokens.verify(token));

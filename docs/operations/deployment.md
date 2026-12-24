@@ -754,10 +754,13 @@ BFF·웹·마이그레이션 ─▶ 노드의 로그 파일(/var/log/pods) ─�
 - Redis 장애 동안: 세션을 확인하지 못해 로그인한 사용자의 요청이 503(`SERVER_BUSY`)이 된다(T293). BFF가 4초 안에서 다시 물으므로
   약 3.8초까지의 멈춤은 요청이 늦어질 뿐 이어지고, 그보다 길면 요청마다 3.3~4.3초 뒤에 503이다. 액세스 토큰이 만료된 요청은 401이고
   뒤이은 갱신이 500이다. 웹은 두 경우 모두 로그아웃하지 않는다(T065). 열어 둔 채 가만히 둔 화면은 스스로 다시 읽는다. 장애 중에 새로 열거나 옮긴 화면은
-  오류 화면에 남아 Redis가 돌아온 뒤 새로 고쳐야 한다. 까닭은 `session_check_failed`에 남는다. T293 전에는 401이어서 새로 연 화면이 로그인 화면이었다.
+  오류 화면에 남아 Redis가 돌아온 뒤 새로 고쳐야 한다. 까닭은 `session_check_failed`에 남는다.
+  SSE는 503 대신 200에 재접속 대기만 받고 닫혀, 5~25초를 기다렸다 다시 묻는다(T334). T293 전에는 401이어서 새로 연 화면이 로그인 화면이었다.
   로그아웃도 4초 안에서 다시 하므로 3.8초 멈춤은 넘기고, 4.5초 멈춤에서는 약 4.3초 뒤에 500이다(T307). 다시 하지 않는 로그인은 2.5초, 갱신은 1.5초 멈춤부터 500이다.
   연결이 끊긴 장애는 Redis가 돌아온 뒤 다시 붙는 시간이 더 들어, 3.8초에도 로그아웃과 사용자 확인이 실패했다.
-  레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 클라이언트가 자동으로 다시 붙는다(무제한 재연결, 최대 60초 지터 백오프, T130).
+  레이트 리밋은 Pod별 메모리 카운트로 대체된다. 장애가 끝나면 SSE는 스스로 다시 붙는다.
+  위의 5~25초는 세션을 확인하지 못했을 때다. 200이 아닌 답(액세스 토큰이 만료된 401, ALB의 502와 503)을 받은 SSE는 웹이 갱신을 한 번 부르고,
+  그래도 붙지 못하면 최대 60초 지터 백오프로 멈추지 않고 다시 연다(T130).
 - BFF는 포트를 열기 전에 `REDIS_URL`로 PING을 한 번 보낸다(T263).
   - Redis가 계정이나 비밀번호를 거절하면(`WRONGPASS`, `NOAUTH`) 뜨지 않는다. 마지막 로그가 `process_fatal_error`이고 거절한 이유가 있다.
     롤링 배포는 멈추고 옛 Pod가 남는다. 그동안 HPA나 노드 교체로 새로 만드는 Pod도 뜨지 못한다.
@@ -897,13 +900,13 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
 아직 켜지 않은 것이다.
 
 - 컨테이너 로그가 끊김: `AWS/Logs`의 `IncomingLogEvents`(차원 `LogGroupName`, 통계 Sum)가 5분 동안 1 미만. 값이 없는 구간은 `breaching`으로 둔다(위 "컨테이너 로그" 절)
-- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`. Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
+- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`. Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다. T334부터 SSE는 200이라 세지 않는다. 누르는 사람이 없으면 열어 둔 화면의 액세스 토큰이 만료된 뒤의 갱신 500으로만 올라 늦고 적으므로, `session_check_failed`로 본다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `sync_broker_listener_failed`(T320부터 — 이 Pod의 열린 연결에 신호나 폐기 알림을 전하는 코드가 예외를 던짐. 나머지 연결에는 전한다),
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함),
   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
-  `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함. Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
+  `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함(SSE는 T334부터 200에 재접속 대기). Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
   건너뛴 수는 `suppressed`다. 첫 실패의 까닭만 남으므로 장애 중에는 다른 까닭이 가려질 수 있다),
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의
