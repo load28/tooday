@@ -2,6 +2,7 @@
 set -uo pipefail
 case $1 in
 fuzz) cp tmpr333/fuzz.test.ts apps/bff/src/tmpr333.test.ts; (cd apps/bff && NO_COLOR=1 timeout 300 bun test src/tmpr333.test.ts 2>&1 | grep -vE '"level"' | tail -60) ;;
+sug) cp tmpr333/suggest.test.ts apps/bff/src/modules/task/tmpr333.test.ts; timeout 1000 python3 tmpr333/mut.py 0/1 suggest ;;
 mut) timeout 1000 python3 tmpr333/mut.py $2 ;;
 chrome) if [ $2 = main ]; then git checkout -q "$BASE_SHA" -- apps/web/src apps/bff/src || exit 1; fi
   sed -i 's/timeoutMs = 20_000/timeoutMs = 60_000/' scripts/chrome.ts

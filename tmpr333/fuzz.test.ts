@@ -66,7 +66,7 @@ it('함께: 겹친 SQL 쓰기에서 되살아나지 않고 순번은 바뀐 만�
     const change = (await sql.tasks.changesSince({ userId: user, cursor: 0, upTo: 1e6 }));
     const next = await sql.tasks.syncCursor(user); const updates = ops.filter((o, i) => o.kind === 'update' && o.user === user && got[i]!.startsWith('ok')).length;
     const created = rows.length === 0 && change.length === 1 ? 1 : 0; const removed = change[0]?.deleted ? 1 : 0;
-    const wrong = (okRemove && !change[0]?.deleted) || change.length > 1 || next - cursor !== updates + created + removed || (change[0] !== undefined && (change[0].syncSeq !== next || change[0].version !== next)) || ops.some((o, i) => o.user === foe && o.kind !== 'create' && got[i] !== 'TASK_NOT_FOUND');
+    const wrong = (okRemove && !change[0]?.deleted) || change.length > 1 || next - cursor !== updates + created + removed || (change[0] !== undefined && (change[0].syncSeq !== next || change[0].version !== next)) || (!ops.some((o, i) => o.user === foe && o.kind === 'create' && got[i]!.startsWith('ok')) && ops.some((o, i) => o.user === foe && o.kind !== 'create' && got[i] !== 'TASK_NOT_FOUND'));
     if (wrong) { if (bad++ < 3) out(`틀림 ${tried.join(' ')} | ${JSON.stringify(change)} ${cursor}->${next}`); }
   }
   out(`함께: 다섯씩 ${groups}묶음, 틀림 ${bad}, 알 수 없는 오류 ${strange}`); expect([bad, strange]).toEqual([0, 0]);

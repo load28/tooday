@@ -27,6 +27,10 @@ M=[
 ('웹: 기다리지 않고 바로 다시 보냄',W,[("task.delete.mutate({ id }, { signal }), { signal })","task.delete.mutate({ id }, { signal }), { signal, baseDelayMs: 0 })")]),
 ]
 k,n=map(int,sys.argv[1].split('/'))
+if len(sys.argv)>2:
+    keep=('잠금 밖에서','지운 시각만')
+    M=[m for m in M if any(x in m[0] for x in keep)]
+    M.insert(0,('안 고침(통과해야 함)',B+'memory.ts',[('export class InMemoryTaskStore','export class InMemoryTaskStore')]))
 BT='cd apps/bff && NO_COLOR=1 bun test src/modules/task src/app.test.ts'; WT='cd apps/web && bunx --no-install vitest run src/router.test.ts src/app/idempotent-retry.test.ts src/app/trpc.test.ts src/app/response-free-errors.test.ts src/app/task-detail-delete.test.tsx --reporter=dot'
 for i,(name,file,edits) in enumerate(M):
     if i%n!=k: continue
