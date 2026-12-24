@@ -1,4 +1,4 @@
-W='apps/web/src/'; H=W+'shared/today.ts'; R=W+'routes/_app/_tabs/today/route.tsx'; I=W+'routes/_app/_tabs/insights/route.tsx'; S=W+'features/today/today-screen.tsx'; N=W+'features/tasks/new-task-screen.tsx'
+W='apps/web/src/'; H=W+'shared/today.ts'; R=W+'routes/_app/_tabs/today/route.tsx'; I=W+'routes/_app/_tabs/insights/route.tsx'; S=W+'features/today/today-screen.tsx'; N=W+'features/tasks/new-task-screen.tsx'; K=W+'features/today/week.ts'
 PRE="taskCacheSession.get(user.id).preload({ kind: 'range', ...weekRange(day) })"
 MUTANTS=[
 ('대조: 바꾸지 않음(통과해야 함)',[(H,'capMs','capMs')]),
@@ -22,11 +22,14 @@ MUTANTS=[
 ('인사이트: 화면에 연 날을 내림',[(I,'today={today}','today={today && openedOn}')]),
 ('인사이트: 받기를 기다리지 않음',[(I,"taskCacheSession.get(user.id).insights.preload({ today: day, days: periodAtom.get() })","Promise.resolve(void [day, taskCacheSession, user, periodAtom])")]),
 ('인사이트: 고른 기간을 안 봄',[(I,"days: periodAtom.get()","days: periodAtom.get() && 28")]),
-('고른 날을 간격으로 들고 있음',[(S,"days.find((d) => d.key === pickedDate)","days.find((_, index) => String(index) === pickedDate)"),(S,"date === today ? null : date","date === today ? null : String(days.findIndex((d) => d.key === date))")]),
 ('늘 오늘로 돌아감',[(R,'<TodayDateNavigationStoreProvider>','<TodayDateNavigationStoreProvider key={today}>')]),
-('범위 밖이면 첫날을 보임',[(S,'?? days[TODAY_INDEX]','?? days[0]')]),
-('범위 밖의 고른 날을 그대로 씀',[(S,'activeKey={day.key}','activeKey={pickedDate ?? today}')]),
-('오늘을 눌러도 그 날짜에 머묾',[(S,'date === today ? null : date','date')]),
+('범위 밖이면 첫날을 보임',[(K,'pickedDay ?? days[TODAY_INDEX]','pickedDay ?? days[0]')]),
+('범위 밖의 고른 날을 그대로 씀',[(S,'activeKey={day.key}','activeKey={pickedDay?.date ?? today}')]),
+('오늘을 눌러도 그 날짜에 머묾',[(S,'date === today ? null : { date, pickedOn: today }','{ date, pickedOn: today }')]),
+('고른 날을 간격으로 들고 있음',[(K,"days.find((day) => day.key === picked?.date)","days[days.findIndex((day) => day.key === picked?.pickedOn) < 0 ? -1 : days.findIndex((day) => day.key === picked?.date) + 1]")]),
+('지나간 앞날을 놓지 않음',[(K,'const hasPassed = picked !== null &&','const hasPassed = picked === undefined && picked !== null &&')]),
+('지난날로 고른 것까지 놓음',[(K,'picked.pickedOn < picked.date && ','')]),
+('앞날을 오늘이 되기 전에 놓음',[(K,' && picked.date < today','')]),
 ('새 업무: 날짜가 id를 정함',[(N,"submitOnce(toNewTask(value), (newTask) => createTask.mutateAsync({ ...newTask, date: readToday() }))","submitOnce({ ...toNewTask(value), date: readToday() }, createTask.mutateAsync)")]),
 ('새 업무: 연 날에 넣음',[(N,"  const form = useForm({","  const openedOn = useMemo(() => readToday(), []);\n  const form = useForm({"),(N,"date: readToday() }))","date: openedOn }))")]),
 ('새 업무: 보낸 날짜를 그대로 보임',[(W+'entities/task/commands.ts',"await deps.confirmTask(action, task);","await deps.confirmTask(action, { ...task, date: input.date });")]),
