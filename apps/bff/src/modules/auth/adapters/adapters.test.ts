@@ -421,9 +421,9 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
       await refreshTokens.issue(user.id);
       const expired = await refreshTokens.issue(user.id);
-      expect(await refreshTokens.rotate(expired.token)).toBeNull(); // 회전이 만료 행 하나를 지운다
+      expect(await refreshTokens.rotate(expired.token)).toBeNull();
 
-      expect(await refreshTokens.deleteExpired(10)).toBe(1);
+      expect(await refreshTokens.deleteExpired(10)).toBe(2);
       expect(await refreshTokens.deleteExpired(10)).toBe(0);
     });
 

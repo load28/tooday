@@ -22,7 +22,7 @@ export interface RefreshTokensTable {
   user_id: string;
   /** 회전 세션 식별자(sid) — 재사용 탐지 시 이 단위로 일괄 무효화한다 */
   session_id: string;
-  /** idle 만료(슬라이딩) — 회전할 때마다 갱신된다 */
+  /** idle 만료(슬라이딩) — 회전할 때마다 갱신된다. 회전된 토큰의 기록도 새 토큰과 함께 만료된다(T329) */
   expires_at: Date;
   /** 절대 만료(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다 */
   absolute_expires_at: Date;

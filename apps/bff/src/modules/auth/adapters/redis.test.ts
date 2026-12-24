@@ -482,6 +482,16 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     expect(await store.rotate(old.token, { refreshKey: 'k'.repeat(43) })).toBeNull();
   });
 
+  it.each([0, 60_000])('세션 키가 없으면 지난 토큰은 거절만 하고 알리지 않는다: 유예 %dms (T329)', async (reuseGraceMs) => {
+    const store = make({ ...LONG, reuseGraceMs });
+    const old = await store.issue(USER_ID);
+    await store.rotate(old.token);
+    await redis.del(`session:${old.sessionId}`);
+    const reused: unknown[] = [];
+    expect(await store.rotate(old.token, { onReuseDetected: (session) => reused.push(session) })).toBeNull();
+    expect(reused).toEqual([]);
+  });
+
   it('저장소에는 새 토큰과 갱신 키의 원문이 없다', async () => {
     const store = make(LONG);
     const refreshKey = 'k'.repeat(43);
@@ -492,7 +502,8 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
     const values = await Promise.all(keys.filter((key) => key.startsWith('refresh:')).map((key) => redis.get(key)));
     const stored = JSON.stringify([keys, values]);
     expect(stored).toContain('successor');
-    for (const secret of [refreshKey, old.token, next.token]) expect(stored).not.toContain(secret);
+    const tokenParts = [old.token, next.token].flatMap((token) => token.split('.'));
+    for (const secret of [refreshKey, ...tokenParts]) expect(stored).not.toContain(secret);
   });
 
   describe('동시 회전 (T063)', () => {

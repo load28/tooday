@@ -17,10 +17,11 @@ import type {
   VerifySignupInput,
 } from '#bff/modules/auth/ports';
 import {
-  generateRefreshToken,
   isRefreshTokenExpired,
   newSessionRefreshToken,
+  newSuccessorToken,
   rotatedRefreshToken,
+  sessionIdOfToken,
 } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
 import type { AuditEvent } from '#bff/platform/db/audit';
@@ -157,6 +158,11 @@ interface TokenRecord extends RefreshToken {
   successor: { token: string; refreshKey: string } | null;
 }
 
+function isRepeatOf(record: TokenRecord | undefined, refreshKey: string | undefined, current: TokenRecord | undefined): boolean {
+  const successor = record?.successor;
+  return !!successor && successor.refreshKey === refreshKey && successor.token === current?.token;
+}
+
 export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   private readonly tokens = new Map<string, TokenRecord>();
   private readonly idleTtlMs: number;
@@ -188,40 +194,46 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
     const stored = this.tokens.get(token);
     if (!stored) return null;
-    return stored.supersededAt === null || this.unusedSuccessorOf(stored, refreshKey) ? stored.userId : null;
+    if (stored.supersededAt === null) return stored.userId;
+    return isRepeatOf(stored, refreshKey, this.currentOf(stored.sessionId, Date.now())) ? stored.userId : null;
   }
 
   async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const now = Date.now();
-    const current = this.tokens.get(token);
+    const record = this.tokens.get(token);
+    const sessionId = this.sessionIdOf(token);
+    const current = sessionId === null ? undefined : this.currentOf(sessionId, now);
     if (!current) return null;
 
-    // 이미 회전된(supersede된) 토큰의 재제시. 같은 갱신 키의 재시도면 그때의 새 토큰을 다시 준다.
-    // 그 밖에는 유예 안이면 회전만 거절(T063), 지나면 탈취 신호 → 세션 전체 무효화.
-    if (current.supersededAt !== null) {
-      const successor = this.unusedSuccessorOf(current, refreshKey);
-      if (successor) return isRefreshTokenExpired(current, now) ? null : successor;
-      if (now - current.supersededAt < this.reuseGraceMs) throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+    if (current.token !== token) {
+      // 이미 회전된(supersede된) 토큰의 재제시. 같은 갱신 키의 재시도면 그때의 새 토큰을 다시 준다.
+      // 그 밖에는 유예 안이면 회전만 거절(T063), 지나면 탈취 신호 → 세션 전체 무효화.
+      if (isRepeatOf(record, refreshKey, current)) return current;
+      if (record?.supersededAt && now - record.supersededAt < this.reuseGraceMs) {
+        throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+      }
       this.revokeSession(current.sessionId);
       onReuseDetected?.({ userId: current.userId, sessionId: current.sessionId });
       return null;
     }
-    if (isRefreshTokenExpired(current, now)) {
-      this.tokens.delete(token);
-      return null;
-    }
 
     // 옛 토큰은 supersede 마킹만(재사용 탐지용, 만료 시 스윕이 청소), 새 토큰은 같은 세션으로.
-    const next = rotatedRefreshToken({ token: generateRefreshToken(), previous: current, now, idleTtlMs: this.idleTtlMs });
+    const next = rotatedRefreshToken({
+      token: newSuccessorToken({ token, refreshKey }).token,
+      previous: current,
+      now,
+      idleTtlMs: this.idleTtlMs,
+    });
     current.supersededAt = now;
+    current.expiresAt = next.expiresAt;
     current.successor = refreshKey === undefined ? null : { token: next.token, refreshKey };
     this.tokens.set(next.token, { ...next, supersededAt: null, successor: null });
     return next;
   }
 
   async revoke(token: string): Promise<void> {
-    const current = this.tokens.get(token);
-    if (current) this.revokeSession(current.sessionId);
+    const sessionId = this.sessionIdOf(token);
+    if (sessionId) this.revokeSession(sessionId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -235,11 +247,7 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   }
 
   async isSessionLive(sessionId: string): Promise<boolean> {
-    const now = Date.now();
-    for (const record of this.tokens.values()) {
-      if (record.sessionId === sessionId && record.supersededAt === null && !isRefreshTokenExpired(record, now)) return true;
-    }
-    return false;
+    return this.currentOf(sessionId, Date.now()) !== undefined;
   }
 
   async deleteExpired(limit: number): Promise<number> {
@@ -255,9 +263,15 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     return deleted;
   }
 
-  private unusedSuccessorOf({ successor }: TokenRecord, refreshKey: string | undefined): RefreshToken | null {
-    const next = successor && successor.refreshKey === refreshKey ? this.tokens.get(successor.token) : undefined;
-    return next && next.supersededAt === null ? next : null;
+  private sessionIdOf(token: string): string | null {
+    return this.tokens.get(token)?.sessionId ?? sessionIdOfToken(token);
+  }
+
+  private currentOf(sessionId: string, now: number): TokenRecord | undefined {
+    for (const record of this.tokens.values()) {
+      if (record.sessionId === sessionId && record.supersededAt === null && !isRefreshTokenExpired(record, now)) return record;
+    }
+    return undefined;
   }
 
   private revokeSession(sessionId: string): void {

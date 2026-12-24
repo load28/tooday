@@ -1,5 +1,5 @@
 import type { User } from '@tooday/shared';
-import { type Kysely, sql, type Transaction } from 'kysely';
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely';
 import { DatabaseError } from 'pg';
 import type { PasswordHasher } from '#bff/modules/auth/password';
 import { unboundedPasswordHasher, verifyPasswordUniformly } from '#bff/modules/auth/password';
@@ -25,6 +25,7 @@ import {
   newSessionRefreshToken,
   newSuccessorToken,
   rotatedRefreshToken,
+  sessionIdOfToken,
 } from '#bff/modules/auth/refresh-token';
 import { currentSessionCutoffSeconds } from '#bff/modules/auth/session-cutoff';
 import { withAuditEvent } from '#bff/platform/db/audit';
@@ -170,6 +171,35 @@ async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): 
   await sql`select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId}))`.execute(tx);
 }
 
+type RefreshTokenRow = Selectable<DatabaseSchema['refresh_tokens']>;
+
+function toRefreshToken(token: string, row: RefreshTokenRow): RefreshToken {
+  return {
+    token,
+    userId: row.user_id,
+    sessionId: row.session_id,
+    expiresAt: row.expires_at.getTime(),
+    absoluteExpiresAt: row.absolute_expires_at.getTime(),
+    sessionCreatedAt: row.session_created_at.getTime(),
+  };
+}
+
+function repeatedToken({
+  token,
+  refreshKey,
+  record,
+  current,
+}: {
+  token: string;
+  refreshKey: string | undefined;
+  record: RefreshTokenRow;
+  current: RefreshTokenRow;
+}): string | null {
+  if (refreshKey === undefined || record.successor_seed === null) return null;
+  const successor = deriveSuccessorToken({ token, refreshKey, seed: record.successor_seed });
+  return hashRefreshToken(successor) === current.token_hash ? successor : null;
+}
+
 function isRowExpired(row: { expires_at: Date; absolute_expires_at: Date }, now: number): boolean {
   return isRefreshTokenExpired(
     { expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() },
@@ -217,8 +247,8 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     const row = await this.findRow(this.db, token);
     if (!row) return null;
     if (row.superseded_at === null) return row.user_id;
-    const successor = await this.findUnusedSuccessor(this.db, { token, refreshKey, seed: row.successor_seed });
-    return successor ? row.user_id : null;
+    const current = await this.findCurrent(this.db, row.session_id, Date.now());
+    return current && repeatedToken({ token, refreshKey, record: row, current }) ? row.user_id : null;
   }
 
   /**
@@ -228,33 +258,27 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
    */
   async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const hash = hashRefreshToken(token);
-    const sessionId = await this.findSessionId(hash);
+    const sessionId = await this.findSessionId(token);
     if (!sessionId) return null;
 
     let reuse: { userId: string; sessionId: string } | null = null;
     const renewed = await this.db.transaction().execute(async (tx) => {
       await lockSession(tx, sessionId);
       const now = Date.now();
-      const row = await this.findRow(tx, token);
-      // 잠금을 기다리는 사이 다른 Pod가 세션을 폐기했다
-      if (!row) return null;
-      const expired = isRowExpired(row, now);
+      const current = await this.findCurrent(tx, sessionId, now);
+      if (!current) return null;
 
-      if (row.superseded_at !== null) {
-        const successor = await this.findUnusedSuccessor(tx, { token, refreshKey, seed: row.successor_seed });
-        if (successor) return expired ? null : successor;
+      if (current.token_hash !== hash) {
+        const record = await this.findRow(tx, token);
+        const repeated = record && repeatedToken({ token, refreshKey, record, current });
+        if (repeated) return toRefreshToken(repeated, current);
         // 유예 안의 재제시(같은 브라우저의 동시 갱신)는 세션을 유지하고 회전만 거절한다.
-        if (now - row.superseded_at.getTime() < this.reuseGraceMs) {
+        if (record?.superseded_at && now - record.superseded_at.getTime() < this.reuseGraceMs) {
           throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
         }
         // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
-        await tx.deleteFrom('refresh_tokens').where('session_id', '=', row.session_id).execute();
-        reuse = { userId: row.user_id, sessionId: row.session_id };
-        return null;
-      }
-
-      if (expired) {
-        await tx.deleteFrom('refresh_tokens').where('token_hash', '=', hash).execute();
+        await tx.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
+        reuse = { userId: current.user_id, sessionId };
         return null;
       }
 
@@ -262,19 +286,14 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       const next = newSuccessorToken({ token, refreshKey });
       const rotated = rotatedRefreshToken({
         token: next.token,
-        previous: {
-          userId: row.user_id,
-          sessionId: row.session_id,
-          absoluteExpiresAt: row.absolute_expires_at.getTime(),
-          sessionCreatedAt: row.session_created_at.getTime(),
-        },
+        previous: toRefreshToken(token, current),
         now,
         idleTtlMs: this.idleTtlMs,
       });
       // 옛 토큰은 지우지 않고 supersede 마킹만 한다(재사용 탐지용, 만료 시 스윕이 청소).
       const marked = await tx
         .updateTable('refresh_tokens')
-        .set({ superseded_at: new Date(now), successor_seed: next.seed })
+        .set({ superseded_at: new Date(now), successor_seed: next.seed, expires_at: new Date(rotated.expiresAt) })
         .where('token_hash', '=', hash)
         .where('superseded_at', 'is', null)
         .returning('token_hash')
@@ -288,7 +307,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const sessionId = await this.findSessionId(hashRefreshToken(token));
+    const sessionId = await this.findSessionId(token);
     if (sessionId) await this.revokeSession(sessionId);
   }
 
@@ -312,14 +331,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
 
   async isSessionLive(sessionId: string): Promise<boolean> {
     // 세션은 자기 리프레시 토큰으로 존재한다 — 폐기되면 행이 사라지고, 아직 회전되지 않은 마지막 토큰과 함께 만료된다.
-    const lastTokens = await this.db
-      .selectFrom('refresh_tokens')
-      .select(['expires_at', 'absolute_expires_at'])
-      .where('session_id', '=', sessionId)
-      .where('superseded_at', 'is', null)
-      .execute();
-    const now = Date.now();
-    return lastTokens.some((row) => !isRowExpired(row, now));
+    return (await this.findCurrent(this.db, sessionId, Date.now())) !== undefined;
   }
 
   async deleteExpired(limit: number): Promise<number> {
@@ -344,31 +356,23 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return db.selectFrom('refresh_tokens').selectAll().where('token_hash', '=', hashRefreshToken(token)).executeTakeFirst();
   }
 
-  private async findUnusedSuccessor(
-    db: Kysely<DatabaseSchema>,
-    { token, refreshKey, seed }: { token: string; refreshKey: string | undefined; seed: string | null },
-  ): Promise<RefreshToken | null> {
-    if (refreshKey === undefined || seed === null) return null;
-    const successor = deriveSuccessorToken({ token, refreshKey, seed });
-    const row = await this.findRow(db, successor);
-    if (!row || row.superseded_at !== null) return null;
-    return {
-      token: successor,
-      userId: row.user_id,
-      sessionId: row.session_id,
-      expiresAt: row.expires_at.getTime(),
-      absoluteExpiresAt: row.absolute_expires_at.getTime(),
-      sessionCreatedAt: row.session_created_at.getTime(),
-    };
+  private async findCurrent(db: Kysely<DatabaseSchema>, sessionId: string, now: number): Promise<RefreshTokenRow | undefined> {
+    const unrotated = await db
+      .selectFrom('refresh_tokens')
+      .selectAll()
+      .where('session_id', '=', sessionId)
+      .where('superseded_at', 'is', null)
+      .execute();
+    return unrotated.find((row) => !isRowExpired(row, now));
   }
 
-  private async findSessionId(tokenHash: string): Promise<string | undefined> {
+  private async findSessionId(token: string): Promise<string | null> {
     const row = await this.db
       .selectFrom('refresh_tokens')
       .select('session_id')
-      .where('token_hash', '=', tokenHash)
+      .where('token_hash', '=', hashRefreshToken(token))
       .executeTakeFirst();
-    return row?.session_id;
+    return row?.session_id ?? sessionIdOfToken(token);
   }
 
   private async revokeSession(sessionId: string): Promise<void> {
