@@ -1,3 +1,6 @@
+import { createThrottledWarn, type ThrottledWarn } from '#bff/platform/log-throttle';
+import { errorMessage, type Logger } from '#bff/platform/logging';
+
 /*
  * 위치 근거(platform 유지): 현재 유일한 notify 소비처는 task 모듈이지만, "유저별 데이터
  * 변경 신호"는 도메인에 무관한 전송 계약이다. app 셸의 SSE 채널(`/sync/events`)이 이 포트를
@@ -32,10 +35,18 @@ export interface SessionRevocationBus {
   onSessionsRevoked(listener: SessionsRevokedListener): () => void;
 }
 
-/** 프로세스 안에서만 신호를 중계하는 인메모리 어댑터 — 단일 인스턴스 배포용. */
+/**
+ * 프로세스 안에서만 신호를 중계하는 인메모리 어댑터 — 단일 인스턴스 배포용.
+ * 여러 인스턴스일 때는 RedisSyncBroker가 자기 인스턴스 안의 전달을 이 브로커에 맡긴다.
+ */
 export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
   private readonly listeners = new Map<string, Set<SyncListener>>();
   private readonly revokedListeners = new Set<SessionsRevokedListener>();
+  private readonly warnThrottled: ThrottledWarn<'sync_broker_listener_failed'>;
+
+  constructor({ logger }: { logger: Pick<Logger, 'warn'> }) {
+    this.warnThrottled = createThrottledWarn({ logger });
+  }
 
   subscribe(userId: string, listener: SyncListener): () => void {
     let set = this.listeners.get(userId);
@@ -46,18 +57,24 @@ export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
     set.add(listener);
     return () => {
       set.delete(listener);
-      if (set.size === 0) this.listeners.delete(userId);
+      if (set.size === 0 && this.listeners.get(userId) === set) this.listeners.delete(userId);
     };
   }
 
   notify(userId: string): void {
-    const set = this.listeners.get(userId);
-    if (!set) return;
-    for (const listener of set) listener();
+    for (const listener of [...(this.listeners.get(userId) ?? [])]) this.deliver(listener);
+  }
+
+  signalsForEachListener(): SyncListener[] {
+    return [...this.listeners].flatMap(([userId, set]) =>
+      [...set].map((listener) => () => {
+        if (this.listeners.get(userId)?.has(listener)) this.deliver(listener);
+      }),
+    );
   }
 
   publishSessionsRevoked(userId: string): void {
-    for (const listener of [...this.revokedListeners]) listener(userId);
+    for (const listener of [...this.revokedListeners]) this.deliver(() => listener(userId));
   }
 
   onSessionsRevoked(listener: SessionsRevokedListener): () => void {
@@ -65,5 +82,14 @@ export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
     return () => {
       this.revokedListeners.delete(listener);
     };
+  }
+
+  /** 한 리스너의 예외가 다른 연결의 신호·종료를 막지 않게 한다 */
+  private deliver(call: () => void): void {
+    try {
+      call();
+    } catch (error) {
+      this.warnThrottled('sync_broker_listener_failed', { message: errorMessage(error) });
+    }
   }
 }

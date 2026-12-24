@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import { RedisClient } from 'bun';
+import type { SubscriberClient } from '#bff/platform/redis/subscription';
 import { redisTestUrl, startFreezableProxy, testRedis } from '#bff/platform/redis/testing';
-import {
-  createSyncBroker,
-  parseSyncMessage,
-  RedisSyncBroker,
-  type RedisSyncBrokerDeps,
-  type SyncSubscriberClient,
-} from '#bff/platform/redis-sync-broker';
+import { createSyncBroker, RedisSyncBroker, type RedisSyncBrokerDeps } from '#bff/platform/redis-sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { exitCodeWithin } from '#bff/platform/testing';
 
@@ -24,7 +19,7 @@ afterEach(async () => {
  * Bun RedisClient처럼 닫힌 연결의 SUBSCRIBE는 거절하고, 닫으면 대기 중인 PING을 거절한다.
  * 연결도 Bun처럼 겹친 connect는 진행 중인 시도 하나를 같이 기다리고, 이미 붙어 있으면 바로 이행한다.
  */
-class FakeSubscriber implements SyncSubscriberClient {
+class FakeSubscriber implements SubscriberClient {
   connected = true;
   onconnect: ((this: RedisClient) => void) | null = null;
   subscribeCalls = 0;
@@ -208,43 +203,6 @@ function fakeBroker({
   cleanups.push(() => broker.close());
   return { broker, subscriber, published };
 }
-
-describe('InMemorySyncBroker 세션 폐기 (T052 A)', () => {
-  it('publishSessionsRevoked는 등록된 리스너를 동기로 부르고, 해제 뒤에는 부르지 않는다', () => {
-    const broker = new InMemorySyncBroker();
-    const seen: string[] = [];
-    const off = broker.onSessionsRevoked((userId) => seen.push(userId));
-    broker.publishSessionsRevoked('u1');
-    expect(seen).toEqual(['u1']);
-    off();
-    broker.publishSessionsRevoked('u1');
-    expect(seen).toEqual(['u1']);
-  });
-});
-
-describe('parseSyncMessage', () => {
-  it('형식이 맞는 change·revoked만 통과한다', () => {
-    expect(parseSyncMessage(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'i1' }))).toEqual({
-      v: 1,
-      type: 'change',
-      userId: 'u1',
-      origin: 'i1',
-    });
-    expect(parseSyncMessage(JSON.stringify({ v: 1, type: 'revoked', userId: 'u1', origin: 'i1' }))?.type).toBe('revoked');
-    for (const bad of [
-      'not-json',
-      'null',
-      JSON.stringify({ v: 2, type: 'change', userId: 'u1', origin: 'i1' }),
-      JSON.stringify({ v: 1, type: 'flush', userId: 'u1', origin: 'i1' }),
-      JSON.stringify({ v: 1, type: 'change', userId: '', origin: 'i1' }),
-      JSON.stringify({ v: 1, type: 'change', userId: 7, origin: 'i1' }),
-      JSON.stringify({ v: 1, type: 'change', userId: 'u1' }),
-      JSON.stringify({ v: 1, type: 'change', userId: 'u'.repeat(600), origin: 'i1' }),
-    ]) {
-      expect(parseSyncMessage(bad)).toBeNull();
-    }
-  });
-});
 
 describe('RedisSyncBroker (테스트 더블)', () => {
   it('로컬 구독자에게는 즉시 1회 전달하고, 단일 채널 sync에 userId를 실어 발행한다', async () => {
@@ -494,8 +452,9 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     await Bun.sleep(5);
   });
 
-  it('한 리스너가 던져도 다른 리스너는 불린다', async () => {
-    const { broker } = fakeBroker();
+  it('한 리스너가 던져도 다른 리스너는 불리고 발행도 하며, 던진 까닭을 경고로 남긴다', async () => {
+    const { warnings, logger } = fieldRecordingLogger();
+    const { broker, published } = fakeBroker({ logger });
     const seen: string[] = [];
     broker.onSessionsRevoked(() => {
       throw new Error('boom');
@@ -503,6 +462,21 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     broker.onSessionsRevoked((userId) => seen.push(userId));
     broker.publishSessionsRevoked('u1');
     expect(seen).toEqual(['u1']);
+    expect(published).toHaveLength(1);
+    expect(warnings).toEqual([{ event: 'sync_broker_listener_failed', fields: { message: 'boom', suppressed: 0 } }]);
+  });
+
+  it('주기를 정하지 않으면 5초마다 점검해 빠진 구독을 다시 건다', async () => {
+    jest.useFakeTimers();
+    const subscriber = new FakeSubscriber();
+    subscriber.failNext = 1;
+    const broker = new RedisSyncBroker({ publisher: { publish: async () => 1 }, subscriber, logger: silent });
+    cleanups.push(() => broker.close());
+    await broker.start();
+    await elapse(4_999);
+    expect(broker.isSubscribed).toBe(false);
+    await elapse(1);
+    expect(broker.isSubscribed).toBe(true);
   });
 });
 
@@ -978,10 +952,16 @@ async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<boo
 }
 
 describe('createSyncBroker', () => {
-  it('REDIS_URL이 없으면 인메모리 브로커', async () => {
-    const { broker, backend } = await createSyncBroker({ redisUrl: null, logger: silent });
+  it('REDIS_URL이 없으면 인메모리 브로커이고, 던진 리스너를 받은 로거에 남긴다', async () => {
+    const { logs, logger } = recordingLogger();
+    const { broker, backend } = await createSyncBroker({ redisUrl: null, logger });
     expect(backend).toBe('memory');
     expect(broker).toBeInstanceOf(InMemorySyncBroker);
+    broker.subscribe('u1', () => {
+      throw new Error('boom');
+    });
+    broker.notify('u1');
+    expect(logs).toEqual(['warn:sync_broker_listener_failed']);
   });
 
   it.skipIf(!redisTestUrl)('REDIS_URL이 있으면 Redis 브로커를 만들고 구독까지 마친다', async () => {

@@ -16,7 +16,7 @@ import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
-import { recordingLogger } from '#bff/platform/testing';
+import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
 import { memoryStores, testApp } from '#bff/testing';
 
@@ -50,7 +50,7 @@ function setup({
   const app = testApp({
     config,
     ...memoryStores(config),
-    sync: sync ?? new InMemorySyncBroker(),
+    sync: sync ?? new InMemorySyncBroker({ logger: silentLogger }),
     logger,
     rateLimiters: { memory: limiter, open: limiter },
     sseConnections,
@@ -601,7 +601,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
         renew: async (userId, slotId) => record('renew', userId, slotId),
         release: async (userId, slotId) => record('release', userId, slotId),
       };
-      const broker = new InMemorySyncBroker();
+      const broker = new InMemorySyncBroker({ logger: silentLogger });
       const sync: SyncBroker = {
         subscribe: (userId, listener) => {
           calls.push('subscribe');

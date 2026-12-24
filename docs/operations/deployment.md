@@ -898,6 +898,7 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`. Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
+  `sync_broker_listener_failed`(T320부터 — 이 Pod의 열린 연결에 신호나 폐기 알림을 전하는 코드가 예외를 던짐. 나머지 연결에는 전한다),
   `redis_connection_unresponsive`(T189부터 동기화 구독 연결 `sync-subscribe` 포함),
   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
   `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함. Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.

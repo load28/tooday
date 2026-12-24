@@ -86,8 +86,7 @@ interface SignalStream {
 async function streamSignals({ stream, seat, subscribe, isSessionStillLive, lifetimeMs, logger }: SignalStream): Promise<void> {
   seat.onClose(() => stream.abort());
   let stopListening: (() => void) | null = null;
-  // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 부른다. 구독은 한 번만 해제한다 —
-  // 두 번 부르면 같은 사용자의 새 구독 집합을 지울 수 있다.
+  // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 부른다.
   const end = () => {
     stopListening?.();
     stopListening = null;

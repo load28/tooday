@@ -12,6 +12,7 @@ import { storedAuditEvents, testDatabase, withFailingUserUpdate } from '#bff/pla
 import type { Logger } from '#bff/platform/logging';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+import { silentLogger } from '#bff/platform/testing';
 import { memoryStores, testApp } from '#bff/testing';
 
 const config = loadConfig({ NODE_ENV: 'test' });
@@ -29,7 +30,7 @@ interface Tokens {
 async function cluster() {
   const db = await testDatabase();
   const redis = await testRedis();
-  const broker = new InMemorySyncBroker();
+  const broker = new InMemorySyncBroker({ logger: silentLogger });
   const sseClosures: string[] = [];
   broker.onSessionsRevoked((userId) => void sseClosures.push(userId));
   const { tasks, projects, taskSync } = memoryStores(config);
