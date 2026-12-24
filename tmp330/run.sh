@@ -7,5 +7,7 @@ case $1 in
 src) cd $(readlink -f apps/web/node_modules/@tanstack/react-db)/../db; pwd; grep '"version"' package.json; tar cJ --dereference src | base64 -w 200 > /tmp/s; echo SRC-BEGIN; cat /tmp/s; echo SRC-END ;;
 new) one $2 ;;
 main) old; one $2 ;;
+inter) [ $2 = main ] && old; cp tmp330/inter.test.ts $T/tmp330.test.ts; export THIN=$4; rm -f /tmp/w*; for i in 0 1 2 3; do (cd apps/web; SHARD=$((i+$3*4))/$5 OUT=/tmp/w$i timeout 1100 bunx --no-install vitest run src/entities/task/tmp330.test.ts > /tmp/l$i 2>&1) & done; wait; for i in 0 1 2 3; do echo "# $i"; cat /tmp/w$i; grep -E "Error|Unhandled|Duration|Tests " /tmp/l$i | sort | uniq -c | head -8; done ;;
+mut) python3 tmp330/mutants.py $2 ;;
 esac
 exit 0
