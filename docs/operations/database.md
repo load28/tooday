@@ -178,8 +178,8 @@ select proowner::regrole, proacl from pg_proc where proname = 'prune_audit_event
 ## 업무가 가리키는 프로젝트 (T337)
 
 업무는 자기 사람의 프로젝트만 가리킨다. 앱은 쓰기 전에 확인하고(`task.create`, `task.update`), DB는 외래 키 `tasks_user_id_project_id_fkey`로
-남의 프로젝트를 가리키는 쓰기를 거절한다. 없는 프로젝트는 전부터 있던 `tasks_project_id_fkey`가 거절한다. 거절은 앱의 확인이 빠졌거나 확인한 뒤 프로젝트 행이 지워졌다는 뜻이고
-답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다.
+남의 프로젝트를 가리키는 쓰기를 거절한다. 없는 프로젝트는 `tasks_project_id_fkey`도 함께 거절한다. 거절은 앱의 확인이 빠졌거나 확인한 뒤 프로젝트 행이 지워졌다는 뜻이고
+답은 500이다. 로그 `trpc_internal_error`의 `message`에 거절한 제약의 이름이 남는다. 둘 다 거절할 때는 먼저 확인한 하나의 이름만 남는다.
 
 - 프로젝트 행을 지우면 그것을 가리키던 업무는 `project_id`만 빈다. `user_id`는 그대로다.
 - 외래 키는 `NOT VALID`로 더했다. 새로 쓰는 값은 바로 확인하고, 그 전에 있던 행은 확인하지 않는다. 이미 어긋난 업무도 프로젝트가 아닌 칸은 전처럼 고칠 수 있다.
