@@ -767,6 +767,27 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       expect(errors()).toEqual([]);
     });
 
+    it('내 태스크는 다시 지워도 200이고, 남의 태스크는 살아 있든 지워졌든 없는 id와 답이 같다 (T317)', async () => {
+      const { lines, logger } = recordingLogger();
+      const app = await open(logger);
+      const mine = await signup(app);
+      const other = await signupOther(app);
+      const remove = async (token: string, id: string) => {
+        const res = await app.request(trpcPath('task.delete'), postJson({ input: { id }, headers: authHeader(token) }));
+        return { status: res.status, body: await res.json() };
+      };
+      const deleted = { status: 200, body: { result: { data: { id: UNKNOWN_ID } } } };
+      const unknown = await remove(other.token, crypto.randomUUID());
+      expect(unknown).toMatchObject({ status: 404, body: { error: { data: { appCode: 'TASK_NOT_FOUND' } } } });
+      await createTask(app, mine.token, { ...TASK_INPUT, id: UNKNOWN_ID });
+
+      expect(await remove(other.token, UNKNOWN_ID)).toEqual(unknown);
+      expect(await remove(mine.token, UNKNOWN_ID)).toEqual(deleted);
+      expect(await remove(mine.token, UNKNOWN_ID)).toEqual(deleted);
+      expect(await remove(other.token, UNKNOWN_ID)).toEqual(unknown);
+      expect(lines.filter(({ level }) => level === 'error')).toEqual([]);
+    });
+
     it('대문자로 만들어도 응답, 델타, 조회의 id가 모두 소문자 하나다', async () => {
       const { query, mutate } = await openSignedIn(open);
       const projectId = UNKNOWN_ID;
@@ -1073,6 +1094,26 @@ describe('task — 메인(오늘) 화면 데이터', () => {
       await createTask(app, token, TASK_INPUT);
       expect(signals).toBe(1);
       unsubscribe();
+    });
+
+    it('다시 보낸 삭제도 신호를 보낸다. 앞선 삭제가 신호를 보내기 전에 끊겼을 수 있다 (T317)', async () => {
+      const { app, sync } = setup();
+      const mine = await signup(app);
+      const other = await signupOther(app);
+      const id = crypto.randomUUID();
+      await createTask(app, mine.token, { ...TASK_INPUT, id });
+      const signaled: string[] = [];
+      sync.subscribe(mine.user.id, () => signaled.push('mine'));
+      sync.subscribe(other.user.id, () => signaled.push('other'));
+      const remove = async (token: string) => {
+        const res = await app.request(trpcPath('task.delete'), postJson({ input: { id }, headers: authHeader(token) }));
+        return res.status;
+      };
+
+      expect(await remove(mine.token)).toBe(200);
+      expect(await remove(mine.token)).toBe(200);
+      expect(await remove(other.token)).toBe(404);
+      expect(signaled).toEqual(['mine', 'mine']);
     });
 
     it('SSE 접속 직후 신호에 연결마다 무작위로 고른 재접속 대기(retry)를 싣는다', async () => {

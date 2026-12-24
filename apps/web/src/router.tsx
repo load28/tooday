@@ -54,9 +54,9 @@ export function getRouter() {
       snapshot: (scope, signal) => readTasks(task.snapshot.query(scope, { signal })),
       changes: (request, signal) => readTasks(task.changes.query(request, { signal })),
       update: (input, signal) => task.update.mutate(input, { signal }),
-      // T066: 생성은 클라이언트 ID를 실어 멱등이므로, 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
+      // T066: 생성은 클라이언트 ID를 실어 멱등이고 삭제도 멱등이므로(T317), 롤링 배포 중 네트워크 오류·5xx는 같은 ID로 다시 보낸다.
       create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
-      remove: (id, signal) => task.delete.mutate({ id }, { signal }),
+      remove: (id, signal) => retryIdempotent(() => task.delete.mutate({ id }, { signal }), { signal }),
       createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
       subscribe: (onChange) =>
         subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
