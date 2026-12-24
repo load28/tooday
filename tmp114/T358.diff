@@ -456,26 +456,9 @@ index 9091bf5..923e12a 100644
      </NewTaskSheetStoreProvider>
    );
  }
-diff --git a/apps/web/src/shared/time.ts b/apps/web/src/shared/time.ts
-index 6d2452d..5d3e8dd 100644
---- a/apps/web/src/shared/time.ts
-+++ b/apps/web/src/shared/time.ts
-@@ -33,6 +33,12 @@ export function parseIsoDate(iso: string): Date {
-   return parseISO(iso);
- }
- 
-+/** 지금부터 다음 날 0시까지(ms, 로컬 기준) */
-+export function msUntilTomorrow(): number {
-+  const now = new Date();
-+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
-+}
-+
- /** 표시용 날짜 라벨 — locale에 맞춰 '5월 2일 토요일'(long) / '5월 2일 (토)'(short) */
- export function formatDateLabel(locale: Locale, date: Date, weekday: 'long' | 'short' = 'long'): string {
-   const cfg = DATE_FORMATS[locale];
 diff --git a/apps/web/src/shared/today.test.tsx b/apps/web/src/shared/today.test.tsx
 new file mode 100644
-index 0000000..137d980
+index 0000000..ac60d50
 --- /dev/null
 +++ b/apps/web/src/shared/today.test.tsx
 @@ -0,0 +1,102 @@
@@ -513,7 +496,7 @@ index 0000000..137d980
 +    expect(readToday).toThrow('ssr: false');
 +  });
 +
-+  it('보고 있는 화면은 자정에 한 번 다시 열고, 다음 날에도 이어진다', async () => {
++  it('보고 있는 화면은 자정이 지나면 1분 안에 한 번 다시 열고, 다음 날에도 이어진다', async () => {
 +    const { reopen, rerender } = openOn('2026-09-16');
 +    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
 +    expect(reopen).not.toHaveBeenCalled();
@@ -527,7 +510,7 @@ index 0000000..137d980
 +    expect(reopen).toHaveBeenCalledTimes(2);
 +  });
 +
-+  it('가려진 화면은 자정이 아니라 다시 보일 때 연다', async () => {
++  it('가려진 화면은 자정이 지나도 두고, 다시 보일 때 연다', async () => {
 +    const { reopen } = openOn('2026-09-16');
 +    show('hidden');
 +    await vi.advanceTimersByTimeAsync(8 * 60 * 60_000);
@@ -583,17 +566,17 @@ index 0000000..137d980
 +});
 diff --git a/apps/web/src/shared/today.ts b/apps/web/src/shared/today.ts
 new file mode 100644
-index 0000000..c232127
+index 0000000..b51a434
 --- /dev/null
 +++ b/apps/web/src/shared/today.ts
 @@ -0,0 +1,50 @@
 +import { useEffect, useRef } from 'react';
 +import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
-+import { msUntilTomorrow, toIsoDate } from '@/shared/time';
++import { toIsoDate } from '@/shared/time';
 +
 +const RETRY: Backoff = { baseMs: 3_000, capMs: 30_000 };
-+/** 기기가 잠든 동안에는 타이머가 멈출 수 있어, 자정이 멀어도 이 간격마다 날짜를 다시 본다. */
-+const LOOK_AGAIN_MS = 60_000;
++/** 자정에 맞춘 타이머는 기기가 잠들면 늦고, 모두가 같은 순간에 다시 열게 한다. 그래서 짧은 간격으로 날짜를 본다. */
++const LOOK_EVERY_MS = 60_000;
 +
 +/** 사용자의 오늘('YYYY-MM-DD'). 사용자의 시간대는 브라우저만 안다. 서버에서 부르면 틀린 날짜 대신 오류를 낸다. */
 +export function readToday(): string {
@@ -616,7 +599,7 @@ index 0000000..c232127
 +      if (reopening || document.visibilityState !== 'visible') return;
 +      clearTimeout(timer);
 +      if (readToday() === openedOn) {
-+        timer = setTimeout(check, Math.min(msUntilTomorrow(), LOOK_AGAIN_MS));
++        timer = setTimeout(check, LOOK_EVERY_MS);
 +        return;
 +      }
 +      reopening = true;
@@ -651,7 +634,7 @@ index b5d25ea..25fd335 100644
  | 판단하지 못했다(5xx, 연결 실패) | 500과 오류 화면 | `ssr_route_failed`를 남긴다 |
  
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index 53c00ef..e580038 100644
+index 53c00ef..32fb56e 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
 @@ -201,7 +201,12 @@ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실
@@ -662,8 +645,8 @@ index 53c00ef..e580038 100644
 +- **오늘에 달린 화면은 서버에서 그리지 않는다**(T358). 사용자의 시간대는 브라우저만 안다. 서버가 정한 오늘은 틀릴 수 있다. 그래서 `/today`,
 +  `/insights`, `/tasks/new`에는 `ssr: false`를 두고, loader가 `readToday()`(`shared/today.ts`)로 읽은 날짜 글자를 화면에 내려 준다.
 +  `readToday()`는 서버에서 부르면 오류를 던진다. 새 라우트가 `ssr: false`를 빠뜨리면 틀린 날짜가 아니라 오류로 드러난다.
-+- 오늘과 인사이트는 열어 둔 사이 날짜가 바뀌면 다시 연다(`useReopenOnNewDay`). 자정이 지났거나 시간대를 옮긴 때다. 보이는 동안 1분마다,
-+  그리고 자정과 다시 보일 때 확인한다. 가려진 화면은 다시 보일 때 연다. 오늘 화면은 새 날의 업무를 받은 뒤에 바꾸고, 받지 못하면 보던 화면을 두고 다시 한다. 고른 날은 오늘로 돌아간다. 새 업무
++- 오늘과 인사이트는 열어 둔 사이 날짜가 바뀌면 다시 연다(`useReopenOnNewDay`). 자정이 지났거나 시간대를 옮긴 때다. 보이는 동안 1분마다
++  확인하고, 가려진 화면은 다시 보일 때 연다. 오늘 화면은 새 날의 업무를 받은 뒤에 바꾸고, 받지 못하면 보던 화면을 두고 다시 한다. 고른 날은 오늘로 돌아간다. 새 업무
 +  화면은 쓰던 글이 있을 수 있어 다시 열지 않는다. 날짜는 화면을 연 날이다.
  
  ## 자동 정리와 세션 종료
