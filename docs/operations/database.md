@@ -206,7 +206,7 @@ where l.relation in ('tasks'::regclass, 'projects'::regclass)
 order by l.granted desc, l.pid;
 ```
 
-- 몇 번 돌려도 같은 `pid`가 남아 있으면 그것이 끝난 뒤 다시 동기화한다. 앱의 짧은 요청도 함께 나온다.
+- 몇 번 돌려도 같은 `pid`와 `mode`가 남아 있으면 그것이 끝난 뒤 다시 동기화한다. 앱의 짧은 요청도 함께 나오고, 앱의 연결 하나는 여러 요청에 같은 `pid`를 쓴다.
 - `usename`이 비어 있으면 자동 정리(autovacuum)다. 보통은 마이그레이션이 비키게 하지만, 트랜잭션 번호 되감김(랩어라운드)을 막는 자동 정리는 비키지 않는다. `pg_stat_activity`의 `query`는 앱의 계정에 가려져 보이지 않는다.
 
 ### 어긋난 업무를 찾고 고치기 (T337)
