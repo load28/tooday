@@ -1,14 +1,14 @@
 # DB 연결 예산 (T061)
 
-BFF Pod마다 PostgreSQL 연결 풀을 하나씩 가진다. Pod가 늘면 연결 수도 함께 는다.
+BFF Pod마다 PostgreSQL 연결 풀을 하나씩 가지고, 준비 점검(`/ready`)이 쓰는 연결을 하나 더 쥔다(T335). Pod가 늘면 연결 수도 함께 는다.
 배포 전에 아래 식이 RDS 한도 안에 드는지 확인한다.
 
 ```
-HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 여유(관리 도구·모니터링 10)
+HPA 최대 Pod 수 × (BFF_PG_POOL_SIZE + 준비 점검 1)  +  마이그레이션 Job 1  +  운영 여유(관리 도구·모니터링 10)
   ≤  RDS max_connections × 0.8
 ```
 
-예: Pod 최대 10, 풀 10 → 100 + 1 + 10 = 111. `db.t4g.medium`(max_connections 약 400) 안에 든다.
+예: Pod 최대 10, 풀 10 → 110 + 1 + 10 = 121. `db.t4g.medium`(max_connections 약 400) 안에 든다.
 
 ## 연결 한도 (T265)
 
@@ -16,16 +16,24 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 �
 
 | 봐야 할 것 | 식 | 지금 | CI가 보는 곳 |
 | --- | --- | --- | --- |
-| 앱이 한도에 걸리지 않는다 | (HPA 최대 Pod 수 + `maxSurge`) × `BFF_PG_POOL_SIZE` ≤ 한도 | (10 + 1) × 10 = 110 ≤ 150 | `scripts/ci/check-app-connection-limit.ts`(렌더한 production overlay) |
+| 앱이 한도에 걸리지 않는다 | (HPA 최대 Pod 수 + `maxSurge`) × (`BFF_PG_POOL_SIZE` + 준비 점검 1) ≤ 한도 | (10 + 1) × 11 = 121 ≤ 150 | `scripts/ci/check-app-connection-limit.ts`(렌더한 production overlay) |
 | 두 계정이 가득 차도 소유자의 자리가 남는다 | 2 × 한도 + Job 1 + 운영 여유 10 ≤ max_connections × 0.8 | 311 ≤ 320 | `scripts/ci/check-database-connection-capacity.ts`(`db_instance_class`의 기본값) |
 
 - **max_connections 약 400은 계산한 값이다.** RDS의 기본값은 [`DBInstanceClassMemory / 9531392`](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)이고, 이 메모리는 표시된 크기보다 작다. 같은 식을 쓰는 Aurora PostgreSQL의 [표](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.setting-capacity.html)는 2GiB에 189, 8GiB에 823이다. 4GiB는 그 사이를 메모리로 나눠 약 400으로 본다.
 - **진짜 값은 Job의 로그 `app_login_ready`에 있다.** `connectionLimit × 2 + 11`이 `maxConnections × 0.8`보다 크면 한도를 낮추거나 인스턴스를 키운다. 인스턴스를 바꾼 뒤에도 이 줄을 본다. CI의 표에 없는 인스턴스는 이 값을 표에 적는다.
 - **CI가 보지 않는 것이 둘이다.** tfvars나 `-var`로 바꾼 인스턴스와, 컨테이너의 `env`로 덮은 풀 크기다. 풀 크기는 ConfigMap(`bff-config`)에서만 바꾼다.
 - **한도를 낮춰도 이미 열린 연결은 끊기지 않는다.** 새 연결만 거절된다.
-- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod 열다섯까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
+- 배포하거나 노드를 비울 때 끝나 가는 옛 Pod의 연결도 센다. 옛 Pod와 새 Pod를 합쳐 열셋까지는 풀이 모두 차도 된다. 넘으면 새 연결만 거절되고 옛 Pod가 끝나면 풀린다.
 - 한도는 로그인을 마친 연결만 센다. 비밀번호 없이 연결만 열어 두는 것은 막지 못한다([런북](../security/incident-response.md#12-그-밖의-시크릿)의 "DB에 붙지 못할 때").
 - 로컬 클러스터와 테스트의 PostgreSQL은 `max_connections`가 100이라 한도가 뜻이 없다.
+
+## 준비 점검의 연결 (T335)
+
+`/ready`는 요청 풀이 아니라 자기 연결 하나로 `select 1`을 보낸다. 요청과 같은 줄에 서면, 느린 문장이나 잠금으로 풀이 찬 동안 DB가 멀쩡해도
+점검이 2초를 넘겨 실패하고, 같은 일을 겪는 Pod가 모두 함께 트래픽에서 빠진다.
+
+- 연결, 문장, 응답의 상한이 모두 점검의 상한(2초)이다. 답하지 않는 연결은 그때 버리고 다음 점검이 새로 붙는다.
+- `/ready`가 200이어도 요청은 풀에서 기다리다 실패할 수 있다. 풀이 찬 것은 `trpc_internal_error`와 5xx로 본다.
 
 ## 풀 설정
 
