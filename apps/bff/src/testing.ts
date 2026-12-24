@@ -3,10 +3,12 @@ import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
 import {
   InMemoryProjectStore,
-  InMemorySyncCounter,
+  InMemoryTaskDatabase,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
+  InMemoryTombstonePruner,
 } from '#bff/modules/task/adapters/memory';
+import type { TombstonePruner } from '#bff/modules/task/ports';
 import type { BffConfig } from '#bff/platform/config';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
@@ -19,9 +21,7 @@ type StoreDeps = 'users' | 'userReader' | 'refreshTokens' | 'tasks' | 'projects'
 type TestAppDeps = Pick<AppDeps, 'config' | StoreDeps> & Partial<AppDeps>;
 
 export function memoryStores(config: BffConfig, users = new InMemoryUserStore()) {
-  const counter = new InMemorySyncCounter();
-  const tasks = new InMemoryTaskStore(counter, config.quotas.tasksPerUser);
-  const projects = new InMemoryProjectStore(counter, config.quotas.projectsPerUser);
+  const taskDatabase = new InMemoryTaskDatabase();
   return {
     users,
     // InMemoryUserStore가 포트 밖 findById로 UserReader를 구조적으로 충족한다 — 같은 가짜 users 테이블
@@ -31,10 +31,11 @@ export function memoryStores(config: BffConfig, users = new InMemoryUserStore())
       absoluteTtlMs: config.refreshAbsoluteTtlMs,
       reuseGraceMs: config.refreshReuseGraceMs,
     }),
-    tasks,
-    projects,
-    taskSync: new InMemoryTaskSyncReader(tasks, projects),
-  } satisfies Pick<AppDeps, StoreDeps>;
+    tasks: new InMemoryTaskStore(taskDatabase, config.quotas.tasksPerUser),
+    projects: new InMemoryProjectStore(taskDatabase, config.quotas.projectsPerUser),
+    taskSync: new InMemoryTaskSyncReader(taskDatabase),
+    tombstonePruner: new InMemoryTombstonePruner(taskDatabase),
+  } satisfies Pick<AppDeps, StoreDeps> & { tombstonePruner: TombstonePruner };
 }
 
 export function testApp(deps: TestAppDeps) {

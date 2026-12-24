@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { type Kysely, sql } from 'kysely';
 import {
   InMemoryProjectStore,
-  InMemorySyncCounter,
+  InMemoryTaskDatabase,
   InMemoryTaskStore,
   InMemoryTaskSyncReader,
   InMemoryTombstonePruner,
@@ -63,14 +63,12 @@ const IMPLEMENTATIONS: Implementation[] = [
   {
     name: 'memory',
     make: async (quotas = DEFAULT_USER_QUOTAS) => {
-      const counter = new InMemorySyncCounter();
-      const tasks = new InMemoryTaskStore(counter, quotas.tasksPerUser);
-      const projects = new InMemoryProjectStore(counter, quotas.projectsPerUser);
+      const db = new InMemoryTaskDatabase();
       return {
-        projects,
-        tasks,
-        taskSync: new InMemoryTaskSyncReader(tasks, projects),
-        pruner: new InMemoryTombstonePruner(tasks, projects),
+        projects: new InMemoryProjectStore(db, quotas.projectsPerUser),
+        tasks: new InMemoryTaskStore(db, quotas.tasksPerUser),
+        taskSync: new InMemoryTaskSyncReader(db),
+        pruner: new InMemoryTombstonePruner(db),
         seedUser: async () => {},
       };
     },
@@ -354,12 +352,18 @@ for (const { name, make } of IMPLEMENTATIONS) {
       });
       const { project: second } = await projects.create({
         userId: USER_A,
-        id: '00000000-0000-7000-8000-000000000001',
+        id: '00000000-0000-7000-8000-000000000002',
         name: '나중',
         color: 'blue',
       });
+      const { project: third } = await projects.create({
+        userId: USER_A,
+        id: '00000000-0000-7000-8000-000000000001',
+        name: '맨 나중',
+        color: 'blue',
+      });
 
-      expect(await projects.listByUser(USER_A)).toEqual([first, second]);
+      expect(await projects.listByUser(USER_A)).toEqual([first, second, third]);
     });
 
     it('태스크를 범위로 조회한다 — 유저·범위(양 끝 날짜 포함) 필터, 날짜·시작시각 정렬', async () => {
