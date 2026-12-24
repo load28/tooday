@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  fz_main_0_60:
+  fz_main_0_75:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fz main 0 60
-  fz_A_0_60:
+      - run: bash tmp108/run.sh fz main 0 75
+  fz_A_0_75:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fz A 0 60
-  fz_B_0_60:
+      - run: bash tmp108/run.sh fz A 0 75
+  fz_B_0_75:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fz B 0 60
-  fz_C_0_60:
+      - run: bash tmp108/run.sh fz B 0 75
+  fz_C_0_75:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
@@ -47,4 +47,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp108/run.sh fz C 0 60
+      - run: bash tmp108/run.sh fz C 0 75
