@@ -383,6 +383,35 @@ describe('0018_tasks_own_project', () => {
     }
   });
 
+  it('어긋난 업무가 남아 있으면 확정에서 멈춰 옛 외래 키를 그대로 두고, 고친 뒤 다시 돌리면 남은 것부터 끝까지 적용한다 (T338)', async () => {
+    const db = await migrationDatabase();
+    const taskForeignKeys = async () => {
+      const { rows } = await sql<{ conname: string; convalidated: boolean }>`
+        select conname, convalidated from pg_constraint
+        where conrelid = 'tasks'::regclass and confrelid = 'projects'::regclass order by conname
+      `.execute(db);
+      return rows;
+    };
+    try {
+      await migrateToLatest(db, { provider: await migrationsThrough('0016_user_signup_key') });
+      await withMismatchedTask(db);
+
+      const throughDrop = await migrationsThrough('0020_drop_tasks_project_id_fkey');
+      await expect(migrateToLatest(db, { provider: throughDrop })).rejects.toThrow('tasks_user_id_project_id_fkey');
+      expect(await taskForeignKeys()).toEqual([
+        { conname: 'tasks_project_id_fkey', convalidated: true },
+        { conname: 'tasks_user_id_project_id_fkey', convalidated: false },
+      ]);
+
+      await db.updateTable('tasks').set({ project_id: null }).execute();
+      const { applied } = await migrateToLatest(db, { provider: throughDrop });
+      expect(applied).toEqual(['0019_validate_tasks_own_project', '0020_drop_tasks_project_id_fkey']);
+      expect(await taskForeignKeys()).toEqual([{ conname: 'tasks_user_id_project_id_fkey', convalidated: true }]);
+    } finally {
+      await db.destroy();
+    }
+  });
+
   it('계정 삭제처럼 projects부터 잠근 트랜잭션과 겹치면, 읽기와 업무 쓰기를 막지 않고 기다린 뒤 교착 없이 적용한다 (T337)', async () => {
     const url = await scratchDatabaseUrl();
     const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
@@ -406,6 +435,93 @@ describe('0018_tasks_own_project', () => {
       await Promise.all([db, deletion, observer].map((connection) => connection.destroy()));
     }
   });
+});
+
+describe('0020_drop_tasks_project_id_fkey', () => {
+  const connections: Kysely<DatabaseSchema>[] = [];
+
+  afterEach(async () => {
+    await Promise.all(connections.splice(0).map((connection) => connection.destroy()));
+  });
+
+  async function beforeDrop() {
+    const url = await scratchDatabaseUrl();
+    const connect = () => {
+      const connection = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+      connections.push(connection);
+      return connection;
+    };
+    const [db, app, observer] = [connect(), connect(), connect()];
+    await migrateToLatest(db, { provider: await migrationsThrough('0019_validate_tasks_own_project') });
+    const provider = await migrationsThrough('0020_drop_tasks_project_id_fkey');
+    return { db, app, observer, drop: () => migrateToLatest(db, { provider }) };
+  }
+
+  const DROPPED = { applied: ['0020_drop_tasks_project_id_fkey'] };
+
+  it('프로젝트 만들기처럼 projects를 읽은 뒤 쓰는 트랜잭션과 겹치면, 그 쓰기를 먼저 보내고 적용한다 (T338)', async () => {
+    const { db, app, observer, drop } = await beforeDrop();
+
+    const { run } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from projects`.execute(trx);
+      const run = drop();
+      await waitForLockWaiters(observer, 1);
+      await sql`update projects set name = name`.execute(trx);
+      return { run };
+    });
+
+    expect(await run).toEqual(DROPPED);
+    const { rows } = await sql<{ lock_timeout: string }>`show lock_timeout`.execute(db);
+    expect(rows).toEqual([{ lock_timeout: '3s' }]);
+  });
+
+  it('스냅샷처럼 tasks 다음에 projects를 읽는 트랜잭션과 겹치면, tasks를 기다리는 동안 projects의 읽기를 막지 않는다 (T338)', async () => {
+    const { app, observer, drop } = await beforeDrop();
+
+    const { run } = await app.transaction().execute(async (trx) => {
+      await sql`select count(*) from tasks`.execute(trx);
+      const run = drop().catch((error: unknown) => error);
+      await waitForLockWaiters(observer, 1);
+      await sql`lock table projects in access share mode nowait`.execute(trx);
+      return { run };
+    });
+
+    await run;
+  });
+
+  it('계정 삭제처럼 projects 다음에 tasks를 쓰는 트랜잭션과 서로 기다리면, 앱이 아니라 마이그레이션이 물러나고 다시 돌리면 적용된다 (T338)', async () => {
+    const { app, observer, drop } = await beforeDrop();
+
+    const failure = await app.transaction().execute(async (trx) => {
+      await sql`update projects set name = name`.execute(trx);
+      const run = drop().catch((error: unknown) => error);
+      await waitForLockWaiters(observer, 1);
+      await sql`update tasks set title = title`.execute(trx);
+      return run;
+    });
+
+    expect(failure).toMatchObject({ message: 'canceling statement due to lock timeout' });
+    expect(await drop()).toEqual(DROPPED);
+  });
+
+  it.each(['tasks', 'projects'])(
+    '자동 정리가 %s에 잡는 잠금은 앱의 쓰기를 막지 않고 0.4초 넘게도 기다린다 (T338)',
+    async (table) => {
+      const { app: vacuum, observer, drop } = await beforeDrop();
+
+      const { run } = await vacuum.transaction().execute(async (trx) => {
+        await sql`lock table ${sql.table(table)} in share update exclusive mode`.execute(trx);
+        const run = drop();
+        await waitForLockWaiters(observer, 1);
+        await sql`update tasks set title = title`.execute(observer);
+        await sql`update projects set name = name`.execute(observer);
+        await Bun.sleep(600);
+        return { run };
+      });
+
+      expect(await run).toEqual(DROPPED);
+    },
+  );
 });
 
 describe('역할을 만드는 마이그레이션', () => {

@@ -491,6 +491,30 @@ const migration0018TasksOwnProject: Migration = {
   },
 };
 
+const migration0019ValidateTasksOwnProject: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table tasks validate constraint tasks_user_id_project_id_fkey`.execute(db);
+  },
+
+  async down(): Promise<void> {},
+};
+
+const migration0020DropTasksProjectIdFkey: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`lock table tasks, projects in share update exclusive mode`.execute(db);
+    await sql`set local lock_timeout = '400ms'`.execute(db);
+    await sql`alter table tasks drop constraint tasks_project_id_fkey`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`lock table projects in share row exclusive mode`.execute(db);
+    await sql`
+      alter table tasks add constraint tasks_project_id_fkey
+      foreign key (project_id) references projects (id) on delete set null
+    `.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -511,6 +535,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0016_user_signup_key': migration0016UserSignupKey,
   '0017_projects_user_id_id': migration0017ProjectsUserIdId,
   '0018_tasks_own_project': migration0018TasksOwnProject,
+  '0019_validate_tasks_own_project': migration0019ValidateTasksOwnProject,
+  '0020_drop_tasks_project_id_fkey': migration0020DropTasksProjectIdFkey,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {
