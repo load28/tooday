@@ -29,6 +29,7 @@ class FakeSubscriber implements SubscriberClient {
   pingError: Error | null = null;
   connectResponds = true;
   unsubscribeResponds = true;
+  inSubscriberMode = true;
   subscribeResponds = true;
   readonly events: string[] = [];
   listener: ((message: string, channel: string) => void) | null = null;
@@ -57,8 +58,12 @@ class FakeSubscriber implements SubscriberClient {
     this.answerSubscribe();
   }
   // biome-ignore lint/suspicious/noExplicitAny: RedisClient.unsubscribe 오버로드를 그대로 받는다
-  async unsubscribe(..._args: any[]): Promise<void> {
+  unsubscribe(..._args: any[]): Promise<void> {
     this.events.push('unsubscribe');
+    if (!this.inSubscriberMode) throw new Error('not in subscriber mode');
+    return this.finishUnsubscribe();
+  }
+  private async finishUnsubscribe(): Promise<void> {
     if (!this.unsubscribeResponds) {
       await new Promise<void>((resolve) => {
         this.answerUnsubscribe = resolve;
@@ -477,6 +482,15 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(broker.isSubscribed).toBe(false);
     await elapse(1);
     expect(broker.isSubscribed).toBe(true);
+  });
+
+  it('비울 구독이 없으면 그 자리에서 바로 다시 건다 — 한 박자 늦으면 답이 없는 동안 점검을 하나씩 거른다 (T320)', async () => {
+    const { broker, subscriber } = fakeBroker();
+    await broker.start();
+    subscriber.inSubscriberMode = false;
+    subscriber.events.length = 0;
+    subscriber.reconnect();
+    expect(subscriber.events).toEqual(['unsubscribe', 'subscribe']);
   });
 });
 
