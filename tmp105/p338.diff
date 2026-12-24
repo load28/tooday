@@ -1,0 +1,597 @@
+diff --git a/apps/web/src/app/new-task-leave.test.tsx b/apps/web/src/app/new-task-leave.test.tsx
+new file mode 100644
+index 0000000..c59bff5
+--- /dev/null
++++ b/apps/web/src/app/new-task-leave.test.tsx
+@@ -0,0 +1,263 @@
++// @vitest-environment jsdom
++import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { type Project, type Task, type TaskScope, TRPC_ENDPOINT, type User } from '@tooday/shared';
++import { StrictMode } from 'react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { project, task } from '@/entities/task/offline.fixture';
++import { getRouter } from '@/router';
++import { getDictionary, resolveLocale } from '@/shared/i18n';
++
++vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++const t = getDictionary(resolveLocale(undefined));
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const PROJECT: Project = { ...project, id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c' };
++const TASK: Task = { ...task, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', projectId: PROJECT.id, title: '병원 예약' };
++const PROJECT_PATH = `/projects/${PROJECT.id}`;
++
++type Create = { id: string; title: string; gate: ReturnType<typeof Promise.withResolvers<void>> };
++const cleanups: (() => Promise<unknown>)[] = [];
++
++const titleInput = () => screen.findByPlaceholderText<HTMLInputElement>(t.taskNew.titlePlaceholder);
++const createButton = () => screen.findByRole('button', { name: new RegExp(`^${t.taskNew.create}`) });
++const isCreating = async () => (await createButton()).hasAttribute('data-loading');
++const todayOpened = () => screen.findByRole('button', { name: t.today.addTask });
++const projectOpened = () => screen.findByText(TASK.title);
++const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
++
++afterEach(async () => {
++  cleanup();
++  for (const clean of cleanups.splice(0)) await clean();
++  vi.unstubAllGlobals();
++});
++
++function createBff() {
++  const creates: Create[] = [];
++  const held = new Map<TaskScope['kind'], Promise<void>>();
++  const answer = async (url: URL, init?: RequestInit): Promise<object> => {
++    switch (url.pathname.replace(`${TRPC_ENDPOINT}/`, '')) {
++      case 'auth.getCurrentUser':
++        return { user: USER };
++      case 'task.snapshot': {
++        const { kind }: TaskScope = JSON.parse(url.searchParams.get('input') ?? '');
++        await held.get(kind);
++        return { tasks: kind === 'project' ? [TASK] : [], projects: [PROJECT], cursor: 1 };
++      }
++      case 'task.changes':
++        return { tasks: [], projects: [], cursor: 1, hasMore: false };
++      case 'task.projects':
++        return { projects: [] };
++      case 'task.create': {
++        const content: Pick<Task, 'id' | 'title'> = JSON.parse(String(init?.body));
++        const gate = Promise.withResolvers<void>();
++        creates.push({ id: content.id, title: content.title, gate });
++        await gate.promise;
++        return { task: { ...task, ...content } };
++      }
++      default:
++        throw new Error(`쓰지 않는 요청: ${url.pathname}`);
++    }
++  };
++  return {
++    creates,
++    fetchFromBff: async (input: RequestInfo | URL, init?: RequestInit) =>
++      Response.json({ result: { data: await answer(new URL(String(input)), init) } }),
++    hold: (kind: TaskScope['kind']) => {
++      const gate = Promise.withResolvers<void>();
++      held.set(kind, gate.promise);
++      return gate.resolve;
++    },
++  };
++}
++
++async function openNewTask({ wrapper }: { wrapper?: typeof StrictMode } = {}) {
++  const { creates, fetchFromBff, hold } = createBff();
++  vi.stubGlobal('fetch', vi.fn(fetchFromBff));
++  vi.stubGlobal(
++    'EventSource',
++    class extends EventTarget {
++      close() {}
++    },
++  );
++  const router = getRouter();
++  const { auth, taskCacheSession } = router.options.context;
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  router.update({
++    ...router.options,
++    history: createMemoryHistory({ initialEntries: [PROJECT_PATH, '/tasks/new'], initialIndex: 1 }),
++  });
++  render(<RouterProvider router={router} />, { container: document, wrapper });
++  await titleInput();
++  return {
++    hold,
++    creates,
++    path: () => router.state.location.pathname,
++    titles: () => creates.map(({ title }) => title),
++    back: () => act(() => router.history.back()),
++    forward: () => act(() => router.history.forward()),
++    changeSearch: () => act(() => router.history.push('/tasks/new?from=project')),
++    async create(title: string) {
++      const before = creates.length;
++      fireEvent.change(await titleInput(), { target: { value: title } });
++      fireEvent.click(await createButton());
++      await waitFor(() => expect(creates).toHaveLength(before + 1));
++    },
++    async pressAgain() {
++      fireEvent.click(await createButton());
++      await settle();
++    },
++    async answer(index = 0) {
++      await act(async () => creates[index]?.gate.resolve());
++      await settle();
++    },
++  };
++}
++
++describe('새 업무를 만드는 답이 왔을 때 (T322)', () => {
++  it.each([
++    { name: '화면에 그대로 있으면', wrapper: undefined },
++    { name: '개발 모드처럼 effect가 두 번 돌아도', wrapper: StrictMode },
++  ])('$name 오늘로 가고, 뒤로 가면 빈 새 업무 화면이다', async ({ wrapper }) => {
++    const { create, answer, back, path } = await openNewTask({ wrapper });
++    await create('우유');
++    await answer();
++    expect(await todayOpened()).toBeTruthy();
++    expect(path()).toBe('/today');
++    back();
++    expect((await titleInput()).value).toBe('');
++    expect(path()).toBe('/tasks/new');
++  });
++
++  it('같은 화면에서 검색 값만 바뀌었으면 오늘로 간다', async () => {
++    const { create, answer, changeSearch, path } = await openNewTask();
++    await create('우유');
++    changeSearch();
++    await settle();
++    await answer();
++    expect(await todayOpened()).toBeTruthy();
++    expect(path()).toBe('/today');
++  });
++
++  it('오늘이 열리는 동안에는 다시 만들 수 없다', async () => {
++    const { create, titles, answer, pressAgain, hold, path } = await openNewTask();
++    const openToday = hold('range');
++    await create('우유');
++    await answer();
++    expect(await isCreating()).toBe(true);
++    await pressAgain();
++    openToday();
++    expect(await todayOpened()).toBeTruthy();
++    expect(path()).toBe('/today');
++    expect(titles()).toEqual(['우유']);
++  });
++
++  it('오늘이 열리는 동안 뒤로 가면 빈 새 업무 화면이고, 만든 것이 다시 나가지 않는다', async () => {
++    const { create, titles, answer, back, pressAgain, hold, path } = await openNewTask();
++    const openToday = hold('range');
++    await create('우유');
++    await answer();
++    back();
++    await waitFor(async () => expect(await isCreating()).toBe(false));
++    expect(path()).toBe('/tasks/new');
++    expect((await titleInput()).value).toBe('');
++    await pressAgain();
++    openToday();
++    await settle();
++    expect(path()).toBe('/tasks/new');
++    expect(titles()).toEqual(['우유']);
++
++    await create('빵');
++    await answer(1);
++    expect(await todayOpened()).toBeTruthy();
++  });
++
++  it('뒤로 가서 열린 화면에 그대로 머문다', async () => {
++    const { create, answer, back, path } = await openNewTask();
++    await create('우유');
++    back();
++    expect(await projectOpened()).toBeTruthy();
++    await answer();
++    expect(path()).toBe(PROJECT_PATH);
++    expect(await projectOpened()).toBeTruthy();
++  });
++
++  it('뒤로 간 화면이 열리는 사이면 그 화면으로 가고, 열릴 때까지 다시 만들 수 없다', async () => {
++    const { create, titles, answer, back, pressAgain, hold, path } = await openNewTask();
++    const openProject = hold('project');
++    await create('우유');
++    back();
++    await settle();
++    await answer();
++    expect((await titleInput()).value).toBe('우유');
++    expect(await isCreating()).toBe(true);
++    await pressAgain();
++    openProject();
++    expect(await projectOpened()).toBeTruthy();
++    await settle();
++    expect(path()).toBe(PROJECT_PATH);
++    expect(titles()).toEqual(['우유']);
++  });
++
++  it('뒤로 간 화면이 열리는 사이에 만들기를 눌러도 그 화면으로 간다', async () => {
++    const { create, answer, back, hold, path } = await openNewTask();
++    const openProject = hold('project');
++    back();
++    await settle();
++    await create('우유');
++    await answer();
++    openProject();
++    expect(await projectOpened()).toBeTruthy();
++    await settle();
++    expect(path()).toBe(PROJECT_PATH);
++  });
++
++  it.each([
++    { name: '돌아오기 전에', answerFirst: true },
++    { name: '돌아온 뒤에', answerFirst: false },
++  ])('뒤로 간 화면이 열리기 전에 새 업무로 돌아오면, 답이 $name 와도 오늘로 간다', async ({ answerFirst }) => {
++    const { create, titles, answer, back, forward, hold, path } = await openNewTask();
++    const openProject = hold('project');
++    await create('우유');
++    back();
++    await settle();
++    if (answerFirst) await answer();
++    forward();
++    if (!answerFirst) await answer();
++    expect(await todayOpened()).toBeTruthy();
++    openProject();
++    await settle();
++    expect(path()).toBe('/today');
++    expect(titles()).toEqual(['우유']);
++  });
++
++  it('나갔다가 새 업무 화면을 다시 열어 쓰던 중이면 쓰던 글과 함께 머물고, 그것을 만들면 오늘로 간다', async () => {
++    const { create, answer, back, forward, path } = await openNewTask();
++    await create('우유');
++    back();
++    expect(await projectOpened()).toBeTruthy();
++    forward();
++    fireEvent.change(await titleInput(), { target: { value: '빵' } });
++    await answer();
++    expect(path()).toBe('/tasks/new');
++    expect((await titleInput()).value).toBe('빵');
++
++    await create('빵');
++    await answer(1);
++    expect(await todayOpened()).toBeTruthy();
++    expect(path()).toBe('/today');
++  });
++
++  it('답을 잃어 저절로 다시 보내는 동안 나가도 머물고, 같은 id로 보낸다', async () => {
++    const { create, creates, answer, back, path } = await openNewTask();
++    await create('우유');
++    back();
++    expect(await projectOpened()).toBeTruthy();
++    await act(async () => creates[0]?.gate.reject(new TypeError('Failed to fetch')));
++    await waitFor(() => expect(creates).toHaveLength(2), { timeout: 3000 });
++    await answer(1);
++    expect(path()).toBe(PROJECT_PATH);
++    expect(creates[1]?.id).toBe(creates[0]?.id);
++  });
++});
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+index 0eb9475..864e49a 100644
+--- a/apps/web/src/app/task-detail-delete.test.tsx
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -277,6 +277,24 @@ describe('상세에서 업무 지우기 (T315)', () => {
+     expect(notFoundSeen).toBe(false);
+   });
+ 
++  it.each([
++    { name: '돌아오기 전에', answerFirst: true },
++    { name: '돌아온 뒤에', answerFirst: false },
++  ])('뒤로 간 화면이 열리기 전에 상세로 돌아오면, 답이 $name 와도 오늘로 간다', async ({ answerFirst }) => {
++    const { answers, answerDelete, router, hold, path } = await openDetail();
++    hold('project');
++    await pressDelete();
++    await waitFor(() => expect(answers).toHaveLength(1));
++    act(() => router.history.back());
++    await settle();
++    if (answerFirst) await answerDelete();
++    act(() => router.history.forward());
++    if (!answerFirst) await answerDelete();
++    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
++    expect(path()).toBe('/today');
++    expect(notFoundSeen).toBe(false);
++  });
++
+   it('다른 업무의 상세를 여는 사이에 답이 와도 그 업무로 간다', async () => {
+     const { answers, answerDelete, router, hold, path } = await openDetail();
+     const openOther = hold('task');
+diff --git a/apps/web/src/app/task-screens-lost-answer.test.tsx b/apps/web/src/app/task-screens-lost-answer.test.tsx
+index 4eafd7e..64ef384 100644
+--- a/apps/web/src/app/task-screens-lost-answer.test.tsx
++++ b/apps/web/src/app/task-screens-lost-answer.test.tsx
+@@ -16,7 +16,7 @@ import { formatDuration } from '@/shared/time';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+   useNavigate: () => vi.fn(),
+-  useRouter: () => ({ history: { back: vi.fn() } }),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { isLoading: false } }),
+ }));
+ 
+ const t = getDictionary('ko');
+@@ -251,6 +251,7 @@ describe.each(forms)('$name: 서버는 만들었는데 답을 잃은 뒤 (T277)'
+     const { server, write, pressAndSucceed } = setup();
+     await write('우유');
+     await pressAndSucceed();
++    await write('우유');
+     await pressAndSucceed();
+     expect(server.saved()).toEqual([content, content]);
+   });
+diff --git a/apps/web/src/app/task-screens-offline.test.tsx b/apps/web/src/app/task-screens-offline.test.tsx
+index 0dc1d85..e9cdd4c 100644
+--- a/apps/web/src/app/task-screens-offline.test.tsx
++++ b/apps/web/src/app/task-screens-offline.test.tsx
+@@ -17,7 +17,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+   useNavigate: () => vi.fn(),
+-  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' } } }),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { isLoading: false } }),
+ }));
+ 
+ const t = getDictionary('ko');
+diff --git a/apps/web/src/features/tasks/new-task-screen.tsx b/apps/web/src/features/tasks/new-task-screen.tsx
+index 6f98eb7..003547a 100644
+--- a/apps/web/src/features/tasks/new-task-screen.tsx
++++ b/apps/web/src/features/tasks/new-task-screen.tsx
+@@ -16,6 +16,7 @@ import * as v from 'valibot';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { styles } from '@/features/tasks/new-task-screen.styles';
+ import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
++import { useStayedHere } from '@/features/tasks/stayed-here';
+ import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
+ import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+ import { FormSubmitError } from '@/shared/form-submit-error';
+@@ -55,6 +56,7 @@ type NewTaskScreenProps = {
+ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps) {
+   const navigate = useNavigate();
+   const router = useRouter();
++  const stayedHere = useStayedHere();
+   const taskQueries = useTaskServerQueries();
+   const createTask = useTaskAction('createTask');
+   const submitOnce = useSubmitOnce(APP_ERROR_CODES.TASK_NOT_FOUND);
+@@ -88,13 +90,14 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
+       onSubmitAsync: async ({ value }) => {
+         try {
+           await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
+-          await navigate({ to: '/today' });
++          if (await stayedHere()) await navigate({ to: '/today' });
+         } catch (error) {
+           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
+           return formError(t.common.error.unexpected);
+         }
+       },
+     },
++    onSubmit: ({ formApi }) => formApi.reset(),
+   });
+ 
+   const projectId = useSelector(form.store, (state) => state.values.projectId) ?? null;
+diff --git a/apps/web/src/features/tasks/stayed-here.ts b/apps/web/src/features/tasks/stayed-here.ts
+new file mode 100644
+index 0000000..18a0920
+--- /dev/null
++++ b/apps/web/src/features/tasks/stayed-here.ts
+@@ -0,0 +1,29 @@
++import { useRouter } from '@tanstack/react-router';
++import { useLayoutEffect, useRef } from 'react';
++
++type Router = ReturnType<typeof useRouter>;
++
++function finishMoving(router: Router): Promise<void> {
++  if (!router.state.isLoading) return Promise.resolve();
++  return new Promise((resolve) => {
++    const unsubscribe = router.subscribe('onResolved', () => {
++      unsubscribe();
++      resolve();
++    });
++  });
++}
++
++export function useStayedHere(): () => Promise<boolean> {
++  const router = useRouter();
++  const isShown = useRef(false);
++  useLayoutEffect(() => {
++    isShown.current = true;
++    return () => {
++      isShown.current = false;
++    };
++  }, []);
++  return async () => {
++    await finishMoving(router);
++    return isShown.current;
++  };
++}
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index cd4b592..0ecd2d9 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { STATUS_CHIP_TONE, STATUS_DOT_TONE, STATUS_ORDER } from '@/entities/task/status';
+ import { useTaskDetailSheetStore } from '@/features/tasks/detail-sheet-store';
++import { useStayedHere } from '@/features/tasks/stayed-here';
+ import { styles } from '@/features/tasks/task-detail-screen.styles';
+ import {
+   MetaList,
+@@ -29,9 +30,8 @@ type TaskDetailScreenProps = {
+ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+   const taskQueries = useTaskServerQueries();
+   const navigate = useNavigate();
+-  const router = useRouter();
++  const stayedHere = useStayedHere();
+   const t = useT();
+-  const [ownPathname] = useState(() => router.state.location.pathname);
+   const deleteTask = useTaskAction('deleteTask');
+   const [deleting, setDeleting] = useState<Task>();
+   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
+@@ -45,8 +45,8 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+       </Screen>
+     );
+   const onDelete = () => {
+-    const goToTodayUnlessLeft = () => {
+-      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
++    const goToTodayUnlessLeft = async () => {
++      if (await stayedHere()) await navigate({ to: '/today', replace: true });
+     };
+     setDeleting(task);
+     deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 95f8fce..133de73 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -22,8 +22,15 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태
+ 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
+ `mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
+ 이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
+-그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315). 떠난 화면은 다음 화면이 열릴 때까지
+-마운트돼 있으므로, 이동하는 콜백은 지금 주소가 그 화면이 처음 그려질 때의 주소와 다르면 옮기지 않는다.
++그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315).
++
++업무를 만들거나 지운 뒤의 이동은 사용자가 그 화면에 남았을 때만 한다. 두 화면은 `useStayedHere`(features/tasks)로 묻는다(T322).
++떠난 화면은 다음 화면이 열릴 때까지 마운트돼 있고, 그 사이 사용자가 되돌아올 수도 있다. 그래서 화면이 바뀌는 중이면 끝나기를
++기다렸다가, 그때도 마운트돼 있으면 남은 것으로 본다. 기다리는 동안 버튼은 도는 중이라 같은 것을 두 번 보내지 않는다.
++새 태스크 폼은 제출이 모두 끝나면 비운다. 이동하다 되돌아와 폼이 남아도, 이미 만든 내용이 다시 나가지 않는다.
++세션을 시작하거나 끝내는 이동(로그인, 가입, 로그아웃, 모든 기기에서 로그아웃, 계정 삭제)은 이 훅으로 묻지 않는다. 로그인과
++가입은 성공하면 로그인된 것이라 어디에 있든 오늘로 옮긴다.
++
+ Store의 값 변경 자체를 자동 저장으로 해석하지 않는다. 명시적인 액션 호출이 저장을 시작한다.
+ 서버 결과를 Store나 mutation 결과의 별도 원본으로 보관하지 않는다.
+ 
+diff --git a/docs/tasks/T322-stay-where-the-user-went.md b/docs/tasks/T322-stay-where-the-user-went.md
+new file mode 100644
+index 0000000..ec545cc
+--- /dev/null
++++ b/docs/tasks/T322-stay-where-the-user-went.md
+@@ -0,0 +1,123 @@
++# T322 — 새 업무를 만들고 떠난 사람을 오늘로 끌고 가지 않는다
++
++- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
++- 생성: 2026-12-24
++- 완료: 2026-12-24
++
++## 배경
++
++새 업무 화면에서 만들기를 누르고 답이 오기 전에 다른 화면으로 가도, 답이 오면 오늘로 옮겨진다. 나갔다가 새 업무 화면을 다시 열어 다음 업무를 쓰던 중이면 쓰던 글이 사라진다.
++
++`apps/web/src/features/tasks/new-task-screen.tsx`가 `await submitOnce(...)` 다음 줄에서 이동하기 때문이다. await 뒤의 코드는 화면이 없어져도 돈다. 상세의 삭제에는 "떠났으면 옮기지 않는다"는 규칙이 있는데(T315) 만들기에는 없다.
++
++## 작업 내용
++
++목적 하나: 답이 온 뒤의 이동은 사용자가 그 화면에 남았을 때만 한다.
++
++1. **`features/tasks/stayed-here.ts`(새)의 `useStayedHere`가 남았는지를 답한다.** 화면이 바뀌는 중이면 끝나기를 기다렸다가, 그때도 마운트돼 있으면 남은 것이다. 어디로 어떻게 옮길지는 화면이 정한다. 새 업무는 기록에 더하고(push), 삭제는 상세의 자리를 바꾼다(replace).
++2. **새 업무와 상세가 함께 쓴다.** 상세가 처음 그려질 때의 주소를 잡아 견주던 T315의 코드는 없앴다.
++3. **새 업무 폼은 제출이 모두 끝나면 비운다**(`onSubmit`의 `formApi.reset()`). 보통은 화면이 이미 없어진 뒤다. 오늘이 열리는 동안 뒤로 와서 폼이 남았을 때만 보인다.
++4. `web-cache-policy.md`에 규칙을 적는다.
++
++### 왜 기다리는가
++
++TanStack Router는 다음 화면의 loader가 끝날 때까지 앞 화면을 마운트해 둔다. 그 사이는 사용자가 떠날지 되돌아올지 아직 정해지지 않은 때다. 이때 바로 답을 내면 어느 쪽이든 틀리는 순서가 있다.
++
++- "떠났다"고 보고 제출을 끝내면 만들기 버튼이 다시 눌린다. `useSubmitOnce`는 성공한 내용의 id를 버리므로(T277) 또 누르면 새 id로 나가 업무가 둘이 된다.
++- 되돌아오면 만든 내용이 든 폼에 남는다.
++
++기다리면 답이 하나로 정해진다. 다음 화면이 열렸으면 이 화면은 언마운트돼 있고, 되돌아왔으면 그대로 마운트돼 있다. 기다리는 동안 제출이 끝나지 않아 버튼도 계속 돈다. Enter로 내는 제출은 브라우저가 제출 버튼을 누르는 것이라([HTML 표준](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission)) 도는 버튼이 함께 막는다.
++
++끝난 때는 라우터의 `onResolved`로 안다([문서](https://tanstack.com/router/latest/docs/framework/react/api/router/RouterEventsType)). 설치 버전(1.171.39)은 새 화면이 그려진 뒤에 이 사건을 내고, 이동이 다른 이동으로 바뀌면 마지막 것에서만 낸다.
++
++마운트는 `useLayoutEffect`로 본다. `useEffect`의 정리는 화면이 바뀐 뒤 언제 도는지 정해져 있지 않다. 실제 Chrome과 테스트에서는 `useEffect`로 바꿔도 결과가 같았다.
++
++### 설계에서 바꾼 것
++
++설계의 시안은 "마운트돼 있고, 지금 주소가 처음 그려질 때의 주소와 같다"를 기다리지 않고 물었다. 그 대가로 적힌 틈(떠나는 중에 답이 오면 버튼이 다시 눌림)을 실제 Chrome에서 확인했다. 두 번 누르면 업무가 둘이 됐다.
++
++| 방법 | 판단 |
++| --- | --- |
++| 시안에 "성공했으면 버튼을 계속 돌린다"(`createTask.isSuccess`)를 더하기 | 둘이 되지는 않는다. 되돌아오면 버튼이 끝없이 돈다 |
++| 답이 오면 바로 폼 비우기 | 떠나는 중인 화면에서 글이 먼저 사라진다 |
++| 성공한 id를 `useSubmitOnce`가 기억하기 | 같은 내용을 일부러 하나 더 만드는 것을 막는다(T277) |
++| **이동이 끝난 뒤에 묻기(고름)** | 위의 문제가 없고, 볼 것이 주소와 마운트 둘에서 마운트 하나로 준다 |
++
++이동이 끝난 뒤 되돌아온 폼을 비우는 3번은 main에도 있던 같은 틈을 막는다. 오늘이 열리는 동안 뒤로 가면 main도 만든 내용이 든 폼과 누를 수 있는 버튼을 보였다.
++
++## 잰 것
++
++실제 Chrome, 실제 웹·BFF·PostgreSQL·Redis다. BFF 앞의 프록시가 만들기와 삭제의 답, 다음 화면의 조회를 붙잡았다. 순서마다 두 번이고 두 번의 결과가 같았다([누른 것](https://github.com/load28/tooday/actions/runs/51521676211), [Enter, 다른 호스트, CPU](https://github.com/load28/tooday/actions/runs/51522198302)).
++
++| 순서 | main | 시안 | 시안 + `isSuccess` | 이 태스크 |
++| --- | --- | --- | --- | --- |
++| 화면에 그대로 | 오늘 | 오늘 | 오늘 | 오늘 |
++| 뒤로 간 화면이 다 열린 뒤 답 | **오늘로 끌려감** | 그 화면 | 그 화면 | 그 화면 |
++| 나갔다가 다시 열어 쓰는 중에 답 | **오늘로 끌려가고 글을 잃음** | 글과 함께 그대로 | 글과 함께 그대로 | 글과 함께 그대로 |
++| 뒤로 간 화면이 열리는 사이 답, 또 누름 | **오늘로 끌려감** | 그 화면, **업무 둘** | 그 화면 | 그 화면 |
++| 열리기 전에 답이 오고 앞으로 되돌아옴 | 오늘 | **만든 내용이 든 폼** | **끝없이 도는 버튼** | 오늘 |
++| 오늘이 열리는 동안 뒤로, 또 누름 | **업무 둘** | **업무 둘** | **끝없이 도는 버튼** | 빈 새 업무 화면 |
++| 지우기: 뒤로 간 화면이 열리는 사이 답 | 그 화면 | 그 화면 | 그 화면 | 그 화면 |
++| 지우기: 열리기 전에 답이 오고 앞으로 되돌아옴 | **404 화면** | **지운 업무의 주소에 남음** | **404 화면** | 오늘 |
++
++- 이 태스크는 웹과 API의 호스트가 다를 때와 CPU를 4배 늦췄을 때도 모두 같았다. main은 CPU를 늦춰도 표와 같았다.
++- 답을 기다리는 동안, 떠나는 중, 오늘이 열리는 동안 Enter를 눌러도 만들기는 한 번만 나갔다(이 태스크와 `isSuccess`).
++- 새 테스트 14개 가운데 main은 7개, 시안은 4개, `isSuccess`는 3개가 실패한다([실행](https://github.com/load28/tooday/actions/runs/51522928321)).
++- 변이 18개 중 17개를 잡았다. 마운트를 안 봄, 기다리지 않음, 움직이는 중이면 떠난 것으로 봄, 기다리기 전에 봄, 떠날 때 내리지 않음, StrictMode의 두 번째 마운트에 올리지 않음, 비우지 않음, 바로 비움, push와 replace를 바꿈 등이다. 살아남은 하나는 위에 적은 `useEffect`다.
++- 새 테스트와 T315의 테스트를 여덟 벌 동시에 돌려도 모두 통과했다.
++
++## 바뀌는 동작
++
++화면의 요소, 문구, 배치는 그대로다. 떠난 사람은 떠난 곳에 머문다. T315의 테스트는 고치지 않고 모두 통과한다. 삭제에서는 위 표의 마지막 줄만 달라진다.
++
++T277의 "성공한 뒤 같은 내용으로 또 누르면 하나 더 만든다"는 그대로다. 폼이 비므로 테스트가 내용을 다시 쓴 뒤 누른다.
++
++## 바꾸지 않은 것
++
++- 로그인과 가입의 이동. 성공하면 로그인된 것이라 어디에 있든 오늘이 맞다.
++- 로그아웃, 모든 기기에서 로그아웃, 계정 삭제 뒤의 이동. T321이 다룬다.
++- 만들기와 삭제의 요청, 다시 보내기(T276, T277, T317), 오류 문구. 답을 잃어 저절로 다시 보내는 동안 떠나도 머물고 같은 id로 나가는 것은 테스트로 고정했다.
++
++## 대가와 한계
++
++- 떠나는 중에 답이 오면 다음 화면이 열릴 때까지 버튼이 돈다. 답이 오기 전과 같은 모습이다.
++- 떠난 사람은 만들어졌는지, 실패했는지 알림을 받지 않는다. 실패를 알리지 않는 것은 main과 같다.
++- 오늘이 열리는 동안 뒤로 오면 전에는 만든 내용이 폼에 남았고, 이제는 비어 있다. 오늘이 다 열린 뒤 뒤로 온 것과 같다.
++- Safari와 Firefox는 재지 않았다. 재는 코드와 변이 스크립트는 저장소에 남기지 않는다.
++
++## 완료 기준
++
++- [x] 화면에 그대로 있으면 오늘로 가고, 뒤로 가면 빈 새 업무 화면이다
++- [x] 떠났거나 떠나는 중이면 그 화면으로 간다. 떠나는 중에 눌러도 같다
++- [x] 나갔다가 다시 연 새 업무 화면의 글을 잃지 않는다
++- [x] 이미 만든 내용이 같은 화면에서 다시 나가지 않는다
++- [x] StrictMode와 검색 값만 바뀐 때에도 오늘로 간다
++- [x] T315의 테스트를 고치지 않고 통과한다
++- [x] 절반만 고친 변이가 테스트에 걸린다
++- [x] typecheck / test / lint:deps / biome
++- [x] `web-cache-policy.md`
++
++## 대화 기록
++
++> **사용자**(2026-12-12): 좋아 계속하고싶어 이번엔 리퍅토링이 아니라 기존 기능의 성능 개선 또는 문제해결 그리고 사람 인지부하 고려된 코드 그리고 가독성과 확장성을 고려하도록 갸선하고싶다. 리팩토링이 아님 화면의 기능 변경은 없고 내부 동작이 달라져도됨 이때 작업 원칙과 코드 작성원칙은 리팩토링과 같음 내가 멈추라고 할때까지하자
++>
++> **사용자**(2026-12-23): 주간한도 90프로까지 진행해보자
++
++> **Claude(코디네이터, 설계 전달)**: load28/tooday 105회차 T322의 개발을 맡습니다. 새 업무를 만들고 답이 오기 전에 떠난 사람을 오늘 화면으로 끌고 가지 않게 합니다(웹). [중략]
++>
++> - **먼저 볼 것: 설계가 대가로 적은 틈.** 떠나는 중에 답이 오면 만들기 버튼이 다시 눌리는 모양이 되고, 또 누르면 업무가 하나 더 생깁니다. main에는 없던 정합성 문제라 그대로 받아들이기 어렵습니다. 같은 내용이면 같은 id를 쓰는 useSubmitOnce(T277)가 성공 뒤에 무엇을 하는지부터 보고, 이미 성공한 제출은 그 화면에서 다시 나가지 않게 구조로 막을 수 있는지 봐 주세요. 막을 때도 만든 뒤 오늘에서 뒤로 돌아와 새 업무를 쓰는 길은 그대로여야 합니다. [중략]
++> - "그대로 있다"의 두 조건(화면이 떠 있음, 주소가 처음과 같음)이 개발 모드의 StrictMode 두 번 실행, 같은 화면의 검색 값 변경, 뒤로 갔다 앞으로 온 때에도 맞는지. [중략]
++
++> **Claude(코디네이터, 아키텍처 의견 중계)**: T322의 두 번 만들기 틈에 대한 아키텍처 의견을 전합니다. 아직 돌려 보지 않은 제안이라 확인이 필요합니다.
++>
++> - 만들기 버튼을 "보내는 중이거나 이미 성공했으면 도는 것"으로 둡니다(`createTask.isSuccess`). 상세의 삭제 버튼과 같은 규칙이고, useSubmitOnce는 고치지 않아도 된다고 합니다.
++> - 대가: 떠나다가 다음 화면이 다 열리기 전에 되돌아오면 버튼이 계속 돌고, 다시 열어야 풀립니다.
++>
++> 이미 본 것이 있으면 견줘 주세요. 되돌아온 화면에서 버튼이 계속 도는 대가가 실제로 어떤 순서에서 생기는지, 버튼만이 아니라 Enter로 내는 제출도 막히는지 함께 봐 주세요. 더 나은 구조가 있으면 근거와 함께 그쪽으로 하고 보고에 적어 주시면 됩니다.
++
++> **Claude(코디네이터, T321 개발의 의견 중계)**: [중략] T322 시안이 docs/conventions/web-cache-policy.md에 넣는 "답이 온 뒤의 이동은 그대로 있을 때만"이라는 문장의 예외에 로그아웃이 빠져 있다고 합니다. T321(#337)은 나가기가 성공하면 어디에 있든 로그인 화면으로 옮깁니다. 로그인과 가입의 이동도 함께 견줘, 어느 PR이 먼저 머지돼도 사실과 맞는 문장으로 써 주세요.
++
++## 작업 로그
++
++- 2026-12-24: 규칙을 훅 하나로 모으는 설계에 동의하고, 남았는지를 이동이 끝난 뒤에 묻게 바꿔 구현했다. 웹 테스트 789개, 타입 검사, Biome, 의존 규칙, 변이, 실제 Chrome을 CI에서 확인하고 임시 커밋을 되돌렸다. 캐시 정책 문서에 규칙을 적었다.
++- 2026-12-24: T321 개발의 의견으로 캐시 정책 문서에 세션을 시작하거나 끝내는 이동이 이 훅의 대상이 아님을 적었다. 코드는 바꾸지 않았다.
+diff --git a/docs/tasks/index.md b/docs/tasks/index.md
+index 4ef97fe..1ba1cbb 100644
+--- a/docs/tasks/index.md
++++ b/docs/tasks/index.md
+@@ -341,3 +341,4 @@
+ | T318 | [실패한 화면은 다시 열 때만 새로 읽는다](T318-ask-once-for-failed-screen.md) | 높음 | ✅ 완료 |
+ | T319 | [세션은 마지막 토큰과 함께 끝나고 지난 토큰을 붙잡지 않는다](T319-session-ends-with-last-token.md) | 중간 | ✅ 완료 |
+ | T320 | [동기화 브로커를 하는 일에 따라 나눈다](T320-split-sync-broker.md) | 중간 | ✅ 완료 |
++| T322 | [새 업무를 만들고 떠난 사람을 오늘로 끌고 가지 않는다](T322-stay-where-the-user-went.md) | 높음 | ✅ 완료 |
