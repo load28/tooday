@@ -187,6 +187,42 @@ if (what === 'newtask') {
     out(`${name}: 끝 ${end}${body.includes('쓰던 글') ? ' (쓰던 글 남음)' : ''} | 오늘에서 새 업무 ${made >= 0 ? '보임' : '없음'} | 버튼 ${label} | ${said()}`);
   }
 }
+if (what === 'leave') {
+  const cpu = Number(process.env.CPU ?? 1); const slowCpu = (rate: number) => (page as unknown as { cpu(r: number): Promise<unknown> }).cpu(rate); const wait = (ms: number) => Bun.sleep(ms * (cpu > 1 ? 2.5 : 1));
+  const type = (v: string) => page.evaluate(`(() => { const i = document.querySelector('form input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const press = () => page.evaluate(`(() => { const b = document.querySelector('form button[type=submit]'); b?.click(); return 0; })()`);
+  const pressDelete = () => page.evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.includes('이 태스크 삭제')); b?.click(); return 0; })()`);
+  const form = async () => String(await page.evaluate(`(() => { const b = document.querySelector('form button[type=submit]') ?? [...document.querySelectorAll('button')].find((x) => /태스크 삭제|로딩/.test(x.innerText)); return b ? (b.hasAttribute('data-loading') ? '도는 버튼' : b.disabled || b.getAttribute('aria-disabled') === 'true' ? '꺼진 버튼' : '누를 수 있는 버튼') + ' "' + (document.querySelector('form input')?.value ?? '') + '"' : '폼 없음'; })()`));
+  const back = () => page.evaluate('(history.back(), 0)'); const forward = () => page.evaluate('(history.forward(), 0)'); const where = async () => String(await page.evaluate('location.pathname')).replace(/[0-9a-f-]{36}/, 'id');
+  const project = 'task.snapshot(project)';
+  const ways: Record<string, (rel: () => void) => Promise<string>> = {
+    '그대로': async (rel) => { rel(); return ''; },
+    '뒤로(다 열린 뒤 답)': async (rel) => { await back(); await wait(700); rel(); return ''; },
+    '뒤로 누른 바로 그 차례에 답': async (rel) => { rel(); await back(); return ''; },
+    '나갔다가 다시 열어 쓰는 중에 답': async (rel) => { await back(); await wait(700); await forward(); await wait(700); await type('쓰던 글'); rel(); return ''; },
+    '뒤로(열리는 사이 답, 또 누름)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await press(); await wait(300); open(); return mid; },
+    '열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); await forward(); await wait(900); const end = await form(); open(); return `${mid} → ${end}`; },
+    '열리기 전에 앞으로(답 나중)': async (rel) => { const open = hold('task.create', project); await back(); await wait(200); await forward(); await wait(300); rel(); await wait(700); const end = await form(); open(); return end; },
+    '오늘이 열리는 동안 뒤로, 또 누름': async (rel) => { const open = hold('task.create', 'task.snapshot(range)'); rel(); await wait(500); const mid = `${await where()} ${await form()}`; await back(); await wait(500); const end = await form(); await press(); await wait(300); open(); return `${mid} → ${end}`; },
+  };
+  const prepare = async (path: string) => { const { projects, away } = await fresh(); await slowCpu(cpu); await page.open(`${web}/projects/${projects[0]!.id}`); await until('먼 업무'); await wait(700); await page.evaluate(`(window.__TSR_ROUTER__.history.push('${path.replace('ID', away.id)}'), 0)`); };
+  for (const [name, act] of Object.entries(ways)) for (let i = 0; i < 2; i++) {
+    await prepare('/tasks/new'); await until('만들기'); await wait(400);
+    log = []; const rel = hold('task.create'); await type('새로 만든 것'); await wait(100); await press(); await wait(250); const note = await act(rel); await wait(1200);
+    const end = await where(); const last = await form(); const sent = log.filter((x) => x.n === 'task.create').length; await go('/today'); await until('새로 만든 것', 6000); const rows = (await text()).split('새로 만든 것').length - 1;
+    out(`CPU ${cpu} ${name}: 끝 ${end} (${last})${note ? ` | 사이 ${note}` : ''} | 보낸 만들기 ${sent}, 오늘의 새 업무 ${rows}`);
+  }
+  const deletes: Record<string, (rel: () => void) => Promise<string>> = {
+    '지우기 그대로': async (rel) => { rel(); return ''; },
+    '지우기, 뒤로(열리는 사이 답)': async (rel) => { const open = hold('task.delete', project); await back(); await wait(200); rel(); await wait(400); const mid = await form(); open(); return mid; },
+    '지우기, 열리기 전에 앞으로(답 먼저)': async (rel) => { const open = hold('task.delete', project); await back(); await wait(200); rel(); await wait(400); await forward(); await wait(1500); const end = await form(); open(); return end; },
+  };
+  for (const [name, act] of Object.entries(deletes)) for (let i = 0; i < 2; i++) {
+    await prepare('/tasks/ID'); await until('이 태스크 삭제'); await wait(500);
+    const rel = hold('task.delete'); await pressDelete(); await wait(250); const note = await act(rel); await wait(1200); const end = await where(); const last = await form();
+    await back(); await wait(700); out(`CPU ${cpu} ${name}: 끝 ${end} (${last})${note ? ` | 사이 ${note}` : ''} | 그 뒤 뒤로 ${await where()}`);
+  }
+}
 if (what === 'signout') {
   const press = (label: string) => page.evaluate(`(() => { const bs = [...document.querySelectorAll('button')].filter((x) => x.innerText.trim().startsWith('${label}')); bs.at(-1)?.click(); return bs.length; })()`);
   const flows: [string, string[]][] = [['auth.logout', ['로그아웃', '로그아웃']], ['auth.logoutAll', ['모든 기기에서 로그아웃', '모두 로그아웃']], ['auth.deleteAccount', ['계정 삭제', '계속', 'PW', '영구 삭제']]];

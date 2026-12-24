@@ -277,6 +277,24 @@ describe('상세에서 업무 지우기 (T315)', () => {
     expect(notFoundSeen).toBe(false);
   });
 
+  it.each([
+    { name: '돌아오기 전에', answerFirst: true },
+    { name: '돌아온 뒤에', answerFirst: false },
+  ])('뒤로 간 화면이 열리기 전에 상세로 돌아오면, 답이 $name 와도 오늘로 간다', async ({ answerFirst }) => {
+    const { answers, answerDelete, router, hold, path } = await openDetail();
+    hold('project');
+    await pressDelete();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => router.history.back());
+    await settle();
+    if (answerFirst) await answerDelete();
+    act(() => router.history.forward());
+    if (!answerFirst) await answerDelete();
+    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
+    expect(path()).toBe('/today');
+    expect(notFoundSeen).toBe(false);
+  });
+
   it('다른 업무의 상세를 여는 사이에 답이 와도 그 업무로 간다', async () => {
     const { answers, answerDelete, router, hold, path } = await openDetail();
     const openOther = hold('task');
