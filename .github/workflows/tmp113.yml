@@ -1,0 +1,16 @@
+name: tmp113
+on:
+  push:
+    branches: [claude/project-thread-9ftyxq]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  mut_main_0of1_NOPE:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash tmp113/run.sh mut main 0/1 NOPE
