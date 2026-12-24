@@ -168,6 +168,25 @@ if (what === 'delete') {
     out(`삭제(${name}): ${first}ms, ${r.path} "${r.text.replace(/\s+/g, ' ').slice(-60)}" | 삭제 요청 ${log.filter((x) => x.n === 'task.delete').map((x) => x.status)}${second} | 지나간 화면 ${r.seen.map((x) => x.slice(-40)).join(' → ')} | ${Math.round(performance.now() - t0)}`);
   }
 }
+if (what === 'newtask') {
+  const type = (v: string) => page.evaluate(`(() => { const i = document.querySelector('form input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const press = () => page.evaluate(`(() => { const b = document.querySelector('form button[type=submit]'); b?.click(); return b?.innerText; })()`);
+  const back = () => page.evaluate('(history.back(), 0)'); const where = async () => String(await page.evaluate('location.pathname')).replace(/[0-9a-f-]{36}/, 'id');
+  const ways: Record<string, (rel: () => void) => Promise<unknown>> = {
+    '그대로': async (rel) => { rel(); },
+    '뒤로(다 열린 뒤 답)': async (rel) => { await back(); await Bun.sleep(700); rel(); },
+    '뒤로(열리는 사이 답)': async (rel) => { const open = hold('task.create', 'task.snapshot(project)'); await back(); await Bun.sleep(200); rel(); await Bun.sleep(400); open(); },
+    '뒤로 누른 바로 그 차례에 답': async (rel) => { rel(); await back(); },
+    '나갔다가 다시 열어 쓰는 중에 답': async (rel) => { await back(); await Bun.sleep(700); await page.evaluate('(history.forward(), 0)'); await Bun.sleep(700); await type('쓰던 글'); rel(); },
+  };
+  for (const [name, act] of Object.entries(ways)) for (let i = 0; i < 3; i++) {
+    const { projects } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(500);
+    await go('/projects/$projectId', { projectId: projects[0]!.id }); await until('먼 업무'); await Bun.sleep(300); await go('/tasks/new'); await until('만들기'); await Bun.sleep(400);
+    log = []; const rel = hold('task.create'); await type('새로 만든 것'); await Bun.sleep(100); const label = await press(); await Bun.sleep(250); await act(rel); await Bun.sleep(1200);
+    const end = await where(); const body = await text(); await go('/today'); const made = await until('새로 만든 것', 4000);
+    out(`${name}: 끝 ${end}${body.includes('쓰던 글') ? ' (쓰던 글 남음)' : ''} | 오늘에서 새 업무 ${made >= 0 ? '보임' : '없음'} | 버튼 ${label} | ${said()}`);
+  }
+}
 if (what === 'signout') {
   const press = (label: string) => page.evaluate(`(() => { const bs = [...document.querySelectorAll('button')].filter((x) => x.innerText.trim().startsWith('${label}')); bs.at(-1)?.click(); return bs.length; })()`);
   const flows: [string, string[]][] = [['auth.logout', ['로그아웃', '로그아웃']], ['auth.logoutAll', ['모든 기기에서 로그아웃', '모두 로그아웃']], ['auth.deleteAccount', ['계정 삭제', '계속', 'PW', '영구 삭제']]];

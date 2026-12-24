@@ -1,0 +1,852 @@
+diff --git a/apps/web/src/app/new-task-leave.test.tsx b/apps/web/src/app/new-task-leave.test.tsx
+new file mode 100644
+index 0000000..6c762b4
+--- /dev/null
++++ b/apps/web/src/app/new-task-leave.test.tsx
+@@ -0,0 +1,168 @@
++// @vitest-environment jsdom
++import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
++import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { type Project, type Task, TRPC_ENDPOINT, type User } from '@tooday/shared';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { project, task } from '@/entities/task/offline.fixture';
++import { getRouter } from '@/router';
++import { getDictionary, resolveLocale } from '@/shared/i18n';
++
++vi.mock('@tanstack/react-devtools', () => ({ TanStackDevtools: () => null }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++
++const t = getDictionary(resolveLocale(undefined));
++const USER: User = { id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', email: 'one@example.com', name: '하나' };
++const PROJECT: Project = { ...project, id: 'b1d0f7a2-3c4e-4f5a-8b6c-7d8e9f0a1b2c' };
++const TASK: Task = { ...task, id: '3f1d8c2e-6b4a-4e8f-9a1b-2c3d4e5f6a7b', projectId: PROJECT.id, title: '병원 예약' };
++const PROJECT_PATH = `/projects/${PROJECT.id}`;
++
++type Gate = ReturnType<typeof Promise.withResolvers<void>>;
++const cleanups: (() => Promise<unknown>)[] = [];
++
++const titleInput = () => screen.findByPlaceholderText<HTMLInputElement>(t.taskNew.titlePlaceholder);
++const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
++
++afterEach(async () => {
++  cleanup();
++  for (const clean of cleanups.splice(0)) await clean();
++  vi.unstubAllGlobals();
++});
++
++function createBff() {
++  const creates: Gate[] = [];
++  let projectHeld: Promise<void> | undefined;
++  const answer = async (url: URL, init?: RequestInit): Promise<object> => {
++    switch (url.pathname.replace(`${TRPC_ENDPOINT}/`, '')) {
++      case 'auth.getCurrentUser':
++        return { user: USER };
++      case 'task.snapshot': {
++        const ofProject = url.searchParams.get('input')?.includes('"kind":"project"');
++        if (ofProject) await projectHeld;
++        return { tasks: ofProject ? [TASK] : [], projects: [PROJECT], cursor: 1 };
++      }
++      case 'task.changes':
++        return { tasks: [], projects: [], cursor: 1, hasMore: false };
++      case 'task.projects':
++        return { projects: [] };
++      case 'task.create': {
++        const gate = Promise.withResolvers<void>();
++        creates.push(gate);
++        await gate.promise;
++        return { task: { ...task, ...JSON.parse(String(init?.body)) } };
++      }
++      default:
++        throw new Error(`쓰지 않는 요청: ${url.pathname}`);
++    }
++  };
++  return {
++    creates,
++    fetchFromBff: async (input: RequestInfo | URL, init?: RequestInit) =>
++      Response.json({ result: { data: await answer(new URL(String(input)), init) } }),
++    holdProject: () => {
++      const gate = Promise.withResolvers<void>();
++      projectHeld = gate.promise;
++      return gate.resolve;
++    },
++  };
++}
++
++async function openNewTask() {
++  const { creates, fetchFromBff, holdProject } = createBff();
++  vi.stubGlobal('fetch', vi.fn(fetchFromBff));
++  vi.stubGlobal(
++    'EventSource',
++    class extends EventTarget {
++      close() {}
++    },
++  );
++  const router = getRouter();
++  const { auth, taskCacheSession } = router.options.context;
++  cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
++  router.update({
++    ...router.options,
++    history: createMemoryHistory({ initialEntries: [PROJECT_PATH, '/tasks/new'], initialIndex: 1 }),
++  });
++  render(<RouterProvider router={router} />, { container: document });
++  await titleInput();
++  return {
++    holdProject,
++    creates,
++    path: () => router.state.location.pathname,
++    back: () => act(() => router.history.back()),
++    forward: () => act(() => router.history.forward()),
++    async create(title: string) {
++      const before = creates.length;
++      fireEvent.change(await titleInput(), { target: { value: title } });
++      fireEvent.click(await screen.findByRole('button', { name: t.taskNew.create }));
++      await waitFor(() => expect(creates).toHaveLength(before + 1));
++    },
++    async answer(index = 0) {
++      await act(async () => creates[index]?.resolve());
++      await settle();
++    },
++  };
++}
++
++describe('새 업무를 만드는 답이 왔을 때 (T322)', () => {
++  it('화면에 그대로 있으면 오늘로 가고, 뒤로 가면 새 업무 화면이다', async () => {
++    const { create, answer, back, path } = await openNewTask();
++    await create('우유');
++    await answer();
++    expect(await screen.findByRole('button', { name: t.today.addTask })).toBeTruthy();
++    expect(path()).toBe('/today');
++    back();
++    await titleInput();
++    expect(path()).toBe('/tasks/new');
++  });
++
++  it('뒤로 가서 열린 화면에 그대로 머문다', async () => {
++    const { create, answer, back, path } = await openNewTask();
++    await create('우유');
++    back();
++    expect(await screen.findByText(TASK.title)).toBeTruthy();
++    await answer();
++    expect(path()).toBe(PROJECT_PATH);
++    expect(screen.getByText(TASK.title)).toBeTruthy();
++  });
++
++  it('뒤로 간 화면이 열리는 사이여도 그 화면으로 간다', async () => {
++    const { create, answer, back, holdProject, path } = await openNewTask();
++    const openProject = holdProject();
++    await create('우유');
++    back();
++    await settle();
++    expect(await titleInput()).toBeTruthy();
++    await answer();
++    openProject();
++    expect(await screen.findByText(TASK.title)).toBeTruthy();
++    expect(path()).toBe(PROJECT_PATH);
++  });
++
++  it('뒤로 간 화면이 열리는 사이에 만들기를 눌러도 그 화면으로 간다', async () => {
++    const { create, answer, back, holdProject, path } = await openNewTask();
++    const openProject = holdProject();
++    back();
++    await settle();
++    await create('우유');
++    await answer();
++    openProject();
++    expect(await screen.findByText(TASK.title)).toBeTruthy();
++    expect(path()).toBe(PROJECT_PATH);
++  });
++
++  it('나갔다가 새 업무 화면을 다시 열어 쓰던 중이면 쓰던 글과 함께 머물고, 그것을 만들면 오늘로 간다', async () => {
++    const { create, answer, back, forward, path } = await openNewTask();
++    await create('우유');
++    back();
++    expect(await screen.findByText(TASK.title)).toBeTruthy();
++    forward();
++    fireEvent.change(await titleInput(), { target: { value: '빵' } });
++    await answer();
++    expect(path()).toBe('/tasks/new');
++    expect((await titleInput()).value).toBe('빵');
++
++    await create('빵');
++    await answer(1);
++    await waitFor(() => expect(path()).toBe('/today'));
++  });
++});
+diff --git a/apps/web/src/app/session-lost.test.ts b/apps/web/src/app/session-lost.test.ts
+index 4f2b3d5..b45173f 100644
+--- a/apps/web/src/app/session-lost.test.ts
++++ b/apps/web/src/app/session-lost.test.ts
+@@ -1,7 +1,7 @@
+ // @vitest-environment jsdom
+ import { createMemoryHistory } from '@tanstack/react-router';
+ import { TRPC_ENDPOINT, type User } from '@tooday/shared';
+-import { afterEach, expect, it, vi } from 'vitest';
++import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { reopenPage } from '@/app/reopen-page';
+ import type { AuthServerCache } from '@/entities/auth/server-cache';
+ import { getRouter } from '@/router';
+@@ -18,13 +18,20 @@ const answers: Record<string, object> = {
+   'task.projects': { projects: [] },
+ };
+ 
+-type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User };
++const SIGN_OUT_PATHS = ['auth.logout', 'auth.logoutAll', 'auth.deleteAccount'];
++
++type Session = { state: 'alive' | 'signed out' | 'revoked'; user: User; signOutHeld?: Promise<void> };
+ 
+ function bffWith(session: Session) {
+   const paths: string[] = [];
+   const fetchFromBff = async (input: RequestInfo | URL) => {
+     const path = new URL(String(input)).pathname.replace(`${TRPC_ENDPOINT}/`, '');
+     paths.push(path);
++    if (session.signOutHeld && SIGN_OUT_PATHS.includes(path)) {
++      await session.signOutHeld;
++      session.state = 'signed out';
++      return Response.json({ result: { data: { ok: true } } });
++    }
+     if (path === 'auth.getCurrentUser' && session.state !== 'revoked') {
+       return Response.json({ result: { data: { user: session.state === 'alive' ? session.user : null } } });
+     }
+@@ -151,3 +158,46 @@ it.each([
+   expect(paths).toEqual([expect.stringMatching(/^auth\.(logoutAll|changePassword)$/), 'auth.refresh']);
+   await vi.waitFor(() => expect(arrived()).toBe('/login'));
+ });
++
++describe.each([
++  { action: '로그아웃', press: (auth: AuthServerCache) => auth.commands.logout() },
++  { action: '모든 기기에서 로그아웃', press: (auth: AuthServerCache) => auth.commands.logoutAll() },
++  { action: '계정 삭제', press: (auth: AuthServerCache) => auth.commands.deleteAccount({ password: '지금 비밀번호' }) },
++])('$action: 답이 왔을 때 어디에 있든 로그인 화면으로 간다 (T321)', ({ press }) => {
++  async function pressInSettings() {
++    const browser = openBrowser('alive');
++    const answer = Promise.withResolvers<void>();
++    browser.session.signOutHeld = answer.promise;
++    await browser.open('/settings');
++    const { auth, taskCacheSession } = browser.router.options.context;
++    const signingOut = press(auth);
++    return {
++      ...browser,
++      async answerAndExpectLogin() {
++        answer.resolve();
++        await signingOut;
++        await vi.waitFor(() => expect(browser.router.state).toMatchObject({ status: 'idle', location: { pathname: '/login' } }));
++        expect(taskCacheSession.userId).toBeUndefined();
++        expect(await auth.resolveUser()).toBeNull();
++      },
++    };
++  }
++
++  it('설정에 그대로 있을 때', async () => {
++    const { answerAndExpectLogin } = await pressInSettings();
++    await answerAndExpectLogin();
++  });
++
++  it.each(['/today', '/projects'] as const)('%s로 떠난 뒤', async (to) => {
++    const { router, arrived, answerAndExpectLogin } = await pressInSettings();
++    await router.navigate({ to });
++    expect(arrived()).toBe(to);
++    await answerAndExpectLogin();
++  });
++
++  it('다른 화면이 열리는 중일 때', async () => {
++    const { router, answerAndExpectLogin } = await pressInSettings();
++    void router.navigate({ to: '/projects' });
++    await answerAndExpectLogin();
++  });
++});
+diff --git a/apps/web/src/app/task-detail-delete.test.tsx b/apps/web/src/app/task-detail-delete.test.tsx
+index 0eb9475..f5d3600 100644
+--- a/apps/web/src/app/task-detail-delete.test.tsx
++++ b/apps/web/src/app/task-detail-delete.test.tsx
+@@ -84,6 +84,7 @@ async function openDetail() {
+     deleteAccount: unused,
+     clearUserData: () => taskCacheSession.clear(),
+     accountChanged: () => {},
++    signedOut: () => {},
+   });
+   const router = createRouter({
+     routeTree,
+diff --git a/apps/web/src/app/task-screens-lost-answer.test.tsx b/apps/web/src/app/task-screens-lost-answer.test.tsx
+index 4eafd7e..9a5d023 100644
+--- a/apps/web/src/app/task-screens-lost-answer.test.tsx
++++ b/apps/web/src/app/task-screens-lost-answer.test.tsx
+@@ -16,7 +16,7 @@ import { formatDuration } from '@/shared/time';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+   useNavigate: () => vi.fn(),
+-  useRouter: () => ({ history: { back: vi.fn() } }),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { location: { pathname: '/' } } }),
+ }));
+ 
+ const t = getDictionary('ko');
+diff --git a/apps/web/src/entities/auth/context.test.tsx b/apps/web/src/entities/auth/context.test.tsx
+index dac867e..b193fef 100644
+--- a/apps/web/src/entities/auth/context.test.tsx
++++ b/apps/web/src/entities/auth/context.test.tsx
+@@ -48,6 +48,7 @@ function setup<K extends CommandName>(name: K) {
+     deleteAccount: send,
+     clearUserData,
+     accountChanged: () => {},
++    signedOut: () => {},
+   };
+   const cache = createAuthServerCache(transport);
+   cache.hydrate({ rows: [session], updatedAt: Date.now() });
+diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
+index 2ee1780..ba3cd31 100644
+--- a/apps/web/src/entities/auth/server-cache.test.ts
++++ b/apps/web/src/entities/auth/server-cache.test.ts
+@@ -15,6 +15,7 @@ function setup(overrides: Partial<AuthTransport> = {}) {
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
+     accountChanged: vi.fn(),
++    signedOut: vi.fn(),
+     ...overrides,
+   };
+   const data = createAuthServerCache(transport);
+@@ -145,6 +146,63 @@ describe('계정 보호 명령 (T051 D)', () => {
+   });
+ });
+ 
++describe.each([
++  { name: 'logout', run: (data: AuthServerCache) => data.commands.logout() },
++  { name: 'logoutAll', run: (data: AuthServerCache) => data.commands.logoutAll() },
++  { name: 'deleteAccount', run: (data: AuthServerCache) => data.commands.deleteAccount({ password: 'password' }) },
++] as const)('나가기: $name (T321)', ({ name, run }) => {
++  const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
++
++  it('성공하면 사용자 데이터를 모두 비운 다음 나갔다고 한 번 알린다', async () => {
++    const events: string[] = [];
++    const { data } = setup({
++      getCurrentUser: async () => ({ user }),
++      [name]: async () => void events.push('답'),
++      clearUserData: async () => {
++        await Promise.resolve();
++        events.push('비움');
++      },
++      signedOut: () => events.push(`알림(${data.hasUser() ? '사용자 있음' : '사용자 없음'})`),
++    });
++    await data.resolveUser();
++    events.length = 0;
++    await run(data);
++    expect(events).toEqual(['답', '비움', '알림(사용자 없음)']);
++  });
++
++  it('실패하면 알리지 않는다', async () => {
++    const { data, transport } = setup({
++      getCurrentUser: async () => ({ user }),
++      [name]: async () => {
++        throw new Error('offline');
++      },
++    });
++    await data.resolveUser();
++    await expect(run(data)).rejects.toThrow('offline');
++    expect(transport.signedOut).not.toHaveBeenCalled();
++    expect(await data.resolveUser()).toEqual(user);
++  });
++
++  it('세션이 먼저 끝나고 새로 로그인한 뒤에 온 답은 새 세션을 건드리지 않는다', async () => {
++    const answer = Promise.withResolvers<void>();
++    const { data, transport } = setup({
++      getCurrentUser: async () => ({ user }),
++      login: async () => other,
++      [name]: () => answer.promise,
++    });
++    await data.resolveUser();
++    const late = expect(run(data)).rejects.toMatchObject({ name: 'AbortError' });
++    await data.clear();
++    await data.commands.login({ email: other.email, password: 'password' });
++    vi.mocked(transport.clearUserData).mockClear();
++    answer.resolve();
++    await late;
++    expect(await data.resolveUser()).toEqual(other);
++    expect(transport.clearUserData).not.toHaveBeenCalled();
++    expect(transport.signedOut).not.toHaveBeenCalled();
++  });
++});
++
+ describe('이 탭이 아는 계정 (T297)', () => {
+   const other: User = { id: 'u2', email: 'two@example.com', name: '둘' };
+   const credentials = { email: user.email, password: 'password' };
+diff --git a/apps/web/src/entities/auth/server-cache.ts b/apps/web/src/entities/auth/server-cache.ts
+index 28a2fb6..8655279 100644
+--- a/apps/web/src/entities/auth/server-cache.ts
++++ b/apps/web/src/entities/auth/server-cache.ts
+@@ -29,6 +29,7 @@ export interface AuthTransport {
+   deleteAccount(userId: string, input: DeleteAccountRequest, signal: AbortSignal): Promise<void>;
+   clearUserData(): Promise<void>;
+   accountChanged(): void;
++  signedOut(): void;
+ }
+ 
+ const NO_USER_ID = '';
+@@ -103,6 +104,13 @@ export function createAuthServerCache(transport: AuthTransport) {
+     queryClient.setQueryData<SessionRow[]>(queryKey, [{ id: 'current', user: null }]);
+     await transport.clearUserData();
+   }
++  async function signOut(operation: (signal: AbortSignal) => Promise<void>) {
++    const { signal } = abort;
++    await operation(signal);
++    signal.throwIfAborted();
++    await clear();
++    transport.signedOut();
++  }
+   return {
+     sessionView,
+     hasUser: () => userId !== undefined,
+@@ -114,24 +122,16 @@ export function createAuthServerCache(transport: AuthTransport) {
+     commands: {
+       login: (input: LoginRequest) => authenticate((signal) => transport.login(input, signal)),
+       signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),
+-      async logout() {
+-        await transport.logout(abort.signal);
+-        await clear();
+-      },
++      logout: () => signOut((signal) => transport.logout(signal)),
+       /** 비밀번호 변경 — 같은 사용자로 남는다(서버가 이 기기 쿠키를 새로 심음). 다른 기기 세션만 끊긴다 */
+       async changePassword(input: ChangePasswordRequest) {
+         await transport.changePassword(userId ?? NO_USER_ID, input, abort.signal);
+       },
+       /** 모든 기기에서 로그아웃 — 이 기기도 로그아웃되므로 세션·사용자 데이터를 비운다 */
+-      async logoutAll() {
+-        await transport.logoutAll(userId ?? NO_USER_ID, abort.signal);
+-        await clear();
+-      },
++      logoutAll: () => signOut((signal) => transport.logoutAll(userId ?? NO_USER_ID, signal)),
+       /** 계정 삭제 — 성공하면 세션·사용자 데이터를 비운다. 실패(비밀번호 오류 등)면 그대로 둔다 */
+-      async deleteAccount(input: DeleteAccountRequest) {
+-        await transport.deleteAccount(userId ?? NO_USER_ID, input, abort.signal);
+-        await clear();
+-      },
++      deleteAccount: (input: DeleteAccountRequest) =>
++        signOut((signal) => transport.deleteAccount(userId ?? NO_USER_ID, input, signal)),
+     },
+     clear,
+     dehydrate(): AuthHydration {
+diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
+index 062339c..ff21ab1 100644
+--- a/apps/web/src/entities/task/server-cache-render.test.tsx
++++ b/apps/web/src/entities/task/server-cache-render.test.tsx
+@@ -168,6 +168,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
+     deleteAccount: async () => {},
+     clearUserData: async () => {},
+     accountChanged: () => {},
++    signedOut: () => {},
+   });
+   auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
+   await auth.resolveUser();
+diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
+index 40381b5..7cb4cda 100644
+--- a/apps/web/src/features/auth/settings-screen.test.tsx
++++ b/apps/web/src/features/auth/settings-screen.test.tsx
+@@ -10,9 +10,7 @@ import { SettingsScreen } from '@/features/auth/settings-screen';
+ import { SettingsStoreProvider } from '@/features/auth/settings-store';
+ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+-const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
+ vi.mock('@tanstack/react-router', () => ({
+-  useNavigate: () => mocks.navigate,
+   useRouter: () => ({ history: { back: vi.fn() } }),
+ }));
+ 
+@@ -25,6 +23,7 @@ function renderSettings() {
+   const send = vi.fn(async () => {
+     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
+   });
++  const signedOut = vi.fn();
+   const transport: AuthTransport = {
+     getCurrentUser: async () => ({ user }),
+     login: async () => user,
+@@ -35,6 +34,7 @@ function renderSettings() {
+     deleteAccount: send,
+     clearUserData: async () => {},
+     accountChanged: () => {},
++    signedOut,
+   };
+   const cache = createAuthServerCache(transport);
+   caches.push(cache);
+@@ -49,7 +49,7 @@ function renderSettings() {
+       </AuthServerCacheProvider>
+     </I18nProvider>,
+   );
+-  return send;
++  return { send, signedOut };
+ }
+ 
+ const sheets = [
+@@ -91,13 +91,12 @@ const sheets = [
+ afterEach(async () => {
+   cleanup();
+   onlineManager.setOnline(true);
+-  mocks.navigate.mockReset();
+   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
+ });
+ 
+ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+   it.each(sheets)('$name: 오류 문구를 보이고 닫을 수 있으며, 온라인이 된 뒤 다시 하면 된다', async (sheet) => {
+-    const send = renderSettings();
++    const { send, signedOut } = renderSettings();
+     const openAndSubmit = async () => {
+       fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
+       const dialog = within(await screen.findByRole('dialog'));
+@@ -119,7 +118,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+ 
+     act(() => onlineManager.setOnline(true));
+     expect(send).toHaveBeenCalledTimes(1);
+-    expect(mocks.navigate).not.toHaveBeenCalled();
++    expect(signedOut).not.toHaveBeenCalled();
+ 
+     await openAndSubmit();
+     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+diff --git a/apps/web/src/features/auth/settings-screen.tsx b/apps/web/src/features/auth/settings-screen.tsx
+index 5adf806..5a6d371 100644
+--- a/apps/web/src/features/auth/settings-screen.tsx
++++ b/apps/web/src/features/auth/settings-screen.tsx
+@@ -1,6 +1,6 @@
+ import * as stylex from '@stylexjs/stylex';
+ import { useLiveSuspenseQuery } from '@tanstack/react-db';
+-import { useNavigate, useRouter } from '@tanstack/react-router';
++import { useRouter } from '@tanstack/react-router';
+ import { useAtom } from '@tanstack/react-store';
+ import { ChevronLeft } from 'lucide-react';
+ import { useState } from 'react';
+@@ -17,7 +17,6 @@ import { useT } from '@/shared/i18n';
+ import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
+ 
+ export function SettingsScreen() {
+-  const navigate = useNavigate();
+   const router = useRouter();
+   const auth = useAuthServerQueries();
+   const t = useT();
+@@ -26,7 +25,6 @@ export function SettingsScreen() {
+   const { logoutConfirmationOpenAtom } = useSettingsStore();
+   const [, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+   const [notice, setNotice] = useState<string | null>(null);
+-  const navigateToLogin = () => navigate({ to: '/login' });
+ 
+   return (
+     <>
+@@ -63,26 +61,20 @@ export function SettingsScreen() {
+         </div>
+       </Screen>
+ 
+-      <LogoutConfirmationSheet navigateToLogin={navigateToLogin} />
++      <LogoutConfirmationSheet />
+       <ChangePasswordSheet onDone={setNotice} />
+-      <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
+-      <DeleteAccountSheet navigateToLogin={navigateToLogin} />
++      <LogoutAllConfirmationSheet />
++      <DeleteAccountSheet />
+     </>
+   );
+ }
+ 
+-function LogoutConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++function LogoutConfirmationSheet() {
+   const t = useT();
+   const { logoutConfirmationOpenAtom } = useSettingsStore();
+   const [confirmOpen, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+   const logout = useAuthAction('logout');
+-  const confirmLogout = () =>
+-    logout.mutate(undefined, {
+-      onSuccess: () => {
+-        setConfirmOpen(false);
+-        return navigateToLogin();
+-      },
+-    });
++  const confirmLogout = () => logout.mutate(undefined, { onSuccess: () => setConfirmOpen(false) });
+   const closeConfirm = () => {
+     if (logout.isPending) return;
+     logout.reset();
+diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
+index 736ca2f..378e862 100644
+--- a/apps/web/src/features/auth/settings-security.test.tsx
++++ b/apps/web/src/features/auth/settings-security.test.tsx
+@@ -33,10 +33,10 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+     deleteAccount: vi.fn(async () => {}),
+     clearUserData: vi.fn(async () => {}),
+     accountChanged: vi.fn(),
++    signedOut: vi.fn(),
+     ...overrides,
+   };
+   const cache = createAuthServerCache(transport);
+-  const navigateToLogin = vi.fn(async () => {});
+   const onDone = vi.fn();
+   render(
+     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+@@ -44,13 +44,13 @@ function renderSecurity(overrides: Partial<AuthTransport> = {}) {
+         <SettingsStoreProvider>
+           <SecuritySection />
+           <ChangePasswordSheet onDone={onDone} />
+-          <LogoutAllConfirmationSheet navigateToLogin={navigateToLogin} />
+-          <DeleteAccountSheet navigateToLogin={navigateToLogin} />
++          <LogoutAllConfirmationSheet />
++          <DeleteAccountSheet />
+         </SettingsStoreProvider>
+       </AuthServerCacheProvider>
+     </I18nProvider>,
+   );
+-  return { transport, navigateToLogin, onDone, cache };
++  return { transport, onDone, cache };
+ }
+ 
+ // Ark Dialog는 열림이 비동기라 find*로 기다린다
+@@ -335,7 +335,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+ 
+   it('계정 삭제: 보내는 동안에는 취소로 닫히지 않고, 성공하면 닫히며 다시 열면 비어 있다', async () => {
+     const { settle, wait } = pendingUntil();
+-    const { navigateToLogin } = renderSecurity({ deleteAccount: wait });
++    const { transport } = renderSecurity({ deleteAccount: wait });
+     await openDelete();
+     await type(copy.currentPassword, 'password');
+     await click(copy.deleteAccount.confirm);
+@@ -343,7 +343,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+     expect(input(copy.currentPassword).value).toBe('password');
+     settle();
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalledTimes(1));
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalledTimes(1));
+     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+     await openDelete();
+     await screen.findByLabelText(copy.currentPassword);
+@@ -401,10 +401,10 @@ describe('설정 > 보안 (T051 D)', () => {
+   });
+ 
+   it('모든 기기 로그아웃: 확인 후 전송하고 로그인 화면으로 보낸다', async () => {
+-    const { transport, navigateToLogin } = renderSecurity();
++    const { transport } = renderSecurity();
+     await click(t.settings.security.logoutAll.action);
+     await click(t.settings.security.logoutAll.confirm);
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
+     expect(transport.logoutAll).toHaveBeenCalledTimes(1);
+   });
+ 
+@@ -412,7 +412,7 @@ describe('설정 > 보안 (T051 D)', () => {
+     const deleteAccount = vi.fn(async () => {
+       throw trpcError('TOO_MANY_REQUESTS');
+     });
+-    const { navigateToLogin } = renderSecurity({ deleteAccount });
++    const { transport } = renderSecurity({ deleteAccount });
+     await click(t.settings.security.deleteAccount.action);
+     expect(screen.queryByLabelText(t.settings.security.currentPassword)).toBeNull();
+     await click(t.settings.security.deleteAccount.continue);
+@@ -425,16 +425,16 @@ describe('설정 > 보안 (T051 D)', () => {
+     await click(t.settings.security.deleteAccount.confirm);
+     expect((await screen.findByRole('alert')).textContent).toBe(t.settings.security.error.rateLimited);
+     expect(deleteAccount).toHaveBeenCalledTimes(1);
+-    expect(navigateToLogin).not.toHaveBeenCalled();
++    expect(transport.signedOut).not.toHaveBeenCalled();
+   });
+ 
+   it('계정 삭제 성공 시 로그인 화면으로 보낸다', async () => {
+-    const { transport, navigateToLogin } = renderSecurity();
++    const { transport } = renderSecurity();
+     await click(t.settings.security.deleteAccount.action);
+     await click(t.settings.security.deleteAccount.continue);
+     await type(t.settings.security.currentPassword, 'password');
+     await click(t.settings.security.deleteAccount.confirm);
+-    await waitFor(() => expect(navigateToLogin).toHaveBeenCalled());
++    await waitFor(() => expect(transport.signedOut).toHaveBeenCalled());
+     expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'password' }, expect.any(AbortSignal));
+   });
+ });
+diff --git a/apps/web/src/features/auth/settings-security.tsx b/apps/web/src/features/auth/settings-security.tsx
+index 19d6944..b4c9a87 100644
+--- a/apps/web/src/features/auth/settings-security.tsx
++++ b/apps/web/src/features/auth/settings-security.tsx
+@@ -144,7 +144,7 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
+   );
+ }
+ 
+-export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++export function LogoutAllConfirmationSheet() {
+   const t = useT();
+   const { logoutAllConfirmationOpenAtom } = useSettingsStore();
+   const [open, setOpen] = useAtom(logoutAllConfirmationOpenAtom);
+@@ -154,13 +154,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
+     logoutAll.reset();
+     setOpen(false);
+   };
+-  const confirm = () =>
+-    logoutAll.mutate(undefined, {
+-      onSuccess: () => {
+-        setOpen(false);
+-        return navigateToLogin();
+-      },
+-    });
++  const confirm = () => logoutAll.mutate(undefined, { onSuccess: () => setOpen(false) });
+ 
+   return (
+     <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.logoutAll.confirmTitle}>
+@@ -185,7 +179,7 @@ export function LogoutAllConfirmationSheet({ navigateToLogin }: { navigateToLogi
+   );
+ }
+ 
+-export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () => Promise<unknown> }) {
++export function DeleteAccountSheet() {
+   const t = useT();
+   const { deleteAccountStepAtom } = useSettingsStore();
+   const [step, setStep] = useAtom(deleteAccountStepAtom);
+@@ -200,15 +194,7 @@ export function DeleteAccountSheet({ navigateToLogin }: { navigateToLogin: () =>
+     defaultValues: { password: '' },
+     validationLogic: revalidateLogic(),
+     validators: { onDynamic: deleteAccountRequestSchema },
+-    onSubmit: ({ value }) =>
+-      deleteAccount
+-        .mutateAsync(value, {
+-          onSuccess: () => {
+-            resetAndClose();
+-            return navigateToLogin();
+-          },
+-        })
+-        .catch(() => undefined),
++    onSubmit: ({ value }) => deleteAccount.mutateAsync(value, { onSuccess: () => resetAndClose() }).catch(() => undefined),
+   });
+   const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
+ 
+diff --git a/apps/web/src/features/tasks/new-task-screen.tsx b/apps/web/src/features/tasks/new-task-screen.tsx
+index 6f98eb7..aa1a573 100644
+--- a/apps/web/src/features/tasks/new-task-screen.tsx
++++ b/apps/web/src/features/tasks/new-task-screen.tsx
+@@ -16,6 +16,7 @@ import * as v from 'valibot';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { styles } from '@/features/tasks/new-task-screen.styles';
+ import { useNewTaskSheetStore } from '@/features/tasks/new-task-sheet-store';
++import { useStillHere } from '@/features/tasks/still-here';
+ import { MetaList, MetaRow, ProjectSheet, ProjectValue, ScheduleSheet, ScheduleValue } from '@/features/tasks/task-fields';
+ import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+ import { FormSubmitError } from '@/shared/form-submit-error';
+@@ -55,6 +56,7 @@ type NewTaskScreenProps = {
+ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps) {
+   const navigate = useNavigate();
+   const router = useRouter();
++  const isStillHere = useStillHere();
+   const taskQueries = useTaskServerQueries();
+   const createTask = useTaskAction('createTask');
+   const submitOnce = useSubmitOnce(APP_ERROR_CODES.TASK_NOT_FOUND);
+@@ -88,7 +90,7 @@ export function NewTaskScreen({ now, renderNewProjectSheet }: NewTaskScreenProps
+       onSubmitAsync: async ({ value }) => {
+         try {
+           await submitOnce(toCreateTaskRequest(value), createTask.mutateAsync);
+-          await navigate({ to: '/today' });
++          if (isStillHere()) await navigate({ to: '/today' });
+         } catch (error) {
+           if (hasAppErrorCode(error, APP_ERROR_CODES.QUOTA_EXCEEDED)) return formError(t.common.error.quotaExceeded);
+           return formError(t.common.error.unexpected);
+diff --git a/apps/web/src/features/tasks/still-here.ts b/apps/web/src/features/tasks/still-here.ts
+new file mode 100644
+index 0000000..1b61892
+--- /dev/null
++++ b/apps/web/src/features/tasks/still-here.ts
+@@ -0,0 +1,15 @@
++import { useRouter } from '@tanstack/react-router';
++import { useEffect, useRef, useState } from 'react';
++
++export function useStillHere(): () => boolean {
++  const router = useRouter();
++  const [ownPathname] = useState(() => router.state.location.pathname);
++  const isShown = useRef(false);
++  useEffect(() => {
++    isShown.current = true;
++    return () => {
++      isShown.current = false;
++    };
++  }, []);
++  return () => isShown.current && router.state.location.pathname === ownPathname;
++}
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index cd4b592..5df5af7 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
+ import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+ import { STATUS_CHIP_TONE, STATUS_DOT_TONE, STATUS_ORDER } from '@/entities/task/status';
+ import { useTaskDetailSheetStore } from '@/features/tasks/detail-sheet-store';
++import { useStillHere } from '@/features/tasks/still-here';
+ import { styles } from '@/features/tasks/task-detail-screen.styles';
+ import {
+   MetaList,
+@@ -29,9 +30,8 @@ type TaskDetailScreenProps = {
+ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+   const taskQueries = useTaskServerQueries();
+   const navigate = useNavigate();
+-  const router = useRouter();
++  const isStillHere = useStillHere();
+   const t = useT();
+-  const [ownPathname] = useState(() => router.state.location.pathname);
+   const deleteTask = useTaskAction('deleteTask');
+   const [deleting, setDeleting] = useState<Task>();
+   const { data: tasks } = useLiveSuspenseQuery(taskQueries.taskView({ kind: 'task', id: taskId }));
+@@ -46,7 +46,7 @@ export function TaskDetailScreen({ taskId }: TaskDetailScreenProps) {
+     );
+   const onDelete = () => {
+     const goToTodayUnlessLeft = () => {
+-      if (router.state.location.pathname === ownPathname) void navigate({ to: '/today', replace: true });
++      if (isStillHere()) void navigate({ to: '/today', replace: true });
+     };
+     setDeleting(task);
+     deleteTask.mutate({ taskId }, { onSuccess: goToTodayUnlessLeft });
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index ae38ed8..b4d2eb5 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -92,12 +92,16 @@ export function getRouter() {
+     },
+     clearUserData: () => taskCacheSession.clear(),
+     accountChanged: reopenPage,
++    signedOut: goToLogin,
+   });
+   async function endSession() {
+     await auth.clear();
+   }
++  function goToLogin() {
++    void router.navigate({ to: '/login', replace: true });
++  }
+   function leaveForLogin() {
+-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
++    void endSession().then(goToLogin);
+   }
+ 
+   const router = createTanStackRouter({
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index d9b78bf..1ae3ea8 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -306,6 +306,8 @@ SSR은 사용자를 확인했을 때만 인증 행과 갱신 시각을 넘기고
+ 
+ - 로그인·회원가입: 업무 명령이 응답의 사용자로 인증 행을 갱신한다.
+ - 로그아웃·세션 상실: 진행 중인 이전 요청을 취소하고 인증 행을 null로 바꾸며 사용자 데이터를 정리한다.
++  다 비운 뒤, 사용자가 어느 화면에 있든 `/login`으로 옮긴다(T321). 로그아웃, 모든 기기에서 로그아웃, 계정 삭제의 답이 실패면 비우지도 옮기지도 않는다.
++  답을 기다리는 사이 세션이 먼저 끝났으면 늦게 온 답은 버린다. 그사이 새로 로그인한 세션을 비우지 않기 위해서다.
+ - 사용자 변경: 이전 사용자의 업무 데이터를 정리한다.
+ - 서버 캐시로 전달된 네트워크 오류는 익명 값으로 바꾸지 않고 호출자에게 전달한다.
+ 
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index 95f8fce..8b80d36 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -22,8 +22,13 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태
+ 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
+ `mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
+ 이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
+-그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315). 떠난 화면은 다음 화면이 열릴 때까지
+-마운트돼 있으므로, 이동하는 콜백은 지금 주소가 그 화면이 처음 그려질 때의 주소와 다르면 옮기지 않는다.
++그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315).
++
++답이 온 뒤의 이동은 사용자가 그 화면에 그대로 있을 때만 한다. 업무를 만들거나 지운 화면은 `useStillHere`(features/tasks)로 묻는다(T322).
++화면이 아직 떠 있고, 지금 주소가 처음 그려질 때의 주소와 같아야 그대로 있는 것이다. 둘 다 보는 까닭은 이렇다.
++떠난 화면은 다음 화면이 열릴 때까지 떠 있어서 주소를 봐야 알고, 나갔다가 같은 주소를 다시 열면 주소가 같아서 떠 있는지를 봐야 안다.
++로그인과 가입은 묻지 않는다. 성공하면 로그인된 것이라 어디에 있든 오늘로 옮긴다.
++
+ Store의 값 변경 자체를 자동 저장으로 해석하지 않는다. 명시적인 액션 호출이 저장을 시작한다.
+ 서버 결과를 Store나 mutation 결과의 별도 원본으로 보관하지 않는다.
+ 
+@@ -219,6 +224,8 @@ Query는 컬렉션의 전송 캐시·취소·재조회 수단이며, Query 결
+ 15분, gcTime은 30분이다. 네트워크 장애는 오류로 전달하고 익명 사용자로 오인하지 않는다.
+ 로그인·회원가입 액션이 사용자 데이터를 정리한 뒤 인증 원본을 갱신한다.
+ 로그아웃·세션 상실은 진행 중인 이전 요청을 취소하고 사용자 데이터를 정리한다.
++로그아웃, 모든 기기에서 로그아웃, 계정 삭제는 답이 왔을 때 사용자가 어느 화면에 있든 로그인 화면으로 가야 한다. 그래서 이동을 화면의
++콜백에 두지 않고 인증 서버 캐시의 명령이 다 비운 뒤 `signedOut`으로 알리며, 라우터가 옮긴다(T321). 화면은 시트만 닫는다.
+ SSR에는 인증 행과 갱신 시각, 로딩한 집계 행을 직렬화하고 복원한다. 인증 행은 사용자가 있을 때만 싣는다. 서버의 "없음"은
+ 로그인하지 않았다는 뜻이 아니다(T292).
+ Query의 focus/reconnect 처리를 위한 구독도 데이터 환경이 생성·정리한다.
