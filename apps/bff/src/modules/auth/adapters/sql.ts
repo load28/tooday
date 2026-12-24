@@ -171,7 +171,10 @@ async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): 
 }
 
 function isRowExpired(row: { expires_at: Date; absolute_expires_at: Date }, now: number): boolean {
-  return isRefreshTokenExpired({ expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() }, now);
+  return isRefreshTokenExpired(
+    { expiresAt: row.expires_at.getTime(), absoluteExpiresAt: row.absolute_expires_at.getTime() },
+    now,
+  );
 }
 
 export class SqlRefreshTokenStore implements RefreshTokenStore {
