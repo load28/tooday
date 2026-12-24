@@ -378,7 +378,7 @@ index 316fedb..4d182b2 100644
  }
 diff --git a/apps/bff/src/session-end-order.test.ts b/apps/bff/src/session-end-order.test.ts
 new file mode 100644
-index 0000000..c62ca65
+index 0000000..8c18487
 --- /dev/null
 +++ b/apps/bff/src/session-end-order.test.ts
 @@ -0,0 +1,66 @@
@@ -443,7 +443,7 @@ index 0000000..c62ca65
 +  },
 +];
 +
-+it.each(ENDINGS)('$procedure는 하나가 끝나야 다음을 한다: $order (T348)', async ({ procedure, input, order }) => {
++it.each(ENDINGS)('$procedure: 하나가 끝나야 다음을 한다 $order (T348)', async ({ procedure, input, order }) => {
 +  const { finished, post } = await signedIn();
 +  expect((await post(procedure, input)).status).toBe(200);
 +  expect(finished).toEqual(order);
