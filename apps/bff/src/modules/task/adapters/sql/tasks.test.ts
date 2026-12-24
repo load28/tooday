@@ -83,7 +83,6 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
     return selects;
   }
 
-  /** 테이블을 훑거나 비트맵으로 읽는 계획을 빼고 고르게 한다. 그러면 답할 열을 다 가진 인덱스가 있을 때 그것만 읽는 계획이 남는다. */
   async function indexPlans(db: RequestDatabase, selects: RootOperationNode[]): Promise<string[]> {
     await sql`analyze tasks`.execute(await ownerDatabase());
     return db.transaction().execute(async (trx) => {
@@ -100,7 +99,6 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
     });
   }
 
-  /** 지운 업무가 많으면 `deleted_at`이 없는 인덱스는 그 행까지 읽어야 해, 계획의 비용이 비기지 않는다. */
   async function withMostlyDeletedTasks(): Promise<RequestDatabase> {
     const db = await testDatabase();
     await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
