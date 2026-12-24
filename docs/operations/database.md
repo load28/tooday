@@ -30,16 +30,17 @@ HPA 최대 Pod 수 × (BFF_PG_POOL_SIZE + 준비 점검 1)  +  마이그레이�
 ## 준비 점검의 연결 (T335)
 
 `/ready`는 요청 풀이 아니라 자기 연결 하나로 `select 1`을 보낸다. 요청과 같은 줄에 서면, 느린 문장이나 잠금으로 풀이 찬 동안 DB가 멀쩡해도
-점검이 2초를 넘겨 실패하고, 같은 일을 겪는 Pod가 모두 함께 트래픽에서 빠진다.
+점검이 2초를 넘겨 실패하고, 같은 일을 겪는 Pod가 모두 함께 트래픽에서 빠질 수 있다.
 
-- 연결, 문장, 응답의 상한이 모두 점검의 상한(2초)이다. 답하지 않는 연결은 그때 버리고 다음 점검이 새로 붙는다.
-- `/ready`가 200이어도 요청은 풀에서 기다리다 실패할 수 있다. 풀이 찬 것은 `trpc_internal_error`와 5xx로 본다.
+- 연결, 문장, 응답의 상한이 모두 점검의 상한(2초)이다. 답하지 않는 연결은 그때 버리고 다음 점검이 새로 붙는다. 버릴 때 `database_query_timeout`(`timeoutMs` 2000)이 1줄 찍힌다.
+- 점검이 겹치면 이 연결 하나를 차례로 쓴다. 앞 점검이 답을 못 받는 동안 온 점검은 최대 2초를 기다린다.
+- **`/ready`가 200이어도 요청은 실패할 수 있다.** 풀이 찼거나 풀의 연결만 막힌 것은 `trpc_internal_error`와 5xx로 본다. 막힌 연결은 아래 응답 상한(T182)이 버린다.
 
 ## 풀 설정
 
 | 환경 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
-| `BFF_PG_POOL_SIZE` | 10 | Pod 하나의 최대 연결 수 |
+| `BFF_PG_POOL_SIZE` | 10 | Pod 하나의 요청 풀이 여는 최대 연결 수. 준비 점검의 연결 하나는 따로다 (T335) |
 | `BFF_PG_IDLE_TIMEOUT_MS` | 30000 | 쓰지 않는 연결을 닫는 시간 |
 | `BFF_PG_MAX_LIFETIME_SECONDS` | 1800 | 연결 최대 수명. 장애 조치 뒤 새 노드로 연결이 다시 퍼진다 |
 | `BFF_PG_STATEMENT_TIMEOUT_MS` | 10000 | 문장 하나의 최대 실행 시간. 한 사용자의 쓰기와 조회가 Pod 안에서 차례를 기다리는 상한이기도 하다 (T284·T289) |
@@ -184,7 +185,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 ## 서버가 연결을 끊을 때 (T180)
 
 장애 조치·재부팅·버전 업그레이드·`pg_terminate_backend`로 서버가 연결을 끊으면 BFF 프로세스는 그대로 살아 있다.
-요청 풀, 마이그레이션 연결, 운영 명령(`revoke-sessions`)이 모두 같은 풀 생성 함수(`apps/bff/src/platform/db/postgres.ts`)를 거친다.
+요청 풀, 준비 점검의 연결(T335), 마이그레이션 연결, 운영 명령(`revoke-sessions`)이 모두 같은 풀 생성 함수(`apps/bff/src/platform/db/postgres.ts`)를 거친다.
 
 | 끊길 때 연결 상태 | 결과 |
 | --- | --- |
@@ -194,7 +195,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 - 끊길 때마다 `database_connection_error`(warn, `code`·`message`)가 찍힌다. `code`는 서버 오류면 SQLSTATE(`57P01` 등), 소켓 오류면 Node 오류 코드이고, 없으면 빠진다.
   놀던 연결은 1줄, 쿼리 사이에 빌려 가 있던 연결은 2줄까지 나온다. 쿼리가 돌던 연결은 소켓 닫힘을 반납 전에 봤으면 1줄이고,
-  반납이 먼저면 연결을 그때 버리므로 0줄이다(그 쿼리의 `57P01` 오류는 요청 쪽으로 간다). 장애 조치 한 번에 Pod마다 열려 있던 연결 수(최대 `BFF_PG_POOL_SIZE`)만큼 찍힐 수 있다.
+  반납이 먼저면 연결을 그때 버리므로 0줄이다(그 쿼리의 `57P01` 오류는 요청 쪽으로 간다). 장애 조치 한 번에 Pod마다 열려 있던 연결 수(최대 `BFF_PG_POOL_SIZE` + 준비 점검 1)만큼 찍힐 수 있다.
 - T180 전에는 이 오류를 듣는 쪽이 없어 프로세스가 끝났다(exit 1). 오류 출력에 연결 설정(비밀번호 포함)이 실렸다.
   T194부터 로거를 만든 뒤의 처리되지 않은 오류는 `process_fatal_error` 한 줄에 `message`와 Error일 때 `stack`만 남고, 연결 설정 같은 오류 객체의 속성은 싣지 않는다.
 - 서버가 끊는 메시지 없이 사라진 경우(네트워크 유실)는 요청 풀·운영 명령이면 다음 절의 응답 상한이, 마이그레이션 연결이면 아래 T185 절이 다룬다.
@@ -202,7 +203,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 ## DB가 응답하지 않거나 세션이 끝난 연결 (T182)
 
 요청 풀과 운영 명령(`revoke-sessions`)의 쿼리는 응답을 `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS`(기본 30초)까지 기다린다.
-연결을 빌려 주는 자리(`apps/bff/src/platform/db/pool-lease.ts`)가 연결마다 이 상한을 건다.
+연결을 빌려 주는 자리(`apps/bff/src/platform/db/pool-lease.ts`)가 연결마다 이 상한을 건다. 준비 점검의 연결은 요청 풀과 똑같이 다루되 상한이 2초다(T335).
 
 | 빌려 간 연결에서 생긴 일 | 요청 풀·운영 명령 | 마이그레이션 연결 |
 | --- | --- | --- |
@@ -227,7 +228,7 @@ Pod 수가 많아져 식을 넘기면 RDS Proxy를 앞에 둔다.
 
 ## DB 서버가 사라졌을 때 BFF 쪽 연결 (T185)
 
-모든 PG 연결(요청 풀, 마이그레이션 연결, 운영 명령 `revoke-sessions`)은 BFF 쪽 소켓에 TCP keepalive를 켠다(`DEAD_SERVER_DETECTION`, `apps/bff/src/platform/db/postgres.ts`).
+모든 PG 연결(요청 풀, 준비 점검의 연결, 마이그레이션 연결, 운영 명령 `revoke-sessions`)은 BFF 쪽 소켓에 TCP keepalive를 켠다(`DEAD_SERVER_DETECTION`, `apps/bff/src/platform/db/postgres.ts`).
 서버에서 30초 동안 아무것도 받지 않으면 1초 간격으로 10번 확인하고, 답이 없으면 소켓을 끊는다(약 40초). 확인 간격과 횟수는 Node 기본값이다(드라이버가 시작 지연만 넘긴다).
 끊긴 연결은 T180 절과 같이 처리된다. 운영(TLS 연결)에서는 `database_connection_error`(warn)가 같은 순간 2줄 찍힌다.
 첫 줄은 소켓 오류를 그대로 낸 것(`code: ETIMEDOUT`)이고, 둘째 줄은 pg 클라이언트가 소켓 닫힘에 낸 것(`message: Connection terminated unexpectedly`, code 없음)이다.
