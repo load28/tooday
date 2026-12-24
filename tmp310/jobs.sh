@@ -12,3 +12,6 @@ open(p,'w').write(s.replace(a,"turn.run(async () => { if (concurrency > 1) await
 Q
 buildweb; timeout 500 bun --no-install tmp310/chrome.ts new app.tooday.test api.tooday.test ${2:-all} ${3:-} ;;
 esac
+case $1 in
+trace) ap ${3:-new}; cp tmp310/hand.test.ts $T; (cd apps/web; PRUNE=1 STEPS=28 TRACE=$2 OUT=/tmp/t bunx --no-install vitest run src/entities/task/tmp310.test.ts > /tmp/l 2>&1); cat /tmp/t ;;
+esac

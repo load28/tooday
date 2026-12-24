@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  hand_0_60_20000000_main:
+  trace_60000433:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh hand 0 60 20000000 main
-  hand_0_60_20000000:
+      - run: bash tmp310/run.sh trace 60000433
+  trace_60000433_main:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -27,4 +27,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp310/run.sh hand 0 60 20000000
+      - run: bash tmp310/run.sh trace 60000433 main
