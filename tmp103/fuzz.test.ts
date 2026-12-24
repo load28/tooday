@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import type { Project, Task, TaskChange, TaskPatch, TaskScope } from '@tooday/shared';
 import { expect, it, vi } from 'vitest';
@@ -44,7 +45,9 @@ async function run(seed: number, steps: number, trace = false) {
   const LEGS = [1, 10, 150, 1000, 1, 10, 150, 1000, 4000, 1, 10, 150, 1000, 1, 10, 150, 1000, 4000, 8000, 10];
   const leg = (plain: number) => (process.env.VARY ? (LEGS[Math.floor(net() * LEGS.length)] as number) : plain);
   const t0 = Date.now();
+  const digest = createHash('sha256');
   const log = (...xs: unknown[]) => {
+    if (process.env.DIGEST) digest.update(`${Date.now() - t0} ${JSON.stringify(xs)}\n`);
     if (trace) out(`${Date.now() - t0} ${xs.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')}`);
   };
   const s = { seq: 5, pruned: 0, mode: 'ok' as Mode, lat: 20, sse: true, reads: 0, resyncs: 0, opens: 0, openFail: 0, refused: 0, openMs: 0 };
@@ -155,6 +158,7 @@ async function run(seed: number, steps: number, trace = false) {
       for (const id of ids) if (!shown.has(id) && !busyIds.get(id)) { ids.delete(id); (expired ? seen.resynced : seen.vanish).push(`${id}@${k}`); log('사라짐', id, k); }
       for (const [id, version] of shown) { const row = rows.get(id); if (!busyIds.get(id) && row && row.deletedAt === undefined && row.task.version === version && matchesScope(row.task, v)) ids.add(id); }
     }
+    if (process.env.DIGEST) log('SCREEN', VIEWS.map((v) => (mounted.has(scopeKey(v)) ? [...data.taskView(v).values()].map((t) => [t.id, t.title, t.date, t.projectId, t.status, t.version]) : null)), data.dehydrate().cursor, data.projects.size);
     for (const t of data.tasks.values()) { if (busyIds.get(t.id)) continue; const top = newest.get(t.id) ?? 0; if (t.version < top) { seen.back.push(`${t.id} ${top}>${t.version}`); log('되돌아감', t.id, top, t.version); } newest.set(t.id, t.version); }
   };
   const run4 = async (ms: number) => { for (let left = ms; left >= 0; left -= 40) { await tick(Math.min(40, left)); look(); } };
@@ -216,6 +220,7 @@ async function run(seed: number, steps: number, trace = false) {
   await tick(90_000); const calm = s.reads; await tick(4 * 60_000); if (s.reads !== calm) seen.spin.push(`${s.reads - calm}`);
   for (const leave of mounted.values()) leave();
   await data.dispose();
+  if (process.env.DIGEST) out(`d ${seed} ${s.reads} ${digest.digest('hex')}`);
   return { bad: { ...bad, ...seen }, reads: s.reads, resyncs: s.resyncs, opens: s.opens, openFail: s.openFail, refused: s.refused, openMs: s.openMs };
 }
 

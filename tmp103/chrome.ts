@@ -109,10 +109,10 @@ if (what === 'save') {
   }
 }
 if (what === 'delete') {
-  const why = { '답을 잃음': 'after', '받기 전에 503': 'before' } as const;
-  for (const [name, at] of Object.entries(why)) for (let turn = 0; turn < 2; turn++) {
+  const why = { '보통': '',  '답을 잃음': 'after' as const, '받기 전에 503': 'before' as const };
+  for (const [name, at] of Object.entries(why) as [string, '' | 'before' | 'after'][]) for (let turn = 0; turn < 2; turn++) {
     const { here } = await fresh(); await page.open(`${web}/today`); await until('오늘 업무'); await Bun.sleep(1000);
-    await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(500); once.set('task.delete', at); log = []; await page.evaluate('window.seenTexts.length = 0');
+    await go('/tasks/$taskId', { taskId: here.id }); await until('이 태스크 삭제'); await Bun.sleep(500); if (at) once.set('task.delete', at); log = []; await page.evaluate('window.seenTexts.length = 0');
     const t0 = performance.now(); await page.press('이 태스크 삭제'); const first = await until(/일정이 없어요|문제가|찾을 수 없어요/, 6000); await Bun.sleep(2500);
     const r = await page.read(); const again = r.path.includes('/tasks/') && r.text.includes('이 태스크 삭제'); let second = '';
     if (again) { await page.press('이 태스크 삭제'); await Bun.sleep(1500); const x = await page.read(); second = ` | 다시 누름: ${x.path} ${x.text.replace(/\s+/g, ' ').slice(-60)}`; }
