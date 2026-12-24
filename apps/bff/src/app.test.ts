@@ -187,7 +187,7 @@ describe('auth.signup', () => {
     expect(res.status).toBe(200);
     expect(user).toMatchObject({ email: 'test@tooday.app', name: '테스터' });
     expect(token.split('.')).toHaveLength(3); // 액세스는 JWT
-    expect(refreshToken).toHaveLength(64); // 리프레시는 불투명 토큰
+    expect(refreshToken).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{64}$/); // 리프레시는 불투명 토큰
     expect(setCookies).toContain(serializeAccessCookie({ config, token }));
     expect(setCookies).toContain(serializeRefreshCookie({ config, token: refreshToken }));
     expect(res.headers.get('cache-control')).toBe(PRIVATE_CACHE_CONTROL);
