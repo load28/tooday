@@ -5,6 +5,9 @@ NEW='app auth-signup auth-session auth-refresh account-protection account-audit 
 names() { sed -E 's/\x1b\[[0-9;]*m//g; s/ \[[0-9.]+ms\]//' $1 | grep -aE '^\((pass|fail|skip)\)' | sed -E 's/ > /\n/g' | grep -vE '^\((pass|fail|skip)\)' ; }
 leaf() { sed -E 's/\x1b\[[0-9;]*m//g; s/ \[[0-9.]+ms\]//' $1 | grep -aE '^\((pass|fail|skip)\)' | sed -E 's/^(\((pass|fail|skip)\)).* > /\1 /' | sort; }
 case $1 in
+splitb) cp apps/bff/src/app.test.ts /tmp/old.ts; python3 tmp112/split.py; bunx --no-install biome check --write apps/bff/src 2>&1 | tail -30; (cd apps/bff; bunx --no-install tsc --noEmit 2>&1 | head -30); python3 tmp112/cmp.py; git add -A apps; echo "@@B64"; git diff --cached | xz -9 | base64 -w 200; echo "@@END" ;;
+splitn) cp apps/bff/src/app.test.ts /tmp/old.ts; cd apps/bff; timeout 200 bun test src/app.test.ts > /tmp/o 2>&1; tail -5 /tmp/o; cd ../..; python3 tmp112/split.py; cd apps/bff; for f in $NEW; do timeout 100 bun test src/$f.test.ts > /tmp/n-$f 2>&1; echo "## $f $(grep -aE '^ *[0-9]+ (pass|fail|skip)|^Ran|expect\(\) calls' /tmp/n-$f | tr '\n' ' ')"; done; cat /tmp/n-* > /tmp/n; leaf /tmp/o > /tmp/o1; leaf /tmp/n > /tmp/n1; diff /tmp/o1 /tmp/n1 && echo "## 이름 같음 $(wc -l < /tmp/o1)" ;;
+ld) ap $2; bun run lint:deps > /tmp/l 2>&1; echo "lint:deps $?"; tail -5 /tmp/l; time bun test ./scripts/lint-deps.test.ts 2>&1 | grep -vE '^\(pass\)' | head -80 ;;
 split) cp apps/bff/src/app.test.ts /tmp/old.ts; cd apps/bff; bun test src/app.test.ts > /tmp/o 2>&1; bun test src > /tmp/oall 2>&1; cd ../..
  python3 tmp112/split.py; bunx --no-install biome check --write apps/bff/src 2>&1 | tail -30; bunx --no-install biome check --diagnostic-level=error apps/bff/src 2>&1 | tail -30; (cd apps/bff; bunx --no-install tsc --noEmit 2>&1 | head -30); bun run lint:deps 2>&1 | grep -E '✘|error'
  python3 tmp112/cmp.py; wc -l $(for f in $NEW; do echo apps/bff/src/$f.test.ts; done) apps/bff/src/{app,task}.fixture.ts
