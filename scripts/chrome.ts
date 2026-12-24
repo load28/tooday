@@ -130,7 +130,6 @@ async function connectPage(url: string) {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD_SEEN_TEXTS });
   return {
     evaluate,
-    send,
     async open(address: string) {
       errors = [];
       const { loaderId, errorText } = await send('Page.navigate', { url: address });
