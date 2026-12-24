@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  jseeds_new_2001345_4000451_5000846_5001534_6000405_6000922_7001198_2000758_3000305_14000201_14001070:
+  jseeds_new_a:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds new 2001345,4000451,5000846,5001534,6000405,6000922,7001198,2000758,3000305,14000201,14001070
-  jseeds_main_2001345_4000451_5000846_5001534_6000405_6000922_7001198_2000758_3000305_14000201_14001070:
+      - run: bash tmp330/run.sh seeds new a
+  jseeds_main_a:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds main 2001345,4000451,5000846,5001534,6000405,6000922,7001198,2000758,3000305,14000201,14001070
-  jseeds_main_4001306_5001503_1107_2000864_5001148_5001889_6000977:
+      - run: bash tmp330/run.sh seeds main a
+  jseeds_main_b:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -37,7 +37,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp330/run.sh seeds main 4001306,5001503,1107,2000864,5001148,5001889,6000977
+      - run: bash tmp330/run.sh seeds main b
   jnosecond:
     runs-on: ubuntu-latest
     timeout-minutes: 25
