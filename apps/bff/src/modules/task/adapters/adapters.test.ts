@@ -553,10 +553,10 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
     describe('다른 유저의 변경이 함께 있을 때의 델타 (T324)', () => {
       async function writeAs({ projects, tasks }: Stores, userId: string) {
-        const { project } = await projects.create({ userId, name: '계획', color: 'blue' }); // seq 1
-        const kept = await tasks.create({ ...TASK_INPUT, userId }); // seq 2
-        const removed = await tasks.create({ ...TASK_INPUT, userId }); // seq 3
-        await tasks.remove({ userId, id: removed.id }); // seq 4
+        const { project } = await projects.create({ userId, name: '계획', color: 'blue' });
+        const kept = await tasks.create({ ...TASK_INPUT, userId });
+        const removed = await tasks.create({ ...TASK_INPUT, userId });
+        await tasks.remove({ userId, id: removed.id });
         return {
           projects: [{ ...project, syncSeq: 1, deleted: false }],
           tasks: [
@@ -593,15 +593,19 @@ for (const { name, make } of IMPLEMENTATIONS) {
 
       it('한 유저의 tombstone을 정리해도 다른 유저의 커서는 만료되지 않는다', async () => {
         const stores = await setup();
-        const gone = await stores.tasks.create(TASK_INPUT); // seq 1
-        await stores.tasks.remove({ userId: USER_A, id: gone.id }); // seq 2
+        const gone = await stores.tasks.create(TASK_INPUT);
+        const cursorBeforeRemoval = await cursorOf(stores.taskSync, USER_A);
+        await stores.tasks.remove({ userId: USER_A, id: gone.id });
         await stores.pruner.pruneTombstones({ deletedBefore: new Date(Date.now() + 60_000), limit: 100 });
         const theirs = await writeAs(stores, USER_B);
 
-        await expect(stores.taskSync.changes({ userId: USER_A, cursor: 1 })).rejects.toMatchObject(
+        await expect(stores.taskSync.changes({ userId: USER_A, cursor: cursorBeforeRemoval })).rejects.toMatchObject(
           new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED),
         );
-        expect(await stores.taskSync.changes({ userId: USER_B, cursor: 1 })).toEqual({ ...theirs, projects: [] });
+        expect(await stores.taskSync.changes({ userId: USER_B, cursor: cursorBeforeRemoval })).toEqual({
+          ...theirs,
+          projects: [],
+        });
       });
     });
 

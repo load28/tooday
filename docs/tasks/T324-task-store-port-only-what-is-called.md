@@ -10,7 +10,7 @@
 
 | 메서드 | 부르는 곳 |
 | --- | --- |
-| `TaskStore.syncCursor` | 테스트만. SQL 구현은 어디서도 부르지 않는다 |
+| `TaskStore.syncCursor` | 테스트만. SQL 구현은 제품 어디서도 부르지 않는다 |
 | `TaskStore.changesSince`, `ProjectStore.changesSince` | 포트로는 테스트만. 제품은 `TaskSyncReader` 안에서 쓴다 |
 | `TaskStore.listForInsights` | 인사이트. `listRange`를 그대로 부른다 |
 
@@ -59,7 +59,7 @@ SQL, tRPC 계약(웹이 부르지 않는 `task.range`, `task.byId`, `task.projec
 
 ## 확인한 것
 
-작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다([실행](https://github.com/load28/tooday/actions/runs/51522272380)). 그 뒤 제품 코드와 테스트는 바뀌지 않았다.
+작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다([실행](https://github.com/load28/tooday/actions/runs/51522272380)). 그 뒤 제품 코드는 바뀌지 않았고, 테스트는 리뷰를 받아 주석을 빼고 커서에 이름을 붙인 것만 다르다.
 
 - 타입 검사, Biome, 의존 규칙, BFF 테스트 1,683개가 통과했다.
 - **같은 변이를 main의 코드와 테스트, 이 태스크의 코드와 테스트에 넣어 견줬다.** 업무 모듈과 `app.test.ts`를 돌렸다.
@@ -95,3 +95,4 @@ SQL, tRPC 계약(웹이 부르지 않는 `task.range`, `task.byId`, `task.projec
 ## 작업 로그
 
 - 2026-12-24: 포트에서 메서드 넷을 빼고 테스트를 `TaskSyncReader`로 옮겼다. 사용자 격리 테스트 셋을 더했다. CI 임시 커밋으로 main과 변이를 견주고 되돌렸다.
+- 2026-12-24: [리뷰](https://github.com/load28/tooday/pull/340#issuecomment-8023535350)를 받아 문서 문장 하나를 바로잡고, 더한 테스트의 번호 주석 여섯을 뺐다. 정리 테스트는 번호 대신 `cursorBeforeRemoval`로 읽는다. 제품 코드는 그대로다.
