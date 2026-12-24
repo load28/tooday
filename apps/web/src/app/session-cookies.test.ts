@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTrpc, RefreshUnavailableError, refreshSession, type TrpcContext } from '@/app/trpc';
+import { RefreshUnavailableError, refreshSession } from '@/app/refresh-session';
+import { createTrpc, type TrpcContext } from '@/app/trpc';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
 
