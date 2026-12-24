@@ -36,7 +36,7 @@ index 9c1d2f1..f86cc2a 100644
    cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
    render(<RouterProvider router={router} />, { container: document });
 diff --git a/apps/web/src/entities/auth/server-cache.test.ts b/apps/web/src/entities/auth/server-cache.test.ts
-index f0e4aac..d01bb36 100644
+index f0e4aac..350bcb5 100644
 --- a/apps/web/src/entities/auth/server-cache.test.ts
 +++ b/apps/web/src/entities/auth/server-cache.test.ts
 @@ -1,6 +1,7 @@
@@ -55,7 +55,15 @@ index f0e4aac..d01bb36 100644
    resources.push(data);
    return { data, transport };
  }
-@@ -257,6 +259,7 @@ describe('이 탭이 아는 계정 (T297)', () => {
+@@ -80,6 +82,7 @@ describe('인증 DB와 업무 액션', () => {
+     const client = setup();
+     client.data.hydrate(server.data.dehydrate());
+     expect(await client.data.resolveUser()).toEqual(user);
++    await client.data.sessionView().preload();
+     expect([...client.data.sessionView().values()][0]?.user).toEqual(user);
+     expect(client.transport.getCurrentUser).not.toHaveBeenCalled();
+   });
+@@ -257,6 +260,7 @@ describe('이 탭이 아는 계정 (T297)', () => {
      try {
        const { data, transport } = setup({ getCurrentUser: vi.fn(async () => ({ user: answer })) });
        await data.commands.login(credentials);
@@ -297,7 +305,7 @@ index 0000000..75146d7
 +});
 +export type TaskHydration = v.InferOutput<typeof taskHydrationSchema>;
 diff --git a/apps/web/src/entities/task/server-cache-render.test.tsx b/apps/web/src/entities/task/server-cache-render.test.tsx
-index ff21ab1..72f3a8c 100644
+index ff21ab1..72f3315 100644
 --- a/apps/web/src/entities/task/server-cache-render.test.tsx
 +++ b/apps/web/src/entities/task/server-cache-render.test.tsx
 @@ -7,9 +7,10 @@ import { hydrateRoot } from 'react-dom/client';
@@ -320,14 +328,17 @@ index ff21ab1..72f3a8c 100644
    const { createProjectSummaries } = await import('@/entities/task/summaries');
    const { DbClient } = await import('@tanstack/react-db');
    const user = { id: 'u1', name: '하나', email: 'one@example.test' };
-@@ -170,6 +172,7 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
+@@ -170,8 +172,10 @@ it('집계·인증 DB를 SSR 데이터로 복원해 하이드레이션한다', a
      accountChanged: () => {},
      signedOut: () => {},
    });
 +  auth.provideView(createSessionView);
    auth.hydrate({ rows: [{ id: 'current', user }], updatedAt: Date.now() });
    await auth.resolveUser();
++  await auth.sessionView().preload();
    const db = new DbClient();
+   const abort = new AbortController();
+   const summaries = createProjectSummaries(
 diff --git a/apps/web/src/entities/task/server-cache.fixture.ts b/apps/web/src/entities/task/server-cache.fixture.ts
 index aee1429..f64bc08 100644
 --- a/apps/web/src/entities/task/server-cache.fixture.ts
@@ -536,7 +547,7 @@ index 0000000..d9cf1fc
 +  );
 +}
 diff --git a/apps/web/src/routes/_app/route.tsx b/apps/web/src/routes/_app/route.tsx
-index d97aefc..1cf5cae 100644
+index d97aefc..bf91a44 100644
 --- a/apps/web/src/routes/_app/route.tsx
 +++ b/apps/web/src/routes/_app/route.tsx
 @@ -1,17 +1,21 @@
@@ -544,9 +555,9 @@ index d97aefc..1cf5cae 100644
 -import { TaskServerCacheProvider } from '@/entities/task/context';
 -import { SyncErrorNotice } from '@/features/sync/sync-error-notice';
 +import { createFileRoute, redirect } from '@tanstack/react-router';
++import { AuthenticatedApp } from '@/routes/_app/-signed-in';
  import { isUserKnownToServer } from '@/routes/-known-user';
  import { SessionCheck } from '@/routes/-session-check';
-+import { AuthenticatedApp } from '@/routes/_app/-signed-in';
  
  export const Route = createFileRoute('/_app')({
    ssr: isUserKnownToServer,
@@ -604,3 +615,27 @@ index 9ad6b65..108c2cd 100644
 +  }, [loadUserData]);
 +  return <Outlet />;
 +}
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index f466b17..f132ffc 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -173,6 +173,19 @@ describe.each([
+     expect(await cacheControlOf("'/robots.txt'")).not.toBe('no-store');
+   });
+ 
++  test('업무 데이터의 코드는 로그인 화면의 문서가 아니라 앱 화면의 문서가 미리 받는다 (T354)', async () => {
++    await openAndRead('/login', '가입하기');
++    const preloadsUserData = (path: string) =>
++      page.evaluate(`(async () => {
++        const html = await (await fetch('${path}')).text();
++        const files = [...new Set(html.match(/\\/assets\\/[\\w.-]+\\.js/g))];
++        const sources = await Promise.all(files.map(async (file) => (await fetch(file)).text()));
++        return sources.some((source) => source.includes('TanStackDBError'));
++      })()`);
++    expect(await preloadsUserData('/login')).toBe(false);
++    expect(await preloadsUserData('/today')).toBe(true);
++  }, 30_000);
++
+   test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
+     await openAndRead('/login', '가입하기');
+     const html = String(await page.evaluate("fetch('/login').then((answer) => answer.text())"));
