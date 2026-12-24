@@ -231,8 +231,8 @@ describe('저장소가 멈췄을 때의 갱신 (T311)', () => {
     { client: '갱신 키를 보내지 않는', key: {} },
   ];
 
-  async function signedInWithRetry() {
-    const context = await open({ sessionStoreRetry: BRIEF_RETRY });
+  async function signedInWithRetry(overrides: Partial<BffConfig> = {}) {
+    const context = await open({ sessionStoreRetry: BRIEF_RETRY, ...overrides });
     const { refreshTokens, users } = context.stores;
     const rotate = refreshTokens.rotate.bind(refreshTokens);
     const asked = {
@@ -299,6 +299,22 @@ describe('저장소가 멈췄을 때의 갱신 (T311)', () => {
     expect(cookies[config.refreshCookieName]).not.toBe(refreshToken);
     expect((await get(CURRENT_USER, fromBrowser(cookies))).status).toBe(200);
     expect((await post('auth.refresh', {}, fromBrowser(cookies))).status).toBe(200);
+  });
+
+  it('잠깐 멈춘 사이 갱신 둘이 겹치면 하나만 새 토큰을 받고, 다른 하나는 다시 묻지 않고 409로 답한다 (T327)', async () => {
+    const { post, refreshToken, asked, renewed, reuseAlerts } = await signedInWithRetry({ refreshReuseGraceMs: 60_000 });
+    asked.rotate.mockRejectedValueOnce(DOWN).mockRejectedValueOnce(DOWN);
+    const answers = await Promise.all(
+      [KEY, 'o'.repeat(43)].map((refreshKey) => post('auth.refresh', { refreshToken, refreshKey })),
+    );
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(asked.rotate).toHaveBeenCalledTimes(4);
+    for (const answer of answers) {
+      const { result, error } = await answer.json();
+      if (answer.status === 200) await renewed({ refreshToken: result.data.refreshToken });
+      else expect(error.data.appCode).toBe('REFRESH_SUPERSEDED');
+    }
+    expect(reuseAlerts()).toBe(0);
   });
 
   it('계속 멈춰 있으면 실패로 답하고 쿠키를 지우지 않으며, 돌아온 뒤 같은 토큰으로 갱신된다', async () => {

@@ -86,6 +86,132 @@ describe('refreshSession — 탭 간 갱신 조율 (T063)', () => {
   });
 });
 
+describe('refreshSession — 다른 갱신과 겹쳤다는 답(409) (T327)', () => {
+  const RENEWED_AT = 'tooday:refreshed-at';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function refreshWith(statusAt: (elapsedMs: number, sent: number) => number, startedAt = performance.now()) {
+    const sentAt: number[] = [];
+    const keys: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      sentAt.push(performance.now() - startedAt);
+      keys.push(JSON.parse(String(init.body)).refreshKey);
+      return new Response(null, { status: statusAt(performance.now() - startedAt, sentAt.length) });
+    });
+    const outcome = refreshSession().catch((error: unknown) => error);
+    return { sentAt, keys, outcome };
+  }
+  const inTurn =
+    (...statuses: number[]) =>
+    (_elapsedMs: number, sent: number) =>
+      statuses[sent - 1] ?? 409;
+
+  it('간격을 늘리며 기다렸다가 같은 갱신 키로 다시 보내고, 200을 받으면 성공이다', async () => {
+    const { sentAt, keys, outcome } = refreshWith(inTurn(409, 409, 409, 200));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBe(true);
+    expect(sentAt).toEqual([0, 200, 600, 1_400]);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('기다리는 길이는 흩어 놓는다', async () => {
+    vi.mocked(Math.random).mockReturnValue(0.5);
+    const { sentAt, outcome } = refreshWith(inTurn(409, 409, 200));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBe(true);
+    expect(sentAt).toEqual([0, 100, 300]);
+  });
+
+  it('기다리는 사이 다른 탭이 갱신을 마쳤으면 다시 보내지 않고 성공으로 본다', async () => {
+    const { sentAt, outcome } = refreshWith(inTurn(409));
+    await vi.advanceTimersByTimeAsync(100);
+    window.localStorage.setItem(RENEWED_AT, String(Date.now()));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBe(true);
+    expect(sentAt).toEqual([0]);
+  });
+
+  it.each([
+    [401, false],
+    [403, false],
+    [429, expect.any(RefreshThrottledError)],
+    [503, expect.any(RefreshUnavailableError)],
+  ])('다시 보낸 것이 %i이면 처음부터 그 답을 받은 것과 같고, 더 보내지 않는다', async (status, expected) => {
+    const { sentAt, outcome } = refreshWith(inTurn(409, status));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toEqual(expected);
+    expect(sentAt).toEqual([0, 200]);
+  });
+
+  it.each([200, 401, 403, 429, 500, 503])('%i는 다시 보내지 않는다', async (status) => {
+    const { sentAt } = refreshWith(inTurn(status));
+    await vi.runAllTimersAsync();
+    expect(sentAt).toEqual([0]);
+  });
+
+  it.each([1, 0.9, 0.5, 0.1])('409가 5초를 넘겨 이어지면 세션 상실이 아니라 RefreshUnavailableError로 끝낸다 (무작위 값 %d)', async (random) => {
+    vi.mocked(Math.random).mockReturnValue(random);
+    const { sentAt, outcome } = refreshWith(() => 409);
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(await outcome).toBeInstanceOf(RefreshUnavailableError);
+    expect(sentAt.at(-2)).toBeLessThan(5_000);
+    expect(sentAt.at(-1)).toBeGreaterThanOrEqual(5_000);
+    const sent = sentAt.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sentAt).toHaveLength(sent);
+  });
+
+  it.each([1, 0.9, 0.5, 0.1])('5초 안에 새 쿠키가 도착하면 끝내지 않고 성공한다 (무작위 값 %d)', async (random) => {
+    vi.mocked(Math.random).mockReturnValue(random);
+    const { outcome } = refreshWith((elapsedMs) => (elapsedMs < 4_999 ? 409 : 200));
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBe(true);
+  });
+
+  it('첫 답이 늦게 와도 그때부터 5초를 기다린다', async () => {
+    const startedAt = performance.now();
+    const sentAt: number[] = [];
+    vi.stubGlobal('fetch', async () => {
+      sentAt.push(performance.now() - startedAt);
+      if (sentAt.length === 1) await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return new Response(null, { status: sentAt.length < 4 ? 409 : 200 });
+    });
+    const outcome = refreshSession();
+    await vi.runAllTimersAsync();
+    await expect(outcome).resolves.toBe(true);
+    expect(sentAt).toEqual([0, 6_200, 6_600, 7_400]);
+  });
+
+  it('기다리는 동안 같은 창의 다른 요청은 갱신을 따로 보내지 않고 함께 기다린다', async () => {
+    const { sentAt, outcome } = refreshWith(inTurn(409, 200));
+    await vi.advanceTimersByTimeAsync(100);
+    const joined = refreshSession();
+    await vi.runAllTimersAsync();
+    expect([await outcome, await joined]).toEqual([true, true]);
+    expect(sentAt).toEqual([0, 200]);
+  });
+
+  it('끝난 뒤의 갱신은 처음부터 다시 센다', async () => {
+    const first = refreshWith(() => 409);
+    await vi.runAllTimersAsync();
+    expect(await first.outcome).toBeInstanceOf(RefreshUnavailableError);
+    const second = refreshWith(inTurn(409, 409, 200));
+    await vi.runAllTimersAsync();
+    expect(await second.outcome).toBe(true);
+    expect(second.sentAt).toEqual([0, 200, 600]);
+    expect(second.keys[0]).toBe(first.keys[0]);
+  });
+});
+
 describe('refreshSession — 서버 장애는 세션 상실이 아니다 (T065)', () => {
   it('5xx면 RefreshUnavailableError', async () => {
     mockFetch(503);

@@ -244,7 +244,9 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
         const successor = await this.findUnusedSuccessor(tx, { token, refreshKey, seed: row.successor_seed });
         if (successor) return expired ? null : successor;
         // 유예 안의 재제시(같은 브라우저의 동시 갱신)는 세션을 유지하고 회전만 거절한다.
-        if (now - row.superseded_at.getTime() < this.reuseGraceMs) return null;
+        if (now - row.superseded_at.getTime() < this.reuseGraceMs) {
+          throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
+        }
         // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
         await tx.deleteFrom('refresh_tokens').where('session_id', '=', row.session_id).execute();
         reuse = { userId: row.user_id, sessionId: row.session_id };
