@@ -6,7 +6,7 @@ import { InMemorySyncBroker as OldMemory } from './platform/old-sync-broker';
 import { RedisSyncBroker as NewRedis } from './platform/redis-sync-broker';
 import { InMemorySyncBroker as NewMemory } from './platform/sync-broker';
 function rng(a) { return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-const settle = async (n = 60) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+const settle = async (n = 300) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 const FLOW = process.env.MICRO === '1';
 const seenKinds = {};
 class Sub extends FakeSubscriber {
@@ -21,7 +21,7 @@ async function redisRun(Broker, seed) {
   if (r() < 0.3) sub.connected = false; if (r() < 0.15) sub.connectResponds = false; if (r() < 0.2) sub.subscribeResponds = false; if (r() < 0.2) sub.failNext = 1 + Math.floor(r() * 2);
   let publishFails = false;
   const broker = new Broker({ publisher: { publish: async (c, m) => { put('발행', c, m); if (publishFails) throw new Error('down'); return 1; } }, subscriber: sub, logger: { info: (e, f) => put('info', e, f), warn: (e, f) => put('warn', e, f) }, instanceId: 'me', resubscribeCheckIntervalMs: 5000 });
-  const elapse = async (ms) => { for (let left = ms; left > 0; left -= 100) { now += 100; jest.advanceTimersByTime(100); await settle(); } };
+  const elapse = async (ms) => { await settle(); for (let left = ms; left > 0; left -= 100) { now += 100; jest.advanceTimersByTime(100); await settle(); } };
   const offs = []; let id = 0;
   const listen = () => { const n = id++, u = `u${Math.floor(r() * 3)}`, kind = r(); let off; off = broker.subscribe(u, () => { put('신호', u, n); if (kind < 0.12) throw new Error('x'); if (kind < 0.2) off?.(); if (kind > 0.95) offs[Math.floor(kind * 1000) % offs.length]?.(); }); offs.push(off); };
   const watch = () => { const n = id++, bad = r() < 0.15; offs.push(broker.onSessionsRevoked((u) => { put('폐기', u, n); if (bad) throw new Error('x'); })); };
@@ -44,7 +44,7 @@ async function redisRun(Broker, seed) {
     닫기: () => { if (!closed && r() < 0.15) { closed = true; void broker.close().then(() => put('닫기 끝'), (e) => put('닫기 오류', String(e))); } },
   };
   const names = Object.keys(ops);
-  for (let i = 0; i < steps; i++) { const name = r() < 0.3 ? '시간' : names[Math.floor(r() * names.length)]; seenKinds[name] = (seenKinds[name] ?? 0) + 1; await ops[name](); await settle(FLOW ? Math.floor(r() * 8) : 60); put('상태', broker.isSubscribed, sub.connected); }
+  for (let i = 0; i < steps; i++) { const name = r() < 0.3 ? '시간' : names[Math.floor(r() * names.length)]; seenKinds[name] = (seenKinds[name] ?? 0) + 1; await ops[name](); await settle(FLOW ? Math.floor(r() * 8) : 300); put('상태', broker.isSubscribed, sub.connected); }
   sub.allowPing(); sub.allowConnect(); sub.allowSubscribe(); sub.allowUnsubscribe(); sub.pingError = null; await elapse(16000); put('끝', broker.isSubscribed);
   if (!closed) { void broker.close().then(() => put('닫기 끝')); await elapse(6000); }
   return log;
@@ -65,7 +65,7 @@ it('옛·새 브로커', async () => {
   for (let seed = from; seed < from + cap; seed++) {
     const a = await redisRun(OldRedis, seed); jest.clearAllTimers(); const b = await redisRun(Next, seed); jest.clearAllTimers(); n++; lines += a.length;
     if (a.some((x) => x[2] === 'sync_broker_resubscribed')) resub++; if (a.some((x) => x[2] === 'sync_broker_subscribe_failed')) unsub++;
-    if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; const at = a.findIndex((x, i) => JSON.stringify(x) !== JSON.stringify(b[i])); if (ex.length < 6) ex.push(`${seed}@${at}: ${JSON.stringify(a.slice(at, at + 3))} | ${JSON.stringify(b.slice(at, at + 3))}`); const S = (l) => l.map((x) => JSON.stringify(x)).sort().join(); if (S(a) === S(b)) dup++; }
+    if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; const at = a.findIndex((x, i) => JSON.stringify(x) !== JSON.stringify(b[i])); if (ex.length < 6) ex.push(`${seed}@${at}: ${JSON.stringify(a.slice(Math.max(0, at - 6), at + 4))} | ${JSON.stringify(b.slice(at, at + 4))}`); const S = (l) => l.map((x) => JSON.stringify(x)).sort().join(); if (S(a) === S(b)) dup++; }
   }
   let mem = 0, memOdd = 0; for (let s = 0; s < 20000; s++) { if (memoryRun(OldMemory, s, false) !== memoryRun(NewMemory, s, false)) mem++; if (memoryRun(OldMemory, s, true) !== memoryRun(NewMemory, s, true)) memOdd++; }
   console.log(`## control=${process.env.CONTROL ?? 0} micro=${FLOW} 순서 ${n}, 적은 줄 ${lines}, 다시 구독한 순서 ${resub}, 구독 실패가 있던 순서 ${unsub}, 다름 ${bad} (줄은 같고 차례만 ${dup}); 인메모리 20000개 다름 ${mem}, 던지거나 두 번 해제하는 순서 다름 ${memOdd}`); console.log(`## ${JSON.stringify(seenKinds)}`); for (const e of ex) console.log(`## ${e.slice(0, 700)}`);
