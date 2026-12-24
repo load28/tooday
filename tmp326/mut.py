@@ -1,6 +1,8 @@
 import subprocess, sys
 Y = 'apps/bff/src/modules/task/adapters/sql/sync-reader.ts'
 TESTS = sys.argv[1]
+K, N = map(int, (sys.argv[2] if len(sys.argv) > 2 else '0/1').split('/'))
+count = -1
 SRC = open(Y).read()
 LEVEL = "this.db.transaction().setIsolationLevel('repeatable read').execute(read)"
 R_TASKS = "      const tasks = await new SqlTaskReader(trx).listRange(input);\n"
@@ -60,6 +62,8 @@ SAME = [
 ]
 for kind, group in (('잡아야 함', CATCH), ('통과해야 함', SAME)):
     for name, edits in group:
+        count += 1
+        if count % N != K: continue
         out = SRC
         for old, new in edits:
             assert out.count(old) == 1, (name, old, out.count(old))
