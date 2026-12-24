@@ -10,6 +10,7 @@ db() { (cd apps/bff; DATABASE_URL=$PG_TEST_URL bun src/migrate.ts > /tmp/mg 2>&1
 case $1 in
 det) both; db; timeout 900 bun tmp368/det.ts "${@:2}" ;;
 two) both; db; timeout 300 bun tmp368/two.ts Button ;;
+table) bash tmp368/table.sh ;;
 flow) both; db; timeout 500 bun tmp368/flow.ts ;;
 time) both; db; timeout 900 bun tmp368/time.ts 15 ;;
 size) both; node tmp368/size.mjs; grep -c . /dev/null; (cd apps/web && node -e "console.log(require('framer-motion/package.json').version)") ;;
