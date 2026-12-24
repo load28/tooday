@@ -1,0 +1,25 @@
+P='apps/bff/src/platform/'; E=P+'env.ts'; N=P+'number-limits.ts'; D=P+'config/database.ts'; S=P+'config/session.ts'; H=P+'config/http.ts'; L=P+'config/limits.ts'; R=P+'runtime-config.ts'
+MUTANTS=[
+('상한을 안 봄',E,"if (value > max.value)","if (false)"),
+('상한 자체를 거절',E,"value > max.value","value >= max.value"),
+('까닭을 안 말함',E," (${max.reason}).","."),
+('값을 상한으로 자름',E,"if (value > max.value) throw new ConfigError(`${name}는 ${max.value} 이하여야 한다 (${max.reason}).`);","if (value > max.value) return max.value;"),
+('타이머 상한 하나 큼',N,"2 ** 31 - 1","2 ** 31"),
+('타이머 상한이 너무 작음',N,"2 ** 31 - 1","2 ** 30"),
+('쿠키 401일',N,"400 * DAY_MS","401 * DAY_MS"),
+('쿠키 365일',N,"400 * DAY_MS","365 * DAY_MS"),
+('포트 65536',N,"65_535","65_536"),
+('초를 밀리초 상한으로',D,"max: TIMER_SECONDS","max: TIMER_MS"),
+('문장 상한만 빠짐',D,"'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1, max: TIMER_MS }","'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1, max: SAFE_INTEGER }"),
+('연결 기다림만 빠짐',D,"5 * SECOND_MS, min: 1, max: TIMER_MS","5 * SECOND_MS, min: 1, max: SAFE_INTEGER"),
+('놀리는 연결만 빠짐',D,"DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1, max: TIMER_MS","DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1, max: SAFE_INTEGER"),
+('응답 상한만 빠짐',D,"    fallback: DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,\n    min: 1,\n    max: TIMER_MS","    fallback: DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,\n    min: 1,\n    max: SAFE_INTEGER"),
+('트랜잭션 상한만 빠짐',D,"      fallback: 10 * SECOND_MS,\n      min: 1,\n      max: TIMER_MS","      fallback: 10 * SECOND_MS,\n      min: 1,\n      max: SAFE_INTEGER"),
+('액세스 쿠키만 빠짐',S,"15 * MINUTE_MS, min: 1, max: COOKIE_LIFETIME_MS","15 * MINUTE_MS, min: 1, max: SAFE_INTEGER"),
+('리프레시 쿠키만 빠짐',S,"      min: 1,\n      max: COOKIE_LIFETIME_MS","      min: 1,\n      max: SAFE_INTEGER"),
+('idle에도 쿠키 상한',S,"14 * DAY_MS, min: 1, max: SAFE_INTEGER","14 * DAY_MS, min: 1, max: COOKIE_LIFETIME_MS"),
+('포트만 빠짐',H,"max: TCP_PORT","max: SAFE_INTEGER"),
+('캐시 30초가 빠짐',S,"max: { value: MAX_SESSION_CUTOFF_CACHE_TTL_MS, reason: '비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간' }","max: SAFE_INTEGER"),
+('Bun 255초가 빠짐',R,"max: { value: MAX_IDLE_TIMEOUT_SECONDS, reason: 'Bun 제약' }","max: SAFE_INTEGER"),
+]
+TEST='cd apps/bff && bun test src/platform/env.test.ts src/platform/number-limits.test.ts src/platform/config.test.ts src/platform/runtime-config.test.ts src/platform/resource-config.test.ts src/modules/auth/cookies.test.ts'

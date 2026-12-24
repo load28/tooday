@@ -1,0 +1,443 @@
+diff --git a/apps/bff/.env.example b/apps/bff/.env.example
+index 6429f19..bac0147 100644
+--- a/apps/bff/.env.example
++++ b/apps/bff/.env.example
+@@ -10,6 +10,7 @@ BFF_LOG_FORMAT=pretty
+ # BFF_JWT_SECRET_PREVIOUS=
+ # BFF_ACCESS_COOKIE=tooday_access
+ # BFF_REFRESH_COOKIE=tooday_refresh
++# 액세스와 리프레시 absolute는 쿠키 수명이라 400일(34560000000)까지 (T323)
+ # BFF_ACCESS_TTL_MS=900000            # 액세스 15분
+ # BFF_REFRESH_IDLE_TTL_MS=1209600000  # 리프레시 idle(슬라이딩) 14일
+ # BFF_REFRESH_ABSOLUTE_TTL_MS=7776000000  # 리프레시 absolute(하드캡) 90일
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index 5319146..4e3c7f7 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -108,7 +108,7 @@ describe('BFF 진입점 — 설정 오류', () => {
+     expect(records[0]).toMatchObject({
+       level: 'error',
+       message: 'process_fatal_error',
+-      field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다(Bun 제약).',
++      field_message: 'BFF_IDLE_TIMEOUT_SECONDS는 255 이하여야 한다 (Bun 제약).',
+     });
+   }, 60_000);
+ });
+diff --git a/apps/bff/src/modules/auth/cookies.test.ts b/apps/bff/src/modules/auth/cookies.test.ts
+new file mode 100644
+index 0000000..d0daad6
+--- /dev/null
++++ b/apps/bff/src/modules/auth/cookies.test.ts
+@@ -0,0 +1,13 @@
++import { expect, it } from 'bun:test';
++import { serializeAccessCookie, serializeRefreshCookie } from '#bff/modules/auth/cookies';
++import { testConfig } from '#bff/platform/config/testing';
++import { COOKIE_LIFETIME_MS } from '#bff/platform/number-limits';
++
++it('설정이 받는 가장 긴 수명까지 심고, 1초 넘으면 던진다 (T323)', () => {
++  const cookies = (lifetimeMs: number) => {
++    const config = testConfig({ accessTtlMs: lifetimeMs, refreshAbsoluteTtlMs: lifetimeMs });
++    return [() => serializeAccessCookie({ config, token: 't' }), () => serializeRefreshCookie({ config, token: 't' })];
++  };
++  for (const serialize of cookies(COOKIE_LIFETIME_MS.value)) expect(serialize()).toContain('Max-Age=34560000');
++  for (const serialize of cookies(COOKIE_LIFETIME_MS.value + 1000)) expect(serialize).toThrow('400 days');
++});
+diff --git a/apps/bff/src/platform/config/database.ts b/apps/bff/src/platform/config/database.ts
+index 03e6477..dbea4cd 100644
+--- a/apps/bff/src/platform/config/database.ts
++++ b/apps/bff/src/platform/config/database.ts
+@@ -2,6 +2,7 @@ import { ConfigError } from '#bff/platform/config-error';
+ import type { AppLogin } from '#bff/platform/db/app-login';
+ import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
+ import { loadNodeEnv } from '#bff/platform/node-env';
++import { SAFE_INTEGER, TIMER_MS, TIMER_SECONDS } from '#bff/platform/number-limits';
+ 
+ export interface PgTimeoutsConfig {
+   /** 문장 하나의 최대 실행 시간(ms) — 서버 `statement_timeout` */
+@@ -94,10 +95,11 @@ export function databaseUrlRequiresTls(url: string): boolean {
+ }
+ 
+ function loadPgTimeouts(env: Env): PgTimeoutsConfig {
+-  const statementTimeoutMs = readInteger(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 });
++  const statementTimeoutMs = readInteger(env, 'BFF_PG_STATEMENT_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1, max: TIMER_MS });
+   const queryResponseTimeoutMs = readInteger(env, 'BFF_PG_QUERY_RESPONSE_TIMEOUT_MS', {
+     fallback: DEFAULT_PG_QUERY_RESPONSE_TIMEOUT_MS,
+     min: 1,
++    max: TIMER_MS,
+   });
+   if (queryResponseTimeoutMs <= statementTimeoutMs) {
+     throw new ConfigError(
+@@ -106,18 +108,26 @@ function loadPgTimeouts(env: Env): PgTimeoutsConfig {
+   }
+   return {
+     statementTimeoutMs,
+-    idleInTransactionTimeoutMs: readInteger(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', { fallback: 10 * SECOND_MS, min: 1 }),
+-    connectTimeoutMs: readInteger(env, 'BFF_PG_CONNECT_TIMEOUT_MS', { fallback: 5 * SECOND_MS, min: 1 }),
++    idleInTransactionTimeoutMs: readInteger(env, 'BFF_PG_IDLE_IN_TX_TIMEOUT_MS', {
++      fallback: 10 * SECOND_MS,
++      min: 1,
++      max: TIMER_MS,
++    }),
++    connectTimeoutMs: readInteger(env, 'BFF_PG_CONNECT_TIMEOUT_MS', { fallback: 5 * SECOND_MS, min: 1, max: TIMER_MS }),
+     queryResponseTimeoutMs,
+-    idleTimeoutMs: readInteger(env, 'BFF_PG_IDLE_TIMEOUT_MS', { fallback: DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1 }),
+-    maxLifetimeSeconds: readInteger(env, 'BFF_PG_MAX_LIFETIME_SECONDS', { fallback: DEFAULT_PG_MAX_LIFETIME_SECONDS, min: 1 }),
++    idleTimeoutMs: readInteger(env, 'BFF_PG_IDLE_TIMEOUT_MS', { fallback: DEFAULT_PG_IDLE_TIMEOUT_MS, min: 1, max: TIMER_MS }),
++    maxLifetimeSeconds: readInteger(env, 'BFF_PG_MAX_LIFETIME_SECONDS', {
++      fallback: DEFAULT_PG_MAX_LIFETIME_SECONDS,
++      min: 1,
++      max: TIMER_SECONDS,
++    }),
+   };
+ }
+ 
+ export function loadDatabaseConfig(env: Env): DatabaseConfig {
+   return {
+     databaseUrl: loadDatabaseUrl(env),
+-    pgPoolSize: readInteger(env, 'BFF_PG_POOL_SIZE', { fallback: 10, min: 1 }),
++    pgPoolSize: readInteger(env, 'BFF_PG_POOL_SIZE', { fallback: 10, min: 1, max: SAFE_INTEGER }),
+     pgTimeouts: loadPgTimeouts(env),
+   };
+ }
+diff --git a/apps/bff/src/platform/config/http.ts b/apps/bff/src/platform/config/http.ts
+index 4731eb6..4070edf 100644
+--- a/apps/bff/src/platform/config/http.ts
++++ b/apps/bff/src/platform/config/http.ts
+@@ -1,5 +1,6 @@
+ import { ConfigError } from '#bff/platform/config-error';
+ import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
++import { SAFE_INTEGER, TCP_PORT } from '#bff/platform/number-limits';
+ 
+ export interface HttpConfig {
+   port: number;
+@@ -53,9 +54,9 @@ export function loadHttpConfig(env: Env, isProduction: boolean): HttpConfig {
+     assertProductionOrigins(allowedOrigins);
+   }
+   return {
+-    port: readInteger(env, 'BFF_PORT', { fallback: 3002, min: 0 }),
++    port: readInteger(env, 'BFF_PORT', { fallback: 3002, min: 0, max: TCP_PORT }),
+     allowedOrigins,
+-    trustedProxyHops: readInteger(env, 'BFF_TRUSTED_PROXY_HOPS', { fallback: 0, min: 0 }),
+-    bodyLimitBytes: readInteger(env, 'BFF_BODY_LIMIT_BYTES', { fallback: DEFAULT_BODY_LIMIT_BYTES, min: 1 }),
++    trustedProxyHops: readInteger(env, 'BFF_TRUSTED_PROXY_HOPS', { fallback: 0, min: 0, max: SAFE_INTEGER }),
++    bodyLimitBytes: readInteger(env, 'BFF_BODY_LIMIT_BYTES', { fallback: DEFAULT_BODY_LIMIT_BYTES, min: 1, max: SAFE_INTEGER }),
+   };
+ }
+diff --git a/apps/bff/src/platform/config/limits.ts b/apps/bff/src/platform/config/limits.ts
+index 57ad60b..c8e61c6 100644
+--- a/apps/bff/src/platform/config/limits.ts
++++ b/apps/bff/src/platform/config/limits.ts
+@@ -1,4 +1,5 @@
+ import { type Env, readInteger } from '#bff/platform/env';
++import { SAFE_INTEGER } from '#bff/platform/number-limits';
+ 
+ export interface RateLimitRule {
+   /** 윈도 안에서 허용하는 최대 횟수 */
+@@ -77,8 +78,8 @@ function loadRateLimits(env: Env): RateLimitsConfig {
+     const prefix = rateLimitEnvPrefix(name);
+     const fallback = DEFAULT_RATE_LIMITS[name];
+     const rule: RateLimitRule = {
+-      limit: readInteger(env, prefix, { fallback: fallback.limit, min: 1 }),
+-      windowMs: readInteger(env, `${prefix}_WINDOW_MS`, { fallback: fallback.windowMs, min: 1 }),
++      limit: readInteger(env, prefix, { fallback: fallback.limit, min: 1, max: SAFE_INTEGER }),
++      windowMs: readInteger(env, `${prefix}_WINDOW_MS`, { fallback: fallback.windowMs, min: 1, max: SAFE_INTEGER }),
+     };
+     return [name, rule] as const;
+   });
+@@ -91,19 +92,37 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
+     sseMaxConnectionsPerUser: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', {
+       fallback: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+       min: 1,
++      max: SAFE_INTEGER,
+     }),
+-    sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', { fallback: DEFAULT_SSE_MAX_LIFETIME_MS, min: 1 }),
+-    readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1 }),
++    sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', {
++      fallback: DEFAULT_SSE_MAX_LIFETIME_MS,
++      min: 1,
++      max: SAFE_INTEGER,
++    }),
++    readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1, max: SAFE_INTEGER }),
+     quotas: {
+-      tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.tasksPerUser, min: 1 }),
+-      projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', { fallback: DEFAULT_USER_QUOTAS.projectsPerUser, min: 1 }),
++      tasksPerUser: readInteger(env, 'BFF_QUOTA_TASKS_PER_USER', {
++        fallback: DEFAULT_USER_QUOTAS.tasksPerUser,
++        min: 1,
++        max: SAFE_INTEGER,
++      }),
++      projectsPerUser: readInteger(env, 'BFF_QUOTA_PROJECTS_PER_USER', {
++        fallback: DEFAULT_USER_QUOTAS.projectsPerUser,
++        min: 1,
++        max: SAFE_INTEGER,
++      }),
+     },
+     passwordHash: {
+       concurrency: readInteger(env, 'BFF_PASSWORD_HASH_CONCURRENCY', {
+         fallback: DEFAULT_PASSWORD_HASH_LIMITS.concurrency,
+         min: 1,
++        max: SAFE_INTEGER,
++      }),
++      queueLimit: readInteger(env, 'BFF_PASSWORD_HASH_QUEUE', {
++        fallback: DEFAULT_PASSWORD_HASH_LIMITS.queueLimit,
++        min: 1,
++        max: SAFE_INTEGER,
+       }),
+-      queueLimit: readInteger(env, 'BFF_PASSWORD_HASH_QUEUE', { fallback: DEFAULT_PASSWORD_HASH_LIMITS.queueLimit, min: 1 }),
+     },
+   };
+ }
+diff --git a/apps/bff/src/platform/config/session.ts b/apps/bff/src/platform/config/session.ts
+index b652f57..9d4b46e 100644
+--- a/apps/bff/src/platform/config/session.ts
++++ b/apps/bff/src/platform/config/session.ts
+@@ -1,5 +1,6 @@
+ import { ConfigError } from '#bff/platform/config-error';
+ import { type Env, nonEmpty, readInteger } from '#bff/platform/env';
++import { COOKIE_LIFETIME_MS, SAFE_INTEGER } from '#bff/platform/number-limits';
+ import type { RetryWindow } from '#bff/platform/retry-idempotent';
+ 
+ export interface SessionConfig {
+@@ -64,26 +65,23 @@ function loadCookieNames(env: Env, isProduction: boolean): CookieNames {
+ /** 캐시 TTL 기본값이자 상한 — 다른 인스턴스가 옛 cutoff를 읽을 수 있는 최대 시간 (T052 v1.1) */
+ export const MAX_SESSION_CUTOFF_CACHE_TTL_MS = 30_000;
+ 
+-function readSessionCutoffCacheTtl(env: Env): number {
+-  const name = 'BFF_SESSION_CUTOFF_CACHE_TTL_MS';
+-  const value = readInteger(env, name, { fallback: MAX_SESSION_CUTOFF_CACHE_TTL_MS, min: 1 });
+-  if (value > MAX_SESSION_CUTOFF_CACHE_TTL_MS) {
+-    throw new ConfigError(
+-      `${name}는 ${MAX_SESSION_CUTOFF_CACHE_TTL_MS} 이하여야 한다 (비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간).`,
+-    );
+-  }
+-  return value;
+-}
+-
+ export function loadSessionConfig(env: Env, isProduction: boolean): SessionConfig {
+   return {
+     ...loadCookieNames(env, isProduction),
+     cookieSecure: isProduction,
+-    accessTtlMs: readInteger(env, 'BFF_ACCESS_TTL_MS', { fallback: 15 * MINUTE_MS, min: 1 }),
+-    refreshIdleTtlMs: readInteger(env, 'BFF_REFRESH_IDLE_TTL_MS', { fallback: 14 * DAY_MS, min: 1 }),
+-    refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', { fallback: 90 * DAY_MS, min: 1 }),
+-    refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0 }),
+-    sessionCutoffCacheTtlMs: readSessionCutoffCacheTtl(env),
++    accessTtlMs: readInteger(env, 'BFF_ACCESS_TTL_MS', { fallback: 15 * MINUTE_MS, min: 1, max: COOKIE_LIFETIME_MS }),
++    refreshIdleTtlMs: readInteger(env, 'BFF_REFRESH_IDLE_TTL_MS', { fallback: 14 * DAY_MS, min: 1, max: SAFE_INTEGER }),
++    refreshAbsoluteTtlMs: readInteger(env, 'BFF_REFRESH_ABSOLUTE_TTL_MS', {
++      fallback: 90 * DAY_MS,
++      min: 1,
++      max: COOKIE_LIFETIME_MS,
++    }),
++    refreshReuseGraceMs: readInteger(env, 'BFF_REFRESH_REUSE_GRACE_MS', { fallback: 20 * SECOND_MS, min: 0, max: SAFE_INTEGER }),
++    sessionCutoffCacheTtlMs: readInteger(env, 'BFF_SESSION_CUTOFF_CACHE_TTL_MS', {
++      fallback: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
++      min: 1,
++      max: { value: MAX_SESSION_CUTOFF_CACHE_TTL_MS, reason: '비밀번호 변경 뒤 옛 토큰이 통과하는 최대 시간' },
++    }),
+     sessionStoreRetry: { everyMs: SECOND_MS, withinMs: 4 * SECOND_MS },
+   };
+ }
+diff --git a/apps/bff/src/platform/env.test.ts b/apps/bff/src/platform/env.test.ts
+index 77aad49..a24178e 100644
+--- a/apps/bff/src/platform/env.test.ts
++++ b/apps/bff/src/platform/env.test.ts
+@@ -7,12 +7,13 @@ import {
+ } from '#bff/platform/config/limits';
+ import { ConfigError } from '#bff/platform/config-error';
+ import { type Env, nonEmpty, readBooleanFlag, readInteger, readSecret } from '#bff/platform/env';
++import { SAFE_INTEGER, TIMER_MS } from '#bff/platform/number-limits';
+ import { loadRuntimeConfig } from '#bff/platform/runtime-config';
+ 
+ const NAME = 'BFF_X';
+ 
+ describe('readInteger (T275)', () => {
+-  const read = (value: string | undefined, min = 0) => readInteger({ [NAME]: value }, NAME, { fallback: 42, min });
++  const read = (value: string | undefined, min = 0) => readInteger({ [NAME]: value }, NAME, { fallback: 42, min, max: SAFE_INTEGER });
+ 
+   it.each([undefined, '', '  ', '\n'])('비어 있으면(%j) 기본값이다', (value) => {
+     expect(read(value)).toBe(42);
+@@ -38,6 +39,13 @@ describe('readInteger (T275)', () => {
+     expect(() => read('0', 1)).toThrow(new ConfigError(`${NAME}는 1 이상의 정수여야 한다.`));
+     expect(read('1', 1)).toBe(1);
+   });
++
++  it('상한까지 받고, 넘으면 까닭을 말하며 거절한다 (T323)', () => {
++    const max = { value: 10, reason: '열까지만 센다' };
++    const upToTen = (value: string) => readInteger({ [NAME]: value }, NAME, { fallback: 1, min: 0, max });
++    expect(upToTen('10')).toBe(10);
++    expect(() => upToTen('11')).toThrow(new ConfigError(`${NAME}는 10 이하여야 한다 (열까지만 센다).`));
++  });
+ });
+ 
+ describe('readBooleanFlag (T275)', () => {
+@@ -121,6 +129,30 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+     },
+   );
+ 
++  const DAY_MS = 86_400_000;
++  const UPPER_BOUNDS: Record<string, number> = {
++    BFF_PORT: 65_535,
++    BFF_IDLE_TIMEOUT_SECONDS: 255,
++    BFF_SESSION_CUTOFF_CACHE_TTL_MS: 30_000,
++    BFF_ACCESS_TTL_MS: 400 * DAY_MS,
++    BFF_REFRESH_ABSOLUTE_TTL_MS: 400 * DAY_MS,
++    BFF_PG_STATEMENT_TIMEOUT_MS: TIMER_MS.value,
++    BFF_PG_QUERY_RESPONSE_TIMEOUT_MS: TIMER_MS.value,
++    BFF_PG_IDLE_IN_TX_TIMEOUT_MS: TIMER_MS.value,
++    BFF_PG_CONNECT_TIMEOUT_MS: TIMER_MS.value,
++    BFF_PG_IDLE_TIMEOUT_MS: TIMER_MS.value,
++    BFF_PG_MAX_LIFETIME_SECONDS: 2_147_483,
++  };
++
++  it.each([...ZERO_ALLOWED, ...AT_LEAST_ONE].map((name) => [name, UPPER_BOUNDS[name] ?? Number.MAX_SAFE_INTEGER] as const))(
++    '%s는 %d까지만 받는다 (T323)',
++    (name, max) => {
++      const rejected = `${name}는 ${max} 이하여야 한다 (`;
++      expect(errorOf({ [name]: String(max + 1) })).toContain(rejected);
++      expect(errorOf({ [name]: String(max) }) ?? '').not.toContain(rejected);
++    },
++  );
++
+   it('비어 있으면 저마다의 기본값이다', () => {
+     expect(loadConfig({})).toMatchObject({
+       rateLimits: DEFAULT_RATE_LIMITS,
+diff --git a/apps/bff/src/platform/env.ts b/apps/bff/src/platform/env.ts
+index bb8fcab..94602d2 100644
+--- a/apps/bff/src/platform/env.ts
++++ b/apps/bff/src/platform/env.ts
+@@ -1,4 +1,5 @@
+ import { ConfigError } from '#bff/platform/config-error';
++import type { UpperBound } from '#bff/platform/number-limits';
+ 
+ export type Env = Record<string, string | undefined>;
+ 
+@@ -12,14 +13,20 @@ export function nonEmpty(value: string | undefined): string | null {
+  * 정수 env — 비어 있으면 기본값, 정수가 아니거나 min보다 작으면 기동 실패(값은 메시지에 넣지 않는다).
+  * 0이 방어를 끄거나 서비스를 깨는 값이면 min이 1이다.
+  * (예: Postgres `statement_timeout=0`은 타임아웃 해제, 바디 상한·TTL·풀 크기 0은 모든 요청 실패)
++ * max는 값이 닿는 곳이 받는 상한이고, 넘으면 까닭과 함께 기동 실패다(T323).
+  */
+-export function readInteger(env: Env, name: string, { fallback, min }: { fallback: number; min: number }): number {
++export function readInteger(
++  env: Env,
++  name: string,
++  { fallback, min, max }: { fallback: number; min: number; max: UpperBound },
++): number {
+   const raw = nonEmpty(env[name]);
+   if (raw === null) return fallback;
+   const value = Number(raw);
+   if (!Number.isInteger(value) || value < min) {
+     throw new ConfigError(`${name}는 ${min} 이상의 정수여야 한다.`);
+   }
++  if (value > max.value) throw new ConfigError(`${name}는 ${max.value} 이하여야 한다 (${max.reason}).`);
+   return value;
+ }
+ 
+diff --git a/apps/bff/src/platform/number-limits.test.ts b/apps/bff/src/platform/number-limits.test.ts
+new file mode 100644
+index 0000000..6881b37
+--- /dev/null
++++ b/apps/bff/src/platform/number-limits.test.ts
+@@ -0,0 +1,20 @@
++import { describe, expect, it } from 'bun:test';
++import { TCP_PORT, TIMER_MS } from '#bff/platform/number-limits';
++
++describe('상한은 값이 닿는 곳이 실제로 받는 끝이다 (T323)', () => {
++  it('타이머: 상한은 기다리고, 하나 넘으면 바로 울린다', async () => {
++    const firesSoon = (ms: number) =>
++      new Promise<boolean>((resolve) => {
++        const timer = setTimeout(() => resolve(true), ms);
++        setTimeout(() => {
++          clearTimeout(timer);
++          resolve(false);
++        }, 50);
++      });
++    expect([await firesSoon(TIMER_MS.value), await firesSoon(TIMER_MS.value + 1)]).toEqual([false, true]);
++  });
++
++  it('포트: 하나 넘으면 서버가 뜨지 않는다', () => {
++    expect(() => Bun.serve({ port: TCP_PORT.value + 1, fetch: () => new Response() })).toThrow(RangeError);
++  });
++});
+diff --git a/apps/bff/src/platform/number-limits.ts b/apps/bff/src/platform/number-limits.ts
+new file mode 100644
+index 0000000..f65129d
+--- /dev/null
++++ b/apps/bff/src/platform/number-limits.ts
+@@ -0,0 +1,14 @@
++export interface UpperBound {
++  value: number;
++  reason: string;
++}
++
++const DAY_MS = 24 * 60 * 60 * 1000;
++const TIMER_MAX_MS = 2 ** 31 - 1;
++const TIMER_REASON = '타이머와 PostgreSQL이 받는 가장 긴 시간';
++
++export const TIMER_MS: UpperBound = { value: TIMER_MAX_MS, reason: TIMER_REASON };
++export const TIMER_SECONDS: UpperBound = { value: Math.floor(TIMER_MAX_MS / 1000), reason: TIMER_REASON };
++export const COOKIE_LIFETIME_MS: UpperBound = { value: 400 * DAY_MS, reason: '쿠키가 살 수 있는 가장 긴 시간, 400일' };
++export const TCP_PORT: UpperBound = { value: 65_535, reason: '가장 큰 포트 번호' };
++export const SAFE_INTEGER: UpperBound = { value: Number.MAX_SAFE_INTEGER, reason: '정확히 셀 수 있는 가장 큰 정수' };
+diff --git a/apps/bff/src/platform/runtime-config.ts b/apps/bff/src/platform/runtime-config.ts
+index bdfa160..44322ba 100644
+--- a/apps/bff/src/platform/runtime-config.ts
++++ b/apps/bff/src/platform/runtime-config.ts
+@@ -1,6 +1,6 @@
+-import { ConfigError } from '#bff/platform/config-error';
+ import { readBooleanFlag, readInteger } from '#bff/platform/env';
+ import { loadNodeEnv } from '#bff/platform/node-env';
++import { SAFE_INTEGER } from '#bff/platform/number-limits';
+ 
+ /**
+  * 프로세스 수명 설정(T056) — HTTP 서버·종료·부팅 단계. 요청 처리 설정(BffConfig)과 분리해
+@@ -31,20 +31,24 @@ export interface RuntimeConfig {
+   expectedReplicas: number;
+ }
+ 
+-export const MAX_IDLE_TIMEOUT_SECONDS = 255;
++const MAX_IDLE_TIMEOUT_SECONDS = 255;
+ export const DEFAULT_IDLE_TIMEOUT_SECONDS = 75;
+ 
+ export function loadRuntimeConfig(env: Record<string, string | undefined> = process.env): RuntimeConfig {
+   const isProduction = loadNodeEnv(env) === 'production';
+-  const idleTimeoutSeconds = readInteger(env, 'BFF_IDLE_TIMEOUT_SECONDS', { fallback: DEFAULT_IDLE_TIMEOUT_SECONDS, min: 1 });
+-  if (idleTimeoutSeconds > MAX_IDLE_TIMEOUT_SECONDS) {
+-    throw new ConfigError(`BFF_IDLE_TIMEOUT_SECONDS는 ${MAX_IDLE_TIMEOUT_SECONDS} 이하여야 한다(Bun 제약).`);
+-  }
+   return {
+-    idleTimeoutSeconds,
+-    shutdownDrainDelayMs: readInteger(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', { fallback: isProduction ? 5_000 : 0, min: 0 }),
+-    shutdownTimeoutMs: readInteger(env, 'BFF_SHUTDOWN_TIMEOUT_MS', { fallback: 20_000, min: 0 }),
++    idleTimeoutSeconds: readInteger(env, 'BFF_IDLE_TIMEOUT_SECONDS', {
++      fallback: DEFAULT_IDLE_TIMEOUT_SECONDS,
++      min: 1,
++      max: { value: MAX_IDLE_TIMEOUT_SECONDS, reason: 'Bun 제약' },
++    }),
++    shutdownDrainDelayMs: readInteger(env, 'BFF_SHUTDOWN_DRAIN_DELAY_MS', {
++      fallback: isProduction ? 5_000 : 0,
++      min: 0,
++      max: SAFE_INTEGER,
++    }),
++    shutdownTimeoutMs: readInteger(env, 'BFF_SHUTDOWN_TIMEOUT_MS', { fallback: 20_000, min: 0, max: SAFE_INTEGER }),
+     migrateOnBoot: readBooleanFlag(env, 'BFF_MIGRATE_ON_BOOT', !isProduction),
+-    expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1 }),
++    expectedReplicas: readInteger(env, 'BFF_EXPECTED_REPLICAS', { fallback: 1, min: 1, max: SAFE_INTEGER }),
+   };
+ }
+diff --git a/docs/operations/database.md b/docs/operations/database.md
+index 3b4ee9b..4db9f9f 100644
+--- a/docs/operations/database.md
++++ b/docs/operations/database.md
+@@ -39,6 +39,10 @@ HPA 최대 Pod 수 × BFF_PG_POOL_SIZE  +  마이그레이션 Job 1  +  운영 
+ | `BFF_PG_QUERY_RESPONSE_TIMEOUT_MS` | 30000 | 빌려 간 연결에서 쿼리 응답을 기다리는 상한. `BFF_PG_STATEMENT_TIMEOUT_MS`보다 커야 한다 (T182) |
+ | `BFF_READS_PER_USER` | 2 | 한 사용자가 Pod 하나에서 함께 돌리는 조회 수 (T289) |
+ 
++시간 값은 밀리초로 2,147,483,647(약 24.8일)까지, `BFF_PG_MAX_LIFETIME_SECONDS`는 2,147,483초까지 받는다. 넘으면 BFF가 뜨지 않고
++`process_fatal_error`에 설정 이름과 까닭을 남긴다(T323). 타이머는 이보다 긴 시간을 받으면 기다리지 않고 바로 울려서, 연결 하나 얻지 못하거나
++질의마다 연결을 새로 만든다. PostgreSQL도 이보다 긴 `statement_timeout`을 거절한다.
++
+ ## 한 사용자의 쓰기 (T284)
+ 
+ 업무와 프로젝트의 쓰기는 사용자마다 한 번에 하나씩 한다. 줄은 두 곳에 있다.
