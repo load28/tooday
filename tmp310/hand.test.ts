@@ -12,6 +12,7 @@ function rng(a: number) { return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; 
 type View = Exclude<TaskScope, { kind: 'projects' }>;
 const VIEWS: View[] = [{ kind: 'range', from: '2026-09-14', to: '2026-09-20' }, { kind: 'project', projectId: 'p1' }, { kind: 'task', id: 't1' }];
 type Call = { name: string; work: () => unknown; value?: unknown; served: boolean; ok(v: unknown): void; no(e: unknown): void };
+let made = 0;
 async function run(seed: number, steps: number, trace: boolean) {
   const r = rng(seed); const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)] as T;
   vi.spyOn(Math, 'random').mockImplementation(rng(seed ^ 0x5bd1e995));
@@ -76,7 +77,7 @@ async function run(seed: number, steps: number, trace: boolean) {
     else if (op < 0.27) { log('LIST'); list(); }
     else if (op < 0.29) { log('SUM'); go('sum', data.preloadSummaries()); }
     else if (op < 0.31) { log('SAVE'); if (data.tasks.has('t1')) go('save', data.commands.setTaskStatus({ taskId: 't1', status: pick(['done', 'todo'] as const) })); }
-    else if (op < 0.34) { const id = `p${next++}`; log(`MAKE ${id}`); go('make', data.commands.createProject({ id, name: id, color: 'blue' }), () => { mine.push(id); }); }
+    else if (op < 0.34) { const id = `p${next++}`; log(`MAKE ${id}`); go('make', data.commands.createProject({ id, name: id, color: 'blue' }), () => { mine.push(id); made += 1; }); }
     else if (op < 0.38) { const id = `p${next++}`; log(`R-NEW ${id}`); ps.set(id, { p: { id, name: `${id}#0`, color: 'mint' }, seq: ++seq, born: tick, names: [tick] }); signal?.(); }
     else if (op < 0.42) { const x = pick(live()); if (x) { x.p = { ...x.p, name: `${x.p.id}#${x.names.length}` }; x.names.push(tick); x.seq = ++seq; log(`R-NAME ${x.p.name}`); signal?.(); } }
     else if (op < 0.46) { const x = pick(live()); if (x && x.p.id !== 'p1') { x.dead = tick; x.seq = ++seq; log(`R-DEL ${x.p.id}`); signal?.(); } }
@@ -109,5 +110,5 @@ it('손으로', async () => {
   if (process.env.TRACE) { for (const s of process.env.TRACE.split(',')) { out(`== ${s}`); await run(Number(s), steps, true); } return; }
   const t0 = hr(); const n: Record<string, number> = { n: 0, asked: 0 }; const eg: Record<string, string[]> = {};
   for (let s = from; hr() - t0 < BigInt(process.env.BUDGET ?? 40) * 1_000_000_000n; s++) { const x = await run(s, steps, false); n.n! += 1; n.asked! += x.asked; for (const [k, w] of x.bad) { n[k] = (n[k] ?? 0) + 1; eg[k] ??= []; if (eg[k]!.length < 3) eg[k]!.push(`${s}:${w}`); } }
-  out(`${JSON.stringify(n)} ${JSON.stringify(eg)} rejected ${rejected.length} ${[...new Set(rejected)].slice(0, 3).join('/')}`); expect(n.n).toBeGreaterThan(0);
+  out(`made ${made} ${JSON.stringify(n)} ${JSON.stringify(eg)} rejected ${rejected.length} ${[...new Set(rejected)].slice(0, 3).join('/')}`); expect(n.n).toBeGreaterThan(0);
 }, 600_000);
