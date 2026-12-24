@@ -8,7 +8,7 @@ def fix(t):
     return t
 MUT=[(n,f,fix(o),fix(w)) for n,f,o,w in base]
 # 새 코드에 맞춘 것
-MUT+=[
+MUT=[('고치지 않음',M,'export class','export class')]+MUT+[
 ('변경 신호를 산 집합으로 돎',M,"[...(this.listeners.get(userId) ?? [])]","(this.listeners.get(userId) ?? [])"),
 ('던진 까닭을 안 남김',M,"      this.warnThrottled('sync_broker_listener_failed', { message: errorMessage(error) });\n",""),
 ('던진 까닭을 매번 남김',M,"this.warnThrottled = createThrottledWarn({ logger });","this.warnThrottled = (event, fields) => logger.warn(event, fields);"),
@@ -33,14 +33,15 @@ MUT+=[
 ('점검 주기 기본 6초',B,"CHECK_INTERVAL_MS = 5_000","CHECK_INTERVAL_MS = 6_000"),
 ('메시지 길이 상한 없음',G,"typeof raw !== 'string' || raw.length > MAX_MESSAGE_LENGTH","typeof raw !== 'string'"),
 ('id 길이 상한 없음',G,", v.maxLength(64)",""),
+('비우기를 기다린 뒤 다시 걺',S,"          await answered('unsubscribe', client.unsubscribe(channel));\n        } catch {","          await answered('unsubscribe', client.unsubscribe(channel));\n        } catch {\n          await null;"),
 ('메시지 버전 안 봄',G,"v: v.literal(1)","v: v.picklist([1, 2])"),
 ]
 import queue
 ports=queue.Queue()
 for u in os.environ['REDIS_URLS'].split(): ports.put(u)
-base_dir=sys.argv[2]; tests=sys.argv[3].split(); jobs=int(sys.argv[4])
+base_dir=os.path.abspath(sys.argv[2]); tests=sys.argv[3].split(); jobs=int(sys.argv[4])
 def run(a):
-    i,(n,f,o,w)=a; d=f'{base_dir}-m{i}'; shutil.rmtree(d,ignore_errors=True); os.makedirs(d); shutil.copytree(f'{base_dir}/apps/bff',f'{d}/apps/bff',symlinks=True); os.symlink(f'{base_dir}/node_modules',f'{d}/node_modules')
+    i,(n,f,o,w)=a; d=f'{base_dir}-m{i}'; shutil.rmtree(d,ignore_errors=True); os.makedirs(d); shutil.copytree(f'{base_dir}/apps/bff',f'{d}/apps/bff',symlinks=True); [os.symlink(f'{base_dir}/{x}',f'{d}/{x}') for x in ('node_modules','packages','package.json','tsconfig.base.json') if os.path.exists(f'{base_dir}/{x}')]
     p=f'{d}/{f}'; s=open(p).read()
     if s.count(o)<1: shutil.rmtree(d); return f'## [mut] 못 찾음: {n}'
     open(p,'w').write(s.replace(o,w,1))

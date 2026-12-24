@@ -27,44 +27,6 @@ jobs:
         if: always()
       - run: bun run lint:deps
         if: always()
-  compare:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: |
-          docker run -d -p 6400:6379 "$REDIS_IMAGE"
-          P=apps/bff/src/platform
-          git show origin/main:$P/sync-broker.ts > $P/old-sync-broker.ts
-          git show origin/main:$P/redis-sync-broker.ts | sed "s#platform/sync-broker'#platform/old-sync-broker'#" > $P/old-redis-sync-broker.ts
-          cp tmp320/real.ts tmp320/fake-subscriber.ts apps/bff/src/
-          cp tmp320/brokercmp.test.ts apps/bff/src/tmp104.test.ts
-      - name: real redis
-        working-directory: apps/bff
-        run: |
-          export REDIS_TEST_URL=redis://127.0.0.1:6400 REPEAT=20
-          docker exec "$(docker ps -q)" redis-server --version
-          echo "@@ 새 것"; SHOW=1 timeout 500 bun --no-install src/real.ts
-          echo "@@ 대조"; CONTROL=1 timeout 500 bun --no-install src/real.ts
-      - name: random order
-        working-directory: apps/bff
-        run: |
-          r() { MICRO=$1 FROM=$2 N=$3 CONTROL=$4 timeout 1000 bun --no-install test src/tmp104.test.ts --timeout 990000 > /tmp/o-$2 2>&1; }
-          r 0 0 3000 0 & r 1 100000 3000 0 & r 1 200000 3000 0 & r 1 900000 500 1 & wait
-          grep -hE "^##|error| (pass|fail)$" /tmp/o-* | cut -c1-900
-      - name: bundled unsubscribe
-        if: always()
-        run: |
-          python3 tmp320/wrap.py
-          cd apps/bff
-          MICRO=1 FROM=0 N=1500 timeout 900 bun --no-install test src/tmp104.test.ts --timeout 890000 2>&1 | grep -E "^##|error" | cut -c1-900
-          REDIS_TEST_URL=redis://127.0.0.1:6400 REPEAT=20 timeout 500 bun --no-install src/real.ts
   mutants:
     runs-on: ubuntu-latest
     timeout-minutes: 30
