@@ -178,6 +178,15 @@ describe.each(IMPLEMENTATIONS)('동기화 읽기 — $name', ({ setup }) => {
       expect(received).toEqual(written);
     });
 
+    it('쓰기가 번갈아 와도 커서는 저마다 자기 쓰기만 센다 (T366)', async () => {
+      const { tasks, taskSync } = await setup();
+      await tasks.create(TASK_INPUT);
+      await tasks.create({ ...TASK_INPUT, userId: USER_B });
+      await tasks.create(TASK_INPUT);
+      expect(await cursorOf(taskSync, USER_A)).toBe(2);
+      expect(await cursorOf(taskSync, USER_B)).toBe(1);
+    });
+
     it('다른 유저의 변경이 더 많아도 페이지는 자기 변경에서만 끊긴다', async () => {
       const stores = await setup();
       await writeAs(stores, USER_B);
