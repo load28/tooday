@@ -19,10 +19,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - if: always()
-        run: |
-          python3 tmp369/mut.py      - if: always()
-        run: |
+      - run: |
+          python3 tmp369/mut.py
           python3 tmp369/walk.py
   probe_bff:
     runs-on: ubuntu-latest
@@ -65,7 +63,6 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - if: always()
-        run: |
+      - run: |
           cp tmp369/bff.test.ts apps/bff/src/tmp369.test.ts
           (cd apps/bff && LABEL=T369 bun test src/tmp369.test.ts 2>&1 | grep -E "^## |pass$|fail$|error:")
