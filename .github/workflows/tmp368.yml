@@ -54,7 +54,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp368/run.sh screens
-  j2_chrome_unchanged_not_in_document:
+  j2_chrome_not_in_document:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -92,7 +92,7 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp368/run.sh chrome unchanged not-in-document
+      - run: bash tmp368/run.sh chrome not-in-document
   j3_chrome_always_never:
     runs-on: ubuntu-latest
     timeout-minutes: 18

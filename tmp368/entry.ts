@@ -44,6 +44,8 @@ for (const l of labels) {
   const main = html.match(/<script[^>]*src="([^"]+)"/)![1]!;
   const missing = await fetch(`http://localhost:${ports.get(l)}/assets/index-missing.js`);
   console.log(`## ${l} entry ${main} missing-file ${missing.status} cache=${missing.headers.get('cache-control')} html=${html.length}`);
+  await fresh((p) => (p === main ? '404' : 'no')); await until(`document.readyState==='complete'`, 3000);
+  console.log(`## ${browser} ${l} | nonce read: ${JSON.stringify(await page.run(`[...document.querySelectorAll('script')].map(s=>[s.src?'entry':'inline',s.nonce.length,(s.getAttribute('nonce')||'').length].join())`))}`);
   const cases: [string, typeof fail][] = [
     ['as-is', () => 'no'],
     ['entry 404 first', (p, d) => (p === main && d === 1 ? '404' : 'no')],
@@ -58,11 +60,11 @@ for (const l of labels) {
     for (let i = 0; i < N; i++) { await fresh(f); const took = await until(TAKES, 2500); if (name.endsWith('always')) await Bun.sleep(500); got.push(`${took ? 'input' : 'stuck'}/${docs.length}`); }
     console.log(`## ${browser} ${l} | ${name}: ${got.join(' ')}`);
   }
-  for (const [name, src] of [['foreign https', 'https://nowhere.invalid/x.js'], ['extension', 'chrome-extension://invalid/x.js']] as const) {
+  for (const [name, src, nonce] of [['no-nonce other-origin', 'https://nowhere.invalid/x.js', "''"], ['no-nonce extension', 'chrome-extension://invalid/x.js', "''"], ['no-nonce same-origin', '/assets/none.js', "''"], ['page-nonce same-origin', '/assets/none.js', "document.querySelector('script').nonce"]] as const) {
     const got: string[] = [];
     for (let i = 0; i < N; i++) {
       await fresh(() => 'no'); await until(TAKES, 4000);
-      await page.run(`(()=>{document.querySelector('input[name="email"]').value='typed';window.heard=[];const s=document.createElement('script');s.src='${src}';s.onerror=()=>heard.push('error');document.head.append(s);return 1})()`);
+      await page.run(`(()=>{document.querySelector('input[name="email"]').value='typed';window.heard=[];const s=document.createElement('script');s.src='${src}';s.nonce=${nonce};s.onerror=()=>heard.push('error');document.head.append(s);return 1})()`);
       await Bun.sleep(1200); got.push(`${await page.run(`document.querySelector('input[name="email"]').value + '|' + (window.heard||[]).join()`)}/${docs.length}`);
     }
     console.log(`## ${browser} ${l} | ${name} script fails: ${got.join(' ')}`);

@@ -1,16 +1,17 @@
 import subprocess,sys
 F='apps/web/src/app/reload-on-missing-entry.ts'; R='apps/web/src/routes/__root.tsx'
-O=" && target.src.startsWith(location.origin + '/')"
+O=" && target.nonce === nonce"
 M=[('unchanged',F,'reload();','reload();'),
-('bubble',F,'  true,\n',''),
-('always',F,'    if (sessionStorage.getItem(reloadedKey)) return;\n',''),
-('unsaved',F,"    sessionStorage.setItem(reloadedKey, '1');\n",''),
+('bubble',F,'    true,\n',''),
+('always',F,'      if (sessionStorage.getItem(reloadedKey)) return;\n',''),
+('unsaved',F,"      sessionStorage.setItem(reloadedKey, '1');\n",''),
 ('one-key',F,"'tooday:reloaded:' + target.src","'tooday:reloaded:'"),
-('any-element',F,'(target instanceof HTMLScriptElement'+O+')',"(target instanceof HTMLElement && (target.src ?? target.href).startsWith(location.origin + '/'))"),
-('any-origin',F,O,''),
-('everything',F,"    if (!(target instanceof HTMLScriptElement"+O+")) return;\n",''),
-('other-origin-only',F,'target.src.startsWith','!target.src.startsWith'),
-('never',F,'    location.reload();\n',''),
+('any-element',F,'instanceof HTMLScriptElement','instanceof HTMLElement'),
+('nonce-only',F,'target instanceof HTMLScriptElement'+' && ',''),
+('any-nonce',F,O,''),
+('without-nonce',F,'target.nonce === nonce','target.nonce !== nonce'),
+('everything',F,"      if (!sentWithDocument) return;\n",''),
+('never',F,'      location.reload();\n',''),
 ('not-in-document',R,'RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT','RESTORED_DOCUMENT_SCRIPT'),
 ]
 kind=sys.argv[1]; names=sys.argv[2:]
