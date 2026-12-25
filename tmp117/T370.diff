@@ -1,0 +1,206 @@
+diff --git a/apps/bff/src/modules/task/insights.ts b/apps/bff/src/modules/task/insights.ts
+index 6400413..cbe3d32 100644
+--- a/apps/bff/src/modules/task/insights.ts
++++ b/apps/bff/src/modules/task/insights.ts
+@@ -67,100 +67,38 @@ export interface AnalyzeTaskPatternsInput {
+ }
+ 
+ type Summary = TaskInsightsResponse['summary'];
+-type Daily = TaskInsightsResponse['daily'][number];
++type Counts = Pick<Summary, 'plannedCount' | 'doneCount' | 'completionRate'>;
++type DailyRow = TaskInsightsResponse['daily'][number];
+ type WeekdayRow = TaskInsightsResponse['byWeekday'][number];
+ type BucketRow = TaskInsightsResponse['byTimeBucket'][number];
+ type ProjectRow = TaskInsightsResponse['byProject'][number];
+ 
+ /** 기간 내 태스크로 패턴을 집계하고 룰 기반 진단을 만든다 — 순수 함수 (스펙 3·4절) */
+-export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsightsResponse {
+-  const { today, days, projects, overdueCount } = input;
+-  const windows = insightWindows(today, days);
+-  const inRange = (range: { from: string; to: string }) => (task: Task) => task.date >= range.from && task.date <= range.to;
+-  const tasks = input.tasks.filter(inRange(windows.current));
+-  const prevTasks = input.tasks.filter(inRange(windows.previous));
+-
+-  const overall = tally(tasks);
+-  const overallRate = rateOf(overall);
+-  const prev = tally(prevTasks);
+-  const prevRate = rateOf(prev);
+-
+-  const summary: Summary = {
+-    plannedCount: overall.planned,
+-    doneCount: overall.done,
+-    completionRate: overallRate,
+-    plannedMinutes: tasks.reduce((sum, task) => sum + task.durationMin, 0),
+-    doneMinutes: tasks.reduce((sum, task) => sum + (task.status === 'done' ? task.durationMin : 0), 0),
+-    completionRateDelta:
+-      prev.planned < MIN_PREV_SAMPLE || overallRate === null || prevRate === null ? null : pointsBetween(overallRate, prevRate),
+-  };
+-
+-  // 일별 — 창의 모든 날짜(빈 날 포함), 오름차순
+-  const tasksByDate = groupBy(tasks, (task) => task.date);
+-  const daily: Daily[] = [];
+-  for (let offset = 0; offset < days; offset += 1) {
+-    const date = addDays(windows.current.from, offset);
+-    const dayTasks = tasksByDate.get(date) ?? [];
+-    const { planned, done } = tally(dayTasks);
+-    daily.push({
+-      date,
+-      plannedCount: planned,
+-      doneCount: done,
+-      plannedMinutes: dayTasks.reduce((sum, task) => sum + task.durationMin, 0),
+-    });
+-  }
+-
+-  const tasksByWeekday = groupBy(tasks, (task) => weekdayOf(task.date));
+-  const byWeekday: WeekdayRow[] = Array.from({ length: 7 }, (_, weekday) => {
+-    const group = tally(tasksByWeekday.get(weekday) ?? []);
+-    return { weekday, plannedCount: group.planned, doneCount: group.done, completionRate: rateOf(group) };
+-  });
+-
+-  const tasksByBucket = groupBy(tasks, (task) => timeBucketOf(task.startAt));
+-  const byTimeBucket: BucketRow[] = TIME_BUCKETS.map((bucket) => {
+-    const group = tally(tasksByBucket.get(bucket) ?? []);
+-    return { bucket, plannedCount: group.planned, doneCount: group.done, completionRate: rateOf(group) };
+-  });
+-
+-  const projectById = new Map(projects.map((project) => [project.id, project]));
+-  const byProject: ProjectRow[] = [...groupBy(tasks, (task) => task.projectId).entries()]
+-    .map(([projectId, group]) => {
+-      const project = projectId === null ? undefined : projectById.get(projectId);
+-      const counts = tally(group);
+-      return {
+-        projectId,
+-        name: project?.name ?? null,
+-        color: project?.color ?? null,
+-        plannedCount: counts.planned,
+-        doneCount: counts.done,
+-        completionRate: rateOf(counts),
+-      };
+-    })
+-    // plannedCount desc, 동률이면 프로젝트 없음은 뒤로, 나머지는 이름·id 순 (결정적 순서)
+-    .sort(
+-      (a, b) =>
+-        b.plannedCount - a.plannedCount ||
+-        Number(a.projectId === null) - Number(b.projectId === null) ||
+-        (a.name ?? '').localeCompare(b.name ?? '') ||
+-        (a.projectId ?? '').localeCompare(b.projectId ?? ''),
+-    );
+-
+-  const insufficient = overall.planned < INSUFFICIENT_SAMPLE;
++export function analyzeTaskPatterns({
++  tasks: tasksInBothWindows,
++  overdue,
++  overdueCount,
++  projects,
++  today,
++  days,
++}: AnalyzeTaskPatternsInput): TaskInsightsResponse {
++  const { current, previous } = insightWindows(today, days);
++  const tasks = tasksInBothWindows.filter(isWithin(current));
++  const summary = summarize(tasks, tasksInBothWindows.filter(isWithin(previous)));
++  const daily = countByDay(tasks, current.from, days);
++  const byWeekday = countByWeekday(tasks);
++  const byTimeBucket = countByTimeBucket(tasks);
++  const byProject = countByProject(tasks, projects);
++
++  const { completionRate: overallRate, completionRateDelta } = summary;
++  const insufficient = tasks.length < INSUFFICIENT_SAMPLE;
+   const patterns =
+     insufficient || overallRate === null
+       ? null
+-      : {
+-          tasks,
+-          overallRate,
+-          completionRateDelta: summary.completionRateDelta,
+-          daily,
+-          byWeekday,
+-          byTimeBucket,
+-          byProject,
+-        };
++      : { tasks, overallRate, completionRateDelta, daily, byWeekday, byTimeBucket, byProject };
+ 
+   return {
+-    period: { from: windows.current.from, to: windows.current.to, days },
++    period: { ...current, days },
+     insufficient,
+     summary,
+     daily,
+@@ -168,10 +106,77 @@ export function analyzeTaskPatterns(input: AnalyzeTaskPatternsInput): TaskInsigh
+     byTimeBucket,
+     byProject,
+     insights: diagnose({ overdueCount, patterns }),
+-    overdue: { count: overdueCount, tasks: input.overdue.slice(0, OVERDUE_LIMIT) },
++    overdue: { count: overdueCount, tasks: overdue.slice(0, OVERDUE_LIMIT) },
++  };
++}
++
++function isWithin({ from, to }: InsightWindows['current']) {
++  return ({ date }: Task): boolean => date >= from && date <= to;
++}
++
++function summarize(tasks: readonly Task[], previousTasks: readonly Task[]): Summary {
++  const counts = countsOf(tasks);
++  return {
++    ...counts,
++    plannedMinutes: minutesOf(tasks),
++    doneMinutes: minutesOf(tasks.filter(({ status }) => status === 'done')),
++    completionRateDelta: rateDelta(counts, countsOf(previousTasks)),
+   };
+ }
+ 
++function rateDelta(current: Counts, previous: Counts): number | null {
++  if (previous.plannedCount < MIN_PREV_SAMPLE || current.completionRate === null || previous.completionRate === null) return null;
++  return pointsBetween(current.completionRate, previous.completionRate);
++}
++
++function countByDay(tasks: readonly Task[], from: string, days: InsightPeriod): DailyRow[] {
++  const tasksByDate = groupBy(tasks, ({ date }) => date);
++  return Array.from({ length: days }, (_, offset) => {
++    const date = addDays(from, offset);
++    const dayTasks = tasksByDate.get(date) ?? [];
++    const { plannedCount, doneCount } = countsOf(dayTasks);
++    return { date, plannedCount, doneCount, plannedMinutes: minutesOf(dayTasks) };
++  });
++}
++
++function countByWeekday(tasks: readonly Task[]): WeekdayRow[] {
++  const tasksByWeekday = groupBy(tasks, ({ date }) => weekdayOf(date));
++  return Array.from({ length: 7 }, (_, weekday) => ({ weekday, ...countsOf(tasksByWeekday.get(weekday) ?? []) }));
++}
++
++function countByTimeBucket(tasks: readonly Task[]): BucketRow[] {
++  const tasksByBucket = groupBy(tasks, ({ startAt }) => timeBucketOf(startAt));
++  return TIME_BUCKETS.map((bucket) => ({ bucket, ...countsOf(tasksByBucket.get(bucket) ?? []) }));
++}
++
++function countByProject(tasks: readonly Task[], projects: readonly Project[]): ProjectRow[] {
++  const projectById = new Map<string | null, Project>(projects.map((project) => [project.id, project]));
++  return (
++    [...groupBy(tasks, ({ projectId }) => projectId)]
++      .map(([projectId, projectTasks]) => {
++        const project = projectById.get(projectId);
++        return { projectId, name: project?.name ?? null, color: project?.color ?? null, ...countsOf(projectTasks) };
++      })
++      // plannedCount desc, 동률이면 프로젝트 없음은 뒤로, 나머지는 이름·id 순 (결정적 순서)
++      .sort(
++        (a, b) =>
++          b.plannedCount - a.plannedCount ||
++          Number(a.projectId === null) - Number(b.projectId === null) ||
++          (a.name ?? '').localeCompare(b.name ?? '') ||
++          (a.projectId ?? '').localeCompare(b.projectId ?? ''),
++      )
++  );
++}
++
++function countsOf(tasks: readonly Task[]): Counts {
++  const counts = tally(tasks);
++  return { plannedCount: counts.planned, doneCount: counts.done, completionRate: rateOf(counts) };
++}
++
++function minutesOf(tasks: readonly Task[]): number {
++  return tasks.reduce((sum, { durationMin }) => sum + durationMin, 0);
++}
++
+ function groupBy<K, T>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+   const groups = new Map<K, T[]>();
+   for (const item of items) {

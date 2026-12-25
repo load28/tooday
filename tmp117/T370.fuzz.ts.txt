@@ -1,0 +1,18 @@
+import * as o from './old/insights.ts'; import * as n from './new/insights.ts';
+let s=7; const r=(k:number)=>{s=(s+0x6D2B79F5)|0;let t=Math.imul(s^(s>>>15),1|s);t=(t+Math.imul(t^(t>>>7),61|t))^t;return Math.floor(((t^(t>>>14))>>>0)/4294967296*k)};
+const kinds=new Map<string,number>(); let bad=0,insuf=0,ties=0;
+for(let i=0;i<60000;i++){
+  const days=r(2)?7:28, today=o.addDays('2026-07-29',r(900)-450), m=r(5)===0?r(12):r(90);
+  const projects=Array.from({length:r(6)},(_,k)=>({id:'p'+k,name:['가','나','가','b','A',''][r(6)],color:'blue',syncSeq:1}));
+  const bias=[r(11),r(11),r(11),r(11)];
+  const tasks=Array.from({length:m},(_,k)=>{const h=r(24);return {id:'t'+k,projectId:r(4)?'p'+r(7):null,title:'x',date:o.addDays(today,-r(days*2+6)+2),startAt:String(h).padStart(2,'0')+':'+['00','59'][r(2)],durationMin:[1,30,89,90,240,1440][r(6)],status:r(10)<bias[Math.floor(h/6)]!?'done':['todo','doing'][r(2)],version:1}});
+  const overdueCount=r(30), overdue=tasks.slice(0,Math.min(overdueCount,25));
+  const input:any={tasks,overdue,overdueCount,projects,today,days};
+  const a=JSON.stringify(o.analyzeTaskPatterns(input)), before=JSON.stringify(input), b=JSON.stringify(n.analyzeTaskPatterns(input));
+  if(a!==b||before!==JSON.stringify(input)) {if(!bad++)console.log(a,'\n',b)}
+  const x=JSON.parse(a); if(x.insufficient)insuf++; for(const k of x.insights)kinds.set(k.kind,(kinds.get(k.kind)??0)+1);
+  if(x.byProject.some((p:any,q:number)=>q&&p.plannedCount===x.byProject[q-1].plannedCount))ties++;
+}
+console.log({bad,insuf,ties},Object.fromEntries(kinds));
+const big:any={tasks:Array.from({length:20000},(_,k)=>({id:'t'+k,projectId:'p'+k%50,date:o.addDays('2026-07-28',-(k%56)),startAt:'10:00',durationMin:30,status:k%3?'done':'todo'})),overdue:[],overdueCount:0,projects:[],today:'2026-07-29',days:28};
+for(const [l,m] of [['old',o],['new',n],['old',o],['new',n]] as const){const t=performance.now();for(let i=0;i<30;i++)m.analyzeTaskPatterns(big);console.log(l,((performance.now()-t)/30).toFixed(2),'ms')}
