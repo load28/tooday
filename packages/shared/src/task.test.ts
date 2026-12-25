@@ -148,6 +148,10 @@ describe('달력에 있는 날짜 (T369)', () => {
     }
   });
 
+  it.each(REQUEST_DATES)('$name: 시각까지 붙은 날짜는 전처럼 거부한다', ({ schema, input }) => {
+    expect(ok(schema, input('2026-02-28T00:00:00.000Z'))).toBe(false);
+  });
+
   it('이미 저장된 없는 날은 답에서 거부하지 않는다', () => {
     const stored = { ...validTask, id: ID, projectId: null, date: '2026-02-30', status: 'todo', version: 1 };
     expect(ok(taskSchema, stored)).toBe(true);
