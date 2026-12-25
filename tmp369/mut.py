@@ -1,29 +1,28 @@
 import subprocess
-F='packages/shared/src/fields.ts';K='packages/shared/src/task.ts';I='packages/shared/src/insights.ts';S='packages/shared/src/sync.ts'
+F='packages/shared/src/fields.ts';T='packages/shared/src/task.test.ts'
 C='!Number.isNaN(date.getTime()) && date.toISOString().startsWith(isoDate)'
 P='date.getDate() === Number(isoDate.slice(8))'
-M=[('바꾸지 않음',F,[]),
-('로컬 자정으로 읽고 로컬 날로 견줌',F,[('new Date(isoDate)','new Date(`${isoDate}T00:00`)'),(C,P)]),
-('UTC로 읽고 로컬 날로 견줌',F,[(C,P)]),
-('로컬 자정으로 읽고 UTC로 다시 적음',F,[('new Date(isoDate)','new Date(`${isoDate}T00:00`)')]),
-('달만 견줌',F,[('startsWith(isoDate)','startsWith(isoDate.slice(0, 7))')]),
-('날만 견줌',F,[(C,'date.getUTCDate() === Number(isoDate.slice(8))')]),
-('2월만 봄',F,[(C,"!isoDate.includes('-02-') || ("+C+")")]),
-('2월을 늘 28일로',F,[(C,"!isoDate.endsWith('-02-29') && "+C)]),
-('30일인 달을 보지 않음',F,[(C,"isoDate.endsWith('-31') || ("+C+")")]),
-('문구를 뺌',F,[(", '달력에 있는 날짜여야 합니다'","")]),
-('기간 응답의 업무까지 좁힘',S,[('  tasks: v.array(taskSchema),','  tasks: v.array(v.object({ ...taskSchema.entries, date: isoDateRequestSchema })),'),("import * as v from 'valibot';","import * as v from 'valibot';\nimport { isoDateRequestSchema } from './fields';")]),
-('밀린 일의 업무까지 좁힘',I,[('tasks: v.array(taskSchema) })','tasks: v.array(v.object({ ...taskSchema.entries, date: isoDateRequestSchema })) })')]),
-('수정 전체를 선택 밖으로',K,[('v.optional(isoDateRequestSchema)','isoDateRequestSchema')]),
-]
-for name,f,prs in M:
-    src=s=open(f).read()
-    for a,b in prs:
-        assert a in s,(name,a); s=s.replace(a,b)
-    open(f,'w').write(s)
+t=open(T).read()
+t+='''
+describe('시간대', () => {
+  const before = process.env.TZ;
+  afterEach(() => {
+    process.env.TZ = before ?? 'UTC';
+  });
+  it.each(['Asia/Seoul', 'America/New_York'])('%s에서도 달력에 있는 날만 받는다', (zone) => {
+    process.env.TZ = zone;
+    expect(new Date(2026, 0, 1).getUTCHours()).not.toBe(0);
+    const accepted = ['2026-02-28', '2026-03-01', '2026-02-30'].filter((date) => ok(createTaskRequestSchema, { ...validTask, date }));
+    expect(accepted).toEqual(['2026-02-28', '2026-03-01']);
+  });
+});
+'''
+t=t.replace("import { describe, expect, it } from 'bun:test'","import { afterEach, describe, expect, it } from 'bun:test'")
+open(T,'w').write(t)
+for name,prs in [('바꾸지 않음',[]),('UTC로 읽고 로컬 날로 견줌',[(C,P)]),('로컬 자정으로 읽고 UTC로 다시 적음',[('new Date(isoDate)','new Date(`${isoDate}T00:00`)')])]:
+    src=s=open(F).read()
+    for a,b in prs: assert a in s; s=s.replace(a,b)
+    open(F,'w').write(s)
     r=subprocess.run('cd packages/shared && NO_COLOR=1 bun test src',shell=True,capture_output=True,text=True)
-    r2=subprocess.run('cd packages/shared && TZ=Asia/Seoul NO_COLOR=1 bun test src',shell=True,capture_output=True,text=True)
-    r3=subprocess.run('cd packages/shared && TZ=America/New_York NO_COLOR=1 bun test src',shell=True,capture_output=True,text=True)
-    open(f,'w').write(src)
-    g=lambda x:'잡음' if x.returncode else '살아남음'
-    print(f"## [mut] {name} | 기본 {g(r)} | 서울 {g(r2)} | 뉴욕 {g(r3)}",flush=True)
+    open(F,'w').write(src)
+    print(f"## [tz] {name} | {'잡음' if r.returncode else '통과'} | "+' // '.join(l.strip()[:90] for l in (r.stdout+r.stderr).splitlines() if '(fail)' in l or 'error:' in l),flush=True)
