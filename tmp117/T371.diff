@@ -1,8 +1,8 @@
 diff --git a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
-index 99d84af..831acef 100644
+index 99d84af..055c3ae 100644
 --- a/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
 +++ b/apps/bff/src/modules/task/adapters/sql/tasks.test.ts
-@@ -52,52 +52,52 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
+@@ -52,52 +52,49 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', ()
    });
  });
  
@@ -46,10 +46,7 @@ index 99d84af..831acef 100644
 -    await run(Object.assign(recording, { userWriteTurns: db.userWriteTurns }));
 -    return selects;
 -  }
-+async function selectsSentBy(
-+  db: RequestDatabase,
-+  run: (db: RequestDatabase) => Promise<unknown>,
-+): Promise<RootOperationNode[]> {
++async function selectsSentBy(db: RequestDatabase, run: (db: RequestDatabase) => Promise<unknown>): Promise<RootOperationNode[]> {
 +  const selects: RootOperationNode[] = [];
 +  const recording = db.withPlugin({
 +    transformQuery: ({ node }) => {
@@ -98,7 +95,7 @@ index 99d84af..831acef 100644
  
    async function withMostlyDeletedTasks(): Promise<RequestDatabase> {
      const db = await testDatabase();
-@@ -127,3 +127,22 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql,
+@@ -127,3 +124,22 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql,
      expect(await indexPlans(db, selects.slice(0, 1))).toEqual([COUNT_INDEX_ONLY]);
    });
  });

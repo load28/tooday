@@ -1,0 +1,97 @@
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index 936fc60..bc8ca30 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -1,6 +1,7 @@
+ import { trpcServer } from '@hono/trpc-server';
+ import { SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import { Hono } from 'hono';
++import { compress } from 'hono/compress';
+ import { cors } from 'hono/cors';
+ import type { AccessTokenService } from '#bff/modules/auth/access-token';
+ import { requireAuth } from '#bff/modules/auth/middleware';
+@@ -22,6 +23,7 @@ import type { SseSlotStore } from '#bff/platform/sse-slots';
+ import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
+ import { createUserTurns } from '#bff/platform/user-turns';
+ import { createSyncEventsHandler, reconnectLater } from '#bff/sync-events';
++import { COMPRESSED_LIST_PATHS } from '#bff/trpc/compressed-lists';
+ import { createContextFactory } from '#bff/trpc/context';
+ import { bffResponseMeta } from '#bff/trpc/response-meta';
+ import { createAppRouter } from '#bff/trpc/router';
+@@ -115,6 +117,8 @@ export function createApp(deps: AppDeps) {
+     await next();
+   });
+ 
++  app.on('GET', COMPRESSED_LIST_PATHS, compress());
++
+   app.use(
+     `${TRPC_ENDPOINT}/*`,
+     trpcServer({
+diff --git a/apps/bff/src/compressed-lists.test.ts b/apps/bff/src/compressed-lists.test.ts
+new file mode 100644
+index 0000000..b2ef75e
+--- /dev/null
++++ b/apps/bff/src/compressed-lists.test.ts
+@@ -0,0 +1,48 @@
++import { expect, it } from 'bun:test';
++import { setup, signup, trpcPath } from '#bff/app.fixture';
++import { authHeader, createTask, TASK_INPUT } from '#bff/task.fixture';
++
++const RANGE = { from: '2026-07-02', to: '2026-07-08' };
++
++async function signedInApp() {
++  const { app } = setup();
++  const { token } = await signup(app);
++  await createTask(app, token, TASK_INPUT);
++  return (path: string, acceptEncoding: string) =>
++    app.request(path, { headers: { ...authHeader(token), Origin: 'http://localhost:3000', 'Accept-Encoding': acceptEncoding } });
++}
++
++const pathOf = (procedure: string, input: unknown) =>
++  `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
++
++const LISTS: [string, unknown][] = [
++  ['task.snapshot', { kind: 'range', ...RANGE }],
++  ['task.range', RANGE],
++  ['task.changes', { cursor: 0 }],
++  ['task.projects', undefined],
++];
++
++it.each(LISTS)('%s: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async (procedure, input) => {
++  const read = await signedInApp();
++  const plain = await read(pathOf(procedure, input), 'identity');
++  const compressed = await read(pathOf(procedure, input), 'gzip, deflate, br');
++
++  expect(plain.headers.get('content-encoding')).toBeNull();
++  expect(compressed.headers.get('content-encoding')).toBe('gzip');
++  for (const { status, headers } of [plain, compressed]) {
++    expect(status).toBe(200);
++    expect(headers.get('vary')).toContain('Accept-Encoding');
++    expect(headers.get('cache-control')).toBe('private, no-store');
++  }
++  expect(new TextDecoder().decode(Bun.gunzipSync(await compressed.arrayBuffer()))).toBe(await plain.text());
++});
++
++it.each([
++  ['로그인한 사람', pathOf('auth.getCurrentUser', undefined)],
++  ['받은 날짜를 되돌려 적는 인사이트', pathOf('task.insights', { today: '2026-07-05', days: 7 })],
++  ['로그인한 사람과 목록을 한 번에 묻는 요청', `${trpcPath('auth.getCurrentUser,task.projects')}?batch=1&input=%7B%7D`],
++])('%s의 답은 압축하지 않는다 (T372)', async (_name, path) => {
++  const answer = await (await signedInApp())(path, 'gzip');
++  expect(answer.status).toBe(200);
++  expect(answer.headers.get('content-encoding')).toBeNull();
++});
+diff --git a/apps/bff/src/trpc/compressed-lists.ts b/apps/bff/src/trpc/compressed-lists.ts
+new file mode 100644
+index 0000000..6266fab
+--- /dev/null
++++ b/apps/bff/src/trpc/compressed-lists.ts
+@@ -0,0 +1,8 @@
++import { TRPC_ENDPOINT } from '@tooday/shared';
++import type { AppRouter } from '#bff/trpc/router';
++
++type TaskProcedure = Extract<keyof AppRouter['_def']['record']['task'], string>;
++
++const GROWING_LISTS = ['snapshot', 'range', 'changes', 'project', 'projects'] as const satisfies readonly TaskProcedure[];
++
++export const COMPRESSED_LIST_PATHS = GROWING_LISTS.map((name) => `${TRPC_ENDPOINT}/task.${name}`);
