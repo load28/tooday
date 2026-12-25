@@ -16,8 +16,7 @@ async function signedInApp() {
   return { read, projectId };
 }
 
-const pathOf = (procedure: string, input: unknown) =>
-  `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
+const pathOf = (procedure: string, input: unknown) => `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
 
 const LISTS: { procedure: string; input(projectId: string): unknown }[] = [
   { procedure: 'task.snapshot', input: () => ({ kind: 'range', ...RANGE }) },
@@ -65,7 +64,7 @@ it.each([
   { procedure: 'task.snapshot', input: { kind: 'project', projectId: ID }, sent: ID },
   { procedure: 'task.range', input: { from: DAY, to: DAY }, sent: DAY },
   { procedure: 'task.changes', input: { cursor: CURSOR }, sent: String(CURSOR) },
-])('압축하는 $procedure의 답은 받은 $sent을 되돌려 적지 않는다 (T372)', async ({ procedure, input, sent }) => {
+])('압축하는 답은 받은 값을 되돌려 적지 않는다: $procedure $sent (T372)', async ({ procedure, input, sent }) => {
   const { read } = await signedInApp();
   const answer = await read(pathOf(procedure, input), 'identity');
   expect(answer.status).toBe(200);
