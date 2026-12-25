@@ -1,6 +1,6 @@
 import { startChrome, waitFor } from '../scripts/chrome.ts';
 const web = 'http://app.tooday.test:3000', api = 'http://api.tooday.test:3002';
-const browser = process.argv[2]!, labels = process.argv.slice(3), N = 3;
+const browser = process.argv[2]!, labels = process.argv.slice(3), N = 5;
 const ok = (u: string) => waitFor(async () => { if (!(await fetch(u)).ok) throw new Error(u); });
 const ports = new Map(labels.map((l, i) => [l, 3101 + i]));
 for (const [l, port] of ports) Bun.spawn(['node', `/tmp/out-${l}/server/index.mjs`], { env: { PATH: process.env.PATH!, PORT: String(port), NODE_ENV: 'production', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'inherit' });
@@ -54,12 +54,23 @@ for (const l of labels) {
     ['entry 404 first', (p, d) => (p === main && d === 1 ? '404' : 'no')],
     ['all files 404 first', (p, d) => (p.startsWith('/assets/') && d === 1 ? '404' : 'no')],
     ['entry 503 first', (p, d) => (p === main && d === 1 ? '503' : 'no')],
+    ['chunk 404 first', (p, d) => (p.includes('/assets/form-') && d === 1 ? '404' : 'no')],
+    ['css 404 first', (p, d) => (p.endsWith('.css') && d === 1 ? '404' : 'no')],
     ['entry 404 always', (p) => (p === main ? '404' : 'no')],
   ];
   for (const [name, f] of cases) {
     const got: string[] = [];
     for (let i = 0; i < N; i++) { await fresh(f); const took = await until(TAKES, 2500); if (name.endsWith('always')) await Bun.sleep(500); got.push(`${took ? 'input' : 'stuck'}/${docs.length}`); }
     console.log(`## ${browser} ${l} | ${name}: ${got.join(' ')}`);
+  }
+  for (const [name, src, nonce, early] of [['late no-nonce', 'https://nowhere.invalid/x.js', "''", false], ['late page-nonce', '/assets/none.js', "document.querySelector('script').nonce", false], ['no-nonce before load', '/assets/none.js', "''", true]] as const) {
+    const got: string[] = [];
+    for (let i = 0; i < N; i++) {
+      await fresh((p) => (early && p === main ? 'slow' : 'no')); await until(early ? `!!document.querySelector('input[name="email"]')` : TAKES + `&&document.readyState==='complete'`, 4000);
+      await page.run(`(()=>{document.querySelector('input[name="email"]').value='typed';window.heard=[document.readyState];const s=document.createElement('script');s.src='${src}';s.nonce=${nonce};s.onerror=()=>heard.push('error');document.head.append(s);return 1})()`);
+      await Bun.sleep(early ? 2500 : 1000); got.push(`${await page.run(`(window.heard||[]).join()`)}/${docs.length}`);
+    }
+    console.log(`## ${browser} ${l} | ${name} script fails: ${got.join(' ')}`);
   }
   const link = `document.querySelector('a[href*="signup"]').click()`;
   const leaving: [string, string, typeof fail][] = [
@@ -70,7 +81,7 @@ for (const l of labels) {
   ];
   for (const [name, act, f] of leaving) {
     const got: string[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < N; i++) {
       await fresh(f); await until(`!!document.querySelector('a[href*="signup"]')`, 3000);
       await page.run(`(()=>{${act};return 1})()`).catch((e) => got.push(e.message)); await Bun.sleep(3000);
       got.push(docs.join('>'));

@@ -6,7 +6,7 @@ case $1 in
 check) biome check apps scripts packages 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | tail -5; (cd apps/web; vitest run 2>&1 | grep -E 'Tests|Test Files|FAIL|Error:' | sort -u | head -30); python3 tmp368/mut.py unit ;;
 screens) bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -aE '^\(fail|pass$|fail$|error|T368' ;;
 chrome) shift; python3 tmp368/mut.py chrome "$@" ;;
-measure) build new; for v in load unload both; do cp tmp368/v-$v.ts $F; build $v; done; git checkout -q $F
- timeout 700 bun tmp368/entry.ts $2 new load unload both ;;
+measure) build new; sed -i 's/ + RELOAD_ON_MISSING_ENTRY_SCRIPT//' apps/web/src/routes/__root.tsx; build main
+ timeout 700 bun tmp368/entry.ts $2 main new ;;
 esac
 exit 0

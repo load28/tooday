@@ -3,15 +3,17 @@ F='apps/web/src/app/reload-on-missing-entry.ts'; R='apps/web/src/routes/__root.t
 O=" && target.nonce === nonce"
 M=[('unchanged',F,'reload();','reload();'),
 ('bubble',F,'    true,\n',''),
-('always',F,'      if (sessionStorage.getItem(reloadedKey)) return;\n',''),
-('unsaved',F,"      sessionStorage.setItem(reloadedKey, '1');\n",''),
-('one-key',F,"'tooday:reloaded:' + target.src","'tooday:reloaded:'"),
+('always',F,'    if (sessionStorage.getItem(reloadedKey)) return;\n',''),
+('unsaved',F,"    sessionStorage.setItem(reloadedKey, '1');\n",''),
+('one-key',F,"'tooday:reloaded:' + file","'tooday:reloaded:'"),
 ('any-element',F,'instanceof HTMLScriptElement','instanceof HTMLElement'),
-('nonce-only',F,'target instanceof HTMLScriptElement'+' && ',''),
+('nonce-only',F,'target instanceof HTMLScriptElement && ',''),
 ('any-nonce',F,O,''),
 ('without-nonce',F,'target.nonce === nonce','target.nonce !== nonce'),
-('everything',F,"      if (!sentWithDocument) return;\n",''),
-('never',F,'      location.reload();\n',''),
+('everything',F,'if (sentWithDocument) ',''),
+('at-once',F,"addEventListener('load', () => reloadOnce(target.src))",'reloadOnce(target.src)'),
+('saved-at-error',F,"if (sentWithDocument) addEventListener('load', () => reloadOnce(target.src));","if (!sentWithDocument || sessionStorage.getItem('tooday:reloaded:' + target.src)) return; sessionStorage.setItem('tooday:reloaded:' + target.src, '1'); addEventListener('load', () => location.reload());"),
+('never',F,'    location.reload();\n',''),
 ('not-in-document',R,'RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT','RESTORED_DOCUMENT_SCRIPT'),
 ]
 kind=sys.argv[1]; names=sys.argv[2:]
