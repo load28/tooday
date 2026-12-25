@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { RedisClient } from 'bun';
+import { RELOAD_ON_MISSING_ENTRY_SCRIPT } from '../apps/web/src/app/reload-on-missing-entry.ts';
 import { RESTORED_DOCUMENT_SCRIPT } from '../apps/web/src/app/restored-document.ts';
 import { type Page, type ScreenRecord, startChrome, waitFor } from './chrome.ts';
 
@@ -8,6 +9,7 @@ const repo = join(import.meta.dir, '..');
 const ACCESS_COOKIE = 'tooday_access';
 const REFRESH_COOKIE = 'tooday_refresh';
 const SOONER_THAN_BFCACHE_CLOSES_REQUESTS_MS = 2_000;
+const LONGER_THAN_A_REOPEN_MS = 1_000;
 
 interface Server {
   command: string[];
@@ -193,12 +195,30 @@ describe.each([
     await waitFor(async () => expect(await page.evaluate(received)).toBe(true));
   }, 30_000);
 
-  test('되살아난 문서를 다시 읽는 스크립트는 화면보다 먼저 온다', async () => {
+  test('문서를 다시 읽는 두 스크립트는 화면보다 먼저 온다', async () => {
     await openAndRead('/login', '가입하기');
     const html = String(await page.evaluate("fetch('/login').then((answer) => answer.text())"));
     const beforeScreen = html.slice(0, html.indexOf('<body'));
     expect(beforeScreen).toContain(RESTORED_DOCUMENT_SCRIPT);
+    expect(beforeScreen).toContain(RELOAD_ON_MISSING_ENTRY_SCRIPT);
   });
+
+  test('진입 스크립트를 받지 못하면 문서를 한 번만 새로 열고, 받을 수 있게 된 뒤 새로 열면 입력을 받는다 (T368)', async () => {
+    await openAndRead('/login', '가입하기');
+    const entry = String(await page.evaluate(`document.querySelector('script[type="module"][src]').getAttribute('src')`));
+    await page.whileBlocked([entry], async () => {
+      await page.evaluate("{ setTimeout(() => location.assign('/signup')); }");
+      const reopened = `location.pathname === '/signup' && document.readyState === 'complete'
+        && performance.getEntriesByType('navigation')[0].type === 'reload'`;
+      await waitFor(async () => expect(await page.evaluate(reopened)).toBe(true));
+      const reopenedAt = await page.evaluate('performance.timeOrigin');
+      await Bun.sleep(LONGER_THAN_A_REOPEN_MS);
+      expect(await page.evaluate('performance.timeOrigin')).toBe(reopenedAt);
+    });
+    await page.open(`${web}/signup`);
+    await page.type('email', 'hana@tooday.app');
+    expect(await page.read()).toMatchObject({ path: '/signup', errors: [] });
+  }, 30_000);
 
   test('브라우저가 되살린 문서는 가려진 채 새 문서로 바뀐다', async () => {
     await openAndRead('/login', '가입하기');
