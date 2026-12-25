@@ -14,7 +14,7 @@ Bun.serve({ port: 3000, hostname: '0.0.0.0', idleTimeout: 60, async fetch(req) {
   if (f === 'hang') { await Bun.sleep(4000); return new Response('', { status: 504 }); }
   if (f !== 'no') return new Response('no', { status: Number(f) });
   const res = await fetch(`http://localhost:${ports.get(label)}${u.pathname}${u.search}`, { headers: req.headers, redirect: 'manual' });
-  const headers = new Headers(res.headers); headers.delete('content-encoding'); headers.delete('content-length');
+  const headers = new Headers(res.headers); headers.delete('content-encoding'); headers.delete('content-length'); headers.set('cache-control', 'no-store');
   return new Response(res.body, { status: res.status, headers });
 } });
 async function chromePage() {
