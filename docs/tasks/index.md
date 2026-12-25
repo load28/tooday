@@ -385,3 +385,4 @@
 | T362 | [업무와 프로젝트의 저장소가 개수 상한을 이름으로 받는다](T362-stores-take-quotas-by-name.md) | 중간 | ✅ 완료 |
 | T363 | [시작 시각이 비어 있는 동안 일정을 적용할 수 없게 한다](T363-block-empty-start-time.md) | 중간 | ✅ 완료 |
 | T364 | [createTrpc가 알릴 곳을 만들 때 받는다](T364-tell-create-trpc-whom-to-notify.md) | 중간 | ✅ 완료 |
+| T366 | [업무 저장소를 틀리게 고치면 테스트가 실패하게 한다](T366-cover-task-store-contract-gaps.md) | 중간 | ✅ 완료 |
