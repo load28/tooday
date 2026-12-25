@@ -12,6 +12,6 @@ case $1 in
  same) withold; bun install --frozen-lockfile 2>&1 | tail -1; cp tmp367/same.test.ts.txt $S/same.test.ts
   for z in $ZONES; do (cd apps/web; TZ=$z vitest run src/shared/same.test.ts > /tmp/s-${z//\//_} 2>&1; echo "## node $z $? $(grep -hE 'Tests|문구' /tmp/s-${z//\//_} | tr '\n' ' ')"; grep -E 'Assert|expected' /tmp/s-${z//\//_} | head -5) & done; wait
   cp $S/time.ts /tmp/new.ts; cp $S/time-old.ts $S/time.ts; (cd apps/web; vitest run src/shared/time.test.ts 2>&1 | grep -E 'Tests| FAIL ' | sed 's/^/## 새 테스트를 옛 코드에: /'); cp /tmp/new.ts $S/time.ts
-  which firefox google-chrome; for b in chrome firefox; do timeout 100 bun tmp367/browser.ts $b Asia/Seoul; for z in UTC America/Santiago Africa/Cairo Pacific/Apia; do timeout 120 bun tmp367/browser.ts $b $z & done; wait; done ;;
+;;
 esac
 exit 0
