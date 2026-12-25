@@ -66,7 +66,7 @@ index 0000000..cb04996
 +);
 +`;
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index a5d0aca..c08eda4 100644
+index a5d0aca..35e8706 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -6,6 +6,7 @@ import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynam
@@ -77,14 +77,13 @@ index a5d0aca..c08eda4 100644
  import { RESTORED_DOCUMENT_SCRIPT } from '@/app/restored-document';
  import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
  import { StylexStyleSheet } from '@/app/stylex-stylesheet';
-@@ -88,7 +89,10 @@ function RootDocument({ children }: { children: ReactNode }) {
+@@ -88,7 +89,9 @@ function RootDocument({ children }: { children: ReactNode }) {
            nonce={getCspNonce()}
            suppressHydrationWarning
            // biome-ignore lint/security/noDangerouslySetInnerHtml: 우리 코드의 상수와, 서버가 만들어 `<`를 이스케이프한 JSON만 넣는다.
 -          dangerouslySetInnerHTML={{ __html: RESTORED_DOCUMENT_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }) }}
 +          dangerouslySetInnerHTML={{
-+            __html:
-+              RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }),
++            __html: RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }),
 +          }}
          />
          <StylexStyleSheet />

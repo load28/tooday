@@ -43,7 +43,7 @@ index 4c6fa75..ac8bf40 100644
    it('long은 요일 전체명 — 기존 Intl 출력과 동일', () => {
      expect(formatDateLabel('ko', SATURDAY, 'long')).toBe('5월 2일 토요일');
 diff --git a/apps/web/src/shared/time.ts b/apps/web/src/shared/time.ts
-index 6d2452d..d6f625a 100644
+index 6d2452d..2eaece6 100644
 --- a/apps/web/src/shared/time.ts
 +++ b/apps/web/src/shared/time.ts
 @@ -1,61 +1,41 @@
@@ -71,14 +71,14 @@ index 6d2452d..d6f625a 100644
 -  // short의 괄호는 Intl ko가 날짜 문맥의 약칭 요일을 '(일)'로 내던 표기와 파리티를 맞춘 것.
 -  ko: { locale: ko, dateLabel: { long: 'M월 d일 EEEE', short: 'M월 d일 (EEE)' }, weekday: 'EEE' },
 -};
-+function padded(value: number, length = 2): string {
-+  return String(value).padStart(length, '0');
++function twoDigits(value: number): string {
++  return String(value).padStart(2, '0');
 +}
  
  /** 로컬 기준 'YYYY-MM-DD' — 서버 계약(taskSchema.date)과 같은 표현. 문자열 비교가 곧 날짜 비교다. */
  export function toIsoDate(date: Date): string {
 -  return dfFormat(date, ISO_DATE);
-+  return `${padded(date.getFullYear(), 4)}-${padded(date.getMonth() + 1)}-${padded(date.getDate())}`;
++  return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
  }
  
  /** 서버 계약('YYYY-MM-DD')을 로컬 자정 Date로 파싱 — toIsoDate의 역. (date-only ISO → 로컬 00:00) */
@@ -114,7 +114,7 @@ index 6d2452d..d6f625a 100644
 -  // 24:00은 유효한 Date 시각으로 표현 불가(자정으로 롤오버)하니 하루 끝 경계만 별도 표기한다.
 -  if (clamped === DAY_MIN) return '24:00';
 -  return dfFormat(addMinutes(CLOCK_EPOCH, clamped), CLOCK);
-+  return `${padded(Math.floor(clamped / 60))}:${padded(clamped % 60)}`;
++  return `${twoDigits(Math.floor(clamped / 60))}:${twoDigits(clamped % 60)}`;
  }
  
  /** 시작 시각 + 기간(분) → 종료 시각 'HH:mm' — 클램프·경계는 minToTime에 위임 */
