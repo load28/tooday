@@ -8,5 +8,7 @@ screens) bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -aE '^\(fail|p
 chrome) shift; python3 tmp368/mut.py chrome "$@" ;;
 measure) build new; sed -i 's/ + RELOAD_ON_MISSING_ENTRY_SCRIPT//' apps/web/src/routes/__root.tsx; build main
  timeout 700 bun tmp368/entry.ts $2 main new ;;
+slow) build load; sed -i "s/addEventListener('load', () => reloadOnce(target.src))/reloadOnce(target.src)/" $F; git diff --stat; build once
+ sed -i 's/^    evaluate,$/    evaluate, send,/' scripts/chrome.ts; git diff --stat scripts; timeout 700 bun tmp368/slow.ts once load ;;
 esac
 exit 0
