@@ -91,6 +91,24 @@ describe.each(IMPLEMENTATIONS)('만들기 — $name', ({ setup }) => {
       );
     });
 
+    it('쿼터가 찬 사용자가 지운 업무나 프로젝트의 ID로 만들면 QUOTA_EXCEEDED가 아니라 NOT_FOUND다 (T366)', async () => {
+      const { tasks, projects, markDeleted } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+      const project = { userId: USER_A, name: '계획', color: 'blue' } as const;
+      await tasks.create({ ...TASK_INPUT, id: CLIENT_ID });
+      await tasks.remove({ userId: USER_A, id: CLIENT_ID });
+      await tasks.create(TASK_INPUT);
+      await projects.create({ ...project, id: CLIENT_ID });
+      await markDeleted('projects', CLIENT_ID);
+      await projects.create(project);
+
+      await expect(tasks.create({ ...TASK_INPUT, id: CLIENT_ID })).rejects.toMatchObject(
+        new DomainError(DOMAIN_ERROR_CODES.TASK_NOT_FOUND),
+      );
+      await expect(projects.create({ ...project, id: CLIENT_ID })).rejects.toMatchObject(
+        new DomainError(DOMAIN_ERROR_CODES.PROJECT_NOT_FOUND),
+      );
+    });
+
     it('프로젝트도 같은 ID 재시도는 기존 행을 돌려준다', async () => {
       const { projects } = await setup();
       const first = await projects.create({ userId: USER_A, id: CLIENT_ID, name: '계획', color: 'blue' });
@@ -139,6 +157,13 @@ describe.each(IMPLEMENTATIONS)('만들기 — $name', ({ setup }) => {
       expect((await tasks.create(TASK_INPUT)).title).toBe(TASK_INPUT.title);
       // 다른 사용자는 별도 카운트
       expect((await tasks.create({ ...TASK_INPUT, userId: USER_B })).title).toBe(TASK_INPUT.title);
+    });
+
+    it('끝낸 업무도 쿼터에 든다 (T366)', async () => {
+      const { tasks } = await setup({ tasksPerUser: 1, projectsPerUser: 1 });
+      const task = await tasks.create(TASK_INPUT);
+      await tasks.update({ userId: USER_A, id: task.id, patch: { status: 'done' } });
+      await expect(tasks.create(TASK_INPUT)).rejects.toMatchObject(new DomainError(DOMAIN_ERROR_CODES.QUOTA_EXCEEDED));
     });
 
     it('프로젝트가 쿼터만큼 있으면 생성은 QUOTA_EXCEEDED', async () => {
