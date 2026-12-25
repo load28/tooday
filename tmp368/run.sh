@@ -1,0 +1,12 @@
+set -uo pipefail
+export PATH=$PWD/node_modules/.bin:$PWD/apps/web/node_modules/.bin:$PATH NO_COLOR=1
+F=apps/web/src/app/reload-on-missing-entry.ts
+build() { (cd apps/web; rm -rf .output; NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); rm -rf /tmp/out-$1; cp -r apps/web/.output /tmp/out-$1; }
+case $1 in
+check) biome check . 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | tail -5; (cd apps/web; vitest run 2>&1 | grep -E 'Tests|Test Files|FAIL|Error:' | sort -u | head -30); python3 tmp368/mut.py unit ;;
+screens) bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -aE '^\((pass|fail)|pass$|fail$|error' ;;
+chrome) shift; python3 tmp368/mut.py chrome "$@" ;;
+measure) build new; sed -i "s# && target.src.startsWith(location.origin + '/')##" $F; git diff --stat; build draft; git checkout -q $F; sed -i 's/ + RELOAD_ON_MISSING_ENTRY_SCRIPT//' apps/web/src/routes/__root.tsx; build main
+ timeout 700 bun tmp368/entry.ts $2 main draft new ;;
+esac
+exit 0
