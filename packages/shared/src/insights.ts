@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import { isoDateSchema } from './fields';
+import { isoDateRequestSchema, isoDateSchema } from './fields';
 import { projectColorSchema } from './project';
 import { taskSchema } from './task';
 
@@ -11,7 +11,7 @@ const int0 = v.pipe(v.number(), v.integer(), v.minValue(0));
 export const INSIGHT_PERIODS = [7, 28] as const;
 
 export const taskInsightsRequestSchema = v.object({
-  today: isoDateSchema, // 클라이언트 로컬 오늘
+  today: isoDateRequestSchema, // 클라이언트 로컬 오늘
   days: v.picklist(INSIGHT_PERIODS),
 });
 
