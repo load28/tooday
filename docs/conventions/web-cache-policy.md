@@ -144,6 +144,7 @@ TanStack DB와 그것을 쓰는 캐시는 로그인한 화면만 쓴다. 그래�
 
 | 언제 | 어떻게 | 받지 못하면 |
 | --- | --- | --- |
+| 어느 화면이든 문서를 열 때의 진입 스크립트(T368) | 문서의 `<script>`로 브라우저가 받는다 | 문서를 다 받은 뒤(`load`) 한 번 새로 연다(`app/reload-on-missing-entry.ts`). 새로 연 뒤에도 같은 파일을 못 받으면 서버가 그린 화면이 멈춘 채 남는다 |
 | 로그인·가입 화면이 그려진 뒤(`_public`) | `prefetchSignedInCode` | 버린다. 쓰던 글이 있으므로 문서를 새로 열지 않는다 |
 | `/`에서 사용자를 확인하는 동안 | `prefetchSignedInCode` | 버린다 |
 | 앱 화면을 열 때(`_app`의 `beforeLoad`) | `loadSignedInCode`를 기다린다 | 문서를 한 번 새로 연다(`app/import-or-reload.ts`). 새로 연 뒤에도 같은 파일을 못 받으면 오류를 던져 오류 화면이 뜬다 |
