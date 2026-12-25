@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { storableTextSchema } from '@tooday/shared';
+import { createTaskRequestSchema, storableTextSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
@@ -27,18 +27,21 @@ const schemaNode = v.variant('type', [
   v.object({ type: v.picklist(['number', 'picklist', 'literal']) }),
 ]);
 
-function textFieldsWithoutContract(path: string, schema: unknown): string[] {
+const textSchema = v.custom<v.GenericSchema>((value) => v.is(v.object({ kind: v.literal('schema') }), value));
+type TextField = { path: string; schema: v.GenericSchema };
+
+function textFields(path: string, schema: unknown): TextField[] {
   const node = v.parse(schemaNode, schema);
   switch (node.type) {
     case 'object':
-      return Object.entries(node.entries).flatMap(([key, entry]) => textFieldsWithoutContract(`${path}.${key}`, entry));
+      return Object.entries(node.entries).flatMap(([key, entry]) => textFields(`${path}.${key}`, entry));
     case 'optional':
     case 'nullable':
-      return textFieldsWithoutContract(path, node.wrapped);
+      return textFields(path, node.wrapped);
     case 'variant':
-      return node.options.flatMap((option) => textFieldsWithoutContract(path, option));
+      return node.options.flatMap((option) => textFields(path, option));
     case 'string':
-      return isNulFree(schema) ? [] : [path];
+      return [{ path, schema: v.parse(textSchema, schema) }];
     case 'number':
     case 'picklist':
     case 'literal':
@@ -46,18 +49,24 @@ function textFieldsWithoutContract(path: string, schema: unknown): string[] {
   }
 }
 
+function routerTextFields(): TextField[] {
+  const procedures = createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<
+    string,
+    { _def: { inputs: unknown[] } }
+  >;
+  return Object.entries(procedures).flatMap(([path, { _def }]) => _def.inputs.flatMap((input) => textFields(path, input)));
+}
+
+const withoutContract = (fields: TextField[]): string[] =>
+  fields.filter(({ schema }) => !isNulFree(schema)).map(({ path }) => path);
+
+const isDateField = ({ schema }: TextField): boolean => v.is(schema, '2026-02-28') && !v.is(schema, '2026-99-99');
+const datesOffCalendar = (fields: TextField[]): string[] =>
+  fields.filter((field) => isDateField(field) && v.is(field.schema, '2026-02-30')).map(({ path }) => path);
+
 describe('라우터 전체의 글자 칸 (T247)', () => {
   it('해시로만 쓰는 칸을 뺀 모든 글자 칸은 storableTextSchema로 시작하거나 id·날짜·시각의 형식을 확인한다', () => {
-    const procedures = createAppRouter({} as AppRouterDeps)._def.procedures as unknown as Record<
-      string,
-      { _def: { inputs: unknown[] } }
-    >;
-
-    expect(
-      Object.entries(procedures).flatMap(([path, { _def }]) =>
-        _def.inputs.flatMap((input) => textFieldsWithoutContract(path, input)),
-      ),
-    ).toEqual([
+    expect(withoutContract(routerTextFields())).toEqual([
       'auth.signup.password',
       'auth.login.password',
       'auth.refresh.refreshToken',
@@ -85,7 +94,7 @@ describe('라우터 전체의 글자 칸 (T247)', () => {
       }),
     );
 
-    expect(textFieldsWithoutContract('input', input)).toEqual([
+    expect(withoutContract(textFields('input', input))).toEqual([
       'input.plain',
       'input.short',
       'input.long',
@@ -96,8 +105,24 @@ describe('라우터 전체의 글자 칸 (T247)', () => {
     ]);
   });
 
+  it('날짜를 받는 칸은 모두 달력에 없는 날을 거부한다 (T369)', () => {
+    expect(datesOffCalendar(routerTextFields())).toEqual([]);
+  });
+
+  it('날짜의 모양만 보는 칸을 찾는다', () => {
+    const shapeOnly = v.pipe(v.string(), v.isoDate());
+    const input = v.object({
+      due: shapeOnly,
+      patch: v.object({ date: v.optional(shapeOnly) }),
+      onCalendar: createTaskRequestSchema.entries.date,
+      title: storableTextSchema,
+    });
+
+    expect(datesOffCalendar(textFields('input', input))).toEqual(['input.due', 'input.patch.date']);
+  });
+
   it('모르는 스키마 종류는 건너뛰지 않고 던진다', () => {
-    expect(() => textFieldsWithoutContract('input', v.object({ tags: v.array(v.string()) }))).toThrow('"array"');
+    expect(() => textFields('input', v.object({ tags: v.array(v.string()) }))).toThrow('"array"');
   });
 
   it.each(NUL_FREE_FORMATS)('계약 대신 인정하는 형식은 U+0000을 거부한다: $value', ({ schema, value }) => {

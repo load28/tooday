@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import {
   createProjectRequestSchema,
@@ -14,7 +14,9 @@ import {
   TASK_RANGE_MAX_DAYS,
   TASK_TITLE_MAX_LENGTH,
   taskIdRequestSchema,
+  taskInsightsRequestSchema,
   taskRangeRequestSchema,
+  taskSchema,
   taskScopeSchema,
   updateTaskRequestSchema,
 } from './index';
@@ -119,6 +121,55 @@ describe('durationMin 상한', () => {
   it('하한(1)은 그대로다', () => {
     expect(ok(createTaskRequestSchema, { ...validTask, durationMin: 1 })).toBe(true);
     expect(ok(createTaskRequestSchema, { ...validTask, durationMin: 0 })).toBe(false);
+  });
+});
+
+describe('달력에 있는 날짜 (T369)', () => {
+  const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+  const firstOfMonth = (date: string) => `${date.slice(0, 8)}01`;
+  const REQUEST_DATES: { name: string; schema: v.GenericSchema; input: (date: string) => object }[] = [
+    { name: '태스크 생성의 date', schema: createTaskRequestSchema, input: (date) => ({ ...validTask, date }) },
+    { name: '태스크 수정의 date', schema: updateTaskRequestSchema, input: (date) => ({ id: ID, patch: { date } }) },
+    { name: '기간 조회의 from', schema: taskRangeRequestSchema, input: (from) => ({ from, to: dayAfter(from) }) },
+    { name: '기간 조회의 to', schema: taskRangeRequestSchema, input: (to) => ({ from: firstOfMonth(to), to }) },
+    { name: '컬렉션 scope의 from', schema: taskScopeSchema, input: (from) => ({ kind: 'range', from, to: dayAfter(from) }) },
+    { name: '컬렉션 scope의 to', schema: taskScopeSchema, input: (to) => ({ kind: 'range', from: firstOfMonth(to), to }) },
+    { name: '인사이트의 today', schema: taskInsightsRequestSchema, input: (today) => ({ today, days: 7 }) },
+  ];
+  const messagesOf = (schema: v.GenericSchema, input: object) =>
+    v.safeParse(schema, input).issues?.map((issue) => issue.message) ?? [];
+
+  it.each(REQUEST_DATES)('$name: 달력에 있는 날은 받고 없는 날은 그 까닭으로 거부한다', ({ schema, input }) => {
+    for (const date of ['2026-02-28', '2028-02-29', '2000-02-29', '2026-04-30', '2026-12-31']) {
+      expect({ date, messages: messagesOf(schema, input(date)) }).toEqual({ date, messages: [] });
+    }
+    for (const date of ['2026-02-29', '2026-02-30', '2026-02-31', '2100-02-29', '2026-04-31']) {
+      expect({ date, messages: messagesOf(schema, input(date)) }).toEqual({ date, messages: ['달력에 있는 날짜여야 합니다'] });
+    }
+  });
+
+  it.each(REQUEST_DATES)('$name: 시각까지 붙은 날짜는 전처럼 거부한다', ({ schema, input }) => {
+    expect(ok(schema, input('2026-02-28T00:00:00.000Z'))).toBe(false);
+  });
+
+  describe('시간대', () => {
+    const { TZ = 'UTC' } = process.env;
+    afterEach(() => {
+      process.env.TZ = TZ;
+    });
+
+    it.each(['Asia/Seoul', 'America/New_York'])('%s에서도 같은 날을 받고 거부한다', (zone) => {
+      process.env.TZ = zone;
+      const accepted = ['2026-01-01', '2026-02-28', '2026-02-30'].filter((date) =>
+        ok(createTaskRequestSchema, { ...validTask, date }),
+      );
+      expect(accepted).toEqual(['2026-01-01', '2026-02-28']);
+    });
+  });
+
+  it('이미 저장된 없는 날은 답에서 거부하지 않는다', () => {
+    const stored = { ...validTask, id: ID, projectId: null, date: '2026-02-30', status: 'todo', version: 1 };
+    expect(ok(taskSchema, stored)).toBe(true);
   });
 });
 
