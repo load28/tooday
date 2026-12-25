@@ -140,9 +140,9 @@ describe.each(IMPLEMENTATIONS)('업무 저장소 — $name', ({ setup }) => {
     });
 
     it('지운 표시가 있는 자기 프로젝트는 저장소가 거절하지 않는다', async () => {
-      const { tasks, projects, markProjectDeleted } = await setup();
+      const { tasks, projects, markDeleted } = await setup();
       const { project } = await projects.create({ userId: USER_A, name: '지운 것', color: 'blue' });
-      await markProjectDeleted(project.id);
+      await markDeleted('projects', project.id);
       expect(await projects.findById({ userId: USER_A, id: project.id })).toBeNull();
 
       expect(await tasks.create({ ...TASK_INPUT, projectId: project.id })).toMatchObject({ projectId: project.id });

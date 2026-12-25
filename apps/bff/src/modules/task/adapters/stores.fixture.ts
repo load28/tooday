@@ -32,7 +32,7 @@ export interface Stores {
   pruner: TombstonePruner;
   /** SQL 구현은 tasks.user_id FK 때문에 실제 유저 행이 필요하다 */
   seedUser: (id: string) => Promise<void>;
-  markProjectDeleted: (id: string) => Promise<void>;
+  markDeleted: (table: 'tasks' | 'projects', id: string, deletedAt?: Date) => Promise<void>;
 }
 
 interface Backend {
@@ -56,8 +56,8 @@ function sqlBackend(name: string, open: () => ReturnType<typeof testDatabase>): 
             .values({ id, email: `${id}@tooday.app`, name: id, password_hash: 'x' })
             .execute();
         },
-        markProjectDeleted: async (id) => {
-          await db.updateTable('projects').set({ deleted_at: new Date() }).where('id', '=', id).execute();
+        markDeleted: async (table, id, deletedAt = new Date()) => {
+          await db.updateTable(table).set({ deleted_at: deletedAt }).where('id', '=', id).execute();
         },
       };
     },
@@ -75,9 +75,9 @@ const BACKENDS: Backend[] = [
         taskSync: new InMemoryTaskSyncReader(db),
         pruner: new InMemoryTombstonePruner(db),
         seedUser: async () => {},
-        markProjectDeleted: async (id) => {
-          const project = db.tables.projects.get(id);
-          if (project) project.deletedAt = Date.now();
+        markDeleted: async (table, id, deletedAt = new Date()) => {
+          const row = db.tables[table].get(id);
+          if (row) row.deletedAt = deletedAt.getTime();
         },
       };
     },
