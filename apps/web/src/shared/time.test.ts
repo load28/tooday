@@ -31,11 +31,11 @@ describe('시간대', () => {
 
   it.each(['America/Los_Angeles', 'Asia/Seoul', 'America/New_York'])('%s에서도 그날의 자정으로 읽고 그날로 적는다', (zone) => {
     vi.stubEnv('TZ', zone);
-    const date = parseIsoDate('2026-05-02');
-    expect([date.getDate(), date.getHours()]).toEqual([2, 0]);
-    expect(toIsoDate(date)).toBe('2026-05-02');
-    expect(formatDateLabel('ko', date, 'short')).toBe('5월 2일 (토)');
-    expect(formatWeekday('ko', date)).toBe('토');
+    const date = parseIsoDate('2026-01-01');
+    expect([date.getDate(), date.getHours()]).toEqual([1, 0]);
+    expect(toIsoDate(date)).toBe('2026-01-01');
+    expect(formatDateLabel('ko', date, 'short')).toBe('1월 1일 (목)');
+    expect(formatWeekday('ko', date)).toBe('목');
   });
 });
 
