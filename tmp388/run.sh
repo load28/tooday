@@ -5,5 +5,5 @@ cp tmp388/*.ts apps/bff/; sed -i "s#../docs/tasks/#../../docs/tasks/#" apps/bff/
 case $1 in
 live) for e in identity gzip; do bff; (cd apps/bff; timeout 100 bun live.ts early $e 2>&1 | tail -5); done ;;
 probe) (cd apps/bff; timeout 200 bun test ./probe.test.ts 2>&1 | tail -90) ;;
-mut) rm apps/bff/{probe.test,live,lib,lag}.ts; python3 tmp388/mut.py ;;
+mut) rm apps/bff/{probe.test,live,lib,lag}.ts; python3 tmp388/mut.py "$2" ;;
 esac; exit 0

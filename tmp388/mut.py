@@ -27,6 +27,10 @@ def run(name,cmd,file,subs):
     o=r.stdout+r.stderr
     bad=sorted({l.strip()[:150] for l in o.splitlines() if '(fail)' in l or 'error:' in l})
     print(f"## [변이] {'잡음' if r.returncode else '살아남음'}: {name} | {len(bad)} | {' // '.join(bad[:3])}",flush=True)
-for m in M: run(m[0]+' [새 테스트]','cd apps/bff; NO_COLOR=1 bun test src/compressed-lists.test.ts',m[1],m[2])
-for m in M:
-    if m[0].startswith(('byId','이름이','묶은','공개','SSE','SQL','project가','changes가','목록의')): run(m[0]+' [BFF 전체]','cd apps/bff; NO_COLOR=1 bun test 2>&1',m[1],m[2])
+import sys
+K=sys.argv[1]
+if K=='new':
+    for m in M: run(m[0]+' [새 테스트]','cd apps/bff; NO_COLOR=1 bun test src/compressed-lists.test.ts',m[1],m[2])
+else:
+    for m in M:
+        if m[0].startswith(tuple(K.split('+'))): run(m[0]+' [BFF 전체]','cd apps/bff; NO_COLOR=1 bun test 2>&1',m[1],m[2])
