@@ -24,11 +24,12 @@ M=[
 ('sql-single-connection','st','const current = await this.findCurrent(tx, sessionId, now);','const current = await this.findCurrent(this.db, sessionId, now);'),
 ('sql-raw-hash','st','this.toRow(rotated)','{ ...this.toRow(rotated), token_hash: rotated.token }'),
 ]
+M=[m for m in M if m[0]=='grace-boundary']*15
 for n,k,a,b in M:
     p=A+F[k]; s=open(p).read()
     if a and s.count(a)!=1: print('@@'+W,json.dumps([n,'NOT APPLIED',s.count(a)]),flush=True); continue
     open(p,'w').write(s.replace(a,b) if a else s)
-    r=subprocess.run(['timeout','300','bun','test','--timeout','20000',*['./src/modules/auth/adapters/'+x for x in SC]],cwd='apps/bff',capture_output=True,text=True,errors='replace')
+    r=subprocess.run(['timeout','300','bun','test','--timeout','20000','-t','memory',*['./src/modules/auth/adapters/'+x for x in SC if 'sql/' not in x]],cwd='apps/bff',capture_output=True,text=True,errors='replace')
     open(p,'w').write(s)
     L=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr).splitlines()
     g=lambda k:sorted(re.sub(r' \[[\d.]+m?s\]$','',l)[7:] for l in L if l.startswith(f'({k})'))
