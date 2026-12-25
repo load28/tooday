@@ -29,38 +29,41 @@ index 936fc60..bc8ca30 100644
      trpcServer({
 diff --git a/apps/bff/src/compressed-lists.test.ts b/apps/bff/src/compressed-lists.test.ts
 new file mode 100644
-index 0000000..b2ef75e
+index 0000000..bb9f8f6
 --- /dev/null
 +++ b/apps/bff/src/compressed-lists.test.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,52 @@
 +import { expect, it } from 'bun:test';
 +import { setup, signup, trpcPath } from '#bff/app.fixture';
-+import { authHeader, createTask, TASK_INPUT } from '#bff/task.fixture';
++import { authHeader, createProject, createTask, TASK_INPUT } from '#bff/task.fixture';
 +
 +const RANGE = { from: '2026-07-02', to: '2026-07-08' };
 +
 +async function signedInApp() {
 +  const { app } = setup();
 +  const { token } = await signup(app);
-+  await createTask(app, token, TASK_INPUT);
-+  return (path: string, acceptEncoding: string) =>
++  const { id: projectId } = await createProject(app, token);
++  await createTask(app, token, { ...TASK_INPUT, projectId });
++  const read = (path: string, acceptEncoding: string) =>
 +    app.request(path, { headers: { ...authHeader(token), Origin: 'http://localhost:3000', 'Accept-Encoding': acceptEncoding } });
++  return { read, projectId };
 +}
 +
-+const pathOf = (procedure: string, input: unknown) =>
-+  `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
++const pathOf = (procedure: string, input: unknown) => `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
 +
-+const LISTS: [string, unknown][] = [
-+  ['task.snapshot', { kind: 'range', ...RANGE }],
-+  ['task.range', RANGE],
-+  ['task.changes', { cursor: 0 }],
-+  ['task.projects', undefined],
++const LISTS: { procedure: string; input(projectId: string): unknown }[] = [
++  { procedure: 'task.snapshot', input: () => ({ kind: 'range', ...RANGE }) },
++  { procedure: 'task.range', input: () => RANGE },
++  { procedure: 'task.changes', input: () => ({ cursor: 0 }) },
++  { procedure: 'task.project', input: (projectId) => ({ projectId }) },
++  { procedure: 'task.projects', input: () => undefined },
 +];
 +
-+it.each(LISTS)('%s: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async (procedure, input) => {
-+  const read = await signedInApp();
-+  const plain = await read(pathOf(procedure, input), 'identity');
-+  const compressed = await read(pathOf(procedure, input), 'gzip, deflate, br');
++it.each(LISTS)('$procedure: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async ({ procedure, input }) => {
++  const { read, projectId } = await signedInApp();
++  const path = pathOf(procedure, input(projectId));
++  const plain = await read(path, 'identity');
++  const compressed = await read(path, 'gzip, deflate, br');
 +
 +  expect(plain.headers.get('content-encoding')).toBeNull();
 +  expect(compressed.headers.get('content-encoding')).toBe('gzip');
@@ -77,7 +80,8 @@ index 0000000..b2ef75e
 +  ['받은 날짜를 되돌려 적는 인사이트', pathOf('task.insights', { today: '2026-07-05', days: 7 })],
 +  ['로그인한 사람과 목록을 한 번에 묻는 요청', `${trpcPath('auth.getCurrentUser,task.projects')}?batch=1&input=%7B%7D`],
 +])('%s의 답은 압축하지 않는다 (T372)', async (_name, path) => {
-+  const answer = await (await signedInApp())(path, 'gzip');
++  const { read } = await signedInApp();
++  const answer = await read(path, 'gzip');
 +  expect(answer.status).toBe(200);
 +  expect(answer.headers.get('content-encoding')).toBeNull();
 +});

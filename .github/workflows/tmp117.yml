@@ -80,7 +80,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp117/run.sh sh x
-  bff_T369_T370_T371_T372:
+  bff_T372:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -110,4 +110,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp117/run.sh bff T369+T370+T371+T372
+      - run: bash tmp117/run.sh bff T372
