@@ -7,7 +7,7 @@ export const post = async (p: string, b: object, h: Record<string, string> = {})
 };
 const dir = new URL('../docs/tasks/', import.meta.url).pathname;
 const phrases = new Set<string>();
-for (const f of readdirSync(dir).sort()) for (const line of readFileSync(dir + f, 'utf8').split('\n'))
+for (const f of readdirSync(dir).filter((f) => f.endsWith('.md')).sort()) for (const line of readFileSync(dir + f, 'utf8').split('\n'))
   for (const part of line.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*#>|[\]]/g, ' ').split(/[.,:;()—→]|\s-\s/)) {
     const t = part.replace(/\s+/g, ' ').trim();
     if (t.length >= 5 && t.length <= 40 && /[가-힣]{2}/.test(t)) phrases.add(t);
