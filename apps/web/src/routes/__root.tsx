@@ -6,6 +6,7 @@ import pretendardCss from 'pretendard/dist/web/variable/pretendardvariable-dynam
 import type { ReactNode } from 'react';
 import { getCspNonce } from '@/app/csp-nonce';
 import globalCss from '@/app/global.css?url';
+import { RELOAD_ON_MISSING_ENTRY_SCRIPT } from '@/app/reload-on-missing-entry';
 import { RESTORED_DOCUMENT_SCRIPT } from '@/app/restored-document';
 import { publicBffUrl, publicConfigScript } from '@/app/runtime-config';
 import { StylexStyleSheet } from '@/app/stylex-stylesheet';
@@ -82,13 +83,15 @@ function RootDocument({ children }: { children: ReactNode }) {
             무관하게 컴포넌트 스타일이 리셋을 이기도록 이 한 줄이 자리를 확정한다.
             (컴포넌트끼리의 승패는 레이어가 아니라 stylex.props 인자 순서가 정한다) */}
         <style>{'@layer reset, base, stylex;'}</style>
-        {/* T058: 실행 시 설정(공개 BFF 주소)과 되살아난 문서 다시 읽기(T330). 앱 모듈보다 먼저 실행되도록 head에 둔다.
-            브라우저는 nonce 속성을 DOM에서 숨기므로 하이드레이션 경고를 끈다. */}
+        {/* T058: 실행 시 설정(공개 BFF 주소)과 되살아난 문서 다시 읽기(T330), 진입 스크립트를 받지 못하면 새로 열기(T368).
+            앱 모듈보다 먼저 실행되도록 head에 둔다. 브라우저는 nonce 속성을 DOM에서 숨기므로 하이드레이션 경고를 끈다. */}
         <script
           nonce={getCspNonce()}
           suppressHydrationWarning
           // biome-ignore lint/security/noDangerouslySetInnerHtml: 우리 코드의 상수와, 서버가 만들어 `<`를 이스케이프한 JSON만 넣는다.
-          dangerouslySetInnerHTML={{ __html: RESTORED_DOCUMENT_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }) }}
+          dangerouslySetInnerHTML={{
+            __html: RESTORED_DOCUMENT_SCRIPT + RELOAD_ON_MISSING_ENTRY_SCRIPT + publicConfigScript({ bffUrl: publicBffUrl() }),
+          }}
         />
         <StylexStyleSheet />
         <HeadContent />

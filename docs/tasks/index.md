@@ -388,3 +388,4 @@
 | T365 | [인증의 메모리 저장소와 계약 테스트를 저장소마다 나눈다](T365-split-auth-memory-stores.md) | 중간 | ✅ 완료 |
 | T366 | [업무 저장소를 틀리게 고치면 테스트가 실패하게 한다](T366-cover-task-store-contract-gaps.md) | 중간 | ✅ 완료 |
 | T367 | [날짜와 시각을 date-fns 대신 표준 Intl과 Date로 적는다](T367-format-dates-with-intl.md) | 중간 | ✅ 완료 |
+| T368 | [진입 스크립트를 받지 못하면 문서를 한 번 새로 연다](T368-reload-on-missing-entry.md) | 중간 | ✅ 완료 |
