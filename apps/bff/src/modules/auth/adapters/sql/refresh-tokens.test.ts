@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { describeOldFormatContract } from '#bff/modules/auth/adapters/refresh-key-contract';
 import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
+import { INPUT, LONG } from '#bff/modules/auth/adapters/stores.fixture';
 import type { RefreshToken } from '#bff/modules/auth/ports';
-import { testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
-
-const LONG = { idleTtlMs: 60_000, absoluteTtlMs: 120_000, reuseGraceMs: 0 };
+import { createPostgresDatabase } from '#bff/platform/db/postgres';
+import { pgAppTestUrl, testDatabase, waitForLockWaiters } from '#bff/platform/db/testing';
+import { silentLogger } from '#bff/platform/testing';
 
 describe('SqlRefreshTokenStore — 옛 형식', () => {
   describeOldFormatContract({
@@ -127,4 +128,45 @@ describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
     expect(await refreshTokens.isSessionLive(issued.sessionId)).toBe(false);
     expect(await refreshTokens.rotate(rotated?.token ?? '')).toBeNull();
   });
+});
+
+it('PostgreSQL에는 새 토큰과 갱신 키의 원문이 없고, 키 없이 바꾼 토큰에는 다시 만들 재료가 없다', async () => {
+  const db = await testDatabase();
+  const store = new SqlRefreshTokenStore({ db, ...LONG });
+  const { id: userId } = await new SqlUserStore(db).create(INPUT);
+  const refreshKey = 'k'.repeat(43);
+  const keyed = await store.issue(userId);
+  const keyless = await store.issue(userId);
+  const next = await store.rotate(keyed.token, { refreshKey });
+  if (!next) throw new Error('갱신이 거절됐다');
+  await store.rotate(keyless.token);
+
+  const rows = await db.selectFrom('refresh_tokens').selectAll().execute();
+  expect(rows.filter((row) => row.successor_seed !== null).map((row) => row.session_id)).toEqual([keyed.sessionId]);
+  const stored = JSON.stringify(rows);
+  for (const secret of [refreshKey, keyed.token, next.token]) expect(stored).not.toContain(secret);
+});
+
+it('PostgreSQL의 재시도는 연결 하나로 끝나, 연결 풀이 차도 서로 기다리지 않는다', async () => {
+  const { id: userId } = await new SqlUserStore(await testDatabase()).create(INPUT);
+  const db = createPostgresDatabase({
+    url: pgAppTestUrl,
+    poolSize: 1,
+    timeouts: {
+      statementTimeoutMs: 1_000,
+      idleInTransactionTimeoutMs: 5_000,
+      connectTimeoutMs: 1_000,
+      queryResponseTimeoutMs: 5_000,
+    },
+    logger: silentLogger,
+  });
+  try {
+    const store = new SqlRefreshTokenStore({ db, ...LONG });
+    const refreshKey = 'k'.repeat(43);
+    const old = await store.issue(userId);
+    const next = await store.rotate(old.token, { refreshKey });
+    expect((await store.rotate(old.token, { refreshKey }))?.token).toBe(next?.token ?? '');
+  } finally {
+    await db.destroy();
+  }
 });
