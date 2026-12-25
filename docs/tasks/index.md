@@ -390,3 +390,4 @@
 | T367 | [날짜와 시각을 date-fns 대신 표준 Intl과 Date로 적는다](T367-format-dates-with-intl.md) | 중간 | ✅ 완료 |
 | T368 | [진입 스크립트를 받지 못하면 문서를 한 번 새로 연다](T368-reload-on-missing-entry.md) | 중간 | ✅ 완료 |
 | T370 | [인사이트의 집계를 축마다 함수로 나눈다](T370-split-insight-aggregation.md) | 중간 | ✅ 완료 |
+| T372 | [쓸수록 커지는 업무 목록의 답을 압축해 보낸다](T372-compress-growing-task-lists.md) | 중간 | ✅ 완료 |
