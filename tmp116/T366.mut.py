@@ -33,4 +33,10 @@ MUTANTS=[
 ('mem 정리: 프로젝트의 기준 시각을 안 봄',M+'tombstones.ts','pickTombstones(projects, input)','pickTombstones(projects, { ...input, deletedBefore: new Date(8.64e15) })'),
 ('sql 정리: 상한을 프로젝트에 안 걺',S+'tombstones.ts','order by p.deleted_at\n        limit ${limit}','order by p.deleted_at'),
 ('mem 정리 seq: 가장 작은 값',M+'tombstones.ts','this.db.raisePrunedSyncSeq(userId, syncSeq);','if (this.db.prunedSyncSeq(userId) === 0) this.db.raisePrunedSyncSeq(userId, syncSeq);'),
+('mem 쿼터: 끝낸 업무는 안 셈',M+'create-row.ts','liveRowsOf(rows, userId).length >=','liveRowsOf(rows, userId).filter((row) => (row as any).status !== "done").length >='),
+('mem 정리: 상한을 프로젝트에 안 걺',M+'tombstones.ts','pickTombstones(projects, input)','pickTombstones(projects, { ...input, limit: Infinity })'),
+('sql 정리: 업무의 상한을 안 걺',S+'tombstones.ts','order by t.deleted_at\n        limit ${limit}','order by t.deleted_at'),
+('sql 정리: 기준 시각에 지운 업무도 지움',S+'tombstones.ts','t.deleted_at < ${','t.deleted_at <= ${'),
+('sql 정리: 기준 시각에 지운 프로젝트도 지움',S+'tombstones.ts','p.deleted_at < ${','p.deleted_at <= ${'),
+('mem 정리: 기준 시각에 지운 것도 지움',M+'tombstones.ts','row.deletedAt < cutoff','row.deletedAt <= cutoff'),
 ]
