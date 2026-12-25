@@ -10,6 +10,38 @@ index d1b20dd..47f8216 100644
      "framer-motion": "14.14.0",
      "lucide-react": "^1.87.0",
      "nitro": "^3.0.261103-rc",
+diff --git a/apps/web/src/shared/time.test.ts b/apps/web/src/shared/time.test.ts
+index 4c6fa75..ac8bf40 100644
+--- a/apps/web/src/shared/time.test.ts
++++ b/apps/web/src/shared/time.test.ts
+@@ -1,4 +1,4 @@
+-import { describe, expect, it } from 'vitest';
++import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { endTime, formatDateLabel, formatWeekday, minToTime, parseIsoDate, timeToMin, toIsoDate } from '@/shared/time';
+ 
+ // 2026-05-02는 토요일 — locale 표시 파리티 고정용 기준일
+@@ -24,6 +24,21 @@ describe('toIsoDate / parseIsoDate', () => {
+   });
+ });
+ 
++describe('시간대', () => {
++  afterEach(() => {
++    vi.unstubAllEnvs();
++  });
++
++  it.each(['America/Los_Angeles', 'Asia/Seoul', 'America/New_York'])('%s에서도 그날의 자정으로 읽고 그날로 적는다', (zone) => {
++    vi.stubEnv('TZ', zone);
++    const date = parseIsoDate('2026-05-02');
++    expect([date.getDate(), date.getHours()]).toEqual([2, 0]);
++    expect(toIsoDate(date)).toBe('2026-05-02');
++    expect(formatDateLabel('ko', date, 'short')).toBe('5월 2일 (토)');
++    expect(formatWeekday('ko', date)).toBe('토');
++  });
++});
++
+ describe('formatDateLabel (ko)', () => {
+   it('long은 요일 전체명 — 기존 Intl 출력과 동일', () => {
+     expect(formatDateLabel('ko', SATURDAY, 'long')).toBe('5월 2일 토요일');
 diff --git a/apps/web/src/shared/time.ts b/apps/web/src/shared/time.ts
 index 6d2452d..d6f625a 100644
 --- a/apps/web/src/shared/time.ts
@@ -86,3 +118,24 @@ index 6d2452d..d6f625a 100644
  }
  
  /** 시작 시각 + 기간(분) → 종료 시각 'HH:mm' — 클램프·경계는 minToTime에 위임 */
+diff --git a/bun.lock b/bun.lock
+index f0c81da..2d230f3 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -80,7 +80,6 @@
+         "@trpc/client": "^11.36.1",
+         "@trpc/server": "^11.36.1",
+         "@trpc/tanstack-react-query": "^11.36.1",
+-        "date-fns": "^4.4.0",
+         "framer-motion": "14.14.0",
+         "lucide-react": "^1.87.0",
+         "nitro": "^3.0.261103-rc",
+@@ -748,8 +747,6 @@
+ 
+     "data-urls": ["data-urls@8.0.0", "", { "dependencies": { "whatwg-mimetype": "^5.0.0", "whatwg-url": "^17.1.2" } }, "sha512-JQUCCK+/CAGbGGx618PlFZMXH81Jtj7t73CHv9dd/zVWvxgGT2zLFRjnKb+Ng46GIwcy+f7f88qd4duqllK+WQ=="],
+ 
+-    "date-fns": ["date-fns@4.4.0", "", {}, "sha512-+1UMbeh68lH1SegH83CGWwpb6OHHbpSgr3+s5Eww5M4CAgswBpoWS0AjTOfEJ33HiYKz1hdj/KTFprzXHmq/6w=="],
+-
+     "debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" } }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
+ 
+     "decimal.js": ["decimal.js@10.6.0", "", {}, "sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg=="],
