@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import {
   createProjectRequestSchema,
@@ -150,6 +150,21 @@ describe('달력에 있는 날짜 (T369)', () => {
 
   it.each(REQUEST_DATES)('$name: 시각까지 붙은 날짜는 전처럼 거부한다', ({ schema, input }) => {
     expect(ok(schema, input('2026-02-28T00:00:00.000Z'))).toBe(false);
+  });
+
+  describe('시간대', () => {
+    const { TZ = 'UTC' } = process.env;
+    afterEach(() => {
+      process.env.TZ = TZ;
+    });
+
+    it.each(['Asia/Seoul', 'America/New_York'])('%s에서도 같은 날을 받고 거부한다', (zone) => {
+      process.env.TZ = zone;
+      const accepted = ['2026-01-01', '2026-02-28', '2026-02-30'].filter((date) =>
+        ok(createTaskRequestSchema, { ...validTask, date }),
+      );
+      expect(accepted).toEqual(['2026-01-01', '2026-02-28']);
+    });
   });
 
   it('이미 저장된 없는 날은 답에서 거부하지 않는다', () => {
