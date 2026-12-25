@@ -41,7 +41,7 @@ SQL 저장소는 T360이, 업무 쪽은 T312와 T356이 이미 나눴다. T360�
 
 ## 확인한 것
 
-CI의 임시 커밋으로 쟀고 되돌렸다([비교와 변이](https://github.com/load28/tooday/actions/runs/51692342708), [놓친 변이를 BFF 전체로](https://github.com/load28/tooday/actions/runs/51693957823)). 옛 코드는 main f561778이다. 그 뒤 받은 main f00b88e는 `apps/bff`를 바꾸지 않았다.
+CI의 임시 커밋으로 쟀고 되돌렸다([비교와 변이](https://github.com/load28/tooday/actions/runs/51692342708), [놓친 변이를 BFF 전체로](https://github.com/load28/tooday/actions/runs/51693957823)). 옛 코드는 main f561778이다. 그 뒤 받은 main(df417c5까지)은 `apps/bff`에서 업무 저장소의 테스트만 바꿨다(T366). 아래의 BFF 전체 수는 그 테스트가 더해지기 전의 것이다.
 
 - **본문:** import를 빼고 `memory/users.ts`와 `memory/refresh-tokens.ts`를 이으면 옛 `memory.ts`와 글자까지 같다. 테스트는 TypeScript 구문으로 읽어 공백, 끝 쉼표, `export`만 빼고 견줬다. 옮긴 둘과 있던 셋을 더한 `sql/refresh-tokens.test.ts`까지 테스트 구문 57개와 그 주석, 도우미와 상수가 모두 같다. 없어진 것은 두 번 적혀 있던 `LONG` 하나다.
 - **타입:** TypeScript가 만든 메모리 저장소의 선언(`.d.ts`)이 import를 빼면 같다.
