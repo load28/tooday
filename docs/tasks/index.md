@@ -385,3 +385,4 @@
 | T362 | [업무와 프로젝트의 저장소가 개수 상한을 이름으로 받는다](T362-stores-take-quotas-by-name.md) | 중간 | ✅ 완료 |
 | T363 | [시작 시각이 비어 있는 동안 일정을 적용할 수 없게 한다](T363-block-empty-start-time.md) | 중간 | ✅ 완료 |
 | T364 | [createTrpc가 알릴 곳을 만들 때 받는다](T364-tell-create-trpc-whom-to-notify.md) | 중간 | ✅ 완료 |
+| T367 | [날짜와 시각을 date-fns 대신 표준 Intl과 Date로 적는다](T367-format-dates-with-intl.md) | 중간 | ✅ 완료 |
