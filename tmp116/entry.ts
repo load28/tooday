@@ -37,7 +37,7 @@ for (const l of labels) {
     const got: string[] = [];
     for (let i = 0; i < 5; i++) {
       await page.open('about:blank'); await page.send('Network.clearBrowserCache'); await page.evaluate('0');
-      docs = 0; log = []; fail = f; await page.open(`${web}/login`); await page.evaluate('0').catch(() => {});
+      docs = 0; log = []; fail = f; await page.send("Page.navigate", { url: `${web}/login` }); await page.evaluate('0').catch(() => {});
       let took = false; for (const end = Date.now() + 2500; !took && Date.now() < end; ) { took = await page.evaluate(TAKES).catch(() => false); if (!took) await Bun.sleep(30); }
       if (!i) console.log(`   ${name}: ${JSON.stringify(await page.evaluate('window.seen').catch(() => null))} 실패 ${log.join(' ').slice(0, 300)}`);
       got.push(`${took ? '입력' : '멈춤'}/${docs}`); await page.evaluate('sessionStorage.clear()').catch(() => {});

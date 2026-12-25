@@ -1448,7 +1448,7 @@ index 0000000..821fc15
 +import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 +import { describe, expect, it, setSystemTime } from 'bun:test';
 +
-+describe.each(IMPLEMENTATIONS)('$name', ({ make }) => {
++describe.each(IMPLEMENTATIONS)('스토어 포트 계약 — $name', ({ make }) => {
 +  it('리프레시를 발급하고, 회전은 새 토큰을 주며 옛 토큰을 폐기한다', async () => {
 +    const { users, refreshTokens } = await make(LONG);
 +    const user = await users.create(INPUT);
@@ -1965,7 +1965,7 @@ index 0000000..e59f73f
 +  return result;
 +}
 +
-+describe.each(IMPLEMENTATIONS)('$name', ({ make }) => {
++describe.each(IMPLEMENTATIONS)('스토어 포트 계약 — $name', ({ make }) => {
 +  it('유저를 생성한다 (이메일은 정규화)', async () => {
 +    const { users } = await make(LONG);
 +    const created = await users.create({ ...INPUT, email: ' Store@Tooday.App ' });
