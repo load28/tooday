@@ -1,18 +1,20 @@
 import { startChrome, waitFor } from '../scripts/chrome.ts';
 const web = 'http://app.tooday.test:3000', api = 'http://api.tooday.test:3002';
-const browser = process.argv[2]!, labels = process.argv.slice(3), N = 5;
+const browser = process.argv[2]!, labels = process.argv.slice(3), N = 3;
 const ok = (u: string) => waitFor(async () => { if (!(await fetch(u)).ok) throw new Error(u); });
 const ports = new Map(labels.map((l, i) => [l, 3101 + i]));
 for (const [l, port] of ports) Bun.spawn(['node', `/tmp/out-${l}/server/index.mjs`], { env: { PATH: process.env.PATH!, PORT: String(port), NODE_ENV: 'production', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:3002' }, stdout: 'ignore', stderr: 'inherit' });
 Bun.serve({ port: 3002, hostname: '0.0.0.0', fetch: (r) => new Response(r.method === 'OPTIONS' ? null : JSON.stringify({ result: { data: { user: null } } }), { headers: { 'content-type': 'application/json', 'access-control-allow-origin': web, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'content-type,x-request-id,x-client,trpc-accept' } }) });
 for (const port of ports.values()) await ok(`http://localhost:${port}/robots.txt`);
-type Fail = 'no' | '404' | '503' | 'hang';
+type Fail = 'late' | 'slow' | 'no' | '404' | '503' | 'hang';
 let label = labels[0]!, docs: string[] = [], fail: (path: string, doc: number) => Fail = () => 'no';
 Bun.serve({ port: 3000, hostname: '0.0.0.0', idleTimeout: 60, async fetch(req) {
   const u = new URL(req.url); if (u.pathname === '/login' || u.pathname === '/signup') docs.push(u.pathname);
   const f = fail(u.pathname, docs.length);
   if (f === 'hang') { await Bun.sleep(4000); return new Response('', { status: 504 }); }
-  if (f !== 'no') return new Response('no', { status: Number(f) });
+  if (f === 'late') { await Bun.sleep(700); return new Response('no', { status: 404 }); }
+  if (f === 'slow') await Bun.sleep(1500);
+  if (f !== 'no' && f !== 'slow') return new Response('no', { status: Number(f) });
   const res = await fetch(`http://localhost:${ports.get(label)}${u.pathname}${u.search}`, { headers: req.headers, redirect: 'manual' });
   const headers = new Headers(res.headers); headers.delete('content-encoding'); headers.delete('content-length'); headers.set('cache-control', 'no-store');
   return new Response(res.body, { status: res.status, headers });
@@ -48,33 +50,30 @@ for (const l of labels) {
   console.log(`## ${browser} ${l} | nonce read: ${JSON.stringify(await page.run(`[...document.querySelectorAll('script')].map(s=>[s.src?'entry':'inline',s.nonce.length,(s.getAttribute('nonce')||'').length].join())`))}`);
   const cases: [string, typeof fail][] = [
     ['as-is', () => 'no'],
+    ['entry 404 after 700ms first', (p, d) => (p === main && d === 1 ? 'late' : 'no')],
     ['entry 404 first', (p, d) => (p === main && d === 1 ? '404' : 'no')],
     ['all files 404 first', (p, d) => (p.startsWith('/assets/') && d === 1 ? '404' : 'no')],
     ['entry 503 first', (p, d) => (p === main && d === 1 ? '503' : 'no')],
     ['entry 404 always', (p) => (p === main ? '404' : 'no')],
-    ['chunk 404 first', (p, d) => (p.includes('/assets/form-') && d === 1 ? '404' : 'no')],
-    ['css 404 first', (p, d) => (p.endsWith('.css') && d === 1 ? '404' : 'no')],
   ];
   for (const [name, f] of cases) {
     const got: string[] = [];
     for (let i = 0; i < N; i++) { await fresh(f); const took = await until(TAKES, 2500); if (name.endsWith('always')) await Bun.sleep(500); got.push(`${took ? 'input' : 'stuck'}/${docs.length}`); }
     console.log(`## ${browser} ${l} | ${name}: ${got.join(' ')}`);
   }
-  for (const [name, src, nonce] of [['no-nonce other-origin', 'https://nowhere.invalid/x.js', "''"], ['no-nonce extension', 'chrome-extension://invalid/x.js', "''"], ['no-nonce same-origin', '/assets/none.js', "''"], ['page-nonce same-origin', '/assets/none.js', "document.querySelector('script').nonce"]] as const) {
+  const link = `document.querySelector('a[href*="signup"]').click()`;
+  const leaving: [string, string, typeof fail][] = [
+    ['link, entry pending', link, (p, d) => (p === main && d === 1 ? 'hang' : 'no')],
+    ['link to slow page, entry pending', link, (p, d) => (p === main && d === 1 ? 'hang' : p === '/signup' ? 'slow' : 'no')],
+    ['link to slow page, entry 404 meanwhile', link, (p, d) => (p === main && d === 1 ? 'late' : p === '/signup' ? 'slow' : 'no')],
+    ['stop, entry pending', 'window.stop()', (p, d) => (p === main && d === 1 ? 'hang' : 'no')],
+  ];
+  for (const [name, act, f] of leaving) {
     const got: string[] = [];
-    for (let i = 0; i < N; i++) {
-      await fresh(() => 'no'); await until(TAKES, 4000);
-      await page.run(`(()=>{document.querySelector('input[name="email"]').value='typed';window.heard=[];const s=document.createElement('script');s.src='${src}';s.nonce=${nonce};s.onerror=()=>heard.push('error');document.head.append(s);return 1})()`);
-      await Bun.sleep(1200); got.push(`${await page.run(`document.querySelector('input[name="email"]').value + '|' + (window.heard||[]).join()`)}/${docs.length}`);
-    }
-    console.log(`## ${browser} ${l} | ${name} script fails: ${got.join(' ')}`);
-  }
-  for (const [name, act] of [['link while entry pending', `document.querySelector('a[href*="signup"]').click()`], ['stop while entry pending', 'window.stop()']] as const) {
-    const got: string[] = [];
-    for (let i = 0; i < N; i++) {
-      await fresh((p, d) => (p === main && d === 1 ? 'hang' : 'no')); await until(`!!document.querySelector('a[href*="signup"]')`, 3000);
-      await page.run(`(()=>{${act};return 1})()`).catch((e) => got.push(e.message)); await Bun.sleep(1500);
-      got.push(`${docs.join('>')} at ${await page.run('location.pathname').catch((e) => e.message)}`);
+    for (let i = 0; i < 3; i++) {
+      await fresh(f); await until(`!!document.querySelector('a[href*="signup"]')`, 3000);
+      await page.run(`(()=>{${act};return 1})()`).catch((e) => got.push(e.message)); await Bun.sleep(3000);
+      got.push(docs.join('>'));
     }
     console.log(`## ${browser} ${l} | ${name}: ${got.join(' ; ')}`);
   }
