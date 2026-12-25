@@ -35,4 +35,11 @@ if (mode === 'stop') {
   await Promise.all(jobs); while (true) { try { process.kill(pid, 0); await Bun.sleep(50); } catch { break; } if (performance.now() - t > 40000) break; }
   console.log(`## [종료] SIGTERM 뒤 ${((performance.now() - t) / 1000).toFixed(1)}초에 끝남`, readFileSync('/tmp/bff.log', 'utf8').split('\n').filter((l) => /shutdown_completed|error/.test(l)).join(' ').slice(0, 400));
 }
+if (mode === 'early') {
+  const pid = bffPid(); const enc = process.argv[3]!;
+  const jobs = Array.from({ length: 8 }, () => fetch(url, { headers: { ...big.auth, 'accept-encoding': enc } }).then(async (r) => `${r.status} ${((await r.json()) as any).result.data.tasks.length}`, (e) => `실패 ${e.message}`));
+  await Bun.sleep(60); process.kill(pid, 'SIGTERM');
+  const got = await Promise.all(jobs.map((j) => j.catch((e) => `본문 실패 ${e.message}`))); await Bun.sleep(1500);
+  console.log(`## [일찍 종료] ${enc}: ${got.join(' | ')} ${readFileSync('/tmp/bff.log', 'utf8').split('\n').filter((l) => /shutdown_|error/.test(l)).join(' ').slice(0, 400)}`);
+}
 process.exit(0);

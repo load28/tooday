@@ -1,6 +1,8 @@
+import { it } from 'bun:test';
 import { bearer, setup, setupSql, signup } from '#bff/app.fixture';
 import { createProject, createTask, TASK_INPUT } from '#bff/task.fixture';
 import { SYNC_CURSOR_MAX } from '@tooday/shared';
+it('probe', async () => {
 const o = 'http://localhost:3000';
 const q = (i: unknown) => `input=${encodeURIComponent(JSON.stringify(i))}`;
 const { app } = setup(); const { token, user } = await signup(app); const { id: P } = await createProject(app, token); await createTask(app, token, { ...TASK_INPUT, projectId: P });
@@ -27,4 +29,4 @@ for (let i = 0; i < 3; i++) { const r = await limited.app.request(`${T}task.proj
 const s = await setupSql(); const st = await signup(s.app); const sp = await createProject(s.app, st.token); await createTask(s.app, st.token, { ...TASK_INPUT, projectId: sp.id });
 const DAY = '2031-03-07', ID = '01980000-0000-7000-8000-0000000abcde';
 for (const [p, i, sent] of [['task.snapshot', { kind: 'range', from: DAY, to: DAY }, DAY], ['task.snapshot', { kind: 'task', id: ID }, ID], ['task.snapshot', { kind: 'project', projectId: ID }, ID], ['task.range', { from: DAY, to: DAY }, DAY], ['task.changes', { cursor: 7654321 }, '7654321'], ['task.changes', { cursor: 0, limit: 77 }, '77'], ['task.project', { projectId: ID }, ID]] as const) { const t = await (await s.app.request(`${T}${p}?${q(i)}`, { headers: { ...bearer(st.token), 'Accept-Encoding': 'identity' } })).text(); console.log(`## [SQL 되돌림] ${p} ${JSON.stringify(i)}: ${t.includes(sent) ? '있음' : '없음'}, 비밀 ${[st.token, st.refreshToken, st.user.id, st.user.email, st.user.name].filter((x) => t.includes(x)).length}`); }
-process.exit(0);
+}, 100000);
