@@ -84,10 +84,15 @@ index 47f299e..79d3fb9 100644
        </PressButton>
      );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331..1674eba 100644
+index 009c331..3060c4f 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
-@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
+@@ -1,11 +1,10 @@
+ // @vitest-environment jsdom
+-import { act, cleanup, render, screen } from '@testing-library/react';
++import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+ import type { ReactElement } from 'react';
+ import { afterEach, describe, expect, it } from 'vitest';
  import { getDictionary, I18nProvider } from '@/shared/i18n';
  import { Button } from '@/shared/ui/button';
  import { Card } from '@/shared/ui/card';
@@ -95,7 +100,7 @@ index 009c331..1674eba 100644
  import { Row } from '@/shared/ui/row';
  
  afterEach(cleanup);
-@@ -46,19 +45,10 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -46,7 +45,6 @@ describe('누르는 동안의 효과 (T352)', () => {
      { name: 'Row', ui: <Row interactive>업무</Row> },
    ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
      const button = renderButton(ui);
@@ -103,26 +108,92 @@ index 009c331..1674eba 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-     await release(button);
+@@ -54,11 +52,73 @@ describe('누르는 동안의 효과 (T352)', () => {
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
--
+ 
 -  it('끌기 기능은 싣지 않는다', async () => {
 -    const button = renderButton(<PressButton drag>업무</PressButton>);
--    await press(button);
++  const isShrunk = (button: HTMLElement) => button.style.transform === 'scale(0.97)';
++
++  it.each([
++    { name: '손가락이 끊기면', end: () => fireEvent.pointerCancel(window, { isPrimary: true }) },
++    { name: '단추 밖에서 떼면', end: () => fireEvent.pointerUp(document.body, { isPrimary: true }) },
++  ])('$name 돌아온다', async ({ end }) => {
++    const button = renderButton(<Button>저장</Button>);
+     await press(button);
 -    button.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, isPrimary: true, buttons: 1, clientX: 100 }));
--    await settled();
++    end();
+     await settled();
 -    expect(button.style.transform).toBe('');
--  });
++    expect(isShrunk(button)).toBe(false);
++  });
++
++  it.each([
++    { name: 'Enter를 떼면', end: (button: HTMLElement) => fireEvent.keyUp(button, { key: 'Enter' }) },
++    { name: '포커스를 잃으면', end: (button: HTMLElement) => fireEvent.blur(button) },
++  ])('Enter로도 줄어들고, $name 돌아온다', async ({ end }) => {
++    const button = renderButton(<Button>저장</Button>);
++    fireEvent.keyDown(button, { key: 'Enter' });
++    fireEvent.keyDown(button, { key: 'Enter', repeat: true });
++    fireEvent.keyUp(button, { key: 'Shift' });
++    await settled();
++    expect(isShrunk(button)).toBe(true);
++    end(button);
++    await settled();
++    expect(isShrunk(button)).toBe(false);
++  });
++
++  it.each([
++    { name: '오른쪽 단추', start: { pointerType: 'mouse', button: 2, isPrimary: true } },
++    { name: '두 번째 손가락', start: { pointerType: 'touch', button: 0, isPrimary: false } },
++  ])('$name은 누름이 아니고, 떼도 누름을 끝내지 않는다', async ({ start }) => {
++    const button = renderButton(<Button>저장</Button>);
++    fireEvent.pointerDown(button, start);
++    await settled();
++    expect(isShrunk(button)).toBe(false);
++    await press(button);
++    fireEvent.pointerUp(button, start);
++    await settled();
++    expect(isShrunk(button)).toBe(true);
++    await release(button);
++    expect(isShrunk(button)).toBe(false);
++  });
++
++  it('Enter가 아닌 키와 disabled 단추는 줄어들지 않는다', async () => {
++    const button = renderButton(<Button>저장</Button>);
++    fireEvent.keyDown(button, { key: ' ' });
++    await settled();
++    expect(isShrunk(button)).toBe(false);
++    cleanup();
++    const disabled = renderButton(<Button disabled>저장</Button>);
++    await press(disabled);
++    expect(isShrunk(disabled)).toBe(false);
++  });
++
++  it('단추가 직접 이벤트를 듣지 않는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {
++    const added: string[] = [];
++    const addEventListener = HTMLButtonElement.prototype.addEventListener;
++    HTMLButtonElement.prototype.addEventListener = function (this: HTMLButtonElement, ...args: Parameters<typeof addEventListener>) {
++      added.push(args[0]);
++      return addEventListener.apply(this, args);
++    };
++    try {
++      renderButton(<Card interactive>업무</Card>);
++    } finally {
++      HTMLButtonElement.prototype.addEventListener = addEventListener;
++    }
++    expect(added).toEqual([]);
+   });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
-index 661d164..a086e80 100644
+index 661d164..234b2cc 100644
 --- a/apps/web/src/shared/ui/press-button.tsx
 +++ b/apps/web/src/shared/ui/press-button.tsx
-@@ -1,11 +1,45 @@
+@@ -1,11 +1,67 @@
 -import { domAnimation, type HTMLMotionProps, LazyMotion, m } from 'framer-motion';
 +import { animate, type DOMKeyframesDefinition, type Transition } from 'framer-motion/dom';
-+import type { ComponentPropsWithRef, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
++import type { ComponentPropsWithRef } from 'react';
  
 -export type PressButtonProps = HTMLMotionProps<'button'>;
 +export interface PressEffect {
@@ -135,43 +206,63 @@ index 661d164..a086e80 100644
 +  effect: PressEffect | undefined;
 +};
 +
++interface Hold {
++  button: HTMLButtonElement;
++  effect: PressEffect | undefined;
++  target: EventTarget;
++  endings: string[];
++  isEnding: (event: Event) => boolean;
++}
++
 +const heldButtons = new WeakSet<HTMLButtonElement>();
 +
-+function holdUntil(
-+  target: EventTarget,
-+  endings: string[],
-+  button: HTMLButtonElement,
-+  { rest, pressed, transition }: PressEffect,
-+) {
-+  if (button.disabled || heldButtons.has(button)) return;
-+  heldButtons.add(button);
-+  animate(button, pressed, transition);
++function hold({ button, effect, target, endings, isEnding }: Hold) {
++  if (!effect || button.disabled || heldButtons.has(button)) return;
++  const { rest, pressed, transition } = effect;
 +  const release = (event: Event) => {
-+    if (event instanceof KeyboardEvent && event.key !== 'Enter') return;
++    if (!isEnding(event)) return;
 +    for (const ending of endings) target.removeEventListener(ending, release);
 +    heldButtons.delete(button);
 +    animate(button, rest, transition);
 +  };
 +  for (const ending of endings) target.addEventListener(ending, release);
++  heldButtons.add(button);
++  animate(button, pressed, transition);
 +}
 +
-+const isPrimaryPress = ({ pointerType, button, isPrimary }: ReactPointerEvent) =>
-+  pointerType === 'mouse' ? button === 0 : isPrimary;
++const isPrimaryPointer = ({ pointerType, button, isPrimary }: Pick<PointerEvent, 'pointerType' | 'button' | 'isPrimary'>) =>
++  pointerType === 'mouse' ? button <= 0 : isPrimary;
  
 -export function PressButton(props: PressButtonProps) {
--  return (
++export function PressButton({ effect, ...props }: PressButtonProps) {
+   return (
 -    <LazyMotion features={domAnimation} strict>
 -      <m.button {...props} />
 -    </LazyMotion>
--  );
-+export function PressButton({ effect, ...props }: PressButtonProps) {
-+  const pressByPointer = (event: ReactPointerEvent<HTMLButtonElement>) => {
-+    if (effect && isPrimaryPress(event)) holdUntil(window, ['pointerup', 'pointercancel'], event.currentTarget, effect);
-+  };
-+  const pressByKey = ({ key, currentTarget }: ReactKeyboardEvent<HTMLButtonElement>) => {
-+    if (effect && key === 'Enter') holdUntil(currentTarget, ['keyup', 'blur'], currentTarget, effect);
-+  };
-+  return <button {...props} onPointerDown={pressByPointer} onKeyDown={pressByKey} />;
++    <button
++      {...props}
++      onPointerDown={(event) => {
++        if (!isPrimaryPointer(event)) return;
++        hold({
++          button: event.currentTarget,
++          effect,
++          target: window,
++          endings: ['pointerup', 'pointercancel'],
++          isEnding: (ending) => isPrimaryPointer(ending as PointerEvent),
++        });
++      }}
++      onKeyDown={(event) => {
++        if (event.key !== 'Enter') return;
++        hold({
++          button: event.currentTarget,
++          effect,
++          target: event.currentTarget,
++          endings: ['keyup', 'blur'],
++          isEnding: (ending) => ending.type === 'blur' || (ending as KeyboardEvent).key === 'Enter',
++        });
++      }}
++    />
+   );
  }
 diff --git a/apps/web/src/shared/ui/row.tsx b/apps/web/src/shared/ui/row.tsx
 index c966c21..f237247 100644
