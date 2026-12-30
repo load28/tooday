@@ -871,7 +871,7 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
       let settled = false;
       const T0 = performance.now(); const ev: string[] = []; const mark = (m: string) => ev.push(`${Math.round(performance.now() - T0)}:${m}`);
       const run = migrate(db, { provider, logger: { ...silentLogger, warn: (m: string, f?: unknown) => mark(`YIELD ${m} ${JSON.stringify(f)}`) } as never }).finally(() => {
-        settled = true; mark('settled'); if (performance.now() - T0 > 900) console.log('SLOW', name, ev.join(' | '));
+        settled = true; mark('settled'); if (performance.now() - T0 > 0) console.log('SLOW', name, ev.join(' | '));
       });
       try {
         while (!settled) {
