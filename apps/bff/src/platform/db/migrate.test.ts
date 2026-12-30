@@ -958,4 +958,4 @@ it('마이그레이션마다 down이 있고, 자기 up 앞의 스키마로 되�
   } finally {
     await db.destroy();
   }
-});
+}, 15_000);

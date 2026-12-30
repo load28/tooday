@@ -53,6 +53,10 @@
 - `CREATE INDEX CONCURRENTLY`는 먼저 시작된 트랜잭션이 끝나기를 기다리고, 이 기다림에도 위 3초 `lock_timeout`이 걸린다.
   실패하면 PostgreSQL은 INVALID 인덱스를 남긴다. 그래서 같은 이름을 `DROP INDEX CONCURRENTLY IF EXISTS`로 지운 뒤 만든다
   (PostgreSQL 문서 "Building Indexes Concurrently").
+- `migrate.test.ts`가 전체 목록에서 대상을 뽑아 아래를 본다(T373). 새 마이그레이션도 목록에 더하면 걸린다. 보지 못하는 것은 [T373](../tasks/T373-check-every-migration.md)의 "한계"에 있다.
+  - `outsideTransaction` 마이그레이션은 앱의 트랜잭션을 기다리는 동안 다른 쓰기를 막지 않고, 두 번 돌려도 된다.
+  - 트랜잭션 안의 마이그레이션은 이미 있던 표의 인덱스를 만들거나 지우지 않는다(`0010`부터). 만드는 동안 쓰기를 막는 시간은 실행기가 줄이지 못한다. 같은 마이그레이션에서 만든 새 표의 인덱스는 괜찮다.
+  - `down`이 있고, `up` 앞의 스키마로 되돌린다.
 - 다른 실행기가 막히는 잠금 문장으로 마이그레이션 잠금을 기다리면, 그 문장은 기다리는 동안 스냅샷을 쥔다.
   `CREATE INDEX CONCURRENTLY`는 두 번째 스캔 뒤 그보다 오래된 스냅샷이 끝나기를 기다리므로(같은 문서) 두 쪽이 서로를 기다려 교착이 된다.
   그래서 마이그레이션 잠금은 시도 사이에 문장이 없는 재시도로 기다린다.

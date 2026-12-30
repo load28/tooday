@@ -44,3 +44,4 @@ ok('(맞음) 새 표와 그 인덱스',"async up(db) { await sql`create table no
 ok('(맞음) 있던 표에 열을 더함',up('alter table tasks add column note text')+down('alter table tasks drop column note'))
 ok('(맞음) 트랜잭션 밖에서 막지 않고 만듦',"outsideTransaction: true, "+"async up(db) { await sql`drop index concurrently if exists new_index`.execute(db); await sql`create index concurrently new_index on tasks (title)`.execute(db); }, "+down('drop index concurrently new_index'))
 ok('있던 표를 지우고 안 되돌림',up('drop table refresh_tokens')+down('select 1'))
+new('인덱스가 걸린 열을 지움',up('alter table tasks drop column sync_seq')+down('alter table tasks add column sync_seq integer not null default 0')[:-2]+' await sql`create index tasks_user_id_sync_seq on tasks (user_id, sync_seq)`.execute(db); }')
