@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/shared/ui/button.tsx b/apps/web/src/shared/ui/button.tsx
-index 8d7302f..99ef860 100644
+index 8d7302f8..99ef860b 100644
 --- a/apps/web/src/shared/ui/button.tsx
 +++ b/apps/web/src/shared/ui/button.tsx
 @@ -2,15 +2,18 @@ import * as stylex from '@stylexjs/stylex';
@@ -37,7 +37,7 @@ index 8d7302f..99ef860 100644
        {...stylex.props(baseButtonStyles.root, ...look)}
      >
 diff --git a/apps/web/src/shared/ui/card.tsx b/apps/web/src/shared/ui/card.tsx
-index 47f299e..79d3fb9 100644
+index 47f299ea..79d3fb9c 100644
 --- a/apps/web/src/shared/ui/card.tsx
 +++ b/apps/web/src/shared/ui/card.tsx
 @@ -1,12 +1,16 @@
@@ -84,7 +84,7 @@ index 47f299e..79d3fb9 100644
        </PressButton>
      );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331..3060c4f 100644
+index 009c331f..2b522743 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
 @@ -1,11 +1,10 @@
@@ -108,7 +108,7 @@ index 009c331..3060c4f 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-@@ -54,11 +52,73 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -54,11 +52,77 @@ describe('누르는 동안의 효과 (T352)', () => {
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
  
@@ -134,6 +134,7 @@ index 009c331..3060c4f 100644
 +    { name: '포커스를 잃으면', end: (button: HTMLElement) => fireEvent.blur(button) },
 +  ])('Enter로도 줄어들고, $name 돌아온다', async ({ end }) => {
 +    const button = renderButton(<Button>저장</Button>);
++    act(() => button.focus());
 +    fireEvent.keyDown(button, { key: 'Enter' });
 +    fireEvent.keyDown(button, { key: 'Enter', repeat: true });
 +    fireEvent.keyUp(button, { key: 'Shift' });
@@ -174,7 +175,10 @@ index 009c331..3060c4f 100644
 +  it('단추가 직접 이벤트를 듣지 않는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {
 +    const added: string[] = [];
 +    const addEventListener = HTMLButtonElement.prototype.addEventListener;
-+    HTMLButtonElement.prototype.addEventListener = function (this: HTMLButtonElement, ...args: Parameters<typeof addEventListener>) {
++    HTMLButtonElement.prototype.addEventListener = function (
++      this: HTMLButtonElement,
++      ...args: Parameters<typeof addEventListener>
++    ) {
 +      added.push(args[0]);
 +      return addEventListener.apply(this, args);
 +    };
@@ -187,7 +191,7 @@ index 009c331..3060c4f 100644
    });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
-index 661d164..234b2cc 100644
+index 661d1646..234b2ccd 100644
 --- a/apps/web/src/shared/ui/press-button.tsx
 +++ b/apps/web/src/shared/ui/press-button.tsx
 @@ -1,11 +1,67 @@
@@ -265,7 +269,7 @@ index 661d164..234b2cc 100644
    );
  }
 diff --git a/apps/web/src/shared/ui/row.tsx b/apps/web/src/shared/ui/row.tsx
-index c966c21..f237247 100644
+index c966c218..f2372475 100644
 --- a/apps/web/src/shared/ui/row.tsx
 +++ b/apps/web/src/shared/ui/row.tsx
 @@ -1,11 +1,15 @@
