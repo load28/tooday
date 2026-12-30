@@ -30,7 +30,7 @@ async function metrics() {
   const m = Object.fromEntries(metrics.map((x: any) => [x.name, x.value]));
   return { task: m.TaskDuration, script: m.ScriptDuration, layout: m.LayoutDuration, style: m.RecalcStyleDuration, nodes: m.Nodes, heap: m.JSHeapUsedSize };
 }
-const settle = () => page.evaluate(`new Promise((r) => { let last = performance.now(); const tick = () => { const n = performance.now(); if (n - last > 40) last = n; if (n - t0 > 400 && n - last > 250) r(); else requestAnimationFrame(tick); }; const t0 = performance.now(); requestAnimationFrame(tick); })`);
+const settle = () => page.evaluate(`new Promise((r) => { const t0 = performance.now(); let prev = t0, busy = t0; const tick = () => { const n = performance.now(); if (n - prev > 40) busy = n; prev = n; if (n - t0 > 400 && n - busy > 250 || n - t0 > 15000) r(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
 async function tap(find: string) {
   const box = await waitFor(async () => { const b = await page.evaluate(`(() => { const e = ${find}; if (!e) throw new Error('no element'); e.scrollIntoView({block:'nearest'}); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); return b; });
   await page.evaluate(`window.ev = []; window.po?.disconnect(); window.po = new PerformanceObserver((l) => ev.push(...l.getEntries().filter((e) => e.name === 'click').map((e) => e.duration))); po.observe({ type: 'event', durationThreshold: 16 });`);
@@ -72,7 +72,7 @@ test.each(SIZES)('n=%d', async (n) => {
     await settle();
     r.remote = diff(before, await metrics());
     r.todo = await tap(button('할 일'));
-    rows.push(r);
+    rows.push(r); console.log('BENCH-RAW', V, n, JSON.stringify(r));
   }
   const med = (k: string, f: string) => rows.map((r: any) => r[k][f]).filter((x: any) => x !== undefined).sort((a: number, b: number) => a - b)[1];
   for (const k of ['open', 'done', 'remote', 'todo']) console.log(`BENCH ${V} n=${n} ${k}: ` + ['click', 'task', 'script', 'layout', 'style'].map((f) => `${f}=${med(k, f)}`).join(' '));
