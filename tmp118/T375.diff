@@ -259,10 +259,10 @@ index 2dfd0bc..0715c65 100644
          </form.Field>
 diff --git a/apps/web/src/shared/form-text-field.test.tsx b/apps/web/src/shared/form-text-field.test.tsx
 new file mode 100644
-index 0000000..598a1b8
+index 0000000..bfd3b16
 --- /dev/null
 +++ b/apps/web/src/shared/form-text-field.test.tsx
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,91 @@
 +// @vitest-environment jsdom
 +import { revalidateLogic, useForm } from '@tanstack/react-form';
 +import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -294,12 +294,30 @@ index 0000000..598a1b8
 +    >
 +      <form.Field name="name">
 +        {(field) => (
-+          <FormTextField field={field} messages={{ min_length: '이름을 적어 주세요.' }} label="이름" name="full-name" maxLength={5} />
++          <FormTextField
++            field={field}
++            messages={{ min_length: '이름을 적어 주세요.' }}
++            label="이름"
++            name="full-name"
++            maxLength={5}
++          />
 +        )}
 +      </form.Field>
 +      <form.Subscribe selector={(state) => state.values.name}>{(name) => <output>{name}</output>}</form.Subscribe>
 +      <button type="submit">저장</button>
 +    </form>
++  );
++}
++
++function ColorForm() {
++  const form = useForm({ defaultValues });
++  return (
++    <form.Field name="color">
++      {(field) => (
++        // @ts-expect-error
++        <FormTextField field={field} label="색" />
++      )}
++    </form.Field>
 +  );
 +}
 +
@@ -319,9 +337,9 @@ index 0000000..598a1b8
 +    });
 +  });
 +
-+  it('검증에 걸리면 화면의 문구를, 서버가 돌려준 오류는 그 문구를 보인다', async () => {
++  it('칸을 떠난 것을 폼에 알리고, 검증 오류는 화면의 문구로, 서버의 오류는 받은 문구로 보인다', async () => {
 +    render(<NameForm serverError="이미 쓰는 이름입니다." />);
-+    fireEvent.click(screen.getByRole('button'));
++    fireEvent.blur(input());
 +    expect(await screen.findByText('이름을 적어 주세요.')).toBeTruthy();
 +    expect(input().getAttribute('aria-invalid')).toBe('true');
 +
@@ -333,17 +351,6 @@ index 0000000..598a1b8
 +  });
 +
 +  it('글자가 아닌 칸은 컴파일에서 거부한다', () => {
-+    function ColorForm() {
-+      const form = useForm({ defaultValues });
-+      return (
-+        <form.Field name="color">
-+          {(field) => (
-+            // @ts-expect-error
-+            <FormTextField field={field} label="색" />
-+          )}
-+        </form.Field>
-+      );
-+    }
 +    expect(ColorForm).toBeTypeOf('function');
 +  });
 +});

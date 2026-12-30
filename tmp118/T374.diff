@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
-index dcb8347..f86937d 100644
+index dcb8347..a02a433 100644
 --- a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
 +++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
 @@ -7,6 +7,8 @@ import {
@@ -59,7 +59,7 @@ index dcb8347..f86937d 100644
 +
 +  await new SqlTaskSyncReader(recording).changes({ userId: USER, ...request });
 +
-+  expect(tables).toEqual(reads);
++  expect(tables).toEqual([...reads]);
 +});
 diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
 index 00d5e9c..d88c2f2 100644
@@ -121,10 +121,10 @@ index 5a057fb..06af600 100644
      it('limit만큼 끊어 받아도 태스크와 프로젝트 변경을 빠짐없이 seq 순으로 받는다', async () => {
        const { tasks, projects, taskSync } = await setup();
 diff --git a/apps/bff/src/platform/db/sync.ts b/apps/bff/src/platform/db/sync.ts
-index e49d892..c6ab69d 100644
+index e49d892..cea7a7b 100644
 --- a/apps/bff/src/platform/db/sync.ts
 +++ b/apps/bff/src/platform/db/sync.ts
-@@ -74,8 +74,15 @@ export function syncPageEnd(seqs: readonly number[], limit: number): number | un
+@@ -74,8 +74,12 @@ export function syncPageEnd(seqs: readonly number[], limit: number): number | un
    return distinct.length > limit ? distinct[limit - 1] : undefined;
  }
  
@@ -132,10 +132,7 @@ index e49d892..c6ab69d 100644
 -export async function prunedSyncSeq(db: Kysely<DatabaseSchema>, userId: string): Promise<number> {
 -  const row = await db.selectFrom('users').select('sync_pruned_seq').where('id', '=', userId).executeTakeFirst();
 -  return row?.sync_pruned_seq ?? 0;
-+export async function syncSeqs(
-+  db: Kysely<DatabaseSchema>,
-+  userId: string,
-+): Promise<{ currentSeq: number; prunedSeq: number }> {
++export async function syncSeqs(db: Kysely<DatabaseSchema>, userId: string): Promise<{ currentSeq: number; prunedSeq: number }> {
 +  const row = await db
 +    .selectFrom('users')
 +    .leftJoin('sync_counters', 'sync_counters.user_id', 'users.id')
