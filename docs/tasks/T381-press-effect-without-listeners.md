@@ -102,8 +102,9 @@ CI의 Chrome). web.dev는 200ms까지를 좋은 반응으로 본다([INP](https:
 - 누름을 알아내는 코드가 우리 것이 된다. 전에는 라이브러리가 했다.
 - 전에는 Enter를 누르면 라이브러리가 단추에 가짜 `pointerdown`과 `pointerup`을 쏘았다. 이제 쏘지 않는다.
 - 그리는 값은 줄 수만큼 그대로 남는다(위 표의 할 일 → 완료).
-- 끌기까지 실은 `framer-motion`의 전체 코드를 `press-button.tsx` 안에서 다시 싣는 실수는 T352의 끌기 테스트가 잡았는데, `drag`라는 prop이 없어져 그
-  테스트를 뺐다. 이제 잡는 것이 없다. 다른 파일에서 싣는 것은 의존 규칙이 막는다.
+- T352의 끌기 테스트는 `drag`라는 prop이 없어져 뺐다. `press-button.tsx`를 `motion.button`이나 끌기까지 실은 `domMax`로 되돌리면 새 테스트가
+  잡는다([실행](https://github.com/load28/tooday/actions/runs/52763005786)). 라이브러리 전체를 단추에 쓰지 않고 이 파일에서 싣기만 하는 실수는 잡지 않는다.
+  다른 파일에서 싣는 것은 의존 규칙이 막는다.
 - 실제 휴대전화, Safari, Firefox에서는 재지 않았다.
 
 ## 완료 기준
