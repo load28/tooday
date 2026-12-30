@@ -142,5 +142,5 @@ it.each([
 
   await new SqlTaskSyncReader(recording).changes({ userId: USER, ...request });
 
-  expect(tables).toEqual(reads);
+  expect(tables).toEqual([...reads]);
 });
