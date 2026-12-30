@@ -1,0 +1,1 @@
+m=$1; shift; python3 tmp373/gen.py "$@"; rm -rf tmp373/__pycache__; git add -A tmp373 .github/workflows/tmp373.yml apps docs; git commit -qm "chore: tmp373 $m"; git push -q -u origin HEAD 2>&1 | tail -2; git rev-parse --short HEAD

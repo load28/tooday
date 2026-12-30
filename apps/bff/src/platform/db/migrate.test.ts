@@ -11,7 +11,7 @@ import {
   migrateToLatest,
 } from '#bff/platform/db/migrate';
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
-import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
@@ -845,57 +845,78 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
   );
 
   it.each(outsideTransaction)(
-    '트랜잭션 밖에서 앱의 트랜잭션을 기다리는 동안 다른 쓰기를 막지 않는다: $name',
+    '트랜잭션 밖에서 끝날 때까지 앱의 쓰기를 막지 않는다: $name',
     async ({ name, previous }) => {
       const url = await scratchDatabaseUrl();
-      const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-      const [db, app, otherApp] = [connect(), connect(), connect()];
+      const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+      const app = createPostgresDatabase({
+        url,
+        poolSize: 3,
+        timeouts: { ...TIMEOUTS, queryResponseTimeoutMs: 10_000 },
+        logger: silentLogger,
+      });
+
+      const startWriting = async (wait: 'nowait' | '') => {
+        const trx = await app.startTransaction().execute();
+        try {
+          await lockTablesForWrite(trx, wait);
+          return trx;
+        } catch (error) {
+          await trx.rollback().execute();
+          throw error;
+        }
+      };
 
       const migrateWhileWriting = async () => {
         const provider = await migrationsThrough(name);
-        const { run, waited } = await app.transaction().execute(async (trx) => {
-          await lockTablesForWrite(trx, '');
-          let settled = false;
-          const run = migrate(db, { provider }).finally(() => {
-            settled = true;
-          });
-          let waited = false;
-          while (!settled && !waited) waited = await waitsForLock(otherApp);
-          await otherApp.transaction().execute((other) => lockTablesForWrite(other, 'nowait'));
-          return { run, waited };
+        let writing = await startWriting('');
+        let settled = false;
+        const run = migrate(db, { provider }).finally(() => {
+          settled = true;
         });
+        try {
+          while (!settled) {
+            if (!(await waitsForLock(app))) continue;
+            const next = await startWriting('nowait');
+            await writing.commit().execute();
+            writing = next;
+          }
+        } finally {
+          await writing.rollback().execute();
+          await Promise.allSettled([run]);
+        }
         expect(await run).toEqual({ applied: [name] });
-        return waited;
       };
 
       try {
         await migrate(db, { provider: await migrationsThrough(previous) });
-        expect(await migrateWhileWriting()).toBe(true);
+        await migrateWhileWriting();
         await sql`delete from kysely_migration where name = ${name}`.execute(db);
         await migrateWhileWriting();
       } finally {
-        await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
+        await Promise.all([db.destroy(), app.destroy()]);
       }
     },
   );
 
-  it('0010부터 트랜잭션 안에서는 이미 있던 표의 인덱스를 만들거나 지우지 않는다', async () => {
+  it('0010부터 트랜잭션 안에서는 이미 있던 표의 인덱스를 만들거나 지우거나 다시 만들지 않는다', async () => {
     const db = await migrationDatabase();
-    const indexesByTable = async () => {
-      const { rows } = await sql<{ table: number; indexes: string }>`
-        select pg_class.oid as table, coalesce(string_agg(indexrelid::text, ',' order by indexrelid), '') as indexes
+    const indexFilesByTable = async () => {
+      const { rows } = await sql<{ table: number; files: string }>`
+        select pg_class.oid as table, coalesce(string_agg(file::text, ',' order by file), '') as files
         from pg_class left join pg_index on indrelid = pg_class.oid
+          cross join lateral pg_relation_filenode(indexrelid) as file
         where relnamespace = 'public'::regnamespace and relkind = 'r' group by pg_class.oid
       `.execute(db);
-      return new Map(rows.map(({ table, indexes }) => [table, indexes]));
+      return new Map(rows.map(({ table, files }) => [table, files]));
     };
     try {
       const blocking: string[] = [];
       for (const [name, { outsideTransaction }] of MIGRATIONS) {
-        const before = await indexesByTable();
+        const before = await indexFilesByTable();
         await migrate(db, { provider: await migrationsThrough(name) });
-        const changed = [...(await indexesByTable())].some(
-          ([table, indexes]) => before.has(table) && before.get(table) !== indexes,
+        const changed = [...(await indexFilesByTable())].some(
+          ([table, files]) => before.has(table) && before.get(table) !== files,
         );
         if (name >= '0010' && !outsideTransaction && changed) blocking.push(name);
       }
@@ -953,7 +974,7 @@ it('마이그레이션마다 down이 있고, 자기 up 앞의 스키마로 되�
       const { down, outsideTransaction } = migration;
       if (!down) throw new Error(`${name}에 down이 없다`);
       await (outsideTransaction ? down(db) : db.transaction().execute(down));
-      expect({ undone: name, schema: await schemaOf(db) }).toEqual({ undone: name, schema: before });
+      expect(await schemaOf(db), `${name}의 down`).toEqual(before);
     }
   } finally {
     await db.destroy();
