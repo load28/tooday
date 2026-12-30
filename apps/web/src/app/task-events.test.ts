@@ -1,7 +1,13 @@
-import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+import {
+  SYNC_ACCOUNT_CHANGED_EVENT,
+  SYNC_CHANGE_EVENT,
+  SYNC_EVENTS_PATH,
+  SYNC_PING_EVENT,
+  SYNC_PING_INTERVAL_MS,
+} from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshSession } from '@/app/refresh-session';
-import { subscribeTaskEvents } from '@/app/task-events';
+import { LONGEST_SILENCE_MS, subscribeTaskEvents } from '@/app/task-events';
 
 vi.mock('@/app/bff-fetch', () => ({ accountUrl: (path: string, userId: string) => `${path}?account=${userId}` }));
 vi.mock('@/app/refresh-session', () => ({ refreshSession: vi.fn(async () => true) }));
@@ -175,7 +181,10 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
     const listener = vi.fn();
     const stop = subscribe({ onChange: listener });
 
-    for (let i = 0; i < 4; i++) await failLatestAndWait();
+    for (let i = 0; i < 2; i++) {
+      await failLatest();
+      await failLatestAndWait();
+    }
     latestSource().emit(SYNC_CHANGE_EVENT);
 
     expect(connectedAt()).toEqual([0, 0, 15_000, 15_000, 45_000]);
@@ -255,5 +264,73 @@ describe('subscribeTaskEvents — 다시 붙기', () => {
 
     expect(vi.getTimerCount()).toBe(0);
     expect(FakeEventSource.instances).toHaveLength(1);
+  });
+});
+
+describe('subscribeTaskEvents — 소식이 끊긴 연결 (T379)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+  });
+
+  it('핑도 신호도 오지 않으면 그 연결을 닫고 새로 붙는다', async () => {
+    const stop = subscribe();
+    latestSource().emit('open');
+    await vi.advanceTimersByTimeAsync(125_000);
+    expect(connectedAt()).toEqual([0, 62_500, 125_000]);
+    expect(FakeEventSource.instances.map(({ readyState }) => readyState)).toEqual([
+      FakeEventSource.CLOSED,
+      FakeEventSource.CLOSED,
+      FakeEventSource.CONNECTING,
+    ]);
+    expect(refreshSession).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it.each([
+    ['연결이 열렸다는', 'open'],
+    ['핑', SYNC_PING_EVENT],
+    ['변경', SYNC_CHANGE_EVENT],
+    ['브라우저가 스스로 다시 붙는 중이라는', 'error'],
+  ])('%s 소식마다 처음부터 다시 기다린다', async (_, sign) => {
+    const stop = subscribe();
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(SYNC_PING_INTERVAL_MS * 2);
+      latestSource().emit(sign);
+    }
+    expect(connectedAt()).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(LONGEST_SILENCE_MS);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    stop();
+  });
+
+  it('핑은 변경으로도, 실패가 이어지던 연결이 살아난 것으로도 보지 않는다', async () => {
+    vi.mocked(refreshSession).mockRejectedValue(new Error('503'));
+    const listener = vi.fn();
+    const stop = subscribe({ onChange: listener });
+    await failLatestAndWait();
+    latestSource().emit(SYNC_PING_EVENT);
+    await failLatestAndWait();
+    expect(connectedAt()).toEqual([0, 15_000, 45_000]);
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('닫힌 연결의 세션 갱신을 기다리는 동안은 새로 붙지 않는다', async () => {
+    const refresh = pendingRefresh();
+    const stop = subscribe();
+    await failLatest();
+    await vi.advanceTimersByTimeAsync(LONGEST_SILENCE_MS * 2);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    refresh.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connectedAt()).toEqual([0, LONGEST_SILENCE_MS * 2]);
+    stop();
+  });
+
+  it('구독을 끝내면 새로 붙지 않는다', async () => {
+    const stop = subscribe();
+    latestSource().emit('open');
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -501,7 +501,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | `BFF_REQUIRE_TLS_BACKENDS=true` | RDS `sslmode=verify-full`, Redis `rediss://`가 아니면 기동하지 않는다. RDS CA는 BFF 이미지에 들어 있다 |
 | `BFF_EXPECTED_REPLICAS` | HPA 최소값. Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065) |
 | `BFF_PUBLIC_URL`·`BFF_INTERNAL_URL` | 웹이 실행 시 읽는 BFF 주소(T058) |
-| ALB `idle_timeout=60` | SSE ping 25초, BFF keep-alive 75초 사이(T056) |
+| ALB `idle_timeout=60` | SSE ping 25초, BFF keep-alive 75초 사이(T056). 웹도 이 ping이 62.5초 동안 없으면 새로 붙는다(T379). ping 간격을 60초쯤으로 늘리거나 이름을 바꾸면, 새 웹을 배포해도 전에 열어 둔 탭은 멀쩡한 연결을 되풀이해 다시 연다 |
 | ALB `routing.http.desync_mitigation_mode=strictest` | RFC 7230을 지키지 않는 요청(AWS 분류 Acceptable·Ambiguous·Severe)은 ALB가 막고 Pod에 넘기지 않는다. 기본 `defensive`는 Acceptable·Ambiguous를 Pod까지 넘긴다(T196) |
 | ALB `routing.http.drop_invalid_header_fields.enabled=true` | 유효하지 않은 헤더 필드는 ALB가 지운 뒤 요청을 넘긴다. 기본 `false`는 그대로 넘긴다 |
 | ALB `access_logs.s3.enabled=true`, `access_logs.s3.bucket=<ALB_ACCESS_LOG_BUCKET>` | 액세스 로그는 기본 꺼짐이다. 막힌 요청의 분류 이유(`classification_reason`)는 액세스 로그에만 남는다(T199). 버킷은 Terraform `alb-access-logs.tf`가 만든다 |

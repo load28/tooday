@@ -20,7 +20,7 @@ Store는 서버 원본도 액션 실행 상태도 아닌 클라이언트 상태�
 못하도록 entities만 mutation을 만든다.
 흐름은 **화면의 `mutate` → DB 명령 → 서버 요청과 DB 반영 → live query 갱신**이며, 같은 실행의
 대기·오류는 mutation 상태로 화면에 돌아온다. 성공 후 화면 동작(이동·시트 닫기·draft 정리)은
-`mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다.
+`mutate(input, { onSuccess })`에 둔다. 화면은 catch로 실패를 따로 보관하지 않는다. 여러 업무를 한 화면에서 고칠 때는 [`useTaskRowActions`](#여러-업무를-한-화면에서-고칠-때-t378)가 모은다.
 이 콜백은 mutation을 쥔 컴포넌트가 답보다 먼저 언마운트되면 불리지 않는다([TanStack Query](https://tanstack.com/query/latest/docs/framework/react/guides/mutations)).
 그래서 삭제처럼 성공하면 보던 행이 사라지는 명령은 그 행이 없어도 남는 컴포넌트가 쥔다(T315).
 
@@ -59,6 +59,7 @@ Context는 이 두 기능만 전달한다. 명령 객체 자체는 화면에 공
 | 프로젝트 전체·완료 건수 | 사용자별 집계 DB 컬렉션 | DB live query |
 | 인증 사용자 | router / SSR 요청별 인증 Query와 그것을 구독하는 DB 뷰 | DB live query(가드는 Query) |
 | 액션 대기·오류 | 업무 액션 mutation (`useTaskAction`/`useAuthAction`) | `isPending`·`isError`·`reset` |
+| 한 화면에서 고치는 여러 업무의 대기·오류 | `useTaskRowActions` (화면마다 하나) | `runningTaskIds`·`hasFailed`·`dismissFailure` |
 | 선택 날짜·탭·열린 시트 | 페이지 Store | Context로 Atom 객체 전달 후 개별 구독 |
 | 첫 로드 이후 동기화 실패 | 서버 캐시의 `syncError` Atom | `useTaskSyncError()` |
 | 입력 중인 값 | TanStack Form 또는 지역 draft | 폼의 검증·dirty 상태 유지 |
@@ -247,7 +248,8 @@ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실
   그사이 다른 기기가 고친 값을 옛 의도로 덮을 수 있기 때문이다. 가입이나 비밀번호 변경 같은 인증의 쓰기는 다시 보내지 않고
   델타로도 오지 않는다. SSE는 이 상한을 받지 않는다.
 - SSE는 활성 sync 원본들이 공유하고, 마지막 원본 cleanup에서 닫는다. 데이터 환경을
-  Context로 공급하는 것만으로 연결을 유지하지 않는다.
+  Context로 공급하는 것만으로 연결을 유지하지 않는다. 핑도 신호도, 브라우저가 스스로 다시 붙는 중이라는 `error`도 62.5초
+  (`app/task-events.ts`의 `LONGEST_SILENCE_MS`, 핑 간격의 2.5배) 동안 없으면 끊긴 것으로 보고 닫은 뒤 새로 연다(T379).
 - 로그아웃·세션 상실·사용자 변경은 AbortController로 이전 요청·대기 액션을 차단하고,
   DB와 Query를 명시적으로 비운다. GC는 보안 경계를 대체하지 않는다.
 - 다른 탭이 계정을 바꾼 것을 알게 되면 캐시를 골라 비우지 않고 문서를 새로 연다
@@ -288,6 +290,17 @@ Provider가 캐시 인스턴스마다 만들어 세션 간 상태가 섞이지 �
 Form으로 작성하는 화면은 액션의 `mutateAsync`를 제출 함수에서 호출하고, 표시는 Form의
 isSubmitting/formError를 재사용한다.
 
+### 여러 업무를 한 화면에서 고칠 때 (T378)
+
+mutation은 마지막에 부른 실행 하나만 지켜본다([Consecutive mutations](https://tanstack.com/query/latest/docs/framework/react/guides/mutations#consecutive-mutations)).
+업무 A를 누르고 B를 누르면 A의 실패를 `isError`로 볼 수 없다. 그래서 오늘 화면의 체크와 인사이트의 밀린 일은 `mutateAsync`를
+`useTaskRowActions`의 `run(taskId, …)`으로 부른다.
+
+- 업무마다 마지막 실행을 기억한다. **실패는 그 업무의 마지막 실행일 때 알린다.** 다른 업무의 성공은 그 알림을 지우지 않는다.
+- 같은 업무를 다시 눌렀으면 앞 실행의 실패는 알리지 않는다. 같은 값을 고치는 실행이라 나중에 누른 것이 결과를 정하기 때문이다.
+  한 업무의 서로 다른 값을 고치는 액션이 있으면, 끝날 때까지 그 줄을 잠가 겹치지 않게 한다(인사이트의 "오늘로"와 완료).
+- 새로 누르면 앞의 알림을 내린다. 화면을 떠나면 기억도 사라져, 그 뒤의 실패는 알리지 않는다.
+
 ### 생성 폼의 id
 
 서버가 만들었는데 답을 잃으면 화면은 실패로 보인다. 다시 눌렀을 때 둘이 되지 않게, 생성 폼은 `useSubmitOnce`로 보낸다(T277).
@@ -304,6 +317,6 @@ isSubmitting/formError를 재사용한다.
 
 ## 에러
 
-폼은 기존 `formError`를 사용한다. 오늘 토글, 상세 수정·삭제, 로그아웃은 액션 mutation의
-`isError`를 표시한다. 상세 제목은 draft가 없을 때 원격 제목을 그대로 보여 주고, 작성 중이면
+폼은 기존 `formError`를 사용한다. 상세 수정·삭제, 로그아웃은 액션 mutation의 `isError`를, 오늘 토글과
+인사이트의 밀린 일은 `useTaskRowActions`의 `hasFailed`를 표시한다. 상세 제목은 draft가 없을 때 원격 제목을 그대로 보여 주고, 작성 중이면
 draft를 유지한다. 저장 실패 시 입력을 잃지 않는다.

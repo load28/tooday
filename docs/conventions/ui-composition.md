@@ -18,10 +18,13 @@
    `styles.root`를 먼저 깔고 `sx`를 뒤에 놓으므로, 파생 컴포넌트가 넘긴 스타일이
    **항상 결정적으로 이긴다**(ui-styling.md의 병합 규칙 참고). 레이어를 쓰지 않는다.
 
-누르는 동안 스프링으로 움직이는 효과(`whileTap`)는 `shared/ui/press-button.tsx`의 `PressButton`으로 준다.
-`Button`, `Card`, `Row`가 이것을 쓴다. `framer-motion`의 `motion.*`는 끌기와 레이아웃 애니메이션까지 첫 묶음에
-싣고, `PressButton`은 그 둘이 없는 `domAnimation`만 싣는다. 그래서 웹의 제품 코드에서 `framer-motion`은 이 파일만
-가져온다(의존 규칙 `web-framer-motion-only-in-press-button`, T352). 타입은 `PressButtonProps`를 쓴다.
+누르는 동안 스프링으로 움직이는 효과는 `shared/ui/press-button.tsx`의 `PressButton`에 `effect`(쉴 때 값, 눌렀을 때 값,
+스프링)로 준다. `Button`, `Card`, `Row`가 이것을 쓴다. `PressButton`은 누름을 React의 이벤트로 알고, 눌렀을 때만
+`framer-motion`의 `animate`를 부른다. `motion.*`나 `m.*`로 단추를 만들지 않는다. 단추마다 이벤트를 직접 듣고 사라질 때
+하나씩 떼어, 줄이 많은 목록을 치울 때 화면이 멈춘다(T381). 의존 규칙 둘이 이것을 막는다. 웹의 제품 코드는
+`framer-motion`에서 `framer-motion/dom`만 가져오고(`web-framer-motion-only-dom-entry`), 그것도 이 파일만
+가져온다(`web-framer-motion-only-in-press-button`). 타입은 `PressEffect`와 `PressButtonProps`를 쓴다.
+`effect`는 모듈 상수로 둔다. 그릴 때마다 새로 만들면 누르는 동안 효과가 다시 시작한다.
 
 폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
 넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).

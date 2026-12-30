@@ -1,12 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from 'react';
-import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
+import { PressButton, type PressButtonProps, type PressEffect } from '@/shared/ui/press-button';
 import type { SurfaceSx } from '@/styles/sx';
 import { anim, color, radii, shadow, space } from '@/styles/tokens.stylex';
 
-// TDS식 press 딤 — whileTap이 --press-dim(0↔1)을 스프링으로 구동해 ::before 딤 opacity를 애니메이션한다.
+// TDS식 press 딤 — PressButton이 --press-dim(0↔1)을 스프링으로 구동해 ::before 딤 opacity를 애니메이션한다.
 // 색만 바뀌므로 scale은 없다(리스트=축소 X). 색 보간을 피해 opacity로 구동한다.
-const PRESS_DIM = { type: 'spring', stiffness: 700, damping: 42, mass: 0.5 } as const;
+const PRESS_DIM: PressEffect = {
+  rest: { '--press-dim': 0 },
+  pressed: { '--press-dim': 1 },
+  transition: { type: 'spring', stiffness: 700, damping: 42, mass: 0.5 },
+};
 
 const base = stylex.create({
   root: {
@@ -19,6 +23,7 @@ const base = stylex.create({
     transitionTimingFunction: anim.easingExit,
   },
   interactive: {
+    '--press-dim': 0,
     position: 'relative',
     cursor: 'pointer',
     WebkitTapHighlightColor: 'transparent',
@@ -26,7 +31,7 @@ const base = stylex.create({
     userSelect: 'none',
     outline: { default: null, ':is(:focus-visible, [data-focus-visible])': 'none' },
     boxShadow: { default: null, ':is(:focus-visible, [data-focus-visible])': shadow.focus },
-    // press 딤 — 크기 무관 state layer 오버레이(::before). --press-dim을 Framer Motion whileTap이 구동한다.
+    // press 딤 — 크기 무관 state layer 오버레이(::before). --press-dim을 PressButton이 구동한다.
     '::before': {
       content: '""',
       position: 'absolute',
@@ -89,14 +94,7 @@ export function Card<T extends ElementType = 'div'>(props: CardProps<T>) {
   // interactive 카드는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
   if (interactive) {
     return (
-      <PressButton
-        type="button"
-        initial={{ '--press-dim': 0 }}
-        whileTap={{ '--press-dim': 1 }}
-        transition={PRESS_DIM}
-        {...(rest as unknown as PressButtonProps)}
-        {...styleProps}
-      >
+      <PressButton type="button" {...(rest as Omit<PressButtonProps, 'effect'>)} effect={PRESS_DIM} {...styleProps}>
         {children}
       </PressButton>
     );

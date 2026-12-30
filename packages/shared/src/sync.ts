@@ -56,6 +56,8 @@ export const SYNC_EVENTS_PATH = '/sync/events';
 
 export const SYNC_CHANGE_EVENT = 'change';
 export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
+export const SYNC_PING_EVENT = 'ping';
+export const SYNC_PING_INTERVAL_MS = 25_000;
 
 export type TaskRangeResponse = v.InferOutput<typeof taskRangeResponseSchema>;
 export type SyncChangesRequest = v.InferOutput<typeof syncChangesRequestSchema>;
