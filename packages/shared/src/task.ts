@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import { idRequestSchema, isoDateSchema, isoTimeSchema } from './fields';
+import { idRequestSchema, isoDateRequestSchema, isoDateSchema, isoTimeSchema } from './fields';
 import { projectSchema } from './project';
 import { storableTextSchema } from './text';
 
@@ -35,8 +35,8 @@ export const taskSchema = v.object({
 });
 
 export const taskRangeEntries = {
-  from: isoDateSchema,
-  to: isoDateSchema,
+  from: isoDateRequestSchema,
+  to: isoDateRequestSchema,
 };
 
 /** `from ≤ to`이고 `to - from ≤ TASK_RANGE_MAX_DAYS`일 */
@@ -58,7 +58,7 @@ export const createTaskRequestSchema = v.object({
   id: v.optional(idRequestSchema),
   title: taskTitleRequestSchema,
   projectId: v.optional(v.nullable(idRequestSchema), null),
-  date: isoDateSchema,
+  date: isoDateRequestSchema,
   startAt: isoTimeSchema,
   durationMin: durationMinRequestSchema,
 });
@@ -71,7 +71,7 @@ export const createTaskRequestSchema = v.object({
 const taskPatchSchema = v.object({
   title: v.optional(taskTitleRequestSchema),
   projectId: v.optional(v.nullable(idRequestSchema)),
-  date: v.optional(isoDateSchema),
+  date: v.optional(isoDateRequestSchema),
   startAt: v.optional(isoTimeSchema),
   durationMin: v.optional(durationMinRequestSchema),
   status: v.optional(taskStatusSchema),
