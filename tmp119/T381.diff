@@ -37,7 +37,7 @@ index 8d7302f..99ef860 100644
        {...stylex.props(baseButtonStyles.root, ...look)}
      >
 diff --git a/apps/web/src/shared/ui/card.tsx b/apps/web/src/shared/ui/card.tsx
-index 47f299e..a5af4a6 100644
+index 47f299e..79d3fb9 100644
 --- a/apps/web/src/shared/ui/card.tsx
 +++ b/apps/web/src/shared/ui/card.tsx
 @@ -1,12 +1,16 @@
@@ -67,21 +67,24 @@ index 47f299e..a5af4a6 100644
      position: 'relative',
      cursor: 'pointer',
      WebkitTapHighlightColor: 'transparent',
-@@ -91,10 +96,8 @@ export function Card<T extends ElementType = 'div'>(props: CardProps<T>) {
+@@ -89,14 +94,7 @@ export function Card<T extends ElementType = 'div'>(props: CardProps<T>) {
+   // interactive 카드는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
+   if (interactive) {
      return (
-       <PressButton
-         type="button"
+-      <PressButton
+-        type="button"
 -        initial={{ '--press-dim': 0 }}
 -        whileTap={{ '--press-dim': 1 }}
 -        transition={PRESS_DIM}
 -        {...(rest as unknown as PressButtonProps)}
-+        {...(rest as Omit<PressButtonProps, 'effect'>)}
-+        effect={PRESS_DIM}
-         {...styleProps}
-       >
+-        {...styleProps}
+-      >
++      <PressButton type="button" {...(rest as Omit<PressButtonProps, 'effect'>)} effect={PRESS_DIM} {...styleProps}>
          {children}
+       </PressButton>
+     );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331..1b25fd1 100644
+index 009c331..1674eba 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
 @@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
@@ -92,7 +95,7 @@ index 009c331..1b25fd1 100644
  import { Row } from '@/shared/ui/row';
  
  afterEach(cleanup);
-@@ -46,7 +45,6 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -46,19 +45,10 @@ describe('누르는 동안의 효과 (T352)', () => {
      { name: 'Row', ui: <Row interactive>업무</Row> },
    ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
      const button = renderButton(ui);
@@ -100,10 +103,10 @@ index 009c331..1b25fd1 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-@@ -54,11 +52,4 @@ describe('누르는 동안의 효과 (T352)', () => {
+     await release(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
- 
+-
 -  it('끌기 기능은 싣지 않는다', async () => {
 -    const button = renderButton(<PressButton drag>업무</PressButton>);
 -    await press(button);
@@ -113,10 +116,10 @@ index 009c331..1b25fd1 100644
 -  });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
-index 661d164..adbad03 100644
+index 661d164..a086e80 100644
 --- a/apps/web/src/shared/ui/press-button.tsx
 +++ b/apps/web/src/shared/ui/press-button.tsx
-@@ -1,11 +1,39 @@
+@@ -1,11 +1,45 @@
 -import { domAnimation, type HTMLMotionProps, LazyMotion, m } from 'framer-motion';
 +import { animate, type DOMKeyframesDefinition, type Transition } from 'framer-motion/dom';
 +import type { ComponentPropsWithRef, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
@@ -134,7 +137,12 @@ index 661d164..adbad03 100644
 +
 +const heldButtons = new WeakSet<HTMLButtonElement>();
 +
-+function holdUntil(target: EventTarget, endings: string[], button: HTMLButtonElement, { rest, pressed, transition }: PressEffect) {
++function holdUntil(
++  target: EventTarget,
++  endings: string[],
++  button: HTMLButtonElement,
++  { rest, pressed, transition }: PressEffect,
++) {
 +  if (button.disabled || heldButtons.has(button)) return;
 +  heldButtons.add(button);
 +  animate(button, pressed, transition);
@@ -147,7 +155,8 @@ index 661d164..adbad03 100644
 +  for (const ending of endings) target.addEventListener(ending, release);
 +}
 +
-+const isPrimaryPress = ({ pointerType, button, isPrimary }: ReactPointerEvent) => (pointerType === 'mouse' ? button === 0 : isPrimary);
++const isPrimaryPress = ({ pointerType, button, isPrimary }: ReactPointerEvent) =>
++  pointerType === 'mouse' ? button === 0 : isPrimary;
  
 -export function PressButton(props: PressButtonProps) {
 -  return (
@@ -165,7 +174,7 @@ index 661d164..adbad03 100644
 +  return <button {...props} onPointerDown={pressByPointer} onKeyDown={pressByKey} />;
  }
 diff --git a/apps/web/src/shared/ui/row.tsx b/apps/web/src/shared/ui/row.tsx
-index c966c21..9cc0fc0 100644
+index c966c21..f237247 100644
 --- a/apps/web/src/shared/ui/row.tsx
 +++ b/apps/web/src/shared/ui/row.tsx
 @@ -1,11 +1,15 @@
@@ -194,16 +203,19 @@ index c966c21..9cc0fc0 100644
      position: 'relative',
      cursor: 'pointer',
      WebkitTapHighlightColor: 'transparent',
-@@ -131,10 +136,8 @@ export function Row<T extends ElementType = 'div'>(props: RowProps<T>) {
+@@ -129,14 +134,7 @@ export function Row<T extends ElementType = 'div'>(props: RowProps<T>) {
+   // interactive 로우는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
+   if (interactive) {
      return (
-       <PressButton
-         type="button"
+-      <PressButton
+-        type="button"
 -        initial={{ '--press-dim': 0 }}
 -        whileTap={{ '--press-dim': 1 }}
 -        transition={PRESS_DIM}
 -        {...(rest as unknown as PressButtonProps)}
-+        {...(rest as Omit<PressButtonProps, 'effect'>)}
-+        effect={PRESS_DIM}
-         {...styleProps}
-       >
+-        {...styleProps}
+-      >
++      <PressButton type="button" {...(rest as Omit<PressButtonProps, 'effect'>)} effect={PRESS_DIM} {...styleProps}>
          {slots}
+       </PressButton>
+     );
