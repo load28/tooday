@@ -7,6 +7,8 @@ import {
   type PostgresPool,
   type PostgresPoolClient,
   type PostgresQueryResult,
+  SelectQueryNode,
+  TableNode,
 } from 'kysely';
 import pg from 'pg';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
@@ -76,8 +78,11 @@ async function setup() {
   const disturbedDb = new Kysely<DatabaseSchema>({
     dialect: new PostgresDialect({ pool: writeAfterEveryRead(connections, writeEverything) }),
   });
-  return { undisturbed: new SqlTaskSyncReader(db), disturbed: new SqlTaskSyncReader(disturbedDb) };
+  return { db, undisturbed: new SqlTaskSyncReader(db), disturbed: new SqlTaskSyncReader(disturbedDb) };
 }
+
+const tablesOf = ({ from }: SelectQueryNode): string[] =>
+  (from?.froms ?? []).filter(TableNode.is).map(({ table }) => table.identifier.name);
 
 type Read = (reader: TaskSyncReader) => Promise<unknown>;
 
@@ -93,6 +98,7 @@ const READS: Record<keyof TaskSyncReader, Record<string, Read>> & { snapshot: Re
   },
   changes: {
     전부: (reader) => reader.changes({ userId: USER, cursor: 1 }),
+    '바뀐 것이 없음': (reader) => reader.changes({ userId: USER, cursor: 5 }),
     '다음 페이지가 있음': (reader) => reader.changes({ userId: USER, cursor: 1, limit: 1 }),
     '마지막 페이지': (reader) => reader.changes({ userId: USER, cursor: 1, limit: 3 }),
   },
@@ -108,4 +114,33 @@ it.each(CASES)('%s: 읽기마다 그 뒤에 다른 쓰기가 끝나도 읽기 �
 
   expect(await read(disturbed)).toEqual(before);
   expect(await read(undisturbed).catch((error: unknown) => error)).not.toEqual(before);
+});
+
+it.each([
+  { name: '바뀐 것이 없으면 번호만', request: { cursor: 5, limit: 3 }, reads: ['users'] },
+  {
+    name: '남은 번호가 limit을 넘지 않으면 번호와 바뀐 행만',
+    request: { cursor: 2, limit: 3 },
+    reads: ['users', 'tasks', 'projects'],
+  },
+  { name: 'limit이 없으면 번호와 바뀐 행만', request: { cursor: 1 }, reads: ['users', 'tasks', 'projects'] },
+  {
+    name: '남은 번호가 limit을 넘으면 끊을 자리까지',
+    request: { cursor: 1, limit: 3 },
+    reads: ['users', 'tasks', 'projects', 'tasks', 'projects'],
+  },
+])('changes는 $name 읽는다 (T374)', async ({ request, reads }) => {
+  const { db } = await setup();
+  const tables: string[] = [];
+  const recording = db.withPlugin({
+    transformQuery: ({ node }) => {
+      if (SelectQueryNode.is(node)) tables.push(...tablesOf(node));
+      return node;
+    },
+    transformResult: async ({ result }) => result,
+  });
+
+  await new SqlTaskSyncReader(recording).changes({ userId: USER, ...request });
+
+  expect(tables).toEqual([...reads]);
 });

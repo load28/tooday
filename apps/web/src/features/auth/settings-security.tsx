@@ -11,9 +11,10 @@ import { useAuthAction } from '@/entities/auth/context';
 import { accountErrorMessage } from '@/features/auth/account-errors';
 import { styles } from '@/features/auth/settings-screen.styles';
 import { useSettingsStore } from '@/features/auth/settings-store';
-import { fieldErrorMessage, useFormMessages } from '@/shared/form';
+import { useFormMessages } from '@/shared/form';
+import { FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
-import { BottomSheet, Button, Stack, Text, TextField } from '@/shared/ui';
+import { BottomSheet, Button, Stack, Text } from '@/shared/ui';
 
 /** 설정 > 보안 섹션 (T051 D): 비밀번호 변경 · 모든 기기 로그아웃 · 계정 삭제 */
 export function SecuritySection() {
@@ -97,33 +98,29 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
         <Stack gap="lg" sx={styles.sheetActions}>
           <form.Field name="currentPassword">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.settings.security.currentPassword}
                 size="xl"
                 type="password"
                 name="current-password"
                 autoComplete="current-password"
                 maxLength={MAX_LOGIN_PASSWORD_LENGTH}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.currentPassword)}
               />
             )}
           </form.Field>
           <form.Field name="newPassword">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.settings.security.newPassword}
                 size="xl"
                 type="password"
                 name="new-password"
                 autoComplete="new-password"
                 maxLength={MAX_PASSWORD_LENGTH}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.newPassword)}
               />
             )}
           </form.Field>
@@ -226,17 +223,15 @@ export function DeleteAccountSheet() {
             <Stack gap="lg" sx={styles.sheetActions}>
               <form.Field name="password">
                 {(field) => (
-                  <TextField
+                  <FormTextField
+                    field={field}
+                    messages={messages}
                     label={t.settings.security.currentPassword}
                     size="xl"
                     type="password"
                     name="password"
                     autoComplete="current-password"
                     maxLength={MAX_LOGIN_PASSWORD_LENGTH}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.currentTarget.value)}
-                    error={fieldErrorMessage(field.state.meta.errors, messages.password)}
                   />
                 )}
               </form.Field>

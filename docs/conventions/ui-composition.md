@@ -23,6 +23,9 @@
 싣고, `PressButton`은 그 둘이 없는 `domAnimation`만 싣는다. 그래서 웹의 제품 코드에서 `framer-motion`은 이 파일만
 가져온다(의존 규칙 `web-framer-motion-only-in-press-button`, T352). 타입은 `PressButtonProps`를 쓴다.
 
+폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
+넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).
+
 상태에 따라 바뀌는 시각 요소는 JS 조건부 렌더가 아니라 Ark가 붙이는
 `data-state`로 처리한다 — 스타일 안에서 `:is([data-state="on"])` 조건을 쓴다.
 그 상태가 **자손**에 반영돼야 하면 조상이 변수를 내려보내고 자손이 읽는다
