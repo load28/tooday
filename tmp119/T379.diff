@@ -102,6 +102,19 @@ index 33ba3a1..b2f3adb 100644
        if (refreshedOnce) {
          reconnectLater();
          return;
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 9679b26..df821bb 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -54,6 +54,8 @@ export type { ProjectChange, SyncChangesRequest, SyncChangesResponse, TaskChange
+ export {
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
++  SYNC_PING_EVENT,
++  SYNC_PING_INTERVAL_MS,
+   SYNC_CHANGES_LIMIT_MAX,
+   SYNC_CURSOR_MAX,
+   SYNC_EVENTS_PATH,
 diff --git a/packages/shared/src/sync.ts b/packages/shared/src/sync.ts
 index f5de218..ac9e937 100644
 --- a/packages/shared/src/sync.ts
