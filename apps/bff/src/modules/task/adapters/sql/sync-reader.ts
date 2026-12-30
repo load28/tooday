@@ -4,7 +4,7 @@ import { SqlProjectReader } from '#bff/modules/task/adapters/sql/projects';
 import { SqlTaskReader } from '#bff/modules/task/adapters/sql/tasks';
 import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
-import { currentSyncSeq, isSyncCursorExpired, prunedSyncSeq, syncPageEnd } from '#bff/platform/db/sync';
+import { currentSyncSeq, isSyncCursorExpired, syncPageEnd, syncSeqs } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 async function nextChangeSeqs(
@@ -61,16 +61,17 @@ export class SqlTaskSyncReader implements TaskSyncReader {
   changes({ userId, cursor, limit }: ListChangesInput) {
     return this.inOneSnapshot(async (trx) => {
       // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
-      const prunedSeq = await prunedSyncSeq(trx, userId);
+      const { currentSeq, prunedSeq } = await syncSeqs(trx, userId);
       if (isSyncCursorExpired(cursor, prunedSeq)) {
         throw new DomainError(DOMAIN_ERROR_CODES.SYNC_CURSOR_EXPIRED);
       }
+      if (cursor >= currentSeq) return { tasks: [], projects: [], cursor: currentSeq, hasMore: false };
       const pageStart = Math.max(cursor, prunedSeq);
-      const pageEnd =
-        limit === undefined
-          ? undefined
-          : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
-      const window = { userId, cursor, upTo: pageEnd ?? (await currentSyncSeq(trx, userId)) };
+      const fitsInPage = limit === undefined || currentSeq - pageStart <= limit;
+      const pageEnd = fitsInPage
+        ? undefined
+        : syncPageEnd(await nextChangeSeqs(trx, { userId, cursor: pageStart, count: limit + 1 }), limit);
+      const window = { userId, cursor, upTo: pageEnd ?? currentSeq };
       const tasks = await new SqlTaskReader(trx).changesSince(window);
       const projects = await new SqlProjectReader(trx).changesSince(window);
       return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
