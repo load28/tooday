@@ -12,7 +12,7 @@ def fresh():
     for r in psql("select rolname from pg_roles where rolname like 'tooday%'"): psql(f'drop role "{r}"')
     psql('create database tooday_test')
 src=open(F).read()
-for i,(name,subs) in enumerate([m for m in L if which=='mut' or re.search(filt,m[0])]):
+for i,(name,subs) in enumerate([m for m in L if re.search(filt,m[0])]):
     if i%n!=k: continue
     t=src
     for a,b in subs:
