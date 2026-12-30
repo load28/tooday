@@ -250,7 +250,7 @@ describe('import의 모양', () => {
 describe('press-button.tsx', () => {
   const file = `${WEB}/shared/ui/press-button.tsx`;
 
-  test.each([
+  test.each<{ to: string; broken: string[] }>([
     { to: 'framer-motion/dom', broken: [] },
     { to: 'framer-motion', broken: ['web-framer-motion-only-dom-entry'] },
     { to: 'framer-motion/m', broken: ['web-framer-motion-only-dom-entry'] },
