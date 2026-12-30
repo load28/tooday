@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 export PATH=$PWD/node_modules/.bin:$PATH
+[[ $1 == mut_* ]] && set -- mut names "${1#mut_names_}"
 case $1 in
 fmt) biome check --write --diagnostic-level=error apps packages scripts 2>&1 | tail -30; git diff; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bun run lint:deps 2>&1 | tail -5 ;;
 bff) scripts/ci/bff-test-no-skip.sh 2>&1 | grep -aE '\(fail\)|error:|^ *[0-9]+ (pass|fail|skip)|Ran|skip' | tail -30 ;;
