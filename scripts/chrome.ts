@@ -94,14 +94,14 @@ async function connectPage(url: string) {
   });
 
   let lastId = 0;
-  let shownLoaderId = '';
+  const shownLoaderIds = new Set<string>();
   let errors: string[] = [];
   const waiting = new Map<number, (message: Message) => void>();
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(String(data)) as Message;
     const { id, method, params } = message;
     if (id !== undefined) waiting.get(id)?.(message);
-    if (method === 'Page.frameNavigated' && params?.frame && !params.frame.parentId) shownLoaderId = params.frame.loaderId;
+    if (method === 'Page.frameNavigated' && params?.frame && !params.frame.parentId) shownLoaderIds.add(params.frame.loaderId);
     if (method === 'Runtime.exceptionThrown' && params?.exceptionDetails) errors.push(describeException(params.exceptionDetails));
   });
   socket.addEventListener('close', () => {
@@ -134,8 +134,9 @@ async function connectPage(url: string) {
       errors = [];
       const { loaderId, errorText } = await send('Page.navigate', { url: address });
       if (errorText) throw new Error(`${address}: ${errorText}`);
+      if (!loaderId) throw new Error(`${address}: 문서를 새로 열지 않았다`);
       await waitFor(async () => {
-        if (shownLoaderId !== loaderId) throw new Error(`${address}: 새 문서로 바뀌지 않았다`);
+        if (!shownLoaderIds.has(loaderId)) throw new Error(`${address}: 새 문서로 바뀌지 않았다`);
       });
     },
     async read(): Promise<ScreenRecord> {

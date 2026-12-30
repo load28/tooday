@@ -397,3 +397,4 @@
 | T374 | [바뀐 것이 없는 동기화 요청은 번호만 읽고 끝낸다](T374-skip-empty-delta-reads.md) | 중간 | ✅ 완료 |
 | T375 | [폼과 글자 칸을 잇는 코드를 부품 하나로 모은다](T375-form-text-field.md) | 중간 | ✅ 완료 |
 | T376 | [인사이트 집계의 경계를 틀리게 고치면 테스트가 실패하게 한다](T376-cover-insight-aggregation-edges.md) | 중간 | ✅ 완료 |
+| T377 | [Chrome 테스트 도구가 열린 문서를 모두 기억한다](T377-remember-every-shown-document.md) | 중간 | ✅ 완료 |

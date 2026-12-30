@@ -246,6 +246,9 @@ jobs:
       - name: Other workspace tests (web · shared · design-guide)
         run: bunx turbo run test --filter='!@tooday/bff'
 
+      - name: Chrome helper tests
+        run: bun test ./scripts/chrome.test.ts
+
       - name: Signed-in screens in Chrome (built web and BFF)
         run: bun test ./scripts/signed-in-screens.test.ts
 
