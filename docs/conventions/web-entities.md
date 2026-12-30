@@ -33,6 +33,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/task/summaries.ts` | 서버 전체 집계 DB·캐시 갱신 |
 | `shared/command-mutation.ts` | DB 명령을 mutation으로 감싸는 공용 훅 (`useCommandMutation`) |
 | `shared/submit-once.ts` | 생성 폼이 보내는 내용마다 id를 하나씩 기억하는 공용 훅 (`useSubmitOnce`) |
+| `entities/task/row-actions.ts` | 한 화면에서 고치는 여러 업무의 도는 중과 실패를 업무마다 모으는 공용 훅 (`useTaskRowActions`) |
 | `entities/task/status.ts` | 순수 표시 상수 |
 | `entities/task/ports.ts` | 인증 구현을 모르는 통신 인터페이스 |
 | `entities/task/server-cache.ts` | 사용자별 DB: 컬렉션과 조회식 열기, SSR로 넘기기, 정리와 아래 모듈의 조립 |

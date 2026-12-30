@@ -6,6 +6,7 @@ import type { Task } from '@tooday/shared';
 import { Bell, CalendarX2, Plus, UserRound } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
+import { useTaskRowActions } from '@/entities/task/row-actions';
 import { useTodayDateNavigationStore } from '@/features/today/date-navigation-store';
 import { groupBySection, SECTION_ORDER } from '@/features/today/day-sections';
 import { TaskCard } from '@/features/today/task-card';
@@ -48,6 +49,7 @@ export function TodayScreen({ today }: TodayScreenProps) {
   }, [taskRows]);
 
   const setTaskStatus = useTaskAction('setTaskStatus');
+  const { run, hasFailed } = useTaskRowActions();
 
   const day = dayToShow(days, pickedDay, today);
   if (!day) return null;
@@ -57,7 +59,8 @@ export function TodayScreen({ today }: TodayScreenProps) {
   const tasksBySection = groupBySection(tasks);
 
   const toggleTask = (task: Task) => {
-    setTaskStatus.mutate({ taskId: task.id, status: task.status === 'done' ? 'todo' : 'done' });
+    const status = task.status === 'done' ? 'todo' : 'done';
+    void run(task.id, () => setTaskStatus.mutateAsync({ taskId: task.id, status }));
   };
 
   return (
@@ -97,7 +100,7 @@ export function TodayScreen({ today }: TodayScreenProps) {
             </Stack>
           </Card>
 
-          {setTaskStatus.isError ? (
+          {hasFailed ? (
             <Text role="alert" tone="danger">
               {t.common.error.unexpected}
             </Text>
