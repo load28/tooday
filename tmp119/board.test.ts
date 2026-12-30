@@ -68,7 +68,7 @@ test.each(SIZES)('n=%d', async (n) => {
     const [{ id }] = await sql`select id from tasks where user_id = ${userId} and status = 'done' order by date limit 1`;
     const before = await metrics();
     await post('task.update', { id, patch: { title: `바뀜 ${round}` } });
-    await waitFor(async () => { if (!(await page.read()).text.includes(`바뀜 ${round}`)) throw new Error('x'); });
+    await waitFor(async () => { if (!(await page.evaluate(`document.body.textContent`)).includes(`바뀜 ${round}`)) throw new Error('x'); });
     await settle();
     r.remote = diff(before, await metrics());
     r.todo = await tap(button('할 일'));
