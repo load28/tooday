@@ -27,6 +27,10 @@ CI의 Chrome). web.dev는 200ms까지를 좋은 반응으로 본다([INP](https:
   `framer-motion`의 [`animate`](https://motion.dev/docs/animate)로 눌렀을 때 값으로 간다. 둘 가운데 하나라도 없어지면 쉴 때 값으로 돌아간다.
 - `button.tsx`, `card.tsx`, `row.tsx`: `initial`, `whileTap`, `transition` 셋을 `effect` 하나로 준다. `Card`와 `Row`의 `--press-dim`의 처음 값은
   StyleX에 둔다. 타입을 억지로 맞추던 `as unknown as`가 사라진다.
+- 의존 규칙 `web-framer-motion-only-dom-entry`(리뷰 R1): 웹은 `framer-motion`에서 `framer-motion/dom`만 가져온다. 이 자리에는 React 컴포넌트가 없어
+  `motion.*`와 `m.*`가 함께 막힌다. 있던 규칙은 `framer-motion/dom`을 `press-button.tsx`만 가져오게 한다. `scripts/lint-deps.test.ts`의 표에 막을
+  예와 허용할 예를 두고, `press-button.tsx`에서 허용되는 것과 막히는 것을 따로 본다.
+- `press-button.test.tsx`의 시간은 가짜 타이머로 테스트가 정한다(`test-time.md`). 스프링의 중간 값을 실제 시간으로 보면 바쁜 CI에서 놓칠 수 있다.
 - `ui-composition.md`의 누름 효과 절.
 
 ### `framer-motion`의 누름과 견준 것
@@ -89,21 +93,26 @@ CI의 Chrome). web.dev는 200ms까지를 좋은 반응으로 본다([INP](https:
 - 누른 채 disabled가 되면 main은 0.97에 남고 T381은 1로 돌아온다.
 - 밖으로 나가는 동안 두 빌드 모두 0.97이고, 떼면 1이다.
 
-**테스트와 변이**([실행](https://github.com/load28/tooday/actions/runs/52762051538)).
+**테스트와 변이.** 리뷰를 반영한 코드를 main 86e17e5 위에서 다시 돌렸다([실행](https://github.com/load28/tooday/actions/runs/52769066393)). 위의 시간, 크기, 곡선,
+Chrome의 값은 그 전의 bee1a22에 든 코드로 잰 것이다. 그 뒤 `press-button.tsx`에서 바뀐 것은 둘째 effect가 `press`에 바로 기대게 한 것뿐이다.
 
-- 웹 전체 959개가 통과한다. typecheck, lint:deps, biome도 통과한다.
-- `press-button.test.tsx`의 19개를 main의 세 컴포넌트에 돌리면 둘만 실패한다. 하나는 단추가 직접 듣는 이벤트가 없다는 것이다. 다른 하나는 blur 없이
-  disabled가 되는 것인데, 이 테스트는 포커스 없이 키를 보내서 main에서는 누름이 시작되지 않는다. main이 줄어든 채 남는 것은 위 Chrome에서 보았다.
-- 틀리게 고친 28가지를 모두 잡는다. 끝나는 이벤트를 하나씩 안 듣기, 어느 키나 포인터든 누름이나 뗌으로 보기, 리스너를 남기기, 로딩을 안 보기,
-  부르는 쪽의 처리를 안 부르기, main처럼 단추마다 `m.button` 등이다.
+- 웹 전체 985개가 통과한다. `press-button.test.tsx`의 21개는 여덟 번 돌려 모두 통과했다.
+- 틀리게 고친 33가지를 모두 잡는다. 끝나는 이벤트를 하나씩 안 듣기, 어느 키나 포인터든 누름이나 뗌으로 보기, 리스너를 남기기, 로딩을 안 보기,
+  부르는 쪽의 처리를 안 부르기, 안의 글자를 줄이기, 스프링 없이 바꾸기, main처럼 단추마다 `m.button` 등이다.
+- `press-button.tsx`를 `motion.button`으로 되돌리는 두 모양을 따로 보았다. 의존 규칙은 둘 다 막는다.
+  - `whileTap`까지 되살리면 새 테스트 셋도 실패한다.
+  - 태그만 `motion.button`으로 바꾸고 누름 처리를 남기면 테스트는 통과하고, 스크립트가 br 303,402 → 325,792바이트로 는다
+    ([리뷰의 실행](https://github.com/load28/tooday/actions/runs/52763471318)). 규칙만 잡는다.
+- 처음의 테스트 19개를 main의 세 컴포넌트에 돌리면 둘만 실패했다([실행](https://github.com/load28/tooday/actions/runs/52762051538)). 하나는 단추가 직접 듣는 이벤트가
+  없다는 것이다. 다른 하나는 blur 없이 disabled가 되는 것인데, 이 테스트는 포커스 없이 키를 보내서 main에서는 누름이 시작되지 않는다. main이 줄어든 채
+  남는 것은 위 Chrome에서 보았다.
 
 ## 대가와 한계
 
 - 누름을 알아내는 코드가 우리 것이 된다. 전에는 라이브러리가 했다.
 - 전에는 Enter를 누르면 라이브러리가 단추에 가짜 `pointerdown`과 `pointerup`을 쏘았다. 이제 쏘지 않는다.
 - 그리는 값은 줄 수만큼 그대로 남는다(위 표의 할 일 → 완료).
-- 끌기까지 실은 `framer-motion`의 전체 코드를 `press-button.tsx` 안에서 다시 싣는 실수는 T352의 끌기 테스트가 잡았는데, `drag`라는 prop이 없어져 그
-  테스트를 뺐다. 이제 잡는 것이 없다. 다른 파일에서 싣는 것은 의존 규칙이 막는다.
+- T352의 끌기 테스트는 `drag`라는 prop이 없어져 뺐다. 그 자리는 의존 규칙이 대신한다("작업 내용"의 셋째).
 - 실제 휴대전화, Safari, Firefox에서는 재지 않았다.
 
 ## 완료 기준
@@ -143,3 +152,4 @@ CI의 Chrome). web.dev는 200ms까지를 좋은 반응으로 본다([INP](https:
 ## 작업 로그
 
 - 2026-12-30: 설계에 동의하고, 시안의 덮어쓴 `onKeyDown`을 고쳐 구현했다. 반응 시간, 곡선, 변이는 CI의 임시 커밋으로 재고 되돌렸다.
+- 2026-12-30: 리뷰와 대조를 반영했다. 라이브러리 전체를 다시 싣는 것을 의존 규칙으로 막고, 안의 글자를 누르는 경우와 스프링의 테스트를 더하고, 누른 단추를 따로 두던 변수를 없앴다.
