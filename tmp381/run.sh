@@ -6,7 +6,7 @@ case $1 in
 fmt) ap $2; biome check --write --diagnostic-level=error apps packages scripts 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bun run lint:deps 2>&1 | grep -E "✘|error"; git diff ;;
 bff) ap $2; shift 2; (cd apps/bff && NO_COLOR=1 timeout 700 bun test "$@" 2>&1 | grep -aE '^\(fail\)|error:|^ *[0-9]+ (pass|fail)|Expected|Received' | head -80) ;;
 maintest) git apply --index --include='*.test.tsx' tmp381/T381.diff; (cd apps/web && timeout 500 vitest run src/shared/ui/press-button 2>&1 | grep -E 'Tests|FAIL|Error:|Expected|Received' | sort | uniq | head -60) ;;
-left) git reset -q --hard; [ $2 = main ] || python3 tmp381/v.py $2; (cd apps/web; NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); rm -rf /tmp/out-$2; cp -r apps/web/.output /tmp/out-$2; (cd apps/bff; DATABASE_URL=$PG_TEST_URL bun src/migrate.ts > /tmp/mg 2>&1); timeout 200 bun tmp381/left.ts $2 2>&1 | tail -30 ;;
+left) git reset -q --hard; [ $2 = main ] || python3 tmp381/v.py $2; (cd apps/web; NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); rm -rf /tmp/out-$2; cp -r apps/web/.output /tmp/out-$2; (cd apps/bff; DATABASE_URL=$PG_TEST_URL bun src/migrate.ts > /tmp/mg 2>&1); timeout 90 bun tmp381/left.ts $2 > /tmp/left.log 2>&1; echo "exit $?"; cut -c1-900 /tmp/left.log | tail -30 ;;
 web) ap $2; shift 2; (cd apps/web && timeout 500 vitest run "$@" 2>&1 | grep -E 'Tests|FAIL|Error:|❯ src' | sort | uniq | head -60) ;;
 mut) [ ! -f tmp381/$2.diff ] || ap $2; timeout 1000 python3 tmp381/mut.py $2 ${3:-0/1} ;;
 repro) [ -n "${2:-}" ] && ap $2; cp tmp381/repro.test.tsx apps/web/src/app/; (cd apps/web && timeout 300 vitest run src/app/repro.test.tsx 2>&1 | grep -E 'REPRO|Error|FAIL|Tests' | head -60) ;;
