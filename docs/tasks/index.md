@@ -393,3 +393,4 @@
 | T370 | [인사이트의 집계를 축마다 함수로 나눈다](T370-split-insight-aggregation.md) | 중간 | ✅ 완료 |
 | T371 | [밀린 업무를 찾을 때 끝낸 업무를 읽지 않는다](T371-index-unfinished-tasks.md) | 중간 | ✅ 완료 |
 | T372 | [쓸수록 커지는 업무 목록의 답을 압축해 보낸다](T372-compress-growing-task-lists.md) | 중간 | ✅ 완료 |
+| T373 | [새로 더하는 마이그레이션도 잠금과 되돌리기 검사에 걸리게 한다](T373-check-every-migration.md) | 중간 | ✅ 완료 |
