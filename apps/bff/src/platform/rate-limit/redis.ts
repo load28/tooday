@@ -8,16 +8,20 @@ import { withTimeout } from '#bff/platform/timeout';
  * (INCR과 PEXPIRE 사이에 프로세스가 죽어 TTL 없는 키가 남는 일을 막는다.)
  * 남은 시간은 언제나 지금의 창 안이다. TTL이 없거나(새 키 포함) 지금의 창보다 길면 지금의 창으로 건다. 반환: { count, pttl }.
  */
-const HIT_SCRIPT = redisScript(`
-local window = tonumber(ARGV[1])
-local count = redis.call('INCR', KEYS[1])
-local ttl = redis.call('PTTL', KEYS[1])
+const HIT_SCRIPT = redisScript({
+  keys: ['counterKey'],
+  args: ['windowMs'],
+  lua: `
+local window = tonumber(windowMs)
+local count = redis.call('INCR', counterKey)
+local ttl = redis.call('PTTL', counterKey)
 if ttl < 0 or ttl > window then
-  redis.call('PEXPIRE', KEYS[1], window)
+  redis.call('PEXPIRE', counterKey, window)
   ttl = window
 end
 return { count, ttl }
-`);
+`,
+});
 
 export const RATE_LIMIT_KEY_PREFIX = 'ratelimit:';
 
@@ -40,7 +44,10 @@ export class RedisRateLimiter implements RateLimiter {
 
   async hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
     const reply = await withTimeout(
-      HIT_SCRIPT.run((command, args) => this.redis.send(command, args), [`${RATE_LIMIT_KEY_PREFIX}${key}`], [String(windowMs)]),
+      HIT_SCRIPT.run((command, args) => this.redis.send(command, args), {
+        counterKey: `${RATE_LIMIT_KEY_PREFIX}${key}`,
+        windowMs,
+      }),
       this.timeoutMs,
       () => new Error(`rate limit redis timeout (${this.timeoutMs}ms)`),
     );

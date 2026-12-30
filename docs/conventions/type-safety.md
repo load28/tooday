@@ -38,6 +38,9 @@
   이름과 타입이 정해져, 어느 쪽이든 이름을 틀리면 컴파일 에러다. 타입이 같은 값끼리 바뀐 것은 테스트로 본다.
 - **DB 접근** (`apps/bff/src/platform/db/`): Kysely 타입드 SQL — 스키마 타입과
   어긋난 쿼리는 컴파일 에러다.
+- **Redis 스크립트** (`apps/bff/src/platform/redis/script.ts`): `redisScript`에 키와 인자의 이름을 선언하고, 부르는 쪽은 그 이름의
+  객체를 넘긴다. 빠뜨린 이름과 없는 이름이 컴파일 에러다. Lua 본문은 타입이 보지 못하므로, 스크립트의 줄마다 실제 Redis로 도는 테스트를 둔다.
+  본문의 `local`에 선언한 이름을 다시 쓰면 넘긴 값이 오류 없이 가려지므로 쓰지 않는다.
 - **CI 스크립트** (`scripts/`): `scripts/tsconfig.json`이 BFF와 같은 컴파일러 옵션으로 검사한다.
   새 코드는 YAML·JSON 같은 외부 입력을 `unknown`에서 시작해 `fields()`(`scripts/ci/rendered-manifest.ts`)로 확인하며
   읽는다. 워크플로를 `as`로 읽는 기존 테스트는 아직 남아 있다.
