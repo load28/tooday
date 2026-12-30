@@ -14,6 +14,4 @@ T
 cp $f /tmp/new.ts
 bun install --frozen-lockfile >/dev/null 2>&1
 node_modules/.bin/tsc --noEmit -p scripts && echo TSC ok; node_modules/.bin/biome check scripts/chrome.ts scripts/chrome.test.ts | tail -2
-for m in new any nowait; do use $m; echo "PROBE == $m"; bun test ./scripts/chrome.test.ts; sed -i 's/timeoutMs = 20_000/timeoutMs = 3_000/' $f; timeout 100 bun rv377/probe.ts $m 10 | grep outcome; done
-cp /tmp/new.ts $f; sub '      if (!loaderId) throw new Error(`${address}: 문서를 새로 열지 않았다`);
-' ''; echo "PROBE == no guard"; bun test ./scripts/chrome.test.ts
+for m in new any nowait child; do use $m; for i in $(seq 25); do bun test ./scripts/chrome.test.ts 2>&1 | grep -aE "\((pass|fail)\)" | sed 's/ \[.*//' | sort -u; done | sort | uniq -c | sed "s/^/PROBE $m /"; done
