@@ -1,0 +1,117 @@
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index 824d8c2..cec5618 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -1,4 +1,10 @@
+-import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
++import {
++  SYNC_ACCOUNT_CHANGED_EVENT,
++  SYNC_CHANGE_EVENT,
++  SYNC_EVENTS_PATH,
++  SYNC_PING_EVENT,
++  SYNC_PING_INTERVAL_MS,
++} from '@tooday/shared';
+ import type { Context } from 'hono';
+ import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
+ import type { AuthedEnv } from '#bff/modules/auth/middleware';
+@@ -17,7 +23,6 @@ import type { SyncBroker } from '#bff/platform/sync-broker';
+ export const SSE_LIMIT_RETRY_MS = 30_000;
+ const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
+ const SSE_UNVERIFIED_RETRY_SPREAD_MS = 20_000;
+-const SSE_PING_INTERVAL_MS = 25_000;
+ const SSE_RECONNECT_MIN_MS = 1000;
+ const SSE_RECONNECT_SPREAD_MS = 4000;
+ const SSE_LIFETIME_JITTER_RATIO = 0.1;
+@@ -117,10 +122,10 @@ async function streamSignals({ stream, seat, subscribe, isSessionStillLive, life
+     while (!stream.aborted) {
+       const remaining = closeAt - Date.now();
+       if (remaining <= 0) break;
+-      await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
++      await stream.sleep(Math.min(SYNC_PING_INTERVAL_MS, remaining));
+       if (stream.aborted || Date.now() >= closeAt) break;
+       if (!(await isSessionStillLive())) break;
+-      await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
++      await stream.writeSSE({ event: SYNC_PING_EVENT, data: '' }); // 프록시 idle timeout 방지, 웹이 끊긴 연결을 알아차리는 기준(T379)
+       seat.renew();
+     }
+   } catch (error) {
+diff --git a/apps/web/src/app/task-events.ts b/apps/web/src/app/task-events.ts
+index 33ba3a1..b2f3adb 100644
+--- a/apps/web/src/app/task-events.ts
++++ b/apps/web/src/app/task-events.ts
+@@ -1,9 +1,16 @@
+-import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
++import {
++  SYNC_ACCOUNT_CHANGED_EVENT,
++  SYNC_CHANGE_EVENT,
++  SYNC_EVENTS_PATH,
++  SYNC_PING_EVENT,
++  SYNC_PING_INTERVAL_MS,
++} from '@tooday/shared';
+ import { accountUrl } from '@/app/bff-fetch';
+ import { refreshSession } from '@/app/refresh-session';
+ import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
+ 
+ const RECONNECT_BACKOFF: Backoff = { baseMs: 30_000, capMs: 60_000 };
++export const LONGEST_SILENCE_MS = SYNC_PING_INTERVAL_MS * 2.5;
+ 
+ interface TaskEventsSubscription {
+   userId: string;
+@@ -19,30 +26,36 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
+   let failures = 0;
+   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+   let source: EventSource;
++  const reconnectAfter = (ms: number) => {
++    clearTimeout(reconnectTimer);
++    reconnectTimer = setTimeout(() => {
++      source.close();
++      refreshedOnce = false;
++      connect();
++    }, ms);
++  };
+   const reconnectLater = () => {
+-    reconnectTimer = setTimeout(
+-      () => {
+-        refreshedOnce = false;
+-        connect();
+-      },
+-      fullJitterDelayMs(failures, RECONNECT_BACKOFF),
+-    );
++    reconnectAfter(fullJitterDelayMs(failures, RECONNECT_BACKOFF));
+     failures += 1;
+   };
++  const reconnectIfSilent = () => reconnectAfter(LONGEST_SILENCE_MS);
+   const connect = () => {
+     source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId), { withCredentials: true });
++    reconnectIfSilent();
++    for (const sign of ['open', SYNC_PING_EVENT, SYNC_CHANGE_EVENT]) source.addEventListener(sign, reconnectIfSilent);
+     source.addEventListener(SYNC_CHANGE_EVENT, () => {
+       refreshedOnce = false;
+       failures = 0;
+       onChange();
+     });
+     source.addEventListener(SYNC_ACCOUNT_CHANGED_EVENT, () => {
++      clearTimeout(reconnectTimer);
+       source.close();
+       onAccountChanged();
+     });
+     source.addEventListener('error', () => {
+       if (closed || source.readyState !== EventSource.CLOSED) return;
+-      source.close();
++      clearTimeout(reconnectTimer);
+       if (refreshedOnce) {
+         reconnectLater();
+         return;
+diff --git a/packages/shared/src/sync.ts b/packages/shared/src/sync.ts
+index f5de218..ac9e937 100644
+--- a/packages/shared/src/sync.ts
++++ b/packages/shared/src/sync.ts
+@@ -56,6 +56,8 @@ export const SYNC_EVENTS_PATH = '/sync/events';
+ 
+ export const SYNC_CHANGE_EVENT = 'change';
+ export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
++export const SYNC_PING_EVENT = 'ping';
++export const SYNC_PING_INTERVAL_MS = 25_000;
+ 
+ export type TaskRangeResponse = v.InferOutput<typeof taskRangeResponseSchema>;
+ export type SyncChangesRequest = v.InferOutput<typeof syncChangesRequestSchema>;

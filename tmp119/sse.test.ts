@@ -47,6 +47,12 @@ test('silent', async () => {
   await add('평소');
   console.log(`SSE ${V} ${MODE} signup=${signed} 평소 ${await sees('평소', 10_000)}`);
   const sse = [...links].filter((c) => c.data.sse);
+  if (MODE === 'sleep') {
+    const pids = (await $`pgrep chrome`.text()).trim().split('\n');
+    await $`kill -STOP ${pids}`; await Bun.sleep(80_000); await add('잠든 사이'); await $`kill -CONT ${pids}`;
+    console.log(`SSE ${V} sleep 깨어난 뒤 ${await sees('잠든 사이', 100_000)}`); await Bun.sleep(5000);
+    console.log(`SSE ${V} sleep 열린 SSE ${[...links].filter((c) => c.data.sse).length}`); return;
+  }
   if (MODE === 'freeze') for (const c of sse) c.data.frozen = true;
   else for (const c of sse) { await $`sudo iptables -I INPUT -i lo -p tcp --sport ${c.port} --dport 4103 -j DROP`; await $`sudo iptables -I INPUT -i lo -p tcp --sport 4103 --dport ${c.port} -j DROP`; }
   await add('끊긴 뒤');
