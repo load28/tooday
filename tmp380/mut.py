@@ -12,7 +12,8 @@ if mode=='design':
 else:
     import gen_mut
     L=list(gen_mut.mutants())
-    if k==0: f=L[0][1]; L.insert(0,('바꾸지 않음',f,L[0][2],L[0][2]))
+    L=L[::10]
+    print('대상',len(L))
 caught=0;lived=0
 for i,(name,f,src,new) in enumerate(L):
     if i%n!=k: continue
