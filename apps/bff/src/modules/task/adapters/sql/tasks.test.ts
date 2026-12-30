@@ -52,52 +52,49 @@ describe('밀린 일 — 목록과 전체 개수를 쿼리 하나로 (sql)', () 
   });
 });
 
+interface PlanNode {
+  'Node Type': string;
+  'Relation Name'?: string;
+  'Index Name'?: string;
+  Plans?: PlanNode[];
+}
+
+const taskScans = (node: PlanNode): string[] => [
+  ...(node['Relation Name'] === 'tasks' ? [`${node['Node Type']}: ${node['Index Name']}`] : []),
+  ...(node.Plans ?? []).flatMap(taskScans),
+];
+
+async function selectsSentBy(db: RequestDatabase, run: (db: RequestDatabase) => Promise<unknown>): Promise<RootOperationNode[]> {
+  const selects: RootOperationNode[] = [];
+  const recording = db.withPlugin({
+    transformQuery: ({ node }) => {
+      if (SelectQueryNode.is(node)) selects.push(node);
+      return node;
+    },
+    transformResult: async ({ result }) => result,
+  });
+  await run(Object.assign(recording, { userWriteTurns: db.userWriteTurns }));
+  return selects;
+}
+
+async function indexPlans(db: RequestDatabase, selects: RootOperationNode[]): Promise<string[]> {
+  await sql`analyze tasks`.execute(await ownerDatabase());
+  return db.transaction().execute(async (trx) => {
+    await sql`set local enable_seqscan = off`.execute(trx);
+    await sql`set local enable_bitmapscan = off`.execute(trx);
+    const scans: string[] = [];
+    for (const select of selects) {
+      const { rows } = await sql<{ 'QUERY PLAN': { Plan: PlanNode }[] }>`
+        explain (format json) ${{ toOperationNode: () => select }}
+      `.execute(trx);
+      scans.push(...rows.flatMap((row) => row['QUERY PLAN'].flatMap(({ Plan }) => taskScans(Plan))));
+    }
+    return scans;
+  });
+}
+
 describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, T357)', () => {
   const COUNT_INDEX_ONLY = 'Index Only Scan: tasks_user_id_project_id_status_deleted_at';
-
-  interface PlanNode {
-    'Node Type': string;
-    'Relation Name'?: string;
-    'Index Name'?: string;
-    Plans?: PlanNode[];
-  }
-
-  const taskScans = (node: PlanNode): string[] => [
-    ...(node['Relation Name'] === 'tasks' ? [`${node['Node Type']}: ${node['Index Name']}`] : []),
-    ...(node.Plans ?? []).flatMap(taskScans),
-  ];
-
-  async function selectsSentBy(
-    db: RequestDatabase,
-    run: (db: RequestDatabase) => Promise<unknown>,
-  ): Promise<RootOperationNode[]> {
-    const selects: RootOperationNode[] = [];
-    const recording = db.withPlugin({
-      transformQuery: ({ node }) => {
-        if (SelectQueryNode.is(node)) selects.push(node);
-        return node;
-      },
-      transformResult: async ({ result }) => result,
-    });
-    await run(Object.assign(recording, { userWriteTurns: db.userWriteTurns }));
-    return selects;
-  }
-
-  async function indexPlans(db: RequestDatabase, selects: RootOperationNode[]): Promise<string[]> {
-    await sql`analyze tasks`.execute(await ownerDatabase());
-    return db.transaction().execute(async (trx) => {
-      await sql`set local enable_seqscan = off`.execute(trx);
-      await sql`set local enable_bitmapscan = off`.execute(trx);
-      const scans: string[] = [];
-      for (const select of selects) {
-        const { rows } = await sql<{ 'QUERY PLAN': { Plan: PlanNode }[] }>`
-          explain (format json) ${{ toOperationNode: () => select }}
-        `.execute(trx);
-        scans.push(...rows.flatMap((row) => row['QUERY PLAN'].flatMap(({ Plan }) => taskScans(Plan))));
-      }
-      return scans;
-    });
-  }
 
   async function withMostlyDeletedTasks(): Promise<RequestDatabase> {
     const db = await testDatabase();
@@ -126,4 +123,23 @@ describe('업무를 세는 문장은 인덱스만으로 답할 수 있다 (sql, 
 
     expect(await indexPlans(db, selects.slice(0, 1))).toEqual([COUNT_INDEX_ONLY]);
   });
+});
+
+it('밀린 일은 끝냈거나 지운 업무를 읽지 않고 찾을 수 있다 (sql, T371)', async () => {
+  const db = await testDatabase();
+  await db.insertInto('users').values({ id: USER_A, email: 'a@tooday.app', name: 'a', password_hash: 'x' }).execute();
+  await new SqlTaskStore(db, DEFAULT_USER_QUOTAS).create(TASK_INPUT);
+  await sql`
+    insert into tasks (id, user_id, title, date, start_at, duration_min, status, position, deleted_at)
+    select gen_random_uuid(), user_id, title, date, start_at, duration_min, past.status, position, past.deleted_at
+    from tasks
+    cross join (values ('done', null), ('todo', now())) as past (status, deleted_at)
+    cross join generate_series(1, 200)
+  `.execute(db);
+  const listOverdue = (recording: RequestDatabase) =>
+    new SqlTaskReader(recording).listOverdue({ userId: USER_A, before: '9999-12-31', limit: 20 });
+  const selects = await selectsSentBy(db, listOverdue);
+
+  expect(await indexPlans(db, selects)).toEqual(['Index Scan: tasks_user_id_date_start_at_unfinished']);
+  expect((await listOverdue(db)).count).toBe(1);
 });
