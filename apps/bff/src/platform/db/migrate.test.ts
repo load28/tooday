@@ -844,40 +844,40 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
     migration.outsideTransaction ? [{ name, previous: MIGRATIONS[index - 1]?.[0] ?? '' }] : [],
   );
 
-  it.each(outsideTransaction)('트랜잭션 밖에서 앱의 트랜잭션을 기다리는 동안 다른 쓰기를 막지 않는다: $name', async ({
-    name,
-    previous,
-  }) => {
-    const url = await scratchDatabaseUrl();
-    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-    const [db, app, otherApp] = [connect(), connect(), connect()];
+  it.each(outsideTransaction)(
+    '트랜잭션 밖에서 앱의 트랜잭션을 기다리는 동안 다른 쓰기를 막지 않는다: $name',
+    async ({ name, previous }) => {
+      const url = await scratchDatabaseUrl();
+      const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+      const [db, app, otherApp] = [connect(), connect(), connect()];
 
-    const migrateWhileWriting = async () => {
-      const provider = await migrationsThrough(name);
-      const { run, waited } = await app.transaction().execute(async (trx) => {
-        await lockTablesForWrite(trx, '');
-        let settled = false;
-        const run = migrate(db, { provider }).finally(() => {
-          settled = true;
+      const migrateWhileWriting = async () => {
+        const provider = await migrationsThrough(name);
+        const { run, waited } = await app.transaction().execute(async (trx) => {
+          await lockTablesForWrite(trx, '');
+          let settled = false;
+          const run = migrate(db, { provider }).finally(() => {
+            settled = true;
+          });
+          let waited = false;
+          while (!settled && !waited) waited = await waitsForLock(otherApp);
+          await otherApp.transaction().execute((other) => lockTablesForWrite(other, 'nowait'));
+          return { run, waited };
         });
-        let waited = false;
-        while (!settled && !waited) waited = await waitsForLock(otherApp);
-        await otherApp.transaction().execute((other) => lockTablesForWrite(other, 'nowait'));
-        return { run, waited };
-      });
-      expect(await run).toEqual({ applied: [name] });
-      return waited;
-    };
+        expect(await run).toEqual({ applied: [name] });
+        return waited;
+      };
 
-    try {
-      await migrate(db, { provider: await migrationsThrough(previous) });
-      expect(await migrateWhileWriting()).toBe(true);
-      await sql`delete from kysely_migration where name = ${name}`.execute(db);
-      await migrateWhileWriting();
-    } finally {
-      await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
-    }
-  });
+      try {
+        await migrate(db, { provider: await migrationsThrough(previous) });
+        expect(await migrateWhileWriting()).toBe(true);
+        await sql`delete from kysely_migration where name = ${name}`.execute(db);
+        await migrateWhileWriting();
+      } finally {
+        await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
+      }
+    },
+  );
 
   it('0010부터 트랜잭션 안에서는 이미 있던 표의 인덱스를 만들거나 지우지 않는다', async () => {
     const db = await migrationDatabase();
@@ -894,7 +894,9 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
       for (const [name, { outsideTransaction }] of MIGRATIONS) {
         const before = await indexesByTable();
         await migrate(db, { provider: await migrationsThrough(name) });
-        const changed = [...(await indexesByTable())].some(([table, indexes]) => before.has(table) && before.get(table) !== indexes);
+        const changed = [...(await indexesByTable())].some(
+          ([table, indexes]) => before.has(table) && before.get(table) !== indexes,
+        );
         if (name >= '0010' && !outsideTransaction && changed) blocking.push(name);
       }
       expect(blocking).toEqual([]);
