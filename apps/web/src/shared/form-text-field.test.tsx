@@ -8,6 +8,7 @@ import { FormTextField } from '@/shared/form-text-field';
 const schema = v.object({ color: v.picklist(['blue', 'mint']), name: v.pipe(v.string(), v.minLength(1)) });
 type Values = v.InferInput<typeof schema>;
 const defaultValues: Values = { color: 'blue', name: '' };
+const messagesOfAnotherForm = { title: '제목을 적어 주세요.' };
 const messages = { color: '색을 골라 주세요.', name: { min_length: '이름을 적어 주세요.' } };
 
 function NameForm({ name }: { name: string }) {
@@ -39,7 +40,7 @@ function RejectedFields() {
       <form.Field name="name">
         {(field) => (
           // @ts-expect-error
-          <FormTextField field={field} messages={{ title: '제목을 적어 주세요.' }} label="이름" />
+          <FormTextField field={field} messages={messagesOfAnotherForm} label="이름" />
         )}
       </form.Field>
     </>
