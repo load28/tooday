@@ -47,7 +47,7 @@ error={fieldErrorMessage(field.state.meta.errors, messages.email)}
 
 ## 확인한 것
 
-옛 코드는 main ad4fc9a다. CI의 임시 커밋으로 재고 되돌렸다([화면, 크기, 옛 코드](https://github.com/load28/tooday/actions/runs/52735915905), [변이, 웹 전체, 타입과 규칙](https://github.com/load28/tooday/actions/runs/@RUN2@)).
+옛 코드는 main ad4fc9a다. CI의 임시 커밋으로 재고 되돌렸다([화면, 크기, 옛 코드](https://github.com/load28/tooday/actions/runs/52735915905), [변이](https://github.com/load28/tooday/actions/runs/52736453732), [웹 전체, 타입과 규칙](https://github.com/load28/tooday/actions/runs/52736874238)).
 
 - **화면:** 운영 빌드를 CI의 Chrome으로 열어 네 화면의 다섯 폼을 스무 상태에서 읽었다. 처음 연 때, 제출 전에 칸을 떠난 때, 제출한 뒤, 지운 때, 너무 긴 때가 들어 있다. 폼의 HTML, 칸의 값, `aria-invalid`, 설명으로 이어진 문구, 초점이 있는 칸이 옛 화면과 글자까지 같다.
 - **옛 코드에서의 가입 테스트:** 더한 테스트는 옛 코드에서도 통과한다. 옛 코드의 이름 칸에 `messages.email`을 넘기면 웹의 테스트 가운데 이 테스트만 실패한다.
