@@ -32,7 +32,7 @@ const since = (from: number) => events().filter(({ t }) => t >= from).map(({ t, 
 const openNow = () => events().reduce((n, { e }) => n + (e === 'open' ? 1 : e === 'close' ? -1 : 0), 0);
 beforeAll(async () => {
   await $`rm -f /tmp/sse.log`;
-  await $`openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout /tmp/key.pem -out /tmp/cert.pem -subj /CN=tooday.test -addext subjectAltName=DNS:*.tooday.test`.quiet();
+  await $`openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout /tmp/key.pem -out /tmp/cert.pem -subj /CN=tooday.test -addext ${'subjectAltName=DNS:*.tooday.test'}`.quiet();
   wire();
   bff = start(['bun', '--no-env-file', 'src/index.ts'], join(repo, 'apps/bff'), { DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '4102', BFF_ALLOWED_ORIGINS: web });
   await ready(`${direct}/ready`);
