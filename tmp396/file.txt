@@ -883,7 +883,7 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
     const db = await migrationDatabase();
     const indexesByTable = async () => {
       const { rows } = await sql<{ table: number; indexes: string }>`
-        select pg_class.oid as table, coalesce(string_agg(pg_relation_filenode(indexrelid)::text, ',' order by indexrelid), '') as indexes
+        select pg_class.oid as table, coalesce(string_agg(pg_relation_filenode(indexrelid)::text, ',' order by pg_relation_filenode(indexrelid)), '') as indexes
         from pg_class left join pg_index on indrelid = pg_class.oid
         where relnamespace = 'public'::regnamespace and relkind = 'r' group by pg_class.oid
       `.execute(db);
