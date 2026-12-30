@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+import { revalidateLogic, useForm } from '@tanstack/react-form';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import * as v from 'valibot';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FormTextField } from '@/shared/form-text-field';
+
+const schema = v.object({ color: v.picklist(['blue', 'mint']), name: v.pipe(v.string(), v.minLength(1)) });
+type Values = v.InferInput<typeof schema>;
+const defaultValues: Values = { color: 'blue', name: '' };
+const messages = { color: '색을 골라 주세요.', name: { min_length: '이름을 적어 주세요.' } };
+
+function NameForm() {
+  const form = useForm({
+    defaultValues,
+    validationLogic: revalidateLogic({ mode: 'blur' }),
+    validators: { onDynamic: schema },
+  });
+  return (
+    <>
+      <form.Field name="name">
+        {(field) => <FormTextField field={field} messages={messages} label="이름" name="full-name" maxLength={5} />}
+      </form.Field>
+      <form.Subscribe selector={(state) => state.values.name}>{(name) => <output>{name}</output>}</form.Subscribe>
+    </>
+  );
+}
+
+function RejectedFields() {
+  const form = useForm({ defaultValues });
+  return (
+    <>
+      <form.Field name="color">
+        {(field) => (
+          // @ts-expect-error
+          <FormTextField field={field} messages={messages} label="색" />
+        )}
+      </form.Field>
+      <form.Field name="name">
+        {(field) => (
+          // @ts-expect-error
+          <FormTextField field={field} messages={{ title: '제목을 적어 주세요.' }} label="이름" />
+        )}
+      </form.Field>
+    </>
+  );
+}
+
+const input = () => screen.getByLabelText<HTMLInputElement>('이름');
+
+afterEach(cleanup);
+
+describe('FormTextField (T375)', () => {
+  it('적은 글자를 폼의 값으로 넣고, 입력칸의 속성은 그대로 전한다', () => {
+    render(<NameForm />);
+    fireEvent.change(input(), { target: { value: '미민' } });
+    expect(screen.getByRole('status').textContent).toBe('미민');
+    expect({ value: input().value, name: input().name, maxLength: input().maxLength }).toEqual({
+      value: '미민',
+      name: 'full-name',
+      maxLength: 5,
+    });
+  });
+
+  it('칸을 떠난 것을 폼에 알리고, 검증 오류는 문구 묶음에서 그 칸의 문구로 보인다', async () => {
+    render(<NameForm />);
+    expect(input().getAttribute('aria-invalid')).toBeNull();
+    fireEvent.blur(input());
+    expect(await screen.findByText('이름을 적어 주세요.')).toBeTruthy();
+    expect(input().getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('글자가 아닌 칸과, 그 칸의 문구가 없는 묶음은 컴파일에서 거부한다', () => {
+    expect(RejectedFields).toBeTypeOf('function');
+  });
+});

@@ -14,12 +14,13 @@ import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
 import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/signup-screen.styles';
-import { fieldErrorMessage, fieldErrors, useFormMessages } from '@/shared/form';
+import { fieldErrors, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
+import { FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { useSubmitOnce } from '@/shared/submit-once';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
-import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
+import { Button, HStack, Screen, Stack, Text } from '@/shared/ui';
 
 const signupFormSchema = v.omit(signupRequestSchema, ['signupKey']);
 
@@ -91,7 +92,9 @@ export function SignupScreen() {
         <Stack gap="2xl">
           <form.Field name="name">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.auth.name.label}
                 size="xl"
                 type="text"
@@ -99,16 +102,14 @@ export function SignupScreen() {
                 autoComplete="name"
                 maxLength={MAX_NAME_LENGTH}
                 placeholder={t.auth.name.placeholder}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.name)}
               />
             )}
           </form.Field>
           <form.Field name="email">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.auth.email.label}
                 size="xl"
                 type="email"
@@ -119,26 +120,20 @@ export function SignupScreen() {
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder={t.auth.email.placeholder}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.email)}
               />
             )}
           </form.Field>
           <form.Field name="password">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.auth.password.label}
                 size="xl"
                 type="password"
                 name="password"
                 autoComplete="new-password"
                 placeholder={t.auth.signup.passwordPlaceholder({ min: MIN_PASSWORD_LENGTH })}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.password)}
               />
             )}
           </form.Field>
