@@ -11,6 +11,7 @@ repro) [ -n "${2:-}" ] && ap $2; cp tmp119/repro.test.tsx apps/web/src/app/; (cd
 board) shift; export SIZES=$1; shift; for v in "$@"; do git reset -q --hard; [ $v = main ] || python3 tmp119/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=$v timeout 240 bun test ./tmp119/board.test.ts 2>&1 | grep -E 'BENCH|rror|fail' | head -40; done ;;
 sse) shift; mode=$1; limit=$2; v=$3; [ $v = main ] || python3 tmp119/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); MODE=$mode LIMIT=$limit VARIANT=$v timeout 1000 bun test ./tmp119/sse.test.ts 2>&1 | grep -E 'SSE|rror|fail' | head -40 ;;
 prof) export SIZES=$2; (cd apps/web && NODE_ENV=production bun run build -- --minify false > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=prof timeout 300 bun test ./tmp119/prof.test.ts 2>&1 | grep -E 'BENCH|rror|fail' | head -150 ;;
+lines) (cd apps/web && NODE_ENV=production bun run build -- --minify false > /tmp/b 2>&1); F=$(grep -rlE 'whileTap' apps/web/.output/public/assets/*.js | xargs ls -S | head -1); echo "## $F"; for x in ${@:2}; do echo "#### $x"; sed -n "${x}p" $F; done ;;
 src) D=$(dirname $(find -L node_modules apps/web/node_modules -path '*motion-dom/dist/es/render/VisualElement.mjs' 2>/dev/null | head -1))/..; [ -d $D ] || D=$(dirname $(find / -path '*motion-dom/dist/es/render/VisualElement.mjs' 2>/dev/null | head -1))/..; for f in ${@:2}; do echo "##### $f"; cat $D/$f || find $D -name "$(basename $f)"; done ;;
 esac
 exit 0
