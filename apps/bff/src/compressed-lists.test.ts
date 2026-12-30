@@ -1,6 +1,7 @@
 import { expect, it } from 'bun:test';
 import { setup, signup, trpcPath } from '#bff/app.fixture';
 import { authHeader, createProject, createTask, TASK_INPUT } from '#bff/task.fixture';
+import type { CompressedList } from '#bff/trpc/compressed-lists';
 
 const RANGE = { from: '2026-07-02', to: '2026-07-08' };
 
@@ -18,15 +19,33 @@ async function signedInApp() {
 
 const pathOf = (procedure: string, input: unknown) => `${trpcPath(procedure)}?input=${encodeURIComponent(JSON.stringify(input))}`;
 
-const LISTS: { procedure: string; input(projectId: string): unknown }[] = [
-  { procedure: 'task.snapshot', input: () => ({ kind: 'range', ...RANGE }) },
-  { procedure: 'task.range', input: () => RANGE },
-  { procedure: 'task.changes', input: () => ({ cursor: 0 }) },
-  { procedure: 'task.project', input: (projectId) => ({ projectId }) },
-  { procedure: 'task.projects', input: () => undefined },
-];
+const DAY = '2031-03-07';
+const ID = '01980000-0000-7000-8000-0000000abcde';
+const CURSOR = 7_654_321;
 
-it.each(LISTS)('$procedure: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async ({ procedure, input }) => {
+interface ListCase {
+  input(projectId: string): unknown;
+  notEchoed: { input: unknown; sent: string; status: number }[];
+}
+
+const LISTS = {
+  snapshot: {
+    input: () => ({ kind: 'range', ...RANGE }),
+    notEchoed: [
+      { input: { kind: 'range', from: DAY, to: DAY }, sent: DAY, status: 200 },
+      { input: { kind: 'task', id: ID }, sent: ID, status: 200 },
+      { input: { kind: 'project', projectId: ID }, sent: ID, status: 200 },
+    ],
+  },
+  range: { input: () => RANGE, notEchoed: [{ input: { from: DAY, to: DAY }, sent: DAY, status: 200 }] },
+  changes: { input: () => ({ cursor: 0 }), notEchoed: [{ input: { cursor: CURSOR }, sent: String(CURSOR), status: 200 }] },
+  project: { input: (projectId) => ({ projectId }), notEchoed: [{ input: { projectId: ID }, sent: ID, status: 404 }] },
+  projects: { input: () => undefined, notEchoed: [] },
+} satisfies Record<CompressedList, ListCase>;
+
+const LIST_CASES = Object.entries<ListCase>(LISTS).map(([name, list]) => ({ procedure: `task.${name}`, ...list }));
+
+it.each(LIST_CASES)('$procedure: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async ({ procedure, input }) => {
   const { read, projectId } = await signedInApp();
   const path = pathOf(procedure, input(projectId));
   const plain = await read(path, 'identity');
@@ -47,6 +66,7 @@ it.each([
   ['로그인한 사람', pathOf('auth.getCurrentUser', undefined)],
   ['받은 날짜를 되돌려 적는 인사이트', pathOf('task.insights', { today: '2026-07-05', days: 7 })],
   ['로그인한 사람과 목록을 한 번에 묻는 요청', `${trpcPath('auth.getCurrentUser,task.projects')}?batch=1&input=%7B%7D`],
+  ['목록을 앞에 두고 한 번에 묻는 요청', `${trpcPath('task.projects,auth.getCurrentUser')}?batch=1&input=%7B%7D`],
 ])('%s의 답은 압축하지 않는다 (T372)', async (_name, path) => {
   const { read } = await signedInApp();
   const answer = await read(path, 'gzip');
@@ -54,19 +74,12 @@ it.each([
   expect(answer.headers.get('content-encoding')).toBeNull();
 });
 
-const DAY = '2031-03-07';
-const ID = '01980000-0000-7000-8000-0000000abcde';
-const CURSOR = 7_654_321;
-
-it.each([
-  { procedure: 'task.snapshot', input: { kind: 'range', from: DAY, to: DAY }, sent: DAY },
-  { procedure: 'task.snapshot', input: { kind: 'task', id: ID }, sent: ID },
-  { procedure: 'task.snapshot', input: { kind: 'project', projectId: ID }, sent: ID },
-  { procedure: 'task.range', input: { from: DAY, to: DAY }, sent: DAY },
-  { procedure: 'task.changes', input: { cursor: CURSOR }, sent: String(CURSOR) },
-])('압축하는 답은 받은 값을 되돌려 적지 않는다: $procedure $sent (T372)', async ({ procedure, input, sent }) => {
-  const { read } = await signedInApp();
-  const answer = await read(pathOf(procedure, input), 'identity');
-  expect(answer.status).toBe(200);
-  expect(await answer.text()).not.toContain(sent);
-});
+it.each(LIST_CASES.flatMap(({ procedure, notEchoed }) => notEchoed.map((asked) => ({ procedure, ...asked }))))(
+  '압축하는 답은 받은 값을 되돌려 적지 않는다: $procedure $sent (T372)',
+  async ({ procedure, input, sent, status }) => {
+    const { read } = await signedInApp();
+    const answer = await read(pathOf(procedure, input), 'identity');
+    expect(answer.status).toBe(status);
+    expect(await answer.text()).not.toContain(sent);
+  },
+);
