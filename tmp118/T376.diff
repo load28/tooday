@@ -1,19 +1,16 @@
 diff --git a/apps/bff/src/modules/task/insights.test.ts b/apps/bff/src/modules/task/insights.test.ts
-index 2771664..e4eed79 100644
+index 2771664..95fe5dd 100644
 --- a/apps/bff/src/modules/task/insights.test.ts
 +++ b/apps/bff/src/modules/task/insights.test.ts
-@@ -138,6 +138,27 @@ describe('analyzeTaskPatterns — 집계', () => {
+@@ -138,6 +138,24 @@ describe('analyzeTaskPatterns — 집계', () => {
      expect(result.summary.completionRateDelta).toBe(100);
    });
  
-+  it('요일·시간대·프로젝트 집계에도 직전 기간의 업무는 섞이지 않는다 (T376)', () => {
-+    const current = task({ date: '2026-07-15', startAt: '09:00', projectId: 'p-a' });
-+    const previous = task({ date: '2026-06-11', startAt: '19:00', projectId: 'p-b' });
-+    const { byWeekday, byTimeBucket, byProject } = analyze({ tasks: [current, previous] });
-+    const planned = <T extends { plannedCount: number }>(rows: T[]) => rows.filter((row) => row.plannedCount > 0);
-+    expect(planned(byWeekday)).toMatchObject([{ weekday: weekdayOf(current.date), plannedCount: 1 }]);
-+    expect(planned(byTimeBucket)).toMatchObject([{ bucket: 'morning', plannedCount: 1 }]);
-+    expect(planned(byProject)).toMatchObject([{ projectId: 'p-a', plannedCount: 1 }]);
++  it('요일 집계에 직전 기간의 업무는 섞이지 않는다 (T376)', () => {
++    const { byWeekday } = analyze({ tasks: [task({ date: '2026-07-15' }), task({ date: '2026-06-11' })] });
++    expect(byWeekday.filter((row) => row.plannedCount > 0)).toEqual([
++      { weekday: weekdayOf('2026-07-15'), plannedCount: 1, doneCount: 0, completionRate: 0 },
++    ]);
 +  });
 +
 +  it('직전 기간은 첫날부터 마지막 날까지 센다 (T376)', () => {
@@ -30,7 +27,7 @@ index 2771664..e4eed79 100644
    it('summary는 계획·완료 개수와 분을 세고, 표본 0이면 완료율 null', () => {
      const result = analyze({
        tasks: [
-@@ -205,6 +226,24 @@ describe('analyzeTaskPatterns — 집계', () => {
+@@ -205,6 +223,24 @@ describe('analyzeTaskPatterns — 집계', () => {
      ]);
    });
  

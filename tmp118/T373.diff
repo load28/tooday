@@ -1,5 +1,5 @@
 diff --git a/apps/bff/src/platform/db/migrate.test.ts b/apps/bff/src/platform/db/migrate.test.ts
-index f23dcd7..f1cb5e0 100644
+index f23dcd7..78a89a2 100644
 --- a/apps/bff/src/platform/db/migrate.test.ts
 +++ b/apps/bff/src/platform/db/migrate.test.ts
 @@ -349,40 +349,6 @@ for (const { migration, previous, table, index, columns, unique, definition, ins
@@ -86,7 +86,7 @@ index f23dcd7..f1cb5e0 100644
 -    try {
 -      await migrate(db, { provider: await migrationsThrough('0021_tasks_project_count_index') });
 -      const provider = await migrationsThrough('0022_drop_tasks_project_status_index');
-+    const previous = MIGRATIONS.map(([migration]) => migration).findLast((migration) => migration < name) ?? '';
++    const previous = MIGRATIONS.filter(([migration]) => migration < name).at(-1)?.[0] ?? '';
  
 -      const { run } = await app.transaction().execute(async (trx) => {
 -        await sql`update tasks set title = title`.execute(trx);
