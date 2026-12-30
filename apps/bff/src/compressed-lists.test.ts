@@ -45,22 +45,25 @@ const LISTS = {
 
 const LIST_CASES = Object.entries<ListCase>(LISTS).map(([name, list]) => ({ procedure: `task.${name}`, ...list }));
 
-it.each(LIST_CASES)('$procedure: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)', async ({ procedure, input }) => {
-  const { read, projectId } = await signedInApp();
-  const path = pathOf(procedure, input(projectId));
-  const plain = await read(path, 'identity');
-  const compressed = await read(path, 'gzip, deflate, br');
+it.each(LIST_CASES)(
+  '$procedure: 받을 수 있으면 압축해 보내고, 풀면 압축하지 않은 답과 같다 (T372)',
+  async ({ procedure, input }) => {
+    const { read, projectId } = await signedInApp();
+    const path = pathOf(procedure, input(projectId));
+    const plain = await read(path, 'identity');
+    const compressed = await read(path, 'gzip, deflate, br');
 
-  expect(plain.headers.get('content-encoding')).toBeNull();
-  expect(compressed.headers.get('content-encoding')).toBe('gzip');
-  for (const { status, headers } of [plain, compressed]) {
-    expect(status).toBe(200);
-    expect(headers.get('vary')).toContain('Origin');
-    expect(headers.get('vary')).toContain('Accept-Encoding');
-    expect(headers.get('cache-control')).toBe('private, no-store');
-  }
-  expect(new TextDecoder().decode(Bun.gunzipSync(await compressed.arrayBuffer()))).toBe(await plain.text());
-});
+    expect(plain.headers.get('content-encoding')).toBeNull();
+    expect(compressed.headers.get('content-encoding')).toBe('gzip');
+    for (const { status, headers } of [plain, compressed]) {
+      expect(status).toBe(200);
+      expect(headers.get('vary')).toContain('Origin');
+      expect(headers.get('vary')).toContain('Accept-Encoding');
+      expect(headers.get('cache-control')).toBe('private, no-store');
+    }
+    expect(new TextDecoder().decode(Bun.gunzipSync(await compressed.arrayBuffer()))).toBe(await plain.text());
+  },
+);
 
 it.each([
   ['로그인한 사람', pathOf('auth.getCurrentUser', undefined)],
