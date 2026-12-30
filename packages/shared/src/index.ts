@@ -57,6 +57,8 @@ export {
   SYNC_CHANGES_LIMIT_MAX,
   SYNC_CURSOR_MAX,
   SYNC_EVENTS_PATH,
+  SYNC_PING_EVENT,
+  SYNC_PING_INTERVAL_MS,
   syncChangesRequestSchema,
   syncChangesResponseSchema,
   taskRangeResponseSchema,

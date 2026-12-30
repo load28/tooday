@@ -1,4 +1,10 @@
-import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+import {
+  SYNC_ACCOUNT_CHANGED_EVENT,
+  SYNC_CHANGE_EVENT,
+  SYNC_EVENTS_PATH,
+  SYNC_PING_EVENT,
+  SYNC_PING_INTERVAL_MS,
+} from '@tooday/shared';
 import type { Context } from 'hono';
 import { type SSEStreamingApi, streamSSE } from 'hono/streaming';
 import type { AuthedEnv } from '#bff/modules/auth/middleware';
@@ -17,7 +23,6 @@ import type { SyncBroker } from '#bff/platform/sync-broker';
 export const SSE_LIMIT_RETRY_MS = 30_000;
 const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
 const SSE_UNVERIFIED_RETRY_SPREAD_MS = 20_000;
-const SSE_PING_INTERVAL_MS = 25_000;
 const SSE_RECONNECT_MIN_MS = 1000;
 const SSE_RECONNECT_SPREAD_MS = 4000;
 const SSE_LIFETIME_JITTER_RATIO = 0.1;
@@ -117,10 +122,10 @@ async function streamSignals({ stream, seat, subscribe, isSessionStillLive, life
     while (!stream.aborted) {
       const remaining = closeAt - Date.now();
       if (remaining <= 0) break;
-      await stream.sleep(Math.min(SSE_PING_INTERVAL_MS, remaining));
+      await stream.sleep(Math.min(SYNC_PING_INTERVAL_MS, remaining));
       if (stream.aborted || Date.now() >= closeAt) break;
       if (!(await isSessionStillLive())) break;
-      await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
+      await stream.writeSSE({ event: SYNC_PING_EVENT, data: '' }); // 프록시 idle timeout 방지
       seat.renew();
     }
   } catch (error) {
