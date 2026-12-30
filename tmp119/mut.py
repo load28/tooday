@@ -12,6 +12,6 @@ for i,(name,file,old,new) in enumerate(m.MUTANTS):
     finally: open(file,'w').write(src)
     if r.returncode in (124,137): print(f'## [mut] 잡음(테스트가 끝나지 않음): {name}',flush=True); continue
     out=r.stdout+r.stderr
-    bad=[l.strip()[:150] for l in out.splitlines() if ' FAIL ' in l or '(fail)' in l]
-    print(f"## [mut] {'잡음' if r.returncode else '살아남음'}: {name} | {len(set(bad))} | {(' // '.join(sorted(set(bad))[:2]))}",flush=True)
+    bad=[l.strip()[-110:] for l in out.splitlines() if ' FAIL ' in l or '(fail)' in l]
+    print(f"## [mut] {'잡음' if r.returncode else '살아남음'}: {name} | {len(set(bad))} | {(' // '.join(sorted(set(bad))[:9]))}",flush=True)
     open(file,'w').write(src)
