@@ -64,10 +64,11 @@ export class RedisSessionCutoffCache implements SessionCutoffCache {
 
   async set(userId: string, value: SessionCutoff): Promise<void> {
     assertWritableCutoff(value);
-    await WRITE_SCRIPT.run(
-      (command, args) => this.send(command, args),
-      { cutoffKey: this.key(userId), newValue: encodeSessionCutoff(value), ttlMs: this.ttlMs },
-    );
+    await WRITE_SCRIPT.run((command, args) => this.send(command, args), {
+      cutoffKey: this.key(userId),
+      newValue: encodeSessionCutoff(value),
+      ttlMs: this.ttlMs,
+    });
   }
 
   private key(userId: string): string {

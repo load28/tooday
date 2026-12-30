@@ -204,20 +204,17 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const { token, sessionId, expiresAt, absoluteExpiresAt, sessionCreatedAt } = issued;
     const hash = hashRefreshToken(token);
     const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt };
-    await ISSUE_SCRIPT.run(
-      this.send,
-      {
-        tokenKey: this.tokenKey(hash),
-        sessKey: this.sessionKey(sessionId),
-        userKey: this.userSessionsKey(userId),
-        value: JSON.stringify(value),
-        px: Math.max(1, expiresAt - now),
-        hash,
-        sessionId,
-        sessionPrefix: SESSION_PREFIX,
-        checkCount: ENDED_CHECK_COUNT,
-      },
-    );
+    await ISSUE_SCRIPT.run(this.send, {
+      tokenKey: this.tokenKey(hash),
+      sessKey: this.sessionKey(sessionId),
+      userKey: this.userSessionsKey(userId),
+      value: JSON.stringify(value),
+      px: Math.max(1, expiresAt - now),
+      hash,
+      sessionId,
+      sessionPrefix: SESSION_PREFIX,
+      checkCount: ENDED_CHECK_COUNT,
+    });
     return issued;
   }
 
@@ -234,23 +231,20 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const now = Date.now();
     const next = newSuccessorToken({ token, refreshKey });
     const nextHash = hashRefreshToken(next.token);
-    const reply = await ROTATE_SCRIPT.run(
-      this.send,
-      {
-        tokenKey: this.tokenKey(hashRefreshToken(token)),
-        nowMs: now,
-        graceMs: this.reuseGraceMs,
-        sessionPrefix: SESSION_PREFIX,
-        idleTtlMs: this.idleTtlMs,
-        nextTokenKey: this.tokenKey(nextHash),
-        nextHash,
-        userSessionsPrefix: USER_SESSIONS_PREFIX,
-        tokenPrefix: TOKEN_PREFIX,
-        refreshKeyHash: refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
-        nextSeed: next.seed ?? '',
-        checkCount: ENDED_CHECK_COUNT,
-      },
-    );
+    const reply = await ROTATE_SCRIPT.run(this.send, {
+      tokenKey: this.tokenKey(hashRefreshToken(token)),
+      nowMs: now,
+      graceMs: this.reuseGraceMs,
+      sessionPrefix: SESSION_PREFIX,
+      idleTtlMs: this.idleTtlMs,
+      nextTokenKey: this.tokenKey(nextHash),
+      nextHash,
+      userSessionsPrefix: USER_SESSIONS_PREFIX,
+      tokenPrefix: TOKEN_PREFIX,
+      refreshKeyHash: refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
+      nextSeed: next.seed ?? '',
+      checkCount: ENDED_CHECK_COUNT,
+    });
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
     if (status === 'missing') {
       const session = await this.findSessionOf(token);
@@ -335,10 +329,12 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   }
 
   private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<boolean> {
-    const ended = await REVOKE_SESSION_SCRIPT.run(
-      this.send,
-      { sessKey: this.sessionKey(sessionId), userKey: this.userSessionsKey(userId), tokenPrefix: TOKEN_PREFIX, sessionId },
-    );
+    const ended = await REVOKE_SESSION_SCRIPT.run(this.send, {
+      sessKey: this.sessionKey(sessionId),
+      userKey: this.userSessionsKey(userId),
+      tokenPrefix: TOKEN_PREFIX,
+      sessionId,
+    });
     return ended === 1;
   }
 }

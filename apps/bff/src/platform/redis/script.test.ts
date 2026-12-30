@@ -22,7 +22,9 @@ describe('redisScript', () => {
     const script = redisScript({ keys: ['first', 'second'], args: ['arg'], lua: 'return arg' });
     const { calls, send } = recordingSend(() => 'ok');
     expect(await script.run(send, { arg: 1, second: 'k2', first: 'k1' })).toBe('ok');
-    expect(calls).toEqual([['EVALSHA', [sha1('local first, second = unpack(KEYS)\nlocal arg = unpack(ARGV)\nreturn arg'), '2', 'k1', 'k2', '1']]]);
+    expect(calls).toEqual([
+      ['EVALSHA', [sha1('local first, second = unpack(KEYS)\nlocal arg = unpack(ARGV)\nreturn arg'), '2', 'k1', 'k2', '1']],
+    ]);
   });
 
   it('NOSCRIPT면 같은 키·인자로 본문을 EVAL로 보내고 그 결과를 돌려준다', async () => {
@@ -37,7 +39,9 @@ describe('redisScript', () => {
       if (command === 'EVALSHA') return noScript();
       throw new Error('ERR Error running script');
     });
-    await expect(redisScript({ keys: ['key'], args: [], lua: 'return 1' }).run(send, { key: 'k' })).rejects.toThrow('ERR Error running script');
+    await expect(redisScript({ keys: ['key'], args: [], lua: 'return 1' }).run(send, { key: 'k' })).rejects.toThrow(
+      'ERR Error running script',
+    );
     expect(calls.map(([command]) => command)).toEqual(['EVALSHA', 'EVAL']);
   });
 
@@ -45,7 +49,9 @@ describe('redisScript', () => {
     const { calls, send } = recordingSend(() => {
       throw new Error('ERR wrong number of arguments');
     });
-    await expect(redisScript({ keys: [], args: [], lua: 'return 1' }).run(send, {})).rejects.toThrow('ERR wrong number of arguments');
+    await expect(redisScript({ keys: [], args: [], lua: 'return 1' }).run(send, {})).rejects.toThrow(
+      'ERR wrong number of arguments',
+    );
     expect(calls.map(([command]) => command)).toEqual(['EVALSHA']);
   });
 });

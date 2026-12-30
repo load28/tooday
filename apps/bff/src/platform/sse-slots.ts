@@ -64,15 +64,21 @@ export class RedisSseSlotStore implements SseSlotStore {
   }
 
   async acquire(userId: string, leaseId: string, max: number): Promise<boolean> {
-    const reply = await ACQUIRE_SCRIPT.run(
-      (command, args) => this.send(command, args),
-      { slotsKey: this.key(userId), leaseId, max, ttlMs: this.ttlMs },
-    );
+    const reply = await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
+      slotsKey: this.key(userId),
+      leaseId,
+      max,
+      ttlMs: this.ttlMs,
+    });
     return Number(reply) === 1;
   }
 
   async renew(userId: string, leaseId: string): Promise<void> {
-    await RENEW_SCRIPT.run((command, args) => this.send(command, args), { slotsKey: this.key(userId), leaseId, ttlMs: this.ttlMs });
+    await RENEW_SCRIPT.run((command, args) => this.send(command, args), {
+      slotsKey: this.key(userId),
+      leaseId,
+      ttlMs: this.ttlMs,
+    });
   }
 
   async release(userId: string, leaseId: string): Promise<void> {

@@ -2,7 +2,7 @@ import subprocess,sys
 sys.path.insert(0,'tmp380')
 mode,part=sys.argv[1],sys.argv[2]
 k,n=map(int,part.split('/'))
-T='cd apps/bff; NO_COLOR=1 bun test src/modules/auth src/platform/redis src/platform/sse-slots.test.ts src/platform/rate-limit src/multi-instance.test.ts'
+T='cd apps/bff; NO_COLOR=1 bun test --bail src/platform/redis src/platform/sse-slots.test.ts src/platform/rate-limit src/modules/auth/session-cutoff-cache src/modules/auth/adapters src/modules/auth/refresh-token-store.test.ts src/modules/auth/session-cutoff-cache.test.ts'
 if mode=='design':
     import design
     L=[]

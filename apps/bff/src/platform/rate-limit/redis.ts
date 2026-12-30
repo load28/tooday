@@ -44,7 +44,10 @@ export class RedisRateLimiter implements RateLimiter {
 
   async hit(key: string, limit: number, windowMs: number): Promise<RateLimitResult> {
     const reply = await withTimeout(
-      HIT_SCRIPT.run((command, args) => this.redis.send(command, args), { counterKey: `${RATE_LIMIT_KEY_PREFIX}${key}`, windowMs }),
+      HIT_SCRIPT.run((command, args) => this.redis.send(command, args), {
+        counterKey: `${RATE_LIMIT_KEY_PREFIX}${key}`,
+        windowMs,
+      }),
       this.timeoutMs,
       () => new Error(`rate limit redis timeout (${this.timeoutMs}ms)`),
     );
