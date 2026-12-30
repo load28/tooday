@@ -1,5 +1,6 @@
 import { startChrome, waitFor } from './chrome.ts';
-const labels = process.argv.slice(2);
+const [only, ...labels] = process.argv.slice(2) as [string, ...string[]];
+const t00 = Date.now(); const log = (m: string) => console.log(`[${Math.round((Date.now() - t00) / 1000)}s] ${m}`);
 const web = 'http://localhost:3000', api = 'http://localhost:3002';
 const ok = (u: string) => waitFor(async () => { if (!(await fetch(u)).ok) throw new Error(u); });
 Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: 'apps/bff', env: { PATH: process.env.PATH!, DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '3002', BFF_ALLOWED_ORIGINS: web }, stdout: 'ignore', stderr: 'inherit' });
@@ -54,6 +55,7 @@ for (const l of labels) {
   await page.send('Network.clearBrowserCookies');
   const run = async (name: string, t: { path: string; find: string }) => {
     for (const [c, go] of cases) {
+      log(`${l} ${name} ${c}`);
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: /터치|손가락|빠르게/.test(c), maxTouchPoints: 5 });
       await page.open(web + t.path);
       if (t === LOGIN) { await page.type('email', 'a@tooday.app'); await page.type('password', 'tooday-pass-123'); }
@@ -71,13 +73,15 @@ for (const l of labels) {
       add(`${name} | ${c} | style`, l, `앞 ${h0.match(/^<button[^>]* style="([^"]*)"/)?.[1] ?? '없음'} / 뒤 ${r.style ?? '없음'}`);
     }
   };
-  await run('Button', LOGIN);
+  log(`${l} 켜짐`);
+  if (only === 'Button') { await run('Button', LOGIN); p.kill(); await p.exited; continue; }
   await page.open(`${web}/login`);
   if (l === labels[0]) {
     console.log('준비', await post('auth.signup', { email, password, name: '하나' }), await post('task.createProject', { id: projectId, name: '프로젝트하나', color: 'blue' }));
     for (let i = 1; i <= 30; i++) { const r = await post('task.create', { id: crypto.randomUUID(), projectId, title: `업무 ${i}`, date: '2026-12-30', startAt: '09:00', durationMin: 30 }); if (i === 1) console.log('업무', r); }
   } else console.log('로그인', await post('auth.login', { email, password }));
-  await run('Card', CARD); await run('Row', ROW);
+  if (only === 'Card') await run('Card', CARD); if (only === 'Row') await run('Row', ROW);
+  if (only !== 'rest') { p.kill(); await p.exited; continue; }
 
   const focus = () => page.evaluate(`(()=>{const a=document.activeElement;const c=getComputedStyle(a);return a.tagName+' '+(a.innerText||a.name||'').replace(/\\s+/g,' ').slice(0,20)+' focus-visible='+a.matches(':focus-visible')+' data='+a.hasAttribute('data-focus-visible')+' ring='+(c.boxShadow.length)+'/'+c.outlineStyle})()`);
   const sheet = () => page.evaluate(`document.querySelectorAll('[role=dialog]').length`);
