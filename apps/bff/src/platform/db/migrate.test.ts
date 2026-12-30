@@ -317,6 +317,17 @@ const CONCURRENT_INDEXES = [
       'CREATE INDEX tasks_user_id_project_id_status_deleted_at ON public.tasks USING btree (user_id, project_id, status, deleted_at)',
     insertDuplicates: insertDuplicateTasks,
   },
+  {
+    migration: '0023_tasks_unfinished_index',
+    previous: '0022_drop_tasks_project_status_index',
+    table: 'tasks',
+    index: 'tasks_user_id_date_start_at_unfinished',
+    columns: 'user_id, date',
+    unique: false,
+    definition:
+      "CREATE INDEX tasks_user_id_date_start_at_unfinished ON public.tasks USING btree (user_id, date, start_at) WHERE ((deleted_at IS NULL) AND (status <> 'done'::text))",
+    insertDuplicates: insertDuplicateTasks,
+  },
 ];
 
 for (const { migration, previous, table, index, columns, unique, definition, insertDuplicates } of CONCURRENT_INDEXES) {

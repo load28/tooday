@@ -544,6 +544,23 @@ const migration0022DropTasksProjectStatusIndex: AppMigration = {
   },
 };
 
+const migration0023TasksUnfinishedIndex: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_date_start_at_unfinished`.execute(db);
+    await sql`
+      create index concurrently tasks_user_id_date_start_at_unfinished
+      on tasks (user_id, date, start_at)
+      where deleted_at is null and status <> 'done'
+    `.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists tasks_user_id_date_start_at_unfinished`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -568,6 +585,7 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0020_drop_tasks_project_id_fkey': migration0020DropTasksProjectIdFkey,
   '0021_tasks_project_count_index': migration0021TasksProjectCountIndex,
   '0022_drop_tasks_project_status_index': migration0022DropTasksProjectStatusIndex,
+  '0023_tasks_unfinished_index': migration0023TasksUnfinishedIndex,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {
