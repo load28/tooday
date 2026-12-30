@@ -11,12 +11,13 @@ import { Check } from 'lucide-react';
 import * as v from 'valibot';
 import { useTaskAction } from '@/entities/task/context';
 import { styles } from '@/features/projects/new-project-sheet.styles';
-import { fieldErrorMessage, formError, useFormMessages } from '@/shared/form';
+import { formError, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
+import { FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { useSubmitOnce } from '@/shared/submit-once';
 import { hasAppErrorCode } from '@/shared/trpc-error';
-import { BottomSheet, Button, ColorSwatchGroup, Stack, Text, TextField } from '@/shared/ui';
+import { BottomSheet, Button, ColorSwatchGroup, Stack, Text } from '@/shared/ui';
 
 const projectFormSchema = v.object({
   ...createProjectRequestSchema.entries,
@@ -93,16 +94,14 @@ function NewProjectForm({ onCreated }: { onCreated: (project: Project) => void }
       <Stack gap="2xl">
         <form.Field name="name">
           {(field) => (
-            <TextField
+            <FormTextField
+              field={field}
+              messages={messages}
               autoFocus
               label={t.projectNew.nameLabel}
               name="name"
               maxLength={PROJECT_NAME_MAX_LENGTH}
               placeholder={t.projectNew.namePlaceholder}
-              value={field.state.value}
-              onBlur={field.handleBlur}
-              onChange={(event) => field.handleChange(event.currentTarget.value)}
-              error={fieldErrorMessage(field.state.meta.errors, messages.name)}
             />
           )}
         </form.Field>

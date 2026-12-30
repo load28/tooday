@@ -74,8 +74,12 @@ export function syncPageEnd(seqs: readonly number[], limit: number): number | un
   return distinct.length > limit ? distinct[limit - 1] : undefined;
 }
 
-/** 유저의 정리 seq — 사용자 행이 없으면 0 */
-export async function prunedSyncSeq(db: Kysely<DatabaseSchema>, userId: string): Promise<number> {
-  const row = await db.selectFrom('users').select('sync_pruned_seq').where('id', '=', userId).executeTakeFirst();
-  return row?.sync_pruned_seq ?? 0;
+export async function syncSeqs(db: Kysely<DatabaseSchema>, userId: string): Promise<{ currentSeq: number; prunedSeq: number }> {
+  const row = await db
+    .selectFrom('users')
+    .leftJoin('sync_counters', 'sync_counters.user_id', 'users.id')
+    .select(['sync_counters.seq as currentSeq', 'users.sync_pruned_seq as prunedSeq'])
+    .where('users.id', '=', userId)
+    .executeTakeFirst();
+  return { currentSeq: row?.currentSeq ?? 0, prunedSeq: row?.prunedSeq ?? 0 };
 }

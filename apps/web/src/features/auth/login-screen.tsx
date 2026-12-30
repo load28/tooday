@@ -12,11 +12,12 @@ import * as v from 'valibot';
 import { useAuthAction } from '@/entities/auth/context';
 import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/login-screen.styles';
-import { fieldErrorMessage, fieldErrors, useFormMessages } from '@/shared/form';
+import { fieldErrors, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
+import { FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
-import { Button, HStack, Screen, Stack, Text, TextField } from '@/shared/ui';
+import { Button, HStack, Screen, Stack, Text } from '@/shared/ui';
 
 const loginFormSchema = v.object({
   ...loginRequestSchema.entries,
@@ -88,7 +89,9 @@ export function LoginScreen() {
         <Stack gap="2xl">
           <form.Field name="email">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.auth.email.label}
                 size="xl"
                 type="email"
@@ -99,26 +102,20 @@ export function LoginScreen() {
                 autoCapitalize="none"
                 spellCheck={false}
                 placeholder={t.auth.email.placeholder}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.email)}
               />
             )}
           </form.Field>
           <form.Field name="password">
             {(field) => (
-              <TextField
+              <FormTextField
+                field={field}
+                messages={messages}
                 label={t.auth.password.label}
                 size="xl"
                 type="password"
                 name="password"
                 autoComplete="current-password"
                 placeholder={t.auth.login.passwordPlaceholder}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.currentTarget.value)}
-                error={fieldErrorMessage(field.state.meta.errors, messages.password)}
               />
             )}
           </form.Field>
