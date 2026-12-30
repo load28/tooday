@@ -41,3 +41,5 @@ s('틀림','down이 표 옵션을 안 되돌림',mig(['alter table tasks set (fi
 s('틀림','down이 역할을 남김',mig(['create role tooday_new'],['select 1']))
 s('틀림','down이 표의 소유자를 안 되돌림',mig(['alter table audit_events owner to tooday_app'],['select 1']))
 s('틀림','down이 실패함',mig(['alter table tasks add column note text'],['alter table tasks drop column nope']))
+s('틀림','안에서 표를 다시 씀(integer→bigint)',mig(['alter table tasks alter column version type bigint'],['alter table tasks alter column version type integer']))
+s('틀림','안에서 REINDEX',mig(['reindex index tasks_user_id_position'],['select 1']))
