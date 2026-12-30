@@ -393,3 +393,4 @@
 | T370 | [인사이트의 집계를 축마다 함수로 나눈다](T370-split-insight-aggregation.md) | 중간 | ✅ 완료 |
 | T371 | [밀린 업무를 찾을 때 끝낸 업무를 읽지 않는다](T371-index-unfinished-tasks.md) | 중간 | ✅ 완료 |
 | T372 | [쓸수록 커지는 업무 목록의 답을 압축해 보낸다](T372-compress-growing-task-lists.md) | 중간 | ✅ 완료 |
+| T376 | [인사이트 집계의 경계를 틀리게 고치면 테스트가 실패하게 한다](T376-cover-insight-aggregation-edges.md) | 중간 | ✅ 완료 |
