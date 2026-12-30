@@ -132,8 +132,9 @@ async function connectPage(url: string) {
     evaluate,
     async open(address: string) {
       errors = [];
-      const { loaderId = '', errorText } = await send('Page.navigate', { url: address });
+      const { loaderId, errorText } = await send('Page.navigate', { url: address });
       if (errorText) throw new Error(`${address}: ${errorText}`);
+      if (!loaderId) throw new Error(`${address}: 문서를 새로 열지 않았다`);
       await waitFor(async () => {
         if (!shownLoaderIds.has(loaderId)) throw new Error(`${address}: 새 문서로 바뀌지 않았다`);
       });

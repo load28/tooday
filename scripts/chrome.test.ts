@@ -39,3 +39,8 @@ test('문서가 없는 답은 연 것으로 보지 않고, 앞 문서에 남는�
   await expect(page.open(addressOf('/no-document'))).rejects.toThrow('net::ERR_ABORTED');
   expect(await page.read()).toMatchObject({ path: '/first', text: '첫 문서' });
 }, 30_000);
+
+test('같은 문서 안의 이동은 연 것으로 보지 않는다', async () => {
+  await page.open(addressOf('/first'));
+  await expect(page.open(addressOf('/first#a'))).rejects.toThrow('문서를 새로 열지 않았다');
+}, 30_000);
