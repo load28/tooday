@@ -134,7 +134,7 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 세션 id 클레임)**를 심고, 사용자를 확인하는 요청마다 서명·만료 검증 뒤 **세션이 살아있는지 한 번 확인**한다
 (`session-liveness.ts` — `sessionProcedure`·`protectedProcedure`와 SSE 미들웨어가 공유). 로그아웃·
 재사용 탐지가 세션을 폐기하면 아직 만료 안 된 액세스도 **다음 요청에서 곧바로 거부**된다.
-열린 SSE는 핑(25초)마다 이 세션 확인(`isSessionStillLive`, 라이브니스·`sessions_valid_after`)을 다시 해, 폐기된 세션의 스트림을 닫는다.
+열린 SSE는 핑(25초, shared의 `SYNC_PING_INTERVAL_MS`)마다 이 세션 확인(`isSessionStillLive`, 라이브니스·`sessions_valid_after`)을 다시 해, 폐기된 세션의 스트림을 닫는다.
 
 - **세션 = 리프레시 회전 계보.** 자기 리프레시 토큰으로 존재하며, 폐기되거나 마지막 토큰이 만료되면 사라진다
   (`isSessionLive(sid)`). 조회처는 Redis `EXISTS`(인메모리, 1ms 미만) 또는 DB 인덱스 조회.
