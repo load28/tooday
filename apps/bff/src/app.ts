@@ -1,6 +1,7 @@
 import { trpcServer } from '@hono/trpc-server';
 import { SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { requireAuth } from '#bff/modules/auth/middleware';
@@ -22,6 +23,7 @@ import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
 import { createUserTurns } from '#bff/platform/user-turns';
 import { createSyncEventsHandler, reconnectLater } from '#bff/sync-events';
+import { COMPRESSED_LIST_PATHS } from '#bff/trpc/compressed-lists';
 import { createContextFactory } from '#bff/trpc/context';
 import { bffResponseMeta } from '#bff/trpc/response-meta';
 import { createAppRouter } from '#bff/trpc/router';
@@ -114,6 +116,8 @@ export function createApp(deps: AppDeps) {
     }
     await next();
   });
+
+  app.on('GET', COMPRESSED_LIST_PATHS, compress());
 
   app.use(
     `${TRPC_ENDPOINT}/*`,
