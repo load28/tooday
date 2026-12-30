@@ -2,8 +2,9 @@ import * as stylex from '@stylexjs/stylex';
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { useOutdatedTaskIds, useTaskAction, useTaskInsights, useTaskServerQueries } from '@/entities/task/context';
+import { useTaskRowActions } from '@/entities/task/row-actions';
 import { styles } from '@/features/insights/insights-screen.styles';
 import { useInsightsScreenStore } from '@/features/insights/insights-screen-store';
 import { InsightsView } from '@/features/insights/insights-view';
@@ -13,14 +14,6 @@ import { Surface, Text } from '@/shared/ui';
 
 /** 행 액션 실패 알림을 보여주는 시간. SyncErrorNotice는 복구될 때까지 유지되지만, 행 액션 실패는 토스트처럼 잠시만 보여 준다. */
 export const ACTION_ERROR_NOTICE_MS = 4000;
-
-type IdSet = ReadonlySet<string>;
-const withId = (ids: IdSet, id: string): IdSet => new Set(ids).add(id);
-const withoutId = (ids: IdSet, id: string): IdSet => {
-  const next = new Set(ids);
-  next.delete(id);
-  return next;
-};
 
 type InsightsScreenProps = {
   /** 사용자의 오늘('YYYY-MM-DD'). 라우트에서 내려온다. */
@@ -45,42 +38,18 @@ export function InsightsScreen({ today }: InsightsScreenProps) {
 
   const moveTaskToDate = useTaskAction('moveTaskToDate');
   const setTaskStatus = useTaskAction('setTaskStatus');
-  // 알림은 mutation.isError에 묶지 않는다 — 다른 행의 성공이 이전 실패 상태를 지워 주지 않기 때문이다.
-  const [actionFailed, setActionFailed] = useState(false);
-  const dismissError = () => {
-    setActionFailed(false);
-    moveTaskToDate.reset();
-    setTaskStatus.reset();
-  };
-  const dismissErrorRef = useRef(dismissError);
-  dismissErrorRef.current = dismissError;
-  // 실행 중인 행. mutation은 마지막 실행만 기억하므로 여러 행의 진행 상태는 여기서 모은다.
-  const [running, setRunning] = useState<IdSet>(new Set());
+  const { run, runningTaskIds, hasFailed, dismissFailure } = useTaskRowActions();
 
   useEffect(() => {
-    if (!actionFailed) return;
-    const timer = setTimeout(() => dismissErrorRef.current(), ACTION_ERROR_NOTICE_MS);
+    if (!hasFailed) return;
+    const timer = setTimeout(dismissFailure, ACTION_ERROR_NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [actionFailed]);
-
-  const act = useCallback(async (taskId: string, run: () => Promise<unknown>) => {
-    // 새 액션이 시작되면 이전 실패 알림을 바로 내리고 mutation.isError도 지운다.
-    dismissErrorRef.current();
-    setRunning((ids) => withId(ids, taskId));
-    try {
-      await run();
-    } catch {
-      // 행은 그대로 두어 다시 시도할 수 있다. 알림은 몇 초 뒤 자동으로 내린다.
-      setActionFailed(true);
-    } finally {
-      setRunning((ids) => withoutId(ids, taskId));
-    }
-  }, []);
+  }, [hasFailed, dismissFailure]);
 
   // 밀린 일은 보통 화면 범위 밖이라 로컬 컬렉션에 없다 — 서버가 준 행을 액션에 같이 넘겨 낙관적 변경이 걸리게 한다.
   const overdueTask = (taskId: string) => data?.overdue.tasks.find((task) => task.id === taskId);
   const outdatedTaskIds = useOutdatedTaskIds(data?.overdue.tasks ?? []);
-  const pendingTaskIds: IdSet = new Set([...running, ...outdatedTaskIds]);
+  const pendingTaskIds = new Set([...runningTaskIds, ...outdatedTaskIds]);
 
   return (
     <>
@@ -91,16 +60,16 @@ export function InsightsScreen({ today }: InsightsScreenProps) {
         onPeriodChange={setPeriod}
         onRetry={() => void insights.refetch()}
         onMoveToToday={(taskId) =>
-          void act(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: readToday(), task: overdueTask(taskId) }))
+          void run(taskId, () => moveTaskToDate.mutateAsync({ taskId, date: readToday(), task: overdueTask(taskId) }))
         }
         onComplete={(taskId) =>
-          void act(taskId, () => setTaskStatus.mutateAsync({ taskId, status: 'done', task: overdueTask(taskId) }))
+          void run(taskId, () => setTaskStatus.mutateAsync({ taskId, status: 'done', task: overdueTask(taskId) }))
         }
         pendingTaskIds={pendingTaskIds}
         onOpenTask={(taskId) => void navigate({ to: '/tasks/$taskId', params: { taskId } })}
         onOpenProject={(projectId) => void navigate({ to: '/projects/$projectId', params: { projectId } })}
       />
-      {actionFailed ? (
+      {hasFailed ? (
         <div {...stylex.props(styles.notice)}>
           <Surface tone="dangerSoft" radius="lg" padding="sm" elevation="md" role="alert">
             <Text variant="bodySm" tone="danger" align="center">

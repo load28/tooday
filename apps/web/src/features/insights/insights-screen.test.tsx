@@ -196,6 +196,29 @@ describe('인사이트 컨테이너', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
+  it('함께 누른 다른 행이 나중에 성공해도 실패 알림이 남고, 끝난 행만 다시 누를 수 있다 (T378)', async () => {
+    const other: Task = { ...overdue, id: 'other', title: '다른 일' };
+    const { transport, ui } = setup({ overdue: [overdue, other] });
+    const save = transport.update;
+    const answers = { old: Promise.withResolvers<void>(), other: Promise.withResolvers<void>() };
+    transport.update = async (input, signal) => {
+      await answers[input.id as keyof typeof answers].promise;
+      return save(input, signal);
+    };
+    const screen = render(ui);
+    await waitFor(() => expect(view()?.data?.overdue.count).toBe(2));
+    act(() => view().onComplete('old'));
+    act(() => view().onComplete('other'));
+    expect(view().pendingTaskIds).toEqual(new Set(['old', 'other']));
+    answers.old.reject(new Error('저장 실패'));
+    await waitFor(() => expect(view().pendingTaskIds).toEqual(new Set(['other'])));
+    expect(screen.queryByRole('alert')).not.toBeNull();
+    answers.other.resolve();
+    await waitFor(() => expect(view().data?.overdue.count).toBe(1));
+    expect(view().pendingTaskIds.size).toBe(0);
+    expect(screen.queryByRole('alert')).not.toBeNull();
+  });
+
   it('실패 알림은 몇 초 뒤 자동으로 사라진다', async () => {
     const { transport, ui } = setup();
     transport.update = vi.fn(async () => {
