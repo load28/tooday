@@ -109,6 +109,11 @@ describe('오늘 화면의 체크 저장 실패 (T378)', () => {
       shown: { A: false, B: true, alerted: false },
     },
     {
+      name: '다른 저장이 도는 중에 새로 눌러도 앞의 알림을 내린다',
+      steps: ['press A', 'press B', 'fail A', 'press A', 'succeed B', 'succeed A'],
+      shown: { A: true, B: true, alerted: false },
+    },
+    {
       name: '모두 성공하면 알리지 않는다',
       steps: ['press A', 'press B', 'succeed A', 'succeed B'],
       shown: { A: true, B: true, alerted: false },
