@@ -67,9 +67,17 @@ const ruleCases: readonly RuleCase[] = [
     rule: 'web-framer-motion-only-in-press-button',
     forbidden: everyPair(
       [WEB, ...['features/today', 'entities/task', 'routes/_app', 'app', 'shared', 'shared/ui'].map((dir) => `${WEB}/${dir}`)],
-      ['framer-motion', 'framer-motion/m'],
+      ['framer-motion/dom'],
     ),
     allowed: everyPair([`${WEB}/features/today`, `${WEB}/shared/ui`], [`${WEB}/shared/ui/press-button`]),
+  },
+  {
+    rule: 'web-framer-motion-only-dom-entry',
+    forbidden: everyPair(
+      [WEB, `${WEB}/features/today`, `${WEB}/shared/ui`],
+      ['framer-motion', 'framer-motion/m', 'framer-motion/client', 'framer-motion/dom/mini'],
+    ),
+    allowed: [[`${WEB}/shared/ui`, `${WEB}/shared/ui/press-button`]],
   },
   {
     rule: 'shared-cannot-import-apps',
@@ -236,6 +244,18 @@ describe('import의 모양', () => {
 
   test('테스트 파일은 보지 않는다', () => {
     expect(rulesBrokenIn(inTest.file)).toEqual([]);
+  });
+});
+
+describe('press-button.tsx', () => {
+  const file = `${WEB}/shared/ui/press-button.tsx`;
+
+  test.each([
+    { to: 'framer-motion/dom', broken: [] },
+    { to: 'framer-motion', broken: ['web-framer-motion-only-dom-entry'] },
+    { to: 'framer-motion/m', broken: ['web-framer-motion-only-dom-entry'] },
+  ])('$to, 걸리는 규칙 $broken', ({ to, broken }) => {
+    expect(lint({ [file]: plainImport(to) }).rulesBrokenIn(file)).toEqual(broken);
   });
 });
 

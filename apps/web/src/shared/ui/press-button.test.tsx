@@ -2,15 +2,21 @@
 import { ToggleGroup } from '@ark-ui/react/toggle-group';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 import { Button } from '@/shared/ui/button';
 import { Card } from '@/shared/ui/card';
 import { Row } from '@/shared/ui/row';
 
+vi.hoisted(() => vi.useFakeTimers());
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+afterAll(() => {
+  vi.useRealTimers();
 });
 
 const withI18n = (ui: ReactElement) => (
@@ -43,7 +49,8 @@ function recordListeners() {
   return () => added.filter(({ signal }) => !signal?.aborted).map(({ type }) => type);
 }
 
-const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const settled = () => pass(600);
 
 const press = async (button: HTMLElement) => {
   fireEvent.pointerDown(button, { isPrimary: true, button: 0 });
@@ -79,6 +86,36 @@ describe('누르는 동안의 효과 (T352)', () => {
     expect(button.style.transform).toBe('');
     await release(button);
     expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
+  });
+
+  it('안의 글자를 눌러도 단추가 어두워진다', async () => {
+    const button = renderButton(
+      <Card interactive>
+        <span>업무</span>
+      </Card>,
+    );
+    await press(screen.getByText('업무'));
+    expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
+  });
+
+  it('누를 때도 뗄 때도 한 번에 바뀌지 않고, 0.16초 안에 거의 다 간다', async () => {
+    const button = renderButton(<Card interactive>업무</Card>);
+    const dim = () => Number(button.style.getPropertyValue('--press-dim'));
+    const expectHalfway = () => {
+      expect(dim()).toBeGreaterThan(0.2);
+      expect(dim()).toBeLessThan(0.8);
+    };
+    fireEvent.pointerDown(button, { isPrimary: true });
+    await pass(48);
+    expectHalfway();
+    await pass(112);
+    expect(dim()).toBeGreaterThan(0.95);
+    await settled();
+    fireEvent.pointerUp(button, { isPrimary: true });
+    await pass(48);
+    expectHalfway();
+    await pass(112);
+    expect(dim()).toBeLessThan(0.05);
   });
 
   const isShrunk = (button: HTMLElement) => button.style.transform === 'scale(0.97)';
@@ -208,7 +245,7 @@ describe('누르는 동안의 효과 (T352)', () => {
     expect(isShrunk(button)).toBe(true);
   });
 
-  it('Ark의 묶음 안에서는 화살표로 옮기고, 부르는 쪽의 누름 처리도 부른다', () => {
+  it('Ark의 묶음 안에서는 화살표로 옮기고, 부르는 쪽의 누름 처리도 부른다', async () => {
     const onPointerDown = vi.fn();
     render(
       withI18n(
@@ -227,7 +264,8 @@ describe('누르는 동안의 효과 (T352)', () => {
     expect(onPointerDown).toHaveBeenCalledOnce();
     act(() => first.focus());
     fireEvent.keyDown(first, { key: 'ArrowRight' });
-    return vi.waitFor(() => expect(document.activeElement).toBe(screen.getByText('60분')));
+    await settled();
+    expect(document.activeElement).toBe(screen.getByText('60분'));
   });
 
   it('단추는 누르는 동안에만 이벤트를 듣는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {

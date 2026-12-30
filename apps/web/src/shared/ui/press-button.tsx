@@ -41,7 +41,6 @@ function listenForRelease({ button, by }: Press, onRelease: () => void) {
 
 export function PressButton({ effect, onPointerDown, onKeyDown, ...props }: PressButtonProps) {
   const [press, setPress] = useState<Press | null>(null);
-  const pressedButton = press?.button;
 
   const start = (button: HTMLButtonElement, by: Press['by']) => {
     if (!button.disabled) setPress((current) => current ?? { button, by });
@@ -52,13 +51,14 @@ export function PressButton({ effect, onPointerDown, onKeyDown, ...props }: Pres
   }, [press]);
 
   useEffect(() => {
-    if (!pressedButton || !effect) return;
+    if (!press || !effect) return;
+    const { button } = press;
     const { rest, pressed, transition } = effect;
-    animate(pressedButton, pressed, transition);
+    animate(button, pressed, transition);
     return () => {
-      animate(pressedButton, rest, transition);
+      animate(button, rest, transition);
     };
-  }, [pressedButton, effect]);
+  }, [press, effect]);
 
   return (
     <button
