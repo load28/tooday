@@ -95,6 +95,7 @@ for (const l of labels) {
     const find = `[...document.querySelectorAll('button')].filter(b=>/프로젝트/.test(b.innerText))[0]`;
     await waitFor(() => page.evaluate(`if(!(${find}))throw new Error('no')`)); await S(500);
     await waitFor(() => page.evaluate(WATCH(find, false)));
+    s.push(`먼저 ${await focus()} hasFocus=${await page.evaluate('document.hasFocus()')}`);
     await page.evaluate('T.focus()'); s.push(`앞 ${await focus()}`);
     await down('Enter'); if (held) { for (let i = 0; i < 3; i++) { await S(30); await down('Enter', true); } } await S(700);
     s.push(`연 뒤 시트=${await sheet()} ${await focus()}`); await up('Enter'); await S(500);
