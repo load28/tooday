@@ -67,14 +67,9 @@ const ruleCases: readonly RuleCase[] = [
     rule: 'web-framer-motion-only-in-press-button',
     forbidden: everyPair(
       [WEB, ...['features/today', 'entities/task', 'routes/_app', 'app', 'shared', 'shared/ui'].map((dir) => `${WEB}/${dir}`)],
-      ['framer-motion/dom'],
+      ['framer-motion', 'framer-motion/m'],
     ),
     allowed: everyPair([`${WEB}/features/today`, `${WEB}/shared/ui`], [`${WEB}/shared/ui/press-button`]),
-  },
-  {
-    rule: 'web-framer-motion-only-dom-entry',
-    forbidden: everyPair([`${WEB}/features/today`, `${WEB}/shared/ui`], ['framer-motion', 'framer-motion/m', 'framer-motion/client']),
-    allowed: [[`${WEB}/shared/ui`, `${WEB}/shared/ui/press-button`]],
   },
   {
     rule: 'shared-cannot-import-apps',
