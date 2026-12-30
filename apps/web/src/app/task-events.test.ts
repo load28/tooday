@@ -275,8 +275,8 @@ describe('subscribeTaskEvents — 소식이 끊긴 연결 (T379)', () => {
   it('핑도 신호도 오지 않으면 그 연결을 닫고 새로 붙는다', async () => {
     const stop = subscribe();
     latestSource().emit('open');
-    await vi.advanceTimersByTimeAsync(LONGEST_SILENCE_MS * 2);
-    expect(connectedAt()).toEqual([0, LONGEST_SILENCE_MS, LONGEST_SILENCE_MS * 2]);
+    await vi.advanceTimersByTimeAsync(125_000);
+    expect(connectedAt()).toEqual([0, 62_500, 125_000]);
     expect(FakeEventSource.instances.map(({ readyState }) => readyState)).toEqual([
       FakeEventSource.CLOSED,
       FakeEventSource.CLOSED,
