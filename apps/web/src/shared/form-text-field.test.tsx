@@ -10,9 +10,9 @@ type Values = v.InferInput<typeof schema>;
 const defaultValues: Values = { color: 'blue', name: '' };
 const messages = { color: '색을 골라 주세요.', name: { min_length: '이름을 적어 주세요.' } };
 
-function NameForm() {
+function NameForm({ name }: { name: string }) {
   const form = useForm({
-    defaultValues,
+    defaultValues: { ...defaultValues, name },
     validationLogic: revalidateLogic({ mode: 'blur' }),
     validators: { onDynamic: schema },
   });
@@ -51,8 +51,9 @@ const input = () => screen.getByLabelText<HTMLInputElement>('이름');
 afterEach(cleanup);
 
 describe('FormTextField (T375)', () => {
-  it('적은 글자를 폼의 값으로 넣고, 입력칸의 속성은 그대로 전한다', () => {
-    render(<NameForm />);
+  it('폼의 값을 보이고 적은 글자를 폼의 값으로 넣으며, 입력칸의 속성은 그대로 전한다', () => {
+    render(<NameForm name="하나" />);
+    expect(input().value).toBe('하나');
     fireEvent.change(input(), { target: { value: '미민' } });
     expect(screen.getByRole('status').textContent).toBe('미민');
     expect({ value: input().value, name: input().name, maxLength: input().maxLength }).toEqual({
@@ -63,7 +64,7 @@ describe('FormTextField (T375)', () => {
   });
 
   it('칸을 떠난 것을 폼에 알리고, 검증 오류는 문구 묶음에서 그 칸의 문구로 보인다', async () => {
-    render(<NameForm />);
+    render(<NameForm name="" />);
     expect(input().getAttribute('aria-invalid')).toBeNull();
     fireEvent.blur(input());
     expect(await screen.findByText('이름을 적어 주세요.')).toBeTruthy();

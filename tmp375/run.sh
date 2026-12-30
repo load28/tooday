@@ -8,7 +8,7 @@ case $1 in
  check) biome check --write --diagnostic-level=error apps/web 2>&1 | tail -30; git diff -- apps
   (bun run typecheck > /tmp/t 2>&1; echo "## typecheck $?"; grep -E 'error' /tmp/t | head -20) & (bun run lint:deps > /tmp/l 2>&1; echo "## lint:deps $?"; tail -3 /tmp/l) & wait
   (cd apps/web; vitest run > /tmp/v 2>&1; echo "## web test $?"; grep -E 'Tests|Test Files| FAIL |Error:|❯ src' /tmp/v | sort -u | head -30) ;;
- mut) python3 tmp375/mut.py ;;
+ mut) python3 tmp375/mut.py $2 ;;
  old) main; git checkout -q HEAD -- apps/web/src/features/auth/signup-screen.test.tsx
   (cd apps/web; vitest run src/features/auth/signup-screen.test.tsx 2>&1 | grep -E 'Tests| FAIL ' | sort -u | sed 's/^/## 새 가입 테스트를 옛 코드에: /')
   f=apps/web/src/features/auth/signup-screen.tsx; sed -i 's/messages\.name)/messages.email)/' $f; git diff --stat -- $f
