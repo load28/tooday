@@ -81,6 +81,26 @@ describe('누르는 동안의 효과 (T352)', () => {
     expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
   });
 
+  it('단추 안의 글자를 눌러도 단추가 어두워진다', async () => {
+    const button = renderButton(<Card interactive><span>업무</span></Card>);
+    await press(screen.getByText('업무'));
+    expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
+  });
+
+  it('한 번에 바뀌지 않고 스프링으로 움직인다', async () => {
+    const button = renderButton(<Card interactive>업무</Card>);
+    const dim = () => Number(button.style.getPropertyValue('--press-dim'));
+    const seen = async (act: () => void) => {
+      const values: number[] = [];
+      act();
+      for (let i = 0; i < 12; i++) { await new Promise((resolve) => setTimeout(resolve, 10)); values.push(dim()); }
+      await settled();
+      return values.filter((value) => value > 0.05 && value < 0.95).length;
+    };
+    expect(await seen(() => fireEvent.pointerDown(button, { isPrimary: true }))).toBeGreaterThan(0);
+    expect(await seen(() => fireEvent.pointerUp(button, { isPrimary: true }))).toBeGreaterThan(0);
+  });
+
   const isShrunk = (button: HTMLElement) => button.style.transform === 'scale(0.97)';
 
   const pressEnter = async (button: HTMLElement) => {
