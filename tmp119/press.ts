@@ -63,7 +63,7 @@ if (mode.startsWith('time')) {
         else if (how.startsWith('키보드')) { await page.evaluate('T.focus()'); await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }); await Bun.sleep(400); await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); }
         else { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await Bun.sleep(400); await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
         await Bun.sleep(450);
-        const s = await page.evaluate('S') as any;
+        const s = await page.evaluate('S') as any; console.log('.', l, name, how, rep, s.down.length, s.up.length, Math.round(performance.now()/1000)+'s');
         for (const ph of ['down', 'up']) ((curves[`${name} ${how} ${ph === 'down' ? '누름' : '뗌'}`] ??= {})[l] ??= []).push(s[ph]);
       }
     }

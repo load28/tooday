@@ -84,10 +84,10 @@ index 47f299ea..79d3fb9c 100644
        </PressButton>
      );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331f..8118b2f5 100644
+index 009c331f..05b94d81 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
-@@ -1,13 +1,14 @@
+@@ -1,20 +1,38 @@
  // @vitest-environment jsdom
 -import { act, cleanup, render, screen } from '@testing-library/react';
 +import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -100,12 +100,37 @@ index 009c331f..8118b2f5 100644
 -import { PressButton } from '@/shared/ui/press-button';
  import { Row } from '@/shared/ui/row';
  
-+const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
-+
- afterEach(cleanup);
+-afterEach(cleanup);
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++});
  
  const renderButton = (ui: ReactElement) => {
-@@ -46,7 +47,6 @@ describe('누르는 동안의 효과 (T352)', () => {
+   render(<I18nProvider value={{ locale: 'ko', dictionary: getDictionary('ko') }}>{ui}</I18nProvider>);
+   return screen.getByRole('button');
+ };
+ 
++function recordListening() {
++  const listening: string[] = [];
++  for (const target of [window, HTMLButtonElement.prototype]) {
++    const { addEventListener, removeEventListener } = target;
++    vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, type: string, ...rest) {
++      listening.push(type);
++      return addEventListener.call(this, type, ...rest);
++    });
++    vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, type: string, ...rest) {
++      listening.splice(listening.indexOf(type), 1);
++      return removeEventListener.call(this, type, ...rest);
++    });
++  }
++  return listening;
++}
++
+ const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+ 
+ const press = async (button: HTMLElement) => {
+@@ -46,7 +64,6 @@ describe('누르는 동안의 효과 (T352)', () => {
      { name: 'Row', ui: <Row interactive>업무</Row> },
    ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
      const button = renderButton(ui);
@@ -113,7 +138,7 @@ index 009c331f..8118b2f5 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-@@ -54,11 +54,94 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -54,11 +71,83 @@ describe('누르는 동안의 효과 (T352)', () => {
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
  
@@ -186,17 +211,7 @@ index 009c331f..8118b2f5 100644
 +  });
 +
 +  it('단추는 누르는 동안에만 이벤트를 듣는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {
-+    const listening: string[] = [];
-+    const spies = [
-+      vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type, ...rest) {
-+        if (this instanceof HTMLButtonElement || this === window) listening.push(type);
-+        return add.call(this, type, ...rest);
-+      }),
-+      vi.spyOn(EventTarget.prototype, 'removeEventListener').mockImplementation(function (this: EventTarget, type, ...rest) {
-+        if (this instanceof HTMLButtonElement || this === window) listening.splice(listening.indexOf(type), 1);
-+        return remove.call(this, type, ...rest);
-+      }),
-+    ];
++    const listening = recordListening();
 +    const button = renderButton(<Card interactive>업무</Card>);
 +    act(() => button.focus());
 +    expect(listening).toEqual([]);
@@ -209,7 +224,6 @@ index 009c331f..8118b2f5 100644
 +    expect(listening).toEqual(['keyup', 'blur']);
 +    fireEvent.keyUp(button, { key: 'Enter' });
 +    expect(listening).toEqual([]);
-+    for (const spy of spies) spy.mockRestore();
    });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
