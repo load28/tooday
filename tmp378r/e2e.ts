@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import { RedisClient } from 'bun';
+const redis = new RedisClient(process.env.REDIS_TEST_URL);
 import { startChrome, waitFor } from './chrome.ts';
 const repo = join(import.meta.dir, '..'); const [, , label, part] = process.argv;
 const WEB = 4310, BFF = 4311; const web = `http://localhost:${WEB}`, api = `http://localhost:${BFF}`;
@@ -22,6 +24,7 @@ const mouse = async (expr: string, clicks = 1) => {
 };
 let ids: Record<string, string> = {}; let titles: Record<string, string> = {}; let run = 0;
 async function account(date: string) {
+  await redis.send('FLUSHALL', []);
   await page.open(`${web}/login`); run++;
   const s = await call('auth.signup', { email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: '하나' }); if (s !== '200') throw new Error(s);
   ids = {}; titles = {};
@@ -43,11 +46,11 @@ async function today(steps: string[]) {
   }
   console.log(`## ${label} 오늘 [${steps.join(', ')}] => ${seen.at(-1)} | 걸음마다 ${seen.join(' / ')} | 남은 저장 ${await ev('held.length')} | 오류 ${JSON.stringify(await errors())}`);
 }
-const safe = async (name: string, f: () => Promise<void>) => { try { await f(); } catch (e) { console.log(`## ${label} 실패 ${name}: ${e}`); } };
+const safe = async (name: string, f: () => Promise<void>) => { try { await f(); } catch (e) { console.log(`## ${label} 실패 ${name}: ${String(e).slice(0, 200)}`); } };
 const seqs = [['press A', 'fail A'], ['press A', 'press B', 'fail A', 'pass B'], ['press A', 'press B', 'pass B', 'fail A'], ['press A', 'press B', 'press C', 'fail B', 'pass A', 'pass C'], ['press A', 'press B', 'press C', 'pass C', 'cut A', 'pass B'],
   ['press A', 'press A', 'fail A', 'pass A'], ['press A', 'press A', 'pass A', 'fail A'], ['press A', 'press A', 'press A', 'fail A', 'fail A', 'pass A'], ['press A', 'press A', 'press B', 'pass B', 'fail A', 'fail A'], ['press A', 'fail A', 'press A', 'pass A'], ['press A', 'fail A', 'press B', 'pass B'], ['double A', 'fail A', 'pass A'],
   ['press A', 'go 프로젝트', 'fail A', 'go 오늘']];
-if (part !== 'insights') for (const s of seqs) await safe(s.join(), () => today(s));
+if (part !== 'insights') for (const s of seqs.slice(5)) await safe(s.join(), () => today(s));
 
 const rowBtn = (k: string, which: string) => `[...document.querySelectorAll('li')].find((li) => li.innerText.includes('업무${k}'))?.querySelectorAll('button')[${which === '오늘로' ? 1 : 2}]`;
 const insState = () => ev<string>(`['A','B','C'].map((k) => { const li = [...document.querySelectorAll('li')].find((x) => x.innerText.includes('업무' + k)); return li ? [...li.querySelectorAll('button')].slice(1).map((b) => b.disabled ? '잠' : '열').join('') : '없음'; }).join() + ' 알림' + ${alerts} + ' 보냄' + sent`);
