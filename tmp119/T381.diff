@@ -84,10 +84,10 @@ index 47f299ea..79d3fb9c 100644
        </PressButton>
      );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331f..05b94d81 100644
+index 009c331f..b7885887 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
-@@ -1,20 +1,38 @@
+@@ -1,20 +1,40 @@
  // @vitest-environment jsdom
 -import { act, cleanup, render, screen } from '@testing-library/react';
 +import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -111,17 +111,19 @@ index 009c331f..05b94d81 100644
    return screen.getByRole('button');
  };
  
++type ListenerArgs = Parameters<EventTarget['addEventListener']>;
++
 +function recordListening() {
 +  const listening: string[] = [];
 +  for (const target of [window, HTMLButtonElement.prototype]) {
 +    const { addEventListener, removeEventListener } = target;
-+    vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, type: string, ...rest) {
-+      listening.push(type);
-+      return addEventListener.call(this, type, ...rest);
++    vi.spyOn(target, 'addEventListener').mockImplementation(function (this: EventTarget, ...args: ListenerArgs) {
++      listening.push(args[0]);
++      return addEventListener.apply(this, args);
 +    });
-+    vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, type: string, ...rest) {
-+      listening.splice(listening.indexOf(type), 1);
-+      return removeEventListener.call(this, type, ...rest);
++    vi.spyOn(target, 'removeEventListener').mockImplementation(function (this: EventTarget, ...args: ListenerArgs) {
++      listening.splice(listening.indexOf(args[0]), 1);
++      return removeEventListener.apply(this, args);
 +    });
 +  }
 +  return listening;
@@ -130,7 +132,7 @@ index 009c331f..05b94d81 100644
  const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 600)));
  
  const press = async (button: HTMLElement) => {
-@@ -46,7 +64,6 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -46,7 +66,6 @@ describe('누르는 동안의 효과 (T352)', () => {
      { name: 'Row', ui: <Row interactive>업무</Row> },
    ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
      const button = renderButton(ui);
@@ -138,7 +140,7 @@ index 009c331f..05b94d81 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-@@ -54,11 +71,83 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -54,11 +73,89 @@ describe('누르는 동안의 효과 (T352)', () => {
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
  
@@ -202,6 +204,12 @@ index 009c331f..05b94d81 100644
 +    expect(isShrunk(disabled)).toBe(false);
 +  });
 +
++  it('효과가 있는 단추는 Safari에서도 Tab으로 닿게 tabindex를 갖는다', () => {
++    expect(renderButton(<Card interactive>업무</Card>).getAttribute('tabindex')).toBe('0');
++    cleanup();
++    expect(renderButton(<Button tabIndex={-1}>저장</Button>).getAttribute('tabindex')).toBe('-1');
++  });
++
 +  it('떼고 나서 다시 누르면 다시 줄어든다', async () => {
 +    const button = renderButton(<Button>저장</Button>);
 +    await press(button);
@@ -227,10 +235,10 @@ index 009c331f..05b94d81 100644
    });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
-index 661d1646..a4527583 100644
+index 661d1646..61e899c6 100644
 --- a/apps/web/src/shared/ui/press-button.tsx
 +++ b/apps/web/src/shared/ui/press-button.tsx
-@@ -1,11 +1,63 @@
+@@ -1,11 +1,64 @@
 -import { domAnimation, type HTMLMotionProps, LazyMotion, m } from 'framer-motion';
 +import { animate, type DOMKeyframesDefinition, type Transition } from 'framer-motion/dom';
 +import type { ComponentPropsWithRef } from 'react';
@@ -276,6 +284,7 @@ index 661d1646..a4527583 100644
 -      <m.button {...props} />
 -    </LazyMotion>
 +    <button
++      tabIndex={effect ? 0 : undefined}
 +      {...props}
 +      onPointerDown={(event) => {
 +        if (!isPrimaryPointer(event)) return;

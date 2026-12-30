@@ -77,7 +77,16 @@ if (mode.startsWith('time')) {
     const ex = (c: any) => c.map((r: any) => `${Math.min(...r.map((v: any) => v[1])).toFixed(3)}~${Math.max(...r.map((v: any) => v[1])).toFixed(3)}→${r.at(-1)?.[1].toFixed(3)}`)[0];
     console.log(`## ${k} | main ${ex(m)} | ${labels[1]} ${ex(n)} | main끼리 차이 ${same.toFixed(4)} | 서로 차이 ${cross.toFixed(4)}`);
   }
-  const strip = (h: string) => h.replace(/ id="[^"]*"/g, '').replace(/opacity: [\d.]+/g, '');
+  const { spring } = await import(Bun.resolveSync('framer-motion/dom', process.cwd() + '/apps/web'));
+  const table = (o: object, from: number, to: number) => { const g = (spring as any)({ keyframes: [from, to], ...o }); return Array.from({ length: 1500 }, (_, t) => g.next(t).value as number); };
+  const DIM = { stiffness: 700, damping: 42, mass: 0.5 }, SIZE = { stiffness: 500, damping: 30, mass: 0.6 };
+  for (const [k, by] of Object.entries(curves)) for (const l of labels) {
+    const isSize = k.startsWith('Button'), down = k.endsWith('누름'), rest = isSize ? 1 : 0, held = isSize ? 0.97 : 1;
+    const T = table(isSize ? SIZE : DIM, down ? rest : held, down ? held : rest); let far = 0; const lags: number[] = [];
+    for (const run of by[l]!) for (const [t, v] of run) { let best = 0; for (let i = 0; i < T.length; i++) if (Math.abs(T[i]! - v) < Math.abs(T[best]! - v)) best = i; far = Math.max(far, Math.abs(T[best]! - v)); if (best > 5 && best < 60) lags.push(t - best); }
+    console.log(`## 스프링과 ${k} | ${l} | 1ms 표에서 가장 먼 값 ${far.toFixed(5)} | 이벤트부터 시작까지 가운데 ${med(lags).toFixed(1)}ms n=${lags.length}`);
+  }
+  const strip = (h: string) => h.replace(/ x1l54gi8/g, '').replace(/ style="--press-dim: ?0;?"/g, '').replace(/ style=""/g, '').replace(/ id="[^"]*"/g, '').replace(/opacity: [\d.]+/g, '');
   for (const [k, by] of Object.entries(marks)) console.log(`## ${k} 단추의 HTML 같음 ${strip(by[labels[0]!]!) === strip(by[labels[1]!]!)}`, strip(by[labels[0]!]!) === strip(by[labels[1]!]!) ? '' : by);
 }
 await chrome.close(); process.exit(0);
