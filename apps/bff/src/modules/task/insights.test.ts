@@ -230,12 +230,10 @@ describe('analyzeTaskPatterns — 집계', () => {
     expect(analyze({ projects, tasks }).byProject.map((row) => row.projectId)).toEqual(['p-3', 'p-1', 'p-2']);
   });
 
-  it('이름을 모르는 프로젝트는 프로젝트 없음과 따로 센다 (T376)', () => {
-    const { byProject } = analyze({
-      tasks: [task({ projectId: 'p-gone' }), task({ projectId: 'p-gone' }), task({ projectId: null })],
-    });
+  it('이름을 모르는 프로젝트는 프로젝트 없음과 합치지 않고 그 앞에 둔다 (T376)', () => {
+    const { byProject } = analyze({ tasks: [task({ projectId: null }), task({ projectId: 'p-gone' })] });
     expect(byProject.map((row) => [row.projectId, row.name, row.plannedCount])).toEqual([
-      ['p-gone', null, 2],
+      ['p-gone', null, 1],
       [null, null, 1],
     ]);
   });
