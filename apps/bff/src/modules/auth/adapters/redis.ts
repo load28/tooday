@@ -57,20 +57,26 @@ local function addToken(t)
 end
 `;
 
-const ISSUE_SCRIPT = redisScript(`${ADD_TOKEN_LUA}
-local tokenKey, sessKey, userKey = unpack(KEYS)
-local value, px, hash, sessionId, sessionPrefix, checkCount = unpack(ARGV)
+const ISSUE_SCRIPT = redisScript({
+  keys: ['tokenKey', 'sessKey', 'userKey'],
+  args: ['value', 'px', 'hash', 'sessionId', 'sessionPrefix', 'checkCount'],
+  lua: `${ADD_TOKEN_LUA}
 dropEnded(userKey, sessionPrefix, checkCount)
 addToken({
   key = tokenKey, hash = hash, value = value, px = tonumber(px),
   sessKey = sessKey, sessionId = sessionId, userKey = userKey,
 })
 return 1
-`);
+`,
+});
 
-const REVOKE_SESSION_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}
-return revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
-`);
+const REVOKE_SESSION_SCRIPT = redisScript({
+  keys: ['sessKey', 'userKey'],
+  args: ['tokenPrefix', 'sessionId'],
+  lua: `${REVOKE_SESSION_LUA}
+return revokeSession(sessKey, tokenPrefix, userKey, sessionId)
+`,
+});
 
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
@@ -82,45 +88,61 @@ return revokeSession(KEYS[1], ARGV[1], KEYS[2], ARGV[2])
  * 반환: { 상태, 저장 값(JSON), 새 토큰의 남은 TTL(ms) }.
  * ElastiCache는 클러스터 모드 비활성(단일 샤드)을 전제로 한다 — 스크립트가 KEYS 밖의 키를 만든다.
  */
-const ROTATE_SCRIPT = redisScript(`${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
-local raw = redis.call('GET', KEYS[1])
+const ROTATE_SCRIPT = redisScript({
+  keys: ['tokenKey'],
+  args: [
+    'nowMs',
+    'graceMs',
+    'sessionPrefix',
+    'idleTtlMs',
+    'nextTokenKey',
+    'nextHash',
+    'userSessionsPrefix',
+    'tokenPrefix',
+    'refreshKeyHash',
+    'nextSeed',
+    'checkCount',
+  ],
+  lua: `${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
+local raw = redis.call('GET', tokenKey)
 if not raw then return { 'missing', '', '0' } end
 local st = cjson.decode(raw)
-local now = tonumber(ARGV[1])
-local grace = tonumber(ARGV[2])
-local sessKey = ARGV[3] .. st.sessionId
-local userKey = ARGV[7] .. st.userId
+local now = tonumber(nowMs)
+local grace = tonumber(graceMs)
+local sessKey = sessionPrefix .. st.sessionId
+local userKey = userSessionsPrefix .. st.userId
 if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
 local absolute = tonumber(st.absoluteExpiresAt)
 if absolute <= now then
-  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
+  revokeSession(sessKey, tokenPrefix, userKey, st.sessionId)
   return { 'expired', raw, '0' }
 end
 if st.superseded then
   local successor = st.successor
-  if successor and successor.refreshKeyHash == ARGV[9] then
-    local nextKey = ARGV[8] .. successor.tokenHash
+  if successor and successor.refreshKeyHash == refreshKeyHash then
+    local nextKey = tokenPrefix .. successor.tokenHash
     local nextRaw = redis.call('GET', nextKey)
     if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
   end
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
-  revokeSession(sessKey, ARGV[8], userKey, st.sessionId)
+  revokeSession(sessKey, tokenPrefix, userKey, st.sessionId)
   return { 'reuse', raw, '0' }
 end
 st.superseded = true
 st.supersededAt = now
-if ARGV[9] ~= '' then st.successor = { tokenHash = ARGV[6], refreshKeyHash = ARGV[9], seed = ARGV[10] } end
-local px = math.min(tonumber(ARGV[4]), absolute - now)
+if refreshKeyHash ~= '' then st.successor = { tokenHash = nextHash, refreshKeyHash = refreshKeyHash, seed = nextSeed } end
+local px = math.min(tonumber(idleTtlMs), absolute - now)
 if px < 1 then px = 1 end
-redis.call('SET', KEYS[1], cjson.encode(st), 'PX', px)
+redis.call('SET', tokenKey, cjson.encode(st), 'PX', px)
 local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
-dropEnded(sessKey, ARGV[8], ARGV[11])
+dropEnded(sessKey, tokenPrefix, checkCount)
 addToken({
-  key = ARGV[5], hash = ARGV[6], value = nextValue, px = px,
+  key = nextTokenKey, hash = nextHash, value = nextValue, px = px,
   sessKey = sessKey, sessionId = st.sessionId, userKey = userKey,
 })
 return { 'rotated', raw, tostring(px) }
-`);
+`,
+});
 
 const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
@@ -184,8 +206,17 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt };
     await ISSUE_SCRIPT.run(
       this.send,
-      [this.tokenKey(hash), this.sessionKey(sessionId), this.userSessionsKey(userId)],
-      [JSON.stringify(value), String(Math.max(1, expiresAt - now)), hash, sessionId, SESSION_PREFIX, String(ENDED_CHECK_COUNT)],
+      {
+        tokenKey: this.tokenKey(hash),
+        sessKey: this.sessionKey(sessionId),
+        userKey: this.userSessionsKey(userId),
+        value: JSON.stringify(value),
+        px: Math.max(1, expiresAt - now),
+        hash,
+        sessionId,
+        sessionPrefix: SESSION_PREFIX,
+        checkCount: ENDED_CHECK_COUNT,
+      },
     );
     return issued;
   }
@@ -205,20 +236,20 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     const nextHash = hashRefreshToken(next.token);
     const reply = await ROTATE_SCRIPT.run(
       this.send,
-      [this.tokenKey(hashRefreshToken(token))],
-      [
-        String(now),
-        String(this.reuseGraceMs),
-        SESSION_PREFIX,
-        String(this.idleTtlMs),
-        this.tokenKey(nextHash),
+      {
+        tokenKey: this.tokenKey(hashRefreshToken(token)),
+        nowMs: now,
+        graceMs: this.reuseGraceMs,
+        sessionPrefix: SESSION_PREFIX,
+        idleTtlMs: this.idleTtlMs,
+        nextTokenKey: this.tokenKey(nextHash),
         nextHash,
-        USER_SESSIONS_PREFIX,
-        TOKEN_PREFIX,
-        refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
-        next.seed ?? '',
-        String(ENDED_CHECK_COUNT),
-      ],
+        userSessionsPrefix: USER_SESSIONS_PREFIX,
+        tokenPrefix: TOKEN_PREFIX,
+        refreshKeyHash: refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
+        nextSeed: next.seed ?? '',
+        checkCount: ENDED_CHECK_COUNT,
+      },
     );
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
     if (status === 'missing') {
@@ -306,8 +337,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   private async revokeSession({ userId, sessionId }: Pick<StoredToken, 'userId' | 'sessionId'>): Promise<boolean> {
     const ended = await REVOKE_SESSION_SCRIPT.run(
       this.send,
-      [this.sessionKey(sessionId), this.userSessionsKey(userId)],
-      [TOKEN_PREFIX, sessionId],
+      { sessKey: this.sessionKey(sessionId), userKey: this.userSessionsKey(userId), tokenPrefix: TOKEN_PREFIX, sessionId },
     );
     return ended === 1;
   }

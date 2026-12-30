@@ -27,21 +27,29 @@ local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 `;
 
-const ACQUIRE_SCRIPT = redisScript(`${NOW_MS}
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+const ACQUIRE_SCRIPT = redisScript({
+  keys: ['slotsKey'],
+  args: ['leaseId', 'max', 'ttlMs'],
+  lua: `${NOW_MS}
+redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
+if redis.call('ZCARD', slotsKey) >= tonumber(max) then
   return 0
 end
-redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[3])
+redis.call('ZADD', slotsKey, now + tonumber(ttlMs), leaseId)
+redis.call('PEXPIRE', slotsKey, ttlMs)
 return 1
-`);
+`,
+});
 
-const RENEW_SCRIPT = redisScript(`${NOW_MS}
-redis.call('ZADD', KEYS[1], 'XX', now + tonumber(ARGV[2]), ARGV[1])
-redis.call('PEXPIRE', KEYS[1], ARGV[2])
+const RENEW_SCRIPT = redisScript({
+  keys: ['slotsKey'],
+  args: ['leaseId', 'ttlMs'],
+  lua: `${NOW_MS}
+redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), leaseId)
+redis.call('PEXPIRE', slotsKey, ttlMs)
 return 1
-`);
+`,
+});
 
 export class RedisSseSlotStore implements SseSlotStore {
   private readonly ttlMs: number;
@@ -58,14 +66,13 @@ export class RedisSseSlotStore implements SseSlotStore {
   async acquire(userId: string, leaseId: string, max: number): Promise<boolean> {
     const reply = await ACQUIRE_SCRIPT.run(
       (command, args) => this.send(command, args),
-      [this.key(userId)],
-      [leaseId, String(max), String(this.ttlMs)],
+      { slotsKey: this.key(userId), leaseId, max, ttlMs: this.ttlMs },
     );
     return Number(reply) === 1;
   }
 
   async renew(userId: string, leaseId: string): Promise<void> {
-    await RENEW_SCRIPT.run((command, args) => this.send(command, args), [this.key(userId)], [leaseId, String(this.ttlMs)]);
+    await RENEW_SCRIPT.run((command, args) => this.send(command, args), { slotsKey: this.key(userId), leaseId, ttlMs: this.ttlMs });
   }
 
   async release(userId: string, leaseId: string): Promise<void> {
