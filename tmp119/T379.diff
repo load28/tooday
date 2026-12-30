@@ -31,7 +31,7 @@ index 824d8c2..cec5618 100644
        if (stream.aborted || Date.now() >= closeAt) break;
        if (!(await isSessionStillLive())) break;
 -      await stream.writeSSE({ event: 'ping', data: '' }); // 프록시 idle timeout 방지
-+      await stream.writeSSE({ event: SYNC_PING_EVENT, data: '' }); // 프록시 idle timeout 방지, 웹이 끊긴 연결을 알아차리는 기준(T379)
++      await stream.writeSSE({ event: SYNC_PING_EVENT, data: '' }); // 프록시 idle timeout 방지
        seat.renew();
      }
    } catch (error) {
