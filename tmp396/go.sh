@@ -1,0 +1,1 @@
+m=$1; shift; python3 tmp396/gen.py "$@"; rm -rf tmp396/__pycache__; git add -A tmp396 .github/workflows/tmp396.yml; git commit -qm "chore: tmp396 $m"; git push -q -u origin HEAD 2>&1 | tail -2; git rev-parse --short HEAD
