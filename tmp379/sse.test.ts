@@ -40,7 +40,8 @@ beforeAll(async () => {
   await ready('http://localhost:4101/login');
   start(['node', 'tmp379/front.mjs', PROTO, '4104', '4102', IDLE], repo, {});
   start(['node', 'tmp379/front.mjs', PROTO, '4100', '4101', '0'], repo, {});
-  await Bun.sleep(1500);
+  await ready(`${s}://localhost:4100/login`);
+  await ready(`${s}://localhost:4104/ready`);
   const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
   stops.push(chrome.close);
   page = await chrome.openPage();
@@ -59,14 +60,17 @@ test('sse', async () => {
   await Bun.sleep(3000);
   const sees = async (name: string, limitMs: number) => { const t = performance.now(); try { await waitFor(async () => { if (!(await page.read()).text.includes(name)) throw new Error('x'); }, limitMs); return ((performance.now() - t) / 1000).toFixed(1) + '초'; } catch { return `>${limitMs / 1000}초`; } };
   await add('평소');
-  const protocol = await page.evaluate(`performance.getEntriesByType('resource').filter((e) => e.name.includes(':4103')).map((e) => e.nextHopProtocol).at(-1)`);
-  say(`가입=${signed} 프로토콜=${protocol} 평소 ${await sees('평소', 10_000)} 열린 SSE ${openNow()}`);
+  say(`가입=${signed} SSE의 HTTP=${(events()[0] as any)?.v} 평소 ${await sees('평소', 10_000)} 열린 SSE ${openNow()}`);
   const from = Date.now();
   if (MODE === 'idle') { await Bun.sleep(200_000); await add('나중'); say(`200초 뒤 변경 ${await sees('나중', 10_000)}`); }
   if (MODE === 'freeze') { say(`끊은 TCP ${links.size}개`); for (const c of links) c.data.frozen = true; await add('끊긴 뒤'); say(`끊은 뒤 ${await sees('끊긴 뒤', LIMIT * 1000)}`); }
-  if (MODE === 'tab') {
-    await page.send('Page.setWebLifecycleState', { state: 'frozen' }); await Bun.sleep(100_000); await add('얼린 사이'); await Bun.sleep(1000);
-    const woke = Date.now(); await page.send('Page.setWebLifecycleState', { state: 'active' }); say(`깨운 뒤 ${await sees('얼린 사이', 100_000)}`); await Bun.sleep(5000); say(`깨운 뒤의 SSE ${since(woke)}`);
+  if (MODE.startsWith('tab')) {
+    await page.evaluate(`{ window.ticks = []; window.states = []; setInterval(() => ticks.push(Date.now()), 1000); for (const n of ['freeze', 'resume']) document.addEventListener(n, () => states.push(n + '@' + ((Date.now() - ${from}) / 1000).toFixed(1))); undefined }`);
+    await page.send('Page.setWebLifecycleState', { state: 'frozen' });
+    if (MODE === 'tabdead') { await Bun.sleep(10_000); for (const c of links) c.data.frozen = true; }
+    await Bun.sleep(100_000); await add('얼린 사이'); await Bun.sleep(1000);
+    const woke = Date.now(); await page.send('Page.setWebLifecycleState', { state: 'active' }); say(`깨운 뒤 ${await sees('얼린 사이', 100_000)}`); await Bun.sleep(5000);
+    say(`깨운 뒤의 SSE ${since(woke)} | 상태 ${await page.evaluate('states.join(" ")')} | 얼린 동안 돈 1초 타이머 ${await page.evaluate(`ticks.filter((t) => t > ${from} + 2000 && t < ${woke}).length`)}`);
   }
   if (MODE === 'stop') {
     await $`kill -STOP ${bff.pid}`; await Bun.sleep(150_000); const woke = Date.now(); await $`kill -CONT ${bff.pid}`; await add('돌아온 뒤');

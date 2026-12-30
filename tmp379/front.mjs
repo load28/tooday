@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import http2 from 'node:http2';
 const [, , proto, port, target, idleMs] = process.argv;
-const log = (e) => fs.appendFileSync('/tmp/sse.log', `${JSON.stringify({ t: Date.now(), e })}\n`);
+const log = (e, v) => fs.appendFileSync('/tmp/sse.log', `${JSON.stringify({ t: Date.now(), e, v })}\n`);
 const handler = (req, res) => {
   const sse = req.url.startsWith('/sync/events');
-  if (sse) log('open');
+  if (sse) log('open', req.httpVersion);
   const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(':') && k !== 'connection'));
   headers.host = req.headers[':authority'] ?? req.headers.host;
   let timer;
