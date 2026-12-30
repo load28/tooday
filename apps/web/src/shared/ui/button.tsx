@@ -2,15 +2,18 @@ import * as stylex from '@stylexjs/stylex';
 import { type MouseEvent, type ReactNode, useId } from 'react';
 import { useT } from '@/shared/i18n';
 import { BaseButton, type BaseButtonProps, baseButtonStyles } from '@/shared/ui/base-button';
-import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
+import { PressButton, type PressEffect } from '@/shared/ui/press-button';
 import { Spinner } from '@/shared/ui/spinner';
 import type { ControlSx } from '@/styles/sx';
 import { text } from '@/styles/text.styles';
 import { color, radii, size as sizeVars, space } from '@/styles/tokens.stylex';
 
 // TDS식 press — 눌렀다 뗄 때 살짝 튕기는 스프링(물리). 축소는 Button(진짜 버튼)에만, 리스트/카드엔 안 준다.
-const PRESS_SPRING = { type: 'spring', stiffness: 500, damping: 30, mass: 0.6 } as const;
-const PRESS_SCALE = 0.97;
+const PRESS_SHRINK: PressEffect = {
+  rest: { scale: 1 },
+  pressed: { scale: 0.97 },
+  transition: { type: 'spring', stiffness: 500, damping: 30, mass: 0.6 },
+};
 
 const HOVER = '@media (hover: hover)';
 const ON = ':is([data-state="on"])';
@@ -251,9 +254,8 @@ export function Button({
     <PressButton
       type={type ?? 'button'}
       data-base-button=""
-      whileTap={isLoading ? undefined : { scale: PRESS_SCALE }}
-      transition={PRESS_SPRING}
-      {...(rest as unknown as PressButtonProps)}
+      {...rest}
+      effect={isLoading ? undefined : PRESS_SHRINK}
       {...shared}
       {...stylex.props(baseButtonStyles.root, ...look)}
     >

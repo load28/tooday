@@ -1,11 +1,15 @@
 import * as stylex from '@stylexjs/stylex';
 import type { ComponentPropsWithoutRef, ElementType, ReactNode } from 'react';
-import { PressButton, type PressButtonProps } from '@/shared/ui/press-button';
+import { PressButton, type PressButtonProps, type PressEffect } from '@/shared/ui/press-button';
 import type { ControlSx } from '@/styles/sx';
 import { anim, color, shadow, size as sizeVars, space } from '@/styles/tokens.stylex';
 
-// TDS식 press 딤 — whileTap이 --press-dim(0↔1)을 스프링 구동해 ::before 딤 opacity를 애니메이션한다.
-const PRESS_DIM = { type: 'spring', stiffness: 700, damping: 42, mass: 0.5 } as const;
+// TDS식 press 딤 — PressButton이 --press-dim(0↔1)을 스프링 구동해 ::before 딤 opacity를 애니메이션한다.
+const PRESS_DIM: PressEffect = {
+  rest: { '--press-dim': 0 },
+  pressed: { '--press-dim': 1 },
+  transition: { type: 'spring', stiffness: 700, damping: 42, mass: 0.5 },
+};
 
 const base = stylex.create({
   root: {
@@ -25,6 +29,7 @@ const base = stylex.create({
     },
   },
   interactive: {
+    '--press-dim': 0,
     position: 'relative',
     cursor: 'pointer',
     WebkitTapHighlightColor: 'transparent',
@@ -32,7 +37,7 @@ const base = stylex.create({
     userSelect: 'none',
     outline: { default: null, ':is(:focus-visible, [data-focus-visible])': 'none' },
     boxShadow: { default: null, ':is(:focus-visible, [data-focus-visible])': shadow.focus },
-    // press 딤 — Row 컴포넌트의 whileTap이 --press-dim으로 opacity를 스프링 구동한다(TDS와 동형).
+    // press 딤 — PressButton이 --press-dim으로 opacity를 스프링 구동한다(TDS와 동형).
     '::before': {
       content: '""',
       position: 'absolute',
@@ -129,14 +134,7 @@ export function Row<T extends ElementType = 'div'>(props: RowProps<T>) {
   // interactive 로우는 항상 버튼 — Framer Motion으로 press 딤을 스프링 구동(TDS와 동일한 방식).
   if (interactive) {
     return (
-      <PressButton
-        type="button"
-        initial={{ '--press-dim': 0 }}
-        whileTap={{ '--press-dim': 1 }}
-        transition={PRESS_DIM}
-        {...(rest as unknown as PressButtonProps)}
-        {...styleProps}
-      >
+      <PressButton type="button" {...(rest as Omit<PressButtonProps, 'effect'>)} effect={PRESS_DIM} {...styleProps}>
         {slots}
       </PressButton>
     );

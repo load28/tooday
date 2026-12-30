@@ -401,3 +401,4 @@
 | T378 | [여러 업무를 잇달아 누를 때, 되돌아간 저장을 빠짐없이 알린다](T378-announce-every-rolled-back-save.md) | 높음 | ✅ 완료 |
 | T379 | [소식 없이 끊긴 실시간 연결을 웹이 알아차려 새로 붙는다](T379-reconnect-silent-live-connection.md) | 중간 | ✅ 완료 |
 | T380 | [Redis 스크립트의 키와 인자를 이름으로 넘긴다](T380-name-redis-script-args.md) | 중간 | ✅ 완료 |
+| T381 | [목록이 길어도 누름 효과가 화면을 멈추지 않는다](T381-press-effect-without-listeners.md) | 중간 | ✅ 완료 |
