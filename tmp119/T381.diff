@@ -84,23 +84,28 @@ index 47f299ea..79d3fb9c 100644
        </PressButton>
      );
 diff --git a/apps/web/src/shared/ui/press-button.test.tsx b/apps/web/src/shared/ui/press-button.test.tsx
-index 009c331f..2b522743 100644
+index 009c331f..8118b2f5 100644
 --- a/apps/web/src/shared/ui/press-button.test.tsx
 +++ b/apps/web/src/shared/ui/press-button.test.tsx
-@@ -1,11 +1,10 @@
+@@ -1,13 +1,14 @@
  // @vitest-environment jsdom
 -import { act, cleanup, render, screen } from '@testing-library/react';
 +import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
  import type { ReactElement } from 'react';
- import { afterEach, describe, expect, it } from 'vitest';
+-import { afterEach, describe, expect, it } from 'vitest';
++import { afterEach, describe, expect, it, vi } from 'vitest';
  import { getDictionary, I18nProvider } from '@/shared/i18n';
  import { Button } from '@/shared/ui/button';
  import { Card } from '@/shared/ui/card';
 -import { PressButton } from '@/shared/ui/press-button';
  import { Row } from '@/shared/ui/row';
  
++const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
++
  afterEach(cleanup);
-@@ -46,7 +45,6 @@ describe('누르는 동안의 효과 (T352)', () => {
+ 
+ const renderButton = (ui: ReactElement) => {
+@@ -46,7 +47,6 @@ describe('누르는 동안의 효과 (T352)', () => {
      { name: 'Row', ui: <Row interactive>업무</Row> },
    ])('$name: 크기는 그대로 두고 어두워졌다가, 떼면 돌아온다', async ({ ui }) => {
      const button = renderButton(ui);
@@ -108,7 +113,7 @@ index 009c331f..2b522743 100644
      await press(button);
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
      expect(button.style.transform).toBe('');
-@@ -54,11 +52,77 @@ describe('누르는 동안의 효과 (T352)', () => {
+@@ -54,11 +54,94 @@ describe('누르는 동안의 효과 (T352)', () => {
      expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(0);
    });
  
@@ -172,29 +177,46 @@ index 009c331f..2b522743 100644
 +    expect(isShrunk(disabled)).toBe(false);
 +  });
 +
-+  it('단추가 직접 이벤트를 듣지 않는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {
-+    const added: string[] = [];
-+    const addEventListener = HTMLButtonElement.prototype.addEventListener;
-+    HTMLButtonElement.prototype.addEventListener = function (
-+      this: HTMLButtonElement,
-+      ...args: Parameters<typeof addEventListener>
-+    ) {
-+      added.push(args[0]);
-+      return addEventListener.apply(this, args);
-+    };
-+    try {
-+      renderButton(<Card interactive>업무</Card>);
-+    } finally {
-+      HTMLButtonElement.prototype.addEventListener = addEventListener;
-+    }
-+    expect(added).toEqual([]);
++  it('떼고 나서 다시 누르면 다시 줄어든다', async () => {
++    const button = renderButton(<Button>저장</Button>);
++    await press(button);
++    await release(button);
++    await press(button);
++    expect(isShrunk(button)).toBe(true);
++  });
++
++  it('단추는 누르는 동안에만 이벤트를 듣는다: 목록이 길어도 줄마다 치울 것이 없다 (T381)', () => {
++    const listening: string[] = [];
++    const spies = [
++      vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type, ...rest) {
++        if (this instanceof HTMLButtonElement || this === window) listening.push(type);
++        return add.call(this, type, ...rest);
++      }),
++      vi.spyOn(EventTarget.prototype, 'removeEventListener').mockImplementation(function (this: EventTarget, type, ...rest) {
++        if (this instanceof HTMLButtonElement || this === window) listening.splice(listening.indexOf(type), 1);
++        return remove.call(this, type, ...rest);
++      }),
++    ];
++    const button = renderButton(<Card interactive>업무</Card>);
++    act(() => button.focus());
++    expect(listening).toEqual([]);
++    fireEvent.pointerDown(button, { isPrimary: true });
++    expect(listening).toEqual(['pointerup', 'pointercancel']);
++    fireEvent.pointerUp(button, { isPrimary: true });
++    expect(listening).toEqual([]);
++    fireEvent.keyDown(button, { key: 'Enter' });
++    fireEvent.keyDown(button, { key: 'Enter', repeat: true });
++    expect(listening).toEqual(['keyup', 'blur']);
++    fireEvent.keyUp(button, { key: 'Enter' });
++    expect(listening).toEqual([]);
++    for (const spy of spies) spy.mockRestore();
    });
  });
 diff --git a/apps/web/src/shared/ui/press-button.tsx b/apps/web/src/shared/ui/press-button.tsx
-index 661d1646..234b2ccd 100644
+index 661d1646..a4527583 100644
 --- a/apps/web/src/shared/ui/press-button.tsx
 +++ b/apps/web/src/shared/ui/press-button.tsx
-@@ -1,11 +1,67 @@
+@@ -1,11 +1,63 @@
 -import { domAnimation, type HTMLMotionProps, LazyMotion, m } from 'framer-motion';
 +import { animate, type DOMKeyframesDefinition, type Transition } from 'framer-motion/dom';
 +import type { ComponentPropsWithRef } from 'react';
@@ -218,19 +240,15 @@ index 661d1646..234b2ccd 100644
 +  isEnding: (event: Event) => boolean;
 +}
 +
-+const heldButtons = new WeakSet<HTMLButtonElement>();
-+
 +function hold({ button, effect, target, endings, isEnding }: Hold) {
-+  if (!effect || button.disabled || heldButtons.has(button)) return;
++  if (!effect || button.disabled) return;
 +  const { rest, pressed, transition } = effect;
 +  const release = (event: Event) => {
 +    if (!isEnding(event)) return;
 +    for (const ending of endings) target.removeEventListener(ending, release);
-+    heldButtons.delete(button);
 +    animate(button, rest, transition);
 +  };
 +  for (const ending of endings) target.addEventListener(ending, release);
-+  heldButtons.add(button);
 +  animate(button, pressed, transition);
 +}
 +
@@ -256,7 +274,7 @@ index 661d1646..234b2ccd 100644
 +        });
 +      }}
 +      onKeyDown={(event) => {
-+        if (event.key !== 'Enter') return;
++        if (event.key !== 'Enter' || event.repeat) return;
 +        hold({
 +          button: event.currentTarget,
 +          effect,
