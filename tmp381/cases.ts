@@ -17,7 +17,7 @@ const down = (k: string, autoRepeat = false) => page.send('Input.dispatchKeyEven
 const up = (k: string) => { const { text, ...rest } = KEYS[k]; return page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...rest }); };
 const S = Bun.sleep;
 const WATCH = (find: string, stopClick: boolean) => `(()=>{const b=${find};if(!b||!Object.keys(b).some(k=>k.startsWith('__reactProps')))throw new Error('no target');
- window.T=b;window.V=[];window.E=[];
+ b.scrollIntoView({block:'center'});window.T=b;window.V=[];window.E=[];
  const val=()=>{const c=getComputedStyle(b);const m=c.transform;return [m==='none'||!m?1:+m.match(/\\(([^,]+)/)[1],+(c.getPropertyValue('--press-dim')||0),+(getComputedStyle(b,'::before').opacity||0)]};window.val=val;
  (function f(){V.push([performance.now(),...val()]);requestAnimationFrame(f)})();
  for(const k of ['pointerdown','pointerup','pointercancel','click','contextmenu'])addEventListener(k,e=>{E.push(k+(e.isTrusted?'':'(가짜)'));if(k==='click'&&${stopClick}){e.stopImmediatePropagation();e.preventDefault()}},true);
@@ -27,6 +27,8 @@ type Ctx = { x: number; y: number; w: number; h: number; mark: (n: string) => Pr
 const LOGIN = { path: '/login', find: `document.querySelector('button[type="submit"]')` };
 const CARD = { path: '/projects', find: `[...document.querySelectorAll('button')].find(b=>b.innerText.includes('프로젝트하나'))` };
 const ROW = { path: `/projects/${projectId}`, find: `[...document.querySelectorAll('button')].find(b=>b.innerText.includes('업무 7'))` };
+const PICK = `[...document.querySelectorAll('button')].filter(b=>/프로젝트/.test(b.innerText))[0]`;
+const SHEET_ROW = { path: '/tasks/new', prep: `(()=>{if(!document.querySelector('[role=dialog]')){const b=${PICK};if(!b)throw new Error('no');b.click();throw new Error('opening')}})()`, find: `[...document.querySelectorAll('[role=dialog] button')].find(b=>b.innerText.includes('프로젝트하나'))` };
 const HOLD = 350, REST = 500;
 const cases: [string, (c: Ctx) => Promise<void>][] = [
   ['마우스 누름·뗌', async ({ x, y, mark }) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await S(HOLD); await mark('누름'); await mouse('mouseReleased', x, y); await S(REST); }],
@@ -53,12 +55,13 @@ const strip = (h: string) => h.replace(/ id="[^"]*"/g, '').replace(/aria-labelle
 for (const l of labels) {
   const p = await server(l);
   await page.send('Network.clearBrowserCookies');
-  const run = async (name: string, t: { path: string; find: string }) => {
+  const run = async (name: string, t: { path: string; find: string; prep?: string }) => {
     for (const [c, go] of cases) {
       log(`${l} ${name} ${c}`);
       await page.send('Emulation.setTouchEmulationEnabled', { enabled: /터치|손가락|빠르게/.test(c), maxTouchPoints: 5 });
       await page.open(web + t.path);
       if (t === LOGIN) { await page.type('email', 'a@tooday.app'); await page.type('password', 'tooday-pass-123'); }
+      if (t.prep) await waitFor(async () => { await page.evaluate(t.prep!); });
       await waitFor(async () => { if (!(await page.evaluate(`!!(${t.find})`))) throw new Error(`no ${name}`); });
       await S(500);
       const box = (await waitFor(() => page.evaluate(WATCH(t.find, true)))) as any;
@@ -80,7 +83,7 @@ for (const l of labels) {
     console.log('준비', await post('auth.signup', { email, password, name: '하나' }), await post('task.createProject', { id: projectId, name: '프로젝트하나', color: 'blue' }));
     for (let i = 1; i <= 30; i++) { const r = await post('task.create', { id: crypto.randomUUID(), projectId, title: `업무 ${i}`, date: '2026-12-30', startAt: '09:00', durationMin: 30 }); if (i === 1) console.log('업무', r); }
   } else console.log('로그인', await post('auth.login', { email, password }));
-  if (only === 'Card') await run('Card', CARD); if (only === 'Row') await run('Row', ROW);
+  if (only === 'Card') await run('Card', CARD); if (only === 'Row') await run('시트의 Row', SHEET_ROW); if (only === 'List') await run('목록의 Card', ROW);
   if (only !== 'rest') { p.kill(); await p.exited; continue; }
 
   const focus = () => page.evaluate(`(()=>{const a=document.activeElement;const c=getComputedStyle(a);return a.tagName+' '+(a.innerText||a.name||'').replace(/\\s+/g,' ').slice(0,20)+' focus-visible='+a.matches(':focus-visible')+' data='+a.hasAttribute('data-focus-visible')+' ring='+(c.boxShadow.length)+'/'+c.outlineStyle})()`);
@@ -102,12 +105,19 @@ for (const l of labels) {
   }
   {
     const s: string[] = []; const find = `[...document.querySelectorAll('[data-scope="toggle-group"][data-part="item"]')].filter(b=>/분|시간/.test(b.innerText))[0]`;
-    await page.open(`${web}/tasks/new`); await waitFor(() => page.evaluate(`if(!(${find}))throw new Error('no pill')`)); await S(500);
+    await page.open(`${web}/tasks/new`); await waitFor(async () => { await page.evaluate(`(()=>{if(${find})return;const b=[...document.querySelectorAll('button')].filter(b=>/\\d\\d:\\d\\d|시간/.test(b.innerText))[0];if(!b)throw new Error('no time row '+[...document.querySelectorAll('button')].map(b=>b.innerText).join('|'));b.click();throw new Error('opening')})()`); }); await S(500);
     const box = (await waitFor(() => page.evaluate(WATCH(find, false)))) as any;
     const state = () => page.evaluate(`[...T.parentElement.querySelectorAll('[data-part=item]')].map(b=>b.innerText.trim()+':'+b.dataset.state+':'+b.tabIndex+(b===document.activeElement?'*':'')).join(' ')`);
     s.push(`처음 ${await state()}`); await mouse('mousePressed', box.x, box.y); await S(HOLD); s.push(`누름 ${await at()}`); await mouse('mouseReleased', box.x, box.y); await S(REST); s.push(`누른 뒤 ${await state()} ${await at()}`);
     for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'Enter', 'Tab']) { await down(key); await S(100); await up(key); await S(300); s.push(`${key} ${await state()} ${await focus()}`); }
     add('시간 알약 | Ark 묶음 안', l, s.join(' ; '));
+  }
+  {
+    const s: string[] = []; await page.open(`${web}/tasks/new`); await waitFor(async () => { await page.evaluate(SHEET_ROW.prep); }); await S(500);
+    await waitFor(() => page.evaluate(WATCH(SHEET_ROW.find, false))); await page.evaluate('T.focus()'); await down('Enter'); for (let i = 0; i < 2; i++) { await S(20); await down('Enter', true); } await S(700);
+    s.push(`고른 뒤 시트=${await sheet()} ${await focus()} 이어짐=${await page.evaluate('T.isConnected')}`); await up('Enter'); await S(500);
+    s.push(`뗀 뒤 시트=${await sheet()} ${await focus()} 애니메이션 ${await page.evaluate('document.getAnimations().length')} 줄어든 단추 ${await page.evaluate(`[...document.querySelectorAll('button')].filter(b=>!['none','matrix(1, 0, 0, 1, 0, 0)'].includes(getComputedStyle(b).transform)||+getComputedStyle(b).getPropertyValue('--press-dim')>0).length`)}`);
+    add('시트의 줄을 Enter를 누른 채 고르기', l, s.join(' ; '));
   }
   {
     await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
