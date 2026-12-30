@@ -1,5 +1,5 @@
 P='apps/web/src/shared/ui/press-button.tsx';C='apps/web/src/shared/ui/card.tsx';B='apps/web/src/shared/ui/button.tsx';R='apps/web/src/shared/ui/row.tsx'
-TEST='cd apps/web; vitest run src/shared/ui'
+TEST="cd apps/web; vitest run src/shared/ui"
 MUTANTS=[('바꾸지 않음',P,'press?.button','press?.button'),
 ('pointerup을 안 들음',P,"  window.addEventListener('pointerup', onPointerEnd, options);\n",""),
 ('pointercancel을 안 들음',P,"  window.addEventListener('pointercancel', onPointerEnd, options);\n",""),
