@@ -138,6 +138,16 @@ describe('analyzeTaskPatterns — 집계', () => {
     expect(result.summary.completionRateDelta).toBe(100);
   });
 
+  it('직전 기간은 첫날(06-03)과 마지막 날(06-30)을 모두 센다 (T376)', () => {
+    const previous = [...spread(4, 0, {}, '2026-06-03'), task({ date: '2026-06-30' })];
+    expect(analyze({ tasks: [...spread(10, 10), ...previous] }).summary.completionRateDelta).toBe(100);
+  });
+
+  it('지금 완료율이 0%여도 직전 기간과의 차이를 준다 (T376)', () => {
+    const result = analyze({ tasks: [...spread(10, 0), ...spread(5, 5, {}, '2026-06-03')] });
+    expect(result.summary).toMatchObject({ completionRate: 0, completionRateDelta: -100 });
+  });
+
   it('summary는 계획·완료 개수와 분을 세고, 표본 0이면 완료율 null', () => {
     const result = analyze({
       tasks: [
@@ -183,6 +193,11 @@ describe('analyzeTaskPatterns — 집계', () => {
     ]);
   });
 
+  it('byWeekday는 직전 기간의 업무를 세지 않는다 — 지표 창의 수요일 하나, 직전 기간의 목요일 하나 (T376)', () => {
+    const { byWeekday } = analyze({ tasks: [task({ date: '2026-07-15' }), task({ date: '2026-06-11' })] });
+    expect(byWeekday.map((row) => row.plannedCount)).toEqual([0, 0, 1, 0, 0, 0, 0]);
+  });
+
   it('byProject는 plannedCount desc, 프로젝트 없음은 projectId null, 이름·색은 프로젝트 라벨에서', () => {
     const projects: Project[] = [
       { id: 'p-a', name: '알파', color: 'blue' },
@@ -202,6 +217,26 @@ describe('analyzeTaskPatterns — 집계', () => {
       { projectId: 'p-b', name: '베타', color: 'mint', plannedCount: 3, doneCount: 1, completionRate: 1 / 3 },
       { projectId: 'p-a', name: '알파', color: 'blue', plannedCount: 1, doneCount: 1, completionRate: 1 },
       { projectId: null, name: null, color: null, plannedCount: 1, doneCount: 0, completionRate: 0 },
+    ]);
+  });
+
+  it('계획 수가 같은 프로젝트는 이름 순, 이름도 같으면 id 순이다 (T376)', () => {
+    const projects: Project[] = [
+      { id: 'p-1', name: '나', color: 'blue' },
+      { id: 'p-2', name: '나', color: 'mint' },
+      { id: 'p-3', name: '가', color: 'pink' },
+    ];
+    const tasks = ['p-2', 'p-1', 'p-3'].map((projectId) => task({ projectId }));
+    expect(analyze({ projects, tasks }).byProject.map((row) => row.projectId)).toEqual(['p-3', 'p-1', 'p-2']);
+  });
+
+  it('이름을 모르는 프로젝트는 프로젝트 없음과 따로 센다 (T376)', () => {
+    const { byProject } = analyze({
+      tasks: [task({ projectId: 'p-gone' }), task({ projectId: 'p-gone' }), task({ projectId: null })],
+    });
+    expect(byProject.map((row) => [row.projectId, row.name, row.plannedCount])).toEqual([
+      ['p-gone', null, 2],
+      [null, null, 1],
     ]);
   });
 

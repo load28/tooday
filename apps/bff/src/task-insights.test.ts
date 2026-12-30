@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { taskInsightsResponseSchema, taskSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import { postJson, setup, signup, type TestApp, trpcPath, unwrapTrpcData } from '#bff/app.fixture';
+import { OVERDUE_LIMIT } from '#bff/modules/task/insights';
 import { authHeader, createProject, createTask, signupOther, TASK_INPUT, updateTask } from '#bff/task.fixture';
 import { PRIVATE_CACHE_CONTROL } from '#bff/trpc/cache';
 
@@ -81,6 +82,18 @@ describe('task.insights — 인사이트 탭 (T050)', () => {
     const { data: otherData } = await fetchInsights(app, other.token);
     expect(otherData.summary.plannedCount).toBe(1);
     expect(otherData.overdue.count).toBe(1);
+  });
+
+  it('밀린 일이 싣는 수보다 많아도 개수와 진단은 전체를 센다 (T376)', async () => {
+    const { app } = setup();
+    const { token } = await signup(app);
+    const count = OVERDUE_LIMIT + 1;
+    for (let i = 0; i < count; i += 1) await createTask(app, token, { ...TASK_INPUT, date: '2026-05-01' });
+
+    const { data } = await fetchInsights(app, token);
+    expect(data.overdue.tasks).toHaveLength(OVERDUE_LIMIT);
+    expect(data.overdue.count).toBe(count);
+    expect(data.insights).toEqual([{ kind: 'overdue', severity: 'critical', params: { count } }]);
   });
 
   it('직전 기간 태스크로 completionRateDelta를 계산한다', async () => {
