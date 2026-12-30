@@ -399,4 +399,5 @@
 | T376 | [인사이트 집계의 경계를 틀리게 고치면 테스트가 실패하게 한다](T376-cover-insight-aggregation-edges.md) | 중간 | ✅ 완료 |
 | T377 | [Chrome 테스트 도구가 열린 문서를 모두 기억한다](T377-remember-every-shown-document.md) | 중간 | ✅ 완료 |
 | T378 | [여러 업무를 잇달아 누를 때, 되돌아간 저장을 빠짐없이 알린다](T378-announce-every-rolled-back-save.md) | 높음 | ✅ 완료 |
+| T379 | [소식 없이 끊긴 실시간 연결을 웹이 알아차려 새로 붙는다](T379-reconnect-silent-live-connection.md) | 중간 | ✅ 완료 |
 | T380 | [Redis 스크립트의 키와 인자를 이름으로 넘긴다](T380-name-redis-script-args.md) | 중간 | ✅ 완료 |

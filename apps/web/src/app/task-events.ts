@@ -1,9 +1,16 @@
-import { SYNC_ACCOUNT_CHANGED_EVENT, SYNC_CHANGE_EVENT, SYNC_EVENTS_PATH } from '@tooday/shared';
+import {
+  SYNC_ACCOUNT_CHANGED_EVENT,
+  SYNC_CHANGE_EVENT,
+  SYNC_EVENTS_PATH,
+  SYNC_PING_EVENT,
+  SYNC_PING_INTERVAL_MS,
+} from '@tooday/shared';
 import { accountUrl } from '@/app/bff-fetch';
 import { refreshSession } from '@/app/refresh-session';
 import { type Backoff, fullJitterDelayMs } from '@/shared/backoff';
 
 const RECONNECT_BACKOFF: Backoff = { baseMs: 30_000, capMs: 60_000 };
+export const LONGEST_SILENCE_MS = SYNC_PING_INTERVAL_MS * 2.5;
 
 interface TaskEventsSubscription {
   userId: string;
@@ -19,29 +26,40 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
   let failures = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let source: EventSource;
+  const reconnectAfter = (ms: number) => {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      source.close();
+      refreshedOnce = false;
+      connect();
+    }, ms);
+  };
   const reconnectLater = () => {
-    reconnectTimer = setTimeout(
-      () => {
-        refreshedOnce = false;
-        connect();
-      },
-      fullJitterDelayMs(failures, RECONNECT_BACKOFF),
-    );
+    reconnectAfter(fullJitterDelayMs(failures, RECONNECT_BACKOFF));
     failures += 1;
   };
+  const reconnectIfSilent = () => reconnectAfter(LONGEST_SILENCE_MS);
   const connect = () => {
     source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId), { withCredentials: true });
+    reconnectIfSilent();
+    for (const sign of ['open', SYNC_PING_EVENT, SYNC_CHANGE_EVENT]) source.addEventListener(sign, reconnectIfSilent);
     source.addEventListener(SYNC_CHANGE_EVENT, () => {
       refreshedOnce = false;
       failures = 0;
       onChange();
     });
     source.addEventListener(SYNC_ACCOUNT_CHANGED_EVENT, () => {
+      clearTimeout(reconnectTimer);
       source.close();
       onAccountChanged();
     });
     source.addEventListener('error', () => {
-      if (closed || source.readyState !== EventSource.CLOSED) return;
+      if (closed) return;
+      if (source.readyState !== EventSource.CLOSED) {
+        reconnectIfSilent();
+        return;
+      }
+      clearTimeout(reconnectTimer);
       source.close();
       if (refreshedOnce) {
         reconnectLater();
