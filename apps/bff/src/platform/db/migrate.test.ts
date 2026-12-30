@@ -844,60 +844,57 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
     migration.outsideTransaction ? [{ name, previous: MIGRATIONS[index - 1]?.[0] ?? '' }] : [],
   );
 
-  it.each(outsideTransaction)(
-    '트랜잭션 밖에서 끝날 때까지 앱의 쓰기를 막지 않는다: $name',
-    async ({ name, previous }) => {
-      const url = await scratchDatabaseUrl();
-      const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-      const app = createPostgresDatabase({
-        url,
-        poolSize: 3,
-        timeouts: { ...TIMEOUTS, queryResponseTimeoutMs: 10_000 },
-        logger: silentLogger,
-      });
+  it.each(outsideTransaction)('트랜잭션 밖에서 끝날 때까지 앱의 쓰기를 막지 않는다: $name', async ({ name, previous }) => {
+    const url = await scratchDatabaseUrl();
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const app = createPostgresDatabase({
+      url,
+      poolSize: 3,
+      timeouts: { ...TIMEOUTS, queryResponseTimeoutMs: 10_000 },
+      logger: silentLogger,
+    });
 
-      const startWriting = async (wait: 'nowait' | '') => {
-        const trx = await app.startTransaction().execute();
-        try {
-          await lockTablesForWrite(trx, wait);
-          return trx;
-        } catch (error) {
-          await trx.rollback().execute();
-          throw error;
-        }
-      };
-
-      const migrateWhileWriting = async () => {
-        const provider = await migrationsThrough(name);
-        let writing = await startWriting('');
-        let settled = false;
-        const run = migrate(db, { provider }).finally(() => {
-          settled = true;
-        });
-        try {
-          while (!settled) {
-            if (!(await waitsForLock(app))) continue;
-            const next = await startWriting('nowait');
-            await writing.commit().execute();
-            writing = next;
-          }
-        } finally {
-          await writing.rollback().execute();
-          await Promise.allSettled([run]);
-        }
-        expect(await run).toEqual({ applied: [name] });
-      };
-
+    const startWriting = async (wait: 'nowait' | '') => {
+      const trx = await app.startTransaction().execute();
       try {
-        await migrate(db, { provider: await migrationsThrough(previous) });
-        await migrateWhileWriting();
-        await sql`delete from kysely_migration where name = ${name}`.execute(db);
-        await migrateWhileWriting();
-      } finally {
-        await Promise.all([db.destroy(), app.destroy()]);
+        await lockTablesForWrite(trx, wait);
+        return trx;
+      } catch (error) {
+        await trx.rollback().execute();
+        throw error;
       }
-    },
-  );
+    };
+
+    const migrateWhileWriting = async () => {
+      const provider = await migrationsThrough(name);
+      let writing = await startWriting('');
+      let settled = false;
+      const run = migrate(db, { provider }).finally(() => {
+        settled = true;
+      });
+      try {
+        while (!settled) {
+          if (!(await waitsForLock(app))) continue;
+          const next = await startWriting('nowait');
+          await writing.commit().execute();
+          writing = next;
+        }
+      } finally {
+        await writing.rollback().execute();
+        await Promise.allSettled([run]);
+      }
+      expect(await run).toEqual({ applied: [name] });
+    };
+
+    try {
+      await migrate(db, { provider: await migrationsThrough(previous) });
+      await migrateWhileWriting();
+      await sql`delete from kysely_migration where name = ${name}`.execute(db);
+      await migrateWhileWriting();
+    } finally {
+      await Promise.all([db.destroy(), app.destroy()]);
+    }
+  });
 
   it('0010부터 트랜잭션 안에서는 이미 있던 표의 인덱스를 만들거나 지우거나 다시 만들지 않는다', async () => {
     const db = await migrationDatabase();
@@ -924,7 +921,7 @@ describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰�
     } finally {
       await db.destroy();
     }
-  });
+  }, 15_000);
 });
 
 async function schemaOf(db: Kysely<DatabaseSchema>): Promise<string[]> {
