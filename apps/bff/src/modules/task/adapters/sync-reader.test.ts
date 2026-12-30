@@ -29,6 +29,17 @@ describe.each(IMPLEMENTATIONS)('동기화 읽기 — $name', ({ setup }) => {
     });
   });
 
+  it('커서가 서버의 번호보다 앞서면 변경 없이 지금 번호를 준다 (T374)', async () => {
+    const { tasks, taskSync } = await setup();
+    await tasks.create(TASK_INPUT);
+    expect(await taskSync.changes({ userId: USER_A, cursor: 9, limit: 2 })).toEqual({
+      tasks: [],
+      projects: [],
+      cursor: 1,
+      hasMore: false,
+    });
+  });
+
   describe('델타 페이지', () => {
     it('limit만큼 끊어 받아도 태스크와 프로젝트 변경을 빠짐없이 seq 순으로 받는다', async () => {
       const { tasks, projects, taskSync } = await setup();
