@@ -11,7 +11,7 @@ import {
   migrateToLatest,
 } from '#bff/platform/db/migrate';
 import { type AppMigration, StaticMigrationProvider } from '#bff/platform/db/migrations';
-import { createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
+import { createPostgresDatabase, createPostgresMigrationDatabase } from '#bff/platform/db/postgres';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { pgTestUrl, waitForLockWaiters } from '#bff/platform/db/testing';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
@@ -347,40 +347,6 @@ for (const { migration, previous, table, index, columns, unique, definition, ins
         expect(await indexState(db, index)).toEqual([{ indisvalid: true, indisunique: unique, definition }]);
       } finally {
         await db.destroy();
-      }
-    });
-
-    it(`${table} 쓰기를 막지 않도록 CREATE INDEX CONCURRENTLY로 만든다`, async () => {
-      const url = await scratchDatabaseUrl();
-      const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-      const observer = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-      const olderSnapshot = new pg.Client({ connectionString: url });
-      try {
-        await migrate(db, { provider: await migrationsThrough(previous) });
-        await olderSnapshot.connect();
-        await olderSnapshot.query('begin isolation level repeatable read');
-        await olderSnapshot.query('select 1');
-
-        const throughIndex = await migrationsThrough(migration);
-        let settled = false;
-        const run = migrate(db, { provider: throughIndex }).finally(() => {
-          settled = true;
-        });
-        let command: string | undefined;
-        while (!settled && command === undefined) {
-          const { rows } = await sql<{ command: string }>`
-            select command from pg_stat_progress_create_index where relid = ${table}::regclass
-          `.execute(observer);
-          command = rows[0]?.command;
-          if (command === undefined) await Bun.sleep(10);
-        }
-        await olderSnapshot.query('commit');
-
-        expect(command).toBe('CREATE INDEX CONCURRENTLY');
-        expect(await run).toEqual({ applied: [migration] });
-      } finally {
-        await olderSnapshot.end();
-        await Promise.all([db.destroy(), observer.destroy()]);
       }
     });
   });
@@ -843,28 +809,6 @@ describe('역할을 만드는 마이그레이션', () => {
 describe('0022_drop_tasks_project_status_index', () => {
   const DROPPED = { applied: ['0022_drop_tasks_project_status_index'] };
 
-  it('업무를 쓰는 트랜잭션이 끝나기를 기다리는 동안 다른 업무 쓰기를 막지 않는다 (T357)', async () => {
-    const url = await scratchDatabaseUrl();
-    const connect = () => createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
-    const [db, app, otherApp] = [connect(), connect(), connect()];
-    try {
-      await migrate(db, { provider: await migrationsThrough('0021_tasks_project_count_index') });
-      const provider = await migrationsThrough('0022_drop_tasks_project_status_index');
-
-      const { run } = await app.transaction().execute(async (trx) => {
-        await sql`update tasks set title = title`.execute(trx);
-        const run = migrate(db, { provider });
-        await waitForLockWaiters(otherApp, 1);
-        await otherApp.transaction().execute((other) => sql`lock table tasks in row exclusive mode nowait`.execute(other));
-        return { run };
-      });
-
-      expect(await run).toEqual(DROPPED);
-    } finally {
-      await Promise.all([db.destroy(), app.destroy(), otherApp.destroy()]);
-    }
-  });
-
   it('지운 뒤 이력에 적지 못하고 끝났어도, 다시 돌리면 이어서 끝난다 (T357)', async () => {
     const db = await migrationDatabase();
     try {
@@ -877,3 +821,159 @@ describe('0022_drop_tasks_project_status_index', () => {
     }
   });
 });
+
+const MIGRATIONS = Object.entries(await new StaticMigrationProvider().getMigrations());
+
+describe('마이그레이션은 인덱스를 만들거나 지우며 앱의 쓰기를 막지 않는다 (T373)', () => {
+  const lockTablesForWrite = async (trx: Kysely<DatabaseSchema>, wait: 'nowait' | '') => {
+    const { rows } = await sql<{ tables: string }>`
+      select string_agg(quote_ident(tablename), ', ') as tables from pg_tables
+      where schemaname = 'public' and tablename not like 'kysely%'
+    `.execute(trx);
+    await sql.raw(`lock table ${rows[0]?.tables} in row exclusive mode ${wait}`).execute(trx);
+  };
+
+  const waitsForLock = async (db: Kysely<DatabaseSchema>) => {
+    const { rows } = await sql`
+      select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
+    `.execute(db);
+    return rows.length > 0;
+  };
+
+  const outsideTransaction = MIGRATIONS.flatMap(([name, migration], index) =>
+    migration.outsideTransaction ? [{ name, previous: MIGRATIONS[index - 1]?.[0] ?? '' }] : [],
+  );
+
+  it.each(outsideTransaction)('트랜잭션 밖에서 끝날 때까지 앱의 쓰기를 막지 않는다: $name', async ({ name, previous }) => {
+    const url = await scratchDatabaseUrl();
+    const db = createPostgresMigrationDatabase({ url, timeouts: TIMEOUTS, logger: silentLogger });
+    const app = createPostgresDatabase({
+      url,
+      poolSize: 3,
+      timeouts: { ...TIMEOUTS, queryResponseTimeoutMs: 10_000 },
+      logger: silentLogger,
+    });
+
+    const startWriting = async (wait: 'nowait' | '') => {
+      const trx = await app.startTransaction().execute();
+      try {
+        await lockTablesForWrite(trx, wait);
+        return trx;
+      } catch (error) {
+        await trx.rollback().execute();
+        throw error;
+      }
+    };
+
+    const migrateWhileWriting = async () => {
+      const provider = await migrationsThrough(name);
+      let writing = await startWriting('');
+      let settled = false;
+      const run = migrate(db, { provider }).finally(() => {
+        settled = true;
+      });
+      try {
+        while (!settled) {
+          if (!(await waitsForLock(app))) continue;
+          const next = await startWriting('nowait');
+          await writing.commit().execute();
+          writing = next;
+        }
+      } finally {
+        await writing.rollback().execute();
+        await Promise.allSettled([run]);
+      }
+      expect(await run).toEqual({ applied: [name] });
+    };
+
+    try {
+      await migrate(db, { provider: await migrationsThrough(previous) });
+      await migrateWhileWriting();
+      await sql`delete from kysely_migration where name = ${name}`.execute(db);
+      await migrateWhileWriting();
+    } finally {
+      await Promise.all([db.destroy(), app.destroy()]);
+    }
+  });
+
+  it('0010부터 트랜잭션 안에서는 이미 있던 표의 인덱스를 만들거나 지우거나 다시 만들지 않는다', async () => {
+    const db = await migrationDatabase();
+    const indexFilesByTable = async () => {
+      const { rows } = await sql<{ table: number; files: string }>`
+        select pg_class.oid as table, coalesce(string_agg(file::text, ',' order by file), '') as files
+        from pg_class left join pg_index on indrelid = pg_class.oid
+          cross join lateral pg_relation_filenode(indexrelid) as file
+        where relnamespace = 'public'::regnamespace and relkind = 'r' group by pg_class.oid
+      `.execute(db);
+      return new Map(rows.map(({ table, files }) => [table, files]));
+    };
+    try {
+      const blocking: string[] = [];
+      for (const [name, { outsideTransaction }] of MIGRATIONS) {
+        const before = await indexFilesByTable();
+        await migrate(db, { provider: await migrationsThrough(name) });
+        const changed = [...(await indexFilesByTable())].some(
+          ([table, files]) => before.has(table) && before.get(table) !== files,
+        );
+        if (name >= '0010' && !outsideTransaction && changed) blocking.push(name);
+      }
+      expect(blocking).toEqual([]);
+    } finally {
+      await db.destroy();
+    }
+  }, 15_000);
+});
+
+async function schemaOf(db: Kysely<DatabaseSchema>): Promise<string[]> {
+  const { rows } = await sql<{ line: string }>`
+    with tables as (
+      select oid, relname, relacl, relowner from pg_class
+      where relnamespace = 'public'::regnamespace and relkind = 'r' and relname not like 'kysely%'
+    )
+    select format('column %s.%s %s %s %s %s', relname, attname, format_type(atttypid, atttypmod), attcollation::regcollation,
+      case when attnotnull then 'not null' end, pg_get_expr(adbin, adrelid)) as line
+    from tables join pg_attribute on attrelid = oid and attnum > 0 and not attisdropped
+      left join pg_attrdef on adrelid = attrelid and adnum = attnum
+    union all
+    select format('index %s valid=%s', pg_get_indexdef(indexrelid), indisvalid)
+    from tables join pg_index on indrelid = oid
+    union all
+    select format('constraint %s.%s %s', relname, conname, replace(pg_get_constraintdef(c.oid), ' NOT VALID', ''))
+    from tables t join pg_constraint c on conrelid = t.oid
+    union all
+    select format('grant %s on %s to %s', privilege_type, relname, grantee::regrole)
+    from tables cross join aclexplode(coalesce(relacl, acldefault('r', relowner)))
+    union all
+    select format('grant %s on schema to %s', privilege_type, grantee::regrole)
+    from pg_namespace cross join aclexplode(nspacl) where nspname = 'public'
+    union all
+    select format('grant %s on %s to %s', privilege_type, oid::regprocedure, grantee::regrole)
+    from pg_proc cross join aclexplode(coalesce(proacl, acldefault('f', proowner)))
+    where pronamespace = 'public'::regnamespace
+    union all
+    select format('function %s owner=%s', pg_get_functiondef(oid), proowner::regrole)
+    from pg_proc where pronamespace = 'public'::regnamespace
+    order by line
+  `.execute(db);
+  return rows.map((row) => row.line);
+}
+
+it('마이그레이션마다 down이 있고, 자기 up 앞의 스키마로 되돌린다 (T373)', async () => {
+  const db = await migrationDatabase();
+  try {
+    const steps: { name: string; migration: AppMigration; before: string[] }[] = [];
+    for (const [name, migration] of MIGRATIONS) {
+      steps.push({ name, migration, before: await schemaOf(db) });
+      expect(await migrate(db, { provider: await migrationsThrough(name) })).toEqual({ applied: [name] });
+    }
+
+    for (const { name, migration, before } of steps.reverse()) {
+      const { down, outsideTransaction } = migration;
+      if (!down) throw new Error(`${name}에 down이 없다`);
+      await (outsideTransaction ? down(db) : db.transaction().execute(down));
+      expect(await schemaOf(db), `${name}의 down`).toEqual(before);
+    }
+  } finally {
+    await db.destroy();
+  }
+}, 15_000);
