@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { TaskPatch } from '@tooday/shared';
+import type { Task, TaskPatch } from '@tooday/shared';
 import { Suspense } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider } from '@/entities/task/context';
@@ -17,53 +17,60 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 const t = getDictionary('ko');
+const otherTask: Task = { ...task, id: 't2', title: '다른 업무' };
 const caches: TaskServerCache[] = [];
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 async function openDetail({ slow = false } = {}) {
-  let saved = task;
+  const rows = new Map([task, otherTask].map((row) => [row.id, row]));
+  const saved = (id = task.id) => rows.get(id) as Task;
   const answers: ((error?: Error) => void)[] = [];
   const patches: TaskPatch[] = [];
-  const save = (patch: TaskPatch) => {
-    saved = { ...saved, ...patch, version: saved.version + 1 };
+  let cursor = 1;
+  const save = (id: string, patch: TaskPatch) => {
+    cursor += 1;
+    rows.set(id, { ...saved(id), ...patch, version: cursor });
   };
   const { transport } = createOnlineOnlyTransport();
-  transport.update = async ({ patch }) => {
+  transport.snapshot = async () => ({ tasks: [...rows.values()], projects: [], cursor });
+  transport.update = async ({ id, patch }) => {
     patches.push(patch);
     if (slow) await new Promise<void>((resolve, reject) => answers.push((error) => (error ? reject(error) : resolve())));
-    save(patch);
-    return { task: saved };
+    save(id, patch);
+    return { task: saved(id) };
   };
   transport.changes = async () => ({
-    tasks: [{ ...saved, syncSeq: saved.version, deleted: false }],
+    tasks: [...rows.values()].map((row) => ({ ...row, syncSeq: row.version, deleted: false })),
     projects: [],
-    cursor: saved.version,
+    cursor,
     hasMore: false,
   });
   const cache = createTaskServerCache('u1', transport, { realtime: false });
   caches.push(cache);
-  render(
+  const detailOf = (taskId: string) => (
     <I18nProvider value={{ locale: 'ko', dictionary: t }}>
       <TaskServerCacheProvider cache={cache}>
         <TaskDetailSheetStoreProvider>
           <Suspense fallback={null}>
-            <TaskDetailScreen taskId={task.id} />
+            <TaskDetailScreen taskId={taskId} />
           </Suspense>
         </TaskDetailSheetStoreProvider>
       </TaskServerCacheProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+  const { rerender } = render(detailOf(task.id));
   const scheduleRow = await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) });
   return {
     patches,
-    saved: () => saved,
+    saved,
+    moveTo: (taskId: string) => act(async () => rerender(detailOf(taskId))),
     openSheet: async () => {
       fireEvent.click(scheduleRow);
       return screen.findByRole('dialog');
     },
     changeElsewhere: (patch: TaskPatch) =>
       act(async () => {
-        save(patch);
+        save(task.id, patch);
         await cache.pull();
       }),
     answer: (error?: Error) =>
@@ -232,6 +239,51 @@ describe('상세의 제목을 저장하는 동안 다시 고친다 (T393)', () =
     expect(field().value).toBe(`${OURS}!`);
   });
 
+  it('손대지 않고 나와도 쓴 제목을 놓지 않아, 저장이 실패하면 다시 저장할 수 있다', async () => {
+    const { patches, saved, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit();
+    await leave();
+    await answer(new Error('실패'));
+    expect(field().value).toBe(OURS);
+    edit();
+    await leave();
+    await answer();
+    expect(patches).toEqual([{ title: OURS }, { title: OURS }]);
+    expect(saved().title).toBe(OURS);
+  });
+
+  it.each([
+    [`${OURS} `, OURS],
+    [OURS, `${OURS} `],
+  ])('저장하는 제목과 빈칸만 다르면, 저장이 끝난 뒤 다른 기기가 바꾼 제목이 보인다 %j', async (first, second) => {
+    const { patches, changeElsewhere, answer } = await openDetail({ slow: true });
+    edit(first);
+    await leave();
+    edit(second);
+    await leave();
+    await answer();
+    await changeElsewhere({ title: THEIRS });
+    expect(patches).toEqual([{ title: OURS }]);
+    expect(field().value).toBe(THEIRS);
+  });
+
+  it('다른 업무로 옮기면, 늦게 끝난 저장이 그 업무에서 쓰던 제목을 건드리지 않는다', async () => {
+    const { patches, saved, moveTo, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    await moveTo(otherTask.id);
+    edit(OURS);
+    await answer();
+    expect(saved().title).toBe(OURS);
+    expect(field().value).toBe(OURS);
+    await leave();
+    await answer();
+    expect(patches).toEqual([{ title: OURS }, { title: OURS }]);
+    expect(saved(otherTask.id).title).toBe(OURS);
+  });
+
   it('이어 쓰다가 저장한 제목으로 되돌리면, 저장이 끝난 뒤 다른 기기가 바꾼 제목을 덮지 않는다', async () => {
     const { patches, changeElsewhere, answer } = await openDetail({ slow: true });
     edit(OURS);
@@ -272,6 +324,40 @@ describe('상세의 제목을 저장하지 못하면 (T393)', () => {
     edit(task.title);
     await leave();
     expect(patches).toEqual([{ title: OURS }]);
+    expect(field().value).toBe(THEIRS);
+  });
+
+  it.each([
+    { text: OURS, sent: [{ title: OURS }], shown: OURS },
+    { text: task.title, sent: [], shown: THEIRS },
+  ])('겹친 저장이 둘 다 실패하면 고치기 시작한 제목은 처음 제목이다. $text', async ({ text, sent, shown }) => {
+    const { patches, changeElsewhere, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit(`${OURS}!`);
+    await leave();
+    await answer(new Error('실패'));
+    await answer(new Error('실패'));
+    await changeElsewhere({ title: THEIRS });
+    const before = patches.length;
+    edit(text);
+    await leave();
+    expect(patches.slice(before)).toEqual(sent);
+    expect(field().value).toBe(shown);
+  });
+
+  it('겹친 저장이 앞의 것만 되면 고치기 시작한 제목은 앞서 저장한 제목이다', async () => {
+    const { patches, changeElsewhere, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit(`${OURS}!`);
+    await leave();
+    await answer();
+    await answer(new Error('실패'));
+    edit(OURS);
+    await changeElsewhere({ title: THEIRS });
+    await leave();
+    expect(patches).toEqual([{ title: OURS }, { title: `${OURS}!` }]);
     expect(field().value).toBe(THEIRS);
   });
 });

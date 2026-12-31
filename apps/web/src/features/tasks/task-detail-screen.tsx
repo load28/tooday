@@ -96,20 +96,19 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
 
   const commitTitle = () => {
     if (titleDraft === null) return;
-    const { text, startedFrom } = titleDraft;
-    const title = text.trim();
-    if (!title || title === startedFrom || title === task.title) {
-      setTitleDraft(null);
-      return;
-    }
-    setTitleDraft({ text, startedFrom: title });
-    renameTask.mutate(
-      { taskId, title },
-      {
-        onSuccess: () => setTitleDraft((current) => (current?.text === text ? null : current)),
-        onError: () => setTitleDraft((current) => current && { ...current, startedFrom }),
-      },
-    );
+    const { startedFrom } = titleDraft;
+    const title = titleDraft.text.trim();
+    const isSaving = renameTask.isPending;
+    const isEdited = title !== '' && title !== task.title && (isSaving || title !== startedFrom);
+    const isBeingSaved = isSaving && title === task.title;
+    setTitleDraft(isEdited || isBeingSaved ? { text: title, startedFrom } : null);
+    if (!isEdited) return;
+    renameTask
+      .mutateAsync({ taskId, title }, { onSuccess: () => setTitleDraft((current) => (current?.text === title ? null : current)) })
+      .then(
+        () => setTitleDraft((current) => current && { ...current, startedFrom: title }),
+        () => {},
+      );
   };
 
   return (
