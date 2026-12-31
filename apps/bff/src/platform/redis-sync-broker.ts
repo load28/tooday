@@ -6,10 +6,13 @@ import { createRedisClient, UNLIMITED_REDIS_RETRIES } from '#bff/platform/redis/
 import { RedisSubscription, type SubscriberClient } from '#bff/platform/redis/subscription';
 import {
   InMemorySyncBroker,
+  type SeatTakenListener,
+  type SeatTakeoverBus,
   type SessionRevocationBus,
   type SessionsRevokedListener,
   type SyncBroker,
   type SyncListener,
+  type TakenSeat,
 } from '#bff/platform/sync-broker';
 import { parseSyncMessage, type SyncMessage } from '#bff/platform/sync-message';
 
@@ -48,7 +51,7 @@ export interface RedisSyncBrokerDeps {
  *   구독이 없던 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
  * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
  */
-export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
+export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTakeoverBus {
   readonly instanceId: string;
   private readonly channel: string;
   private readonly local: InMemorySyncBroker;
@@ -102,20 +105,28 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
 
   notify(userId: string): void {
     this.local.notify(userId);
-    this.publish('change', userId);
+    this.publish({ v: 1, origin: this.instanceId, type: 'change', userId });
   }
 
   publishSessionsRevoked(userId: string): void {
     this.local.publishSessionsRevoked(userId);
-    this.publish('revoked', userId);
+    this.publish({ v: 1, origin: this.instanceId, type: 'revoked', userId });
   }
 
   onSessionsRevoked(listener: SessionsRevokedListener): () => void {
     return this.local.onSessionsRevoked(listener);
   }
 
-  private publish(type: SyncMessage['type'], userId: string): void {
-    const message: SyncMessage = { v: 1, type, userId, origin: this.instanceId };
+  publishSeatTaken(seat: TakenSeat): void {
+    this.local.publishSeatTaken(seat);
+    this.publish({ v: 1, origin: this.instanceId, type: 'seat-taken', ...seat });
+  }
+
+  onSeatTaken(listener: SeatTakenListener): () => void {
+    return this.local.onSeatTaken(listener);
+  }
+
+  private publish(message: SyncMessage): void {
     this.deps.publisher.publish(this.channel, JSON.stringify(message)).catch((error: unknown) => {
       this.logError('sync_broker_publish_failed', error);
     });
@@ -124,8 +135,17 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
   private receive(raw: string): void {
     const message = parseSyncMessage(raw);
     if (!message || message.origin === this.instanceId) return;
-    if (message.type === 'change') this.local.notify(message.userId);
-    else this.local.publishSessionsRevoked(message.userId);
+    switch (message.type) {
+      case 'change':
+        this.local.notify(message.userId);
+        break;
+      case 'revoked':
+        this.local.publishSessionsRevoked(message.userId);
+        break;
+      case 'seat-taken':
+        this.local.publishSeatTaken(message);
+        break;
+    }
   }
 
   /** 구독이 걸린 뒤 — 구독이 없던 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
@@ -159,7 +179,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
 export type SyncBrokerBackend = 'redis' | 'memory';
 
 export interface SyncBrokerBundle {
-  broker: SyncBroker & SessionRevocationBus;
+  broker: SyncBroker & SessionRevocationBus & SeatTakeoverBus;
   backend: SyncBrokerBackend;
   /** T056: 종료 때 구독을 풀고 이 함수가 연 연결(발행·구독)을 모두 닫는다(T179). 인메모리는 할 일이 없다. */
   close(): Promise<void>;

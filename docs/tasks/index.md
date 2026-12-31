@@ -402,6 +402,8 @@
 | T379 | [소식 없이 끊긴 실시간 연결을 웹이 알아차려 새로 붙는다](T379-reconnect-silent-live-connection.md) | 중간 | ✅ 완료 |
 | T380 | [Redis 스크립트의 키와 인자를 이름으로 넘긴다](T380-name-redis-script-args.md) | 중간 | ✅ 완료 |
 | T381 | [목록이 길어도 누름 효과가 화면을 멈추지 않는다](T381-press-effect-without-listeners.md) | 중간 | ✅ 완료 |
+| T382 | [끊긴 실시간 연결이 차지한 자리를 같은 탭의 새 연결이 이어받는다](T382-take-over-silent-connection-seat.md) | 중간 | ✅ 완료 |
 | T383 | [누르고 있는 Enter가 확인 시트의 확인까지 누르지 않는다](T383-held-enter-presses-once.md) | 높음 | ✅ 완료 |
 | T384 | [프로젝트의 업무가 많을 때 화면 밖의 줄은 보일 때 그린다](T384-draw-project-rows-on-screen.md) | 중간 | ✅ 완료 |
+| T385 | [설정의 계정 시트를 파일로 나누고, 오류·확인·취소를 한 곳에 모은다](T385-split-account-sheets.md) | 중간 | ✅ 완료 |
 | T386 | [js-yaml 취약점으로 실패하는 Dependency audit 해소](T386-js-yaml-audit-override.md) | 높음 | ✅ 완료 |

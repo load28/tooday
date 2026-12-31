@@ -158,6 +158,7 @@ export const ko = defineMessages<MessageSchema>()({
   settings: {
     open: '설정',
     title: '설정',
+    cancel: '취소',
     account: {
       label: '계정',
     },
@@ -166,14 +167,12 @@ export const ko = defineMessages<MessageSchema>()({
       confirmTitle: '로그아웃할까요?',
       confirmDescription: '다시 로그인하려면 이메일과 비밀번호가 필요해요.',
       confirm: '로그아웃',
-      cancel: '취소',
       error: '로그아웃에 실패했어요. 잠시 후 다시 시도해 주세요.',
     },
     security: {
       label: '보안',
       currentPassword: '현재 비밀번호',
       newPassword: '새 비밀번호',
-      cancel: '취소',
       error: {
         invalidPassword: '비밀번호가 올바르지 않아요.',
         rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',

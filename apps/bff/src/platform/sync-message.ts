@@ -5,13 +5,18 @@ const MAX_MESSAGE_LENGTH = 512;
 
 const syncIdSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(64));
 
-const syncMessageSchema = v.object({
+const envelope = {
   v: v.literal(1),
-  type: v.picklist(['change', 'revoked']),
   userId: syncIdSchema,
   /** 발행한 인스턴스 — 자기 메시지는 이미 로컬로 전달했으므로 무시한다 */
   origin: syncIdSchema,
-});
+};
+
+const syncMessageSchema = v.variant('type', [
+  v.object({ ...envelope, type: v.literal('change') }),
+  v.object({ ...envelope, type: v.literal('revoked') }),
+  v.object({ ...envelope, type: v.literal('seat-taken'), leaseId: syncIdSchema }),
+]);
 
 export type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
 
