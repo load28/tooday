@@ -9,11 +9,12 @@ export const w: { page: any } = { page: null };
 export const web = 'http://app.tooday.test:4100', api = 'http://api.tooday.test:4102';
 export const sql = new SQL(process.env.PG_TEST_URL!);
 export type Mode = 'pass' | 'hang' | 'down';
-export const gate = { ssr: 'pass' as Mode, api: 'pass' as Mode, seen: [] as { side: string; method: string; path: string; at: number }[] };
+export const gate = { ssr: 'pass' as Mode, api: 'pass' as Mode, delay: 0, seen: [] as { side: string; method: string; path: string; at: number }[] };
 const proxy = (side: 'ssr' | 'api', port: number) => Bun.serve({ port, idleTimeout: 0, async fetch(req, server) {
   server.timeout(req, 0);
   const url = new URL(req.url);
   gate.seen.push({ side, method: req.method, path: url.pathname, at: performance.now() });
+  if (side === 'api' && gate.delay) await Bun.sleep(gate.delay);
   if (gate[side] === 'hang') { await new Promise(() => {}); }
   if (gate[side] === 'down') { return new Response('x', { status: 503 }); }
   return fetch(`http://localhost:4103${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' || req.method === 'OPTIONS' ? undefined : await req.arrayBuffer(), signal: req.signal, redirect: 'manual', decompress: false } as RequestInit);
