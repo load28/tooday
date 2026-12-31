@@ -32,7 +32,7 @@ export const styles = stylex.create({
   empty: { paddingBlock: space.emptyStateY, paddingInline: space['2xl'] },
   row: {
     width: '100%',
-    contentVisibility: 'auto',
+    contentVisibility: { default: null, '@supports (height: 1lh)': 'auto' },
     containIntrinsicBlockSize: `auto max(${sizeVars.tapLg}, calc(1lh + 2 * ${space.xl}))`,
   },
 });
