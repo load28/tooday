@@ -110,7 +110,10 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         () => {},
       );
   };
-  const commitOnLeaving = useEffectEvent(commitTitle);
+  const commitOnLeaving = useEffectEvent(() => {
+    commitTitle();
+    renameTask.reset();
+  });
   useEffect(() => () => commitOnLeaving(), []);
 
   return (

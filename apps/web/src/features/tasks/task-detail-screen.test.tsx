@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MutationCache } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Task, TaskPatch } from '@tooday/shared';
 import { Suspense } from 'react';
@@ -114,6 +115,8 @@ async function applyStartAt(sheet: HTMLElement, startAt: string) {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   cleanup();
   await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
 });
@@ -254,6 +257,17 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     await settled();
     expect(patches).toEqual([{ title: OURS }]);
     expect(saved().title).toBe(OURS);
+  });
+
+  it('화면을 떠나며 저장한 기록은 남지 않고 지워진다 (T398)', async () => {
+    const build = vi.spyOn(MutationCache.prototype, 'build');
+    const { patches } = await openDetail();
+    edit(OURS);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanup();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(patches).toEqual([{ title: OURS }]);
+    expect(build.mock.contexts.map((cache) => (cache as MutationCache).getAll())).toEqual([[]]);
   });
 
   it('칸을 나가지 않은 채 다른 업무로 옮겨 가면 고친 제목을 앞의 업무에 저장한다 (T398)', async () => {
