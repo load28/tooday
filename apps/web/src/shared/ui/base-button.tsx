@@ -1,7 +1,7 @@
 import { ark } from '@ark-ui/react/factory';
 import * as stylex from '@stylexjs/stylex';
 import type { ComponentPropsWithoutRef, ReactNode } from 'react';
-import { ignoreHeldEnter } from '@/shared/ui/held-enter';
+import { isHeldEnter } from '@/shared/ui/held-enter';
 import { anim, shadow } from '@/styles/tokens.stylex';
 
 const styles = stylex.create({
@@ -54,7 +54,10 @@ export function BaseButton({ asChild, sx, children, type, onKeyDown, ...rest }: 
       type={asChild ? undefined : (type ?? 'button')}
       data-base-button=""
       {...rest}
-      onKeyDown={ignoreHeldEnter(onKeyDown)}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (isHeldEnter(event)) event.preventDefault();
+      }}
       {...stylex.props(styles.root, sx)}
     >
       {children}
