@@ -56,7 +56,7 @@ index 0ecd2d9..096e335 100644
          }}
        />
 diff --git a/apps/web/src/features/tasks/task-fields.test.tsx b/apps/web/src/features/tasks/task-fields.test.tsx
-index a72631d..95d45f8 100644
+index a72631d..823650c 100644
 --- a/apps/web/src/features/tasks/task-fields.test.tsx
 +++ b/apps/web/src/features/tasks/task-fields.test.tsx
 @@ -1,9 +1,10 @@
@@ -71,7 +71,7 @@ index a72631d..95d45f8 100644
  
  const t = getDictionary('ko');
  const projects: Project[] = [
-@@ -61,23 +62,77 @@ describe('ProjectSheet', () => {
+@@ -61,23 +62,81 @@ describe('ProjectSheet', () => {
  });
  
  describe('ScheduleSheet', () => {
@@ -95,6 +95,10 @@ index a72631d..95d45f8 100644
 +  const startAt = async () => (await screen.findByRole('dialog')).querySelector('input[type="time"]') as HTMLInputElement;
 +  const setStartAt = async (value: string) => fireEvent.change(await startAt(), { target: { value } });
 +  const duration = (min: number) => screen.getByRole('radio', { name: formatDuration(t, min) });
++  const pick = async (min: number) => {
++    fireEvent.click(duration(min));
++    await waitFor(() => expect(duration(min).getAttribute('data-state')).toBe('on'));
++  };
 +  const applyButton = () => screen.getByRole<HTMLButtonElement>('button', { name: t.schedule.apply });
 +
 +  it('시작 시각이 비어 있는 동안은 적용할 수 없고, 다시 채우면 그 시각으로 적용한다', async () => {
@@ -116,13 +120,13 @@ index a72631d..95d45f8 100644
 +    const { onApply, show } = renderSchedule();
 +    await setStartAt('10:15');
 +    show({ durationMin: 90 });
-+    expect(duration(90).getAttribute('data-state')).toBe('on');
++    await waitFor(() => expect(duration(90).getAttribute('data-state')).toBe('on'));
 +    expect((await startAt()).value).toBe('10:15');
 +    fireEvent.click(applyButton());
 +    expect(onApply.mock.calls).toEqual([[{ startAt: '10:15' }]]);
 +
 +    show({ startAt: '08:00', durationMin: 90 });
-+    fireEvent.click(duration(45));
++    await pick(45);
 +    fireEvent.click(applyButton());
 +    expect(onApply.mock.calls[1]).toEqual([{ startAt: '10:15', durationMin: 45 }]);
 +  });
@@ -130,7 +134,7 @@ index a72631d..95d45f8 100644
 +  it('직접 고른 칸은 그사이 바뀐 값보다 앞선다 (T392)', async () => {
 +    const { onApply, show } = renderSchedule();
 +    await startAt();
-+    fireEvent.click(duration(60));
++    await pick(60);
 +    show({ durationMin: 90 });
 +    expect(duration(60).getAttribute('data-state')).toBe('on');
 +    fireEvent.click(applyButton());
@@ -156,13 +160,13 @@ index a72631d..95d45f8 100644
 +    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 +    show({ open: true, startAt: '08:00' });
 +    expect((await startAt()).value).toBe('08:00');
-+    fireEvent.click(duration(60));
++    await pick(60);
 +    fireEvent.click(applyButton());
 +    expect(onApply.mock.calls).toEqual([[{ durationMin: 60 }]]);
    });
  });
 diff --git a/apps/web/src/features/tasks/task-fields.tsx b/apps/web/src/features/tasks/task-fields.tsx
-index ce967a9..25559a7 100644
+index ce967a9..17cadd4 100644
 --- a/apps/web/src/features/tasks/task-fields.tsx
 +++ b/apps/web/src/features/tasks/task-fields.tsx
 @@ -1,6 +1,6 @@
@@ -173,7 +177,7 @@ index ce967a9..25559a7 100644
  import { Check, ChevronRight, Plus } from 'lucide-react';
  import { Children, Fragment, type ReactNode, useState } from 'react';
  import { styles } from '@/features/tasks/task-fields.styles';
-@@ -169,67 +169,85 @@ export function ProjectSheet({ open, onClose, title, projects, projectId, onSele
+@@ -169,67 +169,86 @@ export function ProjectSheet({ open, onClose, title, projects, projectId, onSele
    );
  }
  
@@ -249,6 +253,7 @@ index ce967a9..25559a7 100644
 +function ScheduleFields({ startAt, durationMin, onClose, onApply }: ScheduleFieldsProps) {
 +  const t = useT();
 +  const [draft, setDraft] = useState<Partial<Schedule>>({});
++  const edit = (fields: Partial<Schedule>) => setDraft((current) => ({ ...current, ...fields }));
 +  const shown = { startAt, durationMin, ...draft };
 +  const changed: Partial<Schedule> = {
 +    ...(shown.startAt !== startAt && { startAt: shown.startAt }),
@@ -265,7 +270,7 @@ index ce967a9..25559a7 100644
 +          type="time"
 +          step={900}
 +          value={shown.startAt}
-+          onChange={(event) => setDraft({ ...draft, startAt: event.currentTarget.value })}
++          onChange={(event) => edit({ startAt: event.currentTarget.value })}
 +        />
 +      </Stack>
 +      <Stack gap="md">
@@ -277,7 +282,7 @@ index ce967a9..25559a7 100644
 +          onValueChange={(details) => {
 +            // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
 +            const next = details.value[0];
-+            if (next !== undefined) setDraft({ ...draft, durationMin: Number(next) });
++            if (next !== undefined) edit({ durationMin: Number(next) });
 +          }}
 +          aria-label={t.schedule.durationLabel}
 +          {...stylex.props(styles.durationRow)}
