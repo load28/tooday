@@ -8,59 +8,11 @@ defaults:
   run:
     shell: bash
 jobs:
-  intl0:
+  fix0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: intl0
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
-  intl1:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: intl1
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
-  intl2:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: intl2
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
-  intl3:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: intl3
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
-  main0:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: main0
+      WHICH: fix0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -68,12 +20,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main1:
+  fix1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main1
+      WHICH: fix1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -81,12 +34,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main2:
+  fix2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main2
+      WHICH: fix2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -94,12 +48,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main3:
+  fix3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main3
+      WHICH: fix3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -107,12 +62,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main4:
+  fix4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main4
+      WHICH: fix4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -120,12 +76,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main5:
+  fix5:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main5
+      WHICH: fix5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -133,12 +90,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main6:
+  fix6:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main6
+      WHICH: fix6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -146,12 +104,13 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  main7:
+  fix7:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: main7
+      WHICH: fix7
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -159,4 +118,5 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
+      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
