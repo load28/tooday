@@ -1,1 +1,0 @@
-cd /home/user/tooday; m=$1; shift; python3 tmp122/gen.py "$@"; git add tmp122 .github/workflows/tmp122.yml; git -c user.name=load28 -c user.email=$(git log -1 --format=%ae) commit -qm "chore: tmp122 $m"; git push -q -u origin HEAD 2>&1 | tail -2; git rev-parse --short HEAD
