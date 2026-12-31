@@ -1,5 +1,5 @@
 import { type Env, readInteger } from '#bff/platform/env';
-import { SAFE_INTEGER } from '#bff/platform/number-limits';
+import { SAFE_INTEGER, TIMER_MS } from '#bff/platform/number-limits';
 
 export interface RateLimitRule {
   /** 윈도 안에서 허용하는 최대 횟수 */
@@ -97,7 +97,7 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
     sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', {
       fallback: DEFAULT_SSE_MAX_LIFETIME_MS,
       min: 1,
-      max: SAFE_INTEGER,
+      max: TIMER_MS,
     }),
     readsPerUser: readInteger(env, 'BFF_READS_PER_USER', { fallback: DEFAULT_READS_PER_USER, min: 1, max: SAFE_INTEGER }),
     quotas: {

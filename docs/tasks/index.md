@@ -417,5 +417,7 @@
 | T394 | [인증 쿠키가 오지 않는 문서에서는 사용자를 BFF에 묻지 않는다](T394-ask-user-only-when-cookies-arrive.md) | 높음 | ✅ 완료 |
 | T395 | [브라우저가 쓰기의 허락을 두 시간 기억한다](T395-remember-write-preflight.md) | 중간 | ✅ 완료 |
 | T396 | [동기화 범위로 업무를 읽는 규칙을 한 곳에 둔다](T396-tasks-in-scope.md) | 중간 | ✅ 완료 |
+| T397 | [준비된 BFF가 하나도 없으면 메일로 알린다](T397-bff-not-ready-alarm.md) | 높음 | ✅ 완료 |
 | T398 | [고친 제목은 칸을 나가지 않고 화면을 떠나도 저장한다](T398-save-title-on-leaving.md) | 높음 | ✅ 완료 |
 | T400 | [Redis로 받은 동기화 소식의 종류를 빠뜨리면 컴파일이 실패한다](T400-handle-every-sync-message-kind.md) | 중간 | ✅ 완료 |
+| T401 | [연결이 어떻게 끝나도 SSE 자리가 돌아온다](T401-seats-always-return.md) | 높음 | ✅ 완료 |

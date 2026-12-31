@@ -44,6 +44,10 @@ function connectionIdOf(c: Context): string {
   return stated !== undefined && isEntityId(stated) ? stated : crypto.randomUUID();
 }
 
+function hasBodyReader({ req }: Context): boolean {
+  return req.method !== 'HEAD' && !req.raw.signal.aborted;
+}
+
 export interface SyncEventsDeps {
   config: BffConfig;
   sync: SyncBroker;
@@ -64,7 +68,7 @@ export function createSyncEventsHandler({ config, sync, connections, slots, take
     if (isMeantForAnotherAccount({ c, userId })) {
       return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
     }
-    if (c.req.raw.signal.aborted) return c.body(null);
+    if (!hasBodyReader(c)) return streamSSE(c, async () => {});
     const taken = await takeSseSeat({
       userId,
       connectionId: connectionIdOf(c),
@@ -118,9 +122,11 @@ interface SignalStream {
 
 async function streamSignals({ stream, seat, subscribe, isSessionStillLive, lifetimeMs, logger }: SignalStream): Promise<void> {
   seat.onClose(() => stream.abort());
+  const lifetime = setTimeout(() => stream.abort(), lifetimeMs);
   let stopListening: (() => void) | null = null;
   // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 부른다.
   const end = () => {
+    clearTimeout(lifetime);
     stopListening?.();
     stopListening = null;
     seat.release();
@@ -130,7 +136,6 @@ async function streamSignals({ stream, seat, subscribe, isSessionStillLive, life
     stopListening = subscribe(() => {
       void stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '' });
     });
-    const closeAt = Date.now() + lifetimeMs;
     // 접속(재접속) 직후 한 번 신호 — 끊겨 있던 사이 놓친 변경을 커서로 따라잡게 한다
     await stream.writeSSE({
       event: SYNC_CHANGE_EVENT,
@@ -138,10 +143,8 @@ async function streamSignals({ stream, seat, subscribe, isSessionStillLive, life
       retry: SSE_RECONNECT_MIN_MS + Math.floor(Math.random() * SSE_RECONNECT_SPREAD_MS),
     });
     while (!stream.aborted) {
-      const remaining = closeAt - Date.now();
-      if (remaining <= 0) break;
-      await stream.sleep(Math.min(SYNC_PING_INTERVAL_MS, remaining));
-      if (stream.aborted || Date.now() >= closeAt) break;
+      await stream.sleep(SYNC_PING_INTERVAL_MS);
+      if (stream.aborted) break;
       if (!(await isSessionStillLive())) break;
       await stream.writeSSE({ event: SYNC_PING_EVENT, data: '' }); // 프록시 idle timeout 방지
       seat.renew();
