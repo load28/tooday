@@ -43,8 +43,18 @@ async function openDetail({ slow = false } = {}) {
     save(id, patch);
     return { task: saved(id) };
   };
+  const removed: Task[] = [];
+  transport.remove = async (id) => {
+    cursor += 1;
+    removed.push({ ...saved(id), version: cursor });
+    rows.delete(id);
+    return { id };
+  };
   transport.changes = async () => ({
-    tasks: [...rows.values()].map((row) => ({ ...row, syncSeq: row.version, deleted: false })),
+    tasks: [
+      ...[...rows.values()].map((row) => ({ ...row, syncSeq: row.version, deleted: false })),
+      ...removed.map((row) => ({ ...row, syncSeq: row.version, deleted: true })),
+    ],
     projects: [],
     cursor,
     hasMore: false,
@@ -77,6 +87,17 @@ async function openDetail({ slow = false } = {}) {
         save(task.id, patch);
         await cache.pull();
       }),
+    removeHere: () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: t.taskDetail.delete }));
+        await settled();
+      }),
+    removeElsewhere: () =>
+      act(async () => {
+        await transport.remove(task.id, new AbortController().signal);
+        await cache.pull();
+      }),
+    endSession: () => act(() => cache.dispose()),
     answer: (error?: Error) =>
       act(async () => {
         await settled();
@@ -213,6 +234,81 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     await leave();
     cleanup();
     await answer();
+    expect(saved().title).toBe(OURS);
+  });
+
+  it('칸을 나가지 않은 채 화면을 떠나도 고친 제목을 한 번 저장한다 (T398)', async () => {
+    const { patches, saved } = await openDetail();
+    edit(OURS);
+    cleanup();
+    await settled();
+    expect(patches).toEqual([{ title: OURS }]);
+    expect(saved().title).toBe(OURS);
+  });
+
+  it('칸을 나가지 않은 채 다른 업무로 옮겨 가면 고친 제목을 앞의 업무에 저장한다 (T398)', async () => {
+    const { patches, saved, moveTo } = await openDetail();
+    edit(OURS);
+    await moveTo(otherTask.id);
+    await act(settled);
+    expect(patches).toEqual([{ title: OURS }]);
+    expect([saved().title, saved(otherTask.id).title]).toEqual([OURS, otherTask.title]);
+    expect(field().value).toBe(otherTask.title);
+  });
+
+  it.each([
+    { left: '고치지 않은 채', texts: [] },
+    { left: '고쳤다가 되돌린 채', texts: [OURS, task.title] },
+    { left: '비운 채', texts: ['  '] },
+  ])('$left 화면을 떠나면 다른 기기가 바꾼 제목을 덮지 않는다 (T398)', async ({ texts }) => {
+    const { patches, changeElsewhere } = await openDetail();
+    edit(...texts);
+    await changeElsewhere({ title: THEIRS });
+    cleanup();
+    await settled();
+    expect(patches).toEqual([]);
+  });
+
+  it('Escape로 버린 뒤 화면을 떠나면 저장하지 않는다 (T398)', async () => {
+    const { patches } = await openDetail();
+    edit(OURS);
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    cleanup();
+    await settled();
+    expect(patches).toEqual([]);
+  });
+
+  it.each([
+    { left: '내가 지운 뒤', prepare: 'removeHere' },
+    { left: '다른 기기가 지운 뒤', prepare: 'removeElsewhere' },
+    { left: '세션이 끝난 뒤', prepare: 'endSession' },
+  ] as const)('$left 화면을 떠나면 고친 제목을 보내지 않는다 (T398)', async ({ prepare }) => {
+    const { patches, ...opened } = await openDetail();
+    edit(OURS);
+    await opened[prepare]();
+    cleanup();
+    await settled();
+    expect(patches).toEqual([]);
+  });
+
+  it('칸을 나가며 보낸 저장이 도는 동안 화면을 떠나도 다시 보내지 않는다 (T398)', async () => {
+    const { patches, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    cleanup();
+    await answer();
+    expect(patches).toEqual([{ title: OURS }]);
+  });
+
+  it('저장이 실패해 남은 제목은 화면을 떠날 때 다시 저장한다 (T398)', async () => {
+    const { patches, saved, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    await answer(new Error('offline'));
+    expect(field().value).toBe(OURS);
+    cleanup();
+    await answer();
+    expect(patches).toEqual([{ title: OURS }, { title: OURS }]);
     expect(saved().title).toBe(OURS);
   });
 
