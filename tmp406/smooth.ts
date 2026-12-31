@@ -16,9 +16,10 @@ for (const n of process.env.SIZES!.split(',').map(Number)) {
       const before = await metrics();
       const events = await page.trace(() => page.send('Input.synthesizeScrollGesture', { x: 195, y: 500, yDistance: -Math.min(speed * 2, n * 56 - 600), speed, gestureSourceType: 'mouse', preventFling: true }));
       const work = diff(before, await metrics()); const seen = (await page.evaluate('(on_ = false, seen_)')) as number[][];
-      const reports = events.map((e: any) => e.args?.chrome_frame_reporter).filter(Boolean);
-      if (!shown) { shown = true; const by: Record<string, any[]> = {}; for (const e of events) (by[e.name + ' ' + e.ph] ??= []).push(e); for (const [k, es] of Object.entries(by)) console.log('FRAME', k, es.length, JSON.stringify(es[es.length >> 1].args).slice(0, 700)); }
-      const tally: Record<string, number> = {}; for (const r of reports) { const k = `${r.state}${r.affects_smoothness ? '+끊김' : ''}${r.has_missing_content ? '+빈곳' : ''}`; tally[k] = (tally[k] ?? 0) + 1; }
+      const tally: Record<string, number> = {}; const add = (k: string, c = 1) => { if (c) tally[k] = (tally[k] ?? 0) + c; };
+      for (const e of events) { if (e.name === 'DrawFrame') add('그림');
+        const t = e.args?.args?.data ?? (e.args?.data?.expected !== undefined ? e.args.data : undefined); if (t && /Scroll/.test(e.args?.name ?? '')) { add('예정', t.expected); add('빠짐', t.dropped_v4); add('빈 타일', t.missing_content); add('기록 안 됨', t.checkerboarded_need_record); }
+        const r = e.args?.frame_reporter; if (r) add(r.state.replace('STATE_', '') + (r.affects_smoothness ? '!' : '')); }
       ((got[`×${rate} ${speed}px/초`] ??= {})[v] ??= []).push({ tally, work: work.task, gap: med(seen.map((x) => x[0]!)), blank: seen.filter((x) => x[1]).length, frames: seen.length });
     }
     await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
