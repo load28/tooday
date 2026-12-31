@@ -100,7 +100,7 @@ test('Space', async () => {
 test('화살표와 Tab', async () => {
   await signup(); await page.open(`${web}/tasks/new`); await focus(button('09:')); 
   await key('keyDown'); await key('keyUp'); await Bun.sleep(800);
-  await focus(button('30분')); await count();
+  await focus(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.innerText.trim() === '30분')`); await count();
   console.log(`HOLD ${V} 알약에서 ArrowRight 두 번 되풀이: ${await repeatKey('ArrowRight', 39, 2)} ${await counted()}`);
   console.log(`HOLD ${V} Tab 두 번 되풀이: ${await repeatKey('Tab', 9, 2)} ${await counted()}`);
 }, 60_000);
