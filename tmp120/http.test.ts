@@ -60,6 +60,7 @@ test('http 주소', async () => {
     console.log(`HTTP ${V} ${path}`, JSON.stringify(text.slice(0, 160)), JSON.stringify(errors).slice(0, 300));
   }
   await page.open(web + '/projects'); await Bun.sleep(2000);
+  console.log(`HTTP ${V} 연 SSE`, await page.evaluate(`performance.getEntriesByType('resource').map((e) => e.name).filter((n) => n.includes('connection=')).map((n) => new URL(n).searchParams.get('connection')).join(' ')`));
   await post('task.createProject', { id: crypto.randomUUID(), name: '둘째 프로젝트', color: 'blue' }); await Bun.sleep(3000);
   console.log(`HTTP ${V} 다른 곳의 변경이 보임`, (await page.read()).text.includes('둘째 프로젝트'));
 }, 60_000);
