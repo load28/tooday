@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, test } from 'bun:test';
 import { join } from 'node:path';
 import { SQL } from 'bun';
-import { startChrome, waitFor } from '../scripts/chrome.ts';
+import { startChrome, waitFor } from './chrome.ts';
 const repo = join(import.meta.dir, '..');
 const V = process.env.VARIANT ?? '?';
 const SIZES = (process.env.SIZES ?? '100,1000,3000').split(',').map(Number);

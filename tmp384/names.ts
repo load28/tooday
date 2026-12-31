@@ -1,4 +1,4 @@
-import { startChrome } from '../scripts/chrome.ts';
+import { startChrome } from './chrome.ts';
 const inner = (i: number, ids = false) => `<div class="r"><span></span><div><span ${ids ? `id="t${i}"` : ''}>업무 ${i}</span></div><div><span ${ids ? `id="s${i}"` : ''}>09:00</span></div></div>`;
 const cv = 'content-visibility:auto;contain-intrinsic-block-size:auto 48px';
 const row: Record<string, (i: number) => string> = {
