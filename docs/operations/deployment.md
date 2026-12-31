@@ -961,7 +961,7 @@ BFF 로그 request(/ready, 200) ───▶ 지표 BffReady ──────�
   ```sh
   aws cloudwatch set-alarm-state --alarm-name tooday-production-audit-retention-overdue --state-value ALARM --state-reason "메일 확인"
   ```
-- **CI**: `deploy/terraform/tests/alarms.tftest.hcl`이 지표 필터, 경보의 조건, 토픽 정책, 구독을 고정한다. `apps/bff/src/index.test.ts`는 BFF를 켜서 나온 로그에 `alarms.tf`가 세는 줄이 있는지, 503으로 답한 준비 점검은 세지 않는지 본다. 로그의 줄 이름이나 필드 이름을 한쪽만 바꾸면 실패한다.
+- **CI**: `deploy/terraform/tests/alarms.tftest.hcl`이 지표 필터, 경보의 조건, 토픽 정책, 구독을 고정한다. `apps/bff/src/index.test.ts`는 BFF를 켜서 나온 로그에 `alarms.tf`가 세는 줄이 있는지, 503으로 답한 준비 점검과 `/health`는 세지 않는지 본다. 로그의 줄 이름이나 필드 이름을 한쪽만 바꾸면 실패한다.
 - **실제 AWS에서는 확인하지 못했다.** 첫 배포에서 위의 확인을 한다.
 
 ## 경보 권장
