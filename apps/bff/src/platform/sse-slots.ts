@@ -8,6 +8,11 @@ export interface SseSlot {
   leaseId: string;
 }
 
+export interface SseSlotAcquisition {
+  held: boolean;
+  takenOverLeaseIds: string[];
+}
+
 /**
  * 사용자별 SSE 연결 슬롯 — 모든 Pod가 공유한다(T060).
  *
@@ -16,8 +21,8 @@ export interface SseSlot {
  * 연장한다. Pod가 죽어 release가 오지 않아도 임대는 만료되어 회수된다.
  */
 export interface SseSlotStore {
-  /** 슬롯을 잡으면 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
-  acquire(slot: SseSlot, max: number): Promise<boolean>;
+  /** 슬롯을 잡으면 held가 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
+  acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition>;
   renew(slot: SseSlot): Promise<void>;
   release(slot: SseSlot): Promise<void>;
 }
@@ -38,15 +43,19 @@ const ACQUIRE_SCRIPT = redisScript({
   args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
   lua: `${NOW_MS}
 redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
+local takenOver = {}
 for _, held in ipairs(redis.call('ZRANGE', slotsKey, 0, -1)) do
-  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then redis.call('ZREM', slotsKey, held) end
+  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then
+    redis.call('ZREM', slotsKey, held)
+    table.insert(takenOver, string.sub(held, #connectionPrefix + 1))
+  end
 end
 if redis.call('ZCARD', slotsKey) >= tonumber(max) then
-  return 0
+  return {0, takenOver}
 end
 redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
 redis.call('PEXPIRE', slotsKey, ttlMs)
-return 1
+return {1, takenOver}
 `,
 });
 
@@ -76,15 +85,15 @@ export class RedisSseSlotStore implements SseSlotStore {
     this.timeoutMs = timeoutMs;
   }
 
-  async acquire(slot: SseSlot, max: number): Promise<boolean> {
-    const reply = await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
+  async acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition> {
+    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
       slotsKey: slotsKeyOf(slot),
       member: memberOf(slot),
       connectionPrefix: connectionPrefixOf(slot),
       max,
       ttlMs: this.ttlMs,
-    });
-    return Number(reply) === 1;
+    })) as [number, string[]];
+    return { held: held === 1, takenOverLeaseIds };
   }
 
   async renew(slot: SseSlot): Promise<void> {

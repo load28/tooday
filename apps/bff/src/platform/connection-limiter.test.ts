@@ -1,24 +1,26 @@
 import { describe, expect, it } from 'bun:test';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 
+const seat = (connectionId: string = crypto.randomUUID(), leaseId: string = crypto.randomUUID()) => ({ connectionId, leaseId });
+
 describe('ConnectionLimiter', () => {
   it('키당 상한까지만 획득하고, 반환하면 다시 획득할 수 있다', () => {
     const limiter = new ConnectionLimiter(2);
-    const a = limiter.tryAcquire('u1', crypto.randomUUID());
-    const b = limiter.tryAcquire('u1', crypto.randomUUID());
+    const a = limiter.tryAcquire('u1', seat());
+    const b = limiter.tryAcquire('u1', seat());
     expect(a).not.toBeNull();
     expect(b).not.toBeNull();
-    expect(limiter.tryAcquire('u1', crypto.randomUUID())).toBeNull();
-    expect(limiter.tryAcquire('u2', crypto.randomUUID())).not.toBeNull(); // 다른 사용자는 별도
+    expect(limiter.tryAcquire('u1', seat())).toBeNull();
+    expect(limiter.tryAcquire('u2', seat())).not.toBeNull(); // 다른 사용자는 별도
     a?.release();
     expect(limiter.count('u1')).toBe(1);
-    expect(limiter.tryAcquire('u1', crypto.randomUUID())).not.toBeNull();
+    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
   });
 
   it('release를 여러 번 불러도 한 번만 반영된다 (abort + finally 중복 경로)', () => {
     const limiter = new ConnectionLimiter(5);
-    const lease = limiter.tryAcquire('u1', crypto.randomUUID());
-    limiter.tryAcquire('u1', crypto.randomUUID());
+    const lease = limiter.tryAcquire('u1', seat());
+    limiter.tryAcquire('u1', seat());
     lease?.release();
     lease?.release();
     lease?.release();
@@ -28,10 +30,10 @@ describe('ConnectionLimiter', () => {
   it('closeAllForUser는 해당 사용자의 열린 연결만 abort하고 카운트를 정확히 한 번 되돌린다', () => {
     const limiter = new ConnectionLimiter(5);
     const aborted: string[] = [];
-    const a1 = limiter.tryAcquire('u1', crypto.randomUUID());
-    const a2 = limiter.tryAcquire('u1', crypto.randomUUID());
-    const a3 = limiter.tryAcquire('u1', crypto.randomUUID());
-    const b1 = limiter.tryAcquire('u2', crypto.randomUUID());
+    const a1 = limiter.tryAcquire('u1', seat());
+    const a2 = limiter.tryAcquire('u1', seat());
+    const a3 = limiter.tryAcquire('u1', seat());
+    const b1 = limiter.tryAcquire('u2', seat());
     a1?.onClose(() => aborted.push('a1'));
     a2?.onClose(() => aborted.push('a2'));
     a3?.onClose(() => aborted.push('a3'));
@@ -50,13 +52,13 @@ describe('ConnectionLimiter', () => {
     expect(limiter.count('u2')).toBe(1);
 
     // 슬롯이 비었으므로 다시 획득할 수 있다
-    expect(limiter.tryAcquire('u1', crypto.randomUUID())).not.toBeNull();
+    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
     b1?.release();
   });
 
   it('tryAcquire와 onClose 사이에 closeAllForUser가 해제하면, 늦게 온 onClose가 즉시 abort한다', () => {
     const limiter = new ConnectionLimiter(5);
-    const lease = limiter.tryAcquire('u1', crypto.randomUUID());
+    const lease = limiter.tryAcquire('u1', seat());
     expect(lease).not.toBeNull();
     expect(limiter.closeAllForUser('u1')).toBe(1);
     expect(limiter.count('u1')).toBe(0);
@@ -68,23 +70,23 @@ describe('ConnectionLimiter', () => {
     expect(aborted).toBe(true);
     // 이미 해제된 lease의 abort가 카운트를 다시 건드리지 않는다
     expect(limiter.count('u1')).toBe(0);
-    expect(limiter.tryAcquire('u1', crypto.randomUUID())).not.toBeNull();
+    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
   });
 
   it('abort가 등록되지 않은 연결도 closeAllForUser가 카운트만은 되돌린다', () => {
     const limiter = new ConnectionLimiter(2);
-    limiter.tryAcquire('u1', crypto.randomUUID());
-    limiter.tryAcquire('u1', crypto.randomUUID());
+    limiter.tryAcquire('u1', seat());
+    limiter.tryAcquire('u1', seat());
     expect(limiter.closeAllForUser('u1')).toBe(2);
     expect(limiter.count('u1')).toBe(0);
-    expect(limiter.tryAcquire('u1', crypto.randomUUID())).not.toBeNull();
+    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
   });
 
   it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
     const limiter = new ConnectionLimiter(2);
     const closed: string[] = [];
     const open = (name: string, userId: string, connectionId: string) => {
-      const lease = limiter.tryAcquire(userId, connectionId);
+      const lease = limiter.tryAcquire(userId, seat(connectionId));
       lease?.onClose(() => closed.push(name));
       return lease;
     };
@@ -103,11 +105,31 @@ describe('ConnectionLimiter', () => {
     expect(limiter.count('u1')).toBe(1);
   });
 
+  it('close는 그 임대의 연결만 닫고, 같은 연결 id로 이어받은 뒤의 연결은 두고 간다 (T382)', () => {
+    const limiter = new ConnectionLimiter(5);
+    const closed: string[] = [];
+    const open = (name: string, userId: string, connectionId: string) =>
+      limiter.tryAcquire(userId, seat(connectionId, name))?.onClose(() => closed.push(name));
+    open('다른 탭', 'u1', 'other-tab');
+    open('앞', 'u1', 'tab');
+    limiter.close('u2', '앞');
+    limiter.close('nobody', '앞');
+    expect(closed).toEqual([]);
+    limiter.close('u1', '앞');
+    expect(closed).toEqual(['앞']);
+    expect(limiter.count('u1')).toBe(1);
+
+    open('뒤', 'u1', 'tab');
+    limiter.close('u1', '앞');
+    expect(closed).toEqual(['앞']);
+    expect(limiter.count('u1')).toBe(2);
+  });
+
   function openConnections(userIds: readonly string[]) {
     const limiter = new ConnectionLimiter(5);
     const closed: string[] = [];
     const open = (userId: string) => {
-      const lease = limiter.tryAcquire(userId, crypto.randomUUID());
+      const lease = limiter.tryAcquire(userId, seat());
       lease?.onClose(() => closed.push(userId));
       return lease;
     };

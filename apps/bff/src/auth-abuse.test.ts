@@ -14,7 +14,7 @@ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
-import type { SyncBroker } from '#bff/platform/sync-broker';
+import type { SyncBroker, TakenSeat } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
@@ -30,11 +30,13 @@ function setup({
   overrides = {},
   sync,
   sseSlots = null,
+  takeovers = new InMemorySyncBroker({ logger: silentLogger }),
 }: {
   rateLimits?: Partial<RateLimitsConfig>;
   overrides?: Partial<BffConfig>;
   sync?: SyncBroker;
   sseSlots?: AppDeps['sseSlots'];
+  takeovers?: AppDeps['takeovers'];
 } = {}) {
   const config = testConfig({
     jwtSecret: JWT_SECRET,
@@ -55,6 +57,7 @@ function setup({
     rateLimiters: { memory: limiter, open: limiter },
     sseConnections,
     sseSlots,
+    takeovers,
   });
   return { app, config, lines, limiter, sseConnections };
 }
@@ -613,16 +616,20 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     await res.body?.cancel();
   });
 
-  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려준다', async () => {
+  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
     const fullSlots: SseSlotStore = {
-      acquire: async () => false,
+      acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
       renew: async () => {},
       release: async () => {},
     };
-    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots });
+    const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+    const taken: TakenSeat[] = [];
+    takeovers.onSeatTaken((seat) => taken.push(seat));
+    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers });
     const { accessToken, user } = await nativeSignup(app);
     expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
     expect(sseConnections.count(user.id)).toBe(0);
+    expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
   });
@@ -640,7 +647,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       const sseSlots: SseSlotStore = {
         acquire: async (slot) => {
           record('acquire', slot);
-          return acquire();
+          return { held: await acquire(), takenOverLeaseIds: [] };
         },
         renew: async (slot) => record('renew', slot),
         release: async (slot) => record('release', slot),
@@ -863,6 +870,29 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(sseConnections.count(user.id)).toBe(1);
       await after.body?.cancel();
       expect(sseConnections.count(user.id)).toBe(0);
+    });
+
+    it('공유 자리의 답보다 빼앗겼다는 알림이 먼저 와도, 스트림을 바로 닫고 두 자리를 놓는다 (T382)', async () => {
+      const asked = Promise.withResolvers<void>();
+      const slot = Promise.withResolvers<boolean>();
+      const { calls, slotOwners, ...stores } = recordingStores({
+        acquire: () => {
+          asked.resolve();
+          return slot.promise;
+        },
+      });
+      const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+      const { app, sseConnections } = setup({ ...stores, takeovers });
+      const { accessToken, user } = await nativeSignup(app);
+      const opening = sse(app, accessToken);
+      await asked.promise;
+      const [owner = ''] = slotOwners;
+      const { leaseId }: SseSlot = JSON.parse(owner);
+      takeovers.publishSeatTaken({ userId: user.id, leaseId });
+      expect(sseConnections.count(user.id)).toBe(0);
+      slot.resolve(true);
+      expect(await (await opening).text()).toBe('');
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
     });
 
     it('이 인스턴스의 상한에 걸리면 공유 자리를 묻지 않고, 어느 상한인지와 누구인지를 남긴다', async () => {

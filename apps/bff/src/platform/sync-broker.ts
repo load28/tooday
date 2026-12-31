@@ -35,13 +35,26 @@ export interface SessionRevocationBus {
   onSessionsRevoked(listener: SessionsRevokedListener): () => void;
 }
 
+export interface TakenSeat {
+  userId: string;
+  leaseId: string;
+}
+
+export type SeatTakenListener = (seat: TakenSeat) => void;
+
+export interface SeatTakeoverBus {
+  publishSeatTaken(seat: TakenSeat): void;
+  onSeatTaken(listener: SeatTakenListener): () => void;
+}
+
 /**
  * 프로세스 안에서만 신호를 중계하는 인메모리 어댑터 — 단일 인스턴스 배포용.
  * 여러 인스턴스일 때는 RedisSyncBroker가 자기 인스턴스 안의 전달을 이 브로커에 맡긴다.
  */
-export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
+export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus, SeatTakeoverBus {
   private readonly listeners = new Map<string, Set<SyncListener>>();
   private readonly revokedListeners = new Set<SessionsRevokedListener>();
+  private readonly seatTakenListeners = new Set<SeatTakenListener>();
   private readonly warnThrottled: ThrottledWarn<'sync_broker_listener_failed'>;
 
   constructor({ logger }: { logger: Pick<Logger, 'warn'> }) {
@@ -81,6 +94,17 @@ export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
     this.revokedListeners.add(listener);
     return () => {
       this.revokedListeners.delete(listener);
+    };
+  }
+
+  publishSeatTaken(seat: TakenSeat): void {
+    for (const listener of [...this.seatTakenListeners]) this.deliver(() => listener(seat));
+  }
+
+  onSeatTaken(listener: SeatTakenListener): () => void {
+    this.seatTakenListeners.add(listener);
+    return () => {
+      this.seatTakenListeners.delete(listener);
     };
   }
 

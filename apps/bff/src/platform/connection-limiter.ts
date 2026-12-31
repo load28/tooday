@@ -20,6 +20,7 @@ export interface SseConnectionRegistry {
 const CLOSE_STEP_MS = 100;
 
 interface LeaseState {
+  leaseId: string;
   release: () => void;
   abort: (() => void) | null;
 }
@@ -38,7 +39,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
 
   constructor(private readonly maxPerKey: number) {}
 
-  tryAcquire(key: string, connectionId: string): ConnectionLease | null {
+  tryAcquire(key: string, { connectionId, leaseId }: { connectionId: string; leaseId: string }): ConnectionLease | null {
     const previous = this.leases.get(key)?.get(connectionId);
     if (previous) closeEach([previous]);
     if (this.count(key) >= this.maxPerKey) return null;
@@ -46,7 +47,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
     const held = this.leases.get(key) ?? new Map<string, LeaseState>();
     this.leases.set(key, held);
 
-    const state: LeaseState = { release: () => {}, abort: null };
+    const state: LeaseState = { leaseId, release: () => {}, abort: null };
     let released = false;
     const release = () => {
       if (released) return;
@@ -76,6 +77,10 @@ export class ConnectionLimiter implements SseConnectionRegistry {
    */
   closeAllForUser(userId: string): number {
     return closeEach([...(this.leases.get(userId)?.values() ?? [])]);
+  }
+
+  close(key: string, leaseId: string): void {
+    closeEach([...(this.leases.get(key)?.values() ?? [])].filter((state) => state.leaseId === leaseId));
   }
 
   /**

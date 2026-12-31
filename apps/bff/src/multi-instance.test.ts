@@ -48,6 +48,7 @@ async function cluster() {
       ...stores,
       sync: broker,
       revocations: broker,
+      takeovers: broker,
       sseConnections,
       sseSlots: new RedisSseSlotStore(redis),
     });
@@ -131,9 +132,9 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     for (const stream of streams) await stream.cancel();
   });
 
-  it('합계 상한이 다 차도 같은 연결 id는 다른 인스턴스에서 앞의 자리를 이어받는다 (T382)', async () => {
+  it('합계 상한이 다 차도 같은 연결 id는 다른 인스턴스에서 앞의 자리를 이어받고, 앞의 스트림만 바로 닫힌다 (T382)', async () => {
     const { a, b } = await cluster();
-    const { token } = await signup(a.app);
+    const { token, userId } = await signup(a.app);
     const open = async (app: TestApp, connectionId: string) =>
       sseReader(
         await app.request(`${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${connectionId}`, {
@@ -147,6 +148,12 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     const another = await open(b.app, crypto.randomUUID());
     expect(await after.nextEvent()).toBe('change');
     expect(await another.nextEvent()).toBe('');
+    const [taken, ...others] = before;
+    expect([await taken?.nextEvent(), await taken?.nextEvent()]).toEqual(['change', 'closed']);
+    expect([a, b].map(({ sseConnections }) => sseConnections.count(userId))).toEqual([config.sseMaxConnectionsPerUser - 1, 1]);
+    for (const stream of others) expect(await stream.nextEvent()).toBe('change');
+    a.broker.notify(userId);
+    for (const stream of [...others, after]) expect(await stream.nextEvent()).toBe('change');
     for (const stream of [...before, after, another]) await stream.cancel();
   });
 

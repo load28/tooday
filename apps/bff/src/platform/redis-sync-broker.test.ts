@@ -91,15 +91,24 @@ describe('RedisSyncBroker (테스트 더블)', () => {
       signals += 1;
     });
     const stopRevoked = broker.onSessionsRevoked((userId) => revoked.push(userId));
+    const taken: string[] = [];
+    const stopTaken = broker.onSeatTaken(({ userId, leaseId }) => taken.push(`${userId}:${leaseId}`));
+    const seatTaken = { v: 1, type: 'seat-taken', userId: 'u1', leaseId: 'l1' };
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-a' }), 'sync');
     expect(signals).toBe(0);
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-b' }), 'sync');
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u2', origin: 'instance-b' }), 'sync');
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
+    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-a' }), 'sync');
+    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-b' }), 'sync');
     subscriber.listener?.('garbage', 'sync');
     expect(signals).toBe(1);
     expect(revoked).toEqual(['u9']);
+    expect(taken).toEqual(['u1:l1']);
     stopRevoked();
+    stopTaken();
+    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-b' }), 'sync');
+    expect(taken).toEqual(['u1:l1']);
     subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
     expect(revoked).toEqual(['u9']);
   });
@@ -464,7 +473,7 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
     return broker;
   }
 
-  it('두 인스턴스가 change·revoked를 주고받고, 발행한 쪽 로컬은 정확히 1회만 받는다', async () => {
+  it('두 인스턴스가 change·revoked·seat-taken을 주고받고, 발행한 쪽 로컬은 정확히 1회만 받는다', async () => {
     const channel = `sync-test-${crypto.randomUUID()}`;
     const a = realBroker(channel);
     const b = realBroker(channel);
@@ -480,12 +489,18 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
       bSignals += 1;
     });
     b.onSessionsRevoked((userId) => bRevoked.push(userId));
+    const taken: string[] = [];
+    a.onSeatTaken(({ leaseId }) => taken.push(`a:${leaseId}`));
+    b.onSeatTaken(({ leaseId }) => taken.push(`b:${leaseId}`));
 
     a.notify('u1');
     expect(await waitFor(() => bSignals === 1)).toBe(true);
     a.publishSessionsRevoked('u1');
     expect(await waitFor(() => bRevoked.length === 1)).toBe(true);
+    a.publishSeatTaken({ userId: 'u1', leaseId: 'l1' });
+    expect(await waitFor(() => taken.length === 2)).toBe(true);
     await Bun.sleep(50);
+    expect(taken).toEqual(['a:l1', 'b:l1']);
     expect(aSignals).toBe(1);
     expect(bSignals).toBe(1);
     expect(bRevoked).toEqual(['u1']);
