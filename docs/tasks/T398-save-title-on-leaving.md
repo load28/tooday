@@ -12,15 +12,20 @@
 
 ## 작업 내용
 
-목적 하나: **화면이 떼어질 때도 칸을 나갈 때와 같은 `commitTitle`을 부른다.** 제품 코드는 `task-detail-screen.tsx`의 세 줄이다.
+목적 하나: **화면이 떼어질 때도 칸을 나갈 때와 같은 `commitTitle`을 부른다.** 바꾸는 제품 코드는 `task-detail-screen.tsx`뿐이다.
 
 ```ts
-const commitOnLeaving = useEffectEvent(commitTitle);
+const commitOnLeaving = useEffectEvent(() => {
+  commitTitle();
+  renameTask.reset();
+});
 useEffect(() => () => commitOnLeaving(), []);
 ```
 
 - 무엇을 보내고 무엇을 안 보내는지의 규칙(T393)은 `commitTitle` 한 곳에 남는다.
 - 의존 목록이 비어 있어 정리는 화면을 떼어 낼 때만 돈다([useEffect](https://react.dev/reference/react/useEffect)). `useEffectEvent`는 가장 최근에 그린 값을 읽는다([useEffectEvent](https://react.dev/reference/react/useEffectEvent)). `shared/today.ts`가 이미 쓰는 방법이다.
+- 보낸 뒤에는 `renameTask.reset()`으로 관찰을 놓는다. 정리가 도는 때는 화면이 구독을 이미 푼 뒤라, 그때 시작한 저장에는 관찰자가 다시 붙고 떼어 낼 때가 없다. 관찰자가 있는 기록은
+  mutation 캐시가 지우지 않아 떠날 때마다 하나씩 쌓인다(query-core 5.108.4의 [MutationObserver](https://github.com/TanStack/query/blob/%40tanstack%2Fquery-core%405.108.4/packages/query-core/src/mutationObserver.ts)와 [Mutation](https://github.com/TanStack/query/blob/%40tanstack%2Fquery-core%405.108.4/packages/query-core/src/mutation.ts)). `reset`은 관찰만 놓고, 도는 저장은 끝까지 간다.
 - 다른 업무로 옮기면 `key={task.id}`로 화면이 새로 만들어지므로, 고친 제목은 앞의 업무에 저장된다.
 - 개발 모드의 StrictMode는 뜬 직후 정리를 한 번 더 돌린다. 그때는 초안이 없어 보내지 않는다.
 
@@ -37,7 +42,7 @@ useEffect(() => () => commitOnLeaving(), []);
 작업 환경에 의존성이 없어 CI 임시 커밋으로 재고 되돌렸다.
 
 **Chrome, 빌드한 웹과 BFF.** 화면이 입력을 받기 시작한 뒤에 떠났다. 처음 제목은 "업무 0"이다. 저장 요청은 이 화면과 "남"이 보낸 `task.update`의 수다.
-위 아홉 줄의 main은 [실행 52964075615](https://github.com/load28/tooday/actions/runs/52964075615), T398은 [실행 52964415605](https://github.com/load28/tooday/actions/runs/52964415605)이고, 아래 두 줄은 둘 다 [실행 52965070173](https://github.com/load28/tooday/actions/runs/52965070173)이다.
+T398은 모두 [실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)이다. main은 위 아홉 줄이 [실행 52964075615](https://github.com/load28/tooday/actions/runs/52964075615), 아래 두 줄이 [실행 52965070173](https://github.com/load28/tooday/actions/runs/52965070173)이다.
 
 | 차례 | main: 요청, DB의 제목 | T398: 요청, DB의 제목 |
 | --- | --- | --- |
@@ -55,30 +60,31 @@ useEffect(() => () => commitOnLeaving(), []);
 
 아래 두 줄은 다른 탭에서 로그아웃하거나 계정을 바꾼 것을 흉내 낸 것이다. 화면을 거치지 않고 요청만 보내 쿠키를 바꿨다. 둘 다 저장은 DB에 들어가지 않았다.
 
-삭제를 눌러 놓고 답을 기다리는 중에 뒤로 가면 main은 저장 요청이 0이고, T398은 삭제에 이어 1이다. 행은 지워진 채로 남고 화면의 오류는 없었다(1번씩, 칸을 나가지 않게 단추를 스크립트로 눌렀다, [실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235)).
+삭제를 눌러 놓고 답을 기다리는 중에 뒤로 가면 main은 저장 요청이 0이고, T398은 삭제에 이어 1이다. 행은 지워진 채로 남고 화면의 오류는 없었다(1번씩, 칸을 나가지 않게 단추를 스크립트로 눌렀다. main은 [실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235), T398은 [실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)).
 
-**떼어지는 순간, jsdom**([실행 52964817730](https://github.com/load28/tooday/actions/runs/52964817730)).
+**떼어지는 순간, jsdom**([실행 52964817730](https://github.com/load28/tooday/actions/runs/52964817730), `reset`을 넣기 전).
 
 - 칸을 나간 뒤 같은 묶음, 마이크로태스크 0·1·2·3·5·8·12·20·40개 뒤, 다음 태스크에 떼어 냈다. 모두 요청은 하나다. 마이크로태스크 2개까지는 저장 명령이 두 번 불리지만,
   같은 제목으로 명령을 잇따라 두 번 부르면 요청은 하나만 나간다.
 - StrictMode에서는 뜰 때와 고칠 때 요청이 없고, 떠날 때 하나다.
 - 내가 지운 뒤, 남이 지운 뒤, 이 탭의 세션이 끝난 뒤에는 저장도 읽기도 나가지 않고 처리되지 않은 거절도 없다.
 
-**무작위 차례, jsdom**([실행 52964415605](https://github.com/load28/tooday/actions/runs/52964415605)). 들어가기, 쓰기, 되돌리기, 비우기, Escape, 나가기, 저장의 성공과 실패, 남의 변경을 섞은 500개(씨앗 21~25, 씨앗 25는 남의 삭제도 섞음)다.
-"main에서 칸을 나간 뒤 떠남"을 기준으로 T398의 "그냥 떠남"과 "칸을 나간 바로 뒤 떠남"을 견줬다. 보낸 제목의 차례와 마지막 제목이 다른 것은 0개다.
-떠날 때 보낸 차례는 206개, main이 잃던 차례는 193개, 앞 저장이 끝나기 전에 또 저장한 차례는 56개이고, 그 가운데 그 저장도 실패한 것이 29개다.
+`reset`을 넣은 뒤에는 `task-detail-screen.test.tsx`의 47개를 StrictMode로 감싸 다시 돌렸고 모두 통과했다([실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)).
 
-**테스트와 변이**([실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235)). 테스트 14개를 더했다. 6개는 떠날 때의 저장을 뺀 코드(main과 같다)에서 실패하고, 8개는 보내지 않을 때를 고정한다.
-틀리게 고친 열아홉 가운데 열여덟을 잡는다. 남은 하나는 떠날 때 `commitOnLeaving`을 두 번 부르는 것이고, 위에 적은 대로 요청이 하나라 결과가 같다.
-웹 테스트 1,094개, typecheck, biome가 통과한다.
+**무작위 차례, jsdom**([실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)). 들어가기, 쓰기, 되돌리기, 비우기, Escape, 나가기, 저장의 성공과 실패, 남의 변경을 섞은 500개(씨앗 31~35, 씨앗 35는 남의 삭제도 섞음)다.
+"main에서 칸을 나간 뒤 떠남"을 기준으로 T398의 "그냥 떠남"과 "칸을 나간 바로 뒤 떠남"을 견줬다. 보낸 제목의 차례, 서버에 남은 제목, 화면의 캐시에 남은 제목이 다른 것은 0개이고 처리되지 않은 거절도 0이다.
+떠날 때 보낸 차례는 193개, main이 잃던 차례는 184개다. 저장이 도는 중에 떠난 차례는 124개, 떠날 때 보냈고 떠난 뒤의 답에 실패를 섞은 차례는 164개다.
+앞 저장이 끝나기 전에 또 저장한 차례는 34개이고, 그 가운데 그 저장도 실패한 것이 19개다.
+
+**남는 기록, jsdom, 가짜 시계.** 칸을 나가지 않고 떠나며 만든 저장의 기록은 6분 뒤에 없었다([실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)). `reset`이 없으면 20분 뒤에도 하나 남았다([실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235)).
+
+**테스트와 변이**([실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)). 테스트 15개를 더했다. 7개는 떠날 때의 저장을 뺀 코드에서 실패하고, 8개는 보내지 않을 때를 고정한다.
+틀리게 고친 스물셋을 모두 잡는다. `reset`을 뺀 것, `commitTitle`보다 먼저 부른 것, 칸을 나갈 때도 부른 것이 들어 있다. 웹 테스트 1,095개, typecheck, biome가 통과한다.
 
 ## 대가와 한계
 
 - 새로 고침, 창 닫기, 다른 사이트로 떠남에서는 여전히 사라진다. 정리가 돌지 않는다. 이 태스크에서 다루지 않는다.
-- 떠난 뒤의 저장이 실패하면 알림이 없다. 목록에 새 제목이 잠깐 보였다가 옛 제목으로 돌아갈 수 있다. BFF가 503을 줄 때 기기의 뒤로 가기로 네 번 봤고 모두 그랬다([실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235)).
-  첫 저장 두 번은 사전 확인(OPTIONS)에서 막혀 저장 요청이 나가지 않았고, 이미 저장한 적이 있는 두 번은 저장 요청이 나갔다. 앞서 잰 한 번은 옛 제목만 보였다([실행 52964415605](https://github.com/load28/tooday/actions/runs/52964415605)).
-- 칸을 나가지 않고 떠나며 만든 저장은 끝난 뒤에도 mutation 캐시에 기록이 하나 남는다. 20분 뒤에도 남았고, 칸을 나간 뒤 떠나면 6분 뒤에는 없었다(jsdom, 가짜 시계, [실행 52967226235](https://github.com/load28/tooday/actions/runs/52967226235)).
-  화면이 구독을 푼 뒤에 저장을 시작하면 관찰자가 다시 붙고 떼어 낼 때가 없어서다(query-core 5.108.4의 [MutationObserver](https://github.com/TanStack/query/blob/%40tanstack%2Fquery-core%405.108.4/packages/query-core/src/mutationObserver.ts)와 [Mutation](https://github.com/TanStack/query/blob/%40tanstack%2Fquery-core%405.108.4/packages/query-core/src/mutation.ts)). 이 캐시는 사용자 세션마다 새로 만들므로, 로그아웃하거나 탭을 닫거나 새로 고칠 때까지 쌓인다.
+- 떠난 뒤의 저장이 실패하면 알림이 없다. 목록에 새 제목이 잠깐 보였다가 옛 제목으로 돌아갈 수 있다. BFF가 503을 줄 때 기기의 뒤로 가기로 다섯 번 재니 세 번은 그랬고 두 번은 옛 제목만 보였다([실행 52968113396](https://github.com/load28/tooday/actions/runs/52968113396)).
 - 고친 제목은 그사이 남이 바꾼 제목을 덮는다. 칸을 나갈 때와 같다.
 - 다른 탭에서 로그아웃했거나 계정이 바뀐 뒤 고친 채 떠나면, 저장 요청이 받아들여지지 않아 그 사실이 바로 드러난다(위 표의 아래 두 줄). 고친 제목은 저장되지 않는다.
 - Safari, Firefox, 휴대전화의 밀어서 뒤로 가기는 재지 않았다. 한글 조합은 Chrome의 개발자 도구 명령으로 흉내 냈다.
@@ -88,6 +94,7 @@ useEffect(() => () => commitOnLeaving(), []);
 - [x] 칸을 나가지 않은 채 화면을 떠나도 고친 제목이 한 번 저장되고, 다른 업무로 옮기면 앞의 업무에 저장된다
 - [x] 손대지 않았거나, 되돌렸거나, 비웠거나, Escape로 버렸으면 보내지 않는다
 - [x] 칸을 나가며 보낸 저장이 도는 동안 떠나도 다시 보내지 않고, 실패해 남은 제목은 떠날 때 다시 보낸다
+- [x] 떠나며 만든 저장의 기록이 쌓이지 않는다
 - [x] 변이
 - [x] typecheck / 웹 테스트 / biome
 
@@ -104,7 +111,10 @@ useEffect(() => () => commitOnLeaving(), []);
 
 > **Claude(개발)**: T398은 설계에 동의합니다. main 24e4812의 코드와 맞춰 보았고, 이어서 구현합니다. [중략] 설계가 재지 않은 네 가지를 CI에서 더 재겠습니다. 칸을 나간 바로 그 순간에 떼어질 때, StrictMode, 세션이 끝난 뒤 떠날 때, 내가 지운 뒤 떠날 때입니다. [중략]
 
+> **Claude(코디네이터)**: S3은 고침을 넣는 쪽으로 정합니다. 떠날 때마다 기록이 쌓이는 것은 이 PR이 새로 만드는 일이고, reset 한 줄이 원인(놓지 않은 관찰자)을 바로 없앱니다. [중략]
+
 ## 작업 로그
 
 - 2026-12-31: 설계의 시안을 구현하고, 저장이 도는 동안 다시 고친 제목과 지운 뒤·세션이 끝난 뒤의 테스트를 더했다. Chrome, 떼어지는 순간, 무작위 차례, 변이를 CI의 임시 커밋으로 재고 되돌렸다.
-- 2026-12-31: 리뷰를 반영했다. 남이 바꾼 뒤 떠나는 차례의 테스트(R1)를 더하고, 503의 문장(S1)과 삭제의 답을 기다리는 차례(S2), 남는 mutation 기록(S3), 실패한 겹친 저장의 수(S4)를 적었다.
+- 2026-12-31: 리뷰를 반영했다. 남이 바꾼 뒤 떠나는 차례의 테스트(R1)를 더하고, 503의 문장(S1)과 삭제의 답을 기다리는 차례(S2), 실패한 겹친 저장의 수(S4)를 적었다.
+- 2026-12-31: 떠나며 만든 저장의 기록이 쌓이던 것(S3)을 `reset`과 테스트로 막고, 바뀐 코드로 모두 다시 쟀다.
