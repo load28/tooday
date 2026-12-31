@@ -17,7 +17,8 @@ export const taskInsightsRequestSchema = v.object({
 
 const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
 const rate = v.nullable(ratio); // 표본 0이면 null
-const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
+export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const; // 0=월 … 6=일
+const weekday = v.picklist(WEEKDAYS);
 
 export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
 // dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
@@ -92,3 +93,4 @@ export type Insight = v.InferOutput<typeof insightSchema>;
 export type InsightKind = Insight['kind'];
 export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
 export type TimeBucket = (typeof TIME_BUCKETS)[number];
+export type Weekday = (typeof WEEKDAYS)[number];

@@ -1,6 +1,6 @@
-import type { Insight } from '@tooday/shared';
+import { type Insight, WEEKDAYS } from '@tooday/shared';
 import { expect, it } from 'vitest';
-import { describeInsight, type InsightText } from '@/features/insights/insight-text';
+import { describeInsight, type InsightText, weekdayLabel } from '@/features/insights/insight-text';
 import { getDictionary } from '@/shared/i18n';
 
 const CASES: { insight: Insight; text: InsightText }[] = [
@@ -56,4 +56,10 @@ const CASES: { insight: Insight; text: InsightText }[] = [
 
 it.each(CASES)('진단의 문구를 params로 채운다: $insight.kind', ({ insight, text }) => {
   expect(describeInsight(getDictionary('ko'), insight)).toEqual(text);
+});
+
+it('계약의 요일 0부터 6까지를 월요일부터 일요일로 부른다', () => {
+  const t = getDictionary('ko');
+  expect(WEEKDAYS.map((weekday) => weekdayLabel(t, weekday, 'short')).join('')).toBe('월화수목금토일');
+  expect(weekdayLabel(t, 6, 'long')).toBe('일요일');
 });
