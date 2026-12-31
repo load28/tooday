@@ -1,3 +1,43 @@
+diff --git a/apps/web/src/shared/ui/held-enter.test.tsx b/apps/web/src/shared/ui/held-enter.test.tsx
+index 97deea4..b17b95a 100644
+--- a/apps/web/src/shared/ui/held-enter.test.tsx
++++ b/apps/web/src/shared/ui/held-enter.test.tsx
+@@ -6,6 +6,7 @@ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ import { BaseButton } from '@/shared/ui/base-button';
+ import { Button } from '@/shared/ui/button';
+ import { Card } from '@/shared/ui/card';
++import { Input } from '@/shared/ui/input';
+ import { Row } from '@/shared/ui/row';
+ 
+ afterEach(cleanup);
+@@ -74,3 +75,27 @@ describe.each(BUTTONS)('누르고 있는 Enter (T383): $name', ({ ui }) => {
+     expect(keyDown(key, repeat).defaultPrevented).toBe(false);
+   });
+ });
++
++describe('누르고 있는 Enter (T389): 글자 칸', () => {
++  const keyDown = (key: string, repeat: boolean) => {
++    render(<Input aria-label="이름" onKeyDown={onKeyDown} />);
++    const input = screen.getByLabelText('이름');
++    const event = createEvent.keyDown(input, { key, repeat });
++    onKeyDown.mockClear();
++    fireEvent(input, event);
++    expect(onKeyDown).toHaveBeenCalledTimes(1);
++    return event;
++  };
++
++  it('되풀이된 Enter는 폼을 다시 제출하지 못하게 막고, 부르는 쪽의 처리는 그대로 부른다', () => {
++    expect(keyDown('Enter', true).defaultPrevented).toBe(true);
++  });
++
++  it.each([
++    ['처음 누른 Enter', 'Enter', false],
++    ['되풀이된 글자', 'a', true],
++    ['되풀이된 지우기', 'Backspace', true],
++  ])('%s는 막지 않는다', (_name, key, repeat) => {
++    expect(keyDown(key, repeat).defaultPrevented).toBe(false);
++  });
++});
 diff --git a/apps/web/src/shared/ui/input.tsx b/apps/web/src/shared/ui/input.tsx
 index d84ebf5..2253bad 100644
 --- a/apps/web/src/shared/ui/input.tsx
@@ -29,3 +69,75 @@ index d84ebf5..2253bad 100644
 +    />
 +  );
  }
+diff --git a/docs/conventions/ui-composition.md b/docs/conventions/ui-composition.md
+index 4a49b70..f0417f9 100644
+--- a/docs/conventions/ui-composition.md
++++ b/docs/conventions/ui-composition.md
+@@ -28,6 +28,8 @@
+ 
+ Enter를 누르고 있으면 브라우저는 키가 되풀이될 때마다 단추를 누른다. 시트를 연 Enter가 시트 안에서 포커스를 받은 단추까지 누르지 않게,
+ `BaseButton`과 `PressButton`은 되풀이된 Enter를 누름으로 보지 않는다(`shared/ui/held-enter.ts`, T383). raw `<button>`에는 이 규칙이 없다.
++글자 칸에서 누르고 있는 Enter는 키가 되풀이될 때마다 폼을 제출한다. 서버가 거절해 단추가 다시 눌리는 순간마다 또 보내므로 `Input`도
++같은 규칙을 따른다(T389). 글자를 받는 칸은 raw `<input>`이 아니라 `Input`이나 그것을 쓰는 `TextField`, `NumberInput`으로 만든다.
+ 
+ 폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
+ 넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).
+diff --git a/scripts/chrome.ts b/scripts/chrome.ts
+index 67dc669..8d1e54c 100644
+--- a/scripts/chrome.ts
++++ b/scripts/chrome.ts
+@@ -138,14 +138,16 @@ async function connectPage(url: string) {
+ 
+   return {
+     evaluate,
+-    async holdEnter(label: string, { repeats, whenPressed }: { repeats: number; whenPressed: () => Promise<unknown> }) {
+-      await waitFor(() =>
++    focusButton: (label: string) =>
++      waitFor(() =>
+         evaluate(`{
+           const button = ${findButton(label)};
+           if (!button || !${TAKES_INPUT}(button)) throw new Error(${JSON.stringify(label)} + ' 단추에 포커스를 줄 수 없다');
+           button.focus();
+         }`),
+-      );
++      ),
++    focusInput: (name: string) => evaluate(`document.querySelector('input[name="${name}"]').focus()`),
++    async holdEnter({ repeats, whenPressed }: { repeats: number; whenPressed: () => Promise<unknown> }) {
+       await enterDown(false);
+       await whenPressed();
+       for (let count = 0; count < repeats; count += 1) await enterDown(true);
+diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.ts
+index a851f0c..5ba873d 100644
+--- a/scripts/signed-in-screens.test.ts
++++ b/scripts/signed-in-screens.test.ts
+@@ -354,11 +354,29 @@ describe.each([
+       }`);
+       const sheetTakesFocus = () =>
+         waitFor(async () => expect(await page.evaluate('document.activeElement.innerText')).toBe('모두 로그아웃'));
+-      await page.holdEnter('모든 기기에서 로그아웃', { repeats: 5, whenPressed: sheetTakesFocus });
++      await page.focusButton('모든 기기에서 로그아웃');
++      await page.holdEnter({ repeats: 5, whenPressed: sheetTakesFocus });
+       expect(await page.evaluate('window.heard')).toEqual({ clicks: 1, heldEnters: 5 });
+       expect(await page.read()).toMatchObject({ path: '/settings', errors: [] });
+     }, 60_000);
+ 
++    test('글자 칸에서 Enter를 누르고 있어도 폼은 한 번만 제출된다 (T389)', async () => {
++      expect(await callApi('auth.login', account)).toBe(200);
++      await openAndRead('/settings', account.email);
++      await page.press('비밀번호 변경');
++      await page.type('current-password', 'not-the-password');
++      await page.type('new-password', 'another-long-password');
++      await page.evaluate(`{
++        window.heard = { submits: 0, heldEnters: 0 };
++        addEventListener('submit', () => { window.heard.submits += 1; }, true);
++        addEventListener('keydown', ({ key, repeat }) => { if (key === 'Enter' && repeat) window.heard.heldEnters += 1; }, true);
++      }`);
++      await page.focusInput('current-password');
++      const refused = () => readWhen('틀린 비밀번호라고 답한다', ({ text }) => text.includes('비밀번호가 올바르지 않아요'));
++      await page.holdEnter({ repeats: 5, whenPressed: refused });
++      expect(await page.evaluate('window.heard')).toEqual({ submits: 1, heldEnters: 5 });
++    }, 60_000);
++
+     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
+       await openAndRead('/projects', '인사이트');
+       expect(await callApi('auth.logoutAll', {})).toBe(200);

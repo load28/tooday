@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
-index d30c834..c599121 100644
+index d30c834..7569cd3 100644
 --- a/apps/web/src/entities/task/held-scopes.test.ts
 +++ b/apps/web/src/entities/task/held-scopes.test.ts
 @@ -19,7 +19,7 @@ const inWeek: Task = {
@@ -11,17 +11,20 @@ index d30c834..c599121 100644
    const session = new AbortController();
    const answers: Answer[] = [];
    const fetch = vi.fn((_scope: TaskScope) => {
-@@ -29,7 +29,8 @@ function setup(initial?: TaskScope[]) {
+@@ -29,7 +29,11 @@ function setup(initial?: TaskScope[]) {
    });
    const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
    const onExpire = vi.fn();
 -  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
 +  const onAnswered = vi.fn();
-+  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, isAnswered, onAnswered, fetch, install, onExpire }, initial);
++  const created = createHeldScopes(
++    { gcTime: GC_MS, signal: session.signal, isAnswered, onAnswered, fetch, install, onExpire },
++    initial,
++  );
    const scopes = { ...created, hold: (scope: TaskScope, asker: object = {}) => created.hold(scope, asker) };
    const answer = async (settle: (pending: Answer) => void) => {
      const pending = answers.shift();
-@@ -42,6 +43,7 @@ function setup(initial?: TaskScope[]) {
+@@ -42,6 +46,7 @@ function setup(initial?: TaskScope[]) {
      fetch,
      install,
      onExpire,
@@ -29,7 +32,7 @@ index d30c834..c599121 100644
      session,
      succeed: () => answer((pending) => pending.resolve(snapshot)),
      fail: () => answer((pending) => pending.reject(new Error('끊김'))),
-@@ -71,6 +73,37 @@ describe('createHeldScopes', () => {
+@@ -71,6 +76,37 @@ describe('createHeldScopes', () => {
      expect(scopes.hold(week).ready).toBe(true);
    });
  

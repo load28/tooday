@@ -23,7 +23,7 @@ for (const ms of [0, 1500]) {
   }, 60_000);
   for (const [what, pattern] of [['망이 끊긴 채', ['*trpc/project*', '*trpc/task.create*']], ['정상', []]] as const) {
     test(`새 프로젝트 ${what} ${ms}`, async () => {
-      await signup(); await w.page.open(`${web}/projects`); await click('새 프로젝트'); await Bun.sleep(600); await fill('name', '하나'); await spy(); await block([...pattern]);
+      await signup(); await w.page.open(`${web}/projects`); await click('프로젝트 추가'); await Bun.sleep(600); await fill('name', '하나'); await spy(); await block([...pattern]);
       try { await say(`${what} 새 프로젝트`, ms); } finally { await block([]); }
     }, 60_000);
     test(`새 업무 ${what} ${ms}`, async () => {
