@@ -1,0 +1,383 @@
+diff --git a/apps/bff/src/modules/task/insights.ts b/apps/bff/src/modules/task/insights.ts
+index d3c5960..ca92dd2 100644
+--- a/apps/bff/src/modules/task/insights.ts
++++ b/apps/bff/src/modules/task/insights.ts
+@@ -1,5 +1,5 @@
+ import type { InsightPeriod, Project, Task, TaskInsightsResponse, TimeBucket } from '@tooday/shared';
+-import { TIME_BUCKETS } from '@tooday/shared';
++import { TIME_BUCKETS, WEEKDAYS } from '@tooday/shared';
+ import { diagnose } from '#bff/modules/task/diagnosis';
+ import { pointsBetween, rateOf, tally } from '#bff/modules/task/tally';
+ 
+@@ -137,7 +137,7 @@ function countByDay(tasks: readonly Task[], from: string, days: InsightPeriod):
+ 
+ function countByWeekday(tasks: readonly Task[]): WeekdayRow[] {
+   const tasksByWeekday = groupBy(tasks, ({ date }) => weekdayOf(date));
+-  return Array.from({ length: 7 }, (_, weekday) => ({ weekday, ...countsOf(tasksByWeekday.get(weekday) ?? []) }));
++  return WEEKDAYS.map((weekday) => ({ weekday, ...countsOf(tasksByWeekday.get(weekday) ?? []) }));
+ }
+ 
+ function countByTimeBucket(tasks: readonly Task[]): BucketRow[] {
+diff --git a/apps/web/src/entities/task/insights.fixture.ts b/apps/web/src/entities/task/insights.fixture.ts
+index 22e70e4..5a0c910 100644
+--- a/apps/web/src/entities/task/insights.fixture.ts
++++ b/apps/web/src/entities/task/insights.fixture.ts
+@@ -1,5 +1,5 @@
+ import type { InsightPeriod, TaskInsightsResponse } from '@tooday/shared';
+-import { TIME_BUCKETS } from '@tooday/shared';
++import { TIME_BUCKETS, WEEKDAYS } from '@tooday/shared';
+ 
+ /** date에 days일을 더한 'YYYY-MM-DD' — BFF `addDays`와 같이 UTC 자정 산술이라 TZ에 안 흔들린다 */
+ function addDays(date: string, days: number): string {
+@@ -32,7 +32,7 @@ export function emptyInsights({ today, days }: { today: string; days: InsightPer
+       doneCount: 0,
+       plannedMinutes: 0,
+     })),
+-    byWeekday: Array.from({ length: 7 }, (_, weekday) => ({
++    byWeekday: WEEKDAYS.map((weekday) => ({
+       weekday,
+       plannedCount: 0,
+       doneCount: 0,
+diff --git a/apps/web/src/features/insights/diagnosis-list.tsx b/apps/web/src/features/insights/diagnosis-list.tsx
+index c4440ce..2f0ef27 100644
+--- a/apps/web/src/features/insights/diagnosis-list.tsx
++++ b/apps/web/src/features/insights/diagnosis-list.tsx
+@@ -18,8 +18,7 @@ type DiagnosisListProps = {
+ /** 진단 카드 목록 — 진단(제목) → 권장 행동(1–2줄)이 한 카드에서 이어진다. */
+ export function DiagnosisList({ data, onGoToOverdue, onOpenProject }: DiagnosisListProps) {
+   const t = useT();
+-  const insights = data.insights ?? [];
+-  const { insufficient } = data;
++  const { insights, insufficient } = data;
+ 
+   // 표본이 충분한데 진단이 하나도 없으면 긍정 상태. 표본 부족일 땐 안내가 따로 나온다.
+   if (insights.length === 0) {
+diff --git a/apps/web/src/features/insights/evidence-charts.tsx b/apps/web/src/features/insights/evidence-charts.tsx
+index f3d42b2..3de7795 100644
+--- a/apps/web/src/features/insights/evidence-charts.tsx
++++ b/apps/web/src/features/insights/evidence-charts.tsx
+@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
+ import type { TaskInsightsResponse } from '@tooday/shared';
+ import type { ReactNode } from 'react';
+ import { styles } from '@/features/insights/evidence-charts.styles';
+-import { timeBucketLabel, toPercent, weekdayKey } from '@/features/insights/insight-text';
++import { timeBucketLabel, toPercent, weekdayLabel } from '@/features/insights/insight-text';
+ import { styles as pageStyles } from '@/features/insights/insights-view.styles';
+ import { type Messages, useLocale, useT } from '@/shared/i18n';
+ import { formatDateLabel, parseIsoDate } from '@/shared/time';
+@@ -52,9 +52,8 @@ function ChartCard({ title, trailing, children }: { title: string; trailing?: Re
+ function DailyChart({ data }: EvidenceChartsProps) {
+   const t = useT();
+   const locale = useLocale();
+-  const daily = data.daily ?? [];
+-  const { period } = data;
+-  const maxPlanned = daily.length === 0 ? 1 : Math.max(1, ...daily.map((day) => day.plannedCount));
++  const { daily, period } = data;
++  const maxPlanned = Math.max(1, ...daily.map((day) => day.plannedCount));
+   const label = (date: string) => formatDateLabel(locale, parseIsoDate(date), 'short');
+ 
+   return (
+@@ -155,8 +154,8 @@ function rateLabel(t: Messages, row: { label: string; rate: number | null; doneC
+ /** ② 시간대별 */
+ function TimeBucketChart({ data }: EvidenceChartsProps) {
+   const t = useT();
+-  const weakBucket = (data.insights ?? []).find((insight) => insight.kind === 'weakTime')?.params.bucket;
+-  const rows = (data.byTimeBucket ?? []).map((row) => ({
++  const weakBucket = data.insights.find((insight) => insight.kind === 'weakTime')?.params.bucket;
++  const rows = data.byTimeBucket.map((row) => ({
+     key: row.bucket,
+     label: timeBucketLabel(t, row.bucket),
+     rate: row.completionRate,
+@@ -170,10 +169,10 @@ function TimeBucketChart({ data }: EvidenceChartsProps) {
+ /** ③ 요일별 */
+ function WeekdayChart({ data }: EvidenceChartsProps) {
+   const t = useT();
+-  const weakWeekday = (data.insights ?? []).find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
+-  const rows = (data.byWeekday ?? []).map((row) => ({
++  const weakWeekday = data.insights.find((insight) => insight.kind === 'weakWeekday')?.params.weekday;
++  const rows = data.byWeekday.map((row) => ({
+     key: String(row.weekday),
+-    label: t.insights.weekday.short[weekdayKey(row.weekday)],
++    label: weekdayLabel(t, row.weekday, 'short'),
+     rate: row.completionRate,
+     doneCount: row.doneCount,
+     plannedCount: row.plannedCount,
+@@ -185,7 +184,7 @@ function WeekdayChart({ data }: EvidenceChartsProps) {
+ /** ④ 프로젝트별 — 계획 수 상위 5개 */
+ function ProjectChart({ data }: EvidenceChartsProps) {
+   const t = useT();
+-  const rows = (data.byProject ?? []).slice(0, PROJECT_LIMIT);
++  const rows = data.byProject.slice(0, PROJECT_LIMIT);
+   if (rows.length === 0) return null;
+   return (
+     <ChartCard title={t.insights.charts.project.title}>
+diff --git a/apps/web/src/features/insights/insight-text.test.ts b/apps/web/src/features/insights/insight-text.test.ts
+index 4de9aa9..76b865a 100644
+--- a/apps/web/src/features/insights/insight-text.test.ts
++++ b/apps/web/src/features/insights/insight-text.test.ts
+@@ -1,6 +1,6 @@
+-import type { Insight } from '@tooday/shared';
++import { type Insight, WEEKDAYS } from '@tooday/shared';
+ import { expect, it } from 'vitest';
+-import { describeInsight, type InsightText } from '@/features/insights/insight-text';
++import { describeInsight, type InsightText, weekdayLabel } from '@/features/insights/insight-text';
+ import { getDictionary } from '@/shared/i18n';
+ 
+ const CASES: { insight: Insight; text: InsightText }[] = [
+@@ -57,3 +57,9 @@ const CASES: { insight: Insight; text: InsightText }[] = [
+ it.each(CASES)('진단의 문구를 params로 채운다: $insight.kind', ({ insight, text }) => {
+   expect(describeInsight(getDictionary('ko'), insight)).toEqual(text);
+ });
++
++it('계약의 요일 0부터 6까지를 월요일부터 일요일로 부른다', () => {
++  const t = getDictionary('ko');
++  expect(WEEKDAYS.map((weekday) => weekdayLabel(t, weekday, 'short')).join('')).toBe('월화수목금토일');
++  expect(weekdayLabel(t, 6, 'long')).toBe('일요일');
++});
+diff --git a/apps/web/src/features/insights/insight-text.ts b/apps/web/src/features/insights/insight-text.ts
+index fbf4217..0b15dba 100644
+--- a/apps/web/src/features/insights/insight-text.ts
++++ b/apps/web/src/features/insights/insight-text.ts
+@@ -1,16 +1,15 @@
+-import type { Insight, TimeBucket } from '@tooday/shared';
++import type { Insight, TimeBucket, Weekday } from '@tooday/shared';
+ import type { Messages } from '@/shared/i18n';
+ 
+-/** 0..1 비율 → 정수 퍼센트(반올림, 0..100으로 클램프) */
++/** 0..1 비율 → 정수 퍼센트(반올림) */
+ export function toPercent(ratio: number): number {
+-  return Math.min(100, Math.max(0, Math.round(ratio * 100)));
++  return Math.round(ratio * 100);
+ }
+ 
+ const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+-type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
+ 
+-export function weekdayKey(weekday: number): WeekdayKey {
+-  return WEEKDAY_KEYS[((Math.trunc(weekday) % 7) + 7) % 7] ?? 'mon';
++export function weekdayLabel(t: Messages, weekday: Weekday, length: 'short' | 'long'): string {
++  return t.insights.weekday[length][WEEKDAY_KEYS[weekday]];
+ }
+ 
+ export function timeBucketLabel(t: Messages, bucket: TimeBucket): string {
+@@ -56,7 +55,7 @@ export function describeInsight(t: Messages, { kind, params }: Insight): Insight
+     case 'weakWeekday':
+       return {
+         title: k.weakWeekday.title({
+-          weekday: t.insights.weekday.long[weekdayKey(params.weekday)],
++          weekday: weekdayLabel(t, params.weekday, 'long'),
+           rate: toPercent(params.rate),
+         }),
+         action: k.weakWeekday.action,
+diff --git a/apps/web/src/features/insights/insights-view.test.tsx b/apps/web/src/features/insights/insights-view.test.tsx
+index ae4940b..8fd4e83 100644
+--- a/apps/web/src/features/insights/insights-view.test.tsx
++++ b/apps/web/src/features/insights/insights-view.test.tsx
+@@ -35,7 +35,10 @@ function renderView(overrides: Partial<InsightsViewProps> = {}) {
+ }
+ 
+ describe('InsightsView', () => {
+-  afterEach(cleanup);
++  afterEach(() => {
++    cleanup();
++    vi.unstubAllGlobals();
++  });
+ 
+   it('진단 카드에 kind별 제목·권장 행동을 정수 퍼센트로 보여준다', () => {
+     renderView();
+@@ -108,15 +111,20 @@ describe('InsightsView', () => {
+     expect(otherComplete.getAttribute('data-pending')).toBeNull();
+   });
+ 
+-  it('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, stalledProject 카드는 프로젝트를 연다', () => {
++  it.each([
++    { reduceMotion: false, behavior: 'smooth' },
++    { reduceMotion: true, behavior: 'auto' },
++  ])('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, 모션 줄이기($reduceMotion)면 $behavior로 옮긴다. stalledProject 카드는 프로젝트를 연다', ({ reduceMotion, behavior }) => {
+     const scrollIntoView = vi.fn();
+     Element.prototype.scrollIntoView = scrollIntoView;
++    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && reduceMotion }));
+     const props = renderView();
+ 
+     fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
+-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
++    expect(scrollIntoView.mock.calls).toEqual([[{ behavior, block: 'start' }]]);
+     const section = screen.getByRole('region', { name: '밀린 일' });
+     expect(scrollIntoView.mock.contexts[0]).toBe(section);
++    expect(document.activeElement).toBe(section);
+ 
+     fireEvent.click(screen.getByRole('button', { name: /진행이 멈춰 있어요/ }));
+     expect(props.onOpenProject).toHaveBeenCalledWith('p-study');
+diff --git a/apps/web/src/features/insights/insights-view.tsx b/apps/web/src/features/insights/insights-view.tsx
+index 9f63f34..cd07e0b 100644
+--- a/apps/web/src/features/insights/insights-view.tsx
++++ b/apps/web/src/features/insights/insights-view.tsx
+@@ -103,8 +103,8 @@ function InsightsBody({
+   const goToOverdue = useCallback(() => {
+     const section = overdueRef.current;
+     if (!section) return;
+-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+-    section.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
++    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
++    section.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+     section.focus({ preventScroll: true });
+   }, []);
+ 
+diff --git a/apps/web/src/features/insights/insights.fixtures.test.ts b/apps/web/src/features/insights/insights.fixtures.test.ts
+index 68167ed..a8ba18f 100644
+--- a/apps/web/src/features/insights/insights.fixtures.test.ts
++++ b/apps/web/src/features/insights/insights.fixtures.test.ts
+@@ -1,10 +1,8 @@
+-import { TIME_BUCKETS, taskInsightsResponseSchema } from '@tooday/shared';
++import { TIME_BUCKETS, taskInsightsResponseSchema, WEEKDAYS } from '@tooday/shared';
+ import * as v from 'valibot';
+ import { describe, expect, it } from 'vitest';
+ import { insightsFixtures } from '@/features/insights/insights.fixtures';
+ 
+-const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+-
+ describe('insights fixtures', () => {
+   it.each(Object.entries(insightsFixtures))(
+     '%s는 taskInsightsResponseSchema를 통과하고 daily·요일·시간대 길이가 BFF 응답 모양과 같다',
+@@ -15,7 +13,7 @@ describe('insights fixtures', () => {
+       expect(parsed.daily[0]?.date).toBe(parsed.period.from);
+       expect(parsed.daily.at(-1)?.date).toBe(parsed.period.to);
+       expect(parsed.byWeekday).toHaveLength(7);
+-      expect(parsed.byWeekday.map((row) => row.weekday)).toEqual(WEEKDAYS);
++      expect(parsed.byWeekday.map((row) => row.weekday)).toEqual([...WEEKDAYS]);
+       expect(parsed.byTimeBucket).toHaveLength(4);
+       expect(parsed.byTimeBucket.map((row) => row.bucket)).toEqual([...TIME_BUCKETS]);
+     },
+diff --git a/apps/web/src/features/insights/overdue-section.tsx b/apps/web/src/features/insights/overdue-section.tsx
+index f1a2a50..f0122b1 100644
+--- a/apps/web/src/features/insights/overdue-section.tsx
++++ b/apps/web/src/features/insights/overdue-section.tsx
+@@ -1,5 +1,5 @@
+ import * as stylex from '@stylexjs/stylex';
+-import type { Project, ProjectColor, Task, TaskInsightsResponse } from '@tooday/shared';
++import type { ProjectColor, Task, TaskInsightsResponse } from '@tooday/shared';
+ import { Check } from 'lucide-react';
+ import { type Ref, useId, useMemo } from 'react';
+ import { styles as pageStyles } from '@/features/insights/insights-view.styles';
+@@ -17,7 +17,7 @@ type OverdueSectionProps = {
+   onOpenTask(taskId: string): void;
+ };
+ 
+-type ProjectLabel = Pick<Project, 'name' | 'color'> | { name: string | null; color: ProjectColor | null };
++type ProjectLabel = { name: string | null; color: ProjectColor | null };
+ 
+ /** 밀린 일 — 목록에서 바로 오늘로 옮기거나 완료한다. 최대 20개만 오며 나머지는 '외 N개'. */
+ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday, onComplete, onOpenTask }: OverdueSectionProps) {
+@@ -26,10 +26,7 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
+   const { overdue, byProject } = data;
+   // 응답엔 프로젝트 목록이 없어 지표 창의 byProject에서 이름·색을 찾는다.
+   // projectId가 없는데(null) 회색 점, 찾으면 그 색, id는 있는데 창에 없으면 점을 그리지 않는다.
+-  const projects = useMemo(
+-    () => new Map<string | null, ProjectLabel>((byProject ?? []).map((p) => [p.projectId, { name: p.name, color: p.color }])),
+-    [byProject],
+-  );
++  const projects = useMemo(() => new Map(byProject.map((row) => [row.projectId, row])), [byProject]);
+   const hiddenCount = Math.max(0, overdue.count - overdue.tasks.length);
+ 
+   return (
+@@ -55,12 +52,11 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
+       ) : (
+         <Card radius="2xl">
+           <ul {...stylex.props(styles.list)}>
+-            {(overdue.tasks ?? []).map((task) => (
++            {overdue.tasks.map((task) => (
+               <li key={task.id} {...stylex.props(styles.row)}>
+                 <OverdueRow
+                   task={task}
+                   project={task.projectId === null ? { name: t.common.noProject, color: null } : projects.get(task.projectId)}
+-                  showDot={task.projectId === null || projects.has(task.projectId)}
+                   pending={pendingTaskIds.has(task.id)}
+                   onMoveToToday={onMoveToToday}
+                   onComplete={onComplete}
+@@ -85,15 +81,13 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
+ type OverdueRowProps = {
+   task: Task;
+   project: ProjectLabel | undefined;
+-  /** projectId가 null이거나 byProject에서 찾았을 때만 점을 그린다 */
+-  showDot: boolean;
+   pending: boolean;
+   onMoveToToday(taskId: string): void;
+   onComplete(taskId: string): void;
+   onOpenTask(taskId: string): void;
+ };
+ 
+-function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
++function OverdueRow({ task, project, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
+   const t = useT();
+   const locale = useLocale();
+   const dateLabel = formatDateLabel(locale, parseIsoDate(task.date), 'short');
+@@ -109,13 +103,7 @@ function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete
+           </Text>
+         </div>
+         <div {...stylex.props(styles.meta)}>
+-          {showDot ? (
+-            <Dot
+-              size="sm"
+-              tone={project?.color ?? 'gray'}
+-              aria-label={task.projectId === null ? t.common.noProject : (project?.name ?? undefined)}
+-            />
+-          ) : null}
++          {project ? <Dot size="sm" tone={project.color ?? 'gray'} aria-label={project.name ?? undefined} /> : null}
+           <div {...stylex.props(styles.metaCol)}>
+             {project?.name ? (
+               <Text variant="caption" tone="secondary" truncate>
+diff --git a/docs/conventions/type-safety.md b/docs/conventions/type-safety.md
+index f9b13f4..f33a889 100644
+--- a/docs/conventions/type-safety.md
++++ b/docs/conventions/type-safety.md
+@@ -10,6 +10,9 @@
+   모두 그 타입에서 파생되게 한다. 같은 정보를 두 곳에 손으로 쓰면 어긋나도 아무도 모른다.
+ - **추론을 우회하지 않는다**: `any`, 근거 없는 `as` 캐스팅, `Record<string, string>`
+   같은 넓은 타입으로 좁은 계약을 뭉개지 않는다. 캐스팅이 필요해 보이면 설계를 의심한다.
++- **계약이 지키는 값을 다시 의심하지 않는다**: 계약에서 늘 있는 배열에 `?? []`를 붙이거나 정해진 범위의 숫자를 다시 자르지 않는다. 읽는 사람은 그 값이
++  없을 수 있다고 믿게 되고, 계약이 바뀌어도 컴파일러가 알려 주지 못한다. 범위를 타입이 모르면 계약을 좁힌다. 요일은 `number`가 아니라
++  `WEEKDAYS`의 `Weekday`다(T390).
+ - **문자열보다 리터럴/브랜드**: 허용값이 정해진 곳은 `string`이 아니라 리터럴 유니온,
+   `satisfies`, 브랜드 타입으로 선언해 오타가 컴파일 에러가 되게 한다.
+ - **설정의 기본값은 설정에만 둔다**: 환경 변수에서 읽은 값이나 로거를 받는 인자는 필수로 하고, 받는 쪽에 기본값을 두지 않는다.
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 5eff14d..68fa1ac 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -34,8 +34,15 @@ export {
+ export type { AppErrorCode } from './errors';
+ export { APP_ERROR_CODES, isAppErrorCode } from './errors';
+ export { isEntityId } from './fields';
+-export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
+-export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
++export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket, Weekday } from './insights';
++export {
++  INSIGHT_PERIODS,
++  insightSchema,
++  TIME_BUCKETS,
++  taskInsightsRequestSchema,
++  taskInsightsResponseSchema,
++  WEEKDAYS,
++} from './insights';
+ export type { LogFields, LogLevel } from './log-record';
+ export { buildLogRecord, errorMessage } from './log-record';
+ export type { CreateProjectRequest, Project, ProjectColor, ProjectListResponse, ProjectSummary } from './project';
+diff --git a/packages/shared/src/insights.ts b/packages/shared/src/insights.ts
+index 2fb19f5..34446ec 100644
+--- a/packages/shared/src/insights.ts
++++ b/packages/shared/src/insights.ts
+@@ -17,7 +17,8 @@ export const taskInsightsRequestSchema = v.object({
+ 
+ const ratio = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+ const rate = v.nullable(ratio); // 표본 0이면 null
+-const weekday = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)); // 0=월 … 6=일
++export const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const; // 0=월 … 6=일
++const weekday = v.picklist(WEEKDAYS);
+ 
+ export const TIME_BUCKETS = ['dawn', 'morning', 'afternoon', 'evening'] as const;
+ // dawn 00:00–04:59, morning 05:00–11:59, afternoon 12:00–17:59, evening 18:00–23:59 (start_at 기준)
+@@ -92,3 +93,4 @@ export type Insight = v.InferOutput<typeof insightSchema>;
+ export type InsightKind = Insight['kind'];
+ export type InsightPeriod = (typeof INSIGHT_PERIODS)[number];
+ export type TimeBucket = (typeof TIME_BUCKETS)[number];
++export type Weekday = (typeof WEEKDAYS)[number];
