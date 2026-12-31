@@ -6,12 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthServerCacheProvider } from '@/entities/auth/context';
 import { type AuthTransport, createAuthServerCache } from '@/entities/auth/server-cache';
 import { accountErrorMessage } from '@/features/auth/account-errors';
-import {
-  ChangePasswordSheet,
-  DeleteAccountSheet,
-  LogoutAllConfirmationSheet,
-  SecuritySection,
-} from '@/features/auth/settings-security';
+import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
+import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
+import { LogoutAllConfirmationSheet } from '@/features/auth/logout-sheets';
+import { SecuritySection } from '@/features/auth/settings-security-section';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 
@@ -142,7 +140,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
       autoComplete: 'new-password',
       maxLength: 128,
     });
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
@@ -163,7 +161,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await click(copy.changePassword.submit);
     expect(await screen.findByText(reentryTooLong)).toBeTruthy();
     expect(transport.changePassword).not.toHaveBeenCalled();
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
 
     await openDelete();
@@ -201,7 +199,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await type(copy.newPassword, 'new-password');
     await click(copy.changePassword.submit);
     await waitFor(() => expect(wait).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
     fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
     expect(input(copy.newPassword).value).toBe('new-password');
     expect(onDone).not.toHaveBeenCalled();
@@ -223,13 +221,13 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await type(copy.currentPassword, 'old-password');
     await type(copy.newPassword, 'new-password');
     const submit = screen.getByRole('button', { name: copy.changePassword.submit });
-    const cancel = screen.getByRole('button', { name: copy.cancel });
+    const cancel = screen.getByRole('button', { name: t.settings.cancel });
     fireEvent.click(submit);
     fireEvent.click(submit);
     fireEvent.click(cancel);
     fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
     await waitFor(() => expect(wait).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
     expect(wait).toHaveBeenCalledTimes(1);
     expect(input(copy.newPassword).value).toBe('new-password');
   });
@@ -250,7 +248,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(await screen.findByText(tooShort)).toBeTruthy();
     expect(screen.getByText(copy.error.invalidPassword)).toBeTruthy();
 
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
     await click(copy.changePassword.action);
     await screen.findByLabelText(copy.newPassword);
@@ -272,7 +270,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(await screen.findByText(copy.deleteAccount.passwordRequired)).toBeTruthy();
     await type(copy.currentPassword, 'x');
     await waitFor(() => expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull());
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
 
     await openDelete();
@@ -292,7 +290,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await type(copy.currentPassword, 'wrong-password');
     await click(copy.deleteAccount.confirm);
     expect((await screen.findByRole('alert')).textContent).toBe(copy.error.invalidPassword);
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
@@ -305,13 +303,13 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await openDelete();
     await type(copy.currentPassword, 'password');
     const confirm = screen.getByRole('button', { name: copy.deleteAccount.confirm });
-    const cancel = screen.getByRole('button', { name: copy.cancel });
+    const cancel = screen.getByRole('button', { name: t.settings.cancel });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     fireEvent.click(cancel);
     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
     await waitFor(() => expect(wait).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
     expect(wait).toHaveBeenCalledTimes(1);
     expect(input(copy.currentPassword).value).toBe('password');
   });
@@ -339,7 +337,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await openDelete();
     await type(copy.currentPassword, 'password');
     await click(copy.deleteAccount.confirm);
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
     expect(input(copy.currentPassword).value).toBe('password');
     settle();
@@ -359,7 +357,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await click(copy.changePassword.action);
     await screen.findByLabelText(copy.newPassword);
     expect(submit(copy.newPassword)).toBe(false);
-    await click(copy.cancel);
+    await click(t.settings.cancel);
     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
     await openDelete();
     await screen.findByLabelText(copy.currentPassword);
