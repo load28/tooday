@@ -24,13 +24,13 @@ const POLL = process.env.POLL !== undefined; const waits: number[] = [];
 const sockets: unknown[] = [];
 async function connect(user: string, again?: string) {
   const token = again ?? (await tokens.sign({ userId: user, sessionId: (await store.issue(user)).sessionId }));
-  const refuse = (x: string) => { refused += 1; const w = Number(/retry: (\d+)/.exec(x)?.[1]); waits.push(w); if (!POLL) return; void (async () => { const t = performance.now(); try { const r = await fetch(`http://localhost:${PORT}/trpc/task.changes?input=${encodeURIComponent(JSON.stringify({ cursor: 0 }))}`, { headers: { authorization: `Bearer ${token}` } }); await r.text(); if (!r.ok) { pollBad += 1; if (pollBad < 3) console.log('poll', r.status); } } catch { pollBad += 1; } polls += 1; pollMs.push(performance.now() - t); })(); setTimeout(() => void connect(user, token), w); };
+  const refuse = (x: string) => { refused += 1; const w = Number(/retry: (\d{5})/.exec(x)?.[1]); waits.push(w); if (!POLL) return; void (async () => { const t = performance.now(); try { const r = await fetch(`http://localhost:${PORT}/trpc/task.changes?input=${encodeURIComponent(JSON.stringify({ cursor: 0 }))}`, { headers: { authorization: `Bearer ${token}` } }); await r.text(); if (!r.ok) { pollBad += 1; if (pollBad < 3) console.log('poll', r.status); } } catch { pollBad += 1; } polls += 1; pollMs.push(performance.now() - t); })(); setTimeout(() => void connect(user, token), w); };
   await new Promise<void>((done) => {
     const t = setTimeout(done, 10_000);
     const over = () => { clearTimeout(t); done(); };
     Bun.connect({ hostname: '127.0.0.1', port: PORT, socket: {
       open(s) { s.write(`GET /sync/events?connection=${crypto.randomUUID()} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${token}\r\nAccept: text/event-stream\r\n\r\n`); },
-      data(s, d) { const x = d.toString(); if (x.includes('retry:')) { if (!(s as any).data) { (s as any).data = 2; refuse(x); over(); } } else if (x.includes('event: change')) { signals += 1; if (!(s as any).data) { (s as any).data = 1; open += 1; over(); } } },
+      data(s, d) { const x = d.toString(); if (/retry: \d{5}/.test(x)) { if (!(s as any).data) { (s as any).data = 2; refuse(x); over(); } } else if (x.includes('event: change')) { signals += 1; if (!(s as any).data) { (s as any).data = 1; open += 1; over(); } } },
       close(s) { if ((s as any).data === 1) { open -= 1; closed += 1; } over(); }, error() { over(); },
     } } as never).then((s) => sockets.push(s), over);
   });

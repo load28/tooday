@@ -25,7 +25,7 @@ async function start(command: string[], cwd: string, env: Record<string, string>
   await waitFor(async () => { const r = await fetch(readyUrl); if (!r.ok) throw new Error(String(r.status)); });
 }
 beforeAll(async () => {
-  await start(['bun', '--no-env-file', 'src/index.ts'], join(repo, 'apps/bff'), { DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '4103', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_SIGNUP_IP: '1000' }, 'http://localhost:4103/ready');
+  await start(['bun', '--no-env-file', 'src/index.ts'], join(repo, 'apps/bff'), { DATABASE_URL: process.env.PG_TEST_URL!, REDIS_URL: process.env.REDIS_TEST_URL!, BFF_PORT: '4103', BFF_ALLOWED_ORIGINS: web, BFF_RATE_LIMIT_SIGNUP_IP: '1000', ...JSON.parse(process.env.BFF_ENV ?? '{}') }, 'http://localhost:4103/ready');
   const p = [proxy('api', 4102), proxy('ssr', 4104)]; stops.push(async () => { for (const x of p) x.stop(true); });
   await start(['node', '.output/server/index.mjs'], join(repo, 'apps/web'), { PORT: '4100', BFF_PUBLIC_URL: api, BFF_INTERNAL_URL: 'http://localhost:4104' }, 'http://localhost:4100/robots.txt');
   const chrome = startChrome({ origins: [web, api], hostsOnThisMachine: '*.tooday.test' });
