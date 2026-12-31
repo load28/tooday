@@ -8,115 +8,51 @@ defaults:
   run:
     shell: bash
 jobs:
-  fix0:
+  dur0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: fix0
+      WHICH: dur0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix1:
+      - run: bash tmpweb/dur.sh 0
+  dur1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: fix1
+      WHICH: dur1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix2:
+      - run: bash tmpweb/dur.sh 1
+  dur2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: fix2
+      WHICH: dur2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix3:
+      - run: bash tmpweb/dur.sh 2
+  dur3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: fix3
+      WHICH: dur3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix4:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: fix4
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix5:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: fix5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix6:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: fix6
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  fix7:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    env:
-      WHICH: fix7
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: python3 tmpweb/patch.py
-      - run: printf "Math.random = () => 0.5;\n\nnew Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', weekday: 'long' }).format();\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
-      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+      - run: bash tmpweb/dur.sh 3
