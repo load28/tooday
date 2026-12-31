@@ -8,51 +8,195 @@ defaults:
   run:
     shell: bash
 jobs:
-  dur0:
+  main0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: dur0
+      WHICH: main0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmpweb/dur.sh 0
-  dur1:
+      - run: bash tmpweb/ab.sh main
+  main1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: dur1
+      WHICH: main1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmpweb/dur.sh 1
-  dur2:
+      - run: bash tmpweb/ab.sh main
+  main2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: dur2
+      WHICH: main2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmpweb/dur.sh 2
-  dur3:
+      - run: bash tmpweb/ab.sh main
+  main3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: dur3
+      WHICH: main3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmpweb/dur.sh 3
+      - run: bash tmpweb/ab.sh main
+  main4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh main
+  main5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh main
+  main6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh main
+  main7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh main
+  fix0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
+  fix7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: fix7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmpweb/ab.sh fix
