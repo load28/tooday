@@ -7,7 +7,7 @@ for (const n of process.env.SIZES!.split(',').map(Number)) {
   const { projectId, userId } = await person();
   await sql`insert into tasks (id, user_id, project_id, title, date, start_at, duration_min, status, position, sync_seq) select gen_random_uuid(), ${userId}, ${projectId}, '업무 제목 ' || i, to_char(date '2025-01-01' + (i % 700), 'YYYY-MM-DD'), '09:00', 30, case when i % 2 = 0 then 'todo' else 'done' end, 'a' || lpad(i::text, 6, '0'), 1 from generate_series(1, ${2 * n}::int) i`;
   const got: Record<string, Record<string, any[]>> = {};
-  for (let round = 0; round < 3; round++) for (const v of round % 2 ? [...VARIANTS].reverse() : VARIANTS) {
+  for (let round = 0; round < Number(process.env.ROUNDS ?? 3); round++) for (const v of round % 2 ? [...VARIANTS].reverse() : VARIANTS) {
     await openProject(v, projectId, n);
     for (const rate of [4, 1]) for (const speed of [1500, 6000, 12000]) {
       await page.send('Emulation.setCPUThrottlingRate', { rate });
@@ -17,7 +17,7 @@ for (const n of process.env.SIZES!.split(',').map(Number)) {
       const events = await page.trace(() => page.send('Input.synthesizeScrollGesture', { x: 195, y: 500, yDistance: -Math.min(speed * 2, n * 56 - 600), speed, gestureSourceType: 'mouse', preventFling: true }));
       const work = diff(before, await metrics()); const seen = (await page.evaluate('(on_ = false, seen_)')) as number[][];
       const reports = events.map((e: any) => e.args?.chrome_frame_reporter).filter(Boolean);
-      if (!shown) { shown = true; console.log('FRAME 보기', events.length, JSON.stringify(events.find((e: any) => e.args?.chrome_frame_reporter)?.args)); }
+      if (!shown) { shown = true; const by: Record<string, any[]> = {}; for (const e of events) (by[e.name + ' ' + e.ph] ??= []).push(e); for (const [k, es] of Object.entries(by)) console.log('FRAME', k, es.length, JSON.stringify(es[es.length >> 1].args).slice(0, 700)); }
       const tally: Record<string, number> = {}; for (const r of reports) { const k = `${r.state}${r.affects_smoothness ? '+끊김' : ''}${r.has_missing_content ? '+빈곳' : ''}`; tally[k] = (tally[k] ?? 0) + 1; }
       ((got[`×${rate} ${speed}px/초`] ??= {})[v] ??= []).push({ tally, work: work.task, gap: med(seen.map((x) => x[0]!)), blank: seen.filter((x) => x[1]).length, frames: seen.length });
     }

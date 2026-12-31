@@ -102,7 +102,7 @@ async function connectPage(url: string) {
     const message = JSON.parse(String(data)) as Message;
     const { id, method, params } = message;
     if (id !== undefined) waiting.get(id)?.(message);
-    if (method === 'Tracing.dataCollected') traces.push(...(params as any).value.filter((e: any) => e.name === 'PipelineReporter' || e.name === 'Graphics.Pipeline'));
+    if (method === 'Tracing.dataCollected') traces.push(...(params as any).value.filter((e: any) => ['PipelineReporter', 'DrawFrame', 'DroppedFrame', 'BeginFrame', 'ActivateLayerTree', 'BeginMainThreadFrame', 'CompositeLayers', 'Display::DrawAndSwap', 'LayerTreeHostImpl::CalculateRenderPasses'].includes(e.name) || JSON.stringify(e.args ?? {}).includes('frame_reporter') || JSON.stringify(e.args ?? {}).includes('checkerboard')));
     if (method === 'Tracing.tracingComplete') traced?.();
     if (method === 'Page.frameNavigated' && params?.frame && !params.frame.parentId) shownLoaderIds.add(params.frame.loaderId);
     if (method === 'Runtime.exceptionThrown' && params?.exceptionDetails) errors.push(describeException(params.exceptionDetails));
