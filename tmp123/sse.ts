@@ -18,7 +18,7 @@ const tokens = createAccessTokenService({ jwtSecret: secret, jwtSecretPrevious: 
 const pid = await sh('docker', 'inspect', '-f', '{{.State.Pid}}', 'bff');
 const cg = '/sys/fs/cgroup' + (await sh('sudo', 'cat', `/proc/${pid}/cgroup`)).split('::')[1]!.trim();
 console.log('cg', cg);
-const mem = async () => { try { const s = await Bun.file(`${cg}/memory.stat`).text(); const cur = Number(await Bun.file(`${cg}/memory.current`).text()); const c = await Bun.file(`${cg}/cpu.stat`).text(); return { anon: Number(/^anon (\d+)/m.exec(s)![1]) / 1048576, sock: Number(/^sock (\d+)/m.exec(s)![1]) / 1048576, cur: cur / 1048576, cpu: Number(/usage_usec (\d+)/.exec(c)![1]) / 1e6 }; } catch { return null; } };
+const mem = async () => { try { const s = await Bun.file(`${cg}/memory.stat`).text(); const cur = Number(await Bun.file(`${cg}/memory.current`).text()); const c = await Bun.file(`${cg}/cpu.stat`).text(); return { anon: Number(/^anon (\d+)/m.exec(s)![1]) / 1048576, sock: Number(/^sock (\d+)/m.exec(s)![1]) / 1048576, cur: cur / 1048576, peak: Number(await Bun.file(`${cg}/memory.peak`).text()) / 1048576, cpu: Number(/usage_usec (\d+)/.exec(c)![1]) / 1e6 }; } catch { return null; } };
 let open = 0, refused = 0, closed = 0, signals = 0, polls = 0, pollBad = 0; const pollMs: number[] = [];
 const POLL = process.env.POLL !== undefined; const waits: number[] = [];
 const sockets: unknown[] = [];
@@ -43,7 +43,7 @@ const line = async (at: string) => {
   const a = await mem(); const w0 = performance.now(); const lat: number[] = []; let bad = 0;
   while (performance.now() - w0 < 5000) { const t = performance.now(); try { const r = await fetch(`http://localhost:${PORT}/ready`, { signal: AbortSignal.timeout(5000) }); if (!r.ok) bad += 1; await r.text(); } catch { bad += 1; } lat.push(performance.now() - t); await Bun.sleep(20); }
   const b = await mem();
-  console.log(`M|${process.env.LOGIN ? '로그인 ' + logins + '번째' : '로그인 없음'} ${at} 열림 ${open} 거절 ${refused} 확인 ${polls}(실패 ${pollBad}, p95 ${pct(pollMs.splice(0), 0.95).toFixed(1)}ms) 끊김 ${closed} anon ${b?.anon.toFixed(0)}MB sock ${b?.sock.toFixed(0)}MB current ${b?.cur.toFixed(0)}MB cpu ${a && b ? ((b.cpu - a.cpu) / 5).toFixed(2) : '-'}코어 /ready p95 ${pct(lat, 0.95).toFixed(1)}ms 실패 ${bad} | ${await dead()}`);
+  console.log(`M|${process.env.LOGIN ? '로그인 ' + logins + '번째' : '로그인 없음'} ${at} 열림 ${open} 거절 ${refused} 확인 ${polls}(실패 ${pollBad}, p95 ${pct(pollMs.splice(0), 0.95).toFixed(1)}ms) 끊김 ${closed} anon ${b?.anon.toFixed(0)}MB sock ${b?.sock.toFixed(0)}MB current ${b?.cur.toFixed(0)}MB 최고 ${b?.peak.toFixed(0)}MB cpu ${a && b ? ((b.cpu - a.cpu) / 5).toFixed(2) : '-'}코어 /ready p95 ${pct(lat, 0.95).toFixed(1)}ms 실패 ${bad} | ${await dead()}`);
 };
 await line('처음');
 for (let i = 0; i < N; i += STEP) {
