@@ -416,3 +416,4 @@
 | T393 | [상세의 제목은 고친 것만 저장한다](T393-save-only-edited-title.md) | 높음 | ✅ 완료 |
 | T394 | [인증 쿠키가 오지 않는 문서에서는 사용자를 BFF에 묻지 않는다](T394-ask-user-only-when-cookies-arrive.md) | 높음 | ✅ 완료 |
 | T395 | [브라우저가 쓰기의 허락을 두 시간 기억한다](T395-remember-write-preflight.md) | 중간 | ✅ 완료 |
+| T396 | [동기화 범위로 업무를 읽는 규칙을 한 곳에 둔다](T396-tasks-in-scope.md) | 중간 | ✅ 완료 |

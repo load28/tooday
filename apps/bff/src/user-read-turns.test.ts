@@ -27,7 +27,7 @@ function open(overrides: Partial<BffConfig> = {}) {
       return read(input);
     };
   }
-  stores.taskSync.range = hold(stores.taskSync.range.bind(stores.taskSync));
+  stores.taskSync.snapshot = hold(stores.taskSync.snapshot.bind(stores.taskSync));
   stores.taskSync.changes = hold(stores.taskSync.changes.bind(stores.taskSync));
   stores.tasks.findById = hold(stores.tasks.findById.bind(stores.tasks));
   const { logger, lines } = recordingLogger();
