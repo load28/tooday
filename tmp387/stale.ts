@@ -12,7 +12,7 @@ await scene('산 연결, 다른 기기가 고친 직후 누름', async () => {
   const editing = edit('task.update', { id, patch: { title: '업무1번 새제목' } });
   const r = await tap('업무1번', 1500); await editing; say(`산 연결, 고치는 것과 동시에 누름: ${show(r)}`); await back();
   await edit('task.update', { id: ids[2], patch: { title: '업무2번 새제목' } }); const q = await tap('업무2번', 1500); say(`산 연결, 고친 답을 받고 바로 누름: ${show(q)}`); await back();
-  await edit('task.remove', { id: ids[3] }); const d = await tap('업무3번', 1500); say(`산 연결, 지운 답을 받고 바로 누름: ${show(d)} "${d.text}"`);
+  await edit('task.delete', { id: ids[3] }); const d = await tap('업무3번', 1500); say(`산 연결, 지운 답을 받고 바로 누름: ${show(d)} "${d.text}"`);
 });
 await scene('끊김, 제목과 길이', async () => {
   const { account, ids } = await world(); const { edit, id } = await later(ids, account); await openToday();
@@ -33,7 +33,7 @@ await scene('끊김, 언제 새것', async () => {
 });
 await scene('끊김, 지워짐', async () => {
   const { account, ids } = await world(); const { edit, id } = await later(ids, account); await openToday();
-  net.muteSse(); await edit('task.remove', { id }); await Bun.sleep(300);
+  net.muteSse(); await edit('task.delete', { id }); await Bun.sleep(300);
   const r = await tap('업무1번', 1500); say(`조용히 끊김, 지워진 업무를 누름: ${show(r)} "${r.text}"`);
   if (r.opened !== null) { await press('할 일'); await Bun.sleep(400); await press('완료'); await Bun.sleep(1500); say(`  상태를 바꿔 저장: "${(await page.read()).text.replace(/\s+/g, ' ').slice(0, 200)}" DB ${await row(id)}`); }
 });
