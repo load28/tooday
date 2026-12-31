@@ -1,4 +1,4 @@
-import subprocess,re
+import subprocess,re,sys
 A='deploy/terraform/alarms.tf'; T='deploy/terraform/tests/alarms.tftest.hcl'; L='apps/bff/src/platform/logging.ts'; P='apps/bff/src/app.ts'; C='apps/bff/src/platform/config.ts'
 def r(f,o,n): return (f,o,n)
 def last(f,o,n): return (f,('last',o),n)
@@ -17,6 +17,7 @@ M=[
 ('필터: &&를 ||로',[pat('&&','||')]),
 ('필터: 200을 글자로',[pat('200','\\"200\\"')]),
 ('필터와 tftest를 함께: 상태 조건을 뺌',both(S,'')),
+('필터와 tftest를 함께: 경로 조건을 뺌',both(' && ($.path = \\"/ready\\")','')),
 ('필터와 tftest를 함께: status를 statusCode로',both('$.status','$.statusCode')),
 ('필터와 tftest를 함께: path를 url로',both('$.path','$.url')),
 ('필터와 tftest를 함께: 200을 글자로',both('200','\\"200\\"')),
@@ -46,7 +47,8 @@ M=[
 ('BFF: production에서 요청 로그를 끔',[r(C,"logRequests: nodeEnv !== 'test'","logRequests: nodeEnv === 'development'")]),
 ]
 def sh(c): return subprocess.run(['timeout','300','bash','-c',c],capture_output=True,text=True,errors='replace')
-for name,edits in M:
+k=int(sys.argv[1])
+for name,edits in M[:1]+M[1:][k::5]:
     saved={}
     for f,o,n in edits:
         s=open(f).read(); saved.setdefault(f,s)
