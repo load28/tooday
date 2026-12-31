@@ -54,6 +54,18 @@ async function countedByRetentionAlarm() {
   return { field, value };
 }
 
+async function countedByReadyAlarm(): Promise<(line: Record<string, unknown>) => boolean> {
+  const alarms = await Bun.file(`${import.meta.dir}/../../../deploy/terraform/alarms.tf`).text();
+  const [, pattern] = /"bff_ready" \{[^}]*pattern\s+= "\{ (.+) \}"/.exec(alarms) ?? [];
+  if (!pattern) throw new Error('alarms.tf에서 bff_ready가 세는 줄의 조건을 찾지 못했다');
+  const conditions = pattern.split(' && ').map((condition) => {
+    const [, field, value] = /^\(\$\.(\w+) = (.+)\)$/.exec(condition) ?? [];
+    if (!field || !value) throw new Error(`alarms.tf의 bff_ready 조건을 읽지 못했다: ${condition}`);
+    return { field, value: JSON.parse(value.replaceAll('\\"', '"')) };
+  });
+  return (line) => conditions.every(({ field, value }) => line[field] === value);
+}
+
 async function tablesWaitedForByJobs(db: Kysely<DatabaseSchema>): Promise<Record<string, string>> {
   const { rows } = await sql<{ job: string; relation: string }>`
     select job, waiting.relation::regclass::text as relation
@@ -313,6 +325,26 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
       expect(bff.logs('readiness_check_recovered')).toEqual([expect.objectContaining({ level: 'info', check: 'database' })]);
     } finally {
       await bff.stop('SIGKILL');
+    }
+  }, 60_000);
+
+  it('Terraform의 준비 경보는 200으로 답한 준비 점검만 센다 (T397)', async () => {
+    await testDatabase();
+    const isCounted = await countedByReadyAlarm();
+    const proxy = startFreezableProxy(pgAppTestUrl);
+    const bff = await startServer({ NODE_ENV: 'development', DATABASE_URL: proxy.url });
+    const countedLines = () => bff.logs('request').filter(isCounted);
+    try {
+      expect(await bff.ready()).toEqual(READY);
+      await waitFor(() => bff.logs('request').length === 1);
+      expect(countedLines()).toHaveLength(1);
+      proxy.freezeExisting();
+      expect(await bff.ready()).toEqual(NOT_READY);
+      await waitFor(() => bff.logs('request').length === 2);
+      expect(countedLines()).toHaveLength(1);
+    } finally {
+      await bff.stop('SIGKILL');
+      proxy.stop();
     }
   }, 60_000);
 

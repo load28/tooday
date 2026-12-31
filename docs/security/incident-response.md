@@ -318,7 +318,7 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 | `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). `causes`가 `TimeoutError`면 BFF가 웹의 요청 상한(`BFF_REQUEST_TIMEOUT_MS`) 안에 답을 끝내지 않은 것이다. BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
 
 **운영에서 BFF가 멈추거나 죽은 것은 이 줄로 알 수 없다**(T394). 웹과 API의 호스트가 달라 웹이 BFF를 부르지 않으므로, BFF가 답하지 않아도 문서는 200이다.
-BFF Pod의 준비 상태(`kubectl get pods -n tooday`)와 [ALB 액세스 로그](../operations/deployment.md#alb-액세스-로그)에서 API 호스트로 온 요청의 응답 코드로 본다.
+모든 Pod가 5분 동안 준비되지 않으면 메일로 알린다(아래 "BFF 준비 경보"). 그보다 작은 장애는 BFF Pod의 준비 상태(`kubectl get pods -n tooday`)와 [ALB 액세스 로그](../operations/deployment.md#alb-액세스-로그)에서 API 호스트로 온 요청의 응답 코드로 본다.
 502·503·504와 함께 460도 본다. BFF가 답 없이 멈추면 웹의 요청 상한(30초)이 ALB의 유휴 시간(60초)보다 먼저 와서 브라우저가 연결을 끊고, ALB는 이것을 [460](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html)으로 남길 수 있다. 그러면 5xx 지표에는 나타나지 않는다.
 문서와 설정 값으로 본 것이고 실제 ALB에서는 재지 않았다.
 
@@ -418,6 +418,25 @@ bun scripts/owner-command.ts audit-events <USER_ID>
 - 여러 사용자에게 동시에 나왔다 → 토큰 저장소를 방금 복구했는지(Redis 주 서버 교체, 백업 복원) 먼저 본다. 아니면 리프레시 저장소나 클라이언트 유출을 의심하고 2.2를 검토한다.
 - 한 IP에서 `auth_login_failed`가 몰린다 → 크리덴셜 스터핑이다. 레이트 리밋이 막는지(`rate_limited`) 확인하고, 필요하면 인프라(WAF)에서 차단한다.
 - `session_cutoff_cache_error`(warn, 분당 1회로 제한)가 5분 넘게 이어진다 → Redis가 느리거나 멈춘 상태다. 인증 요청마다 최대 250ms가 더해지고 `sessions_valid_after` DB 조회가 늘어난다. Redis 상태와 DB 부하를 확인하고, 복구가 늦어지면 Redis를 재시작하거나 교체한다. `session_cutoff_cache_write_gave_up`(error)이 나왔다면 그 사용자의 옛 토큰이 최대 30초 남을 수 있으니, 필요하면 2.1로 세션을 다시 폐기한다.
+
+### BFF 준비 경보 (T397)
+
+메일의 제목에 `tooday-production-bff-not-ready`가 있으면 이 경보다. 5분 내내 BFF의 어느 Pod도 준비 점검(`/ready`)에 200으로 답하지 않았거나, 그 로그가 모이지 않았다는 뜻이다.
+**사용자가 아무것도 저장하거나 불러오지 못하고 있을 수 있으므로 바로 본다.** 메일은 울릴 때 한 통뿐이고, 고칠 때까지 다시 오지 않는다.
+
+```sh
+kubectl get pods -n tooday -l app.kubernetes.io/name=bff -o wide
+```
+
+| 보이는 것 | 뜻 | 할 일 |
+| --- | --- | --- |
+| 모두 `Running`인데 `READY`가 `0/1` | 떠 있지만 준비 점검이 실패한다. 준비 점검은 DB만 본다 | Pod의 로그에서 `readiness_check_failed`의 `code`와 `field_message`를 본다. 되풀이되지 않는 줄이라 장애가 시작된 때로 거슬러 찾는다. RDS의 상태와 이벤트도 본다. 연결 한도의 문구면 위 "DB에 붙지 못할 때"를 따른다 |
+| `CrashLoopBackOff`, `Error` | 켜지다가 끝난다 | `kubectl logs -n tooday <Pod> --previous`에서 `process_fatal_error`의 `field_message`를 본다. 방금 배포한 뒤면 production overlay의 `newTag`를 앞 커밋으로 되돌린다 |
+| `Pending`, `ImagePullBackOff`, Pod가 없음 | 뜰 노드나 이미지가 없다 | `kubectl describe pod -n tooday <Pod>`의 이벤트를 본다. Pod가 없으면 `kubectl describe deployment -n tooday bff`를 본다 |
+| `READY`가 `1/1`인 Pod가 있다 | 이미 나았거나, 로그가 모이지 않는다 | 로그 그룹에 새 줄이 없으면 [배포 문서의 "수집이 멈췄을 때"](../operations/deployment.md#수집이-멈췄을-때)를 따른다. 새 줄이 있는데 풀리지 않으면 `deploy/terraform/alarms.tf`의 지표 필터를 본다 |
+| `kubectl`이 클러스터에 닿지 못한다 | 클러스터나 내 접속의 문제다 | EKS 클러스터와 노드의 상태를 AWS 콘솔에서 본다 |
+
+- 준비 점검이 다시 200으로 답한 1분이 지나면 경보가 풀리고 메일이 온다. 문서로 따진 것이고 실제 AWS에서는 재지 않았다.
 
 ### 감사 기록 정리 경보 (T259)
 
