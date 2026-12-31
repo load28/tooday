@@ -74,5 +74,15 @@ test('성질', async () => {
   console.log(`PROP ${V} 화면 밖 단추에 포커스`, await page.evaluate(`document.activeElement.innerText.split('\\n')[0] + ' top=' + Math.round(document.activeElement.getBoundingClientRect().top)`));
   const { nodes } = await page.send('Accessibility.getFullAXTree');
   console.log(`PROP ${V} 접근성 트리의 단추`, nodes.filter((n: any) => n.role?.value === 'button' && n.name?.value?.includes('업무 제목')).length);
-  const print = await page.send('Page.printToPDF', {}); console.log(`PROP ${V} 인쇄 PDF`, (print.data.length / 1024).toFixed(0) + 'KB');
+  const buttons = nodes.filter((n: any) => n.role?.value === 'button');
+  console.log(`PROP ${V} AX 단추 모두 ${buttons.length}, 무시된 마디 ${nodes.filter((n: any) => n.ignored).length}, 이름 없는 단추 ${buttons.filter((n: any) => !n.name?.value).length}, 보기`, JSON.stringify(buttons.slice(-2).map((n: any) => ({ name: n.name?.value, ignored: n.ignored, kids: n.childIds?.length }))));
+  const { root } = await page.send('DOM.getDocument', { depth: 0 });
+  const { result } = await page.send('Runtime.evaluate', { expression: `${list}[900]` });
+  const part = await page.send('Accessibility.getPartialAXTree', { objectId: (result as any).objectId, fetchRelatives: false });
+  console.log(`PROP ${V} AX 900번째 줄`, JSON.stringify(part.nodes.map((n: any) => ({ role: n.role?.value, name: n.name?.value, ignored: n.ignored, why: n.ignoredReasons?.map((r: any) => r.name) }))));
+  await page.send('Accessibility.enable'); await settle();
+  const again = (await page.send('Accessibility.getFullAXTree')).nodes.filter((n: any) => n.role?.value === 'button' && n.name?.value?.includes('업무 제목')).length;
+  console.log(`PROP ${V} AX 켠 뒤 다시 ${again}`);
+  const q = await page.send('Accessibility.queryAXTree', { backendNodeId: root.backendNodeId, role: 'button' });
+  console.log(`PROP ${V} queryAXTree 단추 ${q.nodes.length} 이름 있는 ${q.nodes.filter((n: any) => n.name?.value?.includes('업무 제목')).length}`);
 }, 90_000);
