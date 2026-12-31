@@ -278,6 +278,10 @@ async function startServer(env: Record<string, string>) {
       const response = await fetch(`http://127.0.0.1:${port}/ready`);
       return { status: response.status, checks: (await response.json()).checks };
     },
+    async health() {
+      const response = await fetch(`http://127.0.0.1:${port}/health`);
+      return response.status;
+    },
     async stop(signal: 'SIGTERM' | 'SIGKILL') {
       child.kill(signal);
       await child.exited;
@@ -340,7 +344,8 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
       expect(countedLines()).toHaveLength(1);
       proxy.freezeExisting();
       expect(await bff.ready()).toEqual(NOT_READY);
-      await waitFor(() => bff.logs('request').length === 2);
+      expect(await bff.health()).toBe(200);
+      await waitFor(() => bff.logs('request').length === 3);
       expect(countedLines()).toHaveLength(1);
     } finally {
       await bff.stop('SIGKILL');
