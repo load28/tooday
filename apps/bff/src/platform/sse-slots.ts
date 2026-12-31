@@ -1,5 +1,5 @@
 import type { RedisClient } from 'bun';
-import { redisScript } from '#bff/platform/redis/script';
+import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
 export interface SseSlot {
@@ -23,7 +23,7 @@ export interface SseSlotAcquisition {
 export interface SseSlotStore {
   /** 슬롯을 잡으면 held가 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
   acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition>;
-  renew(slot: SseSlot): Promise<void>;
+  renew(slot: SseSlot, max: number): Promise<boolean>;
   release(slot: SseSlot): Promise<void>;
 }
 
@@ -38,34 +38,41 @@ local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 `;
 
-const ACQUIRE_SCRIPT = redisScript({
-  keys: ['slotsKey'],
-  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
-  lua: `${NOW_MS}
+const SEAT_LUA = `${NOW_MS}
 redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
-local takenOver = {}
+local isSeated = redis.call('ZSCORE', slotsKey, member)
+local otherLeaseIds = {}
 for _, held in ipairs(redis.call('ZRANGE', slotsKey, 0, -1)) do
-  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then
-    redis.call('ZREM', slotsKey, held)
-    table.insert(takenOver, string.sub(held, #connectionPrefix + 1))
+  if held ~= member and string.sub(held, 1, #connectionPrefix) == connectionPrefix then
+    table.insert(otherLeaseIds, string.sub(held, #connectionPrefix + 1))
   end
 end
-if redis.call('ZCARD', slotsKey) >= tonumber(max) then
-  return {0, takenOver}
+local function sit()
+  if not isSeated and redis.call('ZCARD', slotsKey) >= tonumber(max) then return 0 end
+  redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
+  redis.call('PEXPIRE', slotsKey, ttlMs)
+  return 1
 end
-redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
-redis.call('PEXPIRE', slotsKey, ttlMs)
-return {1, takenOver}
+`;
+
+const SEAT_VALUES = {
+  keys: ['slotsKey'],
+  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
+} as const;
+
+const ACQUIRE_SCRIPT = redisScript({
+  ...SEAT_VALUES,
+  lua: `${SEAT_LUA}
+for _, leaseId in ipairs(otherLeaseIds) do redis.call('ZREM', slotsKey, connectionPrefix .. leaseId) end
+return {sit(), otherLeaseIds}
 `,
 });
 
 const RENEW_SCRIPT = redisScript({
-  keys: ['slotsKey'],
-  args: ['member', 'ttlMs'],
-  lua: `${NOW_MS}
-redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), member)
-redis.call('PEXPIRE', slotsKey, ttlMs)
-return 1
+  ...SEAT_VALUES,
+  lua: `${SEAT_LUA}
+if #otherLeaseIds > 0 then return 0 end
+return sit()
 `,
 });
 
@@ -86,33 +93,28 @@ export class RedisSseSlotStore implements SseSlotStore {
   }
 
   async acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition> {
-    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
-      slotsKey: slotsKeyOf(slot),
-      member: memberOf(slot),
-      connectionPrefix: connectionPrefixOf(slot),
-      max,
-      ttlMs: this.ttlMs,
-    })) as [number, string[]];
+    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run(this.send, this.seatValues(slot, max))) as [number, string[]];
     return { held: held === 1, takenOverLeaseIds };
   }
 
-  async renew(slot: SseSlot): Promise<void> {
-    await RENEW_SCRIPT.run((command, args) => this.send(command, args), {
-      slotsKey: slotsKeyOf(slot),
-      member: memberOf(slot),
-      ttlMs: this.ttlMs,
-    });
+  async renew(slot: SseSlot, max: number): Promise<boolean> {
+    return (await RENEW_SCRIPT.run(this.send, this.seatValues(slot, max))) === 1;
   }
 
   async release(slot: SseSlot): Promise<void> {
     await this.send('ZREM', [slotsKeyOf(slot), memberOf(slot)]);
   }
 
-  private send(command: string, args: string[]): Promise<unknown> {
-    return withTimeout(
-      this.redis.send(command, args),
-      this.timeoutMs,
-      () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`),
-    );
+  private seatValues(slot: SseSlot, max: number) {
+    return {
+      slotsKey: slotsKeyOf(slot),
+      member: memberOf(slot),
+      connectionPrefix: connectionPrefixOf(slot),
+      max,
+      ttlMs: this.ttlMs,
+    };
   }
+
+  private readonly send: RedisSend = (command, args) =>
+    withTimeout(this.redis.send(command, args), this.timeoutMs, () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`));
 }

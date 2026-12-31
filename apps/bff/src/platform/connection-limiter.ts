@@ -8,6 +8,7 @@
  */
 export interface ConnectionLease {
   release: () => void;
+  close: () => void;
   /** 강제 종료 시 호출할 함수(예: stream.abort). closeAllForUser가 쓴다. */
   onClose: (abort: () => void) => void;
 }
@@ -60,6 +61,9 @@ export class ConnectionLimiter implements SseConnectionRegistry {
 
     return {
       release,
+      close: () => {
+        closeEach([state]);
+      },
       onClose: (abort) => {
         // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했거나 closeAll이 끝났으면, 등록이 늦어도 즉시 중단한다
         if (released || this.allClosed) {
