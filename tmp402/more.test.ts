@@ -50,16 +50,17 @@ async function signup() {
 const sessions = async (userId: string) => (await sql`select sessions_valid_after::text as v from users where id = ${userId}`)[0]?.v;
 
 const sweep = async (name: string) => {
-  const r = await page.evaluate(`(() => { const all = [...document.querySelectorAll('button, a[href], [role=button], [role=radio], [role=tab], [role=menuitem], summary, select, input[type=submit], input[type=button], input[type=checkbox]')]; const left = []; for (const e of all) { const k = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }); e.dispatchEvent(k); if (!k.defaultPrevented) left.push(e.tagName + ':' + (e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 20) + (e.disabled ? '(꺼짐)' : '')); } return { all: all.length, left }; })()`) as any;
+  const r = await page.evaluate(`(() => { const all = [...document.querySelectorAll('button, a[href], [role=button], [role=radio], [role=tab], [role=menuitem], summary, select, input[type=submit], input[type=button], input[type=checkbox]')]; const left = []; for (const e of all) { const k = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }); e.dispatchEvent(k); if (!k.defaultPrevented) left.push(e.tagName + ':' + (e.innerText || e.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 20) + (e.disabled ? '(꺼짐)' : '')); } return { all: all.length, left }; })()`) as any;
   console.log(`HOLD ${V} 훑기 ${name}: 단추·링크 ${r.all}개, 막지 않는 것 ${r.left.length}개 ${r.left.slice(0, 6).join(' | ')}`);
 };
-const ready = (sel: string) => waitFor(() => page.evaluate(`(() => { const e = ${sel}; if (!e || !Object.keys(e).some((k) => k.startsWith('__reactProps'))) throw new Error('not ready'); })()`));
+const ready = (sel: string, ms = 6000) => waitFor(() => page.evaluate(`(() => { const e = ${sel}; if (!e || !Object.keys(e).some((k) => k.startsWith('__reactProps'))) throw new Error('not ready'); })()`), ms);
 const click = async (find: string) => { await ready(find); await page.evaluate(`${find}.click()`); await Bun.sleep(700); };
 const any = `document.querySelector('button')`;
 const setup = async () => {
   const id = await signup(); const p = crypto.randomUUID(), t = crypto.randomUUID();
-  await post('project.create', { id: p, name: '일감', color: 'blue' });
-  await post('task.create', { id: t, title: '업무 하나', projectId: p, date: new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10), startAt: '09:00', durationMin: 30 });
+  await post('task.createProject', { id: p, name: '일감', color: 'blue' });
+  const made = await post('task.create', { id: t, title: '업무 하나', projectId: p, date: new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10), startAt: '09:00', durationMin: 30 }) as any;
+  if (made.error) throw new Error(JSON.stringify(made.error).slice(0, 300));
   return { id, p, t };
 };
 test('훑기', async () => {
@@ -73,8 +74,8 @@ test('훑기', async () => {
   const sheets: [string, string][] = [['/tasks/new', '프로젝트 없음'], ['/tasks/new', '09:'], [`/tasks/${t}`, '할 일'], [`/tasks/${t}`, '삭제'], ['/settings', '모든 기기에서 로그아웃'], ['/settings', '계정 삭제'], ['/settings', '비밀번호 변경'], ['/settings', '언어']];
   for (const [path, label] of sheets) {
     await page.open(`${web}${path}`); await ready(any); await Bun.sleep(500);
-    const has = await page.evaluate(`!!${button(label)}`); if (!has) { console.log(`HOLD ${V} 없음 ${label}`); continue; }
-    await click(button(label)); await sweep(`시트 ${label}`);
+    const find = `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('${label}') || (b.getAttribute('aria-label') ?? '').includes('${label}'))`; const has = await page.evaluate(`!!${find}`); if (!has) { console.log(`HOLD ${V} 없음 ${label}`); continue; }
+    await click(find); await sweep(`시트 ${label}`);
   }
   await page.open(`${web}/projects`); await click(`[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? '').includes('프로젝트'))`); await sweep('시트 새 프로젝트');
 }, 240_000);
@@ -107,25 +108,25 @@ test('효과', async () => {
 test('마우스·터치·짧은 키', async () => {
   for (const how of ['mouse', 'touch', 'Enter', 'Enter누르고', 'Space', 'Space누르고', 'Tab누르고']) {
     await signup(); await page.open(`${web}/settings`); const b = button('모든 기기에서 로그아웃'); await focus(b);
-    await page.evaluate(`window.clicks = 0; addEventListener('click', () => window.clicks++, true); ${b}.scrollIntoView({ block: 'center' })`); await Bun.sleep(300);
+    await page.evaluate(`window.clicks = 0; window.kinds = []; for (const n of ['pointerdown', 'pointerup', 'pointercancel']) addEventListener(n, (e) => window.kinds.push(n + ':' + e.pointerType + ':' + e.isPrimary), true); addEventListener('click', () => window.clicks++, true); ${b}.scrollIntoView({ block: 'center' })`); await Bun.sleep(300);
     const { x, y } = await page.evaluate(`(() => { const r = ${b}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`) as any;
     let mid = '';
     if (how === 'mouse') { await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await Bun.sleep(400); mid = await page.evaluate(styleOf) as string; await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
-    else if (how === 'touch') { await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await Bun.sleep(150); mid = await page.evaluate(styleOf) as string; await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+    else if (how === 'touch') { await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await Bun.sleep(400); mid = await page.evaluate(styleOf) as string; await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
     else { const [k, vk] = how.startsWith('Space') ? [' ', 32] : how.startsWith('Tab') ? ['Tab', 9] : ['Enter', 13]; const extra = k === 'Enter' ? { text: '\r' } : {};
       await K('keyDown', k as string, vk as number, extra); await Bun.sleep(100); mid = await page.evaluate(styleOf) as string;
       if (how.includes('누르고')) for (let i = 0; i < 6; i++) { await K('keyDown', k as string, vk as number, { ...extra, autoRepeat: true }); await Bun.sleep(30); }
       await K('keyUp', k as string, vk as number); }
     await Bun.sleep(1200);
-    console.log(`HOLD ${V} ${how}: clicks=${await page.evaluate('window.clicks')} 누르는 중 ${mid} / 뗀 뒤 ${await state()} ${await page.evaluate(styleOf)}`);
+    console.log(`HOLD ${V} ${how}: clicks=${await page.evaluate('window.clicks')} ${await page.evaluate('window.kinds.join()')} 누르는 중 ${mid} / 뗀 뒤 ${await state()} ${await page.evaluate(styleOf)}`);
   }
 }, 120_000);
 test('화살표', async () => {
   await signup(); await page.open(`${web}/today`); await Bun.sleep(800);
   const out: string[] = [];
   await focus(`document.querySelector('[data-scope=toggle-group][data-part=item]')`); out.push((await state()));
-  await K('keyDown', 'ArrowRight', 39); for (let i = 0; i < 3; i++) await K('keyDown', 'ArrowRight', 39, { autoRepeat: true }); await K('keyUp', 'ArrowRight', 39); out.push(await state());
-  await K('keyDown', 'ArrowLeft', 37); await K('keyDown', 'ArrowLeft', 37, { autoRepeat: true }); await K('keyUp', 'ArrowLeft', 37); out.push(await state());
+  await K('keyDown', 'ArrowRight', 39); await Bun.sleep(150); for (let i = 0; i < 3; i++) { await K('keyDown', 'ArrowRight', 39, { autoRepeat: true }); await Bun.sleep(60); } await K('keyUp', 'ArrowRight', 39); await Bun.sleep(150); out.push(await state());
+  await K('keyDown', 'ArrowLeft', 37); await Bun.sleep(150); await K('keyDown', 'ArrowLeft', 37, { autoRepeat: true }); await K('keyUp', 'ArrowLeft', 37); await Bun.sleep(150); out.push(await state());
   await key('keyDown'); await key('keyDown', { autoRepeat: true }); await key('keyDown', { autoRepeat: true }); await key('keyUp'); await Bun.sleep(600);
   out.push('고른 날=' + await page.evaluate(`document.querySelector('[data-scope=toggle-group][data-state=on]')?.innerText.replace(/\\n/g, ' ')`));
   console.log(`HOLD ${V} 주 띠 화살표와 길게 누른 Enter: ${out.join(' / ')}`);
