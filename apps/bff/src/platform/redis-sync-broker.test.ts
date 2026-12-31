@@ -82,6 +82,38 @@ describe('RedisSyncBroker (테스트 더블)', () => {
     expect(JSON.parse(published[0]?.message ?? '')).toEqual({ v: 1, type: 'change', userId: 'u1', origin: 'instance-a' });
   });
 
+  it('change·revoked·seat-taken 모두 로컬에 먼저 전달한 뒤 Redis로 발행한다 (T400)', async () => {
+    const order: string[] = [];
+    const broker = new RedisSyncBroker({
+      publisher: {
+        publish: async (_channel: string, message: string) => {
+          order.push(message);
+          return 1;
+        },
+      },
+      subscriber: new FakeSubscriber(),
+      logger: silent,
+      instanceId: 'instance-a',
+    });
+    cleanups.push(() => broker.close());
+    broker.subscribe('u1', () => order.push('change'));
+    broker.onSessionsRevoked((userId) => order.push(`revoked ${userId}`));
+    broker.onSeatTaken(({ userId, leaseId }) => order.push(`seat-taken ${userId} ${leaseId}`));
+
+    broker.notify('u1');
+    broker.publishSessionsRevoked('u1');
+    broker.publishSeatTaken({ userId: 'u1', leaseId: 'l1' });
+
+    expect(order).toEqual([
+      'change',
+      '{"v":1,"origin":"instance-a","type":"change","userId":"u1"}',
+      'revoked u1',
+      '{"v":1,"origin":"instance-a","type":"revoked","userId":"u1"}',
+      'seat-taken u1 l1',
+      '{"v":1,"origin":"instance-a","type":"seat-taken","userId":"u1","leaseId":"l1"}',
+    ]);
+  });
+
   it('자기 인스턴스가 보낸 메시지는 다시 전달하지 않고, 다른 인스턴스 메시지만 해제할 때까지 전달한다', async () => {
     const { broker, subscriber } = fakeBroker();
     await broker.start();
