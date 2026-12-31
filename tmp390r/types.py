@@ -21,14 +21,15 @@ for f in ['daily','byTimeBucket','byWeekday','byProject','insights']:
     M.append((f+' optional',opt(f,'v.optional')))
 M.append(('byWeekday nullable',opt('byWeekday','v.nullable')))
 M.append(('overdue.tasks optional',lambda s:s.replace('tasks: v.array(taskSchema)','tasks: v.optional(v.array(taskSchema))')))
-for side in ['branch','main']:
+import sys
+for side in [sys.argv[1]]:
     if side=='main': sh(f'git fetch -q --depth 1 origin {MAIN} && git checkout -q {MAIN} -- apps packages')
     src=open(S).read()
     for name,f in M:
         t=f(src)
         if t==src and name!='그대로': print(f'TYPES|{side}|{name}|바꿀 것이 없음',flush=True); continue
         open(S,'w').write(t)
-        r=sh('bun run typecheck'); o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
+        r=sh('cd apps/web && ../../node_modules/.bin/tsc --noEmit'); o=re.sub(r'\x1b\[[0-9;]*m','',r.stdout+r.stderr)
         errs=sorted({m.group(1)+':'+m.group(2)+' '+m.group(3) for m in re.finditer(r'(src/\S+?)\((\d+),\d+\): error (TS\d+)',o)})
         print(f'TYPES|{side}|{name}|exit {r.returncode}|{len(errs)}|'+' ; '.join(errs[:12]),flush=True)
     open(S,'w').write(src)

@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  types:
+  webbranch:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -17,8 +17,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: python3 tmp390r/types.py
-  same:
+      - run: python3 tmp390r/types.py branch
+  webmain:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -27,4 +27,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp390r/same.sh
+      - run: python3 tmp390r/types.py main
