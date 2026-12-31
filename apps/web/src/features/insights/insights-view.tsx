@@ -103,8 +103,8 @@ function InsightsBody({
   const goToOverdue = useCallback(() => {
     const section = overdueRef.current;
     if (!section) return;
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    section.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
     section.focus({ preventScroll: true });
   }, []);
 

@@ -1,16 +1,15 @@
-import type { Insight, TimeBucket } from '@tooday/shared';
+import type { Insight, TimeBucket, Weekday } from '@tooday/shared';
 import type { Messages } from '@/shared/i18n';
 
-/** 0..1 비율 → 정수 퍼센트(반올림, 0..100으로 클램프) */
+/** 0..1 비율 → 정수 퍼센트(반올림) */
 export function toPercent(ratio: number): number {
-  return Math.min(100, Math.max(0, Math.round(ratio * 100)));
+  return Math.round(ratio * 100);
 }
 
 const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
-type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
 
-export function weekdayKey(weekday: number): WeekdayKey {
-  return WEEKDAY_KEYS[((Math.trunc(weekday) % 7) + 7) % 7] ?? 'mon';
+export function weekdayLabel(t: Messages, weekday: Weekday, length: 'short' | 'long'): string {
+  return t.insights.weekday[length][WEEKDAY_KEYS[weekday]];
 }
 
 export function timeBucketLabel(t: Messages, bucket: TimeBucket): string {
@@ -56,7 +55,7 @@ export function describeInsight(t: Messages, { kind, params }: Insight): Insight
     case 'weakWeekday':
       return {
         title: k.weakWeekday.title({
-          weekday: t.insights.weekday.long[weekdayKey(params.weekday)],
+          weekday: weekdayLabel(t, params.weekday, 'long'),
           rate: toPercent(params.rate),
         }),
         action: k.weakWeekday.action,
