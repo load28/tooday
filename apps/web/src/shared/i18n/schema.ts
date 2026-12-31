@@ -165,6 +165,7 @@ export interface MessageSchema {
   settings: {
     open: Msg;
     title: Msg;
+    cancel: Msg;
     account: {
       label: Msg;
     };
@@ -173,7 +174,6 @@ export interface MessageSchema {
       confirmTitle: Msg;
       confirmDescription: Msg;
       confirm: Msg;
-      cancel: Msg;
       error: Msg;
     };
     // 계정 보호 (T051 D)
@@ -181,7 +181,6 @@ export interface MessageSchema {
       label: Msg;
       currentPassword: Msg;
       newPassword: Msg;
-      cancel: Msg;
       error: {
         invalidPassword: Msg;
         rateLimited: Msg;
