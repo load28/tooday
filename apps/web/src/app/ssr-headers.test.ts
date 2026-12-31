@@ -46,6 +46,7 @@ describe('문서를 그릴 때 사용자를 BFF에 묻는 것은 브라우저가
   async function resolveUserAt({ host, api }: { host: string | undefined; api: string }) {
     browserRequest.headers = new Headers(host === undefined ? {} : { host });
     vi.stubEnv('BFF_PUBLIC_URL', api);
+    vi.stubEnv('BFF_INTERNAL_URL', 'http://bff:3002');
     const user = { id: 'u1', email: 'a@b.co', name: '하나' };
     const ask = vi.fn(async () => Response.json({ result: { data: { user } } }));
     vi.stubGlobal('fetch', ask);
