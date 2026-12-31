@@ -1,9 +1,9 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-let log = [], round = 0, seen = -1, value = '';
+let log = [], round = 0, seen = -1, value = '', focus = '';
 const page = `<!doctype html><meta charset=utf-8><title>IMETEST</title><form><input id=i autofocus style="width:95vw;height:85vh;font-size:40px"><button>go</button></form><script>
 const i = document.getElementById('i'); let r = -1; const t0 = performance.now();
 let chain = Promise.resolve();
@@ -11,12 +11,12 @@ const say = (s) => { const body = Math.round(performance.now() - t0) + ' ' + s; 
 for (const n of ['keydown', 'keyup']) addEventListener(n, (e) => say(n + ' ' + e.key + '/' + e.keyCode + (e.isComposing ? ' composing' : '') + (e.repeat ? ' REPEAT' : '')), true);
 for (const n of ['compositionstart', 'compositionend']) addEventListener(n, (e) => say(n + ' ' + e.data), true);
 addEventListener('submit', (e) => { e.preventDefault(); say('SUBMIT ' + i.value); }, true);
-setInterval(async () => { const n = Number(await (await fetch('/round', { method: 'POST', body: i.value })).text()); if (n !== r) { r = n; i.blur(); i.value = ''; i.focus(); fetch('/seen', { method: 'POST', body: String(n) }); } }, 100);
+setInterval(async () => { const n = Number(await (await fetch('/round', { method: 'POST', body: i.value, headers: { 'x-focus': document.hasFocus() + ',' + document.activeElement?.tagName + ',' + innerWidth + 'x' + innerHeight + ',' + navigator.userAgent.split(' ').slice(-2).join(' ') } })).text()); if (n !== r) { r = n; i.blur(); i.value = ''; i.focus(); fetch('/seen', { method: 'POST', body: String(n) }); } }, 100);
 </script>`;
 const server = createServer((req, res) => {
   let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
     if (req.url === '/log') log.push(body);
-    if (req.url === '/round') { value = body; res.end(String(round)); return; }
+    if (req.url === '/round') { value = body; focus = req.headers['x-focus']; res.end(String(round)); return; }
     if (req.url === '/seen') seen = Number(body);
     if (req.url === '/') { res.setHeader('content-type', 'text/html'); res.end(page); return; }
     res.end('');
@@ -41,14 +41,17 @@ for (const [name, [exe, args]] of Object.entries(browsers).filter(([n]) => n ===
   try {
     console.log(`==== ${name}`);
     seen = -1;
-    const child = spawn(exe, args(mkdtempSync(join(tmpdir(), 'b-'))), { stdio: 'ignore' });
+    const dir = mkdtempSync(join(tmpdir(), 'b-'));
+    if (name === 'firefox') writeFileSync(join(dir, 'user.js'), ['browser.aboutwelcome.enabled', 'datareporting.policy.dataSubmissionEnabled', 'browser.shell.checkDefaultBrowser', 'termsofuse.enabled', 'browser.termsofuse.enabled', 'browser.preonboarding.enabled', 'trailhead.firstrun.didSeeAboutWelcome'].map((k) => `user_pref(${JSON.stringify(k)}, ${k.startsWith('trail')});`).join('\n') + '\nuser_pref("termsofuse.bypassNotification", true);\nuser_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n');
+    if (mac) keys('korean');
+    const child = spawn(exe, args(dir), { stdio: 'ignore' });
     child.on('error', (e) => console.log('spawn ' + e.message));
     await sleep(8000);
-    if (mac) { execFileSync('osascript', ['-e', `tell application "${name === 'mac_safari' ? 'Safari' : 'Google Chrome'}" to activate`]); await sleep(1000); keys('korean'); } else keys('front:IMETEST', 'info');
+    if (mac) { execFileSync('osascript', ['-e', `tell application "${name === 'mac_safari' ? 'Safari' : 'Google Chrome'}" to activate`]); await sleep(500); execFileSync('open', ['-a', 'Finder']); await sleep(700); execFileSync('open', ['-a', 'Google Chrome']); await sleep(700); keys('korean'); } else keys('front:IMETEST', 'info');
     await fresh();
     keys(G, K, S, 'wait:300');
     await sleep(500);
-    console.log(`   typed value: ${value} seen=${seen} round=${round} log=${log.length}`);
+    console.log(`   typed value: ${value} focus=${focus} seen=${seen} round=${round} log=${log.length}`);
     if (!mac && !/[가-힣ㄱ-ㅎ]/.test(value)) { keys(HANGUL); await fresh(); keys(G, K, S, 'wait:300'); await sleep(500); console.log(`   after hangul key: ${value}`); }
     const runs = {
       '한글을 치고 Enter 한 번(60ms)': [G, K, S, 'down:0D', 'wait:60', 'up:0D'],
