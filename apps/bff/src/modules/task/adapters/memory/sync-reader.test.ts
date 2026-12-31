@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test';
+import type { TaskScope } from '@tooday/shared';
 import {
   InMemoryProjectStore,
   InMemoryTaskDatabase,
@@ -27,12 +28,15 @@ async function setup() {
 
 type Read = (stores: Awaited<ReturnType<typeof setup>>) => Promise<unknown>;
 
+const SNAPSHOT_READS: Record<TaskScope['kind'], Read> = {
+  range: ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'range', ...WEEK } }),
+  project: ({ reader, projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } }),
+  task: ({ reader, taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } }),
+  projects: ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } }),
+};
+
 const READS: [string, Read][] = [
-  ['snapshot(range)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'range', ...WEEK } })],
-  ['snapshot(project)', ({ reader, projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } })],
-  ['snapshot(task)', ({ reader, taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } })],
-  ['snapshot(projects)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } })],
-  ['range', ({ reader }) => reader.range({ userId: USER, ...WEEK })],
+  ...Object.entries(SNAPSHOT_READS).map(([kind, read]): [string, Read] => [`snapshot(${kind})`, read]),
   ['changes', ({ reader }) => reader.changes({ userId: USER, cursor: 1 })],
   ['changes(limit)', ({ reader }) => reader.changes({ userId: USER, cursor: 1, limit: 1 })],
 ];

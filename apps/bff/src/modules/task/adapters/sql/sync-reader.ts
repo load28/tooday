@@ -1,8 +1,9 @@
-import type { Task, TaskScope } from '@tooday/shared';
+import type { TaskScope } from '@tooday/shared';
 import type { Kysely, Transaction } from 'kysely';
 import { SqlProjectReader } from '#bff/modules/task/adapters/sql/projects';
 import { SqlTaskReader } from '#bff/modules/task/adapters/sql/tasks';
-import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
+import { tasksInScope } from '#bff/modules/task/adapters/tasks-in-scope';
+import type { ListChangesInput, TaskSyncReader } from '#bff/modules/task/ports';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { currentSyncSeq, isSyncCursorExpired, syncPageEnd, syncSeqs } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
@@ -35,25 +36,9 @@ export class SqlTaskSyncReader implements TaskSyncReader {
 
   snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
     return this.inOneSnapshot(async (trx) => {
-      const store = new SqlTaskReader(trx);
-      let tasks: Task[] = [];
-      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
-      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
-      if (scope.kind === 'task') {
-        const task = await store.findById({ userId, id: scope.id });
-        if (task) tasks = [task];
-      }
+      const tasks = await tasksInScope(new SqlTaskReader(trx), { userId, scope });
       const projects = await new SqlProjectReader(trx).listByUser(userId);
       const cursor = await currentSyncSeq(trx, userId);
-      return { tasks, projects, cursor };
-    });
-  }
-
-  range(input: ListTasksRangeInput) {
-    return this.inOneSnapshot(async (trx) => {
-      const tasks = await new SqlTaskReader(trx).listRange(input);
-      const projects = await new SqlProjectReader(trx).listByUser(input.userId);
-      const cursor = await currentSyncSeq(trx, input.userId);
       return { tasks, projects, cursor };
     });
   }

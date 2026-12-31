@@ -7,7 +7,10 @@ describe.each(IMPLEMENTATIONS)('동기화 읽기 — $name', ({ setup }) => {
     const { tasks, projects, taskSync } = await setup();
     await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
     const task = await tasks.create(TASK_INPUT);
-    const snapshot = await taskSync.range({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' });
+    const snapshot = await taskSync.snapshot({
+      userId: USER_A,
+      scope: { kind: 'range', from: '2026-07-01', to: '2026-07-31' },
+    });
     expect(snapshot.tasks).toEqual([task]);
     expect(snapshot.cursor).toBe(2);
     await tasks.update({ userId: USER_A, id: task.id, patch: { title: '수정' } });
