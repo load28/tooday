@@ -8,9 +8,33 @@ defaults:
   run:
     shell: bash
 jobs:
-  winime:
+  edge:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tmprev/run.ps1
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tmprev/run.ps1 edge
+  firefox:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tmprev/run.ps1 firefox
+  chrome_legacy:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tmprev/run.ps1 chrome legacy
+  mac_chrome:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash tmprev/mac.sh chrome
+  mac_safari:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash tmprev/mac.sh safari

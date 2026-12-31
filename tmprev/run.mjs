@@ -23,29 +23,33 @@ const server = createServer((req, res) => {
   });
 }).listen(4567);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const keys = (...a) => { const o = execFileSync(join('tmprev', 'keys.exe'), a, { encoding: 'utf8' }).trim(); if (o) console.log('   ' + o); };
+const keys = (...a) => { const o = execFileSync(join('tmprev', mac ? 'keys' : 'keys.exe'), a.map(tr).map((k, n, l) => (mac && k === 'down:36' && l.slice(0, n).includes('down:36') ? 'again:36' : k)), { encoding: 'utf8' }).trim(); if (o) console.log('   ' + o); };
 const fresh = async () => { round += 1; for (let n = 0; seen !== round && n < 100; n += 1) await sleep(100); await sleep(200); log = []; };
 const G = 'tap:47', K = 'tap:4B', S = 'tap:53', ENTER = '0D', HANGUL = 'tap:15';
 const K_ = 'tap:52', G2 = 'tap:4B';
-const held = ['down:0D', 'wait:500', ...Array.from({ length: 20 }, () => ['down:0D', 'wait:30']).flat(), 'up:0D'];
+const held = ['down:0D', 'wait:500', ...Array.from({ length: 5 }, () => ['down:0D', 'wait:30']).flat(), 'up:0D'];
+const mac = process.platform === 'darwin';
+const tr = (k) => { if (!mac) return k; const m = { 'tap:47': 'tap:5', 'tap:4B': 'tap:40', 'tap:53': 'tap:1', 'tap:52': 'tap:15', 'tap:20': 'tap:49', 'up:0D': 'up:36', 'down:0D': 'down:36' }; return m[k] ?? k; };
 const browsers = {
+  mac_chrome: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', (d) => [`--user-data-dir=${d}`, '--no-first-run', '--no-default-browser-check', '--new-window', 'http://localhost:4567/']],
+  mac_safari: ['/usr/bin/open', () => ['-a', 'Safari', 'http://localhost:4567/']],
   chrome: ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', (d) => [`--user-data-dir=${d}`, '--no-first-run', '--no-default-browser-check', '--new-window', 'http://localhost:4567/']],
   edge: ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', (d) => [`--user-data-dir=${d}`, '--no-first-run', '--no-default-browser-check', '--new-window', 'http://localhost:4567/']],
   firefox: ['C:\\Program Files\\Mozilla Firefox\\firefox.exe', (d) => ['-profile', d, '-no-remote', '-new-window', 'http://localhost:4567/']],
 };
-for (const [name, [exe, args]] of Object.entries(browsers)) {
+for (const [name, [exe, args]] of Object.entries(browsers).filter(([n]) => n === process.argv[2])) {
   try {
     console.log(`==== ${name}`);
     seen = -1;
     const child = spawn(exe, args(mkdtempSync(join(tmpdir(), 'b-'))), { stdio: 'ignore' });
     child.on('error', (e) => console.log('spawn ' + e.message));
     await sleep(8000);
-    keys('front:IMETEST', 'info');
+    if (mac) { execFileSync('osascript', ['-e', `tell application "${name === 'mac_safari' ? 'Safari' : 'Google Chrome'}" to activate`]); await sleep(1000); keys('korean'); } else keys('front:IMETEST', 'info');
     await fresh();
     keys(G, K, S, 'wait:300');
     await sleep(500);
     console.log(`   typed value: ${value} seen=${seen} round=${round} log=${log.length}`);
-    if (!/[가-힣ㄱ-ㅎ]/.test(value)) { keys(HANGUL); await fresh(); keys(G, K, S, 'wait:300'); await sleep(500); console.log(`   after hangul key: ${value}`); }
+    if (!mac && !/[가-힣ㄱ-ㅎ]/.test(value)) { keys(HANGUL); await fresh(); keys(G, K, S, 'wait:300'); await sleep(500); console.log(`   after hangul key: ${value}`); }
     const runs = {
       '한글을 치고 Enter 한 번(60ms)': [G, K, S, 'down:0D', 'wait:60', 'up:0D'],
       '한글을 치고 Enter 한 번(150ms)': [G, K, S, 'down:0D', 'wait:150', 'up:0D'],
