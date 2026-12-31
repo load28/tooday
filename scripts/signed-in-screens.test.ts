@@ -438,7 +438,13 @@ describe.each([
       expect(await callApi('task.createProject', { id: projectId, name: '긴 목록', color: 'blue' })).toBe(200);
       const longerThanTheScreen = '긴 제목 '.repeat(30).trim();
       const create = (_: unknown, index: number) =>
-        callApi('task.create', { title: `업무 ${index} ${longerThanTheScreen}`, projectId, date: '2026-01-01', startAt: '09:00', durationMin: 30 });
+        callApi('task.create', {
+          title: `업무 ${index} ${longerThanTheScreen}`,
+          projectId,
+          date: '2026-01-01',
+          startAt: '09:00',
+          durationMin: 30,
+        });
       await Promise.all(Array.from({ length: 200 }, create));
       await openAndRead(`/projects/${projectId}`, '업무');
       const readRows = () =>
