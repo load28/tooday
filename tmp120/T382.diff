@@ -46,7 +46,7 @@ index 477e182..68e496e 100644
 +    expect(sseConnections.count(user.id)).toBe(2);
 +    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
 +
-+    const someoneElse = await nativeSignup(app);
++    const someoneElse = await nativeSignup(app, { email: 'someone-else@tooday.app' });
 +    const sameIdOfAnother = await sse(app, someoneElse.accessToken, tab);
 +    expect(sseConnections.count(user.id)).toBe(2);
 +    for (const { body } of [other, after, sameIdOfAnother]) await body?.cancel();

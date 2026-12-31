@@ -228,7 +228,7 @@ diff --git a/scripts/signed-in-screens.test.ts b/scripts/signed-in-screens.test.
 index 6b5f85b..0a688f2 100644
 --- a/scripts/signed-in-screens.test.ts
 +++ b/scripts/signed-in-screens.test.ts
-@@ -344,6 +344,16 @@ describe.each([
+@@ -344,6 +344,17 @@ describe.each([
        await openAndRead('/settings', other.email);
      }, 60_000);
  
@@ -236,7 +236,8 @@ index 6b5f85b..0a688f2 100644
 +      expect(await callApi('auth.login', account)).toBe(200);
 +      await openAndRead('/settings', account.email);
 +      await page.evaluate("window.clicks = 0; addEventListener('click', () => { window.clicks += 1; }, true);");
-+      const sheetTakesFocus = () => waitFor(async () => expect(await page.evaluate('document.activeElement.innerText')).toBe('모두 로그아웃'));
++      const sheetTakesFocus = () =>
++        waitFor(async () => expect(await page.evaluate('document.activeElement.innerText')).toBe('모두 로그아웃'));
 +      await page.holdEnter('모든 기기에서 로그아웃', { repeats: 5, whenPressed: sheetTakesFocus });
 +      expect(await page.evaluate('window.clicks')).toBe(1);
 +      expect(await page.read()).toMatchObject({ path: '/settings', errors: [] });
