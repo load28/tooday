@@ -77,7 +77,11 @@ async function openDetail({ slow = false, strict = false } = {}) {
   );
   const { rerender } = render(detailOf(task.id), strict ? { wrapper: StrictMode } : {});
   const scheduleRow = await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) });
+  let asked = 0;
+  const real = cache.commands.renameTask; cache.commands.renameTask = (input) => { asked += 1; return real(input); };
   return {
+    cache,
+    asked: () => asked,
     asks: () => asks,
     patches,
     saved,
@@ -142,9 +146,10 @@ const leave = () =>
 
 const say = (...x: unknown[]) => console.log('M|', ...x.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))));
 describe('probe', () => {
-  it('act 안에서 나간 직후', async () => { const o = await openDetail({ slow: true }); edit(OURS); act(() => field().blur()); cleanup(); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say('나간 직후(act) 떼어짐', o.patches); });
-  it('같은 묶음', async () => { const o = await openDetail({ slow: true }); edit(OURS); act(() => { field().blur(); cleanup(); }); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say('나가기와 떼기를 한 묶음에', o.patches); });
-  it('마이크로태스크', async () => { const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }; for (const n of [0, 1, 2, 3, 5, 8, 12, 20, 40, -1]) { const o = await openDetail({ slow: true }); edit(OURS); g.IS_REACT_ACT_ENVIRONMENT = false; field().blur(); if (n < 0) await nextTask(); for (let i = 0; i < n; i += 1) await Promise.resolve(); g.IS_REACT_ACT_ENVIRONMENT = true; cleanup(); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say(`act 없이 나가고 마이크로태스크 ${n} 뒤 떼어짐`, o.patches); cleanup(); } });
+  it('같은 제목 두 번', async () => { const o = await openDetail({ slow: true }); const done = Promise.all([o.cache.commands.renameTask({ taskId: task.id, title: OURS }), o.cache.commands.renameTask({ taskId: task.id, title: OURS })]); for (let i = 0; i < 3; i += 1) await o.answer(); await done; say('같은 제목으로 명령을 잇따라 두 번', o.patches, '명령', o.asked()); });
+  it('act 안에서 나간 직후', async () => { const o = await openDetail({ slow: true }); edit(OURS); act(() => field().blur()); cleanup(); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say('나간 직후(act) 떼어짐', o.patches, '명령', o.asked()); });
+  it('같은 묶음', async () => { const o = await openDetail({ slow: true }); edit(OURS); act(() => { field().blur(); cleanup(); }); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say('나가기와 떼기를 한 묶음에', o.patches, '명령', o.asked()); });
+  it('마이크로태스크', async () => { const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }; for (const n of [0, 1, 2, 3, 5, 8, 12, 20, 40, -1]) { const o = await openDetail({ slow: true }); edit(OURS); g.IS_REACT_ACT_ENVIRONMENT = false; field().blur(); if (n < 0) await nextTask(); for (let i = 0; i < n; i += 1) await Promise.resolve(); g.IS_REACT_ACT_ENVIRONMENT = true; cleanup(); await settled(); for (let i = 0; i < 3; i += 1) await o.answer(); say(`act 없이 나가고 마이크로태스크 ${n} 뒤 떼어짐`, o.patches, '명령', o.asked()); cleanup(); } });
   it('strict', async () => { const o = await openDetail({ strict: true }); await settled(); say('StrictMode 뜬 뒤', o.patches); edit(OURS); await act(settled); say('StrictMode 고친 뒤', o.patches); cleanup(); await settled(); say('StrictMode 떠난 뒤', o.patches); });
   for (const how of ['removeHere', 'removeElsewhere', 'endSession'] as const) it(how, async () => { const bad: unknown[] = []; const on = (e: unknown) => void bad.push(String(e)); process.on('unhandledRejection', on); const o = await openDetail(); edit(OURS); await o[how](); const a = o.asks(); cleanup(); await settled(); await settled(); process.off('unhandledRejection', on); say(how, '저장', o.patches, '읽기 요청', o.asks() - a, '처리 안 된 거절', bad); });
 });

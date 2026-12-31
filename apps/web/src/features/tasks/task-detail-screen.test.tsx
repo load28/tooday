@@ -303,7 +303,7 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
   it.each([
     { wrote: '이어 쓴 글', text: `${OURS}!` },
     { wrote: '되돌린 처음 제목', text: task.title },
-  ])('저장이 도는 동안 $wrote도 화면을 떠날 때 저장한다 (T398)', async ({ text }) => {
+  ])('저장이 도는 동안 다시 고친 제목도 화면을 떠날 때 저장한다. $wrote (T398)', async ({ text }) => {
     const { patches, saved, answer } = await openDetail({ slow: true });
     edit(OURS);
     await leave();
