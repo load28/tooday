@@ -1,7 +1,25 @@
 diff --git a/bun.lock b/bun.lock
-index ebc5a78..3f6e70c 100644
+index ebc5a78..b19e33a 100644
 --- a/bun.lock
 +++ b/bun.lock
+@@ -127,7 +127,7 @@
+     "source-map-js": "^1.3.0",
+     "undici": "^7.30.3",
+     "vite": "^8.4.1",
+-    "ws": "^8.23.0",
++    "ws": "^8.23.4",
+     "zod": "^4.6.7",
+   },
+   "packages": {
+@@ -1135,7 +1135,7 @@
+ 
+     "why-is-node-running": ["why-is-node-running@3.2.1", "", { "bin": { "why-is-node-running": "cli.js" } }, "sha512-Tb2FUhB4vUsGQlfSquQLYkApkuPAFQXGFzxWKHHumVz2dK+X1RUm/HnID4+TfIGYJ1kTcwOaCk/buYCEJr6YjQ=="],
+ 
+-    "ws": ["ws@8.23.2", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g=="],
++    "ws": ["ws@8.23.4", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="],
+ 
+     "xml-name-validator": ["xml-name-validator@5.0.0", "", {}, "sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg=="],
+ 
 @@ -1157,11 +1157,11 @@
  
      "@babel/core/@babel/types": ["@babel/types@7.29.7", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA=="],
@@ -16,3 +34,16 @@ index ebc5a78..3f6e70c 100644
  
      "@babel/helper-module-imports/@babel/types": ["@babel/types@7.29.7", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA=="],
  
+diff --git a/package.json b/package.json
+index 4d5a58e..32d564b 100644
+--- a/package.json
++++ b/package.json
+@@ -47,7 +47,7 @@
+     "source-map-js": "^1.3.0",
+     "undici": "^7.30.3",
+     "vite": "^8.4.1",
+-    "ws": "^8.23.0",
++    "ws": "^8.23.4",
+     "zod": "^4.6.7"
+   }
+ }

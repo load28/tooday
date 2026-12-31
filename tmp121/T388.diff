@@ -1,3 +1,66 @@
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index a51a9b3..7e752c8 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -602,7 +602,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+   it('합계 상한 저장소가 실패하면 경고를 남기고 이 인스턴스 상한만으로 연결을 받는다', async () => {
+     const brokenSlots: SseSlotStore = {
+       acquire: () => Promise.reject(new Error('slots down')),
+-      renew: async () => {},
++      renew: async () => true,
+       release: async () => {},
+     };
+     const { app, lines, sseConnections } = setup({ sseSlots: brokenSlots });
+@@ -619,7 +619,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+   it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
+     const fullSlots: SseSlotStore = {
+       acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
+-      renew: async () => {},
++      renew: async () => true,
+       release: async () => {},
+     };
+     const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+@@ -649,7 +649,10 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+           record('acquire', slot);
+           return { held: await acquire(), takenOverLeaseIds: [] };
+         },
+-        renew: async (slot) => record('renew', slot),
++        renew: async (slot) => {
++          record('renew', slot);
++          return true;
++        },
+         release: async (slot) => record('release', slot),
+       };
+       const broker = new InMemorySyncBroker({ logger: silentLogger });
+@@ -767,8 +770,8 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+       const { calls, slotOwners, sseSlots, sync } = recordingStores();
+       const failing: SseSlotStore = {
+         ...sseSlots,
+-        renew: async (slot) => {
+-          await sseSlots.renew(slot);
++        renew: async (slot, max) => {
++          await sseSlots.renew(slot, max);
+           throw new Error('slots down');
+         },
+         release: async (slot) => {
+@@ -814,7 +817,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+       await reader.cancel();
+     });
+ 
+-    it('공유 자리를 확인하지 못하고 연 연결은 그 자리를 연장하지도 놓지도 않고, 서버가 끊으면 바로 닫힌다', async () => {
++    it('공유 자리를 확인하지 못하고 연 연결은 핑마다 다시 잡아 보고, 서버가 끊으면 바로 닫히며 자리를 놓는다', async () => {
+       const { calls, ...stores } = recordingStores({ acquire: () => Promise.reject(new Error('slots down')) });
+       const { received, sseConnections, userId } = await openStream(stores);
+       await advance(PING_INTERVAL_MS);
+@@ -823,7 +826,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+       await settle();
+       expect(received.closed).toBe(true);
+       await advance(PING_INTERVAL_MS);
+-      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe']);
++      expect(calls).toEqual(['acquire', 'subscribe', 'acquire', 'unsubscribe', 'release']);
+       expect(sseConnections.count(userId)).toBe(0);
+     });
+ 
 diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
 index 0f5481e..0798760 100644
 --- a/apps/bff/src/platform/connection-limiter.ts
@@ -20,10 +83,169 @@ index 0f5481e..0798760 100644
        onClose: (abort) => {
          // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했거나 closeAll이 끝났으면, 등록이 늦어도 즉시 중단한다
          if (released || this.allClosed) {
+diff --git a/apps/bff/src/platform/sse-seat.test.ts b/apps/bff/src/platform/sse-seat.test.ts
+new file mode 100644
+index 0000000..eb36b0e
+--- /dev/null
++++ b/apps/bff/src/platform/sse-seat.test.ts
+@@ -0,0 +1,144 @@
++import { describe, expect, it } from 'bun:test';
++import { ConnectionLimiter } from '#bff/platform/connection-limiter';
++import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
++import { takeSseSeat } from '#bff/platform/sse-seat';
++import { RedisSseSlotStore } from '#bff/platform/sse-slots';
++import { InMemorySyncBroker } from '#bff/platform/sync-broker';
++import { silentLogger } from '#bff/platform/testing';
++
++const MAX = 2;
++
++async function cluster() {
++  const redis = await testRedis();
++  const answers: Promise<unknown>[] = [];
++  let state: 'up' | 'down' = 'up';
++  const slots = new RedisSseSlotStore({
++    send: (command: string, args: string[]) => {
++      const answer = state === 'up' ? redis.send(command, args) : Promise.reject(new Error('redis down'));
++      answers.push(answer);
++      return answer;
++    },
++  });
++
++  function pod() {
++    const connections = new ConnectionLimiter(MAX + 1);
++    const takeovers = new InMemorySyncBroker({ logger: silentLogger });
++    takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
++    return {
++      takeovers,
++      count: () => connections.count('u1'),
++      async open(connectionId: string) {
++        const taken = await takeSseSeat({
++          userId: 'u1',
++          connectionId,
++          maxPerUser: MAX,
++          connections,
++          slots,
++          takeovers,
++          logger: silentLogger,
++        });
++        if (!('seat' in taken)) return null;
++        const stream = { ...taken.seat, isClosed: false };
++        taken.seat.onClose(() => {
++          stream.isClosed = true;
++          taken.seat.release();
++        });
++        return stream;
++      },
++    };
++  }
++
++  return {
++    pod,
++    forgetSeats: () => redis.send('FLUSHDB', []),
++    counted: async (): Promise<number> => Number(await redis.send('ZCARD', ['sse:u1'])),
++    turn: (next: 'up' | 'down') => {
++      state = next;
++    },
++    async ping(...seats: ({ renew: () => void } | null)[]) {
++      for (const seat of seats) {
++        seat?.renew();
++        while (answers.length > 0) await Promise.allSettled(answers.splice(0));
++        await Bun.sleep(0);
++        while (answers.length > 0) await Promise.allSettled(answers.splice(0));
++        await Bun.sleep(0);
++      }
++    },
++  };
++}
++
++describe.skipIf(!redisTestUrl)('산 연결은 핑마다 자기 자리를 다시 확인한다 (T388)', () => {
++  it('저장소가 자리를 잃으면 다시 앉아, 새 연결이 합계 상한을 넘지 못한다', async () => {
++    const { pod, forgetSeats, counted, ping } = await cluster();
++    const [a, b] = [pod(), pod()];
++    const streams = [await a.open('tab-1'), await b.open('tab-2')];
++    await forgetSeats();
++    await ping(...streams);
++    expect(await counted()).toBe(2);
++    expect(await a.open('tab-3')).toBeNull();
++    expect(streams.map((stream) => stream?.isClosed)).toEqual([false, false]);
++  });
++
++  it('잃은 자리를 그사이 새 연결들이 채웠으면 닫혀, 산 연결과 센 자리가 같아진다', async () => {
++    const { pod, forgetSeats, counted, ping } = await cluster();
++    const [a, b] = [pod(), pod()];
++    const before = [await a.open('tab-1'), await a.open('tab-2')];
++    await forgetSeats();
++    const after = [await b.open('tab-3'), await b.open('tab-4')];
++    await ping(...before, ...after);
++    expect([...before, ...after].map((stream) => stream?.isClosed)).toEqual([true, true, false, false]);
++    expect([a.count(), b.count(), await counted()]).toEqual([0, 2, 2]);
++  });
++
++  it('빼앗겼다는 알림을 놓친 앞의 연결은 닫히고, 이어받은 연결의 자리는 남는다', async () => {
++    const { pod, counted, ping } = await cluster();
++    const [a, b] = [pod(), pod()];
++    const before = await a.open('tab');
++    const after = await b.open('tab');
++    expect(before?.isClosed).toBe(false);
++    await ping(before, after);
++    expect([before?.isClosed, after?.isClosed]).toEqual([true, false]);
++    expect([a.count(), b.count(), await counted()]).toEqual([0, 1, 1]);
++  });
++
++  it('자리를 확인하지 못하고 연 연결은 저장소가 돌아오면 앉고, 같은 연결의 앞자리를 이어받아 알린다', async () => {
++    const { pod, counted, turn, ping } = await cluster();
++    const [a, b] = [pod(), pod()];
++    b.takeovers.onSeatTaken((seat) => a.takeovers.publishSeatTaken(seat));
++    const before = await a.open('tab');
++    turn('down');
++    const after = await b.open('tab');
++    expect(after?.isClosed).toBe(false);
++    turn('up');
++    await ping(after);
++    expect([before?.isClosed, after?.isClosed]).toEqual([true, false]);
++    expect([a.count(), b.count(), await counted()]).toEqual([0, 1, 1]);
++  });
++
++  it('저장소가 답하지 못하는 동안에는 아무것도 닫지 않는다', async () => {
++    const { pod, turn, ping, counted, forgetSeats } = await cluster();
++    const a = pod();
++    const counting = await a.open('tab-1');
++    turn('down');
++    const uncounted = await a.open('tab-2');
++    await ping(counting, uncounted, counting, uncounted);
++    expect([counting?.isClosed, uncounted?.isClosed, a.count()]).toEqual([false, false, 2]);
++    await forgetSeats();
++    turn('up');
++    await ping(counting, uncounted);
++    expect(await counted()).toBe(2);
++  });
++
++  it('떠난 연결은 다시 앉지 않는다', async () => {
++    const { pod, counted, turn, ping } = await cluster();
++    const a = pod();
++    const counting = await a.open('tab-1');
++    turn('down');
++    const uncounted = await a.open('tab-2');
++    turn('up');
++    counting?.release();
++    uncounted?.release();
++    await ping(counting, uncounted);
++    expect([a.count(), await counted()]).toEqual([0, 0]);
++  });
++});
 diff --git a/apps/bff/src/platform/sse-seat.ts b/apps/bff/src/platform/sse-seat.ts
-index 73fa63b..bfcb74b 100644
+index 73fa63b..dca71d2 100644
 --- a/apps/bff/src/platform/sse-seat.ts
 +++ b/apps/bff/src/platform/sse-seat.ts
+@@ -4,7 +4,7 @@ import { errorMessage } from '#bff/platform/logging';
+ import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
+ import type { SeatTakeoverBus } from '#bff/platform/sync-broker';
+ 
+-export interface SseSeat extends ConnectionLease {
++export interface SseSeat extends Omit<ConnectionLease, 'close'> {
+   renew: () => void;
+ }
+ 
 @@ -35,13 +35,17 @@ export async function takeSseSeat({
    if (!lease) return { fullScope: 'instance' };
    if (!slots) return { seat: { ...lease, renew: () => {} } };
@@ -74,8 +296,87 @@ index 73fa63b..bfcb74b 100644
          slots.release(slot).catch(() => {
            // 임대는 만료로 회수된다
          });
+diff --git a/apps/bff/src/platform/sse-slots.test.ts b/apps/bff/src/platform/sse-slots.test.ts
+index 964bf4a..fb05448 100644
+--- a/apps/bff/src/platform/sse-slots.test.ts
++++ b/apps/bff/src/platform/sse-slots.test.ts
+@@ -9,7 +9,7 @@ describe('RedisSseSlotStore 응답 상한', () => {
+   it('Redis 응답이 상한 안에 오지 않으면 잡기·연장·반납이 던진다', async () => {
+     const store = new RedisSseSlotStore({ send: () => new Promise<never>(() => {}) }, { timeoutMs: 20 });
+     expect(await rejectionOf(store.acquire(slot('u1', 'a'), 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+-    expect(await rejectionOf(store.renew(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
++    expect(await rejectionOf(store.renew(slot('u1', 'a'), 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+     expect(await rejectionOf(store.release(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+   });
+ });
+@@ -20,15 +20,15 @@ describe('RedisSseSlotStore 명령', () => {
+     const store = new RedisSseSlotStore({
+       send: async (command: string, args: string[]) => {
+         calls.push([command, args]);
+-        return [1, []];
++        return command === 'EVALSHA' && calls.length > 1 ? 1 : [1, []];
+       },
+     });
+     expect((await store.acquire(slot('u1', 'a'), 3)).held).toBe(true);
+-    await store.renew(slot('u1', 'a'));
++    expect(await store.renew(slot('u1', 'a'), 3)).toBe(true);
+     await store.release(slot('u1', 'a'));
+     expect(calls.map(([command, args]) => [command, command === 'EVALSHA' ? args.slice(1) : args])).toEqual([
+       ['EVALSHA', ['1', 'sse:u1', 'a:lease', 'a:', '3', '60000']],
+-      ['EVALSHA', ['1', 'sse:u1', 'a:lease', '60000']],
++      ['EVALSHA', ['1', 'sse:u1', 'a:lease', 'a:', '3', '60000']],
+       ['ZREM', ['sse:u1', 'a:lease']],
+     ]);
+   });
+@@ -65,7 +65,7 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+     const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
+     expect((await store.acquire(slot('u1', 'a'), 1)).held).toBe(true);
+     await Bun.sleep(100);
+-    await store.renew(slot('u1', 'a'));
++    expect(await store.renew(slot('u1', 'a'), 1)).toBe(true);
+     await Bun.sleep(100);
+     expect((await store.acquire(slot('u1', 'b'), 1)).held).toBe(false);
+   });
+@@ -89,7 +89,7 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+     expect((await podA.acquire(slot('u1', 'tab-2'), 2)).held).toBe(true);
+     expect((await podA.acquire(slot('u2', 'tab'), 1)).held).toBe(true);
+     expect((await podB.acquire(after, 2)).held).toBe(true);
+-    await podA.renew(before);
++    expect(await podA.renew(before, 3)).toBe(false);
+     expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['tab-2:lease', 'tab:after']);
+     await podA.release(before);
+     expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(false);
+@@ -97,4 +97,28 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+     await podB.release(after);
+     expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(true);
+   });
++
++  it('저장소가 자리를 잃었으면 연장이 다시 올린다. 상한이 찼으면 올리지 않고, 아직 앉아 있는 자리는 상한이 차도 이어 간다 (T388)', async () => {
++    const redis = await testRedis();
++    const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
++    expect((await store.acquire(slot('u1', 'a'), 2)).held).toBe(true);
++    await redis.send('FLUSHDB', []);
++    expect(await store.renew(slot('u1', 'a'), 2)).toBe(true);
++    expect(await redis.send('PTTL', ['sse:u1'])).toBeWithin(1, 151);
++    expect((await store.acquire(slot('u1', 'b'), 2)).held).toBe(true);
++    expect(await store.renew(slot('u1', 'c'), 2)).toBe(false);
++    expect(await store.renew(slot('u1', 'a'), 1)).toBe(true);
++    expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['a:lease', 'b:lease']);
++    await Bun.sleep(200);
++    expect(await store.renew(slot('u1', 'c'), 1)).toBe(true);
++    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['c:lease']);
++  });
++
++  it('같은 자리를 다시 잡아도 하나이고, 자기 임대를 빼앗은 것으로 알리지 않는다 (T388)', async () => {
++    const redis = await testRedis();
++    const store = new RedisSseSlotStore(redis);
++    expect(await store.acquire(slot('u1', 'a'), 1)).toEqual({ held: true, takenOverLeaseIds: [] });
++    expect(await store.acquire(slot('u1', 'a'), 1)).toEqual({ held: true, takenOverLeaseIds: [] });
++    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['a:lease']);
++  });
+ });
 diff --git a/apps/bff/src/platform/sse-slots.ts b/apps/bff/src/platform/sse-slots.ts
-index dc7d7ec..03ce97a 100644
+index dc7d7ec..bf299c5 100644
 --- a/apps/bff/src/platform/sse-slots.ts
 +++ b/apps/bff/src/platform/sse-slots.ts
 @@ -1,5 +1,5 @@
@@ -156,7 +457,7 @@ index dc7d7ec..03ce97a 100644
  `,
  });
  
-@@ -86,33 +94,32 @@ export class RedisSseSlotStore implements SseSlotStore {
+@@ -86,33 +94,28 @@ export class RedisSseSlotStore implements SseSlotStore {
    }
  
    async acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition> {
@@ -187,6 +488,10 @@ index dc7d7ec..03ce97a 100644
  
 -  private send(command: string, args: string[]): Promise<unknown> {
 -    return withTimeout(
+-      this.redis.send(command, args),
+-      this.timeoutMs,
+-      () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`),
+-    );
 +  private seatValues(slot: SseSlot, max: number) {
 +    return {
 +      slotsKey: slotsKeyOf(slot),
@@ -195,13 +500,8 @@ index dc7d7ec..03ce97a 100644
 +      max,
 +      ttlMs: this.ttlMs,
 +    };
-+  }
+   }
 +
 +  private readonly send: RedisSend = (command, args) =>
-+    withTimeout(
-       this.redis.send(command, args),
-       this.timeoutMs,
-       () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`),
-     );
--  }
++    withTimeout(this.redis.send(command, args), this.timeoutMs, () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`));
  }
