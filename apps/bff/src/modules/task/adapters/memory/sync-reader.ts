@@ -20,10 +20,7 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
 
   async snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
     const cursor = this.db.currentSyncSeq(userId);
-    const [tasks, projects] = await Promise.all([
-      tasksInScope(this.tasks, { userId, scope }),
-      this.projects.listByUser(userId),
-    ]);
+    const [tasks, projects] = await Promise.all([tasksInScope(this.tasks, { userId, scope }), this.projects.listByUser(userId)]);
     return { tasks, projects, cursor };
   }
 

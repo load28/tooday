@@ -42,7 +42,7 @@ async function seedTasks(app: TestApp, token: string, k: { p: string; t: string 
       durationMin: 30,
     });
   for (let i = 0; i < count; i += 9) await post('task.delete', { id: uuid(k.t, i) });
-  for (let i = 1; i < count; i += 7) await post('task.update', { id: uuid(k.t, i), patch: { status: 'done' } });
+  for (let i = 1; i < count; i += 7) if (i % 9) await post('task.update', { id: uuid(k.t, i), patch: { status: 'done' } });
 }
 
 const CASES: [string, string, unknown][] = [];
@@ -85,7 +85,7 @@ it.each(['memory', 'sql'])('%s', async (backend) => {
     await sql`analyze`.execute(owner);
   }
   const mask = (s: string) =>
-    s.replaceAll(me.user.id, 'ME').replaceAll(other.user.id, 'OTHER').replace(/"requestId":"[^"]+"/g, '');
+    s.replaceAll(me.user.id, 'ME').replaceAll(other.user.id, 'OTHER').replace(/"requestId":"[^"]+"/g, '').replace(/"stack":"(?:[^"\\]|\\.)*"/g, '');
   const app2 = new pg.Client({ connectionString: pgAppTestUrl });
   if (backend === 'sql') await app2.connect();
   const lines: string[] = [];
