@@ -4,7 +4,7 @@ import { errorMessage } from '#bff/platform/logging';
 import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
 import type { SeatTakeoverBus } from '#bff/platform/sync-broker';
 
-export interface SseSeat extends ConnectionLease {
+export interface SseSeat extends Omit<ConnectionLease, 'close'> {
   renew: () => void;
 }
 
@@ -35,13 +35,17 @@ export async function takeSseSeat({
   if (!lease) return { fullScope: 'instance' };
   if (!slots) return { seat: { ...lease, renew: () => {} } };
 
-  // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
-  let holdsSlot = false;
-  try {
+  const claim = async (): Promise<boolean> => {
     const { held, takenOverLeaseIds } = await slots.acquire(slot, maxPerUser);
-    holdsSlot = held;
     for (const leaseId of takenOverLeaseIds) takeovers.publishSeatTaken({ userId, leaseId });
-    if (!holdsSlot) {
+    return held;
+  };
+
+  // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용하고(가용성 우선), 핑 때 다시 잡는다.
+  let isCounted = false;
+  try {
+    isCounted = await claim();
+    if (!isCounted) {
       lease.release();
       return { fullScope: 'global' };
     }
@@ -49,17 +53,24 @@ export async function takeSseSeat({
     logger.warn('sse_slot_backend_error', { message: errorMessage(error) });
   }
 
+  const checkSeat = async () => {
+    isCounted = await (isCounted ? slots.renew(slot, maxPerUser) : claim());
+    if (!isCounted) lease.close();
+  };
+
+  let hasLeft = false;
+  let lastCheck = Promise.resolve();
   return {
     seat: {
       onClose: lease.onClose,
       renew: () => {
-        if (holdsSlot) slots.renew(slot).catch(() => {});
+        if (!hasLeft) lastCheck = checkSeat().catch(() => {});
       },
       release: () => {
         lease.release();
-        if (!holdsSlot) return;
-        holdsSlot = false;
-        slots.release(slot).catch(() => {
+        if (hasLeft) return;
+        hasLeft = true;
+        lastCheck.then(() => slots.release(slot)).catch(() => {
           // 임대는 만료로 회수된다
         });
       },

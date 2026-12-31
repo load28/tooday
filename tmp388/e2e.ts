@@ -1,0 +1,15 @@
+import { RedisClient, SQL } from 'bun';
+const PG = process.env.PG_TEST_URL!, REDIS = process.env.REDIS_TEST_URL!, C = process.env.REDIS_CONTAINER!;
+const sh = async (...a: string[]) => { const p = Bun.spawn(a, { stdout: 'pipe', stderr: 'pipe' }); const [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); await p.exited; return (o + e).trim(); };
+const env = { PATH: process.env.PATH!, DATABASE_URL: PG, REDIS_URL: REDIS, BFF_ALLOWED_ORIGINS: 'http://localhost:4100', BFF_RATE_LIMIT_SIGNUP_IP: '1000' };
+const start = async (port: number) => { const p = Bun.spawn(['bun', '--no-env-file', 'src/index.ts'], { cwd: 'apps/bff', env: { ...env, BFF_PORT: String(port) }, stdout: 'ignore', stderr: 'inherit' }); for (let i = 0; i < 100; i++) { if (await fetch(`http://localhost:${port}/ready`).then((r) => r.ok, () => false)) return p; await Bun.sleep(200); } throw new Error('not ready'); };
+const pods = [await start(4102), await start(4103)];
+const res = await fetch('http://localhost:4102/trpc/auth.signup', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Client': 'native' }, body: JSON.stringify({ email: `${crypto.randomUUID()}@tooday.app`, password: crypto.randomUUID(), name: 'a' }) });
+const { result: { data } } = await res.json(); const sql = new SQL(PG); const [{ id }] = await sql`select id from users order by created_at desc limit 1`;
+const tab = (i: number) => { const t = { live: false, closes: 0, refused: 0 }; const cid = crypto.randomUUID(); void (async () => { for (;;) { const r = await fetch(`http://localhost:${4102 + (i % 2)}/sync/events?connection=${cid}`, { headers: { Authorization: `Bearer ${data.accessToken}` } }).catch(() => null); let text = ''; if (r?.body) for await (const c of r.body) { text += new TextDecoder().decode(c); if (text.includes('event: change')) t.live = true; } if (t.live) t.closes++; else t.refused++; t.live = false; await Bun.sleep(Number([...text.matchAll(/retry: (\d+)/g)].at(-1)?.[1] ?? 3000)); } })(); return t; };
+const count = async () => { const c = new RedisClient(REDIS); try { return await c.send('ZCARD', [`sse:${id}`]); } finally { c.close(); } };
+const tabs = Array.from({ length: 5 }, (_, i) => tab(i)); const show = async (n: string) => console.log(`E2E| ${n}: 산 연결 ${tabs.filter((t) => t.live).length}/${tabs.length}, Redis ${await count().catch((e) => e.message)}, 닫힘 ${tabs.map((t) => t.closes)}, 거절 ${tabs.reduce((a, t) => a + t.refused, 0)}`);
+await Bun.sleep(2000); await show('연 직후');
+await sh('docker', 'exec', C, 'redis-cli', 'config', 'set', 'save', ''); console.log('E2E| 멈춤', await sh('docker', 'stop', C)); await Bun.sleep(28_000); console.log(`E2E| Redis가 멈춘 28초 동안: 산 연결 ${tabs.filter((t) => t.live).length}/5, 닫힘 ${tabs.map((t) => t.closes)}`);
+console.log('E2E| 다시 켬', await sh('docker', 'start', C)); await Bun.sleep(1500); await show('빈 Redis가 뜬 직후'); await Bun.sleep(30_000); await show('30초 뒤');
+for (const p of pods) p.kill(); process.exit(0);
