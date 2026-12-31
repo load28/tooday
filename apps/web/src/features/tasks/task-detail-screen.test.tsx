@@ -19,7 +19,11 @@ vi.mock('@tanstack/react-router', () => ({
 const t = getDictionary('ko');
 const otherTask: Task = { ...task, id: 't2', title: '다른 업무' };
 const caches: TaskServerCache[] = [];
-const settled = () => new Promise((resolve) => setTimeout(resolve));
+const nextTask = () => new Promise((resolve) => setTimeout(resolve));
+const settled = async () => {
+  await nextTask();
+  await nextTask();
+};
 
 async function openDetail({ slow = false } = {}) {
   const rows = new Map([task, otherTask].map((row) => [row.id, row]));
@@ -125,7 +129,11 @@ function edit(...texts: string[]) {
   for (const text of texts) type(text);
 }
 
-const leave = () => act(async () => field().blur());
+const leave = () =>
+  act(async () => {
+    field().blur();
+    await settled();
+  });
 
 describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
   it.each([
@@ -171,19 +179,22 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     expect(field().value).toBe(THEIRS);
   });
 
-  it('비워 두고 나가면 보내지 않고 저장된 제목이 다시 보인다', async () => {
+  it.each(['', '  '])('비우면 비어 보이고, 그대로 나가면 보내지 않고 저장된 제목이 다시 보인다 %j', async (blank) => {
     const { patches } = await openDetail();
-    edit('  ');
+    edit(blank);
+    expect(field().value).toBe(blank);
     await leave();
     expect(patches).toEqual([]);
     expect(field().value).toBe(task.title);
   });
 
-  it('Escape를 누르면 고친 것을 버린다', async () => {
-    const { patches } = await openDetail();
+  it('Escape를 누르면 고친 것을 버리고, 그 뒤 다른 기기가 바꾼 제목이 보인다', async () => {
+    const { patches, changeElsewhere } = await openDetail();
     edit(OURS);
     fireEvent.keyDown(field(), { key: 'Escape' });
     expect(field().value).toBe(task.title);
+    await changeElsewhere({ title: THEIRS });
+    expect(field().value).toBe(THEIRS);
     await leave();
     expect(patches).toEqual([]);
   });
@@ -250,6 +261,26 @@ describe('상세의 제목을 저장하는 동안 다시 고친다 (T393)', () =
     edit(OURS);
     await answer();
     expect(field().value).toBe(OURS);
+  });
+
+  it('끝에 빈칸을 쓰고 있을 때 저장이 끝나도 그 빈칸이 남는다', async () => {
+    const { answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit(`${OURS} `);
+    await answer();
+    expect(field().value).toBe(`${OURS} `);
+  });
+
+  it('비우고 나가면 보내지 않고 저장하는 제목이 다시 보인다', async () => {
+    const { patches, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit('');
+    await leave();
+    expect(field().value).toBe(OURS);
+    await answer();
+    expect(patches).toEqual([{ title: OURS }]);
   });
 
   it('손대지 않고 나와도 쓴 제목을 놓지 않아, 저장이 실패하면 다시 저장할 수 있다', async () => {
