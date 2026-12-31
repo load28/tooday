@@ -1,15 +1,16 @@
-import { asked, BTN, bff, net, openToday, other, page, press, row, say, setup, signup, sql, tap, teardown, waitFor, web, world } from './world.ts';
+import { asked, refused, BTN, bff, net, openToday, other, page, press, row, say, setup, signup, sql, tap, teardown, waitFor, web, world } from './world.ts';
 const clickOnly = (title: string) => page.evaluate(`{ const e = [...document.querySelectorAll('button')].filter((b) => b.innerText.includes('${title}')).at(-1); setTimeout(() => e.click()); }`);
 const watch = async (ms: number) => { const seen: string[] = []; const t0 = Date.now(); let last = ''; while (Date.now() - t0 < ms) { try { const { path, text } = await page.read(); const v = `${path.replace(/[0-9a-f-]{36}/, 'ID')} "${text.replace(/\s+/g, ' ').slice(0, 70)}"`; if (last !== v) { last = v; seen.push(`${Date.now() - t0}ms ${v}`); } } catch {} await Bun.sleep(15); } return seen.join(' → '); };
 const count = () => { const c: Record<string, number> = {}; for (const a of asked) c[a] = (c[a] ?? 0) + 1; return JSON.stringify(c); };
 const stop = () => bff.kill('SIGSTOP'); const go = () => bff.kill('SIGCONT');
 const delay = (ms: number) => (page as any).emulate(ms);
-async function scene(name: string, run: () => Promise<void>) { net.dropChanges = false; try { await run(); } catch (e) { say(`${name} 실패 ${e} ${JSON.stringify((await page.read().catch(() => ({ text: '' }))).text.slice(0, 200))}`); } go(); await delay(0).catch(() => {}); await Bun.sleep(500); }
+const limit = <T,>(p: Promise<T>, ms: number) => Promise.race([p, Bun.sleep(ms).then(() => { throw new Error('시간 초과'); })]);
+async function scene(name: string, run: () => Promise<void>) { net.dropChanges = false; try { await limit(run(), 45_000); } catch (e) { say(`${name} 실패 ${e} ${JSON.stringify((await page.read().catch(() => ({ text: '' }))).text.slice(0, 200))}`); } go(); await delay(0).catch(() => {}); await Bun.sleep(500); }
 await setup();
 await scene('계정 3초', async () => {
-  const { ids } = await world(); await openToday(); await tap('업무0번', 800); await page.back(); await Bun.sleep(500); await signup(); await delay(3000); await clickOnly('업무1번');
-  const saving = (async () => { await Bun.sleep(400); try { await page.evaluate(`(() => { const e = ${BTN('할 일')}; if (!location.pathname.startsWith('/tasks/')) throw new Error('목록'); e.click(); })()`); await Bun.sleep(300); await press('완료'); return '눌렀음'; } catch (e) { return `못 누름 ${String(e).slice(0, 40)}`; } })();
-  say(`계정이 바뀜, 왕복 3초: ${await watch(16_000)} | 답 전에 완료로 저장: ${await saving}, DB ${await row(ids[1] ?? '')}`);
+  const { ids } = await world(); await openToday(); await tap('업무0번', 800); await page.back(); await Bun.sleep(500); await signup(); await delay(3000); asked.length = 0; refused.length = 0; await clickOnly('업무1번');
+  const saving = (async () => { await Bun.sleep(400); try { await page.evaluate(`(() => { const e = ${BTN('할 일')}; if (!location.pathname.startsWith('/tasks/')) throw new Error('목록'); e.click(); })()`); await Bun.sleep(300); await press('완료'); return '눌렀음';  } catch (e) { return `못 누름 ${String(e).slice(0, 40)}`; } })();
+  say(`계정이 바뀜, 왕복 3초: ${await watch(16_000)} | 답 전에 완료로 저장: ${await limit(saving, 1000).catch(String)}, 요청 ${count()} 거절 ${refused.join()} DB ${await row(ids[1] ?? '')}`);
 });
 if (false) await scene('계정 답 없음', async () => {
   await world(); await openToday(); await signup(); stop(); asked.length = 0; await clickOnly('업무1번');

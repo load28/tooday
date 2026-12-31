@@ -11,6 +11,7 @@ export const say = (text: string) => console.log(`M|${V}|${text}`);
 type Line = { sse: boolean; mute: boolean };
 const lines = new Set<Line>();
 export const asked: string[] = [];
+export const refused: string[] = [];
 export const net = { dropChanges: false, muteSse: () => { for (const l of lines) if (l.sse) l.mute = true; } };
 function proxy() {
   Bun.listen<any>({ hostname: '0.0.0.0', port: 4102, socket: {
@@ -20,7 +21,7 @@ function proxy() {
       lines.add(line);
       try {
         s.data.up = await Bun.connect({ hostname: '127.0.0.1', port: 4103, socket: {
-          data(_u, d) { if (line.mute) return; if (line.sse && net.dropChanges && Buffer.from(d).includes('event: change')) return; s.write(Buffer.from(d)); },
+          data(_u, d) { const h = Buffer.from(d).toString('latin1'); for (const m of h.matchAll(/HTTP\/1\.1 (4\d\d)/g)) refused.push(m[1] ?? ''); if (line.mute) return; if (line.sse && net.dropChanges && Buffer.from(d).includes('event: change')) return; s.write(Buffer.from(d)); },
           close() { if (!line.mute) s.end(); },
           error() { s.end(); },
         } });
