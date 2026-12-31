@@ -2,10 +2,68 @@ import { describe, expect, it } from 'bun:test';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 
 const seat = (connectionId: string = crypto.randomUUID(), leaseId: string = crypto.randomUUID()) => ({ connectionId, leaseId });
+const limiterOf = (sseMaxConnectionsPerUser: number, sseMaxConnections = 100) =>
+  new ConnectionLimiter({ sseMaxConnectionsPerUser, sseMaxConnections });
 
 describe('ConnectionLimiter', () => {
+  it('모두 합친 상한이 차면 다른 사용자도 거절하고, 하나가 떠나거나 닫히면 그만큼만 다시 받는다', () => {
+    const limiter = limiterOf(2, 3);
+    const a = limiter.tryAcquire('u1', seat());
+    limiter.tryAcquire('u1', seat());
+    expect(limiter.isFull).toBe(false);
+    limiter.tryAcquire('u2', seat());
+    expect(limiter.isFull).toBe(true);
+    expect(limiter.tryAcquire('u3', seat())).toBeNull();
+    a?.release();
+    a?.release();
+    expect(limiter.tryAcquire('u3', seat())).not.toBeNull();
+    expect(limiter.tryAcquire('u4', seat())).toBeNull();
+    limiter.closeAllForUser('u1');
+    expect(limiter.tryAcquire('u4', seat())).not.toBeNull();
+    expect(limiter.tryAcquire('u5', seat())).toBeNull();
+  });
+
+  it('잡기, 놓기, 두 번 놓기, 닫기, 이어받기가 어떻게 섞여도 가득 찼는지는 사용자마다 센 수의 합과 맞는다', () => {
+    const MAX = 6;
+    const limiter = limiterOf(3, MAX);
+    const users = ['u1', 'u2', 'u3', 'u4'];
+    const total = () => users.reduce((sum, user) => sum + limiter.count(user), 0);
+    const leases: ReturnType<typeof limiter.tryAcquire>[] = [];
+    let state = 1;
+    const pick = <T>(items: readonly T[]) => {
+      state = (state * 48_271) % 2_147_483_647;
+      return items[state % items.length];
+    };
+    let fullTimes = 0;
+    for (let turn = 0; turn < 2_000; turn += 1) {
+      const user = pick(users) ?? '';
+      const act = pick(['acquire', 'acquire', 'acquire', 'release', 'close', 'closeUser']);
+      if (act === 'acquire') leases.push(limiter.tryAcquire(user, seat(pick(['a', 'b', 'c', 'd']))));
+      if (act === 'release') pick(leases)?.release();
+      if (act === 'close') pick(leases)?.close();
+      if (act === 'closeUser') limiter.closeAllForUser(user);
+      expect(total()).toBeLessThanOrEqual(MAX);
+      expect(limiter.isFull).toBe(total() === MAX);
+      if (limiter.isFull) fullTimes += 1;
+    }
+    expect(fullTimes).toBeGreaterThan(100);
+    for (const user of users) limiter.closeAllForUser(user);
+    expect(limiter.isFull).toBe(false);
+    const arrivals = Array.from({ length: MAX + 1 }, (_, index) => limiter.tryAcquire(`new-${index}`, seat()));
+    expect(arrivals.filter(Boolean)).toHaveLength(MAX);
+  });
+
+  it('차 있어도 같은 연결이 다시 오면 옛 자리를 이어받는다', () => {
+    const limiter = limiterOf(2, 1);
+    const aborted: string[] = [];
+    limiter.tryAcquire('u1', seat('tab'))?.onClose(() => aborted.push('old'));
+    expect(limiter.tryAcquire('u1', seat('tab'))).not.toBeNull();
+    expect(aborted).toEqual(['old']);
+    expect(limiter.tryAcquire('u1', seat('other'))).toBeNull();
+  });
+
   it('키당 상한까지만 획득하고, 반환하면 다시 획득할 수 있다', () => {
-    const limiter = new ConnectionLimiter(2);
+    const limiter = limiterOf(2);
     const a = limiter.tryAcquire('u1', seat());
     const b = limiter.tryAcquire('u1', seat());
     expect(a).not.toBeNull();
@@ -18,7 +76,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('release를 여러 번 불러도 한 번만 반영된다 (abort + finally 중복 경로)', () => {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5);
     const lease = limiter.tryAcquire('u1', seat());
     limiter.tryAcquire('u1', seat());
     lease?.release();
@@ -28,7 +86,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('closeAllForUser는 해당 사용자의 열린 연결만 abort하고 카운트를 정확히 한 번 되돌린다', () => {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5);
     const aborted: string[] = [];
     const a1 = limiter.tryAcquire('u1', seat());
     const a2 = limiter.tryAcquire('u1', seat());
@@ -57,7 +115,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('tryAcquire와 onClose 사이에 closeAllForUser가 해제하면, 늦게 온 onClose가 즉시 abort한다', () => {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5);
     const lease = limiter.tryAcquire('u1', seat());
     expect(lease).not.toBeNull();
     expect(limiter.closeAllForUser('u1')).toBe(1);
@@ -74,7 +132,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('abort가 등록되지 않은 연결도 closeAllForUser가 카운트만은 되돌린다', () => {
-    const limiter = new ConnectionLimiter(2);
+    const limiter = limiterOf(2);
     limiter.tryAcquire('u1', seat());
     limiter.tryAcquire('u1', seat());
     expect(limiter.closeAllForUser('u1')).toBe(2);
@@ -83,7 +141,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('자리의 close는 그 연결만 중단하고 자리를 한 번 놓는다 (T388)', () => {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5);
     const aborted: string[] = [];
     const mine = limiter.tryAcquire('u1', seat());
     const other = limiter.tryAcquire('u1', seat());
@@ -97,7 +155,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
-    const limiter = new ConnectionLimiter(2);
+    const limiter = limiterOf(2);
     const closed: string[] = [];
     const open = (name: string, userId: string, connectionId: string) => {
       const lease = limiter.tryAcquire(userId, seat(connectionId));
@@ -120,7 +178,7 @@ describe('ConnectionLimiter', () => {
   });
 
   it('close는 그 임대의 연결만 닫고, 같은 연결 id로 이어받은 뒤의 연결은 두고 간다 (T382)', () => {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5);
     const closed: string[] = [];
     const open = (name: string, userId: string, connectionId: string) =>
       limiter.tryAcquire(userId, seat(connectionId, name))?.onClose(() => closed.push(name));
@@ -140,7 +198,7 @@ describe('ConnectionLimiter', () => {
   });
 
   function openConnections(userIds: readonly string[]) {
-    const limiter = new ConnectionLimiter(5);
+    const limiter = limiterOf(5, userIds.length + 1);
     const closed: string[] = [];
     const open = (userId: string) => {
       const lease = limiter.tryAcquire(userId, seat());

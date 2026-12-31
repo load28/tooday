@@ -38,6 +38,7 @@ export interface LimitsConfig {
   rateLimits: RateLimitsConfig;
   /** SSE(/sync/events) 사용자당 동시 연결 상한 — 인스턴스 로컬 카운트. */
   sseMaxConnectionsPerUser: number;
+  sseMaxConnections: number;
   /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
   sseMaxLifetimeMs: number;
   readsPerUser: number;
@@ -63,6 +64,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
 };
 
 export const DEFAULT_SSE_MAX_CONNECTIONS_PER_USER = 5;
+export const DEFAULT_SSE_MAX_CONNECTIONS = 10_000;
 export const DEFAULT_SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
 export const DEFAULT_READS_PER_USER = 2;
 export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsPerUser: 200 };
@@ -91,6 +93,11 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
     rateLimits: loadRateLimits(env),
     sseMaxConnectionsPerUser: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS_PER_USER', {
       fallback: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+      min: 1,
+      max: SAFE_INTEGER,
+    }),
+    sseMaxConnections: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS', {
+      fallback: DEFAULT_SSE_MAX_CONNECTIONS,
       min: 1,
       max: SAFE_INTEGER,
     }),

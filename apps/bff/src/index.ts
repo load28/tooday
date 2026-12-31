@@ -100,7 +100,7 @@ const { broker: sync, backend: syncBackend, close: closeSyncBroker } = await cre
 logger.info('sync_broker_ready', { backend: syncBackend });
 
 // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
-const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+const sseConnections = new ConnectionLimiter(config);
 // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
 const sseSlotRedis = redisConnections.open('sse-slots');
 const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);

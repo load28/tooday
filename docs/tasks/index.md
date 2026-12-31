@@ -419,6 +419,7 @@
 | T396 | [동기화 범위로 업무를 읽는 규칙을 한 곳에 둔다](T396-tasks-in-scope.md) | 중간 | ✅ 완료 |
 | T397 | [준비된 BFF가 하나도 없으면 메일로 알린다](T397-bff-not-ready-alarm.md) | 높음 | ✅ 완료 |
 | T398 | [고친 제목은 칸을 나가지 않고 화면을 떠나도 저장한다](T398-save-title-on-leaving.md) | 높음 | ✅ 완료 |
+| T399 | [Pod가 함께 여는 SSE 수에 상한을 두고, 메모리를 그 수에 맞춘다](T399-cap-sse-per-pod.md) | 높음 | ✅ 완료 |
 | T400 | [Redis로 받은 동기화 소식의 종류를 빠뜨리면 컴파일이 실패한다](T400-handle-every-sync-message-kind.md) | 중간 | ✅ 완료 |
 | T401 | [연결이 어떻게 끝나도 SSE 자리가 돌아온다](T401-seats-always-return.md) | 높음 | ✅ 완료 |
 | T402 | [웹 테스트의 첫 날짜 형식을 테스트 앞에서 만든다](T402-warm-date-format-before-tests.md) | 높음 | ✅ 완료 |

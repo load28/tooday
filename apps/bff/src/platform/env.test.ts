@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { loadConfig } from '#bff/platform/config';
 import {
   DEFAULT_RATE_LIMITS,
+  DEFAULT_SSE_MAX_CONNECTIONS,
   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
   DEFAULT_SSE_MAX_LIFETIME_MS,
 } from '#bff/platform/config/limits';
@@ -97,6 +98,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     'BFF_REFRESH_ABSOLUTE_TTL_MS',
     'BFF_SESSION_CUTOFF_CACHE_TTL_MS',
     'BFF_SSE_MAX_CONNECTIONS_PER_USER',
+    'BFF_SSE_MAX_CONNECTIONS',
     'BFF_SSE_MAX_LIFETIME_MS',
     'BFF_READS_PER_USER',
     'BFF_BODY_LIMIT_BYTES',
@@ -168,6 +170,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     expect(loadConfig({})).toMatchObject({
       rateLimits: DEFAULT_RATE_LIMITS,
       sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+      sseMaxConnections: DEFAULT_SSE_MAX_CONNECTIONS,
       sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
       accessTtlMs: 900_000,
       refreshIdleTtlMs: 1_209_600_000,
@@ -191,10 +194,12 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
       BFF_PG_IDLE_IN_TX_TIMEOUT_MS: '20',
       BFF_PG_CONNECT_TIMEOUT_MS: '21',
       BFF_PG_IDLE_TIMEOUT_MS: '22',
+      BFF_SSE_MAX_CONNECTIONS: '23',
     });
     expect(config).toMatchObject({
       rateLimits: { loginIp: { limit: 11, windowMs: 12 } },
       sseMaxConnectionsPerUser: 13,
+      sseMaxConnections: 23,
       sseMaxLifetimeMs: 14,
       accessTtlMs: 15,
       refreshIdleTtlMs: 16,

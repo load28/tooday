@@ -14,6 +14,7 @@ import { isMeantForAnotherAccount } from '#bff/modules/auth/token';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
+import { createThrottledWarn } from '#bff/platform/log-throttle';
 import type { Logger } from '#bff/platform/logging';
 import { errorMessage } from '#bff/platform/logging';
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
@@ -23,6 +24,8 @@ import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
 
 /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
 export const SSE_LIMIT_RETRY_MS = 30_000;
+const SSE_POLL_MIN_MS = 30_000;
+const SSE_POLL_SPREAD_MS = 25_000;
 const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
 const SSE_UNVERIFIED_RETRY_SPREAD_MS = 20_000;
 const SSE_RECONNECT_MIN_MS = 1000;
@@ -37,6 +40,11 @@ function reconnectAfter(c: Context, waitMs: number): Response {
 
 export function reconnectLater(c: Context): Response {
   return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
+}
+
+function signalOnceAndReconnect(c: Context): Response {
+  const retry = SSE_POLL_MIN_MS + Math.floor(Math.random() * SSE_POLL_SPREAD_MS);
+  return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '', retry }));
 }
 
 function connectionIdOf(c: Context): string {
@@ -62,6 +70,7 @@ export interface SyncEventsDeps {
  * 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
  */
 export function createSyncEventsHandler({ config, sync, connections, slots, takeovers, logger }: SyncEventsDeps) {
+  const warnThrottled = createThrottledWarn<'sse_capacity_reached'>({ logger });
   takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
   return async (c: Context<AuthedEnv>): Promise<Response> => {
     const { userId, isSessionStillLive } = c.get('auth');
@@ -78,6 +87,10 @@ export function createSyncEventsHandler({ config, sync, connections, slots, take
       takeovers,
       logger,
     });
+    if ('podIsFull' in taken) {
+      warnThrottled('sse_capacity_reached', { maxConnections: config.sseMaxConnections });
+      return signalOnceAndReconnect(c);
+    }
     if ('fullScope' in taken) {
       logSecurityEvent(logger, 'rate_limited', {
         ip: getClientIp(c, config),
@@ -124,7 +137,7 @@ async function streamSignals({ stream, seat, subscribe, isSessionStillLive, life
   seat.onClose(() => stream.abort());
   const lifetime = setTimeout(() => stream.abort(), lifetimeMs);
   let stopListening: (() => void) | null = null;
-  // abort(클라이언트 끊김)·에러·정상 종료(최대 수명) 어느 경로로 끝나도 부른다.
+  // abort(클라이언트 끊김·최대 수명)·에러·정상 종료(세션 폐기) 어느 경로로 끝나도 부른다.
   const end = () => {
     clearTimeout(lifetime);
     stopListening?.();

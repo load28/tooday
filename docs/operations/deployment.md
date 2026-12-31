@@ -495,6 +495,32 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 렌더는 Argo CD가 쓰는 kustomize 버전(지금 5.8.3, Argo CD v3.6.7)으로 한다. Argo CD 이미지 태그(`global.image.tag`)를 바꾸면 그 태그의 argo-cd
 `hack/tool-versions.sh` `KUSTOMIZE_VERSION`으로 CI 버전과 sha256을 맞춘다("Argo CD 버전" 절). 버전이 다르면 checks job이 렌더 앞에서 실패한다("Argo CD 릴리스 원문과 버전 맞춤" 절).
 
+## BFF의 메모리와 SSE 상한 (T399)
+
+Pod 하나가 함께 여는 SSE는 `BFF_SSE_MAX_CONNECTIONS`(기본 10,000)까지다. 이 값은 `deploy/k8s/base/bff.yaml`의 메모리 요청량(768Mi), 한도(1Gi)와 함께 정했다. 이 셋이나 `BFF_PASSWORD_HASH_CONCURRENCY`를 바꾸면 아래 합을 다시 계산한다.
+
+| 쓰는 곳 | 크기 |
+| --- | --- |
+| 켜진 직후 | 약 35MB |
+| 함께 도는 비밀번호 해시 | 64MB × `BFF_PASSWORD_HASH_CONCURRENCY`(4) = 256MB |
+| SSE 10,000개 | 약 220~240MB |
+| 자리를 못 얻은 화면의 확인과 그 밖의 요청 | 약 190MB |
+| 합 | 약 710MB. 요청량 768Mi 안이고 한도의 약 70% |
+
+CI 러너에서 한도를 1Gi로 건 컨테이너로 두 번 쟀고 최고 711MB와 717MB였다. 실제 EKS에서는 재지 않았다. 변경 신호가 많은 연결에 한꺼번에 나갈 때와 받는 쪽이 느릴 때도 재지 않았고, 남는 약 300MB가 그 몫이다.
+
+- **자리가 다 차면** BFF는 200으로 `change` 신호 한 번과 `retry` 30~55초를 보내고 닫는다. 화면은 신호를 받아 바뀐 것을 가져오고, 그 시간 뒤에 다시 붙는다.
+  자리를 못 얻은 화면도 그대로 쓸 수 있고, 다른 기기의 변경만 최대 55초쯤 늦게 보인다. 스스로 저장한 것은 바로 보인다.
+  55초는 웹이 소식 없는 연결을 버리는 62.5초(T379)보다 짧아야 한다.
+- **로그**: Pod마다 1분에 한 줄 `sse_capacity_reached`(warn, `maxConnections`, `suppressed`)를 남긴다.
+- **Pod가 늘어나는가**: HPA는 CPU만 본다. 조용히 열린 SSE는 CPU를 거의 쓰지 않아 10,000개로도 늘지 않는다. 자리를 못 얻은 화면이 Pod마다 천 개를 넘으면 그 확인이 CPU를 써서 늘기 시작한다(CI 러너에서 잰 CPU로 계산했다).
+  그보다 적으면 늦게 보이는 채로 남는다. 이 로그가 이어지면 `minReplicas`를 올린다.
+- **배포 중**: 닫힌 연결이 남은 Pod에 고르게 다시 붙는다. 먼저 있던 Pod가 차 있으면 못 얻은 화면이 30~55초마다 다시 와서 새 Pod의 자리를 얻는다.
+  Pod마다 상한의 절반이 열려 있으면 Pod 4개까지는 모두 5초 안에 얻는다. 80%면 가장 늦은 화면이 Pod 2개에서 1분, 4개에서 9분, 10개에서 10분이다. 모의 계산이고 실제 배포에서 재지 않았다.
+- **요청량**: 768Mi다. 노드의 메모리가 모자라면 kubelet은 [요청량을 넘게 쓰는 Pod부터 내보내므로](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction) 잰 최고 사용량보다 크게 둔다.
+  t3.large 하나에 놓을 수 있는 메모리는 약 7,008MiB다([AWS의 계산식](https://docs.aws.amazon.com/batch/latest/userguide/memory-cpu-batch-eks.html)에 [Pod 35개](https://github.com/aws/amazon-vpc-cni-k8s/blob/master/misc/eni-max-pods.txt)를 넣은 값). HPA의 최대와 배포 중의 하나를 더해 BFF 11개(8,448MiB)와 웹 11개(2,816MiB)면
+  11,264MiB로, 기본 노드 두 대(14,016MiB)에 들어간다. 애드온의 요청량은 더하지 않았다. 노드를 스스로 늘리는 것은 없으므로 더 큰 `maxReplicas`에는 노드 수도 함께 올린다.
+
 ## 필수 운영 설정 (production overlay)
 
 | 값 | 이유 |
@@ -981,6 +1007,7 @@ BFF 로그 request(/ready, 200) ───▶ 지표 BffReady ──────�
   `redis_credentials_unverified`(T263부터 — 기동할 때 Redis의 인증을 확인하지 못하고 뜸. 이유는 JSON 레코드의 `field_message`), `auth_refresh_reuse_detected`,
   `session_check_failed`(T293부터 — 4초 안에서 다시 물어도 세션을 확인하지 못해 503으로 답함(SSE는 T334부터 200에 재접속 대기). Pod마다 분당 한 줄이고 까닭은 `field_message`와 `stack`에 있다.
   건너뛴 수는 `suppressed`다. 첫 실패의 까닭만 남으므로 장애 중에는 다른 까닭이 가려질 수 있다),
+  `sse_capacity_reached`(T399부터 — 이 Pod의 SSE 자리가 다 참. 위 "BFF의 메모리와 SSE 상한"),
   `readiness_check_failed`(T343부터 — 준비 점검이 실패하기 시작했거나 실패하는 중에 새 까닭이 나옴. 까닭은 `code`와 `field_message`에 있다. 한 번만 실패해도 찍히므로 Pod가 트래픽에서 빠졌다는 뜻은 아니다),
   `process_fatal_error`(T194부터 — 로거를 만든 뒤 처리되지 않은 예외·거절로 프로세스가 exit 1로 끝남. 필드는 `origin`·`message`(JSON 레코드에서는
   `field_message`)와 Error일 때 `stack`이고, 오류 객체의 다른 속성은 싣지 않는다. 기동 설정 오류도 이 줄로 끝난다: migrate의

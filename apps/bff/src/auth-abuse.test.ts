@@ -48,7 +48,7 @@ function setup({
   });
   const { lines, logger } = recordingLogger();
   const limiter = new MemoryRateLimiter();
-  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+  const sseConnections = new ConnectionLimiter(config);
   const app = testApp({
     config,
     ...memoryStores(config),
@@ -501,6 +501,33 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     for (const res of open.slice(1)) await res.body?.cancel();
   });
 
+  it('Pod의 자리가 다 차면 다른 사용자의 연결은 변경 신호 한 번과 다시 올 때를 받고 닫히고, 자리가 나면 열린다 (T399)', async () => {
+    const { app, lines } = setup({ overrides: { sseMaxConnections: 1 } });
+    const seated = await nativeSignup(app);
+    const other = await nativeSignup(app, { email: 'someone-else@tooday.app' });
+    const stream = await sse(app, seated.accessToken);
+    const waits: number[] = [];
+    for (let count = 0; count < 20; count += 1) {
+      const text = await (await sse(app, other.accessToken)).text();
+      const [, wait] = /^event: change\ndata: \nretry: (\d+)\n\n$/.exec(text) ?? [];
+      waits.push(Number(wait));
+    }
+    expect(waits.filter((wait) => wait >= 30_000 && wait < 55_000)).toHaveLength(20);
+    expect(new Set(waits).size).toBeGreaterThan(1);
+    expect(lines.filter(({ message }) => message === 'rate_limited')).toEqual([]);
+    expect(lines.filter(({ message }) => message === 'sse_capacity_reached')).toEqual([
+      { level: 'warn', message: 'sse_capacity_reached', fields: { maxConnections: 1, suppressed: 0 } },
+    ]);
+
+    await stream.body?.cancel();
+    await Bun.sleep(10);
+    const opened = await sse(app, other.accessToken);
+    const reader = opened.body?.getReader();
+    expect(new TextDecoder().decode((await reader?.read())?.value)).toStartWith('event: change');
+    expect(await Promise.race([reader?.read(), Bun.sleep(50).then(() => 'still open')])).toBe('still open');
+    await reader?.cancel();
+  });
+
   it('자리가 다 차도 같은 연결 id로 다시 붙으면 앞의 스트림을 닫고 그 자리를 이어받는다 (T382)', async () => {
     const { app, sseConnections } = setup({ overrides: { sseMaxConnectionsPerUser: 2 } });
     const { accessToken, user } = await nativeSignup(app);
@@ -625,10 +652,11 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const takeovers = new InMemorySyncBroker({ logger: silentLogger });
     const taken: TakenSeat[] = [];
     takeovers.onSeatTaken((seat) => taken.push(seat));
-    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers });
+    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers, overrides: { sseMaxConnections: 1 } });
     const { accessToken, user } = await nativeSignup(app);
     expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
     expect(sseConnections.count(user.id)).toBe(0);
+    expect(sseConnections.isFull).toBe(false);
     expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
@@ -728,11 +756,13 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       ],
     ])('어떻게 끝나도 구독과 두 자리를 한 번씩만 놓는다: %s', async (_name, overrides, end) => {
       const { calls, slotOwners, ...stores } = recordingStores();
-      const stream = await openStream({ ...stores, overrides });
+      const stream = await openStream({ ...stores, overrides: { sseMaxConnections: 1, ...overrides } });
+      expect(stream.sseConnections.isFull).toBe(true);
       await end(stream);
       await settle();
       expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
       expect(stream.sseConnections.count(stream.userId)).toBe(0);
+      expect(stream.sseConnections.isFull).toBe(false);
       expect(stream.received.closed).toBe(true);
 
       await advance(PING_INTERVAL_MS);
@@ -743,13 +773,18 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
 
     it('받는 쪽이 읽지 않아도 최대 수명이 지나면 구독과 두 자리를 한 번씩 놓는다 (T401)', async () => {
       const { calls, sseSlots, sync } = recordingStores();
-      const { app, sseConnections } = setup({ sseSlots, sync, overrides: { sseMaxLifetimeMs: 4 * PING_INTERVAL_MS } });
+      const { app, sseConnections } = setup({
+        sseSlots,
+        sync,
+        overrides: { sseMaxConnections: 1, sseMaxLifetimeMs: 4 * PING_INTERVAL_MS },
+      });
       const { accessToken, user } = await nativeSignup(app);
       const unread = await sse(app, accessToken);
       await settle();
       expect(sseConnections.count(user.id)).toBe(1);
       for (let ping = 0; ping < 4; ping += 1) await advance(PING_INTERVAL_MS);
       expect(sseConnections.count(user.id)).toBe(0);
+      expect(sseConnections.isFull).toBe(false);
       expect(calls.filter((call) => call !== 'renew')).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
       expect(unread.bodyUsed).toBe(false);
       await advance(PING_INTERVAL_MS);
@@ -772,6 +807,15 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       await got.body?.cancel();
     });
 
+    it('Pod의 자리가 다 차면 공유 자리를 잡지 않는다 (T399)', async () => {
+      const { calls, ...stores } = recordingStores();
+      const { app, reader } = await openStream({ ...stores, overrides: { sseMaxConnections: 1 } });
+      const other = await nativeSignup(app, { email: 'someone-else@tooday.app' });
+      expect(await (await sse(app, other.accessToken)).text()).toStartWith('event: change');
+      expect(calls).toEqual(['acquire', 'subscribe']);
+      await reader.cancel();
+    });
+
     it('구독에 실패해도 두 자리를 한 번씩 놓는다', async () => {
       const { calls, sseSlots } = recordingStores();
       const sync: SyncBroker = {
@@ -780,11 +824,12 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
         },
         notify: () => {},
       };
-      const { app, sseConnections } = setup({ sseSlots, sync });
+      const { app, sseConnections } = setup({ sseSlots, sync, overrides: { sseMaxConnections: 1 } });
       const { accessToken, user } = await nativeSignup(app);
       expect(await (await sse(app, accessToken)).text()).toBe('');
       expect(calls).toEqual(['acquire', 'release']);
       expect(sseConnections.count(user.id)).toBe(0);
+      expect(sseConnections.isFull).toBe(false);
     });
 
     it('공유 자리 저장소가 없어도 서버가 끊으면 구독과 이 인스턴스의 자리를 놓고 스트림을 닫는다', async () => {
@@ -870,7 +915,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
           return slot.promise;
         },
       });
-      const { app, sseConnections } = setup(stores);
+      const { app, sseConnections } = setup({ ...stores, overrides: { sseMaxConnections: 1 } });
       const { accessToken, user } = await nativeSignup(app);
       const opening = sse(app, accessToken);
       await asked.promise;
@@ -879,6 +924,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(await (await opening).text()).toBe('');
       expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
       expect(sseConnections.count(user.id)).toBe(0);
+      expect(sseConnections.isFull).toBe(false);
       expect(jest.getTimerCount()).toBe(0);
     });
 
@@ -892,7 +938,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
           return answers.shift() ?? Promise.resolve(true);
         },
       });
-      const { app, sseConnections } = setup(stores);
+      const { app, sseConnections } = setup({ ...stores, overrides: { sseMaxConnections: 1 } });
       const { accessToken, user } = await nativeSignup(app);
       const tab = `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
       const opening = sse(app, accessToken, tab);
@@ -904,6 +950,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(sseConnections.count(user.id)).toBe(1);
       await after.body?.cancel();
       expect(sseConnections.count(user.id)).toBe(0);
+      expect(sseConnections.isFull).toBe(false);
     });
 
     it('공유 자리의 답보다 빼앗겼다는 알림이 먼저 와도, 스트림을 바로 닫고 두 자리를 놓는다 (T382)', async () => {
