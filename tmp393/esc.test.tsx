@@ -129,5 +129,5 @@ for (const [how, go] of Object.entries(drop)) for (const text of [task.title, '�
     await d.answer(new Error('x'));
     type(OURS); await leave();
     console.log(`M|저장 중 ${how}, "${text}" 씀, 실패, 앞 제목으로 고침: 보낸 것 ${d.patches.map((p) => p.title).join(' ')} 화면 ${field().value}`);
-    await d.answer().catch(() => {});
+    await d.answer();
   });
