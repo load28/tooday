@@ -1,7 +1,7 @@
 import { Field as ArkField } from '@ark-ui/react/field';
 import * as stylex from '@stylexjs/stylex';
-import { type ComponentPropsWithRef, useRef } from 'react';
-import { isHeldEnter } from '@/shared/ui/held-enter';
+import type { ComponentPropsWithRef } from 'react';
+import { ignoreHeldEnter } from '@/shared/ui/held-enter';
 import type { ControlSx } from '@/styles/sx';
 import { text } from '@/styles/text.styles';
 import { anim, color, radii, size as sizeVars, space, tracking } from '@/styles/tokens.stylex';
@@ -73,22 +73,7 @@ type InputOwnProps = {
 type InputProps = InputOwnProps & Omit<ComponentPropsWithRef<'input'>, keyof InputOwnProps | 'style' | 'className'>;
 
 /** Field 컨텍스트가 있으면 id·aria 배선을 물려받고, 없으면 일반 input으로 동작한다. */
-export function Input({ variant = 'box', size = 'md', sx, onKeyDown, onCompositionEnd, ...rest }: InputProps) {
-  const compositionJustEnded = useRef(false);
+export function Input({ variant = 'box', size = 'md', sx, onKeyDown, ...rest }: InputProps) {
   const look = variant === 'inline' ? [text.display, base.inline] : [base.box, sizes[size]];
-  return (
-    <ArkField.Input
-      {...rest}
-      onCompositionEnd={(event) => {
-        onCompositionEnd?.(event);
-        compositionJustEnded.current = true;
-      }}
-      onKeyDown={(event) => {
-        onKeyDown?.(event);
-        if (isHeldEnter(event) && !compositionJustEnded.current) event.preventDefault();
-        compositionJustEnded.current = false;
-      }}
-      {...stylex.props(base.root, ...look, sx)}
-    />
-  );
+  return <ArkField.Input {...rest} onKeyDown={ignoreHeldEnter(onKeyDown)} {...stylex.props(base.root, ...look, sx)} />;
 }

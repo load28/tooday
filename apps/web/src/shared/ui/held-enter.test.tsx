@@ -11,7 +11,7 @@ import { Row } from '@/shared/ui/row';
 
 afterEach(cleanup);
 
-const onKeyDown = vi.fn();
+const onKeyDown = vi.fn(({ defaultPrevented }: { defaultPrevented: boolean }) => defaultPrevented);
 
 const BUTTONS = [
   { name: 'BaseButton', ui: <BaseButton onKeyDown={onKeyDown}>누름</BaseButton> },
@@ -62,9 +62,10 @@ describe.each(BUTTONS)('누르고 있는 Enter (T383): $name', ({ ui }) => {
     return event;
   };
 
-  it('되풀이된 Enter는 브라우저가 클릭으로 바꾸지 못하게 막고, 부르는 쪽의 처리는 부른다', () => {
+  it('되풀이된 Enter는 브라우저가 클릭으로 바꾸지 못하게 막고, 부르는 쪽의 처리는 그보다 먼저 부른다', () => {
     expect(keyDown('Enter', true).defaultPrevented).toBe(true);
     expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onKeyDown).toHaveReturnedWith(false);
   });
 
   it.each([
@@ -77,49 +78,26 @@ describe.each(BUTTONS)('누르고 있는 Enter (T383): $name', ({ ui }) => {
 });
 
 describe('누르고 있는 Enter (T389): 글자 칸', () => {
-  const onCompositionEnd = vi.fn();
-
-  const renderInput = () => {
-    onKeyDown.mockClear();
-    onCompositionEnd.mockClear();
-    render(<Input aria-label="이름" onKeyDown={onKeyDown} onCompositionEnd={onCompositionEnd} />);
+  const keyDown = (key: string, repeat: boolean) => {
+    render(<Input aria-label="이름" onKeyDown={onKeyDown} />);
     const input = screen.getByLabelText('이름');
-    return {
-      isBlocked: (init: KeyboardEventInit) => !fireEvent.keyDown(input, init),
-      endComposition: () => fireEvent.compositionEnd(input),
-    };
+    const event = createEvent.keyDown(input, { key, repeat });
+    onKeyDown.mockClear();
+    fireEvent(input, event);
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    return event;
   };
 
-  const ENTER = { key: 'Enter' };
-  const HELD_ENTER = { key: 'Enter', repeat: true };
-
-  it('되풀이된 Enter는 폼을 다시 제출하지 못하게 막고, 부르는 쪽의 처리는 부른다', () => {
-    const { isBlocked } = renderInput();
-    expect([ENTER, HELD_ENTER, HELD_ENTER].map(isBlocked)).toEqual([false, true, true]);
-    expect(onKeyDown).toHaveBeenCalledTimes(3);
-  });
-
-  it('다른 곳에서 누른 채 들어온 Enter도 막는다', () => {
-    expect(renderInput().isBlocked(HELD_ENTER)).toBe(true);
-  });
-
-  it.each(['a', 'Backspace', 'ArrowLeft'])('다른 키의 되풀이는 그대로 둔다: %s', (key) => {
-    expect(renderInput().isBlocked({ key, repeat: true })).toBe(false);
-  });
-
-  it('조합을 확정한 Enter가 되풀이로 다시 오면 한 번은 제출하게 두고, 그 뒤는 막는다', () => {
-    const { isBlocked, endComposition } = renderInput();
-    endComposition();
-    expect(onCompositionEnd).toHaveBeenCalledTimes(1);
-    expect([HELD_ENTER, HELD_ENTER, HELD_ENTER].map(isBlocked)).toEqual([false, true, true]);
+  it('되풀이된 Enter는 폼을 다시 제출하지 못하게 막고, 부르는 쪽의 처리는 그보다 먼저 부른다', () => {
+    expect(keyDown('Enter', true).defaultPrevented).toBe(true);
+    expect(onKeyDown).toHaveReturnedWith(false);
   });
 
   it.each([
-    ['새로 누른 Enter', ENTER],
-    ['다른 키', { key: 'a' }],
-  ])('조합이 다른 까닭으로 끝났으면, %s 다음에 되풀이된 Enter는 막는다', (_name, next) => {
-    const { isBlocked, endComposition } = renderInput();
-    endComposition();
-    expect([next, HELD_ENTER].map(isBlocked)).toEqual([false, true]);
+    ['처음 누른 Enter', 'Enter', false],
+    ['되풀이된 글자', 'a', true],
+    ['되풀이된 지우기', 'Backspace', true],
+  ])('%s는 막지 않는다', (_name, key, repeat) => {
+    expect(keyDown(key, repeat).defaultPrevented).toBe(false);
   });
 });
