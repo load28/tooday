@@ -31,7 +31,7 @@ index db3d431..b242230 100644
 +    const counted = Object.entries(await countedByReadyAlarm());
 +    expect(counted).not.toEqual([]);
 +    const proxy = startFreezableProxy(pgAppTestUrl);
-+    const bff = await startServer({ DATABASE_URL: proxy.url });
++    const bff = await startServer({ NODE_ENV: 'development', DATABASE_URL: proxy.url });
 +    const countedLines = () => bff.logs('request').filter((line) => counted.every(([field, value]) => line[field] === value));
 +    try {
 +      expect(await bff.ready()).toEqual(READY);

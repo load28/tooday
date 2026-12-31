@@ -30,7 +30,7 @@ async function connect(user: string, again?: string) {
     const over = () => { clearTimeout(t); done(); };
     Bun.connect({ hostname: '127.0.0.1', port: PORT, socket: {
       open(s) { s.write(`GET /sync/events?connection=${crypto.randomUUID()} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${token}\r\nAccept: text/event-stream\r\n\r\n`); },
-      data(s, d) { const x = d.toString(); if (/retry: \d{5}/.test(x)) { if (!(s as any).data) { (s as any).data = 2; refuse(x); over(); } } else if (x.includes('event: change')) { signals += 1; if (!(s as any).data) { (s as any).data = 1; open += 1; over(); } } },
+      data(s, d) { const x = d.toString(); if (/retry: \d{5}/.test(x)) { if (!(s as any).data) { (s as any).data = 2; refuse(x); s.end(); over(); } } else if (x.includes('event: change')) { signals += 1; if (!(s as any).data) { (s as any).data = 1; open += 1; over(); } } },
       close(s) { if ((s as any).data === 1) { open -= 1; closed += 1; } over(); }, error() { over(); },
     } } as never).then((s) => sockets.push(s), over);
   });

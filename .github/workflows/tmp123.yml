@@ -8,7 +8,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  tf_T397:
+  capt_1:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -38,8 +38,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh tf T397
-  sseT_N_15000_STEP_5000_CAP_5000_POLL_1_LOGIN_1_LIMIT_1g_R_1:
+      - run: bash tmp123/run.sh capt 1
+  sseT_N_20000_STEP_5000_CAP_5000_POLL_1_LOGIN_1_R_1:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -69,8 +69,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh sseT N=15000 STEP=5000 CAP=5000 POLL=1 LOGIN=1 LIMIT=1g R=1
-  sseT_N_15000_STEP_5000_CAP_5000_POLL_1_LOGIN_1_LIMIT_768m_R_1:
+      - run: bash tmp123/run.sh sseT N=20000 STEP=5000 CAP=5000 POLL=1 LOGIN=1 R=1
+  sseT_N_20000_STEP_5000_CAP_5000_POLL_1_LOGIN_1_R_2:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -100,8 +100,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh sseT N=15000 STEP=5000 CAP=5000 POLL=1 LOGIN=1 LIMIT=768m R=1
-  sseT_N_15000_STEP_5000_CAP_5000_LOGIN_1_R_1:
+      - run: bash tmp123/run.sh sseT N=20000 STEP=5000 CAP=5000 POLL=1 LOGIN=1 R=2
+  sseT_N_20000_STEP_5000_CAP_5000_POLL_1_LOGIN_1_LIMIT_1g_HOLD_5_R_1:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -131,8 +131,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh sseT N=15000 STEP=5000 CAP=5000 LOGIN=1 R=1
-  sseT_N_15000_STEP_2500_CAP_2500_POLL_1_LOGIN_1_R_1:
+      - run: bash tmp123/run.sh sseT N=20000 STEP=5000 CAP=5000 POLL=1 LOGIN=1 LIMIT=1g HOLD=5 R=1
+  sseT_N_20000_STEP_5000_CAP_5000_POLL_1_HOLD_5_R_1:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -162,8 +162,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh sseT N=15000 STEP=2500 CAP=2500 POLL=1 LOGIN=1 R=1
-  sseT_N_15000_STEP_5000_CAP_5000_POLL_1_R_1:
+      - run: bash tmp123/run.sh sseT N=20000 STEP=5000 CAP=5000 POLL=1 HOLD=5 R=1
+  sseT_N_20000_STEP_2500_CAP_2500_POLL_1_LOGIN_1_R_1:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     services:
@@ -193,4 +193,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp123/run.sh sseT N=15000 STEP=5000 CAP=5000 POLL=1 R=1
+      - run: bash tmp123/run.sh sseT N=20000 STEP=2500 CAP=2500 POLL=1 LOGIN=1 R=1
