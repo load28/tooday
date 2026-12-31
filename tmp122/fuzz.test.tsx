@@ -53,15 +53,20 @@ const CASES: [string, string, string][] = [
   ['고쳤다 되돌리고 남이 T로', 'focus A 회의 남:T blur', 'T'],
   ['고친 채 남이 T로', 'focus A 남:T blur', 'A'],
   ['A는 되고 B는 실패, B 그대로 다시 나감', 'focus A blur focus B blur ok fail focus blur', 'B'],
+  ['A와 B가 도는 동안 A로 다시 고침, 둘 다 됨', 'focus A blur focus B blur focus A ok ok blur', 'A'],
+  ['A와 B가 도는 동안 A로 다시 고치고 나감', 'focus A blur focus B blur focus A blur ok ok ok', 'A'],
+  ['둘 다 된 뒤 남이 T로', 'focus A blur focus B blur ok ok 남:T', 'T'],
+  ['둘 다 실패, 처음 제목을 두고 남이 T로', 'focus A blur focus B blur fail fail focus 회의 남:T blur', 'T'],
+  ['A는 됨, 남이 T로, B는 실패, A로 고침', 'focus A blur focus B blur ok 남:T fail focus A blur', 'T'],
   ['A는 실패, B는 됨', 'focus A blur focus B blur fail ok', 'B'],
 ];
 it('cases', async () => {
   for (const [name, steps, want] of CASES) {
     const out: string[] = [];
-    for (const v of ['main', 'design', 'mine', 'derived']) {
+    for (const v of ['main', 'design', 'mine', 'derived', 'latest', 'both']) {
       const { log } = await run((await import(`./${v}.tsx`)).TaskDetailScreen, steps.split(' '));
-      const end = log.at(-1)!.slice(2);
-      out.push(`${v} ${end}${end === want ? '' : ' ✗'}`);
+      const end = log.at(-1)!.slice(2), seen = log.filter((l) => !l.startsWith('보냄')).at(-2)!.split(' ')[0];
+      out.push(`${v} ${end}${end === want ? '' : ' ✗'}${seen === want ? '' : `(보임 ${seen})`}`);
     }
     console.log(`M|${name}: 맞는 답 ${want} | ${out.join(' | ')}`);
   }
@@ -74,7 +79,7 @@ it('fuzz', async () => {
   let n = 0, sentDiff = 0, seenDiff = 0, pullDiff = 0; const shown: { len: number; line: string }[] = [], shownSeen: { len: number; line: string }[] = [];
   const N = Number(process.env.N ?? 600);
   for (let i = 0; i < N; i += 1) {
-    const steps = ['focus', ...Array.from({ length: 3 + rnd(9) }, () => all[rnd(all.length)]!), 'blur'];
+    const texts = ['A', 'B', '회의'], text = () => texts[rnd(3)]!; const more = [() => ['focus', text(), 'blur'], () => ['focus', text(), 'blur'], () => ['ok'], () => ['fail'], () => ['fail'], () => ['남:T'], () => ['focus', text()], () => ['blur']]; const steps = process.env.DENSE ? [...['focus', text(), 'blur', 'focus', text(), 'blur'], ...Array.from({ length: 2 + rnd(5) }, () => more[rnd(more.length)]!()).flat(), 'blur'] : ['focus', ...Array.from({ length: 3 + rnd(9) }, () => all[rnd(all.length)]!), 'blur'];
     const x = await run(a, steps), y = await run(b, steps); n += 1;
     if (x.sent.join() !== y.sent.join()) { sentDiff += 1; { const left = [...x.sent.slice(0, -1)]; for (const e of y.sent.slice(0, -1)) { const i = left.indexOf(e); if (i < 0) console.log('M|!! 새로 보냄', steps.join(' ')); else left.splice(i, 1); } } shown.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.sent.join(' ')} | ${B} ${y.sent.join(' ')}` }); }
     else if (x.log.join() !== y.log.join()) { seenDiff += 1; shownSeen.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.log.join(',')} | ${B} ${y.log.join(',')}` }); }
