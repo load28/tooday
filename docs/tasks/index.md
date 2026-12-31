@@ -407,3 +407,5 @@
 | T384 | [프로젝트의 업무가 많을 때 화면 밖의 줄은 보일 때 그린다](T384-draw-project-rows-on-screen.md) | 중간 | ✅ 완료 |
 | T385 | [설정의 계정 시트를 파일로 나누고, 오류·확인·취소를 한 곳에 모은다](T385-split-account-sheets.md) | 중간 | ✅ 완료 |
 | T386 | [js-yaml 취약점으로 실패하는 Dependency audit 해소](T386-js-yaml-audit-override.md) | 높음 | ✅ 완료 |
+| T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
+| T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
