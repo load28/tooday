@@ -9,7 +9,7 @@ describe('RedisSseSlotStore 응답 상한', () => {
   it('Redis 응답이 상한 안에 오지 않으면 잡기·연장·반납이 던진다', async () => {
     const store = new RedisSseSlotStore({ send: () => new Promise<never>(() => {}) }, { timeoutMs: 20 });
     expect(await rejectionOf(store.acquire(slot('u1', 'a'), 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
-    expect(await rejectionOf(store.renew(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+    expect(await rejectionOf(store.renew(slot('u1', 'a'), 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
     expect(await rejectionOf(store.release(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
   });
 });
@@ -20,15 +20,15 @@ describe('RedisSseSlotStore 명령', () => {
     const store = new RedisSseSlotStore({
       send: async (command: string, args: string[]) => {
         calls.push([command, args]);
-        return [1, []];
+        return command === 'EVALSHA' && calls.length > 1 ? 1 : [1, []];
       },
     });
     expect((await store.acquire(slot('u1', 'a'), 3)).held).toBe(true);
-    await store.renew(slot('u1', 'a'));
+    expect(await store.renew(slot('u1', 'a'), 3)).toBe(true);
     await store.release(slot('u1', 'a'));
     expect(calls.map(([command, args]) => [command, command === 'EVALSHA' ? args.slice(1) : args])).toEqual([
       ['EVALSHA', ['1', 'sse:u1', 'a:lease', 'a:', '3', '60000']],
-      ['EVALSHA', ['1', 'sse:u1', 'a:lease', '60000']],
+      ['EVALSHA', ['1', 'sse:u1', 'a:lease', 'a:', '3', '60000']],
       ['ZREM', ['sse:u1', 'a:lease']],
     ]);
   });
@@ -60,12 +60,24 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
     expect((await alive.acquire(slot('u1', 'x'), 1)).held).toBe(true);
   });
 
+  it('다른 연결이 키를 살려 두어도 만료된 임대는 세지 않는다 (T388)', async () => {
+    const redis = await testRedis();
+    const dying = new RedisSseSlotStore(redis, { ttlMs: 100 });
+    const alive = new RedisSseSlotStore(redis, { ttlMs: 10_000 });
+    expect((await dying.acquire(slot('u1', 'dead'), 2)).held).toBe(true);
+    expect((await alive.acquire(slot('u1', 'x'), 2)).held).toBe(true);
+    expect(await alive.renew(slot('u1', 'y'), 2)).toBe(false);
+    await Bun.sleep(150);
+    expect(await alive.renew(slot('u1', 'y'), 2)).toBe(true);
+    expect((await alive.acquire(slot('u1', 'z'), 2)).held).toBe(false);
+  });
+
   it('연장하면 만료되지 않는다', async () => {
     const redis = await testRedis();
     const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
     expect((await store.acquire(slot('u1', 'a'), 1)).held).toBe(true);
     await Bun.sleep(100);
-    await store.renew(slot('u1', 'a'));
+    expect(await store.renew(slot('u1', 'a'), 1)).toBe(true);
     await Bun.sleep(100);
     expect((await store.acquire(slot('u1', 'b'), 1)).held).toBe(false);
   });
@@ -89,12 +101,36 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
     expect((await podA.acquire(slot('u1', 'tab-2'), 2)).held).toBe(true);
     expect((await podA.acquire(slot('u2', 'tab'), 1)).held).toBe(true);
     expect((await podB.acquire(after, 2)).held).toBe(true);
-    await podA.renew(before);
+    expect(await podA.renew(before, 3)).toBe(false);
     expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['tab-2:lease', 'tab:after']);
     await podA.release(before);
     expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(false);
     expect((await podB.acquire(slot('u2', 'tab-2'), 1)).held).toBe(false);
     await podB.release(after);
     expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(true);
+  });
+
+  it('저장소가 자리를 잃었으면 연장이 다시 올린다. 상한이 찼으면 올리지 않고, 아직 앉아 있는 자리는 상한이 차도 이어 간다 (T388)', async () => {
+    const redis = await testRedis();
+    const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
+    expect((await store.acquire(slot('u1', 'a'), 2)).held).toBe(true);
+    await redis.send('FLUSHDB', []);
+    expect(await store.renew(slot('u1', 'a'), 2)).toBe(true);
+    expect(await redis.send('PTTL', ['sse:u1'])).toBeWithin(1, 151);
+    expect((await store.acquire(slot('u1', 'b'), 2)).held).toBe(true);
+    expect(await store.renew(slot('u1', 'c'), 2)).toBe(false);
+    expect(await store.renew(slot('u1', 'a'), 1)).toBe(true);
+    expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['a:lease', 'b:lease']);
+    await Bun.sleep(200);
+    expect(await store.renew(slot('u1', 'c'), 1)).toBe(true);
+    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['c:lease']);
+  });
+
+  it('같은 자리를 다시 잡아도 하나이고, 자기 임대를 빼앗은 것으로 알리지 않는다 (T388)', async () => {
+    const redis = await testRedis();
+    const store = new RedisSseSlotStore(redis);
+    expect(await store.acquire(slot('u1', 'a'), 1)).toEqual({ held: true, takenOverLeaseIds: [] });
+    expect(await store.acquire(slot('u1', 'a'), 1)).toEqual({ held: true, takenOverLeaseIds: [] });
+    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['a:lease']);
   });
 });

@@ -602,7 +602,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
   it('합계 상한 저장소가 실패하면 경고를 남기고 이 인스턴스 상한만으로 연결을 받는다', async () => {
     const brokenSlots: SseSlotStore = {
       acquire: () => Promise.reject(new Error('slots down')),
-      renew: async () => {},
+      renew: async () => true,
       release: async () => {},
     };
     const { app, lines, sseConnections } = setup({ sseSlots: brokenSlots });
@@ -619,7 +619,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
   it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
     const fullSlots: SseSlotStore = {
       acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
-      renew: async () => {},
+      renew: async () => true,
       release: async () => {},
     };
     const takeovers = new InMemorySyncBroker({ logger: silentLogger });
@@ -649,7 +649,10 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
           record('acquire', slot);
           return { held: await acquire(), takenOverLeaseIds: [] };
         },
-        renew: async (slot) => record('renew', slot),
+        renew: async (slot) => {
+          record('renew', slot);
+          return true;
+        },
         release: async (slot) => record('release', slot),
       };
       const broker = new InMemorySyncBroker({ logger: silentLogger });
@@ -767,8 +770,8 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       const { calls, slotOwners, sseSlots, sync } = recordingStores();
       const failing: SseSlotStore = {
         ...sseSlots,
-        renew: async (slot) => {
-          await sseSlots.renew(slot);
+        renew: async (slot, max) => {
+          await sseSlots.renew(slot, max);
           throw new Error('slots down');
         },
         release: async (slot) => {
@@ -814,7 +817,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       await reader.cancel();
     });
 
-    it('공유 자리를 확인하지 못하고 연 연결은 그 자리를 연장하지도 놓지도 않고, 서버가 끊으면 바로 닫힌다', async () => {
+    it('공유 자리를 확인하지 못하고 연 연결은 핑마다 다시 잡아 보고, 서버가 끊으면 바로 닫히며 자리를 놓는다', async () => {
       const { calls, ...stores } = recordingStores({ acquire: () => Promise.reject(new Error('slots down')) });
       const { received, sseConnections, userId } = await openStream(stores);
       await advance(PING_INTERVAL_MS);
@@ -823,7 +826,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       await settle();
       expect(received.closed).toBe(true);
       await advance(PING_INTERVAL_MS);
-      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe']);
+      expect(calls).toEqual(['acquire', 'subscribe', 'acquire', 'unsubscribe', 'release']);
       expect(sseConnections.count(userId)).toBe(0);
     });
 
