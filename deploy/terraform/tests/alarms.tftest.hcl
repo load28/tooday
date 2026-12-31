@@ -45,6 +45,17 @@ override_resource {
 }
 
 override_resource {
+  target = aws_cloudwatch_log_metric_filter.bff_ready
+}
+
+override_resource {
+  target = aws_cloudwatch_metric_alarm.bff_not_ready
+  values = {
+    arn = "arn:aws:cloudwatch:ap-northeast-2:111122223333:alarm:tooday-production-bff-not-ready"
+  }
+}
+
+override_resource {
   target = aws_sns_topic.operations_alerts
   values = {
     arn = "arn:aws:sns:ap-northeast-2:111122223333:tooday-production-operations-alerts"
@@ -59,7 +70,7 @@ override_resource {
   target = aws_sns_topic_subscription.operations_alerts_email
 }
 
-run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+run "alarms_reach_the_operators" {
   command = apply
 
   plan_options {
@@ -121,6 +132,56 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
 
   assert {
     condition = {
+      log_group_name = aws_cloudwatch_log_metric_filter.bff_ready.log_group_name
+      pattern        = aws_cloudwatch_log_metric_filter.bff_ready.pattern
+      value          = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].value
+      default_value  = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].default_value
+      without_unit   = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].unit == null
+      } == {
+      log_group_name = "/tooday-production/containers"
+      pattern        = "{ ($.message = \"request\") && ($.path = \"/ready\") && ($.status = 200) }"
+      value          = "1"
+      default_value  = "0"
+      without_unit   = true
+    }
+    error_message = "지표가 로그 그룹의 /ready에 200으로 답한 줄을 세지 않는다."
+  }
+
+  assert {
+    condition = {
+      namespace           = aws_cloudwatch_metric_alarm.bff_not_ready.namespace
+      metric_name         = aws_cloudwatch_metric_alarm.bff_not_ready.metric_name
+      statistic           = aws_cloudwatch_metric_alarm.bff_not_ready.statistic
+      period              = aws_cloudwatch_metric_alarm.bff_not_ready.period
+      evaluation_periods  = aws_cloudwatch_metric_alarm.bff_not_ready.evaluation_periods
+      comparison_operator = aws_cloudwatch_metric_alarm.bff_not_ready.comparison_operator
+      threshold           = aws_cloudwatch_metric_alarm.bff_not_ready.threshold
+      treat_missing_data  = aws_cloudwatch_metric_alarm.bff_not_ready.treat_missing_data
+      evaluation_window   = aws_cloudwatch_metric_alarm.bff_not_ready.evaluation_window
+      actions_enabled     = aws_cloudwatch_metric_alarm.bff_not_ready.actions_enabled != false
+      alarm_actions       = aws_cloudwatch_metric_alarm.bff_not_ready.alarm_actions
+      ok_actions          = aws_cloudwatch_metric_alarm.bff_not_ready.ok_actions
+      warm_up_blocks      = length(aws_cloudwatch_metric_alarm.bff_not_ready.warm_up_configuration)
+      } == {
+      namespace           = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].namespace
+      metric_name         = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].name
+      statistic           = "Sum"
+      period              = 60
+      evaluation_periods  = 5
+      comparison_operator = "LessThanThreshold"
+      threshold           = 1
+      treat_missing_data  = "breaching"
+      evaluation_window   = tolist([{ wall_clock_window = tolist([{ timezone = "UTC" }]) }])
+      actions_enabled     = true
+      alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
+      ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
+      warm_up_blocks      = 0
+    }
+    error_message = "BFF 준비 경보의 조건이나 알릴 곳이 바뀌었다."
+  }
+
+  assert {
+    condition = {
       topic      = aws_sns_topic_policy.operations_alerts.arn
       statements = jsondecode(aws_sns_topic_policy.operations_alerts.policy).Statement
       } == {
@@ -131,10 +192,13 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
         Principal = { Service = "cloudwatch.amazonaws.com" }
         Action    = "sns:Publish"
         Resource  = aws_sns_topic.operations_alerts.arn
-        Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
+        Condition = { ArnEquals = { "aws:SourceArn" = [
+          aws_cloudwatch_metric_alarm.audit_retention_overdue.arn,
+          aws_cloudwatch_metric_alarm.bff_not_ready.arn,
+        ] } }
       }]
     }
-    error_message = "알림 토픽에는 이 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
+    error_message = "알림 토픽에는 이 두 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
   }
 
   assert {
@@ -155,6 +219,8 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
         topic_policy  = aws_sns_topic_policy.operations_alerts
         metric_filter = aws_cloudwatch_log_metric_filter.audit_retention_finished
         alarm         = aws_cloudwatch_metric_alarm.audit_retention_overdue
+        ready_filter  = aws_cloudwatch_log_metric_filter.bff_ready
+        ready_alarm   = aws_cloudwatch_metric_alarm.bff_not_ready
       }) :
       name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
       } == {
@@ -170,6 +236,12 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
         "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "evaluate_low_sample_count_percentiles",
         "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
         "threshold", "treat_missing_data", "warm_up_configuration",
+      ])
+      ready_filter = toset(["id", "log_group_name", "metric_transformation", "name", "pattern", "region"])
+      ready_alarm = toset([
+        "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "evaluate_low_sample_count_percentiles",
+        "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
+        "threshold", "treat_missing_data",
       ])
     }
     error_message = "알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 알림이 막히지 않는 속성이면 이 목록에 적는다"

@@ -4,7 +4,7 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import type { Project, Task, TaskStatus } from '@tooday/shared';
 import { ChevronLeft, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
 import { STATUS_CHIP_TONE, STATUS_DOT_TONE, STATUS_ORDER } from '@/entities/task/status';
 import { useTaskDetailSheetStore } from '@/features/tasks/detail-sheet-store';
@@ -110,6 +110,11 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         () => {},
       );
   };
+  const commitOnLeaving = useEffectEvent(() => {
+    commitTitle();
+    renameTask.reset();
+  });
+  useEffect(() => () => commitOnLeaving(), []);
 
   return (
     <Screen
