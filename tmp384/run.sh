@@ -9,6 +9,6 @@ prop) f=$2; shift 2; for v in "$@"; do git reset -q --hard; python3 tmp384/v.py 
 mut) timeout 1000 python3 tmp384/mut.py T384 ${2:-0/1} ;;
 all) biome check --write --diagnostic-level=error apps packages scripts >/dev/null 2>&1; git diff; biome check apps packages scripts 2>&1 | tail -20; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | tail -5 ;;
 web) (cd apps/web && timeout 500 vitest run 2>&1 | grep -E 'Tests|FAIL|Error:' | head -40) ;;
-screens) bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E 'pass|fail|rror|xpected|eceived' | tail -80 ;;
+screens) bun test ./scripts/signed-in-screens.test.ts 2>&1 | grep -E 'pass|fail|rror|xpected|eceived' | grep -E 'T384|[0-9]+ (pass|fail)|\(fail|rror|xpected|eceived' | tail -80 ;;
 esac
 exit 0
