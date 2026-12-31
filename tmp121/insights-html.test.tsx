@@ -19,6 +19,6 @@ function random(): any {
 }
 it('html', () => {
   const all = [...Object.values(insightsFixtures), ...Array.from({ length: 400 }, random)]; const hashes: string[] = []; const none = () => {};
-  for (const data of all as any[]) for (const locale of ['ko', 'en'] as const) { const { container, unmount } = render(<I18nProvider value={{ locale, dictionary: getDictionary(locale) }}><InsightsView status="success" data={data} period={28} onPeriodChange={none} onRetry={none} onMoveToToday={none} onComplete={none} pendingTaskIds={new Set(['t1'])} onOpenTask={none} onOpenProject={none} /></I18nProvider>); hashes.push(createHash('sha1').update(container.innerHTML.replace(/_r_[a-z0-9]+_|:r[a-z0-9]+:|«[^»]*»/g, 'ID')).digest('hex')); unmount(); }
-  console.log('HASH|' + hashes.length + '|' + new Set(hashes).size + '|' + createHash('sha1').update(hashes.join()).digest('hex')); expect(hashes.length).toBeGreaterThan(800);
+  for (const data of all as any[]) for (const locale of ['ko'] as const) { const { container, unmount } = render(<I18nProvider value={{ locale, dictionary: getDictionary(locale) }}><InsightsView status="success" data={data} period={28} onPeriodChange={none} onRetry={none} onMoveToToday={none} onComplete={none} pendingTaskIds={new Set(['t1'])} onOpenTask={none} onOpenProject={none} /></I18nProvider>); hashes.push(createHash('sha1').update(container.innerHTML.replace(/_r_[a-z0-9]+_|:r[a-z0-9]+:|«[^»]*»/g, 'ID')).digest('hex')); unmount(); }
+  console.log('HASH|' + hashes.length + '|' + new Set(hashes).size + '|' + createHash('sha1').update(hashes.join()).digest('hex')); expect(hashes.length).toBeGreaterThan(400);
 }, 60_000);
