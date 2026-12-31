@@ -48,7 +48,7 @@ async function startProbe() {
     });
     const top = (m: Map<string, number>, k: number) => [...m].sort((x, y) => y[1] - x[1]).slice(0, k).map(([f, ms]) => `${f}=${ms.toFixed(0)}`).join(' ; ');
     console.log(`M|${process.env.WHICH}|${n}|찾음 ${found.toFixed(0)}|멈춤 ${worst.gap.toFixed(0)}|그때 cpu ${worst.cpu.toFixed(0)}|시작 ${worst.from.toFixed(0)}|gc ${gcs.reduce((x, y) => x + y, 0).toFixed(0)} 최대 ${Math.max(0, ...gcs).toFixed(0)}`);
-    if (worst.gap > 150) { console.log(`P|${top(self, 8)}`); console.log(`S|${top(stacks, 3)}`); }
+    if (worst.gap > 120) { console.log(`P|${top(self, 8)}`); console.log(`S|${top(stacks, 3)}`); }
   } };
 }""")
 s=s.replace("  it('상세를 연 뒤 시트를 열기 전에 바뀐 길이', async () => {","  it('상세를 연 뒤 시트를 열기 전에 바뀐 길이', { timeout: 60_000 }, async () => {",1)

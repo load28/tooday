@@ -8,153 +8,267 @@ defaults:
   run:
     shell: bash
 jobs:
-  web0:
+  intl0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 679f067
+      WHICH: intl0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web1:
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 679f067
+      WHICH: intl1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web2:
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 679f067
+      WHICH: intl2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web3:
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 679f067
+      WHICH: intl3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web4:
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  main0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6
+      WHICH: main0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web5:
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6
+      WHICH: main1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web6:
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6
+      WHICH: main2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web7:
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6
+      WHICH: main3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web8:
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6-alone
+      WHICH: main4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 30); do bun run test src/features/tasks/task-detail-screen.test.tsx 2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
-  web9:
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main5:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: 5f0cba6-alone
+      WHICH: main5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
-      - run: cd apps/web && for i in $(seq 30); do bun run test src/features/tasks/task-detail-screen.test.tsx 2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  main7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
+  warm7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: warm7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: python3 tmpweb/patch.py
+      - run: sed -i "s#setupFiles: #globalSetup: ['../../tmpweb/global.ts'], setupFiles: #" apps/web/vite.config.ts
+      - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
