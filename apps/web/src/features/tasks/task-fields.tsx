@@ -208,12 +208,7 @@ function ScheduleFields({ startAt, durationMin, onClose, onApply }: ScheduleFiel
         <Text variant="label" tone="secondary">
           {t.schedule.startLabel}
         </Text>
-        <Input
-          type="time"
-          step={900}
-          value={shown.startAt}
-          onChange={(event) => edit({ startAt: event.currentTarget.value })}
-        />
+        <Input type="time" step={900} value={shown.startAt} onChange={(event) => edit({ startAt: event.currentTarget.value })} />
       </Stack>
       <Stack gap="md">
         <Text variant="label" tone="secondary">
