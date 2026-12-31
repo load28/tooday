@@ -246,6 +246,16 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     expect(saved().title).toBe(OURS);
   });
 
+  it('고친 제목은 그사이 다른 기기가 바꿨어도 화면을 떠날 때 저장한다 (T398)', async () => {
+    const { patches, saved, changeElsewhere } = await openDetail();
+    edit(OURS);
+    await changeElsewhere({ title: THEIRS });
+    cleanup();
+    await settled();
+    expect(patches).toEqual([{ title: OURS }]);
+    expect(saved().title).toBe(OURS);
+  });
+
   it('칸을 나가지 않은 채 다른 업무로 옮겨 가면 고친 제목을 앞의 업무에 저장한다 (T398)', async () => {
     const { patches, saved, moveTo } = await openDetail();
     edit(OURS);
