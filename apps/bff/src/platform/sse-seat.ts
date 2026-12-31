@@ -70,9 +70,11 @@ export async function takeSseSeat({
         lease.release();
         if (hasLeft) return;
         hasLeft = true;
-        lastCheck.then(() => slots.release(slot)).catch(() => {
-          // 임대는 만료로 회수된다
-        });
+        lastCheck
+          .then(() => slots.release(slot))
+          .catch(() => {
+            // 임대는 만료로 회수된다
+          });
       },
     },
   };

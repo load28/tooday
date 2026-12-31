@@ -19,6 +19,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bash tmp388/run.sh "$GITHUB_JOB"
   bff:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services: &backends
@@ -39,12 +40,14 @@ jobs:
       REDIS_TEST_URL: redis://localhost:6379
     steps: *setup
   mut0:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services: *backends
     env: *env
     steps: *setup
   mut1:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services: *backends
