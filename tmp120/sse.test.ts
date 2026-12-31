@@ -22,7 +22,7 @@ function proxy() {
         open(u: any) { c.data.up = u; for (const b of c.data.q) u.write(b); },
         data(_u: any, b: any) { if (!c.data.frozen) c.write(b); }, close() { if (!c.data.frozen) c.end(); }, error() {} } }); },
     data(c: any, b: any) { if (b.toString().includes('GET /sync/events')) c.data.sse = true; const copy = Buffer.from(b); if (c.data.frozen) return; c.data.up ? c.data.up.write(copy) : c.data.q.push(copy); },
-    close(c: any) { links.delete(c); if (!c.data.frozen) c.data.up?.end(); }, error() {} } });
+    close(c: any) { links.delete(c); if (!c.data.frozen && MODE !== 'stallhold') c.data.up?.end(); }, error() {} } });
 }
 beforeAll(async () => {
   proxy();
@@ -48,7 +48,7 @@ test('silent', async () => {
   await add('평소');
   console.log(`SSE ${V} ${MODE} tabs=${TABS} signup=${signed} 평소 ${await sees('평소', 10_000)}`);
   const sse = [...links].filter((c) => c.data.sse);
-  if (MODE === 'stall') { process.kill(bff, 'SIGSTOP'); await Bun.sleep(150_000); process.kill(bff, 'SIGCONT'); }
+  if (MODE.startsWith('stall')) { process.kill(bff, 'SIGSTOP'); await Bun.sleep(150_000); process.kill(bff, 'SIGCONT'); }
   else for (const c of sse) c.data.frozen = true;
   await add('끊긴 뒤');
   console.log(`SSE ${V} ${MODE} tabs=${TABS} 연결 ${sse.length}개, 보이기까지 ${await sees('끊긴 뒤', LIMIT * 1000)}, 그 뒤 연 SSE ${[...links].filter((c) => c.data.sse).length - sse.length}`);
