@@ -61,6 +61,30 @@ index a51a9b3..7e752c8 100644
        expect(sseConnections.count(userId)).toBe(0);
      });
  
+diff --git a/apps/bff/src/platform/connection-limiter.test.ts b/apps/bff/src/platform/connection-limiter.test.ts
+index 8ae2943..0297962 100644
+--- a/apps/bff/src/platform/connection-limiter.test.ts
++++ b/apps/bff/src/platform/connection-limiter.test.ts
+@@ -82,6 +82,19 @@ describe('ConnectionLimiter', () => {
+     expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
+   });
+ 
++  it('자리의 close는 그 연결만 중단하고 자리를 한 번 놓는다 (T388)', () => {
++    const limiter = new ConnectionLimiter(5);
++    const aborted: string[] = [];
++    const mine = limiter.tryAcquire('u1', seat());
++    const other = limiter.tryAcquire('u1', seat());
++    mine?.onClose(() => aborted.push('mine'));
++    other?.onClose(() => aborted.push('other'));
++    mine?.close();
++    mine?.release();
++    expect(aborted).toEqual(['mine']);
++    expect(limiter.count('u1')).toBe(1);
++  });
++
+   it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
+     const limiter = new ConnectionLimiter(2);
+     const closed: string[] = [];
 diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
 index 0f5481e..0798760 100644
 --- a/apps/bff/src/platform/connection-limiter.ts
@@ -297,7 +321,7 @@ index 73fa63b..dca71d2 100644
            // 임대는 만료로 회수된다
          });
 diff --git a/apps/bff/src/platform/sse-slots.test.ts b/apps/bff/src/platform/sse-slots.test.ts
-index 964bf4a..fb05448 100644
+index 964bf4a..7890442 100644
 --- a/apps/bff/src/platform/sse-slots.test.ts
 +++ b/apps/bff/src/platform/sse-slots.test.ts
 @@ -9,7 +9,7 @@ describe('RedisSseSlotStore 응답 상한', () => {
@@ -328,7 +352,24 @@ index 964bf4a..fb05448 100644
        ['ZREM', ['sse:u1', 'a:lease']],
      ]);
    });
-@@ -65,7 +65,7 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+@@ -60,12 +60,24 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+     expect((await alive.acquire(slot('u1', 'x'), 1)).held).toBe(true);
+   });
+ 
++  it('다른 연결이 키를 살려 두어도 만료된 임대는 세지 않는다 (T388)', async () => {
++    const redis = await testRedis();
++    const dying = new RedisSseSlotStore(redis, { ttlMs: 100 });
++    const alive = new RedisSseSlotStore(redis, { ttlMs: 10_000 });
++    expect((await dying.acquire(slot('u1', 'dead'), 2)).held).toBe(true);
++    expect((await alive.acquire(slot('u1', 'x'), 2)).held).toBe(true);
++    expect(await alive.renew(slot('u1', 'y'), 2)).toBe(false);
++    await Bun.sleep(150);
++    expect(await alive.renew(slot('u1', 'y'), 2)).toBe(true);
++    expect((await alive.acquire(slot('u1', 'z'), 2)).held).toBe(false);
++  });
++
+   it('연장하면 만료되지 않는다', async () => {
+     const redis = await testRedis();
      const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
      expect((await store.acquire(slot('u1', 'a'), 1)).held).toBe(true);
      await Bun.sleep(100);
@@ -337,7 +378,7 @@ index 964bf4a..fb05448 100644
      await Bun.sleep(100);
      expect((await store.acquire(slot('u1', 'b'), 1)).held).toBe(false);
    });
-@@ -89,7 +89,7 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+@@ -89,7 +101,7 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
      expect((await podA.acquire(slot('u1', 'tab-2'), 2)).held).toBe(true);
      expect((await podA.acquire(slot('u2', 'tab'), 1)).held).toBe(true);
      expect((await podB.acquire(after, 2)).held).toBe(true);
@@ -346,7 +387,7 @@ index 964bf4a..fb05448 100644
      expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['tab-2:lease', 'tab:after']);
      await podA.release(before);
      expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(false);
-@@ -97,4 +97,28 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+@@ -97,4 +109,28 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
      await podB.release(after);
      expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(true);
    });
@@ -376,7 +417,7 @@ index 964bf4a..fb05448 100644
 +  });
  });
 diff --git a/apps/bff/src/platform/sse-slots.ts b/apps/bff/src/platform/sse-slots.ts
-index dc7d7ec..bf299c5 100644
+index dc7d7ec..bd3275c 100644
 --- a/apps/bff/src/platform/sse-slots.ts
 +++ b/apps/bff/src/platform/sse-slots.ts
 @@ -1,5 +1,5 @@
@@ -452,7 +493,7 @@ index dc7d7ec..bf299c5 100644
 -return 1
 +  ...SEAT_VALUES,
 +  lua: `${SEAT_LUA}
-+if not isSeated and #otherLeaseIds > 0 then return 0 end
++if #otherLeaseIds > 0 then return 0 end
 +return sit()
  `,
  });
@@ -505,3 +546,17 @@ index dc7d7ec..bf299c5 100644
 +  private readonly send: RedisSend = (command, args) =>
 +    withTimeout(this.redis.send(command, args), this.timeoutMs, () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`));
  }
+diff --git a/docs/authentication-architecture.md b/docs/authentication-architecture.md
+index 27aba9b..5c18ab1 100644
+--- a/docs/authentication-architecture.md
++++ b/docs/authentication-architecture.md
+@@ -424,6 +424,9 @@ IP의 한도를 나눠 쓴다. 세션이 폐기됐는지는 보지 않으므로
+   다시 붙을 때 새 쿠키와 견준다.
+ - **SSE는 어느 연결인지도 밝힌다(T382).** 이름은 `SYNC_CONNECTION_PARAM`(`connection`), 값은 웹의 구독마다 새로 만든 UUID다. 같은 사용자의 같은 값이 다시 오면
+   앞의 연결을 닫고 그 자리를 이어받는다. 앞의 연결이 다른 인스턴스에 있으면 `sync` 채널의 `seat-taken` 알림이 바로 닫는다. 소식 없이 끊긴 옛 연결이 동시 연결 상한을 채우지 않게 하기 위해서다. 밝히지 않으면 저마다 다른 연결로 센다.
++- **열린 SSE는 핑마다(25초) 모든 인스턴스가 함께 세는 자리를 다시 확인한다(T388).** Redis가 그 자리를 잃었으면 다시 앉는다. 같은 연결의 새 자리가 있거나
++  다시 앉을 자리가 없으면 그 스트림을 닫는다. 그래서 Redis가 비거나 `seat-taken` 알림을 놓쳐도 열린 연결의 수와 센 자리의 수가 다음 핑에 다시 맞는다.
++  Redis가 답하지 못하는 동안에는 아무것도 닫지 않는다.
+ 
+ **웹은 화면의 계정을 밝히고, 거절되면 첫 화면을 새로 연다(T297).**
+ 

@@ -3,7 +3,7 @@ A,S,L=P+'sse-seat.ts',P+'sse-slots.ts',P+'connection-limiter.ts'
 TEST='cd apps/bff && NO_COLOR=1 bun test src/platform/sse-seat.test.ts src/platform/sse-slots.test.ts src/platform/connection-limiter.test.ts src/auth-abuse.test.ts src/multi-instance.test.ts'
 K="isCounted = await (isCounted ? slots.renew(slot, maxPerUser) : claim());"
 C="    if (!isCounted) lease.close();\n"
-R="if not isSeated and #otherLeaseIds > 0 then return 0 end\n"
+R="if #otherLeaseIds > 0 then return 0 end\n"
 F="if not isSeated and redis.call('ZCARD', slotsKey) >= tonumber(max) then return 0 end"
 MUTANTS=[
 ('핑 때 안 닫음',A,C,''),
@@ -19,7 +19,6 @@ MUTANTS=[
 ('연장이 잃은 자리를 안 올림',S,R+"return sit()","if not isSeated then return 0 end\nreturn sit()"),
 ('연장이 잃은 자리를 이어 간다고만 답함',S,R+"return sit()",R+"if not isSeated then return 1 end\nreturn sit()"),
 ('뒤의 자리를 안 봄',S,R,''),
-('앉아 있어도 뒤의 자리가 있으면 물러남',S,R,"if #otherLeaseIds > 0 then return 0 end\n"),
 ('상한을 안 봄',S,F,''),
 ('앉아 있어도 상한을 봄',S,F,"if redis.call('ZCARD', slotsKey) >= tonumber(max) then return 0 end"),
 ('상한을 하나 넘김',S,">= tonumber(max) then return 0 end","> tonumber(max) then return 0 end"),
