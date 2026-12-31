@@ -36,7 +36,7 @@ index 6b5f85b..e75c32a 100644
 +        callApi('task.create', { title: `업무 ${index}`, projectId, date: '2026-01-01', startAt: '09:00', durationMin: 30 });
 +      await Promise.all(Array.from({ length: 200 }, create));
 +      await openAndRead(`/projects/${projectId}`, '업무');
-+      const rows: { drawn: boolean; height: number; named: boolean }[] = await page.evaluate(`
++      const rows = (await page.evaluate(`
 +        [...document.querySelectorAll('main button')]
 +          .filter(({ textContent }) => /업무 \\d/.test(textContent))
 +          .map((row) => {
@@ -47,7 +47,7 @@ index 6b5f85b..e75c32a 100644
 +              named: row.getAttribute('aria-label') === texts.filter(Boolean).join(' '),
 +            };
 +          })
-+      `);
++      `)) as { drawn: boolean; height: number; named: boolean }[];
 +      expect(rows).toHaveLength(200);
 +      expect([rows[0]?.drawn, rows.at(-1)?.drawn]).toEqual([true, false]);
 +      expect(new Set(rows.map(({ height }) => height)).size).toBe(1);
