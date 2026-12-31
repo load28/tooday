@@ -23,6 +23,7 @@ const readyTimeoutMs = 60_000;
 const readyPollMs = 500;
 const label = 'tooday-production-image-check';
 const bffPublicUrl = 'https://api.example.com';
+const apiHost = new URL(bffPublicUrl).host;
 
 type Env = Readonly<Record<string, string>>;
 type Container = {
@@ -67,7 +68,8 @@ const stop = (name: string, { stopTimeoutSeconds }: Server): unknown => {
 
 const urlOf = ({ port }: Server, path = ''): string => `http://127.0.0.1:${port}${path}`;
 
-const ask = (url: string) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(requestTimeoutMs) });
+const ask = (url: string, headers: Env = {}) =>
+  fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(requestTimeoutMs) });
 
 const waitUntilReady = async (name: string, server: Server): Promise<Response> => {
   const url = urlOf(server, server.readyPath);
@@ -86,8 +88,8 @@ const waitUntilReady = async (name: string, server: Server): Promise<Response> =
   throw new Error(`${url}: ${readyTimeoutMs / 1000}초 안에 200을 받지 못했다(마지막: ${last})`);
 };
 
-const openLogin = async (expectedStatus: number): Promise<Outcome> => {
-  const response = await ask(urlOf(webServer, '/login'));
+const openLogin = async (expectedStatus: number, headers?: Env): Promise<Outcome> => {
+  const response = await ask(urlOf(webServer, '/login'), headers);
   const html = await response.text();
   return {
     saw: `HTTP ${response.status}, 보안 헤더와 nonce CSP가 소스와 같다`,
@@ -204,6 +206,7 @@ const stages: readonly Stage[] = [
     },
   },
   { name: 'BFF가 켜져 있을 때 /login을 연다', run: () => openLogin(200) },
+  { name: 'BFF가 켜져 있을 때 API와 같은 호스트로 /login을 연다', run: () => openLogin(200, { Host: apiHost }) },
   { name: '/login이 부르는 스크립트와 스타일을 압축해 받는다', run: openScriptsAndStyles },
   {
     name: 'BFF를 SIGTERM으로 끈다',
@@ -214,7 +217,8 @@ const stages: readonly Stage[] = [
       return { saw: `${seconds}초 뒤 ${describeExit(exitCode)}`, errors: exitErrors(exitCode) };
     },
   },
-  { name: 'BFF가 꺼져 있을 때 /login을 연다', run: () => openLogin(500) },
+  { name: 'BFF가 꺼져 있을 때 /login을 연다', run: () => openLogin(200) },
+  { name: 'BFF가 꺼져 있을 때 API와 같은 호스트로 /login을 연다', run: () => openLogin(500, { Host: apiHost }) },
   {
     name: '웹을 끄고 로그에서 실패한 화면을 찾는다',
     run: () => {
