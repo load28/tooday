@@ -170,7 +170,7 @@ index fbf4217..0b15dba 100644
          }),
          action: k.weakWeekday.action,
 diff --git a/apps/web/src/features/insights/insights-view.test.tsx b/apps/web/src/features/insights/insights-view.test.tsx
-index ae4940b..1087744 100644
+index ae4940b..6906b49 100644
 --- a/apps/web/src/features/insights/insights-view.test.tsx
 +++ b/apps/web/src/features/insights/insights-view.test.tsx
 @@ -12,6 +12,13 @@ import { InsightsView, type InsightsViewProps } from '@/features/insights/insigh
@@ -216,7 +216,7 @@ index ae4940b..1087744 100644
 +  it.each([
 +    { reduceMotion: false, behavior: 'smooth' },
 +    { reduceMotion: true, behavior: 'auto' },
-+  ])('모션 줄이기가 $reduceMotion이면 밀린 일로 $behavior로 옮기고, 포커스도 옮긴다', ({ reduceMotion, behavior }) => {
++  ])('밀린 일로 갈 때 모션 줄이기 설정을 따르고(줄이기: $reduceMotion), 포커스도 옮긴다', ({ reduceMotion, behavior }) => {
 +    const scrollIntoView = preferReducedMotion(reduceMotion);
 +    renderView();
 +    fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
@@ -227,6 +227,14 @@ index ae4940b..1087744 100644
    it('밀린 일이 21개 이상이면 20개만 보여주고 외 N개를 알린다', () => {
      renderView({ data: manyOverdueFixture });
  
+@@ -243,6 +263,7 @@ describe('InsightsView', () => {
+     expect(within(noneRow).getByLabelText('프로젝트 없음')).toBeTruthy();
+     expect(within(missingRow).queryByLabelText('프로젝트 없음')).toBeNull();
+     expect(within(missingRow).queryByLabelText('업무')).toBeNull();
++    expect(missingRow.querySelector('span[aria-hidden]')).toBeNull();
+     // 점을 그리지 않으면 프로젝트 이름도 없다
+     expect(within(missingRow).queryByText('업무')).toBeNull();
+   });
 diff --git a/apps/web/src/features/insights/insights-view.tsx b/apps/web/src/features/insights/insights-view.tsx
 index 9f63f34..cd07e0b 100644
 --- a/apps/web/src/features/insights/insights-view.tsx
