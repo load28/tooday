@@ -729,7 +729,7 @@ index df858e0..960973c 100644
  
  export const authProcedureUrl = (procedure: AuthProcedure): string => bffUrl(`${TRPC_ENDPOINT}/auth.${procedure}`);
 diff --git a/apps/web/src/app/task-events.test.ts b/apps/web/src/app/task-events.test.ts
-index 6f6934f..4628d44 100644
+index 6f6934f..07bb2af 100644
 --- a/apps/web/src/app/task-events.test.ts
 +++ b/apps/web/src/app/task-events.test.ts
 @@ -1,6 +1,8 @@
@@ -763,7 +763,7 @@ index 6f6934f..4628d44 100644
      source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
      expect(source.readyState).toBe(FakeEventSource.CLOSED);
      await vi.advanceTimersByTimeAsync(10 * 60_000);
-@@ -162,6 +168,28 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
+@@ -162,6 +168,38 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
    });
  });
  
@@ -787,16 +787,27 @@ index 6f6934f..4628d44 100644
 +    expect([id, another].every(isEntityId)).toBe(true);
 +    expect(another).not.toBe(id);
 +  });
++
++  it('HTTPS가 아닌 주소로 열어 crypto.randomUUID가 없어도 연결 id를 밝히고 붙는다', () => {
++    const { crypto } = globalThis;
++    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes) });
++    subscribe();
++    subscribe();
++    const ids = connectionIds();
++    expect(ids.every(isEntityId)).toBe(true);
++    expect(new Set(ids).size).toBe(2);
++  });
 +});
 +
  describe('subscribeTaskEvents — 다시 붙기', () => {
    it('세션 갱신이 서버 장애로 실패하면 30초에서 두 배씩 60초 상한까지, 매번 새로 뽑은 지터만큼 기다렸다 다시 붙는다', async () => {
      vi.useFakeTimers({ now: 0 });
 diff --git a/apps/web/src/app/task-events.ts b/apps/web/src/app/task-events.ts
-index b7b1c4c..20b1a06 100644
+index b7b1c4c..6729898 100644
 --- a/apps/web/src/app/task-events.ts
 +++ b/apps/web/src/app/task-events.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
++import { safeRandomUUID } from '@tanstack/react-db';
  import {
    SYNC_ACCOUNT_CHANGED_EVENT,
    SYNC_CHANGE_EVENT,
@@ -804,15 +815,15 @@ index b7b1c4c..20b1a06 100644
    SYNC_EVENTS_PATH,
    SYNC_PING_EVENT,
    SYNC_PING_INTERVAL_MS,
-@@ -21,6 +22,7 @@ interface TaskEventsSubscription {
+@@ -21,6 +23,7 @@ interface TaskEventsSubscription {
  
  /** SSE는 사용자별 변경 힌트만 전달한다. 수명은 호출한 컬렉션 동기화가 소유한다. */
  export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccountChanged }: TaskEventsSubscription): () => void {
-+  const address = accountUrl(SYNC_EVENTS_PATH, userId, { [SYNC_CONNECTION_PARAM]: crypto.randomUUID() });
++  const address = accountUrl(SYNC_EVENTS_PATH, userId, { [SYNC_CONNECTION_PARAM]: safeRandomUUID() });
    let closed = false;
    let refreshedOnce = false;
    let failures = 0;
-@@ -40,7 +42,7 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
+@@ -40,7 +43,7 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
    };
    const reconnectIfSilent = () => reconnectAfter(LONGEST_SILENCE_MS);
    const connect = () => {
