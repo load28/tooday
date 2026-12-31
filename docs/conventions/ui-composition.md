@@ -26,6 +26,9 @@
 가져온다(`web-framer-motion-only-in-press-button`). 타입은 `PressEffect`와 `PressButtonProps`를 쓴다.
 `effect`는 모듈 상수로 둔다. 그릴 때마다 새로 만들면 누르는 동안 효과가 다시 시작한다.
 
+Enter를 누르고 있으면 브라우저는 키가 되풀이될 때마다 단추를 누른다. 시트를 연 Enter가 시트 안에서 포커스를 받은 단추까지 누르지 않게,
+`BaseButton`과 `PressButton`은 되풀이된 Enter를 누름으로 보지 않는다(`shared/ui/held-enter.ts`, T383). raw `<button>`에는 이 규칙이 없다.
+
 폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
 넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).
 
