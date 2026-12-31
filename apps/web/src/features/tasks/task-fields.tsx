@@ -169,12 +169,15 @@ export function ProjectSheet({ open, onClose, title, projects, projectId, onSele
   );
 }
 
-type ScheduleSheetProps = {
-  open: boolean;
-  onClose: () => void;
+type ScheduleFormProps = {
   startAt: string;
   durationMin: number;
   onApply: (startAt: string, durationMin: number) => void;
+};
+
+type ScheduleSheetProps = ScheduleFormProps & {
+  open: boolean;
+  onClose: () => void;
 };
 
 /**
@@ -182,51 +185,58 @@ type ScheduleSheetProps = {
  * 시트는 닫히면 unmount 되므로(BottomSheet lazyMount) 다시 열 때 startAt·durationMin으로
  * 초안이 새로 초기화된다 — 별도 리셋이 필요 없다.
  */
-export function ScheduleSheet({ open, onClose, startAt, durationMin, onApply }: ScheduleSheetProps) {
+export function ScheduleSheet({ open, onClose, ...form }: ScheduleSheetProps) {
   const t = useT();
-  const [draftStart, setDraftStart] = useState(startAt);
-  const [draftDuration, setDraftDuration] = useState(durationMin);
-
   return (
     <BottomSheet open={open} onClose={onClose} ariaLabel={t.taskDetail.changeSchedule}>
       <BottomSheet.Header>
         <BottomSheet.Title>{t.taskDetail.changeSchedule}</BottomSheet.Title>
       </BottomSheet.Header>
-      <Stack gap="2xl">
-        <Stack gap="md">
-          <Text variant="label" tone="secondary">
-            {t.schedule.startLabel}
-          </Text>
-          <Input type="time" step={900} value={draftStart} onChange={(event) => setDraftStart(event.currentTarget.value)} />
-        </Stack>
-        <Stack gap="md">
-          <Text variant="label" tone="secondary">
-            {t.schedule.durationLabel}
-          </Text>
-          <ToggleGroup.Root
-            value={[String(draftDuration)]}
-            onValueChange={(details) => {
-              // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
-              const next = details.value[0];
-              if (next !== undefined) setDraftDuration(Number(next));
-            }}
-            aria-label={t.schedule.durationLabel}
-            {...stylex.props(styles.durationRow)}
-          >
-            {DURATION_OPTIONS.map((option) => (
-              <ToggleGroup.Item key={option} value={String(option)} asChild>
-                <Button tone="subtle" shape="pill" size="sm">
-                  {formatDuration(t, option)}
-                </Button>
-              </ToggleGroup.Item>
-            ))}
-          </ToggleGroup.Root>
-        </Stack>
-        <Button tone="brand" size="lg" fullWidth disabled={draftStart === ''} onClick={() => onApply(draftStart, draftDuration)}>
-          {t.schedule.apply}
-        </Button>
-      </Stack>
+      <ScheduleForm {...form} />
     </BottomSheet>
+  );
+}
+
+function ScheduleForm({ startAt, durationMin, onApply }: ScheduleFormProps) {
+  const t = useT();
+  const [draftStart, setDraftStart] = useState(startAt);
+  const [draftDuration, setDraftDuration] = useState(durationMin);
+
+  return (
+    <Stack gap="2xl">
+      <Stack gap="md">
+        <Text variant="label" tone="secondary">
+          {t.schedule.startLabel}
+        </Text>
+        <Input type="time" step={900} value={draftStart} onChange={(event) => setDraftStart(event.currentTarget.value)} />
+      </Stack>
+      <Stack gap="md">
+        <Text variant="label" tone="secondary">
+          {t.schedule.durationLabel}
+        </Text>
+        <ToggleGroup.Root
+          value={[String(draftDuration)]}
+          onValueChange={(details) => {
+            // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
+            const next = details.value[0];
+            if (next !== undefined) setDraftDuration(Number(next));
+          }}
+          aria-label={t.schedule.durationLabel}
+          {...stylex.props(styles.durationRow)}
+        >
+          {DURATION_OPTIONS.map((option) => (
+            <ToggleGroup.Item key={option} value={String(option)} asChild>
+              <Button tone="subtle" shape="pill" size="sm">
+                {formatDuration(t, option)}
+              </Button>
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
+      </Stack>
+      <Button tone="brand" size="lg" fullWidth disabled={draftStart === ''} onClick={() => onApply(draftStart, draftDuration)}>
+        {t.schedule.apply}
+      </Button>
+    </Stack>
   );
 }
 

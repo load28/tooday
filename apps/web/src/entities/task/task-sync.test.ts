@@ -93,7 +93,7 @@ describe('델타와 스냅샷을 원본에 넣는다', () => {
     const data = make(remote.transport);
     await data.preload(week);
     vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
-    const loading = data.preload({ kind: 'task', id: task.id });
+    const loading = data.preload({ kind: 'project', projectId: project.id });
     await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
     await data.commands.deleteTask({ taskId: task.id });
     late.resolve({ tasks: [task], projects: [project], cursor: 1 });

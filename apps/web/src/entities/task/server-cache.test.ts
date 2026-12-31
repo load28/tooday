@@ -67,7 +67,7 @@ describe('공용 Task 데이터', () => {
         scopes: [{ kind: 'projects' }, week],
       },
     });
-    await data.preload({ kind: 'task', id: task.id });
+    await data.preload({ kind: 'project', projectId: project.id });
     expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
     expect(data.tasks.get(task.id)).toMatchObject(latest.task);
     expect(data.projects.get(project.id)).toMatchObject(latest.project);
