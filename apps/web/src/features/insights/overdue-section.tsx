@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import type { Project, ProjectColor, Task, TaskInsightsResponse } from '@tooday/shared';
+import type { ProjectColor, Task, TaskInsightsResponse } from '@tooday/shared';
 import { Check } from 'lucide-react';
 import { type Ref, useId, useMemo } from 'react';
 import { styles as pageStyles } from '@/features/insights/insights-view.styles';
@@ -17,7 +17,7 @@ type OverdueSectionProps = {
   onOpenTask(taskId: string): void;
 };
 
-type ProjectLabel = Pick<Project, 'name' | 'color'> | { name: string | null; color: ProjectColor | null };
+type ProjectLabel = { name: string | null; color: ProjectColor | null };
 
 /** 밀린 일 — 목록에서 바로 오늘로 옮기거나 완료한다. 최대 20개만 오며 나머지는 '외 N개'. */
 export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday, onComplete, onOpenTask }: OverdueSectionProps) {
@@ -26,10 +26,7 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
   const { overdue, byProject } = data;
   // 응답엔 프로젝트 목록이 없어 지표 창의 byProject에서 이름·색을 찾는다.
   // projectId가 없는데(null) 회색 점, 찾으면 그 색, id는 있는데 창에 없으면 점을 그리지 않는다.
-  const projects = useMemo(
-    () => new Map<string | null, ProjectLabel>((byProject ?? []).map((p) => [p.projectId, { name: p.name, color: p.color }])),
-    [byProject],
-  );
+  const projects = useMemo(() => new Map(byProject.map((row) => [row.projectId, row])), [byProject]);
   const hiddenCount = Math.max(0, overdue.count - overdue.tasks.length);
 
   return (
@@ -55,12 +52,11 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
       ) : (
         <Card radius="2xl">
           <ul {...stylex.props(styles.list)}>
-            {(overdue.tasks ?? []).map((task) => (
+            {overdue.tasks.map((task) => (
               <li key={task.id} {...stylex.props(styles.row)}>
                 <OverdueRow
                   task={task}
                   project={task.projectId === null ? { name: t.common.noProject, color: null } : projects.get(task.projectId)}
-                  showDot={task.projectId === null || projects.has(task.projectId)}
                   pending={pendingTaskIds.has(task.id)}
                   onMoveToToday={onMoveToToday}
                   onComplete={onComplete}
@@ -85,15 +81,13 @@ export function OverdueSection({ data, sectionRef, pendingTaskIds, onMoveToToday
 type OverdueRowProps = {
   task: Task;
   project: ProjectLabel | undefined;
-  /** projectId가 null이거나 byProject에서 찾았을 때만 점을 그린다 */
-  showDot: boolean;
   pending: boolean;
   onMoveToToday(taskId: string): void;
   onComplete(taskId: string): void;
   onOpenTask(taskId: string): void;
 };
 
-function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
+function OverdueRow({ task, project, pending, onMoveToToday, onComplete, onOpenTask }: OverdueRowProps) {
   const t = useT();
   const locale = useLocale();
   const dateLabel = formatDateLabel(locale, parseIsoDate(task.date), 'short');
@@ -109,13 +103,7 @@ function OverdueRow({ task, project, showDot, pending, onMoveToToday, onComplete
           </Text>
         </div>
         <div {...stylex.props(styles.meta)}>
-          {showDot ? (
-            <Dot
-              size="sm"
-              tone={project?.color ?? 'gray'}
-              aria-label={task.projectId === null ? t.common.noProject : (project?.name ?? undefined)}
-            />
-          ) : null}
+          {project ? <Dot size="sm" tone={project.color ?? 'gray'} aria-label={project.name ?? undefined} /> : null}
           <div {...stylex.props(styles.metaCol)}>
             {project?.name ? (
               <Text variant="caption" tone="secondary" truncate>
