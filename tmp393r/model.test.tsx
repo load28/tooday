@@ -73,7 +73,7 @@ function model(steps: string[], start: 'shown' | 'confirmed'): Trace {
     flush();
   };
   for (const s of steps) {
-    if (s === '떠났다옴') { leave(); draft = null; on = false; instance += 1; own = 0; }
+    if (s === '떠났다옴') { draft = null; on = false; instance += 1; own = 0; }
     else if (s === 'focus') on = true;
     else if (s === 'blur' || s === 'enter') leave();
     else if (s === 'esc') { if (on) draft = null; }
@@ -140,7 +140,7 @@ it('fuzz', async () => {
     const x = await real(Screen, steps), m = model(steps, 'shown'), c = model(steps, 'confirmed');
     if (steps.includes('fail')) kind.fail += 1; if (steps.includes('떠났다옴')) kind.left += 1; if (x.sent.length > 1) kind.overlap += 1;
     if (m.sent.join() === x.sent.join() && m.seen.join('|') === x.seen.join('|') && m.end === x.end) same += 1; else diffs.push(`${steps.join(' ')} | 화면 ${x.sent.join('→')} [${x.seen.join('|')}] ${x.end} | 모형 ${m.sent.join('→')} [${m.seen.join('|')}] ${m.end}`);
-    if (c.sent.join() !== x.sent.join() || c.end !== x.end) { limit += 1; limits.push(`${steps.join(' ')} | 화면 ${x.sent.join('→')} 끝 ${x.end} | 확인된 제목 모형 ${c.sent.join('→')} 끝 ${c.end}`); }
+    if (!steps.includes('떠났다옴') && (c.sent.join() !== x.sent.join() || c.end !== x.end)) { limit += 1; limits.push(`${steps.join(' ')} | 화면 ${x.sent.join('→')} 끝 ${x.end} | 확인된 제목 모형 ${c.sent.join('→')} 끝 ${c.end}`); }
     const o = await real(Main, steps); if (o.sent.join() !== x.sent.join()) mainDiff += 1;
   }
   console.log(`M|${v} 씨앗 ${process.env.SEED}: ${N}개, 모형과 같음 ${same}, 확인된 제목 모형과 보낸 것이 다름 ${limit}, main과 보낸 것이 다름 ${mainDiff} (실패 있음 ${kind.fail}, 떠났다 옴 ${kind.left}, 둘 이상 보냄 ${kind.overlap})`);

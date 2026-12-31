@@ -22,6 +22,7 @@ R=[
 ]
 M=DEV+[('리뷰',*m) for m in R]
 k,n=int(sys.argv[1]),int(sys.argv[2])
+if len(sys.argv)>3: M=[m for m in M if m[1] in ('저장 중이면 무엇이든 초안을 남김','초안을 치울 때 빈칸을 무시','저장 중 그대로 나가면 시작을 저장 중인 제목으로','Escape가 초안을 처음 제목으로 남김','비운 칸에 지금 제목을 보임')]
 for who,name,o,w,*more in M[k::n]:
     s=open(S).read(); m=s; bad=False
     for x,y in [(o,w),*more]:
@@ -29,7 +30,7 @@ for who,name,o,w,*more in M[k::n]:
         m=m.replace(x,y)
     if bad: continue
     open(S,'w').write(m)
-    c=subprocess.run('cd apps/web && ./node_modules/.bin/tsc --noEmit',shell=True,capture_output=True,text=True)
+    c=subprocess.run('cd apps/web && tsc --noEmit',shell=True,capture_output=True,text=True)
     e=[l for l in c.stdout.splitlines() if 'error TS' in l]
     r=subprocess.run('cd apps/web && timeout 300 ./node_modules/.bin/vitest run src/features/tasks/task-detail-screen.test.tsx',shell=True,capture_output=True,text=True)
     out=r.stdout+r.stderr
