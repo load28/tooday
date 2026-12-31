@@ -3,7 +3,7 @@
  * Redis가 없으면 skip한다(CI test.yml은 redis 서비스를 띄워 skip 0으로 돈다).
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_CONNECTION_PARAM, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import { RedisClient } from 'bun';
 import { testConfig } from '#bff/platform/config/testing';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
@@ -129,6 +129,25 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     expect(a.sseConnections.count(await userIdOf(a.app, token))).toBeLessThan(config.sseMaxConnectionsPerUser);
     expect(await (await open(b.app)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
     for (const stream of streams) await stream.cancel();
+  });
+
+  it('합계 상한이 다 차도 같은 연결 id는 다른 인스턴스에서 앞의 자리를 이어받는다 (T382)', async () => {
+    const { a, b } = await cluster();
+    const { token } = await signup(a.app);
+    const open = async (app: TestApp, connectionId: string) =>
+      sseReader(
+        await app.request(`${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${connectionId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      );
+    const tabs = Array.from({ length: config.sseMaxConnectionsPerUser }, () => crypto.randomUUID());
+    const [tab = ''] = tabs;
+    const before = await Promise.all(tabs.map((id) => open(a.app, id)));
+    const after = await open(b.app, tab);
+    const another = await open(b.app, crypto.randomUUID());
+    expect(await after.nextEvent()).toBe('change');
+    expect(await another.nextEvent()).toBe('');
+    for (const stream of [...before, after, another]) await stream.cancel();
   });
 
   it('한쪽 인스턴스의 변경 신호가 다른 인스턴스의 SSE로 전달된다', async () => {

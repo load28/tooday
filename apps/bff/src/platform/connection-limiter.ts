@@ -33,33 +33,29 @@ function closeEach(open: readonly LeaseState[]): number {
 }
 
 export class ConnectionLimiter implements SseConnectionRegistry {
-  private readonly counts = new Map<string, number>();
-  private readonly leases = new Map<string, Set<LeaseState>>();
+  private readonly leases = new Map<string, Map<string, LeaseState>>();
   private allClosed = false;
 
   constructor(private readonly maxPerKey: number) {}
 
-  tryAcquire(key: string): ConnectionLease | null {
-    const current = this.counts.get(key) ?? 0;
-    if (current >= this.maxPerKey) return null;
-    this.counts.set(key, current + 1);
+  tryAcquire(key: string, connectionId: string): ConnectionLease | null {
+    const previous = this.leases.get(key)?.get(connectionId);
+    if (previous) closeEach([previous]);
+    if (this.count(key) >= this.maxPerKey) return null;
 
-    const set = this.leases.get(key) ?? new Set<LeaseState>();
-    this.leases.set(key, set);
+    const held = this.leases.get(key) ?? new Map<string, LeaseState>();
+    this.leases.set(key, held);
 
     const state: LeaseState = { release: () => {}, abort: null };
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      set.delete(state);
-      if (set.size === 0) this.leases.delete(key);
-      const next = (this.counts.get(key) ?? 1) - 1;
-      if (next <= 0) this.counts.delete(key);
-      else this.counts.set(key, next);
+      held.delete(connectionId);
+      if (held.size === 0) this.leases.delete(key);
     };
     state.release = release;
-    set.add(state);
+    held.set(connectionId, state);
 
     return {
       release,
@@ -79,9 +75,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
    * abort가 다시 release를 불러도 no-op이다. 열린 연결이 없으면 0.
    */
   closeAllForUser(userId: string): number {
-    const set = this.leases.get(userId);
-    if (!set || set.size === 0) return 0;
-    return closeEach([...set]);
+    return closeEach([...(this.leases.get(userId)?.values() ?? [])]);
   }
 
   /**
@@ -92,7 +86,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
   async closeAll({ spreadMs, sleep }: { spreadMs: number; sleep: (ms: number) => Promise<unknown> }): Promise<number> {
     let closed = 0;
     for (let stepsLeft = Math.max(1, Math.floor(spreadMs / CLOSE_STEP_MS)); stepsLeft > 0; stepsLeft -= 1) {
-      const open = [...this.leases.values()].flatMap((leases) => [...leases]);
+      const open = [...this.leases.values()].flatMap((held) => [...held.values()]);
       closed += closeEach(open.slice(0, Math.ceil(open.length / stepsLeft)));
       if (this.leases.size === 0) break;
       await sleep(CLOSE_STEP_MS);
@@ -102,6 +96,6 @@ export class ConnectionLimiter implements SseConnectionRegistry {
   }
 
   count(key: string): number {
-    return this.counts.get(key) ?? 0;
+    return this.leases.get(key)?.size ?? 0;
   }
 }

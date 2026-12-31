@@ -1,6 +1,8 @@
 import {
+  isEntityId,
   SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
+  SYNC_CONNECTION_PARAM,
   SYNC_EVENTS_PATH,
   SYNC_PING_EVENT,
   SYNC_PING_INTERVAL_MS,
@@ -9,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshSession } from '@/app/refresh-session';
 import { LONGEST_SILENCE_MS, subscribeTaskEvents } from '@/app/task-events';
 
-vi.mock('@/app/bff-fetch', () => ({ accountUrl: (path: string, userId: string) => `${path}?account=${userId}` }));
+vi.mock('@/app/bff-fetch', () => ({
+  accountUrl: (path: string, userId: string, params: Record<string, string>) =>
+    `${path}?${new URLSearchParams({ account: userId, ...params })}`,
+}));
 vi.mock('@/app/refresh-session', () => ({ refreshSession: vi.fn(async () => true) }));
 
 class FakeEventSource {
@@ -151,7 +156,8 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
     await reach();
     const connections = FakeEventSource.instances.length;
     const source = latestSource();
-    expect(source).toMatchObject({ url: `${SYNC_EVENTS_PATH}?account=u1`, withCredentials: true });
+    expect(source.withCredentials).toBe(true);
+    expect(source.url).toMatch(new RegExp(`^${SYNC_EVENTS_PATH}\\?account=u1&`));
     source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
     expect(source.readyState).toBe(FakeEventSource.CLOSED);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
@@ -159,6 +165,28 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
     expect(listeners.onChange).not.toHaveBeenCalled();
     expect(listeners.onSessionLost).not.toHaveBeenCalled();
     expect(FakeEventSource.instances).toHaveLength(connections);
+  });
+});
+
+const connectionIds = () =>
+  FakeEventSource.instances.map(({ url }) => new URL(url, 'https://bff.test').searchParams.get(SYNC_CONNECTION_PARAM) ?? '');
+
+describe('subscribeTaskEvents — 연결 id (T382)', () => {
+  it('한 구독은 다시 붙어도 같은 연결 id를 밝히고, 새 구독은 새 id를 쓴다', async () => {
+    vi.useFakeTimers({ now: 0 });
+    const stop = subscribe();
+    await failLatest();
+    await failLatestAndWait();
+    latestSource().emit('open');
+    await vi.advanceTimersByTimeAsync(LONGEST_SILENCE_MS);
+    stop();
+    subscribe()();
+
+    const ids = connectionIds();
+    const [id = '', another = ''] = [ids[0], ids.at(-1)];
+    expect(ids).toEqual([id, id, id, id, another]);
+    expect([id, another].every(isEntityId)).toBe(true);
+    expect(another).not.toBe(id);
   });
 });
 

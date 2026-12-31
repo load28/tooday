@@ -2,6 +2,12 @@ import type { RedisClient } from 'bun';
 import { redisScript } from '#bff/platform/redis/script';
 import { withTimeout } from '#bff/platform/timeout';
 
+export interface SseSlot {
+  userId: string;
+  connectionId: string;
+  leaseId: string;
+}
+
 /**
  * 사용자별 SSE 연결 슬롯 — 모든 Pod가 공유한다(T060).
  *
@@ -11,9 +17,9 @@ import { withTimeout } from '#bff/platform/timeout';
  */
 export interface SseSlotStore {
   /** 슬롯을 잡으면 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
-  acquire(userId: string, leaseId: string, max: number): Promise<boolean>;
-  renew(userId: string, leaseId: string): Promise<void>;
-  release(userId: string, leaseId: string): Promise<void>;
+  acquire(slot: SseSlot, max: number): Promise<boolean>;
+  renew(slot: SseSlot): Promise<void>;
+  release(slot: SseSlot): Promise<void>;
 }
 
 export const SSE_SLOT_KEY_PREFIX = 'sse:';
@@ -29,13 +35,16 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 
 const ACQUIRE_SCRIPT = redisScript({
   keys: ['slotsKey'],
-  args: ['leaseId', 'max', 'ttlMs'],
+  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
   lua: `${NOW_MS}
 redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
+for _, held in ipairs(redis.call('ZRANGE', slotsKey, 0, -1)) do
+  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then redis.call('ZREM', slotsKey, held) end
+end
 if redis.call('ZCARD', slotsKey) >= tonumber(max) then
   return 0
 end
-redis.call('ZADD', slotsKey, now + tonumber(ttlMs), leaseId)
+redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
 redis.call('PEXPIRE', slotsKey, ttlMs)
 return 1
 `,
@@ -43,13 +52,17 @@ return 1
 
 const RENEW_SCRIPT = redisScript({
   keys: ['slotsKey'],
-  args: ['leaseId', 'ttlMs'],
+  args: ['member', 'ttlMs'],
   lua: `${NOW_MS}
-redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), leaseId)
+redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), member)
 redis.call('PEXPIRE', slotsKey, ttlMs)
 return 1
 `,
 });
+
+const slotsKeyOf = ({ userId }: SseSlot): string => `${SSE_SLOT_KEY_PREFIX}${userId}`;
+const connectionPrefixOf = ({ connectionId }: SseSlot): string => `${connectionId}:`;
+const memberOf = (slot: SseSlot): string => `${connectionPrefixOf(slot)}${slot.leaseId}`;
 
 export class RedisSseSlotStore implements SseSlotStore {
   private readonly ttlMs: number;
@@ -63,30 +76,27 @@ export class RedisSseSlotStore implements SseSlotStore {
     this.timeoutMs = timeoutMs;
   }
 
-  async acquire(userId: string, leaseId: string, max: number): Promise<boolean> {
+  async acquire(slot: SseSlot, max: number): Promise<boolean> {
     const reply = await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
-      slotsKey: this.key(userId),
-      leaseId,
+      slotsKey: slotsKeyOf(slot),
+      member: memberOf(slot),
+      connectionPrefix: connectionPrefixOf(slot),
       max,
       ttlMs: this.ttlMs,
     });
     return Number(reply) === 1;
   }
 
-  async renew(userId: string, leaseId: string): Promise<void> {
+  async renew(slot: SseSlot): Promise<void> {
     await RENEW_SCRIPT.run((command, args) => this.send(command, args), {
-      slotsKey: this.key(userId),
-      leaseId,
+      slotsKey: slotsKeyOf(slot),
+      member: memberOf(slot),
       ttlMs: this.ttlMs,
     });
   }
 
-  async release(userId: string, leaseId: string): Promise<void> {
-    await this.send('ZREM', [this.key(userId), leaseId]);
-  }
-
-  private key(userId: string): string {
-    return `${SSE_SLOT_KEY_PREFIX}${userId}`;
+  async release(slot: SseSlot): Promise<void> {
+    await this.send('ZREM', [slotsKeyOf(slot), memberOf(slot)]);
   }
 
   private send(command: string, args: string[]): Promise<unknown> {

@@ -1,6 +1,8 @@
 import {
+  isEntityId,
   SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
+  SYNC_CONNECTION_PARAM,
   SYNC_EVENTS_PATH,
   SYNC_PING_EVENT,
   SYNC_PING_INTERVAL_MS,
@@ -37,6 +39,11 @@ export function reconnectLater(c: Context): Response {
   return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
 }
 
+function connectionIdOf(c: Context): string {
+  const stated = c.req.query(SYNC_CONNECTION_PARAM);
+  return stated !== undefined && isEntityId(stated) ? stated : crypto.randomUUID();
+}
+
 export interface SyncEventsDeps {
   config: BffConfig;
   sync: SyncBroker;
@@ -55,7 +62,15 @@ export function createSyncEventsHandler({ config, sync, connections, slots, logg
     if (isMeantForAnotherAccount({ c, userId })) {
       return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
     }
-    const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
+    if (c.req.raw.signal.aborted) return c.body(null);
+    const taken = await takeSseSeat({
+      userId,
+      connectionId: connectionIdOf(c),
+      maxPerUser: config.sseMaxConnectionsPerUser,
+      connections,
+      slots,
+      logger,
+    });
     if ('fullScope' in taken) {
       logSecurityEvent(logger, 'rate_limited', {
         ip: getClientIp(c, config),
