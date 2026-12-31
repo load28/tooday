@@ -14,6 +14,8 @@ interface HeldScope {
 interface HeldScopesSource<Answer> {
   gcTime: number;
   signal: AbortSignal;
+  isAnswered(scope: TaskScope): boolean;
+  onAnswered(): void;
   fetch(scope: TaskScope): Promise<Answer>;
   install(answer: Answer): Promise<void>;
   onExpire(): void;
@@ -25,7 +27,7 @@ export interface ScopeHold {
 }
 
 export function createHeldScopes<Answer>(
-  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Answer>,
+  { gcTime, signal, isAnswered, onAnswered, fetch, install, onExpire }: HeldScopesSource<Answer>,
   initial: readonly TaskScope[] = [],
 ) {
   const held = new Map<string, HeldScope>();
@@ -90,6 +92,10 @@ export function createHeldScopes<Answer>(
       const entry = entryFor(scope);
       entry.refs++;
       clearTimeout(entry.expiry);
+      if (!entry.loaded && isAnswered(scope)) {
+        entry.loaded = true;
+        onAnswered();
+      }
       return {
         ready: entry.loaded ? true : readyFor(entry, asker),
         release() {

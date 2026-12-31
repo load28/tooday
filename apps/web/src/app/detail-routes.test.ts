@@ -4,6 +4,7 @@ import { createMemoryHistory, isNotFound } from '@tanstack/react-router';
 import { type Project, type Task, type TaskScope, TRPC_ENDPOINT, taskScopeSchema, type User } from '@tooday/shared';
 import * as v from 'valibot';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { matchesScope } from '@/entities/task/scope';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -55,7 +56,7 @@ function bffFor(user: User | null) {
       const data = { code: 'BAD_REQUEST', httpStatus: 400, path: 'task.snapshot' };
       return { status: 400, body: { error: { message: '형식이 틀린 조회', code: -32600, data } } };
     }
-    const tasks = scope.kind === 'task' && scope.id === TASK.id ? [TASK] : [];
+    const tasks = [TASK].filter((task) => matchesScope(task, scope));
     return { status: 200, body: { result: { data: { tasks, projects: [PROJECT], cursor: 1 } } } };
   };
   const handler: RequestListener = (request, response) => {
@@ -78,6 +79,12 @@ async function openPage(path: string, user: User | null = USER) {
   const { matches } = router.state;
   return {
     snapshots,
+    async moveTo(next: string) {
+      snapshots.length = 0;
+      router.history.push(next);
+      await router.load();
+      return { asked: [...snapshots], screen: router.state.matches.at(-1) };
+    },
     notFound: matches.some(({ error }) => isNotFound(error)),
     statuses: matches.map(({ status }) => status),
   };
@@ -125,5 +132,21 @@ describe.each([
 
   it('로그인하지 않았으면 형식이 틀린 id여도 404 화면을 만들지 않는다', async () => {
     expect(await openPage(pathOf('secret-input'), null)).toMatchObject({ snapshots: [], notFound: false });
+  });
+});
+
+describe('목록에서 업무 상세로 갈 때의 조회 (T387)', () => {
+  it('프로젝트 화면이 받아 둔 업무는 스냅샷을 묻지 않고 연다', async () => {
+    const { moveTo } = await openPage(`/projects/${PROJECT.id}`);
+    const { asked, screen } = await moveTo(`/tasks/${TASK.id}`);
+    expect(screen).toMatchObject({ routeId: '/_app/tasks/$taskId', status: 'success' });
+    expect(asked).toEqual([]);
+  });
+
+  it('프로젝트 목록만 받아 둔 채 업무로 가면 그 업무를 묻는다', async () => {
+    const { moveTo } = await openPage('/projects');
+    const { asked, screen } = await moveTo(`/tasks/${TASK.id}`);
+    expect(screen).toMatchObject({ routeId: '/_app/tasks/$taskId', status: 'success' });
+    expect(asked).toEqual([{ kind: 'task', id: TASK.id }]);
   });
 });
