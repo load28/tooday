@@ -70,6 +70,14 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
     expect(await store.acquire(slot('u1', 'b'), 1)).toBe(false);
   });
 
+  it('상한이 차지 않아도 같은 연결은 자리를 하나만 쓴다 (T382)', async () => {
+    const redis = await testRedis();
+    const store = new RedisSseSlotStore(redis);
+    expect(await store.acquire(slot('u1', 'tab', 'before'), 5)).toBe(true);
+    expect(await store.acquire(slot('u1', 'tab', 'after'), 5)).toBe(true);
+    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['tab:after']);
+  });
+
   it('같은 연결이 다른 Pod에서 다시 잡으면 앞의 자리를 이어받고, 앞 Pod의 연장과 반납은 새 자리를 건드리지 않는다 (T382)', async () => {
     const redis = await testRedis();
     const podA = new RedisSseSlotStore(redis);

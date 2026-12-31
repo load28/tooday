@@ -527,18 +527,19 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
   );
 
   it('처리하기 전에 이미 끊긴 요청은 같은 연결 id의 산 스트림에서 자리를 뺏지 않는다 (T382)', async () => {
-    const { app, sseConnections } = setup();
+    const sync = new InMemorySyncBroker({ logger: silentLogger });
+    const { app, sseConnections } = setup({ sync });
     const { accessToken, user } = await nativeSignup(app);
     const address = `${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
     const headers = { Authorization: `Bearer ${accessToken}` };
-    const live = await app.request(address, { headers });
+    const live = (await app.request(address, { headers })).body?.pipeThrough(new TextDecoderStream()).getReader();
+    expect((await live?.read())?.value).toStartWith('event: change');
     const late = await app.request(address, { headers, signal: AbortSignal.abort() });
     expect(await late.text()).toBe('');
     expect(sseConnections.count(user.id)).toBe(1);
-    const reader = live.body?.getReader();
-    expect(new TextDecoder().decode((await reader?.read())?.value)).toStartWith('event: change');
-    sseConnections.closeAllForUser(user.id);
-    expect(await reader?.read()).toMatchObject({ done: true });
+    sync.notify(user.id);
+    expect((await live?.read())?.value).toStartWith('event: change');
+    await live?.cancel();
   });
 
   it('스트림 내부 에러로 끝나도 카운트가 반환된다', async () => {
