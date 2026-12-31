@@ -3,6 +3,7 @@ set -uo pipefail
 export PATH=$PWD/node_modules/.bin:$PWD/apps/web/node_modules/.bin:$PATH
 prep() { export VARIANTS=$1; mkdir -p /tmp/out; for v in ${1//,/ }; do git reset -q --hard; python3 tmp406/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); rm -rf /tmp/out/$v; cp -a apps/web/.output /tmp/out/$v; echo "SAME css $v $(cat /tmp/out/$v/public/assets/*.css | grep -oE '[^{}]*\{[^{}]*(content-visibility|contain-intrinsic)[^}]*\}' | tr '\n' ' ')"; done; git reset -q --hard; }
 case $1 in
+gest) prep $2; export SIZES=$3; timeout 700 bun tmp406/gest.ts 2>&1 | grep -vE "^\{" | cut -c1-300 | tail -60 ;;
 scroll) prep $2; export SIZES=$3; timeout 800 bun tmp406/scroll.ts 2>&1 | grep -vE '^\{' | cut -c1-300 | tail -60 ;;
 pix) prep $2; timeout 600 bun tmp406/pix.ts 2>&1 | grep -vE '^\{' | cut -c1-300 | tail -40 ;;
 speed) prep $2; export SIZES=$3 ROUNDS=$4; timeout 800 bun tmp406/speed.ts 2>&1 | grep -vE '^\{' | cut -c1-400 | tail -60 ;;
