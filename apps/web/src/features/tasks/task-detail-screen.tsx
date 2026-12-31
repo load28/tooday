@@ -205,9 +205,9 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         onClose={() => setTaskDetailSheet(null)}
         startAt={task.startAt}
         durationMin={task.durationMin}
-        onApply={(startAt, durationMin) => {
-          if (startAt !== task.startAt || durationMin !== task.durationMin)
-            rescheduleTask.mutate({ taskId, startAt, durationMin });
+        onApply={(change) => {
+          const next = { ...task, ...change };
+          if (next.startAt !== task.startAt || next.durationMin !== task.durationMin) rescheduleTask.mutate({ taskId, ...change });
           setTaskDetailSheet(null);
         }}
       />

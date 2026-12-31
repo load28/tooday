@@ -83,17 +83,8 @@ export function createTaskCommands(deps: TaskCommandDependencies) {
     /** 날짜만 옮긴다(시각·기간 유지). 인사이트의 '오늘로'처럼 시각을 건드리지 않는 이동에 쓴다. */
     moveTaskToDate: ({ taskId, date, task }: { taskId: string; date: string; task?: Task }) => update(taskId, { date }, task),
     moveTaskToProject: ({ taskId, projectId }: { taskId: string; projectId: string | null }) => update(taskId, { projectId }),
-    rescheduleTask: ({
-      taskId,
-      date,
-      startAt,
-      durationMin,
-    }: {
-      taskId: string;
-      date?: string;
-      startAt: string;
-      durationMin: number;
-    }) => update(taskId, { ...(date === undefined ? {} : { date }), startAt, durationMin }),
+    rescheduleTask: ({ taskId, ...change }: { taskId: string } & Pick<TaskPatch, 'date' | 'startAt' | 'durationMin'>) =>
+      update(taskId, change),
     createTask: (input: CreateTaskInput): Promise<Task> =>
       whileActing(input.id, async (action) => {
         check();

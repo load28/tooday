@@ -4,7 +4,7 @@ const later = async (ids: string[], account: object) => ({ edit: await other(acc
 async function scene(name: string, run: () => Promise<void>) { net.dropChanges = false; try { await run(); } catch (e) { say(`${name} 실패 ${e} ${JSON.stringify((await page.read()).text.slice(0, 200))}`); } }
 const openSchedule = () => waitFor(() => page.evaluate(`(() => { const e = [...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('시간')); if (!e) throw new Error('none'); e.click(); })()`));
 async function changeStart() {
-  await openSchedule(); await waitFor(() => page.evaluate(`(() => { const i = document.querySelector('input[type=time]'); if (!i) throw new Error('x'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'11:00'); i.dispatchEvent(new Event('input',{bubbles:true})); })()`));
+  if (!(await page.evaluate(`!!document.querySelector('input[type=time]')`))) await openSchedule(); await waitFor(() => page.evaluate(`(() => { const i = document.querySelector('input[type=time]'); if (!i) throw new Error('x'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'11:00'); i.dispatchEvent(new Event('input',{bubbles:true})); })()`));
   await Bun.sleep(300); await press('변경 적용'); await Bun.sleep(1500);
 }
 await setup();
@@ -19,6 +19,11 @@ await scene('산 연결, 연 뒤에 길이가 바뀜', async () => {
   const { account, ids } = await world(); const { edit, id } = await later(ids, account); await openToday(); await tap('업무1번', 800);
   await edit('task.update', { id, patch: { durationMin: 90 } }); await Bun.sleep(800); const shown = ((await page.read()).text.match(/시간\s+[^\n]+\n*[^\n]*/) ?? [''])[0].replace(/\s+/g, ' ');
   await changeStart(); say(`산 연결, 상세를 연 뒤 다른 기기가 길이를 90분으로(화면 "${shown}"), 시각만 바꿔 저장: DB ${await row(id)}`);
+});
+await scene('시트를 연 뒤 바뀜', async () => {
+  const { account, ids } = await world(); const { edit, id } = await later(ids, account); await openToday(); await tap('업무1번', 800); await openSchedule(); await Bun.sleep(500);
+  await edit('task.update', { id, patch: { durationMin: 90 } }); await Bun.sleep(800); const chosen = await page.evaluate(`[...document.querySelectorAll('[role=dialog] button')].filter((b) => b.dataset.state === 'on').map((b) => b.innerText).join()`);
+  await changeStart(); say(`산 연결, 시트를 연 뒤 다른 기기가 길이를 90분으로(시트에 고른 길이 "${chosen}"), 시각만 바꿔 저장: DB ${await row(id)}`);
 });
 await scene('느린 답', async () => {
   const { account, ids } = await world(); const { edit, id } = await later(ids, account); await openToday();

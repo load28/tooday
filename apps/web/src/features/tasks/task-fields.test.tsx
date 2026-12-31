@@ -4,6 +4,7 @@ import type { Project } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectSheet, ScheduleSheet } from '@/features/tasks/task-fields';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
+import { formatDuration } from '@/shared/time';
 
 const t = getDictionary('ko');
 const projects: Project[] = [
@@ -78,40 +79,42 @@ describe('ScheduleSheet', () => {
 
     fireEvent.change(startAt, { target: { value: '10:15' } });
     fireEvent.click(applyButton);
-    expect(onApply.mock.calls).toEqual([['10:15', 30]]);
+    expect(onApply.mock.calls).toEqual([[{ startAt: '10:15' }]]);
   });
 
-  it('열 때마다 그때의 시각과 길이로 시작한다. 닫힌 사이 바뀐 길이를 옛 값으로 되돌려 보내지 않고, 적용하지 않은 값도 남기지 않는다 (T387)', async () => {
+  const inputOf = (sheet: HTMLElement) => sheet.querySelector('input[type="time"]') as HTMLInputElement;
+  const chosenDuration = () => screen.getByRole('radio', { checked: true }).textContent;
+
+  function renderSheet(initial: { open?: boolean; startAt: string; durationMin: number }) {
     const onApply = vi.fn();
-    const sheet = (open: boolean, startAt: string, durationMin: number) => (
+    const sheet = ({ open = true, ...schedule }: typeof initial) => (
       <I18nProvider value={{ locale: 'ko', dictionary: t }}>
-        <ScheduleSheet open={open} onClose={() => {}} startAt={startAt} durationMin={durationMin} onApply={onApply} />
+        <ScheduleSheet open={open} onClose={() => {}} {...schedule} onApply={onApply} />
       </I18nProvider>
     );
-    const timeInput = async () => (await screen.findByRole('dialog')).querySelector('input[type="time"]') as HTMLInputElement;
-    const { rerender } = render(sheet(false, '09:00', 30));
-    rerender(sheet(false, '09:00', 90));
-    rerender(sheet(true, '09:00', 90));
-    fireEvent.change(await timeInput(), { target: { value: '11:00' } });
-    fireEvent.click(screen.getByRole('button', { name: t.schedule.apply }));
-    expect(onApply.mock.calls).toEqual([['11:00', 90]]);
+    const { rerender } = render(sheet(initial));
+    return { onApply, change: (next: typeof initial) => rerender(sheet(next)) };
+  }
 
-    rerender(sheet(false, '09:00', 90));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    rerender(sheet(true, '09:30', 90));
-    expect((await timeInput()).value).toBe('09:30');
+  it('바꾼 칸만 돌려준다. 바꾸지 않은 칸은 열어 둔 사이에도 지금 값을 보인다 (T392)', async () => {
+    const { onApply, change } = renderSheet({ open: false, startAt: '09:00', durationMin: 30 });
+    change({ startAt: '09:00', durationMin: 60 });
+    const sheet = await screen.findByRole('dialog');
+    expect(chosenDuration()).toBe(formatDuration(t, 60));
+    fireEvent.change(inputOf(sheet), { target: { value: '11:00' } });
+    change({ startAt: '09:30', durationMin: 90 });
+    expect(inputOf(sheet).value).toBe('11:00');
+    expect(chosenDuration()).toBe(formatDuration(t, 90));
+    fireEvent.click(screen.getByRole('button', { name: t.schedule.apply }));
+    expect(onApply.mock.calls).toEqual([[{ startAt: '11:00' }]]);
   });
 
-  it('열어 둔 사이 값이 바뀌어도 고르던 값을 지우지 않는다', async () => {
-    const sheet = (durationMin: number) => (
-      <I18nProvider value={{ locale: 'ko', dictionary: t }}>
-        <ScheduleSheet open onClose={() => {}} startAt="09:00" durationMin={durationMin} onApply={() => {}} />
-      </I18nProvider>
-    );
-    const { rerender } = render(sheet(30));
-    const startAt = (await screen.findByRole('dialog')).querySelector('input[type="time"]') as HTMLInputElement;
-    fireEvent.change(startAt, { target: { value: '11:00' } });
-    rerender(sheet(90));
-    expect(startAt.value).toBe('11:00');
+  it('적용하지 않고 닫은 값은 다시 열 때 남지 않는다 (T392)', async () => {
+    const { change } = renderSheet({ startAt: '09:00', durationMin: 30 });
+    fireEvent.change(inputOf(await screen.findByRole('dialog')), { target: { value: '11:00' } });
+    change({ open: false, startAt: '09:00', durationMin: 30 });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    change({ startAt: '09:00', durationMin: 30 });
+    expect(inputOf(await screen.findByRole('dialog')).value).toBe('09:00');
   });
 });
