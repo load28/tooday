@@ -1,5 +1,6 @@
 import { animate, type DOMKeyframesDefinition, type Transition } from 'framer-motion/dom';
 import { type ComponentPropsWithRef, useEffect, useState } from 'react';
+import { isHeldEnter } from '@/shared/ui/held-enter';
 
 export interface PressEffect {
   rest: DOMKeyframesDefinition;
@@ -70,7 +71,8 @@ export function PressButton({ effect, onPointerDown, onKeyDown, ...props }: Pres
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event);
-        if (event.key === 'Enter') start(event.currentTarget, 'key');
+        if (isHeldEnter(event)) event.preventDefault();
+        else if (event.key === 'Enter') start(event.currentTarget, 'key');
       }}
     />
   );
