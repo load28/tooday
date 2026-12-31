@@ -13,7 +13,7 @@ const sql = new SQL(process.env.PG_TEST_URL!);
 await sql`insert into users (id, email, name, password_hash) select gen_random_uuid(), 'm' || i || '@tooday.app', 'm', 'x' from generate_series(1, ${N}::int) i`;
 const users = (await sql`select id from users where email like 'm%@tooday.app'`) as { id: string }[];
 const redis = new RedisClient(process.env.REDIS_TEST_URL!);
-const store = new RedisRefreshTokenStore(redis as never, { idleTtlMs: DAY, absoluteTtlMs: DAY, reuseGraceMs: 0 } as never);
+const store = new RedisRefreshTokenStore({ redis, idleTtlMs: DAY, absoluteTtlMs: DAY, reuseGraceMs: 0 });
 const tokens = createAccessTokenService({ jwtSecret: secret, jwtSecretPrevious: null, accessTtlMs: 3_600_000 });
 const cg = (await sh('bash', '-c', `find /sys/fs/cgroup -type d -name '*${id}*' | head -1`));
 const mem = async () => { try { const s = await Bun.file(`${cg}/memory.stat`).text(); const cur = Number(await Bun.file(`${cg}/memory.current`).text()); const c = await Bun.file(`${cg}/cpu.stat`).text(); return { anon: Number(/^anon (\d+)/m.exec(s)![1]) / 1048576, sock: Number(/^sock (\d+)/m.exec(s)![1]) / 1048576, cur: cur / 1048576, cpu: Number(/usage_usec (\d+)/.exec(c)![1]) / 1e6 }; } catch { return null; } };
