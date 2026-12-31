@@ -44,7 +44,7 @@ it.each(seeds)('seed %i', async (seed) => {
   } as any);
   cache.provideView(createSessionView); caches.push(cache);
   render(<I18nProvider value={{ locale: 'ko', dictionary: t }}><AuthServerCacheProvider cache={cache}><SettingsStoreProvider><Suspense fallback={null}><SettingsScreen /></Suspense></SettingsStoreProvider></AuthServerCacheProvider></I18nProvider>);
-  const settle = async () => { let before = ''; for (let i = 0; i < 12; i++) { await act(() => new Promise((r) => setTimeout(r, 15))); const now = document.body.innerHTML; if (now === before) return; before = now; } };
+  const settle = async () => { let before = ''; let quiet = 0; for (let i = 0; i < 40 && quiet < 4; i++) { await act(() => new Promise((r) => setTimeout(r, 20))); const now = document.body.innerHTML; quiet = now === before ? quiet + 1 : 0; before = now; } };
   const buttons = () => [...document.querySelectorAll('button')];
   const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
   const inDialog = (names: string[]) => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => names.some((n) => b.textContent?.startsWith(n)));
@@ -83,4 +83,4 @@ it.each(seeds)('seed %i', async (seed) => {
     snap(op);
   }
   writeFileSync(process.env.OUT!, out.map((x) => JSON.stringify(x)).join('\n'));
-}, 60000);
+}, 120000);

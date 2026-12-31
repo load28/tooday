@@ -1,31 +1,25 @@
 import subprocess
 D='src/features/auth/'
 A,L,C,X,S,N=[D+f+'.tsx' for f in('account-sheet-actions','logout-sheets','change-password-sheet','delete-account-sheet','settings-screen','settings-security-section')]
-M=[('바꾸지 않음',A,'useT();','useT();',1),
-('로그아웃만 alert 없음(부르는 쪽 분기)',A,'role="alert"','role={confirmType === "submit" ? "alert" : undefined}',1),
-('로그아웃만 대기 중 닫힘',L,'if (logout.isPending) return;',"if (logout.isPending && action === 'logoutAll') return;",1),
-('모든 기기만 대기 중 닫힘',L,'if (logout.isPending) return;',"if (logout.isPending && action === 'logout') return;",1),
-('로그아웃만 오류 남음',L,'logout.reset();',"if (action === 'logoutAll') logout.reset();",1),
-('모든 기기만 오류 남음',L,'logout.reset();',"if (action === 'logout') logout.reset();",1),
-('취소해도 안 닫힘',L,'    logout.reset();\n    setOpen(false);','    logout.reset();',1),
-('로그아웃 시트의 대기 안 이어짐',L,'isPending={logout.isPending}','isPending={false}',1),
-('로그아웃 시트의 오류 안 이어짐',L,'logout.isError ? errorMessageOf(logout.error) : null','null',1),
-('모든 기기 문구가 로그아웃 것',L,'copy={t.settings.security.logoutAll}','copy={t.settings.logout}',1),
-('비밀번호 변경이 안 비워짐',C,'    form.reset();\n','',1),
-('비밀번호 변경 오류 남음',C,'    changePassword.reset();\n','',1),
-('비밀번호 변경 대기 중 닫힘',C,'if (!isSubmitting) resetAndClose();','resetAndClose();',1),
-('완료 알림 없음',C,'            onDone(t.settings.security.changePassword.done);\n','',1),
-('삭제가 안 비워짐',X,'    form.reset();\n','',1),('삭제 오류 남음',X,'    deleteAccount.reset();\n','',1),
-('삭제 대기 중 닫힘',X,'if (!isSubmitting) resetAndClose();','resetAndClose();',1),
-('삭제 확인의 취소 안 이어짐',X,'                isPending={isSubmitting}\n                onCancel={close}','                isPending={isSubmitting}\n                onCancel={() => {}}',1),
-('경고의 취소 안 이어짐',X,"              onCancel={close}\n            />\n          </Stack>\n        </>","              onCancel={() => {}}\n            />\n          </Stack>\n        </>",1),
-('경고가 늘 대기',X,'isPending={false}','isPending={true}',1),
-('섹션 단추가 바뀜',N,"onClick={() => setChangeOpen(true)}","onClick={() => setLogoutAllOpen(true)}",1),
-('화면에 로그아웃 시트 없음',S,'      <LogoutConfirmationSheet />\n','',1),
-('submit인데 onConfirm',C,'confirmType="submit"','confirmType="submit"\n            onConfirm={() => {}}',1),
-]
+import sys
+mode=sys.argv[1]
+SEC,T=D+'settings-security.tsx',D+'settings-screen.test.tsx'
+NEW=[('바꾸지 않음',A,'useT();','useT();'),
+('로그아웃 시트의 대기 안 이어짐',L,'isPending={logout.isPending}','isPending={false}'),
+('로그아웃만 대기 안 이어짐',L,'isPending={logout.isPending}',"isPending={action === 'logoutAll' && logout.isPending}"),
+('모든 기기만 대기 안 이어짐',L,'isPending={logout.isPending}',"isPending={action === 'logout' && logout.isPending}"),
+('경고의 취소가 빈 함수',X,"              onCancel={close}\n            />\n          </Stack>\n        </>","              onCancel={() => {}}\n            />\n          </Stack>\n        </>"),
+('경고의 취소 빠짐',X,"              onCancel={close}\n            />\n          </Stack>\n        </>","            />\n          </Stack>\n        </>")]
+OLD=[('바꾸지 않음',S,'useT();','useT();'),
+('로그아웃 대기 안 이어짐',S,'loading={logout.isPending} ',''),('로그아웃 취소 대기 안 이어짐',S,'disabled={logout.isPending} ',''),
+('모든 기기 대기 안 이어짐',SEC,'loading={logoutAll.isPending} ',''),
+('경고의 취소 빠짐',SEC,"fullWidth onClick={close}>\n              {t.settings","fullWidth>\n              {t.settings")]
+if mode=='line':
+    t=open(T).read(); k="  expect(screen.getByRole('dialog').dataset.state).toBe('open');\n"; assert t.count(k)==1
+    open(T,'w').write(t.replace(k,k+"  expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true);\n"))
+M=OLD if mode=='old' else NEW
 sh=lambda c:subprocess.run(c,shell=True,capture_output=True,text=True,errors='replace')
-for name,f,a,b,_ in M:
+for name,f,a,b in M:
     src=open(f).read()
     if a not in src: print('## 못 찾음',name); continue
     open(f,'w').write(src.replace(a,b,1))
