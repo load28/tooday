@@ -1,0 +1,1366 @@
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index bc8ca30..c35d57c 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -20,7 +20,7 @@ import type { RateLimiters } from '#bff/platform/rate-limit/ports';
+ import type { Readiness } from '#bff/platform/readiness';
+ import { createEmailHasher } from '#bff/platform/security-events';
+ import type { SseSlotStore } from '#bff/platform/sse-slots';
+-import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
++import type { SeatTakeoverBus, SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
+ import { createUserTurns } from '#bff/platform/user-turns';
+ import { createSyncEventsHandler, reconnectLater } from '#bff/sync-events';
+ import { COMPRESSED_LIST_PATHS } from '#bff/trpc/compressed-lists';
+@@ -48,6 +48,7 @@ export interface AppDeps {
+    * Redis가 있으면 모든 인스턴스에서, 없으면 이 인스턴스에서만 끊는다(index.ts는 sync와 같은 브로커를 넣는다).
+    */
+   revocations: SessionRevocationBus;
++  takeovers: SeatTakeoverBus;
+   /** T060: 모든 Pod 공유 SSE 슬롯(Redis). null이면 인스턴스 로컬 상한만 쓴다. */
+   sseSlots: SseSlotStore | null;
+   /** T056: `/ready` 판단. */
+@@ -142,6 +143,7 @@ export function createApp(deps: AppDeps) {
+       sync: deps.sync,
+       connections: sseConnections,
+       slots: deps.sseSlots,
++      takeovers: deps.takeovers,
+       logger: log,
+     }),
+   );
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index 477e182..a51a9b3 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -4,7 +4,7 @@
+  * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
+  */
+ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
++import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_CONNECTION_PARAM, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import type { AppDeps } from '#bff/app';
+ import { createAccessTokenService } from '#bff/modules/auth/access-token';
+ import type { BffConfig } from '#bff/platform/config';
+@@ -13,8 +13,8 @@ import { testConfig } from '#bff/platform/config/testing';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
+ import { createEmailHasher } from '#bff/platform/security-events';
+-import type { SseSlotStore } from '#bff/platform/sse-slots';
+-import type { SyncBroker } from '#bff/platform/sync-broker';
++import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
++import type { SyncBroker, TakenSeat } from '#bff/platform/sync-broker';
+ import { InMemorySyncBroker } from '#bff/platform/sync-broker';
+ import { recordingLogger, silentLogger } from '#bff/platform/testing';
+ import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
+@@ -30,11 +30,13 @@ function setup({
+   overrides = {},
+   sync,
+   sseSlots = null,
++  takeovers = new InMemorySyncBroker({ logger: silentLogger }),
+ }: {
+   rateLimits?: Partial<RateLimitsConfig>;
+   overrides?: Partial<BffConfig>;
+   sync?: SyncBroker;
+   sseSlots?: AppDeps['sseSlots'];
++  takeovers?: AppDeps['takeovers'];
+ } = {}) {
+   const config = testConfig({
+     jwtSecret: JWT_SECRET,
+@@ -55,6 +57,7 @@ function setup({
+     rateLimiters: { memory: limiter, open: limiter },
+     sseConnections,
+     sseSlots,
++    takeovers,
+   });
+   return { app, config, lines, limiter, sseConnections };
+ }
+@@ -473,8 +476,8 @@ describe('auth.logout — Bearer(네이티브) 폐기', () => {
+ });
+ 
+ describe('SSE 동시 연결 상한·최대 수명', () => {
+-  const sse = (app: TestApp, token: string) =>
+-    app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
++  const sse = (app: TestApp, token: string, query = '') =>
++    app.request(`${SYNC_EVENTS_PATH}${query}`, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
+ 
+   it('사용자당 5개까지, 6번째는 재접속 대기만 담은 스트림. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
+     const { app } = setup();
+@@ -498,6 +501,50 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+     for (const res of open.slice(1)) await res.body?.cancel();
+   });
+ 
++  it('자리가 다 차도 같은 연결 id로 다시 붙으면 앞의 스트림을 닫고 그 자리를 이어받는다 (T382)', async () => {
++    const { app, sseConnections } = setup({ overrides: { sseMaxConnectionsPerUser: 2 } });
++    const { accessToken, user } = await nativeSignup(app);
++    const tab = `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
++    const before = await sse(app, accessToken, tab);
++    const other = await sse(app, accessToken, `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`);
++    const after = await sse(app, accessToken, tab);
++    expect(await before.text()).toStartWith('event: change');
++    expect(sseConnections.count(user.id)).toBe(2);
++    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
++
++    const someoneElse = await nativeSignup(app, { email: 'someone-else@tooday.app' });
++    const sameIdOfAnother = await sse(app, someoneElse.accessToken, tab);
++    expect(sseConnections.count(user.id)).toBe(2);
++    for (const { body } of [other, after, sameIdOfAnother]) await body?.cancel();
++  });
++
++  it.each(['', `?${SYNC_CONNECTION_PARAM}=`, `?${SYNC_CONNECTION_PARAM}=tab`])(
++    '연결 id를 밝히지 않았거나 UUID가 아니면 저마다 다른 연결로 센다: "%s"',
++    async (query) => {
++      const { app, sseConnections } = setup();
++      const { accessToken, user } = await nativeSignup(app);
++      const open = [await sse(app, accessToken, query), await sse(app, accessToken, query)];
++      expect(sseConnections.count(user.id)).toBe(2);
++      for (const { body } of open) await body?.cancel();
++    },
++  );
++
++  it('처리하기 전에 이미 끊긴 요청은 같은 연결 id의 산 스트림에서 자리를 뺏지 않는다 (T382)', async () => {
++    const sync = new InMemorySyncBroker({ logger: silentLogger });
++    const { app, sseConnections } = setup({ sync });
++    const { accessToken, user } = await nativeSignup(app);
++    const address = `${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
++    const headers = { Authorization: `Bearer ${accessToken}` };
++    const live = (await app.request(address, { headers })).body?.pipeThrough(new TextDecoderStream()).getReader();
++    expect((await live?.read())?.value).toStartWith('event: change');
++    const late = await app.request(address, { headers, signal: AbortSignal.abort() });
++    expect(await late.text()).toBe('');
++    expect(sseConnections.count(user.id)).toBe(1);
++    sync.notify(user.id);
++    expect((await live?.read())?.value).toStartWith('event: change');
++    await live?.cancel();
++  });
++
+   it('스트림 내부 에러로 끝나도 카운트가 반환된다', async () => {
+     const throwingBroker: SyncBroker = {
+       subscribe: () => {
+@@ -569,16 +616,20 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+     await res.body?.cancel();
+   });
+ 
+-  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려준다', async () => {
++  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
+     const fullSlots: SseSlotStore = {
+-      acquire: async () => false,
++      acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
+       renew: async () => {},
+       release: async () => {},
+     };
+-    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots });
++    const takeovers = new InMemorySyncBroker({ logger: silentLogger });
++    const taken: TakenSeat[] = [];
++    takeovers.onSeatTaken((seat) => taken.push(seat));
++    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers });
+     const { accessToken, user } = await nativeSignup(app);
+     expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
+     expect(sseConnections.count(user.id)).toBe(0);
++    expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
+     const event = lines.find((l) => l.message === 'rate_limited');
+     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
+   });
+@@ -589,17 +640,17 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+     function recordingStores({ acquire = async () => true }: { acquire?: () => Promise<boolean> } = {}) {
+       const calls: string[] = [];
+       const slotOwners = new Set<string>();
+-      const record = (name: string, userId: string, slotId: string) => {
++      const record = (name: string, slot: SseSlot) => {
+         calls.push(name);
+-        slotOwners.add(`${userId} ${slotId}`);
++        slotOwners.add(JSON.stringify(slot));
+       };
+       const sseSlots: SseSlotStore = {
+-        acquire: async (userId, slotId) => {
+-          record('acquire', userId, slotId);
+-          return acquire();
++        acquire: async (slot) => {
++          record('acquire', slot);
++          return { held: await acquire(), takenOverLeaseIds: [] };
+         },
+-        renew: async (userId, slotId) => record('renew', userId, slotId),
+-        release: async (userId, slotId) => record('release', userId, slotId),
++        renew: async (slot) => record('renew', slot),
++        release: async (slot) => record('release', slot),
+       };
+       const broker = new InMemorySyncBroker({ logger: silentLogger });
+       const sync: SyncBroker = {
+@@ -716,12 +767,12 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+       const { calls, slotOwners, sseSlots, sync } = recordingStores();
+       const failing: SseSlotStore = {
+         ...sseSlots,
+-        renew: async (userId, slotId) => {
+-          await sseSlots.renew(userId, slotId);
++        renew: async (slot) => {
++          await sseSlots.renew(slot);
+           throw new Error('slots down');
+         },
+-        release: async (userId, slotId) => {
+-          await sseSlots.release(userId, slotId);
++        release: async (slot) => {
++          await sseSlots.release(slot);
+           throw new Error('slots down');
+         },
+       };
+@@ -797,6 +848,53 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+       expect(jest.getTimerCount()).toBe(0);
+     });
+ 
++    it('공유 자리를 기다리는 사이 같은 연결 id가 다시 붙으면, 앞의 스트림만 닫히고 뒤의 자리는 남는다 (T382)', async () => {
++      const asked = Promise.withResolvers<void>();
++      const slot = Promise.withResolvers<boolean>();
++      const answers = [slot.promise];
++      const { calls, ...stores } = recordingStores({
++        acquire: () => {
++          asked.resolve();
++          return answers.shift() ?? Promise.resolve(true);
++        },
++      });
++      const { app, sseConnections } = setup(stores);
++      const { accessToken, user } = await nativeSignup(app);
++      const tab = `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
++      const opening = sse(app, accessToken, tab);
++      await asked.promise;
++      const after = await sse(app, accessToken, tab);
++      slot.resolve(true);
++      expect(await (await opening).text()).toBe('');
++      expect(calls).toEqual(['acquire', 'acquire', 'subscribe', 'subscribe', 'unsubscribe', 'release']);
++      expect(sseConnections.count(user.id)).toBe(1);
++      await after.body?.cancel();
++      expect(sseConnections.count(user.id)).toBe(0);
++    });
++
++    it('공유 자리의 답보다 빼앗겼다는 알림이 먼저 와도, 스트림을 바로 닫고 두 자리를 놓는다 (T382)', async () => {
++      const asked = Promise.withResolvers<void>();
++      const slot = Promise.withResolvers<boolean>();
++      const { calls, slotOwners, ...stores } = recordingStores({
++        acquire: () => {
++          asked.resolve();
++          return slot.promise;
++        },
++      });
++      const takeovers = new InMemorySyncBroker({ logger: silentLogger });
++      const { app, sseConnections } = setup({ ...stores, takeovers });
++      const { accessToken, user } = await nativeSignup(app);
++      const opening = sse(app, accessToken);
++      await asked.promise;
++      const [owner = ''] = slotOwners;
++      const { leaseId }: SseSlot = JSON.parse(owner);
++      takeovers.publishSeatTaken({ userId: user.id, leaseId });
++      expect(sseConnections.count(user.id)).toBe(0);
++      slot.resolve(true);
++      expect(await (await opening).text()).toBe('');
++      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
++    });
++
+     it('이 인스턴스의 상한에 걸리면 공유 자리를 묻지 않고, 어느 상한인지와 누구인지를 남긴다', async () => {
+       const { calls, ...stores } = recordingStores();
+       const { app, accessToken, userId, lines, reader } = await openStream({
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 1ed6d7a..7acf79a 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -133,6 +133,7 @@ const app = createApp({
+   projects: new SqlProjectStore(db, config.quotas),
+   sync,
+   revocations: sync,
++  takeovers: sync,
+   logger,
+   rateLimiters,
+   sseConnections,
+diff --git a/apps/bff/src/multi-instance.test.ts b/apps/bff/src/multi-instance.test.ts
+index 837cb06..d4de1db 100644
+--- a/apps/bff/src/multi-instance.test.ts
++++ b/apps/bff/src/multi-instance.test.ts
+@@ -3,7 +3,7 @@
+  * Redis가 없으면 skip한다(CI test.yml은 redis 서비스를 띄워 skip 0으로 돈다).
+  */
+ import { afterEach, describe, expect, it } from 'bun:test';
+-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
++import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_CONNECTION_PARAM, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+ import { RedisClient } from 'bun';
+ import { testConfig } from '#bff/platform/config/testing';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+@@ -48,6 +48,7 @@ async function cluster() {
+       ...stores,
+       sync: broker,
+       revocations: broker,
++      takeovers: broker,
+       sseConnections,
+       sseSlots: new RedisSseSlotStore(redis),
+     });
+@@ -131,6 +132,31 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
+     for (const stream of streams) await stream.cancel();
+   });
+ 
++  it('합계 상한이 다 차도 같은 연결 id는 다른 인스턴스에서 앞의 자리를 이어받고, 앞의 스트림만 바로 닫힌다 (T382)', async () => {
++    const { a, b } = await cluster();
++    const { token, userId } = await signup(a.app);
++    const open = async (app: TestApp, connectionId: string) =>
++      sseReader(
++        await app.request(`${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${connectionId}`, {
++          headers: { Authorization: `Bearer ${token}` },
++        }),
++      );
++    const tabs = Array.from({ length: config.sseMaxConnectionsPerUser }, () => crypto.randomUUID());
++    const [tab = ''] = tabs;
++    const before = await Promise.all(tabs.map((id) => open(a.app, id)));
++    const after = await open(b.app, tab);
++    const another = await open(b.app, crypto.randomUUID());
++    expect(await after.nextEvent()).toBe('change');
++    expect(await another.nextEvent()).toBe('');
++    const [taken, ...others] = before;
++    expect([await taken?.nextEvent(), await taken?.nextEvent()]).toEqual(['change', 'closed']);
++    expect([a, b].map(({ sseConnections }) => sseConnections.count(userId))).toEqual([config.sseMaxConnectionsPerUser - 1, 1]);
++    for (const stream of others) expect(await stream.nextEvent()).toBe('change');
++    a.broker.notify(userId);
++    for (const stream of [...others, after]) expect(await stream.nextEvent()).toBe('change');
++    for (const stream of [...before, after, another]) await stream.cancel();
++  });
++
+   it('한쪽 인스턴스의 변경 신호가 다른 인스턴스의 SSE로 전달된다', async () => {
+     const { a, b } = await cluster();
+     const { token } = await signup(a.app);
+diff --git a/apps/bff/src/platform/connection-limiter.test.ts b/apps/bff/src/platform/connection-limiter.test.ts
+index 42568a0..8ae2943 100644
+--- a/apps/bff/src/platform/connection-limiter.test.ts
++++ b/apps/bff/src/platform/connection-limiter.test.ts
+@@ -1,24 +1,26 @@
+ import { describe, expect, it } from 'bun:test';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ 
++const seat = (connectionId: string = crypto.randomUUID(), leaseId: string = crypto.randomUUID()) => ({ connectionId, leaseId });
++
+ describe('ConnectionLimiter', () => {
+   it('키당 상한까지만 획득하고, 반환하면 다시 획득할 수 있다', () => {
+     const limiter = new ConnectionLimiter(2);
+-    const a = limiter.tryAcquire('u1');
+-    const b = limiter.tryAcquire('u1');
++    const a = limiter.tryAcquire('u1', seat());
++    const b = limiter.tryAcquire('u1', seat());
+     expect(a).not.toBeNull();
+     expect(b).not.toBeNull();
+-    expect(limiter.tryAcquire('u1')).toBeNull();
+-    expect(limiter.tryAcquire('u2')).not.toBeNull(); // 다른 사용자는 별도
++    expect(limiter.tryAcquire('u1', seat())).toBeNull();
++    expect(limiter.tryAcquire('u2', seat())).not.toBeNull(); // 다른 사용자는 별도
+     a?.release();
+     expect(limiter.count('u1')).toBe(1);
+-    expect(limiter.tryAcquire('u1')).not.toBeNull();
++    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
+   });
+ 
+   it('release를 여러 번 불러도 한 번만 반영된다 (abort + finally 중복 경로)', () => {
+     const limiter = new ConnectionLimiter(5);
+-    const lease = limiter.tryAcquire('u1');
+-    limiter.tryAcquire('u1');
++    const lease = limiter.tryAcquire('u1', seat());
++    limiter.tryAcquire('u1', seat());
+     lease?.release();
+     lease?.release();
+     lease?.release();
+@@ -28,10 +30,10 @@ describe('ConnectionLimiter', () => {
+   it('closeAllForUser는 해당 사용자의 열린 연결만 abort하고 카운트를 정확히 한 번 되돌린다', () => {
+     const limiter = new ConnectionLimiter(5);
+     const aborted: string[] = [];
+-    const a1 = limiter.tryAcquire('u1');
+-    const a2 = limiter.tryAcquire('u1');
+-    const a3 = limiter.tryAcquire('u1');
+-    const b1 = limiter.tryAcquire('u2');
++    const a1 = limiter.tryAcquire('u1', seat());
++    const a2 = limiter.tryAcquire('u1', seat());
++    const a3 = limiter.tryAcquire('u1', seat());
++    const b1 = limiter.tryAcquire('u2', seat());
+     a1?.onClose(() => aborted.push('a1'));
+     a2?.onClose(() => aborted.push('a2'));
+     a3?.onClose(() => aborted.push('a3'));
+@@ -50,13 +52,13 @@ describe('ConnectionLimiter', () => {
+     expect(limiter.count('u2')).toBe(1);
+ 
+     // 슬롯이 비었으므로 다시 획득할 수 있다
+-    expect(limiter.tryAcquire('u1')).not.toBeNull();
++    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
+     b1?.release();
+   });
+ 
+   it('tryAcquire와 onClose 사이에 closeAllForUser가 해제하면, 늦게 온 onClose가 즉시 abort한다', () => {
+     const limiter = new ConnectionLimiter(5);
+-    const lease = limiter.tryAcquire('u1');
++    const lease = limiter.tryAcquire('u1', seat());
+     expect(lease).not.toBeNull();
+     expect(limiter.closeAllForUser('u1')).toBe(1);
+     expect(limiter.count('u1')).toBe(0);
+@@ -68,23 +70,66 @@ describe('ConnectionLimiter', () => {
+     expect(aborted).toBe(true);
+     // 이미 해제된 lease의 abort가 카운트를 다시 건드리지 않는다
+     expect(limiter.count('u1')).toBe(0);
+-    expect(limiter.tryAcquire('u1')).not.toBeNull();
++    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
+   });
+ 
+   it('abort가 등록되지 않은 연결도 closeAllForUser가 카운트만은 되돌린다', () => {
+     const limiter = new ConnectionLimiter(2);
+-    limiter.tryAcquire('u1');
+-    limiter.tryAcquire('u1');
++    limiter.tryAcquire('u1', seat());
++    limiter.tryAcquire('u1', seat());
+     expect(limiter.closeAllForUser('u1')).toBe(2);
+     expect(limiter.count('u1')).toBe(0);
+-    expect(limiter.tryAcquire('u1')).not.toBeNull();
++    expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
++  });
++
++  it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
++    const limiter = new ConnectionLimiter(2);
++    const closed: string[] = [];
++    const open = (name: string, userId: string, connectionId: string) => {
++      const lease = limiter.tryAcquire(userId, seat(connectionId));
++      lease?.onClose(() => closed.push(name));
++      return lease;
++    };
++    const first = open('앞', 'u1', 'tab');
++    open('다른 탭', 'u1', 'other-tab');
++    open('다른 사용자', 'u2', 'tab');
++    const second = open('뒤', 'u1', 'tab');
++    expect(second).not.toBeNull();
++    expect(closed).toEqual(['앞']);
++    expect([limiter.count('u1'), limiter.count('u2')]).toEqual([2, 1]);
++
++    first?.release();
++    expect(limiter.count('u1')).toBe(2);
++    expect(open('셋째 탭', 'u1', 'third-tab')).toBeNull();
++    second?.release();
++    expect(limiter.count('u1')).toBe(1);
++  });
++
++  it('close는 그 임대의 연결만 닫고, 같은 연결 id로 이어받은 뒤의 연결은 두고 간다 (T382)', () => {
++    const limiter = new ConnectionLimiter(5);
++    const closed: string[] = [];
++    const open = (name: string, userId: string, connectionId: string) =>
++      limiter.tryAcquire(userId, seat(connectionId, name))?.onClose(() => closed.push(name));
++    open('다른 탭', 'u1', 'other-tab');
++    open('앞', 'u1', 'tab');
++    limiter.close('u2', '앞');
++    limiter.close('nobody', '앞');
++    expect(closed).toEqual([]);
++    limiter.close('u1', '앞');
++    expect(closed).toEqual(['앞']);
++    expect(limiter.count('u1')).toBe(1);
++
++    open('뒤', 'u1', 'tab');
++    limiter.close('u1', '앞');
++    expect(closed).toEqual(['앞']);
++    expect(limiter.count('u1')).toBe(2);
+   });
+ 
+   function openConnections(userIds: readonly string[]) {
+     const limiter = new ConnectionLimiter(5);
+     const closed: string[] = [];
+     const open = (userId: string) => {
+-      const lease = limiter.tryAcquire(userId);
++      const lease = limiter.tryAcquire(userId, seat());
+       lease?.onClose(() => closed.push(userId));
+       return lease;
+     };
+diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
+index d6d6fe7..0f5481e 100644
+--- a/apps/bff/src/platform/connection-limiter.ts
++++ b/apps/bff/src/platform/connection-limiter.ts
+@@ -20,6 +20,7 @@ export interface SseConnectionRegistry {
+ const CLOSE_STEP_MS = 100;
+ 
+ interface LeaseState {
++  leaseId: string;
+   release: () => void;
+   abort: (() => void) | null;
+ }
+@@ -33,33 +34,29 @@ function closeEach(open: readonly LeaseState[]): number {
+ }
+ 
+ export class ConnectionLimiter implements SseConnectionRegistry {
+-  private readonly counts = new Map<string, number>();
+-  private readonly leases = new Map<string, Set<LeaseState>>();
++  private readonly leases = new Map<string, Map<string, LeaseState>>();
+   private allClosed = false;
+ 
+   constructor(private readonly maxPerKey: number) {}
+ 
+-  tryAcquire(key: string): ConnectionLease | null {
+-    const current = this.counts.get(key) ?? 0;
+-    if (current >= this.maxPerKey) return null;
+-    this.counts.set(key, current + 1);
++  tryAcquire(key: string, { connectionId, leaseId }: { connectionId: string; leaseId: string }): ConnectionLease | null {
++    const previous = this.leases.get(key)?.get(connectionId);
++    if (previous) closeEach([previous]);
++    if (this.count(key) >= this.maxPerKey) return null;
+ 
+-    const set = this.leases.get(key) ?? new Set<LeaseState>();
+-    this.leases.set(key, set);
++    const held = this.leases.get(key) ?? new Map<string, LeaseState>();
++    this.leases.set(key, held);
+ 
+-    const state: LeaseState = { release: () => {}, abort: null };
++    const state: LeaseState = { leaseId, release: () => {}, abort: null };
+     let released = false;
+     const release = () => {
+       if (released) return;
+       released = true;
+-      set.delete(state);
+-      if (set.size === 0) this.leases.delete(key);
+-      const next = (this.counts.get(key) ?? 1) - 1;
+-      if (next <= 0) this.counts.delete(key);
+-      else this.counts.set(key, next);
++      held.delete(connectionId);
++      if (held.size === 0) this.leases.delete(key);
+     };
+     state.release = release;
+-    set.add(state);
++    held.set(connectionId, state);
+ 
+     return {
+       release,
+@@ -79,9 +76,11 @@ export class ConnectionLimiter implements SseConnectionRegistry {
+    * abort가 다시 release를 불러도 no-op이다. 열린 연결이 없으면 0.
+    */
+   closeAllForUser(userId: string): number {
+-    const set = this.leases.get(userId);
+-    if (!set || set.size === 0) return 0;
+-    return closeEach([...set]);
++    return closeEach([...(this.leases.get(userId)?.values() ?? [])]);
++  }
++
++  close(key: string, leaseId: string): void {
++    closeEach([...(this.leases.get(key)?.values() ?? [])].filter((state) => state.leaseId === leaseId));
+   }
+ 
+   /**
+@@ -92,7 +91,7 @@ export class ConnectionLimiter implements SseConnectionRegistry {
+   async closeAll({ spreadMs, sleep }: { spreadMs: number; sleep: (ms: number) => Promise<unknown> }): Promise<number> {
+     let closed = 0;
+     for (let stepsLeft = Math.max(1, Math.floor(spreadMs / CLOSE_STEP_MS)); stepsLeft > 0; stepsLeft -= 1) {
+-      const open = [...this.leases.values()].flatMap((leases) => [...leases]);
++      const open = [...this.leases.values()].flatMap((held) => [...held.values()]);
+       closed += closeEach(open.slice(0, Math.ceil(open.length / stepsLeft)));
+       if (this.leases.size === 0) break;
+       await sleep(CLOSE_STEP_MS);
+@@ -102,6 +101,6 @@ export class ConnectionLimiter implements SseConnectionRegistry {
+   }
+ 
+   count(key: string): number {
+-    return this.counts.get(key) ?? 0;
++    return this.leases.get(key)?.size ?? 0;
+   }
+ }
+diff --git a/apps/bff/src/platform/redis-sync-broker.test.ts b/apps/bff/src/platform/redis-sync-broker.test.ts
+index b51e9d8..7b9606f 100644
+--- a/apps/bff/src/platform/redis-sync-broker.test.ts
++++ b/apps/bff/src/platform/redis-sync-broker.test.ts
+@@ -91,15 +91,24 @@ describe('RedisSyncBroker (테스트 더블)', () => {
+       signals += 1;
+     });
+     const stopRevoked = broker.onSessionsRevoked((userId) => revoked.push(userId));
++    const taken: string[] = [];
++    const stopTaken = broker.onSeatTaken(({ userId, leaseId }) => taken.push(`${userId}:${leaseId}`));
++    const seatTaken = { v: 1, type: 'seat-taken', userId: 'u1', leaseId: 'l1' };
+     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-a' }), 'sync');
+     expect(signals).toBe(0);
+     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'instance-b' }), 'sync');
+     subscriber.listener?.(JSON.stringify({ v: 1, type: 'change', userId: 'u2', origin: 'instance-b' }), 'sync');
+     subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
++    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-a' }), 'sync');
++    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-b' }), 'sync');
+     subscriber.listener?.('garbage', 'sync');
+     expect(signals).toBe(1);
+     expect(revoked).toEqual(['u9']);
++    expect(taken).toEqual(['u1:l1']);
+     stopRevoked();
++    stopTaken();
++    subscriber.listener?.(JSON.stringify({ ...seatTaken, origin: 'instance-b' }), 'sync');
++    expect(taken).toEqual(['u1:l1']);
+     subscriber.listener?.(JSON.stringify({ v: 1, type: 'revoked', userId: 'u9', origin: 'instance-b' }), 'sync');
+     expect(revoked).toEqual(['u9']);
+   });
+@@ -464,7 +473,7 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
+     return broker;
+   }
+ 
+-  it('두 인스턴스가 change·revoked를 주고받고, 발행한 쪽 로컬은 정확히 1회만 받는다', async () => {
++  it('두 인스턴스가 change·revoked·seat-taken을 주고받고, 발행한 쪽 로컬은 정확히 1회만 받는다', async () => {
+     const channel = `sync-test-${crypto.randomUUID()}`;
+     const a = realBroker(channel);
+     const b = realBroker(channel);
+@@ -480,12 +489,18 @@ describe.skipIf(!redisTestUrl)('RedisSyncBroker (Redis)', () => {
+       bSignals += 1;
+     });
+     b.onSessionsRevoked((userId) => bRevoked.push(userId));
++    const taken: string[] = [];
++    a.onSeatTaken(({ leaseId }) => taken.push(`a:${leaseId}`));
++    b.onSeatTaken(({ leaseId }) => taken.push(`b:${leaseId}`));
+ 
+     a.notify('u1');
+     expect(await waitFor(() => bSignals === 1)).toBe(true);
+     a.publishSessionsRevoked('u1');
+     expect(await waitFor(() => bRevoked.length === 1)).toBe(true);
++    a.publishSeatTaken({ userId: 'u1', leaseId: 'l1' });
++    expect(await waitFor(() => taken.length === 2)).toBe(true);
+     await Bun.sleep(50);
++    expect(taken).toEqual(['a:l1', 'b:l1']);
+     expect(aSignals).toBe(1);
+     expect(bSignals).toBe(1);
+     expect(bRevoked).toEqual(['u1']);
+diff --git a/apps/bff/src/platform/redis-sync-broker.ts b/apps/bff/src/platform/redis-sync-broker.ts
+index cee59db..70f7010 100644
+--- a/apps/bff/src/platform/redis-sync-broker.ts
++++ b/apps/bff/src/platform/redis-sync-broker.ts
+@@ -6,10 +6,13 @@ import { createRedisClient, UNLIMITED_REDIS_RETRIES } from '#bff/platform/redis/
+ import { RedisSubscription, type SubscriberClient } from '#bff/platform/redis/subscription';
+ import {
+   InMemorySyncBroker,
++  type SeatTakenListener,
++  type SeatTakeoverBus,
+   type SessionRevocationBus,
+   type SessionsRevokedListener,
+   type SyncBroker,
+   type SyncListener,
++  type TakenSeat,
+ } from '#bff/platform/sync-broker';
+ import { parseSyncMessage, type SyncMessage } from '#bff/platform/sync-message';
+ 
+@@ -48,7 +51,7 @@ export interface RedisSyncBrokerDeps {
+  *   구독이 없던 사이 놓친 변경은 클라이언트가 자기 커서로 따라잡는다(신호 유실·중복은 커서가 흡수).
+  * - 끊긴 사이 놓친 폐기 알림은 되살릴 수 없다 — 그 연결은 SSE가 핑마다 하는 세션 확인이 닫는다.
+  */
+-export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
++export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTakeoverBus {
+   readonly instanceId: string;
+   private readonly channel: string;
+   private readonly local: InMemorySyncBroker;
+@@ -102,20 +105,28 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
+ 
+   notify(userId: string): void {
+     this.local.notify(userId);
+-    this.publish('change', userId);
++    this.publish({ v: 1, origin: this.instanceId, type: 'change', userId });
+   }
+ 
+   publishSessionsRevoked(userId: string): void {
+     this.local.publishSessionsRevoked(userId);
+-    this.publish('revoked', userId);
++    this.publish({ v: 1, origin: this.instanceId, type: 'revoked', userId });
+   }
+ 
+   onSessionsRevoked(listener: SessionsRevokedListener): () => void {
+     return this.local.onSessionsRevoked(listener);
+   }
+ 
+-  private publish(type: SyncMessage['type'], userId: string): void {
+-    const message: SyncMessage = { v: 1, type, userId, origin: this.instanceId };
++  publishSeatTaken(seat: TakenSeat): void {
++    this.local.publishSeatTaken(seat);
++    this.publish({ v: 1, origin: this.instanceId, type: 'seat-taken', ...seat });
++  }
++
++  onSeatTaken(listener: SeatTakenListener): () => void {
++    return this.local.onSeatTaken(listener);
++  }
++
++  private publish(message: SyncMessage): void {
+     this.deps.publisher.publish(this.channel, JSON.stringify(message)).catch((error: unknown) => {
+       this.logError('sync_broker_publish_failed', error);
+     });
+@@ -124,8 +135,17 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
+   private receive(raw: string): void {
+     const message = parseSyncMessage(raw);
+     if (!message || message.origin === this.instanceId) return;
+-    if (message.type === 'change') this.local.notify(message.userId);
+-    else this.local.publishSessionsRevoked(message.userId);
++    switch (message.type) {
++      case 'change':
++        this.local.notify(message.userId);
++        break;
++      case 'revoked':
++        this.local.publishSessionsRevoked(message.userId);
++        break;
++      case 'seat-taken':
++        this.local.publishSeatTaken(message);
++        break;
++    }
+   }
+ 
+   /** 구독이 걸린 뒤 — 구독이 없던 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
+@@ -159,7 +179,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus {
+ export type SyncBrokerBackend = 'redis' | 'memory';
+ 
+ export interface SyncBrokerBundle {
+-  broker: SyncBroker & SessionRevocationBus;
++  broker: SyncBroker & SessionRevocationBus & SeatTakeoverBus;
+   backend: SyncBrokerBackend;
+   /** T056: 종료 때 구독을 풀고 이 함수가 연 연결(발행·구독)을 모두 닫는다(T179). 인메모리는 할 일이 없다. */
+   close(): Promise<void>;
+diff --git a/apps/bff/src/platform/sse-seat.ts b/apps/bff/src/platform/sse-seat.ts
+index b8b5665..73fa63b 100644
+--- a/apps/bff/src/platform/sse-seat.ts
++++ b/apps/bff/src/platform/sse-seat.ts
+@@ -1,7 +1,8 @@
+ import type { ConnectionLease, ConnectionLimiter } from '#bff/platform/connection-limiter';
+ import type { Logger } from '#bff/platform/logging';
+ import { errorMessage } from '#bff/platform/logging';
+-import type { SseSlotStore } from '#bff/platform/sse-slots';
++import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
++import type { SeatTakeoverBus } from '#bff/platform/sync-broker';
+ 
+ export interface SseSeat extends ConnectionLease {
+   renew: () => void;
+@@ -11,23 +12,35 @@ export type SseSeatResult = { seat: SseSeat } | { fullScope: 'instance' | 'globa
+ 
+ export interface TakeSseSeatInput {
+   userId: string;
++  connectionId: string;
+   maxPerUser: number;
+   connections: ConnectionLimiter;
+   slots: SseSlotStore | null;
++  takeovers: SeatTakeoverBus;
+   logger: Logger;
+ }
+ 
+-export async function takeSseSeat({ userId, maxPerUser, connections, slots, logger }: TakeSseSeatInput): Promise<SseSeatResult> {
++export async function takeSseSeat({
++  userId,
++  connectionId,
++  maxPerUser,
++  connections,
++  slots,
++  takeovers,
++  logger,
++}: TakeSseSeatInput): Promise<SseSeatResult> {
++  const slot: SseSlot = { userId, connectionId, leaseId: crypto.randomUUID() };
+   // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
+-  const lease = connections.tryAcquire(userId);
++  const lease = connections.tryAcquire(userId, slot);
+   if (!lease) return { fullScope: 'instance' };
+   if (!slots) return { seat: { ...lease, renew: () => {} } };
+ 
+   // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
+-  const slotId = crypto.randomUUID();
+   let holdsSlot = false;
+   try {
+-    holdsSlot = await slots.acquire(userId, slotId, maxPerUser);
++    const { held, takenOverLeaseIds } = await slots.acquire(slot, maxPerUser);
++    holdsSlot = held;
++    for (const leaseId of takenOverLeaseIds) takeovers.publishSeatTaken({ userId, leaseId });
+     if (!holdsSlot) {
+       lease.release();
+       return { fullScope: 'global' };
+@@ -40,13 +53,13 @@ export async function takeSseSeat({ userId, maxPerUser, connections, slots, logg
+     seat: {
+       onClose: lease.onClose,
+       renew: () => {
+-        if (holdsSlot) slots.renew(userId, slotId).catch(() => {});
++        if (holdsSlot) slots.renew(slot).catch(() => {});
+       },
+       release: () => {
+         lease.release();
+         if (!holdsSlot) return;
+         holdsSlot = false;
+-        slots.release(userId, slotId).catch(() => {
++        slots.release(slot).catch(() => {
+           // 임대는 만료로 회수된다
+         });
+       },
+diff --git a/apps/bff/src/platform/sse-slots.test.ts b/apps/bff/src/platform/sse-slots.test.ts
+index dee5f7e..964bf4a 100644
+--- a/apps/bff/src/platform/sse-slots.test.ts
++++ b/apps/bff/src/platform/sse-slots.test.ts
+@@ -1,14 +1,16 @@
+ import { describe, expect, it } from 'bun:test';
+ import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
+-import { RedisSseSlotStore } from '#bff/platform/sse-slots';
++import { RedisSseSlotStore, type SseSlot } from '#bff/platform/sse-slots';
+ import { rejectionOf } from '#bff/platform/testing';
+ 
++const slot = (userId: string, connectionId: string, leaseId = 'lease'): SseSlot => ({ userId, connectionId, leaseId });
++
+ describe('RedisSseSlotStore 응답 상한', () => {
+   it('Redis 응답이 상한 안에 오지 않으면 잡기·연장·반납이 던진다', async () => {
+     const store = new RedisSseSlotStore({ send: () => new Promise<never>(() => {}) }, { timeoutMs: 20 });
+-    expect(await rejectionOf(store.acquire('u1', 'a', 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+-    expect(await rejectionOf(store.renew('u1', 'a'))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+-    expect(await rejectionOf(store.release('u1', 'a'))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
++    expect(await rejectionOf(store.acquire(slot('u1', 'a'), 1))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
++    expect(await rejectionOf(store.renew(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
++    expect(await rejectionOf(store.release(slot('u1', 'a')))).toMatchObject({ message: 'sse slot redis timeout (20ms)' });
+   });
+ });
+ 
+@@ -18,16 +20,16 @@ describe('RedisSseSlotStore 명령', () => {
+     const store = new RedisSseSlotStore({
+       send: async (command: string, args: string[]) => {
+         calls.push([command, args]);
+-        return 1;
++        return [1, []];
+       },
+     });
+-    expect(await store.acquire('u1', 'a', 3)).toBe(true);
+-    await store.renew('u1', 'a');
+-    await store.release('u1', 'a');
++    expect((await store.acquire(slot('u1', 'a'), 3)).held).toBe(true);
++    await store.renew(slot('u1', 'a'));
++    await store.release(slot('u1', 'a'));
+     expect(calls.map(([command, args]) => [command, command === 'EVALSHA' ? args.slice(1) : args])).toEqual([
+-      ['EVALSHA', ['1', 'sse:u1', 'a', '3', '60000']],
+-      ['EVALSHA', ['1', 'sse:u1', 'a', '60000']],
+-      ['ZREM', ['sse:u1', 'a']],
++      ['EVALSHA', ['1', 'sse:u1', 'a:lease', 'a:', '3', '60000']],
++      ['EVALSHA', ['1', 'sse:u1', 'a:lease', '60000']],
++      ['ZREM', ['sse:u1', 'a:lease']],
+     ]);
+   });
+ });
+@@ -37,34 +39,62 @@ describe.skipIf(!redisTestUrl)('RedisSseSlotStore (T060)', () => {
+     const redis = await testRedis();
+     const podA = new RedisSseSlotStore(redis);
+     const podB = new RedisSseSlotStore(redis);
+-    expect(await podA.acquire('u1', 'a1', 3)).toBe(true);
+-    expect(await podB.acquire('u1', 'b1', 3)).toBe(true);
+-    expect(await podA.acquire('u1', 'a2', 3)).toBe(true);
+-    expect(await podB.acquire('u1', 'b2', 3)).toBe(false);
++    expect((await podA.acquire(slot('u1', 'a1'), 3)).held).toBe(true);
++    expect((await podB.acquire(slot('u1', 'b1'), 3)).held).toBe(true);
++    expect((await podA.acquire(slot('u1', 'a2'), 3)).held).toBe(true);
++    expect((await podB.acquire(slot('u1', 'b2'), 3)).held).toBe(false);
+     // 다른 사용자는 따로 센다
+-    expect(await podB.acquire('u2', 'b3', 3)).toBe(true);
++    expect((await podB.acquire(slot('u2', 'b3'), 3)).held).toBe(true);
+     // 반납하면 다시 잡을 수 있다
+-    await podA.release('u1', 'a1');
+-    expect(await podB.acquire('u1', 'b2', 3)).toBe(true);
++    await podA.release(slot('u1', 'a1'));
++    expect((await podB.acquire(slot('u1', 'b2'), 3)).held).toBe(true);
+   });
+ 
+   it('반납하지 못한 임대(Pod 비정상 종료)는 만료 뒤 회수된다', async () => {
+     const redis = await testRedis();
+     const dying = new RedisSseSlotStore(redis, { ttlMs: 100 });
+     const alive = new RedisSseSlotStore(redis, { ttlMs: 10_000 });
+-    expect(await dying.acquire('u1', 'dead', 1)).toBe(true);
+-    expect(await alive.acquire('u1', 'x', 1)).toBe(false);
++    expect((await dying.acquire(slot('u1', 'dead'), 1)).held).toBe(true);
++    expect((await alive.acquire(slot('u1', 'x'), 1)).held).toBe(false);
+     await Bun.sleep(150);
+-    expect(await alive.acquire('u1', 'x', 1)).toBe(true);
++    expect((await alive.acquire(slot('u1', 'x'), 1)).held).toBe(true);
+   });
+ 
+   it('연장하면 만료되지 않는다', async () => {
+     const redis = await testRedis();
+     const store = new RedisSseSlotStore(redis, { ttlMs: 150 });
+-    expect(await store.acquire('u1', 'a', 1)).toBe(true);
++    expect((await store.acquire(slot('u1', 'a'), 1)).held).toBe(true);
+     await Bun.sleep(100);
+-    await store.renew('u1', 'a');
++    await store.renew(slot('u1', 'a'));
+     await Bun.sleep(100);
+-    expect(await store.acquire('u1', 'b', 1)).toBe(false);
++    expect((await store.acquire(slot('u1', 'b'), 1)).held).toBe(false);
++  });
++
++  it('상한이 차지 않아도 같은 연결은 자리를 하나만 쓰고, 이어받은 앞의 임대를 알려 준다 (T382)', async () => {
++    const redis = await testRedis();
++    const store = new RedisSseSlotStore(redis);
++    expect(await store.acquire(slot('u1', 'tab', 'before'), 5)).toEqual({ held: true, takenOverLeaseIds: [] });
++    expect(await store.acquire(slot('u1', 'tab', 'after'), 5)).toEqual({ held: true, takenOverLeaseIds: ['before'] });
++    expect(await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toEqual(['tab:after']);
++    expect(await store.acquire(slot('u1', 'tab', 'refused'), 0)).toEqual({ held: false, takenOverLeaseIds: ['after'] });
++  });
++
++  it('같은 연결이 다른 Pod에서 다시 잡으면 앞의 자리를 이어받고, 앞 Pod의 연장과 반납은 새 자리를 건드리지 않는다 (T382)', async () => {
++    const redis = await testRedis();
++    const podA = new RedisSseSlotStore(redis);
++    const podB = new RedisSseSlotStore(redis);
++    const before = slot('u1', 'tab', 'before');
++    const after = slot('u1', 'tab', 'after');
++    expect((await podA.acquire(before, 2)).held).toBe(true);
++    expect((await podA.acquire(slot('u1', 'tab-2'), 2)).held).toBe(true);
++    expect((await podA.acquire(slot('u2', 'tab'), 1)).held).toBe(true);
++    expect((await podB.acquire(after, 2)).held).toBe(true);
++    await podA.renew(before);
++    expect((await redis.send('ZRANGE', ['sse:u1', '0', '-1'])).toSorted()).toEqual(['tab-2:lease', 'tab:after']);
++    await podA.release(before);
++    expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(false);
++    expect((await podB.acquire(slot('u2', 'tab-2'), 1)).held).toBe(false);
++    await podB.release(after);
++    expect((await podB.acquire(slot('u1', 'tab-3'), 2)).held).toBe(true);
+   });
+ });
+diff --git a/apps/bff/src/platform/sse-slots.ts b/apps/bff/src/platform/sse-slots.ts
+index 3267044..dc7d7ec 100644
+--- a/apps/bff/src/platform/sse-slots.ts
++++ b/apps/bff/src/platform/sse-slots.ts
+@@ -2,6 +2,17 @@ import type { RedisClient } from 'bun';
+ import { redisScript } from '#bff/platform/redis/script';
+ import { withTimeout } from '#bff/platform/timeout';
+ 
++export interface SseSlot {
++  userId: string;
++  connectionId: string;
++  leaseId: string;
++}
++
++export interface SseSlotAcquisition {
++  held: boolean;
++  takenOverLeaseIds: string[];
++}
++
+ /**
+  * 사용자별 SSE 연결 슬롯 — 모든 Pod가 공유한다(T060).
+  *
+@@ -10,10 +21,10 @@ import { withTimeout } from '#bff/platform/timeout';
+  * 연장한다. Pod가 죽어 release가 오지 않아도 임대는 만료되어 회수된다.
+  */
+ export interface SseSlotStore {
+-  /** 슬롯을 잡으면 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
+-  acquire(userId: string, leaseId: string, max: number): Promise<boolean>;
+-  renew(userId: string, leaseId: string): Promise<void>;
+-  release(userId: string, leaseId: string): Promise<void>;
++  /** 슬롯을 잡으면 held가 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
++  acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition>;
++  renew(slot: SseSlot): Promise<void>;
++  release(slot: SseSlot): Promise<void>;
+ }
+ 
+ export const SSE_SLOT_KEY_PREFIX = 'sse:';
+@@ -29,28 +40,39 @@ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+ 
+ const ACQUIRE_SCRIPT = redisScript({
+   keys: ['slotsKey'],
+-  args: ['leaseId', 'max', 'ttlMs'],
++  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
+   lua: `${NOW_MS}
+ redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
++local takenOver = {}
++for _, held in ipairs(redis.call('ZRANGE', slotsKey, 0, -1)) do
++  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then
++    redis.call('ZREM', slotsKey, held)
++    table.insert(takenOver, string.sub(held, #connectionPrefix + 1))
++  end
++end
+ if redis.call('ZCARD', slotsKey) >= tonumber(max) then
+-  return 0
++  return {0, takenOver}
+ end
+-redis.call('ZADD', slotsKey, now + tonumber(ttlMs), leaseId)
++redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
+ redis.call('PEXPIRE', slotsKey, ttlMs)
+-return 1
++return {1, takenOver}
+ `,
+ });
+ 
+ const RENEW_SCRIPT = redisScript({
+   keys: ['slotsKey'],
+-  args: ['leaseId', 'ttlMs'],
++  args: ['member', 'ttlMs'],
+   lua: `${NOW_MS}
+-redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), leaseId)
++redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), member)
+ redis.call('PEXPIRE', slotsKey, ttlMs)
+ return 1
+ `,
+ });
+ 
++const slotsKeyOf = ({ userId }: SseSlot): string => `${SSE_SLOT_KEY_PREFIX}${userId}`;
++const connectionPrefixOf = ({ connectionId }: SseSlot): string => `${connectionId}:`;
++const memberOf = (slot: SseSlot): string => `${connectionPrefixOf(slot)}${slot.leaseId}`;
++
+ export class RedisSseSlotStore implements SseSlotStore {
+   private readonly ttlMs: number;
+   private readonly timeoutMs: number;
+@@ -63,30 +85,27 @@ export class RedisSseSlotStore implements SseSlotStore {
+     this.timeoutMs = timeoutMs;
+   }
+ 
+-  async acquire(userId: string, leaseId: string, max: number): Promise<boolean> {
+-    const reply = await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
+-      slotsKey: this.key(userId),
+-      leaseId,
++  async acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition> {
++    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
++      slotsKey: slotsKeyOf(slot),
++      member: memberOf(slot),
++      connectionPrefix: connectionPrefixOf(slot),
+       max,
+       ttlMs: this.ttlMs,
+-    });
+-    return Number(reply) === 1;
++    })) as [number, string[]];
++    return { held: held === 1, takenOverLeaseIds };
+   }
+ 
+-  async renew(userId: string, leaseId: string): Promise<void> {
++  async renew(slot: SseSlot): Promise<void> {
+     await RENEW_SCRIPT.run((command, args) => this.send(command, args), {
+-      slotsKey: this.key(userId),
+-      leaseId,
++      slotsKey: slotsKeyOf(slot),
++      member: memberOf(slot),
+       ttlMs: this.ttlMs,
+     });
+   }
+ 
+-  async release(userId: string, leaseId: string): Promise<void> {
+-    await this.send('ZREM', [this.key(userId), leaseId]);
+-  }
+-
+-  private key(userId: string): string {
+-    return `${SSE_SLOT_KEY_PREFIX}${userId}`;
++  async release(slot: SseSlot): Promise<void> {
++    await this.send('ZREM', [slotsKeyOf(slot), memberOf(slot)]);
+   }
+ 
+   private send(command: string, args: string[]): Promise<unknown> {
+diff --git a/apps/bff/src/platform/sync-broker.test.ts b/apps/bff/src/platform/sync-broker.test.ts
+index a905041..eab6c86 100644
+--- a/apps/bff/src/platform/sync-broker.test.ts
++++ b/apps/bff/src/platform/sync-broker.test.ts
+@@ -23,6 +23,11 @@ describe('InMemorySyncBroker 전달 (T320)', () => {
+   it.each([
+     ['변경 신호', (broker: InMemorySyncBroker) => broker.notify('u1'), 'change'],
+     ['폐기 알림', (broker: InMemorySyncBroker) => broker.publishSessionsRevoked('u1'), 'revoked:u1'],
++    [
++      '이어받은 자리 알림',
++      (broker: InMemorySyncBroker) => broker.publishSeatTaken({ userId: 'u1', leaseId: 'l1' }),
++      'seat-taken:u1:l1',
++    ],
+     [
+       '미룬 신호',
+       (broker: InMemorySyncBroker) => {
+@@ -38,6 +43,8 @@ describe('InMemorySyncBroker 전달 (T320)', () => {
+     broker.subscribe('u1', () => seen.push('change'));
+     broker.onSessionsRevoked(failing('신호를 쓰지 못함'));
+     broker.onSessionsRevoked((userId) => seen.push(`revoked:${userId}`));
++    broker.onSeatTaken(failing('신호를 쓰지 못함'));
++    broker.onSeatTaken(({ userId, leaseId }) => seen.push(`seat-taken:${userId}:${leaseId}`));
+ 
+     send(broker);
+     expect(seen).toEqual([delivered]);
+diff --git a/apps/bff/src/platform/sync-broker.ts b/apps/bff/src/platform/sync-broker.ts
+index fbfc75f..097f454 100644
+--- a/apps/bff/src/platform/sync-broker.ts
++++ b/apps/bff/src/platform/sync-broker.ts
+@@ -35,13 +35,26 @@ export interface SessionRevocationBus {
+   onSessionsRevoked(listener: SessionsRevokedListener): () => void;
+ }
+ 
++export interface TakenSeat {
++  userId: string;
++  leaseId: string;
++}
++
++export type SeatTakenListener = (seat: TakenSeat) => void;
++
++export interface SeatTakeoverBus {
++  publishSeatTaken(seat: TakenSeat): void;
++  onSeatTaken(listener: SeatTakenListener): () => void;
++}
++
+ /**
+  * 프로세스 안에서만 신호를 중계하는 인메모리 어댑터 — 단일 인스턴스 배포용.
+  * 여러 인스턴스일 때는 RedisSyncBroker가 자기 인스턴스 안의 전달을 이 브로커에 맡긴다.
+  */
+-export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
++export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus, SeatTakeoverBus {
+   private readonly listeners = new Map<string, Set<SyncListener>>();
+   private readonly revokedListeners = new Set<SessionsRevokedListener>();
++  private readonly seatTakenListeners = new Set<SeatTakenListener>();
+   private readonly warnThrottled: ThrottledWarn<'sync_broker_listener_failed'>;
+ 
+   constructor({ logger }: { logger: Pick<Logger, 'warn'> }) {
+@@ -84,6 +97,17 @@ export class InMemorySyncBroker implements SyncBroker, SessionRevocationBus {
+     };
+   }
+ 
++  publishSeatTaken(seat: TakenSeat): void {
++    for (const listener of [...this.seatTakenListeners]) this.deliver(() => listener(seat));
++  }
++
++  onSeatTaken(listener: SeatTakenListener): () => void {
++    this.seatTakenListeners.add(listener);
++    return () => {
++      this.seatTakenListeners.delete(listener);
++    };
++  }
++
+   /** 한 리스너의 예외가 다른 연결의 신호·종료를 막지 않게 한다 */
+   private deliver(call: () => void): void {
+     try {
+diff --git a/apps/bff/src/platform/sync-message.test.ts b/apps/bff/src/platform/sync-message.test.ts
+index 8c6555f..f3e549e 100644
+--- a/apps/bff/src/platform/sync-message.test.ts
++++ b/apps/bff/src/platform/sync-message.test.ts
+@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
+ import { parseSyncMessage } from '#bff/platform/sync-message';
+ 
+ describe('parseSyncMessage', () => {
+-  it('형식이 맞는 change·revoked만 통과한다', () => {
++  it('형식이 맞는 change·revoked·seat-taken만 통과한다', () => {
+     expect(parseSyncMessage(JSON.stringify({ v: 1, type: 'change', userId: 'u1', origin: 'i1' }))).toEqual({
+       v: 1,
+       type: 'change',
+@@ -10,7 +10,11 @@ describe('parseSyncMessage', () => {
+       origin: 'i1',
+     });
+     expect(parseSyncMessage(JSON.stringify({ v: 1, type: 'revoked', userId: 'u1', origin: 'i1' }))?.type).toBe('revoked');
++    const seatTaken = { v: 1, type: 'seat-taken', userId: 'u1', origin: 'i1', leaseId: 'l1' };
++    expect(parseSyncMessage(JSON.stringify(seatTaken))).toEqual(seatTaken);
+     for (const bad of [
++      JSON.stringify({ ...seatTaken, leaseId: undefined }),
++      JSON.stringify({ ...seatTaken, leaseId: '' }),
+       'not-json',
+       'null',
+       JSON.stringify({ v: 2, type: 'change', userId: 'u1', origin: 'i1' }),
+diff --git a/apps/bff/src/platform/sync-message.ts b/apps/bff/src/platform/sync-message.ts
+index 2af3521..f5e21cd 100644
+--- a/apps/bff/src/platform/sync-message.ts
++++ b/apps/bff/src/platform/sync-message.ts
+@@ -5,13 +5,18 @@ const MAX_MESSAGE_LENGTH = 512;
+ 
+ const syncIdSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(64));
+ 
+-const syncMessageSchema = v.object({
++const envelope = {
+   v: v.literal(1),
+-  type: v.picklist(['change', 'revoked']),
+   userId: syncIdSchema,
+   /** 발행한 인스턴스 — 자기 메시지는 이미 로컬로 전달했으므로 무시한다 */
+   origin: syncIdSchema,
+-});
++};
++
++const syncMessageSchema = v.variant('type', [
++  v.object({ ...envelope, type: v.literal('change') }),
++  v.object({ ...envelope, type: v.literal('revoked') }),
++  v.object({ ...envelope, type: v.literal('seat-taken'), leaseId: syncIdSchema }),
++]);
+ 
+ export type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
+ 
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index 0e4ac0a..8d35bbf 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -1,6 +1,8 @@
+ import {
++  isEntityId,
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
++  SYNC_CONNECTION_PARAM,
+   SYNC_EVENTS_PATH,
+   SYNC_PING_EVENT,
+   SYNC_PING_INTERVAL_MS,
+@@ -17,7 +19,7 @@ import { errorMessage } from '#bff/platform/logging';
+ import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
+ import { type SseSeat, takeSseSeat } from '#bff/platform/sse-seat';
+ import type { SseSlotStore } from '#bff/platform/sse-slots';
+-import type { SyncBroker } from '#bff/platform/sync-broker';
++import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
+ 
+ /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
+ export const SSE_LIMIT_RETRY_MS = 30_000;
+@@ -37,11 +39,17 @@ export function reconnectLater(c: Context): Response {
+   return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
+ }
+ 
++function connectionIdOf(c: Context): string {
++  const stated = c.req.query(SYNC_CONNECTION_PARAM);
++  return stated !== undefined && isEntityId(stated) ? stated : crypto.randomUUID();
++}
++
+ export interface SyncEventsDeps {
+   config: BffConfig;
+   sync: SyncBroker;
+   connections: ConnectionLimiter;
+   slots: SseSlotStore | null;
++  takeovers: SeatTakeoverBus;
+   logger: Logger;
+ }
+ 
+@@ -49,13 +57,23 @@ export interface SyncEventsDeps {
+  * 동기화 신호 채널 — "네 데이터 바뀜"만 흘린다. 클라이언트는 신호를 받으면
+  * 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
+  */
+-export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
++export function createSyncEventsHandler({ config, sync, connections, slots, takeovers, logger }: SyncEventsDeps) {
++  takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
+   return async (c: Context<AuthedEnv>): Promise<Response> => {
+     const { userId, isSessionStillLive } = c.get('auth');
+     if (isMeantForAnotherAccount({ c, userId })) {
+       return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
+     }
+-    const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
++    if (c.req.raw.signal.aborted) return c.body(null);
++    const taken = await takeSseSeat({
++      userId,
++      connectionId: connectionIdOf(c),
++      maxPerUser: config.sseMaxConnectionsPerUser,
++      connections,
++      slots,
++      takeovers,
++      logger,
++    });
+     if ('fullScope' in taken) {
+       logSecurityEvent(logger, 'rate_limited', {
+         ip: getClientIp(c, config),
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index c61f813..93b005c 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -48,6 +48,7 @@ export function testApp(deps: TestAppDeps) {
+     logger: silentLogger,
+     sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
+     revocations: new InMemorySyncBroker({ logger: silentLogger }),
++    takeovers: new InMemorySyncBroker({ logger: silentLogger }),
+     sseSlots: null,
+     readiness: createReadiness([], { logger: silentLogger }),
+     ...deps,
+diff --git a/apps/web/src/app/bff-fetch.ts b/apps/web/src/app/bff-fetch.ts
+index df858e0..960973c 100644
+--- a/apps/web/src/app/bff-fetch.ts
++++ b/apps/web/src/app/bff-fetch.ts
+@@ -10,8 +10,8 @@ export function bffUrl(path: string): string {
+   return `${requestBffUrl()}${path}`;
+ }
+ 
+-export function accountUrl(path: string, userId: string): string {
+-  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId) })}`;
++export function accountUrl(path: string, userId: string, params: Record<string, string> = {}): string {
++  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId), ...params })}`;
+ }
+ 
+ export const authProcedureUrl = (procedure: AuthProcedure): string => bffUrl(`${TRPC_ENDPOINT}/auth.${procedure}`);
+diff --git a/apps/web/src/app/task-events.test.ts b/apps/web/src/app/task-events.test.ts
+index 6f6934f..07bb2af 100644
+--- a/apps/web/src/app/task-events.test.ts
++++ b/apps/web/src/app/task-events.test.ts
+@@ -1,6 +1,8 @@
+ import {
++  isEntityId,
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
++  SYNC_CONNECTION_PARAM,
+   SYNC_EVENTS_PATH,
+   SYNC_PING_EVENT,
+   SYNC_PING_INTERVAL_MS,
+@@ -9,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { refreshSession } from '@/app/refresh-session';
+ import { LONGEST_SILENCE_MS, subscribeTaskEvents } from '@/app/task-events';
+ 
+-vi.mock('@/app/bff-fetch', () => ({ accountUrl: (path: string, userId: string) => `${path}?account=${userId}` }));
++vi.mock('@/app/bff-fetch', () => ({
++  accountUrl: (path: string, userId: string, params: Record<string, string>) =>
++    `${path}?${new URLSearchParams({ account: userId, ...params })}`,
++}));
+ vi.mock('@/app/refresh-session', () => ({ refreshSession: vi.fn(async () => true) }));
+ 
+ class FakeEventSource {
+@@ -151,7 +156,8 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
+     await reach();
+     const connections = FakeEventSource.instances.length;
+     const source = latestSource();
+-    expect(source).toMatchObject({ url: `${SYNC_EVENTS_PATH}?account=u1`, withCredentials: true });
++    expect(source.withCredentials).toBe(true);
++    expect(source.url).toMatch(new RegExp(`^${SYNC_EVENTS_PATH}\\?account=u1&`));
+     source.emit(SYNC_ACCOUNT_CHANGED_EVENT);
+     expect(source.readyState).toBe(FakeEventSource.CLOSED);
+     await vi.advanceTimersByTimeAsync(10 * 60_000);
+@@ -162,6 +168,38 @@ describe('subscribeTaskEvents — 계정 (T297)', () => {
+   });
+ });
+ 
++const connectionIds = () =>
++  FakeEventSource.instances.map(({ url }) => new URL(url, 'https://bff.test').searchParams.get(SYNC_CONNECTION_PARAM) ?? '');
++
++describe('subscribeTaskEvents — 연결 id (T382)', () => {
++  it('한 구독은 다시 붙어도 같은 연결 id를 밝히고, 새 구독은 새 id를 쓴다', async () => {
++    vi.useFakeTimers({ now: 0 });
++    const stop = subscribe();
++    await failLatest();
++    await failLatestAndWait();
++    latestSource().emit('open');
++    await vi.advanceTimersByTimeAsync(LONGEST_SILENCE_MS);
++    stop();
++    subscribe()();
++
++    const ids = connectionIds();
++    const [id = '', another = ''] = [ids[0], ids.at(-1)];
++    expect(ids).toEqual([id, id, id, id, another]);
++    expect([id, another].every(isEntityId)).toBe(true);
++    expect(another).not.toBe(id);
++  });
++
++  it('HTTPS가 아닌 주소로 열어 crypto.randomUUID가 없어도 연결 id를 밝히고 붙는다', () => {
++    const { crypto } = globalThis;
++    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes) });
++    subscribe();
++    subscribe();
++    const ids = connectionIds();
++    expect(ids.every(isEntityId)).toBe(true);
++    expect(new Set(ids).size).toBe(2);
++  });
++});
++
+ describe('subscribeTaskEvents — 다시 붙기', () => {
+   it('세션 갱신이 서버 장애로 실패하면 30초에서 두 배씩 60초 상한까지, 매번 새로 뽑은 지터만큼 기다렸다 다시 붙는다', async () => {
+     vi.useFakeTimers({ now: 0 });
+diff --git a/apps/web/src/app/task-events.ts b/apps/web/src/app/task-events.ts
+index b7b1c4c..6729898 100644
+--- a/apps/web/src/app/task-events.ts
++++ b/apps/web/src/app/task-events.ts
+@@ -1,6 +1,8 @@
++import { safeRandomUUID } from '@tanstack/react-db';
+ import {
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
++  SYNC_CONNECTION_PARAM,
+   SYNC_EVENTS_PATH,
+   SYNC_PING_EVENT,
+   SYNC_PING_INTERVAL_MS,
+@@ -21,6 +23,7 @@ interface TaskEventsSubscription {
+ 
+ /** SSE는 사용자별 변경 힌트만 전달한다. 수명은 호출한 컬렉션 동기화가 소유한다. */
+ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccountChanged }: TaskEventsSubscription): () => void {
++  const address = accountUrl(SYNC_EVENTS_PATH, userId, { [SYNC_CONNECTION_PARAM]: safeRandomUUID() });
+   let closed = false;
+   let refreshedOnce = false;
+   let failures = 0;
+@@ -40,7 +43,7 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
+   };
+   const reconnectIfSilent = () => reconnectAfter(LONGEST_SILENCE_MS);
+   const connect = () => {
+-    source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId), { withCredentials: true });
++    source = new EventSource(address, { withCredentials: true });
+     reconnectIfSilent();
+     for (const sign of ['open', SYNC_PING_EVENT, SYNC_CHANGE_EVENT]) source.addEventListener(sign, reconnectIfSilent);
+     source.addEventListener(SYNC_CHANGE_EVENT, () => {
+diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
+index 9fe3ca7..5eff14d 100644
+--- a/packages/shared/src/index.ts
++++ b/packages/shared/src/index.ts
+@@ -55,6 +55,7 @@ export {
+   SYNC_ACCOUNT_CHANGED_EVENT,
+   SYNC_CHANGE_EVENT,
+   SYNC_CHANGES_LIMIT_MAX,
++  SYNC_CONNECTION_PARAM,
+   SYNC_CURSOR_MAX,
+   SYNC_EVENTS_PATH,
+   SYNC_PING_EVENT,
+diff --git a/packages/shared/src/sync.ts b/packages/shared/src/sync.ts
+index ac9e937..a0a90f9 100644
+--- a/packages/shared/src/sync.ts
++++ b/packages/shared/src/sync.ts
+@@ -53,6 +53,7 @@ export const syncChangesResponseSchema = v.object({
+ 
+ /** SSE 신호 채널 경로 — 데이터는 싣지 않고 "네 데이터 바뀜"만 알린다. 클라이언트는 신호를 받으면 델타를 당긴다 */
+ export const SYNC_EVENTS_PATH = '/sync/events';
++export const SYNC_CONNECTION_PARAM = 'connection';
+ 
+ export const SYNC_CHANGE_EVENT = 'change';
+ export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
