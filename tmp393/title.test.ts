@@ -22,3 +22,4 @@ it('8 한글을 조합하다 지워 되돌리고 남이 바꾼 뒤 나감', asyn
 it('9 Enter', async () => { await typeText('X'); await key('Enter', 13); });
 it('10 화면의 뒤로 단추를 마우스로 누름', async () => { await typeText('X'); const r = await w.page.evaluate(`(() => { const b = document.querySelector('button').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`); for (const type of ['mousePressed', 'mouseReleased']) await w.page.send('Input.dispatchMouseEvent', { type, x: r[0], y: r[1], button: 'left', clickCount: 1 }); });
 it('11 기기의 뒤로 가기', async () => { await typeText('X'); await w.page.back(); });
+it('12 저장하는 동안 들어갔다 그대로 나오고, 실패한 뒤 다시 들어갔다 나감', async () => { await typeText('X'); gate.api = 'down'; gate.delay = 800; await blur(); await focus(); await blur(); await Bun.sleep(3000); console.log(`M|${V}   실패 뒤 화면 "${await shown()}"`); gate.api = 'pass'; gate.delay = 0; await focus(); await blur(); });

@@ -161,12 +161,14 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     await waitFor(() => expect(field().value).toBe(OURS));
   });
 
-  it('다른 기기가 먼저 같은 제목으로 바꿨으면 보내지 않는다', async () => {
+  it('다른 기기가 먼저 같은 제목으로 바꿨으면 보내지 않고, 그 뒤 바뀐 제목이 보인다', async () => {
     const { patches, changeElsewhere } = await openDetail();
     edit(OURS);
     await changeElsewhere({ title: OURS });
     await leave();
+    await changeElsewhere({ title: THEIRS });
     expect(patches).toEqual([]);
+    expect(field().value).toBe(THEIRS);
   });
 
   it('비워 두고 나가면 보내지 않고 저장된 제목이 다시 보인다', async () => {
@@ -237,6 +239,17 @@ describe('상세의 제목을 저장하는 동안 다시 고친다 (T393)', () =
     await answer(error);
     expect(saved().title).toBe(title);
     expect(field().value).toBe(`${OURS}!`);
+  });
+
+  it('저장이 겹친 동안 앞서 보낸 제목으로 고쳐 쓰면, 앞 저장이 끝나도 쓴 글이 남는다', async () => {
+    const { answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit(`${OURS}!`);
+    await leave();
+    edit(OURS);
+    await answer();
+    expect(field().value).toBe(OURS);
   });
 
   it('손대지 않고 나와도 쓴 제목을 놓지 않아, 저장이 실패하면 다시 저장할 수 있다', async () => {
