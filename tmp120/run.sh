@@ -14,6 +14,7 @@ size) for v in ${@:2}; do git reset -q --hard; git clean -fdq apps/web/src; [ $v
 screens) ap $2; bun test ./scripts/chrome.test.ts ./scripts/signed-in-screens.test.ts 2>&1 | grep -E 'pass|fail|rror|xpected|eceived' | tail -40 ;;
 html) for v in main T385; do git reset -q --hard; git clean -fdq apps; python3 tmp120/v.py $v || exit 1; cp tmp120/html.test.tsx apps/web/src/features/auth/zz.test.tsx; (cd apps/web && vitest run src/features/auth/zz.test.tsx 2>&1 | tee /tmp/z | grep '^HTML' > /tmp/$v.html; grep -E 'Tests|Error' /tmp/z); wc -l /tmp/$v.html; done; diff /tmp/main.html /tmp/T385.html && echo 같음 ;;
 prop) for v in ${@:2}; do git reset -q --hard; python3 tmp120/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); SIZES=1 VARIANT=$v timeout 240 bun test ./tmp120/prop.test.ts 2>&1 | grep -E 'PROP|rror|fail' | head -60; done ;;
+http) for v in ${@:2}; do git reset -q --hard; [ $v = main ] || python3 tmp120/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=$v timeout 120 bun test ./tmp120/http.test.ts 2>&1 | grep -E 'HTTP|rror|fail' | head -30; done ;;
 hold) for v in ${@:2}; do git reset -q --hard; python3 tmp120/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=$v timeout 240 bun test ./tmp120/hold.test.ts 2>&1 | grep -E 'HOLD|rror|fail' | head -60; done ;;
 esac
 exit 0
