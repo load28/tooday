@@ -58,12 +58,17 @@ const CASES: [string, string, string][] = [
   ['둘 다 된 뒤 남이 T로', 'focus A blur focus B blur ok ok 남:T', 'T'],
   ['둘 다 실패, 처음 제목을 두고 남이 T로', 'focus A blur focus B blur fail fail focus 회의 남:T blur', 'T'],
   ['A는 됨, 남이 T로, B는 실패, A로 고침', 'focus A blur focus B blur ok 남:T fail focus A blur', 'T'],
+  ['저장 중 들어갔다 그대로 나감, 실패, 다시 들어갔다 나감', 'focus A blur focus blur fail focus blur', 'A'],
+  ['저장 중 들어갔다 그대로 나감, 다시 들어와 처음 제목, 실패, A로 고침', 'focus A blur focus blur focus 회의 fail A blur', 'A'],
+  ['저장 중 들어갔다 그대로 나감, 다시 들어와 처음 제목, 실패, 남이 T로', 'focus A blur focus blur focus 회의 fail 남:T blur', 'T'],
+  ['저장 중 들어갔다 그대로 나감, 됨, 남이 T로', 'focus A blur focus blur ok 남:T', 'T'],
+  ['저장 중 Escape, 처음 제목, 실패, A로 고침', 'focus A blur focus esc 회의 fail A blur', 'A'],
   ['A는 실패, B는 됨', 'focus A blur focus B blur fail ok', 'B'],
 ];
 it('cases', async () => {
   for (const [name, steps, want] of CASES) {
     const out: string[] = [];
-    for (const v of ['main', 'design', 'mine', 'derived', 'latest', 'both']) {
+    for (const v of ['main', 'design', 'mine', 'both', 'keep']) {
       const { log } = await run((await import(`./${v}.tsx`)).TaskDetailScreen, steps.split(' '));
       const end = log.at(-1)!.slice(2), seen = log.filter((l) => !l.startsWith('보냄')).at(-2)!.split(' ')[0];
       out.push(`${v} ${end}${end === want ? '' : ' ✗'}${seen === want ? '' : `(보임 ${seen})`}`);

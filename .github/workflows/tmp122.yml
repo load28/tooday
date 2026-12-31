@@ -18,7 +18,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp122/run.sh cases
-  mine_both_3_y:
+  mine_keep_3_y:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -27,8 +27,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp122/run.sh mine,both 3 y
-  mine_both_8_y:
+      - run: bash tmp122/run.sh mine,keep 3 y
+  mine_keep_8_y:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -37,8 +37,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp122/run.sh mine,both 8 y
-  derived_both_4_y:
+      - run: bash tmp122/run.sh mine,keep 8 y
+  both_keep_4_y:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -47,8 +47,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp122/run.sh derived,both 4 y
-  latest_both_4_y:
+      - run: bash tmp122/run.sh both,keep 4 y
+  main_keep_6_y:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -57,8 +57,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp122/run.sh latest,both 4 y
-  mine_both_21:
+      - run: bash tmp122/run.sh main,keep 6 y
+  mine_keep_21:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -67,4 +67,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp122/run.sh mine,both 21
+      - run: bash tmp122/run.sh mine,keep 21
