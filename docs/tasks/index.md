@@ -409,3 +409,4 @@
 | T386 | [js-yaml 취약점으로 실패하는 Dependency audit 해소](T386-js-yaml-audit-override.md) | 높음 | ✅ 완료 |
 | T388 | [열려 있는 실시간 연결이 핑마다 자기 자리를 다시 확인한다](T388-recheck-live-connection-seat.md) | 중간 | ✅ 완료 |
 | T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
+| T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
