@@ -1,6 +1,6 @@
 diff --git a/apps/web/src/features/auth/account-sheet-actions.tsx b/apps/web/src/features/auth/account-sheet-actions.tsx
 new file mode 100644
-index 0000000..75738fd
+index 0000000..e210431
 --- /dev/null
 +++ b/apps/web/src/features/auth/account-sheet-actions.tsx
 @@ -0,0 +1,30 @@
@@ -29,7 +29,7 @@ index 0000000..75738fd
 +        {label}
 +      </Button>
 +      <Button tone="ghost" size="xl" fullWidth disabled={isPending} onClick={onCancel}>
-+        {t.settings.security.cancel}
++        {t.settings.cancel}
 +      </Button>
 +    </>
 +  );
@@ -333,6 +333,55 @@ index 0000000..50df748
 +    </BottomSheet>
 +  );
 +}
+diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
+index a19d7ba..524ee9e 100644
+--- a/apps/web/src/features/auth/settings-screen.test.tsx
++++ b/apps/web/src/features/auth/settings-screen.test.tsx
+@@ -59,7 +59,7 @@ const sheets = [
+     name: '로그아웃',
+     open: logout.action,
+     submit: logout.confirm,
+-    cancel: logout.cancel,
++    cancel: t.settings.cancel,
+     error: logout.error,
+     passwords: [],
+   },
+@@ -67,7 +67,7 @@ const sheets = [
+     name: '모든 기기 로그아웃',
+     open: security.logoutAll.action,
+     submit: security.logoutAll.confirm,
+-    cancel: security.cancel,
++    cancel: t.settings.cancel,
+     error: security.error.unexpected,
+     passwords: [],
+   },
+@@ -75,7 +75,7 @@ const sheets = [
+     name: '비밀번호 변경',
+     open: security.changePassword.action,
+     submit: security.changePassword.submit,
+-    cancel: security.cancel,
++    cancel: t.settings.cancel,
+     error: security.error.unexpected,
+     passwords: [security.currentPassword, security.newPassword],
+   },
+@@ -84,7 +84,7 @@ const sheets = [
+     open: security.deleteAccount.action,
+     next: security.deleteAccount.continue,
+     submit: security.deleteAccount.confirm,
+-    cancel: security.cancel,
++    cancel: t.settings.cancel,
+     error: security.error.unexpected,
+     passwords: [security.currentPassword],
+   },
+@@ -112,7 +112,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+     const { send, signedOut } = renderSettings();
+     onlineManager.setOnline(false);
+     const dialog = await openAndSubmit(sheet);
+-    expect(await dialog.findByText(sheet.error)).toBeTruthy();
++    expect((await dialog.findByRole('alert')).textContent).toBe(sheet.error);
+     const cancel = dialog.getByRole<HTMLButtonElement>('button', { name: sheet.cancel });
+     await waitFor(() => expect(cancel.disabled).toBe(false));
+     fireEvent.click(cancel);
 diff --git a/apps/web/src/features/auth/settings-screen.tsx b/apps/web/src/features/auth/settings-screen.tsx
 index 5a6d371..935012a 100644
 --- a/apps/web/src/features/auth/settings-screen.tsx
@@ -437,7 +486,7 @@ index 0000000..f0ecaba
 +  );
 +}
 diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
-index 378e862..e0cba0e 100644
+index 378e862..013169b 100644
 --- a/apps/web/src/features/auth/settings-security.test.tsx
 +++ b/apps/web/src/features/auth/settings-security.test.tsx
 @@ -6,12 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -457,6 +506,110 @@ index 378e862..e0cba0e 100644
  import { SettingsStoreProvider } from '@/features/auth/settings-store';
  import { getDictionary, I18nProvider } from '@/shared/i18n';
  
+@@ -142,7 +140,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+       autoComplete: 'new-password',
+       maxLength: 128,
+     });
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+     await openDelete();
+     await screen.findByLabelText(copy.currentPassword);
+@@ -163,7 +161,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await click(copy.changePassword.submit);
+     expect(await screen.findByText(reentryTooLong)).toBeTruthy();
+     expect(transport.changePassword).not.toHaveBeenCalled();
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+ 
+     await openDelete();
+@@ -201,7 +199,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await type(copy.newPassword, 'new-password');
+     await click(copy.changePassword.submit);
+     await waitFor(() => expect(wait).toHaveBeenCalledTimes(1));
+-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
++    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
+     fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
+     expect(input(copy.newPassword).value).toBe('new-password');
+     expect(onDone).not.toHaveBeenCalled();
+@@ -223,13 +221,13 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await type(copy.currentPassword, 'old-password');
+     await type(copy.newPassword, 'new-password');
+     const submit = screen.getByRole('button', { name: copy.changePassword.submit });
+-    const cancel = screen.getByRole('button', { name: copy.cancel });
++    const cancel = screen.getByRole('button', { name: t.settings.cancel });
+     fireEvent.click(submit);
+     fireEvent.click(submit);
+     fireEvent.click(cancel);
+     fireEvent.keyDown(input(copy.newPassword), { key: 'Escape' });
+     await waitFor(() => expect(wait).toHaveBeenCalled());
+-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
++    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
+     expect(wait).toHaveBeenCalledTimes(1);
+     expect(input(copy.newPassword).value).toBe('new-password');
+   });
+@@ -250,7 +248,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     expect(await screen.findByText(tooShort)).toBeTruthy();
+     expect(screen.getByText(copy.error.invalidPassword)).toBeTruthy();
+ 
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+     await click(copy.changePassword.action);
+     await screen.findByLabelText(copy.newPassword);
+@@ -272,7 +270,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     expect(await screen.findByText(copy.deleteAccount.passwordRequired)).toBeTruthy();
+     await type(copy.currentPassword, 'x');
+     await waitFor(() => expect(screen.queryByText(copy.deleteAccount.passwordRequired)).toBeNull());
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
+ 
+     await openDelete();
+@@ -292,7 +290,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await type(copy.currentPassword, 'wrong-password');
+     await click(copy.deleteAccount.confirm);
+     expect((await screen.findByRole('alert')).textContent).toBe(copy.error.invalidPassword);
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.currentPassword)).toBeNull());
+     await openDelete();
+     await screen.findByLabelText(copy.currentPassword);
+@@ -305,13 +303,13 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await openDelete();
+     await type(copy.currentPassword, 'password');
+     const confirm = screen.getByRole('button', { name: copy.deleteAccount.confirm });
+-    const cancel = screen.getByRole('button', { name: copy.cancel });
++    const cancel = screen.getByRole('button', { name: t.settings.cancel });
+     fireEvent.click(confirm);
+     fireEvent.click(confirm);
+     fireEvent.click(cancel);
+     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+     await waitFor(() => expect(wait).toHaveBeenCalled());
+-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
++    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
+     expect(wait).toHaveBeenCalledTimes(1);
+     expect(input(copy.currentPassword).value).toBe('password');
+   });
+@@ -339,7 +337,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await openDelete();
+     await type(copy.currentPassword, 'password');
+     await click(copy.deleteAccount.confirm);
+-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: copy.cancel }).disabled).toBe(true));
++    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true));
+     fireEvent.keyDown(input(copy.currentPassword), { key: 'Escape' });
+     expect(input(copy.currentPassword).value).toBe('password');
+     settle();
+@@ -359,7 +357,7 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
+     await click(copy.changePassword.action);
+     await screen.findByLabelText(copy.newPassword);
+     expect(submit(copy.newPassword)).toBe(false);
+-    await click(copy.cancel);
++    await click(t.settings.cancel);
+     await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+     await openDelete();
+     await screen.findByLabelText(copy.currentPassword);
 diff --git a/apps/web/src/features/auth/settings-security.tsx b/apps/web/src/features/auth/settings-security.tsx
 deleted file mode 100644
 index 29b50a7..0000000
@@ -733,3 +886,58 @@ index 29b50a7..0000000
 -    </BottomSheet>
 -  );
 -}
+diff --git a/apps/web/src/shared/i18n/ko.ts b/apps/web/src/shared/i18n/ko.ts
+index 32f7b8b..157c50f 100644
+--- a/apps/web/src/shared/i18n/ko.ts
++++ b/apps/web/src/shared/i18n/ko.ts
+@@ -158,6 +158,7 @@ export const ko = defineMessages<MessageSchema>()({
+   settings: {
+     open: '설정',
+     title: '설정',
++    cancel: '취소',
+     account: {
+       label: '계정',
+     },
+@@ -166,14 +167,12 @@ export const ko = defineMessages<MessageSchema>()({
+       confirmTitle: '로그아웃할까요?',
+       confirmDescription: '다시 로그인하려면 이메일과 비밀번호가 필요해요.',
+       confirm: '로그아웃',
+-      cancel: '취소',
+       error: '로그아웃에 실패했어요. 잠시 후 다시 시도해 주세요.',
+     },
+     security: {
+       label: '보안',
+       currentPassword: '현재 비밀번호',
+       newPassword: '새 비밀번호',
+-      cancel: '취소',
+       error: {
+         invalidPassword: '비밀번호가 올바르지 않아요.',
+         rateLimited: '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
+diff --git a/apps/web/src/shared/i18n/schema.ts b/apps/web/src/shared/i18n/schema.ts
+index 9946ad5..0d6ff09 100644
+--- a/apps/web/src/shared/i18n/schema.ts
++++ b/apps/web/src/shared/i18n/schema.ts
+@@ -165,6 +165,7 @@ export interface MessageSchema {
+   settings: {
+     open: Msg;
+     title: Msg;
++    cancel: Msg;
+     account: {
+       label: Msg;
+     };
+@@ -173,7 +174,6 @@ export interface MessageSchema {
+       confirmTitle: Msg;
+       confirmDescription: Msg;
+       confirm: Msg;
+-      cancel: Msg;
+       error: Msg;
+     };
+     // 계정 보호 (T051 D)
+@@ -181,7 +181,6 @@ export interface MessageSchema {
+       label: Msg;
+       currentPassword: Msg;
+       newPassword: Msg;
+-      cancel: Msg;
+       error: {
+         invalidPassword: Msg;
+         rateLimited: Msg;
