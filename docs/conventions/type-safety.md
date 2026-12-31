@@ -45,6 +45,9 @@
 - **Redis 스크립트** (`apps/bff/src/platform/redis/script.ts`): `redisScript`에 키와 인자의 이름을 선언하고, 부르는 쪽은 그 이름의
   객체를 넘긴다. 빠뜨린 이름과 없는 이름이 컴파일 에러다. Lua 본문은 타입이 보지 못하므로, 스크립트의 줄마다 실제 Redis로 도는 테스트를 둔다.
   본문의 `local`에 선언한 이름을 다시 쓰면 넘긴 값이 오류 없이 가려지므로 쓰지 않는다.
+- **종류별 처리** (`apps/bff/src/platform/redis-sync-broker.ts`의 `deliverLocally`): 값을 돌려주지 않는 `switch`는 종류를 빠뜨려도 통과하므로 끝에
+  `default: event satisfies never;`를 둔다. 종류를 더하고 처리를 빠뜨리면 컴파일 에러다(T400). `undefined`가 없는 반환 타입을 적은
+  함수의 `switch`는 그 타입이 이미 잡으므로 두지 않는다.
 - **CI 스크립트** (`scripts/`): `scripts/tsconfig.json`이 BFF와 같은 컴파일러 옵션으로 검사한다.
   새 코드는 YAML·JSON 같은 외부 입력을 `unknown`에서 시작해 `fields()`(`scripts/ci/rendered-manifest.ts`)로 확인하며
   읽는다. 워크플로를 `as`로 읽는 기존 테스트는 아직 남아 있다.
