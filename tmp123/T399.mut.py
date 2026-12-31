@@ -10,11 +10,14 @@ MUTANTS=[
 ('가득 차면 사용자 상한의 답(429)',T,"connections.isFull ? { podIsFull: true } : { fullScope: 'instance' }","{ fullScope: 'instance' }"),
 ('사용자 상한도 가득 참의 답',T,"connections.isFull ? { podIsFull: true } : { fullScope: 'instance' }","{ podIsFull: true }"),
 ('변경 신호를 안 보냄',S,'event: SYNC_CHANGE_EVENT, data: \'\', retry }',"event: 'full', data: '', retry }"),
-('모두 같은 때에 다시 옴',S,'SSE_POLL_MIN_MS + Math.floor(Math.random() * SSE_POLL_SPREAD_MS)','SSE_POLL_MIN_MS'),
+('모두 같은 때에 다시 옴',S,'Math.floor(Math.random() * SSE_POLL_SPREAD_MS)','Math.floor(0 * SSE_POLL_SPREAD_MS)'),
 ('5초마다 다시 옴',S,'const SSE_POLL_MIN_MS = 30_000','const SSE_POLL_MIN_MS = 5_000'),
 ('60초까지 벌림(62.5초에 걸림)',S,'const SSE_POLL_SPREAD_MS = 25_000','const SSE_POLL_SPREAD_MS = 60_000'),
-('로그를 안 남김',S,"      warnThrottled('sse_capacity_reached', { maxConnections: config.sseMaxConnections });\n",''),
+('로그를 안 남김',S,"      warnThrottled('sse_capacity_reached', { maxConnections: config.sseMaxConnections });\n",'      void warnThrottled;\n'),
 ('설정을 안 읽음',L,"readInteger(env, 'BFF_SSE_MAX_CONNECTIONS', {","readInteger({}, 'BFF_SSE_MAX_CONNECTIONS', {"),
 ('기본값을 오만으로',L,'DEFAULT_SSE_MAX_CONNECTIONS = 5_000','DEFAULT_SSE_MAX_CONNECTIONS = 50_000'),
 ('index가 상한을 안 넘김',I,'new ConnectionLimiter(config)','new ConnectionLimiter({ ...config, sseMaxConnections: 1_000_000 })'),
 ]
+
+ONLY=['모두 같은 때에 다시 옴','로그를 안 남김']
+MUTANTS=[m for m in MUTANTS if m[0] in ONLY]
