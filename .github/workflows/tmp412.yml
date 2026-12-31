@@ -8,18 +8,6 @@ defaults:
   run:
     shell: bash
 jobs:
-  rv_main:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp412/run.sh rv main
   rv_T387:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -32,7 +20,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp412/run.sh rv T387
-  mut_T387:
+  fix_T387:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,7 +31,31 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp412/run.sh mut T387
+      - run: bash tmp412/run.sh fix T387
+  macro_T387:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp412/run.sh macro T387
+  macro_main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp412/run.sh macro main
   chrome_main:
     runs-on: ubuntu-latest
     timeout-minutes: 30
