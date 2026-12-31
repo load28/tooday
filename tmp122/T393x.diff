@@ -1,0 +1,359 @@
+diff --git a/apps/web/src/features/tasks/task-detail-schedule.test.tsx b/apps/web/src/features/tasks/task-detail-schedule.test.tsx
+index 55c054c..9499458 100644
+--- a/apps/web/src/features/tasks/task-detail-schedule.test.tsx
++++ b/apps/web/src/features/tasks/task-detail-schedule.test.tsx
+@@ -1,14 +1,7 @@
+ // @vitest-environment jsdom
+-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+-import type { TaskPatch } from '@tooday/shared';
+-import { Suspense } from 'react';
++import { fireEvent, screen, waitFor } from '@testing-library/react';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+-import { TaskServerCacheProvider } from '@/entities/task/context';
+-import { createOnlineOnlyTransport, task } from '@/entities/task/offline.fixture';
+-import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
+-import { TaskDetailSheetStoreProvider } from '@/features/tasks/detail-sheet-store';
+-import { TaskDetailScreen } from '@/features/tasks/task-detail-screen';
+-import { getDictionary, I18nProvider } from '@/shared/i18n';
++import { closeDetails, openDetail, t } from '@/features/tasks/task-detail.fixture';
+ import { formatDuration } from '@/shared/time';
+ 
+ vi.mock('@tanstack/react-router', () => ({
+@@ -16,54 +9,11 @@ vi.mock('@tanstack/react-router', () => ({
+   useRouter: () => ({ history: { back: vi.fn() }, state: { isLoading: false } }),
+ }));
+ 
+-const t = getDictionary('ko');
+-const caches: TaskServerCache[] = [];
++afterEach(closeDetails);
+ 
+-async function openDetail() {
+-  let saved = task;
+-  const patches: TaskPatch[] = [];
+-  const save = (patch: TaskPatch) => {
+-    saved = { ...saved, ...patch, version: saved.version + 1 };
+-  };
+-  const { transport } = createOnlineOnlyTransport();
+-  transport.update = async ({ patch }) => {
+-    patches.push(patch);
+-    save(patch);
+-    return { task: saved };
+-  };
+-  transport.changes = async () => ({
+-    tasks: [{ ...saved, syncSeq: saved.version, deleted: false }],
+-    projects: [],
+-    cursor: saved.version,
+-    hasMore: false,
+-  });
+-  const cache = createTaskServerCache('u1', transport, { realtime: false });
+-  caches.push(cache);
+-  render(
+-    <I18nProvider value={{ locale: 'ko', dictionary: t }}>
+-      <TaskServerCacheProvider cache={cache}>
+-        <TaskDetailSheetStoreProvider>
+-          <Suspense fallback={null}>
+-            <TaskDetailScreen taskId={task.id} />
+-          </Suspense>
+-        </TaskDetailSheetStoreProvider>
+-      </TaskServerCacheProvider>
+-    </I18nProvider>,
+-  );
+-  const scheduleRow = await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) });
+-  return {
+-    patches,
+-    saved: () => saved,
+-    openSheet: async () => {
+-      fireEvent.click(scheduleRow);
+-      return screen.findByRole('dialog');
+-    },
+-    changeElsewhere: (patch: TaskPatch) =>
+-      act(async () => {
+-        save(patch);
+-        await cache.pull();
+-      }),
+-  };
++async function openSheet() {
++  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) }));
++  return screen.findByRole('dialog');
+ }
+ 
+ async function applyStartAt(sheet: HTMLElement, startAt: string) {
+@@ -72,14 +22,9 @@ async function applyStartAt(sheet: HTMLElement, startAt: string) {
+   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+ }
+ 
+-afterEach(async () => {
+-  cleanup();
+-  await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
+-});
+-
+ describe('상세에서 시각만 바꾸면 다른 기기가 바꾼 길이를 덮지 않는다 (T392)', () => {
+   it('상세를 연 뒤 시트를 열기 전에 바뀐 길이', async () => {
+-    const { patches, saved, openSheet, changeElsewhere } = await openDetail();
++    const { patches, saved, changeElsewhere } = await openDetail();
+     await changeElsewhere({ durationMin: 90 });
+     await applyStartAt(await openSheet(), '11:00');
+     expect(patches).toEqual([{ startAt: '11:00' }]);
+@@ -87,7 +32,7 @@ describe('상세에서 시각만 바꾸면 다른 기기가 바꾼 길이를 덮
+   });
+ 
+   it('시트를 열어 둔 사이 바뀐 길이. 시트에도 바뀐 길이가 보인다', async () => {
+-    const { patches, saved, openSheet, changeElsewhere } = await openDetail();
++    const { patches, saved, changeElsewhere } = await openDetail();
+     const sheet = await openSheet();
+     await changeElsewhere({ durationMin: 90 });
+     const chosen = screen.getByRole('radio', { name: formatDuration(t, 90) });
+diff --git a/apps/web/src/features/tasks/task-detail-screen.tsx b/apps/web/src/features/tasks/task-detail-screen.tsx
+index 096e335..38e1e99 100644
+--- a/apps/web/src/features/tasks/task-detail-screen.tsx
++++ b/apps/web/src/features/tasks/task-detail-screen.tsx
+@@ -77,7 +77,7 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
+   const t = useT();
+   const locale = useLocale();
+   // null은 미편집 상태다. 원격 제목은 미편집 상태에서만 즉시 표시한다.
+-  const [titleDraft, setTitleDraft] = useState<string | null>(null);
++  const [titleDraft, setTitleDraft] = useState<{ text: string; startedFrom: string } | null>(null);
+   const { openDetailSheetAtom } = useTaskDetailSheetStore();
+   const [activeSheet, setTaskDetailSheet] = useAtom(openDetailSheetAtom);
+ 
+@@ -96,15 +96,15 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
+ 
+   const commitTitle = () => {
+     if (titleDraft === null) return;
+-    const submitted = titleDraft;
++    const { text: submitted, startedFrom } = titleDraft;
+     const next = submitted.trim();
+-    if (!next || next === task.title) {
++    if (!next || next === startedFrom || next === task.title) {
+       setTitleDraft(null);
+       return;
+     }
+     renameTask.mutate(
+       { taskId, title: next },
+-      { onSuccess: () => setTitleDraft((current) => (current === submitted ? null : current)) },
++      { onSuccess: () => setTitleDraft((current) => (current?.text === submitted ? null : current)) },
+     );
+   };
+ 
+@@ -125,8 +125,12 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
+         <Stack gap="lg">
+           <Input
+             variant="inline"
+-            value={titleDraft ?? task.title}
+-            onChange={(event) => setTitleDraft(event.currentTarget.value)}
++            value={titleDraft?.text ?? task.title}
++            onFocus={() => setTitleDraft((current) => current && { ...current, startedFrom: task.title })}
++            onChange={(event) => {
++              const text = event.currentTarget.value;
++              setTitleDraft((current) => ({ text, startedFrom: current?.startedFrom ?? task.title }));
++            }}
+             onBlur={commitTitle}
+             onKeyDown={(event) => {
+               if (event.key === 'Enter') event.currentTarget.blur();
+diff --git a/apps/web/src/features/tasks/task-detail-title.test.tsx b/apps/web/src/features/tasks/task-detail-title.test.tsx
+new file mode 100644
+index 0000000..28ebe3b
+--- /dev/null
++++ b/apps/web/src/features/tasks/task-detail-title.test.tsx
+@@ -0,0 +1,134 @@
++// @vitest-environment jsdom
++import { act, fireEvent, screen, waitFor } from '@testing-library/react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { task } from '@/entities/task/offline.fixture';
++import { closeDetails, openDetail, t } from '@/features/tasks/task-detail.fixture';
++
++vi.mock('@tanstack/react-router', () => ({
++  useNavigate: () => vi.fn(),
++  useRouter: () => ({ history: { back: vi.fn() }, state: { isLoading: false } }),
++}));
++
++afterEach(closeDetails);
++
++const OURS = `${task.title}!`;
++const THEIRS = '다른 기기의 제목';
++
++const field = () => screen.getByRole<HTMLInputElement>('textbox', { name: t.taskDetail.title });
++const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
++
++function edit(...texts: string[]) {
++  act(() => field().focus());
++  for (const text of texts) type(text);
++}
++
++const leave = () => act(async () => field().blur());
++
++describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
++  it.each([
++    { when: '되돌린 뒤', before: [OURS, task.title], after: [] },
++    { when: '되돌리기 전', before: [OURS], after: [task.title] },
++  ])('고쳤다가 되돌려 두면, $when 다른 기기가 바꾼 제목을 덮지 않고 칸을 나갈 때 그 제목이 보인다', async ({ before, after }) => {
++    const { patches, changeElsewhere } = await openDetail();
++    edit(...before);
++    await changeElsewhere({ title: THEIRS });
++    for (const text of after) type(text);
++    expect(field().value).toBe(task.title);
++    await leave();
++    expect(patches).toEqual([]);
++    expect(field().value).toBe(THEIRS);
++  });
++
++  it('다른 기기가 바꾼 제목에서 고치기 시작했다가 되돌린 것도 고치지 않은 것이다', async () => {
++    const { patches, changeElsewhere } = await openDetail();
++    await changeElsewhere({ title: THEIRS });
++    edit(`${THEIRS}!`, THEIRS);
++    await changeElsewhere({ title: '또 바뀐 제목' });
++    await leave();
++    expect(patches).toEqual([]);
++  });
++
++  it('고친 제목은 그사이 다른 기기가 바꿨어도 저장한다', async () => {
++    const { patches, changeElsewhere } = await openDetail();
++    edit(OURS);
++    await changeElsewhere({ title: THEIRS });
++    await leave();
++    expect(patches).toEqual([{ title: OURS }]);
++    await waitFor(() => expect(field().value).toBe(OURS));
++  });
++
++  it('저장이 끝나면 고친 글을 놓아, 그 뒤 다른 기기가 바꾼 제목이 보인다', async () => {
++    const { saved, changeElsewhere } = await openDetail();
++    edit(OURS);
++    await leave();
++    await waitFor(() => expect(saved().title).toBe(OURS));
++    await changeElsewhere({ title: THEIRS });
++    expect(field().value).toBe(THEIRS);
++  });
++
++  it('비워 두고 나가면 보내지 않고 저장된 제목이 다시 보인다', async () => {
++    const { patches } = await openDetail();
++    edit('  ');
++    await leave();
++    expect(patches).toEqual([]);
++    expect(field().value).toBe(task.title);
++  });
++
++  it('저장이 도는 동안 처음 제목으로 되돌리면 그것도 저장한다', async () => {
++    const answers: (() => void)[] = [];
++    const { patches, saved } = await openDetail({ answering: () => new Promise((resolve) => answers.push(resolve)) });
++    edit(OURS);
++    await leave();
++    edit(task.title);
++    await leave();
++    await act(async () => answers.shift()?.());
++    await waitFor(() => expect(patches).toEqual([{ title: OURS }, { title: task.title }]));
++    await act(async () => answers.shift()?.());
++    await waitFor(() => expect(saved().title).toBe(task.title));
++  });
++
++  it('다른 기기가 먼저 같은 제목으로 바꿨으면 보내지 않는다', async () => {
++    const { patches, changeElsewhere } = await openDetail();
++    edit(OURS);
++    await changeElsewhere({ title: OURS });
++    await leave();
++    expect(patches).toEqual([]);
++  });
++
++  it('저장하는 동안 이어 쓴 글은 답이 와도 남는다', async () => {
++    let answer = () => {};
++    const answering = () =>
++      new Promise<void>((resolve) => {
++        answer = resolve;
++      });
++    const { saved } = await openDetail({ answering });
++    edit(OURS);
++    await leave();
++    edit(`${OURS}!`);
++    await act(async () => answer());
++    await waitFor(() => expect(saved().title).toBe(OURS));
++    expect(field().value).toBe(`${OURS}!`);
++  });
++
++  it('Escape를 누르면 고친 것을 버린다', async () => {
++    const { patches } = await openDetail();
++    edit(OURS);
++    fireEvent.keyDown(field(), { key: 'Escape' });
++    expect(field().value).toBe(task.title);
++    await leave();
++    expect(patches).toEqual([]);
++  });
++
++  it('저장이 실패하면 쓴 제목이 남고, 칸에 다시 들어갔다 나가면 다시 저장한다', async () => {
++    const answering = vi.fn().mockRejectedValueOnce(new Error('실패')).mockResolvedValue(undefined);
++    const { patches, saved } = await openDetail({ answering });
++    edit(OURS);
++    await leave();
++    await screen.findByText(t.common.error.unexpected);
++    expect(field().value).toBe(OURS);
++    edit();
++    await leave();
++    await waitFor(() => expect(saved().title).toBe(OURS));
++    expect(patches).toEqual([{ title: OURS }, { title: OURS }]);
++  });
++});
+diff --git a/apps/web/src/features/tasks/task-detail.fixture.tsx b/apps/web/src/features/tasks/task-detail.fixture.tsx
+new file mode 100644
+index 0000000..0af7af6
+--- /dev/null
++++ b/apps/web/src/features/tasks/task-detail.fixture.tsx
+@@ -0,0 +1,61 @@
++import { act, cleanup, render, screen } from '@testing-library/react';
++import type { TaskPatch } from '@tooday/shared';
++import { Suspense } from 'react';
++import { TaskServerCacheProvider } from '@/entities/task/context';
++import { createOnlineOnlyTransport, task } from '@/entities/task/offline.fixture';
++import { createTaskServerCache, type TaskServerCache } from '@/entities/task/server-cache';
++import { TaskDetailSheetStoreProvider } from '@/features/tasks/detail-sheet-store';
++import { TaskDetailScreen } from '@/features/tasks/task-detail-screen';
++import { getDictionary, I18nProvider } from '@/shared/i18n';
++
++export const t = getDictionary('ko');
++const caches: TaskServerCache[] = [];
++
++export async function openDetail({ answering = () => Promise.resolve() }: { answering?: () => Promise<void> } = {}) {
++  let saved = task;
++  const patches: TaskPatch[] = [];
++  const save = (patch: TaskPatch) => {
++    saved = { ...saved, ...patch, version: saved.version + 1 };
++  };
++  const { transport } = createOnlineOnlyTransport();
++  transport.update = async ({ patch }) => {
++    patches.push(patch);
++    await answering();
++    save(patch);
++    return { task: saved };
++  };
++  transport.changes = async () => ({
++    tasks: [{ ...saved, syncSeq: saved.version, deleted: false }],
++    projects: [],
++    cursor: saved.version,
++    hasMore: false,
++  });
++  const cache = createTaskServerCache('u1', transport, { realtime: false });
++  caches.push(cache);
++  render(
++    <I18nProvider value={{ locale: 'ko', dictionary: t }}>
++      <TaskServerCacheProvider cache={cache}>
++        <TaskDetailSheetStoreProvider>
++          <Suspense fallback={null}>
++            <TaskDetailScreen taskId={task.id} />
++          </Suspense>
++        </TaskDetailSheetStoreProvider>
++      </TaskServerCacheProvider>
++    </I18nProvider>,
++  );
++  await screen.findByRole('textbox', { name: t.taskDetail.title });
++  return {
++    patches,
++    saved: () => saved,
++    changeElsewhere: (patch: TaskPatch) =>
++      act(async () => {
++        save(patch);
++        await cache.pull();
++      }),
++  };
++}
++
++export async function closeDetails() {
++  cleanup();
++  await Promise.all(caches.splice(0).map((cache) => cache.dispose()));
++}

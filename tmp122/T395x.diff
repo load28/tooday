@@ -1,0 +1,59 @@
+diff --git a/apps/bff/src/app.security.test.ts b/apps/bff/src/app.security.test.ts
+index ebcd5ed..4cb0c58 100644
+--- a/apps/bff/src/app.security.test.ts
++++ b/apps/bff/src/app.security.test.ts
+@@ -83,6 +83,33 @@ describe('CORS 노출 헤더', () => {
+   });
+ });
+ 
++describe('쓰기 앞의 사전 요청(preflight)', () => {
++  it('웹은 허락을 두 시간 기억하고, 허락하는 머리글에 X-Client는 없다 (T395)', async () => {
++    const { app } = setup();
++    const res = await app.request(trpcPath('task.update'), {
++      method: 'OPTIONS',
++      headers: {
++        Origin: WEB_ORIGIN,
++        'Access-Control-Request-Method': 'POST',
++        'Access-Control-Request-Headers': 'content-type',
++      },
++    });
++    expect(res.status).toBe(204);
++    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(WEB_ORIGIN);
++    expect(res.headers.get('Access-Control-Max-Age')).toBe('7200');
++    expect(res.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type,Authorization');
++  });
++
++  it('허용 목록 밖 출처에는 허락하지 않는다', async () => {
++    const { app } = setup();
++    const res = await app.request(trpcPath('task.update'), {
++      method: 'OPTIONS',
++      headers: { Origin: EVIL_ORIGIN, 'Access-Control-Request-Method': 'POST' },
++    });
++    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
++  });
++});
++
+ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
+   const logout = (headers: Record<string, string>) => ({
+     method: 'POST',
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index c35d57c..545decd 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -28,6 +28,8 @@ import { createContextFactory } from '#bff/trpc/context';
+ import { bffResponseMeta } from '#bff/trpc/response-meta';
+ import { createAppRouter } from '#bff/trpc/router';
+ 
++const PREFLIGHT_MAX_AGE_SECONDS = 2 * 60 * 60;
++
+ export interface AppDeps {
+   config: BffConfig;
+   users: UserStore;
+@@ -87,6 +89,7 @@ export function createApp(deps: AppDeps) {
+       allowHeaders: ['Content-Type', 'Authorization'],
+       // 429 응답의 남은 대기 시간을 웹이 읽을 수 있게 노출
+       exposeHeaders: ['Retry-After'],
++      maxAge: PREFLIGHT_MAX_AGE_SECONDS,
+     }),
+   );
+ 

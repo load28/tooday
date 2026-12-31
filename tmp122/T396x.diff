@@ -1,0 +1,210 @@
+diff --git a/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts
+index 80abd0e..f6f2a43 100644
+--- a/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts
++++ b/apps/bff/src/modules/task/adapters/memory/sync-reader.test.ts
+@@ -32,7 +32,6 @@ const READS: [string, Read][] = [
+   ['snapshot(project)', ({ reader, projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } })],
+   ['snapshot(task)', ({ reader, taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } })],
+   ['snapshot(projects)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } })],
+-  ['range', ({ reader }) => reader.range({ userId: USER, ...WEEK })],
+   ['changes', ({ reader }) => reader.changes({ userId: USER, cursor: 1 })],
+   ['changes(limit)', ({ reader }) => reader.changes({ userId: USER, cursor: 1, limit: 1 })],
+ ];
+diff --git a/apps/bff/src/modules/task/adapters/memory/sync-reader.ts b/apps/bff/src/modules/task/adapters/memory/sync-reader.ts
+index b5b5671..410e477 100644
+--- a/apps/bff/src/modules/task/adapters/memory/sync-reader.ts
++++ b/apps/bff/src/modules/task/adapters/memory/sync-reader.ts
+@@ -1,9 +1,10 @@
+-import type { Task, TaskScope } from '@tooday/shared';
++import type { TaskScope } from '@tooday/shared';
+ import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
+ import { changedRowsIn, type InMemoryTaskDatabase } from '#bff/modules/task/adapters/memory/database';
+ import { InMemoryProjectReader } from '#bff/modules/task/adapters/memory/projects';
+ import { InMemoryTaskReader } from '#bff/modules/task/adapters/memory/tasks';
+-import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
++import { tasksInScope } from '#bff/modules/task/adapters/tasks-in-scope';
++import type { ListChangesInput, TaskSyncReader } from '#bff/modules/task/ports';
+ import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+ 
+@@ -17,12 +18,13 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
+     this.projects = new InMemoryProjectReader(db);
+   }
+ 
+-  snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
+-    return this.withProjectsAndCursor(userId, this.tasksIn(userId, scope));
+-  }
+-
+-  range(input: ListTasksRangeInput) {
+-    return this.withProjectsAndCursor(input.userId, this.tasks.listRange(input));
++  async snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
++    const cursor = this.db.currentSyncSeq(userId);
++    const [tasks, projects] = await Promise.all([
++      tasksInScope(this.tasks, { userId, scope }),
++      this.projects.listByUser(userId),
++    ]);
++    return { tasks, projects, cursor };
+   }
+ 
+   async changes({ userId, cursor, limit }: ListChangesInput) {
+@@ -38,20 +40,6 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
+     return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
+   }
+ 
+-  private async tasksIn(userId: string, scope: TaskScope): Promise<Task[]> {
+-    if (scope.kind === 'range') return this.tasks.listRange({ userId, ...scope });
+-    if (scope.kind === 'project') return this.tasks.listByProject({ userId, projectId: scope.projectId });
+-    if (scope.kind === 'projects') return [];
+-    const task = await this.tasks.findById({ userId, id: scope.id });
+-    return task ? [task] : [];
+-  }
+-
+-  private async withProjectsAndCursor(userId: string, taskRead: Promise<Task[]>) {
+-    const cursor = this.db.currentSyncSeq(userId);
+-    const [tasks, projects] = await Promise.all([taskRead, this.projects.listByUser(userId)]);
+-    return { tasks, projects, cursor };
+-  }
+-
+   private changeSeqsIn(window: ChangeWindow): number[] {
+     const { tasks, projects } = this.db.tables;
+     return [...changedRowsIn(tasks, window), ...changedRowsIn(projects, window)].map((row) => row.syncSeq);
+diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
+index b549b82..44fd595 100644
+--- a/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
++++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.test.ts
+@@ -93,9 +93,6 @@ const READS: Record<keyof TaskSyncReader, Record<string, Read>> & { snapshot: Re
+     task: (reader) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: TASK } }),
+     projects: (reader) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } }),
+   },
+-  range: {
+-    기간: (reader) => reader.range({ userId: USER, ...WEEK }),
+-  },
+   changes: {
+     전부: (reader) => reader.changes({ userId: USER, cursor: 1 }),
+     '바뀐 것이 없음': (reader) => reader.changes({ userId: USER, cursor: 5 }),
+diff --git a/apps/bff/src/modules/task/adapters/sql/sync-reader.ts b/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
+index d88c2f2..da77d1b 100644
+--- a/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
++++ b/apps/bff/src/modules/task/adapters/sql/sync-reader.ts
+@@ -1,8 +1,9 @@
+-import type { Task, TaskScope } from '@tooday/shared';
++import type { TaskScope } from '@tooday/shared';
+ import type { Kysely, Transaction } from 'kysely';
+ import { SqlProjectReader } from '#bff/modules/task/adapters/sql/projects';
+ import { SqlTaskReader } from '#bff/modules/task/adapters/sql/tasks';
+-import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
++import { tasksInScope } from '#bff/modules/task/adapters/tasks-in-scope';
++import type { ListChangesInput, TaskSyncReader } from '#bff/modules/task/ports';
+ import type { DatabaseSchema } from '#bff/platform/db/schema';
+ import { currentSyncSeq, isSyncCursorExpired, syncPageEnd, syncSeqs } from '#bff/platform/db/sync';
+ import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
+@@ -35,29 +36,13 @@ export class SqlTaskSyncReader implements TaskSyncReader {
+ 
+   snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
+     return this.inOneSnapshot(async (trx) => {
+-      const store = new SqlTaskReader(trx);
+-      let tasks: Task[] = [];
+-      if (scope.kind === 'range') tasks = await store.listRange({ userId, ...scope });
+-      if (scope.kind === 'project') tasks = await store.listByProject({ userId, projectId: scope.projectId });
+-      if (scope.kind === 'task') {
+-        const task = await store.findById({ userId, id: scope.id });
+-        if (task) tasks = [task];
+-      }
++      const tasks = await tasksInScope(new SqlTaskReader(trx), { userId, scope });
+       const projects = await new SqlProjectReader(trx).listByUser(userId);
+       const cursor = await currentSyncSeq(trx, userId);
+       return { tasks, projects, cursor };
+     });
+   }
+ 
+-  range(input: ListTasksRangeInput) {
+-    return this.inOneSnapshot(async (trx) => {
+-      const tasks = await new SqlTaskReader(trx).listRange(input);
+-      const projects = await new SqlProjectReader(trx).listByUser(input.userId);
+-      const cursor = await currentSyncSeq(trx, input.userId);
+-      return { tasks, projects, cursor };
+-    });
+-  }
+-
+   changes({ userId, cursor, limit }: ListChangesInput) {
+     return this.inOneSnapshot(async (trx) => {
+       // 같은 스냅샷에서 정리 seq를 먼저 본다 — 정리 배치는 삭제와 seq 갱신을 한 트랜잭션으로 한다
+diff --git a/apps/bff/src/modules/task/adapters/sync-reader.test.ts b/apps/bff/src/modules/task/adapters/sync-reader.test.ts
+index 06af600..7c6abe9 100644
+--- a/apps/bff/src/modules/task/adapters/sync-reader.test.ts
++++ b/apps/bff/src/modules/task/adapters/sync-reader.test.ts
+@@ -7,7 +7,10 @@ describe.each(IMPLEMENTATIONS)('동기화 읽기 — $name', ({ setup }) => {
+     const { tasks, projects, taskSync } = await setup();
+     await projects.create({ userId: USER_A, name: '계획', color: 'blue' });
+     const task = await tasks.create(TASK_INPUT);
+-    const snapshot = await taskSync.range({ userId: USER_A, from: '2026-07-01', to: '2026-07-31' });
++    const snapshot = await taskSync.snapshot({
++      userId: USER_A,
++      scope: { kind: 'range', from: '2026-07-01', to: '2026-07-31' },
++    });
+     expect(snapshot.tasks).toEqual([task]);
+     expect(snapshot.cursor).toBe(2);
+     await tasks.update({ userId: USER_A, id: task.id, patch: { title: '수정' } });
+diff --git a/apps/bff/src/modules/task/adapters/tasks-in-scope.ts b/apps/bff/src/modules/task/adapters/tasks-in-scope.ts
+new file mode 100644
+index 0000000..b955f98
+--- /dev/null
++++ b/apps/bff/src/modules/task/adapters/tasks-in-scope.ts
+@@ -0,0 +1,19 @@
++import type { Task, TaskScope } from '@tooday/shared';
++import type { TaskStore } from '#bff/modules/task/ports';
++
++type TaskReads = Pick<TaskStore, 'listRange' | 'listByProject' | 'findById'>;
++
++export async function tasksInScope(reads: TaskReads, { userId, scope }: { userId: string; scope: TaskScope }): Promise<Task[]> {
++  switch (scope.kind) {
++    case 'range':
++      return reads.listRange({ userId, from: scope.from, to: scope.to });
++    case 'project':
++      return reads.listByProject({ userId, projectId: scope.projectId });
++    case 'task': {
++      const task = await reads.findById({ userId, id: scope.id });
++      return task ? [task] : [];
++    }
++    case 'projects':
++      return [];
++  }
++}
+diff --git a/apps/bff/src/modules/task/ports.ts b/apps/bff/src/modules/task/ports.ts
+index 0f4a8a2..b133791 100644
+--- a/apps/bff/src/modules/task/ports.ts
++++ b/apps/bff/src/modules/task/ports.ts
+@@ -101,7 +101,6 @@ export interface TaskStore {
+ /** 데이터와 커서를 같은 스냅샷에서 읽는 연산. 트랜잭션은 어댑터가 소유한다. */
+ export interface TaskSyncReader {
+   snapshot(input: { userId: string; scope: TaskScope }): Promise<TaskRangeResponse>;
+-  range(input: ListTasksRangeInput): Promise<TaskRangeResponse>;
+   changes(input: ListChangesInput): Promise<SyncChangesResponse>;
+ }
+ 
+diff --git a/apps/bff/src/modules/task/router.ts b/apps/bff/src/modules/task/router.ts
+index 3870a4b..936e8cd 100644
+--- a/apps/bff/src/modules/task/router.ts
++++ b/apps/bff/src/modules/task/router.ts
+@@ -46,7 +46,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
+       .query(({ ctx, input }) => taskSync.snapshot({ userId: ctx.userId, scope: input })),
+     /** 메인(오늘) 화면 주간 창 데이터 + 동기화 커서 */
+     range: protectedProcedure.input(taskRangeRequestSchema).query(async ({ ctx, input }): Promise<TaskRangeResponse> => {
+-      return taskSync.range({ userId: ctx.userId, ...input });
++      return taskSync.snapshot({ userId: ctx.userId, scope: { kind: 'range', ...input } });
+     }),
+ 
+     /** 태스크 상세 화면 — 단건 조회 */
+diff --git a/apps/bff/src/user-read-turns.test.ts b/apps/bff/src/user-read-turns.test.ts
+index aa509ee..ec680dc 100644
+--- a/apps/bff/src/user-read-turns.test.ts
++++ b/apps/bff/src/user-read-turns.test.ts
+@@ -27,7 +27,7 @@ function open(overrides: Partial<BffConfig> = {}) {
+       return read(input);
+     };
+   }
+-  stores.taskSync.range = hold(stores.taskSync.range.bind(stores.taskSync));
++  stores.taskSync.snapshot = hold(stores.taskSync.snapshot.bind(stores.taskSync));
+   stores.taskSync.changes = hold(stores.taskSync.changes.bind(stores.taskSync));
+   stores.tasks.findById = hold(stores.tasks.findById.bind(stores.tasks));
+   const { logger, lines } = recordingLogger();
