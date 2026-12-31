@@ -263,13 +263,15 @@ describe('InsightsView', () => {
     const namelessRow = within(section).getByText(nameless.title).closest('li');
     if (!foundRow || !noneRow || !missingRow || !namelessRow) throw new Error('밀린 일 행을 찾지 못했다');
 
-    expect(within(foundRow).getByLabelText('업무')).toBeTruthy();
-    expect(within(noneRow).getByLabelText('프로젝트 없음')).toBeTruthy();
+    const foundDot = within(foundRow).getByLabelText('업무');
+    const noneDot = within(noneRow).getByLabelText('프로젝트 없음');
+    const namelessDot = namelessRow.querySelector('span[aria-hidden]');
+    expect(foundDot.className).not.toBe(noneDot.className);
+    expect(namelessDot?.className).toBe(noneDot.className);
+    expect(within(namelessRow).queryByLabelText('프로젝트 없음')).toBeNull();
     expect(within(missingRow).queryByLabelText('프로젝트 없음')).toBeNull();
     expect(within(missingRow).queryByLabelText('업무')).toBeNull();
     expect(missingRow.querySelector('span[aria-hidden]')).toBeNull();
-    expect(namelessRow.querySelector('span[aria-hidden]')).toBeTruthy();
-    expect(within(namelessRow).queryByLabelText('프로젝트 없음')).toBeNull();
     // 점을 그리지 않으면 프로젝트 이름도 없다
     expect(within(missingRow).queryByText('업무')).toBeNull();
   });
