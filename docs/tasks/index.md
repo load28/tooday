@@ -413,3 +413,4 @@
 | T390 | [인사이트 화면이 계약이 정한 값을 다시 의심하지 않고, 요일을 일곱 값으로 적는다](T390-trust-insights-contract.md) | 중간 | ✅ 완료 |
 | T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
 | T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
+| T393 | [상세의 제목은 고친 것만 저장한다](T393-save-only-edited-title.md) | 높음 | ✅ 완료 |

@@ -49,10 +49,10 @@ it('fuzz', async () => {
   for (let i = 0; i < N; i += 1) {
     const steps = ['focus', ...Array.from({ length: 3 + rnd(9) }, () => all[rnd(all.length)]!), 'blur'];
     const x = await run(a, steps), y = await run(b, steps); n += 1;
-    if (x.sent.join() !== y.sent.join()) { sentDiff += 1; shown.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.sent.join(' ')} | ${B} ${y.sent.join(' ')}` }); }
+    if (x.sent.join() !== y.sent.join()) { sentDiff += 1; { const left = [...x.sent.slice(0, -1)]; for (const e of y.sent.slice(0, -1)) { const i = left.indexOf(e); if (i < 0) console.log('M|!! 새로 보냄', steps.join(' ')); else left.splice(i, 1); } } shown.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.sent.join(' ')} | ${B} ${y.sent.join(' ')}` }); }
     else if (x.log.join() !== y.log.join()) { seenDiff += 1; shownSeen.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.log.join(',')} | ${B} ${y.log.join(',')}` }); }
     if (x.pulls !== y.pulls) pullDiff += 1;
   }
   console.log(`M|씨앗 ${process.env.SEED} ${A} 대 ${B}: ${n}개 중 보낸 것이 다름 ${sentDiff}, 보이는 것만 다름 ${seenDiff}, 당긴 횟수 다름 ${pullDiff}`);
-  for (const l of [shown, shownSeen]) for (const { line } of l.sort((p, q) => p.len - q.len).slice(0, 14)) console.log(`M|  ${line}`);
+  for (const l of [shown, shownSeen]) for (const { line } of l.sort((p, q) => p.len - q.len).slice(0, 40)) console.log(`M|  ${line}`);
 }, 900_000);

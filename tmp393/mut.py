@@ -22,7 +22,8 @@ M=[
 ('조합 중 Enter는 안 나감',"if (event.key === 'Enter')","if (event.key === 'Enter' && !event.nativeEvent.isComposing)"),
 ('다시 들어가면 출발점을 지금 제목으로(시안의 onFocus)',"            onBlur={commitTitle}","            onFocus={() => setTitleDraft((current) => current && { ...current, startedFrom: task.title })}\n            onBlur={commitTitle}"),
 ]
-for n,o,w in M:
+k=int(sys.argv[1])
+for n,o,w in M[k::4]:
     s=open(S).read()
     if o is None:
         m=s.replace("startedFrom: current?.startedFrom ?? task.title","startedFrom: current?.startedFrom ?? openedWith").replace("  const { openDetailSheetAtom }","  const [openedWith] = useState(task.title);\n  const { openDetailSheetAtom }",1)
