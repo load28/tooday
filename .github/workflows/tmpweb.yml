@@ -11,80 +11,150 @@ jobs:
   web0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 679f067
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 679f067
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 679f067
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 679f067
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 679f067 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web5:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web6:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
   web7:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: cd apps/web && for i in $(seq 8); do bun run test 2>&1 | grep -aE "M\\||Tests |FAIL" ; done
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 8); do bun run test  2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
+  web8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6-alone
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 30); do bun run test src/features/tasks/task-detail-screen.test.tsx 2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done
+  web9:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: 5f0cba6-alone
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 40
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: git checkout 5f0cba6 -- apps/web/src && python3 tmpweb/patch.py
+      - run: cd apps/web && for i in $(seq 30); do bun run test src/features/tasks/task-detail-screen.test.tsx 2>&1 | grep -aE "^ *[MPS]\||FAIL|Tests .*failed" ; done

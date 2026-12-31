@@ -20,7 +20,6 @@ vi.mock('@tanstack/react-router', () => ({
 const t = getDictionary('ko');
 const otherTask: Task = { ...task, id: 't2', title: '다른 업무' };
 const caches: TaskServerCache[] = [];
-let opened = 0;
 const nextTask = () => new Promise((resolve) => setTimeout(resolve));
 const settled = async () => {
   await nextTask();
@@ -74,26 +73,8 @@ async function openDetail({ slow = false } = {}) {
       </TaskServerCacheProvider>
     </I18nProvider>
   );
-  const at = performance.now();
-  let last = at;
-  let longest = 0;
-  const watch = setInterval(() => {
-    const now = performance.now();
-    longest = Math.max(longest, now - last);
-    last = now;
-  }, 5);
   const { rerender } = render(detailOf(task.id));
-  const rendered = performance.now() - at;
-  const shown = new MutationObserver(() => {
-    if (document.body.innerText !== undefined || document.querySelector('button')) shownAt = Math.min(shownAt, performance.now() - at);
-  });
-  let shownAt = Number.POSITIVE_INFINITY;
-  shown.observe(document.body, { childList: true, subtree: true });
-  const scheduleRow = await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) }, { timeout: 20_000 });
-  clearInterval(watch);
-  shown.disconnect();
-  opened += 1;
-  if (opened <= 2) console.log(`M|${opened}번째 render ${rendered.toFixed(0)} 처음 보임 ${shownAt.toFixed(0)} 찾음 ${(performance.now() - at).toFixed(0)} 가장 긴 멈춤 ${longest.toFixed(0)}`);
+  const scheduleRow = await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) });
   return {
     patches,
     saved,
@@ -141,7 +122,7 @@ afterEach(async () => {
 });
 
 describe('상세에서 시각만 바꾸면 다른 기기가 바꾼 길이를 덮지 않는다 (T392)', () => {
-  it('상세를 연 뒤 시트를 열기 전에 바뀐 길이', { timeout: 60_000 }, async () => {
+  it('상세를 연 뒤 시트를 열기 전에 바뀐 길이', async () => {
     const { patches, saved, openSheet, changeElsewhere } = await openDetail();
     await changeElsewhere({ durationMin: 90 });
     await applyStartAt(await openSheet(), '11:00');
