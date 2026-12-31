@@ -6,7 +6,7 @@ const secret = 'measure-only-0123456789-0123456789-abcdef';
 const DAY = 86_400_000;
 const sh = async (...c: string[]) => { const p = Bun.spawn(c, { stdout: 'pipe', stderr: 'pipe' }); const o = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text()); await p.exited; return o.trim(); };
 const repo = process.env.REPO!;
-const run = await sh('docker', 'run', '-d', '--name', 'bff', '--network', 'host', '-m', LIMIT, '--memory-swap', LIMIT, '-v', `${repo}:/repo:ro`, '-w', '/repo/apps/bff', '-e', `DATABASE_URL=${process.env.PG_TEST_URL}`, '-e', `REDIS_URL=${process.env.REDIS_TEST_URL}`, '-e', `BFF_PORT=${PORT}`, '-e', `BFF_JWT_SECRET=${secret}`, '-e', 'BFF_LOG_FORMAT=json', '-e', 'BFF_ALLOWED_ORIGINS=http://localhost:3000', ...(CAP ? ['-e', `BFF_SSE_MAX_CONNECTIONS=${CAP}`] : []), 'oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643', 'bun', '--no-env-file', 'src/index.ts');
+const run = await sh('docker', 'run', '-d', '--name', 'bff', '--network', 'host', '-m', LIMIT, '--memory-swap', LIMIT, '-v', `${repo}:/repo:ro`, '-w', '/repo/apps/bff', '-e', `DATABASE_URL=${process.env.PG_TEST_URL}`, '-e', `REDIS_URL=${process.env.REDIS_TEST_URL}`, '-e', `BFF_PORT=${PORT}`, '-e', `BFF_JWT_SECRET=${secret}`, '-e', 'BFF_LOG_FORMAT=json', '-e', 'BFF_RATE_LIMIT_LOGIN_IP=9999999', '-e', 'BFF_ALLOWED_ORIGINS=http://localhost:3000', ...(CAP ? ['-e', `BFF_SSE_MAX_CONNECTIONS=${CAP}`] : []), 'oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643', 'bun', '--no-env-file', 'src/index.ts');
 const id = run.split('\n').at(-1)!;
 for (let i = 0; i < 200; i += 1) { try { if ((await fetch(`http://localhost:${PORT}/ready`)).ok) break; } catch {} await Bun.sleep(100); }
 const sql = new SQL(process.env.PG_TEST_URL!);
@@ -15,7 +15,9 @@ const users = (await sql`select id from users where email like 'm%@tooday.app'`)
 const redis = new RedisClient(process.env.REDIS_TEST_URL!);
 const store = new RedisRefreshTokenStore({ redis, idleTtlMs: DAY, absoluteTtlMs: DAY, reuseGraceMs: 0 });
 const tokens = createAccessTokenService({ jwtSecret: secret, jwtSecretPrevious: null, accessTtlMs: 3_600_000 });
-const cg = (await sh('bash', '-c', `find /sys/fs/cgroup -type d -name '*${id}*' | head -1`));
+const pid = await sh('docker', 'inspect', '-f', '{{.State.Pid}}', 'bff');
+const cg = '/sys/fs/cgroup' + (await sh('sudo', 'cat', `/proc/${pid}/cgroup`)).split('::')[1]!.trim();
+console.log('cg', cg);
 const mem = async () => { try { const s = await Bun.file(`${cg}/memory.stat`).text(); const cur = Number(await Bun.file(`${cg}/memory.current`).text()); const c = await Bun.file(`${cg}/cpu.stat`).text(); return { anon: Number(/^anon (\d+)/m.exec(s)![1]) / 1048576, sock: Number(/^sock (\d+)/m.exec(s)![1]) / 1048576, cur: cur / 1048576, cpu: Number(/usage_usec (\d+)/.exec(c)![1]) / 1e6 }; } catch { return null; } };
 let open = 0, refused = 0, closed = 0, signals = 0;
 const sockets: unknown[] = [];
@@ -32,13 +34,15 @@ async function connect(user: string) {
     } } as never).then((s) => sockets.push(s), over);
   });
 }
+let logins = 0; let hashing = process.env.LOGIN !== undefined;
+if (hashing) for (let i = 0; i < 8; i += 1) void (async () => { while (hashing) { try { const r = await fetch(`http://localhost:${PORT}/trpc/auth.login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' }, body: JSON.stringify({ email: `${crypto.randomUUID()}@x.app`, password: 'not-the-password-1' }) }); await r.text(); if (r.status === 401) logins += 1; else if (logins < 3) console.log('login', r.status); } catch { await Bun.sleep(200); } } })();
 const pct = (a: number[], p: number) => a.sort((x, y) => x - y)[Math.floor(a.length * p)] ?? -1;
 const dead = async () => (await sh('docker', 'inspect', '-f', '{{.State.Running}} oom={{.State.OOMKilled}} code={{.State.ExitCode}}', 'bff'));
 const line = async (at: string) => {
   const a = await mem(); const w0 = performance.now(); const lat: number[] = []; let bad = 0;
   while (performance.now() - w0 < 5000) { const t = performance.now(); try { const r = await fetch(`http://localhost:${PORT}/ready`, { signal: AbortSignal.timeout(5000) }); if (!r.ok) bad += 1; await r.text(); } catch { bad += 1; } lat.push(performance.now() - t); await Bun.sleep(20); }
   const b = await mem();
-  console.log(`M|${at} 열림 ${open} 거절 ${refused} 끊김 ${closed} anon ${b?.anon.toFixed(0)}MB sock ${b?.sock.toFixed(0)}MB current ${b?.cur.toFixed(0)}MB cpu ${a && b ? ((b.cpu - a.cpu) / 5).toFixed(2) : '-'}코어 /ready p95 ${pct(lat, 0.95).toFixed(1)}ms 실패 ${bad} | ${await dead()}`);
+  console.log(`M|${process.env.LOGIN ? '로그인 ' + logins + '번째' : '로그인 없음'} ${at} 열림 ${open} 거절 ${refused} 끊김 ${closed} anon ${b?.anon.toFixed(0)}MB sock ${b?.sock.toFixed(0)}MB current ${b?.cur.toFixed(0)}MB cpu ${a && b ? ((b.cpu - a.cpu) / 5).toFixed(2) : '-'}코어 /ready p95 ${pct(lat, 0.95).toFixed(1)}ms 실패 ${bad} | ${await dead()}`);
 };
 await line('처음');
 for (let i = 0; i < N; i += STEP) {
