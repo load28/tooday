@@ -1,5 +1,5 @@
 import type { InsightPeriod, TaskInsightsResponse } from '@tooday/shared';
-import { TIME_BUCKETS } from '@tooday/shared';
+import { TIME_BUCKETS, WEEKDAYS } from '@tooday/shared';
 
 /** date에 days일을 더한 'YYYY-MM-DD' — BFF `addDays`와 같이 UTC 자정 산술이라 TZ에 안 흔들린다 */
 function addDays(date: string, days: number): string {
@@ -32,7 +32,7 @@ export function emptyInsights({ today, days }: { today: string; days: InsightPer
       doneCount: 0,
       plannedMinutes: 0,
     })),
-    byWeekday: Array.from({ length: 7 }, (_, weekday) => ({
+    byWeekday: WEEKDAYS.map((weekday) => ({
       weekday,
       plannedCount: 0,
       doneCount: 0,

@@ -1,5 +1,5 @@
 import type { InsightPeriod, Project, Task, TaskInsightsResponse, TimeBucket } from '@tooday/shared';
-import { TIME_BUCKETS } from '@tooday/shared';
+import { TIME_BUCKETS, WEEKDAYS } from '@tooday/shared';
 import { diagnose } from '#bff/modules/task/diagnosis';
 import { pointsBetween, rateOf, tally } from '#bff/modules/task/tally';
 
@@ -137,7 +137,7 @@ function countByDay(tasks: readonly Task[], from: string, days: InsightPeriod): 
 
 function countByWeekday(tasks: readonly Task[]): WeekdayRow[] {
   const tasksByWeekday = groupBy(tasks, ({ date }) => weekdayOf(date));
-  return Array.from({ length: 7 }, (_, weekday) => ({ weekday, ...countsOf(tasksByWeekday.get(weekday) ?? []) }));
+  return WEEKDAYS.map((weekday) => ({ weekday, ...countsOf(tasksByWeekday.get(weekday) ?? []) }));
 }
 
 function countByTimeBucket(tasks: readonly Task[]): BucketRow[] {
