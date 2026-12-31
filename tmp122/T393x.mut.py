@@ -15,5 +15,6 @@ MUTANTS=[
 ('Escape가 쓴 글을 안 버림',S,"                setTitleDraft(null);\n",""),
 ('빈 제목을 보냄',S,"if (!next || ","if ("),
 ]
-_open=MUTANTS[5]
-MUTANTS[5]=(_open[0],S,"  const { openDetailSheetAtom } = useTaskDetailSheetStore();","  const [openedWith] = useState(task.title);\n  const { openDetailSheetAtom } = useTaskDetailSheetStore();")
+_src=open(S).read()
+_new=_src.replace("  const { openDetailSheetAtom } = useTaskDetailSheetStore();","  const [openedWith] = useState(task.title);\n  const { openDetailSheetAtom } = useTaskDetailSheetStore();").replace("current?.startedFrom ?? task.title","current?.startedFrom ?? openedWith")
+MUTANTS[5]=(MUTANTS[5][0],S,_src,_new)
