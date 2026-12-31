@@ -93,7 +93,7 @@ const clean = (s: string, me: string) =>
   s
     .replaceAll(me, 'ME')
     .replace(/"requestId":"[^"]+"/g, '')
-    .replace(/"stack":"(?:[^"\\\\]|\\\\.)*"/g, '');
+    .replace(/"stack":"(?:[^"\\]|\\.)*"/g, '');
 
 async function read(app: TestApp, me: { token: string; id: string }, path: string, input: unknown) {
   sent.length = 0;
