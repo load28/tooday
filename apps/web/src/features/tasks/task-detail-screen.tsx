@@ -77,7 +77,7 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
   const t = useT();
   const locale = useLocale();
   // null은 미편집 상태다. 원격 제목은 미편집 상태에서만 즉시 표시한다.
-  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<{ text: string; startedFrom: string } | null>(null);
   const { openDetailSheetAtom } = useTaskDetailSheetStore();
   const [activeSheet, setTaskDetailSheet] = useAtom(openDetailSheetAtom);
 
@@ -96,15 +96,19 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
 
   const commitTitle = () => {
     if (titleDraft === null) return;
-    const submitted = titleDraft;
-    const next = submitted.trim();
-    if (!next || next === task.title) {
+    const { text, startedFrom } = titleDraft;
+    const title = text.trim();
+    if (!title || title === startedFrom || title === task.title) {
       setTitleDraft(null);
       return;
     }
+    setTitleDraft({ text, startedFrom: title });
     renameTask.mutate(
-      { taskId, title: next },
-      { onSuccess: () => setTitleDraft((current) => (current === submitted ? null : current)) },
+      { taskId, title },
+      {
+        onSuccess: () => setTitleDraft((current) => (current?.text === text ? null : current)),
+        onError: () => setTitleDraft((current) => current && { ...current, startedFrom }),
+      },
     );
   };
 
@@ -125,8 +129,11 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         <Stack gap="lg">
           <Input
             variant="inline"
-            value={titleDraft ?? task.title}
-            onChange={(event) => setTitleDraft(event.currentTarget.value)}
+            value={titleDraft?.text ?? task.title}
+            onChange={(event) => {
+              const text = event.currentTarget.value;
+              setTitleDraft((current) => ({ text, startedFrom: current?.startedFrom ?? task.title }));
+            }}
             onBlur={commitTitle}
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur();
