@@ -13,6 +13,8 @@ GitHub main ──(images.yml)──▶ ECR 이미지(커밋 SHA) ──▶ over
                    RDS PostgreSQL   ElastiCache Redis(세션·레이트 리밋·SSE 신호·SSE 슬롯)
 ```
 
+web Pod에서 bff Pod로 가는 내부 연결은 웹과 API의 호스트가 같은 구성에서만 쓴다. 운영처럼 다르면 쓰지 않는다(T394).
+
 ## 저장소 구성
 
 | 경로 | 내용 |
