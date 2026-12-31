@@ -354,9 +354,27 @@ describe.each([
       }`);
       const sheetTakesFocus = () =>
         waitFor(async () => expect(await page.evaluate('document.activeElement.innerText')).toBe('모두 로그아웃'));
-      await page.holdEnter('모든 기기에서 로그아웃', { repeats: 5, whenPressed: sheetTakesFocus });
+      await page.focusButton('모든 기기에서 로그아웃');
+      await page.holdEnter({ repeats: 5, whenPressed: sheetTakesFocus });
       expect(await page.evaluate('window.heard')).toEqual({ clicks: 1, heldEnters: 5 });
       expect(await page.read()).toMatchObject({ path: '/settings', errors: [] });
+    }, 60_000);
+
+    test('글자 칸에서 Enter를 누르고 있어도 폼은 한 번만 제출된다 (T389)', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/settings', account.email);
+      await page.press('비밀번호 변경');
+      await page.type('current-password', 'not-the-password');
+      await page.type('new-password', 'another-long-password');
+      await page.evaluate(`{
+        window.heard = { submits: 0, heldEnters: 0 };
+        addEventListener('submit', () => { window.heard.submits += 1; }, true);
+        addEventListener('keydown', ({ key, repeat }) => { if (key === 'Enter' && repeat) window.heard.heldEnters += 1; }, true);
+      }`);
+      await page.focusInput('current-password');
+      const refused = () => readWhen('틀린 비밀번호라고 답한다', ({ text }) => text.includes('비밀번호가 올바르지 않아요'));
+      await page.holdEnter({ repeats: 5, whenPressed: refused });
+      expect(await page.evaluate('window.heard')).toEqual({ submits: 1, heldEnters: 5 });
     }, 60_000);
 
     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
