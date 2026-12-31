@@ -152,10 +152,10 @@ index 096e335..38e1e99 100644
                if (event.key === 'Enter') event.currentTarget.blur();
 diff --git a/apps/web/src/features/tasks/task-detail-title.test.tsx b/apps/web/src/features/tasks/task-detail-title.test.tsx
 new file mode 100644
-index 0000000..b902dfb
+index 0000000..28ebe3b
 --- /dev/null
 +++ b/apps/web/src/features/tasks/task-detail-title.test.tsx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,134 @@
 +// @vitest-environment jsdom
 +import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 +import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -215,6 +215,23 @@ index 0000000..b902dfb
 +    await waitFor(() => expect(field().value).toBe(OURS));
 +  });
 +
++  it('저장이 끝나면 고친 글을 놓아, 그 뒤 다른 기기가 바꾼 제목이 보인다', async () => {
++    const { saved, changeElsewhere } = await openDetail();
++    edit(OURS);
++    await leave();
++    await waitFor(() => expect(saved().title).toBe(OURS));
++    await changeElsewhere({ title: THEIRS });
++    expect(field().value).toBe(THEIRS);
++  });
++
++  it('비워 두고 나가면 보내지 않고 저장된 제목이 다시 보인다', async () => {
++    const { patches } = await openDetail();
++    edit('  ');
++    await leave();
++    expect(patches).toEqual([]);
++    expect(field().value).toBe(task.title);
++  });
++
 +  it('저장이 도는 동안 처음 제목으로 되돌리면 그것도 저장한다', async () => {
 +    const answers: (() => void)[] = [];
 +    const { patches, saved } = await openDetail({ answering: () => new Promise((resolve) => answers.push(resolve)) });
@@ -238,7 +255,10 @@ index 0000000..b902dfb
 +
 +  it('저장하는 동안 이어 쓴 글은 답이 와도 남는다', async () => {
 +    let answer = () => {};
-+    const answering = () => new Promise<void>((resolve) => { answer = resolve; });
++    const answering = () =>
++      new Promise<void>((resolve) => {
++        answer = resolve;
++      });
 +    const { saved } = await openDetail({ answering });
 +    edit(OURS);
 +    await leave();
