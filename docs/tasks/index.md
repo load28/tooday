@@ -409,3 +409,4 @@
 | T386 | [js-yaml 취약점으로 실패하는 Dependency audit 해소](T386-js-yaml-audit-override.md) | 높음 | ✅ 완료 |
 | T389 | [글자 칸에서 Enter를 누르고 있어도 폼은 한 번만 제출된다](T389-held-enter-submits-once.md) | 중간 | ✅ 완료 |
 | T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
+| T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
