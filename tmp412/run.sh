@@ -19,7 +19,8 @@ s=s.replace(a,'    try {\n'+a+'    } finally {\n      pulling = undefined;\n    
 open(p,'w').write(s)
 P
   cp tmp412/rv.test.ts apps/web/src/entities/task/; cd apps/web && FUZZ=12000 timeout 1300 vitest run src/entities/task/rv.test.ts src/entities/task/change-feed.test.ts 2>&1 | grep -aE 'RV\||Tests|FAIL|Error:' | cut -c1-900 | head -40 ;;
-macro) cp tmp412/rv.test.ts apps/web/src/entities/task/; cd apps/web && MACRO=1 FUZZ=12000 timeout 1300 vitest run src/entities/task/rv.test.ts 2>&1 | grep -aE 'RV\||Tests|FAIL|Error:' | cut -c1-900 | head -40 ;;
+macro) cp tmp412/rv.test.ts apps/web/src/entities/task/; cd apps/web && MACRO=1 FROM=20001 FUZZ=30000 timeout 1300 vitest run src/entities/task/rv.test.ts 2>&1 | grep -aE 'RV\||Tests|FAIL|Error:' | cut -c1-900 | head -40 ;;
+net) cp tmp412/rv.test.ts apps/web/src/entities/task/; cd apps/web && MACRO=net FROM=$3 FUZZ=2500 timeout 1300 vitest run src/entities/task/rv.test.ts 2>&1 | grep -aE 'RV\||Tests|FAIL|Error:' | cut -c1-900 | head -40 ;;
 rv) cp tmp412/rv.test.ts apps/web/src/entities/task/; cd apps/web && FUZZ=12000 timeout 1300 vitest run src/entities/task/rv.test.ts 2>&1 | grep -aE 'RV\||Tests|FAIL|Error:|✗|×' | cut -c1-900 | head -80 ;;
 mut) timeout 1500 python3 tmp412/mut.py ;;
 chrome) sed -i 's|    setTimeZone:|    emulate: async (ms: number) => { await send("Network.enable"); await send("Network.emulateNetworkConditions", { offline: false, latency: ms, downloadThroughput: -1, uploadThroughput: -1 }); },\n    setTimeZone:|' scripts/chrome.ts
