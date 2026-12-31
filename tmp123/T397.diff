@@ -1,0 +1,234 @@
+diff --git a/apps/bff/src/index.test.ts b/apps/bff/src/index.test.ts
+index db3d431..b242230 100644
+--- a/apps/bff/src/index.test.ts
++++ b/apps/bff/src/index.test.ts
+@@ -54,6 +54,19 @@ async function countedByRetentionAlarm() {
+   return { field, value };
+ }
+ 
++async function countedByReadyAlarm(): Promise<Record<string, unknown>> {
++  const alarms = await Bun.file(`${import.meta.dir}/../../../deploy/terraform/alarms.tf`).text();
++  const [, pattern] = /"bff_ready" \{[^}]*pattern\s+= "\{ (.+) \}"/.exec(alarms) ?? [];
++  const conditions = pattern?.split(' && ').map((condition) => /^\(\$\.(\w+) = (.+)\)$/.exec(condition)) ?? [];
++  return Object.fromEntries(
++    conditions.map((condition) => {
++      const [, field, value] = condition ?? [];
++      if (!field || !value) throw new Error('alarms.tf에서 bff_ready가 세는 줄의 조건을 읽지 못했다');
++      return [field, JSON.parse(value.replaceAll('\\"', '"'))];
++    }),
++  );
++}
++
+ async function tablesWaitedForByJobs(db: Kysely<DatabaseSchema>): Promise<Record<string, string>> {
+   const { rows } = await sql<{ job: string; relation: string }>`
+     select job, waiting.relation::regclass::text as relation
+@@ -316,6 +329,27 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
+     }
+   }, 60_000);
+ 
++  it('Terraform의 준비 경보는 200으로 답한 준비 점검만 센다 (T397)', async () => {
++    await testDatabase();
++    const counted = Object.entries(await countedByReadyAlarm());
++    expect(counted).not.toEqual([]);
++    const proxy = startFreezableProxy(pgAppTestUrl);
++    const bff = await startServer({ DATABASE_URL: proxy.url });
++    const countedLines = () => bff.logs('request').filter((line) => counted.every(([field, value]) => line[field] === value));
++    try {
++      expect(await bff.ready()).toEqual(READY);
++      await waitFor(() => bff.logs('request').length === 1);
++      expect(countedLines()).toHaveLength(1);
++      proxy.freezeExisting();
++      expect(await bff.ready()).toEqual(NOT_READY);
++      await waitFor(() => bff.logs('request').length === 2);
++      expect(countedLines()).toHaveLength(1);
++    } finally {
++      await bff.stop('SIGKILL');
++      proxy.stop();
++    }
++  }, 60_000);
++
+   it('종료할 때 요청 풀과 점검의 연결을 모두 서버에 알리고 닫는다', async () => {
+     await testDatabase();
+     const proxy = startFreezableProxy(pgAppTestUrl);
+diff --git a/deploy/terraform/alarms.tf b/deploy/terraform/alarms.tf
+index 8312d68..a211d2d 100644
+--- a/deploy/terraform/alarms.tf
++++ b/deploy/terraform/alarms.tf
+@@ -16,7 +16,10 @@ data "aws_iam_policy_document" "operations_alerts_publish" {
+     condition {
+       test     = "ArnEquals"
+       variable = "aws:SourceArn"
+-      values   = [aws_cloudwatch_metric_alarm.audit_retention_overdue.arn]
++      values = [
++        aws_cloudwatch_metric_alarm.audit_retention_overdue.arn,
++        aws_cloudwatch_metric_alarm.bff_not_ready.arn,
++      ]
+     }
+   }
+ }
+@@ -74,3 +77,39 @@ resource "aws_cloudwatch_metric_alarm" "audit_retention_overdue" {
+     only_start_evaluating_after_warm_up_period_ends = true
+   }
+ }
++
++resource "aws_cloudwatch_log_metric_filter" "bff_ready" {
++  name           = "bff-ready"
++  log_group_name = aws_cloudwatch_log_group.containers.name
++  pattern        = "{ ($.message = \"request\") && ($.path = \"/ready\") && ($.status = 200) }"
++
++  metric_transformation {
++    name          = "BffReady"
++    namespace     = local.name
++    value         = "1"
++    default_value = "0"
++  }
++}
++
++resource "aws_cloudwatch_metric_alarm" "bff_not_ready" {
++  alarm_name        = "${local.name}-bff-not-ready"
++  alarm_description = "BFF의 모든 Pod가 5분 동안 준비 점검에 한 번도 200으로 답하지 않았거나 그 로그가 모이지 않았다. docs/security/incident-response.md의 'BFF 준비 경보'를 따른다."
++
++  namespace           = local.name
++  metric_name         = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].name
++  statistic           = "Sum"
++  period              = 60
++  evaluation_periods  = 5
++  comparison_operator = "LessThanThreshold"
++  threshold           = 1
++  treat_missing_data  = "breaching"
++
++  evaluation_window {
++    wall_clock_window {
++      timezone = "UTC"
++    }
++  }
++
++  alarm_actions = [aws_sns_topic.operations_alerts.arn]
++  ok_actions    = [aws_sns_topic.operations_alerts.arn]
++}
+diff --git a/deploy/terraform/tests/alarms.tftest.hcl b/deploy/terraform/tests/alarms.tftest.hcl
+index c99be0d..e6af821 100644
+--- a/deploy/terraform/tests/alarms.tftest.hcl
++++ b/deploy/terraform/tests/alarms.tftest.hcl
+@@ -44,6 +44,17 @@ override_resource {
+   }
+ }
+ 
++override_resource {
++  target = aws_cloudwatch_log_metric_filter.bff_ready
++}
++
++override_resource {
++  target = aws_cloudwatch_metric_alarm.bff_not_ready
++  values = {
++    arn = "arn:aws:cloudwatch:ap-northeast-2:111122223333:alarm:tooday-production-bff-not-ready"
++  }
++}
++
+ override_resource {
+   target = aws_sns_topic.operations_alerts
+   values = {
+@@ -59,7 +70,7 @@ override_resource {
+   target = aws_sns_topic_subscription.operations_alerts_email
+ }
+ 
+-run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
++run "alarms_reach_the_operators" {
+   command = apply
+ 
+   plan_options {
+@@ -119,6 +130,56 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+     error_message = "경보의 조건이나 알릴 곳이 바뀌었다."
+   }
+ 
++  assert {
++    condition = {
++      log_group_name = aws_cloudwatch_log_metric_filter.bff_ready.log_group_name
++      pattern        = aws_cloudwatch_log_metric_filter.bff_ready.pattern
++      value          = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].value
++      default_value  = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].default_value
++      without_unit   = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].unit == null
++      } == {
++      log_group_name = "/tooday-production/containers"
++      pattern        = "{ ($.message = \"request\") && ($.path = \"/ready\") && ($.status = 200) }"
++      value          = "1"
++      default_value  = "0"
++      without_unit   = true
++    }
++    error_message = "지표가 로그 그룹의 /ready에 200으로 답한 줄을 세지 않는다."
++  }
++
++  assert {
++    condition = {
++      namespace           = aws_cloudwatch_metric_alarm.bff_not_ready.namespace
++      metric_name         = aws_cloudwatch_metric_alarm.bff_not_ready.metric_name
++      statistic           = aws_cloudwatch_metric_alarm.bff_not_ready.statistic
++      period              = aws_cloudwatch_metric_alarm.bff_not_ready.period
++      evaluation_periods  = aws_cloudwatch_metric_alarm.bff_not_ready.evaluation_periods
++      comparison_operator = aws_cloudwatch_metric_alarm.bff_not_ready.comparison_operator
++      threshold           = aws_cloudwatch_metric_alarm.bff_not_ready.threshold
++      treat_missing_data  = aws_cloudwatch_metric_alarm.bff_not_ready.treat_missing_data
++      evaluation_window   = aws_cloudwatch_metric_alarm.bff_not_ready.evaluation_window
++      actions_enabled     = aws_cloudwatch_metric_alarm.bff_not_ready.actions_enabled != false
++      alarm_actions       = aws_cloudwatch_metric_alarm.bff_not_ready.alarm_actions
++      ok_actions          = aws_cloudwatch_metric_alarm.bff_not_ready.ok_actions
++      warm_up             = aws_cloudwatch_metric_alarm.bff_not_ready.warm_up_configuration
++      } == {
++      namespace           = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].namespace
++      metric_name         = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].name
++      statistic           = "Sum"
++      period              = 60
++      evaluation_periods  = 5
++      comparison_operator = "LessThanThreshold"
++      threshold           = 1
++      treat_missing_data  = "breaching"
++      evaluation_window   = tolist([{ wall_clock_window = tolist([{ timezone = "UTC" }]) }])
++      actions_enabled     = true
++      alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
++      ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
++      warm_up             = tolist([])
++    }
++    error_message = "BFF 준비 경보의 조건이나 알릴 곳이 바뀌었다."
++  }
++
+   assert {
+     condition = {
+       topic      = aws_sns_topic_policy.operations_alerts.arn
+@@ -131,10 +192,13 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+         Principal = { Service = "cloudwatch.amazonaws.com" }
+         Action    = "sns:Publish"
+         Resource  = aws_sns_topic.operations_alerts.arn
+-        Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
++        Condition = { ArnEquals = { "aws:SourceArn" = [
++          aws_cloudwatch_metric_alarm.bff_not_ready.arn,
++          aws_cloudwatch_metric_alarm.audit_retention_overdue.arn,
++        ] } }
+       }]
+     }
+-    error_message = "알림 토픽에는 이 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
++    error_message = "알림 토픽에는 이 두 경보만 보낼 수 있어야 한다: ${aws_sns_topic_policy.operations_alerts.policy}"
+   }
+ 
+   assert {
+@@ -155,6 +219,8 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+         topic_policy  = aws_sns_topic_policy.operations_alerts
+         metric_filter = aws_cloudwatch_log_metric_filter.audit_retention_finished
+         alarm         = aws_cloudwatch_metric_alarm.audit_retention_overdue
++        ready_filter  = aws_cloudwatch_log_metric_filter.bff_ready
++        ready_alarm   = aws_cloudwatch_metric_alarm.bff_not_ready
+       }) :
+       name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
+       } == {
+@@ -171,6 +237,12 @@ run "alarm_fires_when_audit_retention_does_not_finish_for_three_days" {
+         "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
+         "threshold", "treat_missing_data", "warm_up_configuration",
+       ])
++      ready_filter = toset(["id", "log_group_name", "metric_transformation", "name", "pattern", "region"])
++      ready_alarm = toset([
++        "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "evaluate_low_sample_count_percentiles",
++        "evaluation_periods", "evaluation_window", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic",
++        "threshold", "treat_missing_data",
++      ])
+     }
+     error_message = "알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 알림이 막히지 않는 속성이면 이 목록에 적는다"
+   }

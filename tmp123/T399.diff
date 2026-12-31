@@ -13,7 +13,7 @@ index e4b2191..7624fc3 100644
  # REDIS_URL=redis://localhost:6379
  
 diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
-index 7e752c8..8e8f165 100644
+index 7e752c8..b27780b 100644
 --- a/apps/bff/src/auth-abuse.test.ts
 +++ b/apps/bff/src/auth-abuse.test.ts
 @@ -48,7 +48,7 @@ function setup({
@@ -43,8 +43,8 @@ index 7e752c8..8e8f165 100644
 +    expect(waits.filter((wait) => wait >= 30_000 && wait < 55_000)).toHaveLength(20);
 +    expect(new Set(waits).size).toBeGreaterThan(1);
 +    expect(lines.filter(({ message }) => message === 'rate_limited')).toEqual([]);
-+    expect(lines.filter(({ message }) => message === 'sse_capacity_reached').map(({ level, fields }) => ({ level, fields }))).toEqual([
-+      { level: 'warn', fields: { maxConnections: 1, suppressed: 0 } },
++    expect(lines.filter(({ message }) => message === 'sse_capacity_reached')).toEqual([
++      { level: 'warn', message: 'sse_capacity_reached', fields: { maxConnections: 1, suppressed: 0 } },
 +    ]);
 +
 +    await stream.body?.cancel();
@@ -159,7 +159,7 @@ index b5fc43d..c93866f 100644
      jwtSecret: 'test-only-not-a-secret-jwt',
      jwtSecretPrevious: null,
 diff --git a/apps/bff/src/platform/connection-limiter.test.ts b/apps/bff/src/platform/connection-limiter.test.ts
-index 407d755..aa462bf 100644
+index 407d755..044cec9 100644
 --- a/apps/bff/src/platform/connection-limiter.test.ts
 +++ b/apps/bff/src/platform/connection-limiter.test.ts
 @@ -2,10 +2,38 @@ import { describe, expect, it } from 'bun:test';
@@ -270,7 +270,7 @@ index 407d755..aa462bf 100644
  
    function openConnections(userIds: readonly string[]) {
 -    const limiter = new ConnectionLimiter(5);
-+    const limiter = limiterOf(5);
++    const limiter = limiterOf(5, userIds.length + 1);
      const closed: string[] = [];
      const open = (userId: string) => {
        const lease = limiter.tryAcquire(userId, seat());
