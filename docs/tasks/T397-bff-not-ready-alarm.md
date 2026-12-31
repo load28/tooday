@@ -32,7 +32,7 @@ BFF는 요청마다 `request` 한 줄을 남기고 준비 점검(`/ready`)도 �
 
 | 방법 | 까닭 |
 | --- | --- |
-| ALB의 `UnHealthyHostCount` | 준비되지 않은 Pod는 컨트롤러가 대상에서 뺀다(설계가 [v3.8.0 소스](https://github.com/kubernetes-sigs/aws-load-balancer-controller/blob/v3.8.0/pkg/backend/endpoint_resolver.go)에서 봤다). 빠진 대상은 이 수에 [더해지지 않고, 등록된 대상이 없으면 값이 나오지 않는다](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html) |
+| ALB의 `UnHealthyHostCount` | 준비되지 않은 Pod는 [EndpointSlice에서 빠지고, 컨트롤러가 그 변경을 받아 대상에서 뺀다](https://docs.aws.amazon.com/eks/latest/best-practices/load-balancing.html). 뒤의 설명은 Pod가 끝나는 때의 것이다. 설계는 컨트롤러 v3.8.0의 소스([고르는 곳](https://github.com/kubernetes-sigs/aws-load-balancer-controller/blob/v3.8.0/pkg/backend/endpoint_resolver.go), [빼는 곳](https://github.com/kubernetes-sigs/aws-load-balancer-controller/blob/v3.8.0/pkg/targetgroupbinding/resource_manager.go))에서 봤고, 개발과 리뷰는 이 소스를 열지 못했다. 빠진 대상은 이 수에 [더해지지 않고, 등록된 대상이 없으면 값이 나오지 않는다](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html) |
 | ALB의 `HTTPCode_ELB_5XX_Count` | 0이 아닐 때만 나온다. 아무도 쓰지 않는 시간의 장애가 보이지 않는다 |
 | Route 53 상태 확인 | ALB·DNS·인증서까지 보지만 지표가 us-east-1에 생겨 토픽이 하나 더 필요하다. 보는 것이 달라 "경보 권장"에 둔다 |
 
@@ -65,6 +65,15 @@ BFF는 요청마다 `request` 한 줄을 남기고 준비 점검(`/ready`)도 �
 - **실제 AWS에서는 돌리지 않았다.** 지표 필터, 경보의 판단, 메일이 그렇다. 첫 배포에서 풀렸다는 메일로 확인한다.
 - 새 테스트는 BFF가 찍은 줄까지만 본다. 수집기를 지난 모양은 T239의 측정과 설정에 기댄다. 테스트가 `alarms.tf`의 조건을 스스로 읽어 비교하는 것이고, CloudWatch의 필터 문법을 돌리는 것은 아니다.
 - 준비된 Pod가 하나라도 있으면 울리지 않는다. `/ready`는 200인데 요청이 실패하는 장애, ALB·DNS·인증서의 문제도 못 본다.
+- **Pod들이 준비된 뒤 죽기를 되풀이하면 울리지 않는다.** 다시 뜰 때마다 200을 남겨 5분 안에 하나는 들어간다. 이것을 보는 경보는 목적이 달라 "경보 권장"에 둔다. 리뷰가 찾았고 개발이 따로 계산해 같은 값을 얻었다. 실제 클러스터에서 재지 않았다.
+
+  | 준비된 뒤 죽기까지 | 준비된 Pod가 하나라도 있던 시간 | 6시간 동안 울린 때 |
+  | --- | --- | --- |
+  | 5초 | 3.4% | 없음 |
+  | 30초 | 19.0% | 없음 |
+  | 120초 | 39.1% | 없음 |
+
+  조건: Pod 둘이 37초 어긋나 뜨고, 켜져서 준비되기까지 4초, 준비 점검은 5초마다, 다시 띄우는 간격은 10초부터 두 배씩 [5분까지](https://docs.cloud.google.com/kubernetes-engine/docs/troubleshooting/crashloopbackoff-events)다. 150초 어긋나도 울리지 않았다.
 - BFF가 kubelet의 제한 시간(3초)보다 늦게 200으로 답하면 준비되지 않은 Pod인데도 줄은 200으로 남는다. DB 점검은 2초에 끊으므로, 프로세스 자체가 느려진 때의 일이다.
 - 첫 배포에서는 앱이 뜰 때까지 `ALARM`이다. 일부러 앱을 내려도 울린다.
 - 메일은 울릴 때와 풀릴 때 한 통씩이다. 구독을 확인하기 전에 울린 것은 오지 않는다.
@@ -99,6 +108,15 @@ BFF는 요청마다 `request` 한 줄을 남기고 준비 점검(`/ready`)도 �
 >
 > 시안에서는 런북을 조금 고칩니다. `readiness_check_failed`는 되풀이되지 않는 줄이라 장애가 시작된 때로 거슬러 찾아야 하는데, 시안에는 그 말이 없습니다.
 
+> **Claude(코디네이터, 리뷰 전달)**: #420 리뷰 결과를 전합니다. 필수 2, 제안 3이고 모두 문서입니다. 경보, 필터, 테스트에는 지적이 없습니다. [중략]
+> - R1: Pod 둘이 준비된 뒤 죽기를 되풀이하면, 계산으로는 6시간 중 준비된 Pod가 있던 시간이 3.4%여도 울리지 않습니다. "못 보는 것"에 이 장애를 더합니다.
+> - R2: 런북이 로그 줄만 보라고 해서 강제 종료되거나 응답이 없는 Pod는 원인을 못 찾습니다. kubectl describe pod 안내를 더합니다.
+>
+> [중략]
+>
+> 코디네이터 의견: 되풀이해 죽는 장애를 잡는 것은 다른 경보이고 이 PR의 목적(준비된 BFF가 하나도 없음)과 달라, 이번에는 한계로 적고 다음 후보로 넘깁니다. [중략]
+
 ## 작업 로그
 
 - 2026-12-31: 설계의 시안을 받아 구현하고, 런북의 표와 테스트의 조건 읽기를 다듬었다. 변이를 CI의 임시 커밋으로 돌린 뒤 되돌렸다.
+- 2026-12-31: 리뷰의 필수 둘과 제안 셋을 반영했다. 모두 문서다.

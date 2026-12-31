@@ -430,9 +430,9 @@ kubectl get pods -n tooday -l app.kubernetes.io/name=bff -o wide
 
 | 보이는 것 | 뜻 | 할 일 |
 | --- | --- | --- |
-| 모두 `Running`인데 `READY`가 `0/1` | 떠 있지만 준비 점검이 실패한다. 준비 점검은 DB만 본다 | Pod의 로그에서 `readiness_check_failed`의 `code`와 `field_message`를 본다. 되풀이되지 않는 줄이라 장애가 시작된 때로 거슬러 찾는다. RDS의 상태와 이벤트도 본다. 연결 한도의 문구면 위 "DB에 붙지 못할 때"를 따른다 |
-| `CrashLoopBackOff`, `Error` | 켜지다가 끝난다 | `kubectl logs -n tooday <Pod> --previous`에서 `process_fatal_error`의 `field_message`를 본다. 방금 배포한 뒤면 production overlay의 `newTag`를 앞 커밋으로 되돌린다 |
-| `Pending`, `ImagePullBackOff`, Pod가 없음 | 뜰 노드나 이미지가 없다 | `kubectl describe pod -n tooday <Pod>`의 이벤트를 본다. Pod가 없으면 `kubectl describe deployment -n tooday bff`를 본다 |
+| 모두 `Running`인데 `READY`가 `0/1` | 떠 있지만 준비 점검이 실패한다. 준비 점검은 DB만 본다 | Pod의 로그에서 `readiness_check_failed`의 `code`와 `field_message`를 본다. 되풀이되지 않는 줄이라 장애가 시작된 때로 거슬러 찾는다. RDS의 상태와 이벤트도 본다. 연결 한도의 문구면 위 "DB에 붙지 못할 때"를 따른다. **이 줄이 없으면** 프로세스가 답하지 않는 것일 수 있으므로 `kubectl describe pod -n tooday <Pod>`의 이벤트를 본다 |
+| `CrashLoopBackOff`, `Error` | 켜지다가 끝난다 | `kubectl logs -n tooday <Pod> --previous`에서 `process_fatal_error`의 `field_message`를 본다. **이 줄이 없으면** 메모리 한도를 넘었거나 강제로 끝난 것일 수 있다. `kubectl describe pod -n tooday <Pod>`의 `Last State`에서 이유(`OOMKilled` 등)와 종료 코드를 [본다](https://docs.cloud.google.com/kubernetes-engine/docs/troubleshooting/crashloopbackoff-events). 방금 배포한 뒤면 production overlay의 `newTag`를 앞 커밋으로 되돌린다 |
+| `Pending`, `ImagePullBackOff`, 그 밖의 상태, Pod가 없음 | 뜰 노드나 이미지, 설정이 없다 | `kubectl describe pod -n tooday <Pod>`의 이벤트를 본다. Pod가 없으면 `kubectl describe deployment -n tooday bff`를 본다 |
 | `READY`가 `1/1`인 Pod가 있다 | 이미 나았거나, 로그가 모이지 않는다 | 로그 그룹에 새 줄이 없으면 [배포 문서의 "수집이 멈췄을 때"](../operations/deployment.md#수집이-멈췄을-때)를 따른다. 새 줄이 있는데 풀리지 않으면 `deploy/terraform/alarms.tf`의 지표 필터를 본다 |
 | `kubectl`이 클러스터에 닿지 못한다 | 클러스터나 내 접속의 문제다 | EKS 클러스터와 노드의 상태를 AWS 콘솔에서 본다 |
 
