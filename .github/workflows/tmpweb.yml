@@ -8,11 +8,59 @@ defaults:
   run:
     shell: bash
 jobs:
-  setup0:
+  intl0:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup0
+      WHICH: intl0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: intl1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: intl2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  intl3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: intl3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: for i in 1 2 3; do node tmpweb/intl.mjs; done
+  main0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      WHICH: main0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -20,13 +68,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup1:
+  main1:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup1
+      WHICH: main1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -34,13 +81,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup2:
+  main2:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup2
+      WHICH: main2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -48,13 +94,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup3:
+  main3:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup3
+      WHICH: main3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -62,13 +107,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup4:
+  main4:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup4
+      WHICH: main4
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -76,13 +120,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup5:
+  main5:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup5
+      WHICH: main5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -90,13 +133,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup6:
+  main6:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup6
+      WHICH: main6
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -104,13 +146,12 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
-  setup7:
+  main7:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      WHICH: setup7
+      WHICH: main7
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -118,5 +159,4 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: python3 tmpweb/patch.py
-      - run: printf "import { formatDateLabel } from '@/shared/time';\n\nMath.random = () => 0.5;\nconst at = performance.now();\nformatDateLabel('ko', new Date(0));\nif (performance.now() - at > 60) console.log('G|setup ' + (performance.now() - at).toFixed(0));\n" > apps/web/vitest.setup.ts && cat apps/web/vitest.setup.ts
       - run: cd apps/web && for i in 1 2; do bun run test > /tmp/o.txt 2>&1 || true; cat /tmp/o.txt | sed -E "s/\x1b\[[0-9;]*m//g" | grep -aE "^ *[GMPS]\||FAIL|Tests " || true; done
