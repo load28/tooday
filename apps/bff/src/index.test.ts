@@ -340,12 +340,12 @@ describe('BFF 진입점 — 준비 점검 (T335)', () => {
     const countedLines = () => bff.logs('request').filter(isCounted);
     try {
       expect(await bff.ready()).toEqual(READY);
-      await waitFor(() => bff.logs('request').length === 1);
+      expect(await waitFor(() => bff.logs('request').length === 1)).toBe(true);
       expect(countedLines()).toHaveLength(1);
       proxy.freezeExisting();
       expect(await bff.ready()).toEqual(NOT_READY);
       expect(await bff.health()).toBe(200);
-      await waitFor(() => bff.logs('request').length === 3);
+      expect(await waitFor(() => bff.logs('request').length === 3)).toBe(true);
       expect(countedLines()).toHaveLength(1);
     } finally {
       await bff.stop('SIGKILL');
