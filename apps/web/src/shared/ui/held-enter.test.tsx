@@ -109,7 +109,6 @@ describe('누르고 있는 Enter (T389): 글자 칸', () => {
 
   it('조합을 확정한 Enter가 되풀이로 다시 오면 한 번은 제출하게 두고, 그 뒤는 막는다', () => {
     const { isBlocked, endComposition } = renderInput();
-    isBlocked({ key: 'Process', isComposing: true });
     endComposition();
     expect(onCompositionEnd).toHaveBeenCalledTimes(1);
     expect([HELD_ENTER, HELD_ENTER, HELD_ENTER].map(isBlocked)).toEqual([false, true, true]);
