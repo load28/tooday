@@ -433,6 +433,41 @@ describe.each([
       expect(await page.evaluate('performance.timeOrigin')).toBe(openedAt);
     }, 60_000);
 
+    test('프로젝트의 업무가 많으면 화면 밖의 줄은 그리지 않되, 이름을 갖고 높이는 글자 크기를 키워도 보이는 줄과 같다 (T384)', async () => {
+      const projectId = crypto.randomUUID();
+      expect(await callApi('task.createProject', { id: projectId, name: '긴 목록', color: 'blue' })).toBe(200);
+      const longerThanTheScreen = '긴 제목 '.repeat(30).trim();
+      const create = (_: unknown, index: number) =>
+        callApi('task.create', {
+          title: `업무 ${index} ${longerThanTheScreen}`,
+          projectId,
+          date: '2026-01-01',
+          startAt: '09:00',
+          durationMin: 30,
+        });
+      await Promise.all(Array.from({ length: 200 }, create));
+      await openAndRead(`/projects/${projectId}`, '업무');
+      const readRows = () =>
+        page.evaluate(`
+          [...document.querySelectorAll('main button')]
+            .filter(({ textContent }) => textContent.startsWith('업무 '))
+            .map((row) => ({
+              drawn: row.firstElementChild.checkVisibility({ contentVisibilityAuto: true }),
+              height: row.offsetHeight,
+              name: row.getAttribute('aria-label'),
+              text: [...row.querySelectorAll('span')].map(({ textContent }) => textContent).filter(Boolean).join(' '),
+            }))
+        `) as Promise<{ drawn: boolean; height: number; name: string; text: string }[]>;
+      const rows = await readRows();
+      expect(rows).toHaveLength(200);
+      expect([rows[0]?.drawn, rows.at(-1)?.drawn]).toEqual([true, false]);
+      expect(rows.map(({ name }) => name)).toEqual(rows.map(({ text }) => text));
+      const heightsOf = (read: typeof rows) => [...new Set(read.map(({ height }) => height))];
+      expect(heightsOf(rows)).toEqual([48]);
+      await page.evaluate("document.documentElement.style.fontSize = '24px'");
+      expect(heightsOf(await readRows())).toEqual([58]);
+    }, 60_000);
+
     test('다른 탭에서 로그아웃한 것을 알게 된 설정 화면에서 단추를 누르면 로그인 화면으로 간다', async () => {
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/settings', account.email);

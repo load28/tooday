@@ -119,7 +119,8 @@ function ProjectTaskList({ byStatus, project }: { byStatus: TasksByStatus; proje
             as="button"
             interactive
             padding="none"
-            sx={styles.row}
+            aria-label={`${task.title} ${task.startAt}`}
+            sx={[text.bodyStrong, styles.row]}
             onClick={() => navigate({ to: '/tasks/$taskId', params: { taskId: task.id } })}
           >
             <Row
