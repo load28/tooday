@@ -19,6 +19,8 @@ const syncMessageSchema = v.variant('type', [
 ]);
 
 export type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
+type WithoutEnvelope<Message> = Message extends SyncMessage ? Omit<Message, 'v' | 'origin'> : never;
+export type SyncEvent = WithoutEnvelope<SyncMessage>;
 
 /** 채널 메시지 검증 — 형식이 다르면 버린다(다른 용도의 PUBLISH나 손상된 메시지가 오동작을 일으키지 않게) */
 export function parseSyncMessage(raw: string): SyncMessage | null {
