@@ -19,8 +19,8 @@ async function run(Screen: any, steps: string[]) {
   transport.changes = async () => { pulls += 1; return { tasks: [{ ...saved, syncSeq: saved.version, deleted: false }], projects: [], cursor: saved.version, hasMore: false }; };
   const cache = createTaskServerCache('u1', transport, { realtime: false });
   render(<I18nProvider value={{ locale: 'ko', dictionary: t }}><TaskServerCacheProvider cache={cache}><TaskDetailSheetStoreProvider><Suspense fallback={null}><Screen taskId={task.id} /></Suspense></TaskDetailSheetStoreProvider></TaskServerCacheProvider></I18nProvider>);
-  await screen.findByRole('button', { name: new RegExp(`^${t.taskDetail.time}`) });
-  const field = () => screen.getByRole<HTMLInputElement>('textbox', { name: t.taskDetail.title });
+  while (!document.querySelector('input[aria-label]')) await act(tick);
+  const field = () => document.querySelector<HTMLInputElement>('input[aria-label]')!;
   for (const s of steps) {
     const on = document.activeElement === field();
     await act(async () => {
@@ -42,10 +42,10 @@ async function run(Screen: any, steps: string[]) {
 const [A, B] = (process.env.PAIR ?? 'main,mine').split(',');
 it('fuzz', async () => {
   const a = (await import(`./${A}.tsx`)).TaskDetailScreen, b = (await import(`./${B}.tsx`)).TaskDetailScreen;
-  let seed = 7; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+  let seed = Number(process.env.SEED ?? 7) * 7919; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
   const all = ['focus', 'blur', 'focus', 'blur', 'esc', 'ok', 'fail', 'A', 'B', '회의', 'A', '회의', '남:T', '남:A', '남:회의'];
   let n = 0, sentDiff = 0, seenDiff = 0, pullDiff = 0; const shown: { len: number; line: string }[] = [], shownSeen: { len: number; line: string }[] = [];
-  const N = Number(process.env.N ?? 1500);
+  const N = Number(process.env.N ?? 600);
   for (let i = 0; i < N; i += 1) {
     const steps = ['focus', ...Array.from({ length: 3 + rnd(9) }, () => all[rnd(all.length)]!), 'blur'];
     const x = await run(a, steps), y = await run(b, steps); n += 1;
@@ -53,6 +53,6 @@ it('fuzz', async () => {
     else if (x.log.join() !== y.log.join()) { seenDiff += 1; shownSeen.push({ len: steps.length, line: `${steps.join(' ')} | ${A} ${x.log.join(',')} | ${B} ${y.log.join(',')}` }); }
     if (x.pulls !== y.pulls) pullDiff += 1;
   }
-  console.log(`M|${A} 대 ${B}: ${n}개 중 보낸 것이 다름 ${sentDiff}, 보이는 것만 다름 ${seenDiff}, 당긴 횟수 다름 ${pullDiff}`);
+  console.log(`M|씨앗 ${process.env.SEED} ${A} 대 ${B}: ${n}개 중 보낸 것이 다름 ${sentDiff}, 보이는 것만 다름 ${seenDiff}, 당긴 횟수 다름 ${pullDiff}`);
   for (const l of [shown, shownSeen]) for (const { line } of l.sort((p, q) => p.len - q.len).slice(0, 14)) console.log(`M|  ${line}`);
 }, 900_000);

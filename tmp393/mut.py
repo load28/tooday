@@ -18,6 +18,7 @@ M=[
 ('출발점이 화면이 뜬 때의 제목',None,None),
 ('빈칸을 안 떼고 견줌',"title === startedFrom","text === startedFrom"),
 ('Enter가 칸을 안 나감',"              if (event.key === 'Enter') event.currentTarget.blur();\n",""),
+('이어 쓴 글을 실패가 지움',"current && { ...current, startedFrom }","(current?.text === text ? { ...current, startedFrom } : null)"),
 ('조합 중 Enter는 안 나감',"if (event.key === 'Enter')","if (event.key === 'Enter' && !event.nativeEvent.isComposing)"),
 ('다시 들어가면 출발점을 지금 제목으로(시안의 onFocus)',"            onBlur={commitTitle}","            onFocus={() => setTitleDraft((current) => current && { ...current, startedFrom: task.title })}\n            onBlur={commitTitle}"),
 ]

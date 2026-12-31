@@ -219,13 +219,16 @@ describe('상세의 제목을 저장하는 동안 다시 고친다 (T393)', () =
     expect(saved().title).toBe(task.title);
   });
 
-  it('이어 쓴 글은 저장이 끝나도 남는다', async () => {
+  it.each([
+    { how: '끝나도', error: undefined, title: OURS },
+    { how: '실패해도', error: new Error('실패'), title: task.title },
+  ])('이어 쓴 글은 저장이 $how 남는다', async ({ error, title }) => {
     const { saved, answer } = await openDetail({ slow: true });
     edit(OURS);
     await leave();
     edit(`${OURS}!`);
-    await answer();
-    expect(saved().title).toBe(OURS);
+    await answer(error);
+    expect(saved().title).toBe(title);
     expect(field().value).toBe(`${OURS}!`);
   });
 
@@ -252,7 +255,7 @@ describe('상세의 제목을 저장하지 못하면 (T393)', () => {
     edit(OURS);
     await leave();
     for (const step of reenter) await (step === 'fail' ? answer(new Error('실패')) : edit());
-    expect(screen.queryByText(t.common.error.unexpected)).not.toBeNull();
+    await screen.findByText(t.common.error.unexpected);
     expect(field().value).toBe(OURS);
     await leave();
     await answer();
