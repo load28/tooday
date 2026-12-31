@@ -1,0 +1,23 @@
+diff --git a/apps/web/src/features/projects/project-detail-screen.styles.ts b/apps/web/src/features/projects/project-detail-screen.styles.ts
+index 36901f3..ade3e8c 100644
+--- a/apps/web/src/features/projects/project-detail-screen.styles.ts
++++ b/apps/web/src/features/projects/project-detail-screen.styles.ts
+@@ -30,5 +30,5 @@ export const styles = stylex.create({
+   },
+   list: { paddingInline: space.pageX, paddingBottom: space['4xl'] },
+   empty: { paddingBlock: space.emptyStateY, paddingInline: space['2xl'] },
+-  row: { width: '100%' },
++  row: { width: '100%', contentVisibility: 'auto', containIntrinsicBlockSize: `auto ${sizeVars.tapLg}` },
+ });
+diff --git a/apps/web/src/features/projects/project-detail-screen.tsx b/apps/web/src/features/projects/project-detail-screen.tsx
+index d5efa53..c78cf30 100644
+--- a/apps/web/src/features/projects/project-detail-screen.tsx
++++ b/apps/web/src/features/projects/project-detail-screen.tsx
+@@ -119,6 +119,7 @@ function ProjectTaskList({ byStatus, project }: { byStatus: TasksByStatus; proje
+             as="button"
+             interactive
+             padding="none"
++            aria-label={`${task.title} ${task.startAt}`}
+             sx={styles.row}
+             onClick={() => navigate({ to: '/tasks/$taskId', params: { taskId: task.id } })}
+           >

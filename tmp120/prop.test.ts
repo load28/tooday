@@ -72,6 +72,8 @@ test('성질', async () => {
   await page.evaluate(`getSelection().removeAllRanges(); ${scroller}.scrollTo(0, 0)`); await settle();
   await page.evaluate(`${list}[40].focus()`); await settle();
   console.log(`PROP ${V} 화면 밖 단추에 포커스`, await page.evaluate(`document.activeElement.innerText.split('\\n')[0] + ' top=' + Math.round(document.activeElement.getBoundingClientRect().top)`));
+  for (const top of [0, 30000]) { await page.evaluate(`document.activeElement.blur(); ${scroller}.scrollTo(0, ${top})`); await settle(); await Bun.sleep(300); const { data } = await page.send('Page.captureScreenshot', { format: 'png' }); console.log(`PROP ${V} 그림 ${top}`, Bun.hash(data).toString(16), data.length); }
+  await page.evaluate(`${scroller}.scrollTo(0, 0)`); await page.evaluate(`${list}[2].focus({ focusVisible: true })`); await settle(); await Bun.sleep(300); { const { data } = await page.send('Page.captureScreenshot', { format: 'png' }); console.log(`PROP ${V} 포커스 고리 그림`, Bun.hash(data).toString(16)); }
   const { nodes } = await page.send('Accessibility.getFullAXTree');
   console.log(`PROP ${V} 접근성 트리의 단추`, nodes.filter((n: any) => n.role?.value === 'button' && n.name?.value?.includes('업무 제목')).length);
   const buttons = nodes.filter((n: any) => n.role?.value === 'button');
