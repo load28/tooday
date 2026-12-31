@@ -12,6 +12,13 @@ import { InsightsView, type InsightsViewProps } from '@/features/insights/insigh
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 import { ProgressBar } from '@/shared/ui';
 
+function stubScroll({ reduceMotion }: { reduceMotion: boolean }) {
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && reduceMotion }));
+  return scrollIntoView;
+}
+
 function renderView(overrides: Partial<InsightsViewProps> = {}) {
   const props: InsightsViewProps = {
     status: 'success',
@@ -35,7 +42,10 @@ function renderView(overrides: Partial<InsightsViewProps> = {}) {
 }
 
 describe('InsightsView', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   it('진단 카드에 kind별 제목·권장 행동을 정수 퍼센트로 보여준다', () => {
     renderView();
@@ -109,8 +119,7 @@ describe('InsightsView', () => {
   });
 
   it('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, stalledProject 카드는 프로젝트를 연다', () => {
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    const scrollIntoView = stubScroll({ reduceMotion: false });
     const props = renderView();
 
     fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
@@ -122,6 +131,17 @@ describe('InsightsView', () => {
     expect(props.onOpenProject).toHaveBeenCalledWith('p-study');
     // 나머지 진단은 이동하지 않는 카드다
     expect(screen.queryByRole('button', { name: /저녁 일정 완료율/ })).toBeNull();
+  });
+
+  it.each([
+    { reduceMotion: false, behavior: 'smooth' },
+    { reduceMotion: true, behavior: 'auto' },
+  ])('밀린 일로 갈 때 모션 줄이기 설정을 따르고(줄이기: $reduceMotion), 포커스도 옮긴다', ({ reduceMotion, behavior }) => {
+    const scrollIntoView = stubScroll({ reduceMotion });
+    renderView();
+    fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
+    expect(scrollIntoView.mock.calls).toEqual([[{ behavior, block: 'start' }]]);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '밀린 일' }));
   });
 
   it('밀린 일이 21개 이상이면 20개만 보여주고 외 N개를 알린다', () => {
@@ -221,15 +241,18 @@ describe('InsightsView', () => {
     expect(screen.getByText('밀린 일이 없어요')).toBeTruthy();
   });
 
-  it('밀린 일 프로젝트 점은 null이면 회색, 찾으면 그 색, 창에 없으면 그리지 않는다', () => {
+  it('밀린 일 프로젝트 점은 null이면 회색, 찾으면 그 색, 창에 없으면 그리지 않는다. 찾은 프로젝트에 이름이 없으면 이름 없는 점이다', () => {
     const named = sufficientFixture.overdue.tasks.find((task) => task.projectId === 'p-work');
     const unassigned = sufficientFixture.overdue.tasks.find((task) => task.projectId === null);
     if (!named || !unassigned) throw new Error('픽스처에 프로젝트 있는/없는 밀린 일이 없다');
     const orphan = { ...named, id: 'overdue-orphan', title: '창 밖의 프로젝트 일정', projectId: 'p-missing' };
+    const nameless = { ...named, id: 'overdue-nameless', title: '이름을 모르는 프로젝트 일정', projectId: 'p-nameless' };
+    const counts = { plannedCount: 1, doneCount: 0, completionRate: 0 };
     renderView({
       data: {
         ...sufficientFixture,
-        overdue: { count: 3, tasks: [named, unassigned, orphan] },
+        byProject: [...sufficientFixture.byProject, { projectId: 'p-nameless', name: null, color: null, ...counts }],
+        overdue: { count: 4, tasks: [named, unassigned, orphan, nameless] },
       },
     });
 
@@ -237,12 +260,18 @@ describe('InsightsView', () => {
     const foundRow = within(section).getByText(named.title).closest('li');
     const noneRow = within(section).getByText(unassigned.title).closest('li');
     const missingRow = within(section).getByText(orphan.title).closest('li');
-    if (!foundRow || !noneRow || !missingRow) throw new Error('밀린 일 행을 찾지 못했다');
+    const namelessRow = within(section).getByText(nameless.title).closest('li');
+    if (!foundRow || !noneRow || !missingRow || !namelessRow) throw new Error('밀린 일 행을 찾지 못했다');
 
-    expect(within(foundRow).getByLabelText('업무')).toBeTruthy();
-    expect(within(noneRow).getByLabelText('프로젝트 없음')).toBeTruthy();
+    const foundDot = within(foundRow).getByLabelText('업무');
+    const noneDot = within(noneRow).getByLabelText('프로젝트 없음');
+    const namelessDot = namelessRow.querySelector('span[aria-hidden]');
+    expect(foundDot.className).not.toBe(noneDot.className);
+    expect(namelessDot?.className).toBe(noneDot.className);
+    expect(within(namelessRow).queryByLabelText('프로젝트 없음')).toBeNull();
     expect(within(missingRow).queryByLabelText('프로젝트 없음')).toBeNull();
     expect(within(missingRow).queryByLabelText('업무')).toBeNull();
+    expect(missingRow.querySelector('span[aria-hidden]')).toBeNull();
     // 점을 그리지 않으면 프로젝트 이름도 없다
     expect(within(missingRow).queryByText('업무')).toBeNull();
   });

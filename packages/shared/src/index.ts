@@ -34,8 +34,23 @@ export {
 export type { AppErrorCode } from './errors';
 export { APP_ERROR_CODES, isAppErrorCode } from './errors';
 export { isEntityId } from './fields';
-export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
-export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
+export type {
+  Insight,
+  InsightKind,
+  InsightPeriod,
+  TaskInsightsRequest,
+  TaskInsightsResponse,
+  TimeBucket,
+  Weekday,
+} from './insights';
+export {
+  INSIGHT_PERIODS,
+  insightSchema,
+  TIME_BUCKETS,
+  taskInsightsRequestSchema,
+  taskInsightsResponseSchema,
+  WEEKDAYS,
+} from './insights';
 export type { LogFields, LogLevel } from './log-record';
 export { buildLogRecord, errorMessage } from './log-record';
 export type { CreateProjectRequest, Project, ProjectColor, ProjectListResponse, ProjectSummary } from './project';
