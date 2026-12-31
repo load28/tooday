@@ -138,14 +138,16 @@ async function connectPage(url: string) {
 
   return {
     evaluate,
-    async holdEnter(label: string, { repeats, whenPressed }: { repeats: number; whenPressed: () => Promise<unknown> }) {
-      await waitFor(() =>
+    focusButton: (label: string) =>
+      waitFor(() =>
         evaluate(`{
           const button = ${findButton(label)};
           if (!button || !${TAKES_INPUT}(button)) throw new Error(${JSON.stringify(label)} + ' 단추에 포커스를 줄 수 없다');
           button.focus();
         }`),
-      );
+      ),
+    focusInput: (name: string) => evaluate(`document.querySelector('input[name="${name}"]').focus()`),
+    async holdEnter({ repeats, whenPressed }: { repeats: number; whenPressed: () => Promise<unknown> }) {
       await enterDown(false);
       await whenPressed();
       for (let count = 0; count < repeats; count += 1) await enterDown(true);

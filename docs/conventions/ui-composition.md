@@ -29,6 +29,10 @@
 Enter를 누르고 있으면 브라우저는 키가 되풀이될 때마다 단추를 누른다. 시트를 연 Enter가 시트 안에서 포커스를 받은 단추까지 누르지 않게,
 `BaseButton`과 `PressButton`은 되풀이된 Enter를 누름으로 보지 않는다(`shared/ui/held-enter.ts`, T383). raw `<button>`에는 이 규칙이 없다.
 
+글자 칸에서 Enter를 누르고 있으면 브라우저는 키가 되풀이될 때마다 폼을 제출한다. 보내는 동안은 잠긴 단추가 막지만, 서버가 거절해 단추가
+풀리면 또 보낸다. 그래서 `Input`도 되풀이된 Enter로는 폼을 제출하지 않는다(T389). 한 줄 글자를 받는 칸은 raw `<input>`이 아니라 `Input`이나
+그것을 쓰는 `TextField`, `NumberInput`으로 만든다. Enter로 줄을 바꾸는 칸에는 이 규칙을 쓰지 않는다.
+
 폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
 넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).
 
