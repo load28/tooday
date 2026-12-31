@@ -26,7 +26,7 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
   const config = loadConfig({ NODE_ENV: 'test' });
   const stores = memoryStores(config);
   const sync = new InMemorySyncBroker({ logger: silentLogger });
-  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
+  const sseConnections = new ConnectionLimiter(config);
   const app = testApp({ config, ...stores, sync, sseConnections });
   const server = Bun.serve({
     port: 0,

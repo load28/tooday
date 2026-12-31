@@ -1,3 +1,5 @@
+import type { LimitsConfig } from '#bff/platform/config/limits';
+
 /**
  * 키(사용자)별 동시 연결 레지스트리 — 인스턴스 로컬 카운트.
  * tryAcquire가 성공하면 lease를 돌려준다. release는 여러 번 불려도 한 번만 반영된다
@@ -36,14 +38,19 @@ function closeEach(open: readonly LeaseState[]): number {
 
 export class ConnectionLimiter implements SseConnectionRegistry {
   private readonly leases = new Map<string, Map<string, LeaseState>>();
+  private openCount = 0;
   private allClosed = false;
 
-  constructor(private readonly maxPerKey: number) {}
+  constructor(private readonly limits: Pick<LimitsConfig, 'sseMaxConnectionsPerUser' | 'sseMaxConnections'>) {}
+
+  get isFull(): boolean {
+    return this.openCount >= this.limits.sseMaxConnections;
+  }
 
   tryAcquire(key: string, { connectionId, leaseId }: { connectionId: string; leaseId: string }): ConnectionLease | null {
     const previous = this.leases.get(key)?.get(connectionId);
     if (previous) closeEach([previous]);
-    if (this.count(key) >= this.maxPerKey) return null;
+    if (this.isFull || this.count(key) >= this.limits.sseMaxConnectionsPerUser) return null;
 
     const held = this.leases.get(key) ?? new Map<string, LeaseState>();
     this.leases.set(key, held);
@@ -53,11 +60,13 @@ export class ConnectionLimiter implements SseConnectionRegistry {
     const release = () => {
       if (released) return;
       released = true;
+      this.openCount -= 1;
       held.delete(connectionId);
       if (held.size === 0) this.leases.delete(key);
     };
     state.release = release;
     held.set(connectionId, state);
+    this.openCount += 1;
 
     return {
       release,

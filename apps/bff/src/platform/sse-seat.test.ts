@@ -34,7 +34,7 @@ async function cluster() {
   }
 
   function pod() {
-    const connections = new ConnectionLimiter(MAX + 1);
+    const connections = new ConnectionLimiter({ sseMaxConnectionsPerUser: MAX + 1, sseMaxConnections: 100 });
     const takeovers = new InMemorySyncBroker({ logger: silentLogger });
     takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
     return {

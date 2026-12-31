@@ -8,7 +8,7 @@ export interface SseSeat extends Omit<ConnectionLease, 'close'> {
   renew: () => void;
 }
 
-export type SseSeatResult = { seat: SseSeat } | { fullScope: 'instance' | 'global' };
+export type SseSeatResult = { seat: SseSeat } | { fullScope: 'instance' | 'global' } | { podIsFull: true };
 
 export interface TakeSseSeatInput {
   userId: string;
@@ -32,7 +32,7 @@ export async function takeSseSeat({
   const slot: SseSlot = { userId, connectionId, leaseId: crypto.randomUUID() };
   // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
   const lease = connections.tryAcquire(userId, slot);
-  if (!lease) return { fullScope: 'instance' };
+  if (!lease) return connections.isFull ? { podIsFull: true } : { fullScope: 'instance' };
   if (!slots) return { seat: { ...lease, renew: () => {} } };
 
   const claim = async (): Promise<boolean> => {
