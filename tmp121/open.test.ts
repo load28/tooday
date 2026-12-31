@@ -26,6 +26,12 @@ for (const ms of [0, 100, 400]) test(`지연 ${ms}`, async () => {
   await w.page.open(`${web}/projects/${projectId}`); await waitFor(async () => { if (!(await w.page.read()).text.includes('업무 1번')) throw new Error('x'); }); await Bun.sleep(1500);
   for (const i of [4, 5]) { console.log(`M|${V} 지연 ${ms}ms 프로젝트에서 업무 ${i}번: ${await tap(`업무 ${i}번`)}`); await back(`/projects/${projectId}`); }
 }, 90_000);
+test('신호를 놓침', async () => {
+  await latency(0); const { id } = await world();
+  await w.page.open(`${web}/today`); await waitFor(async () => { if (!(await w.page.read()).text.includes('업무 1번')) throw new Error('x'); }); await Bun.sleep(1500);
+  await sql`with c as (update sync_counters set seq = seq + 1 where user_id = ${id} returning seq) update tasks set duration_min = 90, version = version + 1, sync_seq = (select seq from c) where user_id = ${id} and title = '업무 1번'`;
+  console.log(`M|${V} 신호를 놓친 뒤 업무 1번: ${await tap('업무 1번')}`); for (const wait of [0, 100, 300, 1000]) { await Bun.sleep(wait); console.log(`M|${V}  +${wait} ${(await w.page.read()).text.match(/\d+시간[^\n]*|30분/)?.[0]}`); }
+}, 90_000);
 test('BFF가 멈춤', async () => {
   await latency(0); await world();
   await w.page.open(`${web}/today`); await waitFor(async () => { if (!(await w.page.read()).text.includes('업무 1번')) throw new Error('x'); }); await Bun.sleep(1500);

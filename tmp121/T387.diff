@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
-index d30c834..ea6886d 100644
+index d30c834..c599121 100644
 --- a/apps/web/src/entities/task/held-scopes.test.ts
 +++ b/apps/web/src/entities/task/held-scopes.test.ts
 @@ -19,7 +19,7 @@ const inWeek: Task = {
@@ -11,24 +11,34 @@ index d30c834..ea6886d 100644
    const session = new AbortController();
    const answers: Answer[] = [];
    const fetch = vi.fn((_scope: TaskScope) => {
-@@ -29,7 +29,7 @@ function setup(initial?: TaskScope[]) {
+@@ -29,7 +29,8 @@ function setup(initial?: TaskScope[]) {
    });
    const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
    const onExpire = vi.fn();
 -  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
-+  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, isAnswered, fetch, install, onExpire }, initial);
++  const onAnswered = vi.fn();
++  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, isAnswered, onAnswered, fetch, install, onExpire }, initial);
    const scopes = { ...created, hold: (scope: TaskScope, asker: object = {}) => created.hold(scope, asker) };
    const answer = async (settle: (pending: Answer) => void) => {
      const pending = answers.shift();
-@@ -71,6 +71,34 @@ describe('createHeldScopes', () => {
+@@ -42,6 +43,7 @@ function setup(initial?: TaskScope[]) {
+     fetch,
+     install,
+     onExpire,
++    onAnswered,
+     session,
+     succeed: () => answer((pending) => pending.resolve(snapshot)),
+     fail: () => answer((pending) => pending.reject(new Error('끊김'))),
+@@ -71,6 +73,37 @@ describe('createHeldScopes', () => {
      expect(scopes.hold(week).ready).toBe(true);
    });
  
-+  it('이미 답을 가진 범위는 묻지 않고 바로 준비돼 있고 받아 둔 범위로 친다. 답을 나중에 갖게 된 범위도 다시 잡을 때 묻지 않는다 (T387)', async () => {
++  it('이미 답을 가진 범위는 묻지 않고 바로 준비돼 있고 받아 둔 범위로 치며, 그때 한 번 알린다. 답을 나중에 갖게 된 범위도 다시 잡을 때 같다 (T387)', async () => {
 +    let known: TaskScope[] = [detail];
-+    const { scopes, fetch, onExpire, fail } = setup(undefined, (scope) => known.includes(scope));
++    const { scopes, fetch, onExpire, onAnswered, fail } = setup(undefined, (scope) => known.includes(scope));
 +    expect(scopes.hold(detail).ready).toBe(true);
 +    expect(scopes.loaded()).toEqual([detail]);
++    expect(onAnswered).toHaveBeenCalledTimes(1);
 +
 +    const failed = scopes.hold(week);
 +    const seen = expect(failed.ready).rejects.toThrow('끊김');
@@ -41,6 +51,8 @@ index d30c834..ea6886d 100644
 +
 +    known = [];
 +    expect(scopes.hold(detail).ready).toBe(true);
++    expect(scopes.hold(week).ready).toBe(true);
++    expect(onAnswered).toHaveBeenCalledTimes(2);
 +    expect(onExpire).not.toHaveBeenCalled();
 +  });
 +
@@ -56,40 +68,44 @@ index d30c834..ea6886d 100644
      const { scopes, install, succeed } = setup();
      const installing = Promise.withResolvers<void>();
 diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
-index 6ac7777..57c8ed6 100644
+index 6ac7777..dbccf6f 100644
 --- a/apps/web/src/entities/task/held-scopes.ts
 +++ b/apps/web/src/entities/task/held-scopes.ts
-@@ -14,6 +14,7 @@ interface HeldScope {
+@@ -14,6 +14,8 @@ interface HeldScope {
  interface HeldScopesSource<Answer> {
    gcTime: number;
    signal: AbortSignal;
 +  isAnswered(scope: TaskScope): boolean;
++  onAnswered(): void;
    fetch(scope: TaskScope): Promise<Answer>;
    install(answer: Answer): Promise<void>;
    onExpire(): void;
-@@ -25,7 +26,7 @@ export interface ScopeHold {
+@@ -25,7 +27,7 @@ export interface ScopeHold {
  }
  
  export function createHeldScopes<Answer>(
 -  { gcTime, signal, fetch, install, onExpire }: HeldScopesSource<Answer>,
-+  { gcTime, signal, isAnswered, fetch, install, onExpire }: HeldScopesSource<Answer>,
++  { gcTime, signal, isAnswered, onAnswered, fetch, install, onExpire }: HeldScopesSource<Answer>,
    initial: readonly TaskScope[] = [],
  ) {
    const held = new Map<string, HeldScope>();
-@@ -90,6 +91,7 @@ export function createHeldScopes<Answer>(
+@@ -90,6 +92,10 @@ export function createHeldScopes<Answer>(
        const entry = entryFor(scope);
        entry.refs++;
        clearTimeout(entry.expiry);
-+      entry.loaded ||= isAnswered(scope);
++      if (!entry.loaded && isAnswered(scope)) {
++        entry.loaded = true;
++        onAnswered();
++      }
        return {
          ready: entry.loaded ? true : readyFor(entry, asker),
          release() {
 diff --git a/apps/web/src/entities/task/known-task.test.ts b/apps/web/src/entities/task/known-task.test.ts
 new file mode 100644
-index 0000000..47ba2b9
+index 0000000..0289597
 --- /dev/null
 +++ b/apps/web/src/entities/task/known-task.test.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,139 @@
 +import type { Task } from '@tooday/shared';
 +import { describe, expect, it, vi } from 'vitest';
 +import { SyncCursorExpiredError } from '@/entities/task/ports';
@@ -121,6 +137,35 @@ index 0000000..47ba2b9
 +    await data.preload(detail);
 +    expect(data.taskView(detail).toArray).toMatchObject([task]);
 +    expect(remote.transport.snapshot).not.toHaveBeenCalled();
++  });
++
++  it('열 때 델타를 한 번 당겨, 신호를 놓친 사이의 변경을 바로 맞춘다. 다시 열 때는 당기지 않는다', async () => {
++    const { remote, data, asked } = await opened({ realtime: true });
++    await vi.waitFor(() => expect(remote.transport.changes).toHaveBeenCalledTimes(1));
++    remote.change({ durationMin: 90 });
++    await data.preload(detail);
++    expect(data.taskView(detail).toArray).toMatchObject([{ durationMin: 30 }]);
++    await vi.waitFor(() => expect(data.taskView(detail).toArray).toMatchObject([{ durationMin: 90 }]));
++    await data.taskView(detail).cleanup();
++    await data.preload(detail);
++    expect(remote.transport.changes).toHaveBeenCalledTimes(2);
++    expect(asked()).toEqual([]);
++  });
++
++  it('열 때 당긴 델타가 실패하면 받아 둔 업무를 그대로 보이고, 동기화 실패를 알린 뒤 다시 당긴다', async () => {
++    vi.useFakeTimers();
++    vi.spyOn(Math, 'random').mockReturnValue(1);
++    const { remote, data } = await opened({ realtime: true });
++    await vi.advanceTimersByTimeAsync(0);
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new Error('503'));
++    remote.change({}, true);
++    await data.preload(detail);
++    await vi.advanceTimersByTimeAsync(0);
++    expect(data.taskView(detail).toArray).toMatchObject([task]);
++    expect(data.syncError.get()).toBeInstanceOf(Error);
++    await vi.advanceTimersByTimeAsync(3_000);
++    expect(data.taskView(detail).toArray).toEqual([]);
++    expect(data.syncError.get()).toBeNull();
 +  });
 +
 +  it('연 뒤의 변경과 삭제는 다른 범위처럼 델타로 받는다', async () => {
@@ -242,23 +287,51 @@ index c31cbd4..4d2a1de 100644
      await data.commands.deleteTask({ taskId: task.id });
      late.resolve({ tasks: [task], projects: [project], cursor: 1 });
 diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
-index 17ed5e3..77030f9 100644
+index 17ed5e3..a72d23b 100644
 --- a/apps/web/src/entities/task/task-sync.ts
 +++ b/apps/web/src/entities/task/task-sync.ts
-@@ -55,7 +55,10 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
+@@ -55,7 +55,18 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
      readPage: readChangePage,
      onPulled: aggregates.refreshIfOutdated,
    });
 -  const scopes = createHeldScopes({ gcTime, signal, fetch: fetchScope, install: installScope, onExpire: prune }, initial?.scopes);
 +  const scopes = createHeldScopes(
-+    { gcTime, signal, isAnswered: (scope) => rows.hasLoaded(scope), fetch: fetchScope, install: installScope, onExpire: prune },
++    {
++      gcTime,
++      signal,
++      isAnswered: (scope) => rows.hasLoaded(scope),
++      onAnswered: catchUp,
++      fetch: fetchScope,
++      install: installScope,
++      onExpire: prune,
++    },
 +    initial?.scopes,
 +  );
    const rows = createSourceRows({
      loadedScopes: scopes.loaded,
      acceptsNew: (task) => isActing(task.id) || scopes.covers(task),
+@@ -76,6 +87,10 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
+     if (realtime) feed.connect();
+   }
+ 
++  function catchUp() {
++    if (realtime) feed.pullOrRetry();
++  }
++
+   function releaseSource() {
+     sourceCount--;
+     if (sourceCount === 0) feed.disconnect();
+@@ -156,7 +171,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
+     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
+     const rewinds = cursor.installed(snapshot.cursor);
+     connect();
+-    if (rewinds && realtime) feed.pullOrRetry();
++    if (rewinds) catchUp();
+     projectsArrived();
+   }
+ 
 diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
-index b17051f..c244ae2 100644
+index b17051f..c2de314 100644
 --- a/docs/conventions/web-cache-policy.md
 +++ b/docs/conventions/web-cache-policy.md
 @@ -194,6 +194,11 @@ TanStack DB와 그것을 쓰는 캐시는 로그인한 화면만 쓴다. 그래
@@ -266,8 +339,8 @@ index b17051f..c244ae2 100644
  회복되면 TanStack Query가 데이터 없는 Query를 다시 읽어 요청이 나가지만, 화면은 오류 그대로이고 다시 열 때 집계를 새로 읽는다.
  
 +**받아 둔 범위에 든 업무 하나는 다시 묻지 않고 바로 연다**(`held-scopes.ts`의 `isAnswered`, T387). 목록에서 누른 업무의 상세는 서버의 답을
-+기다리지 않고, 서버가 멈춰 있어도 열린다. 새것은 목록이 그렇듯 델타가 싣고 온다. 그 뒤로는 물어서 받은 범위와 똑같이 다룬다. 업무를 준 범위가
-+버려져도 남고, 커서가 만료되면 다시 묻는다. 날짜 범위와 프로젝트는 든 업무를 모두 갖고 있는지 알 수 없으므로 늘 묻는다. 받는 중인 범위와,
++기다리지 않고, 서버가 멈춰 있어도 열린다. 스냅샷을 묻던 자리에서 델타를 한 번 당긴다. 신호를 놓친 사이 다른 기기가 바꾼 것이 있으면 연 화면이
++바로 맞는다. 그 뒤로는 물어서 받은 범위와 똑같이 다룬다. 업무를 준 범위가 버려져도 남고, 커서가 만료되면 다시 묻는다. 날짜 범위와 프로젝트는 든 업무를 모두 갖고 있는지 알 수 없으므로 늘 묻는다. 받는 중인 범위와,
 +옮겨져 받아 둔 어느 범위에도 들지 않는 업무도 묻는다.
 +
  **한 구독이 한 범위를 물어 받은 답은 하나다**(`held-scopes.ts`, T318). 저장이 도는 동안에는 서버에서 받은 것을 스냅샷으로 넣고(T313),
