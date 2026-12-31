@@ -98,6 +98,13 @@ describe('누르는 동안의 효과 (T352)', () => {
     expect(Number(button.style.getPropertyValue('--press-dim'))).toBeCloseTo(1);
   });
 
+  it('앞에서부터 누르고 있던 Enter로는 어두워지지 않는다 (T383)', async () => {
+    const button = renderButton(<Card interactive>업무</Card>);
+    fireEvent.keyDown(button, { key: 'Enter', repeat: true });
+    await settled();
+    expect(button.style.getPropertyValue('--press-dim')).toBe('');
+  });
+
   it('누를 때도 뗄 때도 한 번에 바뀌지 않고, 0.16초 안에 거의 다 간다', async () => {
     const button = renderButton(<Card interactive>업무</Card>);
     const dim = () => Number(button.style.getPropertyValue('--press-dim'));
