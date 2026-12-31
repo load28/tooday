@@ -77,7 +77,7 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
   const t = useT();
   const locale = useLocale();
   // null은 미편집 상태다. 원격 제목은 미편집 상태에서만 즉시 표시한다.
-  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<{ text: string; startedFrom: string } | null>(null);
   const { openDetailSheetAtom } = useTaskDetailSheetStore();
   const [activeSheet, setTaskDetailSheet] = useAtom(openDetailSheetAtom);
 
@@ -96,16 +96,19 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
 
   const commitTitle = () => {
     if (titleDraft === null) return;
-    const submitted = titleDraft;
-    const next = submitted.trim();
-    if (!next || next === task.title) {
-      setTitleDraft(null);
-      return;
-    }
-    renameTask.mutate(
-      { taskId, title: next },
-      { onSuccess: () => setTitleDraft((current) => (current === submitted ? null : current)) },
-    );
+    const { startedFrom } = titleDraft;
+    const title = titleDraft.text.trim();
+    const isSaving = renameTask.isPending;
+    const isEdited = title !== '' && title !== task.title && (isSaving || title !== startedFrom);
+    const isBeingSaved = isSaving && title === task.title;
+    setTitleDraft(isEdited || isBeingSaved ? { text: title, startedFrom } : null);
+    if (!isEdited) return;
+    renameTask
+      .mutateAsync({ taskId, title }, { onSuccess: () => setTitleDraft((current) => (current?.text === title ? null : current)) })
+      .then(
+        () => setTitleDraft((current) => current && { ...current, startedFrom: title }),
+        () => {},
+      );
   };
 
   return (
@@ -125,8 +128,11 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         <Stack gap="lg">
           <Input
             variant="inline"
-            value={titleDraft ?? task.title}
-            onChange={(event) => setTitleDraft(event.currentTarget.value)}
+            value={titleDraft?.text ?? task.title}
+            onChange={(event) => {
+              const text = event.currentTarget.value;
+              setTitleDraft((current) => ({ text, startedFrom: current?.startedFrom ?? task.title }));
+            }}
             onBlur={commitTitle}
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur();
