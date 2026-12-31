@@ -344,6 +344,21 @@ describe.each([
       await openAndRead('/settings', other.email);
     }, 60_000);
 
+    test('확인 시트를 연 Enter를 떼지 않고 누르고 있어도 확인까지 눌리지 않는다 (T383)', async () => {
+      expect(await callApi('auth.login', account)).toBe(200);
+      await openAndRead('/settings', account.email);
+      await page.evaluate(`{
+        window.heard = { clicks: 0, heldEnters: 0 };
+        addEventListener('click', () => { window.heard.clicks += 1; }, true);
+        addEventListener('keydown', ({ key, repeat }) => { if (key === 'Enter' && repeat) window.heard.heldEnters += 1; }, true);
+      }`);
+      const sheetTakesFocus = () =>
+        waitFor(async () => expect(await page.evaluate('document.activeElement.innerText')).toBe('모두 로그아웃'));
+      await page.holdEnter('모든 기기에서 로그아웃', { repeats: 5, whenPressed: sheetTakesFocus });
+      expect(await page.evaluate('window.heard')).toEqual({ clicks: 1, heldEnters: 5 });
+      expect(await page.read()).toMatchObject({ path: '/settings', errors: [] });
+    }, 60_000);
+
     test('모든 기기에서 로그아웃하면 다시 로그인 화면으로 간다', async () => {
       await openAndRead('/projects', '인사이트');
       expect(await callApi('auth.logoutAll', {})).toBe(200);

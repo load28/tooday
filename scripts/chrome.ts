@@ -19,6 +19,11 @@ const READ_SCREEN = `({
 
 const TAKES_INPUT = `((element) => Object.keys(element).some((key) => key.startsWith('__reactProps')))`;
 
+const findButton = (label: string) =>
+  `[...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === ${JSON.stringify(label)})`;
+
+const ENTER = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+
 interface Message {
   id?: number;
   method?: string;
@@ -128,8 +133,24 @@ async function connectPage(url: string) {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD_SEEN_TEXTS });
+  const enterDown = (autoRepeat: boolean) =>
+    send('Input.dispatchKeyEvent', { ...ENTER, type: 'keyDown', text: '\r', autoRepeat });
+
   return {
     evaluate,
+    async holdEnter(label: string, { repeats, whenPressed }: { repeats: number; whenPressed: () => Promise<unknown> }) {
+      await waitFor(() =>
+        evaluate(`{
+          const button = ${findButton(label)};
+          if (!button || !${TAKES_INPUT}(button)) throw new Error(${JSON.stringify(label)} + ' 단추에 포커스를 줄 수 없다');
+          button.focus();
+        }`),
+      );
+      await enterDown(false);
+      await whenPressed();
+      for (let count = 0; count < repeats; count += 1) await enterDown(true);
+      await send('Input.dispatchKeyEvent', { ...ENTER, type: 'keyUp' });
+    },
     async open(address: string) {
       errors = [];
       const { loaderId, errorText } = await send('Page.navigate', { url: address });
@@ -171,7 +192,7 @@ async function connectPage(url: string) {
       waitFor(() =>
         evaluate(`(async () => {
           const label = ${JSON.stringify(label)};
-          const button = [...document.querySelectorAll('button')].find(({ innerText }) => innerText.trim() === label);
+          const button = ${findButton(label)};
           if (!button || button.disabled || !${TAKES_INPUT}(button)) throw new Error(label + ' 단추를 누를 수 없다');
           const result = await ${rightAfter};
           button.click();

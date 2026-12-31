@@ -1,6 +1,7 @@
 import { ark } from '@ark-ui/react/factory';
 import * as stylex from '@stylexjs/stylex';
 import type { ComponentPropsWithoutRef, ReactNode } from 'react';
+import { isHeldEnter } from '@/shared/ui/held-enter';
 import { anim, shadow } from '@/styles/tokens.stylex';
 
 const styles = stylex.create({
@@ -45,7 +46,7 @@ type BaseButtonProps = Omit<ComponentPropsWithoutRef<'button'>, 'style' | 'class
 };
 
 /** 모든 클릭 가능한 엘리먼트의 토대 — 리셋 + 인터랙션만. 버튼처럼 보여야 하면 Button을 쓴다. */
-export function BaseButton({ asChild, sx, children, type, ...rest }: BaseButtonProps) {
+export function BaseButton({ asChild, sx, children, type, onKeyDown, ...rest }: BaseButtonProps) {
   return (
     <ark.button
       asChild={asChild}
@@ -53,6 +54,10 @@ export function BaseButton({ asChild, sx, children, type, ...rest }: BaseButtonP
       type={asChild ? undefined : (type ?? 'button')}
       data-base-button=""
       {...rest}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (isHeldEnter(event)) event.preventDefault();
+      }}
       {...stylex.props(styles.root, sx)}
     >
       {children}

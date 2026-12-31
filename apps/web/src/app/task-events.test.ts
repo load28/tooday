@@ -188,6 +188,16 @@ describe('subscribeTaskEvents — 연결 id (T382)', () => {
     expect([id, another].every(isEntityId)).toBe(true);
     expect(another).not.toBe(id);
   });
+
+  it('HTTPS가 아닌 주소로 열어 crypto.randomUUID가 없어도 연결 id를 밝히고 붙는다', () => {
+    const { crypto } = globalThis;
+    vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => crypto.getRandomValues(bytes) });
+    subscribe();
+    subscribe();
+    const ids = connectionIds();
+    expect(ids.every(isEntityId)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
 });
 
 describe('subscribeTaskEvents — 다시 붙기', () => {
