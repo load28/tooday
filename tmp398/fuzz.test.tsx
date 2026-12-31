@@ -15,7 +15,7 @@ const t = getDictionary('ko');
 const tick = () => new Promise((r) => setTimeout(r));
 const settled = async () => { await tick(); await tick(); };
 type Op = 'focus' | 'typeA' | 'typeB' | 'revert' | 'blank' | 'esc' | 'blur' | 'ok' | 'fail' | 'theirs' | 'gone';
-async function play(Screen: typeof Main, ops: Op[], end: 'unmount' | 'blur+unmount', lastAnswers: number) {
+async function play(Screen: typeof Main, ops: Op[], end: 'unmount' | 'blur+unmount' | 'blur,unmount', lastAnswers: number) {
   let asked = 0, queued = 0, failedQueued = 0; const flags: boolean[] = [];
   let row: Task | null = task; let cursor = 1; const patches: TaskPatch[] = []; const answers: ((ok: boolean) => void)[] = []; let maxOpen = 0; let late: unknown = null;
   const { transport } = createOnlineOnlyTransport();
@@ -40,6 +40,7 @@ async function play(Screen: typeof Main, ops: Op[], end: 'unmount' | 'blur+unmou
   });
   const before = patches.length; const open = answers.length;
   if (end === 'blur+unmount') await act(async () => { const f = field(); f?.focus(); f?.blur(); await settled(); });
+  if (end === 'blur,unmount') act(() => { const f = field(); f?.focus(); f?.blur(); });
   cleanup(); await settled();
   for (let k = 0; answers.length; k += 1) { answers.shift()?.(((lastAnswers >> k) & 1) === 0); await settled(); }
   await cache.dispose(); process.off('unhandledRejection', onReject);
@@ -51,10 +52,10 @@ it('fuzz', async () => {
   const N = Number(process.env.N ?? 300); let diff = 0, leaves = 0, overlap = 0, savingAtLeave = 0, lost = 0, late = 0, queuedRuns = 0, failedQ = 0, failLeave = 0, dropped = 0; const shown: string[] = [];
   for (let i = 0; i < N; i += 1) {
     const ops = Array.from({ length: 3 + Math.floor(rnd() * 9) }, () => bag[Math.floor(rnd() * bag.length)]!);
-    const la = Math.floor(rnd() * 8); const oracle = await play(Main, ops, 'blur+unmount', la); const main = await play(Main, ops, 'unmount', la); const next = await play(Next, ops, 'unmount', la); const twice = await play(Next, ops, 'blur+unmount', la); if (next.queued) queuedRuns += 1; if (next.failedQueued) failedQ += 1; if (next.dropped) dropped += 1; if (la && next.atLeave) failLeave += 1;
+    const la = Math.floor(rnd() * 8); const oracle = await play(Main, ops, 'blur+unmount', la); const main = await play(Main, ops, 'unmount', la); const next = await play(Next, ops, 'unmount', la); const twice = await play(Next, ops, 'blur,unmount', la); if (next.queued) queuedRuns += 1; if (next.failedQueued) failedQ += 1; if (next.dropped) dropped += 1; if (la && next.atLeave) failLeave += 1;
     if (next.atLeave) leaves += 1; if (next.maxOpen > 1) overlap += 1; if (next.open) savingAtLeave += 1; if (JSON.stringify(main.sent) !== JSON.stringify(next.sent)) lost += 1; if (next.late || twice.late) late += 1;
     const same = (a: typeof next, b: typeof next) => JSON.stringify([a.sent, a.row]) === JSON.stringify([b.sent, b.row]);
-    if (!same(oracle, next) || !same(oracle, twice)) { diff += 1; if (shown.length < 4) shown.push(`${ops.join(',')} | 기준 ${JSON.stringify(oracle)} | 새 ${JSON.stringify(next)} | 칸을 나가고 떠남 ${JSON.stringify(twice)}`); }
+    if (!same(oracle, next) || !same(oracle, twice)) { diff += 1; if (shown.length < 4) shown.push(`${ops.join(',')} | 기준 ${JSON.stringify(oracle)} | 새 ${JSON.stringify(next)} | 칸을 나간 바로 뒤 떠남 ${JSON.stringify(twice)}`); }
   }
   console.log(`M|차례 ${N}: 기준(main에서 칸을 나간 뒤 떠남)과 다름 ${diff}, 떠날 때 보냄 ${leaves}, main이 잃던 것 ${lost}, 앞 저장이 끝나기 전에 또 저장 ${queuedRuns}(그 저장도 실패 ${failedQ}, 앞 실패로 안 보내짐 ${dropped}), 떠난 뒤 답에 실패가 섞임 ${failLeave}, 저장 중에 떠남 ${savingAtLeave}, 처리 안 된 거절 ${late}`); for (const x of shown) console.log('M|', x);
   expect(N).toBeGreaterThan(0);

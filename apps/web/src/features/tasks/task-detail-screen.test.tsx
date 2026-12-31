@@ -300,6 +300,21 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     expect(patches).toEqual([{ title: OURS }]);
   });
 
+  it.each([
+    { wrote: '이어 쓴 글', text: `${OURS}!` },
+    { wrote: '되돌린 처음 제목', text: task.title },
+  ])('저장이 도는 동안 $wrote도 화면을 떠날 때 저장한다 (T398)', async ({ text }) => {
+    const { patches, saved, answer } = await openDetail({ slow: true });
+    edit(OURS);
+    await leave();
+    edit(text);
+    cleanup();
+    await answer();
+    await answer();
+    expect(patches).toEqual([{ title: OURS }, { title: text }]);
+    expect(saved().title).toBe(text);
+  });
+
   it('저장이 실패해 남은 제목은 화면을 떠날 때 다시 저장한다 (T398)', async () => {
     const { patches, saved, answer } = await openDetail({ slow: true });
     edit(OURS);
