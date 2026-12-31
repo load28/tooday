@@ -96,13 +96,14 @@ async function connectPage(url: string) {
   let lastId = 0;
   const shownLoaderIds = new Set<string>();
   let errors: string[] = [];
-  let traces: any[] = []; let traced: (() => void) | undefined;
+  let traces: any[] = []; const cast: string[] = []; let traced: (() => void) | undefined;
   const waiting = new Map<number, (message: Message) => void>();
   socket.addEventListener('message', ({ data }) => {
     const message = JSON.parse(String(data)) as Message;
     const { id, method, params } = message;
     if (id !== undefined) waiting.get(id)?.(message);
     if (method === 'Tracing.dataCollected') traces.push(...(params as any).value.filter((e: any) => ['PipelineReporter', 'DrawFrame', 'FrameSequenceTrackerV3'].includes(e.name)));
+    if (method === 'Page.screencastFrame') { cast.push((params as any).data); socket.send(JSON.stringify({ id: (lastId += 1), method: 'Page.screencastFrameAck', params: { sessionId: (params as any).sessionId } })); }
     if (method === 'Tracing.tracingComplete') traced?.();
     if (method === 'Page.frameNavigated' && params?.frame && !params.frame.parentId) shownLoaderIds.add(params.frame.loaderId);
     if (method === 'Runtime.exceptionThrown' && params?.exceptionDetails) errors.push(describeException(params.exceptionDetails));
@@ -133,6 +134,7 @@ async function connectPage(url: string) {
   return {
     evaluate,
     send,
+    cast,
     async trace(work: () => Promise<unknown>) { traces = []; await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['cc', 'benchmark', 'disabled-by-default-devtools.timeline.frame'] } }); await work(); const done = new Promise<void>((r) => { traced = r; }); await send('Tracing.end'); await done; return traces; },
     async open(address: string) {
       errors = [];
