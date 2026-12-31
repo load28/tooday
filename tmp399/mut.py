@@ -2,6 +2,7 @@ import subprocess, sys
 C='apps/bff/src/platform/connection-limiter.ts';S='apps/bff/src/sync-events.ts';T='apps/bff/src/platform/sse-seat.ts';L='apps/bff/src/platform/config/limits.ts';I='apps/bff/src/index.ts'
 FULL="connections.isFull ? { podIsFull: true } : { fullScope: 'instance' }"
 M=[
+('고치지 않음 1',C,'',''),('고치지 않음 2',C,'',''),('고치지 않음 3',C,'',''),('고치지 않음 4',C,'',''),('고치지 않음 5',C,'',''),
 ('Pod 상한을 안 봄',C,'this.isFull || ',''),
 ('하나 더 받음',C,'this.openCount >= this.limits.sseMaxConnections','this.openCount > this.limits.sseMaxConnections'),
 ('자리를 놓아도 안 뺌',C,'      this.openCount -= 1;\n',''),
@@ -28,8 +29,8 @@ if __name__ == '__main__':
     for i,(name,f,a,b) in enumerate(M):
         if i%n!=k: continue
         src=open(f).read()
-        if src.count(a)!=1: print(f'M|못 찾음 {src.count(a)}: {name}',flush=True); continue
-        open(f,'w').write(src.replace(a,b))
+        if a and src.count(a)!=1: print(f'M|못 찾음 {src.count(a)}: {name}',flush=True); continue
+        open(f,'w').write(src.replace(a,b) if a else src)
         ts=subprocess.run('tsc --noEmit -p .',shell=True,cwd='apps/bff',capture_output=True,text=True)
         r=subprocess.run('timeout -k 5 200 bun test src/auth-abuse.test.ts src/multi-instance.test.ts src/sse-shutdown.test.ts src/index.test.ts src/platform/connection-limiter.test.ts src/platform/sse-seat.test.ts src/platform/config.test.ts src/platform/env.test.ts',shell=True,cwd='apps/bff',capture_output=True,text=True,errors='replace')
         open(f,'w').write(src)

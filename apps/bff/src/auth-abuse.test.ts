@@ -708,7 +708,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     }
 
     async function openStream(options: Parameters<typeof setup>[0]) {
-      const context = setup({ ...options, overrides: { sseMaxConnections: 1, ...options.overrides } });
+      const context = setup(options);
       const { accessToken, refreshToken, user } = await nativeSignup(context.app);
       const { body } = await sse(context.app, accessToken);
       if (!body) throw new Error('SSE 본문이 없다');
@@ -725,7 +725,6 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       await settle();
       expect(received.text).toStartWith('event: change');
       expect(context.sseConnections.count(user.id)).toBe(1);
-      expect(context.sseConnections.isFull).toBe(true);
       return { ...context, accessToken, refreshToken, userId: user.id, reader, received, reading };
     }
 
@@ -757,7 +756,8 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       ],
     ])('어떻게 끝나도 구독과 두 자리를 한 번씩만 놓는다: %s', async (_name, overrides, end) => {
       const { calls, slotOwners, ...stores } = recordingStores();
-      const stream = await openStream({ ...stores, overrides });
+      const stream = await openStream({ ...stores, overrides: { sseMaxConnections: 1, ...overrides } });
+      expect(stream.sseConnections.isFull).toBe(true);
       await end(stream);
       await settle();
       expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
@@ -809,7 +809,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
 
     it('Pod의 자리가 다 차면 공유 자리를 잡지 않는다 (T399)', async () => {
       const { calls, ...stores } = recordingStores();
-      const { app, reader } = await openStream(stores);
+      const { app, reader } = await openStream({ ...stores, overrides: { sseMaxConnections: 1 } });
       const other = await nativeSignup(app, { email: 'someone-else@tooday.app' });
       expect(await (await sse(app, other.accessToken)).text()).toStartWith('event: change');
       expect(calls).toEqual(['acquire', 'subscribe']);
