@@ -447,7 +447,7 @@ describe.each([
             drawn: row.firstElementChild.checkVisibility({ contentVisibilityAuto: true }),
             height: row.offsetHeight,
             name: row.getAttribute('aria-label'),
-            text: row.innerText.replace(/\\s+/g, ' '),
+            text: [...row.querySelectorAll('span')].map(({ textContent }) => textContent).filter(Boolean).join(' '),
           }))
       `)) as { drawn: boolean; height: number; name: string; text: string }[];
       expect(rows).toHaveLength(200);
