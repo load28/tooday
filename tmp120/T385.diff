@@ -334,54 +334,107 @@ index 0000000..50df748
 +  );
 +}
 diff --git a/apps/web/src/features/auth/settings-screen.test.tsx b/apps/web/src/features/auth/settings-screen.test.tsx
-index a19d7ba..524ee9e 100644
+index a19d7ba..8b07d9c 100644
 --- a/apps/web/src/features/auth/settings-screen.test.tsx
 +++ b/apps/web/src/features/auth/settings-screen.test.tsx
-@@ -59,7 +59,7 @@ const sheets = [
+@@ -21,7 +21,7 @@ const user: User = { id: 'u1', email: 'one@example.com', name: '하나' };
+ const caches: AuthServerCache[] = [];
+ 
+ function renderSettings() {
+-  const send = vi.fn(async () => {
++  const send = vi.fn(async (_request: string) => {
+     if (!onlineManager.isOnline()) throw new TypeError('Failed to fetch');
+   });
+   const signedOut = vi.fn();
+@@ -29,10 +29,10 @@ function renderSettings() {
+     getCurrentUser: async () => ({ user }),
+     login: async () => user,
+     signup: async () => user,
+-    logout: send,
+-    changePassword: send,
+-    logoutAll: send,
+-    deleteAccount: send,
++    logout: () => send('logout'),
++    changePassword: () => send('changePassword'),
++    logoutAll: () => send('logoutAll'),
++    deleteAccount: () => send('deleteAccount'),
+     clearUserData: async () => {},
+     accountChanged: () => {},
+     signedOut,
+@@ -57,34 +57,34 @@ function renderSettings() {
+ const sheets = [
+   {
      name: '로그아웃',
++    request: 'logout',
      open: logout.action,
      submit: logout.confirm,
 -    cancel: logout.cancel,
-+    cancel: t.settings.cancel,
      error: logout.error,
      passwords: [],
    },
-@@ -67,7 +67,7 @@ const sheets = [
+   {
      name: '모든 기기 로그아웃',
++    request: 'logoutAll',
      open: security.logoutAll.action,
      submit: security.logoutAll.confirm,
 -    cancel: security.cancel,
-+    cancel: t.settings.cancel,
      error: security.error.unexpected,
      passwords: [],
    },
-@@ -75,7 +75,7 @@ const sheets = [
+   {
      name: '비밀번호 변경',
++    request: 'changePassword',
      open: security.changePassword.action,
      submit: security.changePassword.submit,
 -    cancel: security.cancel,
-+    cancel: t.settings.cancel,
      error: security.error.unexpected,
      passwords: [security.currentPassword, security.newPassword],
    },
-@@ -84,7 +84,7 @@ const sheets = [
+   {
+     name: '계정 삭제',
++    request: 'deleteAccount',
      open: security.deleteAccount.action,
      next: security.deleteAccount.continue,
      submit: security.deleteAccount.confirm,
 -    cancel: security.cancel,
-+    cancel: t.settings.cancel,
      error: security.error.unexpected,
      passwords: [security.currentPassword],
    },
-@@ -112,7 +112,7 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+@@ -93,6 +93,7 @@ const sheets = [
+ async function openAndSubmit(sheet: (typeof sheets)[number]) {
+   fireEvent.click(await screen.findByRole('button', { name: sheet.open }));
+   const dialog = within(await screen.findByRole('dialog'));
++  expect(dialog.queryByRole('alert')).toBeNull();
+   if (sheet.next) fireEvent.click(dialog.getByRole('button', { name: sheet.next }));
+   for (const label of sheet.passwords) {
+     fireEvent.change(await dialog.findByLabelText(label), { target: { value: 'password' } });
+@@ -112,8 +113,8 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
      const { send, signedOut } = renderSettings();
      onlineManager.setOnline(false);
      const dialog = await openAndSubmit(sheet);
 -    expect(await dialog.findByText(sheet.error)).toBeTruthy();
+-    const cancel = dialog.getByRole<HTMLButtonElement>('button', { name: sheet.cancel });
 +    expect((await dialog.findByRole('alert')).textContent).toBe(sheet.error);
-     const cancel = dialog.getByRole<HTMLButtonElement>('button', { name: sheet.cancel });
++    const cancel = dialog.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel });
      await waitFor(() => expect(cancel.disabled).toBe(false));
      fireEvent.click(cancel);
+     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+@@ -128,12 +129,13 @@ describe('오프라인에서 확인을 누른 설정의 시트 (T273)', () => {
+   });
+ });
+ 
+-it.each(sheets)('$name: 답을 기다리는 동안 시트가 열려 있고, 성공하면 닫힌다 (T321)', async (sheet) => {
++it.each(sheets)('$name: 답을 기다리는 동안 Escape를 눌러도 시트가 열려 있고, 성공하면 닫힌다 (T321)', async (sheet) => {
+   const { send } = renderSettings();
+   const answer = Promise.withResolvers<void>();
+   send.mockReturnValueOnce(answer.promise);
+   await openAndSubmit(sheet);
+-  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
++  await waitFor(() => expect(send.mock.calls).toEqual([[sheet.request]]));
++  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+   expect(screen.getByRole('dialog').dataset.state).toBe('open');
+ 
 diff --git a/apps/web/src/features/auth/settings-screen.tsx b/apps/web/src/features/auth/settings-screen.tsx
 index 5a6d371..935012a 100644
 --- a/apps/web/src/features/auth/settings-screen.tsx
