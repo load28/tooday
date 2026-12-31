@@ -76,10 +76,12 @@ scripts/local-cluster.sh down
 2. BFF를 앱의 로그인 계정으로 켠다. `/ready`가 200이다. 소유자의 주소는 받지 않는다.
 3. 웹을 켠다. `/robots.txt`가 200이고 공통 보안 헤더가 있다.
 4. `/login`을 연다. 200이고, 문서의 헤더(공통 보안 헤더와 `Cache-Control: no-store`)와 CSP가 `security-headers.ts`가 만드는 값과 같고, 모든 스크립트가 그 nonce를 단다.
-5. `/login`의 문서가 부르는 스크립트와 스타일을 `br`과 `gzip`으로 받는다. 200이고 공통 보안 헤더가 있다. 원본이 1,024바이트 이상이면 요청한 `Content-Encoding`과 `Vary: Accept-Encoding`이 붙는다(T346).
-6. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
-7. `/login`을 다시 연다. 500이고, 오류 문서의 헤더와 CSP도 4와 같다.
-8. 웹을 SIGTERM으로 끄고 로그를 본다. 종료 코드가 0이고, `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.
+5. `Host`를 API의 호스트로 바꿔 `/login`을 연다. 4와 같다. 이때만 웹이 `BFF_INTERNAL_URL`로 사용자를 묻는다(T394).
+6. `/login`의 문서가 부르는 스크립트와 스타일을 `br`과 `gzip`으로 받는다. 200이고 공통 보안 헤더가 있다. 원본이 1,024바이트 이상이면 요청한 `Content-Encoding`과 `Vary: Accept-Encoding`이 붙는다(T346).
+7. BFF를 SIGTERM으로 끈다. 종료 코드가 0이다.
+8. `/login`을 다시 연다. 4와 같다. 운영처럼 호스트가 다르면 BFF가 꺼져도 문서가 온다.
+9. `Host`를 API의 호스트로 바꿔 `/login`을 다시 연다. 500이고, 오류 문서의 헤더와 CSP도 4와 같다.
+10. 웹을 SIGTERM으로 끄고 로그를 본다. 종료 코드가 0이고, `ssr_route_failed`가 한 줄이고 `failedRouteId`가 `/_public`이다.
 
 컨테이너는 `deploy/k8s/base`와 같은 사용자·읽기 전용 루트·권한으로 켠다. 포트, 준비 확인 경로, 종료 유예 시간, 마이그레이션 명령도 같다.
 이 값과 `images.yml`의 빌드 입력이 어긋나면 `scripts/ci/production-images.test.ts`가 실패한다.
@@ -500,7 +502,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 | `BFF_TRUSTED_PROXY_HOPS=1` | ALB가 X-Forwarded-For 끝에 클라이언트 IP를 붙인다. SSR 요청도 웹이 그 헤더를 넘긴다(T058) |
 | `BFF_REQUIRE_TLS_BACKENDS=true` | RDS `sslmode=verify-full`, Redis `rediss://`가 아니면 기동하지 않는다. RDS CA는 BFF 이미지에 들어 있다 |
 | `BFF_EXPECTED_REPLICAS` | HPA 최소값. Redis 장애 때 레이트 리밋 대체 한도를 나눈다(T065) |
-| `BFF_PUBLIC_URL`·`BFF_INTERNAL_URL` | 웹이 실행 시 읽는 BFF 주소(T058) |
+| `BFF_PUBLIC_URL`·`BFF_INTERNAL_URL` | 웹이 실행 시 읽는 BFF 주소(T058). `BFF_INTERNAL_URL`은 웹과 API의 호스트가 같을 때 SSR이 부른다. 운영처럼 다르면 SSR은 BFF를 부르지 않는다(T394) |
 | ALB `idle_timeout=60` | SSE ping 25초, BFF keep-alive 75초 사이(T056). 웹도 이 ping이 62.5초 동안 없으면 새로 붙는다(T379). ping 간격을 60초쯤으로 늘리거나 이름을 바꾸면, 새 웹을 배포해도 전에 열어 둔 탭은 멀쩡한 연결을 되풀이해 다시 연다 |
 | ALB `routing.http.desync_mitigation_mode=strictest` | RFC 7230을 지키지 않는 요청(AWS 분류 Acceptable·Ambiguous·Severe)은 ALB가 막고 Pod에 넘기지 않는다. 기본 `defensive`는 Acceptable·Ambiguous를 Pod까지 넘긴다(T196) |
 | ALB `routing.http.drop_invalid_header_fields.enabled=true` | 유효하지 않은 헤더 필드는 ALB가 지운 뒤 요청을 넘긴다. 기본 `false`는 그대로 넘긴다 |
@@ -717,7 +719,7 @@ BFF가 DB나 다른 곳에 시간 초과로 붙지 못하는데 원인이 규칙
 
 - 워크로드를 더하고 표에 적지 않거나, 규칙이 고르는 Pod나 대역, 포트가 달라지면 실패한다. `policyTypes`를 적지 않은 규칙, `hostNetwork`를 쓰는 Pod, 검사가 모르는 키와 operator(`In`만 읽는다)도 실패한다.
 - 고르는 워크로드가 없는 규칙도 실패한다. 쿠버네티스가 Pod에 스스로 붙이는 이름표(`pod-template-hash`, `job-name`)는 매니페스트에 없어서, 그 이름표를 고르는 규칙은 무엇을 여는지 계산할 수 없다.
-- 웹 컨테이너가 실제로 받는 `BFF_INTERNAL_URL`이 `http`이고, 가리키는 Service가 BFF Pod의 같은 포트로 이어지는지 본다. 어긋나면 두 앱의 상태 확인은 통과하고 SSR만 실패하기 때문이다.
+- 웹 컨테이너가 실제로 받는 `BFF_INTERNAL_URL`이 `http`이고, 가리키는 Service가 BFF Pod의 같은 포트로 이어지는지 본다. 어긋나면 두 앱의 상태 확인은 통과하고, 웹과 API의 호스트가 같은 구성의 SSR만 실패하기 때문이다.
 - VPC CNI는 [Pod 이름의 마지막 `-` 앞부분이 같으면 같은 규칙을 건다](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html). 매니페스트의 워크로드끼리 겹치면 실패한다. `kubectl run`으로 띄우는 Pod는 보지 못하니 `bff-migrate-debug`처럼 Job의 이름으로 시작하는 이름을 쓰지 않는다.
 
 막지 못하는 것과 보지 않는 것:
@@ -956,7 +958,7 @@ BFF 로그 audit_events_pruned ─▶ 로그 그룹의 지표 필터 ─▶ 지�
 아직 켜지 않은 것이다.
 
 - 컨테이너 로그가 끊김: `AWS/Logs`의 `IncomingLogEvents`(차원 `LogGroupName`, 통계 Sum)가 5분 동안 1 미만. 값이 없는 구간은 `breaching`으로 둔다(위 "컨테이너 로그" 절)
-- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`. Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다. T334부터 SSE는 200이라 세지 않는다. 누르는 사람이 없으면 열어 둔 화면의 액세스 토큰이 만료된 뒤의 갱신 500으로만 올라 늦고 적으므로, `session_check_failed`로 본다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
+- BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`와 `HTTPCode_ELB_5XX_Count`. BFF가 답하지 못해 ALB가 스스로 만든 502·503·504는 [뒤의 것만 센다](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html). 앞의 것은 Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다. T334부터 SSE는 200이라 세지 않는다. 누르는 사람이 없으면 열어 둔 화면의 액세스 토큰이 만료된 뒤의 갱신 500으로만 올라 늦고 적으므로, `session_check_failed`로 본다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,
   `sync_broker_subscribe_failed`(T186부터 발행 실패와 따로 남는다 — 이 Pod가 다른 Pod의 변경 신호·세션 폐기 알림을 받지 못함),
   `sync_broker_listener_failed`(T320부터 — 이 Pod의 열린 연결에 신호나 폐기 알림을 전하는 코드가 예외를 던짐. 나머지 연결에는 전한다),
