@@ -125,10 +125,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
 
   private broadcast(event: SyncEvent): void {
     this.deliverLocally(event);
-    this.publish({ v: 1, origin: this.instanceId, ...event });
-  }
-
-  private publish(message: SyncMessage): void {
+    const message: SyncMessage = { v: 1, origin: this.instanceId, ...event };
     this.deps.publisher.publish(this.channel, JSON.stringify(message)).catch((error: unknown) => {
       this.logError('sync_broker_publish_failed', error);
     });
