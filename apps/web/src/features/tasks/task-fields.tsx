@@ -1,6 +1,6 @@
 import { ToggleGroup } from '@ark-ui/react/toggle-group';
 import * as stylex from '@stylexjs/stylex';
-import type { Project, ProjectColor } from '@tooday/shared';
+import type { Project, ProjectColor, Task } from '@tooday/shared';
 import { Check, ChevronRight, Plus } from 'lucide-react';
 import { Children, Fragment, type ReactNode, useState } from 'react';
 import { styles } from '@/features/tasks/task-fields.styles';
@@ -169,64 +169,80 @@ export function ProjectSheet({ open, onClose, title, projects, projectId, onSele
   );
 }
 
-type ScheduleSheetProps = {
-  open: boolean;
+type Schedule = Pick<Task, 'startAt' | 'durationMin'>;
+
+type ScheduleFieldsProps = Schedule & {
   onClose: () => void;
-  startAt: string;
-  durationMin: number;
-  onApply: (startAt: string, durationMin: number) => void;
+  onApply: (changed: Partial<Schedule>) => void;
 };
 
 /**
  * 시작 시각 + 기간 선택 바텀시트.
- * 시트는 닫히면 unmount 되므로(BottomSheet lazyMount) 다시 열 때 startAt·durationMin으로
- * 초안이 새로 초기화된다 — 별도 리셋이 필요 없다.
+ * 시트는 닫히면 unmount 되므로(BottomSheet lazyMount) 안쪽의 초안도 함께 사라진다 — 별도 리셋이 필요 없다.
  */
-export function ScheduleSheet({ open, onClose, startAt, durationMin, onApply }: ScheduleSheetProps) {
+export function ScheduleSheet({ open, onClose, ...fields }: ScheduleFieldsProps & { open: boolean }) {
   const t = useT();
-  const [draftStart, setDraftStart] = useState(startAt);
-  const [draftDuration, setDraftDuration] = useState(durationMin);
-
   return (
     <BottomSheet open={open} onClose={onClose} ariaLabel={t.taskDetail.changeSchedule}>
       <BottomSheet.Header>
         <BottomSheet.Title>{t.taskDetail.changeSchedule}</BottomSheet.Title>
       </BottomSheet.Header>
-      <Stack gap="2xl">
-        <Stack gap="md">
-          <Text variant="label" tone="secondary">
-            {t.schedule.startLabel}
-          </Text>
-          <Input type="time" step={900} value={draftStart} onChange={(event) => setDraftStart(event.currentTarget.value)} />
-        </Stack>
-        <Stack gap="md">
-          <Text variant="label" tone="secondary">
-            {t.schedule.durationLabel}
-          </Text>
-          <ToggleGroup.Root
-            value={[String(draftDuration)]}
-            onValueChange={(details) => {
-              // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
-              const next = details.value[0];
-              if (next !== undefined) setDraftDuration(Number(next));
-            }}
-            aria-label={t.schedule.durationLabel}
-            {...stylex.props(styles.durationRow)}
-          >
-            {DURATION_OPTIONS.map((option) => (
-              <ToggleGroup.Item key={option} value={String(option)} asChild>
-                <Button tone="subtle" shape="pill" size="sm">
-                  {formatDuration(t, option)}
-                </Button>
-              </ToggleGroup.Item>
-            ))}
-          </ToggleGroup.Root>
-        </Stack>
-        <Button tone="brand" size="lg" fullWidth disabled={draftStart === ''} onClick={() => onApply(draftStart, draftDuration)}>
-          {t.schedule.apply}
-        </Button>
-      </Stack>
+      <ScheduleFields onClose={onClose} {...fields} />
     </BottomSheet>
+  );
+}
+
+function ScheduleFields({ startAt, durationMin, onClose, onApply }: ScheduleFieldsProps) {
+  const t = useT();
+  const [draft, setDraft] = useState<Partial<Schedule>>({});
+  const edit = (fields: Partial<Schedule>) => setDraft((current) => ({ ...current, ...fields }));
+  const shown = { startAt, durationMin, ...draft };
+  const changed: Partial<Schedule> = {
+    ...(shown.startAt !== startAt && { startAt: shown.startAt }),
+    ...(shown.durationMin !== durationMin && { durationMin: shown.durationMin }),
+  };
+
+  return (
+    <Stack gap="2xl">
+      <Stack gap="md">
+        <Text variant="label" tone="secondary">
+          {t.schedule.startLabel}
+        </Text>
+        <Input type="time" step={900} value={shown.startAt} onChange={(event) => edit({ startAt: event.currentTarget.value })} />
+      </Stack>
+      <Stack gap="md">
+        <Text variant="label" tone="secondary">
+          {t.schedule.durationLabel}
+        </Text>
+        <ToggleGroup.Root
+          value={[String(shown.durationMin)]}
+          onValueChange={(details) => {
+            // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
+            const next = details.value[0];
+            if (next !== undefined) edit({ durationMin: Number(next) });
+          }}
+          aria-label={t.schedule.durationLabel}
+          {...stylex.props(styles.durationRow)}
+        >
+          {DURATION_OPTIONS.map((option) => (
+            <ToggleGroup.Item key={option} value={String(option)} asChild>
+              <Button tone="subtle" shape="pill" size="sm">
+                {formatDuration(t, option)}
+              </Button>
+            </ToggleGroup.Item>
+          ))}
+        </ToggleGroup.Root>
+      </Stack>
+      <Button
+        tone="brand"
+        size="lg"
+        fullWidth
+        disabled={shown.startAt === ''}
+        onClick={() => (Object.keys(changed).length > 0 ? onApply(changed) : onClose())}
+      >
+        {t.schedule.apply}
+      </Button>
+    </Stack>
   );
 }
 
