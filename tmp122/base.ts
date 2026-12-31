@@ -16,7 +16,7 @@ const proxy = (side: 'ssr' | 'api', port: number) => Bun.serve({ port, idleTimeo
   gate.seen.push({ side, method: req.method, path: url.pathname, at: performance.now() });
   if (gate[side] === 'hang') { await new Promise(() => {}); }
   if (gate[side] === 'down') { return new Response('x', { status: 503 }); }
-  return fetch(`http://localhost:4103${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' || req.method === 'OPTIONS' ? undefined : await req.arrayBuffer(), signal: req.signal, redirect: 'manual' });
+  return fetch(`http://localhost:4103${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === 'GET' || req.method === 'OPTIONS' ? undefined : await req.arrayBuffer(), signal: req.signal, redirect: 'manual', decompress: false } as RequestInit);
 } });
 async function start(command: string[], cwd: string, env: Record<string, string>, readyUrl: string) {
   const s = Bun.spawn(command, { cwd, env: { PATH: process.env.PATH!, ...env }, stdout: 'ignore', stderr: 'ignore' });
