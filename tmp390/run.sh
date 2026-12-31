@@ -2,7 +2,7 @@
 set -uo pipefail
 export NO_COLOR=1 PATH=$PWD/node_modules/.bin:$PWD/apps/web/node_modules/.bin:$PWD/apps/bff/node_modules/.bin:$PATH
 case $1 in
-checks) biome check --write --diagnostic-level=error apps packages docs >/dev/null 2>&1; echo '#FMT'; git diff; echo '#END'; biome check . 2>&1 | grep -v tmp390 | tail -30; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | tail -5; (cd apps/web && vitest run 2>&1 | grep -aE 'Tests|Test Files|FAIL|Error:' | sort | uniq | head -40) ;;
+checks) biome check --write --diagnostic-level=error apps packages docs >/dev/null 2>&1; echo '#FMT'; git diff; echo '#END'; biome check apps packages scripts docs *.json 2>&1 | tail -8; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | tail -5; (cd apps/web && vitest run src/features/insights src/entities/task/insights.fixture.test.ts 2>&1 | grep -aE 'Tests|Test Files|FAIL|Error:' | sort | uniq | head -40) ;;
 same) MAIN=$(cat tmp390/main); git fetch -q --depth 1 origin $MAIN
   for v in branch main; do [ $v = main ] && git checkout -q $MAIN -- apps packages
     cp tmp390/html.test.tsx apps/web/src/features/insights/tmp-html.test.tsx; cp tmp390/bff.test.ts apps/bff/src/modules/task/tmp-bff.test.ts
