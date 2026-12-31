@@ -319,6 +319,8 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 
 **운영에서 BFF가 멈추거나 죽은 것은 이 줄로 알 수 없다**(T394). 웹과 API의 호스트가 달라 웹이 BFF를 부르지 않으므로, BFF가 답하지 않아도 문서는 200이다.
 BFF Pod의 준비 상태(`kubectl get pods -n tooday`)와 [ALB 액세스 로그](../operations/deployment.md#alb-액세스-로그)에서 API 호스트로 온 요청의 응답 코드로 본다.
+502·503·504와 함께 460도 본다. BFF가 답 없이 멈추면 웹의 요청 상한(30초)이 ALB의 유휴 시간(60초)보다 먼저 와서 브라우저가 연결을 끊고, ALB는 이것을 [460](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html)으로 남길 수 있다. 그러면 5xx 지표에는 나타나지 않는다.
+문서와 설정 값으로 본 것이고 실제 ALB에서는 재지 않았다.
 
 같은 실패에 라이브러리가 찍은 줄(`QueryCollection …`, `TanStack DB error …`)이 함께 남을 수 있다. 실패한 화면 수는 `ssr_route_failed`로 센다. `TanStack DB error …` 줄에는 `projects:<사용자 id>`처럼 사용자 id가 든 컬렉션 이름이 있을 수 있어 개인정보로 다룬다.
 

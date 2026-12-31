@@ -56,7 +56,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `app/trpc.ts`, `app/task-events.ts` | 기존 인증을 통한 tRPC·SSE 전송. 업무와 계정 보호 요청은 화면의 계정을 밝힌다(T297) |
 | `app/bff-fetch.ts` | BFF의 주소와 요청 하나: 응답 상한, 쿠키를 바꾸는 요청의 차례 |
 | `app/refresh-session.ts` | 세션 갱신: 하나만 보내기, 겹친 갱신의 재시도, 세션 상실과 알 수 없음의 구분 |
-| `app/ssr-headers.ts` | SSR이 브라우저의 요청에서 BFF로 넘기는 헤더 |
+| `app/ssr-headers.ts` | SSR이 브라우저의 요청에서 BFF로 넘기는 헤더, 그 요청에 인증 쿠키가 올 수 있는지의 판단(T394) |
 | `app/import-or-reload.ts` | 지금 필요한 코드를 받고, 못 받으면 문서를 한 번 새로 열기 |
 | `router.tsx`, `routes/_app` | 포트 주입·인증 경계·SSR 복원 |
 | `routes/_app/-signed-in.tsx` | 로그인한 화면의 틀과 그 화면의 캐시를 만드는 코드 |
