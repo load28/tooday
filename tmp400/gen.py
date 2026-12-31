@@ -2,7 +2,7 @@ import re
 B='claude/project-thread-43kdpg'
 src=open('.github/workflows/test.yml').read()
 img=lambda n: re.search(rf'image: ({n}:\d+@sha256:\w+)',src).group(1)
-jobs=['check','test','compare']+[f'mut T400 {i}/5' for i in range(5)]+['mut main 0/2','mut main 1/2','mut two 0/2','mut two 1/2']
+jobs=['check']+[f'mut T400 {i}/5' for i in range(5)]+['mut main 0/2','mut main 1/2']
 o=f'name: tmp400\non:\n  push:\n    branches: [{B}]\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: bash\njobs:\n'
 for j in jobs:
     o+='  '+re.sub(r'\W','_',j)+f''':
