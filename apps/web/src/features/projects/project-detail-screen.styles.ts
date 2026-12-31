@@ -30,5 +30,9 @@ export const styles = stylex.create({
   },
   list: { paddingInline: space.pageX, paddingBottom: space['4xl'] },
   empty: { paddingBlock: space.emptyStateY, paddingInline: space['2xl'] },
-  row: { width: '100%', contentVisibility: 'auto', containIntrinsicBlockSize: `auto ${sizeVars.tapLg}` },
+  row: {
+    width: '100%',
+    contentVisibility: 'auto',
+    containIntrinsicBlockSize: `auto max(${sizeVars.tapLg}, calc(1lh + 2 * ${space.xl}))`,
+  },
 });
