@@ -19,7 +19,7 @@ import { errorMessage } from '#bff/platform/logging';
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 import { type SseSeat, takeSseSeat } from '#bff/platform/sse-seat';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
-import type { SyncBroker } from '#bff/platform/sync-broker';
+import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
 
 /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
 export const SSE_LIMIT_RETRY_MS = 30_000;
@@ -49,6 +49,7 @@ export interface SyncEventsDeps {
   sync: SyncBroker;
   connections: ConnectionLimiter;
   slots: SseSlotStore | null;
+  takeovers: SeatTakeoverBus;
   logger: Logger;
 }
 
@@ -56,7 +57,8 @@ export interface SyncEventsDeps {
  * 동기화 신호 채널 — "네 데이터 바뀜"만 흘린다. 클라이언트는 신호를 받으면
  * 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
  */
-export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
+export function createSyncEventsHandler({ config, sync, connections, slots, takeovers, logger }: SyncEventsDeps) {
+  takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
   return async (c: Context<AuthedEnv>): Promise<Response> => {
     const { userId, isSessionStillLive } = c.get('auth');
     if (isMeantForAnotherAccount({ c, userId })) {
@@ -69,6 +71,7 @@ export function createSyncEventsHandler({ config, sync, connections, slots, logg
       maxPerUser: config.sseMaxConnectionsPerUser,
       connections,
       slots,
+      takeovers,
       logger,
     });
     if ('fullScope' in taken) {

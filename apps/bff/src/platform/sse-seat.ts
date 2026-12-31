@@ -2,6 +2,7 @@ import type { ConnectionLease, ConnectionLimiter } from '#bff/platform/connectio
 import type { Logger } from '#bff/platform/logging';
 import { errorMessage } from '#bff/platform/logging';
 import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
+import type { SeatTakeoverBus } from '#bff/platform/sync-broker';
 
 export interface SseSeat extends ConnectionLease {
   renew: () => void;
@@ -15,6 +16,7 @@ export interface TakeSseSeatInput {
   maxPerUser: number;
   connections: ConnectionLimiter;
   slots: SseSlotStore | null;
+  takeovers: SeatTakeoverBus;
   logger: Logger;
 }
 
@@ -24,18 +26,21 @@ export async function takeSseSeat({
   maxPerUser,
   connections,
   slots,
+  takeovers,
   logger,
 }: TakeSseSeatInput): Promise<SseSeatResult> {
+  const slot: SseSlot = { userId, connectionId, leaseId: crypto.randomUUID() };
   // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
-  const lease = connections.tryAcquire(userId, connectionId);
+  const lease = connections.tryAcquire(userId, slot);
   if (!lease) return { fullScope: 'instance' };
   if (!slots) return { seat: { ...lease, renew: () => {} } };
 
   // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
-  const slot: SseSlot = { userId, connectionId, leaseId: crypto.randomUUID() };
   let holdsSlot = false;
   try {
-    holdsSlot = await slots.acquire(slot, maxPerUser);
+    const { held, takenOverLeaseIds } = await slots.acquire(slot, maxPerUser);
+    holdsSlot = held;
+    for (const leaseId of takenOverLeaseIds) takeovers.publishSeatTaken({ userId, leaseId });
     if (!holdsSlot) {
       lease.release();
       return { fullScope: 'global' };

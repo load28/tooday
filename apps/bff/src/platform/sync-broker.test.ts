@@ -24,6 +24,11 @@ describe('InMemorySyncBroker 전달 (T320)', () => {
     ['변경 신호', (broker: InMemorySyncBroker) => broker.notify('u1'), 'change'],
     ['폐기 알림', (broker: InMemorySyncBroker) => broker.publishSessionsRevoked('u1'), 'revoked:u1'],
     [
+      '이어받은 자리 알림',
+      (broker: InMemorySyncBroker) => broker.publishSeatTaken({ userId: 'u1', leaseId: 'l1' }),
+      'seat-taken:u1:l1',
+    ],
+    [
       '미룬 신호',
       (broker: InMemorySyncBroker) => {
         for (const signal of broker.signalsForEachListener()) signal();
@@ -38,6 +43,8 @@ describe('InMemorySyncBroker 전달 (T320)', () => {
     broker.subscribe('u1', () => seen.push('change'));
     broker.onSessionsRevoked(failing('신호를 쓰지 못함'));
     broker.onSessionsRevoked((userId) => seen.push(`revoked:${userId}`));
+    broker.onSeatTaken(failing('신호를 쓰지 못함'));
+    broker.onSeatTaken(({ userId, leaseId }) => seen.push(`seat-taken:${userId}:${leaseId}`));
 
     send(broker);
     expect(seen).toEqual([delivered]);
