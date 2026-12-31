@@ -85,7 +85,7 @@ test('가장자리', async () => {
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1, y: 1, button: 'left', clickCount: 1 });
   console.log(`PROP ${V} 그림: 그대로 ${rest} 포커스 ${focus} 먼 포커스 ${far} 누름 ${pressed}`);
   { const { data } = await page.send('Page.printToPDF', {}) as any; const raw = Buffer.from(data, 'base64').toString('latin1'); console.log(`PROP ${V} 인쇄 ${raw.length}바이트, 쪽 ${(raw.match(/\/Type\s*\/Page\b/g) ?? []).length}`); }
-  await page.evaluate(`{ const s = document.createElement('style'); s.id = 'big'; s.textContent = 'main button * { font-size: 24px !important; line-height: 40px !important }'; document.head.append(s); }`);
+  await page.send('Page.setFontSizes', { fontSizes: { standard: 24, fixed: 20 } }); await settle(); await say('뿌리 글자', `getComputedStyle(document.documentElement).fontSize`);
   await page.evaluate(`document.querySelectorAll('main [data-part=item]')[2].click()`); await settle();
   await page.evaluate(`document.querySelectorAll('main [data-part=item]')[0].click()`); await waitFor(async () => { if ((await page.evaluate(`${list}.length`)) !== 1000) throw new Error('탭'); }); await settle();
   await say('큰 글자 처음', heights);
