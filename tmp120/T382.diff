@@ -582,13 +582,13 @@ index 3267044..7c27663 100644
  
    private send(command: string, args: string[]): Promise<unknown> {
 diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
-index 0e4ac0a..cd8640d 100644
+index 0e4ac0a..6e89cdc 100644
 --- a/apps/bff/src/sync-events.ts
 +++ b/apps/bff/src/sync-events.ts
 @@ -1,6 +1,8 @@
  import {
-   SYNC_ACCOUNT_CHANGED_EVENT,
 +  isEntityId,
+   SYNC_ACCOUNT_CHANGED_EVENT,
    SYNC_CHANGE_EVENT,
 +  SYNC_CONNECTION_PARAM,
    SYNC_EVENTS_PATH,
@@ -638,13 +638,13 @@ index df858e0..960973c 100644
  
  export const authProcedureUrl = (procedure: AuthProcedure): string => bffUrl(`${TRPC_ENDPOINT}/auth.${procedure}`);
 diff --git a/apps/web/src/app/task-events.test.ts b/apps/web/src/app/task-events.test.ts
-index 6f6934f..ac2dee1 100644
+index 6f6934f..4628d44 100644
 --- a/apps/web/src/app/task-events.test.ts
 +++ b/apps/web/src/app/task-events.test.ts
 @@ -1,6 +1,8 @@
  import {
-   SYNC_ACCOUNT_CHANGED_EVENT,
 +  isEntityId,
+   SYNC_ACCOUNT_CHANGED_EVENT,
    SYNC_CHANGE_EVENT,
 +  SYNC_CONNECTION_PARAM,
    SYNC_EVENTS_PATH,

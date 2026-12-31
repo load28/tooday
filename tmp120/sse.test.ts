@@ -22,7 +22,7 @@ function proxy() {
         open(u: any) { c.data.up = u; for (const b of c.data.q) u.write(b); },
         data(_u: any, b: any) { if (!c.data.frozen) c.write(b); }, close() { if (!c.data.frozen) c.end(); }, error() {} } }); },
     data(c: any, b: any) { if (b.toString().includes('GET /sync/events')) c.data.sse = true; const copy = Buffer.from(b); if (c.data.frozen) return; c.data.up ? c.data.up.write(copy) : c.data.q.push(copy); },
-    close(c: any) { links.delete(c); c.data.up?.end(); }, error() {} } });
+    close(c: any) { links.delete(c); if (!c.data.frozen) c.data.up?.end(); }, error() {} } });
 }
 beforeAll(async () => {
   proxy();
