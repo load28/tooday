@@ -15,7 +15,7 @@
 **탭이 자기 연결의 id를 밝히고, 같은 id의 새 연결이 앞의 자리를 이어받는다.**
 
 - **계약(`packages/shared`):** `SYNC_CONNECTION_PARAM`(`connection`). `EventSource`의 생성자는 주소와 `withCredentials`만 받아([HTML 표준](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-eventsource-interface)) 헤더를 붙일 수 없으므로, 계정 표시(`account`)처럼 주소의 쿼리로 보낸다.
-- **웹(`app/task-events.ts`):** 구독마다 `crypto.randomUUID()`를 하나 만들고 그 구독의 모든 연결이 같은 주소를 쓴다. id는 메모리에만 둔다. `sessionStorage`는 탭을 복제하면 함께 복사된다.
+- **웹(`app/task-events.ts`):** 구독마다 UUID를 하나 만들고 그 구독의 모든 연결이 같은 주소를 쓴다. id는 메모리에만 둔다. `sessionStorage`는 탭을 복제하면 함께 복사된다. UUID는 이미 쓰는 `@tanstack/react-db`의 `safeRandomUUID`로 만든다. `crypto.randomUUID`는 HTTPS나 localhost에만 있어([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID)), 휴대전화에서 PC의 IP 주소로 연 개발 화면에는 없기 때문이다.
 - **BFF(`sync-events.ts`):** UUID면 그 값을 쓰고, 없거나 형식이 틀리면 연결마다 새 UUID를 만든다. 처리하기 전에 이미 끊긴 요청은 자리를 잡지 않는다.
 - **이 Pod의 자리(`connection-limiter.ts`):** 사용자마다 `Map<연결 id, 자리>`를 둔다. 같은 id가 있으면 그 스트림을 닫고 자리를 놓은 뒤 상한을 본다. 따로 세던 수는 Map의 크기와 같아 없앴다.
 - **모든 Pod의 자리(`sse-slots.ts`):** Redis sorted set의 member를 `연결id:임대id`로 한다. 잡기 스크립트가 같은 연결 id로 시작하는 member를 지운 뒤 센다. 스크립트가 도는 동안 다른 명령은 끼어들지 못한다([Redis: Running scripts](https://redis.io/docs/latest/develop/programmability/#running-scripts)).
@@ -31,6 +31,12 @@
 - 테스트 둘: 앞 연결이 공유 자리를 기다리는 사이에 같은 id가 다시 붙는 경우, 합계 상한이 찼을 때 다른 인스턴스에서 이어받는 경우. 뒤의 것이 없으면 Redis의 자리에 연결 id를 넘기지 않는 실수를 놓친다.
 - `SseSlot`의 자리: `SseSlotStore`의 설명 주석이 `SseSlot`에 붙지 않게 그 위에 두었다.
 - `deployment.md`의 ALB 액세스 로그 절에 `connection`을 적었다.
+
+### 대조에서 고친 것 (R1)
+
+처음에는 설계대로 `crypto.randomUUID()`를 썼다. `http://`로 연 화면에는 이 함수가 없어 프로젝트 화면이 오류 화면이 됐다. `safeRandomUUID`로 바꾸니 같은 조건에서 화면이 열리고 다른 기기의 변경이 0.1초에 보였다(CI의 Chrome, 각각 한 번, [실행](https://github.com/load28/tooday/actions/runs/52872445666)).
+
+`crypto.getRandomValues`로 직접 만드는 함수도 견줬다. 하는 일이 같은 함수가 이미 쓰는 패키지에 있어 새로 두지 않았다. 웹의 스크립트 전체는 브로틀리로 303,506B에서 303,446B가 됐고, 처음 받는 스크립트는 218B 늘었다([실행](https://github.com/load28/tooday/actions/runs/52872955904)).
 
 ### 기각한 대안
 
@@ -60,14 +66,14 @@ CI의 Chrome에서 빌드한 웹과 BFF 하나로, 탭마다 프로젝트 화면
 
 ## 테스트
 
-웹 전체 986개, BFF 전체 2,025개, typecheck, lint:deps, biome이 통과했다(위 실행). 있던 테스트는 부르는 모양과, 주소에 id가 붙은 것만 고쳤다.
+웹 전체 1,012개(main ebf51fd를 받고 R1을 고친 뒤), BFF 전체 2,025개, typecheck, lint:deps, biome이 통과했다. 있던 테스트는 부르는 모양과, 주소에 id가 붙은 것만 고쳤다.
 
-**변이 20가지를 모두 잡는다.** 바꾸지 않은 대조는 통과한다.
+**변이 21가지를 모두 잡는다.** 바꾸지 않은 대조는 통과한다.
 
 - 절반만 고침: Pod만, Redis만, 스트림을 안 닫고 자리만 뺏음, 닫기만 하고 자리를 안 놓음, 상한부터 봄, Pod의 자리나 Redis의 자리에 연결 id를 안 넘김
 - 늦은 정리: 앞의 반납이 새 자리를 지움(Pod, Redis), 연장이 없는 자리를 만듦
 - 넘치게 고침: 앞자리만 같은 id도 지움, 사용자를 안 가림, Redis의 상한을 하나 넘김, 안 밝힌 연결을 하나로 침, 형식을 안 봄, 이미 끊긴 요청도 자리를 잡음
-- 웹과 BFF: BFF가 밝힌 id를 안 씀, 웹이 안 밝힘, 붙을 때마다 새 id, 구독이 모두 같은 id
+- 웹과 BFF: BFF가 밝힌 id를 안 씀, 웹이 안 밝힘, 붙을 때마다 새 id, 구독이 모두 같은 id, `crypto.randomUUID()`로 되돌림
 
 ## 대가와 한계
 
@@ -76,7 +82,6 @@ CI의 Chrome에서 빌드한 웹과 BFF 하나로, 탭마다 프로젝트 화면
 - 새 연결이 다른 Pod로 가면 Redis의 자리는 바로 이어받지만, 앞 Pod의 메모리에는 옛 스트림이 끝날 때까지 남는다. 그 Pod의 상한에만 센다.
 - 멈췄다 돌아온 BFF가 같은 탭의 밀린 요청을 뒤바뀐 차례로 처리하면 산 연결이 닫힐 수 있다. 브라우저가 서버의 `retry`(1~5초) 뒤 다시 붙는다(위 표의 3.0초, 4.5초).
 - Redis가 답하지 않는 동안은 전처럼 Pod마다의 상한만 쓴다.
-- `crypto.randomUUID()`는 HTTPS나 localhost에서만 쓸 수 있다([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/randomUUID)). 업무를 만들 때(`shared/submit-once.ts`)도 이미 쓰고 있지만, 이제 `http://`의 IP 주소로 연 개발 화면은 실시간 연결을 여는 때에 실패한다.
 - 실제 ALB, HTTP/2, Safari, Firefox, 휴대전화, BFF Pod 여럿을 띄운 Chrome은 재지 않았다. Pod 둘은 Redis를 쓰는 테스트로만 보았다.
 
 ## 완료 기준
@@ -103,6 +108,13 @@ CI의 Chrome에서 빌드한 웹과 BFF 하나로, 탭마다 프로젝트 화면
 >
 > 시안에 더할 것은 테스트 하나입니다. 앞 연결이 Redis의 답을 기다리는 사이에 같은 id의 새 연결이 오는 경우인데, 시안의 테스트와 변이가 이 순서를 보지 않습니다. 끊긴 탭 3개와 5개, 멈췄다 돌아온 BFF도 main과 고친 코드로 직접 다시 재겠습니다.
 
+> **Claude(아키텍처 대조, 코디네이터가 전달)**: R1. crypto.randomUUID()는 HTTPS나 localhost에서만 있어, http://로 연 개발 화면(예: 휴대전화에서 PC의 IP 주소로 열 때)의 오늘·프로젝트·상세·인사이트가 모두 오류 화면이 됩니다. [중략]
+>
+> - 제안한 방법: id를 crypto.getRandomValues()로 만들어 모든 환경이 한 길로 갑니다. BFF의 UUID 검사는 그대로 둡니다. [중략]
+>
+> 함께 확인해 주세요. 웹에서 이미 randomUUID를 쓰는 다른 곳(업무 생성 id 등)이 있으면 UUID를 만드는 길이 둘이 되지 않게 하는 것이 나은지, 이미 쓰는 패키지에 같은 일을 하는 것이 있는지 보고, 이 PR의 목적을 넘으면 고치지 말고 후보로 알려 주세요.
+
 ## 작업 로그
 
 - 2026-12-31: 계약, 웹, BFF의 두 자리를 고치고 테스트와 문서 둘을 고쳤다. CI의 임시 커밋으로 전체 검사, 변이, Chrome 비교를 돌린 뒤 되돌리고 main을 받았다.
+- 2026-12-31: 아키텍처 대조의 R1에 동의해 연결 id를 `safeRandomUUID`로 만들고 테스트 하나를 더했다. `http://` 화면과 스크립트 크기를 CI의 임시 커밋으로 재고 되돌렸다.
