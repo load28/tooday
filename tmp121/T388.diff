@@ -1,0 +1,207 @@
+diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
+index 0f5481e..0798760 100644
+--- a/apps/bff/src/platform/connection-limiter.ts
++++ b/apps/bff/src/platform/connection-limiter.ts
+@@ -8,6 +8,7 @@
+  */
+ export interface ConnectionLease {
+   release: () => void;
++  close: () => void;
+   /** 강제 종료 시 호출할 함수(예: stream.abort). closeAllForUser가 쓴다. */
+   onClose: (abort: () => void) => void;
+ }
+@@ -60,6 +61,9 @@ export class ConnectionLimiter implements SseConnectionRegistry {
+ 
+     return {
+       release,
++      close: () => {
++        closeEach([state]);
++      },
+       onClose: (abort) => {
+         // tryAcquire와 onClose 사이에 closeAllForUser가 이미 해제했거나 closeAll이 끝났으면, 등록이 늦어도 즉시 중단한다
+         if (released || this.allClosed) {
+diff --git a/apps/bff/src/platform/sse-seat.ts b/apps/bff/src/platform/sse-seat.ts
+index 73fa63b..bfcb74b 100644
+--- a/apps/bff/src/platform/sse-seat.ts
++++ b/apps/bff/src/platform/sse-seat.ts
+@@ -35,13 +35,17 @@ export async function takeSseSeat({
+   if (!lease) return { fullScope: 'instance' };
+   if (!slots) return { seat: { ...lease, renew: () => {} } };
+ 
+-  // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용한다(가용성 우선).
+-  let holdsSlot = false;
+-  try {
++  const claim = async (): Promise<boolean> => {
+     const { held, takenOverLeaseIds } = await slots.acquire(slot, maxPerUser);
+-    holdsSlot = held;
+     for (const leaseId of takenOverLeaseIds) takeovers.publishSeatTaken({ userId, leaseId });
+-    if (!holdsSlot) {
++    return held;
++  };
++
++  // T060: 모든 Pod를 합친 상한. 슬롯 저장소(Redis) 장애면 로컬 상한만으로 허용하고(가용성 우선), 핑 때 다시 잡는다.
++  let isCounted = false;
++  try {
++    isCounted = await claim();
++    if (!isCounted) {
+       lease.release();
+       return { fullScope: 'global' };
+     }
+@@ -49,16 +53,23 @@ export async function takeSseSeat({
+     logger.warn('sse_slot_backend_error', { message: errorMessage(error) });
+   }
+ 
++  let hasLeft = false;
++  const keepSeat = async () => {
++    if (hasLeft) return;
++    isCounted = await (isCounted ? slots.renew(slot, maxPerUser) : claim());
++    if (!isCounted) lease.close();
++  };
++
+   return {
+     seat: {
+       onClose: lease.onClose,
+       renew: () => {
+-        if (holdsSlot) slots.renew(slot).catch(() => {});
++        keepSeat().catch(() => {});
+       },
+       release: () => {
+         lease.release();
+-        if (!holdsSlot) return;
+-        holdsSlot = false;
++        if (hasLeft) return;
++        hasLeft = true;
+         slots.release(slot).catch(() => {
+           // 임대는 만료로 회수된다
+         });
+diff --git a/apps/bff/src/platform/sse-slots.ts b/apps/bff/src/platform/sse-slots.ts
+index dc7d7ec..03ce97a 100644
+--- a/apps/bff/src/platform/sse-slots.ts
++++ b/apps/bff/src/platform/sse-slots.ts
+@@ -1,5 +1,5 @@
+ import type { RedisClient } from 'bun';
+-import { redisScript } from '#bff/platform/redis/script';
++import { type RedisSend, redisScript } from '#bff/platform/redis/script';
+ import { withTimeout } from '#bff/platform/timeout';
+ 
+ export interface SseSlot {
+@@ -23,7 +23,8 @@ export interface SseSlotAcquisition {
+ export interface SseSlotStore {
+   /** 슬롯을 잡으면 held가 true, 상한이면 false. 저장소 장애는 던진다(호출부가 허용으로 처리한다). */
+   acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition>;
+-  renew(slot: SseSlot): Promise<void>;
++  /** 자리를 이어 가면 true. 저장소가 잃은 자리는 다시 올린다. 같은 연결의 새 자리가 있거나 상한이 찼으면 false. */
++  renew(slot: SseSlot, max: number): Promise<boolean>;
+   release(slot: SseSlot): Promise<void>;
+ }
+ 
+@@ -38,34 +39,41 @@ local t = redis.call('TIME')
+ local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+ `;
+ 
+-const ACQUIRE_SCRIPT = redisScript({
+-  keys: ['slotsKey'],
+-  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
+-  lua: `${NOW_MS}
++const SEAT_LUA = `${NOW_MS}
+ redis.call('ZREMRANGEBYSCORE', slotsKey, '-inf', now)
+-local takenOver = {}
++local isSeated = redis.call('ZSCORE', slotsKey, member)
++local otherLeaseIds = {}
+ for _, held in ipairs(redis.call('ZRANGE', slotsKey, 0, -1)) do
+-  if string.sub(held, 1, #connectionPrefix) == connectionPrefix then
+-    redis.call('ZREM', slotsKey, held)
+-    table.insert(takenOver, string.sub(held, #connectionPrefix + 1))
++  if held ~= member and string.sub(held, 1, #connectionPrefix) == connectionPrefix then
++    table.insert(otherLeaseIds, string.sub(held, #connectionPrefix + 1))
+   end
+ end
+-if redis.call('ZCARD', slotsKey) >= tonumber(max) then
+-  return {0, takenOver}
++local function sit()
++  if not isSeated and redis.call('ZCARD', slotsKey) >= tonumber(max) then return 0 end
++  redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
++  redis.call('PEXPIRE', slotsKey, ttlMs)
++  return 1
+ end
+-redis.call('ZADD', slotsKey, now + tonumber(ttlMs), member)
+-redis.call('PEXPIRE', slotsKey, ttlMs)
+-return {1, takenOver}
++`;
++
++const SEAT_VALUES = {
++  keys: ['slotsKey'],
++  args: ['member', 'connectionPrefix', 'max', 'ttlMs'],
++} as const;
++
++const ACQUIRE_SCRIPT = redisScript({
++  ...SEAT_VALUES,
++  lua: `${SEAT_LUA}
++for _, leaseId in ipairs(otherLeaseIds) do redis.call('ZREM', slotsKey, connectionPrefix .. leaseId) end
++return {sit(), otherLeaseIds}
+ `,
+ });
+ 
+ const RENEW_SCRIPT = redisScript({
+-  keys: ['slotsKey'],
+-  args: ['member', 'ttlMs'],
+-  lua: `${NOW_MS}
+-redis.call('ZADD', slotsKey, 'XX', now + tonumber(ttlMs), member)
+-redis.call('PEXPIRE', slotsKey, ttlMs)
+-return 1
++  ...SEAT_VALUES,
++  lua: `${SEAT_LUA}
++if not isSeated and #otherLeaseIds > 0 then return 0 end
++return sit()
+ `,
+ });
+ 
+@@ -86,33 +94,32 @@ export class RedisSseSlotStore implements SseSlotStore {
+   }
+ 
+   async acquire(slot: SseSlot, max: number): Promise<SseSlotAcquisition> {
+-    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run((command, args) => this.send(command, args), {
+-      slotsKey: slotsKeyOf(slot),
+-      member: memberOf(slot),
+-      connectionPrefix: connectionPrefixOf(slot),
+-      max,
+-      ttlMs: this.ttlMs,
+-    })) as [number, string[]];
++    const [held, takenOverLeaseIds] = (await ACQUIRE_SCRIPT.run(this.send, this.seatValues(slot, max))) as [number, string[]];
+     return { held: held === 1, takenOverLeaseIds };
+   }
+ 
+-  async renew(slot: SseSlot): Promise<void> {
+-    await RENEW_SCRIPT.run((command, args) => this.send(command, args), {
+-      slotsKey: slotsKeyOf(slot),
+-      member: memberOf(slot),
+-      ttlMs: this.ttlMs,
+-    });
++  async renew(slot: SseSlot, max: number): Promise<boolean> {
++    return (await RENEW_SCRIPT.run(this.send, this.seatValues(slot, max))) === 1;
+   }
+ 
+   async release(slot: SseSlot): Promise<void> {
+     await this.send('ZREM', [slotsKeyOf(slot), memberOf(slot)]);
+   }
+ 
+-  private send(command: string, args: string[]): Promise<unknown> {
+-    return withTimeout(
++  private seatValues(slot: SseSlot, max: number) {
++    return {
++      slotsKey: slotsKeyOf(slot),
++      member: memberOf(slot),
++      connectionPrefix: connectionPrefixOf(slot),
++      max,
++      ttlMs: this.ttlMs,
++    };
++  }
++
++  private readonly send: RedisSend = (command, args) =>
++    withTimeout(
+       this.redis.send(command, args),
+       this.timeoutMs,
+       () => new Error(`sse slot redis timeout (${this.timeoutMs}ms)`),
+     );
+-  }
+ }

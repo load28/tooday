@@ -1,3 +1,60 @@
+diff --git a/apps/web/src/entities/task/held-scopes.test.ts b/apps/web/src/entities/task/held-scopes.test.ts
+index d30c834..89ea4b9 100644
+--- a/apps/web/src/entities/task/held-scopes.test.ts
++++ b/apps/web/src/entities/task/held-scopes.test.ts
+@@ -19,7 +19,7 @@ const inWeek: Task = {
+ const snapshot: TaskRangeResponse = { tasks: [], projects: [], cursor: 1 };
+ type Answer = ReturnType<typeof Promise.withResolvers<TaskRangeResponse>>;
+ 
+-function setup(initial?: TaskScope[]) {
++function setup(initial?: TaskScope[], isAnswered: (scope: TaskScope) => boolean = () => false) {
+   const session = new AbortController();
+   const answers: Answer[] = [];
+   const fetch = vi.fn((_scope: TaskScope) => {
+@@ -29,7 +29,7 @@ function setup(initial?: TaskScope[]) {
+   });
+   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
+   const onExpire = vi.fn();
+-  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
++  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, isAnswered, fetch, install, onExpire }, initial);
+   const scopes = { ...created, hold: (scope: TaskScope, asker: object = {}) => created.hold(scope, asker) };
+   const answer = async (settle: (pending: Answer) => void) => {
+     const pending = answers.shift();
+@@ -71,6 +71,34 @@ describe('createHeldScopes', () => {
+     expect(scopes.hold(week).ready).toBe(true);
+   });
+ 
++  it('이미 답을 가진 범위는 묻지 않고 바로 준비돼 있고 받아 둔 범위로 친다. 답을 나중에 갖게 된 범위도 다시 잡을 때 묻지 않는다 (T387)', async () => {
++    let known = [detail];
++    const { scopes, fetch, onExpire, fail } = setup(undefined, (scope) => known.includes(scope));
++    expect(scopes.hold(detail).ready).toBe(true);
++    expect(scopes.loaded()).toEqual([detail]);
++
++    const failed = scopes.hold(week);
++    const seen = expect(failed.ready).rejects.toThrow('끊김');
++    await fail();
++    await seen;
++    known = [week];
++    expect(scopes.hold(week).ready).toBe(true);
++    expect(scopes.loaded()).toEqual([detail, week]);
++    expect(fetch.mock.calls).toEqual([[week]]);
++
++    known = [];
++    expect(scopes.hold(detail).ready).toBe(true);
++    expect(onExpire).not.toHaveBeenCalled();
++  });
++
++  it('이미 답을 가져 묻지 않은 범위도 놓으면 gcTime 뒤에 버린다 (T387)', async () => {
++    const { scopes, onExpire } = setup(undefined, () => true);
++    scopes.hold(detail).release();
++    await vi.advanceTimersByTimeAsync(GC_MS);
++    expect(onExpire).toHaveBeenCalledTimes(1);
++    expect(scopes.loaded()).toEqual([]);
++  });
++
+   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {
+     const { scopes, install, succeed } = setup();
+     const installing = Promise.withResolvers<void>();
 diff --git a/apps/web/src/entities/task/held-scopes.ts b/apps/web/src/entities/task/held-scopes.ts
 index 6ac7777..57c8ed6 100644
 --- a/apps/web/src/entities/task/held-scopes.ts
@@ -27,6 +84,135 @@ index 6ac7777..57c8ed6 100644
        return {
          ready: entry.loaded ? true : readyFor(entry, asker),
          release() {
+diff --git a/apps/web/src/entities/task/known-task.test.ts b/apps/web/src/entities/task/known-task.test.ts
+new file mode 100644
+index 0000000..47ba2b9
+--- /dev/null
++++ b/apps/web/src/entities/task/known-task.test.ts
+@@ -0,0 +1,110 @@
++import type { Task } from '@tooday/shared';
++import { describe, expect, it, vi } from 'vitest';
++import { SyncCursorExpiredError } from '@/entities/task/ports';
++import { deferred, make, project, seed, server, task, week } from '@/entities/task/server-cache.fixture';
++
++const detail = { kind: 'task', id: task.id } as const;
++const nextWeek = { ...task, id: 't2', date: '2026-09-23' } satisfies Task;
++
++async function opened(options?: Parameters<typeof make>[1]) {
++  const remote = server();
++  const data = make(remote.transport, options);
++  await data.preload(week);
++  vi.mocked(remote.transport.snapshot).mockClear();
++  return { remote, data, asked: () => vi.mocked(remote.transport.snapshot).mock.calls.map(([scope]) => scope) };
++}
++
++describe('받아 둔 범위에 든 업무 하나를 연다 (T387)', () => {
++  it('서버에 묻지 않고 연다. 서버가 답하지 않아도 열린다', async () => {
++    const { remote, data, asked } = await opened();
++    vi.mocked(remote.transport.snapshot).mockReturnValue(new Promise(() => {}));
++    await data.preload(detail);
++    expect(data.taskView(detail).toArray).toMatchObject([task]);
++    expect(asked()).toEqual([]);
++  });
++
++  it('서버가 그려 보낸 업무도 묻지 않고 연다', async () => {
++    const remote = server();
++    const data = make(remote.transport, { initial: seed });
++    await data.preload(detail);
++    expect(data.taskView(detail).toArray).toMatchObject([task]);
++    expect(remote.transport.snapshot).not.toHaveBeenCalled();
++  });
++
++  it('연 뒤의 변경과 삭제는 다른 범위처럼 델타로 받는다', async () => {
++    const { remote, data } = await opened();
++    await data.preload(detail);
++    remote.change({ title: '다른 기기의 제목', date: '2026-10-01' });
++    await data.pull();
++    expect(data.taskView(detail).toArray).toMatchObject([{ title: '다른 기기의 제목', date: '2026-10-01' }]);
++    remote.change({}, true);
++    await data.pull();
++    expect(data.taskView(detail).toArray).toEqual([]);
++  });
++
++  it('업무를 받아 둔 범위가 버려져도 연 업무는 남는다', async () => {
++    vi.useFakeTimers();
++    const { data } = await opened({ gcTime: 100 });
++    await data.preload(detail);
++    const view = data.taskView(detail);
++    const watching = view.subscribeChanges(() => {});
++    await data.taskView(week).cleanup();
++    await vi.advanceTimersByTimeAsync(1_000);
++    expect(data.dehydrate().scopes).toEqual([detail]);
++    expect(view.toArray).toMatchObject([task]);
++    watching.unsubscribe();
++  });
++
++  it('받아 둔 적 없는 업무와 지워진 업무는 서버에 묻는다', async () => {
++    const { remote, data, asked } = await opened();
++    remote.rows.set(nextWeek.id, { ...nextWeek, syncSeq: 1, deleted: false });
++    await data.preload({ kind: 'task', id: nextWeek.id });
++    expect(data.tasks.get(nextWeek.id)).toMatchObject(nextWeek);
++    remote.change({}, true);
++    await data.pull();
++    await data.preload(detail);
++    expect(asked()).toEqual([{ kind: 'task', id: nextWeek.id }, detail]);
++  });
++
++  it('원본에 남아 있어도 받아 둔 어느 범위에도 들지 않게 옮겨진 업무는 서버에 묻는다', async () => {
++    const { remote, data, asked } = await opened();
++    remote.change({ date: '2026-10-01' });
++    await data.pull();
++    expect(data.tasks.has(task.id)).toBe(true);
++    await data.preload(detail);
++    expect(asked()).toEqual([detail]);
++  });
++
++  it('범위를 아직 받는 중이면 그 범위에 들 업무라도 서버에 묻는다', async () => {
++    const remote = server();
++    const data = make(remote.transport);
++    await data.preload({ kind: 'projects' });
++    const answer = deferred<Awaited<ReturnType<typeof remote.transport.snapshot>>>();
++    vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(answer.promise);
++    const loading = data.preload(week);
++    const opening = data.preload(detail);
++    await opening;
++    expect(remote.transport.snapshot).toHaveBeenCalledTimes(2);
++    answer.resolve({ tasks: [task], projects: [project], cursor: 1 });
++    await loading;
++  });
++
++  it('업무가 든 프로젝트와 날짜 범위는 그 업무를 갖고 있어도 서버에 묻는다', async () => {
++    const { data, asked } = await opened();
++    const board = { kind: 'project', projectId: project.id } as const;
++    const day = { kind: 'range', from: task.date, to: task.date } as const;
++    await data.preload(board);
++    await data.preload(day);
++    expect(asked()).toEqual([board, day]);
++  });
++
++  it('커서가 만료돼 다시 맞출 때는 묻지 않고 연 업무도 다시 물어, 그사이 옮겨진 업무를 잃지 않는다', async () => {
++    const { remote, data, asked } = await opened();
++    await data.preload(detail);
++    remote.change({ title: '다른 기기의 제목', date: '2026-10-01' });
++    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
++    await data.pull();
++    expect(asked()).toEqual([{ kind: 'projects' }, week, detail]);
++    expect(data.taskView(detail).toArray).toMatchObject([{ title: '다른 기기의 제목', date: '2026-10-01' }]);
++  });
++});
+diff --git a/apps/web/src/entities/task/server-cache.test.ts b/apps/web/src/entities/task/server-cache.test.ts
+index 6b92ec4..86d9dc5 100644
+--- a/apps/web/src/entities/task/server-cache.test.ts
++++ b/apps/web/src/entities/task/server-cache.test.ts
+@@ -67,7 +67,7 @@ describe('공용 Task 데이터', () => {
+         scopes: [{ kind: 'projects' }, week],
+       },
+     });
+-    await data.preload({ kind: 'task', id: task.id });
++    await data.preload({ kind: 'project', projectId: project.id });
+     expect(remote.transport.snapshot).toHaveBeenCalledTimes(1);
+     expect(data.tasks.get(task.id)).toMatchObject(latest.task);
+     expect(data.projects.get(project.id)).toMatchObject(latest.project);
 diff --git a/apps/web/src/entities/task/source-rows.ts b/apps/web/src/entities/task/source-rows.ts
 index fb0f4bb..7fb5685 100644
 --- a/apps/web/src/entities/task/source-rows.ts
@@ -42,6 +228,19 @@ index fb0f4bb..7fb5685 100644
      heldIn(asked: readonly TaskScope[]): HeldRows {
        const others = loadedScopes().filter((scope) => !asked.includes(scope));
        return {
+diff --git a/apps/web/src/entities/task/task-sync.test.ts b/apps/web/src/entities/task/task-sync.test.ts
+index c31cbd4..4d2a1de 100644
+--- a/apps/web/src/entities/task/task-sync.test.ts
++++ b/apps/web/src/entities/task/task-sync.test.ts
+@@ -93,7 +93,7 @@ describe('델타와 스냅샷을 원본에 넣는다', () => {
+     const data = make(remote.transport);
+     await data.preload(week);
+     vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
+-    const loading = data.preload({ kind: 'task', id: task.id });
++    const loading = data.preload({ kind: 'project', projectId: project.id });
+     await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(1));
+     await data.commands.deleteTask({ taskId: task.id });
+     late.resolve({ tasks: [task], projects: [project], cursor: 1 });
 diff --git a/apps/web/src/entities/task/task-sync.ts b/apps/web/src/entities/task/task-sync.ts
 index 17ed5e3..77030f9 100644
 --- a/apps/web/src/entities/task/task-sync.ts
@@ -58,3 +257,19 @@ index 17ed5e3..77030f9 100644
    const rows = createSourceRows({
      loadedScopes: scopes.loaded,
      acceptsNew: (task) => isActing(task.id) || scopes.covers(task),
+diff --git a/docs/conventions/web-cache-policy.md b/docs/conventions/web-cache-policy.md
+index b17051f..c244ae2 100644
+--- a/docs/conventions/web-cache-policy.md
++++ b/docs/conventions/web-cache-policy.md
+@@ -194,6 +194,11 @@ TanStack DB와 그것을 쓰는 캐시는 로그인한 화면만 쓴다. 그래
+ 화면에 다시 들어오거나 저장할 때만 풀리고, 타이머로 되풀이하지는 않는다. 프로젝트 집계를 열다 실패한 뒤 창으로 돌아오거나 연결이
+ 회복되면 TanStack Query가 데이터 없는 Query를 다시 읽어 요청이 나가지만, 화면은 오류 그대로이고 다시 열 때 집계를 새로 읽는다.
+ 
++**받아 둔 범위에 든 업무 하나는 다시 묻지 않고 바로 연다**(`held-scopes.ts`의 `isAnswered`, T387). 목록에서 누른 업무의 상세는 서버의 답을
++기다리지 않고, 서버가 멈춰 있어도 열린다. 새것은 목록이 그렇듯 델타가 싣고 온다. 그 뒤로는 물어서 받은 범위와 똑같이 다룬다. 업무를 준 범위가
++버려져도 남고, 커서가 만료되면 다시 묻는다. 날짜 범위와 프로젝트는 든 업무를 모두 갖고 있는지 알 수 없으므로 늘 묻는다. 받는 중인 범위와,
++옮겨져 받아 둔 어느 범위에도 들지 않는 업무도 묻는다.
++
+ **한 구독이 한 범위를 물어 받은 답은 하나다**(`held-scopes.ts`, T318). 저장이 도는 동안에는 서버에서 받은 것을 스냅샷으로 넣고(T313),
+ DB는 그때마다 구독이 물었던 범위를 다시 묻는다. 읽기에 실패한 구독이 되물으면 요청을 또 보내지 않고 받았던 실패를 돌려준다.
+ 되물어 성공해도 이미 오류가 된 화면은 열리지 않기 때문이다. 화면을 다시 열면 구독이 새것이므로 새로 읽는다.

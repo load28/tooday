@@ -9,6 +9,7 @@ web) ap $2; shift 2; (cd apps/web && timeout 500 vitest run "$@" 2>&1 | grep -E 
 mut) [ ! -f tmp121/$2.diff ] || ap $2; timeout 1000 python3 tmp121/mut.py $2 ${3:-0/1} ;;
 screens) ap $2; bun test ./scripts/chrome.test.ts ./scripts/signed-in-screens.test.ts 2>&1 | grep -E 'pass|fail|rror|xpected|eceived' | tail -40 ;;
 chrome) t=$2; for v in ${@:3}; do git reset -q --hard; git clean -fdq apps; python3 tmp121/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=$v timeout 400 bun test ./tmp121/$t.test.ts 2>&1 | grep -E 'M\||rror|fail' | head -80; done ;;
-lint) biome lint --only=nursery/noUnnecessaryConditions --max-diagnostics=none apps packages 2>&1 | grep -aE '^[a-z].*:[0-9]+:[0-9]+ lint|Found|Checked|unknown|rror' | sort | head -150 ;;
+audit) for d in main $2; do git reset -q --hard; [ $d = main ] || git apply --index tmp121/$d.diff; echo "== $d"; bun install --frozen-lockfile 2>&1 | tail -4; for l in moderate low; do echo "-- $l"; bun audit --prod --audit-level=$l 2>&1 | tail -25; done; git status --short; done; bun run typecheck 2>&1 | grep -E "error|Tasks:"; (cd apps/web && bun run build 2>&1 | tail -3) ;;
+lint) biome lint --only=suspicious/noUnnecessaryConditions --max-diagnostics=none apps packages 2>&1 | grep -aE '^[a-z].*:[0-9]+:[0-9]+ lint|Found|Checked|unknown|rror' | sort | head -150 ;;
 esac
 exit 0
