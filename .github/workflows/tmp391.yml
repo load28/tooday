@@ -14,11 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - run: docker build -q -f apps/web/Dockerfile -t web .
-      - name: Packages in the web output
+      - name: Print the web output
         run: |
           docker create --name webout web
           docker cp webout:/app/.output out
-          echo "files: $(find out/server -type f | wc -l)"
-          grep -rhoE '//#region .*node_modules/.*' out/server | sed -E 's#.*node_modules/((@[^/]+/)?[^/]+)/.*#\1#' | sort | uniq -c
-          find out/server -type d -name node_modules
-          grep -rhoE "(from|import|require\() ?[\"'][^\"'.][^\"']*[\"']" out/server --include=*.mjs | sort | uniq -c
+          tar -C out -cJf server.tar.xz server
+          sha256sum server.tar.xz
+          echo BEGIN
+          base64 -w 4000 server.tar.xz
+          echo END
