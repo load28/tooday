@@ -5,6 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
 import { reopenPage } from '@/app/reopen-page';
+import { receivesSessionCookies } from '@/app/ssr-headers';
 import { subscribeTaskEvents } from '@/app/task-events';
 import { createTrpc } from '@/app/trpc.ts';
 import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
@@ -75,6 +76,7 @@ export function getRouter() {
   const taskCacheSession = createTaskCacheSession(taskTransportFor, typeof window !== 'undefined');
   const auth = createAuthServerCache({
     getCurrentUser: async (signal) => {
+      if (!(await receivesSessionCookies())) return { user: null };
       try {
         return await sessionRpc.getCurrentUser.query(undefined, { signal });
       } catch (error) {

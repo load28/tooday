@@ -1,4 +1,5 @@
 import { createIsomorphicFn } from '@tanstack/react-start';
+import { publicBffUrl } from '@/app/runtime-config';
 
 // T058: SSR이 BFF로 넘기는 요청 헤더. 쿠키 외에 상관관계 ID와 클라이언트 IP 경로를 넘긴다.
 // X-Forwarded-For는 웹이 받은 값 그대로 넘긴다 — 맨 오른쪽은 로드밸런서가 붙인 실제 클라이언트 IP라,
@@ -17,4 +18,14 @@ export const resolveSsrCookieHeaders = createIsomorphicFn()
       if (value) headers[name] = value;
     }
     return headers;
+  });
+
+const hostnameOf = (address: string): string | undefined => URL.parse(address)?.hostname;
+
+export const receivesSessionCookies = createIsomorphicFn()
+  .client(async (): Promise<boolean> => true)
+  .server(async (): Promise<boolean> => {
+    const { getRequestHeader } = await import('@tanstack/react-start/server');
+    const host = getRequestHeader('host');
+    return host === undefined || hostnameOf(`http://${host}`) === hostnameOf(publicBffUrl());
   });

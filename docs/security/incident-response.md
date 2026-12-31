@@ -317,6 +317,11 @@ T189부터 `redis_connection_unresponsive`(`connection: sync-subscribe`)로 남�
 | --- | --- |
 | `ssr_route_failed` (error) | 웹이 화면을 준비하다 실패해 오류 화면(HTML 500)을 냈다. `routeId`는 요청한 화면, `failedRouteId`는 실패한 라우트다. 둘 다 `/_app/tasks/$taskId` 같은 틀이라 주소의 값이 없다. `field_message`와 `stack`은 오류의 문구와 스택이다. BFF가 답한 실패면 `httpStatus`와 `requestId`가 있어, 같은 `requestId`로 BFF 로그를 찾는다. BFF에 연결하지 못했으면 둘 다 없고 `causes`에 원인의 이름과 코드가 있다(예: `TypeError ← Error(ECONNREFUSED)`). `causes`가 `TimeoutError`면 BFF가 웹의 요청 상한(`BFF_REQUEST_TIMEOUT_MS`) 안에 답을 끝내지 않은 것이다. BFF의 답이 JSON이 아니어도 둘은 없고 `causes`만 있다. 셋 다 없으면 웹 코드에서 난 오류이거나 BFF가 200으로 답했지만 모양이 다른 것이다. 이때는 `field_message`와 `stack`으로 찾는다 |
 
+**운영에서 BFF가 멈추거나 죽은 것은 이 줄로 알 수 없다**(T394). 웹과 API의 호스트가 달라 웹이 BFF를 부르지 않으므로, BFF가 답하지 않아도 문서는 200이다.
+BFF Pod의 준비 상태(`kubectl get pods -n tooday`)와 [ALB 액세스 로그](../operations/deployment.md#alb-액세스-로그)에서 API 호스트로 온 요청의 응답 코드로 본다.
+502·503·504와 함께 460도 본다. BFF가 답 없이 멈추면 웹의 요청 상한(30초)이 ALB의 유휴 시간(60초)보다 먼저 와서 브라우저가 연결을 끊고, ALB는 이것을 [460](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-troubleshooting.html)으로 남길 수 있다. 그러면 5xx 지표에는 나타나지 않는다.
+문서와 설정 값으로 본 것이고 실제 ALB에서는 재지 않았다.
+
 같은 실패에 라이브러리가 찍은 줄(`QueryCollection …`, `TanStack DB error …`)이 함께 남을 수 있다. 실패한 화면 수는 `ssr_route_failed`로 센다. `TanStack DB error …` 줄에는 `projects:<사용자 id>`처럼 사용자 id가 든 컬렉션 이름이 있을 수 있어 개인정보로 다룬다.
 
 원문 이메일은 로그에 없다. 특정 이메일을 찾으려면 서버 시크릿으로 같은 HMAC(`createEmailHasher`)을 계산해 `emailHash`로 검색한다.
