@@ -1,0 +1,476 @@
+diff --git a/apps/bff/.env.example b/apps/bff/.env.example
+index e4b2191..7624fc3 100644
+--- a/apps/bff/.env.example
++++ b/apps/bff/.env.example
+@@ -30,6 +30,9 @@ BFF_LOG_FORMAT=pretty
+ # 한 사용자가 Pod 하나에서 함께 돌리는 조회 수 (T289) — 바꾸기 전에 docs/operations/database.md의 연결 계산을 본다
+ # BFF_READS_PER_USER=2
+ 
++# Pod 하나가 함께 여는 SSE 수 (T399) — 넘으면 그 연결은 30~55초마다 변경을 확인한다. 바꾸기 전에 docs/operations/deployment.md의 메모리 계산을 본다
++# BFF_SSE_MAX_CONNECTIONS=5000
++
+ # Redis 리프레시 토큰 저장소 — 미설정이면 DB 테이블 사용.
+ # REDIS_URL=redis://localhost:6379
+ 
+diff --git a/apps/bff/src/auth-abuse.test.ts b/apps/bff/src/auth-abuse.test.ts
+index 7e752c8..8e8f165 100644
+--- a/apps/bff/src/auth-abuse.test.ts
++++ b/apps/bff/src/auth-abuse.test.ts
+@@ -48,7 +48,7 @@ function setup({
+   });
+   const { lines, logger } = recordingLogger();
+   const limiter = new MemoryRateLimiter();
+-  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++  const sseConnections = new ConnectionLimiter(config);
+   const app = testApp({
+     config,
+     ...memoryStores(config),
+@@ -501,6 +501,33 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
+     for (const res of open.slice(1)) await res.body?.cancel();
+   });
+ 
++  it('Pod의 자리가 다 차면 다른 사용자의 연결은 변경 신호 한 번과 다시 올 때를 받고 닫히고, 자리가 나면 열린다 (T399)', async () => {
++    const { app, lines } = setup({ overrides: { sseMaxConnections: 1 } });
++    const seated = await nativeSignup(app);
++    const other = await nativeSignup(app, { email: 'someone-else@tooday.app' });
++    const stream = await sse(app, seated.accessToken);
++    const waits: number[] = [];
++    for (let count = 0; count < 20; count += 1) {
++      const text = await (await sse(app, other.accessToken)).text();
++      const [, wait] = /^event: change\ndata: \nretry: (\d+)\n\n$/.exec(text) ?? [];
++      waits.push(Number(wait));
++    }
++    expect(waits.filter((wait) => wait >= 30_000 && wait < 55_000)).toHaveLength(20);
++    expect(new Set(waits).size).toBeGreaterThan(1);
++    expect(lines.filter(({ message }) => message === 'rate_limited')).toEqual([]);
++    expect(lines.filter(({ message }) => message === 'sse_capacity_reached').map(({ level, fields }) => ({ level, fields }))).toEqual([
++      { level: 'warn', fields: { maxConnections: 1, suppressed: 0 } },
++    ]);
++
++    await stream.body?.cancel();
++    await Bun.sleep(10);
++    const opened = await sse(app, other.accessToken);
++    const reader = opened.body?.getReader();
++    expect(new TextDecoder().decode((await reader?.read())?.value)).toStartWith('event: change');
++    expect(await Promise.race([reader?.read(), Bun.sleep(50).then(() => 'still open')])).toBe('still open');
++    await reader?.cancel();
++  });
++
+   it('자리가 다 차도 같은 연결 id로 다시 붙으면 앞의 스트림을 닫고 그 자리를 이어받는다 (T382)', async () => {
+     const { app, sseConnections } = setup({ overrides: { sseMaxConnectionsPerUser: 2 } });
+     const { accessToken, user } = await nativeSignup(app);
+diff --git a/apps/bff/src/index.ts b/apps/bff/src/index.ts
+index 7acf79a..f172077 100644
+--- a/apps/bff/src/index.ts
++++ b/apps/bff/src/index.ts
+@@ -100,7 +100,7 @@ const { broker: sync, backend: syncBackend, close: closeSyncBroker } = await cre
+ logger.info('sync_broker_ready', { backend: syncBackend });
+ 
+ // T056: 종료 때 이 인스턴스의 SSE를 모두 닫으려고 레지스트리를 여기서 만든다.
+-const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++const sseConnections = new ConnectionLimiter(config);
+ // T060: Redis가 있으면 사용자당 SSE 상한을 모든 Pod 합계로 센다.
+ const sseSlotRedis = redisConnections.open('sse-slots');
+ const sseSlots = sseSlotRedis && new RedisSseSlotStore(sseSlotRedis);
+diff --git a/apps/bff/src/multi-instance.test.ts b/apps/bff/src/multi-instance.test.ts
+index d4de1db..243fcdb 100644
+--- a/apps/bff/src/multi-instance.test.ts
++++ b/apps/bff/src/multi-instance.test.ts
+@@ -42,7 +42,7 @@ async function cluster() {
+     });
+     await broker.start();
+     cleanups.push(() => broker.close());
+-    const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++    const sseConnections = new ConnectionLimiter(config);
+     const app = testApp({
+       config,
+       ...stores,
+@@ -221,7 +221,7 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
+ describe('Redis 없음 — 인메모리 브로커 (T052 A)', () => {
+   function single() {
+     const broker = new InMemorySyncBroker({ logger: silentLogger });
+-    const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++    const sseConnections = new ConnectionLimiter(config);
+     const app = testApp({ config, ...memoryStores(config), sync: broker, revocations: broker, sseConnections });
+     return { app, sseConnections };
+   }
+diff --git a/apps/bff/src/platform/config.test.ts b/apps/bff/src/platform/config.test.ts
+index 7dbaf4a..125c6da 100644
+--- a/apps/bff/src/platform/config.test.ts
++++ b/apps/bff/src/platform/config.test.ts
+@@ -153,6 +153,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
+       trpcAnon: { limit: 300, windowMs: 60_000 },
+     },
+     sseMaxConnectionsPerUser: 5,
++    sseMaxConnections: 5_000,
+     sseMaxLifetimeMs: 900_000,
+     readsPerUser: 2,
+     quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
+diff --git a/apps/bff/src/platform/config/limits.ts b/apps/bff/src/platform/config/limits.ts
+index c8e61c6..f23f2c8 100644
+--- a/apps/bff/src/platform/config/limits.ts
++++ b/apps/bff/src/platform/config/limits.ts
+@@ -38,6 +38,7 @@ export interface LimitsConfig {
+   rateLimits: RateLimitsConfig;
+   /** SSE(/sync/events) 사용자당 동시 연결 상한 — 인스턴스 로컬 카운트. */
+   sseMaxConnectionsPerUser: number;
++  sseMaxConnections: number;
+   /** SSE 연결 최대 수명(ms) — 지나면 서버가 닫고 클라이언트가 재인증하며 다시 붙는다(스펙 v1.2: 15분). */
+   sseMaxLifetimeMs: number;
+   readsPerUser: number;
+@@ -63,6 +64,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
+ };
+ 
+ export const DEFAULT_SSE_MAX_CONNECTIONS_PER_USER = 5;
++export const DEFAULT_SSE_MAX_CONNECTIONS = 5_000;
+ export const DEFAULT_SSE_MAX_LIFETIME_MS = 15 * 60 * 1000;
+ export const DEFAULT_READS_PER_USER = 2;
+ export const DEFAULT_USER_QUOTAS: UserQuotas = { tasksPerUser: 10_000, projectsPerUser: 200 };
+@@ -94,6 +96,11 @@ export function loadLimitsConfig(env: Env): LimitsConfig {
+       min: 1,
+       max: SAFE_INTEGER,
+     }),
++    sseMaxConnections: readInteger(env, 'BFF_SSE_MAX_CONNECTIONS', {
++      fallback: DEFAULT_SSE_MAX_CONNECTIONS,
++      min: 1,
++      max: SAFE_INTEGER,
++    }),
+     sseMaxLifetimeMs: readInteger(env, 'BFF_SSE_MAX_LIFETIME_MS', {
+       fallback: DEFAULT_SSE_MAX_LIFETIME_MS,
+       min: 1,
+diff --git a/apps/bff/src/platform/config/testing.ts b/apps/bff/src/platform/config/testing.ts
+index b5fc43d..c93866f 100644
+--- a/apps/bff/src/platform/config/testing.ts
++++ b/apps/bff/src/platform/config/testing.ts
+@@ -3,6 +3,7 @@ import {
+   DEFAULT_PASSWORD_HASH_LIMITS,
+   DEFAULT_RATE_LIMITS,
+   DEFAULT_READS_PER_USER,
++  DEFAULT_SSE_MAX_CONNECTIONS,
+   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+   DEFAULT_SSE_MAX_LIFETIME_MS,
+   DEFAULT_USER_QUOTAS,
+@@ -23,6 +24,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
+     trustedProxyHops: 0,
+     rateLimits: DEFAULT_RATE_LIMITS,
+     sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
++    sseMaxConnections: DEFAULT_SSE_MAX_CONNECTIONS,
+     sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
+     jwtSecret: 'test-only-not-a-secret-jwt',
+     jwtSecretPrevious: null,
+diff --git a/apps/bff/src/platform/connection-limiter.test.ts b/apps/bff/src/platform/connection-limiter.test.ts
+index 407d755..aa462bf 100644
+--- a/apps/bff/src/platform/connection-limiter.test.ts
++++ b/apps/bff/src/platform/connection-limiter.test.ts
+@@ -2,10 +2,38 @@ import { describe, expect, it } from 'bun:test';
+ import { ConnectionLimiter } from '#bff/platform/connection-limiter';
+ 
+ const seat = (connectionId: string = crypto.randomUUID(), leaseId: string = crypto.randomUUID()) => ({ connectionId, leaseId });
++const limiterOf = (sseMaxConnectionsPerUser: number, sseMaxConnections = 100) =>
++  new ConnectionLimiter({ sseMaxConnectionsPerUser, sseMaxConnections });
+ 
+ describe('ConnectionLimiter', () => {
++  it('모두 합친 상한이 차면 다른 사용자도 거절하고, 하나가 떠나거나 닫히면 그만큼만 다시 받는다', () => {
++    const limiter = limiterOf(2, 3);
++    const a = limiter.tryAcquire('u1', seat());
++    limiter.tryAcquire('u1', seat());
++    expect(limiter.isFull).toBe(false);
++    limiter.tryAcquire('u2', seat());
++    expect(limiter.isFull).toBe(true);
++    expect(limiter.tryAcquire('u3', seat())).toBeNull();
++    a?.release();
++    a?.release();
++    expect(limiter.tryAcquire('u3', seat())).not.toBeNull();
++    expect(limiter.tryAcquire('u4', seat())).toBeNull();
++    limiter.closeAllForUser('u1');
++    expect(limiter.tryAcquire('u4', seat())).not.toBeNull();
++    expect(limiter.tryAcquire('u5', seat())).toBeNull();
++  });
++
++  it('차 있어도 같은 연결이 다시 오면 옛 자리를 이어받는다', () => {
++    const limiter = limiterOf(2, 1);
++    const aborted: string[] = [];
++    limiter.tryAcquire('u1', seat('tab'))?.onClose(() => aborted.push('old'));
++    expect(limiter.tryAcquire('u1', seat('tab'))).not.toBeNull();
++    expect(aborted).toEqual(['old']);
++    expect(limiter.tryAcquire('u1', seat('other'))).toBeNull();
++  });
++
+   it('키당 상한까지만 획득하고, 반환하면 다시 획득할 수 있다', () => {
+-    const limiter = new ConnectionLimiter(2);
++    const limiter = limiterOf(2);
+     const a = limiter.tryAcquire('u1', seat());
+     const b = limiter.tryAcquire('u1', seat());
+     expect(a).not.toBeNull();
+@@ -18,7 +46,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('release를 여러 번 불러도 한 번만 반영된다 (abort + finally 중복 경로)', () => {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const lease = limiter.tryAcquire('u1', seat());
+     limiter.tryAcquire('u1', seat());
+     lease?.release();
+@@ -28,7 +56,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('closeAllForUser는 해당 사용자의 열린 연결만 abort하고 카운트를 정확히 한 번 되돌린다', () => {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const aborted: string[] = [];
+     const a1 = limiter.tryAcquire('u1', seat());
+     const a2 = limiter.tryAcquire('u1', seat());
+@@ -57,7 +85,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('tryAcquire와 onClose 사이에 closeAllForUser가 해제하면, 늦게 온 onClose가 즉시 abort한다', () => {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const lease = limiter.tryAcquire('u1', seat());
+     expect(lease).not.toBeNull();
+     expect(limiter.closeAllForUser('u1')).toBe(1);
+@@ -74,7 +102,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('abort가 등록되지 않은 연결도 closeAllForUser가 카운트만은 되돌린다', () => {
+-    const limiter = new ConnectionLimiter(2);
++    const limiter = limiterOf(2);
+     limiter.tryAcquire('u1', seat());
+     limiter.tryAcquire('u1', seat());
+     expect(limiter.closeAllForUser('u1')).toBe(2);
+@@ -83,7 +111,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('자리의 close는 그 연결만 중단하고 자리를 한 번 놓는다 (T388)', () => {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const aborted: string[] = [];
+     const mine = limiter.tryAcquire('u1', seat());
+     const other = limiter.tryAcquire('u1', seat());
+@@ -97,7 +125,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
+-    const limiter = new ConnectionLimiter(2);
++    const limiter = limiterOf(2);
+     const closed: string[] = [];
+     const open = (name: string, userId: string, connectionId: string) => {
+       const lease = limiter.tryAcquire(userId, seat(connectionId));
+@@ -120,7 +148,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   it('close는 그 임대의 연결만 닫고, 같은 연결 id로 이어받은 뒤의 연결은 두고 간다 (T382)', () => {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const closed: string[] = [];
+     const open = (name: string, userId: string, connectionId: string) =>
+       limiter.tryAcquire(userId, seat(connectionId, name))?.onClose(() => closed.push(name));
+@@ -140,7 +168,7 @@ describe('ConnectionLimiter', () => {
+   });
+ 
+   function openConnections(userIds: readonly string[]) {
+-    const limiter = new ConnectionLimiter(5);
++    const limiter = limiterOf(5);
+     const closed: string[] = [];
+     const open = (userId: string) => {
+       const lease = limiter.tryAcquire(userId, seat());
+diff --git a/apps/bff/src/platform/connection-limiter.ts b/apps/bff/src/platform/connection-limiter.ts
+index 0798760..6665630 100644
+--- a/apps/bff/src/platform/connection-limiter.ts
++++ b/apps/bff/src/platform/connection-limiter.ts
+@@ -1,3 +1,5 @@
++import type { LimitsConfig } from '#bff/platform/config/limits';
++
+ /**
+  * 키(사용자)별 동시 연결 레지스트리 — 인스턴스 로컬 카운트.
+  * tryAcquire가 성공하면 lease를 돌려준다. release는 여러 번 불려도 한 번만 반영된다
+@@ -36,14 +38,19 @@ function closeEach(open: readonly LeaseState[]): number {
+ 
+ export class ConnectionLimiter implements SseConnectionRegistry {
+   private readonly leases = new Map<string, Map<string, LeaseState>>();
++  private openCount = 0;
+   private allClosed = false;
+ 
+-  constructor(private readonly maxPerKey: number) {}
++  constructor(private readonly limits: Pick<LimitsConfig, 'sseMaxConnectionsPerUser' | 'sseMaxConnections'>) {}
++
++  get isFull(): boolean {
++    return this.openCount >= this.limits.sseMaxConnections;
++  }
+ 
+   tryAcquire(key: string, { connectionId, leaseId }: { connectionId: string; leaseId: string }): ConnectionLease | null {
+     const previous = this.leases.get(key)?.get(connectionId);
+     if (previous) closeEach([previous]);
+-    if (this.count(key) >= this.maxPerKey) return null;
++    if (this.isFull || this.count(key) >= this.limits.sseMaxConnectionsPerUser) return null;
+ 
+     const held = this.leases.get(key) ?? new Map<string, LeaseState>();
+     this.leases.set(key, held);
+@@ -53,11 +60,13 @@ export class ConnectionLimiter implements SseConnectionRegistry {
+     const release = () => {
+       if (released) return;
+       released = true;
++      this.openCount -= 1;
+       held.delete(connectionId);
+       if (held.size === 0) this.leases.delete(key);
+     };
+     state.release = release;
+     held.set(connectionId, state);
++    this.openCount += 1;
+ 
+     return {
+       release,
+diff --git a/apps/bff/src/platform/env.test.ts b/apps/bff/src/platform/env.test.ts
+index 1d813d2..e223336 100644
+--- a/apps/bff/src/platform/env.test.ts
++++ b/apps/bff/src/platform/env.test.ts
+@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
+ import { loadConfig } from '#bff/platform/config';
+ import {
+   DEFAULT_RATE_LIMITS,
++  DEFAULT_SSE_MAX_CONNECTIONS,
+   DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
+   DEFAULT_SSE_MAX_LIFETIME_MS,
+ } from '#bff/platform/config/limits';
+@@ -97,6 +98,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+     'BFF_REFRESH_ABSOLUTE_TTL_MS',
+     'BFF_SESSION_CUTOFF_CACHE_TTL_MS',
+     'BFF_SSE_MAX_CONNECTIONS_PER_USER',
++    'BFF_SSE_MAX_CONNECTIONS',
+     'BFF_SSE_MAX_LIFETIME_MS',
+     'BFF_READS_PER_USER',
+     'BFF_BODY_LIMIT_BYTES',
+@@ -167,6 +169,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+     expect(loadConfig({})).toMatchObject({
+       rateLimits: DEFAULT_RATE_LIMITS,
+       sseMaxConnectionsPerUser: DEFAULT_SSE_MAX_CONNECTIONS_PER_USER,
++      sseMaxConnections: DEFAULT_SSE_MAX_CONNECTIONS,
+       sseMaxLifetimeMs: DEFAULT_SSE_MAX_LIFETIME_MS,
+       accessTtlMs: 900_000,
+       refreshIdleTtlMs: 1_209_600_000,
+@@ -190,10 +193,12 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
+       BFF_PG_IDLE_IN_TX_TIMEOUT_MS: '20',
+       BFF_PG_CONNECT_TIMEOUT_MS: '21',
+       BFF_PG_IDLE_TIMEOUT_MS: '22',
++      BFF_SSE_MAX_CONNECTIONS: '23',
+     });
+     expect(config).toMatchObject({
+       rateLimits: { loginIp: { limit: 11, windowMs: 12 } },
+       sseMaxConnectionsPerUser: 13,
++      sseMaxConnections: 23,
+       sseMaxLifetimeMs: 14,
+       accessTtlMs: 15,
+       refreshIdleTtlMs: 16,
+diff --git a/apps/bff/src/platform/sse-seat.test.ts b/apps/bff/src/platform/sse-seat.test.ts
+index d3dd254..ad214b7 100644
+--- a/apps/bff/src/platform/sse-seat.test.ts
++++ b/apps/bff/src/platform/sse-seat.test.ts
+@@ -34,7 +34,7 @@ async function cluster() {
+   }
+ 
+   function pod() {
+-    const connections = new ConnectionLimiter(MAX + 1);
++    const connections = new ConnectionLimiter({ sseMaxConnectionsPerUser: MAX + 1, sseMaxConnections: 100 });
+     const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+     takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
+     return {
+diff --git a/apps/bff/src/platform/sse-seat.ts b/apps/bff/src/platform/sse-seat.ts
+index c60781f..9777086 100644
+--- a/apps/bff/src/platform/sse-seat.ts
++++ b/apps/bff/src/platform/sse-seat.ts
+@@ -8,7 +8,7 @@ export interface SseSeat extends Omit<ConnectionLease, 'close'> {
+   renew: () => void;
+ }
+ 
+-export type SseSeatResult = { seat: SseSeat } | { fullScope: 'instance' | 'global' };
++export type SseSeatResult = { seat: SseSeat } | { fullScope: 'instance' | 'global' } | { podIsFull: true };
+ 
+ export interface TakeSseSeatInput {
+   userId: string;
+@@ -32,7 +32,7 @@ export async function takeSseSeat({
+   const slot: SseSlot = { userId, connectionId, leaseId: crypto.randomUUID() };
+   // T051-A: 사용자당 동시 연결 상한(인스턴스 로컬). 강제 종료(closeAllForUser·종료)용 레지스트리도 겸한다.
+   const lease = connections.tryAcquire(userId, slot);
+-  if (!lease) return { fullScope: 'instance' };
++  if (!lease) return connections.isFull ? { podIsFull: true } : { fullScope: 'instance' };
+   if (!slots) return { seat: { ...lease, renew: () => {} } };
+ 
+   const claim = async (): Promise<boolean> => {
+diff --git a/apps/bff/src/sse-shutdown.test.ts b/apps/bff/src/sse-shutdown.test.ts
+index 7edc2a9..6c7ea0c 100644
+--- a/apps/bff/src/sse-shutdown.test.ts
++++ b/apps/bff/src/sse-shutdown.test.ts
+@@ -26,7 +26,7 @@ async function serveSse({ connections, beforeRequest = async () => {} }: ServeSs
+   const config = loadConfig({ NODE_ENV: 'test' });
+   const stores = memoryStores(config);
+   const sync = new InMemorySyncBroker({ logger: silentLogger });
+-  const sseConnections = new ConnectionLimiter(config.sseMaxConnectionsPerUser);
++  const sseConnections = new ConnectionLimiter(config);
+   const app = testApp({ config, ...stores, sync, sseConnections });
+   const server = Bun.serve({
+     port: 0,
+diff --git a/apps/bff/src/sync-events.ts b/apps/bff/src/sync-events.ts
+index 8d35bbf..30bae50 100644
+--- a/apps/bff/src/sync-events.ts
++++ b/apps/bff/src/sync-events.ts
+@@ -14,6 +14,7 @@ import { isMeantForAnotherAccount } from '#bff/modules/auth/token';
+ import { getClientIp } from '#bff/platform/client-ip';
+ import type { BffConfig } from '#bff/platform/config';
+ import type { ConnectionLimiter } from '#bff/platform/connection-limiter';
++import { createThrottledWarn } from '#bff/platform/log-throttle';
+ import type { Logger } from '#bff/platform/logging';
+ import { errorMessage } from '#bff/platform/logging';
+ import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
+@@ -23,6 +24,8 @@ import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
+ 
+ /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
+ export const SSE_LIMIT_RETRY_MS = 30_000;
++const SSE_POLL_MIN_MS = 30_000;
++const SSE_POLL_SPREAD_MS = 25_000;
+ const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
+ const SSE_UNVERIFIED_RETRY_SPREAD_MS = 20_000;
+ const SSE_RECONNECT_MIN_MS = 1000;
+@@ -39,6 +42,11 @@ export function reconnectLater(c: Context): Response {
+   return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
+ }
+ 
++function signalOnceAndReconnect(c: Context): Response {
++  const retry = SSE_POLL_MIN_MS + Math.floor(Math.random() * SSE_POLL_SPREAD_MS);
++  return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_CHANGE_EVENT, data: '', retry }));
++}
++
+ function connectionIdOf(c: Context): string {
+   const stated = c.req.query(SYNC_CONNECTION_PARAM);
+   return stated !== undefined && isEntityId(stated) ? stated : crypto.randomUUID();
+@@ -58,6 +66,7 @@ export interface SyncEventsDeps {
+  * 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
+  */
+ export function createSyncEventsHandler({ config, sync, connections, slots, takeovers, logger }: SyncEventsDeps) {
++  const warnThrottled = createThrottledWarn<'sse_capacity_reached'>({ logger });
+   takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
+   return async (c: Context<AuthedEnv>): Promise<Response> => {
+     const { userId, isSessionStillLive } = c.get('auth');
+@@ -74,6 +83,10 @@ export function createSyncEventsHandler({ config, sync, connections, slots, take
+       takeovers,
+       logger,
+     });
++    if ('podIsFull' in taken) {
++      warnThrottled('sse_capacity_reached', { maxConnections: config.sseMaxConnections });
++      return signalOnceAndReconnect(c);
++    }
+     if ('fullScope' in taken) {
+       logSecurityEvent(logger, 'rate_limited', {
+         ip: getClientIp(c, config),
+diff --git a/apps/bff/src/testing.ts b/apps/bff/src/testing.ts
+index 93b005c..cda3765 100644
+--- a/apps/bff/src/testing.ts
++++ b/apps/bff/src/testing.ts
+@@ -46,7 +46,7 @@ export function testApp(deps: TestAppDeps) {
+     sync: new InMemorySyncBroker({ logger: silentLogger }),
+     rateLimiters: { memory: limiter, open: limiter },
+     logger: silentLogger,
+-    sseConnections: new ConnectionLimiter(config.sseMaxConnectionsPerUser),
++    sseConnections: new ConnectionLimiter(config),
+     revocations: new InMemorySyncBroker({ logger: silentLogger }),
+     takeovers: new InMemorySyncBroker({ logger: silentLogger }),
+     sseSlots: null,

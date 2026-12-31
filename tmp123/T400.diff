@@ -1,0 +1,102 @@
+diff --git a/apps/bff/src/platform/redis-sync-broker.ts b/apps/bff/src/platform/redis-sync-broker.ts
+index 70f7010..8a88403 100644
+--- a/apps/bff/src/platform/redis-sync-broker.ts
++++ b/apps/bff/src/platform/redis-sync-broker.ts
+@@ -14,7 +14,7 @@ import {
+   type SyncListener,
+   type TakenSeat,
+ } from '#bff/platform/sync-broker';
+-import { parseSyncMessage, type SyncMessage } from '#bff/platform/sync-message';
++import { parseSyncMessage, type SyncEvent, type SyncMessage } from '#bff/platform/sync-message';
+ 
+ /** 모든 인스턴스가 공유하는 단일 pub/sub 채널 (T052 A — `sync:{userId}` 채널 대신 payload에 userId) */
+ export const SYNC_CHANNEL = 'sync';
+@@ -28,6 +28,19 @@ export const DEFAULT_RESUBSCRIBE_SIGNAL_SPREAD_MS = 5_000;
+ 
+ type SyncBrokerWarning = 'sync_broker_publish_failed' | 'sync_broker_subscribe_failed';
+ 
++function deliverTo(local: InMemorySyncBroker, event: SyncEvent): void {
++  switch (event.type) {
++    case 'change':
++      return local.notify(event.userId);
++    case 'revoked':
++      return local.publishSessionsRevoked(event.userId);
++    case 'seat-taken':
++      return local.publishSeatTaken(event);
++    default:
++      event satisfies never;
++  }
++}
++
+ export interface RedisSyncBrokerDeps {
+   /** 일반 명령 연결(PUBLISH). 캐시 등 다른 용도와 공유해도 된다. */
+   publisher: Pick<RedisClient, 'publish'>;
+@@ -104,13 +117,11 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
+   }
+ 
+   notify(userId: string): void {
+-    this.local.notify(userId);
+-    this.publish({ v: 1, origin: this.instanceId, type: 'change', userId });
++    this.broadcast({ type: 'change', userId });
+   }
+ 
+   publishSessionsRevoked(userId: string): void {
+-    this.local.publishSessionsRevoked(userId);
+-    this.publish({ v: 1, origin: this.instanceId, type: 'revoked', userId });
++    this.broadcast({ type: 'revoked', userId });
+   }
+ 
+   onSessionsRevoked(listener: SessionsRevokedListener): () => void {
+@@ -118,14 +129,18 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
+   }
+ 
+   publishSeatTaken(seat: TakenSeat): void {
+-    this.local.publishSeatTaken(seat);
+-    this.publish({ v: 1, origin: this.instanceId, type: 'seat-taken', ...seat });
++    this.broadcast({ type: 'seat-taken', ...seat });
+   }
+ 
+   onSeatTaken(listener: SeatTakenListener): () => void {
+     return this.local.onSeatTaken(listener);
+   }
+ 
++  private broadcast(event: SyncEvent): void {
++    deliverTo(this.local, event);
++    this.publish({ v: 1, origin: this.instanceId, ...event });
++  }
++
+   private publish(message: SyncMessage): void {
+     this.deps.publisher.publish(this.channel, JSON.stringify(message)).catch((error: unknown) => {
+       this.logError('sync_broker_publish_failed', error);
+@@ -135,17 +150,7 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
+   private receive(raw: string): void {
+     const message = parseSyncMessage(raw);
+     if (!message || message.origin === this.instanceId) return;
+-    switch (message.type) {
+-      case 'change':
+-        this.local.notify(message.userId);
+-        break;
+-      case 'revoked':
+-        this.local.publishSessionsRevoked(message.userId);
+-        break;
+-      case 'seat-taken':
+-        this.local.publishSeatTaken(message);
+-        break;
+-    }
++    deliverTo(this.local, message);
+   }
+ 
+   /** 구독이 걸린 뒤 — 구독이 없던 사이 놓친 변경을 커서로 따라잡게 모든 로컬 구독자에게 1회 신호 */
+diff --git a/apps/bff/src/platform/sync-message.ts b/apps/bff/src/platform/sync-message.ts
+index f5e21cd..549c8eb 100644
+--- a/apps/bff/src/platform/sync-message.ts
++++ b/apps/bff/src/platform/sync-message.ts
+@@ -19,6 +19,8 @@ const syncMessageSchema = v.variant('type', [
+ ]);
+ 
+ export type SyncMessage = v.InferOutput<typeof syncMessageSchema>;
++type WithoutEnvelope<Message> = Message extends SyncMessage ? Omit<Message, 'v' | 'origin'> : never;
++export type SyncEvent = WithoutEnvelope<SyncMessage>;
+ 
+ /** 채널 메시지 검증 — 형식이 다르면 버린다(다른 용도의 PUBLISH나 손상된 메시지가 오동작을 일으키지 않게) */
+ export function parseSyncMessage(raw: string): SyncMessage | null {
