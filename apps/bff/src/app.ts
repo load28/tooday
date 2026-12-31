@@ -20,7 +20,7 @@ import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import type { Readiness } from '#bff/platform/readiness';
 import { createEmailHasher } from '#bff/platform/security-events';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
-import type { SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
+import type { SeatTakeoverBus, SessionRevocationBus, SyncBroker } from '#bff/platform/sync-broker';
 import { createUserTurns } from '#bff/platform/user-turns';
 import { createSyncEventsHandler, reconnectLater } from '#bff/sync-events';
 import { COMPRESSED_LIST_PATHS } from '#bff/trpc/compressed-lists';
@@ -48,6 +48,7 @@ export interface AppDeps {
    * Redis가 있으면 모든 인스턴스에서, 없으면 이 인스턴스에서만 끊는다(index.ts는 sync와 같은 브로커를 넣는다).
    */
   revocations: SessionRevocationBus;
+  takeovers: SeatTakeoverBus;
   /** T060: 모든 Pod 공유 SSE 슬롯(Redis). null이면 인스턴스 로컬 상한만 쓴다. */
   sseSlots: SseSlotStore | null;
   /** T056: `/ready` 판단. */
@@ -142,6 +143,7 @@ export function createApp(deps: AppDeps) {
       sync: deps.sync,
       connections: sseConnections,
       slots: deps.sseSlots,
+      takeovers: deps.takeovers,
       logger: log,
     }),
   );

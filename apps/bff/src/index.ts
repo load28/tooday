@@ -133,6 +133,7 @@ const app = createApp({
   projects: new SqlProjectStore(db, config.quotas),
   sync,
   revocations: sync,
+  takeovers: sync,
   logger,
   rateLimiters,
   sseConnections,

@@ -1,6 +1,8 @@
 import {
+  isEntityId,
   SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
+  SYNC_CONNECTION_PARAM,
   SYNC_EVENTS_PATH,
   SYNC_PING_EVENT,
   SYNC_PING_INTERVAL_MS,
@@ -17,7 +19,7 @@ import { errorMessage } from '#bff/platform/logging';
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 import { type SseSeat, takeSseSeat } from '#bff/platform/sse-seat';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
-import type { SyncBroker } from '#bff/platform/sync-broker';
+import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
 
 /** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
 export const SSE_LIMIT_RETRY_MS = 30_000;
@@ -37,11 +39,17 @@ export function reconnectLater(c: Context): Response {
   return reconnectAfter(c, SSE_UNVERIFIED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_UNVERIFIED_RETRY_SPREAD_MS));
 }
 
+function connectionIdOf(c: Context): string {
+  const stated = c.req.query(SYNC_CONNECTION_PARAM);
+  return stated !== undefined && isEntityId(stated) ? stated : crypto.randomUUID();
+}
+
 export interface SyncEventsDeps {
   config: BffConfig;
   sync: SyncBroker;
   connections: ConnectionLimiter;
   slots: SseSlotStore | null;
+  takeovers: SeatTakeoverBus;
   logger: Logger;
 }
 
@@ -49,13 +57,23 @@ export interface SyncEventsDeps {
  * 동기화 신호 채널 — "네 데이터 바뀜"만 흘린다. 클라이언트는 신호를 받으면
  * 자기 커서로 task.changes를 당긴다 (신호 유실·중복은 커서가 흡수).
  */
-export function createSyncEventsHandler({ config, sync, connections, slots, logger }: SyncEventsDeps) {
+export function createSyncEventsHandler({ config, sync, connections, slots, takeovers, logger }: SyncEventsDeps) {
+  takeovers.onSeatTaken(({ userId, leaseId }) => connections.close(userId, leaseId));
   return async (c: Context<AuthedEnv>): Promise<Response> => {
     const { userId, isSessionStillLive } = c.get('auth');
     if (isMeantForAnotherAccount({ c, userId })) {
       return streamSSE(c, (stream) => stream.writeSSE({ event: SYNC_ACCOUNT_CHANGED_EVENT, data: '' }));
     }
-    const taken = await takeSseSeat({ userId, maxPerUser: config.sseMaxConnectionsPerUser, connections, slots, logger });
+    if (c.req.raw.signal.aborted) return c.body(null);
+    const taken = await takeSseSeat({
+      userId,
+      connectionId: connectionIdOf(c),
+      maxPerUser: config.sseMaxConnectionsPerUser,
+      connections,
+      slots,
+      takeovers,
+      logger,
+    });
     if ('fullScope' in taken) {
       logSecurityEvent(logger, 'rate_limited', {
         ip: getClientIp(c, config),

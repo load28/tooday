@@ -4,7 +4,7 @@
  * Bearer 로그아웃 폐기, SSE 동시 연결 상한·최대 수명, 보안 이벤트 로그(원문 미기록).
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
+import { CLIENT_KIND_HEADER, NATIVE_CLIENT_KIND, SYNC_CONNECTION_PARAM, SYNC_EVENTS_PATH, TRPC_ENDPOINT } from '@tooday/shared';
 import type { AppDeps } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import type { BffConfig } from '#bff/platform/config';
@@ -13,8 +13,8 @@ import { testConfig } from '#bff/platform/config/testing';
 import { ConnectionLimiter } from '#bff/platform/connection-limiter';
 import { MemoryRateLimiter } from '#bff/platform/rate-limit/memory';
 import { createEmailHasher } from '#bff/platform/security-events';
-import type { SseSlotStore } from '#bff/platform/sse-slots';
-import type { SyncBroker } from '#bff/platform/sync-broker';
+import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
+import type { SyncBroker, TakenSeat } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
 import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
@@ -30,11 +30,13 @@ function setup({
   overrides = {},
   sync,
   sseSlots = null,
+  takeovers = new InMemorySyncBroker({ logger: silentLogger }),
 }: {
   rateLimits?: Partial<RateLimitsConfig>;
   overrides?: Partial<BffConfig>;
   sync?: SyncBroker;
   sseSlots?: AppDeps['sseSlots'];
+  takeovers?: AppDeps['takeovers'];
 } = {}) {
   const config = testConfig({
     jwtSecret: JWT_SECRET,
@@ -55,6 +57,7 @@ function setup({
     rateLimiters: { memory: limiter, open: limiter },
     sseConnections,
     sseSlots,
+    takeovers,
   });
   return { app, config, lines, limiter, sseConnections };
 }
@@ -473,8 +476,8 @@ describe('auth.logout — Bearer(네이티브) 폐기', () => {
 });
 
 describe('SSE 동시 연결 상한·최대 수명', () => {
-  const sse = (app: TestApp, token: string) =>
-    app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
+  const sse = (app: TestApp, token: string, query = '') =>
+    app.request(`${SYNC_EVENTS_PATH}${query}`, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
 
   it('사용자당 5개까지, 6번째는 재접속 대기만 담은 스트림. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
     const { app } = setup();
@@ -496,6 +499,50 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     expect(again.status).toBe(200);
     open.push(again);
     for (const res of open.slice(1)) await res.body?.cancel();
+  });
+
+  it('자리가 다 차도 같은 연결 id로 다시 붙으면 앞의 스트림을 닫고 그 자리를 이어받는다 (T382)', async () => {
+    const { app, sseConnections } = setup({ overrides: { sseMaxConnectionsPerUser: 2 } });
+    const { accessToken, user } = await nativeSignup(app);
+    const tab = `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
+    const before = await sse(app, accessToken, tab);
+    const other = await sse(app, accessToken, `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`);
+    const after = await sse(app, accessToken, tab);
+    expect(await before.text()).toStartWith('event: change');
+    expect(sseConnections.count(user.id)).toBe(2);
+    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+
+    const someoneElse = await nativeSignup(app, { email: 'someone-else@tooday.app' });
+    const sameIdOfAnother = await sse(app, someoneElse.accessToken, tab);
+    expect(sseConnections.count(user.id)).toBe(2);
+    for (const { body } of [other, after, sameIdOfAnother]) await body?.cancel();
+  });
+
+  it.each(['', `?${SYNC_CONNECTION_PARAM}=`, `?${SYNC_CONNECTION_PARAM}=tab`])(
+    '연결 id를 밝히지 않았거나 UUID가 아니면 저마다 다른 연결로 센다: "%s"',
+    async (query) => {
+      const { app, sseConnections } = setup();
+      const { accessToken, user } = await nativeSignup(app);
+      const open = [await sse(app, accessToken, query), await sse(app, accessToken, query)];
+      expect(sseConnections.count(user.id)).toBe(2);
+      for (const { body } of open) await body?.cancel();
+    },
+  );
+
+  it('처리하기 전에 이미 끊긴 요청은 같은 연결 id의 산 스트림에서 자리를 뺏지 않는다 (T382)', async () => {
+    const sync = new InMemorySyncBroker({ logger: silentLogger });
+    const { app, sseConnections } = setup({ sync });
+    const { accessToken, user } = await nativeSignup(app);
+    const address = `${SYNC_EVENTS_PATH}?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const live = (await app.request(address, { headers })).body?.pipeThrough(new TextDecoderStream()).getReader();
+    expect((await live?.read())?.value).toStartWith('event: change');
+    const late = await app.request(address, { headers, signal: AbortSignal.abort() });
+    expect(await late.text()).toBe('');
+    expect(sseConnections.count(user.id)).toBe(1);
+    sync.notify(user.id);
+    expect((await live?.read())?.value).toStartWith('event: change');
+    await live?.cancel();
   });
 
   it('스트림 내부 에러로 끝나도 카운트가 반환된다', async () => {
@@ -569,16 +616,20 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     await res.body?.cancel();
   });
 
-  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려준다', async () => {
+  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
     const fullSlots: SseSlotStore = {
-      acquire: async () => false,
+      acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
       renew: async () => {},
       release: async () => {},
     };
-    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots });
+    const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+    const taken: TakenSeat[] = [];
+    takeovers.onSeatTaken((seat) => taken.push(seat));
+    const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers });
     const { accessToken, user } = await nativeSignup(app);
     expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
     expect(sseConnections.count(user.id)).toBe(0);
+    expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
   });
@@ -589,17 +640,17 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     function recordingStores({ acquire = async () => true }: { acquire?: () => Promise<boolean> } = {}) {
       const calls: string[] = [];
       const slotOwners = new Set<string>();
-      const record = (name: string, userId: string, slotId: string) => {
+      const record = (name: string, slot: SseSlot) => {
         calls.push(name);
-        slotOwners.add(`${userId} ${slotId}`);
+        slotOwners.add(JSON.stringify(slot));
       };
       const sseSlots: SseSlotStore = {
-        acquire: async (userId, slotId) => {
-          record('acquire', userId, slotId);
-          return acquire();
+        acquire: async (slot) => {
+          record('acquire', slot);
+          return { held: await acquire(), takenOverLeaseIds: [] };
         },
-        renew: async (userId, slotId) => record('renew', userId, slotId),
-        release: async (userId, slotId) => record('release', userId, slotId),
+        renew: async (slot) => record('renew', slot),
+        release: async (slot) => record('release', slot),
       };
       const broker = new InMemorySyncBroker({ logger: silentLogger });
       const sync: SyncBroker = {
@@ -716,12 +767,12 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       const { calls, slotOwners, sseSlots, sync } = recordingStores();
       const failing: SseSlotStore = {
         ...sseSlots,
-        renew: async (userId, slotId) => {
-          await sseSlots.renew(userId, slotId);
+        renew: async (slot) => {
+          await sseSlots.renew(slot);
           throw new Error('slots down');
         },
-        release: async (userId, slotId) => {
-          await sseSlots.release(userId, slotId);
+        release: async (slot) => {
+          await sseSlots.release(slot);
           throw new Error('slots down');
         },
       };
@@ -795,6 +846,53 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
       expect(sseConnections.count(user.id)).toBe(0);
       expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('공유 자리를 기다리는 사이 같은 연결 id가 다시 붙으면, 앞의 스트림만 닫히고 뒤의 자리는 남는다 (T382)', async () => {
+      const asked = Promise.withResolvers<void>();
+      const slot = Promise.withResolvers<boolean>();
+      const answers = [slot.promise];
+      const { calls, ...stores } = recordingStores({
+        acquire: () => {
+          asked.resolve();
+          return answers.shift() ?? Promise.resolve(true);
+        },
+      });
+      const { app, sseConnections } = setup(stores);
+      const { accessToken, user } = await nativeSignup(app);
+      const tab = `?${SYNC_CONNECTION_PARAM}=${crypto.randomUUID()}`;
+      const opening = sse(app, accessToken, tab);
+      await asked.promise;
+      const after = await sse(app, accessToken, tab);
+      slot.resolve(true);
+      expect(await (await opening).text()).toBe('');
+      expect(calls).toEqual(['acquire', 'acquire', 'subscribe', 'subscribe', 'unsubscribe', 'release']);
+      expect(sseConnections.count(user.id)).toBe(1);
+      await after.body?.cancel();
+      expect(sseConnections.count(user.id)).toBe(0);
+    });
+
+    it('공유 자리의 답보다 빼앗겼다는 알림이 먼저 와도, 스트림을 바로 닫고 두 자리를 놓는다 (T382)', async () => {
+      const asked = Promise.withResolvers<void>();
+      const slot = Promise.withResolvers<boolean>();
+      const { calls, slotOwners, ...stores } = recordingStores({
+        acquire: () => {
+          asked.resolve();
+          return slot.promise;
+        },
+      });
+      const takeovers = new InMemorySyncBroker({ logger: silentLogger });
+      const { app, sseConnections } = setup({ ...stores, takeovers });
+      const { accessToken, user } = await nativeSignup(app);
+      const opening = sse(app, accessToken);
+      await asked.promise;
+      const [owner = ''] = slotOwners;
+      const { leaseId }: SseSlot = JSON.parse(owner);
+      takeovers.publishSeatTaken({ userId: user.id, leaseId });
+      expect(sseConnections.count(user.id)).toBe(0);
+      slot.resolve(true);
+      expect(await (await opening).text()).toBe('');
+      expect(calls).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
     });
 
     it('이 인스턴스의 상한에 걸리면 공유 자리를 묻지 않고, 어느 상한인지와 누구인지를 남긴다', async () => {

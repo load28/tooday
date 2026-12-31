@@ -10,8 +10,8 @@ export function bffUrl(path: string): string {
   return `${requestBffUrl()}${path}`;
 }
 
-export function accountUrl(path: string, userId: string): string {
-  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId) })}`;
+export function accountUrl(path: string, userId: string, params: Record<string, string> = {}): string {
+  return `${bffUrl(path)}?${new URLSearchParams({ [ACCOUNT_PARAM]: accountTag(userId), ...params })}`;
 }
 
 export const authProcedureUrl = (procedure: AuthProcedure): string => bffUrl(`${TRPC_ENDPOINT}/auth.${procedure}`);

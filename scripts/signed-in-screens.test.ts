@@ -436,8 +436,15 @@ describe.each([
     test('프로젝트의 업무가 많으면 화면 밖의 줄은 그리지 않되, 이름을 갖고 높이는 글자 크기를 키워도 보이는 줄과 같다 (T384)', async () => {
       const projectId = crypto.randomUUID();
       expect(await callApi('task.createProject', { id: projectId, name: '긴 목록', color: 'blue' })).toBe(200);
+      const longerThanTheScreen = '긴 제목 '.repeat(30).trim();
       const create = (_: unknown, index: number) =>
-        callApi('task.create', { title: `업무 ${index}`, projectId, date: '2026-01-01', startAt: '09:00', durationMin: 30 });
+        callApi('task.create', {
+          title: `업무 ${index} ${longerThanTheScreen}`,
+          projectId,
+          date: '2026-01-01',
+          startAt: '09:00',
+          durationMin: 30,
+        });
       await Promise.all(Array.from({ length: 200 }, create));
       await openAndRead(`/projects/${projectId}`, '업무');
       const readRows = () =>
