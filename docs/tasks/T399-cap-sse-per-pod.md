@@ -60,8 +60,7 @@ SSE의 상한은 사용자마다 5개뿐이고 Pod 전체의 상한은 없었다
 
 - Pod의 자리가 다 차면 그 뒤에 온 화면은 다른 기기의 변경을 최대 55초쯤 늦게 본다. HPA는 CPU만 보므로 그런 화면이 Pod마다 천 개를 넘어야 Pod가 는다. 그보다 적으면 늦은 채로 남고, 로그를 보고 `minReplicas`를 올린다.
 - 요청량이 세 배가 되어 노드 하나에 놓을 수 있는 BFF Pod가 준다. HPA의 최대(10)와 배포 중의 하나까지는 기본 노드 두 대에 들어간다. 애드온의 요청량은 더하지 않았다.
-- 그 계산은 t3.large의 Pod를 35개로 봤다. EC2 문서의 표에서 이 값을 확인하지 못했다. [관리형 노드 그룹의 상한](https://docs.aws.amazon.com/eks/latest/userguide/choosing-instance-type.html)인 110개로 잡으면 두 대에 12,366MiB이고, 그래도 들어간다.
-- 쫓겨나는 순서는 Kubernetes의 Pod QoS 문서로 확인했다. 더 자세한 node-pressure eviction 문서는 도구에서 잘려 그 절을 읽지 못했다.
+- 그 계산은 t3.large의 Pod를 [35개](https://github.com/aws/amazon-vpc-cni-k8s/blob/master/misc/eni-max-pods.txt)로 봤다. [관리형 노드 그룹의 상한](https://docs.aws.amazon.com/eks/latest/userguide/choosing-instance-type.html)인 110개로 잡으면 두 대에 12,366MiB이고, 그래도 들어간다.
 - 실제 EKS, ALB, Safari, Firefox, 휴대전화에서는 재지 않았다.
 
 ## 완료 기준
@@ -97,7 +96,14 @@ SSE의 상한은 사용자마다 5개뿐이고 Pod 전체의 상한은 없었다
 >
 > [중략]
 
+> **Claude(코디네이터, 리뷰와 아키텍처 의견 전달)**: [중략]
+>
+> - R1(필수, 둘 다 동의): docs/operations/deployment.md의 "요청량을 넘게 쓰는 Pod만 후보가 되므로"가 공식 문서보다 셉니다. "요청량을 넘게 쓰는 Pod부터 내보내므로"로 바꾸고 https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction 를 링크합니다.
+>
+> [중략]
+
 ## 작업 로그
 
 - 2026-12-31: T401이 머지된 main 위에서 구현했다. 변이와 Chrome 확인을 CI의 임시 커밋으로 돌리고 되돌렸다.
 - 2026-12-31: T401의 리뷰가 남긴 제안대로, `sync-events.ts`의 옛 주석 한 줄을 지금 동작에 맞췄다.
+- 2026-12-31: 리뷰의 지적으로 운영 문서의 쫓겨나는 순서를 node-pressure eviction 문서대로 고쳤다. 그 절은 리뷰가 문서의 원본으로 읽었다. t3.large의 Pod 수에 출처를 붙이고, 비밀번호 해시의 동시 수도 다시 계산할 값에 넣었다.

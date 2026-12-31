@@ -497,7 +497,7 @@ probe 실패로 재시작할 때도 같은 예산을 따른다. 컨테이너 `li
 
 ## BFF의 메모리와 SSE 상한 (T399)
 
-Pod 하나가 함께 여는 SSE는 `BFF_SSE_MAX_CONNECTIONS`(기본 10,000)까지다. 이 값은 `deploy/k8s/base/bff.yaml`의 메모리 한도(1Gi)와 함께 정했다. 한쪽을 바꾸면 다른 쪽도 다시 계산한다.
+Pod 하나가 함께 여는 SSE는 `BFF_SSE_MAX_CONNECTIONS`(기본 10,000)까지다. 이 값은 `deploy/k8s/base/bff.yaml`의 메모리 요청량(768Mi), 한도(1Gi)와 함께 정했다. 이 셋이나 `BFF_PASSWORD_HASH_CONCURRENCY`를 바꾸면 아래 합을 다시 계산한다.
 
 | 쓰는 곳 | 크기 |
 | --- | --- |
@@ -517,8 +517,8 @@ CI 러너에서 한도를 1Gi로 건 컨테이너로 두 번 쟀고 최고 711MB
   그보다 적으면 늦게 보이는 채로 남는다. 이 로그가 이어지면 `minReplicas`를 올린다.
 - **배포 중**: 닫힌 연결이 남은 Pod에 고르게 다시 붙는다. 먼저 있던 Pod가 차 있으면 못 얻은 화면이 30~55초마다 다시 와서 새 Pod의 자리를 얻는다.
   Pod마다 상한의 절반이 열려 있으면 Pod 4개까지는 모두 5초 안에 얻는다. 80%면 가장 늦은 화면이 Pod 2개에서 1분, 4개에서 9분, 10개에서 10분이다. 모의 계산이고 실제 배포에서 재지 않았다.
-- **요청량**: 768Mi다. 노드의 자원이 모자라 Pod를 내보낼 때 [요청량을 넘게 쓰는 Pod만 후보가 되므로](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) 잰 최고 사용량보다 크게 둔다.
-  t3.large 하나에 놓을 수 있는 메모리는 약 7,008MiB다([AWS의 계산식](https://docs.aws.amazon.com/batch/latest/userguide/memory-cpu-batch-eks.html)에 Pod 35개를 넣은 값). HPA의 최대와 배포 중의 하나를 더해 BFF 11개(8,448MiB)와 웹 11개(2,816MiB)면
+- **요청량**: 768Mi다. 노드의 메모리가 모자라면 kubelet은 [요청량을 넘게 쓰는 Pod부터 내보내므로](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/#pod-selection-for-kubelet-eviction) 잰 최고 사용량보다 크게 둔다.
+  t3.large 하나에 놓을 수 있는 메모리는 약 7,008MiB다([AWS의 계산식](https://docs.aws.amazon.com/batch/latest/userguide/memory-cpu-batch-eks.html)에 [Pod 35개](https://github.com/aws/amazon-vpc-cni-k8s/blob/master/misc/eni-max-pods.txt)를 넣은 값). HPA의 최대와 배포 중의 하나를 더해 BFF 11개(8,448MiB)와 웹 11개(2,816MiB)면
   11,264MiB로, 기본 노드 두 대(14,016MiB)에 들어간다. 애드온의 요청량은 더하지 않았다. 노드를 스스로 늘리는 것은 없으므로 더 큰 `maxReplicas`에는 노드 수도 함께 올린다.
 
 ## 필수 운영 설정 (production overlay)
