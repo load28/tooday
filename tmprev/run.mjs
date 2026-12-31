@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 let log = [], round = 0, seen = -1, value = '';
-const page = `<!doctype html><meta charset=utf-8><title>IMETEST</title><form><input id=i autofocus><button>go</button></form><script>
+const page = `<!doctype html><meta charset=utf-8><title>IMETEST</title><form><input id=i autofocus style="width:95vw;height:85vh;font-size:40px"><button>go</button></form><script>
 const i = document.getElementById('i'); let r = -1; const t0 = performance.now();
 let chain = Promise.resolve();
 const say = (s) => { const body = Math.round(performance.now() - t0) + ' ' + s; chain = chain.then(() => fetch('/log', { method: 'POST', body })); };
@@ -26,6 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = (...a) => { const o = execFileSync(join('tmprev', 'keys.exe'), a, { encoding: 'utf8' }).trim(); if (o) console.log('   ' + o); };
 const fresh = async () => { round += 1; for (let n = 0; seen !== round && n < 100; n += 1) await sleep(100); await sleep(200); log = []; };
 const G = 'tap:47', K = 'tap:4B', S = 'tap:53', ENTER = '0D', HANGUL = 'tap:15';
+const K_ = 'tap:52', G2 = 'tap:4B';
 const held = ['down:0D', 'wait:500', ...Array.from({ length: 20 }, () => ['down:0D', 'wait:30']).flat(), 'up:0D'];
 const browsers = {
   chrome: ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', (d) => [`--user-data-dir=${d}`, '--no-first-run', '--no-default-browser-check', '--new-window', 'http://localhost:4567/']],
@@ -43,11 +44,13 @@ for (const [name, [exe, args]] of Object.entries(browsers)) {
     await fresh();
     keys(G, K, S, 'wait:300');
     await sleep(500);
-    console.log(`   typed value: ${value}`);
+    console.log(`   typed value: ${value} seen=${seen} round=${round} log=${log.length}`);
     if (!/[가-힣ㄱ-ㅎ]/.test(value)) { keys(HANGUL); await fresh(); keys(G, K, S, 'wait:300'); await sleep(500); console.log(`   after hangul key: ${value}`); }
     const runs = {
       '한글을 치고 Enter 한 번(60ms)': [G, K, S, 'down:0D', 'wait:60', 'up:0D'],
       '한글을 치고 Enter 한 번(150ms)': [G, K, S, 'down:0D', 'wait:150', 'up:0D'],
+      '한 글자(가) 치고 Enter 한 번': [K_, G2, 'down:0D', 'wait:60', 'up:0D'],
+      '낱자(ㄱ) 치고 Enter 한 번': ['tap:52', 'down:0D', 'wait:60', 'up:0D'],
       '한글, 빈칸, Enter 한 번': [G, K, S, 'tap:20', 'down:0D', 'wait:60', 'up:0D'],
       '한글을 치고 Enter 누르고 있기': [G, K, S, ...held],
       '조합 없이 Enter 한 번': ['down:0D', 'wait:60', 'up:0D'],

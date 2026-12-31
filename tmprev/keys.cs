@@ -19,6 +19,8 @@ public static class Keys {
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint t);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string s, uint f);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
   static void Key(ushort vk, bool up) {
     var i = new INPUT[1];
     i[0].type = 1;
@@ -38,8 +40,8 @@ public static class Keys {
       else if (p[0] == "front") {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => { if (Title(h).StartsWith(p[1])) { found = h; return false; } return true; }, IntPtr.Zero);
-        Key(0x12, false); Key(0x12, true);
-        ShowWindow(found, 3); SetForegroundWindow(found); Thread.Sleep(300);
+        ShowWindow(found, 3); SetForegroundWindow(found); Thread.Sleep(500);
+        SetCursorPos(400, 450); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); Thread.Sleep(300);
         PostMessage(found, 0x50, IntPtr.Zero, LoadKeyboardLayout("00000412", 1)); Thread.Sleep(700);
       }
       else if (p[0] == "info") { var h = GetForegroundWindow(); Console.WriteLine("front=" + Title(h) + " layout=" + GetKeyboardLayout(GetWindowThreadProcessId(h, IntPtr.Zero)).ToString("X")); }
