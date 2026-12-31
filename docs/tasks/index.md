@@ -413,5 +413,6 @@
 | T390 | [인사이트 화면이 계약이 정한 값을 다시 의심하지 않고, 요일을 일곱 값으로 적는다](T390-trust-insights-contract.md) | 중간 | ✅ 완료 |
 | T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
 | T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
+| T394 | [인증 쿠키가 오지 않는 문서에서는 사용자를 BFF에 묻지 않는다](T394-ask-user-only-when-cookies-arrive.md) | 높음 | ✅ 완료 |
 | T395 | [브라우저가 쓰기의 허락을 두 시간 기억한다](T395-remember-write-preflight.md) | 중간 | ✅ 완료 |
 | T396 | [동기화 범위로 업무를 읽는 규칙을 한 곳에 둔다](T396-tasks-in-scope.md) | 중간 | ✅ 완료 |
