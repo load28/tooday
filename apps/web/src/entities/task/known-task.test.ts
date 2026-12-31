@@ -15,15 +15,17 @@ async function opened(options?: Parameters<typeof make>[1]) {
 }
 
 describe('받아 둔 범위에 든 업무 하나를 연다 (T387)', () => {
-  it('서버에 묻지 않고 연다. 서버가 답하지 않아도 열린다', async () => {
-    const { remote, data, asked } = await opened();
+  it('서버의 답을 기다리지 않고 연다. 서버가 답하지 않아도 열린다', async () => {
+    const { remote, data, asked } = await opened({ realtime: true });
+    await vi.waitFor(() => expect(remote.transport.changes).toHaveBeenCalledTimes(1));
     vi.mocked(remote.transport.snapshot).mockReturnValue(new Promise(() => {}));
+    vi.mocked(remote.transport.changes).mockReturnValue(new Promise(() => {}));
     await data.preload(detail);
     expect(data.taskView(detail).toArray).toMatchObject([task]);
     expect(asked()).toEqual([]);
   });
 
-  it('서버가 그려 보낸 업무도 묻지 않고 연다', async () => {
+  it('서버가 그려 보낸 업무도 스냅샷을 묻지 않고 연다', async () => {
     const remote = server();
     const data = make(remote.transport, { initial: seed });
     await data.preload(detail);
@@ -58,6 +60,21 @@ describe('받아 둔 범위에 든 업무 하나를 연다 (T387)', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(data.taskView(detail).toArray).toEqual([]);
     expect(data.syncError.get()).toBeNull();
+  });
+
+  it('델타가 도는 사이에 업무 여럿을 열어도 이어서 한 번만 더 당긴다', async () => {
+    const remote = server();
+    const others = ['t2', 't3', 't4'].map((id) => ({ ...task, id }));
+    for (const other of others) remote.rows.set(other.id, { ...other, syncSeq: 1, deleted: false });
+    const first = deferred<Awaited<ReturnType<typeof remote.transport.changes>>>();
+    vi.mocked(remote.transport.changes).mockReturnValueOnce(first.promise);
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    for (const { id } of [task, ...others]) await data.preload({ kind: 'task', id });
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+    first.resolve({ tasks: [], projects: [], cursor: 1, hasMore: false });
+    await data.pull();
+    expect(remote.transport.changes).toHaveBeenCalledTimes(2);
   });
 
   it('연 뒤의 변경과 삭제는 다른 범위처럼 델타로 받는다', async () => {
@@ -102,6 +119,22 @@ describe('받아 둔 범위에 든 업무 하나를 연다 (T387)', () => {
     expect(data.tasks.has(task.id)).toBe(true);
     await data.preload(detail);
     expect(asked()).toEqual([detail]);
+  });
+
+  it('저장하는 사이 받아 둔 범위가 버려진 업무는, 원본에 남아 있어도 서버에 묻는다', async () => {
+    vi.useFakeTimers();
+    const { remote, data, asked } = await opened({ gcTime: 100 });
+    const answer = deferred<{ task: Task }>();
+    vi.mocked(remote.transport.update).mockReturnValueOnce(answer.promise);
+    const saving = data.commands.renameTask({ taskId: task.id, title: '저장 중' });
+    await data.taskView(week).cleanup();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(data.dehydrate().scopes).toEqual([]);
+    expect(data.tasks.has(task.id)).toBe(true);
+    await data.preload(detail);
+    expect(asked()).toEqual([detail]);
+    answer.resolve({ task: { ...task, title: '저장 중', version: 2 } });
+    await saving;
   });
 
   it('범위를 아직 받는 중이면 그 범위에 들 업무라도 서버에 묻는다', async () => {
