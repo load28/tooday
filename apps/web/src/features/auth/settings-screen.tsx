@@ -4,17 +4,15 @@ import { useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
 import { ChevronLeft } from 'lucide-react';
 import { useState } from 'react';
-import { useAuthAction, useAuthServerQueries } from '@/entities/auth/context';
+import { useAuthServerQueries } from '@/entities/auth/context';
+import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
+import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
+import { LogoutAllConfirmationSheet, LogoutConfirmationSheet } from '@/features/auth/logout-sheets';
 import { styles } from '@/features/auth/settings-screen.styles';
-import {
-  ChangePasswordSheet,
-  DeleteAccountSheet,
-  LogoutAllConfirmationSheet,
-  SecuritySection,
-} from '@/features/auth/settings-security';
+import { SecuritySection } from '@/features/auth/settings-security-section';
 import { useSettingsStore } from '@/features/auth/settings-store';
 import { useT } from '@/shared/i18n';
-import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
+import { AppBar, Button, Screen, Stack, Text } from '@/shared/ui';
 
 export function SettingsScreen() {
   const router = useRouter();
@@ -66,40 +64,5 @@ export function SettingsScreen() {
       <LogoutAllConfirmationSheet />
       <DeleteAccountSheet />
     </>
-  );
-}
-
-function LogoutConfirmationSheet() {
-  const t = useT();
-  const { logoutConfirmationOpenAtom } = useSettingsStore();
-  const [confirmOpen, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
-  const logout = useAuthAction('logout');
-  const confirmLogout = () => logout.mutate(undefined, { onSuccess: () => setConfirmOpen(false) });
-  const closeConfirm = () => {
-    if (logout.isPending) return;
-    logout.reset();
-    setConfirmOpen(false);
-  };
-
-  return (
-    <BottomSheet open={confirmOpen} onClose={closeConfirm} ariaLabel={t.settings.logout.confirmTitle}>
-      <BottomSheet.Header>
-        <BottomSheet.Title>{t.settings.logout.confirmTitle}</BottomSheet.Title>
-        <BottomSheet.Description>{t.settings.logout.confirmDescription}</BottomSheet.Description>
-      </BottomSheet.Header>
-      <Stack gap="md" sx={styles.sheetActions}>
-        {logout.isError ? (
-          <Text variant="bodySm" tone="danger" align="center">
-            {t.settings.logout.error}
-          </Text>
-        ) : null}
-        <Button tone="danger" size="xl" fullWidth loading={logout.isPending} onClick={confirmLogout}>
-          {t.settings.logout.confirm}
-        </Button>
-        <Button tone="ghost" size="xl" fullWidth disabled={logout.isPending} onClick={closeConfirm}>
-          {t.settings.logout.cancel}
-        </Button>
-      </Stack>
-    </BottomSheet>
   );
 }
