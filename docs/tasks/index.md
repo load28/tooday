@@ -414,3 +414,4 @@
 | T391 | [ws와 semver 취약점으로 실패하는 Dependency audit 해소](T391-ws-semver-audit.md) | 높음 | ✅ 완료 |
 | T392 | [시간 시트는 고친 칸만 보낸다](T392-send-only-edited-schedule.md) | 높음 | ✅ 완료 |
 | T393 | [상세의 제목은 고친 것만 저장한다](T393-save-only-edited-title.md) | 높음 | ✅ 완료 |
+| T395 | [브라우저가 쓰기의 허락을 두 시간 기억한다](T395-remember-write-preflight.md) | 중간 | ✅ 완료 |
