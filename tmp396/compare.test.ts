@@ -63,51 +63,106 @@ CASES.push(['snapshot(range) 거꾸로', 'task.snapshot', { kind: 'range', from:
 CASES.push(['range에 kind를 실음', 'task.range', { kind: 'projects', from: day(1), to: day(9) }]);
 CASES.push(['모르는 종류', 'task.snapshot', { kind: 'unfinished' }]);
 
-const bySystem: Record<string, string[]> = {};
 
-it.each(['memory', 'sql'])('%s', async (backend) => {
+const MAIN = '/tmp/main/apps/bff/src';
+async function mainSqlApp(db: any, config: any) {
+  const [{ testApp }, auth, task, user] = await Promise.all([
+    import(`${MAIN}/testing.ts`),
+    import(`${MAIN}/modules/auth/adapters/sql.ts`),
+    import(`${MAIN}/modules/task/adapters/sql.ts`),
+    import(`${MAIN}/modules/user/adapters/sql.ts`),
+  ]);
+  if ('range' in task.SqlTaskSyncReader.prototype !== true) throw new Error('main이 아니다');
+  return testApp({
+    config,
+    users: new auth.SqlUserStore(db),
+    userReader: new user.SqlUserReader(db),
+    refreshTokens: new auth.SqlRefreshTokenStore({
+      db,
+      idleTtlMs: config.refreshIdleTtlMs,
+      absoluteTtlMs: config.refreshAbsoluteTtlMs,
+      reuseGraceMs: config.refreshReuseGraceMs,
+    }),
+    tasks: new task.SqlTaskStore(db, config.quotas),
+    projects: new task.SqlProjectStore(db, config.quotas),
+    taskSync: new task.SqlTaskSyncReader(db),
+  }) as TestApp;
+}
+
+const clean = (s: string, me: string) =>
+  s
+    .replaceAll(me, 'ME')
+    .replace(/"requestId":"[^"]+"/g, '')
+    .replace(/"stack":"(?:[^"\\\\]|\\\\.)*"/g, '');
+
+async function read(app: TestApp, me: { token: string; id: string }, path: string, input: unknown) {
+  sent.length = 0;
+  recording = true;
+  const res = await app.request(`${trpcPath(path)}?input=${encodeURIComponent(JSON.stringify(input))}`, {
+    headers: authHeader(me.token),
+  });
+  const body = await res.text();
+  recording = false;
+  return { status: res.status, body: clean(body, me.id), sql: sent.map((q) => ({ ...q })) };
+}
+
+async function seeded(app: TestApp) {
   seed = 7;
-  const quiet = { quotas: { maxTasks: 100_000, maxProjects: 1_000 } } as any;
-  const { app } = backend === 'sql' ? await setupSql() : setup();
   const me = await signup(app);
   const other = await signupOther(app);
   await seedTasks(app, me.token, { p: 'a', t: 'b' }, 160);
   await seedTasks(app, other.token, { p: 'c', t: 'd' }, 40);
-  if (backend === 'sql') {
-    const owner = await ownerDatabase();
-    await sql`insert into users(id,email,name,password_hash) select gen_random_uuid(), 'u'||g||'@x.app','u','x' from generate_series(1,60) g`.execute(owner);
-    await sql`insert into tasks(id,user_id,title,date,start_at,duration_min,status,version,sync_seq,position) select gen_random_uuid(), u.id,'x','2026-12-01'::date+(g%40),'09:00',30,'todo',1,g,'a'||g from users u, generate_series(1,400) g where u.name='u'`.execute(owner).catch(async (e) => {
-      console.log('bulk', String(e));
-      const { rows } = await sql`select column_name,data_type,is_nullable,column_default from information_schema.columns where table_name='tasks'`.execute(owner);
-      console.log(JSON.stringify(rows));
-      throw e;
-    });
-    await sql`analyze`.execute(owner);
-  }
-  const mask = (s: string) =>
-    s.replaceAll(me.user.id, 'ME').replaceAll(other.user.id, 'OTHER').replace(/"requestId":"[^"]+"/g, '').replace(/"stack":"(?:[^"\\]|\\.)*"/g, '');
-  const app2 = new pg.Client({ connectionString: pgAppTestUrl });
-  if (backend === 'sql') await app2.connect();
-  const lines: string[] = [];
+  return { token: me.token, id: me.user.id };
+}
+
+const unordered = (body: string) => {
+  const { data } = JSON.parse(body).result;
+  const key = (t: any) => `${t.date} ${t.startAt} ${t.id}`;
+  const times = data.tasks.map((t: any) => `${t.date} ${t.startAt}`);
+  return JSON.stringify([times, data.tasks.toSorted((a: any, b: any) => (key(a) < key(b) ? -1 : 1)), data.projects, data.cursor]);
+};
+
+it('main과 T396', async () => {
+  const branch = await setupSql();
+  const me = await seeded(branch.app);
+  const main = await mainSqlApp(branch.db, branch.config);
+  const { memoryStores, testApp } = await import(`${MAIN}/testing.ts`);
+  const memory = { branch: setup(), main: testApp({ config: branch.config, ...memoryStores(branch.config) }) as TestApp };
+  const inBranch = await seeded(memory.branch.app);
+  const inMain = await seeded(memory.main);
+
+  const owner = await ownerDatabase();
+  await sql`insert into users(id,email,name,password_hash) select gen_random_uuid(), 'u'||g||'@x.app','u','x' from generate_series(1,60) g`.execute(owner);
+  await sql`insert into tasks(id,user_id,title,date,start_at,duration_min,status,version,sync_seq,position) select gen_random_uuid(), u.id,'x','2026-12-01'::date+(g%40),'09:00',30,'todo',1,g,'a'||g from users u, generate_series(1,400) g where u.name='u'`.execute(owner);
+  await sql`vacuum analyze`.execute(owner);
+
+  const explain = new pg.Client({ connectionString: pgAppTestUrl });
+  await explain.connect();
+  const planOf = async ({ text, values }: { text: string; values: unknown[] }) =>
+    /^select/i.test(text)
+      ? (await explain.query(`explain (costs off) ${text}`, values as any[])).rows.map((r: any) => r['QUERY PLAN']).join('\n')
+      : text;
+  const count = { 요청: 0, '업무가 있는 답': 0, SQL: 0, 계획: 0, '답이 다름': 0, 'SQL이 다름': 0, '계획이 다름': 0, '메모리 답이 다름': 0, '두 저장소가 다름(같은 시각의 순서 제외)': 0 };
+  const status: Record<number, number> = {};
   for (const [name, path, input] of CASES) {
-    sent.length = 0;
-    recording = true;
-    const res = await app.request(`${trpcPath(path)}?input=${encodeURIComponent(JSON.stringify(input))}`, {
-      headers: authHeader(me.token),
-    });
-    const body = await res.text();
-    recording = false;
-    lines.push(`${backend} ${name} | ${res.status} | ${mask(body)}`);
-    const queries = [...sent];
-    for (const { text, values } of queries) {
-      lines.push(`  SQL ${text} ${mask(JSON.stringify(values))}`);
-      if (!/^select/i.test(text)) continue;
-      const { rows } = await app2.query(`explain (costs off) ${text}`, values as any[]);
-      lines.push(`  PLAN ${mask(rows.map((r: any) => r['QUERY PLAN'].trim()).join(' / '))}`);
-    }
-    bySystem[name] = [...(bySystem[name] ?? []), `${res.status} ${res.status === 200 ? JSON.stringify(JSON.parse(body).result.data) : ''}`];
+    const a = await read(main, me, path, input);
+    const b = await read(branch.app, me, path, input);
+    const ma = await read(memory.main, inMain, path, input);
+    const mb = await read(memory.branch.app, inBranch, path, input);
+    count.요청 += 1;
+    status[b.status] = (status[b.status] ?? 0) + 1;
+    if (b.body.includes('"tasks":[{')) count['업무가 있는 답'] += 1;
+    if (a.status !== b.status || a.body !== b.body) count['답이 다름'] += 1;
+    if (ma.status !== mb.status || ma.body !== mb.body) count['메모리 답이 다름'] += 1;
+    if (b.status === 200 && unordered(b.body) !== unordered(mb.body)) count['두 저장소가 다름(같은 시각의 순서 제외)'] += 1;
+    count.SQL += b.sql.length;
+    if (JSON.stringify(a.sql) !== JSON.stringify(b.sql)) count['SQL이 다름'] += 1;
+    const [pa, pb] = [await Promise.all(a.sql.map(planOf)), await Promise.all(b.sql.map(planOf))];
+    count.계획 += b.sql.filter(({ text }) => /^select/i.test(text)).length;
+    if (JSON.stringify(pa) !== JSON.stringify(pb)) count['계획이 다름'] += 1;
+    if (/(#0|projects)$/.test(name)) console.log(`M| ${name}: ${b.sql.map(({ text }) => text.replace(/^select .* from ("\w+").*$/, 'select $1')).join(' → ')}`);
   }
-  if (backend === 'sql') await app2.end();
-  appendFileSync(OUT, `${lines.join('\n')}\n`);
-  expect(lines.length).toBeGreaterThan(CASES.length - 1);
+  await explain.end();
+  console.log(`M| ${JSON.stringify(count)} 상태 ${JSON.stringify(status)}`);
+  expect(count.요청).toBe(CASES.length);
 }, 120_000);
