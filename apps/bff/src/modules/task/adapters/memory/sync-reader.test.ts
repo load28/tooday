@@ -32,7 +32,6 @@ const READS: [string, Read][] = [
   ['snapshot(project)', ({ reader, projectId }) => reader.snapshot({ userId: USER, scope: { kind: 'project', projectId } })],
   ['snapshot(task)', ({ reader, taskId }) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: taskId } })],
   ['snapshot(projects)', ({ reader }) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } })],
-  ['range', ({ reader }) => reader.range({ userId: USER, ...WEEK })],
   ['changes', ({ reader }) => reader.changes({ userId: USER, cursor: 1 })],
   ['changes(limit)', ({ reader }) => reader.changes({ userId: USER, cursor: 1, limit: 1 })],
 ];

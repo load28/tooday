@@ -93,9 +93,6 @@ const READS: Record<keyof TaskSyncReader, Record<string, Read>> & { snapshot: Re
     task: (reader) => reader.snapshot({ userId: USER, scope: { kind: 'task', id: TASK } }),
     projects: (reader) => reader.snapshot({ userId: USER, scope: { kind: 'projects' } }),
   },
-  range: {
-    기간: (reader) => reader.range({ userId: USER, ...WEEK }),
-  },
   changes: {
     전부: (reader) => reader.changes({ userId: USER, cursor: 1 }),
     '바뀐 것이 없음': (reader) => reader.changes({ userId: USER, cursor: 5 }),

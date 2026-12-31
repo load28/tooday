@@ -1,9 +1,10 @@
-import type { Task, TaskScope } from '@tooday/shared';
+import type { TaskScope } from '@tooday/shared';
 import type { ChangeWindow } from '#bff/modules/task/adapters/change-window';
 import { changedRowsIn, type InMemoryTaskDatabase } from '#bff/modules/task/adapters/memory/database';
 import { InMemoryProjectReader } from '#bff/modules/task/adapters/memory/projects';
 import { InMemoryTaskReader } from '#bff/modules/task/adapters/memory/tasks';
-import type { ListChangesInput, ListTasksRangeInput, TaskSyncReader } from '#bff/modules/task/ports';
+import { tasksInScope } from '#bff/modules/task/adapters/tasks-in-scope';
+import type { ListChangesInput, TaskSyncReader } from '#bff/modules/task/ports';
 import { isSyncCursorExpired, syncPageEnd } from '#bff/platform/db/sync';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
@@ -17,12 +18,13 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
     this.projects = new InMemoryProjectReader(db);
   }
 
-  snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
-    return this.withProjectsAndCursor(userId, this.tasksIn(userId, scope));
-  }
-
-  range(input: ListTasksRangeInput) {
-    return this.withProjectsAndCursor(input.userId, this.tasks.listRange(input));
+  async snapshot({ userId, scope }: { userId: string; scope: TaskScope }) {
+    const cursor = this.db.currentSyncSeq(userId);
+    const [tasks, projects] = await Promise.all([
+      tasksInScope(this.tasks, { userId, scope }),
+      this.projects.listByUser(userId),
+    ]);
+    return { tasks, projects, cursor };
   }
 
   async changes({ userId, cursor, limit }: ListChangesInput) {
@@ -36,20 +38,6 @@ export class InMemoryTaskSyncReader implements TaskSyncReader {
     const window = { userId, cursor, upTo: pageEnd ?? current };
     const [tasks, projects] = await Promise.all([this.tasks.changesSince(window), this.projects.changesSince(window)]);
     return { tasks, projects, cursor: window.upTo, hasMore: pageEnd !== undefined };
-  }
-
-  private async tasksIn(userId: string, scope: TaskScope): Promise<Task[]> {
-    if (scope.kind === 'range') return this.tasks.listRange({ userId, ...scope });
-    if (scope.kind === 'project') return this.tasks.listByProject({ userId, projectId: scope.projectId });
-    if (scope.kind === 'projects') return [];
-    const task = await this.tasks.findById({ userId, id: scope.id });
-    return task ? [task] : [];
-  }
-
-  private async withProjectsAndCursor(userId: string, taskRead: Promise<Task[]>) {
-    const cursor = this.db.currentSyncSeq(userId);
-    const [tasks, projects] = await Promise.all([taskRead, this.projects.listByUser(userId)]);
-    return { tasks, projects, cursor };
   }
 
   private changeSeqsIn(window: ChangeWindow): number[] {
