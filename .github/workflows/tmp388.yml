@@ -37,7 +37,6 @@ jobs:
     env: &env
       PG_TEST_URL: postgres://postgres:postgres@localhost:5432/tooday_test
       REDIS_TEST_URL: redis://localhost:6379
-      REDIS_CONTAINER: ${{ job.services.redis.id }}
     steps: *setup
   mut0:
     runs-on: ubuntu-latest
