@@ -11,6 +11,8 @@ chrome) [ $1 = main ] || git apply tmp123/$1.diff; (cd apps/web; NODE_ENV=produc
 mut) [ -s tmp123/$1.diff ] && git apply tmp123/$1.diff; [ $1 = T397 ] && tf_install; python3 tmp123/mut.py $1 $2 | sed 's/^/M|/';;
 capt) git apply tmp123/T399.diff; (cd apps/web; NODE_ENV=production bun run build >/dev/null 2>&1); BFF_ENV='{"BFF_SSE_MAX_CONNECTIONS":"1"}' VARIANT=T399 bun test ./tmp123/cap.test.ts 2>&1 | grep -E 'M\||rror|pass|fail' | head -40;;
 tf) git apply tmp123/T397.diff; tf_install; (cd deploy/terraform; terraform fmt -check -recursive -diff; terraform validate; terraform test -no-color -filter=tests/alarms.tftest.hcl 2>&1 | grep -vE '^│ *$|targeting|target option' | cut -c1-600 | head -150); (cd apps/bff; bun test src/index.test.ts -t "Terraform" 2>&1 | grep -aE "M|pass|fail|error" | tail -20); biome check apps/bff 2>&1 | tail -4;  bun run typecheck 2>&1 | grep -E 'error|Tasks:';;
+all) for t in T397 T398 T400; do git apply --3way tmp123/$t.diff; done 2>&1 | grep -iE 'conflict|error'; biome check apps packages scripts 2>&1 | tail -3; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun test ./scripts/ci 2>&1 | grep -E '^ *[0-9]+ (pass|fail|skip)|\(fail\)' | head -30;;
+man) git apply tmp123/$1.diff; bun test ./scripts/ci 2>&1 | grep -E '^ *[0-9]+ (pass|fail|skip)|\(fail\)' | head -30;;
 fuzz) cp apps/web/src/features/tasks/task-detail-screen.tsx apps/web/src/features/tasks/main.tsx; git apply tmp123/$1.diff; cp tmp123/fuzz.test.tsx apps/web/src/features/tasks/; cd apps/web; env SEED=$2 N=$3 $4 vitest run src/features/tasks/fuzz.test.tsx 2>&1 | grep -E 'M\||rror|Tests' | head -40;;
 esac
 exit 0
