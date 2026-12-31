@@ -172,7 +172,7 @@ index c99be0d..e6af821 100644
 +      actions_enabled     = aws_cloudwatch_metric_alarm.bff_not_ready.actions_enabled != false
 +      alarm_actions       = aws_cloudwatch_metric_alarm.bff_not_ready.alarm_actions
 +      ok_actions          = aws_cloudwatch_metric_alarm.bff_not_ready.ok_actions
-+      warm_up             = aws_cloudwatch_metric_alarm.bff_not_ready.warm_up_configuration
++      warm_up_blocks      = length(aws_cloudwatch_metric_alarm.bff_not_ready.warm_up_configuration)
 +      } == {
 +      namespace           = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].namespace
 +      metric_name         = aws_cloudwatch_log_metric_filter.bff_ready.metric_transformation[0].name
@@ -186,7 +186,7 @@ index c99be0d..e6af821 100644
 +      actions_enabled     = true
 +      alarm_actions       = toset([aws_sns_topic.operations_alerts.arn])
 +      ok_actions          = toset([aws_sns_topic.operations_alerts.arn])
-+      warm_up             = tolist([])
++      warm_up_blocks      = 0
 +    }
 +    error_message = "BFF 준비 경보의 조건이나 알릴 곳이 바뀌었다."
 +  }
@@ -200,8 +200,8 @@ index c99be0d..e6af821 100644
          Resource  = aws_sns_topic.operations_alerts.arn
 -        Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_metric_alarm.audit_retention_overdue.arn } }
 +        Condition = { ArnEquals = { "aws:SourceArn" = [
-+          aws_cloudwatch_metric_alarm.bff_not_ready.arn,
 +          aws_cloudwatch_metric_alarm.audit_retention_overdue.arn,
++          aws_cloudwatch_metric_alarm.bff_not_ready.arn,
 +        ] } }
        }]
      }
