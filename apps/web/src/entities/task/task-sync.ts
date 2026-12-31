@@ -55,18 +55,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
     readPage: readChangePage,
     onPulled: aggregates.refreshIfOutdated,
   });
-  const scopes = createHeldScopes(
-    {
-      gcTime,
-      signal,
-      isAnswered: (scope) => rows.hasLoaded(scope),
-      onAnswered: catchUp,
-      fetch: fetchScope,
-      install: installScope,
-      onExpire: prune,
-    },
-    initial?.scopes,
-  );
+  const scopes = createHeldScopes({ gcTime, signal, fetch: fetchScope, install: installScope, onExpire: prune }, initial?.scopes);
   const rows = createSourceRows({
     loadedScopes: scopes.loaded,
     acceptsNew: (task) => isActing(task.id) || scopes.covers(task),
@@ -85,10 +74,6 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
   // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
   function connect() {
     if (realtime) feed.connect();
-  }
-
-  function catchUp() {
-    if (realtime) feed.pullOrRetry();
   }
 
   function releaseSource() {
@@ -171,7 +156,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
     // 새 범위의 커서로 기존 범위의 미수신 변경을 건너뛰지 않는다.
     const rewinds = cursor.installed(snapshot.cursor);
     connect();
-    if (rewinds) catchUp();
+    if (rewinds && realtime) feed.pullOrRetry();
     projectsArrived();
   }
 

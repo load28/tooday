@@ -47,10 +47,6 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
       await applyTaskChanges(tasks);
       await applyProjectChanges(projects);
     },
-    hasLoaded(scope: TaskScope): boolean {
-      if (scope.kind !== 'task') return false;
-      return taskRows.refs((task) => task.id === scope.id && matchesAny(task, loadedScopes())).length > 0;
-    },
     heldIn(asked: readonly TaskScope[]): HeldRows {
       const others = loadedScopes().filter((scope) => !asked.includes(scope));
       return {

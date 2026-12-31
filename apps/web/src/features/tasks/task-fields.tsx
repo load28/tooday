@@ -171,35 +171,36 @@ export function ProjectSheet({ open, onClose, title, projects, projectId, onSele
 
 type Schedule = Pick<Task, 'startAt' | 'durationMin'>;
 
-type ScheduleFormProps = Schedule & {
-  onApply: (change: Partial<Schedule>) => void;
-};
-
-type ScheduleSheetProps = ScheduleFormProps & {
-  open: boolean;
+type ScheduleFieldsProps = Schedule & {
   onClose: () => void;
+  onApply: (changed: Partial<Schedule>) => void;
 };
 
 /**
  * 시작 시각 + 기간 선택 바텀시트.
- * 시트는 닫히면 unmount 되므로(BottomSheet lazyMount) 고르던 값도 함께 사라진다 — 별도 리셋이 필요 없다.
+ * 시트는 닫히면 unmount 되므로(BottomSheet lazyMount) 안쪽의 초안도 함께 사라진다 — 별도 리셋이 필요 없다.
  */
-export function ScheduleSheet({ open, onClose, ...form }: ScheduleSheetProps) {
+export function ScheduleSheet({ open, onClose, ...fields }: ScheduleFieldsProps & { open: boolean }) {
   const t = useT();
   return (
     <BottomSheet open={open} onClose={onClose} ariaLabel={t.taskDetail.changeSchedule}>
       <BottomSheet.Header>
         <BottomSheet.Title>{t.taskDetail.changeSchedule}</BottomSheet.Title>
       </BottomSheet.Header>
-      <ScheduleForm {...form} />
+      <ScheduleFields onClose={onClose} {...fields} />
     </BottomSheet>
   );
 }
 
-function ScheduleForm({ startAt, durationMin, onApply }: ScheduleFormProps) {
+function ScheduleFields({ startAt, durationMin, onClose, onApply }: ScheduleFieldsProps) {
   const t = useT();
-  const [change, setChange] = useState<Partial<Schedule>>({});
-  const shown = { startAt, durationMin, ...change };
+  const [draft, setDraft] = useState<Partial<Schedule>>({});
+  const edit = (fields: Partial<Schedule>) => setDraft((current) => ({ ...current, ...fields }));
+  const shown = { startAt, durationMin, ...draft };
+  const changed: Partial<Schedule> = {
+    ...(shown.startAt !== startAt && { startAt: shown.startAt }),
+    ...(shown.durationMin !== durationMin && { durationMin: shown.durationMin }),
+  };
 
   return (
     <Stack gap="2xl">
@@ -207,7 +208,12 @@ function ScheduleForm({ startAt, durationMin, onApply }: ScheduleFormProps) {
         <Text variant="label" tone="secondary">
           {t.schedule.startLabel}
         </Text>
-        <Input type="time" step={900} value={shown.startAt} onChange={(event) => setChange({ ...change, startAt: event.currentTarget.value })} />
+        <Input
+          type="time"
+          step={900}
+          value={shown.startAt}
+          onChange={(event) => edit({ startAt: event.currentTarget.value })}
+        />
       </Stack>
       <Stack gap="md">
         <Text variant="label" tone="secondary">
@@ -218,7 +224,7 @@ function ScheduleForm({ startAt, durationMin, onApply }: ScheduleFormProps) {
           onValueChange={(details) => {
             // 단일 선택 — 선택된 알약을 다시 눌러 빈 상태가 되는 것은 무시한다
             const next = details.value[0];
-            if (next !== undefined) setChange({ ...change, durationMin: Number(next) });
+            if (next !== undefined) edit({ durationMin: Number(next) });
           }}
           aria-label={t.schedule.durationLabel}
           {...stylex.props(styles.durationRow)}
@@ -232,7 +238,13 @@ function ScheduleForm({ startAt, durationMin, onApply }: ScheduleFormProps) {
           ))}
         </ToggleGroup.Root>
       </Stack>
-      <Button tone="brand" size="lg" fullWidth disabled={shown.startAt === ''} onClick={() => onApply(change)}>
+      <Button
+        tone="brand"
+        size="lg"
+        fullWidth
+        disabled={shown.startAt === ''}
+        onClick={() => (Object.keys(changed).length > 0 ? onApply(changed) : onClose())}
+      >
         {t.schedule.apply}
       </Button>
     </Stack>

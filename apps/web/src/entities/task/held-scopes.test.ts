@@ -19,7 +19,7 @@ const inWeek: Task = {
 const snapshot: TaskRangeResponse = { tasks: [], projects: [], cursor: 1 };
 type Answer = ReturnType<typeof Promise.withResolvers<TaskRangeResponse>>;
 
-function setup(initial?: TaskScope[], isAnswered: (scope: TaskScope) => boolean = () => false) {
+function setup(initial?: TaskScope[]) {
   const session = new AbortController();
   const answers: Answer[] = [];
   const fetch = vi.fn((_scope: TaskScope) => {
@@ -29,11 +29,7 @@ function setup(initial?: TaskScope[], isAnswered: (scope: TaskScope) => boolean 
   });
   const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
   const onExpire = vi.fn();
-  const onAnswered = vi.fn();
-  const created = createHeldScopes(
-    { gcTime: GC_MS, signal: session.signal, isAnswered, onAnswered, fetch, install, onExpire },
-    initial,
-  );
+  const created = createHeldScopes({ gcTime: GC_MS, signal: session.signal, fetch, install, onExpire }, initial);
   const scopes = { ...created, hold: (scope: TaskScope, asker: object = {}) => created.hold(scope, asker) };
   const answer = async (settle: (pending: Answer) => void) => {
     const pending = answers.shift();
@@ -46,7 +42,6 @@ function setup(initial?: TaskScope[], isAnswered: (scope: TaskScope) => boolean 
     fetch,
     install,
     onExpire,
-    onAnswered,
     session,
     succeed: () => answer((pending) => pending.resolve(snapshot)),
     fail: () => answer((pending) => pending.reject(new Error('끊김'))),
@@ -74,37 +69,6 @@ describe('createHeldScopes', () => {
     expect(install.mock.calls).toEqual([[snapshot]]);
     expect(scopes.loaded()).toEqual([week]);
     expect(scopes.hold(week).ready).toBe(true);
-  });
-
-  it('이미 답을 가진 범위는 묻지 않고 바로 준비돼 있고 받아 둔 범위로 치며, 그때 한 번 알린다. 답을 나중에 갖게 된 범위도 다시 잡을 때 같다 (T387)', async () => {
-    let known: TaskScope[] = [detail];
-    const { scopes, fetch, onExpire, onAnswered, fail } = setup(undefined, (scope) => known.includes(scope));
-    expect(scopes.hold(detail).ready).toBe(true);
-    expect(scopes.loaded()).toEqual([detail]);
-    expect(onAnswered).toHaveBeenCalledTimes(1);
-
-    const failed = scopes.hold(week);
-    const seen = expect(failed.ready).rejects.toThrow('끊김');
-    await fail();
-    await seen;
-    known = [week];
-    expect(scopes.hold(week).ready).toBe(true);
-    expect(scopes.loaded()).toEqual([detail, week]);
-    expect(fetch.mock.calls).toEqual([[week]]);
-
-    known = [];
-    expect(scopes.hold(detail).ready).toBe(true);
-    expect(scopes.hold(week).ready).toBe(true);
-    expect(onAnswered).toHaveBeenCalledTimes(2);
-    expect(onExpire).not.toHaveBeenCalled();
-  });
-
-  it('이미 답을 가져 묻지 않은 범위도 놓으면 gcTime 뒤에 버린다 (T387)', async () => {
-    const { scopes, onExpire } = setup(undefined, () => true);
-    scopes.hold(detail).release();
-    await vi.advanceTimersByTimeAsync(GC_MS);
-    expect(onExpire).toHaveBeenCalledTimes(1);
-    expect(scopes.loaded()).toEqual([]);
   });
 
   it('스냅샷을 다 넣기 전에는 받아 둔 범위로 치지 않는다', async () => {

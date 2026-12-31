@@ -18,7 +18,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bash tmp387/run.sh all
-  chrome_main_stale:
+  screens:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -48,8 +48,28 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp387/run.sh chrome main stale
-  chrome_S_stale:
+      - run: bash tmp387/run.sh screens
+  mut392_0of2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp387/run.sh mut392 0of2
+  mut392_1of2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bash tmp387/run.sh mut392 1of2
+  chrome_main_sheet:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -79,8 +99,8 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp387/run.sh chrome S stale
-  chrome_E_stale:
+      - run: bash tmp387/run.sh chrome main sheet
+  chrome_T392_sheet:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -110,24 +130,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - run: bash tmp387/run.sh chrome E stale
-  fuzz_new_1_6000:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp387/run.sh fuzz new 1 6000
-  fuzz_main_1_6000:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - run: bash tmp387/run.sh fuzz main 1 6000
+      - run: bash tmp387/run.sh chrome T392 sheet

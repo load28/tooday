@@ -209,9 +209,9 @@ export function NewTaskScreen({ renderNewProjectSheet }: NewTaskScreenProps) {
         onClose={() => setOpenSheet(null)}
         startAt={startAt}
         durationMin={durationMin}
-        onApply={(change) => {
-          form.setFieldValue('startAt', change.startAt ?? startAt);
-          form.setFieldValue('durationMin', change.durationMin ?? durationMin);
+        onApply={(changed) => {
+          if (changed.startAt !== undefined) form.setFieldValue('startAt', changed.startAt);
+          if (changed.durationMin !== undefined) form.setFieldValue('durationMin', changed.durationMin);
           setOpenSheet(null);
         }}
       />
