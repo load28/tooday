@@ -1,6 +1,8 @@
+import { safeRandomUUID } from '@tanstack/react-db';
 import {
   SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
+  SYNC_CONNECTION_PARAM,
   SYNC_EVENTS_PATH,
   SYNC_PING_EVENT,
   SYNC_PING_INTERVAL_MS,
@@ -21,6 +23,7 @@ interface TaskEventsSubscription {
 
 /** SSE는 사용자별 변경 힌트만 전달한다. 수명은 호출한 컬렉션 동기화가 소유한다. */
 export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccountChanged }: TaskEventsSubscription): () => void {
+  const address = accountUrl(SYNC_EVENTS_PATH, userId, { [SYNC_CONNECTION_PARAM]: safeRandomUUID() });
   let closed = false;
   let refreshedOnce = false;
   let failures = 0;
@@ -40,7 +43,7 @@ export function subscribeTaskEvents({ userId, onChange, onSessionLost, onAccount
   };
   const reconnectIfSilent = () => reconnectAfter(LONGEST_SILENCE_MS);
   const connect = () => {
-    source = new EventSource(accountUrl(SYNC_EVENTS_PATH, userId), { withCredentials: true });
+    source = new EventSource(address, { withCredentials: true });
     reconnectIfSilent();
     for (const sign of ['open', SYNC_PING_EVENT, SYNC_CHANGE_EVENT]) source.addEventListener(sign, reconnectIfSilent);
     source.addEventListener(SYNC_CHANGE_EVENT, () => {
