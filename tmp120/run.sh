@@ -5,7 +5,7 @@ ap() { for d in ${1//+/ }; do [ $d = main ] || git apply --index tmp120/$d.diff 
 case $1 in
 fmt) ap $2; biome check --write --diagnostic-level=error apps packages scripts 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E "error|Tasks:"; bun run lint:deps 2>&1 | grep -E "✘|error"; git diff ;;
 bff) ap $2; shift 2; (cd apps/bff && NO_COLOR=1 timeout 700 bun test "$@" 2>&1 | grep -aE '^\(fail\)|error:|^ *[0-9]+ (pass|fail)|Expected|Received' | head -80) ;;
-all) ap $2; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | grep -E '✘|error'; biome check apps packages scripts 2>&1 | tail -30 ;;
+all) ap $2; biome check --write --diagnostic-level=error apps packages scripts >/dev/null 2>&1; echo "#FMT"; git diff; echo "#END"; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun run lint:deps 2>&1 | grep -E '✘|error'; biome check apps packages scripts 2>&1 | tail -30 ;;
 web) ap $2; shift 2; (cd apps/web && timeout 500 vitest run "$@" 2>&1 | grep -E 'Tests|FAIL|Error:|❯ src' | sort | uniq | head -60) ;;
 mut) [ ! -f tmp120/$2.diff ] || ap $2; timeout 1000 python3 tmp120/mut.py $2 ${3:-0/1} ;;
 board) shift; export SIZES=$1; shift; for v in "$@"; do git reset -q --hard; [ $v = main ] || python3 tmp120/v.py $v || exit 1; (cd apps/web && NODE_ENV=production bun run build > /tmp/b 2>&1 || tail -20 /tmp/b); VARIANT=$v timeout 240 bun test ./tmp120/board.test.ts 2>&1 | grep -E 'BENCH|rror|fail' | head -40; done ;;

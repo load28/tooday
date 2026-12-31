@@ -1,0 +1,735 @@
+diff --git a/apps/web/src/features/auth/account-sheet-actions.tsx b/apps/web/src/features/auth/account-sheet-actions.tsx
+new file mode 100644
+index 0000000..75738fd
+--- /dev/null
++++ b/apps/web/src/features/auth/account-sheet-actions.tsx
+@@ -0,0 +1,30 @@
++import { useT } from '@/shared/i18n';
++import { Button, Text } from '@/shared/ui';
++
++type AccountSheetActionsProps = {
++  errorMessage: string | null;
++  label: string;
++  tone: 'brand' | 'danger';
++  isPending: boolean;
++  onConfirm?: () => void;
++  onCancel: () => void;
++};
++
++export function AccountSheetActions({ errorMessage, label, tone, isPending, onConfirm, onCancel }: AccountSheetActionsProps) {
++  const t = useT();
++  return (
++    <>
++      {errorMessage === null ? null : (
++        <Text variant="bodySm" tone="danger" align="center" role="alert">
++          {errorMessage}
++        </Text>
++      )}
++      <Button type={onConfirm ? 'button' : 'submit'} tone={tone} size="xl" fullWidth loading={isPending} onClick={onConfirm}>
++        {label}
++      </Button>
++      <Button tone="ghost" size="xl" fullWidth disabled={isPending} onClick={onCancel}>
++        {t.settings.security.cancel}
++      </Button>
++    </>
++  );
++}
+diff --git a/apps/web/src/features/auth/change-password-sheet.tsx b/apps/web/src/features/auth/change-password-sheet.tsx
+new file mode 100644
+index 0000000..e071be9
+--- /dev/null
++++ b/apps/web/src/features/auth/change-password-sheet.tsx
+@@ -0,0 +1,107 @@
++import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form';
++import { useAtom } from '@tanstack/react-store';
++import { changePasswordRequestSchema, MAX_LOGIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '@tooday/shared';
++import { useAuthAction } from '@/entities/auth/context';
++import { accountErrorMessage } from '@/features/auth/account-errors';
++import { AccountSheetActions } from '@/features/auth/account-sheet-actions';
++import { styles } from '@/features/auth/settings-screen.styles';
++import { useSettingsStore } from '@/features/auth/settings-store';
++import { useFormMessages } from '@/shared/form';
++import { FormTextField } from '@/shared/form-text-field';
++import { useT } from '@/shared/i18n';
++import { BottomSheet, Stack } from '@/shared/ui';
++
++export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => void }) {
++  const t = useT();
++  const { changePasswordOpenAtom } = useSettingsStore();
++  const [open, setOpen] = useAtom(changePasswordOpenAtom);
++  const changePassword = useAuthAction('changePassword');
++  const messages = useFormMessages(changePasswordRequestSchema, (t) => ({
++    currentPassword: {
++      min_length: t.settings.security.changePassword.currentRequired,
++      max_length: t.auth.password.tooLong({ max: MAX_LOGIN_PASSWORD_LENGTH }),
++    },
++    newPassword: {
++      min_length: t.settings.security.changePassword.newTooShort({ min: MIN_PASSWORD_LENGTH }),
++      max_length: t.settings.security.changePassword.newTooLong({ max: MAX_PASSWORD_LENGTH }),
++    },
++  }));
++  const form = useForm({
++    defaultValues: { currentPassword: '', newPassword: '' },
++    validationLogic: revalidateLogic(),
++    validators: { onDynamic: changePasswordRequestSchema },
++    onSubmit: ({ value }) =>
++      changePassword
++        .mutateAsync(value, {
++          onSuccess: () => {
++            resetAndClose();
++            onDone(t.settings.security.changePassword.done);
++          },
++        })
++        .catch(() => undefined),
++  });
++  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
++
++  const resetAndClose = () => {
++    changePassword.reset();
++    form.reset();
++    setOpen(false);
++  };
++  const close = () => {
++    if (!isSubmitting) resetAndClose();
++  };
++
++  return (
++    <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.changePassword.title}>
++      <BottomSheet.Header>
++        <BottomSheet.Title>{t.settings.security.changePassword.title}</BottomSheet.Title>
++        <BottomSheet.Description>{t.settings.security.changePassword.description}</BottomSheet.Description>
++      </BottomSheet.Header>
++      <form
++        noValidate
++        onSubmit={(event) => {
++          event.preventDefault();
++          void form.handleSubmit();
++        }}
++      >
++        <Stack gap="lg" sx={styles.sheetActions}>
++          <form.Field name="currentPassword">
++            {(field) => (
++              <FormTextField
++                field={field}
++                messages={messages}
++                label={t.settings.security.currentPassword}
++                size="xl"
++                type="password"
++                name="current-password"
++                autoComplete="current-password"
++                maxLength={MAX_LOGIN_PASSWORD_LENGTH}
++              />
++            )}
++          </form.Field>
++          <form.Field name="newPassword">
++            {(field) => (
++              <FormTextField
++                field={field}
++                messages={messages}
++                label={t.settings.security.newPassword}
++                size="xl"
++                type="password"
++                name="new-password"
++                autoComplete="new-password"
++                maxLength={MAX_PASSWORD_LENGTH}
++              />
++            )}
++          </form.Field>
++          <AccountSheetActions
++            errorMessage={changePassword.isError ? accountErrorMessage(changePassword.error, t) : null}
++            label={t.settings.security.changePassword.submit}
++            tone="brand"
++            isPending={isSubmitting}
++            onCancel={close}
++          />
++        </Stack>
++      </form>
++    </BottomSheet>
++  );
++}
+diff --git a/apps/web/src/features/auth/delete-account-sheet.tsx b/apps/web/src/features/auth/delete-account-sheet.tsx
+new file mode 100644
+index 0000000..9c70f33
+--- /dev/null
++++ b/apps/web/src/features/auth/delete-account-sheet.tsx
+@@ -0,0 +1,103 @@
++import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form';
++import { useAtom } from '@tanstack/react-store';
++import { deleteAccountRequestSchema, MAX_LOGIN_PASSWORD_LENGTH } from '@tooday/shared';
++import { useAuthAction } from '@/entities/auth/context';
++import { accountErrorMessage } from '@/features/auth/account-errors';
++import { AccountSheetActions } from '@/features/auth/account-sheet-actions';
++import { styles } from '@/features/auth/settings-screen.styles';
++import { useSettingsStore } from '@/features/auth/settings-store';
++import { useFormMessages } from '@/shared/form';
++import { FormTextField } from '@/shared/form-text-field';
++import { useT } from '@/shared/i18n';
++import { BottomSheet, Stack } from '@/shared/ui';
++
++export function DeleteAccountSheet() {
++  const t = useT();
++  const { deleteAccountStepAtom } = useSettingsStore();
++  const [step, setStep] = useAtom(deleteAccountStepAtom);
++  const deleteAccount = useAuthAction('deleteAccount');
++  const messages = useFormMessages(deleteAccountRequestSchema, (t) => ({
++    password: {
++      min_length: t.settings.security.deleteAccount.passwordRequired,
++      max_length: t.auth.password.tooLong({ max: MAX_LOGIN_PASSWORD_LENGTH }),
++    },
++  }));
++  const form = useForm({
++    defaultValues: { password: '' },
++    validationLogic: revalidateLogic(),
++    validators: { onDynamic: deleteAccountRequestSchema },
++    onSubmit: ({ value }) => deleteAccount.mutateAsync(value, { onSuccess: resetAndClose }).catch(() => undefined),
++  });
++  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
++
++  const resetAndClose = () => {
++    deleteAccount.reset();
++    form.reset();
++    setStep('closed');
++  };
++  const close = () => {
++    if (!isSubmitting) resetAndClose();
++  };
++  const copy = t.settings.security.deleteAccount;
++
++  return (
++    <BottomSheet open={step !== 'closed'} onClose={close} ariaLabel={step === 'confirm' ? copy.confirmTitle : copy.warningTitle}>
++      {step === 'confirm' ? (
++        <>
++          <BottomSheet.Header>
++            <BottomSheet.Title>{copy.confirmTitle}</BottomSheet.Title>
++            <BottomSheet.Description>{copy.confirmDescription}</BottomSheet.Description>
++          </BottomSheet.Header>
++          <form
++            noValidate
++            onSubmit={(event) => {
++              event.preventDefault();
++              void form.handleSubmit();
++            }}
++          >
++            <Stack gap="lg" sx={styles.sheetActions}>
++              <form.Field name="password">
++                {(field) => (
++                  <FormTextField
++                    field={field}
++                    messages={messages}
++                    label={t.settings.security.currentPassword}
++                    size="xl"
++                    type="password"
++                    name="password"
++                    autoComplete="current-password"
++                    maxLength={MAX_LOGIN_PASSWORD_LENGTH}
++                  />
++                )}
++              </form.Field>
++              <AccountSheetActions
++                errorMessage={deleteAccount.isError ? accountErrorMessage(deleteAccount.error, t) : null}
++                label={copy.confirm}
++                tone="danger"
++                isPending={isSubmitting}
++                onCancel={close}
++              />
++            </Stack>
++          </form>
++        </>
++      ) : (
++        <>
++          <BottomSheet.Header>
++            <BottomSheet.Title>{copy.warningTitle}</BottomSheet.Title>
++            <BottomSheet.Description>{copy.warningDescription}</BottomSheet.Description>
++          </BottomSheet.Header>
++          <Stack gap="md" sx={styles.sheetActions}>
++            <AccountSheetActions
++              errorMessage={null}
++              label={copy.continue}
++              tone="danger"
++              isPending={false}
++              onConfirm={() => setStep('confirm')}
++              onCancel={close}
++            />
++          </Stack>
++        </>
++      )}
++    </BottomSheet>
++  );
++}
+diff --git a/apps/web/src/features/auth/logout-sheets.tsx b/apps/web/src/features/auth/logout-sheets.tsx
+new file mode 100644
+index 0000000..50df748
+--- /dev/null
++++ b/apps/web/src/features/auth/logout-sheets.tsx
+@@ -0,0 +1,71 @@
++import { type Atom, useAtom } from '@tanstack/react-store';
++import { useAuthAction } from '@/entities/auth/context';
++import { accountErrorMessage } from '@/features/auth/account-errors';
++import { AccountSheetActions } from '@/features/auth/account-sheet-actions';
++import { styles } from '@/features/auth/settings-screen.styles';
++import { useSettingsStore } from '@/features/auth/settings-store';
++import { useT } from '@/shared/i18n';
++import { BottomSheet, Stack } from '@/shared/ui';
++
++export function LogoutConfirmationSheet() {
++  const t = useT();
++  const { logoutConfirmationOpenAtom } = useSettingsStore();
++  return (
++    <LogoutSheet
++      openAtom={logoutConfirmationOpenAtom}
++      action="logout"
++      copy={t.settings.logout}
++      errorMessageOf={() => t.settings.logout.error}
++    />
++  );
++}
++
++export function LogoutAllConfirmationSheet() {
++  const t = useT();
++  const { logoutAllConfirmationOpenAtom } = useSettingsStore();
++  return (
++    <LogoutSheet
++      openAtom={logoutAllConfirmationOpenAtom}
++      action="logoutAll"
++      copy={t.settings.security.logoutAll}
++      errorMessageOf={(error) => accountErrorMessage(error, t)}
++    />
++  );
++}
++
++type LogoutSheetProps = {
++  openAtom: Atom<boolean>;
++  action: 'logout' | 'logoutAll';
++  copy: { confirmTitle: string; confirmDescription: string; confirm: string };
++  errorMessageOf: (error: Error) => string;
++};
++
++function LogoutSheet({ openAtom, action, copy, errorMessageOf }: LogoutSheetProps) {
++  const [open, setOpen] = useAtom(openAtom);
++  const logout = useAuthAction(action);
++  const confirm = () => logout.mutate(undefined, { onSuccess: () => setOpen(false) });
++  const close = () => {
++    if (logout.isPending) return;
++    logout.reset();
++    setOpen(false);
++  };
++
++  return (
++    <BottomSheet open={open} onClose={close} ariaLabel={copy.confirmTitle}>
++      <BottomSheet.Header>
++        <BottomSheet.Title>{copy.confirmTitle}</BottomSheet.Title>
++        <BottomSheet.Description>{copy.confirmDescription}</BottomSheet.Description>
++      </BottomSheet.Header>
++      <Stack gap="md" sx={styles.sheetActions}>
++        <AccountSheetActions
++          errorMessage={logout.isError ? errorMessageOf(logout.error) : null}
++          label={copy.confirm}
++          tone="danger"
++          isPending={logout.isPending}
++          onConfirm={confirm}
++          onCancel={close}
++        />
++      </Stack>
++    </BottomSheet>
++  );
++}
+diff --git a/apps/web/src/features/auth/settings-screen.tsx b/apps/web/src/features/auth/settings-screen.tsx
+index 5a6d371..935012a 100644
+--- a/apps/web/src/features/auth/settings-screen.tsx
++++ b/apps/web/src/features/auth/settings-screen.tsx
+@@ -4,17 +4,15 @@ import { useRouter } from '@tanstack/react-router';
+ import { useAtom } from '@tanstack/react-store';
+ import { ChevronLeft } from 'lucide-react';
+ import { useState } from 'react';
+-import { useAuthAction, useAuthServerQueries } from '@/entities/auth/context';
++import { useAuthServerQueries } from '@/entities/auth/context';
++import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
++import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
++import { LogoutAllConfirmationSheet, LogoutConfirmationSheet } from '@/features/auth/logout-sheets';
+ import { styles } from '@/features/auth/settings-screen.styles';
+-import {
+-  ChangePasswordSheet,
+-  DeleteAccountSheet,
+-  LogoutAllConfirmationSheet,
+-  SecuritySection,
+-} from '@/features/auth/settings-security';
++import { SecuritySection } from '@/features/auth/settings-security-section';
+ import { useSettingsStore } from '@/features/auth/settings-store';
+ import { useT } from '@/shared/i18n';
+-import { AppBar, BottomSheet, Button, Screen, Stack, Text } from '@/shared/ui';
++import { AppBar, Button, Screen, Stack, Text } from '@/shared/ui';
+ 
+ export function SettingsScreen() {
+   const router = useRouter();
+@@ -68,38 +66,3 @@ export function SettingsScreen() {
+     </>
+   );
+ }
+-
+-function LogoutConfirmationSheet() {
+-  const t = useT();
+-  const { logoutConfirmationOpenAtom } = useSettingsStore();
+-  const [confirmOpen, setConfirmOpen] = useAtom(logoutConfirmationOpenAtom);
+-  const logout = useAuthAction('logout');
+-  const confirmLogout = () => logout.mutate(undefined, { onSuccess: () => setConfirmOpen(false) });
+-  const closeConfirm = () => {
+-    if (logout.isPending) return;
+-    logout.reset();
+-    setConfirmOpen(false);
+-  };
+-
+-  return (
+-    <BottomSheet open={confirmOpen} onClose={closeConfirm} ariaLabel={t.settings.logout.confirmTitle}>
+-      <BottomSheet.Header>
+-        <BottomSheet.Title>{t.settings.logout.confirmTitle}</BottomSheet.Title>
+-        <BottomSheet.Description>{t.settings.logout.confirmDescription}</BottomSheet.Description>
+-      </BottomSheet.Header>
+-      <Stack gap="md" sx={styles.sheetActions}>
+-        {logout.isError ? (
+-          <Text variant="bodySm" tone="danger" align="center">
+-            {t.settings.logout.error}
+-          </Text>
+-        ) : null}
+-        <Button tone="danger" size="xl" fullWidth loading={logout.isPending} onClick={confirmLogout}>
+-          {t.settings.logout.confirm}
+-        </Button>
+-        <Button tone="ghost" size="xl" fullWidth disabled={logout.isPending} onClick={closeConfirm}>
+-          {t.settings.logout.cancel}
+-        </Button>
+-      </Stack>
+-    </BottomSheet>
+-  );
+-}
+diff --git a/apps/web/src/features/auth/settings-security-section.tsx b/apps/web/src/features/auth/settings-security-section.tsx
+new file mode 100644
+index 0000000..f0ecaba
+--- /dev/null
++++ b/apps/web/src/features/auth/settings-security-section.tsx
+@@ -0,0 +1,30 @@
++import { useAtom } from '@tanstack/react-store';
++import { useSettingsStore } from '@/features/auth/settings-store';
++import { useT } from '@/shared/i18n';
++import { Button, Stack, Text } from '@/shared/ui';
++
++/** 설정 > 보안 섹션 (T051 D): 비밀번호 변경 · 모든 기기 로그아웃 · 계정 삭제 */
++export function SecuritySection() {
++  const t = useT();
++  const { changePasswordOpenAtom, logoutAllConfirmationOpenAtom, deleteAccountStepAtom } = useSettingsStore();
++  const [, setChangeOpen] = useAtom(changePasswordOpenAtom);
++  const [, setLogoutAllOpen] = useAtom(logoutAllConfirmationOpenAtom);
++  const [, setDeleteStep] = useAtom(deleteAccountStepAtom);
++
++  return (
++    <Stack as="section" gap="xs" aria-label={t.settings.security.label}>
++      <Text variant="label" tone="tertiary">
++        {t.settings.security.label}
++      </Text>
++      <Button tone="ghost" size="lg" fullWidth onClick={() => setChangeOpen(true)}>
++        {t.settings.security.changePassword.action}
++      </Button>
++      <Button tone="ghost" size="lg" fullWidth onClick={() => setLogoutAllOpen(true)}>
++        {t.settings.security.logoutAll.action}
++      </Button>
++      <Button tone="dangerSoft" size="lg" fullWidth onClick={() => setDeleteStep('warning')}>
++        {t.settings.security.deleteAccount.action}
++      </Button>
++    </Stack>
++  );
++}
+diff --git a/apps/web/src/features/auth/settings-security.test.tsx b/apps/web/src/features/auth/settings-security.test.tsx
+index 378e862..e0cba0e 100644
+--- a/apps/web/src/features/auth/settings-security.test.tsx
++++ b/apps/web/src/features/auth/settings-security.test.tsx
+@@ -6,12 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { AuthServerCacheProvider } from '@/entities/auth/context';
+ import { type AuthTransport, createAuthServerCache } from '@/entities/auth/server-cache';
+ import { accountErrorMessage } from '@/features/auth/account-errors';
+-import {
+-  ChangePasswordSheet,
+-  DeleteAccountSheet,
+-  LogoutAllConfirmationSheet,
+-  SecuritySection,
+-} from '@/features/auth/settings-security';
++import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
++import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
++import { LogoutAllConfirmationSheet } from '@/features/auth/logout-sheets';
++import { SecuritySection } from '@/features/auth/settings-security-section';
+ import { SettingsStoreProvider } from '@/features/auth/settings-store';
+ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ 
+diff --git a/apps/web/src/features/auth/settings-security.tsx b/apps/web/src/features/auth/settings-security.tsx
+deleted file mode 100644
+index 29b50a7..0000000
+--- a/apps/web/src/features/auth/settings-security.tsx
++++ /dev/null
+@@ -1,270 +0,0 @@
+-import { revalidateLogic, useForm, useSelector } from '@tanstack/react-form';
+-import { useAtom } from '@tanstack/react-store';
+-import {
+-  changePasswordRequestSchema,
+-  deleteAccountRequestSchema,
+-  MAX_LOGIN_PASSWORD_LENGTH,
+-  MAX_PASSWORD_LENGTH,
+-  MIN_PASSWORD_LENGTH,
+-} from '@tooday/shared';
+-import { useAuthAction } from '@/entities/auth/context';
+-import { accountErrorMessage } from '@/features/auth/account-errors';
+-import { styles } from '@/features/auth/settings-screen.styles';
+-import { useSettingsStore } from '@/features/auth/settings-store';
+-import { useFormMessages } from '@/shared/form';
+-import { FormTextField } from '@/shared/form-text-field';
+-import { useT } from '@/shared/i18n';
+-import { BottomSheet, Button, Stack, Text } from '@/shared/ui';
+-
+-/** 설정 > 보안 섹션 (T051 D): 비밀번호 변경 · 모든 기기 로그아웃 · 계정 삭제 */
+-export function SecuritySection() {
+-  const t = useT();
+-  const { changePasswordOpenAtom, logoutAllConfirmationOpenAtom, deleteAccountStepAtom } = useSettingsStore();
+-  const [, setChangeOpen] = useAtom(changePasswordOpenAtom);
+-  const [, setLogoutAllOpen] = useAtom(logoutAllConfirmationOpenAtom);
+-  const [, setDeleteStep] = useAtom(deleteAccountStepAtom);
+-
+-  return (
+-    <Stack as="section" gap="xs" aria-label={t.settings.security.label}>
+-      <Text variant="label" tone="tertiary">
+-        {t.settings.security.label}
+-      </Text>
+-      <Button tone="ghost" size="lg" fullWidth onClick={() => setChangeOpen(true)}>
+-        {t.settings.security.changePassword.action}
+-      </Button>
+-      <Button tone="ghost" size="lg" fullWidth onClick={() => setLogoutAllOpen(true)}>
+-        {t.settings.security.logoutAll.action}
+-      </Button>
+-      <Button tone="dangerSoft" size="lg" fullWidth onClick={() => setDeleteStep('warning')}>
+-        {t.settings.security.deleteAccount.action}
+-      </Button>
+-    </Stack>
+-  );
+-}
+-
+-export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => void }) {
+-  const t = useT();
+-  const { changePasswordOpenAtom } = useSettingsStore();
+-  const [open, setOpen] = useAtom(changePasswordOpenAtom);
+-  const changePassword = useAuthAction('changePassword');
+-  const messages = useFormMessages(changePasswordRequestSchema, (t) => ({
+-    currentPassword: {
+-      min_length: t.settings.security.changePassword.currentRequired,
+-      max_length: t.auth.password.tooLong({ max: MAX_LOGIN_PASSWORD_LENGTH }),
+-    },
+-    newPassword: {
+-      min_length: t.settings.security.changePassword.newTooShort({ min: MIN_PASSWORD_LENGTH }),
+-      max_length: t.settings.security.changePassword.newTooLong({ max: MAX_PASSWORD_LENGTH }),
+-    },
+-  }));
+-  const form = useForm({
+-    defaultValues: { currentPassword: '', newPassword: '' },
+-    validationLogic: revalidateLogic(),
+-    validators: { onDynamic: changePasswordRequestSchema },
+-    onSubmit: ({ value }) =>
+-      changePassword
+-        .mutateAsync(value, {
+-          onSuccess: () => {
+-            resetAndClose();
+-            onDone(t.settings.security.changePassword.done);
+-          },
+-        })
+-        .catch(() => undefined),
+-  });
+-  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
+-
+-  const resetAndClose = () => {
+-    changePassword.reset();
+-    form.reset();
+-    setOpen(false);
+-  };
+-  const close = () => {
+-    if (!isSubmitting) resetAndClose();
+-  };
+-
+-  return (
+-    <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.changePassword.title}>
+-      <BottomSheet.Header>
+-        <BottomSheet.Title>{t.settings.security.changePassword.title}</BottomSheet.Title>
+-        <BottomSheet.Description>{t.settings.security.changePassword.description}</BottomSheet.Description>
+-      </BottomSheet.Header>
+-      <form
+-        noValidate
+-        onSubmit={(event) => {
+-          event.preventDefault();
+-          void form.handleSubmit();
+-        }}
+-      >
+-        <Stack gap="lg" sx={styles.sheetActions}>
+-          <form.Field name="currentPassword">
+-            {(field) => (
+-              <FormTextField
+-                field={field}
+-                messages={messages}
+-                label={t.settings.security.currentPassword}
+-                size="xl"
+-                type="password"
+-                name="current-password"
+-                autoComplete="current-password"
+-                maxLength={MAX_LOGIN_PASSWORD_LENGTH}
+-              />
+-            )}
+-          </form.Field>
+-          <form.Field name="newPassword">
+-            {(field) => (
+-              <FormTextField
+-                field={field}
+-                messages={messages}
+-                label={t.settings.security.newPassword}
+-                size="xl"
+-                type="password"
+-                name="new-password"
+-                autoComplete="new-password"
+-                maxLength={MAX_PASSWORD_LENGTH}
+-              />
+-            )}
+-          </form.Field>
+-          {changePassword.isError ? (
+-            <Text variant="bodySm" tone="danger" align="center" role="alert">
+-              {accountErrorMessage(changePassword.error, t)}
+-            </Text>
+-          ) : null}
+-          <Button type="submit" tone="brand" size="xl" fullWidth loading={isSubmitting}>
+-            {t.settings.security.changePassword.submit}
+-          </Button>
+-          <Button type="button" tone="ghost" size="xl" fullWidth disabled={isSubmitting} onClick={close}>
+-            {t.settings.security.cancel}
+-          </Button>
+-        </Stack>
+-      </form>
+-    </BottomSheet>
+-  );
+-}
+-
+-export function LogoutAllConfirmationSheet() {
+-  const t = useT();
+-  const { logoutAllConfirmationOpenAtom } = useSettingsStore();
+-  const [open, setOpen] = useAtom(logoutAllConfirmationOpenAtom);
+-  const logoutAll = useAuthAction('logoutAll');
+-  const close = () => {
+-    if (logoutAll.isPending) return;
+-    logoutAll.reset();
+-    setOpen(false);
+-  };
+-  const confirm = () => logoutAll.mutate(undefined, { onSuccess: () => setOpen(false) });
+-
+-  return (
+-    <BottomSheet open={open} onClose={close} ariaLabel={t.settings.security.logoutAll.confirmTitle}>
+-      <BottomSheet.Header>
+-        <BottomSheet.Title>{t.settings.security.logoutAll.confirmTitle}</BottomSheet.Title>
+-        <BottomSheet.Description>{t.settings.security.logoutAll.confirmDescription}</BottomSheet.Description>
+-      </BottomSheet.Header>
+-      <Stack gap="md" sx={styles.sheetActions}>
+-        {logoutAll.isError ? (
+-          <Text variant="bodySm" tone="danger" align="center" role="alert">
+-            {accountErrorMessage(logoutAll.error, t)}
+-          </Text>
+-        ) : null}
+-        <Button tone="danger" size="xl" fullWidth loading={logoutAll.isPending} onClick={confirm}>
+-          {t.settings.security.logoutAll.confirm}
+-        </Button>
+-        <Button tone="ghost" size="xl" fullWidth disabled={logoutAll.isPending} onClick={close}>
+-          {t.settings.security.cancel}
+-        </Button>
+-      </Stack>
+-    </BottomSheet>
+-  );
+-}
+-
+-export function DeleteAccountSheet() {
+-  const t = useT();
+-  const { deleteAccountStepAtom } = useSettingsStore();
+-  const [step, setStep] = useAtom(deleteAccountStepAtom);
+-  const deleteAccount = useAuthAction('deleteAccount');
+-  const messages = useFormMessages(deleteAccountRequestSchema, (t) => ({
+-    password: {
+-      min_length: t.settings.security.deleteAccount.passwordRequired,
+-      max_length: t.auth.password.tooLong({ max: MAX_LOGIN_PASSWORD_LENGTH }),
+-    },
+-  }));
+-  const form = useForm({
+-    defaultValues: { password: '' },
+-    validationLogic: revalidateLogic(),
+-    validators: { onDynamic: deleteAccountRequestSchema },
+-    onSubmit: ({ value }) => deleteAccount.mutateAsync(value, { onSuccess: resetAndClose }).catch(() => undefined),
+-  });
+-  const isSubmitting = useSelector(form.store, (state) => state.isSubmitting);
+-
+-  const resetAndClose = () => {
+-    deleteAccount.reset();
+-    form.reset();
+-    setStep('closed');
+-  };
+-  const close = () => {
+-    if (!isSubmitting) resetAndClose();
+-  };
+-  const copy = t.settings.security.deleteAccount;
+-
+-  return (
+-    <BottomSheet open={step !== 'closed'} onClose={close} ariaLabel={step === 'confirm' ? copy.confirmTitle : copy.warningTitle}>
+-      {step === 'confirm' ? (
+-        <>
+-          <BottomSheet.Header>
+-            <BottomSheet.Title>{copy.confirmTitle}</BottomSheet.Title>
+-            <BottomSheet.Description>{copy.confirmDescription}</BottomSheet.Description>
+-          </BottomSheet.Header>
+-          <form
+-            noValidate
+-            onSubmit={(event) => {
+-              event.preventDefault();
+-              void form.handleSubmit();
+-            }}
+-          >
+-            <Stack gap="lg" sx={styles.sheetActions}>
+-              <form.Field name="password">
+-                {(field) => (
+-                  <FormTextField
+-                    field={field}
+-                    messages={messages}
+-                    label={t.settings.security.currentPassword}
+-                    size="xl"
+-                    type="password"
+-                    name="password"
+-                    autoComplete="current-password"
+-                    maxLength={MAX_LOGIN_PASSWORD_LENGTH}
+-                  />
+-                )}
+-              </form.Field>
+-              {deleteAccount.isError ? (
+-                <Text variant="bodySm" tone="danger" align="center" role="alert">
+-                  {accountErrorMessage(deleteAccount.error, t)}
+-                </Text>
+-              ) : null}
+-              <Button type="submit" tone="danger" size="xl" fullWidth loading={isSubmitting}>
+-                {copy.confirm}
+-              </Button>
+-              <Button type="button" tone="ghost" size="xl" fullWidth disabled={isSubmitting} onClick={close}>
+-                {t.settings.security.cancel}
+-              </Button>
+-            </Stack>
+-          </form>
+-        </>
+-      ) : (
+-        <>
+-          <BottomSheet.Header>
+-            <BottomSheet.Title>{copy.warningTitle}</BottomSheet.Title>
+-            <BottomSheet.Description>{copy.warningDescription}</BottomSheet.Description>
+-          </BottomSheet.Header>
+-          <Stack gap="md" sx={styles.sheetActions}>
+-            <Button tone="danger" size="xl" fullWidth onClick={() => setStep('confirm')}>
+-              {copy.continue}
+-            </Button>
+-            <Button tone="ghost" size="xl" fullWidth onClick={close}>
+-              {t.settings.security.cancel}
+-            </Button>
+-          </Stack>
+-        </>
+-      )}
+-    </BottomSheet>
+-  );
+-}
