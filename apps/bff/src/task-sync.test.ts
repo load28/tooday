@@ -1,4 +1,4 @@
-import { describe, expect, it, jest, setSystemTime, spyOn } from 'bun:test';
+import { describe, expect, it, jest, spyOn } from 'bun:test';
 import { SYNC_EVENTS_PATH, syncChangesResponseSchema, taskSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import { createProjectResponseSchema, postJson, setup, signup, type TestApp, trpcPath, unwrapTrpcData } from '#bff/app.fixture';
@@ -155,8 +155,9 @@ describe('델타 동기화', () => {
       const decoder = new TextDecoder();
       let text = decoder.decode((await reader.read()).value);
       expect(text).toStartWith('event: change');
-      for (let turn = 0; turn < 100 && jest.getTimerCount() === 0; turn += 1) await Promise.resolve();
-      expect(jest.getTimerCount()).toBe(1);
+      const lifetimeAndPing = 2;
+      for (let turn = 0; turn < 100 && jest.getTimerCount() < lifetimeAndPing; turn += 1) await Promise.resolve();
+      expect(jest.getTimerCount()).toBe(lifetimeAndPing);
       await revise();
       jest.advanceTimersByTime(25_000);
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
@@ -202,31 +203,31 @@ describe('델타 동기화', () => {
     const { app } = setup({ sseMaxLifetimeMs: 200 });
     const { token } = await signup(app);
     const random = spyOn(Math, 'random');
-    const pingedAfter = async (value: number, elapsedMs: number) => {
+    const isOpenAfter = async (value: number, elapsedMs: number) => {
       random.mockReturnValue(value);
-      const openedAt = Date.now();
-      setSystemTime(openedAt);
       const res = await app.request(SYNC_EVENTS_PATH, { headers: authHeader(token) });
-      setSystemTime(openedAt + elapsedMs);
       const reader = res.body?.getReader();
       if (!reader) throw new Error('SSE 본문이 없다');
-      const decoder = new TextDecoder();
-      let text = '';
-      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-        text += decoder.decode(chunk.value, { stream: true });
-        if (text.includes('event: ping')) {
-          await reader.cancel();
-          return true;
-        }
-      }
-      return false;
+      let isOpen = true;
+      const readAll = async () => {
+        let chunk = await reader.read();
+        while (!chunk.done) chunk = await reader.read();
+        isOpen = false;
+      };
+      const reading = readAll();
+      jest.advanceTimersByTime(elapsedMs);
+      for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+      const wasOpen = isOpen;
+      await reader.cancel();
+      await reading;
+      return wasOpen;
     };
+    jest.useFakeTimers();
     try {
-      expect(await pingedAfter(0, 190)).toBe(true);
-      expect(await pingedAfter(0.9999, 179)).toBe(true);
-      expect(await pingedAfter(0.9999, 190)).toBe(false);
+      expect([await isOpenAfter(0, 199), await isOpenAfter(0, 200)]).toEqual([true, false]);
+      expect([await isOpenAfter(0.9999, 180), await isOpenAfter(0.9999, 181)]).toEqual([true, false]);
     } finally {
-      setSystemTime();
+      jest.useRealTimers();
       random.mockRestore();
     }
   });

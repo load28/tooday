@@ -741,6 +741,37 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(jest.getTimerCount()).toBe(0);
     });
 
+    it('받는 쪽이 읽지 않아도 최대 수명이 지나면 구독과 두 자리를 한 번씩 놓는다 (T401)', async () => {
+      const { calls, sseSlots, sync } = recordingStores();
+      const { app, sseConnections } = setup({ sseSlots, sync, overrides: { sseMaxLifetimeMs: 4 * PING_INTERVAL_MS } });
+      const { accessToken, user } = await nativeSignup(app);
+      const unread = await sse(app, accessToken);
+      await settle();
+      expect(sseConnections.count(user.id)).toBe(1);
+      for (let ping = 0; ping < 4; ping += 1) await advance(PING_INTERVAL_MS);
+      expect(sseConnections.count(user.id)).toBe(0);
+      expect(calls.filter((call) => call !== 'renew')).toEqual(['acquire', 'subscribe', 'unsubscribe', 'release']);
+      expect(unread.bodyUsed).toBe(false);
+      await advance(PING_INTERVAL_MS);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('HEAD는 GET과 같은 상태와 머리글로 답하고, 구독하거나 자리를 잡지 않는다 (T401)', async () => {
+      const { calls, ...stores } = recordingStores();
+      const { app, sseConnections } = setup(stores);
+      const { accessToken, user } = await nativeSignup(app);
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const head = await app.request(SYNC_EVENTS_PATH, { method: 'HEAD', headers });
+      await settle();
+      expect(calls).toEqual([]);
+      expect(sseConnections.count(user.id)).toBe(0);
+      const got = await app.request(SYNC_EVENTS_PATH, { headers });
+      expect(head.status).toBe(got.status);
+      expect([...head.headers]).toEqual([...got.headers]);
+      expect(head.body).toBeNull();
+      await got.body?.cancel();
+    });
+
     it('구독에 실패해도 두 자리를 한 번씩 놓는다', async () => {
       const { calls, sseSlots } = recordingStores();
       const sync: SyncBroker = {
