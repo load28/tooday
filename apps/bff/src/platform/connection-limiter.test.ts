@@ -82,6 +82,20 @@ describe('ConnectionLimiter', () => {
     expect(limiter.tryAcquire('u1', seat())).not.toBeNull();
   });
 
+  it('자리의 close는 그 연결만 중단하고 자리를 한 번 놓는다 (T388)', () => {
+    const limiter = new ConnectionLimiter(5);
+    const aborted: string[] = [];
+    const mine = limiter.tryAcquire('u1', seat());
+    const other = limiter.tryAcquire('u1', seat());
+    mine?.onClose(() => aborted.push('mine'));
+    other?.onClose(() => aborted.push('other'));
+    mine?.close();
+    expect(limiter.count('u1')).toBe(1);
+    mine?.release();
+    expect(aborted).toEqual(['mine']);
+    expect(limiter.count('u1')).toBe(1);
+  });
+
   it('같은 연결 id로 다시 잡으면 앞의 연결을 닫고 그 자리를 이어받는다 (T382)', () => {
     const limiter = new ConnectionLimiter(2);
     const closed: string[] = [];
