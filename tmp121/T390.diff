@@ -170,10 +170,24 @@ index fbf4217..0b15dba 100644
          }),
          action: k.weakWeekday.action,
 diff --git a/apps/web/src/features/insights/insights-view.test.tsx b/apps/web/src/features/insights/insights-view.test.tsx
-index ae4940b..8fd4e83 100644
+index ae4940b..1087744 100644
 --- a/apps/web/src/features/insights/insights-view.test.tsx
 +++ b/apps/web/src/features/insights/insights-view.test.tsx
-@@ -35,7 +35,10 @@ function renderView(overrides: Partial<InsightsViewProps> = {}) {
+@@ -12,6 +12,13 @@ import { InsightsView, type InsightsViewProps } from '@/features/insights/insigh
+ import { getDictionary, I18nProvider } from '@/shared/i18n';
+ import { ProgressBar } from '@/shared/ui';
+ 
++function preferReducedMotion(reduceMotion: boolean) {
++  const scrollIntoView = vi.fn();
++  Element.prototype.scrollIntoView = scrollIntoView;
++  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && reduceMotion }));
++  return scrollIntoView;
++}
++
+ function renderView(overrides: Partial<InsightsViewProps> = {}) {
+   const props: InsightsViewProps = {
+     status: 'success',
+@@ -35,7 +42,10 @@ function renderView(overrides: Partial<InsightsViewProps> = {}) {
  }
  
  describe('InsightsView', () => {
@@ -185,29 +199,34 @@ index ae4940b..8fd4e83 100644
  
    it('진단 카드에 kind별 제목·권장 행동을 정수 퍼센트로 보여준다', () => {
      renderView();
-@@ -108,15 +111,20 @@ describe('InsightsView', () => {
-     expect(otherComplete.getAttribute('data-pending')).toBeNull();
+@@ -109,8 +119,7 @@ describe('InsightsView', () => {
    });
  
--  it('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, stalledProject 카드는 프로젝트를 연다', () => {
-+  it.each([
-+    { reduceMotion: false, behavior: 'smooth' },
-+    { reduceMotion: true, behavior: 'auto' },
-+  ])('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, 모션 줄이기($reduceMotion)면 $behavior로 옮긴다. stalledProject 카드는 프로젝트를 연다', ({ reduceMotion, behavior }) => {
-     const scrollIntoView = vi.fn();
-     Element.prototype.scrollIntoView = scrollIntoView;
-+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && reduceMotion }));
+   it('overdue 진단 카드를 누르면 밀린 일 섹션으로 스크롤하고, stalledProject 카드는 프로젝트를 연다', () => {
+-    const scrollIntoView = vi.fn();
+-    Element.prototype.scrollIntoView = scrollIntoView;
++    const scrollIntoView = preferReducedMotion(false);
      const props = renderView();
  
      fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
--    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-+    expect(scrollIntoView.mock.calls).toEqual([[{ behavior, block: 'start' }]]);
-     const section = screen.getByRole('region', { name: '밀린 일' });
-     expect(scrollIntoView.mock.contexts[0]).toBe(section);
-+    expect(document.activeElement).toBe(section);
+@@ -124,6 +133,17 @@ describe('InsightsView', () => {
+     expect(screen.queryByRole('button', { name: /저녁 일정 완료율/ })).toBeNull();
+   });
  
-     fireEvent.click(screen.getByRole('button', { name: /진행이 멈춰 있어요/ }));
-     expect(props.onOpenProject).toHaveBeenCalledWith('p-study');
++  it.each([
++    { reduceMotion: false, behavior: 'smooth' },
++    { reduceMotion: true, behavior: 'auto' },
++  ])('모션 줄이기가 $reduceMotion이면 밀린 일로 $behavior로 옮기고, 포커스도 옮긴다', ({ reduceMotion, behavior }) => {
++    const scrollIntoView = preferReducedMotion(reduceMotion);
++    renderView();
++    fireEvent.click(screen.getByRole('button', { name: /지난 일정 6개가 끝나지 않았어요/ }));
++    expect(scrollIntoView.mock.calls).toEqual([[{ behavior, block: 'start' }]]);
++    expect(document.activeElement).toBe(screen.getByRole('region', { name: '밀린 일' }));
++  });
++
+   it('밀린 일이 21개 이상이면 20개만 보여주고 외 N개를 알린다', () => {
+     renderView({ data: manyOverdueFixture });
+ 
 diff --git a/apps/web/src/features/insights/insights-view.tsx b/apps/web/src/features/insights/insights-view.tsx
 index 9f63f34..cd07e0b 100644
 --- a/apps/web/src/features/insights/insights-view.tsx
@@ -341,16 +360,24 @@ index f9b13f4..f33a889 100644
    `satisfies`, 브랜드 타입으로 선언해 오타가 컴파일 에러가 되게 한다.
  - **설정의 기본값은 설정에만 둔다**: 환경 변수에서 읽은 값이나 로거를 받는 인자는 필수로 하고, 받는 쪽에 기본값을 두지 않는다.
 diff --git a/packages/shared/src/index.ts b/packages/shared/src/index.ts
-index 5eff14d..68fa1ac 100644
+index 5eff14d..e614295 100644
 --- a/packages/shared/src/index.ts
 +++ b/packages/shared/src/index.ts
-@@ -34,8 +34,15 @@ export {
+@@ -34,8 +34,23 @@ export {
  export type { AppErrorCode } from './errors';
  export { APP_ERROR_CODES, isAppErrorCode } from './errors';
  export { isEntityId } from './fields';
 -export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket } from './insights';
 -export { INSIGHT_PERIODS, insightSchema, TIME_BUCKETS, taskInsightsRequestSchema, taskInsightsResponseSchema } from './insights';
-+export type { Insight, InsightKind, InsightPeriod, TaskInsightsRequest, TaskInsightsResponse, TimeBucket, Weekday } from './insights';
++export type {
++  Insight,
++  InsightKind,
++  InsightPeriod,
++  TaskInsightsRequest,
++  TaskInsightsResponse,
++  TimeBucket,
++  Weekday,
++} from './insights';
 +export {
 +  INSIGHT_PERIODS,
 +  insightSchema,
