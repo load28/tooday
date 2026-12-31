@@ -422,3 +422,4 @@
 | T399 | [Pod가 함께 여는 SSE 수에 상한을 두고, 메모리를 그 수에 맞춘다](T399-cap-sse-per-pod.md) | 높음 | ✅ 완료 |
 | T400 | [Redis로 받은 동기화 소식의 종류를 빠뜨리면 컴파일이 실패한다](T400-handle-every-sync-message-kind.md) | 중간 | ✅ 완료 |
 | T401 | [연결이 어떻게 끝나도 SSE 자리가 돌아온다](T401-seats-always-return.md) | 높음 | ✅ 완료 |
+| T402 | [웹 테스트의 첫 날짜 형식을 테스트 앞에서 만든다](T402-warm-date-format-before-tests.md) | 높음 | ✅ 완료 |
