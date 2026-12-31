@@ -138,6 +138,7 @@ it.each(sheets)('$name: 답을 기다리는 동안 Escape를 눌러도 시트가
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
   expect(screen.getByRole('dialog').dataset.state).toBe('open');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: t.settings.cancel }).disabled).toBe(true);
 
   answer.resolve();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
