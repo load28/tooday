@@ -49,7 +49,8 @@ describe('ConnectionLimiter', () => {
     expect(fullTimes).toBeGreaterThan(100);
     for (const user of users) limiter.closeAllForUser(user);
     expect(limiter.isFull).toBe(false);
-    expect(Array.from({ length: MAX + 1 }, (_, index) => limiter.tryAcquire(`new-${index}`, seat())).filter(Boolean)).toHaveLength(MAX);
+    const arrivals = Array.from({ length: MAX + 1 }, (_, index) => limiter.tryAcquire(`new-${index}`, seat()));
+    expect(arrivals.filter(Boolean)).toHaveLength(MAX);
   });
 
   it('차 있어도 같은 연결이 다시 오면 옛 자리를 이어받는다', () => {
