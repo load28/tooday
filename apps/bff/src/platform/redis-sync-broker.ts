@@ -14,7 +14,7 @@ import {
   type SyncListener,
   type TakenSeat,
 } from '#bff/platform/sync-broker';
-import { parseSyncMessage, type SyncMessage } from '#bff/platform/sync-message';
+import { parseSyncMessage, type SyncEvent, type SyncMessage } from '#bff/platform/sync-message';
 
 /** 모든 인스턴스가 공유하는 단일 pub/sub 채널 (T052 A — `sync:{userId}` 채널 대신 payload에 userId) */
 export const SYNC_CHANNEL = 'sync';
@@ -104,13 +104,11 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
   }
 
   notify(userId: string): void {
-    this.local.notify(userId);
-    this.publish({ v: 1, origin: this.instanceId, type: 'change', userId });
+    this.broadcast({ type: 'change', userId });
   }
 
   publishSessionsRevoked(userId: string): void {
-    this.local.publishSessionsRevoked(userId);
-    this.publish({ v: 1, origin: this.instanceId, type: 'revoked', userId });
+    this.broadcast({ type: 'revoked', userId });
   }
 
   onSessionsRevoked(listener: SessionsRevokedListener): () => void {
@@ -118,12 +116,16 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
   }
 
   publishSeatTaken(seat: TakenSeat): void {
-    this.local.publishSeatTaken(seat);
-    this.publish({ v: 1, origin: this.instanceId, type: 'seat-taken', ...seat });
+    this.broadcast({ type: 'seat-taken', ...seat });
   }
 
   onSeatTaken(listener: SeatTakenListener): () => void {
     return this.local.onSeatTaken(listener);
+  }
+
+  private broadcast(event: SyncEvent): void {
+    this.deliverLocally(event);
+    this.publish({ v: 1, origin: this.instanceId, ...event });
   }
 
   private publish(message: SyncMessage): void {
@@ -135,16 +137,22 @@ export class RedisSyncBroker implements SyncBroker, SessionRevocationBus, SeatTa
   private receive(raw: string): void {
     const message = parseSyncMessage(raw);
     if (!message || message.origin === this.instanceId) return;
-    switch (message.type) {
+    this.deliverLocally(message);
+  }
+
+  private deliverLocally(event: SyncEvent): void {
+    switch (event.type) {
       case 'change':
-        this.local.notify(message.userId);
+        this.local.notify(event.userId);
         break;
       case 'revoked':
-        this.local.publishSessionsRevoked(message.userId);
+        this.local.publishSessionsRevoked(event.userId);
         break;
       case 'seat-taken':
-        this.local.publishSeatTaken(message);
+        this.local.publishSeatTaken(event);
         break;
+      default:
+        event satisfies never;
     }
   }
 
