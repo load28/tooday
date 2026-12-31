@@ -27,6 +27,7 @@ if (scope.kind === 'task') { … }
 
 - `adapters/tasks-in-scope.ts`: `switch (scope.kind)`로 읽는다. 받는 것은 `TaskStore`의 읽기 셋(`listRange`, `listByProject`, `findById`)이라 두 저장소의 것을 그대로 넘긴다.
 - 두 `sync-reader.ts`의 `snapshot`이 그것을 부른다. 업무와 커서를 같은 때의 것으로 묶는 방법은 저장소에 남는다. SQL은 한 트랜잭션에서 읽고, 메모리는 세 읽기를 같은 턴에 시작한다.
+- 메모리 저장소의 테스트 표도 SQL 쪽처럼 `Record<TaskScope['kind'], Read>`로 적는다. 종류를 더하고 이 표에 빠뜨리면 컴파일이 실패한다.
 - `TaskSyncReader.range`를 포트와 두 저장소에서 지운다. API의 `task.range`는 그대로 있고 `snapshot`을 부른다.
 
 `switch`가 종류를 다 다루지 않으면 반환 타입에 `undefined`가 없어 TS2366이 난다. TypeScript 문서는 `never`로 확인하는 방법을 든다
@@ -52,8 +53,11 @@ if (scope.kind === 'task') { … }
 | 메모리 저장소 | `memory/sync-reader.ts` | `tasks-in-scope.ts` |
 | SQL 저장소 | 없음 | `tasks-in-scope.ts` |
 | SQL 저장소의 테스트 표 | `sql/sync-reader.test.ts` | 같음 |
+| 메모리 저장소의 테스트 표 | 없음 | `memory/sync-reader.test.ts` |
 
-main에서도 테스트 표는 종류가 빠졌다고 알려 준다. 다만 표에 읽기 한 줄을 적으면 풀리고, 저장소가 빈 목록을 답하는 것은 가리키지 않는다. 컴파일 오류를 무시하고 main을 돌리면
+마지막 줄은 리뷰에서 더한 것이라 이 실행에 없다. 표와 그 타입만 떼어 로컬의 TypeScript 6.0.3으로 봤고, 종류를 더하면 TS2741이 난다.
+
+main에서도 SQL 저장소의 테스트 표는 종류가 빠졌다고 알려 준다. 다만 표에 읽기 한 줄을 적으면 풀리고, 저장소가 빈 목록을 답하는 것은 가리키지 않는다. 컴파일 오류를 무시하고 main을 돌리면
 업무가 하나 있어도 두 저장소 모두 `tasks: []`를 답했다. 웹이 가리키는 곳은 main과 T396이 같다.
 
 **main과 답이 같은가**([실행](https://github.com/load28/tooday/actions/runs/52938237725)). PostgreSQL 16의 같은 데이터(업무 약 2만 4천 개, `vacuum analyze` 뒤)에 main의 앱과 고친 앱으로 같은 요청 123개를
@@ -111,3 +115,4 @@ main에서도 테스트 표는 종류가 빠졌다고 알려 준다. 다만 표�
 ## 작업 로그
 
 - 2026-12-31: 설계의 시안을 받아 구현했다. 종류를 더한 재현, main과의 비교, 변이를 CI의 임시 커밋으로 돌린 뒤 되돌렸다.
+- 2026-12-31: 리뷰의 제안을 받아 메모리 저장소의 테스트 표에 종류마다 읽기를 적게 했다. 테스트 케이스의 이름과 수는 그대로다.
