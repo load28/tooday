@@ -6,7 +6,7 @@ const port = 4555;
 const driver = Bun.spawn(which === 'firefox' ? ['geckodriver', '--allow-system-access', '--port', String(port)] : ['safaridriver', '-p', String(port)], { stdout: 'ignore', stderr: 'ignore' });
 const call = async (method: string, path: string, body?: object) => { const r = await fetch(`http://localhost:${port}${path}`, { method, body: body && JSON.stringify(body), headers: { 'content-type': 'application/json' } }); const { value } = (await r.json()) as any; if (value?.error) throw new Error(`${path} ${value.error}: ${value.message}`); return value; };
 for (let i = 0; i < 100; i++) { try { await call('GET', '/status'); break; } catch { await Bun.sleep(100); } }
-const always = which === 'firefox' ? { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless', '-remote-allow-system-access'], prefs: { 'browser.zoom.full': false } } } : { browserName: 'safari' };
+const always = which === 'firefox' ? { browserName: 'firefox', 'moz:firefoxOptions': { args: ['-headless'], prefs: { 'browser.zoom.full': false } } } : { browserName: 'safari' };
 const { sessionId, capabilities } = await call('POST', '/session', { capabilities: { alwaysMatch: always } });
 const P = `/session/${sessionId}`;
 const run = (script: string) => call('POST', `${P}/execute/sync`, { script: `return ${script}`, args: [] });
