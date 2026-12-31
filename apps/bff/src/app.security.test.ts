@@ -15,6 +15,7 @@ import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
 const WEB_ORIGIN = 'http://localhost:3000';
 const EVIL_ORIGIN = 'https://evil.example';
+const RETIRED_ORIGIN = 'https://retired.example';
 
 function setup({
   config: overrides = {},
@@ -48,6 +49,13 @@ async function signup(app: TestApp) {
   if (!accessToken || !refreshToken) throw new Error('네이티브 가입 응답에 토큰이 없다');
   return { user, accessToken, refreshToken };
 }
+
+const preflight = ({ origin = WEB_ORIGIN, method = 'POST', headers = 'content-type' } = {}) => ({
+  method: 'OPTIONS',
+  headers: { Origin: origin, 'Access-Control-Request-Method': method, 'Access-Control-Request-Headers': headers },
+});
+
+const listed = (res: Response, name: string) => (res.headers.get(name) ?? '').split(',').map((item) => item.trim());
 
 async function errorCode(res: Response): Promise<string> {
   const body = v.parse(v.object({ error: v.object({ code: v.string() }) }), await res.json());
@@ -83,6 +91,32 @@ describe('CORS 노출 헤더', () => {
   });
 });
 
+describe('쓰기 앞의 사전 요청(preflight)', () => {
+  it('웹 출처의 쓰기를 허락하고 두 시간 기억하게 한다', async () => {
+    const { app } = setup();
+    const res = await app.request(trpcPath('task.update'), preflight());
+    expect(res.status).toBe(204);
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(WEB_ORIGIN);
+    expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(res.headers.get('Access-Control-Max-Age')).toBe('7200');
+    expect(listed(res, 'Access-Control-Allow-Methods')).toContain('POST');
+    expect(listed(res, 'Access-Control-Allow-Headers')).toEqual(['Content-Type', 'Authorization']);
+  });
+
+  it('물어본 메서드와 머리글을 따라 허락을 넓히지 않는다', async () => {
+    const { app } = setup();
+    const res = await app.request(trpcPath('auth.login'), preflight({ method: 'PURGE', headers: CLIENT_KIND_HEADER }));
+    expect(listed(res, 'Access-Control-Allow-Methods')).not.toContain('PURGE');
+    expect(listed(res, 'Access-Control-Allow-Headers')).toEqual(['Content-Type', 'Authorization']);
+  });
+
+  it('허용 목록 밖 출처에는 허락하지 않는다', async () => {
+    const { app } = setup();
+    const res = await app.request(trpcPath('task.update'), preflight({ origin: EVIL_ORIGIN }));
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+});
+
 describe('CSRF — 쿠키 요청의 Origin 검사', () => {
   const logout = (headers: Record<string, string>) => ({
     method: 'POST',
@@ -96,6 +130,21 @@ describe('CSRF — 쿠키 요청의 Origin 검사', () => {
     const res = await app.request(
       trpcPath('auth.logout'),
       logout({ Cookie: `tooday_access=${accessToken}`, Origin: EVIL_ORIGIN }),
+    );
+    expect(res.status).toBe(403);
+    expect(await errorCode(res)).toBe('FORBIDDEN_ORIGIN');
+  });
+
+  it('허락을 받아 둔 출처도 목록에서 빠지면, 다시 묻지 않고 보낸 쿠키 POST까지 403', async () => {
+    const before = setup({ config: { allowedOrigins: [WEB_ORIGIN, RETIRED_ORIGIN] } });
+    const permission = await before.app.request(trpcPath('auth.logout'), preflight({ origin: RETIRED_ORIGIN }));
+    expect(permission.headers.get('Access-Control-Allow-Origin')).toBe(RETIRED_ORIGIN);
+
+    const { app } = setup();
+    const { accessToken } = await signup(app);
+    const res = await app.request(
+      trpcPath('auth.logout'),
+      logout({ Cookie: `tooday_access=${accessToken}`, Origin: RETIRED_ORIGIN }),
     );
     expect(res.status).toBe(403);
     expect(await errorCode(res)).toBe('FORBIDDEN_ORIGIN');
