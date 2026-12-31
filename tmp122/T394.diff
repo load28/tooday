@@ -1,0 +1,70 @@
+diff --git a/apps/web/src/app/detail-routes.test.ts b/apps/web/src/app/detail-routes.test.ts
+index cb6dfd8..8329671 100644
+--- a/apps/web/src/app/detail-routes.test.ts
++++ b/apps/web/src/app/detail-routes.test.ts
+@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { matchesScope } from '@/entities/task/scope';
+ import { getRouter } from '@/router';
+ 
+-vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: (name: string) => (name === 'host' ? 'localhost:3000' : undefined) }));
+ const request = vi.hoisted(() => ({ router: undefined as unknown }));
+ vi.mock('@tanstack/react-start', async (importOriginal) => ({
+   ...(await importOriginal<object>()),
+diff --git a/apps/web/src/app/route-failure-log.test.ts b/apps/web/src/app/route-failure-log.test.ts
+index 90bda7a..9f8d5e9 100644
+--- a/apps/web/src/app/route-failure-log.test.ts
++++ b/apps/web/src/app/route-failure-log.test.ts
+@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { logRouteFailure } from '@/app/route-failure-log';
+ import { getRouter } from '@/router';
+ 
+-vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
++vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: (name: string) => (name === 'host' ? 'localhost:3000' : undefined) }));
+ const request = vi.hoisted(() => ({ router: undefined as unknown }));
+ vi.mock('@tanstack/react-start', async (importOriginal) => ({
+   ...(await importOriginal<object>()),
+diff --git a/apps/web/src/app/ssr-headers.ts b/apps/web/src/app/ssr-headers.ts
+index 92f11ff..bbb292a 100644
+--- a/apps/web/src/app/ssr-headers.ts
++++ b/apps/web/src/app/ssr-headers.ts
+@@ -1,4 +1,5 @@
+ import { createIsomorphicFn } from '@tanstack/react-start';
++import { publicBffUrl } from '@/app/runtime-config';
+ 
+ // T058: SSR이 BFF로 넘기는 요청 헤더. 쿠키 외에 상관관계 ID와 클라이언트 IP 경로를 넘긴다.
+ // X-Forwarded-For는 웹이 받은 값 그대로 넘긴다 — 맨 오른쪽은 로드밸런서가 붙인 실제 클라이언트 IP라,
+@@ -18,3 +19,13 @@ export const resolveSsrCookieHeaders = createIsomorphicFn()
+     }
+     return headers;
+   });
++
++const hostnameOf = (address: string): string | undefined => URL.parse(address)?.hostname;
++
++export const receivesSessionCookies = createIsomorphicFn()
++  .client(async (): Promise<boolean> => true)
++  .server(async (): Promise<boolean> => {
++    const { getRequestHeader } = await import('@tanstack/react-start/server');
++    const host = getRequestHeader('host');
++    return host !== undefined && hostnameOf(`http://${host}`) === hostnameOf(publicBffUrl());
++  });
+diff --git a/apps/web/src/router.tsx b/apps/web/src/router.tsx
+index d2a48a8..26ec4ba 100644
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -5,6 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
+ import { retryIdempotent } from '@/app/idempotent-retry';
+ import { importOrReload } from '@/app/import-or-reload';
+ import { reopenPage } from '@/app/reopen-page';
++import { receivesSessionCookies } from '@/app/ssr-headers';
+ import { subscribeTaskEvents } from '@/app/task-events';
+ import { createTrpc } from '@/app/trpc.ts';
+ import { authHydrationSchema, createAuthServerCache } from '@/entities/auth/server-cache';
+@@ -75,6 +76,7 @@ export function getRouter() {
+   const taskCacheSession = createTaskCacheSession(taskTransportFor, typeof window !== 'undefined');
+   const auth = createAuthServerCache({
+     getCurrentUser: async (signal) => {
++      if (!(await receivesSessionCookies())) return { user: null };
+       try {
+         return await sessionRpc.getCurrentUser.query(undefined, { signal });
+       } catch (error) {

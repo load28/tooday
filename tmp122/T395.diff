@@ -1,0 +1,21 @@
+diff --git a/apps/bff/src/app.ts b/apps/bff/src/app.ts
+index c35d57c..545decd 100644
+--- a/apps/bff/src/app.ts
++++ b/apps/bff/src/app.ts
+@@ -28,6 +28,8 @@ import { createContextFactory } from '#bff/trpc/context';
+ import { bffResponseMeta } from '#bff/trpc/response-meta';
+ import { createAppRouter } from '#bff/trpc/router';
+ 
++const PREFLIGHT_MAX_AGE_SECONDS = 2 * 60 * 60;
++
+ export interface AppDeps {
+   config: BffConfig;
+   users: UserStore;
+@@ -87,6 +89,7 @@ export function createApp(deps: AppDeps) {
+       allowHeaders: ['Content-Type', 'Authorization'],
+       // 429 응답의 남은 대기 시간을 웹이 읽을 수 있게 노출
+       exposeHeaders: ['Retry-After'],
++      maxAge: PREFLIGHT_MAX_AGE_SECONDS,
+     }),
+   );
+ 
