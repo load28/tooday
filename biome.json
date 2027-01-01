@@ -37,6 +37,25 @@
       }
     }
   },
+  "overrides": [
+    {
+      "includes": ["apps/web/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noRestrictedElements": {
+              "level": "error",
+              "options": {
+                "elements": {
+                  "input": "입력 칸은 shared/ui의 Input·TextField·PasswordInput으로 만든다 (docs/conventions/ui-composition.md)."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "single"

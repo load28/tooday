@@ -38,6 +38,14 @@ module.exports = {
       to: { path: '(^|/)framer-motion/dist/(es/)?dom\\.' },
     },
     {
+      name: 'web-ark-field-only-in-shared-ui',
+      severity: 'error',
+      comment:
+        'Ark의 Field는 shared/ui/field.tsx와 input.tsx만 import 할 수 있습니다 — 입력 칸은 Input·TextField·PasswordInput으로 만들어 비밀번호 칸에 상한을 걸 길을 남기지 않습니다. @ark-ui/react 전체 묶음도 Field를 내보내므로 함께 막습니다 (docs/conventions/ui-composition.md).',
+      from: { path: '^apps/web/src/', pathNot: ['^apps/web/src/shared/ui/(field|input)\\.tsx$'] },
+      to: { path: '(^|/)@ark-ui/react/dist/(index|components/field/index)\\.' },
+    },
+    {
       name: 'web-framer-motion-only-dom-entry',
       severity: 'error',
       comment:
