@@ -167,8 +167,8 @@ export function describeChildSessionContract({ makeStore }: ChildSessionContract
 
     describe('앱 세션이 쓰이지 않아 만료된 뒤', () => {
       async function setupExpired() {
-        const context = await setup({ idleTtlMs: 1_000 });
-        await Bun.sleep(500);
+        const context = await setup({ idleTtlMs: 2_000 });
+        await Bun.sleep(1_000);
         const web = await present(context.rotate(context.web.token));
         await Bun.sleep(context.app.expiresAt - Date.now() + 30);
         await context.store.deleteExpired(10);

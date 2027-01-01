@@ -123,7 +123,16 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       const now = Date.now();
       const parent = await this.findCurrent(tx, parentSessionId, now);
       if (!parent || parent.parent_session_id !== null) return null;
-      const child = newChildRefreshToken({ parent: toRefreshToken('', parent), now, idleTtlMs: this.idleTtlMs });
+      const child = newChildRefreshToken({
+        parent: {
+          userId: parent.user_id,
+          sessionId: parent.session_id,
+          absoluteExpiresAt: parent.absolute_expires_at.getTime(),
+          sessionCreatedAt: parent.session_created_at.getTime(),
+        },
+        now,
+        idleTtlMs: this.idleTtlMs,
+      });
       await tx.deleteFrom('refresh_tokens').where('parent_session_id', '=', parentSessionId).execute();
       await tx.insertInto('refresh_tokens').values(this.toRow(child)).execute();
       return child;

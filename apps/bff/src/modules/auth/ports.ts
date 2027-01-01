@@ -115,10 +115,11 @@ export interface RefreshTokenStore {
    * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면, 유예 안이면 세션을 두고 REFRESH_SUPERSEDED를 던진다.
    * 유예를 지났거나 저장소에 기록이 남지 않은 토큰이면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다.
    * 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051). 끝난 세션의 토큰은 거절만 한다.
+   * 앱 세션이 끝난 웹 세션의 토큰이면 웹 세션을 끝내고 null을 돌려준다. onReuseDetected는 부르지 않는다.
    */
   rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
   findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
-  /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
+  /** 로그아웃 — 해당 토큰이 속한 세션과 이어진 세션을 함께 폐기. 앱 세션과 웹 세션 어느 쪽 토큰이든 둘 다 끝난다 */
   revoke(token: string): Promise<void>;
   /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */
   revokeAllForUser(userId: string): Promise<void>;
