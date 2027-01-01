@@ -74,7 +74,7 @@ apps/web/src/
   shared/ui/          # 도메인 무관 디자인 시스템 프리미티브
                       # 의존 방향: routes → features → entities → shared, routes → app → shared (역방향 금지)
 
-packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, project, task, sync, insights, pub, api)과
+packages/shared/src/  # web ↔ bff 계약(도메인별 파일 — auth, user, project, task, sync, insights, pub, api, native-bridge)과
                       #   두 앱이 함께 쓰는 로그 규칙(log-record, request-id) + index 배럴
                       #   저장하거나 찾는 글자 칸은 text의 storableTextSchema로 시작한다
                       #   (id·날짜·시각은 fields의 형식 계약이 U+0000을 거부한다)
