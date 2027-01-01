@@ -10,7 +10,7 @@
 2. **웹 표준으로 되면 브리지를 만들지 않는다.**
 3. **실패를 알아야 하면 요청, 몰라도 되면 이벤트다.**
 4. **앱 버전이 아니라 기능이 있는지를 묻는다.**
-5. **브리지로 세션 토큰을 보내지 않는다.** XSS가 부를 수 있는 길이다.
+5. **브리지로 세션 토큰과 표를 보내지 않는다.** XSS가 부를 수 있는 길이다.
 
 ## 1. 계층
 
@@ -91,7 +91,7 @@ export interface NativeBridge {
  │ ◀──────────── initialize 요청 ─── │
  │ ─ capabilities, tabBarHeight ───▶ │
  │ ◀──────────────── initialized ─── │  여기부터 앱도 이벤트를 보낸다
- │ ◀── session.changed, chrome.changed │  지금 상태를 한 번 보낸다
+ │ ◀──────────── chrome.changed ──── │  지금 상태를 한 번 보낸다
  │ 시작 화면을 걷고 탭바를 보인다       │
 ```
 
@@ -112,7 +112,7 @@ export interface NativeBridge {
 | 3 | `busy` | 같은 창이 이미 떠 있다 |
 
 - 사용자가 취소한 것은 오류가 아니다.
-- 창을 띄우지 않는 요청은 5초를 기다린다. 창을 띄우는 요청은 사용자가 답할 때까지 기다린다.
+- 창을 띄우지 않는 요청은 5초를 기다린다. `session.renew`만 15초다. 창을 띄우는 요청은 사용자가 답할 때까지 기다린다.
 - **시간이 지났다고 실패한 것은 아니다.** 앱은 이미 했을 수 있다. 그래서 상태를 바꾸는 요청은 여러 번 해도 결과가 같게 만든다. `reminders.replace`가 "더하기"가 아니라 "통째로 바꾸기"인 까닭이다.
 - `message`에는 이름만 싣는다. 값과 사용자 정보는 넣지 않는다([CLAUDE.md](../CLAUDE.md)의 오류 규칙).
 
@@ -155,7 +155,6 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 | --- | --- | --- | --- |
 | `initialized` | 웹 → 앱 | 없음 | 연결 |
 | `chrome.changed` | 웹 → 앱 | `tab`, `sheetOpen` | 상태 |
-| `session.changed` | 웹 → 앱 | `account`(계정 표시, 없으면 `null`) | 상태 |
 | `cookies.changed` | 웹 → 앱 | 없음 | 동작 |
 | `haptics.play` | 웹 → 앱 | `style` | 동작 |
 | `tab.selected` | 앱 → 웹 | `tab` | 동작 |
@@ -180,26 +179,27 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 | --- | --- | --- |
 | 업무, 프로젝트 | BFF(PostgreSQL) | 웹의 TanStack DB가 사본을 갖는다. 앱은 갖지 않는다 |
 | 지금 탭과 화면 | 웹의 주소 | 앱은 받은 것을 보인다 |
-| 로그인한 계정 | BFF의 세션 | 웹이 확인하고 앱에 표시(`accountTag`)만 알린다 |
+| 로그인한 계정 | BFF의 앱 세션 | 앱이 로그인하며 안다. 웹 세션은 늘 같은 계정이다 |
 | 알림 권한, 기기 기능 | 앱(운영체제) | 웹은 필요할 때 묻고 저장하지 않는다 |
 | 예약한 알림 | 웹이 보낸 마지막 목록 | 앱은 그 목록을 그대로 예약한다 |
 
-**앱은 업무를 고치지 않는다.** 알림에서 "완료"를 누르는 기능이 생겨도 앱이 사본을 고치지 않고, 웹을 열거나 BFF를 부른다.
+**앱은 업무를 고치지 않는다.** 알림에서 "완료"를 누르는 기능이 생겨도 앱이 사본을 고치지 않고 앱 세션으로 BFF를 부른다.
 Uber가 겪은 "지금의 장바구니가 무엇인가"라는 문제를 여기서 막는다.
 
 ### 앱에 사본이 필요할 때
 
 예약 알림과 위젯은 웹이 떠 있지 않아도 업무를 알아야 한다. 이때만 웹이 사본을 만들어 넘긴다.
+위젯이 더 새로운 값을 원하면 앱 세션으로 BFF에서 읽어 같은 자리를 바꾼다.
 
 ```
 BFF ──▶ 웹의 업무 캐시 ──(필요한 필드만)──▶ 앱의 저장소 ──▶ 예약 알림 · 위젯
-                          한 방향. 되돌아오지 않는다
+                          한 방향. 웹으로 되돌아오지 않는다
 ```
 
 - **통째로 바꾼다.** 조금씩 더하고 빼지 않는다.
-- **계정 표시를 함께 적는다.** 지금 계정과 다르면 앱이 버린다.
+- **계정 표시(`accountTag`)를 함께 적는다.** 로그인한 계정과 다르면 앱이 버린다.
 - **작게 만든다.** 제목, 날짜, 시각, id뿐이다.
-- **로그아웃하면 지운다.** `session.changed`의 `account`가 `null`이거나 달라지면 사본, 예약 알림, 배지를 모두 지운다.
+- **로그아웃하면 지운다.** 앱 세션이 끝난 것을 알면 사본, 예약 알림, 배지를 모두 지운다.
 - 앱의 저장소에만 둔다. iOS 위젯이 생기면 App Group으로 옮긴다.
 
 ### 하지 않는 것
@@ -209,38 +209,123 @@ BFF ──▶ 웹의 업무 캐시 ──(필요한 필드만)──▶ 앱의 �
 
 ## 5. 인증
 
-### 고른 것 — 웹 쿠키만
+**앱에서 로그인하고, 한 번만 쓰는 표로 WebView에 웹 세션을 만든다.** Basecamp와 Uber Eats가 쓰고 Auth0와 Okta가 제품으로 파는 패턴이다.
 
 ```
-로그인   웹의 폼 ──▶ BFF ──Set-Cookie──▶ WebView의 쿠키 저장소
-갱신     웹이 지금처럼 한다 ──▶ cookies.changed ──▶ Android는 디스크에 적는다
-로그아웃 웹 ──▶ BFF가 세션을 끝내고 쿠키를 지운다 ──▶ session.changed(null) ──▶ 앱이 사본을 지운다
+앱(네이티브 화면)            BFF                        WebView
+ │ 로그인(X-Client: native) ─▶│
+ │◀── 앱 세션의 토큰 ──────── │   Keychain · Keystore에 둔다
+ │ 표 받기(Bearer) ─────────▶│
+ │◀── 표(60초, 한 번) ─────── │
+ │ 숨은 WebView가 표를 헤더에 싣고 연다 ─────────────────▶│
+ │                           │◀── GET /auth/web-session ─│
+ │                           │── Set-Cookie(웹 세션) ───▶│   쿠키 저장소를 나눠 쓴다
+ │ 숨은 WebView를 버리고, 본 WebView로 웹을 연다 ─────────▶│
 ```
 
-- **앱은 세션을 판단하지 않는다.** 만료, 폐기, 계정 변경은 웹이 BFF의 답으로 알고 `session.changed`로 알린다.
-- **앱은 쿠키를 읽거나 만들지 않는다.** 할 수는 있지만 세션의 주인이 둘이 된다.
-- **`cookies.changed`를 보내는 자리는 이미 있다.** `app/session-cookies.ts`의 `COOKIE_EFFECT`가 쿠키를 바꾸는 요청을 모두 안다. 새 요청을 더해도 빠지지 않는다.
-- 비밀번호 로그인은 OAuth 인가 요청이 아니므로 RFC 8252의 WebView 금지에 들지 않는다.
+### 세션은 둘이고 서로 이어져 있다
 
-### 바뀌는 때
+| | 앱 세션 | 웹 세션 |
+| --- | --- | --- |
+| 만드는 때 | 네이티브 로그인 | 표를 낼 때 |
+| 사는 곳 | 앱의 보안 저장소 | WebView의 httpOnly 쿠키 |
+| 갱신 | 앱이 한다 | 웹이 지금처럼 한다 |
+| 쓰는 곳 | 표 받기, 위젯, 푸시 등록 | 화면의 모든 요청 |
+
+- **리프레시 토큰은 나눠 쓰지 않는다.** 하나를 둘이 돌리면 늦은 쪽이 옛 토큰을 내고, BFF는 재사용으로 보고 세션을 끝낸다.
+- **웹 세션은 앱 세션에 딸린다.** 어느 쪽에서 로그아웃해도 둘 다 끝난다. 앱 세션이 끝났으면 웹 세션의 갱신도 거절한다. Auth0의 Cascade Revocation과 같다.
+- **웹 세션의 재사용이 탐지되면 웹 세션만 끝낸다.** 앱이 새로 만들어 주므로 사용자는 로그인하지 않는다. 앱 세션의 재사용이면 둘 다 끝낸다.
+- **웹 세션은 앱 세션의 시작 시각과 90일 상한을 물려받는다.** 표를 새로 받아 상한을 늘리거나, 비밀번호 변경 전의 표로 살아남을 수 없다.
+- 앱 세션 하나에 웹 세션은 하나다. 새로 만들면 앞의 것을 끝낸다.
+
+### 표
+
+| 항목 | 값 | 까닭 |
+| --- | --- | --- |
+| 내용 | 무작위 256비트 | 사용자 정보가 없다. 저장소에는 해시만 둔다 |
+| 수명 | 60초 | Auth0와 같다. Okta의 예시는 300초다 |
+| 쓰는 횟수 | 한 번 | 읽기와 지우기를 한 명령으로 한다(Redis `GETDEL`, SQL `DELETE … RETURNING`) |
+| 받는 자격 | `X-Client: native`와 앱 세션의 Bearer | 쿠키와 웹 세션의 토큰으로는 받을 수 없다 |
+| 내는 곳 | 요청 헤더 `X-Web-Ticket` | 주소, 기록, 웹의 JS에 남지 않는다 |
+
+- **표는 웹의 JS에 닿지 않는다.** 닿으면 XSS가 표를 밖으로 보내 공격자의 기기에서 세션을 만들 수 있다. 앱이 WebView의 주소 열기에 헤더로 싣는다.
+  iOS는 `load(URLRequest)`, Android는 [`loadUrl(url, headers)`](https://developer.android.com/reference/android/webkit/WebView#loadUrl(java.lang.String,%20java.util.Map%3Cjava.lang.String,%20java.lang.String%3E))다. Basecamp도 `URLRequest`의 헤더로 한다.
+- **남의 사이트는 이 요청을 흉내 낼 수 없다.** 링크와 폼에는 헤더를 붙일 수 없고, 스크립트는 CORS 사전 요청에서 막힌다. `X-Web-Ticket`은 `allowHeaders`에 넣지 않는다. 그래서 공격자의 계정으로 로그인시키는 로그인 CSRF도 막힌다.
+- **IP에 묶지 않는다.** Auth0는 고를 수 있게 하지만, 휴대전화는 Wi-Fi와 이동통신을 오가며 IP가 바뀐다. 이것은 판단이다.
+- 답은 빈 200과 `Cache-Control: no-store`다. 표가 없거나 틀리면 401이고 쿠키를 건드리지 않는다.
+
+**저장소 규칙의 예외가 하나 필요하다.** [CLAUDE.md](../CLAUDE.md)는 부작용을 tRPC mutation으로만 두게 한다. 이 주소는 GET인데 세션을 만든다.
+GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 그 검사를 대신한다. Android는 헤더를 GET에만 붙일 수 있어 피할 수 없다. 구현하는 태스크에서 이 주소 하나를 예외로 적는다.
+
+### 흐름
+
+| 때 | 하는 일 |
+| --- | --- |
+| 처음 로그인 | 로그인 → 표 → 숨은 WebView → 본 WebView로 웹을 새로 연다 |
+| 앱을 다시 켤 때 | 앱 세션이 있으면 바로 웹을 연다. 웹 쿠키가 살아 있어 표가 필요 없다. 앱 세션은 옆에서 갱신한다 |
+| 웹 세션이 끝났을 때 | 웹이 `session.renew`를 부른다. 아래를 본다 |
+| 로그아웃, 모든 기기에서 로그아웃 | 웹 설정이 지금처럼 BFF를 부른다 → 두 세션이 끝난다 → 웹이 `session.renew`를 부르고 `signed-out`을 받는다 |
+| 비밀번호 변경, 계정 삭제 | 웹 설정이 `account.open`으로 네이티브 화면을 연다. 변경하면 앱이 새 토큰을 받고 표로 웹 세션을 다시 만든다 |
+
+**`session.renew` 하나가 끝난 세션을 모두 다룬다.**
+
+```
+웹: 갱신이 401 ──session.renew──▶ 앱: 앱 세션으로 표를 받는다
+                                   ├ 됐다        → 숨은 WebView → { status: 'renewed' }    → 웹이 처음 요청을 다시 보낸다
+                                   ├ 401         → 토큰·사본·예약 알림을 지운다
+                                   │               → { status: 'signed-out' }               → 네이티브 로그인 화면
+                                   └ 연결 실패    → 오류 unavailable                        → 지금의 5xx처럼 "알 수 없다"로 둔다
+```
+
+- **웹이 로그아웃을 선언하지 않는다.** 앱이 BFF에 물어 정한다. 그래서 XSS가 거짓으로 불러도 앱의 로그인은 지워지지 않는다.
+- 본 WebView는 그대로라 쓰던 글이 남는다. 숨은 WebView를 쓰는 까닭이다.
+- 웹에서 붙일 자리는 `refresh-session.ts` 하나다. 이미 여러 요청의 갱신을 하나로 묶는다. 이 요청은 15초를 기다린다(판단).
+- 앱은 동시에 온 것을 하나로 묶는다. 방금 만든 웹 세션이 1분 안에 또 끝나면 다시 만들지 않고 오류를 보인다.
+- 웹은 앱 안에서 `/login`과 `/signup`으로 옮기지 않는다. 그 자리에서 `session.renew`를 부른다. 앱 안인지는 탭바와 [같은 표시](native-app-architecture.md#누가-그릴지-정하기)로 안다.
+
+### 네이티브 화면 넷
+
+로그인, 가입, 비밀번호 변경, 계정 삭제다. 비밀번호는 모두 네이티브에서만 넣는다.
+
+- **BFF의 지금 API를 그대로 부른다.** `auth.login`, `signup`, `changePassword`는 `X-Client: native`이면 토큰을 본문으로 준다. 한도와 비밀번호 규칙도 같다.
+- 응답에는 `Set-Cookie`도 실린다. 앱의 HTTP 클라이언트는 쿠키를 저장하지 않게 한다(iOS는 [`httpCookieStorage = nil`](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/httpcookiestorage)).
+- 화면과 오류 문구를 두 번 더 만드는 값이 든다. 브라우저의 화면도 그대로 남는다.
+- OAuth의 비밀번호 그랜트가 아니다. [RFC 9700 2.4](https://www.rfc-editor.org/rfc/rfc9700#section-2.4)가 금지하는 것은 OAuth 클라이언트가 비밀번호를 받아 토큰과 바꾸는 것이다. 여기에는 OAuth 서버가 없다.
+
+### 앱이 토큰을 지키는 법
+
+- iOS는 Keychain의 [`AfterFirstUnlockThisDeviceOnly`](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)에 둔다. 백그라운드에서 읽을 수 있고 다른 기기로 옮겨 가지 않는다.
+- Android는 [Keystore](https://developer.android.com/privacy-and-security/keystore)의 키로 암호화해 앱 저장소에 두고 백업에서 뺀다. `EncryptedSharedPreferences`는 쓰지 않는다. [사용 중단됐다](https://developer.android.com/reference/androidx/security/crypto/EncryptedSharedPreferences).
+- 갱신은 한 번에 하나만 보낸다. 갱신 키를 먼저 적고 보내는 [인증 문서의 규칙](authentication-architecture.md#갱신-키--답을-잃은-갱신의-재시도-t267)을 따른다.
+- 앞으로 나올 때마다 액세스 토큰이 끝났으면 갱신한다. 하지 않으면 웹만 쓰는 동안 앱 세션이 14일 뒤에 끝난다.
+- iOS에서 앱을 지웠다 다시 깔아도 Keychain이 남을 수 있다. 처음 켠 것이면 비운다. 0단계에서 확인한다.
+
+### BFF에서 바꿀 것
+
+| 곳 | 내용 |
+| --- | --- |
+| 세션 저장소(Redis, SQL, 메모리) | 웹 세션이 딸린 앱 세션의 id를 적는다. 폐기는 둘 다 끝내고, 갱신은 앱 세션이 살아 있는지 본다. SQL은 비어 있을 수 있는 열을 더하므로 [배포 중에도 호환된다](conventions/db-migrations.md) |
+| 표 저장소 | 새 포트 하나와 어댑터 셋 |
+| `auth.issueWebTicket` | 새 mutation. 사용자별 한도를 건다 |
+| `GET /auth/web-session` | 새 주소. IP별 한도와 보안 이벤트를 남긴다. 표 값은 로그에 남기지 않는다 |
+
+- 표를 낼 때 앱 세션이 살아 있는지와 `sessions_valid_after`를 확인하고, 웹 세션을 만든 **뒤에 한 번 더** 확인한다. 그 사이 비밀번호가 바뀌었으면 만든 것을 끝낸다. `issueVerifiedSession`이 지금 하는 것과 같다.
+- 브라우저의 로그인은 바뀌지 않는다. 딸린 앱 세션이 없는 세션은 지금 규칙 그대로다.
+
+### 나중에 붙는 것
 
 | 생긴 일 | 할 일 |
 | --- | --- |
-| 소셜 로그인 | 시스템 브라우저(`ASWebAuthenticationSession`, Auth Tab)에서 한다. WebView는 금지다. 끝나면 아래의 표로 WebView에 세션을 만든다 |
-| 패스키 | WebView에서 할 수 있다. iOS는 `webcredentials` 연결, Android는 `setWebAuthenticationSupport`를 켠다. BFF가 Android의 출처 모양을 받아야 한다 |
-| 앱이 BFF를 직접 부르는 기능 | 앱이 자기 세션을 따로 갖는다. 아래를 본다 |
-| 앱 잠금 | 생체 인증으로 화면을 가린다. 세션과는 관계없다 |
+| 소셜 로그인, 사내 SSO | 시스템 브라우저(`ASWebAuthenticationSession`, Auth Tab)와 PKCE로 한다. 앱 세션을 만드는 첫 단계만 바뀌고 표부터는 같다 |
+| 패스키 | 네이티브 로그인 화면에 더한다. WebView의 패스키 설정은 필요 없다 |
+| 앱 증명(App Attest, Play Integrity) | 로그인과 표 받기에 더한다. 사용자 확인을 대신하지는 않는다 |
 
-### 앱이 세션을 가져야 할 때의 길
+**웹의 세션을 앱의 토큰으로 바꾸는 길은 만들지 않는다.** 웹에 XSS가 생기면 공격자가 그 길로 토큰을 꺼낼 수 있다.
 
-**네이티브에서 로그인한 뒤 웹으로 넘기는 것만 한다.** BFF의 `X-Client: native`가 이 자리다.
-
-1. 앱이 로그인해 자기 토큰을 Keychain이나 Keystore로 지킨 저장소에 둔다.
-2. 앱이 BFF에서 표를 받는다. 무작위 값이고, 60초 안에 한 번만 쓸 수 있고, 저장소에는 해시만 둔다.
-3. WebView가 표를 BFF에 내면 BFF가 **새 세션**의 쿠키를 `Set-Cookie`로 준다. 앱과 웹이 리프레시 토큰을 나눠 쓰지 않는다.
-4. 표는 주소에 남지 않게 본문으로 보낸다. 로그인 CSRF를 막기 위해, 표를 받은 그 앱의 WebView인지 확인하는 값도 함께 묶는다.
-
-**거꾸로 웹의 세션을 앱의 토큰으로 바꾸는 길은 만들지 않는다.** 웹에 XSS가 생기면 공격자가 그 길로 토큰을 꺼낼 수 있어 T051이 막은 것이 풀린다.
+**출처:**
+- [Official] [Auth0 Native to Web SSO](https://auth0.com/docs/authenticate/single-sign-on/native-to-web/configure-implement-native-to-web)(표의 수명과 횟수, 연쇄 폐기), [Okta Native to Web SSO](https://developer.okta.com/docs/guides/native-to-web-sso/main/)
+- [Enterprise] 37signals: [turbo-ios 인증](https://github.com/hotwired/turbo-ios/blob/main/Docs/Authentication.md)(숨은 WebView와 헤더), Uber Eats: [QCon SF 발표](https://www.infoq.com/presentations/migration-mobile-application/)(토큰을 쿠키로 바꾸는 네이티브 엔드포인트)
+- [Standard] [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) 2.2.2, 2.4, [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) 8.12, [OWASP CSRF](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)(커스텀 헤더), OWASP ASVS 5.0 3.3.4
 
 ## 6. 네이티브 기능
 
@@ -263,6 +348,8 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 | 진동 | `haptics.play` | iOS WebView에 Vibration API가 없다 |
 | 업무 시각 알림 | `reminders.replace` | 두 WebView 모두 웹 알림이 없다 |
 | 캘린더에 더하기 | `calendar.addEvent` | 시스템 화면을 띄우므로 권한이 필요 없다 |
+| 끝난 세션 잇기 | `session.renew` | 앱만 표를 받을 수 있다 |
+| 비밀번호 변경, 계정 삭제 | `account.open` | 비밀번호는 네이티브 화면에서만 넣는다 |
 | 다른 사이트 링크 | 평범한 링크 | 앱이 출처를 보고 브라우저로 연다. 메시지가 필요 없다 |
 
 카메라, 마이크, 위치는 지금 쓰는 곳이 없고 웹의 `Permissions-Policy`도 막고 있다(`security-headers.ts`). 쓰게 되면 웹 표준으로 부르고 앱은 권한 콜백만 잇는다.
@@ -296,8 +383,8 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 - 누르면 `/tasks/<id>`를 연다. 링크와 같은 `path.opened` 길이다.
 - 제목은 잠금 화면에 보인다. 가리는 설정을 함께 둔다.
 
-서버 푸시로 옮길 때는 기기 토큰을 웹이 BFF에 등록한다. 앱이 토큰을 웹에 주고 웹이 쿠키로 보내면 앱이 세션을 가질 까닭이 없다. 푸시 토큰은 세션 토큰이 아니라서 원칙 5와 어긋나지 않는다.
-등록은 세션에 묶고, 로그아웃이 세션과 함께 지운다. 토큰 하나의 주인은 늘 한 계정이다.
+서버 푸시로 옮길 때는 앱이 앱 세션으로 기기 토큰을 BFF에 등록한다. 웹과 브리지는 거치지 않는다.
+등록은 앱 세션에 묶고, 로그아웃이 세션과 함께 지운다. 토큰 하나의 주인은 늘 한 계정이다.
 
 ## 7. 보안
 
@@ -307,7 +394,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 | iframe이나 다른 사이트가 부른다 | 메인 프레임과 정확한 출처만 받는다 |
 | 악성 링크로 앱을 연다 | 출처를 확인하고 경로만 쓴다. 링크만으로 무언가를 바꾸거나 지우지 않는다 |
 | WebView를 들여다본다 | 배포판은 `isInspectable`과 `setWebContentsDebuggingEnabled`를 끈다 |
-| 잃어버린 기기 | 쿠키와 사본은 앱 저장소에만 있다. 사용자는 "모든 기기에서 로그아웃"으로 끊는다 |
+| 잃어버린 기기 | 토큰은 보안 저장소에, 쿠키와 사본은 앱 저장소에만 있다. 사용자는 "모든 기기에서 로그아웃"으로 끊는다 |
 | 너무 큰 메시지 | 64KB를 넘으면 버린다. 이 숫자는 판단이다. 문서에 정해진 상한은 없다 |
 
 ## 8. 호환과 출시
@@ -322,7 +409,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 
 ### 타입을 만드는 때
 
-지금은 메서드가 일곱이라 Swift와 Kotlin을 손으로 쓰고, 같은 예시 JSON으로 맞춘다.
+지금은 메서드가 아홉이라 Swift와 Kotlin을 손으로 쓰고, 같은 예시 JSON으로 맞춘다.
 메서드가 스물을 넘거나 브리지를 고치는 팀이 둘이 되면 JSON Schema(`@valibot/to-json-schema`)에서 만드는 것으로 옮긴다. 스물은 판단이다.
 
 ## 9. 시험과 관찰
@@ -332,6 +419,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 | 계약 | `native-bridge.examples.json`을 세 언어가 읽는다 |
 | 웹 | 가짜 전송 계층을 넣은 vitest. 답이 없음, 늦은 답, 다시 연결 |
 | 앱의 처리기 | WebView 없이 Dispatcher에 문자열을 넣는 단위 테스트 |
+| BFF | 표를 두 번 쓰기, 만료된 표, 표를 낸 뒤의 비밀번호 변경, 한쪽 로그아웃이 둘을 끝내는가 |
 | 이어진 것 | 실제 WebView로 로그인, 탭, 뒤로 가기, 다시 켜기. Espresso-Web과 XCUITest |
 
 앱이 남길 것은 넷이다. WebView 프로세스 종료, 연결까지 걸린 시간, 실패한 요청의 이름과 코드, WebView의 버전. 값과 계정은 남기지 않는다.
@@ -345,9 +433,9 @@ Android는 첫 화면이 WebView이므로 [`startUpWebView`](https://developer.a
 
 | 단계 | 여기서 더하는 것 |
 | --- | --- |
-| 1 | 계약, 프로토콜, 연결하기, `session.changed`, `cookies.changed`, 최소 버전 |
+| 1 | 먼저 BFF의 이어진 세션과 표. 다음으로 계약, 프로토콜, 연결하기, 네이티브 화면 넷, `session.renew`, `account.open`, `cookies.changed`, 최소 버전 |
 | 2 | `chrome.changed`, `tab.selected`, `back.pressed`, `layout.changed`, 진동 |
 | 3 | `path.opened`, 공유, 캘린더 |
 | 4 | 알림 권한과 `reminders.replace` |
 
-0단계에서 더 잴 것: `visibilitychange`가 오는가, 연결까지 몇 초인가, 예약 알림의 상한과 늦는 정도.
+0단계에서 더 잴 것: 숨은 WebView가 받은 쿠키를 본 WebView가 바로 쓰는가, 헤더가 두 플랫폼에서 BFF까지 가는가, `visibilitychange`가 오는가, 연결까지 몇 초인가, 예약 알림의 상한과 늦는 정도.
