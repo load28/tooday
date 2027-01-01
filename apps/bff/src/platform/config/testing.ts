@@ -8,6 +8,7 @@ import {
   DEFAULT_SSE_MAX_LIFETIME_MS,
   DEFAULT_USER_QUOTAS,
 } from '#bff/platform/config/limits';
+import { NO_MIN_APP_VERSION } from '#bff/platform/config/native-app';
 import {
   DEVELOPMENT_ACCESS_COOKIE,
   DEVELOPMENT_REFRESH_COOKIE,
@@ -49,6 +50,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
     quotas: DEFAULT_USER_QUOTAS,
     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
+    minSupportedAppVersion: { ios: NO_MIN_APP_VERSION, android: NO_MIN_APP_VERSION },
     sessionStoreRetry: { everyMs: 0, withinMs: 0 },
     ...overrides,
   };
