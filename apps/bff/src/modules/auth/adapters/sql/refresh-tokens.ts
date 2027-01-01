@@ -4,6 +4,7 @@ import {
   deriveSuccessorToken,
   hashRefreshToken,
   isRefreshTokenExpired,
+  newChildRefreshToken,
   newSessionRefreshToken,
   newSuccessorToken,
   rotatedRefreshToken,
@@ -13,18 +14,34 @@ import type { DatabaseSchema } from '#bff/platform/db/schema';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 
 /**
- * T063: 세션 단위 트랜잭션 잠금. 두 정수 키 형식으로 사용자별 쓰기 잠금(단일 bigint)·주기 작업 잠금(7001)과 키 공간을 나눈다.
+ * T063: 이어진 세션 단위 트랜잭션 잠금. 앱 세션과 그에 딸린 웹 세션은 앱 세션의 id로 함께 잠근다(T416). 두 정수 키 형식으로 사용자별 쓰기 잠금(단일 bigint)·주기 작업 잠금(7001)과 키 공간을 나눈다.
  * 그 세션의 사용자 행도 함께 잠근다. 계정 삭제는 사용자 행부터 지우므로, 토큰부터 잠그면 서로 기다린다(T341).
  */
 const SESSION_LOCK_NAMESPACE = 7002;
 
-async function lockSession(tx: Transaction<DatabaseSchema>, sessionId: string): Promise<boolean> {
+interface SessionRef {
+  sessionId: string;
+  parentSessionId: string | null;
+}
+
+function rootSessionId({ sessionId, parentSessionId }: SessionRef): string {
+  return parentSessionId ?? sessionId;
+}
+
+async function lockSession(tx: Transaction<DatabaseSchema>, session: SessionRef): Promise<boolean> {
   const { rows } = await sql`
-    select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${sessionId})) from users
-    where id = (select user_id from refresh_tokens where session_id = ${sessionId} limit 1)
+    select pg_advisory_xact_lock(${SESSION_LOCK_NAMESPACE}, hashtext(${rootSessionId(session)})) from users
+    where id = (select user_id from refresh_tokens where session_id = ${session.sessionId} limit 1)
     for key share
   `.execute(tx);
   return rows.length > 0;
+}
+
+async function deleteSession(tx: Transaction<DatabaseSchema>, sessionId: string): Promise<void> {
+  await tx
+    .deleteFrom('refresh_tokens')
+    .where((eb) => eb.or([eb('session_id', '=', sessionId), eb('parent_session_id', '=', sessionId)]))
+    .execute();
 }
 
 type RefreshTokenRow = Selectable<DatabaseSchema['refresh_tokens']>;
@@ -34,6 +51,7 @@ function toRefreshToken(token: string, row: RefreshTokenRow): RefreshToken {
     token,
     userId: row.user_id,
     sessionId: row.session_id,
+    parentSessionId: row.parent_session_id,
     expiresAt: row.expires_at.getTime(),
     absoluteExpiresAt: row.absolute_expires_at.getTime(),
     sessionCreatedAt: row.session_created_at.getTime(),
@@ -99,6 +117,19 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
+  async issueChild(parentSessionId: string): Promise<RefreshToken | null> {
+    return this.db.transaction().execute(async (tx) => {
+      if (!(await lockSession(tx, { sessionId: parentSessionId, parentSessionId: null }))) return null;
+      const now = Date.now();
+      const parent = await this.findCurrent(tx, parentSessionId, now);
+      if (!parent || parent.parent_session_id !== null) return null;
+      const child = newChildRefreshToken({ parent: toRefreshToken('', parent), now, idleTtlMs: this.idleTtlMs });
+      await tx.deleteFrom('refresh_tokens').where('parent_session_id', '=', parentSessionId).execute();
+      await tx.insertInto('refresh_tokens').values(this.toRow(child)).execute();
+      return child;
+    });
+  }
+
   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
     const row = await this.findRow(this.db, token);
     if (!row) return null;
@@ -114,13 +145,18 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
    */
   async rotate(token: string, { refreshKey, onReuseDetected }: RotateOptions = {}): Promise<RefreshToken | null> {
     const hash = hashRefreshToken(token);
-    const sessionId = await this.findSessionId(token);
-    if (!sessionId) return null;
+    const session = await this.findSession(token);
+    if (!session) return null;
+    const { sessionId, parentSessionId } = session;
 
     let reuse: { userId: string; sessionId: string } | null = null;
     const renewed = await this.db.transaction().execute(async (tx) => {
-      if (!(await lockSession(tx, sessionId))) return null;
+      if (!(await lockSession(tx, session))) return null;
       const now = Date.now();
+      if (parentSessionId !== null && !(await this.findCurrent(tx, parentSessionId, now))) {
+        await deleteSession(tx, sessionId);
+        return null;
+      }
       const current = await this.findCurrent(tx, sessionId, now);
       if (!current) return null;
 
@@ -133,7 +169,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
           throw new DomainError(DOMAIN_ERROR_CODES.REFRESH_SUPERSEDED);
         }
         // 유예가 지난 재제시 = 탈취 신호 → 세션 전체 무효화.
-        await tx.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
+        await deleteSession(tx, sessionId);
         reuse = { userId: current.user_id, sessionId };
         return null;
       }
@@ -163,20 +199,20 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
   }
 
   async revoke(token: string): Promise<void> {
-    const sessionId = await this.findSessionId(token);
-    if (sessionId) await this.revokeSession(sessionId);
+    const session = await this.findSession(token);
+    if (session) await this.revokeSession(session, rootSessionId(session));
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
     // refresh_tokens_user_id 인덱스(옛 sessions_user_id)를 탄다.
     const sessions = await this.db
       .selectFrom('refresh_tokens')
-      .select('session_id')
+      .select(['session_id as sessionId', 'parent_session_id as parentSessionId'])
       .distinct()
       .where('user_id', '=', userId)
       .execute();
-    for (const { session_id } of sessions) {
-      await this.revokeSession(session_id);
+    for (const session of sessions) {
+      await this.revokeSession(session, session.sessionId);
     }
   }
 
@@ -222,20 +258,23 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
     return unrotated.find((row) => !isRowExpired(row, now));
   }
 
-  private async findSessionId(token: string): Promise<string | null> {
-    const row = await this.db
+  private async findSession(token: string): Promise<SessionRef | null> {
+    const sessions = this.db
       .selectFrom('refresh_tokens')
-      .select('session_id')
-      .where('token_hash', '=', hashRefreshToken(token))
-      .executeTakeFirst();
-    return row?.session_id ?? sessionIdOfToken(token);
+      .select(['session_id as sessionId', 'parent_session_id as parentSessionId'])
+      .limit(1);
+    const recorded = await sessions.where('token_hash', '=', hashRefreshToken(token)).executeTakeFirst();
+    if (recorded) return recorded;
+    const sessionId = sessionIdOfToken(token);
+    if (sessionId === null) return null;
+    return (await sessions.where('session_id', '=', sessionId).executeTakeFirst()) ?? null;
   }
 
-  private async revokeSession(sessionId: string): Promise<void> {
+  private async revokeSession(session: SessionRef, endedSessionId: string): Promise<void> {
     // T063: 회전과 같은 세션 잠금 — 진행 중인 회전이 끝난 뒤 그 새 토큰까지 함께 지운다.
     await this.db.transaction().execute(async (tx) => {
-      if (!(await lockSession(tx, sessionId))) return;
-      await tx.deleteFrom('refresh_tokens').where('session_id', '=', sessionId).execute();
+      if (!(await lockSession(tx, session))) return;
+      await deleteSession(tx, endedSessionId);
     });
   }
 
@@ -244,6 +283,7 @@ export class SqlRefreshTokenStore implements RefreshTokenStore {
       token_hash: hashRefreshToken(token.token),
       user_id: token.userId,
       session_id: token.sessionId,
+      parent_session_id: token.parentSessionId,
       expires_at: new Date(token.expiresAt),
       absolute_expires_at: new Date(token.absoluteExpiresAt),
       superseded_at: null,

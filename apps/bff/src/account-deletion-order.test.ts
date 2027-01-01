@@ -23,6 +23,7 @@ let refreshTokens: SqlRefreshTokenStore;
 let taskId: string;
 let projectId: string;
 let token: string;
+let sessionId: string;
 
 beforeEach(async () => {
   db = await testDatabase();
@@ -35,7 +36,7 @@ beforeEach(async () => {
     .execute();
   projectId = (await projects.create({ userId: LEAVING, name: '앱', color: 'blue' })).project.id;
   taskId = (await tasks.create({ ...TASK, userId: LEAVING, projectId })).id;
-  token = (await refreshTokens.issue(LEAVING)).token;
+  ({ token, sessionId } = await refreshTokens.issue(LEAVING));
 });
 
 type TaskReads = 'listRange' | 'findById' | 'listByProject' | 'countsByProject' | 'listOverdue';
@@ -57,6 +58,7 @@ const SESSION_WRITES: Record<
   Exclude<keyof RefreshTokenStore, SessionReads | NeverWaitsWhileHoldingRows>,
   { write: () => Promise<unknown>; whenGone: null | undefined }
 > = {
+  issueChild: { write: () => refreshTokens.issueChild(sessionId), whenGone: null },
   rotate: { write: () => refreshTokens.rotate(token), whenGone: null },
   revoke: { write: () => refreshTokens.revoke(token), whenGone: undefined },
   revokeAllForUser: { write: () => refreshTokens.revokeAllForUser(LEAVING), whenGone: undefined },

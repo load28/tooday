@@ -98,6 +98,41 @@ describe('SqlRefreshTokenStore — 세션 폐기와 회전', () => {
   });
 });
 
+describe('SqlRefreshTokenStore — 앱 세션 폐기와 웹 세션의 쓰기 (T416)', () => {
+  it.each([
+    ['회전', (store: SqlRefreshTokenStore, web: RefreshToken) => store.rotate(web.token)],
+    ['다시 만들기', (store: SqlRefreshTokenStore, _web: RefreshToken, app: RefreshToken) => store.issueChild(app.sessionId)],
+  ])('웹 세션의 %s이 커밋되기 전에 앱 세션의 폐기가 와도, 끝난 뒤 그 새 토큰까지 지운다', async (_name, write) => {
+    const db = await testDatabase();
+    const refreshTokens = new SqlRefreshTokenStore({ db, ...LONG });
+    const { id: userId } = await new SqlUserStore(db).create(INPUT);
+    const app = await refreshTokens.issue(userId);
+    const web = await refreshTokens.issueChild(app.sessionId);
+    if (!web) throw new Error('웹 세션을 만들지 못했다');
+
+    let written: Promise<RefreshToken | null> = Promise.resolve(null);
+    let revoke: Promise<void> = Promise.resolve();
+    await db.transaction().execute(async (holder) => {
+      await holder
+        .selectFrom('refresh_tokens')
+        .select('token_hash')
+        .where('session_id', '=', web.sessionId)
+        .forUpdate()
+        .execute();
+      written = write(refreshTokens, web, app);
+      await waitForLockWaiters(db, 1);
+      revoke = refreshTokens.revoke(app.token);
+      await waitForLockWaiters(db, 2);
+    });
+    const late = await written;
+    await revoke;
+
+    expect(late).not.toBeNull();
+    expect(await db.selectFrom('refresh_tokens').select('token_hash').execute()).toEqual([]);
+    expect(await refreshTokens.isSessionLive(late?.sessionId ?? '')).toBe(false);
+  });
+});
+
 describe('SqlRefreshTokenStore — 모든 사용자 폐기와 회전', () => {
   it('회전이 새 토큰을 쓰는 도중에 모든 사용자 폐기가 오면, 회전이 끝난 뒤 그 새 토큰까지 지운다', async () => {
     const db = await testDatabase();

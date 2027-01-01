@@ -26,6 +26,7 @@ const SCHEMA_COLUMNS = {
     token_hash: 'NO',
     user_id: 'NO',
     session_id: 'NO',
+    parent_session_id: 'YES',
     expires_at: 'NO',
     absolute_expires_at: 'NO',
     superseded_at: 'YES',
@@ -84,6 +85,8 @@ const SCHEMA_INDEXES = {
   projects_user_id_id: 'CREATE UNIQUE INDEX projects_user_id_id ON public.projects USING btree (user_id, id)',
   projects_user_id_position: 'CREATE INDEX projects_user_id_position ON public.projects USING btree (user_id, "position")',
   projects_user_id_sync_seq: 'CREATE INDEX projects_user_id_sync_seq ON public.projects USING btree (user_id, sync_seq)',
+  refresh_tokens_parent_session_id:
+    'CREATE INDEX refresh_tokens_parent_session_id ON public.refresh_tokens USING btree (parent_session_id) WHERE (parent_session_id IS NOT NULL)',
   refresh_tokens_session_id: 'CREATE INDEX refresh_tokens_session_id ON public.refresh_tokens USING btree (session_id)',
   sessions_expires_at: 'CREATE INDEX sessions_expires_at ON public.refresh_tokens USING btree (expires_at)',
   sessions_pkey: 'CREATE UNIQUE INDEX sessions_pkey ON public.refresh_tokens USING btree (token_hash)',

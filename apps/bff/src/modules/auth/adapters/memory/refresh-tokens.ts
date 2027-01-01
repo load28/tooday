@@ -1,6 +1,7 @@
 import type { RefreshToken, RefreshTokenStore, RotateOptions } from '#bff/modules/auth/ports';
 import {
   isRefreshTokenExpired,
+  newChildRefreshToken,
   newSessionRefreshToken,
   newSuccessorToken,
   rotatedRefreshToken,
@@ -46,6 +47,16 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     return token;
   }
 
+  async issueChild(parentSessionId: string): Promise<RefreshToken | null> {
+    const now = Date.now();
+    const parent = this.currentOf(parentSessionId, now);
+    if (!parent || parent.parentSessionId !== null) return null;
+    const child = newChildRefreshToken({ parent, now, idleTtlMs: this.idleTtlMs });
+    this.deleteWhere((record) => record.parentSessionId === parentSessionId);
+    this.tokens.set(child.token, { ...child, supersededAt: null, successor: null });
+    return child;
+  }
+
   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
     const stored = this.tokens.get(token);
     if (!stored) return null;
@@ -59,6 +70,10 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
     const sessionId = sessionIdOfToken(token);
     const current = sessionId === null ? undefined : this.currentOf(sessionId, now);
     if (!current) return null;
+    if (current.parentSessionId !== null && !this.currentOf(current.parentSessionId, now)) {
+      this.revokeSession(current.sessionId);
+      return null;
+    }
 
     if (current.token !== token) {
       // 이미 회전된(supersede된) 토큰의 재제시. 같은 갱신 키의 재시도면 그때의 새 토큰을 다시 준다.
@@ -88,13 +103,12 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
 
   async revoke(token: string): Promise<void> {
     const sessionId = sessionIdOfToken(token);
-    if (sessionId) this.revokeSession(sessionId);
+    const session = [...this.tokens.values()].find((record) => record.sessionId === sessionId);
+    if (session) this.revokeSession(session.parentSessionId ?? session.sessionId);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    for (const [token, record] of this.tokens) {
-      if (record.userId === userId) this.tokens.delete(token);
-    }
+    this.deleteWhere((record) => record.userId === userId);
   }
 
   async revokeAll(): Promise<void> {
@@ -126,8 +140,12 @@ export class InMemoryRefreshTokenStore implements RefreshTokenStore {
   }
 
   private revokeSession(sessionId: string): void {
+    this.deleteWhere((record) => record.sessionId === sessionId || record.parentSessionId === sessionId);
+  }
+
+  private deleteWhere(matches: (record: TokenRecord) => boolean): void {
     for (const [token, record] of this.tokens) {
-      if (record.sessionId === sessionId) this.tokens.delete(token);
+      if (matches(record)) this.tokens.delete(token);
     }
   }
 }

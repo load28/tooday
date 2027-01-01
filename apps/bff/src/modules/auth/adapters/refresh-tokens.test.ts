@@ -1,4 +1,5 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
+import { describeChildSessionContract } from '#bff/modules/auth/adapters/child-session-contract';
 import { describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
 import { IMPLEMENTATIONS, INPUT, LONG } from '#bff/modules/auth/adapters/stores.fixture';
 import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
@@ -292,6 +293,12 @@ describe.each(IMPLEMENTATIONS)('스토어 포트 계약 — $name', ({ make }) =
   });
 
   describeRefreshKeyContract({
+    makeStore: async (options) => {
+      const { users, refreshTokens } = await make(options);
+      return { store: refreshTokens, userId: (await users.create(INPUT)).id };
+    },
+  });
+  describeChildSessionContract({
     makeStore: async (options) => {
       const { users, refreshTokens } = await make(options);
       return { store: refreshTokens, userId: (await users.create(INPUT)).id };

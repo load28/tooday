@@ -87,6 +87,7 @@ export interface RefreshToken {
   userId: string;
   /** 회전 세션 식별자(sid) — 토큰의 앞부분(세션 비밀)에서 나온다(T329). 회전해도 유지된다. 재사용 탐지 단위. */
   sessionId: string;
+  parentSessionId: string | null;
   /** idle 만료(슬라이딩) — 회전할 때마다 now+idle로 다시 연장된다. */
   expiresAt: number;
   /** 절대 만료(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
@@ -104,6 +105,7 @@ export interface RotateOptions {
 export interface RefreshTokenStore {
   /** 로그인/회원가입 — 새 세션의 리프레시 토큰. absolute 캡을 지금부터 건다. */
   issue(userId: string): Promise<RefreshToken>;
+  issueChild(parentSessionId: string): Promise<RefreshToken | null>;
   /**
    * 회전 — 유효하면 옛 토큰을 supersede하고 같은 세션의 새 토큰을 발급한다
    * (idle 슬라이딩, absolute 유지). 없거나 idle/absolute 만료면 null.
