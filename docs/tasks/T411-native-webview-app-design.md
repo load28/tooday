@@ -18,6 +18,7 @@ BFF에는 네이티브용 길(`X-Client: native`, Bearer)이 이미 있어, 앱�
 - 앱은 토큰을 갖지 않고 WebView의 httpOnly 쿠키를 쓴다.
 - 브리지 계약은 `packages/shared`에 두고 비밀을 싣지 않는다.
 - 쿠키 기록, 프로세스 종료, 뒤로 가기, 안전 영역, 딥링크를 앱이 맡는다.
+- 브라우저와 앱에 같은 웹을 제공하고, 앱에서는 탭바만 네이티브가 그린다. WebView는 하나다.
 
 기각한 대안은 설계 문서의 각 결정에 적었다. React Native(Expo)로 쓴 첫 설계는 사용자의 지시로 버렸다.
 `README.md`와 인증 문서의 "RN" 표기도 네이티브 앱으로 고친다.
@@ -38,6 +39,12 @@ BFF에는 네이티브용 길(`X-Client: native`, Bearer)이 이미 있어, 앱�
 
 > **Claude**: 제가 README의 "React Native (WebView)"를 전제로 잘못 잡았습니다. Swift·Kotlin 네이티브 앱 기준으로 다시 설계하겠습니다. [중략]
 
+> **사용자**(2027-01-01): 보통 탭과 이런구조는 네이티브앱에서 하나? 아님 웹에서 맡나?
+
+> **Claude**: **Swift·Kotlin으로 만드는 앱은 탭과 화면 이동을 네이티브가 맡는 경우가 많습니다.** 다만 tooday는 웹이 맡는 쪽을 권합니다. [중략] WebView는 하나만 두고, 네이티브 탭을 누르면 웹에 이동하라고 알립니다. 데이터와 실시간 연결은 지금처럼 하나입니다. [중략] 첫 버전은 이대로 만들고, 써 보고 어색하면 탭바만 네이티브로 옮기는 순서를 권합니다.
+
+> **사용자**(2027-01-01): 나중에 브라우저과 네이티브 앱의 웹뷰를 둘다 같은것으로 제공하고싶은데 이때 네이티브에선 탭을 네이티브에서 맡는게 어떨까? 이렇게 하면 어떻게 설계해야함?
+
 ## 작업 로그
 
 - 2027-01-01: 저장소(인증, 쿠키, CSP, SSE, 안전 영역, Dockerfile)와 공식 문서(Expo, React Native, WebKit, Android, 스토어 정책),
@@ -45,3 +52,5 @@ BFF에는 네이티브용 길(`X-Client: native`, Bearer)이 이미 있어, 앱�
   Apple 심사 지침의 계정 삭제(5.1.1)와 소셜 로그인(4.8)은 요약으로만 확인해 문구를 인용하지 않았다.
 - 2027-01-01: Swift·Kotlin 네이티브 앱으로 다시 설계했다. 브리지는 react-native-webview 대신 `WKScriptMessageHandler`와 `addWebMessageListener`를 쓰고,
   Android의 뒤로 가기는 웹에 묻는 대신 상태로 정한다. Apple과 Android 공식 문서를 읽었고 기기로는 재지 않았다.
+- 2027-01-01: 앱에서는 탭바를 네이티브가 그리도록 결정 5를 더하고 메시지, 뒤로 가기, 단계를 맞췄다. 지금의 탭 레이아웃(`_tabs`)과
+  Apple(`UITabBar`, `applicationNameForUserAgent`), Android(`WebSettings`, `BottomNavigationView`) 문서를 읽었다. 기기로는 재지 않았다.
