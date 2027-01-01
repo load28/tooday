@@ -13,6 +13,10 @@ export const nativeMethods = {
     params: emptyParams,
     result: v.object({ status: v.picklist(['renewed', 'signed-out']) }),
   },
+  'session.end': {
+    params: emptyParams,
+    result: v.object({ status: v.picklist(['ended']) }),
+  },
   'account.open': {
     params: v.object({ screen: v.picklist(['change-password', 'delete-account']) }),
     result: v.object({ status: v.picklist(['completed', 'cancelled']) }),

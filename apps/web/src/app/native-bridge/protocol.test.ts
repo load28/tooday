@@ -29,6 +29,7 @@ const examples = v.parse(
 const paramsOf: { [M in NativeMethod]: NativeParams<M> } = {
   initialize: { protocol: 1 },
   'session.renew': {},
+  'session.end': {},
   'account.open': { screen: 'change-password' },
 };
 
@@ -182,6 +183,7 @@ describe('시간 제한 (T423)', () => {
   it.each([
     { method: 'initialize', limitMs: 5_000 },
     { method: 'session.renew', limitMs: 15_000 },
+    { method: 'session.end', limitMs: 5_000 },
   ] as const)('$limitMs ms가 되면 NativeTimeoutError로 거절하고, 그 뒤의 답은 버린다: $method', async ({ method, limitMs }) => {
     const { bridge, answer, idAt } = setup();
     const calling = outcome(bridge.call(method, paramsOf[method]));
