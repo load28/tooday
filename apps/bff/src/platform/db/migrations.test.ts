@@ -72,6 +72,11 @@ const SCHEMA_COLUMNS = {
     request_id: 'YES',
     occurred_at: 'NO',
   },
+  web_tickets: {
+    ticket_hash: 'NO',
+    parent_session_id: 'NO',
+    expires_at: 'NO',
+  },
 } satisfies { [Table in keyof DatabaseSchema]: ColumnNullability<Selectable<DatabaseSchema[Table]>> };
 
 const SCHEMA_INDEXES = {
@@ -103,6 +108,8 @@ const SCHEMA_INDEXES = {
   tasks_user_id_sync_seq: 'CREATE INDEX tasks_user_id_sync_seq ON public.tasks USING btree (user_id, sync_seq)',
   users_email_key: 'CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)',
   users_pkey: 'CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)',
+  web_tickets_expires_at: 'CREATE INDEX web_tickets_expires_at ON public.web_tickets USING btree (expires_at)',
+  web_tickets_pkey: 'CREATE UNIQUE INDEX web_tickets_pkey ON public.web_tickets USING btree (ticket_hash)',
 };
 
 const oneOf = (column: string, values: readonly string[]) =>
@@ -167,6 +174,7 @@ const APP_PRIVILEGES = {
   tasks: ['DELETE', 'INSERT', 'SELECT', 'UPDATE'],
   sync_counters: ['INSERT', 'SELECT', 'UPDATE'],
   audit_events: ['INSERT'],
+  web_tickets: ['DELETE', 'INSERT', 'SELECT'],
   [DEFAULT_MIGRATION_TABLE]: ['SELECT'],
   [DEFAULT_MIGRATION_LOCK_TABLE]: [],
 } satisfies Record<

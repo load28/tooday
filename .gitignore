@@ -34,6 +34,14 @@ DerivedData/
 *.p12
 *.mobileprovision
 
+# Gradle과 Android 빌드 산출물, 로컬 SDK 경로, 앱 서명 키
+native/android/**/build/
+native/android/.gradle/
+native/android/.kotlin/
+local.properties
+*.jks
+*.keystore
+
 # sqlite
 *.sqlite
 *.sqlite-*

@@ -138,4 +138,9 @@ export interface RefreshTokenStore {
   deleteExpired(limit: number): Promise<number>;
 }
 
+export interface WebTicketStore {
+  issue(parentSessionId: string): Promise<string>;
+  redeem(ticket: string): Promise<string | null>;
+}
+
 export type ExpiredTokenCleaner = Pick<RefreshTokenStore, 'deleteExpired'>;

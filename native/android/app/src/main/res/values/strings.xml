@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TooDay</string>
+    <string name="update_webview_message">TooDay를 열려면 Android System WebView를 업데이트해야 합니다.</string>
+    <string name="update_webview_button">업데이트</string>
+</resources>
