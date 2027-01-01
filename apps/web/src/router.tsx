@@ -5,6 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
 import { type NativeConnection, startNativeConnection } from '@/app/native-bridge/connection';
+import { endAppSession } from '@/app/native-bridge/session-end';
 import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { reopenPage } from '@/app/reopen-page';
@@ -131,7 +132,12 @@ export function getRouter() {
     },
     clearUserData: () => taskCacheSession.clear(),
     accountChanged: reopenPage,
-    signedOut: () => void router.navigate({ to: '/login' }),
+    signedOut: () =>
+      void endAppSession(nativeConnection).then((ended) => {
+        if (ended === 'not-in-app') return router.navigate({ to: '/login' });
+        if (ended === 'ended') handedOver = 'signed-out';
+        return router.navigate({ to: '/' });
+      }),
   });
   async function importSignedInCode() {
     const { createSessionView, createTaskServerCache } = await import('@/routes/_app/-signed-in');

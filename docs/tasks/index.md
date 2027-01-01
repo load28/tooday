@@ -455,3 +455,4 @@
 | T432 | [웹이 앱에 세션을 다시 이어 달라고 묻는 함수 하나를 둔다](T432-session-reconnect.md) | 높음 | ✅ 완료 |
 | T433 | [로그인 확인에서 사용자가 없으면 앱에 세션을 다시 잇게 한다](T433-reconnect-before-load.md) | 높음 | ✅ 완료 |
 | T434 | [쓰던 중 세션을 잃으면 앱에 세션을 다시 잇게 한다](T434-reconnect-session-lost.md) | 높음 | ✅ 완료 |
+| T435 | [로그아웃하면 앱에 session.end로 알린다](T435-logout-session-end.md) | 높음 | ✅ 완료 |

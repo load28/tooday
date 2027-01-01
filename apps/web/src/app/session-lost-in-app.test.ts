@@ -13,6 +13,7 @@ const UNAUTHORIZED = { message: '로그인이 필요합니다.', code: -32001, d
 const answers: Record<string, object> = {
   'task.snapshot': { tasks: [], projects: [], cursor: 1 },
   'task.projects': { projects: [] },
+  'auth.logout': { ok: true },
 };
 const cleanups: (() => Promise<unknown>)[] = [];
 
@@ -32,7 +33,7 @@ class FakeEventSource extends EventTarget {
 
 type Renew = { status: 'renewed' | 'signed-out' } | { error: { code: number; message: string } };
 
-function openInApp(renew: Renew) {
+function openInApp(renew: Renew, capabilities = ['session.renew', 'session.end']) {
   const session = { alive: true, stuck: false };
   const renewGate = { held: Promise.resolve() };
   const methods: string[] = [];
@@ -67,7 +68,8 @@ function openInApp(renew: Renew) {
           postMessage: (text: string) => {
             const { id, method } = JSON.parse(text);
             methods.push(method);
-            if (method === 'initialize') reply(id, { result: { protocol: 1, capabilities: ['session.renew', 'session.end'] } });
+            if (method === 'initialize') reply(id, { result: { protocol: 1, capabilities } });
+            if (method === 'session.end') reply(id, { result: { status: 'ended' } });
             if (method !== 'session.renew') return;
             void renewGate.held.then(() => {
               if ('status' in renew && renew.status === 'renewed' && !session.stuck) session.alive = true;
@@ -90,6 +92,7 @@ function openInApp(renew: Renew) {
       channel?.close();
       channel?.dispatchEvent(new Event('error'));
     },
+    calls: (name: string) => methods.filter((method) => method === name).length,
     renewCalls: () => methods.filter((method) => method === 'session.renew').length,
     holdRenew() {
       const gate = Promise.withResolvers<void>();
@@ -185,4 +188,23 @@ it('앱의 답을 기다리는 사이 구독을 끝냈으면 이어져도 끝낸
   await vi.waitFor(() => expect(app.router.state.status).toBe('idle'));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(app.openChannels()).toHaveLength(1);
+});
+
+it('로그아웃하면 앱에 session.end로 알리고 로그인 화면이 아니라 기다림으로 간다 (T435)', async () => {
+  const app = openInApp({ status: 'renewed' });
+  await app.open('/settings');
+  await app.router.options.context.auth.commands.logout();
+  await vi.waitFor(() => expect(app.errorAt('/')).toHaveProperty('reason', 'signed-out'));
+  expect(app.calls('session.end')).toBe(1);
+  expect(app.renewCalls()).toBe(0);
+  expect(app.arrived()).toBe('/');
+});
+
+it('session.end를 알리지 않는 옛 앱이면 지금처럼 로그인 화면으로 간다 (T435)', async () => {
+  const app = openInApp({ error: { code: -32601, message: 'method not found' } }, ['session.renew']);
+  await app.open('/settings');
+  await app.router.options.context.auth.commands.logout();
+  await vi.waitFor(() => expect(app.arrived()).toBe('/login'));
+  expect(app.calls('session.end')).toBe(0);
+  expect(app.renewCalls()).toBe(0);
 });
