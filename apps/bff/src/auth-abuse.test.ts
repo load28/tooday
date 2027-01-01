@@ -645,7 +645,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     await res.body?.cancel();
   });
 
-  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알린다', async () => {
+  it('모든 인스턴스 합계 상한에 걸리면 잡았던 이 인스턴스의 연결 수를 돌려주고, 그사이 이어받은 앞의 자리는 알리며, 30~55초에서 고른 재접속 대기를 준다', async () => {
     const fullSlots: SseSlotStore = {
       acquire: async () => ({ held: false, takenOverLeaseIds: ['before'] }),
       renew: async () => true,
@@ -656,12 +656,18 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     takeovers.onSeatTaken((seat) => taken.push(seat));
     const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers, overrides: { sseMaxConnections: 1 } });
     const { accessToken, user } = await nativeSignup(app);
-    expect(signalledRetryMs(await (await sse(app, accessToken)).text())).toBeWithin(30_000, 55_000);
+    const waits = [signalledRetryMs(await (await sse(app, accessToken)).text())];
     expect(sseConnections.count(user.id)).toBe(0);
     expect(sseConnections.isFull).toBe(false);
     expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'global' });
+
+    for (let count = 1; count < 20; count += 1) {
+      waits.push(signalledRetryMs(await (await sse(app, accessToken)).text()));
+    }
+    expect(waits.filter((wait) => wait !== null && wait >= 30_000 && wait < 55_000)).toHaveLength(20);
+    expect(new Set(waits).size).toBeGreaterThan(1);
   });
 
   describe('구독과 두 자리의 짝 (T270)', () => {
