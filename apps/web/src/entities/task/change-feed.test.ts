@@ -43,8 +43,8 @@ afterEach(() => {
 });
 
 describe('createChangeFeed', () => {
-  it('당길 수 있을 때 한 번만 구독하고, 구독하면 바로 한 번 당긴다', async () => {
-    const { feed, readPage, subscribe, close, reopen } = setup();
+  it('당길 수 있을 때 한 번만 구독하고, 구독만으로는 당기지 않으며 신호가 오면 당긴다 (T409)', async () => {
+    const { feed, readPage, subscribe, signal, close, reopen } = setup();
     close();
     feed.connect();
     expect(subscribe).not.toHaveBeenCalled();
@@ -55,6 +55,10 @@ describe('createChangeFeed', () => {
     await settle();
 
     expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(readPage).not.toHaveBeenCalled();
+
+    signal();
+    await settle();
     expect(readPage).toHaveBeenCalledTimes(1);
   });
 
@@ -67,6 +71,7 @@ describe('createChangeFeed', () => {
       return LAST;
     });
     feed.connect();
+    signal();
     await settle();
     expect(readPage).toHaveBeenCalledTimes(3);
     expect(onPulled).toHaveBeenCalledTimes(1);
@@ -113,12 +118,13 @@ describe('createChangeFeed', () => {
   });
 
   it('읽는 중에 당길 수 없게 되면 실패해도 알리거나 다시 시도하지 않는다', async () => {
-    const { feed, readPage, close } = setup();
+    const { feed, readPage, signal, close } = setup();
     readPage.mockImplementationOnce(async () => {
       close();
       throw new Error('끊김');
     });
     feed.connect();
+    signal();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(readPage).toHaveBeenCalledTimes(1);
     expect(feed.error.get()).toBeNull();
@@ -129,6 +135,7 @@ describe('createChangeFeed', () => {
     const failure = new Error('실패');
     readPage.mockRejectedValue(failure);
     feed.connect();
+    signal();
     await settle();
     expect(feed.error.get()).toBe(failure);
 
@@ -159,6 +166,7 @@ describe('createChangeFeed', () => {
     const accountChanged = new AccountChangedError();
     readPage.mockRejectedValue(accountChanged);
     feed.connect();
+    signal();
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(readPage).toHaveBeenCalledTimes(1);
     expect(feed.error.get()).toBe(accountChanged);
@@ -173,6 +181,7 @@ describe('createChangeFeed', () => {
     const last = new Error('마지막 실패');
     readPage.mockRejectedValueOnce(new Error('첫 실패')).mockRejectedValue(last);
     feed.connect();
+    signal();
     await settle();
     signal();
     await settle();
@@ -195,9 +204,10 @@ describe('createChangeFeed', () => {
   });
 
   it('끊으면 구독과 재시도와 오류를 지우고, 다시 이으면 처음부터 시작한다', async () => {
-    const { feed, readPage, subscribe, unsubscribe } = setup();
+    const { feed, readPage, subscribe, unsubscribe, signal } = setup();
     readPage.mockRejectedValue(new Error('실패'));
     feed.connect();
+    signal();
     await settle();
 
     feed.disconnect();
@@ -209,6 +219,7 @@ describe('createChangeFeed', () => {
 
     feed.connect();
     expect(subscribe).toHaveBeenCalledTimes(2);
+    signal();
     await vi.advanceTimersByTimeAsync(3000);
     expect(readPage).toHaveBeenCalledTimes(2);
   });
