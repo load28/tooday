@@ -43,6 +43,8 @@ C의 리다이렉트:
 
 - 빈 401도 `onPageFinished`로 끝난다. 상태 코드는 그 앞에 온 `onReceivedHttpError`에 있다. 401 뒤에 앞 쿠키는 그대로였다.
 - 막은 리다이렉트도 `onPageFinished`로 끝나고 오류 콜백이 없다. 이때 주소는 가지 않은 목적지다.
+- 302가 `api.`의 `/auth/web-session`을 가리키고 앱이 막으면 콜백은 `shouldOverrideUrlLoading`과 `onPageFinished(/auth/web-session)`뿐이다. 서버에는 앞의 요청만 왔다(#436의 리뷰가 2회 쟀다). 그래서 성공은 `shouldOverrideUrlLoading`과 두 오류 콜백이 한 번도 불리지 않은 `onPageFinished`다.
+- 표 교환이 성공한 뒤 숨은 WebView가 `api.`에 `/favicon.ico`를 한 번 요청한다(리뷰가 쟀다). 서버 로그에서 이 요청에는 쿠키가 실렸고 표 헤더는 없었다.
 
 ### 쿠키가 디스크에 남는가
 
@@ -61,7 +63,7 @@ C의 리다이렉트:
 
 | 물음 | 답 |
 | --- | --- |
-| `addWebMessageListener`가 웹의 CSP 아래에서 도는가 | 돈다. nonce 없는 인라인 스크립트가 막히는 문서에서 `window.tooday`와 답이 모두 됐다 |
+| `addWebMessageListener`가 웹의 CSP 아래에서 도는가 | 돈다. nonce 없는 인라인 스크립트가 막히는 문서에서 `window.tooday`로 보내기와 답 받기가 됐다(왕복 20회, 실패 없음) |
 | `JavaScriptReplyProxy`로 답하기 | 된다. 왕복 0.6~2.3ms, 20번 가운데 한 번 10.3ms |
 | 요청 없이 앱이 먼저 보내기 | `initialize` 때 받은 것으로 된다 |
 | 다시 읽은 뒤 앞 문서의 것으로 보내기 | 예외 없이 버려진다. 새 문서는 받지 않았다 |
@@ -78,6 +80,8 @@ C의 리다이렉트:
 | 위에 이어 화면을 누름 | **불리지 않는다** | `true` | |
 
 - `canGoBackOrForward(-1)`과 `goBackOrForward(-1)`도 같았다.
+- 까닭은 Chromium의 [history manipulation intervention](https://chromium.googlesource.com/chromium/src/+/133.0.6943.137/docs/history_manipulation_intervention.md)이다. 사용자가 누르지 않은 문서가 기록을 더하면 그 기록을 건너뛸 것으로 표시하고, 모두 그러면 `CanGoBack()`이 `false`다. 나중에 누르면 표시가 풀린다. `history.back()`에는 적용하지 않는다. 잰 것과 맞는다.
+- 표는 경우마다 한 번씩 쟀고, #436의 리뷰가 앱 메시지, 눌러서 옮김, 나중에 누름을 가짜 서버로 2회 다시 재서 같은 값을 얻었다.
 - 네이티브 탭바와 `path.opened`의 이동은 사용자가 WebView를 누르지 않은 이동이다. 그대로 두면 탭을 옮긴 뒤의 뒤로 가기가 앱을 내린다.
 - 웹의 `history.back()`은 움직였다. 진짜 웹에서 TanStack Router의 `__TSR_index`도 0 → 1 → 2 → 1로 맞았다. `router.history.canGoBack()`은 이 값이 0이 아닌지를 본다.
 - 그래서 0단계 표의 "아니면"대로, 웹이 돌아갈 곳이 있는지를 `chrome.changed`에 싣고 `back.pressed`로 처리하게 두 문서를 고쳤다. 이 고친 흐름 전체를 시제품으로 돌려 보지는 않았다.
@@ -88,7 +92,7 @@ C의 리다이렉트:
 
 | 물음 | 답 |
 | --- | --- |
-| `visibilitychange` | 홈으로 나가기, 화면 끄기, 돌아오기에서 모두 온다. `hidden`은 `onStop` 직후다 |
+| `visibilitychange` | 홈으로 나가기, 화면 끄기, 돌아오기에서 왔다(홈 왕복 1회, 화면 끄고 켜기 1회). 아이콘으로 켠 앱에서 뒤로 가기로 나갔다 돌아올 때도 왔다(1회). `hidden`은 `onStop` 직후다 |
 | 백그라운드의 SSE | 홈으로 나간 40초 동안 끊기지 않고 1초마다 받았다. 다른 앱 둘을 연 뒤의 40초도 같았다. 그동안 프로세스는 얼지 않았다 |
 | 얼었을 때의 SSE | `am freeze`로 20초 얼렸다. 돌아오자 끊김 없이 밀린 것을 모두 받았다. 오류 이벤트는 없었다 |
 
@@ -165,3 +169,4 @@ CSS 픽셀로 적었다. 맨 아래에 고정한 입력 칸을 눌러 쟀다.
 ## 작업 로그
 
 - 2027-01-01: 시제품과 가짜 서버로 재고, 라우터와 연결 시간은 진짜 웹과 BFF로 쟀다. 기존 개발 DB와 Redis는 쓰지 않았다. 끝난 뒤 띄운 서버와 DB, 에뮬레이터를 내렸다. AVD는 남겼다. 코드는 바꾸지 않아 타입체크와 테스트는 돌리지 않았다.
+- 2027-01-01: #436의 리뷰를 받아 표 교환의 성공 조건을 고치고, 잰 횟수와 조건, `canGoBack()`이 `false`인 까닭의 Chromium 근거를 더했다.
