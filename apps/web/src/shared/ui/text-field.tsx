@@ -1,6 +1,5 @@
-import type { ComponentPropsWithRef } from 'react';
 import { Field } from '@/shared/ui/field';
-import { Input, type InputSize } from '@/shared/ui/input';
+import { Input, type InputProps, type InputSize, PasswordInput, type PasswordInputProps } from '@/shared/ui/input';
 
 type TextFieldBase = {
   label?: string;
@@ -10,13 +9,23 @@ type TextFieldBase = {
   size?: InputSize;
 };
 
-type TextFieldProps = TextFieldBase & Omit<ComponentPropsWithRef<'input'>, keyof TextFieldBase | 'className' | 'style'>;
+type TextFieldProps = TextFieldBase & Omit<InputProps, keyof TextFieldBase | 'variant' | 'sx'>;
+
+type PasswordFieldProps = TextFieldBase & Omit<PasswordInputProps, keyof TextFieldBase | 'variant' | 'sx'>;
 
 /** Field + Input의 단축 조합. 슬롯 구성이 필요하면 Field와 Input을 직접 조합한다. */
 export function TextField({ label, helper, error, invalid, size, ...inputProps }: TextFieldProps) {
   return (
     <Field label={label} helper={helper} error={error} invalid={invalid}>
       <Input size={size} {...inputProps} />
+    </Field>
+  );
+}
+
+export function PasswordField({ label, helper, error, invalid, size, ...inputProps }: PasswordFieldProps) {
+  return (
+    <Field label={label} helper={helper} error={error} invalid={invalid}>
+      <PasswordInput size={size} {...inputProps} />
     </Field>
   );
 }

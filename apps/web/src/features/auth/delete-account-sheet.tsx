@@ -7,7 +7,7 @@ import { AccountSheetActions } from '@/features/auth/account-sheet-actions';
 import { styles } from '@/features/auth/settings-screen.styles';
 import { useSettingsStore } from '@/features/auth/settings-store';
 import { useFormMessages } from '@/shared/form';
-import { FormTextField } from '@/shared/form-text-field';
+import { FormPasswordField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { BottomSheet, Stack } from '@/shared/ui';
 
@@ -58,15 +58,13 @@ export function DeleteAccountSheet() {
             <Stack gap="lg" sx={styles.sheetActions}>
               <form.Field name="password">
                 {(field) => (
-                  <FormTextField
+                  <FormPasswordField
                     field={field}
                     messages={messages}
                     label={t.settings.security.currentPassword}
                     size="xl"
-                    type="password"
                     name="password"
                     autoComplete="current-password"
-                    maxLength={MAX_LOGIN_PASSWORD_LENGTH}
                   />
                 )}
               </form.Field>

@@ -63,6 +63,8 @@ const sizes = stylex.create({
 export type InputSize = keyof typeof sizes;
 export type InputVariant = 'box' | 'inline';
 
+export type InputType = 'text' | 'email' | 'number' | 'time';
+
 type InputOwnProps = {
   /** box(기본) = 박스형 필드, inline = 테두리 없는 타이틀 입력 (size 무시) */
   variant?: InputVariant;
@@ -70,10 +72,24 @@ type InputOwnProps = {
   sx?: ControlSx;
 };
 
-type InputProps = InputOwnProps & Omit<ComponentPropsWithRef<'input'>, keyof InputOwnProps | 'style' | 'className'>;
+type InputElementProps = InputOwnProps & Omit<ComponentPropsWithRef<'input'>, keyof InputOwnProps | 'style' | 'className'>;
 
-/** Field 컨텍스트가 있으면 id·aria 배선을 물려받고, 없으면 일반 input으로 동작한다. */
-export function Input({ variant = 'box', size = 'md', sx, onKeyDown, ...rest }: InputProps) {
+export type InputProps = Omit<InputElementProps, 'type'> & { type?: InputType };
+
+export type PasswordInputProps = Omit<InputElementProps, 'type' | 'maxLength' | 'autoComplete'> & {
+  autoComplete: 'current-password' | 'new-password';
+};
+
+function InputElement({ variant = 'box', size = 'md', sx, onKeyDown, ...rest }: InputElementProps) {
   const look = variant === 'inline' ? [text.display, base.inline] : [base.box, sizes[size]];
   return <ArkField.Input {...rest} onKeyDown={ignoreHeldEnter(onKeyDown)} {...stylex.props(base.root, ...look, sx)} />;
+}
+
+/** Field 컨텍스트가 있으면 id·aria 배선을 물려받고, 없으면 일반 input으로 동작한다. */
+export function Input(props: InputProps) {
+  return <InputElement {...props} />;
+}
+
+export function PasswordInput(props: PasswordInputProps) {
+  return <InputElement {...props} type="password" />;
 }
