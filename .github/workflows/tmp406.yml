@@ -57,14 +57,21 @@ jobs:
           mkdir -p "$out"
           head_sha="$(git rev-parse HEAD)"
           cp .github/tmp406/run.sh "$RUNNER_TEMP/run.sh"
-          for name in main branch; do
-            if [[ "$name" == main ]]; then ref=18fcb60; else ref="$head_sha"; fi
+          for name in main branch main2; do
+            if [[ "$name" == branch ]]; then ref="$head_sha"; else ref=18fcb60; fi
+            flag=only-build
             git checkout -q --force "$ref"
             git clean -qfdx -e node_modules
-            bash "$RUNNER_TEMP/run.sh" "$name" "$out" || echo "run $name exit $?"
+            bash "$RUNNER_TEMP/run.sh" "$name" "$out" "$flag" || echo "run $name exit $?"
           done
           echo "===== SUMMARY ====="
           cat "$out"/summary-*.txt
-          echo "===== asset diff (main vs branch) ====="
-          diff "$out/assets-main.txt" "$out/assets-branch.txt" && echo "public assets JS: identical"
-          diff "$out/server-main.txt" "$out/server-branch.txt" && echo "server JS: identical"
+          echo "===== output diff main vs branch ====="
+          diff "$out/output-main.txt" "$out/output-branch.txt" && echo "whole .output: identical"
+          echo "===== output diff main vs main2 (same code built twice) ====="
+          diff "$out/output-main.txt" "$out/output-main2.txt" && echo "whole .output: identical"
+          echo "===== index.mjs diff main vs branch ====="
+          diff "$out/index-main.mjs" "$out/index-branch.mjs" | cut -c1-400 | head -40
+          echo "===== index.mjs diff main vs main2 ====="
+          diff "$out/index-main.mjs" "$out/index-main2.mjs" | cut -c1-400 | head -40
+          true
