@@ -5,7 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
 import { type NativeConnection, startNativeConnection } from '@/app/native-bridge/connection';
-import { createSessionReconnect } from '@/app/native-bridge/session-reconnect';
+import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { reopenPage } from '@/app/reopen-page';
 import { receivesSessionCookies } from '@/app/ssr-headers';
@@ -53,7 +53,13 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
 export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
-  const reconnectSession = createSessionReconnect(nativeConnection);
+  const askAppToReconnect = createSessionReconnect(nativeConnection);
+  let handedOver: SessionReconnect | undefined;
+  function reconnectSession(): Promise<SessionReconnect> {
+    const answer = handedOver;
+    handedOver = undefined;
+    return answer ? Promise.resolve(answer) : askAppToReconnect();
+  }
   const { sessionRpc, rpcFor } = createTrpc({
     onSessionLost: ({ checkingUser }) => {
       if (checkingUser && !auth.hasUser()) return;
@@ -72,8 +78,26 @@ export function getRouter() {
       create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
       remove: (id, signal) => retryIdempotent(() => task.delete.mutate({ id }, { signal }), { signal }),
       createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
-      subscribe: (onChange) =>
-        subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
+      subscribe: (onChange) => {
+        let active = true;
+        let close = () => {};
+        const open = () => {
+          close = subscribeTaskEvents({
+            userId,
+            onChange,
+            onSessionLost: () =>
+              void reconnectOrLeave().then((renewed) => {
+                if (renewed && active) open();
+              }),
+            onAccountChanged: reopenPage,
+          });
+        };
+        open();
+        return () => {
+          active = false;
+          close();
+        };
+      },
       summaries: (signal) => readTasks(task.projects.query(undefined, { signal })),
       insights: (input, signal) => readTasks(task.insights.query(input, { signal })),
     };
@@ -119,8 +143,22 @@ export function getRouter() {
   async function endSession() {
     await auth.clear();
   }
+  async function reconnectOrLeave() {
+    const answer = await askAppToReconnect();
+    if (answer === 'renewed' && (await auth.reloadUser().catch(() => null))) {
+      await router.invalidate();
+      return true;
+    }
+    await endSession();
+    if (answer === 'not-in-app') await router.navigate({ to: '/login', replace: true });
+    else {
+      handedOver = answer === 'signed-out' ? answer : 'unknown';
+      await router.navigate({ to: '/', replace: true });
+    }
+    return false;
+  }
   function leaveForLogin() {
-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+    void reconnectOrLeave();
   }
 
   const router = createTanStackRouter({
