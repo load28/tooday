@@ -5,8 +5,8 @@ import {
   type SyncChangesResponse,
   type Task,
   type TaskChange,
-  type TaskRangeResponse,
   type TaskScope,
+  type TaskSnapshotResponse,
 } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
@@ -32,7 +32,7 @@ describe('델타는 커서부터, 원본이 있는 동안 읽는다', () => {
 
   it('첫 스냅샷이 커서를 주기 전에는 델타를 읽지 않는다', async () => {
     const remote = server();
-    const first = deferred<TaskRangeResponse>();
+    const first = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
     const data = make(remote.transport);
     const loading = data.preload(week);
@@ -141,7 +141,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     const data = make(remote.transport, { realtime: true });
     await data.preload({ kind: 'projects' });
     await vi.waitFor(() => expect(askedFrom(remote.transport)).toEqual([1]));
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = data.preload(board);
     remote.rows.set(task.id, moved);
@@ -192,7 +192,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
-    const projects = deferred<TaskRangeResponse>();
+    const projects = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
     vi.mocked(remote.transport.snapshot)
       .mockReturnValueOnce(projects.promise)
@@ -224,8 +224,8 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     const data = make(remote.transport);
     await data.preload(week);
     remote.rows.delete(task.id);
-    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
-    const late = deferred<TaskRangeResponse>();
+    const answer: TaskSnapshotResponse = { tasks: [], projects: [project], cursor: 9 };
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise).mockResolvedValue(answer);
     const pulling = data.pull();
@@ -241,12 +241,12 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = data.preload(board);
     await data.commands.moveTaskToDate({ taskId: task.id, date: '2026-08-01' });
     remote.rows.delete(task.id);
-    const answer: TaskRangeResponse = { tasks: [], projects: [project], cursor: 9 };
+    const answer: TaskSnapshotResponse = { tasks: [], projects: [project], cursor: 9 };
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError()).mockResolvedValue(empty(9));
     vi.mocked(remote.transport.snapshot).mockResolvedValue(answer);
     await data.pull();
@@ -277,7 +277,7 @@ describe('읽기는 서로 기다리지 않는다 (T306)', () => {
     await expect(data.preload(board)).rejects.toThrow('503');
     remote.change({ title: '새 이름' });
     await data.pull();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = data.preload(board);
     await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
@@ -363,7 +363,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     const data = make(remote.transport, { gcTime: 100 });
     const keep = data.projects.subscribeChanges(() => {});
     await vi.advanceTimersByTimeAsync(0);
-    const first = deferred<TaskRangeResponse>();
+    const first = deferred<TaskSnapshotResponse>();
     const saved = deferred<{ task: Task }>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(first.promise);
     vi.mocked(remote.transport.update).mockReturnValueOnce(saved.promise);
@@ -488,7 +488,7 @@ describe('동기화 커서 만료 (T052 C)', () => {
     const remote = server();
     const data = make(remote.transport);
     await data.preload(week);
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
     vi.mocked(remote.transport.changes).mockRejectedValueOnce(new SyncCursorExpiredError());
     const pulling = expect(data.pull()).rejects.toThrow('인증 세션이 종료되었습니다.');

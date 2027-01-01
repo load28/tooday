@@ -1,4 +1,12 @@
-import type { Project, ProjectChange, SyncChangesResponse, Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type {
+  Project,
+  ProjectChange,
+  SyncChangesResponse,
+  Task,
+  TaskChange,
+  TaskScope,
+  TaskSnapshotResponse,
+} from '@tooday/shared';
 import { matchesAny } from '@/entities/task/scope';
 import { createSyncedRows, type Stamped, type StampedId } from '@/entities/task/synced-rows';
 
@@ -64,7 +72,7 @@ export function createSourceRows({ loadedScopes, acceptsNew }: SourceRowsRules) 
      * 아직 그 범위에 있을 수 있어 held에 넣지 않는다. 그 업무는 델타가 맡는다. 프로젝트도 어느 스냅샷에도 없으면 빼지만,
      * 스냅샷이 모두 그 프로젝트의 stamp보다 앞의 것이면 만들기 전에 읽은 답일 수 있어 델타에 맡긴다(T333).
      */
-    async applySnapshots(snapshots: readonly TaskRangeResponse[], held: HeldRows): Promise<void> {
+    async applySnapshots(snapshots: readonly TaskSnapshotResponse[], held: HeldRows): Promise<void> {
       const answered = {
         tasks: snapshots.flatMap((snapshot) => snapshot.tasks),
         projects: snapshots.flatMap((snapshot) => snapshot.projects),

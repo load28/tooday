@@ -8,8 +8,8 @@ import type {
   Task,
   TaskInsightsRequest,
   TaskInsightsResponse,
-  TaskRangeResponse,
   TaskScope,
+  TaskSnapshotResponse,
   UpdateTaskRequest,
 } from '@tooday/shared';
 
@@ -36,7 +36,7 @@ export type CreateProjectInput = CreateProjectRequest & { id: string };
 
 /** 인증·URL·tRPC는 조립 층이 제공한다. 도메인 계층은 전송 구현을 모른다. */
 export interface TaskTransport {
-  snapshot(scope: TaskScope, signal: AbortSignal): Promise<TaskRangeResponse>;
+  snapshot(scope: TaskScope, signal: AbortSignal): Promise<TaskSnapshotResponse>;
   /** 커서가 만료됐으면 SyncCursorExpiredError를 던진다 */
   changes(request: SyncChangesRequest, signal: AbortSignal): Promise<SyncChangesResponse>;
   update(input: UpdateTaskRequest, signal: AbortSignal): Promise<{ task: Task }>;

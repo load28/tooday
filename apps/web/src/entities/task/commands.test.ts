@@ -1,4 +1,4 @@
-import type { Project, Task, TaskChange, TaskRangeResponse } from '@tooday/shared';
+import type { Project, Task, TaskChange, TaskSnapshotResponse } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { SyncCursorExpiredError, type TaskTransport } from '@/entities/task/ports';
 import type { TaskServerCache } from '@/entities/task/server-cache';
@@ -246,7 +246,7 @@ describe('답이 오지 않는 저장은 다른 것을 막지 않는다 (T313)',
 
   it.each(['성공', '실패'])('여는 중인 화면은 그사이 다른 변경이 보여도 자기 답을 기다린다 (%s)', async (end) => {
     const { data, remote, answer, saving } = await whileSaving();
-    const snapshot = deferred<TaskRangeResponse>();
+    const snapshot = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(snapshot.promise);
     const settled = vi.fn();
     const opening = data.preload({ kind: 'task', id: away.id }).then(

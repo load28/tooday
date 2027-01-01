@@ -1,4 +1,4 @@
-import type { Project, ProjectSummary, TaskChange, TaskRangeResponse } from '@tooday/shared';
+import type { Project, ProjectSummary, TaskChange, TaskSnapshotResponse } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { TaskServerCache } from '@/entities/task/server-cache';
 import { deferred, make, project, server, task, week } from '@/entities/task/server-cache.fixture';
@@ -140,7 +140,7 @@ describe('처음 읽기가 실패한 뒤 서버가 살아나면 (T300)', () => {
     await expect(Promise.all([data.preload({ kind: 'projects' }), data.preload(week)])).rejects.toThrow('503');
     await vi.waitFor(() => expect(data.taskView(week).status).toBe('ready'));
     await expect(data.preloadSummaries()).rejects.toThrow('503');
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = data.preloadSummaries();
     const changed: TaskChange = { ...task, status: 'done', version: 2, syncSeq: 2, deleted: false };
@@ -156,7 +156,7 @@ describe('처음 읽기가 실패한 뒤 서버가 살아나면 (T300)', () => {
     const { remote, data, restore } = shortOutage();
     await expect(data.preloadSummaries()).rejects.toThrow('503');
     restore();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = Promise.allSettled([
       data.preload({ kind: 'projects' }),
