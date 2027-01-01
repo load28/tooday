@@ -130,22 +130,17 @@ export interface NativeBridge {
 
 ### 앱의 입구
 
-iOS:
+iOS는 `native/ios/TooDay/Bridge/`에 있다([T424](tasks/T424-ios-web-shell-bridge.md)).
 
-```swift
-func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-  guard message.frameInfo.isMainFrame,
-        webOrigin.matches(message.frameInfo.securityOrigin),
-        let text = message.body as? String else { return }
-  dispatcher.receive(text)
-}
+| 자리 | 하는 일 |
+| --- | --- |
+| `WebShell/WebShell.swift` | 설정, 처리기 등록, WKWebView, 링크 결정을 `init`에서 한꺼번에 만든다. 첫 문서는 `start()`가 연다. 처리기가 첫 load보다 먼저 달린다 |
+| `Bridge/WebViewTransport.swift` | `frameInfo.isMainFrame`, 보낸 문서의 출처(`securityOrigin`)가 웹 출처와 같은지, 본문이 문자열인지 본다. 답은 지금 문서가 웹 출처일 때만 `callAsyncJavaScript`의 `arguments`로 `tooday:native` 이벤트에 실어 보낸다. WebView는 약하게 갖는다 |
+| `Bridge/Dispatcher.swift` | UTF-8로 65,536바이트를 넘거나, JSON이 아니거나, `jsonrpc`가 `"2.0"`이 아니거나, `id`가 없거나 문자열이 아니면 답하지 않는다. 모르는 메서드는 -32601, 풀지 못한 params는 -32602, 처리기가 던진 오류 코드는 그 코드, 그 밖은 -32603이다. 처리기 이름이 겹치거나 `initialize`이면 만들 때 그 이름을 알리며 멈춘다 |
+| `Bridge/BridgeMessage.swift` | 답은 `result`와 `error` 중 하나만 싣고 null 칸을 두지 않는다. 오류 코드 열거형은 모르는 값 자리를 둔다 |
 
-func send(_ text: String) {
-  webView?.callAsyncJavaScript(
-    "window.dispatchEvent(new CustomEvent('tooday:native', { detail: message }))",
-    arguments: ["message": text], in: nil, in: .page, completionHandler: nil)
-}
-```
+- `initialize`의 답은 `{ protocol: 1, capabilities }`이고, `capabilities`는 `WebShell`에 넘긴 처리기의 이름이다. 지금은 처리기가 없어 `[]`이다.
+- 테스트는 [예시 JSON](../packages/shared/src/native-bridge.examples.json)의 모든 요청에 답을 맞춰 보고, 실제 WKWebView로 프레임, 출처, 크기, 늦은 답을 본다.
 
 Android:
 
@@ -157,7 +152,7 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 }
 ```
 
-두 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
+Android 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
 
 iOS의 `messageHandlers`와 `callAsyncJavaScript`는 웹과 같은 CSP 아래에서 시뮬레이터로 돌려 보았다. 넘긴 문자열은 그대로 도착했다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 Android의 리스너와 `reply`는 웹과 같은 CSP 아래에서 에뮬레이터로 돌려 보았다. 앞 문서의 `reply`로 보낸 것은 오류 없이 버려졌다([T420](tasks/T420-android-stage-zero-measurements.md)).

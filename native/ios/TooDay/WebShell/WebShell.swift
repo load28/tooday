@@ -1,12 +1,34 @@
 import WebKit
 
-final class WebNavigator: NSObject, WKNavigationDelegate {
+@MainActor
+final class WebShell: NSObject, WKNavigationDelegate {
+  let webView: WKWebView
+  private let webOrigin: WebOrigin
   private let policy: LinkPolicy
   private let openExternally: (URL) -> Void
 
-  init(policy: LinkPolicy, openExternally: @escaping (URL) -> Void) {
-    self.policy = policy
+  init(webOrigin: WebOrigin, openExternally: @escaping (URL) -> Void, handlers: [BridgeHandler]) {
+    let transport = WebViewTransport(webOrigin: webOrigin, dispatcher: Dispatcher(handlers: handlers))
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .default()
+    configuration.userContentController.add(transport, contentWorld: .page, name: WebViewTransport.name)
+
+    webView = WKWebView(frame: .zero, configuration: configuration)
+    transport.webView = webView
+    #if DEBUG
+      webView.isInspectable = true
+    #endif
+
+    self.webOrigin = webOrigin
+    policy = LinkPolicy(webOrigin: webOrigin)
     self.openExternally = openExternally
+    super.init()
+    webView.navigationDelegate = self
+  }
+
+  func start() {
+    guard let url = webOrigin.url else { return }
+    webView.load(URLRequest(url: url))
   }
 
   func webView(
