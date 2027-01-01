@@ -262,6 +262,17 @@ async function insertDuplicateTasks(db: Kysely<DatabaseSchema>): Promise<void> {
   `.execute(db);
 }
 
+async function insertDuplicateChildTokens(db: Kysely<DatabaseSchema>): Promise<void> {
+  await sql`
+    insert into users (id, email, name, password_hash) values (gen_random_uuid(), 'a@example.com', 'a', 'x')
+  `.execute(db);
+  await sql`
+    insert into refresh_tokens
+      (token_hash, user_id, session_id, parent_session_id, expires_at, absolute_expires_at, session_created_at)
+    select n::text, id, gen_random_uuid(), id, now(), now(), now() from users cross join generate_series(1, 2) n
+  `.execute(db);
+}
+
 const CONCURRENT_INDEXES = [
   {
     migration: '0010_tasks_user_id_position',
@@ -327,6 +338,17 @@ const CONCURRENT_INDEXES = [
     definition:
       "CREATE INDEX tasks_user_id_date_start_at_unfinished ON public.tasks USING btree (user_id, date, start_at) WHERE ((deleted_at IS NULL) AND (status <> 'done'::text))",
     insertDuplicates: insertDuplicateTasks,
+  },
+  {
+    migration: '0025_refresh_tokens_parent_session_id',
+    previous: '0024_refresh_token_parent_session',
+    table: 'refresh_tokens',
+    index: 'refresh_tokens_parent_session_id',
+    columns: 'parent_session_id',
+    unique: false,
+    definition:
+      'CREATE INDEX refresh_tokens_parent_session_id ON public.refresh_tokens USING btree (parent_session_id) WHERE (parent_session_id IS NOT NULL)',
+    insertDuplicates: insertDuplicateChildTokens,
   },
 ];
 

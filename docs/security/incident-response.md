@@ -233,7 +233,7 @@ kubectl exec -n tooday deploy/bff -- bun run revoke-sessions --all-users
 
 - 2.1과 같은 도구다. 앱과 같은 설정으로 같은 저장소를 고르고, 저장소의 `revokeAll`로 지운다.
   - **PostgreSQL:** `refresh_tokens`를 `TRUNCATE`한다. 진행 중인 회전 트랜잭션이 끝나기를 기다린 뒤 그 새 토큰까지 지운다.
-  - **Redis:** `session:*`, `refresh:*`, `user-sessions:*` 순서로 `SCAN` + `UNLINK`한다. 세션 키가 먼저 지워지므로 그 단계에서 옛 세션이 모두 끝난다. 레이트 리밋·cutoff 캐시·SSE 키는 남는다.
+  - **Redis:** `session:*`, `refresh:*`, `user-sessions:*`, `session-child:*` 순서로 `SCAN` + `UNLINK`한다. 세션 키가 먼저 지워지므로 그 단계에서 옛 세션이 모두 끝난다. 레이트 리밋·cutoff 캐시·SSE 키는 남는다.
 - 성공하면 보안 이벤트 `auth_all_sessions_revoked_by_operator`를 남기고 0으로 끝난다. 명령이 도는 동안 새로 로그인한 세션은 남을 수 있다. `sessions_valid_after`는 바꾸지 않는다.
 - 도중에 실패하면(DB·Redis 연결 등) `revoke_all_sessions_failed`를 남기고 1로 끝난다. 같은 명령을 다시 실행한다.
 - 모든 사용자가 다시 로그인해야 한다. 액세스 토큰도 세션 확인으로 바로 401이 된다.

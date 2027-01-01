@@ -36,6 +36,14 @@ export function newSuccessorToken({ token, refreshKey }: { token: string; refres
     : { token: deriveSuccessorToken({ token, refreshKey, seed: random }), seed: random };
 }
 
+function newSession(): Pick<RefreshToken, 'token' | 'sessionId'> {
+  const sessionSecret = randomSecret();
+  return {
+    token: `${sessionSecret}${SESSION_SEPARATOR}${randomSecret()}`,
+    sessionId: sessionIdFromSecret(sessionSecret),
+  };
+}
+
 export function newSessionRefreshToken({
   userId,
   now,
@@ -48,14 +56,32 @@ export function newSessionRefreshToken({
   absoluteTtlMs: number;
 }): RefreshToken {
   const absoluteExpiresAt = now + absoluteTtlMs;
-  const sessionSecret = randomSecret();
   return {
-    token: `${sessionSecret}${SESSION_SEPARATOR}${randomSecret()}`,
+    ...newSession(),
     userId,
-    sessionId: sessionIdFromSecret(sessionSecret),
+    parentSessionId: null,
     expiresAt: Math.min(now + idleTtlMs, absoluteExpiresAt),
     absoluteExpiresAt,
     sessionCreatedAt: now,
+  };
+}
+
+export function newChildRefreshToken({
+  parent,
+  now,
+  idleTtlMs,
+}: {
+  parent: Pick<RefreshToken, 'userId' | 'sessionId' | 'absoluteExpiresAt' | 'sessionCreatedAt'>;
+  now: number;
+  idleTtlMs: number;
+}): RefreshToken {
+  return {
+    ...newSession(),
+    userId: parent.userId,
+    parentSessionId: parent.sessionId,
+    expiresAt: Math.min(now + idleTtlMs, parent.absoluteExpiresAt),
+    absoluteExpiresAt: parent.absoluteExpiresAt,
+    sessionCreatedAt: parent.sessionCreatedAt,
   };
 }
 
@@ -66,7 +92,7 @@ export function rotatedRefreshToken({
   idleTtlMs,
 }: {
   token: string;
-  previous: Pick<RefreshToken, 'userId' | 'sessionId' | 'absoluteExpiresAt' | 'sessionCreatedAt'>;
+  previous: Pick<RefreshToken, 'userId' | 'sessionId' | 'parentSessionId' | 'absoluteExpiresAt' | 'sessionCreatedAt'>;
   now: number;
   idleTtlMs: number;
 }): RefreshToken {
@@ -74,6 +100,7 @@ export function rotatedRefreshToken({
     token,
     userId: previous.userId,
     sessionId: previous.sessionId,
+    parentSessionId: previous.parentSessionId,
     expiresAt: Math.min(now + idleTtlMs, previous.absoluteExpiresAt),
     absoluteExpiresAt: previous.absoluteExpiresAt,
     sessionCreatedAt: previous.sessionCreatedAt,

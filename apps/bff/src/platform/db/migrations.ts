@@ -561,6 +561,33 @@ const migration0023TasksUnfinishedIndex: AppMigration = {
   },
 };
 
+const migration0024RefreshTokenParentSession: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('refresh_tokens').addColumn('parent_session_id', 'uuid').execute();
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.alterTable('refresh_tokens').dropColumn('parent_session_id').execute();
+  },
+};
+
+const migration0025RefreshTokensParentSessionId: AppMigration = {
+  outsideTransaction: true,
+
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists refresh_tokens_parent_session_id`.execute(db);
+    await sql`
+      create index concurrently refresh_tokens_parent_session_id
+      on refresh_tokens (parent_session_id)
+      where parent_session_id is not null
+    `.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index concurrently if exists refresh_tokens_parent_session_id`.execute(db);
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -586,6 +613,8 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0021_tasks_project_count_index': migration0021TasksProjectCountIndex,
   '0022_drop_tasks_project_status_index': migration0022DropTasksProjectStatusIndex,
   '0023_tasks_unfinished_index': migration0023TasksUnfinishedIndex,
+  '0024_refresh_token_parent_session': migration0024RefreshTokenParentSession,
+  '0025_refresh_tokens_parent_session_id': migration0025RefreshTokensParentSessionId,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import type { RedisClient } from 'bun';
+import { describeChildSessionContract } from '#bff/modules/auth/adapters/child-session-contract';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
 import { describeOldFormatContract, describeRefreshKeyContract } from '#bff/modules/auth/adapters/refresh-key-contract';
 import { hashRefreshToken, newSessionRefreshToken } from '#bff/modules/auth/refresh-token';
@@ -86,7 +87,7 @@ describe('RedisRefreshTokenStore 명령', () => {
     };
     const store = new RedisRefreshTokenStore({ redis: fake as never, ...TTL });
     await store.revokeAll();
-    expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*']);
+    expect(patterns).toEqual(['session:*', 'refresh:*', 'user-sessions:*', 'session-child:*']);
   });
 });
 
@@ -495,6 +496,70 @@ describe.skipIf(!redisTestUrl)('RedisRefreshTokenStore (통합 — Redis 필요)
   });
 
   describeRefreshKeyContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
+  describeChildSessionContract({ makeStore: async (options) => ({ store: make(options), userId: USER_ID }) });
+
+  describe('딸린 웹 세션의 키 (T416)', () => {
+    async function setupLinked() {
+      const store = make(LONG);
+      const app = await store.issue(USER_ID);
+      const web = await store.issueChild(app.sessionId);
+      if (!web) throw new Error('웹 세션을 만들지 못했다');
+      return { store, app, web };
+    }
+
+    it('만들고 회전한 뒤 쓰인 키에는 모두 만료가 있고, 앱 세션에서 웹 세션을 찾는 키는 절대 만료까지 남는다', async () => {
+      const { store, app, web } = await setupLinked();
+      await store.rotate(web.token);
+      await store.rotate(app.token);
+      const keys = await redis.keys('*');
+      expect(keys).toHaveLength(8);
+      for (const key of keys) expect(await redis.pttl(key)).toBeGreaterThan(0);
+      expect(await redis.get(`session-child:${app.sessionId}`)).toBe(web.sessionId);
+      const left = await redis.pttl(`session-child:${app.sessionId}`);
+      expect(left).toBeGreaterThan(110_000);
+      expect(left).toBeLessThanOrEqual(LONG.absoluteTtlMs);
+    });
+
+    it('앱 세션의 값에는 parentSessionId 칸이 없고, 웹 세션의 값에는 회전해도 있다', async () => {
+      const { store, app, web } = await setupLinked();
+      const nextApp = await store.rotate(app.token);
+      const nextWeb = await store.rotate(web.token);
+      const storedValueOf = async (token = '') => JSON.parse((await redis.get(`refresh:${hashRefreshToken(token)}`)) ?? '');
+      for (const token of [app.token, nextApp?.token]) expect(await storedValueOf(token)).not.toHaveProperty('parentSessionId');
+      for (const token of [web.token, nextWeb?.token]) {
+        expect(await storedValueOf(token)).toMatchObject({ parentSessionId: app.sessionId });
+      }
+    });
+
+    it.each([
+      ['앱 세션의 로그아웃', async ({ store, app }: Awaited<ReturnType<typeof setupLinked>>) => store.revoke(app.token)],
+      ['웹 세션의 로그아웃', async ({ store, web }: Awaited<ReturnType<typeof setupLinked>>) => store.revoke(web.token)],
+      ['그 사용자의 전체 폐기', async ({ store }: Awaited<ReturnType<typeof setupLinked>>) => store.revokeAllForUser(USER_ID)],
+      ['모든 사용자의 폐기', async ({ store }: Awaited<ReturnType<typeof setupLinked>>) => store.revokeAll()],
+    ])('둘이 함께 끝나면 남는 키가 없다: %s', async (_name, end) => {
+      const linked = await setupLinked();
+      await linked.store.rotate(linked.web.token);
+      await end(linked);
+      expect(await redis.keys('*')).toEqual([]);
+    });
+
+    it('앱 세션을 읽은 뒤 쓰기 전에 그 세션이 끝나면 웹 세션을 만들지 않는다', async () => {
+      const store = make(LONG);
+      const app = await store.issue(USER_ID);
+      const endedBeforeWrite = {
+        smembers: (key: string) => redis.smembers(key),
+        get: (key: string) => redis.get(key),
+        send: async (command: string, args: string[]) => {
+          await store.revoke(app.token);
+          return redis.send(command, args);
+        },
+      };
+      const late = new RedisRefreshTokenStore({ redis: endedBeforeWrite as never, ...TTL });
+      expect(await late.issueChild(app.sessionId)).toBeNull();
+      expect(await redis.keys('*')).toEqual([]);
+    });
+  });
+
   describeOldFormatContract({
     makeStore: async () => ({
       store: make(LONG),

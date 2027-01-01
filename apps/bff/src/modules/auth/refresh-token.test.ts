@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   deriveSuccessorToken,
   isRefreshTokenExpired,
+  newChildRefreshToken,
   newSessionRefreshToken,
   newSuccessorToken,
   sessionIdOfToken,
@@ -52,6 +53,24 @@ describe('newSessionRefreshToken', () => {
       absoluteExpiresAt: 1_200,
       sessionCreatedAt: 1_000,
     });
+  });
+});
+
+describe('newChildRefreshToken', () => {
+  it.each([
+    { idleTtlMs: 60, expiresAt: 1_560 },
+    { idleTtlMs: 300, expiresAt: 1_700 },
+  ])('앱 세션의 값을 물려받고 idle만 지금부터 센다: %j (T416)', ({ idleTtlMs, expiresAt }) => {
+    const parent = { userId: 'u1', sessionId: 's1', absoluteExpiresAt: 1_700, sessionCreatedAt: 1_000 };
+    const child = newChildRefreshToken({ parent, now: 1_500, idleTtlMs });
+    expect(child).toMatchObject({
+      userId: 'u1',
+      parentSessionId: 's1',
+      expiresAt,
+      absoluteExpiresAt: 1_700,
+      sessionCreatedAt: 1_000,
+    });
+    expect(sessionIdOfToken(child.token)).toBe(child.sessionId);
   });
 });
 

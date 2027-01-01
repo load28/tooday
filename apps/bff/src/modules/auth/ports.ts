@@ -87,6 +87,7 @@ export interface RefreshToken {
   userId: string;
   /** 회전 세션 식별자(sid) — 토큰의 앞부분(세션 비밀)에서 나온다(T329). 회전해도 유지된다. 재사용 탐지 단위. */
   sessionId: string;
+  parentSessionId: string | null;
   /** idle 만료(슬라이딩) — 회전할 때마다 now+idle로 다시 연장된다. */
   expiresAt: number;
   /** 절대 만료(하드캡) — 로그인 시 박히고 회전해도 안 늘어난다. */
@@ -104,6 +105,7 @@ export interface RotateOptions {
 export interface RefreshTokenStore {
   /** 로그인/회원가입 — 새 세션의 리프레시 토큰. absolute 캡을 지금부터 건다. */
   issue(userId: string): Promise<RefreshToken>;
+  issueChild(parentSessionId: string): Promise<RefreshToken | null>;
   /**
    * 회전 — 유효하면 옛 토큰을 supersede하고 같은 세션의 새 토큰을 발급한다
    * (idle 슬라이딩, absolute 유지). 없거나 idle/absolute 만료면 null.
@@ -113,10 +115,11 @@ export interface RefreshTokenStore {
    * 재사용 탐지: 그 밖에 이미 supersede된(=한 번 회전된) 토큰이 다시 제시되면, 유예 안이면 세션을 두고 REFRESH_SUPERSEDED를 던진다.
    * 유예를 지났거나 저장소에 기록이 남지 않은 토큰이면 탈취 신호로 보고 세션 전체를 무효화한 뒤 null을 돌려준다.
    * 이때 options.onReuseDetected로 알린다(보안 이벤트 로그, T051). 끝난 세션의 토큰은 거절만 한다.
+   * 앱 세션이 끝난 웹 세션의 토큰이면 웹 세션을 끝내고 null을 돌려준다. onReuseDetected는 부르지 않는다.
    */
   rotate(token: string, options?: RotateOptions): Promise<RefreshToken | null>;
   findRenewableUserId(token: string, refreshKey?: string): Promise<string | null>;
-  /** 로그아웃 — 해당 토큰이 속한 세션 전체를 폐기 */
+  /** 로그아웃 — 해당 토큰이 속한 세션과 이어진 세션을 함께 폐기. 앱 세션과 웹 세션 어느 쪽 토큰이든 둘 다 끝난다 */
   revoke(token: string): Promise<void>;
   /** 전 기기 로그아웃·비밀번호 변경·계정 삭제(T051 D) — 이 사용자의 모든 세션(리프레시 토큰)을 폐기 */
   revokeAllForUser(userId: string): Promise<void>;

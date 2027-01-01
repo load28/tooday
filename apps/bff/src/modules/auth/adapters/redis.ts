@@ -4,6 +4,8 @@ import type { RefreshToken, RefreshTokenStore, RotateOptions } from '#bff/module
 import {
   deriveSuccessorToken,
   hashRefreshToken,
+  isRefreshTokenExpired,
+  newChildRefreshToken,
   newSessionRefreshToken,
   newSuccessorToken,
   sessionIdOfToken,
@@ -18,6 +20,7 @@ import { type RedisSend, redisScript } from '#bff/platform/redis/script';
 const storedTokenSchema = v.object({
   userId: v.string(),
   sessionId: v.string(),
+  parentSessionId: v.optional(v.string()),
   absoluteExpiresAt: v.number(),
   /** 회전으로 폐기됨(재사용 탐지 대상). 활성 토큰은 false. */
   superseded: v.boolean(),
@@ -30,15 +33,36 @@ const storedTokenSchema = v.object({
 
 type StoredToken = v.InferOutput<typeof storedTokenSchema>;
 
+function storedValue({ userId, sessionId, parentSessionId, absoluteExpiresAt, sessionCreatedAt }: RefreshToken): string {
+  const stored: StoredToken = {
+    userId,
+    sessionId,
+    parentSessionId: parentSessionId ?? undefined,
+    absoluteExpiresAt,
+    superseded: false,
+    sessionCreatedAt,
+  };
+  return JSON.stringify(stored);
+}
+
 const scanReplySchema = v.tuple([v.string(), v.array(v.string())]);
 
 const REVOKE_SESSION_LUA = `
-local function revokeSession(sessKey, tokenPrefix, userKey, sessionId)
+local function endSession(sessKey, userKey, sessionId)
   for _, hash in ipairs(redis.call('SMEMBERS', sessKey)) do
     redis.call('DEL', tokenPrefix .. hash)
   end
   redis.call('SREM', userKey, sessionId)
   return redis.call('DEL', sessKey)
+end
+local function endChild(childKey, userKey)
+  local child = redis.call('GET', childKey)
+  if child then endSession(sessionPrefix .. child, userKey, child) end
+  redis.call('DEL', childKey)
+end
+local function revokeSession(sessKey, userKey, sessionId)
+  endChild(childPrefix .. sessionId, userKey)
+  return endSession(sessKey, userKey, sessionId)
 end
 `;
 
@@ -72,16 +96,32 @@ return 1
 
 const REVOKE_SESSION_SCRIPT = redisScript({
   keys: ['sessKey', 'userKey'],
-  args: ['tokenPrefix', 'sessionId'],
+  args: ['tokenPrefix', 'sessionId', 'sessionPrefix', 'childPrefix'],
   lua: `${REVOKE_SESSION_LUA}
-return revokeSession(sessKey, tokenPrefix, userKey, sessionId)
+return revokeSession(sessKey, userKey, sessionId)
+`,
+});
+
+const ISSUE_CHILD_SCRIPT = redisScript({
+  keys: ['parentSessKey', 'childKey', 'tokenKey', 'sessKey', 'userKey'],
+  args: ['value', 'px', 'hash', 'sessionId', 'sessionPrefix', 'tokenPrefix', 'childPrefix', 'childKeyPx', 'checkCount'],
+  lua: `${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
+if redis.call('EXISTS', parentSessKey) == 0 then return 0 end
+endChild(childKey, userKey)
+dropEnded(userKey, sessionPrefix, checkCount)
+addToken({
+  key = tokenKey, hash = hash, value = value, px = tonumber(px),
+  sessKey = sessKey, sessionId = sessionId, userKey = userKey,
+})
+redis.call('SET', childKey, sessionId, 'PX', childKeyPx)
+return 1
 `,
 });
 
 /**
  * T063: 회전 전체(검사 → 옛 토큰 supersede → 새 토큰 기록 → 세션·사용자 인덱스 갱신)를 한 스크립트로 묶는다.
  * GET 뒤 SET 사이에 다른 Pod의 회전·폐기가 끼어들 수 없다.
- * - 세션 키가 없으면(다른 Pod가 폐기) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
+ * - 세션 키가 없거나(다른 Pod가 폐기) 앱 세션의 키가 없으면(T416) 'revoked' — 새 토큰을 쓰지 않아 폐기된 세션이 되살아나지 않는다.
  * - absolute 만료면 'expired'.
  * - 이미 회전된 토큰: 같은 갱신 키로 회전했고 그 새 토큰이 아직 쓰이지 않았으면 'repeated'.
  *   그 밖에는 유예 시간 안이면 'grace'(세션 유지), 지나면 'reuse'(스크립트가 세션 폐기).
@@ -102,6 +142,7 @@ const ROTATE_SCRIPT = redisScript({
     'refreshKeyHash',
     'nextSeed',
     'checkCount',
+    'childPrefix',
   ],
   lua: `${REVOKE_SESSION_LUA}${ADD_TOKEN_LUA}
 local raw = redis.call('GET', tokenKey)
@@ -112,9 +153,13 @@ local grace = tonumber(graceMs)
 local sessKey = sessionPrefix .. st.sessionId
 local userKey = userSessionsPrefix .. st.userId
 if redis.call('EXISTS', sessKey) == 0 then return { 'revoked', raw, '0' } end
+if st.parentSessionId and redis.call('EXISTS', sessionPrefix .. st.parentSessionId) == 0 then
+  revokeSession(sessKey, userKey, st.sessionId)
+  return { 'revoked', raw, '0' }
+end
 local absolute = tonumber(st.absoluteExpiresAt)
 if absolute <= now then
-  revokeSession(sessKey, tokenPrefix, userKey, st.sessionId)
+  revokeSession(sessKey, userKey, st.sessionId)
   return { 'expired', raw, '0' }
 end
 if st.superseded then
@@ -125,7 +170,7 @@ if st.superseded then
     if nextRaw and not cjson.decode(nextRaw).superseded then return { 'repeated', raw, tostring(redis.call('PTTL', nextKey)) } end
   end
   if st.supersededAt and (now - tonumber(st.supersededAt)) < grace then return { 'grace', raw, '0' } end
-  revokeSession(sessKey, tokenPrefix, userKey, st.sessionId)
+  revokeSession(sessKey, userKey, st.sessionId)
   return { 'reuse', raw, '0' }
 end
 st.superseded = true
@@ -134,7 +179,7 @@ if refreshKeyHash ~= '' then st.successor = { tokenHash = nextHash, refreshKeyHa
 local px = math.min(tonumber(idleTtlMs), absolute - now)
 if px < 1 then px = 1 end
 redis.call('SET', tokenKey, cjson.encode(st), 'PX', px)
-local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
+local nextValue = cjson.encode({ userId = st.userId, sessionId = st.sessionId, parentSessionId = st.parentSessionId, absoluteExpiresAt = absolute, superseded = false, sessionCreatedAt = st.sessionCreatedAt or 0 })
 dropEnded(sessKey, tokenPrefix, checkCount)
 addToken({
   key = nextTokenKey, hash = nextHash, value = nextValue, px = px,
@@ -148,6 +193,7 @@ const TOKEN_PREFIX = 'refresh:';
 const SESSION_PREFIX = 'session:';
 /** 사용자별 세션 인덱스(T051 D) — revokeAllForUser가 이 SET의 세션들을 일괄 폐기한다 */
 const USER_SESSIONS_PREFIX = 'user-sessions:';
+const SESSION_CHILD_PREFIX = 'session-child:';
 const ENDED_CHECK_COUNT = 100;
 
 /**
@@ -201,14 +247,13 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
   async issue(userId: string): Promise<RefreshToken> {
     const now = Date.now();
     const issued = newSessionRefreshToken({ userId, now, idleTtlMs: this.idleTtlMs, absoluteTtlMs: this.absoluteTtlMs });
-    const { token, sessionId, expiresAt, absoluteExpiresAt, sessionCreatedAt } = issued;
+    const { token, sessionId, expiresAt } = issued;
     const hash = hashRefreshToken(token);
-    const value: StoredToken = { userId, sessionId, absoluteExpiresAt, superseded: false, sessionCreatedAt };
     await ISSUE_SCRIPT.run(this.send, {
       tokenKey: this.tokenKey(hash),
       sessKey: this.sessionKey(sessionId),
       userKey: this.userSessionsKey(userId),
-      value: JSON.stringify(value),
+      value: storedValue(issued),
       px: Math.max(1, expiresAt - now),
       hash,
       sessionId,
@@ -216,6 +261,36 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       checkCount: ENDED_CHECK_COUNT,
     });
     return issued;
+  }
+
+  async issueChild(parentSessionId: string): Promise<RefreshToken | null> {
+    const now = Date.now();
+    const parent = await this.findSession(parentSessionId);
+    if (!parent || parent.parentSessionId !== undefined) return null;
+    const child = newChildRefreshToken({
+      parent: { ...parent, sessionCreatedAt: parent.sessionCreatedAt ?? 0 },
+      now,
+      idleTtlMs: this.idleTtlMs,
+    });
+    if (isRefreshTokenExpired(child, now)) return null;
+    const hash = hashRefreshToken(child.token);
+    const written = await ISSUE_CHILD_SCRIPT.run(this.send, {
+      parentSessKey: this.sessionKey(parentSessionId),
+      childKey: `${SESSION_CHILD_PREFIX}${parentSessionId}`,
+      tokenKey: this.tokenKey(hash),
+      sessKey: this.sessionKey(child.sessionId),
+      userKey: this.userSessionsKey(child.userId),
+      value: storedValue(child),
+      px: child.expiresAt - now,
+      hash,
+      sessionId: child.sessionId,
+      sessionPrefix: SESSION_PREFIX,
+      tokenPrefix: TOKEN_PREFIX,
+      childPrefix: SESSION_CHILD_PREFIX,
+      childKeyPx: child.absoluteExpiresAt - now,
+      checkCount: ENDED_CHECK_COUNT,
+    });
+    return written === 1 ? child : null;
   }
 
   async findRenewableUserId(token: string, refreshKey?: string): Promise<string | null> {
@@ -244,11 +319,15 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       refreshKeyHash: refreshKey === undefined ? '' : hashRefreshToken(refreshKey),
       nextSeed: next.seed ?? '',
       checkCount: ENDED_CHECK_COUNT,
+      childPrefix: SESSION_CHILD_PREFIX,
     });
     const [status, raw, px] = (Array.isArray(reply) ? reply : []).map(String);
     if (status === 'missing') {
       const session = await this.findSessionOf(token);
-      if (session && (await this.revokeSession(session))) onReuseDetected?.(session);
+      if (!session) return null;
+      const { userId, sessionId, parentSessionId } = session;
+      const isOrphan = parentSessionId !== undefined && !(await this.isSessionLive(parentSessionId));
+      if ((await this.revokeSession(session)) && !isOrphan) onReuseDetected?.({ userId, sessionId });
       return null;
     }
     // 이미 폐기된 세션은 세션을 건드리지 않고, absolute 만료는 스크립트가 세션을 폐기했다.
@@ -264,6 +343,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       token: renewedToken,
       userId: stored.userId,
       sessionId: stored.sessionId,
+      parentSessionId: stored.parentSessionId ?? null,
       expiresAt: now + Number(px),
       absoluteExpiresAt: stored.absoluteExpiresAt,
       sessionCreatedAt: stored.sessionCreatedAt ?? 0,
@@ -277,7 +357,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   async revoke(token: string): Promise<void> {
     const session = (await this.read(hashRefreshToken(token))) ?? (await this.findSessionOf(token));
-    if (session) await this.revokeSession(session);
+    if (!session) return;
+    await this.revokeSession({ userId: session.userId, sessionId: session.parentSessionId ?? session.sessionId });
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
@@ -288,7 +369,7 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
 
   async revokeAll(): Promise<void> {
     // 세션 키를 먼저 지운다 — 라이브니스(EXISTS)와 회전 스크립트가 세션 키로 판정하므로 이 단계에서 모든 옛 세션이 끝난다.
-    for (const prefix of [SESSION_PREFIX, TOKEN_PREFIX, USER_SESSIONS_PREFIX]) {
+    for (const prefix of [SESSION_PREFIX, TOKEN_PREFIX, USER_SESSIONS_PREFIX, SESSION_CHILD_PREFIX]) {
       await this.unlinkMatching(`${prefix}*`);
     }
   }
@@ -303,12 +384,15 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
     return 0;
   }
 
-  private async findSessionOf(token: string): Promise<{ userId: string; sessionId: string } | null> {
+  private async findSessionOf(token: string): Promise<StoredToken | null> {
     const sessionId = sessionIdOfToken(token);
-    if (sessionId === null) return null;
+    return sessionId === null ? null : this.findSession(sessionId);
+  }
+
+  private async findSession(sessionId: string): Promise<StoredToken | null> {
     for (const tokenHash of await this.redis.smembers(this.sessionKey(sessionId))) {
       const stored = await this.read(tokenHash);
-      if (stored) return { userId: stored.userId, sessionId };
+      if (stored) return stored;
     }
     return null;
   }
@@ -334,6 +418,8 @@ export class RedisRefreshTokenStore implements RefreshTokenStore {
       userKey: this.userSessionsKey(userId),
       tokenPrefix: TOKEN_PREFIX,
       sessionId,
+      sessionPrefix: SESSION_PREFIX,
+      childPrefix: SESSION_CHILD_PREFIX,
     });
     return ended === 1;
   }
