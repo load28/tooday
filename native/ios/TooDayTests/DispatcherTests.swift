@@ -24,6 +24,18 @@ struct DispatcherTests {
     #expect(answer.object?["result"] == .object(["protocol": .number(1), "capabilities": .array([.string("test.echo")])]))
   }
 
+  @Test(arguments: [
+    ([], nil),
+    (["test.a", "test.b"], nil),
+    (["test.a", "initialize"], "initialize"),
+    (["initialize"], "initialize"),
+    (["test.a", "test.b", "test.a"], "test.a"),
+    (["test.a", "test.b", "test.b", "test.a"], "test.b"),
+  ] as [([String], String?)])
+  func findsAMethodThatCannotBeRegistered(methods: [String], conflict: String?) {
+    #expect(Dispatcher.conflictingMethod(in: methods) == conflict)
+  }
+
   @Test
   func passesParamsAndResultThroughAHandler() async throws {
     let dispatcher = Dispatcher(handlers: [BridgeHandler("test.echo") { (echo: Echo) in echo }])

@@ -34,10 +34,18 @@ struct Dispatcher {
 
   init(handlers: [BridgeHandler]) {
     let capabilities = handlers.map(\.method)
+    let conflict = Self.conflictingMethod(in: capabilities)
+    precondition(conflict == nil, "Bridge handler method is initialize or registered twice: \(conflict ?? "")")
     let initialize = BridgeHandler("initialize") { (_: InitializeParams) in
       InitializeResult(protocol: Self.protocolVersion, capabilities: capabilities)
     }
     self.handlers = Dictionary(uniqueKeysWithValues: ([initialize] + handlers).map { ($0.method, $0) })
+  }
+
+  static func conflictingMethod(in methods: [String]) -> String? {
+    methods.enumerated().first { index, method in
+      method == "initialize" || methods[..<index].contains(method)
+    }?.element
   }
 
   func receive(_ text: String) async -> String? {

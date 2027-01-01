@@ -1,6 +1,9 @@
 import Testing
 import UIKit
 
+@Suite(.serialized)
+enum WebKitTests {}
+
 @MainActor
 func waitUntil(_ condition: () -> Bool) async throws {
   let deadline = ContinuousClock.now + .seconds(20)

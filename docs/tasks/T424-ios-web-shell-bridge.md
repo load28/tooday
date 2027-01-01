@@ -26,6 +26,7 @@
     답은 `result`와 `error` 중 하나만 인코딩한다. 오류 코드는 계약의 여섯 코드와 `unknown(Int)`를 갖고, `message`는 예시 JSON과 같다.
   - `Dispatcher.swift`: `receive(_ text: String) async -> String?`. 65,536바이트(UTF-8) 초과, JSON 아님, `jsonrpc != "2.0"`, `id` 없음(이벤트)은 nil이다.
     모르는 메서드 -32601, 풀지 못한 params -32602, 처리기가 던진 `BridgeErrorCode`는 그 코드, 그 밖은 -32603이다.
+    처리기 이름이 겹치거나 `initialize`이면 `precondition`으로 그 이름을 알리며 멈춘다. 이름 검사는 순수 함수 `conflictingMethod(in:)`로 두어 시험한다.
     `initialize`도 처리기 하나로 등록하고, 답의 `capabilities`는 넘겨받은 처리기 이름이다(지금 `[]`).
   - `BridgeHandler`: 이름과 `Decodable` params, `Encodable` 결과를 받는 함수. params를 풀지 못하면 -32602가 된다.
   - `WebViewTransport.swift`: `WKScriptMessageHandler`. 메인 프레임, `WebOrigin(securityOrigin) == webOrigin`, 문자열 본문일 때만 Dispatcher로 넘긴다.
@@ -51,7 +52,7 @@
 - [x] 실제 WKWebView로 처리기 등록 시점, 왕복, 프레임, 출처, 크기, 문자열 아닌 본문, 늦은 답을 본다
 - [x] 설계의 변이 표와 절반·느슨하게 한 변이를 테스트가 잡는다
 - [x] T419의 링크 테스트 넷, `TooDayAppTests`, `LinkPolicyTests`, `WebOriginTests`가 그대로 통과한다
-- [ ] `xcodebuild test`는 PR의 CI(`macos-26`)로 확인한다. 로컬은 `simctl launch`로 대신 돌렸다
+- [x] `xcodebuild test` 통과. CI run 53155127686(`macos-26`, Xcode 26.6)에서 테스트 35개가 통과했다. 로컬은 `simctl launch`로 대신 돌렸다
 
 ## 대화 기록
 
@@ -74,3 +75,9 @@
   - 답: 성공에 `error: null`, 실패에 `result: null`, `busy`의 message 바꾸기
   - 보내는 쪽: 출처 검사 빼기, 호스트만 견주기, 이벤트 이름 바꾸기, WebView를 강하게 갖기
 - 2027-01-01: `biome check`(경고 17개는 main과 같은 파일), `tsc -p scripts`, `lint:deps`, `check-pr-workflow-keys.test.ts`, `pr-check-steps.test.ts` 통과. TypeScript 코드는 바꾸지 않았다.
+- 2027-01-02: 리뷰 제안을 반영했다.
+  - 처리기 이름 검사: `Dispatcher.conflictingMethod(in:)`를 더하고 `init`이 `precondition`으로 멈춘다. 검사를 항상 nil로, `initialize` 검사 빼기, 중복 검사 빼기, 바로 앞 이름만 빼고 보기의 변이 넷을 새 테스트가 잡았다. 멈춤 자체는 시험하지 않는다.
+  - WebKit 테스트: CI run 53155127686에서 WebKit 테스트가 모두 같은 순간에 시작해 13~19초에 끝났다. 동기 테스트인 `startsOnTheWebOrigin`도 8.9초였다. 한 테스트의 일이 아니라 같은 main actor를 나눠 쓴 기다림이다.
+    Swift Testing은 테스트를 기본으로 함께 돌리고, `.serialized`는 붙인 묶음과 그 안에 든 묶음의 테스트를 하나씩 돌린다([Running tests serially or in parallel](https://developer.apple.com/documentation/testing/parallelization)). 그래서 두 WebKit 묶음을 `@Suite(.serialized) enum WebKitTests` 안에 넣었다. 기한(20초)은 늘리지 않았다. 늘리면 함께 도는 테스트가 늘 때 다시 닿는다.
+  - 로컬 simctl에서 WebKit 테스트가 하나씩 차례로 시작하고 끝나는 것을 로그로 봤다. 테스트 36개가 세 번 모두 통과했다(약 6초).
+  - 문서: bridge "앱의 입구"에 문자열이 아닌 `id`와 이름 검사를, arch "iOS 앱 열기"에 처리기가 `WebShell`을 강하게 잡으면 생기는 순환을 적었다.
