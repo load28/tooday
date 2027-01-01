@@ -36,11 +36,6 @@ Enter를 누르고 있으면 브라우저는 키가 되풀이될 때마다 단�
 폼의 `TextField`는 `shared/form-text-field.tsx`의 `FormTextField`로 잇는다. `field`와 `useFormMessages`의 결과를
 넘기면 값, 칸을 떠난 때, 바뀐 글자, 칸의 이름으로 고른 오류 문구를 이어 준다(T375).
 
-비밀번호 칸은 `PasswordInput`으로만 그린다. 폼에서는 그것을 쓰는 `PasswordField`를 `FormPasswordField`로 잇는다. `Input`과
-`TextField`의 `type`은 `InputType`(text·email·number·time)만 받아 password를 줄 수 없고, `PasswordInput`의 props에는 `maxLength`가 없으며
-자동 완성 이름은 `current-password`와 `new-password`만 받는다. 비밀번호는 가려져 있어 잘려도 보이지 않으므로, 상한은 칸이 자르지 않고
-스키마의 문구로 알린다(T407, [NIST SP 800-63B-4 §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b/authenticators)).
-
 상태에 따라 바뀌는 시각 요소는 JS 조건부 렌더가 아니라 Ark가 붙이는
 `data-state`로 처리한다 — 스타일 안에서 `:is([data-state="on"])` 조건을 쓴다.
 그 상태가 **자손**에 반영돼야 하면 조상이 변수를 내려보내고 자손이 읽는다
