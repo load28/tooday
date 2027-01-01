@@ -453,3 +453,4 @@
 | T430 | [WebView가 표를 웹 세션으로 바꾸는 GET /auth/web-session을 더한다](T430-web-session-endpoint.md) | 높음 | ✅ 완료 |
 | T431 | [버전 지원 검사 시험이 PR 트리거가 없는 보안 워크플로를 따라간다](T431-version-check-triggers.md) | 높음 | ✅ 완료 |
 | T432 | [웹이 앱에 세션을 다시 이어 달라고 묻는 함수 하나를 둔다](T432-session-reconnect.md) | 높음 | ✅ 완료 |
+| T433 | [로그인 확인에서 사용자가 없으면 앱에 세션을 다시 잇게 한다](T433-reconnect-before-load.md) | 높음 | ✅ 완료 |
