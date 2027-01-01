@@ -5,6 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
 import { type NativeConnection, startNativeConnection } from '@/app/native-bridge/connection';
+import { createSessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { reopenPage } from '@/app/reopen-page';
 import { receivesSessionCookies } from '@/app/ssr-headers';
@@ -52,6 +53,7 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
 export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
+  const reconnectSession = createSessionReconnect(nativeConnection);
   const { sessionRpc, rpcFor } = createTrpc({
     onSessionLost: ({ checkingUser }) => {
       if (checkingUser && !auth.hasUser()) return;
@@ -123,7 +125,7 @@ export function getRouter() {
 
   const router = createTanStackRouter({
     routeTree,
-    context: { taskCacheSession, auth, prefetchSignedInCode, loadSignedInCode, endSession, nativeConnection },
+    context: { taskCacheSession, auth, prefetchSignedInCode, loadSignedInCode, endSession, nativeConnection, reconnectSession },
     dehydrate: () => ({ taskData: taskCacheSession.dehydrate(), auth: auth.dehydrate() }),
     hydrate: async (state) => {
       const parsed = parseOutput('hydration', hydrationSchema, state);

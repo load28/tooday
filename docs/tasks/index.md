@@ -450,3 +450,4 @@
 | T427 | [PR에서는 비밀값 검사만 돌리고 나머지 CI는 main과 수동 실행으로 옮긴다](T427-skip-slow-pr-ci.md) | 높음 | ✅ 완료 |
 | T428 | [웹이 로그아웃을 앱에 알리는 session.end를 계약에 더한다](T428-session-end-contract.md) | 높음 | ✅ 완료 |
 | T431 | [버전 지원 검사 시험이 PR 트리거가 없는 보안 워크플로를 따라간다](T431-version-check-triggers.md) | 높음 | ✅ 완료 |
+| T432 | [웹이 앱에 세션을 다시 이어 달라고 묻는 함수 하나를 둔다](T432-session-reconnect.md) | 높음 | ✅ 완료 |
