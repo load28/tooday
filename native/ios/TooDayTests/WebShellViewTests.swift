@@ -49,14 +49,6 @@ struct WebShellViewTests {
     #expect(shell.decisions == [Decision(url: "https://other.example/", policy: .cancel)])
     #expect(shell.openedOutside.isEmpty)
   }
-
-  @Test
-  func staysInsideTheSafeArea() async throws {
-    let shell = try await Shell(page: Self.page)
-    #expect(shell.window.safeAreaInsets.top > 0)
-    #expect(shell.window.safeAreaInsets.bottom > 0)
-    #expect(shell.webView.convert(shell.webView.bounds, to: shell.window) == shell.window.safeAreaLayoutGuide.layoutFrame)
-  }
 }
 
 private struct Decision: Equatable {
@@ -117,7 +109,7 @@ private final class Shell {
     recorder = DecisionRecorder(try #require(webView.navigationDelegate))
 
     webView.loadHTMLString("<title>ready</title><body></body>", baseURL: url)
-    try await wait { self.webView.title == "ready" && !self.webView.isLoading }
+    try await waitUntil { self.webView.title == "ready" && !self.webView.isLoading }
     webView.navigationDelegate = recorder
   }
 
@@ -130,27 +122,10 @@ private final class Shell {
   }
 
   func waitForURL(_ value: String) async throws {
-    try await wait { self.url == value }
+    try await waitUntil { self.url == value }
   }
 
   func waitForDecision() async throws {
-    try await wait { !self.decisions.isEmpty }
-  }
-
-  private func wait(until condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(20)
-    while !condition() {
-      try #require(ContinuousClock.now < deadline, "url: \(url ?? "nil")")
-      try await Task.sleep(for: .milliseconds(20))
-    }
-  }
-}
-
-extension UIView {
-  fileprivate func firstDescendant<T: UIView>(of type: T.Type) -> T? {
-    for subview in subviews {
-      if let match = subview as? T ?? subview.firstDescendant(of: type) { return match }
-    }
-    return nil
+    try await waitUntil { !self.decisions.isEmpty }
   }
 }

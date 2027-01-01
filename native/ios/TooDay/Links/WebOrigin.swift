@@ -30,7 +30,9 @@ struct WebOrigin: Equatable, Sendable {
 
     switch (scheme, host) {
     case ("https", _): port = components.port ?? 443
-    case ("http", "localhost"): port = components.port ?? 80
+    #if DEBUG
+      case ("http", "localhost"): port = components.port ?? 80
+    #endif
     default: return nil
     }
     self.scheme = scheme

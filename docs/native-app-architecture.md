@@ -30,6 +30,7 @@ BFF에는 이어진 세션, 한 번만 쓰는 표, 설정으로 바꾸는 최소
 | 언어와 화면 | Swift, SwiftUI가 `WKWebView`를 감싼다(`UIViewRepresentable`) | Kotlin, Activity 하나와 `WebView` 하나 |
 | 최소 버전 | iOS 16.4. 이때부터 [Safari로 WebView를 들여다볼 수 있다](https://developer.apple.com/documentation/webkit/wkwebview/isinspectable) | Android 8.0(API 26). 이때부터 [렌더러가 죽은 것을 알 수 있다](https://developer.android.com/reference/android/webkit/WebViewClient) |
 | 대상 버전 | 제출할 때의 Xcode 기본값 | API 36. [Google Play가 요구한다](https://developer.android.com/google/play/requirements/target-sdk) |
+| 지원 기기 | iPhone 전용. iPad에서는 [호환 모드로 돈다](https://developer.apple.com/app-store/review/guidelines/#hardware-compatibility)(App Review 2.4.1). 기기는 뒤에 더할 수 있어도 [뺄 수 없어](https://developer.apple.com/library/archive/qa/qa1623/_index.html) iPhone으로 시작한다 | - |
 | 더하는 라이브러리 | 없음 | `androidx.webkit`, `androidx.activity`, Material Components(탭바) |
 
 ```
@@ -275,7 +276,7 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 | Debug | `Config/Debug.xcconfig` | `http://localhost:3000` |
 | Release | `Config/Release.xcconfig` | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 |
 
-- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고 `http`는 `localhost`만 된다. 틀리면 앱이 시작할 때 멈춘다.
+- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, Debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다.
 - xcconfig는 `//`를 주석으로 읽으므로 `https:/$()/app.example.com`처럼 적는다.
 - Swift 파일은 `TooDay/`나 `TooDayTests/`에 넣으면 프로젝트에 들어간다. `project.pbxproj`는 고치지 않는다.
 - 새 창은 `target="_blank"` 링크만 다룬다. `window.open`은 `WKUIDelegate`가 없어 아무 일도 하지 않는다. 지금 웹에는 둘 다 없다.

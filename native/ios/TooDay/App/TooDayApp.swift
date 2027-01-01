@@ -14,7 +14,7 @@ struct TooDayApp: App {
 private func configuredWebOrigin() -> WebOrigin {
   let value = Bundle.main.object(forInfoDictionaryKey: "WebOrigin") as? String ?? ""
   guard let origin = WebOrigin(configuration: value) else {
-    fatalError("WEB_ORIGIN must be an https origin or http://localhost: \(value)")
+    fatalError("WEB_ORIGIN must be an https origin, or http://localhost in Debug: \(value)")
   }
   return origin
 }

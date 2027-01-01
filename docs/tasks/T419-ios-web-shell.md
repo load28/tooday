@@ -11,9 +11,9 @@
 
 ## 작업 내용
 
-- `native/ios/TooDay.xcodeproj`: 손으로 쓴 프로젝트. 소스 폴더가 `PBXFileSystemSynchronizedRootGroup`이라 Swift 파일을 더해도 프로젝트 파일이 바뀌지 않는다.
+- `native/ios/TooDay.xcodeproj`: 손으로 쓴 프로젝트. 소스 폴더가 `PBXFileSystemSynchronizedRootGroup`이라 Swift 파일을 더해도 프로젝트 파일이 바뀌지 않는다. iPhone 전용이고 버전은 `0.1.0`이다.
 - `Config/`: 웹 출처 `WEB_ORIGIN`을 빌드 설정에서 받는다. `NSAllowsLocalNetworking`은 Debug plist에만 있다.
-- `Links/WebOrigin.swift`: 스킴, 호스트, 포트로 읽은 출처. 설정이 틀리면 앱이 시작할 때 멈춘다.
+- `Links/WebOrigin.swift`: 스킴, 호스트, 포트로 읽은 출처. `http://localhost`는 Debug에서만 받는다. 설정이 틀리면 앱이 시작할 때 멈춘다.
 - `Links/LinkPolicy.swift`: 주소와 프레임으로 열기, 밖으로 열기, 막기를 정하는 순수 함수.
 - `WebShell/`: `WebNavigator`가 결정을 `WKNavigationDelegate`로 옮기고, `WebShellView`가 안전 영역 안에 WebView를 둔다.
 - `.github/workflows/native.yml`: `native/ios/**`가 바뀐 PR과 main push에서 `macos-26`으로 테스트한다.
@@ -35,7 +35,7 @@ User-Agent 표시, 브리지, 쿠키, 뒤로 가기, 오류 화면은 넣지 않
 - [x] `LinkPolicy`의 모든 줄과 실제 `WKWebView` 연결을 테스트한다
 - [x] 아래 변이를 테스트가 잡는다
 - [x] `biome check`, `typecheck`, `lint:deps`, `check-pr-workflow-keys.test.ts`, `pr-check-steps.test.ts` 통과
-- [ ] `xcodebuild test` 통과. 이 Mac에서는 돌지 않아 PR의 CI로 확인한다
+- [x] `xcodebuild test` 통과. CI run 53147025470(`macos-26`, Xcode 26.6)에서 테스트 15개가 통과했다. 로컬은 `simctl launch`로 대신 돌렸다
 
 ## 대화 기록
 
@@ -54,3 +54,7 @@ User-Agent 표시, 브리지, 쿠키, 뒤로 가기, 오류 화면은 넣지 않
   - 결정: 하위 프레임을 밖으로 열기, 새 창 막기, `http`를 밖으로 열기
   - 연결: 델리게이트를 달지 않거나 붙들지 않기, 밖으로 열면서 `.allow`, 밖으로 열지 않기, 새 창을 같은 WebView에서 열지 않거나 `.allow`, 하위 프레임을 메인으로 보기, 막을 것을 `.allow`, `ignoresSafeArea`
 - 2027-01-01: `localhost:3000`에 임시 정적 페이지를 띄우고 앱을 실행해, 페이지가 열리고 상태 표시줄과 홈 표시줄 자리가 비는 것을 화면으로 봤다. 실제 웹(`apps/web`)으로는 확인하지 않았다.
+- 2027-01-01: 리뷰를 받아 둘을 고쳤다. 안전 영역은 `WebShellView`를 따로 띄우지 않고 앱이 실제로 띄운 창에서 검사한다. `http://localhost`는 `#if DEBUG`에서만 받는다.
+  - 같은 방법으로 테스트 15개가 통과하고 변이 23개가 모두 실패했다. 안전 영역 변이는 `TooDayApp`에 `.ignoresSafeArea()`를 붙인 것과 아래쪽만 무시한 것 둘로 바꿨다.
+  - Release 빌드에 `WEB_ORIGIN`을 `http://localhost:3000`으로 주면 시작할 때 `Fatal error`로 멈췄다. `https://app.example.com`이면 떴다. `#if DEBUG`를 뺀 변이는 `http://localhost:3000`에서도 떴다.
+    CI는 Debug만 테스트해 이 조건은 손으로 확인한 것이다.
