@@ -100,7 +100,7 @@ native/
 
 - **Android의 `addJavascriptInterface`는 쓰지 않는다.** [모든 프레임에 노출되고](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) 출처를 가리지 않는다.
 - **`addWebMessageListener`가 없는 옛 WebView(82 미만)에서는 웹을 열지 않고** WebView를 업데이트하라는 네이티브 화면을 보인다. 브리지 없이 열면 웹 세션이 끝났을 때 WebView에 비밀번호를 넣게 된다.
-- **웹의 자리.** 두 플랫폼의 차이는 `app/native-bridge.ts`가 감춘다. 열린 시트의 목록은 `shared/back-stack.ts`, 둘의 연결은 `router.tsx`가 맡는다.
+- **웹의 자리.** 두 플랫폼의 차이는 `app/native-bridge/`가 감춘다. 열린 시트의 목록은 `shared/back-stack.ts`, 둘의 연결은 `router.tsx`가 맡는다.
 
 ### 계약을 세 언어에서 맞추기
 
@@ -266,7 +266,12 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 
 ## iOS 앱 열기
 
-`native/ios`에는 웹을 띄우는 WebView 하나와 [여는 주소](#여는-주소)의 규칙만 있다. 로그인, 브리지, 오류 화면, 뒤로 가기는 아직 없다.
+`native/ios`에는 웹을 띄우는 WebView 하나, [여는 주소](#여는-주소)의 규칙, `initialize`에만 답하는 브리지가 있다. 로그인, 브리지 처리기, 오류 화면, 뒤로 가기는 아직 없다.
+
+- `WebShell`이 WebView의 주인이다. 만들 때 브리지 처리기를 달고, `start()`로 웹 출처를 연다([브리지의 입구](native-bridge-design.md#앱의-입구)).
+- 처리기는 `WebShell`을 강하게 잡지 않는다. `WebShell` → WebView → 사용자 스크립트 컨트롤러 → transport → Dispatcher → 처리기로 이어져, 처리기가 `WebShell`을 쥐면 순환이 생겨 풀리지 않는다.
+- 프로세스 종료와 로드 실패의 복구는 `WebShell`의 `WKNavigationDelegate` 메서드로 더한다.
+- 표를 바꾸는 숨은 WebView는 `WebShell`과 `LinkPolicy`를 다시 쓰지 않고 자기 정책을 갖는다.
 
 1. `bun run dev`로 웹과 BFF를 띄운다.
 2. Xcode로 `native/ios/TooDay.xcodeproj`를 열고 시뮬레이터에서 실행한다.

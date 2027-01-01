@@ -1,3 +1,4 @@
+import type { NativeConnection } from '@/app/native-bridge/connection';
 import type { AuthServerCache } from '@/entities/auth/server-cache';
 import type { TaskCacheSession } from '@/entities/task/cache-session';
 
@@ -7,4 +8,5 @@ export interface RouterAppContext {
   prefetchSignedInCode(): void;
   loadSignedInCode(signal?: AbortSignal): Promise<void>;
   endSession(): Promise<void>;
+  nativeConnection: Promise<NativeConnection>;
 }

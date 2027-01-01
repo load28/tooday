@@ -17,6 +17,7 @@
 ```
 웹  features ──▶ shared/native-features   화면이 쓰는 인터페이스(공유, 진동, 알림)
                       ▲ router.tsx가 구현을 넣는다
+    app/native-bridge/connection          initialize 한 번, 앱 · 브라우저 · 알 수 없음
     app/native-bridge/protocol            요청과 답 맞추기, 시간 제한, 검증
     app/native-bridge/transport           iOS · Android · 없음(브라우저)
 ══════════════════════ 문자열(JSON) ══════════════════════
@@ -30,6 +31,15 @@
 - **브라우저에서는 전송 계층이 "없음"이다.** 모든 기능이 없는 것으로 보이고 화면은 웹의 동작을 쓴다. 브라우저용 코드를 따로 두지 않는다.
 - **앱 안인지는 전송 계층이 있는지와 `initialize`의 답 하나로 안다.** 서버는 모른다. 판단은 브라우저에서만 하고, 서버는 `/login`으로 보내는 판단을 하지 않는다(T292).
 - **앱의 Handler는 서로 모른다.** 기능을 더할 때는 Handler 하나와 계약 하나만 는다.
+
+웹의 파일(T423). `shared/native-features`는 아직 없다.
+
+| 파일 | 맡는 것 |
+| --- | --- |
+| `apps/web/src/app/native-bridge/transport.ts` | `detectNativeTransport(window)`. iOS는 `webkit.messageHandlers.tooday.postMessage`로 보내고 window의 `tooday:native` 이벤트(`detail`이 문자열)로 받는다. Android는 `window.tooday`의 `postMessage`로 보내고 그 객체의 `message` 이벤트(`data`가 문자열)로 받는다. 둘 다 있으면 iOS다. window의 이름으로 잡히는 값([named access](https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object): `id`나 `name`을 가진 요소, `name`을 가진 프레임의 창)은 고르지 않는다. 값이 창(`value.window === value`)이면 거르고, 메서드가 함수인지 보며, 판별 중에 난 예외는 없음으로 본다. 그래서 어떤 페이지에서도 던지지 않는다 |
+| `apps/web/src/app/native-bridge/protocol.ts` | `createNativeBridge(transport)`의 `call`과 `notify`. id는 UUID다. 답은 봉투와 메서드의 `result` 스키마로 거르고, 맞지 않으면 `NativeProtocolError`, `error` 답은 `NativeCallError(code)`, 시간이 지나면 `NativeTimeoutError`다. 모르는 id와 JSON이 아닌 글은 버린다. `close()`는 듣기를 떼고 기다리던 요청과 그 뒤의 요청을 `NativeClosedError`로 거절한다 |
+| `apps/web/src/app/native-bridge/connection.ts` | `startNativeConnection(transport)`. 전송 계층이 없으면 보내지 않고 `browser`다. 있으면 `initialize`를 한 번 보내고, 맞는 답이면 `app`(아는 능력만 남긴다), 프로토콜이 다르거나 오류나 시간 초과면 브리지를 닫고 `unknown`이다 |
+| `apps/web/src/router.tsx` | `getRouter()`가 브라우저에서만 연결을 시작해 `RouterAppContext.nativeConnection`으로 넘긴다. 서버에서는 `browser`다. 아직 기다리는 곳은 없다 |
 
 ## 2. 프로토콜
 
@@ -120,22 +130,17 @@ export interface NativeBridge {
 
 ### 앱의 입구
 
-iOS:
+iOS는 `native/ios/TooDay/Bridge/`에 있다([T424](tasks/T424-ios-web-shell-bridge.md)).
 
-```swift
-func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-  guard message.frameInfo.isMainFrame,
-        webOrigin.matches(message.frameInfo.securityOrigin),
-        let text = message.body as? String else { return }
-  dispatcher.receive(text)
-}
+| 자리 | 하는 일 |
+| --- | --- |
+| `WebShell/WebShell.swift` | 설정, 처리기 등록, WKWebView, 링크 결정을 `init`에서 한꺼번에 만든다. 첫 문서는 `start()`가 연다. 처리기가 첫 load보다 먼저 달린다 |
+| `Bridge/WebViewTransport.swift` | `frameInfo.isMainFrame`, 보낸 문서의 출처(`securityOrigin`)가 웹 출처와 같은지, 본문이 문자열인지 본다. 답은 지금 문서가 웹 출처일 때만 `callAsyncJavaScript`의 `arguments`로 `tooday:native` 이벤트에 실어 보낸다. WebView는 약하게 갖는다 |
+| `Bridge/Dispatcher.swift` | UTF-8로 65,536바이트를 넘거나, JSON이 아니거나, `jsonrpc`가 `"2.0"`이 아니거나, `id`가 없거나 문자열이 아니면 답하지 않는다. 모르는 메서드는 -32601, 풀지 못한 params는 -32602, 처리기가 던진 오류 코드는 그 코드, 그 밖은 -32603이다. 처리기 이름이 겹치거나 `initialize`이면 만들 때 그 이름을 알리며 멈춘다 |
+| `Bridge/BridgeMessage.swift` | 답은 `result`와 `error` 중 하나만 싣고 null 칸을 두지 않는다. 오류 코드 열거형은 모르는 값 자리를 둔다 |
 
-func send(_ text: String) {
-  webView?.callAsyncJavaScript(
-    "window.dispatchEvent(new CustomEvent('tooday:native', { detail: message }))",
-    arguments: ["message": text], in: nil, in: .page, completionHandler: nil)
-}
-```
+- `initialize`의 답은 `{ protocol: 1, capabilities }`이고, `capabilities`는 `WebShell`에 넘긴 처리기의 이름이다. 지금은 처리기가 없어 `[]`이다.
+- 테스트는 [예시 JSON](../packages/shared/src/native-bridge.examples.json)의 모든 요청에 답을 맞춰 보고, 실제 WKWebView로 프레임, 출처, 크기, 늦은 답을 본다.
 
 Android:
 
@@ -147,7 +152,7 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 }
 ```
 
-두 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
+Android 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
 
 iOS의 `messageHandlers`와 `callAsyncJavaScript`는 웹과 같은 CSP 아래에서 시뮬레이터로 돌려 보았다. 넘긴 문자열은 그대로 도착했다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 Android의 리스너와 `reply`는 웹과 같은 CSP 아래에서 에뮬레이터로 돌려 보았다. 앞 문서의 `reply`로 보낸 것은 오류 없이 버려졌다([T420](tasks/T420-android-stage-zero-measurements.md)).
