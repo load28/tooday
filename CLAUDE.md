@@ -14,6 +14,11 @@
 - [docs/native-bridge-design.md](docs/native-bridge-design.md) — 앱과 WebView 연동의 상세 설계 제안(미구현).
   프로토콜, 이벤트, 데이터의 주인, 인증, 네이티브 기능 호출.
 
+## 회차 작업 (Claude Code)
+
+- [docs/claude-code-workflow.md](docs/claude-code-workflow.md) — `/round`로 도는 개선 회차의 원칙, 흐름, 역할
+  (`.claude/agents/`의 architect·developer·reviewer), 리뷰·머지, 후보 선정, 보고 규칙.
+
 ## 태스크 관리 (docs/tasks/)
 
 **모든 작업은 태스크 문서로 시작한다.** 새 지시를 받으면 코드를 만지기 전에
