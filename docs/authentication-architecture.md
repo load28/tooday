@@ -174,7 +174,7 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 | 한도 (T429) | 사용자당 10회/10분(`webTicketUser`). 설계상 앱은 처음 로그인과 `session.renew` 때만 표를 받는다(서버가 강제하지 않는다) |
 | 쓰는 곳 (T430) | `GET /auth/web-session`. 표는 `X-Web-Ticket` 헤더로만 받고, 요청의 쿠키와 `Origin`은 보지 않는다. 같은 스위치로 켜고, 꺼져 있으면 404다 |
 | 쓰는 차례 (T430) | IP 한도(`webSessionIp`, 30회/1분) → 64자 hex가 아니면 저장소에 묻지 않고 401 → 표를 쓴다 → `issueChild` → 만든 **뒤에** `sessions_valid_after`를 보고 이르면 `revoke`(앱 세션째 끝난다) → 쿠키 둘과 빈 200 |
-| 답 (T430) | 모두 `Cache-Control: no-store`이고 본문이 없다. 실패는 401이고 쿠키를 건드리지 않는다. 리다이렉트하지 않는다. 저장소 예외는 5xx다 |
+| 답 (T430) | 모두 `Cache-Control: no-store`이다. 200·401·429는 본문이 없고, 500은 앱의 오류 JSON이다. 실패는 401이고 쿠키를 건드리지 않는다. 리다이렉트하지 않는다. 저장소 예외는 5xx다 |
 
 - 백엔드는 세션 저장소와 같이 고른다(`createWebTicketStore`). Redis가 있으면 `web-ticket:<해시>`에 60초 TTL로, 없으면 `web_tickets` 표에 둔다. 테스트는 메모리 어댑터도 쓴다.
 - SQL은 주기 작업 없이 표를 낼 때 만료된 행을 100개까지 지운다. 청소는 넣기와 다른 짧은 트랜잭션에서 하고, advisory 잠금(`pg_try_advisory_xact_lock`, 주기 작업과 같은 네임스페이스의 `web-ticket-sweep`)을 얻은 쪽만 한다.

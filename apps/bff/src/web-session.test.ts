@@ -49,12 +49,11 @@ function setup({ enabled = true, ipLimit = 30, brokenRedeem = false } = {}) {
     },
   };
   const users = new InMemoryUserStore();
-  // 표를 받은 뒤 비밀번호가 바뀐 것처럼 cutoff만 앞으로 옮긴다(앱 세션은 저장소에 남는다)
-  const cutoff = { moved: false };
+  const cutoff = { movedPastSessionStart: false };
   const real = users.getSessionCutoff.bind(users);
   users.getSessionCutoff = async (userId) => {
     const current = await real(userId);
-    return cutoff.moved ? { ...current, validAfterSeconds: Math.floor(Date.now() / 1000) + 3600 } : current;
+    return cutoff.movedPastSessionStart ? { ...current, validAfterSeconds: Math.floor(Date.now() / 1000) + 3600 } : current;
   };
   const app = testApp({ config, ...memoryStores(config, users), webTickets, logger });
   const call = (procedure: string, input: unknown, headers: Record<string, string>) =>
@@ -83,7 +82,7 @@ function setup({ enabled = true, ipLimit = 30, brokenRedeem = false } = {}) {
   const refresh = ({ refreshToken }: Tokens) => call('auth.refresh', { refreshToken }, native);
   const logout = ({ accessToken, refreshToken }: Tokens) =>
     call('auth.logout', { refreshToken }, { ...native, Authorization: `Bearer ${accessToken}` });
-  return { app, config, cutoff, signup, ticketFor, open, withTicket, currentUser, refresh, logout, redeemed, logged };
+  return { app, config, users, cutoff, signup, ticketFor, open, withTicket, currentUser, refresh, logout, redeemed, logged };
 }
 
 describe('GET /auth/web-session (T430)', () => {
@@ -145,13 +144,25 @@ describe('GET /auth/web-session (T430)', () => {
     const { cutoff, signup, ticketFor, withTicket, refresh, logged } = setup();
     const tokens = await signup();
     const ticket = await ticketFor(tokens);
-    cutoff.moved = true;
+    cutoff.movedPastSessionStart = true;
     const res = await withTicket(ticket);
     expect(res.status).toBe(401);
     expect(res.headers.getSetCookie()).toEqual([]);
-    cutoff.moved = false;
+    cutoff.movedPastSessionStart = false;
     expect((await refresh(tokens)).status).toBe(401);
     expect(logged.some((line) => line.includes('auth_web_session_rejected') && line.includes('cutoff'))).toBe(true);
+  });
+
+  it('계정이 없어졌으면 세션을 끝내고 401이다', async () => {
+    const { users, signup, ticketFor, withTicket, refresh } = setup();
+    const tokens = await signup();
+    const ticket = await ticketFor(tokens);
+    const real = users.getSessionCutoff.bind(users);
+    users.getSessionCutoff = async (userId) => ({ ...(await real(userId)), exists: false });
+    const res = await withTicket(ticket);
+    users.getSessionCutoff = real;
+    expect(res.status).toBe(401);
+    expect((await refresh(tokens)).status).toBe(401);
   });
 
   it('스위치가 꺼져 있으면 404다', async () => {
@@ -166,6 +177,7 @@ describe('GET /auth/web-session (T430)', () => {
     expect((await withTicket('a'.repeat(64))).status).toBe(401);
     const limited = await withTicket('a'.repeat(64));
     expect(limited.status).toBe(429);
+    expect(limited.headers.get('cache-control')).toBe('no-store');
     expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
   });
 
@@ -173,6 +185,7 @@ describe('GET /auth/web-session (T430)', () => {
     const { withTicket } = setup({ brokenRedeem: true });
     const res = await withTicket('a'.repeat(64));
     expect(res.status).toBe(500);
+    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.getSetCookie()).toEqual([]);
   });
 
@@ -182,7 +195,7 @@ describe('GET /auth/web-session (T430)', () => {
     expect((await withTicket(ticket)).status).toBe(200);
     expect((await withTicket(ticket)).status).toBe(401);
     expect(logged.some((line) => line.includes('auth_web_session_created'))).toBe(true);
-    expect(logged.some((line) => line.includes(ticket))).toBe(false);
+    expect(logged.some((line) => line.includes(ticket.slice(0, 16)) || line.includes(ticket.slice(-16)))).toBe(false);
   });
 
   it('CORS 사전 요청은 표 헤더를 허용하지 않는다', async () => {
