@@ -100,7 +100,7 @@ native/
 
 - **Android의 `addJavascriptInterface`는 쓰지 않는다.** [모든 프레임에 노출되고](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) 출처를 가리지 않는다.
 - **`addWebMessageListener`가 없는 옛 WebView(82 미만)에서는 웹을 열지 않고** WebView를 업데이트하라는 네이티브 화면을 보인다. 브리지 없이 열면 웹 세션이 끝났을 때 WebView에 비밀번호를 넣게 된다.
-- **웹의 자리.** 두 플랫폼의 차이는 `app/native-bridge.ts`가 감춘다. 열린 시트의 목록은 `shared/back-stack.ts`, 둘의 연결은 `router.tsx`가 맡는다.
+- **웹의 자리.** 두 플랫폼의 차이는 `app/native-bridge/`가 감춘다. 열린 시트의 목록은 `shared/back-stack.ts`, 둘의 연결은 `router.tsx`가 맡는다.
 
 ### 계약을 세 언어에서 맞추기
 

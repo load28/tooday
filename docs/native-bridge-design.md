@@ -17,6 +17,7 @@
 ```
 웹  features ──▶ shared/native-features   화면이 쓰는 인터페이스(공유, 진동, 알림)
                       ▲ router.tsx가 구현을 넣는다
+    app/native-bridge/connection          initialize 한 번, 앱 · 브라우저 · 알 수 없음
     app/native-bridge/protocol            요청과 답 맞추기, 시간 제한, 검증
     app/native-bridge/transport           iOS · Android · 없음(브라우저)
 ══════════════════════ 문자열(JSON) ══════════════════════
@@ -30,6 +31,15 @@
 - **브라우저에서는 전송 계층이 "없음"이다.** 모든 기능이 없는 것으로 보이고 화면은 웹의 동작을 쓴다. 브라우저용 코드를 따로 두지 않는다.
 - **앱 안인지는 전송 계층이 있는지와 `initialize`의 답 하나로 안다.** 서버는 모른다. 판단은 브라우저에서만 하고, 서버는 `/login`으로 보내는 판단을 하지 않는다(T292).
 - **앱의 Handler는 서로 모른다.** 기능을 더할 때는 Handler 하나와 계약 하나만 는다.
+
+웹의 파일(T423). `shared/native-features`는 아직 없다.
+
+| 파일 | 맡는 것 |
+| --- | --- |
+| `apps/web/src/app/native-bridge/transport.ts` | `detectNativeTransport(window)`. iOS는 `webkit.messageHandlers.tooday.postMessage`로 보내고 window의 `tooday:native` 이벤트(`detail`이 문자열)로 받는다. Android는 `window.tooday`의 `postMessage`로 보내고 그 객체의 `message` 이벤트(`data`가 문자열)로 받는다. 둘 다 있으면 iOS다. 있기만 보지 않고 함수인지 본다. `id="tooday"` 요소도 window의 속성이 되기 때문이다 |
+| `apps/web/src/app/native-bridge/protocol.ts` | `createNativeBridge(transport)`의 `call`과 `notify`. id는 UUID다. 답은 봉투와 메서드의 `result` 스키마로 거르고, 맞지 않으면 `NativeProtocolError`, `error` 답은 `NativeCallError(code)`, 시간이 지나면 `NativeTimeoutError`다. 모르는 id와 JSON이 아닌 글은 버린다 |
+| `apps/web/src/app/native-bridge/connection.ts` | `startNativeConnection(transport)`. 전송 계층이 없으면 보내지 않고 `browser`다. 있으면 `initialize`를 한 번 보내고, 맞는 답이면 `app`(아는 능력만 남긴다), 프로토콜이 다르거나 오류나 시간 초과면 `unknown`이다 |
+| `apps/web/src/router.tsx` | `getRouter()`가 브라우저에서만 연결을 시작해 `RouterAppContext.nativeConnection`으로 넘긴다. 서버에서는 `browser`다. 아직 기다리는 곳은 없다 |
 
 ## 2. 프로토콜
 

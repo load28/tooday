@@ -2,6 +2,7 @@ import { inspect } from 'node:util';
 import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { importOrReload } from '@/app/import-or-reload';
+import { IOS_NATIVE_EVENT } from '@/app/native-bridge/transport';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -18,6 +19,29 @@ it('서버가 넘긴 상태가 스키마에 맞지 않으면 값 없이 칸과 �
 
   expect(error).toHaveProperty('message', expect.stringMatching(/^hydration 스키마에 맞지 않습니다: auth: /));
   expect(inspect(error, { depth: null, showHidden: true })).not.toContain('mark-');
+});
+
+it('서버에서는 window를 건드리지 않고 연결을 browser로 둔다 (T423)', async () => {
+  expect(typeof window).toBe('undefined');
+
+  await expect(getRouter().options.context.nativeConnection).resolves.toEqual({ kind: 'browser' });
+});
+
+it('브라우저에서는 라우터를 만들 때 바로 initialize를 보내고, 답을 연결로 넘긴다 (T423)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+
+  const { nativeConnection } = getRouter().options.context;
+
+  expect(postMessage).toHaveBeenCalledOnce();
+  const { id } = JSON.parse(postMessage.mock.calls[0]?.[0] ?? '');
+  const result = { protocol: 1, capabilities: ['session.renew'] };
+  host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+  await expect(nativeConnection).resolves.toMatchObject({ kind: 'app', capabilities: new Set(['session.renew']) });
 });
 
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {
