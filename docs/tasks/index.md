@@ -423,3 +423,4 @@
 | T400 | [Redis로 받은 동기화 소식의 종류를 빠뜨리면 컴파일이 실패한다](T400-handle-every-sync-message-kind.md) | 중간 | ✅ 완료 |
 | T401 | [연결이 어떻게 끝나도 SSE 자리가 돌아온다](T401-seats-always-return.md) | 높음 | ✅ 완료 |
 | T402 | [웹 테스트의 첫 날짜 형식을 테스트 앞에서 만든다](T402-warm-date-format-before-tests.md) | 높음 | ✅ 완료 |
+| T404 | [밖에서 API 주소를 불러 BFF에 닿지 않으면 메일로 알린다](T404-outside-api-health-check.md) | 높음 | ✅ 완료 |

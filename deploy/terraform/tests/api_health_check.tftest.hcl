@@ -69,7 +69,7 @@ run "outside_check_reaches_the_operators" {
       request_interval  = 30
       failure_threshold = 3
       regions           = toset(["ap-northeast-1", "ap-southeast-1", "us-west-2"])
-      tags              = { Name = "tooday-production-api" }
+      tags              = tomap({ Name = "tooday-production-api" })
     }
     error_message = "점검이 https://<api_host>/health의 {\"status\":\"ok\"}를 세 리전에서 30초마다 보지 않는다."
   }
@@ -111,7 +111,7 @@ run "outside_check_reaches_the_operators" {
       alarm_name          = "tooday-production-api-unreachable"
       namespace           = "AWS/Route53"
       metric_name         = "HealthCheckStatus"
-      dimensions          = { HealthCheckId = "abcdef01-2345-6789-abcd-ef0123456789" }
+      dimensions          = tomap({ HealthCheckId = "abcdef01-2345-6789-abcd-ef0123456789" })
       statistic           = "Minimum"
       period              = 60
       evaluation_periods  = 3
@@ -164,22 +164,22 @@ run "outside_check_reaches_the_operators" {
       }) :
       name => toset([for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))])
       } == {
-      "first@example.com"  = toset([])
-      "second@example.com" = toset([])
-      health_check         = toset([])
-      topic                = toset([])
-      topic_policy         = toset([])
-      alarm                = toset([])
+      "first@example.com"  = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      "second@example.com" = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
+      health_check = toset([
+        "arn", "failure_threshold", "fqdn", "id", "port", "regions", "request_interval", "resource_path", "search_string", "tags", "type",
+      ])
+      topic = toset([
+        "arn", "beginning_archive_time", "fifo_throughput_scope", "id", "maximum_message_size", "name", "name_prefix", "owner",
+        "policy", "region", "signature_version", "tracing_config",
+      ])
+      topic_policy = toset(["arn", "id", "owner", "policy", "region"])
+      alarm = toset([
+        "alarm_actions", "alarm_description", "alarm_name", "arn", "comparison_operator", "dimensions", "evaluate_low_sample_count_percentiles",
+        "evaluation_periods", "id", "metric_name", "namespace", "ok_actions", "period", "region", "statistic", "threshold", "treat_missing_data",
+      ])
     }
-    error_message = "점검과 알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 점검이나 알림이 막히지 않는 속성이면 이 목록에 적는다: ${jsonencode({
-      for name, resource in merge(aws_sns_topic_subscription.api_health_alerts_email, {
-        health_check = aws_route53_health_check.api
-        topic        = aws_sns_topic.api_health_alerts
-        topic_policy = aws_sns_topic_policy.api_health_alerts
-        alarm        = aws_cloudwatch_metric_alarm.api_unreachable
-      }) :
-      name => [for attribute, value in resource : attribute if !contains(["null", "false", "\"\"", "[]", "{}"], jsonencode(value))]
-    })}"
+    error_message = "점검과 알림이 가는 길의 자원에 값이 있는 속성이 정해 둔 것과 다르다. 점검이나 알림이 막히지 않는 속성이면 이 목록에 적는다."
   }
 }
 
