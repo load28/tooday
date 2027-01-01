@@ -28,8 +28,8 @@ export function describeWebTicketContract({ makeStore }: WebTicketContractOption
       expect(await store.redeem(ticket)).toBe(parentSessionId);
     });
 
-    it('표는 낸 때부터 60초 직전까지 쓰이고, 60초에는 쓰이지 않는다', async () => {
-      const { store } = await makeStore();
+    it('표는 낸 때부터 60초 직전까지 쓰이고, 60초에는 쓰이지 않으며 지워진다', async () => {
+      const { store, storedText } = await makeStore();
       const parentSessionId = parent();
       const issuedAt = Date.now();
       try {
@@ -39,6 +39,7 @@ export function describeWebTicketContract({ makeStore }: WebTicketContractOption
         expect(await store.redeem(early)).toBe(parentSessionId);
         setSystemTime(new Date(issuedAt + 60_000));
         expect(await store.redeem(late)).toBeNull();
+        expect(await storedText()).not.toContain(hashWebTicket(late));
       } finally {
         setSystemTime();
       }
