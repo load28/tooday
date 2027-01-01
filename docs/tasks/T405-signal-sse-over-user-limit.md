@@ -49,7 +49,7 @@ SSE 자리를 얻지 못하는 길은 둘이고(`apps/bff/src/sync-events.ts`의
 **테스트.** 사용자 상한(인스턴스)의 연결을 20번 열어 모두 `event: change\ndata: \nretry: N\n\n`이고 N이 30,000 이상 55,000 미만이며 한 값으로 고정되지 않는지 본다.
 전역 상한은 늘 거절하는 슬롯 저장소(`auth-abuse.test.ts`)와 Redis 두 인스턴스(`multi-instance.test.ts`)에서 같은 꼴을 본다.
 
-**변이.** 로컬에서 PostgreSQL 16과 Redis를 띄우고 `auth-abuse`, `session-store-outage`, `multi-instance`, `task-sync`, `sse-shutdown` 테스트(140개)를 돌렸다.
+**변이.** 변이는 로컬에서만 돌렸다. PostgreSQL 16과 Redis를 띄우고 `auth-abuse`, `session-store-outage`, `multi-instance`, `task-sync`, `sse-shutdown` 테스트(140개)를 돌렸다.
 
 | 변이 | 실패한 테스트 |
 | --- | --- |
@@ -61,7 +61,7 @@ SSE 자리를 얻지 못하는 길은 둘이고(`apps/bff/src/sync-events.ts`의
 | 5. `rate_limited` 로그를 빠뜨림 | 3 |
 | 6. 세션 저장소 장애도 신호를 줌(바꾸지 않을 쪽) | 3 |
 
-BFF 테스트 2,054개, typecheck, biome가 로컬에서 통과했다.
+BFF 테스트 2,054개, typecheck, biome가 로컬에서 통과했다. PR CI의 "Tests (PostgreSQL·Redis, bff skip 0)"에서도 BFF 테스트 2,054개가 통과했다([실행 53075166569](https://github.com/load28/tooday/actions/runs/53075166569), 커밋 0d6a8fc).
 
 ## 대가와 한계
 
@@ -85,3 +85,4 @@ BFF 테스트 2,054개, typecheck, biome가 로컬에서 통과했다.
 ## 작업 로그
 
 - 2027-01-01: 구현. 설계의 파일 목록 밖에서 `multi-instance.test.ts`의 T382 테스트도 고쳤다. 전역 상한에 걸린 연결의 첫 이벤트가 없다고 보던 단언이라, 신호 한 번 뒤 닫히는지로 바꿨다. 변이 여섯과 테스트는 위 "확인한 것".
+- 2027-01-01: 아키텍처 대조 반영. 로컬 값과 CI 값을 나눠 적고 CI 실행 번호를 더했다.
