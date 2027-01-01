@@ -35,8 +35,9 @@ T432가 라우터 문맥에 `reconnectSession`을 넣었지만 부르는 곳이 
 - [x] `-signed-in-user.test.ts` 6개: 사용자 있음, 앱 밖, 이음, 이었는데 없음, 로그아웃, 모름
 - [x] `server-cache.test.ts`: `reloadUser`가 캐시한 없음을 건너뛴다
 - [x] `-session-unavailable.test.tsx` 2개: 다시 시도가 문서를 다시 읽는다, 로그아웃이면 버튼이 없다
-- [x] 변이 둘(캐시 건너뛰기, 로그아웃 분기)이 각각 잡힌다
-- [x] `bun run typecheck`, biome, lint:deps, 웹 시험 전체(86파일 1207개)
+- [x] `app/route-reconnect.test.tsx` 10개: 실제 라우트 트리로 `/`와 `/today`에서 앱 밖, 이음, 로그아웃, 모름, 세션과 무관한 오류
+- [x] 변이가 각각 잡힌다: 캐시 건너뛰기, 로그아웃 분기, 두 라우트의 사용자 확인 되돌리기, 두 라우트의 `errorComponent` 빼기, 세션과 무관한 오류에 다시 시도 화면 보이기
+- [x] `bun run typecheck`, biome, lint:deps, 웹 시험 전체(87파일 1217개)
 
 ## 대화 기록
 
@@ -47,3 +48,4 @@ T432가 라우터 문맥에 `reconnectSession`을 넣었지만 부르는 곳이 
 ## 작업 로그
 
 - 2027-01-02: 두 라우트의 `beforeLoad`를 잇고 다시 시도 화면을 더했다. 웹 시험 1207개 통과, 변이 둘이 각각 1개 실패로 잡혔다.
+- 2027-01-02: 리뷰 반영. 실제 라우트 트리로 두 라우트의 연결과 오류 화면을 고정하는 시험을 더했다(R1, S1). 웹 시험 1217개 통과.
