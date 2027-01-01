@@ -71,32 +71,20 @@ const lookups: { [K in QueriedKind]: { lookup: Lookup<Scopes[K]> } } = TASK_SCOP
 
 export type NarrowedScope<K extends Kind> = Scopes[K] & { kind: K };
 
-function keyOf<K extends Kind>(scope: NarrowedScope<K>): string {
+export function scopeKey<K extends Kind>(scope: NarrowedScope<K>): string {
   return rules[scope.kind].key(scope);
 }
 
-function matchesOf<K extends Kind>(task: Task, scope: NarrowedScope<K>): boolean {
+export function matchesScope<K extends Kind>(task: Task, scope: NarrowedScope<K>): boolean {
   return rules[scope.kind].matches(task, scope);
-}
-
-function whereOf<K extends QueriedKind>(task: Ref<Task>, scope: NarrowedScope<K>): IR.BasicExpression<boolean> {
-  return lookups[scope.kind].lookup.where(task, scope);
-}
-
-export function scopeKey(scope: TaskScope): string {
-  return keyOf(scope);
-}
-
-export function matchesScope(task: Task, scope: TaskScope): boolean {
-  return matchesOf(task, scope);
 }
 
 export function matchesAny(task: Task, scopes: readonly TaskScope[]): boolean {
   return scopes.some((scope) => matchesScope(task, scope));
 }
 
-export function scopeWhere(task: Ref<Task>, scope: QueriedScope): IR.BasicExpression<boolean> {
-  return whereOf(task, scope);
+export function scopeWhere<K extends QueriedKind>(task: Ref<Task>, scope: NarrowedScope<K>): IR.BasicExpression<boolean> {
+  return lookups[scope.kind].lookup.where(task, scope);
 }
 
 /** 허용한 조회 계약만 번역한다. 지원하지 않는 식을 전체 다운로드로 조용히 바꾸지 않는다. */

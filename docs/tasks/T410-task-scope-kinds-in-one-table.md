@@ -30,13 +30,14 @@ main(b7fba93)에서는 두 파일의 네 함수에 흩어져 있었다.
 - `taskQuery`가 받는 범위 타입(`QueriedScope`)은 표에서 `lookup`이 `null`이 아닌 종류로 뽑는다. main의 `Exclude<TaskScope, { kind: 'projects' }>`와
   같은 꼴이다. `taskQuery`는 정렬만 두고 조건은 `scopeWhere`로 표에서 가져온다. 정렬과 `where`를 부르는 차례는 그대로다.
 - `scopeFromSubset`은 표를 차례로 돌며 `read`가 범위를 돌려주는 첫 종류를 쓴다. 표의 차례(task, project, range)가 main의 `if` 차례와 같다.
-- `scopeKey`, `matchesScope`, `matchesAny`, `scopeFromSubset`, `taskQuery`의 이름과 인자는 그대로라 부르는 곳은 고치지 않았다.
-- `as` 단언 없이 표를 읽는다. 표를 읽는 안쪽 함수(`keyOf`, `matchesOf`, `whereOf`)는 범위 하나를 `NarrowedScope<K>`(`Scopes[K] & { kind: K }`)로
+- `scopeKey`, `matchesScope`, `matchesAny`, `scopeFromSubset`, `taskQuery`의 이름은 그대로다. `scopeKey`와 `matchesScope`는 제네릭이 됐지만
+  `TaskScope`를 넘기는 지금 호출부가 그대로 컴파일돼 부르는 곳은 고치지 않았다.
+- `as` 단언 없이 표를 읽는다. 표를 읽는 함수(`scopeKey`, `matchesScope`, `scopeWhere`)가 곧바로 범위 하나를 `NarrowedScope<K>`(`Scopes[K] & { kind: K }`)로
   받고 종류를 그 값에서 꺼낸다. 그래서 `rules[scope.kind]`의 규칙과 넘기는 범위가 같은 `K`로 짝지어지고, 다른 범위를 넘기면 TS2345다
   ([TypeScript 4.6 Indexed Access Inference Improvements](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html)).
-  처음에는 종류와 범위를 따로 받았는데(`keyOf(kind, scope)`), 그 꼴은 두 인자가 다른 값이어도 컴파일돼 리뷰에서 바꿨다.
-  테스트는 내보낸 표와 `NarrowedScope`로 섞어 넘기는 경우를 `@ts-expect-error`로 고정한다. 안쪽 함수는 파일 밖에 내보내지 않아, 그 함수를 다시
-  두 인자 꼴로 되돌리는 변경은 테스트가 잡지 못한다(아래 변이 표).
+  처음에는 안쪽 함수가 종류와 범위를 따로 받았는데(`keyOf(kind, scope)`), 그 꼴은 두 인자가 다른 값이어도 컴파일돼 리뷰에서 범위 하나만 받게 바꿨고,
+  아키텍처 재대조에서 안쪽 함수를 없앴다. 이제 범위를 `TaskScope`로 받는 꼴로 되돌리면 그 줄이 TS2345, 종류를 따로 받게 하면 부르는 곳이 TS2554다(아래 변이 표).
+  테스트는 내보낸 표와 `NarrowedScope`로 섞어 넘기는 경우를 `@ts-expect-error`로 고정한다.
 
 ### 기각한 대안
 
@@ -72,7 +73,9 @@ projects 판정, 조건 없는 subset의 오류 문구를 고정한다. 조건�
 | projects 판정을 `true` | 통과 | projects 판정 실패 |
 | 표의 차례를 range 먼저 | 통과 | 되읽기 차례 2개 실패(id와 날짜, 프로젝트와 날짜) |
 | 표의 차례를 project 먼저 | 통과 | 되읽기 차례 1개 실패(id와 프로젝트) |
-| 안쪽 `keyOf`를 종류와 범위를 따로 받는 꼴로 되돌림 | 통과 | 통과 — 내보내지 않은 함수라 잡지 못한다 |
+| `scopeKey`가 범위를 `TaskScope`로 받게 되돌림 | TS2345 | 돌리지 않음 |
+| `scopeKey`가 종류와 범위를 따로 받게 바꿈 | TS2554(부르는 곳 7줄) | 돌리지 않음 |
+| `scopeWhere`가 범위를 `QueriedScope`로 받게 되돌림 | TS2345 | 돌리지 않음 |
 | 표에서 task 종류를 뺌 | TS2561 | 실패 |
 | range의 `lookup`을 `null` | TS2322(range로 `taskQuery`를 부르는 곳) | 실패 |
 | `taskScopeSchema`에 종류를 더하고 표는 그대로 | TS1360(`satisfies`) | 통과 — 타입 검사만 막는다 |
@@ -99,3 +102,4 @@ main에서도 실패했는데 CI에서는 통과해 로컬 환경 탓이다.
 
 - 2027-01-01: 안전망 테스트를 바꾸기 전 코드에서 먼저 통과시킨 뒤 표로 옮겼다. 옛 코드와의 비교와 변이는 로컬에서 재고, 그 파일은 올리지 않았다.
 - 2027-01-01: 리뷰(R1·S1)와 아키텍처 대조(S1·S2)를 반영했다. 안쪽 함수가 범위 하나만 받게 바꾸고, 되읽기 차례를 동작 테스트로, 섞어 넘기는 경우를 `@ts-expect-error`로 고정했다.
+- 2027-01-01: 아키텍처 재대조(S1)를 반영해 안쪽 함수를 없애고 `scopeKey`, `matchesScope`, `scopeWhere`가 곧바로 `NarrowedScope<K>`를 받게 했다.
