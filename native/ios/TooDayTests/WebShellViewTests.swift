@@ -4,50 +4,65 @@ import WebKit
 
 @testable import TooDay
 
-@MainActor
-struct WebShellViewTests {
-  private static let page = "https://localhost:59999/"
+extension WebKitTests {
+  @MainActor
+  struct WebShellViewTests {
+    private static let page = "https://localhost:59999/"
 
-  @Test
-  func opensAnotherOriginOutside() async throws {
-    let shell = try await Shell(page: Self.page)
-    try await shell.run("location.href = 'https://other.example/path?a=1'")
-    try await shell.waitForDecision()
+    @Test
+    func startsOnTheWebOrigin() throws {
+      let origin = try #require(WebOrigin(configuration: "https://localhost:59999"))
+      let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+      let window = UIWindow(windowScene: scene)
+      window.rootViewController = UIHostingController(rootView: WebShellView(webOrigin: origin) { _ in })
+      window.isHidden = false
+      window.layoutIfNeeded()
 
-    #expect(shell.decisions == [Decision(url: "https://other.example/path?a=1", policy: .cancel)])
-    #expect(shell.openedOutside == ["https://other.example/path?a=1"])
-    #expect(shell.url == Self.page)
-  }
+      let webView = try #require(window.firstDescendant(of: WKWebView.self))
+      #expect(webView.url?.absoluteString == Self.page)
+    }
 
-  @Test
-  func opensAnotherOriginOutsideFromANewWindow() async throws {
-    let shell = try await Shell(page: Self.page)
-    try await shell.clickNewWindowLink(to: "https://other.example/")
-    try await shell.waitForDecision()
+    @Test
+    func opensAnotherOriginOutside() async throws {
+      let shell = try await Shell(page: Self.page)
+      try await shell.run("location.href = 'https://other.example/path?a=1'")
+      try await shell.waitForDecision()
 
-    #expect(shell.decisions == [Decision(url: "https://other.example/", policy: .cancel)])
-    #expect(shell.openedOutside == ["https://other.example/"])
-    #expect(shell.url == Self.page)
-  }
+      #expect(shell.decisions == [Decision(url: "https://other.example/path?a=1", policy: .cancel)])
+      #expect(shell.openedOutside == ["https://other.example/path?a=1"])
+      #expect(shell.url == Self.page)
+    }
 
-  @Test
-  func opensTheWebOriginFromANewWindowInTheSameWebView() async throws {
-    let shell = try await Shell(page: Self.page)
-    try await shell.clickNewWindowLink(to: "/#new")
-    try await shell.waitForURL(Self.page + "#new")
+    @Test
+    func opensAnotherOriginOutsideFromANewWindow() async throws {
+      let shell = try await Shell(page: Self.page)
+      try await shell.clickNewWindowLink(to: "https://other.example/")
+      try await shell.waitForDecision()
 
-    #expect(shell.decisions.first == Decision(url: Self.page + "#new", policy: .cancel))
-    #expect(shell.openedOutside.isEmpty)
-  }
+      #expect(shell.decisions == [Decision(url: "https://other.example/", policy: .cancel)])
+      #expect(shell.openedOutside == ["https://other.example/"])
+      #expect(shell.url == Self.page)
+    }
 
-  @Test
-  func blocksAnotherOriginInASubframe() async throws {
-    let shell = try await Shell(page: Self.page)
-    try await shell.run("document.body.innerHTML = '<iframe src=\"https://other.example/\"></iframe>'")
-    try await shell.waitForDecision()
+    @Test
+    func opensTheWebOriginFromANewWindowInTheSameWebView() async throws {
+      let shell = try await Shell(page: Self.page)
+      try await shell.clickNewWindowLink(to: "/#new")
+      try await shell.waitForURL(Self.page + "#new")
 
-    #expect(shell.decisions == [Decision(url: "https://other.example/", policy: .cancel)])
-    #expect(shell.openedOutside.isEmpty)
+      #expect(shell.decisions.first == Decision(url: Self.page + "#new", policy: .cancel))
+      #expect(shell.openedOutside.isEmpty)
+    }
+
+    @Test
+    func blocksAnotherOriginInASubframe() async throws {
+      let shell = try await Shell(page: Self.page)
+      try await shell.run("document.body.innerHTML = '<iframe src=\"https://other.example/\"></iframe>'")
+      try await shell.waitForDecision()
+
+      #expect(shell.decisions == [Decision(url: "https://other.example/", policy: .cancel)])
+      #expect(shell.openedOutside.isEmpty)
+    }
   }
 }
 

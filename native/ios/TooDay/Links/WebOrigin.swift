@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 struct WebOrigin: Equatable, Sendable {
   let scheme: String
@@ -19,6 +20,15 @@ struct WebOrigin: Equatable, Sendable {
 
   init?(of url: URL) {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+    self.init(components)
+  }
+
+  @MainActor
+  init?(_ securityOrigin: WKSecurityOrigin) {
+    var components = URLComponents()
+    components.scheme = securityOrigin.protocol
+    components.host = securityOrigin.host
+    components.port = securityOrigin.port == 0 ? nil : securityOrigin.port
     self.init(components)
   }
 
