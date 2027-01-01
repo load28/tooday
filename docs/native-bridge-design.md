@@ -257,7 +257,7 @@ BFF ──▶ 웹의 업무 캐시 ──(필요한 필드만)──▶ 앱의 �
 - **남의 사이트는 이 요청을 흉내 낼 수 없다.** 링크와 폼에는 헤더를 붙일 수 없고, 스크립트는 CORS 사전 요청에서 막힌다. `X-Web-Ticket`은 `allowHeaders`에 넣지 않는다. 그래서 공격자의 계정으로 로그인시키는 로그인 CSRF도 막힌다.
 - **IP에 묶지 않는다.** Auth0는 고를 수 있게 하지만, 휴대전화는 Wi-Fi와 이동통신을 오가며 IP가 바뀐다. 이것은 판단이다.
 - 답은 빈 200과 `Cache-Control: no-store`다. 표가 없거나 틀리면 401이고 쿠키를 건드리지 않는다.
-- **Android의 `onPageFinished`는 성공을 뜻하지 않는다.** 빈 401과 막은 리다이렉트에도 불린다. 그 앞에 `shouldOverrideUrlLoading`, `onReceivedHttpError`, `onReceivedError`가 한 번도 불리지 않았을 때만 성공으로 본다.
+- **Android의 `onPageFinished`는 성공을 뜻하지 않는다.** 빈 401과 막은 리다이렉트에도 불린다. 그 앞에 `shouldOverrideUrlLoading`과 주 프레임(`isForMainFrame`)의 `onReceivedHttpError`, `onReceivedError`가 한 번도 불리지 않았을 때만 성공으로 본다. 오류 콜백은 `/favicon.ico` 같은 하위 요청에도 불린다.
   리다이렉트는 오류 콜백으로 오지 않고, 막아도 끝난 주소가 목적지로 나와 주소로는 가릴 수 없다([T420](tasks/T420-android-stage-zero-measurements.md)).
 
 **저장소 규칙의 예외가 하나 필요하다.** [CLAUDE.md](../CLAUDE.md)는 부작용을 tRPC mutation으로만 두게 한다. 이 주소는 GET인데 세션을 만든다.

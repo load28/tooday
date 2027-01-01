@@ -43,7 +43,7 @@ C의 리다이렉트:
 
 - 빈 401도 `onPageFinished`로 끝난다. 상태 코드는 그 앞에 온 `onReceivedHttpError`에 있다. 401 뒤에 앞 쿠키는 그대로였다.
 - 막은 리다이렉트도 `onPageFinished`로 끝나고 오류 콜백이 없다. 이때 주소는 가지 않은 목적지다.
-- 302가 `api.`의 `/auth/web-session`을 가리키고 앱이 막으면 콜백은 `shouldOverrideUrlLoading`과 `onPageFinished(/auth/web-session)`뿐이다. 서버에는 앞의 요청만 왔다(#436의 리뷰가 2회 쟀다). 그래서 성공은 `shouldOverrideUrlLoading`과 두 오류 콜백이 한 번도 불리지 않은 `onPageFinished`다.
+- 302가 `api.`의 `/auth/web-session`을 가리키고 앱이 막으면 콜백은 `shouldOverrideUrlLoading`과 `onPageFinished(/auth/web-session)`뿐이다. 서버에는 앞의 요청만 왔다(#436의 리뷰가 2회 쟀다). 그래서 성공은 `shouldOverrideUrlLoading`과 주 프레임의 두 오류 콜백이 한 번도 불리지 않은 `onPageFinished`다.
 - 표 교환이 성공한 뒤 숨은 WebView가 `api.`에 `/favicon.ico`를 한 번 요청한다(리뷰가 쟀다). 서버 로그에서 이 요청에는 쿠키가 실렸고 표 헤더는 없었다.
 
 ### 쿠키가 디스크에 남는가
