@@ -1,9 +1,10 @@
-import type { pubRouter } from '#bff/modules/pub/router';
+import type { createPubRouter } from '#bff/modules/pub/router';
 
 const CACHEABLE_PATH_PREFIX = 'pub.';
 
 /** 캐시 가능한 경로 = pub 라우터에 실제 존재하는 프로시저. 라우터가 바뀌면 타입도 따라간다 */
-export type CacheablePath = `${typeof CACHEABLE_PATH_PREFIX}${Extract<keyof (typeof pubRouter)['_def']['procedures'], string>}`;
+export type CacheablePath =
+  `${typeof CACHEABLE_PATH_PREFIX}${Extract<keyof ReturnType<typeof createPubRouter>['_def']['procedures'], string>}`;
 
 export const PRIVATE_CACHE_CONTROL = 'private, no-store';
 
