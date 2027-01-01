@@ -1,0 +1,2 @@
+INFOPLIST_FILE = Config/Debug.plist
+WEB_ORIGIN = http:/$()/localhost:3000

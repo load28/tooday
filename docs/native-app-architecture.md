@@ -1,6 +1,6 @@
 # 네이티브 앱(WebView) 아키텍처 설계
 
-> 상태: **설계 제안(미구현)**. Swift로 만든 iOS 앱과 Kotlin으로 만든 Android 앱이 `apps/web`을 WebView로 띄우는 구조와 그 근거를 남긴다.
+> 상태: **iOS 껍데기만 구현**([여는 법](#ios-앱-열기)). 나머지는 설계 제안이다. Swift로 만든 iOS 앱과 Kotlin으로 만든 Android 앱이 `apps/web`을 WebView로 띄우는 구조와 그 근거를 남긴다.
 > 실기기에서 재지 않은 것은 [먼저 잴 것](#먼저-잴-것--0단계)에 모았다.
 
 ## 한눈에
@@ -241,6 +241,24 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | `.github/dependabot.yml` | Gradle 의존성 |
 
 `apps/*` 밖이라 Dockerfile, 워크스페이스, 이미지 빌드(`images.yml`)는 바꾸지 않는다.
+
+## iOS 앱 열기
+
+`native/ios`에는 웹을 띄우는 WebView 하나와 [여는 주소](#여는-주소)의 규칙만 있다. 로그인, 브리지, 오류 화면, 뒤로 가기는 아직 없다.
+
+1. `bun run dev`로 웹과 BFF를 띄운다.
+2. Xcode로 `native/ios/TooDay.xcodeproj`를 열고 시뮬레이터에서 실행한다.
+
+| 빌드 | 설정 파일 | `WEB_ORIGIN` |
+| --- | --- | --- |
+| Debug | `Config/Debug.xcconfig` | `http://localhost:3000` |
+| Release | `Config/Release.xcconfig` | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 |
+
+- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고 `http`는 `localhost`만 된다. 틀리면 앱이 시작할 때 멈춘다.
+- xcconfig는 `//`를 주석으로 읽으므로 `https:/$()/app.example.com`처럼 적는다.
+- Swift 파일은 `TooDay/`나 `TooDayTests/`에 넣으면 프로젝트에 들어간다. `project.pbxproj`는 고치지 않는다.
+- 새 창은 `target="_blank"` 링크만 다룬다. `window.open`은 `WKUIDelegate`가 없어 아무 일도 하지 않는다. 지금 웹에는 둘 다 없다.
+- 테스트는 `.github/workflows/native.yml`의 `xcodebuild test`로 돌린다.
 
 ## 스토어 심사
 
