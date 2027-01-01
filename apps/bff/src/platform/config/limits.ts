@@ -16,6 +16,7 @@ export const RATE_LIMIT_RULE_NAMES = [
   'refreshIp',
   'reauthUser',
   'webTicketUser',
+  'webSessionIp',
   'trpcUser',
   'trpcAnon',
 ] as const;
@@ -62,6 +63,8 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
   reauthUser: { limit: 5, windowMs: 15 * 60 * 1000 },
   /** 앱 세션의 WebView 표 발급 — 사용자당 10회/10분 (T429). 표는 처음 로그인과 session.renew 때만 받는다 */
   webTicketUser: { limit: 10, windowMs: 10 * 60 * 1000 },
+  /** 표로 웹 세션을 만드는 주소 — IP당 30회/1분 (T430). 표를 맞히는 것이 아니라 저장소에 묻는 양을 막는다 */
+  webSessionIp: { limit: 30, windowMs: 60 * 1000 },
   trpcUser: { limit: 600, windowMs: 60 * 1000 },
   trpcAnon: { limit: 300, windowMs: 60 * 1000 },
 };

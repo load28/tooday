@@ -12,8 +12,8 @@ import type { RateLimitRuleName } from '#bff/platform/config/limits';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
 import { DOMAIN_ERROR_CODES, DomainError } from '#bff/platform/errors';
 import type { Logger } from '#bff/platform/logging';
+import { consumeRateLimit } from '#bff/platform/rate-limit/consume';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
-import { RATE_LIMIT_FAILURE_MODES, rateLimitKey } from '#bff/platform/rate-limit/rules';
 import type { SecurityEventFields, SecurityEventName } from '#bff/platform/security-events';
 import { logSecurityEvent, requestIdOf } from '#bff/platform/security-events';
 import type { UserTurns } from '#bff/platform/user-turns';
@@ -133,11 +133,9 @@ export function createContextFactory({
       requestId: requestId ?? null,
       securityEvent,
       rateLimit: async (rule, subject, path, userId) => {
-        const { limit, windowMs } = config.rateLimits[rule];
-        const limiter = rateLimiters[RATE_LIMIT_FAILURE_MODES[rule]];
-        const result = await limiter.hit(rateLimitKey(rule, subject), limit, windowMs);
+        const result = await consumeRateLimit({ rateLimits: config.rateLimits, rateLimiters, rule, subject });
         if (result.allowed) return;
-        opts.resHeaders.set('retry-after', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
+        opts.resHeaders.set('retry-after', String(result.retryAfterSeconds));
         securityEvent('rate_limited', { rule, path, userId: userId ?? undefined });
         throw new DomainError(DOMAIN_ERROR_CODES.RATE_LIMITED);
       },

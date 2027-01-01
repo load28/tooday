@@ -16,6 +16,7 @@ export const RATE_LIMIT_FAILURE_MODES = {
   reauthUser: 'memory',
   // 표 발급은 세션을 새로 만드는 길이라 막힘이 보안이다
   webTicketUser: 'memory',
+  webSessionIp: 'memory',
   trpcUser: 'open',
   trpcAnon: 'open',
 } as const satisfies Record<RateLimitRuleName, RateLimitFailureMode>;

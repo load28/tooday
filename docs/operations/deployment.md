@@ -597,11 +597,12 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
   - BFF 앞에 공유 캐시를 두면 통틀어 최악은 약 70분이다(`s-maxage` 10분 + `stale-while-revalidate` 60분). 앱은 공유 캐시가 붙인 `Age`까지 나이로 세므로([RFC 9111 4.2.3](https://www.rfc-editor.org/rfc/rfc9111#section-4.2.3)) 여기에 5분을 더하지 않는다.
 - 앱은 글자가 아니라 자리마다 숫자로 견준다. `10.0.0`이 `9.0.0`보다 크다.
 
-### 앱의 WebView 표 (T429)
+### 앱의 WebView 표 (T429, T430)
 
 | 값 | 뜻 |
 | --- | --- |
-| `BFF_WEB_TICKETS_ENABLED` | `true`면 앱 세션이 `auth.issueWebTicket`으로 WebView용 표를 받는다. 기본 `false`(404) |
+| `BFF_WEB_TICKETS_ENABLED` | `true`면 앱 세션이 `auth.issueWebTicket`으로 WebView용 표를 받고, WebView가 `GET /auth/web-session`으로 그 표를 웹 세션으로 바꾼다(T430). 기본 `false`(둘 다 404) |
+| `BFF_RATE_LIMIT_WEB_SESSION_IP`, `…_WINDOW_MS` | `GET /auth/web-session`의 IP 한도. 기본 30회/60초. Redis 장애 때는 인스턴스 메모리로 센다 |
 
 - 켜기 전에 T416(앱 세션에 딸린 웹 세션, `f79db615`)을 담은 이미지가 모든 Pod에 나가 있어야 한다. 옛 Pod가 딸린 세션을 회전하면 관계를 지운다.
 - 켠 뒤에는 T416 이전 이미지로 되돌리지 않는다. 되돌려야 하면 먼저 끈다.

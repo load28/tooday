@@ -123,6 +123,7 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
       'REFRESH_IP',
       'REAUTH_USER',
       'WEB_TICKET_USER',
+      'WEB_SESSION_IP',
       'TRPC_USER',
       'TRPC_ANON',
     ].flatMap((rule) => [`BFF_RATE_LIMIT_${rule}`, `BFF_RATE_LIMIT_${rule}_WINDOW_MS`]),

@@ -172,6 +172,9 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 | 받는 자격 (T429) | `auth.issueWebTicket`. 앱(`X-Client: native`)이 `Authorization: Bearer`로 보낸 살아 있는 세션만 받는다. 쿠키로 온 세션은 403이다. 브라우저 세션도 저장소에서는 딸린 세션이 아니라 앱 세션과 구별되지 않으므로, 자격이 온 길로 가른다 |
 | 켜기 (T429) | `BFF_WEB_TICKETS_ENABLED`(기본 꺼짐). 꺼져 있으면 404다. T416(딸린 세션)이 모든 Pod에 배포된 뒤에 켠다 |
 | 한도 (T429) | 사용자당 10회/10분(`webTicketUser`). 표는 처음 로그인과 `session.renew` 때만 받는다 |
+| 쓰는 곳 (T430) | `GET /auth/web-session`. 표는 `X-Web-Ticket` 헤더로만 받고, 요청의 쿠키와 `Origin`은 보지 않는다. 같은 스위치로 켜고, 꺼져 있으면 404다 |
+| 쓰는 차례 (T430) | IP 한도(`webSessionIp`, 30회/1분) → 64자 hex가 아니면 저장소에 묻지 않고 401 → 표를 쓴다 → `issueChild` → 만든 **뒤에** `sessions_valid_after`를 보고 이르면 `revoke`(앱 세션째 끝난다) → 쿠키 둘과 빈 200 |
+| 답 (T430) | 모두 `Cache-Control: no-store`이고 본문이 없다. 실패는 401이고 쿠키를 건드리지 않는다. 리다이렉트하지 않는다. 저장소 예외는 5xx다 |
 
 - 백엔드는 세션 저장소와 같이 고른다(`createWebTicketStore`). Redis가 있으면 `web-ticket:<해시>`에 60초 TTL로, 없으면 `web_tickets` 표에 둔다. 테스트는 메모리 어댑터도 쓴다.
 - SQL은 주기 작업 없이 표를 낼 때 만료된 행을 100개까지 지운다. 청소는 넣기와 다른 짧은 트랜잭션에서 하고, advisory 잠금(`pg_try_advisory_xact_lock`, 주기 작업과 같은 네임스페이스의 `web-ticket-sweep`)을 얻은 쪽만 한다.
@@ -179,7 +182,8 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
   한 번에 하나만 돌므로, 동시에 낸 표들이 지우는 것은 합쳐 100개까지다. 청소 한 번은 10만 행에서 0.4ms였다. 청소 한 번이 넣는 한 번보다 많이 지우므로, 낼 때마다 잠금이 겹치지 않는 한 행은 끝없이 쌓이지 않는다.
 - 로그아웃(`revoke`), 사용자의 전체 폐기(`revokeAllForUser`), 모든 사용자 폐기(`revokeAll`)는 표를 지우지 않는다. 표를 쓸 때 `issueChild`가 앱 세션이 살아 있는지 보므로, 끝난 앱 세션의 표로는 웹 세션을 만들 수 없다.
 - Redis(ElastiCache)의 복제는 비동기다. `GETDEL` 직후 장애 조치가 나면 지운 표가 남은 60초 안에 되살아나 한 번 더 쓰일 수 있다. 세션 저장소와 같은 성질이다. 앱 세션 하나에 웹 세션은 하나라, 두 번째로 만든 웹 세션은 앞의 것을 끝낸다.
-- 표를 내고 쓰는 주소(`auth.issueWebTicket`, `GET /auth/web-session`)는 다음 태스크(b2)가 만든다. T416을 포함한 이미지가 모든 Pod에 한 번 나간 뒤에 따로 배포하고, 그 뒤로는 T416 이전으로 되돌리지 않는다.
+- 표를 내고 쓰는 주소(`auth.issueWebTicket`, `GET /auth/web-session`)는 T429와 T430이 만들었다. T416을 포함한 이미지가 모든 Pod에 한 번 나간 뒤에 스위치를 켜고, 그 뒤로는 T416 이전으로 되돌리지 않는다.
+- 보안 이벤트는 `auth_web_session_created`(userId)와 `auth_web_session_rejected`(까닭: `format`, `ticket`, `parent`, `cutoff`)다. 표 값은 남기지 않는다.
 
 ### 즉시 무효화 — 세션 라이브니스 체크 (session liveness)
 
