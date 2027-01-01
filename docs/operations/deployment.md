@@ -102,14 +102,14 @@ scripts/local-cluster.sh down
 2. **인프라**: Terraform 1.14 이상(`versions.tf`의 `required_version`. CI는 1.14.9로 검사하고, 그 버전이 하한과 같은 줄인지도
    CI가 확인한다(T213))으로 `deploy/terraform`에서
    ```bash
-   cp terraform.tfvars.example terraform.tfvars   # web_origin, 경보를 받을 메일(operations_alert_emails) 등
+   cp terraform.tfvars.example terraform.tfvars   # web_origin, API 호스트(api_host), 경보를 받을 메일(operations_alert_emails) 등
    terraform init -backend-config=backend.hcl
    terraform plan -out tfplan && terraform apply tfplan
    aws eks update-kubeconfig --name "$(terraform output -raw cluster_name)" --region "$(terraform output -raw region)"
    ```
    비용이 드는 리소스: EKS 컨트롤 플레인, NAT 게이트웨이 3개, RDS(Multi-AZ), ElastiCache 2노드, 노드 그룹,
    CloudWatch Logs(컨테이너 로그를 모으고 보관하고 조회한 양). 로그가 NAT 게이트웨이를 지나는 양에도 비용이 붙는다.
-   apply가 끝나면 적은 주소마다 AWS가 확인 메일을 보낸다. 48시간 안에 링크를 누른다(아래 "운영 경보").
+   apply가 끝나면 적은 주소마다 AWS가 확인 메일을 두 통 보낸다(운영 리전의 토픽, us-east-1의 API 밖 점검 토픽). 둘 다 48시간 안에 링크를 누른다(아래 "운영 경보").
 3. **자리표시자**: `deploy/k8s/overlays/production`의 `<ACCOUNT_ID>`·`<REGION>`·`<WEB_HOST>`·`<API_HOST>`·
    `<VPC_CIDR>`·`<ACM_CERTIFICATE_ARN>`·`<ALB_ACCESS_LOG_BUCKET>`(= `terraform output alb_access_log_bucket`)을
    Terraform 출력과 도메인 값으로 바꿔 커밋한다. `<VPC_CIDR>`은 `kustomization.yaml`과 `data-store-egress.yaml` 두 파일에 있다.
@@ -949,10 +949,11 @@ External Secrets는 1시간마다 값을 다시 읽는다. 즉시 반영하려�
 
 ## 운영 경보 (T259)
 
-켜 둔 경보는 둘이다. 설정은 `deploy/terraform/alarms.tf`에 있고, 받으면 런북의 해당 절을 따른다.
+켜 둔 경보는 셋이다. 설정은 `deploy/terraform/alarms.tf`와 `deploy/terraform/api-health-check.tf`에 있고, 받으면 런북의 해당 절을 따른다.
 
 | 경보 | 울리는 때 | 런북 |
 | --- | --- | --- |
+| `tooday-<environment>-api-unreachable` (T404, us-east-1) | 3분 내내 Route 53 점검이 밖에서 부른 `https://<API_HOST>/health`를 건강하지 않다고 봤다 | [API 밖 점검 경보](../security/incident-response.md#api-밖-점검-경보-t404) |
 | `tooday-<environment>-bff-not-ready` (T397) | 5분 내내 BFF의 어느 Pod도 `/ready`에 200으로 답하지 않았다 | [BFF 준비 경보](../security/incident-response.md#bff-준비-경보-t397) |
 | `tooday-<environment>-audit-retention-overdue` (T259) | UTC 날짜로 사흘 내내 감사 기록 정리가 끝나지 않았다 | [감사 기록 정리 경보](../security/incident-response.md#감사-기록-정리-경보-t259) |
 
@@ -961,6 +962,10 @@ BFF 로그 audit_events_pruned ─────▶ 지표 AuditRetentionFinished 
 BFF 로그 request(/ready, 200) ───▶ 지표 BffReady ─────────────── 5분 내내 없음 ───┤
                                                                                  ▼
                          메일 ◀─ SNS 토픽 tooday-<environment>-operations-alerts ◀─ 경보
+
+Route 53 점검(세 리전) ─ https://<API_HOST>/health ─▶ 지표 AWS/Route53 HealthCheckStatus(us-east-1) ─ 3분 내내 0 ─┐
+                                                                                                              ▼
+                      메일 ◀─ SNS 토픽 tooday-<environment>-api-health-alerts(us-east-1) ◀─ 경보(us-east-1)
 ```
 
 - **됐다는 줄이 없는 것을 본다.** 실패한 것, 돌지 않은 것, 로그가 모이지 않는 것이 모두 같은 경보로 온다. 로그가 모든 노드에서 끊기면 BFF 준비 경보가 먼저 울린다.
@@ -968,36 +973,45 @@ BFF 로그 request(/ready, 200) ───▶ 지표 BffReady ──────�
   5xx 수는 요청이 올 때만 생겨서 아무도 쓰지 않는 시간의 장애가 보이지 않는다. 준비 점검은 쓰는 사람이 없어도 온다.
 - **5분을 기다리는 까닭**: RDS의 주 서버 교체는 [보통 60~120초](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html)이고 그동안 `/ready`는 503이다. 스스로 끝나는 교체에는 울리지 않게 한다.
 - **BFF 준비 경보가 못 보는 것**: 5분 안에 200이 한 번이라도 있으면 울리지 않는다.
-  - 준비된 Pod가 하나라도 남은 장애, `/ready`는 200인데 요청이 실패하는 장애, ALB·DNS·인증서의 문제. 밖에서 API 호스트를 부르는 점검은 아직 없다.
+  - 준비된 Pod가 하나라도 남은 장애, `/ready`는 200인데 요청이 실패하는 장애, ALB·DNS의 문제. ALB·DNS는 API 밖 점검 경보(아래)가 본다.
   - **Pod들이 준비된 뒤 죽기를 되풀이하는 장애.** 다시 뜰 때마다 200을 남긴다. Pod 둘이 준비된 지 5초 만에 죽기를 되풀이하면, 준비된 Pod가 있는 시간이 3.4%여도 6시간 동안 울리지 않는다(계산한 값, 조건은 [T397](../tasks/T397-bff-not-ready-alarm.md)).
   - kubelet의 제한 시간(3초)보다 늦게 나온 200. Pod는 준비되지 않은 것으로 치지만 로그에는 200으로 남는다.
+- **API 밖 점검 경보(T404)**: Route 53이 도쿄(`ap-northeast-1`)·싱가포르(`ap-southeast-1`)·오리건(`us-west-2`)에서 점검기마다 30초 간격으로 `https://<api_host>:443/health`를 부르고, 본문에서 `{"status":"ok"}`를 찾는다. 사용자가 지나는 DNS → ALB 리스너 → Ingress의 호스트 규칙 → BFF를 그대로 지나므로, BFF 준비 경보가 못 보는 DNS 레코드, ALB와 리스너, 보안 그룹, Ingress 규칙의 문제를 본다. 문자열을 찾으므로 호스트 규칙이 틀려 웹이나 ALB 기본 동작이 답해도 실패로 본다.
+  - [판정](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-determining-health-of-endpoints.html): TCP 연결 4초, 연결 뒤 2초 안에 2xx·3xx, 그 뒤 2초 안에 본문 앞 5,120바이트에서 문자열. 세 번 잇달아 실패해야 건강하지 않은 것으로 바꾸고(`failure_threshold`), 건강하다는 점검기가 18% 이하면 건강하지 않다. 그 상태가 1분 지표 `HealthCheckStatus`에 3분 내내 0이거나 지표가 없으면 울린다.
+  - `api_host`는 Ingress의 `<API_HOST>`와 같은 값이다. 호스트 이름만 받는다(`https://`, 경로, 포트, 대문자를 적으면 plan이 거절한다).
+  - **us-east-1에 있다.** Route 53의 지표는 [us-east-1에만 있어서](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-health-checks.html) 경보와 토픽, 토픽 정책, 구독을 모두 그 리전에 둔다(자원마다 `region` 인수). 점검 자체는 전역 자원이다. 그래서 토픽이 운영 리전의 것과 따로 있고, 확인 메일도 따로 온다. 아래 명령에 `--region us-east-1`을 붙인다.
+  - **못 보는 것**: 인증서. [HTTPS 점검은 인증서를 검사하지 않아](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-determining-health-of-endpoints.html) 만료되거나 맞지 않아도 실패하지 않는다. 준비된 Pod가 하나도 없어도 `/health`는 답할 수 있다(`/health`는 DB·Redis를 보지 않는다). 이것은 BFF 준비 경보가 본다. 웹 호스트도 보지 않는다.
+  - 점검 요청마다 BFF가 요청 로그를 한 줄 남긴다. 줄 수는 재지 않았다. BFF 준비 경보는 `/ready`만 세므로 이 줄로 풀리지 않는다.
 - **받는 사람**: `terraform.tfvars`의 `operations_alert_emails`에 적는다. 이 파일은 저장소에 올리지 않는다. 비우면 plan이 거절한다. 적은 주소는 Terraform 상태와 계획 파일(`tfplan`)에 남고 plan과 apply의 화면에도 나온다.
-  주소마다 확인 메일의 링크를 눌러야 경보가 온다. 48시간 안에 누르지 않으면 AWS가 구독을 지우고, 다시 apply하면 확인 메일이 새로 온다([SNS 문서](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)). 메일 아래의 구독 취소 링크를 누르면 그 주소로는 오지 않는다.
+  두 토픽 모두 주소마다 확인 메일의 링크를 눌러야 경보가 온다. 48시간 안에 누르지 않으면 AWS가 구독을 지우고, 다시 apply하면 확인 메일이 새로 온다([SNS 문서](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)). 메일 아래의 구독 취소 링크를 누르면 그 주소로는 오지 않는다.
 - **메일은 상태가 바뀔 때만 온다.** 울릴 때 한 통, 풀릴 때 한 통이다. 고치지 않아도 다시 오지 않는다([CloudWatch 문서](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html)).
   구독을 확인하기 전에 울렸으면 그 메일은 나중에 확인해도 오지 않는다. 그래서 구독을 확인할 때마다(첫 배포, 주소를 더할 때, 확인 메일을 다시 받았을 때) 지금 상태를 본다. `ALARM`이면 런북을 따른다.
   ```sh
   aws cloudwatch describe-alarms --alarm-names tooday-production-bff-not-ready tooday-production-audit-retention-overdue --query "MetricAlarms[].[AlarmName, StateValue]" --output text
+  aws cloudwatch describe-alarms --region us-east-1 --alarm-names tooday-production-api-unreachable --query "MetricAlarms[].[AlarmName, StateValue]" --output text
   ```
 - **받는 곳을 더할 때**: 같은 토픽에 구독을 더한다. 경보는 고치지 않는다. 경보를 더할 때는 토픽 정책의 `aws:SourceArn`에 그 경보를 넣는다. 넣지 않으면 알림이 막힌다.
 - **적용 순서**: 감사 기록 정리 경보는 T259가 든 앱을 먼저 배포하고, 로그 그룹에 `audit_events_pruned`가 보이면 `terraform apply`를 한다. 옛 이미지는 지운 것이 있을 때만 이 줄을 남기므로, 거꾸로 하면 정리가 잘 돌아도 경보가 울릴 수 있다. 앱만 T259 전으로 되돌려도 같다.
-- **첫 배포**: Terraform이 먼저다. BFF 준비 경보는 앱이 뜰 때까지 `ALARM`이고, 뜨면 풀렸다는 메일이 온다. 감사 기록 정리 경보는 만들고 48시간 동안 판단하지 않는다. apply한 다음 날(UTC)이 끝나기 전에 앱이 뜨면 울리지 않는다. 더 늦으면 한 번 울리고, 앱이 뜬 날이 지나면 풀린다.
+- **첫 배포**: Terraform이 먼저다. BFF 준비 경보는 앱이 뜰 때까지, API 밖 점검 경보는 DNS 레코드와 Ingress가 API 호스트를 뜬 BFF로 보낼 때까지 `ALARM`이고, 그 뒤 풀렸다는 메일이 온다. API 밖 점검 경보가 풀렸다는 메일로 점검, 지표, 경보, us-east-1 토픽이 이어진 것을 확인한다. 감사 기록 정리 경보는 만들고 48시간 동안 판단하지 않는다. apply한 다음 날(UTC)이 끝나기 전에 앱이 뜨면 울리지 않는다. 더 늦으면 한 번 울리고, 앱이 뜬 날이 지나면 풀린다.
 - **메일이 오는지 확인**: 먼저 구독이 확인됐는지 본다. `PendingConfirmation`이면 아직 링크를 누르지 않은 것이다.
   ```sh
   aws sns list-subscriptions --query "Subscriptions[?ends_with(TopicArn, ':tooday-production-operations-alerts')].[Endpoint, SubscriptionArn]" --output text
+  aws sns list-subscriptions --region us-east-1 --query "Subscriptions[?ends_with(TopicArn, ':tooday-production-api-health-alerts')].[Endpoint, SubscriptionArn]" --output text
   ```
   만들고 48시간이 지나 정상으로 바뀔 때도 풀렸다는 메일이 한 통 온다(AWS 문서로 따진 것이고 재지 않았다). 오지 않았거나 주소를 더했으면 경보를 한 번 울려 본다.
   메일이 오고, 원래 상태로 돌아가면 풀렸다는 메일이 온다. 돌아가는 데 한 시간쯤 걸릴 수 있다. 여러 날을 보는 경보는 [한 시간에 한 번 평가한다](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/alarm-evaluation.html). 이미 `ALARM`이면 상태가 바뀌지 않아 이 명령으로는 메일이 오지 않는다.
   ```sh
   aws cloudwatch set-alarm-state --alarm-name tooday-production-audit-retention-overdue --state-value ALARM --state-reason "메일 확인"
   ```
-- **CI**: `deploy/terraform/tests/alarms.tftest.hcl`이 지표 필터, 경보의 조건, 토픽 정책, 구독을 고정한다. `apps/bff/src/index.test.ts`는 BFF를 켜서 나온 로그에 `alarms.tf`가 세는 줄이 있는지, 503으로 답한 준비 점검과 `/health`는 세지 않는지 본다. 로그의 줄 이름이나 필드 이름을 한쪽만 바꾸면 실패한다.
+- **CI**: `deploy/terraform/tests/alarms.tftest.hcl`이 지표 필터, 경보의 조건, 토픽 정책, 구독을 고정한다. `deploy/terraform/tests/api_health_check.tftest.hcl`은 API 밖 점검의 값, 네 자원이 us-east-1에 있는지, 경보의 조건, 토픽 정책, 구독, `api_host`의 검증을 고정한다. `apps/bff/src/app.test.ts`는 `api-health-check.tf`의 경로와 문자열을 읽어 BFF가 그 경로에 200으로 답하고 본문 앞 5,120바이트에 그 문자열이 있는지 본다. `apps/bff/src/index.test.ts`는 BFF를 켜서 나온 로그에 `alarms.tf`가 세는 줄이 있는지, 503으로 답한 준비 점검과 `/health`는 세지 않는지 본다. 로그의 줄 이름이나 필드 이름을 한쪽만 바꾸면 실패한다.
 - **실제 AWS에서는 확인하지 못했다.** 첫 배포에서 위의 확인을 한다.
 
 ## 경보 권장
 
 아직 켜지 않은 것이다.
 
-- API 호스트를 밖에서 부르는 점검(Route 53 상태 확인). BFF 준비 경보가 못 보는 ALB·DNS·인증서의 문제를 본다
+- ACM 인증서 만료([`AWS/CertificateManager` `DaysToExpiry`](https://docs.aws.amazon.com/acm/latest/userguide/cloudwatch-metrics.html)). API 밖 점검 경보는 인증서를 검사하지 않는다
+- 웹 호스트를 밖에서 부르는 점검. API 밖 점검 경보와 같은 꼴로 둘 수 있다
 - BFF 컨테이너가 다시 뜬 횟수. BFF 준비 경보가 못 보는, 준비된 뒤 죽기를 되풀이하는 장애를 본다
 - BFF `/ready` 실패 Pod 수, 5xx 비율(ALB `HTTPCode_Target_5XX_Count`와 `HTTPCode_ELB_5XX_Count`. BFF가 답하지 못해 ALB가 스스로 만든 502·503·504는 [뒤의 것만 센다](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-cloudwatch-metrics.html). 앞의 것은 Redis 장애에도 오른다. T293 전에는 갱신의 500으로, 그 뒤로는 세션을 확인하지 못한 503으로 오른다. T334부터 SSE는 200이라 세지 않는다. 누르는 사람이 없으면 열어 둔 화면의 액세스 토큰이 만료된 뒤의 갱신 500으로만 올라 늦고 적으므로, `session_check_failed`로 본다), ALB `DesyncMitigationMode_NonCompliant_Request_Count` 증가(T196부터 strictest라 이 수만큼 ALB가 막는다 — 막은 이유는 액세스 로그의 `classification_reason`, T199)
 - 로그 이벤트: `database_schema_behind`, `sse_slot_backend_error`, `rate_limit_backend_error`, `sync_broker_publish_failed`,

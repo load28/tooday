@@ -1,5 +1,6 @@
 variables {
   web_origin              = "https://app.example.com"
+  api_host                = "api.example.com"
   operations_alert_emails = ["operator@example.com"]
 }
 
