@@ -1,8 +1,9 @@
 import type { RedisClient } from 'bun';
 import type { Kysely } from 'kysely';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
-import { SqlRefreshTokenStore } from '#bff/modules/auth/adapters/sql';
-import type { ExpiredTokenCleaner, RefreshTokenStore } from '#bff/modules/auth/ports';
+import { RedisWebTicketStore } from '#bff/modules/auth/adapters/redis-web-tickets';
+import { SqlRefreshTokenStore, SqlWebTicketStore } from '#bff/modules/auth/adapters/sql';
+import type { ExpiredTokenCleaner, RefreshTokenStore, WebTicketStore } from '#bff/modules/auth/ports';
 import type { SessionConfig } from '#bff/platform/config/session';
 import type { DatabaseSchema } from '#bff/platform/db/schema';
 
@@ -47,4 +48,8 @@ export function createRefreshTokenStore(
   }
   const storeOn = (conn: Kysely<DatabaseSchema>) => new SqlRefreshTokenStore({ db: conn, ...lifetimes });
   return { store: storeOn(db), backend: 'sql', expiredTokenCleanerOn: storeOn };
+}
+
+export function createWebTicketStore({ redis, db }: CreateRefreshTokenStoreDeps): WebTicketStore {
+  return redis ? new RedisWebTicketStore(redis) : new SqlWebTicketStore(db);
 }

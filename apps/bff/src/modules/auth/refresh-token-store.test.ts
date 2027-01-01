@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { RedisClient } from 'bun';
 import { RedisRefreshTokenStore } from '#bff/modules/auth/adapters/redis';
-import { SqlRefreshTokenStore, SqlUserStore } from '#bff/modules/auth/adapters/sql';
-import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+import { RedisWebTicketStore } from '#bff/modules/auth/adapters/redis-web-tickets';
+import { SqlRefreshTokenStore, SqlUserStore, SqlWebTicketStore } from '#bff/modules/auth/adapters/sql';
+import { createRefreshTokenStore, createWebTicketStore } from '#bff/modules/auth/refresh-token-store';
 import { testDatabase } from '#bff/platform/db/testing';
 import { DOMAIN_ERROR_CODES } from '#bff/platform/errors';
 import { redisTestUrl, testRedis } from '#bff/platform/redis/testing';
@@ -60,5 +61,15 @@ describe('createRefreshTokenStore — 백엔드 선택', () => {
     // @ts-expect-error
     expect(new RedisRefreshTokenStore({ redis, idleTtlMs, absoluteTtlMs })).toBeDefined();
     redis.close();
+  });
+});
+
+describe('createWebTicketStore — 백엔드 선택 (T422)', () => {
+  it('Redis 클라이언트가 있으면 Redis, 없으면 SQL에 표를 둔다', async () => {
+    const db = await testDatabase();
+    const redis = new RedisClient('redis://localhost:6379');
+    expect(createWebTicketStore({ redis, db })).toBeInstanceOf(RedisWebTicketStore);
+    redis.close();
+    expect(createWebTicketStore({ redis: null, db })).toBeInstanceOf(SqlWebTicketStore);
   });
 });

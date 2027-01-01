@@ -158,6 +158,22 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 
 바탕은 [RFC 9700 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)와 Auth0 Native to Web SSO의 Cascade Revocation이다.
 
+### 웹 세션을 만드는 표 (T422)
+
+앱 세션이 웹 세션을 만들 때 WebView에 건네는 한 번 쓰는 값이다([설계](native-bridge-design.md#표)). 저장소(`WebTicketStore`)는 표를 낸 앱 세션의 id만 둔다.
+사용자, 살아 있는지, `sessions_valid_after`는 표를 쓸 때 `issueChild`와 앱 세션의 `sessionCreatedAt`으로 본다. 웹 세션이 이 값을 물려받으므로 표에 다시 적지 않는다.
+
+| 때 | 규칙 |
+| --- | --- |
+| 낼 때 | 256비트 난수를 hex 64자로 돌려주고, 저장소에는 SHA-256 해시와 앱 세션의 id, 만료(낸 때 + 60초)만 둔다 |
+| 쓸 때 | 읽기와 지우기를 한 명령으로 한다(Redis `GETDEL`, SQL `DELETE … RETURNING`). 동시에 여럿이 써도 하나만 앱 세션의 id를 받는다 |
+| 만료 | 앱의 시각으로 잰다. 낸 때부터 60초가 되면 쓰이지 않는다. 만료된 표도 쓰려 하면 지워진다 |
+
+- 백엔드는 세션 저장소와 같이 고른다(`createWebTicketStore`). Redis가 있으면 `web-ticket:<해시>`에 60초 TTL로, 없으면 `web_tickets` 표에 둔다. 테스트는 메모리 어댑터도 쓴다.
+- SQL은 주기 작업 없이 표를 낼 때마다 만료된 행을 100개까지 지운다. 내는 수보다 많이 지우므로 행이 끝없이 쌓이지 않는다. 겹친 두 청소는 한쪽이 지운 행을 기다렸다가 건너뛴다.
+- 모든 사용자 폐기(`revokeAll`)는 표를 지우지 않는다. 표를 쓸 때 앱 세션이 살아 있는지 보므로, 끝난 앱 세션의 표로는 웹 세션을 만들 수 없다.
+- 표를 내고 쓰는 주소(`auth.issueWebTicket`, `GET /auth/web-session`)는 다음 태스크(b2)가 만든다. T416을 포함한 이미지가 모든 Pod에 한 번 나간 뒤에 따로 배포하고, 그 뒤로는 T416 이전으로 되돌리지 않는다.
+
 ### 즉시 무효화 — 세션 라이브니스 체크 (session liveness)
 
 무상태 JWT는 그 자체로는 만료 전 무효화가 불가하다. 그래서 액세스 JWT에 **`sid`(OIDC

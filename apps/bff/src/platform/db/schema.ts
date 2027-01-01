@@ -87,6 +87,12 @@ export interface AuditEventsTable {
   occurred_at: Generated<Date>;
 }
 
+export interface WebTicketsTable {
+  ticket_hash: string;
+  parent_session_id: string;
+  expires_at: Date;
+}
+
 /** Kysely가 컴파일 타임에 쿼리를 검증하는 기준 스키마 */
 export interface DatabaseSchema {
   users: UsersTable;
@@ -95,4 +101,5 @@ export interface DatabaseSchema {
   tasks: TasksTable;
   sync_counters: SyncCountersTable;
   audit_events: AuditEventsTable;
+  web_tickets: WebTicketsTable;
 }
