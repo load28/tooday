@@ -131,7 +131,11 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     await type(copy.currentPassword, 'd'.repeat(1024));
     await click(copy.deleteAccount.confirm);
     await waitFor(() =>
-      expect(transport.deleteAccount).toHaveBeenCalledWith(expect.any(String), { password: 'd'.repeat(1024) }, expect.any(AbortSignal)),
+      expect(transport.deleteAccount).toHaveBeenCalledWith(
+        expect.any(String),
+        { password: 'd'.repeat(1024) },
+        expect.any(AbortSignal),
+      ),
     );
   });
 
