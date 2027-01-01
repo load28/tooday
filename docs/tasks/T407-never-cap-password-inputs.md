@@ -95,6 +95,18 @@ Chrome은 [실행 53090041162](https://github.com/load28/tooday/actions/runs/530
 
 Chrome 159는 `maxlength`를 넘는 글자 넣기를 잘랐고, main의 시트는 잘린 128자를 새 비밀번호로 보내 바꿨다. 이 PR에서는 값이 그대로 남고 상한 문구가 보이며 비밀번호는 바뀌지 않는다.
 
+두 도구 규칙은 [실행 53091138404](https://github.com/load28/tooday/actions/runs/53091138404)에서 쟀다. `all` job에서 biome(676 파일, 오류 0), typecheck, lint:deps(위반 0),
+`scripts/lint-deps.test.ts` 267 통과, 웹 테스트 1,102 통과였다. `mut` job은 파일 하나를 바꾸고 `biome lint <파일>`과 `bun run lint:deps`를 돌렸다.
+
+| 변이 | biome | lint:deps |
+| --- | --- | --- |
+| 바꾸지 않음 | 통과 | 통과 |
+| 로그인 화면에 raw `<input type="password" maxLength={128} />` | 잡음(`noRestrictedElements`) | 통과 |
+| design-guide 시안에 같은 raw `<input>`(범위 밖) | 통과 | 통과 |
+| 로그인 화면에서 `@ark-ui/react/field`의 `Field` import | 통과 | 잡음(`web-ark-field-only-in-shared-ui`) |
+| 로그인 화면에서 `@ark-ui/react`의 `Field` import | 통과 | 잡음(같은 규칙) |
+| `shared/ui/field.tsx` 그대로 | 통과 | 통과 |
+
 ## 대가와 한계
 
 - 설정의 두 시트에서 넘는 입력이 잘리던 것이 문구로 바뀐다. 가입·로그인과 같은 동작으로 맞춘 것이고, 이 PR의 유일한 화면 변화다.
