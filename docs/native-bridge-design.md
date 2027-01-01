@@ -28,6 +28,7 @@
 
 - **화면은 브리지를 모른다.** `features`는 `app`을 가져올 수 없다(`web-app-only-from-assembly`). 통신을 포트로 받는 지금의 규칙([web-entities.md](conventions/web-entities.md))과 같다.
 - **브라우저에서는 전송 계층이 "없음"이다.** 모든 기능이 없는 것으로 보이고 화면은 웹의 동작을 쓴다. 브라우저용 코드를 따로 두지 않는다.
+- **앱 안인지는 전송 계층이 있는지와 `initialize`의 답 하나로 안다.** 서버는 모른다. 판단은 브라우저에서만 하고, 서버는 `/login`으로 보내는 판단을 하지 않는다(T292).
 - **앱의 Handler는 서로 모른다.** 기능을 더할 때는 Handler 하나와 계약 하나만 는다.
 
 ## 2. 프로토콜
@@ -87,10 +88,10 @@ export interface NativeBridge {
 ```
 앱                                  웹
  │ 브리지를 달고 첫 문서를 연다 ─────▶ │
- │                                   │ 하이드레이션을 마친다
+ │                                   │ 클라이언트 코드가 뜨자마자 initialize를 보낸다
  │ ◀──────────── initialize 요청 ─── │
  │ ─ capabilities, tabBarHeight ───▶ │
- │ ◀──────────────── initialized ─── │  여기부터 앱도 이벤트를 보낸다
+ │ ◀──────────────── initialized ─── │  하이드레이션 뒤에 보낸다. 여기부터 앱도 이벤트를 보낸다
  │ ◀──────────── chrome.changed ──── │  지금 상태를 한 번 보낸다
  │ 시작 화면을 걷고 탭바를 보인다       │
 ```
@@ -99,6 +100,7 @@ export interface NativeBridge {
 - **새 `initialize`가 오면 앱은 앞 문서의 것을 모두 버린다.** 다시 읽기와 프로세스 종료가 모두 이 길로 복구된다.
 - **요청의 `id`는 무작위 UUID다.** 앞 문서가 부른 답이 새 문서에 늦게 와도 맞는 `id`가 없어 버려진다.
 - **10초 안에 `initialize`가 없으면** 앱은 오류 화면과 "다시 시도"를 보인다. 10초는 시작값이고 0단계에서 잰다.
+- **전송 계층이 있는데 `initialize`의 답을 받지 못하면** 웹은 앱 밖이 아니라 "알 수 없음"으로 보고 다시 시도 화면을 보인다. `/login`으로 가지 않는다.
 
 ### 오류와 시간 제한
 
@@ -166,7 +168,7 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 
 - **상태 이벤트는 바뀐 것이 아니라 지금의 전부를 싣는다.** 하나를 잃거나 두 번 받아도 마지막 것이 맞다.
 - **동작 이벤트는 사용자가 방금 한 일이다.** 잃으면 사용자가 다시 누른다. 쌓아 두었다 나중에 보내지 않는다.
-- **예외는 `path.opened` 하나다.** 알림이나 링크로 연 경로는 잃으면 안 된다. 연결 전에 온 것은 마지막 하나만 기억했다가 `initialize`의 답에 `openPath`로 싣는다.
+- **예외는 `path.opened` 하나다.** 알림이나 링크로 연 경로는 잃으면 안 된다. 연결 전에 온 것은 마지막 하나만 기억했다가 `initialize`의 답에 `openPath`로 싣는다. `initialize`는 하이드레이션 전에 보내므로 웹이 `openPath`로 옮기는 것은 하이드레이션 뒤(`initialized`를 보낼 때)에 한다.
 - **업무 변경은 브리지 이벤트로 만들지 않는다.** 이미 SSE 신호와 커서가 한다.
 - **앱이 뒤로 갔다 온 것도 만들지 않는다.** 웹 표준인 `visibilitychange`를 쓴다. 두 WebView에서 오는지는 0단계에서 잰다.
 - 모르는 이벤트는 버린다.
@@ -270,18 +272,18 @@ GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 
 **`session.renew` 하나가 끝난 세션을 모두 다룬다.**
 
 ```
-웹: 갱신이 401 ──session.renew──▶ 앱: 앱 세션으로 표를 받는다
-                                   ├ 됐다        → 숨은 WebView → { status: 'renewed' }    → 웹이 처음 요청을 다시 보낸다
-                                   ├ 401         → 토큰·사본·예약 알림을 지운다
-                                   │               → { status: 'signed-out' }               → 네이티브 로그인 화면
-                                   └ 연결 실패    → 오류 unavailable                        → 지금의 5xx처럼 "알 수 없다"로 둔다
+웹: 세션이 없거나 끝남 ──session.renew──▶ 앱: 앱 세션으로 표를 받는다
+                                           ├ 됐다        → 숨은 WebView → { status: 'renewed' }    → 웹이 처음 요청을 다시 보낸다
+                                           ├ 401         → 토큰·사본·예약 알림을 지운다
+                                           │               → { status: 'signed-out' }               → 네이티브 로그인 화면
+                                           └ 연결 실패    → 오류 unavailable                        → 지금의 5xx처럼 "알 수 없다"로 둔다
 ```
 
 - **웹이 로그아웃을 선언하지 않는다.** 앱이 BFF에 물어 정한다. 그래서 XSS가 거짓으로 불러도 앱의 로그인은 지워지지 않는다.
 - 본 WebView는 그대로라 쓰던 글이 남는다. 숨은 WebView를 쓰는 까닭이다.
-- 웹에서 붙일 자리는 `refresh-session.ts` 하나다. 이미 여러 요청의 갱신을 하나로 묶는다. 이 요청은 15초를 기다린다(판단).
+- 웹에서 붙일 자리는 세션을 다시 잇는 함수 하나다. `router.tsx`가 만들고, 갱신이 401일 때(`refresh-session.ts`), 사용자가 없을 때(`_app`과 `/`의 `beforeLoad`), 세션을 잃었을 때와 로그아웃한 뒤의 이동이 이것을 부른다. 쿠키가 없으면 사용자 확인이 401이 아니라 "없음"이라 갱신을 거치지 않기 때문이다.
 - 앱은 동시에 온 것을 하나로 묶는다. 방금 만든 웹 세션이 1분 안에 또 끝나면 다시 만들지 않고 오류를 보인다.
-- 웹은 앱 안에서 `/login`과 `/signup`으로 옮기지 않는다. 그 자리에서 `session.renew`를 부른다. 앱 안인지는 탭바와 [같은 표시](native-app-architecture.md#누가-그릴지-정하기)로 안다.
+- 웹은 `capabilities`에 `session.renew`가 있으면 `/login`과 `/signup`으로 옮기지 않고 그 자리에서 `session.renew`를 부른다. 탭바의 표시(`TooDayTabs`)로 앱 안인지 판단하지 않는다.
 
 ### 네이티브 화면 넷
 
@@ -337,7 +339,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 ```
 
 - 기능이 없으면 `null`이라, 화면은 없을 때를 다루지 않고는 컴파일되지 않는다.
-- 서버가 그릴 때와 연결 전에는 늘 `null`이다. 하이드레이션이 어긋나지 않는다.
+- 서버가 그릴 때와 연결 전에는 늘 `null`이다(`useSyncExternalStore`의 서버 값). `_app`의 `beforeLoad`는 연결을 기다리므로, 서버가 그리지 않은 화면은 처음부터 능력에 맞게 그린다.
 - 웹 표준으로 대신할 수 있으면 브라우저 구현을 넣는다. 공유는 `navigator.share`가 그렇다.
 
 ### 무엇을 어떤 길로
@@ -433,7 +435,7 @@ Android는 첫 화면이 WebView이므로 [`startUpWebView`](https://developer.a
 
 | 단계 | 여기서 더하는 것 |
 | --- | --- |
-| 1 | 먼저 BFF의 이어진 세션과 표. 다음으로 계약, 프로토콜, 연결하기, 네이티브 화면 넷, `session.renew`, `account.open`, `cookies.changed`, 최소 버전 |
+| 1 | 먼저 BFF의 이어진 세션과 표. 다음으로 계약, 프로토콜, 연결하기, 웹의 세션 잇기 자리와 연결 시점, 네이티브 화면 넷, `session.renew`, `account.open`, `cookies.changed`, 최소 버전 |
 | 2 | `chrome.changed`, `tab.selected`, `back.pressed`, `layout.changed`, 진동 |
 | 3 | `path.opened`, 공유, 캘린더 |
 | 4 | 알림 권한과 `reminders.replace` |
