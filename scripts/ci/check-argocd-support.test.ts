@@ -171,8 +171,8 @@ describe('CI 연결', () => {
     expect(checkStep).toBeGreaterThan(fetchStep);
   });
 
-  test('주간·수동 실행은 oldest, 그 밖의 이벤트(PR·main 푸시)는 eol로 검사한다', () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push', 'schedule', 'workflow_dispatch']);
+  test('주간·수동 실행은 oldest, 그 밖의 이벤트(main 푸시)는 eol로 검사한다', () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch']);
     expect(steps[checkStep]?.env).toEqual({
       SUPPORT_LEVEL: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'oldest' || 'eol' }}",
     });

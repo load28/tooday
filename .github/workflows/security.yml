@@ -40,7 +40,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # 런타임 의존성 취약점 — PR·main 푸시는 high/critical이면 실패하고(머지 기준), 주간·수동 실행은 moderate 이상이면 실패한다(감시 기준)
+      # 런타임 의존성 취약점 — main 푸시는 high/critical이면 실패하고(머지 기준), 주간·수동 실행은 moderate 이상이면 실패한다(감시 기준)
       - name: Audit production dependencies
         env:
           AUDIT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'moderate' || 'high' }}
@@ -87,7 +87,7 @@ jobs:
       - name: Argo CD release schedule (pinned commit and sha256)
         run: bun scripts/ci/fetch-argocd-release-schedule.ts "$RUNNER_TEMP/argocd-release-schedule.md"
 
-      # PR·main 푸시는 지금 마이너가 최신 세 마이너 밖이 되는 날(셋째로 새 마이너 GA)부터, 주간·수동 실행은 가장 오래된 지원 마이너가 되는 날(둘째로 새 마이너 GA)부터 실패한다
+      # main 푸시는 지금 마이너가 최신 세 마이너 밖이 되는 날(셋째로 새 마이너 GA)부터, 주간·수동 실행은 가장 오래된 지원 마이너가 되는 날(둘째로 새 마이너 GA)부터 실패한다
       - name: Argo CD version support (deploy/terraform/argocd-values.yaml)
         env:
           SUPPORT_LEVEL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'oldest' || 'eol' }}
