@@ -27,7 +27,12 @@ describe('비밀번호 입력 (T407)', () => {
   it('가려진 칸으로 그리고 길이 상한을 걸지 않으며, 자동 완성 이름은 그대로 전한다', () => {
     render(<PasswordField label="비밀번호" name="new-password" autoComplete="new-password" />);
     const input = screen.getByLabelText<HTMLInputElement>('비밀번호');
-    expect({ type: input.type, name: input.name, autoComplete: input.getAttribute('autocomplete'), maxLength: input.maxLength }).toEqual({
+    expect({
+      type: input.type,
+      name: input.name,
+      autoComplete: input.getAttribute('autocomplete'),
+      maxLength: input.maxLength,
+    }).toEqual({
       type: 'password',
       name: 'new-password',
       autoComplete: 'new-password',

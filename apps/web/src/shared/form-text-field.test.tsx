@@ -68,7 +68,9 @@ function PasswordForm() {
   return (
     <>
       <form.Field name="name">
-        {(field) => <FormPasswordField field={field} messages={messages} label="이름" name="secret" autoComplete="new-password" />}
+        {(field) => (
+          <FormPasswordField field={field} messages={messages} label="이름" name="secret" autoComplete="new-password" />
+        )}
       </form.Field>
       <form.Subscribe selector={(state) => state.values.name}>{(name) => <output>{name}</output>}</form.Subscribe>
     </>
