@@ -14,11 +14,10 @@ function isCapability(name: string): name is NativeCapability {
 export async function startNativeConnection(transport: NativeTransport | null): Promise<NativeConnection> {
   if (!transport) return { kind: 'browser' };
   const bridge = createNativeBridge(transport);
-  try {
-    const { protocol, capabilities } = await bridge.call('initialize', { protocol: NATIVE_PROTOCOL });
-    if (protocol !== NATIVE_PROTOCOL) return { kind: 'unknown' };
-    return { kind: 'app', capabilities: new Set(capabilities.filter(isCapability)), bridge };
-  } catch {
+  const answer = await bridge.call('initialize', { protocol: NATIVE_PROTOCOL }).catch(() => null);
+  if (answer?.protocol !== NATIVE_PROTOCOL) {
+    bridge.close();
     return { kind: 'unknown' };
   }
+  return { kind: 'app', capabilities: new Set(answer.capabilities.filter(isCapability)), bridge };
 }

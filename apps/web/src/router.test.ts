@@ -12,6 +12,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const frame: { window?: unknown; postMessage: () => void; addEventListener: () => void; removeEventListener: () => void } = {
+  postMessage: vi.fn(),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
+frame.window = frame;
+
 it('서버가 넘긴 상태가 스키마에 맞지 않으면 값 없이 칸과 규칙만 알린다 (T240)', async () => {
   const { hydrate } = getRouter().options;
   const hydrating = Promise.resolve().then(() => hydrate?.({ taskData: null, auth: 'mark-auth' } as never));
@@ -25,6 +32,30 @@ it('서버에서는 window를 건드리지 않고 연결을 browser로 둔다 (T
   expect(typeof window).toBe('undefined');
 
   await expect(getRouter().options.context.nativeConnection).resolves.toEqual({ kind: 'browser' });
+});
+
+it.each([
+  {
+    when: 'window.tooday를 읽으면 던진다',
+    define: {
+      get: () => {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    },
+  },
+  { when: 'window.tooday가 이름으로 잡힌 프레임이다', define: { get: () => frame } },
+])('브라우저에서 판별이 막혀도 라우터를 만들고 연결은 browser다: $when (T423)', async ({ define }) => {
+  const host = Object.defineProperty(
+    Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }),
+    'tooday',
+    define,
+  );
+  vi.stubGlobal('window', host);
+
+  const router = getRouter();
+
+  await expect(router.options.context.nativeConnection).resolves.toEqual({ kind: 'browser' });
+  expect(frame.postMessage).not.toHaveBeenCalled();
 });
 
 it('브라우저에서는 라우터를 만들 때 바로 initialize를 보내고, 답을 연결로 넘긴다 (T423)', async () => {

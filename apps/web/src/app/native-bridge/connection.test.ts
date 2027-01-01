@@ -34,14 +34,15 @@ describe('연결 (T423)', () => {
     expect(transport.listen).toHaveBeenCalledOnce();
   });
 
-  it('정상 답이면 app이고, 능력은 아는 이름만 남긴다', async () => {
-    const { connecting, reply, requests } = connect();
+  it('정상 답이면 app이고, 능력은 아는 이름만 남기며 계속 듣는다', async () => {
+    const { connecting, reply, requests, listening } = connect();
 
     reply({ result: { protocol: 1, capabilities: ['session.renew', 'future.method', 'initialize'] } });
 
     const connection = await connecting;
     expect(connection).toMatchObject({ kind: 'app', capabilities: new Set(['session.renew']) });
     expect(requests()).toHaveLength(1);
+    expect(listening()).toBe(1);
   });
 
   it('app의 브리지로 이어서 부를 수 있다', async () => {
@@ -60,16 +61,17 @@ describe('연결 (T423)', () => {
     { when: '프로토콜이 다르다', body: { result: { protocol: 2, capabilities: ['session.renew'] } } },
     { when: '오류로 답한다', body: { error: { code: -32601, message: 'Method not found' } } },
     { when: '답이 계약에 맞지 않는다', body: { result: { protocol: 1 } } },
-  ])('unknown이다: $when', async ({ body }) => {
-    const { connecting, reply } = connect();
+  ])('unknown이고 듣기를 뗀다: $when', async ({ body }) => {
+    const { connecting, reply, listening } = connect();
 
     reply(body);
 
     await expect(connecting).resolves.toEqual({ kind: 'unknown' });
+    expect(listening()).toBe(0);
   });
 
-  it('5초 안에 답이 없으면 unknown이다', async () => {
-    const { connecting } = connect();
+  it('5초 안에 답이 없으면 unknown이고 듣기를 뗀다', async () => {
+    const { connecting, listening } = connect();
     const settled = vi.fn();
     void connecting.then(settled);
 
@@ -77,6 +79,7 @@ describe('연결 (T423)', () => {
     expect(settled).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: 'unknown' });
+    expect(listening()).toBe(0);
   });
 
   it('보내기가 던져도 거절하지 않고 unknown이다', async () => {
@@ -86,5 +89,6 @@ describe('연결 (T423)', () => {
     });
 
     await expect(startNativeConnection(fake.transport)).resolves.toEqual({ kind: 'unknown' });
+    expect(fake.listening()).toBe(0);
   });
 });

@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { type NativeMethod, type NativeParams, nativeMethods, nativeRequestSchema, webToNativeEventSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createNativeBridge, NativeCallError, NativeProtocolError, NativeTimeoutError } from '@/app/native-bridge/protocol';
+import {
+  createNativeBridge,
+  NativeCallError,
+  NativeClosedError,
+  NativeProtocolError,
+  NativeTimeoutError,
+} from '@/app/native-bridge/protocol';
 import { fakeTransport } from '@/app/native-bridge/transport.fixture';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -212,6 +218,31 @@ describe('시간 제한 (T423)', () => {
 
     await expect(renewing).resolves.toEqual({ status: 'renewed' });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('close (T423)', () => {
+  it('듣기를 떼고 기다리던 요청을 NativeClosedError로 거절한다', async () => {
+    const { bridge, answer, idAt, listening } = setup();
+    const renewing = outcome(bridge.call('session.renew', {}));
+    const opening = outcome(bridge.call('account.open', { screen: 'change-password' }));
+
+    bridge.close();
+    answer({ jsonrpc: '2.0', id: idAt(0), result: { status: 'renewed' } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(listening()).toBe(0);
+    expect(renewing.value).toBeInstanceOf(NativeClosedError);
+    expect(opening.value).toBeInstanceOf(NativeClosedError);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('닫은 뒤의 요청은 보내지 않고 NativeClosedError로 거절한다', async () => {
+    const { bridge, sent } = setup();
+    bridge.close();
+
+    await expect(bridge.call('session.renew', {})).rejects.toBeInstanceOf(NativeClosedError);
+    expect(sent).toEqual([]);
   });
 });
 

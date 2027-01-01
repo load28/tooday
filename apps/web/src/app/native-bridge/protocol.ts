@@ -39,9 +39,22 @@ export class NativeTimeoutError extends Error {
   }
 }
 
+export class NativeClosedError extends Error {
+  constructor(method: NativeMethod) {
+    super(`native bridge is closed: ${method}`);
+    this.name = 'NativeClosedError';
+  }
+}
+
 export interface NativeBridge {
   call<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>>;
   notify(event: WebToNativeEvent): void;
+  close(): void;
+}
+
+interface Waiting {
+  answer(message: unknown): void;
+  close(): void;
 }
 
 const addressedSchema = v.object({ id: v.string() });
@@ -55,14 +68,16 @@ function parseJson(text: string): unknown {
 }
 
 export function createNativeBridge(transport: NativeTransport): NativeBridge {
-  const waiting = new Map<string, (message: unknown) => void>();
+  const waiting = new Map<string, Waiting>();
+  let closed = false;
 
-  transport.listen((text) => {
+  const stopListening = transport.listen((text) => {
     const message = parseJson(text);
-    if (v.is(addressedSchema, message)) waiting.get(message.id)?.(message);
+    if (v.is(addressedSchema, message)) waiting.get(message.id)?.answer(message);
   });
 
   function call<M extends NativeMethod>(method: M, params: NativeParams<M>): Promise<NativeResult<M>> {
+    if (closed) return Promise.reject(new NativeClosedError(method));
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timeoutMs = NATIVE_TIMEOUTS_MS[method];
@@ -76,14 +91,17 @@ export function createNativeBridge(transport: NativeTransport): NativeBridge {
         reject(error);
       }
 
-      waiting.set(id, (message) => {
-        forget();
-        const answer = v.safeParse(nativeAnswerSchema, message);
-        if (!answer.success) return reject(new NativeProtocolError(method));
-        if (answer.output.error) return reject(new NativeCallError(method, answer.output.error.code));
-        const result = v.safeParse(nativeMethods[method].result, answer.output.result);
-        if (!result.success) return reject(new NativeProtocolError(method));
-        resolve(result.output);
+      waiting.set(id, {
+        answer: (message) => {
+          forget();
+          const answer = v.safeParse(nativeAnswerSchema, message);
+          if (!answer.success) return reject(new NativeProtocolError(method));
+          if (answer.output.error) return reject(new NativeCallError(method, answer.output.error.code));
+          const result = v.safeParse(nativeMethods[method].result, answer.output.result);
+          if (!result.success) return reject(new NativeProtocolError(method));
+          resolve(result.output);
+        },
+        close: () => fail(new NativeClosedError(method)),
       });
       try {
         transport.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
@@ -96,5 +114,11 @@ export function createNativeBridge(transport: NativeTransport): NativeBridge {
   return {
     call,
     notify: (event) => transport.send(JSON.stringify({ jsonrpc: '2.0', method: event, params: {} })),
+    close: () => {
+      if (closed) return;
+      closed = true;
+      stopListening();
+      for (const entry of [...waiting.values()]) entry.close();
+    },
   };
 }

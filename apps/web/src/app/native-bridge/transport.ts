@@ -12,17 +12,17 @@ export type NativeHost = Pick<Window, 'addEventListener' | 'removeEventListener'
 
 export const IOS_NATIVE_EVENT = 'tooday:native';
 
-const iosHostSchema = v.object({
-  webkit: v.object({ messageHandlers: v.object({ tooday: v.object({ postMessage: v.function() }) }) }),
-});
-const androidHostSchema = v.object({
-  tooday: v.object({ postMessage: v.function(), addEventListener: v.function(), removeEventListener: v.function() }),
+const iosWebkitSchema = v.object({ messageHandlers: v.object({ tooday: v.object({ postMessage: v.function() }) }) });
+const androidPortSchema = v.object({
+  postMessage: v.function(),
+  addEventListener: v.function(),
+  removeEventListener: v.function(),
 });
 const iosEventSchema = v.object({ detail: v.string() });
 const androidEventSchema = v.object({ data: v.string() });
 
-type IosHandler = v.InferOutput<typeof iosHostSchema>['webkit']['messageHandlers']['tooday'];
-type AndroidPort = v.InferOutput<typeof androidHostSchema>['tooday'];
+type IosHandler = v.InferOutput<typeof iosWebkitSchema>['messageHandlers']['tooday'];
+type AndroidPort = v.InferOutput<typeof androidPortSchema>;
 
 function iosTransport(host: NativeHost, handler: IosHandler): NativeTransport {
   return {
@@ -50,8 +50,21 @@ function androidTransport(port: AndroidPort): NativeTransport {
   };
 }
 
-export function detectNativeTransport(host: NativeHost): NativeTransport | null {
-  if (v.is(iosHostSchema, host)) return iosTransport(host, host.webkit.messageHandlers.tooday);
-  if (v.is(androidHostSchema, host)) return androidTransport(host.tooday);
+function isWindow(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && 'window' in value && value.window === value;
+}
+
+function findTransport(host: NativeHost): NativeTransport | null {
+  const { webkit, tooday } = host;
+  if (!isWindow(webkit) && v.is(iosWebkitSchema, webkit)) return iosTransport(host, webkit.messageHandlers.tooday);
+  if (!isWindow(tooday) && v.is(androidPortSchema, tooday)) return androidTransport(tooday);
   return null;
+}
+
+export function detectNativeTransport(host: NativeHost): NativeTransport | null {
+  try {
+    return findTransport(host);
+  } catch {
+    return null;
+  }
 }

@@ -16,6 +16,30 @@ function androidPort() {
 
 const iosShape = (handler: unknown) => ({ messageHandlers: { tooday: handler } });
 
+function sameOriginFrame(fields: object) {
+  const frame = Object.assign(new EventTarget(), { postMessage: vi.fn(), window: {} }, fields);
+  frame.window = frame;
+  return frame;
+}
+
+function securityError(): never {
+  throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError');
+}
+
+function crossOriginFrame() {
+  const readable = new Set<PropertyKey>(['window', 'postMessage']);
+  const frame: object = new Proxy(
+    {},
+    {
+      get: (_, key) => (key === 'window' ? frame : key === 'postMessage' ? () => {} : securityError()),
+      has: (_, key) => readable.has(key) || securityError(),
+    },
+  );
+  return frame;
+}
+
+const throwingEverywhere = new Proxy({}, { get: securityError, has: securityError });
+
 describe('전송 계층 판별 (T423)', () => {
   it('iOS 모양이면 메시지 처리기로 보낸다', () => {
     const handler = iosHandler();
@@ -58,8 +82,23 @@ describe('전송 계층 판별 (T423)', () => {
       when: 'Android 객체에 removeEventListener가 없다',
       fields: { tooday: { postMessage: () => {}, addEventListener: () => {} } },
     },
+    { when: 'window.tooday가 이름으로 잡힌 같은 출처 프레임이다', fields: { tooday: sameOriginFrame({}) } },
+    {
+      when: 'window.webkit이 안에 이름으로 잡힌 프레임을 둔 같은 출처 프레임이다',
+      fields: { webkit: sameOriginFrame(iosShape(sameOriginFrame({}))) },
+    },
+    { when: 'window.tooday가 다른 출처 프레임이다', fields: { tooday: crossOriginFrame() } },
+    { when: 'window.webkit이 다른 출처 프레임이다', fields: { webkit: crossOriginFrame() } },
+    { when: 'window.tooday를 읽으면 던진다', fields: { tooday: throwingEverywhere } },
+    { when: 'window.webkit을 읽으면 던진다', fields: { webkit: throwingEverywhere } },
   ])('없음으로 본다: $when', ({ fields }) => {
     expect(detectNativeTransport(host(fields))).toBeNull();
+  });
+
+  it('window의 속성을 읽는 것부터 던져도 없음으로 본다', () => {
+    const target = Object.defineProperty(new EventTarget(), 'tooday', { get: securityError });
+
+    expect(detectNativeTransport(target)).toBeNull();
   });
 });
 

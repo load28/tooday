@@ -19,6 +19,7 @@ export function fakeTransport() {
     transport,
     sent,
     requests: () => sent.map((text) => v.parse(nativeRequestSchema, JSON.parse(text))),
+    listening: () => listeners.size,
     answer: (message: unknown) => {
       for (const onText of listeners) onText(typeof message === 'string' ? message : JSON.stringify(message));
     },
