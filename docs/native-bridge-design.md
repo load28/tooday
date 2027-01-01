@@ -149,6 +149,8 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 
 두 코드는 문서를 보고 썼고 컴파일하지 않았다. 콜백은 메인 스레드에서 돌므로 파일과 네트워크 일은 다른 스레드로 넘긴다.
 
+Android의 리스너와 `reply`는 웹과 같은 CSP 아래에서 에뮬레이터로 돌려 보았다. 앞 문서의 `reply`로 보낸 것은 오류 없이 버려졌다([T420](tasks/T420-android-stage-zero-measurements.md)).
+
 ## 3. 이벤트
 
 ### 목록
@@ -156,7 +158,7 @@ WebViewCompat.addWebMessageListener(webView, "tooday", setOf(webOrigin)) { _, me
 | 이벤트 | 방향 | 싣는 것 | 종류 |
 | --- | --- | --- | --- |
 | `initialized` | 웹 → 앱 | 없음 | 연결 |
-| `chrome.changed` | 웹 → 앱 | `tab`, `sheetOpen` | 상태 |
+| `chrome.changed` | 웹 → 앱 | `tab`, `sheetOpen`, `canGoBack` | 상태 |
 | `cookies.changed` | 웹 → 앱 | 없음 | 동작 |
 | `haptics.play` | 웹 → 앱 | `style` | 동작 |
 | `tab.selected` | 앱 → 웹 | `tab` | 동작 |
@@ -255,6 +257,8 @@ BFF ──▶ 웹의 업무 캐시 ──(필요한 필드만)──▶ 앱의 �
 - **남의 사이트는 이 요청을 흉내 낼 수 없다.** 링크와 폼에는 헤더를 붙일 수 없고, 스크립트는 CORS 사전 요청에서 막힌다. `X-Web-Ticket`은 `allowHeaders`에 넣지 않는다. 그래서 공격자의 계정으로 로그인시키는 로그인 CSRF도 막힌다.
 - **IP에 묶지 않는다.** Auth0는 고를 수 있게 하지만, 휴대전화는 Wi-Fi와 이동통신을 오가며 IP가 바뀐다. 이것은 판단이다.
 - 답은 빈 200과 `Cache-Control: no-store`다. 표가 없거나 틀리면 401이고 쿠키를 건드리지 않는다.
+- **Android의 `onPageFinished`는 성공을 뜻하지 않는다.** 빈 401과 막은 리다이렉트에도 불린다. 그 앞에 `shouldOverrideUrlLoading`과 주 프레임(`isForMainFrame`)의 `onReceivedHttpError`, `onReceivedError`가 한 번도 불리지 않았을 때만 성공으로 본다. 오류 콜백은 `/favicon.ico` 같은 하위 요청에도 불린다.
+  리다이렉트는 오류 콜백으로 오지 않고, 막아도 끝난 주소가 목적지로 나와 주소로는 가릴 수 없다([T420](tasks/T420-android-stage-zero-measurements.md)).
 
 **저장소 규칙의 예외가 하나 필요하다.** [CLAUDE.md](../CLAUDE.md)는 부작용을 tRPC mutation으로만 두게 한다. 이 주소는 GET인데 세션을 만든다.
 GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 그 검사를 대신한다. Android는 헤더를 GET에만 붙일 수 있어 피할 수 없다. 구현하는 태스크에서 이 주소 하나를 예외로 적는다.
@@ -376,11 +380,12 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 | BFF | 바꾸지 않는다 | 기기 등록, 시간대, 발송 작업이 필요하다 |
 | 다른 기기에서 고친 업무 | 이 기기에서 앱을 열어야 반영된다 | 바로 반영된다 |
 | 다른 기기에서 끊은 세션 | 앱을 열 때까지 알림이 남는다 | 서버가 멈춘다 |
-| 정확한 시각 | Android는 조금 늦을 수 있다. 정확한 알람은 권한이 따로다 | 전달 시각을 보장하지 않는다 |
+| 정확한 시각 | Android의 정확하지 않은 알람은 1시간까지, Doze에서는 더 늦을 수 있다([T420](tasks/T420-android-stage-zero-measurements.md)). 정확한 알람은 권한이 따로다 | 전달 시각을 보장하지 않는다 |
 
 **기기 예약으로 시작하고, 여러 기기를 쓰는 사람이 늘면 푸시로 옮기기를 권한다.** 웹이 부르는 이름은 그대로 두고 안만 바꿀 수 있다.
 
 - 웹은 오늘부터 7일의 업무를 가까운 순서로 최대 50개 보낸다. iOS가 [가까운 64개만 지키기](https://developer.apple.com/documentation/uikit/uilocalnotification) 때문이다. 이 숫자는 지금은 쓰지 않는 API의 문서에 있어 0단계에서 확인한다.
+- Android의 상한은 앱 하나에 500개다. 넘기면 예외가 난다([T420](tasks/T420-android-stage-zero-measurements.md)). 50개는 그 안이다.
 - 시간대를 붙이지 않고 날짜와 시각만 보낸다. 업무가 그렇게 저장되고, 여행 중에도 그곳의 시각에 울린다.
 - 누르면 `/tasks/<id>`를 연다. 링크와 같은 `path.opened` 길이다.
 - 제목은 잠금 화면에 보인다. 가리는 설정을 함께 둔다.
@@ -441,3 +446,5 @@ Android는 첫 화면이 WebView이므로 [`startUpWebView`](https://developer.a
 | 4 | 알림 권한과 `reminders.replace` |
 
 0단계에서 더 잴 것: 숨은 WebView가 받은 쿠키를 본 WebView가 바로 쓰는가, 헤더가 두 플랫폼에서 BFF까지 가는가, `visibilitychange`가 오는가, 연결까지 몇 초인가, 예약 알림의 상한과 늦는 정도.
+
+Android의 답은 에뮬레이터에서 잰 [T420](tasks/T420-android-stage-zero-measurements.md)에 있다.
