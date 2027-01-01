@@ -119,7 +119,7 @@
 | 시트와 네이티브 탭바의 움직임이 어긋나 보이는가 | 둘을 잇는 코드가 아직 없고, 눈으로 보는 물음이다 |
 | 잠금 화면과 백그라운드에서 알림이 늦는 정도 | 전원 관리가 실기기와 다르다 |
 | 그 밖의 iOS(최소 버전은 16.4) | 26.5에서 쟀다. `pushState` 물음만 18.6에서도 쟀다 |
-| Android | [T420](https://github.com/load28/tooday/pull/436)이 맡는다 |
+| Android | [T420](T420-android-stage-zero-measurements.md)이 쟀다 |
 
 ## 완료 기준
 
