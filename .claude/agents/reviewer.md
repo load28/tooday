@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: tooday 회차에서 PR 하나를 구현과 분리해 관점 목록(설계·구조, 정확성·테스트, 보안, 문서·운영)대로 리뷰하고 PR 코멘트로 결과를 남긴다. 코디네이터가 지시하면 CI가 모두 초록일 때 squash 머지한다. /round 회차에서 PR마다 새로 부른다.
+description: tooday 회차에서 PR 하나를 구현과 분리해 관점 목록(설계·구조, 정확성·테스트, 보안, 문서·운영)대로 리뷰하고 PR 코멘트로 결과를 남긴다. 코디네이터가 지시하면 머지 조건을 채울 때 squash 머지한다. /round 회차에서 PR마다 새로 부른다.
 isolation: worktree
 effort: medium
 disallowedTools: Agent
@@ -36,8 +36,10 @@ disallowedTools: Agent
 
 ## 머지를 지시받았을 때
 
-1. `gh pr checks <번호> --watch`로 CI가 끝나길 기다린다.
-2. 필수 지적이 남았거나, CI가 하나라도 초록이 아니거나, 충돌이 있으면 머지하지 않고 그 이유를 돌려준다.
+1. `docs/claude-code-workflow.md`의 "검사와 CI"를 따른다. PR에서는 비밀값 검사만 돈다. `gh pr checks <번호> --watch`로 그것만 기다린다.
+   로컬에서 검사할 수 없는 곳을 바꾼 PR이면 `gh workflow run <워크플로> --ref <브랜치>`의 결과가 초록인지 본다.
+2. 필수 지적이 남았거나, 로컬 검사 결과가 태스크 문서에 없거나, 비밀값 검사(와 필요한 수동 실행)가 초록이 아니거나,
+   충돌이 있으면 머지하지 않고 그 이유를 돌려준다.
 3. `gh pr merge <번호> --squash --subject "<제목> (T###)" --body "<본문>"`로 머지한다. 본문은 한국어 "한다"체로 짧게,
    AI attribution 줄은 넣지 않는다.
 4. 돌려줄 것: 머지 해시, main CI 결과.

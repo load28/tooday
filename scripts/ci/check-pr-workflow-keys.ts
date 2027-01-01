@@ -4,8 +4,6 @@ import { unexpectedKeys, widen } from './argocd-application.ts';
 import { type Fields, fields, readResources } from './rendered-manifest.ts';
 
 const workflowExtensions: readonly string[] = ['.yml', '.yaml'];
-const defaultBranch = 'main';
-const defaultBranchPushFilterKeys: readonly string[] = ['branches', 'paths', 'paths-ignore'];
 
 const requiredShell = 'bash';
 
@@ -103,38 +101,12 @@ const workflowErrors = (workflow: Fields): string[] => {
   ];
 };
 
-type Trigger = { readonly event: string; readonly filter: unknown };
-
-const triggersOf = (on: unknown): Trigger[] => {
-  if (typeof on === 'string') return [{ event: on, filter: undefined }];
-  if (Array.isArray(on)) return on.map((event) => ({ event: String(event), filter: undefined }));
-  return Object.entries(fields(on) ?? {}).map(([event, filter]) => ({ event, filter }));
-};
-
-const pushesOnlyDefaultBranch = (filter: unknown): boolean => {
-  const push = fields(filter);
-  if (push === undefined) return false;
-  const { branches } = push;
-  return (
-    unexpectedKeys(push, defaultBranchPushFilterKeys).length === 0 &&
-    Array.isArray(branches) &&
-    branches.length > 0 &&
-    branches.every((branch) => branch === defaultBranch)
-  );
-};
-
-const triggersOffPullRequestCommits = new Map<string, (filter: unknown) => boolean>([
-  ['schedule', () => true],
-  ['workflow_dispatch', () => true],
-  ['push', pushesOnlyDefaultBranch],
+const deployWorkflows = new Map<string, string>([
+  ['deploy-pages.yml', 'GitHub Pages 배포다. deploy job이 build job을 needs로 기다리고 environment를 쓴다'],
+  ['images.yml', '운영 이미지 배포다. build job이 if·strategy로 갈리고 promote job이 needs로 기다린다'],
 ]);
 
-const isExempt = (workflow: Fields): boolean => {
-  const triggers = triggersOf(workflow.on);
-  return (
-    triggers.length > 0 && triggers.every(({ event, filter }) => triggersOffPullRequestCommits.get(event)?.(filter) === true)
-  );
-};
+const isDeploy = (file: string): boolean => deployWorkflows.has(basename(file));
 
 type Workflow = { readonly file: string; readonly workflow: Fields } | { readonly file: string; readonly error: string };
 
@@ -170,8 +142,8 @@ const workflows = names
   .sort()
   .map((name) => workflowOf(join(directory, name)));
 const readable = workflows.flatMap((entry) => ('workflow' in entry ? [entry] : []));
-const checked = readable.filter(({ workflow }) => !isExempt(workflow));
-const exempt = readable.filter(({ workflow }) => isExempt(workflow));
+const checked = readable.filter(({ file }) => !isDeploy(file));
+const exempt = readable.filter(({ file }) => isDeploy(file));
 
 const findings = [
   ...workflows.flatMap((entry) => ('error' in entry ? [entry] : [])),
@@ -182,7 +154,7 @@ if (findings.length > 0) {
   process.exit(1);
 }
 if (checked.length === 0) {
-  fail(`${directory}: 검사할 워크플로가 없다 — 모든 워크플로가 예약·수동 실행이나 ${defaultBranch} 브랜치 push로만 돈다`);
+  fail(`${directory}: 검사할 워크플로가 없다 — 배포 워크플로(${[...deployWorkflows.keys()].join(', ')}) 말고 워크플로가 없다`);
 }
 
 const jobs = checked.flatMap(({ workflow }) => Object.values(fields(workflow.jobs) ?? {}));
@@ -193,5 +165,5 @@ const stepCount = jobs.reduce((count: number, job) => {
 const fileNames = (entries: readonly { readonly file: string }[]): string => entries.map(({ file }) => basename(file)).join(', ');
 console.log(
   `검사한 워크플로 ${checked.length}개(${fileNames(checked)})의 job ${jobs.length}개·단계 ${stepCount}개가 모두 허용 목록 안의 키만 쓰고 run 단계 기본 셸이 ${requiredShell}다. ` +
-    `예약·수동 실행이나 ${defaultBranch} 브랜치 push로만 도는 워크플로 ${exempt.length}개(${fileNames(exempt)})는 검사하지 않았다`,
+    `배포 워크플로 ${exempt.length}개(${fileNames(exempt)})는 검사하지 않았다`,
 );
