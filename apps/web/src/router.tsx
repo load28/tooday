@@ -5,7 +5,7 @@ import { getCspNonce } from '@/app/csp-nonce';
 import { retryIdempotent } from '@/app/idempotent-retry';
 import { importOrReload } from '@/app/import-or-reload';
 import { type NativeConnection, startNativeConnection } from '@/app/native-bridge/connection';
-import { createSessionReconnect } from '@/app/native-bridge/session-reconnect';
+import { createSessionReconnect, type SessionReconnect } from '@/app/native-bridge/session-reconnect';
 import { detectNativeTransport } from '@/app/native-bridge/transport';
 import { reopenPage } from '@/app/reopen-page';
 import { receivesSessionCookies } from '@/app/ssr-headers';
@@ -53,7 +53,13 @@ function readTasks<T>(request: Promise<T>): Promise<T> {
 export function getRouter() {
   const nativeConnection: Promise<NativeConnection> =
     typeof window === 'undefined' ? Promise.resolve({ kind: 'browser' }) : startNativeConnection(detectNativeTransport(window));
-  const reconnectSession = createSessionReconnect(nativeConnection);
+  const askAppToReconnect = createSessionReconnect(nativeConnection);
+  let handedOver: SessionReconnect | undefined;
+  function reconnectSession(): Promise<SessionReconnect> {
+    const answer = handedOver;
+    handedOver = undefined;
+    return answer ? Promise.resolve(answer) : askAppToReconnect();
+  }
   const { sessionRpc, rpcFor } = createTrpc({
     onSessionLost: ({ checkingUser }) => {
       if (checkingUser && !auth.hasUser()) return;
@@ -119,8 +125,16 @@ export function getRouter() {
   async function endSession() {
     await auth.clear();
   }
+  async function reconnectOrLeave() {
+    const answer = await askAppToReconnect();
+    if (answer === 'renewed' && (await auth.reloadUser().catch(() => null))) return router.invalidate();
+    await endSession();
+    if (answer === 'not-in-app') return router.navigate({ to: '/login', replace: true });
+    handedOver = answer === 'signed-out' ? answer : 'unknown';
+    return router.navigate({ to: '/', replace: true });
+  }
   function leaveForLogin() {
-    void endSession().then(() => router.navigate({ to: '/login', replace: true }));
+    void reconnectOrLeave();
   }
 
   const router = createTanStackRouter({
