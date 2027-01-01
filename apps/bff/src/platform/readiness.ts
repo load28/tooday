@@ -48,12 +48,41 @@ function createOutageLog(logger: Logger, check: string) {
   };
 }
 
+function shareInFlight<T>(run: () => Promise<T>): () => Promise<T> {
+  let inFlight: Promise<T> | null = null;
+  return () => {
+    inFlight ??= run().finally(() => {
+      inFlight = null;
+    });
+    return inFlight;
+  };
+}
+
 export function createReadiness(
   checks: ReadinessCheck[],
   { logger, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS }: { logger: Logger; timeoutMs?: number },
 ): Readiness {
   let draining = false;
-  const watched = checks.map((item) => ({ item, outageLog: createOutageLog(logger, item.name) }));
+  const probe = async (item: ReadinessCheck, outageLog: ReturnType<typeof createOutageLog>) => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      await Promise.race([
+        item.run(signal),
+        new Promise<never>((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      ]);
+      outageLog.passed();
+      return 'ok' as const;
+    } catch (error) {
+      if (!draining) outageLog.failed(error);
+      return 'fail' as const;
+    }
+  };
+  const watched = checks.map((item) => {
+    const outageLog = createOutageLog(logger, item.name);
+    return { item, status: shareInFlight(() => probe(item, outageLog)) };
+  });
   return {
     markDraining() {
       draining = true;
@@ -63,24 +92,7 @@ export function createReadiness(
     },
     async check() {
       if (draining) return { ready: false, draining, checks: {} };
-      const results = await Promise.all(
-        watched.map(async ({ item, outageLog }) => {
-          const signal = AbortSignal.timeout(timeoutMs);
-          try {
-            await Promise.race([
-              item.run(signal),
-              new Promise<never>((_, reject) => {
-                signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-              }),
-            ]);
-            outageLog.passed();
-            return [item, 'ok'] as const;
-          } catch (error) {
-            if (!draining) outageLog.failed(error);
-            return [item, 'fail'] as const;
-          }
-        }),
-      );
+      const results = await Promise.all(watched.map(async ({ item, status }) => [item, await status()] as const));
       return {
         ready: results.every(([item, status]) => status === 'ok' || !item.required),
         draining,

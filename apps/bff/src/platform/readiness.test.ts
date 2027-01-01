@@ -143,14 +143,15 @@ describe('준비 점검이 실패한 까닭 (T343)', () => {
     expect(lines.map(({ fields }) => fields?.code)).toEqual(['ECONNREFUSED', '57P03']);
   });
 
-  test('먼저 시작한 점검이 나중에 끝나면 끝난 차례대로 남긴다', async () => {
+  test('도는 점검에 겹쳐 온 점검은 그 점검의 실패를 함께 받고, 한 줄만 남긴다', async () => {
     const { lines, checkWith } = setup();
     const early = Promise.withResolvers<void>();
     const slow = checkWith(() => early.promise);
-    await checkWith(pass);
+    const joined = checkWith(pass);
     early.reject(refused);
     expect((await slow).ready).toBe(false);
-    await checkWith(pass);
+    expect((await joined).ready).toBe(false);
+    expect((await checkWith(pass)).ready).toBe(true);
     expect(lines).toEqual([failed({ code: 'ECONNREFUSED', message: refused.message }), recovered]);
   });
 
@@ -199,5 +200,87 @@ describe('준비 점검이 실패한 까닭 (T343)', () => {
     reject(refused);
     expect((await checked).ready).toBe(false);
     expect(lines).toEqual([]);
+  });
+});
+
+describe('겹쳐 온 점검 (T408)', () => {
+  function counted(answer: () => Promise<void>) {
+    const item = {
+      calls: 0,
+      answer,
+      run() {
+        item.calls += 1;
+        return item.answer();
+      },
+    };
+    return item;
+  }
+
+  test('도는 점검이 있으면 새로 시작하지 않고, 겹쳐 온 점검 모두 그 결과를 받는다', async () => {
+    const gate = Promise.withResolvers<void>();
+    const database = counted(() => gate.promise);
+    const readiness = createReadiness([{ name: 'database', required: true, run: () => database.run() }], silent);
+    const reports = Array.from({ length: 100 }, () => readiness.check());
+    gate.resolve();
+    expect(await Promise.all(reports)).toEqual(
+      Array.from({ length: 100 }, () => ({ ready: true, draining: false, checks: { database: 'ok' } })),
+    );
+    expect(database.calls).toBe(1);
+  });
+
+  test('점검이 끝난 뒤의 부름은 새로 돈다 — 실패 뒤에 되면 준비됨으로 돌아온다', async () => {
+    const database = counted(() => Promise.reject(new Error('down')));
+    const readiness = createReadiness([{ name: 'database', required: true, run: () => database.run() }], silent);
+    expect((await readiness.check()).ready).toBe(false);
+    database.answer = async () => {};
+    expect((await readiness.check()).ready).toBe(true);
+    expect(database.calls).toBe(2);
+  });
+
+  test('제한 시간을 넘기면 겹쳐 온 점검 모두 실패를 받고, 그 뒤의 부름은 새로 돈다', async () => {
+    const database = counted(() => new Promise(() => {}));
+    const readiness = createReadiness([{ name: 'database', required: true, run: () => database.run() }], {
+      ...silent,
+      timeoutMs: 20,
+    });
+    const reports = await Promise.all([readiness.check(), readiness.check(), readiness.check()]);
+    expect(reports.map(({ checks }) => checks.database)).toEqual(['fail', 'fail', 'fail']);
+    expect(database.calls).toBe(1);
+    database.answer = async () => {};
+    expect((await readiness.check()).ready).toBe(true);
+    expect(database.calls).toBe(2);
+  });
+
+  test('점검마다 따로 함께 쓴다 — 한 점검이 도는 동안 끝난 다른 점검은 새로 돈다', async () => {
+    const [databaseGate, redisGate] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const database = counted(() => databaseGate.promise);
+    const redis = counted(() => redisGate.promise);
+    const readiness = createReadiness(
+      [
+        { name: 'database', required: true, run: () => database.run() },
+        { name: 'redis', required: false, run: () => redis.run() },
+      ],
+      silent,
+    );
+    const reports = [readiness.check(), readiness.check()];
+    expect([database.calls, redis.calls]).toEqual([1, 1]);
+    redisGate.resolve();
+    await Bun.sleep(1);
+    reports.push(readiness.check());
+    expect([database.calls, redis.calls]).toEqual([1, 2]);
+    databaseGate.resolve();
+    expect(await Promise.all(reports)).toEqual(
+      Array.from({ length: 3 }, () => ({ ready: true, draining: false, checks: { database: 'ok', redis: 'ok' } })),
+    );
+  });
+
+  test('종료 중이면 도는 점검을 기다리지 않고 바로 준비 안 됨', async () => {
+    const gate = Promise.withResolvers<void>();
+    const readiness = createReadiness([{ name: 'database', required: true, run: () => gate.promise }], silent);
+    const running = readiness.check();
+    readiness.markDraining();
+    expect(await readiness.check()).toEqual({ ready: false, draining: true, checks: {} });
+    gate.resolve();
+    expect((await running).checks).toEqual({ database: 'ok' });
   });
 });
