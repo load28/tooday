@@ -169,6 +169,9 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 | 낼 때 | 256비트 난수를 hex 64자로 돌려주고, 저장소에는 SHA-256 해시와 앱 세션의 id, 만료(낸 때 + 60초)만 둔다 |
 | 쓸 때 | 읽기와 지우기를 한 명령으로 한다(Redis `GETDEL`, SQL `DELETE … RETURNING`). 동시에 여럿이 써도 하나만 앱 세션의 id를 받는다 |
 | 만료 | 앱의 시각으로 잰다. 낸 때부터 60초가 되면 쓰이지 않는다. 만료된 표도 쓰려 하면 지워진다 |
+| 받는 자격 (T429) | `auth.issueWebTicket`. 앱(`X-Client: native`)이 `Authorization: Bearer`로 보낸 살아 있는 세션만 받는다. 쿠키로 온 세션은 403이다. 브라우저 세션도 저장소에서는 딸린 세션이 아니라 앱 세션과 구별되지 않으므로, 자격이 온 길로 가른다 |
+| 켜기 (T429) | `BFF_WEB_TICKETS_ENABLED`(기본 꺼짐). 꺼져 있으면 404다. T416(딸린 세션)이 모든 Pod에 배포된 뒤에 켠다 |
+| 한도 (T429) | 사용자당 10회/10분(`webTicketUser`). 표는 처음 로그인과 `session.renew` 때만 받는다 |
 
 - 백엔드는 세션 저장소와 같이 고른다(`createWebTicketStore`). Redis가 있으면 `web-ticket:<해시>`에 60초 TTL로, 없으면 `web_tickets` 표에 둔다. 테스트는 메모리 어댑터도 쓴다.
 - SQL은 주기 작업 없이 표를 낼 때 만료된 행을 100개까지 지운다. 청소는 넣기와 다른 짧은 트랜잭션에서 하고, advisory 잠금(`pg_try_advisory_xact_lock`, 주기 작업과 같은 네임스페이스의 `web-ticket-sweep`)을 얻은 쪽만 한다.

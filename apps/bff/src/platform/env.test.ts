@@ -115,9 +115,17 @@ describe('숫자 설정의 최솟값·정수·기본값 (T275)', () => {
     'BFF_PG_MAX_LIFETIME_SECONDS',
     'BFF_IDLE_TIMEOUT_SECONDS',
     'BFF_EXPECTED_REPLICAS',
-    ...['LOGIN_IP', 'LOGIN_EMAIL_IP', 'LOGIN_EMAIL', 'SIGNUP_IP', 'REFRESH_IP', 'REAUTH_USER', 'TRPC_USER', 'TRPC_ANON'].flatMap(
-      (rule) => [`BFF_RATE_LIMIT_${rule}`, `BFF_RATE_LIMIT_${rule}_WINDOW_MS`],
-    ),
+    ...[
+      'LOGIN_IP',
+      'LOGIN_EMAIL_IP',
+      'LOGIN_EMAIL',
+      'SIGNUP_IP',
+      'REFRESH_IP',
+      'REAUTH_USER',
+      'WEB_TICKET_USER',
+      'TRPC_USER',
+      'TRPC_ANON',
+    ].flatMap((rule) => [`BFF_RATE_LIMIT_${rule}`, `BFF_RATE_LIMIT_${rule}_WINDOW_MS`]),
   ];
   const errorOf = (env: Env): string | null => {
     try {

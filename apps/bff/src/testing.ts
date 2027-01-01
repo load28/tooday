@@ -1,6 +1,7 @@
 import { type AppDeps, createApp } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { InMemoryRefreshTokenStore, InMemoryUserStore } from '#bff/modules/auth/adapters/memory';
+import { InMemoryWebTicketStore } from '#bff/modules/auth/adapters/memory/web-tickets';
 import {
   InMemoryProjectStore,
   InMemoryTaskDatabase,
@@ -56,6 +57,7 @@ export function testApp(deps: TestAppDeps) {
     takeovers: new InMemorySyncBroker({ logger: silentLogger }),
     sseSlots: null,
     readiness: createReadiness([], { logger: silentLogger }),
+    webTickets: new InMemoryWebTicketStore(),
     ...deps,
   });
 }

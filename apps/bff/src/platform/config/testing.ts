@@ -51,6 +51,7 @@ export function testConfig(overrides: Partial<BffConfig> = {}): BffConfig {
     passwordHash: DEFAULT_PASSWORD_HASH_LIMITS,
     sessionCutoffCacheTtlMs: MAX_SESSION_CUTOFF_CACHE_TTL_MS,
     minSupportedAppVersion: { ios: NO_MIN_APP_VERSION, android: NO_MIN_APP_VERSION },
+    webTicketsEnabled: false,
     sessionStoreRetry: { everyMs: 0, withinMs: 0 },
     ...overrides,
   };

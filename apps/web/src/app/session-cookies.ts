@@ -11,6 +11,7 @@ export const COOKIE_EFFECT = {
   logout: 'removed',
   logoutAll: 'removed',
   deleteAccount: 'removed',
+  issueWebTicket: 'kept',
 } as const satisfies Record<AuthProcedure, 'kept' | 'renewed' | 'removed'>;
 
 const COOKIE_LOCK_NAME = 'tooday:refresh';

@@ -448,3 +448,4 @@
 | T425 | [Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T425-android-web-shell.md) | 중간 | ✅ 완료 |
 | T426 | [회차에서 설계·개발 에이전트를 없애고 리뷰어가 관점별로 본다](T426-reviewer-only-rounds.md) | 중간 | 🚧 진행중 |
 | T427 | [PR에서는 비밀값 검사만 돌리고 나머지 CI는 main과 수동 실행으로 옮긴다](T427-skip-slow-pr-ci.md) | 높음 | ✅ 완료 |
+| T429 | [앱 세션이 WebView용 표를 받는 auth.issueWebTicket을 더한다](T429-issue-web-ticket.md) | 높음 | ✅ 완료 |

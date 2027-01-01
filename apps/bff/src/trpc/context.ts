@@ -5,7 +5,7 @@ import type { Context as HonoContext } from 'hono';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { serializeAccessCookie, serializeAuthCookieRemovals, serializeRefreshCookie } from '#bff/modules/auth/cookies';
 import { checkSession, type SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
-import { extractAccessToken, isMeantForAnotherAccount, readAuthCookie } from '#bff/modules/auth/token';
+import { isMeantForAnotherAccount, readAccessCredential, readAuthCookie } from '#bff/modules/auth/token';
 import { getClientIp } from '#bff/platform/client-ip';
 import type { BffConfig } from '#bff/platform/config';
 import type { RateLimitRuleName } from '#bff/platform/config/limits';
@@ -20,6 +20,8 @@ import type { UserTurns } from '#bff/platform/user-turns';
 
 export interface RequestSession {
   userId: string | null;
+  /** 살아 있는 세션의 id(액세스 JWT의 sid). 살아 있지 않으면 null */
+  sessionId: string | null;
   unverifiable: boolean;
   accountChanged: boolean;
 }
@@ -34,6 +36,8 @@ export type TrpcContext = {
    * 살아 있는 세션이 없을 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
    */
   hasCredential: boolean;
+  /** 액세스 토큰이 온 길. 표 발급(T429)은 Bearer로 온 앱 세션에만 한다 */
+  accessCredentialSource: 'bearer' | 'cookie' | null;
   /** 리프레시 쿠키 — auth.refresh(회전)와 logout(폐기)용 */
   refreshToken: string | null;
   setAuthCookies: (tokens: TokenPair) => void;
@@ -81,13 +85,15 @@ export function createContextFactory({
   readTurns,
 }: TrpcContextDeps) {
   return (opts: FetchCreateContextFnOptions, c: HonoContext): TrpcContext => {
-    const accessToken = extractAccessToken({ c, cookieName: config.accessCookieName });
+    const accessCredential = readAccessCredential({ c, cookieName: config.accessCookieName });
+    const accessToken = accessCredential?.token ?? null;
     // 인증 핫패스 — 액세스 JWT 검증 + 세션 라이브니스 체크(즉시 무효화). 유저 조회는 안 탐.
     const readSession = async (): Promise<RequestSession> => {
       const session = await checkSession({ token: accessToken, accessTokens, refreshTokens, users, warnThrottled, retryWindow });
       const userId = session.status === 'live' ? session.claims.userId : null;
       return {
         userId,
+        sessionId: session.status === 'live' ? session.claims.sessionId : null,
         unverifiable: session.status === 'unverifiable',
         accountChanged: userId !== null && isMeantForAnotherAccount({ c, userId }),
       };
@@ -109,6 +115,7 @@ export function createContextFactory({
         return claims?.userId ?? null;
       },
       hasCredential: accessToken !== null || refreshToken !== null,
+      accessCredentialSource: accessCredential?.source ?? null,
       refreshToken,
       setAuthCookies: (tokens) => {
         opts.resHeaders.append('set-cookie', serializeAccessCookie({ config, token: tokens.accessToken }));
