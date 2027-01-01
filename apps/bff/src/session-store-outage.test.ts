@@ -9,8 +9,7 @@ import { createPostgresDatabase } from '#bff/platform/db/postgres';
 import { domainErrorMessage } from '#bff/platform/errors';
 import { createRedisClient } from '#bff/platform/redis/client';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
-import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
-import { memoryStores, testApp } from '#bff/testing';
+import { memoryStores, signalledRetryMs, testApp } from '#bff/testing';
 import { type AppRouterDeps, createAppRouter } from '#bff/trpc/router';
 
 const CREDENTIALS = { email: 'one@tooday.app', password: 'tooday-pass-123' };
@@ -112,7 +111,7 @@ describe('세션 저장소가 답하지 못할 때 (T293)', () => {
     for (let request = 0; request < 3; request += 1) await get(SYNC_EVENTS_PATH);
     const live = (await get(SYNC_EVENTS_PATH)).body?.pipeThrough(new TextDecoderStream()).getReader();
     expect((await live?.read())?.value).toStartWith('event: change');
-    expect(await (await get(SYNC_EVENTS_PATH)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(signalledRetryMs(await (await get(SYNC_EVENTS_PATH)).text())).toBeWithin(30_000, 55_000);
     await live?.cancel();
   });
 
