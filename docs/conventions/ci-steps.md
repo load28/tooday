@@ -1,6 +1,8 @@
-# PR 검사 단계 — 빠지거나 바뀌면 CI가 실패한다
+# 검증 단계 — 빠지거나 바뀌면 CI가 실패한다
 
-PR마다 도는 워크플로(`test.yml`, `security.yml`, `secrets.yml`)의 모든 단계는 아래 둘 중 하나다.
+검증 워크플로의 모든 단계는 아래 둘 중 하나다. 검증 워크플로는 필터 없는 `pull_request`나 main의 모든 커밋에
+도는 `push`로 도는 워크플로다(`test.yml`, `security.yml`, `secrets.yml`). 2027-01-02부터 PR에서는 `secrets.yml`만 돌고,
+`test.yml`과 `security.yml`은 main에 머지된 뒤와 수동 실행 때 돈다([T427](../tasks/T427-skip-slow-pr-ci.md)).
 [`scripts/ci/pr-check-steps.test.ts`](../../scripts/ci/pr-check-steps.test.ts)가 둘을 모두 비교하므로,
 단계를 지우거나 다르게 돌게 바꾸면 "PR check steps" 단계가 실패하고 무엇을 고칠지 알려 준다.
 
@@ -11,7 +13,7 @@ PR마다 도는 워크플로(`test.yml`, `security.yml`, `secrets.yml`)의 모�
 
 ## 단계를 더하거나 고칠 때
 
-- scripts에 테스트나 검사를 더하면 PR 워크플로에 한 줄 단계를 둔다. 표는 고치지 않는다.
+- scripts에 테스트나 검사를 더하면 검증 워크플로에 한 줄 단계를 둔다. 표는 고치지 않는다.
 - 도구를 직접 부르는 단계를 더하거나 바꾸면 `.github/pr-tool-steps.yml`에도 같은 단계를 같은 순서로 적는다.
   `uses`는 `@` 뒤 버전을 빼고 적는다. 그래서 액션 버전을 올리는 Dependabot PR은 표를 고치지 않아도 된다.
 - 워크플로나 job의 `env`는 이름만 적는다. 그 값(도구 버전, sha256)을 바꿀 때는 표를 고치지 않는다.
@@ -20,7 +22,7 @@ PR마다 도는 워크플로(`test.yml`, `security.yml`, `secrets.yml`)의 모�
   이름을 보는 것은 `BUN_OPTIONS`나 `TF_CLI_ARGS_test`처럼 명령의 인자를 바꾸는 변수가 있어서다
   ([Bun](https://bun.sh/docs/runtime/environment-variables),
   [Terraform](https://developer.hashicorp.com/terraform/cli/config/environment-variables)).
-- PR마다 도는 워크플로를 새로 만들면 표에 그 파일의 job을 모두 적고, 아래 두 단계를 둔다.
+- 검증 워크플로를 새로 만들면 표에 그 파일의 job을 모두 적고, 아래 두 단계를 둔다.
 - 테스트만 쓰는 모듈은 `scripts/ci` 밖에 둔다. `scripts/ci`의 파일은 단계가 부르거나 다른 스크립트가 import해야 한다.
 
 ## 바깥 파일은 `fetch-pinned-file.ts`로 받는다
@@ -76,7 +78,7 @@ job이 모두 빠진 것으로 보고 실패한다.
   모든 PR 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
   이것을 막는 것은 GitHub의 필수 검사(저장소 설정)이고, 2026-12-22 현재 main에 켜져 있지 않다.
 - 여러 단계가 부르는 파일이 그중 한 단계에서 빠지는 것(`utc-date.test.ts`, `pinned-download.test.ts`).
-  다른 단계가 부르는 동안은 그 파일이 PR마다 돈다.
+  다른 단계가 부르는 동안은 그 파일이 검증 워크플로에서 돈다.
 - `push`·`schedule` 트리거, `permissions`, `concurrency`의 변경. `security.yml`의 `schedule`을 지우면 주간 감시가
   사라지지만 알리지 않는다. `secrets.yml`의 트리거와 `concurrency`는 `secret-scan.test.ts`가 본다.
 - 처음부터 `pull_request`에 필터를 두거나 다른 이벤트로만 도는 새 워크플로의 단계. 워크플로 파일이 늘어난 것은

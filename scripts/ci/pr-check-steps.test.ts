@@ -47,15 +47,28 @@ const toolJob = (workflow: Fields, job: Fields): Fields => ({
     .map(withoutActionVersion),
 });
 
-const runsOnEveryPullRequest = ({ on }: Fields): boolean =>
-  [on].flat().includes('pull_request') || fields(on)?.pull_request === null;
+const pushesEveryMainCommit = (filter: unknown): boolean => {
+  if (filter === null) return true;
+  const push = fields(filter);
+  if (push === undefined || push.paths !== undefined || push['paths-ignore'] !== undefined) return false;
+  return push.branches === undefined || (Array.isArray(push.branches) && push.branches.includes('main'));
+};
+
+const runsOnEveryCommit = ({ on }: Fields): boolean => {
+  const events = [on].flat();
+  if (events.includes('pull_request') || events.includes('push')) return true;
+  const triggers = fields(on);
+  return (
+    triggers !== undefined && (triggers.pull_request === null || ('push' in triggers && pushesEveryMainCommit(triggers.push)))
+  );
+};
 
 const workflows = Object.fromEntries(
   readdirSync(workflowsDir)
     .filter((file) => ['.yml', '.yaml'].includes(extname(file)))
     .sort()
     .flatMap((file) => readResources(join(workflowsDir, file)).map((workflow) => [file, workflow] as const))
-    .filter(([, workflow]) => runsOnEveryPullRequest(workflow)),
+    .filter(([, workflow]) => runsOnEveryCommit(workflow)),
 );
 
 const jobsOf = (workflow: Fields): readonly (readonly [string, Fields])[] =>
@@ -109,12 +122,17 @@ describe('표에 적지 않는 단계', () => {
   });
 });
 
-test('PR마다 도는 워크플로는 pull_request에 필터가 없다', () => {
-  expect(runsOnEveryPullRequest({ on: { pull_request: null, push: { branches: ['main'] } } })).toBe(true);
-  expect(runsOnEveryPullRequest({ on: 'pull_request' })).toBe(true);
-  expect(runsOnEveryPullRequest({ on: ['push', 'pull_request'] })).toBe(true);
-  expect(runsOnEveryPullRequest({ on: { pull_request: { paths: ['apps/**'] } } })).toBe(false);
-  expect(runsOnEveryPullRequest({ on: { push: null } })).toBe(false);
+test('검증 워크플로는 필터 없는 pull_request나 main의 모든 커밋에 도는 push로 돈다', () => {
+  expect(runsOnEveryCommit({ on: { pull_request: null, push: { branches: ['main'] } } })).toBe(true);
+  expect(runsOnEveryCommit({ on: 'pull_request' })).toBe(true);
+  expect(runsOnEveryCommit({ on: ['push', 'pull_request'] })).toBe(true);
+  expect(runsOnEveryCommit({ on: { push: null } })).toBe(true);
+  expect(runsOnEveryCommit({ on: { push: { branches: ['main'] }, workflow_dispatch: null } })).toBe(true);
+  expect(runsOnEveryCommit({ on: { pull_request: { paths: ['apps/**'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { push: { branches: ['main'], paths: ['native/**'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { push: { branches: ['main'], 'paths-ignore': ['docs/**'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { push: { branches: ['release/*'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { workflow_dispatch: null, schedule: [{ cron: '0 0 * * 1' }] } })).toBe(false);
 });
 
 test.each([
@@ -126,7 +144,7 @@ test.each([
   expect(toolJob(workflow, job).env).toEqual(env);
 });
 
-describe('PR 검사 단계', () => {
+describe('검증 워크플로의 단계', () => {
   const inRepo = (pattern: string): readonly string[] => [...new Bun.Glob(pattern).scanSync({ cwd: repo })].sort();
   const tests = inRepo('scripts/**/*.test.ts');
   const ciFiles = inRepo('scripts/ci/**/*').filter((file) => !tests.includes(file));
@@ -143,7 +161,7 @@ describe('PR 검사 단계', () => {
     const uncalled = [...tests, ...entryPoints].filter((file) => !called.includes(file));
     expect(
       uncalled,
-      'PR마다 도는 단계가 아래 파일을 부르지 않는다. .github/workflows/test.yml이나 security.yml에 ' +
+      '검증 워크플로(필터 없는 PR이나 main의 모든 커밋에 도는 것)가 아래 파일을 부르지 않는다. .github/workflows/test.yml이나 security.yml에 ' +
         '`bun test ./<테스트 파일>` 또는 `bun <스크립트> <인자>` 한 줄로 된 단계를 둔다. ' +
         '테스트만 쓰는 모듈은 scripts/ci 밖에 두고, 쓰지 않는 파일은 지운다',
     ).toEqual([]);
@@ -154,7 +172,7 @@ describe('PR 검사 단계', () => {
     expect(missing, '단계가 부르는 아래 파일이 없다. 파일 이름을 바꿨거나 지웠으면 단계도 함께 고친다').toEqual([]);
   });
 
-  test('이 테스트와 실패를 숨기는 키 검사는 PR 워크플로마다 돈다', () => {
+  test('이 테스트와 실패를 숨기는 키 검사는 검증 워크플로마다 돈다', () => {
     const unguarded = Object.entries(workflows).flatMap(([file, workflow]) => {
       const runs = jobsOf(workflow).flatMap(([, job]) => stepsOf(job).map(({ run }) => run));
       return guards.filter((guard) => !runs.includes(guard)).map((guard) => `${file}: ${guard}`);
@@ -178,11 +196,11 @@ describe('PR 검사 단계', () => {
     ),
   );
 
-  test('PR마다 도는 job이 표에 적은 것과 같다', () => {
+  test('검증 워크플로의 job이 표에 적은 것과 같다', () => {
     expect(
       [...actual.keys()].sort(),
-      `PR마다 도는 job(+)이 ${toolStepsFile}(-)과 다르다. 의도한 변경이면 표에서도 job을 더하거나 뺀다. ` +
-        '워크플로가 통째로 빠져 보이면 on.pull_request가 없거나 필터가 있다',
+      `검증 워크플로의 job(+)이 ${toolStepsFile}(-)과 다르다. 의도한 변경이면 표에서도 job을 더하거나 뺀다. ` +
+        '워크플로가 통째로 빠져 보이면 필터 없는 on.pull_request도, main의 모든 커밋에 도는 on.push도 없다',
     ).toEqual([...expected.keys()].sort());
   });
 

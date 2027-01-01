@@ -28,7 +28,7 @@ web Pod에서 bff Pod로 가는 내부 연결은 웹과 API의 호스트가 같�
 | `deploy/argocd` | Argo CD 프로젝트·Application |
 | `deploy/terraform` | AWS 인프라(VPC·EKS·RDS·ElastiCache·ECR·OIDC·Secrets Manager·애드온) |
 | `.github/workflows/images.yml` | 이미지 빌드·푸시 + 운영 overlay 태그 갱신 |
-| `.github/workflows/test.yml`의 `images` job | PR마다 같은 Dockerfile로 두 이미지를 만들고 켜 본다("PR마다 운영 이미지 켜 보기" 절) |
+| `.github/workflows/test.yml`의 `images` job | main에 머지될 때마다(필요하면 PR 브랜치에서 수동으로) 같은 Dockerfile로 두 이미지를 만들고 켜 본다("운영 이미지 켜 보기" 절) |
 | `scripts/local-cluster.sh` | 로컬 kind 환경 |
 
 ## 로컬 분산 환경 (kind)
@@ -69,7 +69,7 @@ scripts/local-cluster.sh down
 확인한 동작(2026-12-05): BFF 3 Pod 중 한 Pod에 연 SSE가 다른 Pod에서 만든 태스크 신호를 받는다(Redis pub/sub).
 롤링 재시작 동안 초당 약 20개 요청 216개 중 실패 0개.
 
-## PR마다 운영 이미지 켜 보기 (T244)
+## 운영 이미지 켜 보기 (T244)
 
 `test.yml`의 `images` job이 `apps/bff/Dockerfile`과 `apps/web/Dockerfile`로 이미지를 만들고, `scripts/ci/check-production-images.ts`가
 배포와 같은 순서로 켜서 응답을 확인한다. 앞 단계가 실패하면 멈추고, 이유와 켠 컨테이너의 상태·로그를 찍는다.

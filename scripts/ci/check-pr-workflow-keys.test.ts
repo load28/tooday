@@ -129,11 +129,11 @@ describe('통과', () => {
     const { stdout } = run({
       'a.yml': workflow({ one: job(), two: job({}, [step(), step()]) }),
       'b.yaml': workflow(undefined, { on: 'merge_group' }),
-      'c.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null } }),
+      'images.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null } }),
     });
     expect(stdout).toContain(
       '검사한 워크플로 2개(a.yml, b.yaml)의 job 3개·단계 4개가 모두 허용 목록 안의 키만 쓰고 run 단계 기본 셸이 bash다. ' +
-        '예약·수동 실행이나 main 브랜치 push로만 도는 워크플로 1개(c.yml)는 검사하지 않았다',
+        '배포 워크플로 1개(images.yml)는 검사하지 않았다',
     );
   });
 });
@@ -245,7 +245,7 @@ describe('워크플로 defaults.run.shell은 정확히 bash여야 한다', () =>
     expect(errorsOf(result.stdout)[0]).toStartWith(`::error file=${join(result.dir, 'b.yml')}::`);
   });
 
-  test('main 브랜치 push로만 도는 워크플로는 defaults가 없어도 검사하지 않는다', () => {
+  test('배포 워크플로는 defaults가 없어도 검사하지 않는다', () => {
     const { exitCode, stdout } = run({
       'test.yml': workflow(),
       'images.yml': workflow(undefined, { on: { push: { branches: ['main'] }, workflow_dispatch: null }, defaults: undefined }),
@@ -303,30 +303,22 @@ describe('job defaults.run은 있으면 shell이 정확히 bash여야 한다(워
   });
 });
 
-describe('예외가 아닌 트리거가 하나라도 있으면 검사한다', () => {
+describe('트리거와 무관하게 검사한다', () => {
   test.each([
     ['pull_request', { pull_request: null }],
     ['pull_request_target', { pull_request_target: { types: ['opened'] } }],
     ['merge_group', { merge_group: null }],
-    ['pull_request_review', { pull_request_review: { types: ['submitted'] } }],
-    ['pull_request_review_comment', { pull_request_review_comment: null }],
     ['모르는 이벤트 issues', { issues: null }],
-    ['문자열 pull_request_target', 'pull_request_target'],
     ['문자열 push(필터 없음)', 'push'],
-    ['배열 [push]', ['push']],
-    ['배열 [schedule, push]', ['schedule', 'push']],
-    ['push: null', { push: null }],
-    ['push branches [main, release/*]', { push: { branches: ['main', 'release/*'] } }],
-    ['push branches [main, dev]', { push: { branches: ['main', 'dev'] } }],
-    ['push branches [ma*]', { push: { branches: ['ma*'] } }],
-    ['push branches [!main]', { push: { branches: ['!main'] } }],
-    ['push branches [Main]', { push: { branches: ['Main'] } }],
-    ['push branches []', { push: { branches: [] } }],
-    ['push branches 문자열 main', { push: { branches: 'main' } }],
-    ['push branches [main] + tags', { push: { branches: ['main'], tags: ['v*'] } }],
-    ['push branches-ignore', { push: { 'branches-ignore': ['dev'] } }],
-    ['push paths만', { push: { paths: ['apps/**'] } }],
-    ['schedule + 필터 없는 push', { schedule: [{ cron: '0 0 * * 1' }], push: null }],
+    ['push branches [main]', { push: { branches: ['main'] } }],
+    ['push branches [main] + paths', { push: { branches: ['main'], paths: ['apps/**'] } }],
+    ['schedule', { schedule: [{ cron: '0 0 * * 1' }] }],
+    ['workflow_dispatch', { workflow_dispatch: null }],
+    ['문자열 workflow_dispatch', 'workflow_dispatch'],
+    [
+      'main push + schedule + workflow_dispatch',
+      { push: { branches: ['main'] }, schedule: [{ cron: '0 0 * * 1' }], workflow_dispatch: null },
+    ],
     ['on이 없다', undefined],
   ])('%s', (_, on) => {
     expectErrors(runOne(workflow({ checks: job({ if: false }) }, { on })), ['jobs.checks: if가 있다']);
@@ -350,25 +342,22 @@ describe('예외가 아닌 트리거가 하나라도 있으면 검사한다', ()
   });
 });
 
-describe('예약·수동 실행과 main 브랜치 push로만 돌면 검사하지 않는다', () => {
-  test.each([
-    ['push branches [main]', { push: { branches: ['main'] } }],
-    ['push branches [main] + paths', { push: { branches: ['main'], paths: ['apps/**'] } }],
-    ['push branches [main] + paths-ignore', { push: { branches: ['main'], 'paths-ignore': ['docs/**'] } }],
-    ['push branches [main, main]', { push: { branches: ['main', 'main'] } }],
-    ['schedule', { schedule: [{ cron: '0 0 * * 1' }] }],
-    ['workflow_dispatch', { workflow_dispatch: null }],
-    ['문자열 workflow_dispatch', 'workflow_dispatch'],
-    ['배열 [schedule, workflow_dispatch]', ['schedule', 'workflow_dispatch']],
-    ['셋 모두', { push: { branches: ['main'], paths: ['apps/**'] }, schedule: [{ cron: '0 0 * * 1' }], workflow_dispatch: null }],
-  ])('%s', (_, on) => {
-    const { exitCode, stdout } = run({
-      'test.yml': workflow(),
-      'other.yml': workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { on }),
-    });
+describe('배포 워크플로 목록의 파일만 검사하지 않는다', () => {
+  const hiding = workflow({ checks: job({ if: false }, [step({ 'continue-on-error': true })]) }, { defaults: undefined });
+
+  test.each(['images.yml', 'deploy-pages.yml'])('%s', (name) => {
+    const { exitCode, stdout } = run({ 'test.yml': workflow(), [name]: hiding });
     expect(errorsOf(stdout)).toEqual([]);
     expect(exitCode).toBe(0);
-    expect(stdout).toContain('main 브랜치 push로만 도는 워크플로 1개(other.yml)는 검사하지 않았다');
+    expect(stdout).toContain(`배포 워크플로 1개(${name})는 검사하지 않았다`);
+  });
+
+  test.each(['images.yaml', 'Images.yml', 'images-copy.yml', 'deploy.yml'])('이름이 정확히 같지 않으면 검사한다: %s', (name) => {
+    expectErrors(run({ 'test.yml': workflow(), [name]: hiding }), [
+      shellError('defaults.run', 'undefined'),
+      'jobs.checks: if가 있다',
+      'jobs.checks.steps[0](Typecheck): continue-on-error가 있다',
+    ]);
   });
 });
 
@@ -401,8 +390,8 @@ describe('형태', () => {
     ],
     [
       '검사할 워크플로가 0개',
-      () => runOne(workflow(undefined, { on: { schedule: [{ cron: '0 0 * * 1' }] } })),
-      ['검사할 워크플로가 없다 — 모든 워크플로가 예약·수동 실행이나 main 브랜치 push로만 돈다'],
+      () => run({ 'images.yml': workflow() }),
+      ['검사할 워크플로가 없다 — 배포 워크플로(deploy-pages.yml, images.yml) 말고 워크플로가 없다'],
     ],
     ['워크플로 파일이 없다', () => run({ 'README.md': '# x' }), ['검사할 워크플로가 없다']],
   ])('%s', (_, result, messages) => {
