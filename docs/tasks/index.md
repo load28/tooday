@@ -431,3 +431,4 @@
 | T408 | [겹쳐 온 준비 점검은 도는 점검 하나의 결과를 함께 받는다](T408-share-overlapping-readiness-check.md) | 높음 | ✅ 완료 |
 | T409 | [앱을 열 때 변경을 연결의 첫 신호로 한 번만 당긴다](T409-pull-changes-once-on-open.md) | 중간 | ✅ 완료 |
 | T410 | [업무 범위 종류의 뜻을 종류마다 한 곳에 둔다](T410-task-scope-kinds-in-one-table.md) | 중간 | ✅ 완료 |
+| T411 | [네이티브 앱(WebView)을 설계한다](T411-native-webview-app-design.md) | 중간 | ✅ 완료 |
