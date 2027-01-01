@@ -9,7 +9,7 @@
 - [docs/authentication-architecture.md](docs/authentication-architecture.md) — 인증 구조.
 - [docs/task-sharing-architecture.md](docs/task-sharing-architecture.md) — 태스크 공유 설계 제안
   (미구현). 지금 동기화 원리(스냅샷+seq+tombstone+커서)를 재사용해 채팅 공유·변경 반영을 얹는 방법.
-- [docs/native-app-architecture.md](docs/native-app-architecture.md) — 네이티브 앱(WebView) 설계 제안
+- [docs/native-app-architecture.md](docs/native-app-architecture.md) — 네이티브 앱(Swift·Kotlin WebView) 설계 제안
   (미구현). 세션은 웹의 쿠키만 쓰고, 앱은 브리지·수명·딥링크를 맡는다.
 
 ## 태스크 관리 (docs/tasks/)
