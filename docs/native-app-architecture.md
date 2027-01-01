@@ -31,7 +31,7 @@ BFF에는 이어진 세션, 한 번만 쓰는 표, 설정으로 바꾸는 최소
 | 최소 버전 | iOS 16.4. 이때부터 [Safari로 WebView를 들여다볼 수 있다](https://developer.apple.com/documentation/webkit/wkwebview/isinspectable) | Android 8.0(API 26). 이때부터 [렌더러가 죽은 것을 알 수 있다](https://developer.android.com/reference/android/webkit/WebViewClient) |
 | 대상 버전 | 제출할 때의 Xcode 기본값 | API 36. [Google Play가 요구한다](https://developer.android.com/google/play/requirements/target-sdk) |
 | 지원 기기 | iPhone 전용. iPad에서는 [호환 모드로 돈다](https://developer.apple.com/app-store/review/guidelines/#hardware-compatibility)(App Review 2.4.1). 기기는 뒤에 더할 수 있어도 [뺄 수 없어](https://developer.apple.com/library/archive/qa/qa1623/_index.html) iPhone으로 시작한다 | - |
-| 더하는 라이브러리 | 없음 | `androidx.webkit`, `androidx.activity`, Material Components(탭바) |
+| 더하는 라이브러리 | 없음 | `androidx.webkit`, `androidx.activity`, `androidx.core`(인셋), Material Components(탭바) |
 
 ```
 native/
@@ -259,8 +259,8 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 | --- | --- |
 | `biome.json` | `**/*.json`을 모두 검사해 Xcode가 만드는 `Contents.json`도 걸린다. `!native`를 더한다 |
 | `.gitignore` | Xcode와 Gradle의 빌드 산출물, 서명 키 |
-| `.github/workflows/native.yml` | iOS. macOS 러너에서 `native/ios/**`가 바뀔 때만 돈다 |
-| `.github/workflows/native-android.yml` | Android. Ubuntu 러너에서 `native/android/**`가 바뀔 때만 돈다. `paths`는 워크플로 단위라 iOS와 파일을 나눠 한쪽만 바뀌면 그쪽 job만 돈다 |
+| `.github/workflows/native.yml` | iOS. macOS 러너에서 `native/ios/**`와 브리지 계약(`packages/shared/src/native-bridge*`)이 바뀔 때만 돈다 |
+| `.github/workflows/native-android.yml` | Android. Ubuntu 러너에서 `native/android/**`가 바뀔 때만 돈다. `paths`는 워크플로 단위라 iOS와 파일을 나눠 한쪽만 바뀌면 그쪽 job만 돈다. 브리지 계약 경로는 a2(Android 브리지)에서 더한다 |
 | `.github/dependabot.yml` | Gradle 의존성과 Gradle Wrapper(`native/android`) |
 
 `apps/*` 밖이라 Dockerfile, 워크스페이스, 이미지 빌드(`images.yml`)는 바꾸지 않는다.
@@ -292,6 +292,7 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 
 `native/android`에는 웹을 띄우는 WebView 하나와 [여는 주소](#여는-주소)의 규칙만 있다. 로그인, 브리지, 오류 화면, 뒤로 가기, 렌더러 종료 복구는 아직 없다.
 렌더러가 죽으면 지금은 앱도 함께 끝난다.
+`allowBackup=false`는 [Android 12 이상의 기기 간 이전을 막지 않는다](https://developer.android.com/about/versions/12/behavior-changes-12#backup-restore). 그래서 WebView 쿠키(`app_webview`)도 새 기기로 옮겨질 수 있다. a4에서 `dataExtractionRules`로 막는다.
 
 1. `bun run dev`로 웹과 BFF를 띄운다.
 2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`으로 에뮬레이터의 `localhost:3000`을 맥의 웹에 잇는다.
@@ -303,11 +304,13 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 | release | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 | 허용하지 않는다(대상 API 28부터의 기본값) |
 
 - `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다.
+- 주소의 출처는 WebView가 준 `WebResourceRequest.url`(`android.net.Uri`)의 스킴, 호스트, 포트로 만든다. `java.net.URI`는 `?q=a|b`, `#a#b` 같은 WebView의 올바른 주소를 읽지 못해 쓰지 않는다. 설정값 `WEB_ORIGIN`만 `java.net.URI`로 엄격하게 읽는다.
+- 표를 내는 숨은 WebView(a5)는 `WebShell`과 `LinkPolicy`를 다시 쓰지 않고 자기 정책을 갖는다.
 - `addWebMessageListener`가 없거나 WebView 패키지가 없으면 웹을 열지 않고 업데이트 화면을 보인다. 버튼은 지금 WebView 패키지의 Play 페이지를 연다.
 - 같은 출처의 `target="_blank"`는 같은 WebView에서 연다(`setSupportMultipleWindows(false)`). 다른 출처의 `https` 하위 프레임은
   [`shouldOverrideUrlLoading`에 오지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading%28android.webkit.WebView,%20android.webkit.WebResourceRequest%29). 이것은 웹의 CSP `default-src 'self'`(`apps/web/src/app/security-headers.ts`)가 막는다.
 - 버전은 `gradle/libs.versions.toml` 한 곳에 정확한 값으로만 적는다. 플러그인도 같다. `+`, 범위, `latest.*`는 `failOnNonReproducibleResolution()` 때문에
-  빌드가 실패한다([Gradle](https://docs.gradle.org/8.14.3/dsl/org.gradle.api.artifacts.ResolutionStrategy.html#org.gradle.api.artifacts.ResolutionStrategy:failOnNonReproducibleResolution%28%29)). 실제로 `1.14.+`와 `latest.release`를 넣으면 빌드가 실패했다. 코드에서 직접 쓰는 라이브러리는 직접 선언한다.
+  빌드가 실패한다. 플러그인은 [루트의 스크립트 classpath로 해석되므로](https://docs.gradle.org/8.14.3/userguide/plugins.html) 루트 `buildscript`의 설정에도 같은 규칙을 건다([Gradle](https://docs.gradle.org/8.14.3/dsl/org.gradle.api.artifacts.ResolutionStrategy.html#org.gradle.api.artifacts.ResolutionStrategy:failOnNonReproducibleResolution%28%29)). 실제로 라이브러리에 `1.14.+`와 `latest.release`, AGP와 Kotlin 플러그인에 `+`를 넣으면 빌드가 실패했다. 코드에서 직접 쓰는 라이브러리는 직접 선언한다.
 - Gradle은 레포의 Wrapper(8.14.3)로 돌린다. 배포판 sha256을 `gradle-wrapper.properties`에 적어 받은 파일을 검사하고([Gradle Wrapper](https://docs.gradle.org/8.14.3/userguide/gradle_wrapper.html#sec:verification)),
   CI의 `setup-gradle`이 `gradle-wrapper.jar`를 검사한다.
 - `gradle.properties`가 AGP의 SDK 자동 설치와 JDK 자동 받기를 끈다. SDK는 platform 36과 build-tools 36.1.0을 미리 깔아 둔다.

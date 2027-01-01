@@ -444,4 +444,4 @@
 | T421 | [웹이 앱 안에서 도는지 아는 방법을 정한다](T421-decide-in-app-detection.md) | 높음 | ✅ 완료 |
 | T423 | [웹이 브리지로 앱에 연결을 청한다](T423-web-native-bridge-connection.md) | 높음 | ✅ 완료 |
 | T424 | [iOS의 WebShell 주인 객체가 브리지로 initialize에 답한다](T424-ios-web-shell-bridge.md) | 높음 | ✅ 완료 |
-| T425 | [Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T425-android-web-shell.md) | 중간 | 진행중 |
+| T425 | [Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T425-android-web-shell.md) | 중간 | 🚧 진행중 |

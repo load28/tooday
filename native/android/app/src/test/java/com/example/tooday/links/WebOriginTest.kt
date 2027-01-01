@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.net.URI
 
 class WebOriginTest {
     private val webOrigin = WebOrigin("https", "app.example.com", 443)
@@ -53,26 +54,43 @@ class WebOriginTest {
     }
 
     @Test
-    fun sameOrigin() {
+    fun readsComponents() {
         listOf(
-            "https://app.example.com",
-            "https://APP.example.com/tasks?a=1#b",
-            "https://app.example.com:443/",
-        ).forEach { value ->
-            assertEquals(value, webOrigin, WebOrigin.of(value))
+            Triple("https", "app.example.com", -1),
+            Triple("HTTPS", "APP.example.com", -1),
+            Triple("https", "app.example.com", 443),
+        ).forEach { (scheme, host, port) ->
+            assertEquals("$scheme $host $port", webOrigin, WebOrigin.of(scheme, host, port))
         }
+        assertEquals(WebOrigin("http", "localhost", 80), WebOrigin.of("http", "localhost", -1))
+        assertEquals(WebOrigin("https", "app_x.example.com", 443), WebOrigin.of("https", "app_x.example.com", -1))
     }
 
     @Test
     fun otherOrigin() {
         listOf(
-            "https://app.example.com:8443/",
-            "https://api.example.com/",
-            "https://example.com/",
-            "https://app.example.com./",
-            "intent://app.example.com/",
-        ).forEach { value ->
-            assertNotEquals(value, webOrigin, WebOrigin.of(value))
+            Triple("https", "app.example.com", 8443),
+            Triple("https", "api.example.com", -1),
+            Triple("https", "example.com", -1),
+            Triple("https", "app.example.com.", -1),
+            Triple("http", "app.example.com", -1),
+        ).forEach { (scheme, host, port) ->
+            assertNotEquals("$scheme $host $port", webOrigin, WebOrigin.of(scheme, host, port))
+        }
+    }
+
+    @Test
+    fun readsNothingButWebSchemesWithAHost() {
+        listOf(
+            Triple("intent", "app.example.com", -1),
+            Triple("tooday", "app.example.com", -1),
+            Triple("file", "", -1),
+            Triple("javascript", null, -1),
+            Triple(null, "app.example.com", -1),
+            Triple("https", null, -1),
+            Triple("https", "", -1),
+        ).forEach { (scheme, host, port) ->
+            assertNull("$scheme $host $port", WebOrigin.of(scheme, host, port))
         }
     }
 
@@ -87,8 +105,9 @@ class WebOriginTest {
     @Test
     fun urlHasTheSameOrigin() {
         listOf("https://app.example.com", "http://localhost:3000").forEach { value ->
-            val origin = WebOrigin.fromConfiguration(value, allowLocalhost = true)
-            assertEquals(value, origin, origin?.let { WebOrigin.of(it.url) })
+            val origin = checkNotNull(WebOrigin.fromConfiguration(value, allowLocalhost = true))
+            val url = URI(origin.url)
+            assertEquals(value, origin, WebOrigin.of(url.scheme, url.host, url.port))
         }
     }
 }

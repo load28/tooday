@@ -4,66 +4,49 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LinkPolicyTest {
-    private fun decide(url: String, isMainFrame: Boolean, webOrigin: String = "https://app.example.com"): LinkDecision {
-        val origin = checkNotNull(WebOrigin.fromConfiguration(webOrigin, allowLocalhost = true))
-        return LinkPolicy(origin).decide(url, isMainFrame)
-    }
-
+    private val policy = LinkPolicy(WebOrigin("https", "app.example.com", 443))
     private val frames = listOf(true, false)
 
     @Test
     fun opensTheWebOrigin() {
-        listOf("https://app.example.com/", "https://APP.example.com:443/tasks/1?a=1#b").forEach { url ->
-            frames.forEach { isMainFrame ->
-                assertEquals("$url main=$isMainFrame", LinkDecision.OPEN, decide(url, isMainFrame))
-            }
+        frames.forEach { isMainFrame ->
+            assertEquals(LinkDecision.OPEN, policy.decide(WebOrigin("https", "app.example.com", 443), isMainFrame))
         }
     }
 
     @Test
     fun opensOtherHttpsOutsideUnlessInSubframe() {
         listOf(
-            "https://example.com/",
-            "https://api.example.com/",
-            "https://app.example.com:8443/",
-            "https://app.example.com.evil.com/",
-            "https://evil-app.example.com/",
-            "https://app.example.com@evil.com/",
-            "https://evil.com/?u=https://app.example.com",
-            "https://evil.com/#https://app.example.com",
-        ).forEach { url ->
-            assertEquals(url, LinkDecision.OPEN_EXTERNALLY, decide(url, isMainFrame = true))
-            assertEquals(url, LinkDecision.BLOCK, decide(url, isMainFrame = false))
+            WebOrigin("https", "example.com", 443),
+            WebOrigin("https", "api.example.com", 443),
+            WebOrigin("https", "app.example.com", 8443),
+            WebOrigin("https", "app.example.com.evil.com", 443),
+            WebOrigin("https", "app_x.example.com", 443),
+        ).forEach { target ->
+            assertEquals("$target", LinkDecision.OPEN_EXTERNALLY, policy.decide(target, isMainFrame = true))
+            assertEquals("$target", LinkDecision.BLOCK, policy.decide(target, isMainFrame = false))
         }
     }
 
     @Test
     fun blocksTheRest() {
         listOf(
-            "http://app.example.com/",
-            "http://evil.com/",
-            "http://localhost:3000/",
-            "javascript:alert(1)",
-            "data:text/html,a",
-            "about:blank",
-            "blob:https://app.example.com/1",
-            "file:///etc/hosts",
-            "tooday://app.example.com/",
-            "tel:0100000000",
-            "intent://app.example.com/",
-            "intent://app.example.com/#Intent;scheme=https;package=com.android.chrome;end",
-        ).forEach { url ->
+            WebOrigin("http", "app.example.com", 80),
+            WebOrigin("http", "evil.com", 80),
+            WebOrigin("http", "localhost", 3000),
+            null,
+        ).forEach { target ->
             frames.forEach { isMainFrame ->
-                assertEquals("$url main=$isMainFrame", LinkDecision.BLOCK, decide(url, isMainFrame))
+                assertEquals("$target main=$isMainFrame", LinkDecision.BLOCK, policy.decide(target, isMainFrame))
             }
         }
     }
 
     @Test
     fun comparesSchemeAndPortOnLocalhost() {
-        val webOrigin = "http://localhost:3000"
-        assertEquals(LinkDecision.OPEN, decide("http://localhost:3000/tasks", isMainFrame = true, webOrigin = webOrigin))
-        assertEquals(LinkDecision.BLOCK, decide("http://localhost:3001/", isMainFrame = true, webOrigin = webOrigin))
-        assertEquals(LinkDecision.OPEN_EXTERNALLY, decide("https://localhost:3000/", isMainFrame = true, webOrigin = webOrigin))
+        val localhost = LinkPolicy(WebOrigin("http", "localhost", 3000))
+        assertEquals(LinkDecision.OPEN, localhost.decide(WebOrigin("http", "localhost", 3000), isMainFrame = true))
+        assertEquals(LinkDecision.BLOCK, localhost.decide(WebOrigin("http", "localhost", 3001), isMainFrame = true))
+        assertEquals(LinkDecision.OPEN_EXTERNALLY, localhost.decide(WebOrigin("https", "localhost", 3000), isMainFrame = true))
     }
 }

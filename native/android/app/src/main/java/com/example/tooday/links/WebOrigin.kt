@@ -17,20 +17,17 @@ data class WebOrigin(val scheme: String, val host: String, val port: Int) {
                 uri.rawQuery == null &&
                 uri.rawFragment == null
             if (!hasOnlyOrigin) return null
-            val origin = of(uri) ?: return null
+            val origin = of(uri.scheme, uri.host, uri.port) ?: return null
             val allowed = origin.scheme == "https" ||
                 (allowLocalhost && origin.scheme == "http" && origin.host == "localhost")
             return origin.takeIf { allowed }
         }
 
-        fun of(url: String): WebOrigin? = parse(url)?.let(::of)
-
-        private fun of(uri: URI): WebOrigin? {
-            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
-            val defaultPort = defaultPorts[scheme] ?: return null
-            val host = uri.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
-            val port = if (uri.port == -1) defaultPort else uri.port
-            return WebOrigin(scheme, host, port)
+        fun of(scheme: String?, host: String?, port: Int): WebOrigin? {
+            val lowerScheme = scheme?.lowercase(Locale.ROOT) ?: return null
+            val defaultPort = defaultPorts[lowerScheme] ?: return null
+            val lowerHost = host?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            return WebOrigin(lowerScheme, lowerHost, if (port == -1) defaultPort else port)
         }
 
         private fun parse(value: String): URI? =

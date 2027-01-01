@@ -3,7 +3,11 @@ package com.example.tooday
 import android.net.Uri
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.tooday.links.WebOrigin
@@ -19,9 +23,12 @@ import java.util.Collections
 
 @RunWith(AndroidJUnit4::class)
 class WebShellTest {
+    private data class Decision(val url: String, val isMainFrame: Boolean, val overridden: Boolean)
+
     private val webOrigin = WebOrigin("https", "app.example.com", 443)
     private val home = "https://app.example.com/"
     private val openedExternally: MutableList<Uri> = Collections.synchronizedList(mutableListOf())
+    private val decisions: MutableList<Decision> = Collections.synchronizedList(mutableListOf())
     private lateinit var scenario: ActivityScenario<MainActivity>
     private lateinit var shell: WebShell
 
@@ -30,6 +37,20 @@ class WebShellTest {
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity ->
             shell = WebShell(activity, webOrigin) { openedExternally += it }
+            val client = shell.webView.webViewClient
+            shell.webView.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    client.shouldOverrideUrlLoading(view, request).also {
+                        decisions += Decision(request.url.toString(), request.isForMainFrame, it)
+                    }
+
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    if (request.url.host == webOrigin.host) {
+                        WebResourceResponse("text/html", "utf-8", "<!doctype html>".byteInputStream())
+                    } else {
+                        null
+                    }
+            }
             activity.setContentView(shell.webView)
         }
     }
@@ -47,18 +68,39 @@ class WebShellTest {
         shell.webView.evaluate("location.href = \"$url\"")
     }
 
-    private fun assertStaysHome() {
-        SystemClock.sleep(1_500)
-        assertEquals(home, onMain { shell.webView.url })
+    private fun decisionFor(url: String): Decision {
+        eventually("a decision for $url") { decisions.any { it.url == url } }
+        return decisions.first { it.url == url }
     }
+
+    private fun url(): String? = onMain { shell.webView.url }
 
     @Test
     fun opensOtherHttpsOutsideAndStays() {
         loadHome()
-        navigate("https://example.com/path")
-        eventually("a link opened outside") { openedExternally.isNotEmpty() }
-        assertStaysHome()
-        assertEquals(listOf(Uri.parse("https://example.com/path")), openedExternally.toList())
+        listOf("https://example.com/path", "https://app_x.example.com/").forEach { url ->
+            navigate(url)
+            assertEquals(Decision(url, isMainFrame = true, overridden = true), decisionFor(url))
+            assertEquals(home, url())
+        }
+        assertEquals(listOf(Uri.parse("https://example.com/path"), Uri.parse("https://app_x.example.com/")), openedExternally.toList())
+    }
+
+    @Test
+    fun opensSameOriginUrlsThatStrictParsersReject() {
+        listOf(
+            "https://app.example.com/next?q=a|b",
+            "https://app.example.com/next?q={x}",
+            "https://app.example.com/a^b",
+            "https://app.example.com/next#a#b",
+        ).forEach { target ->
+            loadHome()
+            navigate(target)
+            eventually("$target in the WebView") { url().let { it != null && it != home && it.startsWith("https://app.example.com/") } }
+            assertEquals(listOf(false), decisions.filter { it.isMainFrame }.map { it.overridden }.distinct())
+            decisions.clear()
+        }
+        assertEquals(emptyList<Uri>(), openedExternally.toList())
     }
 
     @Test
@@ -78,7 +120,7 @@ class WebShellTest {
                 event.recycle()
             }
         }
-        eventually("the blank target in the same WebView") { onMain { webView.url } == "https://app.example.com/next" }
+        eventually("the blank target in the same WebView") { url() == "https://app.example.com/next" }
         assertEquals(emptyList<Uri>(), openedExternally.toList())
     }
 
@@ -87,15 +129,18 @@ class WebShellTest {
         loadHome()
         listOf("http://example.com/", "intent://app.example.com/#Intent;scheme=https;end").forEach { url ->
             navigate(url)
-            assertStaysHome()
+            assertEquals(Decision(url, isMainFrame = true, overridden = true), decisionFor(url))
+            assertEquals(home, url())
         }
         assertEquals(emptyList<Uri>(), openedExternally.toList())
     }
 
     @Test
     fun opensNothingOutsideForSubframes() {
-        loadHome("<iframe src=\"https://example.com/frame\"></iframe><iframe src=\"intent://app.example.com/#Intent;scheme=https;end\"></iframe>")
-        assertStaysHome()
+        val intent = "intent://app.example.com/#Intent;scheme=https;end"
+        loadHome("<iframe src=\"https://example.com/frame\"></iframe><iframe src=\"$intent\"></iframe>")
+        assertEquals(Decision(intent, isMainFrame = false, overridden = true), decisionFor(intent))
+        assertEquals(home, url())
         assertEquals(emptyList<Uri>(), openedExternally.toList())
     }
 

@@ -65,6 +65,12 @@ class MainActivityTest {
     }
 
     @Test
+    fun opensTheConfiguredWebOrigin() {
+        val webView = webView()
+        eventually("${BuildConfig.WEB_ORIGIN} in the WebView") { onMain { webView.url } == "${BuildConfig.WEB_ORIGIN}/" }
+    }
+
+    @Test
     fun keepsTheWebViewBetweenTheStatusBarAndTheNavigationBar() {
         val bars = rootInsets(WindowInsetsCompat.Type.systemBars())
         assertTrue("status bar $bars", bars.top > 0)

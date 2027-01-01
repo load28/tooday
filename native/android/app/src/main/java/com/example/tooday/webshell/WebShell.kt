@@ -6,6 +6,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.tooday.BuildConfig
 import com.example.tooday.links.LinkDecision
 import com.example.tooday.links.LinkPolicy
 import com.example.tooday.links.WebOrigin
@@ -16,6 +17,10 @@ class WebShell(
     private val openExternally: (Uri) -> Unit,
 ) {
     private val policy = LinkPolicy(webOrigin)
+
+    init {
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+    }
 
     val webView: WebView = WebView(context).apply {
         settings.javaScriptEnabled = true
@@ -33,7 +38,7 @@ class WebShell(
 
     private inner class Navigator : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-            when (policy.decide(request.url.toString(), request.isForMainFrame)) {
+            when (policy.decide(request.url.webOrigin(), request.isForMainFrame)) {
                 LinkDecision.OPEN -> false
                 LinkDecision.OPEN_EXTERNALLY -> {
                     openExternally(request.url)
@@ -43,3 +48,5 @@ class WebShell(
             }
     }
 }
+
+internal fun Uri.webOrigin(): WebOrigin? = WebOrigin.of(scheme, host, port)
