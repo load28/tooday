@@ -30,6 +30,10 @@ export interface MessageSchema {
     code: Msg;
     message: Msg;
   };
+  session: {
+    unavailable: Msg;
+    retry: Msg;
+  };
   nav: {
     label: Msg;
     today: Msg;

@@ -30,6 +30,10 @@ export const ko = defineMessages<MessageSchema>()({
     code: '404',
     message: '페이지를 찾을 수 없습니다.',
   },
+  session: {
+    unavailable: '로그인 상태를 확인하지 못했어요',
+    retry: '다시 시도',
+  },
   nav: {
     label: '주요 메뉴',
     today: '오늘',

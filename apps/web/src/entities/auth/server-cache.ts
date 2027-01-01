@@ -101,6 +101,10 @@ export function createAuthServerCache(transport: AuthTransport) {
       const rows = await queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
       return rows[0]?.user ?? null;
     },
+    async reloadUser() {
+      const rows = await queryClient.fetchQuery({ ...options, staleTime: 0 });
+      return rows[0]?.user ?? null;
+    },
     commands: {
       login: (input: LoginRequest) => authenticate((signal) => transport.login(input, signal)),
       signup: (input: SignupInput) => authenticate((signal) => transport.signup(input, signal)),

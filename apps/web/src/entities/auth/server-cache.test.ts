@@ -47,6 +47,16 @@ describe('인증 DB와 업무 액션', () => {
       subscription.unsubscribe();
     }
   });
+  it('reloadUser는 캐시한 없음을 건너뛰고 서버에 다시 묻는다', async () => {
+    const getCurrentUser = vi.fn<AuthTransport['getCurrentUser']>(async () => ({ user: null }));
+    const { data } = setup({ getCurrentUser });
+    expect(await data.resolveUser()).toBeNull();
+    getCurrentUser.mockResolvedValue({ user });
+    expect(await data.resolveUser()).toBeNull();
+    expect(await data.reloadUser()).toEqual(user);
+    expect(await data.resolveUser()).toEqual(user);
+    expect(getCurrentUser).toHaveBeenCalledTimes(2);
+  });
   it('로그아웃 실패는 로그인 사용자와 데이터를 지우지 않는다', async () => {
     const { data, transport } = setup({
       getCurrentUser: async () => ({ user }),
