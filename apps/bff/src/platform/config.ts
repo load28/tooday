@@ -1,6 +1,7 @@
 import { type DatabaseConfig, databaseUrlRequiresTls, loadDatabaseConfig } from '#bff/platform/config/database';
 import { type HttpConfig, loadHttpConfig } from '#bff/platform/config/http';
 import { type LimitsConfig, loadLimitsConfig } from '#bff/platform/config/limits';
+import { loadNativeAppConfig, type NativeAppConfig } from '#bff/platform/config/native-app';
 import { loadRedisConfig, type RedisConfig, redisUrlUsesTls } from '#bff/platform/config/redis';
 import { loadSecretsConfig, type SecretsConfig } from '#bff/platform/config/secrets';
 import { loadSessionConfig, type SessionConfig } from '#bff/platform/config/session';
@@ -8,7 +9,14 @@ import { ConfigError } from '#bff/platform/config-error';
 import { type Env, readBooleanFlag } from '#bff/platform/env';
 import { loadNodeEnv } from '#bff/platform/node-env';
 
-export interface BffConfig extends HttpConfig, DatabaseConfig, RedisConfig, SecretsConfig, SessionConfig, LimitsConfig {
+export interface BffConfig
+  extends HttpConfig,
+    DatabaseConfig,
+    RedisConfig,
+    SecretsConfig,
+    SessionConfig,
+    LimitsConfig,
+    NativeAppConfig {
   /** 실행 환경이 production(platform/node-env.ts 규칙). HSTS 등 프로덕션 전용 방어를 켠다. */
   isProduction: boolean;
   /** 요청 로거를 붙일지 — 테스트에서는 로그 소음을 없애려 끈다. */
@@ -36,6 +44,7 @@ export function loadConfig(env: Env = process.env): BffConfig {
     ...loadSecretsConfig(env, isProduction),
     ...loadSessionConfig(env, isProduction),
     ...loadLimitsConfig(env),
+    ...loadNativeAppConfig(env),
   };
   // T052 B: 전송 암호화 — 기본은 경고(사설망 배포 허용), BFF_REQUIRE_TLS_BACKENDS=true면 기동 실패.
   if (isProduction && readBooleanFlag(env, 'BFF_REQUIRE_TLS_BACKENDS')) assertBackendsUseTls(config);

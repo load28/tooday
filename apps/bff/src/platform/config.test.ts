@@ -158,6 +158,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
     readsPerUser: 2,
     quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
     passwordHash: { concurrency: 4, queueLimit: 64 },
+    minSupportedAppVersion: { ios: '0.0.0', android: '0.0.0' },
   };
 
   it('아무것도 설정하지 않으면 개발 기본값 전체가 이것이다', () => {

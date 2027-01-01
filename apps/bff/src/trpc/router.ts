@@ -1,7 +1,7 @@
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
 import { createAuthRouter } from '#bff/modules/auth/router';
-import { pubRouter } from '#bff/modules/pub/router';
+import { createPubRouter, type PubRouterDeps } from '#bff/modules/pub/router';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
 import { createTaskRouter } from '#bff/modules/task/router';
 import type { UserReader } from '#bff/modules/user/ports';
@@ -9,7 +9,7 @@ import type { RetryWindow } from '#bff/platform/retry-idempotent';
 import type { SyncBroker } from '#bff/platform/sync-broker';
 import { router } from '#bff/trpc/init';
 
-export interface AppRouterDeps {
+export interface AppRouterDeps extends PubRouterDeps {
   users: UserStore;
   userReader: UserReader;
   refreshTokens: RefreshTokenStore;
@@ -25,7 +25,7 @@ export interface AppRouterDeps {
 
 export function createAppRouter(deps: AppRouterDeps) {
   return router({
-    pub: pubRouter,
+    pub: createPubRouter(deps),
     auth: createAuthRouter({ ...deps, findUserById: (userId) => deps.userReader.findById(userId) }),
     task: createTaskRouter(deps),
   });

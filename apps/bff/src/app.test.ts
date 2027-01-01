@@ -55,6 +55,19 @@ describe('처리되지 않은 오류 (onError)', () => {
   });
 });
 
+describe('pub.appConfig의 최소 앱 버전 (T418)', () => {
+  it('설정한 값을 플랫폼마다 그대로 답하고 나머지 칸은 그대로다', async () => {
+    const { app } = setup({ minSupportedAppVersion: { ios: '2.3.4', android: '5.6.7' } });
+    const res = await app.request(trpcPath('pub.appConfig'));
+    expect(res.status).toBe(200);
+    expect(await unwrapTrpcData({ res, schema: appConfigResponseSchema })).toEqual({
+      version: '0.0.0',
+      minSupportedAppVersion: { ios: '2.3.4', android: '5.6.7' },
+      features: { projects: true, timeline: true },
+    });
+  });
+});
+
 describe('HTTP 캐시 정책', () => {
   it('pub.* 쿼리는 경로별 public Cache-Control을 받는다', async () => {
     const { app } = setup();
