@@ -15,6 +15,7 @@ export const RATE_LIMIT_FAILURE_MODES = {
   // 재확인 한도는 막힘이 보안이라 Redis 장애 시 메모리로 대체해 계속 센다
   reauthUser: 'memory',
   webTicketUser: 'memory',
+  webSessionIp: 'memory',
   trpcUser: 'open',
   trpcAnon: 'open',
 } as const satisfies Record<RateLimitRuleName, RateLimitFailureMode>;

@@ -22,6 +22,8 @@ export type SecurityEventName =
   | 'auth_password_changed'
   | 'auth_logout_all'
   | 'auth_web_ticket_issued'
+  | 'auth_web_session_created'
+  | 'auth_web_session_rejected'
   | 'auth_account_deleted'
   | 'auth_sessions_revoked_by_operator'
   | 'auth_all_sessions_revoked_by_operator'
