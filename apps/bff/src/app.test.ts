@@ -88,8 +88,9 @@ async function checkedByOutsideHealthCheck() {
   const check = await Bun.file(`${import.meta.dir}/../../../deploy/terraform/api-health-check.tf`).text();
   const stringArgument = (name: string): string => {
     const [, quoted] = new RegExp(`^\\s*${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")\\s*$`, 'm').exec(check) ?? [];
-    if (!quoted) throw new Error(`api-health-check.tf에서 ${name}을 읽지 못했다`);
-    return JSON.parse(quoted);
+    const value: string = quoted ? JSON.parse(quoted) : '';
+    if (!value) throw new Error(`api-health-check.tf에서 ${name}을 읽지 못했다`);
+    return value;
   };
   return { path: stringArgument('resource_path'), searchString: stringArgument('search_string') };
 }

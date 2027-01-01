@@ -1,9 +1,6 @@
 import subprocess, sys, pathlib
-TF = 'deploy/terraform/api-health-check.tf'
-VAR = 'deploy/terraform/variables.tf'
-APP = 'apps/bff/src/app.ts'
-TF_MUTS = []
-BFF_MUTS = []
+sys.path.insert(0, 'tmp404')
+from muts import TF_MUTS, BFF_MUTS
 def run_tf():
     r = subprocess.run(['terraform', 'test', '-filter=tests/api_health_check.tftest.hcl'], cwd='deploy/terraform', capture_output=True, text=True)
     return r.returncode, (r.stdout + r.stderr)
