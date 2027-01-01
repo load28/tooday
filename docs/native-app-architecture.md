@@ -8,20 +8,20 @@
 ```
 native/ios      Swift  · WKWebView ─┐
                                     ├─ https://app.example.com (apps/web) ── https://api.example.com (apps/bff)
-native/android  Kotlin · WebView   ─┘     세션 쿠키는 WebView의 쿠키 저장소에만 있다
+native/android  Kotlin · WebView   ─┘     웹 세션은 WebView의 쿠키에, 앱 세션은 보안 저장소에 있다
         ▲
         └── 메시지: 계약은 packages/shared 한 곳, 두 앱은 같은 예시 JSON으로 검사한다
 ```
 
 | 결정 | 내용 |
 | --- | --- |
-| 1. 역할 | 화면과 업무는 웹이 그린다. 앱은 탭바와 웹이 못 하는 것만 한다 |
-| 2. 세션 | 앱은 토큰을 갖지 않는다. 웹의 httpOnly 쿠키를 그대로 쓴다 |
+| 1. 역할 | 화면과 업무는 웹이 그린다. 앱은 탭바, 로그인과 비밀번호 화면, 웹이 못 하는 것만 한다 |
+| 2. 세션 | 앱에서 로그인하고, 한 번만 쓰는 표로 WebView에 웹 세션의 쿠키를 만든다 |
 | 3. 브리지 | 플랫폼의 공식 메시지 API만 쓰고, 비밀과 인증은 싣지 않는다 |
 | 4. 수명 | 쿠키 기록, 프로세스 종료, 뒤로 가기, 딥링크를 앱이 챙긴다 |
 | 5. 탭바 | 브라우저에서는 웹이, 앱에서는 네이티브가 그린다. 웹의 주소와 배포는 하나다 |
 
-BFF는 최소 앱 버전(`pub.appConfig`)을 설정으로 바꿀 수 있게 하는 것 말고는 바꾸지 않는다.
+BFF에는 이어진 세션, 한 번만 쓰는 표, 설정으로 바꾸는 최소 앱 버전(`pub.appConfig`)이 더해진다. 브라우저가 쓰는 길은 바뀌지 않는다.
 
 ## 결정 1 — 얇은 네이티브 앱 둘
 
@@ -34,36 +34,36 @@ BFF는 최소 앱 버전(`pub.appConfig`)을 설정으로 바꿀 수 있게 하�
 
 ```
 native/
-  ios/TooDay/       App · WebShell · Bridge · Links     + TooDayTests
-  android/app/      MainActivity · webshell · bridge · links   + test
+  ios/TooDay/       App · Account · WebShell · Bridge · Links     + TooDayTests
+  android/app/      MainActivity · account · webshell · bridge · links   + test
 ```
 
 - **`apps/` 밖에 둔다.** `apps/*`는 Bun 워크스페이스이고, `scripts/lint-deps.mjs`는 그 아래 모든 폴더에 `tsconfig.json`이 있다고 본다.
-- **화면 이동은 TanStack Router가 계속 맡는다.** 앱에는 탭바, WebView 하나, 오류 화면만 있다.
+- **화면 이동은 TanStack Router가 계속 맡는다.** 앱에는 탭바, WebView 하나, 로그인과 비밀번호 화면, 오류 화면만 있다.
 - **Android는 화면 회전 등으로 Activity를 다시 만들지 않게 한다**(`android:configChanges`). 다시 만들면 [WebView도 없어진다](https://developer.android.com/develop/ui/views/layout/webapps/webview). `saveState`가 쓰던 글까지 되살린다는 근거는 찾지 못했다.
 
 | 기각한 대안 | 까닭 |
 | --- | --- |
 | SwiftUI의 `WebPage` | [iOS 26부터](https://developer.apple.com/documentation/webkit/webpage)만 쓸 수 있다 |
-| 화면 일부를 네이티브로 | 같은 화면을 세 번 만든다 |
+| 업무 화면까지 네이티브로 | 같은 화면을 세 번 만든다. 계정 화면 넷만 이 값을 치른다 |
 | 탭마다 WebView 하나 | 문서가 셋이면 업무 캐시와 SSE 연결도 셋이다 |
 | 웹 빌드를 앱에 넣기 | 웹은 SSR과 요청별 CSP nonce를 쓴다(`apps/web/src/start.ts`). 출처가 바뀌어 쿠키와 `Origin` 검사도 깨진다 |
 
-## 결정 2 — 앱은 토큰을 갖지 않는다
+## 결정 2 — 앱에서 로그인하고 웹 세션을 만들어 준다
 
-WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, 로그아웃이 브라우저와 같은 코드와 쿠키로 돈다.
+앱이 네이티브 화면에서 로그인해 자기 세션을 갖는다. 그 세션으로 한 번만 쓰는 표를 받아 WebView에 웹 세션의 쿠키를 만든다.
+웹은 그 쿠키로 브라우저와 똑같이 돈다. 흐름과 BFF에서 바꿀 것은 [상세 설계의 인증](native-bridge-design.md#5-인증)에 있다.
 
+- **세션은 둘이고 이어져 있다.** 리프레시 토큰은 나눠 쓰지 않고, 로그아웃하면 둘 다 끝난다.
+- **토큰과 표는 웹의 JS에 닿지 않는다.** 앱의 토큰은 보안 저장소에, 웹의 토큰은 httpOnly 쿠키에 있다.
 - iOS는 기본 저장소(`WKWebsiteDataStore.default()`)를 쓴다. 이 저장소는 [데이터를 디스크에 남긴다](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/default()).
 - Android WebView는 [기본으로 쿠키를 받는다](https://developer.android.com/reference/android/webkit/CookieManager). 다른 사이트의 쿠키는 기본으로 막는데, 웹과 API는 같은 사이트라 켜지 않는다.
-- 쿠키는 httpOnly라 웹의 JS에 토큰이 닿지 않는다. 앱의 코드는 쿠키 저장소를 읽을 수 있지만 읽지 않는다.
-- `X-Client: native`와 Bearer 길은 그대로 두되 쓰지 않는다. 앱이 BFF를 직접 불러야 하는 기능(위젯 등)이 생길 때의 자리다.
-
-[인증 문서](authentication-architecture.md)의 "네이티브/웹뷰 브릿지는 쿠키를 못 쓴다"는 앱의 코드가 BFF를 직접 부를 때의 이야기다. 구현할 때 그 문장도 고친다.
 
 | 기각한 대안 | 까닭 |
 | --- | --- |
-| 앱이 토큰을 갖고 브리지로 웹에 넘기기 | 토큰이 웹의 JS에 닿아 T051이 막은 XSS 탈취가 다시 열린다 |
-| 앱이 토큰을 갖고 WebView에 쿠키로 심기 | 회전하는 리프레시 토큰의 주인이 둘이 된다. 늦은 쪽이 옛 토큰을 내면 재사용으로 보고 세션이 끝난다 |
+| 웹에서 로그인하고 쿠키만 쓰기 | 앱이 BFF를 부를 수 없어 위젯과 푸시 등록이 웹에 매인다. 비밀번호를 WebView에 넣는다 |
+| 앱의 토큰을 브리지로 웹에 넘기기 | 토큰이 웹의 JS에 닿아 T051이 막은 XSS 탈취가 다시 열린다 |
+| 앱의 토큰을 그대로 WebView의 쿠키로 심기 | 회전하는 리프레시 토큰의 주인이 둘이 된다. 늦은 쪽이 옛 토큰을 내면 재사용으로 보고 세션이 끝난다 |
 | 웹의 요청을 앱이 대신 보내기 | 요청, 취소, SSE를 브리지 위에 다시 만들어야 한다 |
 
 ### 배포가 지킬 조건
@@ -81,7 +81,8 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 | 방향 | 이름 | 하는 일 |
 | --- | --- | --- |
 | 웹 → 앱 | `initialize` | 웹이 떴다. 앱은 할 수 있는 일과 탭바의 높이로 답한다 |
-| 웹 → 앱 | `cookies.changed` | 로그인·갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
+| 웹 → 앱 | `session.renew` | 웹 세션이 끝났다. 앱이 다시 만들거나 로그인 화면을 보인다 |
+| 웹 → 앱 | `cookies.changed` | 갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
 | 웹 → 앱 | `chrome.changed` | 지금의 탭(없으면 `null`)과 바텀시트가 열렸는지. 앱은 처음 받으면 시작 화면을 걷는다 |
 | 앱 → 웹 | `tab.selected` | 네이티브 탭이 눌렸다 |
 | 앱 → 웹 | `back.pressed` | 열린 시트를 닫는다 |
@@ -111,6 +112,7 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 ### 여는 주소
 
 - **출처(스킴, 호스트, 포트)가 웹과 똑같은 주소만 WebView에서 연다.** 글자 앞부분으로 견주지 않는다.
+- 표를 내는 숨은 WebView만 다르다. BFF의 `/auth/web-session` 하나만 열고, 브리지를 달지 않고, 이동은 모두 막는다.
 - 다른 출처의 `https` 주소는 시스템 브라우저로 연다. 그 밖의 스킴은 열지 않는다.
 - iOS는 `WKNavigationDelegate`의 `decidePolicyFor`, Android는 `shouldOverrideUrlLoading`에서 판단한다.
   Android의 이 함수는 [앱이 부른 `loadUrl`과 POST에는 불리지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient). 그래서 `loadUrl`에 넣기 전에 같은 검사를 한다. POST 이동은 웹의 CSP `form-action 'self'`가 막는다.
@@ -120,13 +122,14 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 
 ### 쿠키를 디스크에 적기 (Android)
 
-**챙기지 않으면 앱이 꺼진 뒤 로그아웃될 수 있다.**
+**챙기지 않으면 앱이 꺼진 뒤 웹 세션이 끝날 수 있다.**
 
 1. 리프레시 토큰은 갱신마다 바뀌고, 웹은 성공하면 갱신 키를 버린다(`refresh-session.ts`).
 2. 새 쿠키가 디스크에 적히기 전에 앱이 죽으면 옛 쿠키만 남는다.
 3. 20초 뒤에 온 옛 토큰은 재사용으로 보고 세션을 끝낸다([인증 문서](authentication-architecture.md)).
 
-그래서 `cookies.changed`를 받을 때와 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
+그러면 앱이 웹 세션을 다시 만들지만([상세 설계](native-bridge-design.md#흐름)), 켤 때마다 그만큼 느려진다.
+그래서 `cookies.changed`를 받을 때, 표로 쿠키를 받은 뒤, 그리고 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
 이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
 iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰다.
 
@@ -240,8 +243,8 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 ## 스토어 심사
 
 - **Apple 4.2가 가장 큰 위험이다.** 앱은 [웹사이트를 다시 포장한 것 이상이어야 한다](https://developer.apple.com/app-store/review/guidelines/#minimum-functionality). 1~3단계만으로 통과한다고 볼 근거는 없다.
-  업무 시각 알림을 첫 출시에 넣기를 권한다. 기기에 예약하는 것으로 시작하면 BFF를 바꾸지 않는다([상세 설계](native-bridge-design.md#업무-시각-알림--기기에서-먼저)). 이것으로 통과한다는 보장은 없다.
-- 계정 삭제는 웹 설정 화면에 이미 있다. 소셜 로그인은 없다.
+  업무 시각 알림을 첫 출시에 넣기를 권한다. 기기에 예약하는 것으로 시작하면 BFF에 발송 기능이 필요 없다([상세 설계](native-bridge-design.md#업무-시각-알림--기기에서-먼저)). 이것으로 통과한다는 보장은 없다.
+- 계정 삭제는 웹 설정에서 네이티브 화면을 열어 한다. 소셜 로그인은 없다.
 - Google Play는 [주인의 허락 없이 웹사이트를 WebView로 보여 주는 앱](https://support.google.com/googleplay/android-developer/answer/9899034)을 금지한다. 우리 사이트라 해당하지 않는다.
 
 ## 단계
@@ -249,7 +252,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 단계 | 내용 | 끝났다고 보는 기준 |
 | --- | --- | --- |
 | 0 | 버릴 시제품으로 아래를 잰다 | 표의 답이 모두 있다 |
-| 1 | 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, 브리지 연결과 `cookies.changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다 |
+| 1 | BFF의 이어진 세션과 표, 네이티브 로그인·가입·비밀번호 변경·계정 삭제, 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, 브리지 연결과 `cookies.changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다. 웹 세션만 끊으면 다시 로그인하지 않고 이어진다. 로그아웃하면 둘 다 끝난다 |
 | 2 | 네이티브 탭바와 뒤로 가기 | 탭, 상세, 시트를 오가고 뒤로 가도 켜진 탭이 화면과 같다. 브라우저에서는 웹 탭바가 그대로다 |
 | 3 | 딥링크 | 앱이 꺼진 때와 떠 있는 때 모두 그 화면이 열린다 |
 | 4 | 업무 시각 알림과 스토어 제출 | 심사 통과 |
@@ -261,7 +264,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 물음 | 아니면 |
 | --- | --- |
 | 두 플랫폼 모두 `app.`에서 `api.`의 `__Host-` 쿠키가 저장되고 실리는가 | 결정 2를 다시 본다 |
-| 로그인·갱신 직후 앱을 강제로 죽여도 새 쿠키가 남는가. iOS는 얼마나 걸리는가 | iOS도 남지 않으면 갱신 키를 버리는 때를 다시 설계한다 |
+| 로그인·갱신 직후 앱을 강제로 죽여도 새 쿠키가 남는가. iOS는 얼마나 걸리는가 | 웹 세션이 끝나도 앱이 다시 만든다. 얼마나 자주 그러는지 본다 |
 | `callAsyncJavaScript`가 웹의 CSP 아래에서 도는가 | `evaluateJavaScript`도 재고 길을 다시 고른다 |
 | `canGoBack()`, `doUpdateVisitedHistory`, iOS의 쓸어서 뒤로가 TanStack Router의 이동을 따르는가 | 웹이 `router.history`로 처리하고 상태를 앱에 알린다 |
 | 탭을 눌러 화면이 바뀌기까지와, 시트와 탭바의 움직임이 어긋나 보이지 않는가 | 누른 탭을 먼저 켜고 웹의 답으로 고친다. 시트와 탭바의 시간을 맞춘다 |

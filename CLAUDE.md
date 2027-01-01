@@ -10,7 +10,7 @@
 - [docs/task-sharing-architecture.md](docs/task-sharing-architecture.md) — 태스크 공유 설계 제안
   (미구현). 지금 동기화 원리(스냅샷+seq+tombstone+커서)를 재사용해 채팅 공유·변경 반영을 얹는 방법.
 - [docs/native-app-architecture.md](docs/native-app-architecture.md) — 네이티브 앱(Swift·Kotlin WebView) 설계 제안
-  (미구현). 세션은 웹의 쿠키만 쓰고, 앱은 탭바·브리지·수명·딥링크를 맡는다.
+  (미구현). 앱이 로그인해 WebView에 웹 세션을 만들어 주고, 탭바·브리지·수명·딥링크를 맡는다.
 - [docs/native-bridge-design.md](docs/native-bridge-design.md) — 앱과 WebView 연동의 상세 설계 제안(미구현).
   프로토콜, 이벤트, 데이터의 주인, 인증, 네이티브 기능 호출.
 

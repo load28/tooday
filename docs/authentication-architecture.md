@@ -64,7 +64,8 @@
   있을 때만 본문에 `accessToken`/`refreshToken`을 싣는다. 웹(브라우저) 응답은 쿠키 + `user`(refresh는 `{ ok: true }`)뿐이라
   토큰이 JS에 닿지 않는다. `X-Client`는 BFF CORS `allowHeaders`에 넣지 않는다 — 교차 출처 브라우저 JS(XSS 포함)는
   이 헤더를 붙일 수 없고, CORS를 타지 않는 앱의 네이티브 HTTP 클라이언트만 붙일 수 있다. 따라서 네이티브 브릿지의 인증
-  호출은 WebView 안의 JS가 아니라 앱의 네이티브 코드에서 해야 한다.
+  호출은 WebView 안의 JS가 아니라 앱의 네이티브 코드에서 해야 한다. 앱이 이렇게 로그인한 뒤 WebView에 웹 세션을 만들어 주는
+  설계는 [native-bridge-design.md](native-bridge-design.md#5-인증)에 있다(미구현).
 - **쓰기의 사전 요청은 두 시간 기억된다**(T395): 웹과 API의 출처가 달라 브라우저는 JSON POST 앞에 사전 요청(`OPTIONS`)을 보내고, BFF는
   `Access-Control-Max-Age: 7200`으로 그 허락을 기억하게 한다(Chromium이 받는 가장 긴 값, Safari의 엔진은 10분). 기억에 없는 머리글이나 메서드는
   새로 물으므로, `X-Client`를 붙인 요청은 전처럼 거절되고 허용을 늘리는 것은 바로 통한다. 허용하는 출처나 머리글을 **줄이는** 것은 이미
