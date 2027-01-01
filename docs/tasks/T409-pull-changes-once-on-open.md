@@ -89,7 +89,10 @@ SSE 답이 `change`로 시작하지 않는 길은 셋이다. 어느 길에서도
 | `/today` | 2 | 1 |
 | `/projects` | 2 | 1 |
 
-web typecheck와 `biome check`가 로컬에서 통과했다. web 전체 테스트에서 `session-cookies.test.ts`의 29개는 로컬에서 바꾸기 전 main에서도 실패해 이 변경과 따로다.
+위 두 표는 로컬 값이다. web typecheck와 `biome check`도 로컬에서 통과했다.
+
+**PR CI.** 커밋 8d88130의 [실행 53089624922](https://github.com/load28/tooday/actions/runs/53089624922)에서 "Tests (PostgreSQL·Redis, bff skip 0)" 작업의 web 테스트 77개 파일, 1,102개가 모두 통과했다. "Typecheck · Biome · 의존 규칙"도 통과했다.
+`session-cookies.test.ts`(33개)는 로컬에서 바꾸기 전 main에서도 29개가 실패하지만, 이 CI 실행에서는 33개가 모두 통과했다. 로컬 실패의 원인은 보지 않았다.
 
 ## 대가와 한계
 
@@ -114,3 +117,4 @@ web typecheck와 `biome check`가 로컬에서 통과했다. web 전체 테스�
 ## 작업 로그
 
 - 2027-01-01: 구현. 설계 밖에서 `docs/conventions/web-entities.md`의 `change-feed.ts` 설명을 고쳤고, 가짜 서버 둘이 실제 BFF처럼 첫 신호를 보내게 했다. 변이 여덟과 측정은 위 "확인한 것".
+- 2027-01-01: 아키텍처 대조 S1 반영. 로컬 값임을 밝히고 PR CI 실행 번호와 web 테스트 수, `session-cookies.test.ts`의 CI 결과를 적었다.
