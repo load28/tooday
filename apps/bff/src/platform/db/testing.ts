@@ -110,7 +110,7 @@ export async function ownerDatabase(): Promise<Kysely<DatabaseSchema>> {
  */
 export async function testDatabase(): Promise<RequestDatabase> {
   const { owner, app } = await testConnections();
-  await sql`truncate table tasks, projects, refresh_tokens, users, audit_events cascade`.execute(owner);
+  await sql`truncate table tasks, projects, refresh_tokens, users, audit_events, web_tickets cascade`.execute(owner);
   return app;
 }
 

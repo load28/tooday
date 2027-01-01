@@ -588,6 +588,23 @@ const migration0025RefreshTokensParentSessionId: AppMigration = {
   },
 };
 
+const migration0026WebTickets: Migration = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await db.schema
+      .createTable('web_tickets')
+      .addColumn('ticket_hash', 'text', (col) => col.primaryKey())
+      .addColumn('parent_session_id', 'uuid', (col) => col.notNull())
+      .addColumn('expires_at', 'timestamptz', (col) => col.notNull())
+      .execute();
+    await db.schema.createIndex('web_tickets_expires_at').on('web_tickets').column('expires_at').execute();
+    await sql`grant select, insert, delete on web_tickets to tooday_app`.execute(db);
+  },
+
+  async down(db: Kysely<unknown>): Promise<void> {
+    await db.schema.dropTable('web_tickets').execute();
+  },
+};
+
 /** 키 이름의 사전순이 곧 적용 순서 — 새 변경은 다음 번호로 추가하고 기존 항목은 수정하지 않는다 */
 const MIGRATIONS: Record<string, AppMigration> = {
   '0001_init': migration0001Init,
@@ -615,6 +632,7 @@ const MIGRATIONS: Record<string, AppMigration> = {
   '0023_tasks_unfinished_index': migration0023TasksUnfinishedIndex,
   '0024_refresh_token_parent_session': migration0024RefreshTokenParentSession,
   '0025_refresh_tokens_parent_session_id': migration0025RefreshTokensParentSessionId,
+  '0026_web_tickets': migration0026WebTickets,
 };
 
 export class StaticMigrationProvider implements AppMigrationProvider {

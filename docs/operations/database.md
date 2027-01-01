@@ -138,13 +138,14 @@ PostgreSQL도 이보다 긴 `statement_timeout`과 `idle_in_transaction_session_
 | `refresh_tokens` | SELECT, INSERT, UPDATE, DELETE, TRUNCATE |
 | `sync_counters` | SELECT, INSERT, UPDATE |
 | `audit_events` | INSERT |
+| `web_tickets` | SELECT, INSERT, DELETE |
 | `kysely_migration` | SELECT |
 | `kysely_migration_lock` | 없음 |
 
 함수는 `prune_audit_events(integer)` 하나를 실행할 수 있다.
 
 - 스키마 `public`에는 USAGE만 있다. 표를 만들거나 바꾸거나 지울 수 없다. 감사 기록은 넣을 수 있고, 읽거나 고칠 수 없고, 아래 함수로 보존 기간이 지난 행만 지울 수 있다.
-- `projects`의 UPDATE는 정리 작업의 `for update`가, `refresh_tokens`의 TRUNCATE는 PostgreSQL 세션 저장소에서 모든 사용자를 끊는 폐기(`revoke-sessions --all-users`)가, `kysely_migration`의 SELECT는 기동 때 빠진 마이그레이션을 찾는 검사가 쓴다.
+- `projects`의 UPDATE는 정리 작업의 `for update`가, `refresh_tokens`의 TRUNCATE는 PostgreSQL 세션 저장소에서 모든 사용자를 끊는 폐기(`revoke-sessions --all-users`)가, `kysely_migration`의 SELECT는 기동 때 빠진 마이그레이션을 찾는 검사가 쓴다. `web_tickets`에는 UPDATE를 주지 않는다. 표를 쓰면 지우고, 낼 때 만료된 행을 지운다. 청소가 겹치지 않게 하는 것은 행 잠금(`for update`, UPDATE 권한이 든다)이 아니라 advisory 잠금이다(T422).
 - 역할은 DB가 아니라 서버(클러스터)에 하나다. `pg_dump`로 DB 하나만 다른 서버에 옮길 때는 받는 서버에 이 역할을 먼저 만들어야 GRANT가 들어간다.
 
 ### 소유자 운영 명령 (T257)

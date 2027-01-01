@@ -442,5 +442,6 @@
 | T419 | [iOS 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T419-ios-web-shell.md) | 중간 | ✅ 완료 |
 | T420 | [Android의 0단계 물음을 시제품으로 잰다](T420-android-stage-zero-measurements.md) | 높음 | ✅ 완료 |
 | T421 | [웹이 앱 안에서 도는지 아는 방법을 정한다](T421-decide-in-app-detection.md) | 높음 | ✅ 완료 |
+| T422 | [앱 세션이 내는 표를 한 번만 쓰게 저장한다](T422-web-ticket-store.md) | 높음 | ✅ 완료 |
 | T423 | [웹이 브리지로 앱에 연결을 청한다](T423-web-native-bridge-connection.md) | 높음 | ✅ 완료 |
 | T424 | [iOS의 WebShell 주인 객체가 브리지로 initialize에 답한다](T424-ios-web-shell-bridge.md) | 높음 | ✅ 완료 |
