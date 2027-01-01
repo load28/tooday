@@ -35,3 +35,4 @@ appendonlydir/
 .epiq/log/
 
 .claude/settings.local.json
+.claude/round-notes.md
