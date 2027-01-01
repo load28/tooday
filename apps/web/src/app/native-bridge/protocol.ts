@@ -12,6 +12,7 @@ import type { NativeTransport } from '@/app/native-bridge/transport';
 export const NATIVE_TIMEOUTS_MS = {
   initialize: 5_000,
   'session.renew': 15_000,
+  'session.end': 5_000,
   'account.open': null,
 } as const satisfies Record<NativeMethod, number | null>;
 
