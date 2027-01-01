@@ -24,3 +24,4 @@ fi
 echo "output files: $(wc -l <"$out/output-$name.txt")" >>"$s"
 echo "output js files under public: $(grep -cE '^[0-9a-f]+  \./public/.*\.js$' "$out/output-$name.txt")" >>"$s"
 cp apps/web/.output/server/index.mjs "$out/index-$name.mjs"
+cp apps/web/.output/nitro.json "$out/nitro-$name.json"
