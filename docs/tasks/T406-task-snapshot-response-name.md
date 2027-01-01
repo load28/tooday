@@ -48,6 +48,7 @@ export const taskRangeResponseSchema = v.object({ … });
 이름만 바뀌므로 변이 대신 main과 견줬다. 작업 환경에 의존성이 없어 CI의 임시 커밋으로 재고 되돌렸다. main은 18fcb60, 견준 코드는 이 태스크의 이름 바꾸기 커밋이다.
 
 [실행 A](https://github.com/load28/tooday/actions/runs/53073574806)에서 main과 이 브랜치를 같은 러너에서 차례로 돌렸다.
+실행 A가 실패로 표시된 것은 마지막 단계에서 서버 `index.mjs`의 해시가 main과 달라 `diff`가 0이 아닌 값으로 끝났기 때문이다. 검사·테스트·빌드는 모두 통과했고, 그 차이는 아래 실행 B에서 빌드 시각임을 확인했다.
 
 | 항목 | main | T406 |
 | --- | --- | --- |
