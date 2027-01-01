@@ -48,7 +48,21 @@
 
 작업 환경에 Terraform과 의존성이 없어 CI의 임시 커밋으로 재고 되돌렸다.
 
-**변이.** <채울 것>
+바꾸지 않은 상태에서 `terraform fmt -check`, `tflint`, `terraform validate`, `terraform test`(32개), 가짜 AWS의 `terraform-app-secrets.test.ts`, BFF의 `app.test.ts`(health)가 통과했다.
+
+**변이.** 틀리게 고친 마흔셋을 테스트가 모두 잡는다([실행](https://github.com/load28/tooday/actions/runs/53075491335)).
+
+| 바꿈 | 잡는 것 |
+| --- | --- |
+| 경보, 토픽, 토픽 정책, 구독 가운데 하나에서만 `region`을 뺌, 리전을 `us-west-2`로 | `api_health_check.tftest.hcl` |
+| 점검: 문자열 검사 없는 `HTTPS`, 경로 `/ready`, 문자열에 공백, 실패 1번, 리전 둘, 10초, 포트 80, 고정한 주소, `invert_healthcheck`·`disabled`·`measure_latency`를 켬 | `api_health_check.tftest.hcl` |
+| 경보: 값이 없으면 괜찮다고 봄, 차원을 빼거나 다른 id, 풀림을 안 알림, `Average`, 한 번만 봄, 기준 0, 다른 지표, 운영 리전의 토픽으로 보냄, 조치를 끔 | `api_health_check.tftest.hcl` |
+| 토픽 정책에서 `aws:SourceArn` 조건을 뺌 | `api_health_check.tftest.hcl` |
+| `api_host` 검증: `https://`·포트·끝의 점·점 없는 이름을 받음, 끝 고정을 뺌, 소문자로 바꿔 비교, 하이픈을 거절 | `api_health_check.tftest.hcl` |
+| tf의 경로를 `/ready`로, 문자열에 공백, 경로 줄이 없음, 문자열 이름을 바꿈, 문자열을 비움 | `app.test.ts` |
+| BFF `/health`: 필드를 더함, 공백을 넣은 본문, 204, 문자열을 5,120바이트 뒤에 둠 | `app.test.ts` |
+
+앞선 실행에서 태그와 차원을 객체로 적어 맵과 비교가 맞지 않았고, `tomap`으로 고쳤다. 변이에 쓴 스크립트는 프로젝트 노트에 두고 저장소에는 남기지 않았다.
 
 ## 대가와 한계
 
