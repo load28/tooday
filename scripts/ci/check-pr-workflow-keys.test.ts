@@ -468,10 +468,12 @@ describe('CI 배선', () => {
     expect(tests).toBeLessThan(checks[0]?.index ?? -1);
   });
 
-  test('저장소 워크플로 디렉터리는 통과하고 native.yml·test.yml·security.yml·secrets.yml을 검사하며 images.yml·deploy-pages.yml만 뺀다', () => {
+  test('저장소 워크플로 디렉터리는 통과하고 native-android.yml·native.yml·test.yml·security.yml·secrets.yml을 검사하며 images.yml·deploy-pages.yml만 뺀다', () => {
     const result = Bun.spawnSync([process.execPath, script, '.github/workflows'], { cwd: repo });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('검사한 워크플로 4개(native.yml, secrets.yml, security.yml, test.yml)');
+    expect(result.stdout.toString()).toContain(
+      '검사한 워크플로 5개(native-android.yml, native.yml, secrets.yml, security.yml, test.yml)',
+    );
     expect(result.stdout.toString()).toContain('워크플로 2개(deploy-pages.yml, images.yml)는 검사하지 않았다');
   });
 });

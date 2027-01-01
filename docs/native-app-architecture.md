@@ -1,6 +1,6 @@
 # 네이티브 앱(WebView) 아키텍처 설계
 
-> 상태: **iOS 껍데기만 구현**([여는 법](#ios-앱-열기)). 나머지는 설계 제안이다. Swift로 만든 iOS 앱과 Kotlin으로 만든 Android 앱이 `apps/web`을 WebView로 띄우는 구조와 그 근거를 남긴다.
+> 상태: **iOS와 Android 껍데기만 구현**([iOS 여는 법](#ios-앱-열기), [Android 여는 법](#android-앱-열기)). 나머지는 설계 제안이다. Swift로 만든 iOS 앱과 Kotlin으로 만든 Android 앱이 `apps/web`을 WebView로 띄우는 구조와 그 근거를 남긴다.
 > 실기기에서 재지 않은 것은 [먼저 잴 것](#먼저-잴-것--0단계)에 모았다.
 
 ## 한눈에
@@ -259,8 +259,9 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 | --- | --- |
 | `biome.json` | `**/*.json`을 모두 검사해 Xcode가 만드는 `Contents.json`도 걸린다. `!native`를 더한다 |
 | `.gitignore` | Xcode와 Gradle의 빌드 산출물, 서명 키 |
-| `.github/workflows/native.yml` | iOS는 macOS 러너, Android는 Ubuntu 러너. `native/**`와 브리지 계약이 바뀔 때만 돈다 |
-| `.github/dependabot.yml` | Gradle 의존성 |
+| `.github/workflows/native.yml` | iOS. macOS 러너에서 `native/ios/**`가 바뀔 때만 돈다 |
+| `.github/workflows/native-android.yml` | Android. Ubuntu 러너에서 `native/android/**`가 바뀔 때만 돈다. `paths`는 워크플로 단위라 iOS와 파일을 나눠 한쪽만 바뀌면 그쪽 job만 돈다 |
+| `.github/dependabot.yml` | Gradle 의존성과 Gradle Wrapper(`native/android`) |
 
 `apps/*` 밖이라 Dockerfile, 워크스페이스, 이미지 빌드(`images.yml`)는 바꾸지 않는다.
 
@@ -281,6 +282,31 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 - Swift 파일은 `TooDay/`나 `TooDayTests/`에 넣으면 프로젝트에 들어간다. `project.pbxproj`는 고치지 않는다.
 - 새 창은 `target="_blank"` 링크만 다룬다. `window.open`은 `WKUIDelegate`가 없어 아무 일도 하지 않는다. 지금 웹에는 둘 다 없다.
 - 테스트는 `.github/workflows/native.yml`의 `xcodebuild test`로 돌린다.
+
+## Android 앱 열기
+
+`native/android`에는 웹을 띄우는 WebView 하나와 [여는 주소](#여는-주소)의 규칙만 있다. 로그인, 브리지, 오류 화면, 뒤로 가기, 렌더러 종료 복구는 아직 없다.
+렌더러가 죽으면 지금은 앱도 함께 끝난다.
+
+1. `bun run dev`로 웹과 BFF를 띄운다.
+2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`으로 에뮬레이터의 `localhost:3000`을 맥의 웹에 잇는다.
+3. `native/android`에서 `./gradlew installDebug`로 깔고 앱을 연다. 명령마다 `JAVA_HOME`(JDK 17)과 `ANDROID_HOME`을 준다.
+
+| 빌드 | `WEB_ORIGIN`(`BuildConfig`) | 평문 HTTP |
+| --- | --- | --- |
+| debug | `http://localhost:3000` | `src/debug`의 network security config가 `localhost`에만 허용한다 |
+| release | `https://app.example.com`. 출시 전에 실제 값으로 바꾼다 | 허용하지 않는다(대상 API 28부터의 기본값) |
+
+- `WEB_ORIGIN`은 스킴, 호스트, 포트만 적는다. `https`만 되고, debug에서는 `http://localhost`도 된다. 틀리면 앱이 시작할 때 멈춘다.
+- `addWebMessageListener`가 없거나 WebView 패키지가 없으면 웹을 열지 않고 업데이트 화면을 보인다. 버튼은 지금 WebView 패키지의 Play 페이지를 연다.
+- 같은 출처의 `target="_blank"`는 같은 WebView에서 연다(`setSupportMultipleWindows(false)`). 다른 출처의 `https` 하위 프레임은
+  [`shouldOverrideUrlLoading`에 오지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading%28android.webkit.WebView,%20android.webkit.WebResourceRequest%29). 이것은 웹의 CSP `default-src 'self'`(`apps/web/src/app/security-headers.ts`)가 막는다.
+- 버전은 `gradle/libs.versions.toml` 한 곳에 정확한 값으로만 적는다. 플러그인도 같다. `+`, 범위, `latest.*`는 `failOnNonReproducibleResolution()` 때문에
+  빌드가 실패한다([Gradle](https://docs.gradle.org/8.14.3/dsl/org.gradle.api.artifacts.ResolutionStrategy.html#org.gradle.api.artifacts.ResolutionStrategy:failOnNonReproducibleResolution%28%29)). 실제로 `1.14.+`와 `latest.release`를 넣으면 빌드가 실패했다. 코드에서 직접 쓰는 라이브러리는 직접 선언한다.
+- Gradle은 레포의 Wrapper(8.14.3)로 돌린다. 배포판 sha256을 `gradle-wrapper.properties`에 적어 받은 파일을 검사하고([Gradle Wrapper](https://docs.gradle.org/8.14.3/userguide/gradle_wrapper.html#sec:verification)),
+  CI의 `setup-gradle`이 `gradle-wrapper.jar`를 검사한다.
+- `gradle.properties`가 AGP의 SDK 자동 설치와 JDK 자동 받기를 끈다. SDK는 platform 36과 build-tools 36.1.0을 미리 깔아 둔다.
+- 테스트는 `./gradlew testDebugUnitTest`(JVM)와 `connectedDebugAndroidTest`(에뮬레이터)다. CI는 `.github/workflows/native-android.yml`이다.
 
 ## 스토어 심사
 
