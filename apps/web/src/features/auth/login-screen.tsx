@@ -14,7 +14,7 @@ import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/login-screen.styles';
 import { fieldErrors, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
-import { FormTextField } from '@/shared/form-text-field';
+import { FormPasswordField, FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
 import { Button, HStack, Screen, Stack, Text } from '@/shared/ui';
@@ -107,12 +107,11 @@ export function LoginScreen() {
           </form.Field>
           <form.Field name="password">
             {(field) => (
-              <FormTextField
+              <FormPasswordField
                 field={field}
                 messages={messages}
                 label={t.auth.password.label}
                 size="xl"
-                type="password"
                 name="password"
                 autoComplete="current-password"
                 placeholder={t.auth.login.passwordPlaceholder}

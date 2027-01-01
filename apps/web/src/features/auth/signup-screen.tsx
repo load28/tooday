@@ -16,7 +16,7 @@ import { authFormError } from '@/features/auth/auth-form-error';
 import { styles } from '@/features/auth/signup-screen.styles';
 import { fieldErrors, useFormMessages } from '@/shared/form';
 import { FormSubmitError } from '@/shared/form-submit-error';
-import { FormTextField } from '@/shared/form-text-field';
+import { FormPasswordField, FormTextField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { useSubmitOnce } from '@/shared/submit-once';
 import { hasAppErrorCode, hasTrpcErrorCode, TRPC_ERROR_CODES } from '@/shared/trpc-error';
@@ -125,12 +125,11 @@ export function SignupScreen() {
           </form.Field>
           <form.Field name="password">
             {(field) => (
-              <FormTextField
+              <FormPasswordField
                 field={field}
                 messages={messages}
                 label={t.auth.password.label}
                 size="xl"
-                type="password"
                 name="password"
                 autoComplete="new-password"
                 placeholder={t.auth.signup.passwordPlaceholder({ min: MIN_PASSWORD_LENGTH })}
