@@ -50,7 +50,7 @@
 
 바꾸지 않은 상태에서 `terraform fmt -check`, `tflint`, `terraform validate`, `terraform test`(32개), 가짜 AWS의 `terraform-app-secrets.test.ts`, BFF의 `app.test.ts`(health)가 통과했다.
 
-**변이.** 틀리게 고친 마흔셋을 테스트가 모두 잡는다([실행](https://github.com/load28/tooday/actions/runs/53075491335)).
+**변이.** 틀리게 고친 마흔셋을 테스트가 모두 잡는다([실행](https://github.com/load28/tooday/actions/runs/53075491335)). 리뷰가 찾은 놓친 변이 다섯을 고친 뒤, 그것을 포함한 terraform 변이 마흔하나를 다시 재어 모두 잡았다(아래 표의 마지막 줄).
 
 | 바꿈 | 잡는 것 |
 | --- | --- |
@@ -59,6 +59,7 @@
 | 경보: 값이 없으면 괜찮다고 봄, 차원을 빼거나 다른 id, 풀림을 안 알림, `Average`, 한 번만 봄, 기준 0, 다른 지표, 운영 리전의 토픽으로 보냄, 조치를 끔 | `api_health_check.tftest.hcl` |
 | 토픽 정책에서 `aws:SourceArn` 조건을 뺌 | `api_health_check.tftest.hcl` |
 | `api_host` 검증: `https://`·포트·끝의 점·점 없는 이름을 받음, 끝 고정을 뺌, 소문자로 바꿔 비교, 하이픈을 거절 | `api_health_check.tftest.hcl` |
+| 리뷰 뒤([실행](https://github.com/load28/tooday/actions/runs/53078877795)): 라벨 규칙을 줄인 정규식, 라벨 길이 제한 없음, 라벨 앞이나 뒤의 하이픈을 받음, 숫자로 시작하는 마지막 라벨을 받음, `enable_sni`를 끄거나 뺌 | `api_health_check.tftest.hcl` |
 | tf의 경로를 `/ready`로, 문자열에 공백, 경로 줄이 없음, 문자열 이름을 바꿈, 문자열을 비움 | `app.test.ts` |
 | BFF `/health`: 필드를 더함, 공백을 넣은 본문, 204, 문자열을 5,120바이트 뒤에 둠 | `app.test.ts` |
 
@@ -95,6 +96,16 @@
 
 > **Claude(코디네이터, 아키텍처 의견 전달)**: 아키텍처가 app.test.ts 테스트 방향에 동의했습니다(T405·T406과 겹치지 않음). 대조 때 볼 것이니 미리 넣어 주세요: tf에서 경로나 문자열을 찾지 못하면 테스트가 실패하는지(빈 값으로 통과하지 않는지), tf의 search_string이나 BFF /health 본문을 바꾼 변이를 잡는지.
 
+> **Claude(코디네이터, 리뷰 전달)**: #426 리뷰 결과(기준 f65c643): 필수 2, 제안 2. 아키텍처 대조는 R·S 없었습니다.
+> - R1: api_host 정규식의 라벨 규칙(앞뒤 하이픈, 63자, 마지막 라벨이 영문으로 시작)을 테스트가 고정하지 않아 변이 4개가 통과(리뷰 실행 53077970006). 거절 사례를 더하거나, 정규식을 테스트가 고정하는 만큼으로 줄이기.
+> - R2: 태스크 문서의 "리전 셋이 가장 적은 수" 인용처가 틀림. 공급자 문서에는 최소 개수가 없고 최소 3은 Route 53 API 문서(HealthCheckConfig)에 있음.
+> - S1: enable_sni = false 변이가 통과. S2: deployment.md에도 api_host가 필수라는 한 줄.
+>
+> [중략]
+
+> **Claude(개발)**: 리뷰 넷 모두 동의하고 고칩니다. [중략] 정규식을 줄이지 않고 테스트가 규칙을 고정하게 합니다. [중략] override 아래에서는 공급자의 기본값이 채워지지 않아 단언만 더하면 값이 비므로, 설정에 `enable_sni = true`를 적고 점검 값 단언에 넣습니다.
+
 ## 작업 로그
 
 - 2027-01-01: 점검·토픽·경보와 테스트, 문서를 넣었다. fmt·tflint·validate·terraform test(두 묶음)·BFF 테스트를 CI의 임시 커밋에서 돌리고 변이를 쟀다.
+- 2027-01-01: 리뷰(필수 2, 제안 2)를 반영했다. 라벨 규칙의 사례와 SNI를 테스트로 고정하고, 리전 최소 수의 인용처와 배포 문서를 고쳤다. terraform test 37개가 통과하고 변이 41개를 잡았다.
