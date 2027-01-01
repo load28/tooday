@@ -59,3 +59,17 @@ updates:
         update-types:
           - minor
           - patch
+
+  # native/android의 gradle/libs.versions.toml과 Gradle Wrapper
+  - package-ecosystem: gradle
+    directory: /native/android
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
