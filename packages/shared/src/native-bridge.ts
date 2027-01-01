@@ -2,7 +2,7 @@ import * as v from 'valibot';
 
 export const NATIVE_PROTOCOL = 1;
 
-const none = v.object({});
+const emptyParams = v.record(v.string(), v.never());
 
 export const nativeMethods = {
   initialize: {
@@ -10,7 +10,7 @@ export const nativeMethods = {
     result: v.object({ protocol: v.number(), capabilities: v.array(v.string()) }),
   },
   'session.renew': {
-    params: none,
+    params: emptyParams,
     result: v.object({ status: v.picklist(['renewed', 'signed-out']) }),
   },
   'account.open': {
@@ -19,9 +19,9 @@ export const nativeMethods = {
   },
 } as const satisfies Record<string, { params: v.GenericSchema; result: v.GenericSchema }>;
 
-export const webEvents = {
-  initialized: none,
-  'cookies.changed': none,
+export const webToNativeEvents = {
+  initialized: emptyParams,
+  'cookies.changed': emptyParams,
 } as const satisfies Record<string, v.GenericSchema>;
 
 export const NATIVE_ERROR_CODES = {
@@ -33,16 +33,29 @@ export const NATIVE_ERROR_CODES = {
   busy: 3,
 } as const;
 
+export type NativeMethod = keyof typeof nativeMethods;
+export type NativeCapability = Exclude<NativeMethod, 'initialize'>;
+export type NativeParams<M extends NativeMethod> = v.InferInput<(typeof nativeMethods)[M]['params']>;
+export type NativeResult<M extends NativeMethod> = v.InferOutput<(typeof nativeMethods)[M]['result']>;
+export type WebToNativeEvent = keyof typeof webToNativeEvents;
+
 const jsonrpc = v.literal('2.0');
 const absent = v.optional(v.never());
+
+export const nativeRequestSchema = v.object({
+  jsonrpc,
+  id: v.string(),
+  method: v.string(),
+  params: v.unknown(),
+});
+
+export const webToNativeEventSchema = v.object({
+  jsonrpc,
+  method: v.string(),
+  params: v.unknown(),
+});
 
 export const nativeAnswerSchema = v.union([
   v.object({ jsonrpc, id: v.string(), result: v.unknown(), error: absent }),
   v.object({ jsonrpc, id: v.string(), error: v.object({ code: v.number(), message: v.string() }), result: absent }),
 ]);
-
-export type NativeMethod = keyof typeof nativeMethods;
-export type NativeCapability = Exclude<NativeMethod, 'initialize'>;
-export type NativeParams<M extends NativeMethod> = v.InferInput<(typeof nativeMethods)[M]['params']>;
-export type NativeResult<M extends NativeMethod> = v.InferOutput<(typeof nativeMethods)[M]['result']>;
-export type WebEvent = keyof typeof webEvents;

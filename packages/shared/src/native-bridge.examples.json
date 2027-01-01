@@ -5,13 +5,18 @@
         "jsonrpc": "2.0",
         "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a01",
         "method": "initialize",
-        "params": { "protocol": 1 }
+        "params": {
+          "protocol": 1
+        }
       },
       "answers": [
         {
           "jsonrpc": "2.0",
           "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a01",
-          "result": { "protocol": 1, "capabilities": ["session.renew", "account.open"] }
+          "result": {
+            "protocol": 1,
+            "capabilities": ["session.renew", "account.open"]
+          }
         }
       ]
     },
@@ -23,8 +28,20 @@
         "params": {}
       },
       "answers": [
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a02", "result": { "status": "renewed" } },
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a02", "result": { "status": "signed-out" } }
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a02",
+          "result": {
+            "status": "renewed"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a02",
+          "result": {
+            "status": "signed-out"
+          }
+        }
       ]
     },
     {
@@ -32,11 +49,25 @@
         "jsonrpc": "2.0",
         "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a03",
         "method": "account.open",
-        "params": { "screen": "change-password" }
+        "params": {
+          "screen": "change-password"
+        }
       },
       "answers": [
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a03", "result": { "status": "completed" } },
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a03", "result": { "status": "cancelled" } }
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a03",
+          "result": {
+            "status": "completed"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a03",
+          "result": {
+            "status": "cancelled"
+          }
+        }
       ]
     },
     {
@@ -44,50 +75,263 @@
         "jsonrpc": "2.0",
         "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a04",
         "method": "account.open",
-        "params": { "screen": "delete-account" }
+        "params": {
+          "screen": "delete-account"
+        }
       },
       "answers": [
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a04", "result": { "status": "completed" } },
-        { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a04", "result": { "status": "cancelled" } }
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a04",
+          "result": {
+            "status": "completed"
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a04",
+          "result": {
+            "status": "cancelled"
+          }
+        }
       ]
     }
   ],
-  "events": [
-    { "jsonrpc": "2.0", "method": "initialized", "params": {} },
-    { "jsonrpc": "2.0", "method": "cookies.changed", "params": {} }
+  "webToNativeEvents": [
+    {
+      "jsonrpc": "2.0",
+      "method": "initialized",
+      "params": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "cookies.changed",
+      "params": {}
+    }
   ],
   "errors": [
     {
-      "jsonrpc": "2.0",
-      "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a05",
-      "error": { "code": -32601, "message": "methodNotFound" }
+      "name": "methodNotFound",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a05",
+        "error": {
+          "code": -32601,
+          "message": "Method not found"
+        }
+      }
     },
     {
-      "jsonrpc": "2.0",
-      "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a06",
-      "error": { "code": -32602, "message": "invalidParams" }
+      "name": "invalidParams",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a06",
+        "error": {
+          "code": -32602,
+          "message": "Invalid params"
+        }
+      }
     },
-    { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a07", "error": { "code": -32603, "message": "internal" } },
-    { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a08", "error": { "code": 1, "message": "unavailable" } },
-    { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a09", "error": { "code": 2, "message": "denied" } },
-    { "jsonrpc": "2.0", "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0a", "error": { "code": 3, "message": "busy" } }
+    {
+      "name": "internal",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a07",
+        "error": {
+          "code": -32603,
+          "message": "Internal error"
+        }
+      }
+    },
+    {
+      "name": "unavailable",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a08",
+        "error": {
+          "code": 1,
+          "message": "Not available on this device"
+        }
+      }
+    },
+    {
+      "name": "denied",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a09",
+        "error": {
+          "code": 2,
+          "message": "Permission denied"
+        }
+      }
+    },
+    {
+      "name": "busy",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0a",
+        "error": {
+          "code": 3,
+          "message": "Already open"
+        }
+      }
+    }
   ],
   "tolerated": {
     "answers": [
       {
+        "reason": "result에 모르는 능력과 칸이 있다",
         "method": "initialize",
         "message": {
           "jsonrpc": "2.0",
           "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0b",
-          "result": { "protocol": 1, "capabilities": ["session.renew", "future.method"], "futureField": true }
+          "result": {
+            "protocol": 1,
+            "capabilities": ["session.renew", "future.method"],
+            "futureField": true
+          }
         }
       },
       {
+        "reason": "result에 모르는 칸이 있다",
         "method": "session.renew",
         "message": {
           "jsonrpc": "2.0",
           "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0c",
-          "result": { "status": "renewed", "futureField": true }
+          "result": {
+            "status": "renewed",
+            "futureField": true
+          }
+        }
+      },
+      {
+        "reason": "result에 모르는 칸이 있다",
+        "method": "account.open",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0d",
+          "result": {
+            "status": "completed",
+            "futureField": true
+          }
+        }
+      },
+      {
+        "reason": "성공 답의 봉투에 모르는 칸이 있다",
+        "method": "account.open",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0e",
+          "result": {
+            "status": "completed"
+          },
+          "futureField": true
+        }
+      },
+      {
+        "reason": "오류 답의 봉투에 모르는 칸이 있다",
+        "method": "account.open",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a0f",
+          "error": {
+            "code": 2,
+            "message": "Permission denied"
+          },
+          "futureField": true
+        }
+      },
+      {
+        "reason": "오류에 data가 있다",
+        "method": "account.open",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a10",
+          "error": {
+            "code": 2,
+            "message": "Permission denied",
+            "data": {
+              "futureField": true
+            }
+          }
+        }
+      }
+    ]
+  },
+  "rejected": {
+    "answers": [
+      {
+        "reason": "result와 error가 모두 없다",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a11"
+        }
+      },
+      {
+        "reason": "result와 error가 함께 있다",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a12",
+          "result": {
+            "status": "renewed"
+          },
+          "error": {
+            "code": 2,
+            "message": "Permission denied"
+          }
+        }
+      },
+      {
+        "reason": "성공인데 error가 null로 있다",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a13",
+          "result": {
+            "status": "renewed"
+          },
+          "error": null
+        }
+      },
+      {
+        "reason": "실패인데 result가 null로 있다",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a14",
+          "result": null,
+          "error": {
+            "code": 2,
+            "message": "Permission denied"
+          }
+        }
+      },
+      {
+        "reason": "id가 없다",
+        "message": {
+          "jsonrpc": "2.0",
+          "result": {
+            "status": "renewed"
+          }
+        }
+      },
+      {
+        "reason": "id가 null이다",
+        "message": {
+          "jsonrpc": "2.0",
+          "id": null,
+          "error": {
+            "code": -32700,
+            "message": "Parse error"
+          }
+        }
+      },
+      {
+        "reason": "JSON-RPC 버전이 다르다",
+        "message": {
+          "jsonrpc": "1.0",
+          "id": "0f8b6c1e-5d0a-4c57-9a53-2b1f6f0d7a15",
+          "result": {
+            "status": "renewed"
+          }
         }
       }
     ]
