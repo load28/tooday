@@ -70,6 +70,7 @@ jobs:
           diff "$out/output-main.txt" "$out/output-branch.txt" && echo "whole .output: identical"
           echo "===== output diff main vs main2 (same code built twice) ====="
           diff "$out/output-main.txt" "$out/output-main2.txt" && echo "whole .output: identical"
+          set +e +o pipefail
           for other in branch main2; do
             echo "===== index.mjs diff main vs $other: all changed lines / after dropping mtime lines ====="
             diff "$out/index-main.mjs" "$out/index-$other.mjs" | grep -c '^[<>]'
