@@ -53,6 +53,8 @@ export {
 } from './insights';
 export type { LogFields, LogLevel } from './log-record';
 export { buildLogRecord, errorMessage } from './log-record';
+export type { NativeCapability, NativeMethod, NativeParams, NativeResult, WebEvent } from './native-bridge';
+export { NATIVE_ERROR_CODES, NATIVE_PROTOCOL, nativeAnswerSchema, nativeMethods, webEvents } from './native-bridge';
 export type { CreateProjectRequest, Project, ProjectColor, ProjectListResponse, ProjectSummary } from './project';
 export {
   createProjectRequestSchema,
