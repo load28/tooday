@@ -978,7 +978,7 @@ Route 53 점검(세 리전) ─ https://<API_HOST>/health ─▶ 지표 AWS/Rout
   - kubelet의 제한 시간(3초)보다 늦게 나온 200. Pod는 준비되지 않은 것으로 치지만 로그에는 200으로 남는다.
 - **API 밖 점검 경보(T404)**: Route 53이 도쿄(`ap-northeast-1`)·싱가포르(`ap-southeast-1`)·오리건(`us-west-2`)에서 점검기마다 30초 간격으로 `https://<api_host>:443/health`를 부르고, 본문에서 `{"status":"ok"}`를 찾는다. 사용자가 지나는 DNS → ALB 리스너 → Ingress의 호스트 규칙 → BFF를 그대로 지나므로, BFF 준비 경보가 못 보는 DNS 레코드, ALB와 리스너, 보안 그룹, Ingress 규칙의 문제를 본다. 문자열을 찾으므로 호스트 규칙이 틀려 웹이나 ALB 기본 동작이 답해도 실패로 본다.
   - [판정](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-determining-health-of-endpoints.html): TCP 연결 4초, 연결 뒤 2초 안에 2xx·3xx, 그 뒤 2초 안에 본문 앞 5,120바이트에서 문자열. 세 번 잇달아 실패해야 건강하지 않은 것으로 바꾸고(`failure_threshold`), 건강하다는 점검기가 18% 이하면 건강하지 않다. 그 상태가 1분 지표 `HealthCheckStatus`에 3분 내내 0이거나 지표가 없으면 울린다.
-  - `api_host`는 Ingress의 `<API_HOST>`와 같은 값이다. 호스트 이름만 받는다(`https://`, 경로, 포트, 대문자를 적으면 plan이 거절한다).
+  - `api_host`는 Ingress의 `<API_HOST>`와 같은 값이고 필수다. 적지 않으면 plan이 멈추므로, 이미 만든 환경은 `terraform.tfvars`에 더한다. 호스트 이름만 받는다(`https://`, 경로, 포트, 대문자를 적으면 plan이 거절한다).
   - **us-east-1에 있다.** Route 53의 지표는 [us-east-1에만 있어서](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-health-checks.html) 경보와 토픽, 토픽 정책, 구독을 모두 그 리전에 둔다(자원마다 `region` 인수). 점검 자체는 전역 자원이다. 그래서 토픽이 운영 리전의 것과 따로 있고, 확인 메일도 따로 온다. 아래 명령에 `--region us-east-1`을 붙인다.
   - **못 보는 것**: 인증서. [HTTPS 점검은 인증서를 검사하지 않아](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-determining-health-of-endpoints.html) 만료되거나 맞지 않아도 실패하지 않는다. 준비된 Pod가 하나도 없어도 `/health`는 답할 수 있다(`/health`는 DB·Redis를 보지 않는다). 이것은 BFF 준비 경보가 본다. 웹 호스트도 보지 않는다.
   - 점검 요청마다 BFF가 요청 로그를 한 줄 남긴다. 줄 수는 재지 않았다. BFF 준비 경보는 `/ready`만 세므로 이 줄로 풀리지 않는다.

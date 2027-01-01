@@ -14,9 +14,9 @@
 
 목적 하나: **Route 53이 밖에서 `https://<api_host>/health`를 불러 BFF가 답하지 않으면 메일로 알린다.**
 
-- `deploy/terraform/variables.tf`: `api_host`. Ingress의 `<API_HOST>`와 같은 값이다. 소문자 호스트 이름만 받는다(`https://`, 경로, 포트, 대문자, 끝의 점, 점이 없는 이름은 plan이 거절한다). `terraform.tfvars.example`에 한 줄.
+- `deploy/terraform/variables.tf`: `api_host`. Ingress의 `<API_HOST>`와 같은 값이다. 소문자 호스트 이름만 받는다(`https://`, 경로, 포트, 대문자, 끝의 점, 점이 없는 이름, 하이픈으로 시작하거나 끝나는 라벨, 64자 이상인 라벨, 숫자로 시작하는 마지막 라벨은 plan이 거절한다). `terraform.tfvars.example`에 한 줄.
 - `deploy/terraform/api-health-check.tf`:
-  - `aws_route53_health_check.api`: `HTTPS_STR_MATCH`, 443, `/health`, `{"status":"ok"}`, 30초, 실패 3번, 리전 `ap-northeast-1`·`ap-southeast-1`·`us-west-2`.
+  - `aws_route53_health_check.api`: `HTTPS_STR_MATCH`, 443, SNI, `/health`, `{"status":"ok"}`, 30초, 실패 3번, 리전 `ap-northeast-1`·`ap-southeast-1`·`us-west-2`.
   - us-east-1의 SNS 토픽 `tooday-<environment>-api-health-alerts`, 토픽 정책(`cloudwatch.amazonaws.com`, `aws:SourceArn`이 이 경보), 메일 주소마다 구독.
   - us-east-1의 경보 `tooday-<environment>-api-unreachable`: `AWS/Route53` `HealthCheckStatus`, 차원 `HealthCheckId`, 1분 `Minimum`이 세 번 잇달아 1보다 작음, 값이 없으면 나쁜 것, 울릴 때와 풀릴 때 모두 새 토픽.
 - `tests/api_health_check.tftest.hcl`: 점검의 값, 네 자원의 리전, 경보의 조건, 토픽 정책, 구독, 값이 있는 속성의 목록, `api_host`의 검증을 고정한다. 다른 테스트 파일 여섯은 `api_host`를 받는다.
@@ -29,7 +29,7 @@
 | --- | --- |
 | `/health` | DB·Redis를 보지 않는 liveness라(`apps/bff/src/app.ts`) 점검이 잦아도 저장소에 부하가 없다. 준비 상태는 T397이 본다 |
 | 문자열 검사 | 호스트 규칙이 틀려 웹이나 ALB 기본 동작이 2xx로 답해도 실패로 본다. 문자열은 [본문 앞 5,120바이트](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover-determining-health-of-endpoints.html) 안에 있어야 한다 |
-| 리전 셋 | 가장 적은 수다([공급자 문서](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/r/route53_health_check.html.markdown)). 건강하다는 점검기가 18% 이하일 때만 건강하지 않으므로 한 리전이 흔들려도 울리지 않는다 |
+| 리전 셋 | 가장 적은 수다([Route 53 API의 `Regions`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_HealthCheckConfig.html): "Minimum number of 3 items."). 건강하다는 점검기가 18% 이하일 때만 건강하지 않으므로 한 리전이 흔들려도 울리지 않는다 |
 | 경보·토픽·정책·구독은 us-east-1 | Route 53 지표는 [us-east-1에만 있다](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-health-checks.html). 다른 리전의 토픽에 이을 수 있는지는 AWS 문서에서 확인하지 못해 같은 리전에 둔다 |
 | 자원마다 `region` 인수 | AWS provider 6.0부터 [대부분의 자원이 `region`을 받아](https://github.com/hashicorp/terraform-provider-aws/blob/main/website/docs/guides/enhanced-region-support.html.markdown) provider 블록을 더 두지 않아도 된다. 테스트가 네 자원의 리전을 설정값 그대로 고정하고, `default_tags`를 두 번 적지 않는다. Route 53과 IAM은 전역이라 인수가 없다 |
 | 1분 `Minimum`을 세 번, 값이 없으면 나쁜 것 | 지표는 [1분마다 오고 1이 건강, 0이 건강하지 않음](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-cloudwatch.html)이다. 지표가 사라져도 알린다 |

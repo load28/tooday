@@ -58,6 +58,7 @@ run "outside_check_reaches_the_operators" {
       search_string     = aws_route53_health_check.api.search_string
       request_interval  = aws_route53_health_check.api.request_interval
       failure_threshold = aws_route53_health_check.api.failure_threshold
+      enable_sni        = aws_route53_health_check.api.enable_sni
       regions           = toset(aws_route53_health_check.api.regions)
       tags              = aws_route53_health_check.api.tags
       } == {
@@ -68,6 +69,7 @@ run "outside_check_reaches_the_operators" {
       search_string     = "{\"status\":\"ok\"}"
       request_interval  = 30
       failure_threshold = 3
+      enable_sni        = true
       regions           = toset(["ap-northeast-1", "ap-southeast-1", "us-west-2"])
       tags              = tomap({ Name = "tooday-production-api" })
     }
@@ -167,7 +169,7 @@ run "outside_check_reaches_the_operators" {
       "first@example.com"  = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
       "second@example.com" = toset(["arn", "endpoint", "filter_policy_scope", "id", "owner_id", "protocol", "region", "topic_arn"])
       health_check = toset([
-        "arn", "failure_threshold", "fqdn", "id", "port", "regions", "request_interval", "resource_path", "search_string", "tags", "type",
+        "arn", "enable_sni", "failure_threshold", "fqdn", "id", "port", "regions", "request_interval", "resource_path", "search_string", "tags", "type",
       ])
       topic = toset([
         "arn", "beginning_archive_time", "fifo_throughput_scope", "id", "maximum_message_size", "name", "name_prefix", "owner",
@@ -192,6 +194,18 @@ run "host_name_with_digits_and_hyphens_is_accepted" {
 
   variables {
     api_host = "tooday-api-2.example.co.kr"
+  }
+}
+
+run "label_of_63_characters_is_accepted" {
+  command = plan
+
+  plan_options {
+    target = [aws_route53_health_check.api]
+  }
+
+  variables {
+    api_host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com"
   }
 }
 
@@ -288,6 +302,62 @@ run "empty_host_is_rejected" {
 
   variables {
     api_host = ""
+  }
+
+  expect_failures = [var.api_host]
+}
+
+run "label_starting_with_hyphen_is_rejected" {
+  command = plan
+
+  plan_options {
+    target = [aws_route53_health_check.api]
+  }
+
+  variables {
+    api_host = "-api.example.com"
+  }
+
+  expect_failures = [var.api_host]
+}
+
+run "label_ending_with_hyphen_is_rejected" {
+  command = plan
+
+  plan_options {
+    target = [aws_route53_health_check.api]
+  }
+
+  variables {
+    api_host = "api-.example.com"
+  }
+
+  expect_failures = [var.api_host]
+}
+
+run "label_of_64_characters_is_rejected" {
+  command = plan
+
+  plan_options {
+    target = [aws_route53_health_check.api]
+  }
+
+  variables {
+    api_host = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com"
+  }
+
+  expect_failures = [var.api_host]
+}
+
+run "last_label_starting_with_digit_is_rejected" {
+  command = plan
+
+  plan_options {
+    target = [aws_route53_health_check.api]
+  }
+
+  variables {
+    api_host = "api.example.123"
   }
 
   expect_failures = [var.api_host]

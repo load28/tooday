@@ -10,6 +10,7 @@ resource "aws_route53_health_check" "api" {
   search_string     = "{\"status\":\"ok\"}"
   request_interval  = 30
   failure_threshold = 3
+  enable_sni        = true
   regions           = ["ap-northeast-1", "ap-southeast-1", "us-west-2"]
 
   tags = {
