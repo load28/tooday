@@ -17,8 +17,8 @@
 | 계정 삭제 | `features/auth/delete-account-sheet.tsx` | 1024 | 같음 |
 
 - 한 규칙(스키마의 상한)을 가입·로그인은 문구로, 설정의 두 시트는 자르기로 지켰다.
-- 새 비밀번호 칸이 가장 위험하다. 비밀번호 관리자가 만든 129자 이상의 값을 넣으면, 자르는 브라우저에서는 앞 128자가 새 비밀번호로 저장된다.
-  관리자는 원래 값을 기억하므로 다음 로그인(자르지 않는 칸)에서 "비밀번호가 틀림"이 된다. 비밀번호는 가려져 있어 사용자는 잘린 것을 볼 수 없다.
+- 새 비밀번호 칸이 가장 위험하다. 비밀번호 관리자가 만든 129자 이상의 값을 사람이 붙여 넣거나 타이핑하고 브라우저가 그 입력을 자르면, 앞 128자가
+  새 비밀번호로 저장된다(Chrome 159의 글자 넣기는 잘랐다, 아래 측정). 관리자는 원래 값을 기억하므로 다음 로그인(자르지 않는 칸)에서 "비밀번호가 틀림"이 된다. 비밀번호는 가려져 있어 사용자는 잘린 것을 볼 수 없다.
 - [NIST SP 800-63B-4 §3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b/authenticators)(Password Verifiers):
   "SHALL verify the entire submitted password (e.g., not truncate it)", "SHALL allow the use of password managers and autofill functionality",
   "SHOULD permit claimants to use the "paste" function when entering a password".
@@ -94,6 +94,7 @@ Chrome 159는 `maxlength`를 넘는 글자 넣기를 잘랐고, main의 시트�
 - 설정의 두 시트에서 넘는 입력이 잘리던 것이 문구로 바뀐다. 가입·로그인과 같은 동작으로 맞춘 것이고, 이 PR의 유일한 화면 변화다.
 - Safari·Firefox는 재지 않았다. 그 브라우저가 `maxlength`로 입력을 막거나 자른다면 main에서 같은 어긋남이 있었을 것이고, 이 PR 뒤에는 어느 브라우저든 칸에 상한이 없다.
 - 클립보드 붙여 넣기 자체는 재지 않았다. Chrome의 값은 CDP `Input.insertText`(입력기와 같은 글자 넣기)로 잰 것이다.
+- 비밀번호 관리자의 자동 채우기는 재지 않았다. HTML 표준에서 `maxlength`는 사용자의 편집만 막고 스크립트의 값 대입은 막지 않으므로, 자동 채우기가 잘렸는지는 관리자가 값을 넣는 방법에 달려 있다.
 - `shared/ui` 밖에서 `<input type="password">`를 직접 쓰는 길은 타입이 막지 못한다. `ui-composition.md`의 "한 줄 글자를 받는 칸은 `Input`으로" 규약이 맡는다.
 - `Input`에 새 종류(예: url)가 필요하면 `InputType`에 더해야 한다.
 
