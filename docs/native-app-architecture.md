@@ -21,7 +21,7 @@ native/android  Kotlin · WebView   ─┘     세션 쿠키는 WebView의 쿠�
 | 4. 수명 | 쿠키 기록, 프로세스 종료, 뒤로 가기, 딥링크를 앱이 챙긴다 |
 | 5. 탭바 | 브라우저에서는 웹이, 앱에서는 네이티브가 그린다. 웹의 주소와 배포는 하나다 |
 
-BFF의 코드는 바꾸지 않는다.
+BFF는 최소 앱 버전(`pub.appConfig`)을 설정으로 바꿀 수 있게 하는 것 말고는 바꾸지 않는다.
 
 ## 결정 1 — 얇은 네이티브 앱 둘
 
@@ -75,22 +75,25 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 
 ## 결정 3 — 브리지는 작고, 비밀이 없다
 
-| 방향 | 메시지 | 하는 일 |
+요청(네이티브 기능)과 이벤트로 나누고 JSON-RPC 2.0의 모양을 쓴다. 메시지의 목록, 연결하는 순서, 오류, 데이터와 인증의 규칙은
+[native-bridge-design.md](native-bridge-design.md)에 있다. 이 문서는 아래 이름만 쓴다.
+
+| 방향 | 이름 | 하는 일 |
 | --- | --- | --- |
-| 웹 → 앱 | `hello` | 웹이 떴다. 앱은 `welcome`으로 답한다 |
-| 웹 → 앱 | `cookies-changed` | 로그인·갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
-| 웹 → 앱 | `chrome-state { tab, sheetOpen }` | 지금의 탭(없으면 `null`)과 바텀시트가 열렸는지. 앱은 처음 받으면 시작 화면을 걷는다 |
-| 앱 → 웹 | `welcome { capabilities, tabBarHeight }` | 이 앱이 할 수 있는 일과 탭바의 높이(CSS px) |
-| 앱 → 웹 | `select-tab { tab }` | 네이티브 탭이 눌렸다 |
-| 앱 → 웹 | `back-pressed` | 열린 시트를 닫는다 |
-| 앱 → 웹 | `open-path { path }` | 딥링크로 받은 경로를 연다 |
+| 웹 → 앱 | `initialize` | 웹이 떴다. 앱은 할 수 있는 일과 탭바의 높이로 답한다 |
+| 웹 → 앱 | `cookies.changed` | 로그인·갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
+| 웹 → 앱 | `chrome.changed` | 지금의 탭(없으면 `null`)과 바텀시트가 열렸는지. 앱은 처음 받으면 시작 화면을 걷는다 |
+| 앱 → 웹 | `tab.selected` | 네이티브 탭이 눌렸다 |
+| 앱 → 웹 | `back.pressed` | 열린 시트를 닫는다 |
+| 앱 → 웹 | `path.opened` | 딥링크로 받은 경로를 연다 |
+| 앱 → 웹 | `layout.changed` | 탭바의 높이가 바뀌었다 |
 
 ### 보내고 받는 길
 
 | | iOS | Android |
 | --- | --- | --- |
 | 웹 → 앱 | [`window.webkit.messageHandlers.tooday.postMessage`](https://developer.apple.com/documentation/webkit/wkscriptmessagehandler) | [`window.tooday.postMessage`](https://developer.android.com/reference/androidx/webkit/WebViewCompat)(`addWebMessageListener`) |
-| 앱 → 웹 | [`callAsyncJavaScript`](https://developer.apple.com/documentation/webkit/wkwebview/callasyncjavascript(_:arguments:in:contentworld:)). 값은 `arguments`로 넘겨 문자열로 코드를 만들지 않는다 | `hello` 때 받은 `JavaScriptReplyProxy`의 `postMessage` |
+| 앱 → 웹 | [`callAsyncJavaScript`](https://developer.apple.com/documentation/webkit/wkwebview/callasyncjavascript(_:arguments:in:contentworld:)). 값은 `arguments`로 넘겨 문자열로 코드를 만들지 않는다 | `initialize` 때 받은 `JavaScriptReplyProxy`의 `postMessage` |
 | 보낸 쪽 확인 | `frameInfo.isMainFrame`과 `securityOrigin`을 직접 견준다 | 허용 출처에 웹 출처 하나만 적으면 [WebView가 막는다](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge). `isMainFrame`도 본다 |
 
 - **Android의 `addJavascriptInterface`는 쓰지 않는다.** [모든 프레임에 노출되고](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) 출처를 가리지 않는다.
@@ -103,7 +106,7 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 - 그 옆에 메시지마다 예시를 담은 `native-bridge.examples.json`을 둔다. 웹, Swift, Kotlin의 테스트가 모두 이 파일을 읽어 자기 타입으로 풀어 본다. 하나라도 어긋나면 CI가 실패한다.
 - 웹은 배포 즉시 바뀌지만 앱은 옛 버전이 오래 남는다. 그래서 메시지는 더하기만 하고, 웹은 `capabilities`에 있는 것만 쓰고, 모르는 메시지는 양쪽 모두 버린다.
 
-메시지가 일곱이라 Swift와 Kotlin 타입은 손으로 쓴다. 코드 생성은 도구를 하나 더 들이는 만큼의 이득이 없다.
+지금은 메시지가 적어 Swift와 Kotlin 타입을 손으로 쓴다. 코드 생성으로 옮기는 때는 [상세 설계](native-bridge-design.md#타입을-만드는-때)에 있다.
 
 ### 여는 주소
 
@@ -111,7 +114,7 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 - 다른 출처의 `https` 주소는 시스템 브라우저로 연다. 그 밖의 스킴은 열지 않는다.
 - iOS는 `WKNavigationDelegate`의 `decidePolicyFor`, Android는 `shouldOverrideUrlLoading`에서 판단한다.
   Android의 이 함수는 [앱이 부른 `loadUrl`과 POST에는 불리지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient). 그래서 `loadUrl`에 넣기 전에 같은 검사를 한다. POST 이동은 웹의 CSP `form-action 'self'`가 막는다.
-- **웹에 XSS가 생기면 공격자도 브리지를 부를 수 있다.** 그래서 토큰, 개인 정보, 임의 주소 열기는 메시지로 만들지 않는다.
+- **웹에 XSS가 생기면 공격자도 브리지를 부를 수 있다.** 그래서 토큰과 임의 주소 열기는 메시지로 만들지 않는다. 앱이 가진 개인 정보를 웹에 돌려주는 메시지도 만들지 않는다. 웹이 앱에 주는 업무 제목은 알림에 쓰는 사본뿐이다([상세 설계](native-bridge-design.md#앱에-사본이-필요할-때)).
 
 ## 결정 4 — 수명은 앱이 챙긴다
 
@@ -123,7 +126,7 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 2. 새 쿠키가 디스크에 적히기 전에 앱이 죽으면 옛 쿠키만 남는다.
 3. 20초 뒤에 온 옛 토큰은 재사용으로 보고 세션을 끝낸다([인증 문서](authentication-architecture.md)).
 
-그래서 `cookies-changed`를 받을 때와 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
+그래서 `cookies.changed`를 받을 때와 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
 이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
 iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰다.
 
@@ -133,7 +136,7 @@ iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰
 
 | 상태 | 콜백 | 누르면 |
 | --- | --- | --- |
-| 시트가 열려 있다(`chrome-state`) | 켬 | `back-pressed`를 보내 웹이 닫는다 |
+| 시트가 열려 있다(`chrome.changed`) | 켬 | `back.pressed`를 보내 웹이 닫는다 |
 | 시트는 없고 `canGoBack()`이 참이다 | 켬 | `goBack()` |
 | 둘 다 아니다 | 끔 | 시스템이 앱을 내린다 |
 
@@ -168,7 +171,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 
 - 웹이 `/.well-known/apple-app-site-association`([Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains))과
   `/.well-known/assetlinks.json`([App Links](https://developer.android.com/training/app-links/verify-applinks))을 내보낸다.
-- 아직 `hello`를 받지 않았으면 그 주소로 WebView를 연다. 받았으면 `open-path`로 보내 문서를 다시 읽지 않는다. 로그인 여부는 지금처럼 웹의 `beforeLoad`가 정한다.
+- 아직 `initialize`를 받지 않았으면 그 주소로 WebView를 연다. 받았으면 `path.opened`로 보내 문서를 다시 읽지 않는다. 로그인 여부는 지금처럼 웹의 `beforeLoad`가 정한다.
 
 ## 결정 5 — 탭바는 그리는 쪽만 바꾼다
 
@@ -183,9 +186,9 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 
 **지금 탭의 진실은 언제나 웹의 주소다.** 네이티브 탭바는 누른 것을 알리고, 웹이 알려 준 것을 보인다.
 
-1. 탭을 누르면 앱이 `select-tab`을 보낸다.
+1. 탭을 누르면 앱이 `tab.selected`를 보낸다.
 2. 웹은 웹 탭바를 눌렀을 때와 같은 함수로 이동한다. 프로젝트 상세에서 프로젝트 탭을 누르면 목록으로 가는 규칙도 그대로다.
-3. 주소가 바뀌면 웹이 `chrome-state`를 보내고, 앱은 그 탭을 켠다. 뒤로 가기, 딥링크, 로그아웃으로 바뀐 것도 같은 길로 온다.
+3. 주소가 바뀌면 웹이 `chrome.changed`를 보내고, 앱은 그 탭을 켠다. 뒤로 가기, 딥링크, 로그아웃으로 바뀐 것도 같은 길로 온다.
 
 ### 누가 그릴지 정하기
 
@@ -200,15 +203,15 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 
 - **탭바는 `tab`이 있고 시트가 닫혔을 때만 보인다.** `tab`은 `_tabs` 아래의 화면에서만 있고 업무 상세, 설정, 로그인에서는 `null`이다.
 - **숨겨도 WebView의 크기는 바꾸지 않는다.** 웹은 `_tabs`의 푸터 자리에 탭바 대신 `tabBarHeight`만큼의 빈칸을 둔다. 시트가 열리면 탭바만 아래로 내려가고 웹의 배치는 움직이지 않는다.
-  `tabBarHeight`는 WebView와 겹치는 높이다. 바뀌면(화면 회전 등) `welcome`을 다시 보낸다.
-- **웹을 다시 읽거나 웹이 죽으면** 앱은 탭바를 숨기고 다음 `chrome-state`를 기다린다.
+  `tabBarHeight`는 WebView와 겹치는 높이다. 바뀌면(화면 회전 등) `layout.changed`를 보낸다.
+- **웹을 다시 읽거나 웹이 죽으면** 앱은 탭바를 숨기고 다음 `chrome.changed`를 기다린다.
 
 ### 바꿀 코드
 
 | 곳 | 내용 |
 | --- | --- |
 | `packages/shared/src/native-bridge.ts` | 탭 이름(`today`, `projects`, `insights`), 탭 구성 버전, 위 메시지 |
-| `routes/_app/_tabs/-app-tab-bar.tsx` | 탭을 고르는 함수를 떼어 웹 탭바와 `select-tab`이 함께 쓴다. `TAB_PATH`는 shared의 탭 이름을 모두 갖도록 `satisfies`로 묶는다 |
+| `routes/_app/_tabs/-app-tab-bar.tsx` | 탭을 고르는 함수를 떼어 웹 탭바와 `tab.selected`가 함께 쓴다. `TAB_PATH`는 shared의 탭 이름을 모두 갖도록 `satisfies`로 묶는다 |
 | `routes/_app/_tabs/route.tsx` | 웹 탭바와 빈칸 가운데 하나를 그린다 |
 | `__root.tsx` | 누가 탭바를 그리는지 정한다 |
 | iOS | 혼자 쓰는 [`UITabBar`](https://developer.apple.com/documentation/uikit/uitabbar). `UITabBarController`와 SwiftUI `TabView`는 탭마다 화면을 따로 두므로 쓰지 않는다 |
@@ -237,7 +240,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 ## 스토어 심사
 
 - **Apple 4.2가 가장 큰 위험이다.** 앱은 [웹사이트를 다시 포장한 것 이상이어야 한다](https://developer.apple.com/app-store/review/guidelines/#minimum-functionality). 1~3단계만으로 통과한다고 볼 근거는 없다.
-  푸시 알림(마감 알림)을 첫 출시에 넣기를 권한다. BFF에 기기 토큰 저장과 발송이 필요하므로 따로 설계한다.
+  업무 시각 알림을 첫 출시에 넣기를 권한다. 기기에 예약하는 것으로 시작하면 BFF를 바꾸지 않는다([상세 설계](native-bridge-design.md#업무-시각-알림--기기에서-먼저)). 이것으로 통과한다는 보장은 없다.
 - 계정 삭제는 웹 설정 화면에 이미 있다. 소셜 로그인은 없다.
 - Google Play는 [주인의 허락 없이 웹사이트를 WebView로 보여 주는 앱](https://support.google.com/googleplay/android-developer/answer/9899034)을 금지한다. 우리 사이트라 해당하지 않는다.
 
@@ -246,10 +249,10 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 단계 | 내용 | 끝났다고 보는 기준 |
 | --- | --- | --- |
 | 0 | 버릴 시제품으로 아래를 잰다 | 표의 답이 모두 있다 |
-| 1 | 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, `hello`·`cookies-changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다 |
+| 1 | 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, 브리지 연결과 `cookies.changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다 |
 | 2 | 네이티브 탭바와 뒤로 가기 | 탭, 상세, 시트를 오가고 뒤로 가도 켜진 탭이 화면과 같다. 브라우저에서는 웹 탭바가 그대로다 |
 | 3 | 딥링크 | 앱이 꺼진 때와 떠 있는 때 모두 그 화면이 열린다 |
-| 4 | 푸시 알림(따로 설계)과 스토어 제출 | 심사 통과 |
+| 4 | 업무 시각 알림과 스토어 제출 | 심사 통과 |
 
 단계마다 태스크로 나눈다. iOS 빌드와 시뮬레이터에는 Xcode가 있는 Mac이 필요하다.
 

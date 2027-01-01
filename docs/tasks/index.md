@@ -432,3 +432,4 @@
 | T409 | [앱을 열 때 변경을 연결의 첫 신호로 한 번만 당긴다](T409-pull-changes-once-on-open.md) | 중간 | ✅ 완료 |
 | T410 | [업무 범위 종류의 뜻을 종류마다 한 곳에 둔다](T410-task-scope-kinds-in-one-table.md) | 중간 | ✅ 완료 |
 | T411 | [네이티브 앱(WebView)을 설계한다](T411-native-webview-app-design.md) | 중간 | ✅ 완료 |
+| T412 | [앱과 WebView의 엔터프라이즈 아키텍처를 조사해 상세 설계로 쓴다](T412-enterprise-webview-research.md) | 높음 | ✅ 완료 |
