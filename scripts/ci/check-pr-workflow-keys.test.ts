@@ -106,7 +106,7 @@ describe('통과', () => {
     ['.yaml 확장자', () => run({ 'test.yaml': workflow() })],
     ['워크플로가 아닌 파일은 읽지 않는다', () => run({ 'test.yml': workflow(), 'README.md': '- not: [yaml', 'notes.txt': '{' })],
     [
-      'main 브랜치 push로만 도는 워크플로는 실패를 숨기는 키가 있어도 검사하지 않는다(images.yml 모양)',
+      '배포 워크플로(images.yml)는 실패를 숨기는 키가 있어도 검사하지 않는다',
       () =>
         run({
           'test.yml': workflow(),

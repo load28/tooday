@@ -1,8 +1,8 @@
 # T427 — PR에서는 비밀값 검사만 돌리고 나머지 CI는 main과 수동 실행으로 옮긴다
 
-- 상태: 진행중 <!-- 대기 | 진행중 | 완료 -->
+- 상태: 완료 <!-- 대기 | 진행중 | 완료 -->
 - 생성: 2027-01-02
-- 완료: -
+- 완료: 2027-01-02
 
 ## 배경
 
@@ -41,8 +41,8 @@ CI 설정을 지키는 검사 둘이 "PR에서 도는 워크플로"를 트리거
 
 - [x] `bun test ./scripts/ci/check-pr-workflow-keys.test.ts ./scripts/ci/pr-check-steps.test.ts` 통과
 - [x] `bun scripts/ci/check-pr-workflow-keys.ts .github/workflows`가 워크플로 5개를 검사하고 배포 둘만 뺀다
-- [ ] 이 PR은 `.github/**`와 `scripts/ci/**`를 바꾸므로 브랜치에서 `test.yml`을 수동으로 돌려 초록을 본다
-- [ ] PR에서 `secrets.yml`만 돈다
+- [x] 이 PR은 `.github/**`와 `scripts/ci/**`를 바꾸므로 브랜치에서 `test.yml`을 수동으로 돌려 초록을 본다(run 53165206825, job 4개 success)
+- [x] PR에서 `secrets.yml`만 돈다(PR #448의 검사: 비밀값 검사 push·pull_request 둘)
 
 ## 대화 기록
 
@@ -60,3 +60,10 @@ CI 설정을 지키는 검사 둘이 "PR에서 도는 워크플로"를 트리거
 
 - 2027-01-02: 트리거, 두 검사, 지침·규칙·운영 문서를 고쳤다. 두 테스트 파일 166개 통과.
   변이: 면제를 소문자로 비교(1개 실패), 면제 없음(7개 실패), 이름 앞부분으로 면제(2개 실패) — 모두 잡혔다.
+- 2027-01-02: 로컬 검사 결과. `bun run check --diagnostic-level=error` 오류 0, `bun run typecheck` 통과, `bun run lint:deps` 위반 0,
+  `bun test ./scripts/ci/check-pr-workflow-keys.test.ts ./scripts/ci/pr-check-steps.test.ts` 통과. `secret-scan.test.ts`는 로컬에
+  gitleaks가 없어 실패한다(이 PR 전과 같다. CI의 `secrets.yml`이 돌린다).
+- 2027-01-02: 리뷰(#issuecomment-8285590126) 반영. R1 단독 `pull_request` 판정 고정, R2 ci-steps.md·CLAUDE.md 문장,
+  R3 이 문서의 로컬 검사 결과와 완료 기준. S1 문자열 `push`·`[push]` 고정, S2 tags·tags-ignore·branches-ignore가 있는 push는
+  검증이 아니다, S3 어느 워크플로를 수동으로 돌리는지와 배포 워크플로는 브랜치에서 돌리지 않음, S4 Dependabot PR,
+  S5 테스트 제목, S6 브리지 계약 경로.

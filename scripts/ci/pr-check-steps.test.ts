@@ -50,7 +50,9 @@ const toolJob = (workflow: Fields, job: Fields): Fields => ({
 const pushesEveryMainCommit = (filter: unknown): boolean => {
   if (filter === null) return true;
   const push = fields(filter);
-  if (push === undefined || push.paths !== undefined || push['paths-ignore'] !== undefined) return false;
+  if (push === undefined) return false;
+  const narrowing = ['paths', 'paths-ignore', 'tags', 'tags-ignore', 'branches-ignore'];
+  if (narrowing.some((key) => push[key] !== undefined)) return false;
   return push.branches === undefined || (Array.isArray(push.branches) && push.branches.includes('main'));
 };
 
@@ -126,12 +128,17 @@ test('검증 워크플로는 필터 없는 pull_request나 main의 모든 커밋
   expect(runsOnEveryCommit({ on: { pull_request: null, push: { branches: ['main'] } } })).toBe(true);
   expect(runsOnEveryCommit({ on: 'pull_request' })).toBe(true);
   expect(runsOnEveryCommit({ on: ['push', 'pull_request'] })).toBe(true);
+  expect(runsOnEveryCommit({ on: { pull_request: null } })).toBe(true);
+  expect(runsOnEveryCommit({ on: 'push' })).toBe(true);
+  expect(runsOnEveryCommit({ on: ['push'] })).toBe(true);
   expect(runsOnEveryCommit({ on: { push: null } })).toBe(true);
   expect(runsOnEveryCommit({ on: { push: { branches: ['main'] }, workflow_dispatch: null } })).toBe(true);
   expect(runsOnEveryCommit({ on: { pull_request: { paths: ['apps/**'] } } })).toBe(false);
   expect(runsOnEveryCommit({ on: { push: { branches: ['main'], paths: ['native/**'] } } })).toBe(false);
   expect(runsOnEveryCommit({ on: { push: { branches: ['main'], 'paths-ignore': ['docs/**'] } } })).toBe(false);
   expect(runsOnEveryCommit({ on: { push: { branches: ['release/*'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { push: { tags: ['v*'] } } })).toBe(false);
+  expect(runsOnEveryCommit({ on: { push: { 'branches-ignore': ['main'] } } })).toBe(false);
   expect(runsOnEveryCommit({ on: { workflow_dispatch: null, schedule: [{ cron: '0 0 * * 1' }] } })).toBe(false);
 });
 

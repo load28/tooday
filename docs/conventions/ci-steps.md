@@ -53,7 +53,7 @@ attestation 확인을 건너뛰어도 CI는 초록이다.** 아래 순서로 확
 3. `test.yml`의 `TFLINT_OPA_VERSION`과 zip의 sha256인 `TFLINT_OPA_SHA256`을 바꾼다. 1의 버전과 다르면 TFLint가
    `Plugin "opa" not found`로 실패한다.
 
-## 두 검사는 PR 워크플로마다 돈다
+## 두 검사는 검증 워크플로마다 돈다
 
 ```yaml
 - name: PR workflow keys (fail-hiding keys)
@@ -67,21 +67,23 @@ attestation 확인을 건너뛰어도 CI는 초록이다.** 아래 순서로 확
 없는지를 본다. 검사가 든 job이 없어지거나 건너뛰면 그 job 안의 검사는 스스로 알리지 못한다. GitHub은 조건 때문에
 건너뛴 job을 성공으로 보고한다
 ([jobs.\<job_id\>.if](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
-그래서 두 검사를 모든 PR 워크플로에 함께 두어 한쪽이 빠져도 다른 쪽이 알리게 한다.
+그래서 두 검사를 모든 검증 워크플로에 함께 두어 한쪽이 빠져도 다른 쪽이 알리게 한다.
 
-세는 워크플로는 `on`의 `pull_request`에 필터가 없는 것뿐이다. `paths`·`branches`·`types`를 더하면 그 워크플로의
-job이 모두 빠진 것으로 보고 실패한다.
+세는 워크플로는 필터 없는 `pull_request`나, main의 모든 커밋에 도는 `push`(`paths`·`paths-ignore`가 없고 `branches`가
+없거나 main을 포함)로 도는 것이다. 지금은 `test.yml`, `security.yml`, `secrets.yml`이다. 그중 PR에서 도는 것은 `secrets.yml`
+하나라서, 두 검사 단계를 지우는 PR은 PR에서는 `secrets.yml`이 잡고, `test.yml`·`security.yml`에서 지운 것은 main에 머지된
+뒤에야 잡힌다([T427](../tasks/T427-skip-slow-pr-ci.md)).
 
 ## 보지 않는 것
 
 - 같은 PR이 단계와 표를 함께 지우면 통과한다. 표의 차이를 리뷰에서 보게 하는 것까지가 이 검사의 몫이다.
-  모든 PR 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
+  모든 검증 워크플로에서 두 검사를 모두 지우거나 두 검사가 든 job을 모두 건너뛰게 해도 알리지 못한다.
   이것을 막는 것은 GitHub의 필수 검사(저장소 설정)이고, 2026-12-22 현재 main에 켜져 있지 않다.
 - 여러 단계가 부르는 파일이 그중 한 단계에서 빠지는 것(`utc-date.test.ts`, `pinned-download.test.ts`).
   다른 단계가 부르는 동안은 그 파일이 검증 워크플로에서 돈다.
 - `push`·`schedule` 트리거, `permissions`, `concurrency`의 변경. `security.yml`의 `schedule`을 지우면 주간 감시가
   사라지지만 알리지 않는다. `secrets.yml`의 트리거와 `concurrency`는 `secret-scan.test.ts`가 본다.
-- 처음부터 `pull_request`에 필터를 두거나 다른 이벤트로만 도는 새 워크플로의 단계. 워크플로 파일이 늘어난 것은
+- 처음부터 검증 워크플로가 아닌 새 워크플로(필터 있는 `pull_request`, `paths`가 있는 push, 수동·예약만)의 단계. 워크플로 파일이 늘어난 것은
   `check-pr-workflow-keys.test.ts`가 파일 이름과 수를 비교해 알린다.
 - 워크플로 파일이 GitHub 문법에 맞지 않아 시작하지 못하는 경우.
 - scripts의 파일만 부르는 단계의 인자와 순서. 각 검사의 테스트에 있는 CI 연결 테스트가 본다.
@@ -89,4 +91,4 @@ job이 모두 빠진 것으로 보고 실패한다.
 - `runs-on`, `timeout-minutes`, `services`와 `env`의 값.
 - 다른 스크립트가 import하는 검사 파일이 단계에서 빠지는 것. 지금 그런 파일은 없다.
 - scripts 바로 아래의 테스트가 아닌 파일(`local-cluster.sh` 등).
-- PR에서 돌지 않는 워크플로(`images.yml`, `deploy-pages.yml`).
+- 배포 워크플로(`images.yml`, `deploy-pages.yml`). 실패를 숨기는 키 검사도 이 둘만 이름으로 뺀다.
