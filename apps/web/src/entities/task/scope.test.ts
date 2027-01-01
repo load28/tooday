@@ -1,11 +1,17 @@
-import { createCollection, createLiveQueryCollection, localOnlyCollectionOptions } from '@tanstack/react-db';
+import { createCollection, createLiveQueryCollection, IR, localOnlyCollectionOptions } from '@tanstack/react-db';
 import type { Task, TaskScope } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { taskQuery } from '@/entities/task/queries';
-import { matchesScope, type ScopeKindRules, scopeFromSubset, scopeKey, TASK_SCOPE_KINDS } from '@/entities/task/scope';
+import {
+  matchesScope,
+  type NarrowedScope,
+  type QueriedScope,
+  type ScopeKindRules,
+  scopeFromSubset,
+  scopeKey,
+  TASK_SCOPE_KINDS,
+} from '@/entities/task/scope';
 import { make, server, task } from '@/entities/task/server-cache.fixture';
-
-type QueriedScope = Parameters<typeof taskQuery>[1];
 
 const range = { kind: 'range', from: '2026-09-14', to: '2026-09-20' } as const satisfies QueriedScope;
 const one = { kind: 'task', id: 'first-day' } as const satisfies QueriedScope;
@@ -13,6 +19,9 @@ const board = { kind: 'project', projectId: 'p2' } as const satisfies QueriedSco
 const queried: readonly QueriedScope[] = [range, one, board];
 
 const row = (id: string, date: string, projectId: string): Task => ({ ...task, id, title: id, date, projectId });
+const compare = (name: string, field: string, value: string) => new IR.Func(name, [new IR.PropRef([field]), new IR.Value(value)]);
+const inRange = [compare('gte', 'date', range.from), compare('lte', 'date', range.to)];
+
 const rows: readonly Task[] = [
   row('day-before', '2026-09-13', 'p1'),
   row('first-day', '2026-09-14', 'p2'),
@@ -71,9 +80,34 @@ describe('업무 범위의 종류', () => {
     expect(() => scopeFromSubset({})).toThrow('Task 조회에는 ID, 프로젝트 ID 또는 날짜 범위가 필요합니다.');
   });
 
+  it.each<{ name: string; where: IR.BasicExpression<boolean>; scope: TaskScope }>([
+    { name: 'id와 날짜', where: new IR.Func('and', [compare('eq', 'id', 'first-day'), ...inRange]), scope: one },
+    { name: '프로젝트와 날짜', where: new IR.Func('and', [compare('eq', 'projectId', 'p2'), ...inRange]), scope: board },
+    {
+      name: 'id와 프로젝트',
+      where: new IR.Func('and', [compare('eq', 'projectId', 'p2'), compare('eq', 'id', 'first-day')]),
+      scope: one,
+    },
+    { name: '날짜만', where: new IR.Func('and', inRange), scope: range },
+  ])('$name 조건이 함께 있으면 id, 프로젝트, 날짜 차례로 범위를 읽는다', ({ where, scope }) => {
+    expect(scopeFromSubset({ where })).toEqual(scope);
+  });
+
   it('종류를 더하면 그 종류의 규칙을 적기 전에는 표가 타입에 맞지 않는다', () => {
     // @ts-expect-error
     const wider: ScopeKindRules<TaskScope | { kind: 'inbox' }> = TASK_SCOPE_KINDS;
-    expect(Object.keys(wider)).toEqual(['task', 'project', 'range', 'projects']);
+    expect(wider).toBe(TASK_SCOPE_KINDS);
+  });
+
+  it('한 종류의 규칙에 다른 범위를 넘기면 타입 검사가 실패한다', () => {
+    const rules: ScopeKindRules<TaskScope> = TASK_SCOPE_KINDS;
+    const keys = <K extends TaskScope['kind']>(scope: NarrowedScope<K>, other: TaskScope) => [
+      rules[scope.kind].key(scope),
+      // @ts-expect-error
+      rules[scope.kind].key(other),
+      // @ts-expect-error
+      rules.task.key(scope),
+    ];
+    expect(keys(one, one)).toEqual(['["task","first-day"]', '["task","first-day"]', '["task","first-day"]']);
   });
 });

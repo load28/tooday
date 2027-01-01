@@ -31,10 +31,12 @@ main(b7fba93)에서는 두 파일의 네 함수에 흩어져 있었다.
   같은 꼴이다. `taskQuery`는 정렬만 두고 조건은 `scopeWhere`로 표에서 가져온다. 정렬과 `where`를 부르는 차례는 그대로다.
 - `scopeFromSubset`은 표를 차례로 돌며 `read`가 범위를 돌려주는 첫 종류를 쓴다. 표의 차례(task, project, range)가 main의 `if` 차례와 같다.
 - `scopeKey`, `matchesScope`, `matchesAny`, `scopeFromSubset`, `taskQuery`의 이름과 인자는 그대로라 부르는 곳은 고치지 않았다.
-- `as` 단언 없이 표를 읽는다. 종류를 제네릭 `K`로 받아 `ScopeKindRules<TaskScope>[K]`를 읽으면 TypeScript가 그 종류의 규칙과 범위를 짝지어 준다
-  ([TypeScript 4.6 Indexed Access Inference Improvements](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html), [PR #47109](https://github.com/microsoft/TypeScript/pull/47109)).
-  이 꼴은 `keyOf(kind, scope)`처럼 종류와 범위를 따로 받아, 둘이 같은 값에서 왔는지는 타입이 보지 않는다. 이 함수들은 파일 안에만 있고 부르는 곳은
-  모두 `scope.kind`와 `scope`를 함께 넘긴다.
+- `as` 단언 없이 표를 읽는다. 표를 읽는 안쪽 함수(`keyOf`, `matchesOf`, `whereOf`)는 범위 하나를 `NarrowedScope<K>`(`Scopes[K] & { kind: K }`)로
+  받고 종류를 그 값에서 꺼낸다. 그래서 `rules[scope.kind]`의 규칙과 넘기는 범위가 같은 `K`로 짝지어지고, 다른 범위를 넘기면 TS2345다
+  ([TypeScript 4.6 Indexed Access Inference Improvements](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html)).
+  처음에는 종류와 범위를 따로 받았는데(`keyOf(kind, scope)`), 그 꼴은 두 인자가 다른 값이어도 컴파일돼 리뷰에서 바꿨다.
+  테스트는 내보낸 표와 `NarrowedScope`로 섞어 넘기는 경우를 `@ts-expect-error`로 고정한다. 안쪽 함수는 파일 밖에 내보내지 않아, 그 함수를 다시
+  두 인자 꼴로 되돌리는 변경은 테스트가 잡지 못한다(아래 변이 표).
 
 ### 기각한 대안
 
@@ -45,12 +47,13 @@ main(b7fba93)에서는 두 파일의 네 함수에 흩어져 있었다.
 
 ## 확인한 것
 
-로컬(의존성 `bun install --frozen-lockfile`)에서 잰 값이다. CI 값은 PR의 검사로 본다.
+실행 번호를 적지 않은 값은 로컬(의존성 `bun install --frozen-lockfile`)에서 잰 것이다.
 
-**새 테스트(`scope.test.ts`, 13개).** 종류 셋마다 실제 `createTaskServerCache`에서 `taskQuery` 라이브 쿼리를 열면 `snapshot`이 같은 범위로
+**새 테스트(`scope.test.ts`, 18개).** 종류 셋마다 실제 `createTaskServerCache`에서 `taskQuery` 라이브 쿼리를 열면 `snapshot`이 같은 범위로
 불린다(왕복). 경계 행(범위 첫날과 마지막 날, 바로 바깥, 다른 프로젝트, 다른 id)에서 라이브 쿼리 결과와 `matchesScope`가 같다. 네 종류의 키 문자열,
-projects 판정, 조건 없는 subset의 오류 문구를 고정한다. 종류를 더한 유니온에 표가 맞지 않음을 `@ts-expect-error`로, 표의 차례를 `Object.keys`로 본다.
-앞의 12개는 바꾸기 전 코드에서도 통과했다.
+projects 판정, 조건 없는 subset의 오류 문구를 고정한다. 조건이 여럿 있는 subset(id와 날짜, 프로젝트와 날짜, id와 프로젝트, 날짜만)을 어느 범위로
+읽는지로 되읽기 차례(id, 프로젝트, 날짜)를 본다. 종류를 더한 유니온에 표가 맞지 않음과 한 종류의 규칙에 다른 범위를 넘기는 경우를 `@ts-expect-error`로 본다.
+처음 만든 12개(왕복·판정 일치·키·projects·오류)는 바꾸기 전 코드에서도 통과했다.
 
 **옛 코드와 견줌(임시 테스트, 올리지 않음).** 옛 `scope.ts`·`queries.ts`를 옆에 두고 범위 47개(range 21, task 21, project 4, projects 1)와
 업무 54개로 견줬다. 키 47개, 판정 2,538쌍, 세 범위씩 묶은 `matchesAny`, 조회 46개의 결과와 순서, 비교식 여덟 가지(id·projectId eq, date gte·lte·gt·lt,
@@ -67,13 +70,17 @@ projects 판정, 조건 없는 subset의 오류 문구를 고정한다. 종류�
 | 절반: 조회·되읽기는 `gt`, 메모리 판정은 그대로 | 실패(쓰지 않는 import) | 판정 일치 실패 |
 | 절반: 조회에만 첫날을 빼는 조건, `gte`는 그대로 | 통과 | 판정 일치 실패 |
 | projects 판정을 `true` | 통과 | projects 판정 실패 |
-| 표의 차례를 range 먼저 | 통과 | 차례 고정 실패 |
+| 표의 차례를 range 먼저 | 통과 | 되읽기 차례 2개 실패(id와 날짜, 프로젝트와 날짜) |
+| 표의 차례를 project 먼저 | 통과 | 되읽기 차례 1개 실패(id와 프로젝트) |
+| 안쪽 `keyOf`를 종류와 범위를 따로 받는 꼴로 되돌림 | 통과 | 통과 — 내보내지 않은 함수라 잡지 못한다 |
 | 표에서 task 종류를 뺌 | TS2561 | 실패 |
 | range의 `lookup`을 `null` | TS2322(range로 `taskQuery`를 부르는 곳) | 실패 |
 | `taskScopeSchema`에 종류를 더하고 표는 그대로 | TS1360(`satisfies`) | 통과 — 타입 검사만 막는다 |
 
-**웹 전체 테스트(로컬).** main 1,097개 가운데 29개 실패, 이 변경 1,110개 가운데 29개 실패로, 실패는 두 쪽 모두 `src/app/session-cookies.test.ts`
-하나의 같은 29개다. 늘어난 13개는 새 테스트다.
+**웹 전체 테스트(CI).** main(b7fba93)의 [실행 53080863743](https://github.com/load28/tooday/actions/runs/53080863743)에서 1,097개,
+첫 커밋(48f14db)의 [실행 53090314553](https://github.com/load28/tooday/actions/runs/53090314553)에서 1,110개가 모두 통과했다. 늘어난 13개는
+그때의 새 테스트다. 리뷰를 반영한 뒤 새 테스트는 18개이고, 그 CI 값은 PR의 검사에서 본다. 로컬에서는 `src/app/session-cookies.test.ts`의 29개가
+main에서도 실패했는데 CI에서는 통과해 로컬 환경 탓이다.
 
 ## 완료 기준
 
@@ -91,3 +98,4 @@ projects 판정, 조건 없는 subset의 오류 문구를 고정한다. 종류�
 ## 작업 로그
 
 - 2027-01-01: 안전망 테스트를 바꾸기 전 코드에서 먼저 통과시킨 뒤 표로 옮겼다. 옛 코드와의 비교와 변이는 로컬에서 재고, 그 파일은 올리지 않았다.
+- 2027-01-01: 리뷰(R1·S1)와 아키텍처 대조(S1·S2)를 반영했다. 안쪽 함수가 범위 하나만 받게 바꾸고, 되읽기 차례를 동작 테스트로, 섞어 넘기는 경우를 `@ts-expect-error`로 고정했다.
