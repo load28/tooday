@@ -81,6 +81,16 @@ variable "web_origin" {
   type        = string
 }
 
+variable "api_host" {
+  description = "API 공개 호스트 이름(예: api.example.com). k8s production overlay Ingress의 <API_HOST>와 같은 값이다. Route 53이 밖에서 https://<api_host>/health를 점검한다(docs/operations/deployment.md)"
+  type        = string
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.api_host))
+    error_message = "api_host는 소문자 호스트 이름만 받는다(예: api.example.com). https://, 경로, 포트, 대문자, 끝의 점을 빼고 적는다."
+  }
+}
+
 variable "operations_alert_emails" {
   description = "운영 경보를 받을 메일 주소. 주소마다 AWS가 보내는 확인 메일의 링크를 48시간 안에 눌러야 경보가 온다(docs/operations/deployment.md)"
   type        = set(string)

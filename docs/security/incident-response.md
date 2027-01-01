@@ -438,6 +438,29 @@ kubectl get pods -n tooday -l app.kubernetes.io/name=bff -o wide
 
 - 준비 점검이 다시 200으로 답한 1분이 지나면 경보가 풀리고 메일이 온다. 문서로 따진 것이고 실제 AWS에서는 재지 않았다.
 
+### API 밖 점검 경보 (T404)
+
+메일의 제목에 `tooday-production-api-unreachable`이 있으면 이 경보다. 3분 내내 Route 53이 밖(도쿄·싱가포르·오리건)에서 부른 `https://<API_HOST>/health`를 건강하지 않다고 봤거나, 그 지표가 없었다는 뜻이다. 경보와 토픽은 us-east-1에 있다.
+**사용자가 API에 닿지 못하고 있을 수 있으므로 바로 본다.** BFF 준비 경보도 함께 울렸으면 그 절을 먼저 따른다. 메일은 울릴 때 한 통뿐이고, 고칠 때까지 다시 오지 않는다.
+
+먼저 내 자리에서 같은 요청을 해 본다. 본문이 `{"status":"ok"}`여야 한다.
+
+```sh
+curl -sS -o - -w '\n%{http_code}\n' https://<API_HOST>/health
+aws route53 get-health-check-status --health-check-id "$(aws route53 list-health-checks --query "HealthChecks[?HealthCheckConfig.FullyQualifiedDomainName=='<API_HOST>'].Id | [0]" --output text)" --query "HealthCheckObservations[].[Region, StatusReport.Status]" --output text
+```
+
+| 보이는 것 | 뜻 | 할 일 |
+| --- | --- | --- |
+| 이름을 풀지 못한다(`Could not resolve host`) | DNS 레코드가 없거나 바뀌었다 | API 호스트의 레코드가 지금 ALB를 가리키는지 본다. Ingress를 고쳐 ALB가 다시 만들어졌으면 새 ALB의 주소로 바꾼다 |
+| 연결이 안 되거나 시간이 넘는다 | ALB, 리스너(443), 보안 그룹의 문제다 | `kubectl describe ingress -n tooday`의 이벤트와 주소, AWS 콘솔의 ALB 리스너와 보안 그룹을 본다 |
+| 404나 다른 본문이 온다 | 요청이 BFF가 아닌 곳으로 간다 | Ingress의 `<API_HOST>` 규칙이 `deploy/terraform/terraform.tfvars`의 `api_host`와 같은지, 규칙이 `bff` 서비스를 가리키는지 본다 |
+| 502·503·504 | ALB가 BFF의 대상에 닿지 못한다 | `kubectl get pods -n tooday -l app.kubernetes.io/name=bff`를 보고, 위 "BFF 준비 경보"의 표를 따른다 |
+| 내 자리에서는 `{"status":"ok"}`가 온다 | 나았거나, 점검기가 있는 리전에서만 닿지 않거나, 점검이 다른 주소를 본다 | 위 두 번째 명령에서 리전마다의 결과를 본다. 모두 실패하면 점검의 주소(`api_host`)와 ALB 액세스 로그에서 `/health` 요청이 들어오는지 본다 |
+
+- 점검이 다시 건강해진 1분이 지나면 경보가 풀리고 메일이 온다. 문서로 따진 것이고 실제 AWS에서는 재지 않았다.
+- 이 경보는 인증서를 보지 않는다. 인증서가 만료돼도 울리지 않는다.
+
 ### 감사 기록 정리 경보 (T259)
 
 메일의 제목에 `tooday-production-audit-retention-overdue`가 있으면 이 경보다. UTC 날짜로 사흘을 꽉 채우는 동안 정리가 한 번도 끝나지 않았다는 뜻이다. 마지막으로 끝난 날이 1일이면 5일 0시(UTC, 한국 시각 오전 9시) 무렵에 울린다.

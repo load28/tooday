@@ -12,6 +12,14 @@ describe('health', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: 'ok' });
   });
+
+  it('밖의 점검(deploy/terraform/api-health-check.tf)이 부르는 경로에 200으로 답하고, 찾는 문자열이 본문 앞 5,120바이트 안에 있다 (T404)', async () => {
+    const { path, searchString } = await checkedByOutsideHealthCheck();
+    const { app } = setup();
+    const res = await app.request(path);
+    expect(res.status).toBe(200);
+    expect(new TextDecoder().decode((await res.arrayBuffer()).slice(0, 5120))).toContain(searchString);
+  });
 });
 
 describe('ready (T056)', () => {
@@ -75,3 +83,14 @@ describe('HTTP 캐시 정책', () => {
     expect(res.headers.get('cache-control')).toBe(PRIVATE_CACHE_CONTROL);
   });
 });
+
+async function checkedByOutsideHealthCheck() {
+  const check = await Bun.file(`${import.meta.dir}/../../../deploy/terraform/api-health-check.tf`).text();
+  const stringArgument = (name: string): string => {
+    const [, quoted] = new RegExp(`^\\s*${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*")\\s*$`, 'm').exec(check) ?? [];
+    const value: string = quoted ? JSON.parse(quoted) : '';
+    if (!value) throw new Error(`api-health-check.tf에서 ${name}을 읽지 못했다`);
+    return value;
+  };
+  return { path: stringArgument('resource_path'), searchString: stringArgument('search_string') };
+}
