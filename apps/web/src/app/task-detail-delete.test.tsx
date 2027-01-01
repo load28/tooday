@@ -100,6 +100,7 @@ async function openDetail() {
       loadSignedInCode: async () => {},
       endSession: () => auth.clear(),
       nativeConnection: Promise.resolve({ kind: 'browser' } as const),
+      reconnectSession: async () => 'not-in-app' as const,
     },
   });
   cleanups.push(() => Promise.all([taskCacheSession.clear(), auth.dispose()]));
