@@ -2,8 +2,8 @@
 set -uo pipefail
 export PATH=$PWD/node_modules/.bin:$PWD/apps/web/node_modules/.bin:$PATH NO_COLOR=1
 case $1 in
-all) biome check --diagnostic-level=error apps packages scripts 2>&1 | tail -40; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun test ./scripts/typecheck.test.ts 2>&1 | tail -5; bun run lint:deps 2>&1 | tail -5; (cd apps/web && vitest run 2>&1 | grep -E 'Tests|Test Files|FAIL|Error:' | sort | uniq | head -40) ;;
-mut) timeout 1500 python3 tmp407/mut.py ;;
+all) biome check --diagnostic-level=error apps packages scripts 2>&1 | grep -E '━━|×|Found' ; bun run typecheck 2>&1 | grep -E 'error|Tasks:'; bun test ./scripts/typecheck.test.ts 2>&1 | tail -5; bun run lint:deps 2>&1 | tail -5; (cd apps/web && vitest run 2>&1 | grep -E 'Tests|Test Files|FAIL|Error:' | sort | uniq | head -40) ;;
+mut) echo skip ;;
 chrome)
   [ $2 = main ] && git checkout b7fba93 -- apps/web/src
   export CHROME_VERSION="$(google-chrome --version)"

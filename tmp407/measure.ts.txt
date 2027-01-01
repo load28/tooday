@@ -1,8 +1,4 @@
     test('T407측정', async () => {
-      await page.open('data:text/html,<input id=s type=password maxlength=128>');
-      await page.evaluate(`document.getElementById('s').focus()`);
-      await page.insertText('x'.repeat(200));
-      const staticLength = await page.evaluate(`document.getElementById('s').value.length`);
       expect(await callApi('auth.login', account)).toBe(200);
       await openAndRead('/settings', account.email);
       await page.press('비밀번호 변경');
@@ -19,6 +15,10 @@
         if (!text.includes('새 비밀번호는 128자 이하로 입력해 주세요.') && !text.includes('비밀번호를 바꿨')) throw new Error('아직');
         return text.includes('새 비밀번호는 128자 이하로 입력해 주세요.') ? 'limit' : 'changed';
       }, 10_000).catch(() => 'none');
+      await page.open('data:text/html,<input id=s type=password maxlength=128>');
+      await page.evaluate(`document.getElementById('s').focus()`);
+      await page.insertText('x'.repeat(200));
+      const staticLength = await page.evaluate(`document.getElementById('s').value.length`);
       console.log(`T407MEASURE ${JSON.stringify({ variant: process.env.VARIANT, chrome: process.env.CHROME_VERSION, staticLength, sheet, shown })}`);
     }, 60_000);
 
