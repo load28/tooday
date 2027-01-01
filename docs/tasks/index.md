@@ -435,3 +435,4 @@
 | T412 | [앱과 WebView의 엔터프라이즈 아키텍처를 조사해 상세 설계로 쓴다](T412-enterprise-webview-research.md) | 높음 | ✅ 완료 |
 | T413 | [앱의 인증을 네이티브 로그인과 웹 세션 넘기기로 바꿔 설계한다](T413-native-to-web-session.md) | 높음 | ✅ 완료 |
 | T414 | [회차 작업 지침을 로컬 Claude Code가 따르는 파일로 둔다](T414-claude-code-round-workflow.md) | 중간 | ✅ 완료 |
+| T421 | [웹이 앱 안에서 도는지 아는 방법을 정한다](T421-decide-in-app-detection.md) | 높음 | ✅ 완료 |
