@@ -7,8 +7,8 @@ import {
   TASK_DURATION_MAX_MIN,
   TASK_TITLE_MAX_LENGTH,
   type TaskRangeRequest,
-  taskRangeResponseSchema,
   taskSchema,
+  taskSnapshotResponseSchema,
 } from '@tooday/shared';
 import * as v from 'valibot';
 import {
@@ -135,7 +135,10 @@ describe.each(STORES)('요청에 실리는 id (T245) — $store', ({ open }) => 
     expect(statuses).toEqual({ byId: 404, project: 404, create: 404, update: 404, delete: 404 });
 
     const snapshot = await query('task.snapshot', { kind: 'task', id });
-    expect(await unwrapTrpcData({ res: snapshot, schema: taskRangeResponseSchema })).toMatchObject({ tasks: [], projects: [] });
+    expect(await unwrapTrpcData({ res: snapshot, schema: taskSnapshotResponseSchema })).toMatchObject({
+      tasks: [],
+      projects: [],
+    });
     expect(errors()).toEqual([]);
   });
 

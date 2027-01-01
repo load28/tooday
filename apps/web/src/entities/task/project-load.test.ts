@@ -1,4 +1,4 @@
-import type { Project, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type { Project, TaskScope, TaskSnapshotResponse } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { TaskServerCache } from '@/entities/task/server-cache';
 import { deferred, make, project, server, task, week } from '@/entities/task/server-cache.fixture';
@@ -82,7 +82,7 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
 
     it('받는 중인 다른 범위가 남아 있으면 그 답까지 기다린다', async () => {
       const remote = server();
-      const late = deferred<TaskRangeResponse>();
+      const late = deferred<TaskSnapshotResponse>();
       vi.mocked(remote.transport.snapshot).mockRejectedValueOnce(new Error('503')).mockReturnValueOnce(late.promise);
       const data = make(remote.transport);
       const failing = data.preload(week);
@@ -115,7 +115,7 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
 
   it('정리된 원본이 물은 답은 커서를 만들지 않는다', async () => {
     const remote = server();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const data = make(remote.transport);
     void data.preload({ kind: 'projects' }).catch(() => {});
@@ -138,8 +138,8 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
   it('다시 연 원본은 열기 전에 물은 답으로 준비되지 않는다', async () => {
     const remote = server();
     const made: Project = { id: 'p2', name: '다른 기기에서 만든 것', color: 'mint' };
-    const early = deferred<TaskRangeResponse>();
-    const fresh = deferred<TaskRangeResponse>();
+    const early = deferred<TaskSnapshotResponse>();
+    const fresh = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot)
       .mockReturnValueOnce(early.promise)
       .mockRejectedValueOnce(new Error('503'))
@@ -172,7 +172,7 @@ describe('프로젝트는 받는 중인 범위에 실려 온다 (T310)', () => {
 
   it('프로젝트를 물은 것이 실패해도, 그사이 범위에 실려 와 열린 원본은 그대로다', async () => {
     const remote = server();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const data = make(remote.transport);
     const listing = data.preload({ kind: 'projects' });

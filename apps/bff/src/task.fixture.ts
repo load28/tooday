@@ -1,4 +1,4 @@
-import { type TaskRangeRequest, taskRangeResponseSchema } from '@tooday/shared';
+import { type TaskRangeRequest, taskSnapshotResponseSchema } from '@tooday/shared';
 import {
   createProjectResponseSchema,
   NATIVE_CLIENT_HEADERS,
@@ -22,7 +22,7 @@ export function rangePath(input: TaskRangeRequest = RANGE): string {
 
 export async function fetchRange(app: TestApp, token: string) {
   const res = await app.request(rangePath(), { headers: authHeader(token) });
-  return { res, data: await unwrapTrpcData({ res, schema: taskRangeResponseSchema }) };
+  return { res, data: await unwrapTrpcData({ res, schema: taskSnapshotResponseSchema }) };
 }
 
 export async function createProject(app: TestApp, token: string) {

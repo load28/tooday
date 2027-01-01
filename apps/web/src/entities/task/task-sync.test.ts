@@ -1,5 +1,5 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
-import type { SyncChangesResponse, Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type { SyncChangesResponse, Task, TaskChange, TaskScope, TaskSnapshotResponse } from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { SyncCursorExpiredError } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
@@ -89,7 +89,7 @@ describe('델타와 스냅샷을 원본에 넣는다', () => {
 
   it('내가 지운 업무를 삭제 전에 읽은 스냅샷이 부활시키지 않는다', async () => {
     const remote = server();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     const data = make(remote.transport);
     await data.preload(week);
     vi.mocked(remote.transport.snapshot).mockClear().mockReturnValueOnce(late.promise);
@@ -103,7 +103,7 @@ describe('델타와 스냅샷을 원본에 넣는다', () => {
 
   it('프로젝트 원본이 끝난 뒤 늦게 온 스냅샷은 다시 연 원본에 들어가지 않는다', async () => {
     const remote = server();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot)
       .mockReturnValueOnce(late.promise)
       .mockResolvedValueOnce({ tasks: [], projects: [], cursor: 2 });
@@ -121,7 +121,7 @@ describe('델타와 스냅샷을 원본에 넣는다', () => {
 
   it('업무 원본이 끝난 뒤 늦게 온 범위 스냅샷은 다시 연 원본에 들어가지 않는다', async () => {
     const remote = server();
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     const data = make(remote.transport);
     await data.preload({ kind: 'projects' });
     vi.mocked(remote.transport.snapshot)
@@ -316,7 +316,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
   it('범위를 받는 사이에 저장하거나 만든 업무는 앞서 만든 답에 없어도 남긴다', async () => {
     const remote = server();
     const data = await boardFailedButHeard(remote);
-    const late = deferred<TaskRangeResponse>();
+    const late = deferred<TaskSnapshotResponse>();
     vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
     const opening = data.preload(board);
     await vi.waitFor(() => expect(remote.transport.snapshot).toHaveBeenCalledTimes(3));
@@ -551,7 +551,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
 
     it('다시 맞추는 도중에 온 답도 되살리지 않는다', async () => {
       const { remote, data } = await opened();
-      const labels = deferred<TaskRangeResponse>();
+      const labels = deferred<TaskSnapshotResponse>();
       vi.mocked(remote.transport.snapshot).mockReturnValueOnce(labels.promise);
       const { answer, saving, resyncing } = await resyncWhileSaving(remote, data);
       answer.resolve({ task: saved });
@@ -581,7 +581,7 @@ describe('원본에는 서버가 지금 준 업무만 남는다 (T305)', () => {
       const savingAgain = data.commands.setTaskStatus({ taskId: outside.id, status: 'done', task: outside });
       await vi.advanceTimersByTimeAsync(0);
       await expire(remote, data);
-      const late = deferred<TaskRangeResponse>();
+      const late = deferred<TaskSnapshotResponse>();
       vi.mocked(remote.transport.snapshot).mockReturnValueOnce(late.promise);
       answer.resolve({ task: saved });
       await saving;
