@@ -75,6 +75,27 @@ it('브라우저에서는 라우터를 만들 때 바로 initialize를 보내고
   await expect(nativeConnection).resolves.toMatchObject({ kind: 'app', capabilities: new Set(['session.renew']) });
 });
 
+it('라우터 문맥의 세션 잇기는 라우터가 연 연결로 session.renew를 묻는다 (T432)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+  const reply = (index: number, result: object) => {
+    const { id } = JSON.parse(postMessage.mock.calls[index]?.[0] ?? '');
+    host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+  };
+
+  const { reconnectSession } = getRouter().options.context;
+  reply(0, { protocol: 1, capabilities: ['session.renew'] });
+  const reconnecting = reconnectSession();
+  await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(postMessage.mock.calls[1]?.[0] ?? '')).toMatchObject({ method: 'session.renew' });
+  reply(1, { status: 'renewed' });
+  await expect(reconnecting).resolves.toBe('renewed');
+});
+
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {
   const user = { id: 'u1', email: 'a@b.co', name: '홍 길동' };
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>

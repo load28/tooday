@@ -55,6 +55,14 @@ describe('세션 잇기 (T432)', () => {
     await expect(reconnecting).resolves.toBe('unknown');
   });
 
+  it('앱이 메서드가 없다고 답하면 능력이 없는 것으로 보고 not-in-app이다', async () => {
+    const { reconnect, answerLast } = await inApp();
+    const reconnecting = reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    answerLast({ error: { code: -32601, message: 'method not found' } });
+    await expect(reconnecting).resolves.toBe('not-in-app');
+  });
+
   it('앱이 답하지 않으면 제한 시간 뒤 unknown이다', async () => {
     const { reconnect } = await inApp();
     const reconnecting = reconnect();

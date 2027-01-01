@@ -1,4 +1,6 @@
+import { NATIVE_ERROR_CODES } from '@tooday/shared';
 import type { NativeConnection } from '@/app/native-bridge/connection';
+import { NativeCallError } from '@/app/native-bridge/protocol';
 
 export type SessionReconnect = 'renewed' | 'signed-out' | 'not-in-app' | 'unknown';
 
@@ -8,8 +10,8 @@ async function reconnect(connection: Promise<NativeConnection>): Promise<Session
   if (current.kind === 'browser' || !current.capabilities.has('session.renew')) return 'not-in-app';
   try {
     return (await current.bridge.call('session.renew', {})).status;
-  } catch {
-    return 'unknown';
+  } catch (error) {
+    return error instanceof NativeCallError && error.code === NATIVE_ERROR_CODES.methodNotFound ? 'not-in-app' : 'unknown';
   }
 }
 
