@@ -448,5 +448,7 @@
 | T425 | [Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T425-android-web-shell.md) | 중간 | ✅ 완료 |
 | T426 | [회차에서 설계·개발 에이전트를 없애고 리뷰어가 관점별로 본다](T426-reviewer-only-rounds.md) | 중간 | 🚧 진행중 |
 | T427 | [PR에서는 비밀값 검사만 돌리고 나머지 CI는 main과 수동 실행으로 옮긴다](T427-skip-slow-pr-ci.md) | 높음 | ✅ 완료 |
+| T428 | [웹이 로그아웃을 앱에 알리는 session.end를 계약에 더한다](T428-session-end-contract.md) | 높음 | ✅ 완료 |
 | T429 | [앱 세션이 WebView용 표를 받는 auth.issueWebTicket을 더한다](T429-issue-web-ticket.md) | 높음 | ✅ 완료 |
+| T431 | [버전 지원 검사 시험이 PR 트리거가 없는 보안 워크플로를 따라간다](T431-version-check-triggers.md) | 높음 | ✅ 완료 |
 | T430 | [WebView가 표를 웹 세션으로 바꾸는 GET /auth/web-session을 더한다](T430-web-session-endpoint.md) | 높음 | ✅ 완료 |

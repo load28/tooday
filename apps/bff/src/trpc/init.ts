@@ -88,10 +88,10 @@ const noLiveSessionError = ({ unverifiable }: RequestSession): DomainError =>
   new DomainError(unverifiable ? DOMAIN_ERROR_CODES.SERVER_BUSY : DOMAIN_ERROR_CODES.UNAUTHENTICATED);
 
 export const protectedProcedure = checkedProcedure.use(({ ctx, type, next, signal }) => {
-  const { userId, accountChanged, readTurns } = ctx;
-  if (!userId) throw noLiveSessionError(ctx);
+  const { userId, sessionId, accountChanged, readTurns } = ctx;
+  if (!userId || !sessionId) throw noLiveSessionError(ctx);
   if (accountChanged) throw new DomainError(DOMAIN_ERROR_CODES.ACCOUNT_CHANGED);
-  const proceed = () => next({ ctx: { userId } });
+  const proceed = () => next({ ctx: { userId, sessionId } });
   return type === 'query' ? readTurns.run(userId, proceed, signal) : proceed();
 });
 

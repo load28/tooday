@@ -7,7 +7,6 @@ type MinSupportedAppVersion = AppConfigResponse['minSupportedAppVersion'];
 
 export interface NativeAppConfig {
   minSupportedAppVersion: MinSupportedAppVersion;
-  /** T429: 앱 세션이 WebView용 표를 받을 수 있는가. T416이 모든 Pod에 배포된 뒤에 켠다. */
   webTicketsEnabled: boolean;
 }
 

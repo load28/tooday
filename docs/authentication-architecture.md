@@ -171,7 +171,7 @@ absolute(90일) 안에 모두 새 형식으로 바뀐다.
 | 만료 | 앱의 시각으로 잰다. 낸 때부터 60초가 되면 쓰이지 않는다. 만료된 표도 쓰려 하면 지워진다 |
 | 받는 자격 (T429) | `auth.issueWebTicket`. 앱(`X-Client: native`)이 `Authorization: Bearer`로 보낸 살아 있는 세션만 받는다. 쿠키로 온 세션은 403이다. 브라우저 세션도 저장소에서는 딸린 세션이 아니라 앱 세션과 구별되지 않으므로, 자격이 온 길로 가른다 |
 | 켜기 (T429) | `BFF_WEB_TICKETS_ENABLED`(기본 꺼짐). 꺼져 있으면 404다. T416(딸린 세션)이 모든 Pod에 배포된 뒤에 켠다 |
-| 한도 (T429) | 사용자당 10회/10분(`webTicketUser`). 표는 처음 로그인과 `session.renew` 때만 받는다 |
+| 한도 (T429) | 사용자당 10회/10분(`webTicketUser`). 설계상 앱은 처음 로그인과 `session.renew` 때만 표를 받는다(서버가 강제하지 않는다) |
 | 쓰는 곳 (T430) | `GET /auth/web-session`. 표는 `X-Web-Ticket` 헤더로만 받고, 요청의 쿠키와 `Origin`은 보지 않는다. 같은 스위치로 켜고, 꺼져 있으면 404다 |
 | 쓰는 차례 (T430) | IP 한도(`webSessionIp`, 30회/1분) → 64자 hex가 아니면 저장소에 묻지 않고 401 → 표를 쓴다 → `issueChild` → 만든 **뒤에** `sessions_valid_after`를 보고 이르면 `revoke`(앱 세션째 끝난다) → 쿠키 둘과 빈 200 |
 | 답 (T430) | 모두 `Cache-Control: no-store`이고 본문이 없다. 실패는 401이고 쿠키를 건드리지 않는다. 리다이렉트하지 않는다. 저장소 예외는 5xx다 |

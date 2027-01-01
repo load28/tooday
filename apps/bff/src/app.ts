@@ -36,7 +36,6 @@ export interface AppDeps {
   users: UserStore;
   userReader: UserReader;
   refreshTokens: RefreshTokenStore;
-  /** T429: 앱 세션이 내는 한 번 쓰는 표 */
   webTickets: WebTicketStore;
   accessTokens: AccessTokenService;
   tasks: TaskStore;
@@ -147,7 +146,6 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
-  // T430: 부작용이 있는 GET의 유일한 예외다. 표 헤더가 CSRF 검사를 대신한다(CLAUDE.md 보안)
   if (deps.config.webTicketsEnabled) {
     app.get(
       WEB_SESSION_PATH,

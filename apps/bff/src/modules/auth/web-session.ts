@@ -12,9 +12,7 @@ import { consumeRateLimit } from '#bff/platform/rate-limit/consume';
 import type { RateLimiters } from '#bff/platform/rate-limit/ports';
 import { logSecurityEvent, requestIdOf, type SecurityEventFields, type SecurityEventName } from '#bff/platform/security-events';
 
-/** 앱의 숨은 WebView가 표를 싣고 여는 주소(T430). 표는 주소가 아니라 헤더로만 받는다 */
 export const WEB_SESSION_PATH = '/auth/web-session';
-/** CORS `allowHeaders`에 넣지 않는다. 브라우저의 스크립트는 사전 요청에서 막히고 링크·폼은 헤더를 붙일 수 없다 */
 export const WEB_TICKET_HEADER = 'X-Web-Ticket';
 
 export interface WebSessionDeps {
@@ -29,10 +27,6 @@ export interface WebSessionDeps {
 
 type Rejection = 'format' | 'ticket' | 'parent' | 'cutoff';
 
-/**
- * 한 번 쓰는 표를 앱 세션에 딸린 웹 세션으로 바꾼다. 요청의 쿠키는 자격으로 보지 않는다.
- * 실패는 모두 빈 401이고 쿠키를 건드리지 않는다. 저장소 예외는 앱의 오류 처리로 5xx가 된다.
- */
 export function createWebSessionHandler(deps: WebSessionDeps) {
   const { config, webTickets, refreshTokens, users, accessTokens, rateLimiters, logger } = deps;
 
@@ -77,7 +71,6 @@ export function createWebSessionHandler(deps: WebSessionDeps) {
     return c.body(null, 200);
   };
 
-  /** 만든 뒤에 확인한다. 그 사이 비밀번호 변경·모든 기기 로그아웃이 있었으면 앱 세션째 끝낸다 */
   async function isCurrent(session: RefreshToken): Promise<boolean> {
     const cutoff = await users.getSessionCutoff(session.userId);
     return cutoff.exists && !isIssuedBeforeCutoff(Math.floor(session.sessionCreatedAt / 1000), cutoff.validAfterSeconds);

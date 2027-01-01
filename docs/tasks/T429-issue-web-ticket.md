@@ -54,3 +54,5 @@ T422가 표 저장소(`WebTicketStore`)를 만들었지만 표를 내는 곳이 
 - 2027-01-02: 구현과 문서. 로컬: `bun run typecheck` 통과, biome 오류 0, `web-ticket-issue.test.ts` 7개 통과, 변이 넷 확인.
   전용 DB(55416·56416)로 `src/modules/auth src/platform src/trpc`와 인증 통합 테스트 1521개 통과. 실패 10개는 이 PR 전부터 로컬에서만
   나는 Redis 끊김·종료·포트 시험이다(CI 통과). `env.test.ts`의 숫자 설정 표에 새 한도 이름을 더했다.
+- 2027-01-02: 리뷰 반영. 새 코드 주석을 지우고(R1), 인증·설계 문서의 지난 문장 둘을 고쳤다(R2). `protectedProcedure`가 세션 id도 넘겨 분기를 없앴고(S1),
+  다른 사용자는 한도를 따로 센다는 것과 표의 앞뒤 조각도 로그에 없다는 것을 시험에 더했다(S2·S3). IP로 세는 변이가 1개 실패로 잡힌다. auth·trpc 시험 520개 통과.
