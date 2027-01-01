@@ -9,6 +9,19 @@ struct WebShellViewTests {
   private static let page = "https://localhost:59999/"
 
   @Test
+  func startsOnTheWebOrigin() throws {
+    let origin = try #require(WebOrigin(configuration: "https://localhost:59999"))
+    let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIHostingController(rootView: WebShellView(webOrigin: origin) { _ in })
+    window.isHidden = false
+    window.layoutIfNeeded()
+
+    let webView = try #require(window.firstDescendant(of: WKWebView.self))
+    #expect(webView.url?.absoluteString == Self.page)
+  }
+
+  @Test
   func opensAnotherOriginOutside() async throws {
     let shell = try await Shell(page: Self.page)
     try await shell.run("location.href = 'https://other.example/path?a=1'")
