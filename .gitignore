@@ -26,6 +26,14 @@ todos.json
 *.aof
 appendonlydir/
 
+# Xcode 사용자 상태와 빌드 산출물, 앱 서명 키
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.p8
+*.p12
+*.mobileprovision
+
 # sqlite
 *.sqlite
 *.sqlite-*

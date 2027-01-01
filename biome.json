@@ -18,7 +18,8 @@
       "!**/.turbo",
       "!**/.tanstack",
       "!**/.output",
-      "!**/dist"
+      "!**/dist",
+      "!native"
     ]
   },
   "formatter": {

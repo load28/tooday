@@ -1,0 +1,2 @@
+INFOPLIST_FILE = Config/Release.plist
+WEB_ORIGIN = https:/$()/app.example.com

@@ -438,5 +438,6 @@
 | T415 | [iOS의 0단계 물음을 시제품으로 잰다](T415-ios-stage-zero-measurements.md) | 높음 | ✅ 완료 |
 | T417 | [브리지 계약을 packages/shared에 두고 예시 JSON으로 고정한다](T417-native-bridge-contract.md) | 높음 | ✅ 완료 |
 | T418 | [최소 앱 버전을 플랫폼마다 설정으로 정한다](T418-min-app-version-per-platform.md) | 중간 | ✅ 완료 |
+| T419 | [iOS 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T419-ios-web-shell.md) | 중간 | ✅ 완료 |
 | T420 | [Android의 0단계 물음을 시제품으로 잰다](T420-android-stage-zero-measurements.md) | 높음 | ✅ 완료 |
 | T421 | [웹이 앱 안에서 도는지 아는 방법을 정한다](T421-decide-in-app-detection.md) | 높음 | ✅ 완료 |
