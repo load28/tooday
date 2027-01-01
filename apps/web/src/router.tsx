@@ -78,8 +78,26 @@ export function getRouter() {
       create: (input, signal) => retryIdempotent(() => task.create.mutate(input, { signal }), { signal }),
       remove: (id, signal) => retryIdempotent(() => task.delete.mutate({ id }, { signal }), { signal }),
       createProject: (input, signal) => retryIdempotent(() => task.createProject.mutate(input, { signal }), { signal }),
-      subscribe: (onChange) =>
-        subscribeTaskEvents({ userId, onChange, onSessionLost: leaveForLogin, onAccountChanged: reopenPage }),
+      subscribe: (onChange) => {
+        let active = true;
+        let close = () => {};
+        const open = () => {
+          close = subscribeTaskEvents({
+            userId,
+            onChange,
+            onSessionLost: () =>
+              void reconnectOrLeave().then((renewed) => {
+                if (renewed && active) open();
+              }),
+            onAccountChanged: reopenPage,
+          });
+        };
+        open();
+        return () => {
+          active = false;
+          close();
+        };
+      },
       summaries: (signal) => readTasks(task.projects.query(undefined, { signal })),
       insights: (input, signal) => readTasks(task.insights.query(input, { signal })),
     };
@@ -127,11 +145,17 @@ export function getRouter() {
   }
   async function reconnectOrLeave() {
     const answer = await askAppToReconnect();
-    if (answer === 'renewed' && (await auth.reloadUser().catch(() => null))) return router.invalidate();
+    if (answer === 'renewed' && (await auth.reloadUser().catch(() => null))) {
+      await router.invalidate();
+      return true;
+    }
     await endSession();
-    if (answer === 'not-in-app') return router.navigate({ to: '/login', replace: true });
-    handedOver = answer === 'signed-out' ? answer : 'unknown';
-    return router.navigate({ to: '/', replace: true });
+    if (answer === 'not-in-app') await router.navigate({ to: '/login', replace: true });
+    else {
+      handedOver = answer === 'signed-out' ? answer : 'unknown';
+      await router.navigate({ to: '/', replace: true });
+    }
+    return false;
   }
   function leaveForLogin() {
     void reconnectOrLeave();

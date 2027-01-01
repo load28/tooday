@@ -22,10 +22,19 @@ afterEach(async () => {
   Reflect.deleteProperty(window, 'webkit');
 });
 
+class FakeEventSource extends EventTarget {
+  static readonly CLOSED = 2;
+  readyState = 1;
+  close() {
+    this.readyState = FakeEventSource.CLOSED;
+  }
+}
+
 type Renew = { status: 'renewed' | 'signed-out' } | { error: { code: number; message: string } };
 
 function openInApp(renew: Renew) {
-  const session = { alive: true };
+  const session = { alive: true, stuck: false };
+  const renewGate = { held: Promise.resolve() };
   const methods: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -37,10 +46,14 @@ function openInApp(renew: Renew) {
         : Response.json({ error: UNAUTHORIZED }, { status: 401 });
     }),
   );
+  const channels: FakeEventSource[] = [];
   vi.stubGlobal(
     'EventSource',
-    class extends EventTarget {
-      close() {}
+    class extends FakeEventSource {
+      constructor() {
+        super();
+        channels.push(this);
+      }
     },
   );
   const reply = (id: string, body: object) =>
@@ -56,8 +69,10 @@ function openInApp(renew: Renew) {
             methods.push(method);
             if (method === 'initialize') reply(id, { result: { protocol: 1, capabilities: ['session.renew', 'session.end'] } });
             if (method !== 'session.renew') return;
-            if ('status' in renew && renew.status === 'renewed') session.alive = true;
-            reply(id, 'status' in renew ? { result: renew } : renew);
+            void renewGate.held.then(() => {
+              if ('status' in renew && renew.status === 'renewed' && !session.stuck) session.alive = true;
+              reply(id, 'status' in renew ? { result: renew } : renew);
+            });
           },
         },
       },
@@ -69,7 +84,22 @@ function openInApp(renew: Renew) {
   return {
     router,
     session,
+    openChannels: () => channels.filter((channel) => channel.readyState !== FakeEventSource.CLOSED),
+    dropChannel() {
+      const [channel] = channels.filter((open) => open.readyState !== FakeEventSource.CLOSED);
+      channel?.close();
+      channel?.dispatchEvent(new Event('error'));
+    },
     renewCalls: () => methods.filter((method) => method === 'session.renew').length,
+    holdRenew() {
+      const gate = Promise.withResolvers<void>();
+      renewGate.held = gate.promise;
+      return gate.resolve;
+    },
+    keepSignedOut() {
+      session.alive = false;
+      session.stuck = true;
+    },
     async open(path: string) {
       router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
       await router.load();
@@ -119,4 +149,40 @@ it('session.renew가 없다고 답하는 옛 앱이면 지금처럼 로그인 �
   await loseSessionWhileUsing(app);
   await vi.waitFor(() => expect(app.arrived()).toBe('/login'));
   expect(app.renewCalls()).toBe(1);
+});
+
+it('실시간 채널이 세션을 잃어도 앱이 이어 주면 채널을 다시 연다 (T434)', async () => {
+  const app = openInApp({ status: 'renewed' });
+  await app.open('/projects');
+  await vi.waitFor(() => expect(app.openChannels()).toHaveLength(1));
+  app.session.alive = false;
+  app.dropChannel();
+  await vi.waitFor(() => expect(app.renewCalls()).toBe(1));
+  await vi.waitFor(() => expect(app.openChannels()).toHaveLength(1));
+  expect(app.arrived()).toBe('/projects');
+});
+
+it('이었다는데 사용자를 다시 읽지 못하면 데이터를 비우고 다시 시도 화면으로 간다 (T434)', async () => {
+  const app = openInApp({ status: 'renewed' });
+  await app.open('/projects');
+  app.keepSignedOut();
+  void app.router.navigate({ to: '/today' });
+  await vi.waitFor(() => expect(app.errorAt('/')).toHaveProperty('reason', 'unknown'));
+  expect(app.renewCalls()).toBe(1);
+  expect(app.router.options.context.taskCacheSession.userId).toBeUndefined();
+});
+
+it('앱의 답을 기다리는 사이 구독을 끝냈으면 이어져도 끝낸 채널은 다시 열지 않는다 (T434)', async () => {
+  const app = openInApp({ status: 'renewed' });
+  await app.open('/projects');
+  await vi.waitFor(() => expect(app.openChannels()).toHaveLength(1));
+  const answerRenew = app.holdRenew();
+  app.session.alive = false;
+  app.dropChannel();
+  await vi.waitFor(() => expect(app.renewCalls()).toBe(1));
+  await app.router.options.context.taskCacheSession.clear();
+  answerRenew();
+  await vi.waitFor(() => expect(app.router.state.status).toBe('idle'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(app.openChannels()).toHaveLength(1);
 });
