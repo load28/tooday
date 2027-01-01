@@ -7,7 +7,7 @@ import { AccountSheetActions } from '@/features/auth/account-sheet-actions';
 import { styles } from '@/features/auth/settings-screen.styles';
 import { useSettingsStore } from '@/features/auth/settings-store';
 import { useFormMessages } from '@/shared/form';
-import { FormTextField } from '@/shared/form-text-field';
+import { FormPasswordField } from '@/shared/form-text-field';
 import { useT } from '@/shared/i18n';
 import { BottomSheet, Stack } from '@/shared/ui';
 
@@ -67,29 +67,25 @@ export function ChangePasswordSheet({ onDone }: { onDone: (message: string) => v
         <Stack gap="lg" sx={styles.sheetActions}>
           <form.Field name="currentPassword">
             {(field) => (
-              <FormTextField
+              <FormPasswordField
                 field={field}
                 messages={messages}
                 label={t.settings.security.currentPassword}
                 size="xl"
-                type="password"
                 name="current-password"
                 autoComplete="current-password"
-                maxLength={MAX_LOGIN_PASSWORD_LENGTH}
               />
             )}
           </form.Field>
           <form.Field name="newPassword">
             {(field) => (
-              <FormTextField
+              <FormPasswordField
                 field={field}
                 messages={messages}
                 label={t.settings.security.newPassword}
                 size="xl"
-                type="password"
                 name="new-password"
                 autoComplete="new-password"
-                maxLength={MAX_PASSWORD_LENGTH}
               />
             )}
           </form.Field>

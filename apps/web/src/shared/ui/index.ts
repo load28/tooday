@@ -19,4 +19,4 @@ export { HStack, Spacer, Stack } from '@/shared/ui/stack';
 export { Surface } from '@/shared/ui/surface';
 export { TabBar } from '@/shared/ui/tab-bar';
 export { Text } from '@/shared/ui/text';
-export { TextField } from '@/shared/ui/text-field';
+export { PasswordField, TextField } from '@/shared/ui/text-field';

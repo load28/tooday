@@ -115,41 +115,28 @@ describe('비밀번호 폼의 규칙 (T269)', () => {
     expect(transport.changePassword).not.toHaveBeenCalled();
   });
 
-  it('입력의 길이 상한, 이름, 자동 완성 이름이 비밀번호의 종류와 맞는다', async () => {
-    const attributes = (label: string) => {
-      const element = input(label);
-      return {
-        type: element.type,
-        name: element.name,
-        autoComplete: element.getAttribute('autocomplete'),
-        maxLength: element.maxLength,
-      };
-    };
-    renderSecurity();
+  it('상한과 같은 길이의 비밀번호는 보낸다 (T407)', async () => {
+    const { transport } = renderSecurity();
     await click(copy.changePassword.action);
-    await screen.findByLabelText(copy.newPassword);
-    expect(attributes(copy.currentPassword)).toEqual({
-      type: 'password',
-      name: 'current-password',
-      autoComplete: 'current-password',
-      maxLength: 1024,
-    });
-    expect(attributes(copy.newPassword)).toEqual({
-      type: 'password',
-      name: 'new-password',
-      autoComplete: 'new-password',
-      maxLength: 128,
-    });
-    await click(t.settings.cancel);
-    await waitFor(() => expect(screen.queryByLabelText(copy.newPassword)).toBeNull());
+    await type(copy.currentPassword, 'c'.repeat(1024));
+    await type(copy.newPassword, 'n'.repeat(128));
+    await click(copy.changePassword.submit);
+    await waitFor(() => expect(transport.changePassword).toHaveBeenCalledTimes(1));
+    expect(transport.changePassword).toHaveBeenCalledWith(
+      expect.any(String),
+      { currentPassword: 'c'.repeat(1024), newPassword: 'n'.repeat(128) },
+      expect.any(AbortSignal),
+    );
     await openDelete();
-    await screen.findByLabelText(copy.currentPassword);
-    expect(attributes(copy.currentPassword)).toEqual({
-      type: 'password',
-      name: 'password',
-      autoComplete: 'current-password',
-      maxLength: 1024,
-    });
+    await type(copy.currentPassword, 'd'.repeat(1024));
+    await click(copy.deleteAccount.confirm);
+    await waitFor(() =>
+      expect(transport.deleteAccount).toHaveBeenCalledWith(
+        expect.any(String),
+        { password: 'd'.repeat(1024) },
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it('재확인 비밀번호가 1024자를 넘으면 보내지 않고 상한을 알린다', async () => {

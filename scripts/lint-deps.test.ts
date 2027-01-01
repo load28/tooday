@@ -72,6 +72,18 @@ const ruleCases: readonly RuleCase[] = [
     allowed: everyPair([`${WEB}/features/today`, `${WEB}/shared/ui`], [`${WEB}/shared/ui/press-button`]),
   },
   {
+    rule: 'web-ark-field-only-in-shared-ui',
+    forbidden: everyPair(
+      [WEB, ...['features/auth', 'features/today', 'entities/task', 'shared', 'shared/ui'].map((dir) => `${WEB}/${dir}`)],
+      ['@ark-ui/react/field', '@ark-ui/react'],
+    ),
+    allowed: [
+      [`${WEB}/features/today`, '@ark-ui/react/toggle-group'],
+      [`${WEB}/shared/ui`, '@ark-ui/react/dialog'],
+      [`${WEB}/shared/ui`, `${WEB}/shared/ui/field`],
+    ],
+  },
+  {
     rule: 'web-framer-motion-only-dom-entry',
     forbidden: everyPair(
       [WEB, `${WEB}/features/today`, `${WEB}/shared/ui`],
@@ -173,7 +185,7 @@ const lint = (files: Files) => {
   for (const file of copied) copyFileSync(join(repo, file), at(file));
   const libraries = [
     'node_modules/dependency-cruiser',
-    ...['@tanstack', '@trpc', 'framer-motion'].map((library) => `apps/web/node_modules/${library}`),
+    ...['@ark-ui', '@tanstack', '@trpc', 'framer-motion'].map((library) => `apps/web/node_modules/${library}`),
   ];
   for (const library of libraries) symlinkSync(join(repo, library), at(library));
   symlinkSync(join(root, 'apps/bff'), at('apps/web/node_modules/@tooday/bff'));
@@ -256,6 +268,14 @@ describe('press-button.tsx', () => {
     { to: 'framer-motion/m', broken: ['web-framer-motion-only-dom-entry'] },
   ])('$to, 걸리는 규칙 $broken', ({ to, broken }) => {
     expect(lint({ [file]: plainImport(to) }).rulesBrokenIn(file)).toEqual(broken);
+  });
+});
+
+describe('Ark의 Field를 쓰는 shared/ui 두 파일', () => {
+  const files = [`${WEB}/shared/ui/field.tsx`, `${WEB}/shared/ui/input.tsx`];
+
+  test.each(files)('%s는 @ark-ui/react/field를 가져와도 막지 않는다', (file) => {
+    expect(lint({ [file]: plainImport('@ark-ui/react/field') }).rulesBrokenIn(file)).toEqual([]);
   });
 });
 
