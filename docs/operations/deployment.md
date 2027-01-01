@@ -543,6 +543,20 @@ BFF의 숫자 설정은 모두 정수다. 서버와 세션 폐기 도구는 자�
 그런 곳이 없으면 정확히 셀 수 있는 가장 큰 정수(2^53-1)다. 세션 cutoff 캐시의 30초는 보안 규칙이고, `BFF_SHUTDOWN_SSE_SPREAD_MS`의 상한은 `BFF_SHUTDOWN_TIMEOUT_MS`의 값이다(T347).
 오류에 받은 값은 싣지 않는다. 마이그레이션 Job은 숫자 설정을 읽지 않아 그대로 끝나고, 그 뒤 새 Pod가 뜨지 않는다(T275).
 
+### 네이티브 앱의 최소 버전
+
+`pub.appConfig`가 플랫폼마다 답하는 최소 버전이다(T418). 선택 설정이라 production overlay에는 없다.
+
+| 값 | 뜻 |
+| --- | --- |
+| `BFF_MIN_APP_VERSION_IOS` | 이보다 낮은 iOS 앱을 막는다 |
+| `BFF_MIN_APP_VERSION_ANDROID` | 이보다 낮은 Android 앱을 막는다 |
+
+- 비어 있으면 `0.0.0`이고 아무도 막지 않는다.
+- 점으로 나눈 정수 셋(`2.10.0`)만 받고 정수마다 다섯 자리까지다. 아니면 서버와 세션 폐기 도구가 이름만 알리고 기동하지 않는다.
+- 올려도 앱이 받아 둔 답은 `max-age`인 5분까지 남는다. BFF 앞에 공유 캐시를 두면 `s-maxage` 10분과 `stale-while-revalidate` 1시간만큼 더 늦을 수 있다. 롤링 배포 중에는 옛 Pod가 옛 값을 답한다.
+- 앱은 글자가 아니라 자리마다 숫자로 견준다. `10.0.0`이 `9.0.0`보다 크다.
+
 ALB 세 속성(`desync_mitigation_mode=strictest`, `drop_invalid_header_fields.enabled=true`, `access_logs.s3.enabled=true`)은
 CI(`scripts/ci/check-alb-request-validation.ts`)가 렌더한 production overlay(`kustomize build`)의 모든 Ingress에서
 `load-balancer-attributes` 값을 읽어 정확한 값으로 확인한다. 오버레이 패치로 주석을 덮어도 적용되는 값을 본다(T211).
