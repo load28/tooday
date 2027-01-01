@@ -444,3 +444,4 @@
 | T421 | [웹이 앱 안에서 도는지 아는 방법을 정한다](T421-decide-in-app-detection.md) | 높음 | ✅ 완료 |
 | T423 | [웹이 브리지로 앱에 연결을 청한다](T423-web-native-bridge-connection.md) | 높음 | ✅ 완료 |
 | T424 | [iOS의 WebShell 주인 객체가 브리지로 initialize에 답한다](T424-ios-web-shell-bridge.md) | 높음 | ✅ 완료 |
+| T426 | [회차에서 설계·개발 에이전트를 없애고 리뷰어가 관점별로 본다](T426-reviewer-only-rounds.md) | 중간 | 🚧 진행중 |

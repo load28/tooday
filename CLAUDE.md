@@ -16,8 +16,8 @@
 
 ## 회차 작업 (Claude Code)
 
-- [docs/claude-code-workflow.md](docs/claude-code-workflow.md) — `/round`로 도는 개선 회차의 원칙, 흐름, 역할
-  (`.claude/agents/`의 architect·developer·reviewer), 리뷰·머지, 후보 선정, 보고 규칙.
+- [docs/claude-code-workflow.md](docs/claude-code-workflow.md) — `/round`로 도는 개선 회차의 원칙과 흐름. 메인 세션이
+  설계·구현하고 `.claude/agents/reviewer.md`가 PR마다 관점별(설계·구조, 정확성·테스트, 보안, 문서·운영)로 리뷰·머지한다.
 
 ## 태스크 관리 (docs/tasks/)
 
