@@ -65,7 +65,7 @@ export {
 export type { AppConfigResponse } from './pub';
 export { appConfigResponseSchema } from './pub';
 export { acceptRequestId, REQUEST_ID_HEADER } from './request-id';
-export type { ProjectChange, SyncChangesRequest, SyncChangesResponse, TaskChange, TaskRangeResponse, TaskScope } from './sync';
+export type { ProjectChange, SyncChangesRequest, SyncChangesResponse, TaskChange, TaskScope, TaskSnapshotResponse } from './sync';
 export {
   SYNC_ACCOUNT_CHANGED_EVENT,
   SYNC_CHANGE_EVENT,
@@ -77,8 +77,8 @@ export {
   SYNC_PING_INTERVAL_MS,
   syncChangesRequestSchema,
   syncChangesResponseSchema,
-  taskRangeResponseSchema,
   taskScopeSchema,
+  taskSnapshotResponseSchema,
 } from './sync';
 export type {
   CreateTaskRequest,

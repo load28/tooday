@@ -4,8 +4,8 @@ import {
   SYNC_CHANGES_LIMIT_MAX,
   type SyncChangesResponse,
   type Task,
-  type TaskRangeResponse,
   type TaskScope,
+  type TaskSnapshotResponse,
 } from '@tooday/shared';
 import type { TaskAggregates } from '@/entities/task/aggregates';
 import { createChangeFeed } from '@/entities/task/change-feed';
@@ -36,7 +36,7 @@ interface TaskSyncDependencies {
 interface FetchedScope {
   scope: TaskScope;
   held: HeldRows;
-  snapshot: TaskRangeResponse;
+  snapshot: TaskSnapshotResponse;
   projectsArrived(): void;
 }
 
@@ -151,7 +151,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
     return Math.min(...snapshots.map((snapshot) => snapshot.cursor));
   }
 
-  async function fetchSnapshot(scope: TaskScope): Promise<TaskRangeResponse> {
+  async function fetchSnapshot(scope: TaskScope): Promise<TaskSnapshotResponse> {
     assertActive();
     const snapshot = await transport.snapshot(scope, signal);
     assertActive();

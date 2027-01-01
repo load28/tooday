@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { MutationCache } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { Task, TaskPatch } from '@tooday/shared';
+import { TASK_TITLE_MAX_LENGTH, type Task, type TaskPatch } from '@tooday/shared';
 import { Suspense } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskServerCacheProvider } from '@/entities/task/context';
@@ -358,6 +358,22 @@ describe('상세의 제목은 고친 것만 저장한다 (T393)', () => {
     await waitFor(() => expect(saved().title).toBe(OURS));
     await changeElsewhere({ title: THEIRS });
     expect(field().value).toBe(THEIRS);
+  });
+});
+
+describe('상세의 제목 칸은 계약의 글자 수 상한을 따른다 (T403)', () => {
+  it('칸의 상한이 서버가 받는 제목의 상한과 같다', async () => {
+    await openDetail();
+    expect(field().maxLength).toBe(TASK_TITLE_MAX_LENGTH);
+  });
+
+  it('상한 길이의 제목은 그대로 저장한다', async () => {
+    const { patches, saved } = await openDetail();
+    const longest = '가'.repeat(TASK_TITLE_MAX_LENGTH);
+    edit(longest);
+    await leave();
+    expect(patches).toEqual([{ title: longest }]);
+    expect(saved().title).toBe(longest);
   });
 });
 
