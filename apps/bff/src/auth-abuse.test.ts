@@ -17,8 +17,7 @@ import type { SseSlot, SseSlotStore } from '#bff/platform/sse-slots';
 import type { SyncBroker, TakenSeat } from '#bff/platform/sync-broker';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { recordingLogger, silentLogger } from '#bff/platform/testing';
-import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
-import { memoryStores, testApp } from '#bff/testing';
+import { memoryStores, signalledRetryMs, testApp } from '#bff/testing';
 
 const JWT_SECRET = 'test-secret';
 const EMAIL_HASH_SECRET = 'test-email-hash-secret-not-jwt';
@@ -479,7 +478,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
   const sse = (app: TestApp, token: string, query = '') =>
     app.request(`${SYNC_EVENTS_PATH}${query}`, { headers: { Authorization: `Bearer ${token}`, 'X-Forwarded-For': '7.7.7.7' } });
 
-  it('사용자당 5개까지, 6번째는 재접속 대기만 담은 스트림. 하나를 끊으면(abort) 다시 붙을 수 있다', async () => {
+  it('사용자당 5개까지, 6번째부터는 변경 신호 한 번과 30~55초에서 고른 재접속 대기를 받고 닫힌다. 하나를 끊으면(abort) 다시 붙을 수 있다 (T405)', async () => {
     const { app } = setup();
     const { accessToken } = await nativeSignup(app);
     const open: Response[] = [];
@@ -488,10 +487,15 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       expect(res.status).toBe(200);
       open.push(res);
     }
-    const sixth = await sse(app, accessToken);
-    expect(sixth.status).toBe(200);
-    expect(sixth.headers.get('content-type')).toBe('text/event-stream');
-    expect(await sixth.text()).toBe('retry: 30000\n\n');
+    const waits: (number | null)[] = [];
+    for (let count = 0; count < 20; count += 1) {
+      const over = await sse(app, accessToken);
+      expect(over.status).toBe(200);
+      expect(over.headers.get('content-type')).toBe('text/event-stream');
+      waits.push(signalledRetryMs(await over.text()));
+    }
+    expect(waits.filter((wait) => wait !== null && wait >= 30_000 && wait < 55_000)).toHaveLength(20);
+    expect(new Set(waits).size).toBeGreaterThan(1);
 
     await open[0]?.body?.cancel(); // 클라이언트 끊김
     await Bun.sleep(10);
@@ -506,13 +510,11 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const seated = await nativeSignup(app);
     const other = await nativeSignup(app, { email: 'someone-else@tooday.app' });
     const stream = await sse(app, seated.accessToken);
-    const waits: number[] = [];
+    const waits: (number | null)[] = [];
     for (let count = 0; count < 20; count += 1) {
-      const text = await (await sse(app, other.accessToken)).text();
-      const [, wait] = /^event: change\ndata: \nretry: (\d+)\n\n$/.exec(text) ?? [];
-      waits.push(Number(wait));
+      waits.push(signalledRetryMs(await (await sse(app, other.accessToken)).text()));
     }
-    expect(waits.filter((wait) => wait >= 30_000 && wait < 55_000)).toHaveLength(20);
+    expect(waits.filter((wait) => wait !== null && wait >= 30_000 && wait < 55_000)).toHaveLength(20);
     expect(new Set(waits).size).toBeGreaterThan(1);
     expect(lines.filter(({ message }) => message === 'rate_limited')).toEqual([]);
     expect(lines.filter(({ message }) => message === 'sse_capacity_reached')).toEqual([
@@ -537,7 +539,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const after = await sse(app, accessToken, tab);
     expect(await before.text()).toStartWith('event: change');
     expect(sseConnections.count(user.id)).toBe(2);
-    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(signalledRetryMs(await (await sse(app, accessToken)).text())).toBeWithin(30_000, 55_000);
 
     const someoneElse = await nativeSignup(app, { email: 'someone-else@tooday.app' });
     const sameIdOfAnother = await sse(app, someoneElse.accessToken, tab);
@@ -611,7 +613,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     const second = await sse(app, accessToken);
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
-    expect(await (await sse(app, accessToken)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(signalledRetryMs(await (await sse(app, accessToken)).text())).toBeWithin(30_000, 55_000);
     expect(sseConnections.count(user.id)).toBe(2);
 
     expect(sseConnections.closeAllForUser(user.id)).toBe(2);
@@ -654,7 +656,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
     takeovers.onSeatTaken((seat) => taken.push(seat));
     const { app, lines, sseConnections } = setup({ sseSlots: fullSlots, takeovers, overrides: { sseMaxConnections: 1 } });
     const { accessToken, user } = await nativeSignup(app);
-    expect(await (await sse(app, accessToken)).text()).toBe('retry: 30000\n\n');
+    expect(signalledRetryMs(await (await sse(app, accessToken)).text())).toBeWithin(30_000, 55_000);
     expect(sseConnections.count(user.id)).toBe(0);
     expect(sseConnections.isFull).toBe(false);
     expect(taken).toEqual([{ userId: user.id, leaseId: 'before' }]);
@@ -985,7 +987,7 @@ describe('SSE 동시 연결 상한·최대 수명', () => {
       const over = await app.request(SYNC_EVENTS_PATH, {
         headers: { Authorization: `Bearer ${accessToken}`, 'X-Forwarded-For': '7.7.7.7', 'X-Request-Id': 'sse-over-limit-1' },
       });
-      expect(await over.text()).toBe('retry: 30000\n\n');
+      expect(signalledRetryMs(await over.text())).toBeWithin(30_000, 55_000);
       expect(calls).toEqual(['acquire', 'subscribe']);
       expect(lines.filter((line) => line.message === 'rate_limited')).toEqual([
         {
@@ -1071,7 +1073,7 @@ describe('보안 이벤트 로그', () => {
     const { accessToken } = await nativeSignup(app);
     const first = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
     const over = await app.request(SYNC_EVENTS_PATH, { headers: { Authorization: `Bearer ${accessToken}` } });
-    expect(await over.text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(signalledRetryMs(await over.text())).toBeWithin(30_000, 55_000);
     await first.body?.cancel();
     const event = lines.find((l) => l.message === 'rate_limited');
     expect(event?.fields).toMatchObject({ rule: 'sseConnections', path: SYNC_EVENTS_PATH, scope: 'instance' });

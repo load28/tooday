@@ -12,8 +12,7 @@ import { RedisSyncBroker } from '#bff/platform/redis-sync-broker';
 import { RedisSseSlotStore } from '#bff/platform/sse-slots';
 import { InMemorySyncBroker } from '#bff/platform/sync-broker';
 import { silentLogger } from '#bff/platform/testing';
-import { SSE_LIMIT_RETRY_MS } from '#bff/sync-events';
-import { memoryStores, testApp } from '#bff/testing';
+import { memoryStores, signalledRetryMs, testApp } from '#bff/testing';
 
 const config = testConfig();
 
@@ -128,7 +127,7 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     }
     // 각 인스턴스의 로컬 카운트는 상한 아래지만 합계가 찼다
     expect(a.sseConnections.count(await userIdOf(a.app, token))).toBeLessThan(config.sseMaxConnectionsPerUser);
-    expect(await (await open(b.app)).text()).toBe(`retry: ${SSE_LIMIT_RETRY_MS}\n\n`);
+    expect(signalledRetryMs(await (await open(b.app)).text())).toBeWithin(30_000, 55_000);
     for (const stream of streams) await stream.cancel();
   });
 
@@ -147,7 +146,7 @@ describe.skipIf(!redisTestUrl)('다중 인스턴스 (T052 A, Redis)', () => {
     const after = await open(b.app, tab);
     const another = await open(b.app, crypto.randomUUID());
     expect(await after.nextEvent()).toBe('change');
-    expect(await another.nextEvent()).toBe('');
+    expect([await another.nextEvent(), await another.nextEvent()]).toEqual(['change', 'closed']);
     const [taken, ...others] = before;
     expect([await taken?.nextEvent(), await taken?.nextEvent()]).toEqual(['change', 'closed']);
     expect([a, b].map(({ sseConnections }) => sseConnections.count(userId))).toEqual([config.sseMaxConnectionsPerUser - 1, 1]);

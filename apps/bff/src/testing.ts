@@ -20,6 +20,11 @@ type StoreDeps = 'users' | 'userReader' | 'refreshTokens' | 'tasks' | 'projects'
 
 type TestAppDeps = Pick<AppDeps, 'config' | StoreDeps> & Partial<AppDeps>;
 
+export function signalledRetryMs(body: string): number | null {
+  const [, retry] = /^event: change\ndata: \nretry: (\d+)\n\n$/.exec(body) ?? [];
+  return retry === undefined ? null : Number(retry);
+}
+
 export function memoryStores(config: BffConfig, users = new InMemoryUserStore()) {
   const taskDatabase = new InMemoryTaskDatabase();
   return {

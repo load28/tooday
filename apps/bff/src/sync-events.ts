@@ -22,8 +22,6 @@ import { type SseSeat, takeSseSeat } from '#bff/platform/sse-seat';
 import type { SseSlotStore } from '#bff/platform/sse-slots';
 import type { SeatTakeoverBus, SyncBroker } from '#bff/platform/sync-broker';
 
-/** SSE 동시 연결 상한 초과 시 재접속 대기(ms) — 기존 연결이 끊기길 기다리라는 힌트 */
-export const SSE_LIMIT_RETRY_MS = 30_000;
 const SSE_POLL_MIN_MS = 30_000;
 const SSE_POLL_SPREAD_MS = 25_000;
 const SSE_UNVERIFIED_RETRY_MIN_MS = 5_000;
@@ -100,7 +98,7 @@ export function createSyncEventsHandler({ config, sync, connections, slots, take
         path: SYNC_EVENTS_PATH,
         scope: taken.fullScope,
       });
-      return reconnectAfter(c, SSE_LIMIT_RETRY_MS);
+      return signalOnceAndReconnect(c);
     }
     const lifetimeMs = jitteredLifetimeMs(config.sseMaxLifetimeMs);
     return streamSSE(c, (stream) =>
