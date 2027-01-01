@@ -74,3 +74,5 @@
 - 2027-01-01: 요청과 이벤트 봉투의 `method`를 `v.picklist(Object.keys(...))`로 두니 쓰는 곳이 없는데도 웹 묶음이 1,452바이트
   늘었다. `v.string()`으로 두니 JS 파일 36개가 다시 main과 같다. 이름이 계약에 있는지는 테스트가 본다. shared와 web 테스트,
   `typecheck`, `biome check`, `lint:deps`가 통과했고, 임시 DB에 붙인 웹과 BFF에서 `/login`, 가입, 로그인한 `/today`가 200이다.
+- 2027-01-01: main을 받았다. 빈 `params`에 칸을 넣는 줄을 `@ts-expect-error`로 두어, `emptyParams`를 `v.object({})`로 되돌리면
+  `typecheck`와 테스트가 모두 실패하는 것을 봤다.

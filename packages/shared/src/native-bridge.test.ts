@@ -4,6 +4,7 @@ import {
   NATIVE_ERROR_CODES,
   NATIVE_PROTOCOL,
   type NativeMethod,
+  type NativeParams,
   nativeAnswerSchema,
   nativeMethods,
   nativeRequestSchema,
@@ -101,6 +102,14 @@ describe('네이티브 브리지의 예시 (T417)', () => {
         expect(new Set(['initialize', ...capabilities])).toEqual(new Set(Object.keys(nativeMethods)));
       }
     }
+  });
+});
+
+describe('네이티브 브리지의 빈 params (T417)', () => {
+  it('칸을 넣으면 컴파일되지 않고, 값으로도 거절한다', () => {
+    // @ts-expect-error
+    const params: NativeParams<'session.renew'> = { any: 1 };
+    expect(v.is(nativeMethods['session.renew'].params, params)).toBe(false);
   });
 });
 
