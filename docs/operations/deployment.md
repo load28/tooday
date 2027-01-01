@@ -581,6 +581,22 @@ Application `metadata.namespace`(컨트롤러가 처리하는 네임스페이스
 
 DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 확인한다. Pod 수, 풀 크기, 계정의 한도, RDS 인스턴스 가운데 하나를 바꿔 식이 깨지면 CI가 실패한다(T265). CI가 보지 않는 것은 그 문서의 "연결 한도"에 있다.
 
+### 네이티브 앱의 최소 버전
+
+`pub.appConfig`가 플랫폼마다 답하는 최소 버전이다(T418). 선택 설정이라 production overlay에는 없다.
+
+| 값 | 뜻 |
+| --- | --- |
+| `BFF_MIN_APP_VERSION_IOS` | 이보다 낮은 iOS 앱을 막는다 |
+| `BFF_MIN_APP_VERSION_ANDROID` | 이보다 낮은 Android 앱을 막는다 |
+
+- 비어 있으면 `0.0.0`이고 아무도 막지 않는다.
+- 점으로 나눈 정수 셋(`2.10.0`)만 받고 정수마다 다섯 자리까지다. 아니면 서버와 세션 폐기 도구가 이름만 알리고 기동하지 않는다.
+- 올려도 캐시에 남은 옛 답만큼 늦는다. 수치는 `apps/bff/src/trpc/cache.ts`의 `CACHE_DIRECTIVES_BY_PATH`에서 온다. 롤링 배포 중에는 옛 Pod도 옛 값을 답한다.
+  - 공유 캐시가 없으면(지금) 앱이 받아 둔 답이 `max-age`인 5분까지 남는다.
+  - BFF 앞에 공유 캐시를 두면 통틀어 최악은 약 70분이다(`s-maxage` 10분 + `stale-while-revalidate` 60분). 앱은 공유 캐시가 붙인 `Age`까지 나이로 세므로([RFC 9111 4.2.3](https://www.rfc-editor.org/rfc/rfc9111#section-4.2.3)) 여기에 5분을 더하지 않는다.
+- 앱은 글자가 아니라 자리마다 숫자로 견준다. `10.0.0`이 `9.0.0`보다 크다.
+
 ### ALB 액세스 로그
 
 - **적용 순서**: `terraform apply`로 버킷·정책을 만든 뒤 Argo CD가 ingress를 동기화하게 한다. ELB는 로그를 켤 때 버킷에
