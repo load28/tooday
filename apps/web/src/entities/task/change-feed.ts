@@ -69,7 +69,6 @@ export function createChangeFeed({ canPull, subscribe, readPage, onPulled }: Cha
     connect() {
       if (unsubscribe || !canPull()) return;
       unsubscribe = subscribe(pullOrRetry);
-      pullOrRetry();
     },
     disconnect() {
       unsubscribe?.();

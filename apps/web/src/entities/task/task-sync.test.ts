@@ -1,10 +1,17 @@
 import { createLiveQueryCollection } from '@tanstack/react-db';
-import type { SyncChangesResponse, Task, TaskChange, TaskScope, TaskSnapshotResponse } from '@tooday/shared';
+import {
+  SYNC_CHANGES_LIMIT_MAX,
+  type SyncChangesResponse,
+  type Task,
+  type TaskChange,
+  type TaskScope,
+  type TaskSnapshotResponse,
+} from '@tooday/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { SyncCursorExpiredError } from '@/entities/task/ports';
 import { taskQuery } from '@/entities/task/queries';
 import type { TaskServerCache } from '@/entities/task/server-cache';
-import { deferred, make, project, server, task, week } from '@/entities/task/server-cache.fixture';
+import { deferred, make, project, seed, server, task, week } from '@/entities/task/server-cache.fixture';
 
 describe('델타와 스냅샷을 원본에 넣는다', () => {
   it('델타의 태스크 삭제와 반영을 각각 한 번에 원본에 넣는다', async () => {
@@ -237,6 +244,72 @@ describe('동기화가 실패하면 다시 시도한다', () => {
     await data.preload(week);
     await vi.advanceTimersByTimeAsync(1500);
     expect(pulledAt).toEqual([0, 1500, 5000, 6500]);
+  });
+});
+
+describe('앱을 열 때 변경은 연결의 첫 신호로 한 번만 당긴다 (T409)', () => {
+  const quiet = (remote: ReturnType<typeof server>) =>
+    vi.mocked(remote.transport.subscribe).mockImplementation(() => remote.close);
+
+  it.each([
+    { how: '첫 범위를 받아', initial: undefined },
+    { how: '서버가 그려 보낸 데이터로', initial: seed },
+  ])('$how 열면 연결의 첫 신호로 변경을 한 번 당긴다', async ({ initial }) => {
+    vi.useFakeTimers();
+    const remote = server();
+    const data = make(remote.transport, { realtime: true, initial });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(remote.transport.subscribe).toHaveBeenCalledTimes(1);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+  });
+
+  it('첫 신호가 오지 않으면 당기지 않고, 늦게 오면 그때 한 번 당긴다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    quiet(remote);
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(remote.transport.changes).not.toHaveBeenCalled();
+
+    remote.change({ title: '연결 전의 변경' });
+    vi.mocked(remote.transport.subscribe).mock.calls[0]?.[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+    expect(data.tasks.get(task.id)?.title).toBe('연결 전의 변경');
+  });
+
+  it('원본을 모두 놓았다가 다시 잡으면 새 연결의 첫 신호로 한 번 더 당긴다', async () => {
+    vi.useFakeTimers();
+    const remote = server();
+    const data = make(remote.transport, { realtime: true, gcTime: 2000 });
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(remote.close).toHaveBeenCalledTimes(1);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(1);
+
+    await data.preload(week);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(remote.transport.subscribe).toHaveBeenCalledTimes(2);
+    expect(remote.transport.changes).toHaveBeenCalledTimes(2);
+  });
+
+  it('더 이른 스냅샷이 커서를 되돌리면 신호 없이도 그 자리부터 당기고, 실패하면 다시 당긴다', async () => {
+    vi.useFakeTimers();
+    const remote = server(5);
+    quiet(remote);
+    const data = make(remote.transport, { realtime: true });
+    await data.preload(week);
+    vi.mocked(remote.transport.snapshot).mockResolvedValueOnce({ tasks: [], projects: [project], cursor: 3 });
+    vi.mocked(remote.transport.changes).mockRejectedValueOnce(new Error('503'));
+    await data.preload({ kind: 'project', projectId: 'p1' });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(vi.mocked(remote.transport.changes).mock.calls.map(([request]) => request)).toEqual([
+      { cursor: 3, limit: SYNC_CHANGES_LIMIT_MAX },
+      { cursor: 3, limit: SYNC_CHANGES_LIMIT_MAX },
+    ]);
+    expect(data.dehydrate().cursor).toBe(5);
   });
 });
 

@@ -82,7 +82,7 @@ export function createTaskSync({ transport, signal, gcTime, realtime, initial, a
 
   const isActing = (id: string): boolean => [...acting].some((action) => action.id === id);
 
-  // 초기 스냅샷과 SSE 연결 사이의 변경도 연결할 때 회수한다.
+  // 초기 스냅샷과 SSE 연결 사이의 변경은 서버가 연결마다 보내는 첫 신호로 회수한다.
   function connect() {
     if (realtime) feed.connect();
   }
