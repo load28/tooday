@@ -46,7 +46,7 @@ feature의 캐시를 수정하게 하는 것보다 이 경계에 소유권을 �
 | `entities/task/aggregates.ts` | 두 집계(프로젝트 집계, 인사이트)를 언제 다시 읽을지: 이미 알린 변경의 기록, 무효화, 정리 |
 | `entities/task/aggregate-reads.ts` | 두 집계를 한 번에 하나씩 읽기: 읽는 중에 온 무효화를 그 요청이 끝날 때까지 미룸 |
 | `entities/task/commands.ts` | 업무 의도, 낙관적 트랜잭션, 서버 응답 확정 |
-| `entities/task/scope.ts` | 서버 범위와 DB 필터의 매핑 |
+| `entities/task/scope.ts` | 범위 종류마다 캐시 키, 메모리 판정, 조회 조건, 그 조건을 범위로 되읽기. 종류를 더할 때는 `TASK_SCOPE_KINDS` 한 곳에 적는다(T410) |
 | `entities/task/queries.ts` | 공용 Task 조회식 |
 | `entities/task/cache-session.ts` | router / SSR 요청 단위의 사용자 환경 |
 | `entities/task/hydration.ts` | SSR이 넘기는 업무 데이터의 스키마 |

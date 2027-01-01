@@ -429,3 +429,4 @@
 | T406 | [스냅샷 응답의 이름을 뜻에 맞춘다](T406-task-snapshot-response-name.md) | 낮음 | ✅ 완료 |
 | T407 | [비밀번호 칸은 넘는 입력을 자르지 않고 상한 문구를 보인다](T407-never-cap-password-inputs.md) | 높음 | ✅ 완료 |
 | T409 | [앱을 열 때 변경을 연결의 첫 신호로 한 번만 당긴다](T409-pull-changes-once-on-open.md) | 중간 | ✅ 완료 |
+| T410 | [업무 범위 종류의 뜻을 종류마다 한 곳에 둔다](T410-task-scope-kinds-in-one-table.md) | 중간 | ✅ 완료 |
