@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { useLiveSuspenseQuery } from '@tanstack/react-db';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useAtom } from '@tanstack/react-store';
-import type { Project, Task, TaskStatus } from '@tooday/shared';
+import { type Project, TASK_TITLE_MAX_LENGTH, type Task, type TaskStatus } from '@tooday/shared';
 import { ChevronLeft, Trash2 } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useTaskAction, useTaskServerQueries } from '@/entities/task/context';
@@ -133,6 +133,7 @@ function TaskEditor({ task, projects, isDeleting, deleteFailed, onDelete }: Task
         <Stack gap="lg">
           <Input
             variant="inline"
+            maxLength={TASK_TITLE_MAX_LENGTH}
             value={titleDraft?.text ?? task.title}
             onChange={(event) => {
               const text = event.currentTarget.value;
