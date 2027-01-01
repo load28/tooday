@@ -258,7 +258,7 @@ BFF ──▶ 웹의 업무 캐시 ──(필요한 필드만)──▶ 앱의 �
 - **IP에 묶지 않는다.** Auth0는 고를 수 있게 하지만, 휴대전화는 Wi-Fi와 이동통신을 오가며 IP가 바뀐다. 이것은 판단이다.
 - 답은 빈 200과 `Cache-Control: no-store`다. 표가 없거나 틀리면 401이고 쿠키를 건드리지 않는다.
 - **iOS의 `didFinish`는 성공을 뜻하지 않는다.** 빈 401에도 불린다. 상태 코드는 `decidePolicyFor navigationResponse`에서 읽는다([T415](tasks/T415-ios-stage-zero-measurements.md)).
-- **BFF는 이 요청에서 표만 본다.** 앞 웹 세션의 쿠키가 함께 실려 오지만 자격으로 쓰지 않는다. iOS에서는 `Origin`이 없으므로 `Origin`을 요구하는 검사도 걸지 않는다.
+- **BFF는 이 요청에서 표만 본다.** 앞 웹 세션의 쿠키가 함께 실려 오지만 자격으로 쓰지 않는다. `Origin`도 요구하지 않는다(iOS에서는 오지 않았다).
 
 **저장소 규칙의 예외가 하나 필요하다.** [CLAUDE.md](../CLAUDE.md)는 부작용을 tRPC mutation으로만 두게 한다. 이 주소는 GET인데 세션을 만든다.
 GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 그 검사를 대신한다. Android는 헤더를 GET에만 붙일 수 있어 피할 수 없다. 구현하는 태스크에서 이 주소 하나를 예외로 적는다.
@@ -304,7 +304,7 @@ GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 
 - Android는 [Keystore](https://developer.android.com/privacy-and-security/keystore)의 키로 암호화해 앱 저장소에 두고 백업에서 뺀다. `EncryptedSharedPreferences`는 쓰지 않는다. [사용 중단됐다](https://developer.android.com/reference/androidx/security/crypto/EncryptedSharedPreferences).
 - 갱신은 한 번에 하나만 보낸다. 갱신 키를 먼저 적고 보내는 [인증 문서의 규칙](authentication-architecture.md#갱신-키--답을-잃은-갱신의-재시도-t267)을 따른다.
 - 앞으로 나올 때마다 액세스 토큰이 끝났으면 갱신한다. 하지 않으면 웹만 쓰는 동안 앱 세션이 14일 뒤에 끝난다.
-- iOS에서 앱을 지웠다 다시 깔아도 Keychain이 남는다(시뮬레이터, [T415](tasks/T415-ios-stage-zero-measurements.md)). `UserDefaults`는 비워지므로 거기에 표시가 없으면 처음 켠 것으로 보고 Keychain을 비운다.
+- iOS에서 앱을 지웠다 다시 깔아도 Keychain이 남을 수 있다(시뮬레이터에서는 남았다, [T415](tasks/T415-ios-stage-zero-measurements.md)). `UserDefaults`는 비워지므로 거기에 표시가 없으면 처음 켠 것으로 보고 Keychain을 비운다.
 
 ### BFF에서 바꿀 것
 
@@ -385,7 +385,7 @@ return share ? <Button onClick={() => share.open({ text: task.title })}>{t.commo
 **기기 예약으로 시작하고, 여러 기기를 쓰는 사람이 늘면 푸시로 옮기기를 권한다.** 웹이 부르는 이름은 그대로 두고 안만 바꿀 수 있다.
 
 - 웹은 오늘부터 7일의 업무를 가까운 순서로 최대 50개 보낸다. iOS는 앱 하나에 64개까지만 지킨다.
-  **넘치면 가까운 것이 아니라 나중에 더한 64개가 남고, 오류도 나지 않는다**(시뮬레이터, [T415](tasks/T415-ios-stage-zero-measurements.md)). 그래서 앱은 다른 알림까지 합쳐 64개를 넘기지 않는다.
+  **넘치면 가까운 것이 아니라 나중에 더한 64개가 남고, 오류도 나지 않는다**(시뮬레이터, [T415](tasks/T415-ios-stage-zero-measurements.md)). `reminders.replace`는 통째로 바꾸므로 50개를 지키면 더하는 순서는 상관없다.
 - 시간대를 붙이지 않고 날짜와 시각만 보낸다. 업무가 그렇게 저장되고, 여행 중에도 그곳의 시각에 울린다.
 - 누르면 `/tasks/<id>`를 연다. 링크와 같은 `path.opened` 길이다.
 - 제목은 잠금 화면에 보인다. 가리는 설정을 함께 둔다.
@@ -445,6 +445,5 @@ Android는 첫 화면이 WebView이므로 [`startUpWebView`](https://developer.a
 | 3 | `path.opened`, 공유, 캘린더 |
 | 4 | 알림 권한과 `reminders.replace` |
 
-0단계에서 더 잴 것: 숨은 WebView가 받은 쿠키를 본 WebView가 바로 쓰는가, 헤더가 두 플랫폼에서 BFF까지 가는가, `visibilitychange`가 오는가, 연결까지 몇 초인가, 예약 알림의 상한과 늦는 정도.
-
-iOS의 답은 시뮬레이터에서 잰 [T415](tasks/T415-ios-stage-zero-measurements.md)에 있다.
+0단계에서 iOS 실기기로 더 잴 것: 강제 종료 뒤의 쿠키, 연결까지의 시간(10초 제한이 맞는지), 실제 망에서 끊긴 SSE, 잠금 화면에서 예약 알림이 늦는 정도.
+시뮬레이터로 답한 것은 [T415](tasks/T415-ios-stage-zero-measurements.md)에 있다. Android는 T420이 잰다.

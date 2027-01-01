@@ -113,8 +113,8 @@ native/
 
 - **출처(스킴, 호스트, 포트)가 웹과 똑같은 주소만 WebView에서 연다.** 글자 앞부분으로 견주지 않는다.
 - 표를 내는 숨은 WebView만 다르다. BFF의 `/auth/web-session` 하나만 열고, 브리지를 달지 않고, 이동은 모두 막는다.
+  iOS에서 리다이렉트를 막지 않으면 표 헤더가 `app.`까지 따라간다. `decidePolicyFor navigationAction`에서 막으면 나가지 않는다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 - 다른 출처의 `https` 주소는 시스템 브라우저로 연다. 그 밖의 스킴은 열지 않는다.
-- iOS는 리다이렉트를 막지 않으면 표 헤더가 `app.`까지 따라간다. 숨은 WebView의 `decidePolicyFor`에서 막으면 나가지 않는다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 - iOS는 `WKNavigationDelegate`의 `decidePolicyFor`, Android는 `shouldOverrideUrlLoading`에서 판단한다.
   Android의 이 함수는 [앱이 부른 `loadUrl`과 POST에는 불리지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient). 그래서 `loadUrl`에 넣기 전에 같은 검사를 한다. POST 이동은 웹의 CSP `form-action 'self'`가 막는다.
 - **웹에 XSS가 생기면 공격자도 브리지를 부를 수 있다.** 그래서 토큰과 임의 주소 열기는 메시지로 만들지 않는다. 앱이 가진 개인 정보를 웹에 돌려주는 메시지도 만들지 않는다. 웹이 앱에 주는 업무 제목은 알림에 쓰는 사본뿐이다([상세 설계](native-bridge-design.md#앱에-사본이-필요할-때)).
@@ -133,7 +133,7 @@ native/
 그래서 `cookies.changed`를 받을 때, 표로 쿠키를 받은 뒤, 그리고 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
 이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
 iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 시뮬레이터에서는 받은 지 2초 뒤에 적혔다. 앱만 죽이면 바로 죽여도 새 쿠키가 남았고,
-WebKit의 네트워크 프로세스까지 2초 안에 함께 죽이면 옛 쿠키만 남았다([T415](tasks/T415-ios-stage-zero-measurements.md)). 그때는 앱이 웹 세션을 다시 만든다. 실기기에서는 재지 않았다.
+WebKit의 네트워크 프로세스까지 함께 죽이면 1.5초까지는 옛 쿠키만, 2.5초에는 새 쿠키가 남았다([T415](tasks/T415-ios-stage-zero-measurements.md)). 그때는 앱이 웹 세션을 다시 만든다. 실기기에서는 재지 않았다.
 
 ### 뒤로 가기
 
@@ -148,7 +148,7 @@ WebKit의 네트워크 프로세스까지 2초 안에 함께 죽이면 옛 쿠�
 `canGoBack()`은 `doUpdateVisitedHistory`에서 다시 읽는다. 문서를 새로 읽으면 시트 상태는 닫힘으로 되돌린다.
 iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures)를 시트가 닫혀 있을 때만 켠다.
 켜 둔 채 시트를 열고 쓸면 시트가 닫히지 않고 앞 화면으로 간다. 그래서 `chrome.changed`의 시트 상태로 켜고 끈다. 떠 있는 WebView에서 바꿔도 바로 듣는다.
-시뮬레이터에서 이 동작과 `canGoBack`, `goBack()`은 TanStack Router의 이동을 따랐고, 사용자가 누르지 않은 `pushState`도 건너뛰지 않았다([T415](tasks/T415-ios-stage-zero-measurements.md)).
+이 동작은 iOS 26.5 시뮬레이터에서 TanStack Router의 이동을 따랐다. 사용자 활성화 없이 한 `pushState`도 건너뛰지 않았다(26.5와 18.6에서 각 10/10, [T415](tasks/T415-ios-stage-zero-measurements.md)). 그 밖의 버전과 실기기는 재지 않았다.
 
 ### 그 밖의 사건
 
@@ -161,7 +161,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 1분에 두 번 죽으면 다시 열지 않고 네이티브 오류 화면과 "다시 시도"를 보인다. 연결이 없을 때도 같은 화면이다. 문서가 `no-store`라 오프라인으로는 열 수 없다.
 - 웹이 준 5xx 문서는 웹의 오류 화면을 그대로 보인다.
 - 백그라운드에서 SSE가 조용히 끊겼으면 웹이 최대 62.5초 뒤에 안다(`LONGEST_SILENCE_MS`). 재서 늦으면 웹이 `visibilitychange`에서 다시 붙게 한다.
-  iOS 시뮬레이터에서는 10분까지 나갔다 와도 0.1초 안에 변경이 보였다([T415](tasks/T415-ios-stage-zero-measurements.md)). 실제 망과 1시간은 재지 않았다.
+  iOS 시뮬레이터에서는 약 10초, 1분, 10분 나갔다 오니 0.1초 안에 변경이 보였다(각 1회, [T415](tasks/T415-ios-stage-zero-measurements.md)). iOS가 앱을 실제로 멈췄는지는 확인하지 않아, 끊긴 SSE에 대한 답은 아니다. 실제 망과 1시간도 재지 않았다.
 
 ### 안전 영역
 
@@ -272,7 +272,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 물음 | 아니면 |
 | --- | --- |
 | 두 플랫폼 모두 `app.`에서 `api.`의 `__Host-` 쿠키가 저장되고 실리는가 | 결정 2를 다시 본다 |
-| 로그인·갱신 직후 앱을 강제로 죽여도 새 쿠키가 남는가. iOS는 얼마나 걸리는가 | 웹 세션이 끝나도 앱이 다시 만든다. 얼마나 자주 그러는지 본다 |
+| 로그인·갱신 직후 앱을 강제로 죽여도 새 쿠키가 남는가. iOS는 얼마나 걸리는가(iOS 실기기에서 다시 잰다) | 웹 세션이 끝나도 앱이 다시 만든다. 얼마나 자주 그러는지 본다 |
 | `callAsyncJavaScript`가 웹의 CSP 아래에서 도는가 | `evaluateJavaScript`도 재고 길을 다시 고른다 |
 | `canGoBack()`, `doUpdateVisitedHistory`, iOS의 쓸어서 뒤로가 TanStack Router의 이동을 따르는가 | 웹이 `router.history`로 처리하고 상태를 앱에 알린다 |
 | 탭을 눌러 화면이 바뀌기까지와, 시트와 탭바의 움직임이 어긋나 보이지 않는가 | 누른 탭을 먼저 켜고 웹의 답으로 고친다. 시트와 탭바의 시간을 맞춘다 |

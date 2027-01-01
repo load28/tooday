@@ -20,7 +20,7 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 기기 | iOS 26.5(23F77) 시뮬레이터, iPhone 17. 새로 만들어 쓰고 지웠다. Xcode 26.6, Apple Silicon Mac |
+| 기기 | iOS 26.5(23F77) 시뮬레이터, iPhone 17. `pushState` 물음은 iOS 18.6(22G86)의 iPhone 16에서도 쟀다. 새로 만들어 쓰고 지웠다. Xcode 26.6, Apple Silicon Mac |
 | 앱 | SwiftUI가 `UIViewRepresentable`로 `WKWebView` 하나를 감싼다. 저장소는 `WKWebsiteDataStore.default()` |
 | HTTPS | 자체 CA를 시뮬레이터에만 넣었다(`simctl keychain add-root-cert`) |
 | 호스트 | `app.lvh.me`, `api.lvh.me`. 공개 DNS가 `127.0.0.1`로 답하는 이름이라 `/etc/hosts`를 바꾸지 않는다 |
@@ -36,7 +36,7 @@
 
 | 물음 | 답 | 잰 것 |
 | --- | --- | --- |
-| A. `app.`의 페이지에서 `api.`의 `__Host-` Secure HttpOnly SameSite=Lax 쿠키가 저장되고 실리는가 | 된다 | fetch로 받은 쿠키 둘이 다음 fetch에 실렸고 `document.cookie`에는 없었다. 진짜 BFF의 로그인 쿠키로도 로그인한 화면이 열렸다. 대조: 등록 도메인이 다른 페이지(`app.localtest.me`)의 요청에는 실리지 않았다 |
+| A. `app.`의 페이지에서 `api.`의 `__Host-` Secure HttpOnly SameSite=Lax 쿠키가 저장되고 실리는가 | 된다 | fetch로 받은 쿠키 둘이 다음 fetch에 실렸고 `document.cookie`에는 없었다(11/11). 진짜 BFF의 로그인 쿠키로도 로그인한 화면이 열렸다. 대조: 등록 도메인이 다른 페이지(`app.localtest.me`)의 요청에는 실리지 않았다(1회) |
 | B. 숨은 `WKWebView`가 받은 쿠키를 본 `WKWebView`가 바로 쓰는가 | 쓴다 | 이미 떠 있던 본 WebView의 다음 fetch가 새 쿠키를 썼다. `didFinish` 뒤 30/30, 응답 헤더를 받은 때(`decidePolicyFor navigationResponse`) 10/10. 본 WebView를 나중에 연 경우 5/5. 대조: 숨은 쪽이 `nonPersistent()`이면 전해지지 않았다 |
 | C. `X-Web-Ticket`이 서버까지 가는가 | 간다 | B에서 표를 실은 41번 모두 서버가 그 값을 받았다 |
 
@@ -58,7 +58,7 @@
 | 앱과 WebKit 네트워크 프로세스를 함께 | 0, 0.5, 1.5초 | 모두 옛 것(표 9/9, fetch는 0과 1.5초 4/4) |
 | 앱과 WebKit 네트워크 프로세스를 함께 | 2.5초 | 새 것(표 3/3, fetch 2/2) |
 
-- 앱만 죽으면 네트워크 프로세스가 남아 마저 적는 것으로 보인다. 둘이 함께 죽으면 최대 2초 안의 쿠키를 잃는다.
+- 앱만 죽으면 네트워크 프로세스가 남아 마저 적는 것으로 보인다. 둘이 함께 죽으면 1.5초까지는 새 쿠키를 잃었고 2.5초에는 남았다. 그 사이는 재지 않았다.
 - `httpCookieStore`의 `allCookies()`나 `setCookie()`를 부르고 함께 죽이면 여전히 옛 것이었다(각 3/3). 비공개 `_flushCookiesToDiskWithCompletionHandler:`는 새 것을 남겼다(3/3). 비공개라 쓰지 않는다.
 - **한계:** 시뮬레이터는 쿠키 파일을 앱 컨테이너가 아니라 기기 공용 `Library/Cookies`에 두었고, 앱을 지웠다 깔아도 쿠키가 남았다. 저장하는 자리가 이렇게 달라 2초와 위 표가 실기기에서도 같다고 볼 수 없다. 전원이 꺼지는 경우도 재지 않았다.
 
@@ -83,12 +83,17 @@
 | 사용자가 누르지 않은 `pushState`를 건너뛰는가 | **건너뛰지 않는다.** Android WebView와 다르다 |
 | 시트가 열린 채 쓸면 | **시트를 닫지 않고 앞 화면으로 간다.** `allowsBackForwardNavigationGestures`를 끄면 움직이지 않고, 다시 켜면 된다. 떠 있는 WebView에서 바꿔도 바로 듣는다 |
 
-건너뛰는지는 `pushState`를 세 번 한 뒤 `canGoBack`, `goBack()`, 쓸어서 뒤로를 봤다.
+건너뛰는지는 새 `WKWebView`에서 `pushState`를 세 번 한 뒤 쟀다. `goBack()`은 두 번 불렀고, 쓸기는 한 번이다. 모두 한 칸씩 돌아갔고 `canGoBack`은 늘 참이었다.
 
-- 앱이 `callAsyncJavaScript`로 보낸 메시지를 받아 이동: 바로, 0.3초, 2초, 6초 뒤에 `pushState`. `goBack()`은 넷 다, 쓸기는 바로와 2초에서 한 칸씩 돌아갔다.
-- 실제로 눌러 이동(대조): 바로, 2초, 6초 뒤. 결과가 같다. 쓸기는 바로만 쟀다.
-- 누르지도 않고 앱이 JS를 부르지도 않은 문서가 타이머로 `pushState`: 역시 한 칸씩 돌아갔다.
-- `callAsyncJavaScript`로 부른 코드에서는 `navigator.userActivation.isActive`가 참이었다. 2초 뒤에는 거짓이었고 결과는 같았다.
+| 조건 | `pushState` 때의 활성화(`navigator.userActivation`) | iOS | `goBack()` | 쓸기 |
+| --- | --- | --- | --- | --- |
+| 문서가 뜬 뒤 타이머로. 누른 적도, 앱이 JS를 부른 적도 없다 | `isActive`와 `hasBeenActive` 모두 거짓 | 26.5 | 5/5 | 5/5 |
+| 같음 | 같음 | 18.6 | 5/5 | 5/5 |
+| 앱이 `callAsyncJavaScript`로 보낸 메시지를 받고 2초 뒤 | `isActive` 거짓, `hasBeenActive` 참 | 26.5 | 5/5 | 5/5 |
+| 같음 | 같음 | 18.6 | 5/5 | 5/5 |
+
+- 앱이 `callAsyncJavaScript`로 부른 코드에서는 `isActive`가 참이다. 그래서 메시지를 받고 바로 옮긴 것은 활성화가 없는 경우가 아니다.
+- 그 밖에 26.5에서 한 번씩만 본 조건도 모두 한 칸씩 돌아갔다. 메시지를 받고 바로(`goBack()`, 쓸기), 0.3초와 6초 뒤(`goBack()`). 대조로 실제로 눌러 바로(`goBack()`, 쓸기), 2초와 6초 뒤(`goBack()`).
 
 ### 수명과 배치
 
@@ -100,7 +105,7 @@
 | `env()` 겹침 | 안전 영역 안에 두면 네 값이 모두 0이라 겹치지 않는다. 화면 끝까지 펴면 위 62px, 아래 34px이 온다 |
 | 키보드 | 가리지 않는다. SwiftUI가 WebView를 778pt에서 409pt로 줄였고, 누른 칸은 키보드 위에 있었다. `.ignoresSafeArea(.keyboard)`로 줄이지 않게 해도 WebKit이 스크롤해 칸이 보였다 |
 | `UITabBar`가 안전 영역 위로 겹치는 높이 | 세로 49pt, 가로 63pt(막대는 둘 다 83pt, 아래 안전 영역은 34pt와 20pt). 글자와 아이콘이 있는 항목 셋, 혼자 쓴 `UITabBar`, iPhone 17 |
-| 재설치 뒤 Keychain | 남는다. `AfterFirstUnlockThisDeviceOnly` 항목은 읽혔고 `UserDefaults`는 비어 있었다 |
+| 재설치 뒤 Keychain | 시뮬레이터에서는 남았다(1회). `AfterFirstUnlockThisDeviceOnly` 항목은 읽혔고 `UserDefaults`는 비어 있었다 |
 | 예약 알림의 상한 | 64개다. **가까운 것이 아니라 나중에 더한 64개가 남는다.** 가까운 순서로 100개를 더하니 37~100번째만 남았고, 먼 순서로 더하니 가까운 64개가 남았다. 넘겨도 오류가 나지 않았다 |
 | 알림이 늦는 정도 | 앱이 떠 있을 때 19~30ms(5회) |
 
@@ -113,7 +118,7 @@
 | 실기기의 연결 시간, 10초 제한이 맞는지 | CPU와 망이 Mac의 것이다 |
 | 시트와 네이티브 탭바의 움직임이 어긋나 보이는가 | 둘을 잇는 코드가 아직 없고, 눈으로 보는 물음이다 |
 | 잠금 화면과 백그라운드에서 알림이 늦는 정도 | 전원 관리가 실기기와 다르다 |
-| iOS 16.4~18 | 26.5에서만 쟀다 |
+| 그 밖의 iOS(최소 버전은 16.4) | 26.5에서 쟀다. `pushState` 물음만 18.6에서도 쟀다 |
 | Android | [T420](https://github.com/load28/tooday/pull/436)이 맡는다 |
 
 ## 완료 기준
@@ -130,3 +135,4 @@
 ## 작업 로그
 
 - 2027-01-01: 위 조건으로 쟀다. 처음에는 XCUITest로 손가락을 흉내 내려 했으나 이 Mac에서 러너가 시작하지 않아 터치를 직접 보냈다. 문서만 바꿔 typecheck와 테스트는 돌리지 않았다.
+- 2027-01-01: PR #437의 리뷰를 받아 `pushState` 물음을 활성화 값과 함께 조건마다 5회씩, 쿠키 A를 10회 다시 쟀다. 결론은 같았다. 설계 문장에는 횟수와 조건을 붙였다.
