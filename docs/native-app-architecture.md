@@ -98,7 +98,7 @@ native/
 | 보낸 쪽 확인 | `frameInfo.isMainFrame`과 `securityOrigin`을 직접 견준다 | 허용 출처에 웹 출처 하나만 적으면 [WebView가 막는다](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge). `isMainFrame`도 본다 |
 
 - **Android의 `addJavascriptInterface`는 쓰지 않는다.** [모든 프레임에 노출되고](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges) 출처를 가리지 않는다.
-- **`addWebMessageListener`가 없는 옛 WebView(82 미만)에서는 브리지 없이 돈다.** 웹은 브라우저에서처럼 움직인다.
+- **`addWebMessageListener`가 없는 옛 WebView(82 미만)에서는 웹을 열지 않고** WebView를 업데이트하라는 네이티브 화면을 보인다. 브리지 없이 열면 웹 세션이 끝났을 때 WebView에 비밀번호를 넣게 된다.
 - **웹의 자리.** 두 플랫폼의 차이는 `app/native-bridge.ts`가 감춘다. 열린 시트의 목록은 `shared/back-stack.ts`, 둘의 연결은 `router.tsx`가 맡는다.
 
 ### 계약을 세 언어에서 맞추기
@@ -184,6 +184,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 웹이 `/.well-known/apple-app-site-association`([Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains))과
   `/.well-known/assetlinks.json`([App Links](https://developer.android.com/training/app-links/verify-applinks))을 내보낸다.
 - 아직 `initialize`를 받지 않았으면 그 주소로 WebView를 연다. 받았으면 `path.opened`로 보내 문서를 다시 읽지 않는다. 로그인 여부는 지금처럼 웹의 `beforeLoad`가 정한다.
+- `/login`과 `/signup`은 언제나 서버가 그린다([인증](authentication-architecture.md)). 그래서 딥링크로 이 문서를 바로 열면 앱 안의 판단을 거치지 않고 웹 로그인 화면이 보인다. 1단계 완료 기준은 이 경우를 다루지 않는다. 3단계에서 Associated Domains의 `components`와 App Links의 경로에서 `/login`과 `/signup`을 빼, 이 주소들이 앱 밖에서 열리게 해 닫는다.
 
 ## 결정 5 — 탭바는 그리는 쪽만 바꾼다
 
@@ -206,16 +207,17 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 
 - 앱은 User-Agent 끝에 `TooDayTabs/1`을 붙인다(iOS [`applicationNameForUserAgent`](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/applicationnameforuseragent),
   Android [`setUserAgentString`](https://developer.android.com/reference/android/webkit/WebSettings#setUserAgentString(java.lang.String))). 첫 문서를 부르기 전에 정한다.
+- 이 표시의 뜻은 "앱이 탭바를 그린다" 하나다. 앱 안인지는 이 표시가 아니라 브리지로 안다([상세 설계](native-bridge-design.md#1-계층)). 1단계 앱은 붙이지 않는다.
 - 웹은 서버와 브라우저에서 같은 값을 읽는다. `__root.tsx`의 `resolveRequestLocale`과 같은 방식이다. 그래서 웹 탭바가 잠깐 보였다 사라지지 않고, 하이드레이션도 어긋나지 않는다. 문서가 `no-store`라 둘이 섞여 캐시되지 않는다.
 - 숫자는 탭 구성의 버전이고 `packages/shared`에 둔다. 탭을 더하거나 빼면 올린다. **버전이 웹과 다르면 웹이 탭바를 그리고 `tab: null`을 보낸다.** 그래서 업데이트하지 않은 앱에서도 새 탭을 쓸 수 있다.
-- 브리지를 쓸 수 없는 옛 WebView에서는 앱이 이 표시를 붙이지 않는다. 웹 탭바가 그대로 보인다.
-- 이 표시는 누구나 꾸밀 수 있으므로 화면에만 쓴다. 인증이나 권한에는 쓰지 않는다.
+- 이 표시는 누구나 꾸밀 수 있으므로 탭바를 그릴지에만 쓴다. 세션, 인증, 권한에 쓰지 않고 BFF는 읽지 않는다. 문서가 `no-store`라 공유 캐시에 섞이지 않는다.
 
 ### 보이고 숨기기
 
 - **탭바는 `tab`이 있고 시트가 닫혔을 때만 보인다.** `tab`은 `_tabs` 아래의 화면에서만 있고 업무 상세, 설정, 로그인에서는 `null`이다.
 - **숨겨도 WebView의 크기는 바꾸지 않는다.** 웹은 `_tabs`의 푸터 자리에 탭바 대신 `tabBarHeight`만큼의 빈칸을 둔다. 시트가 열리면 탭바만 아래로 내려가고 웹의 배치는 움직이지 않는다.
   `tabBarHeight`는 WebView와 겹치는 높이다. 바뀌면(화면 회전 등) `layout.changed`를 보낸다.
+  서버가 빈칸을 그릴 때는 `tabBarHeight`를 모르므로 기본 높이를 두고 연결 뒤 맞춘다. 운영에서는 `_tabs`를 서버에서 그리지 않는다(T292).
 - **웹을 다시 읽거나 웹이 죽으면** 앱은 탭바를 숨기고 다음 `chrome.changed`를 기다린다.
 
 ### 바꿀 코드
@@ -261,7 +263,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 단계 | 내용 | 끝났다고 보는 기준 |
 | --- | --- | --- |
 | 0 | 버릴 시제품으로 아래를 잰다 | 표의 답이 모두 있다 |
-| 1 | BFF의 이어진 세션과 표, 네이티브 로그인·가입·비밀번호 변경·계정 삭제, 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, 브리지 연결과 `cookies.changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다. 웹 세션만 끊으면 다시 로그인하지 않고 이어진다. 로그아웃하면 둘 다 끝난다 |
+| 1 | BFF의 이어진 세션과 표, 네이티브 로그인·가입·비밀번호 변경·계정 삭제, 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, 브리지 연결과 `cookies.changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다. 웹 세션만 끊으면 다시 로그인하지 않고 이어진다. 로그아웃하면 둘 다 끝난다. 웹 세션이 없거나 끝나도, 표 교환이 실패해도 WebView에 웹의 `/login`이 보이지 않는다 |
 | 2 | 네이티브 탭바와 뒤로 가기 | 탭, 상세, 시트를 오가고 뒤로 가도 켜진 탭이 화면과 같다. 브라우저에서는 웹 탭바가 그대로다 |
 | 3 | 딥링크 | 앱이 꺼진 때와 떠 있는 때 모두 그 화면이 열린다 |
 | 4 | 업무 시각 알림과 스토어 제출 | 심사 통과 |
@@ -279,5 +281,10 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 탭을 눌러 화면이 바뀌기까지와, 시트와 탭바의 움직임이 어긋나 보이지 않는가 | 누른 탭을 먼저 켜고 웹의 답으로 고친다. 시트와 탭바의 시간을 맞춘다 |
 | 백그라운드 1분·10분·1시간 뒤 돌아와 변경이 보이기까지 얼마인가 | 웹이 `visibilitychange`에서 다시 붙는다 |
 | 앱이 비운 안전 영역에 웹의 `env()` 여백이 겹치지 않는가. 키보드가 입력 칸을 가리지 않는가 | 한쪽만 비우게 나눈다 |
+| iOS에서 `head`의 첫 인라인 스크립트가 돌 때 `window.webkit.messageHandlers.tooday`가 이미 있는가. Android는 문서대로 페이지가 로드를 시작하면 바로 있는지 확인만 한다 | `router.tsx`가 라우터를 만들 때 있는지 잰다. 그때도 없으면 연결 시점을 다시 고른다 |
+| 두 플랫폼에서 클라이언트 시작부터 `initialize` 답까지와, 같은 때 시작한 `getCurrentUser`가 걸리는 시간 | 앞의 것이 길면 사용자가 있을 때는 연결을 기다리지 않고, 사용자가 없을 때만 기다린다. 능력에 따른 화면은 연결 뒤에 바뀐다 |
+| 기본 WebView 그대로인 API 26 에뮬레이터에서 `WEB_MESSAGE_LISTENER`가 없는 것으로 나오는가 | 판별식보다 시험 환경을 의심한다. 다른 방법으로 옛 WebView를 만들어 막는 화면을 시험한다 |
+| 2단계: 붙인 UA가 첫 문서, 다시 읽기, 링크 이동, 프로세스 종료 뒤 다시 연 문서의 요청 헤더와 `navigator.userAgent` 모두에 실리는가(두 플랫폼) | 빠지는 길에서는 웹 탭바가 보인다. 표시를 붙이는 자리를 다시 고른다 |
+| 2단계: 세로와 가로에서 `tabBarHeight`(iOS `UITabBar`, Android `BottomNavigationView`)가 얼마인가 | 서버가 그릴 빈칸의 기본 높이를 정하는 데 쓴다. 재기 전에는 `_tabs`를 서버에서 그리지 않는 지금 배치를 유지한다 |
 
-Android의 답은 에뮬레이터에서 잰 [T420](tasks/T420-android-stage-zero-measurements.md)에 있다.
+Android의 답은 에뮬레이터에서 잰 [T420](tasks/T420-android-stage-zero-measurements.md)에 있다. 표의 마지막 다섯 줄(T421)은 거기서 재지 않았다.
