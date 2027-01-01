@@ -447,4 +447,5 @@
 | T424 | [iOS의 WebShell 주인 객체가 브리지로 initialize에 답한다](T424-ios-web-shell-bridge.md) | 높음 | ✅ 완료 |
 | T425 | [Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다](T425-android-web-shell.md) | 중간 | ✅ 완료 |
 | T426 | [회차에서 설계·개발 에이전트를 없애고 리뷰어가 관점별로 본다](T426-reviewer-only-rounds.md) | 중간 | 🚧 진행중 |
+| T427 | [PR에서는 비밀값 검사만 돌리고 나머지 CI는 main과 수동 실행으로 옮긴다](T427-skip-slow-pr-ci.md) | 높음 | ✅ 완료 |
 | T428 | [웹이 로그아웃을 앱에 알리는 session.end를 계약에 더한다](T428-session-end-contract.md) | 높음 | ✅ 완료 |

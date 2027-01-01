@@ -111,6 +111,12 @@ describe('네이티브 브리지의 빈 params (T417)', () => {
     const params: NativeParams<'session.renew'> = { any: 1 };
     expect(v.is(nativeMethods['session.renew'].params, params)).toBe(false);
   });
+
+  it('session.end도 칸을 넣으면 컴파일되지 않고, 값으로도 거절한다 (T428)', () => {
+    // @ts-expect-error
+    const params: NativeParams<'session.end'> = { any: 1 };
+    expect(v.is(nativeMethods['session.end'].params, params)).toBe(false);
+  });
 });
 
 describe('네이티브 브리지의 답 (T417)', () => {

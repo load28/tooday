@@ -1,17 +1,13 @@
 name: Native
 
 on:
-  pull_request:
-    paths:
-      - 'native/ios/**'
-      - 'packages/shared/src/native-bridge*'
-      - '.github/workflows/native.yml'
   push:
     branches: [main]
     paths:
       - 'native/ios/**'
       - 'packages/shared/src/native-bridge*'
       - '.github/workflows/native.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

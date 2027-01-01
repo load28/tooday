@@ -45,3 +45,6 @@
 
 - 2027-01-02: 계약, 예시, 웹 시간 제한, 설계 문서를 고쳤다. 로컬: `bun test packages/shared` 128개, 웹
   `src/app/native-bridge` 58개, `bun run typecheck`, biome 통과. 변이 셋 확인.
+- 2027-01-02: 리뷰(#issuecomment-8285577874) 제안 반영. S1 5초 안에 답하는 순서(토큰을 먼저 지우고 폐기는 기다리지 않음, 웹은
+  시간 초과에도 로그아웃 화면), S2 `session.renew`와 `session.end`는 함께 알린다, S3 폐기가 앱 세션에 닿지 않는 까닭 문장,
+  S4 `session.end`의 빈 params 시험. main(T427)을 받고 인덱스를 번호순으로 풀었다. `bun test packages/shared` 129개 통과.
