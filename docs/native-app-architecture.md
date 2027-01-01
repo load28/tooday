@@ -114,6 +114,7 @@ native/
 - **출처(스킴, 호스트, 포트)가 웹과 똑같은 주소만 WebView에서 연다.** 글자 앞부분으로 견주지 않는다.
 - 표를 내는 숨은 WebView만 다르다. BFF의 `/auth/web-session` 하나만 열고, 브리지를 달지 않고, 이동은 모두 막는다.
 - 다른 출처의 `https` 주소는 시스템 브라우저로 연다. 그 밖의 스킴은 열지 않는다.
+- iOS는 리다이렉트를 막지 않으면 표 헤더가 `app.`까지 따라간다. 숨은 WebView의 `decidePolicyFor`에서 막으면 나가지 않는다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 - iOS는 `WKNavigationDelegate`의 `decidePolicyFor`, Android는 `shouldOverrideUrlLoading`에서 판단한다.
   Android의 이 함수는 [앱이 부른 `loadUrl`과 POST에는 불리지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient). 그래서 `loadUrl`에 넣기 전에 같은 검사를 한다. POST 이동은 웹의 CSP `form-action 'self'`가 막는다.
 - **웹에 XSS가 생기면 공격자도 브리지를 부를 수 있다.** 그래서 토큰과 임의 주소 열기는 메시지로 만들지 않는다. 앱이 가진 개인 정보를 웹에 돌려주는 메시지도 만들지 않는다. 웹이 앱에 주는 업무 제목은 알림에 쓰는 사본뿐이다([상세 설계](native-bridge-design.md#앱에-사본이-필요할-때)).
@@ -131,7 +132,8 @@ native/
 그러면 앱이 웹 세션을 다시 만들지만([상세 설계](native-bridge-design.md#흐름)), 켤 때마다 그만큼 느려진다.
 그래서 `cookies.changed`를 받을 때, 표로 쿠키를 받은 뒤, 그리고 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
 이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
-iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰다.
+iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 시뮬레이터에서는 받은 지 2초 뒤에 적혔다. 앱만 죽이면 바로 죽여도 새 쿠키가 남았고,
+WebKit의 네트워크 프로세스까지 2초 안에 함께 죽이면 옛 쿠키만 남았다([T415](tasks/T415-ios-stage-zero-measurements.md)). 그때는 앱이 웹 세션을 다시 만든다. 실기기에서는 재지 않았다.
 
 ### 뒤로 가기
 
@@ -144,7 +146,9 @@ iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰
 | 둘 다 아니다 | 끔 | 시스템이 앱을 내린다 |
 
 `canGoBack()`은 `doUpdateVisitedHistory`에서 다시 읽는다. 문서를 새로 읽으면 시트 상태는 닫힘으로 되돌린다.
-iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures)를 켠다.
+iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures)를 시트가 닫혀 있을 때만 켠다.
+켜 둔 채 시트를 열고 쓸면 시트가 닫히지 않고 앞 화면으로 간다. 그래서 `chrome.changed`의 시트 상태로 켜고 끈다. 떠 있는 WebView에서 바꿔도 바로 듣는다.
+시뮬레이터에서 이 동작과 `canGoBack`, `goBack()`은 TanStack Router의 이동을 따랐고, 사용자가 누르지 않은 `pushState`도 건너뛰지 않았다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 
 ### 그 밖의 사건
 
@@ -157,6 +161,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 1분에 두 번 죽으면 다시 열지 않고 네이티브 오류 화면과 "다시 시도"를 보인다. 연결이 없을 때도 같은 화면이다. 문서가 `no-store`라 오프라인으로는 열 수 없다.
 - 웹이 준 5xx 문서는 웹의 오류 화면을 그대로 보인다.
 - 백그라운드에서 SSE가 조용히 끊겼으면 웹이 최대 62.5초 뒤에 안다(`LONGEST_SILENCE_MS`). 재서 늦으면 웹이 `visibilitychange`에서 다시 붙게 한다.
+  iOS 시뮬레이터에서는 10분까지 나갔다 와도 0.1초 안에 변경이 보였다([T415](tasks/T415-ios-stage-zero-measurements.md)). 실제 망과 1시간은 재지 않았다.
 
 ### 안전 영역
 
@@ -165,6 +170,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 웹은 아래쪽만 처리한다(`tab-bar.tsx`의 `safe-area-inset-bottom`). 위쪽 상태 표시줄과 바텀시트 아래쪽은 처리하지 않는다.
 - Android는 API 35부터 [앱을 화면 끝까지 그린다](https://developer.android.com/develop/ui/views/layout/edge-to-edge). 비우지 않으면 상태 표시줄과 겹친다.
 - Android WebView는 [버전 144부터 전체 화면이 아니어도 안전 영역 값을 웹에 준다](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets). 그 전 버전에서는 웹이 믿을 값이 없다. 앱이 비운 만큼은 WebView에 넘기지 않아 두 번 비지 않게 한다.
+- iOS 시뮬레이터에서는 비우면 `env()`가 0이라 겹치지 않았고, SwiftUI가 키보드만큼 WebView를 줄여 입력 칸이 가려지지 않았다([T415](tasks/T415-ios-stage-zero-measurements.md)).
 - 대가: 시트의 어두운 배경이 상태 표시줄까지 덮이지 않는다.
 - 네이티브 탭바만 예외다. WebView의 아래쪽 위에 겹쳐 놓고, 비운 아래 영역까지 이어 그린다([결정 5](#결정-5--탭바는-그리는-쪽만-바꾼다)).
 
@@ -277,3 +283,5 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 기본 WebView 그대로인 API 26 에뮬레이터에서 `WEB_MESSAGE_LISTENER`가 없는 것으로 나오는가 | 판별식보다 시험 환경을 의심한다. 다른 방법으로 옛 WebView를 만들어 막는 화면을 시험한다 |
 | 2단계: 붙인 UA가 첫 문서, 다시 읽기, 링크 이동, 프로세스 종료 뒤 다시 연 문서의 요청 헤더와 `navigator.userAgent` 모두에 실리는가(두 플랫폼) | 빠지는 길에서는 웹 탭바가 보인다. 표시를 붙이는 자리를 다시 고른다 |
 | 2단계: 세로와 가로에서 `tabBarHeight`(iOS `UITabBar`, Android `BottomNavigationView`)가 얼마인가 | 서버가 그릴 빈칸의 기본 높이를 정하는 데 쓴다. 재기 전에는 `_tabs`를 서버에서 그리지 않는 지금 배치를 유지한다 |
+
+iOS의 답은 시뮬레이터에서 잰 [T415](tasks/T415-ios-stage-zero-measurements.md)에 있다. 실기기에서 다시 잴 것도 거기에 적었다.
