@@ -83,9 +83,9 @@ native/
 | 웹 → 앱 | `initialize` | 웹이 떴다. 앱은 할 수 있는 일과 탭바의 높이로 답한다 |
 | 웹 → 앱 | `session.renew` | 웹 세션이 끝났다. 앱이 다시 만들거나 로그인 화면을 보인다 |
 | 웹 → 앱 | `cookies.changed` | 갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
-| 웹 → 앱 | `chrome.changed` | 지금의 탭(없으면 `null`)과 바텀시트가 열렸는지. 앱은 처음 받으면 시작 화면을 걷는다 |
+| 웹 → 앱 | `chrome.changed` | 지금의 탭(없으면 `null`), 바텀시트가 열렸는지, 웹에 돌아갈 화면이 있는지(`canGoBack`). 앱은 처음 받으면 시작 화면을 걷는다 |
 | 앱 → 웹 | `tab.selected` | 네이티브 탭이 눌렸다 |
-| 앱 → 웹 | `back.pressed` | 열린 시트를 닫는다 |
+| 앱 → 웹 | `back.pressed` | 열린 시트를 닫는다. 없으면 앞 화면으로 간다 |
 | 앱 → 웹 | `path.opened` | 딥링크로 받은 경로를 연다 |
 | 앱 → 웹 | `layout.changed` | 탭바의 높이가 바뀌었다 |
 
@@ -113,6 +113,7 @@ native/
 
 - **출처(스킴, 호스트, 포트)가 웹과 똑같은 주소만 WebView에서 연다.** 글자 앞부분으로 견주지 않는다.
 - 표를 내는 숨은 WebView만 다르다. BFF의 `/auth/web-session` 하나만 열고, 브리지를 달지 않고, 이동은 모두 막는다.
+  Android에서 리다이렉트를 막지 않으면 표 헤더가 같은 사이트의 다른 출처(`app.`)까지 따라간다. `shouldOverrideUrlLoading`에서 막으면 나가지 않는다([T420](tasks/T420-android-stage-zero-measurements.md)).
 - 다른 출처의 `https` 주소는 시스템 브라우저로 연다. 그 밖의 스킴은 열지 않는다.
 - iOS는 `WKNavigationDelegate`의 `decidePolicyFor`, Android는 `shouldOverrideUrlLoading`에서 판단한다.
   Android의 이 함수는 [앱이 부른 `loadUrl`과 POST에는 불리지 않는다](https://developer.android.com/reference/android/webkit/WebViewClient). 그래서 `loadUrl`에 넣기 전에 같은 검사를 한다. POST 이동은 웹의 CSP `form-action 'self'`가 막는다.
@@ -131,6 +132,7 @@ native/
 그러면 앱이 웹 세션을 다시 만들지만([상세 설계](native-bridge-design.md#흐름)), 켤 때마다 그만큼 느려진다.
 그래서 `cookies.changed`를 받을 때, 표로 쿠키를 받은 뒤, 그리고 `onStop`에서 [`CookieManager.flush()`](https://developer.android.com/reference/android/webkit/CookieManager#flush())를 부른다.
 이 함수는 끝날 때까지 부른 스레드를 막으므로 메인 스레드에서 부르지 않는다.
+에뮬레이터에서 재니 부르지 않은 쿠키는 30초 뒤에야 디스크에 적혔고, 홈으로 나가도 적히지 않았다. 부르면 4~48ms 만에 적혀 바로 죽여도 남았다([T420](tasks/T420-android-stage-zero-measurements.md)).
 iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰다.
 
 ### 뒤로 가기
@@ -140,10 +142,12 @@ iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰
 | 상태 | 콜백 | 누르면 |
 | --- | --- | --- |
 | 시트가 열려 있다(`chrome.changed`) | 켬 | `back.pressed`를 보내 웹이 닫는다 |
-| 시트는 없고 `canGoBack()`이 참이다 | 켬 | `goBack()` |
+| 시트는 없고 웹에 돌아갈 화면이 있다(`chrome.changed`) | 켬 | `back.pressed`를 보내 웹이 `router.history.back()`을 부른다 |
 | 둘 다 아니다 | 끔 | 시스템이 앱을 내린다 |
 
-`canGoBack()`은 `doUpdateVisitedHistory`에서 다시 읽는다. 문서를 새로 읽으면 시트 상태는 닫힘으로 되돌린다.
+**WebView의 `canGoBack()`은 쓰지 않는다.** 사용자가 WebView를 누르지 않고 생긴 이동 뒤에는 `false`이고 `goBack()`도 움직이지 않는다.
+네이티브 탭(`tab.selected`)과 딥링크(`path.opened`)로 옮긴 것이 여기에 든다. 그 뒤 화면을 누르면 `true`가 되지만 `doUpdateVisitedHistory`는 불리지 않는다([T420](tasks/T420-android-stage-zero-measurements.md)).
+웹은 TanStack Router의 `router.history.canGoBack()`을 `chrome.changed`에 싣는다. 문서를 새로 읽으면 앱은 시트와 `canGoBack`을 모두 거짓으로 되돌린다.
 iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/documentation/webkit/wkwebview/allowsbackforwardnavigationgestures)를 켠다.
 
 ### 그 밖의 사건
@@ -157,6 +161,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 1분에 두 번 죽으면 다시 열지 않고 네이티브 오류 화면과 "다시 시도"를 보인다. 연결이 없을 때도 같은 화면이다. 문서가 `no-store`라 오프라인으로는 열 수 없다.
 - 웹이 준 5xx 문서는 웹의 오류 화면을 그대로 보인다.
 - 백그라운드에서 SSE가 조용히 끊겼으면 웹이 최대 62.5초 뒤에 안다(`LONGEST_SILENCE_MS`). 재서 늦으면 웹이 `visibilitychange`에서 다시 붙게 한다.
+  Android는 에뮬레이터에서 앱이 20초 얼었다 깨어나도 SSE가 끊기지 않고 밀린 것을 바로 받았다. 더 긴 시간과 실제 망은 재지 않았다([T420](tasks/T420-android-stage-zero-measurements.md)).
 
 ### 안전 영역
 
@@ -165,6 +170,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 웹은 아래쪽만 처리한다(`tab-bar.tsx`의 `safe-area-inset-bottom`). 위쪽 상태 표시줄과 바텀시트 아래쪽은 처리하지 않는다.
 - Android는 API 35부터 [앱을 화면 끝까지 그린다](https://developer.android.com/develop/ui/views/layout/edge-to-edge). 비우지 않으면 상태 표시줄과 겹친다.
 - Android WebView는 [버전 144부터 전체 화면이 아니어도 안전 영역 값을 웹에 준다](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets). 그 전 버전에서는 웹이 믿을 값이 없다. 앱이 비운 만큼은 WebView에 넘기지 않아 두 번 비지 않게 한다.
+  버전 133에서는 비우면 `env()`가 0이라 겹치지 않았고, 키보드 자리까지 비우면 맨 아래 입력 칸이 가려지지 않았다([T420](tasks/T420-android-stage-zero-measurements.md)).
 - 대가: 시트의 어두운 배경이 상태 표시줄까지 덮이지 않는다.
 - 네이티브 탭바만 예외다. WebView의 아래쪽 위에 겹쳐 놓고, 비운 아래 영역까지 이어 그린다([결정 5](#결정-5--탭바는-그리는-쪽만-바꾼다)).
 
@@ -270,3 +276,5 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 탭을 눌러 화면이 바뀌기까지와, 시트와 탭바의 움직임이 어긋나 보이지 않는가 | 누른 탭을 먼저 켜고 웹의 답으로 고친다. 시트와 탭바의 시간을 맞춘다 |
 | 백그라운드 1분·10분·1시간 뒤 돌아와 변경이 보이기까지 얼마인가 | 웹이 `visibilitychange`에서 다시 붙는다 |
 | 앱이 비운 안전 영역에 웹의 `env()` 여백이 겹치지 않는가. 키보드가 입력 칸을 가리지 않는가 | 한쪽만 비우게 나눈다 |
+
+Android의 답은 에뮬레이터에서 잰 [T420](tasks/T420-android-stage-zero-measurements.md)에 있다.
