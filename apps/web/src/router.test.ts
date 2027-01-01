@@ -2,6 +2,7 @@ import { inspect } from 'node:util';
 import { ACCOUNT_PARAM } from '@tooday/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { importOrReload } from '@/app/import-or-reload';
+import { IOS_NATIVE_EVENT } from '@/app/native-bridge/transport';
 import { getRouter } from '@/router';
 
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined }));
@@ -11,6 +12,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const frame: { window?: unknown; postMessage: () => void; addEventListener: () => void; removeEventListener: () => void } = {
+  postMessage: vi.fn(),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+};
+frame.window = frame;
+
 it('서버가 넘긴 상태가 스키마에 맞지 않으면 값 없이 칸과 규칙만 알린다 (T240)', async () => {
   const { hydrate } = getRouter().options;
   const hydrating = Promise.resolve().then(() => hydrate?.({ taskData: null, auth: 'mark-auth' } as never));
@@ -18,6 +26,53 @@ it('서버가 넘긴 상태가 스키마에 맞지 않으면 값 없이 칸과 �
 
   expect(error).toHaveProperty('message', expect.stringMatching(/^hydration 스키마에 맞지 않습니다: auth: /));
   expect(inspect(error, { depth: null, showHidden: true })).not.toContain('mark-');
+});
+
+it('서버에서는 window를 건드리지 않고 연결을 browser로 둔다 (T423)', async () => {
+  expect(typeof window).toBe('undefined');
+
+  await expect(getRouter().options.context.nativeConnection).resolves.toEqual({ kind: 'browser' });
+});
+
+it.each([
+  {
+    when: 'window.tooday를 읽으면 던진다',
+    define: {
+      get: () => {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    },
+  },
+  { when: 'window.tooday가 이름으로 잡힌 프레임이다', define: { get: () => frame } },
+])('브라우저에서 판별이 막혀도 라우터를 만들고 연결은 browser다: $when (T423)', async ({ define }) => {
+  const host = Object.defineProperty(
+    Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } }),
+    'tooday',
+    define,
+  );
+  vi.stubGlobal('window', host);
+
+  const router = getRouter();
+
+  await expect(router.options.context.nativeConnection).resolves.toEqual({ kind: 'browser' });
+  expect(frame.postMessage).not.toHaveBeenCalled();
+});
+
+it('브라우저에서는 라우터를 만들 때 바로 initialize를 보내고, 답을 연결로 넘긴다 (T423)', async () => {
+  const postMessage = vi.fn<(text: string) => void>();
+  const host = Object.assign(new EventTarget(), {
+    webkit: { messageHandlers: { tooday: { postMessage } } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  vi.stubGlobal('window', host);
+
+  const { nativeConnection } = getRouter().options.context;
+
+  expect(postMessage).toHaveBeenCalledOnce();
+  const { id } = JSON.parse(postMessage.mock.calls[0]?.[0] ?? '');
+  const result = { protocol: 1, capabilities: ['session.renew'] };
+  host.dispatchEvent(new CustomEvent(IOS_NATIVE_EVENT, { detail: JSON.stringify({ jsonrpc: '2.0', id, result }) }));
+  await expect(nativeConnection).resolves.toMatchObject({ kind: 'app', capabilities: new Set(['session.renew']) });
 });
 
 it('화면이 준 가입 키를 바꾸지 않고 BFF에 보낸다 (T280)', async () => {
