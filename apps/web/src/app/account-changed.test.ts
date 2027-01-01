@@ -4,6 +4,7 @@ import {
   ACCOUNT_PARAM,
   accountTag,
   SYNC_ACCOUNT_CHANGED_EVENT,
+  SYNC_CHANGE_EVENT,
   SYNC_EVENTS_PATH,
   TRPC_ENDPOINT,
   type User,
@@ -91,6 +92,7 @@ async function openTab(path: string, signedInAs: User | null = USER) {
         super();
         note(url);
         sources.push(this);
+        queueMicrotask(() => this.dispatchEvent(new Event(SYNC_CHANGE_EVENT)));
       }
       close() {}
     },

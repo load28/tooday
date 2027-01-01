@@ -71,7 +71,16 @@ export function server(initialCursor = 1) {
       if (row) rows.set(id, { ...row, deleted: true, version: row.version + 1, syncSeq: ++cursor });
       return { id };
     }),
-    subscribe: vi.fn(() => close),
+    subscribe: vi.fn((onSignal: () => void) => {
+      let open = true;
+      queueMicrotask(() => {
+        if (open) onSignal();
+      });
+      return () => {
+        open = false;
+        close();
+      };
+    }),
     summaries: vi.fn(async () => ({ projects: [] })),
     insights: vi.fn(async () => EMPTY_INSIGHTS),
   };

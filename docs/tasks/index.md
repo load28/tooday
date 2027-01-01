@@ -428,3 +428,4 @@
 | T405 | [사용자 상한에 걸린 SSE도 변경 신호 한 번을 받고 30~55초 뒤 다시 붙는다](T405-signal-sse-over-user-limit.md) | 높음 | ✅ 완료 |
 | T406 | [스냅샷 응답의 이름을 뜻에 맞춘다](T406-task-snapshot-response-name.md) | 낮음 | ✅ 완료 |
 | T408 | [겹쳐 온 준비 점검은 도는 점검 하나의 결과를 함께 받는다](T408-share-overlapping-readiness-check.md) | 높음 | ✅ 완료 |
+| T409 | [앱을 열 때 변경을 연결의 첫 신호로 한 번만 당긴다](T409-pull-changes-once-on-open.md) | 중간 | ✅ 완료 |
