@@ -1,4 +1,4 @@
-import type { Project, Task, TaskChange, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type { Project, Task, TaskChange, TaskScope, TaskSnapshotResponse } from '@tooday/shared';
 import { describe, expect, it } from 'vitest';
 import { matchesScope } from '@/entities/task/scope';
 import { byVersion, createSourceRows } from '@/entities/task/source-rows';
@@ -18,7 +18,7 @@ const moved: Task = { ...first, date: '2026-09-23', version: 2 };
 const project: Project = { id: 'p1', name: '집', color: 'blue' };
 
 const toChange = (task: Task): TaskChange => ({ ...task, syncSeq: task.version, deleted: false });
-const snapshot = (cursor: number, held: { tasks?: Task[]; projects?: Project[] } = {}): TaskRangeResponse => ({
+const snapshot = (cursor: number, held: { tasks?: Task[]; projects?: Project[] } = {}): TaskSnapshotResponse => ({
   tasks: [],
   projects: [],
   cursor,
@@ -34,7 +34,7 @@ function holdingWeek(seed: Task[] = []) {
     rows,
     pull: (...tasks: Task[]) => rows.applyDelta({ tasks: tasks.map(toChange), projects: [] }),
     answer: (...tasks: Task[]) => rows.applySnapshots([snapshot(1, { tasks })], { tasks: [], projects: [] }),
-    resync: (...snapshots: TaskRangeResponse[]) => rows.applySnapshots(snapshots, rows.heldIn([week])),
+    resync: (...snapshots: TaskSnapshotResponse[]) => rows.applySnapshots(snapshots, rows.heldIn([week])),
   };
 }
 

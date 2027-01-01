@@ -1,4 +1,4 @@
-import type { Task, TaskRangeResponse, TaskScope } from '@tooday/shared';
+import type { Task, TaskScope, TaskSnapshotResponse } from '@tooday/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHeldScopes } from '@/entities/task/held-scopes';
 
@@ -16,18 +16,18 @@ const inWeek: Task = {
   status: 'todo',
   version: 1,
 };
-const snapshot: TaskRangeResponse = { tasks: [], projects: [], cursor: 1 };
-type Answer = ReturnType<typeof Promise.withResolvers<TaskRangeResponse>>;
+const snapshot: TaskSnapshotResponse = { tasks: [], projects: [], cursor: 1 };
+type Answer = ReturnType<typeof Promise.withResolvers<TaskSnapshotResponse>>;
 
 function setup(initial?: TaskScope[], isAnswered: (scope: TaskScope) => boolean = () => false) {
   const session = new AbortController();
   const answers: Answer[] = [];
   const fetch = vi.fn((_scope: TaskScope) => {
-    const answer = Promise.withResolvers<TaskRangeResponse>();
+    const answer = Promise.withResolvers<TaskSnapshotResponse>();
     answers.push(answer);
     return answer.promise;
   });
-  const install = vi.fn(async (_snapshot: TaskRangeResponse) => {});
+  const install = vi.fn(async (_snapshot: TaskSnapshotResponse) => {});
   const onExpire = vi.fn();
   const onAnswered = vi.fn();
   const created = createHeldScopes(

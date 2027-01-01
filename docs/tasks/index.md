@@ -425,3 +425,4 @@
 | T402 | [웹 테스트의 첫 날짜 형식을 테스트 앞에서 만든다](T402-warm-date-format-before-tests.md) | 높음 | ✅ 완료 |
 | T403 | [상세 화면의 제목 칸도 계약의 글자 수 상한을 따른다](T403-cap-detail-title-length.md) | 높음 | ✅ 완료 |
 | T405 | [사용자 상한에 걸린 SSE도 변경 신호 한 번을 받고 30~55초 뒤 다시 붙는다](T405-signal-sse-over-user-limit.md) | 높음 | ✅ 완료 |
+| T406 | [스냅샷 응답의 이름을 뜻에 맞춘다](T406-task-snapshot-response-name.md) | 낮음 | ✅ 완료 |

@@ -16,10 +16,10 @@ export const taskScopeSchema = v.variant('kind', [
 export type TaskScope = v.InferOutput<typeof taskScopeSchema>;
 
 /**
- * 메인(오늘) 화면 한 번의 조회로 주간 창의 태스크·프로젝트 라벨과
- * 동기화 커서(이 유저의 현재 sync seq)를 함께 내려준다.
+ * 한 범위(scope)의 스냅샷 — 그 범위의 태스크, 이 유저의 프로젝트 전체, 같은 순간의 동기화 커서(이 유저의 현재 sync seq).
+ * `task.snapshot`의 답이고 `task.range`도 같은 꼴을 돌려준다. 커서는 델타(`task.changes`)를 당기는 시작점이다.
  */
-export const taskRangeResponseSchema = v.object({
+export const taskSnapshotResponseSchema = v.object({
   tasks: v.array(taskSchema),
   projects: v.array(projectSchema),
   cursor: v.pipe(v.number(), v.integer(), v.minValue(0)),
@@ -60,7 +60,7 @@ export const SYNC_ACCOUNT_CHANGED_EVENT = 'account-changed';
 export const SYNC_PING_EVENT = 'ping';
 export const SYNC_PING_INTERVAL_MS = 25_000;
 
-export type TaskRangeResponse = v.InferOutput<typeof taskRangeResponseSchema>;
+export type TaskSnapshotResponse = v.InferOutput<typeof taskSnapshotResponseSchema>;
 export type SyncChangesRequest = v.InferOutput<typeof syncChangesRequestSchema>;
 export type TaskChange = v.InferOutput<typeof taskChangeSchema>;
 export type ProjectChange = v.InferOutput<typeof projectChangeSchema>;

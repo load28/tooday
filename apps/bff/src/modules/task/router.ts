@@ -5,7 +5,7 @@ import type {
   SyncChangesResponse,
   Task,
   TaskInsightsResponse,
-  TaskRangeResponse,
+  TaskSnapshotResponse,
 } from '@tooday/shared';
 import {
   createProjectRequestSchema,
@@ -45,7 +45,7 @@ export function createTaskRouter({ tasks, projects, sync, taskSync }: TaskRouter
       .input(taskScopeSchema)
       .query(({ ctx, input }) => taskSync.snapshot({ userId: ctx.userId, scope: input })),
     /** 메인(오늘) 화면 주간 창 데이터 + 동기화 커서 */
-    range: protectedProcedure.input(taskRangeRequestSchema).query(async ({ ctx, input }): Promise<TaskRangeResponse> => {
+    range: protectedProcedure.input(taskRangeRequestSchema).query(async ({ ctx, input }): Promise<TaskSnapshotResponse> => {
       return taskSync.snapshot({ userId: ctx.userId, scope: { kind: 'range', ...input } });
     }),
 
