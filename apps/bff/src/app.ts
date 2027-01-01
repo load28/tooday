@@ -7,6 +7,7 @@ import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { requireAuth } from '#bff/modules/auth/middleware';
 import type { RefreshTokenStore, UserStore, WebTicketStore } from '#bff/modules/auth/ports';
 import type { SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
+import { createWebSessionHandler, WEB_SESSION_PATH } from '#bff/modules/auth/web-session';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
 import type { UserReader } from '#bff/modules/user/ports';
 import type { BffConfig } from '#bff/platform/config';
@@ -144,6 +145,21 @@ export function createApp(deps: AppDeps) {
       },
     }),
   );
+
+  if (deps.config.webTicketsEnabled) {
+    app.get(
+      WEB_SESSION_PATH,
+      createWebSessionHandler({
+        config: deps.config,
+        webTickets: deps.webTickets,
+        refreshTokens: deps.refreshTokens,
+        users: deps.users,
+        accessTokens: deps.accessTokens,
+        rateLimiters: deps.rateLimiters,
+        logger: log,
+      }),
+    );
+  }
 
   app.get(
     SYNC_EVENTS_PATH,
