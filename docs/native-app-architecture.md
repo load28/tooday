@@ -15,10 +15,11 @@ native/android  Kotlin · WebView   ─┘     세션 쿠키는 WebView의 쿠�
 
 | 결정 | 내용 |
 | --- | --- |
-| 1. 역할 | 화면과 업무는 모두 웹이 그린다. 앱은 웹이 못 하는 것만 한다 |
+| 1. 역할 | 화면과 업무는 웹이 그린다. 앱은 탭바와 웹이 못 하는 것만 한다 |
 | 2. 세션 | 앱은 토큰을 갖지 않는다. 웹의 httpOnly 쿠키를 그대로 쓴다 |
 | 3. 브리지 | 플랫폼의 공식 메시지 API만 쓰고, 비밀과 인증은 싣지 않는다 |
 | 4. 수명 | 쿠키 기록, 프로세스 종료, 뒤로 가기, 딥링크를 앱이 챙긴다 |
+| 5. 탭바 | 브라우저에서는 웹이, 앱에서는 네이티브가 그린다. 웹의 주소와 배포는 하나다 |
 
 BFF의 코드는 바꾸지 않는다.
 
@@ -29,7 +30,7 @@ BFF의 코드는 바꾸지 않는다.
 | 언어와 화면 | Swift, SwiftUI가 `WKWebView`를 감싼다(`UIViewRepresentable`) | Kotlin, Activity 하나와 `WebView` 하나 |
 | 최소 버전 | iOS 16.4. 이때부터 [Safari로 WebView를 들여다볼 수 있다](https://developer.apple.com/documentation/webkit/wkwebview/isinspectable) | Android 8.0(API 26). 이때부터 [렌더러가 죽은 것을 알 수 있다](https://developer.android.com/reference/android/webkit/WebViewClient) |
 | 대상 버전 | 제출할 때의 Xcode 기본값 | API 36. [Google Play가 요구한다](https://developer.android.com/google/play/requirements/target-sdk) |
-| 더하는 라이브러리 | 없음 | `androidx.webkit`, `androidx.activity` |
+| 더하는 라이브러리 | 없음 | `androidx.webkit`, `androidx.activity`, Material Components(탭바) |
 
 ```
 native/
@@ -38,13 +39,13 @@ native/
 ```
 
 - **`apps/` 밖에 둔다.** `apps/*`는 Bun 워크스페이스이고, `scripts/lint-deps.mjs`는 그 아래 모든 폴더에 `tsconfig.json`이 있다고 본다.
-- **화면 이동은 TanStack Router가 계속 맡는다.** 앱에는 WebView 화면과 오류 화면만 있다.
+- **화면 이동은 TanStack Router가 계속 맡는다.** 앱에는 탭바, WebView 하나, 오류 화면만 있다.
 - **Android는 화면 회전 등으로 Activity를 다시 만들지 않게 한다**(`android:configChanges`). 다시 만들면 [WebView도 없어진다](https://developer.android.com/develop/ui/views/layout/webapps/webview). `saveState`가 쓰던 글까지 되살린다는 근거는 찾지 못했다.
 
 | 기각한 대안 | 까닭 |
 | --- | --- |
 | SwiftUI의 `WebPage` | [iOS 26부터](https://developer.apple.com/documentation/webkit/webpage)만 쓸 수 있다 |
-| 탭바와 화면 일부를 네이티브로 | 같은 화면을 세 번 만들고, 이미 있는 웹 탭바(T030)와 상태를 맞춰야 한다 |
+| 화면 일부를 네이티브로 | 같은 화면을 세 번 만든다 |
 | 탭마다 WebView 하나 | 문서가 셋이면 업무 캐시와 SSE 연결도 셋이다 |
 | 웹 빌드를 앱에 넣기 | 웹은 SSR과 요청별 CSP nonce를 쓴다(`apps/web/src/start.ts`). 출처가 바뀌어 쿠키와 `Origin` 검사도 깨진다 |
 
@@ -76,10 +77,11 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 
 | 방향 | 메시지 | 하는 일 |
 | --- | --- | --- |
-| 웹 → 앱 | `hello` | 웹이 떴다. 앱은 시작 화면을 걷는다 |
+| 웹 → 앱 | `hello` | 웹이 떴다. 앱은 `welcome`으로 답한다 |
 | 웹 → 앱 | `cookies-changed` | 로그인·갱신·로그아웃이 끝났다. Android는 쿠키를 디스크에 적는다 |
-| 웹 → 앱 | `sheet-state { open }` | 바텀시트가 열렸거나 닫혔다 |
-| 앱 → 웹 | `welcome { capabilities }` | 이 앱이 할 수 있는 일 |
+| 웹 → 앱 | `chrome-state { tab, sheetOpen }` | 지금의 탭(없으면 `null`)과 바텀시트가 열렸는지. 앱은 처음 받으면 시작 화면을 걷는다 |
+| 앱 → 웹 | `welcome { capabilities, tabBarHeight }` | 이 앱이 할 수 있는 일과 탭바의 높이(CSS px) |
+| 앱 → 웹 | `select-tab { tab }` | 네이티브 탭이 눌렸다 |
 | 앱 → 웹 | `back-pressed` | 열린 시트를 닫는다 |
 | 앱 → 웹 | `open-path { path }` | 딥링크로 받은 경로를 연다 |
 
@@ -101,7 +103,7 @@ WebView가 여는 것은 웹의 실제 출처다. 그래서 로그인, 갱신, �
 - 그 옆에 메시지마다 예시를 담은 `native-bridge.examples.json`을 둔다. 웹, Swift, Kotlin의 테스트가 모두 이 파일을 읽어 자기 타입으로 풀어 본다. 하나라도 어긋나면 CI가 실패한다.
 - 웹은 배포 즉시 바뀌지만 앱은 옛 버전이 오래 남는다. 그래서 메시지는 더하기만 하고, 웹은 `capabilities`에 있는 것만 쓰고, 모르는 메시지는 양쪽 모두 버린다.
 
-메시지가 여섯이라 Swift와 Kotlin 타입은 손으로 쓴다. 코드 생성은 도구를 하나 더 들이는 만큼의 이득이 없다.
+메시지가 일곱이라 Swift와 Kotlin 타입은 손으로 쓴다. 코드 생성은 도구를 하나 더 들이는 만큼의 이득이 없다.
 
 ### 여는 주소
 
@@ -131,7 +133,7 @@ iOS에는 같은 일을 하는 공개 API를 찾지 못했다. 0단계에서 잰
 
 | 상태 | 콜백 | 누르면 |
 | --- | --- | --- |
-| 시트가 열려 있다(`sheet-state`) | 켬 | `back-pressed`를 보내 웹이 닫는다 |
+| 시트가 열려 있다(`chrome-state`) | 켬 | `back-pressed`를 보내 웹이 닫는다 |
 | 시트는 없고 `canGoBack()`이 참이다 | 켬 | `goBack()` |
 | 둘 다 아니다 | 끔 | 시스템이 앱을 내린다 |
 
@@ -158,6 +160,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - Android는 API 35부터 [앱을 화면 끝까지 그린다](https://developer.android.com/develop/ui/views/layout/edge-to-edge). 비우지 않으면 상태 표시줄과 겹친다.
 - Android WebView는 [버전 144부터 전체 화면이 아니어도 안전 영역 값을 웹에 준다](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets). 그 전 버전에서는 웹이 믿을 값이 없다. 앱이 비운 만큼은 WebView에 넘기지 않아 두 번 비지 않게 한다.
 - 대가: 시트의 어두운 배경이 상태 표시줄까지 덮이지 않는다.
+- 네이티브 탭바만 예외다. WebView의 아래쪽 위에 겹쳐 놓고, 비운 아래 영역까지 이어 그린다([결정 5](#결정-5--탭바는-그리는-쪽만-바꾼다)).
 
 ### 딥링크
 
@@ -166,6 +169,59 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 - 웹이 `/.well-known/apple-app-site-association`([Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains))과
   `/.well-known/assetlinks.json`([App Links](https://developer.android.com/training/app-links/verify-applinks))을 내보낸다.
 - 아직 `hello`를 받지 않았으면 그 주소로 WebView를 연다. 받았으면 `open-path`로 보내 문서를 다시 읽지 않는다. 로그인 여부는 지금처럼 웹의 `beforeLoad`가 정한다.
+
+## 결정 5 — 탭바는 그리는 쪽만 바꾼다
+
+```
+브라우저                         앱
+┌──────────────┐                ┌──────────────┐
+│ 화면 (웹)     │                │ 화면 (웹)     │  ← 같은 WebView 하나
+├──────────────┤                ├──────────────┤
+│ 탭바 (웹)     │                │ 탭바 (네이티브) │  ← WebView 위에 겹친다
+└──────────────┘                └──────────────┘
+```
+
+**지금 탭의 진실은 언제나 웹의 주소다.** 네이티브 탭바는 누른 것을 알리고, 웹이 알려 준 것을 보인다.
+
+1. 탭을 누르면 앱이 `select-tab`을 보낸다.
+2. 웹은 웹 탭바를 눌렀을 때와 같은 함수로 이동한다. 프로젝트 상세에서 프로젝트 탭을 누르면 목록으로 가는 규칙도 그대로다.
+3. 주소가 바뀌면 웹이 `chrome-state`를 보내고, 앱은 그 탭을 켠다. 뒤로 가기, 딥링크, 로그아웃으로 바뀐 것도 같은 길로 온다.
+
+### 누가 그릴지 정하기
+
+- 앱은 User-Agent 끝에 `TooDayTabs/1`을 붙인다(iOS [`applicationNameForUserAgent`](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/applicationnameforuseragent),
+  Android [`setUserAgentString`](https://developer.android.com/reference/android/webkit/WebSettings#setUserAgentString(java.lang.String))). 첫 문서를 부르기 전에 정한다.
+- 웹은 서버와 브라우저에서 같은 값을 읽는다. `__root.tsx`의 `resolveRequestLocale`과 같은 방식이다. 그래서 웹 탭바가 잠깐 보였다 사라지지 않고, 하이드레이션도 어긋나지 않는다. 문서가 `no-store`라 둘이 섞여 캐시되지 않는다.
+- 숫자는 탭 구성의 버전이고 `packages/shared`에 둔다. 탭을 더하거나 빼면 올린다. **버전이 웹과 다르면 웹이 탭바를 그리고 `tab: null`을 보낸다.** 그래서 업데이트하지 않은 앱에서도 새 탭을 쓸 수 있다.
+- 브리지를 쓸 수 없는 옛 WebView에서는 앱이 이 표시를 붙이지 않는다. 웹 탭바가 그대로 보인다.
+- 이 표시는 누구나 꾸밀 수 있으므로 화면에만 쓴다. 인증이나 권한에는 쓰지 않는다.
+
+### 보이고 숨기기
+
+- **탭바는 `tab`이 있고 시트가 닫혔을 때만 보인다.** `tab`은 `_tabs` 아래의 화면에서만 있고 업무 상세, 설정, 로그인에서는 `null`이다.
+- **숨겨도 WebView의 크기는 바꾸지 않는다.** 웹은 `_tabs`의 푸터 자리에 탭바 대신 `tabBarHeight`만큼의 빈칸을 둔다. 시트가 열리면 탭바만 아래로 내려가고 웹의 배치는 움직이지 않는다.
+  `tabBarHeight`는 WebView와 겹치는 높이다. 바뀌면(화면 회전 등) `welcome`을 다시 보낸다.
+- **웹을 다시 읽거나 웹이 죽으면** 앱은 탭바를 숨기고 다음 `chrome-state`를 기다린다.
+
+### 바꿀 코드
+
+| 곳 | 내용 |
+| --- | --- |
+| `packages/shared/src/native-bridge.ts` | 탭 이름(`today`, `projects`, `insights`), 탭 구성 버전, 위 메시지 |
+| `routes/_app/_tabs/-app-tab-bar.tsx` | 탭을 고르는 함수를 떼어 웹 탭바와 `select-tab`이 함께 쓴다. `TAB_PATH`는 shared의 탭 이름을 모두 갖도록 `satisfies`로 묶는다 |
+| `routes/_app/_tabs/route.tsx` | 웹 탭바와 빈칸 가운데 하나를 그린다 |
+| `__root.tsx` | 누가 탭바를 그리는지 정한다 |
+| iOS | 혼자 쓰는 [`UITabBar`](https://developer.apple.com/documentation/uikit/uitabbar). `UITabBarController`와 SwiftUI `TabView`는 탭마다 화면을 따로 두므로 쓰지 않는다 |
+| Android | [`BottomNavigationView`](https://developer.android.com/reference/com/google/android/material/bottomnavigation/BottomNavigationView) |
+
+탭의 글자와 아이콘은 앱에도 둔다. 이것이 두 벌이 되는 유일한 것이다.
+
+| 기각한 대안 | 까닭 |
+| --- | --- |
+| 탭마다 WebView와 이동 기록([Hotwire Native](https://native.hotwired.dev/ios/tabs)의 방식) | 업무 캐시와 SSE 연결이 탭 수만큼 는다. 탭마다 스크롤과 이동 기록이 남는 장점은 포기한다 |
+| 앱 전용 웹 주소나 빌드 | 같은 웹을 제공한다는 목적과 어긋나고 배포가 둘이 된다 |
+| 네이티브가 지금 탭을 기억하기 | 뒤로 가기나 딥링크 뒤에 웹과 어긋난다 |
+| 주입한 CSS로 웹 탭바를 숨기기 | 웹의 구조가 바뀌면 조용히 깨진다 |
 
 ## 저장소에서 함께 바꿀 곳
 
@@ -191,7 +247,7 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | --- | --- | --- |
 | 0 | 버릴 시제품으로 아래를 잰다 | 표의 답이 모두 있다 |
 | 1 | 두 앱의 껍데기: WebView, 여는 주소, 안전 영역, 오류·종료 복구, `hello`·`cookies-changed` | 로그인한 채 앱을 죽였다 켜도 로그인이 남는다 |
-| 2 | 뒤로 가기와 나머지 브리지 | 시트, 상세, 탭에서 뒤로 가기가 차례로 된다 |
+| 2 | 네이티브 탭바와 뒤로 가기 | 탭, 상세, 시트를 오가고 뒤로 가도 켜진 탭이 화면과 같다. 브라우저에서는 웹 탭바가 그대로다 |
 | 3 | 딥링크 | 앱이 꺼진 때와 떠 있는 때 모두 그 화면이 열린다 |
 | 4 | 푸시 알림(따로 설계)과 스토어 제출 | 심사 통과 |
 
@@ -205,5 +261,6 @@ iOS는 [`allowsBackForwardNavigationGestures`](https://developer.apple.com/docum
 | 로그인·갱신 직후 앱을 강제로 죽여도 새 쿠키가 남는가. iOS는 얼마나 걸리는가 | iOS도 남지 않으면 갱신 키를 버리는 때를 다시 설계한다 |
 | `callAsyncJavaScript`가 웹의 CSP 아래에서 도는가 | `evaluateJavaScript`도 재고 길을 다시 고른다 |
 | `canGoBack()`, `doUpdateVisitedHistory`, iOS의 쓸어서 뒤로가 TanStack Router의 이동을 따르는가 | 웹이 `router.history`로 처리하고 상태를 앱에 알린다 |
+| 탭을 눌러 화면이 바뀌기까지와, 시트와 탭바의 움직임이 어긋나 보이지 않는가 | 누른 탭을 먼저 켜고 웹의 답으로 고친다. 시트와 탭바의 시간을 맞춘다 |
 | 백그라운드 1분·10분·1시간 뒤 돌아와 변경이 보이기까지 얼마인가 | 웹이 `visibilitychange`에서 다시 붙는다 |
 | 앱이 비운 안전 영역에 웹의 `env()` 여백이 겹치지 않는가. 키보드가 입력 칸을 가리지 않는가 | 한쪽만 비우게 나눈다 |
