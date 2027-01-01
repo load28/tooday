@@ -15,6 +15,7 @@ export const RATE_LIMIT_RULE_NAMES = [
   'signupIp',
   'refreshIp',
   'reauthUser',
+  'webTicketUser',
   'trpcUser',
   'trpcAnon',
 ] as const;
@@ -59,6 +60,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitsConfig = {
   refreshIp: { limit: 60, windowMs: 60 * 1000 },
   /** 비밀번호 재확인(changePassword·deleteAccount) — 사용자당 5회/15분, 공용 버킷 (T051 D) */
   reauthUser: { limit: 5, windowMs: 15 * 60 * 1000 },
+  webTicketUser: { limit: 10, windowMs: 10 * 60 * 1000 },
   trpcUser: { limit: 600, windowMs: 60 * 1000 },
   trpcAnon: { limit: 300, windowMs: 60 * 1000 },
 };

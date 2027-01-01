@@ -1,12 +1,13 @@
 import { type AppConfigResponse, appConfigResponseSchema } from '@tooday/shared';
 import * as v from 'valibot';
 import { ConfigError } from '#bff/platform/config-error';
-import { type Env, nonEmpty } from '#bff/platform/env';
+import { type Env, nonEmpty, readBooleanFlag } from '#bff/platform/env';
 
 type MinSupportedAppVersion = AppConfigResponse['minSupportedAppVersion'];
 
 export interface NativeAppConfig {
   minSupportedAppVersion: MinSupportedAppVersion;
+  webTicketsEnabled: boolean;
 }
 
 const MIN_APP_VERSION_ENV = {
@@ -31,5 +32,6 @@ export function loadNativeAppConfig(env: Env): NativeAppConfig {
       ios: readMinAppVersion(env, 'ios'),
       android: readMinAppVersion(env, 'android'),
     },
+    webTicketsEnabled: readBooleanFlag(env, 'BFF_WEB_TICKETS_ENABLED', false),
   };
 }

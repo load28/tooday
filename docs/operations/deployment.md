@@ -597,6 +597,15 @@ DB 연결 수는 [database.md](database.md)의 예산 식과 연결 한도로 �
   - BFF 앞에 공유 캐시를 두면 통틀어 최악은 약 70분이다(`s-maxage` 10분 + `stale-while-revalidate` 60분). 앱은 공유 캐시가 붙인 `Age`까지 나이로 세므로([RFC 9111 4.2.3](https://www.rfc-editor.org/rfc/rfc9111#section-4.2.3)) 여기에 5분을 더하지 않는다.
 - 앱은 글자가 아니라 자리마다 숫자로 견준다. `10.0.0`이 `9.0.0`보다 크다.
 
+### 앱의 WebView 표 (T429)
+
+| 값 | 뜻 |
+| --- | --- |
+| `BFF_WEB_TICKETS_ENABLED` | `true`면 앱 세션이 `auth.issueWebTicket`으로 WebView용 표를 받는다. 기본 `false`(404) |
+
+- 켜기 전에 T416(앱 세션에 딸린 웹 세션, `f79db615`)을 담은 이미지가 모든 Pod에 나가 있어야 한다. 옛 Pod가 딸린 세션을 회전하면 관계를 지운다.
+- 켠 뒤에는 T416 이전 이미지로 되돌리지 않는다. 되돌려야 하면 먼저 끈다.
+
 ### ALB 액세스 로그
 
 - **적용 순서**: `terraform apply`로 버킷·정책을 만든 뒤 Argo CD가 ingress를 동기화하게 한다. ELB는 로그를 켤 때 버킷에

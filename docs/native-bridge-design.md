@@ -324,8 +324,8 @@ GET이 CSRF 검사를 받지 않아 생긴 규칙이고, 여기서는 헤더가 
 | 곳 | 내용 |
 | --- | --- |
 | 세션 저장소(Redis, SQL, 메모리) | 웹 세션이 딸린 앱 세션의 id를 적는다. 폐기는 둘 다 끝내고, 갱신은 앱 세션이 살아 있는지 본다. SQL은 비어 있을 수 있는 열을 더하므로 [배포 중에도 호환된다](conventions/db-migrations.md) |
-| 표 저장소 | 새 포트(`WebTicketStore`) 하나와 어댑터 셋(Redis, SQL, 메모리). 표는 해시로만 두고 한 번 쓰면 지운다. SQL은 새 표 `web_tickets`를 더하므로 배포 중에도 호환된다. 만들었고([T422](tasks/T422-web-ticket-store.md)) 앱 조립에는 아직 잇지 않았다 |
-| `auth.issueWebTicket` | 새 mutation. 사용자별 한도를 건다 |
+| 표 저장소 | 새 포트(`WebTicketStore`) 하나와 어댑터 셋(Redis, SQL, 메모리). 표는 해시로만 두고 한 번 쓰면 지운다. SQL은 새 표 `web_tickets`를 더하므로 배포 중에도 호환된다. 만들었고([T422](tasks/T422-web-ticket-store.md)) [T429](tasks/T429-issue-web-ticket.md)가 앱 조립에 이었다 |
+| `auth.issueWebTicket` | 새 mutation. 앱이 Bearer로 보낸 앱 세션만 받고, 사용자별 한도를 건다. `BFF_WEB_TICKETS_ENABLED`로 켠다. 만들었다([T429](tasks/T429-issue-web-ticket.md)) |
 | `GET /auth/web-session` | 새 주소. IP별 한도와 보안 이벤트를 남긴다. 표 값은 로그에 남기지 않는다 |
 
 - 표를 낼 때 앱 세션이 살아 있는지와 `sessions_valid_after`를 확인하고, 웹 세션을 만든 **뒤에 한 번 더** 확인한다. 그 사이 비밀번호가 바뀌었으면 만든 것을 끝낸다. `issueVerifiedSession`이 지금 하는 것과 같다.

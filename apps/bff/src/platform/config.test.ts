@@ -149,6 +149,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
       signupIp: { limit: 5, windowMs: 3_600_000 },
       refreshIp: { limit: 60, windowMs: 60_000 },
       reauthUser: { limit: 5, windowMs: 900_000 },
+      webTicketUser: { limit: 10, windowMs: 600_000 },
       trpcUser: { limit: 600, windowMs: 60_000 },
       trpcAnon: { limit: 300, windowMs: 60_000 },
     },
@@ -159,6 +160,7 @@ describe('loadConfig — 주제 파일로 나누어도 그대로인 것 (T279)',
     quotas: { tasksPerUser: 10_000, projectsPerUser: 200 },
     passwordHash: { concurrency: 4, queueLimit: 64 },
     minSupportedAppVersion: { ios: '0.0.0', android: '0.0.0' },
+    webTicketsEnabled: false,
   };
 
   it('아무것도 설정하지 않으면 개발 기본값 전체가 이것이다', () => {

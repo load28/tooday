@@ -2,6 +2,7 @@ import type {
   AuthResponse,
   ChangePasswordResponse,
   CurrentUserResponse,
+  IssueWebTicketResponse,
   OkResponse,
   RefreshResponse,
   TokenPair,
@@ -15,11 +16,19 @@ import {
   refreshRequestSchema,
   signupRequestSchema,
 } from '@tooday/shared';
+import { TRPCError } from '@trpc/server';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { endUserSessions } from '#bff/modules/auth/end-user-sessions';
 import { issueVerifiedSession } from '#bff/modules/auth/issue-verified-session';
 import { assertPasswordAllowed } from '#bff/modules/auth/password-policy';
-import type { RefreshToken, RefreshTokenStore, UserStore, VerifiedCredentials, VerifiedPassword } from '#bff/modules/auth/ports';
+import type {
+  RefreshToken,
+  RefreshTokenStore,
+  UserStore,
+  VerifiedCredentials,
+  VerifiedPassword,
+  WebTicketStore,
+} from '#bff/modules/auth/ports';
 import { renewSession } from '#bff/modules/auth/renew-session';
 import { rateLimitIpSubject } from '#bff/platform/client-ip';
 import type { SseConnectionRegistry } from '#bff/platform/connection-limiter';
@@ -35,6 +44,8 @@ export interface AuthRouterDeps {
   /** 조립 계층이 제공하는 현재 사용자 조회. 다른 도메인의 구현에 직접 의존하지 않는다. */
   findUserById(userId: string): Promise<User | null>;
   refreshTokens: RefreshTokenStore;
+  webTickets: WebTicketStore;
+  webTicketsEnabled: boolean;
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
   hashEmail(email: string): string;
@@ -53,7 +64,16 @@ function nullIfEmailTaken(error: unknown): null {
   throw error;
 }
 
-export function createAuthRouter({ users, findUserById, refreshTokens, accessTokens, hashEmail, retryWindow }: AuthRouterDeps) {
+export function createAuthRouter({
+  users,
+  findUserById,
+  refreshTokens,
+  webTickets,
+  webTicketsEnabled,
+  accessTokens,
+  hashEmail,
+  retryWindow,
+}: AuthRouterDeps) {
   const tokenPairFor = async ({ userId, sessionId, token }: RefreshToken): Promise<TokenPair> => ({
     accessToken: await accessTokens.sign({ userId, sessionId }),
     refreshToken: token,
@@ -215,6 +235,15 @@ export function createAuthRouter({ users, findUserById, refreshTokens, accessTok
         ctx.setAuthCookies(tokens);
         return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
       }),
+
+    issueWebTicket: protectedProcedure.mutation(async ({ ctx }): Promise<IssueWebTicketResponse> => {
+      if (!webTicketsEnabled) throw new TRPCError({ code: 'NOT_FOUND' });
+      if (!ctx.isNativeClient || ctx.accessCredentialSource !== 'bearer') throw new TRPCError({ code: 'FORBIDDEN' });
+      await ctx.rateLimit('webTicketUser', ctx.userId, 'auth.issueWebTicket', ctx.userId);
+      const ticket = await webTickets.issue(ctx.sessionId);
+      ctx.securityEvent('auth_web_ticket_issued', { userId: ctx.userId });
+      return { ticket };
+    }),
 
     /** 모든 기기에서 로그아웃 — 이 사용자의 리프레시 토큰(세션) 전부 폐기 + 이 기기 쿠키 제거 */
     logoutAll: protectedProcedure.mutation(async ({ ctx }): Promise<OkResponse> => {

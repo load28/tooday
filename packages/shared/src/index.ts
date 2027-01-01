@@ -9,6 +9,7 @@ export { TRPC_ENDPOINT } from './api';
 export type {
   AuthResponse,
   CurrentUserResponse,
+  IssueWebTicketResponse,
   LoginRequest,
   RefreshResponse,
   SignupRequest,
@@ -18,6 +19,7 @@ export {
   authResponseSchema,
   CLIENT_KIND_HEADER,
   currentUserResponseSchema,
+  issueWebTicketResponseSchema,
   loginRequestSchema,
   logoutRequestSchema,
   MAX_EMAIL_LENGTH,
@@ -30,6 +32,7 @@ export {
   refreshRequestSchema,
   refreshResponseSchema,
   signupRequestSchema,
+  webTicketSchema,
 } from './auth';
 export type { AppErrorCode } from './errors';
 export { APP_ERROR_CODES, isAppErrorCode } from './errors';

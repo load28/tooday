@@ -21,6 +21,7 @@ export type SecurityEventName =
   // T051 D — 계정 보호
   | 'auth_password_changed'
   | 'auth_logout_all'
+  | 'auth_web_ticket_issued'
   | 'auth_account_deleted'
   | 'auth_sessions_revoked_by_operator'
   | 'auth_all_sessions_revoked_by_operator'

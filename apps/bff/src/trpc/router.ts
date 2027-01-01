@@ -1,5 +1,5 @@
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
-import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { RefreshTokenStore, UserStore, WebTicketStore } from '#bff/modules/auth/ports';
 import { createAuthRouter } from '#bff/modules/auth/router';
 import { createPubRouter, type PubRouterDeps } from '#bff/modules/pub/router';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
@@ -13,6 +13,8 @@ export interface AppRouterDeps extends PubRouterDeps {
   users: UserStore;
   userReader: UserReader;
   refreshTokens: RefreshTokenStore;
+  webTickets: WebTicketStore;
+  webTicketsEnabled: boolean;
   accessTokens: AccessTokenService;
   tasks: TaskStore;
   projects: ProjectStore;

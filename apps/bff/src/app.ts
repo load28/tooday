@@ -5,7 +5,7 @@ import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import type { AccessTokenService } from '#bff/modules/auth/access-token';
 import { requireAuth } from '#bff/modules/auth/middleware';
-import type { RefreshTokenStore, UserStore } from '#bff/modules/auth/ports';
+import type { RefreshTokenStore, UserStore, WebTicketStore } from '#bff/modules/auth/ports';
 import type { SessionLivenessDeps } from '#bff/modules/auth/session-liveness';
 import type { ProjectStore, TaskStore, TaskSyncReader } from '#bff/modules/task/ports';
 import type { UserReader } from '#bff/modules/user/ports';
@@ -35,6 +35,7 @@ export interface AppDeps {
   users: UserStore;
   userReader: UserReader;
   refreshTokens: RefreshTokenStore;
+  webTickets: WebTicketStore;
   accessTokens: AccessTokenService;
   tasks: TaskStore;
   projects: ProjectStore;
@@ -132,6 +133,7 @@ export function createApp(deps: AppDeps) {
         hashEmail,
         retryWindow: deps.config.sessionStoreRetry,
         minSupportedAppVersion: deps.config.minSupportedAppVersion,
+        webTicketsEnabled: deps.config.webTicketsEnabled,
       }),
       createContext: createContextFactory({ ...deps, ...liveness, sseConnections: sessionRevocations, readTurns }),
       responseMeta: bffResponseMeta,

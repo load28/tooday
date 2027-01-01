@@ -3,7 +3,7 @@ import { createApp } from '#bff/app';
 import { createAccessTokenService } from '#bff/modules/auth/access-token';
 import { SqlUserStore } from '#bff/modules/auth/adapters/sql';
 import { createBoundedPasswordHasher } from '#bff/modules/auth/password';
-import { createRefreshTokenStore } from '#bff/modules/auth/refresh-token-store';
+import { createRefreshTokenStore, createWebTicketStore } from '#bff/modules/auth/refresh-token-store';
 import { startRefreshTokenSweep } from '#bff/modules/auth/refresh-token-sweeper';
 import { CachedSessionCutoffUserStore, createSessionCutoffCache } from '#bff/modules/auth/session-cutoff-cache';
 import { SqlProjectStore, SqlTaskStore, SqlTaskSyncReader, SqlTombstonePruner } from '#bff/modules/task/adapters/sql';
@@ -71,12 +71,14 @@ const sessionCutoffCache = createSessionCutoffCache(config, { redis: redisConnec
 const users = new CachedSessionCutoffUserStore(new SqlUserStore(db, passwordHasher), sessionCutoffCache, { logger });
 logger.info('session_cutoff_cache_ready', { backend: sessionCutoffCache.backend });
 const accessTokens = createAccessTokenService(config);
+const refreshTokenRedis = redisConnections.open('refresh-tokens');
 const {
   store: refreshTokens,
   backend,
   expiredTokenCleanerOn,
-} = createRefreshTokenStore(config, { redis: redisConnections.open('refresh-tokens'), db });
+} = createRefreshTokenStore(config, { redis: refreshTokenRedis, db });
 logger.info('refresh_token_store_ready', { backend });
+const webTickets = createWebTicketStore({ redis: refreshTokenRedis, db });
 // T059: 주기 정리는 DB advisory lock으로 여러 Pod 중 한 곳에서만 돈다.
 const stopRefreshTokenSweep = expiredTokenCleanerOn
   ? startRefreshTokenSweep({ logger, runJob: lockedJobRunner(db, expiredTokenCleanerOn) }).stop
@@ -127,6 +129,7 @@ const app = createApp({
   users,
   userReader: new SqlUserReader(db),
   refreshTokens,
+  webTickets,
   accessTokens,
   tasks: new SqlTaskStore(db, config.quotas),
   taskSync: new SqlTaskSyncReader(db),
