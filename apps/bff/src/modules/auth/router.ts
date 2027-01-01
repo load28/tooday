@@ -44,9 +44,7 @@ export interface AuthRouterDeps {
   /** 조립 계층이 제공하는 현재 사용자 조회. 다른 도메인의 구현에 직접 의존하지 않는다. */
   findUserById(userId: string): Promise<User | null>;
   refreshTokens: RefreshTokenStore;
-  /** T429: 앱 세션이 WebView에 웹 세션을 만들 때 쓰는 한 번 쓰는 표 */
   webTickets: WebTicketStore;
-  /** T429: 표 발급 스위치. T416(딸린 세션)이 모든 Pod에 배포된 뒤에 켠다 */
   webTicketsEnabled: boolean;
   accessTokens: AccessTokenService;
   /** 이메일 식별자 해시(HMAC) — 로그인 이메일 한도 키와 보안 이벤트 로그의 emailHash (T051) */
@@ -238,17 +236,11 @@ export function createAuthRouter({
         return ctx.isNativeClient ? { ok: true, tokens } : { ok: true };
       }),
 
-    /**
-     * T429: 앱 세션이 WebView에 웹 세션을 만들 표를 받는다. 앱(`X-Client: native`)이 Bearer로 보낸 앱 세션만 받는다.
-     * 쿠키로 온 브라우저 세션은 받지 못한다(표가 웹의 JS에 닿지 않게). 표 값은 로그와 보안 이벤트에 남기지 않는다.
-     */
     issueWebTicket: protectedProcedure.mutation(async ({ ctx }): Promise<IssueWebTicketResponse> => {
       if (!webTicketsEnabled) throw new TRPCError({ code: 'NOT_FOUND' });
       if (!ctx.isNativeClient || ctx.accessCredentialSource !== 'bearer') throw new TRPCError({ code: 'FORBIDDEN' });
       await ctx.rateLimit('webTicketUser', ctx.userId, 'auth.issueWebTicket', ctx.userId);
-      const { sessionId } = await ctx.session();
-      if (sessionId === null) throw new DomainError(DOMAIN_ERROR_CODES.UNAUTHENTICATED);
-      const ticket = await webTickets.issue(sessionId);
+      const ticket = await webTickets.issue(ctx.sessionId);
       ctx.securityEvent('auth_web_ticket_issued', { userId: ctx.userId });
       return { ticket };
     }),

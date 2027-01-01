@@ -87,7 +87,6 @@ export const refreshResponseSchema = v.object({
   refreshToken: v.optional(v.string()),
 });
 
-/** 앱 세션이 WebView에 웹 세션을 만들 때 쓰는 한 번 쓰는 표(T429). 64자 hex, 60초. */
 export const webTicketSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 export const issueWebTicketResponseSchema = v.object({ ticket: webTicketSchema });
 export type IssueWebTicketResponse = v.InferOutput<typeof issueWebTicketResponseSchema>;

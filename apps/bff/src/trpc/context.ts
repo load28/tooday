@@ -20,7 +20,6 @@ import type { UserTurns } from '#bff/platform/user-turns';
 
 export interface RequestSession {
   userId: string | null;
-  /** 살아 있는 세션의 id(액세스 JWT의 sid). 살아 있지 않으면 null */
   sessionId: string | null;
   unverifiable: boolean;
   accountChanged: boolean;
@@ -36,7 +35,6 @@ export type TrpcContext = {
    * 살아 있는 세션이 없을 때 401(무효 → refresh 챌린지)과 200+null(익명)을 가르는 신호다.
    */
   hasCredential: boolean;
-  /** 액세스 토큰이 온 길. 표 발급(T429)은 Bearer로 온 앱 세션에만 한다 */
   accessCredentialSource: 'bearer' | 'cookie' | null;
   /** 리프레시 쿠키 — auth.refresh(회전)와 logout(폐기)용 */
   refreshToken: string | null;

@@ -45,8 +45,8 @@ function setup({ enabled = true, limit = 10 } = {}) {
       body: JSON.stringify(input),
     });
   const native = { [CLIENT_KIND_HEADER]: NATIVE_CLIENT_KIND };
-  const signup = async (): Promise<Tokens> => {
-    const res = await call('auth.signup', { email: 'ticket@tooday.app', password: 'tooday-ticket-password', name: '표' }, native);
+  const signup = async (email = 'ticket@tooday.app'): Promise<Tokens> => {
+    const res = await call('auth.signup', { email, password: 'tooday-ticket-password', name: '표' }, native);
     expect(res.status).toBe(200);
     const { result } = (await res.json()) as { result: { data: Tokens } };
     return result.data;
@@ -105,12 +105,14 @@ describe('auth.issueWebTicket (T429)', () => {
     expect((await issue(headers)).status).toBe(200);
     expect((await issue(headers)).status).toBe(200);
     expect((await issue(headers)).status).toBe(429);
+    const other = await signup('other@tooday.app');
+    expect((await issue({ ...native, ...bearer(other) })).status).toBe(200);
   });
 
   it('표 값은 로그와 보안 이벤트에 남지 않는다', async () => {
     const { signup, issue, native, bearer, ticketOf, logged } = setup();
     const ticket = await ticketOf(await issue({ ...native, ...bearer(await signup()) }));
     expect(logged.some((line) => line.includes('auth_web_ticket_issued'))).toBe(true);
-    expect(logged.some((line) => line.includes(ticket))).toBe(false);
+    expect(logged.some((line) => line.includes(ticket.slice(0, 16)) || line.includes(ticket.slice(-16)))).toBe(false);
   });
 });

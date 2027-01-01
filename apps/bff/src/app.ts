@@ -35,7 +35,6 @@ export interface AppDeps {
   users: UserStore;
   userReader: UserReader;
   refreshTokens: RefreshTokenStore;
-  /** T429: 앱 세션이 내는 한 번 쓰는 표 */
   webTickets: WebTicketStore;
   accessTokens: AccessTokenService;
   tasks: TaskStore;
