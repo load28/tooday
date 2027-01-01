@@ -36,7 +36,13 @@
 - `shared/form-text-field.tsx`: `FormPasswordField`를 더했다. 폼의 값 연결(`bind`)은 파일 안에서 `FormTextField`와 함께 쓴다.
   `FormTextField`의 props는 `TextField`에서 파생해 password를 받지 않는다.
 - 다섯 칸을 `FormPasswordField`로 바꿨다. 설정의 두 시트에서 `maxLength`가 빠졌다. 상한 문구는 이미 있던 스키마 문구(`tooLong`, `newTooLong`)다.
-- `docs/conventions/ui-composition.md`에 비밀번호 칸 규칙 한 단락.
+- 타입이 닿지 않는 두 길을 도구로 막았다(리뷰 R1).
+  - 웹의 raw `<input>`: `biome.json`의 `overrides`로 `apps/web/**`에 [`noRestrictedElements`](https://biomejs.dev/linter/rules/no-restricted-elements)를
+    error로 켰다(Biome 2.0부터 있는 규칙). 웹에는 지금 raw `<input>`이 없다. design-guide는 정적 시안이라 raw `<input>`을 쓰므로 범위 밖에 둔다.
+  - Ark의 `Field`: 의존 규칙 `web-ark-field-only-in-shared-ui`로 `@ark-ui/react/field`를 `shared/ui/field.tsx`·`input.tsx`만 가져오게 했다.
+    `@ark-ui/react` 전체 묶음(`dist/index`)도 `Field`를 내보내므로 함께 막는다. `toggle-group` 같은 다른 부품은 그대로 어디서나 쓴다.
+    `scripts/lint-deps.test.ts`의 표에 막을 것(웹 여섯 폴더에서 두 import)과 막지 않을 것(다른 부품, 두 파일)을 적었다.
+- `docs/conventions/ui-composition.md`에 비밀번호 칸 규칙 한 단락과, raw `<input>`·Ark `Field`를 도구가 막는다는 문장.
 
 바뀌는 화면 동작: 설정의 두 시트에서 상한을 넘는 입력이 잘리지 않고, 보내기를 누르면 상한 문구가 보이고 보내지 않는다. 가입·로그인과 같은 동작이다.
 그대로인 것: 스키마·서버의 상한(128/1024), 문구, 칸의 name·autocomplete 값, 가입·로그인 화면의 동작, 다른 글자 칸의 `maxLength`.
@@ -95,7 +101,6 @@ Chrome 159는 `maxlength`를 넘는 글자 넣기를 잘랐고, main의 시트�
 - Safari·Firefox는 재지 않았다. 그 브라우저가 `maxlength`로 입력을 막거나 자른다면 main에서 같은 어긋남이 있었을 것이고, 이 PR 뒤에는 어느 브라우저든 칸에 상한이 없다.
 - 클립보드 붙여 넣기 자체는 재지 않았다. Chrome의 값은 CDP `Input.insertText`(입력기와 같은 글자 넣기)로 잰 것이다.
 - 비밀번호 관리자의 자동 채우기는 재지 않았다. HTML 표준에서 `maxlength`는 사용자의 편집만 막고 스크립트의 값 대입은 막지 않으므로, 자동 채우기가 잘렸는지는 관리자가 값을 넣는 방법에 달려 있다.
-- `shared/ui` 밖에서 `<input type="password">`를 직접 쓰는 길은 타입이 막지 못한다. `ui-composition.md`의 "한 줄 글자를 받는 칸은 `Input`으로" 규약이 맡는다.
 - `Input`에 새 종류(예: url)가 필요하면 `InputType`에 더해야 한다.
 
 ## 완료 기준
