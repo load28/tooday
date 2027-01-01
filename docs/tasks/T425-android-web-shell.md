@@ -1,8 +1,8 @@
 # T425 — Android 앱의 껍데기를 웹 출처만 여는 WebView로 만든다
 
-- 상태: 진행중
+- 상태: 완료
 - 생성: 2027-01-01
-- 완료: -
+- 완료: 2027-01-02
 
 ## 배경
 
@@ -65,7 +65,7 @@ iOS는 T419가 만들었고 `native/android`는 없었다. 뒤의 Android 작업
 - [x] 설계 표의 변이와 절반·느슨하게 하는 변이를 테스트가 잡는다. 잡지 못한 것은 까닭을 적는다
 - [x] 로컬 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`, `connectedDebugAndroidTest` 통과
 - [x] `check-pr-workflow-keys.test.ts`, `check-pr-workflow-keys.ts .github/workflows`, `pr-check-steps.test.ts` 통과
-- [ ] Android CI 두 job이 초록이다(PR에서 본다)
+- [x] Android CI 두 job이 초록이다(run 53161411905, e06170cb)
 
 ## 대화 기록
 
@@ -111,3 +111,4 @@ iOS는 T419가 만들었고 `native/android`는 없었다. 뒤의 Android 작업
   - 새 시험은 `app.example.com`으로 실제 망에 나가 DNS를 기다리다 3번에 1번 10초를 넘겼다. 시험의 WebViewClient가 `shouldInterceptRequest`로 `app.example.com` 요청에 빈 문서를 돌려주게 했다.
     `WebShell`의 WebViewClient는 이 함수를 쓰지 않아 감싼 것이 결정을 바꾸지 않는다. 그 뒤 에뮬레이터 전체를 5번 이어 돌려 5번 모두 통과했다.
   - 같은 조건에서 JVM 15개, 에뮬레이터 15개가 통과했다. 다시 돌린 변이: `java.net.URI`로 읽기, 막을 것을 허용, 밖으로 열면서 이동도 허용, `start()` 뺌, WebViewClient를 달지 않음, 하위 프레임도 밖으로, 호스트만 견줌, 기본 포트 뺌, 소문자 뺌, `allowLocalhost` 늘 참. 모두 잡혔다.
+- 2027-01-02: e06170cb의 CI run 53161411905에서 Android 두 job이 초록이다. 에뮬레이터 job은 `pixel_7`(API 36, google_apis, x86_64) AVD에서 시험 15개가 통과했다.
