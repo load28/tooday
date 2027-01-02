@@ -472,3 +472,4 @@
 | T449 | [Android 앱이 BFF의 인증 API를 부르는 클라이언트를 둔다](T449-android-account-api.md) | 높음 | ✅ 완료 |
 | T450 | [Android 앱이 세션을 한 곳에서 갱신하고 갱신 키를 먼저 적는다](T450-android-account-session.md) | 높음 | ✅ 완료 |
 | T451 | [Android 앱이 숨은 WebView로 표를 웹 세션 쿠키로 바꾼다](T451-android-web-session-opener.md) | 높음 | ✅ 완료 |
+| T453 | [Android 앱이 웹의 브리지 요청을 받아 답한다](T453-android-bridge.md) | 높음 | ✅ 완료 |
