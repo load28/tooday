@@ -240,12 +240,13 @@ class AppModel(
             val failure = runCatching { account.deleteAccount(password) }.exceptionOrNull()
             main.execute {
                 when {
-                    run != accountRun -> Unit
+                    run != accountRun && failure != null -> Unit
                     failure is AccountSignedOutException -> signedOutDuringAccount()
                     failure != null -> {
                         accountBusy = false
                         done(AccountForm.message(failure))
                     }
+                    run != accountRun && screen == Screen.Web -> Unit
                     else -> account.clearWebData {
                         main.execute {
                             if (run == accountRun) {
