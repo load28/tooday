@@ -20,6 +20,8 @@ struct AppModelTests {
     var ticketGate: CheckedContinuation<Void, Never>?
     var holdTicket = false
     var tickets = 0
+    var openGate: CheckedContinuation<Void, Never>?
+    var holdOpen = false
     var screens: [AppModel.Screen] = []
   }
 
@@ -44,6 +46,7 @@ struct AppModelTests {
         },
         openWebSession: { ticket in
           if let made { probe.screens.append(made.screen) }
+          if probe.holdOpen { await withCheckedContinuation { probe.openGate = $0 } }
           probe.opens.append(ticket)
           return probe.opened
         },
@@ -227,6 +230,25 @@ struct AppModelBridgeTests {
     #expect(try await renewal == .signedOut)
     #expect(probe.opens.isEmpty)
     #expect(model.screen == .signIn)
+  }
+
+  @Test func anEndWhileTheWebSessionOpensWinsOverTheRenewal() async throws {
+    let model = await onWeb()
+    probe.holdOpen = true
+    async let renewal = model.renewWebSession()
+    try await waitUntil { probe.openGate != nil }
+    await model.endSession()
+    probe.openGate?.resume()
+    #expect(try await renewal == .signedOut)
+    #expect(model.screen == .signIn)
+  }
+
+  @Test func aFailedRenewalDoesNotStartTheCooldown() async throws {
+    let model = await onWeb()
+    probe.opened = false
+    await #expect(throws: BridgeErrorCode.unavailable) { try await model.renewWebSession() }
+    probe.opened = true
+    #expect(try await model.renewWebSession() == .renewed)
   }
 
   @Test func theBridgeAdvertisesAndAnswersBothMethods() async throws {
