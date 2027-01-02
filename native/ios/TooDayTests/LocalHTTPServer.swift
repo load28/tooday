@@ -83,7 +83,9 @@ final class LocalHTTPServer: @unchecked Sendable {
     var head = "HTTP/1.1 \(reply.status) X\r\nContent-Length: 0\r\nConnection: close\r\n"
     for (name, value) in reply.headers { head += "\(name): \(value)\r\n" }
     head += "\r\n"
-    connection.send(content: Data(head.utf8), completion: .contentProcessed { _ in connection.cancel() })
+    connection.send(
+      content: Data(head.utf8), contentContext: .finalMessage, isComplete: true,
+      completion: .contentProcessed { _ in connection.cancel() })
   }
 }
 

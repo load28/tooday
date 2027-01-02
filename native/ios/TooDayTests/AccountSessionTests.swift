@@ -59,8 +59,24 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
     return lock.withLock { refreshAnswers.isEmpty ? .unavailable : refreshAnswers.removeFirst() }
   }
 
+  var holdTicketAt: Int?
+  private var ticketGates: [CheckedContinuation<Void, Never>] = []
+  var ticketWaiting: Int { lock.withLock { ticketGates.count } }
+
+  func releaseTickets() {
+    let held = lock.withLock {
+      defer { ticketGates.removeAll() }
+      return ticketGates
+    }
+    held.forEach { $0.resume() }
+  }
+
   func issueWebTicket(accessToken: String) async throws -> String {
-    lock.withLock { _tickets.append(accessToken) }
+    let count = lock.withLock {
+      _tickets.append(accessToken)
+      return _tickets.count
+    }
+    if count == holdTicketAt { await withCheckedContinuation { gate in lock.withLock { ticketGates.append(gate) } } }
     return try lock.withLock { ticketAnswers.isEmpty ? .failure(.unavailable) : ticketAnswers.removeFirst() }.get()
   }
 
@@ -229,7 +245,7 @@ struct AccountSessionTests {
     #expect(api.refreshes.isEmpty)
   }
 
-  @Test func concurrentRenewsSendOneRefresh() async throws {
+  @Test(.timeLimit(.minutes(1))) func concurrentRenewsSendOneRefresh() async throws {
     try vault.save(old)
     api.refreshAnswers = [.renewed(new), .renewed(new)]
     api.holdRefresh = true
@@ -238,6 +254,7 @@ struct AccountSessionTests {
     try await waitFor { api.waiting == 1 }
     let second = Task { await session.renew() }
     while await session.renewCalls < 2 { await Task.yield() }
+    api.holdRefresh = false
     api.release()
     #expect(await first.value == .renewed)
     #expect(await second.value == .renewed)
@@ -271,6 +288,63 @@ struct AccountSessionTests {
     api.ticketAnswers = [.failure(.rejected(status: 429, code: "TOO_MANY_REQUESTS"))]
     #expect(await session().webTicket() == .unavailable)
     #expect(api.refreshes.isEmpty)
+  }
+
+  @Test func aSignOutWhileTheTicketIsIssuedMakesItSignedOut() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.success("ticket")]
+    api.holdTicketAt = 1
+    let session = session()
+    let issuing = Task { await session.webTicket() }
+    try await waitFor { api.ticketWaiting == 1 }
+    await session.signOut()
+    api.releaseTickets()
+    #expect(await issuing.value == .signedOut)
+  }
+
+  @Test func aSignInDuringTheTicketRenewalMakesItSignedOut() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: nil)), .success("ticket")]
+    api.refreshAnswers = [.renewed(new)]
+    api.holdRefresh = true
+    api.loginResult = .success(AppTokens(accessToken: "b1", refreshToken: "s1"))
+    let session = session()
+    let issuing = Task { await session.webTicket() }
+    try await waitFor { api.waiting == 1 }
+    try await session.signIn(email: "other@example.com", password: "p")
+    api.release()
+    #expect(await issuing.value == .signedOut)
+    #expect(api.tickets == ["a1"])
+  }
+
+  @Test func aSignOutWhileTheSecondTicketIsIssuedMakesItSignedOut() async throws {
+    try vault.save(old)
+    api.ticketAnswers = [.failure(.rejected(status: 401, code: nil)), .success("ticket")]
+    api.refreshAnswers = [.renewed(new)]
+    api.holdTicketAt = 2
+    let session = session()
+    let issuing = Task { await session.webTicket() }
+    try await waitFor { api.ticketWaiting == 1 }
+    await session.signOut()
+    api.releaseTickets()
+    #expect(await issuing.value == .signedOut)
+    #expect(api.tickets == ["a1", "a2"])
+  }
+
+  @Test func aSignInBetweenSupersededRetriesStopsTheRenewal() async throws {
+    try vault.save(old)
+    api.refreshAnswers = [.superseded, .renewed(new)]
+    api.loginResult = .success(AppTokens(accessToken: "b1", refreshToken: "s1"))
+    let box = SessionBox()
+    let supply = KeySupply(["key-1", "key-2"])
+    let session = AccountSession(
+      api: api, vault: vault,
+      pause: { _ in try? await box.session?.signIn(email: "other@example.com", password: "p") },
+      newRefreshKey: { supply.next() })
+    box.session = session
+    #expect(await session.renew() == .renewed)
+    #expect(api.refreshes.map(\.0) == ["r1"])
+    #expect(try vault.tokens() == AppTokens(accessToken: "b1", refreshToken: "s1"))
   }
 
   @Test func webTicketWithoutTokensIsSignedOut() async throws {
@@ -619,4 +693,8 @@ struct AccountActionTests {
     await #expect(throws: AccountActionError.signedOut) { try await session().deleteAccount(password: "pass") }
     #expect(api.deletions.isEmpty)
   }
+}
+
+final class SessionBox: @unchecked Sendable {
+  var session: AccountSession?
 }
