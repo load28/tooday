@@ -34,7 +34,8 @@ extension AppModel.Account {
       isSignedIn: { true },
       signIn: { _, _ in },
       webTicket: { .unavailable },
-      openWebSession: { _ in false }
+      openWebSession: { _ in false },
+      signOut: {}
     )
   }
 }
