@@ -457,3 +457,4 @@
 | T434 | [쓰던 중 세션을 잃으면 앱에 세션을 다시 잇게 한다](T434-reconnect-session-lost.md) | 높음 | ✅ 완료 |
 | T435 | [로그아웃하면 앱에 session.end로 알린다](T435-logout-session-end.md) | 높음 | ✅ 완료 |
 | T436 | [iOS 앱이 토큰을 Keychain에 두고 다시 깐 뒤에는 지운다](T436-ios-token-vault.md) | 높음 | ✅ 완료 |
+| T437 | [iOS·Android 네이티브 테스트를 CI에서 빼고 로컬로 대신한다](T437-skip-ios-ci.md) | 중간 | ✅ 완료 |

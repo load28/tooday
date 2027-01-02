@@ -106,12 +106,15 @@ main에 머지된 뒤와 수동 실행(`workflow_dispatch`) 때 돈다([T427](ta
 
 - 로컬 검사: `bun run check`, `bun run typecheck`, `bun run lint:deps`, `bun run test`(DB가 있는 테스트는
   `PG_TEST_URL`·`REDIS_TEST_URL`을 명령 앞에), 바꾼 곳의 `scripts` 테스트(`bun test ./scripts/…`).
-  iOS나 브리지 계약(`packages/shared/src/native-bridge*`)을 바꾸면 시뮬레이터 테스트, Android를 바꾸면 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`와
-  에뮬레이터 테스트를 돌린다.
+  iOS나 브리지 계약(`packages/shared/src/native-bridge*`)을 바꾸면 시뮬레이터 테스트
+  (`xcodebuild test -project native/ios/TooDay.xcodeproj -scheme TooDay -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=-`, macOS 27에서는 Xcode 27 이상), Android를 바꾸면 `./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease`와
+  에뮬레이터 테스트(`./gradlew connectedDebugAndroidTest`, 에뮬레이터를 켠 뒤)를 돌린다.
 - 로컬에서 검사할 수 없는 곳(`deploy/**`, `.github/**`, `scripts/ci/**`, Dockerfile — kustomize·helm·terraform·Docker 빌드가
   필요하다)을 바꾼 PR은 머지 전에 `gh workflow run <워크플로> --ref <브랜치>`로 돌려 초록을 본다. `scripts/ci/**`·`deploy/**`·
   Dockerfile이면 `test.yml`, 워크플로 파일이면 그 파일이다. 배포 워크플로(`images.yml`, `deploy-pages.yml`)는 브랜치에서
   돌리지 않는다(OIDC 신뢰가 main만 허용한다). `images.yml`을 바꿨으면 `test.yml`의 `images` job을 본다.
+- 네이티브 워크플로(iOS `native.yml`, Android `native-android.yml`)는 시뮬레이터·에뮬레이터 테스트가 오래 걸려 main 푸시에서도 돌지 않고 수동 실행만 남는다([T437](tasks/T437-skip-ios-ci.md)).
+  로컬의 iOS·Android 검사가 대신하고, 두 워크플로를 바꾼 PR도 로컬 결과로 머지한다. CI에서 다시 돌릴 필요가 생기면 트리거를 되살린다.
 - Dependabot PR도 PR에서는 비밀값 검사만 돈다. 머지 전에 바뀐 생태계에 맞는 로컬 검사를 돌리고, 워크플로 액션이나
   Docker 기반 이미지면 `test.yml`을 수동으로 돌린다.
   검사 절차상 PR마다 돌아야 할 검사가 새로 생기면 `secrets.yml`처럼 PR 트리거를 둔다.

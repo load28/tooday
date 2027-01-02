@@ -1,11 +1,6 @@
 name: Native Android
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'native/android/**'
-      - '.github/workflows/native-android.yml'
   workflow_dispatch:
 
 permissions:

@@ -259,8 +259,8 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 | --- | --- |
 | `biome.json` | `**/*.json`을 모두 검사해 Xcode가 만드는 `Contents.json`도 걸린다. `!native`를 더한다 |
 | `.gitignore` | Xcode와 Gradle의 빌드 산출물, 서명 키 |
-| `.github/workflows/native.yml` | iOS. macOS 러너에서 `native/ios/**`와 브리지 계약(`packages/shared/src/native-bridge*`)이 바뀔 때만 돈다 |
-| `.github/workflows/native-android.yml` | Android. Ubuntu 러너에서 `native/android/**`가 바뀔 때만 돈다. `paths`는 워크플로 단위라 iOS와 파일을 나눠 한쪽만 바뀌면 그쪽 job만 돈다. 브리지 계약 경로는 a2(Android 브리지)에서 더한다 |
+| `.github/workflows/native.yml` | iOS. macOS 러너에서 수동 실행(`workflow_dispatch`)으로만 돈다. 평소에는 로컬 `xcodebuild test`가 대신한다([T437](tasks/T437-skip-ios-ci.md)) |
+| `.github/workflows/native-android.yml` | Android. Ubuntu 러너에서 수동 실행으로만 돈다. 평소에는 로컬 Gradle 검사와 에뮬레이터 테스트가 대신한다([T437](tasks/T437-skip-ios-ci.md)) |
 | `.github/dependabot.yml` | Gradle 의존성과 Gradle Wrapper(`native/android`) |
 
 `apps/*` 밖이라 Dockerfile, 워크스페이스, 이미지 빌드(`images.yml`)는 바꾸지 않는다.

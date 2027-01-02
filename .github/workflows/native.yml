@@ -1,12 +1,6 @@
 name: Native
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'native/ios/**'
-      - 'packages/shared/src/native-bridge*'
-      - '.github/workflows/native.yml'
   workflow_dispatch:
 
 permissions:
