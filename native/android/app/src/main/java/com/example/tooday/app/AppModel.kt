@@ -336,7 +336,7 @@ class AppModel(
     private fun move(next: Screen) {
         if (closed || (blocked && next != Screen.UpdateRequired)) return
         if (next != Screen.Web) finishAccount("cancelled")
-        if (next == Screen.Web && screen != Screen.Web) webOpens += 1
+        if ((next == Screen.Web || next == Screen.OpeningWeb) && screen != next) webOpens += 1
         screen = next
         show(next)
     }

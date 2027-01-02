@@ -476,6 +476,23 @@ class AppModelBridgeTest {
     }
 
     @Test
+    fun aDeletionThatEndsWhileAnotherSignInOpensTheWebLeavesItsCookies() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
+        model.start()
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        val held = deferred.single()
+        deferred.clear()
+        model.endSession {}
+        model.signedIn()
+        assertEquals(Screen.OpeningWeb, model.screen)
+        held.run()
+        assertEquals(0, account.webDataCleared)
+    }
+
+    @Test
     fun aDeletionThatEndsAfterTheActivityClosedStillClearsTheWebData() {
         val deferred = mutableListOf<Runnable>()
         val model = AppModel(account, { deferred += it }, now, now, { time }, showAccount = { accountScreens += it }) {}
