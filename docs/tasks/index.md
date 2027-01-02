@@ -480,3 +480,4 @@
 | T457 | [웹이 쿠키가 바뀌면 앱에 cookies.changed를 알린다](T457-web-cookies-changed.md) | 중간 | ✅ 완료 |
 | T458 | [Android 앱이 cookies.changed와 onStop에 쿠키를 디스크에 적는다](T458-android-cookie-flush.md) | 중간 | ✅ 완료 |
 | T459 | [iOS 앱에 네이티브 회원가입 화면을 둔다](T459-ios-signup.md) | 높음 | ✅ 완료 |
+| T461 | [iOS 앱이 켤 때 최소 버전을 읽고 너무 낡았으면 막는다](T461-ios-minimum-version.md) | 중간 | ✅ 완료 |

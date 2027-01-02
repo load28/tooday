@@ -52,6 +52,25 @@ struct AccountAPITests {
     #expect(try http.body() == ["name": "하나", "email": "one@example.com", "password": "password-1", "signupKey": "k-1"])
   }
 
+  @Test func readsTheMinimumIOSVersionWithAGet() async throws {
+    http.reply = (200, #"{"result":{"data":{"version":"0.0.0","minSupportedAppVersion":{"ios":"1.2.0","android":"2.0.0"},"features":{"projects":true,"timeline":true}}}}"#)
+    #expect(await api.minimumIOSVersion() == "1.2.0")
+    let request = try #require(http.requests.first)
+    #expect(request.httpMethod == "GET")
+    #expect(request.url?.absoluteString == "https://bff.example.com/trpc/pub.appConfig")
+  }
+
+  @Test(arguments: [(500, "oops"), (200, "not json"), (200, #"{"result":{"data":{}}}"#)])
+  func readsNoMinimumWhenTheAnswerIsUnusable(status: Int, body: String) async {
+    http.reply = (status, body)
+    #expect(await api.minimumIOSVersion() == nil)
+  }
+
+  @Test func readsNoMinimumWhenOffline() async {
+    http.failure = URLError(.notConnectedToInternet)
+    #expect(await api.minimumIOSVersion() == nil)
+  }
+
   @Test func treatsALoginWithoutTokensAsMalformed() async throws {
     http.reply = (200, #"{"result":{"data":{"user":{"id":"u"}}}}"#)
     await #expect(throws: AccountAPIError.malformed) { try await api.login(email: "e", password: "p") }

@@ -23,6 +23,7 @@ struct AppModelTests {
     var openGate: CheckedContinuation<Void, Never>?
     var renewal: SessionRenewal?
     var renewals = 0
+    var tooOld = false
     var holdOpen = false
     var screens: [AppModel.Screen] = []
   }
@@ -57,7 +58,8 @@ struct AppModelTests {
         renewIfExpiring: {
           probe.renewals += 1
           return probe.renewal
-        }
+        },
+        isTooOld: { probe.tooOld }
       ), now: now)
     made = model
     return model
@@ -369,5 +371,63 @@ struct AppModelForegroundTests {
     await model.cameToForeground()
     #expect(probe.renewals == 0)
     #expect(model.screen == .signIn)
+  }
+}
+
+@MainActor
+struct AppModelVersionTests {
+  let probe = AppModelTests.Probe()
+
+  @Test func blocksATooOldAppWhateverItWasShowing() async {
+    probe.signedIn = true
+    probe.tooOld = true
+    let model = AppModelTests(probe: probe).model()
+    await model.start(protectedDataAvailable: true)
+    await model.checkVersion()
+    #expect(model.screen == .updateRequired)
+  }
+
+  @Test func staysBlockedWhenTheStartFinishesLater() async {
+    probe.tooOld = true
+    let model = AppModelTests(probe: probe).model()
+    await model.checkVersion()
+    await model.start(protectedDataAvailable: true)
+    #expect(model.screen == .updateRequired)
+    model.showSignUp()
+    await model.signedIn()
+    #expect(model.screen == .updateRequired)
+  }
+
+  @Test func letsACurrentAppThrough() async {
+    let model = AppModelTests(probe: probe).model()
+    await model.checkVersion()
+    await model.start(protectedDataAvailable: true)
+    #expect(model.screen == .signIn)
+  }
+}
+
+struct AppVersionTests {
+  @Test(arguments: [
+    ("0.1.0", "0.2.0", true),
+    ("0.1.0", "0.1.0", false),
+    ("0.2.0", "0.1.0", false),
+    ("9.0.0", "10.0.0", true),
+    ("10.0.0", "9.99.99", false),
+    ("1.2.3", "1.10.0", true),
+  ])
+  func comparesEachPartAsANumber(running: String, minimum: String, tooOld: Bool) {
+    #expect(AppVersion.isTooOld(running: running, minimum: minimum) == tooOld)
+  }
+
+  @Test(arguments: [
+    (Optional<String>.none, Optional("1.0.0")),
+    (Optional("1.0.0"), Optional<String>.none),
+    (Optional("1.0"), Optional("2.0.0")),
+    (Optional("1.0.0"), Optional("2.0.x")),
+    (Optional("1.0.0"), Optional("123456.0.0")),
+    (Optional("1.0.0"), Optional("2..0")),
+  ])
+  func neverBlocksWhenAVersionCannotBeRead(running: String?, minimum: String?) {
+    #expect(AppVersion.isTooOld(running: running, minimum: minimum) == false)
   }
 }

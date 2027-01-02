@@ -57,6 +57,18 @@ struct AccountAPI: AccountService {
     return try decode(AuthTokens.self, from: data).tokens()
   }
 
+  func minimumIOSVersion() async -> String? {
+    var request = URLRequest(url: bffOrigin.appending(path: "trpc/pub.appConfig"))
+    request.httpMethod = "GET"
+    request.setValue("native", forHTTPHeaderField: "X-Client")
+    guard
+      let (data, response) = try? await http.send(request),
+      (200..<300).contains(response.statusCode),
+      let config = try? decode(AppConfig.self, from: data)
+    else { return nil }
+    return config.minSupportedAppVersion.ios
+  }
+
   func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome {
     do {
       let data = try await mutate("auth.refresh", input: ["refreshToken": refreshToken, "refreshKey": refreshKey])
@@ -138,6 +150,11 @@ private struct AuthTokens: Decodable {
     }
     return AppTokens(accessToken: accessToken, refreshToken: refreshToken)
   }
+}
+
+private struct AppConfig: Decodable {
+  struct Minimum: Decodable { let ios: String }
+  let minSupportedAppVersion: Minimum
 }
 
 private struct WebTicket: Decodable {
