@@ -1,5 +1,8 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.AccountForm
+import com.example.tooday.account.AccountMessage
+import com.example.tooday.account.AccountSignedOutException
 import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import com.example.tooday.bridge.BridgeError
@@ -22,6 +25,22 @@ interface AppAccount {
     fun renewIfExpiring(): SessionRenewal?
 
     fun isTooOld(): Boolean
+
+    fun changePassword(current: String, new: String)
+
+    fun deleteAccount(password: String)
+
+    fun clearWebData(done: () -> Unit)
+}
+
+enum class AccountScreen(val wire: String) {
+    ChangePassword("change-password"),
+    DeleteAccount("delete-account"),
+    ;
+
+    companion object {
+        fun of(wire: Any?): AccountScreen? = entries.firstOrNull { it.wire == wire }
+    }
 }
 
 enum class Renewal(val status: String) { Renewed("renewed"), SignedOut("signed-out") }
@@ -34,6 +53,7 @@ class AppModel(
     private val main: Executor,
     private val ender: Executor = worker,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val showAccount: (AccountScreen?) -> Unit = {},
     private val show: (Screen) -> Unit,
 ) {
     var screen: Screen = Screen.Starting
@@ -44,8 +64,14 @@ class AppModel(
     private var blocked = false
     private var renewing: MutableList<(Renewal?) -> Unit>? = null
     private var lastRenewal: Long? = null
+    var accountScreen: AccountScreen? = null
+        private set
+    var accountBusy = false
+        private set
+    private var accountReply: ((String) -> Unit)? = null
 
     fun close() {
+        finishAccount("cancelled")
         closed = true
     }
 
@@ -136,7 +162,114 @@ class AppModel(
             BridgeHandler("session.end") { _, reply ->
                 main.execute { endSession { reply(BridgeReply.Result(JSONObject().put("status", "ended"))) } }
             },
+            BridgeHandler("account.open") { params, reply ->
+                val screen = AccountScreen.of((params as? JSONObject)?.opt("screen"))
+                if (screen == null) {
+                    reply(BridgeReply.Failure(BridgeError.InvalidParams))
+                } else {
+                    main.execute {
+                        val refused = openAccount(screen) { status -> reply(BridgeReply.Result(JSONObject().put("status", status))) }
+                        if (refused != null) reply(BridgeReply.Failure(refused))
+                    }
+                }
+            },
         )
+
+    fun openAccount(screen: AccountScreen, done: (String) -> Unit): BridgeError? {
+        if (closed || this.screen != Screen.Web) return BridgeError.Unavailable
+        if (accountReply != null) return BridgeError.Busy
+        accountReply = done
+        accountScreen = screen
+        showAccount(screen)
+        return null
+    }
+
+    fun cancelAccount() {
+        if (!accountBusy) finishAccount("cancelled")
+    }
+
+    fun submitChangePassword(current: String, new: String, done: (AccountMessage?) -> Unit) {
+        if (accountScreen != AccountScreen.ChangePassword || accountBusy) return
+        AccountForm.changeProblem(current, new)?.let { return done(it) }
+        accountBusy = true
+        worker.execute {
+            val failure = runCatching { account.changePassword(current, new) }.exceptionOrNull()
+            main.execute {
+                when {
+                    failure is AccountSignedOutException -> signedOutDuringAccount()
+                    failure != null -> {
+                        accountBusy = false
+                        done(AccountForm.message(failure))
+                    }
+                    closed || screen != Screen.Web -> accountBusy = false
+                    else -> reopenAfterPasswordChange()
+                }
+            }
+        }
+    }
+
+    private fun reopenAfterPasswordChange() {
+        val complete = {
+            accountBusy = false
+            finishAccount("completed")
+        }
+        worker.execute {
+            val ticket = account.webTicket()
+            main.execute {
+                when {
+                    closed || screen != Screen.Web -> accountBusy = false
+                    ticket == WebTicketResult.SignedOut -> signedOutDuringAccount()
+                    ticket is WebTicketResult.Ticket -> account.openWebSession(ticket.value) { opened ->
+                        main.execute {
+                            if (opened) lastRenewal = clock()
+                            complete()
+                        }
+                    }
+                    else -> complete()
+                }
+            }
+        }
+    }
+
+    fun submitDeleteAccount(password: String, done: (AccountMessage?) -> Unit) {
+        if (accountScreen != AccountScreen.DeleteAccount || accountBusy) return
+        AccountForm.deleteProblem(password)?.let { return done(it) }
+        accountBusy = true
+        worker.execute {
+            val failure = runCatching { account.deleteAccount(password) }.exceptionOrNull()
+            main.execute {
+                when {
+                    failure is AccountSignedOutException -> signedOutDuringAccount()
+                    failure != null -> {
+                        accountBusy = false
+                        done(AccountForm.message(failure))
+                    }
+                    else -> account.clearWebData {
+                        main.execute {
+                            accountBusy = false
+                            finishAccount("completed")
+                            lastRenewal = null
+                            move(Screen.SignIn)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun signedOutDuringAccount() {
+        accountBusy = false
+        finishAccount("cancelled")
+        move(Screen.SignIn)
+    }
+
+    private fun finishAccount(status: String) {
+        val reply = accountReply ?: return
+        accountReply = null
+        accountScreen = null
+        if (!closed) showAccount(null)
+        reply(status)
+    }
 
     fun renewWebSession(done: (Renewal?) -> Unit) {
         renewing?.let {
@@ -182,6 +315,8 @@ class AppModel(
     }
 
     fun endSession(done: () -> Unit) {
+        accountBusy = false
+        finishAccount("cancelled")
         ender.execute {
             account.signOut()
             main.execute {
@@ -194,6 +329,7 @@ class AppModel(
 
     private fun move(next: Screen) {
         if (closed || (blocked && next != Screen.UpdateRequired)) return
+        if (next != Screen.Web) finishAccount("cancelled")
         screen = next
         show(next)
     }
