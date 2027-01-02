@@ -47,6 +47,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        model?.cameToForeground()
+    }
+
     override fun onDestroy() {
         model?.close()
         super.onDestroy()

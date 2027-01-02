@@ -1,5 +1,6 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
@@ -29,6 +30,14 @@ class AppModelTest {
 
         override fun signOut() {
             signOuts += 1
+        }
+
+        var renewal: SessionRenewal? = null
+        var renewals = 0
+
+        override fun renewIfExpiring(): SessionRenewal? {
+            renewals += 1
+            return renewal
         }
 
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) {
@@ -149,6 +158,61 @@ class AppModelTest {
         queued.single().run()
         assertEquals(Screen.Starting, starting.screen)
         assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun checksTheAppSessionRightAfterALaunchIntoTheWeb() {
+        probe.signedIn = true
+        probe.renewal = SessionRenewal.Renewed
+        model.start()
+        assertEquals(1, probe.renewals)
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun showsTheLoginWhenTheAppSessionEndedBeforeTheLaunch() {
+        probe.signedIn = true
+        probe.renewal = SessionRenewal.SignedOut
+        model.start()
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun renewsTheAppSessionWhenComingBackToTheWeb() {
+        probe.signedIn = true
+        model.start()
+        probe.renewal = SessionRenewal.Renewed
+        model.cameToForeground()
+        assertEquals(2, probe.renewals)
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun showsTheLoginFromTheFailureScreenWhenTheAppSessionHasEnded() {
+        probe.ticket = WebTicketResult.Unavailable
+        model.signedIn()
+        assertEquals(Screen.Failed, model.screen)
+        probe.renewal = SessionRenewal.SignedOut
+        model.cameToForeground()
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun keepsTheWebWhenTheRenewalCannotBeDecided() {
+        probe.signedIn = true
+        model.start()
+        probe.renewal = SessionRenewal.Unavailable
+        model.cameToForeground()
+        assertEquals(Screen.Web, model.screen)
+    }
+
+    @Test
+    fun doesNotRenewBeforeTheWebIsShown() {
+        model.cameToForeground()
+        model.start()
+        model.cameToForeground()
+        assertEquals(0, probe.renewals)
+        assertEquals(Screen.SignIn, model.screen)
     }
 
     @Test

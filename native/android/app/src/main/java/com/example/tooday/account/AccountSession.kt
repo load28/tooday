@@ -1,6 +1,9 @@
 package com.example.tooday.account
 
 import java.security.SecureRandom
+import java.util.Base64
+import org.json.JSONException
+import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -80,6 +83,13 @@ class AccountSession(
             future.complete(result)
         }
         return result
+    }
+
+    fun renewIfExpiring(nowMillis: Long): SessionRenewal? {
+        val tokens = vault.tokens() ?: return null
+        val expiry = expiryMillis(tokens.accessToken)
+        if (expiry != null && expiry - nowMillis > RENEWAL_MARGIN_MILLIS) return null
+        return renew()
     }
 
     fun webTicket(): WebTicketResult {
@@ -169,6 +179,22 @@ class AccountSession(
         const val SUPERSEDED_WINDOW_MILLIS = 5_000L
         const val SUPERSEDED_BASE_DELAY_MILLIS = 200L
         const val SUPERSEDED_MAX_DELAY_MILLIS = 2_000L
+
+        const val RENEWAL_MARGIN_MILLIS = 60_000L
+
+        fun expiryMillis(accessToken: String): Long? {
+            val parts = accessToken.split('.')
+            if (parts.size != 3) return null
+            return try {
+                val payload = String(Base64.getUrlDecoder().decode(parts[1].trimEnd('=')), Charsets.UTF_8)
+                val exp = JSONObject(payload).opt("exp") as? Number ?: return null
+                (exp.toDouble() * 1_000).toLong()
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: JSONException) {
+                null
+            }
+        }
 
         fun randomRefreshKey(): String {
             val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }

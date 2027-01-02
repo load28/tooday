@@ -408,6 +408,44 @@ class AccountSessionTest {
         assertEquals(WebTicketResult.SignedOut, result)
     }
 
+    private fun token(exp: Long?): String {
+        val claims = if (exp == null) """{"sub":"u"}""" else """{"sub":"u","exp":$exp}"""
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray())
+        return "header.$payload.signature"
+    }
+
+    @Test
+    fun readsTheAccessTokenExpiry() {
+        assertEquals(1_700_000_000_000L, AccountSession.expiryMillis(token(1_700_000_000)))
+        assertNull(AccountSession.expiryMillis(token(null)))
+        assertNull(AccountSession.expiryMillis("not-a-jwt"))
+        assertNull(AccountSession.expiryMillis("a.%%%.c"))
+        assertNull(AccountSession.expiryMillis("a.${java.util.Base64.getUrlEncoder().encodeToString("[1]".toByteArray())}.c"))
+    }
+
+    @Test
+    fun leavesAFreshAccessTokenAlone() {
+        vault.save(AppTokens(token(1_000_061), "r1"))
+        assertNull(session().renewIfExpiring(1_000_000_000))
+        assertTrue(api.refreshes.isEmpty())
+    }
+
+    @Test
+    fun renewsAnAccessTokenThatIsEndingOrUnreadable() {
+        for (exp in listOf<Long?>(1_000_060, 999_999, null)) {
+            vault.save(AppTokens(token(exp), "r1"))
+            api.refreshAnswers += RefreshOutcome.Renewed(new)
+            assertEquals(exp.toString(), SessionRenewal.Renewed, session().renewIfExpiring(1_000_000_000))
+        }
+        assertEquals(3, api.refreshes.size)
+    }
+
+    @Test
+    fun doesNotRenewWithoutTokens() {
+        assertNull(session().renewIfExpiring(1_000_000_000))
+        assertTrue(api.refreshes.isEmpty())
+    }
+
     @Test
     fun aRandomKeyHasTheRefreshKeyShape() {
         val key = AccountSession.randomRefreshKey()
