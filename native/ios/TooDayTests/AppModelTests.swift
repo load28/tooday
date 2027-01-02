@@ -690,6 +690,78 @@ struct AppModelAccountTests {
     #expect(probe.webDataCleared == 0)
   }
 
+  @Test func aSignedOutChangeThatEndsAfterAnotherSignInLeavesTheNewSessionAlone() async throws {
+    let (model, submitting) = try await heldThenSignedInAgain(.changePassword)
+    let reopened = try await opened(model, .deleteAccount)
+    probe.changeError = AccountActionError.signedOut
+    probe.actionGate?.resume()
+    await submitting.value
+    #expect(model.screen == .web)
+    #expect(model.accountScreen == .deleteAccount)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
+  func lateStepAfterAnotherSignIn(
+    hold: () -> Void, held: () -> CheckedContinuation<Void, Never>?, release: () -> Void,
+    _ screen: AppModel.AccountScreen
+  ) async throws -> (AppModel, Task<AppModel.AccountOutcome, Error>) {
+    let model = await onWeb()
+    let answer = try await opened(model, screen)
+    hold()
+    let submitting = Task {
+      switch screen {
+      case .changePassword:
+        model.changePassword?.current = "old-pass"
+        model.changePassword?.new = "new-pass-1"
+        await model.submitChangePassword()
+      case .deleteAccount:
+        model.deleteAccount?.proceed()
+        model.deleteAccount?.password = "pass"
+        await model.submitDeleteAccount()
+      }
+    }
+    try await waitUntil { held() != nil }
+    let gate = held()
+    release()
+    await model.endSession()
+    #expect(try await answer.value == .cancelled)
+    await model.signedIn()
+    #expect(model.screen == .web)
+    let reopened = try await opened(model, screen == .changePassword ? .deleteAccount : .changePassword)
+    gate?.resume()
+    await submitting.value
+    #expect(model.screen == .web)
+    #expect(model.accountScreen != nil)
+    return (model, reopened)
+  }
+
+  @Test func aTicketThatArrivesAfterAnotherSignInOpensNothing() async throws {
+    let (model, reopened) = try await lateStepAfterAnotherSignIn(
+      hold: { probe.holdTicket = true }, held: { probe.ticketGate },
+      release: { probe.holdTicket = false }, .changePassword)
+    #expect(probe.opens.count == 1)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
+  @Test func aWebSessionThatOpensAfterAnotherSignInCompletesNothing() async throws {
+    let (model, reopened) = try await lateStepAfterAnotherSignIn(
+      hold: { probe.holdOpen = true }, held: { probe.openGate },
+      release: { probe.holdOpen = false }, .changePassword)
+    #expect(try await model.renewWebSession() == .renewed)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
+  @Test func webDataClearedAfterAnotherSignInCompletesNothing() async throws {
+    let (model, reopened) = try await lateStepAfterAnotherSignIn(
+      hold: { probe.holdClear = true }, held: { probe.clearGate },
+      release: { probe.holdClear = false }, .deleteAccount)
+    model.cancelAccount()
+    #expect(try await reopened.value == .cancelled)
+  }
+
   @Test func aDeletionThatEndsAfterTheSessionEndedStillClearsTheWebData() async throws {
     let model = await onWeb()
     probe.holdAction = true
