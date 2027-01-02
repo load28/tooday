@@ -88,7 +88,10 @@ actor AccountSession {
     let started = generation
     let api = self.api
     let tokens = try await authorized(since: started) { try await api.changePassword(accessToken: $0, current: current, new: new) }
-    guard started == generation else { throw AccountActionError.signedOut }
+    guard started == generation else {
+      Task { try? await api.logout(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken) }
+      throw AccountActionError.signedOut
+    }
     startNewSession()
     try vault.discardPendingRefreshKey()
     try vault.save(tokens)
@@ -117,7 +120,11 @@ actor AccountSession {
       case .unavailable: throw AccountAPIError.unavailable
       case .renewed:
         guard started == generation, let renewed = try? vault.tokens() else { throw AccountActionError.signedOut }
-        return try await operation(renewed.accessToken)
+        do {
+          return try await operation(renewed.accessToken)
+        } catch AccountAPIError.rejected(status: 401, _) {
+          throw AccountAPIError.unavailable
+        }
       }
     }
   }
