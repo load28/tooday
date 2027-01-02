@@ -1,18 +1,40 @@
+import SwiftUI
 import Testing
-import UIKit
 import WebKit
 
-@MainActor
-struct TooDayAppTests {
-  @Test
-  func keepsTheWebViewInsideTheSafeArea() async throws {
-    let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-    try await waitUntil { scene.keyWindow?.firstDescendant(of: WKWebView.self) != nil }
-    let window = try #require(scene.keyWindow)
-    let webView = try #require(window.firstDescendant(of: WKWebView.self))
+@testable import TooDay
 
-    #expect(window.safeAreaInsets.top > 0)
-    #expect(window.safeAreaInsets.bottom > 0)
-    #expect(webView.convert(webView.bounds, to: window) == window.safeAreaLayoutGuide.layoutFrame)
+extension WebKitTests {
+  @MainActor
+  struct RootViewSafeAreaTests {
+    @Test func keepsTheWebViewInsideTheSafeArea() async throws {
+      let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+      let model = AppModel(account: .signedInStub)
+      await model.start(protectedDataAvailable: true)
+      let origin = try #require(WebOrigin(configuration: "https://app.example.com"))
+      let window = UIWindow(windowScene: scene)
+      window.rootViewController = UIHostingController(rootView: RootView(model: model, webOrigin: origin) { _ in })
+      window.makeKeyAndVisible()
+      defer { window.isHidden = true }
+      try await waitUntil { window.firstDescendant(of: WKWebView.self) != nil }
+      let webView = try #require(window.firstDescendant(of: WKWebView.self))
+      window.layoutIfNeeded()
+
+      #expect(window.safeAreaInsets.top > 0)
+      #expect(window.safeAreaInsets.bottom > 0)
+      #expect(webView.convert(webView.bounds, to: window) == window.safeAreaLayoutGuide.layoutFrame)
+    }
+  }
+}
+
+extension AppModel.Account {
+  static var signedInStub: Self {
+    Self(
+      forgetIfFreshInstall: {},
+      isSignedIn: { true },
+      signIn: { _, _ in },
+      webTicket: { .unavailable },
+      openWebSession: { _ in false }
+    )
   }
 }
