@@ -143,7 +143,7 @@ class AppModel(
             return
         }
         lastCrash = now
-        finishAccount("cancelled")
+        if (!accountBusy) finishAccount("cancelled")
         show(Screen.Web)
     }
 

@@ -10,6 +10,7 @@ import com.example.tooday.account.AppTokens
 import com.example.tooday.account.KeystoreCipher
 import com.example.tooday.account.TokenVault
 import com.example.tooday.app.AppGraph
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -83,7 +84,13 @@ fun signOutForTest() {
 class WebOriginServer(private val body: String = "") : AutoCloseable {
     private val socket = ServerSocket().apply {
         reuseAddress = true
-        bind(InetSocketAddress(InetAddress.getLoopbackAddress(), URI(BuildConfig.WEB_ORIGIN).port))
+        val port = URI(BuildConfig.WEB_ORIGIN).port
+        try {
+            bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
+        } catch (error: BindException) {
+            close()
+            throw IllegalStateException("localhost:$port is taken. Run `adb reverse --remove tcp:$port` before the tests.", error)
+        }
     }
 
     init {

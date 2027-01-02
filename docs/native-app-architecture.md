@@ -299,6 +299,8 @@ Chromium이 [사용자가 누르지 않고 쌓은 기록을 뒤로 가기에서 
 2. 에뮬레이터를 켜고 `adb reverse tcp:3000 tcp:3000`과 `adb reverse tcp:3002 tcp:3002`로 에뮬레이터의 `localhost:3000`(웹)과 `localhost:3002`(BFF)를 맥에 잇는다. debug는 평문 HTTP를 `localhost`에만 허용해 `10.0.2.2`로는 안 된다.
 3. `native/android`에서 `./gradlew installDebug`로 깔고 앱을 연다. 명령마다 `JAVA_HOME`(JDK 17)과 `ANDROID_HOME`을 준다.
 
+에뮬레이터 시험(`connectedDebugAndroidTest`)은 에뮬레이터의 `localhost:3000`에 시험용 웹 서버를 띄운다. 시험 전에 `adb reverse --remove tcp:3000`으로 2번의 연결을 지운다.
+
 | 빌드 | `WEB_ORIGIN`(`BuildConfig`) | `BFF_ORIGIN`(`BuildConfig`) | 평문 HTTP |
 | --- | --- | --- | --- |
 | debug | `http://localhost:3000` | `http://localhost:3002` | `src/debug`의 network security config가 `localhost`에만 허용한다 |

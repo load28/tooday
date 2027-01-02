@@ -1,11 +1,14 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.AccountApiException
+import com.example.tooday.account.AccountMessage
 import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import com.example.tooday.bridge.Dispatcher
 import java.util.concurrent.Executor
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppModelRecoveryTest {
@@ -33,7 +36,11 @@ class AppModelRecoveryTest {
 
         override fun changePassword(current: String, new: String) = Unit
 
-        override fun deleteAccount(password: String) = Unit
+        var deleteError: Throwable? = null
+
+        override fun deleteAccount(password: String) {
+            deleteError?.let { throw it }
+        }
 
         override fun clearWebData(done: () -> Unit) {
             webDataCleared += 1
@@ -111,17 +118,40 @@ class AppModelRecoveryTest {
     }
 
     @Test
-    fun aDeletionThatSucceedsAfterACrashStillClearsTheWebData() {
+    fun aDeletionThatSucceedsAfterACrashClearsTheWebDataAndAsksToSignIn() {
+        val model = model { deferred += it }
+        model.start()
+        runDeferred()
+        val answers = mutableListOf<String>()
+        Dispatcher(model.bridgeHandlers).receive(
+            """{"jsonrpc":"2.0","id":"1","method":"account.open","params":{"screen":"delete-account"}}""",
+        ) { answers += it }
+        model.submitDeleteAccount("password") {}
+        model.webCrashed()
+        assertEquals(AccountScreen.DeleteAccount, model.accountScreen)
+        assertTrue(answers.isEmpty())
+        runDeferred()
+        assertEquals(1, account.webDataCleared)
+        assertEquals("completed", JSONObject(answers.single()).getJSONObject("result").getString("status"))
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
+    fun aRejectedDeletionAfterACrashKeepsTheScreenOpenWithTheMessage() {
         val model = model { deferred += it }
         model.start()
         runDeferred()
         Dispatcher(model.bridgeHandlers).receive(
             """{"jsonrpc":"2.0","id":"1","method":"account.open","params":{"screen":"delete-account"}}""",
         ) {}
-        model.submitDeleteAccount("password") {}
+        account.deleteError = AccountApiException.Rejected(403, "INVALID_PASSWORD")
+        val messages = mutableListOf<AccountMessage?>()
+        model.submitDeleteAccount("password") { messages += it }
         model.webCrashed()
         runDeferred()
-        assertEquals(1, account.webDataCleared)
+        assertEquals(1, messages.size)
+        assertEquals(AccountScreen.DeleteAccount, model.accountScreen)
+        assertEquals(false, model.accountBusy)
         assertEquals(Screen.Web, model.screen)
     }
 
