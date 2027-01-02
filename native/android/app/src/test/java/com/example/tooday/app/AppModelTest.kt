@@ -11,6 +11,8 @@ class AppModelTest {
         var signedIn = false
         var ticket: WebTicketResult = WebTicketResult.Ticket("ticket")
         var opened = true
+        var holdOpen = false
+        var pendingOpen: ((Boolean) -> Unit)? = null
         val opens = mutableListOf<String>()
         var tickets = 0
         var screenAtTicket: Screen? = null
@@ -26,7 +28,7 @@ class AppModelTest {
 
         override fun openWebSession(ticket: String, done: (Boolean) -> Unit) {
             opens += ticket
-            done(opened)
+            if (holdOpen) pendingOpen = done else done(opened)
         }
     }
 
@@ -116,6 +118,32 @@ class AppModelTest {
         assertTrue(queued.isEmpty())
         assertTrue(probe.opens.isEmpty())
         assertEquals(listOf(Screen.OpeningWeb), shown)
+    }
+
+    @Test
+    fun aScreenClosedWhileTheWebSessionOpensStaysAsItWas() {
+        for (outcome in listOf(true, false)) {
+            shown.clear()
+            probe.holdOpen = true
+            val opening = AppModel(probe, now, now) { shown += it }.also { probe.model = it }
+            opening.signedIn()
+            opening.close()
+            probe.pendingOpen!!(outcome)
+            assertEquals(Screen.OpeningWeb, opening.screen)
+            assertEquals(listOf(Screen.OpeningWeb), shown)
+        }
+    }
+
+    @Test
+    fun aScreenClosedWhileStartingShowsNothing() {
+        probe.signedIn = true
+        val queued = mutableListOf<Runnable>()
+        val starting = AppModel(probe, { queued += it }, now) { shown += it }
+        starting.start()
+        starting.close()
+        queued.single().run()
+        assertEquals(Screen.Starting, starting.screen)
+        assertTrue(shown.isEmpty())
     }
 
     @Test
