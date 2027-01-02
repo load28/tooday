@@ -9,7 +9,7 @@ import { accountErrorMessage } from '@/features/auth/account-errors';
 import { ChangePasswordSheet } from '@/features/auth/change-password-sheet';
 import { DeleteAccountSheet } from '@/features/auth/delete-account-sheet';
 import { LogoutAllConfirmationSheet } from '@/features/auth/logout-sheets';
-import { type OpenAccountScreen, SecuritySection } from '@/features/auth/settings-security-section';
+import { type AccountOpen, type OpenAccountScreen, SecuritySection } from '@/features/auth/settings-security-section';
 import { SettingsStoreProvider } from '@/features/auth/settings-store';
 import { getDictionary, I18nProvider } from '@/shared/i18n';
 
@@ -446,6 +446,39 @@ describe('앱 안에서는 비밀번호 변경과 계정 삭제를 앱 화면으
     const { onNotice } = renderSecurity({}, async () => 'completed');
     await click(t.settings.security.changePassword.action);
     await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(t.settings.security.changePassword.done));
+  });
+
+  it('앱에서 계정을 지우면 비밀번호 안내를 보이지 않는다', async () => {
+    const openAccountScreen = vi.fn<OpenAccountScreen>(async () => 'completed');
+    const { onNotice } = renderSecurity({}, openAccountScreen);
+    await click(t.settings.security.deleteAccount.action);
+    await waitFor(() => expect(openAccountScreen).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: t.settings.security.deleteAccount.action })).toHaveProperty('disabled', false),
+    );
+    expect(onNotice).not.toHaveBeenCalledWith(expect.any(String));
+  });
+
+  it('다시 누르면 앞의 문구를 지운다', async () => {
+    const answers: AccountOpen[] = ['failed', 'cancelled'];
+    const { onNotice } = renderSecurity({}, async () => answers.shift() ?? 'cancelled');
+    await click(t.settings.security.changePassword.action);
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(t.settings.security.error.unexpected));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: t.settings.security.changePassword.action })).toHaveProperty('disabled', false),
+    );
+    await click(t.settings.security.changePassword.action);
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(null));
+    expect(answers).toEqual([]);
+  });
+
+  it('앱을 여는 일이 던지면 일반 오류 문구를 보이고 버튼을 다시 연다', async () => {
+    const { onNotice } = renderSecurity({}, async () => {
+      throw new Error('clear failed');
+    });
+    await click(t.settings.security.deleteAccount.action);
+    await waitFor(() => expect(onNotice).toHaveBeenLastCalledWith(t.settings.security.error.unexpected));
+    expect(screen.getByRole('button', { name: t.settings.security.deleteAccount.action })).toHaveProperty('disabled', false);
   });
 
   it('앱이 답하지 못하면 일반 오류 문구를 보인다', async () => {
