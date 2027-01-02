@@ -252,10 +252,28 @@ describe('notify (T423)', () => {
   it('이벤트를 id 없이 빈 params로 보낸다', () => {
     const { bridge, sent } = setup();
 
-    bridge.notify('initialized');
+    bridge.notify('initialized', {});
 
     const message: unknown = JSON.parse(sent[0] ?? '');
     expect(v.parse(webToNativeEventSchema, message)).toStrictEqual(message);
     expect(message).toStrictEqual({ jsonrpc: '2.0', method: 'initialized', params: {} });
+  });
+
+  it('이벤트의 params를 실어 보내고, 계약과 다른 params는 컴파일되지 않는다 (T474)', () => {
+    const { bridge, sent } = setup();
+
+    bridge.notify('chrome.changed', { tab: 'today', sheetOpen: false, canGoBack: true });
+    // @ts-expect-error
+    bridge.notify('chrome.changed', {});
+    // @ts-expect-error
+    bridge.notify('chrome.changed');
+    // @ts-expect-error
+    bridge.notify('cookies.changed', { any: 1 });
+
+    expect(JSON.parse(sent[0] ?? '')).toStrictEqual({
+      jsonrpc: '2.0',
+      method: 'chrome.changed',
+      params: { tab: 'today', sheetOpen: false, canGoBack: true },
+    });
   });
 });

@@ -491,3 +491,4 @@
 | T468 | [일괄 시뮬레이터 점검에서 나온 iOS 시험의 빈틈을 메운다](T468-native-test-gaps.md) | 중간 | ✅ 완료 |
 | T469 | [Android 계정 화면의 늦게 끝난 명령이 새 세션을 건드리지 않게 한다](T469-android-account-run.md) | 높음 | ✅ 완료 |
 | T471 | [Android 앱이 렌더러가 죽거나 첫 문서를 못 받으면 되살리거나 오류 화면을 보인다](T471-android-web-recovery.md) | 높음 | ✅ 완료 |
+| T474 | [브리지 계약에 탭바와 뒤로 가기 이벤트를 더한다](T474-bridge-chrome-contract.md) | 높음 | ✅ 완료 |
