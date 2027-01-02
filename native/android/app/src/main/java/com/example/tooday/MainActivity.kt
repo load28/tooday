@@ -1,12 +1,10 @@
 package com.example.tooday
 
-import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -16,10 +14,12 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
     private var shell: WebShell? = null
     private var model: AppModel? = null
     private var graph: AppGraph? = null
-    private var accountDialog: Dialog? = null
+    private var accountDialog: ComponentDialog? = null
     private val signUpForm = SignUpForm()
     private val backToSignIn = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -135,13 +135,18 @@ class MainActivity : ComponentActivity() {
             AccountScreen.ChangePassword -> ChangePasswordView(this, model::submitChangePassword, model::cancelAccount).view
             AccountScreen.DeleteAccount -> DeleteAccountView(this, model::submitDeleteAccount, model::cancelAccount).view
         }
-        accountDialog = Dialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar).apply {
-            setContentView(ScrollView(context).apply { addView(content) })
-            setCancelable(false)
-            setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) model.cancelAccount()
-                keyCode == KeyEvent.KEYCODE_BACK
-            }
+        accountDialog = ComponentDialog(this, android.R.style.Theme_DeviceDefault_Light_NoActionBar).apply {
+            setContentView(safeAreaContainer().apply { addView(ScrollView(context).apply { addView(content) }) })
+            setCanceledOnTouchOutside(false)
+            onBackPressedDispatcher.addCallback(
+                this,
+                object : OnBackPressedCallback(true) {
+                    override fun handleOnBackPressed() {
+                        model.cancelAccount()
+                    }
+                },
+            )
+            window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
             show()
         }
     }

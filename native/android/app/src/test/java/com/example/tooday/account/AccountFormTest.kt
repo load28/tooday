@@ -9,7 +9,8 @@ class AccountFormTest {
     fun checksThePasswordsBeforeSending() {
         assertEquals(AccountMessage.CurrentRequired, AccountForm.changeProblem("", "new-pass-1"))
         assertEquals(AccountMessage.PasswordTooLong, AccountForm.changeProblem("a".repeat(1025), "new-pass-1"))
-        assertEquals(AccountMessage.NewTooShort, AccountForm.changeProblem("old-pass", "short"))
+        assertEquals(AccountMessage.NewTooShort, AccountForm.changeProblem("old-pass", "a".repeat(7)))
+        assertNull(AccountForm.changeProblem("old-pass", "a".repeat(8)))
         assertEquals(AccountMessage.NewTooLong, AccountForm.changeProblem("old-pass", "😀".repeat(65)))
         assertNull(AccountForm.changeProblem(" " + "a".repeat(1023), "b".repeat(128)))
         assertEquals(AccountMessage.PasswordRequired, AccountForm.deleteProblem(""))

@@ -1,5 +1,8 @@
 package com.example.tooday.app
 
+import com.example.tooday.account.AccountApiException
+import com.example.tooday.account.AccountMessage
+import com.example.tooday.account.AccountSignedOutException
 import com.example.tooday.account.SessionRenewal
 import com.example.tooday.account.WebTicketResult
 import com.example.tooday.bridge.Dispatcher
@@ -65,9 +68,12 @@ class AppModelBridgeTest {
             deleteError?.let { throw it }
         }
 
+        var holdClear = false
+        var pendingClear: (() -> Unit)? = null
+
         override fun clearWebData(done: () -> Unit) {
             webDataCleared += 1
-            done()
+            if (holdClear) pendingClear = done else done()
         }
     }
 
@@ -240,7 +246,7 @@ class AppModelBridgeTest {
         val answers = open(model, "change-password")
         assertEquals(AccountScreen.ChangePassword, model.accountScreen)
         assertTrue(answers.isEmpty())
-        val messages = mutableListOf<com.example.tooday.account.AccountMessage?>()
+        val messages = mutableListOf<AccountMessage?>()
         model.submitChangePassword("old-pass", "new-pass-1") { messages += it }
         assertEquals("completed", status(answers))
         assertEquals(listOf(listOf("old-pass", "new-pass-1")), account.changes)
@@ -265,12 +271,12 @@ class AppModelBridgeTest {
     fun aCheckOrARejectionStaysOpenWithTheMessage() {
         val model = accountModel()
         val answers = open(model, "change-password")
-        val messages = mutableListOf<com.example.tooday.account.AccountMessage?>()
+        val messages = mutableListOf<AccountMessage?>()
         model.submitChangePassword("", "new-pass-1") { messages += it }
-        account.changeError = com.example.tooday.account.AccountApiException.Rejected(403, "INVALID_PASSWORD")
+        account.changeError = AccountApiException.Rejected(403, "INVALID_PASSWORD")
         model.submitChangePassword("wrong", "new-pass-1") { messages += it }
         assertEquals(
-            listOf(com.example.tooday.account.AccountMessage.CurrentRequired, com.example.tooday.account.AccountMessage.InvalidPassword),
+            listOf(AccountMessage.CurrentRequired, AccountMessage.InvalidPassword),
             messages,
         )
         assertEquals(1, account.changes.size)
@@ -295,7 +301,7 @@ class AppModelBridgeTest {
     @Test
     fun aSignedOutActionCancelsAndShowsTheLogin() {
         val model = accountModel()
-        account.deleteError = com.example.tooday.account.AccountSignedOutException()
+        account.deleteError = AccountSignedOutException()
         val answers = open(model, "delete-account")
         model.submitDeleteAccount("pass") {}
         assertEquals("cancelled", status(answers))
@@ -346,6 +352,55 @@ class AppModelBridgeTest {
     }
 
     @Test
+    fun aSignedOutTicketAfterTheChangeCancelsAndShowsTheLogin() {
+        val model = accountModel()
+        val answers = open(model, "change-password")
+        account.ticket = WebTicketResult.SignedOut
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        assertEquals("cancelled", status(answers))
+        assertEquals(Screen.SignIn, model.screen)
+        assertTrue(account.opens.isEmpty())
+    }
+
+    @Test
+    fun aChangeThatEndsAfterTheWebWasLeftDoesNothingMore() {
+        val deferred = mutableListOf<Runnable>()
+        val model = AppModel(account, { deferred += it }, now, now, { time }) {}
+        model.start()
+        deferred.removeAt(0).run()
+        val answers = open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        model.endSession {}
+        assertEquals("cancelled", status(answers))
+        val tickets = account.tickets
+        while (deferred.isNotEmpty()) deferred.removeAt(0).run()
+        assertEquals(tickets, account.tickets)
+        assertTrue(!model.accountBusy)
+    }
+
+    @Test
+    fun theReopenedWebSessionCountsAsARenewal() {
+        val model = accountModel()
+        open(model, "change-password")
+        model.submitChangePassword("old-pass", "new-pass-1") {}
+        assertNull(renew(model))
+        assertEquals(listOf("ticket"), account.opens)
+    }
+
+    @Test
+    fun answersTheDeletionOnlyAfterTheWebDataIsGone() {
+        val model = accountModel()
+        account.holdClear = true
+        val answers = open(model, "delete-account")
+        model.submitDeleteAccount("pass") {}
+        assertTrue(answers.isEmpty())
+        assertEquals(Screen.Web, model.screen)
+        account.pendingClear?.invoke()
+        assertEquals("completed", status(answers))
+        assertEquals(Screen.SignIn, model.screen)
+    }
+
+    @Test
     fun cannotCancelWhileTheActionRuns() {
         val deferred = mutableListOf<Runnable>()
         val model = AppModel(account, { deferred += it }, now, now, { time }) {}
@@ -360,5 +415,4 @@ class AppModelBridgeTest {
         assertEquals("completed", status(answers))
         assertTrue(!model.accountBusy)
     }
-
 }
