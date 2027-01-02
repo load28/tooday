@@ -3,6 +3,7 @@ import SwiftUI
 struct LoginView: View {
   @ObservedObject var model: LoginModel
   let onSignedIn: () -> Void
+  let onSignUp: () -> Void
 
   var body: some View {
     Form {
@@ -27,6 +28,7 @@ struct LoginView: View {
         if model.isSubmitting { ProgressView() } else { Text("로그인") }
       }
       .disabled(model.isSubmitting)
+      Button("아직 계정이 없나요? 가입하기", action: onSignUp)
     }
   }
 }

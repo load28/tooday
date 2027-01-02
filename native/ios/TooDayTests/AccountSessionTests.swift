@@ -42,6 +42,12 @@ final class FakeAccountService: AccountService, @unchecked Sendable {
 
   func login(email: String, password: String) async throws -> AppTokens { try loginResult.get() }
 
+  var signUps: [SignUpRequest] = []
+  func signUp(_ request: SignUpRequest) async throws -> AppTokens {
+    lock.withLock { signUps.append(request) }
+    return try loginResult.get()
+  }
+
   func refresh(refreshToken: String, refreshKey: String) async -> RefreshOutcome {
     let count = lock.withLock {
       _refreshes.append((refreshToken, refreshKey))
@@ -88,6 +94,15 @@ struct AccountSessionTests {
     #expect(try vault.tokens() == old)
     #expect(try vault.pendingRefreshKey() == nil)
     #expect(await session.isSignedIn)
+  }
+
+  @Test func signUpSavesTheTokensAndDropsAnOldKey() async throws {
+    try vault.savePendingRefreshKey("stale")
+    let request = SignUpRequest(name: "하나", email: "e", password: "p", key: "k")
+    try await session().signUp(request)
+    #expect(try vault.tokens() == old)
+    #expect(try vault.pendingRefreshKey() == nil)
+    #expect(api.signUps == [request])
   }
 
   @Test func aFailedSignInKeepsNothing() async throws {

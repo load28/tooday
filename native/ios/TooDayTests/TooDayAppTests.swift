@@ -33,6 +33,7 @@ extension AppModel.Account {
       forgetIfFreshInstall: {},
       isSignedIn: { true },
       signIn: { _, _ in },
+      signUp: { _ in },
       webTicket: { .unavailable },
       openWebSession: { _ in false },
       signOut: {},

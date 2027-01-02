@@ -479,4 +479,5 @@
 | T456 | [Android 앱이 앞으로 나올 때 끝나 가는 앱 세션을 갱신한다](T456-android-foreground-renewal.md) | 높음 | ✅ 완료 |
 | T457 | [웹이 쿠키가 바뀌면 앱에 cookies.changed를 알린다](T457-web-cookies-changed.md) | 중간 | ✅ 완료 |
 | T458 | [Android 앱이 cookies.changed와 onStop에 쿠키를 디스크에 적는다](T458-android-cookie-flush.md) | 중간 | ✅ 완료 |
+| T459 | [iOS 앱에 네이티브 회원가입 화면을 둔다](T459-ios-signup.md) | 높음 | ✅ 완료 |
 | T460 | [Android 앱에 네이티브 회원가입 화면을 둔다](T460-android-signup.md) | 높음 | ✅ 완료 |
