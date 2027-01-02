@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -59,6 +60,12 @@ class WebSessionOpener(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 finish(load.finished(url))
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                load.mainFrameFailed()
+                finish(load.finished(null))
+                return true
             }
         }
         main.postAtTime({ finish(load.timedOut()) }, load, android.os.SystemClock.uptimeMillis() + timeoutMillis)

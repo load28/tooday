@@ -18,14 +18,14 @@ Android WebView의 쿠키 저장소(`CookieManager`)는 앱 안의 WebView가 �
   - 주소는 BFF 주소 뒤에 `/auth/web-session`을 잇는다(iOS·`AccountApi`와 같다).
 - `account/WebSessionOpener.kt`: 주 스레드에서 숨은 `WebView`를 만들어 표를 헤더에 싣고 연다.
   - JS와 파일 접근을 끈다. 모든 이동(리다이렉트 포함)을 막는다. 표 헤더가 다른 곳으로 따라가지 않는다.
-  - 주 프레임 오류는 곧바로 실패로 끝낸다. 10초가 지나면 실패다.
+  - 연결 오류(`onReceivedError`)와 렌더러 종료(`onRenderProcessGone`, 앱이 같이 죽지 않게 `true`를 돌려준다)는 곧바로 실패로 끝낸다. HTTP 오류는 표시만 해 두고 뒤이어 오는 `onPageFinished`에서 실패로 끝낸다. 10초가 지나면 실패다.
   - 끝나면 WebView를 버린다. 성공이면 `CookieManager.flush()`로 쿠키를 디스크에 적는다.
 - 부르는 곳(앱 흐름)은 다음 PR이다.
 
 ## 완료 기준
 
 - [x] `WebSessionLoadTest` 7건(JVM): 성공, 막은 리다이렉트 뒤 끝남, 주 프레임 HTTP 오류, 다른 주소·주소 없음, 첫 결과만, 결과 없음, 주소 잇기
-- [x] `WebSessionOpenerTest`(에뮬레이터용) 4건을 썼고 컴파일된다: 헤더로 표·쿠키가 남음, 401·429·500 실패, 리다이렉트를 따르지 않음, 서버가 없으면 실패
+- [x] `WebSessionOpenerTest`(에뮬레이터용) 6건을 썼고 컴파일된다: 헤더로 표·쿠키가 남음, 401·429·500 실패, 리다이렉트를 따르지 않음, 표 주소로 되돌아오는 리다이렉트도 실패(T420의 경우), 답하지 않으면 시간 제한으로 실패, 서버가 없으면 실패
 - [ ] 에뮬레이터 실행 보류: `.claude/pending-simulator-checks.md`에 적었다
 
 ## 대화 기록
@@ -35,3 +35,4 @@ Android WebView의 쿠키 저장소(`CookieManager`)는 앱 안의 WebView가 �
 ## 작업 로그
 
 - 2027-01-02: 판정과 숨은 WebView를 만들었다. JVM 7건 통과, 에뮬레이터 시험은 보류했다.
+- 2027-01-02: 리뷰 반영. 표 주소로 되돌아오는 리다이렉트 시험(R1), 답하지 않는 서버의 시간 제한 시험(R2), 렌더러 종료 처리(S1), 문서 문장(S2)을 고쳤다.
